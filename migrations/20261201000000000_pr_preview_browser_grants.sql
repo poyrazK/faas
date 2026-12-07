@@ -1,0 +1,10 @@
+-- +goose Up
+CREATE TABLE pr_preview_browser_grants (
+    deployment_id uuid PRIMARY KEY REFERENCES deployments(id) ON DELETE CASCADE,
+    app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+    token_digest text NOT NULL CHECK (length(token_digest) = 64),
+    expires_at timestamptz NOT NULL
+);
+
+-- +goose Down
+DROP TABLE pr_preview_browser_grants;

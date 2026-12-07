@@ -97,6 +97,10 @@ const CapabilityEnvironmentPreflight = "environment-preflight"
 // one app (ADR-20261102203228). It cannot deploy or read anything else, so a
 // pull request workflow may have it.
 const CapabilityPreviewRead = "preview-read"
+const CapabilityPreviewVerify = "preview-verify"
+const CapabilityPreviewBrowserCheck = "preview-browser-check"
+const CapabilityProductionSmoke = "production-smoke"
+const CapabilityStagedDeploymentCheck = "staged-deployment-check"
 
 // OIDCBearerScopes is the default closed scope set for an OIDC-derived
 // bearer. The historical default remains deploy-only.
@@ -116,6 +120,10 @@ func OIDCBearerScopesForCapability(capability string) ([]string, error) {
 		return []string{"project_environments:read", "project_environments:qualify"}, nil
 	case CapabilityPreviewRead:
 		return []string{api.ScopePreviewsRead}, nil
+	case CapabilityPreviewVerify:
+		return []string{api.ScopePreviewsVerify}, nil
+	case CapabilityPreviewBrowserCheck, CapabilityProductionSmoke, CapabilityStagedDeploymentCheck:
+		return nil, nil // Handles the request directly without issuing a bearer.
 	default:
 		return nil, errors.New("unsupported OIDC capability")
 	}
@@ -128,13 +136,7 @@ func OIDCBearerScopesForCapability(capability string) ([]string, error) {
 // in addition to "which CI job shipped it". Empty App means the
 // exchange still succeeds but the audit row has app=NULL; CI scripts
 // that deploy the same repo to multiple apps pass App explicitly.
-type ExchangeRequest struct {
-	Provider   string `json:"provider"`      // 'github' | 'gitlab' | 'circleci' | 'oidc' (generic)
-	Token      string `json:"token"`         // raw IdP-issued JWT
-	Audience   string `json:"aud"`           // the aud claim the customer pinned in the action
-	App        string `json:"app,omitempty"` // optional app slug for audit attribution
-	Capability string `json:"capability,omitempty"`
-}
+type ExchangeRequest = api.OIDCExchangeRequest
 
 // ExchangeResponse is what /v1/auth/oidc/exchange returns on success.
 // Bearer is the fp_oidc_<48 hex> opaque token to put in

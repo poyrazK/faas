@@ -1,0 +1,903 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Gregale rebuild status</title>
+<style>
+  :root { color-scheme: light dark; font: 14px/1.5 system-ui, sans-serif; }
+  :root[data-theme=light] { color-scheme: light; }
+  :root[data-theme=dark] { color-scheme: dark; }
+  body { margin: 0; background: Canvas; color: CanvasText; }
+  main { padding: 1rem 1.25rem; border: 1px solid color-mix(in srgb, CanvasText 20%, transparent); border-radius: .65rem; }
+  [hidden] { display: none !important; }
+  header, footer { display: flex; align-items: baseline; gap: .8rem; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 1.15rem; }
+  #phase { font-weight: 600; }
+  dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .25rem .8rem; margin: .8rem 0; }
+  dt { font-weight: 600; }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  #commit, #deployment, #build { font-family: ui-monospace, monospace; }
+  button { font: inherit; padding: .25rem .6rem; }
+  #choices { list-style: none; padding: 0; }
+  #choices li { margin: .55rem 0; overflow-wrap: anywhere; }
+  #choices button { max-width: 100%; text-align: left; overflow-wrap: anywhere; }
+  #promotion-handoff, #production-investigation, #repair-handoff, #repair-submission-handoff { margin-block: 12px; padding: 10px; border: 1px solid color-mix(in srgb, CanvasText 15%, Canvas); border-radius: 8px; }
+  #promotion-handoff p, #promotion-handoff code, #production-investigation, #repair-handoff, #repair-submission-handoff { overflow-wrap: anywhere; }
+  #production-investigation pre { white-space: pre-wrap; }
+  #preview-logs pre, #preview-route pre, #preview-failure pre, #preview-failure-status { white-space: pre-wrap; overflow-wrap: anywhere; }
+  #preview-route-controls { display: flex; align-items: baseline; gap: .55rem .8rem; flex-wrap: wrap; margin-block: .55rem; }
+  #preview-route label { display: flex; align-items: baseline; gap: .4rem; }
+  #preview-route-path { width: 100%; min-width: 0; font: inherit; }
+  #preview-route-path-label { flex: 1 1 12rem; min-width: 0; }
+  #preview-route-comparison { margin-block: .65rem; }
+  #preview-route-comparison label { display: block; }
+  #preview-route-comparison-target { box-sizing: border-box; width: 100%; font: inherit; }
+  #promotion-handoff code { display: block; }
+  #promotion-handoff button, #promotion-handoff a { margin: 8px 8px 0 0; }
+  summary { cursor: pointer; font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+  <header><h1 id="title">Rebuild status</h1><span id="phase" role="status" aria-live="polite">Waiting for receipt</span></header>
+  <ul id="choices" aria-label="Matching releases" hidden></ul>
+  <dl id="details" hidden>
+    <dt>App</dt><dd id="app"></dd>
+    <dt>Commit</dt><dd id="commit"></dd>
+    <dt id="deployment-label" hidden>Deployment</dt><dd id="deployment" hidden></dd>
+    <dt id="build-label" hidden>Build</dt><dd id="build" hidden></dd>
+    <dt id="cache-label" hidden>Build cache</dt><dd id="cache" hidden></dd>
+    <dt id="step-label" hidden>Stage</dt><dd id="step" hidden></dd>
+    <dt id="http-label" hidden>Staged response</dt><dd id="http" hidden></dd>
+    <dt id="check-label" hidden>Blocking check</dt><dd id="check" hidden></dd>
+  </dl>
+  <details id="promotion-handoff" hidden></details>
+  <section id="production-investigation" aria-label="Production investigation" hidden></section>
+  <details id="repair-handoff" hidden></details>
+  <details id="repair-submission-handoff" hidden></details>
+  <section id="preview-failure" aria-label="Failed response check" hidden>
+    <button id="preview-failure-read" type="button" hidden>Investigate failed check</button>
+    <p id="preview-failure-status" role="status" hidden></p>
+    <pre id="preview-failure-logs" hidden></pre>
+  </section>
+  <details id="preview-logs" hidden><summary>Build logs</summary><p id="preview-log-status" role="status" hidden></p><pre id="preview-log-lines"></pre></details>
+  <details id="preview-route" hidden>
+    <summary>Test a route</summary>
+    <div id="preview-route-controls">
+      <label id="preview-route-path-label" for="preview-route-path">Path <input id="preview-route-path" placeholder="/" maxlength="2048"></label>
+      <label>Method <select id="preview-route-method"><option>GET</option><option>HEAD</option></select></label>
+      <label><input id="preview-route-trace" type="checkbox"> Capture trace</label>
+      <button id="preview-route-run" type="button">Run request</button>
+    </div>
+    <p id="preview-route-status" role="status" hidden></p>
+    <pre id="preview-route-body" hidden></pre>
+    <a id="preview-route-evidence-link" target="_blank" rel="noopener noreferrer" hidden>View request evidence</a>
+    <pre id="preview-route-evidence" hidden></pre>
+  </details>
+  <details id="preview-route-comparison" hidden>
+    <summary>Verify on another release</summary>
+    <p id="preview-route-comparison-base"></p>
+    <label for="preview-route-comparison-target">Exact fix deployment link</label>
+    <input id="preview-route-comparison-target" type="url" maxlength="2048">
+    <button id="preview-route-comparison-run" type="button">Run the same GET</button>
+    <p id="preview-route-comparison-status" role="status" hidden></p>
+    <a id="preview-route-comparison-link" target="_blank" rel="noopener noreferrer" hidden>View request comparison</a>
+  </details>
+  <p id="message" role="status" hidden></p>
+  <footer>
+    <a id="release" target="_blank" rel="noopener noreferrer" hidden>Open exact release</a>
+    <button id="refresh" type="button" hidden>Refresh</button>
+  </footer>
+</main>
+<script>
+/* GREGALE_REBUILD_PROMOTION */
+(() => {
+  "use strict";
+  const protocolVersion = "2026-01-26";
+  const node = id => document.getElementById(id);
+  const isID = value => typeof value === "string" && /^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.test(value);
+  const pending = new Map();
+  let parentOrigin = null;
+  let sequence = 0;
+  let selected = null;
+  let previewRelease = null;
+  let previewLookup = null;
+  let previewContinuation = null;
+  let previewLogs = null;
+  let previewFailure = null;
+  let failurePending = false;
+  let routeTarget = null;
+  let routePending = false;
+  let comparisonBase = null;
+  let comparisonPending = false;
+  let connected = false;
+  let refreshing = false;
+  let refreshAllowed = true;
+  let capabilities = {};
+  let timer;
+  let resize;
+  let promotionCalls = 0;
+  let choosing = null;
+  let openingChoice = false;
+  const showPromotion = rebuildPromotionPanel({node, isID, refresh, openLink,
+    call: async (name, args) => {
+      promotionCalls++;
+      try { return await request("tools/call", {name, arguments: args}); }
+      finally { promotionCalls--; }
+    }});
+
+  function send(message) {
+    window.parent.postMessage({jsonrpc: "2.0", ...message}, parentOrigin && parentOrigin !== "null" ? parentOrigin : "*");
+  }
+
+  function request(method, params) {
+    return new Promise((resolve, reject) => {
+      const id = ++sequence;
+      const timeout = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error("No response from the host"));
+      }, 35000);
+      pending.set(id, {resolve, reject, timeout});
+      send({id, method, params});
+    });
+  }
+
+  function getValue(result) {
+    if (result?.isError) return null;
+    return getPayload(result);
+  }
+
+  function getPayload(result) {
+    const value = result?.structuredContent;
+    if (typeof value === "string") {
+      try { return JSON.parse(value); } catch { return null; }
+    }
+    return value;
+  }
+
+  function receive(result) {
+    const next = getValue(result);
+    if (previewRelease || (!selected && !choosing && next?.preview)) {
+      if (previewLookup && (!samePreviewSource(next, previewLookup) ||
+          previewContinuation?.app && next.preview?.parent_app !== previewContinuation.app)) {
+        pause("Could not confirm the preview for this commit.");
+        return;
+      }
+      receivePreview(next);
+      return;
+    }
+    if (!selected && !choosing && next?.repo && ["waiting_for_preview", "choose_preview", "not_found"].includes(next.status)) {
+      renderPreviewLookup(next);
+      return;
+    }
+    if (!selected && ["choose_rebuild", "not_found"].includes(next?.status) && Array.isArray(next.choices)) {
+      renderChoices(next);
+      return;
+    }
+    if (choosing && !openingChoice) return;
+    if (!isID(next?.id) || !isID(next.original_deployment_id) ||
+        !/^[a-f0-9]{40}$/.test(next.commit_sha) ||
+        !/^[a-z0-9][a-z0-9-]*$/.test(next.app) ||
+        typeof next.observation?.phase !== "string" || typeof next.observation.terminal !== "boolean" ||
+        (next.deployment_id && !isID(next.deployment_id)) || (next.build_id && !isID(next.build_id)) ||
+        (next.status === "accepted" && (!next.deployment_id || !next.build_id)) ||
+        (selected && (selected.id !== next.id || selected.original_deployment_id !== next.original_deployment_id ||
+          selected.app !== next.app || selected.commit_sha !== next.commit_sha ||
+          (selected.deployment_id && selected.deployment_id !== next.deployment_id) ||
+          (selected.build_id && selected.build_id !== next.build_id)))) {
+      pause("Could not confirm the exact rebuild. Refresh the saved receipt.");
+      return;
+    }
+    selected = next;
+    choosing = null;
+    node("choices").hidden = true;
+    node("choices").replaceChildren();
+    refreshAllowed = true;
+    render();
+    schedule();
+  }
+
+  function receivePreview(next) {
+    const p = next?.preview;
+    const slug = /^[a-z0-9][a-z0-9-]*$/;
+    const check = p?.verification;
+    let link;
+    try { link = new URL(next?.source_url); } catch {}
+    const exactPath = "/dashboard/apps/" + p?.preview_app + "/deployments/" + p?.deployment_id;
+    const valid = next?.status === "preview_release" && p && slug.test(p.parent_app) && Number.isInteger(p.pr_number) && p.pr_number > 0 &&
+      p.preview_app === "pr-" + p.pr_number + "-" + p.parent_app && isID(p.parent_app_id) && isID(p.preview_app_id) &&
+      isID(p.deployment_id) && /^[a-f0-9]{40}$/.test(p.commit_sha) && /^[a-z_]+$/.test(p.status) &&
+      (!p.build_id || isID(p.build_id)) && link?.protocol === "https:" && !link.username && !link.password && !link.search &&
+      (link.pathname === exactPath && ["", "#preview-response"].includes(link.hash) ||
+        link.pathname === "/dashboard/releases/" + p.deployment_id && !link.hash) &&
+      (!check || check.deployment_id === p.deployment_id && check.commit_sha === p.commit_sha &&
+        check.root_slug === p.preview_app && Number.isInteger(check.http_status) && check.http_status >= 200 && check.http_status <= 599);
+    if (!valid || previewRelease && (previewRelease.source_url !== next.source_url ||
+        ["parent_app_id", "preview_app_id", "deployment_id", "commit_sha"].some(key => previewRelease.preview[key] !== p[key]))) {
+      pause("Could not confirm the exact preview. Refresh the linked deployment.");
+      return;
+    }
+    previewRelease = next;
+    previewLookup = previewContinuation = null;
+    node("choices").hidden = true;
+    node("choices").replaceChildren();
+    refreshAllowed = true;
+    node("title").textContent = "Preview release";
+    node("phase").textContent = {live: "Live", superseded: "Superseded", failed: "Failed", cancelled: "Cancelled"}[p.status] || pretty(p.status);
+    node("details").hidden = false;
+    node("app").textContent = p.preview_app + " · PR #" + p.pr_number;
+    node("commit").textContent = p.commit_sha;
+    field("deployment", p.deployment_id);
+    field("build", [p.build_id, pretty(p.build_status)].filter(Boolean).join(" · "));
+    node("http-label").textContent = "Recorded response";
+    field("http", check ? ["GET", check.checked_path, "· HTTP " + check.http_status].filter(Boolean).join(" ") : "");
+    renderPreviewFailure(next);
+    renderPreviewBuildLogs(next);
+    const action = next.inspect_preview;
+    const canTest = p.status === "live" && capabilities.serverTools && action?.tool === "gregale_inspect_preview" &&
+      action.arguments?.url === next.source_url;
+    routeTarget = canTest ? next.source_url : null;
+    node("preview-route").hidden = !canTest;
+    if (!canTest) clearRouteResult();
+    node("preview-route-comparison").hidden = !comparisonBase || next.verify_route_tool !== "gregale_verify_preview_route";
+    const path = node("preview-route-path");
+    if (canTest && !path.value && check?.checked_path?.startsWith("/")) path.value = check.checked_path;
+    node("release").href = link.href;
+    node("release").hidden = false;
+    node("refresh").hidden = !capabilities.serverTools;
+    notice("");
+    schedule();
+  }
+
+  function failureField(id, value) {
+    const el = node("preview-failure-" + id);
+    el.textContent = value;
+    el.hidden = !value;
+  }
+
+  function renderPreviewFailure(result) {
+    const p = result.preview;
+    const check = p.verification;
+    const failed = check?.verified === false && check.http_status >= 300;
+    const lookup = p.failure_request;
+    const action = result.diagnose_failure;
+    const keys = ["app", "workload_app", "deployment_id", "request_id"];
+    const available = failed && capabilities.serverTools && lookup?.app === p.parent_app && lookup.workload_app === p.parent_app &&
+      lookup.deployment_id === p.deployment_id && /^[a-f0-9]{32}$/.test(lookup.request_id) && Object.keys(lookup).length === keys.length &&
+      action?.tool === "gregale_get_preview_request_evidence" && action.arguments && Object.keys(action.arguments).length === keys.length &&
+      keys.every(key => lookup[key] === action.arguments[key]);
+    node("preview-failure").hidden = !failed;
+    node("preview-failure-read").hidden = !available;
+    if (available && previewFailure?.lookup.request_id === lookup.request_id && previewFailure.httpStatus === check.http_status) return;
+    previewFailure = available ? {lookup, appID: p.parent_app_id, commit: p.commit_sha, httpStatus: check.http_status} : null;
+    failureField("status", failed && !available ? "Request evidence unavailable." : "");
+    failureField("logs", "");
+  }
+
+  async function readPreviewFailure() {
+    const failure = previewFailure;
+    if (!failure || failurePending) return;
+    failurePending = node("preview-failure-read").disabled = true;
+    failureField("status", "Reading the original request evidence…");
+    failureField("logs", "");
+    try {
+      const response = await request("tools/call", {name: "gregale_get_preview_request_evidence", arguments: failure.lookup});
+      if (!connected || previewFailure !== failure) return;
+      const result = getValue(response);
+      if (response?.isError) {
+        failureField("status", "The original request evidence is unavailable or has expired.");
+        return;
+      }
+      const lookup = failure.lookup;
+      if (!result || Object.keys(lookup).some(key => result[key] !== lookup[key]) ||
+          result.app_id !== failure.appID || result.workload_app_id !== failure.appID || result.commit_sha !== failure.commit ||
+          result.http_status !== failure.httpStatus || result.method !== "GET" ||
+          !["available", "empty", "unavailable"].includes(result.logs_status) ||
+          !Array.isArray(result.logs) || result.logs.some(line => typeof line?.message !== "string")) throw new Error();
+      const logStatus = {available: "Runtime logs", empty: "No correlated runtime logs", unavailable: "Runtime logs unavailable"}[result.logs_status];
+      failureField("status", "Request " + lookup.request_id + " · " + logStatus + (result.logs_truncated ? " (truncated)" : ""));
+      if (result.logs_status === "available") failureField("logs", result.logs.map(line => line.message).join("\n"));
+    } catch {
+      if (connected && previewFailure === failure) failureField("status", "Could not confirm the original request evidence.");
+    } finally {
+      failurePending = node("preview-failure-read").disabled = false;
+    }
+  }
+
+  function logSequence(seq) {
+    return typeof seq === "string" && /^(0|[1-9][0-9]{0,18})$/.test(seq);
+  }
+
+  function exactBuildLogAction(action, url, build, after) {
+    const args = action?.arguments;
+    return action?.tool === "gregale_open_release" && args?.url === url &&
+      args.build_id === build && args.after_seq === after;
+  }
+
+  function previewTerminal(p) {
+    return ["live", "failed", "superseded", "cancelled", "deleted"].includes(p.status);
+  }
+
+  function renderPreviewBuildLogs(result) {
+    const {preview: p, build_logs_next: next} = result;
+    const box = node("preview-logs");
+    const status = node("preview-log-status");
+    const lines = node("preview-log-lines");
+    const page = p.build_log_page;
+    if (!previewLogs && page && isID(page.build_id) && logSequence(page.after_seq)) {
+      previewLogs = {build: page.build_id, after: page.after_seq, next: null, lines: [], dropped: 0, started: false, more: false, warning: ""};
+    } else if (!previewLogs && capabilities.serverTools && p.build_id && exactBuildLogAction(next, result.source_url, p.build_id, "0")) {
+      previewLogs = {build: p.build_id, after: "0", next, lines: [], dropped: 0, started: false, more: false, warning: ""};
+    }
+    if (!previewLogs) {
+      const excerpt = p.build_logs?.lines;
+      const show = p.build_id && Array.isArray(excerpt) && excerpt.length > 0 && excerpt.every(line => typeof line === "string");
+      box.hidden = !show;
+      box.querySelector("summary").textContent = p.build_logs?.truncated ? "Build log excerpt" : "Build logs";
+      lines.textContent = show ? excerpt.join("\n") : "";
+      status.hidden = true;
+      return;
+    }
+    const log = previewLogs;
+    if (page) {
+      if (!applyPreviewBuildLogPage(result, log, page)) {
+        log.warning = "Could not confirm this build log page.";
+        log.next = null;
+        log.more = false;
+      }
+    } else if (p.build_id !== log.build) {
+      log.warning = "Build logs are unavailable for the selected build.";
+      log.next = null;
+      log.more = false;
+    }
+    box.hidden = false;
+    box.querySelector("summary").textContent = "Build logs";
+    lines.textContent = log.lines.join("\n");
+    status.textContent = log.warning || (!log.lines.length ?
+      (log.started && previewTerminal(p) ? "No new build output." : "Waiting for build output.") :
+      log.dropped ? "Showing the latest 500 lines in this card." : "");
+    status.hidden = !status.textContent;
+  }
+
+  function applyPreviewBuildLogPage(result, log, page) {
+    if (page.build_id !== log.build || !logSequence(page.after_seq) || !logSequence(page.next_after_seq) ||
+        !Array.isArray(page.lines) || page.lines.length > 16 || typeof page.more !== "boolean") return false;
+    if (BigInt(page.after_seq) < BigInt(log.after)) {
+      // The host may deliver both a tool result notification and the response
+      // for the same poll. The later copy must leave the cursor untouched.
+      return BigInt(page.next_after_seq) <= BigInt(log.after);
+    }
+    if (page.after_seq !== log.after) return false;
+    if (page.status === "unavailable" && !page.lines.length && !page.more && page.next_after_seq === log.after) {
+      log.started = true;
+      log.more = false;
+      log.next = null;
+      log.warning = "Build logs are unavailable for the selected build.";
+      return true;
+    }
+    if (page.status !== "available" || result.preview.build_id !== log.build ||
+        (page.more && page.lines.length !== 16) ||
+        !exactBuildLogAction(result.build_logs_next, result.source_url, log.build, page.next_after_seq)) return false;
+    let after = log.after;
+    for (const line of page.lines) {
+      if (!line || !logSequence(line.seq) || BigInt(line.seq) <= BigInt(after) || typeof line.line !== "string") return false;
+      after = line.seq;
+    }
+    if (after !== page.next_after_seq) return false;
+    log.started = true;
+    log.after = after;
+    log.more = page.more;
+    log.warning = "";
+    log.next = result.build_logs_next;
+    log.lines.push(...page.lines.map(line => line.line + (line.truncated ? "…" : "")));
+    if (log.lines.length > 500) {
+      log.dropped += log.lines.length - 500;
+      log.lines = log.lines.slice(-500);
+    }
+    return true;
+  }
+
+  function samePreviewSource(result, source) {
+    return result?.repo === source.repo && result?.commit_sha === source.commit_sha;
+  }
+
+  function renderPreviewLookup(next) {
+    const slug = /^[a-z0-9][a-z0-9-]*$/;
+    if (!/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/.test(next.repo) || !/^[a-f0-9]{40}$/.test(next.commit_sha) ||
+        (previewLookup && !samePreviewSource(next, previewLookup))) {
+      pause("Could not confirm the preview commit.");
+      return;
+    }
+    const resume = next.next?.arguments;
+    const waiting = next.status === "waiting_for_preview";
+    const choices = next.preview_choices || [];
+    if ((waiting && (next.next?.tool !== "gregale_open_release" || !samePreviewSource(resume, next) ||
+        resume.deployment_id || (resume.app && !slug.test(resume.app)) ||
+        (previewContinuation?.app && resume.app !== previewContinuation.app))) ||
+        !Array.isArray(choices) || choices.length > 20 || choices.some(c => !slug.test(c.app) ||
+          !isID(c.app_id) || !isID(c.deployment_id) || !Number.isInteger(c.pr_number) || c.pr_number < 1 ||
+          (previewContinuation?.app && c.app !== previewContinuation.app) || typeof c.status !== "string")) {
+      pause("Could not confirm the preview lookup.");
+      return;
+    }
+    previewLookup = next;
+    previewContinuation = waiting ? {repo: next.repo, commit_sha: next.commit_sha, ...(resume.app ? {app: resume.app} : {})} : null;
+    refreshAllowed = true;
+    node("title").textContent = "Preview release";
+    node("phase").textContent = waiting ? "Waiting for preview" : next.status === "choose_preview" ? "Choose a preview" : "Preview unavailable";
+    node("details").hidden = false;
+    node("app").textContent = next.repo;
+    node("commit").textContent = next.commit_sha;
+    node("refresh").hidden = !waiting || !capabilities.serverTools;
+    const list = node("choices");
+    list.replaceChildren();
+    list.hidden = choices.length === 0;
+    for (const choice of choices) {
+      const item = document.createElement("li");
+      const title = [choice.app, "PR #" + choice.pr_number, pretty(choice.status), choice.deployment_id].join(" · ");
+      if (capabilities.serverTools) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = title;
+        button.addEventListener("click", () => openPreviewChoice(choice, next));
+        item.append(button);
+      } else {
+        item.textContent = title;
+      }
+      list.append(item);
+    }
+    notice(next.more ? "More previews match. Narrow the lookup by app." : "");
+    schedule();
+  }
+
+  async function openPreviewChoice(choice, before) {
+    if (openingChoice || previewLookup !== before || !capabilities.serverTools) return;
+    openingChoice = true;
+    for (const button of node("choices").querySelectorAll("button")) button.disabled = true;
+    try {
+      const result = await request("tools/call", {name: "gregale_open_release", arguments: {
+        repo: before.repo, commit_sha: before.commit_sha, app: choice.app, deployment_id: choice.deployment_id,
+      }});
+      if (!connected || previewLookup !== before) return;
+      const next = getValue(result);
+      if (!samePreviewSource(next, before) || next.preview?.deployment_id !== choice.deployment_id ||
+          next.preview?.parent_app !== choice.app || next.preview?.parent_app_id !== choice.app_id ||
+          next.preview?.pr_number !== choice.pr_number || next.preview?.commit_sha !== before.commit_sha) throw new Error();
+      receive(result);
+    } catch {
+      if (connected && previewLookup === before) notice("Could not open this preview. Try the selected deployment again.");
+    } finally {
+      openingChoice = false;
+      for (const button of node("choices").querySelectorAll("button")) button.disabled = false;
+    }
+  }
+
+  function routeField(id, value) {
+    const el = node("preview-route-" + id);
+    el.textContent = value;
+    el.hidden = !value;
+  }
+
+  function clearRouteResult() {
+    routeField("status", "");
+    routeField("body", "");
+    routeField("evidence", "");
+    const link = node("preview-route-evidence-link");
+    link.removeAttribute("href");
+    link.hidden = true;
+  }
+
+  function routeEvidenceLink(raw, target, lookup) {
+    if (typeof raw !== "string" || raw.includes("#")) return null;
+    try {
+      const link = new URL(raw);
+      const params = link.searchParams;
+      if (link.protocol === "https:" && !link.username && !link.password && link.origin === new URL(target).origin &&
+          link.pathname === "/dashboard/apps/" + lookup.app + "/preview-requests/" + lookup.request_id &&
+          params.size === 2 && params.get("deployment_id") === lookup.deployment_id && params.get("workload_app") === lookup.workload_app) {
+        return link.href;
+      }
+    } catch {}
+    return null;
+  }
+
+  function clearComparison() {
+    comparisonBase = null;
+    const panel = node("preview-route-comparison");
+    panel.hidden = true;
+    panel.open = false;
+    node("preview-route-comparison-base").textContent = "";
+    node("preview-route-comparison-target").value = "";
+    clearComparisonResult();
+  }
+
+  function clearComparisonResult() {
+    const link = node("preview-route-comparison-link");
+    link.removeAttribute("href");
+    link.hidden = true;
+    routeField("comparison-status", "");
+  }
+
+  function comparisonLink(raw, base, after) {
+    if (typeof raw !== "string" || raw.includes("#")) return null;
+    try {
+      const link = new URL(raw);
+      const params = link.searchParams;
+      if (link.origin === new URL(base.evidenceURL).origin && !link.username && !link.password &&
+          link.pathname === "/dashboard/apps/" + base.lookup.app + "/preview-request-comparisons/" +
+            base.lookup.request_id + "/" + after.request_id &&
+          params.size === 3 && params.get("before_deployment") === base.lookup.deployment_id &&
+          params.get("after_deployment") === after.deployment_id && params.get("workload_app") === base.lookup.workload_app) {
+        return link.href;
+      }
+    } catch {}
+    return null;
+  }
+
+  async function verifyRoute() {
+    const base = comparisonBase;
+    const tool = previewRelease?.verify_route_tool;
+    if (!base || comparisonPending || tool !== "gregale_verify_preview_route") return;
+    clearComparisonResult();
+    let target, deployment;
+    try {
+      target = new URL(node("preview-route-comparison-target").value.trim());
+      const parts = target.pathname.split("/");
+      const exactPreview = parts.length === 6 && parts[1] === "dashboard" && parts[2] === "apps" &&
+        /^pr-[0-9]+-[a-z0-9-]+$/.test(parts[3]) && parts[4] === "deployments" && ["", "#preview-response"].includes(target.hash);
+      const exactRelease = parts.length === 4 && parts[1] === "dashboard" && parts[2] === "releases" && !target.hash;
+      deployment = exactPreview ? parts[5] : exactRelease ? parts[3] : null;
+      if (target.origin !== new URL(base.evidenceURL).origin || target.username || target.password || target.search ||
+          !isID(deployment) || deployment === base.lookup.deployment_id) throw new Error();
+    } catch {
+      routeField("comparison-status", "Enter the dashboard link for a different exact preview release.");
+      return;
+    }
+    comparisonPending = node("preview-route-comparison-run").disabled = true;
+    routeField("comparison-status", "Running the same GET on the selected release…");
+    try {
+      const response = await request("tools/call", {name: tool, arguments: {evidence_url: base.evidenceURL, target_url: target.href, path: base.path}});
+      if (!connected || comparisonBase !== base) return;
+      const result = getPayload(response);
+      if (response?.isError) {
+        routeField("comparison-status", result?.message || "Could not verify the selected release.");
+        return;
+      }
+      const before = result?.before;
+      const after = result?.after;
+      if (before?.request_id !== base.lookup.request_id || before.deployment_id !== base.lookup.deployment_id ||
+          before.commit_sha !== base.commit || before.http_status !== base.status || before.evidence_url !== base.evidenceURL ||
+          !after || after.app !== base.lookup.app || after.workload_app !== base.lookup.workload_app ||
+          after.deployment_id.replaceAll("-", "") !== deployment.replaceAll("-", "") || !/^[a-f0-9]{32}$/.test(after.request_id) ||
+          !/^[a-f0-9]{40}$/.test(after.commit_sha) || !Number.isInteger(after.http_status) || after.http_status < 200 || after.http_status > 599 ||
+          result.recovered !== (after.http_status < 300) || !routeEvidenceLink(after.evidence_url, target.href, after)) throw new Error();
+      const url = comparisonLink(result.comparison_url, base, after);
+      if (!url) throw new Error();
+      routeField("comparison-status", "HTTP " + before.http_status + " → HTTP " + after.http_status);
+      const link = node("preview-route-comparison-link");
+      link.href = url;
+      link.hidden = false;
+    } catch {
+      if (connected && comparisonBase === base) routeField("comparison-status", "Could not confirm the request comparison.");
+    } finally {
+      comparisonPending = node("preview-route-comparison-run").disabled = false;
+    }
+  }
+
+  async function testRoute() {
+    if (!routeTarget || routePending || comparisonPending) return;
+    const url = routeTarget;
+    const release = previewRelease.preview;
+    const path = node("preview-route-path").value.trim();
+    const method = node("preview-route-method").value;
+    const trace = node("preview-route-trace").checked;
+    clearRouteResult();
+    clearComparison();
+    if (!path.startsWith("/") || path.startsWith("//") || /[#\\\u0000-\u001f\u007f]/.test(path)) {
+      routeField("status", "Enter an app-relative path such as /catalog.");
+      return;
+    }
+    routePending = node("preview-route-run").disabled = true;
+    routeField("status", "Running " + method + " " + path + "…");
+    try {
+      const response = await request("tools/call", {name: "gregale_inspect_preview", arguments: {url, path, method, trace}});
+      if (!connected || routeTarget !== url) return;
+      const value = getPayload(response);
+      if (response?.isError) {
+        routeField("status", ["preview_request_unavailable", "deployment_check_target_changed"].includes(value?.code) ?
+          "The linked preview release is no longer serving." : value?.message || "Could not run the request.");
+        return;
+      }
+      if (value?.deployment_id !== release.deployment_id || value.commit_sha !== release.commit_sha ||
+          value.method !== method || value.path !== path || !Number.isInteger(value.http_status) ||
+          value.http_status < 200 || value.http_status > 599 || typeof value.body !== "string") {
+        routeField("status", "Could not confirm that the response came from this release.");
+        return;
+      }
+      routeField("status", method + " " + path + " · HTTP " + value.http_status + " · " + value.deployment_id +
+        (value.body_truncated ? " · Response truncated" : ""));
+      routeField("body", value.body);
+      const diagnostic = value.trace;
+      const lookup = diagnostic?.lookup;
+      if (trace && /^[a-f0-9]{32}$/.test(diagnostic?.request_id)) {
+        const slug = /^[a-z0-9][a-z0-9-]*$/;
+        const exact = diagnostic.status === "captured" && lookup?.request_id === diagnostic.request_id && lookup.deployment_id === release.deployment_id &&
+          typeof lookup.app === "string" && slug.test(lookup.app) && lookup.app === value.recheck?.app &&
+          typeof lookup.workload_app === "string" && slug.test(lookup.workload_app) && lookup.workload_app === value.workload_app;
+        const evidenceURL = exact && routeEvidenceLink(diagnostic.evidence_url, url, lookup);
+        if (evidenceURL) {
+          const link = node("preview-route-evidence-link");
+          link.href = evidenceURL;
+          link.hidden = false;
+          if (method === "GET" && value.http_status >= 400 && previewRelease.verify_route_tool === "gregale_verify_preview_route") {
+            comparisonBase = {path, lookup, evidenceURL, commit: release.commit_sha, status: value.http_status};
+            node("preview-route-comparison-base").textContent = "GET " + path + " · " + lookup.workload_app + " · HTTP " + value.http_status;
+            node("preview-route-comparison").hidden = false;
+          }
+          return;
+        }
+        const command = exact ?
+          "gregale preview trace " + lookup.request_id + " --app " + lookup.app +
+            " --workload-app " + lookup.workload_app + " --deployment " + lookup.deployment_id : "Request " + diagnostic.request_id;
+        routeField("evidence", command);
+      }
+    } catch {
+      if (connected && routeTarget === url) routeField("status", "Could not confirm the request result.");
+    } finally {
+      routePending = node("preview-route-run").disabled = false;
+    }
+  }
+
+  function renderChoices(result) {
+    const list = node("choices");
+    list.replaceChildren();
+    list.hidden = true;
+    if (result.status === "not_found") {
+      choosing = null;
+      node("phase").textContent = "No matching release";
+      notice("No accessible release matched this link.");
+      return;
+    }
+    if (typeof result.source_url !== "string" || result.choices.length > 20 ||
+        result.choices.some(choice => !isID(choice.rebuild_id) || !isID(choice.original_deployment_id) ||
+          !/^[a-z0-9][a-z0-9-]*$/.test(choice.app) || !/^[a-f0-9]{40}$/.test(choice.commit_sha) ||
+          (choice.deployment_id && !isID(choice.deployment_id)) || (choice.build_id && !isID(choice.build_id)) ||
+          typeof choice.status !== "string" || !["reuse", "bypass"].includes(choice.cache_mode))) {
+      pause("Could not confirm the rebuild choices.");
+      return;
+    }
+    choosing = result;
+    clearTimeout(timer);
+    node("phase").textContent = "Choose a rebuild";
+    node("details").hidden = true;
+    node("refresh").hidden = true;
+    node("release").hidden = true;
+    showPromotion(null, false);
+    notice(result.more ? "More rebuilds match. Use an exact release link or select a rebuild below." : "");
+    for (const choice of result.choices) {
+      const item = document.createElement("li");
+      const title = [choice.app, pretty(choice.build_status || choice.status), choice.cache_mode,
+        choice.build_id ? "Build " + choice.build_id : "Rebuild " + choice.rebuild_id].join(" · ");
+      if (capabilities.serverTools) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = title;
+        button.addEventListener("click", () => openChoice(choice, result));
+        item.append(button);
+      } else {
+        item.textContent = title;
+      }
+      list.append(item);
+    }
+    list.hidden = false;
+  }
+
+  async function openChoice(choice, before) {
+    if (openingChoice || choosing !== before || !capabilities.serverTools) return;
+    openingChoice = true;
+    for (const button of node("choices").querySelectorAll("button")) button.disabled = true;
+    try {
+      const result = await request("tools/call", {name: "gregale_open_release",
+        arguments: {url: before.source_url, rebuild_id: choice.rebuild_id}});
+      if (!connected || choosing !== before) return;
+      const next = getValue(result);
+      if (next?.id !== choice.rebuild_id || next.original_deployment_id !== choice.original_deployment_id ||
+          next.app !== choice.app || next.commit_sha !== choice.commit_sha ||
+          (choice.deployment_id && next.deployment_id !== choice.deployment_id) ||
+          (choice.build_id && next.build_id !== choice.build_id) || typeof next.observation?.phase !== "string" ||
+          typeof next.observation.terminal !== "boolean") throw new Error();
+      receive(result);
+    } catch {
+      if (connected && choosing === before) notice("Could not open this rebuild. Choose an attempt or try again.");
+    } finally {
+      openingChoice = false;
+      for (const button of node("choices").querySelectorAll("button")) button.disabled = false;
+    }
+  }
+
+  function pause(message) {
+    refreshAllowed = false;
+    clearTimeout(timer);
+    choosing = null;
+    node("choices").hidden = true;
+    node("phase").textContent = "Status unavailable";
+    node("details").hidden = true;
+    node("preview-logs").hidden = true;
+    node("preview-log-lines").textContent = "";
+    routeTarget = null;
+    node("preview-route").hidden = true;
+    clearRouteResult();
+    clearComparison();
+    node("release").hidden = true;
+    showPromotion(null, false);
+    notice(message);
+  }
+
+  function notice(message) {
+    node("message").textContent = message || "";
+    node("message").hidden = !message;
+  }
+
+  function field(id, value) {
+    node(id).textContent = value || "";
+    node(id).hidden = node(id + "-label").hidden = !value;
+  }
+
+  function pretty(value) {
+    return String(value || "").replace(/_/g, " ");
+  }
+
+  function render() {
+    const view = selected.observation;
+    const names = {
+      planned: "Review saved", submitting: "Submitting rebuild", resume_available: "Submission can be resumed",
+      expired: "Review expired", building: "Building release", checking: "Running staged checks",
+      failed: "Rebuild failed", blocked: "Staged check blocked", awaiting_approval: "Awaiting approval",
+      verified: "Staged release verified", cancelled: "Cancelled", superseded: "Superseded",
+    };
+    node("phase").textContent = names[view.phase] || pretty(view.phase);
+    node("details").hidden = false;
+    node("app").textContent = selected.app;
+    node("commit").textContent = selected.commit_sha;
+    field("deployment", selected.deployment_id);
+    field("build", [selected.build_id, pretty(selected.build_status)].filter(Boolean).join(" · "));
+    field("cache", [pretty(selected.cache_mode), pretty(selected.build_cache_status)].filter(Boolean).join(" · "));
+    field("step", view.phase === "verified" ? "" :
+      [pretty(view.stage), view.failed_step ? "Failed · " + view.failed_step : view.step].filter(Boolean).join(" · "));
+    const check = view.http_check?.deployment_id === selected.deployment_id ? view.http_check : null;
+    field("http", check ? "GET " + check.path + " · HTTP " + check.http_status + " · " + pretty(check.status) : "");
+    field("check", view.blocker ? [view.blocker.name || pretty(view.blocker.kind), pretty(view.blocker.status)].join(" · ") : "");
+    notice(view.message);
+    const link = node("release");
+    link.hidden = true;
+    try {
+      const u = new URL(view.release_url);
+      if (isID(selected.deployment_id) && u.protocol === "https:" && !u.username && !u.password &&
+          u.pathname === "/dashboard/releases/" + selected.deployment_id && !u.search && !u.hash) {
+        link.href = u.href;
+        link.hidden = false;
+      }
+    } catch {}
+    node("refresh").hidden = !capabilities.serverTools;
+    showPromotion(selected, capabilities.serverTools);
+  }
+
+  function schedule() {
+    clearTimeout(timer);
+    const logsPending = previewLogs?.next && (!previewLogs.started || previewLogs.more);
+    const needsRefresh = logsPending || previewContinuation || (previewRelease ? !previewTerminal(previewRelease.preview) :
+      selected && (!selected.observation.terminal || rollbackInProgress(selected) || repairVerificationInProgress(selected)));
+    if (connected && refreshAllowed && needsRefresh &&
+        !refreshing && !document.hidden && capabilities.serverTools) timer = setTimeout(refresh, logsPending ? 400 : 4000);
+  }
+
+  async function refresh() {
+    if (!connected || !(selected || previewRelease || previewContinuation) || refreshing || !capabilities.serverTools) return;
+    clearTimeout(timer);
+    refreshing = true;
+    node("refresh").disabled = true;
+    try {
+      const input = previewLogs?.next ? {name: previewLogs.next.tool, arguments: previewLogs.next.arguments} :
+        previewContinuation ? {name: "gregale_open_release", arguments: previewContinuation} :
+        previewRelease ? {name: "gregale_open_release", arguments: {url: previewRelease.source_url}} :
+        {name: "gregale_get_deployment_rebuild", arguments: {app: selected.app, deployment_id: selected.original_deployment_id, rebuild_id: selected.id}};
+      const result = await request("tools/call", input);
+      if (connected) receive(result);
+    } catch {
+      if (connected) pause("Could not refresh the release. Try again.");
+    } finally {
+      refreshing = false;
+      node("refresh").disabled = false;
+      schedule();
+    }
+  }
+
+  function theme(context) {
+    if (context?.theme === "light" || context?.theme === "dark") document.documentElement.dataset.theme = context.theme;
+  }
+
+  window.addEventListener("message", event => {
+    if (event.source !== window.parent || (parentOrigin !== null && event.origin !== parentOrigin)) return;
+    const message = event.data;
+    if (message?.jsonrpc !== "2.0") return;
+    const call = pending.get(message.id);
+    if (call && !message.method) {
+      if (parentOrigin === null) parentOrigin = event.origin;
+      pending.delete(message.id);
+      clearTimeout(call.timeout);
+      if (message.error) call.reject(new Error("The host refused the request"));
+      else call.resolve(message.result);
+      return;
+    }
+    if (!connected) return;
+    switch (message.method) {
+      case "ui/notifications/tool-result": {
+        if (openingChoice) break;
+        const value = getValue(message.params);
+        if (previewRelease && (value?.recheck || value?.comparison_url || value?.request_id && value?.logs_status ||
+            (routePending || comparisonPending || failurePending) && message.params?.isError)) break;
+        if (!value?.plan_id && !value?.serving_verification && value?.schema_version !== rebuildIncidentSchema && !isRebuildPreviewVerification(value) &&
+            !(promotionCalls && message.params?.isError)) receive(message.params);
+        break;
+      }
+      case "ui/notifications/tool-cancelled":
+        if (!promotionCalls && !routePending && !comparisonPending && !failurePending) pause("Rebuild status read cancelled.");
+        break;
+      case "ui/notifications/host-context-changed":
+        theme(message.params);
+        break;
+      case "ui/resource-teardown":
+        connected = false;
+        clearTimeout(timer);
+        resize?.disconnect();
+        for (const item of pending.values()) {
+          clearTimeout(item.timeout);
+          item.reject(new Error("Rebuild card closed"));
+        }
+        pending.clear();
+        if (message.id != null) send({id: message.id, result: {}});
+        break;
+    }
+  });
+
+  document.addEventListener("visibilitychange", schedule);
+  node("refresh").addEventListener("click", refresh);
+  node("preview-failure-read").addEventListener("click", readPreviewFailure);
+  node("preview-route-run").addEventListener("click", testRoute);
+  node("preview-route-comparison-run").addEventListener("click", verifyRoute);
+  node("preview-route-path").addEventListener("keydown", event => {
+    if (event.key === "Enter") void testRoute();
+  });
+  async function openLink(event) {
+    if (!capabilities.openLinks) return;
+    event.preventDefault();
+    try {
+      const result = await request("ui/open-link", {url: event.currentTarget.href});
+      if (result?.isError) throw new Error();
+    } catch { notice("The link could not be opened."); }
+  }
+  node("release").addEventListener("click", openLink);
+  node("preview-route-evidence-link").addEventListener("click", openLink);
+  node("preview-route-comparison-link").addEventListener("click", openLink);
+
+  if (window.parent !== window) {
+    request("ui/initialize", {protocolVersion, appInfo: {name: "Gregale rebuild status", version: "1.0.0"}, appCapabilities: {}})
+      .then(result => {
+        if (result?.protocolVersion !== protocolVersion) throw new Error();
+        capabilities = result.hostCapabilities ?? {};
+        theme(result.hostContext);
+        connected = true;
+        send({method: "ui/notifications/initialized", params: {}});
+        if (typeof ResizeObserver !== "undefined") {
+          resize = new ResizeObserver(() => send({method: "ui/notifications/size-changed",
+            params: {height: Math.ceil(document.body.getBoundingClientRect().height)}}));
+          resize.observe(document.body);
+        }
+      }).catch(() => pause("The host could not open the rebuild card."));
+  }
+})();
+</script>
+</body>
+</html>

@@ -288,6 +288,12 @@ func bindingPromotionWriteProblem(err error, report api.BindingCheckReport, expi
 		return bindingPromotionProblem("bindings_check_changed", "Bindings check changed", finding.Message, report)
 	case errors.Is(err, state.ErrTrafficServingChanged):
 		return api.ErrTrafficServingChanged()
+	case errors.Is(err, state.ErrStagedGitHubCheckRequired):
+		return stagedGitHubCheckProblem("Refresh the release and retry promotion after its required job passes.")
+	case errors.Is(err, state.ErrDeploymentCheckPolicyChanged):
+		return deploymentCheckPolicyChangedProblem()
+	case errors.Is(err, state.ErrStagedBrowserCheckRequired):
+		return stagedBrowserGateProblem("The exact staged deployment must pass its browser check before it receives traffic.")
 	case errors.Is(err, state.ErrTrafficChangeDuringCanary):
 		return api.ErrTrafficChangeDuringCanary()
 	case errors.Is(err, state.ErrDeploymentNotLive):

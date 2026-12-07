@@ -72,13 +72,22 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 
 Get your first app live with a few guided prompts
 
-`gregale start [path]`
+`gregale start [path] [--name <SLUG>] [--resume <RUN_ID>] [--yes] [--check-path <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--name <SLUG>` | review a new app from one unlinked HTTP source directory |  |
+| `--resume <RUN_ID>` | continue the reviewed first deploy |  |
+| `--yes` | apply the reviewed run or retry its unchanged submission |  |
+| `--check-path <PATH>` | test an app-relative GET on the accepted deployment |  |
 
 Examples:
 
 ```sh
 gregale start
 gregale start ./my-api
+gregale --non-interactive --json start ./my-api --name my-api
+gregale --non-interactive --json start --resume RUN_ID --yes
 ```
 
 
@@ -783,7 +792,7 @@ Open the account dashboard in your browser
 
 Restore a previous deployment, or check an exact historical rollback
 
-`gregale rollback [<subcommand>] <slug> [--app <SLUG>] [--interactive] [--to <deployment_id|vN>] [--expected-current <deployment_id|vN>] [--reason <TEXT>] [--acknowledge-releases] [--restore-databases] [--wait] [--no-wait] [--timeout <duration>] [--poll-interval <duration>] [--json]`
+`gregale rollback [<subcommand>] <slug> [--app <SLUG>] [--interactive] [--to <deployment_id|vN>] [--expected-current <deployment_id|vN>] [--from-promotion <ATTEMPT_ID>] [--to-last-passing <DEPLOYMENT_ID>] [--from-incident <INCIDENT_ID>] [--from-comparison <COMPARISON_ID>] [--reason <TEXT>] [--yes] [--acknowledge-releases] [--restore-databases] [--wait] [--no-wait] [--timeout <duration>] [--poll-interval <duration>] [--json]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -791,7 +800,12 @@ Restore a previous deployment, or check an exact historical rollback
 | `--interactive` | choose and review a historical release, confirm, and follow rollback progress |  |
 | `--to <deployment_id|vN>` | target deployment id or vN revision (e.g. v41) |  |
 | `--expected-current <deployment_id|vN>` | exact completed serving deployment; requires --to |  |
-| `--reason <TEXT>` | one-line reason of at most 256 bytes; requires --expected-current |  |
+| `--from-promotion <ATTEMPT_ID>` | restore the exact predecessor recorded by this promotion and verify production |  |
+| `--to-last-passing <DEPLOYMENT_ID>` | restore the exact last passing deployment from production diagnosis, with --from-promotion |  |
+| `--from-incident <INCIDENT_ID>` | restore the production regression baseline and verify the recorded GET route |  |
+| `--from-comparison <COMPARISON_ID>` | restore the exact predecessor of a failed comparison repair and verify its original GET |  |
+| `--reason <TEXT>` | one-line reason of at most 256 bytes for a checked rollback |  |
+| `--yes` | confirm the reviewed rollback |  |
 | `--acknowledge-releases` | roll back even though release commands ran after the target last served; rollback does not undo them |  |
 | `--restore-databases` | also restore the managed database the crossed releases migrated, and move the app to that copy; the app pauses while it switches |  |
 | `--wait` | wait until the rollback completes (default for a plain rollback; a checked rollback waits only with this flag) |  |
@@ -809,6 +823,9 @@ gregale rollback my-api --to v41
 gregale rollback --app my-api --to v41
 gregale rollback my-api --to v41 --expected-current v42 --wait
 gregale rollback my-api --to v41 --restore-databases
+gregale release rollback --app my-api --from-promotion ATTEMPT_ID
+gregale release rollback --from-incident INCIDENT_ID
+gregale release rollback --app my-api --from-comparison COMPARISON_ID
 ```
 
 ### rollback status
@@ -1274,14 +1291,15 @@ gregale release logs v42 --app my-api
 
 ### release wait
 
-Wait until a deployment is live (or safe rollout completes)
+Wait for deployment readiness, rollout, or exact production verification
 
-`gregale release wait [--app <SLUG>] [--for <CONDITION>] [--rollout] [--progress] [--timeout <SECONDS|DURATION>] <id|vN|latest>`
+`gregale release wait [--app <SLUG>] [--for <CONDITION>] [--attempt <ID>] [--rollout] [--progress] [--timeout <SECONDS|DURATION>] <id|vN|latest>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <SLUG>` | app slug for vN or latest outside a linked project |  |
-| `--for <CONDITION>` | wait for a condition instead (Ready, Progressing, RolledOut; TYPE=True\|False\|Unknown); exits 0 holds, 1 terminal, 3 timeout, 4 not found (preview) |  |
+| `--for <CONDITION>` | wait for Ready, Progressing, RolledOut, or ProductionVerified; exits 0 holds, 1 terminal, 3 timeout, 4 not found |  |
+| `--attempt <ID>` | pin a promotion attempt when resuming ProductionVerified |  |
 | `--rollout` | wait for safe rollout to reach 100% traffic |  |
 | `--progress` | print rollout transitions while waiting (human output only) |  |
 | `--timeout <SECONDS|DURATION>` | maximum wait (seconds, or a duration such as 10m) |  |
@@ -1292,6 +1310,7 @@ Examples:
 gregale release wait <id|vN> --app my-api
 gregale release wait 00000000000000000000000000000001
 gregale release wait 00000000000000000000000000000001 --rollout --progress
+gregale release wait 00000000000000000000000000000001 --for ProductionVerified
 ```
 
 ### release verify
@@ -1407,6 +1426,164 @@ gregale release timeline v42 --app my-api
 gregale release timeline v42 --app my-api --json
 ```
 
+### release follow
+
+Follow a GitHub commit to its exact production or preview deployment
+
+`gregale release follow [--preview] [--repo <REPO>] [--logs] [--build-id <ID>] [--after-seq <SEQ>] [--app <SLUG>] [--commit <SHA>] [--branch <BRANCH>] [--release <ID>] [--run-id <ID>] [--run-attempt <N>] [--deploy-run-id <ID>] [--deploy-run-attempt <N>] [--no-wait] [--timeout <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--preview` | follow a GitHub pull request preview |  |
+| `--repo <REPO>` | GitHub repository for --preview (defaults to origin) |  |
+| `--logs` | follow exact preview build output |  |
+| `--build-id <ID>` | pinned build ID for --logs |  |
+| `--after-seq <SEQ>` | resume build output after this sequence |  |
+| `--app <SLUG>` | app slug (defaults to the linked app for production) |  |
+| `--commit <SHA>` | full commit SHA (defaults to local HEAD) |  |
+| `--branch <BRANCH>` | production push branch (defaults to the app&#39;s production branch) |  |
+| `--release <ID>` | resume with the exact deployment ID (also --deployment) |  |
+| `--run-id <ID>` | resume a GitHub Actions run with --run-attempt |  |
+| `--run-attempt <N>` | resume the exact attempt of --run-id |  |
+| `--deploy-run-id <ID>` | pin a downstream deploy run after selecting its CI run |  |
+| `--deploy-run-attempt <N>` | resume the exact attempt of --deploy-run-id |  |
+| `--no-wait` | read one snapshot |  |
+| `--timeout <DURATION>` | maximum wait (default 10m) |  |
+
+Examples:
+
+```sh
+gregale release follow
+gregale release follow --preview --logs
+gregale release follow --preview --repo owner/repo --commit SHA --no-wait
+```
+
+### release open
+
+Open a saved rebuild from a GitHub pull request or Gregale release URL.
+
+`gregale release open <url> [--rebuild <ID>] [--watch] [--timeout <DURATION>]`
+
+| Flag | Meaning |
+|---|---|
+| `--rebuild <ID>` | Choose one of the matching rebuilds. |
+| `--watch` | Follow the selected rebuild. |
+| `--timeout <DURATION>` | Set the maximum watch duration. Defaults to 10 minutes. |
+
+```sh
+gregale release open https://github.com/owner/repo/pull/42
+gregale release open RELEASE_URL --rebuild REBUILD_ID --watch
+```
+
+### release diagnose
+
+Read the exact failing request recorded by a production promotion
+
+`gregale release diagnose [--app <SLUG>] --from-promotion <ATTEMPT_ID> [--recheck <DEPLOYMENT_ID>] [--replay-id <UUID>] [--compare-with <DEPLOYMENT_ID>] [--comparison-id <UUID>] [--fixture-file <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--from-promotion <ATTEMPT_ID>` | original production promotion attempt | required |
+| `--recheck <DEPLOYMENT_ID>` | replay the recorded GET on the exact release with a missing check |  |
+| `--replay-id <UUID>` | read or retry an isolated replay by UUID |  |
+| `--compare-with <DEPLOYMENT_ID>` | compare the recheck with this exact last passing release |  |
+| `--comparison-id <UUID>` | read or retry an isolated comparison by UUID |  |
+| `--fixture-file <PATH>` | synthetic JSON fixture file for the isolated runtime |  |
+
+Examples:
+
+```sh
+gregale release diagnose --app my-api --from-promotion ATTEMPT_ID
+```
+
+### release repair
+
+Reproduce a production failure locally and verify the edited checkout
+
+`gregale release repair [--app <SLUG>] [--from-promotion <ATTEMPT_ID>] [--from-incident <INCIDENT_ID>] [--from-comparison <COMPARISON_ID>] --path <PATH> [--source <PATH>] [--fetch] [--env-file <PATH>] [--check-fix]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--from-promotion <ATTEMPT_ID>` | original production promotion attempt |  |
+| `--from-incident <INCIDENT_ID>` | original production regression incident |  |
+| `--from-comparison <COMPARISON_ID>` | completed isolated replay comparison |  |
+| `--path <PATH>` | separate repair checkout | required |
+| `--source <PATH>` | local source repository (defaults to the current checkout) |  |
+| `--fetch` | fetch the pinned commit from GitHub if it is unavailable locally |  |
+| `--env-file <PATH>` | file of local test values |  |
+| `--check-fix` | run the same HTTP check after editing and record the tested Git tree |  |
+
+Examples:
+
+```sh
+gregale release repair --from-incident INCIDENT_ID --path ../my-api-repair
+gregale release repair --app my-api --from-comparison COMPARISON_ID --path ../my-api-repair
+gregale release repair --app my-api --from-promotion ATTEMPT_ID --path ../my-api-repair
+gregale release repair --app my-api --from-promotion ATTEMPT_ID --path ../my-api-repair --check-fix
+```
+
+Choose one source with --from-incident, --from-promotion or --from-comparison. An incident identifies its app.
+
+### release submit-fix
+
+Review and open a draft PR from a locally verified production repair
+
+`gregale release submit-fix [--app <SLUG>] [--from-promotion <ATTEMPT_ID>] [--from-incident <INCIDENT_ID>] [--from-comparison <COMPARISON_ID>] [--path <PATH>] [--status] [--verify-preview <DEPLOYMENT_ID>] [--fix-commit <SHA|HEAD>] [--expected-base <SHA>] [--apply <HASH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--from-promotion <ATTEMPT_ID>` | original production promotion attempt |  |
+| `--from-incident <INCIDENT_ID>` | original production regression incident |  |
+| `--from-comparison <COMPARISON_ID>` | completed isolated replay comparison |  |
+| `--path <PATH>` | verified repair checkout for review or apply |  |
+| `--status` | recover a registered repair draft and its status |  |
+| `--verify-preview <DEPLOYMENT_ID>` | check the exact private preview using the saved fixture |  |
+| `--fix-commit <SHA|HEAD>` | full SHA of the committed fix or HEAD |  |
+| `--expected-base <SHA>` | production branch head from the reviewed plan |  |
+| `--apply <HASH>` | apply the exact reviewed plan hash |  |
+
+Examples:
+
+```sh
+gregale release submit-fix --from-incident INCIDENT_ID --path ../my-api-repair
+gregale release submit-fix --app my-api --from-promotion ATTEMPT_ID --path ../my-api-repair
+gregale release submit-fix --app my-api --from-comparison COMPARISON_ID --path ../my-api-repair
+gregale release submit-fix --app my-api --from-promotion ATTEMPT_ID --status
+gregale release submit-fix --app my-api --from-comparison COMPARISON_ID --status
+gregale release submit-fix --app my-api --from-comparison COMPARISON_ID --verify-preview DEPLOYMENT_ID
+```
+
+Choose one source with --from-incident, --from-promotion, or --from-comparison. Review a verified checkout with --path and apply the emitted command. Use --status to recover a registered promotion or comparison draft. For comparison repairs, verify the exact deployment with --verify-preview.
+
+### release verify-fix
+
+Follow an exact repair PR to its verified production response
+
+`gregale release verify-fix [--app <SLUG>] [--from-promotion <ATTEMPT_ID>] [--from-incident <INCIDENT_ID>] [--from-comparison <COMPARISON_ID>] [--tracking-url <URL>] [--promote] [--rollout <balanced>] [--check] [--yes]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug from the incident, comparison, or repair link |  |
+| `--from-promotion <ATTEMPT_ID>` | the original failed promotion attempt |  |
+| `--from-incident <INCIDENT_ID>` | the original regression incident ID |  |
+| `--from-comparison <COMPARISON_ID>` | the verified production replay comparison |  |
+| `--tracking-url <URL>` | legacy tracking URL for a repair without a saved draft |  |
+| `--promote` | review and promote the staged repair |  |
+| `--rollout <balanced>` | start a comparison repair at 1% and gate advancement on its original GET |  |
+| `--check` | verify the original GET after an accepted promotion |  |
+| `--yes` | confirm the reviewed promotion |  |
+
+Examples:
+
+```sh
+gregale release verify-fix --app my-api --from-comparison COMPARISON_ID
+gregale release verify-fix --from-incident INCIDENT_ID
+gregale release verify-fix --app my-api --from-promotion ATTEMPT_ID
+```
+
 ### release resolve
 
 Record a database check after a release command was lost
@@ -1479,7 +1656,7 @@ gregale release runtime v42 --app my-function --target RELEASE_ID --json
 
 Restore a previous deployment, or check an exact historical rollback
 
-`gregale release rollback [status|switches] [--app <SLUG>] [--interactive] [--to <deployment_id|vN>] [--expected-current <deployment_id|vN>] [--reason <TEXT>] [--acknowledge-releases] [--restore-databases] [--wait] [--no-wait] [--timeout <duration>] [--poll-interval <duration>] [--json] <slug>`
+`gregale release rollback [status|switches] [--app <SLUG>] [--interactive] [--to <deployment_id|vN>] [--expected-current <deployment_id|vN>] [--from-promotion <ATTEMPT_ID>] [--to-last-passing <DEPLOYMENT_ID>] [--from-incident <INCIDENT_ID>] [--from-comparison <COMPARISON_ID>] [--reason <TEXT>] [--yes] [--acknowledge-releases] [--restore-databases] [--wait] [--no-wait] [--timeout <duration>] [--poll-interval <duration>] [--json] <slug>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -1487,7 +1664,12 @@ Restore a previous deployment, or check an exact historical rollback
 | `--interactive` | choose and review a historical release, confirm, and follow rollback progress |  |
 | `--to <deployment_id|vN>` | target deployment id or vN revision (e.g. v41) |  |
 | `--expected-current <deployment_id|vN>` | exact completed serving deployment; requires --to |  |
-| `--reason <TEXT>` | one-line reason of at most 256 bytes; requires --expected-current |  |
+| `--from-promotion <ATTEMPT_ID>` | restore the exact predecessor recorded by this promotion and verify production |  |
+| `--to-last-passing <DEPLOYMENT_ID>` | restore the exact last passing deployment from production diagnosis, with --from-promotion |  |
+| `--from-incident <INCIDENT_ID>` | restore the production regression baseline and verify the recorded GET route |  |
+| `--from-comparison <COMPARISON_ID>` | restore the exact predecessor of a failed comparison repair and verify its original GET |  |
+| `--reason <TEXT>` | one-line reason of at most 256 bytes for a checked rollback |  |
+| `--yes` | confirm the reviewed rollback |  |
 | `--acknowledge-releases` | roll back even though release commands ran after the target last served; rollback does not undo them |  |
 | `--restore-databases` | also restore the managed database the crossed releases migrated, and move the app to that copy; the app pauses while it switches |  |
 | `--wait` | wait until the rollback completes (default for a plain rollback; a checked rollback waits only with this flag) |  |
@@ -1505,6 +1687,9 @@ gregale release rollback my-api --to v41
 gregale release rollback --app my-api --to v41
 gregale release rollback my-api --to v41 --expected-current v42 --wait
 gregale release rollback my-api --to v41 --restore-databases
+gregale release rollback --app my-api --from-promotion ATTEMPT_ID
+gregale release rollback --from-incident INCIDENT_ID
+gregale release rollback --app my-api --from-comparison COMPARISON_ID
 ```
 
 #### release rollback status
@@ -1663,15 +1848,22 @@ gregale release traffic set --app my-api --release v7 --percent 30
 
 Promote a live deployment to 100% production traffic
 
-`gregale release traffic promote [--app <SLUG>] --release <ID> [--at <WHEN>] [--release-notify <CHANNEL,...>] [--if-serving <ID>] [--require-bindings] [--max-verification-age <DURATION>] [--allow-unsupported] [--require-application-ack] [--route-removal-mode <MODE>] [--route-readiness <PATH>] [--route-mapping <PATH>] [--route-owner-approval <PATH>] [--route-evidence-max-age <DURATION>]`
+`gregale release traffic promote [--app <SLUG>] [--release <ID>] [--from-pr <URL>] [--from-preview-comparison <URL>] [--path <PATH>] [--rollout <PRESET>] [--resume <PLAN>] [--yes] [--at <WHEN>] [--release-notify <CHANNEL,...>] [--if-serving <ID>] [--verify-production] [--require-bindings] [--max-verification-age <DURATION>] [--allow-unsupported] [--require-application-ack] [--route-removal-mode <MODE>] [--route-readiness <PATH>] [--route-mapping <PATH>] [--route-owner-approval <PATH>] [--route-evidence-max-age <DURATION>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <SLUG>` | app slug; only needed to resolve a vN revision outside a linked project |  |
-| `--release <ID>` | deployment id or vN revision to promote (also --deployment) | required |
+| `--release <ID>` | deployment id or vN revision to promote (also --deployment) |  |
+| `--from-pr <URL>` | review the staged production candidate from a GitHub PR URL |  |
+| `--from-preview-comparison <URL>` | review the passing staged route from a saved preview comparison |  |
+| `--path <PATH>` | confirm the original GET path from the saved comparison |  |
+| `--rollout <PRESET>` | start a saved preview comparison at 1% with the balanced preset | one of `balanced` |
+| `--resume <PLAN>` | resume the original pull request promotion plan |  |
+| `--yes` | confirm the reviewed pull request promotion |  |
 | `--at <WHEN>` | start the release&#39;s rollout at this time instead of now: +2h, 09:00, &#34;2026-10-22 09:00&#34; (local) or RFC 3339 |  |
 | `--release-notify <CHANNEL,...>` | Slack or email channels told when the scheduled release starts or cannot start (with --at) |  |
 | `--if-serving <ID>` | require this deployment id or vN revision to remain at 100% traffic |  |
+| `--verify-production` | verify the exact release on the canonical production URL. Requires --app, --if-serving, and a public HTTP app in the default production scope |  |
 | `--require-bindings` | enforce a bindings check at the server&#39;s traffic write |  |
 | `--max-verification-age <DURATION>` | maximum probe age (default 10m); requires --require-bindings |  |
 | `--allow-unsupported` | waive unsupported queue/outbound probes; requires --require-bindings |  |
@@ -1687,8 +1879,28 @@ Examples:
 ```sh
 gregale release traffic promote my-api --release v7
 gregale release traffic promote --app my-api --release v7 --if-serving v6
+gregale release traffic promote --app my-api --release v7 --if-serving v6 --verify-production
 gregale release traffic promote --app my-api --release v7 --at 09:00
+gregale release traffic promote --from-pr https://github.com/OWNER/REPO/pull/42 --app my-api
 ```
+
+#### release traffic verify
+
+Resume verification for a guarded production promotion
+
+`gregale release traffic verify --app <SLUG> --attempt <ID> [--predecessor]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug | required |
+| `--attempt <ID>` | guarded promotion attempt ID | required |
+| `--predecessor` | verify the predecessor after guarded rollback |  |
+
+Use the attempt ID printed before the traffic write. A verified result means the gateway attributed a 2xx response to the expected deployment.
+
+Failed means the gateway proved a different deployment responded or the expected deployment returned a non-2xx response. Retry unavailable with the same attempt. Superseded means the selected release had moved away from 100% traffic when checked.
+
+The result records its check time. Review the guarded rollback command after an attributed failure, then use --predecessor to verify the restored release on the same URL and path.
 
 #### release traffic status
 
@@ -1725,6 +1937,51 @@ Otherwise the release with the largest share of the split gets 100%; --to names 
 It refuses if the traffic changes between reading and writing; run it again after checking release traffic status.
 
 When one release already serves everything, use gregale rollback to go back to an earlier one.
+
+### release automation
+
+Read or control automatic promotion of checked production releases
+
+#### release automation status
+
+Show the policy and latest automatic promotion status
+
+`gregale release automation status [--app <SLUG>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to linked app) |  |
+
+#### release automation enable
+
+Enable automatic promotion for newly staged releases
+
+`gregale release automation enable [--app <SLUG>] [--rollout <STRATEGY>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to linked app) |  |
+| `--rollout <STRATEGY>` | rollout strategy (direct or balanced) |  |
+
+#### release automation disable
+
+Turn off automatic promotion
+
+`gregale release automation disable [--app <SLUG>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to linked app) |  |
+
+#### release automation resume
+
+Resume after rollback for newly staged releases
+
+`gregale release automation resume [--app <SLUG>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to linked app) |  |
 
 
 ## preview
@@ -1778,14 +2035,21 @@ gregale preview list
 
 ### preview get
 
-Inspect a preview and its latest deployment
+Inspect preview diagnosis and review feedback
 
-`gregale preview get <preview-slug>`
+`gregale preview get [--pr <NUMBER>] [--app <SLUG>] [--production] [<preview-slug-or-pr-url>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--pr <NUMBER>` | pull request number of a GitHub-managed app preview |  |
+| `--app <SLUG>` | parent app for --pr or a GitHub PR URL (defaults to the linked app) |  |
+| `--production` | follow the pull request to its staged production release |  |
 
 Examples:
 
 ```sh
-gregale preview get pr-42-my-api
+gregale preview get --pr 42
+gregale preview get https://github.com/OWNER/REPO/pull/42 --app my-api
 ```
 
 ### preview report
@@ -1995,6 +2259,218 @@ Examples:
 ```sh
 gregale preview wait pr-42-my-api --progress --open
 ```
+
+### preview verify
+
+Check an application response from the exact PR preview head
+
+`gregale preview verify --head <SHA> [--release <UUID>] [--path <PATH>] <preview-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--head <SHA>` | full pull request head SHA | required |
+| `--release <UUID>` | require this exact deployment even if the same head was rebuilt (also --deployment) |  |
+| `--path <PATH>` | app-relative GET path (default /) |  |
+
+### preview checkout
+
+Prepare a repair checkout for a recorded PR preview release or browser run
+
+`gregale preview checkout --path <PATH> [--source <PATH>] [--fetch] [--reproduce] [--env-file <PATH>] [--browser-check <UUID>] [--check-fix] [--workload <APP>] <release-url-or-preview-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--path <PATH>` | directory for the repair checkout | required |
+| `--source <PATH>` | local source checkout (default current directory) |  |
+| `--fetch` | fetch the recorded commit from GitHub if it is unavailable locally |  |
+| `--reproduce` | replay the recorded HTTP, browser, or build check locally |  |
+| `--env-file <PATH>` | file of local test values |  |
+| `--browser-check <UUID>` | exact failed required browser run for the root preview slug |  |
+| `--check-fix` | run the original browser spec on the edited repair workspace |  |
+| `--workload <APP>` | selected parent app to edit for the browser repair |  |
+
+Uses the recorded GitHub repository, commit and workload directory. --fetch uses local Git HTTPS credentials for private repositories. With --reproduce, exit 0 means the local result matched. On a blocked or mismatched check, use resume_command to check the prepared checkout again.
+
+### preview check-build
+
+Replay a recorded npm build failure or build the repair
+
+`gregale preview check-build [--path <PATH>] [--fix] <release-url>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--path <PATH>` | repair checkout directory (default current directory) |  |
+| `--fix` | require the build to succeed on the repaired working tree |  |
+
+### preview submit-fix
+
+Review, push and track a committed PR preview fix
+
+`gregale preview submit-fix [--path <PATH>] [--browser-check <UUID>] [--fix-commit <SHA|HEAD>] [--expected-head <SHA>] [--publish-comparison] [--apply <HASH>] <failed-release-url-or-preview-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--path <PATH>` | repair checkout (default current directory) |  |
+| `--browser-check <UUID>` | submit a passing local repair for this exact failed browser check |  |
+| `--fix-commit <SHA|HEAD>` | full SHA of the committed fix (default HEAD) |  |
+| `--expected-head <SHA>` | exact PR head from the reviewed plan |  |
+| `--publish-comparison` | include publication to the existing GitHub preview check after verification |  |
+| `--apply <HASH>` | apply the exact reviewed plan |  |
+
+The default shows the plan. The approved command pushes one fast-forward update and returns a tracking link for the exact fix commit. Uses the GitHub CLI to read the PR and local Git HTTPS credentials to push.
+
+With --publish-comparison in the approved plan, Gregale publishes in the background after verification. Reopen the tracking link for publication status.
+
+### preview track-fix
+
+Track a pushed PR preview fix and reopen its exact verification
+
+`gregale preview track-fix [--fix-commit <SHA|HEAD>] [--path <PATH>] <failed-release-or-tracking-url>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--fix-commit <SHA|HEAD>` | full SHA of the pushed fix or HEAD from the repair checkout |  |
+| `--path <PATH>` | repair checkout for --fix-commit HEAD (default current directory) |  |
+
+Register a pushed fix using its failed release link and --fix-commit. Open the tracking link with this command to read the pinned fix comparison.
+
+### preview retry-browser-check
+
+Review, apply, or track an exact preview browser job retry
+
+`gregale preview retry-browser-check [--retry <UUID>] [--apply] <preview-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--retry <UUID>` | review or receipt ID |  |
+| `--apply` | apply the reviewed retry selected by --retry |  |
+
+Without --retry, review the current failed or cancelled job. Reopen the same receipt to recover the resulting attempt if the response was lost.
+
+### preview require-browser-check
+
+Make a passing advisory browser check required for the project
+
+`gregale preview require-browser-check --browser-check <UUID> <preview-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--browser-check <UUID>` | exact passing advisory browser check | required |
+
+Review the run in preview show first. The check must pass on the current PR head and its exact selected releases.
+
+### preview verify-fix
+
+Compare recorded HTTP checks, browser checks, or builds for a failed preview and its fix
+
+`gregale preview verify-fix [--failed-deployment <UUID>] [--failed-browser-check <UUID>] [--fix-commit <SHA>] [--fix-deployment <UUID>] [--fix-browser-check <UUID>] [--wait] [--wait-for-fix] [--timeout <SECONDS|DURATION>] <preview-slug-or-review-url>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--failed-deployment <UUID>` | exact failed deployment when using a preview slug |  |
+| `--failed-browser-check <UUID>` | exact failed required browser check |  |
+| `--fix-commit <SHA>` | full fix commit SHA, optional with a comparison link |  |
+| `--fix-deployment <UUID>` | exact fix deployment from a previous comparison |  |
+| `--fix-browser-check <UUID>` | exact fix browser check from a previous comparison |  |
+| `--wait` | wait for GitHub to acknowledge an already queued publication |  |
+| `--wait-for-fix` | wait for the fix commit&#39;s deployment and compare its recorded check |  |
+| `--timeout <SECONDS|DURATION>` | wait limit (default 30s, maximum 10m) |  |
+
+Reads the stored checks without sending requests to either deployment.
+
+Reuse recheck from --json to compare the same releases after the PR advances. A fix wait returns its latest selectors on timeout or interrupt.
+
+### preview regression
+
+Find where a recorded PR preview check started failing
+
+`gregale preview regression --failed-deployment <UUID> [--changes] <preview-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--failed-deployment <UUID>` | exact deployment that recorded the failed check | required |
+| `--changes` | compare the exact releases at a confirmed boundary |  |
+
+Reads up to 100 previous revisions from stored receipts.
+
+Exit 0 confirms a boundary. Exit 1 includes inconclusive results.
+
+### preview request
+
+Inspect a protected PR preview response
+
+`gregale preview request [--pr <NUMBER>] [--release <UUID>] [--app <SLUG>] [--workload <NAME>] [--method <METHOD>] [--trace] [--head <SHA>] [--path <PATH>] <url-or-path-or-preview-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--pr <NUMBER>` | select the ready deployment of a pull request |  |
+| `--release <UUID>` | select an exact preview deployment (also --deployment) |  |
+| `--app <SLUG>` | production parent app (defaults to linked app) |  |
+| `--workload <NAME>` | select a recorded workload (defaults to the root) |  |
+| `--method <METHOD>` | GET or HEAD (default GET) |  |
+| `--trace` | capture request evidence and return an exact diagnostic lookup |  |
+| `--head <SHA>` | full pull request head SHA for a verified-path request |  |
+| `--path <PATH>` | verified app-relative GET path for a preview slug |  |
+
+Examples:
+
+```sh
+gregale preview request https://pr-42-shop-api.gregale.dev/ready --trace
+gregale preview request /ready --pr 42 --workload api
+gregale preview request /ready --app shop-web --workload api --release <UUID> --method HEAD
+```
+
+Pass a Gregale preview URL from any directory. To use an app-relative path, pass --pr or --release. For a previously verified route, pass the preview slug, --head, --release, and --path.
+
+### preview trace
+
+Read retained evidence for one protected preview request
+
+`gregale preview trace [--url <URL>] [--app <SLUG>] [--workload-app <SLUG>] [--release <UUID>] <evidence-link|request-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--url <URL>` | managed preview URL for a request ID from a live response |  |
+| `--app <SLUG>` | production parent app |  |
+| `--workload-app <SLUG>` | production workload app from the trace lookup |  |
+| `--release <UUID>` | exact preview deployment from the trace lookup (also --deployment) |  |
+
+Examples:
+
+```sh
+gregale preview trace 'EVIDENCE_LINK'
+gregale --json preview trace REQUEST_ID --url https://pr-42-shop-api.gregale.dev
+```
+
+### preview compare-route
+
+Verify a captured GET on an exact preview or staged merge release
+
+`gregale preview compare-route [--target <URL>] [--path <PATH>] [--check-staged <UUID>] <evidence-link|comparison-link>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--target <URL>` | exact fix deployment dashboard link |  |
+| `--path <PATH>` | confirm the original app-relative GET path |  |
+| `--check-staged <UUID>` | exact staged production deployment ID from the saved comparison |  |
+
+Examples:
+
+```sh
+gregale preview compare-route "$EVIDENCE_URL" --target "$FIX_RELEASE_URL" --path /catalog
+gregale --json preview compare-route "$COMPARISON_URL"
+gregale preview compare-route "$COMPARISON_URL" --check-staged "$DEPLOYMENT_ID" --path /catalog
+```
+
+### preview retry
+
+Retry the same PR preview head after configuration repair
+
+`gregale preview retry --head <SHA> <preview-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--head <SHA>` | full recorded pull request head SHA | required |
 
 ### preview delete
 
@@ -2333,7 +2809,7 @@ gregale github repos my-api --installation-id 12345
 
 Bind GitHub, configure previews, and write an Actions workflow
 
-`gregale github setup [--repo <OWNER/NAME>] [--production-branch <BRANCH>] [--installation-id <ID>] [--deploy-branches <MAPPINGS>] [--pinned-sha <SHA>] [--pin-action] [--enable-action-updates] [--workflow <PATH>] [--preview] [--no-preview] [--preview-ttl-hours <HOURS>] [--preview-bots] [--no-preview-bots] [--preview-drafts] [--no-preview-drafts] [--preview-service-policy <POLICY>] [--root-dir <DIR>] [--ignore <PATHS>] [--rollout <MODE>] [--wait-for <WORKFLOW>] [--dry-run] [--force] <slug>`
+`gregale github setup [--repo <OWNER/NAME>] [--production-branch <BRANCH>] [--installation-id <ID>] [--deploy-branches <MAPPINGS>] [--pinned-sha <SHA>] [--pin-action] [--enable-action-updates] [--workflow <PATH>] [--preview] [--no-preview] [--browser-checks <SPEC>] [--require-preview-browser-check <SPEC>] [--verify-preview <PATH>] [--verify-production <PATH>] [--after-production-verified] [--require-github-check <WORKFLOW:JOB>] [--require-browser-check <SPEC>] [--preview-action-sha <SHA>] [--preview-ttl-hours <HOURS>] [--preview-bots] [--no-preview-bots] [--preview-drafts] [--no-preview-drafts] [--preview-service-policy <POLICY>] [--root-dir <DIR>] [--ignore <PATHS>] [--rollout <MODE>] [--wait-for <WORKFLOW>] [--dry-run] [--force] <slug>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -2347,6 +2823,14 @@ Bind GitHub, configure previews, and write an Actions workflow
 | `--workflow <PATH>` | workflow path relative to repository root |  |
 | `--preview` | enable pull-request previews |  |
 | `--no-preview` | disable pull-request previews |  |
+| `--browser-checks <SPEC>` | run a repository-relative Playwright spec on every private PR deployment |  |
+| `--require-preview-browser-check <SPEC>` | prepare an advisory Playwright check for the private PR preview environment, or clear it with an empty value |  |
+| `--verify-preview <PATH>` | enable app-mode PR previews and verify this app-relative GET path in GitHub Actions |  |
+| `--verify-production <PATH>` | stage production releases at 0% and verify this app-relative GET path |  |
+| `--after-production-verified` | run a GitHub Actions smoke job after exact production verification (requires --verify-production) |  |
+| `--require-github-check <WORKFLOW:JOB>` | require an exact GitHub Actions workflow job before the staged release takes traffic |  |
+| `--require-browser-check <SPEC>` | require a Playwright spec to pass on the staged production release |  |
+| `--preview-action-sha <SHA>` | override the preview Action&#39;s immutable source commit pin |  |
 | `--preview-ttl-hours <HOURS>` | preview lease in hours (1-720) |  |
 | `--preview-bots` | preview pull requests opened by bots such as Dependabot |  |
 | `--no-preview-bots` | skip previews for pull requests opened by bots (the default) |  |
@@ -2364,7 +2848,7 @@ Examples:
 
 ```sh
 gregale github setup my-api --repo acme/my-api --dry-run
-gregale github setup my-api --repo acme/my-api --preview --preview-ttl-hours 72
+gregale github setup my-api --repo acme/my-api --verify-preview /healthz
 gregale github setup my-api --repo acme/my-api --wait-for CI
 ```
 
@@ -3581,11 +4065,13 @@ Reports unknown timestamps too.
 
 Check required secrets and delivery evidence without values
 
-`gregale env check [--app <slug>] [--env <SCOPE>] [--required <KEY>]... [--required-file <PATH>] [--missing-template <PATH>] [--environments <SCOPE,...|saved>]`
+`gregale env check [--app <slug>] [--repo <OWNER/REPO>] [--commit <SHA>] [--env <SCOPE>] [--required <KEY>]... [--required-file <PATH>] [--missing-template <PATH>] [--environments <SCOPE,...|saved>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <slug>` | app slug (defaults to linked app) |  |
+| `--repo <OWNER/REPO>` | connected GitHub repository for committed production configuration; use with --commit |  |
+| `--commit <SHA>` | full commit SHA for committed production configuration; use with --repo |  |
 | `--env <SCOPE>` | single environment scope (defaults to linked environment) (also --scope) |  |
 | `--required <KEY>` | required secret key name (repeatable) |  |
 | `--required-file <PATH>` | explicit JSON array of required keys; overrides project discovery |  |

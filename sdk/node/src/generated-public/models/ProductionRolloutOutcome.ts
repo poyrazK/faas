@@ -1,0 +1,33 @@
+/* generated using openapi-typescript-codegen -- do not edit */
+/* istanbul ignore file */
+/* tslint:disable */
+/* eslint-disable */
+import type { PromotionServingVerification } from './PromotionServingVerification.js';
+export type ProductionRolloutOutcome = {
+  status: 'verified' | 'failed' | 'aborted';
+  /**
+   * Candidate from the recorded rollout.
+   */
+  deployment_id: string;
+  predecessor_deployment_id: string;
+  promotion_attempt_id: string;
+  comparison_id: string;
+  /**
+   * When the production rollout finished or aborted.
+   */
+  finished_at: string;
+  /**
+   * Original GET path.
+   */
+  path: string;
+  /**
+   * Dashboard path for the recorded candidate.
+   */
+  release_path: string;
+  verification?: PromotionServingVerification;
+  /**
+   * A guarded rollback may be reviewed while the failed candidate still serves production.
+   */
+  rollback_available?: boolean;
+};
+

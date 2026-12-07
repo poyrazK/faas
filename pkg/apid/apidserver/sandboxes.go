@@ -2,6 +2,7 @@ package apidserver
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -86,6 +87,17 @@ func (s *server) sandboxRoute(next func(*sandboxes.Handler, http.ResponseWriter,
 		if s.sandboxAPI == nil {
 			api.WriteProblem(w, api.ErrCapacity("sandbox sessions are unavailable on this control-plane host"))
 			return
+		}
+		if id := r.PathValue("id"); id != "" && s.sandboxAPI.Store != nil && strings.HasPrefix(r.URL.Path, "/v1/sandboxes/") {
+			session, err := s.sandboxAPI.Store.Sandbox(r.Context(), acct.ID, id)
+			if err == nil && sandboxes.RepairSession(session) {
+				s.notFound(w, "no such sandbox")
+				return
+			}
+			if err != nil && !errors.Is(err, agentstore.ErrNotFound) {
+				api.WriteProblem(w, api.ErrCapacity("could not read the sandbox"))
+				return
+			}
 		}
 		next(s.sandboxAPI, w, r, acct)
 	}

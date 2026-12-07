@@ -9,6 +9,7 @@ from attrs import field as _attrs_field
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.comparison_canary_advance_guard import ComparisonCanaryAdvanceGuard
     from ..models.profile_gate_override import ProfileGateOverride
     from ..models.rollout_decision import RolloutDecision
 
@@ -33,6 +34,8 @@ class AdvanceCanaryRequest:
     decision: RolloutDecision | Unset = UNSET
     """Evidence behind one decision about a rollout: why a canary stage advanced, is held, or was aborted.
     Aggregates only; no request payloads, routes, URLs or customer text."""
+    comparison_advance: ComparisonCanaryAdvanceGuard | Unset = UNSET
+    """Exact reviewed candidate step, traffic split and intended next stage of an accepted balanced comparison."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -48,6 +51,10 @@ class AdvanceCanaryRequest:
         if not isinstance(self.decision, Unset):
             decision = self.decision.to_dict()
 
+        comparison_advance: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.comparison_advance, Unset):
+            comparison_advance = self.comparison_advance.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -61,11 +68,16 @@ class AdvanceCanaryRequest:
             field_dict["profile_gate_override"] = profile_gate_override
         if decision is not UNSET:
             field_dict["decision"] = decision
+        if comparison_advance is not UNSET:
+            field_dict["comparison_advance"] = comparison_advance
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.comparison_canary_advance_guard import (
+            ComparisonCanaryAdvanceGuard,
+        )
         from ..models.profile_gate_override import ProfileGateOverride
         from ..models.rollout_decision import RolloutDecision
 
@@ -88,11 +100,19 @@ class AdvanceCanaryRequest:
         else:
             decision = RolloutDecision.from_dict(_decision)
 
+        _comparison_advance = d.pop("comparison_advance", UNSET)
+        comparison_advance: ComparisonCanaryAdvanceGuard | Unset
+        if isinstance(_comparison_advance, Unset):
+            comparison_advance = UNSET
+        else:
+            comparison_advance = ComparisonCanaryAdvanceGuard.from_dict(_comparison_advance)
+
         advance_canary_request = cls(
             expected_step=expected_step,
             profile_gate_rollback=profile_gate_rollback,
             profile_gate_override=profile_gate_override,
             decision=decision,
+            comparison_advance=comparison_advance,
         )
 
         advance_canary_request.additional_properties = d

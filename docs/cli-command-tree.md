@@ -129,6 +129,7 @@ touch them. The tables below map each earlier name.
 | `gregale profile` | `gregale config profile` |
 | `gregale projects` | `gregale project` |
 | `gregale ps` | `gregale app instances` |
+| `gregale release-automation` | `gregale release automation` |
 | `gregale release-gates` | `gregale release gate` |
 | `gregale route-resources` | `gregale metric resources` |
 | `gregale routes` | `gregale api route` |

@@ -427,16 +427,20 @@ export class ObservabilityService {
    * incident's status updates, for an app incident the app's change
    * timeline from an hour before it opened until it resolved, and the
    * account's acknowledgement and notes.
+   * For a `regression-` incident ID from a route regression webhook,
+   * returns the recorded 5xx comparison and availability of the exact request
+   * sample, plus any registered draft repair. This lookup uses the app's
+   * debugger access and plan.
    *
    * @returns IncidentDetail The incident.
-   * @returns Problem No such incident (incident_not_found), or the preview is disabled.
+   * @returns Problem No such incident (incident_not_found), or the relevant feature is unavailable.
    * @throws ApiError
    */
   public static getIncident({
     id,
   }: {
     /**
-     * Incident id, prefixed with its source (`alert-`, `route-`, `platform-`).
+     * Incident ID, prefixed with its source (`alert-`, `route-`, `platform-`, or `regression-` for read-only lookup).
      */
     id: string,
   }): CancelablePromise<IncidentDetail | Problem> {
@@ -463,7 +467,7 @@ export class ObservabilityService {
     id,
   }: {
     /**
-     * Incident id, prefixed with its source (`alert-`, `route-`, `platform-`).
+     * Incident ID, prefixed with its source (`alert-`, `route-`, `platform-`, or `regression-` for read-only lookup).
      */
     id: string,
   }): CancelablePromise<IncidentNote | Problem> {
@@ -491,7 +495,7 @@ export class ObservabilityService {
     requestBody,
   }: {
     /**
-     * Incident id, prefixed with its source (`alert-`, `route-`, `platform-`).
+     * Incident ID, prefixed with its source (`alert-`, `route-`, `platform-`, or `regression-` for read-only lookup).
      */
     id: string,
     requestBody: IncidentNoteRequest,

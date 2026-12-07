@@ -35,7 +35,9 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidsource"
@@ -62,6 +64,11 @@ import (
 //
 //nolint:contextcheck // From the GitHub fetch on, r carries a context detached from the deploy-submission budget under the upload commit's size-scaled bound (deploy review 2026-11-10, E1); idempotentDeploy replays the outcome.
 func (s *server) handleSourceRefDeploy(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	s.deploySourceRef(w, r, acct, api.SourceRefDeployRequest{}, nil)
+}
+
+//nolint:contextcheck // The source fetch uses the deployment archive budget, detached from the requesting client.
+func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct state.Account, req api.SourceRefDeployRequest, rebuild *state.DeploymentRebuildPlan) {
 	app, ok, limits := s.loadAppAndPreflight(w, r, acct)
 	if !ok {
 		return
@@ -70,11 +77,12 @@ func (s *server) handleSourceRefDeploy(w http.ResponseWriter, r *http.Request, a
 		api.WriteProblem(w, p)
 		return
 	}
-	var req api.SourceRefDeployRequest
-	if err := decodeJSON(r, &req); err != nil {
-		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
-			"Bad request", err.Error()))
-		return
+	if rebuild == nil {
+		if err := decodeJSON(r, &req); err != nil {
+			api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
+				"Bad request", err.Error()))
+			return
+		}
 	}
 	req.Repo = strings.TrimSpace(req.Repo)
 	req.Ref = strings.TrimSpace(req.Ref)
@@ -101,6 +109,10 @@ func (s *server) handleSourceRefDeploy(w http.ResponseWriter, r *http.Request, a
 			return
 		}
 	}
+	if problem := sourceRefCIGateProblem(r, req); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
 	// Forward-compat: only "tarball" is wired in PR-A; any other
 	// value is a 400 so future readers don't silently drive a
 	// half-implemented format.
@@ -111,6 +123,21 @@ func (s *server) handleSourceRefDeploy(w http.ResponseWriter, r *http.Request, a
 	}
 	rolloutReq := &api.CreateDeploymentRequest{Environment: req.Environment, TrafficPercent: req.TrafficPercent, Canary: req.Canary, RollbackOn5xx: req.RollbackOn5xx, DisableStartupCPUBoost: req.DisableStartupCPUBoost, MCPTaskMigrationOverride: req.MCPTaskMigrationOverride, OverrideFreeze: req.OverrideFreeze, ReleaseAt: req.ReleaseAt, ReleaseNotify: req.ReleaseNotify}
 	if problem := reviewedSourceStage(req, rolloutReq); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	checkPolicy, checkPolicyProblem := s.sourceDeploymentCheckPolicy(r.Context(), app, req)
+	if checkPolicyProblem != nil {
+		api.WriteProblem(w, checkPolicyProblem)
+		return
+	}
+	if rebuild != nil && (checkPolicy.Revision != rebuild.PolicyRevision ||
+		rebuild.DeploymentCheck == "" && !slices.Equal(checkPolicy.RequiredChecks, rebuild.RequiredChecks) ||
+		rebuild.DeploymentCheck != "" && len(checkPolicy.RequiredChecks) != 0) {
+		api.WriteProblem(w, rebuildStale("the deployment check policy changed since review"))
+		return
+	}
+	if problem := s.verifiedProductionStage(r.Context(), acct, app, req, len(checkPolicy.RequiredChecks) != 0); problem != nil {
 		api.WriteProblem(w, problem)
 		return
 	}
@@ -242,7 +269,7 @@ func (s *server) handleSourceRefDeploy(w http.ResponseWriter, r *http.Request, a
 		api.WriteProblem(w, api.ErrSourceRefUnavailable("githubd did not return an immutable commit SHA"))
 		return
 	}
-	if req.SourceBranch != "" {
+	if req.SourceBranch != "" && rebuild == nil {
 		if p := s.verifyPinnedSourceBranch(r.Context(), acct.ID, installID, req.Repo, req.SourceBranch, resolvedSHA); p != nil {
 			api.WriteProblem(w, p)
 			return
@@ -260,6 +287,13 @@ func (s *server) handleSourceRefDeploy(w http.ResponseWriter, r *http.Request, a
 	if problem := s.checkReviewedSource(r.Context(), acct, app, req, installID); problem != nil {
 		api.WriteProblem(w, problem)
 		return
+	}
+	if req.StageVerificationPath != "" {
+		report := s.checkSourceConfiguration(r.Context(), app, resolvedSHA, spoolPath)
+		if report.Status != api.SourceConfigurationReady {
+			api.WriteProblem(w, sourceConfigurationProblem(report))
+			return
+		}
 	}
 	manifest, manifestProblem := loadReviewedSourceManifest(spoolPath, app, acct.Plan, req.ExpectedSource != nil, s.agentStepsAllowed(acct))
 	if manifestProblem != nil {
@@ -349,28 +383,58 @@ func (s *server) handleSourceRefDeploy(w http.ResponseWriter, r *http.Request, a
 	if !ok {
 		return
 	}
+	checkBranch, operationID := branchRef, ""
+	if rebuild == nil {
+		var problem *api.Problem
+		operationID, problem = s.githubPushRunOperation(r, acct, app, req, rollout.Scope, installID, branchRef, resolvedSHA)
+		if problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
+	}
+	var rebuildSource *api.DeploymentRebuildSource
+	if rebuild != nil {
+		checkBranch, operationID = rebuild.Branch, rebuildOperationID(rebuild.ID)
+		rebuildSource = &rebuild.DeploymentRebuildSource
+	}
+	var githubCheck *state.StagedGitHubCheck
+	if len(checkPolicy.RequiredChecks) != 0 {
+		githubCheck = &state.StagedGitHubCheck{Repository: req.Repo, RepositoryID: req.ExpectedSource.RepositoryID,
+			InstallationID: installID, Branch: checkBranch, DeploymentScoped: true, Policy: &checkPolicy}
+	} else if req.StageGitHubCheck != "" || req.StageDeploymentCheck != "" {
+		githubCheck = &state.StagedGitHubCheck{Selector: req.StageGitHubCheck, Repository: req.Repo,
+			RepositoryID: req.ExpectedSource.RepositoryID, InstallationID: installID, Branch: checkBranch,
+			DeploymentScoped: req.StageDeploymentCheck != "", DeploymentSelector: req.StageDeploymentCheck}
+	}
 	res, err := apidsource.Enqueue(deployCtx, s.store, s.notif, apidsource.EnqueueParams{
-		ExpectedReview:            rolloutReq.ExpectedReview,
-		ReviewedRolloutMode:       req.NativeRollout,
-		ReviewedSettings:          reviewedSettings,
-		OperationDefinitions:      operationSpecs,
-		OperationAdmissionEnabled: s.operation.OperationDefinitionsAdmission(app.AccountID, app.ID, rollout.Scope, operationSpecs),
-		Activity:                  s.newDeploymentActivity(r.Context(), r, acct, app, map[string]any{"source": "source_ref", "scope": rollout.Scope}),
-		AppID:                     app.ID,
-		Kind:                      state.DeploymentKindGitHub,
-		SourcePath:                spoolPath,
-		SourceBytes:               spoolBytes,
-		SourceRoot:                app.RootDir,
-		DockerfilePath:            sourceBuild.path,
-		DockerfileBuild:           sourceBuild.options,
-		SourceURL:                 fmt.Sprintf("github://%s@%s", req.Repo, resolvedSHA),
-		CommitSHA:                 resolvedSHA,
-		GitHubSourceRef:           branchRef,
-		GitHubInstallationID:      sourceInstallationID,
-		Scope:                     rollout.Scope,
-		FunctionRuntime:           functionRuntimeForApp(app),
-		LogSpool:                  spoolRoot(),
-		Log:                       s.log,
+		OperationID:                operationID,
+		Rebuild:                    rebuildSource,
+		ExpectedReview:             rolloutReq.ExpectedReview,
+		ReviewedRolloutMode:        req.NativeRollout,
+		ReviewedSettings:           reviewedSettings,
+		OperationDefinitions:       operationSpecs,
+		OperationAdmissionEnabled:  s.operation.OperationDefinitionsAdmission(app.AccountID, app.ID, rollout.Scope, operationSpecs),
+		Activity:                   s.newDeploymentActivity(r.Context(), r, acct, app, map[string]any{"source": "source_ref", "scope": rollout.Scope}),
+		AppID:                      app.ID,
+		Kind:                       state.DeploymentKindGitHub,
+		SourcePath:                 spoolPath,
+		SourceBytes:                spoolBytes,
+		SourceRoot:                 app.RootDir,
+		DockerfilePath:             sourceBuild.path,
+		DockerfileBuild:            sourceBuild.options,
+		SourceURL:                  fmt.Sprintf("github://%s@%s", req.Repo, resolvedSHA),
+		CommitSHA:                  resolvedSHA,
+		GitHubSourceRef:            branchRef,
+		GitHubInstallationID:       sourceInstallationID,
+		StagedResponsePath:         req.StageVerificationPath,
+		StagedBrowserCheckSpec:     req.StageBrowserCheckSpec,
+		StagedVerificationWorkflow: req.StageVerificationWorkflow,
+		StagedGitHubCheck:          githubCheck,
+		StagedCheckPolicyRevision:  checkPolicy.Revision,
+		Scope:                      rollout.Scope,
+		FunctionRuntime:            functionRuntimeForApp(app),
+		LogSpool:                   spoolRoot(),
+		Log:                        s.log,
 		// Issue #606 / SAFE-RELEASES-E.1: server-stamped actor
 		// attribution. The source-ref path is the dashboard +
 		// CLI flow that streams a GH repo through the apid
@@ -435,6 +499,16 @@ func (s *server) handleSourceRefDeploy(w http.ResponseWriter, r *http.Request, a
 	}
 	d.StagedReview = res.StagedReview
 	s.auditDeploymentSchedule(r, acct, app, d, scheduleResult)
+	if rebuild != nil {
+		rebuild.StartedAt = time.Now()
+		plan, readErr := s.observeDeploymentRebuild(r.Context(), app, *rebuild)
+		if readErr != nil || plan.Status != "accepted" {
+			api.WriteProblem(w, api.ErrCapacity("could not read the accepted rebuild, reopen its receipt"))
+			return
+		}
+		writeDeploymentRebuild(w, http.StatusAccepted, plan.DeploymentRebuild)
+		return
+	}
 	writeJSON(w, http.StatusAccepted, s.deploymentResponse(r.Context(), d, app))
 }
 
@@ -752,13 +826,5 @@ func isLowerHexRef(s string) bool {
 }
 
 func isCanonicalCommitSHA(s string) bool {
-	if len(s) != 40 {
-		return false
-	}
-	for _, r := range s {
-		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
-			return false
-		}
-	}
-	return true
+	return api.ValidSourceConfigurationCommit(s)
 }

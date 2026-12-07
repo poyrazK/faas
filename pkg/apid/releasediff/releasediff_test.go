@@ -148,6 +148,9 @@ func TestCompareURLOnlyForTheSameGitHubRepository(t *testing.T) {
 		from, to, want string
 	}{
 		{"https://github.com/acme/shop", "https://github.com/acme/shop.git", "https://github.com/acme/shop/compare/1111111...2222222"},
+		{"https://codeload.github.com/acme/shop/tar.gz/1111111", "github://Acme/shop@2222222", "https://github.com/Acme/shop/compare/1111111...2222222"},
+		{"https://codeload.github.com/acme/shop/tar.gz/main", "github://acme/shop@2222222", ""},
+		{"github://acme/shop@2222222", "github://acme/shop@2222222", ""},
 		{"https://github.com/acme/shop", "https://github.com/acme/other", ""},
 		{"https://gitlab.com/acme/shop", "https://gitlab.com/acme/shop", ""},
 		{"http://github.com/acme/shop", "http://github.com/acme/shop", ""},

@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ReleaseApprovalStatus } from './ReleaseApprovalStatus.js';
+import type { ReleaseEvidence } from './ReleaseEvidence.js';
 import type { ReleaseGateResult } from './ReleaseGateResult.js';
 import type { ReleaseTimelineEvent } from './ReleaseTimelineEvent.js';
 import type { ScheduledRelease } from './ScheduledRelease.js';
@@ -21,7 +22,7 @@ export type ReleaseTimeline = {
   /**
    * Where the release is, matched in this order.
    */
-  phase: 'building' | 'failed' | 'cancelled' | 'rolled_back' | 'scheduled' | 'awaiting_approval' | 'superseded' | 'held' | 'rolling_out' | 'watching' | 'released';
+  phase: 'building' | 'failed' | 'cancelled' | 'rolled_back' | 'scheduled' | 'awaiting_approval' | 'superseded' | 'held' | 'rolling_out' | 'watching' | 'staged' | 'released';
   /**
    * One line, such as "Rolling out: step 2 of 4, 10% of traffic".
    */
@@ -53,6 +54,7 @@ export type ReleaseTimeline = {
    */
   watch_until?: string;
   approval?: ReleaseApprovalStatus;
+  release_evidence?: ReleaseEvidence;
   schedule?: ScheduledRelease;
   /**
    * The results of the newest decision that judged release gates.

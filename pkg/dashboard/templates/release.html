@@ -46,6 +46,22 @@
       <button type="button" id="abort-confirm" hidden>Confirm: return traffic to the stable release</button>
     </div>
     <p id="result" role="alert"></p>
+    <section id="release-evidence-section" hidden>
+      <h2>Production verification</h2>
+      <dl id="release-evidence"></dl>
+      <p id="release-next-action" hidden></p>
+    </section>
+    <section id="check-retry" hidden aria-labelledby="check-retry-title">
+      <h2 id="check-retry-title">Deployment check retry</h2>
+      <p id="check-retry-status" role="status" aria-live="polite"></p>
+      <p id="check-retry-target" hidden></p>
+      <p id="check-retry-effects" hidden>GitHub also reruns jobs that depend on this one.</p>
+      <div class="actions">
+        <button type="button" id="apply-check-retry" hidden>Retry this job</button>
+        <button type="button" id="refresh-check-retry" hidden>Refresh retry</button>
+        <a id="check-retry-run" hidden>Open GitHub run</a>
+      </div>
+    </section>
     <section id="gates-section" hidden>
       <h2>Release gates</h2>
       <table><thead><tr><th>Gate</th><th>Result</th><th>Evidence</th></tr></thead><tbody id="gates"></tbody></table>
@@ -74,13 +90,63 @@
     const $ = (name) => document.getElementById(name);
     const text = (name, value) => { $(name).textContent = value || '—'; };
     const get = { credentials: 'same-origin', cache: 'no-store', referrerPolicy: 'no-referrer' };
-    const live = new Set(['building', 'scheduled', 'awaiting_approval', 'rolling_out', 'held', 'watching']);
+    const live = new Set(['building', 'staged', 'scheduled', 'awaiting_approval', 'rolling_out', 'held', 'watching']);
     const tone = { released: 'good', watching: 'good', rolled_back: 'bad', failed: 'bad', awaiting_approval: 'wait', held: 'wait', scheduled: 'wait' };
     let current = null;
     let timer = null;
+    let checkRetryID = '';
+    let checkRetryBusy = false;
+    const checkRetryURL = (suffix) => base + '/check-retries' + suffix;
+    const retryIDFormat = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+    const checkedGitHubRun = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/actions\/runs\/[0-9]+\/attempts\/[0-9]+$/;
     const problemText = async (response) => {
       try { const p = await response.json(); return p.detail || p.title || ('HTTP ' + response.status); }
       catch (_) { return 'HTTP ' + response.status; }
+    };
+    const showCheckRetry = (retry) => {
+      if (!retryIDFormat.test(retry.retry_id) || retry.deployment_id !== id) { throw new Error('Unexpected retry receipt'); }
+      checkRetryID = retry.retry_id;
+      const page = new URL(window.location.href);
+      page.searchParams.set('check_retry', checkRetryID);
+      history.replaceState(null, '', page);
+      const description = retry.selector + ' · attempt ' + retry.attempt + ' · policy revision ' + retry.policy_revision;
+      text('check-retry-target', description + ' · receipt ' + retry.retry_id);
+      $('check-retry-target').hidden = false;
+      const statuses = {
+        planned: 'Review this retry before sending it to GitHub.',
+        outcome_unknown: 'Waiting for GitHub to show the new attempt.',
+        accepted: 'GitHub accepted the rerun.',
+        attempt_observed: 'GitHub started attempt ' + retry.observed_attempt + '.',
+        rejected: 'The retry was rejected' + (retry.reason ? ' · ' + retry.reason.replace(/_/g, ' ') : '') + '.'
+      };
+      text('check-retry-status', statuses[retry.status] || retry.status);
+      $('apply-check-retry').hidden = $('check-retry-effects').hidden = retry.status !== 'planned';
+      $('refresh-check-retry').hidden = false;
+      const link = $('check-retry-run');
+      const url = retry.attempt_url || retry.run_url;
+      link.hidden = !checkedGitHubRun.test(url);
+      if (!link.hidden) { link.href = url; }
+    };
+    const requestCheckRetry = async (suffix, body) => {
+      if (checkRetryBusy) { return; }
+      checkRetryBusy = true;
+      $('check-retry').hidden = false;
+      $('apply-check-retry').hidden = true;
+      text('check-retry-status', 'Reading retry status…');
+      try {
+        const options = body === undefined ? get : {...get, method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)};
+        const response = await fetch(checkRetryURL(suffix), options);
+        if (!response.ok) {
+          text('check-retry-status', await problemText(response));
+          return;
+        }
+        showCheckRetry(await response.json());
+      } catch (_) {
+        text('check-retry-status', checkRetryID ? 'Could not read the response. Refresh the receipt to see the retry status.' : 'Could not load the retry review. Try reviewing the job again.');
+      } finally {
+        checkRetryBusy = false;
+        $('refresh-check-retry').hidden = !checkRetryID;
+      }
     };
     const when = (iso) => { const d = new Date(iso); return isNaN(d) ? iso : d.toLocaleString(); };
     const revision = (rev, did) => rev ? 'v' + rev : (did || '').slice(0, 8);
@@ -172,6 +238,170 @@
       if (a.expires_at && a.state === 'waiting') { line += ' · aborted if not approved by ' + when(a.expires_at); }
       text('approval', line);
     };
+    const renderEvidence = (t) => {
+      const e = t.release_evidence;
+      $('release-evidence-section').hidden = !e;
+      if (!e) { return; }
+      const list = $('release-evidence');
+      list.replaceChildren();
+      if (!t.approval && e.approval_state) {
+        row(list, 'Approval', e.approval_state.replace(/_/g, ' '));
+      }
+      if (e.staging) {
+        const s = e.staging;
+        row(list, 'Staged response', s.status + ' on ' + s.path + (s.http_status ? ' (HTTP ' + s.http_status + ')' : ''));
+        row(list, 'Browser check', s.browser_status);
+        function githubCheck(check, label) {
+          const value = document.createElement('span');
+          value.textContent = check.status + ' · ' + check.workflow + (label === check.job ? '' : ' · ' + check.job);
+          if (checkedGitHubRun.test(check.run_url)) {
+            const link = document.createElement('a');
+            link.href = check.run_url;
+            link.textContent = check.deployment_id && check.status === 'failed' ? 'Open GitHub run to retry' : 'Open GitHub run';
+            value.append(' · ', link);
+          }
+          if (check.retryable && check.deployment_id === id && t.phase === 'staged' && t.traffic_percent === 0) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = 'Review retry';
+            button.setAttribute('aria-label', 'Review retry for ' + check.job);
+            button.addEventListener('click', () => requestCheckRetry('', {selector: check.workflow + ':' + check.job}));
+            value.append(' · ', button);
+          }
+          row(list, label, value);
+        }
+        if (s.github_check) githubCheck(s.github_check, 'GitHub Actions job');
+        if (s.check_policy) {
+          const policy = s.check_policy;
+          const revision = 'revision ' + policy.revision;
+          row(list, 'Deployment checks', policy.status === 'policy_changed'
+            ? 'Policy changed · staged at ' + revision + ' · current revision ' + policy.current_revision
+            : policy.status + ' · ' + revision);
+          for (const check of policy.checks) githubCheck(check, check.job);
+        }
+        row(list, 'First failure', s.first_failure);
+      }
+      if (e.automation) {
+        const a = e.automation;
+        const step = a.canary_total_steps ? 'canary step ' + a.canary_step + '/' + a.canary_total_steps : '';
+        row(list, 'Automatic promotion', [a.mode, a.phase !== a.mode ? a.phase?.replace(/_/g, ' ') : '', a.rollout, step, a.message].filter(Boolean).join(' · '));
+      }
+      const comparison = e.comparison_repair;
+      if (comparison) {
+        row(list, comparison.saved_preview ? 'Saved preview rollout' : 'Comparison repair', comparison.message);
+        const rollout = comparison.rollout;
+        if (rollout) {
+          row(list, comparison.saved_preview ? 'Staged preview check' : 'Comparison', comparison.comparison_id);
+          row(list, 'Canary', rollout.status.replace(/_/g, ' ') + ' · ' + rollout.traffic_percent + '% traffic');
+          row(list, 'Predecessor', rollout.predecessor_deployment_id);
+          const advance = rollout.advances?.at(-1);
+          if (advance) {
+            row(list, 'Reviewed advance', advance.traffic_percent + '% to ' + advance.next_traffic_percent + '% · audit ' + advance.audit_id + ' · ' + when(advance.committed_at));
+          }
+          const health = rollout.health;
+          if (health) {
+            const summary = [health.status, health.hold_rule?.replace(/_/g, ' '), health.sample_status === 'insufficient' ? 'insufficient request samples' : ''];
+            row(list, 'Canary health', summary.filter(Boolean).join(' · '));
+            if (health.observation) {
+              const o = health.observation;
+              row(list, 'Observation window', when(o.window_start) + ' to ' + when(o.window_end));
+              const sample = (s) => s && (s.server_errors + ' 5xx / ' + s.requests + ' requests' +
+                (s.p95_latency_ms ? ' · p95 ' + s.p95_latency_ms.toFixed(1) + ' ms' : '') +
+                (s.probe_requests ? ' · ' + (s.probe_server_errors || 0) + ' 5xx / ' + s.probe_requests + ' synthetic probes' : ''));
+              row(list, 'Canary sample', sample(o.candidate));
+              row(list, 'Predecessor sample', sample(o.stable));
+            }
+          }
+        }
+      }
+      if (e.github_production_check) {
+        const check = e.github_production_check;
+        const value = document.createElement('span');
+        value.textContent = check.status.replace(/_/g, ' ') + (comparison ? '' : ' · ' + check.message);
+        if (check.url && /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/runs\/[0-9]+$/.test(check.url)) {
+          const link = document.createElement('a');
+          link.href = check.url;
+          link.textContent = 'Open GitHub check';
+          value.append(' · ', link);
+        }
+        row(list, 'GitHub production verification', value);
+        if (check.workflow_delivery) {
+          const delivery = check.workflow_delivery;
+          row(list, 'GitHub Actions event', delivery.status.replace(/_/g, ' ') + ' · ' + delivery.event_id);
+          if (delivery.smoke) {
+            row(list, 'Production smoke', delivery.smoke.status.replace(/_/g, ' '));
+            for (const attempt of delivery.smoke.attempts || []) {
+              const result = document.createElement('span');
+              result.textContent = attempt.status + ' · ' + when(attempt.updated_at);
+              if (/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/runs\/[0-9]+\/jobs\/[0-9]+$/.test(attempt.job_url)) {
+                const job = document.createElement('a');
+                job.href = attempt.job_url;
+                job.textContent = 'Open GitHub job';
+                result.append(' · ', job);
+              }
+              row(list, 'Smoke attempt ' + attempt.run_attempt, result);
+            }
+          }
+        }
+      }
+      const traffic = e.current_traffic;
+      if (traffic) {
+        const targets = document.createElement('span');
+        for (const d of traffic.deployments) {
+          if (targets.childNodes.length) { targets.append(', '); }
+          const a = releaseLink(0, d.deployment_id); a.textContent = d.deployment_id;
+          targets.append(a, ' (' + d.traffic_percent + '%)');
+        }
+        if (!targets.childNodes.length) { targets.textContent = 'No deployment receiving traffic'; }
+        targets.append(' · observed ' + when(traffic.observed_at));
+        row(list, 'Current production traffic', targets);
+      } else {
+        row(list, 'Current production traffic', 'Unavailable');
+      }
+      const promotion = e.promotion;
+      if (promotion) {
+        row(list, 'Promotion attempt', promotion.attempt_id);
+        const proof = (label, value) => {
+          if (value) { row(list, label, value.status + ' · HTTP ' + value.http_status + ' from ' + value.observed_deployment_id + ' · checked ' + when(value.checked_at)); }
+        };
+        proof('Candidate production check', promotion.verification?.production);
+        proof('Predecessor production check', promotion.verification?.predecessor);
+      }
+      const next = $('release-next-action');
+      next.replaceChildren();
+      const action = e.next_action;
+      next.hidden = !action;
+      if (!action) { return; }
+      next.textContent = action.message;
+      if (action.url) {
+        try {
+          const url = new URL(action.url, location.origin);
+          if (url.origin === location.origin || url.origin === 'https://github.com') {
+            const link = document.createElement('a'); link.href = url.href; link.textContent = 'Open details';
+            next.append(' ', link);
+          }
+        } catch (_) { /* A malformed link leaves the guidance visible. */ }
+      }
+      if (comparison && !comparison.saved_preview && /^[a-z0-9][a-z0-9-]*$/.test(t.app) &&
+          /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(comparison.comparison_id) &&
+          ['follow_comparison_repair', 'review_rollback'].includes(action.kind)) {
+        const command = document.createElement('code');
+        command.textContent = 'gregale release ' + (action.kind === 'review_rollback' ? 'rollback' : 'verify-fix') +
+          ' --app ' + t.app + ' --from-comparison ' + comparison.comparison_id;
+        next.append(document.createElement('br'), command);
+      } else if (comparison?.saved_preview && action.kind === 'review_rollback' && promotion &&
+          /^[0-9a-f]{32}$/.test(promotion.attempt_id) && /^[a-z0-9][a-z0-9-]*$/.test(t.app)) {
+        const command = document.createElement('code');
+        command.textContent = 'gregale release rollback --app ' + t.app + ' --from-promotion ' + promotion.attempt_id;
+        next.append(document.createElement('br'), command);
+      } else if (promotion && /^[0-9a-f]{32}$/.test(promotion.attempt_id) && /^[a-z0-9][a-z0-9-]*$/.test(t.app) &&
+          ['resume_production_verification', 'verify_restored_predecessor'].includes(action.kind)) {
+        const command = document.createElement('code');
+        command.textContent = 'gregale release traffic verify --app ' + t.app + ' --attempt ' + promotion.attempt_id +
+          (action.kind === 'verify_restored_predecessor' ? ' --predecessor' : '');
+        next.append(document.createElement('br'), command);
+      }
+    };
     const renderTimeline = (t) => {
       const list = $('timeline');
       list.replaceChildren();
@@ -223,9 +453,11 @@
     };
     const render = (t) => {
       current = t;
-      renderHeader(t); renderActions(t); renderGates(t); renderApproval(t); renderTimeline(t);
+      renderHeader(t); renderActions(t); renderGates(t); renderApproval(t); renderEvidence(t); renderTimeline(t);
       clearTimeout(timer);
-      if (live.has(t.phase)) { timer = setTimeout(() => load().catch(() => {}), 15000); }
+      if (live.has(t.phase) || t.release_evidence?.automation?.phase === 'verifying' || t.release_evidence?.next_action?.kind === 'resume_production_verification') {
+        timer = setTimeout(() => load().catch(() => {}), 15000);
+      }
     };
     const load = async () => {
       const response = await fetch(base + '/timeline', get);
@@ -267,6 +499,17 @@
       }, 'Aborted; traffic is returning to the stable release.');
       $('abort-reason').hidden = true; $('abort-confirm').hidden = true;
     });
+    $('apply-check-retry').addEventListener('click', () => {
+      if (checkRetryID) { requestCheckRetry('/' + encodeURIComponent(checkRetryID) + '/apply', {}); }
+    });
+    $('refresh-check-retry').addEventListener('click', () => {
+      if (checkRetryID) { requestCheckRetry('/' + encodeURIComponent(checkRetryID)); }
+    });
+    const savedRetry = new URL(window.location.href).searchParams.get('check_retry');
+    if (savedRetry && retryIDFormat.test(savedRetry)) {
+      checkRetryID = savedRetry;
+      requestCheckRetry('/' + encodeURIComponent(savedRetry));
+    }
     load().catch(() => text('summary', 'Could not reach Gregale. Try again.'));
     loadChanges().catch(() => {});
   </script>

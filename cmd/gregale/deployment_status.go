@@ -1,10 +1,6 @@
 package main
 
-import (
-	"encoding/json"
-
-	"github.com/onebox-faas/faas/pkg/api"
-)
+import "github.com/onebox-faas/faas/pkg/api"
 
 func isTerminalDeploymentStatus(status string) bool {
 	switch status {
@@ -23,26 +19,7 @@ func isCompletedDeployment(dep api.DeploymentResponse) bool {
 	if dep.Status != statusLive {
 		return isTerminalDeploymentStatus(dep.Status)
 	}
-	if len(dep.StageState) == 0 {
-		// Pre-stage-state servers have no intermediate routable state. Keep
-		// their historical live-is-complete contract for compatibility.
-		return true
-	}
-	var stages struct {
-		History []struct {
-			Name   string `json:"name"`
-			Status string `json:"status"`
-		} `json:"history"`
-	}
-	if json.Unmarshal(dep.StageState, &stages) != nil {
-		return false
-	}
-	for _, stage := range stages.History {
-		if stage.Name == "readiness" && stage.Status == "completed" {
-			return true
-		}
-	}
-	return false
+	return api.DeploymentReadinessComplete(dep.StageState)
 }
 
 func isTerminalBuildStatus(status string) bool {

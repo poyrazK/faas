@@ -386,6 +386,19 @@ END $$;
 SET default_table_access_method = heap;
 
 --
+-- Name: deployment_check_policies; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.deployment_check_policies (
+    app_id uuid NOT NULL,
+    revision bigint NOT NULL,
+    required_checks text[] NOT NULL,
+    CONSTRAINT deployment_check_policies_required_checks_check CHECK ((cardinality(required_checks) <= 4)),
+    CONSTRAINT deployment_check_policies_revision_check CHECK ((revision > 0))
+);
+
+
+--
 -- Name: instances; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1783,6 +1796,7 @@ CREATE TABLE public.apps (
     sandbox_template boolean DEFAULT false NOT NULL,
     owner_home_node_id uuid,
     route_of_app_id uuid,
+    github_ci_gate jsonb,
     CONSTRAINT apps_app_cpu_policy_revision_positive CHECK ((app_cpu_policy_revision > 0)),
     CONSTRAINT apps_app_protocol_chk CHECK ((app_protocol = ANY (ARRAY['http1'::text, 'http2'::text, 'grpc'::text]))),
     CONSTRAINT apps_autoscale_target_cpu_pct_range CHECK (((autoscale_target_cpu_pct IS NULL) OR ((autoscale_target_cpu_pct >= 0) AND (autoscale_target_cpu_pct <= 100)))),
@@ -6723,6 +6737,35 @@ END $$;
 
 
 --
+-- Name: capture_comparison_rollout_transition(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.capture_comparison_rollout_transition() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+DECLARE
+    finished timestamptz := CASE WHEN NEW.rollout_state = 'complete'
+                                 THEN NEW.rollout_completed_at ELSE NEW.rollout_aborted_at END;
+BEGIN
+    EXECUTE format($capture$
+        INSERT INTO %1$I.comparison_rollout_transitions (app_id, attempt_id, finished_at, rollout_state)
+        SELECT r.app_id, r.attempt_id, $4, $5
+        FROM %1$I.deployment_promotion_receipts r
+        WHERE r.app_id = $1 AND r.deployment_id = $2 AND r.scope = 'default'
+          AND r.attempt_id = $3
+          AND r.incident_repair_check #>> '{target,rollout}' = 'balanced'
+          AND r.serving_verification->'comparison_canary' IS NOT NULL
+          AND $4 >= r.accepted_at
+        ON CONFLICT (app_id, attempt_id) DO NOTHING
+    $capture$, TG_TABLE_SCHEMA)
+    USING NEW.app_id, NEW.id, NEW.stage_state->>'comparison_canary_attempt', finished, NEW.rollout_state;
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: capture_deployment_public_build_urls(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -7167,6 +7210,36 @@ BEGIN
  END IF;
  RETURN NEW;
 END $$;
+
+
+--
+-- Name: capture_saved_preview_rollout_transition(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.capture_saved_preview_rollout_transition() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+DECLARE
+    finished timestamptz := CASE WHEN NEW.rollout_state = 'complete'
+                                 THEN NEW.rollout_completed_at ELSE NEW.rollout_aborted_at END;
+BEGIN
+    EXECUTE format($capture$
+        INSERT INTO %1$I.saved_preview_rollout_transitions (app_id, attempt_id, finished_at, rollout_state)
+        SELECT r.app_id, r.attempt_id, $4, $5
+        FROM %1$I.deployment_promotion_receipts r
+        WHERE r.app_id = $1 AND r.deployment_id = $2 AND r.scope = 'default'
+          AND r.attempt_id = $3
+          AND r.incident_repair_check IS NULL
+          AND r.serving_verification ? 'staged_preview_check_id'
+          AND r.serving_verification->'comparison_canary' IS NOT NULL
+          AND $4 >= r.accepted_at
+        ON CONFLICT (app_id, attempt_id) DO NOTHING
+    $capture$, TG_TABLE_SCHEMA)
+    USING NEW.app_id, NEW.id, NEW.stage_state->>'comparison_canary_attempt', finished, NEW.rollout_state;
+    RETURN NULL;
+END;
+$$;
 
 
 --
@@ -9270,6 +9343,50 @@ $$;
 
 
 --
+-- Name: enqueue_comparison_rollout_outcome(name, uuid, text, text, jsonb); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.enqueue_comparison_rollout_outcome(source_schema name, source_app uuid, source_attempt text, outcome text, proof jsonb) RETURNS void
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $_$
+DECLARE
+    event_name CONSTANT text := 'rollout.outcome.recorded';
+    event_id uuid := md5(event_name || ':' || source_app::text || ':' || source_attempt)::uuid;
+BEGIN
+    -- Delivery guards resolve the source app and its policy in this schema.
+    PERFORM set_config('search_path', format('pg_catalog, %I, pg_temp', source_schema), true);
+    EXECUTE format($deliver$
+        INSERT INTO %1$I.app_webhook_deliveries (source_event_id, webhook_id, app_id, account_id, event, payload)
+        SELECT $1, h.id, a.id, a.account_id, $2,
+            jsonb_build_object(
+                'event_id', $1, 'app_id', a.id, 'app', a.slug, 'status', $3,
+                'promotion_attempt_id', r.attempt_id, 'deployment_id', r.deployment_id,
+                'predecessor_deployment_id', r.expected_serving_deployment_id,
+                'comparison_id', r.incident_repair_check #>> '{target,from_comparison}',
+                'finished_at', t.finished_at, 'path', r.incident_repair_check->>'path',
+                'history_path', '/dashboard/apps/' || a.slug || '?rollout_attempt=' ||
+                    r.attempt_id || '#production-rollout-history'
+            ) || CASE WHEN $4 IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('verification', $4) END
+        FROM %1$I.comparison_rollout_transitions t
+        JOIN %1$I.deployment_promotion_receipts r USING (app_id, attempt_id)
+        JOIN %1$I.apps a ON a.id = t.app_id
+        JOIN %1$I.app_webhooks h ON h.app_id = a.id AND h.account_id = a.account_id
+        WHERE t.app_id = $5 AND t.attempt_id = $6 AND a.status <> 'deleted'
+          AND nullif(r.incident_repair_check #>> '{target,from_comparison}', '') IS NOT NULL
+          AND nullif(r.incident_repair_check->>'path', '') IS NOT NULL
+          AND (t.rollout_state = 'aborted' AND $3 = 'aborted'
+               OR t.rollout_state = 'complete' AND $3 IN ('verified', 'failed'))
+          AND h.scope = 'app' AND h.enabled AND h.delivery_format <> 'datadog'
+          AND (cardinality(h.event_filter) = 0 OR $2 = ANY(h.event_filter))
+        ON CONFLICT (source_event_id, webhook_id) WHERE source_event_id IS NOT NULL DO NOTHING
+    $deliver$, source_schema)
+    USING event_id, event_name, outcome, proof, source_app, source_attempt;
+END;
+$_$;
+
+
+--
 -- Name: enqueue_debug_regression_webhooks(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -9280,6 +9397,7 @@ DECLARE
     event_name text;
     event_payload jsonb;
     transition_id timestamptz;
+    incident_id uuid;
 BEGIN
     IF TG_OP = 'INSERT' THEN
         IF NEW.state <> 'active' THEN
@@ -9299,6 +9417,61 @@ BEGIN
     ELSE
         RETURN NEW;
     END IF;
+
+    -- The detector supplies the exact baseline and the target's observation
+    -- window. Use that window for the sample while the incident is created.
+    -- Other producers and pre-existing observations still enqueue normally.
+    IF event_name = 'debug.regression.detected' AND NEW.kind IN ('errors', 'latency_and_errors')
+       AND NEW.incident_context IS NOT NULL THEN
+        INSERT INTO debug_regression_incidents (app_id, deployment_id, route, detected_at, evidence)
+        SELECT NEW.app_id, NEW.deployment_id, NEW.route, NEW.first_detected_at,
+               jsonb_build_object(
+                   'baseline_deployment_id', baseline.id,
+                   'window_start', (NEW.incident_context->>'window_start')::timestamptz,
+                   'window_end', (NEW.incident_context->>'window_end')::timestamptz,
+                   'request_count', NEW.incident_context->'request_count',
+                   'baseline_request_count', NEW.incident_context->'baseline_request_count',
+                   'error_count', NEW.error_count,
+                   'baseline_error_count', NEW.incident_context->'baseline_error_count',
+                   'error_rate_pct', NEW.error_rate_pct,
+                   'baseline_error_rate_pct', NEW.error_rate_base_pct,
+                   'kind', NEW.kind,
+                   'sample', CASE WHEN exemplar.id IS NOT NULL THEN jsonb_build_object(
+                       'telemetry_id', exemplar.id,
+                       'received_at', exemplar.received_at,
+                       'http_status', exemplar.status
+                   ) END
+               )
+          FROM apps app
+          JOIN deployments target ON target.id = NEW.deployment_id AND target.app_id = app.id
+          JOIN deployments baseline ON baseline.app_id = app.id
+              AND baseline.id = (NEW.incident_context->>'baseline_deployment_id')::uuid
+          LEFT JOIN LATERAL (
+               SELECT t.id, t.received_at, t.status
+                 FROM request_telemetry t
+                WHERE t.app_id = NEW.app_id AND t.deployment_id = NEW.deployment_id
+                  AND t.account_id = app.account_id AND t.route = NEW.route
+                  AND t.received_at >= (NEW.incident_context->>'window_start')::timestamptz
+                  AND t.received_at < (NEW.incident_context->>'window_end')::timestamptz
+                  AND t.status BETWEEN 500 AND 599 AND t.count = 1
+                  AND NOT t.platform_refusal AND NOT t.deployment_pinned
+                ORDER BY t.received_at DESC, t.id DESC LIMIT 1
+          ) exemplar ON true
+         WHERE app.id = NEW.app_id AND app.status <> 'deleted'
+           AND coalesce(app.preview_of_slug, '') = ''
+           AND target.scope = 'default' AND baseline.scope = 'default'
+           AND target.id <> baseline.id
+        ON CONFLICT (app_id, deployment_id, route, detected_at) DO NOTHING;
+    ELSIF event_name = 'debug.regression.resolved' THEN
+        UPDATE debug_regression_incidents
+           SET resolved_at = coalesce(resolved_at, NEW.resolved_at)
+         WHERE app_id = NEW.app_id AND deployment_id = NEW.deployment_id
+           AND route = NEW.route AND detected_at = NEW.first_detected_at;
+    END IF;
+
+    SELECT id INTO incident_id FROM debug_regression_incidents
+     WHERE app_id = NEW.app_id AND deployment_id = NEW.deployment_id
+       AND route = NEW.route AND detected_at = NEW.first_detected_at;
 
     event_payload := jsonb_build_object(
         'app_id', NEW.app_id,
@@ -9320,6 +9493,10 @@ BEGIN
         'suspected_dependency', NEW.suspected_dependency
     );
 
+    IF incident_id IS NOT NULL THEN
+        event_payload := event_payload || jsonb_build_object('incident_id', 'regression-' || incident_id::text);
+    END IF;
+
     INSERT INTO app_webhook_deliveries
         (webhook_id, app_id, account_id, event, payload)
     SELECT h.id, NEW.app_id, h.account_id, event_name, event_payload
@@ -9331,6 +9508,48 @@ BEGIN
        AND (cardinality(h.event_filter) = 0 OR event_name = ANY(h.event_filter))
     ON CONFLICT DO NOTHING;
 
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: enqueue_github_production_verification_check(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.enqueue_github_production_verification_check() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    comparison_id text := NEW.incident_repair_check #>> '{target,from_comparison}';
+BEGIN
+    IF NEW.scope <> 'default' OR (
+        NEW.serving_verification->'production' IS NULL
+        AND (comparison_id IS NULL OR (
+            NEW.serving_verification->'repairs'->comparison_id IS NULL
+            AND NEW.serving_verification->'comparison_canary' IS NULL
+        ))
+    ) THEN
+        RETURN NEW;
+    END IF;
+    IF TG_OP = 'UPDATE' AND NEW.serving_verification->'production'
+        IS NOT DISTINCT FROM OLD.serving_verification->'production'
+        AND (comparison_id IS NULL OR (
+            NEW.serving_verification->'repairs'->comparison_id IS NOT DISTINCT FROM OLD.serving_verification->'repairs'->comparison_id
+            AND NEW.serving_verification->'comparison_canary' IS NOT DISTINCT FROM OLD.serving_verification->'comparison_canary'
+        ))
+    THEN
+        RETURN NEW;
+    END IF;
+
+    INSERT INTO github_check_updates (deployment_id)
+    SELECT d.id FROM deployments d
+     WHERE d.id = NEW.deployment_id AND d.app_id = NEW.app_id AND d.scope = 'default'
+       AND d.kind = 'github' AND coalesce(d.stage_state->>'staged_response_path', '') <> ''
+    ON CONFLICT (deployment_id) DO UPDATE SET
+      generation = github_check_updates.generation + 1,
+      status = 'pending', attempts = 0, next_attempt_at = now(),
+      last_error = '', processed_at = NULL, updated_at = now();
     RETURN NEW;
 END;
 $$;
@@ -10227,6 +10446,125 @@ BEGIN
     LOOP
         PERFORM enqueue_automatic_route_check(p_app, target, true);
     END LOOP;
+END;
+$$;
+
+
+--
+-- Name: deliver_saved_preview_rollout_investigation(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.deliver_saved_preview_rollout_investigation() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+DECLARE
+    event_name CONSTANT text := 'rollout.investigation.ready';
+BEGIN
+    -- The existing delivery fence looks up the app in the source schema.
+    PERFORM set_config('search_path', format('pg_catalog, %I, pg_temp', TG_TABLE_SCHEMA), true);
+    EXECUTE format($deliver$
+        INSERT INTO %1$I.app_webhook_deliveries (source_event_id, webhook_id, app_id, account_id, event, payload)
+        SELECT $1, h.id, a.id, a.account_id, $2,
+            jsonb_build_object(
+                'event_id', $1, 'investigation_id', $1, 'app_id', a.id, 'app', a.slug,
+                'status', CASE WHEN jsonb_typeof($5->'last_passing') = 'object'
+                    AND $5 #>> '{telemetry,status}' = 'available' THEN 'complete' ELSE 'partial' END,
+                'promotion_attempt_id', r.attempt_id, 'deployment_id', r.deployment_id,
+                'predecessor_deployment_id', r.expected_serving_deployment_id,
+                'candidate_http_status', proof.candidate->'http_status', 'completed_at', $6,
+                'history_path', '/dashboard/apps/' || a.slug || '?rollout_attempt=' ||
+                    r.attempt_id || '#production-rollout-history'
+            ) || CASE WHEN proof.restoration->>'expected_deployment_id' = r.expected_serving_deployment_id
+                AND proof.restoration->>'observed_deployment_id' = r.expected_serving_deployment_id
+                AND (proof.restoration->>'status' = 'verified' AND proof.restoration->>'http_status' ~ '^2[0-9]{2}$'
+                  OR proof.restoration->>'status' = 'failed' AND proof.restoration->>'http_status' ~ '^[345][0-9]{2}$')
+                THEN jsonb_build_object('restoration', jsonb_build_object(
+                    'observed_deployment_id', proof.restoration->>'observed_deployment_id',
+                    'http_status', proof.restoration->'http_status', 'checked_at', proof.restoration->'checked_at'))
+                ELSE '{}'::jsonb END
+              || CASE WHEN jsonb_typeof($5->'last_passing') = 'object'
+                AND proof.candidate->>'request_id' ~ '^[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$'
+                AND octet_length(r.production_check_path) BETWEEN 1 AND 240
+                AND r.production_check_path LIKE '/%%' AND r.production_check_path NOT LIKE '//%%'
+                AND r.production_check_path !~ '[?#*{}[:space:][:cntrl:]]' AND strpos(r.production_check_path, chr(92)) = 0
+                THEN jsonb_build_object('repair_lookup', jsonb_build_object('tool', 'gregale_get_promotion_repair',
+                    'arguments', jsonb_build_object('app', a.slug, 'promotion_attempt_id', r.attempt_id)))
+                ELSE '{}'::jsonb END
+        FROM %1$I.saved_preview_rollout_transitions t
+        JOIN %1$I.deployment_promotion_receipts r USING (app_id, attempt_id)
+        JOIN %1$I.apps a ON a.id = t.app_id
+        JOIN %1$I.app_webhooks h ON h.app_id = a.id AND h.account_id = a.account_id
+        CROSS JOIN LATERAL (SELECT r.serving_verification #> '{comparison_canary,candidate}' AS candidate,
+            r.serving_verification #> '{comparison_canary,restoration}' AS restoration) proof
+        WHERE t.app_id = $3 AND t.attempt_id = $4 AND t.rollout_state = 'aborted' AND a.status <> 'deleted'
+          AND r.scope = 'default' AND r.serving_verification ? 'staged_preview_check_id'
+          AND r.serving_verification #>> '{comparison_canary,status}' = 'failed'
+          AND proof.candidate->>'status' = 'failed'
+          AND proof.candidate->>'http_status' ~ '^5[0-9]{2}$'
+          AND proof.candidate->>'expected_deployment_id' = r.deployment_id::text
+          AND proof.candidate->>'observed_deployment_id' = r.deployment_id::text
+          AND h.scope = 'app' AND h.enabled AND h.delivery_format <> 'datadog'
+          AND (cardinality(h.event_filter) = 0 OR $2 = ANY(h.event_filter))
+        ON CONFLICT (source_event_id, webhook_id) WHERE source_event_id IS NOT NULL DO NOTHING
+    $deliver$, TG_TABLE_SCHEMA)
+    USING NEW.id, event_name, NEW.app_id, NEW.attempt_id, NEW.evidence, NEW.completed_at;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: refresh_saved_preview_restoration_check(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.refresh_saved_preview_restoration_check() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+BEGIN
+    EXECUTE format($queue$
+        INSERT INTO %1$I.github_check_updates (deployment_id)
+        SELECT d.id FROM %1$I.deployments d
+        JOIN %1$I.saved_preview_rollout_transitions t ON t.app_id = d.app_id AND t.attempt_id = $3
+        WHERE d.id = $1 AND d.app_id = $2 AND d.scope = 'default' AND d.kind = 'github'
+          AND t.rollout_state = 'aborted' AND coalesce(d.stage_state->>'staged_response_path', '') <> ''
+        ON CONFLICT (deployment_id) DO UPDATE SET
+            generation = github_check_updates.generation + 1, status = 'pending', attempts = 0,
+            next_attempt_at = now(), last_error = '', processed_at = NULL, updated_at = now()
+    $queue$, TG_TABLE_SCHEMA)
+    USING NEW.deployment_id, NEW.app_id, NEW.attempt_id;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: enqueue_saved_preview_rollout_investigation(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.enqueue_saved_preview_rollout_investigation() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+BEGIN
+    EXECUTE format($enqueue$
+        INSERT INTO %1$I.saved_preview_rollout_investigations (app_id, attempt_id)
+        SELECT r.app_id, r.attempt_id
+        FROM %1$I.deployment_promotion_receipts r
+        CROSS JOIN LATERAL (SELECT r.serving_verification->'comparison_canary' AS check_result) checks
+        WHERE r.app_id = $1 AND r.attempt_id = $2
+          AND check_result->>'status' = 'failed'
+          AND check_result #>> '{candidate,status}' = 'failed'
+          AND check_result #>> '{candidate,http_status}' ~ '^5[0-9]{2}$'
+          AND check_result #>> '{candidate,expected_deployment_id}' = r.deployment_id::text
+          AND check_result #>> '{candidate,observed_deployment_id}' = r.deployment_id::text
+          AND check_result #>> '{predecessor,status}' = 'verified'
+          AND check_result #>> '{predecessor,observed_deployment_id}' = r.expected_serving_deployment_id::text
+        ON CONFLICT (app_id, attempt_id) DO NOTHING
+    $enqueue$, TG_TABLE_SCHEMA)
+    USING NEW.app_id, NEW.attempt_id;
+    RETURN NULL;
 END;
 $$;
 
@@ -20943,6 +21281,63 @@ END $$;
 
 
 --
+-- Name: guard_staged_github_job(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_staged_github_job() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    requirement jsonb;
+    revision jsonb;
+    policy deployment_check_policies%ROWTYPE;
+BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        requirement := OLD.stage_state->'staged_github_check';
+        IF requirement IS NOT NULL THEN
+            NEW.stage_state := jsonb_set(coalesce(NEW.stage_state, '{}'::jsonb), '{staged_github_check}', requirement, true);
+        END IF;
+        IF OLD.stage_state ? 'staged_check_policy_revision' THEN
+            NEW.stage_state := jsonb_set(coalesce(NEW.stage_state, '{}'::jsonb), '{staged_check_policy_revision}', OLD.stage_state->'staged_check_policy_revision', true);
+        END IF;
+        IF OLD.serving_ended_at IS NOT NULL OR (OLD.status = 'live' AND OLD.traffic_percent > 0) THEN
+            RETURN NEW;
+        END IF;
+    ELSE
+        requirement := NEW.stage_state->'staged_github_check';
+    END IF;
+    IF NEW.status <> 'live' OR NEW.traffic_percent <= 0 THEN
+        RETURN NEW;
+    END IF;
+    IF NEW.kind = 'github' AND NEW.scope = 'default' THEN
+        -- Policy edits and ordinary promotions take this same app lock.
+        PERFORM 1 FROM apps WHERE id = NEW.app_id FOR UPDATE;
+        SELECT * INTO policy FROM deployment_check_policies WHERE app_id = NEW.app_id;
+        revision := coalesce(requirement #> '{policy,revision}', NEW.stage_state->'staged_check_policy_revision', '0'::jsonb);
+        IF (requirement ? 'policy' OR cardinality(policy.required_checks) > 0
+                OR coalesce(NEW.stage_state->>'staged_response_path', '') <> '')
+            AND (revision IS DISTINCT FROM to_jsonb(coalesce(policy.revision, 0))
+                OR (cardinality(policy.required_checks) > 0
+                    AND requirement #> '{policy,required_checks}' IS DISTINCT FROM to_jsonb(policy.required_checks))) THEN
+            RAISE EXCEPTION 'the staged deployment needs the current deployment check policy'
+                USING ERRCODE = '23514', CONSTRAINT = 'deployment_check_policy_current';
+        END IF;
+    END IF;
+    IF requirement IS NOT NULL
+        AND current_setting('faas.staged_github_checked_deployment', true) IS DISTINCT FROM NEW.id::text THEN
+        RAISE EXCEPTION 'the staged deployment needs a passing GitHub Actions job'
+            USING ERRCODE = '23514', CONSTRAINT = 'deployment_staged_github_job_required';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+SET default_tablespace = '';
+
+SET default_table_access_method = heap;
+
+--
 -- Name: guard_stored_workflow_environment(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -23594,6 +23989,22 @@ $$;
 
 
 --
+-- Name: notify_comparison_rollout_abort(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.notify_comparison_rollout_abort() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $_$
+BEGIN
+    EXECUTE format('SELECT %I.enqueue_comparison_rollout_outcome($1, $2, $3, $4, NULL)', TG_TABLE_SCHEMA)
+    USING TG_TABLE_SCHEMA, NEW.app_id, NEW.attempt_id, 'aborted'::text;
+    RETURN NULL;
+END;
+$_$;
+
+
+--
 -- Name: notify_deployment_alias_changed(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -24151,6 +24562,92 @@ CREATE FUNCTION public.object_url_issuer_live(owner uuid, bucket uuid, issuer uu
   (issuer IS NULL OR EXISTS(SELECT 1 FROM api_keys k
     WHERE k.id=issuer AND object_storage_key_live(k.id,bucket) AND k.status IN ('active','grace') AND (k.expires_at IS NULL OR k.expires_at>clock_timestamp()) AND
     ('admin'=ANY(k.scopes) OR (('storage:'||permission)=ANY(k.scopes) AND EXISTS(SELECT 1 FROM object_storage_access_grants g WHERE g.api_key_id=k.id AND g.account_id=owner AND g.bucket_id=bucket AND (g.permission=permission OR g.permission='read_write'))))));
+$$;
+
+
+--
+-- Name: preserve_automatic_staged_canary(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.preserve_automatic_staged_canary() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF OLD.stage_state ? 'automatic_staged_canary' THEN
+        NEW.stage_state := jsonb_set(coalesce(NEW.stage_state, '{}'::jsonb),
+            '{automatic_staged_canary}', OLD.stage_state->'automatic_staged_canary');
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: settle_automatic_staged_canary(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.settle_automatic_staged_canary() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE marker jsonb := OLD.stage_state->'automatic_staged_canary';
+BEGIN
+    IF NEW.rollout_state = 'complete' AND NEW.status = 'live' AND NEW.traffic_percent = 100 THEN
+        INSERT INTO deployment_promotion_receipts
+          (app_id, attempt_id, request_hash, deployment_id, expected_serving_deployment_id,
+           scope, project_id, environment_id, automatic)
+        VALUES
+          (NEW.app_id, marker->>'attempt_id', marker->>'request_hash', NEW.id,
+           (marker->>'predecessor_id')::uuid::text, 'default', '', '', true);
+        PERFORM pg_notify('deployment_changed', json_build_object(
+            'kind', 'traffic', 'app_id', NEW.app_id, 'deployment_id', NEW.id, 'traffic_percent', 100)::text);
+    ELSIF NEW.rollout_state = 'aborted' THEN
+        UPDATE release_automation
+           SET mode = 'paused', generation = generation + 1, deployment_id = NEW.id,
+               phase = 'aborted', blocker = 'canary_aborted',
+               message = 'The staged canary was aborted. Automatic promotion is paused.'
+         WHERE app_id = NEW.app_id AND mode = 'enabled';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: guard_automatic_staged_canary_receipt(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_automatic_staged_canary_receipt() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM release_automation p JOIN deployments d ON d.app_id = p.app_id
+         WHERE p.app_id = NEW.app_id AND p.mode = 'enabled' AND p.rollout = 'balanced'
+           AND d.id = NEW.deployment_id AND NOT (d.stage_state ? 'automatic_staged_canary')
+    ) THEN
+        RAISE EXCEPTION 'automatic promotion requires the staged canary'
+            USING ERRCODE = '23514', CONSTRAINT = 'automatic_staged_canary_required';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: pause_release_automation_for_rollback(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.pause_release_automation_for_rollback() RETURNS trigger
+    LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.scope = 'default' THEN
+        UPDATE release_automation
+        SET mode = 'paused', generation = generation + 1,
+            phase = 'paused', blocker = 'rollback', message = 'Production rollback paused automatic promotion.'
+        WHERE app_id = NEW.app_id AND mode = 'enabled';
+    END IF;
+    RETURN NEW;
+END;
 $$;
 
 
@@ -25241,6 +25738,21 @@ BEGIN
             NEW.runs_principal_id := predecessor_principal;
         END IF;
     END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: preserve_staged_verification_workflow(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.preserve_staged_verification_workflow() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    NEW.stage_state := jsonb_set(coalesce(NEW.stage_state, '{}'::jsonb),
+        '{staged_verification_workflow}', 'true'::jsonb);
     RETURN NEW;
 END;
 $$;
@@ -32526,6 +33038,11 @@ CREATE TABLE public.agent_approval_requests (
     decision_note text,
     reason text,
     budget_cost_millicents bigint,
+    comparison_advance jsonb,
+    comparison_execution_status text,
+    comparison_execution_lease_until timestamp with time zone,
+    comparison_execution_audit_id bigint,
+    comparison_execution_code text,
     CONSTRAINT agent_approval_requests_body_sha256_check CHECK (((body_sha256 IS NULL) OR (length(body_sha256) = 32))),
     CONSTRAINT agent_approval_requests_category_undo_check CHECK ((category = ANY (ARRAY['delete'::text, 'production'::text, 'credentials'::text, 'billing'::text, 'budget'::text, 'undo'::text]))),
     CONSTRAINT agent_approval_requests_check CHECK (((status = 'pending'::text) = (decided_at IS NULL))),
@@ -34457,6 +34974,7 @@ CREATE TABLE public.api_sandbox_comparisons (
     baseline_run_id uuid NOT NULL,
     candidate_run_id uuid NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    repair_draft jsonb,
     CONSTRAINT api_sandbox_comparisons_check CHECK ((baseline_run_id <> candidate_run_id))
 );
 
@@ -37641,7 +38159,7 @@ CREATE TABLE public.builds (
     builder_node_name text,
     preemptions integer DEFAULT 0 NOT NULL,
     CONSTRAINT builds_cache_key_sha256_check CHECK (((cache_key_sha256 IS NULL) OR (cache_key_sha256 ~ '^[a-f0-9]{64}$'::text))),
-    CONSTRAINT builds_cache_status_check CHECK (((cache_status IS NULL) OR (cache_status = ANY (ARRAY['hit'::text, 'miss'::text, 'invalidated'::text])))),
+    CONSTRAINT builds_cache_status_rebuild_check CHECK (((cache_status IS NULL) OR (cache_status = ANY (ARRAY['hit'::text, 'miss'::text, 'invalidated'::text, 'bypassed'::text])))),
     CONSTRAINT builds_failure_class_check CHECK (((failure_class IS NULL) OR (failure_class = ANY (ARRAY['oom'::text, 'timeout'::text, 'user_error'::text, 'infra'::text])))),
     CONSTRAINT builds_kind_check CHECK ((kind = ANY (ARRAY['railpack'::text, 'dockerfile'::text, 'tarball'::text, 'github'::text, 'preview'::text]))),
     CONSTRAINT builds_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'running'::text, 'succeeded'::text, 'failed'::text, 'cancelled'::text])))
@@ -38409,6 +38927,36 @@ CREATE TABLE public.commit_sources (
     CONSTRAINT commit_sources_destination_check CHECK ((destination = ANY (ARRAY['operation'::text, 'event'::text]))),
     CONSTRAINT commit_sources_name_check CHECK (((length(name) >= 1) AND (length(name) <= 128))),
     CONSTRAINT commit_sources_relay_status_check CHECK ((relay_status = ANY (ARRAY['unconfigured'::text, 'healthy'::text, 'credential_unavailable'::text, 'database_unavailable'::text, 'schema_unqualified'::text, 'source_binding_unqualified'::text, 'replay_pending'::text, 'retention_unqualified'::text, 'cleanup_pending'::text, 'blocked_scan_pending'::text, 'blocked_status_pending'::text, 'handoff_pending'::text, 'status_unavailable'::text, 'blocked_events'::text])))
+);
+
+
+--
+-- Name: comparison_rollout_investigations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.comparison_rollout_investigations (
+    app_id uuid NOT NULL,
+    attempt_id text NOT NULL,
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    enqueued_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    collect_after timestamp with time zone DEFAULT clock_timestamp(),
+    completed_at timestamp with time zone,
+    evidence jsonb,
+    CONSTRAINT comparison_rollout_investigations_check CHECK ((((collect_after IS NOT NULL) AND (completed_at IS NULL) AND (evidence IS NULL)) OR ((collect_after IS NULL) AND (completed_at IS NOT NULL) AND (evidence IS NOT NULL) AND (jsonb_typeof(evidence) = 'object'::text))))
+);
+
+
+--
+-- Name: comparison_rollout_transitions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.comparison_rollout_transitions (
+    app_id uuid NOT NULL,
+    attempt_id text NOT NULL,
+    finished_at timestamp with time zone NOT NULL,
+    rollout_state text NOT NULL,
+    CONSTRAINT comparison_rollout_transitions_finished_at_check CHECK (isfinite(finished_at)),
+    CONSTRAINT comparison_rollout_transitions_rollout_state_check CHECK ((rollout_state = ANY (ARRAY['complete'::text, 'aborted'::text])))
 );
 
 
@@ -40606,6 +41154,21 @@ CREATE TABLE public.dead_letter_events (
 
 
 --
+-- Name: debug_regression_incidents; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.debug_regression_incidents (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    app_id uuid NOT NULL,
+    deployment_id uuid NOT NULL,
+    route text NOT NULL,
+    detected_at timestamp with time zone NOT NULL,
+    resolved_at timestamp with time zone,
+    evidence jsonb NOT NULL
+);
+
+
+--
 -- Name: debug_regression_observations; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -40629,6 +41192,7 @@ CREATE TABLE public.debug_regression_observations (
     error_rate_base_pct numeric(5,2) DEFAULT 0 NOT NULL,
     error_count integer DEFAULT 0 NOT NULL,
     review_version uuid DEFAULT '00000000-0000-0000-0000-000000000001'::uuid NOT NULL,
+    incident_context jsonb,
     CONSTRAINT debug_regression_observations_affected_count_check CHECK ((affected_count >= 0)),
     CONSTRAINT debug_regression_observations_error_count_check CHECK ((error_count >= 0)),
     CONSTRAINT debug_regression_observations_error_rate_base_pct_check CHECK (((error_rate_base_pct >= (0)::numeric) AND (error_rate_base_pct <= (100)::numeric))),
@@ -40642,6 +41206,7 @@ CREATE TABLE public.debug_regression_observations (
     CONSTRAINT debug_regression_observations_suspected_dependency_check CHECK (((suspected_dependency IS NULL) OR ((jsonb_typeof(suspected_dependency) = 'object'::text) AND (octet_length((suspected_dependency)::text) <= 1024)))),
     CONSTRAINT debug_regression_review_version_nonzero CHECK ((review_version <> '00000000-0000-0000-0000-000000000000'::uuid))
 );
+
 
 
 --
@@ -40662,7 +41227,7 @@ CREATE TABLE public.deploy_tokens (
     revoked_at timestamp with time zone,
     rotated_from_id uuid,
     created_by_account_id uuid,
-    CONSTRAINT deploy_tokens_agent_usage_scopes_chk CHECK (((cardinality(scopes) > 0) AND (((NOT ('agent'::text = ANY (scopes))) AND (scopes <@ ARRAY['deploy:write'::text])) OR (('agent'::text = ANY (scopes)) AND ('apps:read'::text = ANY (scopes)) AND (scopes <@ ARRAY['agent'::text, 'apps:read'::text, 'deploy:write'::text, 'env:write'::text, 'secrets:request'::text, 'storage:manage'::text, 'usage:read'::text]))))),
+    CONSTRAINT deploy_tokens_preview_request_scopes_chk CHECK (((cardinality(scopes) > 0) AND (((NOT ('agent'::text = ANY (scopes))) AND (scopes <@ ARRAY['deploy:write'::text])) OR (('agent'::text = ANY (scopes)) AND ('apps:read'::text = ANY (scopes)) AND (scopes <@ ARRAY['agent'::text, 'apps:read'::text, 'deploy:write'::text, 'env:write'::text, 'secrets:request'::text, 'storage:manage'::text, 'usage:read'::text, 'previews:request'::text]))))),
     CONSTRAINT deploy_tokens_expiry_chk CHECK ((expires_at > created_at)),
     CONSTRAINT deploy_tokens_hash_credhash_chk CHECK ((octet_length(token_sha256) = ANY (ARRAY[32, 33]))),
     CONSTRAINT deploy_tokens_label_len_chk CHECK ((length(label) <= 100)),
@@ -40754,6 +41319,26 @@ ALTER TABLE public.deployment_audit ALTER COLUMN id ADD GENERATED ALWAYS AS IDEN
 
 
 --
+-- Name: deployment_browser_checks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.deployment_browser_checks (
+    deployment_id uuid NOT NULL,
+    workflow_run_id text NOT NULL,
+    run_attempt bigint NOT NULL,
+    outcome text NOT NULL,
+    response_observed boolean DEFAULT false NOT NULL,
+    first_failure text DEFAULT ''::text NOT NULL,
+    token_digest text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    CONSTRAINT deployment_browser_checks_outcome_check CHECK ((outcome = ANY (ARRAY['running'::text, 'passed'::text, 'failed'::text]))),
+    CONSTRAINT deployment_browser_checks_run_attempt_check CHECK ((run_attempt > 0)),
+    CONSTRAINT deployment_browser_checks_token_digest_check CHECK ((length(token_digest) = 64))
+);
+
+
+--
 -- Name: deployment_build_dependency_gates; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -40776,6 +41361,23 @@ CREATE TABLE public.deployment_revision_pins (
     app_id uuid NOT NULL,
     expires_at timestamp with time zone NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: staged_deployment_policy_grants; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.staged_deployment_policy_grants (
+    deployment_id uuid NOT NULL,
+    run_id bigint NOT NULL,
+    run_attempt bigint NOT NULL,
+    job_id bigint NOT NULL,
+    token_digest text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT staged_deployment_policy_grants_job_id_check CHECK ((job_id > 0)),
+    CONSTRAINT staged_deployment_policy_grants_run_attempt_check CHECK ((run_attempt > 0)),
+    CONSTRAINT staged_deployment_policy_grants_run_id_check CHECK ((run_id > 0))
 );
 
 
@@ -41104,6 +41706,17 @@ CREATE TABLE public.deployment_promotion_receipts (
     project_id text NOT NULL,
     environment_id text NOT NULL,
     accepted_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    serving_verification jsonb,
+    automatic boolean DEFAULT false NOT NULL,
+    automatic_verify_after timestamp with time zone DEFAULT '-infinity'::timestamp with time zone NOT NULL,
+    incident_repair_check jsonb,
+    incident_repair_verify_after timestamp with time zone,
+    production_check_path text,
+    production_verify_after timestamp with time zone,
+    repair_draft jsonb,
+    repair_submission jsonb,
+    repair_preview_verify_after timestamp with time zone,
+    repair_preview_verified_deployment_id uuid,
     CONSTRAINT deployment_promotion_receipt_expected_serving_deployment__check CHECK (((expected_serving_deployment_id = ''::text) OR (expected_serving_deployment_id ~ '^[0-9a-f-]{36}$'::text))),
     CONSTRAINT deployment_promotion_receipts_accepted_at_check CHECK (isfinite(accepted_at)),
     CONSTRAINT deployment_promotion_receipts_attempt_id_check CHECK ((attempt_id ~ '^[0-9a-f]{32}$'::text)),
@@ -41257,6 +41870,7 @@ CREATE TABLE public.deployment_rollback_operations (
     receipt jsonb NOT NULL,
     updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     project_rollback_id uuid,
+    production_verify_after timestamp with time zone,
     CONSTRAINT deployment_rollback_operations_check CHECK ((target_deployment_id <> current_deployment_id)),
     CONSTRAINT deployment_rollback_operations_check1 CHECK (((receipt ?& ARRAY['id'::text, 'app_id'::text, 'scope'::text, 'target_deployment_id'::text, 'current_deployment_id'::text, 'status'::text]) AND ((receipt ->> 'id'::text) = (id)::text) AND ((receipt ->> 'app_id'::text) = (app_id)::text) AND ((receipt ->> 'scope'::text) = scope) AND ((receipt ->> 'target_deployment_id'::text) = (target_deployment_id)::text) AND ((receipt ->> 'current_deployment_id'::text) = (current_deployment_id)::text) AND ((receipt ->> 'status'::text) = status))),
     CONSTRAINT deployment_rollback_operations_public_receipt_check CHECK (((jsonb_typeof(receipt) = 'object'::text) AND (octet_length(((receipt - '_release_review'::text))::text) <= 16384) AND ((NOT (receipt ? '_release_review'::text)) OR (jsonb_typeof((receipt -> '_release_review'::text)) = ANY (ARRAY['array'::text, 'null'::text]))))),
@@ -45977,6 +46591,11 @@ CREATE TABLE public.github_check_updates (
     last_error text DEFAULT ''::text NOT NULL,
     processed_at timestamp with time zone,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    production_workflow_delivered_at timestamp with time zone,
+    production_workflow_github_id bigint,
+    production_workflow_verification_attempt text,
+    production_workflow_repository_id bigint,
+    production_workflow_run_id bigint,
     CONSTRAINT github_check_updates_attempts_check CHECK ((attempts >= 0)),
     CONSTRAINT github_check_updates_generation_check CHECK ((generation > 0)),
     CONSTRAINT github_check_updates_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'processing'::text, 'succeeded'::text, 'dead'::text])))
@@ -45992,6 +46611,25 @@ CREATE TABLE public.github_connection_verifications (
     installation_id bigint NOT NULL,
     verified_at timestamp with time zone NOT NULL,
     access jsonb NOT NULL
+);
+
+
+--
+-- Name: github_ci_release_handoffs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.github_ci_release_handoffs (
+    app_id uuid NOT NULL,
+    repository_id bigint NOT NULL,
+    ci_run_id bigint NOT NULL,
+    ci_attempt bigint NOT NULL,
+    deploy_run_id bigint NOT NULL,
+    deploy_attempt bigint NOT NULL,
+    branch text NOT NULL,
+    commit_sha text NOT NULL,
+    CONSTRAINT github_ci_release_handoffs_branch_chk CHECK (((octet_length(branch) >= 1) AND (octet_length(branch) <= 255))),
+    CONSTRAINT github_ci_release_handoffs_ids_chk CHECK (((repository_id > 0) AND (ci_run_id > 0) AND (ci_attempt > 0) AND (deploy_run_id > 0) AND (deploy_attempt > 0))),
+    CONSTRAINT github_ci_release_handoffs_sha_chk CHECK ((commit_sha ~ '^[0-9a-f]{40}$'::text))
 );
 
 
@@ -46042,6 +46680,7 @@ CREATE TABLE public.github_deploy_policies (
     preview_bot_prs boolean DEFAULT false NOT NULL,
     preview_draft_prs boolean DEFAULT true NOT NULL,
     preview_mode text DEFAULT 'app'::text NOT NULL,
+    ci_gate jsonb,
     CONSTRAINT github_deploy_policies_ignored_paths_array_chk CHECK ((jsonb_typeof(ignored_paths) = 'array'::text)),
     CONSTRAINT github_deploy_policies_preview_service_policy_chk CHECK ((preview_service_policy = ANY (ARRAY['deny'::text, 'allow_marked'::text]))),
     CONSTRAINT github_deploy_policies_preview_ttl_chk CHECK (((preview_ttl_hours >= 1) AND (preview_ttl_hours <= 720))),
@@ -46086,6 +46725,50 @@ CREATE TABLE public.github_installations (
 
 
 --
+-- Name: github_production_smoke_attempts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.github_production_smoke_attempts (
+    deployment_id uuid NOT NULL,
+    run_attempt bigint NOT NULL,
+    job_id bigint NOT NULL,
+    status text NOT NULL,
+    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    CONSTRAINT github_production_smoke_attempts_job_id_check CHECK ((job_id > 0)),
+    CONSTRAINT github_production_smoke_attempts_run_attempt_check CHECK ((run_attempt > 0)),
+    CONSTRAINT github_production_smoke_attempts_status_check CHECK ((status = ANY (ARRAY['running'::text, 'passed'::text, 'failed'::text])))
+);
+
+
+--
+-- Name: github_repair_requests; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.github_repair_requests (
+    installation_id bigint NOT NULL,
+    repository_id bigint NOT NULL,
+    pr_number integer NOT NULL,
+    comment_id bigint NOT NULL,
+    repository text NOT NULL,
+    author_id bigint NOT NULL,
+    author_login text NOT NULL,
+    app_id uuid,
+    attempt_id text,
+    plan jsonb,
+    last_notice text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    next_attempt_at timestamp with time zone DEFAULT now(),
+    lease_until timestamp with time zone,
+    CONSTRAINT github_repair_requests_author_id_check CHECK ((author_id > 0)),
+    CONSTRAINT github_repair_requests_check CHECK ((((app_id IS NULL) AND (attempt_id IS NULL) AND (plan IS NULL)) OR ((app_id IS NOT NULL) AND (attempt_id IS NOT NULL) AND (plan IS NOT NULL)))),
+    CONSTRAINT github_repair_requests_comment_id_check CHECK ((comment_id > 0)),
+    CONSTRAINT github_repair_requests_installation_id_check CHECK ((installation_id > 0)),
+    CONSTRAINT github_repair_requests_pr_number_check CHECK ((pr_number > 0)),
+    CONSTRAINT github_repair_requests_repository_id_check CHECK ((repository_id > 0))
+);
+
+
+--
 -- Name: github_transport_recoveries; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -46117,8 +46800,9 @@ CREATE TABLE public.github_webhook_deliveries (
     repo_full_name text,
     commit_sha text,
     skip_reason text DEFAULT ''::text NOT NULL,
+    push_ref text,
     CONSTRAINT github_webhook_deliveries_attempts_check CHECK ((attempts >= 0)),
-    CONSTRAINT github_webhook_deliveries_event_type_chk CHECK ((event_type = ANY (ARRAY['push'::text, 'pull_request'::text, 'installation'::text, 'installation_repositories'::text, 'repository'::text, 'issues'::text, 'installation_target'::text]))),
+    CONSTRAINT github_webhook_deliveries_event_type_chk CHECK ((event_type = ANY (ARRAY['push'::text, 'pull_request'::text, 'installation'::text, 'installation_repositories'::text, 'repository'::text, 'issues'::text, 'installation_target'::text, 'preview_configuration_retry'::text, 'issue_comment'::text]))),
     CONSTRAINT github_webhook_deliveries_skip_reason_chk CHECK ((skip_reason ~ '^[a-z_]{0,64}$'::text)),
     CONSTRAINT github_webhook_deliveries_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'processing'::text, 'succeeded'::text, 'dead'::text])))
 );
@@ -54564,7 +55248,8 @@ CREATE TABLE public.oidc_exchanged_tokens (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     scopes text[] DEFAULT ARRAY['deploy:write'::text] NOT NULL,
     app_id uuid,
-    CONSTRAINT oidc_exchanged_tokens_scopes_v2_check CHECK (((scopes <@ ARRAY['deploy:write'::text, 'project_environments:read'::text, 'project_environments:qualify'::text, 'previews:read'::text]) AND (cardinality(scopes) > 0)))
+    github_push jsonb,
+    CONSTRAINT oidc_exchanged_tokens_scopes_v3_check CHECK (((scopes <@ ARRAY['deploy:write'::text, 'project_environments:read'::text, 'project_environments:qualify'::text, 'previews:read'::text, 'previews:verify'::text]) AND (cardinality(scopes) > 0)))
 );
 
 
@@ -57115,6 +57800,92 @@ CREATE TABLE public.postgres_capacity_targets (
 
 
 --
+-- Name: pr_preview_browser_grants; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.pr_preview_browser_grants (
+    deployment_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    token_digest text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT pr_preview_browser_grants_token_digest_check CHECK ((length(token_digest) = 64))
+);
+
+
+--
+-- Name: pr_preview_feedback; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.pr_preview_feedback (
+    id uuid NOT NULL,
+    root_app_id uuid NOT NULL,
+    deployment_id uuid NOT NULL,
+    commit_sha text NOT NULL,
+    path text NOT NULL,
+    note text NOT NULL,
+    created_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    resolved_by uuid,
+    resolved_at timestamp with time zone,
+    resolved_deployment_id uuid,
+    resolved_commit_sha text,
+    CONSTRAINT pr_preview_feedback_check CHECK ((((resolved_at IS NULL) = (resolved_deployment_id IS NULL)) AND ((resolved_at IS NULL) = (resolved_commit_sha IS NULL)))),
+    CONSTRAINT pr_preview_feedback_commit_sha_check CHECK ((commit_sha ~ '^[0-9a-f]{40}$'::text)),
+    CONSTRAINT pr_preview_feedback_note_check CHECK (((octet_length(note) >= 1) AND (octet_length(note) <= 1024))),
+    CONSTRAINT pr_preview_feedback_path_check CHECK (((length(path) >= 1) AND (length(path) <= 2048))),
+    CONSTRAINT pr_preview_feedback_resolved_commit_sha_check CHECK ((resolved_commit_sha ~ '^[0-9a-f]{40}$'::text))
+);
+
+
+--
+-- Name: pr_preview_production_reviews; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.pr_preview_production_reviews (
+    id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    org_id uuid,
+    installation_id bigint NOT NULL,
+    repository_id bigint NOT NULL,
+    repository text NOT NULL,
+    pr_number integer NOT NULL,
+    preview_app_id uuid NOT NULL,
+    preview_slug text NOT NULL,
+    preview_deployment_id uuid NOT NULL,
+    preview_commit_sha text NOT NULL,
+    preview_verified_at timestamp with time zone,
+    preview_browser_check_id uuid,
+    production_branch text NOT NULL,
+    binding_id text NOT NULL,
+    merge_commit_sha text NOT NULL,
+    candidate_deployment_id uuid,
+    candidate_revision integer,
+    preview_verified_path text DEFAULT ''::text NOT NULL,
+    CONSTRAINT pr_preview_production_reviews_check CHECK (((candidate_deployment_id IS NULL) = (candidate_revision IS NULL))),
+    CONSTRAINT pr_preview_production_reviews_installation_id_check CHECK ((installation_id > 0)),
+    CONSTRAINT pr_preview_production_reviews_pr_number_check CHECK ((pr_number > 0)),
+    CONSTRAINT pr_preview_production_reviews_repository_id_check CHECK ((repository_id > 0))
+);
+
+
+--
+-- Name: pr_preview_review_links; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.pr_preview_review_links (
+    deployment_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    path text NOT NULL,
+    token_digest text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    revoked_at timestamp with time zone,
+    CONSTRAINT pr_preview_review_links_path_check CHECK (((length(path) >= 1) AND (length(path) <= 2048))),
+    CONSTRAINT pr_preview_review_links_token_digest_check CHECK ((length(token_digest) = 64))
+);
+
+
+--
 -- Name: pr_preview_sets; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -57132,6 +57903,8 @@ CREATE TABLE public.pr_preview_sets (
     member_pins jsonb,
     member_pins_head text,
     branch_fallback text,
+    response_verification jsonb,
+    configuration_preflight jsonb,
     CONSTRAINT pr_preview_sets_account_not_null CHECK ((account_id IS NOT NULL)),
     CONSTRAINT pr_preview_sets_commit_sha_check CHECK ((commit_sha ~ '^[0-9a-f]{7,64}$'::text)),
     CONSTRAINT pr_preview_sets_installation_id_check CHECK ((installation_id > 0)),
@@ -60848,6 +61621,27 @@ CREATE TABLE public.projects (
 
 
 --
+-- Name: promotion_repair_patch_runs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.promotion_repair_patch_runs (
+    app_id uuid NOT NULL,
+    attempt_id text NOT NULL,
+    id text NOT NULL,
+    status text DEFAULT 'queued'::text NOT NULL,
+    plan jsonb NOT NULL,
+    input jsonb,
+    result jsonb,
+    lease_until timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    publication jsonb,
+    publication_expires_at timestamp with time zone,
+    CONSTRAINT promotion_repair_patch_runs_id_check CHECK ((id ~ '^[0-9a-f]{32}$'::text)),
+    CONSTRAINT promotion_repair_patch_runs_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'running'::text, 'verified'::text, 'failed'::text])))
+);
+
+
+--
 -- Name: provisioned_static_egress_ips; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -61158,6 +61952,26 @@ CREATE TABLE public.release_database_switches (
     CONSTRAINT release_database_switches_scope_check CHECK ((scope ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
     CONSTRAINT release_database_switches_target_name_check CHECK (((length(target_name) >= 1) AND (length(target_name) <= 63))),
     CONSTRAINT release_database_switches_undone_deployment_ids_v2_check CHECK (((cardinality(undone_deployment_ids) >= 0) AND (cardinality(undone_deployment_ids) <= 64)))
+);
+
+
+--
+-- Name: release_automation; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_automation (
+    app_id uuid NOT NULL,
+    mode text NOT NULL,
+    generation bigint NOT NULL,
+    after_revision bigint NOT NULL,
+    deployment_id uuid,
+    phase text DEFAULT ''::text NOT NULL,
+    blocker text DEFAULT ''::text NOT NULL,
+    message text DEFAULT ''::text NOT NULL,
+    next_check_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    rollout text DEFAULT 'direct'::text NOT NULL,
+    CONSTRAINT release_automation_rollout_check CHECK ((rollout = ANY (ARRAY['direct'::text, 'balanced'::text]))),
+    CONSTRAINT release_automation_mode_check CHECK ((mode = ANY (ARRAY['disabled'::text, 'enabled'::text, 'paused'::text])))
 );
 
 
@@ -63936,6 +64750,36 @@ COMMENT ON TABLE public.saved_insights IS 'Named analytics queries per environme
 
 
 --
+-- Name: saved_preview_rollout_investigations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.saved_preview_rollout_investigations (
+    app_id uuid NOT NULL,
+    attempt_id text NOT NULL,
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    enqueued_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    collect_after timestamp with time zone DEFAULT clock_timestamp(),
+    completed_at timestamp with time zone,
+    evidence jsonb,
+    CONSTRAINT saved_preview_rollout_investigations_check CHECK ((((collect_after IS NOT NULL) AND (completed_at IS NULL) AND (evidence IS NULL)) OR ((collect_after IS NULL) AND (completed_at IS NOT NULL) AND (evidence IS NOT NULL) AND (jsonb_typeof(evidence) = 'object'::text))))
+);
+
+
+--
+-- Name: saved_preview_rollout_transitions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.saved_preview_rollout_transitions (
+    app_id uuid NOT NULL,
+    attempt_id text NOT NULL,
+    finished_at timestamp with time zone NOT NULL,
+    rollout_state text NOT NULL,
+    CONSTRAINT saved_preview_rollout_transitions_finished_at_check CHECK (isfinite(finished_at)),
+    CONSTRAINT saved_preview_rollout_transitions_rollout_state_check CHECK ((rollout_state = ANY (ARRAY['complete'::text, 'aborted'::text])))
+);
+
+
+--
 -- Name: saved_route_requirements; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -64755,6 +65599,59 @@ CREATE TABLE public.stage_workflow_schedule_cursors (
     CONSTRAINT stage_workflow_schedule_cursors_status_check CHECK ((status = ANY (ARRAY['armed'::text, 'started'::text, 'skipped_overlap'::text, 'skipped_quota'::text]))),
     CONSTRAINT stage_workflow_schedule_cursors_trigger_snapshot_check CHECK ((jsonb_typeof(trigger_snapshot) = 'object'::text)),
     CONSTRAINT stage_workflow_schedule_cursors_workflow_name_check CHECK (((length(workflow_name) >= 1) AND (length(workflow_name) <= 128)))
+);
+
+
+--
+-- Name: staged_deployment_check_grants; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.staged_deployment_check_grants (
+    deployment_id uuid NOT NULL,
+    run_id bigint NOT NULL,
+    run_attempt bigint NOT NULL,
+    job_id bigint NOT NULL,
+    token_digest text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT staged_deployment_check_grants_job_id_check CHECK ((job_id > 0)),
+    CONSTRAINT staged_deployment_check_grants_run_attempt_check CHECK ((run_attempt > 0)),
+    CONSTRAINT staged_deployment_check_grants_run_id_check CHECK ((run_id > 0))
+);
+
+
+--
+-- Name: deployment_rebuilds; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.deployment_rebuilds (
+    id uuid NOT NULL,
+    deployment_id uuid NOT NULL,
+    review jsonb NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    started_at timestamp with time zone,
+    claim_id uuid,
+    claim_until timestamp with time zone,
+    CONSTRAINT deployment_rebuilds_claim_check CHECK (((claim_id IS NULL) = (claim_until IS NULL)))
+);
+
+
+--
+-- Name: staged_deployment_check_retries; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.staged_deployment_check_retries (
+    id uuid NOT NULL,
+    deployment_id uuid NOT NULL,
+    run_id text NOT NULL,
+    run_attempt bigint NOT NULL,
+    job_id text NOT NULL,
+    review jsonb NOT NULL,
+    status text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    observed_attempt bigint DEFAULT 0 NOT NULL,
+    reason text DEFAULT ''::text NOT NULL,
+    CONSTRAINT staged_deployment_check_retries_run_attempt_check CHECK ((run_attempt > 0)),
+    CONSTRAINT staged_deployment_check_retries_status_check CHECK ((status = ANY (ARRAY['planned'::text, 'outcome_unknown'::text, 'accepted'::text, 'attempt_observed'::text, 'rejected'::text])))
 );
 
 
@@ -67247,6 +68144,26 @@ ALTER TABLE public.agent_approval_requests
 
 
 --
+-- Name: agent_approval_requests agent_approval_requests_comparison_advance_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.agent_approval_requests
+    ADD CONSTRAINT agent_approval_requests_comparison_advance_check CHECK (((comparison_advance IS NULL) OR ((category = 'production'::text) AND (method = 'POST'::text) AND (body_sha256 IS NOT NULL) AND (path ~~ '/v1/deployments/%/canary/advance'::text) AND (jsonb_typeof(comparison_advance) = 'object'::text) AND (octet_length((comparison_advance)::text) <= 2048)))) NOT VALID;
+
+
+--
+-- Name: agent_approval_requests agent_approval_requests_comparison_execution_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.agent_approval_requests
+    ADD CONSTRAINT agent_approval_requests_comparison_execution_check CHECK (
+CASE
+    WHEN (comparison_execution_status IS NULL) THEN ((comparison_execution_lease_until IS NULL) AND (comparison_execution_audit_id IS NULL) AND (comparison_execution_code IS NULL))
+    ELSE ((comparison_advance IS NOT NULL) AND (status = 'consumed'::text) AND (decided_by IS NOT NULL) AND (comparison_execution_status = ANY (ARRAY['queued'::text, 'applying'::text, 'applied'::text, 'stale'::text, 'blocked'::text])) AND ((comparison_execution_status = 'applying'::text) = (comparison_execution_lease_until IS NOT NULL)) AND ((comparison_execution_status = 'applied'::text) = (comparison_execution_audit_id IS NOT NULL)) AND ((comparison_execution_status = ANY (ARRAY['stale'::text, 'blocked'::text])) = (comparison_execution_code IS NOT NULL)))
+END) NOT VALID;
+
+
+--
 -- Name: agent_approval_requests agent_approval_requests_decision_note_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -69231,6 +70148,14 @@ ALTER TABLE ONLY public.application_standards
 
 
 --
+-- Name: apps apps_github_ci_gate_chk; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.apps
+    ADD CONSTRAINT apps_github_ci_gate_chk CHECK ((jsonb_typeof(github_ci_gate) = 'object'::text)) NOT VALID;
+
+
+--
 -- Name: apps apps_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -70055,6 +70980,14 @@ ALTER TABLE ONLY public.clone_checkpoint_admission_guard
 
 
 --
+-- Name: deployment_check_policies deployment_check_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_check_policies
+    ADD CONSTRAINT deployment_check_policies_pkey PRIMARY KEY (app_id);
+
+
+--
 -- Name: project_environment_clone_checkpoint_capture_retirements clone_checkpoint_capture_retirement_proof_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -70148,6 +71081,22 @@ ALTER TABLE ONLY public.commit_sources
 
 ALTER TABLE public.commit_sources
     ADD CONSTRAINT commit_sources_poll_interval_check CHECK (((poll_interval_ms >= 1000) AND (poll_interval_ms <= 600000))) NOT VALID;
+
+
+--
+-- Name: comparison_rollout_investigations comparison_rollout_investigations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.comparison_rollout_investigations
+    ADD CONSTRAINT comparison_rollout_investigations_pkey PRIMARY KEY (app_id, attempt_id);
+
+
+--
+-- Name: comparison_rollout_transitions comparison_rollout_transitions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.comparison_rollout_transitions
+    ADD CONSTRAINT comparison_rollout_transitions_pkey PRIMARY KEY (app_id, attempt_id);
 
 
 --
@@ -71007,6 +71956,22 @@ ALTER TABLE ONLY public.dead_letter_events
 
 
 --
+-- Name: debug_regression_incidents debug_regression_incidents_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.debug_regression_incidents
+    ADD CONSTRAINT debug_regression_incidents_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: debug_regression_incidents debug_regression_incidents_transition_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.debug_regression_incidents
+    ADD CONSTRAINT debug_regression_incidents_transition_key UNIQUE (app_id, deployment_id, route, detected_at);
+
+
+--
 -- Name: debug_regression_observations debug_regression_observations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -71068,6 +72033,14 @@ ALTER TABLE ONLY public.deployment_artifact_scans
 
 ALTER TABLE ONLY public.deployment_audit
     ADD CONSTRAINT deployment_audit_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: deployment_browser_checks deployment_browser_checks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_browser_checks
+    ADD CONSTRAINT deployment_browser_checks_pkey PRIMARY KEY (deployment_id);
 
 
 --
@@ -73359,6 +74332,14 @@ ALTER TABLE ONLY public.github_connection_verifications
 
 
 --
+-- Name: github_ci_release_handoffs github_ci_release_handoffs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.github_ci_release_handoffs
+    ADD CONSTRAINT github_ci_release_handoffs_pkey PRIMARY KEY (app_id, repository_id, ci_run_id, ci_attempt, deploy_run_id, deploy_attempt);
+
+
+--
 -- Name: github_delivery_targets github_delivery_targets_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -73372,6 +74353,14 @@ ALTER TABLE ONLY public.github_delivery_targets
 
 ALTER TABLE ONLY public.github_deploy_branches
     ADD CONSTRAINT github_deploy_branches_pkey PRIMARY KEY (project_id, branch);
+
+
+--
+-- Name: github_deploy_policies github_deploy_policies_ci_gate_chk; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.github_deploy_policies
+    ADD CONSTRAINT github_deploy_policies_ci_gate_chk CHECK ((jsonb_typeof(ci_gate) = 'object'::text)) NOT VALID;
 
 
 --
@@ -73407,6 +74396,22 @@ ALTER TABLE ONLY public.github_installations
 
 
 --
+-- Name: github_production_smoke_attempts github_production_smoke_attempts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.github_production_smoke_attempts
+    ADD CONSTRAINT github_production_smoke_attempts_pkey PRIMARY KEY (deployment_id, run_attempt);
+
+
+--
+-- Name: github_repair_requests github_repair_requests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.github_repair_requests
+    ADD CONSTRAINT github_repair_requests_pkey PRIMARY KEY (installation_id, repository_id, comment_id);
+
+
+--
 -- Name: github_transport_recoveries github_transport_recoveries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -73420,6 +74425,14 @@ ALTER TABLE ONLY public.github_transport_recoveries
 
 ALTER TABLE ONLY public.github_webhook_deliveries
     ADD CONSTRAINT github_webhook_deliveries_pkey PRIMARY KEY (delivery_id);
+
+
+--
+-- Name: github_webhook_deliveries github_webhook_deliveries_push_ref_chk; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.github_webhook_deliveries
+    ADD CONSTRAINT github_webhook_deliveries_push_ref_chk CHECK (((push_ref IS NULL) OR ((event_type = 'push'::text) AND (octet_length(push_ref) <= 266)))) NOT VALID;
 
 
 --
@@ -77135,6 +78148,14 @@ ALTER TABLE ONLY public.object_version_references
 
 
 --
+-- Name: oidc_exchanged_tokens oidc_exchanged_tokens_github_push_chk; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.oidc_exchanged_tokens
+    ADD CONSTRAINT oidc_exchanged_tokens_github_push_chk CHECK ((jsonb_typeof(github_push) = 'object'::text)) NOT VALID;
+
+
+--
 -- Name: oidc_exchanged_tokens oidc_exchanged_tokens_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -78220,6 +79241,54 @@ ALTER TABLE ONLY public.project_environment_clone_postgres_copy_readers
 
 ALTER TABLE ONLY public.project_environment_clone_postgres_verifications
     ADD CONSTRAINT postgres_verification_attempt_identity UNIQUE (operation_id, source_database_id, database_oid, verification_id);
+
+
+--
+-- Name: pr_preview_browser_grants pr_preview_browser_grants_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pr_preview_browser_grants
+    ADD CONSTRAINT pr_preview_browser_grants_pkey PRIMARY KEY (deployment_id);
+
+
+--
+-- Name: pr_preview_feedback pr_preview_feedback_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pr_preview_feedback
+    ADD CONSTRAINT pr_preview_feedback_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: pr_preview_production_reviews pr_preview_production_reviews_app_id_repository_id_pr_numbe_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pr_preview_production_reviews
+    ADD CONSTRAINT pr_preview_production_reviews_app_id_repository_id_pr_numbe_key UNIQUE (app_id, repository_id, pr_number);
+
+
+--
+-- Name: pr_preview_production_reviews pr_preview_production_reviews_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pr_preview_production_reviews
+    ADD CONSTRAINT pr_preview_production_reviews_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: pr_preview_review_links pr_preview_review_links_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pr_preview_review_links
+    ADD CONSTRAINT pr_preview_review_links_pkey PRIMARY KEY (deployment_id);
+
+
+--
+-- Name: pr_preview_review_links pr_preview_review_links_token_digest_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pr_preview_review_links
+    ADD CONSTRAINT pr_preview_review_links_token_digest_key UNIQUE (token_digest);
 
 
 --
@@ -80031,6 +81100,14 @@ ALTER TABLE ONLY public.projects
 
 
 --
+-- Name: promotion_repair_patch_runs promotion_repair_patch_runs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.promotion_repair_patch_runs
+    ADD CONSTRAINT promotion_repair_patch_runs_pkey PRIMARY KEY (app_id, attempt_id, id);
+
+
+--
 -- Name: provisioned_static_egress_ips provisioned_static_egress_ips_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -80172,6 +81249,14 @@ ALTER TABLE public.release_database_switches
 
 ALTER TABLE ONLY public.release_database_switches
     ADD CONSTRAINT release_database_switches_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: release_automation release_automation_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_automation
+    ADD CONSTRAINT release_automation_pkey PRIMARY KEY (app_id);
 
 
 --
@@ -81231,6 +82316,22 @@ ALTER TABLE ONLY public.saved_insights
 
 
 --
+-- Name: saved_preview_rollout_investigations saved_preview_rollout_investigations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.saved_preview_rollout_investigations
+    ADD CONSTRAINT saved_preview_rollout_investigations_pkey PRIMARY KEY (app_id, attempt_id);
+
+
+--
+-- Name: saved_preview_rollout_transitions saved_preview_rollout_transitions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.saved_preview_rollout_transitions
+    ADD CONSTRAINT saved_preview_rollout_transitions_pkey PRIMARY KEY (app_id, attempt_id);
+
+
+--
 -- Name: saved_route_requirements saved_route_requirements_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -81700,6 +82801,46 @@ ALTER TABLE ONLY public.spend_cap_notice_outbox
 
 ALTER TABLE ONLY public.stage_workflow_schedule_cursors
     ADD CONSTRAINT stage_workflow_schedule_cursors_pkey PRIMARY KEY (environment_id, workflow_name);
+
+
+--
+-- Name: staged_deployment_check_grants staged_deployment_check_grants_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staged_deployment_check_grants
+    ADD CONSTRAINT staged_deployment_check_grants_pkey PRIMARY KEY (deployment_id, run_id, run_attempt);
+
+
+--
+-- Name: staged_deployment_check_retries staged_deployment_check_retri_deployment_id_run_id_run_atte_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staged_deployment_check_retries
+    ADD CONSTRAINT staged_deployment_check_retri_deployment_id_run_id_run_atte_key UNIQUE (deployment_id, run_id, run_attempt, job_id);
+
+
+--
+-- Name: deployment_rebuilds deployment_rebuilds_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_rebuilds
+    ADD CONSTRAINT deployment_rebuilds_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: staged_deployment_check_retries staged_deployment_check_retries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staged_deployment_check_retries
+    ADD CONSTRAINT staged_deployment_check_retries_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: staged_deployment_policy_grants staged_deployment_policy_grants_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staged_deployment_policy_grants
+    ADD CONSTRAINT staged_deployment_policy_grants_pkey PRIMARY KEY (deployment_id, run_id, run_attempt, job_id);
 
 
 --
@@ -82827,6 +83968,13 @@ CREATE UNIQUE INDEX agent_approval_channel_bindings_uniq ON public.agent_approva
 --
 
 CREATE INDEX agent_approval_notifications_due_idx ON public.agent_approval_notifications USING btree (available_at) WHERE (state = 'pending'::text);
+
+
+--
+-- Name: agent_approval_requests_comparison_execution_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_approval_requests_comparison_execution_idx ON public.agent_approval_requests USING btree (decided_at, id) WHERE (comparison_execution_status = ANY (ARRAY['queued'::text, 'applying'::text]));
 
 
 --
@@ -85123,6 +86271,20 @@ CREATE INDEX commit_sources_relay_due ON public.commit_sources USING btree (rela
 
 
 --
+-- Name: comparison_rollout_investigations_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX comparison_rollout_investigations_due ON public.comparison_rollout_investigations USING btree (collect_after, app_id, attempt_id) WHERE (collect_after IS NOT NULL);
+
+
+--
+-- Name: comparison_rollout_transitions_history_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX comparison_rollout_transitions_history_idx ON public.comparison_rollout_transitions USING btree (app_id, finished_at DESC, attempt_id DESC);
+
+
+--
 -- Name: complimentary_accounts_expires_at_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -86278,10 +87440,37 @@ CREATE INDEX deployment_project_release_workers_app_idx ON public.deployment_pro
 
 
 --
+-- Name: deployment_promotion_receipts_automatic_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_promotion_receipts_automatic_idx ON public.deployment_promotion_receipts USING btree (automatic_verify_after, accepted_at) WHERE (automatic AND ((serving_verification -> 'production'::text) IS NULL));
+
+
+--
 -- Name: deployment_promotion_receipts_deployment_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX deployment_promotion_receipts_deployment_idx ON public.deployment_promotion_receipts USING btree (deployment_id);
+
+
+--
+-- Name: deployment_promotion_receipts_incident_repair_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_promotion_receipts_incident_repair_due_idx ON public.deployment_promotion_receipts USING btree (incident_repair_verify_after, app_id, attempt_id) WHERE (incident_repair_verify_after IS NOT NULL);
+
+--
+-- Name: deployment_promotion_receipts_production_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_promotion_receipts_production_due_idx ON public.deployment_promotion_receipts USING btree (production_verify_after, app_id, attempt_id) WHERE (production_verify_after IS NOT NULL);
+
+
+--
+-- Name: deployment_promotion_receipts_repair_preview_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_promotion_receipts_repair_preview_due ON public.deployment_promotion_receipts USING btree (repair_preview_verify_after, app_id, attempt_id) WHERE (repair_preview_verify_after IS NOT NULL);
 
 
 --
@@ -86324,6 +87513,20 @@ CREATE INDEX deployment_revision_pins_expiry_idx ON public.deployment_revision_p
 --
 
 CREATE UNIQUE INDEX deployment_rollback_active_scope ON public.deployment_rollback_operations USING btree (app_id, scope) WHERE (status <> ALL (ARRAY['complete'::text, 'failed'::text]));
+
+
+--
+-- Name: deployment_rollback_operations_production_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_rollback_operations_production_due_idx ON public.deployment_rollback_operations USING btree (production_verify_after, id) WHERE (production_verify_after IS NOT NULL);
+
+
+--
+-- Name: deployment_rollback_operations_promotion_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_rollback_operations_promotion_idx ON public.deployment_rollback_operations USING btree (app_id, current_deployment_id, target_deployment_id, ((receipt ->> 'promotion_attempt_id'::text)), updated_at DESC, id DESC) WHERE ((scope = 'default'::text) AND (receipt ? 'promotion_attempt_id'::text));
 
 
 --
@@ -86408,6 +87611,13 @@ CREATE INDEX deployment_verification_queries_expires_idx ON public.deployment_ve
 --
 
 CREATE INDEX deployment_verification_queries_pending_idx ON public.deployment_verification_queries USING btree (created_at) WHERE (status = 'pending'::text);
+
+
+--
+-- Name: deployment_rebuilds_deployment_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_rebuilds_deployment_id_idx ON public.deployment_rebuilds USING btree (deployment_id);
 
 
 --
@@ -88014,6 +89224,13 @@ CREATE INDEX github_check_updates_due_idx ON public.github_check_updates USING b
 
 
 --
+-- Name: github_check_updates_production_workflow_run; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX github_check_updates_production_workflow_run ON public.github_check_updates USING btree (production_workflow_repository_id, production_workflow_run_id) WHERE (production_workflow_run_id IS NOT NULL);
+
+
+--
 -- Name: github_deploy_branches_project_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -88067,6 +89284,20 @@ CREATE INDEX github_installations_login_idx ON public.github_installations USING
 --
 
 CREATE INDEX github_installations_org_id_idx ON public.github_installations USING btree (org_id) WHERE (org_id IS NOT NULL);
+
+
+--
+-- Name: github_repair_requests_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX github_repair_requests_due ON public.github_repair_requests USING btree (next_attempt_at) WHERE (next_attempt_at IS NOT NULL);
+
+
+--
+-- Name: github_repair_requests_selected_pr; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX github_repair_requests_selected_pr ON public.github_repair_requests USING btree (installation_id, repository_id, pr_number) WHERE (app_id IS NOT NULL);
 
 
 --
@@ -91941,6 +93172,27 @@ CREATE INDEX postgres_contents_account_holds ON public.project_environment_clone
 
 
 --
+-- Name: pr_preview_feedback_root_list; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX pr_preview_feedback_root_list ON public.pr_preview_feedback USING btree (root_app_id, ((resolved_at IS NULL)) DESC, created_at DESC, id DESC);
+
+
+--
+-- Name: pr_preview_production_review_lookup; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX pr_preview_production_review_lookup ON public.pr_preview_production_reviews USING btree (app_id, pr_number, lower(repository));
+
+
+--
+-- Name: pr_preview_production_review_waiting; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX pr_preview_production_review_waiting ON public.pr_preview_production_reviews USING btree (app_id, merge_commit_sha) WHERE (candidate_deployment_id IS NULL);
+
+
+--
 -- Name: pr_preview_sets_members_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -92809,6 +94061,20 @@ CREATE UNIQUE INDEX promotion_migration_one_recovery ON public.project_environme
 
 
 --
+-- Name: promotion_repair_patch_publication_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX promotion_repair_patch_publication_due ON public.promotion_repair_patch_runs USING btree (publication_expires_at) WHERE (publication IS NOT NULL);
+
+
+--
+-- Name: promotion_repair_patch_runs_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX promotion_repair_patch_runs_due ON public.promotion_repair_patch_runs USING btree (created_at, id) WHERE (status = ANY (ARRAY['queued'::text, 'running'::text]));
+
+
+--
 -- Name: provisioned_static_egress_ips_customer_ip_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -93044,6 +94310,13 @@ CREATE UNIQUE INDEX referral_links_share_code_unique ON public.referral_links US
 --
 
 CREATE INDEX release_approval_events_due ON public.release_approval_events USING btree (next_attempt_at) WHERE (state = 'pending'::text);
+
+
+--
+-- Name: release_automation_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_automation_due_idx ON public.release_automation USING btree (next_check_at, app_id) WHERE (mode = 'enabled'::text);
 
 
 --
@@ -93919,6 +95192,20 @@ CREATE INDEX sandbox_workspace_snapshots_pending_idx ON public.sandbox_workspace
 --
 
 CREATE INDEX saved_insights_due_idx ON public.saved_insights USING btree (next_check_at) WHERE (next_check_at IS NOT NULL);
+
+
+--
+-- Name: saved_preview_rollout_investigations_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX saved_preview_rollout_investigations_due ON public.saved_preview_rollout_investigations USING btree (collect_after, app_id, attempt_id) WHERE (collect_after IS NOT NULL);
+
+
+--
+-- Name: saved_preview_rollout_transitions_history_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX saved_preview_rollout_transitions_history_idx ON public.saved_preview_rollout_transitions USING btree (app_id, finished_at DESC, attempt_id DESC);
 
 
 --
@@ -97877,6 +99164,20 @@ CREATE TRIGGER commit_receipt_usage_update AFTER UPDATE OF id, payload ON public
 
 
 --
+-- Name: comparison_rollout_transitions comparison_rollout_abort_webhook; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER comparison_rollout_abort_webhook AFTER INSERT ON public.comparison_rollout_transitions FOR EACH ROW WHEN ((new.rollout_state = 'aborted'::text)) EXECUTE FUNCTION public.notify_comparison_rollout_abort();
+
+
+--
+-- Name: deployments comparison_rollout_transition; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER comparison_rollout_transition AFTER UPDATE OF rollout_state, rollout_completed_at, rollout_aborted_at ON public.deployments FOR EACH ROW WHEN (((new.scope = 'default'::text) AND (new.stage_state ? 'comparison_canary_attempt'::text) AND (((new.rollout_state = 'complete'::text) AND (new.rollout_completed_at IS NOT NULL) AND ((old.rollout_state IS DISTINCT FROM new.rollout_state) OR (old.rollout_completed_at IS DISTINCT FROM new.rollout_completed_at))) OR ((new.rollout_state = 'aborted'::text) AND (new.rollout_aborted_at IS NOT NULL) AND ((old.rollout_state IS DISTINCT FROM new.rollout_state) OR (old.rollout_aborted_at IS DISTINCT FROM new.rollout_aborted_at)))))) EXECUTE FUNCTION public.capture_comparison_rollout_transition();
+
+
+--
 -- Name: compute_nodes compute_node_changed_trg; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -98399,6 +99700,55 @@ CREATE TRIGGER deployments_runtime_upgrade_traffic_fence BEFORE INSERT OR UPDATE
 --
 
 CREATE TRIGGER deployments_service_readiness_clock BEFORE UPDATE OF status ON public.deployments FOR EACH ROW EXECUTE FUNCTION public.start_service_rollout_readiness_clock();
+
+
+--
+-- Name: deployments deployments_automatic_staged_canary_preserve; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER deployments_automatic_staged_canary_preserve BEFORE UPDATE OF stage_state ON public.deployments FOR EACH ROW WHEN (OLD.stage_state ? 'automatic_staged_canary') EXECUTE FUNCTION public.preserve_automatic_staged_canary();
+
+
+--
+-- Name: deployments deployments_automatic_staged_canary_settle; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER deployments_automatic_staged_canary_settle AFTER UPDATE OF rollout_state ON public.deployments FOR EACH ROW WHEN (OLD.stage_state ? 'automatic_staged_canary' AND NEW.scope = 'default' AND OLD.canary_preset = 'balanced' AND OLD.canary_total_steps > 0 AND OLD.rollout_state IN ('pending', 'rolling_out') AND NEW.rollout_state IN ('complete', 'aborted')) EXECUTE FUNCTION public.settle_automatic_staged_canary();
+
+
+--
+-- Name: deployment_promotion_receipts deployment_promotion_receipts_github_verification_check; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER deployment_promotion_receipts_github_verification_check AFTER INSERT OR UPDATE OF serving_verification ON public.deployment_promotion_receipts FOR EACH ROW EXECUTE FUNCTION public.enqueue_github_production_verification_check();
+
+
+--
+-- Name: deployment_promotion_receipts deployment_promotion_receipts_staged_canary_guard; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER deployment_promotion_receipts_staged_canary_guard BEFORE INSERT ON public.deployment_promotion_receipts FOR EACH ROW WHEN (NEW.automatic) EXECUTE FUNCTION public.guard_automatic_staged_canary_receipt();
+
+
+--
+-- Name: deployments release_automation_rollback_traffic; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER release_automation_rollback_traffic AFTER UPDATE OF rollback_prepared_at, last_auto_rollback_at, status, traffic_percent ON public.deployments FOR EACH ROW WHEN ((((new.rollback_prepared_at IS NOT NULL) AND (new.rollback_prepared_at IS DISTINCT FROM old.rollback_prepared_at)) OR ((new.last_auto_rollback_at IS NOT NULL) AND (new.last_auto_rollback_at IS DISTINCT FROM old.last_auto_rollback_at)) OR ((new.status = 'live'::text) AND (new.traffic_percent = 100) AND (old.traffic_percent = 0) AND (old.serving_ended_at IS NOT NULL)))) EXECUTE FUNCTION public.pause_release_automation_for_rollback();
+
+
+--
+-- Name: deployments deployments_staged_verification_workflow; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER deployments_staged_verification_workflow BEFORE UPDATE OF stage_state ON public.deployments FOR EACH ROW WHEN ((old.stage_state->'staged_verification_workflow') = 'true'::jsonb) EXECUTE FUNCTION public.preserve_staged_verification_workflow();
+
+
+--
+-- Name: deployments deployments_staged_github_job; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER deployments_staged_github_job BEFORE INSERT OR UPDATE OF status, traffic_percent, stage_state ON public.deployments FOR EACH ROW EXECUTE FUNCTION public.guard_staged_github_job();
 
 
 --
@@ -102084,6 +103434,13 @@ CREATE TRIGGER retain_project_rollback_plan_hash BEFORE UPDATE OF receipt ON pub
 
 
 --
+-- Name: deployment_rollback_operations release_automation_checked_rollback; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER release_automation_checked_rollback AFTER INSERT ON public.deployment_rollback_operations FOR EACH ROW EXECUTE FUNCTION public.pause_release_automation_for_rollback();
+
+
+--
 -- Name: deployment_rollback_operations retain_project_rollback_preparation; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -102410,6 +103767,41 @@ CREATE TRIGGER scenario_action_sealed_effect_fence BEFORE INSERT OR UPDATE ON pu
 --
 
 CREATE TRIGGER scenario_action_sealed_effect_fence BEFORE INSERT OR UPDATE ON public.workflow_operation_effects FOR EACH ROW EXECUTE FUNCTION public.scenario_action_sealed_effect_fence();
+
+
+--
+-- Name: deployments saved_preview_rollout_transition; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER saved_preview_rollout_transition AFTER UPDATE OF rollout_state, rollout_completed_at, rollout_aborted_at ON public.deployments FOR EACH ROW WHEN (((new.scope = 'default'::text) AND (new.stage_state ? 'comparison_canary_attempt'::text) AND (((new.rollout_state = 'complete'::text) AND (new.rollout_completed_at IS NOT NULL) AND ((old.rollout_state IS DISTINCT FROM new.rollout_state) OR (old.rollout_completed_at IS DISTINCT FROM new.rollout_completed_at))) OR ((new.rollout_state = 'aborted'::text) AND (new.rollout_aborted_at IS NOT NULL) AND ((old.rollout_state IS DISTINCT FROM new.rollout_state) OR (old.rollout_aborted_at IS DISTINCT FROM new.rollout_aborted_at)))))) EXECUTE FUNCTION public.capture_saved_preview_rollout_transition();
+
+
+--
+-- Name: saved_preview_rollout_investigations saved_preview_rollout_investigation_ready; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER saved_preview_rollout_investigation_ready AFTER UPDATE OF completed_at ON public.saved_preview_rollout_investigations
+FOR EACH ROW WHEN (OLD.completed_at IS NULL AND NEW.completed_at IS NOT NULL)
+EXECUTE FUNCTION public.deliver_saved_preview_rollout_investigation();
+
+
+--
+-- Name: deployment_promotion_receipts saved_preview_restoration_github_check; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER saved_preview_restoration_github_check AFTER UPDATE OF serving_verification ON public.deployment_promotion_receipts
+FOR EACH ROW WHEN (NEW.scope = 'default' AND NEW.serving_verification ? 'staged_preview_check_id'
+    AND jsonb_typeof(NEW.serving_verification #> '{comparison_canary,restoration}') = 'object'
+    AND NEW.serving_verification #> '{comparison_canary,restoration}'
+        IS DISTINCT FROM OLD.serving_verification #> '{comparison_canary,restoration}')
+EXECUTE FUNCTION public.refresh_saved_preview_restoration_check();
+
+
+--
+-- Name: saved_preview_rollout_transitions saved_preview_rollout_investigate_abort; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER saved_preview_rollout_investigate_abort AFTER INSERT ON public.saved_preview_rollout_transitions FOR EACH ROW WHEN ((new.rollout_state = 'aborted'::text)) EXECUTE FUNCTION public.enqueue_saved_preview_rollout_investigation();
 
 
 --
@@ -107052,6 +108444,14 @@ ALTER TABLE ONLY public.cli_auth_codes
 
 
 --
+-- Name: deployment_check_policies deployment_check_policies_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_check_policies
+    ADD CONSTRAINT deployment_check_policies_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
 -- Name: project_environment_clone_postgres_copy_readers clone_checkpoint_pg_copy_readers_proof_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -107121,6 +108521,22 @@ ALTER TABLE ONLY public.commit_sources
 
 ALTER TABLE ONLY public.commit_sources
     ADD CONSTRAINT commit_sources_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: comparison_rollout_investigations comparison_rollout_investigations_app_id_attempt_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.comparison_rollout_investigations
+    ADD CONSTRAINT comparison_rollout_investigations_app_id_attempt_id_fkey FOREIGN KEY (app_id, attempt_id) REFERENCES public.comparison_rollout_transitions(app_id, attempt_id) ON DELETE CASCADE;
+
+
+--
+-- Name: comparison_rollout_transitions comparison_rollout_transitions_app_id_attempt_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.comparison_rollout_transitions
+    ADD CONSTRAINT comparison_rollout_transitions_app_id_attempt_id_fkey FOREIGN KEY (app_id, attempt_id) REFERENCES public.deployment_promotion_receipts(app_id, attempt_id) ON DELETE CASCADE;
 
 
 --
@@ -108300,6 +109716,14 @@ ALTER TABLE ONLY public.dead_letter_events
 
 
 --
+-- Name: debug_regression_incidents debug_regression_incidents_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.debug_regression_incidents
+    ADD CONSTRAINT debug_regression_incidents_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
 -- Name: deploy_tokens deploy_tokens_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -108385,6 +109809,14 @@ ALTER TABLE ONLY public.deployment_artifact_scans
 
 ALTER TABLE ONLY public.deployment_artifact_scans
     ADD CONSTRAINT deployment_artifact_scans_rootfs_producer_id_deployment_id_fkey FOREIGN KEY (rootfs_producer_id, deployment_id, workload_name) REFERENCES public.deployment_registry_rootfs(id, deployment_id, workload_name) ON DELETE CASCADE;
+
+
+--
+-- Name: deployment_browser_checks deployment_browser_checks_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_browser_checks
+    ADD CONSTRAINT deployment_browser_checks_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
 
 
 --
@@ -111084,6 +112516,14 @@ ALTER TABLE ONLY public.github_connection_verifications
 
 
 --
+-- Name: github_ci_release_handoffs github_ci_release_handoffs_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.github_ci_release_handoffs
+    ADD CONSTRAINT github_ci_release_handoffs_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
 -- Name: github_delivery_targets github_delivery_targets_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -111145,6 +112585,22 @@ ALTER TABLE ONLY public.github_installations
 
 ALTER TABLE ONLY public.github_installations
     ADD CONSTRAINT github_installations_org_id_fkey FOREIGN KEY (org_id) REFERENCES public.orgs(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: github_production_smoke_attempts github_production_smoke_attempts_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.github_production_smoke_attempts
+    ADD CONSTRAINT github_production_smoke_attempts_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: github_repair_requests github_repair_requests_app_id_attempt_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.github_repair_requests
+    ADD CONSTRAINT github_repair_requests_app_id_attempt_id_fkey FOREIGN KEY (app_id, attempt_id) REFERENCES public.deployment_promotion_receipts(app_id, attempt_id) ON DELETE CASCADE;
 
 
 --
@@ -116172,6 +117628,86 @@ ALTER TABLE ONLY public.project_environment_clone_postgres_imports
 
 
 --
+-- Name: pr_preview_browser_grants pr_preview_browser_grants_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pr_preview_browser_grants
+    ADD CONSTRAINT pr_preview_browser_grants_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: pr_preview_browser_grants pr_preview_browser_grants_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pr_preview_browser_grants
+    ADD CONSTRAINT pr_preview_browser_grants_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: pr_preview_feedback pr_preview_feedback_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pr_preview_feedback
+    ADD CONSTRAINT pr_preview_feedback_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.accounts(id) ON DELETE SET NULL;
+
+
+--
+-- Name: pr_preview_feedback pr_preview_feedback_resolved_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pr_preview_feedback
+    ADD CONSTRAINT pr_preview_feedback_resolved_by_fkey FOREIGN KEY (resolved_by) REFERENCES public.accounts(id) ON DELETE SET NULL;
+
+
+--
+-- Name: pr_preview_feedback pr_preview_feedback_root_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pr_preview_feedback
+    ADD CONSTRAINT pr_preview_feedback_root_app_id_fkey FOREIGN KEY (root_app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: pr_preview_production_reviews pr_preview_production_reviews_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pr_preview_production_reviews
+    ADD CONSTRAINT pr_preview_production_reviews_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: pr_preview_production_reviews pr_preview_production_reviews_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pr_preview_production_reviews
+    ADD CONSTRAINT pr_preview_production_reviews_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: pr_preview_production_reviews pr_preview_production_reviews_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pr_preview_production_reviews
+    ADD CONSTRAINT pr_preview_production_reviews_org_id_fkey FOREIGN KEY (org_id) REFERENCES public.orgs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: pr_preview_review_links pr_preview_review_links_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pr_preview_review_links
+    ADD CONSTRAINT pr_preview_review_links_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: pr_preview_review_links pr_preview_review_links_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pr_preview_review_links
+    ADD CONSTRAINT pr_preview_review_links_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
 -- Name: pr_preview_sets pr_preview_sets_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -118804,6 +120340,14 @@ ALTER TABLE ONLY public.projects
 
 
 --
+-- Name: promotion_repair_patch_runs promotion_repair_patch_runs_app_id_attempt_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.promotion_repair_patch_runs
+    ADD CONSTRAINT promotion_repair_patch_runs_app_id_attempt_id_fkey FOREIGN KEY (app_id, attempt_id) REFERENCES public.deployment_promotion_receipts(app_id, attempt_id) ON DELETE CASCADE;
+
+
+--
 -- Name: queue_binding_canaries queue_binding_canaries_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -119001,6 +120545,14 @@ ALTER TABLE ONLY public.release_database_switches
 
 ALTER TABLE ONLY public.release_database_switches
     ADD CONSTRAINT release_database_switches_target_deployment_id_fkey FOREIGN KEY (target_deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_automation release_automation_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_automation
+    ADD CONSTRAINT release_automation_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
 
 
 --
@@ -120196,6 +121748,22 @@ ALTER TABLE ONLY public.saved_insights
 
 
 --
+-- Name: saved_preview_rollout_investigations saved_preview_rollout_investigations_app_id_attempt_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.saved_preview_rollout_investigations
+    ADD CONSTRAINT saved_preview_rollout_investigations_app_id_attempt_id_fkey FOREIGN KEY (app_id, attempt_id) REFERENCES public.saved_preview_rollout_transitions(app_id, attempt_id) ON DELETE CASCADE;
+
+
+--
+-- Name: saved_preview_rollout_transitions saved_preview_rollout_transitions_app_id_attempt_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.saved_preview_rollout_transitions
+    ADD CONSTRAINT saved_preview_rollout_transitions_app_id_attempt_id_fkey FOREIGN KEY (app_id, attempt_id) REFERENCES public.deployment_promotion_receipts(app_id, attempt_id) ON DELETE CASCADE;
+
+
+--
 -- Name: saved_route_requirements saved_route_requirements_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -120729,6 +122297,38 @@ ALTER TABLE ONLY public.stage_workflow_schedule_cursors
 
 ALTER TABLE ONLY public.stage_workflow_schedule_cursors
     ADD CONSTRAINT stage_workflow_schedule_cursors_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: staged_deployment_check_grants staged_deployment_check_grants_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staged_deployment_check_grants
+    ADD CONSTRAINT staged_deployment_check_grants_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: deployment_rebuilds deployment_rebuilds_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_rebuilds
+    ADD CONSTRAINT deployment_rebuilds_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: staged_deployment_check_retries staged_deployment_check_retries_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staged_deployment_check_retries
+    ADD CONSTRAINT staged_deployment_check_retries_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: staged_deployment_policy_grants staged_deployment_policy_grants_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staged_deployment_policy_grants
+    ADD CONSTRAINT staged_deployment_policy_grants_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
 
 
 --

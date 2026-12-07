@@ -112,3 +112,11 @@ or trace/span contents in these webhook payloads. Delivery is at least once;
 verify the signature and deduplicate using the delivery ID in the signed
 envelope/headers. `transition_id` identifies one route/deployment lifecycle
 transition in the event data.
+
+For a 5xx regression detected between production releases, the event includes
+`incident_id` with the prefix `regression-`. A matching resolution and retries
+of the original delivery carry the same ID. Use
+`gregale alert incident get <incident-id>` to read the route, affected release,
+baseline release, and recorded error rates. The debugger keeps the exact
+failed request behind the app's diagnostic access checks. Agents can pass the
+ID to [`gregale_get_incident_bundle`](mcp.md#incident-evidence-bundles).

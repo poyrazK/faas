@@ -554,6 +554,11 @@ release-scripts-check: ## Verify release.yml's moving Action tag (stable tags, f
 environment-preflight-action-check: ## Verify the OIDC capability and promotion gate contract in the environment preflight Action
 	@bash scripts/ci/test_environment_preflight_action.sh
 
+.PHONY: preview-verification-action-check
+preview-verification-action-check: ## Verify the protected preview and staged production Actions
+	@python3 -I scripts/ci/test_preview_verification_action.py
+	@python3 -I scripts/ci/test_staged_production_action.py
+
 .PHONY: canary-alert-test
 canary-alert-test: ## Exercise the synthetic-canary Alertmanager payload against a fixture receiver
 	bash scripts/ops/canary_alert_test.sh

@@ -12,22 +12,23 @@ import (
 )
 
 type storedPlan struct {
-	Failure            *planFailure          `json:",omitempty"`
-	ConfigReceipt      *api.EnvBatchResponse `json:",omitempty"`
-	Provision          *nativeProvision      `json:",omitempty"`
-	OperationRequest   json.RawMessage       `json:",omitempty"`
-	ConfigReceiptProof string                `json:",omitempty"`
-	LocalReceipt       json.RawMessage       `json:",omitempty"`
-	RegressionResult   *api.DebugRegressionReview
-	BudgetResult       *api.EnvironmentRouteBudgets
-	Plan               releasePlan
-	AppHash            [32]byte
-	LatestID           string
-	Attempted          bool
-	Result             *api.DeploymentResponse
-	Promoted           *api.DeploymentResponse
-	PromotionAttempted bool
-	Review             *api.AppReleaseReview
+	Failure             *planFailure          `json:",omitempty"`
+	ConfigReceipt       *api.EnvBatchResponse `json:",omitempty"`
+	Provision           *nativeProvision      `json:",omitempty"`
+	OperationRequest    json.RawMessage       `json:",omitempty"`
+	ConfigReceiptProof  string                `json:",omitempty"`
+	LocalReceipt        json.RawMessage       `json:",omitempty"`
+	RegressionResult    *api.DebugRegressionReview
+	BudgetResult        *api.EnvironmentRouteBudgets
+	Plan                releasePlan
+	AppHash             [32]byte
+	LatestID            string
+	Attempted           bool
+	Result              *api.DeploymentResponse
+	Promoted            *api.DeploymentResponse
+	PromotionAttempted  bool
+	PromotionApprovalID string `json:",omitempty"`
+	Review              *api.AppReleaseReview
 }
 
 func (m *management) restorePlans() error {
@@ -70,6 +71,41 @@ func (m *management) restorePlans() error {
 		}
 		if id != p.ID || len(id) != 64 || p.APIBase != m.opts.APIBase || !m.appIDAllowed(p.AppID) || (p.Scope != api.DefaultEnvScope && (!api.ValidProjectEnvironmentSlug(p.Scope) || p.EnvironmentID == "" || p.ProjectID == "" || p.Project == "")) {
 			return errors.New("stored release plan binding mismatch")
+		}
+		if (p.Action == comparisonAdvanceAction || p.ComparisonAdvance != nil) && !validComparisonAdvancePlan(&p) {
+			return errors.New("stored comparison canary advance binding mismatch")
+		}
+		if (p.Action == comparisonAbortAction || p.ComparisonAbort != nil) && !validComparisonAbortPlan(&p) {
+			return errors.New("stored comparison canary abort binding mismatch")
+		}
+		if p.PullRequestURL != "" {
+			_, _, parseErr := api.ParseGitHubPullRequestURL(p.PullRequestURL)
+			if parseErr != nil || p.Action != "deploy" || p.Scope != api.DefaultEnvScope || !p.VerifyProduction ||
+				record.Result == nil || record.Result.ID != p.TargetDeploymentID || record.Result.AppID != p.AppID ||
+				record.Review == nil || record.Review.LatestDeploymentID != p.TargetDeploymentID ||
+				record.Result.StagedReview == nil || !reflect.DeepEqual(record.Result.StagedReview, record.Review) {
+				return errors.New("stored pull request promotion binding mismatch")
+			}
+		}
+		if p.AsyncRepairVerification && (p.RepairVerification == nil || !p.RepairVerification.Valid() ||
+			!p.RepairVerification.QueuesVerification() || p.PullRequestURL == "" || record.Review == nil) {
+			return errors.New("stored durable repair verification binding mismatch")
+		}
+		if p.PromotionAttemptID != "" && (!api.ValidDeploymentAttemptID(p.PromotionAttemptID) || p.Action != "rollback" ||
+			p.Scope != api.DefaultEnvScope || p.RolloutMode != api.ExecutionModeRequest || p.EnvironmentID != "" ||
+			!api.ValidDeploymentResponseCheckID(p.TargetDeploymentID) || !api.ValidDeploymentResponseCheckID(p.ExpectedCurrentID) ||
+			p.RollbackPath != "" && (!api.ValidPreviewReviewPath(p.RollbackPath) || !api.ValidProbePath(p.RollbackPath)) ||
+			promotionServingMatches(p.TargetDeploymentID, p.ExpectedCurrentID)) {
+			return errors.New("stored promotion rollback binding mismatch")
+		}
+		if p.RollbackComparisonID != "" && (!api.ValidProductionReplayComparisonID(p.RollbackComparisonID) ||
+			p.PromotionAttemptID == "" || p.RollbackPath == "" || p.RegressionIncidentID != "" || p.RollbackPassing != nil) {
+			return errors.New("stored comparison rollback binding mismatch")
+		}
+		if passing := p.RollbackPassing; passing != nil && (p.PromotionAttemptID == "" || p.RegressionIncidentID != "" ||
+			p.RollbackPath == "" || !api.ValidDeploymentAttemptID(passing.AttemptID) || passing.CheckedAt.IsZero() ||
+			passing.HTTPStatus < 200 || passing.HTTPStatus >= 300 || !promotionServingMatches(p.TargetDeploymentID, passing.DeploymentID)) {
+			return errors.New("stored last passing rollback binding mismatch")
 		}
 		if p.Source != nil && ((p.Action != "deploy" && p.Action != "workload_rollout") || p.Image != "" || p.Source.AppID != p.AppID || !sourceCommit.MatchString(p.Source.CommitSHA) || !sourceRepository.MatchString(p.Source.Repo) || p.Source.RepositoryID <= 0 || p.Source.InstallationID <= 0 || record.Review == nil || !reflect.DeepEqual(p.Source.ReleaseReview, *record.Review)) {
 			return errors.New("stored source plan binding mismatch")
@@ -134,6 +170,12 @@ func (m *management) restorePlans() error {
 		p.appHash, p.latestID, p.attempted = record.AppHash, record.LatestID, record.Attempted
 		p.review = record.Review
 		p.result, p.promoted, p.promotionAttempted = record.Result, record.Promoted, record.PromotionAttempted
+		if record.PromotionApprovalID != "" {
+			if !api.ValidDeploymentResponseCheckID(record.PromotionApprovalID) || p.RepairVerification == nil || !p.RepairVerification.QueuesVerification() {
+				return errors.New("stored incident repair approval binding mismatch")
+			}
+			p.promotionApprovalID = record.PromotionApprovalID
+		}
 		m.plans[id] = &p
 	}
 	return nil
@@ -170,7 +212,7 @@ func (m *management) persistPlans() error {
 				return err
 			}
 		}
-		records[id] = storedPlan{Failure: p.failure, ConfigReceipt: p.configReceipt, LocalReceipt: receipt, RegressionResult: p.regressionResult, BudgetResult: p.budgetResult, Plan: plan, AppHash: p.appHash, LatestID: p.latestID, Attempted: p.attempted, Result: p.result, Promoted: p.promoted, PromotionAttempted: p.promotionAttempted, Review: p.review}
+		records[id] = storedPlan{Failure: p.failure, ConfigReceipt: p.configReceipt, LocalReceipt: receipt, RegressionResult: p.regressionResult, BudgetResult: p.budgetResult, Plan: plan, AppHash: p.appHash, LatestID: p.latestID, Attempted: p.attempted, Result: p.result, Promoted: p.promoted, PromotionAttempted: p.promotionAttempted, PromotionApprovalID: p.promotionApprovalID, Review: p.review}
 		if p.Operation != nil {
 			r := records[id]
 			r.OperationRequest = p.Operation.Request

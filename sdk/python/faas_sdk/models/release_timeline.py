@@ -13,6 +13,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.release_approval_status import ReleaseApprovalStatus
+    from ..models.release_evidence import ReleaseEvidence
     from ..models.release_gate_result import ReleaseGateResult
     from ..models.release_timeline_event import ReleaseTimelineEvent
     from ..models.scheduled_release import ScheduledRelease
@@ -56,6 +57,8 @@ class ReleaseTimeline:
     """When the post-release watch stops judging the release."""
     approval: ReleaseApprovalStatus | Unset = UNSET
     """A release's approval state."""
+    release_evidence: ReleaseEvidence | Unset = UNSET
+    """Release checks and a separate snapshot of current traffic for a public HTTP app's default production scope."""
     schedule: ScheduledRelease | Unset = UNSET
     """A release built ahead of time that starts its rollout at release_at."""
     gates: list[ReleaseGateResult] | Unset = UNSET
@@ -122,6 +125,10 @@ class ReleaseTimeline:
         if not isinstance(self.approval, Unset):
             approval = self.approval.to_dict()
 
+        release_evidence: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.release_evidence, Unset):
+            release_evidence = self.release_evidence.to_dict()
+
         schedule: dict[str, Any] | Unset = UNSET
         if not isinstance(self.schedule, Unset):
             schedule = self.schedule.to_dict()
@@ -179,6 +186,8 @@ class ReleaseTimeline:
             field_dict["watch_until"] = watch_until
         if approval is not UNSET:
             field_dict["approval"] = approval
+        if release_evidence is not UNSET:
+            field_dict["release_evidence"] = release_evidence
         if schedule is not UNSET:
             field_dict["schedule"] = schedule
         if gates is not UNSET:
@@ -191,6 +200,7 @@ class ReleaseTimeline:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.release_approval_status import ReleaseApprovalStatus
+        from ..models.release_evidence import ReleaseEvidence
         from ..models.release_gate_result import ReleaseGateResult
         from ..models.release_timeline_event import ReleaseTimelineEvent
         from ..models.scheduled_release import ScheduledRelease
@@ -267,6 +277,13 @@ class ReleaseTimeline:
         else:
             approval = ReleaseApprovalStatus.from_dict(_approval)
 
+        _release_evidence = d.pop("release_evidence", UNSET)
+        release_evidence: ReleaseEvidence | Unset
+        if isinstance(_release_evidence, Unset):
+            release_evidence = UNSET
+        else:
+            release_evidence = ReleaseEvidence.from_dict(_release_evidence)
+
         _schedule = d.pop("schedule", UNSET)
         schedule: ScheduledRelease | Unset
         if isinstance(_schedule, Unset):
@@ -309,6 +326,7 @@ class ReleaseTimeline:
             replaced_by_revision=replaced_by_revision,
             watch_until=watch_until,
             approval=approval,
+            release_evidence=release_evidence,
             schedule=schedule,
             gates=gates,
             truncated=truncated,

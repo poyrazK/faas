@@ -4208,14 +4208,21 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 		return gateErr
 	}
 	phase = "verification"
+	if dep.BypassesBuildCache() {
+		if err := h.verifyCleanRebuild(ctx, dep); err != nil {
+			return err
+		}
+	}
 	// Snapshot candidates are verified through the gateway's authenticated,
 	// deployment-pinned smoke path before the live pointer moves. Keeping the
 	// predecessor live during this phase is the zero-downtime boundary: a slow
 	// candidate restore or failed smoke cannot remove the serving revision.
 	var hostingApp state.App
 	verificationStarted := time.Now()
-	smokeRequired := h.hostingSmokeRequired || (ready == nil && dep.CanaryTotalSteps > 0)
-	hostingReceiptEnabled := ready == nil && (h.hostingSmoke != nil || smokeRequired)
+	stagedResponseRequired := dep.StagedResponsePath() != ""
+	previewResponseRequired := dep.PreviewResponseContractSHA() != ""
+	smokeRequired := h.hostingSmokeRequired || stagedResponseRequired || previewResponseRequired || (ready == nil && dep.CanaryTotalSteps > 0)
+	hostingReceiptEnabled := stagedResponseRequired || previewResponseRequired || (ready == nil && (h.hostingSmoke != nil || smokeRequired))
 	if _, ok := h.store.(state.DeploymentHostingReceiptStore); ready == nil && ok {
 		hostingReceiptEnabled = true
 	}

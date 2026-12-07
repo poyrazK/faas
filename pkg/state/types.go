@@ -1384,9 +1384,10 @@ func (k ConsumerKey) Active(now time.Time) bool {
 }
 
 type APIKey struct {
-	HostingSiteID      string   `json:"-"`
-	HostingOIDCTrustID string   `json:"-"`
-	HostingOperations  []string `json:"-"`
+	GitHubPush         GitHubPushRunIdentity `json:"-"`
+	HostingSiteID      string                `json:"-"`
+	HostingOIDCTrustID string                `json:"-"`
+	HostingOperations  []string              `json:"-"`
 	ID                 string
 	AccountID          string
 	// RunsPrincipalID is a stable, internal key-family identity used to
@@ -2150,9 +2151,10 @@ type WorkerScaling struct {
 type AppManifest struct {
 	// APISandboxSourceDeploymentID identifies an owner-created shareable sandbox.
 	// It is set only during sandbox provisioning.
-	APISandboxSourceDeploymentID string `json:"api_sandbox_source_deployment_id,omitempty"`
-	APISandboxPartner            bool   `json:"api_sandbox_partner,omitempty"`
-	APISandboxRun                bool   `json:"api_sandbox_run,omitempty"`
+	APISandboxSourceDeploymentID string                   `json:"api_sandbox_source_deployment_id,omitempty"`
+	APISandboxPartner            bool                     `json:"api_sandbox_partner,omitempty"`
+	APISandboxRun                bool                     `json:"api_sandbox_run,omitempty"`
+	APISandboxReplay             *APISandboxReplayBinding `json:"api_sandbox_replay,omitempty"`
 	// DeclaredAccess is the public-URL access the app's project service
 	// declares in gregale.yaml or Compose ("public" or "key",
 	// ADR-20261124090000). A deploy that finds it set but no declaration
@@ -2327,7 +2329,7 @@ func (m AppManifest) EffectivePreviewServiceCallsPolicy() api.PreviewServiceCall
 // It keeps the legacy empty-manifest JSON shape while allowing lifecycle-only
 // app rows to persist a non-empty contract.
 func (m AppManifest) IsZero() bool {
-	return m.APISandboxSourceDeploymentID == "" && !m.APISandboxPartner && !m.APISandboxRun && len(m.PublicBuildURLs) == 0 && m.Entrypoint == nil && m.Env == nil && m.ProjectSourceSHA256 == "" &&
+	return m.APISandboxSourceDeploymentID == "" && !m.APISandboxPartner && !m.APISandboxRun && m.APISandboxReplay == nil && len(m.PublicBuildURLs) == 0 && m.Entrypoint == nil && m.Env == nil && m.ProjectSourceSHA256 == "" &&
 		m.BuildDockerfile == "" && m.DockerfileBuild == nil && !m.BuildComposeContext && m.BuildGoCommand == "" && m.ProjectImage == "" && m.ProjectImageCommand == nil && m.ProjectImagePort == 0 && m.ProjectImageHealthcheck == nil && m.ProjectReadinessCheck == nil && m.ProjectImageProcess == nil && len(m.ProjectDependencyConditions) == 0 && len(m.ProjectSecretFiles) == 0 && len(m.ServiceBindings) == 0 && len(m.ServiceReliability) == 0 && m.ServiceBindingPolicy == "" && m.ServiceBindingTransport == "" && m.PreviewServiceCallsPolicy == "" && m.AllowedServiceCallers == nil && m.AllowedServiceCallScopes == nil && (m.Uses == nil || m.Uses.IsZero()) && m.WorkingDir == "" &&
 		m.Port == 0 && len(m.Ports) == 0 && m.Healthz == "" && m.User == "" &&
 		m.ExecutionMode == "" && m.RestartPolicy == "" && m.AfterRestore == nil && m.BeforeCheckpoint == nil && m.Warmup == nil && m.Pause == "" && m.Profiling == nil && m.Tracing == nil &&
@@ -2684,6 +2686,7 @@ func ScalingPolicyOrDefault(p *ScalingPolicy) ScalingPolicy {
 // on" pill has a single source. OwnerID and RepoID are captured from the
 // installation's GitHub repository catalog and pin immutable OIDC identity.
 type GitHubBinding struct {
+	CIGate           api.GitHubCIGate
 	AppID            string
 	AccountID        string
 	BindingID        string
@@ -3438,15 +3441,30 @@ func (d Deployment) DeploymentAliasActive() bool {
 // the shape so unit tests can exercise the read path without
 // spinning Postgres.
 type StageState struct {
-	RetryIntent         *DeploymentRetryIntent       `json:"retry_intent,omitempty"`
-	BuildDependencyGate *BuildDependencyGate         `json:"build_dependency_gate,omitempty"`
-	DependencyGate      *DeploymentDependencyGate    `json:"dependency_gate,omitempty"`
-	HostingVerification *HostingVerificationProgress `json:"hosting_verification,omitempty"`
-	RetryRequestedStage StageName                    `json:"retry_requested_stage,omitempty"`
-	RetryRestartReason  string                       `json:"retry_restart_reason,omitempty"`
-	Current             StageName                    `json:"current"`
-	CurrentStartedAt    *time.Time                   `json:"current_started_at,omitempty"`
-	History             []StageStateItem             `json:"history"`
+	Rebuild                      *api.DeploymentRebuildSource        `json:"rebuild,omitempty"`
+	PreviewResponseContractSHA   string                              `json:"preview_response_contract_sha256,omitempty"`
+	PreviewVerification          *api.PreviewVerificationResponse    `json:"preview_verification,omitempty"`
+	PreviewFixFailedDeploymentID string                              `json:"preview_fix_failed_deployment_id,omitempty"`
+	PreviewFixPublication        json.RawMessage                     `json:"preview_fix_publication,omitempty"`
+	PreviewRoutePublications     json.RawMessage                     `json:"preview_route_publications,omitempty"`
+	StagedPreviewRoutes          map[string]StagedPreviewRouteRecord `json:"staged_preview_route_checks,omitempty"`
+	PreviewRouteCheckGeneration  int64                               `json:"preview_route_check_generation,omitempty"`
+	StagedPredecessorID          string                              `json:"staged_predecessor_deployment_id,omitempty"`
+	StagedResponsePath           string                              `json:"staged_response_path,omitempty"`
+	StagedVerificationWorkflow   bool                                `json:"staged_verification_workflow,omitempty"`
+	StagedGitHubCheck            *StagedGitHubCheck                  `json:"staged_github_check,omitempty"`
+	StagedCheckPolicyRevision    int64                               `json:"staged_check_policy_revision,omitempty"`
+	StagedBrowserCheckSpec       string                              `json:"staged_browser_check_spec,omitempty"`
+	StagedBrowserCheck           *api.PreviewBrowserCheck            `json:"staged_browser_check,omitempty"`
+	RetryIntent                  *DeploymentRetryIntent              `json:"retry_intent,omitempty"`
+	BuildDependencyGate          *BuildDependencyGate                `json:"build_dependency_gate,omitempty"`
+	DependencyGate               *DeploymentDependencyGate           `json:"dependency_gate,omitempty"`
+	HostingVerification          *HostingVerificationProgress        `json:"hosting_verification,omitempty"`
+	RetryRequestedStage          StageName                           `json:"retry_requested_stage,omitempty"`
+	RetryRestartReason           string                              `json:"retry_restart_reason,omitempty"`
+	Current                      StageName                           `json:"current"`
+	CurrentStartedAt             *time.Time                          `json:"current_started_at,omitempty"`
+	History                      []StageStateItem                    `json:"history"`
 }
 
 // StageStateItem is one closed stage transition in the
@@ -4449,6 +4467,8 @@ const (
 	AppWebhookEventDeploymentFailed                        AppWebhookEvent = "deployment.failed"
 	AppWebhookEventRolloutCompleted                        AppWebhookEvent = "rollout.completed"
 	AppWebhookEventRolloutAborted                          AppWebhookEvent = "rollout.aborted"
+	AppWebhookEventRolloutOutcomeRecorded                  AppWebhookEvent = api.RolloutOutcomeRecordedWebhookEvent
+	AppWebhookEventRolloutInvestigationReady               AppWebhookEvent = api.RolloutInvestigationReadyWebhookEvent
 	AppWebhookEventErrorNew                                AppWebhookEvent = "error.new"
 	AppWebhookEventJobFinished                             AppWebhookEvent = "job.finished"
 	AppWebhookEventOperationFinished                       AppWebhookEvent = "operation.finished"
@@ -4535,6 +4555,8 @@ var AllAppWebhookEvents = []AppWebhookEvent{
 	AppWebhookEventDeploymentFailed,
 	AppWebhookEventRolloutCompleted,
 	AppWebhookEventRolloutAborted,
+	AppWebhookEventRolloutOutcomeRecorded,
+	AppWebhookEventRolloutInvestigationReady,
 	AppWebhookEventErrorNew,
 	AppWebhookEventJobFinished,
 	AppWebhookEventOperationFinished,
@@ -9904,16 +9926,17 @@ type OIDCTrustPolicy struct {
 // audit-only key that lets a customer correlate a row to an IdP
 // log entry when investigating a deploy.
 type OIDCExchangedToken struct {
-	ID        string
-	AccountID string
-	TokenHash []byte
-	Scopes    []string
-	ExpiresAt time.Time
-	IssuerURL string
-	Subject   string
-	Audience  []string
-	JTI       string
-	CreatedAt time.Time
+	GitHubPush GitHubPushRunIdentity
+	ID         string
+	AccountID  string
+	TokenHash  []byte
+	Scopes     []string
+	ExpiresAt  time.Time
+	IssuerURL  string
+	Subject    string
+	Audience   []string
+	JTI        string
+	CreatedAt  time.Time
 	// AppID binds the bearer to one app (ADR-20261101100000): set for a
 	// deploy bearer minted under a trust policy Gregale created, and
 	// enforced like a per-app deploy token. Empty is account-wide.
@@ -9944,11 +9967,12 @@ func (e OIDCExchangedToken) ToAPIKey() APIKey {
 		scopes = []string{api.ScopeDeployWrite}
 	}
 	return APIKey{
-		ID:        e.ID,
-		AccountID: e.AccountID,
-		Scopes:    scopes,
-		Status:    string(APIKeyStatusActive),
-		AppID:     e.AppID,
+		GitHubPush: e.GitHubPush,
+		ID:         e.ID,
+		AccountID:  e.AccountID,
+		Scopes:     scopes,
+		Status:     string(APIKeyStatusActive),
+		AppID:      e.AppID,
 	}
 }
 

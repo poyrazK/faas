@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ActiveProductionRollout } from '../models/ActiveProductionRollout.js';
 import type { AdvanceCanaryRequest } from '../models/AdvanceCanaryRequest.js';
 import type { APISandboxComparisonReport } from '../models/APISandboxComparisonReport.js';
 import type { APISandboxComparisonRequest } from '../models/APISandboxComparisonRequest.js';
@@ -43,9 +44,14 @@ import type { DatabaseSwitch } from '../models/DatabaseSwitch.js';
 import type { DatabaseSwitchList } from '../models/DatabaseSwitchList.js';
 import type { DeploymentAliasListResponse } from '../models/DeploymentAliasListResponse.js';
 import type { DeploymentAliasResponse } from '../models/DeploymentAliasResponse.js';
+import type { DeploymentCheckPolicy } from '../models/DeploymentCheckPolicy.js';
+import type { DeploymentCheckRetry } from '../models/DeploymentCheckRetry.js';
+import type { DeploymentCheckRetryRequest } from '../models/DeploymentCheckRetryRequest.js';
 import type { DeploymentListResponse } from '../models/DeploymentListResponse.js';
 import type { DeploymentPreviewURL } from '../models/DeploymentPreviewURL.js';
 import type { DeploymentPromotionReceipt } from '../models/DeploymentPromotionReceipt.js';
+import type { DeploymentRebuild } from '../models/DeploymentRebuild.js';
+import type { DeploymentRebuildRequest } from '../models/DeploymentRebuildRequest.js';
 import type { DeploymentResponse } from '../models/DeploymentResponse.js';
 import type { DeploymentResponseCheckCapabilities } from '../models/DeploymentResponseCheckCapabilities.js';
 import type { DeploymentResponseCheckRequest } from '../models/DeploymentResponseCheckRequest.js';
@@ -57,11 +63,30 @@ import type { DeploymentSummaryResponse } from '../models/DeploymentSummaryRespo
 import type { LatestDeploymentsByAppResponse } from '../models/LatestDeploymentsByAppResponse.js';
 import type { ListDeploymentAuditResponse } from '../models/ListDeploymentAuditResponse.js';
 import type { Problem } from '../models/Problem.js';
+import type { ProductionReplay } from '../models/ProductionReplay.js';
+import type { ProductionReplayComparison } from '../models/ProductionReplayComparison.js';
+import type { ProductionReplayComparisonRequest } from '../models/ProductionReplayComparisonRequest.js';
+import type { ProductionReplayDraft } from '../models/ProductionReplayDraft.js';
+import type { ProductionReplayDraftCheck } from '../models/ProductionReplayDraftCheck.js';
+import type { ProductionReplayDraftPlan } from '../models/ProductionReplayDraftPlan.js';
+import type { ProductionReplayRepair } from '../models/ProductionReplayRepair.js';
+import type { ProductionReplayRequest } from '../models/ProductionReplayRequest.js';
+import type { ProductionRolloutHistory } from '../models/ProductionRolloutHistory.js';
+import type { PromotionRepairSubmission } from '../models/PromotionRepairSubmission.js';
+import type { PromotionServingVerification } from '../models/PromotionServingVerification.js';
+import type { PromotionServingVerificationRequest } from '../models/PromotionServingVerificationRequest.js';
 import type { RecordReleaseOutcomeCheckRequest } from '../models/RecordReleaseOutcomeCheckRequest.js';
 import type { RecoverRolloutRequest } from '../models/RecoverRolloutRequest.js';
+import type { RegressionIncidentRepair } from '../models/RegressionIncidentRepair.js';
+import type { RegressionRepairRegistration } from '../models/RegressionRepairRegistration.js';
+import type { RegressionRollbackVerificationRequest } from '../models/RegressionRollbackVerificationRequest.js';
+import type { ReleaseAutomation } from '../models/ReleaseAutomation.js';
 import type { ReleaseDiff } from '../models/ReleaseDiff.js';
 import type { ReleaseOutcomeCheck } from '../models/ReleaseOutcomeCheck.js';
+import type { ReleaseRebuildLookup } from '../models/ReleaseRebuildLookup.js';
 import type { ReleaseTimeline } from '../models/ReleaseTimeline.js';
+import type { RepairSubmissionApply } from '../models/RepairSubmissionApply.js';
+import type { RepairSubmissionReport } from '../models/RepairSubmissionReport.js';
 import type { RetryDeploymentRequest } from '../models/RetryDeploymentRequest.js';
 import type { RollbackOperation } from '../models/RollbackOperation.js';
 import type { RollbackRequest } from '../models/RollbackRequest.js';
@@ -71,6 +96,8 @@ import type { ScanResult } from '../models/ScanResult.js';
 import type { SecretScanResult } from '../models/SecretScanResult.js';
 import type { ServiceAbortReceipt } from '../models/ServiceAbortReceipt.js';
 import type { SetDeploymentAliasRequest } from '../models/SetDeploymentAliasRequest.js';
+import type { SetDeploymentCheckPolicyRequest } from '../models/SetDeploymentCheckPolicyRequest.js';
+import type { SetReleaseAutomationRequest } from '../models/SetReleaseAutomationRequest.js';
 import type { SourceRefDeployRequest } from '../models/SourceRefDeployRequest.js';
 import type { SourceTarballDeployRequest } from '../models/SourceTarballDeployRequest.js';
 import type { UpdateDeploymentTrafficRequest } from '../models/UpdateDeploymentTrafficRequest.js';
@@ -241,10 +268,10 @@ export class DeploymentsService {
     });
   }
   /**
-   * Read the immutable acceptance receipt for a promotion attempt.
+   * Read the acceptance receipt for a promotion attempt.
    * Requires deployment-read access to the owned app. Returns the original
    * candidate and original serving guard even after traffic changes. A 404 means no retained
-   * receipt is available; it does not establish rejection and must never
+   * receipt is available; it does not establish that the request was rejected and must never
    * trigger automatic resubmission. Receipts expire when their deployment
    * or app is purged. Named environment identities must still exist. This lookup never changes traffic.
    *
@@ -282,6 +309,475 @@ export class DeploymentsService {
         \`profile_investigation_limit\`.
         `,
         503: `Promotion receipt storage is unavailable.`,
+      },
+    });
+  }
+  /**
+   * Read the reviewed draft registered for a failed production promotion.
+   * @returns RegressionIncidentRepair The saved draft, pinned repository, commits and tested Git tree.
+   * @throws ApiError
+   */
+  public static getPromotionRepairDraft({
+    slug,
+    attemptId,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Original failed default production promotion.
+     */
+    attemptId: string,
+  }): CancelablePromise<RegressionIncidentRepair> {
+    return __request(OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/deployment-promotions/{attempt_id}/repair',
+      path: {
+        'slug': slug,
+        'attempt_id': attemptId,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Register the reviewed GitHub draft for a failed production promotion.
+   * Requires deploy access. GitHub must confirm the open draft, pinned repository, reviewed production base and fix commit. Repeat the same request to recover a lost registration response.
+   * @returns RegressionIncidentRepair The saved draft registration.
+   * @throws ApiError
+   */
+  public static registerPromotionRepairDraft({
+    slug,
+    attemptId,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Original failed default production promotion.
+     */
+    attemptId: string,
+    requestBody: RegressionRepairRegistration,
+  }): CancelablePromise<RegressionIncidentRepair> {
+    return __request(OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/deployment-promotions/{attempt_id}/repair',
+      path: {
+        'slug': slug,
+        'attempt_id': attemptId,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Verify the release serving on the canonical production URL.
+   * Requires deploy access. Resumes one accepted promotion without changing traffic.
+   * Probes a public HTTP route of the app's default production scope and retains
+   * attributed results. Set predecessor to observe the prior release after a
+   * guarded rollback. The check can wake the serving release.
+   *
+   * @returns PromotionServingVerification The serving observation for the selected promotion target.
+   * @throws ApiError
+   */
+  public static verifyDeploymentPromotion({
+    slug,
+    attemptId,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    attemptId: string,
+    requestBody: PromotionServingVerificationRequest,
+  }): CancelablePromise<PromotionServingVerification> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/deployment-promotions/{attempt_id}/verify',
+      path: {
+        'slug': slug,
+        'attempt_id': attemptId,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `Promotion receipt storage is unavailable.`,
+      },
+    });
+  }
+  /**
+   * Replay one recorded GET on a retained release in a private sandbox.
+   * Requires deploy access and verified email. Reuses a replay ID for the same deployment and fixture. A replay makes an isolated observation and carries no production traffic authority.
+   * @returns ProductionReplay Existing replay receipt.
+   * @throws ApiError
+   */
+  public static startProductionReplay({
+    slug,
+    attemptId,
+    run,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    attemptId: string,
+    run: string,
+    requestBody: ProductionReplayRequest,
+  }): CancelablePromise<ProductionReplay> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/deployment-promotions/{attempt_id}/replays/{run}',
+      path: {
+        'slug': slug,
+        'attempt_id': attemptId,
+        'run': run,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The gap, retained artifact or replay ID did not match.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `The replay service is unavailable.`,
+      },
+    });
+  }
+  /**
+   * Read the outcome of an isolated production route replay.
+   * @returns ProductionReplay The pending replay, attributed result, or blocker.
+   * @throws ApiError
+   */
+  public static getProductionReplay({
+    slug,
+    attemptId,
+    run,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    attemptId: string,
+    run: string,
+  }): CancelablePromise<ProductionReplay> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/deployment-promotions/{attempt_id}/replays/{run}',
+      path: {
+        'slug': slug,
+        'attempt_id': attemptId,
+        'run': run,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `Replay receipt storage is unavailable.`,
+      },
+    });
+  }
+  /**
+   * Compare the same GET on the last passing and suspect retained releases.
+   * Requires deploy access and verified email. Reserves both private sandboxes with the same fixture. Reuses a comparison ID with the original pair and fixture.
+   * @returns ProductionReplayComparison Existing comparison receipt.
+   * @throws ApiError
+   */
+  public static startProductionReplayComparison({
+    slug,
+    attemptId,
+    comparison,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    attemptId: string,
+    comparison: string,
+    requestBody: ProductionReplayComparisonRequest,
+  }): CancelablePromise<ProductionReplayComparison> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/deployment-promotions/{attempt_id}/replay-comparisons/{comparison}',
+      path: {
+        'slug': slug,
+        'attempt_id': attemptId,
+        'comparison': comparison,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The release pair, comparison ID or retained deployment did not match.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `The comparison service is unavailable.`,
+      },
+    });
+  }
+  /**
+   * Read both receipts for an isolated production GET comparison.
+   * @returns ProductionReplayComparison Comparison receipt containing observations and per-release blockers.
+   * @throws ApiError
+   */
+  public static getProductionReplayComparison({
+    slug,
+    attemptId,
+    comparison,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    attemptId: string,
+    comparison: string,
+  }): CancelablePromise<ProductionReplayComparison> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/deployment-promotions/{attempt_id}/replay-comparisons/{comparison}',
+      path: {
+        'slug': slug,
+        'attempt_id': attemptId,
+        'comparison': comparison,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `Comparison receipt storage is unavailable.`,
+      },
+    });
+  }
+  /**
+   * Resolve an isolated replay comparison to the candidate's exact repair source.
+   * Returns a source handoff for an isolated replay with a passing baseline and a failing candidate. The handoff supports local GET repair.
+   * @returns ProductionReplayRepair Exact repair source and comparison receipt.
+   * @throws ApiError
+   */
+  public static getProductionReplayRepair({
+    slug,
+    comparison,
+    includeFixture,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    comparison: string,
+    /**
+     * Include the retained synthetic fixture for a local check.
+     */
+    includeFixture?: boolean,
+  }): CancelablePromise<ProductionReplayRepair> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/replay-comparisons/{comparison}/repair',
+      path: {
+        'slug': slug,
+        'comparison': comparison,
+      },
+      query: {
+        'include_fixture': includeFixture,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The comparison, pinned fixture, or candidate source is unavailable for repair.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `Comparison receipt or source storage is unavailable.`,
+      },
+    });
+  }
+  /**
+   * Recover a reviewed production comparison draft and its exact preview verification.
+   * @returns ProductionReplayDraft Current draft and preview status.
+   * @throws ApiError
+   */
+  public static getProductionReplayDraft({
+    slug,
+    comparison,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    comparison: string,
+  }): CancelablePromise<ProductionReplayDraft> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/replay-comparisons/{comparison}/draft',
+      path: {
+        'slug': slug,
+        'comparison': comparison,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The comparison or reviewed draft has changed or is unavailable.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `Draft tracking or verification is unavailable.`,
+      },
+    });
+  }
+  /**
+   * Save the approved comparison repair plan before creating its GitHub draft.
+   * An identical plan may be submitted again. The plan pins the reviewed base, fix commit, tested Git tree, and fixture digest.
+   * @returns void
+   * @throws ApiError
+   */
+  public static prepareProductionReplayDraft({
+    slug,
+    comparison,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    comparison: string,
+    requestBody: ProductionReplayDraftPlan,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/replay-comparisons/{comparison}/draft',
+      path: {
+        'slug': slug,
+        'comparison': comparison,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The comparison or reviewed draft has changed or is unavailable.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `Draft tracking or verification is unavailable.`,
+      },
+    });
+  }
+  /**
+   * Check the current exact private preview artifact using the saved comparison fixture.
+   * @returns ProductionReplayDraft The exact preview's current verification receipt.
+   * @throws ApiError
+   */
+  public static verifyProductionReplayDraft({
+    slug,
+    comparison,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    comparison: string,
+    requestBody: ProductionReplayDraftCheck,
+  }): CancelablePromise<ProductionReplayDraft> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/replay-comparisons/{comparison}/draft/verification',
+      path: {
+        'slug': slug,
+        'comparison': comparison,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The comparison or reviewed draft has changed or is unavailable.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `Draft tracking or verification is unavailable.`,
       },
     });
   }
@@ -1123,6 +1619,109 @@ export class DeploymentsService {
     });
   }
   /**
+   * Verify the restored release on the recorded regression route.
+   * Requires deploy and debugger access. The incident must match the exact
+   * completed rollback and identify a literal GET route of a public HTTP app.
+   * Observes that route at the canonical production URL and attributes the
+   * result to the restored release. The check can wake the restored release.
+   *
+   * @returns PromotionServingVerification The production serving observation after the rollback.
+   * @throws ApiError
+   */
+  public static verifyRegressionRollback({
+    slug,
+    operation,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * The completed checked rollback operation UUID.
+     */
+    operation: string,
+    requestBody: RegressionRollbackVerificationRequest,
+  }): CancelablePromise<PromotionServingVerification> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/rollbacks/{operation}/verify',
+      path: {
+        'slug': slug,
+        'operation': operation,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Attach an exact reviewed draft PR to a production regression incident.
+   * Requires deploy and debugger access. GitHub must confirm the reviewed
+   * repository, production base branch and commit, open draft, and exact
+   * fix commit. Repeat the same registration to recover a lost response.
+   *
+   * @returns RegressionIncidentRepair The draft receipt recorded on the incident.
+   * @throws ApiError
+   */
+  public static registerRegressionIncidentRepair({
+    slug,
+    id,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * The regression incident ID from the webhook.
+     */
+    id: string,
+    requestBody: RegressionRepairRegistration,
+  }): CancelablePromise<RegressionIncidentRepair> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/regression-incidents/{id}/repair',
+      path: {
+        'slug': slug,
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
    * List rollbacks that restore the database.
    * An app's database switches, newest first.
    * @returns DatabaseSwitchList The app's switches.
@@ -1296,6 +1895,96 @@ export class DeploymentsService {
     });
   }
   /**
+   * Find the active production comparison rollout by app.
+   * Returns the exact candidate and original GET evidence during the active rollout. Includes the last recorded production rollout outcome and current traffic when available, including while idle.
+   * @returns ActiveProductionRollout Current production comparison rollout or idle status.
+   * @throws ApiError
+   */
+  public static getActiveProductionRollout({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<ActiveProductionRollout> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/rollouts/active',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * List retained production comparison rollout outcomes.
+   * Reads outcome evidence and any automatic investigation by promotion attempt. Reports current production traffic separately.
+   * @returns ProductionRolloutHistory Rollout outcomes newest first, with an optional cursor for older attempts.
+   * @throws ApiError
+   */
+  public static listProductionRolloutOutcomes({
+    slug,
+    status,
+    attemptId,
+    before,
+    limit = 20,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    status?: 'verified' | 'failed' | 'aborted',
+    /**
+     * Select one promotion attempt. Omit before when selecting an attempt.
+     */
+    attemptId?: string,
+    /**
+     * Pass next_before from the previous page with the same filters.
+     */
+    before?: string,
+    limit?: number,
+  }): CancelablePromise<ProductionRolloutHistory> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/rollouts/history',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'status': status,
+        'attempt_id': attemptId,
+        'before': before,
+        'limit': limit,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        500: `code: capacity — server-side error; retry with backoff.`,
+      },
+    });
+  }
+  /**
    * Operator manual rollout recovery.
    * The operator escape hatch for a stuck canary rollout. Three
    * closed-set actions:
@@ -1400,6 +2089,133 @@ export class DeploymentsService {
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
         \`profile_investigation_limit\`.
         `,
+      },
+    });
+  }
+  /**
+   * Read the app's required staged production checks.
+   * @returns DeploymentCheckPolicy Current policy revision and required GitHub Actions jobs.
+   * @throws ApiError
+   */
+  public static getDeploymentCheckPolicy({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<DeploymentCheckPolicy> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/deployment-check-policy',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+      },
+    });
+  }
+  /**
+   * Replace the app's required staged production checks.
+   * Requires admin scope and MFA when enforced. A staged candidate under a changed policy must be staged again before first receiving traffic.
+   * @returns DeploymentCheckPolicy The saved policy.
+   * @throws ApiError
+   */
+  public static setDeploymentCheckPolicy({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: SetDeploymentCheckPolicyRequest,
+  }): CancelablePromise<DeploymentCheckPolicy> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/deployment-check-policy',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+      },
+    });
+  }
+  /**
+   * Read automatic promotion settings and the latest observed status.
+   * @returns ReleaseAutomation The app's production release automation settings.
+   * @throws ApiError
+   */
+  public static getReleaseAutomation({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<ReleaseAutomation> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/release-automation',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * Enable, disable, or resume automatic promotion of staged releases.
+   * Requires admin scope and MFA when enforced. Enabling or resuming applies to releases staged after the policy change. A production rollback pauses the policy.
+   * @returns ReleaseAutomation The saved policy.
+   * @throws ApiError
+   */
+  public static setReleaseAutomation({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: SetReleaseAutomationRequest,
+  }): CancelablePromise<ReleaseAutomation> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/release-automation',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
       },
     });
   }
@@ -1737,6 +2553,10 @@ export class DeploymentsService {
    * Promoting a candidate to 100% also returns 409
    * `mcp_task_compatibility_gate_blocked` when it lacks a live worker for
    * an outstanding MCP task handler version.
+   * A default production expected_review also pins the latest deployment
+   * and configuration under the write lock. It requires the original
+   * serving deployment ID and a Deployment-Promotion-Attempt-ID. A changed
+   * release review returns 409 `release_review_changed`.
    *
    * @returns DeploymentResponse The updated deployment with the new traffic_percent.
    * @throws ApiError
@@ -1985,6 +2805,426 @@ export class DeploymentsService {
     });
   }
   /**
+   * Review a failed Actions job on the exact staged deployment.
+   * Saves a review for the current zero-traffic candidate and its policy revision. Requires deployment write access and MFA when enforced.
+   * @returns DeploymentCheckRetry Review or existing retry receipt for the exact job attempt.
+   * @throws ApiError
+   */
+  public static planDeploymentCheckRetry({
+    id,
+    requestBody,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    requestBody: DeploymentCheckRetryRequest,
+  }): CancelablePromise<DeploymentCheckRetry> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/deployments/{id}/check-retries',
+      path: {
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+      },
+    });
+  }
+  /**
+   * Resume a staged deployment check retry receipt.
+   * Observes a newer attempt for the reviewed GitHub job, including after an interrupted response. Reading a receipt never sends a rerun.
+   * @returns DeploymentCheckRetry The saved retry receipt and any observed GitHub attempt.
+   * @throws ApiError
+   */
+  public static getDeploymentCheckRetry({
+    id,
+    retryId,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    retryId: string,
+  }): CancelablePromise<DeploymentCheckRetry> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/deployments/{id}/check-retries/{retry_id}',
+      path: {
+        'id': id,
+        'retry_id': retryId,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+      },
+    });
+  }
+  /**
+   * Request a rerun of the reviewed Actions job.
+   * Requires deployment write access, MFA when enforced, and Actions write access for the GitHub App. GitHub also reruns any dependent jobs. Repeating the request reads the same receipt.
+   * @returns DeploymentCheckRetry The retry receipt with the provider acknowledgement or observed attempt.
+   * @throws ApiError
+   */
+  public static applyDeploymentCheckRetry({
+    id,
+    retryId,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    retryId: string,
+  }): CancelablePromise<DeploymentCheckRetry> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/deployments/{id}/check-retries/{retry_id}/apply',
+      path: {
+        'id': id,
+        'retry_id': retryId,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+      },
+    });
+  }
+  /**
+   * Read the saved hosted repair submission.
+   * @returns PromotionRepairSubmission The retained review or draft receipt.
+   * @throws ApiError
+   */
+  public static getPromotionRepairSubmission({
+    slug,
+    attemptId,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    attemptId: string,
+  }): CancelablePromise<PromotionRepairSubmission> {
+    return __request(OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/deployment-promotions/{attempt_id}/repair-submission',
+      path: {
+        'slug': slug,
+        'attempt_id': attemptId,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+      },
+    });
+  }
+  /**
+   * Save a review for an already-pushed and locally verified repair commit.
+   * @returns PromotionRepairSubmission The retained review or draft receipt.
+   * @throws ApiError
+   */
+  public static savePromotionRepairSubmission({
+    slug,
+    attemptId,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    attemptId: string,
+    requestBody: RepairSubmissionReport,
+  }): CancelablePromise<PromotionRepairSubmission> {
+    return __request(OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/deployment-promotions/{attempt_id}/repair-submission',
+      path: {
+        'slug': slug,
+        'attempt_id': attemptId,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+      },
+    });
+  }
+  /**
+   * Publish the exact approved repair review as a GitHub draft.
+   * Requires pull request write permission for the bound GitHub installation. Agent writes use the existing approval gate.
+   * @returns PromotionRepairSubmission The retained review or draft receipt.
+   * @throws ApiError
+   */
+  public static applyPromotionRepairSubmission({
+    slug,
+    attemptId,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    attemptId: string,
+    requestBody: RepairSubmissionApply,
+  }): CancelablePromise<PromotionRepairSubmission> {
+    return __request(OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/deployment-promotions/{attempt_id}/repair-submission/apply',
+      path: {
+        'slug': slug,
+        'attempt_id': attemptId,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+      },
+    });
+  }
+  /**
+   * Reconcile a previously attempted repair draft.
+   * Reads GitHub to recover the approved draft and records its receipt. This endpoint cannot create a pull request.
+   * @returns PromotionRepairSubmission The retained review or draft receipt.
+   * @throws ApiError
+   */
+  public static recoverPromotionRepairSubmission({
+    slug,
+    attemptId,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    attemptId: string,
+    requestBody: RepairSubmissionApply,
+  }): CancelablePromise<PromotionRepairSubmission> {
+    return __request(OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/deployment-promotions/{attempt_id}/repair-submission/recover',
+      path: {
+        'slug': slug,
+        'attempt_id': attemptId,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+      },
+    });
+  }
+
+  /**
+   * Open an exact PR preview or find saved rebuilds from a link.
+   * An exact preview deployment link returns the authorized preview and its stored evidence. A GitHub pull request or rebuild link returns app-authorized rebuild choices. Supply an offered rebuild ID to select one against the same link.
+   * @returns ReleaseRebuildLookup The exact preview release or matching saved rebuild receipts.
+   * @throws ApiError
+   */
+  public static resolveReleaseRebuild({
+    url,
+    rebuildId,
+    appId,
+  }: {
+    url: string,
+    rebuildId?: string,
+    /**
+     * Optional app IDs that narrow the existing access scope.
+     */
+    appId?: Array<string>,
+  }): CancelablePromise<ReleaseRebuildLookup> {
+    return __request(OpenAPI, {
+      method: 'GET',
+      url: '/v1/releases/rebuild-lookup',
+      query: {
+        'url': url,
+        'rebuild_id': rebuildId,
+        'app_id': appId,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+      },
+    });
+  }
+
+  /**
+   * Review a rebuild of an exact GitHub deployment.
+   * Pins the original commit and build root, current production release and check policy, and the selected build cache mode. Applying stages a new release at zero traffic.
+   * @returns DeploymentRebuild Saved rebuild review.
+   * @throws ApiError
+   */
+  public static planDeploymentRebuild({
+    id,
+    requestBody,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    requestBody: DeploymentRebuildRequest,
+  }): CancelablePromise<DeploymentRebuild> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/deployments/{id}/rebuilds',
+      path: {
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+      },
+    });
+  }
+  /**
+   * Resume a deployment rebuild receipt.
+   * Returns the saved review and the exact deployment and build if queued. Never starts a build.
+   * @returns DeploymentRebuild Saved review or accepted receipt with current build status.
+   * @throws ApiError
+   */
+  public static getDeploymentRebuild({
+    id,
+    rebuildId,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    rebuildId: string,
+  }): CancelablePromise<DeploymentRebuild> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/deployments/{id}/rebuilds/{rebuild_id}',
+      path: {
+        'id': id,
+        'rebuild_id': rebuildId,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+      },
+    });
+  }
+  /**
+   * Stage a fresh build of the reviewed GitHub commit.
+   * Requires verified email and deployment write access. Reuse the same receipt ID to resume an interrupted submission. The rebuild starts with zero production traffic and its own verification.
+   * @returns DeploymentRebuild Current receipt after a concurrent submission.
+   * @throws ApiError
+   */
+  public static applyDeploymentRebuild({
+    id,
+    rebuildId,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    rebuildId: string,
+  }): CancelablePromise<DeploymentRebuild> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/deployments/{id}/rebuilds/{rebuild_id}/apply',
+      path: {
+        'id': id,
+        'rebuild_id': rebuildId,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+      },
+    });
+  }
+  /**
    * Show a release's phase and history.
    * Composes what Gregale recorded about one release into a phase, a one-line summary and its events, oldest first: creation, schedule, approvals, rollout start, each canary step with the decision and gate results behind it, holds, completion, the post-release watch, abort or rollback, and the release that replaced it. Reads at most 500 audit rows; truncated=true means older history was left out.
    * @returns ReleaseTimeline The release timeline.
@@ -2093,6 +3333,8 @@ export class DeploymentsService {
    * `event: status` / `event: end` shapes are unchanged.
    *
    * @returns any A text/event-stream of build log entries, terminated by an empty SSE frame when the build finishes.
+   * Snapshots requested with build_id include the verified UUID in the X-Gregale-Build-ID response header.
+   *
    * @throws ApiError
    */
   public static streamDeploymentLogs({
@@ -2100,6 +3342,7 @@ export class DeploymentsService {
     beforeSeq,
     limit,
     follow = 0,
+    buildId,
   }: {
     /**
      * 32-hex-char opaque ID (NOT canonical UUID).
@@ -2117,6 +3360,10 @@ export class DeploymentsService {
      * If 1, hold the connection open and stream new build log entries as they arrive.
      */
     follow?: 0 | 1,
+    /**
+     * Read a finite snapshot for the exact build. Requires follow=0 or omitted. The deployment's retained logs must belong to a single build.
+     */
+    buildId?: string,
   }): CancelablePromise<any> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -2128,14 +3375,20 @@ export class DeploymentsService {
         'before_seq': beforeSeq,
         'limit': limit,
         'follow': follow,
+        'build_id': buildId,
       },
       errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         401: `code: unauthorized`,
         404: `code: not_found`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
         \`profile_investigation_limit\`.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
         `,
       },
     });

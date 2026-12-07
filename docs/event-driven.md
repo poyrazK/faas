@@ -771,6 +771,25 @@ state transition, in the same transaction as the state change; updating an
 already-terminal rollout does not enqueue another event. Webhook delivery is
 at least once, so receivers must deduplicate by the stable delivery id.
 
+For CI or an agent waiting on the original production GET, subscribe an app
+webhook to `rollout.outcome.recorded`. Gregale queues `verified` or `failed`
+with the exact GET result after it is recorded. An `aborted` outcome is queued
+when the abort commits. The linked history can show the predecessor's
+restoration GET after it runs.
+
+```bash
+gregale webhook create --app checkout-api \
+  --target-url https://platform.example/rollouts \
+  --secret "$WEBHOOK_SECRET" --event rollout.outcome.recorded
+```
+
+The payload provides the promotion attempt, candidate and predecessor IDs,
+original GET path, and signed-in history link. For a verified or failed GET
+it includes the HTTP status, observed deployment, and observation time.
+Use `event_id` from the payload to deduplicate a logical outcome across
+receivers and delivery retries. The event records evidence for that attempt.
+Open history to check current production traffic and rollback availability.
+
 ## Delayed tasks
 
 Delayed tasks are durable one-shot invocations. The producer asks Gregale to

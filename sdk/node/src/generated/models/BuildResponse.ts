@@ -45,7 +45,7 @@ export type BuildResponse = {
   /**
    * Builderd cache decision for this build.
    */
-  cache_status?: 'hit' | 'miss' | 'invalidated';
+  cache_status?: 'hit' | 'miss' | 'invalidated' | 'bypassed';
   /**
    * SHA-256 digest of the versioned BuildCacheRecipe.
    */

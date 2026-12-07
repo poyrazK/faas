@@ -19,6 +19,7 @@ type PullRequestState struct {
 	HeadSHA, BaseBranch, BaseSHA       string
 	HeadRepository, BaseRepository     string
 	HeadRepositoryID, BaseRepositoryID int64
+	MergeCommitSHA                     string // Set only when GitHub confirms the pull request was merged.
 }
 
 type AutomationPullRequestVerifier func(context.Context, GitHubBinding, int) (PullRequestState, error)

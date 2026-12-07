@@ -66,20 +66,21 @@ type envChangePlan struct {
 }
 
 type planLocalDeployArgs struct {
-	uploaded   bool
-	Path       string `json:"path" jsonschema:"Absolute project directory"`
-	App        string `json:"app" jsonschema:"App slug; created on apply if missing"`
-	Reason     string `json:"reason" jsonschema:"Reviewable release reason; at most 280 characters"`
-	CreateOnly bool   `json:"create_only,omitempty" jsonschema:"Create the app without deploying"`
+	uploaded    bool
+	firstDeploy bool
+	Path        string `json:"path" jsonschema:"Absolute project directory"`
+	App         string `json:"app" jsonschema:"App slug; created on apply if missing"`
+	Reason      string `json:"reason" jsonschema:"Reviewable release reason; at most 280 characters"`
+	CreateOnly  bool   `json:"create_only,omitempty" jsonschema:"Create the app without deploying"`
 }
 
 type planEnvChangeArgs struct {
-	App         string            `json:"app" jsonschema:"Existing Gregale app slug"`
-	Project     string            `json:"project,omitempty" jsonschema:"Project slug for a named environment"`
-	Environment string            `json:"environment,omitempty" jsonschema:"Named environment; omit for default"`
-	Values      map[string]string `json:"values" jsonschema:"1 to 50 KEY: value pairs; keys match ^[A-Z][A-Z0-9_]*$, values hold no newlines"`
-	Reason      string            `json:"reason" jsonschema:"Reviewable change reason; at most 280 characters"`
-	Restart     bool              `json:"restart,omitempty" jsonschema:"Restart so values apply now; otherwise on the next cold wake"`
+	App         string            `json:"app" jsonschema:"App slug"`
+	Project     string            `json:"project,omitempty" jsonschema:"Required for named environments"`
+	Environment string            `json:"environment,omitempty" jsonschema:"Omit for default"`
+	Values      map[string]string `json:"values" jsonschema:"1–50 keys matching ^[A-Z][A-Z0-9_]*$, no newlines in values"`
+	Reason      string            `json:"reason" jsonschema:"Reason, up to 280 characters"`
+	Restart     bool              `json:"restart,omitempty" jsonschema:"Apply now by restart, or on the next cold wake"`
 }
 
 func registerLocalReleases(s *mcp.Server, m *management) {
@@ -88,11 +89,11 @@ func registerLocalReleases(s *mcp.Server, m *management) {
 	if m.opts.LocalCLI == nil || m.opts.AllowedApps != nil || m.remote() {
 		return
 	}
-	register(s, m, "gregale_plan_local_deploy", "Review deploying a local directory as one app through this machine's gregale CLI, without uploading; pins the files and the app's release state for 15 minutes. Apply makes a new or non-serving app live; a serving app is staged at 0% for gregale_promote_deployment. Functions, multi-service projects and linked project directories stay in the CLI.", m.planLocalDeploy)
+	register(s, m, "gregale_plan_local_deploy", "Review a local single-app directory. Pins source and release state for 15 minutes. Apply stages a serving app at 0% for promotion.", m.planLocalDeploy)
 	if !m.opts.AllowWrites {
 		return
 	}
-	registerTool(s, m, "gregale_apply_local_deploy", "Apply a reviewed local deploy plan: upload the unchanged directory with a stable idempotency key, creating the app if planned. This can incur build/runtime costs. Retry with the same plan ID after ambiguous errors; follow with gregale_wait_deployment.", false, m.applyLocalDeploy)
+	registerTool(s, m, "gregale_apply_local_deploy", "Upload the reviewed directory and create the app if planned. May incur costs. Retry the same plan ID and follow gregale_wait_deployment.", false, m.applyLocalDeploy)
 }
 
 func (m *management) planLocalDeploy(ctx context.Context, args planLocalDeployArgs) (any, error) {
@@ -136,7 +137,7 @@ func (m *management) planDirDeploy(ctx context.Context, dir string, args planLoc
 		if args.CreateOnly {
 			effect = "Create app " + args.App + " without deploying."
 		}
-		p := &releasePlan{Action: "local_deploy", AccountID: account.ID, APIBase: m.opts.APIBase, Profile: m.opts.Profile, App: args.App, Scope: api.DefaultEnvScope, Reason: args.Reason, TrafficEffect: effect, ExpiresAt: time.Now().Add(releasePlanTTL), LocalSource: source}
+		p := &releasePlan{Action: "local_deploy", AccountID: account.ID, APIBase: m.opts.APIBase, Profile: m.opts.Profile, App: args.App, Scope: api.DefaultEnvScope, Reason: args.Reason, TrafficEffect: effect, ExpiresAt: time.Now().Add(releasePlanTTL), LocalSource: source, HostedFirstDeploy: args.firstDeploy}
 		if m.budgeted(account) && !args.CreateOnly {
 			p.AgentBudget = m.previewDeploySettings(ctx, dir, args.App, true)
 		}
@@ -153,12 +154,15 @@ func (m *management) planDirDeploy(ctx context.Context, dir string, args planLoc
 	if health.AppID != app.ID {
 		return nil, invalid("invalid_response", "API returned inconsistent app or health identity")
 	}
+	if args.firstDeploy && (health.LatestDeploymentID != "" || len(health.ServingDeploymentIDs) != 0) {
+		return nil, invalid("app_already_deployed", "this app already has a release; use the regular upload deploy workflow")
+	}
 	var budget *api.AgentBudgetPreview
 	if m.budgeted(account) {
 		budget = m.previewDeploySettings(ctx, dir, args.App, false)
 	}
 	if len(health.ServingDeploymentIDs) == 0 {
-		return m.savePlan(&releasePlan{Action: "local_deploy", AccountID: account.ID, APIBase: m.opts.APIBase, Profile: m.opts.Profile, AppID: app.ID, App: args.App, Scope: api.DefaultEnvScope, Reason: args.Reason, TrafficEffect: "Deploy the first serving release of " + args.App + ".", ExpiresAt: time.Now().Add(releasePlanTTL), LocalSource: source, latestID: health.LatestDeploymentID, AgentBudget: budget})
+		return m.savePlan(&releasePlan{Action: "local_deploy", AccountID: account.ID, APIBase: m.opts.APIBase, Profile: m.opts.Profile, AppID: app.ID, App: args.App, Scope: api.DefaultEnvScope, Reason: args.Reason, TrafficEffect: "Deploy the first serving release of " + args.App + ".", ExpiresAt: time.Now().Add(releasePlanTTL), LocalSource: source, latestID: health.LatestDeploymentID, AgentBudget: budget, HostedFirstDeploy: args.firstDeploy})
 	}
 	// A serving app gets the image releases' plan, so wait and atomic
 	// promotion work unchanged; staging never moves traffic.
@@ -224,6 +228,13 @@ func (m *management) applyLocalDeploy(ctx context.Context, args applyArgs) (any,
 	}
 	// Ambiguous retries must reuse the same key and the same files.
 	p.attempted, p.localInFlight = true, true
+	if p.HostedFirstDeploy {
+		if err := m.opts.uploads.retainFirstDeploy(p, m.opts.planNamespace); err != nil {
+			p.localInFlight = false
+			m.mu.Unlock()
+			return nil, err
+		}
+	}
 	m.mu.Unlock()
 
 	receipt, err := m.runLocalDeploy(ctx, p)
@@ -239,6 +250,9 @@ func (m *management) applyLocalDeploy(ctx context.Context, args applyArgs) (any,
 
 func (m *management) saveLocalDeployReceipt(p *releasePlan, receipt any) (any, error) {
 	p.localReceipt = receipt
+	if p.HostedFirstDeploy {
+		p.ExpiresAt = time.Now().Add(releasePlanTTL)
+	}
 	if err := m.persistPlans(); err != nil {
 		return nil, err
 	}
@@ -324,6 +338,13 @@ func (m *management) runLocalDeploy(ctx context.Context, p *releasePlan) (any, e
 	}
 	// The reviewed plan is the confirmation; --create-only refuses --yes.
 	args = append(args, "--yes", "--no-wait", "--idempotency-key", "mcp-local-"+p.ID)
+	if p.HostedFirstDeploy {
+		target := p.AppID
+		if target == "" {
+			target = "new"
+		}
+		args = append(args, "--first-deploy-target", target, "--environment=")
+	}
 	if p.Action == "deploy" {
 		args = append(args, "--no-traffic")
 	}

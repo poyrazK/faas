@@ -1037,8 +1037,11 @@ type IncrementRequestTelemetryRequest struct {
 	// An apid that predates the field counts it, and its gateway's rollup
 	// batches answer Unimplemented, so a request is counted once either way.
 	AnalyticsCounted bool `protobuf:"varint,42,opt,name=analytics_counted,json=analyticsCounted,proto3" json:"analytics_counted,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Gateway-minted ID for an exact preview request sample. Empty on
+	// collapsed observations and with older gateways.
+	PublicRequestId string `protobuf:"bytes,43,opt,name=public_request_id,json=publicRequestId,proto3" json:"public_request_id,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *IncrementRequestTelemetryRequest) Reset() {
@@ -1363,6 +1366,13 @@ func (x *IncrementRequestTelemetryRequest) GetAnalyticsCounted() bool {
 		return x.AnalyticsCounted
 	}
 	return false
+}
+
+func (x *IncrementRequestTelemetryRequest) GetPublicRequestId() string {
+	if x != nil {
+		return x.PublicRequestId
+	}
+	return ""
 }
 
 // RequestAnalyticsRollupRow is one per-minute analytics rollup a gateway
@@ -2356,7 +2366,7 @@ const file_onebox_faas_apid_v1_request_telemetry_proto_rawDesc = "" +
 	"\n" +
 	"request_id\x18\t \x01(\tR\trequestId\x12\x1b\n" +
 	"\tsource_ip\x18\n" +
-	" \x01(\tR\bsourceIp\"\xe3\f\n" +
+	" \x01(\tR\bsourceIp\"\x8f\r\n" +
 	" IncrementRequestTelemetryRequest\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x15\n" +
@@ -2407,7 +2417,8 @@ const file_onebox_faas_apid_v1_request_telemetry_proto_rawDesc = "" +
 	"\x11deployment_pinned\x18( \x01(\bR\x10deploymentPinned\x12\x1d\n" +
 	"\n" +
 	"long_lived\x18) \x01(\bR\tlongLived\x12+\n" +
-	"\x11analytics_counted\x18* \x01(\bR\x10analyticsCounted\"\xea\x03\n" +
+	"\x11analytics_counted\x18* \x01(\bR\x10analyticsCounted\x12*\n" +
+	"\x11public_request_id\x18+ \x01(\tR\x0fpublicRequestId\"\xea\x03\n" +
 	"\x19RequestAnalyticsRollupRow\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x15\n" +

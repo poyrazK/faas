@@ -1,0 +1,129 @@
+package apidserver_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/apidserver"
+	"github.com/onebox-faas/faas/pkg/state"
+)
+
+func TestPreviewVerificationRejectsChangedHeadAndScopesOIDC(t *testing.T) {
+	e := apidserver.Setup(t, api.PlanPro)
+	store := *e.Store()
+	account := (*e.Acct()).ID
+	root := apidserver.SeedPreviewAppForTest(t, e, "pr-42-api", "api", 42)
+	other := apidserver.SeedPreviewAppForTest(t, e, "pr-43-api", "api", 43)
+	head := strings.Repeat("a", 40)
+	nextHead := strings.Repeat("b", 40)
+	set := state.PRPreviewSet{InstallationID: 77, RepoFullName: "octo/api", PRNumber: 42,
+		CommitSHA: head, RootAppID: root.ID, MemberAppIDs: []string{root.ID}}
+	if err := store.PutPRPreviewSet(t.Context(), set); err != nil {
+		t.Fatal(err)
+	}
+	create := func(sha string) state.Deployment {
+		t.Helper()
+		dep, err := store.CreateDeployment(t.Context(), state.Deployment{AppID: root.ID, Kind: state.DeploymentKindPreview, CommitSHA: sha, Status: state.DeployLive})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dep
+	}
+	old, current := create(head), create(nextHead)
+	var calls atomic.Int32
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var got api.DeploymentResponseCheckRequest
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil || got.AppID != root.ID || got.Path != "/items/5" {
+			t.Errorf("application check target = %+v (%v)", got, err)
+		}
+		deployment := r.URL.Query().Get("deployment_id")
+		if r.Header.Get("Authorization") != "" || r.URL.Path != "/v1/internal/apps/pr-42-api/response-check" {
+			t.Errorf("unexpected gateway request: %s", r.URL)
+		}
+		if calls.Add(1) == 1 {
+			if deployment != old.ID {
+				t.Errorf("first probe = %s, want %s", deployment, old.ID)
+			}
+			replacement := set
+			replacement.CommitSHA = nextHead
+			if err := store.PutPRPreviewSet(r.Context(), replacement); err != nil {
+				t.Error(err)
+			}
+		} else if deployment != current.ID {
+			t.Errorf("next probe = %s, want %s", deployment, current.ID)
+		}
+		_ = json.NewEncoder(w).Encode(api.DeploymentResponseCheckResult{AppID: root.ID, DeploymentID: deployment, Scope: api.DefaultEnvScope,
+			InstanceID: uuid.NewString(), HTTPStatus: 200, Body: "private application response"})
+	}))
+	defer gateway.Close()
+	(*e.S()).WithGatewaydControlURL(gateway.URL)
+	mint := func(scope string) map[string]string {
+		t.Helper()
+		token, hash, err := api.GenerateOIDCKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.InsertOIDCExchangedToken(t.Context(), &state.OIDCExchangedToken{
+			AccountID: account, AppID: root.ID, TokenHash: hash, Scopes: []string{scope}, ExpiresAt: time.Now().Add(time.Minute),
+			IssuerURL: "https://token.actions.githubusercontent.com", Subject: "repo:octo/api:pull_request",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return map[string]string{"Authorization": "Bearer " + token}
+	}
+	request := api.PreviewVerificationRequest{CommitSHA: head, Path: "/items/5", ParentApp: "api"}
+	endpoint := "/v1/preview/" + root.Slug + "/verify"
+	token := mint(api.ScopePreviewsVerify)
+	for _, tc := range []struct {
+		method string
+		url    string
+		header map[string]string
+		code   int
+	}{
+		{http.MethodPost, endpoint, mint(api.ScopePreviewsRead), http.StatusForbidden},
+		{http.MethodPost, "/v1/preview/" + other.Slug + "/verify", token, http.StatusNotFound},
+		{http.MethodPost, "/v1/preview/api/verify", token, http.StatusNotFound},
+		{http.MethodGet, "/v1/apps/" + root.Slug, token, http.StatusForbidden},
+	} {
+		if got := e.Do(t, tc.method, tc.url, request, tc.header); got.Code != tc.code {
+			t.Fatalf("scope check for %s = %d %s, want %d", tc.url, got.Code, got.Body.String(), tc.code)
+		}
+	}
+	if calls.Load() != 0 {
+		t.Fatal("a refused request reached the gateway")
+	}
+	stale := e.Do(t, http.MethodPost, endpoint, request, token)
+	if stale.Code != http.StatusConflict || !strings.Contains(stale.Body.String(), "preview_verification_target_changed") {
+		t.Fatalf("stale probe = %d %s", stale.Code, stale.Body.String())
+	}
+	persisted, err := store.GetPRPreviewSet(t.Context(), set.InstallationID, set.RepoFullName, set.PRNumber)
+	if err != nil || persisted.ResponseVerification.DeploymentID != "" {
+		t.Fatalf("stale verification was recorded: %+v %v", persisted, err)
+	}
+	request.CommitSHA = nextHead
+	request.DeploymentID = old.ID
+	mismatch := e.Do(t, http.MethodPost, endpoint, request, token)
+	if mismatch.Code != http.StatusConflict || calls.Load() != 1 {
+		t.Fatalf("replacement was probed: %d %s", mismatch.Code, mismatch.Body.String())
+	}
+	request.DeploymentID = current.ID
+	rec := e.Do(t, http.MethodPost, endpoint, request, token)
+	var proof api.PreviewVerificationResponse
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &proof) != nil || !proof.Verified ||
+		proof.CommitSHA != nextHead || proof.DeploymentID != current.ID || proof.HTTPStatus != http.StatusOK ||
+		!strings.HasSuffix(proof.ReviewURL, "/deployments/"+current.ID+"#preview-response") ||
+		proof.CheckedPath != "/items/5" || strings.Contains(rec.Body.String(), "private application response") || calls.Load() != 2 {
+		t.Fatalf("verification = %d %s, gateway calls = %d", rec.Code, rec.Body.String(), calls.Load())
+	}
+	persisted, err = store.GetPRPreviewSet(t.Context(), set.InstallationID, set.RepoFullName, set.PRNumber)
+	if err != nil || persisted.ResponseVerification.DeploymentID != current.ID {
+		t.Fatalf("current verification was not recorded: %+v %v", persisted, err)
+	}
+}

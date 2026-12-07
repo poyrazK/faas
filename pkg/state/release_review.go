@@ -21,8 +21,15 @@ type ReviewedTrafficStore interface {
 	UpdateDeploymentTrafficReviewed(context.Context, string, int, string, api.AppReleaseReview) (Deployment, error)
 }
 
-func validateReviewedTraffic(review, current api.AppReleaseReview, percent int) error {
-	if percent != 100 || current.Protected || current.EnvironmentID == "" {
+func validateReviewedTraffic(review, current api.AppReleaseReview, id string, percent int) error {
+	if percent != 100 || current.Protected {
+		return ErrReleaseReviewChanged
+	}
+	if normalizedDeploymentScope(current.Scope) == api.DefaultEnvScope {
+		if current.EnvironmentID != "" || !sameDeploymentID(current.LatestDeploymentID, id) {
+			return ErrReleaseReviewChanged
+		}
+	} else if current.EnvironmentID == "" {
 		return ErrReleaseReviewChanged
 	}
 	return checkReleaseReview(review, current)

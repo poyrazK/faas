@@ -11,6 +11,138 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const authorizeStagedGitHubJob = `-- name: AuthorizeStagedGitHubJob :exec
+SELECT set_config('faas.staged_github_checked_deployment', $1::uuid::text, true)
+`
+
+func (q *Queries) AuthorizeStagedGitHubJob(ctx context.Context, db DBTX, deploymentID pgtype.UUID) error {
+	_, err := db.Exec(ctx, authorizeStagedGitHubJob, deploymentID)
+	return err
+}
+
+const claimAutomaticPromotionProofs = `-- name: ClaimAutomaticPromotionProofs :many
+WITH due AS (
+    SELECT r.app_id, r.attempt_id FROM deployment_promotion_receipts r
+    JOIN deployments d ON d.id = r.deployment_id AND d.app_id = r.app_id
+    JOIN apps a ON a.id = r.app_id AND a.status = 'active'
+    WHERE r.automatic AND r.serving_verification->'production' IS NULL AND r.accepted_at >= $2::timestamptz
+      AND r.automatic_verify_after <= clock_timestamp() AND d.status = 'live' AND d.traffic_percent = 100
+    ORDER BY r.automatic_verify_after, r.accepted_at LIMIT $3::int FOR UPDATE OF r SKIP LOCKED
+)
+UPDATE deployment_promotion_receipts r SET automatic_verify_after = $1::timestamptz
+FROM due WHERE r.app_id = due.app_id AND r.attempt_id = due.attempt_id RETURNING r.app_id, r.attempt_id
+`
+
+type ClaimAutomaticPromotionProofsParams struct {
+	LeaseUntil pgtype.Timestamptz
+	Cutoff     pgtype.Timestamptz
+	BatchSize  int32
+}
+
+type ClaimAutomaticPromotionProofsRow struct {
+	AppID     pgtype.UUID
+	AttemptID string
+}
+
+func (q *Queries) ClaimAutomaticPromotionProofs(ctx context.Context, db DBTX, arg ClaimAutomaticPromotionProofsParams) ([]ClaimAutomaticPromotionProofsRow, error) {
+	rows, err := db.Query(ctx, claimAutomaticPromotionProofs, arg.LeaseUntil, arg.Cutoff, arg.BatchSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ClaimAutomaticPromotionProofsRow{}
+	for rows.Next() {
+		var i ClaimAutomaticPromotionProofsRow
+		if err := rows.Scan(&i.AppID, &i.AttemptID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const claimReleaseAutomation = `-- name: ClaimReleaseAutomation :many
+WITH due AS (
+    SELECT p.app_id FROM release_automation p JOIN apps a ON a.id = p.app_id
+    WHERE p.mode = 'enabled' AND p.next_check_at <= clock_timestamp() AND a.status <> 'deleted'
+    ORDER BY p.next_check_at, p.app_id LIMIT $2::int FOR UPDATE OF p SKIP LOCKED
+)
+UPDATE release_automation p SET next_check_at = $1::timestamptz
+FROM due WHERE p.app_id = due.app_id RETURNING p.app_id, p.mode, p.generation, p.after_revision, p.deployment_id, p.phase, p.blocker, p.message, p.next_check_at, p.rollout
+`
+
+type ClaimReleaseAutomationParams struct {
+	LeaseUntil pgtype.Timestamptz
+	BatchSize  int32
+}
+
+func (q *Queries) ClaimReleaseAutomation(ctx context.Context, db DBTX, arg ClaimReleaseAutomationParams) ([]ReleaseAutomation, error) {
+	rows, err := db.Query(ctx, claimReleaseAutomation, arg.LeaseUntil, arg.BatchSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReleaseAutomation{}
+	for rows.Next() {
+		var i ReleaseAutomation
+		if err := rows.Scan(
+			&i.AppID,
+			&i.Mode,
+			&i.Generation,
+			&i.AfterRevision,
+			&i.DeploymentID,
+			&i.Phase,
+			&i.Blocker,
+			&i.Message,
+			&i.NextCheckAt,
+			&i.Rollout,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const completeReleaseAutomationCheck = `-- name: CompleteReleaseAutomationCheck :exec
+UPDATE release_automation
+SET deployment_id = $1, phase = $2, blocker = $3,
+    message = $4, next_check_at = $5
+WHERE app_id = $6 AND mode = 'enabled' AND generation = $7
+  AND next_check_at = $8
+`
+
+type CompleteReleaseAutomationCheckParams struct {
+	DeploymentID pgtype.UUID
+	Phase        string
+	Blocker      string
+	Message      string
+	NextAt       pgtype.Timestamptz
+	AppID        pgtype.UUID
+	Generation   int64
+	LeaseUntil   pgtype.Timestamptz
+}
+
+func (q *Queries) CompleteReleaseAutomationCheck(ctx context.Context, db DBTX, arg CompleteReleaseAutomationCheckParams) error {
+	_, err := db.Exec(ctx, completeReleaseAutomationCheck,
+		arg.DeploymentID,
+		arg.Phase,
+		arg.Blocker,
+		arg.Message,
+		arg.NextAt,
+		arg.AppID,
+		arg.Generation,
+		arg.LeaseUntil,
+	)
+	return err
+}
+
 const deploymentServedBefore = `-- name: DeploymentServedBefore :one
 SELECT (serving_ended_at IS NOT NULL OR (status = 'live' AND traffic_percent > 0))::boolean AS served
 FROM deployments WHERE id = $1::uuid
@@ -25,10 +157,24 @@ func (q *Queries) DeploymentServedBefore(ctx context.Context, db DBTX, id pgtype
 	return served, err
 }
 
+const latestReleaseAutomationCandidate = `-- name: LatestReleaseAutomationCandidate :one
+SELECT id FROM deployments WHERE app_id = $1 AND scope = 'default'
+ORDER BY created_at DESC, id DESC LIMIT 1
+`
+
+func (q *Queries) LatestReleaseAutomationCandidate(ctx context.Context, db DBTX, appID pgtype.UUID) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, latestReleaseAutomationCandidate, appID)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const listTrafficSiblingsInScope = `-- name: ListTrafficSiblingsInScope :many
 SELECT id::text,traffic_percent,
     (canary_total_steps > 0 AND rollout_state = 'aborted' AND rollout_completed_at IS NULL)::boolean AS aborted_canary,
-    (traffic_percent = 0 AND serving_ended_at IS NULL)::boolean AS never_served
+    (traffic_percent = 0 AND serving_ended_at IS NULL)::boolean AS never_served,
+    coalesce(commit_sha, '')::text AS commit_sha,
+    (stage_state->'staged_github_check')::jsonb AS staged_github_check
 FROM deployments
 WHERE app_id=$1::uuid AND scope=$2::text AND status='live' AND id<>$3::uuid ORDER BY id
 `
@@ -40,10 +186,12 @@ type ListTrafficSiblingsInScopeParams struct {
 }
 
 type ListTrafficSiblingsInScopeRow struct {
-	ID             string
-	TrafficPercent int32
-	AbortedCanary  bool
-	NeverServed    bool
+	ID                string
+	TrafficPercent    int32
+	AbortedCanary     bool
+	NeverServed       bool
+	CommitSha         string
+	StagedGithubCheck []byte
 }
 
 // aborted_canary is the H5-62 candidate: aborted before its rollout completed.
@@ -64,6 +212,8 @@ func (q *Queries) ListTrafficSiblingsInScope(ctx context.Context, db DBTX, arg L
 			&i.TrafficPercent,
 			&i.AbortedCanary,
 			&i.NeverServed,
+			&i.CommitSha,
+			&i.StagedGithubCheck,
 		); err != nil {
 			return nil, err
 		}
@@ -73,6 +223,39 @@ func (q *Queries) ListTrafficSiblingsInScope(ctx context.Context, db DBTX, arg L
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockReleaseAutomationApp = `-- name: LockReleaseAutomationApp :one
+SELECT id FROM apps WHERE id = $1 AND status <> 'deleted' FOR UPDATE
+`
+
+func (q *Queries) LockReleaseAutomationApp(ctx context.Context, db DBTX, id pgtype.UUID) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, lockReleaseAutomationApp, id)
+	var id_2 pgtype.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
+}
+
+const lockReleaseAutomationFence = `-- name: LockReleaseAutomationFence :one
+SELECT release_automation.app_id, release_automation.mode, release_automation.generation, release_automation.after_revision, release_automation.deployment_id, release_automation.phase, release_automation.blocker, release_automation.message, release_automation.next_check_at, release_automation.rollout FROM release_automation WHERE app_id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockReleaseAutomationFence(ctx context.Context, db DBTX, appID pgtype.UUID) (ReleaseAutomation, error) {
+	row := db.QueryRow(ctx, lockReleaseAutomationFence, appID)
+	var i ReleaseAutomation
+	err := row.Scan(
+		&i.AppID,
+		&i.Mode,
+		&i.Generation,
+		&i.AfterRevision,
+		&i.DeploymentID,
+		&i.Phase,
+		&i.Blocker,
+		&i.Message,
+		&i.NextCheckAt,
+		&i.Rollout,
+	)
+	return i, err
 }
 
 const lockReviewedEnvironment = `-- name: LockReviewedEnvironment :one
@@ -109,6 +292,22 @@ func (q *Queries) LockReviewedRoutePolicy(ctx context.Context, db DBTX, arg Lock
 	return err
 }
 
+const notifyAutomaticPromotionTraffic = `-- name: NotifyAutomaticPromotionTraffic :exec
+SELECT pg_notify('deployment_changed', json_build_object('kind', 'traffic', 'app_id', $1::uuid,
+    'deployment_id', $2::uuid, 'traffic_percent', $3::int)::text)
+`
+
+type NotifyAutomaticPromotionTrafficParams struct {
+	AppID          pgtype.UUID
+	DeploymentID   pgtype.UUID
+	TrafficPercent int32
+}
+
+func (q *Queries) NotifyAutomaticPromotionTraffic(ctx context.Context, db DBTX, arg NotifyAutomaticPromotionTrafficParams) error {
+	_, err := db.Exec(ctx, notifyAutomaticPromotionTraffic, arg.AppID, arg.DeploymentID, arg.TrafficPercent)
+	return err
+}
+
 const readDeploymentTrafficScope = `-- name: ReadDeploymentTrafficScope :one
 SELECT (environment_workload_runtime IS NOT NULL)::boolean AS managed, app_id::text,scope FROM deployments WHERE id=$1::uuid
 `
@@ -141,6 +340,28 @@ func (q *Queries) ReadLiveTrafficSumInScope(ctx context.Context, db DBTX, arg Re
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const readReleaseAutomation = `-- name: ReadReleaseAutomation :one
+SELECT app_id, mode, generation, after_revision, deployment_id, phase, blocker, message, next_check_at, rollout FROM release_automation WHERE app_id = $1
+`
+
+func (q *Queries) ReadReleaseAutomation(ctx context.Context, db DBTX, appID pgtype.UUID) (ReleaseAutomation, error) {
+	row := db.QueryRow(ctx, readReleaseAutomation, appID)
+	var i ReleaseAutomation
+	err := row.Scan(
+		&i.AppID,
+		&i.Mode,
+		&i.Generation,
+		&i.AfterRevision,
+		&i.DeploymentID,
+		&i.Phase,
+		&i.Blocker,
+		&i.Message,
+		&i.NextCheckAt,
+		&i.Rollout,
+	)
+	return i, err
 }
 
 const readReleaseReview = `-- name: ReadReleaseReview :one
@@ -203,6 +424,69 @@ func (q *Queries) ReadReleaseReview(ctx context.Context, db DBTX, arg ReadReleas
 		&i.Protected,
 		&i.LatestDeploymentID,
 		&i.ServingDeploymentIds,
+	)
+	return i, err
+}
+
+const releaseAutomationRollbackPending = `-- name: ReleaseAutomationRollbackPending :one
+SELECT (EXISTS (SELECT FROM deployment_rollback_operations WHERE app_id = $1::uuid
+                  AND scope = 'default' AND status NOT IN ('complete', 'failed'))
+    OR EXISTS (SELECT FROM deployments WHERE app_id = $1::uuid
+                  AND scope = 'default' AND rollback_prepared_at IS NOT NULL))::boolean
+`
+
+func (q *Queries) ReleaseAutomationRollbackPending(ctx context.Context, db DBTX, appID pgtype.UUID) (bool, error) {
+	row := db.QueryRow(ctx, releaseAutomationRollbackPending, appID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const saveAutomaticStagedCanaryMarker = `-- name: SaveAutomaticStagedCanaryMarker :exec
+UPDATE deployments
+SET stage_state = jsonb_set(stage_state, '{automatic_staged_canary}', $1::jsonb)
+WHERE id = $2::uuid
+`
+
+type SaveAutomaticStagedCanaryMarkerParams struct {
+	Marker []byte
+	ID     pgtype.UUID
+}
+
+func (q *Queries) SaveAutomaticStagedCanaryMarker(ctx context.Context, db DBTX, arg SaveAutomaticStagedCanaryMarkerParams) error {
+	_, err := db.Exec(ctx, saveAutomaticStagedCanaryMarker, arg.Marker, arg.ID)
+	return err
+}
+
+const saveReleaseAutomationPolicy = `-- name: SaveReleaseAutomationPolicy :one
+INSERT INTO release_automation(app_id, mode, generation, after_revision, rollout)
+VALUES ($1, $2, 1,
+        (SELECT coalesce(max(revision), 0) FROM deployments WHERE app_id = $1 AND scope = 'default'), $3)
+ON CONFLICT(app_id) DO UPDATE SET mode = EXCLUDED.mode, rollout = EXCLUDED.rollout, generation = release_automation.generation + 1,
+    after_revision = EXCLUDED.after_revision, deployment_id = NULL, phase = '', blocker = '', message = '', next_check_at = clock_timestamp()
+RETURNING app_id, mode, generation, after_revision, deployment_id, phase, blocker, message, next_check_at, rollout
+`
+
+type SaveReleaseAutomationPolicyParams struct {
+	AppID   pgtype.UUID
+	Mode    string
+	Rollout string
+}
+
+func (q *Queries) SaveReleaseAutomationPolicy(ctx context.Context, db DBTX, arg SaveReleaseAutomationPolicyParams) (ReleaseAutomation, error) {
+	row := db.QueryRow(ctx, saveReleaseAutomationPolicy, arg.AppID, arg.Mode, arg.Rollout)
+	var i ReleaseAutomation
+	err := row.Scan(
+		&i.AppID,
+		&i.Mode,
+		&i.Generation,
+		&i.AfterRevision,
+		&i.DeploymentID,
+		&i.Phase,
+		&i.Blocker,
+		&i.Message,
+		&i.NextCheckAt,
+		&i.Rollout,
 	)
 	return i, err
 }

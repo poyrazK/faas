@@ -30,10 +30,10 @@ WHERE key_id = sqlc.arg(key_id)::uuid AND expires_at < now() - interval '7 days'
 
 -- name: InsertAgentApproval :exec
 INSERT INTO agent_approval_requests (id, key_id, account_id, org_id, category, method, path, body_sha256, expires_at, reason,
-                                     budget_cost_millicents)
+                                     budget_cost_millicents, comparison_advance)
 VALUES (sqlc.arg(id)::uuid, sqlc.arg(key_id)::uuid, sqlc.arg(account_id)::uuid, sqlc.arg(org_id)::uuid,
         sqlc.arg(category), sqlc.arg(method), sqlc.arg(path), sqlc.narg(body_sha256)::bytea, sqlc.arg(expires_at),
-        sqlc.narg(reason), sqlc.narg(budget_cost_millicents)::bigint);
+        sqlc.narg(reason), sqlc.narg(budget_cost_millicents)::bigint, sqlc.narg(comparison_advance)::jsonb);
 
 -- name: ConsumeAgentApproval :one
 -- Uses one approved, unexpired request with the same binding, in the same
@@ -56,12 +56,23 @@ RETURNING id;
 
 -- name: GetAgentApproval :one
 SELECT id, key_id, account_id, org_id, category, method, path, body_sha256, status, decided_by,
-       created_at, decided_at, consumed_at, expires_at, decision_note, reason, budget_cost_millicents
+       created_at, decided_at, consumed_at, expires_at, decision_note, reason, budget_cost_millicents, comparison_advance,
+       comparison_execution_status, comparison_execution_lease_until, comparison_execution_audit_id, comparison_execution_code
 FROM agent_approval_requests WHERE id = sqlc.arg(id)::uuid;
+
+-- name: LockPendingAgentApprovalForDecision :one
+-- Serialize an approval decision with a retry populating its review evidence.
+SELECT id, key_id, account_id, org_id, category, method, path, body_sha256, status, decided_by,
+       created_at, decided_at, consumed_at, expires_at, decision_note, reason, budget_cost_millicents, comparison_advance,
+       comparison_execution_status, comparison_execution_lease_until, comparison_execution_audit_id, comparison_execution_code
+FROM agent_approval_requests
+WHERE id = sqlc.arg(id)::uuid AND status = 'pending' AND expires_at > now()
+FOR UPDATE;
 
 -- name: ListAgentApprovalsForKey :many
 SELECT id, key_id, account_id, org_id, category, method, path, body_sha256, status, decided_by,
-       created_at, decided_at, consumed_at, expires_at, decision_note, reason, budget_cost_millicents
+       created_at, decided_at, consumed_at, expires_at, decision_note, reason, budget_cost_millicents, comparison_advance,
+       comparison_execution_status, comparison_execution_lease_until, comparison_execution_audit_id, comparison_execution_code
 FROM agent_approval_requests
 WHERE key_id = sqlc.arg(key_id)::uuid
 ORDER BY created_at DESC
@@ -71,7 +82,8 @@ LIMIT sqlc.arg(max_rows)::int;
 -- Undecided requests of agents the account connected, or of agents acting in
 -- the organizations given (those the account owns or administers).
 SELECT id, key_id, account_id, org_id, category, method, path, body_sha256, status, decided_by,
-       created_at, decided_at, consumed_at, expires_at, decision_note, reason, budget_cost_millicents
+       created_at, decided_at, consumed_at, expires_at, decision_note, reason, budget_cost_millicents, comparison_advance,
+       comparison_execution_status, comparison_execution_lease_until, comparison_execution_audit_id, comparison_execution_code
 FROM agent_approval_requests
 WHERE status = 'pending' AND expires_at > now()
   AND (account_id = sqlc.arg(account_id)::uuid OR org_id = ANY(sqlc.arg(org_ids)::uuid[]))
@@ -88,6 +100,7 @@ WHERE key_id = sqlc.arg(key_id)::uuid
   AND path = sqlc.arg(path)
   AND body_sha256 IS NOT DISTINCT FROM sqlc.narg(body_sha256)::bytea
   AND status = 'consumed'
+  AND comparison_execution_status IS NULL
   AND consumed_at > now() - sqlc.arg(window_seconds)::int * interval '1 second'
 ORDER BY consumed_at DESC
 LIMIT 1;
@@ -97,7 +110,8 @@ LIMIT 1;
 -- when it was denied, or expired undecided or unused, within the window. A
 -- newer request of any other status (pending, approved, consumed) hides it.
 SELECT id, key_id, account_id, org_id, category, method, path, body_sha256, status, decided_by,
-       created_at, decided_at, consumed_at, expires_at, decision_note, reason, budget_cost_millicents
+       created_at, decided_at, consumed_at, expires_at, decision_note, reason, budget_cost_millicents, comparison_advance,
+       comparison_execution_status, comparison_execution_lease_until, comparison_execution_audit_id, comparison_execution_code
 FROM (
     SELECT * FROM agent_approval_requests
     WHERE key_id = sqlc.arg(key_id)::uuid
@@ -109,6 +123,8 @@ FROM (
 ) latest
 WHERE (status = 'denied' AND decided_at > now() - sqlc.arg(window_seconds)::int * interval '1 second')
    OR (status IN ('pending', 'approved') AND expires_at <= now()
+       AND expires_at > now() - sqlc.arg(window_seconds)::int * interval '1 second')
+   OR (comparison_execution_status IS NOT NULL
        AND expires_at > now() - sqlc.arg(window_seconds)::int * interval '1 second');
 
 -- name: InsertAgentApprovalWebhookDeliveries :execrows
@@ -132,7 +148,8 @@ SET status = sqlc.arg(status), decided_by = sqlc.arg(decided_by)::uuid, decided_
     decision_note = sqlc.narg(decision_note)
 WHERE id = sqlc.arg(id)::uuid AND status = 'pending' AND expires_at > now()
 RETURNING id, key_id, account_id, org_id, category, method, path, body_sha256, status, decided_by,
-          created_at, decided_at, consumed_at, expires_at, decision_note, reason, budget_cost_millicents;
+          created_at, decided_at, consumed_at, expires_at, decision_note, reason, budget_cost_millicents, comparison_advance,
+          comparison_execution_status, comparison_execution_lease_until, comparison_execution_audit_id, comparison_execution_code;
 
 -- name: InsertAgentApprovalNotification :exec
 -- ADR-20261107140000 §5: tell people about a new request; apid inserts it in
@@ -242,3 +259,64 @@ VALUES (sqlc.arg(key_id)::uuid, sqlc.arg(granted_by)::uuid);
 
 -- name: GetAPIKeyConnectGrant :one
 SELECT granted_by, granted_at FROM api_key_connect_grants WHERE key_id = sqlc.arg(key_id)::uuid;
+
+-- name: LockComparisonApprovalDeployment :one
+SELECT d.id::text AS deployment_id, d.app_id::text AS app_id, d.scope, d.status, d.rollout_state,
+       d.canary_preset, d.canary_step, d.canary_total_steps, d.traffic_percent, d.stage_state,
+       a.org_id AS owning_org_id, coalesce(a.preview_of_slug, '') AS preview_of_slug
+FROM deployments d
+JOIN apps a ON a.id = d.app_id
+WHERE d.id = sqlc.arg(deployment_id)::uuid
+FOR UPDATE OF d;
+
+-- name: SetPendingAgentApprovalComparisonAdvance :exec
+UPDATE agent_approval_requests
+SET comparison_advance = sqlc.arg(comparison_advance)::jsonb
+WHERE id = sqlc.arg(id)::uuid AND body_sha256 = sqlc.arg(body_sha256)::bytea
+  AND status = 'pending' AND expires_at > now() AND comparison_advance IS NULL;
+
+-- name: QueueApprovedComparisonAdvance :one
+-- Consume the approval into the operation in the human decision transaction.
+-- A direct API retry cannot also claim it.
+UPDATE agent_approval_requests
+SET status = 'consumed', decided_by = sqlc.arg(decided_by)::uuid, decided_at = now(),
+    consumed_at = now(), comparison_execution_status = 'queued'
+WHERE id = sqlc.arg(id)::uuid AND status = 'pending' AND expires_at > clock_timestamp()
+  AND comparison_advance IS NOT NULL
+RETURNING *;
+
+-- name: ClaimApprovedComparisonAdvance :one
+UPDATE agent_approval_requests
+SET comparison_execution_status = 'applying', comparison_execution_lease_until = clock_timestamp() + interval '45 seconds'
+WHERE id = (
+    SELECT id FROM agent_approval_requests
+    WHERE comparison_execution_status IN ('queued', 'applying') AND expires_at > clock_timestamp()
+      AND (comparison_execution_lease_until IS NULL OR comparison_execution_lease_until <= clock_timestamp())
+    ORDER BY decided_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
+)
+RETURNING *;
+
+-- name: LockApprovedComparisonAdvance :one
+-- Serialize the traffic write with lease replacement and revocation of the key.
+SELECT a.* FROM agent_approval_requests a
+JOIN api_keys k ON k.id = a.key_id AND k.account_id = a.account_id AND k.org_id = a.org_id
+WHERE a.id = sqlc.arg(id)::uuid AND comparison_execution_status = 'applying'
+  AND comparison_execution_lease_until = sqlc.arg(lease_until)::timestamptz
+  AND comparison_execution_lease_until > clock_timestamp() AND a.expires_at > clock_timestamp()
+  AND k.status IN ('active', 'grace') AND (k.expires_at IS NULL OR k.expires_at > clock_timestamp())
+FOR UPDATE OF a FOR SHARE OF k;
+
+-- name: CommitApprovedComparisonAdvance :execrows
+UPDATE agent_approval_requests
+SET comparison_execution_status = 'applied', comparison_execution_lease_until = NULL,
+    comparison_execution_audit_id = sqlc.arg(audit_id)::bigint
+WHERE id = sqlc.arg(id)::uuid AND comparison_execution_status = 'applying'
+  AND comparison_execution_lease_until = sqlc.arg(lease_until)::timestamptz
+  AND comparison_execution_lease_until > clock_timestamp() AND expires_at > clock_timestamp();
+
+-- name: FinishApprovedComparisonAdvance :execrows
+UPDATE agent_approval_requests
+SET comparison_execution_status = sqlc.arg(status)::text, comparison_execution_lease_until = NULL,
+    comparison_execution_code = sqlc.arg(code)::text
+WHERE id = sqlc.arg(id)::uuid AND comparison_execution_status = 'applying'
+  AND comparison_execution_lease_until = sqlc.arg(lease_until)::timestamptz;

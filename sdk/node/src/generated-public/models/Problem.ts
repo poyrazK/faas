@@ -13,6 +13,7 @@ import type { ReleaseRestorePoint } from './ReleaseRestorePoint.js';
 import type { RollbackCrossedRelease } from './RollbackCrossedRelease.js';
 import type { RunBudgetRefusal } from './RunBudgetRefusal.js';
 import type { SecretFinding } from './SecretFinding.js';
+import type { SourceConfigurationPreflight } from './SourceConfigurationPreflight.js';
 /**
  * RFC 9457 problem+json envelope. The `code` field is the stable
  * machine-readable identifier; clients branch on it. `limit` and
@@ -35,6 +36,7 @@ import type { SecretFinding } from './SecretFinding.js';
  *
  */
 export type Problem = {
+  configuration_preflight?: SourceConfigurationPreflight;
   /**
    * The running project rollback identified by a project rollback start conflict.
    */

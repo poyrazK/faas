@@ -16,6 +16,10 @@ func (m *MemStore) putDeploymentLocked(id string, d Deployment) {
 		}
 	}
 	prev, existed := m.deployments[id]
+	if existed && ((d.LastAutoRollbackAt != nil && (prev.LastAutoRollbackAt == nil || !d.LastAutoRollbackAt.Equal(*prev.LastAutoRollbackAt))) ||
+		(d.Status == DeployLive && d.TrafficPercent == 100 && prev.TrafficPercent == 0 && m.deploymentServedLocked(id))) {
+		m.pauseReleaseAutomationLocked(d.AppID, d.Scope)
+	}
 	if existed {
 		d.ProjectDeployGroupID = prev.ProjectDeployGroupID
 		d.projectDeployProjectID = prev.projectDeployProjectID
@@ -24,7 +28,7 @@ func (m *MemStore) putDeploymentLocked(id string, d Deployment) {
 		now := time.Now().UTC()
 		d.RolloutStartedAt = &now
 	}
-	d.StageState = preserveDeploymentRetryIntent(prev, d, existed)
+	d.StageState = preserveDeploymentStageAdmission(prev, d, existed)
 	if !existed {
 		m.capturePublicBuildURLsLocked(id, d)
 	}
@@ -50,6 +54,7 @@ func (m *MemStore) putDeploymentLocked(id string, d Deployment) {
 	if at, ok := m.deploymentServingEndedAt[id]; ok {
 		d.ServingEndedAt = &at
 	}
+	m.settleAutomaticStagedCanaryLocked(prev, d)
 	m.deployments[id] = d
 }
 

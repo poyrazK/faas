@@ -1629,6 +1629,42 @@ type AppCostOverviewRow struct {
 }
 
 // AppDetailData combines the bits the app detail page renders.
+type ProductionRolloutHistoryData struct {
+	Page      api.ProductionRolloutHistory
+	Repair    *ProductionRolloutRepairView
+	Status    string
+	AttemptID string
+	Limit     string
+	AllURL    string
+	NextURL   string
+	Notice    string
+}
+
+type ProductionRolloutRepairView struct {
+	StartCommand         string
+	ResumeCommand        string
+	PublishCommand       string
+	PublishURL           string
+	PublishCSRF          string
+	PublishNotice        string
+	RevalidateURL        string
+	RevalidateCSRF       string
+	AwaitingRevalidation bool
+	VerifyCommand        string
+	Submission           *api.PromotionRepairSubmission
+	PullRequest          string
+	PreviewURL           string
+	PreviewStatus        string
+	Verification         *api.PreviewVerificationResponse
+	Production           *RolloutRepairProductionView
+}
+
+type RolloutRepairProductionView struct {
+	Status, ReviewURL, PromotionAttempt string
+	CanReview                           bool
+	Verification                        *api.PromotionServingVerification
+}
+
 type AppDetailData struct {
 	// AnnouncedCaptures is the banner for profile captures the platform
 	// took on its own or that an OOM kill followed (ADR-1155); nil hides it.
@@ -1653,12 +1689,17 @@ type AppDetailData struct {
 	// app. A nil value means the status read failed; the dashboard keeps
 	// the rest of the app page usable and renders a degraded notice.
 	GitHubConnection *GitHubConnectionView
+	DeploymentChecks *DeploymentCheckPolicyView
 	// EffectiveLimits is the customer-visible resource and request
 	// envelope derived from the app plus its current plan.
-	EffectiveLimits     api.AppEffectiveLimits
-	ConfiguredResources api.AppConfiguredResources
-	Deployments         []DeploymentItem
-	Crons               []CronItem
+	EffectiveLimits             api.AppEffectiveLimits
+	ConfiguredResources         api.AppConfiguredResources
+	Deployments                 []DeploymentItem
+	ProductionRollout           *api.ActiveProductionRollout
+	ProductionRolloutReadFailed bool
+	ProductionRolloutHistory    *ProductionRolloutHistoryData
+	ProductionRolloutHistoryURL string
+	Crons                       []CronItem
 	// Workflows is the bounded recent-run view for the app detail page.
 	// It intentionally carries step status and operator-facing errors, but
 	// never the workflow input/output payloads.
@@ -1893,6 +1934,7 @@ type WorkflowStepItem struct {
 // button. Alive=false still carries a non-nil pointer with
 // Host="" — the same shape api.DeploymentPreviewURL returns.
 type DeploymentDetailData struct {
+	ShowRebuild bool
 	// OOMCaptureURL links an OOM-failed deployment to the heap capture taken
 	// before the kill (ADR-1155); empty when none exists.
 	OOMCaptureURL               string
@@ -1931,7 +1973,8 @@ type DeploymentDetailData struct {
 	// another account (handler already 404s in that case).
 	// Non-nil with Alive=false on failed/superseded rows so
 	// the template renders the closed-state copy.
-	PreviewURL *DeploymentPreviewURL
+	PreviewURL      *DeploymentPreviewURL
+	PreviewResponse *PreviewResponseView
 	// CanRetry drives the per-stage retry form
 	// (deployment_detail.html:280). True when the deployment
 	// row is in a failed terminal state AND the jsonb
@@ -1961,6 +2004,37 @@ type DeploymentDetailData struct {
 	// template can pick a CSS palette without re-implementing
 	// the kind→severity mapping.
 	DeploymentAudit []DeploymentAuditRow
+}
+
+type PreviewResponseView struct {
+	Action                     string
+	CSRF                       string
+	Path                       string
+	Unavailable                bool
+	Previous                   *api.PreviewVerificationResponse
+	StartRepairCommand         string
+	FailureEvidence            *api.PreviewRequestEvidence
+	FailureEvidenceUnavailable bool
+	BrowserReproductionCommand string
+	Result                     *api.DeploymentResponseCheckResult
+	ShareAction                string
+	ShareCSRF                  string
+	SharePath                  string
+	ShareURL                   string
+	ShareExpiresAt             string
+	ShareRevoked               bool
+	CanShareBrowser            bool
+	BrowserAction              string
+	BrowserCSRF                string
+	BrowserURL                 string
+	BrowserExpiresAt           string
+	BrowserRevoked             bool
+	Feedback                   *api.PreviewFeedback
+	FeedbackUnavailable        bool
+	FeedbackAction             string
+	FeedbackCSRF               string
+	NewFeedbackID              string
+	CanResolveFeedback         bool
 }
 
 // BuildPlanView is the dashboard-safe projection of api.BuildPlan. It

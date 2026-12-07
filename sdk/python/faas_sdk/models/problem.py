@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from ..models.rollback_crossed_release import RollbackCrossedRelease
     from ..models.run_budget_refusal import RunBudgetRefusal
     from ..models.secret_finding import SecretFinding
+    from ..models.source_configuration_preflight import SourceConfigurationPreflight
 
 
 T = TypeVar("T", bound="Problem")
@@ -58,6 +59,8 @@ class Problem:
     status: int
     code: str
     """Stable machine-readable error code. See StatusForCode."""
+    configuration_preflight: SourceConfigurationPreflight | Unset = UNSET
+    """Metadata-only configuration checks for the exact production source and app."""
     active_operation_id: UUID | Unset = UNSET
     """The running project rollback identified by a project rollback start conflict."""
     run_budget: RunBudgetRefusal | Unset = UNSET
@@ -206,6 +209,10 @@ class Problem:
         status = self.status
 
         code = self.code
+
+        configuration_preflight: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.configuration_preflight, Unset):
+            configuration_preflight = self.configuration_preflight.to_dict()
 
         active_operation_id: str | Unset = UNSET
         if not isinstance(self.active_operation_id, Unset):
@@ -365,6 +372,8 @@ class Problem:
                 "code": code,
             }
         )
+        if configuration_preflight is not UNSET:
+            field_dict["configuration_preflight"] = configuration_preflight
         if active_operation_id is not UNSET:
             field_dict["active_operation_id"] = active_operation_id
         if run_budget is not UNSET:
@@ -467,6 +476,7 @@ class Problem:
         from ..models.rollback_crossed_release import RollbackCrossedRelease
         from ..models.run_budget_refusal import RunBudgetRefusal
         from ..models.secret_finding import SecretFinding
+        from ..models.source_configuration_preflight import SourceConfigurationPreflight
 
         d = dict(src_dict)
         title = d.pop("title")
@@ -474,6 +484,13 @@ class Problem:
         status = d.pop("status")
 
         code = d.pop("code")
+
+        _configuration_preflight = d.pop("configuration_preflight", UNSET)
+        configuration_preflight: SourceConfigurationPreflight | Unset
+        if isinstance(_configuration_preflight, Unset):
+            configuration_preflight = UNSET
+        else:
+            configuration_preflight = SourceConfigurationPreflight.from_dict(_configuration_preflight)
 
         _active_operation_id = d.pop("active_operation_id", UNSET)
         active_operation_id: UUID | Unset
@@ -667,6 +684,7 @@ class Problem:
             title=title,
             status=status,
             code=code,
+            configuration_preflight=configuration_preflight,
             active_operation_id=active_operation_id,
             run_budget=run_budget,
             current_sequence=current_sequence,

@@ -11,6 +11,7 @@ import type { AppWebhookRetryDeliveryResponse } from '../models/AppWebhookRetryD
 import type { CreateAccountReleaseWebhookRequest } from '../models/CreateAccountReleaseWebhookRequest.js';
 import type { CreateAppWebhookRequest } from '../models/CreateAppWebhookRequest.js';
 import type { RealtimeChannelWebhookFilter } from '../models/RealtimeChannelWebhookFilter.js';
+import type { RolloutOutcomeSubscription } from '../models/RolloutOutcomeSubscription.js';
 import type { RotateAppWebhookSecretRequest } from '../models/RotateAppWebhookSecretRequest.js';
 import type { RotateAppWebhookSecretResponse } from '../models/RotateAppWebhookSecretResponse.js';
 import type { UpdateAccountReleaseWebhookRequest } from '../models/UpdateAccountReleaseWebhookRequest.js';
@@ -311,6 +312,47 @@ export class WebhooksService {
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
         \`profile_investigation_limit\`.
         `,
+      },
+    });
+  }
+  /**
+   * Subscribe an existing app webhook to recorded production rollout outcomes.
+   * Adds rollout.outcome.recorded to an enabled signed app webhook. Preserves existing events and signing configuration. Repeating the operation is safe.
+   * @returns RolloutOutcomeSubscription Webhook subscribed or already receiving rollout outcomes.
+   * @throws ApiError
+   */
+  public static subscribeAppWebhookToRolloutOutcomes({
+    slug,
+    id,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+  }): CancelablePromise<RolloutOutcomeSubscription> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/webhooks/{id}/rollout-outcomes',
+      path: {
+        'slug': slug,
+        'id': id,
+      },
+      errors: {
+        400: `code: app_webhook_invalid — malformed webhook body (missing target_url, invalid retry_policy, out-of-vocabulary event, oversize secret, etc.) or invalid state transition (e.g. retry on a non-dead row).`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        500: `code: capacity — server-side error; retry with backoff.`,
       },
     });
   }

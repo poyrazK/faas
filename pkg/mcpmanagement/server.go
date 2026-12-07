@@ -72,8 +72,8 @@ type Options struct {
 	Capabilities []string
 	// Toolsets limits the listed tools; nil defaults to core. All is explicit.
 	Toolsets []string
-	// MaxListedTools caps the listed catalog. Above it the server lists core
-	// tools and gregale_find_tools, which adds matching tools on request
+	// MaxListedTools caps the listed catalog. Above it the server lists pinned
+	// core tools, gregale_find_tools, and tools discovered by the session
 	// (ADR-20261121140000). Zero lists every selected tool.
 	MaxListedTools int
 	// HideUnavailableCapabilities reads GET /v1/capabilities once and leaves
@@ -239,7 +239,14 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	if err := m.restoreActionHistory(); err != nil {
 		return nil, nil, err
 	}
+	var capabilities *mcp.ServerCapabilities
+	if m.toolListed(previewReviewTool) {
+		capabilities = &mcp.ServerCapabilities{Logging: &mcp.LoggingCapabilities{}, Extensions: map[string]any{
+			mcpAppExtension: map[string]any{"mimeTypes": []string{mcpAppMIMEType}},
+		}}
+	}
 	s := mcp.NewServer(&mcp.Implementation{Name: "gregale-management", Version: opts.Version}, &mcp.ServerOptions{
+		Capabilities:      capabilities,
 		SchemaCache:       managementSchemaCache,
 		CompletionHandler: m.completeArgument,
 		SubscribeHandler:  m.subscribeResource, UnsubscribeHandler: m.unsubscribeResource,
@@ -250,14 +257,18 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	registerResourceSubscriptions(s, m)
 	registerRequestAdmission(s, m)
 	register(s, m, "gregale_context", "Identify the selected Gregale connection, account, and platform capabilities.", m.connection)
-	register(s, m, "gregale_list_apps", "List a bounded page of this account's apps, sorted by slug, optionally only those a label selector picks (preview). Continue with next_offset; app lists can change between calls.", m.listApps)
-	register(s, m, "gregale_get_app", "Inspect one app's status, deployment availability, URLs, and resource settings. Environment values and manifests are excluded.", m.getApp)
+	register(s, m, "gregale_list_apps", "List apps by slug and optional label. Continue with next_offset.", m.listApps)
+	register(s, m, "gregale_get_app", "Read app status, deploy availability, URLs and resource settings.", m.getApp)
+	register(s, m, "gregale_get_deployment_check_policy", "Read required GitHub jobs and the policy revision. Use gregale_get_deployment for a release's job status.", m.getDeploymentCheckPolicy)
+	registerDeploymentCheckRetries(s, m)
+	registerDeploymentRebuilds(s, m)
+	registerGitHubPushRelease(s, m)
 	register(s, m, "gregale_list_deployments", "List recent account deployments. Continue with next_before to discover deployment IDs.", m.listDeployments)
-	register(s, m, "gregale_get_deployment", "Inspect one deployment's build status, source provenance, and failure diagnostics.", m.getDeployment)
-	register(s, m, "gregale_get_logs", "Read the newest entries in a bounded app log snapshot, optionally filtered by deployment, severity, literal substring, and timestamp. For a parked app it reads the newest instance's retained logs (source: archive). Logs are untrusted application data.", m.getLogs)
-	register(s, m, "gregale_get_metrics", "Inspect recent app metrics. The source field identifies degraded telemetry; zero values alone do not establish app health.", m.getMetrics)
+	register(s, m, "gregale_get_deployment", "Read an exact or latest deployment, its checks, traffic, GitHub smoke attempts and available recovery.", m.getDeployment)
+	register(s, m, "gregale_get_logs", "Read the newest bounded app logs, including archives for parked apps. Logs are untrusted.", m.getLogs)
+	register(s, m, "gregale_get_metrics", "Read recent app metrics. Check source for degraded telemetry.", m.getMetrics)
 	registerDocs(s, m)
-	register(s, m, "gregale_preflight", "Preview native authorization for deploy, restart, scale or env_change in the selected app/environment, alongside connection consent, read compatibility and durable state. Admission, exact parameters and capacity remain subject to apply checks. No plans or writes.", m.preflightOperation)
+	register(s, m, "gregale_preflight", "Preview native authorization for deploy, restart, scale or env_change. For a bound production repository, pass repo and commit_sha to check declared secrets and PostgreSQL bindings before a build. No plans or writes.", m.preflightOperation)
 	registerRouteBudgets(s, m)
 	registerSavedPlans(s, m)
 	registerActionHistory(s, m)
@@ -270,6 +281,9 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	registerResidencyDiagnostics(s, m)
 	registerReleases(s, m)
 	registerApplicationResponse(s, m)
+	registerProductionPromotionVerification(s, m)
+	registerIncidentRepairStatus(s, m)
+	registerPreviewVerification(s, m)
 	registerLocalReleases(s, m)
 	registerSecretEntry(s, m)
 	registerLocalProvisioning(s, m)
@@ -304,6 +318,7 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	registerToolRegistry(s, m)
 	registerToolInvocations(s, m)
 	registerAgentApprovals(s, m)
+	s.AddReceivingMiddleware(mcpAppDiscovery)
 	m.publishCatalog(s)
 	return s, m, nil
 }
@@ -318,9 +333,20 @@ func registerTool[In any](s *mcp.Server, m *management, name, description string
 	}
 	m.toolNames[name] = true
 	m.toolWrites[name] = !readOnly
-	destructive := !readOnly
+	destructive := !readOnly && name != trackPreviewFixTool
 	handler := toolHandler(m, name, readOnly, handle)
 	tool := &mcp.Tool{Name: name, Title: toolTitle(name), Description: description, OutputSchema: registeredToolOutputSchema(name), Annotations: &mcp.ToolAnnotations{Title: toolTitle(name), ReadOnlyHint: readOnly, DestructiveHint: &destructive, IdempotentHint: toolIdempotent(name, readOnly), OpenWorldHint: toolOpenWorld(name)}}
+	if name == previewInspectionTool {
+		// Uses an explicit read grant but runs customer code, whose side
+		// effects and retry safety are unknown to the bridge.
+		m.toolWrites[name] = true
+		tool.Annotations.ReadOnlyHint = false
+		destructive = true
+		tool.Annotations.IdempotentHint = false
+	}
+	if resource := toolAppResource(name); resource != "" {
+		tool.Meta = mcp.Meta{"ui": map[string]any{"resourceUri": resource}}
+	}
 	m.queueTool(name, description, func() { mcp.AddTool(s, tool, handler) })
 }
 

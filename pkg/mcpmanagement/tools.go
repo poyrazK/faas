@@ -6,15 +6,16 @@ import (
 	"sort"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apihostingreceipt"
 	"github.com/onebox-faas/faas/pkg/labels"
 )
 
 type noArgs struct{}
 
 type appArgs struct {
-	App         string `json:"app" jsonschema:"Gregale app slug"`
-	Project     string `json:"project,omitempty" jsonschema:"Project slug required with a named environment"`
-	Environment string `json:"environment,omitempty" jsonschema:"Registered named environment; omit for default"`
+	App         string `json:"app" jsonschema:"App slug"`
+	Project     string `json:"project,omitempty" jsonschema:"Required for named environments"`
+	Environment string `json:"environment,omitempty" jsonschema:"Omit for default"`
 }
 
 type appsArgs struct {
@@ -29,7 +30,8 @@ type deploymentsArgs struct {
 }
 
 type deploymentArgs struct {
-	DeploymentID string `json:"deployment_id" jsonschema:"Deployment ID from gregale_list_deployments"`
+	DeploymentID string `json:"deployment_id,omitempty" jsonschema:"Exact deployment ID; omit to inspect an app's latest deployment"`
+	App          string `json:"app,omitempty" jsonschema:"Consented app whose latest deployment to inspect; omit when supplying deployment_id"`
 }
 
 type appView struct {
@@ -198,7 +200,27 @@ func (m *management) getApp(ctx context.Context, args appArgs) (any, error) {
 	return projectApp(a), err
 }
 
+func (m *management) getDeploymentCheckPolicy(ctx context.Context, args struct {
+	App string `json:"app" jsonschema:"app slug"`
+}) (any, error) {
+	app, _, err := m.appEnvironment(ctx, args.App, "", "", false)
+	if err != nil {
+		return nil, err
+	}
+	if app.Slug != args.App || app.ID == "" || !m.appIDAllowed(app.ID) {
+		return nil, invalid("app_access_denied", "app identity is outside consent")
+	}
+	return m.client.GetDeploymentCheckPolicy(ctx, app.Slug)
+}
+
 type deploymentView struct {
+	ComparisonAdvancePlan *savedPlanReference                `json:"advance_plan,omitempty"`
+	ComparisonAbortPlan   *savedPlanReference                `json:"abort_plan,omitempty"`
+	ReleaseEvidence       *api.ReleaseEvidence               `json:"release_evidence,omitempty"`
+	ReleaseAction         *savedPlanReference                `json:"release_action,omitempty"`
+	DiagnoseFailure       *savedPlanReference                `json:"diagnose_failure,omitempty"`
+	StagedResponse        *apihostingreceipt.StagedResponse  `json:"staged_response,omitempty"`
+	Logs                  string                             `json:"logs,omitempty"`
 	RolloutState          string                             `json:"rollout_state,omitempty"`
 	ServiceRolloutHandoff *api.ServiceRolloutHandoffResponse `json:"service_rollout_handoff,omitempty"`
 	ID                    string                             `json:"id"`
@@ -220,7 +242,13 @@ type deploymentView struct {
 }
 
 func projectDeployment(d api.DeploymentResponse) deploymentView {
+	staged := apihostingreceipt.StagedDeploymentResponse(d)
+	logs := ""
+	if staged != nil {
+		logs = "/v1/deployments/" + d.ID + "/logs"
+	}
 	return deploymentView{
+		StagedResponse: staged, Logs: logs,
 		RolloutState: d.RolloutState, ServiceRolloutHandoff: d.ServiceRolloutHandoff, ID: d.ID, AppID: d.AppID, Revision: d.Revision, BuildID: d.BuildID, Kind: d.Kind,
 		Status: d.Status, CreatedAt: d.CreatedAt, ImageDigest: d.ImageDigest, CommitSHA: d.CommitSHA,
 		ErrorCode: d.ErrorCode, Error: d.Error, ErrorHint: d.ErrorHint, ErrorWhy: d.ErrorWhy, ErrorFix: d.ErrorFix,
@@ -253,6 +281,12 @@ func (m *management) listDeployments(ctx context.Context, args deploymentsArgs) 
 }
 
 func (m *management) getDeployment(ctx context.Context, args deploymentArgs) (any, error) {
+	if args.App != "" {
+		if args.DeploymentID != "" {
+			return nil, invalid("invalid_argument", "supply either app or deployment_id")
+		}
+		return m.getLatestDeployment(ctx, args.App)
+	}
 	if err := validateSegment(args.DeploymentID, "deployment_id"); err != nil {
 		return nil, err
 	}
@@ -260,13 +294,40 @@ func (m *management) getDeployment(ctx context.Context, args deploymentArgs) (an
 	if err == nil {
 		err = m.deploymentAccess(ctx, d)
 	}
-	return projectDeployment(d), err
+	if err != nil {
+		return nil, err
+	}
+	return m.deploymentWithReleaseEvidence(ctx, d), nil
+}
+
+func (m *management) getLatestDeployment(ctx context.Context, slug string) (any, error) {
+	if err := validateSegment(slug, "app"); err != nil {
+		return nil, err
+	}
+	app, err := m.client.GetApp(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if !m.appIDAllowed(app.ID) {
+		return nil, invalid("app_access_denied", "app is outside this connection's consent")
+	}
+	d, err := m.client.GetLatestAppDeployment(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if d.AppID != app.ID {
+		return nil, invalid("app_access_denied", "app identity changed during inspection")
+	}
+	if err := m.deploymentAccess(ctx, d); err != nil {
+		return nil, err
+	}
+	return m.deploymentWithReleaseEvidence(ctx, d), nil
 }
 
 type metricsArgs struct {
-	App         string `json:"app" jsonschema:"Gregale app slug"`
-	Project     string `json:"project,omitempty" jsonschema:"Project slug required with a named environment"`
-	Environment string `json:"environment,omitempty" jsonschema:"Registered named environment; omit for default"`
+	App         string `json:"app" jsonschema:"App slug"`
+	Project     string `json:"project,omitempty" jsonschema:"Required for named environments"`
+	Environment string `json:"environment,omitempty" jsonschema:"Omit for default"`
 	Range       string `json:"range,omitempty" jsonschema:"Metrics window accepted by the Gregale API; default 5m"`
 }
 

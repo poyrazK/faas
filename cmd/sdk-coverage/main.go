@@ -2042,6 +2042,11 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/openapi/diff":                                             "DiffAppOpenAPIContract",  // ADR-121 production contract gate preview
 	"GET /v1/apps/{slug}/github":                                                   "GetGitHubConnection",
 	"GET /v1/preview/{slug}/environment":                                           "GetPreviewEnvironmentStatus", // full recorded PR workload set, not one app's latest deployment
+	"POST /v1/preview/{slug}/configuration/retry":                                  "RetryPreviewConfiguration",
+	"POST /v1/preview/{slug}/verify":                                               "VerifyPreview",
+	"POST /v1/preview/{slug}/request":                                              "RequestPreview",
+	"POST /v1/apps/{slug}/preview-request":                                         "InspectPreview",
+	"POST /v1/previews/request":                                                    "InspectPreviewURL",
 	"GET /v1/apps/{slug}/github/deployment-policy":                                 "GetGitHubDeploymentPolicy",
 	"PATCH /v1/apps/{slug}/github/deployment-policy":                               "PatchGitHubDeploymentPolicy",
 	"POST /v1/apps/{slug}/github/bind":                                             "BindGitHubConnection",
@@ -2940,6 +2945,13 @@ var methodRouteMap = map[string]string{
 	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}/rollback-attempts/{attempt_id}": "GetOrgEnvironmentRollbackReceipt",
 	"GET /v1/apps/{slug}/service-aborts/{attempt_id}":                                                                              "GetServiceAbortReceipt",
 	"GET /v1/apps/{slug}/deployment-promotions/{attempt_id}":                                                                       "GetDeploymentPromotionReceipt",
+	"GET /v1/apps/{slug}/deployment-promotions/{attempt_id}/repair":                                                                "GetPromotionRepairDraft",
+	"GET /v1/apps/{slug}/deployment-promotions/{attempt_id}/repair-submission":                                                     "GetPromotionRepairSubmission",
+	"PUT /v1/apps/{slug}/deployment-promotions/{attempt_id}/repair-submission":                                                     "SavePromotionRepairSubmission",
+	"POST /v1/apps/{slug}/deployment-promotions/{attempt_id}/repair-submission/apply":                                              "ApplyPromotionRepairSubmission",
+	"POST /v1/apps/{slug}/deployment-promotions/{attempt_id}/repair-submission/recover":                                            "RecoverPromotionRepairSubmission",
+	"GET /v1/releases/rebuild-lookup":                                                                                              "ResolveReleaseRebuild",
+	"PUT /v1/apps/{slug}/deployment-promotions/{attempt_id}/repair":                                                                "RegisterPromotionRepairDraft",
 	"GET /v1/apps/{slug}/deployment-submissions/{attempt_id}":                                                                      "GetDeploymentSubmission",
 	"GET /v1/project-submissions/{attempt_id}":                                                                                     "GetProjectSubmission",
 	"POST /v1/apps/{slug}/deployment-cron-staging":                                                                                 "ApplyDeploymentCronStaging",
@@ -3045,15 +3057,20 @@ var methodRouteMap = map[string]string{
 	// match the operationId on the spec side and the per-resource
 	// list family (ListAlertRules, ListEdgeRules, ListAppWebhooks)
 	// — drop the slug placeholder from the verb.
-	"GET /v1/apps/{slug}/debug/requests":                   "ListAppDebugRequests",
-	"GET /v1/apps/{slug}/debug/requests/export":            "ExportAppDebugRequests",
-	"GET /v1/apps/{slug}/debug/requests/{req_id}":          "GetAppDebugRequest",
-	"GET /v1/apps/{slug}/debug/requests/{req_id}/evidence": "GetAppDebugRequestEvidence",
-	"GET /v1/apps/{slug}/debug/coverage":                   "GetAppDebugCoverage",
-	"GET /v1/apps/{slug}/debug/running":                    "GetAppDebugRunning",
-	"GET /v1/apps/{slug}/debug/critical-paths":             "GetAppDebugCriticalPaths",
-	"GET /v1/apps/{slug}/debug/rollout":                    "GetAppDebugRollout",
-	"GET /v1/apps/{slug}/debug/status":                     "GetAppDebugStatus",
+	"GET /v1/apps/{slug}/debug/requests":                      "ListAppDebugRequests",
+	"GET /v1/apps/{slug}/debug/requests/export":               "ExportAppDebugRequests",
+	"GET /v1/apps/{slug}/debug/requests/{req_id}":             "GetAppDebugRequest",
+	"GET /v1/apps/{slug}/debug/requests/{req_id}/evidence":    "GetAppDebugRequestEvidence",
+	"GET /v1/apps/{slug}/debug/preview-requests/{request_id}": "GetPreviewRequestEvidence",
+	"GET /v1/previews/request-evidence":                       "GetPreviewRequestEvidenceByURL",
+	"GET /v1/previews/request-comparison":                     "GetPreviewRouteComparison",
+	"POST /v1/previews/request-comparison":                    "VerifyPreviewRoute",
+	"POST /v1/previews/request-comparison/staged":             "CheckStagedPreviewRoute",
+	"GET /v1/apps/{slug}/debug/coverage":                      "GetAppDebugCoverage",
+	"GET /v1/apps/{slug}/debug/running":                       "GetAppDebugRunning",
+	"GET /v1/apps/{slug}/debug/critical-paths":                "GetAppDebugCriticalPaths",
+	"GET /v1/apps/{slug}/debug/rollout":                       "GetAppDebugRollout",
+	"GET /v1/apps/{slug}/debug/status":                        "GetAppDebugStatus",
 
 	// ADR-127 / PR-B — production debugger consumer surface.
 	// Same rationale as the PR-A request list: drop the slug from
@@ -3401,18 +3418,19 @@ func (r *reportT) print() {
 // Convenience aliases share a route with its checked path-shaped method.
 // An alias is accounted for only while that route still exists in the spec.
 var methodAliasRoutes = map[string]string{
-	"ResumeProjectRollback":                "POST /v1/projects/{slug}/rollbacks/{operation}/resume",
-	"StreamExecutionPipeline":              "GET /v1/execution-pipelines/{id}/events",
-	"WatchExecutionPipeline":               "GET /v1/execution-pipelines/{id}/events",
-	"CancelDelegatedToolInvocation":        "POST /v1/delegated-tool-invocations/{id}/{action}",
-	"FinishDelegatedToolInvocation":        "POST /v1/delegated-tool-invocations/{id}/{action}",
-	"CancelToolInvocation":                 "POST /v1/tool-invocations/{id}/{action}",
-	"FinishToolInvocation":                 "POST /v1/tool-invocations/{id}/{action}",
-	"UpsertDevSession":                     "PUT /v1/dev/sessions/{project}",
-	"ListAppsSelected":                     "GET /v1/apps",
-	"ListManagedPostgresDatabasesSelected": "GET /v1/postgres/databases",
-	"ListCronsSelected":                    "GET /v1/crons",
-	"ListJobsSelected":                     "GET /v1/jobs",
+	"PatchDeploymentTrafficReviewedWithPreviewRoute": "PATCH /v1/deployments/{id}/traffic",
+	"ResumeProjectRollback":                          "POST /v1/projects/{slug}/rollbacks/{operation}/resume",
+	"StreamExecutionPipeline":                        "GET /v1/execution-pipelines/{id}/events",
+	"WatchExecutionPipeline":                         "GET /v1/execution-pipelines/{id}/events",
+	"CancelDelegatedToolInvocation":                  "POST /v1/delegated-tool-invocations/{id}/{action}",
+	"FinishDelegatedToolInvocation":                  "POST /v1/delegated-tool-invocations/{id}/{action}",
+	"CancelToolInvocation":                           "POST /v1/tool-invocations/{id}/{action}",
+	"FinishToolInvocation":                           "POST /v1/tool-invocations/{id}/{action}",
+	"UpsertDevSession":                               "PUT /v1/dev/sessions/{project}",
+	"ListAppsSelected":                               "GET /v1/apps",
+	"ListManagedPostgresDatabasesSelected":           "GET /v1/postgres/databases",
+	"ListCronsSelected":                              "GET /v1/crons",
+	"ListJobsSelected":                               "GET /v1/jobs",
 }
 
 func analyze(spec map[string]map[string]any, methods map[string]bool) reportT {

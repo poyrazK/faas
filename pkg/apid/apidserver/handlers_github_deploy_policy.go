@@ -5,47 +5,65 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/google/uuid"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
 type githubDeployPolicyResponse struct {
-	ProjectID            string                     `json:"project_id"`
-	RootDir              string                     `json:"root_dir"`
-	IgnoredPaths         []string                   `json:"ignored_paths"`
-	PreviewEnabled       bool                       `json:"preview_enabled"`
-	PreviewTTLHours      int                        `json:"preview_ttl_hours"`
-	PreviewBotPRs        bool                       `json:"preview_bot_prs"`
-	PreviewDraftPRs      bool                       `json:"preview_draft_prs"`
-	PreviewServicePolicy state.PreviewServicePolicy `json:"preview_service_policy"`
-	ProductionTrigger    state.ProductionTrigger    `json:"production_trigger"`
-	PreviewMode          state.PreviewMode          `json:"preview_mode"`
+	CIGate                 *api.GitHubCIGate          `json:"ci_gate,omitempty"`
+	ProjectID              string                     `json:"project_id"`
+	RootDir                string                     `json:"root_dir"`
+	IgnoredPaths           []string                   `json:"ignored_paths"`
+	PreviewEnabled         bool                       `json:"preview_enabled"`
+	PreviewTTLHours        int                        `json:"preview_ttl_hours"`
+	PreviewBotPRs          bool                       `json:"preview_bot_prs"`
+	PreviewDraftPRs        bool                       `json:"preview_draft_prs"`
+	PreviewServicePolicy   state.PreviewServicePolicy `json:"preview_service_policy"`
+	ProductionTrigger      state.ProductionTrigger    `json:"production_trigger"`
+	PreviewBrowserSpec     string                     `json:"preview_browser_spec,omitempty"`
+	PreviewBrowserAdvisory bool                       `json:"preview_browser_advisory,omitempty"`
+	PreviewBrowserWorkflow string                     `json:"preview_browser_workflow,omitempty"`
+	PreviewMode            state.PreviewMode          `json:"preview_mode"`
 }
 
 type githubDeployPolicyPatch struct {
-	RootDir              *string                     `json:"root_dir,omitempty"`
-	IgnoredPaths         *[]string                   `json:"ignored_paths,omitempty"`
-	PreviewEnabled       *bool                       `json:"preview_enabled,omitempty"`
-	PreviewTTLHours      *int                        `json:"preview_ttl_hours,omitempty"`
-	PreviewBotPRs        *bool                       `json:"preview_bot_prs,omitempty"`
-	PreviewDraftPRs      *bool                       `json:"preview_draft_prs,omitempty"`
-	PreviewServicePolicy *state.PreviewServicePolicy `json:"preview_service_policy,omitempty"`
-	ProductionTrigger    *state.ProductionTrigger    `json:"production_trigger,omitempty"`
-	PreviewMode          *state.PreviewMode          `json:"preview_mode,omitempty"`
+	CIGate                 *api.GitHubCIGate              `json:"ci_gate,omitempty"`
+	RootDir                *string                        `json:"root_dir,omitempty"`
+	IgnoredPaths           *[]string                      `json:"ignored_paths,omitempty"`
+	PreviewEnabled         *bool                          `json:"preview_enabled,omitempty"`
+	PreviewTTLHours        *int                           `json:"preview_ttl_hours,omitempty"`
+	PreviewBotPRs          *bool                          `json:"preview_bot_prs,omitempty"`
+	PreviewDraftPRs        *bool                          `json:"preview_draft_prs,omitempty"`
+	PreviewServicePolicy   *state.PreviewServicePolicy    `json:"preview_service_policy,omitempty"`
+	ProductionTrigger      *state.ProductionTrigger       `json:"production_trigger,omitempty"`
+	PreviewBrowserSpec     *string                        `json:"preview_browser_spec,omitempty"`
+	PreviewBrowserWorkflow *string                        `json:"preview_browser_workflow,omitempty"`
+	RequirePreviewBrowser  *api.PreviewBrowserRequirement `json:"require_preview_browser,omitempty"`
+	PreviewMode            *state.PreviewMode             `json:"preview_mode,omitempty"`
 }
 
 func githubDeployPolicyDTO(policy state.GitHubDeployPolicy) githubDeployPolicyResponse {
+	var gate *api.GitHubCIGate
+	if policy.CIGate.Valid() {
+		gate = &policy.CIGate
+	}
 	return githubDeployPolicyResponse{
-		ProjectID:            policy.ProjectID,
-		RootDir:              policy.RootDir,
-		IgnoredPaths:         append([]string(nil), policy.IgnoredPaths...),
-		PreviewEnabled:       policy.PreviewEnabled,
-		PreviewTTLHours:      policy.PreviewTTLHours,
-		PreviewBotPRs:        policy.PreviewBotPRs,
-		PreviewDraftPRs:      policy.PreviewDraftPRs,
-		PreviewServicePolicy: policy.PreviewServicePolicy,
-		ProductionTrigger:    policy.ProductionTrigger,
-		PreviewMode:          githubPreviewMode(policy.PreviewMode),
+		CIGate:                 gate,
+		ProjectID:              policy.ProjectID,
+		RootDir:                policy.RootDir,
+		IgnoredPaths:           append([]string(nil), policy.IgnoredPaths...),
+		PreviewEnabled:         policy.PreviewEnabled,
+		PreviewTTLHours:        policy.PreviewTTLHours,
+		PreviewBotPRs:          policy.PreviewBotPRs,
+		PreviewDraftPRs:        policy.PreviewDraftPRs,
+		PreviewServicePolicy:   policy.PreviewServicePolicy,
+		ProductionTrigger:      policy.ProductionTrigger,
+		PreviewMode:            githubPreviewMode(policy.PreviewMode),
+		PreviewBrowserSpec:     policy.PreviewBrowserSpec,
+		PreviewBrowserAdvisory: policy.PreviewBrowserAdvisory,
+		PreviewBrowserWorkflow: policy.PreviewBrowserWorkflow,
 	}
 }
 
@@ -97,6 +115,7 @@ func (s *server) appGitHubDeployPolicy(ctx context.Context, app state.App, acct 
 			policy.ProductionTrigger = binding.ProductionTrigger
 		}
 		policy.PreviewEnabled = !binding.PreviewsOff
+		policy.CIGate = binding.CIGate
 	}
 	return policy, nil
 }
@@ -143,6 +162,14 @@ func (s *server) patchGitHubDeployPolicy(w http.ResponseWriter, r *http.Request,
 			"Invalid GitHub deployment policy", err.Error()))
 		return
 	}
+	if req.RequirePreviewBrowser != nil {
+		if req != (githubDeployPolicyPatch{RequirePreviewBrowser: req.RequirePreviewBrowser}) {
+			api.WriteProblem(w, api.ErrValidation("submit the browser check proof separately from other policy changes"))
+			return
+		}
+		s.requirePreviewEnvironmentBrowserCheck(w, r, acct, app, current, *req.RequirePreviewBrowser)
+		return
+	}
 	if problem := applyGitHubDeployPolicyPatch(&current, req, s.environmentBranchPRPreviewsEnabled()); problem != nil {
 		api.WriteProblem(w, problem)
 		return
@@ -152,8 +179,19 @@ func (s *server) patchGitHubDeployPolicy(w http.ResponseWriter, r *http.Request,
 		api.WriteProblem(w, api.ErrCapacity("GitHub deployment policy storage is unavailable"))
 		return
 	}
-	stored, err := store.UpsertGitHubDeployPolicy(r.Context(), current)
+	var stored state.GitHubDeployPolicy
+	var err error
+	if updater, ok := store.(state.GitHubDeployPolicyUpdater); ok {
+		stored, err = updater.UpdateGitHubDeployPolicy(r.Context(), current)
+	} else {
+		stored, err = store.UpsertGitHubDeployPolicy(r.Context(), current)
+	}
 	if err != nil {
+		if errors.Is(err, state.ErrConflict) {
+			api.WriteProblem(w, api.NewProblem(http.StatusConflict, "github_deploy_policy_changed",
+				"GitHub deployment policy changed", "Read the current policy and retry your edit."))
+			return
+		}
 		if errors.Is(err, state.ErrNotFound) {
 			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, "not_found", "Project not found", "the app project no longer exists"))
 			return
@@ -193,7 +231,7 @@ func (s *server) patchAppGitHubPolicy(w http.ResponseWriter, r *http.Request, ap
 		return
 	}
 	if req.RootDir != nil || req.IgnoredPaths != nil || req.PreviewTTLHours != nil ||
-		req.PreviewBotPRs != nil || req.PreviewDraftPRs != nil || req.PreviewServicePolicy != nil || req.PreviewMode != nil {
+		req.PreviewBotPRs != nil || req.PreviewDraftPRs != nil || req.PreviewServicePolicy != nil || req.PreviewMode != nil || req.PreviewBrowserSpec != nil || req.PreviewBrowserWorkflow != nil || req.RequirePreviewBrowser != nil {
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, "project_required", "Project required",
 			"an app without a project can set only production_trigger and preview_enabled; the other GitHub deployment settings are available for project-backed apps"))
 		return
@@ -203,9 +241,9 @@ func (s *server) patchAppGitHubPolicy(w http.ResponseWriter, r *http.Request, ap
 			"production_trigger must be webhook or actions"))
 		return
 	}
-	if req.ProductionTrigger != nil || req.PreviewEnabled != nil {
+	if req.ProductionTrigger != nil || req.PreviewEnabled != nil || req.CIGate != nil {
 		if problem := s.updateAppGitHubPolicy(r, app, acct, state.GitHubAppPolicyPatch{
-			ProductionTrigger: req.ProductionTrigger, PreviewEnabled: req.PreviewEnabled,
+			ProductionTrigger: req.ProductionTrigger, PreviewEnabled: req.PreviewEnabled, CIGate: req.CIGate,
 		}); problem != nil {
 			api.WriteProblem(w, problem)
 			return
@@ -221,6 +259,9 @@ func (s *server) patchAppGitHubPolicy(w http.ResponseWriter, r *http.Request, ap
 
 // updateAppGitHubPolicy stores patch on app's binding and audits it.
 func (s *server) updateAppGitHubPolicy(r *http.Request, app state.App, acct state.Account, patch state.GitHubAppPolicyPatch) *api.Problem {
+	if err := patch.Validate(); err != nil {
+		return api.ErrValidation(err.Error())
+	}
 	store, ok := s.store.(state.GitHubAppPolicyStore)
 	if !ok {
 		return api.ErrCapacity("GitHub deployment policy storage is unavailable")
@@ -263,6 +304,12 @@ func (s *server) retireProjectPreviewsWhenOff(ctx context.Context, accountID, pr
 // validates the result. Choosing branch-backed previews needs
 // branchPreviews; a policy already on them may keep them.
 func applyGitHubDeployPolicyPatch(current *state.GitHubDeployPolicy, req githubDeployPolicyPatch, branchPreviews bool) *api.Problem {
+	if req.CIGate != nil {
+		if *req.CIGate != (api.GitHubCIGate{}) && !req.CIGate.Valid() {
+			return api.ErrValidation("CI gate requires distinct YAML files in .github/workflows")
+		}
+		current.CIGate = *req.CIGate
+	}
 	if req.RootDir != nil {
 		current.RootDir = *req.RootDir
 	}
@@ -290,6 +337,28 @@ func applyGitHubDeployPolicyPatch(current *state.GitHubDeployPolicy, req githubD
 				"Invalid GitHub deployment policy", "production_trigger must be webhook or actions")
 		}
 		current.ProductionTrigger = *req.ProductionTrigger
+	}
+	if req.PreviewBrowserWorkflow != nil && (req.PreviewBrowserSpec == nil || *req.PreviewBrowserSpec == "" ||
+		!api.ValidPreviewBrowserWorkflow(*req.PreviewBrowserWorkflow)) {
+		return api.ErrValidation("provide a preview browser spec alongside a YAML file in .github/workflows")
+	}
+	if req.PreviewBrowserSpec != nil {
+		spec := *req.PreviewBrowserSpec
+		workflow := current.PreviewBrowserWorkflow
+		if req.PreviewBrowserWorkflow != nil {
+			workflow = *req.PreviewBrowserWorkflow
+		}
+		if spec == "" {
+			current.PreviewBrowserAdvisory = false
+			current.PreviewBrowserWorkflow, current.PreviewBrowserGeneration = "", ""
+		} else if spec != current.PreviewBrowserSpec || (current.PreviewBrowserWorkflow != "" && workflow != current.PreviewBrowserWorkflow) {
+			if workflow == "" {
+				workflow = api.DefaultPreviewBrowserWorkflow
+			}
+			current.PreviewBrowserAdvisory = true
+			current.PreviewBrowserWorkflow, current.PreviewBrowserGeneration = workflow, uuid.NewString()
+		}
+		current.PreviewBrowserSpec = spec
 	}
 	if req.PreviewMode != nil {
 		if !req.PreviewMode.Valid() {

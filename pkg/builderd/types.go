@@ -117,6 +117,7 @@ type VMRequest struct {
 	// keeps the builder fully ephemeral; developer sessions set it so matching
 	// BuildKit layers can cross otherwise-isolated builder VM lifetimes.
 	DependencyCacheKey string
+	BypassBuildCache   bool
 	// DependencyCacheSeedKey names the account's cache family
 	// (dependencyCacheFamilyKey). When DependencyCacheKey has no cache yet,
 	// the build starts from the family's latest published cache instead of

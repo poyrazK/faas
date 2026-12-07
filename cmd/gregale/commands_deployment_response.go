@@ -95,6 +95,10 @@ func deploymentResponseCheck(ctx context.Context, client *Client, slug, deployme
 	if deployment.Status != statusLive {
 		return empty, errors.New("the selected deployment is not live; inspect it with gregale release get before checking its response")
 	}
+	if request.AppID != "" && !sameUUID(request.AppID, deployment.AppID) ||
+		request.Scope != "" && request.Scope != scopeOrDefault(deployment.Scope) {
+		return empty, errors.New("the deployment no longer matches the expected app and environment")
+	}
 	// Use the API's canonical ID form so later identity checks compare like with like.
 	deploymentID = deployment.ID
 	request.AppID, request.Scope = deployment.AppID, scopeOrDefault(deployment.Scope)

@@ -22,7 +22,7 @@ func (h *Handler) verifyHostingCandidate(ctx context.Context, app state.App, dep
 	// smoke can only get 404 until the recovery window fails the deploy
 	// (Hunt 14 H14-124). Readiness passed inside the guest before the
 	// snapshot was written; the receipt records why no public probe ran.
-	if api.NormalizeAppVisibility(app.Visibility) == api.AppVisibilityInternal {
+	if api.NormalizeAppVisibility(app.Visibility) == api.AppVisibilityInternal && dep.StagedResponsePath() == "" {
 		smoke := apihostingreceipt.SmokeResult{Status: apihostingreceipt.SmokeSkipped, Path: HostingHealthPath(app, dep),
 			ErrorCode: apihostingreceipt.SmokeErrorInternalApp, Error: "internal app has no public route to verify"}
 		return h.finishHostingVerification(ctx, app, dep, smoke, nil, false, started)
@@ -61,6 +61,11 @@ func (h *Handler) verifyHostingCandidate(ctx context.Context, app state.App, dep
 }
 
 func (h *Handler) finishHostingVerification(ctx context.Context, app state.App, dep state.Deployment, smoke apihostingreceipt.SmokeResult, smokeErr error, required bool, started time.Time) error {
+	if smokeErr == nil && smoke.Status == apihostingreceipt.SmokeVerified &&
+		dep.PreviewResponseContractSHA() != "" && smoke.PreviewResponseCheck == nil {
+		smokeErr = errors.New("the selected PR preview response check did not run")
+		smoke.ErrorCode = apihostingreceipt.SmokeErrorVerificationUnavailable
+	}
 	if smokeErr == nil && required && smoke.Status != apihostingreceipt.SmokeVerified {
 		smoke.Status = apihostingreceipt.SmokeFailed
 		if smoke.ErrorCode == "" || h.hostingSmoke == nil {

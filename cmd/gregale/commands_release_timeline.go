@@ -78,6 +78,7 @@ func releaseTimelineLines(t api.ReleaseTimeline) []string {
 	if a := t.Approval; a != nil {
 		lines = append(lines, fmt.Sprintf("Approvals: %s, %d of %d", strings.ReplaceAll(a.State, "_", " "), a.Approvals, a.RequiredApprovals))
 	}
+	lines = append(lines, releaseEvidenceLines(t)...)
 	for _, g := range t.Gates {
 		result := "passed: "
 		switch {
@@ -102,6 +103,150 @@ func releaseTimelineLines(t api.ReleaseTimeline) []string {
 	}
 	if t.Truncated {
 		lines = append(lines, "(older history is not shown)")
+	}
+	return lines
+}
+
+func releaseEvidenceLines(t api.ReleaseTimeline) []string {
+	e := t.Evidence
+	if e == nil {
+		return nil
+	}
+	var lines []string
+	if t.Approval == nil && e.ApprovalState != "" {
+		lines = append(lines, "Approval: "+strings.ReplaceAll(e.ApprovalState, "_", " "))
+	}
+	if stage := e.Staging; stage != nil {
+		line := "Staged response: " + stage.Status + " on " + stage.Path
+		if stage.HTTPStatus != 0 {
+			line += fmt.Sprintf(" (HTTP %d)", stage.HTTPStatus)
+		}
+		lines = append(lines, line)
+		if stage.BrowserStatus != "" {
+			lines = append(lines, "Browser check: "+stage.BrowserStatus)
+		}
+		if check := stage.GitHubCheck; check != nil {
+			line := fmt.Sprintf("GitHub Actions job: %s · %s · %s", check.Status, check.Workflow, check.Job)
+			if check.DeploymentID != "" {
+				line += " · deployment " + check.DeploymentID
+			}
+			if check.RunURL != "" {
+				line += " · " + check.RunURL
+			}
+			lines = append(lines, line)
+		}
+		if policy := stage.CheckPolicy; policy != nil {
+			lines = append(lines, fmt.Sprintf("Deployment checks · %s · revision %d", strings.ReplaceAll(policy.Status, "_", " "), policy.Revision))
+			if policy.Status == api.DeploymentCheckPolicyChanged {
+				lines = append(lines, fmt.Sprintf("  Current policy revision %d", policy.CurrentRevision))
+			}
+			for _, check := range policy.Checks {
+				line := fmt.Sprintf("  %s · %s · %s", check.Job, check.Status, check.Workflow)
+				if check.RunURL != "" {
+					line += " · " + check.RunURL
+				}
+				lines = append(lines, line)
+			}
+		}
+		if stage.FirstFailure != "" {
+			lines = append(lines, "First failure: "+stage.FirstFailure)
+		}
+	}
+	if automation := e.Automation; automation != nil {
+		lines = append(lines, "Automatic promotion · "+releaseAutomationText(*automation))
+	}
+	comparison := e.ComparisonRepair
+	if comparison != nil {
+		lines = append(lines, "Comparison repair · "+comparison.ComparisonID+" · "+comparison.Message)
+	}
+	if check := e.GitHubProductionCheck; check != nil {
+		line := "GitHub production verification · " + strings.ReplaceAll(check.Status, "_", " ")
+		if comparison == nil {
+			line += " · " + check.Message
+		}
+		lines = append(lines, line)
+		if check.URL != "" {
+			lines = append(lines, "  "+check.URL)
+		}
+		if delivery := check.WorkflowDelivery; delivery != nil {
+			lines = append(lines, "GitHub Actions event · "+strings.ReplaceAll(delivery.Status, "_", " ")+" · "+delivery.EventID)
+			if smoke := delivery.Smoke; smoke != nil {
+				lines = append(lines, "Production smoke · "+strings.ReplaceAll(smoke.Status, "_", " "))
+				for _, attempt := range smoke.Attempts {
+					lines = append(lines, fmt.Sprintf("  Attempt %d · %s · %s", attempt.RunAttempt, attempt.Status, attempt.JobURL))
+				}
+			}
+		}
+	}
+	if traffic := e.CurrentTraffic; traffic != nil {
+		var targets []string
+		for _, d := range traffic.Deployments {
+			targets = append(targets, fmt.Sprintf("%s (%d%%)", d.DeploymentID, d.TrafficPercent))
+		}
+		if len(targets) == 0 {
+			targets = append(targets, "no deployment receiving traffic")
+		}
+		lines = append(lines, "Current production traffic: "+strings.Join(targets, ", ")+" · observed "+traffic.ObservedAt.UTC().Format(time.RFC3339))
+	} else {
+		lines = append(lines, "Current production traffic: unavailable")
+	}
+	if p := e.Promotion; p != nil {
+		lines = append(lines, "Accepted promotion attempt: "+p.AttemptID)
+		if v := p.Verification; v != nil {
+			for _, entry := range []struct {
+				label string
+				proof *api.PromotionServingVerification
+			}{{"Candidate", v.Production}, {"Predecessor", v.Predecessor}} {
+				if proof := entry.proof; proof != nil {
+					line := fmt.Sprintf("%s production check: %s", entry.label, proof.Status)
+					if proof.HTTPStatus > 0 {
+						line += fmt.Sprintf(" · HTTP %d", proof.HTTPStatus)
+					}
+					if proof.ObservedDeploymentID != "" {
+						line += " from " + proof.ObservedDeploymentID
+					}
+					if proof.Status != api.PromotionServingPending {
+						line += " · checked " + proof.CheckedAt.UTC().Format(time.RFC3339)
+					}
+					if api.ValidPromotionServingRequestID(proof.RequestID) {
+						line += " · request " + proof.RequestID
+					}
+					lines = append(lines, line)
+				}
+			}
+			if proof := v.Production; proof != nil && proof.Status == api.PromotionServingFailed &&
+				proof.MatchesExpectedDeployment(t.DeploymentID) && proof.MatchesExpectedDeployment(proof.ObservedDeploymentID) &&
+				api.ValidPromotionServingRequestID(proof.RequestID) && api.ValidAppSlug(t.App) && api.ValidDeploymentAttemptID(p.AttemptID) {
+				lines = append(lines, fmt.Sprintf("Diagnose request:\n  gregale release diagnose --app %s --from-promotion %s", t.App, p.AttemptID))
+			}
+		}
+	}
+	if action := e.NextAction; action != nil {
+		lines = append(lines, "Next: "+action.Message)
+		if action.URL != "" {
+			lines = append(lines, "  "+action.URL)
+		}
+		if action.Kind == api.ReleaseActionFollowComparisonRepair && comparison != nil && !comparison.SavedPreview && api.ValidAppSlug(t.App) &&
+			api.ValidProductionReplayComparisonID(comparison.ComparisonID) {
+			lines = append(lines, "  "+comparisonProductionCommand(t.App, comparison.ComparisonID))
+		}
+		if action.Kind == api.ReleaseActionReviewRollback && api.ValidAppSlug(t.App) && api.ValidDeploymentResponseCheckID(action.TargetDeploymentID) && api.ValidDeploymentResponseCheckID(action.ExpectedCurrentDeploymentID) {
+			if comparison != nil && !comparison.SavedPreview && api.ValidProductionReplayComparisonID(comparison.ComparisonID) {
+				lines = append(lines, fmt.Sprintf("  gregale release rollback --app %s --from-comparison %s", t.App, comparison.ComparisonID))
+			} else if p := e.Promotion; p != nil && api.ValidDeploymentAttemptID(p.AttemptID) && p.RollbackVerificationPath(t.DeploymentID) != "" {
+				lines = append(lines, fmt.Sprintf("  gregale release rollback --app %s --from-promotion %s", t.App, p.AttemptID))
+			} else {
+				lines = append(lines, fmt.Sprintf("  gregale release rollback %s --to %s --expected-current %s", t.App, action.TargetDeploymentID, action.ExpectedCurrentDeploymentID))
+			}
+		}
+		if api.ValidAppSlug(t.App) && e.Promotion != nil && api.ValidDeploymentAttemptID(e.Promotion.AttemptID) &&
+			(action.Kind == api.ReleaseActionResumeVerification || action.Kind == api.ReleaseActionVerifyPredecessor) {
+			line := "  gregale release traffic verify --app " + t.App + " --attempt " + e.Promotion.AttemptID
+			if action.Kind == api.ReleaseActionVerifyPredecessor {
+				line += " --predecessor"
+			}
+			lines = append(lines, line)
+		}
 	}
 	return lines
 }

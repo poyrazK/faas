@@ -31,7 +31,7 @@ export type AgentApprovalResponse = {
    */
   status: 'pending' | 'approved' | 'denied' | 'consumed' | 'expired';
   /**
-   * The review page
+   * The signed-in review page, while a decision is pending or a comparison advance can be followed there.
    */
   review_url?: string;
   /**
@@ -62,5 +62,19 @@ export type AgentApprovalResponse = {
    * What the agent said the request is for (Gregale-Agent-Reason on the request that opened it), if it said. Untrusted agent text: it never changes what is approved.
    */
   reason?: string;
+  /**
+   * The outcome of a reviewed comparison canary advance approved in the browser.
+   */
+  comparison_execution?: {
+    status: 'queued' | 'applying' | 'applied' | 'stale' | 'blocked' | 'expired';
+    /**
+     * The retained traffic change audit ID when applied.
+     */
+    audit_id?: string;
+    /**
+     * The problem code when execution is stale or blocked.
+     */
+    code?: string;
+  };
 };
 

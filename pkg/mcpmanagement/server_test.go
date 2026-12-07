@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -148,8 +149,20 @@ func TestManagementMCPJourney(t *testing.T) {
 			defer backend.Close()
 			cs, ctx := connectTestServer(t, backend, 0, version)
 			catalog, err := cs.ListTools(ctx, nil)
-			if err != nil || len(catalog.Tools) != 164 {
-				t.Fatalf("catalog count=%d catalog=%+v error=%v", len(catalog.Tools), catalog, err)
+			if err != nil {
+				t.Fatal(err)
+			}
+			names := toolNamesOf(catalog.Tools)
+			for _, required := range []string{"gregale_context", "gregale_list_apps", "gregale_get_app", "gregale_list_deployments",
+				"gregale_get_deployment", "gregale_get_metrics", "gregale_get_logs", incidentRepairStatusTool} {
+				if !slices.Contains(names, required) {
+					t.Errorf("read-only catalog is missing %s", required)
+				}
+			}
+			for _, forbidden := range []string{"gregale_apply_deploy", "gregale_promote_deployment", productionPromotionVerifyTool} {
+				if slices.Contains(names, forbidden) {
+					t.Errorf("read-only catalog exposes %s", forbidden)
+				}
 			}
 			for _, tool := range catalog.Tools {
 				if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint || tool.InputSchema == nil || tool.OutputSchema == nil {

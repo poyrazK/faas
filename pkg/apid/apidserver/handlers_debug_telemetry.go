@@ -1487,6 +1487,7 @@ func (s *server) debugRequestEvidenceHandler(w http.ResponseWriter, r *http.Requ
 	}
 
 	request := debugTelemetryGetRowToItem(row)
+	request.RequestID = s.attestedDebugRequestID(r.Context(), acct.ID, app.ID, identifier, row)
 	spans, truncated := parseDebugEvidenceSpans(row.SpansSummary)
 	var regression *api.DebugRegressionItem
 	var regressionErr error

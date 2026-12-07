@@ -7,6 +7,7 @@ import type { Incident } from './Incident.js';
 import type { IncidentFire } from './IncidentFire.js';
 import type { IncidentNote } from './IncidentNote.js';
 import type { IncidentUpdate } from './IncidentUpdate.js';
+import type { RegressionIncident } from './RegressionIncident.js';
 /**
  * An incident with the evidence the platform has for it and the account's notes.
  */
@@ -25,5 +26,6 @@ export type IncidentDetail = {
    */
   notes: Array<IncidentNote>;
   unavailable_sources: Array<string>;
+  regression?: RegressionIncident;
 };
 

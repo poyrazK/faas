@@ -16,12 +16,12 @@ import (
 )
 
 type logsArgs struct {
-	App          string `json:"app" jsonschema:"Gregale app slug"`
-	DeploymentID string `json:"deployment_id,omitempty" jsonschema:"Optional deployment ID; subject to plan permissions"`
-	Limit        int    `json:"limit,omitempty" jsonschema:"Maximum log entries from 1 to 100; default 20"`
-	Level        string `json:"level,omitempty" jsonschema:"Optional severity floor: info, warn, or error"`
-	Grep         string `json:"grep,omitempty" jsonschema:"Literal substring filter up to 256 bytes"`
-	Since        string `json:"since,omitempty" jsonschema:"Optional RFC3339 timestamp lower bound"`
+	App          string `json:"app" jsonschema:"App slug"`
+	DeploymentID string `json:"deployment_id,omitempty" jsonschema:"Requires deployment log access"`
+	Limit        int    `json:"limit,omitempty" jsonschema:"1 to 100 (default 20)"`
+	Level        string `json:"level,omitempty" jsonschema:"info, warn, or error"`
+	Grep         string `json:"grep,omitempty" jsonschema:"Literal substring up to 256 bytes"`
+	Since        string `json:"since,omitempty" jsonschema:"RFC3339 lower bound"`
 }
 
 type logEntry struct {

@@ -194,17 +194,19 @@ func AgentName(ctx context.Context, store state.Store, approval state.AgentAppro
 }
 
 func (d Deps) approvalResponse(ctx context.Context, approval state.AgentApproval) api.AgentApprovalResponse {
+	now := time.Now()
 	out := api.AgentApprovalResponse{
 		ID: approval.ID, Category: approval.Category, Method: approval.Method, Path: approval.Path,
-		BodyBound: approval.BodySHA256 != nil, Status: approval.EffectiveStatus(time.Now()),
+		BodyBound: approval.BodySHA256 != nil, Status: approval.EffectiveStatus(now),
 		Agent: AgentName(ctx, d.Store, approval), ConnectionID: approval.KeyID,
 		CreatedAt: approval.CreatedAt.UTC().Format(time.RFC3339), ExpiresAt: approval.ExpiresAt.UTC().Format(time.RFC3339),
 		Note: approval.Note, Reason: approval.Reason,
+		ComparisonExecution: approval.EffectiveComparisonExecution(now),
 	}
 	if !approval.DecidedAt.IsZero() {
 		out.DecidedAt = approval.DecidedAt.UTC().Format(time.RFC3339)
 	}
-	if out.Status == api.AgentApprovalPending && d.ReviewURL != nil {
+	if (out.Status == api.AgentApprovalPending || out.ComparisonExecution != nil) && d.ReviewURL != nil {
 		out.ReviewURL = d.ReviewURL(approval.ID)
 	}
 	return out

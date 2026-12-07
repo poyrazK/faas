@@ -1,0 +1,146 @@
+package mcpmanagement
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+const continueFirstDeployTool = "gregale_continue_first_deploy"
+
+type firstDeployArgs struct {
+	PlanID string `json:"plan_id" jsonschema:"Reuse the first_deploy upload plan ID"`
+	Apply  bool   `json:"apply,omitempty" jsonschema:"Apply after review or approval"`
+	Path   string `json:"path,omitempty" jsonschema:"App-relative path (default /)"`
+}
+
+type firstDeployResult struct {
+	RunID                string                     `json:"run_id"`
+	AccountID            string                     `json:"account_id"`
+	App                  string                     `json:"app"`
+	Environment          string                     `json:"environment"`
+	Status               string                     `json:"status"`
+	Deployment           *deploymentView            `json:"deployment,omitempty"`
+	PreviewURL           string                     `json:"preview_url,omitempty"`
+	Verification         *applicationResponseResult `json:"verification,omitempty"`
+	Verified             bool                       `json:"verified"`
+	PublicAccessVerified bool                       `json:"public_access_verified"`
+	Recovery             *Recovery                  `json:"recovery,omitempty"`
+}
+
+func (m *management) continueFirstDeploy(ctx context.Context, args firstDeployArgs) (any, error) {
+	if args.Path == "" {
+		args.Path = "/"
+	}
+	if !api.ValidDeploymentResponseCheckPath(args.Path) {
+		return nil, invalid("invalid_argument", "path must be a bounded app-relative GET path without a fragment or controls")
+	}
+	out, appID, receipt, err := m.firstDeployPlan(ctx, args.PlanID)
+	if err != nil {
+		return nil, err
+	}
+	if out.Status == "applying" {
+		return out, nil
+	}
+	if receipt == nil {
+		if !args.Apply {
+			return out, nil
+		}
+		if err := m.requireApplicationResponseSupport(ctx); err != nil {
+			return nil, err
+		}
+		// Existing apply owns expiry, consent, approval, and native idempotency.
+		receipt, err = m.applyLocalDeploy(ctx, applyArgs{PlanID: args.PlanID})
+		if err != nil {
+			return nil, err
+		}
+		out, appID, _, err = m.firstDeployPlan(ctx, args.PlanID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var accepted struct {
+		PlanID     string         `json:"plan_id"`
+		AccountID  string         `json:"account_id"`
+		Deployment deploymentView `json:"deployment"`
+	}
+	data, err := json.Marshal(receipt)
+	if err != nil || json.Unmarshal(data, &accepted) != nil || accepted.PlanID != args.PlanID || accepted.AccountID != out.AccountID ||
+		appID == "" || accepted.Deployment.AppID != appID || !api.ValidDeploymentResponseCheckID(accepted.Deployment.ID) {
+		return nil, invalid("invalid_response", "the accepted receipt did not identify this plan and its exact deployment")
+	}
+	d, err := m.client.GetDeployment(ctx, accepted.Deployment.ID)
+	if err != nil {
+		return nil, err
+	}
+	if d.ID != accepted.Deployment.ID || d.AppID != appID || normalizedScope(d.Scope) != out.Environment {
+		return nil, invalid("invalid_response", "deployment did not identify the plan's app and environment")
+	}
+	deployment := projectDeployment(d)
+	out.Deployment = &deployment
+	if !deploymentTerminal(d) || d.Status == "live" && !api.DeploymentReadinessComplete(d.StageState) {
+		out.Status = "pending"
+		next := m.recoveryTool(Recovery{Action: "retry_read"}, continueFirstDeployTool, map[string]any{"plan_id": args.PlanID})
+		// If the caller chose a path, the original arguments retain it.
+		next.ReuseInputs = args.Path != "/"
+		out.Recovery = &next
+		return out, nil
+	}
+	if d.Status != "live" {
+		out.Status = "deployment_failed"
+		next := m.recoveryTool(Recovery{Action: "inspect"}, "gregale_get_deployment", map[string]any{"app": out.App, "deployment_id": d.ID})
+		out.Recovery = &next
+		return out, nil
+	}
+
+	if preview, err := m.client.GetDeploymentURL(ctx, d.ID); err == nil && preview.Alive && preview.DeploymentID == d.ID && preview.AppID == d.AppID {
+		out.PreviewURL = preview.URL
+	}
+	checked, err := m.verifyApplicationResponse(ctx, applicationResponseArgs{App: out.App, DeploymentID: d.ID, Path: args.Path})
+	if err != nil {
+		return nil, err
+	}
+	guard := checked.(*guardedRead)
+	result := guard.value.(applicationResponseResult)
+	out.Status, out.Verified, out.Verification = "verified", result.Verified, &result
+	out.Recovery = nil
+	if !result.Verified {
+		out.Status = "response_failed"
+		next := m.recoveryTool(Recovery{Action: "inspect"}, "gregale_get_logs", map[string]any{"app": out.App, "deployment_id": d.ID})
+		out.Recovery = &next
+	}
+	return &guardedRead{value: out, check: guard.check}, nil
+}
+
+func (m *management) firstDeployPlan(ctx context.Context, id string) (firstDeployResult, string, any, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p := m.plans[id]
+	if p == nil || !p.HostedFirstDeploy || p.Action != "local_deploy" {
+		return firstDeployResult{}, "", nil, invalid("invalid_plan", "use this connection's uploaded first-release plan")
+	}
+	if err := m.defaultAccess(true); err != nil {
+		return firstDeployResult{}, "", nil, err
+	}
+	if err := m.authorizeToolArgs(ctx, appArgs{App: p.App}, true); err != nil {
+		return firstDeployResult{}, "", nil, err
+	}
+	out := firstDeployResult{RunID: p.ID, AccountID: p.AccountID, App: p.App, Environment: api.DefaultEnvScope, Status: "review_required"}
+	if p.localInFlight {
+		out.Status = "applying"
+		next := m.recoveryTool(Recovery{Action: "retry_read"}, continueFirstDeployTool, map[string]any{"plan_id": p.ID})
+		out.Recovery = &next
+		return out, "", nil, nil
+	} else if p.localReceipt == nil {
+		if _, err := m.checkedLocalDeploy(ctx, id); err != nil {
+			return firstDeployResult{}, "", nil, err
+		}
+		next := m.recoveryTool(Recovery{Action: "retry_same_plan"}, continueFirstDeployTool, map[string]any{"plan_id": p.ID, "apply": true})
+		out.Recovery = &next
+	} else if time.Now().After(p.ExpiresAt) {
+		return firstDeployResult{}, "", nil, invalid("plan_expired", "first deploy run expired; inspect the accepted release directly")
+	}
+	return out, p.AppID, p.localReceipt, nil
+}

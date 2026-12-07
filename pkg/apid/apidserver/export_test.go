@@ -77,6 +77,7 @@ import (
 	objruntime "github.com/onebox-faas/faas/pkg/rehearsalobj/runtime"
 	pgruntime "github.com/onebox-faas/faas/pkg/rehearsalpg/runtime"
 	"github.com/onebox-faas/faas/pkg/reposcan"
+	"github.com/onebox-faas/faas/pkg/routeprobe"
 	"github.com/onebox-faas/faas/pkg/session"
 	"github.com/onebox-faas/faas/pkg/sessioncookie"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -2859,3 +2860,17 @@ var GenericInboundWebhookTimestampProblem = genericInboundWebhookTimestampProble
 var ValidateInboundWebhookDeliveryPath = validateInboundWebhookDeliveryPath
 
 var OverriddenEnvKeyProblem = overriddenEnvKeyProblem
+
+// RunReleaseRouteCheckPass drives the normal verification workers with an
+// isolated serving probe for FastAPI integration tests.
+func (s *server) RunReleaseRouteCheckPass(ctx context.Context, probe func(context.Context, string, string, string) (routeprobe.ServingResult, error)) {
+	previous := s.servingPromotionProbe
+	s.servingPromotionProbe = probe
+	defer func() { s.servingPromotionProbe = previous }()
+	s.runPromotionCheckPass(ctx, s.store.(state.PromotionCheckStore))
+	s.runRollbackCheckPass(ctx, s.store.(state.RollbackCheckStore))
+}
+
+func (s *server) RunRolloutInvestigationPass(ctx context.Context) {
+	s.runRolloutInvestigationPass(ctx, s.store.(state.ComparisonRolloutInvestigationStore))
+}

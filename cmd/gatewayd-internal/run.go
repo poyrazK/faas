@@ -2981,6 +2981,8 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if deps.pgStore != nil {
 		// Service calls record request metrics under the target's plan.
 		handler = handler.WithAppPlanResolver(newAppPlanResolver(deps.pgStore))
+		handler.WithPreviewBrowserAccess(deps.pgStore.AuthorizePreviewBrowserGrant)
+		handler.WithPreviewBrowserFailureRecorder(deps.pgStore.RecordPreviewBrowserRequestFailure)
 	}
 	// Scheduled and queued deliveries record like service calls.
 	deps.invocationObserver.set(handler.RecordServiceRequest)
@@ -3682,6 +3684,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 					LatencyMs:                            int32(row.LatencyMS),
 					ColdBoot:                             row.ColdBoot,
 					TraceId:                              row.TraceID,
+					PublicRequestId:                      row.PublicRequestID,
 					ReceivedAtUnixMs:                     row.ReceivedAt.UnixMilli(),
 					Count:                                int32(row.Count),
 					UaFamily:                             row.UAFamily,

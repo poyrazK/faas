@@ -75,8 +75,8 @@ type sourceUpload struct {
 	size                        int64
 }
 
-// openUploadStore serves temporary intake URLs and restores only directories
-// bound to an unexpired native commit approval in the bridge journal.
+// openUploadStore serves temporary intake URLs and restores sources bound to
+// an unexpired first-deploy review or native commit approval in the journal.
 func openUploadStore(root, resourceURL string, state *StateStore) (*uploadStore, error) {
 	if root == "" || !filepath.IsAbs(root) {
 		return nil, errors.New("the upload directory must be an absolute path")

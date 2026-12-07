@@ -3,7 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * The approval request behind an approval_required, approval_denied or approval_expired problem. On approval_required a person opens review_url to decide, then the agent repeats the same request once; on the other two the agent should stop repeating it.
+ * The request behind an approval_required, approval_denied or approval_expired problem. Open review_url to decide and read the approval status for the next action.
  */
 export type AgentApprovalPendingInfo = {
   /**

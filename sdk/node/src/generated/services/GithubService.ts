@@ -11,6 +11,7 @@ import type { GitHubDeploymentPolicyPatch } from '../models/GitHubDeploymentPoli
 import type { GitHubInstallationSummary } from '../models/GitHubInstallationSummary.js';
 import type { GitHubInstallMutationRequest } from '../models/GitHubInstallMutationRequest.js';
 import type { GitHubInstallStatus } from '../models/GitHubInstallStatus.js';
+import type { GitHubPushRelease } from '../models/GitHubPushRelease.js';
 import type { InstallBindRequest } from '../models/InstallBindRequest.js';
 import type { InstallBindResponse } from '../models/InstallBindResponse.js';
 import type { RepoResponse } from '../models/RepoResponse.js';
@@ -233,6 +234,86 @@ export class GithubService {
         'Idempotency-Key': idempotencyKey,
       },
       errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Read the exact production release triggered by a GitHub push.
+   * Follow a branch push through its exact deployment and build. A
+   * successful HTTP check is the platform's recorded response for that
+   * deployment. For a direct push handled by the default Gregale GitHub
+   * Actions workflow, read the workflow attempt and any release it produced.
+   * With a configured CI gate, read the upstream CI attempt and its downstream
+   * deploy workflow. Repeat with the branch, deployment ID and exact CI and
+   * deploy attempts when available. This is a read-only operation.
+   *
+   * @returns GitHubPushRelease GitHub push and its exact production release when available.
+   * @throws ApiError
+   */
+  public static getGitHubPushRelease({
+    slug,
+    commitSha,
+    branch,
+    deploymentId,
+    runId,
+    runAttempt,
+    deployRunId,
+    deployRunAttempt,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    commitSha: string,
+    /**
+     * Pushed branch name. Defaults to the app's production branch.
+     */
+    branch?: string,
+    /**
+     * Exact deployment from a previous snapshot or an ambiguous match.
+     */
+    deploymentId?: string,
+    /**
+     * Exact GitHub run ID. Select the upstream run for CI-gated releases. Supply run_attempt too.
+     */
+    runId?: string,
+    /**
+     * Exact attempt of the selected GitHub Actions run.
+     */
+    runAttempt?: string,
+    /**
+     * Exact downstream deploy run ID. Supply both upstream selectors and deploy_run_attempt.
+     */
+    deployRunId?: string,
+    /**
+     * Exact attempt of the selected downstream deploy run.
+     */
+    deployRunAttempt?: string,
+  }): CancelablePromise<GitHubPushRelease> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/github/pushes/{commit_sha}',
+      path: {
+        'slug': slug,
+        'commit_sha': commitSha,
+      },
+      query: {
+        'branch': branch,
+        'deployment_id': deploymentId,
+        'run_id': runId,
+        'run_attempt': runAttempt,
+        'deploy_run_id': deployRunId,
+        'deploy_run_attempt': deployRunAttempt,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,

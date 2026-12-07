@@ -1974,6 +1974,8 @@ jobs:
         run: make deploy-action-head-check
       - name: Gregale environment preflight Action contract
         run: make environment-preflight-action-check
+      - name: Gregale protected PR preview Action contract
+        run: make preview-verification-action-check
       - name: synthetic-canary alert payload tests
         run: make canary-alert-test
 

@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from ..models.deployment_hosting_verification import DeploymentHostingVerification
     from ..models.deployment_retry_intent import DeploymentRetryIntent
     from ..models.deployment_stage_history_entry import DeploymentStageHistoryEntry
+    from ..models.preview_browser_check import PreviewBrowserCheck
 
 
 T = TypeVar("T", bound="DeploymentStageState")
@@ -57,6 +58,16 @@ class DeploymentStageState:
     transport and candidate-evidence failures; a transport failure does not attribute blame to the app or platform.
     retry_not_before is an eligibility floor, not a promised delivery time; completed_at means the attempt finished,
     while the hosting receipt records its verdict."""
+    preview_response_contract_sha256: str | Unset = UNSET
+    """Digest of the verification contract selected for a PR preview."""
+    staged_predecessor_deployment_id: str | Unset = UNSET
+    """Deployment serving before this production candidate staged."""
+    staged_response_path: str | Unset = UNSET
+    """Application response path required for this staged production candidate."""
+    staged_browser_check_spec: str | Unset = UNSET
+    """Repository-relative Playwright spec required before this candidate receives traffic."""
+    staged_browser_check: PreviewBrowserCheck | Unset = UNSET
+    """Browser verification tied to one deployment and GitHub Actions run."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -97,6 +108,18 @@ class DeploymentStageState:
         if not isinstance(self.hosting_verification, Unset):
             hosting_verification = self.hosting_verification.to_dict()
 
+        preview_response_contract_sha256 = self.preview_response_contract_sha256
+
+        staged_predecessor_deployment_id = self.staged_predecessor_deployment_id
+
+        staged_response_path = self.staged_response_path
+
+        staged_browser_check_spec = self.staged_browser_check_spec
+
+        staged_browser_check: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.staged_browser_check, Unset):
+            staged_browser_check = self.staged_browser_check.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -119,6 +142,16 @@ class DeploymentStageState:
             field_dict["build_dependency_gate"] = build_dependency_gate
         if hosting_verification is not UNSET:
             field_dict["hosting_verification"] = hosting_verification
+        if preview_response_contract_sha256 is not UNSET:
+            field_dict["preview_response_contract_sha256"] = preview_response_contract_sha256
+        if staged_predecessor_deployment_id is not UNSET:
+            field_dict["staged_predecessor_deployment_id"] = staged_predecessor_deployment_id
+        if staged_response_path is not UNSET:
+            field_dict["staged_response_path"] = staged_response_path
+        if staged_browser_check_spec is not UNSET:
+            field_dict["staged_browser_check_spec"] = staged_browser_check_spec
+        if staged_browser_check is not UNSET:
+            field_dict["staged_browser_check"] = staged_browser_check
 
         return field_dict
 
@@ -129,6 +162,7 @@ class DeploymentStageState:
         from ..models.deployment_hosting_verification import DeploymentHostingVerification
         from ..models.deployment_retry_intent import DeploymentRetryIntent
         from ..models.deployment_stage_history_entry import DeploymentStageHistoryEntry
+        from ..models.preview_browser_check import PreviewBrowserCheck
 
         d = dict(src_dict)
         current = check_deployment_stage_state_current(d.pop("current"))
@@ -194,6 +228,21 @@ class DeploymentStageState:
         else:
             hosting_verification = DeploymentHostingVerification.from_dict(_hosting_verification)
 
+        preview_response_contract_sha256 = d.pop("preview_response_contract_sha256", UNSET)
+
+        staged_predecessor_deployment_id = d.pop("staged_predecessor_deployment_id", UNSET)
+
+        staged_response_path = d.pop("staged_response_path", UNSET)
+
+        staged_browser_check_spec = d.pop("staged_browser_check_spec", UNSET)
+
+        _staged_browser_check = d.pop("staged_browser_check", UNSET)
+        staged_browser_check: PreviewBrowserCheck | Unset
+        if isinstance(_staged_browser_check, Unset):
+            staged_browser_check = UNSET
+        else:
+            staged_browser_check = PreviewBrowserCheck.from_dict(_staged_browser_check)
+
         deployment_stage_state = cls(
             current=current,
             history=history,
@@ -204,6 +253,11 @@ class DeploymentStageState:
             dependency_gate=dependency_gate,
             build_dependency_gate=build_dependency_gate,
             hosting_verification=hosting_verification,
+            preview_response_contract_sha256=preview_response_contract_sha256,
+            staged_predecessor_deployment_id=staged_predecessor_deployment_id,
+            staged_response_path=staged_response_path,
+            staged_browser_check_spec=staged_browser_check_spec,
+            staged_browser_check=staged_browser_check,
         )
 
         deployment_stage_state.additional_properties = d

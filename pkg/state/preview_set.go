@@ -2,13 +2,16 @@ package state
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/onebox-faas/faas/pkg/githubscope"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/githubscope"
 	"github.com/onebox-faas/faas/pkg/lazyregexp"
 	"github.com/onebox-faas/faas/pkg/previewset"
 )
@@ -29,7 +32,13 @@ type PRPreviewSet struct {
 	// BranchFallback says why a pull request of a project on branch
 	// previews got this app preview instead of an environment branch
 	// (ADR-20261113121342 amendment 2026-11-29). A new head replaces it.
-	BranchFallback string
+	BranchFallback       string
+	BrowserSpec          string
+	BrowserAdvisory      bool
+	BrowserWorkflow      string
+	BrowserGeneration    string
+	ResponseVerification api.PreviewVerificationResponse
+	Configuration        PRPreviewConfiguration
 	// MemberCommitSHAs maps a member the head's push did not rebuild to the
 	// commit its live deployment was built from (ADR-20261108150000). A
 	// member absent here is expected at CommitSHA. Reads return only pins
@@ -59,14 +68,35 @@ type PRPreviewSetStore interface {
 // PRPreviewEnvironment is a current-head snapshot, including the latest
 // preview deployment for that commit for each expected workload.
 type PRPreviewEnvironment struct {
-	Set     PRPreviewSet
-	Members []previewset.Member
+	Set           PRPreviewSet
+	Members       []previewset.Member
+	RootSourceDir string
+}
+
+func (e PRPreviewEnvironment) Member(appID string) *previewset.Member {
+	for i := range e.Members {
+		if e.Members[i].AppID == appID && e.Members[i].Slug != "" {
+			return &e.Members[i]
+		}
+	}
+	return nil
 }
 
 // PRPreviewEnvironmentReader is separate from Store so non-preview callers
 // do not need to implement a customer-facing projection.
 type PRPreviewEnvironmentReader interface {
 	PRPreviewEnvironmentByRoot(context.Context, string) (PRPreviewEnvironment, error)
+}
+
+// PRPreviewWorkloadEnvironment finds the recorded set that owns a preview
+// workload. Legacy stores can still resolve root previews.
+func PRPreviewWorkloadEnvironment(ctx context.Context, reader PRPreviewEnvironmentReader, appID string) (PRPreviewEnvironment, error) {
+	if members, ok := reader.(interface {
+		PRPreviewEnvironmentByMember(context.Context, string) (PRPreviewEnvironment, error)
+	}); ok {
+		return members.PRPreviewEnvironmentByMember(ctx, appID)
+	}
+	return reader.PRPreviewEnvironmentByRoot(ctx, appID)
 }
 
 var (
@@ -270,50 +300,65 @@ func (s *PgStore) GetPRPreviewSet(ctx context.Context, installationID int64, rep
 }
 
 func (s *PgStore) PRPreviewEnvironmentByRoot(ctx context.Context, rootAppID string) (PRPreviewEnvironment, error) {
-	if _, err := uuid.Parse(rootAppID); err != nil {
+	return s.prPreviewEnvironment(ctx, rootAppID, false)
+}
+
+func (s *PgStore) PRPreviewEnvironmentByMember(ctx context.Context, appID string) (PRPreviewEnvironment, error) {
+	return s.prPreviewEnvironment(ctx, appID, true)
+}
+
+func (s *PgStore) prPreviewEnvironment(ctx context.Context, appID string, byMember bool) (PRPreviewEnvironment, error) {
+	if _, err := uuid.Parse(appID); err != nil {
 		return PRPreviewEnvironment{}, ErrNotFound
 	}
 	rows, err := s.pool.Query(ctx, `
 		with selected as (
 			select installation_id, repo_full_name, pr_number, commit_sha, root_app_id,
 			       member_app_ids, closed_at is not null as closed, coalesce(setup_error, '') as setup_error,
-			       case when member_pins_head = commit_sha then member_pins end as pins
-			from pr_preview_sets where root_app_id = $1::uuid
+			       case when member_pins_head = commit_sha then member_pins end as pins, response_verification, configuration_preflight,
+			       coalesce(branch_fallback, '') as branch_fallback
+			from pr_preview_sets
+			where (not $2 and root_app_id = $1::uuid)
+			   or ($2 and member_app_ids @> array[$1::uuid::text])
 			order by updated_at desc limit 1
 		)
-		select selected.installation_id, selected.repo_full_name, selected.pr_number,
-		       selected.commit_sha, selected.closed, selected.setup_error, selected.pins, expected.app_id,
+		select selected.root_app_id::text, selected.installation_id, selected.repo_full_name, selected.pr_number,
+		       selected.commit_sha, selected.closed, selected.setup_error, selected.pins, selected.response_verification, selected.configuration_preflight,
+		       selected.branch_fallback, coalesce(root.root_dir, ''), coalesce(policy.preview_browser_spec, ''), coalesce(policy.preview_browser_advisory, false),
+		       coalesce(policy.preview_browser_workflow, ''), coalesce(policy.preview_browser_generation, ''), expected.app_id,
 		       coalesce(a.slug, ''), coalesce(a.preview_of_slug, ''),
 		       coalesce(nullif(a.workload_name, ''), a.slug, expected.app_id),
 		       coalesce(a.status, 'missing'), coalesce(a.preview_pr_state, ''),
-		       coalesce(d.id::text, ''), coalesce(d.status, 'missing')
+		       coalesce(d.id::text, ''), coalesce(d.status, 'missing'), coalesce(d.response_contract, '')
 		from selected
 		cross join lateral unnest(selected.member_app_ids) with ordinality as expected(app_id, ordinal)
 		left join apps root on root.id = selected.root_app_id
+		left join github_deploy_policies policy on policy.project_id = root.project_id and policy.account_id = root.account_id
 		left join apps a on a.id = expected.app_id::uuid
 		  and a.account_id = root.account_id
 		  and a.project_id is not distinct from root.project_id
 		  and a.preview_pr_number = selected.pr_number
 		left join lateral (
-			select id, status from deployments
+			select id, status, stage_state->>'preview_response_contract_sha256' as response_contract from deployments
 			where app_id = a.id and kind = 'preview'
 			  and commit_sha = coalesce(selected.pins ->> expected.app_id, selected.commit_sha)
 			order by created_at desc, id desc limit 1
 		) d on true
-		order by expected.ordinal`, rootAppID)
+		order by expected.ordinal`, appID, byMember)
 	if err != nil {
 		return PRPreviewEnvironment{}, fmt.Errorf("state: load PR preview environment: %w", err)
 	}
 	defer rows.Close()
 	var environment PRPreviewEnvironment
 	environment.Members = []previewset.Member{}
-	var pins []byte
+	var pins, verification, configuration []byte
 	for rows.Next() {
 		var member previewset.Member
-		if err := rows.Scan(&environment.Set.InstallationID, &environment.Set.RepoFullName,
+		if err := rows.Scan(&environment.Set.RootAppID, &environment.Set.InstallationID, &environment.Set.RepoFullName,
 			&environment.Set.PRNumber, &environment.Set.CommitSHA, &environment.Set.Closed,
-			&environment.Set.SetupError, &pins, &member.AppID, &member.Slug, &member.PreviewOfSlug, &member.WorkloadName,
-			&member.AppStatus, &member.PreviewState, &member.DeploymentID, &member.DeploymentStatus); err != nil {
+			&environment.Set.SetupError, &pins, &verification, &configuration, &environment.Set.BranchFallback, &environment.RootSourceDir, &environment.Set.BrowserSpec, &environment.Set.BrowserAdvisory, &environment.Set.BrowserWorkflow, &environment.Set.BrowserGeneration,
+			&member.AppID, &member.Slug, &member.PreviewOfSlug, &member.WorkloadName,
+			&member.AppStatus, &member.PreviewState, &member.DeploymentID, &member.DeploymentStatus, &member.ResponseContractSHA); err != nil {
 			return PRPreviewEnvironment{}, fmt.Errorf("state: scan PR preview environment: %w", err)
 		}
 		environment.Members = append(environment.Members, member)
@@ -328,7 +373,19 @@ func (s *PgStore) PRPreviewEnvironmentByRoot(ctx context.Context, rootAppID stri
 	if environment.Set.MemberCommitSHAs, err = decodePRPreviewPins(pins); err != nil {
 		return PRPreviewEnvironment{}, err
 	}
-	environment.Set.RootAppID = rootAppID
+	if len(verification) > 0 {
+		if err := json.Unmarshal(verification, &environment.Set.ResponseVerification); err != nil {
+			return PRPreviewEnvironment{}, fmt.Errorf("state: decode PR preview verification: %w", err)
+		}
+	}
+	if len(configuration) > 0 {
+		if err := json.Unmarshal(configuration, &environment.Set.Configuration); err != nil {
+			return PRPreviewEnvironment{}, fmt.Errorf("state: decode PR preview configuration: %w", err)
+		}
+	}
+	if byMember && environment.Member(appID) == nil {
+		return PRPreviewEnvironment{}, ErrNotFound
+	}
 	return environment, nil
 }
 
@@ -359,6 +416,8 @@ func (m *MemStore) PutPRPreviewSet(_ context.Context, set PRPreviewSet) error {
 	set.Closed = false
 	set.SetupError = ""
 	set.MemberCommitSHAs, set.pinnedHead = nil, ""
+	set.ResponseVerification = previous.ResponseVerification
+	set.Configuration = previous.Configuration
 	m.previewSets[key] = set
 	for _, id := range previous.MemberAppIDs {
 		inUse := false
@@ -449,12 +508,20 @@ func (set PRPreviewSet) copyForRead() PRPreviewSet {
 }
 
 func (m *MemStore) PRPreviewEnvironmentByRoot(_ context.Context, rootAppID string) (PRPreviewEnvironment, error) {
+	return m.prPreviewEnvironment(rootAppID, false)
+}
+
+func (m *MemStore) PRPreviewEnvironmentByMember(_ context.Context, appID string) (PRPreviewEnvironment, error) {
+	return m.prPreviewEnvironment(appID, true)
+}
+
+func (m *MemStore) prPreviewEnvironment(appID string, byMember bool) (PRPreviewEnvironment, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var set PRPreviewSet
 	found := false
 	for _, candidate := range m.previewSets {
-		if candidate.RootAppID == rootAppID {
+		if !byMember && candidate.RootAppID == appID || byMember && slices.Contains(candidate.MemberAppIDs, appID) {
 			set, found = candidate, true
 			break
 		}
@@ -463,8 +530,11 @@ func (m *MemStore) PRPreviewEnvironmentByRoot(_ context.Context, rootAppID strin
 		return PRPreviewEnvironment{}, ErrNotFound
 	}
 	set = set.copyForRead()
-	root, rootExists := m.apps[rootAppID]
-	environment := PRPreviewEnvironment{Set: set, Members: make([]previewset.Member, 0, len(set.MemberAppIDs))}
+	root, rootExists := m.apps[set.RootAppID]
+	policy := m.githubDeployPolicies[root.ProjectID]
+	set.BrowserSpec, set.BrowserAdvisory = policy.PreviewBrowserSpec, policy.PreviewBrowserAdvisory
+	set.BrowserWorkflow, set.BrowserGeneration = policy.PreviewBrowserWorkflow, policy.PreviewBrowserGeneration
+	environment := PRPreviewEnvironment{Set: set, Members: make([]previewset.Member, 0, len(set.MemberAppIDs)), RootSourceDir: root.RootDir}
 	for _, id := range set.MemberAppIDs {
 		member := previewset.Member{AppID: id, WorkloadName: id, AppStatus: "missing", DeploymentStatus: "missing"}
 		app, ok := m.apps[id]
@@ -477,22 +547,28 @@ func (m *MemStore) PRPreviewEnvironmentByRoot(_ context.Context, rootAppID strin
 			}
 			member.AppStatus = string(app.Status)
 			member.PreviewState = app.PreviewPrState
-			var latest Deployment
-			for _, deployment := range m.deployments {
-				if deployment.AppID != id || deployment.Kind != DeploymentKindPreview || deployment.CommitSHA != set.MemberCommit(id) {
-					continue
-				}
-				if latest.ID == "" || deployment.CreatedAt.After(latest.CreatedAt) ||
-					(deployment.CreatedAt.Equal(latest.CreatedAt) && deployment.ID > latest.ID) {
-					latest = deployment
-				}
-			}
+			latest := m.previewDeploymentForCommitLocked(id, set.MemberCommit(id))
 			if latest.ID != "" {
 				member.DeploymentID = latest.ID
 				member.DeploymentStatus = string(latest.Status)
+				member.ResponseContractSHA = latest.PreviewResponseContractSHA()
 			}
 		}
 		environment.Members = append(environment.Members, member)
 	}
+	if byMember && environment.Member(appID) == nil {
+		return PRPreviewEnvironment{}, ErrNotFound
+	}
 	return environment, nil
+}
+
+func (m *MemStore) previewDeploymentForCommitLocked(appID, commit string) Deployment {
+	var latest Deployment
+	for _, deployment := range m.deployments {
+		if deployment.AppID == appID && deployment.Kind == DeploymentKindPreview && deployment.CommitSHA == commit &&
+			(latest.ID == "" || deployment.CreatedAt.After(latest.CreatedAt) || deployment.CreatedAt.Equal(latest.CreatedAt) && deployment.ID > latest.ID) {
+			latest = deployment
+		}
+	}
+	return latest
 }

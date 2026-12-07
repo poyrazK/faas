@@ -1712,10 +1712,20 @@ func handleInvalidation(ctx context.Context, inv invalidator, n db.Notification,
 			ExpiresAt    time.Time `json:"expires_at"`
 			// Unbilled marks a protection-baseline health probe
 			// (ADR-20261116120000 §3).
-			Unbilled bool `json:"unbilled"`
+			Unbilled       bool   `json:"unbilled"`
+			Serving        bool   `json:"serving"`
+			ComparisonPath string `json:"comparison_path"`
 		}
-		if err := json.Unmarshal([]byte(n.Payload), &p); err != nil || p.AppID == "" || p.DeploymentID == "" || p.Token == "" || p.ExpiresAt.IsZero() {
+		if err := json.Unmarshal([]byte(n.Payload), &p); err != nil || p.AppID == "" || (!p.Serving && p.DeploymentID == "") || p.Token == "" || p.ExpiresAt.IsZero() {
 			log.Warn("gatewayd: bad route probe challenge", "payload_length", len(n.Payload))
+			return
+		}
+		if p.Serving {
+			if authorizer, ok := inv.(interface {
+				AuthorizeServingRouteProbe(string, string, time.Time)
+			}); ok {
+				authorizer.AuthorizeServingRouteProbe(p.AppID, p.Token, p.ExpiresAt)
+			}
 			return
 		}
 		if p.Unbilled {
@@ -1725,6 +1735,14 @@ func handleInvalidation(ctx context.Context, inv invalidator, n db.Notification,
 				authorizer.AuthorizeUnbilledRouteProbe(p.AppID, p.DeploymentID, p.Token, p.ExpiresAt)
 			}
 			return
+		}
+		if p.ComparisonPath != "" {
+			if authorizer, ok := inv.(interface {
+				AuthorizeComparisonRouteProbe(string, string, string, string, time.Time)
+			}); ok {
+				authorizer.AuthorizeComparisonRouteProbe(p.AppID, p.DeploymentID, p.Token, p.ComparisonPath, p.ExpiresAt)
+				return
+			}
 		}
 		if p.Scope != "" {
 			if authorizer, ok := inv.(interface {

@@ -11,11 +11,11 @@ import (
 )
 
 type applicationResponseArgs struct {
-	App          string `json:"app" jsonschema:"Gregale app slug"`
-	DeploymentID string `json:"deployment_id" jsonschema:"Exact accepted deployment UUID; not a revision or alias"`
-	Path         string `json:"path,omitempty" jsonschema:"App-relative GET path; defaults to /"`
-	Project      string `json:"project,omitempty" jsonschema:"Project slug required with a named environment"`
-	Environment  string `json:"environment,omitempty" jsonschema:"Registered named environment; omit for default"`
+	App          string `json:"app" jsonschema:"App slug"`
+	DeploymentID string `json:"deployment_id" jsonschema:"Exact deployment UUID"`
+	Path         string `json:"path,omitempty" jsonschema:"App-relative path (default /)"`
+	Project      string `json:"project,omitempty" jsonschema:"Required for named environments"`
+	Environment  string `json:"environment,omitempty" jsonschema:"Omit for default"`
 }
 
 type applicationResponseResult struct {
@@ -29,7 +29,7 @@ type applicationResponseResult struct {
 
 func registerApplicationResponse(s *mcp.Server, m *management) {
 	if m.opts.AllowWrites {
-		registerTool(s, m, "gregale_verify_application_response", "Run an owner-authorized GET against an exact live deployment, including private apps, using the same check as release verify. Can wake the app, execute application code and incur costs; requires deploy access. Returns HTTP status and up to 4 KB of untrusted response body. Only application 2xx sets verified; public access remains unverified. Does not follow redirects, promote, deploy or retry the GET.", false, m.verifyApplicationResponse)
+		registerTool(s, m, "gregale_verify_application_response", "GET an exact live deployment with deploy access. May wake and run the app and incur costs. Returns up to 4 KB of untrusted text. Only 2xx verifies the release. Public access remains unverified.", false, m.verifyApplicationResponse)
 	}
 }
 

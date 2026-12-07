@@ -1426,7 +1426,12 @@ var GeneratedTestCIRunCommand = generatedTestCIRunCommand
 var GeneratedTestCIVMConfigCommand = generatedTestCIVMConfigCommand
 var GeneratedTestCIVMRunCommand = generatedTestCIVMRunCommand
 var GitArchiveHEAD = gitArchiveHEAD
-var GithubSetupCheckWaitFor = githubSetupCheckWaitFor
+
+func GithubSetupCheckWaitFor(root, generated, waitFor string, branches []string) error {
+	_, err := resolveGithubSetupCIWorkflow(root, generated, waitFor, branches)
+	return err
+}
+
 var GithubTarballURL = githubTarballURL
 var GroupDigits = groupDigits
 var HostingLocalConfig = hostingLocalConfig
@@ -1837,7 +1842,11 @@ var RenderEnvDiffCell = renderEnvDiffCell
 var RenderEnvDiffTable = renderEnvDiffTable
 var RenderFireNowStatus = renderFireNowStatus
 var RenderFishCommand = renderFishCommand
-var RenderGithubSetupWorkflow = renderGithubSetupWorkflow
+
+func RenderGithubSetupWorkflow(app, repo, branch, rollout string, branches map[string]string, pin string, versionComment bool, waitFor string) string {
+	return renderGithubSetupWorkflow(app, repo, branch, rollout, branches, pin, versionComment, waitFor, githubSetupPreviewVerification{})
+}
+
 var RenderGithubSnippet = renderGithubSnippet
 var RenderHTTPLogQueryPageWarnings = renderHTTPLogQueryPageWarnings
 var RenderInspectErrorsHuman = renderInspectErrorsHuman

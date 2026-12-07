@@ -422,7 +422,7 @@ func (s *Server) handleWebhookPush(w http.ResponseWriter, r *http.Request) {
 		observe(nil)
 		return
 	}
-	if eventType != "" && eventType != "issues" && eventType != "push" && eventType != "pull_request" &&
+	if eventType != "" && eventType != "issues" && eventType != "issue_comment" && eventType != "push" && eventType != "pull_request" &&
 		eventType != "installation" && eventType != "installation_repositories" && eventType != "repository" &&
 		eventType != "installation_target" {
 		// An authenticated event githubd does not route (check_suite,
@@ -457,13 +457,29 @@ func (s *Server) handleWebhookPush(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if eventType == "issue_comment" {
+		if len(s.WebhookSecret) == 0 || s.Deliveries == nil {
+			w.WriteHeader(http.StatusAccepted)
+			observe(nil)
+			return
+		}
+		if _, err := decodeRepairComment(body); errors.Is(err, ErrIgnored) {
+			w.WriteHeader(http.StatusAccepted)
+			observe(nil)
+			return
+		} else if err != nil {
+			s.rejectWebhook(w, r, start, http.StatusBadRequest, webhookRejectInvalidPayload, "invalid repair comment")
+			return
+		}
+	}
+
 	if s.Deliveries != nil {
 		deliveryID := r.Header.Get("X-GitHub-Delivery")
 		if eventType == "" || deliveryID == "" {
 			s.rejectWebhook(w, r, start, http.StatusBadRequest, webhookRejectMetadata, "missing GitHub event or delivery id")
 			return
 		}
-		installationID, repoFullName, commitSHA := webhookDeliveryMetadata(eventType, body)
+		installationID, repoFullName, commitSHA, pushRef := webhookDeliveryMetadata(eventType, body)
 		// Legacy mode picks the HMAC secret by the header's installation, so
 		// the body must name that installation for every event, not only
 		// issues: otherwise a holder of one installation's secret could sign
@@ -482,6 +498,7 @@ func (s *Server) handleWebhookPush(w http.ResponseWriter, r *http.Request) {
 			InstallationID: installationID,
 			RepoFullName:   repoFullName,
 			CommitSHA:      commitSHA,
+			PushRef:        pushRef,
 		})
 		if enqueueErr != nil {
 			s.Log.Error("githubd webhook enqueue", "delivery_id", logsanitize.Field(deliveryID), "err", enqueueErr)
@@ -594,28 +611,37 @@ func (s *Server) rejectWebhook(w http.ResponseWriter, r *http.Request, start tim
 // activity join. Decode failures are intentionally ignored here: the durable
 // worker still records the authenticated delivery and is the authority for
 // processing success or failure.
-func webhookDeliveryMetadata(eventType string, body []byte) (installationID int64, repoFullName, commitSHA string) {
+func webhookDeliveryMetadata(eventType string, body []byte) (installationID int64, repoFullName, commitSHA, pushRef string) {
 	switch eventType {
+	case "issue_comment":
+		comment, err := decodeRepairComment(body)
+		if err != nil {
+			return 0, "", "", ""
+		}
+		return comment.InstallationID, comment.Repository, "", ""
 	case "issues":
 		event, err := issuetracker.DecodeGitHubIssueCallback(body, "metadata")
 		if err != nil {
-			return 0, "", ""
+			return 0, "", "", ""
 		}
-		return event.InstallationID, strings.SplitN(event.TicketURL, "/issues/", 2)[0][len("https://github.com/"):], ""
+		return event.InstallationID, strings.SplitN(event.TicketURL, "/issues/", 2)[0][len("https://github.com/"):], "", ""
 	case "push":
 		event, err := DecodePush(body)
 		if err != nil {
-			return 0, "", ""
+			return 0, "", "", ""
 		}
-		return event.Installation.ID, event.Repository.FullName, event.After
+		if len(event.Ref) <= 266 && !strings.ContainsRune(event.Ref, '\x00') {
+			pushRef = event.Ref
+		}
+		return event.Installation.ID, event.Repository.FullName, event.After, pushRef
 	case "pull_request":
 		event, err := DecodePullRequest(body)
 		if err != nil {
-			return 0, "", ""
+			return 0, "", "", ""
 		}
-		return event.Installation.ID, event.Repository.FullName, event.PullRequest.HeadSHA
+		return event.Installation.ID, event.Repository.FullName, event.PullRequest.HeadSHA, ""
 	default:
-		return 0, "", ""
+		return 0, "", "", ""
 	}
 }
 

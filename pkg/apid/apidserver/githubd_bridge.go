@@ -110,7 +110,8 @@ type githubdBridge struct {
 	applySettings bridgeSettingsApplier
 	// previewDatabases sets up a PR preview build's managed PostgreSQL
 	// databases (ADR-20261102123523); nil sets up none.
-	previewDatabases func(context.Context, state.Account, api.Plan, state.App) error
+	previewDatabases     func(context.Context, state.Account, api.Plan, state.App) error
+	previewConfiguration bridgePreviewConfiguration
 	// prBranches serves branch-backed PR previews (ADR-20261113121342); nil
 	// answers their RPCs Unimplemented, so githubd falls back to app
 	// previews.
@@ -398,8 +399,22 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 	}
 	// A preview build waits for its databases before it spends the deploy
 	// window, so the retries while one provisions cost no deploys.
-	if previewApp {
+	configurationChecked := false
+	if previewApp && g.previewConfiguration != nil {
+		configurationChecked, err = g.previewConfiguration(ctx, acct, resource.Plan, app, req)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if previewApp && !configurationChecked {
 		if err := g.preparePreviewDatabases(ctx, acct, resource.Plan, app); err != nil {
+			return nil, err
+		}
+	}
+	var previewResponseContractSHA string
+	if previewApp {
+		previewResponseContractSHA, err = g.previewResponseContract(ctx, app, req)
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -422,7 +437,7 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 	// ADR-20261028090000: a PR preview builds with its production app's
 	// pr-preview values and secrets. The production store always implements
 	// previewconfig.Store; the narrow unit-test stubs do not.
-	if configStore, ok := g.store.(previewconfig.Store); ok && previewApp {
+	if configStore, ok := g.store.(previewconfig.Store); ok && previewApp && !configurationChecked {
 		synced, err := previewconfig.SyncFromParent(ctx, configStore, app)
 		if err != nil {
 			return nil, status.Errorf(codes.Unavailable, "EnqueueBuild: preview values: %v", err)
@@ -499,32 +514,33 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 		g.log.Info("githubd bridge: function settings left to gregale deploy", notifyAppField, app.ID, "steps", len(steps))
 	}
 	params := apidsource.EnqueueParams{
-		OperationDefinitions: sourceOperationSpecs(manifest),
-		Activity:             activity,
-		AppID:                app.ID,
-		DeliveryID:           req.DeliveryId,
-		ProjectDeployGroupID: req.GetProjectDeployGroupId(),
-		Kind:                 kind,
-		ImageRef:             app.Manifest.ProjectImage,
-		ImagePort:            app.Manifest.ProjectImagePort,
-		ImageCommand:         app.Manifest.ProjectImageCommand,
-		ImageHealthcheck:     app.Manifest.ProjectImageHealthcheck,
-		ImageProcess:         app.Manifest.ProjectImageProcess,
-		DockerfilePath:       dockerfilePath,
-		DockerfileBuild:      dockerfileBuild,
-		FullRootfsAllowAuto:  api.FullRootfsAllowAutoDefault[resource.Plan],
-		SourcePath:           req.SourcePath,
-		SourceBytes:          req.SourceBytes,
-		SourceRoot:           app.RootDir,
-		SourceURL:            req.SourceUrl,
-		CommitSHA:            req.CommitSha,
-		GitHubSourceRef:      req.GithubSourceRef,
-		GitHubInstallationID: req.GithubInstallationId,
-		FunctionRuntime:      functionRuntimeForApp(app),
-		Handler:              function.Plan.Handler,
-		Scope:                req.DeploymentScope,
-		LogSpool:             g.spool,
-		Log:                  g.log,
+		OperationDefinitions:       sourceOperationSpecs(manifest),
+		Activity:                   activity,
+		AppID:                      app.ID,
+		DeliveryID:                 req.DeliveryId,
+		ProjectDeployGroupID:       req.GetProjectDeployGroupId(),
+		Kind:                       kind,
+		ImageRef:                   app.Manifest.ProjectImage,
+		ImagePort:                  app.Manifest.ProjectImagePort,
+		ImageCommand:               app.Manifest.ProjectImageCommand,
+		ImageHealthcheck:           app.Manifest.ProjectImageHealthcheck,
+		ImageProcess:               app.Manifest.ProjectImageProcess,
+		DockerfilePath:             dockerfilePath,
+		DockerfileBuild:            dockerfileBuild,
+		FullRootfsAllowAuto:        api.FullRootfsAllowAutoDefault[resource.Plan],
+		SourcePath:                 req.SourcePath,
+		SourceBytes:                req.SourceBytes,
+		SourceRoot:                 app.RootDir,
+		SourceURL:                  req.SourceUrl,
+		CommitSHA:                  req.CommitSha,
+		PreviewResponseContractSHA: previewResponseContractSHA,
+		GitHubSourceRef:            req.GithubSourceRef,
+		GitHubInstallationID:       req.GithubInstallationId,
+		FunctionRuntime:            functionRuntimeForApp(app),
+		Handler:                    function.Plan.Handler,
+		Scope:                      req.DeploymentScope,
+		LogSpool:                   g.spool,
+		Log:                        g.log,
 		// Issue #606 / SAFE-RELEASES-E.1: bridge-side actor
 		// attribution. ActorVia is hard-coded to "github"
 		// (the closed-set CHECK on deployments.deployed_via
@@ -554,6 +570,9 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 		DeployedBy: deployedBy,
 		PRNumber:   int(req.PullRequestNumber),
 		Tag:        req.Tag,
+	}
+	if configurationChecked {
+		params.DeliveryID = "pr-preview-configuration:" + req.CommitSha
 	}
 	params.OverrideHealthcheck, params.OverrideLivenessProbe = projectReadinessOverrides(app.Manifest, resource.Plan)
 	// A push deploys the workflows its gregale.yaml declares, as a CLI deploy
@@ -978,7 +997,7 @@ func deploymentKindToWireLabel(k state.DeploymentKind) string {
 // allowlist-checks req.SourcePath against. Empty stagingRoot
 // disables the check (test-only path; production wiring MUST set
 // it).
-func registerGithubdBridge(s *grpc.Server, store githubdBridgeStore, notif githubdBridgeNotifier, log *slog.Logger, ops *wire.OpsMetrics, spool string, stagingRoot string, agentSteps func(state.Account) bool, releasePhaseOff bool, applySettings bridgeSettingsApplier, previewDatabases func(context.Context, state.Account, api.Plan, state.App) error, githubSubscriptions func(context.Context, string, string, api.GitHubPullRequestEvent) error, prBranches pullRequestBranches) {
+func registerGithubdBridge(s *grpc.Server, store githubdBridgeStore, notif githubdBridgeNotifier, log *slog.Logger, ops *wire.OpsMetrics, spool string, stagingRoot string, agentSteps func(state.Account) bool, releasePhaseOff bool, applySettings bridgeSettingsApplier, previewDatabases func(context.Context, state.Account, api.Plan, state.App) error, githubSubscriptions func(context.Context, string, string, api.GitHubPullRequestEvent) error, prBranches pullRequestBranches, previewConfiguration bridgePreviewConfiguration) {
 	githubdpb.RegisterGithubdServer(s, &githubdBridge{
 		store:       store,
 		notif:       notif,
@@ -989,9 +1008,10 @@ func registerGithubdBridge(s *grpc.Server, store githubdBridgeStore, notif githu
 		spoolRoot:   spool,
 		agentSteps:  agentSteps,
 
-		releasePhaseOff:  releasePhaseOff,
-		applySettings:    applySettings,
-		previewDatabases: previewDatabases,
+		releasePhaseOff:      releasePhaseOff,
+		applySettings:        applySettings,
+		previewDatabases:     previewDatabases,
+		previewConfiguration: previewConfiguration,
 
 		githubSubscriptions: githubSubscriptions,
 		prBranches:          prBranches,

@@ -227,7 +227,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request, acct state.Accoun
 			out.NextBefore = rows[i-1].ID
 			break
 		}
-		if selector.Matches(sb.Labels) {
+		if !RepairSession(sb) && selector.Matches(sb.Labels) {
 			out.Items = append(out.Items, h.view(acct, sb, false))
 		}
 	}

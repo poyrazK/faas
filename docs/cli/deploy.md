@@ -226,6 +226,30 @@ Selecting another source directory clears the secrets-file selection. A failed
 deployment offers logs and a reviewed retry, including secrets-file configuration
 when needed.
 
+### Review and resume a first deploy without a terminal
+
+Use an authenticated CLI from an unlinked directory containing one HTTP app.
+The review selects a new app slug in the account's default environment and
+checks the source without creating the app. Save the returned `run_id`.
+
+```sh
+gregale --non-interactive --json start ./my-api --name my-api
+gregale --non-interactive --json start --resume RUN_ID --yes --check-path /items/5
+```
+
+Repeat the same command if the submission is interrupted. Use the same
+credential and local state directory to recover a resumable upload. The review
+expires after 15 minutes. The CLI can still recover an already accepted
+deployment by its saved submission identity after expiry. If the outcome is
+pending, repeat the command using that run ID and check path. Once a deployment
+ID has been recovered, `--yes` is optional.
+
+`verified` means the exact deployment answered an owner-authorized GET with a
+2xx. A live app can still return `response_failed` for the selected path.
+`preview_url` appears when the platform advertises a URL for that exact release.
+It may require authentication. The check leaves `public_access_verified` false.
+The response body and caller-supplied request path are excluded from saved state.
+
 ## Source-root semantics
 
 App and environment defaults come from the selected source directory's nearest

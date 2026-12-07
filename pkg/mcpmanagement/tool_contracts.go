@@ -42,16 +42,27 @@ func registeredToolOutputSchema(name string) *jsonschema.Schema {
 // (ADR-20261103193000, amendment 2026-11-13). The contract is described once,
 // in gregale://contracts/errors and docs/mcp.md.
 func toolOutputSchema(name string) map[string]any {
-	schema := toolSuccessSchema(name)
+	schema := toolResponseSchema(name, false)
+	omitSchemaDefaults(schema)
+	return schema
+}
+
+func toolResponseSchema(name string, detailed bool) map[string]any {
+	schema := toolSuccessSchema(name, detailed)
 	raw, _ := json.Marshal(schema)
 	defs := map[string]any{}
-	if bytes.Contains(raw, []byte("#/$defs/verification")) {
-		// The verification contract names its next step as a recovery.
-		defs["verification"] = verificationSchema()
-		defs["recovery"] = recoverySchema()
+	hasVerification := bytes.Contains(raw, []byte("#/$defs/verification"))
+	if hasVerification {
+		defs["verification"] = verificationSchema(detailed)
 	}
-	if bytes.Contains(raw, []byte("#/$defs/recovery")) {
-		defs["recovery"] = recoverySchema()
+	if detailed && hasVerification || bytes.Contains(raw, []byte("#/$defs/recovery")) {
+		if detailed {
+			defs["recovery"] = recoverySchema()
+		} else {
+			// Keep the continuation shape in discovery. The full recovery
+			// contract is available at gregale://contracts/errors.
+			defs["recovery"] = map[string]any{"type": "object", "required": []string{"action"}}
+		}
 	}
 	if len(defs) > 0 {
 		schema["$defs"] = defs
@@ -59,7 +70,28 @@ func toolOutputSchema(name string) map[string]any {
 	return schema
 }
 
-func toolSuccessSchema(name string) map[string]any {
+// Omit JSON Schema defaults from discovery. In particular, additive fields
+// remain allowed when additionalProperties is absent.
+func omitSchemaDefaults(value any) {
+	switch node := value.(type) {
+	case map[string]any:
+		if allows, _ := node["additionalProperties"].(bool); allows {
+			delete(node, "additionalProperties")
+		}
+		if properties, ok := node["properties"].(map[string]any); ok && len(properties) == 0 {
+			delete(node, "properties")
+		}
+		for _, child := range node {
+			omitSchemaDefaults(child)
+		}
+	case []any:
+		for _, child := range node {
+			omitSchemaDefaults(child)
+		}
+	}
+}
+
+func toolSuccessSchema(name string, detailed bool) map[string]any {
 	if name == "gregale_verify_application_response" {
 		return applicationResponseSchema()
 	}
@@ -86,19 +118,81 @@ func toolSuccessSchema(name string) map[string]any {
 		}
 	}
 	switch {
+	case name == openReleaseTool:
+		required = []string{"status"}
+		add("string", "status", "id", "app", "original_deployment_id", "source_url")
+		add("object", "observation", "repair", "inspect_preview", "next", "build_logs_next")
+		props["preview_choices"] = map[string]any{"type": "array", "items": map[string]any{"type": "object"}}
+		add("boolean", "more")
+		props["choices"] = map[string]any{"type": "array", "items": map[string]any{"type": "object"}}
+		props["preview"] = map[string]any{"type": "object",
+			"required": []string{"parent_app", "parent_app_id", "preview_app", "preview_app_id", "pr_number", "deployment_id", "commit_sha", "status"},
+			"properties": map[string]any{
+				"deployment_id":  map[string]any{"type": "string"},
+				"commit_sha":     map[string]any{"type": "string"},
+				"status":         map[string]any{"type": "string"},
+				"build_id":       map[string]any{"type": "string"},
+				"build_status":   map[string]any{"type": "string"},
+				"build_logs":     map[string]any{"type": "object"},
+				"build_log_page": map[string]any{"type": "object"},
+				"verification":   map[string]any{"type": "object"},
+			}}
+	case name == planDeploymentRebuildTool || name == applyDeploymentRebuildTool || name == getDeploymentRebuildTool:
+		required = []string{"id", "app", "original_deployment_id", "repository", "commit_sha", "source_root", "cache_mode", "traffic_percent", "status"}
+		add("string", "id", "app", "original_deployment_id", "repository", "commit_sha", "source_root",
+			"status", "cache_mode", "deployment_id", "deployment_status", "build_id", "build_status", "build_cache_status")
+		add("integer", "traffic_percent")
+		if detailed {
+			add("string", "probe_path", "predecessor_deployment_id", "expires_at", "browser_check_spec")
+			add("integer", "policy_revision")
+			props["required_checks"] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
+		}
+		if name == getDeploymentRebuildTool {
+			add("object", "promotion", "release_action")
+			props["observation"] = map[string]any{"type": "object", "required": []string{"phase", "terminal"},
+				"properties": map[string]any{"phase": map[string]any{"type": "string"}, "terminal": map[string]any{"type": "boolean"}}}
+			required = append(required, "observation")
+		}
 	case strings.HasPrefix(name, "gregale_plan_"):
 		required = []string{"plan_id", "action", "expires_at"}
-		add("string", "plan_id", "action", "account_id", "app", "app_id", "scope", "reason", "traffic_effect", "expires_at")
-		add("object", "operation", "source", "local_source", "env_change", "provision")
+		add("string", "plan_id", "action", "account_id", "app", "app_id", "scope", "traffic_effect", "expires_at")
+		if detailed {
+			add("string", "reason")
+			add("object", "operation", "source", "local_source", "env_change", "provision")
+		}
+		if name == planCanaryAdvanceTool {
+			add("object", "comparison_advance")
+		}
+		if name == planCanaryAbortTool {
+			add("object", "comparison_abort")
+		}
+		if name == "gregale_plan_rollback" {
+			add("string", "comparison_id", "target_deployment_id", "expected_current_deployment_id", "rollback_verify_path")
+			add("array", "rollback_checks")
+		}
 	case strings.HasPrefix(name, "gregale_apply_") || name == "gregale_promote_deployment":
 		required = []string{"plan_id"}
 		add("string", "plan_id")
 		props["app"] = map[string]any{"type": []string{"string", "object"}}
 		add("object", "deployment", "result")
+		if name == applyCanaryAdvanceTool {
+			add("object", "comparison_advance", "lookup")
+			required = append(required, "comparison_advance", "lookup")
+		}
+		if name == applyCanaryAbortTool {
+			add("object", "comparison_abort", "lookup")
+			required = append(required, "comparison_abort", "lookup")
+		}
+		if name == "gregale_apply_rollback" {
+			add("string", "comparison_id")
+			add("object", "rollback_operation", "rollback_status", "serving_verification")
+		}
 	case strings.HasPrefix(name, "gregale_list_"):
 		props["items"] = map[string]any{"type": "array", "items": map[string]any{"type": "object"}}
-		add("integer", "total", "next_offset")
-		add("string", "next_before", "next_cursor")
+		if detailed || paginationMode(name) == "" {
+			add("integer", "total", "next_offset")
+			add("string", "next_before", "next_cursor")
+		}
 	case name == "gregale_context":
 		required = []string{"profile", "api_base", "read_only", "account", "capabilities", "toolsets"}
 		add("object", "account", "request_access")
@@ -107,13 +201,88 @@ func toolSuccessSchema(name string) map[string]any {
 	case name == "gregale_create_source_upload":
 		add("string", "upload_id", "upload_url", "method", "expires_at", "command", "next")
 		add("integer", "max_bytes")
+	case name == "gregale_verify_preview":
+		required = []string{"root_slug", "commit_sha", "deployment_id", "http_status", "verified", "checked_at", "recheck"}
+		add("string", "root_slug", "commit_sha", "deployment_id", "checked_at", "review_url", "checked_path")
+		add("integer", "http_status")
+		add("boolean", "verified")
+		add("object", "recheck")
+	case name == incidentRepairStatusTool:
+		required = []string{"incident_id", "app", "status", "summary"}
+		add("string", "incident_id", "app", "status", "summary", "required_access")
+		add("object", "production", "next")
+	case name == getComparisonDraftTool || name == verifyComparisonPreviewTool:
+		required = []string{"comparison_id", "status", "lookup"}
+		add("string", "comparison_id", "status", "pull_request_url", "preview", "deployment_id")
+		add("object", "lookup", "verify", "plan", "verification", "production", "next", "rollout_plan", "abort_plan", "advance_plan")
+	case name == productionPromotionVerifyTool:
+		required = []string{"serving_verification"}
+		add("object", "serving_verification", "resume_production_verification", "rollback_review", "incident_repair_status")
+	case name == "gregale_get_rollback":
+		add("object", "serving_verification")
+		if detailed {
+			add("string", "promotion_attempt_id", "comparison_id", "verification_path")
+		}
+	case name == previewReviewTool:
+		add("object", "app", "diagnosis", "reproduction", "preview_review", "preview_failure_evidence", "preview_fix_handoff", "preview_fix_tracking", "preview_fix_verification", "preview_regression")
+		add("string", "preview_fix_review_url", "preview_fix_comparison_url", "preview_fix_handoff_status")
+		add("array", "preview_repair_workloads")
+	case name == previewInspectionTool:
+		required = []string{"root_slug", "commit_sha", "deployment_id", "pr_number", "method", "path", "http_status", "body", "body_truncated", "recheck"}
+		add("string", "root_slug", "commit_sha", "deployment_id", "method", "path", "body", "pr_head_sha", "workload", "workload_app", "workload_app_id")
+		add("integer", "http_status", "pr_number")
+		add("boolean", "body_truncated")
+		add("object", "recheck", "trace")
+	case name == previewRequestEvidenceTool:
+		required = []string{"app", "workload_app", "deployment_id", "request_id", "app_id", "workload_app_id", "trace_id", "commit_sha", "observed_at", "method", "http_status", "latency_ms", "logs", "logs_status", "logs_truncated"}
+		add("string", "app", "workload_app", "deployment_id", "request_id", "app_id", "workload_app_id", "trace_id", "commit_sha", "observed_at", "method", "logs_status")
+		add("integer", "http_status", "latency_ms")
+		add("boolean", "logs_truncated")
+		props["logs"] = map[string]any{"type": "array", "items": map[string]any{"type": "object"}}
+	case name == verifyPreviewRouteTool || name == getPreviewRouteComparisonTool || name == checkStagedPreviewRouteTool:
+		required = []string{"app_id", "workload_app_id", "before", "after", "recovered", "comparison_url"}
+		add("string", "app_id", "workload_app_id", "comparison_url")
+		add("object", "before", "after", "publication", "production")
+		add("boolean", "recovered")
+	case name == "gregale_request_preview":
+		required = []string{"root_slug", "commit_sha", "deployment_id", "path", "http_status", "body", "body_truncated"}
+		add("string", "root_slug", "commit_sha", "deployment_id", "path", "body")
+		add("integer", "http_status")
+		add("boolean", "body_truncated")
+	case name == planPreviewBrowserRetryTool || name == applyPreviewBrowserRetryTool || name == getPreviewBrowserRetryTool:
+		required = []string{"plan_id", "preview", "parent_app", "repository", "workflow", "commit_sha", "job", "workloads", "status", "expires_at", "next_attempt"}
+		add("string", "plan_id", "preview", "parent_app", "repository", "workflow", "commit_sha", "status", "expires_at", "attempt_url")
+		add("integer", "next_attempt")
+		add("object", "job")
+		props["workloads"] = map[string]any{"type": "array", "items": map[string]any{"type": "object"}}
+	case name == "gregale_retry_preview_configuration":
+		required = []string{"root_slug", "commit_sha", "status"}
+		add("string", "root_slug", "commit_sha", "status")
+	case name == trackPreviewFixTool:
+		required = []string{"preview", "failed_deployment_id", "fix_commit_sha", "status", "tracking_url"}
+		add("string", "preview", "failed_deployment_id", "fix_commit_sha", "fix_deployment_id", "status", "tracking_url", "publication_status", "github_check_url")
+	case name == preparePreviewFixSubmissionTool:
+		required = []string{"target", "fix_commit_sha", "submit_command"}
+		add("object", "target")
+		add("string", "fix_commit_sha", "submit_command")
+	case name == continueFirstDeployTool:
+		required = []string{"run_id", "account_id", "app", "environment", "status", "verified", "public_access_verified"}
+		add("string", "run_id", "account_id", "app", "environment", "preview_url")
+		add("boolean", "verified", "public_access_verified")
+		add("object", "deployment", "verification")
+		props["status"] = map[string]any{"type": "string", "enum": []string{"review_required", "applying", "pending", "deployment_failed", "response_failed", "verified"}}
+		props["recovery"] = map[string]any{"$ref": "#/$defs/recovery"}
 	case name == "gregale_get_plan" || name == "gregale_verify_plan":
 		required = []string{"schema_version", "plan_id", "action", "status", "expires_at", "recovery"}
 		add("string", "plan_id", "app", "action", "scope", "status", "expires_at")
 		props["status"] = map[string]any{"type": "string", "enum": planStatuses}
 		props["schema_version"] = map[string]any{"type": "integer", "const": 1}
 		props["recovery"] = map[string]any{"$ref": "#/$defs/recovery"}
-		props["problem"] = toolErrorSchema()
+		if detailed {
+			props["problem"] = toolErrorSchema()
+		} else {
+			props["problem"] = map[string]any{"type": "object", "required": []string{"schema_version", "code", "message", "recovery"}}
+		}
 		props["expires_at"] = map[string]any{"type": "string", "format": "date-time"}
 	case name == "gregale_get_provision" || name == "gregale_cancel_provision":
 		required = []string{"schema_version", "plan_id", "status", "recovery"}
@@ -156,20 +325,64 @@ func toolSuccessSchema(name string) map[string]any {
 		required = []string{"id", "slug", "status"}
 		add("string", "id", "slug", "type", "status", "url", "canonical_url")
 		add("integer", "ram_mb", "cpu_millicores", "max_concurrency", "min_instances")
+	case name == "gregale_get_deployment_check_policy":
+		required = []string{"revision", "required_checks"}
+		add("integer", "revision")
+		props["required_checks"] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
+	case name == getReleaseBuildLogsTool:
+		required = []string{"app", "app_id", "deployment_id", "build_id", "source", "items", "truncated"}
+		add("string", "app", "app_id", "deployment_id", "build_id", "commit_sha", "source")
+		add("boolean", "truncated")
+		props["items"] = map[string]any{"type": "array", "items": map[string]any{"type": "object"}}
+	case name == getGitHubPushReleaseTool:
+		required = []string{"app", "app_id", "repository", "commit_sha", "branch", "status", "terminal", "message"}
+		add("string", "app", "app_id", "repository", "commit_sha", "branch", "status", "message", "delivery_status",
+			"skip_reason", "deployment_id", "deployment_status", "build_id", "build_status")
+		add("boolean", "terminal")
+		props["deployment_ids"] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
+		props["http_check"] = map[string]any{"type": "object", "required": []string{"deployment_id", "path", "http_status"},
+			"properties": map[string]any{"deployment_id": map[string]string{"type": "string"}, "path": map[string]string{"type": "string"},
+				"http_status": map[string]string{"type": "integer"}}}
+		run := map[string]any{"type": "object", "required": []string{"id", "attempt", "status", "url"}}
+		if detailed {
+			run["properties"] = map[string]any{
+				"id": map[string]string{"type": "string"}, "attempt": map[string]string{"type": "string"},
+				"status": map[string]string{"type": "string"}, "workflow": map[string]string{"type": "string"},
+				"conclusion": map[string]string{"type": "string"}, "url": map[string]string{"type": "string"},
+			}
+		}
+		props["actions_run"], props["ci_run"] = run, run
+		props["rebuild_review"] = map[string]any{"type": "object", "required": []string{"arguments", "cli_command"},
+			"properties": map[string]any{"tool": map[string]string{"type": "string"}, "cli_command": map[string]string{"type": "string"},
+				"arguments": map[string]any{"type": "object", "required": []string{"app", "deployment_id", "build_id", "commit_sha", "cache_mode"}}}}
+	case name == planDeploymentCheckRetryTool || name == applyDeploymentCheckRetryTool || name == getDeploymentCheckRetryTool:
+		required = []string{"retry_id", "app", "deployment_id", "selector", "policy_revision", "run_id", "job_id", "attempt", "status"}
+		add("string", "retry_id", "app", "deployment_id", "selector", "run_id", "job_id", "status", "run_url", "attempt_url", "reason")
+		add("integer", "policy_revision", "attempt", "observed_attempt")
 	case name == "gregale_get_deployment":
 		required = []string{"id", "app_id", "status"}
 		add("string", "id", "app_id", "status", "scope", "kind")
 		add("integer", "traffic_percent")
+		add("object", "release_evidence", "release_action")
 	}
 	schema := map[string]any{"type": "object", "properties": props, "additionalProperties": true}
 	if len(required) != 0 {
 		schema["required"] = required
 	}
-	strengthenResultSchema(name, schema)
+	strengthenResultSchema(name, schema, detailed)
 	return schema
 }
 
 func toolIdempotent(name string, readOnly bool) bool {
+	if name == applyDeploymentCheckRetryTool || name == applyDeploymentRebuildTool || name == publishRepairDraftTool {
+		return true
+	}
+	if name == revalidateRepairPatchTool {
+		return true
+	}
+	if name == productionPromotionVerifyTool || name == trackPreviewFixTool || name == verifyComparisonPreviewTool {
+		return true
+	}
 	if name == "gregale_plan_task_tool_deploy" || name == "gregale_plan_task_tool_recovery" {
 		return true // Read-only reviews create no durable plan or release state.
 	}
@@ -200,7 +413,7 @@ func bindToolPlanID(name string, args any, data json.RawMessage) (json.RawMessag
 	if name == "gregale_apply_task_tool_deploy" {
 		return bindTaskExecutionReceipt(args, data)
 	}
-	if !strings.HasPrefix(name, "gregale_apply_") && name != "gregale_promote_deployment" {
+	if !isApplyTool(name) {
 		return data, nil
 	}
 	var lookup planLookupArgs
@@ -238,8 +451,8 @@ func validateToolEnvelope(name string, data json.RawMessage) error {
 	if d.Decode(&value) != nil {
 		return invalid("invalid_response", "invalid tool output")
 	}
-	root := toolOutputSchema(name)
-	if err := validateSchemaValue(toolSuccessSchema(name), value, root); err != nil {
+	root := toolResponseSchema(name, true)
+	if err := validateSchemaValue(root, value, root); err != nil {
 		return invalid("invalid_response", "tool output differs from its schema: "+err.Error())
 	}
 	return nil

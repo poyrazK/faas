@@ -428,6 +428,10 @@ const (
 	// stored key (ADR-20261102203228). It is not in validScopes: no API key
 	// carries it.
 	ScopePreviewsRead = "previews:read"
+	// ScopePreviewsVerify is issued only by OIDC and binds to a single PR preview app.
+	ScopePreviewsVerify = "previews:verify"
+	// ScopePreviewsRequest is minted only in an app-bound agent token.
+	ScopePreviewsRequest = "previews:request"
 	// Reserved for synthetic principals backed by platform_tenant_access_tokens.
 	// They are deliberately excluded from validScopes and cannot be minted as
 	// account-wide API-key scopes.

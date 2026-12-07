@@ -51,7 +51,7 @@ type planEnvironmentRollbackArgs struct {
 	Project     string `json:"project" jsonschema:"Gregale project slug"`
 	Environment string `json:"environment" jsonschema:"Target environment to restore"`
 	PromotionID string `json:"promotion_id" jsonschema:"Exact durable promotion ID to roll back"`
-	Reason      string `json:"reason" jsonschema:"Reviewable rollback reason; at most 280 characters"`
+	Reason      string `json:"reason" jsonschema:"Reason, up to 280 characters"`
 }
 
 type applyEnvironmentPromotionArgs struct {

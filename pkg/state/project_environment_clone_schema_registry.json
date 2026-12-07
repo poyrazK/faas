@@ -38,6 +38,111 @@
     "kind": "account_identity"
   },
   {
+    "table": "deployment_browser_checks",
+    "columns": [
+      "deployment_id",
+      "expires_at",
+      "first_failure",
+      "outcome",
+      "response_observed",
+      "run_attempt",
+      "token_digest",
+      "updated_at",
+      "workflow_run_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "staged_deployment_check_grants",
+    "columns": [
+      "deployment_id",
+      "expires_at",
+      "job_id",
+      "run_attempt",
+      "run_id",
+      "token_digest"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "deployment_check_policies",
+    "columns": [
+      "app_id",
+      "required_checks",
+      "revision"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "deployment_rebuilds",
+    "columns": [
+      "claim_id",
+      "claim_until",
+      "deployment_id",
+      "expires_at",
+      "id",
+      "review",
+      "started_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "staged_deployment_check_retries",
+    "columns": [
+      "deployment_id",
+      "expires_at",
+      "id",
+      "job_id",
+      "observed_attempt",
+      "reason",
+      "review",
+      "run_attempt",
+      "run_id",
+      "status"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "staged_deployment_policy_grants",
+    "columns": [
+      "deployment_id",
+      "expires_at",
+      "job_id",
+      "run_attempt",
+      "run_id",
+      "token_digest"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "pr_preview_browser_grants",
+    "columns": [
+      "app_id",
+      "deployment_id",
+      "expires_at",
+      "token_digest"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "pr_preview_feedback",
+    "columns": [
+      "commit_sha",
+      "created_at",
+      "created_by",
+      "deployment_id",
+      "id",
+      "note",
+      "path",
+      "resolved_at",
+      "resolved_by",
+      "resolved_commit_sha",
+      "resolved_deployment_id",
+      "root_app_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "unclaimed_accounts",
     "columns": [
       "account_id",
@@ -3497,6 +3602,7 @@
       "egress_allowlist_revision",
       "egress_ports",
       "eviction_priority",
+      "github_ci_gate",
       "github_install_account_id",
       "github_install_binding_id",
       "github_install_id",
@@ -6434,12 +6540,15 @@
       "accepted_at",
       "app_id",
       "attempt_id",
+      "automatic",
+      "automatic_verify_after",
       "deployment_id",
       "environment_id",
       "expected_serving_deployment_id",
       "project_id",
       "request_hash",
-      "scope"
+      "scope",
+      "serving_verification"
     ]
   },
   {
@@ -8771,6 +8880,11 @@
       "last_error",
       "next_attempt_at",
       "processed_at",
+      "production_workflow_delivered_at",
+      "production_workflow_github_id",
+      "production_workflow_repository_id",
+      "production_workflow_run_id",
+      "production_workflow_verification_attempt",
       "status",
       "updated_at"
     ],
@@ -8783,6 +8897,20 @@
       "account_id",
       "installation_id",
       "verified_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "github_ci_release_handoffs",
+    "columns": [
+      "app_id",
+      "branch",
+      "ci_attempt",
+      "ci_run_id",
+      "commit_sha",
+      "deploy_attempt",
+      "deploy_run_id",
+      "repository_id"
     ],
     "kind": "operational"
   },
@@ -8816,6 +8944,7 @@
     "table": "github_deploy_policies",
     "columns": [
       "account_id",
+      "ci_gate",
       "ignored_paths",
       "preview_bot_prs",
       "preview_draft_prs",
@@ -8863,6 +8992,37 @@
     "kind": "account_identity"
   },
   {
+    "table": "github_production_smoke_attempts",
+    "columns": [
+      "deployment_id",
+      "job_id",
+      "run_attempt",
+      "status",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "github_repair_requests",
+    "columns": [
+      "app_id",
+      "attempt_id",
+      "author_id",
+      "author_login",
+      "comment_id",
+      "created_at",
+      "installation_id",
+      "last_notice",
+      "lease_until",
+      "next_attempt_at",
+      "plan",
+      "pr_number",
+      "repository",
+      "repository_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "github_transport_recoveries",
     "columns": [
       "attempts",
@@ -8884,6 +9044,7 @@
       "next_attempt_at",
       "payload",
       "processed_at",
+      "push_ref",
       "received_at",
       "repo_full_name",
       "skip_reason",
@@ -14635,6 +14796,7 @@
       "audience",
       "created_at",
       "expires_at",
+      "github_push",
       "id",
       "issuer_url",
       "jti",
@@ -16482,21 +16644,76 @@
     "kind": "operational"
   },
   {
+    "table": "pr_preview_review_links",
+    "columns": [
+      "app_id",
+      "deployment_id",
+      "expires_at",
+      "path",
+      "revoked_at",
+      "token_digest"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "pr_preview_production_reviews",
+    "columns": [
+      "account_id",
+      "app_id",
+      "binding_id",
+      "candidate_deployment_id",
+      "candidate_revision",
+      "id",
+      "installation_id",
+      "merge_commit_sha",
+      "org_id",
+      "pr_number",
+      "preview_app_id",
+      "preview_browser_check_id",
+      "preview_commit_sha",
+      "preview_deployment_id",
+      "preview_slug",
+      "preview_verified_at",
+      "production_branch",
+      "repository",
+      "repository_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "pr_preview_sets",
     "columns": [
       "account_id",
       "branch_fallback",
       "closed_at",
       "commit_sha",
+      "configuration_preflight",
       "installation_id",
       "member_app_ids",
       "member_pins",
       "member_pins_head",
       "pr_number",
       "repo_full_name",
+      "response_verification",
       "root_app_id",
       "setup_error",
       "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "preview_browser_retries",
+    "columns": [
+      "account_id",
+      "attempt",
+      "expires_at",
+      "id",
+      "installation_id",
+      "review",
+      "root_app_id",
+      "run_id",
+      "selection_sha",
+      "status"
     ],
     "kind": "operational"
   },
@@ -19227,6 +19444,23 @@
     }
   },
   {
+    "table": "promotion_repair_patch_runs",
+    "kind": "operational",
+    "columns": [
+      "app_id",
+      "attempt_id",
+      "created_at",
+      "id",
+      "input",
+      "lease_until",
+      "plan",
+      "publication",
+      "publication_expires_at",
+      "result",
+      "status"
+    ]
+  },
+  {
     "table": "provisioned_static_egress_ips",
     "columns": [
       "account_id",
@@ -19349,6 +19583,22 @@
       "org_id"
     ],
     "kind": "operational"
+  },
+  {
+    "table": "release_automation",
+    "kind": "operational",
+    "columns": [
+      "after_revision",
+      "app_id",
+      "blocker",
+      "deployment_id",
+      "generation",
+      "message",
+      "mode",
+      "next_check_at",
+      "phase",
+      "rollout"
+    ]
   },
   {
     "table": "release_bundles",

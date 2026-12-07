@@ -8921,7 +8921,7 @@ export class AppsService {
     });
   }
   /**
-   * Resolve a connected GitHub branch or commit and review target release configuration without building.
+   * Resolve connected GitHub source and optionally check declared production configuration without building.
    * @returns SourceReviewResponse Immutable source and configuration review, excluding credentials.
    * @throws ApiError
    */

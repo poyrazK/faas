@@ -7,19 +7,31 @@ import (
 )
 
 func isApplyTool(name string) bool {
-	return strings.HasPrefix(name, "gregale_apply_") || name == "gregale_promote_deployment"
+	// Rebuilds use the native saved receipt and its exact watch.
+	return name != applyDeploymentRebuildTool && (strings.HasPrefix(name, "gregale_apply_") || name == "gregale_promote_deployment")
 }
 
-func verificationSchema() map[string]any {
+func verificationSchema(detailed bool) map[string]any {
 	statuses := []string{"required", "pending", "verified", "failed", "blocked", "unknown", "not_required"}
-	return map[string]any{"type": "object", "required": []string{"status", "goal", "checks"}, "additionalProperties": false, "properties": map[string]any{
-		"status": map[string]any{"type": "string", "enum": statuses},
-		"goal":   map[string]any{"type": "string", "enum": []string{"manual_review", "configuration_commit", "scaling_configuration", "restart_processing_and_health", "release_readiness", "worker_generation_residency"}},
-		"checks": map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"criterion", "status", "reason"}, "additionalProperties": false, "properties": map[string]any{
-			"criterion": map[string]any{"type": "string"}, "status": map[string]any{"type": "string", "enum": statuses}, "reason": map[string]any{"type": "string"}, "resource_id": map[string]any{"type": "string"},
-		}}},
-		"next": map[string]any{"$ref": "#/$defs/recovery"}, "checked_at": map[string]any{"type": "string", "format": "date-time"},
-	}}
+	status := map[string]any{"type": "string", "enum": statuses}
+	required := []string{"status", "goal", "checks"}
+	if !detailed {
+		return map[string]any{"type": "object", "required": required,
+			"properties": map[string]any{"status": status, "next": map[string]any{"type": "object", "required": []string{"action"}}}}
+	}
+	props := map[string]any{
+		"status": status,
+		"goal": map[string]any{"type": "string",
+			"enum": []string{"manual_review", "configuration_commit", "scaling_configuration", "restart_processing_and_health", "release_readiness", "worker_generation_residency", "comparison_predecessor_restoration", "comparison_canary_advancement"}},
+		"checks": map[string]any{"type": "array", "items": map[string]any{
+			"type": "object", "required": []string{"criterion", "status", "reason"}, "additionalProperties": false,
+			"properties": map[string]any{
+				"criterion": map[string]any{"type": "string"}, "status": status, "reason": map[string]any{"type": "string"}, "resource_id": map[string]any{"type": "string"},
+			}}},
+		"next":       map[string]any{"$ref": "#/$defs/recovery"},
+		"checked_at": map[string]any{"type": "string", "format": "date-time"},
+	}
+	return map[string]any{"type": "object", "required": required, "additionalProperties": false, "properties": props}
 }
 
 func deploymentSchema() map[string]any {
@@ -29,7 +41,7 @@ func deploymentSchema() map[string]any {
 	}, "additionalProperties": true}
 }
 
-func strengthenResultSchema(name string, schema map[string]any) {
+func strengthenResultSchema(name string, schema map[string]any, detailed bool) {
 	props := schema["properties"].(map[string]any)
 	require := func(keys ...string) { schema["required"] = append(stringSchemaList(schema["required"]), keys...) }
 	if isApplyTool(name) || name == "gregale_get_plan" || name == "gregale_verify_plan" {
@@ -90,17 +102,26 @@ func strengthenResultSchema(name string, schema map[string]any) {
 	}
 	if mode := paginationMode(name); mode != "" {
 		require("items", "pagination")
-		props["pagination"] = paginationSchema(mode)
-		props["items"] = map[string]any{"type": "array", "items": inventoryItemSchema(name)}
+		props["pagination"] = paginationSchema(mode, detailed)
+		props["items"] = map[string]any{"type": "array", "items": inventoryItemSchema(name, detailed)}
 	}
 }
 
-func inventoryItemSchema(name string) map[string]any {
+func inventoryItemSchema(name string, detailed bool) map[string]any {
 	if name == "gregale_list_app_deployments" || name == "gregale_list_deployments" {
 		return deploymentSchema()
 	}
 	if name == "gregale_list_plans" {
-		return toolSuccessSchema("gregale_get_plan")
+		if detailed {
+			return toolSuccessSchema("gregale_get_plan", true)
+		}
+		return map[string]any{
+			"type": "object", "required": []string{"schema_version", "plan_id", "action", "status", "expires_at", "recovery", "verification"},
+			"properties": map[string]any{
+				"plan_id": map[string]any{"type": "string"},
+				"status":  map[string]any{"type": "string", "enum": planStatuses},
+			},
+		}
 	}
 	keys := []string{"id"}
 	switch name {
@@ -132,13 +153,17 @@ func paginationMode(name string) string {
 	return ""
 }
 
-func paginationSchema(mode string) map[string]any {
+func paginationSchema(mode string, detailed bool) map[string]any {
 	next, kind := "next_offset", "integer"
 	if mode == "before" {
 		next, kind = "next_before", "string"
 	}
 	props := map[string]any{"mode": map[string]any{"type": "string", "const": mode}, "has_more": map[string]any{"type": "boolean"}}
 	out := map[string]any{"type": "object", "required": []string{"mode", "has_more"}, "properties": props, "additionalProperties": false}
+	if !detailed && mode != "none" {
+		props[next] = map[string]any{"type": kind}
+		return out
+	}
 	if mode == "none" {
 		props["has_more"] = map[string]any{"type": "boolean", "const": false}
 	} else {

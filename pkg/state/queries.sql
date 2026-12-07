@@ -3803,8 +3803,8 @@ order by p.account_id, p.install_id;
 -- Returns the full row (with created_at server-stamped).
 insert into oidc_exchanged_tokens
     (id, account_id, token_hash, expires_at, issuer_url, subject,
-     audience, jti, scopes, app_id)
-values (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, sqlc.narg(app_id)::uuid)
+     audience, jti, scopes, app_id, github_push)
+values (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, sqlc.narg(app_id)::uuid, sqlc.narg(github_push)::jsonb)
 returning id, account_id, token_hash, expires_at, issuer_url,
           subject, audience, coalesce(jti, '') as jti, scopes,
           created_at;
@@ -3815,7 +3815,7 @@ returning id, account_id, token_hash, expires_at, issuer_url,
 -- MemStore mirror in pkg/state/memstore.go lazy-deletes instead.
 select id, account_id, token_hash, expires_at, issuer_url, subject,
        audience, coalesce(jti, '') as jti, scopes, created_at,
-       coalesce(app_id::text, '')::text as app_id
+       coalesce(app_id::text, '')::text as app_id, github_push
 from oidc_exchanged_tokens
 where token_hash = $1
   and expires_at > now();
@@ -5092,12 +5092,12 @@ INSERT INTO debug_regression_observations (
     app_id, deployment_id, route,
     p95_ms, p95_base_ms, affected_count,
     regression_factor, state, first_detected_at, last_detected_at, suspected_dependency,
-    kind, error_rate_pct, error_rate_base_pct, error_count
+    kind, error_rate_pct, error_rate_base_pct, error_count, incident_context
 ) VALUES (
     $1, $2, $3,
     $4, $5, $6,
     $7, 'active', now(), now(), $8::jsonb,
-    $9, $10, $11, $12
+    $9, $10, $11, $12, $13::jsonb
 )
 ON CONFLICT (app_id, deployment_id, route) DO UPDATE SET
     p95_ms            = EXCLUDED.p95_ms,
@@ -5109,6 +5109,7 @@ ON CONFLICT (app_id, deployment_id, route) DO UPDATE SET
     error_rate_pct      = EXCLUDED.error_rate_pct,
     error_rate_base_pct = EXCLUDED.error_rate_base_pct,
     error_count         = EXCLUDED.error_count,
+    incident_context    = EXCLUDED.incident_context,
     -- Keep the last known suspect when a pass could not compute one.
     suspected_dependency = COALESCE(EXCLUDED.suspected_dependency, debug_regression_observations.suspected_dependency),
     first_detected_at = CASE
@@ -5155,11 +5156,23 @@ SELECT app_id, deployment_id, route,
        p95_ms, p95_base_ms, affected_count,
        regression_factor, first_detected_at, last_detected_at,
        state, acknowledged_at, dismissed_until, resolved_at, suspected_dependency,
-       kind, error_rate_pct, error_rate_base_pct, error_count, review_version
+       kind, error_rate_pct, error_rate_base_pct, error_count, review_version, incident_context
 FROM debug_regression_observations
 WHERE app_id = $1
   AND deployment_id = $2
   AND route = $3;
+
+-- name: ReadDebugRegressionIncident :one
+SELECT * FROM debug_regression_incidents WHERE id = $1;
+
+-- name: RecordDebugRegressionIncidentRepair :execrows
+-- Keep the newest reviewed draft associated with the incident. Reapplying
+-- the same receipt is safe after a lost response.
+UPDATE debug_regression_incidents
+SET evidence = jsonb_set(evidence, '{repair}', sqlc.arg(repair)::jsonb)
+WHERE id = sqlc.arg(incident_id)::uuid AND app_id = sqlc.arg(app_id)::uuid
+  AND (coalesce((evidence->'repair'->>'pr_number')::integer, 0) < sqlc.arg(pr_number)::integer
+       OR evidence->'repair' = sqlc.arg(repair)::jsonb);
 
 -- name: ListActiveRegressionsByApp :many
 -- Dashboard + GET /v1/apps/{slug}/debug/regressions read pattern.
@@ -5211,7 +5224,7 @@ RETURNING app_id, deployment_id, route,
           p95_ms, p95_base_ms, affected_count,
           regression_factor, first_detected_at, last_detected_at,
           state, acknowledged_at, dismissed_until, resolved_at, suspected_dependency,
-          kind, error_rate_pct, error_rate_base_pct, error_count, review_version;
+          kind, error_rate_pct, error_rate_base_pct, error_count, review_version, incident_context;
 
 -- name: ResolveStaleRegressionObservations :many
 -- A detector pass that no longer sees a regression resolves the previous
@@ -5226,7 +5239,7 @@ RETURNING app_id, deployment_id, route,
           p95_ms, p95_base_ms, affected_count,
           regression_factor, first_detected_at, last_detected_at,
           state, acknowledged_at, dismissed_until, resolved_at, suspected_dependency,
-          kind, error_rate_pct, error_rate_base_pct, error_count, review_version;
+          kind, error_rate_pct, error_rate_base_pct, error_count, review_version, incident_context;
 
 -- name: ResolveRegressionObservationsNotSeenSince :many
 -- An app's complete detector pass reconfirms every regression it still sees
@@ -5253,7 +5266,7 @@ RETURNING app_id, deployment_id, route,
           p95_ms, p95_base_ms, affected_count,
           regression_factor, first_detected_at, last_detected_at,
           state, acknowledged_at, dismissed_until, resolved_at, suspected_dependency,
-          kind, error_rate_pct, error_rate_base_pct, error_count, review_version;
+          kind, error_rate_pct, error_rate_base_pct, error_count, review_version, incident_context;
 
 -- name: ListDeploymentsForCompare :many
 -- Backs the dashboard compare panel's two `<select>` dropdowns: "pick
@@ -25526,6 +25539,8 @@ WHERE (id=sqlc.arg(deployment_id)::uuid AND status='live' AND traffic_percent=0 
 -- name: ReadRuntimeUpgradeEligibleFailureFallback :one
 SELECT d.id FROM deployments d WHERE d.app_id=sqlc.arg(app_id)::uuid AND d.id<>sqlc.arg(failed_id)::uuid
  AND d.scope=sqlc.arg(scope)::text AND d.status='live' AND d.deleted_at IS NULL
+ AND NOT EXISTS (SELECT 1 FROM jsonb_each(coalesce(d.stage_state->'staged_preview_route_checks', '{}'::jsonb)) c
+  WHERE c.value->'result'->>'status' IS DISTINCT FROM 'passed')
  AND (NOT EXISTS(SELECT 1 FROM deployment_runtime_upgrade_targets t WHERE t.deployment_id=d.id)
   OR EXISTS(SELECT 1 FROM deployment_runtime_upgrade_cutovers c JOIN deployment_runtime_upgrade_acceptances a ON a.deployment_id=c.deployment_id
    JOIN deployment_runtime_upgrade_targets t ON t.deployment_id=c.deployment_id
@@ -30646,7 +30661,7 @@ WHERE h.source_id=sqlc.arg(source_id)::uuid AND h.release_set_id=sqlc.arg(releas
 
 -- name: ReadDeploymentPromotionReceipt :one
 SELECT r.attempt_id, r.request_hash, r.deployment_id::text AS deployment_id,
- r.expected_serving_deployment_id, r.scope, r.project_id, r.environment_id, r.accepted_at
+ r.expected_serving_deployment_id, r.scope, r.project_id, r.environment_id, r.accepted_at, r.serving_verification, r.automatic
 FROM deployment_promotion_receipts r JOIN apps a ON a.id=r.app_id
 WHERE r.app_id=sqlc.arg(app_id)::text::uuid AND r.attempt_id=sqlc.arg(attempt_id)
  AND a.status <> 'deleted'
@@ -30656,9 +30671,22 @@ WHERE r.app_id=sqlc.arg(app_id)::text::uuid AND r.attempt_id=sqlc.arg(attempt_id
 
 -- name: InsertDeploymentPromotionReceipt :exec
 INSERT INTO deployment_promotion_receipts(app_id,attempt_id,request_hash,deployment_id,
- expected_serving_deployment_id,scope,project_id,environment_id)
+ expected_serving_deployment_id,scope,project_id,environment_id,automatic)
 VALUES(sqlc.arg(app_id)::text::uuid,sqlc.arg(attempt_id),sqlc.arg(request_hash),
- sqlc.arg(deployment_id)::text::uuid,sqlc.arg(expected_serving_deployment_id),sqlc.arg(scope),sqlc.arg(project_id),sqlc.arg(environment_id));
+ sqlc.arg(deployment_id)::text::uuid,sqlc.arg(expected_serving_deployment_id),sqlc.arg(scope),sqlc.arg(project_id),sqlc.arg(environment_id),sqlc.arg(automatic));
+
+-- name: LatestDefaultDeploymentPromotionAttempt :one
+SELECT attempt_id FROM deployment_promotion_receipts
+WHERE deployment_id = sqlc.arg(deployment_id)::text::uuid
+  AND app_id = sqlc.arg(app_id)::text::uuid AND scope = 'default'
+ORDER BY accepted_at DESC, attempt_id DESC LIMIT 1;
+
+-- name: SavePromotionServingVerification :one
+UPDATE deployment_promotion_receipts
+SET serving_verification = jsonb_set(coalesce(serving_verification, '{}'::jsonb), array[sqlc.arg(proof_key)::text],
+  coalesce(serving_verification->(sqlc.arg(proof_key)::text), sqlc.arg(evidence)::jsonb))
+WHERE app_id = sqlc.arg(app_id)::text::uuid AND attempt_id = sqlc.arg(attempt_id) AND request_hash = sqlc.arg(request_hash)
+RETURNING (serving_verification->(sqlc.arg(proof_key)::text))::jsonb AS retained_evidence;
 
 -- name: ReadServiceAbortReceipt :one
 SELECT (r.data->'service_abort_receipt')::jsonb AS receipt
@@ -31760,3 +31788,97 @@ SELECT count(*)::bigint FROM invocations
    AND state IN ('failed', 'dead_letter')
    AND coalesce(completed_at, created_at) >= sqlc.arg(since)::timestamptz
    AND (sqlc.narg(source)::text IS NULL OR source = sqlc.narg(source)::text);
+
+-- name: StampComparisonCanaryAttempt :exec
+UPDATE deployments
+SET stage_state = jsonb_set(stage_state, '{comparison_canary_attempt}', to_jsonb(sqlc.arg(attempt_id)::text))
+WHERE id = sqlc.arg(id)::uuid;
+
+-- name: SaveComparisonCanaryCheck :execrows
+UPDATE deployment_promotion_receipts
+SET serving_verification = CASE WHEN sqlc.narg(proof)::jsonb IS NULL THEN serving_verification
+         ELSE jsonb_set(serving_verification, '{comparison_canary}', sqlc.narg(proof)::jsonb) END,
+    incident_repair_verify_after = CASE WHEN sqlc.arg(finished)::boolean THEN NULL ELSE clock_timestamp() + interval '5 seconds' END
+WHERE app_id = sqlc.arg(app_id)::uuid AND attempt_id = sqlc.arg(attempt_id)
+  AND incident_repair_verify_after = sqlc.arg(lease_until)::timestamptz
+  AND incident_repair_verify_after > clock_timestamp()
+  AND incident_repair_check->'target'->>'rollout' = 'balanced';
+
+-- name: InitComparisonCanaryCheck :exec
+UPDATE deployment_promotion_receipts
+SET serving_verification = jsonb_set(serving_verification, '{comparison_canary}', '{"status":"pending"}'::jsonb)
+WHERE app_id = sqlc.arg(app_id)::uuid AND attempt_id = sqlc.arg(attempt_id);
+
+-- name: ReadGitHubProductionCheckSnapshot :one
+select d.app_id::text AS app_id, a.account_id::text AS account_id, a.slug, a.github_repo_full_name, d.github_installation_id,
+       d.commit_sha, d.revision, d.status, d.rollout_state, d.canary_step, d.canary_total_steps, d.traffic_percent,
+       d.rollout_decision, d.rollout_completed_at, d.rollout_aborted_at,
+       coalesce(d.stage_state->>'staged_predecessor_deployment_id', '')::text AS staged_predecessor_id,
+       coalesce((select live.id::text from deployments live
+                 where live.app_id=d.app_id and live.scope=d.scope and live.status='live' and live.traffic_percent=100
+                 limit 1), '')::text AS serving_deployment_id,
+       exists (select 1 from deployments other
+               where other.app_id=d.app_id and other.scope=d.scope and other.revision>d.revision) AS newer_exists,
+       receipt.accepted_at, (receipt.serving_verification->'production')::jsonb AS production_proof, receipt.serving_verification, receipt.incident_repair_check,
+       coalesce(receipt.expected_serving_deployment_id, '') AS accepted_predecessor_id, coalesce(run.check_run_id, 0) AS check_run_id,
+       coalesce(receipt.attempt_id, '') AS attempt_id, saved.finished_at AS saved_preview_aborted_at,
+       coalesce(receipt.production_check_path, '')::text AS production_check_path,
+       coalesce(d.stage_state->'staged_verification_workflow' = 'true'::jsonb, false)::boolean AS workflow_opted_in,
+       coalesce(outbox.status, '') AS outbox_status, outbox.production_workflow_delivered_at,
+       coalesce(outbox.production_workflow_run_id, 0) AS workflow_run_id, smoke.attempts
+from deployments d
+join apps a on a.id=d.app_id
+join github_installations i on i.account_id=a.account_id and i.installation_id=d.github_installation_id
+left join lateral (
+    select r.attempt_id, r.accepted_at, r.serving_verification, r.incident_repair_check,
+           r.expected_serving_deployment_id, r.production_check_path from deployment_promotion_receipts r
+    where r.app_id=d.app_id and r.deployment_id=d.id and r.scope=d.scope
+    order by r.accepted_at desc, r.attempt_id desc limit 1
+) receipt on true
+left join saved_preview_rollout_transitions saved on saved.app_id=d.app_id
+    and saved.attempt_id=receipt.attempt_id and saved.rollout_state='aborted'
+left join github_check_runs run on run.repo_full_name=a.github_repo_full_name
+    and run.commit_sha=d.commit_sha and run.check_name=sqlc.arg(check_name)
+left join github_check_updates outbox on outbox.deployment_id=d.id
+left join lateral (
+    select jsonb_agg(jsonb_build_object('status', s.status, 'run_attempt', s.run_attempt,
+               'job_id', s.job_id::text, 'updated_at', s.updated_at) order by s.run_attempt desc) attempts
+    from (select status, run_attempt, job_id, updated_at
+          from github_production_smoke_attempts where deployment_id=d.id
+          order by run_attempt desc limit 20) s
+) smoke on outbox.production_workflow_run_id is not null
+where d.id=sqlc.arg(deployment_id)::uuid and d.scope='default' and d.kind='github'
+  and coalesce(d.stage_state->>'staged_response_path','')<>''
+  and d.github_installation_id=a.github_install_id
+  and d.github_source_ref=a.github_production_branch
+  and lower(d.source_url)=lower('github://' || a.github_repo_full_name || '@' || d.commit_sha)
+  and a.status<>'deleted' and coalesce(a.preview_of_slug,'')='' and a.type='app'
+  and a.visibility='public' and a.app_protocol<>'grpc' and a.workload_class not in ('worker','job')
+  and coalesce(a.manifest->>'execution_mode','') not in ('worker','job');
+
+-- name: LockComparisonCanaryAbortTraffic :many
+SELECT id::text AS deployment_id, traffic_percent
+FROM deployments
+WHERE app_id = sqlc.arg(app_id)::uuid AND scope = 'default'
+  AND status = 'live' AND traffic_percent > 0
+ORDER BY id
+FOR UPDATE;
+
+-- name: RecordComparisonCanaryAbort :execrows
+UPDATE deployment_promotion_receipts
+SET serving_verification = jsonb_set(serving_verification, '{comparison_abort}', sqlc.arg(receipt)::jsonb),
+    incident_repair_verify_after = case when serving_verification ? 'staged_preview_check_id' then null else clock_timestamp() end,
+    production_verify_after = case when serving_verification ? 'staged_preview_check_id' then clock_timestamp() else production_verify_after end
+WHERE app_id = sqlc.arg(app_id)::uuid AND attempt_id = sqlc.arg(attempt_id)
+  AND deployment_id = sqlc.arg(deployment_id)::uuid
+  AND serving_verification->'comparison_abort' IS NULL;
+
+-- name: RecordComparisonCanaryAdvance :execrows
+UPDATE deployment_promotion_receipts
+SET serving_verification = jsonb_set(
+    serving_verification, '{comparison_advances}',
+    coalesce(serving_verification->'comparison_advances', '[]'::jsonb) || jsonb_build_array(sqlc.arg(receipt)::jsonb))
+WHERE app_id = sqlc.arg(app_id)::uuid AND attempt_id = sqlc.arg(attempt_id)
+  AND deployment_id = sqlc.arg(deployment_id)::uuid
+  AND NOT (coalesce(serving_verification->'comparison_advances', '[]'::jsonb) @>
+           jsonb_build_array(jsonb_build_object('step', sqlc.arg(step)::integer)));

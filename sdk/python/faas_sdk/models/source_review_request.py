@@ -20,6 +20,8 @@ class SourceReviewRequest:
     """GitHub branch or full lowercase commit SHA; use the commit SHA for tags."""
     environment: str | Unset = UNSET
     """Registered target environment; omitted selects default."""
+    check_configuration: bool | Unset = UNSET
+    """Check declared production secrets and managed PostgreSQL bindings from the full commit SHA in ref."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -28,6 +30,8 @@ class SourceReviewRequest:
         ref = self.ref
 
         environment = self.environment
+
+        check_configuration = self.check_configuration
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -39,6 +43,8 @@ class SourceReviewRequest:
         )
         if environment is not UNSET:
             field_dict["environment"] = environment
+        if check_configuration is not UNSET:
+            field_dict["check_configuration"] = check_configuration
 
         return field_dict
 
@@ -51,10 +57,13 @@ class SourceReviewRequest:
 
         environment = d.pop("environment", UNSET)
 
+        check_configuration = d.pop("check_configuration", UNSET)
+
         source_review_request = cls(
             repo=repo,
             ref=ref,
             environment=environment,
+            check_configuration=check_configuration,
         )
 
         source_review_request.additional_properties = d

@@ -28,6 +28,7 @@ func TestHostedUploadApprovalWindow(t *testing.T) {
 		{name: "new app created before approval"},
 		{name: "new app linked by the CLI before approval"},
 		{name: "restart while awaiting approval", restart: true},
+		{name: "first deploy resumes approval after restart", restart: true},
 		{name: "restart after commit before receipt", restart: true},
 		{name: "restart at the approval deadline", restart: true, code: "invalid_plan"},
 		{name: "restart with changed source", restart: true, code: "source_changed"},
@@ -160,15 +161,26 @@ func testHostedUploadApprovalWindow(t *testing.T, scenario, wantCode string, res
 	manager, cs, closeConnection := connectUploadApprovalTest(t, client, opts)
 	defer func() { closeConnection() }()
 
-	plan := callTool(t, ctx, cs, "gregale_plan_upload_deploy", map[string]any{
+	firstDeploy := scenario == "first deploy resumes approval after restart"
+	planArgs := map[string]any{
 		"app": "alpha", "reason": "verify an approved upload",
 		"files": []inlineFile{{Path: "main.py", Content: "from fastapi import FastAPI\napp = FastAPI()\n"}},
-	}, false)
+	}
+	if firstDeploy {
+		planArgs["first_deploy"] = true
+	}
+	plan := callTool(t, ctx, cs, "gregale_plan_upload_deploy", planArgs, false)
 	id := planID(t, plan)
 	args := applyArgs{PlanID: id}
+	apply := func(wantError bool) map[string]json.RawMessage {
+		if firstDeploy {
+			return callTool(t, ctx, cs, continueFirstDeployTool, firstDeployArgs{PlanID: id, Apply: true, Path: verifyPath}, wantError)
+		}
+		return callTool(t, ctx, cs, "gregale_apply_upload_deploy", args, wantError)
+	}
 	// Open the native approval near the end of the initial plan window.
 	time.Sleep(14 * time.Minute)
-	first := callTool(t, ctx, cs, "gregale_apply_upload_deploy", args, true)
+	first := apply(true)
 	if toolCode(t, first) != api.CodeApprovalRequired {
 		t.Fatalf("first apply = %v", first)
 	}
@@ -282,7 +294,7 @@ func testHostedUploadApprovalWindow(t *testing.T, scenario, wantCode string, res
 	if scenario == "restart after commit before receipt" {
 		wantAttempts = 1
 	} else {
-		pending := callTool(t, ctx, cs, "gregale_apply_upload_deploy", args, true)
+		pending := apply(true)
 		var original, returned api.AgentApprovalPendingInfo
 		if json.Unmarshal(first["approval"], &original) != nil || json.Unmarshal(pending["approval"], &returned) != nil ||
 			toolCode(t, pending) != api.CodeApprovalRequired || attempts != 1 || returned.ID != original.ID ||
@@ -322,10 +334,13 @@ func testHostedUploadApprovalWindow(t *testing.T, scenario, wantCode string, res
 		return
 	}
 	for range 2 {
-		accepted := callTool(t, ctx, cs, "gregale_apply_upload_deploy", args, false)
+		accepted := apply(false)
 		var dep api.DeploymentResponse
 		if err := json.Unmarshal(accepted["deployment"], &dep); err != nil || dep.ID != applicationResponseDeploymentID {
 			t.Fatalf("apply returned the wrong release: %+v (%v)", dep, err)
+		}
+		if firstDeploy && (string(accepted["verified"]) != "true" || !strings.Contains(string(accepted["verification"]), applicationResponseDeploymentID)) {
+			t.Fatalf("first deploy did not verify the approved release: %v", accepted)
 		}
 	}
 	verified := callTool(t, ctx, cs, "gregale_verify_application_response", map[string]any{

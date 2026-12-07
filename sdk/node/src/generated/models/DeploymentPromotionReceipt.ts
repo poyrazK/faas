@@ -2,8 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { PromotionServingVerifications } from './PromotionServingVerifications.js';
 /**
- * Immutable acceptance of an original guarded 100 percent traffic promotion; current traffic and health are separate.
+ * Immutable acceptance of a guarded 100 percent traffic promotion with optional timestamped serving verification.
  */
 export type DeploymentPromotionReceipt = {
   attempt_id: string;
@@ -18,5 +19,10 @@ export type DeploymentPromotionReceipt = {
   project_id?: string;
   environment_id?: string;
   accepted_at: string;
+  /**
+   * The app policy authorized this promotion.
+   */
+  automatic?: boolean;
+  serving_verification?: PromotionServingVerifications;
 };
 

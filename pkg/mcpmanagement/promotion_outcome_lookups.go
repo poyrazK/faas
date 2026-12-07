@@ -2,13 +2,11 @@ package mcpmanagement
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
-	"github.com/google/uuid"
 	"reflect"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -27,9 +25,12 @@ func validPromotionOutcomeLookup(ref promotionOutcomeLookup) bool {
 	return api.ValidDeploymentAttemptID(ref.AttemptID) && validOutcomeHash(ref.RequestHash) && validOutcomeHash(ref.ArtifactHash) && validOutcomeHash(ref.Binding) && validateSegment(ref.CandidateID, "deployment_id") == nil && (ref.ExpectedServingID == "" || validateSegment(ref.ExpectedServingID, "deployment_id") == nil)
 }
 func promotionRequest(p *releasePlan) api.UpdateDeploymentTrafficRequest {
-	request := api.UpdateDeploymentTrafficRequest{TrafficPercent: 100, ExpectedServingDeploymentID: &p.ExpectedCurrentID}
-	if p.EnvironmentID != "" {
+	request := api.UpdateDeploymentTrafficRequest{TrafficPercent: 100, ExpectedServingDeploymentID: &p.ExpectedCurrentID, StagedPreviewRoute: p.StagedPreviewRoute}
+	if p.EnvironmentID != "" || p.PullRequestURL != "" {
 		request.ExpectedReview = p.result.StagedReview
+	}
+	if p.AsyncRepairVerification {
+		request.SetQueuedRepair(p.RepairVerification)
 	}
 	return request
 }
@@ -51,11 +52,11 @@ func (m *management) preparePromotionOutcome(ctx context.Context, p *releasePlan
 		if p.promotionAttempted {
 			return ctx, nil
 		}
-		var raw [16]byte
-		if _, err := rand.Read(raw[:]); err != nil {
+		attempt, err := api.NewDeploymentPromotionAttemptID()
+		if err != nil {
 			return nil, err
 		}
-		ref = promotionOutcomeLookup{AttemptID: hex.EncodeToString(raw[:]), RequestHash: hash, ArtifactHash: planArtifactHash(p), Binding: deploymentOutcomeBinding(recordAction(p)), CandidateID: p.result.ID, ExpectedServingID: p.ExpectedCurrentID}
+		ref = promotionOutcomeLookup{AttemptID: attempt, RequestHash: hash, ArtifactHash: planArtifactHash(p), Binding: deploymentOutcomeBinding(recordAction(p)), CandidateID: p.result.ID, ExpectedServingID: p.ExpectedCurrentID}
 		m.promotionOutcomes[p.ID] = ref
 	}
 	if !validPromotionOutcomeLookup(ref) || ref.Binding != deploymentOutcomeBinding(recordAction(p)) || ref.RequestHash != hash || ref.CandidateID != p.result.ID || ref.ExpectedServingID != p.ExpectedCurrentID || ref.ArtifactHash != planArtifactHash(p) {
@@ -125,6 +126,11 @@ func (m *management) readPromotionOutcome(ctx context.Context, entry actionRecor
 	if d.ID != ref.CandidateID || !deploymentOutcomeMatches(entry, deploymentOutcomeLookup{ArtifactHash: ref.ArtifactHash}, d) {
 		out.Reason = "receipt_unverified"
 		return
+	}
+	out.ServingVerification = receipt.ServingVerification
+	if receipt.Scope == api.DefaultEnvScope && m.opts.AllowWrites {
+		resume := productionVerificationReference(entry.App, ref.AttemptID, false)
+		out.ResumeProductionVerification = &resume
 	}
 	out.Outcome = "verified_receipt"
 	out.Receipt = &actionReceipt{DeploymentID: ref.CandidateID}

@@ -1,0 +1,120 @@
+package deploymentrebuild
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apihostingreceipt"
+	"github.com/onebox-faas/faas/pkg/frameworkprofile"
+	"github.com/onebox-faas/faas/pkg/state"
+)
+
+func TestWatchUsesRecordedBuildAndExactEvidence(t *testing.T) {
+	const (
+		originalID = "10000000-0000-4000-8000-000000000000"
+		rebuildID  = "20000000-0000-4000-8000-000000000000"
+		builtID    = "30000000-0000-4000-8000-000000000000"
+		buildID    = "40000000-0000-4000-8000-000000000000"
+		appID      = "50000000-0000-4000-8000-000000000000"
+		newerID    = "60000000-0000-4000-8000-000000000000"
+	)
+	sha := strings.Repeat("a", 40)
+	r := api.DeploymentRebuild{ID: rebuildID, App: "fastapi", CommitSHA: sha, ProbePath: "/catalog",
+		PredecessorID: originalID, BuildID: buildID, DeploymentID: builtID, Status: "accepted", BuildStatus: "running",
+		DeploymentRebuildSource: api.DeploymentRebuildSource{OriginalDeploymentID: originalID, CacheMode: "bypass"}}
+	stages, err := json.Marshal(state.StageState{Current: state.StageImageBuild, Rebuild: &r.DeploymentRebuildSource,
+		StagedResponsePath: r.ProbePath, StagedPredecessorID: originalID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := api.DeploymentResponse{AppID: appID, ID: builtID, BuildID: buildID, Scope: api.DefaultEnvScope,
+		CommitSHA: sha, Kind: "github", Status: "building", StageState: stages}
+	receiptPath := "/v1/deployments/" + originalID + "/rebuilds/" + rebuildID
+	candidatePath := "/v1/deployments/" + builtID
+	logs := "event: log\ndata: {\"line\":\"build step: npm ci\"}\n\n" +
+		"event: log\ndata: {\"line\":\"#3 [4/5] RUN npm ci\\n#7 [5/5] COPY app /app\\n#3 ERROR: install failed\"}\n\n" +
+		"event: end\ndata: {}\n\n"
+	timeline := api.ReleaseTimeline{App: r.App, CommitSHA: sha, DeploymentID: builtID, Phase: "staged", Scope: api.DefaultEnvScope,
+		Evidence: &api.ReleaseEvidence{AppID: appID,
+			Staging: &api.ReleaseStagingEvidence{Path: r.ProbePath, Status: "verified", HTTPStatus: 200}}}
+	reads := make(map[string]int)
+	client := api.NewClient("https://api.gregale.dev", "fixture").WrapTransport(func(http.RoundTripper) http.RoundTripper {
+		return rebuildTransport(func(req *http.Request) (*http.Response, error) {
+			if req.Method != http.MethodGet {
+				t.Fatalf("observing a rebuild sent a write: %s", req.Method)
+			}
+			reads[req.URL.Path]++
+			var data any
+			switch req.URL.Path {
+			case receiptPath:
+				data = r
+			case candidatePath:
+				data = d
+			case candidatePath + "/logs":
+				if req.URL.Query().Get("follow") != "0" || req.URL.Query().Get("limit") != "80" {
+					t.Fatalf("logs were not bounded: %s", req.URL)
+				}
+				return testResponse(logs, "text/event-stream"), nil
+			case candidatePath + "/timeline":
+				data = timeline
+			default:
+				t.Fatalf("watch used a different target: %s", req.URL.Path)
+			}
+			body, _ := json.Marshal(data)
+			return testResponse(string(body), "application/json"), nil
+		})
+	})
+	read := func(previous *Watch) (Watch, error) {
+		return Read(t.Context(), client, appID, originalID, rebuildID, client.BaseURL(), previous)
+	}
+	active, err := read(nil)
+	if err != nil || active.Observation.Step != "npm ci" || active.Observation.Phase != "building" || active.Observation.Terminal {
+		t.Fatalf("build progress: %+v (%v)", active, err)
+	}
+	d.Status, r.BuildStatus = "failed", "failed"
+	failed, err := read(&active)
+	if err != nil || !failed.Observation.Terminal || failed.Observation.FailedStep != "[4/5] RUN npm ci" {
+		t.Fatalf("wrong failing vertex: %+v (%v)", failed, err)
+	}
+	nativeProof := func(deployment string) json.RawMessage {
+		raw, err := apihostingreceipt.Encode(apihostingreceipt.Receipt{
+			SchemaVersion: apihostingreceipt.SchemaVersion, AppID: appID, DeploymentID: builtID,
+			Profile: frameworkprofile.Profile{Version: frameworkprofile.Version},
+			Smoke: apihostingreceipt.SmokeResult{Status: apihostingreceipt.SmokeVerified, Path: r.ProbePath, DeploymentID: deployment,
+				StatusCode: 200, Verification: apihostingreceipt.VerificationHTTPHealth, Authentication: apihostingreceipt.AuthenticationPlatformChallenge},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	d.Status, r.BuildStatus = "live", "succeeded"
+	d.APIHostingReceipt = nativeProof(newerID)
+	checking, err := read(&active)
+	if err != nil || checking.Observation.Terminal || checking.Observation.HTTPCheck != nil || reads[candidatePath+"/timeline"] != 0 {
+		t.Fatalf("an HTTP result from another deployment became proof: %+v (%v)", checking, err)
+	}
+	d.APIHostingReceipt = nativeProof(builtID)
+	verified, err := read(&active)
+	if err != nil || verified.Observation.Phase != "verified" || verified.Observation.HTTPCheck == nil ||
+		verified.Observation.HTTPCheck.DeploymentID != builtID || verified.Observation.HTTPCheck.HTTPStatus != 200 {
+		t.Fatalf("exact proof was missing: %+v (%v)", verified, err)
+	}
+	r.DeploymentID = newerID
+	if _, err := read(&active); !errors.Is(err, ErrIdentity) {
+		t.Fatalf("a receipt changed target without a fence: %v", err)
+	}
+}
+
+type rebuildTransport func(*http.Request) (*http.Response, error)
+
+func (f rebuildTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func testResponse(body, contentType string) *http.Response {
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {contentType}}, ContentLength: int64(len(body)), Body: io.NopCloser(strings.NewReader(body))}
+}

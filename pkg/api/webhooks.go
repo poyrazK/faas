@@ -126,7 +126,7 @@ var AllowedAppWebhookEvents = []string{
 	"app.parked", "app.woken",
 	"app.health.changed",
 	"deployment.live", "deployment.failed",
-	"rollout.completed", "rollout.aborted",
+	"rollout.completed", "rollout.aborted", RolloutOutcomeRecordedWebhookEvent, RolloutInvestigationReadyWebhookEvent,
 	"job.finished",
 	"operation.finished",
 	"usage_statement.finalized",
