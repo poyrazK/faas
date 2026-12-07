@@ -25698,6 +25698,20 @@ $$;
 
 
 --
+-- Name: notify_sandbox_session_claimable(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.notify_sandbox_session_claimable() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    PERFORM pg_notify('sandbox_session_claimable', '');
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: notify_tenant_surface_changed(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -26132,6 +26146,7 @@ DECLARE part_checksum jsonb := r #> '{multipart,checksum_sha256}';
         object_size bigint;
 BEGIN
  IF octet_length(r::text)>32768 THEN RETURN false; END IF;
+ IF r ? 'job_artifact' THEN RETURN valid_object_job_artifact_url_request(r); END IF;
  IF r ? 'single_use_download' THEN
   IF r->'single_use_download' IS DISTINCT FROM 'true'::jsonb OR
    NOT (r ?& ARRAY['part_number','download_part']) OR
@@ -35353,6 +35368,27 @@ BEGIN
   valid_object_event_write_protection(jsonb_build_object('enabled',true,'captured_at','2026-01-01T00:00:00Z','requested',r->'protection')),false);
 EXCEPTION WHEN OTHERS THEN RETURN false;
 END $$;
+
+
+--
+-- Name: valid_object_job_artifact_url_request(jsonb); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.valid_object_job_artifact_url_request(r jsonb) RETURNS boolean
+    LANGUAGE plpgsql IMMUTABLE STRICT
+    AS $_$
+DECLARE job_artifact jsonb := r->'job_artifact';
+BEGIN
+ IF r->>'method' IS DISTINCT FROM 'GET' OR
+   jsonb_typeof(job_artifact) IS DISTINCT FROM 'object' OR job_artifact-ARRAY['size_bytes','sha256']<>'{}'::jsonb OR
+   jsonb_typeof(job_artifact->'size_bytes') IS DISTINCT FROM 'number' OR
+   (job_artifact->>'size_bytes') COLLATE "C" !~ '^(0|[1-9][0-9]{0,7})$' OR
+   (job_artifact->>'size_bytes')::bigint>67108864 OR
+   jsonb_typeof(job_artifact->'sha256') IS DISTINCT FROM 'string' OR
+   (job_artifact->>'sha256') COLLATE "C" !~ '^[0-9a-f]{64}$' THEN RETURN false; END IF;
+ RETURN coalesce(valid_object_versioned_url_request(r-'job_artifact'),false);
+EXCEPTION WHEN OTHERS THEN RETURN false;
+END $_$;
 
 
 --
@@ -111520,6 +111556,20 @@ CREATE TRIGGER runtime_upgrade_verification_guard BEFORE INSERT OR UPDATE ON pub
 --
 
 CREATE TRIGGER sandbox_boot_artifact_guard BEFORE INSERT OR UPDATE OF pinned_template_rootfs_key, pinned_registry_rootfs_key ON public.sandbox_sessions FOR EACH ROW EXECUTE FUNCTION public.guard_sandbox_boot_artifacts();
+
+
+--
+-- Name: sandbox_sessions sandbox_session_claimable_notify; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER sandbox_session_claimable_notify AFTER INSERT ON public.sandbox_sessions FOR EACH ROW WHEN ((new.state = 'queued'::text)) EXECUTE FUNCTION public.notify_sandbox_session_claimable();
+
+
+--
+-- Name: sandbox_sessions sandbox_session_claimable_update_notify; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER sandbox_session_claimable_update_notify AFTER UPDATE OF state, resume_requested_at ON public.sandbox_sessions FOR EACH ROW WHEN (((old.state <> ALL (ARRAY['starting'::text, 'resuming'::text])) AND (((new.state = 'queued'::text) AND (old.state <> 'queued'::text)) OR ((new.state = 'paused'::text) AND (new.resume_requested_at IS NOT NULL) AND ((old.state <> 'paused'::text) OR (old.resume_requested_at IS NULL)) AND ((new.resume_not_before IS NULL) OR (new.resume_not_before <= now())))))) EXECUTE FUNCTION public.notify_sandbox_session_claimable();
 
 
 --

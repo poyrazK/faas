@@ -535,6 +535,7 @@ export type { ComposeProcess } from './ComposeProcess.js';
 export type { ComposeResources } from './ComposeResources.js';
 export type { Condition } from './Condition.js';
 export type { ConfigChangeReceipt } from './ConfigChangeReceipt.js';
+export type { ConfigFile } from './ConfigFile.js';
 export type { ConfigGuard } from './ConfigGuard.js';
 export type { ConfigGuardDecision } from './ConfigGuardDecision.js';
 export type { ConfigGuardQuery } from './ConfigGuardQuery.js';

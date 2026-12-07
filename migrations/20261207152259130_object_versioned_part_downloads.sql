@@ -12,6 +12,7 @@ DECLARE part_checksum jsonb := r #> '{multipart,checksum_sha256}';
         object_size bigint;
 BEGIN
  IF octet_length(r::text)>32768 THEN RETURN false; END IF;
+ IF r ? 'job_artifact' THEN RETURN valid_object_job_artifact_url_request(r); END IF;
  IF r ? 'part_number' OR r ? 'download_part' THEN
   part:=r->'download_part';
   IF r->>'method' IS DISTINCT FROM 'GET' OR
@@ -96,6 +97,7 @@ DECLARE part_checksum jsonb := r #> '{multipart,checksum_sha256}';
         object_size bigint;
 BEGIN
  IF octet_length(r::text)>32768 THEN RETURN false; END IF;
+ IF r ? 'job_artifact' THEN RETURN valid_object_job_artifact_url_request(r); END IF;
  IF r ? 'part_number' OR r ? 'download_part' THEN
   part:=r->'download_part';
   IF r->>'method' IS DISTINCT FROM 'GET' OR

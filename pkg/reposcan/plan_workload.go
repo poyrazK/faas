@@ -28,6 +28,7 @@ func PlanWorkload(w Workload) api.PlanWorkload {
 		BuildArgs:           w.DockerfileBuild.ArgNames(),
 		GoCommand:           w.GoCommand,
 		SecretFiles:         api.CloneSecretFiles(w.SecretFiles),
+		ConfigFilesSHA256:   w.ConfigDigest(),
 		Resources:           w.Resources.Clone(),
 		Command:             w.Command,
 		DependsOn:           w.DependsOn,

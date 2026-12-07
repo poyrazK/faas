@@ -72,6 +72,29 @@ func (w *sessionWakes) wake(id string) {
 	}
 }
 
+// claimWake wakes the claim loop if it is waiting; a wake already pending
+// covers this one.
+func (s *Sandboxes) claimWake() {
+	select {
+	case s.claimable <- struct{}{}:
+	default:
+	}
+}
+
+// waitClaim waits out the claim poll, or less when a session becomes
+// claimable (amendment 21). It reports false once ctx ends.
+func (s *Sandboxes) waitClaim(ctx context.Context) bool {
+	t := time.NewTimer(s.cfg.PollInterval)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+	case <-s.claimable:
+	}
+	return true
+}
+
 // sandboxNudgeSource is the store's session requests and new actions on one
 // subscription (ADR-20261124075005 amendment 20).
 type sandboxNudgeSource interface {
@@ -90,6 +113,10 @@ func (s *Sandboxes) ListenRequests(ctx context.Context) {
 			return
 		}
 		for n := range nudges {
+			if n.Channel == db.NotifySandboxSessionClaimable {
+				s.claimWake()
+				continue
+			}
 			if n.Channel == db.NotifySandboxActionCreated {
 				if s.actions.holds(n.SessionID) {
 					s.actions.actionEnded(s.now())

@@ -3,6 +3,21 @@
 SET LOCAL lock_timeout = '5s';
 
 -- +goose StatementBegin
+-- Keep Job proof validation independent of the part-download options.
+CREATE OR REPLACE FUNCTION valid_object_job_artifact_url_request(r jsonb) RETURNS boolean LANGUAGE plpgsql IMMUTABLE STRICT AS $$
+DECLARE job_artifact jsonb := r->'job_artifact';
+BEGIN
+ IF r->>'method' IS DISTINCT FROM 'GET' OR
+   jsonb_typeof(job_artifact) IS DISTINCT FROM 'object' OR job_artifact-ARRAY['size_bytes','sha256']<>'{}'::jsonb OR
+   jsonb_typeof(job_artifact->'size_bytes') IS DISTINCT FROM 'number' OR
+   (job_artifact->>'size_bytes') COLLATE "C" !~ '^(0|[1-9][0-9]{0,7})$' OR
+   (job_artifact->>'size_bytes')::bigint>67108864 OR
+   jsonb_typeof(job_artifact->'sha256') IS DISTINCT FROM 'string' OR
+   (job_artifact->>'sha256') COLLATE "C" !~ '^[0-9a-f]{64}$' THEN RETURN false; END IF;
+ RETURN coalesce(valid_object_versioned_url_request(r-'job_artifact'),false);
+EXCEPTION WHEN OTHERS THEN RETURN false;
+END $$;
+
 CREATE OR REPLACE FUNCTION valid_object_conditional_url_request(r jsonb) RETURNS boolean LANGUAGE plpgsql IMMUTABLE STRICT AS $$
 DECLARE part_checksum jsonb := r #> '{multipart,checksum_sha256}';
         resume jsonb;
@@ -12,6 +27,7 @@ DECLARE part_checksum jsonb := r #> '{multipart,checksum_sha256}';
         object_size bigint;
 BEGIN
  IF octet_length(r::text)>32768 THEN RETURN false; END IF;
+ IF r ? 'job_artifact' THEN RETURN valid_object_job_artifact_url_request(r); END IF;
  IF r ? 'part_number' OR r ? 'download_part' THEN
   part:=r->'download_part';
   IF r->>'method' IS DISTINCT FROM 'GET' OR
@@ -88,8 +104,22 @@ END $$;
 CREATE OR REPLACE FUNCTION valid_object_conditional_url_request(r jsonb) RETURNS boolean LANGUAGE plpgsql IMMUTABLE STRICT AS $$
 DECLARE part_checksum jsonb := r #> '{multipart,checksum_sha256}';
         resume jsonb;
+        job_artifact jsonb;
 BEGIN
  IF octet_length(r::text)>32768 THEN RETURN false; END IF;
+ -- Job proofs are exact-key, whole-object reads, not client checksum or
+ -- multipart capabilities. Retain the existing validation for the request.
+ IF r ? 'job_artifact' THEN
+  job_artifact:=r->'job_artifact';
+  IF r->>'method' IS DISTINCT FROM 'GET' OR r ?| ARRAY['multipart','checksum_mode','verify_multipart','resume_range'] OR
+   jsonb_typeof(job_artifact) IS DISTINCT FROM 'object' OR job_artifact-ARRAY['size_bytes','sha256']<>'{}'::jsonb OR
+   jsonb_typeof(job_artifact->'size_bytes') IS DISTINCT FROM 'number' OR
+   (job_artifact->>'size_bytes') COLLATE "C" !~ '^(0|[1-9][0-9]{0,7})$' OR
+   (job_artifact->>'size_bytes')::bigint>67108864 OR
+   jsonb_typeof(job_artifact->'sha256') IS DISTINCT FROM 'string' OR
+   (job_artifact->>'sha256') COLLATE "C" !~ '^[0-9a-f]{64}$' THEN RETURN false; END IF;
+  r:=r-'job_artifact';
+ END IF;
  IF r ? 'resume_range' THEN
   resume:=r->'resume_range';
   IF r->'verify_multipart' IS DISTINCT FROM 'true'::jsonb OR jsonb_typeof(resume) IS DISTINCT FROM 'object' OR
@@ -129,4 +159,5 @@ BEGIN
  RETURN true;
 EXCEPTION WHEN OTHERS THEN RETURN false;
 END $$;
+DROP FUNCTION valid_object_job_artifact_url_request(jsonb);
 -- +goose StatementEnd
