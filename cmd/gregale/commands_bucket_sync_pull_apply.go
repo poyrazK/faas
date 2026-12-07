@@ -216,13 +216,19 @@ func applyBucketSyncPullEntry(ctx context.Context, c bucketTransferClient, root 
 	if options.publishOnly {
 		return deferBucketSyncPullDownload(result), nil
 	}
+	var releaseSpace func()
+	defer func() {
+		if releaseSpace != nil {
+			releaseSpace()
+		}
+	}()
 	_, destinationErr := parent.Lstat(name)
 	if retained == nil && errors.Is(destinationErr, fs.ErrNotExist) {
-		releaseSpace, deferred := reserveBucketSyncPullSpace(ctx, budget, parent, entry.Remote.SizeBytes, result, saved.Result)
+		var deferred bucketSyncApplyResult
+		releaseSpace, deferred = reserveBucketSyncPullSpace(ctx, budget, parent, entry.Remote.SizeBytes, result, saved.Result)
 		if releaseSpace == nil {
 			return deferred, nil
 		}
-		defer releaseSpace()
 	}
 	if removeUnverifiedStage {
 		if err := parent.Remove(saved.PullStage); err != nil {
@@ -263,7 +269,13 @@ func applyBucketSyncPullEntry(ctx context.Context, c bucketTransferClient, root 
 	var confirmed int64
 	if retained != nil {
 		var verifyErr error
-		if layout != "" {
+		if layout == "" {
+			// The guarded whole-object read starts over. Reclaim the old
+			// stage before measuring the space available for its replacement.
+			if err := parent.Remove(saved.PullStage); err != nil {
+				return bucketSyncPullOutcome(saved.Result, err), nil
+			}
+		} else {
 			if !saved.PullParts.matches(layout, download) {
 				return discardBucketSyncPullParts(parent, checkpoint, saved, errBucketSyncPullRemote)
 			}
@@ -275,11 +287,6 @@ func applyBucketSyncPullEntry(ctx context.Context, c bucketTransferClient, root 
 			// attempt has rechecked can reduce its reservation.
 			confirmed, verifyErr = verifyBucketSyncPullParts(ctx, file, download, saved.PullParts.Completed, progress)
 		}
-		releaseSpace, deferred := reserveBucketSyncPullSpace(ctx, budget, parent, entry.Remote.SizeBytes-confirmed, result, saved.Result)
-		if releaseSpace == nil {
-			return deferred, nil
-		}
-		defer releaseSpace()
 		if verifyErr != nil {
 			if isBucketSyncPullSpaceError(verifyErr) {
 				return bucketSyncPullOutcome(saved.Result, verifyErr), nil
@@ -288,12 +295,10 @@ func applyBucketSyncPullEntry(ctx context.Context, c bucketTransferClient, root 
 			result.Detail = redactErrorText(verifyErr.Error())
 			return result, nil
 		}
-		if layout == "" {
-			// Restart with a whole-object GET pinned to the reviewed revision
-			// once there is room to replace the unverified stage.
-			if err := parent.Remove(saved.PullStage); err != nil {
-				return bucketSyncPullOutcome(saved.Result, err), nil
-			}
+		var deferred bucketSyncApplyResult
+		releaseSpace, deferred = reserveBucketSyncPullSpace(ctx, budget, parent, entry.Remote.SizeBytes-confirmed, result, saved.Result)
+		if releaseSpace == nil {
+			return deferred, nil
 		}
 	}
 
@@ -324,6 +329,24 @@ func applyBucketSyncPullEntry(ctx context.Context, c bucketTransferClient, root 
 		hash, err = downloadBucketSyncPull(ctx, c, plan, entry, stage, progress)
 	} else if err = syncBucketSyncPullDirectory(parent); err == nil {
 		hash, err = downloadBucketSyncPullParts(ctx, c, o, stage, download, checkpoint, saved, confirmed, progress)
+		if bucketSyncPullPartsUnavailable(err) {
+			// The plan and sign requests can reach different API hosts.
+			// Clear part markers before replacing the staged bytes.
+			saved.PullParts = nil
+			if err := writeBucketSyncCheckpoint(checkpoint, saved); err != nil {
+				return bucketSyncPullCheckpointError(result, err)
+			}
+			if err := stage.Truncate(0); err != nil {
+				return bucketSyncPullOutcome(saved.Result, err), nil
+			}
+			releaseSpace()
+			var deferred bucketSyncApplyResult
+			releaseSpace, deferred = reserveBucketSyncPullSpace(ctx, budget, parent, entry.Remote.SizeBytes, result, saved.Result)
+			if releaseSpace == nil {
+				return deferred, nil
+			}
+			hash, err = downloadBucketSyncPull(ctx, c, plan, entry, stage, progress)
+		}
 	}
 	if err == nil && saved.PullRepairSHA256 != "" && hash != saved.PullRepairSHA256 {
 		err = errBucketSyncPullRepairMismatch

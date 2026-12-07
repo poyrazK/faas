@@ -116,11 +116,21 @@ func writeSnapshotReceipt(path string, receipt snapshotReceipt) error {
 	if existing != receipt {
 		return errors.New("receipt path already contains a different record")
 	}
-	return syncSnapshotDirectory(filepath.Dir(path))
+	dir, _ := splitSnapshotFilePath(path)
+	return syncSnapshotDirectory(dir)
+}
+
+func splitSnapshotFilePath(path string) (dir, name string) {
+	// Keep symlinks and ".." for the filesystem to resolve in order.
+	dir, name = filepath.Split(path)
+	if dir == "" {
+		dir = "."
+	}
+	return dir, name
 }
 
 func publishSnapshotFile(path string, body []byte) error {
-	dir := filepath.Dir(path)
+	dir, _ := splitSnapshotFilePath(path)
 	temp, err := os.CreateTemp(dir, ".s3-snapshot-record-*")
 	if err != nil {
 		return err

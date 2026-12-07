@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -54,7 +53,8 @@ func openSnapshotCheckpoint(path string, bucketName []byte) (snapshotCheckpoint,
 	})
 	if err == nil && empty {
 		// Persist the new file's directory entry before it can authorize a write.
-		err = syncSnapshotDirectory(filepath.Dir(path))
+		dir, _ := splitSnapshotFilePath(path)
+		err = syncSnapshotDirectory(dir)
 	}
 	if err != nil {
 		_ = db.Close()

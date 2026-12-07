@@ -122,8 +122,20 @@ func TestRehearseRestoreCLI(t *testing.T) {
 		}
 	}))
 	dir := t.TempDir()
-	plan, checkpoint := filepath.Join(dir, "plan.json"), filepath.Join(dir, "restore.db")
-	receipt, probe := filepath.Join(dir, "receipt.json"), filepath.Join(dir, "probe.json")
+	outputs := t.TempDir()
+	for _, name := range []string{"child", "rehearsal"} {
+		if err := os.Mkdir(filepath.Join(outputs, name), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(dir, "linked-child")
+	if err := os.Symlink(filepath.Join(outputs, "child"), link); err != nil {
+		t.Fatal(err)
+	}
+	sep := string(filepath.Separator)
+	outputPrefix := link + sep + ".." + sep + "rehearsal" + sep
+	plan, checkpoint := filepath.Join(dir, "plan.json"), outputPrefix+"restore.db"
+	receipt, probe := outputPrefix+"receipt.json", outputPrefix+"probe.json"
 	buckets := []string{"--primary-endpoint", primary, "--primary-bucket", "target",
 		"--vault-endpoint", vault, "--vault-region", "us-east-1", "--vault-bucket", "vault"}
 	savePlan := slices.Concat([]string{"restore", "--snapshot", id, "--preflight-only", "--save-plan", plan,
@@ -195,7 +207,7 @@ func TestRehearseRestoreCLI(t *testing.T) {
 	}
 	checkAbsent(probe)
 	// Reuse the same checkpoint with fresh output paths.
-	passReceipt := filepath.Join(dir, "passed.json")
+	passReceipt := outputPrefix + "passed.json"
 	passed := runRehearsal("rehearsal_passed", true, "--execute", "--save-receipt", passReceipt,
 		"--probe-key", key, "--save-probe", probe, "--probe-max-age", "2h")
 	file, err := handoff.ReadFile(probe)

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"time"
 	"unicode/utf8"
 
@@ -266,10 +265,7 @@ func checkRehearsalOutputPaths(options restoreRehearsalOptions) error {
 		if file.path == "" {
 			continue
 		}
-		parentPath, filename := filepath.Split(file.path)
-		if parentPath == "" {
-			parentPath = "."
-		}
+		parentPath, filename := splitSnapshotFilePath(file.path)
 		parent, err := os.Stat(parentPath)
 		if err != nil {
 			return fmt.Errorf("%s: %w", file.flag, err)

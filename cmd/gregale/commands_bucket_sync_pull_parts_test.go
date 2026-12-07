@@ -234,6 +234,8 @@ func TestBucketSyncPullMultipartResume(t *testing.T) {
 		name                  string
 		corrupt, changed      bool
 		unavailable, asOf     bool
+		signingUnavailable    bool
+		reclaimSpace          bool
 		diskFull              bool
 		guardSpace            bool
 		wantStatus            string
@@ -243,7 +245,9 @@ func TestBucketSyncPullMultipartResume(t *testing.T) {
 		{name: "reuse verified part", wantStatus: "completed", wantFirst: 1, wantSecond: 1},
 		{name: "verified part reduces space needed", guardSpace: true, wantStatus: "completed", wantFirst: 1, wantSecond: 1},
 		{name: "corrupt part needs space to retry", guardSpace: true, corrupt: true, wantStatus: "insufficient_space", wantFirst: 1},
-		{name: "unavailable layout needs full reservation", guardSpace: true, unavailable: true, wantStatus: "insufficient_space", wantFirst: 1},
+		{name: "unavailable layout needs full reservation after reclaim", guardSpace: true, unavailable: true, wantStatus: "insufficient_space", wantFirst: 1},
+		{name: "unavailable layout reclaims space for whole-object fallback", guardSpace: true, unavailable: true, reclaimSpace: true, wantStatus: "completed", wantFirst: 1, wantWhole: 1},
+		{name: "versioned part signing disabled after planning", guardSpace: true, asOf: true, signingUnavailable: true, reclaimSpace: true, wantStatus: "completed", wantFirst: 1, wantWhole: 1},
 		{name: "disk fills during second part", diskFull: true, wantStatus: "completed", wantFirst: 1, wantSecond: 2},
 		{name: "repair corrupt part", corrupt: true, wantStatus: "completed", wantFirst: 2, wantSecond: 1},
 		{name: "remote revision changed", changed: true, wantStatus: "conflict", wantFirst: 1},
@@ -339,6 +343,10 @@ func TestBucketSyncPullMultipartResume(t *testing.T) {
 						if !request.ValidSignedPartRead() || r.Header.Get(api.ObjectDownloadPartProofHeader) != "proof-"+number {
 							t.Errorf("part %s was not signed against its proof", number)
 							w.WriteHeader(http.StatusBadRequest)
+							return
+						}
+						if resumed.Load() && scenario.signingUnavailable {
+							api.WriteProblem(w, api.NewProblem(http.StatusNotImplemented, "object_storage_unsupported", "", ""))
 							return
 						}
 						if number == "2" && !scenario.diskFull && secondSigns.Add(1) == 1 {
@@ -493,12 +501,24 @@ func TestBucketSyncPullMultipartResume(t *testing.T) {
 				}
 				const floor = 2 << 20
 				available := uint64(size) + floor/2
-				probe := func(*os.Root) (uint64, uint64, error) { return 1, available, nil }
+				if scenario.reclaimSpace || scenario.unavailable {
+					available = floor + uint64(len(second))
+					if !scenario.reclaimSpace {
+						available--
+					}
+				}
+				probe := func(*os.Root) (uint64, uint64, error) {
+					info, err := os.Stat(stagePath)
+					if os.IsNotExist(err) || err == nil && info.Size() == 0 {
+						return 1, available + uint64(len(first)), nil
+					}
+					return 1, available, err
+				}
 				client := api.NewClient(server.URL, "sync-pull-fixture-token")
 				preflight, err := preflightBucketSync(ctx, client, plan, bucketSyncPreflightOptions{
 					checkpointDir: checkpointDir, minFreeBytes: floor, spaceProbe: probe,
 				})
-				ready := scenario.wantStatus == "completed"
+				ready := !scenario.unavailable && scenario.wantStatus == "completed"
 				wantPreflight, wantRequired, wantHeads := "ready", uint64(len(second)), int32(1)
 				if !ready {
 					wantPreflight, wantRequired, wantHeads = "insufficient_space", uint64(size), 0
@@ -538,7 +558,16 @@ func TestBucketSyncPullMultipartResume(t *testing.T) {
 					t.Fatal(err)
 				}
 				if scenario.wantStatus == "insufficient_space" {
-					checkUnchanged("apply deferral")
+					if scenario.unavailable {
+						if _, err := os.Lstat(stagePath); !os.IsNotExist(err) {
+							t.Fatalf("obsolete stage was not reclaimed: %v", err)
+						}
+						if body, err := os.ReadFile(checkpointPath); err != nil || !bytes.Equal(body, checkpointBefore) {
+							t.Fatalf("reclaim deferral changed the resumable checkpoint: %v", err)
+						}
+					} else {
+						checkUnchanged("apply deferral")
+					}
 				}
 			} else {
 				wantCode := 0

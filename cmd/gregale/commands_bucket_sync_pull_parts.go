@@ -42,6 +42,11 @@ func bucketSyncPullReadError(err error) error {
 	return err
 }
 
+func bucketSyncPullPartsUnavailable(err error) bool {
+	var problem *api.APIError
+	return bucketDownloadPlanUnavailable(err) || errors.As(err, &problem) && problem.Problem.Code == "object_storage_unsupported"
+}
+
 func planBucketSyncPullParts(ctx context.Context, c bucketTransferClient, o bucketTransferOptions, entry bucketSyncEntry, progress *bucketSyncFileProgress) (bucketDownloadPlan, string, error) {
 	client, ok := c.(bucketDownloadPlanClient)
 	// An S3 object with multiple nonempty parts must exceed the minimum
@@ -52,8 +57,7 @@ func planBucketSyncPullParts(ctx context.Context, c bucketTransferClient, o buck
 	progress.update("checking_layout", 0)
 	planned, err := fetchBucketDownloadPlan(ctx, client, o, entry.Remote.ETag)
 	if err != nil {
-		var problem *api.APIError
-		if bucketDownloadPlanUnavailable(err) || errors.As(err, &problem) && problem.Problem.Code == "object_storage_unsupported" {
+		if bucketSyncPullPartsUnavailable(err) {
 			return bucketDownloadPlan{}, "", nil
 		}
 		return bucketDownloadPlan{}, "", bucketSyncPullReadError(err)
