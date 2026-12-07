@@ -25,6 +25,13 @@ func renderIssueDetail(w io.Writer, d api.IssueDetail) {
 			_, _ = fmt.Fprintf(w, "  Customers:   %s identified in 24h\n", count)
 		}
 	}
+	// r118: an HTTP issue spans every route that returned its status.
+	if len(d.Routes) > 1 || (len(d.Routes) == 1 && len(d.Events) > 0 && d.Events[0].SourceKind == "http") {
+		_, _ = fmt.Fprintln(w, "  Routes:")
+		for _, r := range d.Routes {
+			_, _ = fmt.Fprintf(w, "    %-30s %d events\n", terminalSafe(r.Route), r.Events)
+		}
+	}
 	if len(d.Events) > 0 {
 		e := d.Events[0]
 		_, _ = fmt.Fprintf(w, "\nLatest event %s at %s (deployment %s)\n", e.EventID, e.OccurredAt.UTC().Format(time.RFC3339), e.DeploymentID)
