@@ -487,6 +487,7 @@ sql:
       - "pkg/state/project_environment_secret_queries.sql"
       - "pkg/state/project_environment_clone_pr_branch_queries.sql"
       - "pkg/state/secret_group_queries.sql"
+      - "pkg/state/secret_rotation_policy_queries.sql"
       - "pkg/state/waf_emergency_exclusion_queries.sql"
       - "pkg/state/project_compose_datastore_queries.sql"
       - "pkg/state/project_registry_credential_queries.sql"
@@ -799,6 +800,16 @@ sql:
       go:
         package: sqlc
         out: pkg/state/orgmoves/sqlc
+        sql_package: pgx/v5
+        emit_methods_with_db_argument: true
+        omit_unused_structs: true
+  - engine: postgresql
+    queries: pkg/state/envchanges/queries.sql
+    schema: pkg/state/envchanges/schema.sql
+    gen:
+      go:
+        package: sqlc
+        out: pkg/state/envchanges/sqlc
         sql_package: pgx/v5
         emit_methods_with_db_argument: true
         omit_unused_structs: true

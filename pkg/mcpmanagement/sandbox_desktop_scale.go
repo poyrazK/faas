@@ -5,35 +5,20 @@ import (
 	"context"
 	"fmt"
 	"image"
-	"image/draw"
 	"image/jpeg"
 	"image/png"
-	"math"
-	"regexp"
-	"strconv"
-	"strings"
 	"sync"
 
-	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/desktopscale"
 )
 
 // Scaled screenshots (ADR-20261124075005 amendment 16). A desktop larger than
-// SandboxDesktopMCPScaleWidth x SandboxDesktopMCPScaleHeight is answered
+// SandboxDesktopScaleWidth x SandboxDesktopScaleHeight is answered
 // scaled down to fit it, as computer-use models are trained at about that
 // size and the model API would shrink a larger image itself, leaving the
 // model's coordinates off the screen's. Act calls give x and y in the
 // screenshot's pixels and the tools map them back to the screen's. scale
 // false answers the screen as it is and takes screen pixels.
-
-// desktopFit is the size a w x h screen is answered at, and the screen
-// pixels per screenshot pixel.
-func desktopFit(w, h int) (int, int, float64) {
-	f := math.Max(float64(w)/api.SandboxDesktopMCPScaleWidth, float64(h)/api.SandboxDesktopMCPScaleHeight)
-	if f <= 1 {
-		return w, h, 1
-	}
-	return int(math.Round(float64(w) / f)), int(math.Round(float64(h) / f)), f
-}
 
 // desktopScaled is a screenshot call's scale field: true unless it says
 // false.
@@ -63,7 +48,7 @@ func (m *management) desktopAnswerScreen(id string, shot *desktopShot, scale boo
 		m.desktopScreens.put(id, desktopScreenInfo{w: w, h: h, answered: true, scaled: scale})
 	}
 	// A screen that fits is answered as it came, without decoding it.
-	if _, _, f := desktopFit(w, h); scale && f != 1 {
+	if _, _, f := desktopscale.Fit(w, h); scale && f != 1 {
 		if err := scaleDesktopShot(shot, quality); err != nil {
 			return 0, 0, err
 		}
@@ -92,7 +77,7 @@ func (m *management) desktopScaleActPoints(ctx context.Context, a *actSandboxDes
 // screenshot of the w x h screen.
 func scaleDesktopTreeValue(value map[string]any, w, h int) {
 	if tree, ok := value["tree"].(string); ok {
-		value["tree"] = scaleDesktopTree(tree, w, h)
+		value["tree"] = desktopscale.Tree(tree, w, h)
 	}
 }
 
@@ -145,10 +130,8 @@ func (m *management) desktopScreen(ctx context.Context, id string) (int, int, er
 	if err != nil {
 		return 0, 0, err
 	}
-	ws, hs, ok := strings.Cut(strings.TrimSpace(out), "x")
-	w, werr := strconv.Atoi(ws)
-	h, herr := strconv.Atoi(hs)
-	if !ok || werr != nil || herr != nil || w <= 0 || h <= 0 {
+	w, h, ok := desktopscale.ParseSize(out)
+	if !ok {
 		return 0, 0, invalid("invalid_response", "the desktop answered an unreadable screen size")
 	}
 	m.desktopScreens.put(id, desktopScreenInfo{w: w, h: h})
@@ -161,15 +144,10 @@ func desktopScalePoint(x, y *int, w, h int, what string) (*int, *int, error) {
 	if x == nil || y == nil {
 		return x, y, nil
 	}
-	iw, ih, f := desktopFit(w, h)
-	if f == 1 {
-		return x, y, nil
+	sx, sy, ok := desktopscale.ScreenPoint(*x, *y, w, h)
+	if !ok {
+		return nil, nil, invalid("invalid_argument", desktopscale.OffScreenshot(what, w, h))
 	}
-	if *x < 0 || *y < 0 || *x >= iw || *y >= ih {
-		return nil, nil, invalid("invalid_argument", fmt.Sprintf("%s must be pixels on the %dx%d screenshot, from 0,0 at its top left", what, iw, ih))
-	}
-	sx := min(int(math.Round((float64(*x)+0.5)*f-0.5)), w-1)
-	sy := min(int(math.Round((float64(*y)+0.5)*f-0.5)), h-1)
 	return &sx, &sy, nil
 }
 
@@ -182,13 +160,11 @@ func scaleDesktopShot(shot *desktopShot, quality int) error {
 		return invalid("invalid_response", "the desktop answered an unreadable screenshot")
 	}
 	b := src.Bounds()
-	iw, ih, f := desktopFit(b.Dx(), b.Dy())
+	iw, ih, f := desktopscale.Fit(b.Dx(), b.Dy())
 	if f == 1 {
 		return nil
 	}
-	rgba := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
-	draw.Draw(rgba, rgba.Bounds(), src, b.Min, draw.Src)
-	dst := boxDownscale(rgba, iw, ih)
+	dst := desktopscale.Downscale(src, iw, ih)
 	var buf bytes.Buffer
 	if shot.image.MIMEType == "image/png" {
 		err = (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(&buf, dst)
@@ -204,54 +180,4 @@ func scaleDesktopShot(shot *desktopShot, quality int) error {
 		s["screen_width"], s["screen_height"] = b.Dx(), b.Dy()
 	}
 	return nil
-}
-
-// boxDownscale averages each destination pixel's area of src.
-func boxDownscale(src *image.RGBA, w, h int) *image.RGBA {
-	sw, sh := src.Bounds().Dx(), src.Bounds().Dy()
-	dst := image.NewRGBA(image.Rect(0, 0, w, h))
-	for dy := range h {
-		y0, y1 := dy*sh/h, max((dy+1)*sh/h, dy*sh/h+1)
-		for dx := range w {
-			x0, x1 := dx*sw/w, max((dx+1)*sw/w, dx*sw/w+1)
-			var r, g, bl, a, n uint32
-			for y := y0; y < y1; y++ {
-				row := src.Pix[y*src.Stride+x0*4 : y*src.Stride+x1*4]
-				for i := 0; i < len(row); i += 4 {
-					r, g, bl, a = r+uint32(row[i]), g+uint32(row[i+1]), bl+uint32(row[i+2]), a+uint32(row[i+3])
-					n++
-				}
-			}
-			o := dy*dst.Stride + dx*4
-			dst.Pix[o], dst.Pix[o+1], dst.Pix[o+2], dst.Pix[o+3] = uint8(r/n), uint8(g/n), uint8(bl/n), uint8(a/n) //nolint:gosec // G115: averages of bytes.
-		}
-	}
-	return dst
-}
-
-var (
-	// desktopTreeBox is a tree line's box: after its indent, [ref], role and
-	// JSON-quoted name (gregale-desktop's tree_line), so text in a name or
-	// value is never taken for one. A box may start off the screen's left or
-	// top.
-	desktopTreeBox    = regexp.MustCompile(`(?m)^( *\[\d+\] [^"\n]*"(?:[^"\\\n]|\\.)*") @(-?\d+),(-?\d+) (\d+)x(\d+)`)
-	desktopTreeScreen = regexp.MustCompile(`^screen (\d+)x(\d+)`)
-)
-
-// scaleDesktopTree rewrites a tree's positions and sizes from the w x h
-// screen's pixels to the scaled screenshot's, so an agent can click by them.
-func scaleDesktopTree(tree string, w, h int) string {
-	iw, ih, f := desktopFit(w, h)
-	if f == 1 {
-		return tree
-	}
-	scale := func(s string) string {
-		v, _ := strconv.Atoi(s)
-		return strconv.Itoa(int(math.Round(float64(v) / f)))
-	}
-	tree = desktopTreeScreen.ReplaceAllString(tree, fmt.Sprintf("screen %dx%d", iw, ih))
-	return desktopTreeBox.ReplaceAllStringFunc(tree, func(m string) string {
-		p := desktopTreeBox.FindStringSubmatch(m)
-		return p[1] + " @" + scale(p[2]) + "," + scale(p[3]) + " " + scale(p[4]) + "x" + scale(p[5])
-	})
 }

@@ -9,6 +9,7 @@ package vmmdgrpc
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -38,6 +39,13 @@ import (
 type SandboxVMMAPI interface {
 	WakeSandbox(context.Context, fcvm.SandboxWakeRequest) (*fcvm.Instance, error)
 	Destroy(context.Context, string) error
+}
+
+// sandboxStartHolder holds the sandbox slice's startup CPU weight while a
+// session starts (ADR-20261205174347 amendment 2). *fcvm.Manager implements
+// it; a VMM without it starts sessions at the slice's steady weight.
+type sandboxStartHolder interface {
+	HoldSandboxStart(instance string) (release func())
 }
 
 // sandboxMeter measures a session VM's usage (ADR-20261027090013 step 11).
@@ -307,6 +315,14 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	// freeze a guest that is still starting, and its ready wait would time
 	// out (ADR-20261124075005 amendment 11 §5).
 	owner := s.claimSandboxActivity(wake.Instance)
+	// The sandbox slice holds a plan sub-slice's CPU share from the wake
+	// until the session is booted, workspace, profile and recorder
+	// included (ADR-20261205174347 amendment 2).
+	releaseStart := func() {}
+	if holder, ok := s.vmm.(sandboxStartHolder); ok {
+		releaseStart = holder.HoldSandboxStart(wake.Instance)
+	}
+	defer releaseStart()
 	inst, err := sandboxVMM.WakeSandbox(ctx, wake)
 	s.endActivity(wake.Instance)
 	if err != nil {
@@ -382,6 +398,7 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 		act.uploadRecording = func(ctx context.Context, final bool) error { return s.uploadRecording(ctx, runner, wake, act, final) }
 		go s.watchRecording(context.WithoutCancel(ctx), wake, act)
 	}
+	releaseStart()
 	if err := stream.Send(&vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_Booted{Booted: &vmmdpb.RunSandboxBooted{
 		Method: wakeMethodFrom(inst.Method), BootMs: time.Since(started).Milliseconds(), Actions: act.runAction != nil, EgressPolicy: true,
 		EgressProxy: wake.EgressProxyID != "",
@@ -929,6 +946,14 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 		}
 		wake.CaptureBodies = true
 	}
+	if d := start.GetBrowserDialogs(); d != "" {
+		// ADR-20261206152828 §2: the policy reaches a shell, so it is checked
+		// again here.
+		if !wake.Browser || !api.ValidSandboxBrowserDialogs(d) {
+			return fcvm.SandboxWakeRequest{}, invalid("browser_dialogs goes with a browser session and is accept, dismiss or leave")
+		}
+		wake.Dialogs = d
+	}
 	if len(wake.EgressProxySealed) > 0 && wake.Network != api.SandboxNetworkWeb {
 		return fcvm.SandboxWakeRequest{}, invalid("egress_proxy needs network_mode web")
 	}
@@ -1138,6 +1163,14 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 		}
 		argv = append(argv, "--screenshot", path)
 	}
+	if d := a.GetDialog(); d != nil {
+		// ADR-20261206152828 §3: flags, before any "--" value.
+		answer := api.SandboxBrowserDialogAnswer{Accept: d.GetAccept(), Text: d.GetText()}
+		if problem := api.ValidateSandboxBrowserDialogAnswer(a.GetKind(), &answer); problem != "" {
+			return nil, 0, 0, problem
+		}
+		argv = append(argv, sandboxDialogFlags(answer)...)
+	}
 	ref := func() bool {
 		if a.GetRef() < 1 || a.GetRef() > 10_000 {
 			return false
@@ -1273,6 +1306,20 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 		return nil, 0, 0, "kind must be one of " + strings.Join(api.SandboxBrowserActionKinds, ", ")
 	}
 	return argv, timeout, a.GetMaxOutputBytes(), ""
+}
+
+// sandboxDialogFlags are a validated dialog answer's flags for
+// gregale-browser act (ADR-20261206152828 §3). The prompt text goes as
+// base64, so no text reads as a flag or as "--".
+func sandboxDialogFlags(d api.SandboxBrowserDialogAnswer) []string {
+	if !d.Accept {
+		return []string{"--dialog", "dismiss"}
+	}
+	out := []string{"--dialog", "accept"}
+	if d.Text != "" {
+		out = append(out, "--dialog-text-b64", base64.StdEncoding.EncodeToString([]byte(d.Text)))
+	}
+	return out
 }
 
 // sandboxCaptureFlags are a validated capture read's flags for

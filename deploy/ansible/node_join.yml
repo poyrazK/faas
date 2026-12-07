@@ -1467,6 +1467,19 @@
           Environment=FAAS_VMMD_RESOURCE_JOURNAL_VOLATILE_WRITES={{ '1' if (vmmd_resource_journal_volatile_writes | default(false) | bool) else '0' }}
           Environment=FAAS_RESTORE_RESEED_THREAD={{ '1' if (vmmd_restore_reseed_thread | default(false) | bool) else '0' }}
 
+    # Sandbox density (group_vars/compute_nodes/vmmd_sandbox_density.yml),
+    # rendered on every run the same way: 1 or 0.
+    - name: Install the sandbox density switches
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/faas-vmmd.service.d/zz-faas-sandbox-density.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Service]
+          Environment=FAAS_SANDBOX_FREEZE_RECLAIM={{ '1' if (vmmd_sandbox_freeze_reclaim | default(false) | bool) else '0' }}
+          Environment=FAAS_SANDBOX_CPU_SLICE={{ '1' if (vmmd_sandbox_cpu_slice | default(false) | bool) else '0' }}
+
     # The 2026-11-15 trial set the same switches by hand.
     - name: Remove the hand-installed restore speed-ups drop-in
       ansible.builtin.file:

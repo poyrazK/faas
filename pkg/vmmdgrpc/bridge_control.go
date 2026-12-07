@@ -5,7 +5,7 @@ package vmmdgrpc
 // starts each instance bridge unit with a control socket, keeps one
 // connection to it, and periodically compares the bridge's counters with its
 // own activity tracker. It decides nothing from the bridge's counters yet:
-// the comparison (instance_bridge_activity_checks_total) shows whether they
+// the comparison (vmmd_instance_bridge_activity_checks_total) shows whether they
 // can replace the tracker once forwards stop passing through vmmd (P2).
 
 import (
@@ -39,11 +39,19 @@ const (
 )
 
 var instanceBridgeActivityChecks = prometheus.NewCounterVec(prometheus.CounterOpts{
-	Name: "instance_bridge_activity_checks_total",
+	Name: "vmmd_instance_bridge_activity_checks_total",
 	Help: "Shadow comparisons of an instance bridge's activity counters with vmmd's activity tracker, by result (connection-survival ADR P1d).",
 }, []string{"result"})
 
-func init() { prometheus.MustRegister(instanceBridgeActivityChecks) }
+// RegisterInstanceBridgeMetrics adds the shadow comparison counter to reg,
+// which must be a registry vmmd's /metrics serves (its ops registry). Every
+// result starts at zero so a scrape shows the series before the first check.
+func RegisterInstanceBridgeMetrics(reg prometheus.Registerer) error {
+	for _, r := range []string{bridgeActivityAgree, bridgeActivityBridgeBusy, bridgeActivityVMMDBusy, bridgeActivityError} {
+		instanceBridgeActivityChecks.WithLabelValues(r)
+	}
+	return reg.Register(instanceBridgeActivityChecks)
+}
 
 // instanceBridgeControlEnabled reports whether bridge units get a control
 // socket. It needs bridge units: only they have a socket directory of their

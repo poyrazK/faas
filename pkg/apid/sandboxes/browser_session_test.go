@@ -8,9 +8,12 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"testing"
 	"time"
 
@@ -168,6 +171,100 @@ func TestActionScreenshot(t *testing.T) {
 	for _, seq := range []string{"3", "4", "0", "x"} {
 		if w := get(seq); w.Code != http.StatusNotFound && w.Code != http.StatusBadRequest && w.Code != http.StatusUnprocessableEntity {
 			t.Errorf("seq %s = %d", seq, w.Code)
+		}
+	}
+}
+
+// adr: 20261124075005 amendment 17 — ?fit=WxH serves a larger screenshot
+// scaled down to fit that box, and one that fits as it was kept.
+func TestActionScreenshotFit(t *testing.T) {
+	f := newFixture(t)
+	files, err := storage.NewLocalStorageBackend(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.h.Files = files
+	var shot bytes.Buffer
+	if err := jpeg.Encode(&shot, image.NewRGBA(image.Rect(0, 0, 1920, 1080)), &jpeg.Options{Quality: 70}); err != nil {
+		t.Fatal(err)
+	}
+	key := "sandbox-screenshots/a/s/big.jpg"
+	if err := files.Put(context.Background(), key, bytes.NewReader(shot.Bytes())); err != nil {
+		t.Fatal(err)
+	}
+	f.store.actionResults = map[string]agentstore.SandboxActionResult{
+		"sbx/2": {Kind: "desktop_click", State: "done", Screenshot: agentstore.SandboxScreenshot{Key: key, Bytes: int64(shot.Len())}},
+	}
+	get := func(fit string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "/v1/sandboxes/sbx/actions/2/screenshot?fit="+fit, nil)
+		r.SetPathValue("id", "sbx")
+		r.SetPathValue("seq", "2")
+		w := httptest.NewRecorder()
+		f.h.ActionScreenshot(w, r, pro())
+		return w
+	}
+	for fit, want := range map[string]image.Point{"1280x720": {1280, 720}, "1280x800": {1280, 720}, "640x640": {640, 360}, "4000x4000": {1920, 1080}} {
+		w := get(fit)
+		cfg, err := jpeg.DecodeConfig(bytes.NewReader(w.Body.Bytes()))
+		if w.Code != http.StatusOK || err != nil || cfg.Width != want.X || cfg.Height != want.Y ||
+			w.Header().Get("Content-Length") != strconv.Itoa(w.Body.Len()) {
+			t.Errorf("fit %s = %d %v %dx%d, length %s of %d", fit, w.Code, err, cfg.Width, cfg.Height, w.Header().Get("Content-Length"), w.Body.Len())
+		}
+	}
+	if w := get("4000x4000"); !bytes.Equal(w.Body.Bytes(), shot.Bytes()) {
+		t.Error("a screenshot that fits was re-encoded")
+	}
+	if w := get("wide"); w.Code != http.StatusUnprocessableEntity && w.Code != http.StatusBadRequest {
+		t.Errorf("an unreadable fit = %d", w.Code)
+	}
+
+	// adr: 20261124075005 amendment 19 — ?crop=X,Y,W,H serves that region in
+	// the screenshot's own pixels, capped at 1280x800 or ?fit, never
+	// enlarged; a region off the screenshot is refused.
+	for q, want := range map[string]image.Point{
+		"crop=100,50,400,300": {400, 300}, "crop=0,0,1920,1080": {1280, 720},
+		"crop=1800,1000,120,80&fit=60x60": {60, 40},
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/v1/sandboxes/sbx/actions/2/screenshot?"+q, nil)
+		r.SetPathValue("id", "sbx")
+		r.SetPathValue("seq", "2")
+		w := httptest.NewRecorder()
+		f.h.ActionScreenshot(w, r, pro())
+		cfg, err := jpeg.DecodeConfig(bytes.NewReader(w.Body.Bytes()))
+		if w.Code != http.StatusOK || err != nil || cfg.Width != want.X || cfg.Height != want.Y {
+			t.Errorf("%s = %d %v %dx%d", q, w.Code, err, cfg.Width, cfg.Height)
+		}
+	}
+	for _, q := range []string{"crop=1900,0,40,10", "crop=1,2,3", "crop=0,0,0,5", "crop=9223372036854775807,0,1,1"} {
+		r := httptest.NewRequest(http.MethodGet, "/v1/sandboxes/sbx/actions/2/screenshot?"+q, nil)
+		r.SetPathValue("id", "sbx")
+		r.SetPathValue("seq", "2")
+		w := httptest.NewRecorder()
+		f.h.ActionScreenshot(w, r, pro())
+		if w.Code != http.StatusUnprocessableEntity && w.Code != http.StatusBadRequest {
+			t.Errorf("%s = %d %s", q, w.Code, w.Body.String())
+		}
+	}
+
+	// A screenshot whose header claims more pixels than ?fit decodes is
+	// refused before it is decoded; without fit it is served as kept.
+	var huge bytes.Buffer
+	if err := jpeg.Encode(&huge, image.NewGray(image.Rect(0, 0, 4000, 2100)), &jpeg.Options{Quality: 30}); err != nil {
+		t.Fatal(err)
+	}
+	if err := files.Put(context.Background(), "sandbox-screenshots/a/s/huge.jpg", bytes.NewReader(huge.Bytes())); err != nil {
+		t.Fatal(err)
+	}
+	f.store.actionResults["sbx/3"] = agentstore.SandboxActionResult{Kind: "screenshot", State: "done",
+		Screenshot: agentstore.SandboxScreenshot{Key: "sandbox-screenshots/a/s/huge.jpg", Bytes: int64(huge.Len())}}
+	for fit, want := range map[string]int{"?fit=1280x800": http.StatusUnprocessableEntity, "": http.StatusOK} {
+		r := httptest.NewRequest(http.MethodGet, "/v1/sandboxes/sbx/actions/3/screenshot"+fit, nil)
+		r.SetPathValue("id", "sbx")
+		r.SetPathValue("seq", "3")
+		w := httptest.NewRecorder()
+		f.h.ActionScreenshot(w, r, pro())
+		if w.Code != want && !(want == http.StatusUnprocessableEntity && w.Code == http.StatusBadRequest) {
+			t.Errorf("a huge screenshot %q = %d %s", fit, w.Code, w.Body.String())
 		}
 	}
 }

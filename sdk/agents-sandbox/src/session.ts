@@ -78,6 +78,27 @@ export type GregaleBrowserAction = {
   level?: 'all' | 'warning' | 'error';
   entry?: number;
   path?: string;
+  /**
+   * Answers the tab's open JavaScript dialog, or the first one the action
+   * opens (ADR-20261206152828 §3): OK with `accept`, and `text` for a
+   * prompt. Not on capture reads.
+   */
+  dialog?: { accept: boolean; text?: string };
+};
+
+/**
+ * A JavaScript dialog a page action's result reports (ADR-20261206152828
+ * §4): `result.dialogs` lists those that opened during the action, and
+ * `result.dialog_open` is one still open on the action's tab.
+ */
+export type GregaleBrowserDialog = {
+  type: 'alert' | 'confirm' | 'prompt' | 'beforeunload';
+  message: string;
+  url?: string;
+  default_prompt?: string;
+  answer: 'accepted' | 'dismissed' | 'open';
+  by?: 'policy' | 'action' | 'person' | 'client';
+  tab?: number;
 };
 
 /** One request in a browser session's network capture; secret header values read [redacted]. */
@@ -172,6 +193,7 @@ function browserActionBody(a: GregaleBrowserAction): Record<string, unknown> {
     level: a.level,
     entry: a.entry,
     path: a.path,
+    dialog: a.dialog,
   };
 }
 

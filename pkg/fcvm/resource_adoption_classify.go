@@ -416,7 +416,7 @@ func (c adoptionClassifier) checkCgroup(r resourceJournalRecord) (repair bool, _
 	}
 	parents := []string{BuilderCgroupParent, BorrowedBuilderCgroupParent}
 	if !r.Lease.IsBuilder {
-		parents = []string{ParentCgroupFor(r.Lease.Plan), CgroupMountRoot}
+		parents = []string{ParentCgroupFor(r.Lease.Plan), CgroupMountRoot, SandboxCgroupParent}
 	}
 	scope := ""
 	for _, parent := range parents {

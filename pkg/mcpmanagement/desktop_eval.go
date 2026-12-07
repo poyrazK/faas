@@ -33,7 +33,10 @@ type DesktopEvalOptions struct {
 	// accessibility tree unless the call says tree false, as amendment 11
 	// did before amendment 13 made the tree opt-in again.
 	TreeAlways bool
-	Version    string
+	// FullSize answers every screenshot at the screen's size and takes
+	// screen pixels, as before amendment 16 scaled large screens.
+	FullSize bool
+	Version  string
 }
 
 // The pixels variant's descriptions are the tools' own without the tree.
@@ -110,6 +113,22 @@ func NewDesktopEvalServer(opts DesktopEvalOptions) (*mcp.Server, error) {
 				a.Tree = &off
 			}
 			return m.actSandboxDesktop(ctx, a)
+		}
+	}
+	if opts.FullSize {
+		// As before amendment 16: the screen at full size, points in its
+		// pixels, and no scale field to ask otherwise.
+		shotDescription = strings.Replace(shotDescription, desktopScaleNote, "", 1)
+		delete(shotSchema.Properties, "scale")
+		delete(actSchema.Properties, "scale")
+		scaledShot, scaledAct := shot, act
+		shot = func(ctx context.Context, a screenshotSandboxDesktopArgs) (any, error) {
+			a.Scale = &off
+			return scaledShot(ctx, a)
+		}
+		act = func(ctx context.Context, a actSandboxDesktopArgs) (any, error) {
+			a.Scale = &off
+			return scaledAct(ctx, a)
 		}
 	}
 	readOnly, writes := true, true

@@ -111,6 +111,10 @@ type browserArguments struct {
 	ErrorsOnly    bool   `json:"errors_only"`
 	Level         string `json:"level"`
 	Entry         int64  `json:"entry"`
+	// Dialogs is how an opened session answers its pages' JavaScript
+	// dialogs, and Dialog an action's answer to one (ADR-20261206152828).
+	Dialogs string                          `json:"dialogs"`
+	Dialog  *api.SandboxBrowserDialogAnswer `json:"dialog"`
 }
 
 func browserTool() rapTool {
@@ -124,6 +128,9 @@ func browserTool() rapTool {
 			"network (requests: status, timing, redacted headers; limit, after, url_contains, errors_only), console (console " +
 			"messages and uncaught errors; limit, after, level) and network_body (entry, a request's seq; needs open's " +
 			"capture_bodies) read what the session's pages did, without touching them. " +
+			"The session answers JavaScript dialogs itself (OK on alerts, Cancel on questions; open's dialogs changes that) and the " +
+			"result's dialogs says what was asked and answered; a page action's dialog ({accept, text}) answers the tab's open " +
+			"dialog or the next one the action opens, and a result with dialog_open has no snapshot until one does. " +
 			"A page that opens a new tab makes it the active one. A ref is valid until the next action. Results are shortened; " +
 			"result_url reads one in full. The session closes by itself when idle. The invocation needs the app's credential.",
 		InputSchema: map[string]any{
@@ -193,6 +200,16 @@ func browserTool() rapTool {
 				"level": map[string]any{"type": "string", "enum": api.SandboxBrowserConsoleLevels,
 					"description": "console's least level; all when omitted"},
 				"entry": map[string]any{"type": "integer", "minimum": 1, "description": "network_body's request, by its seq from network"},
+				"dialogs": map[string]any{"type": "string", "enum": api.SandboxBrowserDialogPolicies,
+					"description": "How open's session answers JavaScript dialogs: accept all, dismiss all, or leave them for actions; OK on alerts and Cancel on questions when omitted"},
+				"dialog": map[string]any{"type": "object",
+					"description": "A page action's answer to the tab's open JavaScript dialog, or to the first one the action opens",
+					"properties": map[string]any{
+						"accept": map[string]any{"type": "boolean", "description": "OK (true) or Cancel (false)"},
+						"text": map[string]any{"type": "string", "maxLength": api.SandboxBrowserDialogTextMaxChars,
+							"description": "With accept: a prompt's answer"},
+					},
+					"required": []string{"accept"}, "additionalProperties": false},
 				"max_chars": map[string]any{"type": "integer", "minimum": 1, "maximum": api.SandboxBrowseMaxChars,
 					"description": fmt.Sprintf("The most page text the snapshot keeps; %d when omitted", api.SandboxBrowserSnapshotDefaultChars)},
 			},
@@ -213,7 +230,11 @@ func browserArgs(raw json.RawMessage) (browserArguments, agentstore.SandboxActio
 		return args, agentstore.SandboxActionArgs{}, "arguments must be an object with an action and that action's fields"
 	}
 	act := agentstore.SandboxActionArgs{URL: args.URL, Ref: args.Ref, Submit: args.Submit, Key: args.Key, Direction: args.Direction,
-		MaxChars: args.MaxChars, Screenshot: args.Screenshot, Values: args.Values, WaitFor: args.WaitFor, WaitMS: args.WaitMS, Tab: args.Tab}
+		MaxChars: args.MaxChars, Screenshot: args.Screenshot, Values: args.Values, WaitFor: args.WaitFor, WaitMS: args.WaitMS, Tab: args.Tab,
+		Dialog: args.Dialog}
+	if args.Dialog != nil && (args.Action == "open" || args.Action == "close") {
+		return args, act, "dialog goes with a page action; open's dialogs sets how the session answers"
+	}
 	capture := api.SandboxBrowserCapture{Limit: args.Limit, After: args.After, URLContains: args.URLContains, ErrorsOnly: args.ErrorsOnly,
 		Level: args.Level, Entry: args.Entry}
 	if api.IsSandboxBrowserCaptureKind(args.Action) {
@@ -235,9 +256,10 @@ func browserArgs(raw json.RawMessage) (browserArguments, agentstore.SandboxActio
 			"tab_switch, tab_close, network, console, network_body or close"
 	}
 	if (args.EgressProxy != "" || args.LifetimeS != 0 || args.MaxActions != 0 || args.Locale != "" || args.Timezone != "" ||
-		args.Geolocation != nil || args.Device != "" || args.Viewport != nil || args.UserAgent != "" || args.CaptureBodies) && args.Action != "open" {
-		return args, act, "egress_proxy, lifetime_s, max_actions, locale, timezone, geolocation, device, viewport, user_agent and " +
-			"capture_bodies are open's; a session keeps what it opened with"
+		args.Geolocation != nil || args.Device != "" || args.Viewport != nil || args.UserAgent != "" || args.CaptureBodies ||
+		args.Dialogs != "") && args.Action != "open" {
+		return args, act, "egress_proxy, lifetime_s, max_actions, locale, timezone, geolocation, device, viewport, user_agent, " +
+			"capture_bodies and dialogs are open's; a session keeps what it opened with"
 	}
 	if args.Action != "open" && args.SessionID == "" {
 		return args, act, args.Action + " needs the session_id open returned"
@@ -281,7 +303,7 @@ func (h *Handler) startBrowser(ctx context.Context, grant CallbackToken, inv rap
 		sb, existing, problem := h.BrowserOpen(ctx, caller.Account, agentstore.BrowserOpen{URL: args.URL, MaxChars: act.MaxChars,
 			Record: args.Record, EgressProxy: args.EgressProxy, LifetimeS: args.LifetimeS, MaxActions: args.MaxActions,
 			Locale: args.Locale, Timezone: args.Timezone, Geolocation: args.Geolocation, Device: args.Device, Viewport: args.Viewport,
-			UserAgent: args.UserAgent, CaptureBodies: args.CaptureBodies}, call)
+			UserAgent: args.UserAgent, CaptureBodies: args.CaptureBodies, Dialogs: args.Dialogs}, call)
 		if problem != nil {
 			if problem.Status < http.StatusInternalServerError {
 				return h.answerTool(ctx, grant, inv, fmt.Sprintf("%s: %s: %s", toolBrowser, problem.Title, problem.Detail))
@@ -422,7 +444,11 @@ type browserToolResult struct {
 	ScreenshotError string `json:"screenshot_error,omitempty"`
 	// Capture is a capture read's answer (ADR-20261206083500 §4).
 	Capture json.RawMessage `json:"capture,omitempty"`
-	Error   string          `json:"error,omitempty"`
+	// Dialogs are the JavaScript dialogs the action saw, and DialogOpen
+	// one still open on its tab (ADR-20261206152828 §4).
+	Dialogs    []json.RawMessage `json:"dialogs,omitempty"`
+	DialogOpen json.RawMessage   `json:"dialog_open,omitempty"`
+	Error      string            `json:"error,omitempty"`
 }
 
 // browserSnapshot is gregale-browser act's output.
@@ -439,7 +465,14 @@ type browserSnapshot struct {
 	PopupsBlocked int               `json:"popups_blocked"`
 	Downloads     []json.RawMessage `json:"downloads"`
 	Challenge     json.RawMessage   `json:"challenge"`
+	Dialogs       []json.RawMessage `json:"dialogs"`
+	DialogOpen    json.RawMessage   `json:"dialog_open"`
 }
+
+// browserDialogNotice is what the model reads when its tab has a dialog
+// open (ADR-20261206152828 §4).
+const browserDialogNotice = "A JavaScript dialog is open on the tab, so the page shows no snapshot. Answer it with dialog " +
+	"({accept, text}) on your next action; a snapshot with dialog only answers it."
 
 // browserChallengeNotice is what the model reads when its page shows a
 // CAPTCHA. Agents get no live link (ADR-20261128180713 §1).
@@ -462,8 +495,12 @@ func browserEndResult(end agentstore.SandboxActionEnd) browserToolResult {
 		result.URL, result.Title, result.Status, result.Elements = snap.URL, snap.Title, snap.Status, snap.Elements
 		result.MoreElements, result.Text, result.Truncated = snap.MoreElements, snap.Text, snap.Truncated
 		result.Tabs, result.WaitMet, result.PopupsBlocked, result.Downloads = snap.Tabs, snap.WaitMet, snap.PopupsBlocked, snap.Downloads
+		result.Dialogs = snap.Dialogs
 		if len(snap.Challenge) > 0 && string(snap.Challenge) != "null" {
 			result.Challenge, result.Notice = snap.Challenge, browserChallengeNotice
+		}
+		if len(snap.DialogOpen) > 0 && string(snap.DialogOpen) != "null" {
+			result.DialogOpen, result.Notice = snap.DialogOpen, browserDialogNotice
 		}
 	case end.ExitCode == nil:
 		result.Error = "the session ended before the action finished"
@@ -514,6 +551,9 @@ func (h *Handler) browserEndPost(grant CallbackToken, inv rapInvocation, end age
 		case len(result.Downloads) > 0:
 			// result_url still lists them all.
 			result.Downloads = result.Downloads[:len(result.Downloads)/2]
+		case len(result.Dialogs) > 0:
+			// result_url still lists them all.
+			result.Dialogs = result.Dialogs[:len(result.Dialogs)/2]
 		case result.Title != "" || result.Error != "":
 			result.Title, result.Error = shorten(result.Title), shorten(result.Error)
 		case len(result.URL) > 256:

@@ -6533,8 +6533,8 @@ func cmdCrons(args []string) int {
 		command := fs.String("command", "", "executable for a deployment-attached command cron")
 		commandArgs := registerJobsMultiFlag(fs, "arg", "append one command argument; repeat as needed")
 		commandShell := fs.Bool("shell", false, "run --command as a shell string (requires exactly one string and no --arg flags)")
-		timeoutSeconds := fs.Int("timeout-seconds", 0, "command timeout in seconds (default: 600; command crons only)")
-		maxOutputBytes := fs.Int("max-output-bytes", 0, "maximum captured output bytes (default: 1048576; command crons only)")
+		timeoutSeconds := fs.Int("timeout-seconds", 0, fmt.Sprintf("command timeout in seconds (default: %d; command crons only)", api.CronCommandDefaultTimeoutSeconds))
+		maxOutputBytes := fs.Int("max-output-bytes", 0, fmt.Sprintf("maximum captured output bytes (default: %d; command crons only)", api.CronCommandDefaultMaxOutputBytes))
 		timezone := fs.String("timezone", "", "IANA timezone (defaults to UTC)")
 		skipIfRunning := fs.Bool("skip-if-running", false, "skip a scheduled fire while the previous cron run is active")
 		schedulePolicyJSON := fs.String("schedule-policy", "", "versioned schedule policy as JSON")
@@ -6581,6 +6581,7 @@ func cmdCrons(args []string) int {
 		}
 		pathSet := false
 		retryFlagsSet := false
+		badLimit := ""
 		fs.Visit(func(f *flag.Flag) {
 			if f.Name == "path" {
 				pathSet = true
@@ -6588,7 +6589,18 @@ func cmdCrons(args []string) int {
 			if f.Name == "retry-max" || f.Name == "retry-backoff-seconds" {
 				retryFlagsSet = true
 			}
+			// Prod hunt r97: an explicit 0 silently became the 600-second default.
+			if f.Name == "timeout-seconds" && *timeoutSeconds <= 0 {
+				badLimit = fmt.Sprintf("--timeout-seconds must be at least 1; omit it for the %d-second default", api.CronCommandDefaultTimeoutSeconds)
+			}
+			if f.Name == "max-output-bytes" && *maxOutputBytes <= 0 {
+				badLimit = fmt.Sprintf("--max-output-bytes must be at least 1; omit it for the %d-byte default", api.CronCommandDefaultMaxOutputBytes)
+			}
 		})
+		if badLimit != "" {
+			fmt.Fprintln(os.Stderr, badLimit)
+			return 1
+		}
 		if *command != "" && pathSet {
 			fmt.Fprintln(os.Stderr, "--path and --command are mutually exclusive")
 			return 1
@@ -7286,10 +7298,10 @@ func cmdUsageList(args []string) int {
 		// trailing column is noise.
 		if u.TXBytes > 0 || u.NetTxBytes > 0 {
 			_, _ = fmt.Fprintf(osStdout, "%s — %d · %.3f · %s\n",
-				appLabel(slugs, u.AppID), u.Requests, api.GBHoursFromMBSeconds(u.MBSeconds), usageTrafficCell(u.TXBytes, u.NetTxBytes))
+				usageAppLabel(slugs, u), u.Requests, api.GBHoursFromMBSeconds(u.MBSeconds), usageTrafficCell(u.TXBytes, u.NetTxBytes))
 			continue
 		}
-		_, _ = fmt.Fprintf(osStdout, "%s — %d · %.3f\n", appLabel(slugs, u.AppID), u.Requests, api.GBHoursFromMBSeconds(u.MBSeconds))
+		_, _ = fmt.Fprintf(osStdout, "%s — %d · %.3f\n", usageAppLabel(slugs, u), u.Requests, api.GBHoursFromMBSeconds(u.MBSeconds))
 	}
 	_, _ = fmt.Fprintf(osStdout, "Total: %.3f GB-hours across %d apps\n", api.GBHoursFromMBSeconds(totalMBSeconds), len(rows))
 	_, _ = fmt.Fprintf(osStdout, "Plan allowance: included %d GB-h this month, shared by every app\n", rows[0].IncludedGBHours)

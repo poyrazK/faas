@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -61,7 +62,8 @@ func cmdCronsInfo(args []string) int {
 	if jsonOutput {
 		return jsonOut(writeJSON(resp))
 	}
-	renderCronInfo(osStdout, resp)
+	// Prod hunt r98: the block named the app by UUID only.
+	renderCronInfoForApp(osStdout, resp, appLabel(appSlugsByID(client), resp.AppID))
 	// The cron row says only "enabled"; a schedule failing every run for
 	// days looked healthy here (H10-70). A runs read failure leaves the
 	// block out rather than failing the command.
@@ -103,6 +105,12 @@ func renderCronRecentRuns(w io.Writer, id string, runs []api.CronRun) {
 // rule they're looking at. last_fired_at renders as "—" when the
 // cron has never fired (zero value).
 func renderCronInfo(w io.Writer, c api.CronResponse) {
+	renderCronInfoForApp(w, c, c.AppID)
+}
+
+// renderCronInfoForApp is renderCronInfo with the app's label (its slug when
+// known).
+func renderCronInfoForApp(w io.Writer, c api.CronResponse, app string) {
 	_, _ = fmt.Fprintf(w, "cron %s\n", c.ID)
 	_, _ = fmt.Fprintf(w, "  schedule: %s\n", c.Schedule)
 	if c.Kind == "command" {
@@ -124,7 +132,10 @@ func renderCronInfo(w io.Writer, c api.CronResponse) {
 	if c.Kind == "command" {
 		_, _ = fmt.Fprintf(w, "  retries: %d (base delay %ds)\n", c.RetryMax, c.RetryBackoffSeconds)
 	}
-	_, _ = fmt.Fprintf(w, "  app:      %s\n", c.AppID)
+	if c.AppID != "" && !strings.Contains(app, c.AppID) {
+		app += " (" + c.AppID + ")"
+	}
+	_, _ = fmt.Fprintf(w, "  app:      %s\n", app)
 	last := c.LastFiredAt
 	if last == "" {
 		last = "—"

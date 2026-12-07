@@ -1,0 +1,18 @@
+# {{ ansible_managed }}
+# The agent gateway's own table, loaded inside its namespace before the
+# tunnel comes up there (ADR-20261117185346).
+[Unit]
+Description=faas node-placed agent gateway firewall (ADR-20261117185346)
+Requires=faas-agentgw-netns.service
+After=faas-agentgw-netns.service
+Before=faas-agentgw-wg.service
+PartOf=faas-agentgw-netns.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/ip netns exec {{ faas_agent_egress_node_netns }} /usr/sbin/nft -f /etc/faas/agent-egress-node/agent-egress-gw.nft
+ExecStop=-/usr/bin/ip netns exec {{ faas_agent_egress_node_netns }} /usr/sbin/nft delete table inet faas_agent_gw
+
+[Install]
+WantedBy=multi-user.target

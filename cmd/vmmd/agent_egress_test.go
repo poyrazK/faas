@@ -3,6 +3,7 @@
 package main
 
 import (
+	"net/netip"
 	"testing"
 	"time"
 )
@@ -33,5 +34,35 @@ func TestAgentEgressConfigFromEnv(t *testing.T) {
 		if _, err := agentEgressConfigFromEnv(env(bad)); err == nil {
 			t.Errorf("%v accepted", bad)
 		}
+	}
+}
+
+// adr: 20261117185346 amendment 2026-12-06 — a node-placed agent gateway's
+// uplink comes as an interface and a private prefix, together or not at all,
+// and reaches the runtime host policy.
+func TestAgentGatewayUplink(t *testing.T) {
+	for _, tc := range []struct {
+		iface, cidr string
+		ok          bool
+	}{
+		{"", "", true},
+		{"agwup-h", "10.79.255.5/30", true},
+		{"agwup-h", "", false},
+		{"", "10.79.255.5/30", false},
+		{"agwup-h", "198.51.100.0/30", false},
+		{"agwup-h", "nope", false},
+		{"bad iface!", "10.79.255.5/30", false},
+	} {
+		if err := validateAgentGatewayUplink(tc.iface, tc.cidr); (err == nil) != tc.ok {
+			t.Errorf("validateAgentGatewayUplink(%q, %q) = %v, want ok=%t", tc.iface, tc.cidr, err, tc.ok)
+		}
+	}
+	policy := runtimeHostPolicy(ComputeNodeConfig{AgentGatewayUplinkIface: "agwup-h", AgentGatewayUplinkCIDR: "10.79.255.5/30"},
+		netip.MustParsePrefix("10.100.0.0/16"), false)
+	if u := policy.AgentGatewayUplink; u == nil || u.Iface != "agwup-h" || u.Prefix.String() != "10.79.255.4/30" {
+		t.Fatalf("AgentGatewayUplink = %+v", u)
+	}
+	if runtimeHostPolicy(ComputeNodeConfig{}, netip.MustParsePrefix("10.100.0.0/16"), false).AgentGatewayUplink != nil {
+		t.Fatal("no uplink configured, yet the policy carries one")
 	}
 }

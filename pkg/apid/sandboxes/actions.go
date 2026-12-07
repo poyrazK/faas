@@ -67,9 +67,8 @@ func (h *Handler) CreateAction(w http.ResponseWriter, r *http.Request, acct stat
 		return
 	}
 	id := r.PathValue("id")
-	sb, err := h.Store.Sandbox(r.Context(), acct.ID, id)
-	if err != nil {
-		api.WriteProblem(w, h.problem(acct, "sandbox.action.session", err))
+	sb, ok := h.executionSandbox(w, r, acct, "sandbox.action.session")
+	if !ok {
 		return
 	}
 	if p := h.apiActionSessionRefusal(r.Context(), store, acct, sb); p != nil {
@@ -121,7 +120,7 @@ func (h *Handler) apiActionSessionRefusal(ctx context.Context, store ActionStore
 func apiActionArgs(body api.SandboxActionRequest, networkMode string, timeoutSec int) (agentstore.SandboxActionArgs, *api.Problem) {
 	args := agentstore.SandboxActionArgs{URL: body.URL, Ref: body.Ref, Submit: body.Submit, Key: body.Key, Direction: body.Direction,
 		MaxChars: body.MaxChars, Screenshot: body.Screenshot, Values: body.Values, WaitFor: body.WaitFor, WaitMS: body.WaitMS,
-		Paths: body.Paths, Tab: body.Tab}
+		Paths: body.Paths, Tab: body.Tab, Dialog: body.Dialog}
 	if body.Text != nil {
 		args.Text = *body.Text
 	}

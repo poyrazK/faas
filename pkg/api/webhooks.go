@@ -246,6 +246,19 @@ type DeploymentLiveWebhookPayload struct {
 	AppID        string `json:"app_id"`
 	DeploymentID string `json:"deployment_id"`
 	Status       string `json:"status"`
+	// Environment is the environment the deployment serves (`production`
+	// for the default scope), so a receiver can ignore staging releases
+	// (prod hunt r109). Older deliveries omit it.
+	Environment string `json:"environment,omitempty"`
+}
+
+// DeploymentWebhookEnvironment names the environment a deployment scope
+// serves in lifecycle webhook payloads, as the database trigger does.
+func DeploymentWebhookEnvironment(scope string) string {
+	if scope == "" || scope == "default" || scope == "production" {
+		return "production"
+	}
+	return scope
 }
 
 // DeploymentFailedWebhookPayload is the payload stored for a deployment.failed
@@ -254,6 +267,7 @@ type DeploymentFailedWebhookPayload struct {
 	AppID        string   `json:"app_id"`
 	DeploymentID string   `json:"deployment_id"`
 	Status       string   `json:"status"`
+	Environment  string   `json:"environment,omitempty"`
 	ErrorCode    string   `json:"error_code,omitempty"`
 	ErrorHint    string   `json:"error_hint,omitempty"`
 	ErrorWhy     string   `json:"error_why,omitempty"`

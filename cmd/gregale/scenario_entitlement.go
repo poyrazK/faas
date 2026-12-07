@@ -16,7 +16,7 @@ import (
 const scenarioTestsCapabilityKey = "scenario-tests"
 
 // scenarioTestsJoinCommand is the command that enrolls an account.
-const scenarioTestsJoinCommand = "gregale previews join scenario_tests"
+const scenarioTestsJoinCommand = "gregale feature join scenario_tests"
 
 // scenarioTestsOptInHint explains a registration the server refused because
 // the account has not joined scenario tests. The server answers such a

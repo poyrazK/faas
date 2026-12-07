@@ -216,6 +216,7 @@ func registerSandboxBrowser(s *mcp.Server, m *management) {
 			return m.browserCall(ctx, a.SandboxID, "gregale_sandbox_browser_file_upload", args, a.MaxChars)
 		})
 	registerSandboxBrowserCapture(s, m)
+	registerSandboxBrowserDialogs(s, m)
 }
 
 func setIf(args map[string]any, name string, value any, ok bool) {
