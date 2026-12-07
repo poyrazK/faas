@@ -97,6 +97,12 @@ func reconcileOwnedHealth(ctx context.Context, store state.Store, job state.Prom
 				return err
 			}
 		}
+		if checkEvidence && p.WriterEvidence != nil {
+			if prior := p.WriterEvidence.Receipt.Dispatch; prior != nil && prior.Verdict.Retryable() &&
+				now.Before(prior.CheckedAt.Add(api.ProjectReleaseVerificationInterval)) {
+				return nil
+			}
+		}
 		if checkEvidence && p.SchemaEvidence != nil {
 			if a.CheckQueuedSchema == nil {
 				return fmt.Errorf("promotion schema verification unavailable")
@@ -111,10 +117,6 @@ func reconcileOwnedHealth(ctx context.Context, store state.Store, job state.Prom
 		if checkEvidence && p.WriterEvidence != nil {
 			if a.CheckQueuedWriter == nil {
 				return fmt.Errorf("promotion writer compatibility verification unavailable")
-			}
-			if prior := p.WriterEvidence.Receipt.Dispatch; prior != nil && prior.Verdict.Retryable() &&
-				now.Before(prior.CheckedAt.Add(api.ProjectReleaseVerificationInterval)) {
-				return nil
 			}
 			check := a.CheckQueuedWriter(ctx, p)
 			ctx = state.WithQueuedPromotionWriterCheck(ctx, p.ID, token, h.Generation, check)

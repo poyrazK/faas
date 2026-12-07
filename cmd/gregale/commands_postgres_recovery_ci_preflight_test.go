@@ -192,20 +192,22 @@ elif test "$#" = 12 && test "$1" = --method && test "$2" = POST && test "$3" = -
   fi
   /bin/cat "$PREFLIGHT_DISPATCH_RESPONSE"
   exit "${PREFLIGHT_DISPATCH_EXIT:-0}"
-elif test "$#" = 1 && test -n "${PREFLIGHT_REPORT_RUN_ID:-}" &&
-  test "$1" = "repos/example-org/shop/actions/runs/$PREFLIGHT_REPORT_RUN_ID"; then
+elif test "$#" = 2 && test "$1" = --include && test -n "${PREFLIGHT_REPORT_RUN_ID:-}" &&
+  test "$2" = "repos/example-org/shop/actions/runs/$PREFLIGHT_REPORT_RUN_ID"; then
   printf '%s\n' report-run >> "$PREFLIGHT_GH_CALLS"
   if test -n "${PREFLIGHT_REPORT_RECEIPT:-}"; then
     /bin/cat "$PREFLIGHT_REPORT_RECEIPT" > "$PREFLIGHT_REPORT_RECEIPT.initial" || exit 1
   fi
   if test -n "${PREFLIGHT_REPORT_RUN_DELAY:-}"; then /bin/sleep "$PREFLIGHT_REPORT_RUN_DELAY"; fi
+  printf 'HTTP/2.0 200 OK\r\n\r\n'
   /bin/cat "${PREFLIGHT_REPORT_INITIAL_RUN:-$PREFLIGHT_REPORT_RUN}"
-elif test "$#" = 1 && test -n "${PREFLIGHT_REPORT_RUN_ID:-}" &&
-  test "$1" = "repos/example-org/shop/actions/runs/$PREFLIGHT_REPORT_RUN_ID/attempts/2"; then
+elif test "$#" = 2 && test "$1" = --include && test -n "${PREFLIGHT_REPORT_RUN_ID:-}" &&
+  test "$2" = "repos/example-org/shop/actions/runs/$PREFLIGHT_REPORT_RUN_ID/attempts/2"; then
   printf '%s\n' report-attempt >> "$PREFLIGHT_GH_CALLS"
   if test -n "${PREFLIGHT_REPORT_RECEIPT:-}"; then
     /bin/cat "$PREFLIGHT_REPORT_RECEIPT" > "$PREFLIGHT_REPORT_RECEIPT.pinned" || exit 1
   fi
+  printf 'HTTP/2.0 200 OK\r\n\r\n'
   /bin/cat "$PREFLIGHT_REPORT_RUN"
 elif test "$#" = 1 && test -n "${PREFLIGHT_REPORT_RUN_ID:-}" &&
   test "$1" = "repos/example-org/shop/actions/runs/$PREFLIGHT_REPORT_RUN_ID/artifacts?name=gregale-postgres-recovery-$PREFLIGHT_REPORT_RUN_ID-2"; then

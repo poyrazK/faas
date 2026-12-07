@@ -180,6 +180,8 @@ func printEnvironmentBackupBatch(batch api.ProjectEnvironmentBackupBatch) int {
 		state := "pending"
 		if item.Refresh != nil {
 			state = item.Refresh.State
+		} else if item.SatisfiedByVerificationID != "" {
+			state = "already verified (" + item.SatisfiedByVerificationID + ")"
 		}
 		_, _ = fmt.Fprintf(osStdout, "  %s\t%s\t%s\n", item.DatabaseID, state, item.OperationID)
 	}

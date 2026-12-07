@@ -7,5 +7,6 @@ export type ProjectEnvironmentBackupBatchItem = {
   database_id: string;
   operation_id: string;
   refresh?: ProjectEnvironmentBackupRefreshStatus;
+  satisfied_by_verification_id?: string;
 };
 

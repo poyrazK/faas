@@ -924,7 +924,10 @@ When two or more passing databases qualify for an early refresh, the check
 returns `ready` with exit code 0 and offers the opt-in preview in
 `proactive_batch_follow_up` to callers who can plan the batch.
 The batch advances in the background and its status includes the current
-backup verdict once available.
+backup verdict once available. If a database acquires qualifying verified
+evidence while it waits, the batch records `satisfied_by_verification_id`
+for that item and moves on. An at-risk item needs a later verified expiry
+than the one in the reviewed plan.
 
 The warning email shows the same per-database completion forecast for passing
 scheduled backups in the warning window. It includes the expiry, the estimated

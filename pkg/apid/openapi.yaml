@@ -139141,6 +139141,7 @@ components:
         database_id: { type: string, format: uuid }
         operation_id: { type: string, format: uuid }
         refresh: { $ref: '#/components/schemas/ProjectEnvironmentBackupRefreshStatus' }
+        satisfied_by_verification_id: { type: string, format: uuid }
     ProjectEnvironmentBackupRefreshStatus:
       type: object
       required: [operation_id, state]

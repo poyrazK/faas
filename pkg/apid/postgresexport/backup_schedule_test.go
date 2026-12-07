@@ -117,7 +117,7 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 	if _, err := sourceDB.Exec(ctx, "CREATE TABLE orders (id integer PRIMARY KEY, description text); INSERT INTO orders VALUES (7, 'paid')"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := catalog.Exec(ctx, "CREATE TABLE managed_postgres_databases (id uuid PRIMARY KEY, account_id uuid NOT NULL, org_id uuid NOT NULL, state text NOT NULL); CREATE TABLE project_environments (id uuid PRIMARY KEY)"); err != nil {
+	if _, err := catalog.Exec(ctx, "CREATE TABLE managed_postgres_databases (id uuid PRIMARY KEY, account_id uuid NOT NULL, org_id uuid NOT NULL, state text NOT NULL); CREATE TABLE project_environments (id uuid PRIMARY KEY); CREATE TABLE projects (id uuid PRIMARY KEY)"); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{
@@ -131,6 +131,9 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 		"20261207154642100_native_postgres_backup_refresh_batches.sql",
 		"20261207154642200_native_postgres_backup_batch_worker.sql",
 		"20261207154642400_native_postgres_scheduled_backup_forecasts.sql",
+		"20261207154642500_native_postgres_backup_schedule_changes.sql",
+		"20261207154642600_native_postgres_reviewed_backup_first_runs.sql",
+		"20261207154643100_native_postgres_reviewed_backup_recoveries.sql",
 	} {
 		raw, err := os.ReadFile("../../../migrations/" + name)
 		if err != nil {
@@ -679,6 +682,22 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 				t.Fatalf("child did not verify its exact archive: %+v", got)
 			}
 		}
+		// A second approved batch waits while this one produces newer
+		// passing evidence. Its first item was selected for early refresh
+		// and was already passing when it was reviewed.
+		waitingScope := scope
+		waitingScope.ID = uuid.NewString()
+		waitingPlan := preview
+		waitingPlan.BatchID = waitingScope.ID
+		waitingPlan.IncludeAtRisk = true
+		waitingPlan.Policy = api.ProjectPromotionBackupPolicy{Revision: 1, MaxAgeSeconds: 3600}
+		waitingPlan.Databases = append([]api.ProjectEnvironmentBackupBatchDatabase(nil), preview.Databases...)
+		reviewedExpiry := time.Now().Add(15 * time.Minute)
+		waitingPlan.Databases[0].FreshUntil = &reviewedExpiry
+		if err := batchSchedules.CreateBackupBatch(ctx, waitingScope, waitingPlan, fingerprint, nil); err != nil {
+			t.Fatal(err)
+		}
+
 		originalCaptures, originalObjects := driver.captures, len(objects.objects)
 		runChild(0)
 		if err := batchSchedules.FinishBackupBatch(ctx, scope, ""); err != nil || read().Done() {
@@ -698,6 +717,37 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 			source.captures != 1 || len(objects.objects) != originalObjects+4 {
 			t.Fatalf("expected exactly two archives and manifests: %+v", complete)
 		}
+		readWaiting := func() api.ProjectEnvironmentBackupBatch {
+			t.Helper()
+			batch, _, err := batchSchedules.GetBackupBatch(ctx, waitingScope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return batch
+		}
+		waiting := readWaiting()
+		for i, item := range waiting.Items {
+			digest := waitingPlan.Databases[i].Plan.PlanDigest
+			for range 2 {
+				if err := batchSchedules.StartBackupBatchItem(ctx, waitingScope, owner, item.DatabaseID, item.OperationID, digest); err != nil {
+					t.Fatal(err)
+				}
+			}
+			refreshed, err := batchSchedules.GetRefresh(ctx, owner, org, item.DatabaseID, items[i].OperationID, digest)
+			satisfied := readWaiting().Items[i]
+			if err != nil || refreshed.Verification == nil || satisfied.SatisfiedByVerificationID != refreshed.Verification.RunID ||
+				satisfied.OperationID != item.OperationID || satisfied.Refresh != nil {
+				t.Fatalf("batch should retain the newly verified archive without creating a child: %+v, %+v (%v)", satisfied, refreshed, err)
+			}
+			if err := batchSchedules.FinishBackupBatch(ctx, waitingScope, ""); err != nil || readWaiting().Done() != (i == len(waiting.Items)-1) {
+				t.Fatalf("skipped items did not advance or complete in order: %v", err)
+			}
+		}
+		var refreshes int
+		if err := catalog.QueryRow(ctx, "SELECT count(*) FROM native_postgres_backup_refreshes WHERE batch_id=$1", waitingScope.ID).Scan(&refreshes); err != nil || refreshes != 0 {
+			t.Fatalf("skipped batch reserved unexpected refreshes: %d, %v", refreshes, err)
+		}
+
 		if _, err := catalog.Exec(ctx, `UPDATE native_postgres_backup_refreshes SET finished_at=clock_timestamp()-interval '31 days' WHERE batch_id=$1`, scope.ID); err != nil {
 			t.Fatal(err)
 		}

@@ -294,6 +294,9 @@ func (s *server) advanceProjectEnvironmentBackupBatch(w http.ResponseWriter, r *
 
 func (s *server) advanceEnvironmentBackupBatch(w http.ResponseWriter, r *http.Request, acct state.Account, target environmentBackupBatchTarget, batch api.ProjectEnvironmentBackupBatch, scopeDigest string) (code string, started, ok bool) {
 	for _, item := range batch.Items {
+		if item.SatisfiedByVerificationID != "" {
+			continue
+		}
 		if item.Refresh != nil {
 			if item.Refresh.State == "failed" {
 				return "child_refresh_failed", false, true

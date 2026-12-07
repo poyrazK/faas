@@ -61,11 +61,37 @@ func testRecoveryCIReportWaitForRun(t *testing.T, dir string, record postgresRec
 	checkPending("recovery_ci_run_pending")
 	expectReads(latestPath)
 
-	missing := writeFixture("missing-artifact.json", []byte(`{"total_count":0,"artifacts":[]}`))
-	t.Setenv("RECOVERY_REPORT_ARTIFACT_FIRST", missing)
+	// The first metadata read can race GitHub publishing a submitted run.
+	// A transient error after pinning must keep polling the same attempt.
+	t.Setenv("RECOVERY_REPORT_INITIAL_HTTP_ERROR", "404 Not Found")
+	t.Setenv("RECOVERY_REPORT_ATTEMPT_HTTP_ERROR", "502 Bad Gateway")
 	query := postgresRecoveryCIReportQuery{repo: run.Repository.FullName, runID: run.ID.String(), commit: record.ReviewedCommitSHA}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	fetched, err := query.fetch(ctx, 10*time.Millisecond)
+	cancel()
+	if err != nil || fetched.run.Attempt != "2" || len(fetched.raw) == 0 {
+		t.Fatalf("transient failures lost the pinned attempt or its report: %+v, %v", fetched.run, err)
+	}
+	expectReads(latestPath + latestPath + attemptPath + attemptPath + artifactListPath + artifactDownloadPath)
+
+	t.Setenv("RECOVERY_REPORT_INITIAL_HTTP_ERROR", "403 Forbidden")
+	if err := os.Remove(filepath.Join(dir, "initial-http-error")); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel = context.WithTimeout(context.Background(), 10*time.Second)
+	_, err = query.fetch(ctx, 10*time.Millisecond)
+	cancel()
+	if !recoveryCIReportHasCode(err, "recovery_ci_run_unavailable") || recoveryCIRunReadRetryable(err) {
+		t.Fatalf("authorization failure must return without retrying: %v", err)
+	}
+	expectReads(latestPath)
+	t.Setenv("RECOVERY_REPORT_INITIAL_HTTP_ERROR", "")
+	t.Setenv("RECOVERY_REPORT_ATTEMPT_HTTP_ERROR", "")
+
+	missing := writeFixture("missing-artifact.json", []byte(`{"total_count":0,"artifacts":[]}`))
+	t.Setenv("RECOVERY_REPORT_ARTIFACT_FIRST", missing)
+	ctx, cancel = context.WithTimeout(context.Background(), 10*time.Second)
+	fetched, err = query.fetch(ctx, 10*time.Millisecond)
 	cancel()
 	if err != nil {
 		t.Fatal(err)

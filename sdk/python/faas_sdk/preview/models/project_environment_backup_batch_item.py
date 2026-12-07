@@ -21,6 +21,7 @@ class ProjectEnvironmentBackupBatchItem:
     database_id: UUID
     operation_id: UUID
     refresh: ProjectEnvironmentBackupRefreshStatus | Unset = UNSET
+    satisfied_by_verification_id: UUID | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -32,6 +33,10 @@ class ProjectEnvironmentBackupBatchItem:
         if not isinstance(self.refresh, Unset):
             refresh = self.refresh.to_dict()
 
+        satisfied_by_verification_id: str | Unset = UNSET
+        if not isinstance(self.satisfied_by_verification_id, Unset):
+            satisfied_by_verification_id = str(self.satisfied_by_verification_id)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -42,6 +47,8 @@ class ProjectEnvironmentBackupBatchItem:
         )
         if refresh is not UNSET:
             field_dict["refresh"] = refresh
+        if satisfied_by_verification_id is not UNSET:
+            field_dict["satisfied_by_verification_id"] = satisfied_by_verification_id
 
         return field_dict
 
@@ -61,10 +68,18 @@ class ProjectEnvironmentBackupBatchItem:
         else:
             refresh = ProjectEnvironmentBackupRefreshStatus.from_dict(_refresh)
 
+        _satisfied_by_verification_id = d.pop("satisfied_by_verification_id", UNSET)
+        satisfied_by_verification_id: UUID | Unset
+        if isinstance(_satisfied_by_verification_id, Unset):
+            satisfied_by_verification_id = UNSET
+        else:
+            satisfied_by_verification_id = UUID(_satisfied_by_verification_id)
+
         project_environment_backup_batch_item = cls(
             database_id=database_id,
             operation_id=operation_id,
             refresh=refresh,
+            satisfied_by_verification_id=satisfied_by_verification_id,
         )
 
         project_environment_backup_batch_item.additional_properties = d

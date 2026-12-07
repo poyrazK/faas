@@ -28,6 +28,9 @@ type postgresRecoveryCIReportArtifact struct {
 func (q postgresRecoveryCIReportQuery) fetch(ctx context.Context, interval time.Duration) (postgresRecoveryCIReportArtifact, error) {
 	var result postgresRecoveryCIReportArtifact
 	run, err := readRecoveryCIGitHubRun(ctx, q.repo, q.runID, q.attempt, q.workflow, q.commit, q.excludedEnv)
+	for interval > 0 && recoveryCIRunReadRetryable(err) && sleepContext(ctx, interval) == nil {
+		run, err = readRecoveryCIGitHubRun(ctx, q.repo, q.runID, q.attempt, q.workflow, q.commit, q.excludedEnv)
+	}
 	if err != nil && !recoveryCIReportHasCode(err, "recovery_ci_run_pending") {
 		return result, err
 	}
@@ -81,6 +84,9 @@ func waitForRecoveryCIReportRun(ctx context.Context, pinned postgresRecoveryCIGi
 			if ctx.Err() == context.DeadlineExceeded && recoveryCIReportHasCode(err, "recovery_ci_run_unavailable") {
 				break
 			}
+			if recoveryCIRunReadRetryable(err) {
+				continue
+			}
 			return run, err
 		}
 		if run.Repository.ID != pinned.Repository.ID {
@@ -92,6 +98,12 @@ func waitForRecoveryCIReportRun(ctx context.Context, pinned postgresRecoveryCIGi
 		}
 	}
 	return pinned, newRecoveryCIReportPending(pinned, artifact, false)
+}
+
+func recoveryCIRunReadRetryable(err error) bool {
+	var problem *api.APIError
+	return errors.As(err, &problem) && problem.Problem.Code == "recovery_ci_run_unavailable" &&
+		problem.Problem.Retryable != nil && *problem.Problem.Retryable
 }
 
 func recoveryCIReportHasCode(err error, code string) bool {

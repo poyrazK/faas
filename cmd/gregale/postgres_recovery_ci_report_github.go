@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -70,9 +71,9 @@ func readRecoveryCIGitHubRun(ctx context.Context, repo, runID, attempt, workflow
 	if attempt != "" {
 		endpoint += "/attempts/" + attempt
 	}
-	raw, err := readPostgresRecoveryCIGitHub(ctx, excludedEnv, 256<<10, endpoint)
+	raw, err := readRecoveryCIGitHubRunJSON(ctx, excludedEnv, endpoint)
 	if err != nil {
-		return run, recoveryCIReportProblem(http.StatusBadGateway, "recovery_ci_run_unavailable", "Could not read the selected GitHub run attempt.", "Authenticate gh for github.com and check the repository, run ID, and attempt.")
+		return run, err
 	}
 	if json.Unmarshal(raw, &run) != nil {
 		return run, invalidRecoveryCIReport("GitHub returned invalid run metadata.")
@@ -84,6 +85,30 @@ func readRecoveryCIGitHubRun(ctx context.Context, repo, runID, attempt, workflow
 		return run, recoveryCIReportProblem(http.StatusConflict, "recovery_ci_run_pending", "This GitHub run attempt has not completed.", "Read the report again after the attempt finishes.")
 	}
 	return run, nil
+}
+
+func readRecoveryCIGitHubRunJSON(ctx context.Context, excludedEnv, endpoint string) ([]byte, error) {
+	// gh exits nonzero for HTTP errors. Read the status from its bounded
+	// stdout so a missing run or upstream outage can be retried explicitly.
+	var raw bytes.Buffer
+	_, cmdErr := copyPostgresRecoveryCIGitHub(ctx, excludedEnv, &raw, 256<<10, "--include", endpoint)
+	response, err := http.ReadResponse(bufio.NewReader(&raw), &http.Request{Method: http.MethodGet})
+	if err == nil {
+		defer response.Body.Close()
+		if response.StatusCode == http.StatusOK && cmdErr == nil {
+			if body, err := io.ReadAll(response.Body); err == nil {
+				return body, nil
+			}
+		}
+	}
+	retryable := err == nil && (response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusTooManyRequests ||
+		response.StatusCode >= http.StatusInternalServerError && response.StatusCode <= 599)
+	return nil, &api.APIError{Problem: api.Problem{
+		Status: http.StatusBadGateway, Code: "recovery_ci_run_unavailable", Title: "PostgreSQL recovery CI report",
+		Detail:    "Could not read the selected GitHub run attempt.",
+		Hint:      "Authenticate gh for github.com and check the repository, run ID, and attempt.",
+		Retryable: &retryable,
+	}}
 }
 
 func (run postgresRecoveryCIGitHubRun) matches(repo, runID, attempt, workflow, commit string) bool {

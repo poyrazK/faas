@@ -73,7 +73,9 @@ func (s *server) processEnvironmentBackupBatch(ctx context.Context) (bool, error
 	}) {
 		return true, s.postgresBackupSchedules.FinishBackupBatch(ctx, claim.Scope, "child_refresh_failed")
 	}
-	pending := slices.ContainsFunc(batch.Items, func(item api.ProjectEnvironmentBackupBatchItem) bool { return item.Refresh == nil })
+	pending := slices.ContainsFunc(batch.Items, func(item api.ProjectEnvironmentBackupBatchItem) bool {
+		return item.Refresh == nil && item.SatisfiedByVerificationID == ""
+	})
 	if !pending && batch.State != "running" {
 		return true, s.postgresBackupSchedules.FinishBackupBatch(ctx, claim.Scope, "")
 	}

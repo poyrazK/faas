@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -230,32 +231,75 @@ func (s *BackupSchedules) StartBackupBatchItem(ctx context.Context, scope Backup
 		for _, child := range children {
 			childStates[child.ID] = child.State
 		}
-		for _, item := range saved.Items {
+		for i, item := range saved.Items {
 			childState := childStates[scheduleUUID(item.OperationID)]
 			if item.OperationID == operation && item.DatabaseID == database {
-				if childState != "" {
+				if childState != "" || item.SatisfiedByVerificationID != "" {
 					return nil
 				}
-				count, err := q.CountNativePostgresRetainedExports(ctx, tx, sqlc.CountNativePostgresRetainedExportsParams{OwnerID: owner, OrgID: scope.OrgID})
-				if err != nil {
-					return err
-				}
-				if count >= maxRetainedPostgresExports {
-					return ErrBackupBatchExportCapacity
-				}
-				for _, target := range saved.Plan.Databases {
-					if target.DatabaseID == database && target.Plan != nil && target.Plan.PlanDigest == digest {
-						return startRefreshTx(ctx, tx, owner, scope.OrgID, database, operation, digest, row.ID, "")
-					}
-				}
-				return ErrBackupRefreshPlanChanged
+				return admitBackupBatchItem(ctx, tx, row.ID, &saved, i, owner, scope.OrgID, digest)
 			}
-			if childState != "passed" {
+			if childState != "passed" && item.SatisfiedByVerificationID == "" {
 				return ErrBackupRefreshBusy
 			}
 		}
 		return fmt.Errorf("%w: backup refresh operation is outside the batch", managedpostgres.ErrInvalid)
 	})
+}
+
+func admitBackupBatchItem(ctx context.Context, tx pgx.Tx, batchID pgtype.UUID, saved *savedBackupBatch, index int, owner, org, digest string) error {
+	item := &saved.Items[index]
+	targetIndex := slices.IndexFunc(saved.Plan.Databases, func(target api.ProjectEnvironmentBackupBatchDatabase) bool {
+		return target.DatabaseID == item.DatabaseID && target.Plan != nil && target.Plan.PlanDigest == digest
+	})
+	if targetIndex < 0 {
+		return ErrBackupRefreshPlanChanged
+	}
+	q := sqlc.New()
+	maxAge := time.Duration(saved.Plan.Policy.MaxAgeSeconds) * time.Second
+	if maxAge > 0 {
+		schedule, err := q.LockNativePostgresBackupRefreshSchedule(ctx, tx, sqlc.LockNativePostgresBackupRefreshScheduleParams{
+			DatabaseID: scheduleUUID(item.DatabaseID), OwnerID: owner, OrgID: org,
+		})
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && backupRefreshPlan(schedule).PlanDigest != digest {
+			return ErrBackupRefreshPlanChanged
+		}
+		if err != nil {
+			return err
+		}
+		if schedule.RunID.Valid {
+			return ErrBackupRefreshBusy
+		}
+		check, err := managedpostgres.CheckRecordedBackup(ctx, tx, schedule.DatabaseID, time.Now().UTC(), maxAge)
+		if err != nil {
+			return err
+		}
+		if check.Status == "pending" || check.Status == "cleanup_pending" {
+			return ErrBackupRefreshBusy
+		}
+		reviewedExpiry := saved.Plan.Databases[targetIndex].FreshUntil
+		// A passing archive was expected in an at-risk plan. Only a later
+		// verified expiry satisfies that item without another refresh.
+		if check.Passed && (reviewedExpiry == nil || check.CapturedAt.Add(maxAge).After(*reviewedExpiry)) {
+			item.SatisfiedByVerificationID = check.LastPassed.RunID
+			data, err := json.Marshal(saved)
+			if err != nil {
+				return err
+			}
+			// Only the item's outcome changes. Keep the reviewed plan and
+			// operation IDs for idempotent replays under the batch lock.
+			_, err = tx.Exec(ctx, `UPDATE native_postgres_backup_refresh_batches SET plan=$2 WHERE id=$1`, batchID, data)
+			return err
+		}
+	}
+	count, err := q.CountNativePostgresRetainedExports(ctx, tx, sqlc.CountNativePostgresRetainedExportsParams{OwnerID: owner, OrgID: org})
+	if err != nil {
+		return err
+	}
+	if count >= maxRetainedPostgresExports {
+		return ErrBackupBatchExportCapacity
+	}
+	return startRefreshTx(ctx, tx, owner, org, item.DatabaseID, item.OperationID, digest, batchID, "")
 }
 
 func (s *BackupSchedules) FinishBackupBatch(ctx context.Context, scope BackupBatchScope, code string) error {
@@ -280,8 +324,17 @@ func (s *BackupSchedules) FinishBackupBatch(ctx context.Context, scope BackupBat
 		}
 		if code == "" {
 			saved, err := readSavedBackupBatch(row)
-			if err != nil || len(children) != len(saved.Items) {
+			if err != nil {
 				return err
+			}
+			done := len(children)
+			for _, item := range saved.Items {
+				if item.SatisfiedByVerificationID != "" {
+					done++
+				}
+			}
+			if done != len(saved.Items) {
+				return nil
 			}
 		}
 		return q.FinishNativePostgresBackupRefreshBatch(ctx, tx, sqlc.FinishNativePostgresBackupRefreshBatchParams{ID: row.ID, ErrorCode: code})

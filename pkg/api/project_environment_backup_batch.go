@@ -62,9 +62,10 @@ type ProjectEnvironmentBackupBatch struct {
 }
 
 type ProjectEnvironmentBackupBatchItem struct {
-	DatabaseID  string                                 `json:"database_id"`
-	OperationID string                                 `json:"operation_id"`
-	Refresh     *ProjectEnvironmentBackupRefreshStatus `json:"refresh,omitempty"`
+	DatabaseID                string                                 `json:"database_id"`
+	OperationID               string                                 `json:"operation_id"`
+	Refresh                   *ProjectEnvironmentBackupRefreshStatus `json:"refresh,omitempty"`
+	SatisfiedByVerificationID string                                 `json:"satisfied_by_verification_id,omitempty"`
 }
 
 func (r ProjectEnvironmentBackupBatch) Done() bool { return r.FinishedAt != nil }
@@ -203,7 +204,8 @@ func (r ProjectEnvironmentBackupBatch) validItems() bool {
 		item := r.Items[i]
 		i++
 		if item.DatabaseID != row.DatabaseID || !validEnvironmentBackupUUID(item.OperationID) ||
-			item.Refresh != nil && (item.Refresh.OperationID != item.OperationID || !item.Refresh.valid()) {
+			item.Refresh != nil && (item.Refresh.OperationID != item.OperationID || !item.Refresh.valid()) ||
+			item.SatisfiedByVerificationID != "" && (item.Refresh != nil || !validEnvironmentBackupUUID(item.SatisfiedByVerificationID)) {
 			return false
 		}
 	}

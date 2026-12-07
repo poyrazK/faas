@@ -128,14 +128,34 @@ func TestPostgresRecoveryCIReportCommand(t *testing.T) {
 	artifacts := fmt.Sprintf(`{"total_count":1,"artifacts":[{"id":333,"name":"gregale-postgres-recovery-12345-2","size_in_bytes":%d,"digest":"sha256:%x","workflow_run":{"id":12345,"repository_id":999,"head_sha":"%s"}}]}`,
 		archive.Len(), sha256.Sum256(archive.Bytes()), run.HeadSHA)
 	gh := `#!/bin/sh
-test "$#" = 4 && test "$1" = api && test "$2" = --hostname && test "$3" = github.com &&
+test "$1" = api && test "$2" = --hostname && test "$3" = github.com &&
   test "$GH_PROMPT_DISABLED" = 1 && test -z "${RECOVERY_REFRESH_TOKEN:-}" || exit 1
-printf '%s\n' "$4" >> "$RECOVERY_REPORT_FIXTURES/requests"
-case "$4" in
+shift 3
+endpoint="$1"
+if test "$1" = --include; then endpoint="$2"; fi
+printf '%s\n' "$endpoint" >> "$RECOVERY_REPORT_FIXTURES/requests"
+send_run() {
+  test "$include" = --include || exit 1
+  if test -n "$status" && ! test -f "$marker"; then
+    : > "$marker"
+    printf 'HTTP/2.0 %s\r\n\r\n' "$status"
+    exit 1
+  fi
+  printf 'HTTP/2.0 200 OK\r\n\r\n'
+  /bin/cat "$fixture"
+}
+include="$1"
+case "$endpoint" in
 repos/example-org/shop/actions/runs/12345)
-  /bin/cat "${RECOVERY_REPORT_INITIAL_RUN:-$RECOVERY_REPORT_FIXTURES/run.json}" ;;
+  status="${RECOVERY_REPORT_INITIAL_HTTP_ERROR:-}"
+  marker="$RECOVERY_REPORT_FIXTURES/initial-http-error"
+  fixture="${RECOVERY_REPORT_INITIAL_RUN:-$RECOVERY_REPORT_FIXTURES/run.json}"
+  send_run ;;
 repos/example-org/shop/actions/runs/12345/attempts/2)
-  /bin/cat "${RECOVERY_REPORT_ATTEMPT_RUN:-$RECOVERY_REPORT_FIXTURES/run.json}" ;;
+  status="${RECOVERY_REPORT_ATTEMPT_HTTP_ERROR:-}"
+  marker="$RECOVERY_REPORT_FIXTURES/attempt-http-error"
+  fixture="${RECOVERY_REPORT_ATTEMPT_RUN:-$RECOVERY_REPORT_FIXTURES/run.json}"
+  send_run ;;
 'repos/example-org/shop/actions/runs/12345/artifacts?name=gregale-postgres-recovery-12345-2')
   if test -n "${RECOVERY_REPORT_ARTIFACT_LIST_DELAY:-}"; then /bin/sleep "$RECOVERY_REPORT_ARTIFACT_LIST_DELAY"; fi
   if test -n "${RECOVERY_REPORT_ARTIFACT_FIRST:-}" && ! test -e "$RECOVERY_REPORT_FIXTURES/artifact-checked"; then

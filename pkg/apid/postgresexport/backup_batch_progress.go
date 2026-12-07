@@ -33,8 +33,6 @@ func (s *BackupSchedules) DescribeBackupBatchProgress(ctx context.Context, scope
 		return item.Refresh != nil && item.Refresh.State == "failed"
 	}):
 		p.EstimateReason = "child_refresh_failed"
-	case p.TotalDatabases == p.VerifiedDatabases:
-		p.EstimateReason = "finalizing"
 	}
 	if p.EstimateReason != "" {
 		return p
@@ -51,13 +49,17 @@ func (s *BackupSchedules) DescribeBackupBatchProgress(ctx context.Context, scope
 		EvaluatedAt: pgtype.Timestamptz{Time: p.EvaluatedAt, Valid: true},
 	}
 	for _, item := range batch.Items {
-		if item.Refresh != nil && item.Refresh.State == "passed" {
+		if item.SatisfiedByVerificationID != "" || item.Refresh != nil && item.Refresh.State == "passed" {
 			continue
 		}
 		params.DatabaseIds = append(params.DatabaseIds, scheduleUUID(item.DatabaseID))
 		params.OperationIds = append(params.OperationIds, scheduleUUID(item.OperationID))
 		params.PlanDigests = append(params.PlanDigests, plans[item.DatabaseID])
 		params.AfterDelivery = append(params.AfterDelivery, item.Refresh != nil && item.Refresh.ArchiveID != "")
+	}
+	if len(params.DatabaseIds) == 0 {
+		p.EstimateReason = "finalizing"
+		return p
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()

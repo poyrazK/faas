@@ -57,6 +57,7 @@ func TestQueuedReconcileChecksPostgresEvidenceOnlyWhenAdmissionAvailable(t *test
 	for _, tc := range []struct {
 		name           string
 		available      bool
+		writerCheckAge time.Duration
 		wait           time.Duration
 		capacityChecks int
 		evidenceChecks int
@@ -64,6 +65,8 @@ func TestQueuedReconcileChecksPostgresEvidenceOnlyWhenAdmissionAvailable(t *test
 	}{
 		{name: "waiting for capacity", wait: time.Minute, capacityChecks: 1},
 		{name: "ready to dispatch", available: true, wait: time.Minute, capacityChecks: 1, evidenceChecks: 2, dispatches: 1},
+		{name: "writer waiting to retry", available: true, wait: time.Minute, writerCheckAge: time.Second, capacityChecks: 1},
+		{name: "writer retry is due", available: true, wait: time.Minute, writerCheckAge: api.ProjectReleaseVerificationInterval, capacityChecks: 1, evidenceChecks: 2, dispatches: 1},
 		{name: "expired while waiting", wait: -time.Second, dispatches: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -80,6 +83,12 @@ func TestQueuedReconcileChecksPostgresEvidenceOnlyWhenAdmissionAvailable(t *test
 					},
 				},
 				canDispatch: tc.available,
+			}
+			if tc.writerCheckAge > 0 {
+				s.p.WriterEvidence.Receipt.Dispatch = &api.ProjectPromotionPostgresWriterObservation{
+					CheckedAt: now.Add(-tc.writerCheckAge),
+					Verdict:   api.ProjectPromotionPostgresWriterGate{Status: "pending"},
+				}
 			}
 			evidenceChecks := 0
 			actions := HealthActions{
