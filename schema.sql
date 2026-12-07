@@ -69676,6 +69676,7 @@ CREATE TABLE public.sandbox_sessions (
     pinned_template_ready_cmd text,
     pinned_template_ready_timeout_s integer,
     pinned_registry_rootfs_key text,
+    docker boolean DEFAULT false NOT NULL,
     CONSTRAINT sandbox_sessions_browser_dialogs_check CHECK (((browser_dialogs IS NULL) OR (browser_dialogs = ANY (ARRAY['accept'::text, 'dismiss'::text, 'leave'::text])))),
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_closed_check CHECK (((state = ANY (ARRAY['closed'::text, 'expired'::text, 'failed'::text])) = (closed_at IS NOT NULL))),

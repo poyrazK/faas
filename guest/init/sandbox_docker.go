@@ -1,0 +1,322 @@
+package main
+
+// adr: 20261207161113 §3 — docker_start: guest-init prepares Docker's
+// storage and cgroups, writes daemon.json and runs dockerd until its socket
+// answers. The session's commands then reach it at /var/run/docker.sock.
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
+)
+
+const (
+	// dockerConfigPath is the daemon.json guest-init writes; dockerd reads
+	// it with --config-file.
+	dockerConfigPath = "/etc/docker/daemon.json"
+	// dockerSocketPath is where dockerd listens.
+	dockerSocketPath = "/var/run/docker.sock"
+	// dockerDataRoot is Docker's data root: a real ext4, never the root
+	// overlay (§4).
+	dockerDataRoot = "/var/lib/docker"
+	// dockerLogPath is dockerd's own output.
+	dockerLogPath = "/var/log/gregale/dockerd.log"
+	// dockerAddressPool is where container networks come from: clear of
+	// the guest's own 10.0.0.0/30 and of every host address it reaches.
+	dockerBridgeIP    = "172.30.0.1/24"
+	dockerAddressPool = "172.30.0.0/16"
+	// dockerRestarts and dockerRestartWindow bound restarts of a dockerd
+	// that exits after it was ready.
+	dockerRestarts      = 5
+	dockerRestartWindow = 5 * time.Minute
+	// dockerPingStep is how often docker_start asks dockerd whether it is up.
+	dockerPingStep = 100 * time.Millisecond
+	// dockerLogTail is how much of dockerd's log a failed start reports.
+	dockerLogTail = 1200
+)
+
+// dockerEngine is the session's Docker Engine, started once by docker_start.
+type dockerEngine struct {
+	mu      sync.Mutex
+	started bool
+	// socket, configPath and logPath are the constants above; tests move
+	// them.
+	socket     string
+	configPath string
+	logPath    string
+	// prepare readies the host side (storage and cgroups); the Linux
+	// guest's prepareDockerHost unless a test replaces it.
+	prepare func(*slog.Logger) error
+	// find is the dockerd binary on the guest's PATH, or "" (findDockerd).
+	find func() string
+}
+
+func newDockerEngine() *dockerEngine {
+	return &dockerEngine{socket: dockerSocketPath, configPath: dockerConfigPath, logPath: dockerLogPath, prepare: prepareDockerHost, find: findDockerd}
+}
+
+// dockerDaemonConfig is the daemon.json guest-init writes (§3). mirrors are
+// the node's Docker Hub mirrors, HTTP on the host tap (§6); none leaves
+// Docker Hub to dockerd.
+func dockerDaemonConfig(mirrors []string) ([]byte, error) {
+	cfg := map[string]any{
+		"data-root":      dockerDataRoot,
+		"storage-driver": "overlay2",
+		"exec-opts":      []string{"native.cgroupdriver=cgroupfs"},
+		"log-driver":     "local",
+		"log-opts":       map[string]string{"max-size": "10m", "max-file": "3"},
+		// Exposed ports dial guest loopback (§7): docker-proxy listens there.
+		"userland-proxy":        true,
+		"bip":                   dockerBridgeIP,
+		"default-address-pools": []map[string]any{{"base": dockerAddressPool, "size": 24}},
+		"ip6tables":             false,
+		"live-restore":          false,
+		"features":              map[string]bool{"containerd-snapshotter": false},
+	}
+	if len(mirrors) > 0 {
+		urls := make([]string, 0, len(mirrors))
+		for _, m := range mirrors {
+			urls = append(urls, "http://"+m)
+		}
+		cfg["registry-mirrors"] = urls
+		cfg["insecure-registries"] = mirrors
+	}
+	return json.MarshalIndent(cfg, "", "  ")
+}
+
+// findDockerd is the dockerd binary on the session's PATH, or "".
+func findDockerd() string {
+	for _, dir := range filepath.SplitList(sandboxDefaultPATH) {
+		p := filepath.Join(dir, "dockerd")
+		//nolint:forbidigo // a lookup on the guest's own PATH
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode()&0o111 != 0 {
+			return p
+		}
+	}
+	return ""
+}
+
+// dockerStart answers docker_start: it starts dockerd once and waits until
+// it answers on its socket, within req.TimeoutMillis.
+func (s *sandboxServer) dockerStart(ctx context.Context, req sandboxproto.Request) (any, error) {
+	e := s.docker
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.started {
+		return nil, sandboxError(sandboxproto.CodeExists, "Docker already started")
+	}
+	dockerd := e.find()
+	if dockerd == "" {
+		return nil, sandboxError(sandboxproto.CodeUnsupported,
+			"this image has no Docker Engine (no dockerd on PATH); start from a Gregale base or install docker-ce in the image")
+	}
+	if err := e.prepare(s.log); err != nil {
+		return nil, sandboxError(sandboxproto.CodeStartFailed, "prepare Docker: %v", err)
+	}
+	cfg, err := dockerDaemonConfig(nil)
+	if err != nil {
+		return nil, sandboxError(sandboxproto.CodeInternal, "encode daemon.json: %v", err)
+	}
+	if err := writeGuestFile(e.configPath, cfg, 0o644); err != nil {
+		return nil, sandboxError(sandboxproto.CodeStartFailed, "write daemon.json: %v", err)
+	}
+	//nolint:forbidigo // guest-init's own log directory
+	if err := os.MkdirAll(filepath.Dir(e.logPath), 0o755); err != nil {
+		return nil, sandboxError(sandboxproto.CodeStartFailed, "make the Docker log directory: %v", err)
+	}
+	exited, err := e.run(s, dockerd)
+	if err != nil {
+		return nil, sandboxError(sandboxproto.CodeStartFailed, "start dockerd: %v", err)
+	}
+	e.started = true
+	waitCtx, cancel := context.WithTimeout(ctx, time.Duration(req.TimeoutMillis)*time.Millisecond)
+	defer cancel()
+	version, err := e.awaitReady(waitCtx, exited)
+	if err != nil {
+		return nil, sandboxError(sandboxproto.CodeStartFailed, "%v; dockerd log: %s", err, tailFile(e.logPath, dockerLogTail))
+	}
+	go e.supervise(s, dockerd, exited)
+	s.log.Info("sandbox: docker ready", "version", version)
+	return sandboxproto.DockerStartResult{Version: version}, nil
+}
+
+// run starts dockerd as root with its output in the log, and returns a
+// channel closed when it exits.
+func (e *dockerEngine) run(s *sandboxServer, dockerd string) (<-chan struct{}, error) {
+	spec := sandboxCommandSpec{argv: []string{dockerd, "--config-file", e.configPath}, env: sandboxEnv("/root", "root", false, nil), dir: "/", root: true}
+	proc, err := s.runner.start(spec)
+	if err != nil {
+		return nil, err
+	}
+	//nolint:forbidigo // guest-init's own log
+	logFile, err := os.OpenFile(e.logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o640)
+	out := io.Discard
+	if err == nil {
+		out = logFile
+	}
+	var pumps sync.WaitGroup
+	for _, r := range []io.Reader{proc.stdout(), proc.stderr()} {
+		if r == nil {
+			continue
+		}
+		pumps.Add(1)
+		go func() {
+			defer pumps.Done()
+			_, _ = io.Copy(out, r)
+		}()
+	}
+	exited := make(chan struct{})
+	go func() {
+		_ = proc.wait()
+		pumps.Wait()
+		proc.closeOutput()
+		if logFile != nil {
+			_ = logFile.Close()
+		}
+		close(exited)
+	}()
+	return exited, nil
+}
+
+// supervise restarts a dockerd that exits after it was ready, at most
+// dockerRestarts times in dockerRestartWindow, with a growing pause.
+func (e *dockerEngine) supervise(s *sandboxServer, dockerd string, exited <-chan struct{}) {
+	var recent []time.Time
+	for {
+		<-exited
+		now := s.now()
+		kept := recent[:0]
+		for _, t := range recent {
+			if now.Sub(t) < dockerRestartWindow {
+				kept = append(kept, t)
+			}
+		}
+		recent = kept
+		if len(recent) >= dockerRestarts {
+			s.log.Error("sandbox: dockerd keeps exiting; not restarting it", "restarts", len(recent), "log", tailFile(e.logPath, dockerLogTail))
+			return
+		}
+		time.Sleep(time.Duration(len(recent)+1) * time.Second)
+		recent = append(recent, s.now())
+		s.log.Warn("sandbox: dockerd exited; restarting it", "restart", len(recent))
+		next, err := e.run(s, dockerd)
+		if err != nil {
+			s.log.Error("sandbox: restart dockerd", "err", err)
+			return
+		}
+		exited = next
+	}
+}
+
+// awaitReady polls dockerd's /_ping until it answers OK and returns its
+// version, or fails when dockerd exits or ctx ends.
+func (e *dockerEngine) awaitReady(ctx context.Context, exited <-chan struct{}) (string, error) {
+	client := dockerSocketClient(e.socket)
+	for {
+		if version, err := dockerVersion(ctx, client); err == nil {
+			return version, nil
+		}
+		select {
+		case <-exited:
+			return "", errors.New("dockerd exited before it was ready")
+		case <-ctx.Done():
+			return "", fmt.Errorf("dockerd did not answer: %w", ctx.Err())
+		case <-time.After(dockerPingStep):
+		}
+	}
+}
+
+// dockerSocketClient is an HTTP client that reaches dockerd's unix socket.
+func dockerSocketClient(socket string) *http.Client {
+	return &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", socket)
+		},
+	}}
+}
+
+// dockerVersion asks dockerd for /_ping, then /version.
+func dockerVersion(ctx context.Context, client *http.Client) (string, error) {
+	get := func(path string) ([]byte, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker"+path, nil)
+		if err != nil {
+			return nil, err
+		}
+		res, err := client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = res.Body.Close() }()
+		body, err := io.ReadAll(io.LimitReader(res.Body, 64<<10))
+		if err != nil {
+			return nil, err
+		}
+		if res.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("%s answered %d", path, res.StatusCode)
+		}
+		return body, nil
+	}
+	ping, err := get("/_ping")
+	if err != nil {
+		return "", err
+	}
+	if !bytes.Equal(bytes.TrimSpace(ping), []byte("OK")) {
+		return "", fmt.Errorf("/_ping answered %q", ping)
+	}
+	body, err := get("/version")
+	if err != nil {
+		return "", err
+	}
+	var v struct {
+		Version string `json:"Version"`
+	}
+	if err := json.Unmarshal(body, &v); err != nil {
+		return "", fmt.Errorf("decode /version: %w", err)
+	}
+	return v.Version, nil
+}
+
+// writeGuestFile writes a guest-init file through a temporary sibling.
+func writeGuestFile(path string, data []byte, mode os.FileMode) error {
+	//nolint:forbidigo // a fixed guest path guest-init owns
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	//nolint:forbidigo // a fixed guest path guest-init owns
+	if err := os.WriteFile(tmp, data, mode); err != nil {
+		return err
+	}
+	//nolint:forbidigo // a fixed guest path guest-init owns
+	return os.Rename(tmp, path)
+}
+
+// tailFile is the last n bytes of a file, on one line, or "" when it
+// cannot be read.
+func tailFile(path string, n int64) string {
+	//nolint:forbidigo // guest-init's own log
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }()
+	if fi, err := f.Stat(); err == nil && fi.Size() > n {
+		_, _ = f.Seek(fi.Size()-n, io.SeekStart)
+	}
+	b, _ := io.ReadAll(io.LimitReader(f, n))
+	return strings.Join(strings.Fields(string(b)), " ")
+}

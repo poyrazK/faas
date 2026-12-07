@@ -1,0 +1,109 @@
+//go:build linux
+
+package main
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"golang.org/x/sys/unix"
+)
+
+// overlayfsMagic is OVERLAYFS_SUPER_MAGIC, statfs's f_type of an overlay.
+const overlayfsMagic = 0x794c7630
+
+// dockerCgroupControllers are what dockerd gives each container
+// (ADR-20261207161113 §3).
+var dockerCgroupControllers = []string{"cpu", "cpuset", "io", "memory", "pids"}
+
+// prepareDockerHost readies the guest for dockerd: its data root on a real
+// ext4 and the cgroup controllers enabled for the root's children.
+func prepareDockerHost(log *slog.Logger) error {
+	if err := prepareDockerStorage(log); err != nil {
+		return fmt.Errorf("storage: %w", err)
+	}
+	if err := enableCgroupControllers(cgroupRoot, dockerCgroupControllers); err != nil {
+		return fmt.Errorf("cgroups: %w", err)
+	}
+	return nil
+}
+
+// prepareDockerStorage puts /var/lib/docker on drive1's ext4 beside the
+// root overlay's upper (§4): overlay2 cannot stack on an overlay. drive1 is
+// mounted again on a private directory (the kernel hands back the same
+// superblock), its docker directory is bind-mounted at the data root, and
+// the private mount is detached, so the raw layer is never visible. A root
+// that is not an overlay (a full-rootfs image) keeps the data root on it.
+func prepareDockerStorage(log *slog.Logger) error {
+	var st unix.Statfs_t
+	if err := unix.Statfs("/", &st); err != nil {
+		return fmt.Errorf("statfs /: %w", err)
+	}
+	//nolint:forbidigo // guest-init's own data root
+	if err := os.MkdirAll(dockerDataRoot, 0o710); err != nil {
+		return err
+	}
+	if int64(st.Type) != overlayfsMagic {
+		log.Info("sandbox: docker data on the root filesystem", "fs_type", fmt.Sprintf("%#x", st.Type))
+		return nil
+	}
+	//nolint:forbidigo // guest-init's own private mount point
+	dir, err := os.MkdirTemp("/run", "faas-docker-layer-")
+	if err != nil {
+		return err
+	}
+	dev := layerDevice()
+	if err := unix.Mount(dev, dir, "ext4", unix.MS_NOATIME|unix.MS_NODEV|unix.MS_NOSUID, ""); err != nil {
+		//nolint:forbidigo // guest-init's own private mount point
+		_ = os.Remove(dir)
+		return fmt.Errorf("mount %s: %w", dev, err)
+	}
+	defer func() {
+		if err := unix.Unmount(dir, unix.MNT_DETACH); err != nil {
+			log.Warn("sandbox: detach docker layer mount", "dir", dir, "err", err)
+		}
+		//nolint:forbidigo // guest-init's own private mount point
+		_ = os.Remove(dir)
+	}()
+	data := filepath.Join(dir, "docker")
+	//nolint:forbidigo // a directory on guest-init's private mount of drive1
+	if err := os.MkdirAll(data, 0o710); err != nil {
+		return err
+	}
+	if err := unix.Mount(data, dockerDataRoot, "", unix.MS_BIND, ""); err != nil {
+		return fmt.Errorf("bind %s at %s: %w", data, dockerDataRoot, err)
+	}
+	log.Info("sandbox: docker data on drive1", "device", dev)
+	return nil
+}
+
+// enableCgroupControllers writes +<controller> to root's
+// cgroup.subtree_control for each wanted controller root offers. The root
+// cgroup may hold processes and still delegate (cgroup v2's
+// no-internal-process rule exempts it).
+func enableCgroupControllers(root string, want []string) error {
+	//nolint:forbidigo // the guest's own cgroup2 mount
+	offered, err := os.ReadFile(filepath.Join(root, "cgroup.controllers"))
+	if err != nil {
+		return err
+	}
+	have := map[string]bool{}
+	for _, c := range strings.Fields(string(offered)) {
+		have[c] = true
+	}
+	var errs []error
+	for _, c := range want {
+		if !have[c] {
+			continue
+		}
+		//nolint:forbidigo // the guest's own cgroup2 mount
+		if err := os.WriteFile(filepath.Join(root, "cgroup.subtree_control"), []byte("+"+c), 0o644); err != nil {
+			errs = append(errs, fmt.Errorf("enable %s: %w", c, err))
+		}
+	}
+	return errors.Join(errs...)
+}

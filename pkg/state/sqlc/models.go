@@ -18532,6 +18532,7 @@ type SandboxSession struct {
 	PinnedTemplateReadyCmd      pgtype.Text
 	PinnedTemplateReadyTimeoutS pgtype.Int4
 	PinnedRegistryRootfsKey     pgtype.Text
+	Docker                      bool
 }
 
 type SandboxSessionCapture struct {

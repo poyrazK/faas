@@ -133,6 +133,9 @@ type sandboxServer struct {
 	forkedFrom string
 	// code is the code interpreter's driver (step 14).
 	code *codeDriver
+	// docker is the session's Docker Engine, which docker_start starts
+	// (ADR-20261207161113 §3).
+	docker *dockerEngine
 }
 
 func newSandboxServer(workspace, home string, owner int, runner sandboxRunner, log *slog.Logger) *sandboxServer {
@@ -142,7 +145,7 @@ func newSandboxServer(workspace, home string, owner int, runner sandboxRunner, l
 	s := &sandboxServer{workspace: workspace, home: home, profileArea: sandboxBrowserProfileArea, recordingArea: sandboxBrowserRecordingArea,
 		owner: owner, runner: runner, ops: make(chan struct{}, sandboxMaxOperations),
 		now: time.Now, log: log, startLog: sandboxStartLog,
-		code: &codeDriver{path: sandboxCodeDriver, runtimeDir: sandboxCodeRuntimeDir}}
+		code: &codeDriver{path: sandboxCodeDriver, runtimeDir: sandboxCodeRuntimeDir}, docker: newDockerEngine()}
 	s.commands = newSandboxCommands(runner, sandboxproto.MaxBackgroundCommands, s.now)
 	return s
 }
@@ -182,6 +185,8 @@ func (s *sandboxServer) handle(ctx context.Context, req sandboxproto.Request, ca
 		return s.forked(req.ForkedFrom), nil
 	case sandboxproto.OpGrowWorkspace:
 		return growSandboxLayer(ctx, s.log, req.DeviceBytes)
+	case sandboxproto.OpDockerStart:
+		return s.dockerStart(ctx, req)
 	case sandboxproto.OpCodeRun:
 		return s.codeRun(ctx, req, call)
 	case sandboxproto.OpCodeContext:

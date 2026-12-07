@@ -12970,6 +12970,12 @@ var (
 	// shape.
 	SandboxEphemeralRAMMBBound = 16_384
 	SandboxEphemeralVCPUBound  = 8
+	// SandboxDockerRAMMBMin is the least RAM a session with Docker gets
+	// (ADR-20261207161113 §1): dockerd and containerd share it with the
+	// containers. SandboxDockerReadyTimeoutSec bounds the daemon's start
+	// before the session is ready.
+	SandboxDockerRAMMBMin        = 1024
+	SandboxDockerReadyTimeoutSec = 30
 	// SandboxPausedBytesFreePerAccount is the stored bytes of paused sessions
 	// (captures and volume backups) an account keeps free each month (§8).
 	SandboxPausedBytesFreePerAccount = [4]int64{0, 5 << 30, 25 << 30, 100 << 30}

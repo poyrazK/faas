@@ -1,0 +1,114 @@
+// adr: 20261207161113 §3 — docker_start writes daemon.json, refuses an
+// image without dockerd, and waits until dockerd answers /_ping.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
+)
+
+func TestDockerDaemonConfig(t *testing.T) {
+	raw, err := dockerDaemonConfig(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]any{"data-root": dockerDataRoot, "storage-driver": "overlay2", "userland-proxy": true,
+		"bip": dockerBridgeIP, "live-restore": false} {
+		if cfg[key] != want {
+			t.Errorf("%s = %v, want %v", key, cfg[key], want)
+		}
+	}
+	if _, ok := cfg["registry-mirrors"]; ok {
+		t.Error("registry-mirrors set with no mirror")
+	}
+	raw, err = dockerDaemonConfig([]string{"10.0.0.1:5000"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"http://10.0.0.1:5000"`) || !strings.Contains(string(raw), `"insecure-registries"`) {
+		t.Errorf("mirror config = %s", raw)
+	}
+}
+
+func TestDockerStartRefusesAnImageWithoutDockerd(t *testing.T) {
+	s := newSandboxServer(t.TempDir(), t.TempDir(), -1, nil, slog.New(slog.DiscardHandler))
+	s.docker.find = func() string { return "" }
+	s.docker.prepare = func(*slog.Logger) error { t.Fatal("prepared Docker with no dockerd"); return nil }
+	_, err := s.dockerStart(context.Background(), sandboxproto.Request{Op: sandboxproto.OpDockerStart, TimeoutMillis: 1000})
+	var ge *sandboxproto.GuestError
+	if !errors.As(err, &ge) || ge.Code != sandboxproto.CodeUnsupported || !strings.Contains(ge.Message, "no Docker Engine") {
+		t.Fatalf("err = %v, want unsupported naming the missing engine", err)
+	}
+}
+
+// fakeDockerd serves /_ping and /version on a unix socket.
+func fakeDockerd(t *testing.T) string {
+	t.Helper()
+	//nolint:forbidigo // a test socket: t.TempDir is too long for a unix path on macOS
+	dir, err := os.MkdirTemp("", "dk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "d.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/_ping", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("OK")) })
+	mux.HandleFunc("/version", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"Version":"29.10.1"}`)) })
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: time.Second}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return sock
+}
+
+func TestDockerAwaitReady(t *testing.T) {
+	e := &dockerEngine{socket: fakeDockerd(t)}
+	version, err := e.awaitReady(context.Background(), make(chan struct{}))
+	if err != nil || version != "29.10.1" {
+		t.Fatalf("ready = %q, %v", version, err)
+	}
+
+	e = &dockerEngine{socket: filepath.Join(t.TempDir(), "none.sock")}
+	exited := make(chan struct{})
+	close(exited)
+	if _, err := e.awaitReady(context.Background(), exited); err == nil || !strings.Contains(err.Error(), "exited") {
+		t.Fatalf("exited dockerd: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if _, err := e.awaitReady(ctx, make(chan struct{})); err == nil || !strings.Contains(err.Error(), "did not answer") {
+		t.Fatalf("silent dockerd: %v", err)
+	}
+}
+
+func TestTailFileKeepsTheEnd(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "log")
+	//nolint:forbidigo // a test file
+	if err := os.WriteFile(p, []byte("first line\n"+strings.Repeat("x", 50)+"\nlast  line\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := tailFile(p, 12); got != "x last line" {
+		t.Fatalf("tail = %q", got)
+	}
+	if got := tailFile(filepath.Join(t.TempDir(), "missing"), 10); got != "" {
+		t.Fatalf("missing = %q", got)
+	}
+}

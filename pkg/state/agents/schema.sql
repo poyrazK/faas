@@ -321,7 +321,8 @@ CREATE TABLE sandbox_sessions (
  viewport_mobile boolean,
  user_agent text,
  browser_capture_bodies boolean NOT NULL DEFAULT false,
- browser_dialogs text CHECK (browser_dialogs IS NULL OR browser_dialogs IN ('accept', 'dismiss', 'leave'))
+ browser_dialogs text CHECK (browser_dialogs IS NULL OR browser_dialogs IN ('accept', 'dismiss', 'leave')),
+ docker boolean NOT NULL DEFAULT false
 );
 
 CREATE TABLE sandbox_session_captures (

@@ -116,6 +116,12 @@ const (
 	// (SandboxWorkspaceMaxMB): the session's /workspace and every other
 	// write live on it. Only vmmd sends it, right after the boot or restore.
 	OpGrowWorkspace = "grow_workspace"
+	// OpDockerStart starts the session's Docker Engine (ADR-20261207161113
+	// §3): guest-init puts /var/lib/docker on drive1 beside the root
+	// overlay, enables the cgroup controllers, writes daemon.json and runs
+	// dockerd until its socket answers, within TimeoutMillis. It answers
+	// DockerStartResult. Only vmmd sends it, once, after grow_workspace.
+	OpDockerStart = "docker_start"
 )
 
 // ForkedFromEnv names the fork's source session in a fork's commands.
@@ -123,7 +129,7 @@ const ForkedFromEnv = "GREGALE_FORKED_FROM"
 
 // IsHostOnly reports whether only vmmd may send op, never a caller.
 func IsHostOnly(op string) bool {
-	return op == OpTemplateStart || op == OpForked || op == OpGrowWorkspace
+	return op == OpTemplateStart || op == OpForked || op == OpGrowWorkspace || op == OpDockerStart
 }
 
 // Command users (ADR-20261027090013 §10).
@@ -269,6 +275,15 @@ type ForkedResult struct {
 	Signaled int `json:"signaled"`
 }
 
+// MaxDockerStartMillis bounds docker_start's wait for dockerd.
+const MaxDockerStartMillis = 5 * 60 * 1000
+
+// DockerStartResult answers docker_start: the engine's version, as dockerd
+// reports it.
+type DockerStartResult struct {
+	Version string `json:"version"`
+}
+
 // GrowWorkspaceResult answers grow_workspace: the filesystem's size before
 // and after, in bytes.
 type GrowWorkspaceResult struct {
@@ -334,6 +349,8 @@ func (r Request) Validate() error {
 		if r.DeviceBytes < 0 {
 			err = errors.New("device_bytes must not be negative")
 		}
+	case OpDockerStart:
+		err = positive("timeout_ms", r.TimeoutMillis, MaxDockerStartMillis)
 	default:
 		err = fmt.Errorf("unknown op %q", r.Op)
 	}

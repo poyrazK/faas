@@ -155,6 +155,9 @@ type SandboxWakeRequest struct {
 	// Dialogs is how the browser answers its pages' JavaScript dialogs
 	// (ADR-20261206152828 §2): accept, dismiss or leave; "" is auto.
 	Dialogs string
+	// Docker starts the session's Docker Engine (docker_start) after the
+	// boot or restore, before it is ready (ADR-20261207161113 §3).
+	Docker bool
 }
 
 // WakeSandbox cold-boots one sandbox session VM on the execution-only path
@@ -251,6 +254,16 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	}
 	if layerBytes > 0 {
 		m.growSandboxWorkspace(ctx, dialer, req.Instance, inst.Method == WakeRestore, layerBytes)
+	}
+	// Docker starts on the grown drive and before a template's commands,
+	// which may use it (ADR-20261207161113 §3). A restored pause capture
+	// already runs it.
+	if req.Docker && !(req.SessionCapture && inst.Method == WakeRestore) {
+		version, err := startSandboxDocker(ctx, dialer, req.Instance)
+		if err != nil {
+			return destroy(err)
+		}
+		m.log.Info("fcvm: sandbox docker started", "instance", req.Instance, "version", version)
 	}
 	// A cold boot ran the commands from its manifest; a warm snapshot was
 	// captured before them. The browser's and the desktop base's commands

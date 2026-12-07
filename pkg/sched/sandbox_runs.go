@@ -85,6 +85,9 @@ type SandboxAdmission struct {
 	// Dialogs is how the browser answers its pages' JavaScript dialogs
 	// (ADR-20261206152828 §2); "" is auto.
 	Dialogs string
+	// Docker starts a Docker Engine in the session before it is ready
+	// (ADR-20261207161113 §3).
+	Docker bool
 	// ImageKey is the seller image's full-rootfs artifact the session
 	// boots in place of the platform sandbox layer; vmmd checks its shape.
 	ImageKey string
@@ -356,6 +359,9 @@ type SandboxSpec struct {
 	// Dialogs is how the browser answers its pages' JavaScript dialogs
 	// (ADR-20261206152828 §2); "" is auto.
 	Dialogs string
+	// Docker starts a Docker Engine in the session before it is ready
+	// (ADR-20261207161113 §3).
+	Docker bool
 	// Task is the session's sandbox task, if it is one.
 	Task *SandboxTask
 	// EgressAllow and EgressDeny are the session's domain policy.
@@ -682,7 +688,7 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		Browser: a.Browser, BrowserProfile: a.BrowserProfile, BrowserRecording: a.BrowserRecording, Task: a.Task,
 		EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, WebDomainLog: a.WebDomainLog, Volume: a.Volume,
 		EgressProxyID: a.EgressProxyID, EgressProxySealed: a.EgressProxySealed, Locale: a.Locale, Device: a.Device,
-		CaptureBodies: a.CaptureBodies, Dialogs: a.Dialogs, Persistent: a.Persistent && a.Task == nil}
+		CaptureBodies: a.CaptureBodies, Dialogs: a.Dialogs, Docker: a.Docker, Persistent: a.Persistent && a.Task == nil}
 	if a.Resume != nil {
 		snap := a.Resume.Snapshot
 		spec.Snapshot, spec.SessionCapture = &snap, true
@@ -883,6 +889,7 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 		Device:               sandboxDeviceToVMMProto(spec.Device),
 		BrowserCaptureBodies: spec.Browser && spec.CaptureBodies,
 		BrowserDialogs:       sandboxDialogsForVMM(spec),
+		Docker:               spec.Docker,
 		Task:                 sandboxTaskToProto(spec.Task),
 		EgressAllow:          spec.EgressAllow, EgressDeny: spec.EgressDeny, WebDomainLog: spec.WebDomainLog,
 		SessionCapture: spec.SessionCapture, ForkedFrom: spec.ForkedFrom,

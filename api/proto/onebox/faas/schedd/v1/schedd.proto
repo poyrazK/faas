@@ -1529,6 +1529,9 @@ message SandboxRunStart {
   // ADR-20261206152828 §2: how the browser answers its pages' JavaScript
   // dialogs: accept, dismiss or leave; empty is auto.
   string browser_dialogs = 35;
+  // ADR-20261207161113 §3: start a Docker Engine in the session before it
+  // is ready. (36 is pinned_template_build, ADR-20261206154100.)
+  bool docker = 37;
 }
 
 // SandboxRunTask is a sandbox task, as vmmd's RunSandboxTask.

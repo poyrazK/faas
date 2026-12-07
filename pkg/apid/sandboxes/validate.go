@@ -92,6 +92,7 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		},
 		func() *api.Problem { return validCaptureBodies(acct.Plan, &a, in.CaptureBodies) },
 		func() *api.Problem { return validDialogs(&a, in.Dialogs) },
+		func() *api.Problem { return h.validDocker(acct.Plan, h.ephemeralShape(acct.Plan), &a, in) },
 		func() *api.Problem { return resourcelabels.Problem(labels.Change{Set: in.Labels}.Validate()) },
 	}
 	for _, check := range checks {

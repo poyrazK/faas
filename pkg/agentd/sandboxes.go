@@ -171,6 +171,10 @@ const (
 	// deleted, or its node could not send it through one
 	// (ADR-20261202083459 §1).
 	sandboxOutcomeEgressProxy = "egress_proxy_unavailable"
+	// sandboxOutcomeDocker: the session asked for Docker and its daemon did
+	// not start (ADR-20261207161113 §1), for example in an image without a
+	// Docker Engine.
+	sandboxOutcomeDocker = "docker_unavailable"
 	// sandboxOutcomeTaskDone and sandboxOutcomeTaskFailed end a sandbox
 	// task (ADR-20261116182615 §3): its command ran, or could not, or never
 	// reported within its timeout.
@@ -467,6 +471,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		Locale: sandboxLocaleToProto(claim), Device: sandboxDeviceToProto(claim),
 		BrowserCaptureBodies: claim.Browser && claim.CaptureBodies,
 		BrowserDialogs:       sandboxDialogs(claim),
+		Docker:               claim.Docker,
 	}
 	profile, profileStart, err := s.sessionBrowserProfile(ctx, claim)
 	if errors.Is(err, agentstore.ErrSandboxAppReadRequired) {
@@ -611,6 +616,8 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeVMLost, "the session's VM ended unexpectedly"})
 	case egressProxyRefused(recvErr):
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeEgressProxy, "the node could not send the session through its egress proxy"})
+	case dockerRefused(recvErr) != nil:
+		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeDocker, "Docker did not start: " + dockerRefused(recvErr).Detail})
 	case code == codes.DataLoss:
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeWorkspace, "the session's persisted workspace could not be unpacked"})
 	case code == codes.FailedPrecondition || code == codes.InvalidArgument:
@@ -625,6 +632,16 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 func egressProxyRefused(err error) bool {
 	p, ok := grpcerr.FromStatus(err)
 	return ok && p != nil && p.Code == api.CodeSandboxEgressProxyUnavailable
+}
+
+// dockerRefused is the problem of a boot whose Docker Engine did not start
+// (ADR-20261207161113 §1), or nil.
+func dockerRefused(err error) *api.Problem {
+	p, ok := grpcerr.FromStatus(err)
+	if !ok || p == nil || p.Code != api.CodeSandboxDockerUnavailable {
+		return nil
+	}
+	return p
 }
 
 // receive handles schedd's events until the stream ends.

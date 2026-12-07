@@ -15729,8 +15729,12 @@ type RunSandboxStart struct {
 	// dialogs: accept, dismiss or leave; empty is auto. vmmd puts it in
 	// gregale-browser's start command.
 	BrowserDialogs string `protobuf:"bytes,38,opt,name=browser_dialogs,json=browserDialogs,proto3" json:"browser_dialogs,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// ADR-20261207161113 §3: guest-init starts a Docker Engine (docker_start)
+	// after the boot or restore, before the session is ready. A session
+	// restoring its own pause capture already runs it.
+	Docker        bool `protobuf:"varint,39,opt,name=docker,proto3" json:"docker,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RunSandboxStart) Reset() {
@@ -16027,6 +16031,13 @@ func (x *RunSandboxStart) GetBrowserDialogs() string {
 		return x.BrowserDialogs
 	}
 	return ""
+}
+
+func (x *RunSandboxStart) GetDocker() bool {
+	if x != nil {
+		return x.Docker
+	}
+	return false
 }
 
 // RunSandboxAction is one browser action on a live session
@@ -28269,7 +28280,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x05scale\x18\x04 \x01(\x01R\x05scale\x12\x16\n" +
 	"\x06mobile\x18\x05 \x01(\bR\x06mobile\x12\x1d\n" +
 	"\n" +
-	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\xaf\f\n" +
+	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\xc7\f\n" +
 	"\x0fRunSandboxStart\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x1d\n" +
 	"\n" +
@@ -28317,7 +28328,8 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x06locale\x18# \x01(\v2%.onebox.faas.vmmd.v1.RunSandboxLocaleR\x06locale\x12=\n" +
 	"\x06device\x18$ \x01(\v2%.onebox.faas.vmmd.v1.RunSandboxDeviceR\x06device\x124\n" +
 	"\x16browser_capture_bodies\x18% \x01(\bR\x14browserCaptureBodies\x12'\n" +
-	"\x0fbrowser_dialogs\x18& \x01(\tR\x0ebrowserDialogs\"\xd0\x05\n" +
+	"\x0fbrowser_dialogs\x18& \x01(\tR\x0ebrowserDialogs\x12\x16\n" +
+	"\x06docker\x18' \x01(\bR\x06docker\"\xd0\x05\n" +
 	"\x10RunSandboxAction\x12\x1b\n" +
 	"\taction_id\x18\x01 \x01(\tR\bactionId\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x10\n" +

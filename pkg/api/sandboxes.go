@@ -232,6 +232,10 @@ const (
 	// through its customer egress proxy (ADR-20261202083459 §3); the session
 	// ends rather than waiting for a node that can.
 	CodeSandboxEgressProxyUnavailable = "egress_proxy_unavailable"
+	// CodeSandboxDockerUnavailable: a session that asked for Docker could
+	// not start its daemon (ADR-20261207161113 §1), for example an image
+	// without a Docker Engine; the session ends with the guest's reason.
+	CodeSandboxDockerUnavailable = "sandbox_docker_unavailable"
 
 	// Exposed ports (ADR-20261027090013 §11).
 	// CodeSandboxPortClosed: nothing listens on the exposed guest port.
@@ -416,6 +420,10 @@ type CreateSandboxRequest struct {
 	// volume within SandboxVolumeMaxGB (SandboxVolumeDefaultGB when 0).
 	VCPU     int `json:"vcpu,omitempty"`
 	VolumeGB int `json:"volume_gb,omitempty"`
+	// Docker starts a Docker Engine in the session before it is ready
+	// (ADR-20261207161113 §1): images and containers live on the
+	// session's own disk, and the session needs SandboxDockerRAMMBMin.
+	Docker bool `json:"docker,omitempty"`
 }
 
 // SandboxImageSource is a seller image to cache for a session: the image,
@@ -831,6 +839,8 @@ type Sandbox struct {
 	// Dialogs is the browser session's dialog policy (ADR-20261206152828
 	// §2); "" is auto.
 	Dialogs string `json:"dialogs,omitempty"`
+	// Docker says the session runs a Docker Engine (ADR-20261207161113 §1).
+	Docker bool `json:"docker,omitempty"`
 }
 
 // SandboxSnapshot is a persisted workspace (ADR-20261027090013 step 7): a
