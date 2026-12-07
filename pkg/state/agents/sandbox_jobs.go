@@ -37,6 +37,7 @@ type SandboxJobProgress struct {
 	Signal                   int                                  `json:"signal,omitempty"`
 	Archive                  *api.PersistSandboxWorkspaceResponse `json:"archive,omitempty"`
 	ArchiveAttemptSnapshotID string                               `json:"archive_attempt_snapshot_id,omitempty"`
+	ArchiveAttemptDeadline   *time.Time                           `json:"archive_attempt_deadline,omitempty"`
 	Failure                  *api.SandboxJobFailure               `json:"failure,omitempty"`
 	Problem                  *api.Problem                         `json:"problem,omitempty"`
 	FinishState              string                               `json:"finish_state,omitempty"`
@@ -301,5 +302,6 @@ func (s *Store) PruneSandboxJobs(ctx context.Context) error {
 	return errors.Join(
 		s.q.PruneSandboxJobs(ctx, s.pool),
 		s.q.PruneSandboxCheckoutReceipts(ctx, s.pool),
+		s.q.PruneSandboxCaptureReceipts(ctx, s.pool),
 	)
 }

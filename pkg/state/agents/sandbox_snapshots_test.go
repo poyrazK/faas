@@ -29,7 +29,7 @@ func TestSandboxSnapshotQuotaAndCompletion(t *testing.T) {
 	sb := admitSandbox(t, s, agents.SandboxAdmission{})
 	hour := time.Now().Add(time.Hour)
 	first, err := reserve(t, s, sb.ID, 600, 1000, hour)
-	if err != nil || first.ReservedBytes != 600 || first.StorageKey != agents.SandboxSnapshotKey(account, first.ID) || first.State != agents.SandboxSnapshotPending {
+	if err != nil || first.ReservedBytes != 600 || !agents.ValidSandboxSnapshotKey(account, first.ID, first.StorageKey) || first.State != agents.SandboxSnapshotPending {
 		t.Fatalf("first = %+v, %v", first, err)
 	}
 	// The pending reservation counts in full; what is left caps the next.
@@ -219,5 +219,50 @@ func TestSandboxSnapshotCancellationSurvivesSweep(t *testing.T) {
 	}
 	if _, err := store.ReserveSandboxSnapshot(ctx, reservation); err != nil {
 		t.Fatalf("expired cancellation still fenced reservation: %v", err)
+	}
+}
+
+func TestSandboxSnapshotStaleSweepPreservesReplacement(t *testing.T) {
+	_, store := agentdFixture(t)
+	ctx := t.Context()
+	sb := admitSandbox(t, store, agents.SandboxAdmission{})
+	request := agents.SnapshotReservation{SnapshotID: uuid.NewString(), AccountID: account, SandboxID: sb.ID,
+		MaxBytes: 100, QuotaBytes: 100, ExpiresAt: time.Now().Add(time.Hour)}
+	if _, err := store.ReserveSandboxSnapshot(ctx, request); err != nil {
+		t.Fatal(err)
+	}
+	old, err := store.SandboxSnapshot(ctx, account, request.SnapshotID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if marked, err := store.RequestPendingSandboxWorkspaceCaptureDelete(ctx, old); err != nil || !marked {
+		t.Fatalf("mark old reservation: %t, %v", marked, err)
+	}
+	for range 2 {
+		due, err := store.SweepableSandboxSnapshots(ctx, time.Hour, 100)
+		if err != nil || len(due) != 1 || due[0].ID != old.ID || due[0].StorageKey != old.StorageKey {
+			t.Fatalf("sweep list %+v, %v", due, err)
+		}
+	}
+	if err := store.DeleteReservedSandboxSnapshot(ctx, old.ID, old.StorageKey); err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := store.ReserveSandboxSnapshot(ctx, request)
+	if err != nil || replacement.ID != old.ID || replacement.StorageKey == old.StorageKey ||
+		!agents.ValidSandboxSnapshotKey(account, old.ID, replacement.StorageKey) {
+		t.Fatalf("replacement = %+v, %v", replacement, err)
+	}
+	if err := store.CompleteReservedSandboxSnapshot(ctx, old.ID, old.StorageKey, 1, digest); !errors.Is(err, agents.ErrSnapshotUnavailable) {
+		t.Fatalf("late completion from old reservation = %v", err)
+	}
+	if err := store.CompleteReservedSandboxSnapshot(ctx, replacement.ID, replacement.StorageKey, 1, digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteReservedSandboxSnapshot(ctx, old.ID, old.StorageKey); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.SandboxSnapshot(ctx, account, replacement.ID)
+	if err != nil || got.State != agents.SandboxSnapshotReady || got.StorageKey != replacement.StorageKey {
+		t.Fatalf("replacement after stale cleanup = %+v, %v", got, err)
 	}
 }

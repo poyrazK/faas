@@ -260,3 +260,30 @@ func TestSandboxJobPruneExpiresCheckoutReceipts(t *testing.T) {
 		t.Fatalf("after prune: %d expired checkout receipts, %d current or unrelated receipts", expiredCount, keptCount)
 	}
 }
+
+func TestSandboxJobPruneExpiresWorkspaceCaptureReceipts(t *testing.T) {
+	pool, store := agentdFixture(t)
+	ctx := t.Context()
+	names := []string{
+		"sandbox workspace capture\n", "sandbox workspace dispatch\n",
+		"sandbox workspace completed\n", "sandbox workspace cancellation\n",
+	}
+	for _, name := range names {
+		if _, err := pool.Exec(ctx, `INSERT INTO idempotency_keys (account_id, key, response_status, response_body, created_at)
+			VALUES ($1, $2 || 'old', 204, ''::bytea, now() - interval '25 hours'),
+			       ($1, $2 || 'current', 204, ''::bytea, now() - interval '23 hours')`, account, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.PruneSandboxJobs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var expired, live int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE key LIKE '%old'), count(*) FILTER (WHERE key LIKE '%current')
+		FROM idempotency_keys WHERE account_id = $1`, account).Scan(&expired, &live); err != nil {
+		t.Fatal(err)
+	}
+	if expired != 0 || live != len(names) {
+		t.Fatalf("after prune: %d expired receipts, %d current receipts", expired, live)
+	}
+}

@@ -67,7 +67,7 @@ func (f *fakeSandboxSchedd) persist(stream scheddpb.Schedd_RunSandboxServer) err
 	spoofed := func(g *scheddpb.SandboxRunPersistGrant) *scheddpb.SandboxRunPersistDone {
 		return &scheddpb.SandboxRunPersistDone{RequestId: g.GetRequestId(), SnapshotId: uuid.NewString(), Bytes: 1, Sha256: sha}
 	}
-	return errors.Join(exchange(sandboxproto.JobArchiveRequestPrefix+archiveAttempt, ok), exchange("r2", failed), exchange("r3", spoofed))
+	return errors.Join(exchange(sandboxproto.JobArchiveRequestPrefix+archiveAttempt+"/7ba43ceb-f3f0-4377-9c67-8944a17b3fb9", ok), exchange("r2", failed), exchange("r3", spoofed))
 }
 
 const archiveAttempt = "aede3637-862c-4a4d-bbc9-28036dde34e7"
@@ -121,7 +121,7 @@ func TestSandboxPersistGrantsAndRecords(t *testing.T) {
 	ok, failed, spoofed := fake.persists[0], fake.persists[1], fake.persists[2]
 	pro := api.PlanPro.PlanIndex()
 	expected := sandboxproto.JobArchiveSnapshotID(id, archiveAttempt)
-	if g := ok.grant; g.GetSnapshotId() != expected || g.GetStorageKey() != agentstore.SandboxSnapshotKey(account, expected) ||
+	if g := ok.grant; g.GetSnapshotId() != expected || !agentstore.ValidSandboxSnapshotKey(account, expected, g.GetStorageKey()) ||
 		g.GetMaxBytes() != int64(api.SandboxWorkspaceArchiveMaxMB[pro])<<20 || !ok.recorded.GetRecorded() {
 		t.Fatalf("persist: %v %v", g, ok.recorded)
 	}

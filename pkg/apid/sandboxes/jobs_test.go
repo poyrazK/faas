@@ -533,3 +533,72 @@ func TestSandboxJobReplaysLocalSourceAfterSnapshotDeletion(t *testing.T) {
 		t.Fatal("local source replay admitted a new session")
 	}
 }
+
+func TestSandboxJobRecoversDurableArtifactWithoutGatewayReceipt(t *testing.T) {
+	for _, scenario := range []string{"lost response", "reclaimed checkpoint", "late snapshot completion"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := newFixture(t)
+			sb, code := f.create(t, pro(), `{"preset":"codex"}`)
+			if code != http.StatusCreated {
+				t.Fatalf("sandbox creation = %d", code)
+			}
+			f.store.sessions[0].State = agentstore.SandboxReady
+			exit := 0
+			job := agentstore.SandboxJob{ID: jobID, AccountID: account, SandboxID: sb.ID, State: api.SandboxJobArchiving,
+				Progress: agentstore.SandboxJobProgress{Checkout: &api.SandboxCheckout{Workdir: "/workspace/project"}, ExitCode: &exit}}
+			job.Request.Artifact = "result"
+
+			saveSnapshot := func(id, status string) {
+				f.store.snapshots = []agentstore.SandboxSnapshot{{
+					ID: id, AccountID: account, SandboxID: sb.ID, State: status,
+					Bytes: 12, SHA256: strings.Repeat("ab", 32), ExpiresAt: f.now.Add(time.Hour),
+					StorageKey: agentstore.SandboxSnapshotKey(account, id),
+				}}
+			}
+			if scenario == "reclaimed checkpoint" {
+				job.State = api.SandboxJobSavingArchive
+				job.Progress.ArchiveAttemptSnapshotID = uuid.NewString()
+				saveSnapshot(job.Progress.ArchiveAttemptSnapshotID, agentstore.SandboxSnapshotReady)
+			}
+			jobs := &sandboxJobFixtureStore{sessions: f.store, job: job}
+			f.h.Jobs = jobs
+			f.h.JobClient = api.NewClient("http://127.0.0.1:1", "")
+			f.h.JobAccount = func(context.Context, string) (state.Account, error) { return pro(), nil }
+			var persists int
+			f.h.PersistJobWorkspace = func(_ context.Context, sandbox, _, _ string, attempt string) (api.PersistSandboxWorkspaceResponse, error) {
+				persists++
+				status := agentstore.SandboxSnapshotReady
+				if scenario == "late snapshot completion" {
+					status = agentstore.SandboxSnapshotPending
+				}
+				saveSnapshot(sandboxproto.JobArchiveSnapshotID(sandbox, attempt), status)
+				return api.PersistSandboxWorkspaceResponse{}, io.ErrUnexpectedEOF
+			}
+			if err := f.h.ProcessJob(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "late snapshot completion" {
+				if jobs.job.State != api.SandboxJobSavingArchive || jobs.job.Progress.ArchiveAttemptDeadline == nil {
+					t.Fatalf("pending archive lost its checkpoint: %+v", jobs.job)
+				}
+				saveSnapshot(jobs.job.Progress.ArchiveAttemptSnapshotID, agentstore.SandboxSnapshotReady)
+				if err := f.h.ProcessJob(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			saved := jobs.job
+			if saved.State != api.SandboxJobClosing || saved.Progress.FinishState != api.SandboxJobSucceeded ||
+				saved.Progress.Archive == nil || saved.Progress.Archive.SnapshotID != saved.Progress.ArchiveAttemptSnapshotID ||
+				saved.Progress.Archive.Bytes != 12 || saved.Progress.Problem != nil {
+				t.Fatalf("recovered job = %+v", saved)
+			}
+			wantPersists := 1
+			if scenario == "reclaimed checkpoint" {
+				wantPersists = 0
+			}
+			if persists != wantPersists {
+				t.Fatalf("archive dispatches = %d, want %d", persists, wantPersists)
+			}
+		})
+	}
+}

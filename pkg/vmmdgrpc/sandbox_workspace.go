@@ -157,7 +157,9 @@ func (s *Server) PersistSandboxWorkspace(ctx context.Context, req *vmmdpb.Persis
 		if uuid.Validate(attemptID) != nil {
 			return nil, status.Error(codes.InvalidArgument, "invalid sandbox archive attempt ID")
 		}
-		requestID = sandboxproto.JobArchiveRequestPrefix + attemptID
+		// Each invocation gets its own stream request even when it retries
+		// the same logical archive attempt.
+		requestID = sandboxproto.JobArchiveRequestPrefix + attemptID + "/" + requestID
 	}
 	grant, err := s.persistGrant(ctx, act, requestID)
 	if err != nil {

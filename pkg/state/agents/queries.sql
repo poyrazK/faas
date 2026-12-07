@@ -1311,6 +1311,7 @@ SELECT id::text AS id,account_id::text AS account_id,sandbox_id::text AS sandbox
 -- name: CompleteSandboxSnapshot :execrows
 UPDATE sandbox_workspace_snapshots SET state='ready', bytes=sqlc.arg(bytes)::bigint, sha256=sqlc.arg(sha256)::text, ready_at=now()
  WHERE id=sqlc.arg(snapshot_id)::text::uuid AND state='pending' AND delete_requested_at IS NULL
+ AND (sqlc.arg(storage_key)::text = '' OR storage_key=sqlc.arg(storage_key)::text)
  AND (sha256 IS NULL OR sha256=sqlc.arg(sha256)::text) AND sqlc.arg(bytes)::bigint <= reserved_bytes
  AND (sandbox_id<>'00000000-0000-0000-0000-000000000000'::uuid OR
       (expires_at>now() AND created_at>=now()-make_interval(secs=>sqlc.arg(source_pending_ttl_seconds)::double precision)));
@@ -1322,6 +1323,10 @@ UPDATE sandbox_workspace_snapshots SET delete_requested_at=now()
 
 -- name: DeleteSandboxSnapshot :execrows
 DELETE FROM sandbox_workspace_snapshots WHERE id=sqlc.arg(snapshot_id)::text::uuid;
+
+-- name: DeleteReservedSandboxSnapshot :exec
+DELETE FROM sandbox_workspace_snapshots
+ WHERE id=sqlc.arg(snapshot_id)::text::uuid AND storage_key=sqlc.arg(storage_key)::text;
 
 -- name: GetSandboxSnapshot :one
 SELECT id::text AS id,account_id::text AS account_id,sandbox_id::text AS sandbox_id,state,storage_key,reserved_bytes,
@@ -2202,6 +2207,20 @@ DELETE FROM sandbox_jobs WHERE id IN (
 WITH expired AS (
     SELECT account_id, key FROM idempotency_keys
      WHERE starts_with(key, 'sandbox checkout root' || chr(10))
+       AND created_at <= now() - interval '24 hours'
+     ORDER BY created_at LIMIT 100 FOR UPDATE SKIP LOCKED
+)
+DELETE FROM idempotency_keys AS receipt USING expired
+ WHERE receipt.account_id = expired.account_id AND receipt.key = expired.key;
+
+-- name: PruneSandboxCaptureReceipts :exec
+-- Match idempotency_keys_sandbox_capture_expiry_idx.
+WITH expired AS (
+    SELECT account_id, key FROM idempotency_keys
+     WHERE (starts_with(key, 'sandbox workspace capture' || chr(10))
+         OR starts_with(key, 'sandbox workspace dispatch' || chr(10))
+         OR starts_with(key, 'sandbox workspace completed' || chr(10))
+         OR starts_with(key, 'sandbox workspace cancellation' || chr(10)))
        AND created_at <= now() - interval '24 hours'
      ORDER BY created_at LIMIT 100 FOR UPDATE SKIP LOCKED
 )

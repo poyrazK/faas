@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -357,6 +358,65 @@ func TestSandboxArchiveRetriesBeforeFirstByte(t *testing.T) {
 	got, err := io.ReadAll(body)
 	if err != nil || string(got) != full || calls != 2 {
 		t.Fatalf("retried body = %q, %v, %d requests", got, err, calls)
+	}
+}
+
+func TestSandboxArchiveRenewsLinkThatExpiresDuringResume(t *testing.T) {
+	const path = "/v1/sandbox-snapshots/snapshot/archive"
+	const receiptDigest = "fixture-digest"
+	const full = "helloworld"
+	client := api.NewClient("https://example.test", "account-token")
+	var requests, renewals int
+	var expires time.Time
+	link := api.SandboxArchiveLink{SnapshotID: "snapshot", URL: path + "?" + api.SandboxFileLinkTokenParam + "=old",
+		Bytes: int64(len(full)), SHA256: receiptDigest}
+	expires = time.Now().Add(500 * time.Millisecond)
+	link.ExpiresAt = expires
+	client.WrapTransport(func(http.RoundTripper) http.RoundTripper {
+		return timeoutRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.Method == http.MethodPost {
+				renewals++
+				if r.URL.Path != path+"-link" || r.Header.Get("Authorization") != "Bearer account-token" {
+					t.Errorf("unexpected renewal %s %v", r.URL.Path, r.Header)
+				}
+				renewed := link
+				renewed.URL = path + "?" + api.SandboxFileLinkTokenParam + "=new"
+				renewed.ExpiresAt = time.Now().Add(time.Minute)
+				raw, err := json.Marshal(renewed)
+				if err != nil {
+					return nil, err
+				}
+				return &http.Response{StatusCode: http.StatusCreated, ContentLength: int64(len(raw)),
+					Body: io.NopCloser(strings.NewReader(string(raw)))}, nil
+			}
+			requests++
+			if requests == 1 {
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Accept-Ranges": {"bytes"}},
+					Body: io.NopCloser(strings.NewReader(full[:5])), ContentLength: int64(len(full))}, nil
+			}
+			if r.Header.Get("Range") != "bytes=5-9" || r.Header.Get("If-Range") != `"fixture-digest"` ||
+				r.Header.Get("Authorization") != "" {
+				t.Errorf("unexpected resume headers %v", r.Header)
+			}
+			if r.URL.Query().Get(api.SandboxFileLinkTokenParam) == "old" {
+				if !time.Now().Before(expires) {
+					t.Fatal("the resume must begin before the link expires")
+				}
+				time.Sleep(time.Until(expires) + time.Millisecond)
+				return &http.Response{StatusCode: http.StatusNotFound, ContentLength: 0, Body: http.NoBody}, nil
+			}
+			return &http.Response{StatusCode: http.StatusPartialContent, Header: http.Header{"Content-Range": {"bytes 5-9/10"}},
+				Body: io.NopCloser(strings.NewReader(full[5:])), ContentLength: 5}, nil
+		})
+	})
+	body, err := client.OpenSandboxArchive(t.Context(), link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer body.Close()
+	got, err := io.ReadAll(body)
+	if err != nil || string(got) != full || requests != 3 || renewals != 1 {
+		t.Fatalf("resumed body = %q, %v, %d downloads and %d renewals", got, err, requests, renewals)
 	}
 }
 

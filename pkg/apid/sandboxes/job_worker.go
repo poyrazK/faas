@@ -118,8 +118,11 @@ func (h *Handler) stepJob(ctx context.Context, job *agentstore.SandboxJob) error
 		h.finishJob(job, api.SandboxJobCancelled, nil)
 		return nil
 	}
-	if job.State == api.SandboxJobStarting || job.State == api.SandboxJobSavingArchive {
-		h.finishJob(job, api.SandboxJobFailed, api.ErrCapacity("the worker stopped while dispatching a command or saving an archive"))
+	if job.State == api.SandboxJobSavingArchive {
+		return h.reconcileJobArchive(ctx, job)
+	}
+	if job.State == api.SandboxJobStarting {
+		h.finishJob(job, api.SandboxJobFailed, api.ErrCapacity("the worker stopped while dispatching a command"))
 		return nil
 	}
 	sb, err := h.Store.Sandbox(ctx, job.AccountID, job.SandboxID)
@@ -301,6 +304,8 @@ func (h *Handler) saveJobArchive(ctx context.Context, job *agentstore.SandboxJob
 	job.State = api.SandboxJobSavingArchive
 	attemptID := uuid.NewString()
 	job.Progress.ArchiveAttemptSnapshotID = sandboxproto.JobArchiveSnapshotID(job.SandboxID, attemptID)
+	deadline := h.now().Add(api.SandboxWorkspacePersistTimeout() + time.Minute)
+	job.Progress.ArchiveAttemptDeadline = &deadline
 	if err := h.Jobs.SaveSandboxJob(ctx, *job, 0, false); err != nil {
 		return err
 	}
@@ -322,13 +327,72 @@ func (h *Handler) saveJobArchive(ctx context.Context, job *agentstore.SandboxJob
 	if leaseErr := <-renewed; leaseErr != nil {
 		return leaseErr
 	}
-	if err != nil || archive.SnapshotID == "" {
-		h.finishJob(job, api.SandboxJobFailed, dispatchJobProblem(job, err, "could not save the sandbox job's result directory"))
+	if job.Progress.Archive != nil {
+		h.finishJobArchive(job)
 		return nil
 	}
+
+	// A gateway timeout can land after the compute node committed the
+	// snapshot. Give the lookup its own short budget even if the call timed out.
+	lookupCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer stop()
+	recovered, lookupErr := h.recoverJobArchive(lookupCtx, job)
+	if recovered || lookupErr != nil {
+		return lookupErr
+	}
+
+	problem := dispatchJobProblem(job, err, "could not save the sandbox job's result directory")
+	if err == nil || api.TransientReadError(err) {
+		// Keep the checkpoint so a different lease can recover the same
+		// artifact even if the compute node has only just begun recording it.
+		job.Progress.Problem = problem
+		return nil
+	}
+	h.finishJob(job, api.SandboxJobFailed, problem)
+	return nil
+}
+
+func (h *Handler) reconcileJobArchive(ctx context.Context, job *agentstore.SandboxJob) error {
+	recovered, err := h.recoverJobArchive(ctx, job)
+	if recovered || err != nil {
+		return err
+	}
+	if deadline := job.Progress.ArchiveAttemptDeadline; deadline != nil && h.now().Before(*deadline) {
+		return nil
+	}
+	problem := job.Progress.Problem
+	if problem == nil {
+		problem = api.ErrCapacity("could not confirm the sandbox job's result archive")
+	}
+	h.finishJob(job, api.SandboxJobFailed, problem)
+	return nil
+}
+
+func (h *Handler) recoverJobArchive(ctx context.Context, job *agentstore.SandboxJob) (bool, error) {
+	id := job.Progress.ArchiveAttemptSnapshotID
+	if id == "" || job.Progress.ExitCode == nil {
+		return false, nil
+	}
+	snap, err := h.readySnapshot(ctx, job.AccountID, id)
+	if errors.Is(err, agentstore.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if snap.SandboxID != job.SandboxID {
+		return false, nil
+	}
+	job.Progress.Archive = &api.PersistSandboxWorkspaceResponse{
+		SnapshotID: snap.ID, Bytes: snap.Bytes, SHA256: snap.SHA256, ExpiresAt: snap.ExpiresAt,
+	}
+	h.finishJobArchive(job)
+	return true, nil
+}
+
+func (h *Handler) finishJobArchive(job *agentstore.SandboxJob) {
 	finishJobPhase(job, api.SandboxJobSucceeded, h.now())
 	h.finishJob(job, jobCommandOutcome(job), nil)
-	return nil
 }
 
 func (h *Handler) persistJobWorkspace(ctx context.Context, sandboxID, token, directory, attemptID string) (api.PersistSandboxWorkspaceResponse, error) {

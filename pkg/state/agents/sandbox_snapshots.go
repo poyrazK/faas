@@ -33,10 +33,25 @@ const (
 // expired or being deleted.
 var ErrSnapshotUnavailable = errors.New("agents: sandbox snapshot unavailable")
 
-// SandboxSnapshotKey is where a persisted workspace's archive is kept in the
-// artifact store.
+// SandboxSnapshotKey names a direct upload or an older workspace archive.
 func SandboxSnapshotKey(accountID, snapshotID string) string {
-	return "agents/workspaces/" + accountID + "/" + snapshotID + ".tar.gz"
+	return sandboxSnapshotPrefix(accountID, snapshotID) + ".tar.gz"
+}
+
+func sandboxSnapshotPrefix(accountID, snapshotID string) string {
+	return "agents/workspaces/" + accountID + "/" + snapshotID
+}
+
+// ValidSandboxSnapshotKey accepts the legacy object name and the
+// per-reservation name for this account and snapshot.
+func ValidSandboxSnapshotKey(accountID, snapshotID, key string) bool {
+	prefix := sandboxSnapshotPrefix(accountID, snapshotID)
+	if key == prefix+".tar.gz" {
+		return true
+	}
+	file, within := strings.CutPrefix(key, prefix+"/")
+	generation, archive := strings.CutSuffix(file, ".tar.gz")
+	return within && archive && len(generation) == 36 && isUUID(generation)
 }
 
 // SandboxWorkspaceCancellationKey names the receipt that survives deletion
@@ -83,7 +98,10 @@ func (s *Store) ReserveSandboxSnapshot(ctx context.Context, r SnapshotReservatio
 	if err != nil || !isUUID(r.SandboxID) || r.MaxBytes <= 0 || r.QuotaBytes <= 0 {
 		return SandboxSnapshot{}, fmt.Errorf("reserve sandbox snapshot: invalid reservation")
 	}
-	key := SandboxSnapshotKey(r.AccountID, r.SnapshotID)
+	// Retrying an attempt can reuse its snapshot ID after cleanup, but
+	// storage operations already started by a former reservation must have
+	// a different object key.
+	key := sandboxSnapshotPrefix(r.AccountID, r.SnapshotID) + "/" + uuid.NewString() + ".tar.gz"
 	var reserved int64
 	err = s.locked(ctx, r.AccountID, func(tx pgx.Tx) error {
 		cancelled, err := s.q.SandboxWorkspaceCanceled(ctx, tx, sqlc.SandboxWorkspaceCanceledParams{
@@ -181,11 +199,21 @@ func (s *Store) ReserveSandboxSourceSnapshot(ctx context.Context, r SnapshotRese
 // size and digest. ErrSnapshotUnavailable: the reservation is gone (swept,
 // or deleted on request) or the archive is larger than it.
 func (s *Store) CompleteSandboxSnapshot(ctx context.Context, id string, bytes int64, sha256 string) error {
+	return s.completeSandboxSnapshot(ctx, id, "", bytes, sha256)
+}
+
+// CompleteReservedSandboxSnapshot records the archive from the matching
+// reservation even if another reservation has used the same snapshot ID.
+func (s *Store) CompleteReservedSandboxSnapshot(ctx context.Context, id, key string, bytes int64, sha256 string) error {
+	return s.completeSandboxSnapshot(ctx, id, key, bytes, sha256)
+}
+
+func (s *Store) completeSandboxSnapshot(ctx context.Context, id, key string, bytes int64, sha256 string) error {
 	// Leave an upload-sized margin between source completion and the
 	// pending snapshot sweep, which can delete the object before its row.
 	sourcePendingLimit := float64(api.SandboxSnapshotPendingSec) - api.SandboxSourceUploadTimeout.Seconds()
 	n, err := s.q.CompleteSandboxSnapshot(ctx, s.pool, sqlc.CompleteSandboxSnapshotParams{
-		Bytes: bytes, Sha256: sha256, SnapshotID: id, SourcePendingTtlSeconds: sourcePendingLimit,
+		Bytes: bytes, Sha256: sha256, SnapshotID: id, StorageKey: key, SourcePendingTtlSeconds: sourcePendingLimit,
 	})
 	if err != nil {
 		return fmt.Errorf("complete sandbox snapshot: %w", err)
@@ -209,6 +237,12 @@ func (s *Store) DeleteSandboxSnapshot(ctx context.Context, id string) error {
 		return fmt.Errorf("delete sandbox snapshot: %w", err)
 	}
 	return nil
+}
+
+// DeleteReservedSandboxSnapshot removes the row for the object that was
+// cleaned up. Another reservation of the same snapshot ID uses its own key.
+func (s *Store) DeleteReservedSandboxSnapshot(ctx context.Context, id, key string) error {
+	return s.q.DeleteReservedSandboxSnapshot(ctx, s.pool, sqlc.DeleteReservedSandboxSnapshotParams{SnapshotID: id, StorageKey: key})
 }
 
 // SweepableSandboxSnapshot is a snapshot agentd's sweep deletes.

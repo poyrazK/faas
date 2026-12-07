@@ -72,7 +72,7 @@ func (h *Handler) readySnapshot(ctx context.Context, accountID, id string) (agen
 	}
 	digest, digestErr := hex.DecodeString(snap.SHA256)
 	if snap.State != agentstore.SandboxSnapshotReady || snap.DeleteRequestedAt != nil || !h.now().Before(snap.ExpiresAt) ||
-		snap.Bytes <= 0 || digestErr != nil || len(digest) != 32 || snap.StorageKey != agentstore.SandboxSnapshotKey(accountID, id) {
+		snap.Bytes <= 0 || digestErr != nil || len(digest) != 32 || !agentstore.ValidSandboxSnapshotKey(accountID, id, snap.StorageKey) {
 		return snap, agentstore.ErrNotFound
 	}
 	return snap, nil

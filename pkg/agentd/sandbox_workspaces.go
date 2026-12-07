@@ -31,7 +31,8 @@ const snapshotSweepBatch = 100
 func (s *Sandboxes) grantPersist(ctx context.Context, ss *session, requestID string, send func(*scheddpb.SandboxRunRequest) error) {
 	grant := &scheddpb.SandboxRunPersistGrant{RequestId: requestID}
 	snapshotID := uuid.NewString()
-	if attemptID, ok := strings.CutPrefix(requestID, sandboxproto.JobArchiveRequestPrefix); ok {
+	if attempt, ok := strings.CutPrefix(requestID, sandboxproto.JobArchiveRequestPrefix); ok {
+		attemptID, _, _ := strings.Cut(attempt, "/")
 		snapshotID = sandboxproto.JobArchiveSnapshotID(ss.claim.ID, attemptID)
 	}
 	snap, problem := s.reserveSnapshot(ctx, ss, snapshotID)
@@ -39,7 +40,7 @@ func (s *Sandboxes) grantPersist(ctx context.Context, ss *session, requestID str
 		grant.Refusal = problemJSON(problem)
 	} else {
 		ss.mu.Lock()
-		ss.persists[requestID] = snap.ID
+		ss.persists[requestID] = snap
 		ss.mu.Unlock()
 		grant.SnapshotId, grant.StorageKey, grant.MaxBytes = snap.ID, snap.StorageKey, snap.ReservedBytes
 		grant.ExpiresAtUnixMs = snap.ExpiresAt.UnixMilli()
@@ -90,21 +91,21 @@ func (s *Sandboxes) reserveSnapshot(ctx context.Context, ss *session, snapshotID
 // reservation of one that failed, and answers vmmd.
 func (s *Sandboxes) recordPersist(ctx context.Context, ss *session, done *scheddpb.SandboxRunPersistDone, send func(*scheddpb.SandboxRunRequest) error) {
 	ss.mu.Lock()
-	id, ok := ss.persists[done.GetRequestId()]
+	snap, ok := ss.persists[done.GetRequestId()]
 	delete(ss.persists, done.GetRequestId())
 	ss.mu.Unlock()
 	recorded := false
 	switch {
-	case !ok || id != done.GetSnapshotId():
+	case !ok || snap.ID != done.GetSnapshotId():
 		// Not a reservation of this session's: nothing to record.
 	case done.GetFailed():
-		if err := s.store.DeleteSandboxSnapshot(ctx, id); err != nil {
-			s.log.Warn("agentd: drop sandbox snapshot failed", "sandbox_id", ss.claim.ID, "snapshot_id", id, "err", err)
+		if err := s.store.DeleteReservedSandboxSnapshot(ctx, snap.ID, snap.StorageKey); err != nil {
+			s.log.Warn("agentd: drop sandbox snapshot failed", "sandbox_id", ss.claim.ID, "snapshot_id", snap.ID, "err", err)
 		}
 	default:
-		err := s.store.CompleteSandboxSnapshot(ctx, id, done.GetBytes(), done.GetSha256())
+		err := s.store.CompleteReservedSandboxSnapshot(ctx, snap.ID, snap.StorageKey, done.GetBytes(), done.GetSha256())
 		if err != nil {
-			s.log.Warn("agentd: record sandbox snapshot failed", "sandbox_id", ss.claim.ID, "snapshot_id", id, "err", err)
+			s.log.Warn("agentd: record sandbox snapshot failed", "sandbox_id", ss.claim.ID, "snapshot_id", snap.ID, "err", err)
 			if !errors.Is(err, agentstore.ErrSnapshotUnavailable) {
 				// An interrupted database call can have committed. A
 				// negative acknowledgment would let vmmd delete its blob.
@@ -112,7 +113,7 @@ func (s *Sandboxes) recordPersist(ctx context.Context, ss *session, done *schedd
 			}
 		} else {
 			recorded = true
-			s.log.Info("agentd: sandbox workspace persisted", "sandbox_id", ss.claim.ID, "snapshot_id", id, "bytes", done.GetBytes())
+			s.log.Info("agentd: sandbox workspace persisted", "sandbox_id", ss.claim.ID, "snapshot_id", snap.ID, "bytes", done.GetBytes())
 		}
 	}
 	answer := &scheddpb.SandboxRunPersistRecorded{RequestId: done.GetRequestId(), Recorded: recorded}
@@ -138,7 +139,7 @@ func (s *Sandboxes) sweepSnapshots(ctx context.Context) error {
 			errs = append(errs, err)
 			continue
 		}
-		if err := s.store.DeleteSandboxSnapshot(ctx, snap.ID); err != nil {
+		if err := s.store.DeleteReservedSandboxSnapshot(ctx, snap.ID, snap.StorageKey); err != nil {
 			errs = append(errs, err)
 		}
 	}

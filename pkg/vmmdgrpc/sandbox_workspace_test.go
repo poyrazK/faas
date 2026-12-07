@@ -13,10 +13,12 @@ import (
 	"encoding/json"
 	"io"
 	"net"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -210,7 +212,8 @@ func TestPersistWritesTheReservedKeyAndWaitsForTheRecord(t *testing.T) {
 		resp.GetSha256() != hex.EncodeToString(sum[:]) || resp.GetExpiresAtUnixMs() != 42 {
 		t.Fatalf("persist answer %+v", resp)
 	}
-	if d.GetRequestId() != sandboxproto.JobArchiveRequestPrefix+attempt || d.GetSnapshotId() != "snap-1" || d.GetBytes() != resp.GetBytes() || d.GetSha256() != resp.GetSha256() || d.GetFailed() {
+	invocation, ok := strings.CutPrefix(d.GetRequestId(), sandboxproto.JobArchiveRequestPrefix+attempt+"/")
+	if !ok || uuid.Validate(invocation) != nil || d.GetSnapshotId() != "snap-1" || d.GetBytes() != resp.GetBytes() || d.GetSha256() != resp.GetSha256() || d.GetFailed() {
 		t.Fatalf("done report %+v", d)
 	}
 	if got := store.keys()[snapshotKey]; got != workspaceArchive {

@@ -225,17 +225,22 @@ func (r *sandboxArchiveReader) resume(previous io.ReadCloser) error {
 }
 
 func (r *sandboxArchiveReader) openRemaining() error {
-	if !r.link.ExpiresAt.IsZero() && time.Now().After(r.link.ExpiresAt) && r.client.token != "" {
-		link, err := r.client.CreateSandboxArchiveLink(r.ctx, r.link.SnapshotID)
-		if err != nil {
+	renewed := r.linkExpired()
+	if renewed {
+		if err := r.renewLink(); err != nil {
 			return err
 		}
-		if link.SnapshotID != r.link.SnapshotID || link.Bytes != r.link.Bytes || link.SHA256 != r.link.SHA256 {
-			return errors.New("renewed sandbox archive link did not match the original receipt")
-		}
-		r.link = link
 	}
 	response, err := r.client.openSandboxArchive(r.ctx, r.link, r.offset)
+	var problem *APIError
+	if !renewed && errors.As(err, &problem) && problem.Problem.Status == http.StatusNotFound && r.linkExpired() {
+		// The signed URL was valid when the resume started but expired
+		// before the server could authorize the request.
+		if err := r.renewLink(); err != nil {
+			return err
+		}
+		response, err = r.client.openSandboxArchive(r.ctx, r.link, r.offset)
+	}
 	if err != nil {
 		return err
 	}
@@ -247,6 +252,22 @@ func (r *sandboxArchiveReader) openRemaining() error {
 		return http.ErrBodyReadAfterClose
 	}
 	r.body = body
+	return nil
+}
+
+func (r *sandboxArchiveReader) linkExpired() bool {
+	return r.client.token != "" && !r.link.ExpiresAt.IsZero() && !time.Now().Before(r.link.ExpiresAt)
+}
+
+func (r *sandboxArchiveReader) renewLink() error {
+	link, err := r.client.CreateSandboxArchiveLink(r.ctx, r.link.SnapshotID)
+	if err != nil {
+		return err
+	}
+	if link.SnapshotID != r.link.SnapshotID || link.Bytes != r.link.Bytes || link.SHA256 != r.link.SHA256 {
+		return errors.New("renewed sandbox archive link did not match the original receipt")
+	}
+	r.link = link
 	return nil
 }
 

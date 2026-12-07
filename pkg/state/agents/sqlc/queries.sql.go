@@ -618,15 +618,17 @@ func (q *Queries) CompleteSandboxBrowserRecordingSegment(ctx context.Context, db
 const completeSandboxSnapshot = `-- name: CompleteSandboxSnapshot :execrows
 UPDATE sandbox_workspace_snapshots SET state='ready', bytes=$1::bigint, sha256=$2::text, ready_at=now()
  WHERE id=$3::text::uuid AND state='pending' AND delete_requested_at IS NULL
+ AND ($4::text = '' OR storage_key=$4::text)
  AND (sha256 IS NULL OR sha256=$2::text) AND $1::bigint <= reserved_bytes
  AND (sandbox_id<>'00000000-0000-0000-0000-000000000000'::uuid OR
-      (expires_at>now() AND created_at>=now()-make_interval(secs=>$4::double precision)))
+      (expires_at>now() AND created_at>=now()-make_interval(secs=>$5::double precision)))
 `
 
 type CompleteSandboxSnapshotParams struct {
 	Bytes                   int64
 	Sha256                  string
 	SnapshotID              string
+	StorageKey              string
 	SourcePendingTtlSeconds float64
 }
 
@@ -635,6 +637,7 @@ func (q *Queries) CompleteSandboxSnapshot(ctx context.Context, db DBTX, arg Comp
 		arg.Bytes,
 		arg.Sha256,
 		arg.SnapshotID,
+		arg.StorageKey,
 		arg.SourcePendingTtlSeconds,
 	)
 	if err != nil {
@@ -945,6 +948,21 @@ func (q *Queries) DeleteExpiredAgentGitHubSubscriptions(ctx context.Context, db 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const deleteReservedSandboxSnapshot = `-- name: DeleteReservedSandboxSnapshot :exec
+DELETE FROM sandbox_workspace_snapshots
+ WHERE id=$1::text::uuid AND storage_key=$2::text
+`
+
+type DeleteReservedSandboxSnapshotParams struct {
+	SnapshotID string
+	StorageKey string
+}
+
+func (q *Queries) DeleteReservedSandboxSnapshot(ctx context.Context, db DBTX, arg DeleteReservedSandboxSnapshotParams) error {
+	_, err := db.Exec(ctx, deleteReservedSandboxSnapshot, arg.SnapshotID, arg.StorageKey)
+	return err
 }
 
 const deleteSandboxBrowserProfile = `-- name: DeleteSandboxBrowserProfile :execrows
@@ -6608,6 +6626,26 @@ func (q *Queries) PickSandboxTCPPublicPort(ctx context.Context, db DBTX) (int32,
 	var g_port int32
 	err := row.Scan(&g_port)
 	return g_port, err
+}
+
+const pruneSandboxCaptureReceipts = `-- name: PruneSandboxCaptureReceipts :exec
+WITH expired AS (
+    SELECT account_id, key FROM idempotency_keys
+     WHERE (starts_with(key, 'sandbox workspace capture' || chr(10))
+         OR starts_with(key, 'sandbox workspace dispatch' || chr(10))
+         OR starts_with(key, 'sandbox workspace completed' || chr(10))
+         OR starts_with(key, 'sandbox workspace cancellation' || chr(10)))
+       AND created_at <= now() - interval '24 hours'
+     ORDER BY created_at LIMIT 100 FOR UPDATE SKIP LOCKED
+)
+DELETE FROM idempotency_keys AS receipt USING expired
+ WHERE receipt.account_id = expired.account_id AND receipt.key = expired.key
+`
+
+// Match idempotency_keys_sandbox_capture_expiry_idx.
+func (q *Queries) PruneSandboxCaptureReceipts(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, pruneSandboxCaptureReceipts)
+	return err
 }
 
 const pruneSandboxCheckoutReceipts = `-- name: PruneSandboxCheckoutReceipts :exec
