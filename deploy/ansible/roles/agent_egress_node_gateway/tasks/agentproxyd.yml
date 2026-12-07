@@ -116,23 +116,13 @@
   loop:
     - faas-agentgw-metrics.socket
     - faas-agentgw-metrics.service
-  register: faas_agentproxyd_metrics_relay
-
-- name: agentproxyd — reload systemd for the metrics relay
-  ansible.builtin.systemd_service:
-    daemon_reload: true
-  when: faas_agentproxyd_metrics_relay is changed
-
-# A changed relay: stop the proxy instance (the next scrape starts it with the
-# new unit) and restart the socket.
-- name: agentproxyd — stop the old metrics relay instance
-  ansible.builtin.systemd_service:
-    name: faas-agentgw-metrics.service
-    state: stopped
-  when: faas_agentproxyd_metrics_relay is changed
+  notify:
+    - stop the old node agentproxyd metrics relay instance
+    - restart the node agentproxyd metrics relay socket
 
 - name: agentproxyd — start the metrics relay
   ansible.builtin.systemd_service:
     name: faas-agentgw-metrics.socket
     enabled: true
-    state: "{{ 'restarted' if faas_agentproxyd_metrics_relay is changed else 'started' }}"
+    state: started
+    daemon_reload: true
