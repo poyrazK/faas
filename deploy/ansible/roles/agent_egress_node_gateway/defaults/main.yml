@@ -31,6 +31,11 @@ faas_agentproxyd_enabled: false
 faas_agentproxyd_registration_port: 15081
 faas_agentproxyd_http_port: 15080
 faas_agentproxyd_tls_port: 15443
+# ADR-20261117185346 N6: the host port the control plane scrapes the
+# namespace's agentproxyd on (daemonunitspec.AgentProxydNodeMetricsPort), and
+# the relay systemd ships.
+faas_agentproxyd_node_metrics_port: 9473
+faas_agentproxyd_node_socket_proxyd: /usr/lib/systemd/systemd-socket-proxyd
 faas_agentproxyd_log_retention: 30day
 faas_agentproxyd_log_max_use: 4G
 faas_agentproxyd_log_keep_free: 2G

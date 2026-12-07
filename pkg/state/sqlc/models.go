@@ -109,6 +109,13 @@ type AccountAbuseStrike struct {
 	StruckAt  pgtype.Timestamptz
 }
 
+// ADR-20261104140058 amendment 2026-12-06: the approval categories of an account's agent connections that chose none; apid is the only writer.
+type AccountAgentApprovalDefault struct {
+	AccountID  pgtype.UUID
+	Categories []string
+	UpdatedAt  pgtype.Timestamptz
+}
+
 type AccountAsyncQuotum struct {
 	AccountID       pgtype.UUID
 	MaxInflight     int32
@@ -13480,6 +13487,7 @@ type OutboundAiUsageDaily struct {
 	EvaluatedRequests          int64
 	EvaluationScoreSum         int64
 	EvaluationErrors           int64
+	CostFraction               int64
 }
 
 type OutboundAiUserUsageDaily struct {

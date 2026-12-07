@@ -1,7 +1,7 @@
--- filename: 20261207091000200_sandbox_browser_storage_state_validate.sql
+-- filename: 20261208090000200_sandbox_browser_storage_state_validate.sql
 -- migration-compat: expand
 -- ADR-20261206194509 §2: validates the kind CHECK added NOT VALID by
--- 20261207091000100, then drops the previous kind CHECK, which refuses the
+-- 20261208090000100, then drops the previous kind CHECK, which refuses the
 -- storage state kinds. Each step is its own transaction, so the validation
 -- scans under a lock that never blocks writes, and only the drop takes a
 -- brief exclusive lock.
@@ -18,7 +18,7 @@ ALTER TABLE sandbox_actions DROP CONSTRAINT IF EXISTS sandbox_actions_kind_v5_ch
 -- +goose Down
 SET lock_timeout = '5s';
 -- The previous kind CHECK comes back NOT VALID: storage state rows may
--- exist until 20261207091000100's down deletes them.
+-- exist until 20261208090000100's down deletes them.
 -- +goose StatementBegin
 DO $actions$
 BEGIN

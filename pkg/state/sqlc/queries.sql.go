@@ -43064,6 +43064,27 @@ func (q *Queries) IssueEvictOldestEvents(ctx context.Context, db DBTX, arg Issue
 	return result.RowsAffected(), nil
 }
 
+const issueExceptionForRequest = `-- name: IssueExceptionForRequest :one
+SELECT issue_id FROM issue_events
+WHERE app_id=$1 AND (payload->>'request_id')=$2::text
+  AND COALESCE(payload->>'source_kind','exception')<>'http'
+ORDER BY received_at LIMIT 1
+`
+
+type IssueExceptionForRequestParams struct {
+	AppID     pgtype.UUID
+	RequestID string
+}
+
+// The issue of an event the app itself reported (not a gateway HTTP record)
+// for one request. A gateway 5xx for that request joins it (r119).
+func (q *Queries) IssueExceptionForRequest(ctx context.Context, db DBTX, arg IssueExceptionForRequestParams) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, issueExceptionForRequest, arg.AppID, arg.RequestID)
+	var issue_id pgtype.UUID
+	err := row.Scan(&issue_id)
+	return issue_id, err
+}
+
 const issueExpiredIgnores = `-- name: IssueExpiredIgnores :many
 SELECT app_id,id FROM app_issues i WHERE state='ignored' AND ignored_until <= $1
 AND NOT EXISTS (SELECT 1 FROM issue_group_links l WHERE l.issue_id=i.id)
@@ -44880,6 +44901,58 @@ func (q *Queries) IssueRolledBack(ctx context.Context, db DBTX, arg IssueRolledB
 	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const issueRouteCounts = `-- name: IssueRouteCounts :many
+SELECT COALESCE(e.payload->>'route','')::text AS route,
+ SUM(issue_window_weight(e.occurred_at,e.occurrence_count,e.http_time_buckets,$1::timestamptz,$2::timestamptz,true,true))::bigint AS events
+FROM issue_events e
+WHERE e.issue_id IN (SELECT $3::uuid UNION ALL SELECT issue_id FROM issue_group_links WHERE canonical_issue_id=$3)
+ AND e.occurred_at >= $1::timestamptz - interval '1 second' AND e.occurred_at <= $2::timestamptz + interval '1 second'
+ AND COALESCE(e.payload->>'route','')<>''
+GROUP BY 1
+HAVING SUM(issue_window_weight(e.occurred_at,e.occurrence_count,e.http_time_buckets,$1::timestamptz,$2::timestamptz,true,true))>0
+ORDER BY 2 DESC, 1
+LIMIT $4
+`
+
+type IssueRouteCountsParams struct {
+	Since     pgtype.Timestamptz
+	Until     pgtype.Timestamptz
+	IssueID   pgtype.UUID
+	PageLimit int32
+}
+
+type IssueRouteCountsRow struct {
+	Route  string
+	Events int64
+}
+
+// Retained occurrences per route in the window, busiest first. An HTTP issue
+// spans every route that returned its status (r118); this says where.
+func (q *Queries) IssueRouteCounts(ctx context.Context, db DBTX, arg IssueRouteCountsParams) ([]IssueRouteCountsRow, error) {
+	rows, err := db.Query(ctx, issueRouteCounts,
+		arg.Since,
+		arg.Until,
+		arg.IssueID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []IssueRouteCountsRow{}
+	for rows.Next() {
+		var i IssueRouteCountsRow
+		if err := rows.Scan(&i.Route, &i.Events); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const issueSetNewIssueAssignee = `-- name: IssueSetNewIssueAssignee :one

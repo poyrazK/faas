@@ -25621,6 +25621,20 @@ $$;
 
 
 --
+-- Name: notify_sandbox_session_claimable(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.notify_sandbox_session_claimable() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    PERFORM pg_notify('sandbox_session_claimable', '');
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: notify_tenant_surface_changed(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -35787,6 +35801,26 @@ ALTER TABLE public.account_abuse_strikes ALTER COLUMN id ADD GENERATED ALWAYS AS
 
 
 --
+-- Name: account_agent_approval_defaults; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.account_agent_approval_defaults (
+    account_id uuid NOT NULL,
+    categories text[] DEFAULT '{}'::text[] NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT account_agent_approval_defaults_categories_check CHECK ((categories <@ ARRAY['delete'::text, 'production'::text, 'credentials'::text, 'billing'::text, 'undo'::text])),
+    CONSTRAINT account_agent_approval_defaults_updated_at_check CHECK (isfinite(updated_at))
+);
+
+
+--
+-- Name: TABLE account_agent_approval_defaults; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.account_agent_approval_defaults IS 'ADR-20261104140058 amendment 2026-12-06: the approval categories of an account''s agent connections that chose none; apid is the only writer.';
+
+
+--
 -- Name: account_async_quota; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -38088,7 +38122,7 @@ CREATE TABLE public.api_key_approval_categories (
     key_id uuid NOT NULL,
     categories text[] NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT api_key_approval_categories_categories_check CHECK ((categories <@ ARRAY['delete'::text, 'production'::text, 'credentials'::text, 'billing'::text]))
+    CONSTRAINT api_key_approval_categories_categories_v2_check CHECK ((categories <@ ARRAY['delete'::text, 'production'::text, 'credentials'::text, 'billing'::text, 'undo'::text]))
 );
 
 
@@ -59262,7 +59296,7 @@ CREATE TABLE public.org_agent_policies (
     approval_categories text[] DEFAULT '{}'::text[] NOT NULL,
     max_agent_budget_cents bigint,
     CONSTRAINT org_agent_policies_allowed_scopes_check CHECK ((allowed_scopes <@ ARRAY['deploy:write'::text, 'secrets:request'::text, 'storage:manage'::text, 'postgres:manage'::text])),
-    CONSTRAINT org_agent_policies_approval_categories_check CHECK ((approval_categories <@ ARRAY['delete'::text, 'production'::text, 'credentials'::text, 'billing'::text]))
+    CONSTRAINT org_agent_policies_approval_categories_v2_check CHECK ((approval_categories <@ ARRAY['delete'::text, 'production'::text, 'credentials'::text, 'billing'::text, 'undo'::text]))
 );
 
 
@@ -60172,10 +60206,12 @@ CREATE TABLE public.outbound_ai_usage_daily (
     evaluated_requests bigint DEFAULT 0 NOT NULL,
     evaluation_score_sum bigint DEFAULT 0 NOT NULL,
     evaluation_errors bigint DEFAULT 0 NOT NULL,
+    cost_fraction bigint DEFAULT 0 NOT NULL,
     CONSTRAINT outbound_ai_usage_daily_audio_chk CHECK ((((input_audio_tokens >= 0) AND (input_audio_tokens <= input_tokens)) AND ((output_audio_tokens >= 0) AND (output_audio_tokens <= output_tokens)))),
     CONSTRAINT outbound_ai_usage_daily_cache_chk CHECK ((((cached_requests >= 0) AND (cached_requests <= requests)) AND (cache_saved_millicents >= 0))),
     CONSTRAINT outbound_ai_usage_daily_caller_chk CHECK (((caller = ANY (ARRAY['runs'::text, 'replay'::text, 'moderation'::text, 'evaluation'::text, 'semantic_cache'::text])) OR (caller ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'::text))),
     CONSTRAINT outbound_ai_usage_daily_cost_chk CHECK ((cost_millicents >= 0)),
+    CONSTRAINT outbound_ai_usage_daily_cost_fraction_check CHECK (((cost_fraction >= 0) AND (cost_fraction < 60000000))),
     CONSTRAINT outbound_ai_usage_daily_counts_chk CHECK (((requests >= 0) AND (error_requests >= 0) AND (usage_unknown_requests >= 0) AND ((error_requests + usage_unknown_requests) <= requests) AND (input_tokens >= 0) AND (cached_input_tokens >= 0) AND (cache_write_tokens >= 0) AND (output_tokens >= 0))),
     CONSTRAINT outbound_ai_usage_daily_media_chk CHECK (((images >= 0) AND (audio_seconds >= 0) AND (characters >= 0))),
     CONSTRAINT outbound_ai_usage_daily_model_chk CHECK ((((length(model) >= 1) AND (length(model) <= 128)) AND (model ~ '^[ -~]+$'::text))),
@@ -73236,6 +73272,14 @@ ALTER TABLE ONLY public.status_incidents ALTER COLUMN id SET DEFAULT nextval('pu
 
 ALTER TABLE ONLY public.account_abuse_strikes
     ADD CONSTRAINT account_abuse_strikes_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: account_agent_approval_defaults account_agent_approval_defaults_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.account_agent_approval_defaults
+    ADD CONSTRAINT account_agent_approval_defaults_pkey PRIMARY KEY (account_id);
 
 
 --
@@ -96215,6 +96259,13 @@ CREATE INDEX issue_activity_list_idx ON public.issue_activity USING btree (issue
 
 
 --
+-- Name: issue_events_app_request_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX issue_events_app_request_idx ON public.issue_events USING btree (app_id, ((payload ->> 'request_id'::text)), received_at) WHERE (((payload ->> 'request_id'::text) <> ''::text) AND (COALESCE((payload ->> 'source_kind'::text), 'exception'::text) <> 'http'::text));
+
+
+--
 -- Name: issue_events_attribution_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -111195,6 +111246,20 @@ CREATE TRIGGER sandbox_boot_artifact_guard BEFORE INSERT OR UPDATE OF pinned_tem
 
 
 --
+-- Name: sandbox_sessions sandbox_session_claimable_notify; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER sandbox_session_claimable_notify AFTER INSERT ON public.sandbox_sessions FOR EACH ROW WHEN ((new.state = 'queued'::text)) EXECUTE FUNCTION public.notify_sandbox_session_claimable();
+
+
+--
+-- Name: sandbox_sessions sandbox_session_claimable_update_notify; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER sandbox_session_claimable_update_notify AFTER UPDATE OF state, resume_requested_at ON public.sandbox_sessions FOR EACH ROW WHEN (((old.state <> ALL (ARRAY['starting'::text, 'resuming'::text])) AND (((new.state = 'queued'::text) AND (old.state <> 'queued'::text)) OR ((new.state = 'paused'::text) AND (new.resume_requested_at IS NOT NULL) AND ((old.state <> 'paused'::text) OR (old.resume_requested_at IS NULL)) AND ((new.resume_not_before IS NULL) OR (new.resume_not_before <= now())))))) EXECUTE FUNCTION public.notify_sandbox_session_claimable();
+
+
+--
 -- Name: exclusive_work_effects scenario_action_sealed_effect_fence; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -112326,6 +112391,14 @@ CREATE TRIGGER zz_retired_workload_execution BEFORE INSERT OR UPDATE ON public.t
 --
 
 CREATE TRIGGER zz_workload_retirement_source_lifecycle BEFORE DELETE OR UPDATE ON public.environment_git_sources FOR EACH ROW EXECUTE FUNCTION public.guard_workload_retirement_source_lifecycle();
+
+
+--
+-- Name: account_agent_approval_defaults account_agent_approval_defaults_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.account_agent_approval_defaults
+    ADD CONSTRAINT account_agent_approval_defaults_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

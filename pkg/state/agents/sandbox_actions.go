@@ -515,8 +515,9 @@ func (s *Store) nudgeSandboxAction(ctx context.Context, channel, id string) {
 }
 
 // SandboxNudge is one of agentd's notifications: a request on a session
-// (db.NotifySandboxSessionRequest) or a new action on it
-// (db.NotifySandboxActionCreated).
+// (db.NotifySandboxSessionRequest), a new action on it
+// (db.NotifySandboxActionCreated), or a session that became claimable
+// (db.NotifySandboxSessionClaimable, with no SessionID).
 type SandboxNudge struct {
 	Channel   string
 	SessionID string
@@ -528,7 +529,7 @@ type SandboxNudge struct {
 // subscription parks its own. A full buffer drops a nudge: the lease
 // renewal and the action tick catch up.
 func (s *Store) SandboxSessionNudges(ctx context.Context, log *slog.Logger) (<-chan SandboxNudge, error) {
-	channels := []string{db.NotifySandboxSessionRequest, db.NotifySandboxActionCreated}
+	channels := []string{db.NotifySandboxSessionRequest, db.NotifySandboxActionCreated, db.NotifySandboxSessionClaimable}
 	notes, err := db.SubscribeWithReconnect(ctx, s.pool, channels, log)
 	if err != nil {
 		return nil, fmt.Errorf("listen for sandbox session nudges: %w", err)
@@ -537,11 +538,15 @@ func (s *Store) SandboxSessionNudges(ctx context.Context, log *slog.Logger) (<-c
 	go func() {
 		defer close(out)
 		for n := range notes {
-			if !slices.Contains(channels, n.Channel) || !isUUID(n.Payload) {
+			if !slices.Contains(channels, n.Channel) || (n.Channel != db.NotifySandboxSessionClaimable && !isUUID(n.Payload)) {
 				continue
 			}
+			nudge := SandboxNudge{Channel: n.Channel, SessionID: n.Payload}
+			if n.Channel == db.NotifySandboxSessionClaimable {
+				nudge.SessionID = ""
+			}
 			select {
-			case out <- SandboxNudge{Channel: n.Channel, SessionID: n.Payload}:
+			case out <- nudge:
 			default:
 			}
 		}

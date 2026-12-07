@@ -5174,9 +5174,17 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/agent-connections/self/budget", s.authLimited(s.requireScope(api.ScopesReadSurface...)(agentconnections.SelfBudget(agentConnections))))
 	mux.HandleFunc("GET /v1/agent-connections/{id}/budget", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(agentconnections.Budget(agentConnections)))))
 	mux.HandleFunc("PUT /v1/agent-connections/{id}/budget", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(agentconnections.SetBudget(agentConnections)))))
+	// Opt-in approvals (ADR-20261104140058 amendment 2026-12-06).
+	mux.HandleFunc("GET /v1/account/agent-approvals", s.authLimited(s.requireScope(api.ScopesReadSurface...)(agentconnections.AccountApprovals(agentConnections))))
+	mux.HandleFunc("PUT /v1/account/agent-approvals", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(agentconnections.SetAccountApprovals(agentConnections)))))
+	mux.HandleFunc("DELETE /v1/account/agent-approvals", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(agentconnections.ResetAccountApprovals(agentConnections)))))
+	mux.HandleFunc("GET /v1/agent-connections/{id}/approvals", s.authLimited(s.requireScope(api.ScopesReadSurface...)(agentconnections.ConnectionApprovals(agentConnections))))
+	mux.HandleFunc("PUT /v1/agent-connections/{id}/approvals", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(agentconnections.SetConnectionApprovals(agentConnections)))))
+	mux.HandleFunc("DELETE /v1/agent-connections/{id}/approvals", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(agentconnections.ResetConnectionApprovals(agentConnections)))))
 	// ADR-20261112080601: a person undoes what one of their agents changed.
-	// The agent's own undo: planning is free, applying always waits for a
-	// person's approval (category undo, agentapproval.Classify).
+	// The agent's own undo: planning is free; applying waits for a person
+	// when the connection asks approval for undo, production or delete
+	// (category undo, agentapproval.Asks; ADR-20261104140058 am. 2026-12-06).
 	mux.HandleFunc("POST /v1/agent-connections/self/undo/plan", s.authLimited(s.requireScope(api.ScopesReadSurface...)(agentconnections.SelfUndoPlan(agentConnections))))
 	mux.HandleFunc("POST /v1/agent-connections/self/undo", s.authLimited(s.requireScope(api.ScopesReadSurface...)(agentconnections.SelfUndo(agentConnections))))
 	mux.HandleFunc("POST /v1/agent-connections/{id}/undo/plan", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(agentconnections.UndoPlan(agentConnections)))))
@@ -6292,6 +6300,9 @@ func (s *server) handler() http.Handler {
 	// main package; the dashboard and the CLI read the same
 	// 17-entry list through independent paths.
 	mux.Handle("GET /v1/templates", s.dashboardChain(s.sessionAuth(http.HandlerFunc(s.listTemplates))))
+	// ADR-20261206162856: a one-click starter's archive, for the console's
+	// new-app wizard to upload. Same cookie-session gate as the catalog.
+	mux.Handle("GET /v1/templates/{name}/archive", s.dashboardChain(s.sessionAuth(http.HandlerFunc(s.templateArchive))))
 
 	// PR-C: /oauth/code-callback is the user-to-server OAuth callback
 	// (the "Connect GitHub" button flow). Sibling of /oauth/callback

@@ -45,8 +45,14 @@ func (s *Sessions) Serve(ctx context.Context, conn net.Conn, r *bufio.Reader) {
 	if err != nil {
 		return
 	}
-	defer s.Counters.BeginSession()()
 	_ = conn.SetReadDeadline(time.Time{})
+	// A quiet gate holds the session until vmmd resumes the guest (gate.go).
+	end, err := s.Counters.AdmitSession(ctx)
+	if err != nil {
+		_ = WriteReady(conn, err)
+		return
+	}
+	defer end()
 	network := "tcp"
 	if kind == KindUDP {
 		network = "udp4"

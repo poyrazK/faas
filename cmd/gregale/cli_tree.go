@@ -208,6 +208,7 @@ var cliTreeAliases = []cliTreeAlias{
 	// `env clone-status` clone project environments and are not listed here.
 	{"env pull", "env pull"},
 	{"env push", "env push"},
+	{"env import", "env import"},
 	{"env diff", "env diff"},
 	{"env history", "env history"},
 	{"env rollback", "env rollback"},
@@ -585,6 +586,10 @@ var cliTreeAliases = []cliTreeAlias{
 	{"mcp readiness reminder", "mcp readiness reminder-defaults"},
 	{"mcp server export", "mcp config"},
 	{"mcp server approval channels", "mcp approval-channels"},
+	{"mcp approval get", "mcp approval-defaults"},
+	{"mcp approval set", "mcp approval-defaults"},
+	{"mcp connection approval get", "mcp connections approvals"},
+	{"mcp connection approval set", "mcp connections approvals"},
 	{"mcp server monitor check", "mcp monitor provider-check"},
 	{"mcp server retirements ack", "mcp retirements acknowledge-manual"},
 	{"mcp server tasks deploy", "mcp tasks release"},

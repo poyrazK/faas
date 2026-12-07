@@ -609,7 +609,8 @@ var routeExclude = map[string]bool{
 	// reads locally (cmd/gregale/templates.Names) so SDK consumers
 	// don't need a typed wrapper. Mirrors the dashboard-auth
 	// exclusion above.
-	"GET /v1/templates": true, // dashboard wizard hydrates from this; session-cookie-only
+	"GET /v1/templates":                true, // dashboard wizard hydrates from this; session-cookie-only
+	"GET /v1/templates/{name}/archive": true, // ADR-20261206162856: one-click starter archive; session-cookie-only
 
 	// ADR-123 — alert-preset catalog dashboard form post. The
 	// dashboard's preset-enable card on app_detail.html renders
@@ -1691,6 +1692,12 @@ var methodRouteMap = map[string]string{
 	"GET /v1/agent-connections/self/budget":                              "AgentConnectionSelfBudget",
 	"GET /v1/agent-connections/{id}/budget":                              "AgentConnectionBudget",
 	"PUT /v1/agent-connections/{id}/budget":                              "SetAgentConnectionBudget",
+	"GET /v1/agent-connections/{id}/approvals":                           "AgentConnectionApprovals",
+	"PUT /v1/agent-connections/{id}/approvals":                           "SetAgentConnectionApprovals",
+	"DELETE /v1/agent-connections/{id}/approvals":                        "ResetAgentConnectionApprovals",
+	"GET /v1/account/agent-approvals":                                    "AccountAgentApprovals",
+	"PUT /v1/account/agent-approvals":                                    "SetAccountAgentApprovals",
+	"DELETE /v1/account/agent-approvals":                                 "ResetAccountAgentApprovals",
 	"POST /v1/agent-connections/self/undo/plan":                          "PlanSelfAgentUndo",
 	"POST /v1/agent-connections/self/undo":                               "ApplySelfAgentUndo",
 	"POST /v1/agent-connections/{id}/undo/plan":                          "PlanAgentUndo",

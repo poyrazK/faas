@@ -5167,6 +5167,31 @@ func SizeCPUWeight(ramMB int) int {
 	return min(SizeCPUWeightMax, max(1, ramMB/16))
 }
 
+// Sandbox sessions share compute nodes with apps (ADR-20261205174347
+// amendment 2). vmmd launches every session VM in faas-tenant-sandbox.slice,
+// a sibling of the per-plan tenant sub-slices, so under CPU contention all
+// sessions together get SandboxSliceCPUWeight against each plan sub-slice's
+// TenantPlanSliceCPUWeight, and an app's wake and requests win over a
+// session's install or build. An idle host still lets a session use its whole
+// quota. While any session starts (boot, restore, readiness) vmmd raises the
+// slice to SandboxSliceStartupCPUWeight, a plan sub-slice's share, and lowers
+// it again once the last start is done, at most SandboxStartBoostMax after
+// each start.
+const (
+	// TenantPlanSliceCPUWeight is every faas-tenant-<plan>.slice's
+	// cpu.weight (roles/systemd_slices faas_tenant_plan_slice_cpu_weight).
+	TenantPlanSliceCPUWeight = 16
+	// SandboxSliceCPUWeight is faas-tenant-sandbox.slice's steady
+	// cpu.weight: an eighth of one plan sub-slice.
+	SandboxSliceCPUWeight = 2
+	// SandboxSliceStartupCPUWeight is the slice's cpu.weight while a
+	// session starts.
+	SandboxSliceStartupCPUWeight = TenantPlanSliceCPUWeight
+	// SandboxStartBoostMax bounds how long one start holds the startup
+	// weight, so a start whose readiness never comes cannot keep it.
+	SandboxStartBoostMax = 30 * time.Second
+)
+
 // Snapshot refresh after a release (ADR-20261106214916). schedd's
 // `snapshot_refresh` runtime config is off, shadow (find and count the
 // snapshots a release made stale, boot nothing) or on.
@@ -12382,6 +12407,12 @@ const (
 	// LimitNOFILE allows two descriptors per connection (client and guest)
 	// plus the bridge's own.
 	InstanceBridgeMaxConnections = DefaultConntrackCap
+	// InstanceBridgeResumeWaitSeconds is how long a quiet-paused instance's
+	// bridge holds a new request or session for vmmd to resume the guest
+	// (ADR-1151 quiet pause, connection-survival ADR §2, P1d slice 2). Past
+	// it, while vmmd is restarting, the work is refused with a retryable 503
+	// (instance_resuming).
+	InstanceBridgeResumeWaitSeconds = 10
 
 	// MaxPreparedNetworkCacheSize bounds unused host network namespaces.
 	// This is separate from admitted VMs, RAM, vCPUs, and per-app concurrency.
@@ -21561,12 +21592,28 @@ const (
 	// DockerfileBuildSecretsMax caps the build secrets one Dockerfile build
 	// mounts (ADR-20261022185329); each one is an app secret vmmd opens.
 	DockerfileBuildSecretsMax = 16
+	// DockerfileBuildSSHMax caps the SSH keys one Dockerfile build forwards
+	// (build.ssh, ADR-20261207173000); each one is an app secret vmmd opens.
+	DockerfileBuildSSHMax = 8
 )
 
 // SecretFilesMax caps the Compose secrets one service writes to
 // /run/secrets (ADR-20261023090000). guest-init sizes the tmpfs it mounts
 // there from it and the largest plan's SecretValueMaxBytes.
 const SecretFilesMax = 16
+
+// ConfigFilesMax caps the Compose configs one service bakes into its app
+// layer (ADR-20261206120000). ConfigFileMaxBytes caps one file and
+// ConfigFilesTotalMaxBytes all of a service's files together, and
+// ConfigFileTargetMaxLen the length of a target path: they travel
+// in the app's manifest, so they are sized for configuration files
+// (nginx.conf, prometheus.yml), not data. Larger files belong in the image.
+const (
+	ConfigFilesMax           = 32
+	ConfigFileTargetMaxLen   = 1024
+	ConfigFileMaxBytes       = 64 << 10
+	ConfigFilesTotalMaxBytes = 256 << 10
+)
 
 // Public build configuration is intentionally limited to reviewed URL values.
 const (

@@ -23,6 +23,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -102,6 +103,12 @@ func TestManagedRedisMetal(t *testing.T) {
 		t.Fatalf("after restart: %q, want the key kept", got)
 	}
 	t.Log("step 3 PASS: data kept across restart")
+
+	// 3b. Crash while running: the cache comes back empty, never with the
+	// data of its last park (ADR-20261116192126 amendment 7).
+	redisMetalCrashComesBackEmpty(t, ctx, f, store, cacheApp, address.String())
+	redis("refill after crash", "SET greeting hello")
+	t.Log("step 3b PASS: a crashed cache came back empty")
 
 	// 4. Resize through the replication handoff: data kept, new size in force.
 	before, err := store.LatestDeployment(ctx, cacheApp.ID)
@@ -444,4 +451,50 @@ func redisBulkString(reply string) string {
 		return ""
 	}
 	return strings.TrimSuffix(rest, "\r\n")
+}
+
+// redisMetalCrashComesBackEmpty parks and wakes the cache (a restore from
+// its park capture), writes a key after the wake, then SIGKILLs the cache's
+// Firecracker process. The next command must find neither key: a rollback to
+// the park capture would bring the parked key back, and a missed crash would
+// keep both.
+func redisMetalCrashComesBackEmpty(t *testing.T, ctx context.Context, f *privateTCPImageFixture, store *state.PgStore, cacheApp state.App, host string) {
+	t.Helper()
+	f.park(t, cacheApp)
+	got := redisMetalDo(t, f, host, "GET greeting", "SET after-wake 1")
+	if got.status != http.StatusOK || len(got.Replies) != 2 || got.Replies[0] != "$5\r\nhello\r\n" {
+		f.h.DumpLogs(t)
+		t.Fatalf("wake before the crash: status=%d replies=%q err=%s", got.status, got.Replies, got.Error)
+	}
+	ins, err := store.RunningInstanceForApp(ctx, cacheApp.ID)
+	if err != nil {
+		t.Fatalf("running cache instance: %v", err)
+	}
+	pid := firecrackerPID(t, ins.ID)
+	if pid == 0 {
+		t.Fatalf("no firecracker process for cache instance %s", ins.ID)
+	}
+	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+		t.Fatalf("kill firecracker %d: %v", pid, err)
+	}
+	deadline := time.Now().Add(3 * time.Minute)
+	for {
+		now, err := store.RunningInstanceForApp(ctx, cacheApp.ID)
+		if (err != nil || now.ID != ins.ID) && firecrackerPID(t, ins.ID) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			f.h.DumpLogs(t)
+			t.Fatalf("crashed cache instance %s still RUNNING after 3m", ins.ID)
+		}
+		time.Sleep(2 * time.Second)
+	}
+	got = redisMetalDo(t, f, host, "GET greeting", "GET after-wake")
+	if got.status != http.StatusOK || len(got.Replies) != 2 {
+		f.h.DumpLogs(t)
+		t.Fatalf("after the crash: status=%d replies=%q err=%s", got.status, got.Replies, got.Error)
+	}
+	if got.Replies[0] != "$-1\r\n" || got.Replies[1] != "$-1\r\n" {
+		t.Fatalf("after the crash: greeting=%q after-wake=%q, want both empty (a parked key back is a rollback)", got.Replies[0], got.Replies[1])
+	}
 }

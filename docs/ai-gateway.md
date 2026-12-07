@@ -208,6 +208,12 @@ gregale ai routes canary <route-id> --position 2 --percent 10
 gregale ai usage <id>
 ```
 
+Costs are counted in millicents (USD 0.00001) at your price list, exactly: a
+call worth less than a whole millicent keeps the rest, and the day counts a
+millicent each time those remainders fill one. One call's logged cost is
+therefore its whole millicents or one more, and a day's total is within a
+millicent of the price list per caller and model.
+
 Name the end user of a call with the `X-Gregale-AI-User` header (an opaque ID,
 not an e-mail address) to get per-user usage and limits.
 

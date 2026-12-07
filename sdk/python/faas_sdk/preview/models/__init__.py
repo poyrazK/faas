@@ -110,6 +110,10 @@ from .agent_approval_pending_info_status import AgentApprovalPendingInfoStatus
 from .agent_approval_response import AgentApprovalResponse
 from .agent_approval_response_category import AgentApprovalResponseCategory
 from .agent_approval_response_status import AgentApprovalResponseStatus
+from .agent_approval_settings_request import AgentApprovalSettingsRequest
+from .agent_approval_settings_request_approval_categories_item import AgentApprovalSettingsRequestApprovalCategoriesItem
+from .agent_approval_settings_response import AgentApprovalSettingsResponse
+from .agent_approval_settings_response_source import AgentApprovalSettingsResponseSource
 from .agent_approval_webhook_payload import AgentApprovalWebhookPayload
 from .agent_approval_webhook_payload_category import AgentApprovalWebhookPayloadCategory
 from .agent_approval_webhook_payload_status import AgentApprovalWebhookPayloadStatus
@@ -978,6 +982,7 @@ from .condition import Condition
 from .condition_status import ConditionStatus
 from .condition_type import ConditionType
 from .config_change_receipt import ConfigChangeReceipt
+from .config_file import ConfigFile
 from .config_guard import ConfigGuard
 from .config_guard_decision import ConfigGuardDecision
 from .config_guard_status import ConfigGuardStatus
@@ -3084,6 +3089,7 @@ from .issue_release import IssueRelease
 from .issue_release_comparison import IssueReleaseComparison
 from .issue_release_health import IssueReleaseHealth
 from .issue_release_health_request_coverage import IssueReleaseHealthRequestCoverage
+from .issue_route_count import IssueRouteCount
 from .issue_saved_view import IssueSavedView
 from .issue_saved_view_filters import IssueSavedViewFilters
 from .issue_saved_view_filters_sort import IssueSavedViewFiltersSort
@@ -5610,6 +5616,8 @@ from .preflight_level import PreflightLevel
 from .preflight_plan_budget import PreflightPlanBudget
 from .preflight_profile import PreflightProfile
 from .preflight_report import PreflightReport
+from .preflight_service import PreflightService
+from .preflight_service_kind import PreflightServiceKind
 from .preflight_source import PreflightSource
 from .preflight_verdict import PreflightVerdict
 from .prepare_managed_postgres_cutover_request import PrepareManagedPostgresCutoverRequest
@@ -7738,6 +7746,8 @@ from .tcp_listener_tls_config import TCPListenerTLSConfig
 from .tcp_listener_tls_config_mode import TCPListenerTLSConfigMode
 from .tcp_listener_tls_status_response import TCPListenerTLSStatusResponse
 from .tcp_listener_tls_status_response_scope import TCPListenerTLSStatusResponseScope
+from .template_deploy import TemplateDeploy
+from .template_deploy_type import TemplateDeployType
 from .template_view import TemplateView
 from .template_view_category import TemplateViewCategory
 from .tenant_hostname_response import TenantHostnameResponse
@@ -8396,6 +8406,10 @@ __all__ = (
     "AgentApprovalResponse",
     "AgentApprovalResponseCategory",
     "AgentApprovalResponseStatus",
+    "AgentApprovalSettingsRequest",
+    "AgentApprovalSettingsRequestApprovalCategoriesItem",
+    "AgentApprovalSettingsResponse",
+    "AgentApprovalSettingsResponseSource",
     "AgentApprovalsResponse",
     "AgentApprovalWebhookPayload",
     "AgentApprovalWebhookPayloadCategory",
@@ -9250,6 +9264,7 @@ __all__ = (
     "ConditionStatus",
     "ConditionType",
     "ConfigChangeReceipt",
+    "ConfigFile",
     "ConfigGuard",
     "ConfigGuardDecision",
     "ConfigGuardStatus",
@@ -11288,6 +11303,7 @@ __all__ = (
     "IssueReleaseComparison",
     "IssueReleaseHealth",
     "IssueReleaseHealthRequestCoverage",
+    "IssueRouteCount",
     "IssueSavedView",
     "IssueSavedViewFilters",
     "IssueSavedViewFiltersSort",
@@ -13618,6 +13634,8 @@ __all__ = (
     "PreflightPlanBudget",
     "PreflightProfile",
     "PreflightReport",
+    "PreflightService",
+    "PreflightServiceKind",
     "PreflightSource",
     "PreflightVerdict",
     "PreparedCachePromotionRequest",
@@ -15650,6 +15668,8 @@ __all__ = (
     "TCPListenerTLSConfigMode",
     "TCPListenerTLSStatusResponse",
     "TCPListenerTLSStatusResponseScope",
+    "TemplateDeploy",
+    "TemplateDeployType",
     "TemplateView",
     "TemplateViewCategory",
     "TenantHostnameResponse",
