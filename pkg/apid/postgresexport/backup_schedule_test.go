@@ -123,17 +123,17 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 	for _, name := range []string{
 		"20261126223533217_native_postgres_exports.sql",
 		"20261126223533232_native_postgres_backup_schedules.sql",
-		"20261207154641200_managed_postgres_recovery_alerts.sql",
-		"20261207154641300_managed_postgres_backup_verifications.sql",
-		"20261207154641400_managed_postgres_verify_after_delivery.sql",
-		"20261207154641500_managed_postgres_backup_alerts.sql",
-		"20261207154641900_native_postgres_backup_refreshes.sql",
-		"20261207154642100_native_postgres_backup_refresh_batches.sql",
-		"20261207154642200_native_postgres_backup_batch_worker.sql",
-		"20261207154642400_native_postgres_scheduled_backup_forecasts.sql",
-		"20261207154642500_native_postgres_backup_schedule_changes.sql",
-		"20261207154642600_native_postgres_reviewed_backup_first_runs.sql",
-		"20261207154643100_native_postgres_reviewed_backup_recoveries.sql",
+		"20261207194723020_managed_postgres_recovery_alerts.sql",
+		"20261207194723030_managed_postgres_backup_verifications.sql",
+		"20261207194723040_managed_postgres_verify_after_delivery.sql",
+		"20261207194723050_managed_postgres_backup_alerts.sql",
+		"20261207194723090_native_postgres_backup_refreshes.sql",
+		"20261207194723100_native_postgres_backup_refresh_batches.sql",
+		"20261207194723110_native_postgres_backup_batch_worker.sql",
+		"20261207194723130_native_postgres_scheduled_backup_forecasts.sql",
+		"20261207194723140_native_postgres_backup_schedule_changes.sql",
+		"20261207194723150_native_postgres_reviewed_backup_first_runs.sql",
+		"20261207194723190_native_postgres_reviewed_backup_recoveries.sql",
 	} {
 		raw, err := os.ReadFile("../../../migrations/" + name)
 		if err != nil {

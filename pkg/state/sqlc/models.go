@@ -13719,6 +13719,7 @@ type OutboundAiUsageDaily struct {
 	EvaluatedRequests          int64
 	EvaluationScoreSum         int64
 	EvaluationErrors           int64
+	CostFraction               int64
 }
 
 type OutboundAiUserUsageDaily struct {

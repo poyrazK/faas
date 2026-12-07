@@ -16125,6 +16125,7 @@
       "caller",
       "characters",
       "code_session_gb",
+      "cost_fraction",
       "cost_millicents",
       "empty_requests",
       "error_requests",

@@ -55,9 +55,9 @@ func openMigrationPullRequestTest(t *testing.T) (*pgxpool.Pool, testMigrationDat
 	}
 	applyRehearsalTestMigration(t, catalog, "20261129232821200_managed_postgres_rehearsal_pull_requests.sql")
 	applyRehearsalTestMigration(t, catalog, "20261129232821400_postgres_rehearsal_retry_generation.sql")
-	applyRehearsalTestMigration(t, catalog, "20261207154643900_postgres_migration_lock_risks.sql")
-	applyRehearsalTestMigration(t, catalog, "20261207154644100_postgres_migration_lock_probes.sql")
-	applyRehearsalTestMigration(t, catalog, "20261207154644300_postgres_migration_traffic_setup.sql")
+	applyRehearsalTestMigration(t, catalog, "20261207194723270_postgres_migration_lock_risks.sql")
+	applyRehearsalTestMigration(t, catalog, "20261207194723280_postgres_migration_lock_probes.sql")
+	applyRehearsalTestMigration(t, catalog, "20261207194723300_postgres_migration_traffic_setup.sql")
 	return catalog, backend
 }
 

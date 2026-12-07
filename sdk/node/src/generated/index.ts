@@ -3095,6 +3095,7 @@ export type { PreflightLevel } from './models/PreflightLevel.js';
 export type { PreflightPlanBudget } from './models/PreflightPlanBudget.js';
 export type { PreflightProfile } from './models/PreflightProfile.js';
 export type { PreflightReport } from './models/PreflightReport.js';
+export type { PreflightService } from './models/PreflightService.js';
 export type { PreflightSource } from './models/PreflightSource.js';
 export type { PreflightVerdict } from './models/PreflightVerdict.js';
 export type { PreparedCachePromotionRequest } from './models/PreparedCachePromotionRequest.js';

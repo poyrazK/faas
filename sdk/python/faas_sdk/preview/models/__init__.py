@@ -5776,6 +5776,8 @@ from .preflight_level import PreflightLevel
 from .preflight_plan_budget import PreflightPlanBudget
 from .preflight_profile import PreflightProfile
 from .preflight_report import PreflightReport
+from .preflight_service import PreflightService
+from .preflight_service_kind import PreflightServiceKind
 from .preflight_source import PreflightSource
 from .preflight_verdict import PreflightVerdict
 from .prepare_managed_postgres_cutover_request import PrepareManagedPostgresCutoverRequest
@@ -14077,6 +14079,8 @@ __all__ = (
     "PreflightPlanBudget",
     "PreflightProfile",
     "PreflightReport",
+    "PreflightService",
+    "PreflightServiceKind",
     "PreflightSource",
     "PreflightVerdict",
     "PreparedCachePromotionRequest",
