@@ -43,7 +43,7 @@ func (s *Service) ListFields(w http.ResponseWriter, r *http.Request, acct state.
 // PutField answers PUT /v1/apps/{slug}/consumer-credential-fields/{name}.
 func (s *Service) PutField(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if !s.Host.Released(acct) {
-		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeCapabilityNotReleased, "Not available",
+		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeCapabilityNotReleased, "Feature not available",
 			"consumer credentials are not released to this account yet"))
 		return
 	}

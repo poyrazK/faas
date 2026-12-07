@@ -46,15 +46,21 @@ func (j *mcpSellerJourney) instrumentCredentialProbe(t *testing.T) {
 
 	const addText = "content: [{ type: 'text', text: String(sum) }]"
 	found := false
-	_ = filepath.WalkDir(j.source, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() && d.Name() == "node_modules" {
+	walkErr := filepath.WalkDir(j.source, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && d.Name() == "node_modules" {
 			return filepath.SkipDir
 		}
 		if d.IsDir() || !strings.HasSuffix(path, ".js") {
 			return nil
 		}
 		b, err := os.ReadFile(path)
-		if err != nil || !strings.Contains(string(b), addText) {
+		if err != nil {
+			return err
+		}
+		if !strings.Contains(string(b), addText) {
 			return nil
 		}
 		found = true
@@ -62,6 +68,9 @@ func (j *mcpSellerJourney) instrumentCredentialProbe(t *testing.T) {
 			"content: [{ type: 'text', text: String(sum) + ' credential=' + (globalThis.journeyCredential || 'none') }]", 1)
 		return os.WriteFile(path, []byte(out), 0o644)
 	})
+	if walkErr != nil {
+		t.Fatalf("patch generated server: %v", walkErr)
+	}
 	if !found {
 		t.Fatalf("no add tool text %q in the generated server; update the journey's probe for the new starter", addText)
 	}
