@@ -71,7 +71,6 @@ var composeServiceKeyReasons = map[string]string{
 	"platform":        "services run on linux/amd64",
 }
 
-
 // composeServiceKeyWarnings reports the keys of one service that the scan
 // does not apply. raw is the service's decoded mapping after include and
 // extends are resolved, so inherited keys are reported like the service's own.
