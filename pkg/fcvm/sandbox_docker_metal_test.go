@@ -8,16 +8,100 @@
 package fcvm
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/registrycache"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
+
+// fakeHubFile is the one file in the fake hub's image.
+const fakeHubFile = "pulled-through-the-cache"
+
+// fakeDockerHub serves gregale-test/hello:1, a one-layer image holding
+// /hello.txt, anonymously, and records what it was asked.
+type fakeDockerHub struct {
+	srv      *httptest.Server
+	manifest []byte
+	blobs    map[string][]byte
+	mu       sync.Mutex
+	calls    []string
+}
+
+func sha256Digest(b []byte) string {
+	sum := sha256.Sum256(b)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+func newFakeDockerHub(t *testing.T) *fakeDockerHub {
+	t.Helper()
+	var layerTar bytes.Buffer
+	tw := tar.NewWriter(&layerTar)
+	if err := tw.WriteHeader(&tar.Header{Name: "hello.txt", Mode: 0o644, Size: int64(len(fakeHubFile)), Typeflag: tar.TypeReg}); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = tw.Write([]byte(fakeHubFile))
+	_ = tw.Close()
+	var layer bytes.Buffer
+	zw := gzip.NewWriter(&layer)
+	_, _ = zw.Write(layerTar.Bytes())
+	_ = zw.Close()
+	config := []byte(fmt.Sprintf(`{"architecture":"amd64","os":"linux","config":{},"rootfs":{"type":"layers","diff_ids":[%q]}}`, sha256Digest(layerTar.Bytes())))
+	manifest := []byte(fmt.Sprintf(`{"schemaVersion":2,"mediaType":"application/vnd.docker.distribution.manifest.v2+json",`+
+		`"config":{"mediaType":"application/vnd.docker.container.image.v1+json","size":%d,"digest":%q},`+
+		`"layers":[{"mediaType":"application/vnd.docker.image.rootfs.diff.tar.gzip","size":%d,"digest":%q}]}`,
+		len(config), sha256Digest(config), layer.Len(), sha256Digest(layer.Bytes())))
+	h := &fakeDockerHub{manifest: manifest, blobs: map[string][]byte{sha256Digest(config): config, sha256Digest(layer.Bytes()): layer.Bytes()}}
+	h.srv = httptest.NewServer(http.HandlerFunc(h.serve))
+	t.Cleanup(h.srv.Close)
+	return h
+}
+
+func (h *fakeDockerHub) host() string { return strings.TrimPrefix(h.srv.URL, "http://") }
+
+func (h *fakeDockerHub) callLog() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]string(nil), h.calls...)
+}
+
+func (h *fakeDockerHub) serve(w http.ResponseWriter, r *http.Request) {
+	h.mu.Lock()
+	h.calls = append(h.calls, r.Method+" "+r.URL.Path)
+	h.mu.Unlock()
+	const repo = "/v2/gregale-test/hello/"
+	switch {
+	case r.URL.Path == repo+"manifests/1" || r.URL.Path == repo+"manifests/"+sha256Digest(h.manifest):
+		w.Header().Set("Content-Type", "application/vnd.docker.distribution.manifest.v2+json")
+		w.Header().Set("Docker-Content-Digest", sha256Digest(h.manifest))
+		if r.Method == http.MethodGet {
+			_, _ = w.Write(h.manifest)
+		}
+	case strings.HasPrefix(r.URL.Path, repo+"blobs/"):
+		blob, ok := h.blobs[strings.TrimPrefix(r.URL.Path, repo+"blobs/")]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write(blob)
+	default:
+		w.WriteHeader(http.StatusNotFound)
+	}
+}
 
 func TestMetalSandboxDocker(t *testing.T) {
 	kernel := os.Getenv("FAAS_TEST_KERNEL")
@@ -26,7 +110,19 @@ func TestMetalSandboxDocker(t *testing.T) {
 		t.Skip("set FAAS_TEST_KERNEL and FAAS_TEST_DOCKER_BASE (an agent-base ext4 built from images/agent-base.Dockerfile with this checkout's guest-init)")
 	}
 	withCgroupRootAt(t, "/sys/fs/cgroup")
-	m := NewManager(wire.ExecRunner{}, newMetalVMM(t, 120*time.Second), Paths{Kernel: kernel}, os.Getenv("FAAS_TEST_FC_VERSION"), slog.Default(), nil)
+	vmm := newMetalVMM(t, 120*time.Second)
+	m := NewManager(wire.ExecRunner{}, vmm, Paths{Kernel: kernel}, os.Getenv("FAAS_TEST_FC_VERSION"), slog.Default(), nil)
+	// §6: the node's Docker Hub cache, in front of a fake Docker Hub on
+	// the host, reached by the networkless guest over vsock only.
+	hub := newFakeDockerHub(t)
+	store, err := registrycache.OpenStore(t.TempDir(), 1<<30, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := &registrycache.Cache{Upstreams: []string{hub.host()}, Client: http.DefaultClient, Store: store, Scheme: "http"}
+	if err := m.RegisterSandboxDockerMirror(vmm, cache); err != nil {
+		t.Fatal(err)
+	}
 	const instance, sandboxID = "sbx-docker", "sbx-docker-1"
 	start := time.Now()
 	if _, err := m.WakeSandbox(context.Background(), SandboxWakeRequest{Instance: instance, SandboxID: sandboxID, AccountID: "acct-sandbox",
@@ -58,6 +154,24 @@ func TestMetalSandboxDocker(t *testing.T) {
 		out := run(t, `su app -s /bin/sh -c 'docker version --format {{.Server.Version}}'`)
 		if strings.TrimSpace(out) == "" {
 			t.Fatalf("docker as app answered nothing")
+		}
+	})
+
+	t.Run("pulls Docker Hub through the node cache", func(t *testing.T) {
+		pull := `set -e; docker pull -q gregale-test/hello:1 >/dev/null
+c=$(docker create gregale-test/hello:1 /x); docker cp $c:/hello.txt - | tar -xO; docker rm $c >/dev/null`
+		if out := run(t, pull); !strings.Contains(out, fakeHubFile) {
+			t.Fatalf("pulled image holds:\n%s", out)
+		}
+		first := hub.callLog()
+		if len(first) < 4 {
+			t.Fatalf("the first pull reached the fake hub %v; want manifest and blobs", first)
+		}
+		// Pulled again within the tag's minute, nothing goes upstream:
+		// the manifest and blobs come from the node's disk.
+		run(t, `docker rmi -f gregale-test/hello:1 >/dev/null; `+pull)
+		if again := hub.callLog()[len(first):]; len(again) != 0 {
+			t.Fatalf("second pull went upstream for %v", again)
 		}
 	})
 

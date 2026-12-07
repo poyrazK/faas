@@ -1277,6 +1277,9 @@ type Manager struct {
 	// buildRegistryMirror, when set, serves builders their private
 	// registries through secretd instead (ADR-20261110210000 slice 3j-3).
 	buildRegistryMirror BuildRegistryMirror
+	// sandboxDockerMirror is set once RegisterSandboxDockerMirror serves
+	// the node's Docker Hub cache to Docker sessions.
+	sandboxDockerMirror bool
 	// requireSecretBinding refuses runtime envelopes that carry no account
 	// binding (ADR-20261023173624, contract step). Off until every stored
 	// envelope is bound.
@@ -4163,6 +4166,9 @@ type WakeRequest struct {
 	// public-names resolver). Empty is no network.
 	sandboxID      string
 	sandboxNetwork string
+	// sandboxDocker marks a session running Docker: its lease gets the
+	// Docker Hub cache's vsock port (ADR-20261207161113 §6).
+	sandboxDocker bool
 	// sandboxEgressAllow and sandboxEgressDeny are a web-mode session's
 	// domain policy (ADR-20261117091026 §3), set on the instance before it
 	// boots so no name escapes it.
@@ -5312,6 +5318,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	lease.AccountID = req.AccountID
 	if req.sandboxID != "" {
 		lease.sandboxCLI = newSandboxCLIIdentity(req.sandboxID)
+		lease.sandboxDocker = req.sandboxDocker
 	}
 	lease.Networkless = req.networkless()
 	lease.AgentSized = req.sandboxNetwork != ""

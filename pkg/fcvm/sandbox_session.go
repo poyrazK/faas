@@ -235,6 +235,7 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 		CPUMillicores: req.CPUMillicores, QuietPauseAfter: req.QuietPauseAfter, Snapshot: req.Snapshot,
 		sandboxVolume: req.Volume, sandboxLayerBytes: layerBytes,
 		sandboxTrackDirty: req.Snapshot != nil, sandboxEgressProxy: upstream,
+		sandboxDocker: req.Docker,
 	})
 	if err != nil {
 		return nil, err
@@ -259,7 +260,7 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	// which may use it (ADR-20261207161113 §3). A restored pause capture
 	// already runs it.
 	if req.Docker && !(req.SessionCapture && inst.Method == WakeRestore) {
-		version, err := startSandboxDocker(ctx, dialer, req.Instance)
+		version, err := startSandboxDocker(ctx, dialer, req.Instance, m.sandboxDockerMirror)
 		if err != nil {
 			return destroy(err)
 		}

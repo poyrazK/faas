@@ -245,6 +245,9 @@ type Request struct {
 	DeviceBytes int64 `json:"device_bytes,omitempty"`
 	// MaxEntries bounds an extracted archive.
 	MaxEntries int `json:"max_entries,omitempty"`
+	// RegistryMirror tells docker_start that vmmd serves the node's
+	// Docker Hub cache on DockerMirrorHostPort (ADR-20261207161113 §6).
+	RegistryMirror bool `json:"registry_mirror,omitempty"`
 	// Area names where an archive operation's path is: empty is the
 	// workspace; AreaBrowserProfile is the browser profile's staging
 	// directory (ADR-20261128180713 §2), outside the workspace so a
@@ -277,6 +280,16 @@ type ForkedResult struct {
 
 // MaxDockerStartMillis bounds docker_start's wait for dockerd.
 const MaxDockerStartMillis = 5 * 60 * 1000
+
+const (
+	// DockerMirrorHostPort is the host vsock port vmmd serves a Docker
+	// session's Docker Hub cache on (ADR-20261207161113 §6).
+	DockerMirrorHostPort uint32 = 1044
+	// DockerMirrorGuestPort is the guest loopback port guest-init relays
+	// to it; dockerd lists http://127.0.0.1:DockerMirrorGuestPort as its
+	// Docker Hub mirror.
+	DockerMirrorGuestPort = 15100
+)
 
 // DockerStartResult answers docker_start: the engine's version, as dockerd
 // reports it.

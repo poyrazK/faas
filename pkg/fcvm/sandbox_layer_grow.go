@@ -45,6 +45,10 @@ func (f *sandboxDiskFloor) bytes() int64 {
 	return f.value.Load()
 }
 
+// SandboxMinFreeDiskBytes is sandbox_node_min_free_disk_gb in bytes (0: no
+// floor); the Docker Hub cache keeps to it too (ADR-20261207161113 §6).
+func (v *JailerVMM) SandboxMinFreeDiskBytes() int64 { return v.sandboxMinFreeDisk.bytes() }
+
 // SetSandboxMinFreeDiskGB applies sandbox_node_min_free_disk_gb; 0 turns the
 // floor off.
 func (v *JailerVMM) SetSandboxMinFreeDiskGB(gb int) error {

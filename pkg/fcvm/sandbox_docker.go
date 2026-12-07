@@ -31,7 +31,7 @@ const sandboxDockerStartSlack = 10 * time.Second
 
 // startSandboxDocker asks guest-init to start the session's Docker Engine
 // and waits until dockerd answers.
-func startSandboxDocker(ctx context.Context, dialer SandboxDialer, instance string) (string, error) {
+func startSandboxDocker(ctx context.Context, dialer SandboxDialer, instance string, mirror bool) (string, error) {
 	timeout := time.Duration(api.SandboxDockerReadyTimeoutSec) * time.Second
 	startCtx, cancel := context.WithTimeout(ctx, timeout+sandboxDockerStartSlack)
 	defer cancel()
@@ -41,7 +41,7 @@ func startSandboxDocker(ctx context.Context, dialer SandboxDialer, instance stri
 	}
 	defer func() { _ = conn.Close() }()
 	var res sandboxproto.DockerStartResult
-	err = sandboxproto.Do(startCtx, conn, sandboxproto.Request{Op: sandboxproto.OpDockerStart, TimeoutMillis: timeout.Milliseconds()},
+	err = sandboxproto.Do(startCtx, conn, sandboxproto.Request{Op: sandboxproto.OpDockerStart, TimeoutMillis: timeout.Milliseconds(), RegistryMirror: mirror},
 		func(uint32, []byte) error { return nil }, &res)
 	var guest *sandboxproto.GuestError
 	switch {

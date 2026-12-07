@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -62,15 +63,18 @@ type dockerEngine struct {
 	prepare func(*slog.Logger) error
 	// find is the dockerd binary on the guest's PATH, or "" (findDockerd).
 	find func() string
+	// relay listens on 127.0.0.1:guestPort and relays each connection to
+	// the host's vsock port (startDockerMirrorRelay).
+	relay func(guestPort int, vsockPort uint32) error
 }
 
 func newDockerEngine() *dockerEngine {
-	return &dockerEngine{socket: dockerSocketPath, configPath: dockerConfigPath, logPath: dockerLogPath, prepare: prepareDockerHost, find: findDockerd}
+	return &dockerEngine{socket: dockerSocketPath, configPath: dockerConfigPath, logPath: dockerLogPath, prepare: prepareDockerHost, find: findDockerd, relay: startDockerMirrorRelay}
 }
 
 // dockerDaemonConfig is the daemon.json guest-init writes (§3). mirrors are
-// the node's Docker Hub mirrors, HTTP on the host tap (§6); none leaves
-// Docker Hub to dockerd.
+// host:port Docker Hub mirrors over plain HTTP: the node's cache, relayed on
+// guest loopback to vmmd's vsock (§6). None leaves Docker Hub to dockerd.
 func dockerDaemonConfig(mirrors []string) ([]byte, error) {
 	cfg := map[string]any{
 		"data-root":      dockerDataRoot,
@@ -126,7 +130,7 @@ func (s *sandboxServer) dockerStart(ctx context.Context, req sandboxproto.Reques
 	if err := e.prepare(s.log); err != nil {
 		return nil, sandboxError(sandboxproto.CodeStartFailed, "prepare Docker: %v", err)
 	}
-	cfg, err := dockerDaemonConfig(nil)
+	cfg, err := dockerDaemonConfig(e.mirrors(s.log, req.RegistryMirror))
 	if err != nil {
 		return nil, sandboxError(sandboxproto.CodeInternal, "encode daemon.json: %v", err)
 	}
@@ -151,6 +155,19 @@ func (s *sandboxServer) dockerStart(ctx context.Context, req sandboxproto.Reques
 	go e.supervise(s, dockerd, exited)
 	s.log.Info("sandbox: docker ready", "version", version)
 	return sandboxproto.DockerStartResult{Version: version}, nil
+}
+
+// mirrors starts the relay to vmmd's Docker Hub cache when vmmd serves one.
+// A relay that cannot listen leaves dockerd pulling from Docker Hub itself.
+func (e *dockerEngine) mirrors(log *slog.Logger, offered bool) []string {
+	if !offered {
+		return nil
+	}
+	if err := e.relay(sandboxproto.DockerMirrorGuestPort, sandboxproto.DockerMirrorHostPort); err != nil {
+		log.Warn("sandbox: Docker Hub cache relay; pulling from Docker Hub directly", "err", err)
+		return nil
+	}
+	return []string{net.JoinHostPort("127.0.0.1", strconv.Itoa(sandboxproto.DockerMirrorGuestPort))}
 }
 
 // run starts dockerd as root with its output in the log, and returns a

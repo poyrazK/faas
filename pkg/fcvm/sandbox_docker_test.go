@@ -21,6 +21,7 @@ type dockerGuestVMM struct {
 	*fakeVMM
 	mu      sync.Mutex
 	ops     []string
+	mirror  []bool
 	refusal *sandboxproto.GuestError
 }
 
@@ -32,6 +33,7 @@ func (v *dockerGuestVMM) DialSandbox(ctx context.Context, _ string) (net.Conn, e
 			defer v.mu.Unlock()
 			v.ops = append(v.ops, req.Op)
 			if req.Op == sandboxproto.OpDockerStart {
+				v.mirror = append(v.mirror, req.RegistryMirror)
 				if v.refusal != nil {
 					return nil, v.refusal
 				}

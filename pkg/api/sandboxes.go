@@ -48,6 +48,16 @@ var SandboxRegistryDomains = []string{
 	"github.com", "githubusercontent.com",
 	// OS package mirrors over HTTPS (§10).
 	"alpinelinux.org", "deb.debian.org", "security.debian.org", "archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com",
+	// Container registries for Docker sessions (ADR-20261207161113 §5),
+	// with the hosts their blob downloads redirect to. Docker Hub:
+	// registry-1/auth/index on docker.io, its Cloudflare CDN on
+	// docker.com, and its S3 bucket for US clients.
+	"docker.io", "docker.com", "docker-images-prod.s3.dualstack.us-east-1.amazonaws.com",
+	// GitHub (blobs on pkg-containers.githubusercontent.com, above), Quay
+	// (cdnNN.quay.io), Google (gcr.io, *.pkg.dev, mirror.gcr.io; blobs on
+	// the same hosts), Microsoft (blobs on *.data.mcr.microsoft.com) and
+	// AWS public (blobs on its CloudFront distribution).
+	"ghcr.io", "quay.io", "gcr.io", "pkg.dev", "mcr.microsoft.com", "public.ecr.aws", "d2glxqk2uabbnd.cloudfront.net",
 }
 
 // SandboxRegistryHost reports whether a registries-mode session may resolve

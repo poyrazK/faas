@@ -2853,6 +2853,9 @@ func (v *JailerVMM) prepareRegisteredGuestVsockListeners(l Lease, origins ...Gue
 		if port == sandboxproto.CLIHostPort && l.sandboxCLI == nil {
 			continue
 		}
+		if port == sandboxproto.DockerMirrorHostPort && !l.sandboxDocker {
+			continue
+		}
 		receivers[port] = guestVsockStreamReceiver{
 			handle:      func(_ string, conn net.Conn) (string, error) { return receiver.handle(l, conn) },
 			workerSlots: receiver.workerSlots,

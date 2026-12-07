@@ -12976,6 +12976,13 @@ var (
 	// before the session is ready.
 	SandboxDockerRAMMBMin        = 1024
 	SandboxDockerReadyTimeoutSec = 30
+	// SandboxRegistryCacheGBDefault caps the node-local Docker Hub cache
+	// vmmd serves Docker sessions (ADR-20261207161113 §6) when the operator
+	// sets no FAAS_VMMD_SANDBOX_REGISTRY_CACHE_GB; it evicts the least
+	// recently used past the cap, and stores nothing that would take its
+	// filesystem below sandbox_node_min_free_disk_gb.
+	SandboxRegistryCacheGBDefault = 50
+	SandboxRegistryCacheGBMax     = 10_000
 	// SandboxPausedBytesFreePerAccount is the stored bytes of paused sessions
 	// (captures and volume backups) an account keeps free each month (§8).
 	SandboxPausedBytesFreePerAccount = [4]int64{0, 5 << 30, 25 << 30, 100 << 30}

@@ -1,0 +1,7 @@
+# Managed by vmmd_service (ADR-20261207161113 §6): sandbox sessions running
+# Docker pull Docker Hub images through a node-local cache vmmd serves on
+# their vsock. The cache fetches anonymously, so it holds only public images.
+[Service]
+Environment=FAAS_VMMD_SANDBOX_REGISTRY_CACHE=on
+Environment=FAAS_VMMD_SANDBOX_REGISTRY_CACHE_GB={{ faas_vmmd_sandbox_registry_cache_gb }}
+Environment=FAAS_DOCKER_HUB_MIRRORS={{ faas_docker_hub_mirrors | default('') }}

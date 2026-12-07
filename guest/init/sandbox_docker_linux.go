@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -102,6 +104,18 @@ func ensureCgroup2(root string) error {
 	if err := unix.Mount("cgroup2", root, "cgroup2", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, ""); err != nil {
 		return fmt.Errorf("mount cgroup2 at %s: %w", root, err)
 	}
+	return nil
+}
+
+// startDockerMirrorRelay relays 127.0.0.1:guestPort to the host's vsock
+// port, as builders reach their registry mirrors
+// (build_registry_mirror_linux.go). It runs until the VM powers off.
+func startDockerMirrorRelay(guestPort int, vsockPort uint32) error {
+	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(guestPort)))
+	if err != nil {
+		return err
+	}
+	go forwardToVsock(ln, vsockPort)
 	return nil
 }
 

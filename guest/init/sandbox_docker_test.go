@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -36,12 +37,33 @@ func TestDockerDaemonConfig(t *testing.T) {
 	if _, ok := cfg["registry-mirrors"]; ok {
 		t.Error("registry-mirrors set with no mirror")
 	}
-	raw, err = dockerDaemonConfig([]string{"10.0.0.1:5000"})
+	raw, err = dockerDaemonConfig([]string{"127.0.0.1:15100"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), `"http://10.0.0.1:5000"`) || !strings.Contains(string(raw), `"insecure-registries"`) {
+	if !strings.Contains(string(raw), `"http://127.0.0.1:15100"`) || !strings.Contains(string(raw), `"insecure-registries"`) {
 		t.Errorf("mirror config = %s", raw)
+	}
+}
+
+func TestDockerMirrorsUseTheRelayOnlyWhenOffered(t *testing.T) {
+	e := newDockerEngine()
+	var relayed []string
+	e.relay = func(guest int, host uint32) error {
+		relayed = append(relayed, net.JoinHostPort("127.0.0.1", strconv.Itoa(guest))+"->"+strconv.Itoa(int(host)))
+		return nil
+	}
+	log := slog.New(slog.DiscardHandler)
+	if got := e.mirrors(log, false); got != nil || relayed != nil {
+		t.Fatalf("not offered: mirrors %v, relays %v", got, relayed)
+	}
+	got := e.mirrors(log, true)
+	if len(got) != 1 || got[0] != "127.0.0.1:15100" || len(relayed) != 1 || relayed[0] != "127.0.0.1:15100->1044" {
+		t.Fatalf("offered: mirrors %v, relays %v", got, relayed)
+	}
+	e.relay = func(int, uint32) error { return errors.New("port taken") }
+	if got := e.mirrors(log, true); got != nil {
+		t.Fatalf("a relay that cannot listen still listed %v", got)
 	}
 }
 

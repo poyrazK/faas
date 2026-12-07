@@ -1,0 +1,411 @@
+// Package registrycache is the node-local Docker Hub pull-through cache that
+// vmmd serves to sandbox sessions running Docker (ADR-20261207161113 §6).
+//
+// A guest's dockerd lists the cache as its Docker Hub mirror. The cache
+// answers only the pull API (GET and HEAD of /v2/), fetches anonymously
+// from the operator's Docker Hub mirrors and then Docker Hub itself, and
+// keeps manifests and blobs on disk by digest, each checked against its
+// digest before it is stored. Tags are resolved upstream on every pull
+// (with HEAD, which Docker Hub does not count as a pull) and remembered for
+// at most TagTTL, so a moved tag is never served stale while an upstream
+// answers. Because every fetch is anonymous, the cache holds only public
+// images, the same for every account: a private image is answered 404, and
+// dockerd falls back to Docker Hub with the session's own login.
+package registrycache
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/lazyregexp"
+)
+
+const (
+	// DockerHub is the registry the cache falls back to after the mirrors.
+	DockerHub = "registry-1.docker.io"
+	// TagTTL bounds how long a resolved tag is reused without asking
+	// upstream again.
+	TagTTL = 60 * time.Second
+	// TagStaleTTL bounds how old a resolution may be when every upstream
+	// is unreachable and the cache answers from what it has.
+	TagStaleTTL = time.Hour
+	// MaxManifestBytes bounds a manifest the cache reads into memory.
+	MaxManifestBytes = 4 << 20
+	// maxTags bounds the in-memory tag resolutions.
+	maxTags = 20_000
+)
+
+var (
+	repoName  = lazyregexp.New(`^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*$`)
+	tagRef    = lazyregexp.New(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)
+	digestRef = lazyregexp.New(`^sha256:[a-f0-9]{64}$`)
+)
+
+// manifestTypes is the Accept the cache sends for a manifest when the guest
+// sent none it may forward.
+const manifestTypes = "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, " +
+	"application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json"
+
+// Cache is an http.Handler serving the Docker Hub mirror API.
+type Cache struct {
+	// Upstreams are tried in order: the operator's Docker Hub mirrors,
+	// then DockerHub. Each is a host reached over HTTPS.
+	Upstreams []string
+	// Client fetches from upstreams; it must not add credentials.
+	Client  *http.Client
+	Store   *Store
+	Metrics *Metrics
+	Log     *slog.Logger
+	// Scheme is https; tests set http.
+	Scheme string
+
+	now    func() time.Time
+	tokens tokenCache
+
+	mu   sync.Mutex
+	tags map[string]tagEntry
+}
+
+type tagEntry struct {
+	digest      string
+	contentType string
+	resolved    time.Time
+}
+
+// New returns a cache over store pulling from mirrors, then Docker Hub.
+func New(store *Store, mirrors []string, client *http.Client, metrics *Metrics, log *slog.Logger) *Cache {
+	if log == nil {
+		log = slog.Default()
+	}
+	ups := append(append([]string(nil), mirrors...), DockerHub)
+	return &Cache{Upstreams: ups, Client: client, Store: store, Metrics: metrics, Log: log, Scheme: "https"}
+}
+
+func (c *Cache) logger() *slog.Logger {
+	if c.Log != nil {
+		return c.Log
+	}
+	return slog.Default()
+}
+
+func (c *Cache) clock() time.Time {
+	if c.now != nil {
+		return c.now()
+	}
+	return time.Now()
+}
+
+// ServeHTTP implements http.Handler.
+func (c *Cache) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		registryError(w, http.StatusMethodNotAllowed, "UNSUPPORTED", "the Docker Hub cache only pulls")
+		return
+	}
+	if r.URL.Path == "/v2" || r.URL.Path == "/v2/" {
+		w.Header().Set("Docker-Distribution-API-Version", "registry/2.0")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		if r.Method == http.MethodGet {
+			_, _ = io.WriteString(w, "{}")
+		}
+		return
+	}
+	name, kind, ref, ok := parsePath(r.URL.Path)
+	if !ok {
+		registryError(w, http.StatusNotFound, "NAME_UNKNOWN", "the Docker Hub cache serves only manifests and blobs")
+		return
+	}
+	switch {
+	case kind == "blobs" && digestRef.MatchString(ref):
+		c.serveBlob(w, r, name, ref)
+	case kind == "manifests" && digestRef.MatchString(ref):
+		c.serveManifestDigest(w, r, name, ref, r.Header.Get("Accept"))
+	case kind == "manifests" && tagRef.MatchString(ref):
+		c.serveManifestTag(w, r, name, ref)
+	default:
+		registryError(w, http.StatusNotFound, "MANIFEST_UNKNOWN", "only sha256 digests and plain tags are served")
+	}
+}
+
+// parsePath splits /v2/<name>/{manifests,blobs}/<ref>.
+func parsePath(p string) (name, kind, ref string, ok bool) {
+	rest, found := strings.CutPrefix(p, "/v2/")
+	if !found {
+		return "", "", "", false
+	}
+	for _, k := range []string{"/manifests/", "/blobs/"} {
+		if i := strings.LastIndex(rest, k); i > 0 {
+			name, ref = rest[:i], rest[i+len(k):]
+			if len(name) <= 255 && repoName.MatchString(name) && ref != "" && !strings.Contains(ref, "/") {
+				return name, strings.Trim(k, "/"), ref, true
+			}
+			return "", "", "", false
+		}
+	}
+	return "", "", "", false
+}
+
+// serveManifestTag resolves name:tag upstream, then serves its digest.
+func (c *Cache) serveManifestTag(w http.ResponseWriter, r *http.Request, name, tag string) {
+	accept := r.Header.Get("Accept")
+	key := name + ":" + tag + "|" + accept
+	c.mu.Lock()
+	entry, known := c.tags[key]
+	c.mu.Unlock()
+	now := c.clock()
+	if known && now.Sub(entry.resolved) < TagTTL && c.Store.HasManifest(entry.digest) {
+		c.Metrics.request("hit")
+		c.serveManifestDigest(w, r, name, entry.digest, accept)
+		return
+	}
+	digest, contentType, err := c.resolveTag(r.Context(), name, tag, accept)
+	if err != nil {
+		if errors.Is(err, errNotFound) {
+			c.Metrics.request("not_found")
+			registryError(w, http.StatusNotFound, "MANIFEST_UNKNOWN", "not a public Docker Hub image")
+			return
+		}
+		if known && now.Sub(entry.resolved) < TagStaleTTL && c.Store.HasManifest(entry.digest) {
+			c.Metrics.request("stale")
+			c.logger().Warn("registrycache: upstreams unreachable; serving a recent tag", "name", name, "tag", tag, "err", err)
+			c.serveManifestDigest(w, r, name, entry.digest, accept)
+			return
+		}
+		c.Metrics.request("error")
+		registryError(w, http.StatusBadGateway, "UNAVAILABLE", "Docker Hub did not answer")
+		return
+	}
+	c.rememberTag(key, tagEntry{digest: digest, contentType: contentType, resolved: now})
+	c.serveManifestDigest(w, r, name, digest, accept)
+}
+
+func (c *Cache) rememberTag(key string, e tagEntry) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.tags == nil {
+		c.tags = map[string]tagEntry{}
+	}
+	if len(c.tags) >= maxTags {
+		var oldest string
+		for k, v := range c.tags {
+			if oldest == "" || v.resolved.Before(c.tags[oldest].resolved) {
+				oldest = k
+			}
+		}
+		delete(c.tags, oldest)
+	}
+	c.tags[key] = e
+}
+
+// resolveTag asks each upstream for the tag's digest with HEAD; an upstream
+// that answers HEAD without a digest is asked with GET, and the manifest it
+// returns is stored.
+func (c *Cache) resolveTag(ctx context.Context, name, tag, accept string) (string, string, error) {
+	path := "/v2/" + name + "/manifests/" + tag
+	var errs []error
+	notFound := 0
+	for _, up := range c.Upstreams {
+		resp, err := c.fetch(ctx, http.MethodHead, up, name, path, manifestAccept(accept))
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			notFound++
+			continue
+		}
+		if resp.StatusCode != http.StatusOK {
+			errs = append(errs, fmt.Errorf("%s: HEAD manifest: %s", up, resp.Status))
+			continue
+		}
+		if d := resp.Header.Get("Docker-Content-Digest"); digestRef.MatchString(d) {
+			return d, resp.Header.Get("Content-Type"), nil
+		}
+		d, ct, err := c.fetchManifest(ctx, up, name, path, accept, "")
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		return d, ct, nil
+	}
+	if notFound > 0 && len(errs) == 0 {
+		return "", "", errNotFound
+	}
+	return "", "", errors.Join(errs...)
+}
+
+// serveManifestDigest serves a manifest by digest from the store, fetching
+// it once when missing.
+func (c *Cache) serveManifestDigest(w http.ResponseWriter, r *http.Request, name, digest, accept string) {
+	body, contentType, err := c.Store.Manifest(digest)
+	if err != nil {
+		var fetchErr error
+		for _, up := range c.Upstreams {
+			if _, _, fetchErr = c.fetchManifest(r.Context(), up, name, "/v2/"+name+"/manifests/"+digest, accept, digest); fetchErr == nil {
+				break
+			}
+		}
+		if fetchErr != nil {
+			if errors.Is(fetchErr, errNotFound) {
+				c.Metrics.request("not_found")
+				registryError(w, http.StatusNotFound, "MANIFEST_UNKNOWN", "not a public Docker Hub image")
+				return
+			}
+			c.Metrics.request("error")
+			registryError(w, http.StatusBadGateway, "UNAVAILABLE", "Docker Hub did not answer")
+			return
+		}
+		if body, contentType, err = c.Store.Manifest(digest); err != nil {
+			c.Metrics.request("error")
+			registryError(w, http.StatusBadGateway, "UNAVAILABLE", "the cache could not keep the manifest")
+			return
+		}
+		c.Metrics.request("miss")
+	} else {
+		c.Metrics.request("hit")
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Docker-Content-Digest", digest)
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodGet {
+		_, _ = w.Write(body)
+	}
+}
+
+// fetchManifest GETs a manifest from up, checks it against want (or computes
+// its digest when want is empty) and stores it.
+func (c *Cache) fetchManifest(ctx context.Context, up, name, path, accept, want string) (string, string, error) {
+	resp, err := c.fetch(ctx, http.MethodGet, up, name, path, manifestAccept(accept))
+	if err != nil {
+		return "", "", err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound, http.StatusUnauthorized, http.StatusForbidden:
+		return "", "", errNotFound
+	default:
+		return "", "", fmt.Errorf("%s: GET manifest: %s", up, resp.Status)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxManifestBytes+1))
+	if err != nil {
+		return "", "", fmt.Errorf("%s: read manifest: %w", up, err)
+	}
+	if len(body) > MaxManifestBytes {
+		return "", "", fmt.Errorf("%s: manifest over %d bytes", up, MaxManifestBytes)
+	}
+	sum := sha256.Sum256(body)
+	got := "sha256:" + hex.EncodeToString(sum[:])
+	if want != "" && got != want {
+		return "", "", fmt.Errorf("%s: manifest digest %s, want %s", up, got, want)
+	}
+	contentType := resp.Header.Get("Content-Type")
+	if err := c.Store.PutManifest(got, contentType, body); err != nil {
+		return "", "", err
+	}
+	return got, contentType, nil
+}
+
+// serveBlob serves a blob from the store or streams it from upstream while
+// storing it.
+func (c *Cache) serveBlob(w http.ResponseWriter, r *http.Request, name, digest string) {
+	if f, size, err := c.Store.OpenBlob(digest); err == nil {
+		defer func() { _ = f.Close() }()
+		c.Metrics.request("hit")
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Docker-Content-Digest", digest)
+		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+		http.ServeContent(w, r, "", time.Time{}, f)
+		return
+	}
+	var errs []error
+	notFound := 0
+	for _, up := range c.Upstreams {
+		resp, err := c.fetch(r.Context(), r.Method, up, name, "/v2/"+name+"/blobs/"+digest, "")
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if resp.StatusCode != http.StatusOK {
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+				notFound++
+			} else {
+				errs = append(errs, fmt.Errorf("%s: blob: %s", up, resp.Status))
+			}
+			continue
+		}
+		c.Metrics.request("miss")
+		c.relayBlob(w, r, resp, digest)
+		return
+	}
+	if notFound > 0 && len(errs) == 0 {
+		c.Metrics.request("not_found")
+		registryError(w, http.StatusNotFound, "BLOB_UNKNOWN", "not a public Docker Hub blob")
+		return
+	}
+	c.Metrics.request("error")
+	c.logger().Warn("registrycache: blob fetch failed", "name", name, "digest", digest, "err", errors.Join(errs...))
+	registryError(w, http.StatusBadGateway, "UNAVAILABLE", "Docker Hub did not answer")
+}
+
+// relayBlob copies an upstream blob to the guest and, when it was a full
+// GET, into the store.
+func (c *Cache) relayBlob(w http.ResponseWriter, r *http.Request, resp *http.Response, digest string) {
+	defer func() { _ = resp.Body.Close() }()
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Docker-Content-Digest", digest)
+	if resp.ContentLength >= 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(resp.ContentLength, 10))
+	}
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodHead {
+		return
+	}
+	pending, err := c.Store.NewBlob(digest, resp.ContentLength)
+	if err != nil {
+		// Not stored (too big, disk low): the guest still gets its bytes.
+		c.Metrics.request("passthrough")
+		_, _ = io.Copy(w, resp.Body)
+		return
+	}
+	defer pending.Abort()
+	// The guest checks the digest itself; the store keeps the blob only
+	// when it matches. A guest that goes away ends the copy.
+	if _, err := io.Copy(io.MultiWriter(w, pending), resp.Body); err != nil {
+		return
+	}
+	if err := pending.Commit(); err != nil {
+		c.logger().Warn("registrycache: blob not kept", "digest", digest, "err", err)
+	}
+}
+
+func manifestAccept(accept string) string {
+	if strings.TrimSpace(accept) == "" {
+		return manifestTypes
+	}
+	return accept
+}
+
+var errNotFound = errors.New("registrycache: not found upstream")
+
+// registryError writes the distribution API's error body.
+func registryError(w http.ResponseWriter, status int, code, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{"errors": []map[string]string{{"code": code, "message": message}}})
+}
