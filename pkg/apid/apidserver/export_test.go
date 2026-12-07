@@ -2926,3 +2926,16 @@ func (s *server) SetPromotionWriterRehearsalForTest(store *managedpg.MigrationRe
 
 // Redis exec task redaction for read-only keys (prod hunt 2026-12-05).
 var RedactRedisTaskForReader = redactRedisTaskForReader
+
+// InlineDockerfileProblem exposes the inline Dockerfile accept check (ADR-20261207190000).
+var InlineDockerfileProblem = inlineDockerfileProblem
+
+// ScanForAppStatefulShapeAtRoot exposes the app-aware accept-time stateless check (ADR-20261207190000).
+var ScanForAppStatefulShapeAtRoot = scanForAppStatefulShapeAtRoot
+
+// ResolveSourceDockerfileBuildOptions returns the Dockerfile path and options
+// resolveSourceDockerfileBuild picks for a source without a gregale.yaml.
+func ResolveSourceDockerfileBuildOptions(sourcePath string, app state.App) (string, *api.DockerfileBuildOptions, bool, *api.Problem) {
+	build, ok, problem := resolveSourceDockerfileBuild(sourcePath, app.RootDir, app, nil)
+	return build.path, build.options, ok, problem
+}

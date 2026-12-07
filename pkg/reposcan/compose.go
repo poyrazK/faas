@@ -111,12 +111,17 @@ func buildFromAny(v any) (string, string, bool, error) {
 		if strings.TrimSpace(rawDockerfile) != "" && df == "" {
 			return "", "", false, fmt.Errorf("dockerfile path must name a file")
 		}
+		_, hasInline := x["dockerfile_inline"]
+		if hasInline && df != "" {
+			// Compose refuses both too: neither one would be the build's.
+			return "", "", false, fmt.Errorf("set build.dockerfile or build.dockerfile_inline, not both")
+		}
 		if ctx == "" && df == "" {
 			// Compose defaults the context to the project directory; a
 			// declaration with only build options still builds it.
 			_, hasArgs := x["args"]
 			_, hasTarget := x["target"]
-			if !hasArgs && !hasTarget {
+			if !hasArgs && !hasTarget && !hasInline {
 				return "", "", false, nil
 			}
 			ctx = "."

@@ -60,7 +60,8 @@ func assessServices(fsys fs.FS) []Service {
 // atRoot reports a workload that builds the repository root with its root
 // Dockerfile, if any: exactly what the root verdict describes.
 func atRoot(w reposcan.Workload) bool {
-	return w.Image == "" && cleanDir(w.RootDir) == "" && (w.Dockerfile == "" || path.Clean(w.Dockerfile) == "Dockerfile")
+	return w.Image == "" && cleanDir(w.RootDir) == "" && (w.Dockerfile == "" || path.Clean(w.Dockerfile) == "Dockerfile") &&
+		w.DockerfileBuild.InlineDockerfile() == ""
 }
 
 func assessWorkload(fsys fs.FS, w reposcan.Workload, compose []Finding) Service {
@@ -69,7 +70,8 @@ func assessWorkload(fsys fs.FS, w reposcan.Workload, compose []Finding) Service 
 	}
 	service := Service{Name: w.Name, Kind: api.PreflightServiceBuild, Source: w.Source, Level: LevelGreen}
 	profile, dir, dockerfile := buildProfile(fsys, w)
-	if dockerfile == "" && profile.Family == "docker" {
+	inline := w.DockerfileBuild.InlineDockerfile()
+	if dockerfile == "" && profile.Family == "docker" && inline == "" {
 		// Inference built the directory's own Dockerfile.
 		dockerfile = path.Join(dir, "Dockerfile")
 	}
@@ -85,6 +87,9 @@ func assessWorkload(fsys fs.FS, w reposcan.Workload, compose []Finding) Service 
 	}
 	if dockerfile != "" {
 		service.Findings = append(service.Findings, scanDockerfile(fsys, dockerfile)...)
+	}
+	if inline != "" {
+		service.Findings = append(service.Findings, scanDockerfileBody(inline, w.Source+" (build.dockerfile_inline)")...)
 	}
 	service.Findings = append(service.Findings, compose...)
 	for _, f := range service.Findings {
@@ -121,6 +126,13 @@ func serviceNodeEntryFinding(fsys fs.FS, dir string, profile frameworkprofile.Pr
 // path ("" for none), both repository-relative.
 func buildProfile(fsys fs.FS, w reposcan.Workload) (frameworkprofile.Profile, string, string) {
 	root := cleanDir(w.RootDir)
+	if w.DockerfileBuild.InlineDockerfile() != "" {
+		// An inline Dockerfile builds with Docker whatever the directory
+		// holds (ADR-20261207190000).
+		return frameworkprofile.Profile{
+			Version: frameworkprofile.Version, Framework: "docker", Family: "docker", HealthPath: "/healthz",
+		}, root, ""
+	}
 	dockerfile := ""
 	dir := root
 	if w.Dockerfile != "" {
@@ -211,7 +223,12 @@ func assessDatastore(m reposcan.Managed) Service {
 // scanDockerfile applies the Dockerfile disqualifiers to one service's
 // Dockerfile.
 func scanDockerfile(fsys fs.FS, name string) []Finding {
-	body := readServiceFile(fsys, name)
+	return scanDockerfileBody(readServiceFile(fsys, name), name)
+}
+
+// scanDockerfileBody applies the Dockerfile contract rules to body, citing
+// source.
+func scanDockerfileBody(body, name string) []Finding {
 	if body == "" {
 		return nil
 	}

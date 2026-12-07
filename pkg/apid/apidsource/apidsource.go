@@ -621,10 +621,11 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 			}
 		}
 		// An explicit Dockerfile selection (a gregale.yaml build: section, a
-		// Compose build) makes a Dockerfile build whatever the deployment's
-		// provenance kind, so a GitHub or source-ref deploy honours it too
-		// (ADR-20261026152731).
-		dockerfileBuild := p.Kind == state.DeploymentKindDockerfile || p.DockerfilePath != ""
+		// Compose build or inline Dockerfile) makes a Dockerfile build
+		// whatever the deployment's provenance kind, so a GitHub or
+		// source-ref deploy honours it too (ADR-20261026152731,
+		// ADR-20261207190000).
+		dockerfileBuild := p.Kind == state.DeploymentKindDockerfile || p.DockerfilePath != "" || p.DockerfileBuild.InlineDockerfile() != ""
 		if profileErr == nil || dockerfileBuild {
 			// The explicit deployment kind is authoritative. A source tree can
 			// contain language markers alongside its Dockerfile; persisting a
