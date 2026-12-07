@@ -119,7 +119,7 @@ func (m *management) findPullRequestPreview(ctx context.Context, parent, expecte
 	var liveHandoff *api.PreviewProductionHandoff
 	slug, err := api.PRPreviewSlug(parent, number)
 	if err != nil || m.opts.AllowedApps != nil && expectedID == "" {
-		return match, nil
+		return match, nil //nolint:nilerr // Invalid or unconsented candidates are omitted from preview matches.
 	}
 	production, err := m.consentedApp(ctx, parent, false)
 	if err != nil {

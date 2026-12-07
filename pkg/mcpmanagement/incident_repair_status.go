@@ -61,7 +61,7 @@ func (m *management) continueIncidentRepair(ctx context.Context, app api.AppResp
 	case "awaiting_promotion", "awaiting_verification":
 		if !m.opts.AllowWrites || m.defaultAccess(true) != nil {
 			out.RequiredAccess = "Enable production writes for this app connection to continue."
-			return nil
+			return nil //nolint:nilerr // The read succeeds and carries the access requirement.
 		}
 	default:
 		return nil
@@ -115,7 +115,7 @@ func (m *management) continueIncidentRepair(ctx context.Context, app api.AppResp
 		approval, err := previewrepro.RepairPromotionApproval(ctx, m.client, plan.promotionApprovalID, release.DeploymentID)
 		if err != nil {
 			out.Status, out.Summary = "approval_status_unavailable", "Could not read the approval decision. Retry this incident lookup."
-			return nil
+			return nil //nolint:nilerr // Return the structured retry status with the incident evidence.
 		}
 		switch approval.Status {
 		case api.AgentApprovalPending:

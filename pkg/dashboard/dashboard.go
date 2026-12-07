@@ -2015,6 +2015,7 @@ type DeploymentDetailData struct {
 
 type PreviewResponseView struct {
 	DeploymentCommitSHA        string
+	SelectedPRHead             string
 	Action                     string
 	CSRF                       string
 	Path                       string

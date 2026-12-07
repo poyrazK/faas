@@ -84,7 +84,7 @@ func (s *server) lookupPinnedPreviewRelease(r *http.Request, acct state.Account,
 	}
 	out.Status, out.Preview = api.PreviewReleaseFound, p
 	out.SourceURL = api.PreviewDeploymentReviewURL(s.platformHost(), p.PreviewApp, p.DeploymentID)
-	if p.PRHeadSHA != "" && p.Verification != nil {
+	if p.PRHeadSHA != "" {
 		out.SourceURL = api.PreviewVerificationReviewURL(s.platformHost(), p.PreviewApp, p.DeploymentID, p.PRHeadSHA)
 	}
 	return out, nil

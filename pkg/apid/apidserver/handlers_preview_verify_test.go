@@ -157,9 +157,21 @@ func TestPreviewVerificationRejectsChangedHeadAndScopesOIDC(t *testing.T) {
 	var lookup api.PreviewReleaseLookup
 	if follow.Code != http.StatusOK || json.Unmarshal(follow.Body.Bytes(), &lookup) != nil || !lookup.Matches(selector) ||
 		lookup.Preview == nil || lookup.Preview.DeploymentID != current.ID || lookup.Preview.CommitSHA != nextHead ||
-		lookup.Preview.PRHeadSHA != pinnedHead || lookup.Preview.Readiness != api.PreviewReadinessReady || lookup.Preview.Verification != nil {
+		lookup.Preview.PRHeadSHA != pinnedHead || lookup.Preview.Readiness != api.PreviewReadinessReady || lookup.Preview.Verification != nil ||
+		!strings.HasSuffix(lookup.SourceURL, "?preview_head="+pinnedHead+"#preview-response") {
 		t.Fatalf("lookup before verification: %d %s", follow.Code, follow.Body.String())
 	}
+	assertUnverifiedLink := func(link, head string) {
+		t.Helper()
+		review := e.Do(t, http.MethodGet, "/v1/releases/rebuild-lookup?url="+url.QueryEscape(link), nil, nil)
+		var reopened api.ReleaseRebuildLookup
+		if review.Code != http.StatusOK || json.Unmarshal(review.Body.Bytes(), &reopened) != nil ||
+			reopened.Preview == nil || reopened.Preview.PRHeadSHA != head ||
+			reopened.Preview.DeploymentID != current.ID || reopened.Preview.Verification != nil {
+			t.Fatalf("reopening the unverified head returned %d %s", review.Code, review.Body.String())
+		}
+	}
+	assertUnverifiedLink(lookup.SourceURL, pinnedHead)
 	request.CommitSHA = pinnedHead
 	rec = e.Do(t, http.MethodPost, endpoint, request, token)
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &proof) != nil ||
@@ -205,6 +217,7 @@ func TestPreviewVerificationRejectsChangedHeadAndScopesOIDC(t *testing.T) {
 		resumed.Preview.Verification != nil || resumed.Preview.Readiness != api.PreviewReadinessSuperseded {
 		t.Fatalf("resume without a receipt after another push: %d %s", archived.Code, archived.Body.String())
 	}
+	assertUnverifiedLink(resumed.SourceURL, unverifiedHead)
 	review := e.Do(t, http.MethodGet, "/v1/releases/rebuild-lookup?url="+url.QueryEscape(proof.ReviewURL), nil, nil)
 	var reopened api.ReleaseRebuildLookup
 	if review.Code != http.StatusOK || json.Unmarshal(review.Body.Bytes(), &reopened) != nil ||

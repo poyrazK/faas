@@ -93,7 +93,7 @@ func (c *Client) ReviewSourceConfiguration(ctx context.Context, app, repo, commi
 	}
 	if review.ConfigurationPreflight == nil || review.CommitSHA != commit || !strings.EqualFold(review.Repo, repo) ||
 		!review.ConfigurationPreflight.Matches(app, review.AppID, commit) {
-		return SourceConfigurationPreflight{}, errors.New("Gregale did not return a configuration preflight for the selected app and commit")
+		return SourceConfigurationPreflight{}, errors.New("the configuration preflight did not identify the selected app and commit")
 	}
 	return *review.ConfigurationPreflight, nil
 }

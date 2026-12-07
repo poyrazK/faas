@@ -41,20 +41,22 @@ const build = "22222222-2222-4222-8222-222222222222";
 const selector = {repo: "octo/shop", commit_sha: head, app: "api", deployment_id: deployment};
 const url = "https://gregale.dev/dashboard/apps/pr-42-api/deployments/" + deployment;
 const action = args => ({tool: "gregale_open_release", arguments: args});
-const result = {status: "preview_release", repo: selector.repo, commit_sha: head, source_url: url + "#preview-response",
+const headURL = url + "?preview_head=" + head + "#preview-response";
+const result = {status: "preview_release", repo: selector.repo, commit_sha: head, source_url: headURL,
   next: action(selector), preview: {parent_app: "api", parent_app_id: "33333333-3333-4333-8333-333333333333",
     preview_app: "pr-42-api", preview_app_id: "44444444-4444-4444-8444-444444444444", pr_number: 42,
     deployment_id: deployment, commit_sha: built, pr_head_sha: head, status: "live", readiness: "pending"}};
 
 toolResult(result);
 assert.equal(node("commit").textContent, head);
+assert.equal(node("release").href, headURL);
 const refresh = node("refresh").handlers.click();
 const call = messages.at(-1);
 assert.equal(call.method, "tools/call");
 assert.deepEqual({...call.params.arguments}, selector);
 
 const nextPage = after_seq => action({...selector, build_id: build, after_seq});
-const verified = {...result, source_url: url + "?preview_head=" + head + "#preview-response", build_logs_next: nextPage("0"),
+const verified = {...result, build_logs_next: nextPage("0"),
   preview: {...result.preview, build_id: build, readiness: "ready",
     verification: {deployment_id: deployment, commit_sha: head, root_slug: "pr-42-api", http_status: 200}}};
 receive({id: call.id, result: {structuredContent: verified}});

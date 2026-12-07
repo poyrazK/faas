@@ -100,7 +100,7 @@ func TestHostedCatalogReservesDiscoverySlots(t *testing.T) {
 			t.Fatalf("grant approval = %d (%v)", approved.StatusCode, err)
 		}
 		var token tokenResponse
-		decodeResponse(t, f.exchange(callback.Query().Get("code"), testVerifier, f.resource, f.clientID), &token)
+		decodeResponse(t, f.exchange(callback.Query().Get("code"), testVerifier, f.resource, f.clientID), &token) //nolint:bodyclose // decodeResponse closes the response body.
 		return f.connect(token, "2026-07-28")
 	}
 	first, ctx := connect()

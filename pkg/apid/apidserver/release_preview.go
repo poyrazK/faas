@@ -42,13 +42,14 @@ func (s *server) readReleasePreview(r *http.Request, acct state.Account, slug, i
 		dep.DeletedAt != nil || !api.ValidSourceConfigurationCommit(dep.CommitSHA) {
 		return nil, nil
 	}
+	var repository string
 	if source != nil {
 		repo, exact := apihostingreceipt.PinnedPreviewRepository(api.DeploymentResponse{SourceURL: dep.SourceURL, CommitSHA: dep.CommitSHA})
 		if !exact || !strings.EqualFold(repo, source.Repository) ||
 			!source.MatchesDeploymentID(dep.ID) {
 			return nil, nil
 		}
-		head = source.CommitSHA
+		head, repository = source.CommitSHA, source.Repository
 	} else if head != "" && head == dep.CommitSHA {
 		return nil, nil
 	}
@@ -87,24 +88,14 @@ func (s *server) readReleasePreview(r *http.Request, acct state.Account, slug, i
 	}
 	var reused state.PRPreviewEnvironment
 	if head != "" && head != dep.CommitSHA {
-		if source != nil {
-			reused, err = s.readReusedPreviewEnvironment(ctx, dep, head, source.Repository)
-			if err != nil {
-				return nil, err
-			}
+		selection, err := s.loadReusedPreviewHead(ctx, dep, preview.Slug, head, repository)
+		if err != nil {
+			return nil, err
 		}
-		out.Verification = state.ReusedPRPreviewVerification(dep, preview.Slug, head)
-		if reused.Set.RootAppID == "" && out.Verification == nil {
-			reader, ok := s.store.(state.PreviewReleaseLookupStore)
-			if source == nil || !ok {
-				return nil, nil
-			}
-			recorded, err := reader.PreviewReleaseWasReused(ctx, dep.ID, head)
-			if err != nil || !recorded {
-				return nil, err
-			}
+		if selection == nil {
+			return nil, nil
 		}
-		out.PRHeadSHA = head
+		reused, out.Verification, out.PRHeadSHA = selection.environment, selection.verification, head
 	}
 	if !evidence {
 		return out, nil
@@ -114,12 +105,7 @@ func (s *server) readReleasePreview(r *http.Request, acct state.Account, slug, i
 		case "":
 			out.Readiness, err = s.releasePreviewReadiness(ctx, dep)
 		default:
-			if reused.Set.RootAppID == "" {
-				reused, err = s.readReusedPreviewEnvironment(ctx, dep, head, "")
-			}
-			if err == nil {
-				out.Readiness, err = s.previewReadinessForEnvironment(ctx, dep, reused, head)
-			}
+			out.Readiness, err = s.previewReadinessForEnvironment(ctx, dep, reused, head)
 		}
 		if err != nil {
 			return nil, err
@@ -127,8 +113,6 @@ func (s *server) readReleasePreview(r *http.Request, acct state.Account, slug, i
 	}
 	if out.PRHeadSHA == "" {
 		out.Verification = s.releasePreviewVerification(ctx, preview, dep)
-	} else if proof := reused.Set.ResponseVerification; out.Verification == nil && proof.Matches(preview.Slug, head, dep.ID) {
-		out.Verification = &proof
 	}
 	if out.Verification != nil {
 		out.FailureRequest = s.releasePreviewFailureRequest(r, actor, parent, preview, dep, out.Verification)
@@ -150,6 +134,40 @@ func (s *server) readReleasePreview(r *http.Request, acct state.Account, slug, i
 		out.BuildLogs = s.releasePreviewBuildLogs(ctx, dep.ID, out.BuildID)
 	}
 	return out, nil
+}
+
+type reusedPreviewHead struct {
+	environment  state.PRPreviewEnvironment
+	verification *api.PreviewVerificationResponse
+}
+
+func (s *server) loadReusedPreviewHead(ctx context.Context, dep state.Deployment, slug, head, repository string) (*reusedPreviewHead, error) {
+	if !api.ValidSourceConfigurationCommit(head) || head == dep.CommitSHA {
+		return nil, nil
+	}
+	env, err := s.readReusedPreviewEnvironment(ctx, dep, head, repository)
+	if err != nil {
+		return nil, err
+	}
+	proof := state.ReusedPRPreviewVerification(dep, slug, head)
+	if current := env.Set.ResponseVerification; proof == nil && current.Matches(slug, head, dep.ID) {
+		proof = &current
+	}
+	if env.Set.RootAppID != "" || proof != nil {
+		return &reusedPreviewHead{environment: env, verification: proof}, nil
+	}
+	reader, ok := s.store.(state.PreviewReleaseLookupStore)
+	if !ok {
+		return nil, nil
+	}
+	recorded, err := reader.PreviewReleaseWasReused(ctx, dep.ID, head)
+	if err != nil {
+		return nil, err
+	}
+	if !recorded {
+		return nil, nil
+	}
+	return &reusedPreviewHead{}, nil
 }
 
 func (s *server) readReusedPreviewEnvironment(ctx context.Context, dep state.Deployment, head, repository string) (state.PRPreviewEnvironment, error) {

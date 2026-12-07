@@ -131,7 +131,7 @@ func TestPreviewURLDefaultHostedOAuth(t *testing.T) {
 		t.Fatal(err)
 	}
 	var tokens tokenResponse
-	decodeResponse(t, f.exchange(redirect.Query().Get("code"), testVerifier, f.resource, f.clientID), &tokens)
+	decodeResponse(t, f.exchange(redirect.Query().Get("code"), testVerifier, f.resource, f.clientID), &tokens) //nolint:bodyclose // decodeResponse closes the response body.
 	if tokens.Scope != scopeRead || tokens.AccessToken == "" {
 		t.Fatal("expected a fresh inspect-only token")
 	}

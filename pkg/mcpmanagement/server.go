@@ -254,7 +254,7 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	}
 	var capabilities *mcp.ServerCapabilities
 	if m.toolListed(previewReviewTool) {
-		capabilities = &mcp.ServerCapabilities{Logging: &mcp.LoggingCapabilities{}, Extensions: map[string]any{
+		capabilities = &mcp.ServerCapabilities{Extensions: map[string]any{
 			mcpAppExtension: map[string]any{"mimeTypes": []string{mcpAppMIMEType}},
 		}}
 	}

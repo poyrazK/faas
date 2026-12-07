@@ -178,7 +178,7 @@ func (m *management) applyEvidenceRollback(ctx context.Context, p *releasePlan) 
 		if err != nil {
 			out["production_verification_status"] = api.PromotionServingUnavailable
 			out["resume_rollback"] = resume
-			return out, nil
+			return out, nil //nolint:nilerr // The accepted rollback is retained and exposes a verification retry.
 		}
 		out["serving_verification"] = proof
 		if proof.Status == api.PromotionServingUnavailable {

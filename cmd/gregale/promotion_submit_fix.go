@@ -379,7 +379,7 @@ func productionFixBranchHead(ctx context.Context, remote previewFixRemote, ref s
 	}
 	head, name, _ := strings.Cut(strings.TrimSpace(string(raw)), "\t")
 	if !api.ValidSourceConfigurationCommit(head) || name != ref {
-		return "", errors.New("Git returned a different repair branch")
+		return "", errors.New("the Git repair branch differs from the reviewed branch")
 	}
 	return head, nil
 }

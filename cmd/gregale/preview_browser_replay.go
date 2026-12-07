@@ -247,7 +247,7 @@ func runRepairPlaywright(ctx context.Context, root, spec, baseURL string, env []
 	}
 	var exit *exec.ExitError
 	if err := json.NewDecoder(io.LimitReader(reportFile, 4<<20)).Decode(&report); err != nil || len(report.Errors) != 0 {
-		return false, "", errors.New("Playwright did not complete a test run. Check the local dependencies, Chromium installation, and spec")
+		return false, "", errors.New("the Playwright run did not complete. Check the local dependencies, Chromium installation, and spec")
 	}
 	if runErr == nil && report.Stats.Expected > 0 {
 		return true, "", nil
@@ -257,7 +257,7 @@ func runRepairPlaywright(ctx context.Context, root, spec, baseURL string, env []
 			return false, title, nil
 		}
 	}
-	return false, "", errors.New("Playwright did not report an executed test result")
+	return false, "", errors.New("the Playwright run did not report an executed test result")
 }
 
 type repairPlaywrightSuite struct {

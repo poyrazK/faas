@@ -41,8 +41,8 @@ func PreviewDeploymentReviewURL(host, slug, deploymentID string) string {
 	return link.String()
 }
 
-// PreviewVerificationReviewURL selects the receipt for a PR head when its
-// root uses a deployment built from an earlier head.
+// PreviewVerificationReviewURL selects a PR head that uses a deployment
+// built from an earlier head, even before a response check is recorded.
 func PreviewVerificationReviewURL(host, slug, deploymentID, head string) string {
 	link, err := url.Parse(PreviewDeploymentReviewURL(host, slug, deploymentID))
 	if err != nil || link.Host == "" || !ValidSourceConfigurationCommit(head) {

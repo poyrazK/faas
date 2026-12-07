@@ -41,20 +41,27 @@ func (s *server) dashboardPreviewResponse(w http.ResponseWriter, r *http.Request
 	if api.ValidSourceConfigurationCommit(dep.CommitSHA) {
 		view.DeploymentCommitSHA = dep.CommitSHA
 	}
-	view.Previous = state.NativePRPreviewDeploymentVerification(dep, app.Slug, s.platformHost())
-	if repair := dep.PromotionRepairPreviewProof(); repair != nil && repair.App == app.PreviewOfSlug &&
-		repair.Response.Matches(app.Slug, dep.CommitSHA, dep.ID) {
-		view.Previous = &repair.Response
-	}
-	if view.Previous == nil {
-		view.Previous = s.releasePreviewVerification(r.Context(), app, dep)
-	}
 	if r.URL.Query().Has("preview_head") {
 		head := api.PreviewVerificationReviewHead(r.URL.RawQuery)
-		view.Previous = state.ReusedPRPreviewVerification(dep, app.Slug, head)
-		if head == "" || view.Previous == nil {
+		selection, err := s.loadReusedPreviewHead(r.Context(), dep, app.Slug, head, "")
+		if err != nil {
+			api.WriteProblem(w, api.ErrCapacity("could not read the selected pull request head"))
+			return nil, false
+		}
+		if selection == nil {
 			http.NotFound(w, r)
 			return nil, false
+		}
+		view.SelectedPRHead, view.Previous = head, selection.verification
+		view.Unavailable = selection.environment.Set.RootAppID == ""
+	} else {
+		view.Previous = state.NativePRPreviewDeploymentVerification(dep, app.Slug, s.platformHost())
+		if repair := dep.PromotionRepairPreviewProof(); repair != nil && repair.App == app.PreviewOfSlug &&
+			repair.Response.Matches(app.Slug, dep.CommitSHA, dep.ID) {
+			view.Previous = &repair.Response
+		}
+		if view.Previous == nil {
+			view.Previous = s.releasePreviewVerification(r.Context(), app, dep)
 		}
 	}
 	if view.Previous != nil && api.ValidDeploymentResponseCheckPath(view.Previous.CheckedPath) {
@@ -99,9 +106,9 @@ func (s *server) dashboardPreviewResponse(w http.ResponseWriter, r *http.Request
 		posting = false
 	}
 
-	if dep.Status != state.DeployLive || app.PreviewPrState != state.PreviewPrStateOpen || !app.AcceptsRequestInvocations() {
+	if view.Unavailable || dep.Status != state.DeployLive || app.PreviewPrState != state.PreviewPrStateOpen || !app.AcceptsRequestInvocations() {
 		if posting {
-			api.WriteProblem(w, api.NewProblem(http.StatusConflict, "deployment_check_target_changed", "Deployment target unavailable", "this preview deployment is no longer available for response checks"))
+			api.WriteProblem(w, dashboardPreviewResponseUnavailable(view.SelectedPRHead))
 			return nil, false
 		}
 		view.Unavailable = true
@@ -131,6 +138,23 @@ func (s *server) dashboardPreviewResponse(w http.ResponseWriter, r *http.Request
 			api.WriteProblem(w, api.ErrValidation("use an app-relative GET path such as /healthz"))
 			return nil, false
 		}
+		checkHead := func() *api.Problem {
+			if view.SelectedPRHead == "" {
+				return nil
+			}
+			env, err := s.readReusedPreviewEnvironment(r.Context(), dep, view.SelectedPRHead, "")
+			if err != nil {
+				return api.ErrCapacity("could not confirm the selected pull request head")
+			}
+			if env.Set.RootAppID == "" {
+				return dashboardPreviewResponseUnavailable(view.SelectedPRHead)
+			}
+			return nil
+		}
+		if problem := checkHead(); problem != nil {
+			api.WriteProblem(w, problem)
+			return nil, false
+		}
 		probe := responsecheck.Service{Store: s.store, GatewayURL: s.gatewayControlURL(r.Context())}
 		result, problem := probe.Probe(r.Context(), app.Slug, dep.ID, req)
 		if problem != nil {
@@ -141,14 +165,30 @@ func (s *server) dashboardPreviewResponse(w http.ResponseWriter, r *http.Request
 			api.WriteProblem(w, problem)
 			return nil, false
 		}
+		if problem := checkHead(); problem != nil {
+			api.WriteProblem(w, problem)
+			return nil, false
+		}
 		view.Path, view.Result = req.Path, &result
 	}
 	token, err := middleware.IssueForAuthenticatedNamed(s.sessions, action, actor.ID, dashboardPreviewResponseCookie)
 	if err == nil {
 		view.CSRF = token
-		view.Action = "/dashboard/apps/" + app.Slug + "/deployments/" + dep.ID + "/preview-response"
-		http.SetCookie(w, &http.Cookie{Name: dashboardPreviewResponseCookie, Value: token, Path: view.Action,
+		actionPath := "/dashboard/apps/" + app.Slug + "/deployments/" + dep.ID + "/preview-response"
+		view.Action = actionPath
+		if view.SelectedPRHead != "" {
+			view.Action += "?preview_head=" + view.SelectedPRHead
+		}
+		http.SetCookie(w, &http.Cookie{Name: dashboardPreviewResponseCookie, Value: token, Path: actionPath,
 			HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode, MaxAge: int(middleware.DefaultCSRFTTL.Seconds())})
 	}
 	return view, true
+}
+
+func dashboardPreviewResponseUnavailable(head string) *api.Problem {
+	detail := "this preview deployment is no longer available for response checks"
+	if head != "" {
+		detail = "the preview deployment no longer serves the selected pull request head"
+	}
+	return api.NewProblem(http.StatusConflict, "deployment_check_target_changed", "Deployment target unavailable", detail)
 }

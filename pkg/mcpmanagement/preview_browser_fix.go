@@ -47,7 +47,7 @@ func (m *management) compareBrowserFix(ctx context.Context, app, slug string, ar
 		defer cancel()
 	}
 	result, err := previewrepro.ReadBrowserFix(waitCtx, m.client, slug, req, args.WaitSeconds > 0)
-	if err != nil && !(errors.Is(waitCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil && result.Before.ID != "") {
+	if err != nil && (!errors.Is(waitCtx.Err(), context.DeadlineExceeded) || ctx.Err() != nil || result.Before.ID == "") {
 		return nil, err
 	}
 	output := map[string]any{"preview_fix_verification": result}

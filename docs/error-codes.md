@@ -766,7 +766,7 @@ HTTP 409 Conflict · Production requires a staged deployment
 
 ### `deployment_check_target_changed`
 
-HTTP 409 Conflict · Deployment target unavailable
+HTTP 409 Conflict · Deployment target unavailable; Preview target changed
 
 ### `deployment_cron_conflict`
 

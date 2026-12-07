@@ -165,7 +165,7 @@ func (c *Client) GetPreviewRequestEvidenceByURL(ctx context.Context, lookup Prev
 		return PreviewRequestEvidence{}, err
 	}
 	if (lookup.RequestID == "" && (out.PreviewRequestLookup != exact || out.TraceID == "")) ||
-		(lookup.RequestID != "" && out.RequestID != lookup.RequestID) || out.PreviewRequestLookup.Validate() != nil ||
+		(lookup.RequestID != "" && out.RequestID != lookup.RequestID) || out.Validate() != nil ||
 		!ValidDeploymentResponseCheckID(out.AppID) || !ValidDeploymentResponseCheckID(out.WorkloadAppID) ||
 		out.TraceID != "" && !validPreviewCorrelationID(out.TraceID) ||
 		len(lookup.AllowedAppIDs) != 0 && (!slices.Contains(lookup.AllowedAppIDs, out.AppID) || !slices.Contains(lookup.AllowedAppIDs, out.WorkloadAppID)) {
