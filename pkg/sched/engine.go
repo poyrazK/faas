@@ -9800,6 +9800,10 @@ func sealedEnvDeliveryFromRowsWithIntent(rows []state.AppSecret, accountID, appI
 	all := len(overrideEnvSecrets) == 0 && emptyMeansAll
 	if all {
 		for _, row := range rows {
+			// build.ssh keys are build-only (ADR-20261207173000).
+			if api.IsBuildOnlySecretKey(row.Key) {
+				continue
+			}
 			refs[row.Key] = api.SecretRefPrefix + row.Key
 		}
 	} else {

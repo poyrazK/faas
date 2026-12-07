@@ -1085,7 +1085,7 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 	var buildSecrets []SealedBuildSecret
 	if dockerfileBuild != nil {
 		var secretsErr error
-		buildSecrets, secretsErr = loadBuildSecrets(ctx, b.store, app, dep, dockerfileBuild.Secrets)
+		buildSecrets, secretsErr = loadBuildSecrets(ctx, b.store, app, dep, buildSecretRefs(dockerfileBuild))
 		if secretsErr != nil {
 			class := state.FailureInfra
 			if errors.Is(secretsErr, errBuildSecretMissing) {
@@ -1097,6 +1097,9 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		if len(buildSecrets) > 0 {
 			// Names only; vmmd opens the values into the builder VM.
 			b.emitBuildLog(ctx, build.ID, fmt.Sprintf("mounting %d build secrets\n", len(dockerfileBuild.Secrets)))
+		}
+		if len(dockerfileBuild.SSH) > 0 {
+			b.emitBuildLog(ctx, build.ID, fmt.Sprintf("forwarding %d SSH keys\n", len(dockerfileBuild.SSH)))
 		}
 	}
 	// ADR-20261026091500: a Dockerfile build pulls its base images with the

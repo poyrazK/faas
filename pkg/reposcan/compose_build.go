@@ -27,7 +27,8 @@ func composeDockerfileBuild(fsys fs.FS, build any, rawBuild map[string]any, env 
 	_, hasArgs := declared["args"]
 	_, hasTarget := declared["target"]
 	_, hasSecrets := declared["secrets"]
-	if !hasArgs && !hasTarget && !hasSecrets {
+	_, hasSSH := declared["ssh"]
+	if !hasArgs && !hasTarget && !hasSecrets && !hasSSH {
 		return nil, nil, nil
 	}
 	args, warnings, err := composeBuildArgs(declared["args"], env)
@@ -40,7 +41,12 @@ func composeDockerfileBuild(fsys fs.FS, build any, rawBuild map[string]any, env 
 		return nil, nil, err
 	}
 	warnings = append(warnings, secretWarnings...)
-	options := &api.DockerfileBuildOptions{Args: args, Secrets: buildSecrets}
+	buildSSH, sshWarnings, err := composeBuildSSH(declared["ssh"])
+	if err != nil {
+		return nil, nil, err
+	}
+	warnings = append(warnings, sshWarnings...)
+	options := &api.DockerfileBuildOptions{Args: args, Secrets: buildSecrets, SSH: buildSSH}
 	if raw, ok := declared["target"]; ok && raw != nil {
 		target, isString := raw.(string)
 		if !isString {
@@ -59,7 +65,7 @@ func composeDockerfileBuild(fsys fs.FS, build any, rawBuild map[string]any, env 
 		return nil, nil, err
 	}
 	if !found {
-		return nil, append(warnings, "build.args, build.target and build.secrets ignored: the build context has no Dockerfile, so it builds with Railpack"), nil
+		return nil, append(warnings, "build.args, build.target, build.secrets and build.ssh ignored: the build context has no Dockerfile, so it builds with Railpack"), nil
 	}
 	if options.Target != "" {
 		body, err := readValidFile(fsys, dockerfilePath)
@@ -254,6 +260,50 @@ func dockerfileStages(body string) []string {
 // top-level secret; one declared with environment: NAME mounts the app secret
 // NAME (ADR-20261022185329). File and external secrets are not uploaded, so
 // they are left out with a warning.
+// composeBuildSSH reads build.ssh: a list of "id" or "id=path" entries, or a
+// map of id to path. Compose forwards the local agent for an id without a
+// path and loads the key file named otherwise; the remote builder has
+// neither, so each id reads the private key in an app secret instead
+// (api.DockerfileBuildSSHSecret, ADR-20261207173000), and a path is reported
+// as not uploaded.
+func composeBuildSSH(raw any) ([]api.DockerfileBuildSSH, []string, error) {
+	type entry struct{ id, file string }
+	var entries []entry
+	switch typed := raw.(type) {
+	case nil:
+		return nil, nil, nil
+	case []any:
+		for _, item := range typed {
+			text, ok := item.(string)
+			if !ok {
+				return nil, nil, fmt.Errorf("build.ssh entries must be \"id\" or \"id=path\"")
+			}
+			id, file, _ := strings.Cut(strings.TrimSpace(text), "=")
+			entries = append(entries, entry{strings.TrimSpace(id), strings.TrimSpace(file)})
+		}
+	case map[string]any:
+		for _, id := range slices.Sorted(maps.Keys(typed)) {
+			file, _ := composeScalarString(typed[id])
+			entries = append(entries, entry{strings.TrimSpace(id), strings.TrimSpace(file)})
+		}
+	default:
+		return nil, nil, fmt.Errorf("build.ssh must be a list or a mapping of ids")
+	}
+	var out []api.DockerfileBuildSSH
+	var warnings []string
+	for _, e := range entries {
+		if e.id == "" {
+			return nil, nil, fmt.Errorf("build.ssh entries must name an id")
+		}
+		secret := api.DockerfileBuildSSHSecret(e.id)
+		if e.file != "" {
+			warnings = append(warnings, fmt.Sprintf("build.ssh %s: the key file %s is not uploaded; the build reads the key from the app secret %s (gregale secrets set %s)", e.id, e.file, secret, secret))
+		}
+		out = append(out, api.DockerfileBuildSSH{ID: e.id, Secret: secret})
+	}
+	return out, warnings, nil
+}
+
 func composeBuildSecrets(raw any, definitions map[string]any) ([]api.DockerfileBuildSecret, []string, error) {
 	if raw == nil {
 		return nil, nil, nil
