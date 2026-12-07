@@ -105,7 +105,7 @@ func TestTailFileKeepsTheEnd(t *testing.T) {
 	if err := os.WriteFile(p, []byte("first line\n"+strings.Repeat("x", 50)+"\nlast  line\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := tailFile(p, 12); got != "x last line" {
+	if got := tailFile(p, 13); got != "x last line" {
 		t.Fatalf("tail = %q", got)
 	}
 	if got := tailFile(filepath.Join(t.TempDir(), "missing"), 10); got != "" {
