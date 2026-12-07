@@ -150,8 +150,12 @@ func TestBucketDownloadResumeFindsSavedRevisionThroughAlias(t *testing.T) {
 	for _, test := range []struct {
 		name, original, alias string
 		legacy                bool
+		invalidManifest       bool
+		truncatedPlan         bool
 	}{
 		{name: "legacy case alias", original: "report", alias: "Report", legacy: true},
+		{name: "legacy alias with invalid manifest", original: "report", alias: "Report", legacy: true, invalidManifest: true},
+		{name: "legacy alias with truncated plan", original: "report", alias: "Report", legacy: true, truncatedPlan: true},
 		{name: "registered case alias", original: "report", alias: "Report"},
 		{name: "Unicode alias", original: "caf\u00e9", alias: "cafe\u0301"},
 	} {
@@ -199,8 +203,24 @@ func TestBucketDownloadResumeFindsSavedRevisionThroughAlias(t *testing.T) {
 			record := bucketDownloadCheckpoint{Version: bucketDownloadCheckpointVersion,
 				Identity: bucketDownloadIdentity{APIBase: server.URL, App: "demo", Bucket: "bucket", Key: "key", Destination: original},
 				Plan:     recoveryTestDownloadPlan(t, etag, "ab")}
+			if test.invalidManifest {
+				record.Plan.Manifest.ChecksumSHA256 = ""
+			}
 			if err := writeBucketDownloadCheckpoint(root, record); err != nil {
 				t.Fatal(err)
+			}
+			if test.truncatedPlan {
+				data, err := root.ReadFile(downloadCheckpointRecord)
+				if err != nil {
+					t.Fatal(err)
+				}
+				beforePlan, _, found := strings.Cut(string(data), `"plan":`)
+				if !found {
+					t.Fatal("fixture has no plan field")
+				}
+				if err := root.WriteFile(downloadCheckpointRecord, []byte(beforePlan+`"plan":{`), 0600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if err := root.WriteFile(downloadCheckpointData, []byte("a"), 0600); err != nil {
 				t.Fatal(err)
@@ -209,7 +229,13 @@ func TestBucketDownloadResumeFindsSavedRevisionThroughAlias(t *testing.T) {
 			_ = lock.Close()
 
 			options := bucketTransferOptions{app: "demo", bucket: "bucket", key: "key", parallel: 1, path: alias}
-			if _, err := resumeBucketDownload(t.Context(), api.NewClient(server.URL, "fixture"), options); !errors.Is(err, errBucketDownloadObjectChanged) || requests.Load() != 1 {
+			_, err = resumeBucketDownload(t.Context(), api.NewClient(server.URL, "fixture"), options)
+			switch {
+			case test.invalidManifest || test.truncatedPlan:
+				if err == nil || !strings.Contains(err.Error(), checkpoint) || requests.Load() != 0 {
+					t.Fatalf("resuming through %q did not reject the damaged checkpoint locally: %v; requests=%d", alias, err, requests.Load())
+				}
+			case !errors.Is(err, errBucketDownloadObjectChanged) || requests.Load() != 1:
 				t.Fatalf("resuming through %q got %v and sent %d requests", alias, err, requests.Load())
 			}
 			if _, err := os.Stat(alias); !os.IsNotExist(err) {

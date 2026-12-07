@@ -233,12 +233,34 @@ func readBucketDownloadDestination(path string) string {
 			return destination
 		}
 	}
-	// Earlier releases recorded the name only after saving the download plan.
-	checkpoint, err := readBucketDownloadCheckpoint(root)
-	if err != nil || !filepath.IsAbs(checkpoint.Identity.Destination) {
+	// Legacy checkpoints recorded the name alongside the plan. Find the
+	// identity even when the plan is damaged, so resume can reject that state.
+	file, err = openBucketDownloadStateFile(root, downloadCheckpointRecord, os.O_RDONLY)
+	if err != nil {
 		return ""
 	}
-	return checkpoint.Identity.Destination
+	defer file.Close()
+	decoder := json.NewDecoder(io.LimitReader(file, api.MaxObjectMultipartCheckpointBytes))
+	if start, err := decoder.Token(); err != nil || start != json.Delim('{') {
+		return ""
+	}
+	for decoder.More() {
+		field, err := decoder.Token()
+		if err != nil {
+			return ""
+		}
+		if field == "identity" {
+			var identity bucketDownloadIdentity
+			if decoder.Decode(&identity) == nil && filepath.IsAbs(identity.Destination) {
+				return identity.Destination
+			}
+			return ""
+		}
+		if err := decoder.Decode(new(json.RawMessage)); err != nil {
+			return ""
+		}
+	}
+	return ""
 }
 
 func registerBucketDownloadDestination(root *os.Root, destination string) error {

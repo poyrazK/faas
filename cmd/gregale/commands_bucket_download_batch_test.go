@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -36,21 +37,30 @@ func TestBucketDownloadRetriesOriginalPartGrant(t *testing.T) {
 		name             string
 		individual       bool
 		claimed          bool
+		expires          bool
 		failure          int
 		wantSigningCalls int32
 	}{
 		{name: "batch grant holds the last slot", failure: http.StatusServiceUnavailable},
 		{name: "batch grant was already claimed", claimed: true, failure: http.StatusServiceUnavailable, wantSigningCalls: 1},
 		{name: "batch read receives a bad gateway response", failure: http.StatusBadGateway},
+		{name: "batch grant expires on its first request", expires: true, failure: http.StatusForbidden, wantSigningCalls: 1},
+		{name: "unexpired batch grant is forbidden", failure: http.StatusForbidden},
 		{name: "individual grant holds the last slot", individual: true, failure: http.StatusServiceUnavailable, wantSigningCalls: 1},
 		{name: "individual grant was already claimed", individual: true, claimed: true, failure: http.StatusServiceUnavailable, wantSigningCalls: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var unclaimed atomic.Bool
 			var originalGETs, signingCalls atomic.Int32
+			var expiresAt atomic.Pointer[time.Time]
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				grant := func(path string) api.ObjectSignedRequest {
-					return api.ObjectSignedRequest{Method: http.MethodGet, URL: "http://" + r.Host + path, ExpiresAt: time.Now().Add(time.Minute)}
+					expiry := time.Now().Add(time.Minute)
+					if tc.expires && path == "/data/1" {
+						expiry = time.Now().Add(time.Second)
+						expiresAt.Store(&expiry)
+					}
+					return api.ObjectSignedRequest{Method: http.MethodGet, URL: "http://" + r.Host + path, ExpiresAt: expiry}
 				}
 				switch r.URL.Path {
 				case prefix + "/download-plan/parts":
@@ -71,6 +81,13 @@ func TestBucketDownloadRetriesOriginalPartGrant(t *testing.T) {
 					_ = json.NewEncoder(w).Encode(api.ObjectDownloadPartBatchRelease{})
 					return
 				case prefix + "/signed-url":
+					var request api.ObjectSignRequest
+					if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.IfMatch != etag ||
+						request.PartNumber == nil || *request.PartNumber != 1 {
+						t.Error("part signing request changed the selected revision or part")
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
 					if signingCalls.Add(1) == 1 && tc.individual {
 						unclaimed.Store(true)
 						_ = json.NewEncoder(w).Encode(grant("/data/1"))
@@ -84,7 +101,12 @@ func TestBucketDownloadRetriesOriginalPartGrant(t *testing.T) {
 					return
 				case "/data/1":
 					if originalGETs.Add(1) == 1 {
-						unclaimed.Store(!tc.claimed)
+						if tc.expires {
+							if err := waitBucketTransfer(r.Context(), time.Until(*expiresAt.Load())); err != nil {
+								return
+							}
+						}
+						unclaimed.Store(!tc.claimed && !tc.expires)
 						w.WriteHeader(tc.failure)
 						return
 					}
@@ -132,11 +154,22 @@ func TestBucketDownloadRetriesOriginalPartGrant(t *testing.T) {
 				queue.whole = queue.whole[:1]
 				wantBody = body[:1]
 			}
-			if err := transferBucketDownloadQueue(ctx, client, options, file, plan, queue, nil); err != nil {
+			err = transferBucketDownloadQueue(ctx, client, options, file, plan, queue, nil)
+			if tc.failure == http.StatusForbidden && !tc.expires {
+				if !errors.Is(err, errBucketPartForbidden) || signingCalls.Load() != 0 || originalGETs.Load() != 1 {
+					t.Fatalf("unexpired URL rejection got %v, signing calls %d, original GETs %d", err, signingCalls.Load(), originalGETs.Load())
+				}
+				return
+			}
+			if err != nil {
 				t.Fatal(err)
 			}
+			wantOriginalGETs := int32(2)
+			if tc.expires {
+				wantOriginalGETs = 1
+			}
 			got, err := os.ReadFile(file.Name())
-			if err != nil || string(got) != wantBody || originalGETs.Load() != 2 || signingCalls.Load() != tc.wantSigningCalls || unclaimed.Load() {
+			if err != nil || string(got) != wantBody || originalGETs.Load() != wantOriginalGETs || signingCalls.Load() != tc.wantSigningCalls || unclaimed.Load() {
 				t.Fatalf("downloaded %q, read error %v, original GETs %d, individual signing calls %d, unclaimed grant %t",
 					got, err, originalGETs.Load(), signingCalls.Load(), unclaimed.Load())
 			}

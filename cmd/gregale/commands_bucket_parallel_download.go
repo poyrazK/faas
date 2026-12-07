@@ -396,7 +396,8 @@ func downloadBucketPartAttempt(ctx context.Context, c bucketTransferClient, o bu
 	switch response.StatusCode {
 	case http.StatusPartialContent:
 	case http.StatusForbidden:
-		return false, errBucketPartForbidden
+		// The URL can expire in flight even on its first request.
+		return !grant.ExpiresAt.After(time.Now()), errBucketPartForbidden
 	case http.StatusPreconditionFailed, http.StatusNotFound:
 		return false, errBucketDownloadObjectChanged
 	case http.StatusMethodNotAllowed:
