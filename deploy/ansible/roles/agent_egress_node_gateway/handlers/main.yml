@@ -36,6 +36,21 @@
     daemon_reload: true
   when: faas_agentproxyd_binary is defined and faas_agentproxyd_binary.stat.exists
 
+# A changed metrics relay (ADR-20261117185346 N6): stop the running proxy
+# instance, so the next scrape starts it from the new unit, and restart the
+# socket. Handlers run in the order defined here, so the stop comes first.
+- name: stop the old node agentproxyd metrics relay instance
+  ansible.builtin.systemd:
+    name: faas-agentgw-metrics.service
+    state: stopped
+    daemon_reload: true
+
+- name: restart the node agentproxyd metrics relay socket
+  ansible.builtin.systemd:
+    name: faas-agentgw-metrics.socket
+    state: restarted
+    daemon_reload: true
+
 - name: reload the node agentproxyd blocklist
   ansible.builtin.systemd:
     name: faas-agentproxyd.service

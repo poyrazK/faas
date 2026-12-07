@@ -384,7 +384,7 @@ RULES = [
     (r"source-ref", "Source-ref deploys"),
     (r"manifest|gregalemanifest|config$|deploy-override", "`gregale.yaml` deploy overrides"),
     (r"framework|profile-catalog|^stacks$", "Framework profiles"),
-    (r"template", "Starter templates"),
+    (r"template|one-click-starters", "Starter templates"),
     (r"decompos|^kubernetes$", "Repo decomposition"),
     (r"migration-(verif|cutover)|project-migration|service-migration|preflight|migrate-from", "Service migration"),
     (r"gitlab", "GitLab connect"),

@@ -1,13 +1,211 @@
 # Secrets
 
-Secrets are write-only to the API, sealed at rest, and delivered only to the
-app they belong to. Gregale injects them into the guest at wake; plaintext
-values are never returned, logged, or included in deployment receipts.
+Every key an app reads from its environment is either **sealed** (the default:
+encrypted at rest, write-only, never shown again) or **plain** (`--plain`:
+readable settings such as `LOG_LEVEL`). Gregale injects both into the guest at
+wake; sealed values are never returned, logged, or included in deployment
+receipts.
 
-Most apps need only the first three sections: set a secret, know when a change
-reaches the app, and check that it did. The rest of the page covers JSON
-receipts for scripts, companions, project-wide secrets, and reloading
-credentials inside a running process.
+A value can live in three places:
+
+- **On the app**, per deployment scope: `gregale env set`.
+- **On a project environment**, for every service in it:
+  [project environment secrets](#project-environment-secrets).
+- **In a secret group** you keep once and link into many projects and apps:
+  [secret groups](#secret-groups).
+
+This page is the guide: start here, follow a walkthrough, then use the sections
+below for each feature. Reference detail lives in
+[environment variables](env.md) (plain values, shared configuration, history,
+the config guard, `env exec`), [secrets from the terminal](cli-secrets.md)
+(delivery watching, required keys, templates) and
+[reload without a restart](secrets-reload.md) (in-process credential reload).
+
+## Start here
+
+```bash
+gregale env set --app my-api STRIPE_SECRET_KEY="$STRIPE_SECRET_KEY"
+gregale env set --app my-api --plain LOG_LEVEL=info
+gregale env list --app my-api
+gregale env set --app my-api DATABASE_URL="$DATABASE_URL" --restart
+```
+
+A change reaches the app at its next cold wake; `--restart` applies it now.
+`env list` shows each key's kind, age and whether the current value has been
+delivered. That is all most apps need.
+
+## Walkthroughs
+
+### Move from Doppler or 1Password
+
+Copy a project's secrets in one step, without exporting a plaintext file. The
+import runs the provider's own CLI with your login, so sign in there first
+(`doppler login`, or unlock 1Password).
+
+1. Preview what would be written. Nothing is written, and no value is shown:
+
+   ```bash
+   gregale env import doppler:shop/prd --app api --env production --dry-run
+   ```
+
+   The plan lists the keys it would create, the keys that already exist (kept
+   unless you pass `--overwrite`), and any key it cannot import, such as a
+   name with a dash. Rename those with `--prefix`, pick keys with `--only`, or
+   leave them out with `--skip-invalid`.
+
+2. Import, and restart so running instances read the values:
+
+   ```bash
+   gregale env import doppler:shop/prd --app api --env production --restart
+   ```
+
+   From 1Password, name the vault and item instead:
+   `gregale env import op://Production/api --app api --env production`.
+
+3. Check delivery:
+
+   ```bash
+   gregale env list --app api --env production
+   ```
+
+   Imported keys show `pending` until the restarted instances are running,
+   then `delivered`. See
+   [Import from another secret manager](#import-from-another-secret-manager)
+   for AWS Secrets Manager and Vault, and for importing into a project
+   environment or a secret group.
+
+### Rotate a key safely
+
+1. Write the new value and apply it now. Read it from your shell or stdin so it
+   does not land in your shell history:
+
+   ```bash
+   printf 'STRIPE_SECRET_KEY=%s\n' "$NEW_KEY" | gregale env rotate --app api --from-stdin --restart
+   ```
+
+   The restart is a rolling replacement: new instances start with the new
+   value before the old ones are drained.
+
+2. Check that it arrived and the app is healthy:
+
+   ```bash
+   gregale env list --app api
+   ```
+
+   The key shows `delivered` and `rotated today`. A
+   [config guard](env.md#config-guard) watches the first traffic after the
+   change and reports a regression.
+
+3. If the new value breaks the app, put the previous one back and restart:
+
+   ```bash
+   gregale env rotate --undo STRIPE_SECRET_KEY --app api
+   gregale app restart api --fresh
+   ```
+
+   Earlier values stay sealed for 30 days (at most 10 per key). There is no
+   way to purge only that history: `gregale env unset STRIPE_SECRET_KEY --app
+   api --purge-history` deletes the current key too, and a cold wake that
+   still reads it fails. After a leak, keep the new value under a new key
+   name, deploy the app reading that name, then purge the old key.
+
+4. Ask to be reminded next time:
+
+   ```bash
+   gregale secrets rotation set STRIPE_SECRET_KEY --every 90d --app api
+   ```
+
+   Overdue keys are marked in `env list`, named by `gregale deploy`, and can be
+   sent in a weekly digest; see [Rotation](#rotation).
+
+A key in a secret group rotates the same way with `gregale secret-group rotate
+<group> --from-stdin --restart`, which restarts every linked app still running
+the old value; `--undo` takes it back.
+
+### Share keys across apps
+
+Pick by who needs the key:
+
+- **Every service of one project environment**, such as the database password
+  of `shop/production`: set it once on the environment.
+
+  ```bash
+  printf 'DATABASE_PASSWORD=%s\n' "$DATABASE_PASSWORD" | \
+    gregale environment secrets set shop production --from-stdin
+  ```
+
+- **The same credential in many projects or apps**, such as Stripe keys or an
+  SMTP login: keep it in a secret group and link the group where it belongs.
+
+  ```bash
+  gregale secret-group create stripe-live
+  printf 'STRIPE_KEY=%s\n' "$STRIPE_KEY" | gregale secret-group set stripe-live --from-stdin
+  gregale secret-group link stripe-live --project shop --env production
+  gregale secret-group link stripe-live --app billing-worker
+  ```
+
+An app's own key always wins over a shared one, so one service can override a
+shared value; see [Where a key's value comes from](#where-a-keys-value-comes-from).
+Keep live and test credentials in separate groups (`stripe-live`,
+`stripe-test`).
+
+### Local dev and CI
+
+Run a command locally with a non-production app environment's variables and
+sealed values, without writing a `.env` file:
+
+```bash
+gregale env exec --env development -- npm run dev
+```
+
+Production and protected environments are refused, and every run asks for an
+authenticator code and is recorded. It opens the app's own sealed values in
+that environment, not a project environment's shared secrets, secret-group
+values or default-scope sealed values; set those yourself if the command needs
+them. See [Run locally with an environment](env.md#run-locally-with-an-environment).
+
+In CI, fail the build when a required key is missing or a key is overdue for
+rotation:
+
+```bash
+gregale env check --app api --env production
+gregale env audit --fail-on-stale
+```
+
+`env check` compares the key names listed in `.gregale/required-secrets.json`
+(found at the project root) or passed with `--required KEY` against the app's
+own sealed secrets in that one scope, and fails on a missing or undelivered one
+([required configuration](cli-secrets.md#check-required-secret-configuration)).
+A key the app gets from a secret group, its project environment or a plain
+variable is reported missing, so list only keys sealed on the app itself. A
+key set while the app is parked stays `pending` until the next wake, so run
+`env check` after the deploy, not before it.
+`env audit --fail-on-stale` covers every app on the account and exits non-zero
+when any key is past its [rotation](#rotation) interval; run it as a separate
+scheduled job so one stale key elsewhere does not block every build. Give the
+CI token `secrets:write` and `apps:read` (which `env check` and `env audit`
+need) plus the scopes it needs to deploy, and pass values on stdin.
+
+## Where a key's value comes from
+
+When the same key is set in more than one place, the one closest to the app
+wins. From lowest to highest:
+
+1. the image's own environment (`ENV`) and the deployment manifest's
+   environment;
+2. the project environment's configuration document;
+3. secret groups linked to the project environment;
+4. the project environment's own shared secrets;
+5. secret groups linked to the app;
+6. the app's own plain variables, sealed secrets and secret references. A
+   deployment scope other than `default` also inherits the app's
+   default-scope plain variables, under its own keys;
+7. platform identity variables, which an app cannot override.
+
+A key holds one kind per scope, plain or sealed: setting it as the other kind
+replaces it. Deployments that list their secrets explicitly (`env_secrets`)
+receive only what they list, and Git-managed scheduled Jobs receive only their
+reviewed definition.
 
 ## Set, rotate and remove a secret
 
@@ -30,7 +228,7 @@ value. The replaced value stays sealed for 30 days, so
 [config history](env.md#config-history).
 
 Use stdin or an environment variable when setting a value in automation, and
-grant CI only `secrets:write` plus the scopes it needs to deploy.
+grant CI only `secrets:write`, `apps:read` and the scopes it needs to deploy.
 
 ## When a change reaches the app
 
@@ -60,7 +258,7 @@ values and a fresh snapshot is captured from it. A restore never serves
 secret values that are older than the latest change.
 
 To apply a change to processes that are already running without restarting
-them, see [Reload secrets without a restart](#reload-secrets-without-a-restart).
+them, see [Reload secrets without a restart](secrets-reload.md).
 
 ## Check that a secret was delivered
 
@@ -81,51 +279,7 @@ ciphertext in delivery metadata or audit events.
 
 For apps that reload secrets in-process, the same listing also reports each
 running target's reload status; see
-[Check reload status](#check-reload-status).
-
-## Use secrets in scripts
-
-Use `--json` or `FAAS_JSON=1` in scripts. Successful `set`, `rotate`, and
-`unset` commands print one JSON receipt to stdout; secret values are never
-included. A `set` receipt includes the app, scope, updated key names, and
-whether a restart was requested (plus its `wake_id` when returned). A `rotate`
-receipt includes the app, scope, key, `rotated_at`, sealing `kid`, and any
-restart or runtime-acknowledgement details. An `unset` receipt includes the app,
-scope, key, and `deleted: true`. Any deferred-application guidance is returned
-in a `warnings` array, so stdout remains parseable JSON.
-
-```bash
-gregale --json secrets set --app my-api STRIPE_SECRET_KEY="$STRIPE_SECRET_KEY"
-printf '%s\n' "DATABASE_URL=$DATABASE_URL" | FAAS_JSON=1 gregale env rotate --app my-api --from-stdin
-gregale --json secrets unset --app my-api OLD_API_KEY
-```
-
-## Give a secret to a companion
-
-Grant one app secret to a single companion in the deployment's `companions`
-declaration (legacy field name: `sidecars`):
-
-```yaml
-companions:
-  - name: proxy
-    image: registry.example.com/proxy@sha256:<digest>
-    type: sidecar
-    env_secrets:
-      DATABASE_URL: secret:DATABASE_URL
-```
-
-The companion gets only the app secrets it declares; it does not inherit the
-main workload's secret set. Each reference resolves in the deployment's scope and
-must name the same secret as its environment key. Missing grants fail the
-wake rather than silently creating an empty variable.
-Legacy sidecar images without a baked workload manifest preserve their command
-and non-sensitive `api_env` compatibility behavior, but do not inherit main
-workload app secrets.
-
-This is a per-workload delivery allowlist, not a security boundary between
-hostile workloads in one VM. Workloads share the guest kernel and privileged
-code may inspect shared guest resources; use separate deployments when code
-must not be trusted with another workload's runtime state.
+[Check reload status](secrets-reload.md#check-reload-status).
 
 ## Project environment secrets
 
@@ -189,11 +343,9 @@ Cloning an environment links the clone to the same groups as its source, so
 a stage boots with the same group keys; app links are not copied. Deleting an
 app or an environment removes its links.
 
-Anything closer to the app wins. From lowest to highest: the project
-environment's configuration, groups linked to the environment, the
-environment's own shared secrets, groups linked to the app, and the app's own
-variables, secrets and references. Two groups linked to the same target may
-not provide the same key: the second link, or the new key, is refused with
+A key set closer to the app wins over a group's value; see
+[Where a key's value comes from](#where-a-keys-value-comes-from). Two groups
+linked to the same target may not provide the same key: the second link, or the new key, is refused with
 `secret_group_key_conflict`. Deployments that list their secrets explicitly
 (`env_secrets`) receive nothing from groups.
 
@@ -305,248 +457,56 @@ receipt without values.
 An import is a one-time copy: later changes in the source are not followed. Run
 it again with `--overwrite` to pick them up.
 
+## Use secrets in scripts
+
+Use `--json` or `FAAS_JSON=1` in scripts. Successful `set`, `rotate`, and
+`unset` commands print one JSON receipt to stdout; secret values are never
+included. A `set` receipt includes the app, scope, updated key names, and
+whether a restart was requested (plus its `wake_id` when returned). A `rotate`
+receipt includes the app, scope, key, `rotated_at`, sealing `kid`, and any
+restart or runtime-acknowledgement details. An `unset` receipt includes the app,
+scope, key, and `deleted: true`. Any deferred-application guidance is returned
+in a `warnings` array, so stdout remains parseable JSON.
+
+```bash
+gregale --json secrets set --app my-api STRIPE_SECRET_KEY="$STRIPE_SECRET_KEY"
+printf '%s\n' "DATABASE_URL=$DATABASE_URL" | FAAS_JSON=1 gregale env rotate --app my-api --from-stdin
+gregale --json secrets unset --app my-api OLD_API_KEY
+```
+
+## Give a secret to a companion
+
+Grant one app secret to a single companion in the deployment's `companions`
+declaration (legacy field name: `sidecars`):
+
+```yaml
+companions:
+  - name: proxy
+    image: registry.example.com/proxy@sha256:<digest>
+    type: sidecar
+    env_secrets:
+      DATABASE_URL: secret:DATABASE_URL
+```
+
+The companion gets only the app secrets it declares; it does not inherit the
+main workload's secret set. Each reference resolves in the deployment's scope and
+must name the same secret as its environment key. Missing grants fail the
+wake rather than silently creating an empty variable.
+Legacy sidecar images without a baked workload manifest preserve their command
+and non-sensitive `api_env` compatibility behavior, but do not inherit main
+workload app secrets.
+
+This is a per-workload delivery allowlist, not a security boundary between
+hostile workloads in one VM. Workloads share the guest kernel and privileged
+code may inspect shared guest resources; use separate deployments when code
+must not be trusted with another workload's runtime state.
+
 ## Reload secrets without a restart
 
-This section is for apps that swap credentials inside a running process, such
-as a database pool that adopts a rotated password. Without the reload label
-(`com.gregale.secret-reload-signal`), snapshots and restores still deliver
-current secrets (see
-[Snapshots and secrets](#snapshots-and-secrets)), and a change reaches running
-processes on their next cold wake or with `--restart`.
-
-### Opt in with an image label
-
-Apps that can reload credentials in-process may opt in via an OCI image label:
-
-```dockerfile
-LABEL com.gregale.secret-reload-signal="SIGHUP"
-```
-
-The supported signals are `SIGHUP`, `SIGUSR1`, and `SIGUSR2`; the selected
-signal must differ from the image's `STOPSIGNAL`. On rotation, guest-init polls
-the deployment's current secret scope, atomically replaces a JSON map at the
-path in `FAAS_SECRETS_FILE`, then forwards the configured signal to the opted-in
-workload. The file is mode `0400`, owned by the workload user, and lives on its
-`/tmp` tmpfs. The process environment itself cannot change after
-`exec`, so the application must handle the signal, reread the file, and update
-its own clients or connection pools. Refresh is checked every 10 seconds; use
-`--restart` when the app cannot implement that contract or when a rolling
-replacement is preferred.
-
-`FAAS_SECRETS_FILE` and `FAAS_SECRETS_SNAPSHOT_FILE` exist only in
-reload-enabled images, so an `after_restore` handler must not depend on them
-unless the image sets the label: a failing handler makes that wake fall back
-to a cold boot.
-
-### Wait for the app to confirm
-
-`secrets rotate --wait-for-ack` is the in-process counterpart: after rotating,
-the CLI polls the complete active authorized-runtime roster until every
-reload-enabled runtime self-attests that it applied the current version. It
-exits non-zero on an application-reported failure, timeout, or if a target
-without a current app-applied acknowledgement has disabled/unknown reload
-support. With `--restart --wait-for-ack`, the CLI waits for the correlated
-restart to reach a running instance, then waits until every active authorized
-runtime acknowledges the current secret version. Only reload-enabled runtimes
-can acknowledge, so for an app without the reload label the command exits
-non-zero as soon as the restarted instance reports reload support `disabled`,
-instead of waiting out `--timeout`; it is never treated as success. Rotate
-such apps with `--restart` alone. If no runtime is active without `--restart`,
-the command succeeds and the rotation will be delivered on the next cold wake.
-
-### Remove a secret from running processes
-
-For an opted-in running workload, `secrets unset` is delivered as a replacement
-projection with the deleted key omitted, followed by the configured reload
-signal. The application must remove the old credential from its own clients;
-removing the key from the file cannot erase values already held in process
-memory. Restart-only workloads keep their existing value until the process is
-replaced by a deployment that no longer grants the key. A cold wake that still
-references the deleted key fails closed; remove the grant before replacing
-that workload.
-
-Deletion also writes a durable, value-free revocation record containing the
-authorized runtime roster captured in the same transaction. The record keeps
-its target history after the secret and runtime are removed; it stores only
-the app, scope, key name, opaque revision, timestamps, closed status/error
-codes, and runtime correlation IDs—never secret material. A runtime is counted
-as acknowledged only after its application reports that the deleted key is no
-longer in use. `gregale env unset --wait-for-ack --timeout 2m` waits for
-that proof and exits non-zero on timeout, application failure, or a target
-that cannot live-reload. Without the wait flag, unset returns the revocation
-ID immediately; query its progress with
-`GET /v1/apps/{slug}/secret-revocations/{id}`. The API preserves its legacy
-`204 No Content` response unless the caller sends
-`Prefer: return=representation`. A blocked target needs a
-restart/redeployment path, and removing the projected file alone cannot erase
-a credential already held by process memory.
-
-### Reload in companions and sidecars
-
-The main image and each long-running sidecar image may independently declare
-the reload OCI label in the same deployment. Main receives only its explicit
-`env_secrets` grants when companions are declared; legacy main-only deployments
-without a grant map continue to receive their scoped secrets. A sidecar receives
-only its own explicit `env_secrets` grants; init helpers and sidecars without the image
-opt-in retain restart delivery. Each workload gets its own `FAAS_SECRETS_FILE`,
-revision file, signal target, execution generation, status observation, and optional acknowledgement.
-For sidecars, the platform stamps the workload name into the acknowledgement
-endpoint URL so the self-attestation is recorded against that sidecar. Secret
-projections are prepared before reload workers or workload processes start.
-Process restarts preserve the current revision and use the current granted
-values; revoked keys are removed from older environment layers. Projection
-ownership is resolved against each workload's image, including named sidecar
-users, and stays fixed for subsequent updates. Secret
-reload requests are resolved against the live deployment's scope and the
-requesting workload's allowlist. The main workload uses its `env_secrets`
-allowlist (legacy single-workload deployments without one retain their
-all-secrets-in-scope behavior). The application is responsible
-for confirming to itself that it successfully reloaded.
-
-### Check reload status
-
-`secrets list` reports wake-time delivery and a complete roster of active
-runtimes currently authorized for each key by deployment scope and
-`env_secrets`. Each target shows whether reload support is enabled, explicitly
-disabled, or unknown for a legacy deployment, plus whether that runtime has
-reported. A missing report is unknown, not success.
-`runtime_reload_targets_complete` distinguishes this complete roster from an
-older server that only returned reporters. The report does not claim that the
-application applied the new credentials unless its self-attestation is present.
-
-The CLI labels live-refresh outcomes as runtime file updated/unchanged/failed
-and whether the signal was sent, queued, or failed; a reported version
-different from the current version is shown as stale. Text and JSON include
-every active authorized target, including those with no report, and flag
-disabled/unknown support separately from pending reports. Existing deployments
-whose opt-in metadata predates this roster are marked unknown; redeploy with an
-image reload-signal label to make the capability explicit.
-A successful signal means only that guest-init's signal operation succeeded,
-not that the app handled it. An explicit app acknowledgement is shown
-separately from guest-init's signal result; missing acknowledgements are
-unknown.
-
-### Acknowledge a reload from the app
-
-An opted-in app may confirm to the platform that it applied the new
-credentials. After rereading
-`FAAS_SECRETS_SNAPSHOT_FILE` and successfully applying its `secrets` map to its
-own clients, it can POST the non-sensitive `revision` from that same JSON
-envelope and its own `FAAS_SECRETS_RELOAD_GENERATION` to
-`FAAS_SECRETS_RELOAD_ACK_ENDPOINT`:
-
-```json
-{"revision":"<64 lowercase hex characters>","status":"applied","generation":"<FAAS_SECRETS_RELOAD_GENERATION>"}
-```
-
-If it cannot apply the new credentials, keep the same revision and generation
-and set `status` to `failed`. Older guests without the generation variable may
-send revision-only ACKs; strict binding adoption treats their coverage as unknown.
-The platform accepts only those closed outcomes and does not accept arbitrary
-error text or secret values. The response is `202` when recorded, `409` when
-the revision is stale or the calling process has been replaced, and `503` when
-the host is temporarily unavailable (retry the same acknowledgement). Reread
-and apply the latest projection for a stale revision, keeping your original
-execution generation; never borrow a replacement process's ID. The
-mode-0400 snapshot contains `{revision,secrets}` in one immutable file, so one
-read binds the values to their exact revision. Guest-init publishes a complete
-generation before updating restart state or signalling the workload. A failed
-publication preserves the previous generation. Retry a transient missing-file
-lookup during old-generation cleanup; a missing or malformed advertised
-snapshot must not fall back to separate files. The initial revision is empty
-until the first successful host fetch and cannot be acknowledged.
-
-`FAAS_SECRETS_FILE` and `FAAS_SECRETS_REVISION_FILE` retain their existing paths
-and formats through platform-owned symlinks for older clients. Current canonical
-SDK runtimes and built-in PostgreSQL starters require the atomic snapshot plus
-readiness, ACK endpoint and process generation. They never fall back to separate
-files or stale process environment when a guest contract is incomplete or a
-snapshot cannot be read. Upgrade older guests and redeploy updated starters.
-An acknowledgement is an application self-attestation, not independent proof
-of its internal state or ongoing database health.
-
-### Startup-safe reload notifications
-
-Set `com.gregale.secret-reload-readiness="required"` alongside the existing
-reload-signal OCI label to gate reload delivery on application handler readiness.
-On each process start, after installing the selected handler, write exactly
-`ready\n` to the existing file at `FAAS_SECRETS_RELOAD_READY_FILE`. Its path is
-platform-owned, private to that process generation, and removed when it exits.
-A prior process's marker cannot unlock a restart. The
-[Node starter](#starters-and-sdk-helpers) implements
-this handshake before awaited database initialization. An absent marker variable
-indicates an older guest; its prior signal contract still applies.
-
-Guest-init keeps only the latest pending revision, retries failed sends with a
-one-second-to-one-minute backoff, and completes queued observations after actual
-delivery. A replacement process that starts with the current values avoids a
-redundant signal and reports `projection=updated, signal=not_attempted` with no
-error. This proves only startup environment delivery. The marker proves readiness
-to receive a signal. Neither substitutes for the separate application ACK.
-
-Images without the readiness label keep their startup-gate behavior and must
-install their signal handler early; guest-init cannot infer completion of
-arbitrary initialization. Redeploy an image with the readiness label to obtain
-the stronger startup guarantee. Required markers that are never written leave
-delivery queued.
-
-### Process generations
-
-Each opted-in process receives `FAAS_SECRETS_RELOAD_GENERATION`, a platform-owned
-32-character opaque execution ID. Echo it as `generation` in every application
-ACK alongside `revision` and `status`. The Node starter does this automatically.
-Guest-init registers the ID before exec and retires it after exit; an in-VM
-restart registers a new ID even when secret values and versions have not changed.
-Registration clears the previous live application ACK. A late ACK or retirement
-from the old process cannot overwrite the replacement's evidence. The metadata
-proxy forwards the caller's ID unchanged. An ACK is still a trusted application's
-self-attestation, and host knowledge of process exit can lag during a transport
-outage.
-
-Strict binding promotion requires the active process ID to match the ACK's ID.
-The adoption target exposes optional `process_generation` and
-`application_ack_generation` fields; missing coverage is `unknown`. Legacy guests
-can still report version-only ACKs while no process generation has been registered,
-but those receipts cannot satisfy strict adoption. Redeploy applications with
-the updated helper and guest together. Old helpers running in new guests
-receive `409` until they echo their own execution ID. Historical completed revocation operations retain their completion
-history; live receipts are invalidated on restart.
-
-### Starters and SDK helpers
-
-The built-in `secret-reload-node` and `rest-api-postgres` templates use the same
-canonical `SecretReloadCoordinator` and `PostgresPoolBinding`. Their Dockerfiles
-opt into SIGHUP and required startup readiness. They validate a fresh database
-pool before publication and an applied ACK; failed adoption or revocation blocks
-new work while leased transactions can finish. Old pools close after their last
-lease releases. TLS verification, SQL deadlines and migration isolation remain
-in place. The REST starter also refreshes the latest atomic snapshot within its
-existing restore budget, fencing timed-out reloads. See the
-[pool runtime guide](postgres-pool-runtime.md) for ownership and draining rules.
-Start with `gregale init --template secret-reload-node --path secret-reload-node`
-or `gregale init --template rest-api-postgres --path rest-api-postgres`.
-
-Async Python apps can use `AsyncSecretReloadCoordinator` with
-`AsyncPostgresPoolBinding` on one main-thread event loop. Consumer adoption is
-async; invalidation immediately fences work without awaiting cleanup. Await
-startup before serving and drain both the coordinator and retired pools before
-closing the loop. Manual reload budgets include queueing, adoption and ACK;
-native task cancellation preserves `CancelledError`. See the
-[async Python lifecycle](postgres-pool-runtime.md#async-python) and
-[FastAPI example](../examples/postgres-pool-rotation-python/README.md).
-
-For CLI scaffolding with pinned dependencies, migration isolation and bounded
-restore recovery, use `gregale init --template rest-api-postgres-python`. The README it
-generates describes schema-backed readiness and failure recovery before traffic resumes.
-
-On initial startup the Node starters wait up to 30 seconds for a valid, nonempty
-revision, polling with a 100-ms-to-two-second backoff. Only a valid secret map
-with the platform's empty initial revision is pending; malformed or unreadable
-projections still fail closed. It does not apply or ACK unversioned values.
-The helper's `startupTimeoutMs` option configures this availability deadline;
-database initialization and ACK transport are separate. The reload-handler
-marker is written before waiting, but HTTP serving starts only after credentials
-are applied and their ACK is accepted. Rotations and signal reloads remain
-serialized behind startup. After seeing the first valid revision, all subsequent
-reads use strict validation. SIGTERM/SIGINT cancel the wait and ACK work. Redeploy
-the updated starter to obtain this behavior; no platform migration is required.
+An app that swaps credentials inside a running process, such as a database
+pool that adopts a rotated password, can opt in with an image label and apply
+a changed value without a restart. Without it, snapshots and restores still
+deliver current secrets (see [Snapshots and secrets](#snapshots-and-secrets)),
+and a change reaches running processes at their next cold wake or with
+`--restart`. The label, the reload file, acknowledgements and the starter
+templates are described in [Reload secrets without a restart](secrets-reload.md).

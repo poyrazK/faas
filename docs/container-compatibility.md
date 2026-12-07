@@ -732,6 +732,40 @@ never stored in the image, its cache or Gregale's records; a build whose
 secret is not set fails with its name. Builds with secrets run on a fresh
 builder. At most 16 secrets per build (`DockerfileBuildSecretsMax`).
 
+### SSH keys at build time
+
+`build.ssh` lets a Dockerfile clone private repositories over SSH:
+
+```yaml
+services:
+  api:
+    build:
+      context: .
+      ssh: [default]                # RUN --mount=type=ssh git clone git@github.com:acme/lib.git
+```
+
+```dockerfile
+RUN mkdir -p -m 0700 ~/.ssh && ssh-keyscan github.com >> ~/.ssh/known_hosts
+RUN --mount=type=ssh git clone git@github.com:acme/lib.git /src/lib
+```
+
+Docker forwards your local SSH agent; Gregale builds remotely, so each id
+reads a private key from an app secret instead: `default` reads
+`BUILD_SSH_KEY`, any other id reads `BUILD_SSH_KEY_<ID>` (upper-cased, other
+characters as `_`), so `ssh: [github]` reads `BUILD_SSH_KEY_GITHUB`. Store the
+whole key file, for example
+`gregale env set BUILD_SSH_KEY="$(cat ~/.ssh/deploy_key)"`; a read-only
+deploy key is best. Keys protected by a passphrase are refused. A local path
+(`github=~/.ssh/id_ed25519`) is not uploaded and is reported with the secret to
+set. The Dockerfile checks host keys itself, as with Docker (the
+`ssh-keyscan` line above, or a committed `known_hosts`). Keys are opened only
+inside the builder VM, kept in its memory, and forwarded through BuildKit's
+SSH mount, so they never reach the image, its cache or Gregale's records.
+Like build secrets, the key is an ordinary app secret, so the running app
+also has it in its environment.
+Builds with SSH keys run on a fresh builder. At most 8 keys per build
+(`DockerfileBuildSSHMax`).
+
 ### Secret files at runtime
 
 A service's own `secrets` become files in `/run/secrets`:
@@ -872,7 +906,7 @@ The scan reports every other Compose key instead of dropping it silently:
 
 | Keys | Result |
 |---|---|
-| `build` (`context`, `dockerfile`, `args`, `target`, `secrets`), `command`, `cpus`, `depends_on`, `deploy` (`replicas`, `resources.limits.memory`, `resources.limits.cpus`), `entrypoint`, `expose`, `healthcheck`, `image`, `mem_limit`, `ports`, `profiles`, `scale`, `secrets` (`environment:` sources), `configs` (`file:` and `content:` sources), `stop_grace_period`, `stop_signal`, `user`, `working_dir`, `x-gregale-*` | Applied. |
+| `build` (`context`, `dockerfile`, `args`, `target`, `secrets`, `ssh`), `command`, `cpus`, `depends_on`, `deploy` (`replicas`, `resources.limits.memory`, `resources.limits.cpus`), `entrypoint`, `expose`, `healthcheck`, `image`, `mem_limit`, `ports`, `profiles`, `scale`, `secrets` (`environment:` sources), `configs` (`file:` and `content:` sources), `stop_grace_period`, `stop_signal`, `user`, `working_dir`, `x-gregale-*` | Applied. |
 | `environment`, `env_file` | Names applied: the plan lists each one without a value under **Needs a value**. Plain `environment:` values are imported only with `x-gregale-env-import: true`, on a reviewed deploy; `env_file` values are never imported. See above. |
 | `container_name`, `init`, `stdin_open`, `tty`, `platform: linux/amd64`, `x-*` extensions | Ignored without a warning; they have no effect on a microVM service. |
 | `volumes`, `tmpfs` | Warning: no persistent volumes or bind mounts; each start gets a fresh filesystem. |
@@ -882,7 +916,7 @@ The scan reports every other Compose key instead of dropping it silently:
 | `cap_add`, `privileged`, `devices`, `security_opt`, `ulimits` and other kernel controls | Warning: each service runs in its own microVM. |
 | `dns`, `extra_hosts`, `hostname` and other guest networking keys | Warning: guest networking is managed by the platform. |
 | `labels`, `logging`, `pull_policy`, any other `platform` | Warning. |
-| `build.ssh`, `build.dockerfile_inline`, other `build.*` keys | Warning: the builder uses only `build.context`, `build.dockerfile`, `build.args`, `build.target` and `build.secrets`. |
+| `build.dockerfile_inline`, other `build.*` keys | Warning: the builder uses only `build.context`, `build.dockerfile`, `build.args`, `build.target`, `build.secrets` and `build.ssh`. |
 | Any other service key | Warning: not supported. |
 
 Managed database and cache services (for example `postgres`) do not report

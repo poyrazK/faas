@@ -72,9 +72,8 @@ var composeServiceKeyReasons = map[string]string{
 }
 
 // composeBuildKeyReasons covers build: keys beyond context, dockerfile, args,
-// target and secrets.
+// target, secrets and ssh.
 var composeBuildKeyReasons = map[string]string{
-	"ssh":               "SSH forwarding is not available to the builder",
 	"dockerfile_inline": "inline Dockerfiles are not supported; commit the Dockerfile and point build.dockerfile at it",
 }
 
@@ -98,12 +97,12 @@ func composeServiceKeyWarnings(raw map[string]any) []string {
 	if build, ok := raw["build"].(map[string]any); ok {
 		for _, key := range slices.Sorted(maps.Keys(build)) {
 			switch {
-			case key == "context" || key == "dockerfile" || key == "args" || key == "target" || key == "secrets" || strings.HasPrefix(key, "x-"):
+			case key == "context" || key == "dockerfile" || key == "args" || key == "target" || key == "secrets" || key == "ssh" || strings.HasPrefix(key, "x-"):
 				continue
 			case composeBuildKeyReasons[key] != "":
 				warnings = append(warnings, fmt.Sprintf("build.%s ignored: %s", key, composeBuildKeyReasons[key]))
 			default:
-				warnings = append(warnings, fmt.Sprintf("build.%s ignored: the builder uses only build.context, build.dockerfile, build.args, build.target and build.secrets", key))
+				warnings = append(warnings, fmt.Sprintf("build.%s ignored: the builder uses only build.context, build.dockerfile, build.args, build.target, build.secrets and build.ssh", key))
 			}
 		}
 	}

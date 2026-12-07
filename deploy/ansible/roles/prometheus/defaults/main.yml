@@ -59,6 +59,10 @@ prom_compute_cloudflared_discovery_url: "http://127.0.0.1:9101/v1/internal/metri
 # its compute nodes (faas_object_gateway_on_compute_nodes).
 prom_compute_s3_gateway_discovery_url: "http://127.0.0.1:9101/v1/internal/metrics/s3-gatewayd-compute-targets"
 prom_compute_cloudflared_s3_discovery_url: "http://127.0.0.1:9101/v1/internal/metrics/cloudflared-s3-targets"
+# ADR-20261117185346 N6: scraped only while the manifest places agent egress
+# gateways on compute nodes with the proxy on (faas_agentproxyd_node_scrape);
+# faas_agentproxyd_node_scrape_nodes keeps the nodes that run one.
+prom_compute_agentproxyd_discovery_url: "http://127.0.0.1:9101/v1/internal/metrics/agentproxyd-node-targets"
 prom_compute_metrics_discovery_refresh_interval: "15s"
 # The supported fleet shape is one control plane with up to 1,000 compute
 # nodes. Keep the bound in the rendered scrape job as a second line of

@@ -58,7 +58,7 @@ type IssueContext struct {
 // or GREGALE_ISSUE_TOKEN when it is empty, is a g_issue_ token for reporters
 // outside Gregale, never an account API key. Without either, a reporter inside
 // a Gregale VM authenticates with the instance's gregale:issues workload token
-// (ADR-20261206120000), which names the running deployment and needs no rotation.
+// (ADR-20261206183000), which names the running deployment and needs no rotation.
 type IssueReporterOptions struct {
 	BaseURL string
 	App     string
