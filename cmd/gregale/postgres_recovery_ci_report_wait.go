@@ -28,7 +28,7 @@ type postgresRecoveryCIReportArtifact struct {
 func (q postgresRecoveryCIReportQuery) fetch(ctx context.Context, interval time.Duration) (postgresRecoveryCIReportArtifact, error) {
 	var result postgresRecoveryCIReportArtifact
 	run, err := readRecoveryCIGitHubRun(ctx, q.repo, q.runID, q.attempt, q.workflow, q.commit, q.excludedEnv)
-	for interval > 0 && recoveryCIRunReadRetryable(err) && sleepContext(ctx, interval) == nil {
+	for interval > 0 && recoveryCIGitHubReadRetryable(err) && sleepContext(ctx, interval) == nil {
 		run, err = readRecoveryCIGitHubRun(ctx, q.repo, q.runID, q.attempt, q.workflow, q.commit, q.excludedEnv)
 	}
 	if err != nil && !recoveryCIReportHasCode(err, "recovery_ci_run_pending") {
@@ -67,7 +67,7 @@ func (q postgresRecoveryCIReportQuery) fetch(ctx context.Context, interval time.
 			recoveryCIReportHasCode(err, "recovery_ci_artifact_download_failed")) {
 			return result, newRecoveryCIReportPending(run, result.artifact, true)
 		}
-		if !recoveryCIReportHasCode(err, "recovery_ci_report_missing") {
+		if !recoveryCIReportHasCode(err, "recovery_ci_report_missing") && !recoveryCIGitHubReadRetryable(err) {
 			return result, err
 		}
 		if sleepContext(ctx, interval) != nil {
@@ -84,7 +84,7 @@ func waitForRecoveryCIReportRun(ctx context.Context, pinned postgresRecoveryCIGi
 			if ctx.Err() == context.DeadlineExceeded && recoveryCIReportHasCode(err, "recovery_ci_run_unavailable") {
 				break
 			}
-			if recoveryCIRunReadRetryable(err) {
+			if recoveryCIGitHubReadRetryable(err) {
 				continue
 			}
 			return run, err
@@ -100,10 +100,9 @@ func waitForRecoveryCIReportRun(ctx context.Context, pinned postgresRecoveryCIGi
 	return pinned, newRecoveryCIReportPending(pinned, artifact, false)
 }
 
-func recoveryCIRunReadRetryable(err error) bool {
+func recoveryCIGitHubReadRetryable(err error) bool {
 	var problem *api.APIError
-	return errors.As(err, &problem) && problem.Problem.Code == "recovery_ci_run_unavailable" &&
-		problem.Problem.Retryable != nil && *problem.Problem.Retryable
+	return errors.As(err, &problem) && problem.Problem.Retryable != nil && *problem.Problem.Retryable
 }
 
 func recoveryCIReportHasCode(err error, code string) bool {

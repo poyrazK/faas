@@ -97,7 +97,11 @@ func (s *PgStore) CreateProjectEnvironmentPromotion(ctx context.Context, promoti
 		}
 	}
 
-	backupReceipt, err := checkPromotionBackupAdmissionDB(ctx, tx, promotion, admission)
+	backupPolicy, err := lockPromotionBackupPolicyDB(ctx, tx, promotion)
+	if err != nil {
+		return ProjectEnvironmentPromotion{}, nil, err
+	}
+	backupReceipt, err := checkPromotionBackupAdmissionDB(ctx, tx, backupPolicy, admission)
 	if err != nil {
 		return ProjectEnvironmentPromotion{}, nil, err
 	}
@@ -137,7 +141,7 @@ func (s *PgStore) CreateProjectEnvironmentPromotion(ctx context.Context, promoti
 			return ProjectEnvironmentPromotion{}, nil, err
 		}
 		promotion.ID = created.ID
-		if err := capturePromotionReleaseConfigurationDB(ctx, tx, promotion, workloads); err != nil {
+		if err := capturePromotionReleaseConfigurationDB(ctx, tx, promotion, workloads, backupPolicy); err != nil {
 			return ProjectEnvironmentPromotion{}, nil, err
 		}
 		if err := admitPromotionMigrationDB(ctx, tx, promotion); err != nil {

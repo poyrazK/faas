@@ -258,6 +258,19 @@ func admitBackupBatchItem(ctx context.Context, tx pgx.Tx, batchID pgtype.UUID, s
 	q := sqlc.New()
 	maxAge := time.Duration(saved.Plan.Policy.MaxAgeSeconds) * time.Second
 	if maxAge > 0 {
+		var warnBeforeSeconds int64
+		err := tx.QueryRow(ctx, `
+			SELECT promotion_backup_warn_before_seconds
+			FROM project_environments
+			WHERE id=$1 AND promotion_backup_policy_revision=$2 AND promotion_backup_max_age_seconds=$3
+			FOR SHARE
+		`, saved.Plan.EnvironmentID, saved.Plan.Policy.Revision, saved.Plan.Policy.MaxAgeSeconds).Scan(&warnBeforeSeconds)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrBackupRefreshPlanChanged
+		}
+		if err != nil {
+			return err
+		}
 		schedule, err := q.LockNativePostgresBackupRefreshSchedule(ctx, tx, sqlc.LockNativePostgresBackupRefreshScheduleParams{
 			DatabaseID: scheduleUUID(item.DatabaseID), OwnerID: owner, OrgID: org,
 		})
@@ -278,9 +291,7 @@ func admitBackupBatchItem(ctx context.Context, tx pgx.Tx, batchID pgtype.UUID, s
 			return ErrBackupRefreshBusy
 		}
 		reviewedExpiry := saved.Plan.Databases[targetIndex].FreshUntil
-		// A passing archive was expected in an at-risk plan. Only a later
-		// verified expiry satisfies that item without another refresh.
-		if check.Passed && (reviewedExpiry == nil || check.CapturedAt.Add(maxAge).After(*reviewedExpiry)) {
+		if batchBackupSatisfiesPlan(check, reviewedExpiry, maxAge, time.Duration(warnBeforeSeconds)*time.Second, schedule) {
 			item.SatisfiedByVerificationID = check.LastPassed.RunID
 			data, err := json.Marshal(saved)
 			if err != nil {
@@ -300,6 +311,23 @@ func admitBackupBatchItem(ctx context.Context, tx pgx.Tx, batchID pgtype.UUID, s
 		return ErrBackupBatchExportCapacity
 	}
 	return startRefreshTx(ctx, tx, owner, org, item.DatabaseID, item.OperationID, digest, batchID, "")
+}
+
+func batchBackupSatisfiesPlan(check api.ManagedPostgresBackupCheck, reviewedExpiry *time.Time, maxAge, warnBefore time.Duration, schedule sqlc.NativePostgresBackupSchedule) bool {
+	if !check.Passed {
+		return false
+	}
+	if reviewedExpiry == nil {
+		return true
+	}
+	// An at-risk item needs a later verified expiry and must fall out of
+	// the current warning criteria before its reviewed refresh can be skipped.
+	if !check.CapturedAt.Add(maxAge).After(*reviewedExpiry) {
+		return false
+	}
+	row := api.ProjectEnvironmentBackupDatabase{BackupCheck: check}
+	timing := row.BackupScheduleTiming(maxAge, warnBefore, &schedule.NextRunAt.Time, schedule.VerificationPolicySubject != "", "")
+	return timing == nil || timing.Code != api.BackupScheduleStartsAtExpiry && timing.Code != api.BackupScheduleStartsAfterExpiry
 }
 
 func (s *BackupSchedules) FinishBackupBatch(ctx context.Context, scope BackupBatchScope, code string) error {

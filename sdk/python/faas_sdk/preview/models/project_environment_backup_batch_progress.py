@@ -27,6 +27,7 @@ class ProjectEnvironmentBackupBatchProgress:
     total_databases: int
     verified_databases: int
     estimate_status: ProjectEnvironmentBackupBatchProgressEstimateStatus
+    satisfied_databases: int | Unset = UNSET
     active_database_id: UUID | Unset = UNSET
     active_phase: ProjectEnvironmentBackupBatchProgressActivePhase | Unset = UNSET
     earliest_reviewed_expiry: datetime.datetime | Unset = UNSET
@@ -47,6 +48,8 @@ class ProjectEnvironmentBackupBatchProgress:
         verified_databases = self.verified_databases
 
         estimate_status: str = self.estimate_status
+
+        satisfied_databases = self.satisfied_databases
 
         active_database_id: str | Unset = UNSET
         if not isinstance(self.active_database_id, Unset):
@@ -76,6 +79,8 @@ class ProjectEnvironmentBackupBatchProgress:
                 "estimate_status": estimate_status,
             }
         )
+        if satisfied_databases is not UNSET:
+            field_dict["satisfied_databases"] = satisfied_databases
         if active_database_id is not UNSET:
             field_dict["active_database_id"] = active_database_id
         if active_phase is not UNSET:
@@ -101,6 +106,8 @@ class ProjectEnvironmentBackupBatchProgress:
         verified_databases = d.pop("verified_databases")
 
         estimate_status = check_project_environment_backup_batch_progress_estimate_status(d.pop("estimate_status"))
+
+        satisfied_databases = d.pop("satisfied_databases", UNSET)
 
         _active_database_id = d.pop("active_database_id", UNSET)
         active_database_id: UUID | Unset
@@ -134,6 +141,7 @@ class ProjectEnvironmentBackupBatchProgress:
             total_databases=total_databases,
             verified_databases=verified_databases,
             estimate_status=estimate_status,
+            satisfied_databases=satisfied_databases,
             active_database_id=active_database_id,
             active_phase=active_phase,
             earliest_reviewed_expiry=earliest_reviewed_expiry,

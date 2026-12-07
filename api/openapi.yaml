@@ -139127,6 +139127,7 @@ components:
         evaluated_at: { type: string, format: date-time }
         total_databases: { type: integer, minimum: 1 }
         verified_databases: { type: integer, minimum: 0 }
+        satisfied_databases: { type: integer, minimum: 0 }
         active_database_id: { type: string, format: uuid }
         active_phase: { type: string, enum: [exporting, delivering, awaiting_verification, verifying, cleaning_up] }
         earliest_reviewed_expiry: { type: string, format: date-time, description: Earliest expiry recorded in the reviewed at-risk plan. }

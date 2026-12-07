@@ -70,6 +70,9 @@ func validateQueuedPromotionDB(ctx context.Context, tx pgx.Tx, p ProjectEnvironm
 	if captured == nil {
 		return ErrConflict
 	}
+	if err = checkQueuedPromotionBackupPolicyDB(ctx, tx, p, captured.BackupPolicy); err != nil {
+		return err
+	}
 	if err = lockPromotionReleaseInputsDB(ctx, tx, p); err != nil {
 		return err
 	}
@@ -109,7 +112,7 @@ func validateQueuedPromotionDB(ctx context.Context, tx pgx.Tx, p ProjectEnvironm
 	return nil
 }
 func queueIntentConflict(err error) bool {
-	return errors.Is(err, ErrConflict) || errors.Is(err, ErrNotFound) || errors.Is(err, ErrInvalidArgument) || errors.Is(err, ErrReleaseConfigurationTransferUnsupported) || errors.Is(err, ErrPromotionWorkerNotReady)
+	return errors.Is(err, ErrConflict) || errors.Is(err, ErrNotFound) || errors.Is(err, ErrInvalidArgument) || errors.Is(err, ErrReleaseConfigurationTransferUnsupported) || errors.Is(err, ErrPromotionWorkerNotReady) || errors.Is(err, ErrProjectEnvironmentBackupPolicyChanged)
 }
 
 func (s *PgStore) DispatchProjectEnvironmentPromotion(ctx context.Context, account, id, token string, generation int64) (*api.ProjectPromotionHealth, error) {
@@ -170,7 +173,9 @@ func (s *PgStore) DispatchProjectEnvironmentPromotion(ctx context.Context, accou
 				return nil, err
 			}
 			next = queuedPromotionDecision(h, "conflict", now)
-			if writer != nil {
+			if errors.Is(err, ErrProjectEnvironmentBackupPolicyChanged) {
+				next.Message = "Destination PostgreSQL backup policy changed. Preview and approve again."
+			} else if writer != nil {
 				conflict := writerSnapshotConflict(p.WriterEvidence.Receipt.Admission.Verdict, writer, now)
 				if err := savePromotionWriterDispatch(ctx, tx, id, conflict); err != nil {
 					return nil, err

@@ -65,6 +65,8 @@ func testRecoveryCIReportWaitForRun(t *testing.T, dir string, record postgresRec
 	// A transient error after pinning must keep polling the same attempt.
 	t.Setenv("RECOVERY_REPORT_INITIAL_HTTP_ERROR", "404 Not Found")
 	t.Setenv("RECOVERY_REPORT_ATTEMPT_HTTP_ERROR", "502 Bad Gateway")
+	t.Setenv("RECOVERY_REPORT_ARTIFACT_LIST_HTTP_ERROR", "429 Too Many Requests")
+	t.Setenv("RECOVERY_REPORT_ARTIFACT_DOWNLOAD_HTTP_ERROR", "503 Service Unavailable")
 	query := postgresRecoveryCIReportQuery{repo: run.Repository.FullName, runID: run.ID.String(), commit: record.ReviewedCommitSHA}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	fetched, err := query.fetch(ctx, 10*time.Millisecond)
@@ -72,7 +74,24 @@ func testRecoveryCIReportWaitForRun(t *testing.T, dir string, record postgresRec
 	if err != nil || fetched.run.Attempt != "2" || len(fetched.raw) == 0 {
 		t.Fatalf("transient failures lost the pinned attempt or its report: %+v, %v", fetched.run, err)
 	}
-	expectReads(latestPath + latestPath + attemptPath + attemptPath + artifactListPath + artifactDownloadPath)
+	expectReads(latestPath + latestPath + attemptPath + attemptPath +
+		artifactListPath + artifactListPath + artifactDownloadPath + artifactListPath + artifactDownloadPath)
+
+	t.Setenv("RECOVERY_REPORT_ARTIFACT_DOWNLOAD_HTTP_ERROR", "403 Forbidden")
+	if err := os.Remove(filepath.Join(dir, "artifact-download-http-error")); err != nil {
+		t.Fatal(err)
+	}
+	query.attempt = "2"
+	ctx, cancel = context.WithTimeout(context.Background(), 10*time.Second)
+	_, err = query.fetch(ctx, 10*time.Millisecond)
+	cancel()
+	if !recoveryCIReportHasCode(err, "recovery_ci_artifact_download_failed") || recoveryCIGitHubReadRetryable(err) {
+		t.Fatalf("artifact authorization failure must return without retrying: %v", err)
+	}
+	expectReads(attemptPath + artifactListPath + artifactDownloadPath)
+	query.attempt = ""
+	t.Setenv("RECOVERY_REPORT_ARTIFACT_LIST_HTTP_ERROR", "")
+	t.Setenv("RECOVERY_REPORT_ARTIFACT_DOWNLOAD_HTTP_ERROR", "")
 
 	t.Setenv("RECOVERY_REPORT_INITIAL_HTTP_ERROR", "403 Forbidden")
 	if err := os.Remove(filepath.Join(dir, "initial-http-error")); err != nil {
@@ -81,7 +100,7 @@ func testRecoveryCIReportWaitForRun(t *testing.T, dir string, record postgresRec
 	ctx, cancel = context.WithTimeout(context.Background(), 10*time.Second)
 	_, err = query.fetch(ctx, 10*time.Millisecond)
 	cancel()
-	if !recoveryCIReportHasCode(err, "recovery_ci_run_unavailable") || recoveryCIRunReadRetryable(err) {
+	if !recoveryCIReportHasCode(err, "recovery_ci_run_unavailable") || recoveryCIGitHubReadRetryable(err) {
 		t.Fatalf("authorization failure must return without retrying: %v", err)
 	}
 	expectReads(latestPath)

@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -74,6 +75,9 @@ func (m *MemStore) validateQueuedPromotionLocked(p ProjectEnvironmentPromotion) 
 	if !ok {
 		return ErrConflict
 	}
+	if err := checkQueuedPromotionBackupPolicy(m.promotionBackupPolicyLocked(p), captured.BackupPolicy); err != nil {
+		return err
+	}
 	p.Workers, p.Migrate, p.ResolveServiceBindings = len(captured.workers()) > 0, captured.Migration != nil, captured.DestinationConfig != nil
 	current, err := m.promotionReleaseInputsLocked(p)
 	if err != nil {
@@ -121,7 +125,9 @@ func (m *MemStore) DispatchProjectEnvironmentPromotion(ctx context.Context, acco
 				return nil, err
 			}
 			next = queuedPromotionDecision(h, "conflict", now)
-			if writer != nil {
+			if errors.Is(err, ErrProjectEnvironmentBackupPolicyChanged) {
+				next.Message = "Destination PostgreSQL backup policy changed. Preview and approve again."
+			} else if writer != nil {
 				p.WriterEvidence = clonePromotionWriterEvidence(p.WriterEvidence)
 				dispatch := clonePromotionWriterObservation(*writerSnapshotConflict(p.WriterEvidence.Receipt.Admission.Verdict, writer, now))
 				p.WriterEvidence.Receipt.Dispatch = &dispatch

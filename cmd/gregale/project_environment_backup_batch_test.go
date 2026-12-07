@@ -72,9 +72,19 @@ func TestProjectEnvironmentBackupBatchCLI(t *testing.T) {
 	progress.RemainingMinSeconds, progress.RemainingMaxSeconds = &lowSeconds, &highSeconds
 	earlyBatch.Progress = &progress
 
+	const verificationID = "6fc50af6-56e0-496d-9ac8-48bc8747b380"
+	satisfied := completed
+	satisfied.Items = []api.ProjectEnvironmentBackupBatchItem{{
+		DatabaseID: databaseID, OperationID: operationID, SatisfiedByVerificationID: verificationID,
+	}}
+	satisfiedProgress := satisfied.ProgressAt(now)
+	satisfiedProgress.EstimateStatus = "complete"
+	satisfied.Progress = &satisfiedProgress
+
 	var applies atomic.Int32
 	var finishOnPoll atomic.Bool
 	var earlyStatus atomic.Bool
+	var showSatisfied atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == target+"plan":
@@ -84,6 +94,10 @@ func TestProjectEnvironmentBackupBatchCLI(t *testing.T) {
 			}
 			writeJSONTest(w, plan)
 		case r.Method == http.MethodGet && r.URL.Path == target+batchID:
+			if showSatisfied.Load() {
+				writeJSONTest(w, satisfied)
+				return
+			}
 			if earlyStatus.Load() {
 				writeJSONTest(w, earlyBatch)
 				return
@@ -160,5 +174,19 @@ func TestProjectEnvironmentBackupBatchCLI(t *testing.T) {
 	if code := run("status", batchID); code != 0 || !strings.Contains(out.String(), "0 of 1 backups verified") ||
 		!strings.Contains(out.String(), "2m0s to 4m0s") || !strings.Contains(out.String(), expires.Format(time.RFC3339)) {
 		t.Fatalf("batch status did not show progress and timing: exit=%d, stdout=%s, stderr=%s", code, &out, &errOut)
+	}
+
+	showSatisfied.Store(true)
+	if code := run("status", batchID); code != 0 || !strings.Contains(out.String(), "1 of 1 backup items complete (0 newly verified, 1 already verified)") ||
+		!strings.Contains(out.String(), verificationID) {
+		t.Fatalf("completed batch lost its existing verification: exit=%d, stdout=%s, stderr=%s", code, &out, &errOut)
+	}
+	jsonOutput = true
+	if code := run("status", batchID); code != 0 {
+		t.Fatalf("completed batch JSON: exit=%d, stderr=%s", code, &errOut)
+	}
+	var finished api.ProjectEnvironmentBackupBatch
+	if err := json.Unmarshal(out.Bytes(), &finished); err != nil || finished.Progress == nil || finished.Progress.SatisfiedDatabases != 1 {
+		t.Fatalf("completed batch JSON lost its satisfied count: %s (%v)", &out, err)
 	}
 }

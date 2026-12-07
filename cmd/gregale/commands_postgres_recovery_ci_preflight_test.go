@@ -209,12 +209,14 @@ elif test "$#" = 2 && test "$1" = --include && test -n "${PREFLIGHT_REPORT_RUN_I
   fi
   printf 'HTTP/2.0 200 OK\r\n\r\n'
   /bin/cat "$PREFLIGHT_REPORT_RUN"
-elif test "$#" = 1 && test -n "${PREFLIGHT_REPORT_RUN_ID:-}" &&
-  test "$1" = "repos/example-org/shop/actions/runs/$PREFLIGHT_REPORT_RUN_ID/artifacts?name=gregale-postgres-recovery-$PREFLIGHT_REPORT_RUN_ID-2"; then
+elif test "$#" = 2 && test "$1" = --include && test -n "${PREFLIGHT_REPORT_RUN_ID:-}" &&
+  test "$2" = "repos/example-org/shop/actions/runs/$PREFLIGHT_REPORT_RUN_ID/artifacts?name=gregale-postgres-recovery-$PREFLIGHT_REPORT_RUN_ID-2"; then
   printf '%s\n' report-artifacts >> "$PREFLIGHT_GH_CALLS"
+  printf 'HTTP/2.0 200 OK\r\n\r\n'
   /bin/cat "$PREFLIGHT_REPORT_ARTIFACTS"
-elif test "$#" = 1 && test "$1" = repos/example-org/shop/actions/artifacts/333/zip; then
+elif test "$#" = 2 && test "$1" = --include && test "$2" = repos/example-org/shop/actions/artifacts/333/zip; then
   printf '%s\n' report-archive >> "$PREFLIGHT_GH_CALLS"
+  printf 'HTTP/2.0 200 OK\r\n\r\n'
   /bin/cat "$PREFLIGHT_REPORT_ARCHIVE"
 else
   exit 1

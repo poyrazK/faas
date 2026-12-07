@@ -19,7 +19,8 @@ func (m *MemStore) CreateProjectEnvironmentPromotion(ctx context.Context, promot
 	if err := validateAdmissionWriter(promotion, promotionBackupAdmission(ctx), workloads); err != nil {
 		return ProjectEnvironmentPromotion{}, nil, err
 	}
-	if err := m.checkPromotionBackupAdmissionLocked(ctx, promotion); err != nil {
+	backupPolicy := m.promotionBackupPolicyLocked(promotion)
+	if err := checkPromotionBackupAdmissionMemory(backupPolicy, promotionBackupAdmission(ctx)); err != nil {
 		return ProjectEnvironmentPromotion{}, nil, err
 	}
 	receipt, err := m.prepareEnvironmentPromotionReceiptLocked(ctx, promotion)
@@ -79,6 +80,7 @@ func (m *MemStore) CreateProjectEnvironmentPromotion(ctx context.Context, promot
 		m.projectEnvironmentPromotionFlags[promotion.ID] = captured
 	}
 	if releaseCapture != nil {
+		releaseCapture.BackupPolicy = &backupPolicy
 		if m.promotionReleaseConfigurations == nil {
 			m.promotionReleaseConfigurations = map[string]promotionReleaseConfiguration{}
 		}

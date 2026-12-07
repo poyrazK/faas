@@ -164,7 +164,14 @@ func printEnvironmentBackupBatch(batch api.ProjectEnvironmentBackupBatch) int {
 		_, _ = fmt.Fprintf(osStdout, "Reason\t%s\n", batch.Code)
 	}
 	if p := batch.Progress; p != nil {
-		_, _ = fmt.Fprintf(osStdout, "Progress\t%d of %d backups verified\n", p.VerifiedDatabases, p.TotalDatabases)
+		// Older servers may omit the count while still returning item receipts.
+		satisfied := batch.ProgressAt(p.EvaluatedAt).SatisfiedDatabases
+		if satisfied == 0 {
+			_, _ = fmt.Fprintf(osStdout, "Progress\t%d of %d backups verified\n", p.VerifiedDatabases, p.TotalDatabases)
+		} else {
+			_, _ = fmt.Fprintf(osStdout, "Progress\t%d of %d backup items complete (%d newly verified, %d already verified)\n",
+				p.VerifiedDatabases+satisfied, p.TotalDatabases, p.VerifiedDatabases, satisfied)
+		}
 		switch p.EstimateStatus {
 		case "estimated":
 			_, _ = fmt.Fprintf(osStdout, "Estimated remaining\t%s to %s\n",

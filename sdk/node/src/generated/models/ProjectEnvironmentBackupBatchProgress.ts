@@ -6,6 +6,7 @@ export type ProjectEnvironmentBackupBatchProgress = {
   evaluated_at: string;
   total_databases: number;
   verified_databases: number;
+  satisfied_databases?: number;
   active_database_id?: string;
   active_phase?: 'exporting' | 'delivering' | 'awaiting_verification' | 'verifying' | 'cleaning_up';
   /**

@@ -927,7 +927,8 @@ The batch advances in the background and its status includes the current
 backup verdict once available. If a database acquires qualifying verified
 evidence while it waits, the batch records `satisfied_by_verification_id`
 for that item and moves on. An at-risk item needs a later verified expiry
-than the one in the reviewed plan.
+than the one in the reviewed plan and must fall outside the current
+warning criteria. Progress reports these items in `satisfied_databases`.
 
 The warning email shows the same per-database completion forecast for passing
 scheduled backups in the warning window. It includes the expiry, the estimated
@@ -1215,9 +1216,9 @@ with up to 32 queued requests per account. These limits do not increase your app
 The status endpoint includes `health.admission.queued_at`, `wait_deadline`,
 `reason`, and, once dispatched, `started_at`. Before dispatch, the health
 checkpoint's timestamps describe waiting. Dispatch starts a fresh health window
-only after checking that the approved source, destination and configuration are
-still current and retained. Changed inputs finish as conflicted; preview and
-approve again. Expired waiting requests fail without starting workloads.
+only after checking that the approved inputs, including the backup policy,
+are still current and the approved releases are still retained. Changed inputs
+finish as conflicted and require a fresh preview and approval. Expired waiting requests fail without starting workloads.
 
 A full queue returns HTTP 429 with code `project_promotion_queue_full` and
 `Retry-After: 5`. No promotion was accepted and the approval remains available.

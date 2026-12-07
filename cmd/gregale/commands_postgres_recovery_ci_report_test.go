@@ -134,7 +134,7 @@ shift 3
 endpoint="$1"
 if test "$1" = --include; then endpoint="$2"; fi
 printf '%s\n' "$endpoint" >> "$RECOVERY_REPORT_FIXTURES/requests"
-send_run() {
+send_response() {
   test "$include" = --include || exit 1
   if test -n "$status" && ! test -f "$marker"; then
     : > "$marker"
@@ -150,23 +150,29 @@ repos/example-org/shop/actions/runs/12345)
   status="${RECOVERY_REPORT_INITIAL_HTTP_ERROR:-}"
   marker="$RECOVERY_REPORT_FIXTURES/initial-http-error"
   fixture="${RECOVERY_REPORT_INITIAL_RUN:-$RECOVERY_REPORT_FIXTURES/run.json}"
-  send_run ;;
+  send_response ;;
 repos/example-org/shop/actions/runs/12345/attempts/2)
   status="${RECOVERY_REPORT_ATTEMPT_HTTP_ERROR:-}"
   marker="$RECOVERY_REPORT_FIXTURES/attempt-http-error"
   fixture="${RECOVERY_REPORT_ATTEMPT_RUN:-$RECOVERY_REPORT_FIXTURES/run.json}"
-  send_run ;;
+  send_response ;;
 'repos/example-org/shop/actions/runs/12345/artifacts?name=gregale-postgres-recovery-12345-2')
+  status="${RECOVERY_REPORT_ARTIFACT_LIST_HTTP_ERROR:-}"
+  marker="$RECOVERY_REPORT_FIXTURES/artifact-list-http-error"
   if test -n "${RECOVERY_REPORT_ARTIFACT_LIST_DELAY:-}"; then /bin/sleep "$RECOVERY_REPORT_ARTIFACT_LIST_DELAY"; fi
   if test -n "${RECOVERY_REPORT_ARTIFACT_FIRST:-}" && ! test -e "$RECOVERY_REPORT_FIXTURES/artifact-checked"; then
     : > "$RECOVERY_REPORT_FIXTURES/artifact-checked"
-    /bin/cat "$RECOVERY_REPORT_ARTIFACT_FIRST"
+    fixture="$RECOVERY_REPORT_ARTIFACT_FIRST"
   else
-    /bin/cat "${RECOVERY_REPORT_ARTIFACTS_OVERRIDE:-$RECOVERY_REPORT_FIXTURES/artifacts.json}"
-  fi ;;
+    fixture="${RECOVERY_REPORT_ARTIFACTS_OVERRIDE:-$RECOVERY_REPORT_FIXTURES/artifacts.json}"
+  fi
+  send_response ;;
 repos/example-org/shop/actions/artifacts/333/zip)
   if test -n "${RECOVERY_REPORT_ARTIFACT_DELAY:-}"; then /bin/sleep "$RECOVERY_REPORT_ARTIFACT_DELAY"; fi
-  /bin/cat "$RECOVERY_REPORT_FIXTURES/report.zip" ;;
+  status="${RECOVERY_REPORT_ARTIFACT_DOWNLOAD_HTTP_ERROR:-}"
+  marker="$RECOVERY_REPORT_FIXTURES/artifact-download-http-error"
+  fixture="$RECOVERY_REPORT_FIXTURES/report.zip"
+  send_response ;;
 *) exit 1 ;;
 esac
 `

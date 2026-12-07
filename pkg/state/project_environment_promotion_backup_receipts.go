@@ -26,8 +26,12 @@ func insertProjectEnvironmentPromotionBackupReceipt(ctx context.Context, db sqlc
 }
 
 func (s *PgStore) ProjectEnvironmentPromotionBackupReceipt(ctx context.Context, accountID, projectID, promotionID string) (*api.ProjectPromotionBackupReceipt, error) {
+	return readPromotionBackupReceiptDB(ctx, s.pool, accountID, projectID, promotionID)
+}
+
+func readPromotionBackupReceiptDB(ctx context.Context, db sqlc.DBTX, accountID, projectID, promotionID string) (*api.ProjectPromotionBackupReceipt, error) {
 	var raw []byte
-	err := s.pool.QueryRow(ctx, `
+	err := db.QueryRow(ctx, `
 		select r.receipt from project_environment_promotion_backup_receipts r
 		join project_environment_promotions p on p.id=r.promotion_id
 		where p.account_id=$1 and p.project_id=$2 and p.id=$3

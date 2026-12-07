@@ -117,7 +117,7 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 	if _, err := sourceDB.Exec(ctx, "CREATE TABLE orders (id integer PRIMARY KEY, description text); INSERT INTO orders VALUES (7, 'paid')"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := catalog.Exec(ctx, "CREATE TABLE managed_postgres_databases (id uuid PRIMARY KEY, account_id uuid NOT NULL, org_id uuid NOT NULL, state text NOT NULL); CREATE TABLE project_environments (id uuid PRIMARY KEY); CREATE TABLE projects (id uuid PRIMARY KEY)"); err != nil {
+	if _, err := catalog.Exec(ctx, "CREATE TABLE managed_postgres_databases (id uuid PRIMARY KEY, account_id uuid NOT NULL, org_id uuid NOT NULL, state text NOT NULL); CREATE TABLE project_environments (id uuid PRIMARY KEY, promotion_backup_policy_revision bigint NOT NULL DEFAULT 0, promotion_backup_max_age_seconds bigint NOT NULL DEFAULT 0, promotion_backup_warn_before_seconds bigint NOT NULL DEFAULT 0); CREATE TABLE projects (id uuid PRIMARY KEY)"); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{
@@ -691,6 +691,10 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 		waitingPlan.BatchID = waitingScope.ID
 		waitingPlan.IncludeAtRisk = true
 		waitingPlan.Policy = api.ProjectPromotionBackupPolicy{Revision: 1, MaxAgeSeconds: 3600}
+		if _, err := catalog.Exec(ctx, `UPDATE project_environments SET promotion_backup_policy_revision=1,
+			promotion_backup_max_age_seconds=3600, promotion_backup_warn_before_seconds=1200 WHERE id=$1`, environment); err != nil {
+			t.Fatal(err)
+		}
 		waitingPlan.Databases = append([]api.ProjectEnvironmentBackupBatchDatabase(nil), preview.Databases...)
 		reviewedExpiry := time.Now().Add(15 * time.Minute)
 		waitingPlan.Databases[0].FreshUntil = &reviewedExpiry
@@ -743,6 +747,10 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 				t.Fatalf("skipped items did not advance or complete in order: %v", err)
 			}
 		}
+		progress := batchSchedules.DescribeBackupBatchProgress(ctx, waitingScope, readWaiting())
+		if progress.VerifiedDatabases != 0 || progress.SatisfiedDatabases != 2 || progress.EstimateStatus != "complete" {
+			t.Fatalf("satisfied items are missing from completion progress: %+v", progress)
+		}
 		var refreshes int
 		if err := catalog.QueryRow(ctx, "SELECT count(*) FROM native_postgres_backup_refreshes WHERE batch_id=$1", waitingScope.ID).Scan(&refreshes); err != nil || refreshes != 0 {
 			t.Fatalf("skipped batch reserved unexpected refreshes: %d, %v", refreshes, err)
@@ -753,6 +761,39 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 		}
 		if err := sqlc.New().PruneNativePostgresBackupRefreshes(ctx, catalog); err != nil || read().Items[0].Refresh == nil || read().Items[1].Refresh == nil {
 			t.Fatalf("retained batch lost its child receipts: %v", err)
+		}
+
+		stillAtRisk := waitingScope
+		stillAtRisk.ID = uuid.NewString()
+		stillAtRiskPlan := waitingPlan
+		stillAtRiskPlan.BatchID = stillAtRisk.ID
+		now := time.Now().UTC()
+		reviewedExpiry = now.Add(5 * time.Minute)
+		if _, err := catalog.Exec(ctx, `UPDATE native_postgres_backup_verifications
+			SET captured_at=$2 WHERE database_id=$1 AND state='passed'`, database, now.Add(-45*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := catalog.Exec(ctx, `UPDATE native_postgres_backup_schedules SET next_run_at=$2, retry_at=$2 WHERE database_id=$1`,
+			database, now.Add(2*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := catalog.Exec(ctx, "UPDATE native_postgres_exports SET expires_at=clock_timestamp()"); err != nil {
+			t.Fatal(err)
+		}
+		if err := batchSchedules.CreateBackupBatch(ctx, stillAtRisk, stillAtRiskPlan, fingerprint, nil); err != nil {
+			t.Fatal(err)
+		}
+		queued, _, err := batchSchedules.GetBackupBatch(ctx, stillAtRisk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		item := queued.Items[0]
+		if err := batchSchedules.StartBackupBatchItem(ctx, stillAtRisk, owner, item.DatabaseID, item.OperationID, stillAtRiskPlan.Databases[0].Plan.PlanDigest); err != nil {
+			t.Fatal(err)
+		}
+		active, _, err := batchSchedules.GetBackupBatch(ctx, stillAtRisk)
+		if err != nil || active.Items[0].SatisfiedByVerificationID != "" || active.Items[0].Refresh == nil {
+			t.Fatalf("newer verification still fell within the warning window before the next run. Expected a refresh: %+v (%v)", active, err)
 		}
 	})
 

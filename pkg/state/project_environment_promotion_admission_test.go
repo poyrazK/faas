@@ -58,7 +58,7 @@ func dispatchAdmission(t *testing.T, store Store, p ProjectEnvironmentPromotion,
 	return next
 }
 func testPromotionAdmission(t *testing.T, factory func(*testing.T) Store) {
-	for _, scenario := range []string{"low_load", "dispatch", "source_env", "destination_env", "source_graph", "destination_graph", "retention", "destination_secret", "config_version", "source_flags", "target_flags", "migration_abort", "migration_dispatch", "abort_changed_intent", "queue_full_approval", "fifo", "stale_owner", "expired"} {
+	for _, scenario := range []string{"low_load", "dispatch", "source_env", "destination_env", "source_graph", "destination_graph", "retention", "destination_secret", "config_version", "source_flags", "target_flags", "migration_abort", "migration_dispatch", "migration_backup_policy_enabled", "backup_policy_changed_and_disabled", "abort_changed_intent", "queue_full_approval", "fifo", "stale_owner", "expired"} {
 		t.Run(scenario, func(t *testing.T) {
 			store := factory(t)
 			ctx := t.Context()
@@ -166,6 +166,20 @@ func testPromotionAdmission(t *testing.T, factory func(*testing.T) Store) {
 				return
 			}
 			switch scenario {
+			case "migration_backup_policy_enabled", "backup_policy_changed_and_disabled":
+				protected, maxAge := true, int64(86400)
+				env, err := store.UpdateProjectEnvironmentProtectionSettings(ctx, f.account.ID, f.project.ID, "production", ProjectEnvironmentProtectionUpdate{
+					Protected: &protected, BackupMaxAgeSeconds: &maxAge,
+				})
+				requirePromotionSnapshot(t, err)
+				if env.PromotionBackupPolicyRevision == 0 || env.PromotionBackupMaxAgeSeconds != maxAge {
+					t.Fatalf("backup policy did not enable: %+v", env)
+				}
+				if scenario == "backup_policy_changed_and_disabled" {
+					disabled := int64(0)
+					_, err := store.UpdateProjectEnvironmentProtectionSettings(ctx, f.account.ID, f.project.ID, "production", ProjectEnvironmentProtectionUpdate{BackupMaxAgeSeconds: &disabled})
+					requirePromotionSnapshot(t, err)
+				}
 			case "destination_secret":
 				changePromotionSecret(t, f)
 			case "config_version":
@@ -236,6 +250,10 @@ func testPromotionAdmission(t *testing.T, factory func(*testing.T) Store) {
 				f.prepare(t)
 			} else if next.Phase != "conflicted" || next.Admission.Reason != "intent_changed" || next.Admission.StartedAt != nil {
 				t.Fatalf("changed intent started: %+v", next)
+			}
+			if (scenario == "migration_backup_policy_enabled" || scenario == "backup_policy_changed_and_disabled") &&
+				!strings.Contains(next.Message, "backup policy changed") {
+				t.Fatalf("policy conflict did not explain the required approval: %+v", next)
 			}
 		})
 	}
