@@ -563,7 +563,11 @@ jobs:
     # large-package builds for PRs.
     # Cold native fixtures and large-package builds can exceed 20 minutes.
     # Use main's budget on PRs too; the Go test deadlines below stay bounded.
-    timeout-minutes: 50
+    # 65, not 50: a change touching ~90 packages (PR #8399, 2026-12-05) put
+    # 41-45 minutes of fixtures and -race suites on the apidserver shard
+    # before its related batch (about 7 minutes of build, then up to 150
+    # tests), three times in a row. The limit is spent only when used.
+    timeout-minutes: 65
     strategy:
       fail-fast: false
       matrix:
