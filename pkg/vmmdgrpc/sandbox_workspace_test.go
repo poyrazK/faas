@@ -142,7 +142,7 @@ func newWorkspaceClient(t *testing.T, vmm vmmdgrpc.VmmdAPI, store storage.Storag
 
 // agentdSide answers persist events on a session stream as agentd would:
 // grant, then record when record is true.
-func agentdSide(t *testing.T, stream vmmdpb.Vmmd_RunSandboxClient, grant *vmmdpb.RunSandboxPersistGrant, record bool) <-chan *vmmdpb.RunSandboxPersistDone {
+func agentdSide(t *testing.T, stream vmmdpb.Vmmd_RunSandboxClient, grant *vmmdpb.RunSandboxPersistGrant, record, acknowledge bool) <-chan *vmmdpb.RunSandboxPersistDone {
 	t.Helper()
 	done := make(chan *vmmdpb.RunSandboxPersistDone, 1)
 	go func() {
@@ -159,6 +159,10 @@ func agentdSide(t *testing.T, stream vmmdpb.Vmmd_RunSandboxClient, grant *vmmdpb
 			case ev.GetPersistDone() != nil:
 				d := ev.GetPersistDone()
 				done <- d
+				if !acknowledge {
+					_ = stream.CloseSend()
+					return
+				}
 				_ = stream.Send(&vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_PersistRecorded{PersistRecorded: &vmmdpb.RunSandboxPersistRecorded{
 					RequestId: d.GetRequestId(), Recorded: record && !d.GetFailed()}}})
 			}
@@ -185,7 +189,7 @@ func TestPersistWritesTheReservedKeyAndWaitsForTheRecord(t *testing.T) {
 	vmm := &workspaceVMM{sandboxRunVMM: newSandboxRunVMM()}
 	cli := newWorkspaceClient(t, vmm, store)
 	stream := bootSandbox(t, cli)
-	done := agentdSide(t, stream, granted(), true)
+	done := agentdSide(t, stream, granted(), true, true)
 	const attempt = "aede3637-862c-4a4d-bbc9-28036dde34e7"
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -212,6 +216,27 @@ func TestPersistWritesTheReservedKeyAndWaitsForTheRecord(t *testing.T) {
 	}
 }
 
+func TestPersistKeepsArchiveWhenRecordAcknowledgmentIsLost(t *testing.T) {
+	store := &memStorage{blob: map[string][]byte{}}
+	cli := newWorkspaceClient(t, &workspaceVMM{sandboxRunVMM: newSandboxRunVMM()}, store)
+	stream := bootSandbox(t, cli)
+	done := agentdSide(t, stream, granted(), true, false)
+	if _, err := persist(t, cli, "src"); err == nil {
+		t.Fatal("the persist should not report success without its acknowledgment")
+	}
+	select {
+	case report := <-done:
+		if report.GetFailed() {
+			t.Fatalf("the archive was not written: %v", report)
+		}
+	default:
+		t.Fatal("agentd did not receive the record")
+	}
+	if got := store.keys()[snapshotKey]; got != workspaceArchive {
+		t.Fatalf("the unanswered record lost its archive: %q", got)
+	}
+}
+
 func TestPersistRefusalsLeaveNoArchive(t *testing.T) {
 	limit, err := json.Marshal(api.ErrAgentLimit(api.PlanPro, "SandboxSnapshotBytesPerAccount", 10, 12))
 	if err != nil {
@@ -231,7 +256,7 @@ func TestPersistRefusalsLeaveNoArchive(t *testing.T) {
 		store := &memStorage{blob: map[string][]byte{}}
 		cli := newWorkspaceClient(t, &workspaceVMM{sandboxRunVMM: newSandboxRunVMM()}, store)
 		stream := bootSandbox(t, cli)
-		done := agentdSide(t, stream, tc.grant, tc.record)
+		done := agentdSide(t, stream, tc.grant, tc.record, true)
 		_, err := persist(t, cli, tc.path)
 		p, _ := grpcerr.FromStatus(err)
 		if err == nil || p == nil || p.Code != tc.code {

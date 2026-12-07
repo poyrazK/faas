@@ -11,6 +11,7 @@ const rerunSandboxJobFromWorkspaceTool = "gregale_rerun_sandbox_job_from_workspa
 type rerunSandboxJobFromWorkspaceArgs struct {
 	JobID          string `json:"job_id" jsonschema:"ID of the job whose command, build and report settings to reuse"`
 	IdempotencyKey string `json:"idempotency_key" jsonschema:"New key for this edited run. Reuse it to retry the same capture and submission"`
+	RetryFailed    bool   `json:"retry_failed,omitempty" jsonschema:"Retry a failed workspace capture with this same key"`
 	api.SandboxJobWorkspaceRerunRequest
 }
 
@@ -24,7 +25,11 @@ func (m *management) rerunSandboxJobFromWorkspace(ctx context.Context, a rerunSa
 	if prob := a.SandboxJobWorkspaceRerunRequest.Normalize(); prob != nil {
 		return nil, invalid("invalid_argument", prob.Detail)
 	}
-	job, pending, err := m.client.TryRerunSandboxJobFromWorkspace(ctx, a.JobID, a.IdempotencyKey, a.SandboxJobWorkspaceRerunRequest)
+	rerun := m.client.TryRerunSandboxJobFromWorkspace
+	if a.RetryFailed {
+		rerun = m.client.RetrySandboxJobFromWorkspace
+	}
+	job, pending, err := rerun(ctx, a.JobID, a.IdempotencyKey, a.SandboxJobWorkspaceRerunRequest)
 	if pending {
 		return map[string]any{"capture_pending": true, "idempotency_key": a.IdempotencyKey}, nil
 	}

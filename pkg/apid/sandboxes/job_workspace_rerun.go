@@ -113,8 +113,11 @@ func (h *Handler) captureJobWorkspace(r *http.Request, acct state.Account, origi
 	defer cancel()
 	captureKey := workspaceCaptureKey(origin, key)
 	reservation, err := h.WorkspaceCaptures.ReserveIdempotentRequest(ctx, acct.ID, captureKey, nil, 2*api.SandboxWorkspaceCaptureTimeout)
-	if err != nil || reservation.InFlight {
+	if err != nil {
 		return "", err
+	}
+	if reservation.InFlight {
+		return "", workspaceCaptureBusy("the workspace capture is being admitted; retry with the same key")
 	}
 	if !reservation.Reserved {
 		receipt, err := readWorkspaceCapture(reservation.Status, reservation.Body, req)

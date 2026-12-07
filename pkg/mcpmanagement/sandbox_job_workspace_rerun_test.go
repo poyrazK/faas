@@ -32,10 +32,21 @@ func TestSandboxJobMCPRerunsEditedWorkspace(t *testing.T) {
 			if r.Header.Get("Prefer") != api.SandboxWorkspaceCapturePreference {
 				t.Error("workspace capture did not request a pending response")
 			}
-			if request == 1 {
+			switch request {
+			case 1:
 				w.WriteHeader(http.StatusAccepted)
 				_ = json.NewEncoder(w).Encode(api.CaptureSandboxJobWorkspaceResponse{Pending: true})
 				return
+			case 2:
+				if r.URL.Query().Get(api.SandboxWorkspaceCapturePollParam) != "1" {
+					t.Error("checking an existing capture did not use poll mode")
+				}
+				api.WriteProblem(w, api.ErrCapacity("the workspace worker lost its connection"))
+				return
+			case 3:
+				if r.URL.Query().Has(api.SandboxWorkspaceCapturePollParam) {
+					t.Error("an explicit retry polled the failed capture instead of restarting it")
+				}
 			}
 			_ = json.NewEncoder(w).Encode(api.CaptureSandboxJobWorkspaceResponse{SnapshotID: snapshot})
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/sandbox-jobs/"+origin+"/rerun-workspace":
@@ -66,10 +77,15 @@ func TestSandboxJobMCPRerunsEditedWorkspace(t *testing.T) {
 		stringField(t, result, "idempotency_key") != key || requests.Load() != 1 {
 		t.Fatalf("pending capture returned %v, %d requests", result, requests.Load())
 	}
+	result = callTool(t, ctx, cs, rerunSandboxJobFromWorkspaceTool, args, true)
+	if code := toolCode(t, result); code != api.CodeCapacity || requests.Load() != 2 {
+		t.Fatalf("failed capture returned %v, %d requests", result, requests.Load())
+	}
+	args["retry_failed"] = true
 	result = callTool(t, ctx, cs, rerunSandboxJobFromWorkspaceTool, args, false)
 	var source api.SandboxSnapshot
 	if stringField(t, result, "id") != "new-job" || stringField(t, result, "rerun_of") != origin ||
-		json.Unmarshal(result["source_snapshot"], &source) != nil || source.ID != snapshot || requests.Load() != 3 {
+		json.Unmarshal(result["source_snapshot"], &source) != nil || source.ID != snapshot || requests.Load() != 4 {
 		t.Fatalf("workspace rerun returned %v, %d requests", result, requests.Load())
 	}
 }

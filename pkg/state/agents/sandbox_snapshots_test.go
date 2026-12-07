@@ -71,6 +71,24 @@ func TestSandboxSnapshotQuotaAndCompletion(t *testing.T) {
 	if err := s.RequestSandboxSnapshotDelete(ctx, other, first.ID); !errors.Is(err, agents.ErrNotFound) {
 		t.Fatalf("another account deleted it: %v", err)
 	}
+	if marked, err := s.RequestPendingSandboxWorkspaceCaptureDelete(ctx, got); err != nil || marked {
+		t.Fatalf("conditional deletion marked a ready snapshot: %v, %v", marked, err)
+	}
+	pending, err := s.SandboxSnapshot(ctx, account, second.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replaced := pending
+	replaced.CreatedAt = replaced.CreatedAt.Add(-time.Second)
+	if marked, err := s.RequestPendingSandboxWorkspaceCaptureDelete(ctx, replaced); err != nil || marked {
+		t.Fatalf("conditional deletion marked a replacement: %v, %v", marked, err)
+	}
+	if marked, err := s.RequestPendingSandboxWorkspaceCaptureDelete(ctx, pending); err != nil || !marked {
+		t.Fatalf("conditional deletion did not fence the pending snapshot: %v, %v", marked, err)
+	}
+	if err := s.CompleteSandboxSnapshot(ctx, pending.ID, 100, digest); !errors.Is(err, agents.ErrSnapshotUnavailable) {
+		t.Fatalf("a fenced reservation completed: %v", err)
+	}
 }
 
 func TestSandboxFromASnapshot(t *testing.T) {

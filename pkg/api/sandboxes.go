@@ -228,6 +228,7 @@ const (
 	// CodeSandboxWorkspaceUnavailable: a session's persisted workspace could
 	// not be unpacked when it booted, or a persist could not be recorded.
 	CodeSandboxWorkspaceUnavailable = "sandbox_workspace_unavailable"
+	CodeSandboxWorkspaceCaptureBusy = "sandbox_workspace_capture_busy"
 	// CodeSandboxEgressProxyUnavailable: the node could not send a session
 	// through its customer egress proxy (ADR-20261202083459 §3); the session
 	// ends rather than waiting for a node that can.

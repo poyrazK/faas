@@ -7393,6 +7393,34 @@ func (q *Queries) RequestPendingSandboxSourceDelete(ctx context.Context, db DBTX
 	return result.RowsAffected(), nil
 }
 
+const requestPendingSandboxWorkspaceCaptureDelete = `-- name: RequestPendingSandboxWorkspaceCaptureDelete :execrows
+UPDATE sandbox_workspace_snapshots SET delete_requested_at=now()
+ WHERE id=$1::text::uuid AND account_id=$2::text::uuid
+   AND sandbox_id=$3::text::uuid AND created_at=$4::timestamptz
+   AND state='pending' AND delete_requested_at IS NULL
+`
+
+type RequestPendingSandboxWorkspaceCaptureDeleteParams struct {
+	SnapshotID string
+	AccountID  string
+	SandboxID  string
+	CreatedAt  pgtype.Timestamptz
+}
+
+// A capture can only discard the exact pending reservation it inspected.
+func (q *Queries) RequestPendingSandboxWorkspaceCaptureDelete(ctx context.Context, db DBTX, arg RequestPendingSandboxWorkspaceCaptureDeleteParams) (int64, error) {
+	result, err := db.Exec(ctx, requestPendingSandboxWorkspaceCaptureDelete,
+		arg.SnapshotID,
+		arg.AccountID,
+		arg.SandboxID,
+		arg.CreatedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const requestSandboxBrowserProfileDelete = `-- name: RequestSandboxBrowserProfileDelete :execrows
 UPDATE sandbox_browser_profiles SET delete_requested_at=coalesce(delete_requested_at, now()), updated_at=now()
  WHERE id=$1::text::uuid

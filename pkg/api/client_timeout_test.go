@@ -294,6 +294,11 @@ func TestSandboxArchiveResumesAfterTruncatedBody(t *testing.T) {
 				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Accept-Ranges": {"bytes"}},
 					Body: io.NopCloser(strings.NewReader(full[:4])), ContentLength: int64(len(full))}, nil
 			case 2:
+				if r.Header.Get("Range") != "bytes=4-9" {
+					t.Errorf("unexpected first resume: %v", r.Header)
+				}
+				return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody}, nil
+			case 3:
 				if r.Header.Get("Range") != "bytes=4-9" || r.Header.Get("If-Range") != `"fixture-digest"` {
 					t.Errorf("unexpected resume headers: %v", r.Header)
 				}
@@ -314,7 +319,7 @@ func TestSandboxArchiveResumesAfterTruncatedBody(t *testing.T) {
 	}
 	defer body.Close()
 	got, err := io.ReadAll(body)
-	if err != nil || string(got) != full || calls != 2 {
+	if err != nil || string(got) != full || calls != 3 {
 		t.Fatalf("resumed body = %q, %v, %d requests", got, err, calls)
 	}
 	if api.SandboxArchiveDownloadTimeout(20<<30) <= api.SandboxDataTimeout ||

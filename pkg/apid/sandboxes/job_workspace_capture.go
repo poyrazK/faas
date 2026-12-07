@@ -14,35 +14,56 @@ import (
 
 const workspaceCapturePollInterval = time.Second
 
+const workspaceCaptureDispatchGrace = time.Minute
+
+func workspaceCaptureDispatchLease() time.Duration {
+	return api.SandboxWorkspacePersistTimeout() + workspaceCaptureDispatchGrace
+}
+
+func workspaceCaptureBusy(detail string) *api.Problem {
+	return api.NewProblem(http.StatusServiceUnavailable, api.CodeSandboxWorkspaceCaptureBusy, "Workspace capture unavailable", detail).
+		WithHeader("Retry-After", "2")
+}
+
 func (h *Handler) advanceWorkspaceCapture(ctx context.Context, acct state.Account, receipt workspaceCaptureReceipt, retry bool) (string, error) {
-	// Receipts written by older APID versions already refer to a finished
-	// snapshot. New receipts are written before the snapshot exists.
 	if receipt.AttemptID == "" {
 		return receipt.SnapshotID, nil
 	}
-	known, ready, err := h.workspaceCaptureSnapshot(ctx, acct.ID, receipt)
+	snap, err := h.workspaceCaptureSnapshot(ctx, acct.ID, receipt)
 	if err != nil {
 		return "", err
 	}
-	if ready != "" {
+	if snap.State == agentstore.SandboxSnapshotReady {
 		return h.completeWorkspaceCapture(ctx, acct.ID, receipt)
 	}
-	if known {
-		return "", nil
-	}
 	if _, _, err := h.WorkspaceCaptures.GetIdempotent(ctx, acct.ID, workspaceCaptureCompletionKey(receipt)); err == nil {
-		// The original capture was completed and later deleted. A replay
-		// never replaces it with a new copy of the live workspace.
 		return "", agentstore.ErrSnapshotUnavailable
 	} else if !errors.Is(err, state.ErrNotFound) {
 		return "", err
+	}
+
+	dispatchKey := "sandbox workspace dispatch\n" + receipt.AttemptID
+	dispatch, err := h.workspaceCaptureDispatch(ctx, acct.ID, dispatchKey)
+	if err != nil {
+		return "", err
+	}
+	if snap.State == agentstore.SandboxSnapshotPending {
+		return "", h.checkPendingWorkspaceCapture(ctx, snap, dispatch)
+	}
+	if dispatch.Failure == nil && h.now().Before(dispatch.ActiveUntil) {
+		return "", nil
+	}
+	if dispatch.Failure != nil && !retry {
+		return "", dispatch.Failure
 	}
 
 	h.captureSlotsOnce.Do(func() { h.captureSlots = make(chan struct{}, 3) })
 	select {
 	case h.captureSlots <- struct{}{}:
 	default:
-		return "", nil
+		// A receipt reserves the key, not a worker. Never tell callers to
+		// wait on work this replica has not accepted.
+		return "", workspaceCaptureBusy("all workspace capture workers are busy; retry with the same key")
 	}
 	started := false
 	defer func() {
@@ -51,45 +72,137 @@ func (h *Handler) advanceWorkspaceCapture(ctx context.Context, acct state.Accoun
 		}
 	}()
 
-	// Take a separate cross-replica dispatch reservation. Its takeover
-	// window exceeds the remote deadline, including time to record failure.
-	dispatchKey := "sandbox workspace dispatch\n" + receipt.AttemptID
-	lease := api.SandboxWorkspacePersistTimeout() + time.Minute
-	dispatch, err := h.WorkspaceCaptures.ReserveIdempotentRequest(ctx, acct.ID, dispatchKey, nil, lease)
-	if err != nil || dispatch.InFlight {
+	// The same reservation holds the active marker or the last outcome.
+	// A successful compare-and-swap is required before redispatch.
+	reservation, err := h.WorkspaceCaptures.ReserveIdempotentRequest(ctx, acct.ID, dispatchKey, nil, workspaceCaptureDispatchLease())
+	if err != nil {
 		return "", err
 	}
-	if !dispatch.Reserved {
-		if !retry {
-			var failure api.Problem
-			if json.Unmarshal(dispatch.Body, &failure) != nil || failure.Status < 400 {
-				return "", api.ErrCapacity("the workspace capture outcome is unavailable")
-			}
-			return "", &failure
-		}
-		reclaimed, err := h.WorkspaceCaptures.ReclaimIdempotent(ctx, acct.ID, dispatchKey, dispatch.Status, dispatch.Body)
-		if err != nil || !reclaimed {
+	if reservation.InFlight {
+		return "", workspaceCaptureBusy("the workspace capture is being admitted; retry with the same key")
+	}
+	if !reservation.Reserved {
+		dispatch, err = readWorkspaceCaptureDispatch(reservation.Status, reservation.Body)
+		if err != nil {
 			return "", err
+		}
+		if dispatch.Failure == nil && h.now().Before(dispatch.ActiveUntil) {
+			return "", nil
+		}
+		if dispatch.Failure != nil && !retry {
+			return "", dispatch.Failure
+		}
+		reclaimed, err := h.WorkspaceCaptures.ReclaimIdempotent(ctx, acct.ID, dispatchKey, reservation.Status, reservation.Body)
+		if err != nil {
+			return "", err
+		}
+		if !reclaimed {
+			return "", workspaceCaptureBusy("another request is retrying the workspace capture; retry with the same key")
 		}
 	}
 
-	// Another worker may have recorded the snapshot just before takeover.
-	known, ready, err = h.workspaceCaptureSnapshot(ctx, acct.ID, receipt)
-	if err != nil || known {
+	// Recheck after taking ownership. A former worker may have recorded
+	// the snapshot just before this request claimed the dispatch.
+	snap, err = h.workspaceCaptureSnapshot(ctx, acct.ID, receipt)
+	if err != nil || snap.ID != "" {
 		h.releaseWorkspaceCapture(ctx, acct.ID, dispatchKey)
-		if ready != "" {
+		if snap.State == agentstore.SandboxSnapshotReady {
 			return h.completeWorkspaceCapture(ctx, acct.ID, receipt)
 		}
-		return "", err
+		if err != nil {
+			return "", err
+		}
+		return "", h.checkPendingWorkspaceCapture(ctx, snap, dispatch)
 	}
 	token, err := h.workspaceCaptureToken(ctx, acct, receipt.Request.SandboxJobWorkspaceSource)
 	if err != nil {
 		h.releaseWorkspaceCapture(ctx, acct.ID, dispatchKey)
 		return "", err
 	}
+
+	active := workspaceCaptureDispatch{ActiveUntil: h.now().Add(workspaceCaptureDispatchLease())}
+	marker, err := json.Marshal(active)
+	if err != nil {
+		h.releaseWorkspaceCapture(ctx, acct.ID, dispatchKey)
+		return "", err
+	}
+	markerErr := h.WorkspaceCaptures.PutIdempotent(ctx, acct.ID, dispatchKey, http.StatusAccepted, marker)
+	// Even an interrupted marker write may have committed. Start the
+	// claimed worker so a possibly visible active marker reflects real work.
 	started = true
-	go h.runWorkspaceCapture(context.WithoutCancel(ctx), acct, receipt, dispatchKey, token)
-	return "", nil
+	go h.runWorkspaceCapture(context.WithoutCancel(ctx), acct, receipt, dispatchKey, token, active)
+	return "", markerErr
+}
+
+type workspaceCaptureDispatch struct {
+	ActiveUntil time.Time    `json:"active_until"`
+	Failure     *api.Problem `json:"failure,omitempty"`
+}
+
+func readWorkspaceCaptureDispatch(status int, body []byte) (workspaceCaptureDispatch, error) {
+	var dispatch workspaceCaptureDispatch
+	if err := json.Unmarshal(body, &dispatch); err != nil {
+		return dispatch, err
+	}
+	if status == http.StatusAccepted && !dispatch.ActiveUntil.IsZero() {
+		return dispatch, nil
+	}
+	if status >= 400 {
+		if dispatch.Failure == nil {
+			// Outcomes from older dispatchers stored the problem directly.
+			var failure api.Problem
+			if json.Unmarshal(body, &failure) == nil && failure.Status >= 400 {
+				dispatch.Failure = &failure
+			}
+		}
+		if dispatch.Failure != nil && dispatch.Failure.Status >= 400 {
+			return dispatch, nil
+		}
+	}
+	return dispatch, api.ErrCapacity("the workspace capture outcome is unavailable")
+}
+
+func (h *Handler) workspaceCaptureDispatch(ctx context.Context, account, key string) (workspaceCaptureDispatch, error) {
+	status, body, err := h.WorkspaceCaptures.GetIdempotent(ctx, account, key)
+	if errors.Is(err, state.ErrNotFound) {
+		return workspaceCaptureDispatch{}, nil
+	}
+	if err != nil {
+		return workspaceCaptureDispatch{}, err
+	}
+	return readWorkspaceCaptureDispatch(status, body)
+}
+
+type pendingWorkspaceCaptureStore interface {
+	RequestPendingSandboxWorkspaceCaptureDelete(context.Context, agentstore.SandboxSnapshot) (bool, error)
+}
+
+func (h *Handler) checkPendingWorkspaceCapture(ctx context.Context, snap agentstore.SandboxSnapshot, dispatch workspaceCaptureDispatch) error {
+	if snap.DeleteRequestedAt != nil {
+		return workspaceCaptureBusy("an interrupted workspace capture is being cleaned up; retry with the same key")
+	}
+	activeUntil := dispatch.ActiveUntil
+	if activeUntil.IsZero() {
+		// Older dispatchers only left a snapshot reservation.
+		activeUntil = snap.CreatedAt.Add(workspaceCaptureDispatchLease())
+	}
+	if h.now().Before(activeUntil) {
+		if dispatch.Failure != nil {
+			return dispatch.Failure
+		}
+		return nil
+	}
+
+	// The remote write deadline, including the grace window, has elapsed.
+	// Fence only this pending reservation, never a snapshot that became ready.
+	store, ok := h.Store.(pendingWorkspaceCaptureStore)
+	if !ok {
+		return api.ErrCapacity("the interrupted workspace capture cannot be retired on this control plane")
+	}
+	if _, err := store.RequestPendingSandboxWorkspaceCaptureDelete(ctx, snap); err != nil {
+		return err
+	}
+	return workspaceCaptureBusy("an interrupted workspace capture is being cleaned up; retry with the same key")
 }
 
 func workspaceCaptureCompletionKey(receipt workspaceCaptureReceipt) string {
@@ -103,24 +216,22 @@ func (h *Handler) completeWorkspaceCapture(ctx context.Context, account string, 
 	return receipt.SnapshotID, nil
 }
 
-func (h *Handler) workspaceCaptureSnapshot(ctx context.Context, account string, receipt workspaceCaptureReceipt) (known bool, ready string, err error) {
+func (h *Handler) workspaceCaptureSnapshot(ctx context.Context, account string, receipt workspaceCaptureReceipt) (agentstore.SandboxSnapshot, error) {
 	snap, err := h.Store.SandboxSnapshot(ctx, account, receipt.SnapshotID)
 	if errors.Is(err, agentstore.ErrNotFound) {
-		return false, "", nil
+		return agentstore.SandboxSnapshot{}, nil
 	}
 	if err != nil {
-		return false, "", err
+		return agentstore.SandboxSnapshot{}, err
 	}
-	if snap.SandboxID != receipt.Request.SandboxID || snap.DeleteRequestedAt != nil || !h.now().Before(snap.ExpiresAt) {
-		return true, "", agentstore.ErrSnapshotUnavailable
+	if snap.SandboxID != receipt.Request.SandboxID || !h.now().Before(snap.ExpiresAt) ||
+		(snap.State != agentstore.SandboxSnapshotPending && snap.DeleteRequestedAt != nil) {
+		return agentstore.SandboxSnapshot{}, agentstore.ErrSnapshotUnavailable
 	}
-	if snap.State != agentstore.SandboxSnapshotReady {
-		return true, "", nil
-	}
-	return true, snap.ID, nil
+	return snap, nil
 }
 
-func (h *Handler) runWorkspaceCapture(parent context.Context, acct state.Account, receipt workspaceCaptureReceipt, dispatchKey, token string) {
+func (h *Handler) runWorkspaceCapture(parent context.Context, acct state.Account, receipt workspaceCaptureReceipt, dispatchKey, token string, dispatch workspaceCaptureDispatch) {
 	defer func() { <-h.captureSlots }()
 	ctx, cancel := context.WithTimeout(parent, api.SandboxWorkspacePersistTimeout())
 	defer cancel()
@@ -149,8 +260,8 @@ func (h *Handler) runWorkspaceCapture(parent context.Context, acct state.Account
 	if errors.As(err, &remote) {
 		err = &remote.Problem
 	}
-	failure := h.sandboxJobProblem(acct, err)
-	if body, marshalErr := json.Marshal(failure); marshalErr == nil {
-		_ = h.WorkspaceCaptures.PutIdempotent(save, acct.ID, dispatchKey, failure.Status, body)
+	dispatch.Failure = h.sandboxJobProblem(acct, err)
+	if body, marshalErr := json.Marshal(dispatch); marshalErr == nil {
+		_ = h.WorkspaceCaptures.PutIdempotent(save, acct.ID, dispatchKey, dispatch.Failure.Status, body)
 	}
 }

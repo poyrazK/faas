@@ -105,6 +105,11 @@ func (s *Sandboxes) recordPersist(ctx context.Context, ss *session, done *schedd
 		err := s.store.CompleteSandboxSnapshot(ctx, id, done.GetBytes(), done.GetSha256())
 		if err != nil {
 			s.log.Warn("agentd: record sandbox snapshot failed", "sandbox_id", ss.claim.ID, "snapshot_id", id, "err", err)
+			if !errors.Is(err, agentstore.ErrSnapshotUnavailable) {
+				// An interrupted database call can have committed. A
+				// negative acknowledgment would let vmmd delete its blob.
+				return
+			}
 		} else {
 			recorded = true
 			s.log.Info("agentd: sandbox workspace persisted", "sandbox_id", ss.claim.ID, "snapshot_id", id, "bytes", done.GetBytes())

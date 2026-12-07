@@ -163,7 +163,6 @@ func (r *sandboxArchiveReader) Read(p []byte) (int, error) {
 		if err == nil || r.retries == 0 || r.offset == 0 || r.offset >= r.link.Bytes || r.ctx.Err() != nil {
 			return n, err
 		}
-		r.retries--
 		if resumeErr := r.resume(body); resumeErr != nil {
 			return n, errors.Join(err, resumeErr)
 		}
@@ -195,6 +194,37 @@ func (r *sandboxArchiveReader) resume(previous io.ReadCloser) error {
 	r.body = http.NoBody
 	r.mu.Unlock()
 	_ = previous.Close()
+	for r.retries > 0 {
+		r.retries--
+		err := r.openRemaining()
+		if err == nil {
+			return nil
+		}
+		if r.retries == 0 || r.ctx.Err() != nil || !(TransientReadError(err) || errors.Is(err, errArchiveDownloadTransport)) {
+			return err
+		}
+		now := time.Now()
+		retryAt := RetryAfterAt(err, now)
+		var problem *APIError
+		if errors.As(err, &problem) && problem.Problem.Status == http.StatusTooManyRequests && retryAt.IsZero() {
+			return err
+		}
+		delay := max(250*time.Millisecond, retryAt.Sub(now))
+		if delay > maxReadRetryDelay {
+			return err
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-r.ctx.Done():
+			timer.Stop()
+			return r.ctx.Err()
+		case <-timer.C:
+		}
+	}
+	return io.ErrUnexpectedEOF
+}
+
+func (r *sandboxArchiveReader) openRemaining() error {
 	if !r.link.ExpiresAt.IsZero() && time.Now().After(r.link.ExpiresAt) && r.client.token != "" {
 		link, err := r.client.CreateSandboxArchiveLink(r.ctx, r.link.SnapshotID)
 		if err != nil {
@@ -232,6 +262,10 @@ func (c *Client) OpenSandboxArchiveFrom(ctx context.Context, link SandboxArchive
 	return resp.Body, nil
 }
 
+// Keep transport failures distinguishable without exposing the signed URL
+// that can appear in the underlying HTTP error.
+var errArchiveDownloadTransport = errors.New("could not reach the sandbox archive download")
+
 func (c *Client) openSandboxArchive(ctx context.Context, link SandboxArchiveLink, offset int64) (*http.Response, error) {
 	u, err := ValidateSandboxArchiveLink(link)
 	if err != nil {
@@ -264,7 +298,7 @@ func (c *Client) openSandboxArchive(ctx context.Context, link SandboxArchiveLink
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, errors.New("could not reach the sandbox archive download")
+		return nil, errArchiveDownloadTransport
 	}
 	if offset == 0 && res.StatusCode == http.StatusOK {
 		return res, nil
@@ -279,6 +313,9 @@ func (c *Client) openSandboxArchive(ctx context.Context, link SandboxArchiveLink
 		defer res.Body.Close()
 		body, err := readBoundedResponse(res, maxResponseBodyBytes)
 		if err != nil {
+			if offset > 0 && transientReadProblem(res.StatusCode, "http_error") {
+				return nil, apiErrorFromResponse(res, nil)
+			}
 			return nil, err
 		}
 		return nil, apiErrorFromResponse(res, body)

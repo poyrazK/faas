@@ -272,6 +272,16 @@ func (s *Store) RequestSandboxSnapshotDelete(ctx context.Context, accountID, id 
 	return nil
 }
 
+// RequestPendingSandboxWorkspaceCaptureDelete fences an abandoned capture
+// without deleting a snapshot that was completed or replaced concurrently.
+func (s *Store) RequestPendingSandboxWorkspaceCaptureDelete(ctx context.Context, snap SandboxSnapshot) (bool, error) {
+	rows, err := s.q.RequestPendingSandboxWorkspaceCaptureDelete(ctx, s.pool, sqlc.RequestPendingSandboxWorkspaceCaptureDeleteParams{
+		SnapshotID: snap.ID, AccountID: snap.AccountID, SandboxID: snap.SandboxID,
+		CreatedAt: pgtype.Timestamptz{Time: snap.CreatedAt, Valid: true},
+	})
+	return rows == 1, err
+}
+
 // usableSnapshot checks that a session may start from the snapshot: the
 // account's, ready, not being deleted and not past its retention.
 func (s *Store) usableSnapshot(ctx context.Context, tx pgx.Tx, accountID, id string) (requiresAppRead bool, err error) {

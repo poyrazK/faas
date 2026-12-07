@@ -1343,6 +1343,13 @@ SELECT id::text AS id,account_id::text AS account_id,sandbox_id::text AS sandbox
 UPDATE sandbox_workspace_snapshots SET delete_requested_at=coalesce(delete_requested_at, now())
  WHERE id=sqlc.arg(snapshot_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
 
+-- name: RequestPendingSandboxWorkspaceCaptureDelete :execrows
+-- A capture can only discard the exact pending reservation it inspected.
+UPDATE sandbox_workspace_snapshots SET delete_requested_at=now()
+ WHERE id=sqlc.arg(snapshot_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
+   AND sandbox_id=sqlc.arg(sandbox_id)::text::uuid AND created_at=sqlc.arg(created_at)::timestamptz
+   AND state='pending' AND delete_requested_at IS NULL;
+
 -- name: ListSweepableSandboxSnapshots :many
 -- What agentd's sweep deletes: archives past their retention, ones apid
 -- asked to delete, and reservations never completed within pending_ttl.

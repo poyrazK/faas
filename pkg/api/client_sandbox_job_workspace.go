@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"path"
@@ -77,17 +78,26 @@ const SandboxWorkspaceCapturePollParam = "poll"
 func (c *Client) RerunSandboxJobFromWorkspace(ctx context.Context, id, key string, req SandboxJobWorkspaceRerunRequest) (SandboxJob, error) {
 	ctx, cancel := context.WithTimeout(ctx, SandboxWorkspacePersistTimeout()+2*time.Minute)
 	defer cancel()
-	tick := time.NewTicker(time.Second)
-	defer tick.Stop()
-	for poll := false; ; poll = true {
+	for poll := false; ; {
 		job, pending, err := c.rerunSandboxJobFromWorkspace(ctx, id, key, req, poll)
-		if err != nil || !pending {
-			return job, err
+		delay := time.Second
+		if err != nil {
+			var problem *APIError
+			if !errors.As(err, &problem) || problem.Problem.Code != CodeSandboxWorkspaceCaptureBusy {
+				return job, err
+			}
+			now := time.Now()
+			delay = max(delay, RetryAfterAt(err, now).Sub(now))
+		} else if !pending {
+			return job, nil
 		}
+		poll = pending
+		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return SandboxJob{}, fmt.Errorf("wait for the sandbox workspace capture: %w", ctx.Err())
-		case <-tick.C:
+		case <-timer.C:
 		}
 	}
 }
@@ -96,6 +106,12 @@ func (c *Client) RerunSandboxJobFromWorkspace(ctx context.Context, id, key strin
 // Pending tells the caller to make the same request again with the same key.
 func (c *Client) TryRerunSandboxJobFromWorkspace(ctx context.Context, id, key string, req SandboxJobWorkspaceRerunRequest) (job SandboxJob, pending bool, err error) {
 	return c.rerunSandboxJobFromWorkspace(ctx, id, key, req, true)
+}
+
+// RetrySandboxJobFromWorkspace retries a failed capture with the same key
+// and returns pending if the capture has started but is still running.
+func (c *Client) RetrySandboxJobFromWorkspace(ctx context.Context, id, key string, req SandboxJobWorkspaceRerunRequest) (job SandboxJob, pending bool, err error) {
+	return c.rerunSandboxJobFromWorkspace(ctx, id, key, req, false)
 }
 
 func (c *Client) rerunSandboxJobFromWorkspace(ctx context.Context, id, key string, req SandboxJobWorkspaceRerunRequest, poll bool) (SandboxJob, bool, error) {
