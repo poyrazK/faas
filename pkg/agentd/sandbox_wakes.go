@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/volbackup"
@@ -71,10 +72,34 @@ func (w *sessionWakes) wake(id string) {
 	}
 }
 
-// ListenRequests wakes held sessions as apid records requests on them, until
-// ctx ends. Run starts it; a caller driving sessions with ClaimOnce starts it
-// itself.
+// sandboxNudgeSource is the store's session requests and new actions on one
+// subscription (ADR-20261124075005 amendment 20).
+type sandboxNudgeSource interface {
+	SandboxSessionNudges(ctx context.Context, log *slog.Logger) (<-chan agentstore.SandboxNudge, error)
+}
+
+// ListenRequests wakes held sessions as apid records requests on them, and
+// the action pump as apid records an action on a session this replica holds
+// (amendment 20), until ctx ends. Run starts it; a caller driving sessions
+// with ClaimOnce starts it itself.
 func (s *Sandboxes) ListenRequests(ctx context.Context) {
+	if src, ok := s.store.(sandboxNudgeSource); ok {
+		nudges, err := src.SandboxSessionNudges(ctx, s.log)
+		if err != nil {
+			s.log.Warn("agentd: sandbox requests and actions arrive on renewals and ticks only", "err", err)
+			return
+		}
+		for n := range nudges {
+			if n.Channel == db.NotifySandboxActionCreated {
+				if s.actions.holds(n.SessionID) {
+					s.actions.actionEnded(s.now())
+				}
+				continue
+			}
+			s.wakes.wake(n.SessionID)
+		}
+		return
+	}
 	src, ok := s.store.(sandboxRequestSource)
 	if !ok {
 		return

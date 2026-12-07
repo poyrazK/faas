@@ -86,6 +86,14 @@ func (a *sandboxActions) hot(now time.Time) bool {
 	return now.Sub(time.Unix(0, a.active.Load())) < sandboxActionHot
 }
 
+// holds reports whether the replica holds session id.
+func (a *sandboxActions) holds(id string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	_, ok := a.sessions[id]
+	return ok
+}
+
 // actionEnded wakes the pump; a wake already waiting covers this one.
 func (a *sandboxActions) actionEnded(now time.Time) {
 	a.touch(now)

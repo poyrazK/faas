@@ -3659,7 +3659,7 @@ Set, list and sync an app&#39;s sealed variables
 
 Set a sealed secret
 
-`gregale env set [--wait-for-ack] [--timeout <DURATION>] [--dry-run] [--app <slug>] [--interactive] [--from-stdin] [--file <PATH>] [--env <SCOPE>] [--class <CLASS>] [--restart] [--no-guard] [--plain] [<slug>] [<KEY=VALUE>...]`
+`gregale env set [--wait-for-ack] [--timeout <DURATION>] [--dry-run] [--app <slug>] [--interactive] [--from-stdin] [--file <PATH>] [--env <SCOPE>] [--class <CLASS>] [--restart] [--no-guard] [--plain] [--rotate-every <INTERVAL>] [<slug>] [<KEY=VALUE>...]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -3675,6 +3675,7 @@ Set a sealed secret
 | `--restart` | restart the app and apply updated secrets now |  |
 | `--no-guard` | do not open a config guard for this change |  |
 | `--plain` | store KEY=VALUE as a readable, non-secret variable (shown by env list); refuses values that look like credentials |  |
+| `--rotate-every <INTERVAL>` | also set a rotation policy for each key, such as 90d |  |
 
 Examples:
 
@@ -3775,23 +3776,28 @@ gregale env rotate --undo STRIPE_SECRET_KEY --app my-api
 
 ### env audit
 
-Audit secret update age without exposing values
+Audit secret value age without exposing values
 
-`gregale env audit --older-than <DURATION> [--fail-on-stale]`
+`gregale env audit [--older-than <DURATION>] [--fail-on-stale] [--org <ORG>]`
 
 | Flag | Meaning | |
 |---|---|---|
-| `--older-than <DURATION>` | required threshold based on when Gregale last updated the value, not provider rotation time (for example 90d or 2160h) | required |
-| `--fail-on-stale` | exit non-zero when any secret exceeds the age threshold |  |
+| `--older-than <DURATION>` | report app secrets whose value has not changed within this age instead (for example 90d or 2160h) |  |
+| `--fail-on-stale` | exit non-zero when any key is overdue (or, with --older-than, older than the threshold) |  |
+| `--org <ORG>` | without --older-than: audit an organization&#39;s keys |  |
 
 Examples:
 
 ```sh
+gregale env audit
+gregale env audit --fail-on-stale --json
 gregale env audit --older-than 90d
 gregale env audit --older-than 90d --fail-on-stale --json
 ```
 
-Reports unknown timestamps too.
+Without --older-than, reports every key with a rotation policy (see `gregale secrets rotation`): app secrets, secret-group values and project environment secrets.
+
+Age is when the value last changed in Gregale, not provider rotation time; platform-managed credentials are skipped.
 
 ### env check
 
@@ -4158,13 +4164,14 @@ Delete a group and its values
 
 Set keys of a group
 
-`gregale secret-group set [--from-stdin] [--file <PATH>] [--restart] [--org <ORG>] <name> [KEY=VALUE...]`
+`gregale secret-group set [--from-stdin] [--file <PATH>] [--restart] [--rotate-every <INTERVAL>] [--org <ORG>] <name> [KEY=VALUE...]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--from-stdin` | read KEY=VALUE pairs from stdin |  |
 | `--file <PATH>` | read KEY=VALUE pairs from a private file |  |
 | `--restart` | restart linked apps still running an older value |  |
+| `--rotate-every <INTERVAL>` | also set a rotation policy for each key, such as 90d |  |
 | `--org <ORG>` | organization that owns the group (default: your personal account) |  |
 
 Examples:
@@ -4177,7 +4184,7 @@ printf 'STRIPE_KEY=%s\n' "$KEY" | gregale secret-group set stripe-live --from-st
 
 Replace values of existing keys
 
-`gregale secret-group rotate [--from-stdin] [--file <PATH>] [--restart] [--undo] [--org <ORG>] <name> [KEY=VALUE...]`
+`gregale secret-group rotate [--from-stdin] [--file <PATH>] [--restart] [--undo] [--rotate-every <INTERVAL>] [--org <ORG>] <name> [KEY=VALUE...]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -4185,6 +4192,7 @@ Replace values of existing keys
 | `--file <PATH>` | read KEY=VALUE pairs from a private file |  |
 | `--restart` | restart linked apps still running an older value |  |
 | `--undo` | restore each named key&#39;s previous value instead of setting a new one |  |
+| `--rotate-every <INTERVAL>` | also set a rotation policy for each key, such as 90d (not with --undo) |  |
 | `--org <ORG>` | organization that owns the group (default: your personal account) |  |
 
 Examples:
@@ -9077,7 +9085,7 @@ List, re-key or delete a function&#39;s inbound webhook endpoints
 
 update reads the provider&#39;s new signing secret from stdin or a variable, never an argument.
 
-A redeploy also applies a changed signing_secret_env value.
+A redeploy replaces an existing endpoint&#39;s signing secret with its signing_secret_env value only when GREGALE_APPLY_WEBHOOK_SECRETS=1 is set; otherwise use update.
 
 #### webhook inbound list
 

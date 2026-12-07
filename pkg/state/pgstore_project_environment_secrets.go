@@ -104,6 +104,7 @@ func projectEnvironmentSecretsDB(ctx context.Context, db sqlc.DBTX, accountID, p
 			AccountID: pgUUIDString(row.AccountID), ProjectID: pgUUIDString(row.ProjectID), EnvironmentSlug: row.EnvironmentSlug,
 			Key: row.Key, Kid: row.Kid, ValueHash: row.ValueHash, SecretVersion: row.SecretVersion,
 			CreatedAt: timestamptzToTime(row.CreatedAt), UpdatedAt: timestamptzToTime(row.UpdatedAt),
+			ValueChangedAt: timestamptzToTime(row.ValueChangedAt),
 		})
 	}
 	return secrets, nil

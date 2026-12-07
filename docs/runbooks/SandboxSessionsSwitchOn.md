@@ -147,3 +147,71 @@ to refuse new placements.
   gatewayd-internal's `sandboxPreviewDomain`. The preview answers' traffic
   security stamp shipped in #8468.
 - **Desktops:** after previews.
+
+## Sandbox CLI
+
+New sessions install `gregale` during boot. Run `gregale whoami` inside the
+session to see the authenticated sandbox ID. Template start and readiness
+commands can also use the CLI after the scheduler records their VM placement. The CLI uses the
+Firecracker host channel and works with networking disabled. If the image
+already ships its own `gregale`, run `/run/faas/cli-bin/gregale` to use the
+sandbox-authenticated command.
+
+To grant a session access to a personal app, create it with
+`gregale sandbox session create --cli-app my-app`. The API takes the same slug
+in `cli_app`. The caller needs permission to create sandboxes and read apps.
+Every process allowed to run in the linked session can use these commands.
+Control-plane credentials need personal app-read access to enter a linked
+session or share its data-plane access. A grant made with an API key stops
+serving app reads when that key expires or is revoked.
+
+Sessions that use a linked app or a protected workspace snapshot boot the
+template build and commands selected at creation. Forks and restored
+workspaces carry the app-read requirement. Purging a linked app ends its grant
+and leaves that access requirement on the session and its copies.
+
+The global hot runtime setting `sandbox_cli_app_grants_enabled` defaults to
+`false`. Leave it off during the rollout. Enable it only after every apid
+replica and the agentd, schedd, vmmd, imaged, and secretd instances serving
+sandboxes run the updated release. Drain sessions issued by earlier builds of this
+feature before enabling app grants. The CLI's sandbox identity works with
+this setting off.
+
+Before rolling back to a release without these access checks, turn the setting
+off and confirm it is applied. Keep the updated control plane serving sandbox
+requests until all protected sessions have ended and all protected workspace
+snapshots and named profiles have been removed or expired and swept. All counts
+below must be zero
+before serving sandbox traffic from the older release.
+
+```sql
+SELECT count(*) FROM sandbox_sessions
+WHERE requires_app_read AND state NOT IN ('closed', 'failed', 'expired');
+
+SELECT count(*) FROM sandbox_workspace_snapshots WHERE requires_app_read;
+
+SELECT count(*) FROM sandbox_browser_profiles WHERE requires_app_read;
+```
+
+- `gregale status` shows the app and its live deployment in the default
+  environment.
+- `gregale deployments --limit 10` shows recent deployments.
+- `gregale logs --limit 50` shows the newest deployment's saved logs and
+  identifies the deployment and its environment.
+
+An app-linked session or a session created from a protected workspace uses
+an immutable registry build. Create it with the default pull policy and
+retry after the pull finishes if you get `Sandbox boot image unavailable`.
+To force a refresh, pull the image separately before creating the protected
+session. The session keeps its pinned revision across pauses and resumes.
+A protected template session keeps its selected build even if the template
+is deleted. Named profiles saved from protected sessions require personal
+app-read access on restore. If a profile becomes protected after a session
+was admitted, that session can resume using its own capture or workspace
+without loading or saving the updated profile.
+
+Use `gregale --json <command>` for machine-readable output. The grant uses
+the app's ID, so it survives a rename. Reads require a live session and an
+app that still belongs to an active personal account. Forked sessions get
+their own identity and start without an app grant. The guest receives no
+account API key.

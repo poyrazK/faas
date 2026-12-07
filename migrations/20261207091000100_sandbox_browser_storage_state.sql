@@ -1,4 +1,4 @@
--- filename: 20261206194509100_sandbox_browser_storage_state.sql
+-- filename: 20261207091000100_sandbox_browser_storage_state.sql
 -- migration-compat: expand
 
 -- +goose Up

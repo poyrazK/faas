@@ -189,7 +189,12 @@ CREATE TABLE sandbox_sessions (
     placed_node_id text,
     state      text NOT NULL,
     template_id  uuid,
-    image_job_id uuid
+    image_job_id uuid,
+    requires_app_read boolean NOT NULL,
+    pinned_template_rootfs_key text,
+    pinned_registry_rootfs_key text,
+    close_requested_at timestamptz,
+    lease_expires_at timestamptz
 );
 
 CREATE TABLE sandbox_templates (
