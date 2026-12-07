@@ -289,13 +289,6 @@ type workspaceCaptureOutcomeFault struct {
 }
 
 func (s *workspaceCaptureOutcomeFault) PutIdempotent(ctx context.Context, accountID, key string, status int, body []byte) error {
-	if status >= 400 {
-		select {
-		case s.failed <- struct{}{}:
-		default:
-		}
-		return errors.New("workspace capture outcome write failed")
-	}
 	if status == http.StatusCreated && s.failedCompletion.CompareAndSwap(false, true) {
 		return errors.New("workspace capture completion write failed")
 	}
@@ -304,6 +297,17 @@ func (s *workspaceCaptureOutcomeFault) PutIdempotent(ctx context.Context, accoun
 		return errors.New("workspace capture marker response was lost")
 	}
 	return err
+}
+
+func (s *workspaceCaptureOutcomeFault) ReplaceIdempotentResponse(ctx context.Context, account, key string, status int, body []byte, nextStatus int, nextBody []byte) (bool, error) {
+	if nextStatus >= 400 {
+		select {
+		case s.failed <- struct{}{}:
+		default:
+		}
+		return false, errors.New("workspace capture outcome write failed")
+	}
+	return s.MemStore.ReplaceIdempotentResponse(ctx, account, key, status, body, nextStatus, nextBody)
 }
 
 func (s *workspaceCaptureOutcomeFault) GetIdempotent(ctx context.Context, account, key string) (int, []byte, error) {

@@ -205,7 +205,19 @@ func (s *Store) CompleteSandboxSnapshot(ctx context.Context, id string, bytes in
 // CompleteReservedSandboxSnapshot records the archive from the matching
 // reservation even if another reservation has used the same snapshot ID.
 func (s *Store) CompleteReservedSandboxSnapshot(ctx context.Context, id, key string, bytes int64, sha256 string) error {
-	return s.completeSandboxSnapshot(ctx, id, key, bytes, sha256)
+	err := s.completeSandboxSnapshot(ctx, id, key, bytes, sha256)
+	if !errors.Is(err, ErrSnapshotUnavailable) || key == "" {
+		return err
+	}
+	// A completion report means the node finished writing. Rather than
+	// holding a canceled reservation for the upload TTL, let the sweeper
+	// delete this exact object and release quota after storage cleanup.
+	if expireErr := s.q.ExpireRejectedSandboxSnapshot(ctx, s.pool, sqlc.ExpireRejectedSandboxSnapshotParams{
+		SnapshotID: id, StorageKey: key,
+	}); expireErr != nil {
+		return errors.Join(err, fmt.Errorf("expire rejected sandbox snapshot: %w", expireErr))
+	}
+	return err
 }
 
 func (s *Store) completeSandboxSnapshot(ctx context.Context, id, key string, bytes int64, sha256 string) error {

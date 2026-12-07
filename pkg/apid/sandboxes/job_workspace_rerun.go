@@ -26,6 +26,7 @@ type WorkspaceCaptureStore interface {
 	PutIdempotent(context.Context, string, string, int, []byte) error
 	ReleaseIdempotent(context.Context, string, string) error
 	ReclaimIdempotent(context.Context, string, string, int, []byte) (bool, error)
+	ReplaceIdempotentResponse(context.Context, string, string, int, []byte, int, []byte) (bool, error)
 }
 
 type workspaceCaptureReceipt struct {

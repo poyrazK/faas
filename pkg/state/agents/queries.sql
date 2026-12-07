@@ -1321,6 +1321,12 @@ UPDATE sandbox_workspace_snapshots SET delete_requested_at=now()
  WHERE id=sqlc.arg(snapshot_id)::text::uuid AND sandbox_id='00000000-0000-0000-0000-000000000000'::uuid
  AND state='pending' AND delete_requested_at IS NULL;
 
+-- name: ExpireRejectedSandboxSnapshot :exec
+-- The node finished the upload, so the sweeper can delete the fenced object.
+UPDATE sandbox_workspace_snapshots SET expires_at = LEAST(expires_at, now())
+ WHERE id=sqlc.arg(snapshot_id)::text::uuid AND storage_key=sqlc.arg(storage_key)::text
+   AND state='pending' AND delete_requested_at IS NOT NULL;
+
 -- name: DeleteSandboxSnapshot :execrows
 DELETE FROM sandbox_workspace_snapshots WHERE id=sqlc.arg(snapshot_id)::text::uuid;
 

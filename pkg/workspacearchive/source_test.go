@@ -52,6 +52,16 @@ func TestSandboxSourceUsesWorkingTreeAndIgnoreRules(t *testing.T) {
 		return archive.Bytes()
 	}
 	archive := pack()
+	other := t.TempDir()
+	cmd := exec.CommandContext(t.Context(), git, "-C", other, "init", "-q")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("initialize alternate checkout: %v: %s", err, out)
+	}
+	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
+	t.Setenv("GIT_WORK_TREE", other)
+	if again := pack(); !bytes.Equal(archive, again) {
+		t.Fatal("an inherited Git worktree changed the source archive")
+	}
 	touch := time.Now().Add(24 * time.Hour)
 	if err := os.Chtimes(filepath.Join(root, "tracked.txt"), touch, touch); err != nil {
 		t.Fatal(err)

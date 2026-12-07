@@ -64,6 +64,7 @@ func gitSourcePaths(ctx context.Context, source string, maxEntries int) ([]strin
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", "-c", "core.fsmonitor=false", "-C", source,
 		"ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", ".")
+	cmd.Env = gitSourceEnvironment(cmd.Environ())
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
@@ -98,6 +99,22 @@ func gitSourcePaths(ctx context.Context, source string, maxEntries int) ([]strin
 	}
 	slices.Sort(selected)
 	return selected, nil
+}
+
+// Drop Git's repository-local environment (git rev-parse --local-env-vars)
+// and discovery overrides. Git should discover the worktree named by -C.
+func gitSourceEnvironment(env []string) []string {
+	return slices.DeleteFunc(env, func(entry string) bool {
+		key, _, _ := strings.Cut(entry, "=")
+		switch key {
+		case "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+			"GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE",
+			"GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_SHALLOW_FILE",
+			"GIT_COMMON_DIR", "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM":
+			return true
+		}
+		return false
+	})
 }
 
 func splitGitPath(data []byte, eof bool) (int, []byte, error) {

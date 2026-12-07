@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -20,6 +22,8 @@ const workspaceCaptureDispatchGrace = time.Minute
 // A reservation only covers admission. Once published, the active marker
 // protects the worker for the full archive deadline.
 const workspaceCaptureClaimLease = 2 * api.SandboxWorkspaceCaptureTimeout
+
+const workspaceCaptureStartupHeartbeat = 30 * time.Second
 
 func workspaceCaptureDispatchLease() time.Duration {
 	return api.SandboxWorkspacePersistTimeout() + workspaceCaptureDispatchGrace
@@ -55,7 +59,7 @@ func (h *Handler) advanceWorkspaceCapture(ctx context.Context, acct state.Accoun
 	if snap.State == agentstore.SandboxSnapshotPending {
 		return "", h.checkPendingWorkspaceCapture(ctx, snap, dispatch)
 	}
-	if dispatch.Failure == nil && h.now().Before(dispatch.ActiveUntil) {
+	if dispatch.startupActive(h.now()) {
 		return "", nil
 	}
 	if dispatch.Failure != nil && !retry {
@@ -91,7 +95,7 @@ func (h *Handler) advanceWorkspaceCapture(ctx context.Context, acct state.Accoun
 		if err != nil {
 			return "", err
 		}
-		if dispatch.Failure == nil && h.now().Before(dispatch.ActiveUntil) {
+		if dispatch.startupActive(h.now()) {
 			return "", nil
 		}
 		if dispatch.Failure != nil && !retry {
@@ -125,7 +129,11 @@ func (h *Handler) advanceWorkspaceCapture(ctx context.Context, acct state.Accoun
 		return "", err
 	}
 
-	active := workspaceCaptureDispatch{ActiveUntil: h.now().Add(workspaceCaptureDispatchLease())}
+	now := h.now()
+	active := workspaceCaptureDispatch{
+		WorkerID: uuid.NewString(), StartupUntil: now.Add(workspaceCaptureClaimLease),
+		ActiveUntil: now.Add(workspaceCaptureDispatchLease()),
+	}
 	marker, err := json.Marshal(active)
 	if err != nil {
 		h.releaseWorkspaceCapture(ctx, acct.ID, dispatchKey)
@@ -142,13 +150,25 @@ func (h *Handler) advanceWorkspaceCapture(ctx context.Context, acct state.Accoun
 		}
 	}
 	started = true
-	go h.runWorkspaceCapture(context.WithoutCancel(ctx), acct, receipt, dispatchKey, token, active)
+	go h.runWorkspaceCapture(context.WithoutCancel(ctx), acct, receipt, dispatchKey, token, active, marker)
 	return "", nil
 }
 
 type workspaceCaptureDispatch struct {
-	ActiveUntil time.Time    `json:"active_until"`
-	Failure     *api.Problem `json:"failure,omitempty"`
+	WorkerID     string       `json:"worker_id,omitempty"`
+	StartupUntil time.Time    `json:"startup_until,omitempty"`
+	ActiveUntil  time.Time    `json:"active_until"`
+	Failure      *api.Problem `json:"failure,omitempty"`
+}
+
+func (d workspaceCaptureDispatch) startupActive(now time.Time) bool {
+	startup := d.StartupUntil
+	if startup.IsZero() {
+		// An older marker only recorded the full deadline. Its start
+		// time can be recovered even if no worker ever ran.
+		startup = d.ActiveUntil.Add(workspaceCaptureClaimLease - workspaceCaptureDispatchLease())
+	}
+	return d.Failure == nil && now.Before(startup) && now.Before(d.ActiveUntil)
 }
 
 func (d workspaceCaptureDispatch) recordedFailure() *api.Problem {
@@ -255,12 +275,69 @@ func (h *Handler) workspaceCaptureSnapshot(ctx context.Context, account string, 
 	return snap, nil
 }
 
-func (h *Handler) runWorkspaceCapture(parent context.Context, acct state.Account, receipt workspaceCaptureReceipt, dispatchKey, token string, dispatch workspaceCaptureDispatch) {
+// Renew the short startup lease only while a worker is alive and the node
+// has not left its own durable snapshot reservation. Return the precise
+// marker this worker last wrote so a late outcome cannot replace its successor.
+func (h *Handler) maintainWorkspaceCaptureStartup(ctx context.Context, cancel context.CancelFunc, account, key string,
+	receipt workspaceCaptureReceipt, active workspaceCaptureDispatch, marker []byte) []byte {
+	tick := time.NewTicker(workspaceCaptureStartupHeartbeat)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return marker
+		case <-tick.C:
+		}
+		check, stop := context.WithTimeout(ctx, 5*time.Second)
+		snap, err := h.workspaceCaptureSnapshot(check, account, receipt)
+		if err == nil && snap.ID != "" {
+			stop()
+			return marker
+		}
+		now := h.now()
+		if errors.Is(err, agentstore.ErrSnapshotUnavailable) || !active.startupActive(now) {
+			stop()
+			cancel()
+			return marker
+		}
+		next := active
+		next.StartupUntil = now.Add(workspaceCaptureClaimLease)
+		body, err := json.Marshal(next)
+		if err != nil {
+			stop()
+			cancel()
+			return marker
+		}
+		updated, err := h.WorkspaceCaptures.ReplaceIdempotentResponse(check, account, key, http.StatusAccepted, marker, http.StatusAccepted, body)
+		stop()
+		if err != nil {
+			continue
+		}
+		if !updated {
+			cancel()
+			return marker
+		}
+		active, marker = next, body
+	}
+}
+
+func (h *Handler) runWorkspaceCapture(parent context.Context, acct state.Account, receipt workspaceCaptureReceipt, dispatchKey, token string,
+	dispatch workspaceCaptureDispatch, marker []byte) {
 	defer func() { <-h.captureSlots }()
-	ctx, cancel := context.WithTimeout(parent, api.SandboxWorkspacePersistTimeout())
+	now := h.now()
+	if !dispatch.startupActive(now) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(parent, dispatch.ActiveUntil.Sub(now)-workspaceCaptureDispatchGrace)
 	defer cancel()
+	lease := make(chan []byte, 1)
+	go func() {
+		lease <- h.maintainWorkspaceCaptureStartup(ctx, cancel, acct.ID, dispatchKey, receipt, dispatch, marker)
+	}()
 	source := receipt.Request.SandboxJobWorkspaceSource
 	snap, err := h.persistJobWorkspace(ctx, source.SandboxID, token, source.Workdir, receipt.AttemptID)
+	cancel()
+	marker = <-lease
 	save, stop := context.WithTimeout(parent, 5*time.Second)
 	defer stop()
 	if err == nil && snap.SnapshotID == receipt.SnapshotID {
@@ -286,6 +363,6 @@ func (h *Handler) runWorkspaceCapture(parent context.Context, acct state.Account
 	}
 	dispatch.Failure = h.sandboxJobProblem(acct, err)
 	if body, marshalErr := json.Marshal(dispatch); marshalErr == nil {
-		_ = h.WorkspaceCaptures.PutIdempotent(save, acct.ID, dispatchKey, dispatch.Failure.Status, body)
+		_, _ = h.WorkspaceCaptures.ReplaceIdempotentResponse(save, acct.ID, dispatchKey, http.StatusAccepted, marker, dispatch.Failure.Status, body)
 	}
 }

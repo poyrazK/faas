@@ -1355,6 +1355,23 @@ func (q *Queries) ExpireQueuedSandboxSessions(ctx context.Context, db DBTX) (int
 	return result.RowsAffected(), nil
 }
 
+const expireRejectedSandboxSnapshot = `-- name: ExpireRejectedSandboxSnapshot :exec
+UPDATE sandbox_workspace_snapshots SET expires_at = LEAST(expires_at, now())
+ WHERE id=$1::text::uuid AND storage_key=$2::text
+   AND state='pending' AND delete_requested_at IS NOT NULL
+`
+
+type ExpireRejectedSandboxSnapshotParams struct {
+	SnapshotID string
+	StorageKey string
+}
+
+// The node finished the upload, so the sweeper can delete the fenced object.
+func (q *Queries) ExpireRejectedSandboxSnapshot(ctx context.Context, db DBTX, arg ExpireRejectedSandboxSnapshotParams) error {
+	_, err := db.Exec(ctx, expireRejectedSandboxSnapshot, arg.SnapshotID, arg.StorageKey)
+	return err
+}
+
 const expiredSandboxScreenshots = `-- name: ExpiredSandboxScreenshots :many
 SELECT a.id::text AS id, a.screenshot_key::text AS screenshot_key
  FROM sandbox_actions a JOIN sandbox_sessions sb ON sb.id = a.session_id

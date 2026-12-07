@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -70,7 +71,7 @@ func TestWorkspaceCaptureBackpressureSeparatesNewAndActiveWork(t *testing.T) {
 	if _, err := h.advanceWorkspaceCapture(ctx, acct, receipt, false); !errors.As(err, &busy) || busy.Code != api.CodeSandboxWorkspaceCaptureBusy {
 		t.Fatalf("busy admission = %v", err)
 	}
-	marker, err := json.Marshal(workspaceCaptureDispatch{ActiveUntil: time.Now().Add(time.Minute)})
+	marker, err := json.Marshal(workspaceCaptureDispatch{ActiveUntil: time.Now().Add(workspaceCaptureDispatchLease())})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,6 +81,103 @@ func TestWorkspaceCaptureBackpressureSeparatesNewAndActiveWork(t *testing.T) {
 	if ready, err := h.advanceWorkspaceCapture(ctx, acct, receipt, false); err != nil || ready != "" {
 		t.Fatalf("polling active work with a full replica = %q, %v", ready, err)
 	}
+}
+
+func TestWorkspaceCaptureReclaimsPublishedMarkerWithoutStartup(t *testing.T) {
+	for _, name := range []string{"startup lease", "legacy marker"} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			acct := state.Account{ID: "account"}
+			now := time.Now()
+			store := state.NewMemStore()
+			h := &Handler{Store: &captureSnapshotFixture{}, WorkspaceCaptures: store, Now: func() time.Time { return now }}
+			receipt := workspaceCaptureReceipt{SnapshotID: "snapshot", AttemptID: "attempt"}
+			key := "sandbox workspace dispatch\n" + receipt.AttemptID
+			active := workspaceCaptureDispatch{ActiveUntil: now.Add(workspaceCaptureDispatchLease())}
+			if name == "startup lease" {
+				active.WorkerID = "worker"
+				active.StartupUntil = now.Add(workspaceCaptureClaimLease)
+			}
+			body, err := json.Marshal(active)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.PutIdempotent(ctx, acct.ID, key, http.StatusAccepted, body); err != nil {
+				t.Fatal(err)
+			}
+			if snapshot, err := h.advanceWorkspaceCapture(ctx, acct, receipt, true); err != nil || snapshot != "" {
+				t.Fatalf("poll before the startup deadline = %q, %v", snapshot, err)
+			}
+			now = now.Add(workspaceCaptureClaimLease)
+			// A retry reaches token admission even though the full upload
+			// deadline has not arrived. This fixture has no gateway client.
+			var problem *api.Problem
+			if _, err := h.advanceWorkspaceCapture(ctx, acct, receipt, true); !errors.As(err, &problem) ||
+				problem.Detail != "sandbox jobs cannot access the compute service" {
+				t.Fatalf("poll after the startup deadline = %v", err)
+			}
+			if _, _, err := store.GetIdempotent(ctx, acct.ID, key); !errors.Is(err, state.ErrNotFound) {
+				t.Fatalf("abandoned marker remained after reclaim: %v", err)
+			}
+		})
+	}
+}
+
+func TestWorkspaceCaptureStartupHeartbeatStopsAfterTakeover(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		const account, key = "account", "dispatch"
+		store := state.NewMemStore()
+		h := &Handler{Store: &captureSnapshotFixture{}, WorkspaceCaptures: store}
+		active := workspaceCaptureDispatch{
+			WorkerID: "first", StartupUntil: time.Now().Add(workspaceCaptureClaimLease),
+			ActiveUntil: time.Now().Add(workspaceCaptureDispatchLease()),
+		}
+		marker, err := json.Marshal(active)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.PutIdempotent(ctx, account, key, http.StatusAccepted, marker); err != nil {
+			t.Fatal(err)
+		}
+		finished := make(chan []byte, 1)
+		go func() {
+			finished <- h.maintainWorkspaceCaptureStartup(ctx, cancel, account, key, workspaceCaptureReceipt{SnapshotID: "snapshot"}, active, marker)
+		}()
+		time.Sleep(workspaceCaptureStartupHeartbeat)
+		synctest.Wait()
+		renewed, err := h.workspaceCaptureDispatch(ctx, account, key)
+		if err != nil || renewed.WorkerID != active.WorkerID ||
+			!renewed.StartupUntil.Equal(active.StartupUntil.Add(workspaceCaptureStartupHeartbeat)) ||
+			!renewed.ActiveUntil.Equal(active.ActiveUntil) {
+			t.Fatalf("renewed marker = %+v, %v", renewed, err)
+		}
+
+		replacement := renewed
+		replacement.WorkerID = "replacement"
+		body, err := json.Marshal(replacement)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.PutIdempotent(ctx, account, key, http.StatusAccepted, body); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(workspaceCaptureStartupHeartbeat)
+		synctest.Wait()
+		select {
+		case superseded := <-finished:
+			if !errors.Is(ctx.Err(), context.Canceled) {
+				t.Fatal("superseded startup was still running")
+			}
+			if replaced, err := store.ReplaceIdempotentResponse(t.Context(), account, key, http.StatusAccepted, superseded,
+				http.StatusServiceUnavailable, []byte("late failure")); replaced || err != nil {
+				t.Fatalf("superseded worker replaced the current marker: %t, %v", replaced, err)
+			}
+		default:
+			t.Fatal("superseded worker kept renewing its startup lease")
+		}
+	})
 }
 
 func TestWorkspaceCaptureRecoversAbandonedPendingReservation(t *testing.T) {

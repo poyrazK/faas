@@ -171,11 +171,13 @@ func TestSandboxJobAdmissionAndFencedCancellation(t *testing.T) {
 		}
 	}
 	assertSweepable(false)
-	if err := s.CompleteReservedSandboxSnapshot(ctx, lateArchiveID, pending.StorageKey, 256, strings.Repeat("b", 64)); !errors.Is(err, agents.ErrSnapshotUnavailable) {
-		t.Fatalf("completed a canceled pending archive: %v", err)
+	digest := strings.Repeat("b", 64)
+	if err := s.CompleteReservedSandboxSnapshot(ctx, lateArchiveID, pending.StorageKey+".previous", 256, digest); !errors.Is(err, agents.ErrSnapshotUnavailable) {
+		t.Fatalf("completed an unmatched reservation: %v", err)
 	}
-	if _, err := pool.Exec(ctx, "UPDATE sandbox_workspace_snapshots SET created_at = now() - interval '2 hours' WHERE id = $1", lateArchiveID); err != nil {
-		t.Fatal(err)
+	assertSweepable(false)
+	if err := s.CompleteReservedSandboxSnapshot(ctx, lateArchiveID, pending.StorageKey, 256, digest); !errors.Is(err, agents.ErrSnapshotUnavailable) {
+		t.Fatalf("completed a canceled pending archive: %v", err)
 	}
 	assertSweepable(true)
 	if err := s.DeleteReservedSandboxSnapshot(ctx, lateArchiveID, pending.StorageKey); err != nil {
@@ -183,6 +185,13 @@ func TestSandboxJobAdmissionAndFencedCancellation(t *testing.T) {
 	}
 	if _, err := s.ReserveSandboxSnapshot(ctx, lateReservation); !errors.Is(err, agents.ErrSnapshotUnavailable) {
 		t.Fatalf("reopened a canceled archive after sweeping: %v", err)
+	}
+	replacement := lateReservation
+	replacement.SnapshotID = uuid.NewString()
+	replacement.QuotaBytes = 3 * lateReservation.MaxBytes
+	next, err := s.ReserveSandboxSnapshot(ctx, replacement)
+	if err != nil || next.ReservedBytes != replacement.MaxBytes {
+		t.Fatalf("the next archive could not use the released quota: %+v, %v", next, err)
 	}
 }
 
