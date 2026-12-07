@@ -3328,6 +3328,13 @@ var supersededDrainPoll = time.Second
 // The wait is re-scheduled rather than slept so it holds no work slot; a
 // dropped re-submission is repaired by drainSupersededReaperRows.
 func (l *Loop) drainSupersededDeployment(ctx context.Context, deploymentID string, deadline time.Time) {
+	if l.engine.isManagedCacheDeployment(ctx, deploymentID) {
+		// A cache's replaced VM gets no request grace: its writes are paused
+		// and the new VM already holds its data, so every read it still
+		// answers is stale (ADR-20261116192126 amendment 9).
+		l.engine.drainDeploymentInstances(ctx, deploymentID, false)
+		return
+	}
 	if busy := l.parkIdleSupersededInstances(ctx, deploymentID); busy > 0 && l.now().Before(deadline) && ctx.Err() == nil {
 		time.AfterFunc(supersededDrainPoll, func() {
 			l.submitWork(workDeploymentReconcile, "drain\x00"+deploymentID, func() {

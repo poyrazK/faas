@@ -584,6 +584,14 @@ func (e *Engine) drainDeploymentInstances(ctx context.Context, deploymentID stri
 	if !e.ownsApp(app) {
 		return
 	}
+	if runsManagedValkey(dep) {
+		// A replaced cache VM is stopped, not parked: the VM that replaced
+		// it holds the data, a park would capture an older copy (retired
+		// again by ADR-20261116192126 amendment 7), and a cache's pooled
+		// clients keep canceling the park, which left the old VM answering
+		// stale reads until the reaper (amendment 9).
+		preserveSnapshot = false
+	}
 	instances, err := e.liveInstancesForApp(ctx, dep.AppID)
 	if err != nil {
 		e.log.Warn("sched: list deployment drain", "deployment", deploymentID, "err", err)

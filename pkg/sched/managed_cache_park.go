@@ -107,6 +107,13 @@ func priorCaptureIDs(dep state.Deployment, reads wakeSnapshotReads) []string {
 // has finished. Tests use it to observe settled state.
 func (e *Engine) WaitCacheCaptureRetires() { _ = e.WaitWakeFinalize(context.Background()) }
 
+// isManagedCacheDeployment reports whether deploymentID runs a managed
+// cache. A lookup error reports false, keeping the ordinary path.
+func (e *Engine) isManagedCacheDeployment(ctx context.Context, deploymentID string) bool {
+	dep, err := e.store.DeploymentByID(ctx, deploymentID)
+	return err == nil && runsManagedValkey(dep)
+}
+
 // keepsMemoryAtPark reports whether app is a managed cache, whose park must
 // capture its memory instead of reusing or discarding it. A lookup error
 // other than not-found keeps the cache rule: capturing an ordinary app once
