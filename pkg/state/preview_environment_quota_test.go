@@ -200,6 +200,60 @@ func runPreviewEnvironmentAllowanceContract(t *testing.T, newStore func(t *testi
 			t.Fatalf("PR #51's next head with a free environment = (%+v, %v), want the same preview reopened", reopened, err)
 		}
 	})
+	t.Run("a superseded head's failure leaves the next head's preview open", func(t *testing.T) {
+		store, ctx := newStore(t)
+		f := newPreviewEnvironmentFixture(t, ctx, store, api.PlanFree)
+		limits := api.MustLimitsFor(api.PlanFree)
+		if _, err := f.reserve(ctx, 52, 'a', limits, "api"); err != nil {
+			t.Fatal(err)
+		}
+		next, err := f.reserve(ctx, 52, 'b', limits, "api")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.FailPRPreviewSetup(ctx, f.head(52, 'a'), "api could not be built: secret scan"); err != nil {
+			t.Fatal(err)
+		}
+		if app, err := store.AppByID(ctx, next[0].ID); err != nil || app.PreviewPrState != state.PreviewPrStateOpen {
+			t.Fatalf("PR #52 after its previous head failed = (%+v, %v), want it still open", app, err)
+		}
+		if _, err := f.reserve(ctx, 53, 'a', limits, "api"); quotaKind(err) != state.QuotaErrorKindPreviewApps {
+			t.Fatalf("PR #53 beside PR #52's building head = %v, want the environment allowance", err)
+		}
+	})
+	t.Run("a setup failure releases every never-built member together", func(t *testing.T) {
+		store, ctx := newStore(t)
+		f := newPreviewEnvironmentFixture(t, ctx, store, api.PlanPro)
+		limits := api.MustLimitsFor(api.PlanPro)
+		partly, err := f.reserve(ctx, 70, 'a', limits, "api", "web")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.CreateDeployment(ctx, state.Deployment{AppID: partly[0].ID, Kind: state.DeploymentKindImage,
+			ImageDigest: "sha256:" + strings.Repeat("e", 64), Status: state.DeployPending}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.FailPRPreviewSetup(ctx, f.head(70, 'a'), "web could not be built: secret scan"); err != nil {
+			t.Fatal(err)
+		}
+		for _, member := range partly {
+			if app, err := store.AppByID(ctx, member.ID); err != nil || app.PreviewPrState != state.PreviewPrStateOpen {
+				t.Fatalf("member %s of a partly built set = (%+v, %v), want it still open", member.WorkloadName, app, err)
+			}
+		}
+		unbuilt, err := f.reserve(ctx, 71, 'a', limits, "api", "web")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.FailPRPreviewSetup(ctx, f.head(71, 'a'), "api could not be built: secret scan"); err != nil {
+			t.Fatal(err)
+		}
+		for _, member := range unbuilt {
+			if app, err := store.AppByID(ctx, member.ID); err != nil || app.PreviewPrState != state.PreviewPrStateClosed {
+				t.Fatalf("member %s of a never-built set = (%+v, %v), want it closed", member.WorkloadName, app, err)
+			}
+		}
+	})
 	t.Run("a built preview keeps its environment through a setup failure", func(t *testing.T) {
 		store, ctx := newStore(t)
 		f := newPreviewEnvironmentFixture(t, ctx, store, api.PlanFree)

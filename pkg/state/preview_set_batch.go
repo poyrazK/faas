@@ -443,7 +443,8 @@ func previewDeclaredRoutes(routes []DeclaredRoute) []DeclaredRoute {
 // Otherwise a PR whose first head was refused (a secret scan, a broken
 // manifest) kept the plan's only preview slot and every other PR was
 // refused. The next head reopens them under the allowance, as a reopened
-// PR does.
+// PR does. Only a failure of the head the set was reserved for releases
+// them: a later head's reservation may not have written its deployment yet.
 type PRPreviewSetupFailureStore interface {
 	FailPRPreviewSetup(ctx context.Context, head PRPreviewHead, reason string) error
 }
@@ -487,22 +488,32 @@ func (s *PgStore) FailPRPreviewSetup(ctx context.Context, head PRPreviewHead, re
 		set.RootAppID).Scan(&locked); err != nil {
 		return fmt.Errorf("state: lock PR preview account: %w", mapErr(err))
 	}
+	var recorded string
 	var members []string
-	err = tx.QueryRow(ctx, `update pr_preview_sets set commit_sha = $4, setup_error = $5, updated_at = now()
-		where installation_id = $1 and repo_full_name = $2 and pr_number = $3 and closed_at is null and root_app_id=$6
-		returning member_app_ids::text[]`,
-		head.InstallationID, head.RepoFullName, head.PRNumber, head.CommitSHA, boundedSetupError(reason), set.RootAppID).Scan(&members)
+	err = tx.QueryRow(ctx, `select commit_sha, member_app_ids::text[] from pr_preview_sets
+		where installation_id = $1 and repo_full_name = $2 and pr_number = $3 and closed_at is null and root_app_id = $4
+		for update`,
+		head.InstallationID, head.RepoFullName, head.PRNumber, set.RootAppID).Scan(&recorded, &members)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
 	if err != nil {
+		return fmt.Errorf("state: lock PR preview set: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `update pr_preview_sets set commit_sha = $4, setup_error = $5, updated_at = now()
+		where installation_id = $1 and repo_full_name = $2 and pr_number = $3 and closed_at is null and root_app_id = $6`,
+		head.InstallationID, head.RepoFullName, head.PRNumber, head.CommitSHA, boundedSetupError(reason), set.RootAppID); err != nil {
 		return fmt.Errorf("state: record PR preview setup failure: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `update apps set preview_pr_state = $2
-		where id = any($1::uuid[]) and status <> 'deleted' and preview_pr_state = $3
-		  and not exists (select 1 from deployments where app_id = any($1::uuid[]))`,
-		members, PreviewPrStateClosed, PreviewPrStateOpen); err != nil {
-		return fmt.Errorf("state: release never-built PR preview: %w", err)
+	// Only the head the members were reserved for releases them. A later
+	// head's reservation may not have written its deployment yet.
+	if recorded == head.CommitSHA {
+		if _, err := tx.Exec(ctx, `update apps set preview_pr_state = $2
+			where id = any($1::uuid[]) and status <> 'deleted' and preview_pr_state = $3
+			  and not exists (select 1 from deployments where app_id = any($1::uuid[]))`,
+			members, PreviewPrStateClosed, PreviewPrStateOpen); err != nil {
+			return fmt.Errorf("state: release never-built PR preview: %w", err)
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("state: commit PR preview setup failure: %w", err)
@@ -524,8 +535,12 @@ func (m *MemStore) FailPRPreviewSetup(ctx context.Context, head PRPreviewHead, r
 	if !ok || set.Closed {
 		return ErrNotFound
 	}
+	recorded := set.CommitSHA
 	set.CommitSHA, set.SetupError = head.CommitSHA, boundedSetupError(reason)
 	m.previewSets[key] = set
+	if recorded != head.CommitSHA {
+		return nil
+	}
 	members := make(map[string]bool, len(set.MemberAppIDs))
 	for _, id := range set.MemberAppIDs {
 		members[id] = true
