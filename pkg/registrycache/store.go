@@ -70,13 +70,12 @@ func OpenStore(dir string, maxBytes int64, minFree func() int64, metrics *Metric
 			if err != nil || d.IsDir() {
 				return err
 			}
-			info, err := d.Info()
-			if err != nil {
-				return nil
+			// A file that vanished while walking is simply not indexed.
+			if info, infoErr := d.Info(); infoErr == nil {
+				rel, _ := filepath.Rel(dir, p)
+				s.entries[rel] = &storeEntry{size: info.Size(), lastUsed: info.ModTime()}
+				s.total += info.Size()
 			}
-			rel, _ := filepath.Rel(dir, p)
-			s.entries[rel] = &storeEntry{size: info.Size(), lastUsed: info.ModTime()}
-			s.total += info.Size()
 			return nil
 		})
 		if err != nil {
@@ -223,11 +222,12 @@ func (p *PendingBlob) Write(b []byte) (int, error) {
 		p.Abort()
 		return len(b), nil
 	}
-	if _, err := p.f.Write(b); err != nil {
+	if _, writeErr := p.f.Write(b); writeErr == nil {
+		p.h.Write(b)
+	} else {
+		// The disk refused: drop the blob, keep serving the guest.
 		p.Abort()
-		return len(b), nil
 	}
-	p.h.Write(b)
 	return len(b), nil
 }
 
