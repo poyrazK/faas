@@ -1616,6 +1616,7 @@ export type { IssueOwnershipRules } from './models/IssueOwnershipRules.js';
 export type { IssueRelease } from './models/IssueRelease.js';
 export type { IssueReleaseComparison } from './models/IssueReleaseComparison.js';
 export type { IssueReleaseHealth } from './models/IssueReleaseHealth.js';
+export type { IssueRouteCount } from './models/IssueRouteCount.js';
 export type { IssueSavedView } from './models/IssueSavedView.js';
 export type { IssueSavedViewFilters } from './models/IssueSavedViewFilters.js';
 export type { IssueSourceMapArtifact } from './models/IssueSourceMapArtifact.js';

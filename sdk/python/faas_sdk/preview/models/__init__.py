@@ -3085,6 +3085,7 @@ from .issue_release import IssueRelease
 from .issue_release_comparison import IssueReleaseComparison
 from .issue_release_health import IssueReleaseHealth
 from .issue_release_health_request_coverage import IssueReleaseHealthRequestCoverage
+from .issue_route_count import IssueRouteCount
 from .issue_saved_view import IssueSavedView
 from .issue_saved_view_filters import IssueSavedViewFilters
 from .issue_saved_view_filters_sort import IssueSavedViewFiltersSort
@@ -11290,6 +11291,7 @@ __all__ = (
     "IssueReleaseComparison",
     "IssueReleaseHealth",
     "IssueReleaseHealthRequestCoverage",
+    "IssueRouteCount",
     "IssueSavedView",
     "IssueSavedViewFilters",
     "IssueSavedViewFiltersSort",
