@@ -22,16 +22,17 @@ const firstDeployReviewTTL = 15 * time.Minute
 
 // Only the reviewed source fingerprint and remote identities go on disk.
 type firstDeployRun struct {
-	ID           string    `json:"run_id"`
-	AccountID    string    `json:"account_id"`
-	API          string    `json:"api_base"`
-	Source       string    `json:"source"`
-	Digest       string    `json:"source_digest"`
-	App          string    `json:"app"`
-	AppID        string    `json:"app_id,omitempty"`
-	DeploymentID string    `json:"deployment_id,omitempty"`
-	HealthPath   string    `json:"health_path,omitempty"`
-	ExpiresAt    time.Time `json:"expires_at"`
+	ID              string    `json:"run_id"`
+	AccountID       string    `json:"account_id"`
+	API             string    `json:"api_base"`
+	Source          string    `json:"source"`
+	Digest          string    `json:"source_digest"`
+	App             string    `json:"app"`
+	AppID           string    `json:"app_id,omitempty"`
+	DeploymentID    string    `json:"deployment_id,omitempty"`
+	DeploySessionID string    `json:"deploy_session_id,omitempty"`
+	HealthPath      string    `json:"health_path,omitempty"`
+	ExpiresAt       time.Time `json:"expires_at"`
 }
 
 type firstDeployResult struct {
@@ -111,6 +112,9 @@ func cmdFirstDeploy(args []string, name, id string, apply bool, checkPath string
 		if err == nil {
 			if receipt.AttemptID != run.ID || receipt.AppID != run.AppID || !api.ValidDeploymentResponseCheckID(receipt.DeploymentID) || receipt.AcceptedAt.IsZero() {
 				return printErr("Could not recover first deploy acceptance", errors.New("submission receipt does not match this run"))
+			}
+			if err := run.resumeSettings(ctx, client, receipt); err != nil {
+				return printErr("Saved first deploy settings remain pending", err)
 			}
 			run.DeploymentID = receipt.DeploymentID
 			if err := writePrivateDeployState(statePath, run); err != nil {
@@ -210,6 +214,10 @@ func (r *firstDeployRun) submit(ctx context.Context, statePath string, client *C
 	execution := deployExecution{
 		attemptID:              r.ID,
 		sourcePreflightChecked: true,
+		onSessionSaved: func(id string) error {
+			r.DeploySessionID = id
+			return writePrivateDeployState(statePath, r)
+		},
 		resolveApp: func(ctx context.Context, client *Client, request api.CreateAppRequest) (api.AppResponse, error) {
 			if client.BaseURL() != r.API || request.Slug != r.App {
 				return api.AppResponse{}, errors.New("deployment target changed after review")
@@ -256,6 +264,68 @@ func (r *firstDeployRun) submit(ctx context.Context, statePath string, client *C
 		},
 	}
 	return cmdDeployTarballToExisting(ctx, []string{"--path", r.Source, "--app", "--name", r.App, "--source=worktree", "--environment=", "--yes", "--no-wait", "--idempotency-key", key}, false, execution)
+}
+
+func (r firstDeployRun) resumeSettings(ctx context.Context, c *Client, receipt api.DeploymentSubmissionReceipt) error {
+	dir, err := deploySessionDir(c)
+	if err != nil {
+		return err
+	}
+	sessionID := r.DeploySessionID
+	if sessionID == "" {
+		// Earlier runs already saved the native attempt in the deploy session.
+		files, err := os.ReadDir(dir)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var selected time.Time
+		for _, file := range files {
+			if !strings.HasSuffix(file.Name(), ".json") {
+				continue
+			}
+			s, err := loadSavedDeploySession(c, filepath.Join(dir, file.Name()))
+			if err == nil && r.matchesSession(s.record, receipt.DeploymentID) &&
+				(s.record.DeploymentID != "" || sessionID == "" || s.record.CreatedAt.After(selected)) {
+				sessionID, selected = s.record.ID, s.record.CreatedAt
+				if s.record.DeploymentID != "" {
+					break
+				}
+			}
+		}
+		if sessionID == "" {
+			return nil
+		}
+	}
+	if !validDeploySessionID(sessionID) {
+		return errors.New("saved first deploy has an invalid deploy session ID")
+	}
+	path := filepath.Join(dir, sessionID+".json")
+	lock, err := lockDeploySession(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Close() }()
+	s, err := loadSavedDeploySession(c, path)
+	if err != nil {
+		return err
+	}
+	if !r.matchesSession(s.record, receipt.DeploymentID) {
+		return errors.New("saved settings belong to a different deployment attempt")
+	}
+	if s.record.DeploymentID == "" {
+		if err := s.rememberSubmissionReceipt(receipt); err != nil {
+			return err
+		}
+	}
+	return s.applySettings(ctx, c)
+}
+
+func (r firstDeployRun) matchesSession(record deploySessionRecord, deploymentID string) bool {
+	return record.Project == nil && record.AppSlug == r.App && record.AppID == r.AppID && record.AttemptID == r.ID &&
+		record.Outcome != deploySubmissionRejected && (record.DeploymentID == "" || sameUUID(record.DeploymentID, deploymentID))
 }
 
 func (r firstDeployRun) result(status string) firstDeployResult {

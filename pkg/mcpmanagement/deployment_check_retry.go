@@ -3,6 +3,8 @@ package mcpmanagement
 import (
 	"context"
 
+	"github.com/google/uuid"
+
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -76,11 +78,14 @@ func (m *management) exactDefaultDeployment(ctx context.Context, app, deployment
 	if err != nil {
 		return api.DeploymentResponse{}, err
 	}
+	if len(deployment) == 32 {
+		deployment = uuid.MustParse(deployment).String()
+	}
 	d, err := m.client.GetDeployment(ctx, deployment)
 	if err != nil {
 		return api.DeploymentResponse{}, err
 	}
-	if a.ID == "" || a.ID != d.AppID || d.ID != deployment || !m.appIDAllowed(d.AppID) || normalizedScope(d.Scope) != api.DefaultEnvScope {
+	if a.ID == "" || a.ID != d.AppID || !promotionServingMatches(d.ID, deployment) || !m.appIDAllowed(d.AppID) || normalizedScope(d.Scope) != api.DefaultEnvScope {
 		return api.DeploymentResponse{}, invalid("app_access_denied", "the deployment is outside the selected production app")
 	}
 	return d, nil

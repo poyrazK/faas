@@ -12,23 +12,24 @@ import (
 )
 
 type storedPlan struct {
-	Failure             *planFailure          `json:",omitempty"`
-	ConfigReceipt       *api.EnvBatchResponse `json:",omitempty"`
-	Provision           *nativeProvision      `json:",omitempty"`
-	OperationRequest    json.RawMessage       `json:",omitempty"`
-	ConfigReceiptProof  string                `json:",omitempty"`
-	LocalReceipt        json.RawMessage       `json:",omitempty"`
-	RegressionResult    *api.DebugRegressionReview
-	BudgetResult        *api.EnvironmentRouteBudgets
-	Plan                releasePlan
-	AppHash             [32]byte
-	LatestID            string
-	Attempted           bool
-	Result              *api.DeploymentResponse
-	Promoted            *api.DeploymentResponse
-	PromotionAttempted  bool
-	PromotionApprovalID string `json:",omitempty"`
-	Review              *api.AppReleaseReview
+	Failure                  *planFailure          `json:",omitempty"`
+	ConfigReceipt            *api.EnvBatchResponse `json:",omitempty"`
+	Provision                *nativeProvision      `json:",omitempty"`
+	OperationRequest         json.RawMessage       `json:",omitempty"`
+	ConfigReceiptProof       string                `json:",omitempty"`
+	LocalReceipt             json.RawMessage       `json:",omitempty"`
+	RegressionResult         *api.DebugRegressionReview
+	BudgetResult             *api.EnvironmentRouteBudgets
+	Plan                     releasePlan
+	AppHash                  [32]byte
+	LatestID                 string
+	Attempted                bool
+	Result                   *api.DeploymentResponse
+	Promoted                 *api.DeploymentResponse
+	PromotionAttempted       bool
+	FirstDeployRecoveryUntil time.Time `json:",omitzero"`
+	PromotionApprovalID      string    `json:",omitempty"`
+	Review                   *api.AppReleaseReview
 }
 
 func (m *management) restorePlans() error {
@@ -42,15 +43,24 @@ func (m *management) restorePlans() error {
 	if len(records) > maxReleasePlans {
 		return errors.New("invalid stored plan capacity")
 	}
+	now := time.Now()
 	for id, record := range records {
 		p := record.Plan
-		if time.Now().After(p.ExpiresAt) {
+		p.firstDeployRecoveryUntil = record.FirstDeployRecoveryUntil
+		if !p.firstDeployRecoveryUntil.IsZero() && (!p.HostedFirstDeploy || p.Action != "local_deploy" ||
+			p.Scope != api.DefaultEnvScope || !api.ValidAppSlug(p.App) || !validUploadHex(id, 32) ||
+			p.AccountID == "" || (m.opts.accountID != "" && p.AccountID != m.opts.accountID) || !record.Attempted ||
+			p.firstDeployRecoveryUntil.After(p.ExpiresAt.Add(firstDeployReceiptTTL))) {
+			return errors.New("stored first deploy recovery binding mismatch")
+		}
+		recoverable := p.firstDeployRecoveryActive(now)
+		if now.After(p.ExpiresAt) && !recoverable {
 			continue
 		}
 		// Older bridges accidentally journaled temporary plans. Ignore these
 		// records: source files and variable values cannot survive a restart.
 		// A completed receipt, stripped of its temporary inputs, is restorable.
-		if temporaryPlan(&p) && len(record.LocalReceipt) == 0 && record.Provision == nil {
+		if temporaryPlan(&p) && len(record.LocalReceipt) == 0 && record.Provision == nil && !recoverable {
 			continue
 		}
 		if p.LocalSource != nil || p.EnvChange != nil || p.Provision != nil {
@@ -195,11 +205,13 @@ func (m *management) persistPlans() error {
 		return err
 	}
 	records := make(map[string]storedPlan, len(m.plans))
+	now := time.Now()
 	for id, p := range m.plans {
-		if time.Now().After(p.ExpiresAt) {
+		recoverable := p.firstDeployRecoveryActive(now)
+		if now.After(p.ExpiresAt) && !recoverable {
 			continue
 		}
-		if temporaryPlan(p) && p.localReceipt == nil {
+		if temporaryPlan(p) && p.localReceipt == nil && !recoverable {
 			continue
 		}
 		plan := *p
@@ -212,7 +224,7 @@ func (m *management) persistPlans() error {
 				return err
 			}
 		}
-		records[id] = storedPlan{Failure: p.failure, ConfigReceipt: p.configReceipt, LocalReceipt: receipt, RegressionResult: p.regressionResult, BudgetResult: p.budgetResult, Plan: plan, AppHash: p.appHash, LatestID: p.latestID, Attempted: p.attempted, Result: p.result, Promoted: p.promoted, PromotionAttempted: p.promotionAttempted, PromotionApprovalID: p.promotionApprovalID, Review: p.review}
+		records[id] = storedPlan{Failure: p.failure, ConfigReceipt: p.configReceipt, LocalReceipt: receipt, RegressionResult: p.regressionResult, BudgetResult: p.budgetResult, Plan: plan, AppHash: p.appHash, LatestID: p.latestID, Attempted: p.attempted, Result: p.result, Promoted: p.promoted, PromotionAttempted: p.promotionAttempted, PromotionApprovalID: p.promotionApprovalID, FirstDeployRecoveryUntil: p.firstDeployRecoveryUntil, Review: p.review}
 		if p.Operation != nil {
 			r := records[id]
 			r.OperationRequest = p.Operation.Request

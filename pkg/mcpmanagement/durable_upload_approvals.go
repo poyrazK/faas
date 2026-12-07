@@ -247,11 +247,18 @@ func (m *management) restoreUploadApprovals() error {
 			continue
 		}
 		p := r.Plan
-		if m.plans[p.ID] != nil || p.APIBase != m.opts.APIBase || p.AccountID != m.opts.accountID ||
+		if p.APIBase != m.opts.APIBase || p.AccountID != m.opts.accountID ||
 			(m.opts.AllowedApps != nil && m.opts.AllowedApps[p.App] != p.AppID) {
 			continue
 		}
-		if len(m.plans)+len(m.environmentPlans) >= maxReleasePlans {
+		if recovered := m.plans[p.ID]; recovered != nil {
+			if !recovered.firstDeployRecoveryActive(now) || recovered.localReceipt != nil || !p.HostedFirstDeploy ||
+				recovered.App != p.App || recovered.AccountID != p.AccountID ||
+				(recovered.AppID != "" && p.AppID != "" && recovered.AppID != p.AppID) {
+				continue
+			}
+			p.firstDeployRecoveryUntil = recovered.firstDeployRecoveryUntil
+		} else if len(m.plans)+len(m.environmentPlans) >= maxReleasePlans {
 			return errors.New("invalid stored upload plan capacity")
 		}
 		source := *p.LocalSource

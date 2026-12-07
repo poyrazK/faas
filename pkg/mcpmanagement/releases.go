@@ -84,21 +84,22 @@ type releasePlan struct {
 	// AgentBudget is what the change would cost the calling agent and
 	// whether a person would be asked first (ADR-20261111114059,
 	// amendment 2026-11-13); absent for credentials no budget limits.
-	AgentBudget         *api.AgentBudgetPreview `json:"agent_budget,omitempty"`
-	localReceipt        any
-	failure             *planFailure
-	configReceipt       *api.EnvBatchResponse
-	localInFlight       bool
-	uploadApproval      *pendingUploadApproval
-	appHash             [32]byte
-	latestID            string
-	attempted           bool
-	result              *api.DeploymentResponse
-	promoted            *api.DeploymentResponse
-	promotionAttempted  bool
-	promotionApprovalID string
-	review              *api.AppReleaseReview
-	resourcePlan        api.Plan
+	AgentBudget              *api.AgentBudgetPreview `json:"agent_budget,omitempty"`
+	localReceipt             any
+	failure                  *planFailure
+	configReceipt            *api.EnvBatchResponse
+	localInFlight            bool
+	firstDeployRecoveryUntil time.Time
+	uploadApproval           *pendingUploadApproval
+	appHash                  [32]byte
+	latestID                 string
+	attempted                bool
+	result                   *api.DeploymentResponse
+	promoted                 *api.DeploymentResponse
+	promotionAttempted       bool
+	promotionApprovalID      string
+	review                   *api.AppReleaseReview
+	resourcePlan             api.Plan
 	// budgeted: the credential pays from an agent budget, so a priced
 	// change is previewed. Not persisted.
 	budgeted bool

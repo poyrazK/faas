@@ -165,7 +165,7 @@ func TestDeploymentRebuildFastAPI(t *testing.T) {
 	readMCPWatch := func(id string) deploymentrebuild.Watch {
 		t.Helper()
 		call, err := view.connection.CallTool(ctx, &mcp.CallToolParams{Name: "gregale_get_deployment_rebuild",
-			Arguments: map[string]any{"app": app.Slug, "deployment_id": original.ID, "rebuild_id": id}})
+			Arguments: map[string]any{"app": app.Slug, "deployment_id": strings.ReplaceAll(original.ID, "-", ""), "rebuild_id": strings.ReplaceAll(id, "-", "")}})
 		must(err)
 		raw, err := json.Marshal(call.StructuredContent)
 		must(err)
@@ -290,7 +290,7 @@ func TestDeploymentRebuildFastAPI(t *testing.T) {
 	github.mux.Lock()
 	github.streamBody = io.NopCloser(bytes.NewReader(archive))
 	github.mux.Unlock()
-	next := runCLI("--rebuild", nextPlan.ID, "--apply")
+	next := runCLI("--rebuild", strings.ReplaceAll(nextPlan.ID, "-", ""), "--apply")
 	if next.CommitSHA != commit || next.DeploymentID == rebuilt.ID || next.BuildID == recovered.BuildID ||
 		next.BuildStatus != string(state.BuildQueued) {
 		t.Fatalf("expected a newer queued same-commit build: %+v", next)

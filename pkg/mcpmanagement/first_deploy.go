@@ -35,6 +35,10 @@ type firstDeployResult struct {
 // covers recovery of the exact receipt without extending review or approval.
 const firstDeployReceiptTTL = 24 * time.Hour
 
+func (p *releasePlan) firstDeployRecoveryActive(now time.Time) bool {
+	return p.HostedFirstDeploy && now.Before(p.firstDeployRecoveryUntil)
+}
+
 func (m *management) continueFirstDeploy(ctx context.Context, args firstDeployArgs) (any, error) {
 	if args.Path == "" {
 		args.Path = "/"
@@ -138,7 +142,17 @@ func (m *management) firstDeployPlan(ctx context.Context, id string) (firstDeplo
 		next := m.recoveryTool(Recovery{Action: "retry_read"}, continueFirstDeployTool, map[string]any{"plan_id": p.ID})
 		out.Recovery = &next
 		return out, "", nil, nil
-	} else if p.localReceipt == nil {
+	}
+	if p.localReceipt == nil && p.firstDeployRecoveryActive(time.Now()) {
+		receipt, err := m.recoverFirstDeployReceipt(ctx, p)
+		if err != nil {
+			return firstDeployResult{}, "", nil, err
+		}
+		if receipt != nil {
+			return out, p.AppID, receipt, nil
+		}
+	}
+	if p.localReceipt == nil {
 		if _, err := m.checkedLocalDeploy(ctx, id); err != nil {
 			return firstDeployResult{}, "", nil, err
 		}
@@ -148,4 +162,43 @@ func (m *management) firstDeployPlan(ctx context.Context, id string) (firstDeplo
 		return firstDeployResult{}, "", nil, invalid("plan_expired", "first deploy run expired; inspect the accepted release directly")
 	}
 	return out, p.AppID, p.localReceipt, nil
+}
+
+func localDeployIdempotencyKey(planID string) string {
+	return "mcp-local-" + planID
+}
+
+// The native receipt lookup cannot submit or extend approval. Only an accepted
+// deployment from this exact plan may be observed after the review expires.
+func (m *management) recoverFirstDeployReceipt(ctx context.Context, p *releasePlan) (any, error) {
+	account, err := m.client.Whoami(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if account.ID != p.AccountID {
+		return nil, invalid("account_changed", "account identity changed; create a new connection and plan")
+	}
+	attemptID := api.HostedFirstDeployAttemptID(localDeployIdempotencyKey(p.ID))
+	native, err := m.client.GetDeploymentSubmission(ctx, p.App, attemptID)
+	if notFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if native.AttemptID != attemptID || !api.ValidDeploymentResponseCheckID(native.AppID) || !api.ValidDeploymentResponseCheckID(native.DeploymentID) ||
+		native.AcceptedAt.IsZero() || p.AppID != "" && native.AppID != p.AppID || !m.appIDAllowed(native.AppID) {
+		return nil, invalid("invalid_response", "the submission receipt did not identify the reviewed first deployment")
+	}
+	if !time.Now().Before(native.AcceptedAt.Add(firstDeployReceiptTTL)) {
+		return nil, nil
+	}
+	target := *p
+	target.AppID = native.AppID
+	receipt, err := m.localDeployResult(ctx, &target, localDeployReceipt{ID: native.DeploymentID})
+	if err != nil {
+		return nil, err
+	}
+	p.AppID = target.AppID
+	return m.saveLocalDeployReceipt(p, receipt, native.AcceptedAt)
 }

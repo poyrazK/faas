@@ -23,14 +23,28 @@ func TestFirstDeployMCPResumesPrivateFastAPIAfterRestart(t *testing.T) {
 	response.path = "/items/5?q=gregale"
 	response.result.Body = `{"item_id":5,"q":"gregale"}`
 	backend.app.ID, backend.app.RequireAuthn = response.app.ID, true
+	var nativeAttempt string
+	var acceptedAt time.Time
+	var submissions int
+	var publishReceipt bool
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		switch req.URL.Path {
-		case "/v1/deployments/" + response.deployment.ID + "/url":
+		switch {
+		case strings.HasPrefix(req.URL.Path, "/v1/apps/alpha/deployment-submissions/"):
+			backend.mu.Lock()
+			defer backend.mu.Unlock()
+			if !publishReceipt || req.URL.Path != "/v1/apps/alpha/deployment-submissions/"+nativeAttempt {
+				http.NotFound(w, req)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(api.DeploymentSubmissionReceipt{
+				AttemptID: nativeAttempt, AppID: response.app.ID, DeploymentID: response.deployment.ID, AcceptedAt: acceptedAt,
+			})
+		case req.URL.Path == "/v1/deployments/"+response.deployment.ID+"/url":
 			_ = json.NewEncoder(w).Encode(api.DeploymentPreviewURL{DeploymentID: response.deployment.ID, AppID: response.app.ID, Alive: true, URL: "https://private-release.test"})
-		case "/v1/deployments/" + response.deployment.ID, "/v1/deployments/response-check/capabilities":
+		case req.URL.Path == "/v1/deployments/"+response.deployment.ID || req.URL.Path == "/v1/deployments/response-check/capabilities":
 			response.serveHTTP(w, req)
-		case "/v1/apps/alpha/deployments/" + response.deployment.ID + "/response-check":
+		case req.URL.Path == "/v1/apps/alpha/deployments/"+response.deployment.ID+"/response-check":
 			if origin := os.Getenv("GREGALE_TEST_FASTAPI_URL"); origin != "" {
 				result, err := http.Get(origin + response.path)
 				if err != nil {
@@ -73,9 +87,9 @@ func TestFirstDeployMCPResumesPrivateFastAPIAfterRestart(t *testing.T) {
 		}
 		backend.mu.Lock()
 		defer backend.mu.Unlock()
-		if previous, ok := backend.keys[credential]; ok {
-			return LocalCLIResult{Stdout: []byte(`{"id":"` + previous + `"}`)}, nil
-		}
+		submissions++
+		nativeAttempt = api.HostedFirstDeployAttemptID(credential)
+		acceptedAt = time.Now().UTC()
 		backend.keys[credential] = response.deployment.ID
 		return LocalCLIResult{Stderr: []byte(`{"code":"transport_error","title":"Connection closed"}`), ExitCode: 3}, nil
 	}
@@ -116,11 +130,47 @@ func TestFirstDeployMCPResumesPrivateFastAPIAfterRestart(t *testing.T) {
 	callTool(t, t.Context(), first, continueFirstDeployTool, apply, true)
 	closeFirst()
 
-	// Reopen the hosted bridge's private staged directory after the CLI's
-	// reply was lost. The accepted operation remains bound to the same key.
+	// Expire both the review and its staged source while the native receipt
+	// remains retained. Neither an expired write nor a second CLI run is needed.
+	const plansKey = "plans/account-one/grant-one"
+	var records map[string]storedPlan
+	if err := journal.read(plansKey, &records); err != nil {
+		t.Fatal(err)
+	}
+	record := records[id]
+	if record.FirstDeployRecoveryUntil.IsZero() || len(record.LocalReceipt) != 0 {
+		t.Fatalf("the native attempt was not retained before submission: %+v", record)
+	}
+	record.Plan.ExpiresAt = time.Now().Add(-time.Minute)
+	record.FirstDeployRecoveryUntil = record.Plan.ExpiresAt.Add(firstDeployReceiptTTL)
+	records[id] = record
+	if err := journal.update(plansKey, records); err != nil {
+		t.Fatal(err)
+	}
+	uploads, err := journal.uploadApprovalRecords()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, data := range uploads {
+		var upload storedUploadApproval
+		if err := json.Unmarshal(data, &upload); err != nil {
+			t.Fatal(err)
+		}
+		if upload.Plan.ID == id {
+			upload.Plan.ExpiresAt = record.Plan.ExpiresAt
+			if err := journal.update(key, upload); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
 	second, closeSecond := connect()
+	callTool(t, t.Context(), second, continueFirstDeployTool, apply, true)
+	backend.mu.Lock()
+	publishReceipt = true
+	backend.mu.Unlock()
 	response.deployment.StageState = json.RawMessage(`{"history":[{"name":"readiness","status":"running"}]}`)
-	if pending := callTool(t, t.Context(), second, continueFirstDeployTool, apply, false); string(pending["status"]) != `"pending"` {
+	if pending := callTool(t, t.Context(), second, continueFirstDeployTool, observe, false); string(pending["status"]) != `"pending"` {
 		t.Fatalf("pending = %s", pending["status"])
 	}
 	closeSecond()
@@ -141,8 +191,8 @@ func TestFirstDeployMCPResumesPrivateFastAPIAfterRestart(t *testing.T) {
 	}
 	response.result.DeploymentID = applicationResponseProjectID
 	callTool(t, t.Context(), third, continueFirstDeployTool, observe, true)
-	if len(backend.keys) != 1 || response.checks != 2 {
-		t.Fatalf("native submissions=%d checks=%d", len(backend.keys), response.checks)
+	if submissions != 1 || len(backend.keys) != 1 || response.checks != 2 {
+		t.Fatalf("CLI submissions=%d native submissions=%d checks=%d", submissions, len(backend.keys), response.checks)
 	}
 }
 
@@ -153,7 +203,7 @@ func TestAcceptedFirstDeployReceiptSurvivesReviewExpiry(t *testing.T) {
 	plan := &releasePlan{ID: id, Action: "local_deploy", APIBase: options.APIBase, App: "alpha", Scope: api.DefaultEnvScope,
 		HostedFirstDeploy: true, ExpiresAt: time.Now().Add(-time.Minute)}
 	m := &management{opts: options, plans: map[string]*releasePlan{id: plan}}
-	if _, err := m.saveLocalDeployReceipt(plan, map[string]string{"plan_id": id}); err != nil {
+	if _, err := m.saveLocalDeployReceipt(plan, map[string]string{"plan_id": id}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if time.Until(plan.ExpiresAt) < (api.DeploymentQueuedBuildTimeoutSeconds+api.DeploymentStallTimeoutSeconds)*time.Second {

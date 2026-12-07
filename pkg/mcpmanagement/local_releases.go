@@ -239,7 +239,7 @@ func (m *management) applyLocalDeploy(ctx context.Context, args applyArgs) (any,
 		receipt, err := m.checkUploadApproval(ctx, p)
 		if receipt != nil || err != nil {
 			if err == nil {
-				receipt, err = m.saveLocalDeployReceipt(p, receipt)
+				receipt, err = m.saveLocalDeployReceipt(p, receipt, time.Now())
 			}
 			m.mu.Unlock()
 			return receipt, err
@@ -275,24 +275,35 @@ func (m *management) applyLocalDeploy(ctx context.Context, args applyArgs) (any,
 			m.mu.Unlock()
 			return nil, err
 		}
+		// Store the recovery window before submission. It outlives the
+		// write deadline and contains no staged source or approval metadata.
+		p.firstDeployRecoveryUntil = p.ExpiresAt.Add(firstDeployReceiptTTL)
+		if err := m.persistPlans(); err != nil {
+			p.localInFlight = false
+			m.mu.Unlock()
+			return nil, err
+		}
 	}
+	attempt := *p
 	m.mu.Unlock()
 
-	receipt, err := m.runLocalDeploy(ctx, p)
+	receipt, err := m.runLocalDeploy(ctx, &attempt)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p.localInFlight = false
+	p.AppID, p.appHash, p.result = attempt.AppID, attempt.appHash, attempt.result
 	if err != nil {
 		return nil, m.retainUploadApproval(ctx, p, err)
 	}
-	return m.saveLocalDeployReceipt(p, receipt)
+	return m.saveLocalDeployReceipt(p, receipt, time.Now())
 }
 
-func (m *management) saveLocalDeployReceipt(p *releasePlan, receipt any) (any, error) {
+func (m *management) saveLocalDeployReceipt(p *releasePlan, receipt any, acceptedAt time.Time) (any, error) {
 	p.localReceipt = receipt
 	if p.HostedFirstDeploy {
-		p.ExpiresAt = time.Now().Add(firstDeployReceiptTTL)
+		p.ExpiresAt = acceptedAt.Add(firstDeployReceiptTTL)
+		p.firstDeployRecoveryUntil = time.Time{}
 	}
 	if err := m.persistPlans(); err != nil {
 		return nil, err
@@ -313,17 +324,23 @@ func (m *management) checkedLocalDeploy(ctx context.Context, id string) (*releas
 	if !m.opts.AllowWrites {
 		return nil, invalid("writes_disabled", "restart the connection with --allow-writes to enable reviewed release actions")
 	}
-	if p == nil || p.Action != "local_deploy" || p.LocalSource == nil {
+	if p == nil || p.Action != "local_deploy" {
 		return nil, invalid("invalid_plan", "plan ID is unknown or belongs to a different action or connection")
 	}
-	if !time.Now().Before(p.ExpiresAt) {
-		delete(m.plans, id)
+	now := time.Now()
+	if !now.Before(p.ExpiresAt) {
+		if !p.firstDeployRecoveryActive(now) {
+			delete(m.plans, id)
+		}
 		if p.uploadApproval != nil {
 			return nil, p.uploadApproval.problem(http.StatusGone, api.CodeApprovalExpired, "Approval expired",
 				"the original upload approval expired; inspect the app's deployments before creating a new plan",
 				api.AgentApprovalResponse{Status: api.AgentApprovalExpired})
 		}
 		return nil, invalid("plan_expired", "plan expired; inspect the app's deployments before creating a new plan")
+	}
+	if p.LocalSource == nil {
+		return nil, invalid("invalid_plan", "the reviewed source is no longer staged; inspect the app's deployments")
 	}
 	account, err := m.client.Whoami(ctx)
 	if err != nil {
@@ -378,7 +395,7 @@ func (m *management) runLocalDeploy(ctx context.Context, p *releasePlan) (any, e
 		return m.createdApp(p, app)
 	}
 	// The reviewed plan is the confirmation; --create-only refuses --yes.
-	args = append(args, "--yes", "--no-wait", "--idempotency-key", "mcp-local-"+p.ID)
+	args = append(args, "--yes", "--no-wait", "--idempotency-key", localDeployIdempotencyKey(p.ID))
 	if p.HostedFirstDeploy {
 		target := p.AppID
 		if target == "" {
@@ -428,7 +445,8 @@ func (m *management) localDeployResult(ctx context.Context, p *releasePlan, rece
 	if err != nil {
 		return nil, err
 	}
-	if app.ID != p.AppID || d.AppID != p.AppID || normalizedScope(d.Scope) != api.DefaultEnvScope || (p.Action == "deploy" && d.TrafficPercent != 0) {
+	if app.ID != p.AppID || d.AppID != p.AppID || !promotionServingMatches(d.ID, receipt.ID) ||
+		normalizedScope(d.Scope) != api.DefaultEnvScope || (p.Action == "deploy" && d.TrafficPercent != 0) {
 		return nil, invalid("invalid_response", "the deployment belongs to another app or scope, or carries traffic; inspect deployments before retrying")
 	}
 	result := map[string]any{"plan_id": p.ID, "account_id": p.AccountID, "app": p.App, "deployment": projectDeployment(d)}

@@ -203,8 +203,8 @@ func (s *server) loadDeploymentRebuild(w http.ResponseWriter, r *http.Request, a
 	if !ok {
 		return plan, app, nil, false
 	}
-	id := r.PathValue("rebuild_id")
-	if _, err := uuid.Parse(id); err != nil || len(id) != 36 {
+	rawID := r.PathValue("rebuild_id")
+	if !api.ValidDeploymentResponseCheckID(rawID) {
 		api.WriteProblem(w, api.ErrValidation("provide a rebuild receipt ID"))
 		return plan, app, nil, false
 	}
@@ -213,6 +213,7 @@ func (s *server) loadDeploymentRebuild(w http.ResponseWriter, r *http.Request, a
 		api.WriteProblem(w, api.ErrCapacity("deployment rebuilds are unavailable"))
 		return plan, app, nil, false
 	}
+	id := uuid.MustParse(rawID).String()
 	plan, err := store.GetDeploymentRebuild(r.Context(), d.ID, id)
 	switch {
 	case errors.Is(err, state.ErrNotFound) || err == nil && (plan.Source.AppID != app.ID || plan.OriginalDeploymentID != d.ID || plan.ID != id):

@@ -156,7 +156,7 @@ func (m *management) applyDeploymentRebuild(ctx context.Context, args deployment
 		return nil, err
 	}
 	receipt, err := deploymentrebuild.Apply(ctx, m.client, args.DeploymentID, args.RebuildID)
-	if err == nil && (receipt.ID != args.RebuildID || receipt.OriginalDeploymentID != args.DeploymentID ||
+	if err == nil && (!promotionServingMatches(receipt.ID, args.RebuildID) || !promotionServingMatches(receipt.OriginalDeploymentID, args.DeploymentID) ||
 		receipt.App != args.App || receipt.TrafficPercent != 0) {
 		return nil, invalid("invalid_response", "the submission did not match the saved rebuild review")
 	}

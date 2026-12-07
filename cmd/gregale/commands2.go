@@ -2254,6 +2254,7 @@ type deployExecution struct {
 	onQueued         func(api.DeploymentResponse)
 	onReceipt        func(*DeployReceipt) int
 	attemptID        string
+	onSessionSaved   func(string) error
 	onSubmission     func(deploySubmission) error
 	onUploadSession  func(deployUploadIdentity) error
 	onSourceSync     func(time.Duration, error)
@@ -4945,11 +4946,18 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	savedSession.addWarning(localSourceWarning)
 	if execution.attemptID != "" {
 		savedSession.record.AttemptID = execution.attemptID
+	} else if *firstDeployTarget != "" {
+		savedSession.record.AttemptID = api.HostedFirstDeployAttemptID(deployKey)
 	}
 	savedSession.record.SourceSHA256 = sourceSHA256
 	savedSession.record.SimpleAppPlan = newDeployReceipt(api.DeploymentResponse{}, nil, "", "", resolvedSimplePlan).SimpleAppPlan
 	if err := savedSession.save(); err != nil {
 		return printErr("Could not save deploy metadata", err)
+	}
+	if execution.onSessionSaved != nil {
+		if err := execution.onSessionSaved(savedSession.record.ID); err != nil {
+			return printErr("Could not link the saved deploy session", err)
+		}
 	}
 	if productionScope && !*noTriggers && *trafficPercent != 0 {
 		step, err := readDeployPostgresChanges(sourceDir)

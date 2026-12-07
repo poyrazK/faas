@@ -340,8 +340,9 @@ func (m *management) restoreEnvironmentPlans() error {
 }
 
 func (m *management) pruneReleasePlans() {
+	now := time.Now()
 	for id, p := range m.plans {
-		if !p.localInFlight && time.Now().After(p.ExpiresAt) {
+		if !p.localInFlight && now.After(p.ExpiresAt) && !p.firstDeployRecoveryActive(now) {
 			if work := m.provisions[id]; work != nil && work.status == "running" {
 				continue
 			}

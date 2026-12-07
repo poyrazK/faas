@@ -126,7 +126,8 @@ func (s *server) releasePreviewReadiness(ctx context.Context, dep state.Deployme
 		return "", err
 	}
 	set := environment.Set
-	if set.BrowserSpec == "" || set.BrowserAdvisory || set.BranchFallback != "" {
+	requiredBrowser := set.BrowserSpec != "" && !set.BrowserAdvisory
+	if set.BranchFallback != "" || len(environment.Members) < 2 && !requiredBrowser {
 		return api.PreviewReadinessReady, nil
 	}
 	member := environment.Member(dep.AppID)
@@ -138,10 +139,12 @@ func (s *server) releasePreviewReadiness(ctx context.Context, dep state.Deployme
 	if err != nil {
 		return "", err
 	}
-	browserStore, _ := s.store.(state.PreviewEnvironmentBrowserStore)
-	result, _, err = state.ReadPreviewEnvironmentBrowserCheck(ctx, browserStore, set, environment.Members, result)
-	if err != nil {
-		return "", err
+	if requiredBrowser {
+		browserStore, _ := s.store.(state.PreviewEnvironmentBrowserStore)
+		result, _, err = state.ReadPreviewEnvironmentBrowserCheck(ctx, browserStore, set, environment.Members, result)
+		if err != nil {
+			return "", err
+		}
 	}
 	switch result.Phase {
 	case previewset.PhaseLive:

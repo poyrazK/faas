@@ -200,7 +200,6 @@ func TestPrivateMultiWorkloadPreviewResponseChecks(t *testing.T) {
 		return dep
 	}
 	frontend = finish(web, frontend, apihostingreceipt.SmokeVerified)
-	failed = finish(backend, failed, apihostingreceipt.SmokeFailed)
 
 	sessions, err := session.NewEphemeralManager(sessionCookieLifetime)
 	must(err)
@@ -213,6 +212,15 @@ func TestPrivateMultiWorkloadPreviewResponseChecks(t *testing.T) {
 	_, err = store.CreateAPIKey(ctx, owner.ID, hash, "workload-http", []string{api.ScopeAgent, api.ScopeAppsRead})
 	must(err)
 	client := api.NewClient(customer.URL, token)
+
+	// The selected frontend is live, but the exact PR environment still
+	// depends on the backend. This fixture has no browser check.
+	selected := frontend
+	selected.StageState = json.RawMessage(`{"history":[{"name":"readiness","status":"completed"}]}`)
+	if readiness, err := server.releasePreviewReadiness(ctx, selected); err != nil || readiness != api.PreviewReadinessPending {
+		t.Fatalf("the commit follower ignored the pending sibling: %s (%v)", readiness, err)
+	}
+	failed = finish(backend, failed, apihostingreceipt.SmokeFailed)
 	status, err := client.GetPreviewEnvironmentStatus(ctx, web.Slug)
 	must(err)
 	checks := status.Diagnosis.WorkloadVerifications
@@ -222,6 +230,9 @@ func TestPrivateMultiWorkloadPreviewResponseChecks(t *testing.T) {
 		checks[1].DeploymentID != failed.ID || checks[1].Status != api.PreviewVerificationFailed ||
 		checks[1].ContractSHA256 != digests[backend.ID] || checks[1].Result == nil || checks[1].Result.HTTPStatus != 503 || checks[1].Result.Diagnostics == nil {
 		t.Fatalf("failed workload did not block the PR: %+v", status.Diagnosis)
+	}
+	if readiness, err := server.releasePreviewReadiness(ctx, selected); err != nil || readiness != api.PreviewReadinessFailed {
+		t.Fatalf("the commit follower ignored the failed sibling: %s (%v)", readiness, err)
 	}
 	lookup := checks[1].Result.Diagnostics.Lookup
 	if cli := os.Getenv("GREGALE_TEST_WORKLOAD_HTTP_CLI"); cli != "" {
@@ -285,6 +296,9 @@ func TestPrivateMultiWorkloadPreviewResponseChecks(t *testing.T) {
 		len(checks) != 2 || checks[0].CommitSHA != head || checks[0].DeploymentID != frontend.ID ||
 		checks[1].CommitSHA != next || checks[1].DeploymentID != fixed.ID || checks[1].Result == nil || checks[1].Result.HTTPStatus != 200 {
 		t.Fatalf("replacement did not clear the check for the exact selected releases: %+v", status.Diagnosis)
+	}
+	if readiness, err := server.releasePreviewReadiness(ctx, selected); err != nil || readiness != api.PreviewReadinessReady {
+		t.Fatalf("the commit follower did not recover with the pinned frontend: %s (%v)", readiness, err)
 	}
 	if file := os.Getenv("GREGALE_TEST_WORKLOAD_HTTP_RECEIPTS"); file != "" {
 		raw, err := json.Marshal([]state.Deployment{frontend, failed, fixed})

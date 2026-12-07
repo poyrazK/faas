@@ -23,12 +23,15 @@ func TestFirstDeployCLIRecoversExactPrivateFastAPIRelease(t *testing.T) {
 	f.app.ID, f.app.RequireAuthn, f.dep.ID, f.dep.AppID = appID, true, deploymentID, appID
 	f.dep.Status = "pending"
 	var created, accepted, wrongResult bool
+	blockSettings := true
 	var runID string
 	var attempts, checks int
 	deployReliabilityCLI(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/v1/account":
 			_ = json.NewEncoder(w).Encode(api.AccountResponse{ID: "account-1", Plan: "hobby"})
+		case r.URL.Path == "/v1/crons" && r.Method == http.MethodGet:
+			_ = json.NewEncoder(w).Encode([]api.CronResponse{})
 		case r.URL.Path == "/v1/apps/demo" && !created:
 			http.NotFound(w, r)
 		case r.URL.Path == "/v1/apps" && r.Method == http.MethodPost:
@@ -42,7 +45,11 @@ func TestFirstDeployCLIRecoversExactPrivateFastAPIRelease(t *testing.T) {
 				t.Error("submission did not carry its stable run identity")
 			}
 			accepted = true
+			f.dep.Configuration = api.NewDeploymentConfigurationStatus("pending", "")
+			f.dep.Configuration.Crons.SessionID = runID
 			f.serve(w, r)
+		case r.URL.Path == "/v1/apps/demo" && r.Method == http.MethodPatch && blockSettings:
+			api.WriteProblem(w, api.ErrValidation("settings write interrupted after submission"))
 		case r.URL.Path == "/v1/deployments/response-check/capabilities":
 			_ = json.NewEncoder(w).Encode(api.DeploymentResponseCheckCapabilities{Available: true, ProtocolVersion: api.DeploymentResponseCheckProtocolVersion})
 		case strings.HasPrefix(r.URL.Path, "/v1/apps/demo/deployment-submissions/"):
@@ -91,7 +98,7 @@ func TestFirstDeployCLIRecoversExactPrivateFastAPIRelease(t *testing.T) {
 	for name, content := range map[string]string{
 		"requirements.txt": "fastapi==0.115.12\nuvicorn==0.34.3\n",
 		"main.py":          "from fastapi import FastAPI\napp = FastAPI()\n@app.get('/')\ndef read_root(): return {'ok': True}\n",
-		"gregale.yaml":     "hosting:\n  health: /\n  start: uvicorn main:app --host 0.0.0.0 --port $PORT\n",
+		"gregale.yaml":     "hosting:\n  health: /\n  start: uvicorn main:app --host 0.0.0.0 --port $PORT\n" + resumeManifest + "triggers: []\n",
 	} {
 		if err := os.WriteFile(filepath.Join(source, name), []byte(content), 0600); err != nil {
 			t.Fatal(err)
@@ -115,19 +122,36 @@ func TestFirstDeployCLIRecoversExactPrivateFastAPIRelease(t *testing.T) {
 		t.Fatalf("review: (%d) %+v %s", code, reviewed, osStderr)
 	}
 	runID = reviewed.ID
-	code, pending := invoke("--resume", reviewed.ID, "--yes", "--check-path", path)
-	if code != 0 || pending.Status != "pending" || pending.DeploymentID != deploymentID || !accepted || checks != 0 {
-		t.Fatalf("apply: (%d) %+v %s", code, pending, osStderr)
+	if code, _ := invoke("--resume", reviewed.ID, "--yes", "--check-path", path); code == 0 || !accepted ||
+		checks != 0 || !strings.Contains(osStderr.(*bytes.Buffer).String(), "Saved deploy settings remain pending") {
+		t.Fatalf("settings failure after acceptance: (%d) %s", code, osStderr)
 	}
-	// Rewind just the acceptance write to model a process exit after the
-	// server committed but before the CLI could save its receipt.
-	pending.DeploymentID = ""
-	statePath := filepath.Join(os.Getenv("XDG_STATE_HOME"), "gregale", "first-deploy", reviewed.ID+".json")
-	if err := writePrivateDeployState(statePath, pending.firstDeployRun); err != nil {
+	client, err := authedClient()
+	if err != nil {
 		t.Fatal(err)
 	}
+	dir, err := deploySessionDir(client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "*.json"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("saved deploy files = %v (%v)", files, err)
+	}
+	session, err := loadSavedDeploySession(client, files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if journal := session.record.CronJournal; journal == nil || !journal.Managed || journal.Intent.SessionID != runID {
+		t.Fatalf("cron journal did not retain the submission attempt: %+v", journal)
+	}
+	blockSettings = false
 	if err := os.RemoveAll(source); err != nil {
 		t.Fatal(err)
+	}
+	code, pending := invoke("--resume", reviewed.ID, "--check-path", path)
+	if code != 0 || pending.Status != "pending" || pending.DeploymentID != deploymentID || checks != 0 {
+		t.Fatalf("resume: (%d) %+v %s", code, pending, osStderr)
 	}
 	f.dep.Status = "live"
 	code, verified := invoke("--resume", reviewed.ID, "--check-path", path)
@@ -142,5 +166,8 @@ func TestFirstDeployCLIRecoversExactPrivateFastAPIRelease(t *testing.T) {
 	}
 	if attempts != 1 || checks != 2 || f.starts > 1 || f.submissions != 1 {
 		t.Fatalf("receipt lookups=%d checks=%d starts=%d submissions=%d", attempts, checks, f.starts, f.submissions)
+	}
+	if f.patches != 2 || f.app.Manifest.RequestTimeoutS != 30 || f.app.ScalingPolicy == nil || f.app.ScalingPolicy.MaxInstances != 3 {
+		t.Fatalf("accepted release skipped its saved manifest settings: %+v", f.app)
 	}
 }
