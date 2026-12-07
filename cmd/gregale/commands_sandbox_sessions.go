@@ -176,7 +176,7 @@ func cmdSandboxSessionCreate(args []string) int {
 		}
 		out, err := loadSandboxStorageState(context.Background(), client, s.ID, state)
 		if err != nil {
-			closeSandboxesQuietly(client, created)
+			closeSandboxesQuietly(context.Background(), client, created)
 			return printErr(fmt.Sprintf("Could not load the storage state into %s; closed the %d session(s) created", s.ID, len(created)), err)
 		}
 		if !jsonOutput {

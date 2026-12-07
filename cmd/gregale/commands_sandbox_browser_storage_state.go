@@ -98,7 +98,7 @@ func cmdSandboxBrowserSaveState(args []string) int {
 func readStorageStateFile(name string) ([]byte, error) {
 	var r io.Reader = os.Stdin
 	if name != "-" {
-		f, err := os.Open(name)
+		f, err := openCustomerFile(name)
 		if err != nil {
 			return nil, err
 		}
@@ -139,8 +139,8 @@ func runningSandboxToken(ctx context.Context, client *api.Client, id string) (st
 }
 
 // removeSandboxTemp deletes a temporary workspace file, best effort.
-func removeSandboxTemp(client *api.Client, id, token, path string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+func removeSandboxTemp(ctx context.Context, client *api.Client, id, token, path string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	_, _ = client.SandboxData(ctx, id, token, http.MethodPost, "/files:remove", nil, map[string]any{"path": path})
 }
@@ -161,7 +161,7 @@ func loadSandboxStorageState(ctx context.Context, client *api.Client, id string,
 		StorageState: &api.SandboxBrowserStorageState{Path: path, Remove: true}})
 	if err != nil {
 		// A refused or failed action may not have read (and removed) it.
-		removeSandboxTemp(client, id, token, path)
+		removeSandboxTemp(ctx, client, id, token, path)
 		return out, err
 	}
 	return out, json.Unmarshal(raw, &out)
@@ -176,7 +176,7 @@ func saveSandboxStorageState(ctx context.Context, client *api.Client, id string)
 		return nil, out, err
 	}
 	path := sandboxStorageStateTemp()
-	defer removeSandboxTemp(client, id, token, path)
+	defer removeSandboxTemp(ctx, client, id, token, path)
 	raw, err := sandboxActionResult(ctx, client, id, api.SandboxActionRequest{Kind: api.SandboxBrowserActionStorageStateExport,
 		StorageState: &api.SandboxBrowserStorageState{Path: path}})
 	if err != nil {
@@ -196,8 +196,8 @@ func saveSandboxStorageState(ctx context.Context, client *api.Client, id string)
 }
 
 // closeSandboxesQuietly closes sessions, best effort.
-func closeSandboxesQuietly(client *api.Client, sessions []api.Sandbox) {
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+func closeSandboxesQuietly(ctx context.Context, client *api.Client, sessions []api.Sandbox) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
 	defer cancel()
 	for _, s := range sessions {
 		_, _ = client.CloseSandbox(ctx, s.ID)
