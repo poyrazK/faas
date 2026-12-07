@@ -14,7 +14,7 @@ T = TypeVar("T", bound="TemplateDeploy")
 
 @_attrs_define
 class TemplateDeploy:
-    """How the console deploys a starter that needs no setup (ADR-20261206162856):
+    """How the console deploys a starter that needs no setup:
     upload GET /v1/templates/{name}/archive, setting runtime and handler
     for a function starter. Present only on such starters, and only while
     the one_click_starters platform flag is on; absent, the starter keeps
