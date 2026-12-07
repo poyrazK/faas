@@ -152,7 +152,7 @@ func TestRedisExportFailureNamesAPartialStdoutDump(t *testing.T) {
 	if err := main.RedisExportFailure("", cause); !errors.Is(err, cause) || !strings.Contains(err.Error(), "partial dump") {
 		t.Fatalf("stdout export error = %v", err)
 	}
-	if err := main.RedisExportFailure("dump.rdb", cause); err != cause {
+	if err := main.RedisExportFailure("dump.rdb", cause); !errors.Is(err, cause) || err.Error() != cause.Error() {
 		t.Fatalf("--output export error = %v", err)
 	}
 }

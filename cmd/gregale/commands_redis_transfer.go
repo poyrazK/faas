@@ -148,7 +148,7 @@ func cmdRedisExport(args []string) int {
 	if err != nil {
 		return printErr("Could not create the dump file", err)
 	}
-	defer commit(false)
+	defer func() { _ = commit(false) }() // after a commit(true) it does nothing
 	req := api.CreateRedisSessionRequest{App: parsed.app, Environment: parsed.environment, ReadOnly: true}
 	tunnel, err := openRedisTunnel(ctx, client, parsed.cache, req, "127.0.0.1", 0, parsed.waitTimeout)
 	if err != nil && apiErrorCodeIs(err, "redis_read_only_unavailable") {
@@ -371,15 +371,13 @@ func redisImportSource(path string, stdin io.Reader, spool bool) (io.Reader, fun
 		}
 		return r, func() {}, nil
 	}
-	f, err := os.Open(path)
+	// openCustomerFile refuses a symlink or a non-regular file (pipe those
+	// with - instead).
+	f, err := openCustomerFile(path)
 	if err != nil {
 		return nil, nil, err
 	}
 	closeIn := func() { _ = f.Close() }
-	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
-		closeIn()
-		return nil, nil, fmt.Errorf("%s is not a regular file; pipe it with - instead", path)
-	}
 	return validatedRedisImportFile(f, path, closeIn)
 }
 

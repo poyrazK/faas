@@ -50,12 +50,11 @@ func TestChecksumIsRedisCRC64(t *testing.T) {
 }
 
 func TestReaderReadsARedisSave(t *testing.T) {
-	f, err := os.Open("testdata/redis84.rdb")
+	raw, err := os.ReadFile("testdata/redis84.rdb")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = f.Close() }()
-	rd, recs := readAll(t, f)
+	rd, recs := readAll(t, bytes.NewReader(raw))
 	if rd.Version() != 12 {
 		t.Fatalf("version = %d, want 12", rd.Version())
 	}
