@@ -289,7 +289,14 @@ A schedd charging sessions on a peer node uses the published charges, if `vm_cha
 
 **Finding.** A session runs as an execution guest: it keeps its `cpu.max` quota (`CPUMillicores`), but its `cpu.weight` is its memory's (`SizeCPUWeight`), the same as an app instance of the same size. Under CPU contention, a session's `npm install` or build takes as large a share as an app's wake or requests.
 
-**Decision.** A sandbox session's `cpu.weight` is `SizeCPUWeight / SandboxCPUWeightDivisor` (10), at least 1: 6 at 1 GB against an app's 64. That's the same ratio tenants hold over borrowed builds (`BorrowedBuilderCPUWeight`).
-- The quota is unchanged, and an idle host still lets a session use all of it. CPU still never gates admission (§2).
-- A weight schedd sends explicitly still wins.
-- Only sessions woken after the change get it; running sessions keep their cgroup until they next wake.
+**Why not a lower per-VM weight.** Compute nodes run with flat tenant cgroups off (`vmmd_flat_tenant_cgroups: false`), so each VM sits in its plan's sub-slice and the kernel first splits the tenant slice evenly between the sub-slices. A session's per-VM weight competes only with VMs of its own plan, so a Pro session's install would still take as much CPU from Hobby apps as before.
+
+**Decision.** vmmd launches every sandbox session VM in `faas-tenant-sandbox.slice`, a sibling of the plan sub-slices inside `faas-tenant.slice` and its memory fence. `roles/systemd_slices` creates it with `CPUWeight=2` (`api.SandboxSliceCPUWeight`), an eighth of each plan sub-slice's 16 (`api.TenantPlanSliceCPUWeight`).
+- Under contention all sessions together hold that share, whatever their plans and number. With one busy plan sub-slice, sessions get 2/18 of the tenant CPU, close to the 10/110 borrowed builds get against tenants. Inside the slice, sessions share by their memory's `SizeCPUWeight`, as before.
+- Quotas are unchanged, and an idle host still lets a session use its whole quota. CPU still never gates admission (§2).
+- **Starts keep their speed.** While any session starts (cold boot, warm or pause-capture restore, readiness and template commands, up to `WakeSandbox` returning), vmmd raises the slice to `api.SandboxSliceStartupCPUWeight` (16, one plan sub-slice) and writes 2 back when the last start is done. It writes the constant, not a value it read, so a vmmd that died mid-start leaves no lasting boost; a systemd reload also writes 2. While the boost is up, running sessions share it too; a start lasts a few seconds.
+- **Warm snapshot captures** are platform work with fixed deadlines (`agentRunReadyWindow`, the browser prewarm). They launch in their plan's sub-slice as before.
+- vmmd uses the slice once it exists. A host whose `systemd_slices` role has not run yet keeps sessions in their plan's sub-slice. Sessions already running keep their cgroup until they next wake.
+- Adoption, native process recovery, the orphan cgroup reaper, the per-VM stats reader and leakcheck all look in the new slice.
+- Before rolling vmmd back past this release, let the sandbox slice drain (pause or stop its sessions): an older vmmd does not look there.
+- With flat tenant cgroups on, the slice would compete with per-VM weights (`ram_mb / 16`, thousands on a full host) and both its weights would need resizing first.

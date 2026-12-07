@@ -60,11 +60,6 @@ func wakeLeaseCPU(req WakeRequest, builder bool) (weight int, uncapped bool) {
 		weight = api.SizeCPUWeight(req.MemSizeMiB)
 	}
 	if req.ExecutionOnly {
-		// A sandbox session yields CPU to the apps it shares the node with
-		// (ADR-20261205174347 amendment 2).
-		if req.sandboxID != "" && req.CPUWeight <= 0 {
-			weight = api.SandboxCPUWeight(req.MemSizeMiB)
-		}
 		return weight, req.CPUUncapped
 	}
 	return weight, true

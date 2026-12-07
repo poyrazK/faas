@@ -224,8 +224,22 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	if !req.warmCapture {
 		layerBytes = sandboxLayerBytes(req.Plan, req.Volume)
 	}
+	if !req.warmCapture {
+		// Until the session is ready the sandbox slice holds a plan
+		// sub-slice's CPU share (sandbox_slice.go).
+		release, err := m.sandboxSlice.startSandbox()
+		if err != nil {
+			m.log.Warn("fcvm: sandbox slice startup weight", "instance", req.Instance, "err", err)
+		}
+		defer func() {
+			if err := release(); err != nil {
+				m.log.Warn("fcvm: sandbox slice steady weight", "instance", req.Instance, "err", err)
+			}
+		}()
+	}
 	inst, err := m.Wake(ctx, WakeRequest{
 		Instance: req.Instance, ExecutionOnly: true, sandboxID: req.SandboxID, sandboxNetwork: network,
+		sandboxWarmCapture: req.warmCapture,
 		sandboxEgressAllow: req.EgressAllow, sandboxEgressDeny: req.EgressDeny,
 		sandboxManifest: manifest, AccountID: req.AccountID, Plan: req.Plan,
 		BaseKey: req.BaseKey, LayerKey: layer, VcpuCount: req.VcpuCount, MemSizeMiB: req.MemSizeMiB,
