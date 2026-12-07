@@ -53,6 +53,9 @@ func validateVerificationRunCreate(account, app string, in VerificationRunCreate
 			if err := validateRestoredObjectRunAdmission(r, step.Plan, in.Admissions[i].Task); err != nil {
 				return err
 			}
+			if step.Plan.Action == "wait" && (step.ResourceKind != "task" || !canonicalStateUUID(step.ResourceID)) {
+				return ErrInvalidArgument
+			}
 		}
 		switch step.Plan.Action {
 		case "probe":
@@ -99,6 +102,39 @@ func validateRestoredObjectRunAdmission(run api.BindingVerificationRun, plan api
 		return ErrInvalidArgument
 	}
 	return validateBindingVerificationPin(*task)
+}
+
+func isRestoredObjectWait(step api.BindingVerificationRunStep) bool {
+	return step.Plan.Type == api.BindingTypeObjectStorage && step.Plan.ProbeMode == api.ObjectStorageRestoredMode && step.Plan.Action == "wait"
+}
+
+func checkRestoredObjectWaitTasks(account, app string, r verificationRunRecord, tasks map[string]AppTask, now time.Time) error {
+	for i, step := range r.Report.Steps {
+		if !isRestoredObjectWait(step) {
+			continue
+		}
+		task := tasks[step.ResourceID]
+		pin := r.Admissions[i].Task.BindingVerification
+		actual := task.BindingVerification
+		if task.AccountID != account || task.AppID != app || task.DeploymentID != r.Report.DeploymentID ||
+			task.DeploymentScope != r.Report.Scope || actual == nil || actual.Type != pin.Type ||
+			actual.Binding != pin.Binding || actual.Revision != pin.Revision ||
+			actual.RestoredObjectFingerprint != pin.RestoredObjectFingerprint || actual.RestoredObjectSHA256 != pin.RestoredObjectSHA256 ||
+			task.CancelRequested != nil {
+			return ErrConflict
+		}
+		switch task.Status {
+		case AppTaskQueued, AppTaskRestoring:
+			view := BindingVerificationTask{Status: string(task.Status), StartDeadlineAt: task.StartDeadlineAt}
+			if view.StartDeadlineMissed(now) {
+				return ErrConflict
+			}
+		case AppTaskRunning, AppTaskSucceeded:
+		default:
+			return ErrConflict
+		}
+	}
+	return nil
 }
 
 // A reviewed probe cannot admit a duplicate if another run admitted the same

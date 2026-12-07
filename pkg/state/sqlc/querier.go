@@ -5715,6 +5715,7 @@ type Querier interface {
 	LockReleaseEventRoutingWatch(ctx context.Context, db DBTX, windowID pgtype.UUID) (ServingReleaseEventRoutingWindow, error)
 	// Match production promotion's namespace, account, app, then window lock order.
 	LockReleaseEventRoutingWatchOwners(ctx context.Context, db DBTX, windowID pgtype.UUID) (LockReleaseEventRoutingWatchOwnersRow, error)
+	LockRestoredObjectVerificationWaitTasks(ctx context.Context, db DBTX, arg LockRestoredObjectVerificationWaitTasksParams) ([]LockRestoredObjectVerificationWaitTasksRow, error)
 	// A release an automatic guard reverted (ADR-625, ADR-1445) is never an
 	// implicit target either; `rollback --to` can still name it.
 	LockRetainedRollbackDeployment(ctx context.Context, db DBTX, arg LockRetainedRollbackDeploymentParams) (pgtype.UUID, error)

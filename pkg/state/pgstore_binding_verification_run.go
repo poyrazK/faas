@@ -154,12 +154,51 @@ func createBindingVerificationRunTx(ctx context.Context, tx pgx.Tx, account, app
 	if err != nil {
 		return api.BindingVerificationRun{}, err
 	}
+	if err := checkRestoredObjectWaitTasksDB(ctx, tx, account, app, r); err != nil {
+		return api.BindingVerificationRun{}, err
+	}
 	err = q.InsertBindingVerificationRun(ctx, tx, sqlc.InsertBindingVerificationRunParams{ID: mustPgUUID(r.Report.ID), AccountID: mustPgUUID(account), AppID: mustPgUUID(app), DeploymentID: mustPgUUID(r.Report.DeploymentID), Scope: r.Report.Scope, Snapshot: raw, CreatedAt: pgtype.Timestamptz{Time: r.Report.CreatedAt, Valid: true}, ExpiresAt: pgtype.Timestamptz{Time: r.Report.ExpiresAt, Valid: true}})
 	if err != nil {
 		return api.BindingVerificationRun{}, mapErr(err)
 	}
 	return publicVerificationRun(r), nil
 }
+
+func checkRestoredObjectWaitTasksDB(ctx context.Context, tx pgx.Tx, account, app string, r verificationRunRecord) error {
+	var ids []pgtype.UUID
+	for _, step := range r.Report.Steps {
+		if isRestoredObjectWait(step) {
+			ids = append(ids, mustPgUUID(step.ResourceID))
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	// Hold the task rows until the receipt is persisted so scheduler updates
+	// cannot invalidate the observed state between this check and the insert.
+	rows, err := sqlc.New().LockRestoredObjectVerificationWaitTasks(ctx, tx, sqlc.LockRestoredObjectVerificationWaitTasksParams{
+		AccountID: mustPgUUID(account), AppID: mustPgUUID(app), TaskIds: ids,
+	})
+	if err != nil {
+		return mapErr(err)
+	}
+	tasks := make(map[string]AppTask, len(rows))
+	for _, row := range rows {
+		task := AppTask{
+			AccountID: account, AppID: app, DeploymentID: pgUUIDString(row.DeploymentID), DeploymentScope: row.DeploymentScope,
+			Status: AppTaskStatus(row.Status), StartDeadlineAt: timestamptzToTimePtr(row.StartDeadlineAt),
+			CancelRequested: timestamptzToTimePtr(row.CancelRequestedAt),
+		}
+		if len(row.BindingVerification) > 0 {
+			if err := json.Unmarshal(row.BindingVerification, &task.BindingVerification); err != nil {
+				return err
+			}
+		}
+		tasks[pgUUIDString(row.ID)] = task
+	}
+	return checkRestoredObjectWaitTasks(account, app, r, tasks, time.Now())
+}
+
 func (s *PgStore) GetBindingVerificationRun(ctx context.Context, account, app, id string) (api.BindingVerificationRun, error) {
 	if !canonicalStateUUID(id) {
 		return api.BindingVerificationRun{}, ErrInvalidArgument

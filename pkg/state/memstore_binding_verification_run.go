@@ -96,10 +96,14 @@ func (m *MemStore) createBindingVerificationRunLocked(account, app string, in Ve
 			r.Admissions[i].Queue = &snap
 		}
 	}
+	receipt := cloneVerificationRecord(r)
+	if err := checkRestoredObjectWaitTasks(account, app, receipt, m.appTasks, time.Now()); err != nil {
+		return api.BindingVerificationRun{}, err
+	}
 	if m.bindingVerificationRuns == nil {
 		m.bindingVerificationRuns = map[string]verificationRunRecord{}
 	}
-	m.bindingVerificationRuns[r.Report.ID] = cloneVerificationRecord(r)
+	m.bindingVerificationRuns[r.Report.ID] = receipt
 	return publicVerificationRun(r), nil
 }
 func (m *MemStore) GetBindingVerificationRun(ctx context.Context, account, app, id string) (api.BindingVerificationRun, error) {

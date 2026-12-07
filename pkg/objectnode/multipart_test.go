@@ -70,6 +70,9 @@ func TestMultipartCancellationLimitPreservesCommittedParts(t *testing.T) {
 	if err := s.writeMultipart(u); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.CheckMultipartPartWriteClosure(u.Bucket, u.Key, u.ID, 1, uuid.NewString()); err != nil {
+		t.Fatalf("full history marked writes closed before the durable fence: %v", err)
+	}
 	request := objectrecovery.MultipartPartCancellation{
 		MultipartPart: objectrecovery.MultipartPart{
 			ReceiptID: u.ReceiptID, Bucket: u.Bucket, Key: u.Key, UploadID: u.ID, PartNumber: 1, AttemptID: uuid.NewString(),
@@ -94,11 +97,17 @@ func TestMultipartCancellationLimitPreservesCommittedParts(t *testing.T) {
 	if proof, _, err := s.CancelMultipartPart(request); err != nil || !proof.Cancelled {
 		t.Fatalf("outstanding attempts could not drain: %+v, %v", proof, err)
 	}
+	if _, err := s.CheckMultipartPartWriteClosure(u.Bucket, u.Key, u.ID, 1, request.AttemptID); !errors.Is(err, ErrPartWritesClosed) {
+		t.Fatalf("capacity check missed the durable fence after restart: %v", err)
+	}
 	if _, err := s.UploadPart(t.Context(), u.Bucket, u.Key, u.ID, 1, strings.NewReader("replacement"), 11,
 		PutOptions{MultipartPartAttempt: request.AttemptID}); !errors.Is(err, ErrPartWritesClosed) {
 		t.Fatalf("closed session accepted a new write: %v", err)
 	}
 	request.AttemptID = attempt
+	if _, err := s.CheckMultipartPartWriteClosure(u.Bucket, u.Key, u.ID, 1, attempt); !errors.Is(err, ErrReceiptReuse) {
+		t.Fatalf("capacity check misclassified a committed attempt: %v", err)
+	}
 	if proof, _, err := s.CancelMultipartPart(request); err != nil || proof.Cancelled || proof.ETag != part.Object.ETag {
 		t.Fatalf("previously committed part lost its proof: %+v, %v", proof, err)
 	}

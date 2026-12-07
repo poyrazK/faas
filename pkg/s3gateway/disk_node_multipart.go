@@ -138,7 +138,7 @@ func (h *DiskHandler) uploadPart(w *replicaResponse, r *http.Request, bucket, ke
 	options.Headers = nil
 	options.MultipartPartAttempt = r.Header.Get(objectrecovery.MultipartPartAttemptHeader)
 	if !h.reserve(r.ContentLength) {
-		h.failure(w, r, id, objectnode.ErrCapacity)
+		h.writeMultipartPartCapacityFailure(w, r, bucket, key, uploadID, int32(number), options.MultipartPartAttempt, id)
 		return
 	}
 	defer h.release(r.ContentLength)
@@ -205,7 +205,7 @@ func (h *DiskHandler) copyPart(w *replicaResponse, r *http.Request, bucket, key,
 		return
 	}
 	if !h.reserve(size) {
-		h.failure(w, r, id, objectnode.ErrCapacity)
+		h.writeMultipartPartCapacityFailure(w, r, bucket, key, uploadID, number, attempt, id)
 		return
 	}
 	defer h.release(size)
@@ -233,6 +233,15 @@ func (h *DiskHandler) copyPart(w *replicaResponse, r *http.Request, bucket, key,
 		checksumXML: checksumXMLFor(digest), XMLNS: s3XMLNamespace, ETag: part.Object.ETag,
 		LastModified: part.Object.Modified.Format(time.RFC3339Nano),
 	})
+}
+
+func (h *DiskHandler) writeMultipartPartCapacityFailure(w *replicaResponse, r *http.Request, bucket, key, uploadID string, number int32, attempt, id string) {
+	commit, err := h.config.Store.CheckMultipartPartWriteClosure(bucket, key, uploadID, number, attempt)
+	if errors.Is(err, objectnode.ErrPartWritesClosed) || errors.Is(err, objectnode.ErrReceiptReuse) {
+		h.writeMultipartPartFailure(w, r, id, err, commit)
+		return
+	}
+	h.failure(w, r, id, objectnode.ErrCapacity)
 }
 
 func (h *DiskHandler) writeMultipartPartFailure(w *replicaResponse, r *http.Request, id string, err error, commit objectnode.ReplicaCommit) {

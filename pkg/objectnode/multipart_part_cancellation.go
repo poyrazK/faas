@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -72,6 +73,32 @@ func (u *MultipartUpload) storeCancelledPartAttempts() {
 		data = binary.BigEndian.AppendUint16(data, uint16(u.CancelledPartAttempts[attempt]))
 	}
 	u.Headers[cancelledPartAttemptRecordPrefix+base64.RawURLEncoding.EncodeToString(data)] = nil
+}
+
+// CheckMultipartPartWriteClosure checks for a durable rejection when the node
+// cannot reserve capacity to stream a part. A nil error means there is no
+// closure proof. An attempt that already published keeps its recovery proof.
+func (s *Store) CheckMultipartPartWriteClosure(bucket, key, id string, number int32, attempt string) (ReplicaCommit, error) {
+	if number < 1 || number > api.MaxMultipartParts || attempt != "" && !objectrecovery.ValidPartAttempt(attempt) {
+		return ReplicaCommit{}, ErrInvalid
+	}
+	s.life.RLock()
+	defer s.life.RUnlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.closed {
+		return ReplicaCommit{}, ErrClosed
+	}
+	u, err := s.upload(bucket, key, id)
+	if err != nil {
+		return ReplicaCommit{}, err
+	}
+	if !u.PartWritesClosed || !time.Now().Before(u.ExpiresAt) {
+		return ReplicaCommit{}, nil
+	}
+	var commit ReplicaCommit
+	err = s.closedMultipartPartLocked(u, number, attempt, &commit)
+	return commit, err
 }
 
 func (s *Store) closedMultipartPartLocked(u MultipartUpload, number int32, attempt string, commit *ReplicaCommit) error {
