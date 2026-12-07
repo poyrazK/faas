@@ -12486,7 +12486,7 @@ gregale mcp approval set --reset
 
 By default an agent asks a person only before billing changes; everything else it does without waiting. Choose more here for every agent of the account that did not choose its own, existing ones included.
 
-Categories: delete, production, credentials, billing, undo; all or none. An undo also asks when production is chosen.
+Categories: delete, production, credentials, billing, undo; all or none. An undo also asks when production or delete is chosen.
 
 An organization&#39;s approval floor and an agent&#39;s monthly budget still apply whatever you choose.
 
@@ -12514,7 +12514,7 @@ gregale mcp approval set --reset
 
 By default an agent asks a person only before billing changes; everything else it does without waiting. Choose more here for every agent of the account that did not choose its own, existing ones included.
 
-Categories: delete, production, credentials, billing, undo; all or none. An undo also asks when production is chosen.
+Categories: delete, production, credentials, billing, undo; all or none. An undo also asks when production or delete is chosen.
 
 An organization&#39;s approval floor and an agent&#39;s monthly budget still apply whatever you choose.
 

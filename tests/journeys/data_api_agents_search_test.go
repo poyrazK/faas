@@ -307,6 +307,8 @@ func (j *dataAPIAgentsSearchJourney) mcpSearches(t *testing.T) {
 // reset returns it to the default. Nothing is inserted, so later checks see
 // the seeded rows only.
 func (j *dataAPIAgentsSearchJourney) mcpWriteWaits(t *testing.T) {
+	// Another run may have left an account default on the shared account.
+	j.tg.ok(t, time.Minute, "mcp", "approval", "set", "--reset")
 	before := object(t, j.tg.ok(t, time.Minute, "mcp", "connection", "approval", "get", j.mcpConnection).stdout)
 	if str(before, "source") != "default" || compact(before["approval_categories"]) != `["billing"]` {
 		t.Fatalf("a new connection's approvals: %s", compact(before))

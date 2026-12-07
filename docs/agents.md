@@ -667,7 +667,7 @@ MFA can change these settings; an agent cannot change its own. The categories:
 `delete` covers deleting something, `production` covers deploying or rolling
 back a production app, `credentials` covers creating or rotating credentials,
 `billing` covers billing changes, and `undo` covers undoing an agent's
-changes (an undo also asks when `production` is chosen). Previews are not
+changes (an undo also asks when `production` or `delete` is chosen). Previews are not
 gated. Project deploys, environment promotions, release-set changes and GitOps
 source changes count as production on every environment, because an
 environment does not say whether it serves production. Changing a production

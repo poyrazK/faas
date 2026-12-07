@@ -146,7 +146,7 @@ func TestEffective(t *testing.T) {
 	}
 }
 
-func TestUndoAsksUnderUndoOrProduction(t *testing.T) {
+func TestUndoAsksUnderUndoProductionOrDelete(t *testing.T) {
 	undo := Rule{Category: api.AgentApprovalUndo}
 	for _, tc := range []struct {
 		set  map[string]bool
@@ -155,6 +155,8 @@ func TestUndoAsksUnderUndoOrProduction(t *testing.T) {
 		{map[string]bool{api.AgentApprovalBilling: true}, false},
 		{map[string]bool{api.AgentApprovalUndo: true}, true},
 		{map[string]bool{api.AgentApprovalProduction: true}, true},
+		{map[string]bool{api.AgentApprovalDelete: true}, true},
+		{map[string]bool{api.AgentApprovalCredentials: true}, false},
 	} {
 		if got := Asks(tc.set, undo); got != tc.want {
 			t.Errorf("Asks(%v, undo) = %v; want %v", tc.set, got, tc.want)

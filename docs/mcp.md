@@ -276,7 +276,7 @@ of the agent's key: the hosted MCP server, the CLI and direct API calls.
 | `production` | Deploying, rolling back, restarting or moving traffic of a production app, and running a command in it (previews and `gregale dev` environments are free); publishing, rolling back or promoting feature flags in any project environment (killing a flag never asks) |
 | `credentials` | Minting or rotating API keys, deploy tokens, secrets and signing secrets |
 | `billing` | Plan, subscription, payment and budget changes |
-| `undo` | Undoing an agent's changes (also asks when `production` is chosen) |
+| `undo` | Undoing an agent's changes (also asks when `production` or `delete` is chosen) |
 
 By default an agent asks only before `billing` changes; everything else it
 does without waiting. Approvals are opt-in: choose more kinds for every agent
@@ -321,11 +321,13 @@ when its kind is among the connection's approvals: deleting apps, databases, buc
 billing, secret values, commands, feature flags, dead-letter replays, workflow
 recovery, edge rules, and project or environment releases. Your
 organization's required approvals (`gregale org agent policy set
---approvals`) still apply, and with `production` among them undo asks too.
+--approvals`) still apply, and with `production` or `delete` among them undo asks too.
 Plan limits, spend caps, agent budgets and protected environments are
 unchanged. To keep a connection read-only, choose **Inspect only**; revoking
 the connection ends the grant. The grant applies only while the connection
-has no approvals of its own (`gregale mcp connection approval get`). Agent keys
+has no approvals of its own (`gregale mcp connection approval set`); as the
+connection's own consent it outranks your account's default
+(`gregale mcp approval set`). Agent keys
 (`gregale key create --scopes agent`) never carry the grant.
 
 You can also choose the kinds when you create an agent key, or `none` to

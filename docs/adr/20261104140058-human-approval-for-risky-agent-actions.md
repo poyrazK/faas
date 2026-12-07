@@ -210,7 +210,12 @@ decided (2026-12-06) that agents act alone unless someone opts in.
   connection that chose its own set keeps it.
 - **Undo is a category.** `undo` joins the choosable categories (§2) and is
   not in the default. It no longer always asks: it asks when the effective
-  set has `undo` or `production` (undoing a production change is one).
+  set has `undo`, `production` or `delete` (an undo may change a production
+  app and deletes what the agent created).
+- **Connect grant precedence.** The Connect grant (amendment 2026-11-27) is
+  the connection's own consent, so it ranks with a connection's own
+  categories: it applies while the connection chose none and outranks the
+  account default; the organization's floor still outranks it.
 - **Opt-in.** An account default (`GET`/`PUT /v1/account/agent-approvals`,
   `gregale mcp approval get|set`) applies to every connection of the
   account without its own choice. A connection's own set can now be changed

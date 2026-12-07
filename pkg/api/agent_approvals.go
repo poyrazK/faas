@@ -25,7 +25,7 @@ const AgentApprovalBudget = "budget"
 // AgentApprovalUndo is an agent applying an undo of its own changes
 // (ADR-20261112080601 §4). Since ADR-20261104140058 amendment 2026-12-06 it
 // is a category a connection may choose; it also asks wherever production
-// does.
+// or delete does.
 const AgentApprovalUndo = "undo"
 
 // AgentApprovalCategories lists every category, in display order.

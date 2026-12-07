@@ -372,13 +372,16 @@ var UploadCommitRule = Rule{Category: api.AgentApprovalProduction, Connect: true
 // ConnectApproves reports whether a Connect grant stands in for a person's
 // approval of a request under rule (ADR-20261127160000 §4): only for a
 // covered route, only while the key has not chosen its own categories, and
-// never for a category in the organization's floor (with production in the
-// floor, undo asks too).
+// never for a category in the organization's floor (with production or
+// delete in the floor, undo asks too). chosen is the key's own choice: the
+// grant outranks an account default (ADR-20261104140058 amendment
+// 2026-12-06).
 func ConnectApproves(rule Rule, chosen bool, floor []string) bool {
 	if !rule.Connect || chosen || slices.Contains(floor, rule.Category) {
 		return false
 	}
-	return rule.Category != api.AgentApprovalUndo || !slices.Contains(floor, api.AgentApprovalProduction)
+	return rule.Category != api.AgentApprovalUndo ||
+		!(slices.Contains(floor, api.AgentApprovalProduction) || slices.Contains(floor, api.AgentApprovalDelete))
 }
 
 // Classify returns the rule for a request's route pattern, and false when
@@ -460,10 +463,11 @@ func Effective(s Settings) map[string]bool {
 
 // Asks reports whether a request of rule's category needs a person's
 // approval under the effective categories. An agent's own undo asks under
-// undo or under production: undoing a production change is one.
+// undo, production or delete: it may change a production app, and it
+// deletes what the agent created.
 func Asks(categories map[string]bool, rule Rule) bool {
 	if rule.Category == api.AgentApprovalUndo {
-		return categories[api.AgentApprovalUndo] || categories[api.AgentApprovalProduction]
+		return categories[api.AgentApprovalUndo] || categories[api.AgentApprovalProduction] || categories[api.AgentApprovalDelete]
 	}
 	return categories[rule.Category]
 }

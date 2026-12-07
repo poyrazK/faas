@@ -55,5 +55,7 @@ ALTER TABLE org_agent_policies VALIDATE CONSTRAINT org_agent_policies_approval_c
 SET lock_timeout = '5s';
 ALTER TABLE org_agent_policies DROP CONSTRAINT IF EXISTS org_agent_policies_approval_categories_check;
 
+RESET lock_timeout;
+
 -- +goose Down
 SELECT 1;
