@@ -169,6 +169,9 @@ func (ExecRunner) Run(ctx context.Context, name string, args []string) ([]byte, 
 	out := &capped{max: MaxOutputBytes}
 	cmd.Stdout = out
 	if err := cmd.Run(); err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, fmt.Errorf("%s did not finish in time; it may be waiting at a sign-in prompt: sign in with %s first, then retry", name, name)
+		}
 		return nil, fmt.Errorf("%s exited: %w", name, err)
 	}
 	if out.over {
@@ -218,7 +221,9 @@ func Parse(p Provider, out []byte, awsKey string) ([]Pair, error) {
 	case Doppler:
 		m, err = parseDoppler(out)
 	case OnePass:
-		m, err = parseOnePassword(out)
+		// A label may repeat across sections; BuildPlan refuses it only if
+		// the key would be imported.
+		return parseOnePassword(out)
 	case AWSSM:
 		m, err = parseAWS(out, awsKey)
 	case HashiVault:
@@ -251,7 +256,7 @@ func parseDoppler(out []byte) (map[string]string, error) {
 	return raw, nil
 }
 
-func parseOnePassword(out []byte) (map[string]string, error) {
+func parseOnePassword(out []byte) ([]Pair, error) {
 	var item struct {
 		Fields []struct {
 			Label   string  `json:"label"`
@@ -262,17 +267,15 @@ func parseOnePassword(out []byte) (map[string]string, error) {
 	if err := json.Unmarshal(out, &item); err != nil {
 		return nil, fmt.Errorf("want an item with fields: %w", err)
 	}
-	m := make(map[string]string, len(item.Fields))
+	pairs := make([]Pair, 0, len(item.Fields))
 	for _, f := range item.Fields {
 		if f.Purpose == "NOTES" || f.Label == "" || f.Value == nil || *f.Value == "" {
 			continue
 		}
-		if _, dup := m[f.Label]; dup {
-			return nil, fmt.Errorf("two fields are labelled %q; rename one in 1Password", f.Label)
-		}
-		m[f.Label] = *f.Value
+		pairs = append(pairs, Pair{Key: f.Label, Value: *f.Value})
 	}
-	return m, nil
+	sort.SliceStable(pairs, func(i, j int) bool { return pairs[i].Key < pairs[j].Key })
+	return pairs, nil
 }
 
 func parseAWS(out []byte, awsKey string) (map[string]string, error) {

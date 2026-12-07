@@ -3,6 +3,7 @@
 package secretimport
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -52,12 +53,15 @@ func (p Plan) Writes() []Pair {
 type InvalidKeysError struct{ Keys []string }
 
 func (e *InvalidKeysError) Error() string {
-	return fmt.Sprintf("%d key(s) are not valid Gregale keys (letters, digits and _, starting with a letter): %s; rename them in the source, add --prefix, or pass --skip-invalid; nothing was written",
+	return fmt.Sprintf("%d key(s) are not valid Gregale keys (letters, digits and _, starting with a letter): %s; rename them in the source, add --prefix, or pass --skip-invalid",
 		len(e.Keys), strings.Join(e.Keys, ", "))
 }
 
 // BuildPlan applies the options to the fetched pairs against the target's
-// existing keys. It never writes.
+// existing keys. It never writes. The plan is complete even when an error is
+// returned, so a dry run can show it next to the error: invalid keys (without
+// SkipInvalid), --only keys the source lacks, and a key two source fields map
+// to.
 func BuildPlan(pairs []Pair, existing map[string]bool, opts PlanOptions) (Plan, error) {
 	plan := Plan{SkippedExisting: []string{}, SkippedInvalid: []string{}, SkippedEmpty: []string{}, TooLarge: []string{}, maxBytes: opts.ValueMaxBytes}
 	only := map[string]bool{}
@@ -65,7 +69,7 @@ func BuildPlan(pairs []Pair, existing map[string]bool, opts PlanOptions) (Plan, 
 		only[k] = true
 	}
 	seen := map[string]bool{}
-	var invalid []string
+	var invalid, duplicate []string
 	for _, p := range pairs {
 		key := opts.Prefix + p.Key
 		if len(only) > 0 && !only[key] {
@@ -73,6 +77,12 @@ func BuildPlan(pairs []Pair, existing map[string]bool, opts PlanOptions) (Plan, 
 		}
 		if api.ValidateSecretKey(key) != nil {
 			invalid = append(invalid, key)
+			continue
+		}
+		// Only a duplicate that would be imported is a problem: --only can
+		// leave it out.
+		if seen[key] {
+			duplicate = append(duplicate, key)
 			continue
 		}
 		seen[key] = true
@@ -91,11 +101,16 @@ func BuildPlan(pairs []Pair, existing map[string]bool, opts PlanOptions) (Plan, 
 		}
 	}
 	sort.Strings(invalid)
-	if len(invalid) > 0 && !opts.SkipInvalid {
-		return Plan{}, &InvalidKeysError{Keys: invalid}
-	}
 	if invalid != nil {
 		plan.SkippedInvalid = invalid
+	}
+	var errs []error
+	if len(invalid) > 0 && !opts.SkipInvalid {
+		errs = append(errs, &InvalidKeysError{Keys: invalid})
+	}
+	if len(duplicate) > 0 {
+		sort.Strings(duplicate)
+		errs = append(errs, fmt.Errorf("two source fields map to %s; rename one in the source, or leave it out with --only", strings.Join(slices.Compact(duplicate), ", ")))
 	}
 	var missing []string
 	for k := range only {
@@ -105,9 +120,9 @@ func BuildPlan(pairs []Pair, existing map[string]bool, opts PlanOptions) (Plan, 
 	}
 	if len(missing) > 0 {
 		sort.Strings(missing)
-		return Plan{}, fmt.Errorf("--only names key(s) the source does not have: %s; nothing was written", strings.Join(missing, ", "))
+		errs = append(errs, fmt.Errorf("--only names key(s) the source does not have: %s", strings.Join(missing, ", ")))
 	}
-	return plan, nil
+	return plan, errors.Join(errs...)
 }
 
 // Keys lists the keys of pairs.

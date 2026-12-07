@@ -123,12 +123,9 @@ func envImport(args []string) int {
 		return printErr("Could not read the keys already in "+target.describe(), err)
 	}
 	opts.plan.ValueMaxBytes = target.valueLimit(ctx)
-	plan, err := secretimport.BuildPlan(pairs, existing.all, opts.plan)
-	if err != nil {
-		return printErr("Nothing imported", err)
-	}
+	plan, planErr := secretimport.BuildPlan(pairs, existing.all, opts.plan)
 	receipt := newEnvImportReceipt(opts, target, plan)
-	limitErr := errors.Join(importLimitError(target, existing, plan), plan.TooLargeError())
+	limitErr := errors.Join(planErr, importLimitError(target, existing, plan), plan.TooLargeError())
 	if opts.dryRun {
 		// A dry run still shows the plan, so the keys for --only can be picked.
 		if limitErr != nil {
@@ -137,7 +134,7 @@ func envImport(args []string) int {
 		return finishEnvImportDryRun(receipt)
 	}
 	if limitErr != nil {
-		return printErr("Import would pass a plan limit", fmt.Errorf("%s; nothing was written", strings.ReplaceAll(limitErr.Error(), "\n", "; ")))
+		return printErr("Nothing imported", fmt.Errorf("%s; nothing was written", strings.ReplaceAll(limitErr.Error(), "\n", "; ")))
 	}
 	return applyEnvImport(ctx, target, plan, opts, receipt)
 }
@@ -173,7 +170,7 @@ func parseEnvImportFlags(args []string) (envImportOptions, bool) {
 		return opts, false
 	}
 	if fs.NArg() != 1 {
-		PrintUsage(os.Stderr, envImportUsage, "env")
+		PrintUsage(osStderr, envImportUsage, "env")
 		return opts, false
 	}
 	src, err := secretimport.ParseSource(fs.Arg(0))
@@ -235,7 +232,7 @@ func resolveEnvImportTarget(opts *envImportOptions) bool {
 	}
 	opts.app = resolved
 	if opts.app == "" {
-		PrintUsage(os.Stderr, envImportUsage+" (or run `gregale link <project-slug>`)", "env")
+		PrintUsage(osStderr, envImportUsage+" (or run `gregale link <project-slug>`)", "env")
 		return false
 	}
 	scope, err := resolveEnvironmentFlagOrContext(opts.scope)
@@ -320,6 +317,9 @@ func applyEnvImport(ctx context.Context, target importTarget, plan secretimport.
 			break
 		}
 		receipt.Written = append(receipt.Written, p.Key)
+		if !jsonOutput {
+			warnPlatformOwnedEnvKey(p.Key)
+		}
 	}
 	// Overwritten keys sealed so far lose their plain copies even when a
 	// later write failed, so no key is left as both kinds.
@@ -544,6 +544,8 @@ func (t *projectEnvImportTarget) existing(ctx context.Context) (importExisting, 
 	return out, nil
 }
 
+// valueLimit is the caller's own plan: the project secrets API seals with
+// the calling account's limits (pkg/apid/projectsecrets).
 func (t *projectEnvImportTarget) valueLimit(ctx context.Context) int {
 	return accountValueLimit(ctx, t.client)
 }

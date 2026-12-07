@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/secretimport"
 )
@@ -69,8 +70,9 @@ func TestParse(t *testing.T) {
 		{name: "1password fields", p: secretimport.OnePass,
 			out:  `{"id":"x","fields":[{"id":"username","label":"username","value":"svc"},{"id":"password","type":"CONCEALED","label":"password","value":"pw"},{"id":"notesPlain","purpose":"NOTES","label":"notesPlain","value":"hi"},{"id":"e","label":"EMPTY"},{"id":"api","label":"API_KEY","value":"k"}]}`,
 			want: []secretimport.Pair{{Key: "API_KEY", Value: "k"}, {Key: "password", Value: "pw"}, {Key: "username", Value: "svc"}}},
-		{name: "1password duplicate label", p: secretimport.OnePass,
-			out: `{"fields":[{"label":"K","value":"1"},{"label":"K","value":"2"}]}`, wantErr: "two fields"},
+		{name: "1password duplicate label kept for the plan to judge", p: secretimport.OnePass,
+			out:  `{"fields":[{"label":"K","value":"1"},{"label":"K","value":"2"}]}`,
+			want: []secretimport.Pair{{Key: "K", Value: "1"}, {Key: "K", Value: "2"}}},
 		{name: "aws json object", p: secretimport.AWSSM,
 			out:  `{"Name":"prod/api","SecretString":"{\"DB_PASSWORD\":\"pw\",\"PORT\":5432,\"DEBUG\":false}"}`,
 			want: []secretimport.Pair{{Key: "DB_PASSWORD", Value: "pw"}, {Key: "DEBUG", Value: "false"}, {Key: "PORT", Value: "5432"}}},
@@ -146,6 +148,20 @@ func TestFetch(t *testing.T) {
 	}
 }
 
+func TestBuildPlanDuplicateKeys(t *testing.T) {
+	pairs := []secretimport.Pair{{Key: "API_KEY", Value: "k"}, {Key: "password", Value: "1"}, {Key: "password", Value: "2"}}
+	plan, err := secretimport.BuildPlan(pairs, nil, secretimport.PlanOptions{})
+	if err == nil || !strings.Contains(err.Error(), "two source fields map to password") {
+		t.Fatalf("err = %v", err)
+	}
+	if strings.Join(secretimport.Keys(plan.Create), ",") != "API_KEY,password" {
+		t.Fatalf("plan not complete next to the error: %v", secretimport.Keys(plan.Create))
+	}
+	if _, err := secretimport.BuildPlan(pairs, nil, secretimport.PlanOptions{Only: []string{"API_KEY"}}); err != nil {
+		t.Fatalf("--only left the duplicate out, yet: %v", err)
+	}
+}
+
 func TestBuildPlanValueLimit(t *testing.T) {
 	pairs := []secretimport.Pair{{Key: "A", Value: "12345"}, {Key: "B", Value: "1"}, {Key: "C", Value: "123456"}}
 	existing := map[string]bool{"C": true}
@@ -216,5 +232,14 @@ func TestBuildPlan(t *testing.T) {
 			check("invalid", plan.SkippedInvalid, tt.invalid)
 			check("empty", plan.SkippedEmpty, tt.empty)
 		})
+	}
+}
+
+func TestExecRunnerNamesATimeout(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	_, err := secretimport.ExecRunner{}.Run(ctx, "sleep", []string{"5"})
+	if err == nil || !strings.Contains(err.Error(), "did not finish in time") {
+		t.Fatalf("err = %v", err)
 	}
 }

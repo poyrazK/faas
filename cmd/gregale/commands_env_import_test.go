@@ -228,6 +228,53 @@ func TestEnvImportDryRunOverLimitWarns(t *testing.T) {
 	}
 }
 
+func TestEnvImportDryRunShowsPlanDespiteInvalidKey(t *testing.T) {
+	puts := importServer(t, 25, 1)
+	useImportRunner(t, `{"A":"1","my-key":"2"}`)
+	stdout, _, restore := main.SwapIO(t)
+	defer restore()
+	if code := main.Run([]string{"--json", "env", "import", "doppler:shop/prd", "--app", "hello", "--dry-run"}); code != 0 {
+		t.Fatalf("exit = %d, out = %s", code, stdout.String())
+	}
+	var receipt struct {
+		Created        []string `json:"created"`
+		SkippedInvalid []string `json:"skipped_invalid"`
+		LimitWarning   string   `json:"limit_warning"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &receipt); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(receipt.Created, ",") != "A" || strings.Join(receipt.SkippedInvalid, ",") != "my-key" ||
+		!strings.Contains(receipt.LimitWarning, "not valid Gregale keys") || len(puts()) != 0 {
+		t.Fatalf("receipt = %+v", receipt)
+	}
+}
+
+func TestEnvImportWarnsAboutPlatformOwnedKeys(t *testing.T) {
+	importServer(t, 25, 1)
+	useImportRunner(t, `{"PORT":"8080"}`)
+	_, stderr, restore := main.SwapIO(t)
+	defer restore()
+	if code := main.Run([]string{"env", "import", "doppler:shop/prd", "--app", "hello"}); code != 0 {
+		t.Fatalf("exit = %d", code)
+	}
+	if !strings.Contains(stderr(), "PORT is ignored") {
+		t.Fatalf("stderr = %q", stderr())
+	}
+}
+
+func TestEnvImportUsageGoesToCapturedStderr(t *testing.T) {
+	importServer(t, 25, 1)
+	_, stderr, restore := main.SwapIO(t)
+	defer restore()
+	if code := main.Run([]string{"env", "import", "--app", "hello"}); code == 0 {
+		t.Fatal("accepted a missing source")
+	}
+	if !strings.Contains(stderr(), "gregale env import") {
+		t.Fatalf("stderr = %q", stderr())
+	}
+}
+
 func TestEnvImportRestartWithNothingWrittenSaysSo(t *testing.T) {
 	puts := importServer(t, 25, 1)
 	useImportRunner(t, `{"B":"2"}`)
