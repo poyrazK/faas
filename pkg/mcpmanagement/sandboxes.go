@@ -40,6 +40,9 @@ const (
 	// sandboxToolTimeout covers a foreground command up to
 	// sandboxForegroundMax plus the session read before it.
 	sandboxToolTimeout = 80 * time.Second
+	// Inspection verifies the whole artifact even for a single file or page.
+	// Leave room for the MCP response within the public request budget.
+	sandboxArtifactInspectionTimeout = api.SandboxArchiveDownloadMaxTimeout - 15*time.Second
 	// sandboxPublicPortInput is the input request that asks the user to
 	// confirm a public port.
 	sandboxPublicPortInput = "public_port"
@@ -90,6 +93,10 @@ var sandboxToolTimeouts = map[string]time.Duration{
 	openSandboxJobDebugTool:               sandboxMaxWait*time.Second + api.SandboxCheckoutTimeout + 15*time.Second,
 	rerunSandboxJobFromWorkspaceTool:      api.SandboxDataTimeout + 30*time.Second,
 	readSandboxJobPatchTool:               api.SandboxCheckoutTimeout + 15*time.Second,
+	readSandboxJobArtifactFileTool:        sandboxArtifactInspectionTimeout,
+	listSandboxJobArtifactFilesTool:       sandboxArtifactInspectionTimeout,
+	summarizeSandboxJobReportTool:         sandboxArtifactInspectionTimeout,
+	compareSandboxJobsTool:                sandboxArtifactInspectionTimeout,
 }
 
 type sandboxArgs struct {

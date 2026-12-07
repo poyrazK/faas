@@ -19,7 +19,9 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/google/uuid"
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/grpcerr"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
@@ -108,7 +110,12 @@ func (h *Handler) workspacePersist(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	resp, prob := h.persist(r.Context(), c, body.Path)
+	attemptID := r.Header.Get(api.SandboxJobArchiveAttemptHeader)
+	if attemptID != "" && uuid.Validate(attemptID) != nil {
+		api.WriteProblem(w, api.ErrValidation("invalid sandbox archive attempt ID"))
+		return
+	}
+	resp, prob := h.persist(r.Context(), c, body.Path, attemptID)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -122,7 +129,7 @@ func (h *Handler) workspacePersist(w http.ResponseWriter, r *http.Request) {
 // (resuming a paused session), and one that misses its VM resumes the
 // session and persists there. A missed persist ran nowhere, so it is safe to
 // send again.
-func (h *Handler) persist(ctx context.Context, c sandboxtoken.Claims, path string) (*vmmdpb.PersistSandboxWorkspaceResponse, *api.Problem) {
+func (h *Handler) persist(ctx context.Context, c sandboxtoken.Claims, path, attemptID string) (*vmmdpb.PersistSandboxWorkspaceResponse, *api.Problem) {
 	if prob := persistPathProblem(path); prob != nil {
 		return nil, prob
 	}
@@ -141,7 +148,7 @@ func (h *Handler) persist(ctx context.Context, c sandboxtoken.Claims, path strin
 		}
 		c = resumed
 	}
-	resp, prob, missed := h.persistOnce(ctx, c, path)
+	resp, prob, missed := h.persistOnce(ctx, c, path, attemptID)
 	if !missed || !h.canResume(st) {
 		if !missed {
 			markAnswered(st)
@@ -152,7 +159,7 @@ func (h *Handler) persist(ctx context.Context, c sandboxtoken.Claims, path strin
 	if rprob != nil {
 		return nil, rprob
 	}
-	resp, prob, _ = h.persistOnce(ctx, resumed, path)
+	resp, prob, _ = h.persistOnce(ctx, resumed, path, attemptID)
 	return resp, prob
 }
 
@@ -173,7 +180,7 @@ func persistPathProblem(path string) *api.Problem {
 
 // persistOnce persists on the VM c names. missed reports that no VM answered
 // there: the node is gone or does not run the session.
-func (h *Handler) persistOnce(ctx context.Context, c sandboxtoken.Claims, path string) (*vmmdpb.PersistSandboxWorkspaceResponse, *api.Problem, bool) {
+func (h *Handler) persistOnce(ctx context.Context, c sandboxtoken.Claims, path, attemptID string) (*vmmdpb.PersistSandboxWorkspaceResponse, *api.Problem, bool) {
 	dialCtx, cancel := context.WithTimeout(ctx, nodeDialTimeout)
 	client, closer, ok := h.Nodes.ClientFor(dialCtx, c.NodeID)
 	cancel()
@@ -181,7 +188,7 @@ func (h *Handler) persistOnce(ctx context.Context, c sandboxtoken.Claims, path s
 		return nil, api.NewProblem(http.StatusServiceUnavailable, api.CodeInternal, "Node unreachable", "the node running this session is not reachable"), true
 	}
 	defer func() { _ = closer.Close() }()
-	resp, err := client.PersistSandboxWorkspace(ctx, &vmmdpb.PersistSandboxWorkspaceRequest{Instance: c.InstanceID, SandboxId: c.SandboxID, Path: path})
+	resp, err := client.PersistSandboxWorkspace(ctx, &vmmdpb.PersistSandboxWorkspaceRequest{Instance: c.InstanceID, SandboxId: c.SandboxID, Path: path, ArchiveAttemptId: attemptID})
 	if err != nil {
 		return nil, persistProblem(err), status.Code(err) == codes.NotFound
 	}

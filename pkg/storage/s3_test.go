@@ -506,3 +506,20 @@ func TestS3DeferDeletesRecordsInsteadOfDeleting(t *testing.T) {
 		t.Fatal("object gone after a deferred delete")
 	}
 }
+
+func TestS3ArchiveRangeFallsBackWhenEndpointReturnsWholeObject(t *testing.T) {
+	const archive = "workspace archive fixture"
+	const key = "agents/workspaces/account/snapshot.tar.gz"
+	fake, endpoint := newFakeS3(t)
+	fake.objects["gregale-artifacts/"+key] = fakeS3Object{body: []byte(archive)}
+	backend := newTestS3Backend(t, endpoint.URL, "")
+	body, err := GetRange(t.Context(), backend, key, 0, int64(len(archive)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer body.Close()
+	got, err := io.ReadAll(body)
+	if err != nil || string(got) != archive {
+		t.Fatalf("range fallback = %q, %v", got, err)
+	}
+}

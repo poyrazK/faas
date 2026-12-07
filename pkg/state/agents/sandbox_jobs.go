@@ -27,18 +27,19 @@ const SandboxJobLease = 3 * time.Minute
 
 // SandboxJobProgress is the last worker checkpoint and retained log bytes.
 type SandboxJobProgress struct {
-	Secrets        []api.SandboxJobSecretBinding        `json:"secrets,omitempty"`
-	Timeline       []api.SandboxJobPhase                `json:"timeline,omitempty"`
-	TimeoutSeconds int                                  `json:"timeout_seconds,omitempty"`
-	Checkout       *api.SandboxCheckout                 `json:"checkout,omitempty"`
-	Handle         string                               `json:"handle,omitempty"`
-	Logs           api.SandboxJobLogs                   `json:"logs,omitempty"`
-	ExitCode       *int                                 `json:"exit_code,omitempty"`
-	Signal         int                                  `json:"signal,omitempty"`
-	Archive        *api.PersistSandboxWorkspaceResponse `json:"archive,omitempty"`
-	Failure        *api.SandboxJobFailure               `json:"failure,omitempty"`
-	Problem        *api.Problem                         `json:"problem,omitempty"`
-	FinishState    string                               `json:"finish_state,omitempty"`
+	Secrets                  []api.SandboxJobSecretBinding        `json:"secrets,omitempty"`
+	Timeline                 []api.SandboxJobPhase                `json:"timeline,omitempty"`
+	TimeoutSeconds           int                                  `json:"timeout_seconds,omitempty"`
+	Checkout                 *api.SandboxCheckout                 `json:"checkout,omitempty"`
+	Handle                   string                               `json:"handle,omitempty"`
+	Logs                     api.SandboxJobLogs                   `json:"logs,omitempty"`
+	ExitCode                 *int                                 `json:"exit_code,omitempty"`
+	Signal                   int                                  `json:"signal,omitempty"`
+	Archive                  *api.PersistSandboxWorkspaceResponse `json:"archive,omitempty"`
+	ArchiveAttemptSnapshotID string                               `json:"archive_attempt_snapshot_id,omitempty"`
+	Failure                  *api.SandboxJobFailure               `json:"failure,omitempty"`
+	Problem                  *api.Problem                         `json:"problem,omitempty"`
+	FinishState              string                               `json:"finish_state,omitempty"`
 }
 
 // SandboxJobInput is the stored submission. RerunOf binds a rerun's

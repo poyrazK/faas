@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -319,4 +320,59 @@ func TestSandboxArchiveResumesAfterTruncatedBody(t *testing.T) {
 		api.SandboxArchiveDownloadTimeout(20<<30) >= api.CustomerRequestEnvelopeTimeout {
 		t.Fatal("large archive timeout falls outside the request envelope")
 	}
+}
+
+func TestSandboxArchiveResumeBudgetTracksProgress(t *testing.T) {
+	const path = "/v1/sandbox-snapshots/snapshot/archive"
+	const size int64 = 256 << 20
+	for _, tc := range []struct {
+		name         string
+		fragment     int64
+		wantBytes    int64
+		wantRequests int
+	}{
+		{"making progress", 64 << 20, size, 4},
+		{"persistently interrupted", 1, 3, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := api.NewClient("https://example.test", "")
+			var requests int
+			client.WrapTransport(func(http.RoundTripper) http.RoundTripper {
+				return timeoutRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+					offset := int64(requests) * tc.fragment
+					requests++
+					if want := fmt.Sprintf("bytes=%d-%d", offset, size-1); r.Header.Get("Range") != want {
+						t.Fatalf("range = %q, want %q", r.Header.Get("Range"), want)
+					}
+					return &http.Response{
+						StatusCode: http.StatusPartialContent,
+						Header: http.Header{
+							"Accept-Ranges": {"bytes"},
+							"Content-Range": {fmt.Sprintf("bytes %d-%d/%d", offset, size-1, size)},
+						},
+						ContentLength: size - offset,
+						Body:          io.NopCloser(io.LimitReader(archiveZeroReader{}, tc.fragment)),
+					}, nil
+				})
+			})
+			body, err := client.OpenSandboxArchive(t.Context(), api.SandboxArchiveLink{SnapshotID: "snapshot",
+				URL: path + "?" + api.SandboxFileLinkTokenParam + "=fixture", Bytes: size, SHA256: "fixture-digest"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer body.Close()
+			got, err := io.Copy(io.Discard, body)
+			wantErr := tc.wantBytes < size
+			if (err != nil) != wantErr || got != tc.wantBytes || requests != tc.wantRequests {
+				t.Fatalf("copied %d bytes in %d requests, err %v", got, requests, err)
+			}
+		})
+	}
+}
+
+type archiveZeroReader struct{}
+
+func (archiveZeroReader) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
 }

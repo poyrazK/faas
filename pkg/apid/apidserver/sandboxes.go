@@ -116,8 +116,8 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	if domain != "" && domain != domainUnset {
 		h.JobClient = api.NewClient("https://api."+domain, "").SetCompletionCache(nil)
 	}
-	h.PersistJobWorkspace = func(ctx context.Context, id, token, directory string) (api.PersistSandboxWorkspaceResponse, error) {
-		return persistSandboxJobWorkspace(ctx, s.gatewayControlURLs(ctx), h.JobClient, id, token, directory)
+	h.PersistJobWorkspace = func(ctx context.Context, id, token, directory, attemptID string) (api.PersistSandboxWorkspaceResponse, error) {
+		return persistSandboxJobWorkspace(ctx, s.gatewayControlURLs(ctx), h.JobClient, id, token, directory, attemptID)
 	}
 	h.EnsureImage = s.ensureSessionImage
 	h.OpenCheckout = s.openSandboxCheckout
@@ -171,7 +171,7 @@ var sandboxArchiveControlTransport = sync.OnceValue(func() http.RoundTripper {
 	return transport
 })
 
-func persistSandboxJobWorkspace(ctx context.Context, gateways []string, fallback *api.Client, id, token, directory string) (api.PersistSandboxWorkspaceResponse, error) {
+func persistSandboxJobWorkspace(ctx context.Context, gateways []string, fallback *api.Client, id, token, directory, attemptID string) (api.PersistSandboxWorkspaceResponse, error) {
 	for _, base := range gateways {
 		if err := ctx.Err(); err != nil {
 			return api.PersistSandboxWorkspaceResponse{}, err
@@ -179,13 +179,13 @@ func persistSandboxJobWorkspace(ctx context.Context, gateways []string, fallback
 		client := api.NewClient(base, "").SetCompletionCache(nil).WrapTransport(func(http.RoundTripper) http.RoundTripper {
 			return sandboxArchiveControlTransport()
 		})
-		result, err := client.PersistSandboxWorkspace(ctx, id, token, directory)
+		result, err := client.PersistSandboxJobArchive(ctx, id, token, directory, attemptID)
 		if !sandboxArchiveUnsent(err) {
 			return result, err
 		}
 	}
 	if fallback != nil {
-		return fallback.PersistSandboxWorkspace(ctx, id, token, directory)
+		return fallback.PersistSandboxJobArchive(ctx, id, token, directory, attemptID)
 	}
 	return api.PersistSandboxWorkspaceResponse{}, api.ErrCapacity("the sandbox compute gateway is unavailable")
 }

@@ -119,26 +119,26 @@ func (h *Handler) streamSnapshot(w http.ResponseWriter, r *http.Request, snap ag
 	_ = http.NewResponseController(w).SetWriteDeadline(deadline)
 	partial := rangeHeader != ""
 	var body io.ReadCloser
-	var err error
-	if partial {
+	if r.Method != http.MethodHead {
+		// Read the full interval through the same path as partial requests.
+		// Remote-backed caches can stream it without materializing a copy.
+		var err error
 		body, err = storage.GetRange(ctx, h.Files, snap.StorageKey, offset, size)
-	} else {
-		body, err = h.Files.Get(ctx, snap.StorageKey)
+		if storage.IsNotFound(err) {
+			http.NotFound(w, r)
+			return
+		}
+		if errors.Is(err, storage.ErrRangeUnsupported) {
+			api.WriteProblem(w, api.NewProblem(http.StatusNotImplemented, api.CodeSandboxUnsupported,
+				"Archive range unavailable", "archive storage cannot seek to the requested byte range"))
+			return
+		}
+		if err != nil {
+			api.WriteProblem(w, api.ErrCapacity("the sandbox archive is temporarily unavailable"))
+			return
+		}
+		defer body.Close()
 	}
-	if storage.IsNotFound(err) {
-		http.NotFound(w, r)
-		return
-	}
-	if errors.Is(err, storage.ErrRangeUnsupported) {
-		api.WriteProblem(w, api.NewProblem(http.StatusNotImplemented, api.CodeSandboxUnsupported,
-			"Archive range unavailable", "archive storage cannot seek to the requested byte range"))
-		return
-	}
-	if err != nil {
-		api.WriteProblem(w, api.ErrCapacity("the sandbox archive is temporarily unavailable"))
-		return
-	}
-	defer body.Close()
 	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("ETag", etag)
 	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
@@ -153,7 +153,7 @@ func (h *Handler) streamSnapshot(w http.ResponseWriter, r *http.Request, snap ag
 		w.Header().Set("Content-Digest", "sha-256=:"+base64.StdEncoding.EncodeToString(digest)+":")
 		w.WriteHeader(http.StatusOK)
 	}
-	if r.Method != http.MethodHead {
+	if body != nil {
 		if _, err := io.CopyN(w, body, size); err != nil {
 			panic(http.ErrAbortHandler)
 		}

@@ -1,9 +1,11 @@
 package sandboxes_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -21,7 +23,8 @@ func TestSandboxArchiveLinkPrivacyAndExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.h.Files = files
+	backend := &archiveReadProbe{StorageBackend: files}
+	f.h.Files = backend
 	const (
 		id      = "193cacae-17d5-41b7-a351-47e4a9d077cc"
 		otherID = "8e2d08e7-6630-4154-b96e-dac3aa030f88"
@@ -65,6 +68,18 @@ func TestSandboxArchiveLinkPrivacyAndExpiry(t *testing.T) {
 		w.Header().Get("Cache-Control") != "private, no-store" {
 		t.Fatalf("download = %d %s %v", w.Code, w.Body.String(), w.Header())
 	}
+	if backend.ranges != 1 || backend.gets != 0 {
+		t.Fatalf("full download opened %d streaming readers and %d ordinary readers", backend.ranges, backend.gets)
+	}
+	head := httptest.NewRequest(http.MethodHead, link.URL, nil)
+	head.SetPathValue("id", id)
+	headers := httptest.NewRecorder()
+	f.h.DownloadArchive(headers, head)
+	if headers.Code != http.StatusOK || headers.Body.Len() != 0 ||
+		headers.Header().Get("Content-Length") != fmt.Sprint(len(archive)) || backend.ranges != 1 || backend.gets != 0 {
+		t.Fatalf("HEAD = %d %v, %d bytes, %d range reads, %d ordinary reads",
+			headers.Code, headers.Header(), headers.Body.Len(), backend.ranges, backend.gets)
+	}
 	for _, tc := range []struct {
 		name, header, wantRange, wantBody string
 		status                            int
@@ -105,4 +120,19 @@ func TestSandboxArchiveLinkPrivacyAndExpiry(t *testing.T) {
 	if w := download(link.URL, id); w.Code != http.StatusNotFound {
 		t.Fatalf("expired download = %d", w.Code)
 	}
+}
+
+type archiveReadProbe struct {
+	storage.StorageBackend
+	ranges, gets int
+}
+
+func (p *archiveReadProbe) Get(ctx context.Context, key string) (io.ReadCloser, error) {
+	p.gets++
+	return p.StorageBackend.Get(ctx, key)
+}
+
+func (p *archiveReadProbe) GetRange(ctx context.Context, key string, offset, length int64) (io.ReadCloser, error) {
+	p.ranges++
+	return storage.GetRange(ctx, p.StorageBackend, key, offset, length)
 }

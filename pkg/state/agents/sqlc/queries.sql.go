@@ -5546,6 +5546,15 @@ const listSweepableSandboxSnapshots = `-- name: ListSweepableSandboxSnapshots :m
 SELECT id::text AS id, storage_key FROM sandbox_workspace_snapshots
  WHERE expires_at <= now() OR delete_requested_at IS NOT NULL
   OR (state='pending' AND created_at < now()-make_interval(secs=>$1::double precision))
+  -- The worker can lose the reply or release its lease before the node
+  -- records the archive. Sweep only the checkpointed, unclaimed result.
+  OR (state='ready' AND (id, account_id, sandbox_id) IN (
+     SELECT (j.progress->>'archive_attempt_snapshot_id')::uuid, j.account_id, j.sandbox_id
+     FROM sandbox_jobs j
+     WHERE (j.cancel_requested OR j.state IN ('closing', 'failed', 'cancelled'))
+       AND j.progress->>'archive_attempt_snapshot_id' IS NOT NULL
+       AND j.progress->'archive'->>'snapshot_id' IS DISTINCT FROM j.progress->>'archive_attempt_snapshot_id'
+  ))
  ORDER BY created_at LIMIT $2::integer
 `
 

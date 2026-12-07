@@ -18948,9 +18948,11 @@ type PersistSandboxWorkspaceRequest struct {
 	SandboxId string                 `protobuf:"bytes,2,opt,name=sandbox_id,json=sandboxId,proto3" json:"sandbox_id,omitempty"`
 	// path is the directory to archive, relative to /workspace; empty is the
 	// whole workspace.
-	Path          string `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Path string `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
+	// Optional job archive attempt, used to reconcile a lost response.
+	ArchiveAttemptId string `protobuf:"bytes,4,opt,name=archive_attempt_id,json=archiveAttemptId,proto3" json:"archive_attempt_id,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *PersistSandboxWorkspaceRequest) Reset() {
@@ -19000,6 +19002,13 @@ func (x *PersistSandboxWorkspaceRequest) GetSandboxId() string {
 func (x *PersistSandboxWorkspaceRequest) GetPath() string {
 	if x != nil {
 		return x.Path
+	}
+	return ""
+}
+
+func (x *PersistSandboxWorkspaceRequest) GetArchiveAttemptId() string {
+	if x != nil {
+		return x.ArchiveAttemptId
 	}
 	return ""
 }
@@ -28557,12 +28566,13 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"sandbox_id\x18\x02 \x01(\tR\tsandboxId\"Q\n" +
 	"!SaveSandboxBrowserProfileResponse\x12\x14\n" +
 	"\x05bytes\x18\x01 \x01(\x03R\x05bytes\x12\x16\n" +
-	"\x06sha256\x18\x02 \x01(\tR\x06sha256\"o\n" +
+	"\x06sha256\x18\x02 \x01(\tR\x06sha256\"\x9d\x01\n" +
 	"\x1ePersistSandboxWorkspaceRequest\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x1d\n" +
 	"\n" +
 	"sandbox_id\x18\x02 \x01(\tR\tsandboxId\x12\x12\n" +
-	"\x04path\x18\x03 \x01(\tR\x04path\"\xb7\x01\n" +
+	"\x04path\x18\x03 \x01(\tR\x04path\x12,\n" +
+	"\x12archive_attempt_id\x18\x04 \x01(\tR\x10archiveAttemptId\"\xb7\x01\n" +
 	"\x1fPersistSandboxWorkspaceResponse\x12\x1f\n" +
 	"\vsnapshot_id\x18\x01 \x01(\tR\n" +
 	"snapshotId\x12\x14\n" +

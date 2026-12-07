@@ -186,7 +186,12 @@ func TestPersistWritesTheReservedKeyAndWaitsForTheRecord(t *testing.T) {
 	cli := newWorkspaceClient(t, vmm, store)
 	stream := bootSandbox(t, cli)
 	done := agentdSide(t, stream, granted(), true)
-	resp, err := persist(t, cli, "src")
+	const attempt = "aede3637-862c-4a4d-bbc9-28036dde34e7"
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	resp, err := cli.PersistSandboxWorkspace(ctx, &vmmdpb.PersistSandboxWorkspaceRequest{
+		Instance: "sbx-vm", SandboxId: "sbx-1", Path: "src", ArchiveAttemptId: attempt,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +201,7 @@ func TestPersistWritesTheReservedKeyAndWaitsForTheRecord(t *testing.T) {
 		resp.GetSha256() != hex.EncodeToString(sum[:]) || resp.GetExpiresAtUnixMs() != 42 {
 		t.Fatalf("persist answer %+v", resp)
 	}
-	if d.GetSnapshotId() != "snap-1" || d.GetBytes() != resp.GetBytes() || d.GetSha256() != resp.GetSha256() || d.GetFailed() {
+	if d.GetRequestId() != sandboxproto.JobArchiveRequestPrefix+attempt || d.GetSnapshotId() != "snap-1" || d.GetBytes() != resp.GetBytes() || d.GetSha256() != resp.GetSha256() || d.GetFailed() {
 		t.Fatalf("done report %+v", d)
 	}
 	if got := store.keys()[snapshotKey]; got != workspaceArchive {

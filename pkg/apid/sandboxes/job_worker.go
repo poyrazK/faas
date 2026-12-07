@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -92,7 +94,7 @@ func (h *Handler) processJob(ctx context.Context, claim func(context.Context) (a
 	if errors.Is(err, agentstore.ErrSandboxJobLeaseLost) {
 		// Release the checkpoint for teardown and discard any archive this
 		// lease completed if cancellation won.
-		var archiveID string
+		archiveID := job.Progress.ArchiveAttemptSnapshotID
 		if job.Progress.Archive != nil {
 			archiveID = job.Progress.Archive.SnapshotID
 		}
@@ -297,6 +299,8 @@ func appendJobLogs(logs *api.SandboxJobLogs, out sandboxproto.ExecOutput) (clipp
 func (h *Handler) saveJobArchive(ctx context.Context, job *agentstore.SandboxJob, token string) error {
 	startJobPhase(job, api.SandboxJobPhaseSavingReport, h.now())
 	job.State = api.SandboxJobSavingArchive
+	attemptID := uuid.NewString()
+	job.Progress.ArchiveAttemptSnapshotID = sandboxproto.JobArchiveSnapshotID(job.SandboxID, attemptID)
 	if err := h.Jobs.SaveSandboxJob(ctx, *job, 0, false); err != nil {
 		return err
 	}
@@ -310,7 +314,7 @@ func (h *Handler) saveJobArchive(ctx context.Context, job *agentstore.SandboxJob
 			cancel()
 		}
 	}()
-	archive, err := h.persistJobWorkspace(archiveCtx, job.SandboxID, token, directory)
+	archive, err := h.persistJobWorkspace(archiveCtx, job.SandboxID, token, directory, attemptID)
 	if err == nil && archive.SnapshotID != "" {
 		job.Progress.Archive = &archive
 	}
@@ -327,11 +331,11 @@ func (h *Handler) saveJobArchive(ctx context.Context, job *agentstore.SandboxJob
 	return nil
 }
 
-func (h *Handler) persistJobWorkspace(ctx context.Context, sandboxID, token, directory string) (api.PersistSandboxWorkspaceResponse, error) {
+func (h *Handler) persistJobWorkspace(ctx context.Context, sandboxID, token, directory, attemptID string) (api.PersistSandboxWorkspaceResponse, error) {
 	if h.PersistJobWorkspace != nil {
-		return h.PersistJobWorkspace(ctx, sandboxID, token, directory)
+		return h.PersistJobWorkspace(ctx, sandboxID, token, directory, attemptID)
 	}
-	return h.JobClient.PersistSandboxWorkspace(ctx, sandboxID, token, directory)
+	return h.JobClient.PersistSandboxJobArchive(ctx, sandboxID, token, directory, attemptID)
 }
 
 // Archive persistence may outlast the standard step lease. Stop the call

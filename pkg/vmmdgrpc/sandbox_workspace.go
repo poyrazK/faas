@@ -152,7 +152,14 @@ func (s *Server) PersistSandboxWorkspace(ctx context.Context, req *vmmdpb.Persis
 	if err := s.prepareGuest(ctx, instance); err != nil {
 		return nil, status.Error(codes.Unavailable, "the sandbox is frozen or resuming; retry")
 	}
-	grant, err := s.persistGrant(ctx, act)
+	requestID := uuid.NewString()
+	if attemptID := req.GetArchiveAttemptId(); attemptID != "" {
+		if uuid.Validate(attemptID) != nil {
+			return nil, status.Error(codes.InvalidArgument, "invalid sandbox archive attempt ID")
+		}
+		requestID = sandboxproto.JobArchiveRequestPrefix + attemptID
+	}
+	grant, err := s.persistGrant(ctx, act, requestID)
 	if err != nil {
 		return nil, err
 	}
@@ -170,8 +177,7 @@ func (s *Server) PersistSandboxWorkspace(ctx context.Context, req *vmmdpb.Persis
 
 // persistGrant asks agentd for a reservation; a refusal is agentd's
 // problem, which reaches the caller as it is.
-func (s *Server) persistGrant(ctx context.Context, act *sandboxActivity) (*vmmdpb.RunSandboxPersistGrant, error) {
-	requestID := uuid.NewString()
+func (s *Server) persistGrant(ctx context.Context, act *sandboxActivity, requestID string) (*vmmdpb.RunSandboxPersistGrant, error) {
 	msg, err := act.exchange(ctx, requestID, &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_PersistRequested{
 		PersistRequested: &vmmdpb.RunSandboxPersistRequested{RequestId: requestID}}}, sandboxGrantTimeout)
 	if err != nil {

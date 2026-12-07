@@ -70,6 +70,8 @@ func TestSandboxJobAdmissionAndFencedCancellation(t *testing.T) {
 		t.Fatalf("archive claim = %+v, %v", claimed, err)
 	}
 	claimed.State = api.SandboxJobSavingArchive
+	lateArchiveID := uuid.NewString()
+	claimed.Progress.ArchiveAttemptSnapshotID = lateArchiveID
 	if err := s.SaveSandboxJob(ctx, claimed, 0, false); err != nil {
 		t.Fatal(err)
 	}
@@ -138,6 +140,41 @@ func TestSandboxJobAdmissionAndFencedCancellation(t *testing.T) {
 	if err := s.SaveSandboxJob(ctx, again, 0, true); err != nil {
 		t.Fatal(err)
 	}
+	// The node may record the checkpointed archive after the worker loses the
+	// response and releases its lease. Only completed, unclaimed results can
+	// be swept early, so an in-flight writer retains its reservation.
+	_, err = s.ReserveSandboxSnapshot(ctx, agents.SnapshotReservation{
+		AccountID: account, SandboxID: claimed.SandboxID, SnapshotID: lateArchiveID,
+		MaxBytes: 256, QuotaBytes: 1024, ExpiresAt: time.Now().Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertSweepable := func(wantLate bool) {
+		t.Helper()
+		due, err := s.SweepableSandboxSnapshots(ctx, time.Hour, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wanted := map[string]bool{snapshots[0].ID: true}
+		if wantLate {
+			wanted[lateArchiveID] = true
+		}
+		for _, archive := range due {
+			if !wanted[archive.ID] {
+				t.Fatalf("unrelated or pending archive selected for deletion: %+v", archive)
+			}
+			delete(wanted, archive.ID)
+		}
+		if len(wanted) != 0 {
+			t.Fatalf("archives missing from sweep: %v", wanted)
+		}
+	}
+	assertSweepable(false)
+	if err := s.CompleteSandboxSnapshot(ctx, lateArchiveID, 256, strings.Repeat("b", 64)); err != nil {
+		t.Fatal(err)
+	}
+	assertSweepable(true)
 }
 
 func TestSandboxJobWorkspaceRerunBindsReplayToCapturedSource(t *testing.T) {

@@ -4212,6 +4212,8 @@ message PersistSandboxWorkspaceRequest {
   // path is the directory to archive, relative to /workspace; empty is the
   // whole workspace.
   string path = 3;
+  // Optional job archive attempt, used to reconcile a lost response.
+  string archive_attempt_id = 4;
 }
 
 message PersistSandboxWorkspaceResponse {

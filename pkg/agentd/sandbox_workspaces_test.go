@@ -20,6 +20,7 @@ import (
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
 	"github.com/onebox-faas/faas/pkg/agentd"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
 )
@@ -66,8 +67,10 @@ func (f *fakeSandboxSchedd) persist(stream scheddpb.Schedd_RunSandboxServer) err
 	spoofed := func(g *scheddpb.SandboxRunPersistGrant) *scheddpb.SandboxRunPersistDone {
 		return &scheddpb.SandboxRunPersistDone{RequestId: g.GetRequestId(), SnapshotId: uuid.NewString(), Bytes: 1, Sha256: sha}
 	}
-	return errors.Join(exchange("r1", ok), exchange("r2", failed), exchange("r3", spoofed))
+	return errors.Join(exchange(sandboxproto.JobArchiveRequestPrefix+archiveAttempt, ok), exchange("r2", failed), exchange("r3", spoofed))
 }
+
+const archiveAttempt = "aede3637-862c-4a4d-bbc9-28036dde34e7"
 
 const sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
@@ -117,7 +120,8 @@ func TestSandboxPersistGrantsAndRecords(t *testing.T) {
 	})
 	ok, failed, spoofed := fake.persists[0], fake.persists[1], fake.persists[2]
 	pro := api.PlanPro.PlanIndex()
-	if g := ok.grant; g.GetStorageKey() != agentstore.SandboxSnapshotKey(account, g.GetSnapshotId()) ||
+	expected := sandboxproto.JobArchiveSnapshotID(id, archiveAttempt)
+	if g := ok.grant; g.GetSnapshotId() != expected || g.GetStorageKey() != agentstore.SandboxSnapshotKey(account, expected) ||
 		g.GetMaxBytes() != int64(api.SandboxWorkspaceArchiveMaxMB[pro])<<20 || !ok.recorded.GetRecorded() {
 		t.Fatalf("persist: %v %v", g, ok.recorded)
 	}

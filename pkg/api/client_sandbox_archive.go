@@ -54,6 +54,20 @@ var sandboxWorkspacePersistTransport = sync.OnceValue(func() http.RoundTripper {
 
 // PersistSandboxWorkspace prepares an immutable archive of a directory.
 func (c *Client) PersistSandboxWorkspace(ctx context.Context, id, token, directory string) (PersistSandboxWorkspaceResponse, error) {
+	return c.persistSandboxWorkspace(ctx, id, token, directory, nil)
+}
+
+// SandboxJobArchiveAttemptHeader correlates an internal worker's archive
+// request with its durable checkpoint. Older gateways ignore it.
+const SandboxJobArchiveAttemptHeader = "X-Gregale-Sandbox-Archive-Attempt"
+
+// PersistSandboxJobArchive saves a workspace directory for a job attempt.
+func (c *Client) PersistSandboxJobArchive(ctx context.Context, id, token, directory, attempt string) (PersistSandboxWorkspaceResponse, error) {
+	headers := http.Header{SandboxJobArchiveAttemptHeader: {attempt}}
+	return c.persistSandboxWorkspace(ctx, id, token, directory, headers)
+}
+
+func (c *Client) persistSandboxWorkspace(ctx context.Context, id, token, directory string, headers http.Header) (PersistSandboxWorkspaceResponse, error) {
 	var out PersistSandboxWorkspaceResponse
 	if token == "" {
 		return out, errors.New("api: sandbox session token is required")
@@ -61,8 +75,8 @@ func (c *Client) PersistSandboxWorkspace(ctx context.Context, id, token, directo
 	client := *c
 	client.http = c.uploadHTTP()
 	session := client.sandboxSessionWithTimeout(token, SandboxWorkspacePersistTimeout(), sandboxWorkspacePersistTransport)
-	err := session.doWithoutIdempotencyKey(ctx, http.MethodPost, sandboxDataPath(id, "/workspace:persist", nil),
-		PersistSandboxWorkspaceRequest{Path: directory}, &out)
+	err := session.doWithClientAndHeadersAndIdempotencyKeyPolicy(ctx, session.http, http.MethodPost, sandboxDataPath(id, "/workspace:persist", nil),
+		PersistSandboxWorkspaceRequest{Path: directory}, &out, "", headers, false)
 	return out, err
 }
 
@@ -88,8 +102,16 @@ func SandboxArchiveDownloadTimeout(size int64) time.Duration {
 	return min(SandboxArchiveDownloadMaxTimeout, max(SandboxDataTimeout, 30*time.Second+time.Duration(seconds)*time.Second))
 }
 
-// OpenSandboxArchive streams a snapshot from a signed link, resuming a
-// bounded number of interrupted reads. The caller closes the reader and
+const (
+	sandboxArchiveStalledRetries = 2
+	// A caller may need several requests to finish a valid archive at the
+	// rate used to size the public request budget. Retire the retry debt
+	// only after meaningful progress so repeated short reads stay bounded.
+	sandboxArchiveRetryProgress int64 = 64 << 20
+)
+
+// OpenSandboxArchive streams a snapshot from a signed link, resuming
+// interrupted reads while progress continues. The caller closes the reader and
 // verifies the whole receipt before publishing the archive.
 func (c *Client) OpenSandboxArchive(ctx context.Context, link SandboxArchiveLink) (io.ReadCloser, error) {
 	resp, err := c.openSandboxArchive(ctx, link, 0)
@@ -99,25 +121,33 @@ func (c *Client) OpenSandboxArchive(ctx context.Context, link SandboxArchiveLink
 	if c.requestTimeoutExplicit || link.Bytes <= 0 || resp.Header.Get("Accept-Ranges") != "bytes" {
 		return resp.Body, nil
 	}
-	return &sandboxArchiveReader{ctx: ctx, client: c, link: link, body: resp.Body, retries: 2}, nil
+	return &sandboxArchiveReader{ctx: ctx, client: c, link: link, body: resp.Body, retries: sandboxArchiveStalledRetries}, nil
 }
 
 type sandboxArchiveReader struct {
-	ctx     context.Context
-	client  *Client
-	link    SandboxArchiveLink
-	body    io.ReadCloser
-	offset  int64
-	retries int
+	ctx         context.Context
+	client      *Client
+	link        SandboxArchiveLink
+	body        io.ReadCloser
+	offset      int64
+	retryOffset int64
+	retries     int
 }
 
 func (r *sandboxArchiveReader) Read(p []byte) (int, error) {
 	for {
 		n, err := r.body.Read(p)
 		r.offset += int64(n)
+		if err == io.EOF && r.offset < r.link.Bytes {
+			err = io.ErrUnexpectedEOF
+		}
+		if r.offset-r.retryOffset >= sandboxArchiveRetryProgress {
+			r.retryOffset = r.offset
+			r.retries = sandboxArchiveStalledRetries
+		}
 		var networkErr net.Error
 		if err == nil || r.retries == 0 || r.offset == 0 || r.offset >= r.link.Bytes || r.ctx.Err() != nil ||
-			!(errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) ||
+			!(errors.Is(err, io.ErrUnexpectedEOF) ||
 				errors.As(err, &networkErr) && networkErr.Timeout()) {
 			return n, err
 		}

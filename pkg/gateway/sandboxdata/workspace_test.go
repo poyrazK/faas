@@ -74,8 +74,13 @@ func TestPersistAnswersTheRecordedSnapshot(t *testing.T) {
 	if p := f.vmmd.persists[0]; p.GetInstance() != "vm-1" || p.GetSandboxId() != "sbx-1" || p.GetPath() != "out" {
 		t.Fatalf("vmmd request %+v", p)
 	}
-	if rec := f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/workspace:persist", f.token(t, placed()), nil); rec.Code != http.StatusCreated {
+	const attempt = "cc9e83d0-f35a-423f-b616-849119e5d0df"
+	if rec := f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/workspace:persist", f.token(t, placed()), nil,
+		api.SandboxJobArchiveAttemptHeader, attempt); rec.Code != http.StatusCreated {
 		t.Fatalf("persist without a body = %d %s", rec.Code, rec.Body)
+	}
+	if got := f.vmmd.persists[1].GetArchiveAttemptId(); got != attempt {
+		t.Fatalf("archive attempt = %q, want %q", got, attempt)
 	}
 	if rec := f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/workspace:persist", f.token(t, placed()), strings.NewReader(`{"path":"../x"}`)); rec.Code != http.StatusForbidden || len(f.vmmd.persists) != 2 {
 		t.Fatalf("persist outside the workspace = %d %s", rec.Code, rec.Body)

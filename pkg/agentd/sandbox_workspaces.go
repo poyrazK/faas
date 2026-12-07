@@ -12,12 +12,14 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
 )
@@ -28,7 +30,11 @@ const snapshotSweepBatch = 100
 // grantPersist answers a persist request with a reservation or a refusal.
 func (s *Sandboxes) grantPersist(ctx context.Context, ss *session, requestID string, send func(*scheddpb.SandboxRunRequest) error) {
 	grant := &scheddpb.SandboxRunPersistGrant{RequestId: requestID}
-	snap, problem := s.reserveSnapshot(ctx, ss)
+	snapshotID := uuid.NewString()
+	if attemptID, ok := strings.CutPrefix(requestID, sandboxproto.JobArchiveRequestPrefix); ok {
+		snapshotID = sandboxproto.JobArchiveSnapshotID(ss.claim.ID, attemptID)
+	}
+	snap, problem := s.reserveSnapshot(ctx, ss, snapshotID)
 	if problem != nil {
 		grant.Refusal = problemJSON(problem)
 	} else {
@@ -55,7 +61,7 @@ func problemJSON(p *api.Problem) []byte {
 // reserveSnapshot reserves room for one archive: the plan's
 // SandboxWorkspaceArchiveMaxMB, within what is left of its
 // SandboxSnapshotBytesPerAccount.
-func (s *Sandboxes) reserveSnapshot(ctx context.Context, ss *session) (agentstore.SandboxSnapshot, *api.Problem) {
+func (s *Sandboxes) reserveSnapshot(ctx context.Context, ss *session, snapshotID string) (agentstore.SandboxSnapshot, *api.Problem) {
 	plan := api.Plan(ss.claim.Plan)
 	idx := plan.PlanIndex()
 	if s.scfg.Workspaces == nil {
@@ -65,7 +71,7 @@ func (s *Sandboxes) reserveSnapshot(ctx context.Context, ss *session) (agentstor
 	if quota == 0 {
 		return agentstore.SandboxSnapshot{}, api.ErrAgentLimit(plan, "SandboxSnapshotBytesPerAccount", 0, 1)
 	}
-	snap, err := s.store.ReserveSandboxSnapshot(ctx, agentstore.SnapshotReservation{SnapshotID: uuid.NewString(),
+	snap, err := s.store.ReserveSandboxSnapshot(ctx, agentstore.SnapshotReservation{SnapshotID: snapshotID,
 		AccountID: ss.claim.AccountID, SandboxID: ss.claim.ID, MaxBytes: int64(api.SandboxWorkspaceArchiveMaxMB[idx]) << 20,
 		QuotaBytes: quota, ExpiresAt: s.now().Add(time.Duration(api.SandboxSnapshotRetentionDays[idx]) * 24 * time.Hour)})
 	var limit *agentstore.LimitError

@@ -17,10 +17,12 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awsmiddleware "github.com/aws/aws-sdk-go-v2/aws/middleware"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 )
 
 const (
@@ -258,6 +260,12 @@ func (b *S3StorageBackend) GetRange(ctx context.Context, key string, offset, len
 		}
 	}
 	if encoded {
+		_ = out.Body.Close()
+		return nil, ErrRangeUnsupported
+	}
+
+	raw, _ := awsmiddleware.GetRawResponse(out.ResultMetadata).(*smithyhttp.Response)
+	if raw != nil && raw.StatusCode == http.StatusOK && aws.ToString(out.ContentRange) == "" {
 		_ = out.Body.Close()
 		return nil, ErrRangeUnsupported
 	}

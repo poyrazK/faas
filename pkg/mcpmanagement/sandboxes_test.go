@@ -476,3 +476,15 @@ func TestSandboxDoctorToolsKeepInspectionAndProbeSeparate(t *testing.T) {
 		}
 	}
 }
+
+func TestSandboxArtifactInspectionUsesTransferBudget(t *testing.T) {
+	for _, name := range []string{
+		listSandboxJobArtifactFilesTool, readSandboxJobArtifactFileTool,
+		summarizeSandboxJobReportTool, compareSandboxJobsTool,
+	} {
+		got := managementToolTimeout(name, time.Second)
+		if got < api.SandboxArchiveDownloadTimeout(1<<30) || got+15*time.Second > api.SandboxArchiveDownloadMaxTimeout {
+			t.Errorf("%s uses %s, outside the intended artifact inspection budget", name, got)
+		}
+	}
+}
