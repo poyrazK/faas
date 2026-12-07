@@ -153,8 +153,8 @@ func prepareTestSuiteMember(member testSuiteMember, scenario testScenario, dir s
 	if options.Load && prepared.Engine != "local" {
 		return prepared, errors.New("--load currently requires every suite member to use --engine local")
 	}
-	if prepared.Engine != "local" && member.Data != "" {
-		return prepared, errors.New("case data applies only to the local engine")
+	if prepared.Engine == "simulated" && member.Data != "" {
+		return prepared, errors.New("case data applies only to the local and real-vm engines")
 	}
 	dataPath := member.Data
 	if dataPath != "" && !filepath.IsAbs(dataPath) {
@@ -166,6 +166,11 @@ func prepareTestSuiteMember(member testSuiteMember, scenario testScenario, dir s
 		return prepared, fmt.Errorf("case data: %w", err)
 	}
 	prepared.Cases = cases
+	if prepared.Engine == "real-vm" && hasTestCaseData(cases) {
+		if err := validateRealVMCaseData(scenario, false); err != nil {
+			return prepared, err
+		}
+	}
 	httpScenario := scenario
 	if !options.Load {
 		httpScenario.Load = nil

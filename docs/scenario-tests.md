@@ -2720,8 +2720,8 @@ and macOS. The `local` block is used only by `--engine local`.
 
 ### Run the same scenario for JSON or CSV rows
 
-`--data` currently applies to the local engine. A JSON data file is an array of
-objects with the same fields in every row:
+`--data` applies to the local and real-VM engines. A JSON data file is an array
+of objects with the same fields in every row:
 
 ```json
 [
@@ -2777,6 +2777,25 @@ scenarios need a different data file. Validate before sending requests with:
 ```sh
 gregale test --validate --engine local --data cases.json
 ```
+
+On the real-VM engine, `gregale test` deploys once per profile and runs every
+row on that deploy:
+
+```sh
+gregale test --scenario exports --profile warm --data cases.json --report rows.json
+```
+
+Each row runs the trigger, requests, waits, checks and `command` with a fresh
+run ID (`${run.id}` and `GREGALE_TEST_RUN_ID`) and gets its own receipt;
+`deploy_run_id` and `GREGALE_TEST_DEPLOY_RUN_ID` name the shared deploy.
+Commands also receive `GREGALE_TEST_CASE` and `GREGALE_TEST_DATA_JSON`. Rows
+share the app's state, including databases and buckets, so key data by run ID.
+With `--profile cold` or `restored`, only the first row meets the cold or
+restored VM; later rows reach a running app. Lifecycle evidence and cleanup
+belong to the deploy, so a deploy failure fails every row. Rows always all run;
+`--fail-fast` stops later profiles. Real-VM case data does not support staged
+`steps`, scenario `chaos`, resilience campaigns, behavior comparison, load,
+efficiency sampling or baselines, and row receipts are not replayable.
 
 Each row runs the whole scenario with a fresh run ID and capture map. Cases run
 in file order; `--repeat N` repeats all rows N times. With a manually supplied
