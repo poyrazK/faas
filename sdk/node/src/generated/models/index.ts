@@ -4174,6 +4174,7 @@ export type { TaskToolReleaseReceipt } from './TaskToolReleaseReceipt.js';
 export type { TaskToolRetirement } from './TaskToolRetirement.js';
 export type { TaskToolRetirementRequest } from './TaskToolRetirementRequest.js';
 export type { TaskToolRetirementResult } from './TaskToolRetirementResult.js';
+export type { TemplateDeploy } from './TemplateDeploy.js';
 export type { TemplateView } from './TemplateView.js';
 export type { TenantHostnameResponse } from './TenantHostnameResponse.js';
 export type { TenantSurfaceResponse } from './TenantSurfaceResponse.js';
