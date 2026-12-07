@@ -68,7 +68,8 @@ import runs the provider's own CLI with your login, so sign in there first
    gregale env list --app api --env production
    ```
 
-   Every imported key should show `delivered`. See
+   Imported keys show `pending` until the restarted instances are running,
+   then `delivered`. See
    [Import from another secret manager](#import-from-another-secret-manager)
    for AWS Secrets Manager and Vault, and for importing into a project
    environment or a secret group.
@@ -102,9 +103,11 @@ import runs the provider's own CLI with your login, so sign in there first
    gregale app restart api --fresh
    ```
 
-   Earlier values stay sealed for 30 days (at most 10 per key). After a leak,
-   remove them instead with `gregale env unset STRIPE_SECRET_KEY --app api
-   --purge-history`.
+   Earlier values stay sealed for 30 days (at most 10 per key). There is no
+   way to purge only that history: `gregale env unset STRIPE_SECRET_KEY --app
+   api --purge-history` deletes the current key too, and a cold wake that
+   still reads it fails. After a leak, keep the new value under a new key
+   name, deploy the app reading that name, then purge the old key.
 
 4. Ask to be reminded next time:
 
@@ -174,7 +177,9 @@ gregale env audit --fail-on-stale
 own sealed secrets in that one scope, and fails on a missing or undelivered one
 ([required configuration](cli-secrets.md#check-required-secret-configuration)).
 A key the app gets from a secret group, its project environment or a plain
-variable is reported missing, so list only keys sealed on the app itself.
+variable is reported missing, so list only keys sealed on the app itself. A
+key set while the app is parked stays `pending` until the next wake, so run
+`env check` after the deploy, not before it.
 `env audit --fail-on-stale` covers every app on the account and exits non-zero
 when any key is past its [rotation](#rotation) interval; run it as a separate
 scheduled job so one stale key elsewhere does not block every build. Give the
