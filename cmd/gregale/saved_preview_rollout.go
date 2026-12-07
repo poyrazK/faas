@@ -16,7 +16,7 @@ import (
 func printSavedPreviewRollout(result api.PreviewRouteComparison) {
 	p := result.Production
 	r := p.SavedRollout
-	fmt.Fprintf(osStdout, "Balanced rollout %s · %d%% traffic · stage %d · attempt %s\n",
+	_, _ = fmt.Fprintf(osStdout, "Balanced rollout %s · %d%% traffic · stage %d · attempt %s\n",
 		r.Rollout.Status, r.Rollout.TrafficPercent, r.Rollout.Step, p.Promotion.AttemptID)
 	if check := r.Rollout.Check; check != nil {
 		for _, observed := range []struct {
@@ -24,15 +24,15 @@ func printSavedPreviewRollout(result api.PreviewRouteComparison) {
 			proof *api.PromotionServingVerification
 		}{{"Candidate", check.Candidate}, {"Predecessor", check.Predecessor}, {"Restoration", check.Restoration}} {
 			if observed.proof != nil {
-				fmt.Fprintf(osStdout, "%s · GET %s · HTTP %d · %s\n", observed.label, r.Path,
+				_, _ = fmt.Fprintf(osStdout, "%s · GET %s · HTTP %d · %s\n", observed.label, r.Path,
 					observed.proof.HTTPStatus, observed.proof.ObservedDeploymentID)
 			}
 		}
 	}
 	if r.Status == api.ReleaseGitHubCheckRollingOut {
-		fmt.Fprintf(osStdout, "Review the next stage: gregale rollouts recover %s --from-preview-comparison %s --action advance\n",
+		_, _ = fmt.Fprintf(osStdout, "Review the next stage: gregale rollouts recover %s --from-preview-comparison %s --action advance\n",
 			safetext.ShellSingleQuote(result.Before.App), safetext.ShellSingleQuote(result.ComparisonURL))
-		fmt.Fprintf(osStdout, "Review abort: gregale rollouts recover %s --from-preview-comparison %s --action abort\n",
+		_, _ = fmt.Fprintf(osStdout, "Review abort: gregale rollouts recover %s --from-preview-comparison %s --action abort\n",
 			safetext.ShellSingleQuote(result.Before.App), safetext.ShellSingleQuote(result.ComparisonURL))
 	}
 }
@@ -82,7 +82,7 @@ func runSavedPreviewRolloutControl(ctx context.Context, client *api.Client, app,
 				return jsonOut(writeJSON(review))
 			}
 			printComparisonCanaryAdvanceReview(osStdout, review)
-			fmt.Fprintf(osStdout, "Apply with gregale rollouts recover %s --from-preview-comparison %s --action advance --expected-step %d\n",
+			_, _ = fmt.Fprintf(osStdout, "Apply with gregale rollouts recover %s --from-preview-comparison %s --action advance --expected-step %d\n",
 				safetext.ShellSingleQuote(app), safetext.ShellSingleQuote(link), review.Guard.Step)
 			return 0
 		}
@@ -115,7 +115,7 @@ func runSavedPreviewRolloutControl(ctx context.Context, client *api.Client, app,
 		if err != nil {
 			return printErr("Review preview rollout abort", err)
 		}
-		fmt.Fprintf(os.Stderr, "Restore deployment %s to 100%% and verify GET %s\n", review.Request.ExpectedPredecessorDeploymentID, review.Path)
+		_, _ = fmt.Fprintf(os.Stderr, "Restore deployment %s to 100%% and verify GET %s\n", review.Request.ExpectedPredecessorDeploymentID, review.Path)
 		if !yes && confirmYesNo("Abort the reviewed rollout?", "--yes", "the reviewed rollout abort") != 0 {
 			return 1
 		}
@@ -144,6 +144,6 @@ func runSavedPreviewRolloutControl(ctx context.Context, client *api.Client, app,
 	if jsonOutput {
 		return jsonOut(writeJSON(out))
 	}
-	fmt.Fprintf(osStdout, "Restored %s to 100%% · route verification %s\n", out.Receipt.PredecessorDeploymentID, out.VerificationStatus)
+	_, _ = fmt.Fprintf(osStdout, "Restored %s to 100%% · route verification %s\n", out.Receipt.PredecessorDeploymentID, out.VerificationStatus)
 	return 0
 }

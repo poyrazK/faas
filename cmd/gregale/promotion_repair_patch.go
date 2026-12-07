@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"os"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -86,11 +85,11 @@ func cmdPromotionPatch(app, attempt, patch, id, fixture string, propose, revalid
 }
 
 func readRepairPatchFile(path string, limit int64) ([]byte, error) {
-	f, err := os.Open(path)
+	f, err := openCustomerFile(path)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil {
 		return nil, err

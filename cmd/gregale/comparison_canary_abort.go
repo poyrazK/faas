@@ -50,18 +50,18 @@ func runComparisonCanaryAbort(ctx context.Context, client *api.Client, app, comp
 		return jsonOut(writeJSON(out))
 	}
 	receipt := out.Receipt
-	fmt.Fprintf(osStdout, "Comparison %s canary aborted, audit %s\n", comparison, receipt.AuditID)
-	fmt.Fprintf(osStdout, "  Restored %s to %d%% at %s\n", receipt.PredecessorDeploymentID, receipt.RestoredTrafficPercent, receipt.CommittedAt.Format(time.RFC3339))
+	_, _ = fmt.Fprintf(osStdout, "Comparison %s canary aborted, audit %s\n", comparison, receipt.AuditID)
+	_, _ = fmt.Fprintf(osStdout, "  Restored %s to %d%% at %s\n", receipt.PredecessorDeploymentID, receipt.RestoredTrafficPercent, receipt.CommittedAt.Format(time.RFC3339))
 	if out.CurrentTraffic != nil {
 		for _, serving := range out.CurrentTraffic.Deployments {
-			fmt.Fprintf(osStdout, "  Current traffic %s at %d%%\n", serving.DeploymentID, serving.TrafficPercent)
+			_, _ = fmt.Fprintf(osStdout, "  Current traffic %s at %d%%\n", serving.DeploymentID, serving.TrafficPercent)
 		}
 	}
 	if out.Restoration != nil {
-		fmt.Fprintf(osStdout, "  GET %s returned HTTP %d from %s\n", out.Path, out.Restoration.HTTPStatus, out.Restoration.ObservedDeploymentID)
+		_, _ = fmt.Fprintf(osStdout, "  GET %s returned HTTP %d from %s\n", out.Path, out.Restoration.HTTPStatus, out.Restoration.ObservedDeploymentID)
 	} else {
-		fmt.Fprintf(osStdout, "  GET %s verification %s\n", out.Path, out.VerificationStatus)
-		fmt.Fprintf(osStdout, "  Resume with gregale rollouts recover %s --action abort --from-comparison %s --wait\n", app, comparison)
+		_, _ = fmt.Fprintf(osStdout, "  GET %s verification %s\n", out.Path, out.VerificationStatus)
+		_, _ = fmt.Fprintf(osStdout, "  Resume with gregale rollouts recover %s --action abort --from-comparison %s --wait\n", app, comparison)
 	}
 	return 0
 }
@@ -81,7 +81,7 @@ func submitComparisonCanaryAbort(ctx context.Context, client *api.Client, app, a
 	if err != nil {
 		return nil, err
 	}
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 
 	saved, err := readComparisonAbortReview(path)
 	if err != nil {
@@ -107,8 +107,8 @@ func submitComparisonCanaryAbort(ctx context.Context, client *api.Client, app, a
 		}
 	}
 	req := saved.Review.Request
-	fmt.Fprintf(osStderr, "Comparison %s canary %s at step %d with %d%% traffic\n", comparison, req.DeploymentID, req.ComparisonAbort.Step, req.ComparisonAbort.TrafficPercent)
-	fmt.Fprintf(osStderr, "Restore %s to 100%% and verify GET %s\n", req.ExpectedPredecessorDeploymentID, saved.Review.Path)
+	_, _ = fmt.Fprintf(osStderr, "Comparison %s canary %s at step %d with %d%% traffic\n", comparison, req.DeploymentID, req.ComparisonAbort.Step, req.ComparisonAbort.TrafficPercent)
+	_, _ = fmt.Fprintf(osStderr, "Restore %s to 100%% and verify GET %s\n", req.ExpectedPredecessorDeploymentID, saved.Review.Path)
 	printComparisonCanaryHealth(osStderr, saved.Review.Health)
 	if !yes && confirmYesNo("Abort this reviewed comparison canary?", "--yes", "the comparison canary abort") != 0 {
 		return nil, nil

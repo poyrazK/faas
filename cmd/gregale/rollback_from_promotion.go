@@ -44,31 +44,31 @@ func cmdRollbackFromEvidence(slug, promotion, incident, comparison, lastPassing,
 			if err != nil {
 				return checkedRollbackCLIError(signalCtx, "Rollback evidence changed", err)
 			}
-			fmt.Fprintf(osStderr, "Last passing GET %s · HTTP %d from %s · %s\n", selection.Path, passing.HTTPStatus, passing.DeploymentID, passing.CheckedAt.Format(time.RFC3339))
+			_, _ = fmt.Fprintf(osStderr, "Last passing GET %s · HTTP %d from %s · %s\n", selection.Path, passing.HTTPStatus, passing.DeploymentID, passing.CheckedAt.Format(time.RFC3339))
 		}
 		checks, err := selection.Review(ctx, client)
 		if err != nil {
 			return checkedRollbackCLIError(signalCtx, "Rollback preflight blocked", err)
 		}
 		if selection.IncidentID != "" {
-			fmt.Fprintf(osStderr, "Incident %s\n", selection.IncidentID)
+			_, _ = fmt.Fprintf(osStderr, "Incident %s\n", selection.IncidentID)
 		}
 		if selection.ComparisonID != "" {
-			fmt.Fprintf(osStderr, "Comparison %s\n", selection.ComparisonID)
+			_, _ = fmt.Fprintf(osStderr, "Comparison %s\n", selection.ComparisonID)
 		}
 		if selection.Path != "" {
-			fmt.Fprintf(osStderr, "Verify GET %s after rollback\n", selection.Path)
+			_, _ = fmt.Fprintf(osStderr, "Verify GET %s after rollback\n", selection.Path)
 		}
-		fmt.Fprintf(osStderr, "Restore %s\nReplace serving release %s\nRollback preflight passed.\n", selection.TargetID, selection.CurrentID)
+		_, _ = fmt.Fprintf(osStderr, "Restore %s\nReplace serving release %s\nRollback preflight passed.\n", selection.TargetID, selection.CurrentID)
 		for _, finding := range checks {
-			fmt.Fprintf(osStderr, "  %s: %s\n", finding.Code, finding.Message)
+			_, _ = fmt.Fprintf(osStderr, "  %s: %s\n", finding.Code, finding.Message)
 		}
 		if !yes {
 			if code := confirmYesNo("Restore this production release and verify its response?", "--yes", "reviewed rollback"); code != 0 {
 				return code
 			}
 		}
-		fmt.Fprintln(osStderr, "Run the same command to resume this rollback after approval or interruption.")
+		_, _ = fmt.Fprintln(osStderr, "Run the same command to resume this rollback after approval or interruption.")
 		operation, err = selection.Submit(ctx, client, attempt)
 		if err != nil {
 			return checkedRollbackCLIError(signalCtx, "Rollback request pending or blocked", err)
@@ -102,7 +102,7 @@ func cmdRollbackFromEvidence(slug, promotion, incident, comparison, lastPassing,
 	} else {
 		_ = outputRollbackOperation(operation)
 		if operation.ServingVerification == nil {
-			fmt.Fprintf(osStdout, "Production verification %s. HTTP %d from %s\n", proof.Status, proof.HTTPStatus, proof.ObservedDeploymentID)
+			_, _ = fmt.Fprintf(osStdout, "Production verification %s. HTTP %d from %s\n", proof.Status, proof.HTTPStatus, proof.ObservedDeploymentID)
 		}
 	}
 	if proof.Status != api.PromotionServingVerified {

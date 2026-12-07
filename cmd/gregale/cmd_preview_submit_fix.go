@@ -97,25 +97,25 @@ func cmdPreviewSubmitFix(args []string) int {
 		return jsonOut(writeJSON(receipt))
 	}
 	if receipt.TrackingURL != "" {
-		fmt.Fprintf(osStdout, "Tracking fix %s on %s#%d\n%s\n", receipt.FixCommitSHA, receipt.Repository, receipt.PRNumber, receipt.TrackingURL)
+		_, _ = fmt.Fprintf(osStdout, "Tracking fix %s on %s#%d\n%s\n", receipt.FixCommitSHA, receipt.Repository, receipt.PRNumber, receipt.TrackingURL)
 		if receipt.PublicationStatus != "" {
-			fmt.Fprintf(osStdout, "GitHub publication  %s\n", receipt.PublicationStatus)
+			_, _ = fmt.Fprintf(osStdout, "GitHub publication  %s\n", receipt.PublicationStatus)
 		}
 		return 0
 	}
-	fmt.Fprintf(osStdout, "Review fix for %s#%d\nPreview workload  %s\nBranch            %s\nHead              %s\nFix               %s\n",
+	_, _ = fmt.Fprintf(osStdout, "Review fix for %s#%d\nPreview workload  %s\nBranch            %s\nHead              %s\nFix               %s\n",
 		receipt.Repository, receipt.PRNumber, receipt.Preview, receipt.Branch, receipt.ExpectedHead, receipt.FixCommitSHA)
 	if receipt.DiffStat != "" {
-		fmt.Fprintln(osStdout, receipt.DiffStat)
+		_, _ = fmt.Fprintln(osStdout, receipt.DiffStat)
 	}
 	if receipt.TestedSourceTree != "" {
-		fmt.Fprintf(osStdout, "Browser check     %s\nTested source     %s\n", receipt.FailedBrowserCheckID, receipt.TestedSourceTree)
-		fmt.Fprintf(osStdout, "Review the committed diff\n  %s\n", receipt.DiffCommand)
+		_, _ = fmt.Fprintf(osStdout, "Browser check     %s\nTested source     %s\n", receipt.FailedBrowserCheckID, receipt.TestedSourceTree)
+		_, _ = fmt.Fprintf(osStdout, "Review the committed diff\n  %s\n", receipt.DiffCommand)
 	}
 	if receipt.PublishComparison {
-		fmt.Fprintln(osStdout, "Publish verification to PR  Yes. Gregale will update the existing GitHub preview check after verification.")
+		_, _ = fmt.Fprintln(osStdout, "Publish verification to PR  Yes. Gregale will update the existing GitHub preview check after verification.")
 	}
-	fmt.Fprintf(osStdout, "Apply the reviewed plan\n  %s\n", receipt.ApplyCommand)
+	_, _ = fmt.Fprintf(osStdout, "Apply the reviewed plan\n  %s\n", receipt.ApplyCommand)
 	return 0
 }
 
@@ -373,7 +373,7 @@ func (remote previewFixRemote) validate(ctx context.Context) error {
 	// The explicit pushurl suppresses pushInsteadOf for this remote.
 	raw, err := remote.command(ctx, "ls-remote", "--get-url", "--", remote.name).Output()
 	if err != nil || strings.TrimSpace(string(raw)) != remote.url {
-		return fmt.Errorf("Git HTTPS configuration must resolve to the recorded repository %s", remote.url)
+		return fmt.Errorf("the Git HTTPS configuration must resolve to the recorded repository %s", remote.url)
 	}
 	return nil
 }
@@ -394,7 +394,7 @@ func (remote previewFixRemote) push(ctx context.Context, ref, expected, commit s
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return errors.New("Git did not confirm the reviewed push. Check your Git credentials or GitHub branch rules, then retry the reviewed command")
+		return errors.New("the reviewed push was not confirmed by Git. Check your Git credentials or GitHub branch rules, then retry the reviewed command")
 	}
 	return nil
 }
@@ -405,7 +405,7 @@ func printPreviewFixSubmissionRecovery(receipt previewFixSubmission, err error) 
 			return code
 		}
 	} else {
-		fmt.Fprintf(osStderr, "Retry the reviewed submission\n  %s\n", receipt.ApplyCommand)
+		_, _ = fmt.Fprintf(osStderr, "Retry the reviewed submission\n  %s\n", receipt.ApplyCommand)
 	}
 	return printErr("Preview fix submission interrupted", err)
 }

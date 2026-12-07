@@ -32,6 +32,54 @@ func TestCommitReceiptUsageReplayPreservesReconciliation(t *testing.T) {
 	}
 }
 
+func TestComparisonCheckMigrationReplayPreservesDelivery(t *testing.T) {
+	const version int64 = 20261207202952270
+	ctx := t.Context()
+	pool := newMigrationReplayPool(t, []int64{version})
+	if err := db.MigrateUp(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	account := seedAccount(t, ctx, pool)
+	app := seedApp(t, ctx, pool, account)
+	for _, status := range []string{"succeeded", "dead"} {
+		var deployment string
+		if err := pool.QueryRow(ctx, `INSERT INTO deployments (app_id, kind, image_digest, status, stage_state)
+ VALUES ($1, 'github', 'sha256:replay-comparison-test', 'pending', '{"staged_response_path":"/healthz"}')
+ RETURNING id::text`, app).Scan(&deployment); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO deployment_promotion_receipts
+ (app_id, attempt_id, request_hash, deployment_id, expected_serving_deployment_id, scope, project_id, environment_id, incident_repair_check)
+ VALUES ($1, md5(($2::uuid)::text), repeat('a',64), $2::uuid, '', 'default', '', '', '{"target":{"from_comparison":"prior-comparison"}}')`, app, deployment); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO github_check_updates
+ (deployment_id, generation, status, attempts, next_attempt_at, last_error, processed_at)
+ VALUES ($1, 5, $2, 2, '2020-01-01', $3, '2020-01-01')
+ ON CONFLICT (deployment_id) DO UPDATE SET generation=excluded.generation, status=excluded.status,
+ attempts=excluded.attempts, next_attempt_at=excluded.next_attempt_at,
+ last_error=excluded.last_error, processed_at=excluded.processed_at`, deployment, status, "previous "+status); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const readDeliveries = `SELECT jsonb_agg(to_jsonb(u) ORDER BY u.deployment_id)::text
+ FROM github_check_updates u JOIN deployments d ON d.id=u.deployment_id WHERE d.app_id=$1`
+	var before, after string
+	if err := pool.QueryRow(ctx, readDeliveries, app).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	deleted, err := pool.Exec(ctx, `DELETE FROM goose_db_version WHERE version_id=$1`, version)
+	if err != nil || deleted.RowsAffected() != 1 {
+		t.Fatalf("remove comparison check migration from ledger: rows=%d err=%v", deleted.RowsAffected(), err)
+	}
+	if err := db.MigrateUp(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, readDeliveries, app).Scan(&after); err != nil || before != after {
+		t.Fatalf("replay changed saved GitHub check deliveries: %v", err)
+	}
+}
+
 func TestMigrationReplayPreservesSavedProgress(t *testing.T) {
 	// adr:1660,1662,1665,1666 — ledger recovery preserves accepted work and fixed deadlines.
 	versions := []int64{

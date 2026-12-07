@@ -19,12 +19,13 @@ import (
 const previewInspectionRoute = "POST /v1/apps/{slug}/preview-request"
 
 type previewInspectionTarget struct {
-	root       state.App
-	preview    state.App
-	production state.App
-	deployment state.Deployment
-	workload   string
-	prHead     string
+	root         state.App
+	preview      state.App
+	production   state.App
+	deployment   state.Deployment
+	workload     string
+	prHead       string
+	requiredHead string
 }
 
 func (s *server) inspectPreview(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -45,7 +46,7 @@ func (s *server) inspectPreview(w http.ResponseWriter, r *http.Request, acct sta
 		api.WriteProblem(w, api.ErrValidation(err.Error()))
 		return
 	}
-	target, problem := s.selectPreviewInspection(r.Context(), parent, input)
+	target, problem := s.selectPreviewInspection(r.Context(), parent, input, "")
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
@@ -100,7 +101,7 @@ func (s *server) inspectPreviewTarget(r *http.Request, acct state.Account, paren
 	}
 	input.DeploymentID = target.deployment.ID
 	input.PRNumber = target.preview.PreviewPrNumber
-	checked, problem := s.selectPreviewInspection(ctx, current, input)
+	checked, problem := s.selectPreviewInspection(ctx, current, input, target.requiredHead)
 	if problem != nil {
 		return api.PreviewInspectionResult{}, problem
 	}
@@ -121,7 +122,7 @@ func (s *server) inspectPreviewTarget(r *http.Request, acct state.Account, paren
 	}, nil
 }
 
-func (s *server) selectPreviewInspection(ctx context.Context, parent state.App, input api.PreviewInspection) (previewInspectionTarget, *api.Problem) {
+func (s *server) selectPreviewInspection(ctx context.Context, parent state.App, input api.PreviewInspection, requiredHead string) (previewInspectionTarget, *api.Problem) {
 	var target previewInspectionTarget
 	if parent.PreviewOfSlug != "" || parent.Status == state.AppDeleted {
 		return target, previewInspectionUnavailable()
@@ -175,6 +176,11 @@ func (s *server) selectPreviewInspection(ctx context.Context, parent state.App, 
 	if target.deployment.AppID != member.AppID {
 		return target, previewInspectionUnavailable()
 	}
+	if requiredHead != "" && (env.Set.CommitSHA != requiredHead || member.DeploymentID != target.deployment.ID ||
+		env.Set.MemberCommit(member.AppID) != target.deployment.CommitSHA) {
+		return target, api.NewProblem(http.StatusConflict, "deployment_check_target_changed", "Preview target changed",
+			"the linked deployment no longer serves the selected pull request head")
+	}
 	preview := root
 	production := parent
 	if member.AppID != root.ID {
@@ -198,7 +204,7 @@ func (s *server) selectPreviewInspection(ctx context.Context, parent state.App, 
 		return target, api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Workload access required", "the preview root and selected workload must be within this connection's app consent")
 	}
 	target.root, target.preview, target.production = root, preview, production
-	target.workload, target.prHead = member.WorkloadName, env.Set.CommitSHA
+	target.workload, target.prHead, target.requiredHead = member.WorkloadName, env.Set.CommitSHA, requiredHead
 	return target, nil
 }
 

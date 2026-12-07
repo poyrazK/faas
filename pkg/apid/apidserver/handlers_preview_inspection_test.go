@@ -290,6 +290,9 @@ func testPreviewInspectionRace(t *testing.T, multi, byURL, traced bool) {
 			}
 		}
 		assertRefused(metadataToken, request, http.StatusForbidden)
+		assertRefused(inspectToken, api.PreviewURLInspection{
+			URL: api.PreviewVerificationReviewURL("gregale.dev", app.Slug, first.ID, next), Path: path,
+		}, http.StatusConflict)
 		assertRefused(inspectToken, api.PreviewURLInspection{URL: "https://pr-42-shop-api.example.test" + path}, http.StatusBadRequest)
 		if multi {
 			assertRefused(boundToken, request, http.StatusNotFound)

@@ -75,4 +75,44 @@ assert.equal(node("preview-log-lines").textContent, "Exact build output");
 toolResult({...verified, source_url: url + "?preview_head=" + built + "#preview-response"});
 assert.match(node("message").textContent, /Could not confirm the exact preview/);
 assert.equal(node("release").href, verified.source_url);
-console.log("Release card preserved the PR head, receipt, refresh and log cursor.");
+const inspect = {tool: "gregale_inspect_preview", arguments: {url: verified.source_url}};
+toolResult({...verified, inspect_preview: inspect, verify_route_tool: "gregale_verify_preview_route"});
+node("preview-route-path").value = "/items/5";
+node("preview-route-method").value = "GET";
+const pendingRoute = node("preview-route-run").handlers.click();
+const request = messages.at(-1);
+assert.equal(request.params.arguments.url, verified.source_url);
+const response = {deployment_id: deployment, commit_sha: built, method: "GET", path: "/items/5", http_status: 503, body: "Fixture failure"};
+receive({id: request.id, result: {structuredContent: {...response, pr_head_sha: "c".repeat(40)}}});
+await pendingRoute;
+assert.equal(node("preview-route-body").textContent, "");
+assert.match(node("preview-route-status").textContent, /Could not confirm/);
+
+node("preview-route-trace").checked = true;
+const traceRoute = node("preview-route-run").handlers.click();
+const traceCall = messages.at(-1);
+const requestId = "a".repeat(32);
+const lookup = {app: "api", workload_app: "api", deployment_id: deployment, request_id: requestId};
+const evidenceURL = "https://gregale.dev/dashboard/apps/api/preview-requests/" + requestId +
+  "?deployment_id=" + deployment + "&workload_app=api";
+receive({id: traceCall.id, result: {structuredContent: {...response, pr_head_sha: head, workload_app: "api",
+  recheck: {app: "api"}, trace: {status: "captured", request_id: requestId, evidence_url: evidenceURL, lookup}}}});
+await traceRoute;
+assert.equal(node("preview-route-body").textContent, "Fixture failure");
+assert.equal(node("preview-route-comparison").hidden, false);
+
+const later = "55555555-5555-4555-8555-555555555555";
+const target = url.replace(deployment, later) + "?preview_head=" + "d".repeat(40) + "#preview-response";
+node("preview-route-comparison-target").value = target.replace("#", "&extra=1#");
+const before = messages.length;
+await node("preview-route-comparison-run").handlers.click();
+assert.equal(messages.length, before);
+node("preview-route-comparison-target").value = target;
+const compare = node("preview-route-comparison-run").handlers.click();
+const compareCall = messages.at(-1);
+assert.equal(compareCall.params.name, "gregale_verify_preview_route");
+assert.equal(compareCall.params.arguments.target_url, target);
+receive({id: compareCall.id, result: {isError: true, structuredContent: {message: "Fixture stopped after checking the target"}}});
+await compare;
+
+console.log("Release card preserved the PR head, receipt, refresh, log cursor, and route targets.");

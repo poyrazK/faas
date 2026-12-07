@@ -112,32 +112,32 @@ func cmdPromotionVerifyFix(args []string) int {
 			return code
 		}
 	} else {
-		fmt.Fprintf(osStdout, "Repair %s · %s\n", result.Status, result.PullRequestURL)
+		_, _ = fmt.Fprintf(osStdout, "Repair %s · %s\n", result.Status, result.PullRequestURL)
 		if result.MergeCommitSHA != "" {
-			fmt.Fprintf(osStdout, "Merge %s\n", result.MergeCommitSHA)
+			_, _ = fmt.Fprintf(osStdout, "Merge %s\n", result.MergeCommitSHA)
 		}
 		if proof := result.Verification; proof != nil {
-			fmt.Fprintf(osStdout, "GET %s returned HTTP %d from %s\n", result.Path, proof.HTTPStatus, proof.ObservedDeploymentID)
+			_, _ = fmt.Fprintf(osStdout, "GET %s returned HTTP %d from %s\n", result.Path, proof.HTTPStatus, proof.ObservedDeploymentID)
 		}
 		if canary := result.Rollout; canary != nil {
-			fmt.Fprintf(osStdout, "Balanced rollout %s · %d%% traffic\n", canary.Status, canary.TrafficPercent)
+			_, _ = fmt.Fprintf(osStdout, "Balanced rollout %s · %d%% traffic\n", canary.Status, canary.TrafficPercent)
 			printComparisonCanaryHealth(osStdout, canary.Health)
 			if canary.Check != nil {
-				fmt.Fprintf(osStdout, "Comparison GET %s · %s\n", result.Path, canary.Check.Status)
+				_, _ = fmt.Fprintf(osStdout, "Comparison GET %s · %s\n", result.Path, canary.Check.Status)
 				if proof := canary.Check.Candidate; proof != nil && proof.MatchesExpectedDeployment(proof.ObservedDeploymentID) {
-					fmt.Fprintf(osStdout, "  Canary GET %s returned HTTP %d from %s\n", result.Path, proof.HTTPStatus, proof.ObservedDeploymentID)
+					_, _ = fmt.Fprintf(osStdout, "  Canary GET %s returned HTTP %d from %s\n", result.Path, proof.HTTPStatus, proof.ObservedDeploymentID)
 				}
 				if proof := canary.Check.Predecessor; proof != nil && proof.MatchesExpectedDeployment(proof.ObservedDeploymentID) {
-					fmt.Fprintf(osStdout, "  Predecessor GET %s returned HTTP %d from %s\n", result.Path, proof.HTTPStatus, proof.ObservedDeploymentID)
+					_, _ = fmt.Fprintf(osStdout, "  Predecessor GET %s returned HTTP %d from %s\n", result.Path, proof.HTTPStatus, proof.ObservedDeploymentID)
 				}
 				if proof := canary.Check.Restoration; proof != nil && proof.VerifiesExpectedDeployment() {
-					fmt.Fprintf(osStdout, "Restored GET %s returned HTTP %d from %s\n", result.Path, proof.HTTPStatus, proof.ObservedDeploymentID)
+					_, _ = fmt.Fprintf(osStdout, "Restored GET %s returned HTTP %d from %s\n", result.Path, proof.HTTPStatus, proof.ObservedDeploymentID)
 				}
 			}
 		}
 		if result.CurrentTraffic != nil {
 			for _, serving := range result.CurrentTraffic.Deployments {
-				fmt.Fprintf(osStdout, "Current production traffic %d%% to %s\n", serving.TrafficPercent, serving.DeploymentID)
+				_, _ = fmt.Fprintf(osStdout, "Current production traffic %d%% to %s\n", serving.TrafficPercent, serving.DeploymentID)
 			}
 		}
 		follow := promotionRepairCommand(parent, *attempt)
@@ -153,23 +153,23 @@ func cmdPromotionVerifyFix(args []string) int {
 		follow = configuredPreviewRepairCommand(follow)
 		switch result.Status {
 		case "preview_verification_required":
-			fmt.Fprintf(osStdout, "The merged repair needs a retained preview check for GET %s.\n", result.Path)
+			_, _ = fmt.Fprintf(osStdout, "The merged repair needs a retained preview check for GET %s.\n", result.Path)
 		case "awaiting_promotion", "awaiting_staged_check":
-			fmt.Fprintln(osStdout, follow+" --promote")
+			_, _ = fmt.Fprintln(osStdout, follow+" --promote")
 		case "awaiting_verification", "verification_pending":
-			fmt.Fprintln(osStdout, follow+" --check")
+			_, _ = fmt.Fprintln(osStdout, follow+" --check")
 		case "rolling_out":
 			if rollout := result.Rollout; *comparison != "" && rollout != nil && rollout.Step < rollout.TotalSteps-1 &&
 				comparisonadvance.ChecksPassed(rollout.Check, result.Path, result.DeploymentID, rollout.PredecessorDeploymentID) {
-				fmt.Fprintln(osStdout, configuredPreviewRepairCommand(fmt.Sprintf("gregale rollouts recover %s --action advance --from-comparison %s --expected-step %d",
+				_, _ = fmt.Fprintln(osStdout, configuredPreviewRepairCommand(fmt.Sprintf("gregale rollouts recover %s --action advance --from-comparison %s --expected-step %d",
 					safetext.ShellSingleQuote(parent), *comparison, rollout.Step)))
 			}
 		case "failed":
 			if result.Rollback != nil {
-				fmt.Fprintf(osStdout, "Rollback %s · %s\n", result.Rollback.ID, result.Rollback.Status)
+				_, _ = fmt.Fprintf(osStdout, "Rollback %s · %s\n", result.Rollback.ID, result.Rollback.Status)
 			}
 			if result.RollbackAvailable || result.Rollback != nil {
-				fmt.Fprintln(osStdout, configuredPreviewRepairCommand("gregale release rollback --app "+parent+" --from-comparison "+*comparison))
+				_, _ = fmt.Fprintln(osStdout, configuredPreviewRepairCommand("gregale release rollback --app "+parent+" --from-comparison "+*comparison))
 			}
 		}
 	}

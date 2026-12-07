@@ -90,7 +90,7 @@ func prepareDevLocalPreviewFix(plan previewrepro.DeploymentPlan, root, source, h
 		fix.result.Reason = "invalid_contract"
 		return fix, nil
 	}
-	file, err := os.Open(contractPath)
+	file, err := openCustomerFile(contractPath)
 	if err != nil {
 		return nil, err
 	}

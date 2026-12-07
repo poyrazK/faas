@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"time"
 
 	"github.com/google/uuid"
@@ -40,7 +39,7 @@ func cmdProductionReplay(ctx context.Context, client *api.Client, app, attempt, 
 	if id == "" {
 		id = uuid.NewString()
 	}
-	fmt.Fprintf(osStderr, "Read replay: gregale release diagnose --app %s --from-promotion %s --replay-id %s\n", app, attempt, id)
+	_, _ = fmt.Fprintf(osStderr, "Read replay: gregale release diagnose --app %s --from-promotion %s --replay-id %s\n", app, attempt, id)
 	result, err := client.StartProductionReplay(ctx, app, attempt, id, api.ProductionReplayRequest{DeploymentID: deployment, Fixture: fixture})
 	if err != nil {
 		return printErr("Could not start production replay", err)
@@ -71,7 +70,7 @@ func readProductionReplayFixture(path string) ([]byte, error) {
 	if path == "" {
 		return []byte("{}"), nil
 	}
-	file, err := os.Open(path)
+	file, err := openCustomerFile(path)
 	if err != nil {
 		return nil, err
 	}
@@ -89,12 +88,12 @@ func outputProductionReplay(result api.ProductionReplay) int {
 			return code
 		}
 	} else {
-		fmt.Fprintf(osStdout, "Production replay %s · %s · %s %s · release %s\n", result.ID, result.Status, result.Method, result.Path, result.DeploymentID)
+		_, _ = fmt.Fprintf(osStdout, "Production replay %s · %s · %s %s · release %s\n", result.ID, result.Status, result.Method, result.Path, result.DeploymentID)
 		if result.CheckedAt != nil {
-			fmt.Fprintf(osStdout, "  HTTP %d · %s · isolated deployment %s\n", result.HTTPStatus, result.CheckedAt.Format(time.RFC3339), result.IsolatedDeploymentID)
+			_, _ = fmt.Fprintf(osStdout, "  HTTP %d · %s · isolated deployment %s\n", result.HTTPStatus, result.CheckedAt.Format(time.RFC3339), result.IsolatedDeploymentID)
 		}
 		if result.Blocker != "" {
-			fmt.Fprintf(osStdout, "  Blocker %s\n", result.Blocker)
+			_, _ = fmt.Fprintf(osStdout, "  Blocker %s\n", result.Blocker)
 		}
 	}
 	if result.Status == "unavailable" {

@@ -154,16 +154,16 @@ func preparePullRequestPromotion(ctx context.Context, client *Client, dir, accou
 		return printErr("Could not review the production candidate", err)
 	}
 	candidate := handoff.Candidate
-	fmt.Fprintf(os.Stderr, "PR #%d · %s\nStaged candidate %s (v%d)\nServing predecessor %s\n%s\n",
+	_, _ = fmt.Fprintf(os.Stderr, "PR #%d · %s\nStaged candidate %s (v%d)\nServing predecessor %s\n%s\n",
 		handoff.PRNumber, parent, candidate.DeploymentID, candidate.Revision, predecessor, candidate.Evidence.NextAction.Message)
 	if repair != nil {
-		fmt.Fprintf(os.Stderr, "Verify original GET %s on the staged release and after promotion\n", repairPath)
+		_, _ = fmt.Fprintf(os.Stderr, "Verify original GET %s on the staged release and after promotion\n", repairPath)
 	}
 	if stagedRoute != nil {
 		if stagedRoute.Rollout == api.ReleaseAutomationBalanced {
-			fmt.Fprintf(os.Stderr, "Start at 1%% traffic and hold advancement until GET %s passes on the candidate and predecessor.\n", stagedRoute.Path)
+			_, _ = fmt.Fprintf(os.Stderr, "Start at 1%% traffic and hold advancement until GET %s passes on the candidate and predecessor.\n", stagedRoute.Path)
 		} else {
-			fmt.Fprintf(os.Stderr, "Verify GET %s on the production URL after cutover\n", stagedRoute.Path)
+			_, _ = fmt.Fprintf(os.Stderr, "Verify GET %s on the production URL after cutover\n", stagedRoute.Path)
 		}
 	}
 	if !yes && repair != nil && repair.QueuesVerification() {
@@ -177,9 +177,9 @@ func preparePullRequestPromotion(ctx context.Context, client *Client, dir, accou
 		if err := previewrepro.CheckProductionFixStage(ctx, client, app, candidate.DeploymentID, repairPath, candidate.Evidence.Staging); err != nil {
 			return printErr("Staged repair check did not pass", err)
 		}
-		fmt.Fprintf(os.Stderr, "Staged candidate passed GET %s\n", repairPath)
+		_, _ = fmt.Fprintf(os.Stderr, "Staged candidate passed GET %s\n", repairPath)
 		if repair.Rollout == api.ReleaseAutomationBalanced {
-			fmt.Fprintf(os.Stderr, "Start %s at 1%% with %s as its predecessor. GET %s must pass before the canary advances.\n", candidate.DeploymentID, predecessor, repairPath)
+			_, _ = fmt.Fprintf(os.Stderr, "Start %s at 1%% with %s as its predecessor. GET %s must pass before the canary advances.\n", candidate.DeploymentID, predecessor, repairPath)
 		}
 	}
 	if !yes {
@@ -240,8 +240,8 @@ func runPullRequestPromotion(ctx context.Context, client *Client, path string, p
 			if jsonOutput {
 				return jsonOut(writeJSON(draft))
 			}
-			fmt.Fprintf(osStdout, "Balanced rollout %s · %d%% traffic\n", draft.Production.Rollout.Status, draft.Production.Rollout.TrafficPercent)
-			fmt.Fprintln(osStdout, configuredPreviewRepairCommand(comparisonProductionCommand(p.App, p.Repair.FromComparison)))
+			_, _ = fmt.Fprintf(osStdout, "Balanced rollout %s · %d%% traffic\n", draft.Production.Rollout.Status, draft.Production.Rollout.TrafficPercent)
+			_, _ = fmt.Fprintln(osStdout, configuredPreviewRepairCommand(comparisonProductionCommand(p.App, p.Repair.FromComparison)))
 			return 0
 		}
 		verificationPath := p.RepairPath
@@ -308,7 +308,7 @@ func runPullRequestPromotion(ctx context.Context, client *Client, path string, p
 		}
 	}
 
-	fmt.Fprintf(os.Stderr, "PR promotion plan %s\nResume with: gregale release traffic promote --resume %s\n", p.ID, p.ID)
+	_, _ = fmt.Fprintf(os.Stderr, "PR promotion plan %s\nResume with: gregale release traffic promote --resume %s\n", p.ID, p.ID)
 	writeCtx := api.ContextWithDeploymentPromotionAttempt(ctx, p.ID)
 	writeCtx = api.ContextWithIdempotencyKey(writeCtx, "pr-promote-"+p.ID)
 	writeCtx = api.WithAgentReason(writeCtx, "Promote the reviewed production candidate for "+p.PullRequest)

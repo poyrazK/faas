@@ -1671,7 +1671,7 @@ func (s *Service) handleAccountPullRequest(ctx context.Context, body []byte) (re
 		return reconcile.Result{WasIgnored: IsIgnored(err)}, err
 	}
 	if retry, ok := previewConfigurationRetry(ctx); ok && (target.parent.ID != retry.ParentAppID ||
-		target.parent.AccountID != retry.AccountID || target.policy.PreviewMode == state.PreviewModeBranch || target.previewsOff != "") {
+		target.parent.AccountID != retry.AccountID || target.previewsOff != "") {
 		return reconcile.Result{WasIgnored: true}, ErrIgnored
 	}
 
@@ -2499,7 +2499,7 @@ func (s *Service) applyPullRequest(ctx context.Context, ev PullRequestEvent, tar
 				}
 				return result, fmt.Errorf("githubd: preview verification contract for %q: %w", preview.WorkloadName, contractErr)
 			}
-			if err := s.recheckPreviewConfigurationRetry(ctx, ev, target); err != nil {
+			if err := s.recheckPreviewConfigurationRetry(ctx, ev, target, preview.ID); err != nil {
 				return result, err
 			}
 			build, enqueueErr := s.Enqueuer.Enqueue(ctx, BuildSpec{

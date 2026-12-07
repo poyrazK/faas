@@ -120,7 +120,7 @@ func (s *server) contractTrafficContext(ctx context.Context, app state.App, d st
 			blocker := deploymentCheckBlocker(policy)
 			problem := stagedGitHubCheckProblem(blocker.Message)
 			if blocker.URL != "" {
-				problem.WithHint("Open the matching GitHub Actions attempt at " + blocker.URL)
+				_ = problem.WithHint("Open the matching GitHub Actions attempt at " + blocker.URL)
 			}
 			return ctx, problem
 		}
@@ -130,7 +130,7 @@ func (s *server) contractTrafficContext(ctx context.Context, app state.App, d st
 		if evidence.Status != api.GitHubReleaseCheckPassed {
 			problem := stagedGitHubCheckProblem(evidence.Detail())
 			if evidence.RunURL != "" {
-				problem.WithHint("Open the matching GitHub Actions attempt at " + evidence.RunURL)
+				_ = problem.WithHint("Open the matching GitHub Actions attempt at " + evidence.RunURL)
 			}
 			return ctx, problem
 		}

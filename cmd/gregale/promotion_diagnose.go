@@ -102,60 +102,60 @@ func cmdPromotionDiagnose(args []string) int {
 		}
 		return jsonOut(writeJSON(out))
 	}
-	fmt.Fprintf(osStdout, "Promotion %s · request %s\n", *attempt, proof.RequestID)
+	_, _ = fmt.Fprintf(osStdout, "Promotion %s · request %s\n", *attempt, proof.RequestID)
 	renderProductionRegression(regression)
 	if replayCommand != "" {
-		fmt.Fprintf(osStdout, "  Recheck this release  %s\n", replayCommand)
+		_, _ = fmt.Fprintf(osStdout, "  Recheck this release  %s\n", replayCommand)
 	}
 	if comparisonCommand != "" {
-		fmt.Fprintf(osStdout, "  Compare with last passing release  %s\n", comparisonCommand)
+		_, _ = fmt.Fprintf(osStdout, "  Compare with last passing release  %s\n", comparisonCommand)
 	}
 	if rollbackCommand != "" {
-		fmt.Fprintf(osStdout, "  Review rollback  %s\n", rollbackCommand)
+		_, _ = fmt.Fprintf(osStdout, "  Review rollback  %s\n", rollbackCommand)
 	}
 	if repair != nil {
-		fmt.Fprintf(osStdout, "  Repair first failing release %s · %s\n    %s · %s %s · HTTP %d\n    %s\n",
+		_, _ = fmt.Fprintf(osStdout, "  Repair first failing release %s · %s\n    %s · %s %s · HTTP %d\n    %s\n",
 			repair.DeploymentID, repair.CommitSHA, repair.SourceRoot, repair.Method, repair.Path, repair.RecordedHTTPStatus, repair.StartRepairCommand)
 	}
 	if repairErr != nil {
-		fmt.Fprintf(osStdout, "  First failing repair unavailable · %v\n", repairErr)
+		_, _ = fmt.Fprintf(osStdout, "  First failing repair unavailable · %v\n", repairErr)
 	}
 	renderDebugRequestEvidence(osStdout, evidence)
 	if len(evidence.Logs) == 0 {
-		fmt.Fprintln(osStdout, "No correlated runtime logs are available.")
+		_, _ = fmt.Fprintln(osStdout, "No correlated runtime logs are available.")
 	} else {
-		fmt.Fprintln(osStdout, "Correlated runtime logs")
+		_, _ = fmt.Fprintln(osStdout, "Correlated runtime logs")
 		for _, line := range evidence.Logs {
-			fmt.Fprintf(osStdout, "  %s %s %s\n", startResponseText(line.OccurredAt), startResponseText(line.Level), startResponseText(line.Message))
+			_, _ = fmt.Fprintf(osStdout, "  %s %s %s\n", startResponseText(line.OccurredAt), startResponseText(line.Level), startResponseText(line.Message))
 		}
 		if evidence.LogsTruncated {
-			fmt.Fprintln(osStdout, "Runtime log lines truncated.")
+			_, _ = fmt.Fprintln(osStdout, "Runtime log lines truncated.")
 		}
 	}
 	return 0
 }
 
 func renderProductionRegression(regression productionregression.Result) {
-	fmt.Fprintf(osStdout, "Production regression %s", regression.Outcome)
+	_, _ = fmt.Fprintf(osStdout, "Production regression %s", regression.Outcome)
 	if regression.CheckPath != "" {
-		fmt.Fprintf(osStdout, " · GET %s", regression.CheckPath)
+		_, _ = fmt.Fprintf(osStdout, " · GET %s", regression.CheckPath)
 	}
-	fmt.Fprintln(osStdout)
+	_, _ = fmt.Fprintln(osStdout)
 	if passing := regression.LastPassing; passing != nil {
-		fmt.Fprintf(osStdout, "  Last passing release %s · HTTP %d\n", passing.DeploymentID, passing.HTTPStatus)
+		_, _ = fmt.Fprintf(osStdout, "  Last passing release %s · HTTP %d\n", passing.DeploymentID, passing.HTTPStatus)
 	}
 	if failing := regression.FirstFailing; failing != nil {
-		fmt.Fprintf(osStdout, "  First failing release %s · HTTP %d\n", failing.DeploymentID, failing.HTTPStatus)
-		fmt.Fprintf(osStdout, "  Release diff  %s\n", regression.ReleaseDiff.Command)
+		_, _ = fmt.Fprintf(osStdout, "  First failing release %s · HTTP %d\n", failing.DeploymentID, failing.HTTPStatus)
+		_, _ = fmt.Fprintf(osStdout, "  Release diff  %s\n", regression.ReleaseDiff.Command)
 		return
 	}
 	failing := regression.EarliestObservedFailure
-	fmt.Fprintf(osStdout, "  Earliest observed failure %s · HTTP %d\n", failing.DeploymentID, failing.HTTPStatus)
+	_, _ = fmt.Fprintf(osStdout, "  Earliest observed failure %s · HTTP %d\n", failing.DeploymentID, failing.HTTPStatus)
 	if gap := regression.Gap; gap != nil {
-		fmt.Fprintf(osStdout, "  Evidence gap %s", gap.Reason)
+		_, _ = fmt.Fprintf(osStdout, "  Evidence gap %s", gap.Reason)
 		if gap.DeploymentID != "" {
-			fmt.Fprintf(osStdout, " · release %s", gap.DeploymentID)
+			_, _ = fmt.Fprintf(osStdout, " · release %s", gap.DeploymentID)
 		}
-		fmt.Fprintln(osStdout)
+		_, _ = fmt.Fprintln(osStdout)
 	}
 }

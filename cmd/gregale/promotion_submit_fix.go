@@ -144,27 +144,27 @@ func cmdPromotionSubmitFix(args []string) int {
 		}
 	} else if err != nil && (result.PullRequestURL == "" || result.Status == "registration_pending") {
 		if result.PullRequestURL != "" {
-			fmt.Fprintf(osStdout, "Draft pull request %s\n", result.PullRequestURL)
+			_, _ = fmt.Fprintf(osStdout, "Draft pull request %s\n", result.PullRequestURL)
 		}
-		fmt.Fprintf(osStderr, "%s\nRetry the reviewed submission\n  %s\n", result.Reason, result.ApplyCommand)
+		_, _ = fmt.Fprintf(osStderr, "%s\nRetry the reviewed submission\n  %s\n", result.Reason, result.ApplyCommand)
 		if result.TrackingCommand != "" {
-			fmt.Fprintf(osStderr, "Check the draft status\n  %s\n", result.TrackingCommand)
+			_, _ = fmt.Fprintf(osStderr, "Check the draft status\n  %s\n", result.TrackingCommand)
 		}
 	} else if result.TrackingCommand != "" {
-		fmt.Fprintf(osStdout, "Draft pull request %s\nRecover its status or exact preview\n  %s\n", result.PullRequestURL, result.TrackingCommand)
+		_, _ = fmt.Fprintf(osStdout, "Draft pull request %s\nRecover its status or exact preview\n  %s\n", result.PullRequestURL, result.TrackingCommand)
 		if result.TrackingURL != "" {
-			fmt.Fprintf(osStdout, "Hosted MCP tracking link %s\n", result.TrackingURL)
+			_, _ = fmt.Fprintf(osStdout, "Hosted MCP tracking link %s\n", result.TrackingURL)
 		}
 		if err != nil {
-			fmt.Fprintln(osStderr, result.Reason)
+			_, _ = fmt.Fprintln(osStderr, result.Reason)
 		}
 	} else if result.TrackingURL != "" {
-		fmt.Fprintf(osStdout, "Draft pull request %s\nHosted MCP tracking link %s\n", result.PullRequestURL, result.TrackingURL)
+		_, _ = fmt.Fprintf(osStdout, "Draft pull request %s\nHosted MCP tracking link %s\n", result.PullRequestURL, result.TrackingURL)
 		if err != nil {
-			fmt.Fprintln(osStderr, result.Reason)
+			_, _ = fmt.Fprintln(osStderr, result.Reason)
 		}
 	} else {
-		fmt.Fprintf(osStdout, "Review draft pull request for %s\nBase %s at %s\nHead %s at %s\nTested Git tree %s\n%s\nReview the committed diff\n  %s\nApply the reviewed plan\n  %s\n",
+		_, _ = fmt.Fprintf(osStdout, "Review draft pull request for %s\nBase %s at %s\nHead %s at %s\nTested Git tree %s\n%s\nReview the committed diff\n  %s\nApply the reviewed plan\n  %s\n",
 			result.Repository, result.BaseBranch, result.BaseCommit, result.Branch, result.FixCommit,
 			result.TestedSourceTree, result.DiffStat, result.DiffCommand, result.ApplyCommand)
 	}

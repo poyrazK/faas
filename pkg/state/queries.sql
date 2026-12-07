@@ -25913,6 +25913,42 @@ SELECT (jsonb_build_object(
     -- Verification leases (ADR-20261122220000 amendment 2) hold a deployment
     -- only while unexpired; an expired one opens no secrets.
     'deployment_verification_leases_deployment_id_fkey', (SELECT count(*) FROM deployment_verification_leases WHERE deployment_id = sqlc.arg(deployment_id)::uuid AND expires_at > now())
+) || jsonb_build_object(
+    'api_sandbox_release_admissions_deployment_id_fkey', (SELECT count(*) FROM api_sandbox_release_admissions WHERE deployment_id = sqlc.arg(deployment_id)::uuid),
+    'api_sandbox_runs_source_deployment_id_fkey', (SELECT count(*) FROM api_sandbox_runs WHERE source_deployment_id = sqlc.arg(deployment_id)::uuid),
+    'api_sandbox_scenarios_deployment_id_fkey', (SELECT count(*) FROM api_sandbox_scenarios WHERE deployment_id = sqlc.arg(deployment_id)::uuid),
+    'api_sandbox_suite_auto_requests_deployment_id_fkey', (SELECT count(*) FROM api_sandbox_suite_auto_requests WHERE deployment_id = sqlc.arg(deployment_id)::uuid),
+    'api_sandbox_suite_runs_candidate_deployment_id_fkey', (SELECT count(*) FROM api_sandbox_suite_runs WHERE candidate_deployment_id = sqlc.arg(deployment_id)::uuid),
+    'api_sandbox_webhook_partners_source_deployment_id_fkey', (SELECT count(*) FROM api_sandbox_webhook_partners WHERE source_deployment_id = sqlc.arg(deployment_id)::uuid),
+    'canary_cache_preflights_deployment_id_fkey', (SELECT count(*) FROM canary_cache_preflights WHERE deployment_id = sqlc.arg(deployment_id)::uuid),
+    'canary_cache_preparations_deployment_id_fkey', (SELECT count(*) FROM canary_cache_preparations WHERE deployment_id = sqlc.arg(deployment_id)::uuid),
+    'deployment_browser_checks_deployment_id_fkey', (SELECT count(*) FROM deployment_browser_checks WHERE deployment_id = sqlc.arg(deployment_id)::uuid),
+    'deployment_first_traffic_deployment_id_fkey', (SELECT count(*) FROM deployment_first_traffic WHERE deployment_id = sqlc.arg(deployment_id)::uuid),
+    'deployment_layer_uploads_deployment_id_fkey', (SELECT count(*) FROM deployment_layer_uploads WHERE deployment_id = sqlc.arg(deployment_id)::uuid),
+    'deployment_rebuilds_deployment_id_fkey', (SELECT count(*) FROM deployment_rebuilds WHERE deployment_id = sqlc.arg(deployment_id)::uuid),
+    'deployment_release_postgres_evidence_deployment_id_fkey', (SELECT count(*) FROM deployment_release_postgres_evidence WHERE deployment_id = sqlc.arg(deployment_id)::uuid),
+    'deployment_runtime_config_evidence_deployment_id_fkey', (SELECT count(*) FROM deployment_runtime_config_evidence WHERE deployment_id = sqlc.arg(deployment_id)::uuid),
+    'environment_changes_deployment_id_fkey', (SELECT count(*) FROM environment_changes WHERE deployment_id = sqlc.arg(deployment_id)::uuid),
+    'github_production_smoke_attempts_deployment_id_fkey', (SELECT count(*) FROM github_production_smoke_attempts WHERE deployment_id = sqlc.arg(deployment_id)::uuid),
+    'mcp_contract_checks_deployment_id_fkey', (SELECT count(*) FROM mcp_contract_checks WHERE deployment_id = sqlc.arg(deployment_id)::uuid),
+    'mcp_contract_overrides_deployment_id_fkey', (SELECT count(*) FROM mcp_contract_overrides WHERE deployment_id = sqlc.arg(deployment_id)::uuid),
+    'pr_preview_browser_grants_deployment_id_fkey', (SELECT count(*) FROM pr_preview_browser_grants WHERE deployment_id = sqlc.arg(deployment_id)::uuid),
+    'pr_preview_environment_browser_check_trigger_deployment_id_fkey', (SELECT count(*) FROM pr_preview_environment_browser_checks WHERE trigger_deployment_id = sqlc.arg(deployment_id)::uuid),
+    'pr_preview_environment_browser_grants_deployment_id_fkey', (SELECT count(*) FROM pr_preview_environment_browser_grants WHERE deployment_id = sqlc.arg(deployment_id)::uuid),
+    'pr_preview_fix_tracks_failed_deployment_id_fkey', (SELECT count(*) FROM pr_preview_fix_tracks WHERE failed_deployment_id = sqlc.arg(deployment_id)::uuid),
+    'pr_preview_reused_releases_deployment_id_fkey', (SELECT count(*) FROM pr_preview_reused_releases WHERE deployment_id = sqlc.arg(deployment_id)::uuid),
+    'pr_preview_review_links_deployment_id_fkey', (SELECT count(*) FROM pr_preview_review_links WHERE deployment_id = sqlc.arg(deployment_id)::uuid),
+    'project_release_activation_receipts_deployment_id_fkey', (SELECT count(*) FROM project_release_activation_receipts WHERE deployment_id = sqlc.arg(deployment_id)::uuid),
+    'release_event_handler_check_subscrib_sandbox_deployment_id_fkey', (SELECT count(*) FROM release_event_handler_check_subscribers WHERE sandbox_deployment_id = sqlc.arg(deployment_id)::uuid),
+    'release_event_handler_checks_deployment_id_fkey', (SELECT count(*) FROM release_event_handler_checks WHERE deployment_id = sqlc.arg(deployment_id)::uuid),
+    'release_event_handler_checks_sandbox_deployment_id_fkey', (SELECT count(*) FROM release_event_handler_checks WHERE sandbox_deployment_id = sqlc.arg(deployment_id)::uuid),
+    'release_event_windows_deployment_id_fkey', (SELECT count(*) FROM release_event_windows WHERE deployment_id = sqlc.arg(deployment_id)::uuid),
+    'response_cache_preparations_deployment_id_fkey', (SELECT count(*) FROM response_cache_preparations WHERE deployment_id = sqlc.arg(deployment_id)::uuid),
+    'route_release_review_snapshots_candidate_deployment_id_fkey', (SELECT count(*) FROM route_release_review_snapshots WHERE candidate_deployment_id = sqlc.arg(deployment_id)::uuid),
+    'route_release_verdict_snapshots_candidate_deployment_id_fkey', (SELECT count(*) FROM route_release_verdict_snapshots WHERE candidate_deployment_id = sqlc.arg(deployment_id)::uuid),
+    'staged_deployment_check_grants_deployment_id_fkey', (SELECT count(*) FROM staged_deployment_check_grants WHERE deployment_id = sqlc.arg(deployment_id)::uuid),
+    'staged_deployment_check_retries_deployment_id_fkey', (SELECT count(*) FROM staged_deployment_check_retries WHERE deployment_id = sqlc.arg(deployment_id)::uuid),
+    'staged_deployment_policy_grants_deployment_id_fkey', (SELECT count(*) FROM staged_deployment_policy_grants WHERE deployment_id = sqlc.arg(deployment_id)::uuid)
 ))::jsonb AS borrowers;
 
 -- name: ReadCloneDeploymentCleanup :one
@@ -25929,6 +25965,7 @@ SELECT lock_clone_deployment_cleanup_borrower_writers();
 -- Deployment UUID arrays and rehearsal receipts retain original artifacts without
 -- a foreign-key lock; exclude their writers through deletion and receipt commit.
 LOCK TABLE environment_workload_retirements,environment_build_artifact_pins,scenario_cold_preparations,scenario_postgres_faults,scenario_recorder_sessions,scenario_suspend_resumes,scenario_worker_faults IN SHARE MODE;
+LOCK TABLE api_sandbox_provisioning, api_sandbox_runs, api_sandbox_suite_runs, canary_event_loss_observations, canary_event_loss_pending, customer_operation_code_pins, debug_regression_incidents, deployment_full_traffic_intervals, deployment_promotion_receipts, invocation_attempt_history, issue_source_map_artifacts, managed_valkey_cache_samples, pr_preview_fix_tracks, pr_preview_production_reviews, project_release_activation_receipts, release_automation, release_event_handler_check_fixtures, release_event_handler_check_subscribers, release_event_routing_handler_retry_selections, release_event_windows, release_performance_snapshots, response_cache_publications, stage_workflow_schedule_cursors, workflow_code_pins, workflow_event_code_refs, workflow_runs IN SHARE MODE;
 
 -- name: DeleteCloneOwnedDeployments :execrows
 DELETE FROM deployments d USING project_environment_clone_workloads w
@@ -26012,6 +26049,37 @@ SELECT (jsonb_build_object(
  -- A route split (#8100) records its route app's deployment without a
  -- foreign key.
  'route_splits.target_deployment_id', (SELECT count(*) FROM route_splits WHERE target_deployment_id=sqlc.arg(deployment_id)::uuid)
+) || jsonb_build_object(
+ 'api_sandbox_provisioning.deployment_id', (SELECT count(*) FROM api_sandbox_provisioning WHERE deployment_id=sqlc.arg(deployment_id)::uuid),
+ 'api_sandbox_runs.sandbox_deployment_id', (SELECT count(*) FROM api_sandbox_runs WHERE sandbox_deployment_id=sqlc.arg(deployment_id)::uuid),
+ 'api_sandbox_suite_runs.baseline_deployment_id', (SELECT count(*) FROM api_sandbox_suite_runs WHERE baseline_deployment_id=sqlc.arg(deployment_id)::uuid),
+ 'canary_event_loss_observations.deployment_id', (SELECT count(*) FROM canary_event_loss_observations WHERE deployment_id=sqlc.arg(deployment_id)::uuid),
+ 'canary_event_loss_pending.deployment_id', (SELECT count(*) FROM canary_event_loss_pending WHERE deployment_id=sqlc.arg(deployment_id)::uuid),
+ 'customer_operation_code_pins.deployment_id', (SELECT count(*) FROM customer_operation_code_pins WHERE deployment_id=sqlc.arg(deployment_id)::uuid),
+ 'debug_regression_incidents.deployment_id', (SELECT count(*) FROM debug_regression_incidents WHERE deployment_id=sqlc.arg(deployment_id)::uuid),
+ 'deployment_full_traffic_intervals.deployment_id', (SELECT count(*) FROM deployment_full_traffic_intervals WHERE deployment_id=sqlc.arg(deployment_id)::uuid),
+ 'deployment_promotion_receipts.repair_preview_verified_deployment_id', (SELECT count(*) FROM deployment_promotion_receipts WHERE repair_preview_verified_deployment_id=sqlc.arg(deployment_id)::uuid),
+ 'invocation_attempt_history.answered_by_deployment_id', (SELECT count(*) FROM invocation_attempt_history WHERE answered_by_deployment_id=sqlc.arg(deployment_id)::uuid),
+ 'issue_source_map_artifacts.deployment_id', (SELECT count(*) FROM issue_source_map_artifacts WHERE deployment_id=sqlc.arg(deployment_id)::uuid),
+ 'managed_valkey_cache_samples.deployment_id', (SELECT count(*) FROM managed_valkey_cache_samples WHERE deployment_id=sqlc.arg(deployment_id)::uuid::text),
+ 'pr_preview_fix_tracks.fix_deployment_id', (SELECT count(*) FROM pr_preview_fix_tracks WHERE fix_deployment_id=sqlc.arg(deployment_id)::uuid),
+ 'pr_preview_production_reviews.candidate_deployment_id', (SELECT count(*) FROM pr_preview_production_reviews WHERE candidate_deployment_id=sqlc.arg(deployment_id)::uuid),
+ 'pr_preview_production_reviews.preview_deployment_id', (SELECT count(*) FROM pr_preview_production_reviews WHERE preview_deployment_id=sqlc.arg(deployment_id)::uuid),
+ 'project_release_activation_receipts.previous_deployment_id', (SELECT count(*) FROM project_release_activation_receipts WHERE previous_deployment_id=sqlc.arg(deployment_id)::uuid),
+ 'release_automation.deployment_id', (SELECT count(*) FROM release_automation WHERE deployment_id=sqlc.arg(deployment_id)::uuid),
+ 'release_event_handler_check_fixtures.deployment_id', (SELECT count(*) FROM release_event_handler_check_fixtures WHERE deployment_id=sqlc.arg(deployment_id)::uuid),
+ 'release_event_handler_check_subscribers.deployment_id', (SELECT count(*) FROM release_event_handler_check_subscribers WHERE deployment_id=sqlc.arg(deployment_id)::uuid),
+ 'release_event_handler_check_subscribers.source_deployment_id', (SELECT count(*) FROM release_event_handler_check_subscribers WHERE source_deployment_id=sqlc.arg(deployment_id)::uuid),
+ 'release_event_routing_handler_retry_selections.target_deployment_id', (SELECT count(*) FROM release_event_routing_handler_retry_selections WHERE target_deployment_id=sqlc.arg(deployment_id)::uuid),
+ 'release_event_windows.previous_deployment_id', (SELECT count(*) FROM release_event_windows WHERE previous_deployment_id=sqlc.arg(deployment_id)::uuid),
+ 'release_event_windows.replacement_deployment_id', (SELECT count(*) FROM release_event_windows WHERE replacement_deployment_id=sqlc.arg(deployment_id)::uuid),
+ 'release_performance_snapshots.baseline_deployment_id', (SELECT count(*) FROM release_performance_snapshots WHERE baseline_deployment_id=sqlc.arg(deployment_id)::uuid),
+ 'release_performance_snapshots.target_deployment_id', (SELECT count(*) FROM release_performance_snapshots WHERE target_deployment_id=sqlc.arg(deployment_id)::uuid),
+ 'response_cache_publications.target_deployment_id', (SELECT count(*) FROM response_cache_publications WHERE target_deployment_id=sqlc.arg(deployment_id)::uuid),
+ 'stage_workflow_schedule_cursors.deployment_id', (SELECT count(*) FROM stage_workflow_schedule_cursors WHERE deployment_id=sqlc.arg(deployment_id)::uuid),
+ 'workflow_code_pins.deployment_id', (SELECT count(*) FROM workflow_code_pins WHERE deployment_id=sqlc.arg(deployment_id)::uuid),
+ 'workflow_event_code_refs.deployment_id', (SELECT count(*) FROM workflow_event_code_refs WHERE deployment_id=sqlc.arg(deployment_id)::uuid),
+ 'workflow_runs.deployment_id', (SELECT count(*) FROM workflow_runs WHERE deployment_id=sqlc.arg(deployment_id)::uuid)
 ))::jsonb AS borrowers;
 
 -- name: CloneCheckpointCompensationHasWorkloadCleanup :one

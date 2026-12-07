@@ -35,7 +35,7 @@ func cmdProductionReplayComparison(ctx context.Context, client *api.Client, app,
 	if id == "" {
 		id = uuid.NewString()
 	}
-	fmt.Fprintf(osStderr, "Read comparison: gregale release diagnose --app %s --from-promotion %s --comparison-id %s\n", app, attempt, id)
+	_, _ = fmt.Fprintf(osStderr, "Read comparison: gregale release diagnose --app %s --from-promotion %s --comparison-id %s\n", app, attempt, id)
 	result, err := client.StartProductionReplayComparison(ctx, app, attempt, id, api.ProductionReplayComparisonRequest{
 		BaselineDeploymentID:    baseline,
 		ProductionReplayRequest: api.ProductionReplayRequest{DeploymentID: candidate, Fixture: fixture},
@@ -80,22 +80,22 @@ func outputProductionReplayComparison(result api.ProductionReplayComparison) int
 			return code
 		}
 	} else {
-		fmt.Fprintf(osStdout, "Production replay comparison %s · %s · %s %s\n",
+		_, _ = fmt.Fprintf(osStdout, "Production replay comparison %s · %s · %s %s\n",
 			result.ID, result.Status, result.Candidate.Method, result.Candidate.Path)
 		for i, side := range [2]api.ProductionReplay{result.Baseline, result.Candidate} {
-			fmt.Fprintf(osStdout, "  %s %s", [2]string{"Last passing", "Candidate"}[i], side.DeploymentID)
+			_, _ = fmt.Fprintf(osStdout, "  %s %s", [2]string{"Last passing", "Candidate"}[i], side.DeploymentID)
 			switch side.Status {
 			case "replayed":
-				fmt.Fprintf(osStdout, " · HTTP %d · isolated deployment %s\n", side.HTTPStatus, side.IsolatedDeploymentID)
+				_, _ = fmt.Fprintf(osStdout, " · HTTP %d · isolated deployment %s\n", side.HTTPStatus, side.IsolatedDeploymentID)
 			case "unavailable":
-				fmt.Fprintf(osStdout, " · %s\n", side.Blocker)
+				_, _ = fmt.Fprintf(osStdout, " · %s\n", side.Blocker)
 			default:
-				fmt.Fprintf(osStdout, " · %s\n", side.Status)
+				_, _ = fmt.Fprintf(osStdout, " · %s\n", side.Status)
 			}
 		}
-		fmt.Fprintf(osStdout, "  Release diff  %s\n", result.ReleaseDiffCommand)
+		_, _ = fmt.Fprintf(osStdout, "  Release diff  %s\n", result.ReleaseDiffCommand)
 		if repairCommand != "" {
-			fmt.Fprintf(osStdout, "  Start repair  %s\n", repairCommand)
+			_, _ = fmt.Fprintf(osStdout, "  Start repair  %s\n", repairCommand)
 		}
 	}
 	if result.Status == "unavailable" {

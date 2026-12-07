@@ -262,9 +262,14 @@
     renderPreviewFailure(next);
     renderPreviewBuildLogs(next);
     const action = next.inspect_preview;
+    const inspectURL = new URL(link.href);
+    if (p.pr_head_sha) {
+      inspectURL.search = "?preview_head=" + head;
+      inspectURL.hash = "preview-response";
+    }
     const canTest = p.status === "live" && capabilities.serverTools && action?.tool === "gregale_inspect_preview" &&
-      action.arguments?.url === next.source_url;
-    routeTarget = canTest ? next.source_url : null;
+      action.arguments?.url === inspectURL.href;
+    routeTarget = canTest ? inspectURL.href : null;
     node("preview-route").hidden = !canTest;
     if (!canTest) clearRouteResult();
     node("preview-route-comparison").hidden = !comparisonBase || next.verify_route_tool !== "gregale_verify_preview_route";
@@ -577,7 +582,9 @@
         /^pr-[0-9]+-[a-z0-9-]+$/.test(parts[3]) && parts[4] === "deployments" && ["", "#preview-response"].includes(target.hash);
       const exactRelease = parts.length === 4 && parts[1] === "dashboard" && parts[2] === "releases" && !target.hash;
       deployment = exactPreview ? parts[5] : exactRelease ? parts[3] : null;
-      if (target.origin !== new URL(base.evidenceURL).origin || target.username || target.password || target.search ||
+      const validQuery = !target.search || exactPreview && target.hash === "#preview-response" &&
+        /^\?preview_head=[a-f0-9]{40}$/.test(target.search);
+      if (target.origin !== new URL(base.evidenceURL).origin || target.username || target.password || !validQuery ||
           !isID(deployment) || deployment === base.lookup.deployment_id) throw new Error();
     } catch {
       routeField("comparison-status", "Enter the dashboard link for a different exact preview release.");
@@ -639,7 +646,7 @@
         return;
       }
       if (value?.deployment_id !== release.deployment_id || value.commit_sha !== release.commit_sha ||
-          value.method !== method || value.path !== path || !Number.isInteger(value.http_status) ||
+          release.pr_head_sha && value.pr_head_sha !== release.pr_head_sha || value.method !== method || value.path !== path || !Number.isInteger(value.http_status) ||
           value.http_status < 200 || value.http_status > 599 || typeof value.body !== "string") {
         routeField("status", "Could not confirm that the response came from this release.");
         return;

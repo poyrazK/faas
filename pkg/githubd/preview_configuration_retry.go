@@ -16,8 +16,13 @@ import (
 
 type previewConfigurationRetryKey struct{}
 
-func previewConfigurationRetry(ctx context.Context) (state.PRPreviewConfigurationRetry, bool) {
-	retry, ok := ctx.Value(previewConfigurationRetryKey{}).(state.PRPreviewConfigurationRetry)
+type previewConfigurationRecovery struct {
+	state.PRPreviewConfigurationRetry
+	branchFallback string
+}
+
+func previewConfigurationRetry(ctx context.Context) (previewConfigurationRecovery, bool) {
+	retry, ok := ctx.Value(previewConfigurationRetryKey{}).(previewConfigurationRecovery)
 	return retry, ok
 }
 
@@ -52,7 +57,7 @@ func (s *Service) handlePreviewConfigurationRetry(ctx context.Context, delivery 
 		!strings.EqualFold(env.Set.RepoFullName, ev.Repository.FullName) {
 		return ErrIgnored
 	}
-	ctx = context.WithValue(ctx, previewConfigurationRetryKey{}, retry)
+	ctx = context.WithValue(ctx, previewConfigurationRetryKey{}, previewConfigurationRecovery{retry, env.Set.BranchFallback})
 	_, err = s.handlePullRequest(ctx, retry.Event)
 	return err
 }
@@ -73,9 +78,13 @@ func previewConfigurationRefusal(err error) (string, string, bool) {
 	return "", "", false
 }
 
-func (s *Service) recheckPreviewConfigurationRetry(ctx context.Context, ev PullRequestEvent, target pullRequestTarget) error {
-	if _, ok := previewConfigurationRetry(ctx); !ok {
+func (s *Service) recheckPreviewConfigurationRetry(ctx context.Context, ev PullRequestEvent, target pullRequestTarget, previewAppID string) error {
+	retry, ok := previewConfigurationRetry(ctx)
+	if !ok {
 		return nil
+	}
+	if retry.RootAppID != previewAppID {
+		return ErrIgnored
 	}
 	current, err := s.currentPullRequestDelivery(ctx, target.install.InstallationID, &ev)
 	if err != nil {

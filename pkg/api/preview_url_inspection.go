@@ -67,6 +67,21 @@ func (r PreviewURLInspection) DashboardDeployment() (slug, deploymentID string, 
 	return previewDashboardDeployment(u)
 }
 
+// DashboardPreviewHead returns the PR head selected by a verified dashboard link.
+func (r PreviewURLInspection) DashboardPreviewHead() string {
+	if r.Path == "" {
+		return ""
+	}
+	u, err := parsePreviewInspectionURL(r.URL)
+	if err != nil {
+		return ""
+	}
+	if _, _, err := previewDashboardDeployment(u); err != nil {
+		return ""
+	}
+	return PreviewVerificationReviewHead(u.RawQuery)
+}
+
 func previewDashboardDeployment(u *url.URL) (slug, deploymentID string, err error) {
 	bad := errors.New("use an exact Gregale dashboard preview deployment link with an app-relative path")
 	if u.RawPath != "" || u.RawFragment != "" || u.ForceQuery {
@@ -116,14 +131,15 @@ func (c *Client) InspectPreviewURL(ctx context.Context, request PreviewURLInspec
 	pinned := PreviewInspection{PRNumber: replay.PRNumber, DeploymentID: replay.DeploymentID,
 		Method: request.Method, Trace: request.Trace, Path: path, Workload: replay.Workload, AllowedWorkloadAppIDs: request.AllowedWorkloadAppIDs}
 	if replay.PRNumber != out.PRNumber || replay.DeploymentID == "" || replay.Workload == "" || replay.Method != out.Method || replay.Path != path ||
-		!out.PreviewInspectionResult.matches(replay.App, pinned) {
+		!out.matches(replay.App, pinned) {
 		return PreviewURLInspectionResult{}, errors.New("preview URL inspection returned invalid release evidence")
 	}
 	if request.Path != "" {
 		slug, id, _ := request.DashboardDeployment()
 		workloadSlug, err := PRPreviewSlug(out.WorkloadApp, out.PRNumber)
+		head := request.DashboardPreviewHead()
 		if err != nil || !(PreviewVerificationRequest{DeploymentID: id}).MatchesDeployment(out.DeploymentID) ||
-			(slug != "" && slug != workloadSlug) {
+			slug != "" && slug != workloadSlug || head != "" && out.PRHeadSHA != head {
 			return PreviewURLInspectionResult{}, errors.New("preview inspection did not match the dashboard deployment link")
 		}
 	}

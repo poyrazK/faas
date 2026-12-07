@@ -82,7 +82,9 @@ func TestGitHubWorkerRetriesRecordedPreviewConfiguration(t *testing.T) {
 		t.Fatalf("stale retry reached the build queue: %v, accepted=%d", err, accepted)
 	}
 	svc.PullRequests = stubCurrentPullRequests{snapshot: current}
-	if err := svc.HandleWebhookDelivery(ctx, retry); err != nil || accepted != 1 {
-		t.Fatalf("same-head retry = %v, accepted=%d", err, accepted)
+	branches := &fakePullRequestBranches{}
+	svc.PullRequestBranches = branches
+	if err := svc.HandleWebhookDelivery(ctx, retry); err != nil || accepted != 1 || len(branches.ensured) != 0 {
+		t.Fatalf("same-head retry = %v, accepted=%d, branch calls=%d", err, accepted, len(branches.ensured))
 	}
 }

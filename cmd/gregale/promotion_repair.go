@@ -176,25 +176,25 @@ func cmdPromotionRepair(args []string) int {
 			return code
 		}
 	} else {
-		fmt.Fprintf(osStdout, "Production release %s at %s\nRepair checkout %s\n", repair.DeploymentID, repair.CommitSHA, result.CheckoutPath)
+		_, _ = fmt.Fprintf(osStdout, "Production release %s at %s\nRepair checkout %s\n", repair.DeploymentID, repair.CommitSHA, result.CheckoutPath)
 		if repair.IncidentID != "" {
-			fmt.Fprintf(osStdout, "Incident %s\n", repair.IncidentID)
+			_, _ = fmt.Fprintf(osStdout, "Incident %s\n", repair.IncidentID)
 		}
 		if repair.ComparisonID != "" {
-			fmt.Fprintf(osStdout, "Replay comparison %s\n", repair.ComparisonID)
+			_, _ = fmt.Fprintf(osStdout, "Replay comparison %s\n", repair.ComparisonID)
 		}
-		fmt.Fprintf(osStdout, "GET %s · recorded HTTP %d · local HTTP %d · %s\n", repair.Path, repair.RecordedHTTPStatus, result.LocalHTTPStatus, result.Status)
+		_, _ = fmt.Fprintf(osStdout, "GET %s · recorded HTTP %d · local HTTP %d · %s\n", repair.Path, repair.RecordedHTTPStatus, result.LocalHTTPStatus, result.Status)
 		if result.TestedSourceTree != "" {
-			fmt.Fprintf(osStdout, "Tested source tree %s\n", result.TestedSourceTree)
+			_, _ = fmt.Fprintf(osStdout, "Tested source tree %s\n", result.TestedSourceTree)
 		}
 		if result.Reason != "" {
-			fmt.Fprintln(osStdout, result.Reason)
+			_, _ = fmt.Fprintln(osStdout, result.Reason)
 		}
 		if !*checkFix {
-			fmt.Fprintln(osStdout, result.CheckFixCommand)
+			_, _ = fmt.Fprintln(osStdout, result.CheckFixCommand)
 		}
 		if result.SubmitFixCommand != "" {
-			fmt.Fprintf(osStdout, "Commit the tested changes, then review the draft pull request\n  %s\n", result.SubmitFixCommand)
+			_, _ = fmt.Fprintf(osStdout, "Commit the tested changes, then review the draft pull request\n  %s\n", result.SubmitFixCommand)
 		}
 	}
 	if ctx.Err() != nil {

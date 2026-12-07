@@ -161,7 +161,7 @@ func requireCleanDevLocalPreviewCheckout(root, envPath string) error {
 		return err
 	}
 	for entry := range strings.SplitSeq(status, "\x00") {
-		if entry != "" && !(allowed != "" && entry == "?? "+allowed) {
+		if entry != "" && (allowed == "" || entry != "?? "+allowed) {
 			return errors.New("start from a clean checkout at the recorded commit; edits can be made once local dev is running")
 		}
 	}

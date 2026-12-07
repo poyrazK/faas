@@ -62,34 +62,34 @@ func cmdRolloutsHistory(args []string) int {
 }
 
 func printProductionRolloutHistory(out api.ProductionRolloutHistory, options api.ProductionRolloutHistoryOptions) {
-	fmt.Fprintf(osStdout, "Production rollout history for %s\n", out.App)
+	_, _ = fmt.Fprintf(osStdout, "Production rollout history for %s\n", out.App)
 	if len(out.Items) == 0 {
-		fmt.Fprintln(osStdout, "  No matching rollout outcomes.")
+		_, _ = fmt.Fprintln(osStdout, "  No matching rollout outcomes.")
 	}
 	for _, row := range out.Items {
-		fmt.Fprintf(osStdout, "%s · %s · deployment %s\n", row.FinishedAt.UTC().Format(time.RFC3339), row.Status, row.DeploymentID)
-		fmt.Fprintf(osStdout, "  Promotion attempt %s · %s\n", row.PromotionAttemptID, row.AttemptPath)
+		_, _ = fmt.Fprintf(osStdout, "%s · %s · deployment %s\n", row.FinishedAt.UTC().Format(time.RFC3339), row.Status, row.DeploymentID)
+		_, _ = fmt.Fprintf(osStdout, "  Promotion attempt %s · %s\n", row.PromotionAttemptID, row.AttemptPath)
 		printProductionRolloutOutcomeEvidence(out.App, row.ProductionRolloutOutcome)
 		if investigation := row.Investigation; investigation != nil {
-			fmt.Fprintf(osStdout, "  Investigation %s · %s\n", investigation.ID, investigation.Status)
+			_, _ = fmt.Fprintf(osStdout, "  Investigation %s · %s\n", investigation.ID, investigation.Status)
 			if baseline := investigation.LastPassing; baseline != nil {
-				fmt.Fprintf(osStdout, "  Last passing canary check · HTTP %d from %s\n", baseline.HTTPStatus, baseline.DeploymentID)
-				fmt.Fprintf(osStdout, "  Compare releases with gregale release diff %s --against %s\n",
+				_, _ = fmt.Fprintf(osStdout, "  Last passing canary check · HTTP %d from %s\n", baseline.HTTPStatus, baseline.DeploymentID)
+				_, _ = fmt.Fprintf(osStdout, "  Compare releases with gregale release diff %s --against %s\n",
 					safetext.ShellSingleQuote(row.DeploymentID), safetext.ShellSingleQuote(baseline.DeploymentID))
 			}
 			if telemetry := investigation.Telemetry; telemetry != nil {
 				if telemetry.DashboardPath != "" {
-					fmt.Fprintf(osStdout, "  Failed request · %d log lines and %d trace spans found · %s\n",
+					_, _ = fmt.Fprintf(osStdout, "  Failed request · %d log lines and %d trace spans found · %s\n",
 						telemetry.LogCount, telemetry.SpanCount, telemetry.DashboardPath)
 				} else {
-					fmt.Fprintf(osStdout, "  Request telemetry · %s\n", strings.ReplaceAll(telemetry.Status, "_", " "))
+					_, _ = fmt.Fprintf(osStdout, "  Request telemetry · %s\n", strings.ReplaceAll(telemetry.Status, "_", " "))
 				}
 			}
 		}
 		if row.SavedPreviewRepairFailure() != nil {
 			repair := previewrepro.ProductionRepair{App: out.App, PromotionAttemptID: row.PromotionAttemptID}
-			fmt.Fprintf(osStdout, "  Start repair · %s\n", configuredPreviewRepairCommand(repair.Handoff().StartRepairCommand))
-			fmt.Fprintf(osStdout, "  Resume draft · gregale release submit-fix --app %s --from-promotion %s --status\n",
+			_, _ = fmt.Fprintf(osStdout, "  Start repair · %s\n", configuredPreviewRepairCommand(repair.Handoff().StartRepairCommand))
+			_, _ = fmt.Fprintf(osStdout, "  Resume draft · gregale release submit-fix --app %s --from-promotion %s --status\n",
 				safetext.ShellSingleQuote(out.App), row.PromotionAttemptID)
 		}
 	}
@@ -99,7 +99,7 @@ func printProductionRolloutHistory(out api.ProductionRolloutHistory, options api
 		if options.Status != "" {
 			filter = " --status " + safetext.ShellSingleQuote(options.Status)
 		}
-		fmt.Fprintf(osStdout, "Next page: gregale rollouts history %s%s --limit %d --before %s\n",
+		_, _ = fmt.Fprintf(osStdout, "Next page: gregale rollouts history %s%s --limit %d --before %s\n",
 			safetext.ShellSingleQuote(out.App), filter, options.Limit, safetext.ShellSingleQuote(out.NextBefore))
 	}
 }

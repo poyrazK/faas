@@ -128,24 +128,24 @@ func findIncidentPromotionPlan(ctx context.Context, client *Client, progress pre
 }
 
 func renderIncidentRepairProgress(w io.Writer, repair incidentRepairProgress) {
-	fmt.Fprintf(w, "\nRepair progress\n  %s\n", repair.Summary)
+	_, _ = fmt.Fprintf(w, "\nRepair progress\n  %s\n", repair.Summary)
 	if release := repair.Production; release != nil {
 		if release.MergeCommitSHA != "" {
-			fmt.Fprintf(w, "  merge     %s\n", release.MergeCommitSHA)
+			_, _ = fmt.Fprintf(w, "  merge     %s\n", release.MergeCommitSHA)
 		}
 		if release.DeploymentID != "" {
-			fmt.Fprintf(w, "  repair    %s\n", release.DeploymentID)
+			_, _ = fmt.Fprintf(w, "  repair    %s\n", release.DeploymentID)
 		}
 		if proof := release.Verification; proof != nil {
-			fmt.Fprintf(w, "  response  GET %s returned HTTP %d from %s\n", release.Path, proof.HTTPStatus, proof.ObservedDeploymentID)
+			_, _ = fmt.Fprintf(w, "  response  GET %s returned HTTP %d from %s\n", release.Path, proof.HTTPStatus, proof.ObservedDeploymentID)
 		}
 		if release.CurrentTraffic != nil {
 			for _, serving := range release.CurrentTraffic.Deployments {
-				fmt.Fprintf(w, "  traffic   %d%% to %s\n", serving.TrafficPercent, serving.DeploymentID)
+				_, _ = fmt.Fprintf(w, "  traffic   %d%% to %s\n", serving.TrafficPercent, serving.DeploymentID)
 			}
 		}
 	}
 	if repair.NextCommand != "" {
-		fmt.Fprintf(w, "  next      %s\n", repair.NextCommand)
+		_, _ = fmt.Fprintf(w, "  next      %s\n", repair.NextCommand)
 	}
 }

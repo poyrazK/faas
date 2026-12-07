@@ -128,20 +128,20 @@ func cmdBrowserRepairCheckout(opts browserRepairOptions) int {
 			return code
 		}
 	} else {
-		fmt.Fprintf(osStdout, "Browser check %s · %s\nRepair workload in %s\n", workspace.Check.ID, receipt.Status, receipt.RepairDirectory)
+		_, _ = fmt.Fprintf(osStdout, "Browser check %s · %s\nRepair workload in %s\n", workspace.Check.ID, receipt.Status, receipt.RepairDirectory)
 		if receipt.FirstFailure != "" {
-			fmt.Fprintf(osStdout, "First failure %s\n", receipt.FirstFailure)
+			_, _ = fmt.Fprintf(osStdout, "First failure %s\n", receipt.FirstFailure)
 		}
 		if receipt.Reason != "" {
-			fmt.Fprintln(osStdout, receipt.Reason)
+			_, _ = fmt.Fprintln(osStdout, receipt.Reason)
 		}
 		if receipt.ResumeCommand != "" {
-			fmt.Fprintln(osStdout, receipt.ResumeCommand)
+			_, _ = fmt.Fprintln(osStdout, receipt.ResumeCommand)
 		} else {
-			fmt.Fprintln(osStdout, receipt.CheckFixCommand)
+			_, _ = fmt.Fprintln(osStdout, receipt.CheckFixCommand)
 		}
 		if receipt.SubmitCommand != "" {
-			fmt.Fprintf(osStdout, "After committing the fix, review its PR submission\n  %s\n", receipt.SubmitCommand)
+			_, _ = fmt.Fprintf(osStdout, "After committing the fix, review its PR submission\n  %s\n", receipt.SubmitCommand)
 		}
 	}
 	return exit

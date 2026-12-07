@@ -67,21 +67,21 @@ func printTrackedPreviewFix(receipt previewrepro.TrackedPreviewFix) int {
 	}
 	switch {
 	case receipt.Comparison != nil:
-		fmt.Fprintln(osStdout, receipt.Comparison.Detail)
-		fmt.Fprintln(osStdout, receipt.ComparisonURL)
+		_, _ = fmt.Fprintln(osStdout, receipt.Comparison.Detail)
+		_, _ = fmt.Fprintln(osStdout, receipt.ComparisonURL)
 	case receipt.FixDeploymentID != "":
-		fmt.Fprintf(osStdout, "Tracking deployment %s for fix %s\n", receipt.FixDeploymentID, receipt.FixCommitSHA)
+		_, _ = fmt.Fprintf(osStdout, "Tracking deployment %s for fix %s\n", receipt.FixDeploymentID, receipt.FixCommitSHA)
 	case receipt.Status == api.PreviewFixTrackClosed:
-		fmt.Fprintln(osStdout, "The preview closed before a deployment was recorded for the fix.")
+		_, _ = fmt.Fprintln(osStdout, "The preview closed before a deployment was recorded for the fix.")
 	default:
-		fmt.Fprintf(osStdout, "Waiting for a deployment of fix %s\n", receipt.FixCommitSHA)
+		_, _ = fmt.Fprintf(osStdout, "Waiting for a deployment of fix %s\n", receipt.FixCommitSHA)
 	}
 	if receipt.PublicationStatus != "" {
-		fmt.Fprintf(osStdout, "GitHub publication  %s\n", receipt.PublicationStatus)
+		_, _ = fmt.Fprintf(osStdout, "GitHub publication  %s\n", receipt.PublicationStatus)
 		if receipt.GitHubCheckURL != "" {
-			fmt.Fprintln(osStdout, receipt.GitHubCheckURL)
+			_, _ = fmt.Fprintln(osStdout, receipt.GitHubCheckURL)
 		}
 	}
-	fmt.Fprintln(osStdout, receipt.TrackingURL)
+	_, _ = fmt.Fprintln(osStdout, receipt.TrackingURL)
 	return 0
 }

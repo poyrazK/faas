@@ -59,7 +59,7 @@ func (s *server) inspectPreviewURL(w http.ResponseWriter, r *http.Request, acct 
 		}
 		selection.DeploymentID = deployment.ID
 	}
-	target, problem := s.selectPreviewInspection(ctx, parent, selection)
+	target, problem := s.selectPreviewInspection(ctx, parent, selection, input.DashboardPreviewHead())
 	if problem != nil {
 		if input.Path != "" && problem.Code == "preview_request_unavailable" {
 			problem = api.NewProblem(http.StatusConflict, problem.Code, "Linked preview deployment unavailable",

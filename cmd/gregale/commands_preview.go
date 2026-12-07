@@ -281,58 +281,58 @@ func cmdPreviewShow(args []string) int {
 }
 
 func renderPreviewProduction(handoff api.PreviewProductionHandoff) {
-	fmt.Fprintf(osStdout, "\nProduction handoff · %s\n", handoff.Summary)
+	_, _ = fmt.Fprintf(osStdout, "\nProduction handoff · %s\n", handoff.Summary)
 	if handoff.PreviewRetired {
-		fmt.Fprintln(osStdout, "  Preview             torn down")
+		_, _ = fmt.Fprintln(osStdout, "  Preview             torn down")
 	}
 	if handoff.ReviewURL != "" {
-		fmt.Fprintf(osStdout, "  Production review  %s\n", handoff.ReviewURL)
+		_, _ = fmt.Fprintf(osStdout, "  Production review  %s\n", handoff.ReviewURL)
 	}
 	if handoff.PreviewDeploymentID != "" {
-		fmt.Fprintf(osStdout, "  Preview release     %s (%s)\n", handoff.PreviewDeploymentID, handoff.PreviewCommitSHA)
+		_, _ = fmt.Fprintf(osStdout, "  Preview release     %s (%s)\n", handoff.PreviewDeploymentID, handoff.PreviewCommitSHA)
 	}
 	if handoff.PreviewVerifiedAt != nil {
-		fmt.Fprintf(osStdout, "  Preview verified    %s\n", handoff.PreviewVerifiedAt.Format(time.RFC3339))
+		_, _ = fmt.Fprintf(osStdout, "  Preview verified    %s\n", handoff.PreviewVerifiedAt.Format(time.RFC3339))
 	}
 	if handoff.PreviewBrowserCheckID != "" {
-		fmt.Fprintf(osStdout, "  Preview browser     passed (%s)\n", handoff.PreviewBrowserCheckID)
+		_, _ = fmt.Fprintf(osStdout, "  Preview browser     passed (%s)\n", handoff.PreviewBrowserCheckID)
 	}
 	if handoff.MergeCommitSHA != "" {
-		fmt.Fprintf(osStdout, "  GitHub merge        %s (%s)\n", handoff.MergeCommitSHA, handoff.ProductionBranch)
+		_, _ = fmt.Fprintf(osStdout, "  GitHub merge        %s (%s)\n", handoff.MergeCommitSHA, handoff.ProductionBranch)
 	}
 	candidate := handoff.Candidate
 	if candidate == nil {
 		return
 	}
-	fmt.Fprintf(osStdout, "  Production release  %s (v%d, %s)\n",
+	_, _ = fmt.Fprintf(osStdout, "  Production release  %s (v%d, %s)\n",
 		candidate.DeploymentID, candidate.Revision, candidate.Phase)
 	if candidate.URL != "" {
-		fmt.Fprintf(osStdout, "  Release page        %s\n", candidate.URL)
+		_, _ = fmt.Fprintf(osStdout, "  Release page        %s\n", candidate.URL)
 	}
 	evidence := candidate.Evidence
 	if evidence == nil {
 		return
 	}
 	if staging := evidence.Staging; staging != nil {
-		fmt.Fprintf(osStdout, "  Staged response     %s (%s)\n", staging.Status, staging.Path)
+		_, _ = fmt.Fprintf(osStdout, "  Staged response     %s (%s)\n", staging.Status, staging.Path)
 	}
 	if evidence.ApprovalState != "" && evidence.ApprovalState != api.ReleaseApprovalStateNotRequired {
-		fmt.Fprintf(osStdout, "  Approval            %s\n", evidence.ApprovalState)
+		_, _ = fmt.Fprintf(osStdout, "  Approval            %s\n", evidence.ApprovalState)
 	}
 	if evidence.Promotion != nil && evidence.Promotion.Verification != nil {
 		if proof := evidence.Promotion.Verification.Production; proof != nil {
-			fmt.Fprintf(osStdout, "  Production response %s (HTTP %d, observed release %s)\n", proof.Status, proof.HTTPStatus, proof.ObservedDeploymentID)
+			_, _ = fmt.Fprintf(osStdout, "  Production response %s (HTTP %d, observed release %s)\n", proof.Status, proof.HTTPStatus, proof.ObservedDeploymentID)
 		}
 	}
 	if traffic := evidence.CurrentTraffic; traffic != nil {
 		for _, serving := range traffic.Deployments {
-			fmt.Fprintf(osStdout, "  Serving now        %s (%d%%)\n", serving.DeploymentID, serving.TrafficPercent)
+			_, _ = fmt.Fprintf(osStdout, "  Serving now        %s (%d%%)\n", serving.DeploymentID, serving.TrafficPercent)
 		}
 	}
 	if action := evidence.NextAction; action != nil {
-		fmt.Fprintf(osStdout, "  Next action         %s\n", action.Message)
+		_, _ = fmt.Fprintf(osStdout, "  Next action         %s\n", action.Message)
 		if action.URL != "" {
-			fmt.Fprintf(osStdout, "                      %s\n", action.URL)
+			_, _ = fmt.Fprintf(osStdout, "                      %s\n", action.URL)
 		}
 	}
 }

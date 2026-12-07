@@ -3,6 +3,7 @@ package mcpmanagement
 import (
 	"context"
 	"maps"
+	"net/url"
 	"slices"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -187,7 +188,14 @@ func (m *management) previewOpenActions(ctx context.Context, p *api.ReleasePrevi
 	grant := m.previewRequestGrant()
 	if p.Status == "live" && (m.opts.AllowWrites || grant) && m.defaultAccess(!grant) == nil &&
 		m.toolListedForContext(ctx, previewInspectionTool) {
-		inspect = &savedPlanReference{Tool: previewInspectionTool, Arguments: previewInspectionArgs{URL: link}}
+		if p.PRHeadSHA != "" {
+			if source, err := url.Parse(link); err == nil {
+				link = api.PreviewVerificationReviewURL(source.Host, p.PreviewApp, p.DeploymentID, p.PRHeadSHA)
+			}
+		}
+		if link != "" {
+			inspect = &savedPlanReference{Tool: previewInspectionTool, Arguments: previewInspectionArgs{URL: link}}
+		}
 	}
 	if m.opts.AllowWrites && m.defaultAccess(true) == nil && m.toolListedForContext(ctx, verifyPreviewRouteTool) &&
 		m.requestReadAllowed(p.ParentApp, p.ParentAppID) {

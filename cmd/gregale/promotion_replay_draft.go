@@ -59,22 +59,22 @@ func cmdProductionReplayDraft(app, comparison, deployment string) int {
 		return jsonOut(writeJSON(draft))
 	}
 
-	fmt.Fprintf(osStdout, "Replay comparison %s · %s\n", draft.ComparisonID, draft.Status)
+	_, _ = fmt.Fprintf(osStdout, "Replay comparison %s · %s\n", draft.ComparisonID, draft.Status)
 	if draft.PullRequestURL != "" {
-		fmt.Fprintf(osStdout, "Draft pull request %s\n", draft.PullRequestURL)
+		_, _ = fmt.Fprintf(osStdout, "Draft pull request %s\n", draft.PullRequestURL)
 	}
 	if draft.DeploymentID != "" {
-		fmt.Fprintf(osStdout, "Private preview %s · deployment %s\n", draft.Preview, draft.DeploymentID)
+		_, _ = fmt.Fprintf(osStdout, "Private preview %s · deployment %s\n", draft.Preview, draft.DeploymentID)
 	}
 	if proof := draft.Verification; proof != nil && proof.HTTPStatus != 0 {
-		fmt.Fprintf(osStdout, "GET %s · HTTP %d · isolated deployment %s\n", proof.Path, proof.HTTPStatus, proof.IsolatedDeploymentID)
+		_, _ = fmt.Fprintf(osStdout, "GET %s · HTTP %d · isolated deployment %s\n", proof.Path, proof.HTTPStatus, proof.IsolatedDeploymentID)
 	}
 	if production := draft.Production; production != nil {
-		fmt.Fprintf(osStdout, "Production repair · %s\n", production.Status)
-		fmt.Fprintln(osStdout, configuredPreviewRepairCommand(comparisonProductionCommand(slug, comparison)))
+		_, _ = fmt.Fprintf(osStdout, "Production repair · %s\n", production.Status)
+		_, _ = fmt.Fprintln(osStdout, configuredPreviewRepairCommand(comparisonProductionCommand(slug, comparison)))
 	}
 	if draft.Status == "awaiting_verification" {
-		fmt.Fprintln(osStdout, configuredPreviewRepairCommand(productionReplayDraftCommand(slug, comparison)+" --verify-preview "+draft.DeploymentID))
+		_, _ = fmt.Fprintln(osStdout, configuredPreviewRepairCommand(productionReplayDraftCommand(slug, comparison)+" --verify-preview "+draft.DeploymentID))
 	}
 	return 0
 }

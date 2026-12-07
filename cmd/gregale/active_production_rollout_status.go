@@ -110,16 +110,16 @@ func printActiveProductionRolloutStatus(out api.ActiveProductionRollout) {
 		_, _ = fmt.Fprintf(osStdout, "Deployment %s · %s\n  Promotion attempt %s\n  %s\n  Release timeline %s\n",
 			out.DeploymentID, out.Status, out.PromotionAttemptID, out.Comparison.Message, out.ReleasePath)
 		if hold := out.Comparison.Rollout.Health; hold != nil && hold.HoldRule != "" {
-			fmt.Fprintf(osStdout, "  Hold reason %s\n", hold.HoldRule)
+			_, _ = fmt.Fprintf(osStdout, "  Hold reason %s\n", hold.HoldRule)
 		}
 		if link := out.Comparison.PreviewComparisonURL; link != "" {
-			fmt.Fprintf(osStdout, "  Review rollout controls with gregale preview compare-route %s\n", safetext.ShellSingleQuote(link))
+			_, _ = fmt.Fprintf(osStdout, "  Review rollout controls with gregale preview compare-route %s\n", safetext.ShellSingleQuote(link))
 		}
 	}
 	if last := out.LastOutcome; last != nil {
 		_, _ = fmt.Fprintf(osStdout, "Last production rollout %s · deployment %s\n", last.Status, last.DeploymentID)
 		printProductionRolloutOutcomeEvidence(out.App, *last)
-		fmt.Fprintf(osStdout, "  Open this attempt with gregale rollouts history %s --attempt %s\n",
+		_, _ = fmt.Fprintf(osStdout, "  Open this attempt with gregale rollouts history %s --attempt %s\n",
 			safetext.ShellSingleQuote(out.App), safetext.ShellSingleQuote(last.PromotionAttemptID))
 	}
 	printCurrentProductionTraffic(out.CurrentTraffic)
@@ -127,27 +127,27 @@ func printActiveProductionRolloutStatus(out api.ActiveProductionRollout) {
 
 func printProductionRolloutOutcomeEvidence(app string, outcome api.ProductionRolloutOutcome) {
 	if failed := outcome.CandidateFailure; failed != nil {
-		fmt.Fprintf(osStdout, "  Candidate GET %s returned HTTP %d from %s\n", outcome.Path, failed.HTTPStatus, failed.ObservedDeploymentID)
+		_, _ = fmt.Fprintf(osStdout, "  Candidate GET %s returned HTTP %d from %s\n", outcome.Path, failed.HTTPStatus, failed.ObservedDeploymentID)
 	}
 	if proof := outcome.Verification; proof != nil {
 		label := "GET"
 		if outcome.Status == api.ReleaseGitHubCheckAborted {
 			label = "Restored predecessor GET"
 		}
-		fmt.Fprintf(osStdout, "  %s %s returned HTTP %d from %s\n", label, outcome.Path, proof.HTTPStatus, proof.ObservedDeploymentID)
+		_, _ = fmt.Fprintf(osStdout, "  %s %s returned HTTP %d from %s\n", label, outcome.Path, proof.HTTPStatus, proof.ObservedDeploymentID)
 	} else {
-		fmt.Fprintf(osStdout, "  Restoration evidence is unavailable for GET %s\n", outcome.Path)
+		_, _ = fmt.Fprintf(osStdout, "  Restoration evidence is unavailable for GET %s\n", outcome.Path)
 	}
-	fmt.Fprintf(osStdout, "  Release timeline %s\n", outcome.ReleasePath)
+	_, _ = fmt.Fprintf(osStdout, "  Release timeline %s\n", outcome.ReleasePath)
 	if outcome.PreviewComparisonURL != "" {
-		fmt.Fprintf(osStdout, "  Saved preview comparison %s\n", outcome.PreviewComparisonURL)
+		_, _ = fmt.Fprintf(osStdout, "  Saved preview comparison %s\n", outcome.PreviewComparisonURL)
 	}
 	if outcome.RollbackAvailable {
 		flag, id := "--from-comparison", outcome.ComparisonID
 		if outcome.SavedPreview {
 			flag, id = "--from-promotion", outcome.PromotionAttemptID
 		}
-		fmt.Fprintf(osStdout, "  Review rollback with gregale release rollback --app %s %s %s\n",
+		_, _ = fmt.Fprintf(osStdout, "  Review rollback with gregale release rollback --app %s %s %s\n",
 			safetext.ShellSingleQuote(app), flag, safetext.ShellSingleQuote(id))
 	}
 }
@@ -155,7 +155,7 @@ func printProductionRolloutOutcomeEvidence(app string, outcome api.ProductionRol
 func printCurrentProductionTraffic(traffic *api.ReleaseTrafficSnapshot) {
 	if traffic != nil {
 		for _, d := range traffic.Deployments {
-			fmt.Fprintf(osStdout, "  %d%% production traffic to %s\n", d.TrafficPercent, d.DeploymentID)
+			_, _ = fmt.Fprintf(osStdout, "  %d%% production traffic to %s\n", d.TrafficPercent, d.DeploymentID)
 		}
 	}
 }

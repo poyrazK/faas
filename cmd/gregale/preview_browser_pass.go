@@ -62,7 +62,7 @@ func localRepairSourceTree(ctx context.Context, root, envFile string) (string, e
 	if err != nil {
 		return "", err
 	}
-	defer os.RemoveAll(directory)
+	defer func() { _ = os.RemoveAll(directory) }()
 	objects := filepath.Join(directory, "objects")
 	if err := os.MkdirAll(filepath.Join(objects, "info"), 0700); err != nil {
 		return "", err
@@ -100,7 +100,7 @@ func localRepairSourceTree(ctx context.Context, root, envFile string) (string, e
 	}
 	tree := strings.TrimSpace(string(out))
 	if !api.ValidSourceConfigurationCommit(tree) {
-		return "", errors.New("Git did not return a source tree ID")
+		return "", errors.New("no source tree ID was returned by Git")
 	}
 	return tree, nil
 }

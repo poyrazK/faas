@@ -140,7 +140,7 @@ func (c *Client) GetPullRequestProduction(ctx context.Context, app, rawURL strin
 		problem := NewProblem(http.StatusConflict, "preview_production_candidate_unavailable",
 			"Production candidate unavailable", out.Summary)
 		if out.ReviewURL != "" {
-			problem.WithHint("Open " + out.ReviewURL + " for the current production review.")
+			_ = problem.WithHint("Open " + out.ReviewURL + " for the current production review.")
 		}
 		return out, &APIError{Problem: *problem}
 	}

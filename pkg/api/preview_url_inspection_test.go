@@ -1,6 +1,9 @@
 package api
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestPreviewURLInspectionTarget(t *testing.T) {
 	for raw, want := range map[string]string{
@@ -41,6 +44,11 @@ func TestPreviewDashboardInspectionTarget(t *testing.T) {
 		if err != nil || parseErr != nil || host != "gregale.dev" || got != path || slug != wantSlug || deployment != id {
 			t.Fatalf("%q yielded %q %q %q %q (%v, %v)", raw, host, got, slug, deployment, err, parseErr)
 		}
+	}
+	head := strings.Repeat("a", 40)
+	pinned := PreviewURLInspection{URL: PreviewVerificationReviewURL("gregale.dev", "pr-42-shop", id, head), Path: path}
+	if _, _, err := pinned.Target(); err != nil || pinned.DashboardPreviewHead() != head {
+		t.Fatalf("verified dashboard link did not preserve its head: %v", err)
 	}
 	for _, input := range []PreviewURLInspection{
 		{URL: "https://pr-42-shop.gregale.dev/catalog", Path: path},

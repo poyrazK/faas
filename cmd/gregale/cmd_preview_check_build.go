@@ -76,15 +76,15 @@ func (r previewLocalBuildResult) exitCode() int {
 }
 
 func printPreviewLocalBuild(r previewLocalBuildResult) {
-	fmt.Fprintf(osStdout, "Recorded build step %s exited %d\n", r.RecordedStep, r.RecordedExitCode)
+	_, _ = fmt.Fprintf(osStdout, "Recorded build step %s exited %d\n", r.RecordedStep, r.RecordedExitCode)
 	if r.LocalExitCode != nil {
-		fmt.Fprintf(osStdout, "Local build step %s exited %d · %s\n", r.LocalStep, *r.LocalExitCode, r.Status)
+		_, _ = fmt.Fprintf(osStdout, "Local build step %s exited %d · %s\n", r.LocalStep, *r.LocalExitCode, r.Status)
 	}
 	for _, line := range r.LogLines {
-		fmt.Fprintln(osStdout, line)
+		_, _ = fmt.Fprintln(osStdout, line)
 	}
 	if r.Reason != "" {
-		fmt.Fprintln(osStdout, r.Reason)
+		_, _ = fmt.Fprintln(osStdout, r.Reason)
 	}
 }
 

@@ -521,10 +521,14 @@ jobs:
         run: |
           set -euo pipefail
           base="$LIGHT_DIFF_BASE"
-          if git diff --name-only "$base" HEAD | grep -qE '^(migrations/|schema\.sql$|go\.(mod|sum)$)'; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          else
+          if git diff --quiet "$base" HEAD -- migrations/ schema.sql go.mod go.sum; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            diff_status=$?
+            if [[ "$diff_status" -ne 1 ]]; then
+              exit "$diff_status"
+            fi
+            echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
           versions="$(git diff --name-only --diff-filter=A "$base" HEAD -- 'migrations/*.sql' \
             | sed -nE 's|.*/([0-9]+)_.*\.sql$|\1|p' | sort -u | paste -sd, -)"

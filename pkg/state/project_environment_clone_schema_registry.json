@@ -291,6 +291,11 @@
       "body_sha256",
       "budget_cost_millicents",
       "category",
+      "comparison_advance",
+      "comparison_execution_audit_id",
+      "comparison_execution_code",
+      "comparison_execution_lease_until",
+      "comparison_execution_status",
       "consumed_at",
       "created_at",
       "decided_at",
@@ -1705,7 +1710,8 @@
       "baseline_run_id",
       "candidate_run_id",
       "created_at",
-      "id"
+      "id",
+      "repair_draft"
     ],
     "kind": "operational"
   },
@@ -6123,6 +6129,7 @@
       "error_rate_base_pct",
       "error_rate_pct",
       "first_detected_at",
+      "incident_context",
       "kind",
       "last_detected_at",
       "p95_base_ms",
@@ -6271,12 +6278,22 @@
   {
     "table": "canary_event_loss_observations",
     "kind": "operational",
-    "columns": ["account_id", "active_matchers", "app_id", "deployment_id", "progress", "stale_reason"]
+    "columns": [
+      "account_id",
+      "active_matchers",
+      "app_id",
+      "deployment_id",
+      "progress",
+      "stale_reason"
+    ]
   },
   {
     "table": "canary_event_loss_pending",
     "kind": "operational",
-    "columns": ["deployment_id", "outbox_id"]
+    "columns": [
+      "deployment_id",
+      "outbox_id"
+    ]
   },
   {
     "table": "deployment_event_subscription_intents",
@@ -6621,6 +6638,7 @@
       "app_id",
       "current_deployment_id",
       "id",
+      "production_verify_after",
       "project_rollback_id",
       "receipt",
       "scope",
@@ -6829,7 +6847,15 @@
       "deployment_id",
       "environment_id",
       "expected_serving_deployment_id",
+      "incident_repair_check",
+      "incident_repair_verify_after",
+      "production_check_path",
+      "production_verify_after",
       "project_id",
+      "repair_draft",
+      "repair_preview_verified_deployment_id",
+      "repair_preview_verify_after",
+      "repair_submission",
       "request_hash",
       "scope",
       "serving_verification"
@@ -9260,6 +9286,10 @@
       "ci_gate",
       "ignored_paths",
       "preview_bot_prs",
+      "preview_browser_advisory",
+      "preview_browser_generation",
+      "preview_browser_spec",
+      "preview_browser_workflow",
       "preview_draft_prs",
       "preview_enabled",
       "preview_mode",
@@ -17121,6 +17151,7 @@
       "preview_deployment_id",
       "preview_slug",
       "preview_verified_at",
+      "preview_verified_path",
       "production_branch",
       "repository",
       "repository_id"
@@ -25861,6 +25892,115 @@
       "requested_by_principal",
       "state",
       "summary"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "comparison_rollout_investigations",
+    "columns": [
+      "app_id",
+      "attempt_id",
+      "collect_after",
+      "completed_at",
+      "enqueued_at",
+      "evidence",
+      "id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "comparison_rollout_transitions",
+    "columns": [
+      "app_id",
+      "attempt_id",
+      "finished_at",
+      "rollout_state"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "debug_regression_incidents",
+    "columns": [
+      "app_id",
+      "deployment_id",
+      "detected_at",
+      "evidence",
+      "id",
+      "resolved_at",
+      "route"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "pr_preview_environment_browser_checks",
+    "columns": [
+      "commit_sha",
+      "created_at",
+      "expires_at",
+      "id",
+      "outcome",
+      "policy_generation",
+      "report",
+      "root_app_id",
+      "run_attempt",
+      "run_id",
+      "selection_sha",
+      "trigger_deployment_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "pr_preview_environment_browser_grants",
+    "columns": [
+      "check_id",
+      "deployment_id",
+      "expires_at",
+      "token_digest"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "pr_preview_fix_tracks",
+    "columns": [
+      "app_id",
+      "failed_deployment_id",
+      "failed_revision",
+      "fix_commit_sha",
+      "fix_deployment_id",
+      "pr_number",
+      "publication_next_attempt_at",
+      "publication_status"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "pr_preview_reused_releases",
+    "columns": [
+      "deployment_id",
+      "pr_head_sha"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "saved_preview_rollout_investigations",
+    "columns": [
+      "app_id",
+      "attempt_id",
+      "collect_after",
+      "completed_at",
+      "enqueued_at",
+      "evidence",
+      "id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "saved_preview_rollout_transitions",
+    "columns": [
+      "app_id",
+      "attempt_id",
+      "finished_at",
+      "rollout_state"
     ],
     "kind": "operational"
   }

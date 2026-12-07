@@ -2,6 +2,28 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
+-- Requeue earlier comparison checks only when upgrading the production check
+-- trigger. Its new definition and this backfill commit in the same transaction.
+-- +goose StatementBegin
+DO $$
+BEGIN
+    IF strpos(pg_get_functiondef('enqueue_github_production_verification_check()'::regprocedure), 'from_comparison') = 0 THEN
+        INSERT INTO github_check_updates (deployment_id)
+        SELECT DISTINCT d.id
+        FROM deployment_promotion_receipts r
+        JOIN deployments d ON d.id = r.deployment_id AND d.app_id = r.app_id AND d.scope = r.scope
+        WHERE r.scope = 'default'
+          AND r.incident_repair_check #>> '{target,from_comparison}' IS NOT NULL
+          AND d.kind = 'github' AND coalesce(d.stage_state->>'staged_response_path', '') <> ''
+        ON CONFLICT (deployment_id) DO UPDATE SET
+            generation = github_check_updates.generation + 1,
+            status = 'pending', attempts = 0, next_attempt_at = now(),
+            last_error = '', processed_at = NULL, updated_at = now();
+    END IF;
+END;
+$$;
+-- +goose StatementEnd
+
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION enqueue_github_production_verification_check() RETURNS trigger
 LANGUAGE plpgsql AS $$
@@ -40,18 +62,6 @@ END;
 $$;
 -- +goose StatementEnd
 
--- Refresh the same check for comparison repairs accepted before this change.
-INSERT INTO github_check_updates (deployment_id)
-SELECT DISTINCT d.id
-FROM deployment_promotion_receipts r
-JOIN deployments d ON d.id = r.deployment_id AND d.app_id = r.app_id AND d.scope = r.scope
-WHERE r.scope = 'default'
-  AND r.incident_repair_check #>> '{target,from_comparison}' IS NOT NULL
-  AND d.kind = 'github' AND coalesce(d.stage_state->>'staged_response_path', '') <> ''
-ON CONFLICT (deployment_id) DO UPDATE SET
-    generation = github_check_updates.generation + 1,
-    status = 'pending', attempts = 0, next_attempt_at = now(),
-    last_error = '', processed_at = NULL, updated_at = now();
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';

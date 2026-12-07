@@ -22,7 +22,7 @@ func promoteAndVerifyProduction(ctx context.Context, client *Client, app string,
 	if err != nil {
 		return printErr("Could not create promotion attempt", err)
 	}
-	fmt.Fprintf(os.Stderr, "Promotion attempt %s\nResume with: gregale release traffic verify --app %s --attempt %s\n", attempt, app, attempt)
+	_, _ = fmt.Fprintf(os.Stderr, "Promotion attempt %s\nResume with: gregale release traffic verify --app %s --attempt %s\n", attempt, app, attempt)
 	ctx = api.ContextWithDeploymentPromotionAttempt(ctx, attempt)
 	_, writeErr := client.PatchDeploymentTrafficIfServing(ctx, candidate.ID, 100, predecessor)
 	receipt, err := client.GetDeploymentPromotionReceipt(ctx, app, attempt)
@@ -109,25 +109,25 @@ func verifyProductionServingRequest(ctx context.Context, client *Client, app str
 			return code
 		}
 	} else {
-		fmt.Fprintf(osStdout, "Production verification %s for %s\n", observation.Status, expected)
+		_, _ = fmt.Fprintf(osStdout, "Production verification %s for %s\n", observation.Status, expected)
 		if observation.Status == api.PromotionServingPending && request.Repair != nil && request.Repair.FromIncident != "" {
-			fmt.Fprintln(osStdout, configuredPreviewRepairCommand("gregale incidents show "+request.Repair.FromIncident))
+			_, _ = fmt.Fprintln(osStdout, configuredPreviewRepairCommand("gregale incidents show "+request.Repair.FromIncident))
 		}
 		if observation.Status == api.PromotionServingPending && request.Repair == nil && !request.Predecessor {
-			fmt.Fprintln(osStdout, configuredPreviewRepairCommand("gregale release timeline "+expected))
+			_, _ = fmt.Fprintln(osStdout, configuredPreviewRepairCommand("gregale release timeline "+expected))
 		}
 		if observation.URL != "" {
-			fmt.Fprintf(osStdout, "%s returned HTTP %d", observation.URL, observation.HTTPStatus)
+			_, _ = fmt.Fprintf(osStdout, "%s returned HTTP %d", observation.URL, observation.HTTPStatus)
 			if observation.ObservedDeploymentID != "" {
-				fmt.Fprintf(osStdout, " from %s", observation.ObservedDeploymentID)
+				_, _ = fmt.Fprintf(osStdout, " from %s", observation.ObservedDeploymentID)
 			}
-			fmt.Fprintln(osStdout)
+			_, _ = fmt.Fprintln(osStdout)
 		}
 		if diagnose != "" {
-			fmt.Fprintf(osStdout, "Diagnose request %s\n  %s\n", observation.RequestID, diagnose)
+			_, _ = fmt.Fprintf(osStdout, "Diagnose request %s\n  %s\n", observation.RequestID, diagnose)
 		}
 		if rollback != "" {
-			fmt.Fprintf(osStdout, "Review rollback before applying:\n  %s\n", rollback)
+			_, _ = fmt.Fprintf(osStdout, "Review rollback before applying:\n  %s\n", rollback)
 		}
 	}
 	if observation.Status != api.PromotionServingVerified {

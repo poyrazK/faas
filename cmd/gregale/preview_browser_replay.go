@@ -116,7 +116,7 @@ func replayRepairBrowserCheck(ctx context.Context, path string, workspace browse
 		if err != nil {
 			return "blocked", "", err
 		}
-		defer listener.Close()
+		defer func() { _ = listener.Close() }()
 		origin := "http://" + listener.Addr().String()
 		origins[workload.ParentApp] = origin
 		if workload.PreviewSlug == workspace.Preview {
@@ -210,7 +210,7 @@ func runRepairPlaywright(ctx context.Context, root, spec, baseURL string, env []
 	if err != nil {
 		return false, "", err
 	}
-	defer os.RemoveAll(tmp)
+	defer func() { _ = os.RemoveAll(tmp) }()
 	config := map[string]any{"testDir": root, "outputDir": filepath.Join(tmp, "results"),
 		"use": map[string]any{"baseURL": baseURL}}
 	for _, assignment := range env {
@@ -230,7 +230,7 @@ func runRepairPlaywright(ctx context.Context, root, spec, baseURL string, env []
 	if err != nil {
 		return false, "", err
 	}
-	defer reportFile.Close()
+	defer func() { _ = reportFile.Close() }()
 	command := "node ./node_modules/@playwright/test/cli.js test --config " + safetext.ShellSingleQuote(configPath) +
 		" --reporter=json -- " + safetext.ShellSingleQuote(regexp.QuoteMeta("/"+spec)+"$")
 	runErr := runRepairBrowserProcess(ctx, root, command, env, reportFile)

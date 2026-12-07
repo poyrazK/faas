@@ -108,17 +108,17 @@ func cmdPreviewCheckout(args []string) int {
 		}
 		return code
 	}
-	fmt.Fprintf(osStdout, "Checked out %s in %s\nWorkload: %s\n", receipt.CommitSHA, receipt.CheckoutPath, receipt.WorkloadDirectory)
+	_, _ = fmt.Fprintf(osStdout, "Checked out %s in %s\nWorkload: %s\n", receipt.CommitSHA, receipt.CheckoutPath, receipt.WorkloadDirectory)
 	if result := receipt.BuildReproduction; result != nil {
 		printPreviewLocalBuild(*result)
 	}
 	if result := receipt.Reproduction; result != nil {
 		if result.LocalHTTPStatus != 0 {
-			fmt.Fprintf(osStdout, "GET %s · recorded HTTP %d · local HTTP %d · %s\n",
+			_, _ = fmt.Fprintf(osStdout, "GET %s · recorded HTTP %d · local HTTP %d · %s\n",
 				result.Path, result.RecordedHTTPStatus, result.LocalHTTPStatus, result.Status)
 		}
 		if result.Reason != "" {
-			fmt.Fprintln(osStdout, result.Reason)
+			_, _ = fmt.Fprintln(osStdout, result.Reason)
 		}
 	}
 	commands := []string{receipt.CheckCommand, receipt.CheckFixCommand}
@@ -129,11 +129,11 @@ func cmdPreviewCheckout(args []string) int {
 	}
 	for _, command := range commands {
 		if command != "" {
-			fmt.Fprintf(osStdout, "  %s\n", command)
+			_, _ = fmt.Fprintf(osStdout, "  %s\n", command)
 		}
 	}
 	if receipt.SubmitFixCommand != "" && code == 0 {
-		fmt.Fprintf(osStdout, "After committing the fix, review its PR submission\n  %s\n", receipt.SubmitFixCommand)
+		_, _ = fmt.Fprintf(osStdout, "After committing the fix, review its PR submission\n  %s\n", receipt.SubmitFixCommand)
 	}
 	return code
 }

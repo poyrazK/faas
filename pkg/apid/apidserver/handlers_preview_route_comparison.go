@@ -85,7 +85,7 @@ func (s *server) runPreviewRouteVerification(r *http.Request, actor state.Accoun
 			selection.Workload = member.Slug
 		}
 	}
-	target, problem := s.selectPreviewInspection(ctx, parent, selection)
+	target, problem := s.selectPreviewInspection(ctx, parent, selection, input.DashboardPreviewHead())
 	if problem != nil {
 		return out, problem
 	}
