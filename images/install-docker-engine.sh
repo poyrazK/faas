@@ -44,6 +44,7 @@ fetch "https://github.com/docker/buildx/releases/download/v${DOCKER_BUILDX_VERSI
   "$DOCKER_BUILDX_SHA256" "$plugins/docker-buildx"
 chmod 0755 "$plugins/docker-compose" "$plugins/docker-buildx"
 
+install -d -m 0755 /usr/local/sbin
 # Legacy iptables first on PATH (/usr/local/sbin precedes /usr/sbin in the
 # guest's PATH and in dockerd's).
 for t in iptables iptables-save iptables-restore ip6tables ip6tables-save ip6tables-restore; do
