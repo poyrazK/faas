@@ -156,7 +156,12 @@ func (s *sandboxServer) dockerStart(ctx context.Context, req sandboxproto.Reques
 // run starts dockerd as root with its output in the log, and returns a
 // channel closed when it exits.
 func (e *dockerEngine) run(s *sandboxServer, dockerd string) (<-chan struct{}, error) {
-	spec := sandboxCommandSpec{argv: []string{dockerd, "--config-file", e.configPath}, env: sandboxEnv("/root", "root", false, nil), dir: "/", root: true}
+	// The guest kernel has no iptables raw table, where dockerd puts its
+	// direct-access DROP rules (ADR-20261207161113 §3). They guard container
+	// addresses against other hosts on the bridge's L2 segment; inside the
+	// VM the only neighbour is the host's own tap.
+	env := append(sandboxEnv("/root", "root", false, nil), "DOCKER_INSECURE_NO_IPTABLES_RAW=1")
+	spec := sandboxCommandSpec{argv: []string{dockerd, "--config-file", e.configPath}, env: env, dir: "/", root: true}
 	proc, err := s.runner.start(spec)
 	if err != nil {
 		return nil, err

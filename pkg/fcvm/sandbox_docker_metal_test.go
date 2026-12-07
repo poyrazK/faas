@@ -47,8 +47,9 @@ func TestMetalSandboxDocker(t *testing.T) {
 	}
 
 	t.Run("overlay2 on ext4 beside the root overlay", func(t *testing.T) {
-		out := run(t, `docker info --format '{{.Driver}} {{.DockerRootDir}}'; stat -f -c %T /var/lib/docker; stat -f -c %T /`)
-		if !strings.Contains(out, "overlay2 /var/lib/docker") || !strings.Contains(out, "ext2/ext3") || !strings.Contains(out, "overlayfs") {
+		out := run(t, `docker info --format '{{.Driver}} {{.DockerRootDir}}'; stat -f -c 'data=%t' /var/lib/docker; stat -f -c 'root=%t' /`)
+		// ext4 is 0xef53, overlayfs 0x794c7630 (stat names neither reliably).
+		if !strings.Contains(out, "overlay2 /var/lib/docker") || !strings.Contains(out, "data=ef53") || !strings.Contains(out, "root=794c7630") {
 			t.Fatalf("docker storage:\n%s", out)
 		}
 	})
