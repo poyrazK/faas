@@ -104,9 +104,11 @@ func validateRestoredObjectRunAdmission(run api.BindingVerificationRun, plan api
 // A reviewed probe cannot admit a duplicate if another run admitted the same
 // task in the meantime, even if that task has already finished.
 func restoredObjectVerificationChanged(tasks []BindingVerificationTask, run api.BindingVerificationRun, pin *BindingVerificationPin) bool {
+	now := time.Now()
 	for _, task := range tasks {
 		if task.Scope == run.Scope && task.Pin.Binding == pin.Binding && task.Pin.Revision == pin.Revision &&
 			task.Pin.RestoredObjectFingerprint == pin.RestoredObjectFingerprint &&
+			!task.StartDeadlineMissed(now) &&
 			(!api.AppTaskStatus(task.Status).Terminal() || !task.CreatedAt.Before(run.CreatedAt)) {
 			return true
 		}

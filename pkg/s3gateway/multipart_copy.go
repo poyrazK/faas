@@ -195,7 +195,9 @@ func (h *Handler) forwardMultipartCopy(w http.ResponseWriter, r *http.Request, r
 				return
 			}
 		}
-		if !errors.Is(err, objectstorage.ErrWriteRejected) {
+		if errors.Is(err, objectstorage.ErrPartWritesClosed) {
+			writeMultipartPartWritesClosed(w, r, req.requestID)
+		} else if !errors.Is(err, objectstorage.ErrWriteRejected) {
 			h.providerError(w, r, req, objectstorage.ErrUnavailable, upload.Key)
 		} else if errors.Is(err, objectstorage.ErrPreconditionFailed) {
 			h.providerHTTPError(w, r, req, http.StatusPreconditionFailed, c.SourceKey)

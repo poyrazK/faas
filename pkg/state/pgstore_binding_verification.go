@@ -76,6 +76,7 @@ func listBindingVerificationTasksDB(ctx context.Context, db sqlc.DBTX, accountID
 			TaskID: uuidString(row.ID), Pin: pin, DeploymentID: uuidString(row.DeploymentID), Scope: row.DeploymentScope,
 			Status: row.Status, Stdout: row.Stdout, OutputTruncated: row.Truncated.Bool,
 			ExitCode: exit, CreatedAt: row.CreatedAt.Time.UTC(), FinishedAt: optionalHealthTime(row.FinishedAt),
+			StartDeadlineAt: optionalHealthTime(row.StartDeadlineAt),
 		})
 	}
 	return items, nil

@@ -144,7 +144,7 @@ func (h *DiskHandler) uploadPart(w *replicaResponse, r *http.Request, bucket, ke
 	defer h.release(r.ContentLength)
 	part, commit, err := h.config.Store.UploadPartWithReplicaCommit(r.Context(), bucket, key, uploadID, int32(number), r.Body, r.ContentLength, options)
 	if err != nil {
-		h.failure(w, r, id, err)
+		h.writeMultipartPartFailure(w, r, id, err, commit)
 		return
 	}
 	w.Header().Set("ETag", part.Object.ETag)
@@ -225,7 +225,7 @@ func (h *DiskHandler) copyPart(w *replicaResponse, r *http.Request, bucket, key,
 	}
 	part, commit, err := h.config.Store.UploadPartWithReplicaCommit(r.Context(), bucket, key, uploadID, number, io.NewSectionReader(file, first, size), size, options)
 	if err != nil {
-		h.failure(w, r, id, err)
+		h.writeMultipartPartFailure(w, r, id, err, commit)
 		return
 	}
 	digest := objectchecksum.Digest{Policy: u.Checksum, Value: part.Object.Checksum}
@@ -233,6 +233,21 @@ func (h *DiskHandler) copyPart(w *replicaResponse, r *http.Request, bucket, key,
 		checksumXML: checksumXMLFor(digest), XMLNS: s3XMLNamespace, ETag: part.Object.ETag,
 		LastModified: part.Object.Modified.Format(time.RFC3339Nano),
 	})
+}
+
+func (h *DiskHandler) writeMultipartPartFailure(w *replicaResponse, r *http.Request, id string, err error, commit objectnode.ReplicaCommit) {
+	if errors.Is(err, objectnode.ErrPartWritesClosed) {
+		if waitErr := h.awaitReplica(r.Context(), func(ctx context.Context) error {
+			return h.config.Store.WaitForReplicaCommit(ctx, commit)
+		}); waitErr != nil {
+			h.failure(w, r, id, waitErr)
+			return
+		}
+		if attempt := r.Header.Get(objectrecovery.MultipartPartAttemptHeader); attempt != "" {
+			w.Header().Set(objectrecovery.RejectedMultipartPartAttemptHeader, attempt)
+		}
+	}
+	h.failure(w, r, id, err)
 }
 
 func (h *DiskHandler) completeMultipart(w *replicaResponse, r *http.Request, bucket, key, uploadID, payload, id string) {

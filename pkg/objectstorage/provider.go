@@ -21,6 +21,7 @@ import (
 
 var (
 	ErrWriteRejected       = errors.New("object storage write was rejected")
+	ErrPartWritesClosed    = errors.New("object storage multipart part writes are closed")
 	ErrDeletionRejected    = errors.New("object storage deletion was rejected")
 	ErrPreconditionFailed  = errors.New("object storage precondition failed")
 	ErrConditionalConflict = errors.New("object storage conditional completion requires a new upload")

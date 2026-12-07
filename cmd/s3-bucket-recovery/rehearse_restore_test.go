@@ -326,7 +326,8 @@ func TestRehearseRestoreCLI(t *testing.T) {
 	}
 	if _, err := file.Spec("", time.Now()); err != nil || file.SnapshotID != id || file.ManifestSHA256 != passed.ManifestSHA256 ||
 		file.Key != mapped || file.Bucket != "target" || file.SHA256 != digest([]byte(data)) ||
-		!file.ExpiresAt.Equal(passed.CompletedAt.Add(2*time.Hour)) || passed.ProbeFile != probe || writes.Load() != 1 {
+		!file.ExpiresAt.Equal(passed.CompletedAt.Add(2*time.Hour)) || passed.ProbeFile != probe ||
+		passed.Version != restoreRehearsalProbeReceiptVersion || passed.ProbeSHA256 == "" || writes.Load() != 1 {
 		t.Fatalf("invalid checked probe or duplicate successful write: %+v, writes=%d, error=%v", file, writes.Load(), err)
 	}
 	var output bytes.Buffer

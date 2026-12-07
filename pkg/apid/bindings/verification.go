@@ -2,6 +2,7 @@ package bindings
 
 import (
 	"encoding/json"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/objectreadprobe"
@@ -18,6 +19,10 @@ func NormalizeVerification(task state.BindingVerificationTask) *api.BindingVerif
 	if task.Pin.Type == api.BindingTypeRestoredObject {
 		result.ObjectStorageMode = api.ObjectStorageRestoredMode
 		result.RestoredObjectFingerprint = task.Pin.RestoredObjectFingerprint
+		if task.StartDeadlineMissed(time.Now()) {
+			result.Reason = "probe_start_deadline_missed"
+			return result
+		}
 	}
 	if !state.AppTaskStatus(task.Status).Terminal() {
 		result.Reason = "probe_pending"

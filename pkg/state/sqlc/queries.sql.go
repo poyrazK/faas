@@ -49555,7 +49555,7 @@ SELECT DISTINCT ON (binding_verification->>'type', binding_verification->>'bindi
  id, binding_verification, deployment_id, deployment_scope, status,
  CASE WHEN octet_length(stdout_tail) <= 4096 THEN stdout_tail ELSE '' END AS stdout,
  (output_truncated OR octet_length(stdout_tail) > 4096) AS truncated,
- exit_code, created_at, finished_at
+ exit_code, created_at, finished_at, start_deadline_at
 FROM app_tasks
 WHERE account_id = $1 AND app_id = $2
  AND binding_verification IS NOT NULL
@@ -49588,6 +49588,7 @@ type ListBindingVerificationTasksRow struct {
 	ExitCode            pgtype.Int4
 	CreatedAt           pgtype.Timestamptz
 	FinishedAt          pgtype.Timestamptz
+	StartDeadlineAt     pgtype.Timestamptz
 }
 
 func (q *Queries) ListBindingVerificationTasks(ctx context.Context, db DBTX, arg ListBindingVerificationTasksParams) ([]ListBindingVerificationTasksRow, error) {
@@ -49618,6 +49619,7 @@ func (q *Queries) ListBindingVerificationTasks(ctx context.Context, db DBTX, arg
 			&i.ExitCode,
 			&i.CreatedAt,
 			&i.FinishedAt,
+			&i.StartDeadlineAt,
 		); err != nil {
 			return nil, err
 		}

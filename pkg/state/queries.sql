@@ -21120,7 +21120,7 @@ SELECT DISTINCT ON (binding_verification->>'type', binding_verification->>'bindi
  id, binding_verification, deployment_id, deployment_scope, status,
  CASE WHEN octet_length(stdout_tail) <= 4096 THEN stdout_tail ELSE '' END AS stdout,
  (output_truncated OR octet_length(stdout_tail) > 4096) AS truncated,
- exit_code, created_at, finished_at
+ exit_code, created_at, finished_at, start_deadline_at
 FROM app_tasks
 WHERE account_id = sqlc.arg(account_id) AND app_id = sqlc.arg(app_id)
  AND binding_verification IS NOT NULL

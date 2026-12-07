@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/objectchecksum"
+	"github.com/onebox-faas/faas/pkg/objectrecovery"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/objectstorageactivity"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -269,6 +270,15 @@ func (h *Handler) forwardMultipartPart(w http.ResponseWriter, r *http.Request, r
 		return
 	}
 	defer h.closeResponseBody(response.Body, req.requestID)
+	if objectrecovery.MultipartPartWritesClosed(response.StatusCode, response.Header, request.OwnedAttemptID) {
+		if err := objectstorageactivity.FinishMultipartPart(transferCtx, h.store, transfers, receipt); err != nil {
+			h.providerError(w, r, req, objectstorage.ErrUnavailable, key)
+			return
+		}
+		safeToSettle = receipt.MultipartPartWriterID == ""
+		writeMultipartPartWritesClosed(w, r, req.requestID)
+		return
+	}
 	if integrity.err != nil && h.writeAWSChunkedError(w, r, req.requestID, integrity.err) {
 		return
 	}
@@ -308,6 +318,10 @@ func (h *Handler) forwardMultipartPart(w http.ResponseWriter, r *http.Request, r
 	w.Header().Set("ETag", etag)
 	writeChecksumHeaders(w.Header(), partDigest(upload, integrity), false)
 	w.WriteHeader(http.StatusOK)
+}
+
+func writeMultipartPartWritesClosed(w http.ResponseWriter, r *http.Request, id string) {
+	writeS3Error(w, http.StatusConflict, objectrecovery.MultipartPartWritesClosedCode, objectrecovery.MultipartPartWritesClosedMessage, r.URL.Path, id)
 }
 
 func (h *Handler) beginMultipartPart(w http.ResponseWriter, r *http.Request, req requestContext, ctx context.Context, upload state.ObjectMultipartUpload, token string, part int32, transfers state.ObjectMultipartTransferStore) bool {

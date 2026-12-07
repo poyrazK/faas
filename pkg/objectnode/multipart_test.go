@@ -102,6 +102,10 @@ func TestMultipartCancellationLimitPreservesCommittedParts(t *testing.T) {
 	if proof, _, err := s.CancelMultipartPart(request); err != nil || proof.Cancelled || proof.ETag != part.Object.ETag {
 		t.Fatalf("previously committed part lost its proof: %+v, %v", proof, err)
 	}
+	if _, err := s.UploadPart(t.Context(), u.Bucket, u.Key, u.ID, 1, strings.NewReader("original"), 8,
+		PutOptions{MultipartPartAttempt: attempt}); !errors.Is(err, ErrReceiptReuse) {
+		t.Fatalf("already published attempt got a definitive negative acknowledgement: %v", err)
+	}
 	completed, err := s.CompleteMultipart(t.Context(), u.Bucket, u.Key, u.ID, completion(part), nil)
 	if err != nil || completed.Size != part.Object.Size {
 		t.Fatalf("could not complete with the committed part: %+v, %v", completed, err)

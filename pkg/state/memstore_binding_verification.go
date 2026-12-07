@@ -67,6 +67,7 @@ func (m *MemStore) listBindingVerificationTasksLocked(accountID, appID string, k
 			Pin: *cloneBindingVerificationPin(task.BindingVerification), DeploymentID: task.DeploymentID,
 			Scope: task.DeploymentScope, Status: string(task.Status), Stdout: output,
 			CreatedAt: task.CreatedAt, FinishedAt: cloneAppTaskTimePtr(task.FinishedAt), OutputTruncated: truncated, ExitCode: exit,
+			StartDeadlineAt: cloneAppTaskTimePtr(task.StartDeadlineAt),
 		})
 	}
 	return items

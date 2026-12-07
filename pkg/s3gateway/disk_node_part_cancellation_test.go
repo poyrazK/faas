@@ -166,3 +166,35 @@ func TestDiskRecoveryPartCancellationRequiresReplicaConfirmation(t *testing.T) {
 		t.Fatal("recovery repeated the cancellation write", head, err)
 	}
 }
+
+func TestDiskPartWritesClosedResponseWaitsForReplica(t *testing.T) {
+	store, h, follower, _, source := replicaDiskFixture(t)
+	ctx := t.Context()
+	u, err := store.CreateMultipart("test-bucket", "key", objectnode.MultipartOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	confirmDiskReplica(t, follower, source)
+	_, commit, err := store.UploadPartWithReplicaCommit(ctx, u.Bucket, u.Key, u.ID, 1, strings.NewReader("part"), 4, objectnode.PutOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt := uuid.NewString()
+	r := httptest.NewRequest(http.MethodPut, "/test-bucket/key", nil).WithContext(ctx)
+	r.Header.Set(objectrecovery.MultipartPartAttemptHeader, attempt)
+	respond := func(request *http.Request) *httptest.ResponseRecorder {
+		output := httptest.NewRecorder()
+		w := &replicaResponse{ResponseWriter: output, handler: h, request: request, id: "test"}
+		h.writeMultipartPartFailure(w, request, "test", objectnode.ErrPartWritesClosed, commit)
+		return output
+	}
+	pending, cancel := context.WithCancel(ctx)
+	cancel()
+	if w := respond(r.WithContext(pending)); w.Code != http.StatusServiceUnavailable || w.Header().Get(objectrecovery.RejectedMultipartPartAttemptHeader) != "" {
+		t.Fatalf("unconfirmed response exposed a definitive rejection: %d %v", w.Code, w.Header())
+	}
+	confirmDiskReplica(t, follower, source)
+	if w := respond(r); !objectrecovery.MultipartPartWritesClosed(w.Code, w.Header(), attempt) || !strings.Contains(w.Body.String(), objectrecovery.MultipartPartWritesClosedCode) {
+		t.Fatalf("confirmed response did not bind the rejected attempt: %d %v %s", w.Code, w.Header(), w.Body)
+	}
+}

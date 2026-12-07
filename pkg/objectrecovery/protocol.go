@@ -3,6 +3,7 @@
 package objectrecovery
 
 import (
+	"net/http"
 	"time"
 
 	"github.com/google/uuid"
@@ -12,11 +13,21 @@ import (
 const Query = "gregale-recovery"
 
 const MultipartPartAttemptHeader = "X-Gregale-Part-Attempt"
+const RejectedMultipartPartAttemptHeader = "X-Gregale-Rejected-Part-Attempt"
+const MultipartPartWritesClosedCode = "MultipartPartWritesClosed"
+const MultipartPartWritesClosedMessage = "This multipart upload reached its cancellation limit. Complete it with its existing parts or abort it and start a new upload."
 const CopySourceIDHeader = "X-Gregale-Copy-Source-ID"
 const CopySourceIDSnapshot = "snapshot"
 const CopyDestinationBucketHeader = "X-Gregale-Copy-Destination-Bucket"
 const CopySourceBucketGenerationHeader = "X-Gregale-Copy-Source-Bucket-Generation"
 const CopyDestinationBucketGenerationHeader = "X-Gregale-Copy-Destination-Bucket-Generation"
+
+// MultipartPartWritesClosed identifies a confirmed rejection of this exact
+// attempt in a response from the owned node.
+func MultipartPartWritesClosed(status int, headers http.Header, attempt string) bool {
+	values := headers.Values(RejectedMultipartPartAttemptHeader)
+	return status == http.StatusConflict && attempt != "" && len(values) == 1 && values[0] == attempt
+}
 
 const (
 	Settle                       = "settle"

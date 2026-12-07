@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/onebox-faas/faas/pkg/objectchecksum"
+	"github.com/onebox-faas/faas/pkg/objectreadprobe/handoff"
 )
 
 const maxRestoreRehearsalReceiptSize = maxRestorePlanSize + maxSnapshotReceiptSize
@@ -46,6 +47,7 @@ func runRestoreRehearsalCheck(ctx context.Context, args []string, output io.Writ
 	addVaultFlags(fs, &vault)
 	planPath := fs.String("from-plan", "", "restore plan the rehearsal must cover")
 	receiptPath := fs.String("receipt", "", "receipt from rehearse-restore --save-receipt")
+	probePath := fs.String("probe", "", "checked probe from the rehearsal, if moved from its recorded path")
 	var policy restoreRehearsalPolicy
 	fs.DurationVar(&policy.maxAge, "max-age", 0, "maximum age of the rehearsal evidence (required)")
 	fs.DurationVar(&policy.maxDuration, "max-duration", 0, "maximum restore and verification time (required)")
@@ -72,7 +74,7 @@ func runRestoreRehearsalCheck(ctx context.Context, args []string, output io.Writ
 		CheckedAt: time.Now().UTC(), MaxAge: policy.maxAge.String(),
 		MaxDuration: policy.maxDuration.String(), MaxRecoveryPointAge: policy.maxRecoveryPointAge.String(),
 	}
-	code, err := checkRestoreRehearsal(*planPath, *receiptPath, snapshotBucketScope(primary, vault), policy, &report)
+	code, err := checkRestoreRehearsal(*planPath, *receiptPath, *probePath, primary, vault, policy, &report)
 	report.Code, report.Passed = code, err == nil
 	if err != nil {
 		report.Detail = err.Error()
@@ -80,7 +82,7 @@ func runRestoreRehearsalCheck(ctx context.Context, args []string, output io.Writ
 	return errors.Join(err, json.NewEncoder(output).Encode(report))
 }
 
-func checkRestoreRehearsal(planPath, receiptPath, bucketScope string, policy restoreRehearsalPolicy, report *restoreRehearsalCheckReport) (string, error) {
+func checkRestoreRehearsal(planPath, receiptPath, probePath string, primary, vault bucket, policy restoreRehearsalPolicy, report *restoreRehearsalCheckReport) (string, error) {
 	plan, err := readRestorePlan(planPath)
 	if errors.Is(err, os.ErrNotExist) {
 		return "restore_plan_missing", err
@@ -89,6 +91,7 @@ func checkRestoreRehearsal(planPath, receiptPath, bucketScope string, policy res
 		return "restore_plan_invalid", err
 	}
 	report.SnapshotID = plan.SnapshotID
+	bucketScope := snapshotBucketScope(primary, vault)
 	if plan.BucketScopeSHA256 != bucketScope {
 		return "restore_rehearsal_receipt_mismatch", errors.New("restore plan belongs to a different vault or rehearsal bucket")
 	}
@@ -122,7 +125,51 @@ func checkRestoreRehearsal(planPath, receiptPath, bucketScope string, policy res
 		return "restore_rehearsal_receipt_invalid", errors.New("receipt verification counts differ from the expected counts")
 	}
 
-	return checkRestoreRehearsalPolicy(receipt, policy, report)
+	code, err := checkRestoreRehearsalPolicy(receipt, policy, report)
+	if err != nil || receipt.ProbeFile == "" && probePath == "" {
+		return code, err
+	}
+	return checkRehearsalProbe(receipt, probePath, primary, selection)
+}
+
+func checkRehearsalProbe(receipt restoreRehearsalReport, path string, primary bucket, selection restoreSelection) (string, error) {
+	if receipt.ProbeFile == "" {
+		return "restore_rehearsal_probe_mismatch", errors.New("the rehearsal receipt does not record a requested probe")
+	}
+	if path == "" {
+		path = receipt.ProbeFile
+	}
+	body, err := readSnapshotFile(path, "rehearsal probe", handoff.MaxFileBytes)
+	if errors.Is(err, os.ErrNotExist) {
+		return "restore_rehearsal_probe_missing", err
+	}
+	if err != nil {
+		return "restore_rehearsal_probe_invalid", err
+	}
+	if receipt.ProbeSHA256 != "" {
+		if digest(body) != receipt.ProbeSHA256 {
+			return "restore_rehearsal_probe_mismatch", errors.New("rehearsal probe checksum differs from the receipt")
+		}
+		return "restore_rehearsal_passed", nil
+	}
+
+	// Older receipts recorded the probe path without its file checksum. Validate
+	// the handoff at rehearsal completion so an expired live probe can still be
+	// evidence that the rehearsal published its requested file.
+	var probe handoff.File
+	if !utf8.Valid(body) || json.Unmarshal(body, &probe) != nil {
+		return "restore_rehearsal_probe_invalid", errors.New("invalid rehearsal probe file")
+	}
+	if _, err := probe.Spec("", receipt.CompletedAt); err != nil {
+		return "restore_rehearsal_probe_invalid", err
+	}
+	destination := bucket{endpoint: probe.Endpoint, region: probe.Region, name: probe.Bucket}
+	selected := slices.ContainsFunc(receipt.Keys, func(key string) bool { return selection.destinationKey(key) == probe.Key })
+	if probe.SnapshotID != receipt.SnapshotID || probe.ManifestSHA256 != receipt.ManifestSHA256 || !probe.VerifiedAt.Equal(receipt.CompletedAt) ||
+		snapshotBucketScope(destination) != snapshotBucketScope(primary) || !selected {
+		return "restore_rehearsal_probe_mismatch", errors.New("rehearsal probe differs from the verified snapshot or destination selection")
+	}
+	return "restore_rehearsal_passed", nil
 }
 
 func checkRestoreRehearsalPolicy(receipt restoreRehearsalReport, policy restoreRehearsalPolicy, report *restoreRehearsalCheckReport) (string, error) {
@@ -175,13 +222,18 @@ func readRestoreRehearsalReceipt(path string) (restoreRehearsalReport, error) {
 	if err := json.Unmarshal(body, &receipt); err != nil {
 		return receipt, fmt.Errorf("decode restore rehearsal receipt: %w", err)
 	}
-	if receipt.Version != restoreRehearsalReceiptVersion || !validSnapshotID(receipt.SnapshotID) {
+	probeReceipt := receipt.Version == restoreRehearsalProbeReceiptVersion
+	if receipt.Version != restoreRehearsalReceiptVersion && !probeReceipt || !validSnapshotID(receipt.SnapshotID) {
 		return receipt, errors.New("invalid restore rehearsal receipt version or snapshot identity")
 	}
 	for _, checksum := range []string{receipt.BucketScopeSHA256, receipt.ManifestSHA256, receipt.SelectionSHA256} {
 		if !objectchecksum.ValidPart("SHA256", checksum) {
 			return receipt, errors.New("invalid SHA-256 value in restore rehearsal receipt")
 		}
+	}
+	if probeReceipt && receipt.Passed && receipt.ProbeSHA256 == "" ||
+		receipt.ProbeSHA256 != "" && (!probeReceipt || receipt.ProbeFile == "" || !objectchecksum.ValidPart("SHA256", receipt.ProbeSHA256)) {
+		return receipt, errors.New("invalid rehearsal probe identity in receipt")
 	}
 	if receipt.StartedAt.IsZero() || receipt.CompletedAt.IsZero() || receipt.CompletedAt.Before(receipt.StartedAt) ||
 		receipt.DurationMilliseconds != receipt.CompletedAt.Sub(receipt.StartedAt).Milliseconds() {

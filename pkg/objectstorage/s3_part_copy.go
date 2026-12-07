@@ -77,6 +77,11 @@ func (p *S3) copyMultipartPart(ctx context.Context, sourceBucket, bucket string,
 		}
 	})
 	if err != nil {
+		var response *smithyhttp.ResponseError
+		if p.ownedNodeReceipts && errors.As(err, &response) && response.Response != nil && response.Response.Response != nil &&
+			objectrecovery.MultipartPartWritesClosed(response.HTTPStatusCode(), response.Response.Header, r.OwnedAttemptID) {
+			return CopyObjectResult{}, errors.Join(ErrWriteRejected, ErrPartWritesClosed)
+		}
 		return CopyObjectResult{}, trackedCopyError(err)
 	}
 	if out == nil || out.CopyPartResult == nil || !validUploadETag(aws.ToString(out.CopyPartResult.ETag)) {

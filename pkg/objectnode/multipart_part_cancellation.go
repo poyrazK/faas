@@ -74,6 +74,27 @@ func (u *MultipartUpload) storeCancelledPartAttempts() {
 	u.Headers[cancelledPartAttemptRecordPrefix+base64.RawURLEncoding.EncodeToString(data)] = nil
 }
 
+func (s *Store) closedMultipartPartLocked(u MultipartUpload, number int32, attempt string, commit *ReplicaCommit) error {
+	if err := s.servingError(); err != nil {
+		return err
+	}
+	if err := s.requireCatalogIndex(); err != nil {
+		return err
+	}
+	if attempt != "" {
+		part, err := s.readPart(u.ID, number)
+		if err != nil && !errors.Is(err, ErrInvalidPart) {
+			return err
+		}
+		if err == nil && part.Object.Headers.Get(objectrecovery.MultipartPartAttemptHeader) == attempt {
+			// The recovery lookup can still prove this already-published write.
+			return ErrReceiptReuse
+		}
+	}
+	s.captureReplicaSnapshotLocked(commit)
+	return ErrPartWritesClosed
+}
+
 // CancelMultipartPart serializes with part publication. If the write won,
 // return its exact proof. Otherwise the session record prevents the same
 // attempt from publishing even if its request is still streaming.

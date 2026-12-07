@@ -147,6 +147,64 @@ func TestDurableVerificationRunsApprovedRestoredObjectRead(t *testing.T) {
 	}
 }
 
+func TestDurableVerificationReplacesExpiredQueuedRestoredProbe(t *testing.T) {
+	e, app, _, candidate := apidserver.PromotionFixture(t)
+	apidserver.ReadyObjectStorageVerificationBinding(t, e, app, "default", "read")
+	spec := objectreadprobe.Spec{Prefix: "ASSETS", Endpoint: "https://s3.gregale.dev", Region: "us-east-1",
+		Bucket: "assets", Key: "restored/report.json", SHA256: base64.StdEncoding.EncodeToString(make([]byte, 32))}
+	expires := time.Now().Add(time.Minute).Truncate(time.Second)
+	base := "/v1/apps/" + app.Slug + "/bindings"
+	policy := api.SetBindingReleasePolicyRequest{Mode: "enforce", ExpectedRevision: new(int64),
+		ObjectStorageRequirements: map[string]string{spec.Prefix: api.RestoredObjectPolicy(spec, expires)}}
+	if response := e.Do(t, http.MethodPut, base+"/release-policy-with-object-storage", policy, nil); response.Code != http.StatusOK {
+		t.Fatalf("policy: %d %s", response.Code, response.Body.String())
+	}
+	apidserver.CompletePromotionProbe(t, e, app, candidate, apidserver.PassedPostgresVerification)
+	probes := map[string]api.RestoredObjectProbe{spec.Prefix: {
+		Endpoint: spec.Endpoint, Region: spec.Region, Bucket: spec.Bucket, Key: spec.Key, SHA256: spec.SHA256, ExpiresAt: expires,
+	}}
+	path := base + "/verification-runs"
+	admit := func(ttl int) (api.BindingVerificationRun, api.BindingVerificationRunStep) {
+		t.Helper()
+		response := e.Do(t, http.MethodPost, path+"/review", api.ReviewBindingVerificationRequest{DeploymentID: candidate.ID, ObjectStorageProbes: probes}, nil)
+		var review api.BindingVerificationReview
+		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &review) != nil || !review.Ready {
+			t.Fatalf("review: %d %s", response.Code, response.Body.String())
+		}
+		index := slices.IndexFunc(review.Plan, func(step api.BindingVerificationPlanStep) bool {
+			return step.ProbeMode == api.ObjectStorageRestoredMode && step.Action == "probe"
+		})
+		if index < 0 {
+			t.Fatalf("expected a fresh restored-object probe: %+v", review.Plan)
+		}
+		request := api.CreateBindingVerificationRunRequest{ID: uuid.NewString(), DeploymentID: candidate.ID,
+			ReviewDigest: review.ReviewDigest, TTLSeconds: ttl, ObjectStorageProbes: probes}
+		response = e.Do(t, http.MethodPost, path, request, nil)
+		var run api.BindingVerificationRun
+		if response.Code != http.StatusCreated || json.Unmarshal(response.Body.Bytes(), &run) != nil {
+			t.Fatalf("create: %d %s", response.Code, response.Body.String())
+		}
+		response = e.Do(t, http.MethodPost, path+"/"+run.ID+"/steps/"+strconv.Itoa(index)+"/admit", nil, nil)
+		var step api.BindingVerificationRunStep
+		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &step) != nil || !step.Owned || step.ResourceID == "" {
+			t.Fatalf("admit: %d %s", response.Code, response.Body.String())
+		}
+		return run, step
+	}
+	first, expired := admit(2)
+	select {
+	case <-time.After(time.Until(first.ExpiresAt.Add(time.Millisecond))):
+	case <-t.Context().Done():
+		t.Fatal(t.Context().Err())
+	}
+	// Leave the original task queued. The planner and admission guard must
+	// exclude it before any scheduler has marked it cancelled.
+	_, replacement := admit(30)
+	if replacement.ResourceID == expired.ResourceID {
+		t.Fatal("the new run attached to the expired probe")
+	}
+}
+
 // Promotion uses the real clock; the inventory fixture's future timestamps
 // must not qualify fresh evidence at the traffic boundary.
 func completeStorageReleaseProbe(t *testing.T, e apidserver.TestEnv, taskID, output string) {

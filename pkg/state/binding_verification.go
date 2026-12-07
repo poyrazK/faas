@@ -10,6 +10,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/lazyregexp"
 	"github.com/onebox-faas/faas/pkg/objectreadprobe"
+	"github.com/onebox-faas/faas/pkg/workpolicy"
 )
 
 // BindingVerificationPin is server-selected metadata atomically admitted with
@@ -34,8 +35,13 @@ type BindingVerificationTask struct {
 	DeploymentID, Scope, Status, Stdout string
 	CreatedAt                           time.Time
 	FinishedAt                          *time.Time
+	StartDeadlineAt                     *time.Time
 	OutputTruncated                     bool
 	ExitCode                            *int
+}
+
+func (t BindingVerificationTask) StartDeadlineMissed(now time.Time) bool {
+	return (t.Status == string(AppTaskQueued) || t.Status == string(AppTaskRestoring)) && workpolicy.DeadlineMissed(t.StartDeadlineAt, now)
 }
 
 type BindingVerificationStore interface {

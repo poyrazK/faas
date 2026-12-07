@@ -49,6 +49,24 @@ func TestCheckRestoreRehearsalCLI(t *testing.T) {
 			},
 		},
 	}
+	probePath := filepath.Join(dir, "published-probe.json")
+	movedProbePath := filepath.Join(dir, "moved-probe.json")
+	wrongProbePath := filepath.Join(dir, "wrong-probe.json")
+	probeBody, err := checkedRestoreProbeBody(primary, restoreVerificationReceipt{
+		SnapshotID: manifest.ID, ManifestSHA256: manifest.manifestSHA256, VerifiedAt: completedAt,
+		Probe: &restoreReceiptProbe{OriginalKey: keys[0], DestinationKey: destinationPrefix + "monthly.csv", SHA256: digest([]byte("probe payload")), Bytes: 13},
+	}, completedAt.Add(time.Hour), completedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{probePath, movedProbePath} {
+		if err := os.WriteFile(path, probeBody, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(wrongProbePath, append(slices.Clone(probeBody), '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
 	writeReceipt := func(t *testing.T, edit func(map[string]any)) string {
 		t.Helper()
 		body, err := json.Marshal(valid)
@@ -80,6 +98,31 @@ func TestCheckRestoreRehearsalCLI(t *testing.T) {
 		missing    bool
 	}{
 		{name: "current-object recovery point", code: "restore_rehearsal_passed"},
+		{name: "receipt visible before requested probe", code: "restore_rehearsal_probe_missing", edit: func(f map[string]any) {
+			f["version"] = restoreRehearsalProbeReceiptVersion
+			f["probe_file"], f["probe_sha256"] = filepath.Join(dir, "not-yet-published.json"), digest(probeBody)
+		}},
+		{name: "matching probe at recorded path", code: "restore_rehearsal_passed", edit: func(f map[string]any) {
+			f["version"] = restoreRehearsalProbeReceiptVersion
+			f["probe_file"], f["probe_sha256"] = probePath, digest(probeBody)
+		}},
+		{name: "matching probe moved to artifact directory", code: "restore_rehearsal_passed", options: []string{"--probe", movedProbePath}, edit: func(f map[string]any) {
+			f["version"] = restoreRehearsalProbeReceiptVersion
+			f["probe_file"], f["probe_sha256"] = filepath.Join(dir, "former-location.json"), digest(probeBody)
+		}},
+		{name: "probe path contains a different file", code: "restore_rehearsal_probe_mismatch", edit: func(f map[string]any) {
+			f["version"] = restoreRehearsalProbeReceiptVersion
+			f["probe_file"], f["probe_sha256"] = wrongProbePath, digest(probeBody)
+		}},
+		{name: "passing version-two receipt lacks probe identity", code: "restore_rehearsal_receipt_invalid", edit: func(f map[string]any) {
+			f["version"], f["probe_file"] = restoreRehearsalProbeReceiptVersion, probePath
+		}},
+		{name: "legacy receipt with matching probe", code: "restore_rehearsal_passed", edit: func(f map[string]any) {
+			f["probe_file"] = probePath
+		}},
+		{name: "legacy receipt with missing probe", code: "restore_rehearsal_probe_missing", edit: func(f map[string]any) {
+			f["probe_file"] = filepath.Join(dir, "not-yet-published.json")
+		}},
 		{name: "equal duration and recovery point limits", code: "restore_rehearsal_passed",
 			options: []string{"--max-duration", "2m", "--max-recovery-point-age", "3h"}},
 		{name: "historical receipt with only a cutoff", code: "restore_rehearsal_passed", edit: func(f map[string]any) {

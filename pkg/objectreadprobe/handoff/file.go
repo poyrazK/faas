@@ -17,7 +17,7 @@ import (
 
 const (
 	Version      = 1
-	maxFileBytes = 16 << 10
+	MaxFileBytes = 16 << 10
 )
 
 type File struct {
@@ -61,7 +61,7 @@ func ReadFile(path string) (File, error) {
 	if err != nil {
 		return result, err
 	}
-	if !info.Mode().IsRegular() || info.Size() > maxFileBytes {
+	if !info.Mode().IsRegular() || info.Size() > MaxFileBytes {
 		return result, errors.New("restore probe file must be a regular file within 16 KiB")
 	}
 	file, err := os.Open(path)
@@ -76,11 +76,11 @@ func ReadFile(path string) (File, error) {
 	if !os.SameFile(info, opened) {
 		return result, errors.New("restore probe file changed while opening it")
 	}
-	body, err := io.ReadAll(io.LimitReader(file, maxFileBytes+1))
+	body, err := io.ReadAll(io.LimitReader(file, MaxFileBytes+1))
 	if err != nil {
 		return result, err
 	}
-	if len(body) > maxFileBytes || !utf8.Valid(body) {
+	if len(body) > MaxFileBytes || !utf8.Valid(body) {
 		return result, errors.New("restore probe file must be valid UTF-8 within 16 KiB")
 	}
 	if err := json.Unmarshal(body, &result); err != nil {

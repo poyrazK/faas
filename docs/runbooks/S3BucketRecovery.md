@@ -652,6 +652,11 @@ the rehearsal exits nonzero and the receipt records a failed verdict.
 Use a saved rehearsal receipt and its restore plan from a trusted artifact
 store. Pass the vault and rehearsal bucket settings from the original run.
 The check runs offline and needs no S3 credentials.
+When the rehearsal requested a live-read probe, the check also requires that
+probe file. Use `--probe PATH` if the file moved when you collected the
+artifacts. The receipt records the checksum of the published probe so an
+interrupted rehearsal cannot pass before the probe exists. Use a checker from
+the same release as the rehearsal tool for receipts that record a probe checksum.
 
 ```sh
 ./s3-bucket-recovery check-restore-rehearsal \

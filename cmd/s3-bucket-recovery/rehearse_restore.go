@@ -16,7 +16,10 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-const restoreRehearsalReceiptVersion = 1
+const (
+	restoreRehearsalReceiptVersion      = 1
+	restoreRehearsalProbeReceiptVersion = 2
+)
 
 type restoreRehearsalOptions struct {
 	execute                  bool
@@ -41,6 +44,7 @@ type restoreRehearsalReport struct {
 	MaxDuration       string    `json:"max_duration,omitempty"`
 	ExtraKeysChecked  bool      `json:"extra_keys_checked"`
 	ProbeFile         string    `json:"probe_file,omitempty"`
+	ProbeSHA256       string    `json:"probe_sha256,omitempty"`
 }
 
 func runRestoreRehearsal(ctx context.Context, args []string, output io.Writer) error {
@@ -264,7 +268,9 @@ func saveRestoreRehearsal(primary bucket, options restoreRehearsalOptions, repor
 			rehearsalErr = report.failProbe(err)
 		} else {
 			defer func() { _ = os.Remove(stagedProbe) }()
-			report.ProbeFile = options.probePath
+			// A version-1 checker would accept this receipt without the probe.
+			report.Version = restoreRehearsalProbeReceiptVersion
+			report.ProbeFile, report.ProbeSHA256 = options.probePath, digest(body)
 		}
 	}
 	report.Passed = rehearsalErr == nil
@@ -277,11 +283,12 @@ func saveRestoreRehearsal(primary bucket, options restoreRehearsalOptions, repor
 		err = linkRehearsalOutput(stagedReceipt, options.receipt)
 	}
 	if err != nil {
-		report.Code, report.Passed, report.ProbeFile = "receipt_save_failed", false, ""
+		report.Code, report.Passed = "receipt_save_failed", false
+		report.ProbeFile, report.ProbeSHA256 = "", ""
 		return errors.Join(rehearsalErr, fmt.Errorf("save rehearsal receipt: %w", err))
 	}
-	// A downstream release can use the probe independently. Publish it only
-	// after the rehearsal receipt has reached disk.
+	// The checker requires the exact probe named by the receipt. Publishing it
+	// commits the evidence pair after the receipt has reached disk.
 	if stagedProbe != "" {
 		if err := linkRehearsalOutput(stagedProbe, options.probePath); err != nil {
 			rehearsalErr = report.failProbe(err)
@@ -297,7 +304,8 @@ func saveRestoreRehearsal(primary bucket, options restoreRehearsalOptions, repor
 
 func (report *restoreRehearsalReport) failProbe(err error) error {
 	err = fmt.Errorf("save rehearsal probe: %w", err)
-	report.Code, report.Passed, report.ProbeFile, report.Detail = "probe_save_failed", false, "", err.Error()
+	report.Code, report.Passed, report.Detail = "probe_save_failed", false, err.Error()
+	report.ProbeFile, report.ProbeSHA256 = "", ""
 	return err
 }
 

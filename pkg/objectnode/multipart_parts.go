@@ -141,6 +141,9 @@ func (s *Store) uploadPart(ctx context.Context, bucket, key, id string, number i
 	if err == nil && options.ObjectCopySource != nil {
 		err = s.checkCopyBucketsLocked(bucketRecord{Name: bucket, Generation: u.Generation}, *options.ObjectCopySource)
 	}
+	if err == nil && u.PartWritesClosed && time.Now().Before(u.ExpiresAt) {
+		err = s.closedMultipartPartLocked(u, number, options.MultipartPartAttempt, commit)
+	}
 	s.mu.RUnlock()
 	if err != nil {
 		return MultipartPart{}, err
@@ -150,9 +153,6 @@ func (s *Store) uploadPart(ctx context.Context, bucket, key, id string, number i
 	}
 	if _, cancelled := u.CancelledPartAttempts[options.MultipartPartAttempt]; cancelled {
 		return MultipartPart{}, ErrReceiptReuse
-	}
-	if u.PartWritesClosed {
-		return MultipartPart{}, ErrPartWritesClosed
 	}
 	if !u.Checksum.Empty() && (options.ChecksumAlgorithm != u.Checksum.Algorithm || options.Checksum == "" && options.MultipartCopySource == nil) {
 		return MultipartPart{}, ErrInvalid
@@ -204,11 +204,11 @@ func (s *Store) uploadPart(ctx context.Context, bucket, key, id string, number i
 			return MultipartPart{}, err
 		}
 	}
+	if current.PartWritesClosed {
+		return MultipartPart{}, s.closedMultipartPartLocked(current, number, options.MultipartPartAttempt, commit)
+	}
 	if _, cancelled := current.CancelledPartAttempts[options.MultipartPartAttempt]; cancelled {
 		return MultipartPart{}, ErrReceiptReuse
-	}
-	if current.PartWritesClosed {
-		return MultipartPart{}, ErrPartWritesClosed
 	}
 	previous, err := s.partForUpload(current, number, size)
 	if err != nil {
