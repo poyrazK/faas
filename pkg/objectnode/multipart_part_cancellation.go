@@ -1,22 +1,63 @@
 package objectnode
 
 import (
+	"encoding/base64"
+	"encoding/binary"
 	"errors"
+	"maps"
+	"slices"
+	"strings"
 
+	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/objectrecovery"
 )
 
-func validCancelledPartAttempts(u MultipartUpload) bool {
-	if len(u.CancelledPartAttempts) > api.MaxMultipartParts {
-		return false
-	}
-	for attempt, part := range u.CancelledPartAttempts {
-		if !objectrecovery.ValidPartAttempt(attempt) || part < 1 || part > api.MaxMultipartParts {
+// Like completed part layouts, cancellation fences use nil-valued entries in
+// the sealed header map so version-1 followers can still replay the session.
+const cancelledPartAttemptRecordPrefix = "X-Gregale-Cancelled-Part-Attempt-V1-"
+const cancelledPartAttemptBytes = 18 // UUID followed by a big-endian uint16 part number.
+
+func (u *MultipartUpload) loadCancelledPartAttempts() bool {
+	for name, values := range u.Headers {
+		field, found := strings.CutPrefix(name, cancelledPartAttemptRecordPrefix)
+		if !found {
+			continue
+		}
+		if values != nil || len(u.CancelledPartAttempts) != 0 ||
+			len(field) > base64.RawURLEncoding.EncodedLen(api.MaxMultipartParts*cancelledPartAttemptBytes) {
 			return false
+		}
+		data, err := base64.RawURLEncoding.Strict().DecodeString(field)
+		if err != nil || len(data) == 0 || len(data)%cancelledPartAttemptBytes != 0 {
+			return false
+		}
+		u.CancelledPartAttempts = make(map[string]int32, len(data)/cancelledPartAttemptBytes)
+		for record := range slices.Chunk(data, cancelledPartAttemptBytes) {
+			attempt := uuid.UUID(record[:16]).String()
+			part := int32(binary.BigEndian.Uint16(record[16:]))
+			if !objectrecovery.ValidPartAttempt(attempt) || part < 1 || part > api.MaxMultipartParts || u.CancelledPartAttempts[attempt] != 0 {
+				return false
+			}
+			u.CancelledPartAttempts[attempt] = part
 		}
 	}
 	return true
+}
+
+func (u *MultipartUpload) storeCancelledPartAttempts() {
+	for name := range u.Headers {
+		if strings.HasPrefix(name, cancelledPartAttemptRecordPrefix) {
+			delete(u.Headers, name)
+		}
+	}
+	data := make([]byte, 0, len(u.CancelledPartAttempts)*cancelledPartAttemptBytes)
+	for _, attempt := range slices.Sorted(maps.Keys(u.CancelledPartAttempts)) {
+		id := uuid.MustParse(attempt) // Attempts were validated on insertion or load.
+		data = append(data, id[:]...)
+		data = binary.BigEndian.AppendUint16(data, uint16(u.CancelledPartAttempts[attempt]))
+	}
+	u.Headers[cancelledPartAttemptRecordPrefix+base64.RawURLEncoding.EncodeToString(data)] = nil
 }
 
 // CancelMultipartPart serializes with part publication. If the write won,
@@ -60,6 +101,7 @@ func (s *Store) CancelMultipartPart(request objectrecovery.MultipartPartCancella
 			u.CancelledPartAttempts = make(map[string]int32)
 		}
 		u.CancelledPartAttempts[request.AttemptID] = request.PartNumber
+		u.storeCancelledPartAttempts()
 		if err := s.writeMultipart(u); err != nil {
 			return zero, ReplicaCommit{}, err
 		}

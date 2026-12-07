@@ -140,7 +140,7 @@ func replicationMetadata(path string, data []byte) (*ReplicationBlob, error) {
 		return nil, nil
 	case len(p) == 3 && p[0] == "multipart" && p[2] == "session.json":
 		var u MultipartUpload
-		if decodeBackupRecord(data, &u) != nil || u.Version != 1 || u.ID != p[1] || !validReceiptID(u.ReceiptID) || u.ID != objectmultipart.NativeUploadID(u.ReceiptID) || u.Seal != sealMultipart(u).Seal || !validMultipartSettlement(u) || !validCancelledPartAttempts(u) {
+		if decodeBackupRecord(data, &u) != nil || u.Version != 1 || u.ID != p[1] || !validReceiptID(u.ReceiptID) || u.ID != objectmultipart.NativeUploadID(u.ReceiptID) || u.Seal != sealMultipart(u).Seal || !validMultipartSettlement(u) || !u.loadCancelledPartAttempts() {
 			return nil, ErrCorrupt
 		}
 		if !ValidBucket(u.Bucket) || !validReceiptID(u.Generation) || !validKey(u.Key) || u.CreatedAt.IsZero() || !u.ExpiresAt.After(u.CreatedAt) || !u.Checksum.Valid() || u.MaxBytes < 1 || u.MaxBytes > api.MaxObjectUploadBytes || u.Headers.Get(MultipartMetadataHeader) != u.ReceiptID {
@@ -161,7 +161,7 @@ func replicationMetadata(path string, data []byte) (*ReplicationBlob, error) {
 		return nil, nil
 	case len(p) == 2 && p[0] == "receipts":
 		var r writeReceipt
-		if decodeBackupRecord(data, &r) != nil || r.Version != 1 || r.ID+".json" != p[1] || r.Seal != sealReceipt(r).Seal || r.RequestHash != receiptRequestHash(r) || !ValidBucket(r.Bucket) || !validReceiptID(r.Generation) || !validReplicationObject(r.Object) || r.Kind != "" && r.Kind != "multipart" || r.Kind == "multipart" && !validScrubFindingID(r.ManifestHash) || r.Status != receiptCommitting && r.Status != ReceiptCommitted && r.Status != ReceiptRejected || !validReceiptSettlement(r) {
+		if decodeBackupRecord(data, &r) != nil || r.Version != 1 || r.ID+".json" != p[1] || r.Seal != sealReceipt(r).Seal || r.RequestHash != receiptRequestHash(r) || !ValidBucket(r.Bucket) || !validReceiptID(r.Generation) || !r.Object.loadCompletedParts() || !validReplicationObject(r.Object) || r.Kind != "" && r.Kind != "multipart" || r.Kind == "multipart" && !validScrubFindingID(r.ManifestHash) || r.Status != receiptCommitting && r.Status != ReceiptCommitted && r.Status != ReceiptRejected || !validReceiptSettlement(r) {
 			return nil, ErrCorrupt
 		}
 		if r.Status != receiptCommitting {
@@ -188,7 +188,7 @@ func replicationMetadata(path string, data []byte) (*ReplicationBlob, error) {
 	default:
 		return nil, ErrInvalid
 	}
-	if !validReplicationObject(o) {
+	if !o.loadCompletedParts() || !validReplicationObject(o) {
 		return nil, ErrCorrupt
 	}
 	return &ReplicationBlob{Path: blobPath, Size: o.Size, SHA256: o.SHA256}, nil

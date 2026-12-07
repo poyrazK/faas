@@ -51,7 +51,7 @@ type MultipartUpload struct {
 	Completion            *objectmultipart.Manifest `json:"completion,omitempty"`
 	Seal                  string                    `json:"seal"`
 	SettledAt             *time.Time                `json:"settled_at,omitempty"`
-	CancelledPartAttempts map[string]int32          `json:"cancelled_part_attempts,omitempty"`
+	CancelledPartAttempts map[string]int32          `json:"-"`
 }
 
 func (s *Store) multipartPath(id string) string { return filepath.Join(s.root, "multipart", id) }
@@ -73,7 +73,7 @@ func (s *Store) readMultipart(id string) (MultipartUpload, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return u, ErrNoUpload
 	}
-	if err != nil || u.Version != 1 || u.ID != id || !validReceiptID(u.ReceiptID) || objectmultipart.NativeUploadID(u.ReceiptID) != id || !ValidBucket(u.Bucket) || !validReceiptID(u.Generation) || !validKey(u.Key) || u.CreatedAt.IsZero() || !u.ExpiresAt.After(u.CreatedAt) || !u.Checksum.Valid() || u.MaxBytes < 1 || u.MaxBytes > api.MaxObjectUploadBytes || u.Headers.Get(MultipartMetadataHeader) != u.ReceiptID || u.Seal != sealMultipart(u).Seal || !validMultipartSettlement(u) || !validCancelledPartAttempts(u) {
+	if err != nil || u.Version != 1 || u.ID != id || !validReceiptID(u.ReceiptID) || objectmultipart.NativeUploadID(u.ReceiptID) != id || !ValidBucket(u.Bucket) || !validReceiptID(u.Generation) || !validKey(u.Key) || u.CreatedAt.IsZero() || !u.ExpiresAt.After(u.CreatedAt) || !u.Checksum.Valid() || u.MaxBytes < 1 || u.MaxBytes > api.MaxObjectUploadBytes || u.Headers.Get(MultipartMetadataHeader) != u.ReceiptID || u.Seal != sealMultipart(u).Seal || !validMultipartSettlement(u) || !u.loadCancelledPartAttempts() {
 		return u, ErrCorrupt
 	}
 	switch u.Status {

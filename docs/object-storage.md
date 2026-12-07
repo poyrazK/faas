@@ -264,7 +264,8 @@ gregale bucket sync apply pull.json --confirm --parallel 4 --progress plain
 
 The plan records object sizes and ETags. It marks existing regular files as
 `already_present` and flags unsafe paths, file and directory
-collisions, and objects without a strong ETag as `blocked`. Apply creates
+collisions, and objects without a strong ETag as `blocked`. Case and Unicode
+normalization aliases count as collisions for portability. Apply creates
 missing directories and skips these entries. It uses a signed conditional
 GET on buckets that support verified reads, then publishes each complete file
 atomically. A changed or removed object, or a local file that appears after

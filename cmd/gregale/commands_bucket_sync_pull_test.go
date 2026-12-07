@@ -164,7 +164,11 @@ func TestBucketSyncPullRejectsUnsafePaths(t *testing.T) {
 	if err := os.Symlink(t.TempDir(), filepath.Join(destination, "symlink")); err != nil {
 		t.Fatal(err)
 	}
-	keys := []string{"reports/../outside", "reports/", "reports/tree", "reports/tree/leaf", "reports/symlink/file", "reports/one", "reports/unpinned"}
+	keys := []string{
+		"reports/../outside", "reports/", "reports/tree", "reports/Tree/leaf", "reports/symlink/file",
+		"reports/Report.txt", "reports/report.txt", "reports/café.txt", "reports/cafe\u0301.txt",
+		"reports/one", "reports/unpinned",
+	}
 	page := api.BucketObjectPage{Items: []api.BucketObject{}}
 	for _, key := range keys {
 		page.Items = append(page.Items, api.BucketObject{Key: key, SizeBytes: 2, ETag: `"etag"`})

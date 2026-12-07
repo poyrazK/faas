@@ -120,7 +120,7 @@ func (s *Store) readReceipt(id string) (writeReceipt, error) {
 		return r, ErrCorrupt
 	}
 	sha, err := hex.DecodeString(r.Object.SHA256)
-	if err != nil || len(sha) != sha256.Size || !validObjectETag(r.Object) || !validCompletedParts(r.Object) {
+	if err != nil || len(sha) != sha256.Size || !validObjectETag(r.Object) || !r.Object.loadCompletedParts() {
 		return r, ErrCorrupt
 	}
 	return r, nil

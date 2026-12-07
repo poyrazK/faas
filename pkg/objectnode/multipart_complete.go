@@ -339,6 +339,14 @@ func (s *Store) completeMultipart(ctx context.Context, bucket, key, id string, r
 	for i, part := range parts {
 		o.CompletedParts[i] = objectchecksum.Part{Number: part.Number, Size: part.Object.Size, Value: u.Completion.Parts[i].Checksum}
 	}
+	for name := range o.Headers {
+		if strings.HasPrefix(name, cancelledPartAttemptRecordPrefix) {
+			delete(o.Headers, name)
+		}
+	}
+	if err := o.storeCompletedParts(); err != nil {
+		return Object{}, err
+	}
 	prepared, err := s.prepareReplay(ctx, stage, o)
 	if err != nil {
 		return Object{}, err

@@ -38,7 +38,7 @@ type Object struct {
 	Checksum          string                `json:"checksum,omitempty"`
 	ChecksumType      string                `json:"checksum_type,omitempty"`
 	MultipartParts    int                   `json:"multipart_parts,omitempty"`
-	CompletedParts    []objectchecksum.Part `json:"completed_parts,omitempty"`
+	CompletedParts    []objectchecksum.Part `json:"-"`
 }
 
 // ObjectCopySource binds a pinned source file to both bucket generations.
@@ -79,7 +79,7 @@ func readObject(dir string) (Object, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return o, ErrNoObject
 	}
-	if err != nil || o.Version != 1 || uuid.Validate(o.ID) != nil || !validKey(o.Key) || nameHash(o.Key) != filepath.Base(dir) || o.Size < 0 || len(o.SHA256) != 64 || !validObjectETag(o) || !validCompletedParts(o) || o.Modified.IsZero() {
+	if err != nil || o.Version != 1 || uuid.Validate(o.ID) != nil || !validKey(o.Key) || nameHash(o.Key) != filepath.Base(dir) || o.Size < 0 || len(o.SHA256) != 64 || !validObjectETag(o) || !o.loadCompletedParts() || o.Modified.IsZero() {
 		return o, ErrCorrupt
 	}
 	return o, nil

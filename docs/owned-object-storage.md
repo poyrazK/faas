@@ -154,6 +154,8 @@ checksum. Request `ObjectParts` to page through the selected part numbers,
 sizes and negotiated checksums of a completed multipart upload. The layout
 is published with the object and survives part cleanup, backup and failover.
 Objects completed before layout retention return their object-level attributes.
+The layout uses the existing sealed record format. Older nodes can continue
+serving whole-object reads and replaying those records during an upgrade.
 
 Use the same completed part number with `s3api get-object --part-number` or
 `s3api head-object --part-number` to fetch that part or inspect its length.

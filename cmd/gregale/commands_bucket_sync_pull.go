@@ -13,6 +13,8 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 )
 
 var errBucketSyncPullDestination = errors.New("local destination conflicts with the pull plan")
@@ -83,20 +85,31 @@ func bucketSyncPullPath(prefix, key string) string {
 }
 
 func bucketSyncPullCollisions(entries []bucketSyncEntry) map[string]bool {
-	paths := make(map[string]bool, len(entries))
+	// Saved plans can be applied on a different filesystem. Use portable
+	// path identity for conflict checks while retaining the original names.
+	fold := cases.Fold()
+	paths := make(map[string][]string, len(entries))
 	for _, entry := range entries {
 		if entry.Path != "" && !entry.Remote.DeleteMarker {
-			paths[entry.Path] = true
+			key := norm.NFC.String(fold.String(norm.NFC.String(entry.Path)))
+			paths[key] = append(paths[key], entry.Path)
 		}
 	}
 	conflicts := make(map[string]bool)
-	for _, entry := range entries {
-		if entry.Remote.DeleteMarker {
-			continue
+	for key, originals := range paths {
+		if len(originals) > 1 {
+			for _, original := range originals {
+				conflicts[original] = true
+			}
 		}
-		for parent := path.Dir(entry.Path); parent != "."; parent = path.Dir(parent) {
-			if paths[parent] {
-				conflicts[parent], conflicts[entry.Path] = true, true
+		for parent := path.Dir(key); parent != "."; parent = path.Dir(parent) {
+			if parents := paths[parent]; len(parents) != 0 {
+				for _, original := range originals {
+					conflicts[original] = true
+				}
+				for _, original := range parents {
+					conflicts[original] = true
+				}
 			}
 		}
 	}

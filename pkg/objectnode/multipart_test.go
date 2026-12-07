@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -132,8 +133,49 @@ func TestLegacyMultipartObjectWithoutCompletedParts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Match the legacy wire format and receipt seal by omitting the layout.
+	body, err := os.ReadFile(filepath.Join(s.objectPath(u.Bucket, u.Key), "current.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The previous reader checks the exact version-1 field set and requires
+	// canonical re-encoding when a follower receives the record.
+	var legacy struct {
+		Version           int         `json:"version"`
+		ID                string      `json:"id"`
+		Key               string      `json:"key"`
+		Size              int64       `json:"size"`
+		ETag              string      `json:"etag"`
+		SHA256            string      `json:"sha256"`
+		Modified          time.Time   `json:"modified"`
+		Headers           http.Header `json:"headers"`
+		ChecksumAlgorithm string      `json:"checksum_algorithm,omitempty"`
+		Checksum          string      `json:"checksum,omitempty"`
+		ChecksumType      string      `json:"checksum_type,omitempty"`
+		MultipartParts    int         `json:"multipart_parts,omitempty"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&legacy); err != nil {
+		t.Fatalf("version-1 reader rejected completed object: %v", err)
+	}
+	if err := decodeBackupRecord(body, &legacy); err != nil {
+		t.Fatalf("version-1 follower rejected completed object: %v", err)
+	}
+	var responseHeaders bytes.Buffer
+	if err := legacy.Headers.Write(&responseHeaders); err != nil || strings.Contains(responseHeaders.String(), completedPartsRecordPrefix) {
+		t.Fatalf("layout escaped into HTTP headers: %v", err)
+	}
+	if len(receipt.Object.CompletedParts) != 1 {
+		t.Fatal("completed part layout was not recovered")
+	}
+
+	// Match a record written before layout support.
 	receipt.Object.CompletedParts = nil
+	for name := range receipt.Object.Headers {
+		if strings.HasPrefix(name, completedPartsRecordPrefix) {
+			delete(receipt.Object.Headers, name)
+		}
+	}
 	receipt.RequestHash = receiptRequestHash(receipt)
 	if _, err := writeJSON(s.receiptPath(u.ReceiptID), sealReceipt(receipt)); err != nil {
 		t.Fatal(err)
