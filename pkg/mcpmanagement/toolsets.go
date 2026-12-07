@@ -226,10 +226,25 @@ var toolsetOf = map[string]string{
 	"gregale_get_postgres_activity":            ToolsetDiagnose,
 	diagnosePostgresTool:                       ToolsetDiagnose,
 	postgresIncidentTool:                       ToolsetDiagnose,
+	postgresSessionTool:                        ToolsetDiagnose,
+	postgresPromotionVerificationTool:          ToolsetDiagnose,
+	postgresWriterEvidenceTool:                 ToolsetDiagnose,
+	postgresPromotionTimelineTool:              ToolsetDiagnose,
 	postgresRestoreDrillsTool:                  ToolsetDiagnose,
 	postgresRestoreDrillCheckTool:              ToolsetDiagnose,
 	postgresBackupVerificationTool:             ToolsetDiagnose,
 	environmentBackupCheckTool:                 ToolsetDiagnose,
+	environmentBackupAlertsTool:                ToolsetDiagnose,
+	environmentBackupSchedulePreviewTool:       ToolsetDiagnose,
+	projectBackupScheduleImpactTool:            ToolsetDiagnose,
+	projectBackupScheduleRecommendationsTool:   ToolsetDiagnose,
+	projectBackupScheduleChangePlanTool:        ToolsetDiagnose,
+	projectBackupScheduleIssuesTool:            ToolsetDiagnose,
+	projectBackupScheduleHistoryTool:           ToolsetDiagnose,
+	projectBackupScheduleRecoveryStatusTool:    ToolsetDiagnose,
+	projectBackupScheduleRecoveryTool:          ToolsetDiagnose,
+	projectBackupScheduleFirstRunTool:          ToolsetDiagnose,
+	environmentBackupCoverageTool:              ToolsetDiagnose,
 	planEnvironmentBackupBatchTool:             ToolsetOperate,
 	applyEnvironmentBackupBatchTool:            ToolsetOperate,
 	getEnvironmentBackupBatchTool:              ToolsetOperate,
@@ -447,7 +462,7 @@ func (m *management) toolListed(name string) bool {
 		// App-bound native credentials deliberately cannot enumerate global
 		// inventory or operate on project/environment registries.
 		switch name {
-		case environmentBackupCheckTool, "gregale_list_deployments", "gregale_list_environments", "gregale_get_environment", "gregale_plan_environment_promotion", "gregale_apply_environment_promotion", "gregale_get_environment_promotion", "gregale_plan_environment_rollback", "gregale_apply_environment_rollback", "gregale_plan_domain", "gregale_check_domain", "gregale_plan_cron", "gregale_plan_cron_change", "gregale_plan_domain_removal":
+		case postgresWriterEvidenceTool, environmentBackupCheckTool, environmentBackupAlertsTool, environmentBackupCoverageTool, environmentBackupSchedulePreviewTool, projectBackupScheduleImpactTool, projectBackupScheduleRecommendationsTool, projectBackupScheduleChangePlanTool, projectBackupScheduleHistoryTool, projectBackupScheduleIssuesTool, projectBackupScheduleFirstRunTool, projectBackupScheduleRecoveryTool, projectBackupScheduleRecoveryStatusTool, "gregale_list_deployments", "gregale_list_environments", "gregale_get_environment", "gregale_plan_environment_promotion", "gregale_apply_environment_promotion", "gregale_get_environment_promotion", "gregale_plan_environment_rollback", "gregale_apply_environment_rollback", "gregale_plan_domain", "gregale_check_domain", "gregale_plan_cron", "gregale_plan_cron_change", "gregale_plan_domain_removal":
 			return false
 		}
 	}

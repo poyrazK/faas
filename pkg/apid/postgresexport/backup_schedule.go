@@ -51,22 +51,6 @@ func NewBackupSchedules(pool *pgxpool.Pool, exports *Service, objects BackupObje
 	return &BackupSchedules{store: db.NewIntentPool(pool), exports: exports, objects: objects}
 }
 
-func parseDailyTime(clock string) (int16, error) {
-	parsed, err := time.Parse("15:04", clock)
-	if err != nil || parsed.Format("15:04") != clock {
-		return 0, managedpostgres.ErrInvalid
-	}
-	return int16(parsed.Hour()*60 + parsed.Minute()), nil
-}
-
-func nextDailyBackup(now time.Time, minute int16) time.Time {
-	at := now.UTC().Truncate(24 * time.Hour).Add(time.Duration(minute) * time.Minute)
-	if !at.After(now) {
-		at = at.Add(24 * time.Hour)
-	}
-	return at
-}
-
 func scheduleUUID(value string) pgtype.UUID {
 	id, err := uuid.Parse(value)
 	return pgtype.UUID{Bytes: id, Valid: err == nil && id != uuid.Nil}
@@ -101,7 +85,7 @@ func (s *BackupSchedules) Get(ctx context.Context, owner, org, database string) 
 }
 
 func (s *BackupSchedules) Set(ctx context.Context, owner, database, clock string, dest BackupDestination, verifyAfterDelivery *bool) (api.ManagedPostgresBackupSchedule, error) {
-	minute, err := parseDailyTime(clock)
+	minute, err := api.ParseManagedPostgresBackupDailyTime(clock)
 	if err != nil || !validID(database) || !validID(dest.BucketID) || !validID(dest.BucketAppID) || !validID(dest.BucketAccountID) {
 		return api.ManagedPostgresBackupSchedule{}, managedpostgres.ErrInvalid
 	}
@@ -118,7 +102,7 @@ func (s *BackupSchedules) Set(ctx context.Context, owner, database, clock string
 	params := sqlc.SaveNativePostgresBackupScheduleParams{
 		DatabaseID: scheduleUUID(database), OwnerID: owner, OrgID: source.OrgID, BucketID: scheduleUUID(dest.BucketID),
 		BucketAccountID: scheduleUUID(dest.BucketAccountID), BucketAppID: scheduleUUID(dest.BucketAppID),
-		UtcMinute: minute, NextRunAt: pgtype.Timestamptz{Time: nextDailyBackup(time.Now(), minute), Valid: true},
+		UtcMinute: minute, NextRunAt: pgtype.Timestamptz{Time: api.NextManagedPostgresDailyBackup(time.Now(), minute), Valid: true},
 	}
 	q := sqlc.New()
 	var row sqlc.NativePostgresBackupSchedule
@@ -289,7 +273,7 @@ func (s *BackupSchedules) finish(ctx context.Context, row sqlc.NativePostgresBac
 	params := sqlc.FinishNativePostgresBackupScheduleParams{
 		DatabaseID: row.DatabaseID, LeaseToken: row.LeaseToken, ErrorCode: code,
 		ManifestSha256: pgtype.Text{String: digest, Valid: digest != ""},
-		NextRunAt:      pgtype.Timestamptz{Time: nextDailyBackup(now, row.UtcMinute), Valid: true},
+		NextRunAt:      pgtype.Timestamptz{Time: api.NextManagedPostgresDailyBackup(now, row.UtcMinute), Valid: true},
 		SuccessAt:      pgtype.Timestamptz{Time: now, Valid: key != ""}, ArchiveKey: pgtype.Text{String: key, Valid: key != ""},
 	}
 	if !row.RefreshRun {

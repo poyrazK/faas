@@ -215,8 +215,18 @@ type checkRunRequest struct {
 }
 
 type checkRunOutput struct {
-	Title   string `json:"title"`
-	Summary string `json:"summary"`
+	Title       string            `json:"title"`
+	Summary     string            `json:"summary"`
+	Annotations []checkAnnotation `json:"annotations,omitempty"`
+}
+
+type checkAnnotation struct {
+	Path      string `json:"path"`
+	StartLine int32  `json:"start_line"`
+	EndLine   int32  `json:"end_line"`
+	Level     string `json:"annotation_level"`
+	Message   string `json:"message"`
+	Title     string `json:"title"`
 }
 
 // checkRunResponse is the shape GitHub returns from POST/PATCH.

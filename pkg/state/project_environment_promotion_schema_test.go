@@ -1,0 +1,118 @@
+package state
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+func TestPromotionSchemaDispatchMemory(t *testing.T) {
+	testPromotionSchemaDispatch(t, func(*testing.T) Store { return NewMemStore() })
+}
+
+func testPromotionSchemaDispatch(t *testing.T, factory func(*testing.T) Store) {
+	for _, final := range []string{"match", "drift"} {
+		t.Run(final, func(t *testing.T) {
+			store := factory(t)
+			ctx := t.Context()
+			f := newPromotionSnapshotFixture(t, store, false)
+			f.promotion.HealthPolicy = admissionPolicy(f)
+			env, err := store.ProjectEnvironmentBySlug(ctx, f.account.ID, f.project.ID, "production")
+			requirePromotionSnapshot(t, err)
+			if mem, ok := store.(*MemStore); ok {
+				// Use the same canonical environment identity format that backed
+				// PostgreSQL promotions expose.
+				mem.mu.Lock()
+				delete(mem.projectEnvironments, env.ID)
+				env.ID = uuid.NewString()
+				mem.projectEnvironments[env.ID] = env
+				mem.mu.Unlock()
+			}
+			databaseID := uuid.NewString()
+			manifest := api.ProjectPromotionPostgresSchemaManifest{
+				SchemaVersion: 1, ProjectID: f.project.ID, EnvironmentID: env.ID,
+				Databases: []api.ProjectPromotionPostgresSchemaBaseline{{DatabaseID: databaseID, SHA256: strings.Repeat("a", 64)}},
+			}
+			check := func(status, code string) api.ProjectPromotionPostgresSchemaObservation {
+				return api.ProjectPromotionPostgresSchemaObservation{
+					CheckedAt: time.Now().UTC(),
+					Verdict: api.ProjectPromotionPostgresSchemaGate{
+						Status: status, Code: code, ManifestSHA256: manifest.Fingerprint(),
+						Databases: []api.ProjectPromotionPostgresSchemaRow{{DatabaseID: databaseID, Status: status, Code: code}},
+					},
+				}
+			}
+			ctx = WithProjectEnvironmentPromotionBackupAdmission(ctx, ProjectEnvironmentPromotionBackupAdmission{EnvironmentID: env.ID})
+			f.promotion.SchemaEvidence = &ProjectPromotionSchemaEvidence{
+				Manifest: manifest, Receipt: api.ProjectPromotionPostgresSchemaReceipt{Admission: check("drift", "changed")},
+			}
+			if _, _, err := store.CreateProjectEnvironmentPromotion(ctx, f.promotion, f.workloads); !errors.Is(err, ErrInvalidArgument) {
+				t.Fatalf("admission allowed drift: %v", err)
+			}
+			jobs := admissionActive(t, store, f.account.ID, api.ProjectPromotionAdmissionAccountActive)
+			admission := check("match", "verified")
+			f.promotion.SchemaEvidence.Receipt.Admission = admission
+			p, _, err := store.CreateProjectEnvironmentPromotion(ctx, f.promotion, f.workloads)
+			requirePromotionSnapshot(t, err)
+			freeAdmission(t, store, jobs)
+			if pg, ok := store.(*PgStore); ok {
+				store = NewPgStore(pg.pool.Pool)
+			}
+			health := store.(ProjectPromotionHealthStore)
+			h, err := health.ProjectEnvironmentPromotionHealth(ctx, p.AccountID, p.ID)
+			requirePromotionSnapshot(t, err)
+			if h.Phase != "queued" {
+				t.Fatalf("expected a queued operation: %+v", h)
+			}
+			dispatch := store.(ProjectPromotionAdmissionStore)
+			lease := uuid.NewString()
+			claimed, err := health.ClaimProjectEnvironmentPromotionHealth(ctx, p.AccountID, p.ID, lease)
+			requirePromotionSnapshot(t, err)
+			if !claimed {
+				t.Fatal("queue claim denied")
+			}
+			for _, stale := range []string{"", uuid.NewString()} {
+				staleCtx := ctx
+				if stale != "" {
+					staleCtx = WithQueuedPromotionSchemaCheck(ctx, p.ID, stale, h.Generation, check("match", "verified"))
+				}
+				if _, err := dispatch.DispatchProjectEnvironmentPromotion(staleCtx, p.AccountID, p.ID, lease, h.Generation); !errors.Is(err, ErrConflict) {
+					t.Fatalf("dispatch accepted missing or stale evidence: %v", err)
+				}
+			}
+			readReceipt := func(wantDispatch string) {
+				t.Helper()
+				saved, _, err := store.ProjectEnvironmentPromotionByID(ctx, p.AccountID, p.ProjectSlug, p.ToEnvironment, p.ID)
+				requirePromotionSnapshot(t, err)
+				if saved.SchemaEvidence == nil {
+					t.Fatal("missing schema receipt")
+				}
+				evidence := saved.SchemaEvidence
+				if evidence.Manifest.Fingerprint() != manifest.Fingerprint() || !evidence.Receipt.Admission.CheckedAt.Equal(admission.CheckedAt) ||
+					evidence.Receipt.Admission.Verdict.Status != "match" || evidence.Receipt.Dispatch == nil ||
+					evidence.Receipt.Dispatch.Verdict.Status != wantDispatch {
+					t.Fatalf("unexpected saved evidence: %+v", evidence)
+				}
+			}
+			retry := WithQueuedPromotionSchemaCheck(ctx, p.ID, lease, h.Generation, check("unknown", "postgres_schema_unavailable"))
+			next, err := dispatch.DispatchProjectEnvironmentPromotion(retry, p.AccountID, p.ID, lease, h.Generation)
+			requirePromotionSnapshot(t, err)
+			if next.Phase != "queued" || next.Admission.StartedAt != nil || next.Generation != h.Generation {
+				t.Fatalf("catalog failure advanced promotion: %+v", next)
+			}
+			readReceipt("unknown")
+			observed := WithQueuedPromotionSchemaCheck(ctx, p.ID, lease, h.Generation, check(final, "checked"))
+			next, err = dispatch.DispatchProjectEnvironmentPromotion(observed, p.AccountID, p.ID, lease, h.Generation)
+			requirePromotionSnapshot(t, err)
+			if final == "match" && (next.Phase != "preflight" || next.Admission.StartedAt == nil) ||
+				final == "drift" && (next.Phase != "conflicted" || next.Admission.StartedAt != nil) {
+				t.Fatalf("unexpected decision for %s: %+v", final, next)
+			}
+			readReceipt(final)
+		})
+	}
+}

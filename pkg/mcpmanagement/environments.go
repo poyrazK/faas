@@ -2,10 +2,13 @@ package mcpmanagement
 
 import (
 	"context"
+	"sort"
+
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/onebox-faas/faas/pkg/api"
-	"sort"
 )
+
+const environmentPromotionStatusTool = "gregale_get_environment_promotion"
 
 type environmentArgs struct {
 	Project     string `json:"project" jsonschema:"Gregale project slug"`
@@ -21,8 +24,8 @@ type environmentPromotionArgs struct {
 func registerEnvironments(s *mcp.Server, m *management) {
 	register(s, m, "gregale_list_environments", "List consented project environments and whether this connection can write each. Named access pins existing project, environment and workload identities.", m.listEnvironments)
 	register(s, m, "gregale_get_environment", "Inspect non-secret release inventory in one named project environment. Only consented workloads are returned; this is release state, not health evidence.", m.getEnvironment)
-	register(s, m, "gregale_get_environment_promotion", "Inspect a durable environment promotion and rollback. Includes recorded PostgreSQL backup admission evidence with PostgreSQL read access and binding consent. Requires consent for its source, target, and every project workload.", m.getEnvironmentPromotion)
-	register(s, m, "gregale_plan_environment_promotion", "Review an exact source-to-target environment release promotion. Reuses immutable artifacts and target configuration. With PostgreSQL read access, includes advisory restore-drill evidence for consented destination bindings. Qualifications and protected-environment approval remain required by Gregale.", m.planEnvironmentPromotion)
+	register(s, m, environmentPromotionStatusTool, "Inspect a durable environment promotion and rollback, including schema and writer guidance for polling the same promotion or reviewing evidence. PostgreSQL read access and workload consent control detailed evidence. Requires consent for the source, target, and every project workload.", m.getEnvironmentPromotion)
+	register(s, m, "gregale_plan_environment_promotion", "Review an exact source-to-target environment release promotion using immutable artifacts and target configuration. With PostgreSQL read access, includes advisory restore-drill evidence for consented bindings. Supply postgres_schema_baselines to require a reviewed destination schema manifest or postgres_writer_evidence to require a reviewed staged writer rehearsal. Gregale still enforces qualification and protected-environment approval.", m.planEnvironmentPromotion)
 	register(s, m, "gregale_plan_environment_rollback", "Review rollback of one exact environment promotion to its captured predecessor. Gregale checks that target releases have not changed.", m.planEnvironmentRollback)
 	if m.opts.AllowWrites {
 		registerTool(s, m, applyEnvironmentPromotionTool, "Apply an unexpired environment promotion plan with a stable retry key. Changes target traffic and can incur costs. Protected targets return approval_pending with a human review_url. Ask the human to review in Gregale, then retry this same plan_id at the returned interval; approval credentials stay private.", false, m.applyEnvironmentPromotion)
@@ -96,36 +99,64 @@ func (m *management) getEnvironment(ctx context.Context, args environmentArgs) (
 }
 
 func (m *management) getEnvironmentPromotion(ctx context.Context, args environmentPromotionArgs) (any, error) {
-	if validateSegment(args.PromotionID, "promotion_id") != nil {
-		return nil, invalid("invalid_argument", "invalid promotion ID")
-	}
-	if _, _, err := m.environmentAccess(ctx, args.Project, args.Environment, false, true); err != nil {
-		return nil, err
-	}
-	status, err := m.client.GetProjectEnvironmentPromotionStatus(ctx, args.Project, args.Environment, args.PromotionID)
+	status, err := m.loadEnvironmentPromotionStatus(ctx, args)
 	if err != nil {
 		return nil, err
+	}
+	return m.environmentPromotionWithPostgresStatus(ctx, args, status), nil
+}
+
+func (m *management) loadEnvironmentPromotionStatus(ctx context.Context, args environmentPromotionArgs) (api.ProjectEnvironmentPromotionStatusResponse, error) {
+	var status api.ProjectEnvironmentPromotionStatusResponse
+	if validateSegment(args.PromotionID, "promotion_id") != nil {
+		return status, invalid("invalid_argument", "invalid promotion ID")
+	}
+	_, initialTarget, err := m.environmentAccess(ctx, args.Project, args.Environment, false, true)
+	if err != nil {
+		return status, err
+	}
+	status, err = m.client.GetProjectEnvironmentPromotionStatus(ctx, args.Project, args.Environment, args.PromotionID)
+	if err != nil {
+		return status, err
 	}
 	if status.PromotionID != args.PromotionID || status.ProjectSlug != args.Project || status.ToEnvironment != args.Environment {
-		return nil, invalid("invalid_response", "promotion identity mismatch")
+		return status, invalid("invalid_response", "promotion identity mismatch")
 	}
-	if _, _, err := m.environmentAccess(ctx, args.Project, status.FromEnvironment, false, true); err != nil {
-		return nil, err
+	sourceProject, source, err := m.environmentAccess(ctx, args.Project, status.FromEnvironment, false, true)
+	if err != nil {
+		return status, err
 	}
 	// Recheck destination identity after loading history.
-	_, target, err := m.environmentAccess(ctx, args.Project, args.Environment, false, true)
+	targetProject, target, err := m.environmentAccess(ctx, args.Project, args.Environment, false, true)
 	if err != nil {
-		return nil, err
+		return status, err
 	}
+	canReadPostgres := m.hasCapability(api.ScopeManagedPostgresRead) || m.hasCapability(api.ScopeAdmin)
 	if receipt := status.BackupReceipt; receipt != nil {
 		bindings := make([][]api.ProjectPromotionRecoveryBinding, 0, len(receipt.Databases))
 		for _, row := range receipt.Databases {
 			bindings = append(bindings, row.Bindings)
 		}
 		if receipt.EnvironmentID != target.ID || !receipt.Valid() ||
-			!m.hasCapability(api.ScopeManagedPostgresRead) && !m.hasCapability(api.ScopeAdmin) ||
+			!canReadPostgres ||
 			!m.promotionPostgresBindingsConsented(args.Project, args.Environment, bindings) {
 			status.BackupReceipt = nil
+		}
+	}
+	if capture := status.PostgresQueryCapture; capture != nil &&
+		(m.opts.AllowedApps != nil || !m.hasCapability(api.ScopeManagedPostgresRead) || capture.EnvironmentID != target.ID) {
+		status.PostgresQueryCapture = nil
+	}
+	if receipt := status.WriterReceipt; receipt != nil &&
+		(!canReadPostgres ||
+			initialTarget.ID != target.ID || initialTarget.ProjectID != target.ProjectID || source.ProjectID != target.ProjectID ||
+			!promotionWriterWorkloadConsented(receipt, sourceProject, targetProject)) {
+		status.WriterReceipt = nil
+	}
+	if receipt := status.SchemaReceipt; receipt != nil && !canReadPostgres {
+		receipt.Admission.Verdict.Databases = []api.ProjectPromotionPostgresSchemaRow{}
+		if receipt.Dispatch != nil {
+			receipt.Dispatch.Verdict.Databases = []api.ProjectPromotionPostgresSchemaRow{}
 		}
 	}
 	return status, nil

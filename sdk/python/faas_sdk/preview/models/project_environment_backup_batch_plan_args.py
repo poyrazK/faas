@@ -6,6 +6,8 @@ from typing import Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 T = TypeVar("T", bound="ProjectEnvironmentBackupBatchPlanArgs")
 
 
@@ -13,12 +15,16 @@ T = TypeVar("T", bound="ProjectEnvironmentBackupBatchPlanArgs")
 class ProjectEnvironmentBackupBatchPlanArgs:
     project: str
     environment: str
+    include_at_risk: bool | Unset = UNSET
+    """Include passing backups eligible for early refresh."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         project = self.project
 
         environment = self.environment
+
+        include_at_risk = self.include_at_risk
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -28,6 +34,8 @@ class ProjectEnvironmentBackupBatchPlanArgs:
                 "environment": environment,
             }
         )
+        if include_at_risk is not UNSET:
+            field_dict["include_at_risk"] = include_at_risk
 
         return field_dict
 
@@ -38,9 +46,12 @@ class ProjectEnvironmentBackupBatchPlanArgs:
 
         environment = d.pop("environment")
 
+        include_at_risk = d.pop("include_at_risk", UNSET)
+
         project_environment_backup_batch_plan_args = cls(
             project=project,
             environment=environment,
+            include_at_risk=include_at_risk,
         )
 
         project_environment_backup_batch_plan_args.additional_properties = d

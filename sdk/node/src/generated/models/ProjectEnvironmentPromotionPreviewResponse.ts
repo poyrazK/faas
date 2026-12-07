@@ -8,6 +8,9 @@ import type { ProjectEnvironmentQualificationResponse } from './ProjectEnvironme
 import type { ProjectPromotionBackupPolicy } from './ProjectPromotionBackupPolicy.js';
 import type { ProjectPromotionHealthPolicy } from './ProjectPromotionHealthPolicy.js';
 import type { ProjectPromotionPostgresRecovery } from './ProjectPromotionPostgresRecovery.js';
+import type { ProjectPromotionPostgresSchemaGate } from './ProjectPromotionPostgresSchemaGate.js';
+import type { ProjectPromotionPostgresWriterGate } from './ProjectPromotionPostgresWriterGate.js';
+import type { ProjectPromotionPostgresWriterPreflight } from './ProjectPromotionPostgresWriterPreflight.js';
 import type { ProjectReleaseSecretConfiguration } from './ProjectReleaseSecretConfiguration.js';
 import type { ProjectReleaseSetResponse } from './ProjectReleaseSetResponse.js';
 /**
@@ -16,6 +19,9 @@ import type { ProjectReleaseSetResponse } from './ProjectReleaseSetResponse.js';
 export type ProjectEnvironmentPromotionPreviewResponse = {
   promotion_backup_policy?: ProjectPromotionBackupPolicy;
   postgres_recovery?: ProjectPromotionPostgresRecovery;
+  postgres_schema?: ProjectPromotionPostgresSchemaGate;
+  postgres_writer?: ProjectPromotionPostgresWriterGate;
+  postgres_writer_preflight?: ProjectPromotionPostgresWriterPreflight;
   secrets?: ProjectReleaseSecretConfiguration;
   /**
    * Hash of the configuration resolved with destination service bindings; included in the promotion identity.
@@ -60,6 +66,9 @@ export type ProjectEnvironmentPromotionPreviewResponse = {
    */
   qualification?: ProjectEnvironmentQualificationResponse;
   promotion_hash: string;
+  /**
+   * Preview identity. Empty for a verdict-only writer preflight and when a requested PostgreSQL schema or detailed writer check blocks promotion.
+   */
   promotion_token: string;
 };
 

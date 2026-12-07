@@ -7,7 +7,17 @@ import (
 	"time"
 )
 
+type ProjectEnvironmentBackupBatchPlanOptions struct {
+	IncludeAtRisk bool `json:"include_at_risk,omitempty"`
+}
+
+type StartProjectEnvironmentBackupBatchRequest struct {
+	PlanDigest string `json:"plan_digest"`
+	ProjectEnvironmentBackupBatchPlanOptions
+}
+
 type ProjectEnvironmentBackupBatchPlan struct {
+	IncludeAtRisk bool                                    `json:"include_at_risk,omitempty"`
 	BatchID       string                                  `json:"batch_id"`
 	PlanDigest    string                                  `json:"plan_digest"`
 	ProjectSlug   string                                  `json:"project_slug"`
@@ -20,6 +30,7 @@ type ProjectEnvironmentBackupBatchPlan struct {
 }
 
 type ProjectEnvironmentBackupBatchDatabase struct {
+	FreshUntil *time.Time                             `json:"fresh_until,omitempty"`
 	DatabaseID string                                 `json:"database_id"`
 	Action     string                                 `json:"action"`
 	Code       string                                 `json:"code"`
@@ -46,6 +57,7 @@ type ProjectEnvironmentBackupBatch struct {
 	CreatedAt  time.Time                              `json:"created_at"`
 	FinishedAt *time.Time                             `json:"finished_at,omitempty"`
 	Items      []ProjectEnvironmentBackupBatchItem    `json:"items"`
+	Progress   *ProjectEnvironmentBackupBatchProgress `json:"progress,omitempty"`
 	Check      *ProjectEnvironmentBackupCheckResponse `json:"backup_check,omitempty"`
 }
 
@@ -66,16 +78,33 @@ func projectEnvironmentBackupBatchPath(org, project, environment string) string 
 }
 
 func (c *Client) PlanProjectEnvironmentBackupBatch(ctx context.Context, org, project, environment string) (ProjectEnvironmentBackupBatchPlan, error) {
+	return c.PlanProjectEnvironmentBackupBatchWithOptions(ctx, org, project, environment, ProjectEnvironmentBackupBatchPlanOptions{})
+}
+
+func (c *Client) PlanProjectEnvironmentBackupBatchWithOptions(ctx context.Context, org, project, environment string, opts ProjectEnvironmentBackupBatchPlanOptions) (ProjectEnvironmentBackupBatchPlan, error) {
+	path := projectEnvironmentBackupBatchPath(org, project, environment) + "/plan"
+	if opts.IncludeAtRisk {
+		path += "?include_at_risk=true"
+	}
 	var out ProjectEnvironmentBackupBatchPlan
-	err := c.do(ctx, http.MethodGet, projectEnvironmentBackupBatchPath(org, project, environment)+"/plan", nil, &out)
-	if err == nil && !out.validFor(project, environment) {
+	err := c.do(ctx, http.MethodGet, path, nil, &out)
+	if err == nil && (!out.validFor(project, environment) || out.IncludeAtRisk != opts.IncludeAtRisk) {
 		return ProjectEnvironmentBackupBatchPlan{}, ErrValidation("backup refresh batch plan did not match the selected environment")
 	}
 	return out, err
 }
 
 func (c *Client) AdvanceProjectEnvironmentBackupBatch(ctx context.Context, org, project, environment, batchID, digest string) (ProjectEnvironmentBackupBatch, error) {
-	return c.projectEnvironmentBackupBatch(ctx, http.MethodPost, org, project, environment, batchID, StartManagedPostgresBackupRefreshRequest{PlanDigest: digest}, digest)
+	return c.AdvanceProjectEnvironmentBackupBatchWithOptions(ctx, org, project, environment, batchID, digest, ProjectEnvironmentBackupBatchPlanOptions{})
+}
+
+func (c *Client) AdvanceProjectEnvironmentBackupBatchWithOptions(ctx context.Context, org, project, environment, batchID, digest string, opts ProjectEnvironmentBackupBatchPlanOptions) (ProjectEnvironmentBackupBatch, error) {
+	request := StartProjectEnvironmentBackupBatchRequest{PlanDigest: digest, ProjectEnvironmentBackupBatchPlanOptions: opts}
+	batch, err := c.projectEnvironmentBackupBatch(ctx, http.MethodPost, org, project, environment, batchID, request, digest)
+	if err == nil && opts.IncludeAtRisk && !batch.Plan.IncludeAtRisk {
+		return ProjectEnvironmentBackupBatch{}, ErrValidation("backup refresh batch does not include at-risk selection")
+	}
+	return batch, err
 }
 
 func (c *Client) GetProjectEnvironmentBackupBatch(ctx context.Context, org, project, environment, batchID string) (ProjectEnvironmentBackupBatch, error) {
@@ -89,7 +118,7 @@ func (c *Client) projectEnvironmentBackupBatch(ctx context.Context, method, org,
 		return out, err
 	}
 	if out.Plan.BatchID != batchID || !out.Plan.validFor(project, environment) ||
-		digest != "" && out.Plan.PlanDigest != digest || !out.validItems() ||
+		digest != "" && out.Plan.PlanDigest != digest || !out.validItems() || !out.validProgress() ||
 		out.Check != nil && (!out.Check.validFor(project, environment, org, 0, nil) ||
 			out.Check.ProjectID != out.Plan.ProjectID || out.Check.EnvironmentID != out.Plan.EnvironmentID) {
 		return ProjectEnvironmentBackupBatch{}, ErrValidation("backup refresh batch did not match the selected environment and operation")
@@ -119,6 +148,18 @@ func (p ProjectEnvironmentBackupBatchPlan) validFor(project, environment string)
 		seen[row.DatabaseID] = true
 		for _, binding := range row.Bindings {
 			if binding.BindingID == "" || workloads[binding.AppID] != binding.WorkloadSlug || binding.WorkloadSlug == "" {
+				return false
+			}
+		}
+		switch row.Code {
+		case BackupScheduleStartsAtExpiry, BackupScheduleStartsAfterExpiry:
+			if !p.IncludeAtRisk || row.Action != "refresh" || row.Plan == nil ||
+				row.FreshUntil == nil || row.FreshUntil.IsZero() || row.Plan.NextRunAt.Before(*row.FreshUntil) ||
+				(row.Code == BackupScheduleStartsAtExpiry) != row.Plan.NextRunAt.Equal(*row.FreshUntil) {
+				return false
+			}
+		default:
+			if row.FreshUntil != nil {
 				return false
 			}
 		}

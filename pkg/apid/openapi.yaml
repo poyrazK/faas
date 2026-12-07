@@ -11147,6 +11147,33 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
+  /v1/postgres/databases/{id}/schema:
+    parameters:
+      - $ref: '#/components/parameters/ManagedPostgresID'
+    get:
+      tags: [managed_postgres]
+      operationId: getManagedPostgresSchema
+      summary: Read a bounded snapshot of public PostgreSQL schema metadata.
+      description: |
+        Requires data:read (or admin) and MFA. Runs one fixed read-only
+        catalog statement that returns relations, columns, primary keys,
+        and indexes in the public schema. Reading may wake a suspended
+        database and create or refresh its read-only query identity.
+        Clients must treat truncated results as incomplete. The
+        kind, relation, name, and definition columns identify each object.
+        A schema row may appear in any position and confirms public exists.
+        Cache-Control no-store.
+      responses:
+        '200':
+          description: Bounded schema catalog rows.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresQueryResponse' }
+        default:
+          description: Insufficient access, unavailable database, unsupported backend or rate limit.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
   /v1/postgres/databases/{id}/data-api-catalog-preview:
     parameters:
       - $ref: '#/components/parameters/ManagedPostgresID'
@@ -12110,7 +12137,10 @@ paths:
       tags: [managed_postgres]
       operationId: listManagedPostgresSessions
       summary: Inspect native PostgreSQL client sessions
-      description: Samples a running primary without waking a parked database. A cancel target identifies one currently tracked pooled query.
+      description: Samples a running primary without waking a parked database. With pid, returns a targeted lookup and requires account-wide PostgreSQL read access. A cancel target identifies one currently tracked pooled query in the general list.
+      parameters:
+        - { name: pid, in: query, schema: { type: integer, format: int32, minimum: 1 }, description: Select one PostgreSQL process ID. }
+        - { name: backend_start, in: query, schema: { type: string, format: date-time }, description: Expected session start time. Requires pid. }
       responses:
         '200': { $ref: '#/components/responses/ListPostgresSessionsSuccess' }
         default: { $ref: '#/components/responses/ListPostgresSessionsProblem' }
@@ -12169,6 +12199,9 @@ paths:
         - $ref: '#/components/parameters/ManagedPostgresErrorHistoryWindow'
         - $ref: '#/components/parameters/ManagedPostgresErrorSQLSTATE'
         - $ref: '#/components/parameters/ManagedPostgresErrorHistoryLimit'
+        - $ref: '#/components/parameters/ManagedPostgresErrorHistoryFrom'
+        - $ref: '#/components/parameters/ManagedPostgresErrorHistoryUntil'
+        - $ref: '#/components/parameters/ManagedPostgresErrorHistoryBinding'
       responses:
         '200': { $ref: '#/components/responses/GetPostgresErrorHistorySuccess' }
         default: { $ref: '#/components/responses/GetPostgresErrorHistoryProblem' }
@@ -12196,6 +12229,8 @@ paths:
       description: Reads stored numeric statement statistics for a single-zone native PostgreSQL database without waking it.
       parameters:
         - $ref: '#/components/parameters/ManagedPostgresQueryInsightsWindow'
+        - $ref: '#/components/parameters/ManagedPostgresQueryInsightsFrom'
+        - $ref: '#/components/parameters/ManagedPostgresQueryInsightsTo'
       responses:
         '200': { $ref: '#/components/responses/GetPostgresQueryInsightsSuccess' }
         default: { $ref: '#/components/responses/GetPostgresQueryInsightsProblem' }
@@ -12220,7 +12255,7 @@ paths:
       tags: [managed_postgres]
       operationId: getManagedPostgresDiagnostics
       summary: Diagnose a native PostgreSQL primary
-      description: Reads one bounded activity sample from the running primary. A parked database stays asleep and reports its state.
+      description: Reads one bounded activity sample from the running primary. A parked database stays asleep and reports its state. Requires account-wide PostgreSQL read access.
       responses:
         '200': { $ref: '#/components/responses/GetPostgresDiagnosticsSuccess' }
         default: { $ref: '#/components/responses/ListPostgresSessionsProblem' }
@@ -46871,7 +46906,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
         '503':
-          description: Portable backup evidence is unavailable (promotion_backup_evidence_unavailable).
+          description: Required portable backup evidence (promotion_backup_evidence_unavailable) or PostgreSQL schema evidence (promotion_postgres_schema_unavailable) is temporarily unavailable.
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -48360,6 +48395,7 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '410': { $ref: '#/components/responses/Gone' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/projects/{slug}/environments/{environment}/approval-requests/exchange:
     parameters:
@@ -48395,6 +48431,7 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '410': { $ref: '#/components/responses/Gone' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/projects/{slug}/environments/{environment}/approvals:
     parameters:
@@ -48476,6 +48513,11 @@ paths:
       operationId: planProjectEnvironmentBackupBatch
       summary: Review exact scheduled backup refresh targets for an environment.
       description: Returns one entry per bound database, the saved policy, and the exact private destinations for refreshes requiring approval.
+      parameters:
+        - name: include_at_risk
+          in: query
+          description: Also include passing backups inside the warning window whose next scheduled run starts at or after expiry.
+          schema: { type: boolean, default: false }
       responses:
         '200':
           description: Reviewed batch plan with an operation ID and digest.
@@ -48513,12 +48555,12 @@ paths:
       tags: [projects]
       operationId: advanceProjectEnvironmentBackupBatch
       summary: Approve or advance the same reviewed backup refresh batch.
-      description: Start at most one exact child operation after approval and a capacity check. Use the same batch ID and digest after approval, between child operations, or after reconnecting. Human approval is required for a new agent request.
+      description: Start at most one exact child operation after approval and a capacity check. Use the same batch ID and digest after approval, between child operations, or after reconnecting. For a plan that includes at-risk backups, send include_at_risk on the first submission and on approval retries. Human approval is required for a new agent request.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/StartManagedPostgresBackupRefreshRequest' }
+            schema: { $ref: '#/components/schemas/StartProjectEnvironmentBackupBatchRequest' }
       responses:
         '202':
           description: Updated batch receipt and per-database refresh progress.
@@ -48531,6 +48573,248 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
         default: { $ref: '#/components/responses/PostgresBackupVerificationProblem' }
+
+  /v1/projects/environments/backup-alerts:
+    get:
+      tags: [projects]
+      operationId: listProjectEnvironmentBackupAlerts
+      summary: List active environment PostgreSQL backup alerts.
+      description: Recheck recorded alert candidates in the caller's personal account and include available scheduled completion forecasts. Requires project environment and PostgreSQL read access and native PostgreSQL operations preview. Follow next_cursor even when the page has no items.
+      parameters:
+        - name: limit
+          in: query
+          description: Maximum recorded alert candidates to recheck.
+          schema: { type: integer, minimum: 1, maximum: 20, default: 10 }
+        - name: cursor
+          in: query
+          description: Opaque next_cursor from a previous page with the same scope and selectors.
+          schema: { type: string, maxLength: 256 }
+        - name: environment_id
+          in: query
+          description: Optionally restrict results to these environment UUIDs. Repeat to select more than one.
+          style: form
+          explode: true
+          schema:
+            type: array
+            maxItems: 256
+            items: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Page of currently active alerts from the recorded candidates.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectEnvironmentBackupAlertPage' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: The backup alert catalog could not be read.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/projects/environments/backup-coverage:
+    get:
+      tags: [projects]
+      operationId: listProjectEnvironmentBackupCoverage
+      summary: List PostgreSQL backup coverage for protected environments.
+      description: Review the current policy and last scheduled backup evaluation in the caller's personal account. Requires project environment and PostgreSQL read access and native PostgreSQL operations preview. Follow next_cursor even when the page has no items.
+      parameters:
+        - name: limit
+          in: query
+          description: Maximum protected environments on the page.
+          schema: { type: integer, minimum: 1, maximum: 20, default: 10 }
+        - name: cursor
+          in: query
+          description: Opaque next_cursor from a previous page with the same scope and selectors.
+          schema: { type: string, maxLength: 256 }
+        - name: environment_id
+          in: query
+          description: Optionally restrict results to these environment UUIDs. Repeat to select more than one.
+          style: form
+          explode: true
+          schema:
+            type: array
+            maxItems: 256
+            items: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Page of backup coverage with counts for its visible rows.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectEnvironmentBackupCoveragePage' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: The backup coverage inventory could not be read.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/projects/{slug}/environments/{environment}/postgres-query-capture:
+    parameters:
+      - { name: slug, in: path, required: true, schema: { type: string } }
+      - { name: environment, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [projects]
+      operationId: getPostgresPromotionQueryCapturePolicy
+      summary: Read the selected PostgreSQL promotion capture binding and optional readiness.
+      description: Requires project environment and account-wide PostgreSQL read access.
+      parameters:
+        - name: check
+          in: query
+          schema: { type: boolean }
+          description: Include a read-only readiness report based on control-plane state and retained evidence when true.
+      responses:
+        '200':
+          description: The selected binding, or just the environment ID when disabled.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PostgresPromotionQueryCapturePolicy' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+    put:
+      tags: [projects]
+      operationId: setPostgresPromotionQueryCapturePolicy
+      summary: Select a PostgreSQL binding for comparisons after future promotions.
+      description: Requires project environment access and account-wide PostgreSQL management access. Query Insights must already be enabled for the selected binding's database.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetPostgresPromotionQueryCapturePolicyRequest' }
+      responses:
+        '200':
+          description: The selected binding, or just the environment ID when disabled.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PostgresPromotionQueryCapturePolicy' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /v1/projects/{slug}/environments/{environment}/promotions/{promotion}/postgres-timeline:
+    parameters:
+      - { name: slug, in: path, required: true, schema: { type: string } }
+      - { name: environment, in: path, required: true, schema: { type: string } }
+      - { name: promotion, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [projects]
+      operationId: getPostgresPromotionTimeline
+      summary: Read the retained PostgreSQL timeline for an exact promotion.
+      description: |
+        Requires project environment access and account-wide PostgreSQL read access.
+        The timeline aligns saved query comparison windows with promotion events and
+        retained database compute starts. SQLSTATE counts include retained events
+        only. Timing overlap is an investigation lead.
+      parameters:
+        - name: by_binding
+          in: query
+          schema: { type: boolean, default: false }
+          description: Include binding groups and exact error-history follow-ups for the retained query errors.
+        - name: saved
+          in: query
+          schema: { type: boolean, default: false }
+          description: Read the point-in-time evidence saved with the promotion comparison.
+      responses:
+        '200':
+          description: Chronological evidence and per-source availability for this promotion.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PostgresPromotionTimeline' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+
+  /v1/projects/{slug}/environments/{environment}/promotions/{promotion}/postgres-verification:
+    parameters:
+      - { name: slug, in: path, required: true, schema: { type: string } }
+      - { name: environment, in: path, required: true, schema: { type: string } }
+      - { name: promotion, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [projects]
+      operationId: getPostgresPromotionVerification
+      summary: Check the PostgreSQL query performance budget for an exact promotion.
+      description: |
+        Reads the retained comparison with account-wide PostgreSQL read access.
+        Returns pending while evidence is being collected. Only comparable
+        evidence within the supplied budget passes. Each omitted threshold
+        uses its standard default independently of notification settings.
+      parameters:
+        - name: min_slowdown_percent
+          in: query
+          schema: { type: integer, minimum: 20, maximum: 10000, default: 30 }
+          description: Minimum increase in mean query execution time as a percentage.
+        - name: min_added_ms_per_minute
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 1000000000, default: 1000 }
+          description: Minimum additional execution milliseconds per minute.
+        - name: explain
+          in: query
+          schema: { type: boolean, default: false }
+          description: Include matching query metrics and sample coverage when a comparable result exists.
+      responses:
+        '200':
+          description: Verdict and retained evidence metadata for this promotion.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PostgresPromotionVerification' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+
+  /v1/projects/{slug}/environments/{environment}/postgres-query-capture/preview:
+    parameters:
+      - { name: slug, in: path, required: true, schema: { type: string } }
+      - { name: environment, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [projects]
+      operationId: previewPostgresPromotionQueryAlert
+      summary: Preview PostgreSQL regression thresholds against retained promotion comparisons.
+      description: |
+        Requires project environment access and account-wide PostgreSQL read access.
+        Evaluates up to the newest 100 completed retained captures of the selected binding.
+        Provide at least one proposed threshold. An omitted threshold inherits its baseline value.
+      parameters:
+        - name: since
+          in: query
+          schema: { type: string }
+          description: Positive lookback up to 30 days by promotion completion time (default 7d).
+        - name: min_slowdown_percent
+          in: query
+          schema: { type: integer, minimum: 20, maximum: 10000 }
+          description: Proposed minimum increase in mean query execution time as a percentage.
+        - name: min_added_ms_per_minute
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 1000000000 }
+          description: Proposed minimum additional execution milliseconds per minute.
+      responses:
+        '200':
+          description: Baseline and proposed threshold eligibility for retained comparisons.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PostgresPromotionQueryAlertPreview' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
 
   /v1/projects/{slug}/environments/{environment}/backup-check:
     parameters:
@@ -48582,6 +48866,545 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
 
+  /v1/projects/{slug}/backup-schedule-changes/plan:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      tags: [projects]
+      operationId: planProjectBackupScheduleChange
+      summary: Review an exact PostgreSQL backup schedule change.
+      description: Record the current backup destination and verification settings with the proposed UTC start. The plan expires in ten minutes or at the proposed start. Requires project environment and PostgreSQL management access and write access to the existing private destination.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlanProjectBackupScheduleChangeRequest' }
+      responses:
+        '200':
+          description: Review of the proposed schedule with an expiring plan UUID.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectBackupScheduleChangePlan' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The current backup schedule, scope, or projected headroom does not support a reviewed plan.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: The reviewed backup schedule catalog is unavailable.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/projects/{slug}/backup-schedule-changes/{plan_id}/apply:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        schema: { type: string }
+      - name: plan_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [projects]
+      operationId: applyProjectBackupScheduleChange
+      summary: Apply a reviewed PostgreSQL backup schedule change.
+      description: Recheck the protected consumer scope and backup headroom and save the exact reviewed start. Retrying the same plan returns its original receipt. Requires current PostgreSQL management and private destination write access.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApplyProjectBackupScheduleChangeRequest' }
+      responses:
+        '200':
+          description: Receipt for the schedule change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectBackupScheduleChangeReceipt' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The plan is stale, the review scope is incomplete, or a backup delivery or refresh is active.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: The reviewed backup schedule catalog is unavailable.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/projects/{slug}/backup-schedule-issues:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [projects]
+      operationId: listProjectBackupScheduleIssues
+      summary: List first-backup issues for current reviewed PostgreSQL schedule revisions.
+      description: |
+        Returns failed or unavailable first-backup evidence and overdue
+        pending runs for current reviewed schedule revisions in one project,
+        newest applied first.
+        Requires project environment and PostgreSQL read access. The limit
+        bounds schedule candidates. Continue with next_cursor even when a
+        page has no issues.
+      parameters:
+        - name: limit
+          in: query
+          description: Maximum number of current reviewed schedule candidates to evaluate.
+          schema: { type: integer, default: 10, minimum: 1, maximum: 20 }
+        - name: cursor
+          in: query
+          description: Opaque next_cursor from a page for this project.
+          schema: { type: string, minLength: 1, maxLength: 256 }
+        - name: diagnose
+          in: query
+          description: Include pending diagnostics and terminal follow-ups for issues on this page.
+          schema: { type: boolean, default: false }
+      responses:
+        '200':
+          description: Page of current backup schedule issues.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectBackupScheduleIssuePage' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: The backup schedule issues catalog is unavailable.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/projects/{slug}/backup-schedule-changes:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [projects]
+      operationId: listProjectBackupScheduleHistory
+      summary: List applied changes to a PostgreSQL backup schedule.
+      description: |
+        List reviewed changes for a single database, newest first. Each entry
+        describes the recorded first backup outcome and the current status of
+        its schedule revision. Requires project environment and PostgreSQL
+        read access.
+      parameters:
+        - name: database
+          in: query
+          required: true
+          description: Database name or canonical UUID.
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: Maximum number of applied changes on the page.
+          schema: { type: integer, default: 10, minimum: 1, maximum: 20 }
+        - name: cursor
+          in: query
+          description: Opaque next_cursor from a page for this project and database.
+          schema: { type: string, minLength: 1, maxLength: 256 }
+      responses:
+        '200':
+          description: Page of applied schedule changes.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectBackupScheduleHistoryPage' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: The backup schedule history catalog is unavailable.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/projects/{slug}/backup-schedule-changes/{plan_id}/first-run:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        schema: { type: string }
+      - name: plan_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [projects]
+      operationId: getProjectBackupScheduleFirstRun
+      summary: Read the first backup result for a reviewed PostgreSQL schedule change.
+      description: |
+        Read delivery and verification progress for the exact applied schedule
+        revision and scheduled UTC start. After verification passes the result
+        compares actual completion with each deadline recorded in the review.
+        Requires project environment and PostgreSQL read access.
+      parameters:
+        - name: database
+          in: query
+          required: true
+          description: Database name or canonical UUID from the reviewed plan.
+          schema: { type: string }
+      responses:
+        '200':
+          description: First backup status and reviewed environment deadlines.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectBackupScheduleFirstRun' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: The reviewed backup status catalog is unavailable.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/projects/{slug}/backup-schedule-changes/{plan_id}/recovery-preview:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        schema: { type: string }
+      - name: plan_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [projects]
+      operationId: previewProjectBackupScheduleRecovery
+      summary: Preview recovery for a reviewed PostgreSQL backup delivery failure.
+      description: |
+        Check the recorded first run, its current schedule revision, active
+        backup work, and the private destination. A ready result includes the
+        existing refresh plan digest and an explicit approval request. This read
+        requires project and PostgreSQL read access, PostgreSQL management, and
+        storage write access.
+      parameters:
+        - name: database
+          in: query
+          required: true
+          description: Database name or canonical UUID from the reviewed plan.
+          schema: { type: string }
+      responses:
+        '200':
+          description: Recovery readiness for the exact reviewed change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectBackupScheduleRecoveryPreview' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: The reviewed backup status catalog is unavailable.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/projects/{slug}/backup-schedule-changes/{plan_id}/recovery-status:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        schema: { type: string }
+      - name: plan_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [projects]
+      operationId: getProjectBackupScheduleRecoveryStatus
+      summary: Read the recovery receipt for an exact reviewed backup schedule.
+      description: |
+        Read the original first-run outcome, the approved refresh linked to this
+        plan, and links to the current environment backup checks. Requires project
+        and PostgreSQL read access. Request check_promotion to read the current
+        saved backup policies and evidence for each reviewed environment.
+      parameters:
+        - name: database
+          in: query
+          required: true
+          description: Database name or canonical UUID from the reviewed plan.
+          schema: { type: string }
+        - name: check_promotion
+          in: query
+          description: Recheck the current saved promotion backup policies for the reviewed environments.
+          schema: { type: boolean, default: false }
+      responses:
+        '200':
+          description: Recovery receipt for the exact reviewed change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectBackupScheduleRecoveryStatus' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: The reviewed backup status catalog is unavailable.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/projects/{slug}/backup-schedule-changes/{plan_id}/recovery/{operation_id}:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        schema: { type: string }
+      - name: plan_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: operation_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [projects]
+      operationId: startProjectBackupScheduleRecovery
+      summary: Approve the exact refresh for a reviewed PostgreSQL backup schedule issue.
+      description: |
+        Admit one recovery attempt for a retryable delivery failure. Use the
+        operation UUID and digest from the preview. The existing refresh approval
+        policy applies. Replay with the same operation UUID and digest to recover
+        an accepted result.
+      parameters:
+        - name: database
+          in: query
+          required: true
+          description: Database name or canonical UUID from the reviewed plan.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StartProjectBackupScheduleRecoveryRequest' }
+      responses:
+        '202':
+          description: Recovery receipt for the exact reviewed change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectBackupScheduleRecoveryStatus' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '428':
+          description: The agent must obtain human approval for this exact operation.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: The reviewed backup status catalog is unavailable.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/projects/{slug}/backup-schedule-impact:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [projects]
+      operationId: previewProjectBackupScheduleImpact
+      summary: Compare a PostgreSQL backup schedule across protected project environments.
+      description: |
+        Compare one proposed daily UTC start against the current backup freshness
+        deadline in each protected project environment that uses the database.
+        Completion estimates use the current schedule's comparable runs.
+        Requires project environment and PostgreSQL read access.
+      parameters:
+        - name: database
+          in: query
+          required: true
+          description: Name or exact UUID of the database bound within the selected scope.
+          schema: { type: string }
+        - name: daily_at_utc
+          in: query
+          required: true
+          description: Proposed daily UTC time in HH:MM format.
+          schema: { type: string, pattern: '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$', example: '02:00' }
+        - name: environment_id
+          in: query
+          style: form
+          explode: true
+          description: Optional protected environment UUIDs within the project to evaluate.
+          schema:
+            type: array
+            maxItems: 256
+            items: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Read-only schedule impact and coverage for the selected scope.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectBackupScheduleImpact' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The database has no enabled backup schedule.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: Project backup evidence is unavailable.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+
+  /v1/projects/{slug}/backup-schedule-recommendations:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [projects]
+      operationId: recommendProjectBackupSchedule
+      summary: Recommend a PostgreSQL backup schedule time within a UTC window.
+      description: |
+        Compare candidate UTC starts against one snapshot of the backup freshness
+        deadlines in protected project environments that use the database.
+        Candidates include both window endpoints and every 30 minutes from the
+        window start. An end earlier than the start crosses midnight. The
+        recommendation requires sufficient projected headroom and complete
+        evidence for the selected scope.
+        Requires project environment and PostgreSQL read access.
+      parameters:
+        - name: database
+          in: query
+          required: true
+          description: Name or exact UUID of the database bound within the selected scope.
+          schema: { type: string }
+        - name: window_utc
+          in: query
+          required: true
+          description: Allowed daily UTC start window with distinct endpoints.
+          schema:
+            type: string
+            pattern: '^(?:[01][0-9]|2[0-3]):[0-5][0-9]-(?:[01][0-9]|2[0-3]):[0-5][0-9]$'
+            example: '00:00-06:00'
+        - name: minimum_headroom_seconds
+          in: query
+          description: Minimum whole seconds between the latest projected completion and archive expiry.
+          schema: { type: integer, format: int64, minimum: 0, maximum: 9223372036, default: 0 }
+        - name: environment_id
+          in: query
+          style: form
+          explode: true
+          description: Optional protected environment UUIDs within the project to evaluate.
+          schema:
+            type: array
+            maxItems: 256
+            items: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Read-only recommendations and evidence for the first ranked candidate.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectBackupScheduleRecommendations' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The database has no enabled backup schedule.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: Project backup evidence is unavailable.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/projects/{slug}/environments/{environment}/backup-schedule-preview:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        schema: { type: string }
+      - name: environment
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [projects]
+      operationId: previewProjectEnvironmentBackupSchedule
+      summary: Preview a new start time for a PostgreSQL backup schedule.
+      description: |
+        Compare the proposed next UTC start with the latest verified archive's
+        deadline for one environment. Completion estimates use successful runs
+        from the current schedule. Requires an enabled environment backup
+        policy, an existing schedule, and project environment and PostgreSQL
+        read access.
+      parameters:
+        - name: database
+          in: query
+          required: true
+          description: Name or exact UUID of the database bound to the environment.
+          schema: { type: string }
+        - name: daily_at_utc
+          in: query
+          required: true
+          description: Proposed daily UTC time in HH:MM format.
+          schema: { type: string, pattern: '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$', example: '02:00' }
+      responses:
+        '200':
+          description: Read-only schedule timing preview.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectEnvironmentBackupSchedulePreview' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The database has no enabled backup schedule.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: The environment backup catalog is unavailable.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
   /v1/projects/{slug}/environments/{environment}/promotion-preview:
     parameters:
       - name: slug
@@ -48626,6 +49449,10 @@ paths:
           required: false
           description: Positive duration such as 24h or 7d. With portable backup access, evaluate the original capture of the latest delivered archive for each bound destination database. The result is advisory.
           schema: { type: string }
+        - $ref: '#/components/parameters/PromotionPostgresSchemaBaselines'
+        - $ref: '#/components/parameters/PromotionPostgresWriterEvidence'
+        - $ref: '#/components/parameters/PromotionPostgresWriterSelection'
+        - $ref: '#/components/parameters/PromotionPostgresWriterQualification'
       tags: [projects]
       operationId: getProjectEnvironmentPromotionPreview
       summary: Preview promotion of live workloads between project environments.
@@ -48736,6 +49563,11 @@ paths:
         intent before preparing workloads and starts a fresh health window.
         A full waiting queue returns 429 (project_promotion_queue_full) with
         Retry-After; no operation is accepted and approval remains available.
+        When the preview token contains a reviewed PostgreSQL schema manifest,
+        admission rechecks the current schema. Queued dispatch checks the
+        same manifest before workloads start. Read the schema_receipt in promotion
+        status. Database details require managed PostgreSQL read access. Admission
+        failures include promotion_schema_check and retryable in the Problem.
       requestBody:
         required: true
         content:
@@ -48756,7 +49588,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: Promotion conflicts with current state or the destination's policy, including promotion_backup_required and promotion_backup_policy_changed.
+          description: Promotion conflicts with current state or the destination's policy, including promotion_backup_required, promotion_backup_policy_changed, and promotion_postgres_schema_needs_review.
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -48804,6 +49636,11 @@ paths:
       operationId: listProjectEnvironmentPromotions
       summary: List project environment promotion history.
       description: Returns newest-first compact promotion history. Use the promotion status endpoint for per-workload checkpoints.
+      parameters:
+        - name: postgres
+          in: query
+          schema: { type: boolean }
+          description: Include PostgreSQL capture decisions, saved timeline availability, and notification evidence. Requires account-wide PostgreSQL read access.
       responses:
         '200':
           description: Cursor-paginated promotion history.
@@ -48812,8 +49649,10 @@ paths:
               schema: { $ref: '#/components/schemas/ProjectEnvironmentPromotionListResponse' }
         '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
 
   /v1/projects/{slug}/environments/{environment}/promotions/{promotion}:
     parameters:
@@ -77539,6 +78378,11 @@ paths:
       operationId: planOrgProjectEnvironmentBackupBatch
       summary: Review exact scheduled backup refresh targets for an environment.
       description: Returns one entry per bound database, the saved policy, and the exact private destinations for refreshes requiring approval.
+      parameters:
+        - name: include_at_risk
+          in: query
+          description: Also include passing backups inside the warning window whose next scheduled run starts at or after expiry.
+          schema: { type: boolean, default: false }
       responses:
         '200':
           description: Reviewed batch plan with an operation ID and digest.
@@ -77577,12 +78421,12 @@ paths:
       tags: [projects]
       operationId: advanceOrgProjectEnvironmentBackupBatch
       summary: Approve or advance the same reviewed backup refresh batch.
-      description: Start at most one exact child operation after approval and a capacity check. Use the same batch ID and digest after approval, between child operations, or after reconnecting. Human approval is required for a new agent request.
+      description: Start at most one exact child operation after approval and a capacity check. Use the same batch ID and digest after approval, between child operations, or after reconnecting. For a plan that includes at-risk backups, send include_at_risk on the first submission and on approval retries. Human approval is required for a new agent request.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/StartManagedPostgresBackupRefreshRequest' }
+            schema: { $ref: '#/components/schemas/StartProjectEnvironmentBackupBatchRequest' }
       responses:
         '202':
           description: Updated batch receipt and per-database refresh progress.
@@ -77595,6 +78439,256 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
         default: { $ref: '#/components/responses/PostgresBackupVerificationProblem' }
+
+  /v1/orgs/{organization}/projects/environments/backup-alerts:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+    get:
+      tags: [projects]
+      operationId: listOrgProjectEnvironmentBackupAlerts
+      summary: List active environment PostgreSQL backup alerts.
+      description: Recheck recorded alert candidates in the caller's organization and include available scheduled completion forecasts. Requires project environment and PostgreSQL read access and native PostgreSQL operations preview. Follow next_cursor even when the page has no items.
+      parameters:
+        - name: limit
+          in: query
+          description: Maximum recorded alert candidates to recheck.
+          schema: { type: integer, minimum: 1, maximum: 20, default: 10 }
+        - name: cursor
+          in: query
+          description: Opaque next_cursor from a previous page with the same scope and selectors.
+          schema: { type: string, maxLength: 256 }
+        - name: environment_id
+          in: query
+          description: Optionally restrict results to these environment UUIDs. Repeat to select more than one.
+          style: form
+          explode: true
+          schema:
+            type: array
+            maxItems: 256
+            items: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Page of currently active alerts from the recorded candidates.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectEnvironmentBackupAlertPage' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: The backup alert catalog could not be read.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/orgs/{organization}/projects/environments/backup-coverage:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+    get:
+      tags: [projects]
+      operationId: listOrgProjectEnvironmentBackupCoverage
+      summary: List PostgreSQL backup coverage for protected environments.
+      description: Review the current policy and last scheduled backup evaluation in the caller's organization. Requires project environment and PostgreSQL read access and native PostgreSQL operations preview. Follow next_cursor even when the page has no items.
+      parameters:
+        - name: limit
+          in: query
+          description: Maximum protected environments on the page.
+          schema: { type: integer, minimum: 1, maximum: 20, default: 10 }
+        - name: cursor
+          in: query
+          description: Opaque next_cursor from a previous page with the same scope and selectors.
+          schema: { type: string, maxLength: 256 }
+        - name: environment_id
+          in: query
+          description: Optionally restrict results to these environment UUIDs. Repeat to select more than one.
+          style: form
+          explode: true
+          schema:
+            type: array
+            maxItems: 256
+            items: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Page of backup coverage with counts for its visible rows.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectEnvironmentBackupCoveragePage' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: The backup coverage inventory could not be read.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/orgs/{organization}/projects/{slug}/environments/{environment}/postgres-query-capture:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - $ref: '#/components/parameters/OrgProjectSlug'
+      - $ref: '#/components/parameters/OrgProjectEnvironment'
+    get:
+      tags: [projects]
+      operationId: getOrgPostgresPromotionQueryCapturePolicy
+      summary: Read the selected PostgreSQL promotion capture binding and optional readiness.
+      description: Requires project environment and account-wide PostgreSQL read access.
+      parameters:
+        - name: check
+          in: query
+          schema: { type: boolean }
+          description: Include a read-only readiness report based on control-plane state and retained evidence when true.
+      responses:
+        '200':
+          description: The selected binding, or just the environment ID when disabled.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PostgresPromotionQueryCapturePolicy' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+    put:
+      tags: [projects]
+      operationId: setOrgPostgresPromotionQueryCapturePolicy
+      summary: Select a PostgreSQL binding for comparisons after future promotions.
+      description: Requires project environment access and account-wide PostgreSQL management access. Query Insights must already be enabled for the selected binding's database.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetPostgresPromotionQueryCapturePolicyRequest' }
+      responses:
+        '200':
+          description: The selected binding, or just the environment ID when disabled.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PostgresPromotionQueryCapturePolicy' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}/postgres-timeline:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - $ref: '#/components/parameters/OrgProjectSlug'
+      - $ref: '#/components/parameters/OrgProjectEnvironment'
+      - { name: promotion, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [projects]
+      operationId: getOrgPostgresPromotionTimeline
+      summary: Read the retained PostgreSQL timeline for an exact promotion.
+      description: |
+        Requires project environment access and account-wide PostgreSQL read access.
+        The timeline aligns saved query comparison windows with promotion events and
+        retained database compute starts. SQLSTATE counts include retained events
+        only. Timing overlap is an investigation lead.
+      parameters:
+        - name: by_binding
+          in: query
+          schema: { type: boolean, default: false }
+          description: Include binding groups and exact error-history follow-ups for the retained query errors.
+        - name: saved
+          in: query
+          schema: { type: boolean, default: false }
+          description: Read the point-in-time evidence saved with the promotion comparison.
+      responses:
+        '200':
+          description: Chronological evidence and per-source availability for this promotion.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PostgresPromotionTimeline' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+
+  /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}/postgres-verification:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - $ref: '#/components/parameters/OrgProjectSlug'
+      - $ref: '#/components/parameters/OrgProjectEnvironment'
+      - { name: promotion, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [projects]
+      operationId: getOrgPostgresPromotionVerification
+      summary: Check the PostgreSQL query performance budget for an exact promotion.
+      description: |
+        Reads the retained comparison with account-wide PostgreSQL read access.
+        Returns pending while evidence is being collected. Only comparable
+        evidence within the supplied budget passes. Each omitted threshold
+        uses its standard default independently of notification settings.
+      parameters:
+        - name: min_slowdown_percent
+          in: query
+          schema: { type: integer, minimum: 20, maximum: 10000, default: 30 }
+          description: Minimum increase in mean query execution time as a percentage.
+        - name: min_added_ms_per_minute
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 1000000000, default: 1000 }
+          description: Minimum additional execution milliseconds per minute.
+        - name: explain
+          in: query
+          schema: { type: boolean, default: false }
+          description: Include matching query metrics and sample coverage when a comparable result exists.
+      responses:
+        '200':
+          description: Verdict and retained evidence metadata for this promotion.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PostgresPromotionVerification' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+
+  /v1/orgs/{organization}/projects/{slug}/environments/{environment}/postgres-query-capture/preview:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - $ref: '#/components/parameters/OrgProjectSlug'
+      - $ref: '#/components/parameters/OrgProjectEnvironment'
+    get:
+      tags: [projects]
+      operationId: previewOrgPostgresPromotionQueryAlert
+      summary: Preview PostgreSQL regression thresholds against retained promotion comparisons.
+      description: |
+        Requires project environment access and account-wide PostgreSQL read access.
+        Evaluates up to the newest 100 completed retained captures of the selected binding.
+        Provide at least one proposed threshold. An omitted threshold inherits its baseline value.
+      parameters:
+        - name: since
+          in: query
+          schema: { type: string }
+          description: Positive lookback up to 30 days by promotion completion time (default 7d).
+        - name: min_slowdown_percent
+          in: query
+          schema: { type: integer, minimum: 20, maximum: 10000 }
+          description: Proposed minimum increase in mean query execution time as a percentage.
+        - name: min_added_ms_per_minute
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 1000000000 }
+          description: Proposed minimum additional execution milliseconds per minute.
+      responses:
+        '200':
+          description: Baseline and proposed threshold eligibility for retained comparisons.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PostgresPromotionQueryAlertPreview' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
 
   /v1/orgs/{organization}/projects/{slug}/environments/{environment}/backup-check:
     parameters:
@@ -77641,6 +78735,520 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
 
+  /v1/orgs/{organization}/projects/{slug}/backup-schedule-changes/plan:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - $ref: '#/components/parameters/OrgProjectSlug'
+    post:
+      tags: [projects]
+      operationId: planOrgProjectBackupScheduleChange
+      summary: Review an exact PostgreSQL backup schedule change.
+      description: Record the current backup destination and verification settings with the proposed UTC start. The plan expires in ten minutes or at the proposed start. Requires project environment and PostgreSQL management access and write access to the existing private destination.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlanProjectBackupScheduleChangeRequest' }
+      responses:
+        '200':
+          description: Review of the proposed schedule with an expiring plan UUID.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectBackupScheduleChangePlan' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The current backup schedule, scope, or projected headroom does not support a reviewed plan.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: The reviewed backup schedule catalog is unavailable.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/orgs/{organization}/projects/{slug}/backup-schedule-changes/{plan_id}/apply:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - $ref: '#/components/parameters/OrgProjectSlug'
+      - name: plan_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [projects]
+      operationId: applyOrgProjectBackupScheduleChange
+      summary: Apply a reviewed PostgreSQL backup schedule change.
+      description: Recheck the protected consumer scope and backup headroom and save the exact reviewed start. Retrying the same plan returns its original receipt. Requires current PostgreSQL management and private destination write access.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApplyProjectBackupScheduleChangeRequest' }
+      responses:
+        '200':
+          description: Receipt for the schedule change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectBackupScheduleChangeReceipt' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The plan is stale, the review scope is incomplete, or a backup delivery or refresh is active.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: The reviewed backup schedule catalog is unavailable.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/orgs/{organization}/projects/{slug}/backup-schedule-issues:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - $ref: '#/components/parameters/OrgProjectSlug'
+    get:
+      tags: [projects]
+      operationId: listOrgProjectBackupScheduleIssues
+      summary: List first-backup issues for current reviewed PostgreSQL schedule revisions.
+      description: |
+        Returns failed or unavailable first-backup evidence and overdue
+        pending runs for current reviewed schedule revisions in one project,
+        newest applied first.
+        Requires project environment and PostgreSQL read access. The limit
+        bounds schedule candidates. Continue with next_cursor even when a
+        page has no issues.
+      parameters:
+        - name: limit
+          in: query
+          description: Maximum number of current reviewed schedule candidates to evaluate.
+          schema: { type: integer, default: 10, minimum: 1, maximum: 20 }
+        - name: cursor
+          in: query
+          description: Opaque next_cursor from a page for this project.
+          schema: { type: string, minLength: 1, maxLength: 256 }
+        - name: diagnose
+          in: query
+          description: Include pending diagnostics and terminal follow-ups for issues on this page.
+          schema: { type: boolean, default: false }
+      responses:
+        '200':
+          description: Page of current backup schedule issues.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectBackupScheduleIssuePage' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: The backup schedule issues catalog is unavailable.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/orgs/{organization}/projects/{slug}/backup-schedule-changes:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - $ref: '#/components/parameters/OrgProjectSlug'
+    get:
+      tags: [projects]
+      operationId: listOrgProjectBackupScheduleHistory
+      summary: List applied changes to a PostgreSQL backup schedule.
+      description: |
+        List reviewed changes for a single database, newest first. Each entry
+        describes the recorded first backup outcome and the current status of
+        its schedule revision. Requires project environment and PostgreSQL
+        read access.
+      parameters:
+        - name: database
+          in: query
+          required: true
+          description: Database name or canonical UUID.
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: Maximum number of applied changes on the page.
+          schema: { type: integer, default: 10, minimum: 1, maximum: 20 }
+        - name: cursor
+          in: query
+          description: Opaque next_cursor from a page for this project and database.
+          schema: { type: string, minLength: 1, maxLength: 256 }
+      responses:
+        '200':
+          description: Page of applied schedule changes.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectBackupScheduleHistoryPage' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: The backup schedule history catalog is unavailable.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/orgs/{organization}/projects/{slug}/backup-schedule-changes/{plan_id}/first-run:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - $ref: '#/components/parameters/OrgProjectSlug'
+      - name: plan_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [projects]
+      operationId: getOrgProjectBackupScheduleFirstRun
+      summary: Read the first backup result for a reviewed PostgreSQL schedule change.
+      description: |
+        Read delivery and verification progress for the exact applied schedule
+        revision and scheduled UTC start. After verification passes the result
+        compares actual completion with each deadline recorded in the review.
+        Requires project environment and PostgreSQL read access.
+      parameters:
+        - name: database
+          in: query
+          required: true
+          description: Database name or canonical UUID from the reviewed plan.
+          schema: { type: string }
+      responses:
+        '200':
+          description: First backup status and reviewed environment deadlines.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectBackupScheduleFirstRun' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: The reviewed backup status catalog is unavailable.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/orgs/{organization}/projects/{slug}/backup-schedule-changes/{plan_id}/recovery-preview:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - $ref: '#/components/parameters/OrgProjectSlug'
+      - name: plan_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [projects]
+      operationId: previewOrgProjectBackupScheduleRecovery
+      summary: Preview recovery for a reviewed PostgreSQL backup delivery failure.
+      description: |
+        Check the recorded first run, its current schedule revision, active
+        backup work, and the private destination. A ready result includes the
+        existing refresh plan digest and an explicit approval request. This read
+        requires project and PostgreSQL read access, PostgreSQL management, and
+        storage write access.
+      parameters:
+        - name: database
+          in: query
+          required: true
+          description: Database name or canonical UUID from the reviewed plan.
+          schema: { type: string }
+      responses:
+        '200':
+          description: Recovery readiness for the exact reviewed change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectBackupScheduleRecoveryPreview' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: The reviewed backup status catalog is unavailable.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/orgs/{organization}/projects/{slug}/backup-schedule-changes/{plan_id}/recovery-status:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - $ref: '#/components/parameters/OrgProjectSlug'
+      - name: plan_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [projects]
+      operationId: getOrgProjectBackupScheduleRecoveryStatus
+      summary: Read the recovery receipt for an exact reviewed backup schedule.
+      description: |
+        Read the original first-run outcome, the approved refresh linked to this
+        plan, and links to the current environment backup checks. Requires project
+        and PostgreSQL read access. Request check_promotion to read the current
+        saved backup policies and evidence for each reviewed environment.
+      parameters:
+        - name: database
+          in: query
+          required: true
+          description: Database name or canonical UUID from the reviewed plan.
+          schema: { type: string }
+        - name: check_promotion
+          in: query
+          description: Recheck the current saved promotion backup policies for the reviewed environments.
+          schema: { type: boolean, default: false }
+      responses:
+        '200':
+          description: Recovery receipt for the exact reviewed change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectBackupScheduleRecoveryStatus' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: The reviewed backup status catalog is unavailable.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/orgs/{organization}/projects/{slug}/backup-schedule-changes/{plan_id}/recovery/{operation_id}:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - $ref: '#/components/parameters/OrgProjectSlug'
+      - name: plan_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: operation_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [projects]
+      operationId: startOrgProjectBackupScheduleRecovery
+      summary: Approve the exact refresh for a reviewed PostgreSQL backup schedule issue.
+      description: |
+        Admit one recovery attempt for a retryable delivery failure. Use the
+        operation UUID and digest from the preview. The existing refresh approval
+        policy applies. Replay with the same operation UUID and digest to recover
+        an accepted result.
+      parameters:
+        - name: database
+          in: query
+          required: true
+          description: Database name or canonical UUID from the reviewed plan.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StartProjectBackupScheduleRecoveryRequest' }
+      responses:
+        '202':
+          description: Recovery receipt for the exact reviewed change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectBackupScheduleRecoveryStatus' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '428':
+          description: The agent must obtain human approval for this exact operation.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: The reviewed backup status catalog is unavailable.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/orgs/{organization}/projects/{slug}/backup-schedule-impact:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - $ref: '#/components/parameters/OrgProjectSlug'
+    get:
+      tags: [projects]
+      operationId: previewOrgProjectBackupScheduleImpact
+      summary: Compare a PostgreSQL backup schedule across protected project environments.
+      description: |
+        Compare one proposed daily UTC start against the current backup freshness
+        deadline in each protected project environment that uses the database.
+        Completion estimates use the current schedule's comparable runs.
+        Requires project environment and PostgreSQL read access.
+      parameters:
+        - name: database
+          in: query
+          required: true
+          description: Name or exact UUID of the database bound within the selected scope.
+          schema: { type: string }
+        - name: daily_at_utc
+          in: query
+          required: true
+          description: Proposed daily UTC time in HH:MM format.
+          schema: { type: string, pattern: '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$', example: '02:00' }
+        - name: environment_id
+          in: query
+          style: form
+          explode: true
+          description: Optional protected environment UUIDs within the project to evaluate.
+          schema:
+            type: array
+            maxItems: 256
+            items: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Read-only schedule impact and coverage for the selected scope.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectBackupScheduleImpact' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The database has no enabled backup schedule.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: Project backup evidence is unavailable.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+
+  /v1/orgs/{organization}/projects/{slug}/backup-schedule-recommendations:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - $ref: '#/components/parameters/OrgProjectSlug'
+    get:
+      tags: [projects]
+      operationId: recommendOrgProjectBackupSchedule
+      summary: Recommend a PostgreSQL backup schedule time within a UTC window.
+      description: |
+        Compare candidate UTC starts against one snapshot of the backup freshness
+        deadlines in protected project environments that use the database.
+        Candidates include both window endpoints and every 30 minutes from the
+        window start. An end earlier than the start crosses midnight. The
+        recommendation requires sufficient projected headroom and complete
+        evidence for the selected scope.
+        Requires project environment and PostgreSQL read access.
+      parameters:
+        - name: database
+          in: query
+          required: true
+          description: Name or exact UUID of the database bound within the selected scope.
+          schema: { type: string }
+        - name: window_utc
+          in: query
+          required: true
+          description: Allowed daily UTC start window with distinct endpoints.
+          schema:
+            type: string
+            pattern: '^(?:[01][0-9]|2[0-3]):[0-5][0-9]-(?:[01][0-9]|2[0-3]):[0-5][0-9]$'
+            example: '00:00-06:00'
+        - name: minimum_headroom_seconds
+          in: query
+          description: Minimum whole seconds between the latest projected completion and archive expiry.
+          schema: { type: integer, format: int64, minimum: 0, maximum: 9223372036, default: 0 }
+        - name: environment_id
+          in: query
+          style: form
+          explode: true
+          description: Optional protected environment UUIDs within the project to evaluate.
+          schema:
+            type: array
+            maxItems: 256
+            items: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Read-only recommendations and evidence for the first ranked candidate.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectBackupScheduleRecommendations' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The database has no enabled backup schedule.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: Project backup evidence is unavailable.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/orgs/{organization}/projects/{slug}/environments/{environment}/backup-schedule-preview:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - $ref: '#/components/parameters/OrgProjectSlug'
+      - $ref: '#/components/parameters/OrgProjectEnvironment'
+    get:
+      tags: [projects]
+      operationId: previewOrgProjectEnvironmentBackupSchedule
+      summary: Preview a new start time for a PostgreSQL backup schedule.
+      description: |
+        Compare the proposed next UTC start with the latest verified archive's
+        deadline for one environment. Completion estimates use successful runs
+        from the current schedule. Requires an enabled environment backup
+        policy, an existing schedule, and project environment and PostgreSQL
+        read access.
+      parameters:
+        - name: database
+          in: query
+          required: true
+          description: Name or exact UUID of the database bound to the environment.
+          schema: { type: string }
+        - name: daily_at_utc
+          in: query
+          required: true
+          description: Proposed daily UTC time in HH:MM format.
+          schema: { type: string, pattern: '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$', example: '02:00' }
+      responses:
+        '200':
+          description: Read-only schedule timing preview.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectEnvironmentBackupSchedulePreview' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The database has no enabled backup schedule.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: The environment backup catalog is unavailable.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
   /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotion-preview:
     parameters:
       - $ref: '#/components/parameters/OrgProjectOrganization'
@@ -77655,6 +79263,10 @@ paths:
           required: false
           description: Positive duration such as 24h or 7d. With portable backup access, evaluate the original capture of the latest delivered archive for each bound destination database. The result is advisory.
           schema: { type: string }
+        - $ref: '#/components/parameters/PromotionPostgresSchemaBaselines'
+        - $ref: '#/components/parameters/PromotionPostgresWriterEvidence'
+        - $ref: '#/components/parameters/PromotionPostgresWriterSelection'
+        - $ref: '#/components/parameters/PromotionPostgresWriterQualification'
       tags: [projects]
       operationId: getOrgProjectEnvironmentPromotionPreview
       summary: "Preview promotion between organization project environments."
@@ -77757,6 +79369,11 @@ paths:
       operationId: listOrgProjectEnvironmentPromotions
       summary: "List organization project environment promotions."
       description: "Returns compact company promotion history. Read a specific promotion operation for its complete workload checkpoints."
+      parameters:
+        - name: postgres
+          in: query
+          schema: { type: boolean }
+          description: Include PostgreSQL capture decisions, saved timeline availability, and notification evidence. Requires account-wide PostgreSQL read access.
       responses:
         '200':
           description: "Newest-first company promotion history with continuation cursor."
@@ -77767,6 +79384,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
 
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
@@ -79221,7 +80839,10 @@ paths:
       tags: [managed_postgres]
       operationId: listOrgManagedPostgresSessions
       summary: Inspect native PostgreSQL client sessions for the organization.
-      description: On the organization's database, samples a running primary without waking a parked database. A cancel target identifies one currently tracked pooled query.
+      description: On the organization's database, samples a running primary without waking a parked database. With pid, returns a targeted lookup and requires account-wide PostgreSQL read access. A cancel target identifies one currently tracked pooled query in the general list.
+      parameters:
+        - { name: pid, in: query, schema: { type: integer, format: int32, minimum: 1 }, description: Select one PostgreSQL process ID. }
+        - { name: backend_start, in: query, schema: { type: string, format: date-time }, description: Expected session start time. Requires pid. }
       responses:
         '200': { $ref: '#/components/responses/ListPostgresSessionsSuccess' }
         default: { $ref: '#/components/responses/ListPostgresSessionsProblem' }
@@ -79287,6 +80908,9 @@ paths:
         - $ref: '#/components/parameters/ManagedPostgresErrorHistoryWindow'
         - $ref: '#/components/parameters/ManagedPostgresErrorSQLSTATE'
         - $ref: '#/components/parameters/ManagedPostgresErrorHistoryLimit'
+        - $ref: '#/components/parameters/ManagedPostgresErrorHistoryFrom'
+        - $ref: '#/components/parameters/ManagedPostgresErrorHistoryUntil'
+        - $ref: '#/components/parameters/ManagedPostgresErrorHistoryBinding'
       responses:
         '200': { $ref: '#/components/responses/GetPostgresErrorHistorySuccess' }
         default: { $ref: '#/components/responses/GetPostgresErrorHistoryProblem' }
@@ -79304,6 +80928,30 @@ paths:
         '200': { $ref: '#/components/responses/SetPostgresErrorHistorySuccess' }
         default: { $ref: '#/components/responses/SetPostgresErrorHistoryProblem' }
 
+  /v1/orgs/{organization}/postgres/databases/{id}/schema:
+    parameters:
+      - $ref: '#/components/parameters/ManagedPostgresOrganization'
+      - $ref: '#/components/parameters/ManagedPostgresID'
+    get:
+      tags: [managed_postgres]
+      operationId: getOrgManagedPostgresSchema
+      summary: Read a bounded snapshot of an organization's public PostgreSQL schema.
+      description: |
+        Requires data:read (or admin), MFA, and organization permission to
+        bind the database. Returns the same fixed catalog rows and truncation
+        signal as the personal schema endpoint. Reading may wake the database.
+        Cache-Control no-store.
+      responses:
+        '200':
+          description: Bounded schema catalog rows.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresQueryResponse' }
+        default:
+          description: Insufficient access, unavailable database, unsupported backend or rate limit.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
   /v1/orgs/{organization}/postgres/databases/{id}/query-insights:
     parameters:
       - $ref: '#/components/parameters/ManagedPostgresOrganization'
@@ -79315,6 +80963,8 @@ paths:
       description: On the organization's database, reads stored numeric statement statistics for a single-zone native PostgreSQL database without waking it.
       parameters:
         - $ref: '#/components/parameters/ManagedPostgresQueryInsightsWindow'
+        - $ref: '#/components/parameters/ManagedPostgresQueryInsightsFrom'
+        - $ref: '#/components/parameters/ManagedPostgresQueryInsightsTo'
       responses:
         '200': { $ref: '#/components/responses/GetPostgresQueryInsightsSuccess' }
         default: { $ref: '#/components/responses/GetPostgresQueryInsightsProblem' }
@@ -79340,7 +80990,7 @@ paths:
       tags: [managed_postgres]
       operationId: getOrgManagedPostgresDiagnostics
       summary: Diagnose a native PostgreSQL primary for the organization.
-      description: On the organization's database, reads one bounded activity sample from the running primary. A parked database stays asleep and reports its state.
+      description: On the organization's database, reads one bounded activity sample from the running primary. A parked database stays asleep and reports its state. Requires account-wide PostgreSQL read access.
       responses:
         '200': { $ref: '#/components/responses/GetPostgresDiagnosticsSuccess' }
         default: { $ref: '#/components/responses/ListPostgresSessionsProblem' }
@@ -82653,6 +84303,34 @@ components:
         example: '</v1/uploads>; rel="successor-version", <https://github.com/poyrazK/faas/blob/main/docs/adr/115-local-tarball-deploy-trust-root.md>; rel="deprecation"'
 
   parameters:
+    PromotionPostgresWriterEvidence:
+      name: postgres_writer_evidence
+      in: query
+      required: false
+      description: URL-encoded JSON matching ProjectPromotionPostgresWriterEvidence. Checks retained staged writer compatibility for an exact GitHub commit pair in a personal workspace. Requires PostgreSQL read access unless postgres_writer_qualification requests a verdict only.
+      schema: { type: string, maxLength: 2048 }
+    PromotionPostgresWriterSelection:
+      name: postgres_writer_selection
+      in: query
+      required: false
+      description: Resolve the writer manifest from the current source and destination releases for one workload, tracked PR, and migration. Requires PostgreSQL read access in a personal workspace. Supply either this selection or postgres_writer_evidence.
+      schema:
+        type: string
+        maxLength: 2048
+        contentMediaType: application/json
+        contentSchema: { $ref: '#/components/schemas/ProjectPromotionPostgresWriterSelection' }
+    PromotionPostgresWriterQualification:
+      name: postgres_writer_qualification
+      in: query
+      required: false
+      description: Return a staged writer verdict for this exact project and environment pair. Use with postgres_writer_evidence and the current passing source qualification. Requires project environment read and qualify scopes in a personal workspace. The preview returns an empty promotion token for this request.
+      schema: { type: string, format: uuid }
+    PromotionPostgresSchemaBaselines:
+      name: postgres_schema_baselines
+      in: query
+      required: false
+      description: URL-encoded JSON matching ProjectPromotionPostgresSchemaManifest. Requires a matching public schema digest for every destination database before the preview can pass. The verdict contains database IDs and codes. Catalog reads may wake suspended databases.
+      schema: { type: string, maxLength: 6000 }
     StoredWorkflowEnvironment:
       name: environment
       in: query
@@ -82747,12 +84425,23 @@ components:
     ManagedPostgresErrorHistoryWindow:
       name: since_seconds
       in: query
-      schema:
-        type: integer
-        minimum: 1
-        maximum: 86400
-        default: 3600
-      description: Time range in seconds to include in the pooled error history.
+      schema: { type: integer, minimum: 1, maximum: 86400 }
+      description: Relative lookback in seconds (defaults to 3600). Use from and until for an exact window.
+    ManagedPostgresErrorHistoryFrom:
+      name: from
+      in: query
+      schema: { type: string, format: date-time }
+      description: Inclusive exact window start. Supply with until and omit since_seconds.
+    ManagedPostgresErrorHistoryUntil:
+      name: until
+      in: query
+      schema: { type: string, format: date-time }
+      description: Exclusive exact window end, up to 24 hours after from.
+    ManagedPostgresErrorHistoryBinding:
+      name: binding
+      in: query
+      schema: { type: string }
+      description: Binding UUID or unattributed for events without a recorded binding. Requires from and until.
     ManagedPostgresErrorSQLSTATE:
       name: sqlstate
       in: query
@@ -82776,8 +84465,17 @@ components:
         type: integer
         minimum: 1
         maximum: 86400
-        default: 3600
-      description: Time range in seconds to include in the statement statistics.
+      description: Relative lookback in seconds. The server uses 3600 when the request has no window.
+    ManagedPostgresQueryInsightsFrom:
+      name: from
+      in: query
+      schema: { type: string, format: date-time }
+      description: Start of a fixed window within the last 24 hours. Requires to and excludes since_seconds.
+    ManagedPostgresQueryInsightsTo:
+      name: to
+      in: query
+      schema: { type: string, format: date-time }
+      description: End of the fixed window. Requires from, and must fall between from and the current time.
     ManagedPostgresTableHealthLimit:
       name: limit
       in: query
@@ -104376,6 +106074,19 @@ components:
           maxItems: 100
           items: { $ref: '#/components/schemas/ManagedPostgresQueryError' }
         has_more: { type: boolean, description: More retained events match the filter than the requested limit. }
+        until: { type: string, format: date-time, description: Exclusive end of the exact retained interval when requested. }
+        retention_status:
+          type: string
+          enum: [retained, partial, expired, pending]
+          description: Retention and time bounds for the exact interval. Collection can be incomplete within those bounds.
+    ManagedPostgresErrorHistoryExactWindow:
+      type: object
+      required: [database_id, from, until]
+      properties:
+        database_id: { type: string, format: uuid }
+        from: { type: string, format: date-time }
+        until: { type: string, format: date-time }
+        binding: { type: string, description: Binding UUID or unattributed. }
     ManagedPostgresQueryError:
       description: "Retained PostgreSQL error metadata without statement text."
       type: object
@@ -104399,6 +106110,8 @@ components:
         database_id: { type: string, format: uuid }
         enabled: { type: boolean }
         since: { type: string, format: date-time }
+        until: { type: string, format: date-time, description: Requested end for a fixed window. }
+        observed_boots: { type: integer, minimum: 0, description: Number of database boots represented by complete intervals in a fixed window. }
         last_sample_at: { type: string, format: date-time }
         observed_through: { type: string, format: date-time }
         observed_seconds: { type: integer, format: int64, minimum: 0 }
@@ -104432,6 +106145,16 @@ components:
         database_id: { type: string, format: uuid }
         state: { type: string, enum: [available, parked, unavailable] }
         sample: { $ref: '#/components/schemas/ManagedPostgresSessionSample' }
+        lookup: { $ref: '#/components/schemas/ManagedPostgresSessionLookup' }
+    ManagedPostgresSessionLookup:
+      type: object
+      description: Result of an exact session inspection on the selected primary.
+      required: [pid, status]
+      properties:
+        pid: { type: integer, format: int32, minimum: 1 }
+        status: { type: string, enum: [found, gone, pid_reused, parked, unavailable] }
+        sampled_at: { type: string, format: date-time }
+        session: { $ref: '#/components/schemas/ManagedPostgresSession' }
     ManagedPostgresSessionSample:
       description: "Timestamped snapshot of sessions observed on the running primary."
       type: object
@@ -104455,6 +106178,7 @@ components:
         wait_event: { type: string }
         application_name: { type: string }
         target_id: { type: string, format: uuid, description: Short-lived cancel target for this execution when available. }
+        backend_start: { type: string, format: date-time, description: Start time of the PostgreSQL client backend. }
     CancelManagedPostgresQueryRequest:
       description: "Target from a recent session sample identifying the query to cancel."
       type: object
@@ -104542,6 +106266,24 @@ components:
           type: array
           maxItems: 20
           items: { $ref: '#/components/schemas/ManagedPostgresLockWait' }
+        blocker_sessions:
+          type: array
+          maxItems: 400
+          description: Sessions in the selected database observed blocking sampled waiters.
+          items: { $ref: '#/components/schemas/ManagedPostgresLockBlockerSession' }
+    ManagedPostgresLockBlockerSession:
+      description: Session context from the same primary activity sample as the lock relationships.
+      type: object
+      required: [pid, state, waiting_on_lock]
+      properties:
+        pid: { type: integer, format: int32, minimum: 1 }
+        state: { type: string, description: PostgreSQL session state. }
+        transaction_age_ms: { type: integer, format: int64, minimum: 0, description: Age of the open transaction at sample time. }
+        waiting_on_lock: { type: boolean, description: Whether the blocker was also waiting on a lock. }
+        application_name: { type: string, maxLength: 64, description: Client-reported application name from the same activity sample. }
+        wait_event_type: { type: string, maxLength: 64, description: PostgreSQL wait event type at sample time. }
+        wait_event: { type: string, maxLength: 64, description: PostgreSQL wait event at sample time. }
+        backend_start: { type: string, format: date-time, description: Start time of the PostgreSQL client backend. }
     ManagedPostgresLockWait:
       description: "Session waiting for a PostgreSQL lock and its observed blockers."
       type: object
@@ -104771,6 +106513,7 @@ components:
         head_sha: { type: string, pattern: '^[0-9a-f]{40}$' }
         status: { type: string, enum: [queued, running, passed, failed, expired] }
         step: { type: string, description: Current or final rehearsal step. }
+        tested_postgres_major: { type: integer, minimum: 1, description: PostgreSQL major of the database that executed the rehearsal. }
         code: { type: string }
         sqlstate: { type: string, pattern: '^[0-9A-Z]{5}$' }
         base_smoke: { $ref: '#/components/schemas/PostgresMigrationSmoke' }
@@ -104787,11 +106530,194 @@ components:
         pr: { type: integer, format: int64, minimum: 1 }
         base_sha: { type: string, pattern: '^[0-9a-f]{40}$', description: Current base branch commit when verified. }
         head_sha: { type: string, pattern: '^[0-9a-f]{40}$', description: Current candidate commit when verified. }
+        app_root: { type: string, description: Repository-relative app directory for the current completed run. The repository root is a dot. }
         status: { type: string, enum: [checking, waiting, queued, running, passed, failed, blocked, stale, expired, inactive, skipped, unverified] }
         code: { type: string }
         run:
           $ref: '#/components/schemas/PostgresMigrationRehearsal'
           description: Retained run for the current pair when available.
+        lock_risks:
+          type: array
+          maxItems: 50
+          description: Optional advisory findings for the current verified pair.
+          items: { $ref: '#/components/schemas/PostgresMigrationLockRisk' }
+        lock_risks_truncated: { type: boolean, description: Additional advisory findings were omitted. }
+        lock_probe:
+          $ref: '#/components/schemas/PostgresMigrationLockProbe'
+          description: Advisory evidence from the current pair's opt-in synthetic writer probe.
+        traffic_setup:
+          $ref: '#/components/schemas/PostgresMigrationTrafficSetup'
+          description: Workload activation and measurement guidance for the verified pair.
+        traffic:
+          $ref: '#/components/schemas/PostgresMigrationTraffic'
+          description: Advisory workload observations for the current pair.
+        traffic_budget:
+          $ref: '#/components/schemas/PostgresMigrationTrafficBudget'
+          description: Decision for the synthetic workload and trusted base policy on the verified pair.
+        traffic_coverage:
+          $ref: '#/components/schemas/PostgresMigrationTrafficCoverage'
+          description: Per-file evidence for the current verified pair when its base opts into coverage across flagged files.
+        traffic_workloads:
+          type: array
+          maxItems: 2
+          description: Named workload results on separate disposable databases for the current verified pair.
+          items: { $ref: '#/components/schemas/PostgresMigrationTrafficWorkload' }
+        writer_compatibility:
+          $ref: '#/components/schemas/PostgresMigrationWriterCompatibility'
+          description: Advisory staged writer evidence for the current commit pair on a separate disposable database.
+    PostgresMigrationWriterCompatibility:
+      type: object
+      required: [status, code, path, fixture_path]
+      properties:
+        status: { type: string, enum: [not_configured, pending, blocked, passed, failed, incomplete] }
+        code: { type: string }
+        path: { type: string, description: Repository-relative migration file. }
+        fixture_path: { type: string, description: Repository-relative writer fixture. }
+        run_id: { type: string, format: uuid, description: Separate managed writer rehearsal. }
+        postgres_major: { type: integer, description: PostgreSQL major tested by the writer attempt. }
+        cases:
+          type: array
+          maxItems: 8
+          items: { $ref: '#/components/schemas/PostgresMigrationWriterCase' }
+    PostgresMigrationWriterCase:
+      type: object
+      required: [name, status, code]
+      properties:
+        name: { type: string, pattern: '^[a-z][a-z0-9-]{0,31}$' }
+        status: { type: string, enum: [passed, failed, unavailable, not_run] }
+        code: { type: string }
+        check: { type: string, enum: [write, parity, legacy_read] }
+        sqlstate: { type: string, pattern: '^[0-9A-Z]{5}$' }
+        rows_affected: { type: integer, format: int64, minimum: 0 }
+        verify_args:
+          type: array
+          description: Commit-pinned local CLI arguments for this writer case.
+          items: { type: string }
+    PostgresMigrationTrafficWorkload:
+      type: object
+      required: [name, status]
+      properties:
+        name: { type: string, pattern: '^[a-z][a-z0-9-]{0,31}$' }
+        status: { type: string, enum: [passed, failed, unmeasured] }
+        path: { type: string, description: Repository-relative migration filename when probing one file. }
+        traffic: { $ref: '#/components/schemas/PostgresMigrationTraffic' }
+        traffic_coverage: { $ref: '#/components/schemas/PostgresMigrationTrafficCoverage' }
+        budget: { $ref: '#/components/schemas/PostgresMigrationTrafficBudget' }
+        replay_args:
+          type: array
+          description: Commit-pinned local replay arguments for a confirmed failure of this workload.
+          items: { type: string }
+    PostgresMigrationTrafficCoverage:
+      description: Coverage of the flagged migration files by the synthetic traffic probes.
+      type: object
+      required: [mode, probe_limit, files]
+      properties:
+        mode: { type: string, enum: [all_flagged] }
+        probe_limit: { type: integer, minimum: 1 }
+        analysis_code: { type: string, enum: [traffic_analysis_truncated, traffic_analysis_unavailable] }
+        files:
+          type: array
+          maxItems: 50
+          items: { $ref: '#/components/schemas/PostgresMigrationTrafficFile' }
+    PostgresMigrationTrafficFile:
+      description: Classification and traffic evidence for one repository-relative migration file.
+      type: object
+      required: [path, status, code]
+      properties:
+        path: { type: string }
+        status: { type: string, enum: [passed, failed, unmeasured] }
+        code: { type: string, description: Machine-readable measurement or budget reason. }
+        traffic: { $ref: '#/components/schemas/PostgresMigrationTraffic' }
+        budget: { $ref: '#/components/schemas/PostgresMigrationTrafficBudget' }
+    PostgresMigrationTrafficBudget:
+      description: Decision for the sampled read and write against the required candidate migration files.
+      type: object
+      required: [status, code, next_action]
+      properties:
+        status: { type: string, enum: [pending, passed, failed, insufficient_evidence] }
+        code: { type: string, description: Machine-readable reason for the decision. }
+        next_action: { type: string }
+        path: { type: string, description: Repository-relative migration filename for a violation. }
+        workload: { type: string, description: Named workload responsible for the aggregate decision. }
+        operation: { type: string, enum: [read, write] }
+        limit_ms: { type: integer, format: int64, minimum: 0, description: Workload lock timeout or configured extra latency limit in milliseconds. }
+        observed_ms: { type: integer, format: int64, minimum: 0, description: Observed extra elapsed time over baseline for a latency violation. }
+    PostgresMigrationTrafficSetup:
+      description: Advisory activation status for the current PostgreSQL migration workload.
+      type: object
+      required: [status, code, next_action]
+      properties:
+        status: { type: string, enum: [enabled, pending_base_merge, disabled, invalid, checking, unavailable] }
+        code: { type: string, description: Reason for the traffic setup status. }
+        path: { type: string, description: Repository-relative workload configuration path. }
+        revision: { type: string, enum: [base, head] }
+        next_action: { type: string }
+        coverage: { type: string, enum: [all_flagged], description: Per-file coverage required by the verified base workload. }
+        workloads:
+          type: array
+          maxItems: 2
+          description: Required workload names from the verified base commit.
+          items: { type: string }
+        measurement: { $ref: '#/components/schemas/PostgresMigrationTrafficMeasurement' }
+    PostgresMigrationTrafficMeasurement:
+      description: Whether an enabled workload produced evidence for the current rehearsal.
+      type: object
+      required: [status, code, next_action]
+      properties:
+        status: { type: string, enum: [waiting_for_rehearsal, measured, not_measured, unavailable] }
+        code: { type: string, description: Reason for the traffic measurement status. }
+        next_action: { type: string }
+    PostgresMigrationTraffic:
+      description: Baseline and overlapping runtime queries for one candidate migration file.
+      type: object
+      required: [outcome, lock_budget_ms]
+      properties:
+        outcome: { type: string, enum: [measured, not_measured] }
+        code: { type: string, description: Machine-readable reason when the workload was not measured. }
+        path: { type: string, description: Repository-relative filename of the migration that was measured. }
+        lock_budget_ms: { type: integer, minimum: 1, description: Configured lock timeout for each workload query in milliseconds. }
+        baseline: { $ref: '#/components/schemas/PostgresMigrationTrafficPhase' }
+        during: { $ref: '#/components/schemas/PostgresMigrationTrafficPhase' }
+    PostgresMigrationTrafficPhase:
+      description: One read and one write sample, when available, from a rehearsal phase.
+      type: object
+      properties:
+        read: { $ref: '#/components/schemas/PostgresMigrationTrafficSample' }
+        write: { $ref: '#/components/schemas/PostgresMigrationTrafficSample' }
+    PostgresMigrationTrafficSample:
+      description: Sanitized observation from a single runtime-role statement.
+      type: object
+      required: [status, duration_ms, lock_wait_observed, blocked_by_migration]
+      properties:
+        status: { type: string, enum: [completed, failed, lock_timeout, lock_unavailable, statement_timeout, query_canceled] }
+        duration_ms: { type: integer, format: int64, minimum: 0 }
+        sqlstate: { type: string, description: PostgreSQL SQLSTATE when returned by the server. }
+        lock_wait_observed: { type: boolean }
+        blocked_by_migration: { type: boolean }
+    PostgresMigrationLockProbe:
+      description: Outcome of a PostgreSQL index migration under a synthetic writer transaction.
+      type: object
+      required: [outcome]
+      properties:
+        outcome: { type: string, enum: [contention_observed, no_contention_observed, skipped] }
+        code: { type: string, description: Machine-readable reason when the probe was skipped. }
+        path: { type: string, description: Repository-relative migration filename. }
+        line: { type: integer, minimum: 1 }
+        schema: { type: string }
+        table: { type: string }
+        lock_budget_ms: { type: integer, minimum: 1, description: Configured PostgreSQL lock timeout in milliseconds. }
+        next_action: { type: string }
+    PostgresMigrationLockRisk:
+      description: Advisory finding from a candidate SQL migration.
+      type: object
+      required: [code, path, next_action]
+      properties:
+        code: { type: string, enum: [index_build_blocks_writes, column_type_change_may_rewrite, migration_lock_analysis_unavailable] }
+        path: { type: string, description: Repository-relative path to the migration file. }
+        line: { type: integer, minimum: 1 }
+        schema: { type: string }
+        table: { type: string }
+        next_action: { type: string }
     DataAPIConnectionBudgets:
       description: Read-only planning snapshots. Not applicable means the app has no visible Data API binding.
       type: object
@@ -130592,6 +132518,8 @@ components:
       additionalProperties: false
       required: [from_environment, sync_config, verify, secrets]
       properties:
+        postgres_schema_baselines: { $ref: '#/components/schemas/ProjectPromotionPostgresSchemaManifest' }
+        postgres_writer_evidence: { $ref: '#/components/schemas/ProjectPromotionPostgresWriterEvidence' }
         from_environment: { type: string }
         sync_config: { type: boolean, enum: [true] }
         verify: { type: boolean, enum: [true] }
@@ -130612,6 +132540,100 @@ components:
         binding_id: { type: string, format: uuid }
         environment_key: { type: string }
         state: { type: string }
+    ProjectEnvironmentBackupAlertPage:
+      type: object
+      required: [items, coverage_complete]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectEnvironmentBackupAlertItem' }
+        coverage_complete: { type: boolean, description: Whether every recorded candidate on this page could be evaluated. }
+        next_cursor: { type: string, description: Cursor for the next page of candidates. }
+    ProjectEnvironmentBackupAlertItem:
+      type: object
+      required: [project, project_id, environment, environment_id, status, fresh_until, evaluated_at, workloads, follow_up]
+      properties:
+        project: { type: string }
+        project_id: { type: string, format: uuid }
+        environment: { type: string }
+        environment_id: { type: string, format: uuid }
+        status: { type: string, enum: [warning, expired] }
+        fresh_until: { type: string, format: date-time, description: Earliest backup freshness deadline in the alert. }
+        evaluated_at: { type: string, format: date-time }
+        workloads:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectEnvironmentBackupWorkload' }
+        follow_up: { $ref: '#/components/schemas/ProjectEnvironmentBackupAlertAction' }
+        completion_forecasts:
+          type: array
+          description: Scheduled completion forecasts for passing backups in the warning window.
+          items: { $ref: '#/components/schemas/ProjectEnvironmentBackupAlertForecast' }
+        backup_check_follow_up:
+          description: Exact backup check when the primary follow-up is a batch preview.
+          allOf: [{ $ref: '#/components/schemas/ProjectEnvironmentBackupAlertAction' }]
+    ProjectEnvironmentBackupAlertForecast:
+      type: object
+      required: [database_id, database_name, fresh_until, next_run_at, verify_after_delivery, forecast]
+      properties:
+        database_id: { type: string, format: uuid }
+        database_name: { type: string }
+        fresh_until: { type: string, format: date-time }
+        next_run_at: { type: string, format: date-time }
+        verify_after_delivery: { type: boolean }
+        forecast: { $ref: '#/components/schemas/ProjectEnvironmentBackupCompletionForecast' }
+    ProjectEnvironmentBackupAlertAction:
+      type: object
+      required: [code, command_args, mcp_tool, mcp_args]
+      properties:
+        code: { type: string, enum: [check_environment_backups, plan_at_risk_backup_refresh_batch] }
+        command_args:
+          type: array
+          items: { type: string }
+        mcp_tool: { type: string, enum: [gregale_check_environment_postgres_backups, gregale_plan_environment_postgres_backup_refresh] }
+        mcp_args: { $ref: '#/components/schemas/ProjectEnvironmentBackupBatchPlanArgs' }
+    ProjectEnvironmentBackupCoveragePage:
+      type: object
+      required: [items, counts, observed_at, coverage_complete]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectEnvironmentBackupCoverageItem' }
+        counts:
+          type: object
+          description: Number of visible rows per status on this page.
+          additionalProperties: { type: integer, minimum: 0 }
+        observed_at: { type: string, format: date-time }
+        coverage_complete: { type: boolean, description: Whether the page's protected environment inventory is complete. }
+        next_cursor: { type: string }
+    ProjectEnvironmentBackupCoverageItem:
+      type: object
+      required: [project, project_id, environment, environment_id, policy_revision, status, reason, workloads, follow_up]
+      properties:
+        project: { type: string }
+        project_id: { type: string, format: uuid }
+        environment: { type: string }
+        environment_id: { type: string, format: uuid }
+        policy_revision: { type: integer, format: int64, minimum: 0 }
+        status: { type: string, enum: [healthy, warning, expired, blocked, not_applicable, unmonitored, overdue, unknown] }
+        reason: { type: string, description: Stable reason code for the row's status. }
+        last_attempted_at: { type: string, format: date-time }
+        last_successful_check_at: { type: string, format: date-time, description: Last completed evidence read for this policy and warning window. }
+        next_check_at: { type: string, format: date-time }
+        fresh_until: { type: string, format: date-time, description: Earliest known freshness deadline in the checked evidence. }
+        workloads:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectEnvironmentBackupWorkload' }
+        follow_up: { $ref: '#/components/schemas/ProjectEnvironmentBackupCoverageAction' }
+    ProjectEnvironmentBackupCoverageAction:
+      type: object
+      required: [code, command_args]
+      properties:
+        code: { type: string, enum: [check_environment_backups, inspect_environment_backup_policy] }
+        command_args:
+          type: array
+          items: { type: string }
+        mcp_tool: { type: string, enum: [gregale_check_environment_postgres_backups] }
+        mcp_args: { $ref: '#/components/schemas/ProjectEnvironmentBackupBatchPlanArgs' }
     ProjectEnvironmentBackupCheckResponse:
       type: object
       required: [project_slug, project_id, environment, environment_id, evaluated_at, inventory_complete, status, code, max_age_seconds, max_age_source, workloads, databases]
@@ -130634,6 +132656,9 @@ components:
           items: { $ref: '#/components/schemas/ProjectEnvironmentBackupNextStep' }
         active_alert: { $ref: '#/components/schemas/ProjectEnvironmentBackupAlert' }
         batch_follow_up: { $ref: '#/components/schemas/ProjectEnvironmentBackupBatchFollowUp' }
+        proactive_batch_follow_up:
+          description: Early batch preview for multiple passing backups whose next scheduled start is at or after expiry.
+          $ref: '#/components/schemas/ProjectEnvironmentBackupBatchFollowUp'
         policy: { $ref: '#/components/schemas/ProjectPromotionBackupPolicy' }
         workloads:
           description: Destination workload identities accounted for in the snapshot.
@@ -130679,10 +132704,17 @@ components:
           items: { $ref: '#/components/schemas/ProjectPromotionRecoveryBinding' }
         action: { $ref: '#/components/schemas/ManagedPostgresRecoveryAction' }
         follow_up: { $ref: '#/components/schemas/ProjectEnvironmentBackupFollowUp' }
+    StartProjectEnvironmentBackupBatchRequest:
+      type: object
+      required: [plan_digest]
+      properties:
+        plan_digest: { type: string, pattern: '^[a-f0-9]{64}$' }
+        include_at_risk: { type: boolean, description: Whether the reviewed plan included at-risk backup selection. }
     ProjectEnvironmentBackupBatchPlan:
       type: object
       required: [batch_id, plan_digest, project_slug, project_id, environment, environment_id, policy, workloads, databases]
       properties:
+        include_at_risk: { type: boolean, description: Whether the planner considered passing backups whose schedules start at or after expiry. }
         batch_id: { type: string, format: uuid }
         plan_digest: { type: string, pattern: '^[a-f0-9]{64}$' }
         project_slug: { type: string }
@@ -130702,7 +132734,8 @@ components:
       properties:
         database_id: { type: string, format: uuid }
         action: { type: string, enum: [refresh, ready, in_progress, needs_attention] }
-        code: { type: string }
+        code: { type: string, description: Reason for the selected action. For an at-risk refresh this is schedule_at_expiry or schedule_after_expiry. }
+        fresh_until: { type: string, format: date-time, description: Expiry of the current evidence for a selected at-risk refresh. }
         bindings:
           type: array
           items: { $ref: '#/components/schemas/ProjectPromotionRecoveryBinding' }
@@ -130722,6 +132755,21 @@ components:
           type: array
           items: { $ref: '#/components/schemas/ProjectEnvironmentBackupBatchItem' }
         backup_check: { $ref: '#/components/schemas/ProjectEnvironmentBackupCheckResponse' }
+        progress: { $ref: '#/components/schemas/ProjectEnvironmentBackupBatchProgress' }
+    ProjectEnvironmentBackupBatchProgress:
+      type: object
+      required: [evaluated_at, total_databases, verified_databases, estimate_status]
+      properties:
+        evaluated_at: { type: string, format: date-time }
+        total_databases: { type: integer, minimum: 1 }
+        verified_databases: { type: integer, minimum: 0 }
+        active_database_id: { type: string, format: uuid }
+        active_phase: { type: string, enum: [exporting, delivering, awaiting_verification, verifying, cleaning_up] }
+        earliest_reviewed_expiry: { type: string, format: date-time, description: Earliest expiry recorded in the reviewed at-risk plan. }
+        estimate_status: { type: string, enum: [estimated, unknown, complete] }
+        estimate_reason: { type: string, description: Reason the remaining work could not be estimated. }
+        remaining_min_seconds: { type: integer, format: int64, minimum: 0, description: Lower estimate for remaining work at evaluated_at. }
+        remaining_max_seconds: { type: integer, format: int64, minimum: 0, description: Upper estimate for remaining work at evaluated_at. }
     ProjectEnvironmentBackupBatchItem:
       type: object
       required: [database_id, operation_id]
@@ -130761,6 +132809,590 @@ components:
         seconds_before_expiry: { type: number, format: double }
         verify_after_delivery: { type: boolean }
         active_refresh_id: { type: string, format: uuid }
+        completion_forecast: { $ref: '#/components/schemas/ProjectEnvironmentBackupCompletionForecast' }
+        follow_up: { $ref: '#/components/schemas/ProjectEnvironmentBackupFollowUp' }
+    ProjectBackupScheduleRecommendations:
+      type: object
+      required: [window_utc, minimum_headroom_seconds, status, impact, candidates]
+      properties:
+        window_utc: { type: string }
+        minimum_headroom_seconds: { type: integer, format: int64, minimum: 0 }
+        status: { type: string, enum: [recommended, no_matching_time, evidence_incomplete] }
+        recommended_daily_at_utc:
+          type: string
+          description: Highest ranked candidate that satisfies the headroom and evidence requirements.
+        impact:
+          description: Detailed protected environment evidence for the first ranked candidate.
+          $ref: '#/components/schemas/ProjectBackupScheduleImpact'
+        candidates:
+          type: array
+          minItems: 2
+          maxItems: 49
+          items: { $ref: '#/components/schemas/ProjectBackupScheduleCandidate' }
+    ProjectBackupScheduleCandidate:
+      type: object
+      required: [daily_at_utc, proposed_next_run_at, status]
+      properties:
+        daily_at_utc: { type: string }
+        proposed_next_run_at: { type: string, format: date-time }
+        status: { type: string, enum: [fits, below_minimum_headroom, at_risk, unknown] }
+        limiting_environment_id: { type: string, format: uuid }
+        minimum_completion_seconds_before_expiry: { type: number, format: double }
+    PlanProjectBackupScheduleChangeRequest:
+      type: object
+      required: [database, daily_at_utc]
+      properties:
+        database: { type: string, description: PostgreSQL database name or canonical UUID. }
+        daily_at_utc: { type: string, description: Exact proposed daily UTC start in HH:MM format. }
+        minimum_headroom_seconds: { type: integer, format: int64, minimum: 0, maximum: 9223372036 }
+        environment_ids:
+          type: array
+          maxItems: 256
+          description: Optional named-consent scope. The selected scope must include every protected consumer.
+          items: { type: string, format: uuid }
+    ProjectBackupScheduleChangePlan:
+      type: object
+      required: [id, expires_at, current_daily_at_utc, bucket_app_id, bucket_id, minimum_headroom_seconds, impact]
+      properties:
+        id: { type: string, format: uuid }
+        expires_at: { type: string, format: date-time }
+        current_daily_at_utc: { type: string }
+        bucket_app_id: { type: string, format: uuid }
+        bucket_id: { type: string, format: uuid }
+        minimum_headroom_seconds: { type: integer, format: int64, minimum: 0 }
+        impact: { $ref: '#/components/schemas/ProjectBackupScheduleImpact' }
+    ApplyProjectBackupScheduleChangeRequest:
+      type: object
+      required: [database]
+      properties:
+        database: { type: string, description: Database name or canonical UUID from the reviewed plan. }
+        notify_first_run: { type: boolean, description: Request one email to the account or organization owner when the first backup reaches a final result. }
+        first_run_webhook: { $ref: '#/components/schemas/BackupScheduleFirstRunWebhookRef' }
+        first_run_overdue_webhook: { $ref: '#/components/schemas/BackupScheduleFirstRunWebhookRef' }
+    ProjectBackupScheduleChangeReceipt:
+      type: object
+      required: [plan_id, project_id, database_id, database, status, applied_at, daily_at_utc, next_run_at]
+      properties:
+        plan_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        database_id: { type: string, format: uuid }
+        database: { type: string }
+        status: { type: string, enum: [applied] }
+        applied_at: { type: string, format: date-time }
+        daily_at_utc: { type: string }
+        next_run_at: { type: string, format: date-time }
+        notify_first_run: { type: boolean, description: First-run email was requested when applying this plan. }
+        first_run_webhook: { $ref: '#/components/schemas/BackupScheduleFirstRunWebhookRef' }
+        first_run_overdue_webhook: { $ref: '#/components/schemas/BackupScheduleFirstRunWebhookRef' }
+    ProjectBackupScheduleIssuePage:
+      type: object
+      required: [project, project_id, items, coverage_complete]
+      properties:
+        project: { type: string }
+        project_id: { type: string, format: uuid }
+        items:
+          type: array
+          maxItems: 20
+          description: First-run failures, unavailable evidence, or overdue pending runs for current reviewed schedule revisions.
+          items: { $ref: '#/components/schemas/ProjectBackupScheduleHistoryItem' }
+        next_cursor: { type: string, description: Opaque token for the next page of schedule candidates. }
+        coverage_complete:
+          type: boolean
+          description: Whether this page includes every issue in its candidate range. The API returns true. MCP may omit entries outside consent.
+    ProjectBackupScheduleHistoryPage:
+      type: object
+      required: [project, project_id, items, coverage_complete]
+      properties:
+        project: { type: string }
+        project_id: { type: string, format: uuid }
+        items:
+          type: array
+          maxItems: 20
+          items: { $ref: '#/components/schemas/ProjectBackupScheduleHistoryItem' }
+        next_cursor: { type: string, description: Opaque token for the next page. }
+        coverage_complete:
+          type: boolean
+          description: Whether this page includes every entry in scope for its range. The API returns true. MCP may omit entries outside consent.
+    ProjectBackupScheduleHistoryItem:
+      type: object
+      required: [plan_id, database, database_id, previous_daily_at_utc, daily_at_utc, applied_at, revision_status, first_run_status, headroom_gate, scope, environments, first_run]
+      properties:
+        plan_id: { type: string, format: uuid }
+        database: { type: string }
+        database_id: { type: string, format: uuid }
+        previous_daily_at_utc: { type: string, example: '03:00' }
+        daily_at_utc: { type: string, example: '02:00' }
+        applied_at: { type: string, format: date-time }
+        schedule_revision: { type: string, format: uuid }
+        revision_status:
+          type: string
+          enum: [active, replaced, disabled, unknown]
+          description: Current state of the saved schedule revision. Unknown means the applied plan has no matching revision record.
+        first_run_status:
+          type: string
+          enum: [tracking_unavailable, scheduled, delivering, awaiting_verification, verifying, met_headroom, missed_headroom, delivery_failed, verification_failed, verification_unavailable, superseded]
+        headroom_gate: { type: string, enum: [passed, pending, failed, unavailable] }
+        error_code: { type: string }
+        scope: { type: string, enum: [project_protected_environments, selected_protected_environments] }
+        reviewed_environment_ids:
+          type: array
+          items: { type: string, format: uuid }
+        environments:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectBackupScheduleHistoryEnvironment' }
+        first_run: { $ref: '#/components/schemas/ProjectBackupScheduleHistoryCheck' }
+        issue_code:
+          type: string
+          enum: [first_run_overdue]
+          description: Present for a pending first run past its reviewed deadline in the project issues view.
+        deadline_at:
+          type: string
+          format: date-time
+          description: Earliest reviewed freshness expiry minus the requested minimum headroom.
+        observed_at:
+          type: string
+          format: date-time
+          description: Server observation time for the overdue issue.
+        limiting_environment_id:
+          type: string
+          format: uuid
+          description: Reviewed environment whose freshness expiry sets the overdue deadline.
+        scheduled_at:
+          type: string
+          format: date-time
+          description: Pinned first backup slot, included with issue diagnostics.
+        verification_run_id:
+          type: string
+          format: uuid
+          description: Pinned verification run, when recorded and issue diagnostics are requested.
+        minimum_headroom_seconds:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Minimum reviewed headroom, included with issue diagnostics.
+        pending_diagnostics:
+          $ref: '#/components/schemas/BackupSchedulePendingDiagnostics'
+        follow_up:
+          $ref: '#/components/schemas/BackupScheduleFirstRunFollowUp'
+        recovery: { $ref: '#/components/schemas/BackupScheduleRecoveryReceipt', description: Recovery receipt for a retryable delivery failure when diagnose is requested. }
+        recovery_status: { $ref: '#/components/schemas/ProjectBackupScheduleHistoryCheck', description: Read recovery by reviewed plan and database. }
+        recovery_next_step: { $ref: '#/components/schemas/BackupScheduleRecoveryNextStep', description: Preferred read-only action for a retryable failure on a diagnosed issue. }
+
+    ProjectBackupScheduleHistoryEnvironment:
+      type: object
+      description: Environment and workload identities captured by the review.
+      required: [environment, environment_id, workloads]
+      properties:
+        environment: { type: string }
+        environment_id: { type: string, format: uuid }
+        workloads:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectEnvironmentBackupWorkload' }
+    ProjectBackupScheduleHistoryCheck:
+      type: object
+      description: Exact read-only API path and CLI arguments to inspect the first backup for this plan.
+      required: [api_path, command_args]
+      properties:
+        api_path: { type: string }
+        command_args:
+          type: array
+          items: { type: string }
+    ProjectBackupScheduleRecoveryPreview:
+      type: object
+      required: [plan_id, project, project_id, database, database_id, scope, environments, first_run_status, observed_at, status, reason_code, first_run]
+      properties:
+        plan_id: { type: string, format: uuid }
+        project: { type: string }
+        project_id: { type: string, format: uuid }
+        database: { type: string }
+        database_id: { type: string, format: uuid }
+        scope: { type: string, enum: [project_protected_environments, selected_protected_environments] }
+        reviewed_environment_ids:
+          type: array
+          items: { type: string, format: uuid }
+        environments:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectBackupScheduleHistoryEnvironment' }
+        schedule_revision: { type: string, format: uuid, description: Schedule revision pinned by the reviewed first run. }
+        first_run_status: { type: string }
+        first_run_error_code: { type: string }
+        observed_at: { type: string, format: date-time }
+        status: { type: string, enum: [ready, blocked, superseded] }
+        reason_code:
+          type: string
+          enum: [refresh_ready, first_run_not_retryable, schedule_unavailable, schedule_busy, source_unavailable, destination_unavailable, schedule_revision_changed, recovery_already_started]
+        first_run: { $ref: '#/components/schemas/ProjectBackupScheduleHistoryCheck' }
+        refresh_plan:
+          description: The one-off refresh plan for the reviewed revision when recovery is ready.
+          $ref: '#/components/schemas/ManagedPostgresBackupRefreshPlan'
+        approval:
+          description: Explicit approval handoff when recovery is ready.
+          $ref: '#/components/schemas/ProjectBackupScheduleRecoveryApproval'
+    ProjectBackupScheduleRecoveryStatus:
+      type: object
+      required: [plan_id, project, project_id, database, database_id, scope, environments, first_run_status, first_run, recovery, promotion_checks]
+      properties:
+        plan_id: { type: string, format: uuid }
+        project: { type: string }
+        project_id: { type: string, format: uuid }
+        database: { type: string }
+        database_id: { type: string, format: uuid }
+        scope: { type: string, enum: [project_protected_environments, selected_protected_environments] }
+        reviewed_environment_ids:
+          type: array
+          items: { type: string, format: uuid }
+        environments:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectBackupScheduleHistoryEnvironment' }
+        schedule_revision: { type: string, format: uuid, description: Schedule revision pinned by the reviewed first run. }
+        first_run_status: { type: string }
+        first_run_error_code: { type: string }
+        first_run: { $ref: '#/components/schemas/ProjectBackupScheduleHistoryCheck' }
+        recovery: { $ref: '#/components/schemas/BackupScheduleRecoveryReceipt' }
+        promotion_checks:
+          type: array
+          items: { $ref: '#/components/schemas/BackupSchedulePromotionCheck' }
+        promotion_recheck:
+          description: Current backup gate evidence when check_promotion=true.
+          $ref: '#/components/schemas/BackupSchedulePromotionRecheck'
+    BackupSchedulePromotionRecheck:
+      type: object
+      required: [status, environments]
+      properties:
+        status:
+          type: string
+          enum: [ready, blocked, incomplete]
+          description: Blocked when a gate fails. Incomplete when a gate could not be evaluated and there is no confirmed blocker.
+        environments:
+          type: array
+          items: { $ref: '#/components/schemas/BackupSchedulePromotionEnvironmentCheck' }
+    BackupSchedulePromotionEnvironmentCheck:
+      type: object
+      required: [environment, environment_id, status, reason_code]
+      properties:
+        environment: { type: string }
+        environment_id: { type: string, format: uuid, description: Environment identity from the reviewed plan. }
+        status: { type: string, enum: [ready, blocked, not_applicable, incomplete] }
+        reason_code:
+          type: string
+          description: Backup check code or the reason the environment could not be evaluated.
+        reviewed_database_bound:
+          type: boolean
+          description: Whether the reviewed database is present in the current complete inventory.
+        backup_check:
+          description: Current saved-policy verdict, qualifying archives and blocker follow-ups when available.
+          $ref: '#/components/schemas/ProjectEnvironmentBackupCheckResponse'
+    BackupScheduleRecoveryNextStep:
+      type: object
+      description: A read for the exact reviewed backup schedule and its linked recovery.
+      required: [code, api_path, command_args]
+      properties:
+        code:
+          type: string
+          enum: [preview_schedule_recovery, poll_schedule_recovery, inspect_schedule_recovery_failure, recheck_promotion_backup_gates]
+        api_path: { type: string, description: GET path scoped to this project, database and reviewed plan. }
+        command_args:
+          type: array
+          items: { type: string }
+        mcp_tool: { type: string }
+        mcp_args: { $ref: '#/components/schemas/BackupScheduleRecoveryNextStepArgs' }
+    BackupScheduleRecoveryNextStepArgs:
+      type: object
+      required: [project, plan_id, database]
+      properties:
+        project: { type: string }
+        plan_id: { type: string, format: uuid }
+        database: { type: string, format: uuid }
+        check_promotion: { type: boolean }
+    BackupScheduleRecoveryReceipt:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [not_started, in_progress, verified, failed] }
+        operation_id: { type: string, format: uuid }
+        refresh_state: { type: string, enum: [delivering, awaiting_verification, verifying, passed, failed] }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+        archive_id: { type: string, format: uuid }
+        verification_run_id: { type: string, format: uuid }
+        error_code: { type: string }
+        webhook_delivery:
+          $ref: '#/components/schemas/BackupScheduleFirstRunWebhookDelivery'
+          description: Completion webhook delivery for the linked recovery when a receiver was selected.
+    StartProjectBackupScheduleRecoveryRequest:
+      type: object
+      required: [plan_digest]
+      properties:
+        plan_digest: { type: string, pattern: '^[0-9a-f]{64}$', description: Digest from the reviewed recovery preview. }
+        recovery_webhook:
+          $ref: '#/components/schemas/BackupScheduleFirstRunWebhookRef'
+          description: Enabled same-project receiver subscribed to postgres.backup.schedule_recovery.finished. Saved at admission.
+    BackupSchedulePromotionCheck:
+      type: object
+      required: [environment, environment_id, api_path, command_args]
+      properties:
+        environment: { type: string }
+        environment_id: { type: string, format: uuid }
+        api_path: { type: string }
+        command_args:
+          type: array
+          items: { type: string }
+    ProjectBackupScheduleRecoveryApproval:
+      type: object
+      required: [operation_id, api_path, request, command_args]
+      properties:
+        operation_id: { type: string, format: uuid, description: Keep this identifier when retrying the approved refresh. }
+        api_path: { type: string, description: POST path for the exact refresh operation. }
+        request: { $ref: '#/components/schemas/StartManagedPostgresBackupRefreshRequest' }
+        command_args:
+          type: array
+          items: { type: string }
+    ProjectBackupScheduleFirstRun:
+      type: object
+      required: [plan_id, project, project_id, database, database_id, status, scope, minimum_headroom_seconds, environments]
+      properties:
+        plan_id: { type: string, format: uuid }
+        project: { type: string }
+        project_id: { type: string, format: uuid }
+        database: { type: string }
+        database_id: { type: string, format: uuid }
+        status:
+          type: string
+          enum: [not_applied, tracking_unavailable, scheduled, delivering, awaiting_verification, verifying, met_headroom, missed_headroom, delivery_failed, verification_failed, verification_unavailable, superseded]
+        headroom_gate:
+          type: string
+          enum: [passed, pending, failed, unavailable]
+          description: Automation verdict derived from the first-run status. Present on servers with first-run gating.
+        notification:
+          $ref: '#/components/schemas/BackupScheduleFirstRunNotification'
+        webhook_delivery:
+          $ref: '#/components/schemas/BackupScheduleFirstRunWebhookDelivery'
+        overdue_webhook_delivery:
+          $ref: '#/components/schemas/BackupScheduleFirstRunWebhookDelivery'
+        pending_diagnostics:
+          $ref: '#/components/schemas/BackupSchedulePendingDiagnostics'
+        follow_up:
+          $ref: '#/components/schemas/BackupScheduleFirstRunFollowUp'
+        recovery: { $ref: '#/components/schemas/BackupScheduleRecoveryReceipt', description: Receipt linked to the reviewed plan when available for a retryable delivery failure. }
+        recovery_next_step: { $ref: '#/components/schemas/BackupScheduleRecoveryNextStep' }
+        scope: { type: string, enum: [project_protected_environments, selected_protected_environments] }
+        reviewed_environment_ids:
+          type: array
+          items: { type: string, format: uuid }
+          description: Explicit environment selectors saved with a selected-scope review.
+        error_code: { type: string }
+        schedule_revision: { type: string, format: uuid }
+        scheduled_at: { type: string, format: date-time }
+        run_id: { type: string, format: uuid }
+        started_at: { type: string, format: date-time }
+        delivered_at: { type: string, format: date-time }
+        verification_run_id: { type: string, format: uuid }
+        completed_at: { type: string, format: date-time }
+        minimum_headroom_seconds: { type: integer, format: int64, minimum: 0 }
+        limiting_environment_id: { type: string, format: uuid }
+        minimum_actual_headroom_seconds: { type: number, format: double }
+        environments:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectBackupScheduleFirstRunEnvironment' }
+    BackupSchedulePendingDiagnostics:
+      type: object
+      description: Recorded phase timing and next read for a pending reviewed first backup.
+      required: [reason_code, observed_at, follow_up]
+      properties:
+        reason_code:
+          type: string
+          description: Recorded blocker or progress. Evidence unavailable means the current source does not establish a more specific explanation.
+          enum: [evidence_unavailable, scheduled_start_pending, schedule_retry_backoff, export_queued, export_running, archive_ready_for_delivery, verification_admission_pending, verification_slot_occupied, verification_retry_backoff, verification_queued, verification_restoring, verification_checking, verification_cleaning_up]
+        observed_at: { type: string, format: date-time }
+        phase_since:
+          type: string
+          format: date-time
+          description: Recorded start of the current first-run phase, when available.
+        phase_age_seconds:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Whole seconds from phase_since to observed_at.
+        last_progress_at: { type: string, format: date-time }
+        last_progress_code:
+          type: string
+          enum: [plan_applied, delivery_started, export_created, archive_delivered, verification_admitted, sql_checked, cleanup_started]
+        next_retry_at:
+          type: string
+          format: date-time
+          description: Recorded retry time of the matching delivery or verification.
+        follow_up: { $ref: '#/components/schemas/BackupSchedulePendingFollowUp' }
+    BackupSchedulePendingFollowUp:
+      type: object
+      description: Exact read-only inspection for a pending reviewed backup.
+      required: [code, api_path, command_args]
+      properties:
+        code: { type: string, enum: [recheck_first_run, inspect_backup_schedule, inspect_backup_verification] }
+        api_path: { type: string }
+        command_args:
+          type: array
+          items: { type: string }
+    BackupScheduleFirstRunFollowUp:
+      type: object
+      description: An exact command to inspect the outcome or preview a recovery action.
+      required: [code, command_args]
+      properties:
+        code:
+          type: string
+          enum: [inspect_backup_verification, inspect_backup_destination, inspect_backup_schedule, plan_backup_refresh, preview_earlier_backup_schedule]
+        command_args:
+          type: array
+          items: { type: string }
+        mcp_tool: { type: string }
+        mcp_args: { $ref: '#/components/schemas/BackupScheduleFirstRunWindowArgs' }
+    BackupScheduleFirstRunWindowArgs:
+      type: object
+      description: Scope and reviewed headroom for the earlier schedule preview.
+      required: [project, database, window_utc, environment_ids]
+      properties:
+        project: { type: string }
+        database: { type: string, format: uuid }
+        window_utc: { type: string }
+        minimum_headroom_seconds: { type: integer, format: int64, minimum: 0, default: 0 }
+        environment_ids:
+          type: array
+          minItems: 1
+          items: { type: string, format: uuid }
+    BackupScheduleFirstRunNotification:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [waiting, queued, sent, failed, skipped]
+          description: Email is waiting for the backup result, queued for delivery, accepted by the mail provider, failed after retries, or skipped because there is no eligible owner.
+        sent_at:
+          type: string
+          format: date-time
+          description: Recorded acceptance time for a sent email.
+    BackupScheduleFirstRunWebhookRef:
+      type: object
+      description: An existing enabled app webhook in the reviewed project subscribed to the requested first-run event.
+      required: [app, webhook_id]
+      properties:
+        app: { type: string, description: Destination app slug. }
+        webhook_id:
+          type: string
+          pattern: '^(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$'
+          description: Webhook UUID. Requests accept compact and hyphenated forms, and the receipt uses the hyphenated form.
+    BackupScheduleFirstRunWebhookDelivery:
+      type: object
+      description: Delivery progress for a first-run webhook selected when the reviewed schedule was applied.
+      required: [app_id, webhook_id, status, attempt]
+      properties:
+        app_id: { type: string, format: uuid }
+        webhook_id: { type: string, format: uuid }
+        delivery_id: { type: string, format: uuid, description: Stable identifier assigned when the signed delivery is queued. }
+        status:
+          type: string
+          enum: [waiting, queued, pending, in_flight, succeeded, failed, dead, skipped, unavailable]
+        attempt: { type: integer, minimum: 0 }
+        delivered_at: { type: string, format: date-time }
+    ProjectBackupScheduleFirstRunEnvironment:
+      type: object
+      required: [environment, environment_id, workloads, policy_revision]
+      properties:
+        environment: { type: string }
+        environment_id: { type: string, format: uuid }
+        workloads:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectEnvironmentBackupWorkload' }
+        policy_revision: { type: integer, format: int64, minimum: 1 }
+        fresh_until:
+          type: string
+          format: date-time
+          description: Freshness deadline recorded in the reviewed plan.
+        projected_headroom_seconds: { type: number, format: double }
+        actual_headroom_seconds:
+          type: number
+          format: double
+          description: Signed time from successful verification completion to the reviewed deadline.
+    ProjectBackupScheduleImpact:
+      type: object
+      required: [project, project_id, database_id, database_name, evaluated_at, daily_at_utc, current_next_run_at, proposed_next_run_at, verify_after_delivery, forecast_basis, scope, coverage_complete, evaluated_environment_count, status, environments]
+      properties:
+        project: { type: string }
+        project_id: { type: string, format: uuid }
+        database_id: { type: string, format: uuid }
+        database_name: { type: string }
+        evaluated_at: { type: string, format: date-time }
+        daily_at_utc: { type: string }
+        current_next_run_at: { type: string, format: date-time }
+        proposed_next_run_at: { type: string, format: date-time }
+        verify_after_delivery: { type: boolean }
+        forecast_basis: { type: string, enum: [current_schedule_history] }
+        scope: { type: string, enum: [project_protected_environments, selected_protected_environments] }
+        coverage_complete: { type: boolean, description: Whether every protected environment in the selected scope was successfully evaluated. }
+        evaluated_environment_count:
+          type: integer
+          minimum: 1
+          description: Number of protected environments evaluated, including those without a binding to the selected database.
+        status: { type: string, enum: [before_expiry, at_risk, unknown] }
+        environments:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectBackupScheduleImpactEnvironment' }
+        limiting_environment_id: { type: string, format: uuid, description: Environment with the smallest known completion headroom. }
+        minimum_completion_seconds_before_expiry: { type: number, format: double }
+    ProjectBackupScheduleImpactEnvironment:
+      type: object
+      required: [environment, environment_id, workloads, policy_revision, backup_status, status, reason]
+      properties:
+        environment: { type: string }
+        environment_id: { type: string, format: uuid }
+        workloads:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectEnvironmentBackupWorkload' }
+        policy_revision: { type: integer, format: int64, minimum: 0 }
+        backup_status: { type: string, enum: [passed, stale, missing, unverified, pending, cleanup_pending, failed, unavailable, unmonitored] }
+        status: { type: string, enum: [before_expiry, at_risk, unknown] }
+        reason:
+          type: string
+          enum: [backup_policy_disabled, proposed_start_at_or_after_expiry, verified_backup_unavailable, completion_before_expiry, completion_may_miss_expiry, completion_at_or_after_expiry, insufficient_history, history_unavailable, manual_verification, scheduled_start_uncertain]
+        fresh_until: { type: string, format: date-time }
+        start_seconds_before_expiry: { type: number, format: double }
+        completion_seconds_before_expiry: { type: number, format: double }
+        completion_forecast: { $ref: '#/components/schemas/ProjectEnvironmentBackupCompletionForecast' }
+    ProjectEnvironmentBackupSchedulePreview:
+      type: object
+      required: [project, project_id, environment, environment_id, database_id, database_name, workloads, policy_revision, evaluated_at, backup_status, daily_at_utc, current_next_run_at, proposed_next_run_at, verify_after_delivery, forecast_basis]
+      properties:
+        project: { type: string }
+        project_id: { type: string, format: uuid }
+        environment: { type: string }
+        environment_id: { type: string, format: uuid }
+        database_id: { type: string, format: uuid }
+        database_name: { type: string }
+        workloads:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectEnvironmentBackupWorkload' }
+        policy_revision: { type: integer, format: int64, minimum: 1 }
+        evaluated_at: { type: string, format: date-time }
+        backup_status: { type: string, enum: [passed, stale, missing, unverified, pending, cleanup_pending, failed, unavailable] }
+        daily_at_utc: { type: string }
+        current_next_run_at: { type: string, format: date-time }
+        proposed_next_run_at: { type: string, format: date-time }
+        verify_after_delivery: { type: boolean }
+        forecast_basis: { type: string, enum: [current_schedule_history] }
+        fresh_until: { type: string, format: date-time, description: Deadline for the current verified archive, when available. }
+        start_seconds_before_expiry: { type: number, format: double, description: Signed time between the proposed start and the deadline. Zero places the start at expiry. }
+        completion_seconds_before_expiry: { type: number, format: double, description: Signed time between the latest estimated completion and the deadline. Negative values indicate a possible shortfall. }
+        completion_forecast: { $ref: '#/components/schemas/ProjectEnvironmentBackupCompletionForecast' }
+    ProjectEnvironmentBackupCompletionForecast:
+      type: object
+      required: [status, reason, sample_count]
+      properties:
+        status: { type: string, enum: [estimated, unknown] }
+        reason:
+          type: string
+          enum: [completion_before_expiry, completion_may_miss_expiry, completion_at_or_after_expiry, insufficient_history, history_unavailable, manual_verification, scheduled_start_uncertain]
+        sample_count: { type: integer, minimum: 0, maximum: 7 }
+        earliest_completion_at: { type: string, format: date-time }
+        latest_completion_at: { type: string, format: date-time }
         follow_up: { $ref: '#/components/schemas/ProjectEnvironmentBackupFollowUp' }
     ProjectEnvironmentBackupAlert:
       type: object
@@ -130790,7 +133422,7 @@ components:
       type: object
       required: [code, eligible_database_count, command_args, mcp_tool, mcp_args]
       properties:
-        code: { type: string, enum: [plan_backup_refresh_batch] }
+        code: { type: string, enum: [plan_backup_refresh_batch, plan_at_risk_backup_refresh_batch] }
         eligible_database_count: { type: integer, minimum: 2 }
         command_args:
           type: array
@@ -130803,6 +133435,7 @@ components:
       properties:
         project: { type: string }
         environment: { type: string }
+        include_at_risk: { type: boolean, description: Include passing backups eligible for early refresh. }
     ProjectPromotionBackupPolicy:
       description: An environment's revisioned portable backup requirement for new promotion admissions.
       type: object
@@ -130893,6 +133526,9 @@ components:
       properties:
         promotion_backup_policy: { $ref: '#/components/schemas/ProjectPromotionBackupPolicy' }
         postgres_recovery: { $ref: '#/components/schemas/ProjectPromotionPostgresRecovery' }
+        postgres_schema: { $ref: '#/components/schemas/ProjectPromotionPostgresSchemaGate' }
+        postgres_writer: { $ref: '#/components/schemas/ProjectPromotionPostgresWriterGate' }
+        postgres_writer_preflight: { $ref: '#/components/schemas/ProjectPromotionPostgresWriterPreflight' }
         secrets: { $ref: '#/components/schemas/ProjectReleaseSecretConfiguration' }
         destination_config_hash:
           type: string
@@ -130938,7 +133574,162 @@ components:
             - $ref: '#/components/schemas/ProjectEnvironmentQualificationResponse'
           description: Latest qualification for the active source release set, including failed or expired receipts.
         promotion_hash: { type: string, pattern: '^[a-f0-9]{64}$' }
-        promotion_token: { type: string, minLength: 1 }
+        promotion_token:
+          type: string
+          description: Preview identity. Empty for a verdict-only writer preflight and when a requested PostgreSQL schema or detailed writer check blocks promotion.
+
+    ProjectPromotionPostgresWriterSelection:
+      description: Selects a tracked rehearsal and lets the preview resolve the expected commits from current releases.
+      type: object
+      additionalProperties: false
+      required: [app, pr, migration]
+      properties:
+        app: { type: string }
+        pr: { type: integer, format: int64, minimum: 1 }
+        migration: { type: string }
+
+    ProjectPromotionPostgresWriterEvidence:
+      description: Selects one migration and the exact retained pull request commit pair.
+      type: object
+      additionalProperties: false
+      required: [schema_version, app, pr, migration, base_sha, head_sha]
+      properties:
+        schema_version: { type: integer, enum: [1] }
+        app: { type: string }
+        pr: { type: integer, format: int64, minimum: 1 }
+        migration: { type: string }
+        base_sha: { type: string, pattern: '^[a-f0-9]{40}$' }
+        head_sha: { type: string, pattern: '^[a-f0-9]{40}$' }
+
+    ProjectPromotionPostgresWriterRelease:
+      description: Deployment selected for the workload from an environment's live releases.
+      type: object
+      required: [deployment_id]
+      properties:
+        release_set_id: { type: string, format: uuid }
+        deployment_id: { type: string, format: uuid }
+        commit_sha: { type: string, pattern: '^[a-f0-9]{40}$' }
+
+    ProjectPromotionPostgresWriterPreflight:
+      description: Staged writer compatibility verdict scoped to a current source qualification and the selected releases.
+      type: object
+      required: [qualification_id, manifest_sha256, reviewed_base_sha, status, code, next_step, retryable]
+      properties:
+        qualification_id: { type: string, format: uuid }
+        manifest_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        reviewed_base_sha: { type: string, pattern: '^[a-f0-9]{40}$' }
+        status: { type: string }
+        code: { type: string }
+        next_step: { type: string }
+        retryable: { type: boolean }
+        source: { $ref: '#/components/schemas/ProjectPromotionPostgresWriterRelease' }
+        destination: { $ref: '#/components/schemas/ProjectPromotionPostgresWriterRelease' }
+
+    ProjectPromotionPostgresWriterGate:
+      description: Read-only writer compatibility verdict for the selected source and destination releases.
+      type: object
+      required: [evidence, status, code, next_step]
+      properties:
+        enforced_at_promotion:
+          type: boolean
+          description: True when the preview token requires this writer rehearsal at admission and queued dispatch.
+        evidence: { $ref: '#/components/schemas/ProjectPromotionPostgresWriterEvidence' }
+        status: { type: string }
+        code: { type: string }
+        next_step: { type: string }
+        source: { $ref: '#/components/schemas/ProjectPromotionPostgresWriterRelease' }
+        destination: { $ref: '#/components/schemas/ProjectPromotionPostgresWriterRelease' }
+        rehearsal_base_sha:
+          type: string
+          pattern: '^[a-f0-9]{40}$'
+          description: Retained PR base commit when the rehearsal pair differs from the selected releases.
+        rehearsal_head_sha:
+          type: string
+          pattern: '^[a-f0-9]{40}$'
+          description: Retained PR head commit when the rehearsal pair differs from the selected releases.
+        writer_run_id: { type: string, format: uuid }
+        cases:
+          type: array
+          maxItems: 8
+          items: { $ref: '#/components/schemas/PostgresMigrationWriterCase' }
+
+    ProjectPromotionPostgresWriterObservation:
+      description: PostgreSQL writer verdict and observation time for one promotion check.
+      type: object
+      required: [checked_at, verdict]
+      properties:
+        checked_at: { type: string, format: date-time }
+        verdict: { $ref: '#/components/schemas/ProjectPromotionPostgresWriterGate' }
+
+    ProjectPromotionPostgresWriterReceipt:
+      description: Retained writer checks from admission and queued dispatch. Requires PostgreSQL read access.
+      type: object
+      required: [admission]
+      properties:
+        admission: { $ref: '#/components/schemas/ProjectPromotionPostgresWriterObservation' }
+        dispatch: { $ref: '#/components/schemas/ProjectPromotionPostgresWriterObservation' }
+
+    ProjectPromotionPostgresSchemaManifest:
+      description: Reviewed SHA-256 digests for the complete destination managed PostgreSQL inventory.
+      type: object
+      additionalProperties: false
+      required: [schema_version, project_id, environment_id, databases]
+      properties:
+        schema_version: { type: integer, enum: [1] }
+        project_id: { type: string, format: uuid }
+        environment_id: { type: string, format: uuid }
+        databases:
+          type: array
+          minItems: 1
+          maxItems: 36
+          items: { $ref: '#/components/schemas/ProjectPromotionPostgresSchemaBaseline' }
+
+    ProjectPromotionPostgresSchemaBaseline:
+      description: Reviewed version 1 public schema digest for one database.
+      type: object
+      additionalProperties: false
+      required: [database_id, sha256]
+      properties:
+        database_id: { type: string, format: uuid }
+        sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+
+    ProjectPromotionPostgresSchemaGate:
+      description: Verdict for the requested schema check, without catalog definitions.
+      type: object
+      required: [status, code, next_step, databases]
+      properties:
+        manifest_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        status: { type: string, enum: [match, drift, unknown] }
+        code: { type: string }
+        next_step: { type: string }
+        databases:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectPromotionPostgresSchemaRow' }
+
+    ProjectPromotionPostgresSchemaRow:
+      description: Schema verdict for one destination or expected database.
+      type: object
+      required: [database_id, status, code]
+      properties:
+        database_id: { type: string, format: uuid }
+        status: { type: string, enum: [match, drift, unknown] }
+        code: { type: string }
+
+    ProjectPromotionPostgresSchemaObservation:
+      description: PostgreSQL schema verdict and observation time for one promotion check.
+      type: object
+      required: [checked_at, verdict]
+      properties:
+        checked_at: { type: string, format: date-time }
+        verdict: { $ref: '#/components/schemas/ProjectPromotionPostgresSchemaGate' }
+
+    ProjectPromotionPostgresSchemaReceipt:
+      description: Durable schema observations from admission and queued dispatch for the approved manifest.
+      type: object
+      required: [admission]
+      properties:
+        admission: { $ref: '#/components/schemas/ProjectPromotionPostgresSchemaObservation' }
+        dispatch: { $ref: '#/components/schemas/ProjectPromotionPostgresSchemaObservation' }
 
     CreateProjectEnvironmentQualificationRequest:
       description: Closed-schema health and smoke probe results for one exact active source release set, non-secret source configuration version, and workload and shared-secret revision fingerprints observed before probes.
@@ -131278,11 +134069,434 @@ components:
           enum: [pending, verified, failed]
         verification_error: { type: string }
 
+    PostgresPromotionQueryCapturePolicy:
+      type: object
+      required: [environment_id]
+      properties:
+        environment_id: { type: string, format: uuid }
+        binding_id: { type: string, format: uuid }
+        database_id: { type: string, format: uuid }
+        app_id: { type: string, format: uuid }
+        enabled_at: { type: string, format: date-time }
+        regression_alert: { $ref: '#/components/schemas/PostgresPromotionQueryAlertPolicy' }
+        readiness: { $ref: '#/components/schemas/PostgresPromotionCaptureReadiness' }
+
+    PostgresPromotionCaptureReadiness:
+      type: object
+      description: Point-in-time readiness for capturing a comparison and using the configured regression webhook, if any.
+      required: [status, checked_at, checks]
+      properties:
+        status: { type: string, enum: [ready, blocked, waiting_for_samples] }
+        checked_at: { type: string, format: date-time }
+        checks:
+          type: array
+          items: { $ref: '#/components/schemas/PostgresPromotionCaptureReadinessCheck' }
+        samples: { $ref: '#/components/schemas/PostgresPromotionCaptureSamples' }
+        delivery_evidence: { $ref: '#/components/schemas/PostgresPromotionCaptureDeliveryEvidence' }
+        retry_at: { type: string, format: date-time, description: Suggested next check based on recent collection cadence. }
+
+    PostgresPromotionCaptureReadinessCheck:
+      type: object
+      required: [name, status, code]
+      properties:
+        name: { type: string, enum: [capture, binding, query_insights, webhook] }
+        status: { type: string, enum: [ready, blocked, waiting_for_samples, not_configured] }
+        code: { type: string }
+        next_action: { $ref: '#/components/schemas/PostgresPromotionCaptureNextAction' }
+
+    PostgresPromotionCaptureNextAction:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+
+    PostgresPromotionCaptureSamples:
+      type: object
+      required: [from, until, observed_seconds, observed_boots, coverage_percent]
+      properties:
+        from: { type: string, format: date-time }
+        until: { type: string, format: date-time }
+        last_sample_at: { type: string, format: date-time }
+        observed_through: { type: string, format: date-time }
+        observed_seconds: { type: integer, format: int64 }
+        observed_boots: { type: integer, format: int64 }
+        coverage_percent: { type: number }
+
+    PostgresPromotionCaptureDeliveryEvidence:
+      type: object
+      description: Latest retained successful delivery for this webhook selection and policy revision, when present.
+      required: [status]
+      properties:
+        status: { type: string, enum: [confirmed, no_retained_confirmation] }
+        promotion_id: { type: string, format: uuid }
+        delivery_id: { type: string, format: uuid }
+        delivered_at: { type: string, format: date-time }
+
+    SetPostgresPromotionQueryCapturePolicyRequest:
+      type: object
+      required: [binding_id]
+      properties:
+        binding_id: { type: string, description: 'A ready binding UUID, or an empty string to disable future capture.' }
+        regression_alert:
+          $ref: '#/components/schemas/SetPostgresPromotionQueryAlertRequest'
+          description: Omit to keep the current webhook for the same binding. A new binding clears the old selection.
+
+    SetPostgresPromotionQueryAlertRequest:
+      type: object
+      required: [webhook_id]
+      properties:
+        webhook_id: { type: string, description: 'An enabled JSON or CloudEvents webhook UUID on the binding app, or an empty string to disable notifications.' }
+        min_latency_increase_percent: { type: integer, minimum: 20, maximum: 10000, description: Defaults to 30 when opting in. }
+        min_added_execution_ms_per_minute: { type: integer, minimum: 1, maximum: 1000000000, description: Defaults to 1000 when opting in. }
+
+    PostgresPromotionQueryAlertPolicy:
+      type: object
+      required: [webhook_id, min_latency_increase_percent, min_added_execution_ms_per_minute]
+      properties:
+        webhook_id: { type: string, format: uuid }
+        min_latency_increase_percent: { type: integer }
+        min_added_execution_ms_per_minute: { type: integer }
+
+    PostgresPromotionQueryAlertThresholds:
+      type: object
+      required: [min_latency_increase_percent, min_added_execution_ms_per_minute]
+      properties:
+        min_latency_increase_percent: { type: integer }
+        min_added_execution_ms_per_minute: { type: integer }
+
+    PostgresPromotionTimeline:
+      type: object
+      required: [promotion_id, project_id, project, environment_id, environment, from_environment, scope, checked_at, sources, events]
+      properties:
+        promotion_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        project: { type: string }
+        environment_id: { type: string, format: uuid }
+        environment: { type: string }
+        from_environment: { type: string }
+        database_id: { type: string, format: uuid }
+        previous_release_id: { type: string, format: uuid }
+        target_release_id: { type: string, format: uuid }
+        scope: { type: string, enum: [database_wide] }
+        checked_at: { type: string, format: date-time }
+        before: { $ref: '#/components/schemas/PostgresPromotionTimelineWindow' }
+        after: { $ref: '#/components/schemas/PostgresPromotionTimelineWindow' }
+        sources: { $ref: '#/components/schemas/PostgresPromotionTimelineSources' }
+        events:
+          type: array
+          items: { $ref: '#/components/schemas/PostgresPromotionTimelineEvent' }
+        snapshot: { $ref: '#/components/schemas/PostgresPromotionTimelineSnapshot' }
+
+    PostgresPromotionTimelineSnapshot:
+      type: object
+      required: [status, code]
+      properties:
+        status: { type: string, enum: [saved, pending, not_recorded, expired, unavailable] }
+        code: { type: string }
+        schema_version: { type: integer, minimum: 1 }
+        saved_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+
+    PostgresPromotionTimelineWindow:
+      type: object
+      required: [start, end]
+      properties:
+        start: { type: string, format: date-time }
+        end: { type: string, format: date-time }
+        coverage_percent: { type: number }
+        observed_boots: { type: integer }
+        observed_through: { type: string, format: date-time }
+        boot_at: { type: string, format: date-time }
+
+    PostgresPromotionTimelineSources:
+      type: object
+      required: [promotion, comparison, compute_activity, query_errors]
+      properties:
+        promotion: { $ref: '#/components/schemas/PostgresPromotionTimelineSource' }
+        comparison: { $ref: '#/components/schemas/PostgresPromotionTimelineSource' }
+        compute_activity: { $ref: '#/components/schemas/PostgresPromotionTimelineSource' }
+        query_errors: { $ref: '#/components/schemas/PostgresPromotionTimelineQueryErrors' }
+
+    PostgresPromotionTimelineSource:
+      type: object
+      required: [status, code]
+      properties:
+        status: { type: string }
+        code: { type: string }
+        from: { type: string, format: date-time }
+        until: { type: string, format: date-time }
+        retry_at: { type: string, format: date-time }
+
+    PostgresPromotionTimelineQueryErrors:
+      type: object
+      required: [before, after]
+      properties:
+        before: { $ref: '#/components/schemas/PostgresPromotionTimelineErrorWindow' }
+        after: { $ref: '#/components/schemas/PostgresPromotionTimelineErrorWindow' }
+        by_binding: { $ref: '#/components/schemas/PostgresPromotionTimelineBindingBreakdown' }
+
+    PostgresPromotionTimelineBindingBreakdown:
+      type: object
+      required: [groups]
+      properties:
+        groups:
+          type: array
+          description: Binding groups and the unattributed group whose retained counts sum to the corresponding database-wide totals.
+          items: { $ref: '#/components/schemas/PostgresPromotionTimelineBindingGroup' }
+
+    PostgresPromotionTimelineBindingGroup:
+      type: object
+      required: [kind]
+      properties:
+        binding_id: { type: string, format: uuid }
+        kind: { type: string, enum: [binding, unattributed] }
+        app_id: { type: string, format: uuid }
+        app: { type: string, description: App slug when the current binding resolves in the promotion destination. }
+        before: { $ref: '#/components/schemas/PostgresPromotionTimelineBindingWindow' }
+        after: { $ref: '#/components/schemas/PostgresPromotionTimelineBindingWindow' }
+
+    PostgresPromotionTimelineBindingWindow:
+      type: object
+      required: [counts]
+      properties:
+        counts: { $ref: '#/components/schemas/PostgresPromotionTimelineSQLStateCounts' }
+        follow_up: { $ref: '#/components/schemas/ManagedPostgresErrorHistoryExactWindow' }
+
+    PostgresPromotionTimelineErrorWindow:
+      type: object
+      required: [status, code]
+      properties:
+        status: { type: string }
+        code: { type: string }
+        from: { type: string, format: date-time }
+        until: { type: string, format: date-time }
+        retry_at: { type: string, format: date-time }
+        collection_enabled_now: { type: boolean }
+        counts: { $ref: '#/components/schemas/PostgresPromotionTimelineSQLStateCounts' }
+
+    PostgresPromotionTimelineSQLStateCounts:
+      type: object
+      required: [deadlock, lock_not_available, query_canceled]
+      properties:
+        deadlock: { type: integer, format: int64, description: Deadlock detected (SQLSTATE 40P01). }
+        lock_not_available: { type: integer, format: int64, description: Lock unavailable (SQLSTATE 55P03). }
+        query_canceled: { type: integer, format: int64, description: Query canceled (SQLSTATE 57014). }
+
+    PostgresPromotionTimelineEvent:
+      type: object
+      required: [at, kind, source, phase]
+      properties:
+        at: { type: string, format: date-time }
+        kind: { type: string }
+        source: { type: string, enum: [promotion, comparison, compute_activity] }
+        phase: { type: string, enum: [before, rollout, after, outside] }
+        likely_cause: { type: string, description: Inferred compute-start trigger from activity history. }
+
+    PostgresPromotionVerification:
+      type: object
+      required: [promotion_id, project_id, project, environment_id, environment, from_environment, status, code, thresholds, checked_at]
+      properties:
+        promotion_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        project: { type: string }
+        environment_id: { type: string, format: uuid }
+        environment: { type: string }
+        from_environment: { type: string }
+        previous_release_id: { type: string, format: uuid }
+        target_release_id: { type: string, format: uuid }
+        database_id: { type: string, format: uuid }
+        status: { type: string, enum: [passed, regressed, pending, inconclusive] }
+        code: { type: string }
+        thresholds: { $ref: '#/components/schemas/PostgresPromotionQueryAlertThresholds' }
+        checked_at: { type: string, format: date-time }
+        retry_at: { type: string, format: date-time }
+        captured_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        follow_up: { $ref: '#/components/schemas/PostgresPromotionQueryIncidentCall' }
+        explanation: { $ref: '#/components/schemas/PostgresPromotionVerificationExplanation' }
+
+    PostgresPromotionVerificationExplanation:
+      type: object
+      required: [scope, before_coverage_percent, after_coverage_percent, matching_query_count, queries]
+      properties:
+        scope: { type: string, enum: [database_wide] }
+        before_coverage_percent: { type: number }
+        after_coverage_percent: { type: number }
+        matching_query_count:
+          type: integer
+          description: Number of queries in the saved comparison that met both thresholds.
+        largest_added_execution_ms_per_minute: { type: number }
+        queries:
+          type: array
+          maxItems: 5
+          description: Highest added execution time per minute first. Every row met both thresholds.
+          items: { $ref: '#/components/schemas/PostgresPromotionVerificationQuery' }
+
+    PostgresPromotionVerificationQuery:
+      type: object
+      required: [query_id, before, after, latency_increase_percent, added_execution_ms_per_minute]
+      properties:
+        query_id: { type: string }
+        before: { $ref: '#/components/schemas/PostgresQueryComparisonMetrics' }
+        after: { $ref: '#/components/schemas/PostgresQueryComparisonMetrics' }
+        latency_increase_percent: { type: number }
+        added_execution_ms_per_minute: { type: number }
+
+    PostgresPromotionQueryAlertPreview:
+      type: object
+      required: [environment_id, binding_id, database_id, from, until, baseline_source, baseline, proposed, counts, truncated, items]
+      properties:
+        environment_id: { type: string, format: uuid }
+        binding_id: { type: string, format: uuid }
+        database_id: { type: string, format: uuid }
+        from: { type: string, format: date-time }
+        until: { type: string, format: date-time }
+        baseline_source: { type: string, enum: [saved_policy, defaults] }
+        baseline: { $ref: '#/components/schemas/PostgresPromotionQueryAlertThresholds' }
+        proposed: { $ref: '#/components/schemas/PostgresPromotionQueryAlertThresholds' }
+        counts: { $ref: '#/components/schemas/PostgresPromotionQueryAlertPreviewCounts' }
+        truncated:
+          type: boolean
+          description: When true, counts and items cover only the newest 100 matching captures.
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/PostgresPromotionQueryAlertPreviewItem' }
+
+    PostgresPromotionQueryAlertPreviewCounts:
+      type: object
+      required: [evaluated, comparable, insufficient_evidence, baseline_eligible, proposed_eligible, newly_eligible, no_longer_eligible]
+      properties:
+        evaluated: { type: integer }
+        comparable: { type: integer }
+        insufficient_evidence: { type: integer }
+        baseline_eligible: { type: integer }
+        proposed_eligible: { type: integer }
+        newly_eligible: { type: integer }
+        no_longer_eligible: { type: integer }
+
+    PostgresPromotionQueryAlertPreviewItem:
+      type: object
+      required: [promotion_id, completed_at, baseline_verdict, proposed_verdict, change]
+      properties:
+        promotion_id: { type: string, format: uuid }
+        completed_at: { type: string, format: date-time }
+        baseline_verdict: { type: string, enum: [eligible, below_threshold, insufficient_evidence] }
+        proposed_verdict: { type: string, enum: [eligible, below_threshold, insufficient_evidence] }
+        change: { type: string, enum: [newly_eligible, no_longer_eligible, unchanged, insufficient_evidence] }
+        comparison_code: { type: string }
+        follow_up: { $ref: '#/components/schemas/PostgresPromotionQueryIncidentCall' }
+
+    PostgresPromotionQueryNotification:
+      type: object
+      description: Decision or delivery status for the opted-in promotion regression webhook.
+      required: [status, code]
+      properties:
+        event_id: { type: string, format: uuid, description: 'Stable ID shared by all attempts to deliver the event.' }
+        delivery_id: { type: string, format: uuid, description: 'Delivery in the destination app webhook ledger.' }
+        status: { type: string, enum: [not_triggered, pending, skipped, queued, retrying, delivered, failed, delivery_unavailable] }
+        code: { type: string }
+
+
+    PostgresPromotionQueryCapture:
+      type: object
+      description: Historical database-wide query evidence saved for one exact promotion. Available with account-wide PostgreSQL read access until expires_at.
+      required: [promotion_id, environment_id, database_id, app_id, previous_release_id, target_release_id, status, ready_at, expires_at]
+      properties:
+        promotion_id: { type: string, format: uuid }
+        environment_id: { type: string, format: uuid }
+        database_id: { type: string, format: uuid }
+        app_id: { type: string, format: uuid }
+        previous_release_id: { type: string, format: uuid }
+        target_release_id: { type: string, format: uuid }
+        status: { type: string, enum: [pending, captured, insufficient_evidence] }
+        ready_at: { type: string, format: date-time }
+        captured_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        regression_notification: { $ref: '#/components/schemas/PostgresPromotionQueryNotification' }
+        result: { $ref: '#/components/schemas/PostgresPromotionQueryImpact' }
+
+    PostgresPromotionQueryImpact:
+      type: object
+      required: [scope, status, code]
+      properties:
+        scope: { type: string, enum: [database_wide] }
+        promotion_id: { type: string, format: uuid }
+        status: { type: string, enum: [compared, insufficient_evidence] }
+        code: { type: string }
+        next_action: { type: string }
+        previous_release_id: { type: string, format: uuid }
+        target_release_id: { type: string, format: uuid }
+        cutover_at: { type: string, format: date-time }
+        before: { $ref: '#/components/schemas/PostgresObservationWindow' }
+        after: { $ref: '#/components/schemas/PostgresObservationWindow' }
+        comparison: { $ref: '#/components/schemas/PostgresQueryComparison' }
+
+    PostgresObservationWindow:
+      type: object
+      required: [start, end]
+      properties:
+        start: { type: string, format: date-time }
+        end: { type: string, format: date-time }
+
+    PostgresQueryComparison:
+      type: object
+      required: [schema_version, verdict, code, before, after, queries]
+      properties:
+        schema_version: { type: integer }
+        verdict: { type: string }
+        code: { type: string }
+        next_step: { type: string }
+        before: { $ref: '#/components/schemas/PostgresQueryComparisonWindow' }
+        after: { $ref: '#/components/schemas/PostgresQueryComparisonWindow' }
+        queries:
+          type: array
+          items: { $ref: '#/components/schemas/PostgresQueryComparisonRow' }
+
+    PostgresQueryComparisonWindow:
+      type: object
+      required: [database_id, enabled, since, observed_seconds, coverage_percent]
+      properties:
+        database_id: { type: string, format: uuid }
+        enabled: { type: boolean }
+        since: { type: string, format: date-time }
+        last_sample_at: { type: string, format: date-time }
+        observed_through: { type: string, format: date-time }
+        until: { type: string, format: date-time }
+        observed_boots: { type: integer }
+        observed_seconds: { type: integer, format: int64 }
+        coverage_percent: { type: number }
+        boot_at: { type: string, format: date-time }
+
+    PostgresQueryComparisonRow:
+      type: object
+      required: [query_id, verdict, code]
+      properties:
+        query_id: { type: string }
+        verdict: { type: string }
+        code: { type: string }
+        before: { $ref: '#/components/schemas/PostgresQueryComparisonMetrics' }
+        after: { $ref: '#/components/schemas/PostgresQueryComparisonMetrics' }
+        latency_increased: { type: boolean }
+        call_rate_increased: { type: boolean }
+
+    PostgresQueryComparisonMetrics:
+      type: object
+      required: [calls, calls_per_minute, mean_execution_ms, execution_ms_per_minute]
+      properties:
+        calls: { type: integer, format: int64 }
+        calls_per_minute: { type: number }
+        mean_execution_ms: { type: number }
+        execution_ms_per_minute: { type: number }
+
     ProjectEnvironmentPromotionStatusResponse:
       description: Durable status for a project environment promotion operation.
       type: object
       required: [promotion_id, project_slug, from_environment, to_environment, promotion_hash, status, created_at, updated_at, workloads]
       properties:
+        postgres_query_capture: { $ref: '#/components/schemas/PostgresPromotionQueryCapture' }
+        schema_receipt: { $ref: '#/components/schemas/ProjectPromotionPostgresSchemaReceipt' }
+        writer_receipt: { $ref: '#/components/schemas/ProjectPromotionPostgresWriterReceipt' }
         backup_receipt: { $ref: '#/components/schemas/ProjectPromotionBackupReceipt' }
         health: { $ref: '#/components/schemas/ProjectPromotionHealth' }
         promotion_id: { type: string, minLength: 1 }
@@ -131340,6 +134554,71 @@ components:
         verification_status: { type: string, enum: [pending, verifying, verified, failed] }
         verification_error: { type: string }
         verification_completed_at: { type: string, format: date-time }
+        postgres_capture: { $ref: '#/components/schemas/PostgresPromotionCaptureHistoryItem' }
+
+    PostgresPromotionCaptureHistoryItem:
+      type: object
+      description: Recorded PostgreSQL capture and delivery evidence for one promotion. Present when PostgreSQL history is requested.
+      required: [status, code]
+      properties:
+        status: { type: string, enum: [not_recorded, skipped, pending, captured, insufficient_evidence, expired, unavailable] }
+        code: { type: string }
+        comparison_outcome:
+          type: string
+          enum: [slower_queries, no_slower_queries, insufficient_evidence]
+          description: Outcome from the retained comparison, independent of notification thresholds.
+        database_id: { type: string, format: uuid }
+        decided_at: { type: string, format: date-time }
+        retry_at: { type: string, format: date-time }
+        captured_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        regression_notification: { $ref: '#/components/schemas/PostgresPromotionQueryNotification' }
+        follow_up: { $ref: '#/components/schemas/PostgresPromotionQueryIncidentCall' }
+        saved_timeline: { $ref: '#/components/schemas/PostgresPromotionCaptureTimeline' }
+
+    PostgresPromotionCaptureTimeline:
+      type: object
+      description: Saved timeline availability for an exact promotion.
+      required: [snapshot]
+      properties:
+        snapshot: { $ref: '#/components/schemas/PostgresPromotionTimelineSnapshot' }
+        follow_up:
+          $ref: '#/components/schemas/PostgresPromotionTimelineCall'
+          description: Exact tool call when a saved timeline is available.
+
+    PostgresPromotionTimelineCall:
+      type: object
+      required: [tool, arguments]
+      properties:
+        tool: { type: string, enum: [gregale_get_postgres_promotion_timeline] }
+        arguments: { $ref: '#/components/schemas/PostgresPromotionTimelineArguments' }
+
+    PostgresPromotionTimelineArguments:
+      type: object
+      required: [project, environment, promotion_id, saved, by_binding]
+      properties:
+        project: { type: string }
+        environment: { type: string }
+        promotion_id: { type: string, format: uuid }
+        saved: { type: boolean, description: Select the saved evidence. }
+        by_binding: { type: boolean, description: Include per-binding counts. }
+
+    PostgresPromotionQueryIncidentCall:
+      type: object
+      required: [tool, arguments]
+      properties:
+        tool: { type: string, enum: [gregale_get_postgres_incident] }
+        arguments: { $ref: '#/components/schemas/PostgresPromotionQueryIncidentArguments' }
+
+    PostgresPromotionQueryIncidentArguments:
+      type: object
+      required: [app, project, environment, database, promotion_id]
+      properties:
+        app: { type: string }
+        project: { type: string }
+        environment: { type: string }
+        database: { type: string, format: uuid }
+        promotion_id: { type: string, format: uuid }
 
     ProjectEnvironmentPromotionListResponse:
       description: Cursor-paginated project environment promotion history.
@@ -145259,6 +148538,7 @@ components:
         docs_url: "https://gregale.dev/docs/errors/validation_failed"
       properties:
         promotion_backup_gate: { $ref: '#/components/schemas/ProjectPromotionBackupGate' }
+        promotion_schema_check: { $ref: '#/components/schemas/ProjectPromotionPostgresSchemaObservation' }
         active_operation_id:
           type: string
           format: uuid
@@ -148990,6 +152270,10 @@ components:
               - rollout.completed
               - rollout.aborted
               - job.finished
+              - postgres.backup.first_run.finished
+              - postgres.backup.first_run.overdue
+              - postgres.backup.schedule_recovery.finished
+              - postgres.promotion.query_regressed
               - operation.finished
               - usage_statement.finalized
               - consumer.usage_threshold
@@ -150091,6 +153375,10 @@ components:
               - rollout.completed
               - rollout.aborted
               - job.finished
+              - postgres.backup.first_run.finished
+              - postgres.backup.first_run.overdue
+              - postgres.backup.schedule_recovery.finished
+              - postgres.promotion.query_regressed
               - operation.finished
               - usage_statement.finalized
               - consumer.usage_threshold
@@ -150279,6 +153567,10 @@ components:
               - rollout.completed
               - rollout.aborted
               - job.finished
+              - postgres.backup.first_run.finished
+              - postgres.backup.first_run.overdue
+              - postgres.backup.schedule_recovery.finished
+              - postgres.promotion.query_regressed
               - operation.finished
               - usage_statement.finalized
               - consumer.usage_threshold

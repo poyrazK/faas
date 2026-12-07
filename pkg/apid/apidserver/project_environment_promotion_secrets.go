@@ -52,6 +52,22 @@ func (s *server) previewProjectEnvironmentPromotionSecrets(w http.ResponseWriter
 		return
 	}
 	s.attachPromotionPostgresRecovery(r, acct, &plan, 0)
+	if req.PostgresSchemaBaselines != nil {
+		if !req.PostgresSchemaBaselines.Valid() {
+			api.WriteProblem(w, api.ErrValidation("invalid PostgreSQL schema manifest"))
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		s.attachPromotionPostgresSchema(r, acct, &plan, *req.PostgresSchemaBaselines)
+	}
+	if req.PostgresWriterEvidence != nil {
+		if !req.PostgresWriterEvidence.Valid() {
+			api.WriteProblem(w, api.ErrValidation("invalid postgres_writer_evidence manifest"))
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		s.attachPromotionPostgresWriter(r, acct, &plan, *req.PostgresWriterEvidence)
+	}
 	if plan.TargetEnvironment.PromotionBackupMaxAgeSeconds > 0 {
 		w.Header().Set("Cache-Control", "no-store")
 	}

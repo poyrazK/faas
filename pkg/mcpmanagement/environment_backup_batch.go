@@ -16,7 +16,10 @@ const (
 	getEnvironmentBackupBatchTool   = "gregale_get_environment_postgres_backup_refresh"
 )
 
-type environmentBackupBatchTargetArgs = api.ProjectEnvironmentBackupBatchPlanArgs
+type environmentBackupBatchTargetArgs struct {
+	Project     string `json:"project" jsonschema:"Consented project slug"`
+	Environment string `json:"environment" jsonschema:"Consented destination environment"`
+}
 
 type environmentBackupBatchStatusArgs struct {
 	environmentBackupBatchTargetArgs
@@ -30,30 +33,32 @@ type environmentBackupBatchGetArgs struct {
 
 type environmentBackupBatchApplyArgs struct {
 	environmentBackupBatchStatusArgs
-	PlanDigest string `json:"plan_digest" jsonschema:"Exact digest returned by the reviewed batch plan"`
+	PlanDigest    string `json:"plan_digest" jsonschema:"Exact digest returned by the reviewed batch plan"`
+	IncludeAtRisk bool   `json:"include_at_risk,omitempty" jsonschema:"Set to true when the reviewed plan includes at-risk backups"`
 }
 
 func registerEnvironmentBackupBatch(s *mcp.Server, m *management) {
 	if !m.hasCapability(api.ScopeManagedPostgresRead) || !m.hasCapability(api.ScopeManagedPostgresManage) || !m.hasCapability(api.ScopeStorageManage) {
 		return
 	}
-	register(s, m, planEnvironmentBackupBatchTool, "Review the saved backup policy and exact database and private bucket targets for a consented destination. Each database appears once. Returns the reviewed batch ID and digest for the human approval flow.", m.planEnvironmentBackupBatch)
-	register(s, m, getEnvironmentBackupBatchTool, "Read an admitted backup refresh batch, its original plan, child status, and current backup policy verdict when finished. Poll this tool while the batch runs in the background. Repeat the original apply only for older batches in awaiting_resume. Pass promotion_plan_id to read the retry handoff for a promotion refused by the backup policy.", m.getEnvironmentBackupBatch)
+	register(s, m, planEnvironmentBackupBatchTool, "Review the saved backup policy and exact database and private bucket targets for a consented destination. Each database appears once. Set include_at_risk to include passing backups whose schedule starts too late. Returns the reviewed batch ID and digest for the human approval flow.", m.planEnvironmentBackupBatch)
+	register(s, m, getEnvironmentBackupBatchTool, "Read an admitted backup refresh batch, its original plan, verification progress, and an estimated range for remaining work when available. Use the current backup policy verdict when the batch finishes. Poll this tool while the batch runs in the background. Repeat the original apply only for older batches in awaiting_resume. Pass promotion_plan_id to read the retry handoff for a promotion refused by the backup policy.", m.getEnvironmentBackupBatch)
 	if m.opts.AllowWrites && m.remote() {
-		registerTool(s, m, applyEnvironmentBackupBatchTool, "Request human approval or submit the approved batch by its original ID and digest. Repeat the exact inputs after approval. Use the status tool to monitor background execution. Requires a writable consented environment.", false, m.applyEnvironmentBackupBatch)
+		registerTool(s, m, applyEnvironmentBackupBatchTool, "Request human approval or submit the approved batch by its original ID and digest. Copy include_at_risk from the reviewed plan and repeat the exact inputs after approval. Use the status tool to monitor background execution. Requires a writable consented environment.", false, m.applyEnvironmentBackupBatch)
 	}
 }
 
-func (m *management) planEnvironmentBackupBatch(ctx context.Context, args environmentBackupBatchTargetArgs) (any, error) {
+func (m *management) planEnvironmentBackupBatch(ctx context.Context, args api.ProjectEnvironmentBackupBatchPlanArgs) (any, error) {
 	project, env, err := m.environmentAccess(ctx, args.Project, args.Environment, false, false)
 	if err != nil {
 		return nil, err
 	}
-	plan, err := m.client.PlanProjectEnvironmentBackupBatch(ctx, m.client.ProjectOrganization(), args.Project, args.Environment)
+	plan, err := m.client.PlanProjectEnvironmentBackupBatchWithOptions(ctx, m.client.ProjectOrganization(), args.Project, args.Environment, api.ProjectEnvironmentBackupBatchPlanOptions{IncludeAtRisk: args.IncludeAtRisk})
 	if err != nil {
 		return nil, err
 	}
-	if err := m.environmentBackupBatchConsent(ctx, plan, args, project.ID, env.ID); err != nil {
+	target := environmentBackupBatchTargetArgs{Project: args.Project, Environment: args.Environment}
+	if err := m.environmentBackupBatchConsent(ctx, plan, target, project.ID, env.ID); err != nil {
 		return nil, err
 	}
 	return plan, nil
@@ -85,6 +90,7 @@ func (m *management) applyEnvironmentBackupBatch(ctx context.Context, args envir
 		return nil, err
 	}
 	org := m.client.ProjectOrganization()
+	opts := api.ProjectEnvironmentBackupBatchPlanOptions{IncludeAtRisk: args.IncludeAtRisk}
 	status, err := m.client.GetProjectEnvironmentBackupBatch(ctx, org, args.Project, args.Environment, args.BatchID)
 	plan := status.Plan
 	if err != nil {
@@ -92,7 +98,7 @@ func (m *management) applyEnvironmentBackupBatch(ctx context.Context, args envir
 		if !errors.As(err, &problem) || problem.Problem.Status != http.StatusNotFound {
 			return nil, err
 		}
-		plan, err = m.client.PlanProjectEnvironmentBackupBatch(ctx, org, args.Project, args.Environment)
+		plan, err = m.client.PlanProjectEnvironmentBackupBatchWithOptions(ctx, org, args.Project, args.Environment, opts)
 		if err != nil {
 			return nil, err
 		}
@@ -100,7 +106,7 @@ func (m *management) applyEnvironmentBackupBatch(ctx context.Context, args envir
 	if err := m.environmentBackupBatchConsent(ctx, plan, args.environmentBackupBatchTargetArgs, project.ID, env.ID); err != nil {
 		return nil, err
 	}
-	if plan.PlanDigest != args.PlanDigest {
+	if plan.PlanDigest != args.PlanDigest || args.IncludeAtRisk && !plan.IncludeAtRisk {
 		return nil, invalid(api.CodePostgresBackupRefreshPlanChanged, "the original plan digest must match the approved batch")
 	}
 	if !status.Done() {
@@ -116,7 +122,7 @@ func (m *management) applyEnvironmentBackupBatch(ctx context.Context, args envir
 			return nil, invalid("environment_access_denied", "the complete destination backup inventory must be within consent before applying")
 		}
 	}
-	batch, err := m.client.AdvanceProjectEnvironmentBackupBatch(ctx, org, args.Project, args.Environment, args.BatchID, args.PlanDigest)
+	batch, err := m.client.AdvanceProjectEnvironmentBackupBatchWithOptions(ctx, org, args.Project, args.Environment, args.BatchID, args.PlanDigest, opts)
 	if err != nil {
 		return nil, err
 	}

@@ -24,6 +24,9 @@ func (m *management) browserEnvironmentApproval(ctx context.Context, p *environm
 	if p.approvalRequest == nil {
 		request, err := m.client.RequestBrowserPromotionApproval(ctx, p.Project, p.Environment, api.BrowserPromotionApprovalRequest{PromotionToken: p.token, Reason: p.Reason})
 		if err != nil {
+			if evidenceErr := browserPromotionEvidenceError(err); evidenceErr != nil {
+				return nil, evidenceErr
+			}
 			return nil, err
 		}
 		u, parseErr := url.Parse(request.ReviewURL)
@@ -47,6 +50,9 @@ func (m *management) browserEnvironmentApproval(ctx context.Context, p *environm
 		return browserApprovalPending(p), nil
 	}
 	if err != nil {
+		if evidenceErr := browserPromotionEvidenceError(err); evidenceErr != nil {
+			return nil, evidenceErr
+		}
 		// Exchange failures must never reflect private polling or approval data.
 		return nil, invalid("approval_unavailable", "Gregale could not verify human approval; retry the plan or create a new plan if the review expired")
 	}
@@ -56,6 +62,29 @@ func (m *management) browserEnvironmentApproval(ctx context.Context, p *environm
 	}
 	p.approval, p.approvalID, p.approvalExpiresAt = approval.ApprovalToken, approval.ApprovalID, approvalExpiry
 	return nil, m.persistEnvironmentPlans()
+}
+
+// Preserve known evidence outcomes without returning arbitrary native text from
+// a request that carries a promotion token or private exchange material.
+func browserPromotionEvidenceError(err error) error {
+	var apiErr *api.APIError
+	if !errors.As(err, &apiErr) {
+		return nil
+	}
+	switch apiErr.Problem.Code {
+	case api.CodePromotionPostgresSchemaUnavailable:
+		return invalid(apiErr.Problem.Code, "PostgreSQL schema evidence is temporarily unavailable. Retry apply with the same plan ID.")
+	case api.CodePromotionPostgresSchemaNeedsReview:
+		return invalid(apiErr.Problem.Code, "The destination PostgreSQL schema or database bindings changed. Review the approved baseline and create a new promotion plan.")
+	case api.CodePromotionPostgresWriterUnavailable:
+		return invalid(apiErr.Problem.Code, "PostgreSQL writer evidence is temporarily unavailable. Retry apply with the same plan ID.")
+	case api.CodePromotionPostgresWriterNeedsReview:
+		return invalid(apiErr.Problem.Code, "The reviewed PostgreSQL writer evidence changed. Check the current releases and create a new promotion plan.")
+	case api.CodePromotionPostgresWriterAccessRequired:
+		return invalid(apiErr.Problem.Code, "PostgreSQL read access is required to verify the writer evidence.")
+	default:
+		return nil
+	}
 }
 
 func browserApprovalPending(p *environmentPlan) pendingBrowserApproval {

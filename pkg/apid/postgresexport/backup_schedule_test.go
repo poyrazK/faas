@@ -19,6 +19,7 @@ import (
 	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -129,6 +130,7 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 		"20261201040000000_native_postgres_backup_refreshes.sql",
 		"20261201043000000_native_postgres_backup_refresh_batches.sql",
 		"20261201044000000_native_postgres_backup_batch_worker.sql",
+		"20261203082000000_native_postgres_scheduled_backup_forecasts.sql",
 	} {
 		raw, err := os.ReadFile("../../../migrations/" + name)
 		if err != nil {
@@ -350,9 +352,10 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 	if _, err := worker.Start(ctx, owner, org, database, olderRun); err != nil {
 		t.Fatal(err)
 	}
+	var scheduledDue time.Time
 	deliverNext := func(t *testing.T) string {
 		t.Helper()
-		if _, err := catalog.Exec(ctx, "UPDATE native_postgres_backup_schedules SET next_run_at=now(), retry_at=now() WHERE database_id=$1", database); err != nil {
+		if err := catalog.QueryRow(ctx, "UPDATE native_postgres_backup_schedules SET next_run_at=now(), retry_at=now() WHERE database_id=$1 RETURNING next_run_at", database).Scan(&scheduledDue); err != nil {
 			t.Fatal(err)
 		}
 		sweepNow(t)
@@ -426,6 +429,17 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 	var count int
 	if err := catalog.QueryRow(ctx, "SELECT count(*) FROM native_postgres_backup_verifications WHERE database_id=$1 AND archive_key LIKE '%/' || $2 || '.dump'", database, newest).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("automatic verification count = %d (%v)", count, err)
+	}
+	timings, err := sqlc.New().ReadNativePostgresScheduledBackupTimings(ctx, catalog, sqlc.ReadNativePostgresScheduledBackupTimingsParams{
+		DatabaseIds: []pgtype.UUID{scheduleUUID(database)}, OrgID: org,
+		EvaluatedAt: pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true},
+	})
+	if err != nil || len(timings) != 1 || len(timings[0].DurationSeconds) != 1 || status.LastPassed.FinishedAt == nil {
+		t.Fatalf("expected only the automatic verification in timing history: %+v (%v)", timings, err)
+	}
+	duration := time.Duration(timings[0].DurationSeconds[0] * float64(time.Second))
+	if delta := duration - status.LastPassed.FinishedAt.Sub(scheduledDue); delta < -time.Microsecond || delta > time.Microsecond {
+		t.Fatalf("sample did not include the time from scheduled start through cleanup: %s", delta)
 	}
 
 	skippedArchive := deliverNext(t)

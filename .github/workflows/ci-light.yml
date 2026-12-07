@@ -335,13 +335,16 @@ jobs:
         run: make agent-eval-test
       - name: portable rehearsal fixture and evidence tests
         run: python3 scripts/ci/rehearsal-native_test.py
-      - name: deploy Action scripts (vendored CLI, push-head guard, environment preflight)
+      - name: Gregale Action scripts (vendored CLI, preflight, PostgreSQL recovery, baseline and migration)
         run: |
           make deploy-action-cli-check
           make verify-action-ref-contents-check
           make release-scripts-check
           make deploy-action-head-check
           make environment-preflight-action-check
+          make postgres-recovery-action-check
+          make postgres-schema-baseline-action-check
+          make postgres-migration-action-check
       - name: release-safety tool tests (migration lint, SLO gate, deploy preflight, post-deploy watch)
         run: |
           python3 scripts/ci/check_migration_expand_contract_test.py

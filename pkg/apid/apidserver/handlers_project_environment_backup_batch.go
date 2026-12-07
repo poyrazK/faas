@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -79,14 +80,24 @@ func (s *server) planProjectEnvironmentBackupBatch(w http.ResponseWriter, r *htt
 	if !ok {
 		return
 	}
-	plan, _, ok := s.reviewEnvironmentBackupBatch(w, r, acct, target)
+	var includeAtRisk bool
+	switch mode := r.URL.Query()["include_at_risk"]; {
+	case len(mode) == 0:
+	case len(mode) == 1 && mode[0] == "true":
+		includeAtRisk = true
+	case len(mode) == 1 && mode[0] == "false":
+	default:
+		api.WriteProblem(w, api.ErrValidation("include_at_risk must be true or false"))
+		return
+	}
+	plan, _, ok := s.reviewEnvironmentBackupBatch(w, r, acct, target, includeAtRisk)
 	if ok {
 		writeJSON(w, http.StatusOK, plan)
 	}
 }
 
-func (s *server) reviewEnvironmentBackupBatch(w http.ResponseWriter, r *http.Request, acct state.Account, target environmentBackupBatchTarget) (api.ProjectEnvironmentBackupBatchPlan, string, bool) {
-	report, problem := s.readProjectEnvironmentBackupCheck(r.Context(), acct, target.project, target.env.Slug, 0, nil, false)
+func (s *server) reviewEnvironmentBackupBatch(w http.ResponseWriter, r *http.Request, acct state.Account, target environmentBackupBatchTarget, includeAtRisk bool) (api.ProjectEnvironmentBackupBatchPlan, string, bool) {
+	report, problem := s.readProjectEnvironmentBackupCheck(r.Context(), acct, target.project, target.env.Slug, 0, nil, environmentBackupReadOptions{canPlanRefresh: includeAtRisk})
 	if problem != nil {
 		if problem.Status == http.StatusBadRequest {
 			problem = api.ErrValidation("enable the destination's backup policy before planning a refresh batch")
@@ -99,7 +110,7 @@ func (s *server) reviewEnvironmentBackupBatch(w http.ResponseWriter, r *http.Req
 		return api.ProjectEnvironmentBackupBatchPlan{}, "", false
 	}
 	plan := api.ProjectEnvironmentBackupBatchPlan{
-		BatchID: target.scope.ID, ProjectSlug: report.ProjectSlug, ProjectID: report.ProjectID,
+		IncludeAtRisk: includeAtRisk, BatchID: target.scope.ID, ProjectSlug: report.ProjectSlug, ProjectID: report.ProjectID,
 		Environment: report.Environment, EnvironmentID: report.EnvironmentID, Policy: *report.Policy,
 		Workloads: report.Workloads, Databases: make([]api.ProjectEnvironmentBackupBatchDatabase, 0, len(report.Databases)),
 	}
@@ -109,17 +120,21 @@ func (s *server) reviewEnvironmentBackupBatch(w http.ResponseWriter, r *http.Req
 	}
 	scopeDigest := environmentBackupBatchScopeDigest(report)
 	digests := []string{scopeDigest}
+	if includeAtRisk {
+		digests = append(digests, "include_at_risk")
+	}
 	for _, row := range report.Databases {
 		item := api.ProjectEnvironmentBackupBatchDatabase{
 			DatabaseID: row.BackupCheck.DatabaseID, Code: row.BackupCheck.Code, Bindings: row.Bindings,
 			Refresh: row.Refresh, FollowUp: followUps[row.BackupCheck.DatabaseID],
 		}
+		timing := row.ScheduleTiming
+		// Reuse the same eligibility and schedule snapshot as the individual preview.
+		atRisk := includeAtRisk && row.CanPlanAtRiskRefresh()
 		switch {
 		case row.Refresh != nil && !row.Refresh.Done(), row.BackupCheck.Status == "pending", row.BackupCheck.Status == "cleanup_pending":
 			item.Action = "in_progress"
-		case row.BackupCheck.Passed:
-			item.Action = "ready"
-		case row.RefreshPlanAvailable:
+		case row.RefreshPlanAvailable || atRisk:
 			review, _, ok := s.reviewEnvironmentBatchDatabase(w, r, acct, target, item.DatabaseID, "")
 			if !ok {
 				return api.ProjectEnvironmentBackupBatchPlan{}, "", false
@@ -127,6 +142,17 @@ func (s *server) reviewEnvironmentBackupBatch(w http.ResponseWriter, r *http.Req
 			item.Action = "refresh"
 			item.Plan = &review
 			digests = append(digests, item.DatabaseID, review.PlanDigest)
+			if atRisk {
+				if !review.NextRunAt.Equal(*timing.NextRunAt) {
+					postgresBackupRefreshProblem(w, postgresexport.ErrBackupRefreshPlanChanged)
+					return api.ProjectEnvironmentBackupBatchPlan{}, "", false
+				}
+				item.Code, item.FreshUntil = timing.Code, timing.FreshUntil
+				digests = append(digests, timing.Code, row.BackupCheck.LatestArchiveID,
+					timing.FreshUntil.Format(time.RFC3339Nano), timing.NextRunAt.Format(time.RFC3339Nano))
+			}
+		case row.BackupCheck.Passed:
+			item.Action = "ready"
 		default:
 			item.Action = "needs_attention"
 		}
@@ -200,14 +226,14 @@ func (s *server) advanceProjectEnvironmentBackupBatch(w http.ResponseWriter, r *
 	if !ok {
 		return
 	}
-	var request api.StartManagedPostgresBackupRefreshRequest
+	var request api.StartProjectEnvironmentBackupBatchRequest
 	if decodeJSONSized(r, &request, 1<<10) != nil || !postgresexport.ValidBackupRefreshDigest(request.PlanDigest) {
 		api.WriteProblem(w, api.ErrValidation("plan_digest must be the reviewed backup batch digest"))
 		return
 	}
 	batch, scopeDigest, err := s.postgresBackupSchedules.GetBackupBatch(r.Context(), target.scope)
 	if errors.Is(err, managedpostgres.ErrNotFound) {
-		plan, reviewedScope, ok := s.reviewEnvironmentBackupBatch(w, r, acct, target)
+		plan, reviewedScope, ok := s.reviewEnvironmentBackupBatch(w, r, acct, target, request.IncludeAtRisk)
 		if !ok {
 			return
 		}
@@ -236,7 +262,7 @@ func (s *server) advanceProjectEnvironmentBackupBatch(w http.ResponseWriter, r *
 		postgresBackupRefreshProblem(w, err)
 		return
 	}
-	if batch.Plan.PlanDigest != request.PlanDigest {
+	if batch.Plan.PlanDigest != request.PlanDigest || request.IncludeAtRisk && !batch.Plan.IncludeAtRisk {
 		postgresBackupRefreshProblem(w, postgresexport.ErrBackupRefreshPlanChanged)
 		return
 	}
@@ -248,7 +274,7 @@ func (s *server) advanceProjectEnvironmentBackupBatch(w http.ResponseWriter, r *
 		}
 		if code == "export_capacity_in_use" || code == "schedule_busy" {
 			batch.State, batch.Code = "waiting", code
-			writeJSON(w, http.StatusAccepted, batch)
+			s.writeEnvironmentBackupBatch(w, r.Context(), acct, target, http.StatusAccepted, batch)
 			return
 		}
 		if !started {
@@ -274,7 +300,7 @@ func (s *server) advanceEnvironmentBackupBatch(w http.ResponseWriter, r *http.Re
 			}
 			continue
 		}
-		report, problem := s.readProjectEnvironmentBackupCheck(r.Context(), acct, target.project, target.env.Slug, 0, nil, false)
+		report, problem := s.readProjectEnvironmentBackupCheck(r.Context(), acct, target.project, target.env.Slug, 0, nil, environmentBackupReadOptions{})
 		if problem != nil {
 			if problem.Status == http.StatusBadRequest {
 				return "destination_policy_changed", false, true
@@ -316,7 +342,7 @@ func (s *server) advanceEnvironmentBackupBatch(w http.ResponseWriter, r *http.Re
 	return "", false, true
 }
 
-func (s *server) requireEnvironmentBackupBatchApproval(w http.ResponseWriter, r *http.Request, plan api.ProjectEnvironmentBackupBatchPlan, request api.StartManagedPostgresBackupRefreshRequest) bool {
+func (s *server) requireEnvironmentBackupBatchApproval(w http.ResponseWriter, r *http.Request, plan api.ProjectEnvironmentBackupBatchPlan, request api.StartProjectEnvironmentBackupBatchRequest) bool {
 	actor, key, _, ok := authmw.PrincipalFrom(r)
 	if !ok || key == nil || !authmw.ProjectLimitable(*key) {
 		return false
@@ -345,8 +371,10 @@ func (s *server) getProjectEnvironmentBackupBatch(w http.ResponseWriter, r *http
 }
 
 func (s *server) writeEnvironmentBackupBatch(w http.ResponseWriter, ctx context.Context, acct state.Account, target environmentBackupBatchTarget, status int, batch api.ProjectEnvironmentBackupBatch) {
+	progress := s.postgresBackupSchedules.DescribeBackupBatchProgress(ctx, target.scope, batch)
+	batch.Progress = &progress
 	if batch.Done() {
-		report, problem := s.readProjectEnvironmentBackupCheck(ctx, acct, target.project, target.env.Slug, 0, nil, false)
+		report, problem := s.readProjectEnvironmentBackupCheck(ctx, acct, target.project, target.env.Slug, 0, nil, environmentBackupReadOptions{})
 		if problem == nil && report.EnvironmentID == batch.Plan.EnvironmentID {
 			batch.Check = &report
 		}

@@ -76,7 +76,8 @@ func (r ProjectEnvironmentBackupCheckResponse) validFor(project, environment, or
 		return false
 	}
 	if !r.InventoryComplete {
-		return r.Status == "incomplete" && len(r.Databases) == 0 && len(r.Workloads) == 0 && r.ActiveAlert == nil && r.BatchFollowUp == nil
+		return r.Status == "incomplete" && len(r.Databases) == 0 && len(r.Workloads) == 0 &&
+			r.ActiveAlert == nil && r.BatchFollowUp == nil && r.ProactiveBatchFollowUp == nil
 	}
 	workloads := make(map[string]string, len(r.Workloads))
 	for _, workload := range r.Workloads {
@@ -129,12 +130,17 @@ func (r ProjectEnvironmentBackupCheckResponse) validFor(project, environment, or
 			return false
 		}
 	}
-	return r.Status == expectedStatus && r.validBackupExpiryAlert(organization) && r.validBatchFollowUp(organization)
+	return r.Status == expectedStatus && r.validBackupExpiryAlert(organization) &&
+		r.validBatchFollowUp(organization) && r.validProactiveBatchFollowUp(organization)
 }
 
 func (r ProjectEnvironmentBackupCheckResponse) validScheduleTimingFollowUp(row ProjectEnvironmentBackupDatabase, organization string) bool {
 	action := row.ScheduleTiming.FollowUp
-	if action == nil {
+	var forecastAction *ProjectEnvironmentBackupFollowUp
+	if f := row.ScheduleTiming.CompletionForecast; f != nil {
+		forecastAction = f.FollowUp
+	}
+	if action == nil && forecastAction == nil {
 		return true
 	}
 	scopeAction := row.BackupCheck.Action
@@ -142,7 +148,8 @@ func (r ProjectEnvironmentBackupCheckResponse) validScheduleTimingFollowUp(row P
 		scopeAction = alert.Databases[0].Action
 	}
 	org, ok := backupReadActionOrganization(scopeAction, organization)
-	return ok && reflect.DeepEqual(action, r.BackupScheduleFollowUp(row, org, true))
+	return ok && (action == nil || reflect.DeepEqual(action, r.BackupScheduleFollowUp(row, org, true))) &&
+		(forecastAction == nil || reflect.DeepEqual(forecastAction, r.BackupCompletionFollowUp(row, org, true)))
 }
 
 func (r ProjectEnvironmentBackupCheckResponse) validBatchFollowUp(organization string) bool {
@@ -156,6 +163,17 @@ func (r ProjectEnvironmentBackupCheckResponse) validBatchFollowUp(organization s
 		}
 	}
 	return false
+}
+
+func (r ProjectEnvironmentBackupCheckResponse) validProactiveBatchFollowUp(organization string) bool {
+	if r.ProactiveBatchFollowUp == nil {
+		return true
+	}
+	if r.ActiveAlert == nil || len(r.ActiveAlert.Databases) == 0 {
+		return false
+	}
+	org, ok := backupReadActionOrganization(r.ActiveAlert.Databases[0].Action, organization)
+	return ok && reflect.DeepEqual(r.ProactiveBatchFollowUp, r.ProactiveBackupBatchPlanningAction(org))
 }
 
 func (r ProjectEnvironmentBackupCheckResponse) validBackupNextSteps() bool {

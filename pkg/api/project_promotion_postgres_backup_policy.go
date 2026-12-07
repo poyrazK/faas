@@ -40,6 +40,7 @@ type ProjectEnvironmentBackupCheckResponse struct {
 	MaxAgeSource            string                                 `json:"max_age_source"`
 	NextSteps               []ProjectEnvironmentBackupNextStep     `json:"next_steps,omitempty"`
 	BatchFollowUp           *ProjectEnvironmentBackupBatchFollowUp `json:"batch_follow_up,omitempty"`
+	ProactiveBatchFollowUp  *ProjectEnvironmentBackupBatchFollowUp `json:"proactive_batch_follow_up,omitempty"`
 	ActiveAlert             *ProjectEnvironmentBackupAlert         `json:"active_alert,omitempty"`
 	FreshUntil              *time.Time                             `json:"fresh_until,omitempty"`
 	SecondsRemaining        *float64                               `json:"seconds_remaining,omitempty"`
@@ -55,6 +56,7 @@ type ProjectEnvironmentBackupWorkload struct {
 }
 
 type ProjectEnvironmentBackupDatabase struct {
+	DatabaseName         string                                  `json:"-"`
 	RefreshPlanAvailable bool                                    `json:"refresh_plan_available,omitempty"`
 	Refresh              *ProjectEnvironmentBackupRefreshStatus  `json:"refresh,omitempty"`
 	ScheduleTiming       *ProjectEnvironmentBackupScheduleTiming `json:"schedule_timing,omitempty"`

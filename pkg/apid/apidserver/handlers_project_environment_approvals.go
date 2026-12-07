@@ -138,6 +138,12 @@ func (s *server) validateProjectEnvironmentPromotionApproval(ctx context.Context
 	if wire.BackupPolicyRevision != plan.TargetEnvironment.PromotionBackupPolicyRevision {
 		return projectEnvironmentPromotionPlan{}, promotionBackupPolicyChanged()
 	}
+	if problem := bindPromotionPostgresSchema(&plan, wire.PostgresSchema); problem != nil {
+		return projectEnvironmentPromotionPlan{}, problem
+	}
+	if problem := bindPromotionPostgresWriter(&plan, wire.PostgresWriter); problem != nil {
+		return projectEnvironmentPromotionPlan{}, problem
+	}
 	if wire.ProjectID != plan.ProjectID || wire.SyncConfig != plan.SyncConfig || wire.FromConfigHash != plan.Preview.ConfigDiff.FromHash ||
 		wire.ToConfigHash != plan.Preview.ConfigDiff.ToHash ||
 		wire.SourceQualificationID != projectEnvironmentPromotionQualificationID(plan.Qualification) ||

@@ -887,6 +887,117 @@ message WritePostgresMigrationCheckRequest {
   string status = 11;
   string code = 12;
   string run_id = 13;
+  string app_root_sha256 = 14;
+  bool lock_risks_analyzed = 15;
+  repeated PostgresMigrationLockRisk lock_risks = 16;
+  bool lock_risks_truncated = 17;
+  PostgresMigrationLockProbe lock_probe = 18;
+  PostgresMigrationTraffic traffic = 19;
+  PostgresMigrationTrafficSetup traffic_setup = 20;
+  PostgresMigrationTrafficBudget traffic_budget = 21;
+  PostgresMigrationTrafficCoverage traffic_coverage = 22;
+  repeated PostgresMigrationTrafficWorkload traffic_workloads = 23;
+  PostgresMigrationWriterCompatibility writer_compatibility = 24;
 }
 
-message WritePostgresMigrationCheckResponse {}
+message PostgresMigrationWriterCompatibility {
+  string status = 1;
+  string code = 2;
+  string path = 3;
+  string fixture_path = 4;
+  string run_id = 5;
+  repeated PostgresMigrationWriterCase cases = 6;
+}
+
+message PostgresMigrationWriterCase {
+  string name = 1;
+  string status = 2;
+  string code = 3;
+  string check = 4;
+}
+
+message PostgresMigrationLockRisk {
+  string code = 1;
+  string path = 2;
+  int32 line = 3;
+}
+
+message PostgresMigrationLockProbe {
+  string outcome = 1;
+  string code = 2;
+  string path = 3;
+  int32 line = 4;
+  string schema = 5;
+  string table = 6;
+  int32 lock_budget_ms = 7;
+}
+
+message PostgresMigrationTraffic {
+  string outcome = 1;
+  string code = 2;
+  string path = 3;
+  int32 lock_budget_ms = 4;
+  PostgresMigrationTrafficPhase baseline = 5;
+  PostgresMigrationTrafficPhase during = 6;
+}
+
+message PostgresMigrationTrafficPhase {
+  PostgresMigrationTrafficSample read = 1;
+  PostgresMigrationTrafficSample write = 2;
+}
+
+message PostgresMigrationTrafficSample {
+  string status = 1;
+  int64 duration_ms = 2;
+  bool lock_wait_observed = 3;
+  bool blocked_by_migration = 4;
+}
+
+message PostgresMigrationTrafficSetup {
+  string status = 1;
+  string code = 2;
+  string path = 3;
+  string revision = 4;
+  string measurement_status = 5;
+  string measurement_code = 6;
+}
+
+message PostgresMigrationTrafficBudget {
+  string code = 1;
+  string path = 2;
+  string operation = 3;
+  optional int64 limit_ms = 4;
+  optional int64 observed_ms = 5;
+  string workload = 6;
+}
+
+message PostgresMigrationTrafficWorkload {
+  string name = 1;
+  string status = 2;
+  string path = 3;
+  PostgresMigrationTrafficBudget budget = 4;
+  PostgresMigrationTrafficCoverage coverage = 5;
+}
+
+message PostgresMigrationTrafficCoverage {
+  int32 probe_limit = 1;
+  string analysis_code = 2;
+  repeated PostgresMigrationTrafficFile files = 3;
+}
+
+message PostgresMigrationTrafficFile {
+  string path = 1;
+  string status = 2;
+  string code = 3;
+  PostgresMigrationTrafficBudget budget = 4;
+}
+
+message WritePostgresMigrationCheckResponse {
+  bool lock_risks_supported = 1;
+  bool lock_probe_supported = 2;
+  bool migration_traffic_supported = 3;
+  bool traffic_setup_supported = 4;
+  bool traffic_budget_supported = 5;
+  bool traffic_coverage_supported = 6;
+  bool traffic_workloads_supported = 7;
+}

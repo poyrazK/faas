@@ -25,9 +25,28 @@ type restoreDrillAPIProvider struct {
 	retentionErr      error
 	retentionSeconds  int64
 	oldestRecoverable time.Time
+	schemaColumnType  string
 }
 
-func (*restoreDrillAPIProvider) QueryReadOnly(_ context.Context, req managedpostgres.ReadOnlyQueryRequest) (managedpostgres.ReadOnlyQueryResult, error) {
+func (p *restoreDrillAPIProvider) QueryReadOnly(_ context.Context, req managedpostgres.ReadOnlyQueryRequest) (managedpostgres.ReadOnlyQueryResult, error) {
+	if req.SQL == api.ManagedPostgresSchemaSQL {
+		if p.schemaColumnType == "" {
+			return managedpostgres.ReadOnlyQueryResult{}, managedpostgres.ErrUnavailable
+		}
+		records := [][]string{{"schema", "", "public", ""}, {"relation", "orders", "", "r"}, {"column", "orders", "id", p.schemaColumnType}}
+		result := managedpostgres.ReadOnlyQueryResult{RowCount: len(records)}
+		for _, name := range []string{"kind", "relation", "name", "definition"} {
+			result.Columns = append(result.Columns, managedpostgres.QueryColumn{Name: name, Type: "text"})
+		}
+		for _, record := range records {
+			row := make([]*string, len(record))
+			for i := range record {
+				row[i] = &record[i]
+			}
+			result.Rows = append(result.Rows, row)
+		}
+		return result, nil
+	}
 	if !strings.HasPrefix(req.ProviderResourceID, "PRIVATE_BRANCH_") || req.SQL != "SELECT 1" {
 		return managedpostgres.ReadOnlyQueryResult{}, managedpostgres.ErrInvalid
 	}

@@ -604,6 +604,7 @@ touch them. The tables below map each earlier name.
 | `gregale projects environments release-sets stage-status` | `gregale environment release-sets stage status` |
 | `gregale projects environments release-sets stage` | `gregale environment release-sets stage create` |
 | `gregale projects environments release-sets verification-runs` | `gregale environment release-sets verification` |
+| `gregale projects environments writer-evidence` | `gregale environment writer evidence` |
 | `gregale projects environments` | `gregale environment` |
 | `gregale projects preview-secrets` | `gregale project preview secret` |
 | `gregale queue dead-letter` | `gregale queue dlq list` |

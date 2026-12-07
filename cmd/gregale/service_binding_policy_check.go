@@ -132,7 +132,7 @@ func cmdBindingsServicePolicy(args []string, export bool) int {
 			}
 			return 0
 		}
-		if err := writeSavedJSONPlan(*path, fields); err != nil {
+		if err := writeNewPrivateJSONFile(*path, fields); err != nil {
 			return fail("Could not export policy", err)
 		}
 		if jsonOutput {

@@ -48583,6 +48583,33 @@ components:
           type: array
           maxItems: 1024
           items: {$ref: '#/components/schemas/ProjectDeploymentCheck'}
+    ProjectPromotionPostgresSchemaGate:
+      description: Verdict for the requested schema check, without catalog definitions.
+      type: object
+      required: [status, code, next_step, databases]
+      properties:
+        manifest_sha256: {type: string, pattern: '^[a-f0-9]{64}$'}
+        status: {type: string, enum: [match, drift, unknown]}
+        code: {type: string}
+        next_step: {type: string}
+        databases:
+          type: array
+          items: {$ref: '#/components/schemas/ProjectPromotionPostgresSchemaRow'}
+    ProjectPromotionPostgresSchemaRow:
+      description: Schema verdict for one destination or expected database.
+      type: object
+      required: [database_id, status, code]
+      properties:
+        database_id: {type: string, format: uuid}
+        status: {type: string, enum: [match, drift, unknown]}
+        code: {type: string}
+    ProjectPromotionPostgresSchemaObservation:
+      description: PostgreSQL schema verdict and observation time for one promotion check.
+      type: object
+      required: [checked_at, verdict]
+      properties:
+        checked_at: {type: string, format: date-time}
+        verdict: {$ref: '#/components/schemas/ProjectPromotionPostgresSchemaGate'}
     SecretEntryRequest:
       description: A secret the account owner is asked to enter on a one-time page.
       type: object
@@ -57692,6 +57719,7 @@ components:
         observed: null
         docs_url: "https://gregale.dev/docs/errors/validation_failed"
       properties:
+        promotion_schema_check: {$ref: '#/components/schemas/ProjectPromotionPostgresSchemaObservation'}
         active_operation_id:
           type: string
           format: uuid
@@ -58951,6 +58979,10 @@ components:
               - rollout.completed
               - rollout.aborted
               - job.finished
+              - postgres.backup.first_run.finished
+              - postgres.backup.first_run.overdue
+              - postgres.backup.schedule_recovery.finished
+              - postgres.promotion.query_regressed
               - operation.finished
               - outbound.ai_budget.threshold
               - outbound.ai_quality.drift
@@ -59457,6 +59489,10 @@ components:
               - rollout.completed
               - rollout.aborted
               - job.finished
+              - postgres.backup.first_run.finished
+              - postgres.backup.first_run.overdue
+              - postgres.backup.schedule_recovery.finished
+              - postgres.promotion.query_regressed
               - operation.finished
               - outbound.ai_budget.threshold
               - outbound.ai_quality.drift
@@ -59584,6 +59620,10 @@ components:
               - rollout.completed
               - rollout.aborted
               - job.finished
+              - postgres.backup.first_run.finished
+              - postgres.backup.first_run.overdue
+              - postgres.backup.schedule_recovery.finished
+              - postgres.promotion.query_regressed
               - operation.finished
               - outbound.ai_budget.threshold
               - outbound.ai_quality.drift

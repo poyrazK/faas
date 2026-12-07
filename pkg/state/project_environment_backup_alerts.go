@@ -17,7 +17,18 @@ type ProjectEnvironmentBackupAlertTarget struct {
 	OwnerID, OwnerPlan, OwnerEmail   string
 }
 
-type ProjectEnvironmentBackupAlertEvaluator func(context.Context, sqlc.DBTX, ProjectEnvironmentBackupAlertTarget, []App, bool) (*api.ProjectEnvironmentBackupAlert, bool, error)
+type ProjectEnvironmentBackupEvaluation struct {
+	Alert      *api.ProjectEnvironmentBackupAlert
+	Status     api.ProjectEnvironmentBackupCoverageStatus
+	FreshUntil *time.Time
+}
+
+func (e ProjectEnvironmentBackupEvaluation) resolvesAlerts() bool {
+	return e.Status == api.BackupCoverageHealthy || e.Status == api.BackupCoverageNotApplicable ||
+		e.Status == api.BackupCoverageUnmonitored
+}
+
+type ProjectEnvironmentBackupAlertEvaluator func(context.Context, sqlc.DBTX, ProjectEnvironmentBackupAlertTarget, []App, bool) (ProjectEnvironmentBackupEvaluation, error)
 
 type ProjectEnvironmentBackupAlertDelivery struct {
 	ID, Lease, EnvironmentID, OrganizationID, DatabaseID, ArchiveID, Stage string
@@ -34,36 +45,99 @@ type ProjectEnvironmentBackupAlertStore interface {
 	PruneProjectEnvironmentBackupAlerts(context.Context, time.Time) error
 }
 
+type ProjectEnvironmentBackupAlertQuery struct {
+	OrganizationID, AccountID, AfterEnvironmentID string
+	ProjectIDs, EnvironmentIDs                    []string
+	Limit                                         int
+}
+
+type ProjectEnvironmentBackupAlertCandidate struct {
+	Project                    Project
+	EnvironmentID, Environment string
+}
+
+// ListProjectEnvironmentBackupAlertCandidates returns unresolved alert
+// destinations within the caller's inventory. The environment UUID is a
+// stable page boundary even when a warning is updated or resolved.
+func (s *PgStore) ListProjectEnvironmentBackupAlertCandidates(ctx context.Context, q ProjectEnvironmentBackupAlertQuery) ([]ProjectEnvironmentBackupAlertCandidate, error) {
+	rows, err := s.pool.Query(ctx, `
+		select e.id, e.slug, p.id, p.slug, p.account_id
+		from project_environments e join projects p on p.id=e.project_id
+		where p.org_id=$1 and e.protected
+		  and e.promotion_backup_warn_before_seconds > 0
+		  and e.promotion_backup_warn_before_seconds < e.promotion_backup_max_age_seconds
+		  and ($2::text='' or p.account_id=nullif($2, '')::uuid)
+		  and ($3::text[] is null or p.id::text=any($3))
+		  and ($4::text[] is null or e.id::text=any($4))
+		  and ($5::text='' or e.id>nullif($5, '')::uuid)
+		  and exists (
+		      select 1 from project_environment_backup_alerts a
+		      where a.environment_id=e.id and a.org_id=p.org_id and a.resolved_at is null
+		        and a.policy_revision=e.promotion_backup_policy_revision
+		        and a.warn_before_seconds=e.promotion_backup_warn_before_seconds
+		  )
+		order by e.id limit $6
+	`, q.OrganizationID, q.AccountID, q.ProjectIDs, q.EnvironmentIDs, q.AfterEnvironmentID, q.Limit)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	defer rows.Close()
+	var result []ProjectEnvironmentBackupAlertCandidate
+	for rows.Next() {
+		var row ProjectEnvironmentBackupAlertCandidate
+		if err := rows.Scan(&row.EnvironmentID, &row.Environment, &row.Project.ID, &row.Project.Slug, &row.Project.AccountID); err != nil {
+			return nil, mapErr(err)
+		}
+		row.Project.OrgID = q.OrganizationID
+		result = append(result, row)
+	}
+	return result, mapErr(rows.Err())
+}
+
 func (s *PgStore) EvaluateProjectEnvironmentBackupAlert(ctx context.Context, now time.Time, evaluate ProjectEnvironmentBackupAlertEvaluator) error {
 	var evaluationErr error
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
-		var id string
+		var id, orgID string
+		var revision, warnBefore int64
 		err := tx.QueryRow(ctx, `
-			select e.id from project_environments e
+			select e.id, p.org_id, e.promotion_backup_policy_revision, e.promotion_backup_warn_before_seconds
+			from project_environments e join projects p on p.id=e.project_id
 			join project_environment_backup_alert_schedules q on q.environment_id=e.id
 			where e.promotion_backup_warn_before_seconds > 0
 			  and e.promotion_backup_warn_before_seconds < e.promotion_backup_max_age_seconds
 			  and q.evaluate_at <= $1
 			order by q.evaluate_at, q.environment_id limit 1 for share of e skip locked for update of q skip locked
-		`, now).Scan(&id)
+		`, now).Scan(&id, &orgID, &revision, &warnBefore)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `
-			update project_environment_backup_alert_schedules set evaluate_at=$2 where environment_id=$1
-		`, id, now.Add(time.Minute)); err != nil {
-			return err
-		}
-		// A failing catalog read must leave other environments eligible for
-		// this sweep. Commit the next check time independently of the result.
+		var outcome ProjectEnvironmentBackupEvaluation
+		// A failure rolls back alert updates while preserving the attempt and
+		// advancing the schedule for the next sweep.
 		evaluationErr = pgx.BeginFunc(ctx, tx, func(snapshot pgx.Tx) error {
-			target, alert, ready, err := evaluateEnvironmentBackupAlert(ctx, snapshot, id, evaluate)
-			if err != nil || alert == nil && !ready {
+			target, result, err := evaluateEnvironmentBackupAlert(ctx, snapshot, id, evaluate)
+			outcome = result
+			if err != nil || result.Alert == nil && !result.resolvesAlerts() {
 				return err
 			}
-			return recordEnvironmentBackupAlert(ctx, snapshot, target, alert, now)
+			return recordEnvironmentBackupAlert(ctx, snapshot, target, result.Alert, now)
 		})
-		return nil
+		status := string(outcome.Status)
+		successful := evaluationErr == nil && outcome.Status.EvidenceRead()
+		if evaluationErr != nil {
+			status, outcome.FreshUntil = "failed", nil
+		}
+		_, err = tx.Exec(ctx, `
+			update project_environment_backup_alert_schedules
+			set evaluate_at=$2::timestamptz + interval '1 minute', last_attempted_at=$2,
+			    last_successful_check_at=case when $7::boolean then $2
+			        when (evaluated_org_id,evaluated_policy_revision,evaluated_warn_before_seconds)=($3::uuid,$4::bigint,$5::bigint)
+			        then last_successful_check_at end,
+			    evaluated_org_id=$3, evaluated_policy_revision=$4, evaluated_warn_before_seconds=$5,
+			    evaluation_status=$6, fresh_until=$8
+			where environment_id=$1
+		`, id, now, orgID, revision, warnBefore, status, successful, outcome.FreshUntil)
+		return err
 	})
 	if err != nil {
 		return mapErr(err)
@@ -71,7 +145,7 @@ func (s *PgStore) EvaluateProjectEnvironmentBackupAlert(ctx context.Context, now
 	return evaluationErr
 }
 
-func evaluateEnvironmentBackupAlert(ctx context.Context, tx pgx.Tx, environmentID string, evaluate ProjectEnvironmentBackupAlertEvaluator) (ProjectEnvironmentBackupAlertTarget, *api.ProjectEnvironmentBackupAlert, bool, error) {
+func evaluateEnvironmentBackupAlert(ctx context.Context, tx pgx.Tx, environmentID string, evaluate ProjectEnvironmentBackupAlertEvaluator) (ProjectEnvironmentBackupAlertTarget, ProjectEnvironmentBackupEvaluation, error) {
 	var target ProjectEnvironmentBackupAlertTarget
 	err := tx.QueryRow(ctx, `
 		select e.id, e.project_id, e.slug, e.promotion_backup_max_age_seconds, e.promotion_backup_policy_revision,
@@ -92,20 +166,19 @@ func evaluateEnvironmentBackupAlert(ctx context.Context, tx pgx.Tx, environmentI
 		&target.Environment.PromotionBackupWarnBeforeSeconds, &target.AccountID, &target.ProjectSlug,
 		&target.OrganizationID, &target.OrganizationSlug, &target.OwnerID, &target.OwnerPlan, &target.OwnerEmail)
 	if err != nil {
-		return target, nil, false, mapErr(err)
+		return target, ProjectEnvironmentBackupEvaluation{}, mapErr(err)
 	}
 	if target.OwnerID == "" {
-		return target, nil, false, nil
+		return target, ProjectEnvironmentBackupEvaluation{Status: api.BackupCoverageUnknown}, nil
 	}
-	var alert *api.ProjectEnvironmentBackupAlert
-	var ready bool
+	var result ProjectEnvironmentBackupEvaluation
 	err = readProjectEnvironmentBackupSnapshot(ctx, tx, target.AccountID, target.Environment, false,
 		func(ctx context.Context, db sqlc.DBTX, _ ProjectEnvironment, apps []App, graph bool) error {
 			var err error
-			alert, ready, err = evaluate(ctx, db, target, apps, graph)
+			result, err = evaluate(ctx, db, target, apps, graph)
 			return err
 		})
-	return target, alert, ready, err
+	return target, result, err
 }
 
 func recordEnvironmentBackupAlert(ctx context.Context, tx pgx.Tx, target ProjectEnvironmentBackupAlertTarget, alert *api.ProjectEnvironmentBackupAlert, now time.Time) error {
@@ -171,9 +244,9 @@ func (s *PgStore) ReadProjectEnvironmentBackupAlertDelivery(ctx context.Context,
 		if !active {
 			return ErrNotFound
 		}
-		var ready bool
+		var result ProjectEnvironmentBackupEvaluation
 		var err error
-		target, alert, ready, err = evaluateEnvironmentBackupAlert(ctx, tx, delivery.EnvironmentID, evaluate)
+		target, result, err = evaluateEnvironmentBackupAlert(ctx, tx, delivery.EnvironmentID, evaluate)
 		if err != nil {
 			return err
 		}
@@ -182,8 +255,9 @@ func (s *PgStore) ReadProjectEnvironmentBackupAlertDelivery(ctx context.Context,
 			target.Environment.PromotionBackupWarnBeforeSeconds != delivery.WarnBeforeSeconds {
 			return ErrNotFound
 		}
+		alert = result.Alert
 		if alert == nil {
-			if !ready {
+			if !result.resolvesAlerts() {
 				return ErrProjectEnvironmentBackupGateUnavailable
 			}
 			return ErrNotFound

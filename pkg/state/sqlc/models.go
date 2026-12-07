@@ -9982,6 +9982,12 @@ type ManagedPostgresLiveLoginAttempt struct {
 	AttemptedAt pgtype.Timestamptz
 }
 
+type ManagedPostgresMigrationLockProbe struct {
+	AppID  pgtype.UUID
+	RunID  pgtype.UUID
+	Result []byte
+}
+
 type ManagedPostgresMigrationRehearsal struct {
 	AccountID           pgtype.UUID
 	AppID               pgtype.UUID
@@ -10003,6 +10009,12 @@ type ManagedPostgresMigrationRehearsal struct {
 	CleanupAfter        pgtype.Timestamptz
 	CleanedAt           pgtype.Timestamptz
 	TestedPostgresMajor int16
+}
+
+type ManagedPostgresMigrationTrafficResult struct {
+	AppID  pgtype.UUID
+	RunID  pgtype.UUID
+	Result []byte
 }
 
 // Cumulative managed PostgreSQL overage charge delivered per billing provider, usage subject and UTC month; written only by apid (ADR-20261031110037).
@@ -10093,6 +10105,27 @@ type ManagedPostgresRecoveryAlertPolicy struct {
 	BlockedScheduleID   pgtype.UUID
 	BlockedDueAt        pgtype.Timestamptz
 	BackupGraceSeconds  int32
+}
+
+type ManagedPostgresRehearsalPrLockRisk struct {
+	AppID     pgtype.UUID
+	BindingID pgtype.UUID
+	PrNumber  int64
+	BaseSha   string
+	HeadSha   string
+	AppRoot   string
+	LockRisks []byte
+	Truncated bool
+}
+
+type ManagedPostgresRehearsalPrTrafficSetup struct {
+	AppID     pgtype.UUID
+	BindingID pgtype.UUID
+	PrNumber  int64
+	BaseSha   string
+	HeadSha   string
+	AppRoot   string
+	Setup     []byte
 }
 
 type ManagedPostgresRehearsalPullRequest struct {
@@ -11467,54 +11500,72 @@ type NativePostgresBackupRefreshBatch struct {
 }
 
 type NativePostgresBackupSchedule struct {
-	DatabaseID                pgtype.UUID
-	OwnerID                   string
-	OrgID                     string
-	BucketAccountID           pgtype.UUID
-	BucketAppID               pgtype.UUID
-	BucketID                  pgtype.UUID
-	UtcMinute                 int16
-	NextRunAt                 pgtype.Timestamptz
-	RetryAt                   pgtype.Timestamptz
-	RunID                     pgtype.UUID
-	RunDeadline               pgtype.Timestamptz
-	ExportQueued              bool
-	LeaseToken                pgtype.UUID
-	LeaseUntil                pgtype.Timestamptz
-	LastSuccessAt             pgtype.Timestamptz
-	LastArchiveKey            pgtype.Text
-	LastErrorCode             pgtype.Text
-	LastManifestSha256        pgtype.Text
-	LastManifestArchiveKey    pgtype.Text
-	VerificationPolicySubject string
-	VerificationPending       bool
-	ConfigurationID           pgtype.UUID
-	RefreshRun                bool
+	DatabaseID                   pgtype.UUID
+	OwnerID                      string
+	OrgID                        string
+	BucketAccountID              pgtype.UUID
+	BucketAppID                  pgtype.UUID
+	BucketID                     pgtype.UUID
+	UtcMinute                    int16
+	NextRunAt                    pgtype.Timestamptz
+	RetryAt                      pgtype.Timestamptz
+	RunID                        pgtype.UUID
+	RunDeadline                  pgtype.Timestamptz
+	ExportQueued                 bool
+	LeaseToken                   pgtype.UUID
+	LeaseUntil                   pgtype.Timestamptz
+	LastSuccessAt                pgtype.Timestamptz
+	LastArchiveKey               pgtype.Text
+	LastErrorCode                pgtype.Text
+	LastManifestSha256           pgtype.Text
+	LastManifestArchiveKey       pgtype.Text
+	VerificationPolicySubject    string
+	VerificationPending          bool
+	ConfigurationID              pgtype.UUID
+	RefreshRun                   bool
+	LastScheduledArchiveKey      pgtype.Text
+	LastScheduledAt              pgtype.Timestamptz
+	LastScheduledConfigurationID pgtype.UUID
+}
+
+type NativePostgresBackupScheduleChange struct {
+	ID             pgtype.UUID
+	ProjectID      pgtype.UUID
+	DatabaseID     pgtype.UUID
+	OwnerID        string
+	OrgID          string
+	ExpiresAt      pgtype.Timestamptz
+	Fingerprint    string
+	EnvironmentIds []string
+	Plan           []byte
+	Receipt        []byte
 }
 
 type NativePostgresBackupVerification struct {
-	DatabaseID       pgtype.UUID
-	ID               pgtype.UUID
-	OwnerID          string
-	OrgID            string
-	PolicySubject    string
-	BucketAccountID  pgtype.UUID
-	BucketAppID      pgtype.UUID
-	BucketID         pgtype.UUID
-	ArchiveKey       string
-	ManifestSha256   string
-	DeliveredAt      pgtype.Timestamptz
-	CreatedAt        pgtype.Timestamptz
-	RetryAt          pgtype.Timestamptz
-	LeaseToken       pgtype.UUID
-	LeaseUntil       pgtype.Timestamptz
-	State            string
-	ErrorCode        string
-	CleanupCode      string
-	CapturedAt       pgtype.Timestamptz
-	CheckedAt        pgtype.Timestamptz
-	FinishedAt       pgtype.Timestamptz
-	CleanupStartedAt pgtype.Timestamptz
+	DatabaseID              pgtype.UUID
+	ID                      pgtype.UUID
+	OwnerID                 string
+	OrgID                   string
+	PolicySubject           string
+	BucketAccountID         pgtype.UUID
+	BucketAppID             pgtype.UUID
+	BucketID                pgtype.UUID
+	ArchiveKey              string
+	ManifestSha256          string
+	DeliveredAt             pgtype.Timestamptz
+	CreatedAt               pgtype.Timestamptz
+	RetryAt                 pgtype.Timestamptz
+	LeaseToken              pgtype.UUID
+	LeaseUntil              pgtype.Timestamptz
+	State                   string
+	ErrorCode               string
+	CleanupCode             string
+	CapturedAt              pgtype.Timestamptz
+	CheckedAt               pgtype.Timestamptz
+	FinishedAt              pgtype.Timestamptz
+	CleanupStartedAt        pgtype.Timestamptz
+	ScheduledAt             pgtype.Timestamptz
+	ScheduleConfigurationID pgtype.UUID
 }
 
 type NativePostgresBaseRefresh struct {
@@ -11643,6 +11694,67 @@ type NativePostgresQuerySnapshot struct {
 	OwnerID    pgtype.UUID
 	ObservedAt pgtype.Timestamptz
 	Active     []byte
+}
+
+type NativePostgresReviewedBackupFirstRun struct {
+	PlanID          pgtype.UUID
+	DatabaseID      pgtype.UUID
+	ConfigurationID pgtype.UUID
+	ScheduledAt     pgtype.Timestamptz
+	State           string
+	RunID           pgtype.UUID
+	VerificationID  pgtype.UUID
+	ArchiveKey      pgtype.Text
+	StartedAt       pgtype.Timestamptz
+	DeliveredAt     pgtype.Timestamptz
+	CompletedAt     pgtype.Timestamptz
+	ErrorCode       pgtype.Text
+}
+
+type NativePostgresReviewedBackupNotification struct {
+	PlanID      pgtype.UUID
+	EmailStatus string
+	AvailableAt pgtype.Timestamptz
+	LeaseToken  pgtype.UUID
+	Attempts    int16
+	SentAt      pgtype.Timestamptz
+}
+
+type NativePostgresReviewedBackupOverdueWebhook struct {
+	PlanID         pgtype.UUID
+	AppID          pgtype.UUID
+	WebhookID      pgtype.UUID
+	ReceiverSha256 []byte
+	AvailableAt    pgtype.Timestamptz
+	DeliveryID     pgtype.UUID
+	Skipped        bool
+}
+
+type NativePostgresReviewedBackupRecovery struct {
+	PlanID      pgtype.UUID
+	DatabaseID  pgtype.UUID
+	OperationID pgtype.UUID
+}
+
+type NativePostgresReviewedBackupRecoveryWebhook struct {
+	PlanID         pgtype.UUID
+	AppID          pgtype.UUID
+	AppSlug        string
+	WebhookID      pgtype.UUID
+	ReceiverSha256 []byte
+	AvailableAt    pgtype.Timestamptz
+	DeliveryID     pgtype.UUID
+	Skipped        bool
+}
+
+type NativePostgresReviewedBackupWebhook struct {
+	PlanID         pgtype.UUID
+	AppID          pgtype.UUID
+	WebhookID      pgtype.UUID
+	ReceiverSha256 []byte
+	AvailableAt    pgtype.Timestamptz
+	DeliveryID     pgtype.UUID
+	Skipped        bool
 }
 
 type NativePostgresScheduledGrowth struct {
@@ -14582,8 +14694,15 @@ type ProjectEnvironmentBackupAlert struct {
 }
 
 type ProjectEnvironmentBackupAlertSchedule struct {
-	EnvironmentID pgtype.UUID
-	EvaluateAt    pgtype.Timestamptz
+	EnvironmentID              pgtype.UUID
+	EvaluateAt                 pgtype.Timestamptz
+	LastAttemptedAt            pgtype.Timestamptz
+	LastSuccessfulCheckAt      pgtype.Timestamptz
+	EvaluatedOrgID             pgtype.UUID
+	EvaluatedPolicyRevision    pgtype.Int8
+	EvaluatedWarnBeforeSeconds pgtype.Int8
+	EvaluationStatus           pgtype.Text
+	FreshUntil                 pgtype.Timestamptz
 }
 
 // ADR-20261031193635 environment branches: a lazy copy of a parent project environment as of branch_point, deleted at expires_at.
@@ -15641,6 +15760,11 @@ type ProjectEnvironmentPromotionReleaseConfig struct {
 	Payload     []byte
 }
 
+type ProjectEnvironmentPromotionSchemaEvidence struct {
+	PromotionID pgtype.UUID
+	Payload     []byte
+}
+
 type ProjectEnvironmentPromotionWorkload struct {
 	ID                           pgtype.UUID
 	PromotionID                  pgtype.UUID
@@ -15670,6 +15794,11 @@ type ProjectEnvironmentPromotionWorkloadSpec struct {
 	SourceHash       string
 	PreviousHash     string
 	PreviousSettings []byte
+}
+
+type ProjectEnvironmentPromotionWriterEvidence struct {
+	PromotionID pgtype.UUID
+	Payload     []byte
 }
 
 type ProjectEnvironmentQualification struct {
@@ -15846,6 +15975,63 @@ type ProjectMigrationRetiredDeployment struct {
 
 type ProjectMigrationTaskAdmission struct {
 	ID pgtype.UUID
+}
+
+type ProjectPostgresCapturePolicy struct {
+	EnvironmentID pgtype.UUID
+	BindingID     pgtype.UUID
+	OrgID         pgtype.UUID
+	EnabledAt     pgtype.Timestamptz
+}
+
+type ProjectPostgresPromotionAlert struct {
+	PromotionID    pgtype.UUID
+	PolicyRevision pgtype.UUID
+	Status         string
+	Code           string
+	AvailableAt    pgtype.Timestamptz
+	DeliveryID     pgtype.UUID
+}
+
+type ProjectPostgresPromotionAlertPolicy struct {
+	EnvironmentID                pgtype.UUID
+	BindingID                    pgtype.UUID
+	Revision                     pgtype.UUID
+	AppID                        pgtype.UUID
+	WebhookID                    pgtype.UUID
+	ReceiverSha256               []byte
+	MinLatencyIncreasePercent    int32
+	MinAddedExecutionMsPerMinute int32
+	EnabledAt                    pgtype.Timestamptz
+}
+
+type ProjectPostgresPromotionCapture struct {
+	PromotionID        pgtype.UUID
+	EnvironmentID      pgtype.UUID
+	BindingID          pgtype.UUID
+	AppID              pgtype.UUID
+	DatabaseID         pgtype.UUID
+	OrgID              pgtype.UUID
+	DatabaseAccountID  pgtype.UUID
+	ProviderResourceID string
+	PreviousReleaseID  pgtype.UUID
+	TargetReleaseID    pgtype.UUID
+	ReadyAt            pgtype.Timestamptz
+	NextAttemptAt      pgtype.Timestamptz
+	ExpiresAt          pgtype.Timestamptz
+	LeaseToken         pgtype.UUID
+	CapturedAt         pgtype.Timestamptz
+	Result             []byte
+	SavedTimeline      []byte
+}
+
+type ProjectPostgresPromotionCaptureDecision struct {
+	PromotionID      pgtype.UUID
+	EnvironmentID    pgtype.UUID
+	OrgID            pgtype.UUID
+	Code             string
+	RecordedAt       pgtype.Timestamptz
+	CaptureExpiresAt pgtype.Timestamptz
 }
 
 type ProjectPromotionHealthWork struct {

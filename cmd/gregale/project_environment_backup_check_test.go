@@ -32,11 +32,16 @@ func TestProjectEnvironmentBackupCheckCLI(t *testing.T) {
 		{"incomplete", nil, "incomplete", 1, false},
 		{"ready JSON", nil, "ready", 0, false},
 		{"ready text", nil, "ready", 0, true},
+		{"completion forecast text", nil, "ready", 0, true},
+		{"at-risk batch JSON", nil, "ready", 0, false},
+		{"at-risk batch text", nil, "ready", 0, true},
 		{"follow completed refresh", []string{"--database-id", databaseID, "--refresh-id", operationID}, "ready", 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resetJSONOut(t)
 			batch := tc.name == "batch with cleanup"
+			proactive := strings.HasPrefix(tc.name, "at-risk batch")
+			forecast := tc.name == "completion forecast text"
 			oldOut, oldErr, oldJSON := osStdout, osStderr, jsonOutput
 			var out, errOut bytes.Buffer
 			osStdout, osStderr, jsonOutput = &out, &errOut, !tc.human
@@ -91,8 +96,26 @@ func TestProjectEnvironmentBackupCheckCLI(t *testing.T) {
 					}}
 					start := freshness.Add(time.Hour)
 					row := &report.Databases[0]
-					row.ScheduleTiming = row.BackupScheduleTiming(24*time.Hour, 2*time.Hour, &start, false, "")
+					if forecast {
+						start = freshness.Add(-15 * time.Minute)
+					}
+					row.ScheduleTiming = row.BackupScheduleTiming(24*time.Hour, 2*time.Hour, &start, forecast, "")
+					if forecast {
+						row.ScheduleTiming.CompletionForecast = row.ScheduleTiming.ForecastCompletion([]float64{1500, 1800, 2400})
+						row.ScheduleTiming.CompletionForecast.FollowUp = report.BackupCompletionFollowUp(*row, "", true)
+					}
 					row.ScheduleTiming.FollowUp = report.BackupScheduleFollowUp(*row, "", true)
+					if proactive {
+						second := *row
+						second.BackupCheck.DatabaseID = "61942b2f-7d08-4d07-ac6e-b973fe20dfae"
+						passed := *check.LastPassed
+						passed.DatabaseID = second.BackupCheck.DatabaseID
+						second.BackupCheck.LastPassed = &passed
+						second.Bindings = []api.ProjectPromotionRecoveryBinding{{AppID: "app-one", WorkloadSlug: "api", BindingID: "analytics", EnvironmentKey: "ANALYTICS_DATABASE_URL"}}
+						second.ScheduleTiming = second.BackupScheduleTiming(24*time.Hour, 2*time.Hour, &freshness, false, "")
+						second.ScheduleTiming.FollowUp = report.BackupScheduleFollowUp(second, "", true)
+						report.Databases = append(report.Databases, second)
+					}
 				}
 				if tc.name == "explicit check without policy" {
 					report.Policy = nil
@@ -150,6 +173,7 @@ func TestProjectEnvironmentBackupCheckCLI(t *testing.T) {
 				}
 				report.ActiveAlert = report.BackupExpiryAlert(7200, "")
 				report.NextSteps = report.BackupNextSteps()
+				report.ProactiveBatchFollowUp = report.ProactiveBackupBatchPlanningAction("")
 				writeJSONTest(w, report)
 			}))
 			t.Cleanup(srv.Close)
@@ -160,6 +184,22 @@ func TestProjectEnvironmentBackupCheckCLI(t *testing.T) {
 				t.Fatalf("exit=%d stdout=%s stderr=%s", code, &out, &errOut)
 			}
 			if tc.human {
+				if forecast {
+					if !strings.Contains(out.String(), "Estimated completion 2026-12-01T12:55:00Z to 2026-12-01T13:10:00Z (3 comparable runs) [completion_at_or_after_expiry]") ||
+						!strings.Contains(out.String(), "gregale postgres backup refresh "+databaseID+" --plan --json") {
+						t.Fatalf("estimated completion or single database preview missing: %s", &out)
+					}
+					return
+				}
+				if proactive {
+					if strings.Count(out.String(), "gregale environment backup-refresh plan shop production --include-at-risk --json") != 1 ||
+						strings.Contains(out.String(), "gregale postgres backup refresh ") ||
+						!strings.Contains(out.String(), "Schedule timing [schedule_at_expiry]") ||
+						!strings.Contains(out.String(), "Schedule timing [schedule_after_expiry]") {
+						t.Fatalf("proactive batch or schedule evidence missing: %s", &out)
+					}
+					return
+				}
 				if batch {
 					if strings.Count(out.String(), "gregale environment backup-refresh plan shop production --json") != 1 ||
 						strings.Contains(out.String(), "gregale postgres backup refresh ") ||
@@ -215,6 +255,14 @@ func TestProjectEnvironmentBackupCheckCLI(t *testing.T) {
 					timing.FollowUp == nil || timing.FollowUp.MCPArgs["database"] != databaseID {
 					t.Fatalf("schedule timing missing from JSON output: %s", &out)
 				}
+			}
+			if proactive {
+				action := report.ProactiveBatchFollowUp
+				if action == nil || action.EligibleDatabaseCount != 2 || !action.MCPArgs.IncludeAtRisk || report.BatchFollowUp != nil {
+					t.Fatalf("proactive batch missing from JSON output: %s", &out)
+				}
+			} else if report.ProactiveBatchFollowUp != nil {
+				t.Fatalf("ineligible check offered a proactive batch: %s", &out)
 			}
 			if tc.name == "follow completed refresh" {
 				if refresh := report.RefreshStatus(databaseID); refresh == nil || refresh.OperationID != operationID ||

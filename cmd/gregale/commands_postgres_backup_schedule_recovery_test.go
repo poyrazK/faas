@@ -1,0 +1,160 @@
+package main_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/cmd/gregale"
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+func TestPostgresBackupScheduleRecoveryWaitCLI(t *testing.T) {
+	const org = "commerce"
+	now := time.Now().UTC()
+	operationID, archiveID, runID := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	schedule := api.ProjectBackupScheduleFirstRun{
+		PlanID: uuid.NewString(), Project: "shop", ProjectID: uuid.NewString(), Database: "orders", DatabaseID: uuid.NewString(),
+		Scope: api.BackupScheduleImpactProjectScope, Status: "delivery_failed", ErrorCode: "export_unavailable", ScheduleRevision: uuid.NewString(),
+		Environments: []api.ProjectBackupScheduleFirstRunEnvironment{{
+			Environment: "production", EnvironmentID: uuid.NewString(),
+			Workloads: []api.ProjectEnvironmentBackupWorkload{{WorkloadSlug: "checkout", AppID: uuid.NewString()}},
+		}},
+	}.RecoveryScope(org)
+	environment := schedule.Environments[0]
+	verified := api.BackupScheduleRecoveryReceipt{
+		Status: api.BackupScheduleRecoveryVerified, OperationID: operationID, RefreshState: "passed", StartedAt: &now, FinishedAt: &now,
+		ArchiveID: archiveID, VerificationRunID: runID,
+	}
+	pending := api.BackupScheduleRecoveryReceipt{
+		Status: api.BackupScheduleRecoveryInProgress, OperationID: operationID, RefreshState: "delivering", StartedAt: &now,
+	}
+	failed := api.BackupScheduleRecoveryReceipt{
+		Status: api.BackupScheduleRecoveryFailed, OperationID: operationID, RefreshState: "failed",
+		StartedAt: &now, FinishedAt: &now, ErrorCode: "verification_failed",
+	}
+	bound := false
+	ready := &api.BackupSchedulePromotionRecheck{Status: api.BackupSchedulePromotionReady, Environments: []api.BackupSchedulePromotionEnvironmentCheck{{
+		Environment: environment.Environment, EnvironmentID: environment.EnvironmentID, Status: "not_applicable",
+		ReasonCode: "environment_backup_check_no_bindings", ReviewedDatabaseBound: &bound,
+		BackupCheck: &api.ProjectEnvironmentBackupCheckResponse{
+			ProjectSlug: schedule.Project, ProjectID: schedule.ProjectID, Environment: environment.Environment, EnvironmentID: environment.EnvironmentID,
+			EvaluatedAt: now, InventoryComplete: true, Status: "not_applicable", Code: "environment_backup_check_no_bindings",
+			MaxAgeSeconds: 86400, MaxAgeSource: "policy", Policy: &api.ProjectPromotionBackupPolicy{Revision: 1, MaxAgeSeconds: 86400},
+			Workloads: environment.Workloads, Databases: []api.ProjectEnvironmentBackupDatabase{},
+		},
+	}}}
+	incomplete := &api.BackupSchedulePromotionRecheck{Status: api.BackupSchedulePromotionIncomplete, Environments: []api.BackupSchedulePromotionEnvironmentCheck{{
+		Environment: environment.Environment, EnvironmentID: environment.EnvironmentID,
+		Status: api.BackupSchedulePromotionIncomplete, ReasonCode: api.BackupSchedulePromotionPolicyDisabled,
+	}}}
+	swapped := verified
+	swapped.OperationID = uuid.NewString()
+
+	type read struct {
+		receipt api.BackupScheduleRecoveryReceipt
+		recheck *api.BackupSchedulePromotionRecheck
+		stall   bool
+	}
+	for _, tc := range []struct {
+		name, timeout, outcome string
+		reads                  []read
+		last                   api.BackupScheduleRecoveryReceipt
+		gate                   string
+		exit                   int
+		resumable              bool
+	}{
+		{name: "wait_then_recheck", timeout: "15s", outcome: "verified",
+			reads: []read{{receipt: pending}, {receipt: verified}, {receipt: verified, recheck: ready}},
+			last:  verified, gate: api.BackupSchedulePromotionReady},
+		{name: "incomplete_promotion", timeout: "15s", outcome: "promotion_blocked",
+			reads: []read{{receipt: verified}, {receipt: verified, recheck: incomplete}},
+			last:  verified, gate: api.BackupSchedulePromotionIncomplete, exit: 1},
+		{name: "failed", timeout: "15s", outcome: "failed", reads: []read{{receipt: failed}}, last: failed, exit: 1},
+		{name: "not_started", timeout: "15s", outcome: "not_started", exit: 1,
+			reads: []read{{receipt: api.BackupScheduleRecoveryReceipt{Status: api.BackupScheduleRecoveryNotStarted}}},
+			last:  api.BackupScheduleRecoveryReceipt{Status: api.BackupScheduleRecoveryNotStarted}},
+		{name: "timeout_preserves_receipt", timeout: "1s", outcome: "timed_out",
+			reads: []read{{receipt: pending}}, last: pending, exit: 3, resumable: true},
+		{name: "timeout_during_recheck", timeout: "1s", outcome: "timed_out",
+			reads: []read{{receipt: verified}, {recheck: ready, stall: true}}, last: verified, exit: 3, resumable: true},
+		{name: "reject_replaced_operation", timeout: "15s", outcome: "read_failed",
+			reads: []read{{receipt: verified}, {receipt: swapped, recheck: ready}}, last: verified, exit: 1, resumable: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				idx := int(calls.Add(1)) - 1
+				wantDB := schedule.Database
+				if idx > 0 {
+					wantDB = schedule.DatabaseID
+				}
+				expectedPath := strings.SplitN(schedule.RecoveryStatusCheck(org).APIPath, "?", 2)[0]
+				if idx >= len(tc.reads) || r.Method != http.MethodGet || r.URL.Path != expectedPath || r.URL.Query().Get("database") != wantDB {
+					t.Errorf("unexpected recovery wait request %s %s", r.Method, r.URL)
+					http.NotFound(w, r)
+					return
+				}
+				step := tc.reads[idx]
+				if (r.URL.Query().Get("check_promotion") == "true") != (step.recheck != nil) {
+					t.Errorf("promotion recheck ran in the wrong phase %s", r.URL)
+				}
+				if step.stall {
+					<-r.Context().Done()
+					return
+				}
+				_ = json.NewEncoder(w).Encode(api.ProjectBackupScheduleRecoveryStatus{
+					ProjectBackupScheduleRecoveryScope: schedule, Recovery: step.receipt,
+					PromotionChecks: schedule.RecoveryPromotionChecks(org), PromotionRecheck: step.recheck,
+				})
+			}))
+			t.Cleanup(server.Close)
+			t.Setenv("FAAS_API", server.URL)
+			t.Setenv("FAAS_TOKEN", "fp_live_test")
+			var stdout bytes.Buffer
+			previous := *main.OsStdout
+			*main.OsStdout = &stdout
+			t.Cleanup(func() { *main.OsStdout = previous })
+			args := []string{"--org", org, "postgres", "backup-schedule-recovery", schedule.Database,
+				"--project", schedule.Project, "--plan-id", schedule.PlanID, "--status", "--wait", "--check-promotion", "--timeout", tc.timeout, "--json"}
+			if exit := main.Run(args); exit != tc.exit || int(calls.Load()) != len(tc.reads) {
+				t.Fatalf("wait exit=%d calls=%d, want %d and %d reads; output=%s", exit, calls.Load(), tc.exit, len(tc.reads), &stdout)
+			}
+			var result struct {
+				api.ProjectBackupScheduleRecoveryStatus
+				Wait struct {
+					Status            string   `json:"status"`
+					ResumeCommandArgs []string `json:"resume_command_args"`
+				} `json:"wait"`
+			}
+			if err := json.Unmarshal(stdout.Bytes(), &result); err != nil || result.Wait.Status != tc.outcome ||
+				result.PlanID != schedule.PlanID || result.Recovery.OperationID != tc.last.OperationID ||
+				result.Recovery.Status != tc.last.Status || result.Recovery.ArchiveID != tc.last.ArchiveID ||
+				result.Recovery.VerificationRunID != tc.last.VerificationRunID {
+				t.Fatalf("wait lost its outcome or receipt: %s (%v)", &stdout, err)
+			}
+			gotGate := ""
+			if result.PromotionRecheck != nil {
+				gotGate = result.PromotionRecheck.Status
+			}
+			if gotGate != tc.gate {
+				t.Fatalf("promotion gate=%q, want %q", gotGate, tc.gate)
+			}
+			var resume []string
+			if tc.resumable {
+				duration, _ := time.ParseDuration(tc.timeout)
+				resume = append(schedule.RecoveryStatusCheck(org).CommandArgs, "--wait", "--timeout", duration.String(), "--check-promotion")
+			}
+			if !slices.Equal(result.Wait.ResumeCommandArgs, resume) {
+				t.Fatalf("resume arguments=%v, want %v", result.Wait.ResumeCommandArgs, resume)
+			}
+		})
+	}
+}

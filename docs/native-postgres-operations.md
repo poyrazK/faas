@@ -310,6 +310,9 @@ a parked database. The destination's configured single-upload limit applies.
 The status shows the next run, the last successful backup and its object key,
 and any error from the most recent run.
 
+Use [a schedule time preview](environment-promotion.md#preview-a-backup-schedule-time)
+to compare a proposed UTC start with an environment's backup freshness deadline.
+
 The worker uploads the `.dump` first. The adjacent `.dump.manifest.json`
 marks a complete backup and contains the SHA-256 digest and restore metadata.
 Download both files and verify the archive against the manifest before
@@ -625,10 +628,18 @@ with their oldest ages, and sessions blocked on locks. Up to 20 waiting
 sessions appear with their PostgreSQL process IDs and known blockers. A zero
 blocker PID identifies a prepared transaction.
 
+Diagnostics JSON also includes available session context for blocker PIDs
+in the selected database. It reports session state, transaction age, and
+whether the blocker was also waiting for a lock at sample time.
+
 Connection pressure covers the primary instance. Transactions and waiting
 sessions cover the selected managed database. Use the sample timestamp to
 relate the activity to an incident. A parked database stays asleep and
 reports its parked state.
+
+Live diagnostics require account-wide PostgreSQL read access. To see
+the aggregate sample alongside release and budget evidence, use
+[`postgres incident --live-pressure`](postgres.md#triage-a-postgresql-incident).
 
 ## Inspect sessions and cancel queries
 
@@ -723,6 +734,9 @@ covered by complete samples. A restart, reset, or statement eviction starts
 a new baseline. Disabling collection stops new samples and retains recent
 history until it expires.
 
+Enable [saved promotion comparisons](postgres.md#save-comparisons-with-promotions)
+to keep database-wide before and after evidence with an environment promotion.
+
 ## Query error history
 
 Enable error history for a native database and filter pooled errors by SQLSTATE
@@ -744,6 +758,12 @@ Use `--limit` to request up to 100 matching events or `--json` for structured
 output. Collection uses a bounded queue, so high error volume or a reporting
 outage can leave gaps. Reading history leaves a parked database asleep.
 Disabling collection lets retained events expire on the normal schedule.
+
+Use `--from` and `--until` with RFC 3339 timestamps to read an exact
+interval of up to 24 hours. The start is inclusive and the end is
+exclusive. Within an exact interval, `--binding` accepts a binding UUID or
+`unattributed`. The report includes the effective retained interval, and
+`--sqlstate` can further narrow the events.
 
 ## Storage health
 

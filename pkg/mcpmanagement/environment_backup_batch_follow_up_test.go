@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -14,8 +15,16 @@ import (
 )
 
 func TestEnvironmentPostgresBackupBatchFollowUp(t *testing.T) {
+	t.Run("stale", func(t *testing.T) { testEnvironmentPostgresBackupBatchFollowUp(t, false) })
+	t.Run("at risk", func(t *testing.T) { testEnvironmentPostgresBackupBatchFollowUp(t, true) })
+}
+
+func testEnvironmentPostgresBackupBatchFollowUp(t *testing.T, proactive bool) {
 	now := time.Now().UTC()
 	capture := now.Add(-48 * time.Hour)
+	if proactive {
+		capture = now.Add(-23 * time.Hour)
+	}
 	delivery := capture.Add(time.Minute)
 	checked := delivery.Add(time.Minute)
 	age := now.Sub(capture).Seconds()
@@ -28,7 +37,10 @@ func TestEnvironmentPostgresBackupBatchFollowUp(t *testing.T) {
 			{WorkloadSlug: "alpha", AppID: "app-one"}, {WorkloadSlug: "beta", AppID: "app-two"}, {WorkloadSlug: "gamma", AppID: "app-three"},
 		},
 	}
-	for i, id := range []string{"db-one", "db-two"} {
+	if proactive {
+		report.Status, report.Code = "ready", "environment_backup_check_passed"
+	}
+	for i, id := range []string{uuid.NewString(), uuid.NewString()} {
 		check := api.ManagedPostgresBackupCheck{
 			DatabaseID: id, Status: "stale", Code: "backup_archive_stale", Detail: "A fresh backup is required.",
 			EvaluatedAt: now, MaxAgeSeconds: 86400, LatestArchiveID: "archive-" + id,
@@ -38,6 +50,10 @@ func TestEnvironmentPostgresBackupBatchFollowUp(t *testing.T) {
 				DeliveredAt: delivery, CapturedAt: &capture, CheckedAt: &checked, FinishedAt: &checked,
 			},
 		}
+		if proactive {
+			check.Status, check.Code, check.Detail = "passed", "backup_archive_fresh", "The latest archive passed verification."
+			check.Passed = true
+		}
 		check.Action = check.ReadOnlyAction("")
 		bindings := []api.ProjectPromotionRecoveryBinding{}
 		for _, workload := range report.Workloads[i*2 : min(i*2+2, len(report.Workloads))] {
@@ -45,11 +61,24 @@ func TestEnvironmentPostgresBackupBatchFollowUp(t *testing.T) {
 				AppID: workload.AppID, WorkloadSlug: workload.WorkloadSlug, BindingID: "binding-" + workload.AppID, EnvironmentKey: "DATABASE_URL",
 			})
 		}
-		report.Databases = append(report.Databases, api.ProjectEnvironmentBackupDatabase{BackupCheck: check, RefreshPlanAvailable: true, Bindings: bindings})
+		row := api.ProjectEnvironmentBackupDatabase{BackupCheck: check, RefreshPlanAvailable: !proactive, Bindings: bindings}
+		if proactive {
+			next := now.Add(2 * time.Hour)
+			row.ScheduleTiming = row.BackupScheduleTiming(24*time.Hour, 2*time.Hour, &next, true, "")
+			row.ScheduleTiming.CompletionForecast = row.ScheduleTiming.ForecastCompletion([]float64{1500, 1800, 2400})
+			row.ScheduleTiming.FollowUp = report.BackupScheduleFollowUp(row, "", true)
+		}
+		report.Databases = append(report.Databases, row)
 	}
 	report.NextSteps = report.BackupNextSteps()
+	report.ActiveAlert = report.BackupExpiryAlert(7200, "")
 	report.BatchFollowUp = report.BackupBatchPlanningAction("")
-	if report.BatchFollowUp == nil {
+	report.ProactiveBatchFollowUp = report.ProactiveBackupBatchPlanningAction("")
+	field, wantAction := "batch_follow_up", report.BatchFollowUp
+	if proactive {
+		field, wantAction = "proactive_batch_follow_up", report.ProactiveBatchFollowUp
+	}
+	if wantAction == nil || wantAction.MCPArgs.IncludeAtRisk != proactive {
 		t.Fatal("fixture must contain two eligible databases")
 	}
 	for _, tc := range []struct {
@@ -58,17 +87,33 @@ func TestEnvironmentPostgresBackupBatchFollowUp(t *testing.T) {
 		readOnly     bool
 		noPlanner    bool
 		wantFollowUp bool
+		forecastOnly bool
 	}{
 		{name: "complete consent", wantFollowUp: true},
 		{name: "partial environment consent", partial: true},
 		{name: "planner scopes missing", readOnly: true},
 		{name: "planner toolset unavailable", noPlanner: true},
+		{name: "single forecast preview", forecastOnly: true},
 	} {
+		if tc.forecastOnly && !proactive {
+			continue
+		}
 		t.Run(tc.name, func(t *testing.T) {
+			wire := report
+			if tc.forecastOnly {
+				wire.Databases = slices.Clone(report.Databases)
+				wire.ProactiveBatchFollowUp = nil
+				row := &wire.Databases[0]
+				next := now.Add(45 * time.Minute)
+				row.ScheduleTiming = row.BackupScheduleTiming(24*time.Hour, 2*time.Hour, &next, true, "")
+				forecast := row.ScheduleTiming.ForecastCompletion([]float64{1500, 1800, 2400})
+				row.ScheduleTiming.CompletionForecast = forecast
+				forecast.FollowUp = wire.BackupCompletionFollowUp(*row, "", true)
+			}
 			fixture, _ := newEnvironmentFixture(t)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodGet && r.URL.Path == "/v1/projects/shop/environments/production/backup-check" {
-					_ = json.NewEncoder(w).Encode(report)
+					_ = json.NewEncoder(w).Encode(wire)
 					return
 				}
 				fixture.serve(w, r)
@@ -90,14 +135,14 @@ func TestEnvironmentPostgresBackupBatchFollowUp(t *testing.T) {
 			session, ctx := connectConfiguredTestServer(t, server, opts, "2026-07-28")
 			out := callTool(t, ctx, session, environmentBackupCheckTool, map[string]any{"project": "shop", "environment": "production"}, false)
 			var action *api.ProjectEnvironmentBackupBatchFollowUp
-			if raw, ok := out["batch_follow_up"]; ok {
+			if raw, ok := out[field]; ok {
 				if err := json.Unmarshal(raw, &action); err != nil {
 					t.Fatal(err)
 				}
 			}
 			if tc.wantFollowUp {
-				if !reflect.DeepEqual(action, report.BatchFollowUp) {
-					t.Fatalf("exact planner handoff missing: %s", out["batch_follow_up"])
+				if !reflect.DeepEqual(action, wantAction) {
+					t.Fatalf("exact planner handoff missing: %s", out[field])
 				}
 			} else if action != nil {
 				t.Fatalf("unavailable planner was suggested: %+v", action)
@@ -106,8 +151,16 @@ func TestEnvironmentPostgresBackupBatchFollowUp(t *testing.T) {
 				if string(out["status"]) != `"incomplete"` || string(out["databases"]) != "[]" || len(out["next_steps"]) != 0 {
 					t.Fatalf("partial consent returned environment recovery details: %v", out)
 				}
-			} else if string(out["status"]) != `"blocked"` || len(out["next_steps"]) == 0 {
+			} else if string(out["status"]) != `"`+report.Status+`"` ||
+				proactive && len(out["active_alert"]) == 0 || !proactive && len(out["next_steps"]) == 0 {
 				t.Fatalf("backup diagnostics were lost: %v", out)
+			}
+			if proactive && !tc.partial {
+				var rows []api.ProjectEnvironmentBackupDatabase
+				if err := json.Unmarshal(out["databases"], &rows); err != nil || len(rows) != 2 || rows[0].ScheduleTiming == nil ||
+					!reflect.DeepEqual(rows[0].ScheduleTiming.CompletionForecast, wire.Databases[0].ScheduleTiming.CompletionForecast) {
+					t.Fatalf("completion forecast changed or disappeared: %s (%v)", out["databases"], err)
+				}
 			}
 		})
 	}

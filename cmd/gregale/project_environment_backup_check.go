@@ -81,6 +81,10 @@ func renderEnvironmentBackupCheck(report api.ProjectEnvironmentBackupCheckRespon
 		_, _ = fmt.Fprintf(osStdout, "  Review one backup refresh batch for %d databases\n    %s\n",
 			action.EligibleDatabaseCount, strings.Join(action.CommandArgs, " "))
 	}
+	if action := report.ProactiveBatchFollowUp; action != nil {
+		_, _ = fmt.Fprintf(osStdout, "  Review one early backup refresh batch for %d at-risk databases\n    %s\n",
+			action.EligibleDatabaseCount, strings.Join(action.CommandArgs, " "))
+	}
 	steps := make(map[string]api.ProjectEnvironmentBackupNextStep, len(report.NextSteps))
 	for _, step := range report.NextSteps {
 		steps[step.DatabaseID] = step
@@ -93,7 +97,7 @@ func renderEnvironmentBackupCheck(report api.ProjectEnvironmentBackupCheckRespon
 		}
 		if timing := row.ScheduleTiming; timing != nil {
 			renderEnvironmentBackupScheduleTiming(timing, report.EvaluatedAt)
-			if action := timing.FollowUp; action != nil {
+			if action := timing.FollowUp; action != nil && (report.ProactiveBatchFollowUp == nil || !row.CanPlanAtRiskRefresh()) {
 				_, _ = fmt.Fprintf(osStdout, "    %s\n", strings.Join(action.CommandArgs, " "))
 			}
 		}
@@ -157,5 +161,21 @@ func renderEnvironmentBackupScheduleTiming(timing *api.ProjectEnvironmentBackupS
 	}
 	if timing.ActiveRefreshID != "" {
 		_, _ = fmt.Fprintf(osStdout, "    Active backup refresh %s\n", timing.ActiveRefreshID)
+	}
+	if forecast := timing.CompletionForecast; forecast != nil {
+		printEnvironmentBackupCompletionForecast(*forecast)
+	}
+}
+
+func printEnvironmentBackupCompletionForecast(forecast api.ProjectEnvironmentBackupCompletionForecast) {
+	if forecast.Status == "estimated" {
+		_, _ = fmt.Fprintf(osStdout, "    Estimated completion %s to %s (%d comparable runs) [%s]\n",
+			forecast.EarliestCompletionAt.UTC().Format(time.RFC3339), forecast.LatestCompletionAt.UTC().Format(time.RFC3339),
+			forecast.SampleCount, forecast.Reason)
+	} else {
+		_, _ = fmt.Fprintf(osStdout, "    Completion forecast unknown (%d comparable runs) [%s]\n", forecast.SampleCount, forecast.Reason)
+	}
+	if forecast.FollowUp != nil {
+		_, _ = fmt.Fprintf(osStdout, "    %s\n", strings.Join(forecast.FollowUp.CommandArgs, " "))
 	}
 }

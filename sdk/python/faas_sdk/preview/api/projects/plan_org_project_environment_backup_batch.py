@@ -7,14 +7,22 @@ import httpx
 from ...client import AuthenticatedClient, Client
 from ...models.problem import Problem
 from ...models.project_environment_backup_batch_plan import ProjectEnvironmentBackupBatchPlan
-from ...types import Response
+from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
     organization: str,
     slug: str,
     environment: str,
+    *,
+    include_at_risk: bool | Unset = False,
 ) -> dict[str, Any]:
+
+    params: dict[str, Any] = {}
+
+    params["include_at_risk"] = include_at_risk
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
         "method": "get",
@@ -23,6 +31,7 @@ def _get_kwargs(
             slug=quote(str(slug), safe=""),
             environment=quote(str(environment), safe=""),
         ),
+        "params": params,
     }
 
     return _kwargs
@@ -58,6 +67,7 @@ def sync_detailed(
     environment: str,
     *,
     client: AuthenticatedClient | Client,
+    include_at_risk: bool | Unset = False,
 ) -> Response[Problem | ProjectEnvironmentBackupBatchPlan]:
     """Review exact scheduled backup refresh targets for an environment.
 
@@ -68,6 +78,7 @@ def sync_detailed(
         organization (str):
         slug (str):
         environment (str):
+        include_at_risk (bool | Unset):  Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -81,6 +92,7 @@ def sync_detailed(
         organization=organization,
         slug=slug,
         environment=environment,
+        include_at_risk=include_at_risk,
     )
 
     response = client.get_httpx_client().request(
@@ -96,6 +108,7 @@ def sync(
     environment: str,
     *,
     client: AuthenticatedClient | Client,
+    include_at_risk: bool | Unset = False,
 ) -> Problem | ProjectEnvironmentBackupBatchPlan | None:
     """Review exact scheduled backup refresh targets for an environment.
 
@@ -106,6 +119,7 @@ def sync(
         organization (str):
         slug (str):
         environment (str):
+        include_at_risk (bool | Unset):  Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -120,6 +134,7 @@ def sync(
         slug=slug,
         environment=environment,
         client=client,
+        include_at_risk=include_at_risk,
     ).parsed
 
 
@@ -129,6 +144,7 @@ async def asyncio_detailed(
     environment: str,
     *,
     client: AuthenticatedClient | Client,
+    include_at_risk: bool | Unset = False,
 ) -> Response[Problem | ProjectEnvironmentBackupBatchPlan]:
     """Review exact scheduled backup refresh targets for an environment.
 
@@ -139,6 +155,7 @@ async def asyncio_detailed(
         organization (str):
         slug (str):
         environment (str):
+        include_at_risk (bool | Unset):  Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -152,6 +169,7 @@ async def asyncio_detailed(
         organization=organization,
         slug=slug,
         environment=environment,
+        include_at_risk=include_at_risk,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -165,6 +183,7 @@ async def asyncio(
     environment: str,
     *,
     client: AuthenticatedClient | Client,
+    include_at_risk: bool | Unset = False,
 ) -> Problem | ProjectEnvironmentBackupBatchPlan | None:
     """Review exact scheduled backup refresh targets for an environment.
 
@@ -175,6 +194,7 @@ async def asyncio(
         organization (str):
         slug (str):
         environment (str):
+        include_at_risk (bool | Unset):  Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -190,5 +210,6 @@ async def asyncio(
             slug=slug,
             environment=environment,
             client=client,
+            include_at_risk=include_at_risk,
         )
     ).parsed

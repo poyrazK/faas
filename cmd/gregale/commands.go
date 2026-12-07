@@ -809,6 +809,9 @@ func renderAPIError(w io.Writer, e *APIError) {
 			}
 		}
 	}
+	if check := p.PromotionSchemaCheck; check != nil {
+		renderPromotionSchemaObservation(w, "at admission", *check, true)
+	}
 	if p.BindingsCheck != nil {
 		for _, blocker := range p.BindingsCheck.Blockers {
 			_, _ = fmt.Fprintf(w, "  %s: %s", blocker.Code, blocker.Message)

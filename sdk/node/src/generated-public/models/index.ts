@@ -1259,6 +1259,11 @@ export type { ProjectMigrationBaselineVerification } from './ProjectMigrationBas
 export type { ProjectMigrationContract } from './ProjectMigrationContract.js';
 export type { ProjectMigrationRecovery } from './ProjectMigrationRecovery.js';
 export type { ProjectMigrationRecoveryRequest } from './ProjectMigrationRecoveryRequest.js';
+export type { ProjectPromotionPostgresSchemaBaseline } from './ProjectPromotionPostgresSchemaBaseline.js';
+export type { ProjectPromotionPostgresSchemaManifest } from './ProjectPromotionPostgresSchemaManifest.js';
+export type { ProjectPromotionPostgresSchemaGate } from './ProjectPromotionPostgresSchemaGate.js';
+export type { ProjectPromotionPostgresSchemaObservation } from './ProjectPromotionPostgresSchemaObservation.js';
+export type { ProjectPromotionPostgresSchemaRow } from './ProjectPromotionPostgresSchemaRow.js';
 export type { ProjectReleaseAddition } from './ProjectReleaseAddition.js';
 export type { ProjectReleaseCommand } from './ProjectReleaseCommand.js';
 export type { ProjectReleaseConfigRequest } from './ProjectReleaseConfigRequest.js';

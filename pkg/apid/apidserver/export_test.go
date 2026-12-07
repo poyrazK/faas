@@ -58,6 +58,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/oidcrepo"
 	"github.com/onebox-faas/faas/pkg/apid/operation"
 	"github.com/onebox-faas/faas/pkg/apid/product"
+	"github.com/onebox-faas/faas/pkg/apid/promotion"
 	"github.com/onebox-faas/faas/pkg/apid/statementinvoices"
 	"github.com/onebox-faas/faas/pkg/apid/tenantplans"
 	"github.com/onebox-faas/faas/pkg/billing"
@@ -2534,6 +2535,19 @@ var MCPCodeScopesForTest = mcpCodeScopes
 var NewCLIAuthTestServerForTest = newCliAuthTestServer
 var RenderCLIAuthForTestAs = renderCliAuthForTestAs
 
+func (h *cliAuthTestServer) IssueBrowserSessionCookieForTest(t *testing.T, email string) *http.Cookie {
+	return &http.Cookie{Name: sessionCookie, Value: h.issueBrowserSessionForTest(t, email)}
+}
+
+func (h *cliAuthTestServer) SetRetainedPostgresWriterForTest(rollout managedpg.Rollout, read promotion.RetainedPostgresWriterReader) {
+	h.apid.SetPromotionWriterRehearsalForTest(new(managedpg.MigrationRehearsalStore), rollout)
+	h.apid.retainedPostgresWriter = read
+}
+
+func (h *cliAuthTestServer) SetManagedPostgresForTest(service *managedpostgres.Service, bindings *managedpostgres.BindingService) {
+	h.apid.WithManagedPostgres(service, nil, bindings, nil, nil, nil)
+}
+
 func (h *cliAuthTestServer) SessionCookieForTest(csrf string) *http.Cookie {
 	return &http.Cookie{Name: sessionCookie, Value: h.sessionCookies[csrf]}
 }
@@ -2877,3 +2891,9 @@ var GenericInboundWebhookTimestampProblem = genericInboundWebhookTimestampProble
 var ValidateInboundWebhookDeliveryPath = validateInboundWebhookDeliveryPath
 
 var OverriddenEnvKeyProblem = overriddenEnvKeyProblem
+
+// SetPromotionWriterRehearsalForTest enables the real writer preview gate in HTTP tests.
+func (s *server) SetPromotionWriterRehearsalForTest(store *managedpg.MigrationRehearsalStore, rollout managedpg.Rollout) {
+	s.postgresRehearsals = store
+	s.postgresRehearsalRollout = rollout
+}

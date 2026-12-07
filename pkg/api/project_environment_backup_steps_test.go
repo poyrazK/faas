@@ -126,3 +126,43 @@ func TestProjectEnvironmentBackupBatchFollowUp(t *testing.T) {
 		t.Fatal("an incomplete check suggested a batch")
 	}
 }
+
+func TestProjectEnvironmentProactiveBackupBatchFollowUp(t *testing.T) {
+	const orders = "51942b2f-7d08-4d07-ac6e-b973fe20dfae"
+	const reports = "61942b2f-7d08-4d07-ac6e-b973fe20dfae"
+	report := ProjectEnvironmentBackupCheckResponse{
+		ProjectSlug: "shop", Environment: "production", InventoryComplete: true,
+		Status: "ready", MaxAgeSource: "policy", MaxAgeSeconds: 86400,
+		Policy: &ProjectPromotionBackupPolicy{Revision: 2, MaxAgeSeconds: 86400},
+		ActiveAlert: &ProjectEnvironmentBackupAlert{Databases: []ProjectEnvironmentBackupAlertDatabase{{
+			DatabaseID: orders, Action: portableBackupReadAction(orders, "north-team", "110d6f54-ef70-4d77-b7de-28c084ab46ce"),
+		}}},
+	}
+	for _, id := range []string{orders, orders, reports} {
+		row := ProjectEnvironmentBackupDatabase{
+			BackupCheck:    ManagedPostgresBackupCheck{DatabaseID: id, Status: "passed", Passed: true},
+			ScheduleTiming: &ProjectEnvironmentBackupScheduleTiming{Code: BackupScheduleStartsAfterExpiry},
+		}
+		row.ScheduleTiming.FollowUp = report.BackupScheduleFollowUp(row, "north-team", true)
+		report.Databases = append(report.Databases, row)
+	}
+	action := report.ProactiveBackupBatchPlanningAction("north-team")
+	report.ProactiveBatchFollowUp = action
+	if action == nil || action.Code != "plan_at_risk_backup_refresh_batch" || action.EligibleDatabaseCount != 2 ||
+		action.MCPTool != PlanEnvironmentPostgresBackupRefreshTool ||
+		action.MCPArgs != (ProjectEnvironmentBackupBatchPlanArgs{Project: "shop", Environment: "production", IncludeAtRisk: true}) ||
+		!slices.Equal(action.CommandArgs, []string{"gregale", "--org", "north-team", "environment", "backup-refresh", "plan", "shop", "production", "--include-at-risk", "--json"}) {
+		t.Fatalf("incorrect proactive batch action: %+v", action)
+	}
+	if !report.validProactiveBatchFollowUp("") || report.validProactiveBatchFollowUp("west-team") {
+		t.Fatal("proactive batch did not use the organization from the evidence")
+	}
+	action.MCPArgs.IncludeAtRisk = false
+	if report.validProactiveBatchFollowUp("") {
+		t.Fatal("accepted a proactive batch without the opt-in")
+	}
+	report.Databases[2].ScheduleTiming.FollowUp = nil
+	if report.ProactiveBackupBatchPlanningAction("north-team") != nil {
+		t.Fatal("a duplicate database or a warning without a plan produced a batch")
+	}
+}

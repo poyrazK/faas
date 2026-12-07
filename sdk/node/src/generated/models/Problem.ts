@@ -8,6 +8,7 @@ import type { FieldError } from './FieldError.js';
 import type { LogExcerpt } from './LogExcerpt.js';
 import type { MCPToolScanFinding } from './MCPToolScanFinding.js';
 import type { ProjectPromotionBackupGate } from './ProjectPromotionBackupGate.js';
+import type { ProjectPromotionPostgresSchemaObservation } from './ProjectPromotionPostgresSchemaObservation.js';
 import type { ReleaseApprovalStatus } from './ReleaseApprovalStatus.js';
 import type { ReleaseFreeze } from './ReleaseFreeze.js';
 import type { ReleaseRestorePoint } from './ReleaseRestorePoint.js';
@@ -37,6 +38,7 @@ import type { SecretFinding } from './SecretFinding.js';
  */
 export type Problem = {
   promotion_backup_gate?: ProjectPromotionBackupGate;
+  promotion_schema_check?: ProjectPromotionPostgresSchemaObservation;
   /**
    * The running project rollback identified by a project rollback start conflict.
    */

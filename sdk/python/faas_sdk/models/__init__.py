@@ -2487,6 +2487,16 @@ from .project_migration_contract_status import ProjectMigrationContractStatus
 from .project_migration_recovery import ProjectMigrationRecovery
 from .project_migration_recovery_request import ProjectMigrationRecoveryRequest
 from .project_migration_recovery_status import ProjectMigrationRecoveryStatus
+from .project_promotion_postgres_schema_baseline import ProjectPromotionPostgresSchemaBaseline
+from .project_promotion_postgres_schema_gate import ProjectPromotionPostgresSchemaGate
+from .project_promotion_postgres_schema_gate_status import ProjectPromotionPostgresSchemaGateStatus
+from .project_promotion_postgres_schema_manifest import ProjectPromotionPostgresSchemaManifest
+from .project_promotion_postgres_schema_manifest_schema_version import (
+    ProjectPromotionPostgresSchemaManifestSchemaVersion,
+)
+from .project_promotion_postgres_schema_observation import ProjectPromotionPostgresSchemaObservation
+from .project_promotion_postgres_schema_row import ProjectPromotionPostgresSchemaRow
+from .project_promotion_postgres_schema_row_status import ProjectPromotionPostgresSchemaRowStatus
 from .project_release_addition import ProjectReleaseAddition
 from .project_release_command import ProjectReleaseCommand
 from .project_release_command_compatibility import ProjectReleaseCommandCompatibility
@@ -5765,6 +5775,14 @@ __all__ = (
     "ProjectMigrationRecovery",
     "ProjectMigrationRecoveryRequest",
     "ProjectMigrationRecoveryStatus",
+    "ProjectPromotionPostgresSchemaBaseline",
+    "ProjectPromotionPostgresSchemaGate",
+    "ProjectPromotionPostgresSchemaGateStatus",
+    "ProjectPromotionPostgresSchemaManifest",
+    "ProjectPromotionPostgresSchemaManifestSchemaVersion",
+    "ProjectPromotionPostgresSchemaObservation",
+    "ProjectPromotionPostgresSchemaRow",
+    "ProjectPromotionPostgresSchemaRowStatus",
     "ProjectReleaseAddition",
     "ProjectReleaseCommand",
     "ProjectReleaseCommandCompatibility",

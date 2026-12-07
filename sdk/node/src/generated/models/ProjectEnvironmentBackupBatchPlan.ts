@@ -6,6 +6,10 @@ import type { ProjectEnvironmentBackupBatchDatabase } from './ProjectEnvironment
 import type { ProjectEnvironmentBackupWorkload } from './ProjectEnvironmentBackupWorkload.js';
 import type { ProjectPromotionBackupPolicy } from './ProjectPromotionBackupPolicy.js';
 export type ProjectEnvironmentBackupBatchPlan = {
+  /**
+   * Whether the planner considered passing backups whose schedules start at or after expiry.
+   */
+  include_at_risk?: boolean;
   batch_id: string;
   plan_digest: string;
   project_slug: string;

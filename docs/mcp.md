@@ -3708,6 +3708,12 @@ return `unknown`; required environment approval returns `approval_not_checked`
 and is never started, polled or granted. Rollback coverage is explicitly
 `partial_native_rollback_guard_required`.
 
+For schema-gated promotions, callers with PostgreSQL read access get
+`postgres_schema` with the check time, approved manifest fingerprint and
+per-database verdict codes. These identify schema drift, missing baselines,
+removed bindings and evidence that could not be checked. A schema conflict at
+native admission can return the verdict recorded at the time of refusal.
+
 Checks also return a `drift` array explaining observed first-attempt baseline
 changes. For example:
 
@@ -3732,8 +3738,8 @@ Review changed native state before explicitly creating a replacement plan;
 attempted plans preserve the original retry and return no drift comparisons.
 See [ADR-20261024123000](adr/20261024123000-management-mcp-plan-drift-details.md).
 
-After an attempted operation, checks preserve `retry_original_plan` and skip
-baseline comparisons: the original request may already have committed. A saved
+After an ambiguous attempt, checks preserve `retry_original_plan` and skip
+baseline comparisons because the original request may already have committed. A saved
 receipt returns `receipt_recorded`, with `native_completion: not_observed`.
 Current write consent and enablement still apply; checks may report blockers on
 an original retry. Expired/inaccessible plans return structured tool errors.
@@ -4648,34 +4654,93 @@ the updated scoped-review API; default-scope responses are never substituted.
    where available. Drill and backup evidence is advisory and updates independently
    of the promotion hash and approval. If the destination has a configured
    requirement, `promotion_backup_policy` gives its revision and maximum age.
+   Pass the reviewed version 1 manifest from `gregale postgres schema manifest`
+   as `postgres_schema_baselines` to enforce a destination schema baseline.
+   The plan and saved review show the fingerprint and passing database verdicts
+   under `postgres_schema`. This requires PostgreSQL read access and the
+   existing promotion consent. Catalog reads may wake suspended databases.
+   To require a PostgreSQL staged writer rehearsal, pass the reviewed version 1
+   manifest as `postgres_writer_evidence`. Use the `manifest` from
+   `gregale_get_postgres_writer_evidence` or your reviewed GitHub preflight file.
+   The plan and saved review show the verdict
+   and both running releases in `postgres_writer`. The plan binds the manifest
+   and its exact passing rehearsal to the promotion. This check requires
+   `postgres:read` and the promotion's existing environment and workload consent.
 3. Call `gregale_apply_environment_promotion` with `plan_id`. For a protected
    target, it returns `status: "approval_pending"`, `review_url`, `expires_at`,
    and `retry_after_seconds: 5`, without changing deployments. Ask the human to
    open that link, sign in to the matching Gregale account, and review the exact
    source/target releases, environment identities, reason, and promotion hash.
+   A writer-gated review also shows the workload, PR, migration, reviewed commits,
+   and current writer verdict. Gregale checks the pinned rehearsal again when
+   the human submits the form. If evidence is temporarily unavailable, reload
+   the review or retry apply with the same plan ID. A changed rehearsal or
+   release requires a new plan and review.
+   A schema-gated review shows the approved manifest fingerprint, the number
+   of databases it covers, and the current verdict. Gregale rechecks the
+   baseline when the reviewer submits the form and when the agent exchanges
+   the approved review. During a catalog outage, the reviewer can reload
+   the same link before it expires and the agent can follow
+   `retry_same_plan` with the original plan ID. Schema drift or a changed
+   database inventory requires a fresh plan and review. The browser shows
+   counts by issue. When apply returns an `inspect` recovery call, use its
+   exact `gregale_check_environment_plan` arguments to see the affected
+   databases before creating the replacement plan. For object-level changes
+   across the manifest, run `gregale postgres schema compare --manifest`
+   with the reviewed manifest and its approved private snapshots. Native
+   promotion also checks the baseline at admission and queued dispatch.
    The form requires account-bound CSRF and expires after five minutes. Closing
    the page leaves the request unapproved until expiry.
    After admission, `gregale_get_environment_promotion` can include the
    historical `backup_receipt` with the policy revision, verified archive
    and exact read-only follow-up. The receipt requires PostgreSQL read access
    and consent for the recorded destination environment and bindings.
+   Status also includes `backup_check_follow_up` for a separate read under the
+   destination's current saved policy. With the `diagnose` toolset, it includes
+   the exact arguments for `gregale_check_environment_postgres_backups`.
    A configured backup policy is evaluated at admission. A
    `promotion_backup_required` response includes
    `promotion_backup_gate` with authorized destination blockers and points
    back to the same plan. Inspect the current verification, then retry that
    plan while its approval is valid. A `promotion_backup_policy_changed`
    response requires a fresh plan and review.
+   If production moves or the reviewed writer rehearsal changes before apply,
+   Gregale refuses the old plan before submitting a promotion. Review writer
+   evidence for the current releases with `gregale_get_postgres_writer_evidence`
+   and create a new plan.
 4. Retry apply with the same `plan_id`, no more frequently than the returned
    interval. While waiting, it returns the same pending review. After human
    approval, the bridge exchanges a separate private polling secret and keeps
    the approval credential out of MCP output. It rechecks consent, registry and
-   workload identities, and the preview hash, then uses Gregale's guarded promote
-   endpoint. Expired or changed reviews require a new plan. With encrypted bridge
-   state configured, pending reviews and approved retries survive restart. Use
+   workload identities, the preview hash, and any reviewed PostgreSQL evidence,
+   then uses Gregale's guarded promote endpoint. Expired or changed reviews require
+   a new plan. With encrypted bridge state configured, pending reviews and approved
+   retries survive restart. Use
    `gregale_get_environment_promotion` with the returned `promotion_id` to follow
    progress; acceptance is not completion. The manual `approval_token` argument
    remains available for existing CLI/API approval workflows. MCP has no tool
    that can approve a review on behalf of the human.
+
+   For writer-gated promotions, `postgres_writer` reports the latest recorded
+   verdict, including whether it came from admission or dispatch, its reason
+   code, and the next step. It requires PostgreSQL read access and consent for
+   the writer workload in both environments. While a promotion is queued and
+   its wait deadline is open, `poll_promotion` gives the exact tool and arguments
+   for checking the same promotion, including during a temporary evidence outage.
+   An elapsed deadline or dispatch verdict that requires review returns
+   `review_new_plan`. When the `diagnose` toolset is available, its follow-up
+   checks the writer evidence against the releases currently serving both
+   environments. Review any new plan before applying it. A passing writer
+   recheck can precede rollout completion.
+
+   Schema-gated promotions include `postgres_schema` with the latest check,
+   approved baseline fingerprint, and next action. A pending catalog check
+   includes the exact call to poll the same promotion while the queue deadline
+   is open. Drift or a changed destination needs a fresh review against the
+   approved baseline. `postgres_next_gate` identifies the summary to follow
+   first when there is work to do. Schema drift takes priority over a temporary
+   writer outage. Per-database evidence requires PostgreSQL read access.
+
 5. To restore a promotion's captured predecessor, call
    `gregale_plan_environment_rollback` with that project, target environment,
    exact promotion ID, and reason; review and call
@@ -8479,6 +8544,199 @@ destination and includes the batch planner. Use its exact `mcp_args` to open
 the plan. The per-database guidance remains available for cleanup, verification,
 and destination failures.
 
+A passing saved-policy check with two or more backups eligible for early
+refresh can also return `proactive_batch_follow_up`. Use its exact `mcp_tool`
+and `mcp_args`, including `include_at_risk: true`, to open the preview. The
+check's status stays `ready`. The connection needs consent for the complete
+destination and access to the batch planner.
+
+The backup check can return `schedule_timing.completion_forecast` for a
+passing archive in its warning window. The forecast includes the sample count,
+a stable reason, and the estimated completion range when comparable automatic
+runs are available. If the range reaches expiry, use the exact
+`completion_forecast.follow_up` arguments to preview a refresh for that database
+when the tool is present. Read the backup check's `status` for current readiness.
+
+`gregale_preview_environment_postgres_backup_schedule` evaluates a proposed
+daily UTC start for a database in a named project environment. Pass
+`project`, `environment`, `database` as a name or UUID, and
+`daily_at_utc` in `HH:MM` format. It returns the database and environment
+IDs, the proposed start, and freshness headroom based on the current schedule's
+history when verified evidence is available. The tool requires consent for the
+destination workloads and reads the schedule without saving changes.
+
+`gregale_preview_project_postgres_backup_schedule` compares the same proposed
+start across the protected environments in one project. Pass `project`,
+`database`, and `daily_at_utc`. Read `scope`, `coverage_complete` and
+`status` before using the preview. `limiting_environment_id` identifies the
+environment with the smallest known completion headroom when available.
+Named environment consent limits the request to those environment IDs. The
+tool checks workload consent for each affected environment before returning
+the result.
+
+`gregale_recommend_project_postgres_backup_schedule` ranks daily start times in
+a UTC window using one backup evidence snapshot. Pass `project`, `database`,
+`window_utc` such as `00:00-06:00`, and optional `minimum_headroom_seconds`.
+Read `impact.scope` and `status` before using `recommended_daily_at_utc`.
+Only a fitting time with complete evidence in the selected scope is
+recommended. The tool uses the same named-environment and workload consent
+as the project schedule preview.
+
+`gregale_plan_project_postgres_backup_schedule_change` prepares an expiring plan
+for an exact daily UTC start. Pass `project`, `database`, `daily_at_utc`, and
+optional `minimum_headroom_seconds`. The tool requires PostgreSQL management
+and storage access and checks consent for the affected workloads and backup
+bucket app. Share the time, impact, and plan ID for review. The operator applies
+the reviewed ID through the CLI or API.
+
+`gregale_list_project_postgres_backup_schedule_history` lists applied changes
+for one `project` and `database`. It reports the previous and new UTC times,
+each revision's current status, and the first backup's headroom verdict. Use
+the item's `database_id` and `plan_id` with the project to fetch its first-run
+evidence. Page with `limit` (1 to 20, default 10) and `cursor`. Follow
+`next_cursor` even on an empty page. `coverage_complete: false` means consent
+excluded one or more entries on that page.
+
+`gregale_list_project_postgres_backup_schedule_issues` finds first-run failures
+and unavailable evidence for current reviewed schedule revisions in one project.
+Pass `project` and optionally `limit` (1 to 20, default 10) and `cursor`. Follow
+`next_cursor` even on empty pages. `coverage_complete: false` means consent
+excluded issues on that page. For exact evidence, call the first-run tool
+with the project, the item's `plan_id`, and its `database_id` as `database`.
+
+A pending run past its reviewed deadline has `issue_code: first_run_overdue`,
+`deadline_at`, `observed_at`, and `limiting_environment_id`. Use
+`first_run_status` for its phase and `headroom_gate` for the recorded verdict.
+
+Set `diagnose: true` to include pending diagnostics and authorized terminal
+follow-ups for the visible issues on the page. Each issue is checked against
+the reviewed environment and workload consent.
+
+`gregale_check_project_postgres_backup_schedule_first_run` reads the first
+backup result for an applied plan. Pass `project`, `database` and `plan_id`.
+Use `headroom_gate` to decide how to proceed. `passed` meets the reviewed
+headroom and `pending` is worth polling. `failed` and `unavailable` end
+polling. Read `status` and `error_code` for the reason. The result requires
+consent for the reviewed environments and workloads.
+
+When the operator requested first-run email at apply, `notification.status`
+reports `waiting`, `queued`, `sent`, `failed`, or `skipped`. `sent_at`
+records acceptance by the mail provider when the status is `sent`.
+
+For a pending run, `pending_diagnostics` includes its recorded reason,
+observation timestamp, available phase and progress times, and an exact
+read-only `follow_up`. Use the follow-up's `api_path` or `command_args`
+to inspect the matching verification, schedule, or plan. If the recorded
+cause is unavailable, the diagnostic reports `evidence_unavailable`.
+
+When the operator selected a first-run webhook, `webhook_delivery` reports
+its delivery ID once queued, the current status, and the attempt count.
+`succeeded` means the receiver acknowledged the signed terminal result.
+
+For an opted-in overdue notice, `overdue_webhook_delivery` reports the
+delivery ID once queued, the current status, and the attempt count. The
+`postgres.backup.first_run.overdue` event includes an authenticated
+`check_path` to fetch the latest first-run evidence.
+
+After a failed or unavailable result, `follow_up` can provide an exact CLI
+command. For a missed margin, pass its `mcp_args` to the recommendation
+tool to preview earlier starts. The included `environment_ids` constrain
+the preview to the reviewed environments and must be covered by consent.
+
+For retryable delivery failures, diagnosed issue rows and the exact
+first-run check can return `recovery_next_step`. Pass its `mcp_args` to
+`mcp_tool` when supplied. The action points to the exact preview, linked
+status, or current promotion backup recheck according to the recorded
+receipt and the caller's access.
+
+`gregale_preview_project_postgres_backup_schedule_recovery` takes `project`,
+`plan_id`, and `database` from an exact first-run result or issue. It checks
+whether a retryable delivery failure can be recovered using the current
+revision and private bucket. A ready result returns `refresh_plan` and
+`approval.command_args` for operator review. A blocked or superseded result
+includes a stable `reason_code` and the exact first-run lookup. The tool reads
+metadata and requires PostgreSQL management, storage management, and consent
+for every reviewed environment, workload, and the destination app.
+
+`gregale_get_project_postgres_backup_schedule_recovery` uses `project`,
+`plan_id`, and `database` to read the operation admitted for the reviewed plan.
+It reports recovery progress or the terminal receipt alongside the original
+first-run result and current environment backup check links. Diagnosed issue
+pages include a receipt and exact recovery status lookup for retryable failures.
+
+When the backup gate refuses a promotion, its error can point to
+`gregale_list_project_postgres_backup_schedule_issues` with the original
+`promotion_plan_id`. This lookup matches the recorded blocker database IDs
+and the exact destination to current reviewed schedule issues within consent.
+Follow `next_cursor` with the same arguments even when a page is empty.
+Run `promotion_recovery.next_steps[].recovery.tool` with its `arguments`
+to preview a recovery or read the admitted operation. The status arguments
+carry the original promotion plan into the retry handoff. Use
+`promotion_recovery.fallback` to inspect the destination's current backup
+gate when there is no linked action for a blocker. Recovery admission still
+requires approval of the exact preview.
+
+Pass `check_promotion: true` to
+`gregale_get_project_postgres_backup_schedule_recovery` to recheck the
+reviewed environments' current saved backup policies. The result includes the
+current archive evidence and database blockers for each destination.
+An environment with workloads outside consent reports
+`environment_backup_check_consent_incomplete`.
+
+Pass the original MCP `promotion_plan_id` to recheck the saved policies and
+get a `promotion_handoff` for that promotion's exact reviewed destination.
+CI can also pass `promotion_environment_id` from the original promotion plan
+to require that destination UUID. The handoff confirms it as
+`environment_id` and includes the guard in any follow-up status arguments.
+This requires access to the promotion apply tool and a promotion previously
+refused by the backup gate. A `wait` response gives the blocker and includes
+the exact status lookup when polling can help. A `retry` response requires a
+verified linked recovery, complete current backup evidence, the same reviewed
+release and backup policy, and a valid approval where required. Use its
+`tool` and `arguments` before `retry_until`, which is bounded by the plan,
+approval, and backup freshness. For `replan` or `renew_approval`, review the
+reason code and prepare a fresh promotion plan and any required approval.
+The recovery status lookup is read-only. Promotion apply checks current backup
+evidence again when you submit the retry.
+
+For CI, [issue a read-only recovery handoff credential](#issue-a-read-only-recovery-handoff-credential)
+from the original OAuth connection and pass it to the recovery Action.
+
+For automatic polling, use a `wait` handoff with both
+`poll_after_seconds` and `poll_until`. Wait at least the given number of
+seconds after receiving the handoff, then call its read-only `tool` with its
+`arguments` if the call can start before `poll_until`. Use the latest handoff
+for each subsequent poll. The window ends at the earlier of the plan expiry
+and any saved approval expiry. Surface the reason code when the handoff has
+no polling window, such as for failed recovery, missing consent, or expired
+approval. A linked recovery polls at 10-second intervals. Active backup
+batches use a range of 10 to 60 seconds based on the remaining estimate,
+with a 15-second default when the estimate is unavailable.
+
+`gregale_list_environment_postgres_backup_alerts` lists current warnings and
+expiries from recorded alert candidates in the selected account or
+organization. It returns the earliest deadline and exact next action for each
+consented environment. Follow `next_cursor` with `cursor` even on an empty
+page. Treat `coverage_complete: false` as incomplete evidence and follow an
+action only when its `mcp_tool` and `mcp_args` are present.
+
+The list includes `completion_forecasts` for scheduled backups in the warning
+window. Each entry identifies the affected database and its freshness
+deadline, with the same reasons and completion range as the backup check.
+Use `forecast.follow_up` to preview a single refresh when the planner is
+available. For an unknown forecast, use the alert's backup check action.
+When the top-level `follow_up` offers a batch preview, the check is in
+`backup_check_follow_up`.
+
+`gregale_list_environment_postgres_backup_coverage` lists protected
+environments with the result of each current policy's last scheduled
+evaluation. It includes status, reason, last attempt, last completed check,
+next check and a read-only follow-up. Counts describe the visible rows on
+this page after environment and workload consent. Follow `next_cursor`
+with `cursor` even on an empty page. Use the row's status to detect overdue,
+blocked or unknown evidence and call its follow-up when `mcp_tool` and
+`mcp_args` are present.
+
 `gregale_plan_environment_postgres_backup_refresh` previews a batch under
 the destination's enabled backup policy. Review the selected databases,
 workload bindings, and private buckets. Submit the same `project`,
@@ -8488,10 +8746,23 @@ The connection needs consent for every destination workload and management
 access to the selected PostgreSQL databases and their private bucket apps.
 These tools require the native PostgreSQL operations preview.
 
+Set `include_at_risk: true` on the preview to also review passing backups
+whose next scheduled start is at or after expiry and whose deadline is
+inside the policy's warning window. Inspect `fresh_until`, the reason
+`code`, and the private destination in each selected row. Include the same
+`include_at_risk` value when submitting the plan for approval and repeating
+the apply call.
+
 After approval, repeat the original apply call to submit the batch. Gregale
 advances it in the background, including when the connection drops. Use
 `gregale_get_environment_postgres_backup_refresh` with the batch ID to read
 each child's operation ID and progress, plus any waiting or blocked reason.
+The `progress` object includes the number of verified backups, the active
+database and phase, and the earliest expiry from the reviewed at-risk plan.
+When `estimate_status` is `estimated`, use `remaining_min_seconds` and
+`remaining_max_seconds` relative to `evaluated_at` as an advisory range for
+remaining work. If `estimate_status` is `unknown`, use `estimate_reason`
+to explain the wait, such as `export_capacity_in_use` or `insufficient_history`.
 Older batches in `awaiting_resume` still use the original apply call to
 continue. Check the current `backup_check.status` on the finished batch before
 retrying promotion.
@@ -8563,6 +8834,150 @@ Missing or stale evidence stays explicit and the tool leaves sleeping
 databases idle. The response excludes span labels, SQL, and wake attribution
 details. See [PostgreSQL incident triage](postgres.md#triage-a-postgresql-incident).
 
+Set `live_pressure: true` for a read-only sample from a running native
+primary. The response labels primary-wide connections and database-wide
+lock waits and idle transactions separately. Use `live_pressure.status`
+and `sampled_at` to interpret the counts. Parked databases stay asleep.
+The option requires account-wide PostgreSQL read access.
+
+Set `lock_details: true` to also group sampled waiters by blocker. The
+tool includes the live-pressure read with this option. Read
+`live_pressure.lock_details` for the waiter counts, coverage flags, and
+relationships from the same sample. Prepared transaction waiters appear
+in their own list. Use `live_pressure.status` to check whether the
+database provided an activity sample.
+
+Each blocker includes a `session.status` of `observed` or `unavailable`.
+Observed sessions include `state`, `waiting_on_lock`, and
+`transaction_age_ms` when a transaction was open. The blocker PID and
+its waiter PIDs remain available when the session context is unavailable.
+The optional `application_name` is a client-reported workload hint.
+`wait_event_type` and `wait_event` describe what the session was waiting
+for in the same activity sample. Match a root's `pid` with the entry in
+`blockers` to get its session context.
+
+Use `root_blockers` for distinct sampled waiter PIDs and an example
+chain to each observed root. `unresolved_waiters` describes branches
+with `missing_blocker_evidence`, `prepared_transaction`, `cycle`, or
+`blocker_limit_reached`. The same waiter can appear in several root
+entries and in the unresolved list.
+
+When the sample observes lock waits, use `live_pressure.lock_finding` to
+read the shared `lock_waits_observed` code, sample time, and
+`evidence_refs` JSON Pointers. The finding can be present even when the
+incident headline prioritizes another signal. For `collect_lock_details`
+and `resample_lock_details`, call `lock_finding.follow_up.tool` with
+`lock_finding.follow_up.arguments` on the same MCP connection. The
+arguments pin the database UUID and preserve the app, named project
+and environment, and requested lookback. A canonical UUID in the
+incident's `database` argument matches by ID. The follow-up sets
+`lock_details: true` and refreshes live evidence. For promotion
+comparisons, use the separate `promotion_queries.retry_arguments`
+when available. Each call checks consent and the current app binding.
+For `inspect_root_blocker`, the incident includes a `follow_up` to
+`gregale_get_postgres_session` when the root's `backend_start` is available.
+The arguments preserve the database UUID, app and scope, and identify the
+sampled session by PID and start time. The lookup checks the current
+binding and requires account-wide PostgreSQL read access. Its `lookup.status`
+reports `found`, `gone`, `pid_reused`, `parked`, or `unavailable`.
+The original evidence pointer remains available when an older guest
+omits the start time.
+
+Pass a promotion UUID or `latest` as `promotion_id`, along with the
+project and named destination. `latest` selects the verified promotion
+that published the currently serving release. If discovery cannot
+confirm a match, `promotion_queries` reports why and the general incident
+evidence is still available.
+
+```json
+{
+  "app": "checkout",
+  "database": "orders",
+  "project": "shop",
+  "environment": "production",
+  "promotion_id": "latest"
+}
+```
+
+The comparison requires account-wide `postgres:read` access and read
+consent for the promotion's source and destination, including every
+workload in those environments. App-scoped connections can request the
+general incident report by omitting `promotion_id`.
+
+`promotion_queries` reports coverage, query IDs and performance changes
+for the whole database. Query statistics can include other apps using the
+database. If the post-promotion window is still open, the section returns
+`waiting_for_samples` with `retry_at` and `retry_arguments`. At or after
+that timestamp call this tool with `retry_arguments`, which pins the
+resolved promotion UUID and database ID. See
+[query comparison windows](postgres.md#compare-queries-around-a-promotion).
+
+A [promotion regression webhook](postgres.md#notify-on-promotion-query-regressions)
+includes the tool name in `follow_up.tool` and pins the exact promotion
+and database UUIDs in `follow_up.arguments`. Pass those arguments to the
+tool on a connection with the required account-wide read access and
+environment consent. Database-wide query evidence stays in the
+authorized incident response.
+
+For opted-in environments, `promotion_queries.capture` reports the saved
+comparison's state, timestamps, database and release IDs. A saved result
+is historical evidence. Pass the exact promotion UUID to read it after a
+later release, while it is within its 30-day retention. Pending captures
+include retry arguments. See [promotion capture setup](postgres.md#save-comparisons-with-promotions).
+
+`gregale_get_postgres_writer_evidence` in the `diagnose` toolset checks staged
+writer compatibility against the releases currently serving two project
+environments. For example, pass these arguments.
+
+```json
+{
+  "project": "shop",
+  "from_environment": "staging",
+  "to_environment": "production",
+  "app": "checkout",
+  "pr": 42,
+  "migration": "apps/checkout/migrations/042.sql"
+}
+```
+
+The tool resolves the running commits and returns the writer status, code,
+retryability, and next step. When retained evidence is stale, compare
+`source.commit_sha` and `destination.commit_sha` with `rehearsal_head_sha`
+and `rehearsal_base_sha` when available. A verified `passed` result includes
+a version 1 `manifest`. Save that object as JSON for review and use it as
+`postgres-writer-evidence` in the [GitHub preflight Action](../.github/actions/environment-preflight/README.md#postgresql-staged-writer-evidence).
+Promotion qualification and approval checks also apply.
+
+The tool requires `postgres:read` and access to the selected workload in
+both named environments. It uses hosted GitHub PR evidence for personal
+workspaces. The tool performs read-only checks.
+
+`gregale_get_postgres_promotion_verification` takes `project`, a named
+destination `environment`, and an exact `promotion_id`. It reads the saved
+comparison and reports `passed`, `regressed`, `pending`, or `inconclusive`
+with a stable reason code. Pass `min_slowdown_percent` or
+`min_added_ms_per_minute` to override the default query budget. When
+`retry_at` is present, retry the same arguments after that time. The tool
+requires account-wide PostgreSQL read access and consent for both promotion
+environments. Set `explain: true` to return sample coverage and up to five
+database-wide queries that met both thresholds, ranked by added execution
+time. See the [promotion verification command](postgres.md#verify-a-promotions-postgresql-query-budget).
+
+`gregale_get_postgres_promotion_timeline` takes `project`, a named
+destination `environment`, and an exact `promotion_id`. It returns
+promotion events, saved observation windows, database boots and compute
+starts, and retained SQLSTATE counts with status and coverage for each
+source. Set `by_binding: true` for per-binding counts, the unattributed
+group, and the exact `follow_up` arguments for retained error history.
+Set `saved: true` to read the point-in-time timeline saved with the
+comparison, including its schema version and expiry. Saved binding groups
+contain the aggregate evidence from capture time.
+The PostgreSQL promotion history API returns these exact tool arguments
+in `postgres_capture.saved_timeline.follow_up` for available snapshots.
+The tool requires account-wide PostgreSQL read access and consent
+for both promotion environments. See the
+[promotion timeline](postgres.md#investigate-a-promotion-on-a-timeline).
+
 `gregale_preview_postgres_capacity` takes `app`, a bound `database` name or
 ID, optional `project` and `environment`, and positive `extra_instances`
 and `pool_max` counts. Extra instances describe peak demand above the current
@@ -8596,6 +9011,42 @@ Set `require_pass: true` with both full SHAs to receive the same
 `readiness.passed`, `readiness.status`, and `readiness.code` used by the
 CLI gate. Advance only when `readiness.passed` is true. The top-level
 `status` describes the live PR and can be `passed` for a different pair.
+Set `require_traffic_pass: true` with both full SHAs to require the smoke
+checks and traffic budget together. Inspect `traffic_budget.status`,
+`traffic_budget.code`, and `traffic_budget.next_action` for the result on
+the live pair. A stale readiness verdict takes precedence for the pair you
+supplied. When the base requests `all_flagged` coverage,
+`traffic_coverage.files` reports each required file's status, reason code,
+and available samples and budget decision. `traffic_coverage.analysis_code`
+indicates truncated or unavailable lock analysis. When a matching index
+advisory and lock timeout are available, `fix_suggestions` gives the file,
+line, finding code, prerequisites, and separate argument arrays for local
+preview and verification. Confirm the runner mode before supplying it to
+the CLI. The SQL diff is generated in the local checkout.
+[Migration fix previews](preview-databases.md#preview-and-verify-a-concurrent-index-fix).
+Matching column rewrite advisories can include commit-pinned `stages`,
+`blockers`, and local arguments to preview and verify the staged rollout.
+[Staged column changes](preview-databases.md#preview-a-staged-column-change).
+The optional `writer_compatibility` advisory contains the separate hosted
+writer run, its per-case verdicts, and `verify_args` for local reruns on the
+current commit pair.
+Set `require_writer_pass` with `writer_migration` and both commit SHAs
+to require passing writer cases for that migration. The same readiness
+status and code are available in the CLI. Combine with
+`require_traffic_pass` to require both gates.
+[Writer rehearsal](preview-databases.md#rehearse-application-writers-after-backfill).
+
+When the base defines named workloads, `traffic_workloads` reports the
+case name, verdict, migration path, and available measurements and budget.
+The aggregate `traffic_budget.workload` identifies the case behind a
+failure. A confirmed case can include `replay_args` that pin the case name,
+commit pair, app directory, and PostgreSQL major.
+[Named workloads](preview-databases.md#define-named-migration-traffic-workloads).
+
+For a completed current run, `app_root` identifies its repository-relative
+app directory. Where retained, `run.tested_postgres_major` records the
+PostgreSQL major of the rehearsal database. Use these and the verified
+commit SHAs to prepare a local replay.
 See [rehearsals on GitHub pull requests](preview-databases.md#rehearse-migrations-on-github-pull-requests).
 
 With the "Read my app data" consent, or an agent key with the
@@ -8618,6 +9069,313 @@ Writes, DDL and several statements are refused with PostgreSQL's error. One
 query per database runs at a time. A query wakes a suspended database and its
 compute is billed as usage. The audit log records a hash of each statement,
 never the SQL or rows. The same API is `POST /v1/postgres/databases/{id}/query`.
+
+### Issue a read-only recovery handoff credential
+
+Use the OAuth connection that owns the refused promotion to issue a credential
+for a single linked recovery on that connection. Build the version 1 release
+record with [`gregale postgres recovery-record`](cli-reference.md#postgres-recovery-record)
+and save it as `release-record.json`. Set `GREG_MCP_URL` to the management MCP
+endpoint and `GREG_MCP_ACCESS_TOKEN` to the original connection's access token.
+
+Issue the credential to a new owner-only file with the CLI.
+
+```sh
+gregale postgres recovery-ci issue-credential \
+  --record release-record.json --out recovery-credential.json --json
+```
+
+The CLI reports the file path and expiry. The file holds the bearer token,
+issuing endpoint, and original release record. Pass it directly to either
+`recovery-ci check` or `recovery-ci report --refresh` with `--credential-file`.
+Both commands use the issuing endpoint saved in the file and check that the
+release record matches exactly. If supplied, `--mcp-url` must match the file.
+Choose either `--credential-file` or `--token-env`.
+When a file expires, the live decision reports `recovery_ci_credential_expired`.
+A different saved release record reports `recovery_scope_mismatch`.
+
+For direct HTTP issuance, use the same record and original OAuth connection.
+
+```sh
+(
+  set -o pipefail
+  umask 077
+  printf 'header = "Authorization: Bearer %s"\n' "$GREG_MCP_ACCESS_TOKEN" |
+    curl --config - --fail-with-body --silent --show-error \
+      --header 'Content-Type: application/json' \
+      --data-binary @release-record.json \
+      "${GREG_MCP_URL%/}/recovery-handoff-credentials" > recovery-credential.json
+)
+```
+
+The response includes `access_token`, `token_type`, and `expires_at`. Use that
+access token at the same MCP endpoint or as the
+[`mcp-access-token` input to the recovery Action](../.github/actions/postgres-recovery-check/README.md#use-a-read-only-recovery-credential).
+Its tool catalog contains the linked recovery status lookup. Use the project
+slug and the record's schedule plan, database, original promotion plan, and
+destination UUID. Every read checks the exact recovery operation and returns
+the reviewed destination's backup status and `promotion_handoff`.
+
+Credentials live in the issuing bridge for up to five minutes, bounded by the
+original access lease and the promotion plan's expiry. Rotation or revocation
+of the original OAuth access token ends the delegated credential. Issue a new
+credential after a bridge restart. Polling guidance is bounded by the
+credential's remaining lease. Promotion apply requires the original
+connection and follows the existing approval flow.
+
+### Authorize a GitHub workflow to check the recovery
+
+Register a binding from the original OAuth connection to let a GitHub Actions
+job exchange its [OIDC assertion](https://docs.github.com/en/actions/reference/security/oidc)
+for the same read-only recovery credential.
+Use [`gregale postgres recovery-ci bind`](cli-reference.md#postgres-recovery-ci-bind)
+to resolve the repository identity and review the binding in the terminal.
+
+To register over HTTP, use the reviewed
+`release-record.json` and define the exact GitHub identity in
+`github-workflow.json`:
+
+```json
+{
+  "repository_owner_id": "123456",
+  "repository_id": "987654",
+  "repository": "example-org/shop",
+  "ref": "refs/heads/main",
+  "workflow_ref": "example-org/shop/.github/workflows/release.yml@refs/heads/main",
+  "event_name": "workflow_dispatch",
+  "environment": "production"
+}
+```
+
+Get the numeric IDs from `gh api repos/example-org/shop --jq '{repository_owner_id: (.owner.id | tostring), repository_id: (.id | tostring)}'`.
+Use the actual caller workflow path and its branch, including the
+`refs/heads/` prefix. The supported events are `push`, `workflow_dispatch`,
+and `schedule`. Include `environment` to require the job to use that exact
+GitHub environment.
+
+```sh
+(
+  set -o pipefail
+  request="$(jq -n --slurpfile release release-record.json --slurpfile github github-workflow.json \
+    '{release_record: $release[0], github: $github[0]}')" || exit
+  printf 'header = "Authorization: Bearer %s"\n' "$GREG_MCP_ACCESS_TOKEN" |
+    curl --config - --fail-with-body --silent --show-error \
+      --header 'Content-Type: application/json' \
+      --data-binary "$request" \
+      "${GREG_MCP_URL%/}/recovery-handoff-oidc-bindings"
+)
+```
+
+The response contains `binding_id`, `audience`, and `expires_at`. Pass
+`binding_id` to the [recovery Action](../.github/actions/postgres-recovery-check/README.md#use-github-oidc)
+with the same record and MCP endpoint. The job requires `id-token: write`.
+
+The Action requests a GitHub assertion for the returned audience and sends it
+as a bearer to `POST /mcp/recovery-handoff-oidc-exchange` with a JSON body
+containing `binding_id` and `release_record`. The bridge verifies the signed
+GitHub identity and commit before issuing the credential. The binding expires
+with the earlier of the original access lease and the promotion plan. Rotation
+or revocation of the original OAuth token also ends the binding and its
+credentials. An issued credential is bounded by the GitHub assertion's expiry.
+
+Inspect or revoke a binding from the originating OAuth connection:
+
+```sh
+gregale postgres recovery-ci status "$BINDING_ID" --json
+gregale postgres recovery-ci revoke "$BINDING_ID" --yes --json
+```
+
+Status includes the exact GitHub workflow and reviewed commit, the expiry, and
+a stable `code` and `next_step` for `active`, `expired`,
+`authorization_ended`, or `revoked`. Status and revoke use `GET` and
+`DELETE /mcp/recovery-handoff-oidc-bindings/{binding}` respectively. Both
+return the version 1 status. Revoking withdraws the binding and every
+credential it issued. Repeating a revocation returns the original timestamp.
+
+The issuing bridge keeps status for up to 15 minutes after the binding's expiry
+or revocation, subject to its retention limit. Bindings and their status are
+held in memory. Register a new binding after a bridge restart.
+
+Run [`gregale postgres recovery-ci preflight`](cli-reference.md#postgres-recovery-ci-preflight)
+before dispatch to compare the saved record with the binding and read the
+workflow at the reviewed commit. Preflight uses the original OAuth connection
+for binding status and `gh` for GitHub reads.
+
+```sh
+gregale postgres recovery-ci preflight "$BINDING_ID" --record release-record.json --json
+```
+
+The report includes the remaining binding lease, the selected job and step,
+and checks for the trigger, environment, OIDC permissions, Action pin, and
+inputs. Use `--job` to select a job when the workflow has multiple recovery
+checks. Each check has a status and code, with a next step where applicable.
+Exit 0 means the static checks passed, exit 1 reports a blocker, and exit 2
+means some checks need runtime verification. Expressions and reusable
+workflows can require runner verification. The Action verifies the signed
+GitHub identity when it exchanges the assertion.
+
+#### Prepare a GitHub dispatch plan
+
+For a `workflow_dispatch` binding, use read-only preflight to check the
+current branch and prepare a GitHub dispatch payload for review.
+
+```sh
+gregale postgres recovery-ci preflight "$BINDING_ID" \
+  --record release-record.json --dispatch-plan --json
+```
+
+`dispatch_plan` reports the exact repository, workflow, branch, reviewed and
+current commit, and remaining binding lifetime. A moved branch blocks the
+plan. When the bound branch differs from the default branch, preflight also
+checks the manual trigger on the default branch.
+
+The plan is `ready` when the static checks pass and its `payload` contains the
+branch and verified workflow inputs. Preflight supports direct references
+such as `${{ inputs.release_record }}` and `${{ github.event.inputs.binding_id }}`.
+It fills those inputs from the reviewed record and binding and uses a
+verified literal workflow default for a mapped `wait-seconds` input.
+Unresolved expressions, reusable workflows, and unverified required inputs
+produce `needs_review` unless a check blocks the plan. A `blocked` or
+`needs_review` plan omits the payload.
+
+Exit 0 means ready, exit 1 means blocked, and exit 2 means needs review.
+The branch commit is current as of `ref_checked_at`. Check the branch again
+before dispatch if it may have moved.
+
+#### Dispatch the verified recovery workflow
+
+After reviewing the plan, explicitly confirm the dispatch. Authenticate
+`gh` to github.com with Actions write access to the bound repository.
+
+```sh
+gregale postgres recovery-ci dispatch "$BINDING_ID" \
+  --record release-record.json --yes --json
+```
+
+The command builds a fresh plan and checks the binding and branch again
+before submitting its payload once. GitHub resolves the branch when it
+accepts the dispatch. The recovery Action still checks the signed commit
+against the binding.
+
+- `submitted` exits 0 and includes the exact GitHub `run_id`, `run_url`,
+  and `report_args` for reading its recovery report after the run completes.
+- `rejected` exits 1 and includes a reason and next step when verification
+  blocks dispatch or GitHub rejects the request.
+- `outcome_unknown` exits 2 when GitHub's response does not establish the
+  outcome or exact run ID. Inspect `workflow_runs_url` before dispatching
+  again.
+
+Use `--receipt-out` to save the exact run as soon as GitHub accepts the
+dispatch and returns its ID. Add `--wait-for-run 5m` to wait for the
+submitted run and its verified report in the same invocation.
+
+```sh
+gregale postgres recovery-ci dispatch "$BINDING_ID" \
+  --record release-record.json --yes --wait-for-run 5m \
+  --receipt-out recovery-run.json --json
+```
+
+The wait budget starts after GitHub returns an exact run ID. The response
+keeps the dispatch outcome as `submitted` and adds the verified `report` or
+a `report_error`. A verified report supplies the exit code. When the wait
+budget expires, the command exits 5 and keeps the run ID and any verified
+attempt in `report_args` and the local receipt, if requested. The file
+stores the repository ID, workflow, reviewed commit, binding, exact run ID,
+and a digest of the release record. It records the attempt as soon as
+GitHub verifies it during dispatch wait. Use a new filename for each
+dispatch receipt. A rejected or uncertain dispatch returns its submission
+outcome immediately. A confirmed dispatch with a receipt write failure
+exits 1 with `outcome: submitted`, a `receipt_error`, and `report_args`
+to recover the accepted run.
+
+After the run, use [`gregale postgres recovery-ci report`](cli-reference.md#postgres-recovery-ci-report)
+to read the Action artifact for the exact run attempt and saved release
+record. The command uses `gh` and shows whether the reported retry deadline
+is still open. [Configure the attempt-scoped artifact upload](../.github/actions/postgres-recovery-check/README.md#read-a-github-run-report).
+
+Use `--wait-for-run 5m` to wait for the GitHub attempt and its report artifact.
+The budget starts before the first GitHub lookup. When `--attempt` is omitted,
+the command uses the attempt saved in the receipt, when available.
+Otherwise it pins the first verified attempt for the invocation and
+follows it through completion and artifact retrieval. A coworker or agent
+can use the receipt and matching release record with their own `gh`
+credentials. With `--receipt`, omit `--repo`, `--run`, and `--workflow`.
+
+```sh
+gregale postgres recovery-ci report --receipt recovery-run.json \
+  --record release-record.json --wait-for-run 5m --json
+```
+
+If the budget ends after the attempt is verified, a pending run reports
+`recovery_ci_run_pending`, and an outstanding artifact reports
+`recovery_ci_artifact_pending`. Both exit 5. With `--json`, stderr includes
+the pinned `github.run_id`, `github.run_attempt`, and `artifact` in the problem
+response. Resume by passing that attempt with the same record and selectors.
+An integrity or access error ends the wait immediately.
+
+Add `--refresh` to read the current handoff through the existing read-only
+recovery lookup. Use the issuing management MCP endpoint and the original
+OAuth token or a current read-only recovery credential. The JSON response
+retains the GitHub outcome and includes the current decision and retry
+deadline under `live`. The live decision determines the exit code. Use
+`--credential-file recovery-credential.json` to read a scoped credential
+created by `issue-credential`.
+
+Add `--wait 90s` with `--refresh` to wait for the live decision after GitHub
+artifact verification. The budget can be up to 3 minutes and includes the
+first live lookup. The command follows the same polling rules as the
+[standalone check](#check-a-saved-recovery-record-directly). For positive
+budgets, `live.polling` includes the read count, elapsed time, and stop
+reason. If the wait ends while recovery is pending, `live` retains the
+last verified decision and the report retains the GitHub outcome.
+
+```sh
+gregale postgres recovery-ci report --repo example-org/shop --run RUN_ID \
+  --record release-record.json --refresh --wait 90s --json
+```
+
+#### Check a saved recovery record directly
+
+Use the same saved release record and the original promotion's project slug
+to read the live decision from management MCP. This works from a terminal or
+any CI runner without a GitHub run, artifact, or `gh`. Use the issuing endpoint
+and the original OAuth access token or a current read-only recovery
+credential in `GREG_MCP_ACCESS_TOKEN`.
+
+```sh
+gregale postgres recovery-ci check --record release-record.json --project shop \
+  --credential-file recovery-credential.json --json
+```
+
+By default the check makes one read-only request for the exact recovery operation
+and promotion destination. Version 1 JSON includes `outcome`, `code`,
+`checked_at`, and `next.action`. An open retry returns `next.action: "retry"`
+with the original `next.promotion_plan_id` and the `retry_until` deadline.
+A valid polling window returns `next.action: "poll"` with `next.poll_after_seconds` and
+`next.poll_until`. Outside that window, `"wait"` leaves the timing to the
+caller. Other next actions are `"replan"`, `"renew_approval"`, `"check_again"`
+for a retry window that just expired, and `"inspect"` for a failed lookup.
+`report --refresh` exposes the same guidance under `live.next`.
+
+Exit 0 means the original promotion can be retried within the current window.
+Exit 1 means the decision needs more work or the command rejected its inputs.
+Exit 2 means the live lookup failed. The check prints an ordinary CLI error
+to stderr for invalid inputs and a decision to stdout after a lookup.
+
+Use `--wait 90s` to let the CLI do the polling. The budget can be up to
+3 minutes and includes the first lookup. After each response the CLI uses
+the server's latest polling interval and deadline for that exact record.
+Both the delay and the next lookup are bounded by the remaining budget and
+the server's polling deadline.
+
+With a positive wait budget, JSON adds `polling.reads`, `polling.elapsed_ms`,
+`polling.budget_seconds`, and `polling.stop_reason`. A returned decision uses
+`decision_returned`. A pending decision with no polling guidance uses
+`polling_unavailable`. When the budget or server window prevents another
+read from starting or completing, the stop reason is
+`wait_budget_exhausted` or `poll_window_closed`, and the check returns the
+last verified decision. If the budget expires before any decision is
+available, the check reports an error and exits 2.
 
 ## Queues, workflows and monitoring
 

@@ -670,6 +670,7 @@ from .apply_platform_tenant_surface_response import ApplyPlatformTenantSurfaceRe
 from .apply_platform_tenant_surface_response_action import ApplyPlatformTenantSurfaceResponseAction
 from .apply_platform_tenant_surface_response_cert_state import ApplyPlatformTenantSurfaceResponseCertState
 from .apply_platform_tenant_surface_response_status import ApplyPlatformTenantSurfaceResponseStatus
+from .apply_project_backup_schedule_change_request import ApplyProjectBackupScheduleChangeRequest
 from .apply_response import ApplyResponse
 from .apply_response_apps_item import ApplyResponseAppsItem
 from .approve_application_standard_exception_request import ApproveApplicationStandardExceptionRequest
@@ -702,6 +703,30 @@ from .automatic_route_check_freshness import AutomaticRouteCheckFreshness
 from .automatic_route_check_last_error_code import AutomaticRouteCheckLastErrorCode
 from .automatic_route_check_stale_reasons_item import AutomaticRouteCheckStaleReasonsItem
 from .automatic_route_check_state import AutomaticRouteCheckState
+from .backup_schedule_first_run_follow_up import BackupScheduleFirstRunFollowUp
+from .backup_schedule_first_run_follow_up_code import BackupScheduleFirstRunFollowUpCode
+from .backup_schedule_first_run_notification import BackupScheduleFirstRunNotification
+from .backup_schedule_first_run_notification_status import BackupScheduleFirstRunNotificationStatus
+from .backup_schedule_first_run_webhook_delivery import BackupScheduleFirstRunWebhookDelivery
+from .backup_schedule_first_run_webhook_delivery_status import BackupScheduleFirstRunWebhookDeliveryStatus
+from .backup_schedule_first_run_webhook_ref import BackupScheduleFirstRunWebhookRef
+from .backup_schedule_first_run_window_args import BackupScheduleFirstRunWindowArgs
+from .backup_schedule_pending_diagnostics import BackupSchedulePendingDiagnostics
+from .backup_schedule_pending_diagnostics_last_progress_code import BackupSchedulePendingDiagnosticsLastProgressCode
+from .backup_schedule_pending_diagnostics_reason_code import BackupSchedulePendingDiagnosticsReasonCode
+from .backup_schedule_pending_follow_up import BackupSchedulePendingFollowUp
+from .backup_schedule_pending_follow_up_code import BackupSchedulePendingFollowUpCode
+from .backup_schedule_promotion_check import BackupSchedulePromotionCheck
+from .backup_schedule_promotion_environment_check import BackupSchedulePromotionEnvironmentCheck
+from .backup_schedule_promotion_environment_check_status import BackupSchedulePromotionEnvironmentCheckStatus
+from .backup_schedule_promotion_recheck import BackupSchedulePromotionRecheck
+from .backup_schedule_promotion_recheck_status import BackupSchedulePromotionRecheckStatus
+from .backup_schedule_recovery_next_step import BackupScheduleRecoveryNextStep
+from .backup_schedule_recovery_next_step_args import BackupScheduleRecoveryNextStepArgs
+from .backup_schedule_recovery_next_step_code import BackupScheduleRecoveryNextStepCode
+from .backup_schedule_recovery_receipt import BackupScheduleRecoveryReceipt
+from .backup_schedule_recovery_receipt_refresh_state import BackupScheduleRecoveryReceiptRefreshState
+from .backup_schedule_recovery_receipt_status import BackupScheduleRecoveryReceiptStatus
 from .before_checkpoint_hook import BeforeCheckpointHook
 from .begin_tool_publication_response import BeginToolPublicationResponse
 from .billing_cancel_response import BillingCancelResponse
@@ -3292,6 +3317,8 @@ from .managed_postgres_database_usage import ManagedPostgresDatabaseUsage
 from .managed_postgres_diagnostics import ManagedPostgresDiagnostics
 from .managed_postgres_diagnostics_state import ManagedPostgresDiagnosticsState
 from .managed_postgres_error_history import ManagedPostgresErrorHistory
+from .managed_postgres_error_history_exact_window import ManagedPostgresErrorHistoryExactWindow
+from .managed_postgres_error_history_retention_status import ManagedPostgresErrorHistoryRetentionStatus
 from .managed_postgres_export import ManagedPostgresExport
 from .managed_postgres_export_manifest import ManagedPostgresExportManifest
 from .managed_postgres_export_request import ManagedPostgresExportRequest
@@ -3307,6 +3334,7 @@ from .managed_postgres_import_request import ManagedPostgresImportRequest
 from .managed_postgres_import_source import ManagedPostgresImportSource
 from .managed_postgres_import_status import ManagedPostgresImportStatus
 from .managed_postgres_import_status_state import ManagedPostgresImportStatusState
+from .managed_postgres_lock_blocker_session import ManagedPostgresLockBlockerSession
 from .managed_postgres_lock_wait import ManagedPostgresLockWait
 from .managed_postgres_maintenance_status import ManagedPostgresMaintenanceStatus
 from .managed_postgres_maintenance_window import ManagedPostgresMaintenanceWindow
@@ -3382,6 +3410,8 @@ from .managed_postgres_restore_verification import ManagedPostgresRestoreVerific
 from .managed_postgres_restore_verification_status import ManagedPostgresRestoreVerificationStatus
 from .managed_postgres_restore_verification_target_state import ManagedPostgresRestoreVerificationTargetState
 from .managed_postgres_session import ManagedPostgresSession
+from .managed_postgres_session_lookup import ManagedPostgresSessionLookup
+from .managed_postgres_session_lookup_status import ManagedPostgresSessionLookupStatus
 from .managed_postgres_session_sample import ManagedPostgresSessionSample
 from .managed_postgres_sessions import ManagedPostgresSessions
 from .managed_postgres_sessions_state import ManagedPostgresSessionsState
@@ -5289,6 +5319,7 @@ from .plan_managed_binding import PlanManagedBinding
 from .plan_managed_not_provisioned_reason import PlanManagedNotProvisionedReason
 from .plan_managed_provision import PlanManagedProvision
 from .plan_platform_tenant_reconciliation_request import PlanPlatformTenantReconciliationRequest
+from .plan_project_backup_schedule_change_request import PlanProjectBackupScheduleChangeRequest
 from .plan_response import PlanResponse
 from .plan_response_scan_source import PlanResponseScanSource
 from .plan_source_host import PlanSourceHost
@@ -5450,6 +5481,10 @@ from .post_sweep_stuck_builds_confirm import PostSweepStuckBuildsConfirm
 from .postgres_change_feed import PostgresChangeFeed
 from .postgres_change_feed_operations_item import PostgresChangeFeedOperationsItem
 from .postgres_changes_response import PostgresChangesResponse
+from .postgres_migration_lock_probe import PostgresMigrationLockProbe
+from .postgres_migration_lock_probe_outcome import PostgresMigrationLockProbeOutcome
+from .postgres_migration_lock_risk import PostgresMigrationLockRisk
+from .postgres_migration_lock_risk_code import PostgresMigrationLockRiskCode
 from .postgres_migration_pull_request import PostgresMigrationPullRequest
 from .postgres_migration_pull_request_status import PostgresMigrationPullRequestStatus
 from .postgres_migration_rehearsal import PostgresMigrationRehearsal
@@ -5457,6 +5492,101 @@ from .postgres_migration_rehearsal_request import PostgresMigrationRehearsalRequ
 from .postgres_migration_rehearsal_status import PostgresMigrationRehearsalStatus
 from .postgres_migration_smoke import PostgresMigrationSmoke
 from .postgres_migration_smoke_status import PostgresMigrationSmokeStatus
+from .postgres_migration_traffic import PostgresMigrationTraffic
+from .postgres_migration_traffic_budget import PostgresMigrationTrafficBudget
+from .postgres_migration_traffic_budget_operation import PostgresMigrationTrafficBudgetOperation
+from .postgres_migration_traffic_budget_status import PostgresMigrationTrafficBudgetStatus
+from .postgres_migration_traffic_coverage import PostgresMigrationTrafficCoverage
+from .postgres_migration_traffic_coverage_analysis_code import PostgresMigrationTrafficCoverageAnalysisCode
+from .postgres_migration_traffic_coverage_mode import PostgresMigrationTrafficCoverageMode
+from .postgres_migration_traffic_file import PostgresMigrationTrafficFile
+from .postgres_migration_traffic_file_status import PostgresMigrationTrafficFileStatus
+from .postgres_migration_traffic_measurement import PostgresMigrationTrafficMeasurement
+from .postgres_migration_traffic_measurement_status import PostgresMigrationTrafficMeasurementStatus
+from .postgres_migration_traffic_outcome import PostgresMigrationTrafficOutcome
+from .postgres_migration_traffic_phase import PostgresMigrationTrafficPhase
+from .postgres_migration_traffic_sample import PostgresMigrationTrafficSample
+from .postgres_migration_traffic_sample_status import PostgresMigrationTrafficSampleStatus
+from .postgres_migration_traffic_setup import PostgresMigrationTrafficSetup
+from .postgres_migration_traffic_setup_coverage import PostgresMigrationTrafficSetupCoverage
+from .postgres_migration_traffic_setup_revision import PostgresMigrationTrafficSetupRevision
+from .postgres_migration_traffic_setup_status import PostgresMigrationTrafficSetupStatus
+from .postgres_migration_traffic_workload import PostgresMigrationTrafficWorkload
+from .postgres_migration_traffic_workload_status import PostgresMigrationTrafficWorkloadStatus
+from .postgres_migration_writer_case import PostgresMigrationWriterCase
+from .postgres_migration_writer_case_check import PostgresMigrationWriterCaseCheck
+from .postgres_migration_writer_case_status import PostgresMigrationWriterCaseStatus
+from .postgres_migration_writer_compatibility import PostgresMigrationWriterCompatibility
+from .postgres_migration_writer_compatibility_status import PostgresMigrationWriterCompatibilityStatus
+from .postgres_observation_window import PostgresObservationWindow
+from .postgres_promotion_capture_delivery_evidence import PostgresPromotionCaptureDeliveryEvidence
+from .postgres_promotion_capture_delivery_evidence_status import PostgresPromotionCaptureDeliveryEvidenceStatus
+from .postgres_promotion_capture_history_item import PostgresPromotionCaptureHistoryItem
+from .postgres_promotion_capture_history_item_comparison_outcome import (
+    PostgresPromotionCaptureHistoryItemComparisonOutcome,
+)
+from .postgres_promotion_capture_history_item_status import PostgresPromotionCaptureHistoryItemStatus
+from .postgres_promotion_capture_next_action import PostgresPromotionCaptureNextAction
+from .postgres_promotion_capture_readiness import PostgresPromotionCaptureReadiness
+from .postgres_promotion_capture_readiness_check import PostgresPromotionCaptureReadinessCheck
+from .postgres_promotion_capture_readiness_check_name import PostgresPromotionCaptureReadinessCheckName
+from .postgres_promotion_capture_readiness_check_status import PostgresPromotionCaptureReadinessCheckStatus
+from .postgres_promotion_capture_readiness_status import PostgresPromotionCaptureReadinessStatus
+from .postgres_promotion_capture_samples import PostgresPromotionCaptureSamples
+from .postgres_promotion_capture_timeline import PostgresPromotionCaptureTimeline
+from .postgres_promotion_query_alert_policy import PostgresPromotionQueryAlertPolicy
+from .postgres_promotion_query_alert_preview import PostgresPromotionQueryAlertPreview
+from .postgres_promotion_query_alert_preview_baseline_source import PostgresPromotionQueryAlertPreviewBaselineSource
+from .postgres_promotion_query_alert_preview_counts import PostgresPromotionQueryAlertPreviewCounts
+from .postgres_promotion_query_alert_preview_item import PostgresPromotionQueryAlertPreviewItem
+from .postgres_promotion_query_alert_preview_item_baseline_verdict import (
+    PostgresPromotionQueryAlertPreviewItemBaselineVerdict,
+)
+from .postgres_promotion_query_alert_preview_item_change import PostgresPromotionQueryAlertPreviewItemChange
+from .postgres_promotion_query_alert_preview_item_proposed_verdict import (
+    PostgresPromotionQueryAlertPreviewItemProposedVerdict,
+)
+from .postgres_promotion_query_alert_thresholds import PostgresPromotionQueryAlertThresholds
+from .postgres_promotion_query_capture import PostgresPromotionQueryCapture
+from .postgres_promotion_query_capture_policy import PostgresPromotionQueryCapturePolicy
+from .postgres_promotion_query_capture_status import PostgresPromotionQueryCaptureStatus
+from .postgres_promotion_query_impact import PostgresPromotionQueryImpact
+from .postgres_promotion_query_impact_scope import PostgresPromotionQueryImpactScope
+from .postgres_promotion_query_impact_status import PostgresPromotionQueryImpactStatus
+from .postgres_promotion_query_incident_arguments import PostgresPromotionQueryIncidentArguments
+from .postgres_promotion_query_incident_call import PostgresPromotionQueryIncidentCall
+from .postgres_promotion_query_incident_call_tool import PostgresPromotionQueryIncidentCallTool
+from .postgres_promotion_query_notification import PostgresPromotionQueryNotification
+from .postgres_promotion_query_notification_status import PostgresPromotionQueryNotificationStatus
+from .postgres_promotion_timeline import PostgresPromotionTimeline
+from .postgres_promotion_timeline_arguments import PostgresPromotionTimelineArguments
+from .postgres_promotion_timeline_binding_breakdown import PostgresPromotionTimelineBindingBreakdown
+from .postgres_promotion_timeline_binding_group import PostgresPromotionTimelineBindingGroup
+from .postgres_promotion_timeline_binding_group_kind import PostgresPromotionTimelineBindingGroupKind
+from .postgres_promotion_timeline_binding_window import PostgresPromotionTimelineBindingWindow
+from .postgres_promotion_timeline_call import PostgresPromotionTimelineCall
+from .postgres_promotion_timeline_call_tool import PostgresPromotionTimelineCallTool
+from .postgres_promotion_timeline_error_window import PostgresPromotionTimelineErrorWindow
+from .postgres_promotion_timeline_event import PostgresPromotionTimelineEvent
+from .postgres_promotion_timeline_event_phase import PostgresPromotionTimelineEventPhase
+from .postgres_promotion_timeline_event_source import PostgresPromotionTimelineEventSource
+from .postgres_promotion_timeline_query_errors import PostgresPromotionTimelineQueryErrors
+from .postgres_promotion_timeline_scope import PostgresPromotionTimelineScope
+from .postgres_promotion_timeline_snapshot import PostgresPromotionTimelineSnapshot
+from .postgres_promotion_timeline_snapshot_status import PostgresPromotionTimelineSnapshotStatus
+from .postgres_promotion_timeline_source import PostgresPromotionTimelineSource
+from .postgres_promotion_timeline_sources import PostgresPromotionTimelineSources
+from .postgres_promotion_timeline_sql_state_counts import PostgresPromotionTimelineSQLStateCounts
+from .postgres_promotion_timeline_window import PostgresPromotionTimelineWindow
+from .postgres_promotion_verification import PostgresPromotionVerification
+from .postgres_promotion_verification_explanation import PostgresPromotionVerificationExplanation
+from .postgres_promotion_verification_explanation_scope import PostgresPromotionVerificationExplanationScope
+from .postgres_promotion_verification_query import PostgresPromotionVerificationQuery
+from .postgres_promotion_verification_status import PostgresPromotionVerificationStatus
+from .postgres_query_comparison import PostgresQueryComparison
+from .postgres_query_comparison_metrics import PostgresQueryComparisonMetrics
+from .postgres_query_comparison_row import PostgresQueryComparisonRow
+from .postgres_query_comparison_window import PostgresQueryComparisonWindow
 from .pre_auth_enforcement_suggestion import PreAuthEnforcementSuggestion
 from .pre_auth_enforcement_suggestion_status import PreAuthEnforcementSuggestionStatus
 from .pre_auth_failed_response_limit import PreAuthFailedResponseLimit
@@ -5639,6 +5769,43 @@ from .programmatic_signup_magic_link_response_200_status import ProgrammaticSign
 from .progressive_rollout import ProgressiveRollout
 from .project_apply_request import ProjectApplyRequest
 from .project_apply_request_app_slugs import ProjectApplyRequestAppSlugs
+from .project_backup_schedule_candidate import ProjectBackupScheduleCandidate
+from .project_backup_schedule_candidate_status import ProjectBackupScheduleCandidateStatus
+from .project_backup_schedule_change_plan import ProjectBackupScheduleChangePlan
+from .project_backup_schedule_change_receipt import ProjectBackupScheduleChangeReceipt
+from .project_backup_schedule_change_receipt_status import ProjectBackupScheduleChangeReceiptStatus
+from .project_backup_schedule_first_run import ProjectBackupScheduleFirstRun
+from .project_backup_schedule_first_run_environment import ProjectBackupScheduleFirstRunEnvironment
+from .project_backup_schedule_first_run_headroom_gate import ProjectBackupScheduleFirstRunHeadroomGate
+from .project_backup_schedule_first_run_scope import ProjectBackupScheduleFirstRunScope
+from .project_backup_schedule_first_run_status import ProjectBackupScheduleFirstRunStatus
+from .project_backup_schedule_history_check import ProjectBackupScheduleHistoryCheck
+from .project_backup_schedule_history_environment import ProjectBackupScheduleHistoryEnvironment
+from .project_backup_schedule_history_item import ProjectBackupScheduleHistoryItem
+from .project_backup_schedule_history_item_first_run_status import ProjectBackupScheduleHistoryItemFirstRunStatus
+from .project_backup_schedule_history_item_headroom_gate import ProjectBackupScheduleHistoryItemHeadroomGate
+from .project_backup_schedule_history_item_issue_code import ProjectBackupScheduleHistoryItemIssueCode
+from .project_backup_schedule_history_item_revision_status import ProjectBackupScheduleHistoryItemRevisionStatus
+from .project_backup_schedule_history_item_scope import ProjectBackupScheduleHistoryItemScope
+from .project_backup_schedule_history_page import ProjectBackupScheduleHistoryPage
+from .project_backup_schedule_impact import ProjectBackupScheduleImpact
+from .project_backup_schedule_impact_environment import ProjectBackupScheduleImpactEnvironment
+from .project_backup_schedule_impact_environment_backup_status import ProjectBackupScheduleImpactEnvironmentBackupStatus
+from .project_backup_schedule_impact_environment_reason import ProjectBackupScheduleImpactEnvironmentReason
+from .project_backup_schedule_impact_environment_status import ProjectBackupScheduleImpactEnvironmentStatus
+from .project_backup_schedule_impact_forecast_basis import ProjectBackupScheduleImpactForecastBasis
+from .project_backup_schedule_impact_scope import ProjectBackupScheduleImpactScope
+from .project_backup_schedule_impact_status import ProjectBackupScheduleImpactStatus
+from .project_backup_schedule_issue_page import ProjectBackupScheduleIssuePage
+from .project_backup_schedule_recommendations import ProjectBackupScheduleRecommendations
+from .project_backup_schedule_recommendations_status import ProjectBackupScheduleRecommendationsStatus
+from .project_backup_schedule_recovery_approval import ProjectBackupScheduleRecoveryApproval
+from .project_backup_schedule_recovery_preview import ProjectBackupScheduleRecoveryPreview
+from .project_backup_schedule_recovery_preview_reason_code import ProjectBackupScheduleRecoveryPreviewReasonCode
+from .project_backup_schedule_recovery_preview_scope import ProjectBackupScheduleRecoveryPreviewScope
+from .project_backup_schedule_recovery_preview_status import ProjectBackupScheduleRecoveryPreviewStatus
+from .project_backup_schedule_recovery_status import ProjectBackupScheduleRecoveryStatus
+from .project_backup_schedule_recovery_status_scope import ProjectBackupScheduleRecoveryStatusScope
 from .project_binding_verification_review import ProjectBindingVerificationReview
 from .project_binding_verification_review_members import ProjectBindingVerificationReviewMembers
 from .project_binding_verification_review_review_digests import ProjectBindingVerificationReviewReviewDigests
@@ -5663,8 +5830,15 @@ from .project_environment_approval_status_response import ProjectEnvironmentAppr
 from .project_environment_approval_status_response_status import ProjectEnvironmentApprovalStatusResponseStatus
 from .project_environment_approval_status_response_token_kind import ProjectEnvironmentApprovalStatusResponseTokenKind
 from .project_environment_backup_alert import ProjectEnvironmentBackupAlert
+from .project_environment_backup_alert_action import ProjectEnvironmentBackupAlertAction
+from .project_environment_backup_alert_action_code import ProjectEnvironmentBackupAlertActionCode
+from .project_environment_backup_alert_action_mcp_tool import ProjectEnvironmentBackupAlertActionMcpTool
 from .project_environment_backup_alert_code import ProjectEnvironmentBackupAlertCode
 from .project_environment_backup_alert_database import ProjectEnvironmentBackupAlertDatabase
+from .project_environment_backup_alert_forecast import ProjectEnvironmentBackupAlertForecast
+from .project_environment_backup_alert_item import ProjectEnvironmentBackupAlertItem
+from .project_environment_backup_alert_item_status import ProjectEnvironmentBackupAlertItemStatus
+from .project_environment_backup_alert_page import ProjectEnvironmentBackupAlertPage
 from .project_environment_backup_alert_status import ProjectEnvironmentBackupAlertStatus
 from .project_environment_backup_batch import ProjectEnvironmentBackupBatch
 from .project_environment_backup_batch_database import ProjectEnvironmentBackupBatchDatabase
@@ -5675,10 +5849,25 @@ from .project_environment_backup_batch_follow_up_mcp_tool import ProjectEnvironm
 from .project_environment_backup_batch_item import ProjectEnvironmentBackupBatchItem
 from .project_environment_backup_batch_plan import ProjectEnvironmentBackupBatchPlan
 from .project_environment_backup_batch_plan_args import ProjectEnvironmentBackupBatchPlanArgs
+from .project_environment_backup_batch_progress import ProjectEnvironmentBackupBatchProgress
+from .project_environment_backup_batch_progress_active_phase import ProjectEnvironmentBackupBatchProgressActivePhase
+from .project_environment_backup_batch_progress_estimate_status import (
+    ProjectEnvironmentBackupBatchProgressEstimateStatus,
+)
 from .project_environment_backup_batch_state import ProjectEnvironmentBackupBatchState
 from .project_environment_backup_check_response import ProjectEnvironmentBackupCheckResponse
 from .project_environment_backup_check_response_max_age_source import ProjectEnvironmentBackupCheckResponseMaxAgeSource
 from .project_environment_backup_check_response_status import ProjectEnvironmentBackupCheckResponseStatus
+from .project_environment_backup_completion_forecast import ProjectEnvironmentBackupCompletionForecast
+from .project_environment_backup_completion_forecast_reason import ProjectEnvironmentBackupCompletionForecastReason
+from .project_environment_backup_completion_forecast_status import ProjectEnvironmentBackupCompletionForecastStatus
+from .project_environment_backup_coverage_action import ProjectEnvironmentBackupCoverageAction
+from .project_environment_backup_coverage_action_code import ProjectEnvironmentBackupCoverageActionCode
+from .project_environment_backup_coverage_action_mcp_tool import ProjectEnvironmentBackupCoverageActionMcpTool
+from .project_environment_backup_coverage_item import ProjectEnvironmentBackupCoverageItem
+from .project_environment_backup_coverage_item_status import ProjectEnvironmentBackupCoverageItemStatus
+from .project_environment_backup_coverage_page import ProjectEnvironmentBackupCoveragePage
+from .project_environment_backup_coverage_page_counts import ProjectEnvironmentBackupCoveragePageCounts
 from .project_environment_backup_database import ProjectEnvironmentBackupDatabase
 from .project_environment_backup_follow_up import ProjectEnvironmentBackupFollowUp
 from .project_environment_backup_follow_up_code import ProjectEnvironmentBackupFollowUpCode
@@ -5688,6 +5877,13 @@ from .project_environment_backup_next_step_kind import ProjectEnvironmentBackupN
 from .project_environment_backup_next_step_retry_when import ProjectEnvironmentBackupNextStepRetryWhen
 from .project_environment_backup_refresh_status import ProjectEnvironmentBackupRefreshStatus
 from .project_environment_backup_refresh_status_state import ProjectEnvironmentBackupRefreshStatusState
+from .project_environment_backup_schedule_preview import ProjectEnvironmentBackupSchedulePreview
+from .project_environment_backup_schedule_preview_backup_status import (
+    ProjectEnvironmentBackupSchedulePreviewBackupStatus,
+)
+from .project_environment_backup_schedule_preview_forecast_basis import (
+    ProjectEnvironmentBackupSchedulePreviewForecastBasis,
+)
 from .project_environment_backup_schedule_timing import ProjectEnvironmentBackupScheduleTiming
 from .project_environment_backup_schedule_timing_code import ProjectEnvironmentBackupScheduleTimingCode
 from .project_environment_backup_workload import ProjectEnvironmentBackupWorkload
@@ -5871,6 +6067,27 @@ from .project_promotion_migration_recovery_request_action import ProjectPromotio
 from .project_promotion_migration_recovery_status import ProjectPromotionMigrationRecoveryStatus
 from .project_promotion_postgres_recovery import ProjectPromotionPostgresRecovery
 from .project_promotion_postgres_recovery_status import ProjectPromotionPostgresRecoveryStatus
+from .project_promotion_postgres_schema_baseline import ProjectPromotionPostgresSchemaBaseline
+from .project_promotion_postgres_schema_gate import ProjectPromotionPostgresSchemaGate
+from .project_promotion_postgres_schema_gate_status import ProjectPromotionPostgresSchemaGateStatus
+from .project_promotion_postgres_schema_manifest import ProjectPromotionPostgresSchemaManifest
+from .project_promotion_postgres_schema_manifest_schema_version import (
+    ProjectPromotionPostgresSchemaManifestSchemaVersion,
+)
+from .project_promotion_postgres_schema_observation import ProjectPromotionPostgresSchemaObservation
+from .project_promotion_postgres_schema_receipt import ProjectPromotionPostgresSchemaReceipt
+from .project_promotion_postgres_schema_row import ProjectPromotionPostgresSchemaRow
+from .project_promotion_postgres_schema_row_status import ProjectPromotionPostgresSchemaRowStatus
+from .project_promotion_postgres_writer_evidence import ProjectPromotionPostgresWriterEvidence
+from .project_promotion_postgres_writer_evidence_schema_version import (
+    ProjectPromotionPostgresWriterEvidenceSchemaVersion,
+)
+from .project_promotion_postgres_writer_gate import ProjectPromotionPostgresWriterGate
+from .project_promotion_postgres_writer_observation import ProjectPromotionPostgresWriterObservation
+from .project_promotion_postgres_writer_preflight import ProjectPromotionPostgresWriterPreflight
+from .project_promotion_postgres_writer_receipt import ProjectPromotionPostgresWriterReceipt
+from .project_promotion_postgres_writer_release import ProjectPromotionPostgresWriterRelease
+from .project_promotion_postgres_writer_selection import ProjectPromotionPostgresWriterSelection
 from .project_promotion_recovery_binding import ProjectPromotionRecoveryBinding
 from .project_promotion_recovery_database import ProjectPromotionRecoveryDatabase
 from .project_promotion_recovery_database_status import ProjectPromotionRecoveryDatabaseStatus
@@ -7047,6 +7264,8 @@ from .set_platform_tenant_hostname_policy_request import SetPlatformTenantHostna
 from .set_platform_tenant_request_budget_request import SetPlatformTenantRequestBudgetRequest
 from .set_platform_tenant_status_request import SetPlatformTenantStatusRequest
 from .set_platform_tenant_status_request_status import SetPlatformTenantStatusRequestStatus
+from .set_postgres_promotion_query_alert_request import SetPostgresPromotionQueryAlertRequest
+from .set_postgres_promotion_query_capture_policy_request import SetPostgresPromotionQueryCapturePolicyRequest
 from .set_project_environment_shared_secret_request import SetProjectEnvironmentSharedSecretRequest
 from .set_queue_binding_release_policy_request import SetQueueBindingReleasePolicyRequest
 from .set_release_approval_policy_request import SetReleaseApprovalPolicyRequest
@@ -7121,6 +7340,8 @@ from .start_durable_entity_retirement_body import StartDurableEntityRetirementBo
 from .start_durable_entity_retirement_response_200 import StartDurableEntityRetirementResponse200
 from .start_managed_postgres_backup_refresh_request import StartManagedPostgresBackupRefreshRequest
 from .start_managed_postgres_restore_drill_request import StartManagedPostgresRestoreDrillRequest
+from .start_project_backup_schedule_recovery_request import StartProjectBackupScheduleRecoveryRequest
+from .start_project_environment_backup_batch_request import StartProjectEnvironmentBackupBatchRequest
 from .start_stored_workflow_live_suite_request import StartStoredWorkflowLiveSuiteRequest
 from .start_stored_workflow_live_verification_request import StartStoredWorkflowLiveVerificationRequest
 from .statement_invoice_export_response import StatementInvoiceExportResponse
@@ -8383,6 +8604,7 @@ __all__ = (
     "ApplyPlatformTenantSurfaceResponseAction",
     "ApplyPlatformTenantSurfaceResponseCertState",
     "ApplyPlatformTenantSurfaceResponseStatus",
+    "ApplyProjectBackupScheduleChangeRequest",
     "ApplyResponse",
     "ApplyResponseAppsItem",
     "AppManifest",
@@ -8580,6 +8802,30 @@ __all__ = (
     "AutomaticRouteCheckLastErrorCode",
     "AutomaticRouteCheckStaleReasonsItem",
     "AutomaticRouteCheckState",
+    "BackupScheduleFirstRunFollowUp",
+    "BackupScheduleFirstRunFollowUpCode",
+    "BackupScheduleFirstRunNotification",
+    "BackupScheduleFirstRunNotificationStatus",
+    "BackupScheduleFirstRunWebhookDelivery",
+    "BackupScheduleFirstRunWebhookDeliveryStatus",
+    "BackupScheduleFirstRunWebhookRef",
+    "BackupSchedulePendingDiagnostics",
+    "BackupSchedulePendingDiagnosticsLastProgressCode",
+    "BackupSchedulePendingDiagnosticsReasonCode",
+    "BackupSchedulePendingFollowUp",
+    "BackupSchedulePendingFollowUpCode",
+    "BackupScheduleFirstRunWindowArgs",
+    "BackupSchedulePromotionCheck",
+    "BackupSchedulePromotionEnvironmentCheck",
+    "BackupSchedulePromotionEnvironmentCheckStatus",
+    "BackupSchedulePromotionRecheck",
+    "BackupSchedulePromotionRecheckStatus",
+    "BackupScheduleRecoveryNextStep",
+    "BackupScheduleRecoveryNextStepArgs",
+    "BackupScheduleRecoveryNextStepCode",
+    "BackupScheduleRecoveryReceipt",
+    "BackupScheduleRecoveryReceiptRefreshState",
+    "BackupScheduleRecoveryReceiptStatus",
     "BeforeCheckpointHook",
     "BeginToolPublicationResponse",
     "BillingCancelResponse",
@@ -11052,6 +11298,8 @@ __all__ = (
     "ManagedPostgresDiagnostics",
     "ManagedPostgresDiagnosticsState",
     "ManagedPostgresErrorHistory",
+    "ManagedPostgresErrorHistoryExactWindow",
+    "ManagedPostgresErrorHistoryRetentionStatus",
     "ManagedPostgresExport",
     "ManagedPostgresExportManifest",
     "ManagedPostgresExportRequest",
@@ -11067,6 +11315,7 @@ __all__ = (
     "ManagedPostgresImportSource",
     "ManagedPostgresImportStatus",
     "ManagedPostgresImportStatusState",
+    "ManagedPostgresLockBlockerSession",
     "ManagedPostgresLockWait",
     "ManagedPostgresMaintenanceStatus",
     "ManagedPostgresMaintenanceWindow",
@@ -11142,6 +11391,8 @@ __all__ = (
     "ManagedPostgresRestoreVerificationStatus",
     "ManagedPostgresRestoreVerificationTargetState",
     "ManagedPostgresSession",
+    "ManagedPostgresSessionLookup",
+    "ManagedPostgresSessionLookupStatus",
     "ManagedPostgresSessions",
     "ManagedPostgresSessionSample",
     "ManagedPostgresSessionsState",
@@ -12913,6 +13164,7 @@ __all__ = (
     "PlanManagedNotProvisionedReason",
     "PlanManagedProvision",
     "PlanPlatformTenantReconciliationRequest",
+    "PlanProjectBackupScheduleChangeRequest",
     "PlanResponse",
     "PlanResponseScanSource",
     "PlanSourceHost",
@@ -13053,6 +13305,10 @@ __all__ = (
     "PostgresChangeFeed",
     "PostgresChangeFeedOperationsItem",
     "PostgresChangesResponse",
+    "PostgresMigrationLockProbe",
+    "PostgresMigrationLockProbeOutcome",
+    "PostgresMigrationLockRisk",
+    "PostgresMigrationLockRiskCode",
     "PostgresMigrationPullRequest",
     "PostgresMigrationPullRequestStatus",
     "PostgresMigrationRehearsal",
@@ -13060,9 +13316,98 @@ __all__ = (
     "PostgresMigrationRehearsalStatus",
     "PostgresMigrationSmoke",
     "PostgresMigrationSmokeStatus",
+    "PostgresMigrationTraffic",
+    "PostgresMigrationTrafficBudget",
+    "PostgresMigrationTrafficBudgetOperation",
+    "PostgresMigrationTrafficBudgetStatus",
+    "PostgresMigrationTrafficCoverage",
+    "PostgresMigrationTrafficCoverageAnalysisCode",
+    "PostgresMigrationTrafficCoverageMode",
+    "PostgresMigrationTrafficFile",
+    "PostgresMigrationTrafficFileStatus",
+    "PostgresMigrationTrafficMeasurement",
+    "PostgresMigrationTrafficMeasurementStatus",
+    "PostgresMigrationTrafficOutcome",
+    "PostgresMigrationTrafficPhase",
+    "PostgresMigrationTrafficSample",
+    "PostgresMigrationTrafficSampleStatus",
+    "PostgresMigrationTrafficSetup",
+    "PostgresMigrationTrafficSetupCoverage",
+    "PostgresMigrationTrafficSetupRevision",
+    "PostgresMigrationTrafficSetupStatus",
+    "PostgresMigrationTrafficWorkload",
+    "PostgresMigrationTrafficWorkloadStatus",
+    "PostgresMigrationWriterCase",
+    "PostgresMigrationWriterCaseCheck",
+    "PostgresMigrationWriterCaseStatus",
+    "PostgresMigrationWriterCompatibility",
+    "PostgresMigrationWriterCompatibilityStatus",
     "PostOTLPMetricsJsonBody",
     "PostOTLPMetricsResponse200",
     "PostSweepStuckBuildsConfirm",
+    "PostgresObservationWindow",
+    "PostgresPromotionCaptureDeliveryEvidence",
+    "PostgresPromotionCaptureDeliveryEvidenceStatus",
+    "PostgresPromotionCaptureHistoryItem",
+    "PostgresPromotionCaptureHistoryItemComparisonOutcome",
+    "PostgresPromotionCaptureHistoryItemStatus",
+    "PostgresPromotionCaptureNextAction",
+    "PostgresPromotionCaptureReadiness",
+    "PostgresPromotionCaptureReadinessCheck",
+    "PostgresPromotionCaptureReadinessCheckName",
+    "PostgresPromotionCaptureReadinessCheckStatus",
+    "PostgresPromotionCaptureReadinessStatus",
+    "PostgresPromotionCaptureSamples",
+    "PostgresPromotionCaptureTimeline",
+    "PostgresPromotionQueryAlertPolicy",
+    "PostgresPromotionQueryAlertPreview",
+    "PostgresPromotionQueryAlertPreviewBaselineSource",
+    "PostgresPromotionQueryAlertPreviewCounts",
+    "PostgresPromotionQueryAlertPreviewItem",
+    "PostgresPromotionQueryAlertPreviewItemBaselineVerdict",
+    "PostgresPromotionQueryAlertPreviewItemChange",
+    "PostgresPromotionQueryAlertPreviewItemProposedVerdict",
+    "PostgresPromotionQueryAlertThresholds",
+    "PostgresPromotionQueryCapture",
+    "PostgresPromotionQueryCapturePolicy",
+    "PostgresPromotionQueryCaptureStatus",
+    "PostgresPromotionQueryImpact",
+    "PostgresPromotionQueryImpactScope",
+    "PostgresPromotionQueryImpactStatus",
+    "PostgresPromotionQueryIncidentArguments",
+    "PostgresPromotionQueryIncidentCall",
+    "PostgresPromotionQueryIncidentCallTool",
+    "PostgresPromotionQueryNotification",
+    "PostgresPromotionQueryNotificationStatus",
+    "PostgresPromotionTimeline",
+    "PostgresPromotionTimelineArguments",
+    "PostgresPromotionTimelineBindingBreakdown",
+    "PostgresPromotionTimelineBindingGroup",
+    "PostgresPromotionTimelineBindingGroupKind",
+    "PostgresPromotionTimelineBindingWindow",
+    "PostgresPromotionTimelineCall",
+    "PostgresPromotionTimelineCallTool",
+    "PostgresPromotionTimelineErrorWindow",
+    "PostgresPromotionTimelineEvent",
+    "PostgresPromotionTimelineEventPhase",
+    "PostgresPromotionTimelineEventSource",
+    "PostgresPromotionTimelineQueryErrors",
+    "PostgresPromotionTimelineScope",
+    "PostgresPromotionTimelineSnapshot",
+    "PostgresPromotionTimelineSnapshotStatus",
+    "PostgresPromotionTimelineSource",
+    "PostgresPromotionTimelineSources",
+    "PostgresPromotionTimelineSQLStateCounts",
+    "PostgresPromotionTimelineWindow",
+    "PostgresPromotionVerification",
+    "PostgresPromotionVerificationExplanation",
+    "PostgresPromotionVerificationExplanationScope",
+    "PostgresPromotionVerificationQuery",
+    "PostgresPromotionVerificationStatus",
+    "PostgresQueryComparison",
+    "PostgresQueryComparisonMetrics",
+    "PostgresQueryComparisonRow",
+    "PostgresQueryComparisonWindow",
     "PreAuthEnforcementSuggestion",
     "PreAuthEnforcementSuggestionStatus",
     "PreAuthFailedResponseLimit",
@@ -13241,6 +13586,43 @@ __all__ = (
     "ProgressiveRollout",
     "ProjectApplyRequest",
     "ProjectApplyRequestAppSlugs",
+    "ProjectBackupScheduleCandidate",
+    "ProjectBackupScheduleCandidateStatus",
+    "ProjectBackupScheduleChangeReceiptStatus",
+    "ProjectBackupScheduleChangeReceipt",
+    "ProjectBackupScheduleChangePlan",
+    "ProjectBackupScheduleFirstRun",
+    "ProjectBackupScheduleFirstRunEnvironment",
+    "ProjectBackupScheduleFirstRunHeadroomGate",
+    "ProjectBackupScheduleFirstRunScope",
+    "ProjectBackupScheduleFirstRunStatus",
+    "ProjectBackupScheduleHistoryCheck",
+    "ProjectBackupScheduleHistoryEnvironment",
+    "ProjectBackupScheduleHistoryItem",
+    "ProjectBackupScheduleHistoryItemFirstRunStatus",
+    "ProjectBackupScheduleHistoryItemHeadroomGate",
+    "ProjectBackupScheduleHistoryItemIssueCode",
+    "ProjectBackupScheduleHistoryItemRevisionStatus",
+    "ProjectBackupScheduleHistoryItemScope",
+    "ProjectBackupScheduleHistoryPage",
+    "ProjectBackupScheduleImpact",
+    "ProjectBackupScheduleImpactEnvironment",
+    "ProjectBackupScheduleImpactEnvironmentBackupStatus",
+    "ProjectBackupScheduleImpactEnvironmentReason",
+    "ProjectBackupScheduleImpactEnvironmentStatus",
+    "ProjectBackupScheduleImpactForecastBasis",
+    "ProjectBackupScheduleImpactScope",
+    "ProjectBackupScheduleImpactStatus",
+    "ProjectBackupScheduleIssuePage",
+    "ProjectBackupScheduleRecommendations",
+    "ProjectBackupScheduleRecommendationsStatus",
+    "ProjectBackupScheduleRecoveryApproval",
+    "ProjectBackupScheduleRecoveryPreview",
+    "ProjectBackupScheduleRecoveryPreviewReasonCode",
+    "ProjectBackupScheduleRecoveryPreviewScope",
+    "ProjectBackupScheduleRecoveryPreviewStatus",
+    "ProjectBackupScheduleRecoveryStatus",
+    "ProjectBackupScheduleRecoveryStatusScope",
     "ProjectBindingVerificationReview",
     "ProjectBindingVerificationReviewMembers",
     "ProjectBindingVerificationReviewReviewDigests",
@@ -13265,8 +13647,15 @@ __all__ = (
     "ProjectEnvironmentApprovalStatusResponseStatus",
     "ProjectEnvironmentApprovalStatusResponseTokenKind",
     "ProjectEnvironmentBackupAlert",
+    "ProjectEnvironmentBackupAlertAction",
+    "ProjectEnvironmentBackupAlertActionCode",
+    "ProjectEnvironmentBackupAlertActionMcpTool",
     "ProjectEnvironmentBackupAlertCode",
     "ProjectEnvironmentBackupAlertDatabase",
+    "ProjectEnvironmentBackupAlertForecast",
+    "ProjectEnvironmentBackupAlertItem",
+    "ProjectEnvironmentBackupAlertItemStatus",
+    "ProjectEnvironmentBackupAlertPage",
     "ProjectEnvironmentBackupAlertStatus",
     "ProjectEnvironmentBackupBatch",
     "ProjectEnvironmentBackupBatchDatabase",
@@ -13277,10 +13666,23 @@ __all__ = (
     "ProjectEnvironmentBackupBatchItem",
     "ProjectEnvironmentBackupBatchPlan",
     "ProjectEnvironmentBackupBatchPlanArgs",
+    "ProjectEnvironmentBackupBatchProgress",
+    "ProjectEnvironmentBackupBatchProgressActivePhase",
+    "ProjectEnvironmentBackupBatchProgressEstimateStatus",
     "ProjectEnvironmentBackupBatchState",
     "ProjectEnvironmentBackupCheckResponse",
     "ProjectEnvironmentBackupCheckResponseMaxAgeSource",
     "ProjectEnvironmentBackupCheckResponseStatus",
+    "ProjectEnvironmentBackupCompletionForecast",
+    "ProjectEnvironmentBackupCompletionForecastReason",
+    "ProjectEnvironmentBackupCompletionForecastStatus",
+    "ProjectEnvironmentBackupCoverageAction",
+    "ProjectEnvironmentBackupCoverageActionCode",
+    "ProjectEnvironmentBackupCoverageActionMcpTool",
+    "ProjectEnvironmentBackupCoverageItem",
+    "ProjectEnvironmentBackupCoverageItemStatus",
+    "ProjectEnvironmentBackupCoveragePage",
+    "ProjectEnvironmentBackupCoveragePageCounts",
     "ProjectEnvironmentBackupDatabase",
     "ProjectEnvironmentBackupFollowUp",
     "ProjectEnvironmentBackupFollowUpCode",
@@ -13290,6 +13692,9 @@ __all__ = (
     "ProjectEnvironmentBackupNextStepRetryWhen",
     "ProjectEnvironmentBackupRefreshStatus",
     "ProjectEnvironmentBackupRefreshStatusState",
+    "ProjectEnvironmentBackupSchedulePreview",
+    "ProjectEnvironmentBackupSchedulePreviewBackupStatus",
+    "ProjectEnvironmentBackupSchedulePreviewForecastBasis",
     "ProjectEnvironmentBackupScheduleTiming",
     "ProjectEnvironmentBackupScheduleTimingCode",
     "ProjectEnvironmentBackupWorkload",
@@ -13445,6 +13850,23 @@ __all__ = (
     "ProjectPromotionMigrationRecoveryStatus",
     "ProjectPromotionPostgresRecovery",
     "ProjectPromotionPostgresRecoveryStatus",
+    "ProjectPromotionPostgresSchemaBaseline",
+    "ProjectPromotionPostgresSchemaGate",
+    "ProjectPromotionPostgresSchemaGateStatus",
+    "ProjectPromotionPostgresSchemaManifest",
+    "ProjectPromotionPostgresSchemaManifestSchemaVersion",
+    "ProjectPromotionPostgresSchemaObservation",
+    "ProjectPromotionPostgresSchemaReceipt",
+    "ProjectPromotionPostgresSchemaRow",
+    "ProjectPromotionPostgresSchemaRowStatus",
+    "ProjectPromotionPostgresWriterEvidence",
+    "ProjectPromotionPostgresWriterEvidenceSchemaVersion",
+    "ProjectPromotionPostgresWriterGate",
+    "ProjectPromotionPostgresWriterObservation",
+    "ProjectPromotionPostgresWriterPreflight",
+    "ProjectPromotionPostgresWriterReceipt",
+    "ProjectPromotionPostgresWriterRelease",
+    "ProjectPromotionPostgresWriterSelection",
     "ProjectPromotionRecoveryBinding",
     "ProjectPromotionRecoveryDatabase",
     "ProjectPromotionRecoveryDatabaseStatus",
@@ -14599,6 +15021,8 @@ __all__ = (
     "SetPlatformTenantRequestBudgetRequest",
     "SetPlatformTenantStatusRequest",
     "SetPlatformTenantStatusRequestStatus",
+    "SetPostgresPromotionQueryAlertRequest",
+    "SetPostgresPromotionQueryCapturePolicyRequest",
     "SetProjectEnvironmentSharedSecretRequest",
     "SetQueueBindingReleasePolicyRequest",
     "SetReleaseApprovalPolicyRequest",
@@ -14671,6 +15095,8 @@ __all__ = (
     "StartDurableEntityRetirementResponse200",
     "StartManagedPostgresBackupRefreshRequest",
     "StartManagedPostgresRestoreDrillRequest",
+    "StartProjectBackupScheduleRecoveryRequest",
+    "StartProjectEnvironmentBackupBatchRequest",
     "StartStoredWorkflowLiveSuiteRequest",
     "StartStoredWorkflowLiveVerificationRequest",
     "StatementInvoiceExportResponse",

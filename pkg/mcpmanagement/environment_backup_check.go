@@ -61,23 +61,21 @@ func (m *management) environmentBackupConsent(ctx context.Context, report api.Pr
 	if report.ProjectID != projectID || report.EnvironmentID != environmentID {
 		return api.ProjectEnvironmentBackupCheckResponse{}, invalid("invalid_response", "environment identity changed during the backup check")
 	}
-	for _, workload := range report.Workloads {
-		if !m.appIDAllowed(workload.AppID) ||
-			m.opts.AllowedApps != nil && m.opts.AllowedApps[workload.WorkloadSlug] != workload.AppID ||
-			m.opts.Environments != nil && m.opts.Environments.Named[args.Project+"/"+args.Environment].Apps[workload.WorkloadSlug] != workload.AppID {
-			report.Status, report.Code = "incomplete", "environment_backup_check_consent_incomplete"
-			report.InventoryComplete = false
-			report.ActiveAlert = nil
-			report.NextSteps = nil
-			report.BatchFollowUp = nil
-			report.Workloads = []api.ProjectEnvironmentBackupWorkload{}
-			report.Databases = []api.ProjectEnvironmentBackupDatabase{}
-			report.FreshUntil, report.SecondsRemaining, report.FirstExpiringDatabaseID = nil, nil, ""
-			break
-		}
-	}
-	if report.BatchFollowUp != nil && (!m.toolNames[planEnvironmentBackupBatchTool] || !m.toolListedForContext(ctx, planEnvironmentBackupBatchTool)) {
+	if !m.environmentBackupWorkloadsAllowed(report.Workloads, args.Project, args.Environment) {
+		report.Status, report.Code = "incomplete", "environment_backup_check_consent_incomplete"
+		report.InventoryComplete = false
+		report.ActiveAlert = nil
+		report.NextSteps = nil
 		report.BatchFollowUp = nil
+		report.ProactiveBatchFollowUp = nil
+		report.Workloads = []api.ProjectEnvironmentBackupWorkload{}
+		report.Databases = []api.ProjectEnvironmentBackupDatabase{}
+		report.FreshUntil, report.SecondsRemaining, report.FirstExpiringDatabaseID = nil, nil, ""
+	}
+	if (report.BatchFollowUp != nil || report.ProactiveBatchFollowUp != nil) &&
+		(!m.toolNames[planEnvironmentBackupBatchTool] || !m.toolListedForContext(ctx, planEnvironmentBackupBatchTool)) {
+		report.BatchFollowUp = nil
+		report.ProactiveBatchFollowUp = nil
 	}
 	if alert := report.ActiveAlert; alert != nil && alert.FollowUp != nil &&
 		(!m.toolNames[environmentBackupCheckTool] || !m.toolListedForContext(ctx, environmentBackupCheckTool)) {
@@ -90,16 +88,37 @@ func (m *management) environmentBackupConsent(ctx context.Context, report api.Pr
 	for i := range report.Databases {
 		row := &report.Databases[i]
 		timing := row.ScheduleTiming
-		if timing == nil || timing.FollowUp == nil || timing.FollowUp.MCPTool == "" {
+		if timing == nil {
 			continue
 		}
-		if tool := timing.FollowUp.MCPTool; !m.toolNames[tool] || !m.toolListedForContext(ctx, tool) {
-			selection := *timing
-			follow := *timing.FollowUp
-			follow.MCPTool, follow.MCPArgs = "", nil
-			selection.FollowUp = &follow
-			row.ScheduleTiming = &selection
+		selection := *timing
+		selection.FollowUp = m.environmentBackupVisibleFollowUp(ctx, selection.FollowUp)
+		if timing.CompletionForecast != nil {
+			forecast := *timing.CompletionForecast
+			forecast.FollowUp = m.environmentBackupVisibleFollowUp(ctx, forecast.FollowUp)
+			selection.CompletionForecast = &forecast
 		}
+		row.ScheduleTiming = &selection
 	}
 	return report, nil
+}
+
+func (m *management) environmentBackupVisibleFollowUp(ctx context.Context, action *api.ProjectEnvironmentBackupFollowUp) *api.ProjectEnvironmentBackupFollowUp {
+	if action == nil || action.MCPTool == "" || m.toolNames[action.MCPTool] && m.toolListedForContext(ctx, action.MCPTool) {
+		return action
+	}
+	follow := *action
+	follow.MCPTool, follow.MCPArgs = "", nil
+	return &follow
+}
+
+func (m *management) environmentBackupWorkloadsAllowed(workloads []api.ProjectEnvironmentBackupWorkload, project, environment string) bool {
+	for _, workload := range workloads {
+		if !m.appIDAllowed(workload.AppID) ||
+			m.opts.AllowedApps != nil && m.opts.AllowedApps[workload.WorkloadSlug] != workload.AppID ||
+			m.opts.Environments != nil && m.opts.Environments.Named[project+"/"+environment].Apps[workload.WorkloadSlug] != workload.AppID {
+			return false
+		}
+	}
+	return true
 }

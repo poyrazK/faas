@@ -575,14 +575,26 @@ func (g *databaseGuest) sourceQuery(ctx context.Context, src dbguest.ImportSourc
 // queryIn runs SQL as the superuser in database and returns the trimmed
 // value from psql.
 func (g *databaseGuest) queryIn(ctx context.Context, database, sql string) (string, error) {
+	return g.queryInWithVariable(ctx, database, sql, "")
+}
+
+func (g *databaseGuest) queryInWithVariable(ctx context.Context, database, sql, variable string) (string, error) {
 	args := databasePsqlArgs(g.major)
-	args = append(args[:len(args)-2], "-tA", "-c", sql)
+	args = append(args[:len(args)-2], "-tA")
 	for i, arg := range args {
 		if arg == "-d" {
 			args[i+1] = database
 		}
 	}
+	if variable == "" {
+		args = append(args, "-c", sql)
+	} else {
+		args = append(args, "-v", variable, "-f", "-")
+	}
 	cmd := g.asSuperuser(exec.CommandContext(ctx, args[0], args[1:]...))
+	if variable != "" {
+		cmd.Stdin = strings.NewReader(sql)
+	}
 	out, err := cmd.Output()
 	return strings.TrimSpace(string(out)), err
 }

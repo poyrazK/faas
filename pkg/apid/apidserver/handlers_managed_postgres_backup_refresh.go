@@ -83,23 +83,10 @@ func (s *server) startManagedPostgresBackupRefresh(w http.ResponseWriter, r *htt
 		postgresBackupRefreshProblem(w, postgresexport.ErrBackupRefreshPlanChanged)
 		return
 	}
-	if actor, key, _, ok := authmw.PrincipalFrom(r); ok && key != nil && authmw.ProjectLimitable(*key) {
-		// Bind approval to the exact operation URI and normalized reviewed plan.
-		body, err := json.Marshal(request)
-		if err != nil {
-			managedPostgresProblem(w, err)
-			return
-		}
-		_ = r.Body.Close()
-		r.Body = io.NopCloser(bytes.NewReader(body))
-		r.ContentLength = int64(len(body))
-		r.Header.Set("Content-Type", "application/json")
-		r.Header.Set(api.AgentReasonHeader, fmt.Sprintf("Deliver and verify a fresh PostgreSQL backup for database %s in private bucket %s (app %s). Daily schedule %s UTC. Verification restores a temporary database.", db.ID, plan.BucketID, plan.BucketAppID, plan.DailyAtUTC))
-		if s.authMw.RequireAgentApprovalForPostgresBackupRefresh(w, r, actor, key) {
-			return
-		}
-		ctx = r.Context()
+	if s.requirePostgresBackupRefreshApproval(w, r, request, plan, nil) {
+		return
 	}
+	ctx = r.Context()
 	run, err = s.postgresBackupSchedules.StartRefresh(ctx, acct.ID, db.OrgID, db.ID, id, request.PlanDigest)
 	if err != nil {
 		postgresBackupRefreshProblem(w, err)
@@ -109,6 +96,29 @@ func (s *server) startManagedPostgresBackupRefresh(w http.ResponseWriter, r *htt
 		"database_id": db.ID, "operation_id": id, "bucket_id": plan.BucketID,
 	}))
 	writeJSON(w, http.StatusAccepted, run)
+}
+
+// requirePostgresBackupRefreshApproval binds approval to the operation URL and reviewed digest.
+func (s *server) requirePostgresBackupRefreshApproval(w http.ResponseWriter, r *http.Request, request any, plan api.ManagedPostgresBackupRefreshPlan, webhook *api.BackupScheduleFirstRunWebhookRef) bool {
+	actor, key, _, ok := authmw.PrincipalFrom(r)
+	if !ok || key == nil || !authmw.ProjectLimitable(*key) {
+		return false
+	}
+	body, err := json.Marshal(request)
+	if err != nil {
+		managedPostgresProblem(w, err)
+		return true
+	}
+	_ = r.Body.Close()
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	r.ContentLength = int64(len(body))
+	r.Header.Set("Content-Type", "application/json")
+	reason := fmt.Sprintf("Deliver and verify a fresh PostgreSQL backup for database %s in private bucket %s (app %s). Daily schedule %s UTC. Verification restores a temporary database.", plan.DatabaseID, plan.BucketID, plan.BucketAppID, plan.DailyAtUTC)
+	if webhook != nil {
+		reason += fmt.Sprintf(" Send the recovery outcome to app webhook %s/%s.", webhook.App, webhook.WebhookID)
+	}
+	r.Header.Set(api.AgentReasonHeader, reason)
+	return s.authMw.RequireAgentApprovalForPostgresBackupRefresh(w, r, actor, key)
 }
 
 func (s *server) getManagedPostgresBackupRefresh(w http.ResponseWriter, r *http.Request, acct state.Account) {

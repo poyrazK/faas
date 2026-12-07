@@ -79,6 +79,15 @@ UPDATE native_postgres_backup_schedules SET
     last_archive_key = COALESCE(sqlc.narg(archive_key), last_archive_key),
     last_manifest_archive_key = COALESCE(sqlc.narg(archive_key), last_manifest_archive_key),
     last_manifest_sha256 = COALESCE(sqlc.narg(manifest_sha256), last_manifest_sha256),
+    last_scheduled_archive_key = CASE
+        WHEN sqlc.narg(success_at)::timestamptz IS NULL THEN last_scheduled_archive_key
+        WHEN NOT refresh_run AND verification_policy_subject <> '' THEN sqlc.narg(archive_key)::text END,
+    last_scheduled_at = CASE
+        WHEN sqlc.narg(success_at)::timestamptz IS NULL THEN last_scheduled_at
+        WHEN NOT refresh_run AND verification_policy_subject <> '' THEN next_run_at END,
+    last_scheduled_configuration_id = CASE
+        WHEN sqlc.narg(success_at)::timestamptz IS NULL THEN last_scheduled_configuration_id
+        WHEN NOT refresh_run AND verification_policy_subject <> '' THEN configuration_id END,
     verification_pending = CASE WHEN sqlc.narg(success_at)::timestamptz IS NULL THEN verification_pending
         ELSE NOT refresh_run AND verification_policy_subject <> '' AND sqlc.narg(archive_key)::text IS NOT NULL AND sqlc.narg(manifest_sha256)::text IS NOT NULL END,
     last_error_code = NULLIF(@error_code::text, '')
@@ -133,9 +142,12 @@ WITH candidate AS (
     LIMIT 1 FOR UPDATE OF s SKIP LOCKED
 ), admitted AS (
     INSERT INTO native_postgres_backup_verifications
-    (database_id, id, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id, bucket_id, archive_key, manifest_sha256, delivered_at)
+    (database_id, id, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id, bucket_id, archive_key, manifest_sha256, delivered_at,
+     scheduled_at, schedule_configuration_id)
     SELECT database_id, @id, owner_id, org_id, verification_policy_subject, bucket_account_id, bucket_app_id,
-           bucket_id, last_archive_key, last_manifest_sha256, last_success_at
+           bucket_id, last_archive_key, last_manifest_sha256, last_success_at,
+           CASE WHEN last_scheduled_archive_key = last_archive_key THEN last_scheduled_at END,
+           CASE WHEN last_scheduled_archive_key = last_archive_key THEN last_scheduled_configuration_id END
     FROM candidate
     ON CONFLICT DO NOTHING
     RETURNING database_id
@@ -204,6 +216,16 @@ CROSS JOIN LATERAL (
 JOIN native_postgres_backup_verifications v ON v.database_id = d.id AND v.id = picked.id
 WHERE d.id = ANY(@database_ids::uuid[]);
 
+-- name: ReadNativePostgresReviewedBackupRefresh :one
+SELECT sqlc.embed(s), d.state AS database_state, EXISTS (
+    SELECT 1 FROM native_postgres_backup_refreshes active
+    WHERE active.database_id = s.database_id AND active.finished_at IS NULL
+)::boolean AS refresh_active
+FROM native_postgres_backup_schedules s
+JOIN managed_postgres_databases d ON d.id = s.database_id
+  AND d.account_id::text = s.owner_id AND COALESCE(d.org_id::text, '') = s.org_id
+WHERE s.database_id = @database_id AND s.owner_id = @owner_id AND s.org_id = @org_id;
+
 -- name: LockNativePostgresBackupRefreshSchedule :one
 SELECT s.* FROM native_postgres_backup_schedules s
 JOIN managed_postgres_databases d ON d.id = s.database_id
@@ -263,9 +285,11 @@ WHERE database_id = @database_id AND verification_id = @verification_id AND stat
 -- name: PruneNativePostgresBackupRefreshes :exec
 DELETE FROM native_postgres_backup_refreshes
 WHERE (database_id, id) IN (
-    SELECT database_id, id FROM native_postgres_backup_refreshes
-    WHERE finished_at < clock_timestamp() - interval '30 days' AND batch_id IS NULL
-    ORDER BY finished_at LIMIT 100
+    SELECT f.database_id, f.id FROM native_postgres_backup_refreshes f
+    WHERE f.finished_at < clock_timestamp() - interval '30 days' AND f.batch_id IS NULL
+      AND NOT EXISTS (SELECT 1 FROM native_postgres_reviewed_backup_recoveries l
+                      WHERE (l.database_id, l.operation_id) = (f.database_id, f.id))
+    ORDER BY f.finished_at LIMIT 100
 );
 
 -- name: FailUnavailableNativePostgresBackupRefreshes :exec
@@ -283,9 +307,11 @@ WHERE (r.database_id, r.id) IN (
 
 -- name: ReadEnvironmentPostgresBackupRefreshes :many
 SELECT d.id AS database_id,
+       d.name AS database_name,
        (d.state = 'ready' AND s.database_id IS NOT NULL AND s.run_id IS NULL) AS can_plan,
        s.next_run_at,
        COALESCE(s.verification_policy_subject <> '', false)::boolean AS verify_after_delivery,
+       COALESCE(d.state = 'ready' AND s.run_id IS NULL AND s.retry_at <= s.next_run_at, false)::boolean AS scheduled_start_known,
        active.id AS active_refresh_id,
        r.id AS operation_id,
        CASE WHEN r.state = 'delivering' AND x.state IS DISTINCT FROM 'ready' THEN 'exporting'
@@ -308,6 +334,25 @@ LEFT JOIN native_postgres_backup_verifications v ON v.database_id = d.id AND v.i
     AND v.owner_id = r.owner_id AND v.org_id = r.org_id
 WHERE d.id = ANY(@database_ids::uuid[]) AND COALESCE(d.org_id::text, '') = @org_id;
 
+-- name: ReadNativePostgresScheduledBackupTimings :many
+-- Measure from the due time through automatic verification and cleanup.
+SELECT s.database_id, ARRAY(
+    SELECT EXTRACT(EPOCH FROM v.finished_at - v.scheduled_at)::double precision
+    FROM native_postgres_backup_verifications v
+    WHERE v.database_id = s.database_id AND v.owner_id = s.owner_id AND v.org_id = s.org_id
+      AND v.schedule_configuration_id = s.configuration_id
+      AND (v.bucket_account_id, v.bucket_app_id, v.bucket_id) = (s.bucket_account_id, s.bucket_app_id, s.bucket_id)
+      AND v.state = 'passed' AND v.scheduled_at >= sqlc.arg(evaluated_at)::timestamptz - interval '30 days'
+      AND v.finished_at <= sqlc.arg(evaluated_at)::timestamptz
+      AND v.scheduled_at <= v.delivered_at AND v.delivered_at <= v.created_at AND v.created_at < v.finished_at
+      AND v.finished_at - v.scheduled_at < interval '24 hours'
+    ORDER BY v.finished_at DESC, v.id DESC LIMIT 7
+)::double precision[] AS duration_seconds
+FROM native_postgres_backup_schedules s
+JOIN managed_postgres_databases d ON d.id = s.database_id AND d.account_id::text = s.owner_id
+    AND COALESCE(d.org_id::text, '') = s.org_id
+WHERE s.database_id = ANY(@database_ids::uuid[]) AND s.org_id = @org_id;
+
 -- name: GetNativePostgresBackupRefreshBatch :one
 SELECT * FROM native_postgres_backup_refresh_batches
 WHERE id = @id AND environment_id = @environment_id AND owner_id = @owner_id AND org_id = @org_id;
@@ -320,6 +365,33 @@ ON CONFLICT DO NOTHING;
 -- name: ListNativePostgresBackupBatchRefreshes :many
 SELECT r.* FROM native_postgres_backup_refreshes r
 WHERE r.batch_id = @batch_id ORDER BY r.database_id;
+
+-- name: ReadNativePostgresBackupBatchTimings :many
+WITH targets AS (
+    SELECT unnest(sqlc.arg(database_ids)::uuid[]) AS database_id, unnest(sqlc.arg(operation_ids)::uuid[]) AS operation_id,
+           unnest(sqlc.arg(plan_digests)::text[]) AS plan_digest, unnest(sqlc.arg(after_delivery)::boolean[]) AS after_delivery,
+           sqlc.arg(evaluated_at)::timestamptz AS evaluated_at, sqlc.arg(org_id)::text AS org_id,
+           sqlc.arg(batch_id)::uuid AS batch_id
+)
+SELECT d.id AS database_id,
+       child.created_at AS child_created_at, child.delivered_at AS child_delivered_at,
+       ARRAY(
+           SELECT EXTRACT(EPOCH FROM history.finished_at -
+               CASE WHEN target.after_delivery THEN history.delivered_at ELSE history.created_at END)::double precision
+           FROM native_postgres_backup_refreshes history
+           WHERE history.database_id = target.database_id AND history.owner_id = d.account_id::text
+             AND history.org_id = target.org_id AND history.plan_digest = target.plan_digest
+             AND history.id <> target.operation_id AND history.state = 'passed'
+             AND history.created_at <= history.delivered_at AND history.delivered_at < history.finished_at
+             AND history.created_at >= target.evaluated_at - interval '30 days'
+             AND history.finished_at <= target.evaluated_at
+           ORDER BY history.finished_at DESC, history.id DESC LIMIT 7
+       )::double precision[] AS duration_seconds
+FROM targets target
+JOIN managed_postgres_databases d ON d.id = target.database_id AND COALESCE(d.org_id::text, '') = target.org_id
+LEFT JOIN native_postgres_backup_refreshes child ON child.database_id = target.database_id
+    AND child.id = target.operation_id AND child.batch_id = target.batch_id
+    AND child.owner_id = d.account_id::text AND child.org_id = target.org_id AND child.plan_digest = target.plan_digest;
 
 -- name: FinishNativePostgresBackupRefreshBatch :exec
 UPDATE native_postgres_backup_refresh_batches

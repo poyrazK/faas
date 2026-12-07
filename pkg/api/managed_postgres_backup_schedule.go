@@ -28,6 +28,22 @@ type ManagedPostgresBackupSchedule struct {
 	VerifyAfterDelivery bool       `json:"verify_after_delivery"`
 }
 
+func ParseManagedPostgresBackupDailyTime(clock string) (int16, error) {
+	parsed, err := time.Parse("15:04", clock)
+	if err != nil || parsed.Format("15:04") != clock {
+		return 0, ErrValidation("daily_at_utc must be a UTC time in HH:MM format")
+	}
+	return int16(parsed.Hour()*60 + parsed.Minute()), nil
+}
+
+func NextManagedPostgresDailyBackup(now time.Time, minute int16) time.Time {
+	at := now.UTC().Truncate(24 * time.Hour).Add(time.Duration(minute) * time.Minute)
+	if !at.After(now) {
+		at = at.Add(24 * time.Hour)
+	}
+	return at
+}
+
 func managedPostgresBackupSchedulePath(org, database string) string {
 	prefix := "/v1/postgres"
 	if org != "" {

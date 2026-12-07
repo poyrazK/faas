@@ -24,6 +24,7 @@ type environmentFixture struct {
 	commits                              map[string]string
 	approved                             bool
 	approvalFailure                      bool
+	approvalProblem                      *api.Problem
 	reviewRequests, approvalPolls        int
 	postgresRecovery                     *api.ProjectPromotionPostgresRecovery
 	backupMaxAge                         string
@@ -51,6 +52,10 @@ func (f *environmentFixture) serve(w http.ResponseWriter, r *http.Request) {
 		var input api.BrowserPromotionApprovalExchange
 		if json.NewDecoder(r.Body).Decode(&input) != nil || input.ExchangeCode != "private-poll-code" || input.Ticket != "public-ticket" {
 			w.WriteHeader(403)
+			return
+		}
+		if f.approvalProblem != nil {
+			api.WriteProblem(w, f.approvalProblem)
 			return
 		}
 		if f.approvalFailure {

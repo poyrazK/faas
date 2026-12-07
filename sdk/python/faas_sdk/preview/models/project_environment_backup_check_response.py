@@ -51,6 +51,7 @@ class ProjectEnvironmentBackupCheckResponse:
     next_steps: list[ProjectEnvironmentBackupNextStep] | Unset = UNSET
     active_alert: ProjectEnvironmentBackupAlert | Unset = UNSET
     batch_follow_up: ProjectEnvironmentBackupBatchFollowUp | Unset = UNSET
+    proactive_batch_follow_up: ProjectEnvironmentBackupBatchFollowUp | Unset = UNSET
     policy: ProjectPromotionBackupPolicy | Unset = UNSET
     """An environment's revisioned portable backup requirement for new promotion admissions."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -111,6 +112,10 @@ class ProjectEnvironmentBackupCheckResponse:
         if not isinstance(self.batch_follow_up, Unset):
             batch_follow_up = self.batch_follow_up.to_dict()
 
+        proactive_batch_follow_up: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.proactive_batch_follow_up, Unset):
+            proactive_batch_follow_up = self.proactive_batch_follow_up.to_dict()
+
         policy: dict[str, Any] | Unset = UNSET
         if not isinstance(self.policy, Unset):
             policy = self.policy.to_dict()
@@ -145,6 +150,8 @@ class ProjectEnvironmentBackupCheckResponse:
             field_dict["active_alert"] = active_alert
         if batch_follow_up is not UNSET:
             field_dict["batch_follow_up"] = batch_follow_up
+        if proactive_batch_follow_up is not UNSET:
+            field_dict["proactive_batch_follow_up"] = proactive_batch_follow_up
         if policy is not UNSET:
             field_dict["policy"] = policy
 
@@ -233,6 +240,13 @@ class ProjectEnvironmentBackupCheckResponse:
         else:
             batch_follow_up = ProjectEnvironmentBackupBatchFollowUp.from_dict(_batch_follow_up)
 
+        _proactive_batch_follow_up = d.pop("proactive_batch_follow_up", UNSET)
+        proactive_batch_follow_up: ProjectEnvironmentBackupBatchFollowUp | Unset
+        if isinstance(_proactive_batch_follow_up, Unset):
+            proactive_batch_follow_up = UNSET
+        else:
+            proactive_batch_follow_up = ProjectEnvironmentBackupBatchFollowUp.from_dict(_proactive_batch_follow_up)
+
         _policy = d.pop("policy", UNSET)
         policy: ProjectPromotionBackupPolicy | Unset
         if isinstance(_policy, Unset):
@@ -259,6 +273,7 @@ class ProjectEnvironmentBackupCheckResponse:
             next_steps=next_steps,
             active_alert=active_alert,
             batch_follow_up=batch_follow_up,
+            proactive_batch_follow_up=proactive_batch_follow_up,
             policy=policy,
         )
 

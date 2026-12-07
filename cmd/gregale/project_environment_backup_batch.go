@@ -15,7 +15,7 @@ import (
 
 func cmdProjectsEnvironmentBackupBatch(args []string) int {
 	const command = "environment backup-refresh"
-	usage := "usage: gregale " + command + " plan PROJECT ENVIRONMENT | apply PROJECT ENVIRONMENT BATCH_ID --plan-digest DIGEST [--yes] [--wait] | status PROJECT ENVIRONMENT BATCH_ID"
+	usage := "usage: gregale " + command + " plan PROJECT ENVIRONMENT [--include-at-risk] | apply PROJECT ENVIRONMENT BATCH_ID --plan-digest DIGEST [--include-at-risk] [--yes] [--wait] | status PROJECT ENVIRONMENT BATCH_ID"
 	if len(args) == 0 {
 		PrintUsage(os.Stderr, usage, command)
 		return 1
@@ -23,8 +23,12 @@ func cmdProjectsEnvironmentBackupBatch(args []string) int {
 	mode := args[0]
 	fs := newFlagSet(command+" "+mode, flag.ContinueOnError)
 	var digest string
+	var opts api.ProjectEnvironmentBackupBatchPlanOptions
 	var yes, wait bool
 	var timeout time.Duration
+	if mode == "plan" || mode == "apply" {
+		fs.BoolVar(&opts.IncludeAtRisk, "include-at-risk", false, "include passing backups whose next run starts at or after expiry")
+	}
 	if mode == "apply" {
 		fs.StringVar(&digest, "plan-digest", "", "digest of the reviewed plan")
 		fs.BoolVar(&yes, "yes", false, "approve the exact batch plan")
@@ -65,7 +69,7 @@ func cmdProjectsEnvironmentBackupBatch(args []string) int {
 	defer stop()
 	org, project, environment := client.ProjectOrganization(), fs.Arg(0), fs.Arg(1)
 	if mode == "plan" {
-		plan, err := client.PlanProjectEnvironmentBackupBatch(ctx, org, project, environment)
+		plan, err := client.PlanProjectEnvironmentBackupBatchWithOptions(ctx, org, project, environment, opts)
 		if err != nil {
 			return printErr("Could not review backup refresh batch", err)
 		}
@@ -76,7 +80,7 @@ func cmdProjectsEnvironmentBackupBatch(args []string) int {
 	if mode == "status" {
 		batch, err = client.GetProjectEnvironmentBackupBatch(ctx, org, project, environment, id)
 	} else {
-		batch, err = client.AdvanceProjectEnvironmentBackupBatch(ctx, org, project, environment, id, digest)
+		batch, err = client.AdvanceProjectEnvironmentBackupBatchWithOptions(ctx, org, project, environment, id, digest, opts)
 	}
 	if err != nil {
 		return printErr("Could not "+mode+" backup refresh batch "+id, err)
@@ -126,9 +130,19 @@ func printEnvironmentBackupBatchPlan(plan api.ProjectEnvironmentBackupBatchPlan)
 	}
 	_, _ = fmt.Fprintf(osStdout, "Backup refresh plan for %s/%s\nBatch ID\t%s\nPlan digest\t%s\n",
 		plan.ProjectSlug, plan.Environment, plan.BatchID, plan.PlanDigest)
+	if plan.IncludeAtRisk {
+		_, _ = fmt.Fprintln(osStdout, "Use --include-at-risk when applying this plan.")
+	}
 	for _, database := range plan.Databases {
 		_, _ = fmt.Fprintf(osStdout, "  %s\t%s [%s]\n", database.DatabaseID, database.Action, database.Code)
 		if database.Plan != nil {
+			if database.FreshUntil != nil {
+				_, _ = fmt.Fprintf(osStdout, "    Current backup expires %s, next scheduled start %s\n",
+					database.FreshUntil.UTC().Format(time.RFC3339), database.Plan.NextRunAt.UTC().Format(time.RFC3339))
+				if notice := database.Plan.PromotionReadinessNotice; notice != "" {
+					_, _ = fmt.Fprintln(osStdout, "    "+notice)
+				}
+			}
 			_, _ = fmt.Fprintf(osStdout, "    Private bucket %s (app %s), daily at %s UTC\n", database.Plan.BucketID, database.Plan.BucketAppID, database.Plan.DailyAtUTC)
 		}
 		for _, binding := range database.Bindings {
@@ -148,6 +162,19 @@ func printEnvironmentBackupBatch(batch api.ProjectEnvironmentBackupBatch) int {
 	_, _ = fmt.Fprintf(osStdout, "Backup refresh batch %s\nState\t%s\n", batch.Plan.BatchID, batch.State)
 	if batch.Code != "" {
 		_, _ = fmt.Fprintf(osStdout, "Reason\t%s\n", batch.Code)
+	}
+	if p := batch.Progress; p != nil {
+		_, _ = fmt.Fprintf(osStdout, "Progress\t%d of %d backups verified\n", p.VerifiedDatabases, p.TotalDatabases)
+		switch p.EstimateStatus {
+		case "estimated":
+			_, _ = fmt.Fprintf(osStdout, "Estimated remaining\t%s to %s\n",
+				time.Duration(*p.RemainingMinSeconds)*time.Second, time.Duration(*p.RemainingMaxSeconds)*time.Second)
+		case "unknown":
+			_, _ = fmt.Fprintf(osStdout, "Estimated remaining\tUnknown (%s)\n", strings.ReplaceAll(p.EstimateReason, "_", " "))
+		}
+		if p.EarliestReviewedExpiry != nil {
+			_, _ = fmt.Fprintf(osStdout, "Earliest reviewed expiry\t%s\n", p.EarliestReviewedExpiry.UTC().Format(time.RFC3339))
+		}
 	}
 	for _, item := range batch.Items {
 		state := "pending"

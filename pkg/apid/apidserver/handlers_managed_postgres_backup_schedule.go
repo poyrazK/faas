@@ -131,7 +131,19 @@ func (s *server) authorizePostgresBackupDestination(w http.ResponseWriter, r *ht
 }
 
 func (s *server) authorizeScopedPostgresBackupDestination(w http.ResponseWriter, r *http.Request, acct state.Account, app state.App, dest postgresexport.BackupDestination) bool {
-	if app.OrgID != dest.OrgID {
+	if !s.authorizeScopedPostgresBackupApp(w, r, acct, app, dest.OrgID) {
+		return false
+	}
+	bucket, err := (postgresBackupBuckets{s}).load(r.Context(), dest)
+	if err != nil {
+		object.BucketProblem(w, err)
+		return false
+	}
+	return s.object.AuthorizeBucketData(w, r, bucket, state.ObjectBucketPermissionWrite)
+}
+
+func (s *server) authorizeScopedPostgresBackupApp(w http.ResponseWriter, r *http.Request, acct state.Account, app state.App, org string) bool {
+	if app.OrgID != org {
 		object.BucketProblem(w, state.ErrNotFound)
 		return false
 	}
@@ -143,12 +155,7 @@ func (s *server) authorizeScopedPostgresBackupDestination(w http.ResponseWriter,
 		api.WriteProblem(w, problem)
 		return false
 	}
-	bucket, err := (postgresBackupBuckets{s}).load(r.Context(), dest)
-	if err != nil {
-		object.BucketProblem(w, err)
-		return false
-	}
-	return s.object.AuthorizeBucketData(w, r, bucket, state.ObjectBucketPermissionWrite)
+	return true
 }
 
 func (s *server) deleteManagedPostgresBackupSchedule(w http.ResponseWriter, r *http.Request, acct state.Account) {

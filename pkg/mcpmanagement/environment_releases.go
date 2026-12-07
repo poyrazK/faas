@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -32,6 +34,8 @@ type environmentPlan struct {
 	Changes               []api.ProjectEnvironmentPromotionChange `json:"changes,omitempty"`
 	PromotionBackupPolicy *api.ProjectPromotionBackupPolicy       `json:"promotion_backup_policy,omitempty"`
 	PostgresRecovery      *api.ProjectPromotionPostgresRecovery   `json:"postgres_recovery,omitempty"`
+	PostgresSchema        *api.ProjectPromotionPostgresSchemaGate `json:"postgres_schema,omitempty"`
+	PostgresWriter        *environmentPromotionWriterReview       `json:"postgres_writer,omitempty"`
 	// This read-only preview token identifies the exact plan a human approves;
 	// it does not grant authority. Approval credentials remain private.
 	PromotionToken string `json:"promotion_token,omitempty"`
@@ -42,16 +46,22 @@ type environmentPlan struct {
 	approvalID        string
 	approvalExpiresAt time.Time
 	backupRefusal     string
+	backupBlockerIDs  []string
+	writerRunID       string
+	schemaManifest    *api.ProjectPromotionPostgresSchemaManifest
+	schemaRefusal     *environmentPlanSchemaObservation
 	attempted         bool
 	result            any
 }
 
 type planEnvironmentPromotionArgs struct {
-	Project         string  `json:"project" jsonschema:"Gregale project slug"`
-	FromEnvironment string  `json:"from_environment" jsonschema:"Registered source environment"`
-	ToEnvironment   string  `json:"to_environment" jsonschema:"Registered target environment"`
-	Reason          string  `json:"reason" jsonschema:"Reviewable release reason; at most 280 characters"`
-	BackupMaxAge    *string `json:"backup_max_age,omitempty" jsonschema:"Maximum original capture age of the destination portable backup, for example 24h or 7d. Adds advisory evidence for consented bindings when available."`
+	Project                 string                                      `json:"project" jsonschema:"Gregale project slug"`
+	FromEnvironment         string                                      `json:"from_environment" jsonschema:"Registered source environment"`
+	ToEnvironment           string                                      `json:"to_environment" jsonschema:"Registered target environment"`
+	Reason                  string                                      `json:"reason" jsonschema:"Reviewable release reason; at most 280 characters"`
+	BackupMaxAge            *string                                     `json:"backup_max_age,omitempty" jsonschema:"Maximum original capture age of the destination portable backup, for example 24h or 7d. Adds advisory evidence for consented bindings when available."`
+	PostgresSchemaBaselines *api.ProjectPromotionPostgresSchemaManifest `json:"postgres_schema_baselines,omitempty" jsonschema:"Reviewed version 1 destination schema manifest from gregale postgres schema manifest"`
+	PostgresWriterEvidence  *api.ProjectPromotionPostgresWriterEvidence `json:"postgres_writer_evidence,omitempty" jsonschema:"Reviewed version 1 writer evidence manifest that enforces compatibility for the exact source head and destination base"`
 }
 
 type planEnvironmentRollbackArgs struct {
@@ -100,15 +110,65 @@ func (m *management) planEnvironmentPromotion(ctx context.Context, args planEnvi
 		}
 		opts.BackupMaxAge = age
 	}
+	if manifest := args.PostgresWriterEvidence; manifest != nil {
+		if err := m.requirePromotionWriterRead(); err != nil {
+			return nil, err
+		}
+		if !manifest.Valid() {
+			return nil, invalid("invalid_argument", "provide a version 1 writer manifest with an app, PR, migration, and distinct full base and head commits")
+		}
+		if err := m.checkWriterManifestOutput(*manifest); err != nil {
+			return nil, err
+		}
+		opts.PostgresWriterEvidence = manifest
+	}
+	if manifest := args.PostgresSchemaBaselines; manifest != nil {
+		if err := m.requirePromotionSchemaRead(); err != nil {
+			return nil, err
+		}
+		if !manifest.Valid() {
+			return nil, invalid("invalid_argument", "provide a version 1 manifest from gregale postgres schema manifest")
+		}
+		opts.PostgresSchemaBaselines = manifest
+	}
 	p, err := m.environmentBaseline(ctx, args.Project, args.FromEnvironment, args.ToEnvironment, args.Reason, "environment_promotion")
 	if err != nil {
 		return nil, err
+	}
+	if manifest := opts.PostgresSchemaBaselines; manifest != nil &&
+		(manifest.ProjectID != p.ProjectID || manifest.EnvironmentID != p.EnvironmentID) {
+		return nil, invalid("invalid_argument", "use an approved schema manifest for this exact project and destination")
 	}
 	preview, err := m.client.GetProjectEnvironmentPromotionPreviewWithOptions(ctx, args.Project, args.ToEnvironment, args.FromEnvironment, opts)
 	if err != nil {
 		return nil, err
 	}
-	if preview.ProjectSlug != p.Project || preview.FromEnvironment != p.FromEnvironment || preview.ToEnvironment != p.Environment || preview.SyncConfig || len(preview.PromotionHash) != 64 || preview.PromotionToken == "" {
+	if !environmentPromotionPreviewIdentityMatches(p, preview) || preview.SyncConfig || len(preview.PromotionHash) != 64 {
+		return nil, invalid("invalid_response", "promotion preview identity mismatch")
+	}
+	if manifest := opts.PostgresSchemaBaselines; manifest != nil {
+		gate, err := reviewedEnvironmentPromotionSchema(preview, manifest)
+		if err != nil {
+			return nil, err
+		}
+		copy := *manifest
+		copy.Databases = slices.Clone(manifest.Databases)
+		p.schemaManifest, p.PostgresSchema = &copy, gate
+	}
+	if manifest := opts.PostgresWriterEvidence; manifest != nil {
+		gate, err := reviewedEnvironmentPromotionWriter(preview, *manifest)
+		if err != nil {
+			return nil, err
+		}
+		if preview.CanPromote && (!gate.EnforcedAtPromotion || preview.PromotionToken == "") {
+			return nil, invalid("postgres_writer_admission_unavailable", "Use a Gregale server that binds the reviewed writer rehearsal to the promotion.")
+		}
+		p.PostgresWriter = &environmentPromotionWriterReview{
+			Manifest: *manifest, Status: gate.Status, Code: gate.Code, NextStep: gate.NextStep,
+			Source: *gate.Source, Destination: *gate.Destination, EnforcedAtPromotion: gate.EnforcedAtPromotion,
+		}
+		p.writerRunID = gate.WriterRunID
+	} else if preview.PromotionToken == "" {
 		return nil, invalid("invalid_response", "promotion preview identity mismatch")
 	}
 	if !preview.CanPromote {
@@ -171,11 +231,10 @@ func (m *management) planEnvironmentRollback(ctx context.Context, args planEnvir
 	if err := validateReason(args.Project, args.Reason); err != nil {
 		return nil, err
 	}
-	value, err := m.getEnvironmentPromotion(ctx, environmentPromotionArgs{Project: args.Project, Environment: args.Environment, PromotionID: args.PromotionID})
+	status, err := m.loadEnvironmentPromotionStatus(ctx, environmentPromotionArgs{Project: args.Project, Environment: args.Environment, PromotionID: args.PromotionID})
 	if err != nil {
 		return nil, err
 	}
-	status := value.(api.ProjectEnvironmentPromotionStatusResponse)
 	if status.Status == "running" || status.RollbackStatus != "" {
 		return nil, invalid("invalid_target", "promotion must be finished and not already rolling back")
 	}
@@ -226,22 +285,37 @@ func (m *management) checkedEnvironmentPlan(ctx context.Context, id, action stri
 }
 
 func (m *management) checkEnvironmentPlanAccess(ctx context.Context, p *environmentPlan) error {
+	_, err := m.environmentPlanTarget(ctx, p)
+	return err
+}
+
+func (m *management) environmentPlanTarget(ctx context.Context, p *environmentPlan) (api.ProjectEnvironmentResponse, error) {
+	if p.schemaManifest != nil {
+		if err := m.requirePromotionSchemaRead(); err != nil {
+			return api.ProjectEnvironmentResponse{}, err
+		}
+	}
+	if p.PostgresWriter != nil {
+		if err := m.requirePromotionWriterRead(); err != nil {
+			return api.ProjectEnvironmentResponse{}, err
+		}
+	}
 	account, err := m.client.Whoami(ctx)
 	if err != nil {
-		return err
+		return api.ProjectEnvironmentResponse{}, err
 	}
 	project, source, err := m.environmentAccess(ctx, p.Project, p.FromEnvironment, false, true)
 	if err != nil {
-		return err
+		return api.ProjectEnvironmentResponse{}, err
 	}
 	_, target, err := m.environmentAccess(ctx, p.Project, p.Environment, true, true)
 	if err != nil {
-		return err
+		return api.ProjectEnvironmentResponse{}, err
 	}
 	if account.ID != p.AccountID || p.APIBase != m.opts.APIBase || project.ID != p.ProjectID || source.ID != p.FromID || target.ID != p.EnvironmentID {
-		return invalid("plan_stale", "account or environment identity changed; create a new plan")
+		return api.ProjectEnvironmentResponse{}, invalid("plan_stale", "account or environment identity changed; create a new plan")
 	}
-	return nil
+	return target, nil
 }
 
 func (m *management) applyEnvironmentPromotion(ctx context.Context, args applyEnvironmentPromotionArgs) (any, error) {
@@ -261,8 +335,14 @@ func (m *management) applyEnvironmentPromotion(ctx context.Context, args applyEn
 		return nil, invalid("invalid_argument", "retry must use the original approval")
 	}
 	if !p.attempted {
-		preview, err := m.client.GetProjectEnvironmentPromotionPreview(ctx, p.Project, p.Environment, p.FromEnvironment)
+		preview, err := m.previewSavedEnvironmentPromotion(ctx, p)
 		if err != nil {
+			return nil, err
+		}
+		if !environmentPromotionPreviewIdentityMatches(p, preview) {
+			return nil, invalid("plan_stale", "environment preview identity changed; create a new plan")
+		}
+		if _, err := p.checkPromotionPostgres(preview); err != nil {
 			return nil, err
 		}
 		if !matchesEnvironmentPromotionPreview(p, preview) {
@@ -284,24 +364,31 @@ func (m *management) applyEnvironmentPromotion(ctx context.Context, args applyEn
 	if err != nil {
 		return nil, err
 	}
-	p.attempted, p.backupRefusal = true, ""
+	p.attempted, p.backupRefusal, p.backupBlockerIDs = true, "", nil
+	p.schemaRefusal = nil
 	if err := m.persistEnvironmentPlans(); err != nil {
 		return nil, err
 	}
 	result, err := m.client.PromoteProjectEnvironment(api.ContextWithIdempotencyKey(ctx, "gmcp-env-promote-"+p.ID), p.Project, p.Environment, api.PromoteProjectEnvironmentRequest{FromEnvironment: p.FromEnvironment, PromotionToken: p.token, ApprovalToken: p.approval})
 	if err != nil {
+		err = m.reviewPromotionBackupError(ctx, p, err)
+		if m.canReadPromotionSchema() {
+			p.schemaRefusal = environmentPlanSchemaRefusal(p, err)
+		}
 		var apiErr *api.APIError
 		if errors.As(err, &apiErr) {
 			switch apiErr.Problem.Code {
 			case api.CodePromotionBackupRequired, api.CodePromotionBackupUnavailable, api.CodePromotionBackupPolicyChanged:
 				p.backupRefusal = apiErr.Problem.Code
-				if persistErr := m.persistEnvironmentPlans(); persistErr != nil {
-					return nil, persistErr
-				}
+				p.backupBlockerIDs = promotionBackupBlockerIDs(p.PromotionBackupPolicy, apiErr.Problem.PromotionBackupGate)
 			}
 		}
-		err = redactApprovalError(err, p.approval)
-		return nil, m.reviewPromotionBackupError(ctx, p, err)
+		if p.schemaRefusal != nil || p.backupRefusal != "" {
+			if persistErr := m.persistEnvironmentPlans(); persistErr != nil {
+				return nil, persistErr
+			}
+		}
+		return nil, redactApprovalError(err, p.approval)
 	}
 	if result.ProjectSlug != p.Project || result.FromEnvironment != p.FromEnvironment || result.ToEnvironment != p.Environment || result.PromotionID == "" {
 		return nil, invalid("invalid_response", "promotion result identity mismatch; retry the original plan")
@@ -313,9 +400,29 @@ func (m *management) applyEnvironmentPromotion(ctx context.Context, args applyEn
 	return result, nil
 }
 
+func promotionBackupBlockerIDs(policy *api.ProjectPromotionBackupPolicy, gate *api.ProjectPromotionBackupGate) []string {
+	if gate == nil || policy == nil || gate.Policy != *policy || len(gate.Blockers) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(gate.Blockers))
+	for _, blocker := range gate.Blockers {
+		id, err := uuid.Parse(blocker.DatabaseID)
+		if err != nil || id == uuid.Nil || id.String() != blocker.DatabaseID {
+			return nil
+		}
+		ids = append(ids, blocker.DatabaseID)
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
+}
+
 func matchesEnvironmentPromotionPreview(p *environmentPlan, preview api.ProjectEnvironmentPromotionPreviewResponse) bool {
 	return preview.CanPromote && !preview.SyncConfig && preview.PromotionHash == p.PromotionHash &&
-		preview.ProjectSlug == p.Project && preview.FromEnvironment == p.FromEnvironment && preview.ToEnvironment == p.Environment
+		environmentPromotionPreviewIdentityMatches(p, preview)
+}
+
+func environmentPromotionPreviewIdentityMatches(p *environmentPlan, preview api.ProjectEnvironmentPromotionPreviewResponse) bool {
+	return preview.ProjectSlug == p.Project && preview.FromEnvironment == p.FromEnvironment && preview.ToEnvironment == p.Environment
 }
 
 func (m *management) reviewPromotionBackupError(ctx context.Context, plan *environmentPlan, err error) error {
@@ -391,9 +498,13 @@ type storedEnvironmentPlan struct {
 	Attempted         bool
 	Result            json.RawMessage
 	ApprovalRequest   *api.BrowserPromotionApprovalResponse
-	ApprovalExpiresAt time.Time `json:",omitempty"`
-	ApprovalID        string    `json:",omitempty"`
-	BackupRefusal     string    `json:",omitempty"`
+	ApprovalExpiresAt time.Time                                   `json:",omitempty"`
+	ApprovalID        string                                      `json:",omitempty"`
+	BackupRefusal     string                                      `json:",omitempty"`
+	BackupBlockerIDs  []string                                    `json:",omitempty"`
+	WriterRunID       string                                      `json:",omitempty"`
+	SchemaManifest    *api.ProjectPromotionPostgresSchemaManifest `json:",omitempty"`
+	SchemaRefusal     *environmentPlanSchemaObservation           `json:",omitempty"`
 }
 
 func (m *management) persistEnvironmentPlans() error {
@@ -410,7 +521,11 @@ func (m *management) storedEnvironmentPlans() (map[string]storedEnvironmentPlan,
 		if err != nil {
 			return nil, err
 		}
-		records[id] = storedEnvironmentPlan{Plan: *p, Token: p.token, Approval: p.approval, Attempted: p.attempted, Result: result, ApprovalRequest: p.approvalRequest, ApprovalID: p.approvalID, ApprovalExpiresAt: p.approvalExpiresAt, BackupRefusal: p.backupRefusal}
+		records[id] = storedEnvironmentPlan{
+			Plan: *p, Token: p.token, Approval: p.approval, Attempted: p.attempted, Result: result,
+			ApprovalRequest: p.approvalRequest, ApprovalID: p.approvalID, ApprovalExpiresAt: p.approvalExpiresAt,
+			BackupRefusal: p.backupRefusal, BackupBlockerIDs: p.backupBlockerIDs, WriterRunID: p.writerRunID, SchemaManifest: p.schemaManifest, SchemaRefusal: p.schemaRefusal,
+		}
 	}
 	return records, nil
 }
@@ -435,7 +550,15 @@ func (m *management) restoreEnvironmentPlans() error {
 			return invalid("invalid_plan", "stored environment plan binding mismatch")
 		}
 		p.token, p.approval, p.attempted = r.Token, r.Approval, r.Attempted
+		p.schemaManifest, p.schemaRefusal = r.SchemaManifest, r.SchemaRefusal
 		p.approvalRequest, p.approvalID, p.approvalExpiresAt, p.backupRefusal = r.ApprovalRequest, r.ApprovalID, r.ApprovalExpiresAt, r.BackupRefusal
+		if !validStoredEnvironmentPromotionWriter(p, r.WriterRunID) {
+			return invalid("invalid_plan", "stored environment promotion writer binding mismatch")
+		}
+		if !validStoredEnvironmentPromotionSchema(p) {
+			return invalid("invalid_plan", "stored environment promotion schema binding mismatch")
+		}
+		p.backupBlockerIDs, p.writerRunID = r.BackupBlockerIDs, r.WriterRunID
 		if len(r.Result) > 0 && string(r.Result) != "null" {
 			p.result = json.RawMessage(r.Result)
 		}

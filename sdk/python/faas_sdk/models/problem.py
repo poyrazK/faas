@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from ..models.field_error import FieldError
     from ..models.log_excerpt import LogExcerpt
     from ..models.mcp_tool_scan_finding import MCPToolScanFinding
+    from ..models.project_promotion_postgres_schema_observation import ProjectPromotionPostgresSchemaObservation
     from ..models.release_approval_status import ReleaseApprovalStatus
     from ..models.release_freeze import ReleaseFreeze
     from ..models.release_restore_point import ReleaseRestorePoint
@@ -58,6 +59,8 @@ class Problem:
     status: int
     code: str
     """Stable machine-readable error code. See StatusForCode."""
+    promotion_schema_check: ProjectPromotionPostgresSchemaObservation | Unset = UNSET
+    """ PostgreSQL schema verdict and observation time for one promotion check. """
     active_operation_id: UUID | Unset = UNSET
     """The running project rollback identified by a project rollback start conflict."""
     run_budget: RunBudgetRefusal | Unset = UNSET
@@ -206,6 +209,10 @@ class Problem:
         status = self.status
 
         code = self.code
+
+        promotion_schema_check: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.promotion_schema_check, Unset):
+            promotion_schema_check = self.promotion_schema_check.to_dict()
 
         active_operation_id: str | Unset = UNSET
         if not isinstance(self.active_operation_id, Unset):
@@ -365,6 +372,8 @@ class Problem:
                 "code": code,
             }
         )
+        if promotion_schema_check is not UNSET:
+            field_dict["promotion_schema_check"] = promotion_schema_check
         if active_operation_id is not UNSET:
             field_dict["active_operation_id"] = active_operation_id
         if run_budget is not UNSET:
@@ -461,6 +470,7 @@ class Problem:
         from ..models.field_error import FieldError
         from ..models.log_excerpt import LogExcerpt
         from ..models.mcp_tool_scan_finding import MCPToolScanFinding
+        from ..models.project_promotion_postgres_schema_observation import ProjectPromotionPostgresSchemaObservation
         from ..models.release_approval_status import ReleaseApprovalStatus
         from ..models.release_freeze import ReleaseFreeze
         from ..models.release_restore_point import ReleaseRestorePoint
@@ -474,6 +484,13 @@ class Problem:
         status = d.pop("status")
 
         code = d.pop("code")
+
+        _promotion_schema_check = d.pop("promotion_schema_check", UNSET)
+        promotion_schema_check: ProjectPromotionPostgresSchemaObservation | Unset
+        if isinstance(_promotion_schema_check, Unset):
+            promotion_schema_check = UNSET
+        else:
+            promotion_schema_check = ProjectPromotionPostgresSchemaObservation.from_dict(_promotion_schema_check)
 
         _active_operation_id = d.pop("active_operation_id", UNSET)
         active_operation_id: UUID | Unset
@@ -667,6 +684,7 @@ class Problem:
             title=title,
             status=status,
             code=code,
+            promotion_schema_check=promotion_schema_check,
             active_operation_id=active_operation_id,
             run_budget=run_budget,
             current_sequence=current_sequence,

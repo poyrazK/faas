@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ProjectEnvironmentBackupCompletionForecast } from './ProjectEnvironmentBackupCompletionForecast.js';
 import type { ProjectEnvironmentBackupFollowUp } from './ProjectEnvironmentBackupFollowUp.js';
 export type ProjectEnvironmentBackupScheduleTiming = {
   code: 'refresh_in_progress' | 'schedule_missing' | 'schedule_after_expiry' | 'schedule_at_expiry' | 'manual_verification' | 'schedule_before_expiry';
@@ -10,6 +11,7 @@ export type ProjectEnvironmentBackupScheduleTiming = {
   seconds_before_expiry?: number;
   verify_after_delivery?: boolean;
   active_refresh_id?: string;
+  completion_forecast?: ProjectEnvironmentBackupCompletionForecast;
   follow_up?: ProjectEnvironmentBackupFollowUp;
 };
 

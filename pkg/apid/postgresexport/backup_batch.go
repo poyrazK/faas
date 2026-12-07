@@ -244,7 +244,7 @@ func (s *BackupSchedules) StartBackupBatchItem(ctx context.Context, scope Backup
 				}
 				for _, target := range saved.Plan.Databases {
 					if target.DatabaseID == database && target.Plan != nil && target.Plan.PlanDigest == digest {
-						return startRefreshTx(ctx, tx, owner, scope.OrgID, database, operation, digest, row.ID)
+						return startRefreshTx(ctx, tx, owner, scope.OrgID, database, operation, digest, row.ID, "")
 					}
 				}
 				return ErrBackupRefreshPlanChanged

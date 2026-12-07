@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"reflect"
 	"slices"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
+	"github.com/onebox-faas/faas/pkg/postgresschema"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -183,7 +185,8 @@ func TestProjectEnvironmentPromotionPostgresRecoveryAndBackupPolicyHTTP(t *testi
 	if _, err := store.CreateAPIKey(ctx, acct.ID, hash, "project-reader", []string{api.ScopeProjectEnvironmentRead}); err != nil {
 		t.Fatal(err)
 	}
-	restricted, raw := read("&backup_max_age=24h", map[string]string{"Authorization": "Bearer " + token})
+	projectReaderHeaders := map[string]string{"Authorization": "Bearer " + token}
+	restricted, raw := read("&backup_max_age=24h", projectReaderHeaders)
 	if restricted.PostgresRecovery != nil || restricted.PromotionHash != before.PromotionHash || strings.Contains(raw, prod) || strings.Contains(raw, productionFailed) {
 		t.Fatalf("project reader received PostgreSQL data or a different preview identity: %s", raw)
 	}
@@ -348,7 +351,7 @@ func TestProjectEnvironmentPromotionPostgresRecoveryAndBackupPolicyHTTP(t *testi
 	}
 	rec = e.Do(t, http.MethodGet, path+"approvals/"+approval.ID, nil, nil)
 	status = api.ProjectEnvironmentApprovalStatusResponse{}
-	if err := json.Unmarshal(rec.Body.Bytes(), &status); rec.Code != http.StatusOK || err != nil || status.Status != "active" {
+	if err := json.Unmarshal(rec.Body.Bytes(), &status); rec.Code != http.StatusOK || err != nil || status.Status != "pending" {
 		t.Fatalf("backup refusal consumed approval: %d %s (%v)", rec.Code, rec.Body, err)
 	}
 
@@ -422,6 +425,89 @@ func TestProjectEnvironmentPromotionPostgresRecoveryAndBackupPolicyHTTP(t *testi
 	if afterDelivery := readStatus(admitted.PromotionID, nil); !reflect.DeepEqual(afterDelivery.BackupReceipt, recorded) {
 		t.Fatalf("new verified archive changed admission evidence: before=%+v after=%+v", recorded, afterDelivery.BackupReceipt)
 	}
+
+	t.Run("reviewed schema admission", func(t *testing.T) {
+		if _, err := (*e.Pool()).Exec(ctx, `
+			UPDATE managed_postgres_bindings
+			SET state='ready', provider_identity_id='fixture', credential_ref='fixture'
+			WHERE id IN ($1,$2)
+		`, primary, secondary); err != nil {
+			t.Fatal(err)
+		}
+		manifest := api.ProjectPromotionPostgresSchemaManifest{
+			SchemaVersion: 1, ProjectID: project.ID, EnvironmentID: environment.ID,
+			Databases: []api.ProjectPromotionPostgresSchemaBaseline{{DatabaseID: prod,
+				SHA256: postgresschema.Digest([]postgresschema.Object{
+					{ObjectKey: postgresschema.ObjectKey{Kind: "relation", Relation: "orders"}, Definition: "r"},
+					{ObjectKey: postgresschema.ObjectKey{Kind: "column", Relation: "orders", Name: "id"}, Definition: "bigint"},
+				}),
+			}},
+		}
+		raw, err := json.Marshal(manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		provider.schemaColumnType = "bigint"
+		schemaQuery := "&postgres_schema_baselines=" + url.QueryEscape(string(raw))
+		preview, body := read(schemaQuery, nil)
+		preflight, preflightBody := read(schemaQuery, projectReaderHeaders)
+		if !preflight.PostgresSchema.Matches(manifest) || preflight.PromotionHash != preview.PromotionHash {
+			t.Fatalf("narrow preflight credential lost its schema verdict: %s", preflightBody)
+		}
+		if !preview.CanPromote || !preview.PostgresSchema.Matches(manifest) ||
+			preview.PostgresSchema.ManifestSHA256 != manifest.Fingerprint() || preview.PromotionToken == "" {
+			t.Fatalf("schema-bound preview is missing verified evidence: %s", body)
+		}
+		approvalToken, approval, problem := (*e.S()).IssueProjectEnvironmentPromotionApproval(ctx, acct, project.Slug, "production", preview.PromotionToken)
+		if problem != nil {
+			t.Fatal(problem)
+		}
+		input := api.PromoteProjectEnvironmentRequest{FromEnvironment: "staging", PromotionToken: preview.PromotionToken, ApprovalToken: approvalToken}
+		headers := map[string]string{"Authorization": deployHeaders["Authorization"], "Idempotency-Key": "reviewed-schema-test"}
+		for _, tc := range []struct {
+			column string
+			status int
+			code   string
+			retry  bool
+		}{
+			{"text", http.StatusConflict, "postgres_schema_drift", false},
+			{"", http.StatusServiceUnavailable, "postgres_schema_evidence_unavailable", true},
+		} {
+			provider.schemaColumnType = tc.column
+			blocked := e.Do(t, http.MethodPost, path+"promote", input, headers)
+			var failure api.Problem
+			if err := json.Unmarshal(blocked.Body.Bytes(), &failure); err != nil || blocked.Code != tc.status ||
+				failure.PromotionSchemaCheck == nil || failure.PromotionSchemaCheck.Verdict.Code != tc.code ||
+				len(failure.PromotionSchemaCheck.Verdict.Databases) != 0 ||
+				failure.Retryable == nil || *failure.Retryable != tc.retry {
+				t.Fatalf("wrong schema refusal: %d %s (%v)", blocked.Code, blocked.Body, err)
+			}
+			if _, _, err := store.ProjectEnvironmentPromotionByIdempotencyKey(ctx, acct.ID, project.Slug, headers["Idempotency-Key"]); !errors.Is(err, state.ErrNotFound) {
+				t.Fatalf("blocked schema created a promotion: %v", err)
+			}
+		}
+		provider.schemaColumnType = "bigint"
+		response := e.Do(t, http.MethodPost, path+"promote", input, headers)
+		var accepted api.ProjectEnvironmentPromotionResponse
+		if err := json.Unmarshal(response.Body.Bytes(), &accepted); err != nil || response.Code != http.StatusOK || accepted.PromotionID == "" {
+			t.Fatalf("schema retry with original approval: %d %s (%v)", response.Code, response.Body, err)
+		}
+		saved := readStatus(accepted.PromotionID, nil)
+		if saved.SchemaReceipt == nil || saved.SchemaReceipt.Dispatch != nil || !saved.SchemaReceipt.Admission.Verdict.Matches(manifest) ||
+			saved.SchemaReceipt.Admission.Verdict.ManifestSHA256 != manifest.Fingerprint() || saved.BackupReceipt == nil {
+			t.Fatalf("admission receipts missing: %+v", saved)
+		}
+		scoped := readStatus(accepted.PromotionID, deployHeaders)
+		if scoped.SchemaReceipt == nil || scoped.SchemaReceipt.Admission.Verdict.ManifestSHA256 != manifest.Fingerprint() ||
+			len(scoped.SchemaReceipt.Admission.Verdict.Databases) != 0 {
+			t.Fatalf("reader without managed PostgreSQL scope did not get a summary receipt: %+v", scoped.SchemaReceipt)
+		}
+		response = e.Do(t, http.MethodGet, path+"approvals/"+approval.ID, nil, nil)
+		var approvalStatus api.ProjectEnvironmentApprovalStatusResponse
+		if err := json.Unmarshal(response.Body.Bytes(), &approvalStatus); err != nil || response.Code != http.StatusOK || approvalStatus.Status != "consumed" {
+			t.Fatalf("schema admission did not consume approval: %d %s (%v)", response.Code, response.Body, err)
+		}
+	})
 
 	maxAge = 0
 	if response := e.Do(t, http.MethodPatch, strings.TrimSuffix(path, "/"), policyRequest, nil); response.Code != http.StatusOK {

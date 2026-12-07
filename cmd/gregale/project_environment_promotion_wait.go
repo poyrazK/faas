@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/onebox-faas/faas/internal/promotionstatus"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -15,6 +16,7 @@ import (
 var projectEnvironmentPromotionPollInterval = 2 * time.Second
 
 type projectEnvironmentPromotionWaitReceipt struct {
+	projectEnvironmentPromotionPostgres
 	Promotion     api.ProjectEnvironmentPromotionStatusResponse `json:"promotion"`
 	Succeeded     bool                                          `json:"succeeded"`
 	TimedOut      bool                                          `json:"timed_out,omitempty"`
@@ -73,6 +75,14 @@ func projectEnvironmentPromotionProgressKey(status api.ProjectEnvironmentPromoti
 	if status.Health != nil {
 		_, _ = fmt.Fprintf(&b, "|%s:%d:%s", status.Health.Phase, status.Health.Generation, status.Health.Verdict)
 	}
+	if receipt := status.SchemaReceipt; receipt != nil && receipt.Dispatch != nil {
+		b.WriteByte('|')
+		b.WriteString(receipt.Dispatch.Verdict.Code)
+	}
+	if receipt := status.WriterReceipt; receipt != nil && receipt.Dispatch != nil {
+		b.WriteByte('|')
+		b.WriteString(receipt.Dispatch.Verdict.Code)
+	}
 	for _, workload := range status.Workloads {
 		b.WriteByte('|')
 		b.WriteString(workload.WorkloadSlug)
@@ -86,7 +96,17 @@ func projectEnvironmentPromotionProgressKey(status api.ProjectEnvironmentPromoti
 
 func renderProjectEnvironmentPromotionProgress(status api.ProjectEnvironmentPromotionStatusResponse) {
 	if h := status.Health; h != nil {
-		if renderPromotionAdmission(h) {
+		postgres := promotionPostgresFollowUp(status)
+		if renderPromotionAdmission(h, postgres) {
+			if receipt := status.SchemaReceipt; receipt != nil && receipt.Dispatch != nil {
+				renderPromotionSchemaObservation(osStdout, "at queued dispatch", *receipt.Dispatch, postgres.PostgresSchema == nil)
+			}
+			if receipt := status.WriterReceipt; receipt != nil && receipt.Dispatch != nil {
+				renderPromotionWriterObservation("at queued dispatch", *receipt.Dispatch)
+			}
+			if status.Status == "running" {
+				renderPromotionGateFollowUp(osStdout, postgres.next())
+			}
 			renderPromotionControl(status)
 			return
 		}
@@ -107,22 +127,29 @@ func renderProjectEnvironmentPromotionProgress(status api.ProjectEnvironmentProm
 	}
 }
 
-func projectEnvironmentPromotionStatusCommand(status api.ProjectEnvironmentPromotionStatusResponse) string {
-	return fmt.Sprintf("gregale environment status %s %s --to %s", status.ProjectSlug, status.PromotionID, status.ToEnvironment)
-}
-
 func renderProjectEnvironmentPromotionWait(status api.ProjectEnvironmentPromotionStatusResponse, timedOut bool, timeout time.Duration) int {
+	postgres := promotionPostgresFollowUp(status)
+	next := postgres.next()
+	review := next != nil && next.NextAction == promotionstatus.ReviewNewPlan
 	receipt := projectEnvironmentPromotionWaitReceipt{
-		Promotion: status,
-		Succeeded: status.Status == "succeeded",
+		projectEnvironmentPromotionPostgres: postgres,
+		Promotion:                           status,
+		Succeeded:                           status.Status == "succeeded",
+		TimedOut:                            timedOut,
 	}
-	if timedOut {
-		receipt.TimedOut = true
-		receipt.ResumeCommand = projectEnvironmentPromotionStatusCommand(status)
+	if review {
+		receipt.NextAction = next.NextStep
+	} else if timedOut {
+		receipt.ResumeCommand = promotionFollowUpCommandLine(projectEnvironmentPromotionStatusArgs(status))
 		receipt.NextAction = receipt.ResumeCommand
-	}
-	if status.Status == "failed" {
-		receipt.NextAction = projectEnvironmentPromotionStatusCommand(status)
+	} else if status.Status == "failed" {
+		receipt.NextAction = promotionFollowUpCommandLine(projectEnvironmentPromotionStatusArgs(status))
+		if schema := status.SchemaReceipt; postgres.PostgresSchema == nil && schema != nil && schema.Dispatch != nil && schema.Dispatch.Verdict.RequiresReview() {
+			receipt.NextAction = schema.Dispatch.Verdict.NextStep
+		}
+		if prior := status.WriterReceipt; postgres.PostgresWriter == nil && prior != nil && prior.Dispatch != nil && prior.Dispatch.Verdict.Status != "passed" {
+			receipt.NextAction = prior.Dispatch.Verdict.NextStep
+		}
 	}
 
 	if jsonOutput {
@@ -139,20 +166,58 @@ func renderProjectEnvironmentPromotionWait(status api.ProjectEnvironmentPromotio
 	}
 
 	if timedOut {
-		PrintWarn(osStderr, "promotion %s did not finish after %s; the server continues processing; resume with: %s", status.PromotionID, timeout, receipt.ResumeCommand)
-		PrintProgress(osStderr, "next: %s", receipt.NextAction)
+		if next != nil {
+			PrintWarn(osStderr, "stopped waiting for promotion %s after %s", status.PromotionID, timeout)
+			renderPromotionGateFollowUp(osStderr, next)
+		} else {
+			PrintWarn(osStderr, "promotion %s did not finish after %s; the server continues processing; resume with: %s", status.PromotionID, timeout, receipt.ResumeCommand)
+			PrintProgress(osStderr, "next: %s", receipt.NextAction)
+		}
 		return 3
 	}
-	renderProjectEnvironmentPromotionStatus(status)
+	renderProjectEnvironmentPromotionStatus(status, postgres)
 	if !receipt.Succeeded {
-		PrintProgress(osStderr, "next: %s", receipt.NextAction)
+		if review {
+			renderPromotionGateFollowUp(osStderr, next)
+		} else {
+			PrintProgress(osStderr, "next: %s", receipt.NextAction)
+		}
 		return 1
 	}
 	return 0
 }
 
-func renderProjectEnvironmentPromotionStatus(status api.ProjectEnvironmentPromotionStatusResponse) {
+func renderProjectEnvironmentPromotionStatus(status api.ProjectEnvironmentPromotionStatusResponse, postgres projectEnvironmentPromotionPostgres) {
 	_, _ = fmt.Fprintf(osStdout, "Promotion %s: %s -> %s (%s)\n", status.PromotionID, status.FromEnvironment, status.ToEnvironment, status.Status)
+	if capture := status.PostgresQueryCapture; capture != nil {
+		_, _ = fmt.Fprintf(osStdout, "  PostgreSQL query capture for %s: %s\n", capture.DatabaseID, capture.Status)
+		if capture.CapturedAt == nil {
+			_, _ = fmt.Fprintf(osStdout, "    Follow-up window ends %s\n", capture.ReadyAt.Format(time.RFC3339))
+		} else if impact := capture.Result; impact != nil {
+			_, _ = fmt.Fprintf(osStdout, "    Captured %s (%s)\n", capture.CapturedAt.Format(time.RFC3339), impact.Code)
+			if comparison := impact.Comparison; comparison != nil {
+				_, _ = fmt.Fprintf(osStdout, "    Coverage %.0f%% before, %.0f%% after\n", comparison.Before.CoveragePercent, comparison.After.CoveragePercent)
+				for _, query := range comparison.Queries[:min(3, len(comparison.Queries))] {
+					if query.Before != nil && query.After != nil && query.After.ExecutionMSPerMinute > query.Before.ExecutionMSPerMinute {
+						_, _ = fmt.Fprintf(osStdout, "    Query %s added %.1f ms/min\n", query.QueryID, query.After.ExecutionMSPerMinute-query.Before.ExecutionMSPerMinute)
+					}
+				}
+			}
+		}
+		renderPostgresPromotionQueryNotification(osStdout, capture.RegressionNotification)
+	}
+	if receipt := status.SchemaReceipt; receipt != nil {
+		renderPromotionSchemaObservation(osStdout, "at admission", receipt.Admission, postgres.PostgresSchema == nil)
+		if receipt.Dispatch != nil {
+			renderPromotionSchemaObservation(osStdout, "at queued dispatch", *receipt.Dispatch, postgres.PostgresSchema == nil)
+		}
+	}
+	if receipt := status.WriterReceipt; receipt != nil {
+		renderPromotionWriterObservation("at admission", receipt.Admission)
+		if receipt.Dispatch != nil {
+			renderPromotionWriterObservation("at queued dispatch", *receipt.Dispatch)
+		}
+	}
 	if receipt := status.BackupReceipt; receipt != nil && receipt.Valid() {
 		_, _ = fmt.Fprintf(osStdout, "  backup evidence at admission: %s (policy revision %d, capture limit %s, evaluated %s)\n",
 			receipt.Status, receipt.Policy.Revision, time.Duration(receipt.Policy.MaxAgeSeconds)*time.Second, receipt.EvaluatedAt.UTC().Format(time.RFC3339))
@@ -167,9 +232,14 @@ func renderProjectEnvironmentPromotionStatus(status api.ProjectEnvironmentPromot
 				_, _ = fmt.Fprintf(osStdout, "      %s\n", strings.Join(row.Action.CommandArgs, " "))
 			}
 		}
+		if followUp := postgres.BackupCheckFollowUp; followUp != nil {
+			_, _ = fmt.Fprintln(osStdout, "    Check readiness under the destination's current backup policy")
+			_, _ = fmt.Fprintln(osStdout, "      "+promotionFollowUpCommandLine(followUp.CommandArgs))
+		}
 	}
+	promotionError, verificationError := status.Error, status.VerificationError
 	if h := status.Health; h != nil {
-		if !renderPromotionAdmission(h) {
+		if !renderPromotionAdmission(h, postgres) {
 			_, _ = fmt.Fprintf(osStdout, "  destination health: %s (%s, %d consecutive healthy rounds)\n", h.Phase, h.Verdict, h.HealthyRounds)
 			_, _ = fmt.Fprintf(osStdout, "  health generation: %d; deadline: %s\n", h.Generation, h.Deadline.UTC().Format(time.RFC3339))
 			if h.Migration != nil {
@@ -180,8 +250,24 @@ func renderProjectEnvironmentPromotionStatus(status api.ProjectEnvironmentPromot
 		if h.Recovery != nil {
 			renderPromotionRecovery(h.Recovery)
 		}
-		if h.Message != "" {
-			_, _ = fmt.Fprintf(osStdout, "  health: %s\n", h.Message)
+		message := h.Message
+		if next := postgres.next(); next != nil && h.Admission != nil && h.Admission.StartedAt == nil {
+			switch {
+			case h.Phase == "queued" && (next.ObservedDispatchBlocker || next.NextAction == promotionstatus.ReviewNewPlan):
+				// The admission summary already describes the recorded blocker.
+				message = ""
+			case h.Admission.Reason == "queue_timeout" && next.ObservedDispatchBlocker:
+				message = "The queue wait deadline elapsed before workload preparation."
+				if promotionError == h.Message {
+					promotionError = ""
+				}
+				if verificationError == h.Message {
+					verificationError = ""
+				}
+			}
+		}
+		if message != "" {
+			_, _ = fmt.Fprintf(osStdout, "  health: %s\n", message)
 		}
 	}
 	if status.SyncConfig {
@@ -194,16 +280,16 @@ func renderProjectEnvironmentPromotionStatus(status api.ProjectEnvironmentPromot
 		}
 		_, _ = fmt.Fprintf(osStdout, "  non-secret configuration: %s\n", label)
 	}
-	if status.Error != "" {
-		_, _ = fmt.Fprintf(osStdout, "  error: %s\n", status.Error)
+	if promotionError != "" {
+		_, _ = fmt.Fprintf(osStdout, "  error: %s\n", promotionError)
 	}
 	if status.RollbackStatus != "" {
 		_, _ = fmt.Fprintf(osStdout, "  rollback: %s\n", status.RollbackStatus)
 	}
 	if status.VerificationStatus != "" {
 		line := "  verification: " + status.VerificationStatus
-		if status.VerificationError != "" {
-			line += " — " + status.VerificationError
+		if verificationError != "" {
+			line += " — " + verificationError
 		}
 		_, _ = fmt.Fprintln(osStdout, line)
 	}
@@ -247,15 +333,26 @@ func renderPromotionControl(status api.ProjectEnvironmentPromotionStatusResponse
 	}
 }
 
-func renderPromotionAdmission(h *api.ProjectPromotionHealth) bool {
+func renderPromotionAdmission(h *api.ProjectPromotionHealth, postgres projectEnvironmentPromotionPostgres) bool {
 	a := h.Admission
 	if a == nil || a.StartedAt != nil {
 		return false
 	}
-	label := "waiting for capacity"
-	if h.Phase != "queued" {
-		label = h.Phase + " before starting"
+	label := "waiting for capacity (" + a.Reason + ")"
+	next := postgres.next()
+	switch {
+	case h.Phase != "queued":
+		label = h.Phase + " before starting (" + a.Reason + ")"
+	case next != nil && next.NextAction == promotionstatus.ReviewNewPlan:
+		label = "PostgreSQL " + postgres.PostgresNextGate + " review required"
+	case next != nil && next.ObservedDispatchBlocker:
+		label = "waiting for PostgreSQL " + postgres.PostgresNextGate + " evidence"
 	}
-	_, _ = fmt.Fprintf(osStdout, "  promotion admission: %s (%s); wait deadline: %s; generation: %d\n", label, a.Reason, a.WaitDeadline.UTC().Format(time.RFC3339), h.Generation)
+	_, _ = fmt.Fprintf(osStdout, "  promotion admission: %s; wait deadline: %s; generation: %d\n", label, a.WaitDeadline.UTC().Format(time.RFC3339), h.Generation)
 	return true
+}
+
+func renderPromotionWriterObservation(stage string, check api.ProjectPromotionPostgresWriterObservation) {
+	_, _ = fmt.Fprintf(osStdout, "PostgreSQL writer evidence %s (%s)\n", stage, check.CheckedAt.UTC().Format(time.RFC3339))
+	renderPromotionPostgresWriter(&check.Verdict)
 }

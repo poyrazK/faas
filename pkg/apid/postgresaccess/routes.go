@@ -115,6 +115,7 @@ var actions = map[string]authz.OrgAction{
 	// The Data API catalog preview reads the database's tables and columns:
 	// the same members as a query.
 	"POST /v1/postgres/databases/{id}/data-api-catalog-preview": authz.OrgActionBindPostgres,
+	"GET /v1/postgres/databases/{id}/schema":                    authz.OrgActionBindPostgres,
 }
 
 func Action(pattern string) (authz.OrgAction, bool) {

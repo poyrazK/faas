@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, TypeVar
 from uuid import UUID
@@ -28,7 +29,10 @@ class ProjectEnvironmentBackupBatchDatabase:
     database_id: UUID
     action: ProjectEnvironmentBackupBatchDatabaseAction
     code: str
+    """Reason for the selected action. For an at-risk refresh this is schedule_at_expiry or schedule_after_expiry."""
     bindings: list[ProjectPromotionRecoveryBinding]
+    fresh_until: datetime.datetime | Unset = UNSET
+    """Expiry of the current evidence for a selected at-risk refresh."""
     plan: ManagedPostgresBackupRefreshPlan | Unset = UNSET
     refresh: ProjectEnvironmentBackupRefreshStatus | Unset = UNSET
     follow_up: ProjectEnvironmentBackupFollowUp | Unset = UNSET
@@ -45,6 +49,10 @@ class ProjectEnvironmentBackupBatchDatabase:
         for bindings_item_data in self.bindings:
             bindings_item = bindings_item_data.to_dict()
             bindings.append(bindings_item)
+
+        fresh_until: str | Unset = UNSET
+        if not isinstance(self.fresh_until, Unset):
+            fresh_until = self.fresh_until.isoformat()
 
         plan: dict[str, Any] | Unset = UNSET
         if not isinstance(self.plan, Unset):
@@ -68,6 +76,8 @@ class ProjectEnvironmentBackupBatchDatabase:
                 "bindings": bindings,
             }
         )
+        if fresh_until is not UNSET:
+            field_dict["fresh_until"] = fresh_until
         if plan is not UNSET:
             field_dict["plan"] = plan
         if refresh is not UNSET:
@@ -98,6 +108,13 @@ class ProjectEnvironmentBackupBatchDatabase:
 
             bindings.append(bindings_item)
 
+        _fresh_until = d.pop("fresh_until", UNSET)
+        fresh_until: datetime.datetime | Unset
+        if isinstance(_fresh_until, Unset):
+            fresh_until = UNSET
+        else:
+            fresh_until = datetime.datetime.fromisoformat(_fresh_until)
+
         _plan = d.pop("plan", UNSET)
         plan: ManagedPostgresBackupRefreshPlan | Unset
         if isinstance(_plan, Unset):
@@ -124,6 +141,7 @@ class ProjectEnvironmentBackupBatchDatabase:
             action=action,
             code=code,
             bindings=bindings,
+            fresh_until=fresh_until,
             plan=plan,
             refresh=refresh,
             follow_up=follow_up,

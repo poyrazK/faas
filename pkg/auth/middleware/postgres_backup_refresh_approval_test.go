@@ -66,4 +66,18 @@ func TestPostgresBackupRefreshRequiresExactAgentApproval(t *testing.T) {
 			t.Fatal("approved request could not resume with the same operation")
 		}
 	}
+	linked := "/v1/projects/shop/backup-schedule-changes/51942b2f-7d08-4d07-ac6e-b973fe20dfae/recovery/110d6f54-ef70-4d77-b7de-28c084ab46ce?database=orders"
+	linkedApproval := gate(linked, digest)
+	if linkedApproval == nil || linkedApproval.ID == approval.ID {
+		t.Fatal("database refresh approval was reused for a project recovery")
+	}
+	if err := store.DecideAgentApproval(ctx, linkedApproval.ID, true, account.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if changed := gate(strings.Replace(linked, "/shop/", "/other/", 1), digest); changed == nil || changed.ID == linkedApproval.ID {
+		t.Fatal("linked approval authorized another project")
+	}
+	if gate(linked, digest) != nil {
+		t.Fatal("approved project recovery could not resume")
+	}
 }

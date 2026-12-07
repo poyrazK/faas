@@ -4465,6 +4465,10 @@ const (
 	AppWebhookEventRolloutAborted                          AppWebhookEvent = "rollout.aborted"
 	AppWebhookEventErrorNew                                AppWebhookEvent = "error.new"
 	AppWebhookEventJobFinished                             AppWebhookEvent = "job.finished"
+	AppWebhookEventPostgresBackupFirstRun                  AppWebhookEvent = api.PostgresBackupFirstRunWebhookEvent
+	AppWebhookEventPostgresBackupFirstRunOverdue           AppWebhookEvent = api.PostgresBackupFirstRunOverdueWebhookEvent
+	AppWebhookEventPostgresPromotionQueryRegression        AppWebhookEvent = api.PostgresPromotionQueryRegressionWebhookEvent
+	AppWebhookEventPostgresBackupScheduleRecovery          AppWebhookEvent = api.PostgresBackupScheduleRecoveryWebhookEvent
 	AppWebhookEventOperationFinished                       AppWebhookEvent = "operation.finished"
 	AppWebhookEventPreviewCreated                          AppWebhookEvent = "preview.created"
 	AppWebhookEventBudgetThreshold                         AppWebhookEvent = "budget.threshold"
@@ -4551,6 +4555,10 @@ var AllAppWebhookEvents = []AppWebhookEvent{
 	AppWebhookEventRolloutAborted,
 	AppWebhookEventErrorNew,
 	AppWebhookEventJobFinished,
+	AppWebhookEventPostgresBackupFirstRun,
+	AppWebhookEventPostgresBackupFirstRunOverdue,
+	AppWebhookEventPostgresPromotionQueryRegression,
+	AppWebhookEventPostgresBackupScheduleRecovery,
 	AppWebhookEventOperationFinished,
 	AppWebhookEventPreviewCreated,
 	AppWebhookEventBudgetThreshold,
@@ -8400,6 +8408,8 @@ type ProjectEnvironmentConfig struct {
 type ProjectEnvironmentPromotion struct {
 	Approval         *PromotionApprovalIntent
 	ConsumedApproval *ProjectEnvironmentApproval
+	WriterEvidence   *ProjectPromotionWriterEvidence
+	SchemaEvidence   *ProjectPromotionSchemaEvidence
 	// Admission-only policy. Durable progress belongs to the health store.
 	ReleaseSecrets               map[string]map[string]string
 	Workers                      bool

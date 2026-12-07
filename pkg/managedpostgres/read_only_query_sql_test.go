@@ -52,6 +52,54 @@ func TestDataAPICatalogPreviewAgainstPostgres(t *testing.T) {
 	}
 }
 
+func TestManagedPostgresSchemaAgainstPostgres(t *testing.T) {
+	pool := pgtest.OpenDatabase(t)
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `
+		CREATE TABLE public."Orders" (id bigint, note text, PRIMARY KEY (id));
+		CREATE INDEX orders_note ON public."Orders" (note) WHERE note IS NOT NULL;
+		INSERT INTO public."Orders" VALUES (1, 'customer-row-must-not-appear');
+		CREATE TABLE public.empty_table ();
+		CREATE SCHEMA unrelated;
+		CREATE TABLE unrelated.invisible_in_snapshot (id integer);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := pgx.ConnectConfig(ctx, pool.Config().ConnConfig.Copy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	result, err := RunReadOnlyStatement(ctx, conn, ReadOnlyQueryRequest{SQL: api.ManagedPostgresSchemaSQL, MaxRows: QueryMaxRows, MaxBytes: QueryMaxValueBytes})
+	if err != nil || result.Truncated || len(result.Columns) != 4 {
+		t.Fatalf("unexpected catalog %+v %v", result, err)
+	}
+	objects := make(map[[3]string]string)
+	for _, row := range result.Rows {
+		if len(row) != 4 || row[0] == nil || row[1] == nil || row[2] == nil || row[3] == nil {
+			t.Fatalf("unexpected row %+v", row)
+		}
+		if *row[1] == "invisible_in_snapshot" || strings.Contains(*row[3], "customer-row-must-not-appear") {
+			t.Fatal("unrelated schema or customer row returned")
+		}
+		objects[[3]string{*row[0], *row[1], *row[2]}] = *row[3]
+	}
+	for _, expected := range []struct {
+		key        [3]string
+		definition string
+	}{
+		{[3]string{"schema", "", "public"}, ""},
+		{[3]string{"relation", "empty_table", ""}, "r"},
+		{[3]string{"column", "Orders", "id"}, "bigint NOT NULL (position 1)"},
+		{[3]string{"primary_key", "Orders", "Orders_pkey"}, "PRIMARY KEY (id)"},
+		{[3]string{"index", "Orders", "orders_note"}, `ON public."Orders" USING btree (note) WHERE (note IS NOT NULL)`},
+	} {
+		if got, ok := objects[expected.key]; !ok || !strings.Contains(got, expected.definition) {
+			t.Errorf("metadata for %q = %q, expected %q", expected.key, got, expected.definition)
+		}
+	}
+}
+
 func TestRunReadOnlyStatementAgainstPostgres(t *testing.T) {
 	pool := pgtest.OpenDatabase(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)

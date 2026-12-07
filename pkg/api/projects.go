@@ -519,29 +519,32 @@ type ProjectEnvironmentPromotionChange struct {
 // ProjectEnvironmentPromotionPreviewResponse is a read-only promotion plan
 // between two registered environments in one project.
 type ProjectEnvironmentPromotionPreviewResponse struct {
-	PromotionBackupPolicy  *ProjectPromotionBackupPolicy            `json:"promotion_backup_policy,omitempty"`
-	PostgresRecovery       *ProjectPromotionPostgresRecovery        `json:"postgres_recovery,omitempty"`
-	Secrets                *ProjectReleaseSecretConfiguration       `json:"secrets,omitempty"`
-	DestinationConfigHash  string                                   `json:"destination_config_hash,omitempty"`
-	Health                 *ProjectPromotionHealthPolicy            `json:"health,omitempty"`
-	ProjectSlug            string                                   `json:"project_slug"`
-	FromEnvironment        string                                   `json:"from_environment"`
-	ToEnvironment          string                                   `json:"to_environment"`
-	SyncConfig             bool                                     `json:"sync_config,omitempty"`
-	ToEnvironmentProtected bool                                     `json:"to_environment_protected"`
-	ApprovalRequired       bool                                     `json:"approval_required"`
-	CanPromote             bool                                     `json:"can_promote"`
-	BlockingReasons        []string                                 `json:"blocking_reasons,omitempty"`
-	ConfigDiff             ProjectEnvironmentConfigDiffResponse     `json:"config_diff"`
-	Changes                []ProjectEnvironmentPromotionChange      `json:"changes"`
-	FromReleaseSet         *ProjectReleaseSetResponse               `json:"from_release_set,omitempty"`
-	ToReleaseSet           *ProjectReleaseSetResponse               `json:"to_release_set,omitempty"`
-	ReleaseGraphMode       bool                                     `json:"release_graph_mode"`
-	ReleaseTTLSeconds      int                                      `json:"release_ttl_seconds,omitempty"`
-	QualificationRequired  bool                                     `json:"qualification_required,omitempty"`
-	Qualification          *ProjectEnvironmentQualificationResponse `json:"qualification,omitempty"`
-	PromotionHash          string                                   `json:"promotion_hash"`
-	PromotionToken         string                                   `json:"promotion_token"`
+	PromotionBackupPolicy   *ProjectPromotionBackupPolicy            `json:"promotion_backup_policy,omitempty"`
+	PostgresRecovery        *ProjectPromotionPostgresRecovery        `json:"postgres_recovery,omitempty"`
+	PostgresSchema          *ProjectPromotionPostgresSchemaGate      `json:"postgres_schema,omitempty"`
+	PostgresWriter          *ProjectPromotionPostgresWriterGate      `json:"postgres_writer,omitempty"`
+	PostgresWriterPreflight *ProjectPromotionPostgresWriterPreflight `json:"postgres_writer_preflight,omitempty"`
+	Secrets                 *ProjectReleaseSecretConfiguration       `json:"secrets,omitempty"`
+	DestinationConfigHash   string                                   `json:"destination_config_hash,omitempty"`
+	Health                  *ProjectPromotionHealthPolicy            `json:"health,omitempty"`
+	ProjectSlug             string                                   `json:"project_slug"`
+	FromEnvironment         string                                   `json:"from_environment"`
+	ToEnvironment           string                                   `json:"to_environment"`
+	SyncConfig              bool                                     `json:"sync_config,omitempty"`
+	ToEnvironmentProtected  bool                                     `json:"to_environment_protected"`
+	ApprovalRequired        bool                                     `json:"approval_required"`
+	CanPromote              bool                                     `json:"can_promote"`
+	BlockingReasons         []string                                 `json:"blocking_reasons,omitempty"`
+	ConfigDiff              ProjectEnvironmentConfigDiffResponse     `json:"config_diff"`
+	Changes                 []ProjectEnvironmentPromotionChange      `json:"changes"`
+	FromReleaseSet          *ProjectReleaseSetResponse               `json:"from_release_set,omitempty"`
+	ToReleaseSet            *ProjectReleaseSetResponse               `json:"to_release_set,omitempty"`
+	ReleaseGraphMode        bool                                     `json:"release_graph_mode"`
+	ReleaseTTLSeconds       int                                      `json:"release_ttl_seconds,omitempty"`
+	QualificationRequired   bool                                     `json:"qualification_required,omitempty"`
+	Qualification           *ProjectEnvironmentQualificationResponse `json:"qualification,omitempty"`
+	PromotionHash           string                                   `json:"promotion_hash"`
+	PromotionToken          string                                   `json:"promotion_token"`
 }
 
 // ProjectEnvironmentQualificationCheck is a closed-schema result submitted
@@ -658,7 +661,10 @@ type ProjectEnvironmentPromotionStatusWorkloadResponse struct {
 // ProjectEnvironmentPromotionStatusResponse is the durable status view for
 // one promotion operation.
 type ProjectEnvironmentPromotionStatusResponse struct {
+	PostgresQueryCapture    *PostgresPromotionQueryCapture                      `json:"postgres_query_capture,omitempty"`
 	BackupReceipt           *ProjectPromotionBackupReceipt                      `json:"backup_receipt,omitempty"`
+	WriterReceipt           *ProjectPromotionPostgresWriterReceipt              `json:"writer_receipt,omitempty"`
+	SchemaReceipt           *ProjectPromotionPostgresSchemaReceipt              `json:"schema_receipt,omitempty"`
 	Health                  *ProjectPromotionHealth                             `json:"health,omitempty"`
 	PromotionID             string                                              `json:"promotion_id"`
 	ProjectSlug             string                                              `json:"project_slug"`
@@ -687,22 +693,23 @@ type ProjectEnvironmentPromotionStatusResponse struct {
 // history shape for one environment promotion. Workload checkpoints remain
 // available from the promotion status endpoint.
 type ProjectEnvironmentPromotionSummaryResponse struct {
-	PromotionID             string `json:"promotion_id"`
-	ProjectSlug             string `json:"project_slug"`
-	FromEnvironment         string `json:"from_environment"`
-	ToEnvironment           string `json:"to_environment"`
-	SyncConfig              bool   `json:"sync_config,omitempty"`
-	PromotionHash           string `json:"promotion_hash"`
-	Status                  string `json:"status"`
-	Error                   string `json:"error,omitempty"`
-	CreatedAt               string `json:"created_at"`
-	UpdatedAt               string `json:"updated_at"`
-	CompletedAt             string `json:"completed_at,omitempty"`
-	RollbackStatus          string `json:"rollback_status,omitempty"`
-	RollbackError           string `json:"rollback_error,omitempty"`
-	VerificationStatus      string `json:"verification_status,omitempty"`
-	VerificationError       string `json:"verification_error,omitempty"`
-	VerificationCompletedAt string `json:"verification_completed_at,omitempty"`
+	PromotionID             string                               `json:"promotion_id"`
+	ProjectSlug             string                               `json:"project_slug"`
+	FromEnvironment         string                               `json:"from_environment"`
+	ToEnvironment           string                               `json:"to_environment"`
+	SyncConfig              bool                                 `json:"sync_config,omitempty"`
+	PromotionHash           string                               `json:"promotion_hash"`
+	Status                  string                               `json:"status"`
+	Error                   string                               `json:"error,omitempty"`
+	CreatedAt               string                               `json:"created_at"`
+	UpdatedAt               string                               `json:"updated_at"`
+	CompletedAt             string                               `json:"completed_at,omitempty"`
+	RollbackStatus          string                               `json:"rollback_status,omitempty"`
+	RollbackError           string                               `json:"rollback_error,omitempty"`
+	VerificationStatus      string                               `json:"verification_status,omitempty"`
+	VerificationError       string                               `json:"verification_error,omitempty"`
+	VerificationCompletedAt string                               `json:"verification_completed_at,omitempty"`
+	PostgresCapture         *PostgresPromotionCaptureHistoryItem `json:"postgres_capture,omitempty"`
 }
 
 // ProjectEnvironmentPromotionListResponse is the cursor-paginated promotion

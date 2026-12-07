@@ -25,6 +25,10 @@ export type ProjectEnvironmentBackupCheckResponse = {
   next_steps?: Array<ProjectEnvironmentBackupNextStep>;
   active_alert?: ProjectEnvironmentBackupAlert;
   batch_follow_up?: ProjectEnvironmentBackupBatchFollowUp;
+  /**
+   * Early batch preview for multiple passing backups whose next scheduled start is at or after expiry.
+   */
+  proactive_batch_follow_up?: ProjectEnvironmentBackupBatchFollowUp;
   policy?: ProjectPromotionBackupPolicy;
   /**
    * Destination workload identities accounted for in the snapshot.

@@ -1381,6 +1381,12 @@ const DeploymentResponseCheckPreflightTimeout = 5 * time.Second
 const OperationBusinessConditionsMax = 16
 const OperationBusinessConditionDescriptionMaxBytes = 1024
 
+// MaxPostgresMigrationTrafficProbes caps concurrent-workload probes per rehearsal.
+const MaxPostgresMigrationTrafficProbes = 4
+
+// MaxPostgresMigrationTrafficWorkloads bounds the disposable databases per run.
+const MaxPostgresMigrationTrafficWorkloads = 2
+
 // ManagedPostgresOverageCeilingMultiplier is how far past the plan's monthly
 // compute allowance a paid account with overage on may run its managed
 // PostgreSQL databases before the cap suspends them (ADR-20261025094915).

@@ -49,7 +49,8 @@ func (s *server) getProjectEnvironmentBackupCheck(w http.ResponseWriter, r *http
 		return
 	}
 	canPlanRefresh := s.canPlanEnvironmentBackupRefresh(r)
-	report, problem := s.readProjectEnvironmentBackupCheck(r.Context(), acct, project, r.PathValue("environment"), requestedAge, follow, canPlanRefresh && s.postgresExports != nil)
+	options := environmentBackupReadOptions{canPlanRefresh: canPlanRefresh && s.postgresExports != nil, forecastSchedule: true}
+	report, problem := s.readProjectEnvironmentBackupCheck(r.Context(), acct, project, r.PathValue("environment"), requestedAge, follow, options)
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
@@ -57,6 +58,7 @@ func (s *server) getProjectEnvironmentBackupCheck(w http.ResponseWriter, r *http
 	if canPlanRefresh {
 		grant, _ := projectaccess.From(r.Context())
 		report.BatchFollowUp = report.BackupBatchPlanningAction(grant.Org.Slug)
+		report.ProactiveBatchFollowUp = report.ProactiveBackupBatchPlanningAction(grant.Org.Slug)
 	}
 	writeJSON(w, http.StatusOK, report)
 }
@@ -72,7 +74,14 @@ func (s *server) canPlanEnvironmentBackupRefresh(r *http.Request) bool {
 	return !shared || authz.AuthorizeOrgAction(r.Context(), authz.OrgActionManagePostgres, nil) == nil
 }
 
-func (s *server) readProjectEnvironmentBackupCheck(ctx context.Context, acct state.Account, project state.Project, slug string, requestedAge time.Duration, follow *api.ProjectEnvironmentBackupRefreshRef, canPlanRefresh bool) (api.ProjectEnvironmentBackupCheckResponse, *api.Problem) {
+type environmentBackupReadOptions struct {
+	canPlanRefresh        bool
+	forecastSchedule      bool
+	scheduleProposal      *environmentBackupScheduleProposal
+	reviewedEnvironmentID string
+}
+
+func (s *server) readProjectEnvironmentBackupCheck(ctx context.Context, acct state.Account, project state.Project, slug string, requestedAge time.Duration, follow *api.ProjectEnvironmentBackupRefreshRef, options environmentBackupReadOptions) (api.ProjectEnvironmentBackupCheckResponse, *api.Problem) {
 	reader, ok := s.store.(state.ProjectEnvironmentBackupSnapshotReader)
 	if !ok || s.managedPostgres == nil {
 		return api.ProjectEnvironmentBackupCheckResponse{}, api.ErrCapacity("The destination backup catalog is unavailable.")
@@ -93,6 +102,10 @@ func (s *server) readProjectEnvironmentBackupCheck(ctx context.Context, acct sta
 	var warnBefore int64
 	err = reader.ReadProjectEnvironmentBackupSnapshot(ctx, acct.ID, project.ID, slug, requestedAge > 0,
 		func(ctx context.Context, db sqlc.DBTX, environment state.ProjectEnvironment, apps []state.App, graph bool) error {
+			if options.reviewedEnvironmentID != "" && environment.ID != options.reviewedEnvironmentID {
+				return api.NewProblem(http.StatusConflict, api.BackupSchedulePromotionEnvironmentChanged,
+					"Reviewed environment changed", "The current environment has a different identity from the reviewed schedule plan.")
+			}
 			report.EnvironmentID = environment.ID
 			report.Policy = projectEnvironmentBackupPolicy(environment)
 			warnBefore = environment.PromotionBackupWarnBeforeSeconds
@@ -103,6 +116,13 @@ func (s *server) readProjectEnvironmentBackupCheck(ctx context.Context, acct sta
 				report.MaxAgeSource = "policy"
 			}
 			if age == 0 {
+				if options.scheduleProposal != nil {
+					return api.ErrValidation("an enabled environment backup policy is required to preview schedule timing")
+				}
+				if options.reviewedEnvironmentID != "" {
+					return api.NewProblem(http.StatusConflict, api.BackupSchedulePromotionPolicyDisabled,
+						"Backup policy disabled", "The reviewed environment has no enabled backup policy.")
+				}
 				return api.ErrValidation("max_age is required when the destination has no enabled backup policy")
 			}
 			report.MaxAgeSeconds = age.Seconds()
@@ -119,11 +139,19 @@ func (s *server) readProjectEnvironmentBackupCheck(ctx context.Context, acct sta
 				return err
 			}
 			report.Databases = databases
-			if err := readEnvironmentBackupRefreshes(ctx, db, target, &report, follow, age, time.Duration(warnBefore)*time.Second, canPlanRefresh); err != nil {
-				return err
-			}
 			for _, app := range apps {
 				report.Workloads = append(report.Workloads, api.ProjectEnvironmentBackupWorkload{WorkloadSlug: app.Slug, AppID: app.ID})
+			}
+			if proposal := options.scheduleProposal; proposal != nil {
+				preview, err := readEnvironmentBackupSchedulePreview(ctx, db, target.OrganizationID, report, *proposal)
+				if err != nil {
+					return err
+				}
+				proposal.preview = preview
+			} else if options.reviewedEnvironmentID == "" {
+				if err := readEnvironmentBackupRefreshes(ctx, db, target, &report, follow, age, time.Duration(warnBefore)*time.Second, options); err != nil {
+					return err
+				}
 			}
 			report.InventoryComplete = true
 			report.Status, report.Code = "ready", "environment_backup_check_passed"
@@ -159,7 +187,9 @@ func (s *server) readProjectEnvironmentBackupCheck(ctx context.Context, acct sta
 		secondsRemaining := deadline.Sub(report.EvaluatedAt).Seconds()
 		report.FreshUntil, report.SecondsRemaining, report.FirstExpiringDatabaseID = &deadline, &secondsRemaining, databaseID
 	}
-	report.ActiveAlert = report.BackupExpiryAlert(warnBefore, grant.Org.Slug)
+	if options.reviewedEnvironmentID == "" {
+		report.ActiveAlert = report.BackupExpiryAlert(warnBefore, grant.Org.Slug)
+	}
 	report.NextSteps = report.BackupNextSteps()
 	return report, nil
 }
@@ -167,7 +197,7 @@ func (s *server) readProjectEnvironmentBackupCheck(ctx context.Context, acct sta
 // readEnvironmentBackupRefreshes uses the already deduplicated database
 // inventory and its read transaction. Foreign database and operation IDs
 // never select rows outside that inventory.
-func readEnvironmentBackupRefreshes(ctx context.Context, db sqlc.DBTX, target promotion.PostgresRecoveryTarget, report *api.ProjectEnvironmentBackupCheckResponse, follow *api.ProjectEnvironmentBackupRefreshRef, age, warnBefore time.Duration, canPlanRefresh bool) error {
+func readEnvironmentBackupRefreshes(ctx context.Context, db sqlc.DBTX, target promotion.PostgresRecoveryTarget, report *api.ProjectEnvironmentBackupCheckResponse, follow *api.ProjectEnvironmentBackupRefreshRef, age, warnBefore time.Duration, options environmentBackupReadOptions) error {
 	databases := report.Databases
 	params := sqlc.ReadEnvironmentPostgresBackupRefreshesParams{OrgID: target.OrganizationID}
 	if follow != nil {
@@ -197,8 +227,10 @@ func readEnvironmentBackupRefreshes(ctx context.Context, db sqlc.DBTX, target pr
 	if err != nil {
 		return err
 	}
+	var forecastIDs []pgtype.UUID
 	for _, record := range records {
 		row := byID[record.DatabaseID.String()]
+		row.DatabaseName = record.DatabaseName
 		if record.OperationID.Valid {
 			row.Refresh = &api.ProjectEnvironmentBackupRefreshStatus{
 				OperationID: record.OperationID.String(), State: record.RefreshState,
@@ -213,8 +245,21 @@ func readEnvironmentBackupRefreshes(ctx context.Context, db sqlc.DBTX, target pr
 				nextRun = &record.NextRunAt.Time
 			}
 			row.ScheduleTiming = row.BackupScheduleTiming(age, warnBefore, nextRun, record.VerifyAfterDelivery, record.ActiveRefreshID.String())
-			if row.ScheduleTiming != nil {
-				row.ScheduleTiming.FollowUp = report.BackupScheduleFollowUp(*row, target.OrganizationSlug, canPlanRefresh && record.CanPlan.Bool)
+			if options.forecastSchedule && prepareEnvironmentBackupForecast(*row, record.ScheduledStartKnown) {
+				forecastIDs = append(forecastIDs, record.DatabaseID)
+			}
+		}
+	}
+	if len(forecastIDs) != 0 {
+		readEnvironmentBackupForecasts(ctx, db, target.OrganizationID, databases[0].BackupCheck.EvaluatedAt, forecastIDs, byID)
+	}
+	for _, record := range records {
+		row := byID[record.DatabaseID.String()]
+		if row.ScheduleTiming != nil {
+			canPlan := options.canPlanRefresh && record.CanPlan.Bool
+			row.ScheduleTiming.FollowUp = report.BackupScheduleFollowUp(*row, target.OrganizationSlug, canPlan)
+			if forecast := row.ScheduleTiming.CompletionForecast; forecast != nil {
+				forecast.FollowUp = report.BackupCompletionFollowUp(*row, target.OrganizationSlug, canPlan)
 			}
 		}
 	}

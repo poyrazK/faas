@@ -110,13 +110,17 @@ func TestPostgresMigrationWaitKeepsObservationOnInterrupt(t *testing.T) {
 
 func TestPostgresMigrationWaitCLI(t *testing.T) {
 	base, head := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	const migration = "apps/orders/migrations/003.sql"
 	for _, tc := range []struct {
 		name, timeout, wantStatus, wantReadiness, wantWaitCode string
 		wantExit, wantRequests                                 int32
+		writer                                                 bool
 	}{
-		{"pending to passed", "20s", "passed", "passed", "", 0, 2},
-		{"pending at deadline", "1s", "queued", "pending", "rehearsal_wait_timeout", 3, 1},
-		{"deadline during first request", "1s", "unverified", "unverified", "rehearsal_wait_timeout", 3, 1},
+		{"pending to passed", "20s", "passed", "passed", "", 0, 2, false},
+		{"pending at deadline", "1s", "queued", "pending", "rehearsal_wait_timeout", 3, 1, false},
+		{"deadline during first request", "1s", "unverified", "unverified", "rehearsal_wait_timeout", 3, 1, false},
+		{"writer pending after smoke", "20s", "passed", "passed", "", 0, 2, true},
+		{"writer pending at deadline", "1s", "passed", "pending", "rehearsal_wait_timeout", 3, 1, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var requests atomic.Int32
@@ -141,6 +145,21 @@ func TestPostgresMigrationWaitCLI(t *testing.T) {
 				if request > 1 {
 					result = passingPostgresMigrationPR(base, head)
 				}
+				if tc.writer {
+					result = passingPostgresMigrationPR(base, head)
+					result.AppRoot, result.Run.TestedPostgresMajor = "apps/orders", 16
+					result.WriterCompatibility = &api.PostgresMigrationWriterCompatibility{
+						Status: "pending", Code: "writer_rehearsal_running", Path: migration,
+						FixturePath: "apps/orders/rehearsal/writers/003.json", RunID: postgresrehearsal.WriterRehearsalID(result.Run.RunID),
+					}
+					if request > 1 {
+						writer := result.WriterCompatibility
+						writer.Status, writer.Code, writer.PostgresMajor = "passed", postgresrehearsal.WriterGatePassed, 16
+						writer.Cases = []api.PostgresMigrationWriterCase{{PostgresMigrationWriterCaseResult: api.PostgresMigrationWriterCaseResult{
+							Name: "checkout", Status: "passed", Code: "writer_case_passed", RowsAffected: 1,
+						}}}
+					}
+				}
 				_ = json.NewEncoder(w).Encode(result)
 			}))
 			defer backend.Close()
@@ -152,8 +171,14 @@ func TestPostgresMigrationWaitCLI(t *testing.T) {
 			osStdout, osStderr = &stdout, &stderr
 			t.Cleanup(func() { osStdout, osStderr = previousOut, previousErr })
 
-			exit := run([]string{"--non-interactive", "--json", "postgres", "migration", "status", "--app", "orders", "--pr", "42",
-				"--base-sha", base, "--head-sha", head, "--require-pass", "--wait", "--timeout", tc.timeout})
+			args := []string{"--non-interactive", "--json", "postgres", "migration", "status", "--app", "orders", "--pr", "42",
+				"--base-sha", base, "--head-sha", head, "--wait", "--timeout", tc.timeout}
+			if tc.writer {
+				args = append(args, "--require-writer-pass", "--writer-migration", migration)
+			} else {
+				args = append(args, "--require-pass")
+			}
+			exit := run(args)
 			if exit != int(tc.wantExit) || requests.Load() != tc.wantRequests {
 				t.Fatalf("exit=%d, requests=%d, stdout=%q stderr=%q", exit, requests.Load(), stdout.String(), stderr.String())
 			}
@@ -161,6 +186,15 @@ func TestPostgresMigrationWaitCLI(t *testing.T) {
 			if err := json.Unmarshal(stdout.Bytes(), &got); err != nil || got.Status != tc.wantStatus || got.Readiness == nil ||
 				got.Readiness.Status != tc.wantReadiness || got.Readiness.Passed != (exit == 0) {
 				t.Fatalf("unexpected final result %s: %v", &stdout, err)
+			}
+			if tc.writer {
+				wantCode := "writer_rehearsal_running"
+				if exit == 0 {
+					wantCode = postgresrehearsal.WriterGatePassed
+				}
+				if got.Readiness.Code != wantCode {
+					t.Fatalf("writer gate result: %+v", got.Readiness)
+				}
 			}
 			if tc.wantWaitCode == "" {
 				if got.Wait != nil {
@@ -182,5 +216,34 @@ func TestPostgresMigrationWaitCLI(t *testing.T) {
 				t.Fatalf("expected one stderr progress line: %s", &stderr)
 			}
 		})
+	}
+}
+
+func TestPostgresMigrationWriterGatePrintsRerun(t *testing.T) {
+	base, head := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	const root = "apps/jane's orders"
+	const migration = root + "/migrations/003.sql"
+	report := passingPostgresMigrationPR(base, head)
+	report.AppRoot, report.Run.TestedPostgresMajor = root, 16
+	report.WriterCompatibility = &api.PostgresMigrationWriterCompatibility{
+		Status: "failed", Code: "writer_cases_failed", Path: migration, FixturePath: root + "/rehearsal/writers/003.json",
+		RunID: postgresrehearsal.WriterRehearsalID(report.Run.RunID), PostgresMajor: 16,
+		Cases: []api.PostgresMigrationWriterCase{{PostgresMigrationWriterCaseResult: api.PostgresMigrationWriterCaseResult{
+			Name: "legacy-writer", Status: "failed", Code: "writer_parity_mismatch", Check: "parity", RowsAffected: 1,
+		}}},
+	}
+	verdict := postgresrehearsal.AssessPullRequest(report, base, head).RequireWriterCompatibility(migration)
+	var output bytes.Buffer
+	oldOutput, oldJSON := osStdout, jsonOutput
+	osStdout, jsonOutput = &output, false
+	t.Cleanup(func() { osStdout, jsonOutput = oldOutput, oldJSON })
+	exit := renderPostgresMigrationPRStatus(postgresMigrationPRStatusResult{
+		PostgresMigrationPullRequest: verdict.PostgresMigrationPullRequest, Readiness: &verdict.Readiness,
+	})
+	got := output.String()
+	if exit != 1 || !strings.Contains(got, `"legacy-writer": failed (writer_parity_mismatch) · parity`) ||
+		!strings.Contains(got, `Rerun (POSIX shells): gregale postgres migration suggest --root 'apps/jane'"'"'s orders'`) ||
+		!strings.Contains(got, "--base-ref "+base+" --head-ref "+head) || !strings.Contains(got, "--writer-case legacy-writer") {
+		t.Fatalf("exit=%d unexpected writer result: %s", exit, got)
 	}
 }

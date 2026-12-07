@@ -13,14 +13,31 @@ type ProjectEnvironmentBackupBatchFollowUp struct {
 }
 
 type ProjectEnvironmentBackupBatchPlanArgs struct {
-	Project     string `json:"project" jsonschema:"Consented project slug"`
-	Environment string `json:"environment" jsonschema:"Consented destination environment"`
+	Project       string `json:"project" jsonschema:"Consented project slug"`
+	Environment   string `json:"environment" jsonschema:"Consented destination environment"`
+	IncludeAtRisk bool   `json:"include_at_risk,omitempty" jsonschema:"Also review passing backups whose next scheduled start is at or after expiry"`
 }
 
 // BackupBatchPlanningAction counts distinct databases that can be reviewed
 // under the same saved policy used by the batch planner.
 func (r ProjectEnvironmentBackupCheckResponse) BackupBatchPlanningAction(organization string) *ProjectEnvironmentBackupBatchFollowUp {
-	if !r.InventoryComplete || r.Status != "blocked" || r.MaxAgeSource != "policy" ||
+	if r.Status != "blocked" {
+		return nil
+	}
+	return r.backupBatchPlanningAction(organization, false)
+}
+
+// ProactiveBackupBatchPlanningAction offers an early refresh preview while the
+// destination still passes its saved backup policy.
+func (r ProjectEnvironmentBackupCheckResponse) ProactiveBackupBatchPlanningAction(organization string) *ProjectEnvironmentBackupBatchFollowUp {
+	if r.Status != "ready" {
+		return nil
+	}
+	return r.backupBatchPlanningAction(organization, true)
+}
+
+func (r ProjectEnvironmentBackupCheckResponse) backupBatchPlanningAction(organization string, includeAtRisk bool) *ProjectEnvironmentBackupBatchFollowUp {
+	if !r.InventoryComplete || r.MaxAgeSource != "policy" ||
 		r.Policy == nil || r.Policy.Revision <= 0 || r.Policy.MaxAgeSeconds <= 0 ||
 		float64(r.Policy.MaxAgeSeconds) != r.MaxAgeSeconds ||
 		!ValidProjectSlug(r.ProjectSlug) || !ValidProjectEnvironmentSlug(r.Environment) {
@@ -28,21 +45,23 @@ func (r ProjectEnvironmentBackupCheckResponse) BackupBatchPlanningAction(organiz
 	}
 	eligible := make(map[string]struct{}, len(r.Databases))
 	for _, row := range r.Databases {
-		if row.RefreshPlanAvailable {
+		if includeAtRisk && row.CanPlanAtRiskRefresh() || !includeAtRisk && row.RefreshPlanAvailable {
 			eligible[row.BackupCheck.DatabaseID] = struct{}{}
 		}
 	}
 	if len(eligible) < 2 {
 		return nil
 	}
-	args := []string{"gregale"}
-	if organization != "" {
-		args = append(args, "--org", organization)
+	args := append(backupRefreshCommand(organization), "environment", "backup-refresh", "plan", r.ProjectSlug, r.Environment)
+	code := "plan_backup_refresh_batch"
+	if includeAtRisk {
+		code = "plan_at_risk_backup_refresh_batch"
+		args = append(args, "--include-at-risk")
 	}
 	return &ProjectEnvironmentBackupBatchFollowUp{
-		Code: "plan_backup_refresh_batch", EligibleDatabaseCount: len(eligible),
-		CommandArgs: append(args, "environment", "backup-refresh", "plan", r.ProjectSlug, r.Environment, "--json"),
+		Code: code, EligibleDatabaseCount: len(eligible),
+		CommandArgs: append(args, "--json"),
 		MCPTool:     PlanEnvironmentPostgresBackupRefreshTool,
-		MCPArgs:     ProjectEnvironmentBackupBatchPlanArgs{Project: r.ProjectSlug, Environment: r.Environment},
+		MCPArgs:     ProjectEnvironmentBackupBatchPlanArgs{Project: r.ProjectSlug, Environment: r.Environment, IncludeAtRisk: includeAtRisk},
 	}
 }

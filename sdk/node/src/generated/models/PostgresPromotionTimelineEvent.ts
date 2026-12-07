@@ -1,0 +1,15 @@
+/* generated using openapi-typescript-codegen -- do not edit */
+/* istanbul ignore file */
+/* tslint:disable */
+/* eslint-disable */
+export type PostgresPromotionTimelineEvent = {
+  at: string;
+  kind: string;
+  source: 'promotion' | 'comparison' | 'compute_activity';
+  phase: 'before' | 'rollout' | 'after' | 'outside';
+  /**
+   * Inferred compute-start trigger from activity history.
+   */
+  likely_cause?: string;
+};
+

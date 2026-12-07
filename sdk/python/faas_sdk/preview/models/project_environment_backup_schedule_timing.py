@@ -15,6 +15,7 @@ from ..models.project_environment_backup_schedule_timing_code import (
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.project_environment_backup_completion_forecast import ProjectEnvironmentBackupCompletionForecast
     from ..models.project_environment_backup_follow_up import ProjectEnvironmentBackupFollowUp
 
 
@@ -29,6 +30,7 @@ class ProjectEnvironmentBackupScheduleTiming:
     seconds_before_expiry: float | Unset = UNSET
     verify_after_delivery: bool | Unset = UNSET
     active_refresh_id: UUID | Unset = UNSET
+    completion_forecast: ProjectEnvironmentBackupCompletionForecast | Unset = UNSET
     follow_up: ProjectEnvironmentBackupFollowUp | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -51,6 +53,10 @@ class ProjectEnvironmentBackupScheduleTiming:
         if not isinstance(self.active_refresh_id, Unset):
             active_refresh_id = str(self.active_refresh_id)
 
+        completion_forecast: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.completion_forecast, Unset):
+            completion_forecast = self.completion_forecast.to_dict()
+
         follow_up: dict[str, Any] | Unset = UNSET
         if not isinstance(self.follow_up, Unset):
             follow_up = self.follow_up.to_dict()
@@ -72,6 +78,8 @@ class ProjectEnvironmentBackupScheduleTiming:
             field_dict["verify_after_delivery"] = verify_after_delivery
         if active_refresh_id is not UNSET:
             field_dict["active_refresh_id"] = active_refresh_id
+        if completion_forecast is not UNSET:
+            field_dict["completion_forecast"] = completion_forecast
         if follow_up is not UNSET:
             field_dict["follow_up"] = follow_up
 
@@ -79,6 +87,7 @@ class ProjectEnvironmentBackupScheduleTiming:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.project_environment_backup_completion_forecast import ProjectEnvironmentBackupCompletionForecast
         from ..models.project_environment_backup_follow_up import ProjectEnvironmentBackupFollowUp
 
         d = dict(src_dict)
@@ -109,6 +118,13 @@ class ProjectEnvironmentBackupScheduleTiming:
         else:
             active_refresh_id = UUID(_active_refresh_id)
 
+        _completion_forecast = d.pop("completion_forecast", UNSET)
+        completion_forecast: ProjectEnvironmentBackupCompletionForecast | Unset
+        if isinstance(_completion_forecast, Unset):
+            completion_forecast = UNSET
+        else:
+            completion_forecast = ProjectEnvironmentBackupCompletionForecast.from_dict(_completion_forecast)
+
         _follow_up = d.pop("follow_up", UNSET)
         follow_up: ProjectEnvironmentBackupFollowUp | Unset
         if isinstance(_follow_up, Unset):
@@ -123,6 +139,7 @@ class ProjectEnvironmentBackupScheduleTiming:
             seconds_before_expiry=seconds_before_expiry,
             verify_after_delivery=verify_after_delivery,
             active_refresh_id=active_refresh_id,
+            completion_forecast=completion_forecast,
             follow_up=follow_up,
         )
 

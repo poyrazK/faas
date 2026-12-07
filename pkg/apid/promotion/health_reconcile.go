@@ -12,8 +12,10 @@ import (
 )
 
 type HealthActions struct {
-	RecoveryProbe  func(context.Context, state.ProjectEnvironmentPromotion, api.ProjectPromotionHealthPolicy, state.ProjectReleaseSet) ([]api.ProjectReleaseProbeEvidence, error)
-	RecoveryRecord func(context.Context, state.PromotionHealthJob, *api.ProjectPromotionMigrationRecovery)
+	RecoveryProbe     func(context.Context, state.ProjectEnvironmentPromotion, api.ProjectPromotionHealthPolicy, state.ProjectReleaseSet) ([]api.ProjectReleaseProbeEvidence, error)
+	RecoveryRecord    func(context.Context, state.PromotionHealthJob, *api.ProjectPromotionMigrationRecovery)
+	CheckQueuedWriter func(context.Context, state.ProjectEnvironmentPromotion) api.ProjectPromotionPostgresWriterObservation
+	CheckQueuedSchema func(context.Context, state.ProjectEnvironmentPromotion, []state.ProjectEnvironmentPromotionWorkload) api.ProjectPromotionPostgresSchemaObservation
 
 	Now      func() time.Time
 	Record   func(context.Context, state.ProjectEnvironmentPromotion, *api.ProjectPromotionHealth)
@@ -87,6 +89,28 @@ func reconcileOwnedHealth(ctx context.Context, store state.Store, job state.Prom
 		admission, ok := store.(state.ProjectPromotionAdmissionStore)
 		if !ok {
 			return fmt.Errorf("promotion admission storage unavailable")
+		}
+		if p.SchemaEvidence != nil && h.Admission != nil && now.Before(h.Admission.WaitDeadline) {
+			if a.CheckQueuedSchema == nil {
+				return fmt.Errorf("promotion schema verification unavailable")
+			}
+			if prior := p.SchemaEvidence.Receipt.Dispatch; prior != nil && prior.Verdict.Status == "unknown" &&
+				!prior.Verdict.RequiresReview() && now.Before(prior.CheckedAt.Add(api.ProjectReleaseVerificationInterval)) {
+				return nil
+			}
+			check := a.CheckQueuedSchema(ctx, p, workloads)
+			ctx = state.WithQueuedPromotionSchemaCheck(ctx, p.ID, token, h.Generation, check)
+		}
+		if p.WriterEvidence != nil && h.Admission != nil && now.Before(h.Admission.WaitDeadline) {
+			if a.CheckQueuedWriter == nil {
+				return fmt.Errorf("promotion writer compatibility verification unavailable")
+			}
+			if prior := p.WriterEvidence.Receipt.Dispatch; prior != nil && prior.Verdict.Retryable() &&
+				now.Before(prior.CheckedAt.Add(api.ProjectReleaseVerificationInterval)) {
+				return nil
+			}
+			check := a.CheckQueuedWriter(ctx, p)
+			ctx = state.WithQueuedPromotionWriterCheck(ctx, p.ID, token, h.Generation, check)
 		}
 		next, err := admission.DispatchProjectEnvironmentPromotion(ctx, p.AccountID, p.ID, token, h.Generation)
 		if errors.Is(err, state.ErrConflict) {

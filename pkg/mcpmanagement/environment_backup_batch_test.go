@@ -19,20 +19,24 @@ func TestEnvironmentPostgresBackupBatchApprovalReplay(t *testing.T) {
 	const target = "/v1/projects/shop/environments/production"
 	digest := strings.Repeat("b", 64)
 	now := time.Now().UTC()
+	expires := now.Add(time.Hour)
 	plan := api.ProjectEnvironmentBackupBatchPlan{
-		BatchID: batchID, PlanDigest: digest, ProjectSlug: "shop", ProjectID: "project-one", Environment: "production", EnvironmentID: "env-production",
+		IncludeAtRisk: true, BatchID: batchID, PlanDigest: digest, ProjectSlug: "shop", ProjectID: "project-one", Environment: "production", EnvironmentID: "env-production",
 		Policy:    api.ProjectPromotionBackupPolicy{Revision: 1, MaxAgeSeconds: 86400},
 		Workloads: []api.ProjectEnvironmentBackupWorkload{{WorkloadSlug: "alpha", AppID: "app-one"}},
 		Databases: []api.ProjectEnvironmentBackupBatchDatabase{{
-			DatabaseID: databaseID, Action: "refresh", Code: "backup_archive_stale",
+			DatabaseID: databaseID, Action: "refresh", Code: api.BackupScheduleStartsAfterExpiry, FreshUntil: &expires,
 			Bindings: []api.ProjectPromotionRecoveryBinding{{AppID: "app-one", WorkloadSlug: "alpha", EnvironmentKey: "DATABASE_URL", BindingID: "binding"}},
-			Plan:     &api.ManagedPostgresBackupRefreshPlan{DatabaseID: databaseID, PlanDigest: digest, BucketID: "bucket-id", BucketAppID: "app-one"},
+			Plan:     &api.ManagedPostgresBackupRefreshPlan{DatabaseID: databaseID, PlanDigest: digest, BucketID: "bucket-id", BucketAppID: "app-one", NextRunAt: expires.Add(time.Hour)},
 		}},
 	}
 	batch := api.ProjectEnvironmentBackupBatch{
 		Plan: plan, State: "awaiting_resume", CreatedAt: now,
 		Items: []api.ProjectEnvironmentBackupBatchItem{{DatabaseID: databaseID, OperationID: operationID}},
 	}
+	progress := batch.ProgressAt(now)
+	progress.EstimateStatus, progress.EstimateReason = "unknown", "awaiting_resume"
+	batch.Progress = &progress
 	check := api.ProjectEnvironmentBackupCheckResponse{
 		ProjectSlug: plan.ProjectSlug, ProjectID: plan.ProjectID, Environment: plan.Environment, EnvironmentID: plan.EnvironmentID,
 		EvaluatedAt: now, Status: "not_applicable", Code: "environment_backup_check_no_bindings",
@@ -46,6 +50,9 @@ func TestEnvironmentPostgresBackupBatchApprovalReplay(t *testing.T) {
 		case target + "/backup-check":
 			_ = json.NewEncoder(w).Encode(check)
 		case target + "/backup-refreshes/plan":
+			if r.URL.Query().Get("include_at_risk") != "true" {
+				t.Errorf("proactive plan request lost its selection: %s", r.URL)
+			}
 			_ = json.NewEncoder(w).Encode(plan)
 		case target + "/backup-refreshes/" + batchID:
 			if r.Method == http.MethodGet {
@@ -54,8 +61,8 @@ func TestEnvironmentPostgresBackupBatchApprovalReplay(t *testing.T) {
 					return
 				}
 			} else {
-				var request api.StartManagedPostgresBackupRefreshRequest
-				if err := json.NewDecoder(r.Body).Decode(&request); r.Method != http.MethodPost || err != nil || request.PlanDigest != digest {
+				var request api.StartProjectEnvironmentBackupBatchRequest
+				if err := json.NewDecoder(r.Body).Decode(&request); r.Method != http.MethodPost || err != nil || request.PlanDigest != digest || !request.IncludeAtRisk {
 					t.Errorf("unexpected batch apply: %s %+v (%v)", r.Method, request, err)
 				}
 				if attempts.Add(1) == 1 {
@@ -74,7 +81,7 @@ func TestEnvironmentPostgresBackupBatchApprovalReplay(t *testing.T) {
 	opts := environmentTestOptions(srv, true)
 	opts.Capabilities = []string{api.ScopeAppsRead, api.ScopeProjectEnvironmentRead, api.ScopeManagedPostgresRead, api.ScopeManagedPostgresManage, api.ScopeStorageManage}
 	session, ctx := connectConfiguredTestServer(t, srv, opts, "2026-07-28")
-	args := map[string]any{"project": "shop", "environment": "production"}
+	args := map[string]any{"project": "shop", "environment": "production", "include_at_risk": true}
 	review := callTool(t, ctx, session, planEnvironmentBackupBatchTool, args, false)
 	args["batch_id"], args["plan_digest"] = review["batch_id"], review["plan_digest"]
 	pending := callTool(t, ctx, session, applyEnvironmentBackupBatchTool, args, true)
@@ -89,7 +96,14 @@ func TestEnvironmentPostgresBackupBatchApprovalReplay(t *testing.T) {
 		}
 	}
 	delete(args, "plan_digest")
+	delete(args, "include_at_risk")
 	result := callTool(t, ctx, session, getEnvironmentBackupBatchTool, args, false)
+	var status api.ProjectEnvironmentBackupBatchProgress
+	if err := json.Unmarshal(result["progress"], &status); err != nil || status.EstimateStatus != "unknown" ||
+		status.EstimateReason != "awaiting_resume" || status.TotalDatabases != 1 ||
+		status.EarliestReviewedExpiry == nil || !status.EarliestReviewedExpiry.Equal(expires) {
+		t.Fatalf("status lost structured progress: %v (%v)", result, err)
+	}
 	if !strings.Contains(string(result["items"]), operationID) || attempts.Load() != 3 {
 		t.Fatalf("status changed the batch: %v", result)
 	}

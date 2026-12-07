@@ -108,3 +108,50 @@ func TestProjectEnvironmentBackupScheduleTiming(t *testing.T) {
 		})
 	}
 }
+
+func TestProjectEnvironmentBackupCompletionForecast(t *testing.T) {
+	now := time.Date(2026, time.December, 3, 13, 0, 0, 0, time.UTC)
+	start, expiry := now.Add(45*time.Minute), now.Add(time.Hour)
+	auto := true
+	row := ProjectEnvironmentBackupDatabase{
+		BackupCheck: ManagedPostgresBackupCheck{DatabaseID: "51942b2f-7d08-4d07-ac6e-b973fe20dfae"},
+		Bindings:    []ProjectPromotionRecoveryBinding{{WorkloadSlug: "web"}},
+		ScheduleTiming: &ProjectEnvironmentBackupScheduleTiming{
+			Code: BackupScheduleStartsBeforeExpiry, FreshUntil: &expiry, NextRunAt: &start, VerifyAfterDelivery: &auto,
+		},
+	}
+	report := ProjectEnvironmentBackupCheckResponse{ProjectSlug: "shop", Environment: "production"}
+	for _, tc := range []struct {
+		samples []float64
+		reason  string
+		preview bool
+	}{
+		{[]float64{400, 600}, BackupCompletionInsufficient, false},
+		{[]float64{300, 600, 800}, BackupCompletionBeforeExpiry, false},
+		{[]float64{300, 600, 900}, BackupCompletionMayMiss, true},
+		{[]float64{900, 1200, 1500}, BackupCompletionAfterExpiry, true},
+	} {
+		timing := row.ScheduleTiming
+		f := timing.ForecastCompletion(tc.samples)
+		timing.CompletionForecast = f
+		if f.Reason != tc.reason || f.SampleCount != len(tc.samples) || !timing.validCompletionForecast(now) {
+			t.Fatalf("invalid forecast for %v: %+v", tc.samples, f)
+		}
+		f.FollowUp = report.BackupCompletionFollowUp(row, "north-team", true)
+		if (f.FollowUp != nil) != tc.preview || row.CanPlanAtRiskRefresh() ||
+			report.BackupScheduleFollowUp(row, "north-team", true) != nil ||
+			report.BackupCompletionFollowUp(row, "north-team", false) != nil {
+			t.Fatalf("unexpected planning availability: %+v", timing)
+		}
+		if tc.preview {
+			expected := []string{"gregale", "--org", "north-team", "postgres", "backup", "refresh", row.BackupCheck.DatabaseID, "--plan", "--json"}
+			if !slices.Equal(f.FollowUp.CommandArgs, expected) || f.FollowUp.MCPTool != "gregale_plan_postgres_backup_refresh" {
+				t.Fatalf("incorrect single database preview: %+v", f.FollowUp)
+			}
+		}
+	}
+	row.ScheduleTiming.CompletionForecast.Reason = BackupCompletionBeforeExpiry
+	if row.ScheduleTiming.validCompletionForecast(now) {
+		t.Fatal("accepted a reason that disagrees with the completion range")
+	}
+}

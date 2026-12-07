@@ -16,6 +16,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.project_environment_backup_batch_item import ProjectEnvironmentBackupBatchItem
     from ..models.project_environment_backup_batch_plan import ProjectEnvironmentBackupBatchPlan
+    from ..models.project_environment_backup_batch_progress import ProjectEnvironmentBackupBatchProgress
     from ..models.project_environment_backup_check_response import ProjectEnvironmentBackupCheckResponse
 
 
@@ -31,6 +32,7 @@ class ProjectEnvironmentBackupBatch:
     code: str | Unset = UNSET
     finished_at: datetime.datetime | Unset = UNSET
     backup_check: ProjectEnvironmentBackupCheckResponse | Unset = UNSET
+    progress: ProjectEnvironmentBackupBatchProgress | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -55,6 +57,10 @@ class ProjectEnvironmentBackupBatch:
         if not isinstance(self.backup_check, Unset):
             backup_check = self.backup_check.to_dict()
 
+        progress: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.progress, Unset):
+            progress = self.progress.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -71,6 +77,8 @@ class ProjectEnvironmentBackupBatch:
             field_dict["finished_at"] = finished_at
         if backup_check is not UNSET:
             field_dict["backup_check"] = backup_check
+        if progress is not UNSET:
+            field_dict["progress"] = progress
 
         return field_dict
 
@@ -78,6 +86,7 @@ class ProjectEnvironmentBackupBatch:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.project_environment_backup_batch_item import ProjectEnvironmentBackupBatchItem
         from ..models.project_environment_backup_batch_plan import ProjectEnvironmentBackupBatchPlan
+        from ..models.project_environment_backup_batch_progress import ProjectEnvironmentBackupBatchProgress
         from ..models.project_environment_backup_check_response import ProjectEnvironmentBackupCheckResponse
 
         d = dict(src_dict)
@@ -110,6 +119,13 @@ class ProjectEnvironmentBackupBatch:
         else:
             backup_check = ProjectEnvironmentBackupCheckResponse.from_dict(_backup_check)
 
+        _progress = d.pop("progress", UNSET)
+        progress: ProjectEnvironmentBackupBatchProgress | Unset
+        if isinstance(_progress, Unset):
+            progress = UNSET
+        else:
+            progress = ProjectEnvironmentBackupBatchProgress.from_dict(_progress)
+
         project_environment_backup_batch = cls(
             plan=plan,
             state=state,
@@ -118,6 +134,7 @@ class ProjectEnvironmentBackupBatch:
             code=code,
             finished_at=finished_at,
             backup_check=backup_check,
+            progress=progress,
         )
 
         project_environment_backup_batch.additional_properties = d

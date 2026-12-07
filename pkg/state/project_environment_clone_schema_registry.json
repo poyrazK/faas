@@ -38,6 +38,18 @@
     "kind": "account_identity"
   },
   {
+    "table": "project_postgres_promotion_capture_decisions",
+    "columns": [
+      "capture_expires_at",
+      "code",
+      "environment_id",
+      "org_id",
+      "promotion_id",
+      "recorded_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "response_cache_check_grants",
     "columns": [
       "digest",
@@ -14128,12 +14140,20 @@
   },
   {
     "table": "object_lifecycle_multipart_releases",
-    "columns": ["released_part_bytes", "upload_id"],
+    "columns": [
+      "released_part_bytes",
+      "upload_id"
+    ],
     "kind": "operational"
   },
   {
     "table": "object_lifecycle_protection_deferrals",
-    "columns": ["deletion_id", "observed_at", "reason", "retain_until"],
+    "columns": [
+      "deletion_id",
+      "observed_at",
+      "reason",
+      "retain_until"
+    ],
     "kind": "operational"
   },
   {
@@ -18605,6 +18625,14 @@
     "columns": [
       "promotion_id",
       "payload"
+    ]
+  },
+  {
+    "table": "project_environment_promotion_schema_evidence",
+    "kind": "operational",
+    "columns": [
+      "payload",
+      "promotion_id"
     ]
   },
   {

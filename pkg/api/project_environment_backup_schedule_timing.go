@@ -15,13 +15,21 @@ const (
 // the current archive's saved-policy deadline. A start has no guarantee of
 // delivery or verification by the deadline.
 type ProjectEnvironmentBackupScheduleTiming struct {
-	Code                string                            `json:"code"`
-	FreshUntil          *time.Time                        `json:"fresh_until,omitempty"`
-	NextRunAt           *time.Time                        `json:"next_run_at,omitempty"`
-	SecondsBeforeExpiry *float64                          `json:"seconds_before_expiry,omitempty"`
-	VerifyAfterDelivery *bool                             `json:"verify_after_delivery,omitempty"`
-	ActiveRefreshID     string                            `json:"active_refresh_id,omitempty"`
-	FollowUp            *ProjectEnvironmentBackupFollowUp `json:"follow_up,omitempty"`
+	Code                string                                      `json:"code"`
+	FreshUntil          *time.Time                                  `json:"fresh_until,omitempty"`
+	NextRunAt           *time.Time                                  `json:"next_run_at,omitempty"`
+	SecondsBeforeExpiry *float64                                    `json:"seconds_before_expiry,omitempty"`
+	VerifyAfterDelivery *bool                                       `json:"verify_after_delivery,omitempty"`
+	ActiveRefreshID     string                                      `json:"active_refresh_id,omitempty"`
+	CompletionForecast  *ProjectEnvironmentBackupCompletionForecast `json:"completion_forecast,omitempty"`
+	FollowUp            *ProjectEnvironmentBackupFollowUp           `json:"follow_up,omitempty"`
+}
+
+// CanPlanAtRiskRefresh reports whether the schedule warning offers a preview
+// for the passing archive.
+func (d ProjectEnvironmentBackupDatabase) CanPlanAtRiskRefresh() bool {
+	timing := d.ScheduleTiming
+	return timing != nil && timing.FollowUp != nil && timing.FollowUp.Code == "plan_backup_refresh"
 }
 
 // BackupScheduleFollowUp addresses the active refresh or offers to preview an
@@ -29,9 +37,7 @@ type ProjectEnvironmentBackupScheduleTiming struct {
 func (r ProjectEnvironmentBackupCheckResponse) BackupScheduleFollowUp(row ProjectEnvironmentBackupDatabase, org string, canPlan bool) *ProjectEnvironmentBackupFollowUp {
 	timing := row.ScheduleTiming
 	databaseID := row.BackupCheck.DatabaseID
-	if timing == nil || !validEnvironmentBackupUUID(databaseID) ||
-		!ValidProjectSlug(r.ProjectSlug) || !ValidProjectEnvironmentSlug(r.Environment) ||
-		org != "" && ValidateOrgSlug(org) != "" {
+	if !r.validBackupFollowUpTarget(row, org) {
 		return nil
 	}
 	switch timing.Code {
@@ -45,6 +51,12 @@ func (r ProjectEnvironmentBackupCheckResponse) BackupScheduleFollowUp(row Projec
 		}
 	}
 	return nil
+}
+
+func (r ProjectEnvironmentBackupCheckResponse) validBackupFollowUpTarget(row ProjectEnvironmentBackupDatabase, org string) bool {
+	return row.ScheduleTiming != nil && validEnvironmentBackupUUID(row.BackupCheck.DatabaseID) &&
+		ValidProjectSlug(r.ProjectSlug) && ValidProjectEnvironmentSlug(r.Environment) &&
+		(org == "" || ValidateOrgSlug(org) == "")
 }
 
 // BackupScheduleTiming reports timing for a passing archive in the warning
@@ -106,6 +118,7 @@ func (d ProjectEnvironmentBackupDatabase) validBackupScheduleTiming(maxAge, warn
 	autoVerify := timing.VerifyAfterDelivery != nil && *timing.VerifyAfterDelivery
 	expected := d.BackupScheduleTiming(maxAge, warnBefore, timing.NextRunAt, autoVerify, timing.ActiveRefreshID)
 	return expected != nil && timing.Code == expected.Code &&
+		timing.validCompletionForecast(d.BackupCheck.EvaluatedAt) &&
 		sameBackupScheduleDeadline(timing.FreshUntil, expected.FreshUntil) &&
 		(timing.SecondsBeforeExpiry == nil && expected.SecondsBeforeExpiry == nil ||
 			timing.SecondsBeforeExpiry != nil && expected.SecondsBeforeExpiry != nil && *timing.SecondsBeforeExpiry == *expected.SecondsBeforeExpiry)

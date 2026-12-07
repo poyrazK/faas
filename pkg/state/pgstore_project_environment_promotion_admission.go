@@ -151,11 +151,27 @@ func (s *PgStore) DispatchProjectEnvironmentPromotion(ctx context.Context, accou
 		if counts.waitingReason() != "" {
 			return clonePromotionHealth(h), nil
 		}
-		if err = validateQueuedPromotionDB(ctx, tx, promotionFromHealthOwner(row)); err != nil {
+		p := promotionFromHealthOwner(row)
+		p.WriterEvidence, err = readPromotionWriterEvidence(ctx, tx, p)
+		if err != nil {
+			return nil, err
+		}
+		writer, err := queuedPromotionWriterCheck(ctx, p, token, generation)
+		if err != nil {
+			return nil, err
+		}
+		if err = validateQueuedPromotionDB(ctx, tx, p); err != nil {
 			if !queueIntentConflict(err) {
 				return nil, err
 			}
 			next = queuedPromotionDecision(h, "conflict", now)
+			if writer != nil {
+				conflict := writerSnapshotConflict(p.WriterEvidence.Receipt.Admission.Verdict, writer, now)
+				if err := savePromotionWriterDispatch(ctx, tx, id, conflict); err != nil {
+					return nil, err
+				}
+				next = queuedPromotionWriterConflict(h, now)
+			}
 		} else {
 			// Validation cannot extend either the queue wait or the claim ownership.
 			now = time.Now().UTC()
@@ -168,9 +184,43 @@ func (s *PgStore) DispatchProjectEnvironmentPromotion(ctx context.Context, accou
 				return nil, ErrConflict
 			}
 			if next.Generation == h.Generation {
-				next = startQueuedPromotion(h, now)
-				if err = q.AuthorizePromotionQueueDispatch(ctx, tx, sqlc.AuthorizePromotionQueueDispatchParams{PromotionID: id, Generation: generation, LeaseToken: token}); err != nil {
-					return nil, mapErr(err)
+				p.SchemaEvidence, err = readPromotionSchemaEvidence(ctx, tx, p)
+				if err != nil {
+					return nil, err
+				}
+				check, err := queuedPromotionSchemaCheck(ctx, p, token, generation)
+				if err != nil {
+					return nil, err
+				}
+				if check != nil {
+					if err := savePromotionSchemaDispatch(ctx, tx, id, *check); err != nil {
+						return nil, err
+					}
+				}
+				if err := savePromotionWriterDispatch(ctx, tx, id, writer); err != nil {
+					return nil, err
+				}
+				switch {
+				case writer != nil && writer.Verdict.Status != "passed" && !writer.Verdict.Retryable():
+					next = queuedPromotionWriterConflict(h, now)
+				case check != nil && check.Verdict.RequiresReview():
+					next = queuedPromotionSchemaConflict(h, now)
+				case (check != nil && check.Verdict.Status != "match") || (writer != nil && writer.Verdict.Status != "passed"):
+					// Unavailable evidence can be retried under a new lease.
+					if err := tx.Commit(ctx); err != nil {
+						return nil, mapErr(err)
+					}
+					return clonePromotionHealth(h), nil
+				default:
+					next = startQueuedPromotion(h, now)
+					if writer != nil {
+						if err = q.AuthorizePromotionWriterDispatch(ctx, tx, sqlc.AuthorizePromotionWriterDispatchParams{PromotionID: id, Generation: generation, LeaseToken: token}); err != nil {
+							return nil, mapErr(err)
+						}
+					}
+					if err = q.AuthorizePromotionQueueDispatch(ctx, tx, sqlc.AuthorizePromotionQueueDispatchParams{PromotionID: id, Generation: generation, LeaseToken: token}); err != nil {
+						return nil, mapErr(err)
+					}
 				}
 			}
 		}

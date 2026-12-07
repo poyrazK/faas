@@ -373,6 +373,37 @@ export class ManagedPostgresService {
     });
   }
   /**
+   * Read a bounded snapshot of public PostgreSQL schema metadata.
+   * Requires data:read (or admin) and MFA. Runs one fixed read-only
+   * catalog statement that returns relations, columns, primary keys,
+   * and indexes in the public schema. Reading may wake a suspended
+   * database and create or refresh its read-only query identity.
+   * Clients must treat truncated results as incomplete. The
+   * kind, relation, name, and definition columns identify each object.
+   * A schema row may appear in any position and confirms public exists.
+   * Cache-Control no-store.
+   *
+   * @returns ManagedPostgresQueryResponse Bounded schema catalog rows.
+   * @returns Problem Insufficient access, unavailable database, unsupported backend or rate limit.
+   * @throws ApiError
+   */
+  public static getManagedPostgresSchema({
+    id,
+  }: {
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+  }): CancelablePromise<ManagedPostgresQueryResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/postgres/databases/{id}/schema',
+      path: {
+        'id': id,
+      },
+    });
+  }
+  /**
    * Inspect public-schema metadata for a Data API connection.
    * Requires data:read (or admin) and MFA. Runs a fixed catalog-only
    * statement as the provider-managed read-only query identity, in a
@@ -1764,6 +1795,39 @@ export class ManagedPostgresService {
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
         409: `code: conflict`,
+      },
+    });
+  }
+  /**
+   * Read a bounded snapshot of an organization's public PostgreSQL schema.
+   * Requires data:read (or admin), MFA, and organization permission to
+   * bind the database. Returns the same fixed catalog rows and truncation
+   * signal as the personal schema endpoint. Reading may wake the database.
+   * Cache-Control no-store.
+   *
+   * @returns ManagedPostgresQueryResponse Bounded schema catalog rows.
+   * @returns Problem Insufficient access, unavailable database, unsupported backend or rate limit.
+   * @throws ApiError
+   */
+  public static getOrgManagedPostgresSchema({
+    organization,
+    id,
+  }: {
+    /**
+     * Slug of the organization that owns the native PostgreSQL resource.
+     */
+    organization: string,
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+  }): CancelablePromise<ManagedPostgresQueryResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/postgres/databases/{id}/schema',
+      path: {
+        'organization': organization,
+        'id': id,
       },
     });
   }

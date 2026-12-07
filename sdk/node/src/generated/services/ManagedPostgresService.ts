@@ -502,6 +502,37 @@ export class ManagedPostgresService {
     });
   }
   /**
+   * Read a bounded snapshot of public PostgreSQL schema metadata.
+   * Requires data:read (or admin) and MFA. Runs one fixed read-only
+   * catalog statement that returns relations, columns, primary keys,
+   * and indexes in the public schema. Reading may wake a suspended
+   * database and create or refresh its read-only query identity.
+   * Clients must treat truncated results as incomplete. The
+   * kind, relation, name, and definition columns identify each object.
+   * A schema row may appear in any position and confirms public exists.
+   * Cache-Control no-store.
+   *
+   * @returns ManagedPostgresQueryResponse Bounded schema catalog rows.
+   * @returns Problem Insufficient access, unavailable database, unsupported backend or rate limit.
+   * @throws ApiError
+   */
+  public static getManagedPostgresSchema({
+    id,
+  }: {
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+  }): CancelablePromise<ManagedPostgresQueryResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/postgres/databases/{id}/schema',
+      path: {
+        'id': id,
+      },
+    });
+  }
+  /**
    * Inspect public-schema metadata for a Data API connection.
    * Requires data:read (or admin) and MFA. Runs a fixed catalog-only
    * statement as the provider-managed read-only query identity, in a
@@ -1779,24 +1810,38 @@ export class ManagedPostgresService {
   }
   /**
    * Inspect native PostgreSQL client sessions
-   * Samples a running primary without waking a parked database. A cancel target identifies one currently tracked pooled query.
+   * Samples a running primary without waking a parked database. With pid, returns a targeted lookup and requires account-wide PostgreSQL read access. A cancel target identifies one currently tracked pooled query in the general list.
    * @returns ManagedPostgresSessions Session metadata and available cancel targets.
    * @returns Problem Access denied, database not found, or unsupported backend.
    * @throws ApiError
    */
   public static listManagedPostgresSessions({
     id,
+    pid,
+    backendStart,
   }: {
     /**
      * Opaque Gregale managed PostgreSQL resource identifier.
      */
     id: string,
+    /**
+     * Select one PostgreSQL process ID.
+     */
+    pid?: number,
+    /**
+     * Expected session start time. Requires pid.
+     */
+    backendStart?: string,
   }): CancelablePromise<ManagedPostgresSessions | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/postgres/databases/{id}/sessions',
       path: {
         'id': id,
+      },
+      query: {
+        'pid': pid,
+        'backend_start': backendStart,
       },
     });
   }
@@ -1886,16 +1931,19 @@ export class ManagedPostgresService {
    */
   public static getManagedPostgresErrorHistory({
     id,
-    sinceSeconds = 3600,
+    sinceSeconds,
     sqlstate,
     limit = 40,
+    from,
+    until,
+    binding,
   }: {
     /**
      * Opaque Gregale managed PostgreSQL resource identifier.
      */
     id: string,
     /**
-     * Time range in seconds to include in the pooled error history.
+     * Relative lookback in seconds (defaults to 3600). Use from and until for an exact window.
      */
     sinceSeconds?: number,
     /**
@@ -1906,8 +1954,20 @@ export class ManagedPostgresService {
      * Maximum number of matching pooled errors.
      */
     limit?: number,
+    /**
+     * Inclusive exact window start. Supply with until and omit since_seconds.
+     */
+    from?: string,
+    /**
+     * Exclusive exact window end, up to 24 hours after from.
+     */
+    until?: string,
+    /**
+     * Binding UUID or unattributed for events without a recorded binding. Requires from and until.
+     */
+    binding?: string,
   }): CancelablePromise<ManagedPostgresErrorHistory | Problem> {
-    return __request(this?.clientConfig ?? OpenAPI, {
+    return __request(OpenAPI, {
       method: 'GET',
       url: '/v1/postgres/databases/{id}/errors',
       path: {
@@ -1917,6 +1977,9 @@ export class ManagedPostgresService {
         'since_seconds': sinceSeconds,
         'sqlstate': sqlstate,
         'limit': limit,
+        'from': from,
+        'until': until,
+        'binding': binding,
       },
     });
   }
@@ -1956,18 +2019,28 @@ export class ManagedPostgresService {
    */
   public static getManagedPostgresQueryInsights({
     id,
-    sinceSeconds = 3600,
+    sinceSeconds,
+    from,
+    to,
   }: {
     /**
      * Opaque Gregale managed PostgreSQL resource identifier.
      */
     id: string,
     /**
-     * Time range in seconds to include in the statement statistics.
+     * Relative lookback in seconds. The server uses 3600 when the request has no window.
      */
     sinceSeconds?: number,
+    /**
+     * Start of a fixed window within the last 24 hours. Requires to and excludes since_seconds.
+     */
+    from?: string,
+    /**
+     * End of the fixed window. Requires from, and must fall between from and the current time.
+     */
+    to?: string,
   }): CancelablePromise<ManagedPostgresQueryInsights | Problem> {
-    return __request(this?.clientConfig ?? OpenAPI, {
+    return __request(OpenAPI, {
       method: 'GET',
       url: '/v1/postgres/databases/{id}/query-insights',
       path: {
@@ -1975,6 +2048,8 @@ export class ManagedPostgresService {
       },
       query: {
         'since_seconds': sinceSeconds,
+        'from': from,
+        'to': to,
       },
     });
   }
@@ -2007,7 +2082,7 @@ export class ManagedPostgresService {
   }
   /**
    * Diagnose a native PostgreSQL primary
-   * Reads one bounded activity sample from the running primary. A parked database stays asleep and reports its state.
+   * Reads one bounded activity sample from the running primary. A parked database stays asleep and reports its state. Requires account-wide PostgreSQL read access.
    * @returns ManagedPostgresDiagnostics Primary activity or its current sample availability.
    * @returns Problem Access denied, database not found, or unsupported backend.
    * @throws ApiError
@@ -4787,7 +4862,7 @@ export class ManagedPostgresService {
   }
   /**
    * Inspect native PostgreSQL client sessions for the organization.
-   * On the organization's database, samples a running primary without waking a parked database. A cancel target identifies one currently tracked pooled query.
+   * On the organization's database, samples a running primary without waking a parked database. With pid, returns a targeted lookup and requires account-wide PostgreSQL read access. A cancel target identifies one currently tracked pooled query in the general list.
    * @returns ManagedPostgresSessions Session metadata and available cancel targets.
    * @returns Problem Access denied, database not found, or unsupported backend.
    * @throws ApiError
@@ -4795,6 +4870,8 @@ export class ManagedPostgresService {
   public static listOrgManagedPostgresSessions({
     organization,
     id,
+    pid,
+    backendStart,
   }: {
     /**
      * Slug of the organization that owns the native PostgreSQL resource.
@@ -4804,6 +4881,14 @@ export class ManagedPostgresService {
      * Opaque Gregale managed PostgreSQL resource identifier.
      */
     id: string,
+    /**
+     * Select one PostgreSQL process ID.
+     */
+    pid?: number,
+    /**
+     * Expected session start time. Requires pid.
+     */
+    backendStart?: string,
   }): CancelablePromise<ManagedPostgresSessions | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -4811,6 +4896,10 @@ export class ManagedPostgresService {
       path: {
         'organization': organization,
         'id': id,
+      },
+      query: {
+        'pid': pid,
+        'backend_start': backendStart,
       },
     });
   }
@@ -4919,9 +5008,12 @@ export class ManagedPostgresService {
   public static getOrgManagedPostgresErrorHistory({
     organization,
     id,
-    sinceSeconds = 3600,
+    sinceSeconds,
     sqlstate,
     limit = 40,
+    from,
+    until,
+    binding,
   }: {
     /**
      * Organization that owns the database.
@@ -4932,7 +5024,7 @@ export class ManagedPostgresService {
      */
     id: string,
     /**
-     * Time range in seconds to include in the pooled error history.
+     * Relative lookback in seconds (defaults to 3600). Use from and until for an exact window.
      */
     sinceSeconds?: number,
     /**
@@ -4943,8 +5035,20 @@ export class ManagedPostgresService {
      * Maximum number of matching pooled errors.
      */
     limit?: number,
+    /**
+     * Inclusive exact window start. Supply with until and omit since_seconds.
+     */
+    from?: string,
+    /**
+     * Exclusive exact window end, up to 24 hours after from.
+     */
+    until?: string,
+    /**
+     * Binding UUID or unattributed for events without a recorded binding. Requires from and until.
+     */
+    binding?: string,
   }): CancelablePromise<ManagedPostgresErrorHistory | Problem> {
-    return __request(this?.clientConfig ?? OpenAPI, {
+    return __request(OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{organization}/postgres/databases/{id}/errors',
       path: {
@@ -4955,6 +5059,9 @@ export class ManagedPostgresService {
         'since_seconds': sinceSeconds,
         'sqlstate': sqlstate,
         'limit': limit,
+        'from': from,
+        'until': until,
+        'binding': binding,
       },
     });
   }
@@ -4992,6 +5099,39 @@ export class ManagedPostgresService {
     });
   }
   /**
+   * Read a bounded snapshot of an organization's public PostgreSQL schema.
+   * Requires data:read (or admin), MFA, and organization permission to
+   * bind the database. Returns the same fixed catalog rows and truncation
+   * signal as the personal schema endpoint. Reading may wake the database.
+   * Cache-Control no-store.
+   *
+   * @returns ManagedPostgresQueryResponse Bounded schema catalog rows.
+   * @returns Problem Insufficient access, unavailable database, unsupported backend or rate limit.
+   * @throws ApiError
+   */
+  public static getOrgManagedPostgresSchema({
+    organization,
+    id,
+  }: {
+    /**
+     * Slug of the organization that owns the native PostgreSQL resource.
+     */
+    organization: string,
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+  }): CancelablePromise<ManagedPostgresQueryResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/postgres/databases/{id}/schema',
+      path: {
+        'organization': organization,
+        'id': id,
+      },
+    });
+  }
+  /**
    * Rank statements by execution time over an observed window for the organization.
    * On the organization's database, reads stored numeric statement statistics for a single-zone native PostgreSQL database without waking it.
    * @returns ManagedPostgresQueryInsights Query statistics and observation coverage.
@@ -5001,7 +5141,9 @@ export class ManagedPostgresService {
   public static getOrgManagedPostgresQueryInsights({
     organization,
     id,
-    sinceSeconds = 3600,
+    sinceSeconds,
+    from,
+    to,
   }: {
     /**
      * Slug of the organization that owns the native PostgreSQL resource.
@@ -5012,11 +5154,19 @@ export class ManagedPostgresService {
      */
     id: string,
     /**
-     * Time range in seconds to include in the statement statistics.
+     * Relative lookback in seconds. The server uses 3600 when the request has no window.
      */
     sinceSeconds?: number,
+    /**
+     * Start of a fixed window within the last 24 hours. Requires to and excludes since_seconds.
+     */
+    from?: string,
+    /**
+     * End of the fixed window. Requires from, and must fall between from and the current time.
+     */
+    to?: string,
   }): CancelablePromise<ManagedPostgresQueryInsights | Problem> {
-    return __request(this?.clientConfig ?? OpenAPI, {
+    return __request(OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{organization}/postgres/databases/{id}/query-insights',
       path: {
@@ -5025,6 +5175,8 @@ export class ManagedPostgresService {
       },
       query: {
         'since_seconds': sinceSeconds,
+        'from': from,
+        'to': to,
       },
     });
   }
@@ -5063,7 +5215,7 @@ export class ManagedPostgresService {
   }
   /**
    * Diagnose a native PostgreSQL primary for the organization.
-   * On the organization's database, reads one bounded activity sample from the running primary. A parked database stays asleep and reports its state.
+   * On the organization's database, reads one bounded activity sample from the running primary. A parked database stays asleep and reports its state. Requires account-wide PostgreSQL read access.
    * @returns ManagedPostgresDiagnostics Primary activity or its current sample availability.
    * @returns Problem Access denied, database not found, or unsupported backend.
    * @throws ApiError

@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { ProjectEnvironmentBackupBatchItem } from './ProjectEnvironmentBackupBatchItem.js';
 import type { ProjectEnvironmentBackupBatchPlan } from './ProjectEnvironmentBackupBatchPlan.js';
+import type { ProjectEnvironmentBackupBatchProgress } from './ProjectEnvironmentBackupBatchProgress.js';
 import type { ProjectEnvironmentBackupCheckResponse } from './ProjectEnvironmentBackupCheckResponse.js';
 export type ProjectEnvironmentBackupBatch = {
   plan: ProjectEnvironmentBackupBatchPlan;
@@ -13,5 +14,6 @@ export type ProjectEnvironmentBackupBatch = {
   finished_at?: string;
   items: Array<ProjectEnvironmentBackupBatchItem>;
   backup_check?: ProjectEnvironmentBackupCheckResponse;
+  progress?: ProjectEnvironmentBackupBatchProgress;
 };
 

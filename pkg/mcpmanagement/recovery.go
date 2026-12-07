@@ -36,13 +36,14 @@ func recoveryForError(p ToolError) Recovery {
 		action = "replan"
 	case p.Code == "quota_exhausted":
 		action = "inspect"
-	case p.Status == http.StatusUnauthorized || p.Status == http.StatusForbidden:
+	case p.Status == http.StatusUnauthorized || p.Status == http.StatusForbidden || p.Code == api.CodePromotionPostgresWriterAccessRequired ||
+		p.Code == codePromotionPostgresSchemaAccess:
 		action = "request_access"
 	case p.Code == "writes_disabled" || p.Code == "tool_build_access_denied" || p.Code == "job_access_denied" || p.Code == "capability_required" || p.Code == "approval_required" || p.Code == "account_changed" ||
 		p.Code == "app_access_denied" || p.Code == "environment_access_denied" || p.Code == "request_access_denied":
 		action = "request_access"
 	case p.Code == api.CodeEnvBatchRevisionConflict || p.Code == "plan_stale" || p.Code == "plan_expired" ||
-		p.Code == "invalid_plan":
+		p.Code == "invalid_plan" || p.Code == api.CodePromotionPostgresSchemaNeedsReview:
 		action = "replan"
 	}
 	return Recovery{Action: action}
@@ -271,6 +272,18 @@ func (m *management) toolErrorForCall(name string, args any, err error) *mcp.Cal
 	_ = json.Unmarshal(raw, &lookup)
 	if name == "gregale_apply_environment_promotion" && lookup.PlanID != "" {
 		switch p.Code {
+		case api.CodePromotionPostgresWriterUnavailable, api.CodePromotionPostgresSchemaUnavailable:
+			p.Outcome = "refused"
+			p.Recovery = m.recoveryTool(Recovery{Action: "retry_same_plan", AfterSeconds: p.RetryAfterSeconds}, name, retryPlanArguments(lookup.PlanID, name))
+			return errorResult(p)
+		case api.CodePromotionPostgresSchemaNeedsReview:
+			p.Outcome = "refused"
+			p.Recovery = m.promotionSchemaReviewRecovery(lookup.PlanID)
+			return errorResult(p)
+		case api.CodePromotionPostgresWriterNeedsReview:
+			p.Outcome = "refused"
+			p.Recovery = m.recoveryTool(Recovery{Action: "replan"}, "gregale_plan_environment_promotion", nil)
+			return errorResult(p)
 		case api.CodePromotionBackupRequired, api.CodePromotionBackupUnavailable:
 			var apiErr *api.APIError
 			if errors.As(err, &apiErr) {
@@ -278,6 +291,11 @@ func (m *management) toolErrorForCall(name string, args any, err error) *mcp.Cal
 			}
 			p.Outcome = "refused"
 			p.Recovery = m.recoveryTool(Recovery{Action: "retry_same_plan", AfterSeconds: p.RetryAfterSeconds}, name, retryPlanArguments(lookup.PlanID, name))
+			if plan, found := m.promotionBackupHandoffPlan(lookup.PlanID); found && plan.result == nil &&
+				plan.backupRefusal == p.Code && plan.PromotionBackupPolicy != nil && m.toolNames[projectBackupScheduleIssuesTool] {
+				p.Recovery = m.recoveryTool(Recovery{Action: "inspect"}, projectBackupScheduleIssuesTool,
+					map[string]any{"project": plan.Project, "promotion_plan_id": plan.ID})
+			}
 			return errorResult(p)
 		case api.CodePromotionBackupPolicyChanged:
 			p.Outcome = "refused"

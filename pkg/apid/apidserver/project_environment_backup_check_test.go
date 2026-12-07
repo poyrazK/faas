@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -264,8 +265,265 @@ func TestProjectEnvironmentBackupCheckHTTP(t *testing.T) {
 	}
 	setScheduleStart(deadline.Add(-15 * time.Minute))
 	if timing := scheduleTiming(read(endpoint, "ready", "policy")); timing == nil || timing.Code != api.BackupScheduleManualVerification ||
-		timing.SecondsBeforeExpiry == nil || *timing.SecondsBeforeExpiry != 900 || timing.FollowUp != nil {
+		timing.SecondsBeforeExpiry == nil || *timing.SecondsBeforeExpiry != 900 || timing.FollowUp != nil ||
+		timing.CompletionForecast == nil || timing.CompletionForecast.Reason != api.BackupCompletionManual {
 		t.Fatalf("positive headroom with manual verification: %+v", timing)
+	}
+	pool := *e.Pool()
+	var scheduleConfiguration string
+	if err := pool.QueryRow(ctx, `UPDATE native_postgres_backup_schedules SET verification_policy_subject=owner_id WHERE database_id=$1
+		RETURNING configuration_id::text`, archiveDB.ID).Scan(&scheduleConfiguration); err != nil {
+		t.Fatal(err)
+	}
+	estimate := func(report api.ProjectEnvironmentBackupCheckResponse, status, reason string, count int) *api.ProjectEnvironmentBackupScheduleTiming {
+		t.Helper()
+		timing := scheduleTiming(report)
+		if timing == nil || timing.CompletionForecast == nil || timing.CompletionForecast.Status != status ||
+			timing.CompletionForecast.Reason != reason || timing.CompletionForecast.SampleCount != count {
+			t.Fatalf("expected %s/%s with %d samples: %+v", status, reason, count, timing)
+		}
+		return timing
+	}
+	estimate(read(endpoint, "ready", "policy"), "unknown", api.BackupCompletionInsufficient, 0)
+	const schedulePreviewEndpoint = environment + "/backup-schedule-preview"
+	readSchedulePreview := func(database string, at time.Time) api.ProjectEnvironmentBackupSchedulePreview {
+		t.Helper()
+		rec := e.Do(t, http.MethodGet, schedulePreviewEndpoint+"?database="+database+"&daily_at_utc="+at.Format("15:04"), nil,
+			map[string]string{"Authorization": "Bearer " + readerToken})
+		var preview api.ProjectEnvironmentBackupSchedulePreview
+		if err := json.Unmarshal(rec.Body.Bytes(), &preview); rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" || err != nil {
+			t.Fatalf("schedule preview: %d %s (%v)", rec.Code, rec.Body, err)
+		}
+		return preview
+	}
+	earlierStart := deadline.Add(-42 * time.Minute).Truncate(time.Minute)
+	if preview := readSchedulePreview(archiveDB.Name, earlierStart); preview.CompletionForecast == nil ||
+		preview.CompletionForecast.Reason != api.BackupCompletionInsufficient || preview.CompletionSecondsBeforeExpiry != nil {
+		t.Fatalf("preview with insufficient history: %+v", preview)
+	}
+	alertID := uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO project_environment_backup_alerts
+		(id,environment_id,org_id,policy_revision,warn_before_seconds,database_id,archive_id,stage,opened_at,available_at)
+		SELECT $1,e.id,p.org_id,e.promotion_backup_policy_revision,e.promotion_backup_warn_before_seconds,
+			$2,$3,'warning',now(),now()
+		FROM project_environments e JOIN projects p ON p.id=e.project_id WHERE e.id=$4`,
+		alertID, archiveDB.ID, insideWindow.ActiveAlert.Databases[0].ArchiveID, insideWindow.EnvironmentID); err != nil {
+		t.Fatal(err)
+	}
+	readForecastAlert := func(headers map[string]string) api.ProjectEnvironmentBackupAlertForecast {
+		t.Helper()
+		rec := e.Do(t, http.MethodGet, "/v1/projects/environments/backup-alerts", nil, headers)
+		var page api.ProjectEnvironmentBackupAlertPage
+		if err := json.Unmarshal(rec.Body.Bytes(), &page); rec.Code != http.StatusOK || err != nil || !page.CoverageComplete || len(page.Items) != 1 {
+			t.Fatalf("forecast alert page: %d %s (%v)", rec.Code, rec.Body, err)
+		}
+		item := page.Items[0]
+		if item.Status != "warning" || item.FollowUp.Code != "check_environment_backups" || len(item.CompletionForecasts) != 1 {
+			t.Fatalf("missing warning, forecast, or check fallback: %+v", item)
+		}
+		row := item.CompletionForecasts[0]
+		if row.DatabaseID != archiveDB.ID || row.DatabaseName != archiveDB.Name || !row.FreshUntil.Equal(deadline) {
+			t.Fatalf("forecast does not identify the expiring database: %+v", row)
+		}
+		return row
+	}
+	if row := readForecastAlert(nil); row.Forecast.Status != "unknown" || row.Forecast.Reason != api.BackupCompletionInsufficient || row.Forecast.FollowUp != nil {
+		t.Fatalf("unknown alert forecast lost its reason or offered a preview: %+v", row.Forecast)
+	}
+	// Seed three comparable automatic passes and evidence from unrelated or
+	// unsuccessful runs. The active archive receipt remains the newest.
+	if _, err := pool.Exec(ctx, `INSERT INTO native_postgres_backup_verifications
+		(database_id,id,owner_id,org_id,policy_subject,bucket_account_id,bucket_app_id,bucket_id,archive_key,
+		 manifest_sha256,delivered_at,created_at,state,checked_at,finished_at,scheduled_at,schedule_configuration_id)
+		SELECT s.database_id, gen_random_uuid(), s.owner_id, s.org_id, s.verification_policy_subject, s.bucket_account_id, s.bucket_app_id, s.bucket_id,
+		       format('postgres-backups/%s/2026-12-01/%s.dump', s.database_id, gen_random_uuid()), repeat('a',64),
+		       $2::timestamptz+interval '5 minutes', $2::timestamptz+interval '6 minutes', sample.state,
+		       $2::timestamptz+interval '7 minutes', $2::timestamptz+make_interval(mins=>sample.minutes), $2,
+		       CASE sample.kind WHEN 'manual' THEN NULL WHEN 'different_config' THEN gen_random_uuid() ELSE s.configuration_id END
+		FROM native_postgres_backup_schedules s
+		CROSS JOIN (VALUES (25,'passed','compatible'), (32,'passed','compatible'), (40,'passed','compatible'),
+			(90,'passed','different_config'), (90,'passed','manual'), (90,'failed','compatible')) sample(minutes,state,kind)
+		WHERE s.database_id=$1`, archiveDB.ID, clock.Add(-72*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	readScheduleRow := func() string {
+		t.Helper()
+		var snapshot string
+		if err := pool.QueryRow(ctx, "SELECT to_jsonb(s)::text FROM native_postgres_backup_schedules s WHERE database_id=$1", archiveDB.ID).Scan(&snapshot); err != nil {
+			t.Fatal(err)
+		}
+		return snapshot
+	}
+	scheduleBeforePreview := readScheduleRow()
+	if _, err := pool.Exec(ctx, "UPDATE project_environments SET promotion_backup_warn_before_seconds=0 WHERE id=$1", insideWindow.EnvironmentID); err != nil {
+		t.Fatal(err)
+	}
+	earlier := readSchedulePreview(archiveDB.Name, earlierStart)
+	if earlier.DatabaseID != archiveDB.ID || earlier.DatabaseName != archiveDB.Name || earlier.ProjectID != project.ID ||
+		earlier.EnvironmentID != insideWindow.EnvironmentID || earlier.PolicyRevision != originalPolicy.Revision ||
+		earlier.ForecastBasis != api.BackupForecastCurrentScheduleHistory || earlier.BackupStatus != "passed" ||
+		!earlier.CurrentNextRunAt.Equal(deadline.Add(-15*time.Minute)) || !earlier.ProposedNextRunAt.Equal(earlierStart) ||
+		earlier.FreshUntil == nil || !earlier.FreshUntil.Equal(deadline) ||
+		earlier.StartSecondsBeforeExpiry == nil || *earlier.StartSecondsBeforeExpiry != deadline.Sub(earlierStart).Seconds() {
+		t.Fatalf("preview lost schedule, identity, or policy evidence: %+v", earlier)
+	}
+	f := earlier.CompletionForecast
+	if f == nil || f.Status != "estimated" || f.Reason != api.BackupCompletionBeforeExpiry || f.SampleCount != 3 ||
+		f.EarliestCompletionAt == nil || !f.EarliestCompletionAt.Equal(earlierStart.Add(25*time.Minute)) ||
+		f.LatestCompletionAt == nil || !f.LatestCompletionAt.Equal(earlierStart.Add(40*time.Minute)) || f.FollowUp != nil ||
+		earlier.CompletionSecondsBeforeExpiry == nil || *earlier.CompletionSecondsBeforeExpiry != deadline.Sub(earlierStart.Add(40*time.Minute)).Seconds() {
+		t.Fatalf("preview did not compare the proposed start using current schedule history: %+v, forecast=%+v", earlier, f)
+	}
+	later := readSchedulePreview(archiveDB.ID, deadline.Add(time.Minute).Truncate(time.Minute))
+	if later.StartSecondsBeforeExpiry == nil || *later.StartSecondsBeforeExpiry >= 0 ||
+		later.CompletionForecast == nil || later.CompletionForecast.Reason != api.BackupCompletionAfterExpiry {
+		t.Fatalf("preview lost the risk of a schedule starting after expiry: %+v", later)
+	}
+	for _, ref := range []string{otherDB.ID, otherDB.Name} {
+		if rec := e.Do(t, http.MethodGet, schedulePreviewEndpoint+"?database="+ref+"&daily_at_utc=02:00", nil, nil); rec.Code != http.StatusNotFound {
+			t.Fatalf("preview accepted a database outside the environment: %d %s", rec.Code, rec.Body)
+		}
+	}
+	if rec := e.Do(t, http.MethodGet, schedulePreviewEndpoint+"?database="+archiveDB.Name+"&daily_at_utc=2:00", nil, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("preview accepted a malformed UTC time: %d %s", rec.Code, rec.Body)
+	}
+	if after := readScheduleRow(); after != scheduleBeforePreview {
+		t.Fatal("read-only previews changed the persisted backup schedule")
+	}
+	if _, err := pool.Exec(ctx, "UPDATE project_environments SET promotion_backup_warn_before_seconds=$2 WHERE id=$1", insideWindow.EnvironmentID, warningWindow); err != nil {
+		t.Fatal(err)
+	}
+	impactEnvironments := map[string]state.ProjectEnvironment{}
+	for _, name := range []string{"tight", "trial", "scratch"} {
+		env, err := store.CreateProjectEnvironment(ctx, state.ProjectEnvironment{
+			AccountID: acct.ID, ProjectID: project.ID, Slug: name, Protected: name != "scratch",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		impactEnvironments[name] = env
+		bind(app.ID, archiveDB.ID, name)
+	}
+	tightMaxAge := int64((23*time.Hour + 55*time.Minute).Seconds())
+	if rec := e.Do(t, http.MethodPatch, "/v1/projects/shop/environments/tight", api.UpdateProjectEnvironmentRequest{PromotionBackupMaxAgeSeconds: &tightMaxAge}, nil); rec.Code != http.StatusOK {
+		t.Fatalf("tight environment policy: %d %s", rec.Code, rec.Body)
+	}
+	readImpact := func(selector string) api.ProjectBackupScheduleImpact {
+		t.Helper()
+		path := "/v1/projects/shop/backup-schedule-impact?database=" + archiveDB.ID + "&daily_at_utc=" + earlierStart.Format("15:04")
+		if selector != "" {
+			path += "&environment_id=" + selector
+		}
+		rec := e.Do(t, http.MethodGet, path, nil, map[string]string{"Authorization": "Bearer " + readerToken})
+		var impact api.ProjectBackupScheduleImpact
+		if err := json.Unmarshal(rec.Body.Bytes(), &impact); rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" || err != nil {
+			t.Fatalf("project schedule impact: %d %s (%v)", rec.Code, rec.Body, err)
+		}
+		return impact
+	}
+	impact := readImpact("")
+	if impact.ProjectID != project.ID || impact.DatabaseID != archiveDB.ID || impact.Scope != api.BackupScheduleImpactProjectScope ||
+		!impact.CoverageComplete || impact.Status != "at_risk" || !impact.ProposedNextRunAt.Equal(earlierStart) ||
+		len(impact.Environments) != 3 || impact.EvaluatedEnvironmentCount <= len(impact.Environments) ||
+		impact.LimitingEnvironmentID != impactEnvironments["tight"].ID || impact.MinimumCompletionSecondsBeforeExpiry == nil ||
+		*impact.MinimumCompletionSecondsBeforeExpiry != deadline.Add(-5*time.Minute).Sub(earlierStart.Add(40*time.Minute)).Seconds() {
+		t.Fatalf("impact did not locate the strictest affected policy: %+v", impact)
+	}
+	wantRisks := map[string]string{"staging": api.BackupCompletionBeforeExpiry, "tight": api.BackupCompletionMayMiss, "trial": "backup_policy_disabled"}
+	for _, row := range impact.Environments {
+		if row.Reason != wantRisks[row.Environment] || len(row.Workloads) == 0 {
+			t.Fatalf("wrong environment risk or missing scope: %+v", row)
+		}
+		if row.Environment != "trial" && (row.PolicyRevision <= 0 || row.CompletionForecast == nil || row.CompletionForecast.SampleCount != 3) {
+			t.Fatalf("impact row lost policy or forecast evidence: %+v", row)
+		}
+	}
+	selected := readImpact(insideWindow.EnvironmentID)
+	if selected.Scope != api.BackupScheduleImpactSelectedScope || !selected.CoverageComplete || selected.Status != "before_expiry" ||
+		selected.EvaluatedEnvironmentCount != 1 || len(selected.Environments) != 1 ||
+		selected.LimitingEnvironmentID != insideWindow.EnvironmentID {
+		t.Fatalf("environment selector escaped its scope: %+v", selected)
+	}
+	unknown := readImpact(impactEnvironments["trial"].ID)
+	if unknown.Status != "unknown" || !unknown.CoverageComplete || unknown.LimitingEnvironmentID != "" ||
+		len(unknown.Environments) != 1 || unknown.Environments[0].Reason != "backup_policy_disabled" {
+		t.Fatalf("disabled policy received a false timing verdict: %+v", unknown)
+	}
+	window := earlierStart.Format("15:04") + "-" + earlierStart.Add(30*time.Minute).Format("15:04")
+	recommendations := func(ids ...string) api.ProjectBackupScheduleRecommendations {
+		t.Helper()
+		query := url.Values{"database": {archiveDB.ID}, "window_utc": {window}, "minimum_headroom_seconds": {"60"}, "environment_id": ids}
+		path := "/v1/projects/shop/backup-schedule-recommendations?" + query.Encode()
+		rec := e.Do(t, http.MethodGet, path, nil, map[string]string{"Authorization": "Bearer " + readerToken})
+		var result api.ProjectBackupScheduleRecommendations
+		if err := json.Unmarshal(rec.Body.Bytes(), &result); rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" || err != nil {
+			t.Fatalf("project schedule recommendations: %d %s (%v)", rec.Code, rec.Body, err)
+		}
+		return result
+	}
+	choice := recommendations(insideWindow.EnvironmentID)
+	if choice.Status != "recommended" || choice.RecommendedDailyAtUTC != earlierStart.Format("15:04") ||
+		choice.Impact.Scope != api.BackupScheduleImpactSelectedScope || choice.Impact.LimitingEnvironmentID != insideWindow.EnvironmentID ||
+		len(choice.Candidates) != 2 || choice.Candidates[0].Status != "fits" || choice.Candidates[1].Status != "at_risk" ||
+		!choice.Candidates[1].ProposedNextRunAt.Equal(earlierStart.Add(30*time.Minute)) {
+		t.Fatalf("recommendations lost the fitting start or the later risk: %+v", choice)
+	}
+	uncertain := recommendations(insideWindow.EnvironmentID, impactEnvironments["trial"].ID)
+	if uncertain.Status != "evidence_incomplete" || uncertain.RecommendedDailyAtUTC != "" ||
+		!uncertain.Impact.CoverageComplete || len(uncertain.Candidates) != 2 || uncertain.Candidates[0].Status != "unknown" {
+		t.Fatalf("unknown backup policy evidence produced a recommendation: %+v", uncertain)
+	}
+	noFit := recommendations()
+	if noFit.Status != "no_matching_time" || noFit.RecommendedDailyAtUTC != "" ||
+		noFit.Impact.Scope != api.BackupScheduleImpactProjectScope || noFit.Impact.LimitingEnvironmentID != impactEnvironments["tight"].ID {
+		t.Fatalf("project recommendations missed a tighter protected environment: %+v", noFit)
+	}
+	if after := readScheduleRow(); after != scheduleBeforePreview {
+		t.Fatal("schedule impact or recommendations changed the persisted schedule")
+	}
+	lateReport := read(endpoint, "ready", "policy")
+	lateTiming := estimate(lateReport, "estimated", api.BackupCompletionAfterExpiry, 3)
+	forecast := lateTiming.CompletionForecast
+	if forecast.EarliestCompletionAt == nil || !forecast.EarliestCompletionAt.Equal(deadline.Add(10*time.Minute)) ||
+		forecast.LatestCompletionAt == nil || !forecast.LatestCompletionAt.Equal(deadline.Add(25*time.Minute)) ||
+		forecast.FollowUp == nil || !slices.Equal(forecast.FollowUp.CommandArgs, earlyRefresh.CommandArgs) || lateTiming.FollowUp != nil ||
+		lateReport.ProactiveBatchFollowUp != nil {
+		t.Fatalf("late completion needs a single database preview: %+v, forecast=%+v", lateTiming, forecast)
+	}
+	if row := readForecastAlert(nil); row.Forecast.Status != "estimated" || row.Forecast.Reason != api.BackupCompletionAfterExpiry ||
+		row.Forecast.SampleCount != 3 || row.Forecast.FollowUp == nil || !slices.Equal(row.Forecast.FollowUp.CommandArgs, earlyRefresh.CommandArgs) {
+		t.Fatalf("alert lost the estimate or the exact refresh preview: %+v", row.Forecast)
+	}
+	if row := readForecastAlert(map[string]string{"Authorization": "Bearer " + readerToken}); row.Forecast.Reason != api.BackupCompletionAfterExpiry || row.Forecast.FollowUp != nil {
+		t.Fatalf("read-only alert lost the estimate or exposed a privileged preview: %+v", row.Forecast)
+	}
+	if _, err := pool.Exec(ctx, "DELETE FROM project_environment_backup_alerts WHERE id=$1", alertID); err != nil {
+		t.Fatal(err)
+	}
+	reader = e.Do(t, http.MethodGet, endpoint, nil, map[string]string{"Authorization": "Bearer " + readerToken})
+	if err := json.Unmarshal(reader.Body.Bytes(), &readOnly); reader.Code != http.StatusOK || err != nil ||
+		estimate(readOnly, "estimated", api.BackupCompletionAfterExpiry, 3).CompletionForecast.FollowUp != nil {
+		t.Fatalf("read-only forecast offered a privileged preview: %d %s (%v)", reader.Code, reader.Body, err)
+	}
+	setScheduleStart(deadline.Add(-30 * time.Minute))
+	if timing := estimate(read(endpoint, "ready", "policy"), "estimated", api.BackupCompletionMayMiss, 3); timing.CompletionForecast.FollowUp == nil {
+		t.Fatalf("overlapping range did not offer a preview: %+v", timing)
+	}
+	setScheduleStart(deadline.Add(-42 * time.Minute))
+	if timing := estimate(read(endpoint, "ready", "policy"), "estimated", api.BackupCompletionBeforeExpiry, 3); timing.CompletionForecast.FollowUp != nil {
+		t.Fatalf("estimated completion before expiry offered a preview: %+v", timing)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE native_postgres_backup_schedules SET retry_at=next_run_at+interval '1 minute' WHERE database_id=$1`, archiveDB.ID); err != nil {
+		t.Fatal(err)
+	}
+	estimate(read(endpoint, "ready", "policy"), "unknown", api.BackupCompletionStartUnknown, 0)
+	setScheduleStart(deadline.Add(-42 * time.Minute))
+	if _, err := pool.Exec(ctx, `UPDATE native_postgres_backup_schedules SET configuration_id=gen_random_uuid() WHERE database_id=$1`, archiveDB.ID); err != nil {
+		t.Fatal(err)
+	}
+	estimate(read(endpoint, "ready", "policy"), "unknown", api.BackupCompletionInsufficient, 0)
+	if _, err := pool.Exec(ctx, `UPDATE native_postgres_backup_schedules SET verification_policy_subject='' WHERE database_id=$1`, archiveDB.ID); err != nil {
+		t.Fatal(err)
 	}
 	setScheduleStart(nextRun)
 	activeRefresh, previousRefresh := uuid.NewString(), uuid.NewString()
@@ -321,6 +579,11 @@ func TestProjectEnvironmentBackupCheckHTTP(t *testing.T) {
 		return version
 	}
 	beforeSweep := environmentVersion()
+	if _, err := pool.Exec(ctx, `UPDATE native_postgres_backup_schedules
+		SET verification_policy_subject=owner_id, configuration_id=$2 WHERE database_id=$1`, archiveDB.ID, scheduleConfiguration); err != nil {
+		t.Fatal(err)
+	}
+	setScheduleStart(deadline.Add(-15 * time.Minute))
 	sweepAt := time.Now().UTC().Add(time.Minute)
 	sweep := func() {
 		t.Helper()
@@ -328,13 +591,33 @@ func TestProjectEnvironmentBackupCheckHTTP(t *testing.T) {
 		sweepAt = sweepAt.Add(time.Minute)
 	}
 	sweep()
+	if len(mailer.messages) != 1 {
+		t.Fatalf("expected one warning email attempt: %+v", mailer.messages)
+	}
+	const emailTime = "2006-01-02 15:04:05 UTC"
+	firstForecast := mailer.messages[0].TextBody
+	if !strings.Contains(firstForecast, archiveDB.Name+" expires at "+deadline.Format(emailTime)) ||
+		!strings.Contains(firstForecast, "estimated to finish at or after expiry") ||
+		!strings.Contains(firstForecast, deadline.Add(10*time.Minute).Format(emailTime)+" to "+deadline.Add(25*time.Minute).Format(emailTime)) ||
+		!strings.Contains(firstForecast, "3 comparable runs") {
+		t.Fatalf("warning email lost the single-database forecast: %s", firstForecast)
+	}
+	setScheduleStart(deadline.Add(-42 * time.Minute))
 	sweep()
 	sweep()
 	if len(mailer.messages) != 2 || mailer.messages[0].MessageID != mailer.messages[1].MessageID ||
 		!slices.Equal(mailer.messages[1].To, []string{acct.Email}) || !strings.Contains(mailer.messages[1].Subject, "expiring") ||
+		!strings.Contains(mailer.messages[1].TextBody, "gregale environment backup-check shop staging --json") ||
+		strings.Contains(mailer.messages[1].TextBody, "--include-at-risk") ||
 		!strings.Contains(mailer.messages[1].TextBody, "shop-customers / DATABASE_URL") ||
 		!strings.Contains(mailer.messages[1].TextBody, "--run-id "+insideWindow.ActiveAlert.Databases[0].RunID) {
 		t.Fatalf("warning delivery was missing, duplicated, or mis-scoped: %+v", mailer.messages)
+	}
+	retriedForecast := mailer.messages[1].TextBody
+	if !strings.Contains(retriedForecast, "estimated to finish before expiry") ||
+		!strings.Contains(retriedForecast, deadline.Add(-17*time.Minute).Format(emailTime)+" to "+deadline.Add(-2*time.Minute).Format(emailTime)) ||
+		strings.Contains(retriedForecast, "estimated to finish at or after expiry") {
+		t.Fatalf("warning retry ignored the changed schedule: %s", retriedForecast)
 	}
 
 	clock = deadline
@@ -351,19 +634,41 @@ func TestProjectEnvironmentBackupCheckHTTP(t *testing.T) {
 	sweep()
 	sweep()
 	if len(mailer.messages) != 3 || mailer.messages[2].MessageID == mailer.messages[1].MessageID ||
-		!strings.Contains(mailer.messages[2].Subject, "expired") {
+		!strings.Contains(mailer.messages[2].Subject, "expired") ||
+		!strings.Contains(mailer.messages[2].TextBody, "gregale environment backup-check shop staging --json") ||
+		strings.Contains(mailer.messages[2].TextBody, "Estimated verification and cleanup completion") ||
+		strings.Contains(mailer.messages[2].TextBody, "--include-at-risk") {
 		t.Fatalf("expected one separate expiry email: %+v", mailer.messages)
+	}
+	readAlertPage := func() api.ProjectEnvironmentBackupAlertPage {
+		t.Helper()
+		rec := e.Do(t, http.MethodGet, "/v1/projects/environments/backup-alerts", nil, nil)
+		var page api.ProjectEnvironmentBackupAlertPage
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &page) != nil {
+			t.Fatalf("backup alerts: %d %s", rec.Code, rec.Body)
+		}
+		return page
+	}
+	if page := readAlertPage(); !page.CoverageComplete || len(page.Items) != 1 || page.Items[0].Status != "expired" ||
+		len(page.Items[0].CompletionForecasts) != 0 {
+		t.Fatalf("expected a current expired backup alert: %+v", page)
 	}
 
 	archiveID = uuid.NewString()
 	delivery = clock.Add(-time.Second)
 	deliverArchive(archiveID, delivery)
 	read(endpoint, "blocked", "policy")
+	if page := readAlertPage(); page.CoverageComplete || len(page.Items) != 0 {
+		t.Fatalf("unverified replacement was reported as clear: %+v", page)
+	}
 	verifyArchive(archiveID, "passed", delivery.Add(-time.Second), delivery, clock)
 	renewed := read(endpoint, "ready", "policy")
 	assertDeadline(renewed, db.ID, bCapture.Add(24*time.Hour), bCapture.Add(24*time.Hour).Sub(clock).Seconds())
 	if renewed.ActiveAlert != nil {
 		t.Fatalf("renewed verification still shows an alert: %+v", renewed.ActiveAlert)
+	}
+	if page := readAlertPage(); !page.CoverageComplete || len(page.Items) != 0 {
+		t.Fatalf("fresh evidence did not clear the old alert before the next sweep: %+v", page)
 	}
 	sweep()
 	var open int

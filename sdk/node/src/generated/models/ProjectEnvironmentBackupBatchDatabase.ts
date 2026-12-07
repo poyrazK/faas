@@ -9,7 +9,14 @@ import type { ProjectPromotionRecoveryBinding } from './ProjectPromotionRecovery
 export type ProjectEnvironmentBackupBatchDatabase = {
   database_id: string;
   action: 'refresh' | 'ready' | 'in_progress' | 'needs_attention';
+  /**
+   * Reason for the selected action. For an at-risk refresh this is schedule_at_expiry or schedule_after_expiry.
+   */
   code: string;
+  /**
+   * Expiry of the current evidence for a selected at-risk refresh.
+   */
+  fresh_until?: string;
   bindings: Array<ProjectPromotionRecoveryBinding>;
   plan?: ManagedPostgresBackupRefreshPlan;
   refresh?: ProjectEnvironmentBackupRefreshStatus;

@@ -1,8 +1,9 @@
 from typing import Literal
 
-ProjectEnvironmentBackupBatchFollowUpCode = Literal["plan_backup_refresh_batch"]
+ProjectEnvironmentBackupBatchFollowUpCode = Literal["plan_at_risk_backup_refresh_batch", "plan_backup_refresh_batch"]
 
 PROJECT_ENVIRONMENT_BACKUP_BATCH_FOLLOW_UP_CODE_VALUES: set[ProjectEnvironmentBackupBatchFollowUpCode] = {
+    "plan_at_risk_backup_refresh_batch",
     "plan_backup_refresh_batch",
 }
 

@@ -46,10 +46,36 @@ func (s *BackupSchedules) PlanRefresh(ctx context.Context, owner, org, database 
 	if err != nil {
 		return api.ManagedPostgresBackupRefreshPlan{}, BackupDestination{}, err
 	}
-	return backupRefreshPlan(row), BackupDestination{
+	return backupRefreshPlan(row), backupRefreshDestination(row), nil
+}
+
+func backupRefreshDestination(row sqlc.NativePostgresBackupSchedule) BackupDestination {
+	return BackupDestination{
 		OrgID: row.OrgID, BucketAccountID: row.BucketAccountID.String(),
 		BucketAppID: row.BucketAppID.String(), BucketID: row.BucketID.String(),
-	}, nil
+	}
+}
+
+// PlanReviewedRefresh reads the schedule revision and admission blockers in one snapshot.
+func (s *BackupSchedules) PlanReviewedRefresh(ctx context.Context, owner, org, database, revision string) (api.ManagedPostgresBackupRefreshPlan, BackupDestination, error) {
+	snapshot, err := sqlc.New().ReadNativePostgresReviewedBackupRefresh(ctx, s.store, sqlc.ReadNativePostgresReviewedBackupRefreshParams{
+		DatabaseID: scheduleUUID(database), OwnerID: owner, OrgID: org,
+	})
+	schedule := snapshot.NativePostgresBackupSchedule
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		err = managedpostgres.ErrNotFound
+	case err != nil:
+	case schedule.ConfigurationID.String() != revision:
+		err = ErrBackupRefreshPlanChanged
+	case snapshot.DatabaseState != string(managedpostgres.StateReady):
+		err = managedpostgres.ErrUnavailable
+	case schedule.RunID.Valid || snapshot.RefreshActive:
+		err = ErrBackupRefreshBusy
+	default:
+		return backupRefreshPlan(schedule), backupRefreshDestination(schedule), nil
+	}
+	return api.ManagedPostgresBackupRefreshPlan{}, BackupDestination{}, err
 }
 
 // StartRefresh atomically reserves a scheduled worker slot without consuming the
@@ -59,7 +85,7 @@ func (s *BackupSchedules) StartRefresh(ctx context.Context, owner, org, database
 		return api.ManagedPostgresBackupRefresh{}, managedpostgres.ErrInvalid
 	}
 	err := pgx.BeginFunc(ctx, s.store, func(tx pgx.Tx) error {
-		return startRefreshTx(ctx, tx, owner, org, database, operation, digest, pgtype.UUID{})
+		return startRefreshTx(ctx, tx, owner, org, database, operation, digest, pgtype.UUID{}, "")
 	})
 	if err != nil {
 		return api.ManagedPostgresBackupRefresh{}, err
@@ -67,14 +93,14 @@ func (s *BackupSchedules) StartRefresh(ctx context.Context, owner, org, database
 	return s.GetRefresh(ctx, owner, org, database, operation, digest)
 }
 
-func startRefreshTx(ctx context.Context, tx pgx.Tx, owner, org, database, operation, digest string, batchID pgtype.UUID) error {
+func startRefreshTx(ctx context.Context, tx pgx.Tx, owner, org, database, operation, digest string, batchID pgtype.UUID, recoveryRevision string) error {
 	q := sqlc.New()
 	params := sqlc.GetNativePostgresBackupRefreshParams{
 		DatabaseID: scheduleUUID(database), OwnerID: owner, OrgID: org, ID: scheduleUUID(operation),
 	}
 	row, err := q.GetNativePostgresBackupRefresh(ctx, tx, params)
 	if !errors.Is(err, pgx.ErrNoRows) {
-		if err == nil && batchID.Valid && row.BatchID != batchID {
+		if err == nil && (recoveryRevision != "" || batchID.Valid && row.BatchID != batchID) {
 			return ErrBackupRefreshPlanChanged
 		}
 		return matchRefreshDigest(row, err, digest)
@@ -88,12 +114,13 @@ func startRefreshTx(ctx context.Context, tx pgx.Tx, owner, org, database, operat
 	// Another retry could have admitted this request while we waited.
 	row, err = q.GetNativePostgresBackupRefresh(ctx, tx, params)
 	if !errors.Is(err, pgx.ErrNoRows) {
-		if err == nil && batchID.Valid && row.BatchID != batchID {
+		if err == nil && (recoveryRevision != "" || batchID.Valid && row.BatchID != batchID) {
 			return ErrBackupRefreshPlanChanged
 		}
 		return matchRefreshDigest(row, err, digest)
 	}
-	if errors.Is(lockErr, pgx.ErrNoRows) || backupRefreshPlan(schedule).PlanDigest != digest {
+	if errors.Is(lockErr, pgx.ErrNoRows) || backupRefreshPlan(schedule).PlanDigest != digest ||
+		recoveryRevision != "" && schedule.ConfigurationID.String() != recoveryRevision {
 		return ErrBackupRefreshPlanChanged
 	}
 	if schedule.RunID.Valid {

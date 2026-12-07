@@ -7,6 +7,8 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
     from ..models.project_environment_backup_batch_database import ProjectEnvironmentBackupBatchDatabase
     from ..models.project_environment_backup_workload import ProjectEnvironmentBackupWorkload
@@ -28,6 +30,8 @@ class ProjectEnvironmentBackupBatchPlan:
     """An environment's revisioned portable backup requirement for new promotion admissions."""
     workloads: list[ProjectEnvironmentBackupWorkload]
     databases: list[ProjectEnvironmentBackupBatchDatabase]
+    include_at_risk: bool | Unset = UNSET
+    """Whether the planner considered passing backups whose schedules start at or after expiry."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -55,6 +59,8 @@ class ProjectEnvironmentBackupBatchPlan:
             databases_item = databases_item_data.to_dict()
             databases.append(databases_item)
 
+        include_at_risk = self.include_at_risk
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -70,6 +76,8 @@ class ProjectEnvironmentBackupBatchPlan:
                 "databases": databases,
             }
         )
+        if include_at_risk is not UNSET:
+            field_dict["include_at_risk"] = include_at_risk
 
         return field_dict
 
@@ -108,6 +116,8 @@ class ProjectEnvironmentBackupBatchPlan:
 
             databases.append(databases_item)
 
+        include_at_risk = d.pop("include_at_risk", UNSET)
+
         project_environment_backup_batch_plan = cls(
             batch_id=batch_id,
             plan_digest=plan_digest,
@@ -118,6 +128,7 @@ class ProjectEnvironmentBackupBatchPlan:
             policy=policy,
             workloads=workloads,
             databases=databases,
+            include_at_risk=include_at_risk,
         )
 
         project_environment_backup_batch_plan.additional_properties = d

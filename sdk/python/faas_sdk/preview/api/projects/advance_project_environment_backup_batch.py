@@ -8,7 +8,7 @@ import httpx
 from ...client import AuthenticatedClient, Client
 from ...models.problem import Problem
 from ...models.project_environment_backup_batch import ProjectEnvironmentBackupBatch
-from ...models.start_managed_postgres_backup_refresh_request import StartManagedPostgresBackupRefreshRequest
+from ...models.start_project_environment_backup_batch_request import StartProjectEnvironmentBackupBatchRequest
 from ...types import Response
 
 
@@ -17,7 +17,7 @@ def _get_kwargs(
     environment: str,
     batch_id: UUID,
     *,
-    body: StartManagedPostgresBackupRefreshRequest,
+    body: StartProjectEnvironmentBackupBatchRequest,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
 
@@ -73,19 +73,20 @@ def sync_detailed(
     batch_id: UUID,
     *,
     client: AuthenticatedClient | Client,
-    body: StartManagedPostgresBackupRefreshRequest,
+    body: StartProjectEnvironmentBackupBatchRequest,
 ) -> Response[Problem | ProjectEnvironmentBackupBatch]:
     """Approve or advance the same reviewed backup refresh batch.
 
      Start at most one exact child operation after approval and a capacity check. Use the same batch ID
-    and digest after approval, between child operations, or after reconnecting. Human approval is
-    required for a new agent request.
+    and digest after approval, between child operations, or after reconnecting. For a plan that includes
+    at-risk backups, send include_at_risk on the first submission and on approval retries. Human
+    approval is required for a new agent request.
 
     Args:
         slug (str):
         environment (str):
         batch_id (UUID):
-        body (StartManagedPostgresBackupRefreshRequest):
+        body (StartProjectEnvironmentBackupBatchRequest):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -115,19 +116,20 @@ def sync(
     batch_id: UUID,
     *,
     client: AuthenticatedClient | Client,
-    body: StartManagedPostgresBackupRefreshRequest,
+    body: StartProjectEnvironmentBackupBatchRequest,
 ) -> Problem | ProjectEnvironmentBackupBatch | None:
     """Approve or advance the same reviewed backup refresh batch.
 
      Start at most one exact child operation after approval and a capacity check. Use the same batch ID
-    and digest after approval, between child operations, or after reconnecting. Human approval is
-    required for a new agent request.
+    and digest after approval, between child operations, or after reconnecting. For a plan that includes
+    at-risk backups, send include_at_risk on the first submission and on approval retries. Human
+    approval is required for a new agent request.
 
     Args:
         slug (str):
         environment (str):
         batch_id (UUID):
-        body (StartManagedPostgresBackupRefreshRequest):
+        body (StartProjectEnvironmentBackupBatchRequest):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -152,19 +154,20 @@ async def asyncio_detailed(
     batch_id: UUID,
     *,
     client: AuthenticatedClient | Client,
-    body: StartManagedPostgresBackupRefreshRequest,
+    body: StartProjectEnvironmentBackupBatchRequest,
 ) -> Response[Problem | ProjectEnvironmentBackupBatch]:
     """Approve or advance the same reviewed backup refresh batch.
 
      Start at most one exact child operation after approval and a capacity check. Use the same batch ID
-    and digest after approval, between child operations, or after reconnecting. Human approval is
-    required for a new agent request.
+    and digest after approval, between child operations, or after reconnecting. For a plan that includes
+    at-risk backups, send include_at_risk on the first submission and on approval retries. Human
+    approval is required for a new agent request.
 
     Args:
         slug (str):
         environment (str):
         batch_id (UUID):
-        body (StartManagedPostgresBackupRefreshRequest):
+        body (StartProjectEnvironmentBackupBatchRequest):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -192,19 +195,20 @@ async def asyncio(
     batch_id: UUID,
     *,
     client: AuthenticatedClient | Client,
-    body: StartManagedPostgresBackupRefreshRequest,
+    body: StartProjectEnvironmentBackupBatchRequest,
 ) -> Problem | ProjectEnvironmentBackupBatch | None:
     """Approve or advance the same reviewed backup refresh batch.
 
      Start at most one exact child operation after approval and a capacity check. Use the same batch ID
-    and digest after approval, between child operations, or after reconnecting. Human approval is
-    required for a new agent request.
+    and digest after approval, between child operations, or after reconnecting. For a plan that includes
+    at-risk backups, send include_at_risk on the first submission and on approval retries. Human
+    approval is required for a new agent request.
 
     Args:
         slug (str):
         environment (str):
         batch_id (UUID):
-        body (StartManagedPostgresBackupRefreshRequest):
+        body (StartProjectEnvironmentBackupBatchRequest):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

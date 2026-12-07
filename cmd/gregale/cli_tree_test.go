@@ -23,7 +23,7 @@ var cliTreeVerbs = []string{
 	"resolve", "audit", "accept", "deploy", "suppress",
 	// Plain verbs today's commands already use with one meaning.
 	"abandon", "activate", "deactivate", "adopt", "allow", "assign", "attach", "detach",
-	"authorize", "bind", "unbind", "rebind", "capture", "clear", "close", "compare", "configure",
+	"authorize", "bind", "unbind", "rebind", "capture", "clear", "close", "compare", "configure", "fetch",
 	"confirm", "copy", "correlate", "diagnose", "dismiss", "download", "upload", "drain", "drop",
 	"enroll", "evaluate", "export", "import", "finalize", "grant", "ignore", "init", "install", "integrate",
 	"invite", "investigate", "lift", "lock", "merge", "minimize", "onboard", "prepare", "protect",

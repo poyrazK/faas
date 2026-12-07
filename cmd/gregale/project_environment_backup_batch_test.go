@@ -55,13 +55,39 @@ func TestProjectEnvironmentBackupBatchCLI(t *testing.T) {
 			Workloads: []api.ProjectEnvironmentBackupWorkload{}, Databases: []api.ProjectEnvironmentBackupDatabase{},
 		},
 	}
+	earlyPlan := plan
+	earlyPlan.IncludeAtRisk = true
+	earlyPlan.Databases = append([]api.ProjectEnvironmentBackupBatchDatabase(nil), plan.Databases...)
+	expires := now.Add(time.Hour)
+	earlyRow := &earlyPlan.Databases[0]
+	earlyRow.Code, earlyRow.FreshUntil = api.BackupScheduleStartsAfterExpiry, &expires
+	earlyChild := *earlyRow.Plan
+	earlyChild.NextRunAt = expires.Add(time.Hour)
+	earlyRow.Plan = &earlyChild
+	earlyBatch := batch
+	earlyBatch.Plan = earlyPlan
+	progress := earlyBatch.ProgressAt(now)
+	lowSeconds, highSeconds := int64(120), int64(240)
+	progress.EstimateStatus = "estimated"
+	progress.RemainingMinSeconds, progress.RemainingMaxSeconds = &lowSeconds, &highSeconds
+	earlyBatch.Progress = &progress
+
 	var applies atomic.Int32
 	var finishOnPoll atomic.Bool
+	var earlyStatus atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == target+"plan":
+			if r.URL.Query().Get("include_at_risk") == "true" {
+				writeJSONTest(w, earlyPlan)
+				return
+			}
 			writeJSONTest(w, plan)
 		case r.Method == http.MethodGet && r.URL.Path == target+batchID:
+			if earlyStatus.Load() {
+				writeJSONTest(w, earlyBatch)
+				return
+			}
 			if finishOnPoll.Load() {
 				writeJSONTest(w, completed)
 				return
@@ -69,9 +95,13 @@ func TestProjectEnvironmentBackupBatchCLI(t *testing.T) {
 			writeJSONTest(w, batch)
 		case r.Method == http.MethodPost && r.URL.Path == target+batchID:
 			applies.Add(1)
-			var request api.StartManagedPostgresBackupRefreshRequest
+			var request api.StartProjectEnvironmentBackupBatchRequest
 			if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.PlanDigest != digest {
 				t.Errorf("unexpected apply body: %+v (%v)", request, err)
+			}
+			if request.IncludeAtRisk {
+				writeJSONTest(w, earlyBatch)
+				return
 			}
 			writeJSONTest(w, batch)
 		default:
@@ -108,5 +138,27 @@ func TestProjectEnvironmentBackupBatchCLI(t *testing.T) {
 		applies.Load() != 3 || !strings.Contains(out.String(), "finished") {
 		t.Fatalf("wait should poll without advancing: exit=%d, stdout=%s, stderr=%s, applies=%d", code, &out, &errOut, applies.Load())
 	}
-
+	if code := run("plan", "--include-at-risk"); code != 0 {
+		t.Fatalf("at-risk plan: exit=%d, stdout=%s, stderr=%s", code, &out, &errOut)
+	}
+	var preview api.ProjectEnvironmentBackupBatchPlan
+	if err := json.Unmarshal(out.Bytes(), &preview); err != nil || !preview.IncludeAtRisk || len(preview.Databases) != 1 ||
+		preview.Databases[0].FreshUntil == nil || !preview.Databases[0].FreshUntil.Equal(expires) {
+		t.Fatalf("at-risk plan output: %s (%v)", &out, err)
+	}
+	if code := run("apply", batchID, "--plan-digest", digest, "--include-at-risk", "--yes"); code != 0 || applies.Load() != 4 {
+		t.Fatalf("at-risk apply: exit=%d, stdout=%s, stderr=%s, applies=%d", code, &out, &errOut, applies.Load())
+	}
+	var submitted api.ProjectEnvironmentBackupBatch
+	if err := json.Unmarshal(out.Bytes(), &submitted); err != nil || !submitted.Plan.IncludeAtRisk ||
+		submitted.Progress == nil || submitted.Progress.EstimateStatus != "estimated" || submitted.Progress.RemainingMaxSeconds == nil ||
+		*submitted.Progress.RemainingMaxSeconds != highSeconds {
+		t.Fatalf("at-risk apply output: %s (%v)", &out, err)
+	}
+	earlyStatus.Store(true)
+	jsonOutput = false
+	if code := run("status", batchID); code != 0 || !strings.Contains(out.String(), "0 of 1 backups verified") ||
+		!strings.Contains(out.String(), "2m0s to 4m0s") || !strings.Contains(out.String(), expires.Format(time.RFC3339)) {
+		t.Fatalf("batch status did not show progress and timing: exit=%d, stdout=%s, stderr=%s", code, &out, &errOut)
+	}
 }

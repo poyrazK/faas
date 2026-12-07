@@ -2019,6 +2019,8 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "project_promotion_migration_recovery.go"),
 		filepath.Join(root, "pkg", "api", "project_promotion_postgres_recovery.go"),
 		filepath.Join(root, "pkg", "api", "project_promotion_postgres_backup_policy.go"),
+		filepath.Join(root, "pkg", "api", "project_promotion_postgres_schema.go"),
+		filepath.Join(root, "pkg", "api", "project_promotion_postgres_writer.go"),
 		filepath.Join(root, "pkg", "api", "project_promotion_secrets.go"),
 		filepath.Join(root, "pkg", "api", "deployment_readiness.go"),
 		filepath.Join(root, "pkg", "api", "domain_readiness.go"),

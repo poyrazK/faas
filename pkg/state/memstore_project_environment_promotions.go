@@ -13,6 +13,12 @@ func (m *MemStore) CreateProjectEnvironmentPromotion(ctx context.Context, promot
 	if err := m.checkOrgAccessLocked(ctx); err != nil {
 		return ProjectEnvironmentPromotion{}, nil, err
 	}
+	if err := validateAdmissionSchema(promotion, promotionBackupAdmission(ctx)); err != nil {
+		return ProjectEnvironmentPromotion{}, nil, err
+	}
+	if err := validateAdmissionWriter(promotion, promotionBackupAdmission(ctx), workloads); err != nil {
+		return ProjectEnvironmentPromotion{}, nil, err
+	}
 	if err := m.checkPromotionBackupAdmissionLocked(ctx, promotion); err != nil {
 		return ProjectEnvironmentPromotion{}, nil, err
 	}
@@ -119,6 +125,8 @@ func (m *MemStore) CreateProjectEnvironmentPromotion(ctx context.Context, promot
 	}
 	stored := promotion
 	stored.Approval, stored.ConsumedApproval = nil, nil
+	stored.SchemaEvidence = clonePromotionSchemaEvidence(promotion.SchemaEvidence)
+	stored.WriterEvidence = clonePromotionWriterEvidence(promotion.WriterEvidence)
 	m.projectEnvironmentPromotions[promotion.ID] = stored
 	items := make([]ProjectEnvironmentPromotionWorkload, len(workloads))
 	for i, workload := range workloads {
@@ -414,6 +422,8 @@ func (m *MemStore) UpdateProjectEnvironmentPromotionWorkload(ctx context.Context
 }
 
 func cloneProjectEnvironmentPromotion(promotion ProjectEnvironmentPromotion) ProjectEnvironmentPromotion {
+	promotion.SchemaEvidence = clonePromotionSchemaEvidence(promotion.SchemaEvidence)
+	promotion.WriterEvidence = clonePromotionWriterEvidence(promotion.WriterEvidence)
 	promotion.SourceConfigSnapshot = append([]byte(nil), promotion.SourceConfigSnapshot...)
 	promotion.PreviousTargetConfigSnapshot = append([]byte(nil), promotion.PreviousTargetConfigSnapshot...)
 	if promotion.CompletedAt != nil {
