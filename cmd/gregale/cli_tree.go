@@ -179,6 +179,7 @@ var cliTreeAliases = []cliTreeAlias{
 	// ADR-20261122132055: sessions sit under `sandbox session`, since
 	// `sandbox` alone is the agent runs group (owner's call).
 	{"sandbox session", "sandbox-sessions"},
+	{"sandbox job", "sandbox-jobs"},
 	{"sandbox browser watch", "sandbox-browser live"},
 	{"sandbox browser captcha", "sandbox-browser captcha-channels"},
 	{"sandbox browser", "sandbox-browser"},

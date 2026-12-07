@@ -8,10 +8,14 @@ package agents
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -94,6 +98,65 @@ func (s *Store) ReserveSandboxSnapshot(ctx context.Context, r SnapshotReservatio
 	}
 	return SandboxSnapshot{ID: r.SnapshotID, AccountID: r.AccountID, SandboxID: r.SandboxID, State: SandboxSnapshotPending,
 		StorageKey: key, ReservedBytes: reserved, ExpiresAt: r.ExpiresAt.UTC()}, nil
+}
+
+// FindReadySandboxSourceSnapshot reads an account's live direct upload without
+// reserving storage or updating retention.
+func (s *Store) FindReadySandboxSourceSnapshot(ctx context.Context, accountID, digest string, size int64) (SandboxSnapshot, error) {
+	row, err := s.q.FindSandboxSourceSnapshot(ctx, s.pool, sqlc.FindSandboxSourceSnapshotParams{AccountID: accountID, Sha256: digest})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SandboxSnapshot{}, ErrNotFound
+	}
+	if err != nil {
+		return SandboxSnapshot{}, fmt.Errorf("find sandbox source snapshot: %w", err)
+	}
+	snapshot := snapshotFrom(sqlc.ListSandboxSnapshotsRow(row))
+	if snapshot.State != SandboxSnapshotReady || snapshot.Bytes != size {
+		return SandboxSnapshot{}, ErrNotFound
+	}
+	return snapshot, nil
+}
+
+// ReserveSandboxSourceSnapshot reserves the exact upload size, or returns
+// the account's existing reservation for those bytes. Direct uploads use the
+// nil sandbox UUID because no VM produced them.
+func (s *Store) ReserveSandboxSourceSnapshot(ctx context.Context, r SnapshotReservation, digest string) (SandboxSnapshot, bool, error) {
+	sum, err := hex.DecodeString(digest)
+	if err != nil || len(sum) != sha256.Size || digest != strings.ToLower(digest) ||
+		!isUUID(r.SnapshotID) || r.MaxBytes <= 0 || r.QuotaBytes <= 0 {
+		return SandboxSnapshot{}, false, fmt.Errorf("reserve sandbox source: invalid reservation")
+	}
+	var snapshot SandboxSnapshot
+	reused := false
+	err = s.locked(ctx, r.AccountID, func(tx pgx.Tx) error {
+		row, err := s.q.FindSandboxSourceSnapshot(ctx, tx, sqlc.FindSandboxSourceSnapshotParams{AccountID: r.AccountID, Sha256: digest})
+		if err == nil {
+			snapshot = snapshotFrom(sqlc.ListSandboxSnapshotsRow(row))
+			reused = true
+			return nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("find sandbox source snapshot: %w", err)
+		}
+		used, err := s.storedBytes(ctx, tx, r.AccountID)
+		if err != nil {
+			return err
+		}
+		if r.MaxBytes > r.QuotaBytes-used {
+			return &LimitError{Limit: "SandboxSnapshotBytesPerAccount", Max: int(r.QuotaBytes), Observed: int(used + r.MaxBytes)}
+		}
+		origin, key := uuid.Nil.String(), SandboxSnapshotKey(r.AccountID, r.SnapshotID)
+		if err := s.q.InsertSandboxSnapshot(ctx, tx, sqlc.InsertSandboxSnapshotParams{
+			SnapshotID: r.SnapshotID, AccountID: r.AccountID, SandboxID: origin, StorageKey: key, ReservedBytes: r.MaxBytes,
+			ExpiresAt: pgtype.Timestamptz{Time: r.ExpiresAt, Valid: true}, SourceSha256: pgtype.Text{String: digest, Valid: true},
+		}); err != nil {
+			return fmt.Errorf("insert sandbox source snapshot: %w", err)
+		}
+		snapshot = SandboxSnapshot{ID: r.SnapshotID, AccountID: r.AccountID, SandboxID: origin,
+			State: SandboxSnapshotPending, StorageKey: key, ReservedBytes: r.MaxBytes, ExpiresAt: r.ExpiresAt.UTC()}
+		return nil
+	})
+	return snapshot, reused, err
 }
 
 // CompleteSandboxSnapshot marks a pending snapshot ready with its archive's
@@ -211,6 +274,17 @@ func (s *Store) usableSnapshot(ctx context.Context, tx pgx.Tx, accountID, id str
 	}
 	if row.State != SandboxSnapshotReady || row.DeleteRequestedAt.Valid || !row.ExpiresAt.Time.After(time.Now()) {
 		return ErrSnapshotUnavailable
+	}
+	// Restoring a confidential job report would expose it through the new
+	// session's ordinary workspace endpoints.
+	if row.SandboxID != uuid.Nil.String() {
+		usesSecrets, err := s.q.SandboxJobUsesSecrets(ctx, tx, sqlc.SandboxJobUsesSecretsParams{AccountID: accountID, SandboxID: row.SandboxID})
+		if err != nil {
+			return err
+		}
+		if usesSecrets {
+			return ErrSnapshotUnavailable
+		}
 	}
 	return nil
 }

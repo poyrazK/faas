@@ -1,0 +1,259 @@
+package agents
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
+)
+
+var (
+	ErrSandboxJobKeyReused             = errors.New("sandbox job key used for a different request")
+	ErrSandboxTemplateBuildUnavailable = errors.New("sandbox job template build is unavailable")
+	ErrSandboxJobLeaseLost             = errors.New("sandbox job lease lost or cancelled")
+)
+
+const SandboxJobLease = 3 * time.Minute
+
+// SandboxJobProgress is the last worker checkpoint and retained log bytes.
+type SandboxJobProgress struct {
+	Secrets        []api.SandboxJobSecretBinding        `json:"secrets,omitempty"`
+	Timeline       []api.SandboxJobPhase                `json:"timeline,omitempty"`
+	TimeoutSeconds int                                  `json:"timeout_seconds,omitempty"`
+	Checkout       *api.SandboxCheckout                 `json:"checkout,omitempty"`
+	Handle         string                               `json:"handle,omitempty"`
+	Logs           api.SandboxJobLogs                   `json:"logs,omitempty"`
+	ExitCode       *int                                 `json:"exit_code,omitempty"`
+	Signal         int                                  `json:"signal,omitempty"`
+	Archive        *api.PersistSandboxWorkspaceResponse `json:"archive,omitempty"`
+	Failure        *api.SandboxJobFailure               `json:"failure,omitempty"`
+	Problem        *api.Problem                         `json:"problem,omitempty"`
+	FinishState    string                               `json:"finish_state,omitempty"`
+}
+
+// SandboxJobInput is the stored submission. RerunOf binds a rerun's
+// idempotency key to the original job even when both requests pin the same SHA.
+type SandboxJobInput struct {
+	api.CreateSandboxJobRequest
+	SecretBindings   []api.SandboxJobSecretBinding  `json:"secret_bindings,omitempty"`
+	EffectiveNetwork *api.SandboxNetwork            `json:"effective_network,omitempty"`
+	TemplateID       string                         `json:"template_id,omitempty"`
+	TemplateBuild    *SandboxTemplatePin            `json:"template_build,omitempty"`
+	RerunOf          string                         `json:"rerun_of,omitempty"`
+	WorkspaceSource  *api.SandboxJobWorkspaceSource `json:"workspace_source,omitempty"`
+	SourceSnapshot   *api.SandboxSnapshot           `json:"source_snapshot,omitempty"`
+}
+
+type SandboxJob struct {
+	ID, AccountID, SandboxID, State, Lease string
+	CreatedAt, UpdatedAt, ExpiresAt        time.Time
+	CancelRequested                        bool
+	Request                                SandboxJobInput
+	Progress                               SandboxJobProgress
+}
+
+func (j SandboxJob) View() api.SandboxJob {
+	p := j.Progress
+	network := j.Request.EffectiveNetwork
+	if network == nil {
+		// Jobs created before network selection used registry egress.
+		network = &api.SandboxNetwork{Mode: api.SandboxNetworkRegistries}
+	}
+	view := api.SandboxJob{ID: j.ID, SandboxID: j.SandboxID, State: j.State, CancelRequested: j.CancelRequested,
+		Phase: j.currentPhase(), Timeline: p.Timeline, Network: network,
+		Repository: j.Request.Repository, SourceSnapshot: j.Request.SourceSnapshot, Checkout: p.Checkout, ExitCode: p.ExitCode, Signal: p.Signal,
+		Archive: p.Archive, Failure: p.Failure, Problem: p.Problem, LogsTruncated: p.Logs.Truncated, RerunOf: j.Request.RerunOf, TimeoutSeconds: p.TimeoutSeconds,
+		CreatedAt: j.CreatedAt, UpdatedAt: j.UpdatedAt, ExpiresAt: j.ExpiresAt}
+	view.Secrets = p.Secrets
+	if len(view.Secrets) == 0 {
+		view.Secrets = j.Request.SecretBindings
+	}
+	if build := j.Request.TemplateBuild; build != nil {
+		view.Template, view.TemplateBuildID = j.Request.Template, build.BuildID
+	}
+	return view
+}
+
+func (j SandboxJob) currentPhase() string {
+	timeline := j.Progress.Timeline
+	if len(timeline) != 0 {
+		phase := timeline[len(timeline)-1]
+		if phase.FinishedAt == nil {
+			return phase.Name
+		}
+	}
+	switch j.State {
+	case api.SandboxJobQueued:
+		return api.SandboxJobPhaseProvisioning
+	case api.SandboxJobReady, api.SandboxJobStarting, api.SandboxJobRunning:
+		return api.SandboxJobPhaseCommand
+	case api.SandboxJobArchiving, api.SandboxJobSavingArchive:
+		return api.SandboxJobPhaseSavingReport
+	case api.SandboxJobClosing:
+		return api.SandboxJobPhaseCleanup
+	default:
+		return ""
+	}
+}
+
+func (j SandboxJob) SameRequest(r SandboxJobInput) bool {
+	if r.WorkspaceSource != nil {
+		return j.SameWorkspaceRerun(r.RerunOf, *r.WorkspaceSource, r.Secrets) && j.Request.SnapshotID == r.SnapshotID
+	}
+	// Plain reruns are scoped to their parent. The parent can record its
+	// effective timeout between concurrent submissions.
+	if r.RerunOf != "" {
+		return j.Request.RerunOf == r.RerunOf && j.Request.WorkspaceSource == nil
+	}
+	return j.Request.RerunOf == "" && reflect.DeepEqual(j.Request.CreateSandboxJobRequest, r.CreateSandboxJobRequest)
+}
+
+func (j SandboxJob) SameWorkspaceRerun(origin string, source api.SandboxJobWorkspaceSource, secrets []api.SandboxJobSecretRef) bool {
+	return j.Request.RerunOf == origin && j.Request.WorkspaceSource != nil &&
+		*j.Request.WorkspaceSource == source && slices.Equal(j.Request.Secrets, secrets)
+}
+
+func decodeSandboxJob(row sqlc.SandboxJob, err error) (SandboxJob, error) {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SandboxJob{}, ErrNotFound
+	}
+	if err != nil {
+		return SandboxJob{}, err
+	}
+	j := SandboxJob{
+		ID: row.ID.String(), AccountID: row.AccountID.String(), SandboxID: row.SandboxID.String(),
+		State: row.State, Lease: row.LeaseToken.String, CreatedAt: row.CreatedAt.Time,
+		UpdatedAt: row.UpdatedAt.Time, ExpiresAt: row.ExpiresAt.Time, CancelRequested: row.CancelRequested,
+	}
+	if err := json.Unmarshal(row.Request, &j.Request); err != nil {
+		return SandboxJob{}, fmt.Errorf("decode sandbox job request: %w", err)
+	}
+	if err := json.Unmarshal(row.Progress, &j.Progress); err != nil {
+		return SandboxJob{}, fmt.Errorf("decode sandbox job progress: %w", err)
+	}
+	return j, nil
+}
+
+func (s *Store) SandboxJobByKey(ctx context.Context, account, key string) (SandboxJob, error) {
+	return decodeSandboxJob(s.q.ReadSandboxJobByKey(ctx, s.pool, sqlc.ReadSandboxJobByKeyParams{AccountID: account, IdempotencyKey: key}))
+}
+
+// CreateSandboxJob admits the sandbox and job together under the account's
+// existing admission lock. A retry can never admit an extra VM.
+func (s *Store) CreateSandboxJob(ctx context.Context, a SandboxAdmission, key string, req SandboxJobInput, expiresAt time.Time) (job SandboxJob, err error) {
+	request, err := json.Marshal(req)
+	if err != nil {
+		return job, err
+	}
+	labels, err := json.Marshal(nonNilLabels(a.Labels))
+	if err != nil {
+		return job, err
+	}
+	err = s.locked(ctx, a.AccountID, func(tx pgx.Tx) error {
+		account := a.AccountID
+		existing, err := decodeSandboxJob(s.q.ReadSandboxJobByKey(ctx, tx, sqlc.ReadSandboxJobByKeyParams{AccountID: account, IdempotencyKey: key}))
+		if err == nil {
+			if !existing.SameRequest(req) {
+				return ErrSandboxJobKeyReused
+			}
+			job = existing
+			return nil
+		}
+		if !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		id, err := s.insertSandbox(ctx, tx, a, labels)
+		if err != nil {
+			return err
+		}
+		job, err = decodeSandboxJob(s.q.InsertSandboxJob(ctx, tx, sqlc.InsertSandboxJobParams{
+			AccountID: account, SandboxID: id, IdempotencyKey: key, Request: request, ExpiresAt: pgtype.Timestamptz{Time: expiresAt, Valid: true},
+		}))
+		return err
+	})
+	return job, err
+}
+
+func (s *Store) SandboxJob(ctx context.Context, account, id string) (SandboxJob, error) {
+	if !isUUID(id) {
+		return SandboxJob{}, ErrNotFound
+	}
+	return decodeSandboxJob(s.q.ReadSandboxJob(ctx, s.pool, sqlc.ReadSandboxJobParams{AccountID: account, ID: id}))
+}
+
+func (s *Store) ListSandboxJobs(ctx context.Context, account string, p api.SandboxJobListParams) (api.SandboxJobList, error) {
+	var out api.SandboxJobList
+	limit := p.Limit
+	if limit == 0 {
+		limit = 50
+	}
+	rows, err := s.q.ListSandboxJobHistory(ctx, s.pool, sqlc.ListSandboxJobHistoryParams{
+		AccountID: account, Repository: p.Repository, State: p.State, BeforeID: p.Before, PageSize: int32(limit + 1),
+	})
+	if err != nil {
+		return out, err
+	}
+	if len(rows) > limit {
+		out.NextBefore = rows[limit-1].ID.String()
+		rows = rows[:limit]
+	}
+	out.Items = make([]api.SandboxJob, 0, len(rows))
+	for _, row := range rows {
+		job, err := decodeSandboxJob(sqlc.SandboxJob{
+			ID: row.ID, SandboxID: row.SandboxID, State: row.State, CancelRequested: row.CancelRequested,
+			CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, ExpiresAt: row.ExpiresAt,
+			Request: row.Request, Progress: row.Progress,
+		}, nil)
+		if err != nil {
+			return api.SandboxJobList{}, err
+		}
+		out.Items = append(out.Items, job.View())
+	}
+	return out, nil
+}
+
+func (s *Store) CancelSandboxJob(ctx context.Context, account, id string) (SandboxJob, error) {
+	if !isUUID(id) {
+		return SandboxJob{}, ErrNotFound
+	}
+	job, err := decodeSandboxJob(s.q.CancelSandboxJob(ctx, s.pool, sqlc.CancelSandboxJobParams{AccountID: account, ID: id}))
+	if errors.Is(err, ErrNotFound) {
+		return s.SandboxJob(ctx, account, id)
+	}
+	return job, err
+}
+
+func (s *Store) ClaimSandboxJob(ctx context.Context) (SandboxJob, error) {
+	return decodeSandboxJob(s.q.ClaimSandboxJob(ctx, s.pool, sqlc.ClaimSandboxJobParams{
+		Token: uuid.NewString(), LeaseSeconds: int32(SandboxJobLease / time.Second),
+	}))
+}
+
+// SaveSandboxJob checkpoints the phase under the current lease. A checkpoint
+// preceding a guest side effect also checks that cancellation has not won.
+func (s *Store) SaveSandboxJob(ctx context.Context, j SandboxJob, delay time.Duration, release bool) error {
+	progress, err := json.Marshal(j.Progress)
+	if err != nil {
+		return err
+	}
+	rows, err := s.q.SaveSandboxJob(ctx, s.pool, sqlc.SaveSandboxJobParams{
+		JobID: j.ID, Token: j.Lease, NewState: j.State, NewProgress: progress,
+		DelaySeconds: int32(delay / time.Second), Release: release,
+	})
+	if err == nil && rows != 1 {
+		return ErrSandboxJobLeaseLost
+	}
+	return err
+}
+
+func (s *Store) PruneSandboxJobs(ctx context.Context) error { return s.q.PruneSandboxJobs(ctx, s.pool) }

@@ -1,0 +1,134 @@
+package agents_test
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state/agents"
+)
+
+func TestSandboxJobAdmissionAndFencedCancellation(t *testing.T) {
+	pool := open(t)
+	ctx := t.Context()
+	s := agents.New(pool)
+	admission := sandboxAdmission(agents.SandboxAdmission{QueuedMax: 1})
+	req := agents.SandboxJobInput{CreateSandboxJobRequest: api.CreateSandboxJobRequest{
+		SandboxCheckoutRequest: api.SandboxCheckoutRequest{Repository: "acme/api"},
+		Command:                []string{"npm", "test"}, Artifact: "test-results"}}
+
+	type response struct {
+		job agents.SandboxJob
+		err error
+	}
+	results := make(chan response, 2)
+	start := make(chan struct{})
+	for range 2 {
+		go func() {
+			<-start
+			job, err := s.CreateSandboxJob(ctx, admission, "job-key", req, time.Now().Add(time.Hour))
+			results <- response{job, err}
+		}()
+	}
+	close(start)
+	first, second := <-results, <-results
+	if first.err != nil || second.err != nil || first.job.ID != second.job.ID || first.job.SandboxID != second.job.SandboxID {
+		t.Fatalf("concurrent submissions: %+v and %+v", first, second)
+	}
+	if rows, err := s.Sandboxes(ctx, account, agents.SandboxFilter{Limit: 10}); err != nil || len(rows) != 1 {
+		t.Fatalf("admitted %d sandbox sessions, err = %v", len(rows), err)
+	}
+	if _, err := s.SandboxJob(ctx, other, first.job.ID); !errors.Is(err, agents.ErrNotFound) {
+		t.Fatalf("cross-account job read: %v", err)
+	}
+	conflicting := req
+	conflicting.Command = []string{"different"}
+	if _, err := s.CreateSandboxJob(ctx, admission, "job-key", conflicting, time.Now().Add(time.Hour)); !errors.Is(err, agents.ErrSandboxJobKeyReused) {
+		t.Fatalf("changed submission: %v", err)
+	}
+
+	claimed, err := s.ClaimSandboxJob(ctx)
+	if err != nil || claimed.ID != first.job.ID || claimed.Lease == "" {
+		t.Fatalf("claim %+v, %v", claimed, err)
+	}
+	if _, err := s.ClaimSandboxJob(ctx); !errors.Is(err, agents.ErrNotFound) {
+		t.Fatalf("competing claim: %v", err)
+	}
+	if _, err := s.CancelSandboxJob(ctx, account, claimed.ID); err != nil {
+		t.Fatal(err)
+	}
+	claimed.State = api.SandboxJobStarting
+	if err := s.SaveSandboxJob(ctx, claimed, 0, false); !errors.Is(err, agents.ErrSandboxJobLeaseLost) {
+		t.Fatalf("dispatch checkpoint after cancellation: %v", err)
+	}
+	claimed.State = api.SandboxJobQueued
+	if err := s.SaveSandboxJob(ctx, claimed, 0, true); err != nil {
+		t.Fatal(err)
+	}
+	again, err := s.ClaimSandboxJob(ctx)
+	if err != nil || !again.CancelRequested || again.Lease == claimed.Lease {
+		t.Fatalf("reclaim %+v, %v", again, err)
+	}
+}
+
+func TestSandboxJobWorkspaceRerunBindsReplayToCapturedSource(t *testing.T) {
+	pool := open(t)
+	ctx := t.Context()
+	store := agents.New(pool)
+	const size = 256
+	digest := strings.Repeat("a", 64)
+	expires := time.Now().Add(time.Hour)
+	source, _, err := store.ReserveSandboxSourceSnapshot(ctx, agents.SnapshotReservation{
+		AccountID: account, SnapshotID: uuid.NewString(), MaxBytes: size, QuotaBytes: size, ExpiresAt: expires,
+	}, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CompleteSandboxSnapshot(ctx, source.ID, size, digest); err != nil {
+		t.Fatal(err)
+	}
+	admission := sandboxAdmission(agents.SandboxAdmission{QueuedMax: 1, WorkspaceSnapshotID: source.ID})
+	req := agents.SandboxJobInput{
+		CreateSandboxJobRequest: api.CreateSandboxJobRequest{SnapshotID: source.ID, Command: []string{"test"}},
+		RerunOf:                 uuid.NewString(),
+		WorkspaceSource:         &api.SandboxJobWorkspaceSource{SandboxID: uuid.NewString(), Workdir: "/workspace/project"},
+	}
+
+	const key = "edited-workspace"
+	type result struct {
+		job agents.SandboxJob
+		err error
+	}
+	submitted := make(chan result, 2)
+	start := make(chan struct{})
+	for range 2 {
+		go func() {
+			<-start
+			job, err := store.CreateSandboxJob(ctx, admission, key, req, expires)
+			submitted <- result{job, err}
+		}()
+	}
+	close(start)
+	first, second := <-submitted, <-submitted
+	if first.err != nil || second.err != nil || first.job.ID != second.job.ID || first.job.SandboxID != second.job.SandboxID {
+		t.Fatalf("concurrent workspace reruns = %+v and %+v", first, second)
+	}
+	rows, err := store.Sandboxes(ctx, account, agents.SandboxFilter{Limit: 10})
+	if err != nil || len(rows) != 1 || rows[0].WorkspaceSnapshotID != source.ID {
+		t.Fatalf("workspace rerun sessions = %+v, %v", rows, err)
+	}
+	conflicting := req
+	conflicting.SnapshotID = uuid.NewString()
+	if _, err := store.CreateSandboxJob(ctx, admission, key, conflicting, expires); !errors.Is(err, agents.ErrSandboxJobKeyReused) {
+		t.Fatalf("a different snapshot reused the original key: %v", err)
+	}
+	conflicting = req
+	conflicting.Secrets = []api.SandboxJobSecretRef{{Env: "TOKEN", Reference: "project/test/TOKEN"}}
+	if _, err := store.CreateSandboxJob(ctx, admission, key, conflicting, expires); !errors.Is(err, agents.ErrSandboxJobKeyReused) {
+		t.Fatalf("a different secret choice reused the original key: %v", err)
+	}
+}

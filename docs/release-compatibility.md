@@ -597,6 +597,22 @@ root), as the other `gregalectl release` commands do.
   - a compute host's activation whose deployctl died before it finished:
     only finished activations are spooled.
 
+## Template-backed sandbox jobs
+
+Apply the database migration and upgrade all sandbox `agentd` and `schedd`
+replicas before setting `FAAS_SANDBOX_JOB_TEMPLATES=1` on `apid`. During a
+rollback of either worker, disable template job admission and allow pending
+template jobs to finish before replacing the workers.
+
+## Sandbox job secret references
+
+Apply the vault migration and upgrade every `apid` replica before enabling
+`FAAS_SANDBOX_JOB_SECRETS=1`. The flag enables provisioning and admission.
+Updated replicas still process admitted jobs, enforce output access, and accept
+revocation with the flag off. Before reverting to a release without these
+checks, disable new admissions, drain jobs with bindings, and delete or let
+their reports expire.
+
 ## Not covered yet
 
 - guest-init decodes `job.json`, `app-task.json` and `execution.json` with

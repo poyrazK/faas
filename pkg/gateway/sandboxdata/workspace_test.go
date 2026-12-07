@@ -7,6 +7,7 @@ package sandboxdata_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -122,5 +123,57 @@ func TestPersistWithAnUnplacedToken(t *testing.T) {
 	}
 	if len(f.vmmd.persists) != 1 || f.vmmd.persists[0].GetInstance() != "vm-1" {
 		t.Fatalf("vmmd persists %+v", f.vmmd.persists)
+	}
+}
+
+func TestWorkspaceImportUsesExclusiveArchiveOperation(t *testing.T) {
+	f := newFixture(t)
+	c := placed()
+	c.WorkspaceMaxBytes = 8
+	base := "/v1/sandboxes/sbx-1/workspace:import"
+	token := f.token(t, c)
+	for _, name := range []string{"", "/workspace", "/tmp"} {
+		rec := f.do(t, http.MethodPost, base+"?path="+name, token, strings.NewReader("tar.gz"))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("import at %q = %d %s", name, rec.Code, rec.Body)
+		}
+	}
+	if len(f.vmmd.requests()) != 0 {
+		t.Fatal("invalid imports reached the guest")
+	}
+	rec := f.do(t, http.MethodPost, base+"?path=/workspace/nested/fixture", token, strings.NewReader("tar.gz"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("import = %d %s", rec.Code, rec.Body)
+	}
+	req := f.vmmd.requests()[0]
+	if req.Op != sandboxproto.OpArchiveInstall || req.Path != "/workspace/nested/fixture" || req.MaxBytes != 8 || req.MaxEntries != api.SandboxArchiveEntriesMax {
+		t.Fatalf("guest request %+v", req)
+	}
+}
+
+type interruptedWorkspaceUpload struct{}
+
+func (interruptedWorkspaceUpload) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
+
+func TestWorkspaceImportRefusesInterruptedAndOversizedUploads(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		body   io.Reader
+		status int
+		code   string
+	}{
+		{"interrupted", io.MultiReader(strings.NewReader("data"), interruptedWorkspaceUpload{}), http.StatusBadRequest, api.CodeValidation},
+		{"known size over cap", strings.NewReader("more than eight"), http.StatusRequestEntityTooLarge, api.CodeSandboxTooLarge},
+		{"stream over cap", io.MultiReader(strings.NewReader("more than eight")), http.StatusRequestEntityTooLarge, api.CodeSandboxTooLarge},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			c := placed()
+			c.WorkspaceMaxBytes = 8
+			rec := f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/workspace:import?path=fixtures", f.token(t, c), tc.body)
+			if rec.Code != tc.status || problemCode(t, rec) != tc.code {
+				t.Fatalf("import = %d %s", rec.Code, rec.Body)
+			}
+		})
 	}
 }

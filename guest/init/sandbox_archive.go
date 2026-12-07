@@ -19,7 +19,10 @@ import (
 	"path"
 	"strings"
 
+	"github.com/google/uuid"
+
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
+	"github.com/onebox-faas/faas/pkg/workspacearchive"
 )
 
 // archiveCreate streams rel as a tar.gz of at most req.MaxBytes.
@@ -131,6 +134,55 @@ func (s *sandboxServer) archiveExtract(req sandboxproto.Request, call *sandboxpr
 	if err := s.mkdirAll(root, rel); err != nil {
 		return nil, err
 	}
+	return s.unpackArchive(root, rel, req, call, false)
+}
+
+// archiveInstall unpacks under an exclusive staging name and publishes the
+// workspace directory only after the entire upload has been validated.
+func (s *sandboxServer) archiveInstall(req sandboxproto.Request, call *sandboxproto.Call) (any, error) {
+	root, rel, err := s.openWorkspace("path", req.Path)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	if rel == "." {
+		return nil, sandboxError(sandboxproto.CodeOutsideWorkspace, "the workspace root cannot be replaced")
+	}
+	parent, err := root.OpenRoot(path.Dir(rel))
+	if err != nil {
+		return nil, fileError(rel, err)
+	}
+	defer parent.Close()
+	name := path.Base(rel)
+	if _, err := parent.Lstat(name); err == nil {
+		return nil, sandboxError(sandboxproto.CodeExists, "%s already exists", rel)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, fileError(rel, err)
+	}
+	stage := ".gregale-import-" + uuid.NewString()
+	if err := parent.Mkdir(stage, 0o700); err != nil {
+		return nil, fileError(rel, err)
+	}
+	defer func() {
+		if stage != "" {
+			_ = parent.RemoveAll(stage)
+		}
+	}()
+	result, err := s.unpackArchive(parent, stage, req, call, true)
+	if err != nil {
+		return nil, err
+	}
+	if err := errors.Join(s.chown(parent, stage), parent.Chmod(stage, sandboxDirMode)); err != nil {
+		return nil, fileError(rel, err)
+	}
+	if err := workspacearchive.Publish(parent, stage, name); err != nil {
+		return nil, fileError(rel, err)
+	}
+	stage = ""
+	return result, nil
+}
+
+func (s *sandboxServer) unpackArchive(root *os.Root, rel string, req sandboxproto.Request, call *sandboxproto.Call, strict bool) (any, error) {
 	dest, err := root.OpenRoot(rel)
 	if err != nil {
 		return nil, fileError(rel, err)
@@ -143,7 +195,7 @@ func (s *sandboxServer) archiveExtract(req sandboxproto.Request, call *sandboxpr
 		_ = pw.CloseWithError(err)
 		uploaded <- err
 	}()
-	result, err := s.extract(dest, pr, req.MaxEntries, req.MaxBytes)
+	result, err := s.extract(dest, pr, req.MaxEntries, req.MaxBytes, strict)
 	// Drain what the host still sends, so the upload ends cleanly.
 	_, _ = io.Copy(io.Discard, pr)
 	if uploadErr := <-uploaded; uploadErr != nil {
@@ -155,7 +207,7 @@ func (s *sandboxServer) archiveExtract(req sandboxproto.Request, call *sandboxpr
 	return result, nil
 }
 
-func (s *sandboxServer) extract(dest *os.Root, archive io.Reader, maxEntries int, maxBytes int64) (sandboxproto.ArchiveResult, error) {
+func (s *sandboxServer) extract(dest *os.Root, archive io.Reader, maxEntries int, maxBytes int64, strict bool) (sandboxproto.ArchiveResult, error) {
 	var result sandboxproto.ArchiveResult
 	gz, err := gzip.NewReader(archive)
 	if err != nil {
@@ -166,10 +218,16 @@ func (s *sandboxServer) extract(dest *os.Root, archive io.Reader, maxEntries int
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
+			if strict && workspacearchive.FinishGzip(gz) != nil {
+				return result, sandboxError(sandboxproto.CodeInvalidRequest, "the archive did not finish cleanly")
+			}
 			return result, nil
 		}
 		if err != nil {
 			return result, sandboxError(sandboxproto.CodeInvalidRequest, "the archive is not a tar stream")
+		}
+		if strict && hdr.Typeflag != tar.TypeDir && hdr.Typeflag != tar.TypeReg {
+			return result, sandboxError(sandboxproto.CodeInvalidRequest, "directory imports accept regular files and directories")
 		}
 		if hdr.Typeflag == tar.TypeXGlobalHeader {
 			continue
@@ -181,7 +239,7 @@ func (s *sandboxServer) extract(dest *os.Root, archive io.Reader, maxEntries int
 		if !ok {
 			return result, sandboxError(sandboxproto.CodeOutsideWorkspace, "archive entry %q leaves its directory", hdr.Name)
 		}
-		if err := s.extractEntry(dest, tr, hdr, name, &result, maxBytes); err != nil {
+		if err := s.extractEntry(dest, tr, hdr, name, &result, maxBytes, strict); err != nil {
 			return result, err
 		}
 	}
@@ -198,24 +256,32 @@ func archiveName(name string) (string, bool) {
 }
 
 func (s *sandboxServer) extractEntry(dest *os.Root, tr *tar.Reader, hdr *tar.Header, name string, result *sandboxproto.ArchiveResult,
-	maxBytes int64) error {
+	maxBytes int64, strict bool) error {
 	parent := path.Dir(name)
 	switch hdr.Typeflag {
 	case tar.TypeDir:
 		return s.mkdirAll(dest, name)
 	case tar.TypeReg:
-		if result.Bytes += hdr.Size; hdr.Size < 0 || result.Bytes > maxBytes {
+		if hdr.Size < 0 || hdr.Size > maxBytes-result.Bytes {
 			return sandboxError(sandboxproto.CodeTooLarge, "the archive unpacks to more than %d bytes", maxBytes)
 		}
+		result.Bytes += hdr.Size
 		if err := s.mkdirAll(dest, parent); err != nil {
 			return err
 		}
 		mode := fs.FileMode(hdr.Mode).Perm()
-		f, err := dest.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
+		flags := os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+		if strict {
+			flags = os.O_WRONLY | os.O_CREATE | os.O_EXCL
+		}
+		f, err := dest.OpenFile(name, flags, mode)
 		if err != nil {
 			return fileError(name, err)
 		}
 		_, copyErr := io.CopyN(f, tr, hdr.Size)
+		if strict && copyErr == nil {
+			copyErr = f.Chmod(mode)
+		}
 		if err := errors.Join(copyErr, f.Close()); err != nil {
 			return fmt.Errorf("extract %s: %w", name, err)
 		}

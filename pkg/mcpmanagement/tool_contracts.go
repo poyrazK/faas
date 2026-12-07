@@ -86,6 +86,65 @@ func toolSuccessSchema(name string) map[string]any {
 		}
 	}
 	switch {
+	case name == listSandboxJobArtifactFilesTool:
+		required = []string{"job_id", "files"}
+		add("string", "job_id")
+		add("integer", "next_offset")
+		props["files"] = map[string]any{"type": "array", "items": map[string]any{
+			"type": "object", "required": []string{"path", "size_bytes"},
+			"properties": map[string]any{"path": map[string]any{"type": "string"}, "size_bytes": map[string]any{"type": "integer"}},
+		}}
+	case name == readSandboxJobPatchTool:
+		required = []string{"job_id", "parent_job_id", "source_snapshot_id", "source_sha256", "files", "changed_files", "unsupported_files", "complete", "preview"}
+		add("string", "job_id", "parent_job_id", "base_commit", "base_snapshot_id", "source_snapshot_id", "source_sha256", "patch")
+		add("integer", "changed_files", "unsupported_files")
+		add("boolean", "complete", "preview", "files_truncated", "patch_truncated")
+		props["files"] = map[string]any{"type": "array", "items": map[string]any{
+			"type": "object", "required": []string{"path", "change", "format"}, "properties": map[string]any{
+				"path": map[string]any{"type": "string"}, "change": map[string]any{"type": "string"}, "format": map[string]any{"type": "string"},
+			},
+		}}
+	case name == rerunSandboxJobFromWorkspaceTool:
+		required = []string{"id", "state", "sandbox_id", "rerun_of", "source_snapshot"}
+		add("string", "id", "state", "sandbox_id", "rerun_of", "template_build_id")
+		add("object", "source_snapshot")
+	case name == openSandboxJobDebugTool:
+		required = []string{"job_id", "sandbox_id", "state", "expires_at", "max_command_seconds", "ready"}
+		add("string", "job_id", "sandbox_id", "state", "expires_at", "snapshot_id", "template", "template_build_id", "workdir")
+		add("integer", "max_command_seconds")
+		add("boolean", "ready")
+		add("object", "checkout", "problem")
+	case name == compareSandboxJobsTool:
+		required = []string{"before", "after", "setup_changes"}
+		add("object", "junit")
+		job := map[string]any{"type": "object", "required": []string{"job_id", "state", "source"}, "properties": map[string]any{
+			"job_id": map[string]any{"type": "string"}, "state": map[string]any{"type": "string"}, "source": map[string]any{"type": "object"},
+		}}
+		props["before"], props["after"] = job, job
+		props["setup_changes"] = map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": []string{"source", "template", "network"}}}
+	case name == summarizeSandboxJobReportTool:
+		required = []string{"job_id", "job_state", "path", "counts"}
+		add("string", "job_id", "job_state", "path")
+		add("integer", "exit_code", "signal")
+		add("boolean", "truncated")
+		counts := []string{"tests", "passed", "failed", "errors", "skipped"}
+		countProps := map[string]any{}
+		for _, count := range counts {
+			countProps[count] = map[string]any{"type": "integer"}
+		}
+		props["counts"] = map[string]any{"type": "object", "required": counts, "properties": countProps}
+		props["failures"] = map[string]any{"type": "array", "items": map[string]any{
+			"type": "object", "required": []string{"name", "kind"},
+			"properties": map[string]any{
+				"name": map[string]any{"type": "string"}, "suite": map[string]any{"type": "string"}, "class": map[string]any{"type": "string"},
+				"kind": map[string]any{"type": "string", "enum": []string{"failure", "error"}},
+			},
+		}}
+	case name == readSandboxJobArtifactFileTool:
+		required = []string{"job_id", "path", "size_bytes", "content", "truncated"}
+		add("string", "job_id", "path", "content")
+		add("integer", "size_bytes")
+		add("boolean", "truncated")
 	case name == postgresCapacityTool:
 		required = []string{"app", "app_id", "scope", "database_id", "database", "status", "code", "detail", "next_action", "checked_at", "extra_instances", "pool_max", "additional_connections", "connection_budget"}
 		add("string", "app", "app_id", "scope", "organization", "database_id", "database", "status", "code", "detail", "next_action", "checked_at")

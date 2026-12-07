@@ -1,0 +1,225 @@
+// Package workspacearchive encodes bounded directory transfers for sandboxes.
+package workspacearchive
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// Create writes the contents of source as gzip-compressed tar. It keeps
+// executable bits and only accepts directories and regular files.
+func Create(w io.Writer, source string, maxBytes int64, maxEntries int) error {
+	return createArchive(w, source, maxBytes, maxEntries, nil, false)
+}
+
+func createArchive(w io.Writer, source string, maxBytes int64, maxEntries int, selected []string, sourceArchive bool) error {
+	info, err := os.Lstat(source)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return errors.New("the import source must be a directory")
+	}
+	root, err := os.OpenRoot(source)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	gz := gzip.NewWriter(w)
+	tw := tar.NewWriter(gz)
+	entries := 0
+	visit := func(name string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil || name == "." {
+			return walkErr
+		}
+		if sourceArchive && strings.EqualFold(path.Base(name), ".git") {
+			if entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		entries++
+		if entries > maxEntries {
+			return errors.New("workspace archive has too many entries")
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if info.Size() > maxBytes && info.Mode().IsRegular() {
+			return errors.New("workspace archive exceeds the unpacked size limit")
+		}
+		if info.Mode().IsRegular() {
+			maxBytes -= info.Size()
+		}
+		return writeEntry(root, tw, name, info, sourceArchive)
+	}
+	if selected == nil {
+		err = fs.WalkDir(root.FS(), ".", visit)
+	} else {
+		err = visitSelected(root, selected, visit)
+	}
+	return errors.Join(err, tw.Close(), gz.Close())
+}
+
+func writeEntry(root *os.Root, tw *tar.Writer, name string, info fs.FileInfo, stable bool) error {
+	if !info.IsDir() && !info.Mode().IsRegular() {
+		return fmt.Errorf("workspace entry %q is not a regular file or directory", name)
+	}
+	header, err := tar.FileInfoHeader(info, "")
+	if err != nil {
+		return err
+	}
+	header.Name, header.Mode = name, int64(info.Mode().Perm())
+	header.Uid, header.Gid, header.Uname, header.Gname = 0, 0, "", ""
+	if stable {
+		header.ModTime, header.AccessTime, header.ChangeTime = time.Time{}, time.Time{}, time.Time{}
+	}
+	if err := tw.WriteHeader(header); err != nil || info.IsDir() {
+		return err
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(info, opened) || opened.Size() != info.Size() {
+		return fmt.Errorf("workspace entry %q changed during archive creation", name)
+	}
+	_, err = io.CopyN(tw, f, info.Size())
+	return err
+}
+
+// Extract unpacks a bounded gzip-compressed tar into a private staging root.
+func Extract(r io.Reader, root *os.Root, maxBytes int64, maxEntries int) error {
+	return walkArchive(r, maxBytes, maxEntries, func(tr *tar.Reader, h *tar.Header, name string) error {
+		return extractEntry(root, tr, h, name)
+	})
+}
+
+// Validate checks workspace paths, file types, limits, and gzip integrity
+// without expanding the archive onto the local filesystem.
+func Validate(r io.Reader, maxBytes int64, maxEntries int) error {
+	return walkArchive(r, maxBytes, maxEntries, func(_ *tar.Reader, _ *tar.Header, _ string) error { return nil })
+}
+
+// ReadFilePrefix reads up to prefixBytes from one regular file and checks
+// the rest of the archive. The returned size is the complete file size.
+func ReadFilePrefix(r io.Reader, name string, prefixBytes int64, maxBytes int64, maxEntries int) ([]byte, int64, error) {
+	local, err := filepath.Localize(name)
+	if err != nil || local == "." || prefixBytes < 0 {
+		return nil, 0, fs.ErrInvalid
+	}
+	var data []byte
+	var size int64
+	var seen, regular bool
+	err = walkArchive(r, maxBytes, maxEntries, func(tr *tar.Reader, h *tar.Header, entry string) error {
+		if entry != local {
+			return nil
+		}
+		if seen {
+			return errors.New("workspace archive contains duplicate entries for the requested path")
+		}
+		seen = true
+		if h.Typeflag != tar.TypeReg {
+			return nil
+		}
+		regular, size = true, h.Size
+		var err error
+		data, err = io.ReadAll(io.LimitReader(tr, min(prefixBytes, size)))
+		return err
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	if !regular {
+		return nil, 0, fs.ErrNotExist
+	}
+	return data, size, nil
+}
+
+func walkArchive(r io.Reader, maxBytes int64, maxEntries int, visit func(*tar.Reader, *tar.Header, string) error) error {
+	gz, err := gzip.NewReader(r)
+	if err != nil {
+		return err
+	}
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+	for entries := 0; ; entries++ {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return FinishGzip(gz)
+		}
+		if err != nil {
+			return err
+		}
+		if entries >= maxEntries || h.Size < 0 || h.Size > maxBytes {
+			return errors.New("workspace archive exceeds the unpacking limits")
+		}
+		maxBytes -= h.Size
+		name, err := filepath.Localize(strings.TrimSuffix(strings.TrimPrefix(h.Name, "./"), "/"))
+		if err != nil || name == "." {
+			return fmt.Errorf("invalid workspace archive path %q", h.Name)
+		}
+		if h.Typeflag != tar.TypeDir && h.Typeflag != tar.TypeReg {
+			return fmt.Errorf("workspace archive entry %q is not a regular file or directory", h.Name)
+		}
+		if err := visit(tr, h, name); err != nil {
+			return err
+		}
+	}
+}
+
+func extractEntry(root *os.Root, tr *tar.Reader, h *tar.Header, name string) error {
+	switch h.Typeflag {
+	case tar.TypeDir:
+		return root.MkdirAll(name, 0o755)
+	case tar.TypeReg:
+		if err := root.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+			return err
+		}
+		f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return err
+		}
+		_, copyErr := io.CopyN(f, tr, h.Size)
+		if copyErr != nil {
+			return errors.Join(copyErr, f.Close())
+		}
+		return errors.Join(f.Chmod(fs.FileMode(h.Mode).Perm()), f.Close())
+	default:
+		return fmt.Errorf("workspace archive entry %q is not a regular file or directory", h.Name)
+	}
+}
+
+// FinishGzip reads through the gzip checksum and checks for bounded zero
+// padding after the tar end records. A valid-looking tar prefix is not enough.
+func FinishGzip(r io.Reader) error {
+	const maxPadding = 1 << 20
+	padding, err := io.ReadAll(io.LimitReader(r, maxPadding+1))
+	if err != nil {
+		return err
+	}
+	if len(padding) > maxPadding {
+		return errors.New("workspace archive contains excessive trailing padding")
+	}
+	for _, b := range padding {
+		if b != 0 {
+			return errors.New("workspace archive contains data after the tar end records")
+		}
+	}
+	return nil
+}

@@ -17755,6 +17755,31 @@ type SandboxEgressProxy struct {
 	CreatedAt     pgtype.Timestamptz
 }
 
+type SandboxJob struct {
+	ID              pgtype.UUID
+	AccountID       pgtype.UUID
+	SandboxID       pgtype.UUID
+	IdempotencyKey  string
+	Request         []byte
+	Progress        []byte
+	State           string
+	CancelRequested bool
+	LeaseToken      pgtype.Text
+	LeaseUntil      pgtype.Timestamptz
+	NextAt          pgtype.Timestamptz
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+	ExpiresAt       pgtype.Timestamptz
+}
+
+type SandboxJobSecret struct {
+	ID            pgtype.UUID
+	EnvironmentID pgtype.UUID
+	Key           string
+	Ciphertext    []byte
+	Version       int64
+}
+
 // ADR-20261027090013 §11 exposed sandbox ports; apid inserts and deletes rows; gatewayd-internal caches them to route preview hosts.
 type SandboxPort struct {
 	SandboxID  pgtype.UUID
@@ -17827,8 +17852,12 @@ type SandboxSession struct {
 	// ADR-20261124075005: a desktop session's screen as WIDTHxHEIGHT; agentd starts gregale-desktop at it. NULL: not a desktop.
 	DesktopResolution pgtype.Text
 	// ADR-20261202083459 the customer egress proxy a web session leaves through; a missing proxy fails the session.
-	EgressProxyID pgtype.UUID
-	MaxActions    pgtype.Int4
+	EgressProxyID         pgtype.UUID
+	MaxActions            pgtype.Int4
+	TemplateBuildID       pgtype.UUID
+	TemplateStartCmd      pgtype.Text
+	TemplateReadyCmd      pgtype.Text
+	TemplateReadyTimeoutS pgtype.Int4
 }
 
 type SandboxSessionCapture struct {

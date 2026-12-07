@@ -1,0 +1,183 @@
+package sandboxes_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+	"github.com/onebox-faas/faas/pkg/storage"
+	"github.com/onebox-faas/faas/pkg/workspacearchive"
+)
+
+func TestSandboxJobWorkspaceRerunCapturesEditsAndReusesChild(t *testing.T) {
+	f := newFixture(t)
+	origin, key := jobID, "edited-rerun"
+	const sandboxID = "948972fe-b234-4374-9202-efa222e91fc2"
+	const snapshotID = "1ddfb42f-65f2-4b18-ade8-4b7ea521d6cc"
+	const templateID = "28c9f53f-cdaf-4f39-bdf7-1c2ac137b58d"
+	const buildID = "b8d15bc4-3a49-41be-b657-75cab9a13429"
+	const workdir = "/workspace/checkout-working/project"
+	template := &agentstore.SandboxTemplatePin{BuildID: buildID}
+	original := agentstore.SandboxJob{ID: origin, AccountID: account, State: api.SandboxJobFailed, Request: agentstore.SandboxJobInput{
+		CreateSandboxJobRequest: api.CreateSandboxJobRequest{
+			SandboxCheckoutRequest: api.SandboxCheckoutRequest{Repository: "octocat/private", Ref: "main"},
+			Command:                []string{"cat", "edited.txt"}, Artifact: "test-results", Template: "dev",
+			Network: &api.SandboxNetwork{Mode: api.SandboxNetworkNone}, TimeoutSeconds: 60,
+			Secrets: []api.SandboxJobSecretRef{{Env: "TEST_KEY", Reference: "demo/test/OLD_KEY"}},
+		},
+		TemplateID: templateID, TemplateBuild: template,
+		SecretBindings: []api.SandboxJobSecretBinding{{BindingID: "old-binding"}},
+	}, Progress: agentstore.SandboxJobProgress{TimeoutSeconds: 45}}
+	jobs := &sandboxJobFixtureStore{sessions: f.store, job: original}
+	f.h.Jobs, f.h.JobTemplates = jobs, true
+	local, err := storage.NewLocalStorageBackend(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.h.Files = local
+	f.store.sessions = []agentstore.Sandbox{{
+		ID: sandboxID, AccountID: account, Kind: api.SandboxKindEphemeral,
+		State: agentstore.SandboxReady, ExpiresAt: f.now.Add(time.Hour),
+	}}
+	source := t.TempDir()
+	if err := os.WriteFile(filepath.Join(source, "edited.txt"), []byte("edited one\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var captures atomic.Int32
+	var archive bytes.Buffer
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/sandboxes/{id}/workspace:persist", func(w http.ResponseWriter, r *http.Request) {
+		captures.Add(1)
+		var req api.PersistSandboxWorkspaceRequest
+		claims, err := f.signer.Verify(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), f.now)
+		if err != nil || r.PathValue("id") != sandboxID || claims.SandboxID != sandboxID || claims.AccountID != account ||
+			json.NewDecoder(r.Body).Decode(&req) != nil || req.Path != workdir {
+			t.Errorf("unexpected capture request: path %q, claims %+v, err %v", req.Path, claims, err)
+			http.Error(w, "capture failed", http.StatusBadRequest)
+			return
+		}
+		if err := workspacearchive.Create(&archive, source, 1<<20, 10); err != nil {
+			t.Errorf("capture edited workspace: %v", err)
+			http.Error(w, "capture failed", http.StatusInternalServerError)
+			return
+		}
+		receipt := api.PersistSandboxWorkspaceResponse{SnapshotID: snapshotID, Bytes: int64(archive.Len()),
+			SHA256: fmt.Sprintf("%x", sha256.Sum256(archive.Bytes())), ExpiresAt: f.now.Add(time.Hour)}
+		f.store.mu.Lock()
+		f.store.snapshots = append(f.store.snapshots, agentstore.SandboxSnapshot{
+			ID: snapshotID, SandboxID: sandboxID, AccountID: account, State: agentstore.SandboxSnapshotReady,
+			StorageKey: agentstore.SandboxSnapshotKey(account, snapshotID), Bytes: receipt.Bytes, SHA256: receipt.SHA256, ExpiresAt: receipt.ExpiresAt,
+		})
+		f.store.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(receipt)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	f.h.JobClient = api.NewClient(server.URL, "fixture")
+
+	choice := api.SandboxJobWorkspaceRerunRequest{SandboxJobWorkspaceSource: api.SandboxJobWorkspaceSource{
+		SandboxID: sandboxID, Workdir: workdir,
+	}}
+	post := func(handler func(http.ResponseWriter, *http.Request, state.Account), requestKey string, body any) *httptest.ResponseRecorder {
+		t.Helper()
+		b, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest(http.MethodPost, "/v1/sandbox-jobs/"+origin+"/workspace-test", bytes.NewReader(b))
+		r.SetPathValue("id", origin)
+		r.Header.Set("Idempotency-Key", requestKey)
+		w := httptest.NewRecorder()
+		handler(w, r, pro())
+		return w
+	}
+
+	withSecret := choice
+	withSecret.Secrets = []api.SandboxJobSecretRef{{Env: "TEST_KEY", Reference: "demo/test/NEW_KEY"}}
+	if w := post(f.h.CaptureJobWorkspace, key, withSecret); w.Code != http.StatusForbidden || captures.Load() != 0 {
+		t.Fatalf("a credential without secret access captured source: %d %s", w.Code, w.Body)
+	}
+	var captured api.CaptureSandboxJobWorkspaceResponse
+	w := post(f.h.CaptureJobWorkspace, key, choice)
+	if w.Code != http.StatusCreated || json.Unmarshal(w.Body.Bytes(), &captured) != nil || captured.SnapshotID != snapshotID {
+		t.Fatalf("workspace capture = %d %s", w.Code, w.Body)
+	}
+	// A submission retry uses the already captured revision, even when the
+	// file changes again before there is capacity for the new job.
+	submit := api.SubmitSandboxJobWorkspaceRerunRequest{SandboxJobWorkspaceRerunRequest: choice, SnapshotID: captured.SnapshotID}
+	f.store.err = &agentstore.LimitError{Limit: "AgentRunQueuedPerAccount", Max: 1, Observed: 1}
+	if w := post(f.h.SubmitWorkspaceRerun, key, submit); w.Code < 400 {
+		t.Fatalf("expected failed first admission, got %d %s", w.Code, w.Body)
+	}
+	f.store.err = nil
+	if err := os.WriteFile(filepath.Join(source, "edited.txt"), []byte("edited two\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w = post(f.h.SubmitWorkspaceRerun, key, submit)
+	var child api.SandboxJob
+	if w.Code != http.StatusAccepted || json.Unmarshal(w.Body.Bytes(), &child) != nil || child.ID == origin ||
+		child.RerunOf != origin || child.SourceSnapshot == nil || child.SourceSnapshot.ID != snapshotID ||
+		child.SourceSnapshot.SHA256 != fmt.Sprintf("%x", sha256.Sum256(archive.Bytes())) || child.TemplateBuildID != buildID ||
+		len(child.Secrets) != 0 || child.Repository != "" {
+		t.Fatalf("edited child = %d %s", w.Code, w.Body)
+	}
+	stored, err := jobs.SandboxJob(context.Background(), account, child.ID)
+	if err != nil || !reflect.DeepEqual(stored.Request.Command, original.Request.Command) ||
+		stored.Request.Artifact != original.Request.Artifact || stored.Request.TimeoutSeconds != 45 ||
+		stored.Request.WorkspaceSource == nil || *stored.Request.WorkspaceSource != choice.SandboxJobWorkspaceSource ||
+		stored.Request.EffectiveNetwork.Mode != api.SandboxNetworkNone {
+		t.Fatalf("edited job inputs = %+v, %v", stored.Request, err)
+	}
+	old, err := jobs.SandboxJob(context.Background(), account, origin)
+	if err != nil || !reflect.DeepEqual(old, original) {
+		t.Fatalf("original job changed: %+v, %v", old, err)
+	}
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := workspacearchive.Extract(bytes.NewReader(archive.Bytes()), root, 1<<20, 10); err != nil {
+		t.Fatal(err)
+	}
+	if body, err := root.ReadFile("edited.txt"); err != nil || string(body) != "edited one\n" {
+		t.Fatalf("rerun snapshot content = %q, %v", body, err)
+	}
+
+	f.store.sessions[1].State = agentstore.SandboxClosed
+	w = post(f.h.CaptureJobWorkspace, key, choice)
+	if w.Code != http.StatusCreated || json.Unmarshal(w.Body.Bytes(), &captured) != nil || captured.SnapshotID != snapshotID || captures.Load() != 1 {
+		t.Fatalf("capture replay = %d %s, %d captures", w.Code, w.Body, captures.Load())
+	}
+	w = post(f.h.SubmitWorkspaceRerun, key, submit)
+	var replay api.SandboxJob
+	if w.Code != http.StatusAccepted || json.Unmarshal(w.Body.Bytes(), &replay) != nil || replay.ID != child.ID || len(f.store.sessions) != 2 {
+		t.Fatalf("submission replay = %d %s, sessions %d", w.Code, w.Body, len(f.store.sessions))
+	}
+	changed := submit
+	changed.Workdir = "/workspace/different"
+	if w := post(f.h.SubmitWorkspaceRerun, key, changed); w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("a changed directory reused a job key: %d %s", w.Code, w.Body)
+	}
+	changed.Workdir, changed.SandboxID = workdir, "81dd6dc3-1968-40a2-a1e2-2067c0bc26d7"
+	w = post(f.h.SubmitWorkspaceRerun, "different-source", changed)
+	var problem api.Problem
+	if w.Code != http.StatusNotFound || json.Unmarshal(w.Body.Bytes(), &problem) != nil || problem.Code != api.CodeSandboxSnapshotNotFound {
+		t.Fatalf("a snapshot from another session was admitted: %d %s", w.Code, w.Body)
+	}
+}

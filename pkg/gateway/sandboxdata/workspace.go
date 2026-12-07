@@ -42,6 +42,14 @@ func workspaceCaps(w http.ResponseWriter, c sandboxtoken.Claims) bool {
 }
 
 func (h *Handler) workspaceHydrate(w http.ResponseWriter, r *http.Request) {
+	h.receiveWorkspace(w, r, sandboxproto.OpArchiveExtract)
+}
+
+func (h *Handler) workspaceImport(w http.ResponseWriter, r *http.Request) {
+	h.receiveWorkspace(w, r, sandboxproto.OpArchiveInstall)
+}
+
+func (h *Handler) receiveWorkspace(w http.ResponseWriter, r *http.Request, op string) {
 	c, ok := h.claims(w, r)
 	if !ok || !workspaceCaps(w, c) {
 		return
@@ -50,9 +58,24 @@ func (h *Handler) workspaceHydrate(w http.ResponseWriter, r *http.Request) {
 	if path == "" {
 		path = "."
 	}
-	req := sandboxproto.Request{Op: sandboxproto.OpArchiveExtract, Path: path, MaxBytes: c.WorkspaceMaxBytes,
+	if op == sandboxproto.OpArchiveInstall {
+		rel, inside := sandboxproto.WorkspacePath(sandboxWorkspace, path)
+		if !inside || rel == "." {
+			api.WriteProblem(w, api.ErrValidation("the import destination must be a new directory inside /workspace"))
+			return
+		}
+	}
+	req := sandboxproto.Request{Op: op, Path: path, MaxBytes: c.WorkspaceMaxBytes,
 		MaxEntries: api.SandboxArchiveEntriesMax}
-	body := http.MaxBytesReader(w, r.Body, sandboxproto.MaxArchiveBytes)
+	maxUpload := int64(sandboxproto.MaxArchiveBytes)
+	if op == sandboxproto.OpArchiveInstall {
+		maxUpload = min(maxUpload, c.WorkspaceMaxBytes)
+		if r.ContentLength > maxUpload {
+			api.WriteProblem(w, workspaceImportTooLarge(maxUpload, r.ContentLength))
+			return
+		}
+	}
+	body := http.MaxBytesReader(w, r.Body, maxUpload)
 	raw, prob := h.call(r.Context(), c, req, body, nil)
 	if prob != nil {
 		api.WriteProblem(w, prob)
@@ -64,6 +87,11 @@ func (h *Handler) workspaceHydrate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, api.HydrateSandboxWorkspaceResponse{Bytes: result.Bytes, Entries: int64(result.Entries)})
+}
+
+func workspaceImportTooLarge(limit, observed int64) *api.Problem {
+	return api.NewProblem(http.StatusRequestEntityTooLarge, api.CodeSandboxTooLarge, "Archive too large",
+		"the compressed upload exceeds the sandbox workspace limit").WithByteLimit(limit, observed)
 }
 
 func (h *Handler) workspacePersist(w http.ResponseWriter, r *http.Request) {

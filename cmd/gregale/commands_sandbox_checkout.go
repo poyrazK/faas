@@ -1,0 +1,62 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+const sandboxCheckoutUsage = "usage: gregale sandbox session checkout <id> <OWNER/REPO> [--ref REF] [--install-id ID]"
+
+func cmdSandboxSessionCheckout(args []string) int {
+	flags, positional := splitArgsForFlags(args)
+	fs := newFlagSet("sandbox session checkout", flag.ContinueOnError)
+	ref := fs.String("ref", "", "GitHub branch, tag or commit (default: the repository's default branch)")
+	install := fs.Int64("install-id", 0, "GitHub App installation ID when more than one can read the repository")
+	if err := fs.Parse(flags); err != nil {
+		return 1
+	}
+	if rejectUnexpectedFlagArgs(fs) || len(positional) != 2 {
+		PrintUsage(os.Stderr, sandboxCheckoutUsage, "sandbox-sessions")
+		return 1
+	}
+	if _, err := uuid.Parse(positional[0]); err != nil {
+		return printErr("Invalid sandbox session ID", err)
+	}
+	req := api.SandboxCheckoutRequest{Repository: positional[1], Ref: *ref, InstallationID: *install}
+	if prob := req.Validate(); prob != nil {
+		return printErr("Invalid repository checkout", prob)
+	}
+	client, err := authedClientWithDeployTimeout(api.SandboxDataTimeout)
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	session, err := client.GetSandbox(ctx, positional[0])
+	if err == nil {
+		_, err = sandboxReadyForCommands(ctx, client, session)
+	}
+	if err != nil {
+		return printErr("Could not reach the sandbox session", err)
+	}
+	receipt, err := client.CheckoutSandbox(ctx, positional[0], req)
+	if err != nil {
+		return printErr("Could not check out the repository", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(receipt))
+	}
+	printSandboxCheckout(receipt)
+	return 0
+}
+
+func printSandboxCheckout(receipt api.SandboxCheckout) {
+	fmt.Fprintf(osStderr, "Checked out %s at %s into %s\n", receipt.Repository, receipt.CommitSHA, receipt.Workdir)
+}

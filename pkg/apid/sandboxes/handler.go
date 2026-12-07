@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -52,11 +53,23 @@ type Store interface {
 // Handler serves the sandbox routes. Without a store or a token signer they
 // answer capacity_unavailable. Now is time.Now unless set.
 type Handler struct {
-	Store  Store
-	Tokens *sandboxtoken.Issuer
-	Audit  func(ctx context.Context, action, accountID string, fields map[string]any)
-	Log    *slog.Logger
-	Now    func() time.Time
+	SourceSnapshots SandboxSourceStore
+	Jobs            SandboxJobStore
+	JobSecrets      *SandboxJobSecretService
+	// JobTemplates is enabled after agentd and schedd honor pinned builds.
+	JobTemplates bool
+	JobClient    *api.Client
+	JobAccount   func(context.Context, string) (state.Account, error)
+	// OpenCheckout and PublishCheckout import source from a connected GitHub
+	// installation into the account's workspace using its sandbox token.
+	OpenCheckout     func(context.Context, state.Account, api.SandboxCheckoutRequest, int64) (CheckoutArchive, *api.Problem)
+	CheckJobCheckout func(context.Context, state.Account, api.SandboxCheckoutRequest) (api.SandboxCheckoutRequest, *api.Problem)
+	PublishCheckout  func(context.Context, string, string, string, io.Reader) error
+	Store            Store
+	Tokens           *sandboxtoken.Issuer
+	Audit            func(ctx context.Context, action, accountID string, fields map[string]any)
+	Log              *slog.Logger
+	Now              func() time.Time
 	// PreviewDomain is FAAS_SANDBOX_PREVIEW_DOMAIN: preview hosts are
 	// <port>-<sandbox id>.<domain>. Without it the port routes answer
 	// sandbox_previews_off.
@@ -225,7 +238,14 @@ func (h *Handler) createAdmission(ctx context.Context, acct state.Account, body 
 		prob = h.image(ctx, acct, api.SandboxImageSource{Image: body.Image, Pull: body.Pull, RegistryAuth: body.RegistryAuth}, &admission)
 	}
 	if prob == nil && body.Template != "" {
-		prob = h.template(ctx, acct, body.Template, &admission)
+		t, templateProblem := h.readyTemplate(ctx, acct, body.Template)
+		prob = templateProblem
+		if prob == nil {
+			admission.ImageRef, admission.TemplateID = api.SandboxTemplateRefPrefix+body.Template, t.ID
+			if body.pinTemplate {
+				admission.TemplateBuild = &agentstore.SandboxTemplatePin{BuildID: t.LiveDeploymentID, SandboxTemplateSpec: t.SandboxTemplateSpec}
+			}
+		}
 	}
 	return admission, prob
 }
@@ -244,24 +264,23 @@ func (h *Handler) image(ctx context.Context, acct state.Account, src api.Sandbox
 	return nil
 }
 
-// template points the session at a template with a finished build.
-func (h *Handler) template(ctx context.Context, acct state.Account, name string, a *agentstore.SandboxAdmission) *api.Problem {
+// readyTemplate resolves the account's newest available build.
+func (h *Handler) readyTemplate(ctx context.Context, acct state.Account, name string) (agentstore.SandboxTemplate, *api.Problem) {
 	store, ok := h.Store.(TemplateStore)
 	if !ok {
-		return api.ErrSandboxUnsupported("template", "sandbox templates are unavailable on this control-plane host; name a preset")
+		return agentstore.SandboxTemplate{}, api.ErrSandboxUnsupported("template", "sandbox templates are unavailable on this control-plane host; name a preset")
 	}
 	t, err := store.SandboxTemplate(ctx, acct.ID, name)
 	if errors.Is(err, agentstore.ErrNotFound) {
-		return api.ErrSandboxTemplateNotFound(name)
+		return t, api.ErrSandboxTemplateNotFound(name)
 	}
 	if err != nil {
-		return h.problem(acct, "sandbox.template.read", err)
+		return t, h.problem(acct, "sandbox.template.read", err)
 	}
 	if !t.Ready() {
-		return api.ErrSandboxTemplateNotReady(name)
+		return t, api.ErrSandboxTemplateNotReady(name)
 	}
-	a.ImageRef, a.TemplateID = api.SandboxTemplateRefPrefix+name, t.ID
-	return nil
+	return t, nil
 }
 
 // List handles GET /v1/sandboxes, filtered by state and by a label

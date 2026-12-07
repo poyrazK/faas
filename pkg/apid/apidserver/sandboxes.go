@@ -30,6 +30,8 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	}
 	h := &sandboxes.Handler{
 		PreviewDomain: domain,
+		// Turn on after all sandbox agentd and schedd replicas honor job build pins.
+		JobTemplates: strings.TrimSpace(getenv("FAAS_SANDBOX_JOB_TEMPLATES")) == "1",
 		// ADR-20261027090013 item 17: public TCP ports are on once the
 		// operator names the edge host gatewayd-public's sandbox tcpd
 		// listens on.
@@ -94,9 +96,26 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		Log: s.log,
 	}
 	if pool != nil {
-		h.Store = agentstore.New(pool)
+		store := agentstore.New(pool)
+		h.Store, h.Jobs, h.SourceSnapshots = store, store, store
+		h.JobSecrets = &sandboxes.SandboxJobSecretService{
+			Enabled: strings.TrimSpace(getenv("FAAS_SANDBOX_JOB_SECRETS")) == "1",
+			Vault:   store, Environments: s.store,
+			Seal: sealSandboxJobSecret, Open: openSandboxJobSecret,
+			Authorize: authorizeSandboxJobSecretRead,
+		}
+	}
+	if s.store != nil {
+		h.JobAccount = s.store.AccountByID
+	}
+	domain = strings.TrimPrefix(strings.TrimSpace(s.platformHost()), ".")
+	if domain != "" && domain != domainUnset {
+		h.JobClient = api.NewClient("https://api."+domain, "").SetCompletionCache(nil)
 	}
 	h.EnsureImage = s.ensureSessionImage
+	h.OpenCheckout = s.openSandboxCheckout
+	h.CheckJobCheckout = s.resolveSandboxCheckout
+	h.PublishCheckout = s.publishSandboxCheckout
 	h.TemplateApps = s.sandboxTemplateApps()
 	if s.store != nil {
 		if l, ok := s.store.(sandboxes.ChannelLister); ok {
@@ -133,6 +152,15 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	return nil
 }
 
+// A private archive link carries its own snapshot-scoped authorization.
+func (s *server) downloadSandboxArchive(w http.ResponseWriter, r *http.Request) {
+	if s.sandboxAPI == nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.sandboxAPI.DownloadArchive(w, r)
+}
+
 // sandboxRoute serves a sandbox route, or capacity_unavailable on an apid
 // configured without them.
 func (s *server) sandboxRoute(next func(*sandboxes.Handler, http.ResponseWriter, *http.Request, state.Account)) accountHandler {
@@ -140,6 +168,12 @@ func (s *server) sandboxRoute(next func(*sandboxes.Handler, http.ResponseWriter,
 		if s.sandboxAPI == nil {
 			api.WriteProblem(w, api.ErrCapacity("sandbox sessions are unavailable on this control-plane host"))
 			return
+		}
+		if id := r.PathValue("id"); id != "" && strings.HasPrefix(r.URL.Path, "/v1/sandboxes/") {
+			if prob := s.sandboxAPI.CheckJobSandboxAccess(r.Context(), acct.ID, id); prob != nil {
+				api.WriteProblem(w, prob)
+				return
+			}
 		}
 		next(s.sandboxAPI, w, r, acct)
 	}

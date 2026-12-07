@@ -417,7 +417,12 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 	}
 	// A resume restores its image's drive from its capture.
 	if claim.ImageMissing && (!claim.Resuming || claim.Resume == nil) {
-		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeImage, "the image the session boots was deleted before it started"})
+		code, detail := sandboxOutcomeImage, "the image the session boots was deleted before it started"
+		if claim.TemplateBuildID != "" {
+			code = api.CodeSandboxTemplateBuildUnavailable
+			detail = "the pinned template build " + claim.TemplateBuildID + " could not be loaded"
+		}
+		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, code, detail})
 		return
 	}
 	persistent := claim.Kind == agentstore.SandboxPersistent
@@ -446,7 +451,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 	start := &scheddpb.SandboxRunStart{
 		SandboxId: claim.ID, AccountId: claim.AccountID, Plan: claim.Plan, RamMb: int32(claim.RAMMB), Vcpu: int32(vcpu),
 		CpuMillicores: int32(vcpu * 1000), NetworkMode: claim.Network, WorkspaceKey: claim.WorkspaceKey,
-		ImageKey: claim.ImageKey, StartCmd: claim.StartCmd, ReadyCmd: claim.ReadyCmd, ReadyTimeoutMs: claim.ReadyTimeout.Milliseconds(),
+		ImageKey: claim.ImageKey, PinnedTemplateBuild: claim.TemplateBuildID != "", StartCmd: claim.StartCmd, ReadyCmd: claim.ReadyCmd, ReadyTimeoutMs: claim.ReadyTimeout.Milliseconds(),
 		Browser: claim.Browser, Task: sandboxTaskToProto(claim),
 		EgressAllow: claim.EgressAllow, EgressDeny: claim.EgressDeny, WebDomainLog: claim.Network == api.SandboxNetworkWeb,
 		Persistent: persistent, Base: sandboxBase(claim),

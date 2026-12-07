@@ -55,8 +55,9 @@ func open(t *testing.T) *pgxpool.Pool {
 		CREATE TABLE jobs (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, status text NOT NULL DEFAULT 'active',
 			image_storage_key text, image_materialization_status text NOT NULL DEFAULT 'pending', image_materialization_error text);
 		CREATE TABLE apps (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, slug text NOT NULL, status text NOT NULL DEFAULT 'active');
+		CREATE TABLE layer_artifact_retention (storage_key text PRIMARY KEY, state text NOT NULL);
 		CREATE TABLE deployments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), app_id uuid NOT NULL, status text NOT NULL,
-			error text, rootfs_key text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now());`); err != nil {
+			error text, rootfs_key text NOT NULL DEFAULT '', deleted_at timestamptz, created_at timestamptz NOT NULL DEFAULT now());`); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range agentMigrations {
@@ -89,7 +90,9 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261124075005 amendment 10: desktop profiles.
 		"20261204070303100_sandbox_desktop_profiles.sql", "20261204070303200_sandbox_desktop_profiles_validate.sql",
 		// ADR-20261203195815: organization profiles and session caps.
-		"20261204101334100_sandbox_browser_org_profiles_caps.sql"} {
+		"20261204101334100_sandbox_browser_org_profiles_caps.sql",
+		"20261206154100100_sandbox_jobs.sql",
+		"20261206164500100_sandbox_job_template_build.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

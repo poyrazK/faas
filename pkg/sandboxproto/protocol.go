@@ -93,6 +93,7 @@ const (
 	OpFileRename     = "file_rename"
 	OpArchiveCreate  = "archive_create"
 	OpArchiveExtract = "archive_extract"
+	OpArchiveInstall = "archive_install"
 	// OpPortConnect opens a TCP connection to a guest port on loopback and
 	// splices it with the operation's data frames (ADR-20261027090013 §11):
 	// the host's data frames go to the port, a data-end frame half-closes
@@ -319,7 +320,7 @@ func (r Request) Validate() error {
 		err = firstError(validPath("path", r.Path), validPath("to", r.To))
 	case OpArchiveCreate:
 		err = firstError(validPath("path", r.Path), positive("max_bytes", r.MaxBytes, MaxArchiveBytes))
-	case OpArchiveExtract:
+	case OpArchiveExtract, OpArchiveInstall:
 		err = firstError(validPath("path", r.Path), positive("max_bytes", r.MaxBytes, MaxArchiveBytes),
 			positiveInt("max_entries", r.MaxEntries, MaxArchiveEntries))
 	case OpPortConnect:

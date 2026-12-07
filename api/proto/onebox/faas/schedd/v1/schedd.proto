@@ -1492,6 +1492,8 @@ message SandboxRunStart {
   // egress proxy, passed through to vmmd (ADR-20261202083459 §1).
   string egress_proxy_id = 30;
   bytes egress_proxy_sealed = 31;
+  // A pinned template job cold-boots image_key instead of using a mutable warm slot.
+  bool pinned_template_build = 32;
 }
 
 // SandboxRunTask is a sandbox task, as vmmd's RunSandboxTask.

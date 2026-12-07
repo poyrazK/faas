@@ -1,0 +1,221 @@
+package sandboxes
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/httpkit"
+	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+	"github.com/onebox-faas/faas/pkg/storage"
+	"github.com/onebox-faas/faas/pkg/workspacearchive"
+)
+
+type SandboxSourceStore interface {
+	FindReadySandboxSourceSnapshot(context.Context, string, string, int64) (agentstore.SandboxSnapshot, error)
+	ReserveSandboxSourceSnapshot(context.Context, agentstore.SnapshotReservation, string) (agentstore.SandboxSnapshot, bool, error)
+	CompleteSandboxSnapshot(context.Context, string, int64, string) error
+	DeleteSandboxSnapshot(context.Context, string) error
+}
+
+// LookupSource returns a reusable source receipt before any archive is sent.
+func (h *Handler) LookupSource(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	if !h.configured(w) {
+		return
+	}
+	if h.SourceSnapshots == nil || h.Files == nil {
+		api.WriteProblem(w, api.ErrCapacity("sandbox source storage is unavailable"))
+		return
+	}
+	query := r.URL.Query()
+	size, err := strconv.ParseInt(query.Get("bytes"), 10, 64)
+	digest := query.Get("sha256")
+	if err != nil || size <= 0 || !validSandboxSourceDigest(digest) {
+		api.WriteProblem(w, api.ErrValidation("give positive archive bytes and a lowercase SHA-256"))
+		return
+	}
+	if _, prob := sandboxSourceQuota(acct.Plan, size); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	snapshot, err := h.SourceSnapshots.FindReadySandboxSourceSnapshot(r.Context(), acct.ID, digest, size)
+	if err != nil {
+		api.WriteProblem(w, h.snapshotProblem(acct, "sandbox.source.lookup", err))
+		return
+	}
+	httpkit.WriteJSON(w, http.StatusOK, snapshotView(snapshot))
+}
+
+// UploadSource saves a verified local source archive without starting a VM.
+func (h *Handler) UploadSource(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if !h.configured(w) {
+		return
+	}
+	if h.SourceSnapshots == nil || h.Files == nil {
+		api.WriteProblem(w, api.ErrCapacity("sandbox source storage is unavailable"))
+		return
+	}
+	reservation, digest, prob := h.sourceReservation(r, acct)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), api.SandboxSourceUploadTimeout)
+	defer cancel()
+	snap, reused, err := h.SourceSnapshots.ReserveSandboxSourceSnapshot(ctx, reservation, digest)
+	if err != nil {
+		api.WriteProblem(w, h.problem(acct, "sandbox.source.reserve", err))
+		return
+	}
+	if reused {
+		h.respondToReusedSource(w, snap, reservation.MaxBytes)
+		return
+	}
+
+	body := http.MaxBytesReader(w, r.Body, reservation.MaxBytes)
+	out, prob := h.publishSource(ctx, acct.Plan, snap, body, digest)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	httpkit.WriteJSON(w, http.StatusCreated, snapshotView(out))
+}
+
+func (h *Handler) sourceReservation(r *http.Request, acct state.Account) (agentstore.SnapshotReservation, string, *api.Problem) {
+	var reservation agentstore.SnapshotReservation
+	typ, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || typ != "application/gzip" {
+		return reservation, "", api.ErrValidation("sandbox source must be a gzip-compressed tar archive")
+	}
+	if r.ContentLength <= 0 {
+		return reservation, "", api.ErrValidation("sandbox source requires a positive Content-Length")
+	}
+	quota, prob := sandboxSourceQuota(acct.Plan, r.ContentLength)
+	if prob != nil {
+		return reservation, "", prob
+	}
+	digest := r.Header.Get(api.SandboxSourceSHA256Header)
+	if !validSandboxSourceDigest(digest) {
+		return reservation, "", api.ErrValidation("X-Content-SHA256 must be the lowercase SHA-256 of the archive")
+	}
+	reservation = agentstore.SnapshotReservation{SnapshotID: uuid.NewString(), AccountID: acct.ID,
+		MaxBytes: r.ContentLength, QuotaBytes: quota,
+		ExpiresAt: h.now().Add(time.Duration(api.SandboxSnapshotRetentionDays[acct.Plan.PlanIndex()]) * 24 * time.Hour)}
+	return reservation, digest, nil
+}
+
+func sandboxSourceQuota(plan api.Plan, size int64) (int64, *api.Problem) {
+	idx := plan.PlanIndex()
+	limit, quota := int64(api.SandboxWorkspaceArchiveMaxMB[idx])<<20, api.SandboxSnapshotBytesPerAccount[idx]
+	if quota == 0 || limit == 0 {
+		return 0, api.ErrSandboxUnsupported("source", "workspace snapshots are unavailable on this plan")
+	}
+	if size > limit {
+		return 0, api.ErrRequestBodyTooLarge(limit, size)
+	}
+	return quota, nil
+}
+
+func validSandboxSourceDigest(digest string) bool {
+	sum, err := hex.DecodeString(digest)
+	return err == nil && len(sum) == sha256.Size && digest == strings.ToLower(digest)
+}
+
+func (h *Handler) respondToReusedSource(w http.ResponseWriter, snap agentstore.SandboxSnapshot, bytes int64) {
+	if snap.State != agentstore.SandboxSnapshotReady {
+		w.Header().Set("Retry-After", "1")
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeSandboxNotReady, "Sandbox source upload in progress",
+			"retry this upload when the original request finishes"))
+		return
+	}
+	if bytes != snap.Bytes {
+		api.WriteProblem(w, api.ErrValidation("Content-Length does not match the existing source archive"))
+		return
+	}
+	httpkit.WriteJSON(w, http.StatusOK, snapshotView(snap))
+}
+
+func (h *Handler) publishSource(ctx context.Context, plan api.Plan, snap agentstore.SandboxSnapshot, body io.Reader, digest string) (agentstore.SandboxSnapshot, *api.Problem) {
+	var attemptedStorage, completing bool
+	defer func() {
+		if !completing {
+			h.discardSandboxSource(ctx, snap, attemptedStorage)
+		}
+	}()
+	file, err := os.CreateTemp("", "gregale-sandbox-source-*")
+	if err != nil {
+		return snap, api.ErrCapacity("could not stage the sandbox source")
+	}
+	defer os.Remove(file.Name())
+	defer file.Close()
+	if prob := validateSourceArchive(file, body, digest, snap.ReservedBytes, plan); prob != nil {
+		return snap, prob
+	}
+	attemptedStorage = true
+	if err := h.Files.Put(ctx, snap.StorageKey, file); err != nil {
+		return snap, api.ErrCapacity("could not save the sandbox source")
+	}
+
+	// Once completion is attempted it may commit even if the request loses
+	// the response. Keep the row and object so a retry can recover it, or
+	// the existing snapshot sweeper can delete an abandoned reservation.
+	completing = true
+	if err := h.SourceSnapshots.CompleteSandboxSnapshot(ctx, snap.ID, snap.ReservedBytes, digest); err != nil {
+		return snap, api.ErrCapacity("could not confirm the sandbox source snapshot")
+	}
+	ready, err := h.Store.SandboxSnapshot(ctx, snap.AccountID, snap.ID)
+	if err != nil {
+		return snap, api.ErrCapacity("could not confirm the sandbox source snapshot")
+	}
+	return ready, nil
+}
+
+func validateSourceArchive(file *os.File, body io.Reader, digest string, bytes int64, plan api.Plan) *api.Problem {
+	hash := sha256.New()
+	maxUnpacked := int64(api.SandboxWorkspaceArchiveMaxMB[plan.PlanIndex()]) << 20
+	if err := workspacearchive.Validate(io.TeeReader(body, io.MultiWriter(file, hash)), maxUnpacked, api.SandboxArchiveEntriesMax); err != nil {
+		var localErr *os.PathError
+		if errors.As(err, &localErr) {
+			return api.ErrCapacity("could not stage the sandbox source")
+		}
+		return api.ErrValidation("the sandbox source archive is invalid or exceeds workspace limits")
+	}
+	n, err := file.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return api.ErrCapacity("could not verify the staged sandbox source")
+	}
+	if n != bytes || hex.EncodeToString(hash.Sum(nil)) != digest {
+		return api.ErrValidation("the sandbox source does not match its declared size and SHA-256")
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return api.ErrCapacity("could not read the staged sandbox source")
+	}
+	return nil
+}
+
+func (h *Handler) discardSandboxSource(ctx context.Context, snap agentstore.SandboxSnapshot, attemptedStorage bool) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if attemptedStorage {
+		if err := h.Files.Delete(ctx, snap.StorageKey); err != nil && !storage.IsNotFound(err) {
+			_ = h.Store.RequestSandboxSnapshotDelete(ctx, snap.AccountID, snap.ID)
+			return
+		}
+	}
+	if err := h.SourceSnapshots.DeleteSandboxSnapshot(ctx, snap.ID); err != nil && !errors.Is(err, agentstore.ErrNotFound) && h.Log != nil {
+		h.Log.WarnContext(ctx, "discard sandbox source reservation", "snapshot_id", snap.ID, "err", err)
+	}
+}

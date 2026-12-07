@@ -25,14 +25,16 @@ const testSessionToken = "sandbox-session-token-fixture"
 // sbx-ready is ready, sbx-paused is paused, and sbx-new starts on its
 // second read.
 type sandboxAPI struct {
-	mu       sync.Mutex
-	reads    map[string]int
-	created  []api.CreateSandboxRequest
-	execs    []map[string]any
-	exposed  []api.ExposeSandboxPortRequest
-	written  map[string]string
-	gone     bool
-	dataAuth []string
+	mu              sync.Mutex
+	reads           map[string]int
+	created         []api.CreateSandboxRequest
+	checkouts       []api.SandboxCheckoutRequest
+	checkoutProblem *api.Problem
+	execs           []map[string]any
+	exposed         []api.ExposeSandboxPortRequest
+	written         map[string]string
+	gone            bool
+	dataAuth        []string
 	// execAnswer, when set, answers foreground execs instead of "hello".
 	execAnswer func(body map[string]any) (int, any)
 	// actions are the browser actions posted; actionAnswer ends each one
@@ -98,6 +100,18 @@ func (f *sandboxAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		sb := f.session(id)
 		sb.State = "closed"
 		_ = json.NewEncoder(w).Encode(sb)
+	case op == "/egress" && r.Method == http.MethodGet:
+		_ = json.NewEncoder(w).Encode(api.SandboxEgress{SandboxID: id, Mode: api.SandboxNetworkWeb})
+	case op == "/checkout" && r.Method == http.MethodPost:
+		var req api.SandboxCheckoutRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		f.checkouts = append(f.checkouts, req)
+		if f.checkoutProblem != nil {
+			api.WriteProblem(w, f.checkoutProblem)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(api.SandboxCheckout{SandboxID: id, Repository: req.Repository,
+			Ref: req.Ref, CommitSHA: strings.Repeat("a", 40), Workdir: "/workspace/checkout-123/repo"})
 	case op == "/resume":
 		sb := f.session(id)
 		sb.State = "resuming"
@@ -220,7 +234,7 @@ func TestSandboxToolsAreTheirOwnToolsetForAccountConnections(t *testing.T) {
 
 	cs, ctx = connectSandboxClient(t, f, Options{Toolsets: []string{ToolsetSandbox}}, nil)
 	names = listedTools(t, ctx, cs)
-	if names["gregale_create_sandbox"] || names["gregale_run_sandbox_command"] || !names["gregale_get_sandbox"] {
+	if names["gregale_create_sandbox"] || names["gregale_checkout_sandbox_repo"] || names["gregale_run_sandbox_command"] || names[readSandboxJobArtifactFileTool] || names[listSandboxJobArtifactFilesTool] || names[summarizeSandboxJobReportTool] || names[compareSandboxJobsTool] || names[openSandboxJobDebugTool] || names[rerunSandboxJobFromWorkspaceTool] || names[readSandboxJobPatchTool] || !names["gregale_get_sandbox"] {
 		t.Fatalf("read-only catalog = %v", names)
 	}
 
@@ -375,5 +389,90 @@ func TestSandboxPublicPortAsksTheUser(t *testing.T) {
 	out = callTool(t, ctx, cs, "gregale_expose_sandbox_port", args, true)
 	if toolErrorCode(t, out) != "public_port_needs_user" || len(f.exposed) != 0 {
 		t.Fatalf("no elicitation = %v exposed=%+v", out, f.exposed)
+	}
+}
+
+func TestSandboxCheckoutFromMCP(t *testing.T) {
+	newClient := func(t *testing.T, f *sandboxAPI) (*mcp.ClientSession, context.Context) {
+		return connectSandboxClient(t, f, Options{AllowWrites: true, Toolsets: []string{ToolsetSandbox}}, nil)
+	}
+	t.Run("existing session", func(t *testing.T) {
+		f := newSandboxAPI()
+		cs, ctx := newClient(t, f)
+		out := callTool(t, ctx, cs, "gregale_checkout_sandbox_repo", map[string]any{
+			"sandbox_id": "sbx-ready", "repository": "acme/private", "ref": "refs/tags/v1", "installation_id": 17,
+		}, false)
+		want := api.SandboxCheckoutRequest{Repository: "acme/private", Ref: "refs/tags/v1", InstallationID: 17}
+		if stringField(t, out, "workdir") != "/workspace/checkout-123/repo" || stringField(t, out, "commit_sha") != strings.Repeat("a", 40) ||
+			len(f.checkouts) != 1 || f.checkouts[0] != want || len(f.dataAuth) != 0 {
+			t.Fatalf("checkout = %v, API requests = %+v", out, f.checkouts)
+		}
+	})
+	for _, status := range []string{"ready", "needs_checkout", "failed"} {
+		t.Run(status, func(t *testing.T) {
+			f := newSandboxAPI()
+			cs, ctx := newClient(t, f)
+			wait := 5
+			if status == "needs_checkout" {
+				wait = 0
+			}
+			if status == "failed" {
+				f.checkoutProblem = api.NewProblem(http.StatusForbidden, api.CodeGitHubRepoNotAccessible, "Repository is not accessible", "grant repository access")
+			}
+			out := callTool(t, ctx, cs, "gregale_create_sandbox", map[string]any{
+				"preset": "codex", "wait_seconds": wait, "checkout": map[string]any{"repository": "acme/private"},
+			}, false)
+			if stringField(t, out, "id") != "sbx-new" || stringField(t, out, "checkout_status") != status {
+				t.Fatalf("create with checkout = %v", out)
+			}
+			switch status {
+			case "ready":
+				var receipt api.SandboxCheckout
+				if err := json.Unmarshal(out["checkout"], &receipt); err != nil || receipt.SandboxID != "sbx-new" || receipt.Workdir == "" {
+					t.Fatalf("receipt = %+v, %v", receipt, err)
+				}
+			case "failed":
+				var problem api.Problem
+				if err := json.Unmarshal(out["checkout_error"], &problem); err != nil || problem.Code != api.CodeGitHubRepoNotAccessible {
+					t.Fatalf("checkout failure = %+v, %v", problem, err)
+				}
+			case "needs_checkout":
+				if len(f.checkouts) != 0 {
+					t.Fatalf("checkout called before sandbox was ready: %v", f.checkouts)
+				}
+			}
+			if strings.Contains(string(out["token"]), testSessionToken) {
+				t.Fatal("create with checkout exposed the session token")
+			}
+		})
+	}
+}
+
+func TestSandboxDoctorToolsKeepInspectionAndProbeSeparate(t *testing.T) {
+	f := newSandboxAPI()
+	cs, ctx := connectSandboxClient(t, f, Options{Toolsets: []string{ToolsetSandbox}}, nil)
+	names := listedTools(t, ctx, cs)
+	if !names["gregale_sandbox_doctor"] || names["gregale_probe_sandbox_provider"] {
+		t.Fatalf("unexpected diagnostic tools in read-only catalog: %v", names)
+	}
+	args := map[string]any{"sandbox_id": "sbx-ready"}
+	out := callTool(t, ctx, cs, "gregale_sandbox_doctor", args, false)
+	if len(out["probe"]) != 0 || !strings.Contains(string(out["egress"]), `"mode":"web"`) || len(f.execs) != 0 {
+		t.Fatalf("passive report = %v, exec requests = %v", out, f.execs)
+	}
+
+	f.execAnswer = func(_ map[string]any) (int, any) {
+		return http.StatusOK, api.SandboxExecResult{Stdout: `{"status":"reachable","http_status":401}`}
+	}
+	cs, ctx = connectSandboxClient(t, f, Options{AllowWrites: true, Toolsets: []string{ToolsetSandbox}}, nil)
+	args["provider"] = "anthropic"
+	out = callTool(t, ctx, cs, "gregale_probe_sandbox_provider", args, false)
+	if !strings.Contains(string(out["probe"]), `"http_status":401`) || !strings.Contains(string(out["probe"]), `"status":"reachable"`) {
+		t.Fatalf("unexpected Anthropic probe: %s", out["probe"])
+	}
+	for _, field := range out {
+		if strings.Contains(string(field), testSessionToken) {
+			t.Fatal("doctor exposed the session token")
+		}
 	}
 }

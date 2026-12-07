@@ -553,3 +553,39 @@ func jsonOut(err error) int {
 	}
 	return printErr("JSON encode failed", err)
 }
+
+// rejectDuplicateJSONFields rejects duplicate and case-aliased field names
+// at every depth before a configuration is decoded into Go structs.
+func rejectDuplicateJSONFields(decoder *json.Decoder, document string) error {
+	token, err := decoder.Token()
+	if err != nil {
+		return err
+	}
+	delimiter, ok := token.(json.Delim)
+	if !ok {
+		return nil
+	}
+	keys := make(map[string]bool)
+	for decoder.More() {
+		if delimiter == '{' {
+			token, err := decoder.Token()
+			if err != nil {
+				return err
+			}
+			key, ok := token.(string)
+			if !ok {
+				return fmt.Errorf("invalid %s object key", document)
+			}
+			key = strings.ToLower(strings.ToUpper(key))
+			if keys[key] {
+				return fmt.Errorf("duplicate %s field %q", document, key)
+			}
+			keys[key] = true
+		}
+		if err := rejectDuplicateJSONFields(decoder, document); err != nil {
+			return err
+		}
+	}
+	_, err = decoder.Token()
+	return err
+}
