@@ -50,7 +50,7 @@ func TestPostgresChangesAPIBringYourOwnDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Status: state.DeployLive,
+	dep, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Kind: state.DeploymentKindTarball, Status: state.DeployLive,
 		TrafficPercent: 100, TrafficPercentExplicit: true})
 	if err != nil {
 		t.Fatal(err)
