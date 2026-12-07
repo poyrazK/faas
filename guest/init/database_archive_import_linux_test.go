@@ -30,7 +30,8 @@ func TestCheckArchiveImportTargetQueryUnavailable(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	g := databaseGuest{major: 17}
-	request := pgarchive.Request{TargetDatabase: "app", Manifest: pgarchive.Manifest{Major: 17}}
+	request := pgarchive.Request{TargetDatabase: "app"}
+	request.Manifest.Major = g.major
 	_, code, err := g.checkArchiveImport(ctx, request)
 	if code != dbguest.ErrCodeArchivePreflightUnavailable || !errors.Is(err, context.Canceled) {
 		t.Fatalf("archive preflight with unavailable PostgreSQL: code = %q, err = %v", code, err)
