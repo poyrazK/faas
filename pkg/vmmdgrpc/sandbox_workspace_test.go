@@ -142,7 +142,12 @@ func newWorkspaceClient(t *testing.T, vmm vmmdgrpc.VmmdAPI, store storage.Storag
 
 // agentdSide answers persist events on a session stream as agentd would:
 // grant, then record when record is true.
-func agentdSide(t *testing.T, stream vmmdpb.Vmmd_RunSandboxClient, grant *vmmdpb.RunSandboxPersistGrant, record, acknowledge bool) <-chan *vmmdpb.RunSandboxPersistDone {
+func agentdSide(t *testing.T, stream vmmdpb.Vmmd_RunSandboxClient, grant *vmmdpb.RunSandboxPersistGrant, record bool) <-chan *vmmdpb.RunSandboxPersistDone {
+	t.Helper()
+	return relayWorkspacePersist(t, stream, grant, record, true)
+}
+
+func relayWorkspacePersist(t *testing.T, stream vmmdpb.Vmmd_RunSandboxClient, grant *vmmdpb.RunSandboxPersistGrant, record, acknowledge bool) <-chan *vmmdpb.RunSandboxPersistDone {
 	t.Helper()
 	done := make(chan *vmmdpb.RunSandboxPersistDone, 1)
 	go func() {
@@ -189,7 +194,7 @@ func TestPersistWritesTheReservedKeyAndWaitsForTheRecord(t *testing.T) {
 	vmm := &workspaceVMM{sandboxRunVMM: newSandboxRunVMM()}
 	cli := newWorkspaceClient(t, vmm, store)
 	stream := bootSandbox(t, cli)
-	done := agentdSide(t, stream, granted(), true, true)
+	done := agentdSide(t, stream, granted(), true)
 	const attempt = "aede3637-862c-4a4d-bbc9-28036dde34e7"
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -220,7 +225,7 @@ func TestPersistKeepsArchiveWhenRecordAcknowledgmentIsLost(t *testing.T) {
 	store := &memStorage{blob: map[string][]byte{}}
 	cli := newWorkspaceClient(t, &workspaceVMM{sandboxRunVMM: newSandboxRunVMM()}, store)
 	stream := bootSandbox(t, cli)
-	done := agentdSide(t, stream, granted(), true, false)
+	done := relayWorkspacePersist(t, stream, granted(), true, false)
 	if _, err := persist(t, cli, "src"); err == nil {
 		t.Fatal("the persist should not report success without its acknowledgment")
 	}
@@ -256,7 +261,7 @@ func TestPersistRefusalsLeaveNoArchive(t *testing.T) {
 		store := &memStorage{blob: map[string][]byte{}}
 		cli := newWorkspaceClient(t, &workspaceVMM{sandboxRunVMM: newSandboxRunVMM()}, store)
 		stream := bootSandbox(t, cli)
-		done := agentdSide(t, stream, tc.grant, tc.record, true)
+		done := agentdSide(t, stream, tc.grant, tc.record)
 		_, err := persist(t, cli, tc.path)
 		p, _ := grpcerr.FromStatus(err)
 		if err == nil || p == nil || p.Code != tc.code {
