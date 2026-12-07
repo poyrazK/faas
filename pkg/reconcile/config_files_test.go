@@ -63,6 +63,25 @@ func TestConfigFilesDiff(t *testing.T) {
 	}
 }
 
+func TestConfigFilesDiffFromAPlanDigest(t *testing.T) {
+	files := []api.ConfigFile{{Target: "/a", Content: []byte("x")}, {Target: "/b", Content: []byte("y")}}
+	w := reposcan.Workload{Name: "api", Image: "docker.io/library/nginx:1.27", Class: reposcan.ClassHTTP, ConfigFiles: files}
+	app := state.App{WorkloadName: "api", WorkloadClass: workloadClassFromScan(w)}
+	applyProjectImage(&app.Manifest, w)
+	// A deployment check rebuilds the workload from a plan, which carries
+	// only the digest, in whatever order the Compose file lists them.
+	fromPlan := w
+	fromPlan.ConfigFiles = nil
+	fromPlan.ConfigFilesSHA256 = api.ConfigFilesDigest([]api.ConfigFile{files[1], files[0]})
+	if changed := diffFieldsChanged(app, fromPlan, resolveStartCommand(fromPlan)); slices.Contains(changed, "config_files") {
+		t.Fatalf("unchanged configs reported changed from a plan: %v", changed)
+	}
+	fromPlan.ConfigFilesSHA256 = api.ConfigFilesDigest(files[:1])
+	if changed := diffFieldsChanged(app, fromPlan, resolveStartCommand(fromPlan)); !slices.Contains(changed, "config_files") {
+		t.Fatalf("changed configs not reported from a plan: %v", changed)
+	}
+}
+
 func TestConfigFilesAdmission(t *testing.T) {
 	workloads := []reposcan.Workload{{Name: "web", Class: reposcan.ClassHTTP, Image: "example.com/web:v1",
 		ConfigFiles: []api.ConfigFile{{Target: "/proc/x"}}}}

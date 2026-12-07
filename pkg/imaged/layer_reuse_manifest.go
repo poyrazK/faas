@@ -38,7 +38,7 @@ var layerRuntimeOnlyFields = []string{
 // keeps only layerContentEnv.
 func layerContentManifest(m api.AppManifest) api.AppManifest {
 	out := api.AppManifest{Entrypoint: m.Entrypoint, WorkingDir: m.WorkingDir, User: m.User, ExecutionMode: m.ExecutionMode,
-		ConfigFiles: api.CloneConfigFiles(m.ConfigFiles)}
+		ConfigFiles: api.SortedConfigFiles(m.ConfigFiles)}
 	for _, k := range layerContentEnv {
 		if v, ok := m.Env[k]; ok {
 			if out.Env == nil {

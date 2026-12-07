@@ -1,6 +1,9 @@
 package api
 
 import (
+	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"path"
 	"slices"
@@ -49,16 +52,29 @@ func ConfigFileTargetProblem(target string) string {
 		return "the target is empty"
 	case !strings.HasPrefix(target, "/"):
 		return fmt.Sprintf("target %q must be an absolute path", target)
-	case len(target) > 1024:
-		return fmt.Sprintf("target %q is longer than 1024 characters", target[:64]+"...")
+	case len(target) > ConfigFileTargetMaxLen:
+		return fmt.Sprintf("target %q is longer than %d characters", target[:64]+"...", ConfigFileTargetMaxLen)
 	case strings.ContainsAny(target, "\x00\n\r"):
 		return fmt.Sprintf("target %q contains a control character", target)
 	case path.Clean(target) != target || strings.HasSuffix(target, "/") || target == "/":
 		return fmt.Sprintf("target %q must be a clean path to a file (no '..', '.', '//' or trailing '/')", target)
 	}
+	if reserved := configFileReservedPrefix(target); reserved != "" {
+		return fmt.Sprintf("target %q is under %s, which the platform manages; choose another path", target, reserved)
+	}
+	return ""
+}
+
+// ConfigFileTargetReserved reports whether target is a platform-managed
+// path, which Compose itself would accept.
+func ConfigFileTargetReserved(target string) bool {
+	return configFileReservedPrefix(path.Clean(target)) != ""
+}
+
+func configFileReservedPrefix(target string) string {
 	for _, reserved := range configFileReserved {
 		if target == reserved || strings.HasPrefix(target, reserved+"/") {
-			return fmt.Sprintf("target %q is under %s, which the platform manages; choose another path", target, reserved)
+			return reserved
 		}
 	}
 	return ""
@@ -115,9 +131,35 @@ func CloneConfigFiles(files []ConfigFile) []ConfigFile {
 	return out
 }
 
-// EqualConfigFiles reports whether two lists hold the same files in order.
+// SortedConfigFiles returns a copy ordered by target with each mode made
+// explicit: the canonical form of a set of configs, whose order in the
+// Compose file does not matter.
+func SortedConfigFiles(files []ConfigFile) []ConfigFile {
+	out := CloneConfigFiles(files)
+	for i := range out {
+		out[i].Mode = out[i].EffectiveMode()
+	}
+	slices.SortFunc(out, func(x, y ConfigFile) int { return cmp.Compare(x.Target, y.Target) })
+	return out
+}
+
+// EqualConfigFiles reports whether two lists hold the same files, in any
+// order.
 func EqualConfigFiles(a, b []ConfigFile) bool {
-	return slices.EqualFunc(a, b, func(x, y ConfigFile) bool {
-		return x.Target == y.Target && x.EffectiveMode() == y.EffectiveMode() && string(x.Content) == string(y.Content)
-	})
+	return ConfigFilesDigest(a) == ConfigFilesDigest(b)
+}
+
+// ConfigFilesDigest identifies a set of configs without their content: ""
+// for none, else a hex SHA-256 over each file's target, mode and content in
+// target order. A deployment check sends it instead of the files.
+func ConfigFilesDigest(files []ConfigFile) string {
+	if len(files) == 0 {
+		return ""
+	}
+	h := sha256.New()
+	for _, file := range SortedConfigFiles(files) {
+		fmt.Fprintf(h, "%d:%s\x00%o\x00%d:", len(file.Target), file.Target, file.Mode, len(file.Content))
+		h.Write(file.Content)
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }

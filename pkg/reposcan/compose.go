@@ -247,7 +247,19 @@ func detectCompose(fsys fs.FS) ([]workloadSeed, []Managed, []string, error) {
 	)
 	warnings = append(warnings, linkWarnings...)
 	topSecrets, _ := rawDoc["secrets"].(map[string]any)
-	topConfigs, _ := rawDoc["configs"].(map[string]any)
+	rootConfigs, _ := rawDoc["configs"].(map[string]any)
+	topConfigs, err := resolveComposeConfigDefinitions(rootConfigs, composeEnv, ".", src)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for name, definition := range links.configs {
+		if _, declared := topConfigs[name]; !declared {
+			if topConfigs == nil {
+				topConfigs = map[string]any{}
+			}
+			topConfigs[name] = definition
+		}
+	}
 	projectPolicy, err := interpolateComposeString(c.ServiceBindingPolicy, composeEnv, src, "(top level)", "x-gregale-service-policy")
 	if err != nil {
 		return nil, nil, nil, err

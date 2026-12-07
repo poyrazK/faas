@@ -4,10 +4,49 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
+	"path"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
+
+// resolveComposeConfigDefinitions interpolates a project's top-level configs
+// with env, as Compose does, and rebases each file: from the declaring Compose
+// file's directory dir to the repository root. source names the file in
+// errors.
+func resolveComposeConfigDefinitions(defs map[string]any, env map[string]string, dir, source string) (map[string]any, error) {
+	if len(defs) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]any, len(defs))
+	for name, raw := range defs {
+		fields, ok := raw.(map[string]any)
+		if !ok {
+			out[name] = raw
+			continue
+		}
+		fields = maps.Clone(fields)
+		for _, key := range []string{"content", "file", "environment"} {
+			value, ok := fields[key].(string)
+			if !ok {
+				continue
+			}
+			resolved, err := interpolateComposeString(value, env, source, "(top level)", "configs."+name+"."+key)
+			if err != nil {
+				return nil, err
+			}
+			fields[key] = resolved
+		}
+		if file, ok := fields["file"].(string); ok && dir != "." && dir != "" {
+			if file = strings.TrimSpace(file); file != "" && !path.IsAbs(file) {
+				fields["file"] = path.Join(dir, file)
+			}
+		}
+		out[name] = fields
+	}
+	return out, nil
+}
 
 // composeConfigFiles reads a service's configs: a config name, or {source,
 // target, mode, uid, gid}. Each source must be a top-level config declared
@@ -15,7 +54,7 @@ import (
 // writes it into the service's app layer at target, /<source> by default as
 // in Compose (ADR-20261206120000). environment: and external: configs are not
 // in the source, so they are left out with a warning, as is a file the source
-// does not hold.
+// does not hold and a target the platform manages.
 func composeConfigFiles(fsys fs.FS, raw any, definitions map[string]any) ([]api.ConfigFile, []string, error) {
 	if raw == nil {
 		return nil, nil, nil
@@ -29,6 +68,7 @@ func composeConfigFiles(fsys fs.FS, raw any, definitions map[string]any) ([]api.
 	for _, entry := range entries {
 		var source, target string
 		var mode uint32
+		owner := false
 		switch typed := entry.(type) {
 		case string:
 			source = strings.TrimSpace(typed)
@@ -41,17 +81,17 @@ func composeConfigFiles(fsys fs.FS, raw any, definitions map[string]any) ([]api.
 			if mode, err = composeSecretMode(typed["mode"]); err != nil {
 				return nil, nil, fmt.Errorf("config %q: %w", source, err)
 			}
-			if _, uid := typed["uid"]; uid {
-				warnings = append(warnings, fmt.Sprintf("config %q: uid ignored; the file is owned by root and readable by the service", source))
-			}
-			if _, gid := typed["gid"]; gid {
-				warnings = append(warnings, fmt.Sprintf("config %q: gid ignored; the file is owned by root and readable by the service", source))
-			}
+			_, uid := typed["uid"]
+			_, gid := typed["gid"]
+			owner = uid || gid
 		default:
 			return nil, nil, fmt.Errorf("configs entries must be a config name or {source, target, mode}")
 		}
 		if source == "" {
 			return nil, nil, fmt.Errorf("configs entries must name a config")
+		}
+		if owner {
+			warnings = append(warnings, composeConfigOwnerWarning(source, mode))
 		}
 		definition, declared := definitions[source]
 		if !declared {
@@ -61,6 +101,10 @@ func composeConfigFiles(fsys fs.FS, raw any, definitions map[string]any) ([]api.
 			target = "/" + source
 		}
 		if problem := api.ConfigFileTargetProblem(target); problem != "" {
+			if api.ConfigFileTargetReserved(target) {
+				warnings = append(warnings, fmt.Sprintf("config %q ignored: %s", source, problem))
+				continue
+			}
 			return nil, nil, fmt.Errorf("config %q: %s", source, problem)
 		}
 		fields, _ := definition.(map[string]any)
@@ -78,6 +122,17 @@ func composeConfigFiles(fsys fs.FS, raw any, definitions map[string]any) ([]api.
 		return nil, nil, err
 	}
 	return out, warnings, nil
+}
+
+// composeConfigOwnerWarning explains that uid and gid are not applied: the
+// file is owned by root, so a mode without the world-read bit leaves it
+// unreadable to a service that does not run as root.
+func composeConfigOwnerWarning(source string, mode uint32) string {
+	effective := api.ConfigFile{Mode: mode}.EffectiveMode()
+	if effective&0o004 == 0 {
+		return fmt.Sprintf("config %q: uid and gid ignored; the file is owned by root with mode %#o, so a service that does not run as root cannot read it", source, effective)
+	}
+	return fmt.Sprintf("config %q: uid and gid ignored; the file is owned by root and readable by the service", source)
 }
 
 // composeConfigContent returns a top-level config's bytes, or a warning when

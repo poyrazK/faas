@@ -787,11 +787,14 @@ configs:
 ```
 
 Each entry names a top-level config declared with `file:` (a path in the
-uploaded source) or `content:`. `target` is an absolute path and defaults to
-`/<source>`; it replaces a file the image has there. Targets under `/proc`,
-`/sys`, `/dev`, `/tmp`, `/run/secrets`, `/run/faas` and `/etc/faas` are refused,
-as is a target that is a directory in the image. `mode` defaults to `0444`; the
-files are owned by root and `uid`/`gid` are ignored. `environment:` and
+uploaded source, relative to the Compose file that declares it) or `content:`;
+both take `${VAR}` values like the rest of the file, and configs declared in
+an included file work too. `target` is an absolute path and defaults to
+`/<source>`; it replaces a file the image has there. A target under `/proc`,
+`/sys`, `/dev`, `/tmp`, `/run/secrets`, `/run/faas` or `/etc/faas` is left out
+with a warning, and one that is a directory in the image fails the build.
+`mode` defaults to `0444`; the files are owned by root and `uid`/`gid` are
+ignored, so give a service that does not run as root a mode it can read. `environment:` and
 `external:` configs, and a `file:` outside the source or missing from it, are
 left out with a warning. The files are part of the app's image, so changing
 one deploys a new version, and they are not secret: use `secrets` for

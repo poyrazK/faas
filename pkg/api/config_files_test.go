@@ -72,4 +72,18 @@ func TestConfigFilesCloneAndEqual(t *testing.T) {
 	if EqualConfigFiles(files, clone) {
 		t.Fatal("different content compares equal")
 	}
+	a, b := ConfigFile{Target: "/a", Content: []byte("1")}, ConfigFile{Target: "/b", Mode: 0o400}
+	if !EqualConfigFiles([]ConfigFile{a, b}, []ConfigFile{b, a}) {
+		t.Fatal("the same configs in another order differ")
+	}
+	if ConfigFilesDigest(nil) != "" || ConfigFilesDigest([]ConfigFile{a}) == ConfigFilesDigest([]ConfigFile{b}) {
+		t.Fatal("digest does not tell configs apart")
+	}
+	// A target and content that run together must not collide.
+	if ConfigFilesDigest([]ConfigFile{{Target: "/a", Content: []byte("b")}}) == ConfigFilesDigest([]ConfigFile{{Target: "/ab"}}) {
+		t.Fatal("digest collides")
+	}
+	if !ConfigFileTargetReserved("/tmp/x") || ConfigFileTargetReserved("/etc/x") {
+		t.Fatal("reserved targets misclassified")
+	}
 }

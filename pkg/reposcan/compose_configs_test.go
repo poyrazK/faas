@@ -30,7 +30,13 @@ func TestComposeConfigFiles(t *testing.T) {
 		{"a file outside the source is left out", "configs: [outside, inline]",
 			[]api.ConfigFile{{Target: "/inline", Content: []byte("hello\n")}}, `config "outside" ignored: file "../secret.conf" is outside the source`},
 		{"uid and gid are ignored", "configs:\n      - source: inline\n        uid: \"1000\"\n        gid: \"1000\"",
-			[]api.ConfigFile{{Target: "/inline", Content: []byte("hello\n")}}, `config "inline": uid ignored`},
+			[]api.ConfigFile{{Target: "/inline", Content: []byte("hello\n")}}, `config "inline": uid and gid ignored; the file is owned by root and readable`},
+		{"uid with an owner-only mode", "configs:\n      - source: inline\n        uid: \"1000\"\n        mode: 0400",
+			[]api.ConfigFile{{Target: "/inline", Mode: 0o400, Content: []byte("hello\n")}}, `cannot read it`},
+		{"a reserved target is left out", "configs:\n      - source: inline\n        target: /tmp/app.ini\n      - nginx_conf",
+			[]api.ConfigFile{{Target: "/nginx_conf", Content: []byte("server { listen 80; }\n")}}, `config "inline" ignored: target "/tmp/app.ini" is under /tmp`},
+		{"the secrets directory is left out", "configs:\n      - source: inline\n        target: /run/secrets/x",
+			nil, `which the platform manages`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := "services:\n  web:\n    image: nginx:1.27\n    ports: [80]\n    " + tc.configs + "\n" + top
@@ -56,8 +62,6 @@ func TestComposeConfigFiles(t *testing.T) {
 		{"not a list", "configs: inline", "configs must be a list"},
 		{"entry without a source", "configs:\n      - target: /x", "configs entries must name a config"},
 		{"relative target", "configs:\n      - source: inline\n        target: app.conf", "must be an absolute path"},
-		{"reserved target", "configs:\n      - source: inline\n        target: /etc/faas/app.json", "which the platform manages"},
-		{"secrets directory", "configs:\n      - source: inline\n        target: /run/secrets/x", "which the platform manages"},
 		{"unclean target", "configs:\n      - source: inline\n        target: /etc/../x", "must be a clean path"},
 		{"same target twice", "configs:\n      - source: inline\n        target: /a\n      - source: nginx_conf\n        target: /a", `config target "/a" is declared twice`},
 		{"target under another", "configs:\n      - source: inline\n        target: /a\n      - source: nginx_conf\n        target: /a/b", `config target "/a/b" is under config target "/a"`},
@@ -88,6 +92,46 @@ func TestComposeConfigFiles(t *testing.T) {
 			t.Fatalf("config files = %+v, want %+v", got, want)
 		}
 	})
+}
+
+func TestComposeConfigDefinitionsInterpolate(t *testing.T) {
+	body := "services:\n  web:\n    image: nginx:1.27\n    configs: [app, picked]\n" +
+		"configs:\n  app:\n    content: \"listen ${PORT}; cost $$5\"\n  picked:\n    file: ./conf/${APP_ENV}.conf\n"
+	result, err := scanCompose(t, body, ".env", "PORT=8080\nAPP_ENV=prod\n", "conf/prod.conf", "prod settings\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []api.ConfigFile{{Target: "/app", Content: []byte("listen 8080; cost $5")}, {Target: "/picked", Content: []byte("prod settings\n")}}
+	if got := composeBuildWorkload(t, result, "web").ConfigFiles; !reflect.DeepEqual(got, want) {
+		t.Fatalf("config files = %+v, want %+v", got, want)
+	}
+}
+
+func TestComposeConfigsFromAnIncludedProject(t *testing.T) {
+	root := "include: [svc/compose.yaml]\nservices:\n  web:\n    image: nginx:1.27\n    configs: [root_conf]\nconfigs:\n  root_conf:\n    content: root\n"
+	included := "services:\n  api:\n    image: nginx:1.27\n    configs: [app_conf]\nconfigs:\n  app_conf:\n    file: ./app.conf\n  greeting:\n    content: \"hi ${NAME}\"\n"
+	result, err := scanCompose(t, root, "svc/compose.yaml", included, "svc/app.conf", "api settings\n", "svc/.env", "NAME=svc\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := composeBuildWorkload(t, result, "api").ConfigFiles, []api.ConfigFile{{Target: "/app_conf", Content: []byte("api settings\n")}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("included config files = %+v, want %+v", got, want)
+	}
+	if got, want := composeBuildWorkload(t, result, "web").ConfigFiles, []api.ConfigFile{{Target: "/root_conf", Content: []byte("root")}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("root config files = %+v, want %+v", got, want)
+	}
+}
+
+func TestPlanWorkloadCarriesTheConfigDigest(t *testing.T) {
+	files := []api.ConfigFile{{Target: "/b", Content: []byte("2")}, {Target: "/a", Content: []byte("1")}}
+	plan := PlanWorkload(Workload{Name: "web", ConfigFiles: files})
+	if plan.ConfigFilesSHA256 == "" || plan.ConfigFilesSHA256 != api.ConfigFilesDigest(files) {
+		t.Fatalf("plan digest = %q", plan.ConfigFilesSHA256)
+	}
+	rebuilt := Workload{Name: "web", ConfigFilesSHA256: plan.ConfigFilesSHA256}
+	if rebuilt.ConfigDigest() != api.ConfigFilesDigest([]api.ConfigFile{files[1], files[0]}) {
+		t.Fatal("a workload rebuilt from a plan has another digest")
+	}
 }
 
 func TestMergeComposeReleaseConfigFiles(t *testing.T) {

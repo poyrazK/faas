@@ -341,7 +341,7 @@ func diffFieldsChanged(a state.App, w reposcan.Workload, startCmd string, availa
 	if !slices.Equal(a.Manifest.ProjectSecretFiles, imageManifest.ProjectSecretFiles) {
 		changed = append(changed, "secret_files")
 	}
-	if !api.EqualConfigFiles(a.Manifest.ProjectConfigFiles, imageManifest.ProjectConfigFiles) {
+	if api.ConfigFilesDigest(a.Manifest.ProjectConfigFiles) != w.ConfigDigest() {
 		changed = append(changed, "config_files")
 	}
 	if !slices.Equal(a.Manifest.ProjectReleaseCommand, imageManifest.ProjectReleaseCommand) ||

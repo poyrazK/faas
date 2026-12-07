@@ -40,4 +40,14 @@ func TestLayerContentKeyCoversConfigFiles(t *testing.T) {
 	if string(ka) == string(kb) {
 		t.Fatal("a changed config keeps the layer reuse key")
 	}
+	// Order and an explicit default mode do not change the layer.
+	x, y := api.ConfigFile{Target: "/x", Content: []byte("1")}, api.ConfigFile{Target: "/y", Mode: api.ConfigFileDefaultMode}
+	c, d := a, a
+	c.ConfigFiles = []api.ConfigFile{x, y}
+	d.ConfigFiles = []api.ConfigFile{{Target: "/y"}, x}
+	kc, _ := json.Marshal(layerContentManifest(c))
+	kd, _ := json.Marshal(layerContentManifest(d))
+	if string(kc) != string(kd) {
+		t.Fatal("reordered configs change the layer reuse key")
+	}
 }

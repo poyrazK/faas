@@ -35,7 +35,12 @@ so a project using stock images with a config had to add a Dockerfile.
 ### Sources
 
 - `file:` is a path in the uploaded source, relative to the Compose file
-  (inside the source). `content:` is inline text.
+  that declares the config (inside the source). `content:` is inline text.
+- Definitions are interpolated like the rest of the file: `${VAR}` in
+  `content:` and `file:` takes the project's values, and `$$` is a literal
+  `$`. A config declared in an included Compose file is available to every
+  service, with that file's own values and directory; the root file's
+  declaration wins a name clash.
 - `environment:` and `external:` configs, and a `file:` outside the source or
   missing from it, are left out with a warning, as file and external secrets
   are (ADR-20261023090000). An undeclared name fails the scan.
@@ -43,15 +48,22 @@ so a project using stock images with a config had to add a Dockerfile.
 ### Targets and modes
 
 - `target` defaults to `/<source>`, as in Compose, and must be an absolute,
-  clean path to a file. Paths the platform mounts over or owns are refused:
+  clean path to a file. Paths the platform mounts over or owns are not written:
   `/proc`, `/sys`, `/dev`, `/tmp`, `/run/secrets`, `/run/faas`, `/etc/faas`,
-  `/sbin/init`, `/usr/local/bin/faas-runner`. A target that is a directory in
-  the image fails the build; one target under another fails the scan.
+  `/sbin/init`, `/usr/local/bin/faas-runner`. Compose accepts those targets,
+  so such a config is left out with a warning rather than failing the deploy;
+  a malformed target (relative, `..`) fails the scan. A target that is a
+  directory in the image fails the build; one target under another fails the
+  scan.
 - `mode` defaults to `0444`. Files are owned by root; `uid`/`gid` are ignored
-  with a warning.
+  with a warning, which says so when the mode leaves the file unreadable to a
+  service that does not run as root.
+- The set of configs is compared without regard to order: reordering entries
+  is not a change, and does not rebuild the layer.
 - Limits (`pkg/api/limits.go`): 32 configs per service (`ConfigFilesMax`),
   64 KiB each (`ConfigFileMaxBytes`), 256 KiB together
-  (`ConfigFilesTotalMaxBytes`). They are configuration files, not data; larger
+  (`ConfigFilesTotalMaxBytes`), targets up to 1024 characters
+  (`ConfigFileTargetMaxLen`). They are configuration files, not data; larger
   files belong in the image. They count toward the app layer size limit.
 
 ### Scope
@@ -61,6 +73,13 @@ so a project using stock images with a config had to add a Dockerfile.
   owner's; two different contents at one target fail the scan.
 - Configs are not secrets: they are stored in the app's manifest and the
   layer. Use `secrets:` for credentials.
+
+### Deployment checks
+
+A plan carries a digest of each service's configs (`config_files_sha256`,
+SHA-256 over target, mode and content in target order), not their content,
+so a deployment readiness check stays metadata-only and still sees whether
+an atomic release would change them.
 
 ## Release compatibility
 

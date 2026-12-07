@@ -137794,6 +137794,10 @@ components:
           items:
             $ref: '#/components/schemas/SecretFile'
           description: "Compose secrets written to /run/secrets."
+        config_files_sha256:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: "SHA-256 identifying the Compose configs written into the service's filesystem, without their content. Omitted when it has none."
         resources:
           $ref: '#/components/schemas/ComposeResources'
         command:
