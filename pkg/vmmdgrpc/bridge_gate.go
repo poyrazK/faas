@@ -237,7 +237,7 @@ func (m *streamBridgeManager) syncGate(ctx context.Context, entry *streamBridgeE
 	resume := m.resumeHeld
 	m.mu.Unlock()
 	if resume != nil {
-		m.startResumeWatcher(entry, resume)
+		m.startResumeWatcher(ctx, entry, resume)
 	}
 }
 
@@ -279,7 +279,7 @@ func (m *streamBridgeManager) repairGates(ctx context.Context) {
 		}
 	}
 	for _, entry := range unwatched {
-		m.startResumeWatcher(entry, resume)
+		m.startResumeWatcher(ctx, entry, resume)
 	}
 }
 
@@ -316,9 +316,10 @@ type resumeWatch struct{ cancel context.CancelFunc }
 // startResumeWatcher keeps a WATCH connection to entry's bridge and resumes
 // its instance for each burst the bridge holds. When the connection ends the
 // watcher clears itself, so the repair pass starts another while the entry
-// is open; until then the instance is not paused.
-func (m *streamBridgeManager) startResumeWatcher(entry *streamBridgeEntry, resume func(string)) {
-	ctx, cancel := context.WithCancel(context.Background())
+// is open; until then the instance is not paused. The watcher outlives the
+// caller's request: it stops with the entry, not with ctx.
+func (m *streamBridgeManager) startResumeWatcher(ctx context.Context, entry *streamBridgeEntry, resume func(string)) {
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	w := &resumeWatch{cancel: cancel}
 	m.mu.Lock()
 	if entry.closed || entry.watch != nil {
