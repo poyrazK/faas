@@ -701,6 +701,22 @@ func InjectManifest(staging string, m api.AppManifest) error {
 	if _, err := writeStagingFile(staging, api.AppManifestPath, buf.Bytes(), 0o644); err != nil {
 		return fmt.Errorf("rootfs: write manifest: %w", err)
 	}
+	return injectConfigFiles(staging, m.ConfigFiles)
+}
+
+// injectConfigFiles writes the manifest's Compose configs at their targets
+// (ADR-20261206120000), replacing a file the image holds there, as Compose's
+// mount would hide it. Snapshots of the layer carry them, so a changed config
+// is a new layer.
+func injectConfigFiles(staging string, files []api.ConfigFile) error {
+	if err := api.ValidateConfigFiles(files); err != nil {
+		return fmt.Errorf("rootfs: %w", err)
+	}
+	for _, file := range files {
+		if _, err := writeStagingFile(staging, file.Target, file.Content, os.FileMode(file.EffectiveMode())); err != nil {
+			return fmt.Errorf("rootfs: write config %s: %w", file.Target, err)
+		}
+	}
 	return nil
 }
 

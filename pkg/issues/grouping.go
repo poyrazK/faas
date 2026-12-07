@@ -29,10 +29,19 @@ const (
 	FailureSiteGroupingVersion = 2
 	CauseStrategy              = "cause-chain-v1"
 	CauseGroupingVersion       = 3
+	// HTTPStatusStrategy groups gateway-observed HTTP 5xx responses by status
+	// and error class only, across routes and methods: one failing handler or
+	// backend is one issue, not one per path (prod hunt r118). The routes stay
+	// on each event; split rules separate a route that really differs.
+	HTTPStatusStrategy        = "http-status-v1"
+	HTTPStatusGroupingVersion = 4
 )
 
 // GroupingVersionFor must be called with a successfully normalized event.
 func GroupingVersionFor(in api.IssueEvent) int {
+	if in.GroupingStrategy == HTTPStatusStrategy {
+		return HTTPStatusGroupingVersion
+	}
 	if in.GroupingStrategy == CauseStrategy {
 		return CauseGroupingVersion
 	}
@@ -103,6 +112,10 @@ func normalize(in api.IssueEvent, now time.Time, limits api.IssueLimits, groupin
 	}
 	switch in.GroupingStrategy {
 	case "", "legacy", FailureSiteStrategy, CauseStrategy:
+	case HTTPStatusStrategy:
+		if in.SourceKind != "http" || in.HTTPStatus < 500 || in.HTTPStatus > 599 {
+			return in, "", "", errors.New("http-status-v1 requires source_kind http and a 5xx http_status")
+		}
 	default:
 		return in, "", "", errors.New("invalid grouping_strategy")
 	}
