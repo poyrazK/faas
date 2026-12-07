@@ -1,4 +1,4 @@
--- filename: 20261207081550000_outbound_ai_cost_fraction.sql
+-- filename: 20261207182230816_outbound_ai_cost_fraction.sql
 -- migration-compat: expand
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
