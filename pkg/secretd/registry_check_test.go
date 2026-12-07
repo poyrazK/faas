@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/pki"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/secretd"
@@ -56,7 +56,7 @@ func TestCheckRegistryImages(t *testing.T) {
 	srv := newCheckRegistry(t)
 	host := strings.TrimPrefix(srv.URL, "https://")
 	f := newFixture(t, 0)
-	build, err := age.GenerateX25519Identity()
+	build, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestCheckRegistryImages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.server.WithRegistryHTTPClient(srv.Client()).WithBuildIdentities([]*age.X25519Identity{build})
+	f.server.WithRegistryHTTPClient(srv.Client()).WithBuildIdentities([]*agekey.Identity{build})
 	image := host + "/team/app:v1"
 	check := func(req *secretdpb.CheckRegistryImagesRequest) (secretdpb.RegistryImageStatus, codes.Code) {
 		resp, err := f.server.CheckRegistryImages(f.ctx, req)
