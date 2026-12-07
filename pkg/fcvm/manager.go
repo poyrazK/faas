@@ -1494,6 +1494,9 @@ type Manager struct {
 	quietTick     time.Duration
 	quietMu       sync.Mutex
 	quietStates   map[string]*quietState
+	// quietBridgeGate, when set, has the instance bridges' gates quiesced
+	// before a pause and reopened after a resume (quiet_bridge_gate.go).
+	quietBridgeGate quietBridgeGateRef
 
 	// Idle ladder (ADR-20261107122928; idle_ladder.go). idleActivity is nil
 	// unless vmmd.toml sets idle_ladder; idleLadderOn applies levels L1 and

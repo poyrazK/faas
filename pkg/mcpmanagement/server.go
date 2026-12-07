@@ -370,7 +370,10 @@ func registerTool[In any](s *mcp.Server, m *management, name, description string
 	if resource := toolAppResource(name); resource != "" {
 		tool.Meta = mcp.Meta{"ui": map[string]any{"resourceUri": resource}}
 	}
-	m.queueTool(name, description, func() { mcp.AddTool(s, tool, handler) })
+	m.queueTool(name, description, func() {
+		tool.InputSchema = toolInputSchema[In]()
+		mcp.AddTool(s, tool, handler)
+	})
 }
 
 func toolHandler[In any](m *management, name string, readOnly bool, handle func(context.Context, In) (any, error)) mcp.ToolHandlerFor[In, any] {
