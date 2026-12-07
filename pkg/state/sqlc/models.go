@@ -18691,6 +18691,7 @@ type SandboxWorkspaceSnapshot struct {
 	CreatedAt         pgtype.Timestamptz
 	ReadyAt           pgtype.Timestamptz
 	RequiresAppRead   bool
+	UnpackedBytes     pgtype.Int8
 }
 
 // Named analytics queries per environment; digests and threshold alerts run by meterd (ADR-20261122190000).

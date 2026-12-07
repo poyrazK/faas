@@ -1301,7 +1301,7 @@ VALUES (sqlc.arg(snapshot_id)::text::uuid,sqlc.arg(account_id)::text::uuid,sqlc.
 -- name: FindSandboxSourceSnapshot :one
 -- The nil origin identifies direct uploads, whose digest is recorded at reservation.
 SELECT id::text AS id,account_id::text AS account_id,sandbox_id::text AS sandbox_id,state,storage_key,reserved_bytes,
-  coalesce(bytes, 0)::bigint AS bytes,coalesce(sha256, '')::text AS sha256,expires_at,delete_requested_at,created_at,ready_at,requires_app_read
+  coalesce(bytes, 0)::bigint AS bytes,coalesce(sha256, '')::text AS sha256,expires_at,delete_requested_at,created_at,ready_at,requires_app_read,unpacked_bytes
  FROM sandbox_workspace_snapshots
  WHERE account_id=sqlc.arg(account_id)::text::uuid
  AND sandbox_id='00000000-0000-0000-0000-000000000000'::uuid AND sha256=sqlc.arg(sha256)::text
@@ -1309,7 +1309,8 @@ SELECT id::text AS id,account_id::text AS account_id,sandbox_id::text AS sandbox
  ORDER BY created_at DESC, id DESC LIMIT 1;
 
 -- name: CompleteSandboxSnapshot :execrows
-UPDATE sandbox_workspace_snapshots SET state='ready', bytes=sqlc.arg(bytes)::bigint, sha256=sqlc.arg(sha256)::text, ready_at=now()
+UPDATE sandbox_workspace_snapshots SET state='ready', bytes=sqlc.arg(bytes)::bigint, sha256=sqlc.arg(sha256)::text,
+  unpacked_bytes=sqlc.narg(unpacked_bytes)::bigint, ready_at=now()
  WHERE id=sqlc.arg(snapshot_id)::text::uuid AND state='pending' AND delete_requested_at IS NULL
  AND (sqlc.arg(storage_key)::text = '' OR storage_key=sqlc.arg(storage_key)::text)
  AND (sha256 IS NULL OR sha256=sqlc.arg(sha256)::text) AND sqlc.arg(bytes)::bigint <= reserved_bytes
@@ -1336,14 +1337,14 @@ DELETE FROM sandbox_workspace_snapshots
 
 -- name: GetSandboxSnapshot :one
 SELECT id::text AS id,account_id::text AS account_id,sandbox_id::text AS sandbox_id,state,storage_key,reserved_bytes,
-  coalesce(bytes, 0)::bigint AS bytes,coalesce(sha256, '')::text AS sha256,expires_at,delete_requested_at,created_at,ready_at,requires_app_read
+  coalesce(bytes, 0)::bigint AS bytes,coalesce(sha256, '')::text AS sha256,expires_at,delete_requested_at,created_at,ready_at,requires_app_read,unpacked_bytes
  FROM sandbox_workspace_snapshots WHERE id=sqlc.arg(snapshot_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: ListSandboxSnapshots :many
 -- Newest first, without the ones apid asked to delete; a page continues
 -- before the (created_at, id) of the last row.
 SELECT id::text AS id,account_id::text AS account_id,sandbox_id::text AS sandbox_id,state,storage_key,reserved_bytes,
-  coalesce(bytes, 0)::bigint AS bytes,coalesce(sha256, '')::text AS sha256,expires_at,delete_requested_at,created_at,ready_at,requires_app_read
+  coalesce(bytes, 0)::bigint AS bytes,coalesce(sha256, '')::text AS sha256,expires_at,delete_requested_at,created_at,ready_at,requires_app_read,unpacked_bytes
  FROM sandbox_workspace_snapshots
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND delete_requested_at IS NULL
  AND (sqlc.narg(before_created_at)::timestamptz IS NULL OR (created_at, id) < (sqlc.narg(before_created_at)::timestamptz, sqlc.narg(before_id)::text::uuid))

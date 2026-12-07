@@ -701,6 +701,7 @@ type SandboxWorkspaceSnapshot struct {
 	CreatedAt         pgtype.Timestamptz
 	ReadyAt           pgtype.Timestamptz
 	RequiresAppRead   bool
+	UnpackedBytes     pgtype.Int8
 }
 
 type WorkflowEvent struct {

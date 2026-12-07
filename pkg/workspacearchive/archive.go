@@ -134,10 +134,24 @@ func archiveLinkTarget(name, target string) (string, error) {
 	return filepath.FromSlash(target), nil
 }
 
+// ErrUnpackedSize is returned when archive entries exceed the byte budget.
+var ErrUnpackedSize = errors.New("workspace archive exceeds the unpacked size limit")
+
 // Validate checks regular files, directories, paths, limits, and gzip
 // integrity for an archive being uploaded as local source.
 func Validate(r io.Reader, maxBytes int64, maxEntries int) error {
-	return walkArchive(r, maxBytes, maxEntries, false, func(_ *tar.Reader, _ *tar.Header, _ string) error { return nil })
+	_, err := ValidatedSourceSize(r, maxBytes, maxEntries)
+	return err
+}
+
+// ValidatedSourceSize returns the unpacked size of a validated local source archive.
+func ValidatedSourceSize(r io.Reader, maxBytes int64, maxEntries int) (int64, error) {
+	var size int64
+	err := walkArchive(r, maxBytes, maxEntries, false, func(_ *tar.Reader, h *tar.Header, _ string) error {
+		size += h.Size
+		return nil
+	})
+	return size, err
 }
 
 // ReadFilePrefix reads up to prefixBytes from one regular file and checks
@@ -190,8 +204,11 @@ func walkArchive(r io.Reader, maxBytes int64, maxEntries int, allowLinks bool, v
 		if err != nil {
 			return err
 		}
-		if entries >= maxEntries || h.Size < 0 || h.Size > maxBytes {
+		if entries >= maxEntries || h.Size < 0 {
 			return errors.New("workspace archive exceeds the unpacking limits")
+		}
+		if h.Size > maxBytes {
+			return ErrUnpackedSize
 		}
 		maxBytes -= h.Size
 		name, err := filepath.Localize(strings.TrimSuffix(strings.TrimPrefix(h.Name, "./"), "/"))

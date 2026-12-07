@@ -71,6 +71,7 @@ type SandboxSnapshot struct {
 	// Bytes and SHA256 describe the archive once it is ready.
 	Bytes             int64
 	SHA256            string
+	UnpackedBytes     *int64 // Set for local source archives when their contents have been verified.
 	ExpiresAt         time.Time
 	DeleteRequestedAt *time.Time
 	CreatedAt         time.Time
@@ -199,13 +200,19 @@ func (s *Store) ReserveSandboxSourceSnapshot(ctx context.Context, r SnapshotRese
 // size and digest. ErrSnapshotUnavailable: the reservation is gone (swept,
 // or deleted on request) or the archive is larger than it.
 func (s *Store) CompleteSandboxSnapshot(ctx context.Context, id string, bytes int64, sha256 string) error {
-	return s.completeSandboxSnapshot(ctx, id, "", bytes, sha256)
+	return s.completeSandboxSnapshot(ctx, id, "", bytes, sha256, nil)
+}
+
+// CompleteSandboxSourceSnapshot records the compressed and unpacked sizes
+// from the same verified upload.
+func (s *Store) CompleteSandboxSourceSnapshot(ctx context.Context, id, key string, bytes int64, sha256 string, unpackedBytes int64) error {
+	return s.completeSandboxSnapshot(ctx, id, key, bytes, sha256, &unpackedBytes)
 }
 
 // CompleteReservedSandboxSnapshot records the archive from the matching
 // reservation even if another reservation has used the same snapshot ID.
 func (s *Store) CompleteReservedSandboxSnapshot(ctx context.Context, id, key string, bytes int64, sha256 string) error {
-	err := s.completeSandboxSnapshot(ctx, id, key, bytes, sha256)
+	err := s.completeSandboxSnapshot(ctx, id, key, bytes, sha256, nil)
 	if !errors.Is(err, ErrSnapshotUnavailable) || key == "" {
 		return err
 	}
@@ -220,13 +227,17 @@ func (s *Store) CompleteReservedSandboxSnapshot(ctx context.Context, id, key str
 	return err
 }
 
-func (s *Store) completeSandboxSnapshot(ctx context.Context, id, key string, bytes int64, sha256 string) error {
+func (s *Store) completeSandboxSnapshot(ctx context.Context, id, key string, bytes int64, sha256 string, unpackedBytes *int64) error {
 	// Leave an upload-sized margin between source completion and the
 	// pending snapshot sweep, which can delete the object before its row.
 	sourcePendingLimit := float64(api.SandboxSnapshotPendingSec) - api.SandboxSourceUploadTimeout.Seconds()
-	n, err := s.q.CompleteSandboxSnapshot(ctx, s.pool, sqlc.CompleteSandboxSnapshotParams{
+	params := sqlc.CompleteSandboxSnapshotParams{
 		Bytes: bytes, Sha256: sha256, SnapshotID: id, StorageKey: key, SourcePendingTtlSeconds: sourcePendingLimit,
-	})
+	}
+	if unpackedBytes != nil {
+		params.UnpackedBytes = pgtype.Int8{Int64: *unpackedBytes, Valid: true}
+	}
+	n, err := s.q.CompleteSandboxSnapshot(ctx, s.pool, params)
 	if err != nil {
 		return fmt.Errorf("complete sandbox snapshot: %w", err)
 	}
@@ -400,7 +411,11 @@ func (s *Store) usableSnapshot(ctx context.Context, tx pgx.Tx, accountID, id str
 }
 
 func snapshotFrom(row sqlc.ListSandboxSnapshotsRow) SandboxSnapshot {
+	var unpackedBytes *int64
+	if row.UnpackedBytes.Valid {
+		unpackedBytes = &row.UnpackedBytes.Int64
+	}
 	return SandboxSnapshot{ID: row.ID, AccountID: row.AccountID, SandboxID: row.SandboxID, State: row.State, StorageKey: row.StorageKey,
-		ReservedBytes: row.ReservedBytes, Bytes: row.Bytes, SHA256: row.Sha256, ExpiresAt: row.ExpiresAt.Time.UTC(),
+		ReservedBytes: row.ReservedBytes, Bytes: row.Bytes, SHA256: row.Sha256, UnpackedBytes: unpackedBytes, ExpiresAt: row.ExpiresAt.Time.UTC(),
 		DeleteRequestedAt: optTime(row.DeleteRequestedAt), CreatedAt: row.CreatedAt.Time.UTC(), ReadyAt: optTime(row.ReadyAt), RequiresAppRead: row.RequiresAppRead}
 }

@@ -39,13 +39,30 @@ if ! node -e 'fetch("https://api.anthropic.com/v1/models", {signal: AbortSignal.
   exit 1
 fi
 if [ -n "$1" ]; then
+  repo_url="https://github.com/$1.git"
+  origin=""
+  if [ -e .git ]; then
+    origin=$(git config --local --get remote.origin.url || :)
+    if [ -n "$origin" ] && [ "$origin" != "$repo_url" ]; then
+      echo "The workspace already has a different Git origin. Open without --repo to use the existing checkout." >&2
+      exit 1
+    fi
+  fi
   if [ -n "$2" ]; then
-    git init -q .
-    git remote add origin "https://github.com/$1.git"
-    git fetch --depth=1 origin "$2"
+    if [ -z "$origin" ]; then
+      git init -q .
+      git remote add origin "$repo_url"
+    fi
+    if [ "$(git config --local --get gregale.checkoutRef || :)" != "$2" ] || ! git rev-parse --verify -q HEAD >/dev/null; then
+      git fetch --depth=1 -- origin "$2"
+      git checkout -q --detach FETCH_HEAD
+      git config --local gregale.checkoutRef "$2"
+    fi
+  elif [ -z "$origin" ]; then
+    git clone --depth=1 "$repo_url" .
+  elif ! git rev-parse --verify -q HEAD >/dev/null; then
+    git fetch --depth=1 -- origin HEAD
     git checkout -q --detach FETCH_HEAD
-  else
-    git clone --depth=1 "https://github.com/$1.git" .
   fi
 fi
 if ! claude auth status >/dev/null 2>&1; then

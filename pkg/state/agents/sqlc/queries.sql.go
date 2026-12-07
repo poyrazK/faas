@@ -616,17 +616,19 @@ func (q *Queries) CompleteSandboxBrowserRecordingSegment(ctx context.Context, db
 }
 
 const completeSandboxSnapshot = `-- name: CompleteSandboxSnapshot :execrows
-UPDATE sandbox_workspace_snapshots SET state='ready', bytes=$1::bigint, sha256=$2::text, ready_at=now()
- WHERE id=$3::text::uuid AND state='pending' AND delete_requested_at IS NULL
- AND ($4::text = '' OR storage_key=$4::text)
+UPDATE sandbox_workspace_snapshots SET state='ready', bytes=$1::bigint, sha256=$2::text,
+  unpacked_bytes=$3::bigint, ready_at=now()
+ WHERE id=$4::text::uuid AND state='pending' AND delete_requested_at IS NULL
+ AND ($5::text = '' OR storage_key=$5::text)
  AND (sha256 IS NULL OR sha256=$2::text) AND $1::bigint <= reserved_bytes
  AND (sandbox_id<>'00000000-0000-0000-0000-000000000000'::uuid OR
-      (expires_at>now() AND created_at>=now()-make_interval(secs=>$5::double precision)))
+      (expires_at>now() AND created_at>=now()-make_interval(secs=>$6::double precision)))
 `
 
 type CompleteSandboxSnapshotParams struct {
 	Bytes                   int64
 	Sha256                  string
+	UnpackedBytes           pgtype.Int8
 	SnapshotID              string
 	StorageKey              string
 	SourcePendingTtlSeconds float64
@@ -636,6 +638,7 @@ func (q *Queries) CompleteSandboxSnapshot(ctx context.Context, db DBTX, arg Comp
 	result, err := db.Exec(ctx, completeSandboxSnapshot,
 		arg.Bytes,
 		arg.Sha256,
+		arg.UnpackedBytes,
 		arg.SnapshotID,
 		arg.StorageKey,
 		arg.SourcePendingTtlSeconds,
@@ -1556,7 +1559,7 @@ func (q *Queries) FindSandboxJobSecret(ctx context.Context, db DBTX, arg FindSan
 
 const findSandboxSourceSnapshot = `-- name: FindSandboxSourceSnapshot :one
 SELECT id::text AS id,account_id::text AS account_id,sandbox_id::text AS sandbox_id,state,storage_key,reserved_bytes,
-  coalesce(bytes, 0)::bigint AS bytes,coalesce(sha256, '')::text AS sha256,expires_at,delete_requested_at,created_at,ready_at,requires_app_read
+  coalesce(bytes, 0)::bigint AS bytes,coalesce(sha256, '')::text AS sha256,expires_at,delete_requested_at,created_at,ready_at,requires_app_read,unpacked_bytes
  FROM sandbox_workspace_snapshots
  WHERE account_id=$1::text::uuid
  AND sandbox_id='00000000-0000-0000-0000-000000000000'::uuid AND sha256=$2::text
@@ -1583,6 +1586,7 @@ type FindSandboxSourceSnapshotRow struct {
 	CreatedAt         pgtype.Timestamptz
 	ReadyAt           pgtype.Timestamptz
 	RequiresAppRead   bool
+	UnpackedBytes     pgtype.Int8
 }
 
 // The nil origin identifies direct uploads, whose digest is recorded at reservation.
@@ -1603,6 +1607,7 @@ func (q *Queries) FindSandboxSourceSnapshot(ctx context.Context, db DBTX, arg Fi
 		&i.CreatedAt,
 		&i.ReadyAt,
 		&i.RequiresAppRead,
+		&i.UnpackedBytes,
 	)
 	return i, err
 }
@@ -2760,7 +2765,7 @@ func (q *Queries) GetSandboxSessionUsage(ctx context.Context, db DBTX, arg GetSa
 
 const getSandboxSnapshot = `-- name: GetSandboxSnapshot :one
 SELECT id::text AS id,account_id::text AS account_id,sandbox_id::text AS sandbox_id,state,storage_key,reserved_bytes,
-  coalesce(bytes, 0)::bigint AS bytes,coalesce(sha256, '')::text AS sha256,expires_at,delete_requested_at,created_at,ready_at,requires_app_read
+  coalesce(bytes, 0)::bigint AS bytes,coalesce(sha256, '')::text AS sha256,expires_at,delete_requested_at,created_at,ready_at,requires_app_read,unpacked_bytes
  FROM sandbox_workspace_snapshots WHERE id=$1::text::uuid AND account_id=$2::text::uuid
 `
 
@@ -2783,6 +2788,7 @@ type GetSandboxSnapshotRow struct {
 	CreatedAt         pgtype.Timestamptz
 	ReadyAt           pgtype.Timestamptz
 	RequiresAppRead   bool
+	UnpackedBytes     pgtype.Int8
 }
 
 func (q *Queries) GetSandboxSnapshot(ctx context.Context, db DBTX, arg GetSandboxSnapshotParams) (GetSandboxSnapshotRow, error) {
@@ -2802,6 +2808,7 @@ func (q *Queries) GetSandboxSnapshot(ctx context.Context, db DBTX, arg GetSandbo
 		&i.CreatedAt,
 		&i.ReadyAt,
 		&i.RequiresAppRead,
+		&i.UnpackedBytes,
 	)
 	return i, err
 }
@@ -5089,7 +5096,7 @@ func (q *Queries) ListSandboxSessions(ctx context.Context, db DBTX, arg ListSand
 
 const listSandboxSnapshots = `-- name: ListSandboxSnapshots :many
 SELECT id::text AS id,account_id::text AS account_id,sandbox_id::text AS sandbox_id,state,storage_key,reserved_bytes,
-  coalesce(bytes, 0)::bigint AS bytes,coalesce(sha256, '')::text AS sha256,expires_at,delete_requested_at,created_at,ready_at,requires_app_read
+  coalesce(bytes, 0)::bigint AS bytes,coalesce(sha256, '')::text AS sha256,expires_at,delete_requested_at,created_at,ready_at,requires_app_read,unpacked_bytes
  FROM sandbox_workspace_snapshots
  WHERE account_id=$1::text::uuid AND delete_requested_at IS NULL
  AND ($2::timestamptz IS NULL OR (created_at, id) < ($2::timestamptz, $3::text::uuid))
@@ -5117,6 +5124,7 @@ type ListSandboxSnapshotsRow struct {
 	CreatedAt         pgtype.Timestamptz
 	ReadyAt           pgtype.Timestamptz
 	RequiresAppRead   bool
+	UnpackedBytes     pgtype.Int8
 }
 
 // Newest first, without the ones apid asked to delete; a page continues
@@ -5149,6 +5157,7 @@ func (q *Queries) ListSandboxSnapshots(ctx context.Context, db DBTX, arg ListSan
 			&i.CreatedAt,
 			&i.ReadyAt,
 			&i.RequiresAppRead,
+			&i.UnpackedBytes,
 		); err != nil {
 			return nil, err
 		}

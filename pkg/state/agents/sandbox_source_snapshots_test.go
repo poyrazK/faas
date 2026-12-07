@@ -46,7 +46,8 @@ func TestSandboxSourceSnapshotsReuseOnlyAccountOwnedLiveContent(t *testing.T) {
 	if err != nil || !reused || pending.ID != first.ID || pending.State != agents.SandboxSnapshotPending {
 		t.Fatalf("pending reservation %+v, reused %v, %v", pending, reused, err)
 	}
-	if err := store.CompleteSandboxSnapshot(ctx, first.ID, size, digest); err != nil {
+	const unpacked = 2048
+	if err := store.CompleteSandboxSourceSnapshot(ctx, first.ID, first.StorageKey, size, digest, unpacked); err != nil {
 		t.Fatal(err)
 	}
 	if marked, err := store.RequestPendingSandboxSourceDelete(ctx, first.ID); err != nil || marked {
@@ -56,7 +57,8 @@ func TestSandboxSourceSnapshotsReuseOnlyAccountOwnedLiveContent(t *testing.T) {
 	if err != nil || !reused || ready.ID != first.ID || ready.SHA256 != digest || ready.Bytes != size {
 		t.Fatalf("ready snapshot %+v, reused %v, %v", ready, reused, err)
 	}
-	if match, err := store.FindReadySandboxSourceSnapshot(ctx, account, digest, size); err != nil || match.ID != first.ID {
+	if match, err := store.FindReadySandboxSourceSnapshot(ctx, account, digest, size); err != nil || match.ID != first.ID ||
+		match.UnpackedBytes == nil || *match.UnpackedBytes != unpacked {
 		t.Fatalf("lookup of ready snapshot = %+v, %v", match, err)
 	}
 	assertMissing(other, size)

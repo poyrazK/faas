@@ -469,7 +469,8 @@ CREATE TABLE sandbox_workspace_snapshots (
  delete_requested_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT now(),
  ready_at timestamptz,
- requires_app_read boolean NOT NULL DEFAULT false
+ requires_app_read boolean NOT NULL DEFAULT false,
+ unpacked_bytes bigint
 );
 CREATE INDEX sandbox_workspace_sources_digest_idx ON sandbox_workspace_snapshots (account_id, sha256)
  WHERE sandbox_id = '00000000-0000-0000-0000-000000000000'::uuid AND delete_requested_at IS NULL;

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -26,7 +27,7 @@ import (
 type SandboxSourceStore interface {
 	FindReadySandboxSourceSnapshot(context.Context, string, string, int64) (agentstore.SandboxSnapshot, error)
 	ReserveSandboxSourceSnapshot(context.Context, agentstore.SnapshotReservation, string) (agentstore.SandboxSnapshot, bool, error)
-	CompleteSandboxSnapshot(context.Context, string, int64, string) error
+	CompleteSandboxSourceSnapshot(context.Context, string, string, int64, string, int64) error
 	RequestPendingSandboxSourceDelete(context.Context, string) (bool, error)
 	DeleteSandboxSnapshot(context.Context, string) error
 }
@@ -82,7 +83,7 @@ func (h *Handler) UploadSource(w http.ResponseWriter, r *http.Request, acct stat
 		return
 	}
 	if reused {
-		h.respondToReusedSource(ctx, w, snap, reservation.MaxBytes, digest)
+		h.respondToReusedSource(ctx, w, acct.Plan, snap, reservation.MaxBytes, digest)
 		return
 	}
 
@@ -135,13 +136,13 @@ func validSandboxSourceDigest(digest string) bool {
 	return err == nil && len(sum) == sha256.Size && digest == strings.ToLower(digest)
 }
 
-func (h *Handler) respondToReusedSource(ctx context.Context, w http.ResponseWriter, snap agentstore.SandboxSnapshot, size int64, digest string) {
+func (h *Handler) respondToReusedSource(ctx context.Context, w http.ResponseWriter, plan api.Plan, snap agentstore.SandboxSnapshot, size int64, digest string) {
 	if snap.State == agentstore.SandboxSnapshotPending {
 		if size != snap.ReservedBytes {
 			api.WriteProblem(w, api.ErrValidation("Content-Length does not match the pending source archive"))
 			return
 		}
-		ready, prob := h.recoverSandboxSource(ctx, snap, digest)
+		ready, prob := h.recoverSandboxSource(ctx, plan, snap, digest)
 		if prob != nil {
 			if prob.Code == api.CodeSandboxNotReady {
 				w.Header().Set("Retry-After", "1")
@@ -158,7 +159,7 @@ func (h *Handler) respondToReusedSource(ctx context.Context, w http.ResponseWrit
 	httpkit.WriteJSON(w, http.StatusOK, snapshotView(snap))
 }
 
-func (h *Handler) recoverSandboxSource(ctx context.Context, snap agentstore.SandboxSnapshot, digest string) (agentstore.SandboxSnapshot, *api.Problem) {
+func (h *Handler) recoverSandboxSource(ctx context.Context, plan api.Plan, snap agentstore.SandboxSnapshot, digest string) (agentstore.SandboxSnapshot, *api.Problem) {
 	body, err := h.Files.Get(ctx, snap.StorageKey)
 	if storage.IsNotFound(err) {
 		return snap, api.NewProblem(http.StatusConflict, api.CodeSandboxNotReady, "Sandbox source upload in progress",
@@ -168,13 +169,14 @@ func (h *Handler) recoverSandboxSource(ctx context.Context, snap agentstore.Sand
 		return snap, api.ErrCapacity("could not read the pending sandbox source")
 	}
 	defer body.Close()
-	if err := workspacearchive.ReadVerified(body, snap.ReservedBytes, digest, func(r io.Reader) error {
-		_, err := io.Copy(io.Discard, r)
-		return err
-	}); err != nil {
+	unpackedBytes, err := readSandboxSourceSize(body, snap.ReservedBytes, digest, sandboxJobSourceLimit(plan))
+	if errors.Is(err, workspacearchive.ErrUnpackedSize) {
+		return snap, sandboxJobSourceTooLarge(plan)
+	}
+	if err != nil {
 		return snap, api.ErrCapacity("could not verify the pending sandbox source")
 	}
-	return h.completeSandboxSource(ctx, snap, digest)
+	return h.completeSandboxSource(ctx, snap, digest, unpackedBytes)
 }
 
 func (h *Handler) publishSource(ctx context.Context, plan api.Plan, snap agentstore.SandboxSnapshot, body io.Reader, digest string) (agentstore.SandboxSnapshot, *api.Problem) {
@@ -190,7 +192,8 @@ func (h *Handler) publishSource(ctx context.Context, plan api.Plan, snap agentst
 	}
 	defer os.Remove(file.Name())
 	defer file.Close()
-	if prob := validateSourceArchive(file, body, digest, snap.ReservedBytes, plan); prob != nil {
+	unpackedBytes, prob := validateSourceArchive(file, body, digest, snap.ReservedBytes, plan)
+	if prob != nil {
 		return snap, prob
 	}
 	attemptedStorage = true
@@ -200,13 +203,13 @@ func (h *Handler) publishSource(ctx context.Context, plan api.Plan, snap agentst
 
 	// A subsequent upload can verify the object and finish this reservation.
 	completing = true
-	return h.completeSandboxSource(ctx, snap, digest)
+	return h.completeSandboxSource(ctx, snap, digest, unpackedBytes)
 }
 
-func (h *Handler) completeSandboxSource(ctx context.Context, snap agentstore.SandboxSnapshot, digest string) (agentstore.SandboxSnapshot, *api.Problem) {
+func (h *Handler) completeSandboxSource(ctx context.Context, snap agentstore.SandboxSnapshot, digest string, unpackedBytes int64) (agentstore.SandboxSnapshot, *api.Problem) {
 	// A competing retry may have finalized the row, or the update may have
 	// committed even if its response was lost. Confirm the persisted receipt.
-	_ = h.SourceSnapshots.CompleteSandboxSnapshot(ctx, snap.ID, snap.ReservedBytes, digest)
+	_ = h.SourceSnapshots.CompleteSandboxSourceSnapshot(ctx, snap.ID, snap.StorageKey, snap.ReservedBytes, digest, unpackedBytes)
 	ready, err := h.Store.SandboxSnapshot(ctx, snap.AccountID, snap.ID)
 	if err != nil || ready.State != agentstore.SandboxSnapshotReady || ready.DeleteRequestedAt != nil ||
 		!h.now().Before(ready.ExpiresAt) || ready.Bytes != snap.ReservedBytes || ready.SHA256 != digest {
@@ -215,25 +218,80 @@ func (h *Handler) completeSandboxSource(ctx context.Context, snap agentstore.San
 	return ready, nil
 }
 
-func validateSourceArchive(file *os.File, body io.Reader, digest string, bytes int64, plan api.Plan) *api.Problem {
+func validateSourceArchive(file *os.File, body io.Reader, digest string, bytes int64, plan api.Plan) (int64, *api.Problem) {
 	hash := sha256.New()
-	maxUnpacked := int64(api.SandboxWorkspaceArchiveMaxMB[plan.PlanIndex()]) << 20
-	if err := workspacearchive.Validate(io.TeeReader(body, io.MultiWriter(file, hash)), maxUnpacked, api.SandboxArchiveEntriesMax); err != nil {
+	unpackedBytes, err := workspacearchive.ValidatedSourceSize(io.TeeReader(body, io.MultiWriter(file, hash)), sandboxJobSourceLimit(plan), api.SandboxArchiveEntriesMax)
+	if errors.Is(err, workspacearchive.ErrUnpackedSize) {
+		return 0, sandboxJobSourceTooLarge(plan)
+	}
+	if err != nil {
 		var localErr *os.PathError
 		if errors.As(err, &localErr) {
-			return api.ErrCapacity("could not stage the sandbox source")
+			return 0, api.ErrCapacity("could not stage the sandbox source")
 		}
-		return api.ErrValidation("the sandbox source archive is invalid or exceeds workspace limits")
+		return 0, api.ErrValidation("the sandbox source archive is invalid or exceeds workspace limits")
 	}
 	n, err := file.Seek(0, io.SeekCurrent)
 	if err != nil {
-		return api.ErrCapacity("could not verify the staged sandbox source")
+		return 0, api.ErrCapacity("could not verify the staged sandbox source")
 	}
 	if n != bytes || hex.EncodeToString(hash.Sum(nil)) != digest {
-		return api.ErrValidation("the sandbox source does not match its declared size and SHA-256")
+		return 0, api.ErrValidation("the sandbox source does not match its declared size and SHA-256")
 	}
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return api.ErrCapacity("could not read the staged sandbox source")
+		return 0, api.ErrCapacity("could not read the staged sandbox source")
+	}
+	return unpackedBytes, nil
+}
+
+func sandboxJobSourceLimit(plan api.Plan) int64 {
+	idx := plan.PlanIndex()
+	return int64(min(api.SandboxWorkspaceMaxMB[idx], api.SandboxWorkspaceArchiveMaxMB[idx])) << 20
+}
+
+func sandboxJobSourceTooLarge(plan api.Plan) *api.Problem {
+	return api.NewProblem(http.StatusRequestEntityTooLarge, api.CodeRequestTooLarge, "Sandbox job source too large",
+		fmt.Sprintf("the unpacked source exceeds the job's %d MiB writable workspace limit", sandboxJobSourceLimit(plan)>>20))
+}
+
+func readSandboxSourceSize(body io.Reader, bytes int64, digest string, limit int64) (int64, error) {
+	var size int64
+	err := workspacearchive.ReadVerified(body, bytes, digest, func(r io.Reader) error {
+		var err error
+		size, err = workspacearchive.ValidatedSourceSize(r, limit, api.SandboxArchiveEntriesMax)
+		return err
+	})
+	return size, err
+}
+
+// Check the current plan at job admission, including when a receipt is reused
+// after a plan change. Older receipts need a bounded read of the stored archive.
+func (h *Handler) checkSandboxJobLocalSource(ctx context.Context, plan api.Plan, snap agentstore.SandboxSnapshot) error {
+	limit := sandboxJobSourceLimit(plan)
+	if snap.UnpackedBytes != nil {
+		if *snap.UnpackedBytes > limit {
+			return sandboxJobSourceTooLarge(plan)
+		}
+		return nil
+	}
+	if h.Files == nil {
+		return api.ErrCapacity("sandbox source storage is unavailable")
+	}
+	ctx, cancel := context.WithTimeout(ctx, api.SandboxSourceUploadTimeout)
+	defer cancel()
+	body, err := h.Files.Get(ctx, snap.StorageKey)
+	if storage.IsNotFound(err) {
+		return agentstore.ErrSnapshotUnavailable
+	}
+	if err != nil {
+		return api.ErrCapacity("could not read the sandbox source")
+	}
+	defer body.Close()
+	if _, err := readSandboxSourceSize(body, snap.Bytes, snap.SHA256, limit); err != nil {
+		if errors.Is(err, workspacearchive.ErrUnpackedSize) {
+			return sandboxJobSourceTooLarge(plan)
+		}
+		return api.ErrCapacity("could not verify the sandbox source")
 	}
 	return nil
 }

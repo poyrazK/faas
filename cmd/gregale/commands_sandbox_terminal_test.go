@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -33,6 +36,83 @@ func TestSandboxClaudeLoginURL(t *testing.T) {
 				t.Fatalf("got %q, want %q", got, test.want)
 			}
 		})
+	}
+}
+
+func TestSandboxTerminalReusesPublicCheckout(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git is unavailable")
+	}
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is unavailable")
+	}
+	const repository = "gregale-test/terminal"
+	const repoURL = "https://github.com/" + repository + ".git"
+	source, checkout, bin := t.TempDir(), t.TempDir(), t.TempDir()
+	env := append(os.Environ(),
+		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull,
+		"GIT_ALLOW_PROTOCOL=file", "GIT_CONFIG_COUNT=1",
+		"GIT_CONFIG_KEY_0=url.file://"+source+".insteadOf", "GIT_CONFIG_VALUE_0="+repoURL,
+		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	run := func(dir, program string, args ...string) (string, error) {
+		cmd := exec.CommandContext(t.Context(), program, args...)
+		cmd.Dir, cmd.Env = dir, env
+		out, err := cmd.CombinedOutput()
+		return strings.TrimSpace(string(out)), err
+	}
+	mustRun := func(dir, program string, args ...string) string {
+		t.Helper()
+		out, err := run(dir, program, args...)
+		if err != nil {
+			t.Fatalf("%s %v: %v: %s", program, args, err, out)
+		}
+		return out
+	}
+	for name, script := range map[string]string{"node": "exit 0", "claude": "echo launched"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustRun(source, git, "init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(source, "work.txt"), []byte("initial\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mustRun(source, git, "add", "work.txt")
+	mustRun(source, git, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "initial")
+	launch := func(dir, repo, ref string) (string, error) {
+		return run(dir, bash, "-c", sandboxClaudeShell, "claude", repo, ref)
+	}
+	if out, err := launch(checkout, repository, "release"); err == nil || !strings.Contains(out, "couldn't find remote ref release") {
+		t.Fatalf("missing ref: %v: %s", err, out)
+	}
+	if origin := mustRun(checkout, git, "config", "--local", "--get", "remote.origin.url"); origin != repoURL {
+		t.Fatalf("saved origin = %q", origin)
+	}
+	mustRun(source, git, "branch", "release")
+	if out, err := launch(checkout, repository, "release"); err != nil || !strings.HasSuffix(out, "launched") {
+		t.Fatalf("retry: %v: %s", err, out)
+	}
+	mustRun(source, git, "branch", "-D", "release")
+	file := filepath.Join(checkout, "work.txt")
+	if err := os.WriteFile(file, []byte("local edit\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := launch(checkout, repository, "release"); err != nil || out != "launched" {
+		t.Fatalf("reopen: %v: %s", err, out)
+	}
+	if data, err := os.ReadFile(file); err != nil || string(data) != "local edit\n" {
+		t.Fatalf("reopen changed the file: %q, %v", data, err)
+	}
+	if out, err := launch(checkout, "gregale-test/different", "release"); err == nil || !strings.Contains(out, "different Git origin") {
+		t.Fatalf("different origin: %v: %s", err, out)
+	}
+	unpinned := t.TempDir()
+	for range 2 {
+		if out, err := launch(unpinned, repository, ""); err != nil || !strings.HasSuffix(out, "launched") {
+			t.Fatalf("unpinned checkout: %v: %s", err, out)
+		}
 	}
 }
 

@@ -18,6 +18,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -59,12 +60,13 @@ func (f sandboxSourceFixtureStore) ReserveSandboxSourceSnapshot(_ context.Contex
 	return s, false, nil
 }
 
-func (f sandboxSourceFixtureStore) CompleteSandboxSnapshot(_ context.Context, id string, size int64, digest string) error {
+func (f sandboxSourceFixtureStore) CompleteSandboxSourceSnapshot(_ context.Context, id, key string, size int64, digest string, unpacked int64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for i, s := range f.snapshots {
-		if s.ID == id && s.State == agentstore.SandboxSnapshotPending && s.DeleteRequestedAt == nil {
+		if s.ID == id && s.StorageKey == key && s.State == agentstore.SandboxSnapshotPending && s.DeleteRequestedAt == nil {
 			f.snapshots[i].State, f.snapshots[i].Bytes, f.snapshots[i].SHA256 = agentstore.SandboxSnapshotReady, size, digest
+			f.snapshots[i].UnpackedBytes = &unpacked
 			return nil
 		}
 	}
@@ -96,11 +98,11 @@ type interruptedSourceCompletion struct {
 	attempts atomic.Int32
 }
 
-func (s *interruptedSourceCompletion) CompleteSandboxSnapshot(ctx context.Context, id string, size int64, digest string) error {
+func (s *interruptedSourceCompletion) CompleteSandboxSourceSnapshot(ctx context.Context, id, key string, size int64, digest string, unpacked int64) error {
 	if s.attempts.Add(1) == 1 {
 		return errors.New("database unavailable before commit")
 	}
-	return s.sandboxSourceFixtureStore.CompleteSandboxSnapshot(ctx, id, size, digest)
+	return s.sandboxSourceFixtureStore.CompleteSandboxSourceSnapshot(ctx, id, key, size, digest, unpacked)
 }
 
 func TestSandboxSourceUploadRetryFinalizesTheSavedObject(t *testing.T) {
@@ -144,6 +146,81 @@ func TestSandboxSourceUploadRetryFinalizesTheSavedObject(t *testing.T) {
 	if err != nil || receipt.ID != pending.ID || receipt.State != agentstore.SandboxSnapshotReady ||
 		receipt.SHA256 != digest || receipt.Bytes != size || store.attempts.Load() != 2 {
 		t.Fatalf("retry = %+v, completions %d, %v", receipt, store.attempts.Load(), err)
+	}
+	f.store.mu.Lock()
+	defer f.store.mu.Unlock()
+	if size := f.store.snapshots[0].UnpackedBytes; size == nil || *size != int64(len("source")) {
+		t.Fatalf("recovered snapshot lost its unpacked size: %+v", f.store.snapshots[0])
+	}
+}
+
+func TestSandboxJobRejectsLocalSourceLargerThanItsDisk(t *testing.T) {
+	f := newFixture(t)
+	jobs := &sandboxJobFixtureStore{sessions: f.store}
+	f.h.Jobs = jobs
+	f.h.SourceSnapshots = sandboxSourceFixtureStore{f.store}
+	files, err := storage.NewLocalStorageBackend(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.h.Files = files
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/sandbox-snapshots/source", func(w http.ResponseWriter, r *http.Request) { f.h.UploadSource(w, r, pro()) })
+	mux.HandleFunc("POST /v1/sandbox-jobs/check", func(w http.ResponseWriter, r *http.Request) { f.h.CheckJob(w, r, pro()) })
+	mux.HandleFunc("POST /v1/sandbox-jobs", func(w http.ResponseWriter, r *http.Request) { f.h.CreateJob(w, r, pro()) })
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	client := api.NewClient(server.URL, "test")
+	f.h.JobClient = client
+
+	idx := pro().Plan.PlanIndex()
+	unpacked := (int64(api.SandboxWorkspaceMaxMB[idx]) << 20) + 1
+	var archive bytes.Buffer
+	gz := gzip.NewWriter(&archive)
+	// The entry header is enough to reject the declared size without allocating the file.
+	if err := tar.NewWriter(gz).WriteHeader(&tar.Header{Name: "oversized.txt", Mode: 0o644, Size: unpacked}); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	size, digest := int64(archive.Len()), fmt.Sprintf("%x", sha256.Sum256(archive.Bytes()))
+	requireLimit := func(err error) {
+		t.Helper()
+		var problem *api.APIError
+		if !errors.As(err, &problem) || problem.Problem.Status != http.StatusRequestEntityTooLarge ||
+			!strings.Contains(problem.Problem.Detail, "writable workspace limit") {
+			t.Fatalf("expected job source size limit, got %v", err)
+		}
+	}
+	_, err = client.UploadSandboxSource(t.Context(), bytes.NewReader(archive.Bytes()), size, digest)
+	requireLimit(err)
+	if len(f.store.snapshots) != 0 {
+		t.Fatal("oversized upload left a snapshot reservation")
+	}
+
+	// Previously uploaded receipts may omit the unpacked size, while a
+	// receipt recorded on a larger plan can include an oversized value.
+	id := uuid.NewString()
+	key := agentstore.SandboxSnapshotKey(account, id)
+	if err := files.Put(t.Context(), key, bytes.NewReader(archive.Bytes())); err != nil {
+		t.Fatal(err)
+	}
+	for _, storedSize := range []*int64{nil, &unpacked} {
+		f.store.mu.Lock()
+		f.store.snapshots = []agentstore.SandboxSnapshot{{
+			ID: id, AccountID: account, SandboxID: uuid.Nil.String(), StorageKey: key, State: agentstore.SandboxSnapshotReady,
+			Bytes: size, SHA256: digest, UnpackedBytes: storedSize, ExpiresAt: f.now.Add(time.Hour),
+		}}
+		f.store.mu.Unlock()
+		req := api.CreateSandboxJobRequest{SnapshotID: id, Command: []string{"true"}}
+		_, err := client.CheckSandboxJob(t.Context(), api.SandboxJobCheckRequest{CreateSandboxJobRequest: req})
+		requireLimit(err)
+		_, err = client.CreateSandboxJob(t.Context(), "oversized", req)
+		requireLimit(err)
+	}
+	if len(f.store.sessions) != 0 || jobs.job.ID != "" {
+		t.Fatal("oversized source created a job or sandbox")
 	}
 }
 
@@ -336,6 +413,13 @@ func TestSandboxSourceUploadAndJobRerunKeepTheOriginalBytes(t *testing.T) {
 	if second.ID == first.ID {
 		t.Fatal("a changed working tree reused the old snapshot ID")
 	}
+	f.store.mu.Lock()
+	for i := range f.store.snapshots {
+		if f.store.snapshots[i].ID == first.ID {
+			f.store.snapshots[i].UnpackedBytes = nil // Simulate a receipt predating unpacked size metadata.
+		}
+	}
+	f.store.mu.Unlock()
 	rerun, err := client.RerunSandboxJob(t.Context(), original.ID, "local-rerun")
 	if err != nil || rerun.RerunOf != original.ID || rerun.ID == original.ID {
 		t.Fatalf("rerun = %+v, %v", rerun, err)
