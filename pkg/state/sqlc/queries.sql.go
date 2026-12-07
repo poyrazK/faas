@@ -90416,12 +90416,10 @@ SELECT (jsonb_build_object(
  'api_sandbox_suite_runs.baseline_deployment_id', (SELECT count(*) FROM api_sandbox_suite_runs WHERE baseline_deployment_id=$1::uuid),
  'canary_event_loss_observations.deployment_id', (SELECT count(*) FROM canary_event_loss_observations WHERE deployment_id=$1::uuid),
  'canary_event_loss_pending.deployment_id', (SELECT count(*) FROM canary_event_loss_pending WHERE deployment_id=$1::uuid),
- 'customer_operation_code_pins.deployment_id', (SELECT count(*) FROM customer_operation_code_pins WHERE deployment_id=$1::uuid),
  'debug_regression_incidents.deployment_id', (SELECT count(*) FROM debug_regression_incidents WHERE deployment_id=$1::uuid),
  'deployment_full_traffic_intervals.deployment_id', (SELECT count(*) FROM deployment_full_traffic_intervals WHERE deployment_id=$1::uuid),
  'deployment_promotion_receipts.repair_preview_verified_deployment_id', (SELECT count(*) FROM deployment_promotion_receipts WHERE repair_preview_verified_deployment_id=$1::uuid),
  'invocation_attempt_history.answered_by_deployment_id', (SELECT count(*) FROM invocation_attempt_history WHERE answered_by_deployment_id=$1::uuid),
- 'issue_source_map_artifacts.deployment_id', (SELECT count(*) FROM issue_source_map_artifacts WHERE deployment_id=$1::uuid),
  'managed_valkey_cache_samples.deployment_id', (SELECT count(*) FROM managed_valkey_cache_samples WHERE deployment_id=$1::uuid::text),
  'pr_preview_fix_tracks.fix_deployment_id', (SELECT count(*) FROM pr_preview_fix_tracks WHERE fix_deployment_id=$1::uuid),
  'pr_preview_production_reviews.candidate_deployment_id', (SELECT count(*) FROM pr_preview_production_reviews WHERE candidate_deployment_id=$1::uuid),
@@ -90437,10 +90435,7 @@ SELECT (jsonb_build_object(
  'release_performance_snapshots.baseline_deployment_id', (SELECT count(*) FROM release_performance_snapshots WHERE baseline_deployment_id=$1::uuid),
  'release_performance_snapshots.target_deployment_id', (SELECT count(*) FROM release_performance_snapshots WHERE target_deployment_id=$1::uuid),
  'response_cache_publications.target_deployment_id', (SELECT count(*) FROM response_cache_publications WHERE target_deployment_id=$1::uuid),
- 'stage_workflow_schedule_cursors.deployment_id', (SELECT count(*) FROM stage_workflow_schedule_cursors WHERE deployment_id=$1::uuid),
- 'workflow_code_pins.deployment_id', (SELECT count(*) FROM workflow_code_pins WHERE deployment_id=$1::uuid),
- 'workflow_event_code_refs.deployment_id', (SELECT count(*) FROM workflow_event_code_refs WHERE deployment_id=$1::uuid),
- 'workflow_runs.deployment_id', (SELECT count(*) FROM workflow_runs WHERE deployment_id=$1::uuid)
+ 'stage_workflow_schedule_cursors.deployment_id', (SELECT count(*) FROM stage_workflow_schedule_cursors WHERE deployment_id=$1::uuid)
 ))::jsonb AS borrowers
 `
 
