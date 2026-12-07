@@ -8,8 +8,74 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
+
+// A flush that starts while the app's purge is in progress waits for it, as
+// the purge holds the app row FOR UPDATE from before it deletes rollups,
+// then skips the gone app instead of writing rows that outlive the purge.
+func TestPgRequestAnalyticsFlushWaitsOutPurgeInProgress(t *testing.T) {
+	st, pool, ctx := pgStoreWithPool(t)
+	acct, err := st.CreateAccount(ctx, "flush-purge-race@example.com", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := st.CreateApp(ctx, state.App{AccountID: acct.ID, Slug: "flush-purge-race", Type: state.AppTypeApp, RAMMB: 512, MaxConcurrency: 5, IdleTimeoutS: 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+	purge, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = purge.Rollback(ctx) }()
+	if _, err := purge.Exec(ctx, `SELECT 1 FROM apps WHERE id = $1 FOR UPDATE`, app.ID); err != nil {
+		t.Fatal(err)
+	}
+	row := state.RequestAnalyticsRollup{AppID: uuid.MustParse(app.ID), AccountID: uuid.MustParse(acct.ID), DeploymentID: uuid.New(),
+		BucketStart: time.Now().UTC().Truncate(time.Minute).Add(-5 * time.Minute), DimensionKind: "route", Dimension: "/", Method: "GET", Status: 200, Requests: 1}
+	row.LatencyHist[0] = 1
+	flushed := make(chan error, 1)
+	go func() { flushed <- st.AddRequestAnalyticsRollups(ctx, []state.RequestAnalyticsRollup{row}, nil) }()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var waiting bool
+		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%request_analytics_minutes%')`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case err := <-flushed:
+			t.Fatalf("flush finished (%v) while the purge held the app row; it must wait", err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("flush never waited on the purge's app row lock")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if _, err := purge.Exec(ctx, `DELETE FROM apps WHERE id = $1`, app.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := purge.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-flushed; err != nil {
+		t.Fatalf("flush after the purge: %v", err)
+	}
+	for _, table := range []string{"request_analytics_minutes", "request_analytics_hours"} {
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM `+table+` WHERE app_id = $1`, app.ID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 0 {
+			t.Errorf("%s rows written for the purged app = %d, want 0", table, n)
+		}
+	}
+}
 
 // A flush apid still held when the app was purged writes nothing for it, so
 // its rollups do not come back; live apps in the same flush still land.

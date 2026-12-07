@@ -36,6 +36,7 @@ FROM (
            generate_series(1, cardinality($2::uuid[])) AS ord
 ) AS r
 JOIN apps a ON a.id = r.app_id
+FOR KEY SHARE OF a
 ON CONFLICT (app_id, bucket_start, dimension_kind, dimension, method, status, deployment_id) DO UPDATE
 SET requests = m.requests + EXCLUDED.requests,
     error_requests = m.error_requests + EXCLUDED.error_requests,
@@ -65,6 +66,9 @@ type AddRequestAnalyticsHoursParams struct {
 // ADR-20261103113952 amendment 2: the same flush folded to UTC hours, in
 // the same shape as AddRequestAnalyticsMinutes.
 // A purged app's late flush is skipped: its rows would outlive the purge.
+// KEY SHARE waits out a purge in progress (it holds the app row FOR UPDATE
+// before deleting rollups), then drops the gone app, before this flush
+// locks any of its rollup rows: no orphan rows and no lock cycle.
 func (q *Queries) AddRequestAnalyticsHours(ctx context.Context, db DBTX, arg AddRequestAnalyticsHoursParams) error {
 	_, err := db.Exec(ctx, addRequestAnalyticsHours,
 		arg.LatencyHists,
@@ -110,6 +114,7 @@ FROM (
            generate_series(1, cardinality($2::uuid[])) AS ord
 ) AS r
 JOIN apps a ON a.id = r.app_id
+FOR KEY SHARE OF a
 ON CONFLICT (app_id, bucket_start, dimension_kind, dimension, method, status, deployment_id) DO UPDATE
 SET requests = m.requests + EXCLUDED.requests,
     error_requests = m.error_requests + EXCLUDED.error_requests,
@@ -141,6 +146,9 @@ type AddRequestAnalyticsMinutesParams struct {
 // the CHECK on latency_hist rejects a flattened array of another width. The
 // update is additive, so apid replicas flushing the same key add up.
 // A purged app's late flush is skipped: its rows would outlive the purge.
+// KEY SHARE waits out a purge in progress (it holds the app row FOR UPDATE
+// before deleting rollups), then drops the gone app, before this flush
+// locks any of its rollup rows: no orphan rows and no lock cycle.
 func (q *Queries) AddRequestAnalyticsMinutes(ctx context.Context, db DBTX, arg AddRequestAnalyticsMinutesParams) error {
 	_, err := db.Exec(ctx, addRequestAnalyticsMinutes,
 		arg.LatencyHists,
@@ -245,6 +253,7 @@ FROM (
            unnest($2::timestamptz[]) AS bucket_start
 ) AS g
 JOIN apps a ON a.id = g.app_id
+FOR KEY SHARE OF a
 ON CONFLICT (app_id, bucket_start) DO NOTHING
 `
 
