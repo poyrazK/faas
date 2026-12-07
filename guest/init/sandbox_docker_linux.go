@@ -16,6 +16,9 @@ import (
 // overlayfsMagic is OVERLAYFS_SUPER_MAGIC, statfs's f_type of an overlay.
 const overlayfsMagic = 0x794c7630
 
+// cgroup2Magic is CGROUP2_SUPER_MAGIC.
+const cgroup2Magic = 0x63677270
+
 // dockerCgroupControllers are what dockerd gives each container
 // (ADR-20261207161113 §3).
 var dockerCgroupControllers = []string{"cpu", "cpuset", "io", "memory", "pids"}
@@ -25,6 +28,9 @@ var dockerCgroupControllers = []string{"cpu", "cpuset", "io", "memory", "pids"}
 func prepareDockerHost(log *slog.Logger) error {
 	if err := prepareDockerStorage(log); err != nil {
 		return fmt.Errorf("storage: %w", err)
+	}
+	if err := ensureCgroup2(cgroupRoot); err != nil {
+		return fmt.Errorf("cgroups: %w", err)
 	}
 	if err := enableCgroupControllers(cgroupRoot, dockerCgroupControllers); err != nil {
 		return fmt.Errorf("cgroups: %w", err)
@@ -78,6 +84,24 @@ func prepareDockerStorage(log *slog.Logger) error {
 		return fmt.Errorf("bind %s at %s: %w", data, dockerDataRoot, err)
 	}
 	log.Info("sandbox: docker data on drive1", "device", dev)
+	return nil
+}
+
+// ensureCgroup2 mounts cgroup2 at root unless it is there already. A sandbox
+// guest boots without it (only app and builder guests mount it), and dockerd
+// needs it. The guest is its own kernel, so its root cgroup is the VM's.
+func ensureCgroup2(root string) error {
+	var st unix.Statfs_t
+	if err := unix.Statfs(root, &st); err == nil && int64(st.Type) == cgroup2Magic {
+		return nil
+	}
+	//nolint:forbidigo // the guest's own cgroup2 mount point
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return err
+	}
+	if err := unix.Mount("cgroup2", root, "cgroup2", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, ""); err != nil {
+		return fmt.Errorf("mount cgroup2 at %s: %w", root, err)
+	}
 	return nil
 }
 
