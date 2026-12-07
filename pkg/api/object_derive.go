@@ -36,18 +36,19 @@ const (
 // app: a key the pattern matches is asked of the route once and then kept
 // in the bucket.
 type ObjectDeriveRule struct {
-	Name    string `json:"name"`
-	Pattern string `json:"pattern"`
-	Route   string `json:"route"`
+	Name    string `json:"name" yaml:"name"`
+	Pattern string `json:"pattern" yaml:"pattern"`
+	Route   string `json:"route" yaml:"route"`
 	// Source names the object the rule renders from, with the pattern's
 	// placeholders, e.g. "{key}". Empty renders without a source check.
-	Source string `json:"source,omitempty"`
+	Source string `json:"source,omitempty" yaml:"source,omitempty"`
 	// Values limits placeholders to the listed values.
-	Values   map[string][]string `json:"values,omitempty"`
-	MaxBytes int64               `json:"max_bytes,omitempty"`
+	Values   map[string][]string `json:"values,omitempty" yaml:"values,omitempty"`
+	MaxBytes int64               `json:"max_bytes,omitempty" yaml:"max_bytes,omitempty"`
 	// Enabled defaults to true.
-	Enabled   *bool  `json:"enabled,omitempty"`
-	ManagedBy string `json:"managed_by,omitempty"`
+	Enabled *bool `json:"enabled,omitempty" yaml:"enabled,omitempty"`
+	// ManagedBy is set by the server; a manifest cannot choose it.
+	ManagedBy string `json:"managed_by,omitempty" yaml:"-"`
 }
 
 // IsEnabled reports the rule's effective enabled state.
