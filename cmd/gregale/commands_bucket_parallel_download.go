@@ -313,8 +313,20 @@ func downloadBucketPart(ctx context.Context, c bucketTransferClient, o bucketTra
 		if !resumable {
 			progress.reset()
 		}
+		if grant.URL != "" && !grant.ExpiresAt.After(time.Now()) {
+			grant = api.ObjectSignedRequest{}
+		}
 		retry, err := downloadBucketPartAttempt(ctx, c, o, file, plan, part, work.offset, &progress, grant)
-		grant = api.ObjectSignedRequest{}
+		if attempt > 1 && grant.URL != "" && errors.Is(err, errBucketPartForbidden) {
+			// The original request may have claimed the single-use grant.
+			grant = api.ObjectSignedRequest{}
+			retry, err = downloadBucketPartAttempt(ctx, c, o, file, plan, part, work.offset, &progress, grant)
+		}
+		// A failure before the part response may leave the grant unclaimed and
+		// occupying a signing slot. Try it again before requesting a new one.
+		if !errors.Is(err, errBucketCapabilityInterrupted) && !errors.Is(err, errBucketPartTemporary) {
+			grant = api.ObjectSignedRequest{}
+		}
 		if errors.Is(err, errBucketPartRangeUnsupported) {
 			resumable = false
 			progress.checkpoint = nil
@@ -333,7 +345,11 @@ func downloadBucketPart(ctx context.Context, c bucketTransferClient, o bucketTra
 	}
 }
 
-var errBucketPartRangeUnsupported = errors.New("part range reads are unavailable")
+var (
+	errBucketPartRangeUnsupported = errors.New("part range reads are unavailable")
+	errBucketPartTemporary        = errors.New("temporary transfer failure")
+	errBucketPartForbidden        = errors.New("part transfer rejected (HTTP 403)")
+)
 
 type bucketPartDownloadProgress struct {
 	received   int64
@@ -375,6 +391,8 @@ func downloadBucketPartAttempt(ctx context.Context, c bucketTransferClient, o bu
 	defer func() { _ = response.Body.Close() }()
 	switch response.StatusCode {
 	case http.StatusPartialContent:
+	case http.StatusForbidden:
+		return false, errBucketPartForbidden
 	case http.StatusPreconditionFailed, http.StatusNotFound:
 		return false, errBucketDownloadObjectChanged
 	case http.StatusMethodNotAllowed:
@@ -383,7 +401,7 @@ func downloadBucketPartAttempt(ctx context.Context, c bucketTransferClient, o bu
 		}
 		return false, fmt.Errorf("part transfer rejected (HTTP %d)", response.StatusCode)
 	case http.StatusRequestTimeout, http.StatusInternalServerError, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
-		return true, fmt.Errorf("temporary transfer failure (HTTP %d)", response.StatusCode)
+		return true, fmt.Errorf("%w (HTTP %d)", errBucketPartTemporary, response.StatusCode)
 	case http.StatusNotImplemented:
 		if resuming {
 			return false, errBucketPartRangeUnsupported

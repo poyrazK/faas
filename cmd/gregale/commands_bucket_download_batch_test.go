@@ -23,6 +23,112 @@ import (
 	"github.com/onebox-faas/faas/pkg/objectchecksum"
 )
 
+func TestBucketDownloadRetriesOriginalBatchGrant(t *testing.T) {
+	const body, etag, prefix = "ab", `"selected"`, "/v1/apps/demo/buckets/bucket"
+	manifest := &api.ObjectMultipartDownloadChecksum{}
+	for i := range len(body) {
+		sum := sha256.Sum256([]byte(body[i : i+1]))
+		manifest.Parts = append(manifest.Parts, api.ObjectMultipartDownloadPart{
+			PartNumber: int32(i + 1), SizeBytes: 1, ChecksumSHA256: base64.StdEncoding.EncodeToString(sum[:]),
+		})
+	}
+	for _, tc := range []struct {
+		name        string
+		claimed     bool
+		wantSigners int32
+	}{
+		{name: "original grant still holds the last slot"},
+		{name: "original grant was already claimed", claimed: true, wantSigners: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var unclaimed atomic.Bool
+			var originalGETs, replacementSigns atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				grant := func(path string) api.ObjectSignedRequest {
+					return api.ObjectSignedRequest{Method: http.MethodGet, URL: "http://" + r.Host + path, ExpiresAt: time.Now().Add(time.Minute)}
+				}
+				switch r.URL.Path {
+				case prefix + "/download-plan/parts":
+					var request api.ObjectDownloadPartBatchRequest
+					if err := json.NewDecoder(r.Body).Decode(&request); err != nil || len(request.Parts) == 0 || request.RecoveryToken == "" {
+						t.Error("expected a recoverable signing batch")
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					number := request.Parts[0].PartNumber
+					unclaimed.Store(true)
+					_ = json.NewEncoder(w).Encode(api.ObjectDownloadPartBatch{Parts: []api.ObjectDownloadSignedPart{{
+						PartNumber: number, Signed: grant("/data/" + strconv.Itoa(int(number))),
+					}}})
+					return
+				case prefix + "/download-plan/parts/release":
+					unclaimed.Store(false)
+					_ = json.NewEncoder(w).Encode(api.ObjectDownloadPartBatchRelease{})
+					return
+				case prefix + "/signed-url":
+					replacementSigns.Add(1)
+					if unclaimed.Load() {
+						api.WriteProblem(w, &api.Problem{Status: http.StatusConflict, Code: "object_storage_conflict", LimitKind: "active_url_capabilities"})
+						return
+					}
+					_ = json.NewEncoder(w).Encode(grant("/replacement"))
+					return
+				case "/data/1":
+					if originalGETs.Add(1) == 1 {
+						unclaimed.Store(!tc.claimed)
+						w.WriteHeader(http.StatusServiceUnavailable)
+						return
+					}
+					if tc.claimed {
+						w.WriteHeader(http.StatusForbidden)
+						return
+					}
+				case "/data/2", "/replacement":
+				default:
+					t.Errorf("unexpected request %s", r.URL.Path)
+					http.NotFound(w, r)
+					return
+				}
+				index := 0
+				if r.URL.Path == "/data/2" {
+					index = 1
+				}
+				unclaimed.Store(false)
+				w.Header().Set("ETag", etag)
+				w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/2", index, index))
+				w.Header().Set("Content-Length", "1")
+				w.Header().Set("X-Amz-Mp-Parts-Count", "2")
+				w.Header().Set("X-Amz-Checksum-Sha256", manifest.Parts[index].ChecksumSHA256)
+				w.WriteHeader(http.StatusPartialContent)
+				_, _ = io.WriteString(w, body[index:index+1])
+			}))
+			defer server.Close()
+
+			client := api.NewClient(server.URL, "fixture")
+			plan := bucketDownloadPlan{ETag: etag, Size: 2, Manifest: manifest, proofs: &bucketDownloadProofCache{
+				client: client, expires: time.Now().Add(time.Minute), proofs: []string{"one", "two"}, batchRecovery: true,
+			}}
+			file, err := os.CreateTemp(t.TempDir(), "parts")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+			defer cancel()
+			queue := &bucketDownloadQueue{whole: bucketDownloadWorkParts(plan)}
+			options := bucketTransferOptions{app: "demo", bucket: "bucket", key: "key", parallel: 2}
+			if err := transferBucketPartBatches(ctx, client, client, options, file, plan, queue, nil); err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(file.Name())
+			if err != nil || string(got) != body || originalGETs.Load() != 2 || replacementSigns.Load() != tc.wantSigners || unclaimed.Load() {
+				t.Fatalf("downloaded %q, read error %v, original GETs %d, replacement signings %d, unclaimed grant %t",
+					got, err, originalGETs.Load(), replacementSigns.Load(), unclaimed.Load())
+			}
+		})
+	}
+}
+
 func TestBucketDownloadPartBatches(t *testing.T) {
 	const etag = `"selected"`
 	const partCount, partSize, workers = 40, 2, 8

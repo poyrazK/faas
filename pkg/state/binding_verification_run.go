@@ -237,8 +237,16 @@ func verificationRunAdmissionsMatch(r verificationRunRecord, supplied [][]Verifi
 	}
 	for i, old := range r.Admissions {
 		if old.Task != nil {
-			a, _ := json.Marshal(old.Task)
-			b, _ := json.Marshal(supplied[0][i].Task)
+			task := supplied[0][i].Task
+			if task == nil {
+				return false
+			}
+			stored, captured := *old.Task, *task
+			// PostgreSQL can return the same receipt instant in the local zone.
+			stored.CreatedAt = stored.CreatedAt.UTC()
+			captured.CreatedAt = captured.CreatedAt.UTC()
+			a, _ := json.Marshal(stored)
+			b, _ := json.Marshal(captured)
 			if string(a) != string(b) {
 				return false
 			}
