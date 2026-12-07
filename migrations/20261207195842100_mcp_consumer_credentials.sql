@@ -1,5 +1,5 @@
 -- migration-compat: expand
--- filename: 20261207174628100_mcp_consumer_credentials.sql
+-- filename: 20261207195842100_mcp_consumer_credentials.sql
 
 -- ADR-20261206150000: a seller declares the upstream credentials an app's
 -- consumers must supply (consumer_credential_fields), and each consumer
