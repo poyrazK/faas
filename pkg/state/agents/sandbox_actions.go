@@ -89,6 +89,8 @@ type SandboxActionArgs struct {
 	// ADR-20261206152828 §3: the answer to the tab's open JavaScript
 	// dialog, or to the first one the action opens.
 	Dialog *api.SandboxBrowserDialogAnswer `json:"dialog,omitempty"`
+	// ADR-20261207200000 §2: an exec session action's fields.
+	Exec *api.SandboxExecAction `json:"exec,omitempty"`
 }
 
 // ValidateSandboxAction checks an action's fields for kind with the rules
@@ -595,6 +597,10 @@ type SandboxThread struct {
 	// Desktop: the session is a gregale_desktop session, not a browser
 	// (ADR-20261124075005 amendment 4).
 	Desktop bool
+	// Browser: the session runs a browser; Exec: gregale_sandbox opened it
+	// (ADR-20261207200000 §2), so it takes the exec kinds and no others.
+	Browser bool
+	Exec    bool
 	// MaxActions is the session's own action cap, 0 for the plan's
 	// (ADR-20261203195815 §4).
 	MaxActions int
@@ -667,7 +673,7 @@ func (s *Store) BrowserSessionThread(ctx context.Context, accountID, id string) 
 		CaptureReads: int(row.CaptureReads), Record: row.Record, Desktop: row.Desktop, MaxActions: int(row.MaxActions),
 		DesktopResolution: row.DesktopResolution, LastShot: row.LastShot, LastShotScaleFrom: row.LastShotScaleFrom,
 		KeptShotSeq: int(row.KeptShotSeq), KeptShotScaleFrom: row.KeptShotScaleFrom,
-		LastShotSeq: int(row.LastShotSeq)}, nil
+		LastShotSeq: int(row.LastShotSeq), Browser: row.Browser, Exec: api.IsSandboxExecActionKind(row.FirstKind)}, nil
 }
 
 // SandboxActionEnd is an ended action whose result apid has not yet

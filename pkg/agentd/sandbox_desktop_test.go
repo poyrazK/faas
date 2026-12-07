@@ -50,7 +50,7 @@ func TestDesktopCommands(t *testing.T) {
 // only when it has one, its settle wait defaulted.
 func TestDesktopActionFrames(t *testing.T) {
 	desktop := agentstore.SandboxClaim{Preset: api.SandboxPresetDesktop, DesktopResolution: "1024x768"}
-	if !takesActions(desktop) || !takesActions(agentstore.SandboxClaim{Browser: true}) || takesActions(agentstore.SandboxClaim{}) {
+	if !takesActions(desktop) || !takesActions(agentstore.SandboxClaim{Browser: true}) || !takesActions(agentstore.SandboxClaim{}) {
 		t.Fatal("takesActions")
 	}
 	if takesActions(agentstore.SandboxClaim{Browser: true, Task: &agentstore.SandboxTask{}}) {

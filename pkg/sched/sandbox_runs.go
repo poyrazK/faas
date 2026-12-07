@@ -264,6 +264,8 @@ type SandboxAction struct {
 	// Dialog answers the tab's open JavaScript dialog, or the first one the
 	// action opens (ADR-20261206152828 §3).
 	Dialog *api.SandboxBrowserDialogAnswer
+	// Exec is an exec session action's fields (ADR-20261207200000 §2).
+	Exec *api.SandboxExecAction
 }
 
 // SandboxDesktopAction is a desktop action's fields, relayed as agentd
@@ -1093,7 +1095,8 @@ func sandboxControlFrame(req SandboxControl) *vmmdpb.RunSandboxRequest {
 				Direction: a.Direction, MaxChars: int32(a.MaxChars), TimeoutMs: a.Timeout.Milliseconds(), MaxOutputBytes: a.MaxOutputBytes,
 				Screenshot: a.Screenshot, Values: a.Values, WaitFor: a.WaitFor, WaitMs: a.WaitMS, Paths: a.Paths, Tab: int32(a.Tab),
 				Desktop: desktopActionToVMMD(a.Desktop), McpTool: a.MCPTool, McpArguments: a.MCPArguments,
-				Capture: sandboxCaptureToVMMProto(a.Capture), Dialog: sandboxDialogToVMMProto(a.Dialog)}}}
+				Capture: sandboxCaptureToVMMProto(a.Capture), Dialog: sandboxDialogToVMMProto(a.Dialog),
+				Exec: sandboxExecToVMMProto(a.Exec)}}}
 		}
 	}
 	return nil
@@ -1202,6 +1205,16 @@ func sandboxDialogToVMMProto(d *api.SandboxBrowserDialogAnswer) *vmmdpb.RunSandb
 		return nil
 	}
 	return &vmmdpb.RunSandboxDialogAnswer{Accept: d.Accept, Text: d.Text}
+}
+
+// sandboxExecToVMMProto is an exec session action's fields on vmmd's
+// stream (ADR-20261207200000 §2), nil when the action is not one.
+func sandboxExecToVMMProto(e *api.SandboxExecAction) *vmmdpb.RunSandboxExecAction {
+	if e == nil {
+		return nil
+	}
+	return &vmmdpb.RunSandboxExecAction{Argv: e.Argv, Shell: e.Shell, Workdir: e.Workdir, Env: e.Env,
+		TimeoutS: int32(e.TimeoutS), Path: e.Path, Content: e.Content, Mode: e.Mode, Depth: int32(e.Depth)} //nolint:gosec // G115: validated by apid and vmmd.
 }
 
 // sandboxDialogsForVMM is a browser session's dialog policy for vmmd

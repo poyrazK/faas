@@ -352,6 +352,8 @@ func desktopSessionRefusal(th agentstore.SandboxThread, err error, grant Callbac
 	switch {
 	case err != nil || th.EndpointID != grant.EndpointID || th.ThreadID != grant.ThreadID:
 		return "no desktop session " + strconv.Quote(id) + " in this thread; open one"
+	case th.Exec:
+		return "session " + strconv.Quote(id) + " is a gregale_sandbox session, not a desktop; use gregale_sandbox for it"
 	case !th.Desktop:
 		return "session " + strconv.Quote(id) + " is a gregale_browser session, not a desktop; use gregale_browser for it"
 	case browserSessionEnded(th.State):

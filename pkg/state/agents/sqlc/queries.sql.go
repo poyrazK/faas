@@ -7366,7 +7366,10 @@ SELECT sb.state, coalesce(a.endpoint_id::text, '')::text AS endpoint_id, coalesc
   coalesce((SELECT k.args->>'scale_from' FROM sandbox_actions k WHERE k.session_id = sb.id AND k.screenshot_key IS NOT NULL
     AND k.screenshot_bytes > 0 ORDER BY k.seq DESC LIMIT 1), '')::text AS kept_shot_scale_from,
   coalesce((SELECT s.seq FROM sandbox_actions s WHERE s.session_id = sb.id AND s.args @> '{"screenshot": true}'
-    ORDER BY s.seq DESC LIMIT 1), 0)::integer AS last_shot_seq
+    ORDER BY s.seq DESC LIMIT 1), 0)::integer AS last_shot_seq,
+  -- ADR-20261207200000 §2: whether the session runs a browser, and the kind
+  -- of its first action, which says the tool that opened it.
+  sb.browser, a.kind AS first_kind
  FROM sandbox_sessions sb JOIN sandbox_actions a ON a.session_id = sb.id AND a.seq = 1
  WHERE sb.id = $2::text::uuid AND sb.account_id = $3::text::uuid
 `
@@ -7392,6 +7395,8 @@ type SandboxActionThreadRow struct {
 	KeptShotSeq       int32
 	KeptShotScaleFrom string
 	LastShotSeq       int32
+	Browser           bool
+	FirstKind         string
 }
 
 // ADR-20261117065818 §3: the thread a gregale_browser session answers (its
@@ -7416,6 +7421,8 @@ func (q *Queries) SandboxActionThread(ctx context.Context, db DBTX, arg SandboxA
 		&i.KeptShotSeq,
 		&i.KeptShotScaleFrom,
 		&i.LastShotSeq,
+		&i.Browser,
+		&i.FirstKind,
 	)
 	return i, err
 }

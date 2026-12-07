@@ -380,8 +380,9 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	}()
 	// Any browser session takes actions: a web one on public pages, the
 	// others on the pages they serve themselves (ADR-20261128180713 §3). A
-	// desktop takes desktop actions (ADR-20261124075005 amendment 4).
-	if runner != nil && (wake.Browser || desktop) && task == nil {
+	// desktop takes desktop actions (ADR-20261124075005 amendment 4), and
+	// any session gregale_sandbox's exec kinds (ADR-20261207200000 §2).
+	if runner != nil && task == nil {
 		act.runAction = func(ctx context.Context, a *vmmdpb.RunSandboxAction) { s.runSandboxAction(ctx, runner, wake, act, a) }
 	}
 	if runner != nil && profile.GetMode() == "read_write" {
@@ -1378,7 +1379,16 @@ func (s *Server) runSandboxAction(ctx context.Context, runner sandboxTaskRunner,
 
 func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner, wake fcvm.SandboxWakeRequest, act *sandboxActivity,
 	a *vmmdpb.RunSandboxAction) *vmmdpb.RunSandboxEvent {
-	argv, timeout, maxOutput, problem := sessionActionCommand(a, wake)
+	exec := api.IsSandboxExecActionKind(a.GetKind())
+	var argv []string
+	var timeout time.Duration
+	var maxOutput int64
+	var problem string
+	if exec {
+		problem = execActionCheck(a, wake)
+	} else {
+		argv, timeout, maxOutput, problem = sessionActionCommand(a, wake)
+	}
 	if problem != "" {
 		return actionDone(a.GetActionId(), problem)
 	}
@@ -1386,7 +1396,7 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 	// §5); only a guest whose recorder started knows the flag. It goes after
 	// gregale-browser's action kind, or after gregale-desktop's act
 	// (ADR-20261124075005 amendment 7).
-	if act.uploadRecording != nil {
+	if act.uploadRecording != nil && !exec {
 		if _, err := uuid.Parse(a.GetActionId()); err == nil {
 			argv = withActionID(argv, a.GetActionId(), slices.Contains(api.SandboxDesktopActionKinds, a.GetKind()))
 		}
@@ -1407,6 +1417,14 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 	}
 	if err := s.prepareGuest(ctx, wake.Instance); err != nil {
 		return actionDone(a.GetActionId(), "the session is resuming")
+	}
+	if exec {
+		out, err := s.runExecAction(ctx, wake, a)
+		if err != nil {
+			return actionDone(a.GetActionId(), err.Error())
+		}
+		return &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_ActionDone{ActionDone: &vmmdpb.RunSandboxActionDone{
+			ActionId: a.GetActionId(), Output: out}}}
 	}
 	res, err := runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, argv, timeout, maxOutput)
 	if err != nil {
