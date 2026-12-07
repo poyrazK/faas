@@ -1392,6 +1392,16 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 	if err := s.prepareGuest(ctx, wake.Instance); err != nil {
 		return actionDone(a.GetActionId(), "the session is resuming")
 	}
+	if move := desktopPointerMove(a); move != nil {
+		res, err := runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, move, timeout, maxOutput)
+		if err != nil {
+			return actionDone(a.GetActionId(), err.Error())
+		}
+		if res.ExitCode != 0 || res.TimedOut {
+			return &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_ActionDone{ActionDone: &vmmdpb.RunSandboxActionDone{
+				ActionId: a.GetActionId(), ExitCode: int32(res.ExitCode), Output: res.Output, TimedOut: res.TimedOut, Truncated: res.Truncated}}}
+		}
+	}
 	res, err := runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, argv, timeout, maxOutput)
 	if err != nil {
 		return actionDone(a.GetActionId(), err.Error())

@@ -45,8 +45,17 @@ class InputArgv(unittest.TestCase):
             ("move", "0", "767"): ["xdotool", "mousemove", "0", "767"],
             ("down", "--button", "middle"): ["xdotool", "mousedown", "2"],
             ("down", "--at", "7", "8"): ["xdotool", "mousemove", "7", "8", "mousedown", "1"],
-            ("up",): ["xdotool", *gd.UP_NUDGE, "mouseup", "1"],
-            ("up", "--at", "9", "10", "--button", "right"): ["xdotool", "mousemove", "9", "10", *gd.UP_NUDGE, "mouseup", "3"],
+            ("up",): ["xdotool", "mouseup", "1"],
+            ("up", "--button", "right"): ["xdotool", "mouseup", "3"],
+            ("up", "--at", "9", "10", "--button", "right"): ["xdotool", "mousemove", "9", "10", "mouseup", "3"],
+            # A left release nudges a pixel and back first, to the right at
+            # the left edge, so a drop target sees motion over it.
+            ("up", "--at", "9", "10"): ["xdotool", "mousemove", "9", "10", "mousemove", "8", "10", "sleep", "0.05",
+                                        "mousemove", "9", "10", "sleep", "0.15", "mouseup", "1"],
+            ("up", "--at", "0", "10"): ["xdotool", "mousemove", "0", "10", "mousemove", "1", "10", "sleep", "0.05",
+                                        "mousemove", "0", "10", "sleep", "0.15", "mouseup", "1"],
+            ("up", "--at", "1023", "10"): ["xdotool", "mousemove", "1023", "10", "mousemove", "1022", "10", "sleep", "0.05",
+                                           "mousemove", "1023", "10", "sleep", "0.15", "mouseup", "1"],
             ("scroll", "down"): ["xdotool", "mousedown", "5", "sleep", "0.02", "mouseup", "5"],
             ("scroll", "left", "2"): ["xdotool", "mousedown", "6", "sleep", "0.02", "mouseup", "6",
                                       "sleep", "0.03", "mousedown", "6", "sleep", "0.02", "mouseup", "6"],
@@ -60,6 +69,22 @@ class InputArgv(unittest.TestCase):
         for cli, want in cases.items():
             with self.subTest(cli=cli):
                 self.assertEqual(argv_for(*cli), want)
+
+    def test_left_release_nudges_at_the_pointer(self):
+        ran = []
+
+        def fake_run(argv, capture=False):
+            ran.append(argv)
+            return b"X=300\nY=40\nSCREEN=0\nWINDOW=1\n" if capture else None
+        saved = gd.run, gd.screen_size
+        gd.run, gd.screen_size = fake_run, lambda: SIZE
+        try:
+            gd.dispatch(gd.parse(["up"]))
+            gd.dispatch(gd.parse(["up", "--button", "right"]))
+        finally:
+            gd.run, gd.screen_size = saved
+        self.assertEqual(ran[-2], ["xdotool", "mousemove", "300", "40", *gd.nudge(300, 40), "mouseup", "1"])
+        self.assertEqual(ran[-1], ["xdotool", "mouseup", "3"])
 
     def test_drag_moves_in_steps(self):
         # HTML5 drag and drop in Chromium needs motion after the drag starts:
@@ -542,6 +567,11 @@ class Tree(unittest.TestCase):
         lines = self.tree()
         self.assertEqual(lines[0], f"screen 1024x768, {gd.TREE_MAX_ELEMENTS} elements")
         self.assertTrue(lines[-1].startswith("(truncated"))
+        self.assertIn("--scope window", lines[-1])
+        # Fallen back from window scope, it does not send the caller back there.
+        lines = self.tree(active_pid=None)
+        self.assertEqual(lines[-2], f"(truncated at {gd.TREE_MAX_ELEMENTS} elements; narrow it with --app)")
+        self.assertEqual(lines[-1], "(no window is focused, so this is every program's tree)")
 
     def test_element_actions(self):
         self.tree()

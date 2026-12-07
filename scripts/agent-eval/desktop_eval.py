@@ -90,6 +90,9 @@ def load_tasks(path: Path = TASKS) -> list[dict]:
                 raise EvalError(f"task {t['id']}: setup kind {step['kind']}")
             if step["kind"] == "write" and ("content" in step) == ("content_file" in step):
                 raise EvalError(f"task {t['id']}: write needs content or content_file")
+            if "content_file" in step:
+                # Beside the task file, wherever --task-file puts it.
+                step["content_file"] = str(path.parent.resolve() / step["content_file"])
         if not t["checks"]:
             raise EvalError(f"task {t['id']} has no checks")
         for check in t["checks"]:
@@ -196,7 +199,7 @@ def apply_setup(docker: Docker, name: str, setup: list[dict]) -> None:
         if kind == "mkdir":
             docker.exec(name, ["mkdir", "-p", step["path"]])
         elif kind == "write":
-            content = step["content"].encode() if "content" in step else (HERE / step["content_file"]).read_bytes()
+            content = step["content"].encode() if "content" in step else Path(step["content_file"]).read_bytes()
             docker.write(name, step["path"], content)
         elif kind == "start":
             docker.start(name, step["cmd"])

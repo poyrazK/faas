@@ -14,6 +14,10 @@ func SessionActionCommand(a *vmmdpb.RunSandboxAction, wake fcvm.SandboxWakeReque
 	return argv, problem
 }
 
+// DesktopPointerMove is the move vmmd runs before a mouse_down or mouse_up
+// with a point.
+var DesktopPointerMove = desktopPointerMove
+
 // RecordOnArgs is the record-on command for a start's recording.
 var RecordOnArgs = recordOnArgs
 

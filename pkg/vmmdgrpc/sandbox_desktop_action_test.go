@@ -49,7 +49,7 @@ func TestDesktopActionCommands(t *testing.T) {
 		{"mouse down", desktopAction("desktop_mouse_down", "", "", &vmmdpb.RunSandboxDesktopAction{SettleMs: 500}),
 			[]string{"down", "--button", "left"}},
 		{"mouse up at", desktopAction("desktop_mouse_up", "", "", &vmmdpb.RunSandboxDesktopAction{X: 5, Y: 6, HasPoint: true, Button: "right", SettleMs: 500}),
-			[]string{"up", "--button", "right", "--at", "5", "6"}},
+			[]string{"up", "--button", "right"}},
 		{"scroll at", desktopAction("desktop_scroll", "", "down", &vmmdpb.RunSandboxDesktopAction{X: 5, Y: 6, HasPoint: true, SettleMs: 500}),
 			[]string{"scroll", "down", "3", "--at", "5", "6"}},
 		{"type a flag", desktopAction("desktop_type", "--help; rm -rf /", "", &vmmdpb.RunSandboxDesktopAction{SettleMs: 500}),
@@ -78,6 +78,32 @@ func TestDesktopActionCommands(t *testing.T) {
 		if problem != "" || !slices.Equal(argv, want) {
 			t.Errorf("%s: argv %q, problem %q; want %q", tc.name, argv, problem, want)
 		}
+	}
+}
+
+// A mouse_down or mouse_up at a point moves there in a command of its own
+// first, which a desktop on any image takes; down|up --at is newer
+// (ADR-20261124075005 amendment 22).
+func TestDesktopPointerMoveBeforeAPress(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		a    *vmmdpb.RunSandboxAction
+		want []string
+	}{
+		{"down at", desktopAction("desktop_mouse_down", "", "", &vmmdpb.RunSandboxDesktopAction{X: 5, Y: 6, HasPoint: true}),
+			[]string{"gregale-desktop", "move", "5", "6"}},
+		{"up at", desktopAction("desktop_mouse_up", "", "", &vmmdpb.RunSandboxDesktopAction{X: 0, Y: 799, HasPoint: true}),
+			[]string{"gregale-desktop", "move", "0", "799"}},
+		{"down where the pointer is", desktopAction("desktop_mouse_down", "", "", &vmmdpb.RunSandboxDesktopAction{}), nil},
+		{"click", desktopAction("desktop_click", "", "", &vmmdpb.RunSandboxDesktopAction{X: 5, Y: 6, HasPoint: true}), nil},
+	} {
+		if got := vmmdgrpc.DesktopPointerMove(tc.a); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	if _, problem := vmmdgrpc.SessionActionCommand(desktopAction("desktop_mouse_up", "", "",
+		&vmmdpb.RunSandboxDesktopAction{X: 1920, Y: 1, HasPoint: true}), desktopWake()); !strings.Contains(problem, "on the screen") {
+		t.Errorf("an off-screen release: problem %q", problem)
 	}
 }
 

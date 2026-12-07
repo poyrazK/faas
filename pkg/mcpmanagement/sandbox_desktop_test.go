@@ -209,6 +209,30 @@ func TestActOnAnOlderImageRunsTheSteps(t *testing.T) {
 	}
 }
 
+// TestActPressAtAPoint: a mouse_down at a point is one act command, the
+// point its --at; a desktop whose image predates amendment 22 refuses --at
+// before running anything, and the tool runs a move and the press instead.
+func TestActPressAtAPoint(t *testing.T) {
+	f := desktopFake(t)
+	answer := f.execAnswer
+	f.execAnswer = func(body map[string]any) (int, any) {
+		if argv, _ := body["cmd"].([]any); len(argv) > 1 && argv[1] == "act" && slices.Contains(argv, any("--at")) {
+			return http.StatusOK, map[string]any{"stderr": "gregale-desktop: error: unrecognized arguments: --at 5 6\n", "exit_code": 2}
+		}
+		return answer(body)
+	}
+	cs, _ := connectSandboxClient(t, f, Options{AllowWrites: true, Toolsets: []string{ToolsetSandbox}}, nil)
+	res, out := desktopCall(t, cs, "gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "action": "mouse_down", "x": 5, "y": 6, "settle_ms": 0})
+	if res.IsError || resultImage(res) == nil {
+		t.Fatalf("mouse_down = %v content=%+v", out, res.Content)
+	}
+	want := [][]any{{"size"}, {"act", "--settle-ms", "0", "--print-screenshot", "jpeg", "--quality", "75", "--", "down", "--button", "left", "--at", "5", "6"},
+		{"move", "5", "6"}, {"down", "--button", "left"}, {"screenshot", "--format", "jpeg", "--quality", "75", "--base64"}}
+	if got := execArgvs(f); !reflect.DeepEqual(got, want) {
+		t.Fatalf("argvs = %v", got)
+	}
+}
+
 // TestActRunsTheActionThenAnswersWithTheScreen: the action, the settle wait
 // and the screen are one guest command (ADR-20261124075005 amendment 15),
 // a move before a scroll its --at.
@@ -517,6 +541,7 @@ func TestActOnceLimits(t *testing.T) {
 
 	for msg, want := range map[string]bool{
 		"unrecognized arguments: --print-screenshot":         true,
+		"unrecognized arguments: --at 5 6":                   true,
 		"arguments non reconnus : --print-screenshot jpeg":   true,
 		"x must be within the 1024-pixel screen; got 1500":   false,
 		"screenshot and print-screenshot do not go together": false,

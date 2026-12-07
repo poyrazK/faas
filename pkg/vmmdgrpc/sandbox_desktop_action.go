@@ -77,6 +77,19 @@ func sandboxDesktopActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan) (arg
 	return argv, timeout, a.GetMaxOutputBytes(), ""
 }
 
+// desktopPointerMove is the command vmmd runs before a mouse_down or
+// mouse_up with a point: gregale-desktop move to it (ADR-20261124075005
+// amendment 22). A separate command rather than down/up --at, which a
+// desktop on an older image, or restored from an older snapshot or
+// template, refuses. nil for any other action.
+func desktopPointerMove(a *vmmdpb.RunSandboxAction) []string {
+	d := a.GetDesktop()
+	if (a.GetKind() != "desktop_mouse_down" && a.GetKind() != "desktop_mouse_up") || !d.GetHasPoint() {
+		return nil
+	}
+	return []string{sandboxDesktopCmd, "move", strconv.Itoa(int(d.GetX())), strconv.Itoa(int(d.GetY()))}
+}
+
 // desktopTreeCommand is gregale-desktop tree or element for an
 // accessibility action (ADR-20261124075005 amendment 9).
 func desktopTreeCommand(kind, text string, d *vmmdpb.RunSandboxDesktopAction) ([]string, string) {
@@ -171,17 +184,14 @@ func desktopInnerCommand(kind, text, direction string, d *vmmdpb.RunSandboxDeskt
 		}
 		return append(append([]string{"drag"}, xy...), itoa(d.GetToX()), itoa(d.GetToY())), ""
 	case "desktop_mouse_down", "desktop_mouse_up":
-		argv := []string{strings.TrimPrefix(kind, "desktop_mouse_"), "--button", button}
-		// With a point the pointer moves there first; without one the button
-		// acts wherever the pointer is.
+		// A point is checked here and moved to by desktopPointerMove, before
+		// this command; without one the button acts wherever the pointer is.
 		if d.GetHasPoint() {
-			xy, p := point()
-			if p != "" {
+			if _, p := point(); p != "" {
 				return nil, p
 			}
-			argv = append(append(argv, "--at"), xy...)
 		}
-		return argv, ""
+		return []string{strings.TrimPrefix(kind, "desktop_mouse_"), "--button", button}, ""
 	case "desktop_scroll":
 		if !slices.Contains([]string{"up", "down", "left", "right"}, direction) {
 			return nil, "direction must be up, down, left or right"

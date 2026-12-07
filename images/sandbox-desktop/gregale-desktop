@@ -230,11 +230,12 @@ def xdotool_argv(cmd, args, size):
         if args.at:
             x, y = parse_point(args.at[0], args.at[1], size)
             argv += ["mousemove", x, y]
-        if cmd == "up":
-            # The end of a drag made of separate moves: a page's drop target
-            # in Chromium takes the drop only after a second motion over it,
-            # so the pointer nudges a pixel and back before the release.
-            argv += UP_NUDGE
+            if cmd == "up" and args.button == "left":
+                # The end of a drag made of separate moves: a page's drop
+                # target in Chromium takes the drop only after a second
+                # motion over it. dispatch gives a left release with no
+                # point the pointer's own, so it nudges too.
+                argv += nudge(int(x), int(y))
         return argv + ["mouse" + cmd, BUTTONS[args.button]]
     if cmd == "drag":
         return drag_argv(parse_point(args.x1, args.y1, size), parse_point(args.x2, args.y2, size))
@@ -261,7 +262,13 @@ def xdotool_argv(cmd, args, size):
 
 
 DRAG_STEPS = 12
-UP_NUDGE = ["mousemove_relative", "--", "1", "0", "sleep", "0.05", "mousemove_relative", "--", "-1", "0", "sleep", "0.15"]
+
+
+def nudge(x, y):
+    """xdotool commands that move the pointer a pixel aside and back to x, y
+    and pause before a release, so a page's drop target sees motion over
+    it. The pixel is to the left, or to the right at the screen's left edge."""
+    return ["mousemove", str(x - 1 if x > 0 else x + 1), str(y), "sleep", "0.05", "mousemove", str(x), str(y), "sleep", "0.15"]
 
 
 def drag_argv(start, end):
@@ -275,9 +282,7 @@ def drag_argv(start, end):
     argv = ["xdotool", "mousemove", str(x1), str(y1), "mousedown", "1", "sleep", "0.1"]
     for i in range(1, DRAG_STEPS + 1):
         argv += ["mousemove", str(x1 + (x2 - x1) * i // DRAG_STEPS), str(y1 + (y2 - y1) * i // DRAG_STEPS), "sleep", "0.02"]
-    nudge = x2 - 1 if x2 > 0 else x2 + 1
-    return argv + ["mousemove", str(nudge), str(y2), "sleep", "0.05", "mousemove", str(x2), str(y2),
-                   "sleep", "0.15", "mouseup", "1"]
+    return argv + nudge(x2, y2) + ["mouseup", "1"]
 
 
 def x_env():
@@ -443,10 +448,15 @@ def cmd_screenshot(args):
     sys.stdout.buffer.flush()
 
 
-def cmd_cursor(_args):
+def pointer():
+    """The pointer's position as two strings."""
     fields = dict(line.split("=", 1) for line in
                   run(["xdotool", "getmouselocation", "--shell"], capture=True).decode().split() if "=" in line)
-    print(f"{fields['X']} {fields['Y']}")
+    return fields["X"], fields["Y"]
+
+
+def cmd_cursor(_args):
+    print(" ".join(pointer()))
 
 
 def cmd_size(_args):
@@ -1728,7 +1738,8 @@ def cmd_tree(args, at=None, apps=None, active_pid=None, screen=None, now=time.mo
     for line in walk.lines:
         print(line)
     if walk.truncated:
-        print(f"(truncated at {len(walk.refs)} elements; narrow it with --app or --scope window)")
+        print(f"(truncated at {len(walk.refs)} elements; narrow it with --app"
+              + (")" if scope != args.scope else " or --scope window)"))
     if scope != args.scope:
         print("(no window is focused, so this is every program's tree)")
 
@@ -2628,6 +2639,8 @@ COMMANDS = {
 def dispatch(args):
     """Runs one parsed command."""
     if args.cmd in INPUT_COMMANDS:
+        if args.cmd == "up" and args.button == "left" and not args.at:
+            args.at = list(pointer())
         size = screen_size() if args.cmd in ("click", "move", "drag") or getattr(args, "at", None) else (0, 0)
         run(xdotool_argv(args.cmd, args, size))
     else:
