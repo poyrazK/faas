@@ -25,7 +25,7 @@ RUN set -eu; mkdir -p /out/bin; cp /bin/busybox /out/busybox; \
     for applet in $(/bin/busybox --list); do ln -s ../busybox "/out/bin/$applet"; done; \
     chmod 0555 /out/busybox
 
-FROM cgr.dev/chainguard/bash:latest@sha256:e5528d697cd5fef7f52837bdc573fd4469782064fe19327bd9e83402eb0d7b0d
+FROM cgr.dev/chainguard/bash:latest@sha256:b77256ea0107c6cf4790e1606d0b2c23522581c35905137be8225df27e16f0fe
 # Issue #197 B3.6 (extension): mutable tag pinned via images/Dockerfile.lock.
 
 # Guest runtime user (uid 1000, spec §4.8). Copying the shared skeleton also

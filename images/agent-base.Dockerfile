@@ -27,7 +27,7 @@
 #
 # Node 22 on Alpine (musl), the same digest as runner-node22: every harness
 # ships a musl build, and the memory experiment measured this base.
-FROM mirror.gcr.io/library/node:22-alpine@sha256:12f54cafa58d0e96554ae05871e29663ff7241836377dc9a7916449b8adb062c
+FROM mirror.gcr.io/library/node:22-alpine@sha256:6a0bf90f61533d4e81c50cde9fef48e29ee57f96ad8c8fe55b1d2dbeb234cb5f
 # Issue #197 B3.6: mutable tag pinned via images/Dockerfile.lock.
 
 # Node 22 bundles npm 10.9, whose own dependencies carry fixed HIGH advisories

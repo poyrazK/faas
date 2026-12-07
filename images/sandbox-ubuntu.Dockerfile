@@ -13,7 +13,7 @@
 # Node 22 comes from the official Debian build (Ubuntu 24.04's nodejs is 18).
 FROM mirror.gcr.io/library/node:22-bookworm-slim@sha256:d20a7b8b4184bf74fe77499b5460a3d69e582bc733d50287e40c3fe791764851 AS node
 
-FROM mirror.gcr.io/library/ubuntu:24.04@sha256:9a04f13b3f80ef056361e30868593b1cfd2279fe19e4081cb93a90bf56819d6a
+FROM mirror.gcr.io/library/ubuntu:24.04@sha256:b7521181b30c566b297c6b60a0a59124213353c05552c67c76285ffef2866486
 # Issue #197 B3.6: mutable tags pinned via images/Dockerfile.lock.
 
 ENV DEBIAN_FRONTEND=noninteractive \
