@@ -139,7 +139,7 @@ func ciKeyLabel(repo string) string {
 }
 
 // mintAgentKey creates an agent key; nil approvals keeps the server's
-// default of every kind.
+// default: the account's, billing only unless a person changed it.
 func mintAgentKey(label string, scopes []string, approvals *[]string) (api.APIKeyResponse, error) {
 	client, err := authedClient()
 	if err != nil {
@@ -185,8 +185,8 @@ func printMCPConnectCI(res mcpConnectCIResult, opts mcpConnectCIOptions, workflo
 // the key opens an MCP session, then give Claude Code Gregale's tools.
 func ciWorkflow(url string) string {
 	return strings.ReplaceAll(`# Written by gregale mcp connect --ci. An agent works on Gregale with the
-# agent key in the GREGALE_AGENT_KEY secret. Risky requests (deletes,
-# production changes, credentials, billing) wait for a person to approve
+# agent key in the GREGALE_AGENT_KEY secret. Requests of the kinds the key
+# asks approval for (billing changes by default) wait for a person to approve
 # them in Gregale; the agent prints the review link.
 name: Gregale agent
 
