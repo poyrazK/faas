@@ -63,6 +63,9 @@ const SandboxJobArchiveAttemptHeader = "X-Gregale-Sandbox-Archive-Attempt"
 
 // PersistSandboxJobArchive saves a workspace directory for a job attempt.
 func (c *Client) PersistSandboxJobArchive(ctx context.Context, id, token, directory, attempt string) (PersistSandboxWorkspaceResponse, error) {
+	if attempt == "" {
+		return c.PersistSandboxWorkspace(ctx, id, token, directory)
+	}
 	headers := http.Header{SandboxJobArchiveAttemptHeader: {attempt}}
 	return c.persistSandboxWorkspace(ctx, id, token, directory, headers)
 }
