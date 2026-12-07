@@ -232,9 +232,9 @@ func TestPrivatePreviewBrowserCheckAdvisorySetup(t *testing.T) {
 	}
 	web := deploy(frontend, initial, 901)
 	_ = deploy(backend, initial, 902)
-	spec, workflow := "tests/preview.spec.ts", ".github/workflows/advisory.yml"
+	mode, spec, workflow := string(state.PreviewModeApp), "tests/preview.spec.ts", ".github/workflows/advisory.yml"
 	policy, err := client.PatchGitHubDeploymentPolicy(ctx, parent.Slug, api.GitHubDeploymentPolicyPatch{
-		PreviewBrowserSpec: &spec, PreviewBrowserWorkflow: &workflow,
+		PreviewMode: &mode, PreviewBrowserSpec: &spec, PreviewBrowserWorkflow: &workflow,
 	})
 	must(err)
 	if !policy.PreviewBrowserAdvisory || policy.PreviewBrowserWorkflow != workflow {

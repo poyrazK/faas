@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/oidc"
 	"github.com/onebox-faas/faas/pkg/routeprobe"
@@ -30,7 +31,7 @@ func (s *productionSmokeTestStore) RecordGitHubProductionSmoke(_ context.Context
 func TestProductionSmokeRequiresFreshExactResponse(t *testing.T) {
 	e := setup(t, api.PlanPro)
 	ctx := t.Context()
-	app, err := e.store.CreateApp(ctx, state.App{AccountID: e.acct.ID, Slug: "smoke-response", Type: state.AppTypeApp, RAMMB: 128})
+	app, err := e.store.CreateApp(ctx, state.App{AccountID: e.acct.ID, Slug: "smoke-response", Type: state.AppTypeApp, RAMMB: 128, Status: state.AppActive, Visibility: api.AppVisibilityPublic})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +40,7 @@ func TestProductionSmokeRequiresFreshExactResponse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := e.store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Kind: state.DeploymentKindGitHub, CommitSHA: sha,
+	d, err := e.store.CreateDeployment(ctx, state.Deployment{ID: uuid.NewString(), AppID: app.ID, Kind: state.DeploymentKindGitHub, CommitSHA: sha,
 		ImageDigest: "sha256:" + strings.Repeat("a", 64), StageState: stage})
 	if err != nil {
 		t.Fatal(err)

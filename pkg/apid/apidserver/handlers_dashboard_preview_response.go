@@ -38,6 +38,9 @@ func (s *server) dashboardPreviewResponse(w http.ResponseWriter, r *http.Request
 
 	w.Header().Set("Cache-Control", "no-store")
 	view := &dashboard.PreviewResponseView{Path: "/"}
+	if api.ValidSourceConfigurationCommit(dep.CommitSHA) {
+		view.DeploymentCommitSHA = dep.CommitSHA
+	}
 	view.Previous = state.NativePRPreviewDeploymentVerification(dep, app.Slug, s.platformHost())
 	if repair := dep.PromotionRepairPreviewProof(); repair != nil && repair.App == app.PreviewOfSlug &&
 		repair.Response.Matches(app.Slug, dep.CommitSHA, dep.ID) {

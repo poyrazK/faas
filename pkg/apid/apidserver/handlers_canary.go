@@ -260,10 +260,10 @@ func advanceDecision(req api.AdvanceCanaryRequest, d state.Deployment, worker bo
 
 func (s *server) loadCanaryDeployment(w http.ResponseWriter, r *http.Request, acct state.Account) (state.Deployment, state.App, bool) {
 	id := r.PathValue("id")
-	if len(id) == 32 && api.ValidDeploymentResponseCheckID(id) {
-		id = uuid.MustParse(id).String()
-	}
 	d, err := s.store.DeploymentByID(r.Context(), id)
+	if errors.Is(err, state.ErrNotFound) && len(id) == 32 && api.ValidDeploymentResponseCheckID(id) {
+		d, err = s.store.DeploymentByID(r.Context(), uuid.MustParse(id).String())
+	}
 	if err != nil {
 		s.notFound(w, "no such deployment")
 		return state.Deployment{}, state.App{}, false
