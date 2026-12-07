@@ -92,9 +92,10 @@ func (s *Store) readMultipart(id string) (MultipartUpload, error) {
 }
 
 func (s *Store) writeMultipart(u MultipartUpload) error {
-	if u.Status != multipartActive {
+	if u.Status != multipartActive && len(u.CancelledPartAttempts) != 0 {
 		// A frozen or terminal upload already rejects all part publications.
-		u.CancelledPartAttempts = nil
+		u.Headers = u.Headers.Clone()
+		removeCancelledPartAttemptRecord(u.Headers)
 	}
 	_, err := s.writeRecord(filepath.Join(s.multipartPath(u.ID), "session.json"), sealMultipart(u))
 	return err

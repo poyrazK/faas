@@ -50,9 +50,9 @@ func cmdObjectStorage(args []string) int {
 	}
 	switch args[0] {
 	case "multipart-recovery":
-		return cmdMultipartRecovery(args[1:])
+		return cmdObjectStorageMultipartRecovery(args[1:])
 	case "retry-multipart":
-		return cmdRetryMultipart(args[1:])
+		return cmdObjectStorageRetryMultipart(args[1:])
 	}
 	if args[0] == "headroom" {
 		if err := runObjectStorageHeadroom(args[1:]); err != nil {

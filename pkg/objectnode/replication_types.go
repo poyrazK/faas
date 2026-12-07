@@ -161,14 +161,13 @@ func replicationMetadata(path string, data []byte) (*ReplicationBlob, error) {
 		return nil, nil
 	case len(p) == 2 && p[0] == "receipts":
 		var r writeReceipt
-		if decodeBackupRecord(data, &r) != nil || r.Version != 1 || r.ID+".json" != p[1] || r.Seal != sealReceipt(r).Seal || r.RequestHash != receiptRequestHash(r) || !ValidBucket(r.Bucket) || !validReceiptID(r.Generation) || !r.Object.loadCompletedParts() || !validReplicationObject(r.Object) || r.Kind != "" && r.Kind != "multipart" || r.Kind == "multipart" && !validScrubFindingID(r.ManifestHash) || r.Status != receiptCommitting && r.Status != ReceiptCommitted && r.Status != ReceiptRejected || !validReceiptSettlement(r) {
+		if decodeBackupRecord(data, &r) != nil || r.Version != 1 || r.ID+".json" != p[1] || r.Seal != sealReceipt(r).Seal || r.RequestHash != receiptRequestHash(r) || !ValidBucket(r.Bucket) || !validReceiptID(r.Generation) || r.Kind != "" && r.Kind != "multipart" || r.Kind == "multipart" && !validScrubFindingID(r.ManifestHash) || r.Status != receiptCommitting && r.Status != ReceiptCommitted && r.Status != ReceiptRejected || !validReceiptSettlement(r) {
 			return nil, ErrCorrupt
 		}
-		if r.Status != receiptCommitting {
-			return nil, nil
-		}
 		o = r.Object
-		blobPath = filepath.ToSlash(filepath.Join("buckets", nameHash(r.Bucket), "objects", nameHash(o.Key), o.ID+".data"))
+		if r.Status == receiptCommitting {
+			blobPath = filepath.ToSlash(filepath.Join("buckets", nameHash(r.Bucket), "objects", nameHash(o.Key), o.ID+".data"))
+		}
 	case len(p) == 5 && p[4] == "current.json":
 		if p[0] == "buckets" {
 			if decodeBackupRecord(data, &o) != nil || nameHash(o.Key) != p[3] {
@@ -190,6 +189,9 @@ func replicationMetadata(path string, data []byte) (*ReplicationBlob, error) {
 	}
 	if !o.loadCompletedParts() || !validReplicationObject(o) {
 		return nil, ErrCorrupt
+	}
+	if blobPath == "" {
+		return nil, nil
 	}
 	return &ReplicationBlob{Path: blobPath, Size: o.Size, SHA256: o.SHA256}, nil
 }

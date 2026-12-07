@@ -16,7 +16,7 @@ import (
 
 const operatorMultipartRecoveryPath = "/v1/admin/ops/object-storage/multipart-recovery"
 
-func cmdMultipartRecovery(args []string) int {
+func cmdObjectStorageMultipartRecovery(args []string) int {
 	fs := flag.NewFlagSet("multipart-recovery", flag.ContinueOnError)
 	fs.SetOutput(osStderr)
 	backend := fs.String("backend", "", "storage backend ID")
@@ -58,7 +58,7 @@ func cmdMultipartRecovery(args []string) int {
 	return 0
 }
 
-func cmdRetryMultipart(args []string) int {
+func cmdObjectStorageRetryMultipart(args []string) int {
 	fs := flag.NewFlagSet("retry-multipart", flag.ContinueOnError)
 	fs.SetOutput(osStderr)
 	upload := fs.String("upload-id", "", "Gregale multipart upload UUID")

@@ -30,18 +30,17 @@ type multipartRecoveryMetrics struct {
 }
 
 func newMultipartRecoveryMetrics(backends []objectstorage.Backend) *multipartRecoveryMetrics {
-	const prefix = "faas_object_storage_multipart_recovery_"
 	backendMetric := func(name, help string) *prometheus.Desc {
-		return prometheus.NewDesc(prefix+"backend_"+name, help, []string{"backend"}, nil)
+		return prometheus.NewDesc(name, help, []string{"backend"}, nil)
 	}
 	m := &multipartRecoveryMetrics{
-		oldestDue:         prometheus.NewDesc(prefix+"oldest_due_seconds", "Time since the oldest eligible multipart recovery became due. Zero when no work is due.", nil, nil),
-		backendDue:        backendMetric("due_uploads", "Multipart uploads eligible for recovery, including uploads waiting for the shared slot."),
-		backendWaiting:    backendMetric("waiting_for_slot_uploads", "Due multipart uploads waiting for a live shared backend slot."),
-		backendOldestDue:  backendMetric("oldest_due_seconds", "Time since the oldest eligible multipart recovery became due for this backend."),
-		backendFailureAge: prometheus.NewDesc(prefix+"backend_oldest_failure_seconds", "Age of the oldest unresolved multipart recovery failure, including work in retry backoff or under lease.", []string{"backend", "operation", "error_code"}, nil),
-		backendBusy:       backendMetric("slot_busy", "1 while the backend's shared multipart recovery slot has an unexpired lease."),
-		backendObservedAt: backendMetric("last_success_timestamp_seconds", "Timestamp of the latest successful multipart recovery backlog observation. Zero before the first success."),
+		oldestDue:         prometheus.NewDesc("faas_object_storage_multipart_recovery_oldest_due_seconds", "Time since the oldest eligible multipart recovery became due. Zero when no work is due.", nil, nil),
+		backendDue:        backendMetric("faas_object_storage_multipart_recovery_backend_due_uploads", "Multipart uploads eligible for recovery, including uploads waiting for the shared slot."),
+		backendWaiting:    backendMetric("faas_object_storage_multipart_recovery_backend_waiting_for_slot_uploads", "Due multipart uploads waiting for a live shared backend slot."),
+		backendOldestDue:  backendMetric("faas_object_storage_multipart_recovery_backend_oldest_due_seconds", "Time since the oldest eligible multipart recovery became due for this backend."),
+		backendFailureAge: prometheus.NewDesc("faas_object_storage_multipart_recovery_backend_oldest_failure_seconds", "Age of the oldest unresolved multipart recovery failure, including work in retry backoff or under lease.", []string{"backend", "operation", "error_code"}, nil),
+		backendBusy:       backendMetric("faas_object_storage_multipart_recovery_backend_slot_busy", "1 while the backend's shared multipart recovery slot has an unexpired lease."),
+		backendObservedAt: backendMetric("faas_object_storage_multipart_recovery_backend_last_success_timestamp_seconds", "Timestamp of the latest successful multipart recovery backlog observation. Zero before the first success."),
 	}
 	for _, backend := range backends {
 		m.backends = append(m.backends, backend.ID)

@@ -203,6 +203,19 @@ func TestPgObjectMultipartInitiationMigrationRoundTrip(t *testing.T) {
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	const shape = `SELECT jsonb_build_array((SELECT pg_get_functiondef(oid) FROM pg_proc WHERE pronamespace=current_schema()::regnamespace AND proname='guard_object_multipart_initiation_dispatch'),(SELECT pg_get_functiondef(oid) FROM pg_proc WHERE pronamespace=current_schema()::regnamespace AND proname='compose_object_multipart_initiation_dispatch'),(SELECT pg_get_functiondef(oid) FROM pg_proc WHERE pronamespace=current_schema()::regnamespace AND proname='protect_object_multipart_initiation_result'),(SELECT pg_get_triggerdef(oid) FROM pg_trigger WHERE tgname='object_multipart_initiation_dispatch_guard'),(SELECT pg_get_triggerdef(oid) FROM pg_trigger WHERE tgname='object_multipart_initiation_dispatch_composition'),(SELECT pg_get_triggerdef(oid) FROM pg_trigger WHERE tgname='object_multipart_initiation_result_guard'))::text`
+	// Undo the newer recovery guard in this transaction so both snapshots
+	// exercise the same version of the initiation schema.
+	recovery, err := migrations.FS.ReadFile("20261207152259070_owned_multipart_initiation_recovery.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, recoveryDown, ok := strings.Cut(string(recovery), "-- +goose Down")
+	if !ok {
+		t.Fatal("owned multipart recovery migration is missing its down section")
+	}
+	if _, err := tx.Exec(ctx, recoveryDown); err != nil {
+		t.Fatalf("undo owned multipart recovery in round-trip fixture: %v", err)
+	}
 	var before, after string
 	if err := tx.QueryRow(ctx, shape).Scan(&before); err != nil {
 		t.Fatal(err)

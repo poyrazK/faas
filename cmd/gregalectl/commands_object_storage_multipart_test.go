@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -47,7 +48,8 @@ func TestOperatorMultipartRecoveryCLI(t *testing.T) {
 	installTestOperatorSession(t, server.URL, "opaque-session")
 	out, stderr, restore := captureOperatorIO()
 	defer restore()
-	if code := run([]string{"object-storage", "multipart-recovery", "--backend", "slow", "--limit", "2", "--offset", "1"}); code != 0 ||
+	queueArgs := []string{"object-storage", "multipart-recovery", "--backend", "slow", "--limit", "2", "--offset", "1"}
+	if code := run(queueArgs); code != 0 ||
 		!strings.Contains(out.String(), "retry_at="+retryAt) || !strings.Contains(out.String(), "next_offset=3") ||
 		!strings.Contains(out.String(), "cooldown_until="+retryAt+" cooldown_reason=provider_throttled") {
 		t.Fatalf("queue command = %d, stdout=%s, stderr=%s", code, out, stderr)
@@ -59,5 +61,22 @@ func TestOperatorMultipartRecoveryCLI(t *testing.T) {
 	}
 	if code := run(args[:len(args)-1]); code != 2 {
 		t.Fatalf("retry without confirmation returned %d", code)
+	}
+	out.Reset()
+	if code := run(append([]string{"--json"}, queueArgs...)); code != 0 {
+		t.Fatalf("JSON queue command = %d, stderr=%s", code, stderr)
+	}
+	var queue api.OperatorMultipartRecoveryResponse
+	if err := json.Unmarshal(out.Bytes(), &queue); err != nil || queue.BackendID != "slow" || len(queue.Items) != 1 ||
+		queue.Items[0].UploadID != upload || queue.NextOffset == nil || *queue.NextOffset != 3 {
+		t.Fatalf("unexpected queue JSON: %s (%v)", out, err)
+	}
+	out.Reset()
+	if code := run(append([]string{"--json"}, args...)); code != 0 {
+		t.Fatalf("JSON retry command = %d, stderr=%s", code, stderr)
+	}
+	var result api.OperatorMultipartRetryResponse
+	if err := json.Unmarshal(out.Bytes(), &result); err != nil || result.UploadID != upload || !result.RetryAt.Equal(expected) {
+		t.Fatalf("unexpected retry JSON: %s (%v)", out, err)
 	}
 }

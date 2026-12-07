@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 
@@ -45,12 +46,16 @@ func (u *MultipartUpload) loadCancelledPartAttempts() bool {
 	return true
 }
 
-func (u *MultipartUpload) storeCancelledPartAttempts() {
-	for name := range u.Headers {
+func removeCancelledPartAttemptRecord(headers http.Header) {
+	for name := range headers {
 		if strings.HasPrefix(name, cancelledPartAttemptRecordPrefix) {
-			delete(u.Headers, name)
+			delete(headers, name)
 		}
 	}
+}
+
+func (u *MultipartUpload) storeCancelledPartAttempts() {
+	removeCancelledPartAttemptRecord(u.Headers)
 	data := make([]byte, 0, len(u.CancelledPartAttempts)*cancelledPartAttemptBytes)
 	for _, attempt := range slices.Sorted(maps.Keys(u.CancelledPartAttempts)) {
 		id := uuid.MustParse(attempt) // Attempts were validated on insertion or load.
