@@ -13,12 +13,43 @@ import (
 )
 
 // DockerfileBuildOptions are a source-built Compose service's build arguments
-// and target stage (ADR-20261019142544) and build secrets
-// (ADR-20261022185329). They apply only to Dockerfile builds.
+// and target stage (ADR-20261019142544), build secrets (ADR-20261022185329)
+// and SSH keys (ADR-20261207173000). They apply only to Dockerfile builds.
 type DockerfileBuildOptions struct {
 	Args    map[string]string       `json:"args,omitempty"`
 	Target  string                  `json:"target,omitempty"`
 	Secrets []DockerfileBuildSecret `json:"secrets,omitempty"`
+	SSH     []DockerfileBuildSSH    `json:"ssh,omitempty"`
+}
+
+// DockerfileBuildSSH forwards the private key in app secret Secret to the
+// build as the BuildKit SSH id ID (RUN --mount=type=ssh,id=ID). It names the
+// secret; the key is never stored here.
+type DockerfileBuildSSH struct {
+	ID     string `json:"id"`
+	Secret string `json:"secret"`
+}
+
+// DockerfileBuildSSHDefaultID is the SSH id a bare RUN --mount=type=ssh uses.
+const DockerfileBuildSSHDefaultID = "default"
+
+// DockerfileBuildSSHSecret is the app secret that holds the key for SSH id:
+// BUILD_SSH_KEY for "default", else BUILD_SSH_KEY_<ID> with the id upper-cased
+// and every character other than a letter or digit made '_'.
+func DockerfileBuildSSHSecret(id string) string {
+	if id == DockerfileBuildSSHDefaultID {
+		return "BUILD_SSH_KEY"
+	}
+	var b strings.Builder
+	b.WriteString("BUILD_SSH_KEY_")
+	for _, r := range strings.ToUpper(id) {
+		if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	return b.String()
 }
 
 // DockerfileBuildSecret mounts the app secret Secret as the BuildKit secret
@@ -41,12 +72,33 @@ func (o *DockerfileBuildOptions) Clone() *DockerfileBuildOptions {
 	if o == nil {
 		return nil
 	}
-	return &DockerfileBuildOptions{Args: maps.Clone(o.Args), Target: o.Target, Secrets: slices.Clone(o.Secrets)}
+	return &DockerfileBuildOptions{Args: maps.Clone(o.Args), Target: o.Target, Secrets: slices.Clone(o.Secrets), SSH: slices.Clone(o.SSH)}
 }
 
 // IsZero reports options that change nothing about the build.
 func (o *DockerfileBuildOptions) IsZero() bool {
-	return o == nil || (len(o.Args) == 0 && o.Target == "" && len(o.Secrets) == 0)
+	return o == nil || (len(o.Args) == 0 && o.Target == "" && len(o.Secrets) == 0 && len(o.SSH) == 0)
+}
+
+// SecretNames returns the app secrets the build reads, its build secrets'
+// and its SSH keys', each once and in declaration order.
+func (o *DockerfileBuildOptions) SecretNames() []string {
+	if o == nil {
+		return nil
+	}
+	var names []string
+	add := func(name string) {
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	for _, secret := range o.Secrets {
+		add(secret.Secret)
+	}
+	for _, key := range o.SSH {
+		add(key.Secret)
+	}
+	return names
 }
 
 // TargetStage returns the target stage, or "" for the final stage.
@@ -106,6 +158,22 @@ func (o *DockerfileBuildOptions) Validate() error {
 		ids[secret.ID] = struct{}{}
 		if problem := ValidateSecretKey(secret.Secret); problem != nil {
 			return fmt.Errorf("build secret %q names app secret %q: %s", secret.ID, secret.Secret, problem.Detail)
+		}
+	}
+	if len(o.SSH) > DockerfileBuildSSHMax {
+		return fmt.Errorf("build.ssh has %d keys; the limit is %d", len(o.SSH), DockerfileBuildSSHMax)
+	}
+	sshIDs := make(map[string]struct{}, len(o.SSH))
+	for _, key := range o.SSH {
+		if !dockerfileBuildSecretID.MatchString(key.ID) {
+			return fmt.Errorf("build.ssh id %q must be letters, digits, '.', '_' or '-', at most 128", key.ID)
+		}
+		if _, duplicate := sshIDs[key.ID]; duplicate {
+			return fmt.Errorf("build.ssh id %q is declared twice", key.ID)
+		}
+		sshIDs[key.ID] = struct{}{}
+		if problem := ValidateSecretKey(key.Secret); problem != nil {
+			return fmt.Errorf("build.ssh id %q names app secret %q: %s", key.ID, key.Secret, problem.Detail)
 		}
 	}
 	return nil
