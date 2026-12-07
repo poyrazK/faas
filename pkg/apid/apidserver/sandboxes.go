@@ -180,7 +180,7 @@ func persistSandboxJobWorkspace(ctx context.Context, gateways []string, fallback
 			return sandboxArchiveControlTransport()
 		})
 		result, err := client.PersistSandboxJobArchive(ctx, id, token, directory, attemptID)
-		if !sandboxArchiveUnsent(err) {
+		if !sandboxes.ArchiveRequestUnsent(err) {
 			return result, err
 		}
 	}
@@ -188,16 +188,6 @@ func persistSandboxJobWorkspace(ctx context.Context, gateways []string, fallback
 		return fallback.PersistSandboxJobArchive(ctx, id, token, directory, attemptID)
 	}
 	return api.PersistSandboxWorkspaceResponse{}, api.ErrCapacity("the sandbox compute gateway is unavailable")
-}
-
-func sandboxArchiveUnsent(err error) bool {
-	var op *net.OpError
-	if errors.As(err, &op) && op.Op == "dial" {
-		return true
-	}
-	// Older private control listeners return a plain mux 404.
-	var problem *api.APIError
-	return errors.As(err, &problem) && problem.Problem.Status == http.StatusNotFound && problem.Problem.Code == "http_error"
 }
 
 // A private archive link carries its own snapshot-scoped authorization.

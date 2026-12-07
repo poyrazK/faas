@@ -105,15 +105,29 @@ func writeEntry(root *os.Root, tw *tar.Writer, name string, info fs.FileInfo, st
 
 // Extract unpacks a bounded gzip-compressed tar into a private staging root.
 func Extract(r io.Reader, root *os.Root, maxBytes int64, maxEntries int) error {
-	return walkArchive(r, maxBytes, maxEntries, func(tr *tar.Reader, h *tar.Header, name string) error {
+	return walkArchive(r, maxBytes, maxEntries, true, func(tr *tar.Reader, h *tar.Header, name string) error {
 		return extractEntry(root, tr, h, name)
 	})
 }
 
-// Validate checks workspace paths, file types, limits, and gzip integrity
-// without expanding the archive onto the local filesystem.
+func archiveLinkTarget(name, target string) (string, error) {
+	if target == "" || path.IsAbs(target) || filepath.VolumeName(target) != "" || strings.ContainsAny(target, "\\\x00") {
+		return "", fmt.Errorf("workspace link %q needs a relative target", name)
+	}
+	// Resolve lexical path components inside the archive before installing
+	// the link. The created target has no parent traversal after a path
+	// component that could itself be a link.
+	local, err := filepath.Localize(path.Join(path.Dir(filepath.ToSlash(name)), target))
+	if err != nil {
+		return "", fmt.Errorf("workspace link %q has a target outside its directory tree", name)
+	}
+	return filepath.Rel(filepath.Dir(name), local)
+}
+
+// Validate checks regular files, directories, paths, limits, and gzip
+// integrity for an archive being uploaded as local source.
 func Validate(r io.Reader, maxBytes int64, maxEntries int) error {
-	return walkArchive(r, maxBytes, maxEntries, func(_ *tar.Reader, _ *tar.Header, _ string) error { return nil })
+	return walkArchive(r, maxBytes, maxEntries, false, func(_ *tar.Reader, _ *tar.Header, _ string) error { return nil })
 }
 
 // ReadFilePrefix reads up to prefixBytes from one regular file and checks
@@ -126,7 +140,7 @@ func ReadFilePrefix(r io.Reader, name string, prefixBytes int64, maxBytes int64,
 	var data []byte
 	var size int64
 	var seen, regular bool
-	err = walkArchive(r, maxBytes, maxEntries, func(tr *tar.Reader, h *tar.Header, entry string) error {
+	err = walkArchive(r, maxBytes, maxEntries, true, func(tr *tar.Reader, h *tar.Header, entry string) error {
 		if entry != local {
 			return nil
 		}
@@ -151,7 +165,7 @@ func ReadFilePrefix(r io.Reader, name string, prefixBytes int64, maxBytes int64,
 	return data, size, nil
 }
 
-func walkArchive(r io.Reader, maxBytes int64, maxEntries int, visit func(*tar.Reader, *tar.Header, string) error) error {
+func walkArchive(r io.Reader, maxBytes int64, maxEntries int, allowLinks bool, visit func(*tar.Reader, *tar.Header, string) error) error {
 	gz, err := gzip.NewReader(r)
 	if err != nil {
 		return err
@@ -174,7 +188,7 @@ func walkArchive(r io.Reader, maxBytes int64, maxEntries int, visit func(*tar.Re
 		if err != nil || name == "." {
 			return fmt.Errorf("invalid workspace archive path %q", h.Name)
 		}
-		if h.Typeflag != tar.TypeDir && h.Typeflag != tar.TypeReg {
+		if h.Typeflag != tar.TypeDir && h.Typeflag != tar.TypeReg && !(allowLinks && h.Typeflag == tar.TypeSymlink) {
 			return fmt.Errorf("workspace archive entry %q is not a regular file or directory", h.Name)
 		}
 		if err := visit(tr, h, name); err != nil {
@@ -184,25 +198,46 @@ func walkArchive(r io.Reader, maxBytes int64, maxEntries int, visit func(*tar.Re
 }
 
 func extractEntry(root *os.Root, tr *tar.Reader, h *tar.Header, name string) error {
-	switch h.Typeflag {
-	case tar.TypeDir:
-		return root.MkdirAll(name, 0o755)
-	case tar.TypeReg:
-		if err := root.MkdirAll(filepath.Dir(name), 0o755); err != nil {
-			return err
-		}
-		f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if h.Typeflag == tar.TypeDir {
+		return makeArchiveDirectories(root, name)
+	}
+	if err := makeArchiveDirectories(root, filepath.Dir(name)); err != nil {
+		return err
+	}
+	if h.Typeflag == tar.TypeSymlink {
+		target, err := archiveLinkTarget(name, h.Linkname)
 		if err != nil {
 			return err
 		}
-		_, copyErr := io.CopyN(f, tr, h.Size)
-		if copyErr != nil {
-			return errors.Join(copyErr, f.Close())
-		}
-		return errors.Join(f.Chmod(fs.FileMode(h.Mode).Perm()), f.Close())
-	default:
-		return fmt.Errorf("workspace archive entry %q is not a regular file or directory", h.Name)
+		return root.Symlink(target, name)
 	}
+	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, copyErr := io.CopyN(f, tr, h.Size)
+	if copyErr != nil {
+		return errors.Join(copyErr, f.Close())
+	}
+	return errors.Join(f.Chmod(fs.FileMode(h.Mode).Perm()), f.Close())
+}
+
+func makeArchiveDirectories(root *os.Root, directory string) error {
+	if err := root.MkdirAll(directory, 0o755); err != nil {
+		return err
+	}
+	// Root confines directory creation to the staging tree. Check the
+	// parents before extracting anything through an archive symlink.
+	for dir := directory; dir != "."; dir = filepath.Dir(dir) {
+		info, err := root.Lstat(dir)
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("workspace archive directory %q is a symlink", dir)
+		}
+	}
+	return nil
 }
 
 // FinishGzip reads through the gzip checksum and checks for bounded zero

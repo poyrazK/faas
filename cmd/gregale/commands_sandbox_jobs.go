@@ -513,7 +513,11 @@ func cmdSandboxJobArtifact(args []string) int {
 			return printErr("Could not save the sandbox job artifact", err)
 		}
 		snap := job.Archive
-		return printDirectoryTransfer("Saved", target.path, snap.Bytes, snap.Entries, snap.SHA256)
+		var entries *int64
+		if !snap.EntriesUnknown {
+			entries = &snap.Entries
+		}
+		return printDirectoryTransfer("Saved", target.path, snap.Bytes, entries, snap.SHA256)
 	}
 	link, err := sandboxArchiveLink(ctx, client, job.Archive)
 	if err != nil {

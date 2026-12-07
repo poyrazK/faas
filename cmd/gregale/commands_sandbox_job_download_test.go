@@ -66,6 +66,7 @@ func TestSandboxJobCLIDownloadsFailedJobArtifact(t *testing.T) {
 	success := 0
 	afterJob.ExitCode = &success
 	var downloads atomic.Int32
+	var recovered atomic.Bool
 	stdout, stderr := commandSandboxCLI(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == archivePath+"/archive" {
 			checkSandboxDirectoryAuthorization(t, r, "")
@@ -107,7 +108,14 @@ func TestSandboxJobCLIDownloadsFailedJobArtifact(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == jobPath+"/logs":
 			_ = json.NewEncoder(w).Encode(api.SandboxJobLogs{Done: true})
 		case r.Method == http.MethodGet && r.URL.Path == jobPath:
-			_ = json.NewEncoder(w).Encode(job)
+			result := job
+			if recovered.Load() {
+				recoveredArchive := receipt
+				recoveredArchive.Entries = 0
+				recoveredArchive.EntriesUnknown = true
+				result.Archive = &recoveredArchive
+			}
+			_ = json.NewEncoder(w).Encode(result)
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/sandbox-jobs/"+afterID:
 			_ = json.NewEncoder(w).Encode(afterJob)
 		case r.Method == http.MethodPost && r.URL.Path == archivePath+"/archive-link":
@@ -222,6 +230,37 @@ func TestSandboxJobCLIDownloadsFailedJobArtifact(t *testing.T) {
 		!strings.Contains(stdout.String(), "Test identities  same") {
 		t.Fatalf("text job comparison exited %d, output %s %s", code, stdout, stderr)
 	}
+	t.Run("recovered archive with unknown entry count", func(t *testing.T) {
+		recovered.Store(true)
+		defer recovered.Store(false)
+		for _, asJSON := range []bool{false, true} {
+			stdout.Reset()
+			stderr.Reset()
+			destination := filepath.Join(t.TempDir(), "recovered-results")
+			args := []string{"sandbox", "job", "artifact", jobID, "--out", destination}
+			if asJSON {
+				args = append([]string{"--json"}, args...)
+			}
+			if code := main.Run(args); code != 0 {
+				t.Fatalf("recovered download exited %d, output %s %s", code, stdout, stderr)
+			}
+			if asJSON {
+				var result struct {
+					Bytes   int64  `json:"bytes"`
+					Entries *int64 `json:"entries"`
+				}
+				if err := json.Unmarshal(stdout.Bytes(), &result); err != nil || result.Entries != nil || result.Bytes != receipt.Bytes {
+					t.Fatalf("JSON recovered download = %s, %v", stdout, err)
+				}
+			} else if strings.Contains(stdout.String(), " entries") || !strings.Contains(stdout.String(), fmt.Sprintf("(%d bytes)", receipt.Bytes)) {
+				t.Fatalf("text recovered download = %s", stdout)
+			}
+			if data, err := os.ReadFile(filepath.Join(destination, "nested", "report.txt")); err != nil || string(data) != report {
+				t.Fatalf("recovered report = %q, %v", data, err)
+			}
+		}
+	})
+
 	t.Run("missing report", func(t *testing.T) {
 		stdout.Reset()
 		diagnostics, err := os.CreateTemp(t.TempDir(), "stderr-*.json")

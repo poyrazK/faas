@@ -59,7 +59,7 @@ func cmdSandboxSessionImport(args []string) int {
 	if err != nil {
 		return printErr("Could not import the directory", err)
 	}
-	return printDirectoryTransfer("Imported", "/workspace/"+rel, out.Bytes, out.Entries, "")
+	return printDirectoryTransfer("Imported", "/workspace/"+rel, out.Bytes, &out.Entries, "")
 }
 
 // Keep the local staging archive within the largest supported workspace cap.
@@ -165,7 +165,7 @@ func exportSandboxArchive(ctx context.Context, client *Client, sb api.Sandbox, r
 	if err := target.download(ctx, client, &snap); err != nil {
 		return printErr("Could not download the workspace archive", err)
 	}
-	return printDirectoryTransfer("Exported", target.path, snap.Bytes, snap.Entries, snap.SHA256)
+	return printDirectoryTransfer("Exported", target.path, snap.Bytes, &snap.Entries, snap.SHA256)
 }
 
 // sandboxArchiveLink binds the signed link to the receipt returned by the
@@ -239,16 +239,20 @@ func readCLISandboxArchive(ctx context.Context, client *Client, link api.Sandbox
 	return err
 }
 
-func printDirectoryTransfer(verb, directory string, bytes, entries int64, checksum string) int {
+func printDirectoryTransfer(verb, directory string, bytes int64, entries *int64, checksum string) int {
 	if jsonOutput {
 		view := struct {
 			Path    string `json:"path"`
 			Bytes   int64  `json:"bytes"`
-			Entries int64  `json:"entries"`
+			Entries *int64 `json:"entries,omitempty"`
 			SHA256  string `json:"sha256,omitempty"`
 		}{directory, bytes, entries, checksum}
 		return jsonOut(writeJSON(view))
 	}
-	fmt.Fprintf(osStdout, "%s %s (%d entries, %d bytes)\n", verb, directory, entries, bytes)
+	if entries == nil {
+		fmt.Fprintf(osStdout, "%s %s (%d bytes)\n", verb, directory, bytes)
+		return 0
+	}
+	fmt.Fprintf(osStdout, "%s %s (%d entries, %d bytes)\n", verb, directory, *entries, bytes)
 	return 0
 }

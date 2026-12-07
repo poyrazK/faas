@@ -219,6 +219,8 @@ func TestSandboxJobWorkspaceRerunCapturesEditsAndReusesChild(t *testing.T) {
 		t.Fatalf("expected failed first admission, got %d %s", w.Code, w.Body)
 	}
 	f.store.err = nil
+	// The checkout can expire before the longer-lived capture is submitted.
+	captureStore.expiredCheckout.Store(true)
 	if err := os.WriteFile(filepath.Join(source, "edited.txt"), []byte("edited two\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -282,6 +284,7 @@ type workspaceCaptureOutcomeFault struct {
 	*state.MemStore
 	failed           chan struct{}
 	failedCompletion atomic.Bool
+	expiredCheckout  atomic.Bool
 }
 
 func (s *workspaceCaptureOutcomeFault) PutIdempotent(ctx context.Context, accountID, key string, status int, body []byte) error {
@@ -296,4 +299,11 @@ func (s *workspaceCaptureOutcomeFault) PutIdempotent(ctx context.Context, accoun
 		return errors.New("workspace capture completion write failed")
 	}
 	return s.MemStore.PutIdempotent(ctx, accountID, key, status, body)
+}
+
+func (s *workspaceCaptureOutcomeFault) GetIdempotent(ctx context.Context, account, key string) (int, []byte, error) {
+	if s.expiredCheckout.Load() && strings.HasPrefix(key, agentstore.SandboxCheckoutReceiptPrefix) {
+		return 0, nil, state.ErrNotFound
+	}
+	return s.MemStore.GetIdempotent(ctx, account, key)
 }

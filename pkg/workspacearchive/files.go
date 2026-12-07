@@ -33,7 +33,7 @@ func ListFiles(r io.Reader, offset, limit int, maxBytes int64, maxEntries int) (
 	}
 	page := FilePage{Files: make([]FileEntry, 0, limit)}
 	skip, pathBytes := offset, 0
-	err := walkArchive(r, maxBytes, maxEntries, func(_ *tar.Reader, h *tar.Header, name string) error {
+	err := walkArchive(r, maxBytes, maxEntries, true, func(_ *tar.Reader, h *tar.Header, name string) error {
 		if h.Typeflag != tar.TypeReg || page.NextOffset != 0 {
 			return nil
 		}

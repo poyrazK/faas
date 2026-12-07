@@ -872,11 +872,13 @@ type PersistSandboxWorkspaceRequest struct {
 
 // PersistSandboxWorkspaceResponse answers workspace:persist.
 type PersistSandboxWorkspaceResponse struct {
-	SnapshotID string    `json:"snapshot_id"`
-	Bytes      int64     `json:"bytes"`
-	SHA256     string    `json:"sha256"`
-	Entries    int64     `json:"entries"`
-	ExpiresAt  time.Time `json:"expires_at"`
+	SnapshotID string `json:"snapshot_id"`
+	Bytes      int64  `json:"bytes"`
+	SHA256     string `json:"sha256"`
+	Entries    int64  `json:"entries"`
+	// EntriesUnknown marks receipts recovered from snapshot metadata.
+	EntriesUnknown bool      `json:"entries_unknown,omitempty"`
+	ExpiresAt      time.Time `json:"expires_at"`
 }
 
 // HydrateSandboxWorkspaceResponse answers workspace:hydrate: the unpacked

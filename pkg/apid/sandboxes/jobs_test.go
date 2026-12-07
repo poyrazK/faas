@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -589,7 +590,7 @@ func TestSandboxJobRecoversDurableArtifactWithoutGatewayReceipt(t *testing.T) {
 			saved := jobs.job
 			if saved.State != api.SandboxJobClosing || saved.Progress.FinishState != api.SandboxJobSucceeded ||
 				saved.Progress.Archive == nil || saved.Progress.Archive.SnapshotID != saved.Progress.ArchiveAttemptSnapshotID ||
-				saved.Progress.Archive.Bytes != 12 || saved.Progress.Problem != nil {
+				saved.Progress.Archive.Bytes != 12 || !saved.Progress.Archive.EntriesUnknown || saved.Progress.Problem != nil {
 				t.Fatalf("recovered job = %+v", saved)
 			}
 			wantPersists := 1
@@ -600,5 +601,32 @@ func TestSandboxJobRecoversDurableArtifactWithoutGatewayReceipt(t *testing.T) {
 				t.Fatalf("archive dispatches = %d, want %d", persists, wantPersists)
 			}
 		})
+	}
+}
+
+func TestSandboxJobFailsPromptlyWhenArchiveRequestWasNotSent(t *testing.T) {
+	f := newFixture(t)
+	sb, status := f.create(t, pro(), `{"preset":"codex"}`)
+	if status != http.StatusCreated {
+		t.Fatalf("sandbox creation = %d", status)
+	}
+	f.store.sessions[0].State = agentstore.SandboxReady
+	exit := 0
+	job := agentstore.SandboxJob{ID: jobID, AccountID: account, SandboxID: sb.ID, State: api.SandboxJobArchiving,
+		Progress: agentstore.SandboxJobProgress{Checkout: &api.SandboxCheckout{Workdir: "/workspace/project"}, ExitCode: &exit}}
+	job.Request.Artifact = "result"
+	jobs := &sandboxJobFixtureStore{sessions: f.store, job: job}
+	f.h.Jobs = jobs
+	f.h.JobClient = api.NewClient("http://127.0.0.1:1", "")
+	f.h.JobAccount = func(context.Context, string) (state.Account, error) { return pro(), nil }
+	f.h.PersistJobWorkspace = func(context.Context, string, string, string, string) (api.PersistSandboxWorkspaceResponse, error) {
+		return api.PersistSandboxWorkspaceResponse{}, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
+	}
+	if err := f.h.ProcessJob(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if saved := jobs.job; saved.State != api.SandboxJobClosing || saved.Progress.FinishState != api.SandboxJobFailed ||
+		saved.Progress.Problem == nil || !strings.Contains(saved.Progress.Problem.Detail, "reach a sandbox compute gateway") {
+		t.Fatalf("job waited after an unsent request: %+v", saved)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"path"
@@ -332,6 +333,12 @@ func (h *Handler) saveJobArchive(ctx context.Context, job *agentstore.SandboxJob
 		return nil
 	}
 
+	if ArchiveRequestUnsent(err) {
+		// The control gateway has already exhausted its safe alternatives.
+		h.finishJob(job, api.SandboxJobFailed, api.ErrCapacity("could not reach a sandbox compute gateway to save the job's result directory"))
+		return nil
+	}
+
 	// A gateway timeout can land after the compute node committed the
 	// snapshot. Give the lookup its own short budget even if the call timed out.
 	lookupCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
@@ -384,7 +391,7 @@ func (h *Handler) recoverJobArchive(ctx context.Context, job *agentstore.Sandbox
 		return false, nil
 	}
 	job.Progress.Archive = &api.PersistSandboxWorkspaceResponse{
-		SnapshotID: snap.ID, Bytes: snap.Bytes, SHA256: snap.SHA256, ExpiresAt: snap.ExpiresAt,
+		SnapshotID: snap.ID, Bytes: snap.Bytes, SHA256: snap.SHA256, ExpiresAt: snap.ExpiresAt, EntriesUnknown: true,
 	}
 	h.finishJobArchive(job)
 	return true, nil
@@ -393,6 +400,18 @@ func (h *Handler) recoverJobArchive(ctx context.Context, job *agentstore.Sandbox
 func (h *Handler) finishJobArchive(job *agentstore.SandboxJob) {
 	finishJobPhase(job, api.SandboxJobSucceeded, h.now())
 	h.finishJob(job, jobCommandOutcome(job), nil)
+}
+
+// ArchiveRequestUnsent reports failures that confirm the persist request
+// cannot have started an archive at the other end.
+func ArchiveRequestUnsent(err error) bool {
+	var op *net.OpError
+	if errors.As(err, &op) && op.Op == "dial" {
+		return true
+	}
+	// Older private control listeners return a plain mux 404.
+	var problem *api.APIError
+	return errors.As(err, &problem) && problem.Problem.Status == http.StatusNotFound && problem.Problem.Code == "http_error"
 }
 
 func (h *Handler) persistJobWorkspace(ctx context.Context, sandboxID, token, directory, attemptID string) (api.PersistSandboxWorkspaceResponse, error) {

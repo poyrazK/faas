@@ -29,10 +29,12 @@ type WorkspaceCaptureStore interface {
 }
 
 type workspaceCaptureReceipt struct {
-	Request         api.SandboxJobWorkspaceRerunRequest
-	SnapshotID      string
-	AttemptID       string
-	StartSnapshotID string
+	Request          api.SandboxJobWorkspaceRerunRequest
+	SnapshotID       string
+	AttemptID        string
+	StartSnapshotID  string
+	Checkout         *api.SandboxCheckout
+	CheckoutRecorded bool
 }
 
 func workspaceCaptureKey(origin, key string) string {
@@ -130,14 +132,13 @@ func (h *Handler) captureJobWorkspace(r *http.Request, acct state.Account, origi
 
 	// Validate and record the attempt before dispatching any write. A new
 	// request can recover the agentd snapshot by its predetermined ID.
-	startSnapshotID, err := h.prepareWorkspaceCapture(r.WithContext(ctx), acct, origin, req)
-	if err != nil {
+	attempt := uuid.NewString()
+	receipt := workspaceCaptureReceipt{Request: req, AttemptID: attempt,
+		SnapshotID: sandboxproto.JobArchiveSnapshotID(req.SandboxID, attempt)}
+	if err := h.prepareWorkspaceCapture(r.WithContext(ctx), acct, origin, &receipt); err != nil {
 		h.releaseWorkspaceCapture(ctx, acct.ID, captureKey)
 		return "", err
 	}
-	attempt := uuid.NewString()
-	receipt := workspaceCaptureReceipt{Request: req, AttemptID: attempt, StartSnapshotID: startSnapshotID,
-		SnapshotID: sandboxproto.JobArchiveSnapshotID(req.SandboxID, attempt)}
 	body, err := json.Marshal(receipt)
 	if err == nil {
 		err = h.WorkspaceCaptures.PutIdempotent(ctx, acct.ID, captureKey, http.StatusAccepted, body)
@@ -156,20 +157,32 @@ func (h *Handler) releaseWorkspaceCapture(ctx context.Context, account, key stri
 	_ = h.WorkspaceCaptures.ReleaseIdempotent(save, account, key)
 }
 
-func (h *Handler) prepareWorkspaceCapture(r *http.Request, acct state.Account, origin string, req api.SandboxJobWorkspaceRerunRequest) (string, error) {
-	original, err := h.Jobs.SandboxJob(r.Context(), acct.ID, origin)
+func (h *Handler) prepareWorkspaceCapture(r *http.Request, acct state.Account, origin string, receipt *workspaceCaptureReceipt) error {
+	ctx := r.Context()
+	original, err := h.Jobs.SandboxJob(ctx, acct.ID, origin)
 	if err != nil {
-		return "", err
+		return err
 	}
-	input, err := workspaceRerunInput(original, req)
+	input, err := workspaceRerunInput(original, receipt.Request)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if prob := h.JobSecrets.bind(r, acct.ID, &input); prob != nil {
-		return "", prob
+		return prob
 	}
-	_, snapshotID, err := h.workspaceCaptureToken(r.Context(), acct, req.SandboxJobWorkspaceSource)
-	return snapshotID, err
+	source := receipt.Request.SandboxJobWorkspaceSource
+	_, receipt.StartSnapshotID, err = h.workspaceCaptureToken(ctx, acct, source)
+	if err != nil {
+		return err
+	}
+	if original.Request.SnapshotID == "" {
+		receipt.Checkout, err = h.workspaceCheckout(ctx, acct.ID, source)
+		if err != nil {
+			return err
+		}
+		receipt.CheckoutRecorded = true
+	}
+	return nil
 }
 
 func (h *Handler) workspaceCaptureToken(ctx context.Context, acct state.Account, source api.SandboxJobWorkspaceSource) (token, snapshotID string, err error) {
@@ -267,7 +280,10 @@ func (h *Handler) submitWorkspaceRerun(r *http.Request, acct state.Account, orig
 	}
 	input.SnapshotID = receipt.SnapshotID
 	input.WorkspaceStartSnapshotID = receipt.StartSnapshotID
-	if original.Request.SnapshotID == "" {
+	input.WorkspaceCheckout = receipt.Checkout
+	if original.Request.SnapshotID == "" && !receipt.CheckoutRecorded {
+		// Receipts written before checkout provenance was pinned can still
+		// use the checkout receipt while it is available.
 		input.WorkspaceCheckout, err = h.workspaceCheckout(r.Context(), acct.ID, receipt.Request.SandboxJobWorkspaceSource)
 		if err != nil {
 			return job, err
@@ -276,8 +292,7 @@ func (h *Handler) submitWorkspaceRerun(r *http.Request, acct state.Account, orig
 	return h.admitJob(r, acct, key, input)
 }
 
-// workspaceCheckout pins checkout provenance in the rerun receipt so patch
-// export remains valid after the interactive session and its receipt expire.
+// workspaceCheckout loads provenance for the exact captured session and directory.
 func (h *Handler) workspaceCheckout(ctx context.Context, account string, source api.SandboxJobWorkspaceSource) (*api.SandboxCheckout, error) {
 	status, body, err := h.WorkspaceCaptures.GetIdempotent(ctx, account, workspaceCheckoutKey(source))
 	if errors.Is(err, state.ErrNotFound) {
