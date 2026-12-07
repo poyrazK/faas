@@ -142,7 +142,7 @@ func TestApplyRebuildReadsAcceptedReceiptWithoutWriting(t *testing.T) {
 			return testResponse(string(body), "application/json"), nil
 		})
 	})
-	got, err := Apply(t.Context(), client, originalID, rebuildID)
+	got, err := Apply(t.Context(), client, strings.ReplaceAll(originalID, "-", ""), strings.ReplaceAll(rebuildID, "-", ""))
 	if err != nil || got.DeploymentID != builtID || got.BuildID != buildID || reads != 1 || writes != 0 {
 		t.Fatalf("resume lost or reapplied the accepted rebuild: %+v, reads %d, writes %d, error %v", got, reads, writes, err)
 	}

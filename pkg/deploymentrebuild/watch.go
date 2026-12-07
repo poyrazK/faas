@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apihostingreceipt"
 	"github.com/onebox-faas/faas/pkg/previewrepro"
@@ -130,7 +132,7 @@ func Read(ctx context.Context, client *api.Client, appID, originalID, rebuildID,
 }
 
 func matchesReceipt(receipt api.DeploymentRebuild, originalID, rebuildID string, previous *Watch) bool {
-	if receipt.ID != rebuildID || receipt.OriginalDeploymentID != originalID || !api.ValidAppSlug(receipt.App) ||
+	if !sameReleaseID(receipt.ID, rebuildID) || !sameReleaseID(receipt.OriginalDeploymentID, originalID) || !api.ValidAppSlug(receipt.App) ||
 		!api.ValidSourceConfigurationCommit(receipt.CommitSHA) || !api.ValidDeploymentRebuildCache(receipt.CacheMode) {
 		return false
 	}
@@ -141,13 +143,22 @@ func matchesReceipt(receipt api.DeploymentRebuild, originalID, rebuildID string,
 	}
 	switch receipt.Status {
 	case "accepted":
-		return api.ValidDeploymentResponseCheckID(receipt.DeploymentID) && receipt.DeploymentID != originalID &&
+		return api.ValidDeploymentResponseCheckID(receipt.DeploymentID) && !sameReleaseID(receipt.DeploymentID, originalID) &&
 			api.ValidDeploymentResponseCheckID(receipt.BuildID)
 	case "planned", "submitting", "resume_available", "expired":
 		return receipt.BuildID == ""
 	default:
 		return false
 	}
+}
+
+func sameReleaseID(a, b string) bool {
+	if a == b {
+		return true
+	}
+	left, leftErr := uuid.Parse(a)
+	right, rightErr := uuid.Parse(b)
+	return leftErr == nil && rightErr == nil && left == right
 }
 
 func matchesDeployment(d api.DeploymentResponse, stage state.StageState, receipt api.DeploymentRebuild, appID string) bool {
