@@ -473,6 +473,14 @@ func TestSandboxJobCancellationWinsBeforeCompletionCheckpoint(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if f.store.sessions[0].CloseRequestedAt == nil {
+		t.Fatal("cancellation did not request sandbox teardown")
+	}
+	// The sandbox agent completes teardown before the worker publishes the result.
+	f.store.sessions[0].State = agentstore.SandboxClosed
+	if err := f.h.ProcessJob(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	job, err := jobs.SandboxJob(t.Context(), account, jobID)
 	if err != nil || job.State != api.SandboxJobCancelled || f.store.sessions[0].State != agentstore.SandboxClosed {
 		t.Fatalf("job = %+v, %v", job, err)
