@@ -159562,7 +159562,7 @@ components:
           maxLength: 63
           description: Compound-rule environment selector; leave empty to evaluate every issue environment.
         minimum_events: { type: integer, format: int64, minimum: 1, maximum: 100000 }
-        minimum_customers: { type: integer, format: int64, minimum: 1, maximum: 10000 }
+        minimum_customers: { type: integer, format: int64, minimum: 0, maximum: 10000 }
         window_seconds: { type: integer, format: int64, minimum: 60, maximum: 86400 }
         cooldown_seconds: { type: integer, format: int64, minimum: 60, maximum: 604800 }
     IssueCompoundAlertPolicy:

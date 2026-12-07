@@ -12519,9 +12519,20 @@ FROM orgs WHERE id = sqlc.arg(org_id) FOR SHARE;
 -- name: IssueDeploymentScope :one
 SELECT d.id, d.commit_sha, d.image_digest, d.created_at FROM deployments d JOIN apps a ON a.id = d.app_id
 WHERE d.id = sqlc.arg(deployment_id) AND d.app_id = sqlc.arg(app_id) AND a.account_id = sqlc.arg(account_id)
-AND (sqlc.arg(environment)::text = 'application' OR EXISTS (
+AND (sqlc.arg(environment)::text = 'application' OR d.scope = sqlc.arg(environment)::text OR EXISTS (
  SELECT 1 FROM project_release_members rm JOIN project_release_sets rs ON rs.id = rm.release_id
  WHERE rm.app_id = a.id AND rm.deployment_id = d.id AND rs.environment_slug = sqlc.arg(environment)::text AND rs.account_id = a.account_id));
+-- name: IssueRolledBack :one
+-- A deployment older than an issue's fix that serves again while the fix no
+-- longer does: the fix was rolled back, so the failure has regressed.
+-- Only within the fix's own scope: a live deployment of another stage is
+-- not a rollback of this one.
+SELECT EXISTS (SELECT 1 FROM deployments d JOIN deployments f ON f.app_id = d.app_id
+ WHERE d.id = sqlc.arg(deployment_id) AND f.id = sqlc.arg(fixed_deployment_id)
+ AND d.scope IS NOT DISTINCT FROM f.scope
+ -- superseded: the fix served and was replaced. A fix still building or
+ -- staged has not shipped, so an older live release is not a rollback.
+ AND d.status = 'live' AND f.status = 'superseded')::bool;
 -- name: IssueFindGroup :one
 SELECT * FROM app_issues WHERE app_id = sqlc.arg(app_id) AND environment = sqlc.arg(environment)
 AND grouping_version = sqlc.arg(grouping_version) AND fingerprint = sqlc.arg(fingerprint) FOR UPDATE;
@@ -12617,6 +12628,37 @@ FROM impact_events e LEFT JOIN linked_customers l ON l.issue_id=e.issue_id AND l
 GROUP BY e.issue_id;
 -- name: IssueCount :one
 SELECT count(*) FROM app_issues WHERE app_id = sqlc.arg(app_id);
+-- name: IssueCountActive :one
+-- Issues that count against the plan cap: open ones and any that still
+-- hold retained evidence. Resolved or ignored groups whose events aged out
+-- stay for regression matching but no longer use the cap.
+SELECT count(*) FROM app_issues i WHERE i.app_id = sqlc.arg(app_id)
+AND (i.state = 'open' OR EXISTS (SELECT 1 FROM issue_events e WHERE e.issue_id = i.id));
+-- name: IssuePruneStaleGroup :execrows
+-- Bounds app_issues rows: drops the least recently seen closed group that
+-- has no retained events, no grouping links, no split branches or rules, no
+-- tracker links or ticket receipts, and is not still ignored (an active or
+-- indefinite ignore is a decision the next occurrence must find).
+DELETE FROM app_issues d WHERE d.id = (
+ SELECT i.id FROM app_issues i
+ WHERE i.app_id = sqlc.arg(app_id) AND i.state <> 'open'
+ AND NOT (i.state = 'ignored' AND (i.ignored_until IS NULL OR i.ignored_until > now()))
+ AND NOT EXISTS (SELECT 1 FROM issue_events e WHERE e.issue_id = i.id OR e.original_issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM issue_tracker_links t WHERE t.issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM issue_split_rules sr WHERE sr.source_issue_id = i.id OR sr.target_issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM issue_group_links l WHERE l.issue_id = i.id OR l.canonical_issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM app_issues s WHERE s.split_source_issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM native_issue_ticket_receipts r WHERE r.issue_id = i.id)
+ ORDER BY i.last_seen_at LIMIT 1 FOR UPDATE SKIP LOCKED);
+-- name: IssueEvictOldestEvents :execrows
+-- At the retained-events cap the oldest evidence makes room for new events,
+-- so a noisy issue can never stop the app from recording new failures.
+WITH oldest AS (
+ SELECT e.app_id,e.deployment_id,e.event_id FROM issue_events e
+ WHERE e.app_id=sqlc.arg(app_id)
+ ORDER BY e.received_at LIMIT sqlc.arg(batch_limit) FOR UPDATE OF e SKIP LOCKED
+)
+DELETE FROM issue_events e USING oldest x WHERE e.app_id=x.app_id AND e.deployment_id=x.deployment_id AND e.event_id=x.event_id;
 -- name: IssueCountEvents :one
 SELECT count(*) FROM issue_events WHERE app_id = sqlc.arg(app_id);
 -- name: IssueCountRecentEvents :one
@@ -32908,3 +32950,12 @@ SELECT count(*)::bigint FROM invocations
    AND state IN ('failed', 'dead_letter')
    AND coalesce(completed_at, created_at) >= sqlc.arg(since)::timestamptz
    AND (sqlc.narg(source)::text IS NULL OR source = sqlc.narg(source)::text);
+
+-- name: IssueAlertEnvironments :many
+-- The environments an app's issues can be filed under besides "application":
+-- its project release environments, its stage deployment scopes, and any
+-- environment an issue already carries (Issues hunt r143).
+SELECT rs.environment_slug::text AS environment FROM project_release_members rm
+ JOIN project_release_sets rs ON rs.id = rm.release_id WHERE rm.app_id = sqlc.arg(app_id)
+UNION SELECT d.scope::text FROM deployments d WHERE d.app_id = sqlc.arg(app_id) AND d.scope NOT IN ('', 'production', 'default')
+UNION SELECT i.environment::text FROM app_issues i WHERE i.app_id = sqlc.arg(app_id);

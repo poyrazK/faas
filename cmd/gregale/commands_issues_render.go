@@ -19,7 +19,11 @@ func renderIssueDetail(w io.Writer, d api.IssueDetail) {
 	_, _ = fmt.Fprintf(w, "  Events:      %d, %d regressions\n", i.EventCount, i.RegressionCount)
 	_, _ = fmt.Fprintf(w, "  Seen:        %s to %s\n", i.FirstSeenAt.UTC().Format(time.RFC3339), i.LastSeenAt.UTC().Format(time.RFC3339))
 	if i.Impact24h != nil {
-		_, _ = fmt.Fprintf(w, "  Customers:   %d identified in 24h\n", i.Impact24h.IdentifiedCustomers)
+		if count := issueCustomerCount(*i.Impact24h); count == "unavailable" {
+			_, _ = fmt.Fprintln(w, "  Customers:   attribution unavailable (no verified API consumers or tenants; https://gregale.dev/docs/issues#customer-impact)")
+		} else {
+			_, _ = fmt.Fprintf(w, "  Customers:   %s identified in 24h\n", count)
+		}
 	}
 	if len(d.Events) > 0 {
 		e := d.Events[0]
@@ -32,6 +36,17 @@ func renderIssueDetail(w io.Writer, d api.IssueDetail) {
 			if line != "" {
 				_, _ = fmt.Fprintf(w, "    %s\n", terminalSafe(line))
 			}
+		}
+		// r144: the cause chain was only visible with --json.
+		for _, cause := range e.Causes {
+			_, _ = fmt.Fprintf(w, "  Caused by %s: %s\n", terminalSafe(cause.ExceptionType), terminalSafe(cause.Message))
+			if len(cause.Frames) > 0 {
+				f := cause.Frames[0]
+				_, _ = fmt.Fprintf(w, "    at %s (%s:%d)\n", terminalSafe(f.Function), terminalSafe(f.File), f.Line)
+			}
+		}
+		if e.CausesIncomplete {
+			_, _ = fmt.Fprintln(w, "  (cause chain truncated)")
 		}
 	}
 	if len(d.Releases) > 0 {

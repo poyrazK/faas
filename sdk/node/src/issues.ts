@@ -2,6 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { registerIssueSourceMaps, type IssueSourceMap } from './issue-source-maps.js';
 import { loadIssueSourceMapManifest, type IssueSourceMapManifestOptions } from './issue-source-map-manifest.js';
 import { issueContextLimits, issueTagKeys, type IssueBreadcrumbEntry } from './issue-context.js';
+import { BindingTokenSource } from './workload-bindings.js';
+
+/** Workload-identity audience for exception reports (ADR-20261206120000). */
+export const ISSUES_AUDIENCE = 'gregale:issues';
 export type { IssueSourceMap } from './issue-source-maps.js';
 
 export interface IssueContext {
@@ -22,7 +26,15 @@ export interface IssueContext {
 export interface IssueReporterOptions {
   baseURL: string;
   app: string;
-  token: string;
+  /**
+   * A g_issue_ ingest token, for reporters outside Gregale. Defaults to
+   * GREGALE_ISSUE_TOKEN; without either, a reporter inside a Gregale VM
+   * authenticates with the instance's gregale:issues workload token, which
+   * names the running deployment and needs no rotation.
+   */
+  token?: string;
+  /** Loopback token endpoint; defaults to FAAS_WORKLOAD_IDENTITY_ENDPOINT. */
+  identityEndpoint?: string;
   maxQueue?: number;
   timeoutMs?: number;
   fetch?: typeof globalThis.fetch;
@@ -76,14 +88,20 @@ interface FailureEvent extends IssueContext {
   frame_order?: 'newest-first';
 }
 
-/** Captures exceptions independently of trace sampling. The credential must
- * be a deployment-bound issue ingest token, never an owner API key. */
+/** Captures exceptions independently of trace sampling. The credential is a
+ * deployment-bound issue ingest token or, inside a Gregale VM, the instance's
+ * workload identity; never an owner API key. */
 export function createIssueReporter(options: IssueReporterOptions) {
   const base = new URL(options.baseURL);
   if (!['https:', 'http:'].includes(base.protocol) || base.username || base.password || base.search || base.hash) {
     throw new Error('Issue baseURL must be an HTTP(S) origin without credentials');
   }
-  if (!options.token.startsWith('g_issue_')) throw new Error('A Gregale issue ingest token is required');
+  // An empty token means "none", as in the Python and Go reporters.
+  const staticToken = options.token || process.env.GREGALE_ISSUE_TOKEN || undefined;
+  if (staticToken !== undefined && !staticToken.startsWith('g_issue_')) throw new Error('A Gregale issue ingest token is required');
+  const workloadTokens = staticToken === undefined
+    ? new BindingTokenSource({ identityEndpoint: options.identityEndpoint, audience: ISSUES_AUDIENCE, fetch: options.fetch })
+    : undefined;
   if (options.groupingStrategy !== undefined && !['legacy', 'failure-site-v1', 'cause-chain-v1'].includes(options.groupingStrategy)) {
     throw new Error('Invalid issue grouping strategy');
   }
@@ -102,7 +120,6 @@ export function createIssueReporter(options: IssueReporterOptions) {
   const sourceMaps = registerIssueSourceMaps(options.sourceMapManifest === undefined
     ? options.sourceMaps : loadIssueSourceMapManifest(options.sourceMapManifest));
   const groupingStrategy = options.groupingStrategy;
-  const token = options.token;
   const endpoint = new URL(`/v1/apps/${encodeURIComponent(options.app)}/issue-events`, base);
   if (options.maxQueue !== undefined && !Number.isFinite(options.maxQueue)) throw new Error('Invalid issue queue size');
   if (options.timeoutMs !== undefined && !Number.isFinite(options.timeoutMs)) throw new Error('Invalid issue timeout');
@@ -225,6 +242,7 @@ export function createIssueReporter(options: IssueReporterOptions) {
     return event.event_id;
   }
   async function deliver(): Promise<boolean> {
+    let refreshedAfter401 = false;
     while (queue.length) {
       if (Date.now() >= closeDeadline) return false;
       if (Date.now() < retryNotBefore) return false;
@@ -233,11 +251,17 @@ export function createIssueReporter(options: IssueReporterOptions) {
       const controller = new AbortController();
       inFlight = controller;
       try {
+        const token = staticToken ?? await workloadTokens!.get(controller.signal);
         response = await fetchImpl(endpoint, { method: 'POST', redirect: 'error', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(timeout)]),
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(event) });
       } catch { retryNotBefore = Date.now() + 1000; return false; }
       finally { if (inFlight === controller) inFlight = undefined; }
-      if (response.status === 202) { queue.shift(); accepted++; }
+      if (response.status === 202) { queue.shift(); accepted++; refreshedAfter401 = false; }
+      else if (response.status === 401 && workloadTokens && !refreshedAfter401) {
+        // A workload token can lapse between fetch and use: retry the event
+        // once with a fresh token before treating the refusal as final.
+        workloadTokens.invalidate(); refreshedAfter401 = true; continue;
+      }
       else if (response.status === 429 || (response.status === 503 && response.headers.has('Retry-After'))) {
         const header = response.headers.get('Retry-After');
         const seconds = header && /^\d+$/.test(header) ? Number(header) : NaN;
@@ -247,7 +271,7 @@ export function createIssueReporter(options: IssueReporterOptions) {
         return false;
       }
       else if (response.status >= 500) { retryNotBefore = Date.now() + 1000; return false; }
-      else { queue.shift(); dropped++; }
+      else { queue.shift(); dropped++; refreshedAfter401 = false; }
     }
     return dropped === 0;
   }

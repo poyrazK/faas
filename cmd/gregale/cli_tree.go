@@ -527,6 +527,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"debug issue releases compare", "issues compare-releases"},
 	{"debug issue token create", "issues create-token"},
 	{"debug issue token revoke", "issues revoke-token"},
+	{"debug issue token list", "issues tokens"},
 	{"edge rule waf review", "edge-rules waf-review"},
 	{"environment release-sets stage cancel", "projects environments release-sets cancel-stage"},
 	{"environment release-sets deactivation prepare", "projects environments release-sets prepare-deactivation"},
@@ -719,6 +720,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"debug issue impact-alert set", "issues impact-alert"},
 	{"debug issue ownership-rule get", "issues ownership-rules"},
 	{"debug issue ownership-rule set", "issues ownership-rules"},
+	{"debug issue frequency get", "issues frequency-alerts"},
+	{"debug issue frequency set", "issues frequency-alerts"},
 	// These three take their mode as their first word; each tree verb runs
 	// one mode (CLI audit 2026-10-31: `lifecycle-alert get save` saved).
 	{"debug issue lifecycle-alert", "issues lifecycle-alerts"},
