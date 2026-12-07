@@ -23,6 +23,7 @@ type bucketSyncRestoreSpaceReservations struct {
 
 type bucketSyncRestoreSpaceWait struct {
 	released <-chan struct{}
+	prepared *bucketSyncPullPreparation
 }
 
 func (bucketSyncRestoreSpaceWait) Error() string {

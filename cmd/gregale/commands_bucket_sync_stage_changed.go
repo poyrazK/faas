@@ -11,7 +11,7 @@ import (
 
 const bucketSyncCandidateStaged = "staged"
 
-func applyBucketSyncStageChangedEntry(ctx context.Context, c bucketTransferClient, source, target *os.Root, plan bucketSyncPlan, entry bucketSyncEntry, checkpoint string, saved bucketSyncEntryCheckpoint, checksum string, budget *bucketSyncStagingBudget, progress *bucketSyncFileProgress) (bucketSyncApplyResult, error) {
+func applyBucketSyncStageChangedEntry(ctx context.Context, c bucketTransferClient, source, target *os.Root, plan bucketSyncPlan, entry bucketSyncEntry, checkpoint string, saved bucketSyncEntryCheckpoint, checksum string, budget *bucketSyncStagingBudget, prepared *bucketSyncPullPreparation, progress *bucketSyncFileProgress) (bucketSyncApplyResult, error) {
 	result := bucketSyncApplyResult{Key: entry.Key, Path: entry.Path, Action: entry.Action, Version: entry.Remote.VersionID}
 	if err := ctx.Err(); err != nil {
 		result.Status, result.Detail = "not_attempted", err.Error()
@@ -53,7 +53,7 @@ func applyBucketSyncStageChangedEntry(ctx context.Context, c bucketTransferClien
 	if !candidatePresent {
 		saved.prepareReceiptDownload(checksum)
 	}
-	result, err = applyBucketSyncPullEntry(ctx, c, target, plan, entry, checkpoint, saved, bucketSyncApplyOptions{}, budget, progress)
+	result, err = applyBucketSyncPullEntry(ctx, c, target, plan, entry, checkpoint, saved, bucketSyncApplyOptions{}, budget, prepared, progress)
 	if err == nil && result.Status == "completed" {
 		result.Status, result.Detail = bucketSyncCandidateStaged, "verified recovery candidate"
 	}

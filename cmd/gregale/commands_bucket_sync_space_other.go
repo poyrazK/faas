@@ -14,3 +14,7 @@ func probeBucketSyncFilesystem(*os.Root) (uint64, uint64, error) {
 func estimateBucketSyncReclaimableStage(*os.Root, string) bucketSyncReclaimableStage {
 	return bucketSyncReclaimableStage{}
 }
+
+func sameBucketSyncStage(os.FileInfo, os.FileInfo) bool {
+	return false
+}

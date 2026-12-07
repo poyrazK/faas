@@ -294,6 +294,14 @@ func checkBucketSyncDestination(ctx context.Context, root *os.Root, entry bucket
 	case errors.Is(err, fs.ErrNotExist):
 		if saved.PullSHA256 != "" {
 			checkBucketSyncPublishReady(ctx, root, parent, entry, saved, row)
+		} else if saved.PullStage != "" {
+			_, stageErr := inspectBucketSyncPullStage(parent, saved.PullStage)
+			switch {
+			case errors.Is(stageErr, errBucketSyncPullDestination):
+				row.Status, row.Detail = "local_conflict", "restore stage is not a private regular file"
+			case stageErr != nil && !errors.Is(stageErr, fs.ErrNotExist):
+				row.Status, row.Detail = "local_unreadable", redactErrorText(stageErr.Error())
+			}
 		}
 		return parent, true
 	case err != nil:

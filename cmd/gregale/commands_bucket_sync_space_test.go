@@ -140,12 +140,16 @@ func TestBucketSyncPreflightCreditsDiscardedWholeObjectStage(t *testing.T) {
 		t.Skip("filesystem allocation measurements require Linux or macOS")
 	}
 	const size, available, floor = 64 << 10, 48 << 10, 8 << 10
-	for _, linked := range []bool{false, true} {
-		name := "private stage"
-		if linked {
-			name = "stage with another hard link"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, test := range []struct {
+		name, status                string
+		linked, removed, nonprivate bool
+	}{
+		{name: "private stage", status: "ready"},
+		{name: "stage with another hard link", status: "insufficient_space", linked: true},
+		{name: "stage removed during the free-space sample", status: "insufficient_space", removed: true},
+		{name: "nonprivate restart stage", status: "local_conflict", nonprivate: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
 			dir := t.TempDir()
 			remote := bucketSyncRemoteObject{ETag: `"planned"`, SizeBytes: size}
 			entry := bucketSyncEntry{Key: "file", Path: "file", Action: "would_download", Remote: &remote}
@@ -159,8 +163,13 @@ func TestBucketSyncPreflightCreditsDiscardedWholeObjectStage(t *testing.T) {
 			if err := os.WriteFile(stage, content, 0600); err != nil {
 				t.Fatal(err)
 			}
-			if linked {
+			if test.linked {
 				if err := os.Link(stage, filepath.Join(dir, "other-link")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if test.nonprivate {
+				if err := os.Chmod(stage, 0644); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -171,21 +180,44 @@ func TestBucketSyncPreflightCreditsDiscardedWholeObjectStage(t *testing.T) {
 			client := &bucketSyncSpaceTestClient{objects: map[string]bucketSyncRemoteObject{entry.Key: remote}}
 			report, err := preflightBucketSync(t.Context(), client, plan, bucketSyncPreflightOptions{
 				checkpointDir: checkpoints, minFreeBytes: floor,
-				spaceProbe: func(*os.Root) (uint64, uint64, error) { return 1, available, nil },
+				spaceProbe: func(*os.Root) (uint64, uint64, error) {
+					if test.nonprivate {
+						t.Error("preflight sampled space for a conflicting stage")
+					}
+					if test.removed {
+						// Simulate an external cleanup whose freed bytes are
+						// already reflected in the space sample below.
+						if err := os.Remove(stage); err != nil {
+							t.Fatal(err)
+						}
+					}
+					return 1, available, nil
+				},
 			})
-			if err != nil || len(report.Filesystems) != 1 || len(report.Entries) != 1 {
+			if err != nil || len(report.Entries) != 1 || report.Entries[0].Status != test.status || report.Ready != (test.status == "ready") {
 				t.Fatalf("unexpected preflight report %+v (%v)", report, err)
+			}
+			if test.nonprivate {
+				if len(report.Filesystems) != 0 || len(client.checked) != 0 {
+					t.Fatalf("preflight checked a conflicting stage's filesystem or remote object: %+v", report)
+				}
+				return
+			}
+			if len(report.Filesystems) != 1 {
+				t.Fatalf("unexpected filesystem report %+v", report)
 			}
 			filesystem := report.Filesystems[0]
 			if filesystem.RequiredBytes != size || filesystem.AvailableBytes == nil || *filesystem.AvailableBytes != available {
 				t.Fatalf("unexpected required or measured bytes: %+v", filesystem)
 			}
-			if linked {
-				if report.Ready || filesystem.ReclaimableBytes != 0 || report.Entries[0].Status != "insufficient_space" {
-					t.Fatalf("preflight credited a staged file that would remain linked: %+v", report)
-				}
-			} else if !report.Ready || filesystem.ReclaimableBytes < size+floor-available || report.Entries[0].Status != "ready" {
+			if test.status == "ready" && filesystem.ReclaimableBytes < size+floor-available {
 				t.Fatalf("preflight skipped the space it could reclaim: %+v", report)
+			}
+			if test.status != "ready" && filesystem.ReclaimableBytes != 0 {
+				t.Fatalf("preflight credited a stage that would not free space: %+v", report)
+			}
+			if test.removed {
+				return
 			}
 			if got, err := os.ReadFile(stage); err != nil || !bytes.Equal(got, content) {
 				t.Fatalf("preflight modified the staged file: %v", err)

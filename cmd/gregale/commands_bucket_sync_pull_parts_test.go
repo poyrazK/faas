@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"sync"
@@ -24,6 +25,48 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/objectchecksum"
 )
+
+func TestBucketSyncReusesPreparationOnlyForUnchangedStage(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("stage ownership and change-time checks require Linux or macOS")
+	}
+	const body = "saved part"
+	sum := sha256.Sum256([]byte(body))
+	plan := bucketDownloadPlan{Size: int64(len(body)), Manifest: &api.ObjectMultipartDownloadChecksum{
+		Parts: []api.ObjectMultipartDownloadPart{{PartNumber: 1, SizeBytes: int64(len(body)), ChecksumSHA256: base64.StdEncoding.EncodeToString(sum[:])}},
+	}}
+	file, err := os.CreateTemp(t.TempDir(), "stage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if _, err := file.WriteString(body); err != nil {
+		t.Fatal(err)
+	}
+	const layout = "pinned layout"
+	saved := bucketSyncEntryCheckpoint{PullStage: filepath.Base(file.Name()), PullParts: &bucketSyncPullParts{Completed: []byte{1}}}
+	var progress bucketSyncFileProgress
+	first, err := prepareBucketSyncPullStage(t.Context(), file, saved, plan, layout, nil, &progress)
+	if err != nil || first.confirmed != int64(len(body)) || first.info == nil {
+		t.Fatalf("initial stage verification: %+v (%v)", first, err)
+	}
+	unchanged, err := prepareBucketSyncPullStage(t.Context(), file, saved, plan, layout, first, &progress)
+	if err != nil || unchanged != first {
+		t.Fatalf("unchanged verification was not reused: %+v (%v)", unchanged, err)
+	}
+	// Let filesystems with coarse change times distinguish the two writes.
+	time.Sleep(25 * time.Millisecond)
+	if _, err := file.WriteAt([]byte("x"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(file.Name(), first.info.ModTime(), first.info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := prepareBucketSyncPullStage(t.Context(), file, saved, plan, layout, first, &progress)
+	if err != nil || changed == first || changed.confirmed != 0 || saved.PullParts.Completed[0] != 0 {
+		t.Fatalf("changed stage was not reverified: %+v, marks %v (%v)", changed, saved.PullParts.Completed, err)
+	}
+}
 
 func TestBucketSyncPullResumesWithinPart(t *testing.T) {
 	const mib = 1 << 20

@@ -1,6 +1,10 @@
 package main
 
-import "golang.org/x/sys/unix"
+import (
+	"syscall"
+
+	"golang.org/x/sys/unix"
+)
 
 func bucketSyncFilesystemBlockBytes(space unix.Statfs_t) uint64 {
 	// On Linux the reported block counts use the fragment size when present.
@@ -11,4 +15,8 @@ func bucketSyncFilesystemBlockBytes(space unix.Statfs_t) uint64 {
 		return uint64(space.Bsize)
 	}
 	return 0
+}
+
+func bucketSyncStageChangeTime(stat *syscall.Stat_t) syscall.Timespec {
+	return stat.Ctim
 }

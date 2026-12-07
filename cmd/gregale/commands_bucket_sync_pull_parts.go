@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
+	"os"
 	"slices"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -17,6 +19,18 @@ type bucketSyncPullParts struct {
 	LayoutSHA256 string                             `json:"layout_sha256"`
 	Completed    []byte                             `json:"completed"`
 	Prefixes     map[int32]bucketDownloadPartPrefix `json:"prefixes,omitempty"`
+}
+
+type bucketSyncPullPreparation struct {
+	stage     string
+	plan      bucketDownloadPlan
+	layout    string
+	info      os.FileInfo
+	markers   []byte
+	prefixes  map[int32]bucketDownloadPartPrefix
+	verified  []byte
+	confirmed int64
+	partial   int64
 }
 
 func (p *bucketSyncPullParts) valid() bool {
@@ -74,6 +88,35 @@ func planBucketSyncPullParts(ctx context.Context, c bucketTransferClient, o buck
 	}
 	digest := sha256.Sum256(encoded)
 	return download, hex.EncodeToString(digest[:]), nil
+}
+
+func prepareBucketSyncPullStage(ctx context.Context, file *os.File, saved bucketSyncEntryCheckpoint, plan bucketDownloadPlan, layout string, previous *bucketSyncPullPreparation, progress *bucketSyncFileProgress) (*bucketSyncPullPreparation, error) {
+	before, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	parts := saved.PullParts
+	if previous != nil && sameBucketSyncStage(previous.info, before) &&
+		slices.Equal(previous.markers, parts.Completed) && maps.Equal(previous.prefixes, parts.Prefixes) {
+		copy(parts.Completed, previous.verified)
+		return previous, nil
+	}
+	prepared := &bucketSyncPullPreparation{
+		stage: saved.PullStage, plan: plan, layout: layout,
+		markers: slices.Clone(parts.Completed), prefixes: maps.Clone(parts.Prefixes),
+	}
+	prepared.confirmed, prepared.partial, err = verifyBucketSyncPullParts(ctx, file, plan, parts.Completed, parts.Prefixes, progress)
+	if err != nil {
+		return nil, err
+	}
+	after, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if sameBucketSyncStage(before, after) {
+		prepared.info, prepared.verified = after, slices.Clone(parts.Completed)
+	}
+	return prepared, nil
 }
 
 func verifyBucketSyncPullParts(ctx context.Context, file io.ReaderAt, plan bucketDownloadPlan, markers []byte, prefixes map[int32]bucketDownloadPartPrefix, progress *bucketSyncFileProgress) (completed, partial int64, err error) {

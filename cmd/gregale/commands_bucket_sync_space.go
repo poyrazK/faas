@@ -31,6 +31,8 @@ type bucketSyncSpaceGroup struct {
 }
 
 type bucketSyncReclaimableStage struct {
+	name     string
+	info     os.FileInfo
 	identity [2]uint64
 	bytes    uint64
 }
@@ -68,8 +70,13 @@ func (check *bucketSyncSpaceCheck) add(parent *os.Root, bytes int64, reclaim buc
 		*group.AvailableBytes = available
 	}
 	if err == nil && reclaim.bytes != 0 && !check.credited[reclaim.identity] {
-		check.credited[reclaim.identity] = true
-		group.ReclaimableBytes += min(reclaim.bytes, math.MaxUint64-group.ReclaimableBytes)
+		// The free-space sample may already include a stage removed since
+		// the initial inspection. Credit only a stable stage across both.
+		current := estimateBucketSyncReclaimableStage(parent, reclaim.name)
+		if sameBucketSyncStage(reclaim.info, current.info) {
+			check.credited[reclaim.identity] = true
+			group.ReclaimableBytes += min(reclaim.bytes, current.bytes, math.MaxUint64-group.ReclaimableBytes)
+		}
 	}
 	required := uint64(bytes)
 	if required > math.MaxUint64-group.RequiredBytes {

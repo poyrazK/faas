@@ -64,7 +64,7 @@ func validateBucketSyncPullCheckpoint(saved bucketSyncEntryCheckpoint, entry buc
 	return errors.New("invalid pull checkpoint outcome")
 }
 
-func applyBucketSyncReceiptRepairEntry(ctx context.Context, c bucketTransferClient, root *os.Root, plan bucketSyncPlan, entry bucketSyncEntry, checkpoint string, saved bucketSyncEntryCheckpoint, checksum string, budget *bucketSyncStagingBudget, progress *bucketSyncFileProgress) (bucketSyncApplyResult, error) {
+func applyBucketSyncReceiptRepairEntry(ctx context.Context, c bucketTransferClient, root *os.Root, plan bucketSyncPlan, entry bucketSyncEntry, checkpoint string, saved bucketSyncEntryCheckpoint, checksum string, budget *bucketSyncStagingBudget, prepared *bucketSyncPullPreparation, progress *bucketSyncFileProgress) (bucketSyncApplyResult, error) {
 	result := bucketSyncApplyResult{Key: entry.Key, Path: entry.Path, Action: entry.Action, Version: entry.Remote.VersionID}
 	if err := ctx.Err(); err != nil {
 		result.Status, result.Detail = "not_attempted", err.Error()
@@ -89,7 +89,7 @@ func applyBucketSyncReceiptRepairEntry(ctx context.Context, c bucketTransferClie
 		return result, nil
 	case errors.Is(err, fs.ErrNotExist):
 		saved.prepareReceiptDownload(checksum)
-		return applyBucketSyncPullEntry(ctx, c, root, plan, entry, checkpoint, saved, bucketSyncApplyOptions{}, budget, progress)
+		return applyBucketSyncPullEntry(ctx, c, root, plan, entry, checkpoint, saved, bucketSyncApplyOptions{}, budget, prepared, progress)
 	case errors.Is(err, errBucketSyncSourceChanged), errors.Is(err, errBucketSyncPullDestination):
 		result.Status, result.Detail = "conflict", "local path differs from its restore receipt"
 		return result, nil
@@ -114,7 +114,7 @@ func (saved *bucketSyncEntryCheckpoint) prepareReceiptDownload(checksum string) 
 	}
 }
 
-func applyBucketSyncPullEntry(ctx context.Context, c bucketTransferClient, root *os.Root, plan bucketSyncPlan, entry bucketSyncEntry, checkpoint string, saved bucketSyncEntryCheckpoint, options bucketSyncApplyOptions, budget *bucketSyncStagingBudget, progress *bucketSyncFileProgress) (bucketSyncApplyResult, error) {
+func applyBucketSyncPullEntry(ctx context.Context, c bucketTransferClient, root *os.Root, plan bucketSyncPlan, entry bucketSyncEntry, checkpoint string, saved bucketSyncEntryCheckpoint, options bucketSyncApplyOptions, budget *bucketSyncStagingBudget, prepared *bucketSyncPullPreparation, progress *bucketSyncFileProgress) (bucketSyncApplyResult, error) {
 	result := bucketSyncApplyResult{Key: entry.Key, Path: entry.Path, Action: entry.Action, Version: entry.Remote.VersionID}
 	relativeParent, name := path.Dir(entry.Path), path.Base(entry.Path)
 	if saved.Result.Status == "completed" {
@@ -185,15 +185,13 @@ func applyBucketSyncPullEntry(ctx context.Context, c bucketTransferClient, root 
 	var retained os.FileInfo
 	var removeUnverifiedStage bool
 	if saved.PullStage != "" {
-		info, err := parent.Lstat(saved.PullStage)
+		info, err := inspectBucketSyncPullStage(parent, saved.PullStage)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 			// The staging file never existed or was removed. A fresh read is
 			// safe if the planned destination is still unoccupied.
 		case err != nil:
 			return bucketSyncPullOutcome(saved.Result, err), nil
-		case !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0:
-			return bucketSyncPullOutcome(saved.Result, errBucketSyncPullDestination), nil
 		case saved.PullSHA256 != "":
 			progress.update("verifying", 0)
 			staged := bucketSyncLocalFile{Path: saved.PullStage, SizeBytes: entry.Remote.SizeBytes, SHA256: saved.PullSHA256}
@@ -258,7 +256,14 @@ func applyBucketSyncPullEntry(ctx context.Context, c bucketTransferClient, root 
 	}
 
 	o := bucketTransferOptions{app: plan.App, bucket: plan.Bucket, key: entry.Key, versionID: entry.Remote.VersionID, parallel: 1}
-	download, layout, err := planBucketSyncPullParts(ctx, c, o, entry, progress)
+	var download bucketDownloadPlan
+	var layout string
+	if retained != nil && prepared != nil && prepared.stage == saved.PullStage && saved.PullParts.matches(prepared.layout, prepared.plan) {
+		download, layout = prepared.plan, prepared.layout
+	} else {
+		prepared = nil
+		download, layout, err = planBucketSyncPullParts(ctx, c, o, entry, progress)
+	}
 	if err != nil {
 		if retained == nil {
 			return saveBucketSyncPullOutcome(checkpoint, result, saved.PullRepairSHA256, err)
@@ -295,11 +300,14 @@ func applyBucketSyncPullEntry(ctx context.Context, c bucketTransferClient, root 
 				return bucketSyncPullOutcome(saved.Result, err), nil
 			}
 			// Only verified data in the open stage can reduce its reservation.
-			var prefixes map[int32]bucketDownloadPartPrefix
 			if budget != nil && budget.restoreSpace != nil {
-				prefixes = saved.PullParts.Prefixes
+				prepared, verifyErr = prepareBucketSyncPullStage(ctx, file, saved, download, layout, prepared, progress)
+				if verifyErr == nil {
+					confirmed, partial = prepared.confirmed, prepared.partial
+				}
+			} else {
+				confirmed, partial, verifyErr = verifyBucketSyncPullParts(ctx, file, download, saved.PullParts.Completed, nil, progress)
 			}
-			confirmed, partial, verifyErr = verifyBucketSyncPullParts(ctx, file, download, saved.PullParts.Completed, prefixes, progress)
 		}
 		if verifyErr != nil {
 			if isBucketSyncPullSpaceError(verifyErr) {
@@ -312,6 +320,11 @@ func applyBucketSyncPullEntry(ctx context.Context, c bucketTransferClient, root 
 		var deferred bucketSyncApplyResult
 		releaseSpace, deferred, spaceErr = reserveBucketSyncPullSpace(ctx, budget, parent, entry.Remote.SizeBytes-confirmed-partial, result, saved.Result)
 		if releaseSpace == nil {
+			var wait bucketSyncRestoreSpaceWait
+			if errors.As(spaceErr, &wait) {
+				wait.prepared = prepared
+				spaceErr = wait
+			}
 			return deferred, spaceErr
 		}
 	}
@@ -434,6 +447,17 @@ func reserveBucketSyncPullSpace(ctx context.Context, budget *bucketSyncStagingBu
 	}
 	// Keep any staged data and its durable checkpoint available for resume.
 	return nil, result, nil
+}
+
+func inspectBucketSyncPullStage(parent *os.Root, stage string) (os.FileInfo, error) {
+	info, err := parent.Lstat(stage)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+		return nil, errBucketSyncPullDestination
+	}
+	return info, nil
 }
 
 func openBucketSyncRetainedStage(parent *os.Root, stage string, expected os.FileInfo, mode int) (*os.File, error) {

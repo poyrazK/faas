@@ -34,8 +34,8 @@ func probeBucketSyncFilesystem(parent *os.Root) (device uint64, available uint64
 }
 
 func estimateBucketSyncReclaimableStage(parent *os.Root, stage string) bucketSyncReclaimableStage {
-	info, err := parent.Lstat(stage)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+	info, err := inspectBucketSyncPullStage(parent, stage)
+	if err != nil {
 		return bucketSyncReclaimableStage{}
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
@@ -43,7 +43,18 @@ func estimateBucketSyncReclaimableStage(parent *os.Root, stage string) bucketSyn
 		return bucketSyncReclaimableStage{}
 	}
 	return bucketSyncReclaimableStage{
+		name: stage, info: info,
 		identity: [2]uint64{uint64(stat.Dev), uint64(stat.Ino)},
 		bytes:    uint64(stat.Blocks) * 512,
 	}
+}
+
+func sameBucketSyncStage(before, after os.FileInfo) bool {
+	if before == nil || after == nil || !os.SameFile(before, after) ||
+		before.Size() != after.Size() || before.Mode() != after.Mode() || !before.ModTime().Equal(after.ModTime()) {
+		return false
+	}
+	a, aOK := before.Sys().(*syscall.Stat_t)
+	b, bOK := after.Sys().(*syscall.Stat_t)
+	return aOK && bOK && a.Nlink == b.Nlink && bucketSyncStageChangeTime(a) == bucketSyncStageChangeTime(b)
 }

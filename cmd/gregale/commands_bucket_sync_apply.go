@@ -271,7 +271,7 @@ func applyBucketSync(ctx context.Context, c bucketSyncApplyClient, plan bucketSy
 	applyEntry := func(ctx context.Context, job *bucketSyncApplyJob) error {
 		entry := plan.Entries[job.index]
 		path := bucketSyncEntryCheckpointPath(dir, job.index)
-		result, err := applyBucketSyncCheckpointedEntry(ctx, c, root, source, plan, entry, path, options, budget, &job.progress)
+		result, err := applyBucketSyncCheckpointedEntry(ctx, c, root, source, plan, entry, path, options, budget, job.prepared, &job.progress)
 		if err != nil {
 			return fmt.Errorf("checkpoint %q: %w", entry.Key, err)
 		}
@@ -317,6 +317,7 @@ func applyBucketSync(ctx context.Context, c bucketSyncApplyClient, plan bucketSy
 type bucketSyncApplyJob struct {
 	index    int
 	progress bucketSyncFileProgress
+	prepared *bucketSyncPullPreparation
 }
 
 func runBucketSyncRestoreQueue(ctx context.Context, parallel int, queued []bucketSyncApplyJob, wake <-chan struct{}, apply func(context.Context, *bucketSyncApplyJob) error) error {
@@ -361,6 +362,7 @@ func runBucketSyncRestoreQueue(ctx context.Context, parallel int, queued []bucke
 			switch {
 			case errors.As(outcome.err, &wait):
 				outcome.job.progress.update("waiting_for_staging", 0)
+				outcome.job.prepared = wait.prepared
 				waiting[wait.released] = append(waiting[wait.released], outcome.job)
 			case outcome.err != nil && firstErr == nil:
 				firstErr = outcome.err
@@ -371,19 +373,19 @@ func runBucketSyncRestoreQueue(ctx context.Context, parallel int, queued []bucke
 	return firstErr
 }
 
-func applyBucketSyncCheckpointedEntry(ctx context.Context, c bucketSyncApplyClient, root, source *os.Root, plan bucketSyncPlan, entry bucketSyncEntry, path string, options bucketSyncApplyOptions, budget *bucketSyncStagingBudget, progress *bucketSyncFileProgress) (bucketSyncApplyResult, error) {
+func applyBucketSyncCheckpointedEntry(ctx context.Context, c bucketSyncApplyClient, root, source *os.Root, plan bucketSyncPlan, entry bucketSyncEntry, path string, options bucketSyncApplyOptions, budget *bucketSyncStagingBudget, prepared *bucketSyncPullPreparation, progress *bucketSyncFileProgress) (bucketSyncApplyResult, error) {
 	saved, err := loadBucketSyncEntryCheckpoint(path, entry)
 	if err != nil {
 		return bucketSyncApplyResult{}, err
 	}
 	if entry.Action == "would_download" {
 		if options.candidateDirectory != "" {
-			return applyBucketSyncStageChangedEntry(ctx, c, source, root, plan, entry, path, saved, options.receiptChecksums[entry.Path], budget, progress)
+			return applyBucketSyncStageChangedEntry(ctx, c, source, root, plan, entry, path, saved, options.receiptChecksums[entry.Path], budget, prepared, progress)
 		}
 		if options.receiptChecksums != nil {
-			return applyBucketSyncReceiptRepairEntry(ctx, c, root, plan, entry, path, saved, options.receiptChecksums[entry.Path], budget, progress)
+			return applyBucketSyncReceiptRepairEntry(ctx, c, root, plan, entry, path, saved, options.receiptChecksums[entry.Path], budget, prepared, progress)
 		}
-		return applyBucketSyncPullEntry(ctx, c, root, plan, entry, path, saved, options, budget, progress)
+		return applyBucketSyncPullEntry(ctx, c, root, plan, entry, path, saved, options, budget, prepared, progress)
 	}
 	if saved.Result.Status == "completed" || saved.Result.Status == "conflict" || ctx.Err() != nil && saved.Result.Status != "" {
 		return saved.Result, nil
