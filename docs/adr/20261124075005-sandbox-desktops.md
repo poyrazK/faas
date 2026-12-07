@@ -462,3 +462,12 @@ Owner decision, 2026-12-06: wake the action path with Postgres notifications ins
 3. **Nudges, not delivery.** The sandbox_actions rows stay the truth. A lost notification is caught by the polls, which stay as they are: agentd's ActionTick and apid's 250 ms loop. agentd listens for `sandbox_action_created` on the same subscription as `sandbox_session_request`, so it parks one LISTEN connection for both even with the notify hub off (`FAAS_DB_NOTIFY_HUB=0`). With the hub on, every subscription shares the daemon's one connection.
 4. **Rollout.** Either side can go first: an apid without the notifications leaves agentd on its tick, and an agentd without them leaves apid on its loop.
 5. **Measured** on metal, two runs each, before and after: pickup 8–99 ms → 1–2 ms, deliver 7–242 ms → 4–8 ms. Wall time per action: type 0.46–0.92 s → 0.31–0.46 s, triple click 0.76 → 0.61 s, tree 0.31–0.61 → 0.31 s, screenshot 0.16–0.31 → 0.16 s. The run phase (schedd, vmmd and the guest) is unchanged.
+
+## Amendment 21 (2026-12-07): a queued session is claimed on a notification
+
+Owner decision, 2026-12-07: make opening a desktop faster, starting with agentd's claim. agentd looks for sessions to claim every `PollInterval` (1 s by default), so a new or resumed session waited about half a second, up to a whole one, before any replica picked it up.
+
+1. **The notification.** A trigger on `sandbox_sessions` sends `sandbox_session_claimable` (no payload) when a row is inserted or its `state` or `resume_requested_at` changes and it is then claimable: `queued`, or `paused` with a resume asked for. pg_notify folds identical notifications within a transaction, so a batch open sends one.
+2. **The wake.** agentd listens on the same subscription as `sandbox_session_request` and `sandbox_action_created` (amendment 20), so it parks no extra connection. A notification ends the claim loop's wait at once; several during one pass leave one wake behind them. Every replica wakes and races for the row with `FOR UPDATE SKIP LOCKED`, as the poll already does.
+3. **Nudges, not delivery.** The poll stays as the fallback for a lost notification or a session that becomes claimable another way.
+4. **Rollout.** The migration is expand-only and first; an agentd without the listener ignores the notification and keeps polling.

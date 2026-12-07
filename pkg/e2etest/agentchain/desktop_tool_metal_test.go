@@ -274,6 +274,12 @@ func TestMetalAgentDesktopTool(t *testing.T) {
 		"FAAS_SCHEDD_AGENT_RUNS=1", "FAAS_SCHEDD_AGENT_RUN_NODES=default-local", "FAAS_VMMD_AGENT_RUNS=1",
 		"FAAS_SCHEDD_SANDBOXES=1", "FAAS_SCHEDD_SANDBOX_BASES=desktop", "FAAS_SCHEDD_SANDBOX_BASE_NODES=default-local",
 		"FAAS_AGENTD_SANDBOXES=1", "FAAS_SANDBOX_DESKTOP_BASE=1", "FAAS_SANDBOX_WEB_NETWORK=1", "FAAS_SANDBOX_WEB_NODE_EGRESS=1")
+	// FAAS_E2E_DESKTOP_WARM=1 measures the warm path: schedd pre-captures
+	// the open's shape (2048 MB, 2 vCPU, web) and every open restores it.
+	warm := os.Getenv("FAAS_E2E_DESKTOP_WARM") == "1"
+	if warm {
+		env = append(env, "FAAS_SCHEDD_SANDBOX_SNAPSHOTS=1", "FAAS_SCHEDD_SANDBOX_PREWARM=desktop:2048:2:web")
+	}
 	pool := pgtest.OpenMigrated(t)
 	h := e2etest.Start(t, pool, e2etest.APID|e2etest.Schedd|e2etest.VMMD|e2etest.GatewaySynthStub|e2etest.Agentd, env...)
 	defer func() {
@@ -290,6 +296,9 @@ func TestMetalAgentDesktopTool(t *testing.T) {
 		t.Fatalf("turn the sandbox disk floor off: %v", err)
 	}
 	d := newDesktopTool(t, ctx, h)
+	if warm {
+		waitWarmCapture(t, root, 5*time.Minute)
+	}
 
 	// The scripted session: open, an editor, typing, the tree, an element
 	// action, triple click, and the VM side channel the bridge's checks use.
@@ -369,6 +378,23 @@ func TestMetalAgentDesktopTool(t *testing.T) {
 	if text, _, err := d.call(ctx, map[string]any{"action": "close", "session_id": open.SessionID}, time.Minute); err != nil || !strings.Contains(text, `"closed":true`) {
 		t.Fatalf("close the second desktop: %v %s", err, text)
 	}
+}
+
+// waitWarmCapture waits for schedd's pre-capture of the desktop shape to
+// land in local storage, then a moment more for schedd to record it.
+func waitWarmCapture(t *testing.T, root string, within time.Duration) {
+	t.Helper()
+	started := time.Now()
+	for time.Since(started) < within {
+		mems, _ := filepath.Glob(filepath.Join(root, "snap", "sandbox-preset", "captures", "*", "v2", "mem"))
+		if len(mems) > 0 {
+			time.Sleep(5 * time.Second)
+			t.Logf("warm desktop captured after %s", time.Since(started).Round(time.Second))
+			return
+		}
+		time.Sleep(2 * time.Second)
+	}
+	t.Fatalf("no warm desktop capture under %s within %s", root, within)
 }
 
 // ageKeyEnv gives the daemons host and fleet age keys, as production

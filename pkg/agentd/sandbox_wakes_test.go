@@ -74,3 +74,27 @@ func TestSandboxPauseWakesTheHoldingReplica(t *testing.T) {
 		t.Fatal("the paused session's drive did not end")
 	}
 }
+
+// adr: 20261124075005 amendment 21 — a session queued while agentd waits out
+// its claim poll is claimed as its notification arrives.
+func TestSandboxQueuedSessionIsClaimedOnItsNotification(t *testing.T) {
+	_, store := openStore(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	fake := &fakeSandboxSchedd{scripts: map[string]string{}}
+	// An hour's poll: only the notification can claim the session in time.
+	sbx := newSandboxesPoll(t, store, fake, agentd.SandboxConfig{}, time.Minute, time.Hour)
+	ran := make(chan error, 1)
+	go func() { ran <- sbx.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		<-ran
+	})
+	// Let the loop find nothing and start waiting.
+	time.Sleep(200 * time.Millisecond)
+	id := queueSandbox(t, store, 600)
+	waitWithin(t, 5*time.Second, "the claim", func() bool { return sandboxState(t, store, id).State != agentstore.SandboxQueued })
+	if _, err := store.CloseSandbox(ctx, account, id); err != nil {
+		t.Fatal(err)
+	}
+}

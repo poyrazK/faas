@@ -307,6 +307,12 @@ func newSandboxes(t *testing.T, store *agentstore.Store, fake *fakeSandboxSchedd
 // renews only when nudged within a test's time.
 func newSandboxesLease(t *testing.T, store *agentstore.Store, fake *fakeSandboxSchedd, scfg agentd.SandboxConfig, ttl time.Duration) *agentd.Sandboxes {
 	t.Helper()
+	return newSandboxesPoll(t, store, fake, scfg, ttl, 10*time.Millisecond)
+}
+
+// newSandboxesPoll is newSandboxesLease with a claim poll of its own.
+func newSandboxesPoll(t *testing.T, store *agentstore.Store, fake *fakeSandboxSchedd, scfg agentd.SandboxConfig, ttl, poll time.Duration) *agentd.Sandboxes {
+	t.Helper()
 	srv := grpc.NewServer()
 	scheddpb.RegisterScheddServer(srv, fake)
 	lis := bufconn.Listen(1 << 20)
@@ -320,7 +326,7 @@ func newSandboxesLease(t *testing.T, store *agentstore.Store, fake *fakeSandboxS
 	t.Cleanup(func() { _ = conn.Close() })
 	client := scheddpb.NewScheddClient(conn)
 	replica := agentd.New(store, client, agentd.Config{Owner: "agentd-test", LeaseTTL: ttl,
-		PollInterval: 10 * time.Millisecond}, nil)
+		PollInterval: poll}, nil)
 	if scfg.Tick == 0 {
 		scfg.Tick = 20 * time.Millisecond
 	}

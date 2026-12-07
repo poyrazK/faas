@@ -1129,6 +1129,12 @@ const (
 	// sandboxActionInterval polls stay the fallback for a lost one.
 	NotifySandboxActionCreated = "sandbox_action_created"
 	NotifySandboxActionEnded   = "sandbox_action_ended"
+
+	// NotifySandboxSessionClaimable is sent, with no payload, by a trigger on
+	// sandbox_sessions when a session becomes queued or a paused one is asked
+	// to resume (ADR-20261124075005 amendment 21). agentd claims at once
+	// rather than on its next poll, which stays the fallback.
+	NotifySandboxSessionClaimable = "sandbox_session_claimable"
 )
 
 // Subscribe holds a dedicated connection on the pool in LISTEN state for the

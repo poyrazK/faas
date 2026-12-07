@@ -25621,6 +25621,20 @@ $$;
 
 
 --
+-- Name: notify_sandbox_session_claimable(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.notify_sandbox_session_claimable() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    PERFORM pg_notify('sandbox_session_claimable', '');
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: notify_tenant_surface_changed(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -111192,6 +111206,13 @@ CREATE TRIGGER runtime_upgrade_verification_guard BEFORE INSERT OR UPDATE ON pub
 --
 
 CREATE TRIGGER sandbox_boot_artifact_guard BEFORE INSERT OR UPDATE OF pinned_template_rootfs_key, pinned_registry_rootfs_key ON public.sandbox_sessions FOR EACH ROW EXECUTE FUNCTION public.guard_sandbox_boot_artifacts();
+
+
+--
+-- Name: sandbox_sessions sandbox_session_claimable_notify; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER sandbox_session_claimable_notify AFTER INSERT OR UPDATE OF state, resume_requested_at ON public.sandbox_sessions FOR EACH ROW WHEN (((new.state = 'queued'::text) OR ((new.state = 'paused'::text) AND (new.resume_requested_at IS NOT NULL)))) EXECUTE FUNCTION public.notify_sandbox_session_claimable();
 
 
 --
