@@ -16,6 +16,10 @@ func Assess(fsys fs.FS) (Verdict, error) {
 		return Verdict{}, fmt.Errorf("preflight analyze source: %w", err)
 	}
 	verdict := Evaluate(profile)
+	if finding, ok := nodeEntryFinding(fsys, profile); ok {
+		verdict.Findings = append(verdict.Findings, finding)
+		verdict.Level = worst(verdict.Level, finding.Level)
+	}
 	for _, finding := range ScanContract(fsys) {
 		verdict.Findings = append(verdict.Findings, finding)
 		verdict.Level = worst(verdict.Level, finding.Level)

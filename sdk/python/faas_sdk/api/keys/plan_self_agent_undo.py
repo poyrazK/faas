@@ -88,7 +88,8 @@ def sync_detailed(
     """Plan undoing the calling agent's own changes.
 
      An agent key plans an undo of its own changes, like a person's plan.
-    Applying it needs a person's approval.
+    Applying it needs a person's approval when the connection asks
+    approval for undo or production changes.
 
     Args:
         body (AgentUndoRequest): Chooses an agent's changes to undo: those since a time (default
@@ -121,7 +122,8 @@ def sync(
     """Plan undoing the calling agent's own changes.
 
      An agent key plans an undo of its own changes, like a person's plan.
-    Applying it needs a person's approval.
+    Applying it needs a person's approval when the connection asks
+    approval for undo or production changes.
 
     Args:
         body (AgentUndoRequest): Chooses an agent's changes to undo: those since a time (default
@@ -149,7 +151,8 @@ async def asyncio_detailed(
     """Plan undoing the calling agent's own changes.
 
      An agent key plans an undo of its own changes, like a person's plan.
-    Applying it needs a person's approval.
+    Applying it needs a person's approval when the connection asks
+    approval for undo or production changes.
 
     Args:
         body (AgentUndoRequest): Chooses an agent's changes to undo: those since a time (default
@@ -180,7 +183,8 @@ async def asyncio(
     """Plan undoing the calling agent's own changes.
 
      An agent key plans an undo of its own changes, like a person's plan.
-    Applying it needs a person's approval.
+    Applying it needs a person's approval when the connection asks
+    approval for undo or production changes.
 
     Args:
         body (AgentUndoRequest): Chooses an agent's changes to undo: those since a time (default

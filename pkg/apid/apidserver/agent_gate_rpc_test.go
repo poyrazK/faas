@@ -26,6 +26,11 @@ func TestAgentGateForGateways_DebuggerApprovalCoversAWindow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Approvals are opt-in (ADR-20261104140058 amendment 2026-12-06): this
+	// account opts its agents into every category.
+	if err := store.SetAccountAgentApprovalDefault(ctx, acct.ID, api.AgentApprovalCategories); err != nil {
+		t.Fatal(err)
+	}
 	mint := func(label string, scopes ...string) state.APIKey {
 		_, hash, err := api.GenerateAPIKey()
 		if err != nil {
