@@ -361,7 +361,7 @@ func (g *databaseGuest) checkImportExtensions(ctx context.Context, target string
 	}
 	compatible, err := g.queryIn(ctx, target, query)
 	if err != nil {
-		return dbguest.ErrCodeImportFailed, err
+		return dbguest.ErrCodeImportFailed, fmt.Errorf("%w: %w", errImportTargetQuery, err)
 	}
 	targetVersions, err := pgextension.DecodeInstalled(compatible)
 	if err != nil {
@@ -373,7 +373,10 @@ func (g *databaseGuest) checkImportExtensions(ctx context.Context, target string
 	return "", nil
 }
 
-var errImportTargetNotEmpty = errors.New("import target contains user objects")
+var (
+	errImportTargetQuery    = errors.New("import target query failed")
+	errImportTargetNotEmpty = errors.New("import target contains user objects")
+)
 
 func (g *databaseGuest) checkImportTargetEmpty(ctx context.Context, target string, vector bool) error {
 	used, err := g.queryIn(ctx, target, importTargetUsedSQL(vector))

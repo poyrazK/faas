@@ -297,6 +297,12 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 		t.Fatalf("interrupted integrity check recorded a terminal error: %+v", queued)
 	}
 	advance(t, worker, requestID, "restoring")
+	verify.preflightUnavailable = true
+	if restoring := advance(t, worker, requestID, "restoring"); restoring.ErrorCode != "" ||
+		verify.progress.ErrorCode != dbguest.ErrCodeArchivePreflightUnavailable || verify.progress.OperationID != requestID ||
+		verify.target == nil || verify.imports != 0 {
+		t.Fatalf("temporary archive preflight failure ended verification: %+v %+v", restoring, verify.progress)
+	}
 	objects.interruptRead = complete.LastArchive
 	if restoring := advance(t, worker, requestID, "restoring"); restoring.ErrorCode != "" ||
 		verify.progress.ErrorCode != dbguest.ErrCodeArchiveUploadInterrupted {
@@ -963,6 +969,7 @@ type backupVerificationFixture struct {
 	id                            string
 	progress                      managedpostgres.ImportStatus
 	loseImportACK, cleanupPending bool
+	preflightUnavailable          bool
 	smokeError                    error
 	reservations, imports         int
 }
@@ -995,6 +1002,13 @@ func (f *backupVerificationFixture) BackupVerificationImportStatus(_ context.Con
 func (f *backupVerificationFixture) RestoreBackupVerificationTarget(ctx context.Context, _, id, operation string, manifest pgarchive.Manifest, body io.Reader) (managedpostgres.ImportStatus, error) {
 	if f.target == nil || f.id != id {
 		return managedpostgres.ImportStatus{}, managedpostgres.ErrNotFound
+	}
+	if f.preflightUnavailable {
+		f.preflightUnavailable = false
+		f.progress = managedpostgres.ImportStatus{
+			OperationID: operation, State: managedpostgres.ImportFailed, ErrorCode: dbguest.ErrCodeArchivePreflightUnavailable,
+		}
+		return f.progress, nil
 	}
 	restore := backupFixtureCommand(ctx, f.target, "pg_restore", "--single-transaction", "--exit-on-error", "--no-owner", "--no-acl")
 	var archive bytes.Buffer

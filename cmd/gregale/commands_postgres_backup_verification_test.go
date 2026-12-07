@@ -52,6 +52,7 @@ func TestPostgresBackupVerificationCLI(t *testing.T) {
 		}
 	}))
 	defer server.Close()
+	main.SetupConnectionProfiles(t)
 	t.Setenv("FAAS_API", server.URL)
 	t.Setenv("FAAS_TOKEN", "fp_live_test")
 	var stdout, stderr bytes.Buffer
@@ -82,9 +83,10 @@ func TestPostgresBackupVerificationCLI(t *testing.T) {
 
 	stdout.Reset()
 	stderr.Reset()
-	exit := main.Run(append(base, "verify", "orders", "--latest", "--run-id", runID, "--wait", "--timeout", "1ms", "--json"))
-	want := "gregale --org commerce postgres backup status " + database + " --run-id " + runID
+	profileBase := append([]string{"--profile", "staging"}, base...)
+	exit := main.Run(append(profileBase, "verify", "orders", "--latest", "--run-id", runID, "--wait", "--timeout", "1ms", "--json"))
+	want := "gregale --profile staging --org commerce postgres backup status " + database + " --run-id " + runID
 	if exit != 1 || starts.Load() != 2 || !strings.Contains(stderr.String(), "\n"+want+"\n") {
-		t.Fatalf("timed-out verification lost its organization: exit=%d stderr=%s", exit, &stderr)
+		t.Fatalf("timed-out verification lost its connection or organization: exit=%d stderr=%s", exit, &stderr)
 	}
 }

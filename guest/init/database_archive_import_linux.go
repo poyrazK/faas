@@ -98,6 +98,9 @@ func (g *databaseGuest) checkArchiveImport(ctx context.Context, r pgarchive.Requ
 		return false, dbguest.ErrCodeSourceNewer, errors.New("archive PostgreSQL major is newer than the target")
 	}
 	code, err := g.checkImportExtensions(ctx, r.TargetDatabase, r.Manifest.Extensions, nil)
+	if errors.Is(err, errImportTargetQuery) {
+		return false, dbguest.ErrCodeArchivePreflightUnavailable, err
+	}
 	if err != nil {
 		return false, code, err
 	}
@@ -107,7 +110,10 @@ func (g *databaseGuest) checkArchiveImport(ctx context.Context, r pgarchive.Requ
 		return false, dbguest.ErrCodeExtension, &missingExtensionsError{extensions: []pgextension.Installed{r.Manifest.Extensions[index]}}
 	}
 	if err := g.checkArchiveTargetEmpty(ctx, r.TargetDatabase, vector); err != nil {
-		return false, archiveApplyCode(err), err
+		if errors.Is(err, errImportTargetNotEmpty) {
+			return false, dbguest.ErrCodeTargetNotEmpty, err
+		}
+		return false, dbguest.ErrCodeArchivePreflightUnavailable, err
 	}
 	total, free, err := importVolume()
 	if err != nil {

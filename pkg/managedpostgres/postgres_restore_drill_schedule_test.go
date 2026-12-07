@@ -115,6 +115,21 @@ func TestPostgresRestoreDrillScheduleReservations(t *testing.T) {
 	if still := status(); still.LastRunID != "" || !still.NextDueAt.Equal(*revision.NextDueAt) {
 		t.Fatalf("stale worker changed replacement schedule: %+v", still)
 	}
+	provider.queryErr = ErrUnavailable
+	if err := service.sweepRestoreDrills(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := service.GetRestoreDrill(ctx, account, source.ID, scheduled.LastRunID)
+	if err != nil || pending.Status != "running" || pending.Step != "check" || pending.CheckedAt != nil || provider.deleteCalls != 0 {
+		t.Fatalf("temporary SQL outage ended the scheduled drill: %+v (%v)", pending, err)
+	}
+	var delayed bool
+	if err := pool.QueryRow(ctx, `UPDATE managed_postgres_restore_drills SET retry_at=statement_timestamp()
+		WHERE source_database_id=$1 AND run_id=$2 AND retry_at > statement_timestamp()
+		RETURNING true`, source.ID, scheduled.LastRunID).Scan(&delayed); err != nil || !delayed {
+		t.Fatalf("the worker did not defer the same run: %t (%v)", delayed, err)
+	}
+	provider.queryErr = nil
 	if err := service.sweepRestoreDrills(ctx, 4); err != nil {
 		t.Fatal(err)
 	}

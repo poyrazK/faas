@@ -8,8 +8,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgerrcode"
 	"github.com/jackc/pgx/v5"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/managedpostgres/pgerrors"
 )
 
 const restoreDrillCopyTTL = 2 * time.Hour
@@ -371,6 +373,9 @@ func (s *Service) checkRestoreDrillCopy(ctx context.Context, run *restoreDrillRu
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}
+	if retryableRestoreDrillQuery(err) {
+		return true, nil
+	}
 	run.Step = "cleanup"
 	if err != nil {
 		run.Status, run.Code = "failed", "restore_drill_sql_check_failed"
@@ -379,6 +384,24 @@ func (s *Service) checkRestoreDrillCopy(ctx context.Context, run *restoreDrillRu
 	now := s.now().UTC()
 	run.Status, run.Code, run.CheckedAt = "passed", "restore_drill_sql_check_passed", &now
 	return false, nil
+}
+
+func retryableRestoreDrillQuery(err error) bool {
+	var queryErr *QueryError
+	switch {
+	case errors.Is(err, pgerrors.ErrAuthenticationFailed):
+		return false
+	case errors.Is(err, ErrUnavailable), errors.Is(err, ErrQueryBusy),
+		errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return true
+	case errors.As(err, &queryErr):
+		switch queryErr.SQLState {
+		case pgerrcode.LockNotAvailable, pgerrcode.QueryCanceled, pgerrcode.AdminShutdown,
+			pgerrcode.CrashShutdown, pgerrcode.CannotConnectNow:
+			return true
+		}
+	}
+	return false
 }
 
 // ErrRestoreDrillQueueFull means the owner already has as many

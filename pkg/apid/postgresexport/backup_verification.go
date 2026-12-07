@@ -367,7 +367,7 @@ func (s *BackupVerifications) restore(ctx context.Context, dest BackupDestinatio
 	progress, err := s.databases.BackupVerificationImportStatus(ctx, run.OwnerID, target)
 	switch {
 	case err == nil && progress.State != managedpostgres.ImportNone:
-		if progress.OperationID != operation || progress.State != managedpostgres.ImportFailed || progress.ErrorCode != dbguest.ErrCodeArchiveUploadInterrupted {
+		if progress.OperationID != operation || progress.State != managedpostgres.ImportFailed || !retryableBackupArchiveImport(progress.ErrorCode) {
 			return backupImportVerificationProgress(progress, operation)
 		}
 	case err != nil && !errors.Is(err, managedpostgres.ErrNotFound) && !errors.Is(err, managedpostgres.ErrNotReady):
@@ -417,9 +417,10 @@ func backupImportVerificationProgress(progress managedpostgres.ImportStatus, ope
 	case managedpostgres.ImportDone:
 		return "checking", ""
 	case managedpostgres.ImportFailed:
-		switch progress.ErrorCode {
-		case dbguest.ErrCodeArchiveUploadInterrupted:
+		if retryableBackupArchiveImport(progress.ErrorCode) {
 			return restoring, "retry"
+		}
+		switch progress.ErrorCode {
 		case "target_too_small", "missing_extensions", "incompatible_extensions", "invalid_archive":
 			return restoring, progress.ErrorCode
 		}
@@ -427,4 +428,8 @@ func backupImportVerificationProgress(progress managedpostgres.ImportStatus, ope
 	default:
 		return restoring, "retry"
 	}
+}
+
+func retryableBackupArchiveImport(code string) bool {
+	return code == dbguest.ErrCodeArchiveUploadInterrupted || code == dbguest.ErrCodeArchivePreflightUnavailable
 }

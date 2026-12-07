@@ -82,7 +82,7 @@ func cmdPostgresBackup(args []string) int {
 	run, err = waitForPostgresBackupVerification(waitCtx, client, org, database, run, 3*time.Second)
 	result := printPostgresBackupVerification(run)
 	if err != nil {
-		command := []string{"gregale"}
+		command := recoveryCLIArgs()
 		if org != "" {
 			command = append(command, "--org", org)
 		}
