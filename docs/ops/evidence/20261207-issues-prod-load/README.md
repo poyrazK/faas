@@ -68,10 +68,39 @@ release to confirm 2 issues.
 At most 4 active Postgres connections (138–139 total). apid never left
 `active`. No incident.
 
+## Part C — over the ingest cap (19:28:58–19:31:59 UTC)
+
+Separately approved by the owner: a second throwaway app, `issload429-1207`
+(Scale, cap 2,400 events/min). `POST /issue-events` at 60 events/s for 3 min
+(`part429.js`), 1.5× the cap.
+
+| | Result |
+|---|---|
+| Sent | 10,800 (59.95/s) |
+| Accepted (202) | 7,200 = 2,400 × 3 minutes |
+| 429 | 3,600, all with `Retry-After: 60` and `application/problem+json` |
+| 5xx / other | 0 / 0 |
+| Latency | p50 167 ms · p95 218 ms · p99 347 ms · max 774 ms |
+| Stored (`issue_events`, distinct event_id) | 7,200 |
+| Issue event counts | 2,386 + 2,487 + 2,327 = 7,200 |
+
+The cap is exact per app-minute. Requests over it are refused, never accepted
+and then dropped. Every accepted event is stored and counted. The 429 body is
+the documented problem shape:
+
+```json
+{"type":"about:blank","title":"Issue limit exceeded","status":429,
+ "code":"issue_rate_limited","detail":"issue reporting limit reached",
+ "limit":2400,"observed":2401,"docs_url":"https://gregale.dev/docs/issues#limits"}
+```
+
+Control plane (`samples429.log`, 6 samples): peak load 0.74, apid RSS ≤ 286 MB,
+≤ 2 active Postgres connections, apid always `active`. The app was deleted and
+purged, with no live instances left.
+
 ## Follow-ups
 
 1. After #8532 and #8553 release: re-run Part B and check for two issues
    (`HTTP 500 … from the app`, `HTTP 502 … from the app (a service it calls
    failed)`) and the route list.
-2. Test the over-cap 429 path on a Pro account (or with a burst above 40/s on
-   Scale), checking that accepted events are not dropped.
+2. ~~Test the over-cap 429 path~~ — done, Part C.
