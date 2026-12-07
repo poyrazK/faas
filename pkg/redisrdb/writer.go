@@ -50,9 +50,22 @@ func (w *Writer) write(p []byte) error {
 	return err
 }
 
+// valkeyMagicVersion is the first RDB version Valkey 9 writes under its own
+// "VALKEY" magic with three digits; earlier versions keep "REDIS" and four.
+const valkeyMagicVersion = 80
+
+// rdbMagic is the file header for version, the one the server that made the
+// payloads writes, so that server can load the file back.
+func rdbMagic(version uint16) []byte {
+	if version >= valkeyMagicVersion {
+		return fmt.Appendf(nil, "VALKEY%03d", version)
+	}
+	return fmt.Appendf(nil, "REDIS%04d", version)
+}
+
 func (w *Writer) start(version uint16) error {
 	w.started, w.version = true, version
-	header := fmt.Appendf(nil, "REDIS%04d", version)
+	header := rdbMagic(version)
 	header = appendAux(header, "gregale-export", "1")
 	header = append(header, opSelectDB, 0)
 	return w.write(header)

@@ -76,3 +76,44 @@ func (h *Handler) retireOtherManagedCacheCaptures(ctx context.Context, kept stat
 		}
 	}
 }
+
+// publishManagedCacheCapture settles a managed cache's live captures once
+// published, its newest, is live (ADR-20261116192126 amendment 7). A live VM
+// of the deployment other than the capture's source means the capture
+// published late, after that newer VM began: the VM holds newer data, so the
+// capture itself is retired. Otherwise every other capture is retired. A
+// capture with no source instance cannot be compared and keeps the
+// newest-wins rule.
+func (h *Handler) publishManagedCacheCapture(ctx context.Context, published state.Snapshot, sourceInstanceID string) {
+	if sourceInstanceID != "" && h.newerManagedCacheVM(ctx, published.DeploymentID, sourceInstanceID) {
+		if err := h.store.MarkSnapshotStale(ctx, published.ID); err != nil {
+			h.log.Warn("imaged: retire a superseded managed cache capture", "deployment", published.DeploymentID, "snapshot", published.ID, "err", err)
+			return
+		}
+		h.log.Info("imaged: retired a managed cache capture a newer VM superseded", "deployment", published.DeploymentID,
+			"snapshot", published.ID, "source_instance", sourceInstanceID)
+		return
+	}
+	h.retireOtherManagedCacheCaptures(ctx, published)
+}
+
+// newerManagedCacheVM reports whether a live instance of deploymentID other
+// than the capture's source exists. A lookup error reports none, keeping the
+// newest-wins rule.
+func (h *Handler) newerManagedCacheVM(ctx context.Context, deploymentID, sourceInstanceID string) bool {
+	dep, err := h.store.DeploymentByID(ctx, deploymentID)
+	if err != nil {
+		return false
+	}
+	instances, err := state.ListLiveInstancesForApp(ctx, h.store, dep.AppID)
+	if err != nil {
+		h.log.Warn("imaged: list a managed cache's instances", "deployment", deploymentID, "err", err)
+		return false
+	}
+	for _, ins := range instances {
+		if ins.DeploymentID == deploymentID && ins.ID != sourceInstanceID && state.IsLive(ins.State) {
+			return true
+		}
+	}
+	return false
+}

@@ -59,48 +59,53 @@ func (e *Engine) isManagedCacheHandoff(ctx context.Context, deploymentID string)
 // parent's capture is no row of the cache's own and is left alone.
 //
 // The retire runs after the wake answers, off the app lock, so it adds no
-// wake latency. It retires only captures created before the VM ran: a park
-// that captures meanwhile publishes a newer one, which stays. Retiring is
+// wake latency. It retires exactly the captures the wake read before it
+// booted the VM (bootInput.priorCaptureIDs): a park of this VM publishes a
+// newer capture that is not in the list and stays, with no clock compared.
+// A capture of an older VM that publishes after the read is retired by
+// imaged instead (retireSupersededManagedCacheCapture). Retiring is
 // best-effort: a failure leaves the rollback for this one wake, never a lost
 // running cache.
 func (e *Engine) retireRestoredCacheCapture(ctx context.Context, in bootInput) {
-	if !in.managedCache || in.branchCapture {
+	if !in.managedCache || in.branchCapture || len(in.priorCaptureIDs) == 0 {
 		return
 	}
-	runningAt := time.Now()
-	e.cacheRetires.Add(1)
+	// Counted with the wake's other bookkeeping, so schedd's shutdown
+	// waits for it (WaitWakeFinalize).
+	e.wakeFinalizers.start()
 	go func() {
-		defer e.cacheRetires.Done()
+		defer e.wakeFinalizers.done()
 		retireCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
-		e.retireCacheCapturesBefore(retireCtx, in, runningAt)
+		for _, id := range in.priorCaptureIDs {
+			if err := e.store.MarkSnapshotStale(retireCtx, id); err != nil {
+				e.log.Warn("sched: retire a running managed cache's capture", "app", in.appID, "snapshot", id, "err", err)
+				continue
+			}
+			e.log.Info("sched: retired an older capture of a running managed cache", "app", in.appID, "snapshot", id,
+				"restored_from", in.haveSnap && id == in.snapID)
+		}
 	}()
 }
 
-func (e *Engine) retireCacheCapturesBefore(ctx context.Context, in bootInput, runningAt time.Time) {
-	for _, tier := range []string{state.SnapshotTierInit, state.SnapshotTierWarm} {
-		rows, err := state.LiveSnapshotsForTier(ctx, e.store, in.depID, tier)
-		if err != nil {
-			e.log.Warn("sched: list a running managed cache's captures", "app", in.appID, "deployment", in.depID, "err", err)
-			continue
-		}
+// priorCaptureIDs lists the live captures a managed cache's wake read before
+// booting, every CPU platform of both tiers. Other deployments get none.
+func priorCaptureIDs(dep state.Deployment, reads wakeSnapshotReads) []string {
+	if !runsManagedValkey(dep) {
+		return nil
+	}
+	ids := make([]string, 0, len(reads.initAll)+len(reads.warmAll))
+	for _, rows := range [][]state.Snapshot{reads.initAll, reads.warmAll} {
 		for _, row := range rows {
-			if row.CreatedAt.After(runningAt) {
-				continue // a park's capture of this VM, published since
-			}
-			if err := e.store.MarkSnapshotStale(ctx, row.ID); err != nil {
-				e.log.Warn("sched: retire a running managed cache's capture", "app", in.appID, "snapshot", row.ID, "err", err)
-				continue
-			}
-			e.log.Info("sched: retired an older capture of a running managed cache", "app", in.appID, "snapshot", row.ID,
-				"restored_from", in.haveSnap && row.ID == in.snapID)
+			ids = append(ids, row.ID)
 		}
 	}
+	return ids
 }
 
 // WaitCacheCaptureRetires blocks until every capture retire started so far
 // has finished. Tests use it to observe settled state.
-func (e *Engine) WaitCacheCaptureRetires() { e.cacheRetires.Wait() }
+func (e *Engine) WaitCacheCaptureRetires() { _ = e.WaitWakeFinalize(context.Background()) }
 
 // keepsMemoryAtPark reports whether app is a managed cache, whose park must
 // capture its memory instead of reusing or discarding it. A lookup error

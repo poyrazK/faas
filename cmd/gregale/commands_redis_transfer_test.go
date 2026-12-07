@@ -1,8 +1,12 @@
 package main_test
 
 import (
+	"bytes"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	main "github.com/onebox-faas/faas/cmd/gregale"
@@ -118,5 +122,37 @@ func TestRedisImportRefusesADamagedFileUpFront(t *testing.T) {
 	}
 	if _, _, err := main.RedisImportSource(path); err == nil {
 		t.Fatal("a damaged dump was accepted")
+	}
+	// --replace from standard input spools the stream and checks it whole
+	// before the cache is emptied; without --replace only the header is
+	// checked up front.
+	if _, _, err := main.RedisImportStdinSource(bytes.NewReader(raw), true); err == nil {
+		t.Fatal("a damaged dump on standard input was accepted for --replace")
+	}
+	if _, closeIn, err := main.RedisImportStdinSource(bytes.NewReader(raw), false); err != nil {
+		t.Fatalf("a streamed dump was refused before loading: %v", err)
+	} else {
+		closeIn()
+	}
+	raw[len(raw)-1] ^= 0xff
+	in, closeIn, err := main.RedisImportStdinSource(bytes.NewReader(raw), true)
+	if err != nil {
+		t.Fatalf("a sound dump on standard input was refused: %v", err)
+	}
+	defer closeIn()
+	if got, _ := io.ReadAll(in); !bytes.Equal(got, raw) {
+		t.Fatalf("spooled dump = %d bytes, want the %d piped", len(got), len(raw))
+	}
+}
+
+// A failed export to standard output says the redirect holds a partial dump;
+// a failed export to --output leaves nothing behind and says nothing more.
+func TestRedisExportFailureNamesAPartialStdoutDump(t *testing.T) {
+	cause := errors.New("connection reset")
+	if err := main.RedisExportFailure("", cause); !errors.Is(err, cause) || !strings.Contains(err.Error(), "partial dump") {
+		t.Fatalf("stdout export error = %v", err)
+	}
+	if err := main.RedisExportFailure("dump.rdb", cause); err != cause {
+		t.Fatalf("--output export error = %v", err)
 	}
 }

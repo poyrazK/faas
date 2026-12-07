@@ -108,6 +108,32 @@ func TestWriterRoundTrip(t *testing.T) {
 	}
 }
 
+// Valkey 9 (RDB 80 and up) writes its own "VALKEY" magic and loads only
+// that; earlier versions keep "REDIS".
+func TestWriterMagicFollowsTheVersion(t *testing.T) {
+	for _, tc := range []struct {
+		version uint16
+		magic   string
+	}{{11, "REDIS0011"}, {12, "REDIS0012"}, {80, "VALKEY080"}} {
+		var buf bytes.Buffer
+		w := redisrdb.NewWriter(&buf)
+		// A string value: type 0, then the length-prefixed bytes.
+		if err := w.WriteKey("k", redisrdb.DumpPayload(0, []byte("\x01v"), tc.version), 0); err != nil {
+			t.Fatalf("version %d: %v", tc.version, err)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if got := buf.String()[:9]; got != tc.magic {
+			t.Fatalf("version %d: header %q, want %q", tc.version, got, tc.magic)
+		}
+		rd, recs := readAll(t, bytes.NewReader(buf.Bytes()))
+		if rd.Version() != tc.version || len(recs) != 1 {
+			t.Fatalf("version %d: read back version %d, %d records", tc.version, rd.Version(), len(recs))
+		}
+	}
+}
+
 func TestEmptyExportIsAValidFile(t *testing.T) {
 	var buf bytes.Buffer
 	if err := redisrdb.NewWriter(&buf).Close(); err != nil {

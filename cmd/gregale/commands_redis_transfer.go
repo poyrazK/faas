@@ -168,17 +168,36 @@ func cmdRedisExport(args []string) int {
 		return err
 	})
 	if err != nil {
-		return printErr("Export failed", err)
+		return printErr("Export failed", redisExportFailure(parsed.output, err))
 	}
 	if err := commit(true); err != nil {
-		return printErr("Could not write the dump file", err)
+		return printErr("Could not write the dump file", redisExportFailure(parsed.output, err))
 	}
 	if jsonOutput {
-		return jsonOut(writeJSONTo(osStderr, map[string]any{"cache": tunnel.created.Cache, "keys": stats.Keys, "bytes": stats.Bytes, "file": parsed.output}))
+		return jsonOut(writeJSONTo(redisExportJSONTarget(parsed.output), map[string]any{"cache": tunnel.created.Cache, "keys": stats.Keys, "bytes": stats.Bytes, "file": parsed.output}))
 	}
 	PrintOK(osStderr, "Exported %d keys of %s (%s)%s", stats.Keys, tunnel.created.Cache, formatIECBytes(stats.Bytes), redisExportDest(parsed.output))
 	_, _ = fmt.Fprintln(osStderr, "Keys written while the export ran may be missing or newer; stop writers for an exact copy.")
 	return 0
+}
+
+// redisExportJSONTarget is where export's --json result goes: standard
+// output, unless the dump itself is written there.
+func redisExportJSONTarget(output string) io.Writer {
+	if output == "" {
+		return osStderr
+	}
+	return osStdout
+}
+
+// redisExportFailure notes, for a dump written to standard output, that what
+// was already written there is partial: unlike --output, a redirect cannot be
+// taken back.
+func redisExportFailure(output string, err error) error {
+	if output != "" {
+		return err
+	}
+	return fmt.Errorf("%w; standard output holds a partial dump, delete it", err)
 }
 
 func redisExportDest(path string) string {
@@ -243,7 +262,7 @@ func cmdRedisImport(args []string) int {
 	if code := redisImportPreflight(parsed); code != 0 {
 		return code
 	}
-	in, closeIn, err := redisImportSource(parsed.file)
+	in, closeIn, err := redisImportSource(parsed.file, osStdin, parsed.replace)
 	if err != nil {
 		return printErr("Could not read the dump", err)
 	}
@@ -335,11 +354,17 @@ func printRedisImport(cache string, stats redisrdb.ImportStats) int {
 // is started for it. A regular file is read whole first (redisrdb.Validate),
 // so a damaged one, or one holding what a cache cannot load, is refused
 // before anything starts; it is returned seekable, and Import checks it again
-// before it writes. Standard input can be read only once: it is checked
-// for an RDB header here and the rest as it loads.
-func redisImportSource(path string) (io.Reader, func(), error) {
+// before it writes. Standard input can be read only once. With spool
+// (--replace, which empties the cache before loading) it is copied to a
+// temporary file and checked whole like a file, so a damaged stream never
+// empties the cache; otherwise it is checked for an RDB header here and the
+// rest as it loads.
+func redisImportSource(path string, stdin io.Reader, spool bool) (io.Reader, func(), error) {
+	if path == "-" && spool {
+		return spoolRedisImport(stdin)
+	}
 	if path == "-" {
-		r := bufio.NewReaderSize(os.Stdin, 1<<16)
+		r := bufio.NewReaderSize(stdin, 1<<16)
 		head, err := r.Peek(9)
 		if err != nil || !isRDBHeader(head) {
 			return nil, nil, errors.New("standard input is not an RDB file")
@@ -355,6 +380,34 @@ func redisImportSource(path string) (io.Reader, func(), error) {
 		closeIn()
 		return nil, nil, fmt.Errorf("%s is not a regular file; pipe it with - instead", path)
 	}
+	return validatedRedisImportFile(f, path, closeIn)
+}
+
+// spoolRedisImport copies standard input to a temporary file, removed when
+// the import closes it, and checks it whole.
+func spoolRedisImport(stdin io.Reader) (io.Reader, func(), error) {
+	tmp, err := os.CreateTemp("", "gregale-redis-import-*.rdb")
+	if err != nil {
+		return nil, nil, fmt.Errorf("spool standard input: %w", err)
+	}
+	closeIn := func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmp.Name())
+	}
+	if _, err := io.Copy(tmp, stdin); err != nil {
+		closeIn()
+		return nil, nil, fmt.Errorf("spool standard input: %w", err)
+	}
+	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+		closeIn()
+		return nil, nil, err
+	}
+	return validatedRedisImportFile(tmp, "standard input", closeIn)
+}
+
+// validatedRedisImportFile checks f's header and whole content and returns it
+// rewound.
+func validatedRedisImportFile(f *os.File, path string, closeIn func()) (io.Reader, func(), error) {
 	head := make([]byte, 9)
 	if _, err := io.ReadFull(f, head); err != nil || !isRDBHeader(head) {
 		closeIn()

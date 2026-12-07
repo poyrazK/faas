@@ -2524,3 +2524,45 @@ func TestHandleSnapshotWritten_ManagedCacheCaptureRetiresOtherPlatforms(t *testi
 		}
 	}
 }
+
+// A park's capture that publishes after a newer VM of the cache began holds
+// older data than that VM: it is retired, and the rows it would have
+// replaced are left to the newer VM's retire (ADR-20261116192126 amendment 7).
+func TestHandleSnapshotWritten_ManagedCacheLateCaptureRetiredWhenNewerVMRuns(t *testing.T) {
+	for _, newerVM := range []bool{true, false} {
+		ctx := context.Background()
+		store := state.NewMemStore()
+		acct, _ := store.CreateAccount(ctx, "u@example.com", "pro")
+		app, _ := store.CreateApp(ctx, state.App{AccountID: acct.ID, Slug: "sessions", RAMMB: 256})
+		dep, _ := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, ImageDigest: "sha256:abc", Kind: state.DeploymentKindImage})
+		if _, err := store.CreateManagedValkeyCache(ctx, state.ManagedValkeyCache{
+			AppID: app.ID, AccountID: acct.ID, MemoryMB: 192, EvictionPolicy: "allkeys-lru",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		_ = store.UpdateDeploymentStatus(ctx, dep.ID, state.DeployLive, "")
+		source, err := store.CreateInstance(ctx, app.ID, dep.ID, string(state.StateSnapshotting), 256, "node-1", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if newerVM {
+			if _, err := store.CreateInstance(ctx, app.ID, dep.ID, string(state.StateRunning), 256, "node-1", ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		h := New(store, &fakeNotifier{}, fakePuller{}, &fakeBuilder{}, "./init", t.TempDir(), silentLogger())
+		key := state.SnapshotCaptureMemKey(dep.ID, state.SnapshotTierInit, "late")
+		payload, _ := json.Marshal(map[string]any{
+			"deployment_id": dep.ID, "source_instance_id": source.ID, "source_started_at": source.StartedAt,
+			"storage_key": key, "mem_bytes": 256 << 20, "fc_version": "firecracker-1.10",
+		})
+		h.HandleNotification(ctx, db.Notification{Channel: db.NotifySnapshotWritten, Payload: string(payload)})
+		rows, err := state.LiveSnapshotsForTier(ctx, store, dep.ID, state.SnapshotTierInit)
+		if err != nil {
+			t.Fatalf("LiveSnapshotsForTier: %v", err)
+		}
+		if want := map[bool]int{true: 0, false: 1}[newerVM]; len(rows) != want {
+			t.Fatalf("newer VM=%v: %d live captures, want %d", newerVM, len(rows), want)
+		}
+	}
+}

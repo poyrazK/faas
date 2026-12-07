@@ -3668,7 +3668,18 @@ func RedisImportPreflight(args []string) int {
 }
 
 // RedisImportSource opens an import's dump the way the command does.
-func RedisImportSource(path string) (io.Reader, func(), error) { return redisImportSource(path) }
+func RedisImportSource(path string) (io.Reader, func(), error) {
+	return redisImportSource(path, osStdin, false)
+}
+
+// RedisImportStdinSource opens a dump piped on standard input; spool is set
+// for --replace.
+func RedisImportStdinSource(stdin io.Reader, spool bool) (io.Reader, func(), error) {
+	return redisImportSource("-", stdin, spool)
+}
+
+// RedisExportFailure is the export's error for a failure writing output.
+func RedisExportFailure(output string, err error) error { return redisExportFailure(output, err) }
 
 // RedisExportTarget is the export command's output target.
 func RedisExportTarget(path string) (io.Writer, func(bool) error, error) {

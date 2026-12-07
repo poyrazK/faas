@@ -274,6 +274,10 @@ Both run through a session of an app bound to the cache, like
 - Export reads every key with `SCAN`, `DUMP` and `PTTL` while the cache keeps
   serving. Each key is copied whole, but keys written during the export may
   be missing or newer. Stop the apps that write for an exact copy.
+- With `--output`, a failed export leaves no file. Without it the dump goes to
+  standard output, and a failed export leaves whatever was already written
+  there; delete it. With `--json`, the result goes to standard output when
+  you use `--output`, and to standard error otherwise.
 - The file loads in Redis and Valkey (`valkey-server --dbfilename
   sessions.rdb`) as well as with `gregale redis import`.
 - Import loads each key with `RESTORE`. It refuses a cache that already
@@ -283,6 +287,9 @@ Both run through a session of an app bound to the cache, like
   `-`, pass `--yes`).
 - Import reads RDB files of Valkey and of Redis up to 7.2. A damaged file,
   or one from Redis 7.4 or later, is refused before the cache is changed.
+  With `--replace`, a dump read from standard input is first copied to a
+  temporary file and checked the same way; otherwise a damaged stream stops
+  the import part way, keeping the keys already loaded.
   Only database 0 is loaded. Keys whose expiry has passed are skipped, and
   function libraries are not loaded.
 - A key the cache refuses, for instance because it is full, stops the

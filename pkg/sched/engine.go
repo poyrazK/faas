@@ -953,9 +953,6 @@ type Engine struct {
 	// workerStops tracks worker stops the pool reconciler runs in the
 	// background (see worker_stop.go).
 	workerStops *workerStopTracker
-	// cacheRetires tracks the background retires of a running managed
-	// cache's older captures (retireRestoredCacheCapture).
-	cacheRetires sync.WaitGroup
 
 	// nodeKeys is the in-memory (key_id → *ecdsa.PublicKey)
 	// registry the ReportCapacity handler consults to verify
@@ -4328,11 +4325,12 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 		depID:     dep.ID,
 		initState: initState,
 		haveSnap:  haveSnap,
-		// A managed cache's running VM holds its data; its older captures are
-		// retired once the VM runs (retireRestoredCacheCapture).
-		managedCache: runsManagedValkey(dep),
-		snapID:       snap.ID,
-		snapVer:      snap.FCVersion,
+		// A managed cache's running VM holds its data; the captures live
+		// before it booted are retired once it runs (retireRestoredCacheCapture).
+		managedCache:    runsManagedValkey(dep),
+		priorCaptureIDs: priorCaptureIDs(dep, snapshotReads),
+		snapID:          snap.ID,
+		snapVer:         snap.FCVersion,
 		// #96: snap row's canonical StorageBackend key. F-1 on
 		// CreateSnapshot guarantees non-empty; an empty value here
 		// means a buggy inserter slipped a row past the contract and
@@ -5070,8 +5068,13 @@ type bootInput struct {
 	// managedCache marks a managed Valkey cache's deployment
 	// (runsManagedValkey), read from the deployment row already loaded.
 	managedCache bool
-	snapID       string // empty when haveSnap is false
-	snapVer      string // empty when haveSnap is false
+	// priorCaptureIDs are a managed cache's captures that were live when
+	// the wake read its snapshots, before the VM booted: older than the data
+	// the VM will hold, so retired once it runs. A capture published later
+	// is not in the list and is never retired here.
+	priorCaptureIDs []string
+	snapID          string // empty when haveSnap is false
+	snapVer         string // empty when haveSnap is false
 	// snapKey is the canonical StorageBackend key for the mem blob
 	// (issue #96, ADR-025 axis 2). Read from the snap row under
 	// Phase 2; consumed by Phase 3 to set SnapshotRef.StorageKey.
@@ -9541,6 +9544,13 @@ func (e *Engine) captureWarmSnapshotLocked(ctx context.Context, ins state.Instan
 		return SnapshotBytes{}, fmt.Errorf("sched: warm capture: load account: %w", err)
 	}
 	if !acct.Plan.WarmSnapshotAllowed() {
+		return SnapshotBytes{}, nil
+	}
+	// A managed cache keeps one capture per park, the init capture of its
+	// final memory (ADR-20261116192126 amendment 7). A warm capture would be
+	// a second, older copy that a canceled park leaves live beside the
+	// running VM.
+	if e.keepsMemoryAtPark(ctx, app.ID) {
 		return SnapshotBytes{}, nil
 	}
 
