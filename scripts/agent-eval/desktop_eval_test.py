@@ -22,6 +22,19 @@ class TasksTest(unittest.TestCase):
                 if "content_file" in step:
                     self.assertTrue((de.HERE / step["content_file"]).is_file(), step)
 
+    def test_content_files_sit_beside_the_task_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "app.py").write_text("print(1)\n")
+            (Path(d) / "tasks.json").write_text(json.dumps([{"id": "x", "kind": "k", "prompt": "p", "budget_usd": 1, "timeout_s": 1,
+                                                              "setup": [{"kind": "write", "path": "/tmp/a.py", "content_file": "app.py"}],
+                                                              "checks": [{"kind": "file", "path": "/p", "lines": []}]}]))
+            tasks = de.load_tasks(Path(d) / "tasks.json")
+            self.assertEqual(Path(tasks[0]["setup"][0]["content_file"]).read_text(), "print(1)\n")
+        for t in de.load_tasks(de.HERE / "desktop_tasks_hard.json"):
+            for step in t["setup"]:
+                if "content_file" in step:
+                    self.assertTrue(Path(step["content_file"]).is_file(), step)
+
     def test_a_bad_task_is_refused(self):
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
             json.dump([{"id": "x", "kind": "k", "prompt": "p", "setup": [{"kind": "curl"}], "checks": [], "budget_usd": 1, "timeout_s": 1}], f)

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -46,6 +47,10 @@ func TestDesktopActionCommands(t *testing.T) {
 			Double: true, Triple: true, SettleMs: 500}), []string{"click", "3", "4", "--button", "left", "--triple"}},
 		{"drag", desktopAction("desktop_drag", "", "", &vmmdpb.RunSandboxDesktopAction{X: 1, Y: 2, HasPoint: true, ToX: 30, ToY: 40, SettleMs: 500}),
 			[]string{"drag", "1", "2", "30", "40"}},
+		{"mouse down", desktopAction("desktop_mouse_down", "", "", &vmmdpb.RunSandboxDesktopAction{SettleMs: 500}),
+			[]string{"down", "--button", "left"}},
+		{"mouse up at", desktopAction("desktop_mouse_up", "", "", &vmmdpb.RunSandboxDesktopAction{X: 5, Y: 6, HasPoint: true, Button: "right", SettleMs: 500}),
+			[]string{"up", "--button", "right"}},
 		{"scroll at", desktopAction("desktop_scroll", "", "down", &vmmdpb.RunSandboxDesktopAction{X: 5, Y: 6, HasPoint: true, SettleMs: 500}),
 			[]string{"scroll", "down", "3", "--at", "5", "6"}},
 		{"type a flag", desktopAction("desktop_type", "--help; rm -rf /", "", &vmmdpb.RunSandboxDesktopAction{SettleMs: 500}),
@@ -74,6 +79,64 @@ func TestDesktopActionCommands(t *testing.T) {
 		if problem != "" || !slices.Equal(argv, want) {
 			t.Errorf("%s: argv %q, problem %q; want %q", tc.name, argv, problem, want)
 		}
+	}
+}
+
+// A mouse_down or mouse_up at a point moves there in a command of its own
+// first, which a desktop on any image takes; down|up --at is newer
+// (ADR-20261124075005 amendment 22).
+func TestDesktopPointerMoveBeforeAPress(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		a    *vmmdpb.RunSandboxAction
+		want []string
+	}{
+		{"down at", desktopAction("desktop_mouse_down", "", "", &vmmdpb.RunSandboxDesktopAction{X: 5, Y: 6, HasPoint: true}),
+			[]string{"gregale-desktop", "move", "5", "6"}},
+		{"up at", desktopAction("desktop_mouse_up", "", "", &vmmdpb.RunSandboxDesktopAction{X: 0, Y: 799, HasPoint: true}),
+			[]string{"gregale-desktop", "move", "0", "799"}},
+		{"down where the pointer is", desktopAction("desktop_mouse_down", "", "", &vmmdpb.RunSandboxDesktopAction{}), nil},
+		{"click", desktopAction("desktop_click", "", "", &vmmdpb.RunSandboxDesktopAction{X: 5, Y: 6, HasPoint: true}), nil},
+	} {
+		if got := vmmdgrpc.DesktopPointerMove(tc.a); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	if _, problem := vmmdgrpc.SessionActionCommand(desktopAction("desktop_mouse_up", "", "",
+		&vmmdpb.RunSandboxDesktopAction{X: 1920, Y: 1, HasPoint: true}), desktopWake()); !strings.Contains(problem, "on the screen") {
+		t.Errorf("an off-screen release: problem %q", problem)
+	}
+}
+
+// The move and the press share the action's timeout: the press gets what
+// the move left, and a move that fails or uses it all ends the action.
+func TestDesktopPointerMoveSharesTheTimeout(t *testing.T) {
+	down := desktopAction("desktop_mouse_down", "", "", &vmmdpb.RunSandboxDesktopAction{X: 5, Y: 6, HasPoint: true})
+	var ran [][]string
+	left, done := vmmdgrpc.RunDesktopPointerMove(t.Context(), func(argv []string, _ time.Duration) (fcvm.SandboxTaskResult, error) {
+		ran = append(ran, argv)
+		time.Sleep(20 * time.Millisecond)
+		return fcvm.SandboxTaskResult{}, nil
+	}, down, time.Second)
+	if done != nil || left > time.Second-20*time.Millisecond || left <= 0 || len(ran) != 1 || ran[0][1] != "move" {
+		t.Fatalf("left %s, done %+v, ran %q", left, done, ran)
+	}
+	_, done = vmmdgrpc.RunDesktopPointerMove(t.Context(), func([]string, time.Duration) (fcvm.SandboxTaskResult, error) {
+		return fcvm.SandboxTaskResult{ExitCode: 1, Output: []byte("no display")}, nil
+	}, down, time.Second)
+	if got := done.GetActionDone(); got.GetExitCode() != 1 || string(got.GetOutput()) != "no display" {
+		t.Fatalf("failed move = %+v", done)
+	}
+	_, done = vmmdgrpc.RunDesktopPointerMove(t.Context(), func([]string, time.Duration) (fcvm.SandboxTaskResult, error) {
+		time.Sleep(15 * time.Millisecond)
+		return fcvm.SandboxTaskResult{}, nil
+	}, down, 10*time.Millisecond)
+	if !done.GetActionDone().GetTimedOut() {
+		t.Fatalf("a move that used the whole timeout = %+v", done)
+	}
+	click := desktopAction("desktop_click", "", "", &vmmdpb.RunSandboxDesktopAction{X: 5, Y: 6, HasPoint: true})
+	if left, done := vmmdgrpc.RunDesktopPointerMove(t.Context(), nil, click, time.Second); left != time.Second || done != nil {
+		t.Fatalf("a click: left %s, done %+v", left, done)
 	}
 }
 

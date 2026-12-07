@@ -930,8 +930,10 @@ with `gregale_create_sandbox` and `preset: desktop`, optionally with a
 - `gregale_act_sandbox_desktop` uses the mouse and keyboard: `click`,
   `double_click`, `triple_click` (selects a line or field), `right_click`,
   `middle_click`, `move` and `drag` at pixel
-  coordinates from the last screenshot, `mouse_down`/`mouse_up`, `scroll`
-  (optionally at `x`,`y`), `type` (up to 4,096 characters per call), `key`
+  coordinates from the last screenshot, `mouse_down`/`mouse_up` and `scroll`
+  (each optionally at `x`,`y`, where the pointer moves first; a drag made
+  of `mouse_down`, `move` calls and `mouse_up` ends in a page's drop
+  target), `type` (up to 4,096 characters per call), `key`
   (keys or chords such as `ctrl+l`), `launch` (a program such as `firefox`)
   and `open` (a file or URL), or acts on a tree element by its `ref`
   (`element`: `click`, `focus`, `set_text` or one of its actions). It waits

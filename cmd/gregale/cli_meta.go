@@ -7545,6 +7545,28 @@ var cliCommands = []cliCommand{
 				"No password is involved: the cache admits the bound app's session VM. A read-only session is enforced by the cache proxy, so no client can write through it.",
 				"Needs interactive sessions; the session VM is billed as a task of the bound app.",
 			}, Examples: []string{"gregale redis connect sessions", "gregale redis connect sessions --read-only --env staging", "gregale redis connect sessions --proxy --port 6380"}},
+			{Name: "export", Short: "Write a cache's keys to an RDB file", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "output", Short: "file to write (default standard output, never a terminal)", Value: "FILE"},
+				{Name: "app", Short: "bound app that carries the session (default: the first bound for the environment)", Value: "APP"},
+				{Name: "environment", Short: "environment whose binding to use (default production)", Value: "ENV"},
+				{Name: "wait-timeout", Short: "maximum time to wait for the session VM to start", Value: "D"},
+			}, Notes: []string{
+				"Reads every key with SCAN, DUMP and PTTL through a session of a bound app, like redis connect, and writes a standard RDB file that Redis, Valkey and `gregale redis import` load.",
+				"The cache keeps serving. Each key is copied whole, but keys written while the export runs may be missing or newer: stop writers for an exact copy.",
+				"Uses a read-only session where those are on.",
+			}, Examples: []string{"gregale redis export sessions --output sessions.rdb", "gregale redis export sessions --env staging > staging.rdb"}},
+			{Name: "import", Short: "Load an RDB file into a cache", Positionals: []string{"<name>", "<file|->"}, Flags: []cliFlag{
+				{Name: "merge", Short: "keep the cache's keys and overwrite those the file holds"},
+				{Name: "replace", Short: "empty the cache first (asks you to type its name)"},
+				{Name: "yes", Short: "skip the typed confirmation of --replace"},
+				{Name: "app", Short: "bound app that carries the session (default: the first bound for the environment)", Value: "APP"},
+				{Name: "environment", Short: "environment whose binding to use (default production)", Value: "ENV"},
+				{Name: "wait-timeout", Short: "maximum time to wait for the session VM to start", Value: "D"},
+			}, Notes: []string{
+				"Loads each key with RESTORE through a session of a bound app. Without --merge or --replace a cache that holds keys is refused.",
+				"Reads RDB files of Redis up to 7.2 and of Valkey; keys of database 0 only. Keys whose expiry has passed are skipped, and function libraries are not loaded.",
+				"A damaged file, or one in an RDB version the cache cannot read, is refused before anything changes. A key the cache refuses (out of memory) stops the import; the keys already loaded stay, and the command says how many. With --replace from standard input, pass --yes.",
+			}, Examples: []string{"gregale redis import sessions sessions.rdb", "gregale redis import sessions dump.rdb --merge", "gregale redis import sessions dump.rdb --replace --yes"}},
 			{Name: "update", Short: "Move a cache to the current Valkey release; its data is kept", Positionals: []string{"<name>"}},
 			{Name: "restart", Short: "Restart a Redis-compatible cache; its data is kept", Positionals: []string{"<name>"}},
 			{Name: "delete", Short: "Delete a Redis-compatible cache and its data", Positionals: []string{"<name>"}, Flags: []cliFlag{
