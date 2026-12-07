@@ -21,30 +21,14 @@ func resumeBucketDownloadData(ctx context.Context, client bucketTransferClient, 
 		return err
 	}
 	defer func() { _ = progress.Close() }()
-	progressInfo, err := progress.Stat()
+	parts := len(plan.Manifest.Parts)
+	markers, err := readBucketDownloadProgress(progress, parts)
 	if err != nil {
 		return err
 	}
-	if err := checkBucketDownloadLinkCount(progressInfo); err != nil {
-		return err
-	}
-	parts := len(plan.Manifest.Parts)
-	completed, err := io.ReadAll(io.LimitReader(progress, int64(parts)+1))
-	if err != nil || len(completed) > parts {
-		return errors.New("invalid saved download progress")
-	}
-	markers := make([]byte, parts)
-	copy(markers, completed)
-	allMarked := !slices.ContainsFunc(markers, func(marker byte) bool { return marker != 1 })
 
 	data, err := openBucketDownloadStateFile(root, downloadCheckpointData, os.O_RDWR)
 	if errors.Is(err, os.ErrNotExist) {
-		if allMarked && existing != nil {
-			// A forced rename can publish the file before checkpoint cleanup.
-			if published, err := verifyPublishedBucketDownload(ctx, destination, existing, plan); err != nil || published {
-				return err
-			}
-		}
 		if existing != nil && !o.force {
 			return errBucketDownloadDestinationExists
 		}
@@ -59,12 +43,6 @@ func resumeBucketDownloadData(ctx context.Context, client bucketTransferClient, 
 		return err
 	}
 	if existing != nil && os.SameFile(info, existing) {
-		// A successful non-forced publication can leave both names after a crash.
-		if allMarked {
-			if published, err := verifyPublishedBucketDownload(ctx, destination, existing, plan); err != nil || published {
-				return err
-			}
-		}
 		return errors.New("staged download is already linked to the destination")
 	}
 	if existing != nil && !o.force {
@@ -112,6 +90,53 @@ func resumeBucketDownloadData(ctx context.Context, client bucketTransferClient, 
 		return err
 	}
 	return publishBucketDownload(stage, destination, o.force)
+}
+
+func readBucketDownloadProgress(progress *os.File, parts int) ([]byte, error) {
+	info, err := progress.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if err := checkBucketDownloadLinkCount(info); err != nil {
+		return nil, err
+	}
+	completed, err := io.ReadAll(io.LimitReader(progress, int64(parts)+1))
+	if err != nil || len(completed) > parts {
+		return nil, errors.New("invalid saved download progress")
+	}
+	markers := make([]byte, parts)
+	copy(markers, completed)
+	return markers, nil
+}
+
+func publishedBucketDownloadMatchesCheckpoint(ctx context.Context, root *os.Root, destination string, existing os.FileInfo, plan bucketDownloadPlan) (bool, error) {
+	if existing == nil {
+		return false, nil
+	}
+	// A rename removes the stage; a hard-link publication leaves both names.
+	stage, err := root.Lstat(downloadCheckpointData)
+	switch {
+	case err == nil && !os.SameFile(stage, existing):
+		return false, nil
+	case err != nil && !errors.Is(err, os.ErrNotExist):
+		return false, err
+	}
+	progress, err := openBucketDownloadStateFile(root, downloadCheckpointProgress, os.O_RDONLY)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer progress.Close()
+	markers, err := readBucketDownloadProgress(progress, len(plan.Manifest.Parts))
+	if err != nil {
+		return false, err
+	}
+	if slices.ContainsFunc(markers, func(marker byte) bool { return marker != 1 }) {
+		return false, nil
+	}
+	return verifyPublishedBucketDownload(ctx, destination, existing, plan)
 }
 
 func transferResumedBucketParts(ctx context.Context, client bucketTransferClient, o bucketTransferOptions, data *os.File, savedData io.ReaderAt, plan bucketDownloadPlan, markers []byte, markComplete func(int32) error) error {

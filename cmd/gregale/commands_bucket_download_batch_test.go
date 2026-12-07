@@ -380,3 +380,59 @@ func TestBucketDownloadPartBatches(t *testing.T) {
 		})
 	}
 }
+
+func TestBucketDownloadRetainsReusablePartURLAfterShortBody(t *testing.T) {
+	const etag, body = `"selected"`, "ab"
+	sum := sha256.Sum256([]byte(body))
+	part := api.ObjectMultipartDownloadPart{PartNumber: 1, SizeBytes: 2, ChecksumSHA256: base64.StdEncoding.EncodeToString(sum[:])}
+	var signingCalls, gets atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/signed-url") {
+			if r.Header.Get(api.ObjectDownloadPartProofHeader) != "" {
+				t.Error("legacy fallback unexpectedly sent a plan proof")
+			}
+			if signingCalls.Add(1) > 1 {
+				api.WriteProblem(w, &api.Problem{Status: http.StatusConflict, Code: "object_storage_conflict", LimitKind: "active_url_capabilities"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(api.ObjectSignedRequest{
+				Method: http.MethodGet, URL: "http://" + r.Host + "/data", ExpiresAt: time.Now().Add(time.Minute),
+			})
+			return
+		}
+		if r.URL.Path != "/data" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("ETag", etag)
+		w.Header().Set("Content-Length", "2")
+		w.Header().Set("Content-Range", "bytes 0-1/2")
+		w.Header().Set("X-Amz-Mp-Parts-Count", "1")
+		w.Header().Set("X-Amz-Checksum-Sha256", part.ChecksumSHA256)
+		w.WriteHeader(http.StatusPartialContent)
+		if gets.Add(1) == 1 {
+			_, _ = io.WriteString(w, body[:1])
+			return
+		}
+		_, _ = io.WriteString(w, body)
+	}))
+	defer server.Close()
+
+	file, err := os.CreateTemp(t.TempDir(), "part")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	plan := bucketDownloadPlan{ETag: etag, Size: 2, Manifest: &api.ObjectMultipartDownloadChecksum{Parts: []api.ObjectMultipartDownloadPart{part}}}
+	options := bucketTransferOptions{app: "demo", bucket: "bucket", key: "key", parallel: 1}
+	client := api.NewClient(server.URL, "fixture")
+	if err := transferBucketParts(ctx, client, options, file, plan, nil, nil); err != nil {
+		t.Fatalf("reusable grant held the last slot after the body ended early: %v; GETs=%d signing requests=%d", err, gets.Load(), signingCalls.Load())
+	}
+	if downloaded, err := os.ReadFile(file.Name()); err != nil || string(downloaded) != body || gets.Load() != 2 || signingCalls.Load() != 1 {
+		t.Fatalf("downloaded %q; error=%v GETs=%d signing requests=%d", downloaded, err, gets.Load(), signingCalls.Load())
+	}
+}

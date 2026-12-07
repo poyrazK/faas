@@ -61,6 +61,11 @@ func resumeBucketDownload(ctx context.Context, client bucketTransferClient, o bu
 	if err != nil {
 		return bucketTransferResult{}, err
 	}
+	unlockName, err := lockBucketDownloadName(parent, name)
+	if err != nil {
+		return bucketTransferResult{}, err
+	}
+	defer unlockName()
 	destination := filepath.Join(parent, name)
 	digest := sha256.Sum256([]byte(destination))
 	id := hex.EncodeToString(digest[:])
@@ -87,12 +92,14 @@ func resumeBucketDownload(ctx context.Context, client bucketTransferClient, o bu
 		return bucketTransferResult{}, err
 	}
 	identity := bucketDownloadIdentity{APIBase: base, App: o.app, Bucket: o.bucket, Key: o.key, VersionID: o.versionID, Destination: destination}
-	plan, err := prepareBucketDownloadCheckpoint(ctx, client, o, root, identity, existing)
+	plan, published, err := prepareBucketDownloadCheckpoint(ctx, client, o, root, identity, existing)
 	if err != nil {
 		return bucketTransferResult{}, fmt.Errorf("download checkpoint %q: %w", statePath, err)
 	}
-	if err := resumeBucketDownloadData(ctx, client, o, root, destination, existing, plan); err != nil {
-		return bucketTransferResult{}, fmt.Errorf("download checkpoint %q: %w", statePath, err)
+	if !published {
+		if err := resumeBucketDownloadData(ctx, client, o, root, destination, existing, plan); err != nil {
+			return bucketTransferResult{}, fmt.Errorf("download checkpoint %q: %w", statePath, err)
+		}
 	}
 
 	result := bucketTransferResult{Key: o.key, Path: o.path, Bytes: plan.Size, ETag: plan.ETag, VersionID: o.versionID, Status: "completed"}
@@ -108,6 +115,37 @@ func resumeBucketDownload(ctx context.Context, client bucketTransferClient, o bu
 		return result, fmt.Errorf("remove completed download checkpoint directory: %w", err)
 	}
 	return result, nil
+}
+
+func lockBucketDownloadName(parent, name string) (func(), error) {
+	// Let the destination filesystem resolve aliases. The hashed checkpoint
+	// path is still used to find progress saved by earlier CLI versions.
+	dir := filepath.Join(parent, ".gregale-transfer-locks")
+	if err := os.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("download lock directory must be a private directory: %q", dir)
+	}
+	if err := checkPrivateStateDir(dir, info); err != nil {
+		return nil, err
+	}
+	path := filepath.Join(dir, name)
+	root, lock, err := lockBucketDownloadDirectory(path, true)
+	if err != nil {
+		return nil, err
+	}
+	return func() {
+		// Remove the slot while its inode is still locked. Leave the shared
+		// directory in place so concurrent downloads can acquire other slots.
+		_ = os.Remove(path)
+		_ = root.Close()
+		_ = lock.Close()
+	}, nil
 }
 
 func lockBucketDownloadDirectory(path string, create bool) (*os.Root, *os.File, error) {
@@ -167,30 +205,36 @@ func lockDownloadCheckpoint(path string, lock *os.File, expected os.FileInfo) er
 	return nil
 }
 
-func prepareBucketDownloadCheckpoint(ctx context.Context, client bucketTransferClient, o bucketTransferOptions, root *os.Root, identity bucketDownloadIdentity, existing os.FileInfo) (bucketDownloadPlan, error) {
+func prepareBucketDownloadCheckpoint(ctx context.Context, client bucketTransferClient, o bucketTransferOptions, root *os.Root, identity bucketDownloadIdentity, existing os.FileInfo) (bucketDownloadPlan, bool, error) {
 	cp, err := readBucketDownloadCheckpoint(root)
 	fresh := errors.Is(err, os.ErrNotExist)
 	if err != nil && !fresh {
-		return bucketDownloadPlan{}, err
+		return bucketDownloadPlan{}, false, err
 	}
 	if fresh && existing != nil && !o.force {
-		return bucketDownloadPlan{}, errBucketDownloadDestinationExists
+		return bucketDownloadPlan{}, false, errBucketDownloadDestinationExists
 	}
-	if !fresh && cp.Identity != identity {
-		return bucketDownloadPlan{}, errors.New("saved download belongs to a different source or destination")
+	if !fresh {
+		if cp.Identity != identity {
+			return bucketDownloadPlan{}, false, errors.New("saved download belongs to a different source or destination")
+		}
+		published, err := publishedBucketDownloadMatchesCheckpoint(ctx, root, identity.Destination, existing, cp.Plan)
+		if err != nil || published {
+			return cp.Plan, published, err
+		}
 	}
 	plan, err := planBucketDownload(ctx, client, o, cp.Plan.ETag)
 	if err != nil {
-		return bucketDownloadPlan{}, err
+		return bucketDownloadPlan{}, false, err
 	}
 	if !fresh {
 		if !plan.matchesLayout(cp.Plan.Size, cp.Plan.Manifest) {
-			return bucketDownloadPlan{}, errors.New("the object's multipart layout changed since the download was saved")
+			return bucketDownloadPlan{}, false, errors.New("the object's multipart layout changed since the download was saved")
 		}
-		return plan, nil
+		return plan, false, nil
 	}
 	if _, err := root.Lstat(downloadCheckpointData); !errors.Is(err, os.ErrNotExist) {
-		return bucketDownloadPlan{}, errors.New("staged download has no matching checkpoint")
+		return bucketDownloadPlan{}, false, errors.New("staged download has no matching checkpoint")
 	}
 	// A crash during setup or cleanup can leave these files without a record.
 	for _, name := range []string{downloadCheckpointTemporary, downloadCheckpointProgress, downloadCheckpointPartial, downloadCheckpointPartialTemp} {
@@ -199,14 +243,14 @@ func prepareBucketDownloadCheckpoint(ctx context.Context, client bucketTransferC
 			continue
 		}
 		if err != nil || !info.Mode().IsRegular() {
-			return bucketDownloadPlan{}, errors.New("unexpected file in download checkpoint directory")
+			return bucketDownloadPlan{}, false, errors.New("unexpected file in download checkpoint directory")
 		}
 		if err := root.Remove(name); err != nil {
-			return bucketDownloadPlan{}, err
+			return bucketDownloadPlan{}, false, err
 		}
 	}
 	cp = bucketDownloadCheckpoint{Version: bucketDownloadCheckpointVersion, Identity: identity, Plan: plan}
-	return plan, writeBucketDownloadCheckpoint(root, cp)
+	return plan, false, writeBucketDownloadCheckpoint(root, cp)
 }
 
 func readBucketDownloadCheckpoint(root *os.Root) (bucketDownloadCheckpoint, error) {

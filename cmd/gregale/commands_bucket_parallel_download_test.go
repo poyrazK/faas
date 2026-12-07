@@ -27,7 +27,7 @@ func TestBucketParallelDownload(t *testing.T) {
 		name  string
 		error string
 	}{
-		{name: "interrupted part retries alone"},
+		{name: "interrupted part retries with its original URL"},
 		{name: "replaced object", error: "object changed"},
 		{name: "corrupt bytes", error: "SHA-256 does not match"},
 		{name: "wrong range", error: "response differs from the verified layout"},
@@ -159,9 +159,10 @@ func TestBucketParallelDownload(t *testing.T) {
 				if err != nil || result.Status != "completed" || result.ETag != etag || result.Bytes != int64(len(fullBody)) || string(content) != fullBody {
 					t.Fatal("part download did not publish the verified object", result, string(content), err)
 				}
-				for i, want := range []int32{1, 2, 1} {
-					if reads[i].Load() != want || signs[i].Load() != want {
-						t.Fatal("retried or re-signed the wrong parts", i+1, reads[i].Load(), signs[i].Load())
+				for i, wantReads := range []int32{1, 2, 1} {
+					if reads[i].Load() != wantReads || signs[i].Load() != 1 {
+						t.Fatalf("part %d used %d reads and %d signing calls, want %d reads and one signing call",
+							i+1, reads[i].Load(), signs[i].Load(), wantReads)
 					}
 				}
 			} else {

@@ -302,8 +302,9 @@ func attemptBucketDownloadSigning[T any](ctx context.Context, slot chan struct{}
 	return sign()
 }
 
-func downloadBucketPart(ctx context.Context, c bucketTransferClient, o bucketTransferOptions, file bucketDownloadPartFile, plan bucketDownloadPlan, work bucketDownloadWorkPart, grant api.ObjectSignedRequest) error {
+func downloadBucketPart(ctx context.Context, c bucketTransferClient, o bucketTransferOptions, file bucketDownloadPartFile, plan bucketDownloadPlan, work bucketDownloadWorkPart, signed api.ObjectSignedRequest) error {
 	progress := bucketPartDownloadProgress{digest: sha256.New(), checkpoint: plan.partial}
+	grant := bucketDownloadPartGrant{ObjectSignedRequest: signed}
 	part := work.part
 	if err := progress.restorePrefix(ctx, file, work); err != nil {
 		return fmt.Errorf("download part %d: %w", part.PartNumber, err)
@@ -314,26 +315,27 @@ func downloadBucketPart(ctx context.Context, c bucketTransferClient, o bucketTra
 			progress.reset()
 		}
 		if grant.URL != "" && !grant.ExpiresAt.After(time.Now()) {
-			grant = api.ObjectSignedRequest{}
+			grant = bucketDownloadPartGrant{}
 		}
 		replayingGrant := attempt > 1 && grant.URL != ""
 		retry, err := downloadBucketPartAttempt(ctx, c, o, file, plan, part, work.offset, &progress, &grant)
 		if replayingGrant && errors.Is(err, errBucketPartForbidden) {
 			// The original request may have claimed the single-use grant.
-			grant = api.ObjectSignedRequest{}
+			grant = bucketDownloadPartGrant{}
 			retry, err = downloadBucketPartAttempt(ctx, c, o, file, plan, part, work.offset, &progress, &grant)
 		}
 		if errors.Is(err, errBucketPartRangeUnsupported) {
 			resumable = false
 			progress.checkpoint = nil
 			progress.reset()
-			grant = api.ObjectSignedRequest{}
+			grant = bucketDownloadPartGrant{}
 			retry, err = downloadBucketPartAttempt(ctx, c, o, file, plan, part, work.offset, &progress, &grant)
 		}
-		// A failure before the part response may leave the grant unclaimed and
-		// occupying a signing slot. Try it again before requesting a new one.
-		if !errors.Is(err, errBucketCapabilityInterrupted) && !errors.Is(err, errBucketPartTemporary) {
-			grant = api.ObjectSignedRequest{}
+		// Reusable URLs can also survive a short body when the next request
+		// will read the same full part.
+		reuseAfterShortBody := grant.reusable && (!resumable || progress.received == 0) && errors.Is(err, errBucketPartInterrupted)
+		if !reuseAfterShortBody && !errors.Is(err, errBucketCapabilityInterrupted) && !errors.Is(err, errBucketPartTemporary) {
+			grant = bucketDownloadPartGrant{}
 		}
 		if err == nil {
 			return nil
@@ -351,6 +353,7 @@ var (
 	errBucketPartRangeUnsupported = errors.New("part range reads are unavailable")
 	errBucketPartTemporary        = errors.New("temporary transfer failure")
 	errBucketPartForbidden        = errors.New("part transfer rejected (HTTP 403)")
+	errBucketPartInterrupted      = errors.New("part transfer interrupted")
 )
 
 type bucketPartDownloadProgress struct {
@@ -364,7 +367,7 @@ func (p *bucketPartDownloadProgress) reset() {
 	p.digest.Reset()
 }
 
-func downloadBucketPartAttempt(ctx context.Context, c bucketTransferClient, o bucketTransferOptions, file io.WriterAt, plan bucketDownloadPlan, part api.ObjectMultipartDownloadPart, offset int64, progress *bucketPartDownloadProgress, grant *api.ObjectSignedRequest) (bool, error) {
+func downloadBucketPartAttempt(ctx context.Context, c bucketTransferClient, o bucketTransferOptions, file io.WriterAt, plan bucketDownloadPlan, part api.ObjectMultipartDownloadPart, offset int64, progress *bucketPartDownloadProgress, grant *bucketDownloadPartGrant) (bool, error) {
 	resuming := progress.received != 0
 	remaining := part.SizeBytes - progress.received
 	interval := api.ObjectDownloadPartResumeRange{Start: offset + progress.received, End: offset + part.SizeBytes - 1}
@@ -386,7 +389,7 @@ func downloadBucketPartAttempt(ctx context.Context, c bucketTransferClient, o bu
 		}
 		*grant = signed
 	}
-	response, err := sendBucketCapability(ctx, *grant, http.MethodGet, nil, 0, "identity")
+	response, err := sendBucketCapability(ctx, grant.ObjectSignedRequest, http.MethodGet, nil, 0, "identity")
 	if err != nil {
 		return errors.Is(err, errBucketCapabilityInterrupted), err
 	}
@@ -437,7 +440,7 @@ func downloadBucketPartAttempt(ctx context.Context, c bucketTransferClient, o bu
 			if errors.As(err, &diskError) || errors.Is(err, io.ErrShortWrite) {
 				return false, fmt.Errorf("write staged file: %w", err)
 			}
-			return true, errors.New("part transfer interrupted")
+			return true, errBucketPartInterrupted
 		}
 		if end < part.SizeBytes {
 			prefix := bucketDownloadPartPrefix{Size: end, SHA256: base64.StdEncoding.EncodeToString(progress.digest.Sum(nil))}

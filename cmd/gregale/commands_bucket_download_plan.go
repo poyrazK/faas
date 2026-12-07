@@ -111,24 +111,31 @@ func (p bucketDownloadPlan) refreshPartProofs(ctx context.Context, o bucketTrans
 	return nil
 }
 
-func (p bucketDownloadPlan) signPart(ctx context.Context, c bucketTransferClient, o bucketTransferOptions, request api.ObjectSignRequest) (api.ObjectSignedRequest, error) {
+type bucketDownloadPartGrant struct {
+	api.ObjectSignedRequest
+	reusable bool
+}
+
+func (p bucketDownloadPlan) signPart(ctx context.Context, c bucketTransferClient, o bucketTransferOptions, request api.ObjectSignRequest) (bucketDownloadPartGrant, error) {
 	if p.proofs == nil {
-		return signBucketDownload(ctx, c, o, request)
+		signed, err := signBucketDownload(ctx, c, o, request)
+		return bucketDownloadPartGrant{ObjectSignedRequest: signed, reusable: true}, err
 	}
 	request.ExpiresIn = bucketDownloadURLTTL
-	sign := func(proof string) (api.ObjectSignedRequest, error) {
+	sign := func(proof string) (bucketDownloadPartGrant, error) {
 		signed, err := p.proofs.client.SignPlannedBucketObjectPart(ctx, o.app, o.bucket, request, proof)
 		var problem *api.APIError
 		if errors.As(err, &problem) && problem.Problem.Code == "object_download_plan_unavailable" {
 			// A different API host can sign after checking the part at the provider.
-			return c.SignBucketObject(ctx, o.app, o.bucket, request)
+			signed, err = c.SignBucketObject(ctx, o.app, o.bucket, request)
+			return bucketDownloadPartGrant{ObjectSignedRequest: signed, reusable: request.PartResumeRange == nil}, err
 		}
-		return signed, err
+		return bucketDownloadPartGrant{ObjectSignedRequest: signed}, err
 	}
-	return retryBucketTransferSigning(ctx, p.signingSlot, func() (api.ObjectSignedRequest, error) {
+	return retryBucketTransferSigning(ctx, p.signingSlot, func() (bucketDownloadPartGrant, error) {
 		proof, err := p.partProof(ctx, o, *request.PartNumber, "")
 		if err != nil {
-			return api.ObjectSignedRequest{}, err
+			return bucketDownloadPartGrant{}, err
 		}
 		signed, err := sign(proof)
 		var problem *api.APIError
@@ -137,7 +144,7 @@ func (p bucketDownloadPlan) signPart(ctx context.Context, c bucketTransferClient
 		}
 		proof, err = p.partProof(ctx, o, *request.PartNumber, proof)
 		if err != nil {
-			return api.ObjectSignedRequest{}, err
+			return bucketDownloadPartGrant{}, err
 		}
 		return sign(proof)
 	})
