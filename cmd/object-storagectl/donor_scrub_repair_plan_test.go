@@ -110,10 +110,14 @@ func TestPlanScrubRepairBatchFromPausedDonor(t *testing.T) {
 	if err := run(t.Context(), append(args, "--eligible-findings", eligible), &out); err != nil {
 		t.Fatal(err)
 	}
+	resolvedEligible, err := filepath.EvalSymlinks(eligible)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var plan objectnode.ScrubRepairPlan
 	if err := json.Unmarshal(out.Bytes(), &plan); err != nil || plan.Replica == nil || plan.Replica.NodeID != donor.NodeID ||
 		plan.Replica.AppliedHash != donor.AppliedHash || plan.Primary.NodeID != "" || plan.FollowerID != affected.NodeID ||
-		plan.AvailableCount != 2 || plan.AvailableBytes != 2*available.Size || len(plan.Entries) != len(page.Findings.Items) || plan.EligibleFindings != eligible {
+		plan.AvailableCount != 2 || plan.AvailableBytes != 2*available.Size || len(plan.Entries) != len(page.Findings.Items) || plan.EligibleFindings != resolvedEligible {
 		t.Fatal(out.String(), err)
 	}
 	want := map[string]string{
