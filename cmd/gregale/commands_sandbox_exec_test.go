@@ -203,7 +203,8 @@ func TestSandboxSessionFollowsCommandFromSavedOffsets(t *testing.T) {
 				if q.Get("stdout_offset") != "13" || q.Get("stderr_offset") != "6" {
 					t.Errorf("final cursors = %v", q)
 				}
-				out.Running, out.ExitCode, out.StdoutOffset, out.StderrOffset = false, 9, 13, 6
+				exitCode := 9
+				out.Running, out.ExitCode, out.StdoutOffset, out.StderrOffset = false, &exitCode, 13, 6
 			default:
 				t.Error("follow did not stop at the terminal page")
 				http.NotFound(w, r)
