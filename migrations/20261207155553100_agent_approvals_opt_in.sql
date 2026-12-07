@@ -1,4 +1,4 @@
--- filename: 20261207091400100_agent_approvals_opt_in.sql
+-- filename: 20261207155553100_agent_approvals_opt_in.sql
 -- migration-compat: expand
 -- ADR-20261104140058 amendment 2026-12-06: approvals are opt-in. An account
 -- may set the default categories of its connections that chose none, and
