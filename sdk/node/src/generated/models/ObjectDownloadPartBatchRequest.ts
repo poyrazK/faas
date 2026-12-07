@@ -3,10 +3,13 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ObjectDownloadPartProof } from './ObjectDownloadPartProof.js';
+/**
+ * Requests single-use URLs for a batch of parts from one verified plan.
+ */
 export type ObjectDownloadPartBatchRequest = {
   key: string;
   /**
-   * Public immutable version ID. Omit to select the current object.
+   * Public immutable version ID used by the download plan.
    */
   version_id?: string;
   /**

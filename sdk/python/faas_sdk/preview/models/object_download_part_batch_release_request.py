@@ -11,6 +11,8 @@ T = TypeVar("T", bound="ObjectDownloadPartBatchReleaseRequest")
 
 @_attrs_define
 class ObjectDownloadPartBatchReleaseRequest:
+    """Identifies a signing attempt whose unclaimed part grants should be released."""
+
     recovery_token: str
     """Private recovery token from the original signing attempt."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

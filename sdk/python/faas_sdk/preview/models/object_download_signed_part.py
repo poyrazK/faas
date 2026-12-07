@@ -15,6 +15,8 @@ T = TypeVar("T", bound="ObjectDownloadSignedPart")
 
 @_attrs_define
 class ObjectDownloadSignedPart:
+    """Signed request for a specific multipart part."""
+
     part_number: int
     signed: ObjectSignedRequest
     """Temporary bearer capability. Bucket object GET/HEAD/PUT URLs use the branded S3 gateway; a PUT URL

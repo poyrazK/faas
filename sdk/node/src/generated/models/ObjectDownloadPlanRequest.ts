@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Selects the object revision to inspect for a verified multipart download.
+ */
 export type ObjectDownloadPlanRequest = {
   key: string;
   /**

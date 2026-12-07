@@ -1151,7 +1151,7 @@ export class StorageService {
     requestBody,
   }: {
     /**
-     * App authorizing the object read.
+     * App authorizing the restore metadata checks.
      */
     slug: string,
     /**
@@ -1189,7 +1189,7 @@ export class StorageService {
     requestBody,
   }: {
     /**
-     * App authorizing the object read.
+     * App authorizing the verified download plan.
      */
     slug: string,
     /**
@@ -1231,11 +1231,11 @@ export class StorageService {
     requestBody,
   }: {
     /**
-     * App authorizing the object read.
+     * App authorizing the batch of part URLs.
      */
     slug: string,
     /**
-     * Identifier of the bucket containing the object.
+     * Bucket identified by the part proofs.
      */
     bucket: string,
     requestBody: ObjectDownloadPartBatchRequest,
@@ -1269,11 +1269,11 @@ export class StorageService {
     requestBody,
   }: {
     /**
-     * App authorizing the object read.
+     * App authorizing release of the batch grants.
      */
     slug: string,
     /**
-     * Identifier of the bucket containing the object.
+     * Bucket used for the original signing attempt.
      */
     bucket: string,
     requestBody: ObjectDownloadPartBatchReleaseRequest,

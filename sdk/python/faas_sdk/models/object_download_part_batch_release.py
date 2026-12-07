@@ -11,6 +11,8 @@ T = TypeVar("T", bound="ObjectDownloadPartBatchRelease")
 
 @_attrs_define
 class ObjectDownloadPartBatchRelease:
+    """Counts the outstanding grants immediately reclaimed by this release."""
+
     released: int
     """Number of unclaimed URL grants released."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

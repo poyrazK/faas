@@ -14487,7 +14487,7 @@ paths:
 
   /v1/apps/{slug}/buckets/{bucket}/objects/sync-head:
     parameters:
-      - { name: slug, description: App authorizing the object read., in: path, required: true, schema: { type: string } }
+      - { name: slug, description: App authorizing the restore metadata checks., in: path, required: true, schema: { type: string } }
       - { name: bucket, description: Bucket containing the objects., in: path, required: true, schema: { type: string, format: uuid } }
     post:
       operationId: batchBucketObjectSyncHead
@@ -14514,7 +14514,7 @@ paths:
 
   /v1/apps/{slug}/buckets/{bucket}/download-plan:
     parameters:
-      - { name: slug, description: App authorizing the object read., in: path, required: true, schema: { type: string } }
+      - { name: slug, description: App authorizing the verified download plan., in: path, required: true, schema: { type: string } }
       - { name: bucket, description: Identifier of the bucket containing the object., in: path, required: true, schema: { type: string, format: uuid } }
     post:
       operationId: planBucketObjectDownload
@@ -14545,8 +14545,8 @@ paths:
 
   /v1/apps/{slug}/buckets/{bucket}/download-plan/parts:
     parameters:
-      - { name: slug, description: App authorizing the object read., in: path, required: true, schema: { type: string } }
-      - { name: bucket, description: Identifier of the bucket containing the object., in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: slug, description: App authorizing the batch of part URLs., in: path, required: true, schema: { type: string } }
+      - { name: bucket, description: Bucket identified by the part proofs., in: path, required: true, schema: { type: string, format: uuid } }
     post:
       operationId: signPlannedBucketObjectParts
       summary: Sign a batch of verified download parts
@@ -14584,8 +14584,8 @@ paths:
 
   /v1/apps/{slug}/buckets/{bucket}/download-plan/parts/release:
     parameters:
-      - { name: slug, description: App authorizing the object read., in: path, required: true, schema: { type: string } }
-      - { name: bucket, description: Identifier of the bucket containing the object., in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: slug, description: App authorizing release of the batch grants., in: path, required: true, schema: { type: string } }
+      - { name: bucket, description: Bucket used for the original signing attempt., in: path, required: true, schema: { type: string, format: uuid } }
     post:
       operationId: releasePlannedBucketObjectParts
       summary: Release unused download URLs from a batch
@@ -14649,7 +14649,7 @@ paths:
           description: Invalid request, access denied, or provider unavailable
           headers:
             Retry-After:
-              description: Seconds to wait before retrying a full active URL quota.
+              description: Suggested wait in seconds before requesting another signed object URL.
               schema: { type: integer, minimum: 1 }
           content:
             application/problem+json:
@@ -102884,6 +102884,7 @@ components:
           - { $ref: '#/components/schemas/ObjectStorageReleaseRequirementsAdditionalProperty' }
           - { type: string, pattern: '^restored:[0-9a-f]{64}:[1-9][0-9]{0,11}$', description: 'Approved object-read fingerprint and expiry as Unix seconds.' }
     ObjectStorageReleaseRequirementsAdditionalProperty:
+      description: Storage access mode for a managed binding release requirement.
       type: string
       enum: [read, write, read_write]
     SetObjectStorageBindingReleasePolicyRequest:
@@ -109272,6 +109273,7 @@ components:
         multipart_checksum: { $ref: '#/components/schemas/ObjectMultipartDownloadChecksum' }
 
     ObjectDownloadPlanRequest:
+      description: Selects the object revision to inspect for a verified multipart download.
       type: object
       required: [key]
       properties:
@@ -109279,11 +109281,12 @@ components:
         version_id: { type: string, format: uuid, description: Public immutable version ID. Omit to select the current object. }
         if_match: { type: string, description: Strong ETag expected for the current object. Omit when selecting a version ID. }
     ObjectDownloadPartBatchRequest:
+      description: Requests single-use URLs for a batch of parts from one verified plan.
       type: object
       required: [key, parts]
       properties:
         key: { type: string, minLength: 1, maxLength: 1024 }
-        version_id: { type: string, format: uuid, description: Public immutable version ID. Omit to select the current object. }
+        version_id: { type: string, format: uuid, description: Public immutable version ID used by the download plan. }
         if_match: { type: string, description: Strong ETag from the plan for the current object. Omit when selecting a version ID. }
         expires_in: { type: integer, format: int64, minimum: 1, maximum: 900, description: Optional URL lifetime in seconds. }
         recovery_token:
@@ -109300,6 +109303,7 @@ components:
           description: Proofs for distinct part numbers in the order to issue them.
           items: { $ref: '#/components/schemas/ObjectDownloadPartProof' }
     ObjectDownloadPartBatchReleaseRequest:
+      description: Identifies a signing attempt whose unclaimed part grants should be released.
       type: object
       required: [recovery_token]
       properties:
@@ -109311,17 +109315,20 @@ components:
           pattern: '^[A-Za-z0-9_-]{43}$'
           description: Private recovery token from the original signing attempt.
     ObjectDownloadPartBatchRelease:
+      description: Counts the outstanding grants immediately reclaimed by this release.
       type: object
       required: [released]
       properties:
         released: { type: integer, format: int64, minimum: 0, maximum: 16, description: Number of unclaimed URL grants released. }
     ObjectDownloadPartProof:
+      description: Identifies an authorized part in the plan's verified layout.
       type: object
       required: [part_number, proof]
       properties:
         part_number: { type: integer, minimum: 1, maximum: 10000 }
         proof: { type: string, minLength: 1, maxLength: 512 }
     ObjectDownloadPartBatch:
+      description: Single-use download grants for an ordered prefix of the requested batch.
       type: object
       required: [parts]
       properties:
@@ -109332,12 +109339,14 @@ components:
           description: The parts issued, in request order.
           items: { $ref: '#/components/schemas/ObjectDownloadSignedPart' }
     ObjectDownloadSignedPart:
+      description: Signed request for a specific multipart part.
       type: object
       required: [part_number, signed]
       properties:
         part_number: { type: integer, minimum: 1, maximum: 10000 }
         signed: { $ref: '#/components/schemas/ObjectSignedRequest' }
     ObjectSyncChecksum:
+      description: Checksum metadata for the selected object revision in a sync plan.
       type: object
       required: [etag, size_bytes]
       properties:
@@ -109347,6 +109356,7 @@ components:
         sha256: { type: string, description: Base64-encoded full-object SHA-256. }
         multipart_checksum: { $ref: '#/components/schemas/ObjectMultipartDownloadChecksum' }
     ObjectSyncHeadBatchRequest:
+      description: Object selectors to inspect during restore preflight.
       type: object
       required: [entries]
       properties:
@@ -109357,12 +109367,14 @@ components:
           uniqueItems: true
           items: { $ref: '#/components/schemas/ObjectSyncHeadTarget' }
     ObjectSyncHeadTarget:
+      description: A current object key or an exact immutable version to inspect.
       type: object
       required: [key]
       properties:
         key: { type: string, minLength: 1, maxLength: 1024 }
         version_id: { type: string, format: uuid, description: Immutable public version ID. Omit to select the current object. }
     ObjectSyncHeadBatch:
+      description: Metadata results in the order of the restore preflight request.
       type: object
       required: [entries]
       properties:
@@ -109372,6 +109384,7 @@ components:
           maxItems: 50
           items: { $ref: '#/components/schemas/ObjectSyncHeadResult' }
     ObjectSyncHeadResult:
+      description: Outcome of inspecting a single planned restore source.
       type: object
       required: [key, status]
       properties:
@@ -109381,6 +109394,7 @@ components:
         etag: { type: string, description: Strong quoted ETag for an observed revision. }
         size_bytes: { type: integer, format: int64, minimum: 0, description: Object size for an observed revision. }
     ObjectDownloadPlan:
+      description: Verified multipart layout and expiring proofs for the selected object revision.
       type: object
       required: [etag, size_bytes, manifest, part_proofs, expires_at]
       properties:

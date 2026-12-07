@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Outcome of inspecting a single planned restore source.
+ */
 export type ObjectSyncHeadResult = {
   key: string;
   /**

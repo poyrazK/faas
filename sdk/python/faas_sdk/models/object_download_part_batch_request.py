@@ -18,11 +18,13 @@ T = TypeVar("T", bound="ObjectDownloadPartBatchRequest")
 
 @_attrs_define
 class ObjectDownloadPartBatchRequest:
+    """Requests single-use URLs for a batch of parts from one verified plan."""
+
     key: str
     parts: list[ObjectDownloadPartProof]
     """Proofs for distinct part numbers in the order to issue them."""
     version_id: UUID | Unset = UNSET
-    """Public immutable version ID. Omit to select the current object."""
+    """Public immutable version ID used by the download plan."""
     if_match: str | Unset = UNSET
     """Strong ETag from the plan for the current object. Omit when selecting a version ID."""
     expires_in: int | Unset = UNSET

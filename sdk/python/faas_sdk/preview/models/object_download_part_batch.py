@@ -15,6 +15,8 @@ T = TypeVar("T", bound="ObjectDownloadPartBatch")
 
 @_attrs_define
 class ObjectDownloadPartBatch:
+    """Single-use download grants for an ordered prefix of the requested batch."""
+
     parts: list[ObjectDownloadSignedPart]
     """The parts issued, in request order."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

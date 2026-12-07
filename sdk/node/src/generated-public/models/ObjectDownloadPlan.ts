@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ObjectMultipartDownloadChecksum } from './ObjectMultipartDownloadChecksum.js';
+/**
+ * Verified multipart layout and expiring proofs for the selected object revision.
+ */
 export type ObjectDownloadPlan = {
   /**
    * Strong quoted ETag of the selected object revision.

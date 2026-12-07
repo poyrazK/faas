@@ -18,6 +18,8 @@ T = TypeVar("T", bound="ObjectSyncChecksum")
 
 @_attrs_define
 class ObjectSyncChecksum:
+    """Checksum metadata for the selected object revision in a sync plan."""
+
     etag: str
     """Strong quoted ETag of the selected revision."""
     size_bytes: int

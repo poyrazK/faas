@@ -14,6 +14,8 @@ T = TypeVar("T", bound="ObjectDownloadPlanRequest")
 
 @_attrs_define
 class ObjectDownloadPlanRequest:
+    """Selects the object revision to inspect for a verified multipart download."""
+
     key: str
     version_id: UUID | Unset = UNSET
     """Public immutable version ID. Omit to select the current object."""

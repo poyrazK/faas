@@ -14,6 +14,8 @@ T = TypeVar("T", bound="ObjectSyncHeadTarget")
 
 @_attrs_define
 class ObjectSyncHeadTarget:
+    """A current object key or an exact immutable version to inspect."""
+
     key: str
     version_id: UUID | Unset = UNSET
     """Immutable public version ID. Omit to select the current object."""

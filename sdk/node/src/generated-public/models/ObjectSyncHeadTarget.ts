@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * A current object key or an exact immutable version to inspect.
+ */
 export type ObjectSyncHeadTarget = {
   key: string;
   /**

@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ObjectMultipartDownloadChecksum } from './ObjectMultipartDownloadChecksum.js';
+/**
+ * Checksum metadata for the selected object revision in a sync plan.
+ */
 export type ObjectSyncChecksum = {
   /**
    * Strong quoted ETag of the selected revision.

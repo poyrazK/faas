@@ -15,6 +15,8 @@ T = TypeVar("T", bound="ObjectSyncHeadResult")
 
 @_attrs_define
 class ObjectSyncHeadResult:
+    """Outcome of inspecting a single planned restore source."""
+
     key: str
     status: ObjectSyncHeadResultStatus
     version_id: UUID | Unset = UNSET

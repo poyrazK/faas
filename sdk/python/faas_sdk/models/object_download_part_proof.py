@@ -11,6 +11,8 @@ T = TypeVar("T", bound="ObjectDownloadPartProof")
 
 @_attrs_define
 class ObjectDownloadPartProof:
+    """Identifies an authorized part in the plan's verified layout."""
+
     part_number: int
     proof: str
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

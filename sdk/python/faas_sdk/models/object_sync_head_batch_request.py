@@ -15,6 +15,8 @@ T = TypeVar("T", bound="ObjectSyncHeadBatchRequest")
 
 @_attrs_define
 class ObjectSyncHeadBatchRequest:
+    """Object selectors to inspect during restore preflight."""
+
     entries: list[ObjectSyncHeadTarget]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

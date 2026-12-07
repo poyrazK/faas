@@ -19,6 +19,8 @@ T = TypeVar("T", bound="ObjectDownloadPlan")
 
 @_attrs_define
 class ObjectDownloadPlan:
+    """Verified multipart layout and expiring proofs for the selected object revision."""
+
     etag: str
     """Strong quoted ETag of the selected object revision."""
     size_bytes: int

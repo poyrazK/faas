@@ -76,7 +76,8 @@ def sync_detailed(
     Args:
         slug (str):
         bucket (UUID):
-        body (ObjectDownloadPlanRequest):
+        body (ObjectDownloadPlanRequest): Selects the object revision to inspect for a verified
+            multipart download.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -117,7 +118,8 @@ def sync(
     Args:
         slug (str):
         bucket (UUID):
-        body (ObjectDownloadPlanRequest):
+        body (ObjectDownloadPlanRequest): Selects the object revision to inspect for a verified
+            multipart download.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -153,7 +155,8 @@ async def asyncio_detailed(
     Args:
         slug (str):
         bucket (UUID):
-        body (ObjectDownloadPlanRequest):
+        body (ObjectDownloadPlanRequest): Selects the object revision to inspect for a verified
+            multipart download.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -192,7 +195,8 @@ async def asyncio(
     Args:
         slug (str):
         bucket (UUID):
-        body (ObjectDownloadPlanRequest):
+        body (ObjectDownloadPlanRequest): Selects the object revision to inspect for a verified
+            multipart download.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

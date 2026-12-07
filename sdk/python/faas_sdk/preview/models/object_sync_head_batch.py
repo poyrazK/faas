@@ -15,6 +15,8 @@ T = TypeVar("T", bound="ObjectSyncHeadBatch")
 
 @_attrs_define
 class ObjectSyncHeadBatch:
+    """Metadata results in the order of the restore preflight request."""
+
     entries: list[ObjectSyncHeadResult]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
