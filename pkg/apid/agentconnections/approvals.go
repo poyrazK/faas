@@ -151,30 +151,16 @@ func ListApprovals(d Deps) httpkit.AccountHandler {
 }
 
 // approvals lists the kinds of action a connection must have a person
-// approve: its own choice (every kind when it chose none) plus its
-// organization's floor, in display order. Unreadable settings show every
-// kind, as the gate then refuses rather than allows.
+// approve: its own choice, else its account's default, else
+// api.DefaultAgentApprovalCategories; plus its organization's floor, in
+// display order (ADR-20261104140058 amendment 2026-12-06). Unreadable
+// settings show every kind, as the gate then refuses rather than allows.
 func (d Deps) approvals(ctx context.Context, key state.APIKey) []string {
-	effective := agentapproval.Effective(nil, false, nil)
-	if store, ok := d.Store.(state.AgentApprovalStore); ok {
-		own, chosen, err := store.APIKeyApprovalCategories(ctx, key.ID)
-		if err == nil {
-			var floor []string
-			if policies, ok := d.Store.(state.OrgAgentStore); ok && key.OrgID != "" {
-				if policy, err := policies.OrgAgentPolicy(ctx, key.OrgID); err == nil {
-					floor = policy.ApprovalCategories
-				}
-			}
-			effective = agentapproval.Effective(own, chosen, floor)
-		}
+	effective := agentapproval.Effective(agentapproval.Settings{Own: api.AgentApprovalCategories, Chosen: true})
+	if settings, err := d.approvalSettings(ctx, key); err == nil {
+		effective = agentapproval.Effective(settings)
 	}
-	out := []string{}
-	for _, category := range api.AgentApprovalCategories {
-		if effective[category] {
-			out = append(out, category)
-		}
-	}
-	return out
+	return displayOrder(effective)
 }
 
 // AgentName names the connection behind a request: the client name a hosted
@@ -208,4 +194,32 @@ func (d Deps) approvalResponse(ctx context.Context, approval state.AgentApproval
 		out.ReviewURL = d.ReviewURL(approval.ID)
 	}
 	return out
+}
+
+// approvalSettings loads a key's own categories, its account's default and
+// its organization's floor; the gate (middleware.ApprovalSettingsFor) reads
+// the same three.
+func (d Deps) approvalSettings(ctx context.Context, key state.APIKey) (agentapproval.Settings, error) {
+	var settings agentapproval.Settings
+	store, ok := d.Store.(state.AgentApprovalStore)
+	if !ok {
+		return settings, nil
+	}
+	var err error
+	if settings.Own, settings.Chosen, err = store.APIKeyApprovalCategories(ctx, key.ID); err != nil {
+		return settings, err
+	}
+	if defaults, ok := d.Store.(state.AgentApprovalSettingsStore); ok && !settings.Chosen && key.AccountID != "" {
+		if settings.AccountDefault, settings.AccountChosen, err = defaults.AccountAgentApprovalDefault(ctx, key.AccountID); err != nil {
+			return settings, err
+		}
+	}
+	if policies, ok := d.Store.(state.OrgAgentStore); ok && key.OrgID != "" {
+		policy, err := policies.OrgAgentPolicy(ctx, key.OrgID)
+		if err != nil {
+			return settings, err
+		}
+		settings.Floor = policy.ApprovalCategories
+	}
+	return settings, nil
 }

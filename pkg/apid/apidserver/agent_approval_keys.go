@@ -11,7 +11,8 @@ import (
 
 // keyApprovalCategories validates the approval categories requested for a
 // new key (ADR-20261104140058). It reports set=false when none were
-// requested: the key then needs approval for every category.
+// requested: the key then follows its account's default, else asks only
+// before billing changes (amendment 2026-12-06).
 func keyApprovalCategories(scopes []string, requested *[]string) (categories []string, set bool, prob *api.Problem) {
 	if requested == nil {
 		return nil, false, nil

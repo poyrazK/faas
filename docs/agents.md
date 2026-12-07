@@ -57,8 +57,8 @@ connected agents and approval requests waiting for you. Projects made with
 Gregale (`--no-mcp` leaves it out). For an agent in GitHub Actions, `gregale mcp connect --ci --repo OWNER/NAME`
 mints an agent key, stores it as the repository secret `GREGALE_AGENT_KEY`
 with `gh` (it is never shown), and writes `.github/workflows/gregale-agent.yml`
-for you to commit. The key needs your approval for deletes, production
-changes, credentials and billing unless you pass `--approvals`. For other
+for you to commit. The key asks your approval only before billing changes
+unless you pass `--approvals` or changed your account's default. For other
 clients, add the server yourself:
 
 Claude Code:
@@ -609,8 +609,8 @@ create` warns if the key it creates lacks the `agent` scope.
 `deploy:write` lets it create apps, deploy, roll back, and add custom domains
 and crons. It also changes app settings, including turning off an app's
 request authentication, and deletes apps (a soft delete that `gregale app
-restore` reverses within the grace period). An agent key's `--approvals`
-(default `all`) puts deletes and production changes in front of a person. To
+restore` reverses within the grace period). An agent key's `--approvals
+delete,production` puts deletes and production changes in front of a person. To
 choose other scopes, list them with `--scopes`; `--agent` adds the `agent`
 scope to them. Add `env:write` for the MCP tools that set non-secret variables.
 Add `secrets:write` only if the agent stores secrets itself with
@@ -648,30 +648,50 @@ the exact request are checked again when the change runs.
 
 ## Approve an agent's risky requests
 
-An agent key, and an agent you connect to the hosted MCP server, must ask a
-person before it deletes something, deploys or rolls back a production app,
-creates or rotates credentials, or changes billing. Previews are not
+By default an agent key, and an agent you connect to the hosted MCP server,
+asks a person only before it changes billing. Everything else it does
+without waiting. Approvals are opt-in: choose more categories for every
+agent of your account, or for one agent.
+
+```sh
+gregale mcp approval get                          # what applies now
+gregale mcp approval set delete,production,credentials,billing
+gregale mcp connection approval set CONNECTION_ID all       # one agent
+gregale mcp connection approval set CONNECTION_ID --reset         # back to the default
+gregale mcp approval set --reset                   # billing only again
+```
+
+The account default covers every agent that did not choose its own,
+including agents connected before you set it. Only a person signed in with
+MFA can change these settings; an agent cannot change its own. The categories:
+`delete` covers deleting something, `production` covers deploying or rolling
+back a production app, `credentials` covers creating or rotating credentials,
+`billing` covers billing changes, and `undo` covers undoing an agent's
+changes (an undo also asks when `production` or `delete` is chosen). Previews are not
 gated. Project deploys, environment promotions, release-set changes and GitOps
 source changes count as production on every environment, because an
 environment does not say whether it serves production. Changing a production
 app's variables, secrets, secret references or settings also counts as
 production, because the app runs with them at its next wake; the same writes
 in a stage scope do not ask. Project environment configuration, shared
-secrets and workload policies ask on every environment. Choose the categories
-when you create the key:
+secrets and workload policies ask on every environment. You can also choose
+the categories when you create the key:
 
 ```sh
 gregale key create ci-agent --scopes agent,deploy:write --approvals delete,billing
 ```
 
-`--approvals` takes `delete`, `production`, `credentials`, `billing`, `all`
-(the default) or `none`. A change the categories do not name otherwise,
+`--approvals` takes `delete`, `production`, `credentials`, `billing`, `undo`,
+`all` or `none`; without it the key follows your account's default. A change the categories do not name otherwise,
 such as renaming or parking a production app, adding a domain, webhook or
 log drain, or changing account and network settings, asks as `production`.
 Building inside your account does not ask: creating apps, buckets, jobs,
 crons and alerts, uploading, sending queue and realtime traffic, and plans,
 previews and checks. An organization can require categories for every
-agent acting in it with `gregale org agent policy set --approvals`.
+agent acting in it with `gregale org agent policy set --approvals`; that
+floor applies whatever an account or agent chose. An agent past its
+[monthly budget](#limit-what-an-agent-adds-to-your-bill) still asks before
+each change that adds always-on capacity.
 
 An agent you connect through the hosted MCP server with **Deploy and manage
 apps** works differently: approving its sign-in on the Connect screen is
