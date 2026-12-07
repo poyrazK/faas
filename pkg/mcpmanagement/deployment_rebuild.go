@@ -155,7 +155,7 @@ func (m *management) applyDeploymentRebuild(ctx context.Context, args deployment
 	if _, err := m.authorizeExactDefaultDeployment(ctx, args.App, args.DeploymentID, true); err != nil {
 		return nil, err
 	}
-	receipt, err := m.client.ApplyDeploymentRebuild(ctx, args.DeploymentID, args.RebuildID)
+	receipt, err := deploymentrebuild.Apply(ctx, m.client, args.DeploymentID, args.RebuildID)
 	if err == nil && (receipt.ID != args.RebuildID || receipt.OriginalDeploymentID != args.DeploymentID ||
 		receipt.App != args.App || receipt.TrafficPercent != 0) {
 		return nil, invalid("invalid_response", "the submission did not match the saved rebuild review")

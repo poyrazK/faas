@@ -55,6 +55,27 @@ type Blocker struct {
 	Status string `json:"status"`
 }
 
+// Apply reads the saved receipt before sending a mutation. If a previous
+// request already reached the platform, the exact deployment can be recovered
+// without starting another approval or build.
+func Apply(ctx context.Context, client *api.Client, originalID, rebuildID string) (api.DeploymentRebuild, error) {
+	receipt, err := client.GetDeploymentRebuild(ctx, originalID, rebuildID)
+	if err != nil {
+		return api.DeploymentRebuild{}, err
+	}
+	if !matchesReceipt(receipt, originalID, rebuildID, nil) {
+		return api.DeploymentRebuild{}, ErrIdentity
+	}
+	if receipt.Status == "accepted" || receipt.Status == "submitting" {
+		return receipt, nil
+	}
+	submitted, err := client.ApplyDeploymentRebuild(ctx, originalID, rebuildID)
+	if err == nil && !matchesReceipt(submitted, originalID, rebuildID, &Watch{DeploymentRebuild: receipt}) {
+		return api.DeploymentRebuild{}, ErrIdentity
+	}
+	return submitted, err
+}
+
 // Read observes an existing receipt without invoking the app or applying a
 // rebuild. appID pins the authorized app when the caller has already resolved
 // that identity. previous pins the first accepted target during a CLI watch.

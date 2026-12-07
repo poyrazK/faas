@@ -45,7 +45,7 @@ func cmdDeploymentRebuild(args []string) int {
 	var out api.DeploymentRebuild
 	switch {
 	case *apply:
-		out, err = client.ApplyDeploymentRebuild(ctx, deployment, *id)
+		out, err = deploymentrebuild.Apply(ctx, client, deployment, *id)
 	case *id != "":
 		out, err = client.GetDeploymentRebuild(ctx, deployment, *id)
 	default:

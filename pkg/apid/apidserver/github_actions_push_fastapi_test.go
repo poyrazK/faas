@@ -518,6 +518,22 @@ func testGitHubActionsFastAPI(t *testing.T, gated, rollback bool) {
 			}
 			return raw
 		}
+		writerAPI := api.NewClient(server.URL, writer)
+		requestApproval := func(surface stagedCheckSurfaceFixture, tool string, args any) ([]byte, string) {
+			t.Helper()
+			raw := call(surface, tool, args, true)
+			var result struct {
+				Code     string `json:"code"`
+				Approval struct {
+					ID string `json:"id"`
+				} `json:"approval"`
+			}
+			must(json.Unmarshal(raw, &result))
+			if result.Code != api.CodeApprovalRequired || !api.ValidDeploymentResponseCheckID(result.Approval.ID) {
+				t.Fatalf("review did not request human approval: %s", raw)
+			}
+			return raw, result.Approval.ID
+		}
 		releaseArgs := map[string]any{"app": app.Slug, "commit_sha": commit, "deployment_id": original.ID,
 			"run_id": "42", "run_attempt": "2", "deploy_run_id": "84", "deploy_run_attempt": "3"}
 		readCard := func(surface stagedCheckSurfaceFixture) releaseCard {
@@ -550,6 +566,8 @@ func testGitHubActionsFastAPI(t *testing.T, gated, rollback bool) {
 		badReview := review
 		badReview.BuildID = deployed.BuildID
 		call(recovery, card.RebuildReview.Tool, badReview, true)
+		_, reviewApproval := requestApproval(recovery, card.RebuildReview.Tool, review)
+		must(store.DecideAgentApproval(ctx, reviewApproval, true, account.ID, "Review the rebuild of the exact staged release"))
 		var plan api.DeploymentRebuild
 		must(json.Unmarshal(call(recovery, card.RebuildReview.Tool, review, false), &plan))
 		if plan.CommitSHA != commit || plan.OriginalDeploymentID != original.ID || plan.TrafficPercent != 0 ||
@@ -566,7 +584,14 @@ func testGitHubActionsFastAPI(t *testing.T, gated, rollback bool) {
 		resetSource()
 		// Drop the successful apply response. The exact receipt is already in
 		// the review, so the CLI can resume without submitting different work.
+		_, rebuildApproval := requestApproval(recovery, "gregale_apply_deployment_rebuild", receiptArgs)
+		must(store.DecideAgentApproval(ctx, rebuildApproval, true, account.ID, "Start the exact zero-traffic rebuild"))
 		submitted := call(recovery, "gregale_apply_deployment_rebuild", receiptArgs, false)
+		var reopenedBuild api.DeploymentRebuild
+		must(json.Unmarshal(call(recovery, "gregale_apply_deployment_rebuild", receiptArgs, false), &reopenedBuild))
+		if reopenedBuild.ID != plan.ID || reopenedBuild.Status != "accepted" || reopenedBuild.DeploymentID == "" {
+			t.Fatalf("reapplying an accepted rebuild did not return its receipt: %+v", reopenedBuild)
+		}
 		runRebuildOutput := func(exit int, asJSON bool, flags ...string) []byte {
 			t.Helper()
 			args := []string{"--non-interactive"}
@@ -723,22 +748,6 @@ func testGitHubActionsFastAPI(t *testing.T, gated, rollback bool) {
 				t.Fatalf("review targeted another release: %+v", review)
 			}
 			return raw, map[string]string{"plan_id": review.ID}
-		}
-		writerAPI := api.NewClient(server.URL, writer)
-		requestApproval := func(surface stagedCheckSurfaceFixture, tool string, args map[string]string) ([]byte, string) {
-			t.Helper()
-			raw := call(surface, tool, args, true)
-			var result struct {
-				Code     string `json:"code"`
-				Approval struct {
-					ID string `json:"id"`
-				} `json:"approval"`
-			}
-			must(json.Unmarshal(raw, &result))
-			if result.Code != api.CodeApprovalRequired || !api.ValidDeploymentResponseCheckID(result.Approval.ID) {
-				t.Fatalf("review did not request human approval: %s", raw)
-			}
-			return raw, result.Approval.ID
 		}
 		setFixtureServing := func(id string) {
 			t.Helper()

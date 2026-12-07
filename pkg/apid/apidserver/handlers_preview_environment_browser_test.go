@@ -93,8 +93,9 @@ func TestPrivatePreviewEnvironmentBrowserCheck(t *testing.T) {
 		if app.ID == frontend.ID {
 			commit, sourceRoot = frontendHead, "web"
 		}
-		_, err = pool.Exec(ctx, `insert into deployments (id, app_id, image_digest, kind, status, commit_sha, pr_number, revision, source_root, source_url)
-            select $1, $2, 'browser-fixture', 'preview', 'live', $3, 42, coalesce(max(revision), 0) + 1, $4, $5
+		_, err = pool.Exec(ctx, `insert into deployments (id, app_id, image_digest, kind, status, commit_sha, pr_number, revision, source_root, source_url, stage_state)
+            select $1, $2, 'browser-fixture', 'preview', 'live', $3, 42, coalesce(max(revision), 0) + 1, $4, $5,
+                   '{"history":[{"name":"readiness","status":"completed"}]}'::jsonb
             from deployments where app_id = $2`, id, app.ID, commit, sourceRoot, "github://"+set.RepoFullName+"@"+commit)
 		must(err)
 		_, err = pool.Exec(ctx, "insert into github_deployments (deployment_id, github_deployment_id) values ($1,$2)", id, providerID)
