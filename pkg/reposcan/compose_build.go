@@ -255,11 +255,6 @@ func dockerfileStages(body string) []string {
 	return stages
 }
 
-// composeBuildSecrets reads build.secrets: a secret name, or {source, target}
-// where target is the id the Dockerfile mounts. Each source must be a
-// top-level secret; one declared with environment: NAME mounts the app secret
-// NAME (ADR-20261022185329). File and external secrets are not uploaded, so
-// they are left out with a warning.
 // composeBuildSSH reads build.ssh: a list of "id" or "id=path" entries, or a
 // map of id to path. Compose forwards the local agent for an id without a
 // path and loads the key file named otherwise; the remote builder has
@@ -283,7 +278,10 @@ func composeBuildSSH(raw any) ([]api.DockerfileBuildSSH, []string, error) {
 		}
 	case map[string]any:
 		for _, id := range slices.Sorted(maps.Keys(typed)) {
-			file, _ := composeScalarString(typed[id])
+			file, ok := composeScalarString(typed[id])
+			if !ok && typed[id] != nil {
+				return nil, nil, fmt.Errorf("build.ssh %s must map to one key path", id)
+			}
 			entries = append(entries, entry{strings.TrimSpace(id), strings.TrimSpace(file)})
 		}
 	default:
@@ -304,6 +302,11 @@ func composeBuildSSH(raw any) ([]api.DockerfileBuildSSH, []string, error) {
 	return out, warnings, nil
 }
 
+// composeBuildSecrets reads build.secrets: a secret name, or {source, target}
+// where target is the id the Dockerfile mounts. Each source must be a
+// top-level secret; one declared with environment: NAME mounts the app secret
+// NAME (ADR-20261022185329). File and external secrets are not uploaded, so
+// they are left out with a warning.
 func composeBuildSecrets(raw any, definitions map[string]any) ([]api.DockerfileBuildSecret, []string, error) {
 	if raw == nil {
 		return nil, nil, nil

@@ -248,8 +248,7 @@ func withInheritedProjectSecrets(inherited []state.ProjectEnvironmentSecret, own
 	}
 	entries := make([]fcvm.SealedEnvEntry, 0, len(inherited)+len(own))
 	for _, secret := range inherited {
-		// build.ssh keys are build-only (ADR-20261207173000).
-		if delivered[secret.Key] || api.IsBuildOnlySecretKey(secret.Key) {
+		if delivered[secret.Key] {
 			continue
 		}
 		entries = append(entries, fcvm.SealedEnvEntry{Key: secret.Key, Ciphertext: append([]byte(nil), secret.Ciphertext...), SourceKey: secret.Key})

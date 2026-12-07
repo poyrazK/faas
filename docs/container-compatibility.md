@@ -761,8 +761,8 @@ set. The Dockerfile checks host keys itself, as with Docker (the
 `ssh-keyscan` line above, or a committed `known_hosts`). Keys are opened only
 inside the builder VM, kept in its memory, and forwarded through BuildKit's
 SSH mount, so they never reach the image, its cache or Gregale's records.
-`BUILD_SSH_KEY*` secrets are build-only: a running app does not get them in
-its environment unless its `env` references one explicitly.
+Like build secrets, the key is an ordinary app secret, so the running app
+also has it in its environment.
 Builds with SSH keys run on a fresh builder. At most 8 keys per build
 (`DockerfileBuildSSHMax`).
 

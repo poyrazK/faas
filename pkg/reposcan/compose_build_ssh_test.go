@@ -46,6 +46,7 @@ func TestComposeBuildSSH(t *testing.T) {
 		{"empty id", "ssh: [\"=path\"]", "build.ssh entries must name an id"},
 		{"bad id", "ssh: [\"a,b\"]", "build.ssh id"},
 		{"duplicate", "ssh: [default, default]", "declared twice"},
+		{"several paths for one id", "ssh:\n        github: [a, b]", "build.ssh github must map to one key path"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := "services:\n  web:\n    build:\n      context: .\n      " + tc.ssh + "\n"

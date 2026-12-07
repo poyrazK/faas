@@ -72,7 +72,7 @@ var composeServiceKeyReasons = map[string]string{
 }
 
 // composeBuildKeyReasons covers build: keys beyond context, dockerfile, args,
-// target and secrets.
+// target, secrets and ssh.
 var composeBuildKeyReasons = map[string]string{
 	"dockerfile_inline": "inline Dockerfiles are not supported; commit the Dockerfile and point build.dockerfile at it",
 }

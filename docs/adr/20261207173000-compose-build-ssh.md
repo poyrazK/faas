@@ -31,12 +31,17 @@ socket in the Compose file means nothing there.
 - Forwarding the deployer's local ssh-agent through `gregale deploy` is a
   later slice; both sources will be supported.
 
-### Build-only secrets
+### Same resolution as build secrets
 
-`BUILD_SSH_KEY*` secrets are not projected into a running app's environment
-by the default "every secret" projection or project-secret inheritance
-(`api.IsBuildOnlySecretKey`). An explicit reference (`env` mapping to
-`secret:BUILD_SSH_KEY`) is still delivered, because the app asked for it.
+The keys are ordinary app secrets, resolved exactly as the wake resolves the
+app's environment (`state.ResolveRuntimeSecretSources`), like `build.secrets`.
+So a running app also has `BUILD_SSH_KEY*` in its environment, and a
+deployment with explicit secret grants must grant the key for the build to
+read it. A build-only class of secrets was tried and dropped: the runtime
+config receipts (`environment_runtime_inputs_fresh`, release freshness) and
+vmmd's restore-time secret projection all count every app secret, so leaving
+some out of one path marks every instance stale, and existing apps that read
+such a name at runtime would lose it. Docs recommend a read-only deploy key.
 
 ### Host keys
 

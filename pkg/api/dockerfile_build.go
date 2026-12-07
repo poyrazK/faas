@@ -33,14 +33,6 @@ type DockerfileBuildSSH struct {
 // DockerfileBuildSSHDefaultID is the SSH id a bare RUN --mount=type=ssh uses.
 const DockerfileBuildSSHDefaultID = "default"
 
-// IsBuildOnlySecretKey reports the app secrets that hold build.ssh keys
-// (BUILD_SSH_KEY and BUILD_SSH_KEY_<ID>, ADR-20261207173000). A Dockerfile
-// build reads them; the runtime projection leaves them out, so a deploy key
-// never reaches a running instance's environment.
-func IsBuildOnlySecretKey(key string) bool {
-	return key == "BUILD_SSH_KEY" || strings.HasPrefix(key, "BUILD_SSH_KEY_")
-}
-
 // DockerfileBuildSSHSecret is the app secret that holds the key for SSH id:
 // BUILD_SSH_KEY for "default", else BUILD_SSH_KEY_<ID> with the id upper-cased
 // and every character other than a letter or digit made '_'.
