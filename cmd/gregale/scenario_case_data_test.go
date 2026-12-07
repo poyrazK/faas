@@ -158,7 +158,8 @@ func TestExpandTestCaseReceipts(t *testing.T) {
 }
 
 // `gregale test --validate --data` accepts real-VM case data for a plain
-// request scenario and refuses it for a staged one, before any platform call.
+// request scenario and refuses it on the simulated engine, before any
+// platform call. validateRealVMCaseData covers the refused features.
 func TestCmdTestValidateRealVMCaseData(t *testing.T) {
 	dir := t.TempDir()
 	writeCaseDataTestFile(t, dir+"/app/package.json", `{"name":"app","scripts":{"start":"node server.js"}}`)
@@ -171,20 +172,10 @@ scenarios:
     source: ./app
     requests:
       - {name: get, method: GET, path: '/items/${data.sku}', expect: {status: 200}}
-  staged:
-    project: staged-app
-    source: ./app
-    steps:
-      - {name: one, requests: [{name: get, method: GET, path: '/items/${data.sku}', expect: {status: 200}}]}
-      - {name: two, requests: [{name: get, method: GET, path: /, expect: {status: 200}}]}
-      - {name: three, requests: [{name: get, method: GET, path: /, expect: {status: 200}}]}
 `)
 	manifest := dir + "/gregale-test.yaml"
 	if code := cmdTest([]string{"--validate", "--scenario", "plain", "--manifest", manifest, "--data", dir + "/cases.json"}); code != 0 {
 		t.Fatalf("plain real-vm case data: exit %d", code)
-	}
-	if code := cmdTest([]string{"--validate", "--scenario", "staged", "--manifest", manifest, "--data", dir + "/cases.json"}); code == 0 {
-		t.Fatal("staged real-vm case data was accepted")
 	}
 	if code := cmdTest([]string{"--validate", "--engine", "simulated", "--scenario", "plain", "--manifest", manifest, "--data", dir + "/cases.json"}); code == 0 {
 		t.Fatal("simulated case data was accepted")
