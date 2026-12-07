@@ -136,7 +136,48 @@ and the ETag returned by each `s3api upload-part`. Restart the node against the
 same data directory, use `s3api list-parts` with that upload ID, and upload only
 the missing parts. Complete using the ordered part-number/ETag selection. Parts
 remain invisible to ordinary object GET/HEAD/listing until completion succeeds.
-UploadPartCopy and CopyObject remain unsupported.
+Within one owned bucket, `CopyObject` copies a whole object and `UploadPartCopy`
+copies a whole source or a byte range into an open multipart upload. A
+`CopyObject` request can preserve the source metadata or replace it with
+`--metadata-directive REPLACE`. The branded gateway pins the source object and
+uses the destination write receipt to recover a completed copy after a lost reply.
+Gateway `CopyObject` and `UploadPartCopy` can also read from a granted source
+bucket on the same owned placement. Use the source bucket's public UUID and a
+key within the granted prefix. Dispatch rechecks the grant, and the node pins
+both bucket generations through publication. After a lost part reply, recovery
+checks the original source bucket generation, object identity, and byte range
+against the saved part receipt.
+
+Customers with object read permission can use `s3api get-object-attributes`
+to inspect the current object's ETag, size, storage class and available
+checksum. Request `ObjectParts` to page through the selected part numbers,
+sizes and negotiated checksums of a completed multipart upload. The layout
+is published with the object and survives part cleanup, backup and failover.
+Objects completed before layout retention return their object-level attributes.
+
+Use the same completed part number with `s3api get-object --part-number` or
+`s3api head-object --part-number` to fetch that part or inspect its length.
+A nonempty multipart part returns its byte range and the total part count.
+GET can return a retained part checksum with `--checksum-mode ENABLED`.
+Conditional reads use the current object's ETag. A part-number request cannot
+also specify a Range header. Older multipart objects without a retained layout
+return `NotImplemented` for part-number reads.
+
+To give a worker temporary access to a single part, send this body to
+`POST /v1/apps/{slug}/buckets/{bucket}/signed-url`:
+
+```json
+{"method":"GET","key":"exports/data","part_number":7,"if_match":"\"etag-from-get-object-attributes\"","expires_in":120}
+```
+
+Use the returned URL and headers together. Gregale checks the ETag and the
+saved range before returning any bytes. Request `checksum_mode: "ENABLED"`
+to include an available part checksum. Apply the signed-part URL migration
+and upgrade the gateway before issuing these URLs.
+
+Upgrade followers and offline storage tools before upgrading the primary.
+New multipart completions write a layout field that older catalog readers
+cannot decode.
 
 Parts default to at most 64 MiB, non-final parts must be at least 5 MiB, and an
 upload may select at most 10,000 parts. `--max-part-bytes` can tune the part cap
@@ -145,10 +186,31 @@ sessions retain their captured total-size cap. The gateway's configured limits
 also apply. These ceilings do not promise that the local disk has that capacity.
 
 Each assembly reserves free space for the entire output while the parts remain
-on disk, then streams one verified part at a time. Part uploads and assemblies
-share the node's write slots and free-space floor. Capacity pressure returns
-SlowDown. Full-object CRC and supported composite checksum policies are verified
-using the existing checksum contract.
+on disk, then streams one verified part at a time. The disk gateway reserves
+space and a write slot before freezing the manifest. Capacity pressure returns
+`503 SlowDown` and leaves an active upload available for part changes. Part
+uploads and assemblies share the node's write slots and free-space floor.
+Full-object CRC and supported composite checksums are verified during completion.
+
+The public S3 gateway releases its completion reservation when the owned node
+confirms that the first attempt was rejected before freezing the selected parts.
+The existing parts remain available to list or replace. If the confirmation is
+missing, the gateway retains the selection and checks the original completion
+receipt before retrying.
+
+The apid multipart recovery loop runs independently of receipt acknowledgement
+and deletion recovery. Each apid process runs up to four multipart recovery
+attempts concurrently. PostgreSQL also enforces one recovery attempt per
+backend across apid replicas. The worker takes the backend slot and upload
+lease in one transaction. A crashed worker's slot expires with its upload lease.
+All apid replicas must use the updated worker for the shared limit to apply. The
+`faas_object_storage_multipart_recovery_oldest_due_seconds` metric samples how
+long the oldest eligible recovery has been due, including work waiting for a
+backend slot. Per-backend metrics report the due count, slot wait count,
+oldest due age, and shared slot occupancy. Prometheus uses the newest fresh
+observation for each backend across apid replicas. The
+[object storage runbook](runbooks/FaasObjectStorage.md#multipart-recovery-backlog)
+describes the backlog and stale observation alerts.
 
 A completion freezes its selection before assembly. Identical retries resume or
 return its original result; changing its parts or conditions conflicts. A saved
@@ -350,11 +412,20 @@ recovery, backup verification and checksum scrubbing keep their existing paths.
 
 ## Checksum scrubbing
 
-The daemon now verifies actual committed object and unfinished multipart part
-contents against their stored SHA256. It starts a bounded worklist immediately
-when there is no saved cycle, resumes an interrupted cycle, and waits 24 hours
-after completion before the next automatic cycle. Objects added after a worklist
-was captured wait for another cycle.
+The daemon verifies committed objects, unfinished multipart parts, and retained
+replication payloads against their stored SHA256. It starts a bounded worklist
+immediately when there is no saved cycle, resumes an interrupted cycle, and
+waits 24 hours after completion before the next automatic cycle. Entries added
+after a worklist was captured wait for another cycle.
+
+On a replicated primary the scrubber checks each digest referenced by replayable
+journal entries once per cycle. It uses the expected size from the journal,
+which lets it report missing or wrong-sized blobs. These targets share the
+existing read budget and restart checkpoints. Journal findings include
+`kind=journal_blob`, the stream ID and digest. If compaction retires the final
+replayable reference during a pass, the target is stale even if the file is
+still present. Journal worklists and findings require node tools that support
+the journal target.
 
 By default the worker reads at most 8 MiB of blob contents per one-second tick,
 using a 64 KiB copy buffer and at most 32 target completions per tick. Tune this
@@ -418,8 +489,8 @@ Alert on failed targets, worker errors or stalled running progress. Set scan-age
 alerts for the data volume and configured read budget; these full-content scans
 have a different cadence from metadata inventory. Counts describe a worklist's
 history, so inspect finding identities and their current/known fields before
-acting on a reported failure. Use the verified offline backup and restore
-procedure below for recovery. Automatic repair remains future work.
+acting on a reported failure. For a current committed object, the offline
+repair command below can use an exact copy from a verified backup.
 
 Optional alert rules are provided in
 [`pkg/promqlrules/object_node_scrub.yaml`](../pkg/promqlrules/object_node_scrub.yaml),
@@ -428,6 +499,659 @@ with synthetic alert fixtures. Load that file through the operator's Prometheus
 It is not enabled by the deployment roles in this prototype. The rules warn on
 failed manifest targets, persistent worker errors and a running scan that has
 stopped checkpointing. They aggregate away instance/key/blob identities.
+
+### Scrub a paused follower
+
+Pause the catch-up worker and let the follower reach a settled applied
+position. Each invocation takes the process lock and checks a bounded
+slice of committed objects and retained journal payloads. The default
+payload budget is 8 MiB per invocation. Use `--max-bytes` to set it up to
+64 MiB. The command validates journal metadata and the worklist separately
+from that payload budget.
+
+```sh
+object-storagectl replica-scrub --data-dir /srv/gregale/object-follower
+object-storagectl replica-scrub --data-dir /srv/gregale/object-follower --status
+object-storagectl replica-scrub --data-dir /srv/gregale/object-follower --findings
+```
+
+Repeat the first command to resume a running scan. Use `--new-scan` after
+completion to capture a new worklist. Findings support `--max-findings`
+and the returned `next_cursor` can be supplied to `--cursor`.
+
+Add `--include-parts` when starting a worklist to check payloads for
+active multipart uploads. To add parts after a completed scan, use
+`--new-scan --include-parts`. The report shows `includes_parts` for that
+worklist. Repeat the scrub command to finish it across bounded steps.
+
+The default checkpoint and finding directory is the sibling named
+`object-follower.replica-scrub`. Use `--state-dir` for a different private
+path outside the follower's data directory. Evidence belongs to the
+follower node and stream. The report includes the current applied position
+and the position captured at the beginning of the scan.
+
+The follower can advance or compact between invocations. Replaced or
+pruned targets are reported as stale. New targets enter the next scan.
+A completed scan with failures or stale targets prints its report and
+exits nonzero.
+
+### Scrub a follower during continuous catch-up
+
+Enable scrubbing on the existing follow worker:
+
+```sh
+object-storagectl replica-catch-up \
+  --data-dir /srv/gregale/object-follower \
+  --source http://127.0.0.1:19000 --region us-east-1 --follow --scrub
+```
+
+After reaching the sampled source head, the worker can run one scrub step.
+It checks the source again before the next step and drains available
+replication work first. An idle scan advances about once per second. A new
+scan becomes due 24 hours after the previous one finishes. Each step reads
+up to 8 MiB of payload by default. Set `--scrub-bytes-per-step` to a value
+up to 64 MiB. The payload limit excludes worklist creation and metadata reads.
+
+The worker resumes the paused-scrub checkpoint on restart. If you use
+`replica-scrub --state-dir`, pass the same path as `--scrub-state-dir` to
+the follow worker. Continuous JSON includes `scrub.report` with the scan's
+progress, failure and stale counts, and the last verified position when
+available. That position is the captured position of the last scan that
+completed without failures or stale targets. Scrub errors appear in
+`scrub.error` and the worker keeps replicating. Pause the worker to inspect
+individual findings with `replica-scrub --findings`.
+
+### Repair a single object from a backup
+
+Use a finding with `current_known=true` and `current=true`. Fence gateway
+traffic to the node, stop its daemon, and keep the backup on a trusted private
+path. Preview and apply both take the node's exclusive process lock. They
+check the catalog directly, so an object with a missing or wrong-sized blob
+can be repaired even if the daemon cannot start.
+
+```sh
+object-storagectl scrub-repair \
+  --data-dir /srv/gregale/object-data \
+  --backup-dir /mnt/object-backups/NODE_BACKUP \
+  --finding FINDING_ID
+```
+
+The command verifies the entire backup and checks that it contains the same
+bucket generation and immutable blob ID. Its JSON report includes the finding
+and backup identities. A `ready` preview means the current object needs
+repair. `already_healthy` means its bytes match the catalog checksum.
+
+Repeat with `--apply` to repair the object. The command verifies the staged
+replacement's size and SHA-256, atomically publishes it, and reads it back
+before marking the finding verified. It preserves catalog metadata, the write
+receipt, and the finding's original damage observation. The repair covers
+committed object blobs at their original catalog paths. Unsettled write
+receipts, incomplete replication work, and aliased or non-regular blob
+files block repair.
+
+If apply is interrupted, rerun it with the same finding and backup. A retry
+verifies the current bytes and completes the finding update if the replacement
+was already published. Normal node startup removes abandoned staging files.
+Use [verified offline restore](#verified-offline-backup-and-restore) for node
+recovery when the catalog is unavailable.
+
+### Prepare a repair before stopping the node
+
+Export one object from the scrub-findings response's `items` array to
+`finding.json`. Choose a finding with `current_known=true` and
+`current=true`. While the node is still serving, verify the backup and
+prepare a private bundle in a new directory outside the node and backup.
+
+```sh
+object-storagectl prepare-scrub-repair \
+  --backup-dir /mnt/object-backups/NODE_BACKUP \
+  --finding-file finding.json --bundle /private/repairs/OBJECT_BUNDLE
+```
+
+The bundle holds one blob and a manifest that records the finding, exact
+catalog identity, expected size and SHA-256, and backup identity. Keep both
+files together on a trusted private path.
+
+During the maintenance window, fence gateway traffic and stop the daemon.
+Preview the prepared repair and repeat with `--apply` to publish it.
+
+```sh
+object-storagectl scrub-repair --data-dir /srv/gregale/object-data \
+  --bundle /private/repairs/OBJECT_BUNDLE
+```
+
+Bundle mode reads the finding and current catalog under the process lock
+and verifies the packaged bytes. The full archive scan happens during
+preparation, so the backup need not be mounted during repair. A superseded
+finding or an invalid bundle stops the operation before replacement. If
+apply is interrupted, rerun it with the same bundle.
+
+### Repair several findings in one maintenance window
+
+For a batch of committed objects, export an explicit JSON array of the
+selected current findings from the scrub-findings response. Prepare the
+batch while the node is serving. The command verifies one backup once and
+packages all the selected blobs together. The default selection limits are
+32 objects and 16 GiB. Override them with `--max-objects` and `--max-bytes`
+as needed. A batch supports up to 100 objects.
+
+```sh
+object-storagectl prepare-scrub-repair-batch \
+  --backup-dir /mnt/object-backups/NODE_BACKUP \
+  --findings-file findings.json --bundle /private/repairs/OBJECT_BATCH
+```
+
+Fence gateway traffic and stop the node before using the batch. Preview it
+and repeat with `--apply` to publish the eligible replacements. Each run
+holds one exclusive node lock and checks each object's current identity and
+packaged bytes independently.
+
+```sh
+object-storagectl scrub-repair-batch --data-dir /srv/gregale/object-data \
+  --bundle /private/repairs/OBJECT_BATCH
+```
+
+The JSON report lists a status for each finding. Preview can report `ready`,
+`already_healthy`, `superseded`, or `failed`. Apply reports `repaired` for
+newly published and verified replacements. Superseded and failed entries
+are skipped, eligible repairs can still finish, and a batch that needs
+attention exits nonzero. A cancellation leaves remaining entries marked
+`not_processed` when the command can return its report.
+
+Retry an interrupted apply with the same bundle. The command rechecks the
+objects and recognizes already repaired bytes by checksum.
+
+### Prepare the batch from a replica
+
+Pause the follower's catch-up worker before preparing a bundle. The command
+takes the follower's process lock, checks that its received and applied
+positions agree, and copies the exact selected blobs from its committed
+catalog. This can recover objects created after the backup that seeded the
+follower.
+
+```sh
+object-storagectl prepare-scrub-repair-batch \
+  --replica-dir /srv/gregale/object-follower \
+  --findings-file findings.json --bundle /private/repairs/OBJECT_BATCH
+```
+
+The batch records the donor's stream, node identity, and applied sequence
+and hash. A missing or corrupt source blob stops preparation before the
+bundle is published. If the follower is behind, catch it up until it has
+applied the selected object. Resume its worker once the bundle is prepared.
+
+For an object-only batch on a stopped primary, use the same
+`scrub-repair-batch` preview and apply commands. The destination must belong
+to the bundle's replication stream. Repair checks the on-node finding,
+bucket generation, blob ID, size, and SHA-256 for each object. The JSON
+verdict includes the donor identity and position. For journal findings,
+see [the mixed batch workflow](#include-retained-journal-payloads-in-the-batch).
+
+### Repair a paused follower's committed objects
+
+Pause catch-up on the affected follower and select current object findings
+from its [replica scrub report](#scrub-a-paused-follower). Export them as a
+JSON array. To prepare the batch from the live primary, connect to its
+private replication endpoint over an authenticated encrypted tunnel or
+private TLS boundary. Set the primary's `FAAS_OBJECT_NODE_ACCESS_KEY_ID`
+and `FAAS_OBJECT_NODE_SECRET_ACCESS_KEY` in the environment.
+
+```sh
+object-storagectl prepare-scrub-repair-batch \
+  --source http://127.0.0.1:29000 --region us-east-1 \
+  --findings-file findings.json --bundle /private/repairs/OBJECT_BATCH
+```
+
+The primary verifies the selected object versions against its current
+catalog, including objects whose original PUT records have been compacted.
+Preparation checks the follower's recorded replication positions against
+the primary's retained history or its compaction checkpoint. It downloads
+each payload in ranges of up to 4 MiB, verifies its full size and SHA-256,
+and checks all source versions again before publishing the bundle. If
+the primary has replaced a selected version, use a backup or paused donor
+that still has it, or catch the follower up and recheck the finding.
+
+Preview the prepared bundle on the affected follower.
+
+```sh
+object-storagectl replica-scrub-repair-batch \
+  --data-dir /srv/gregale/object-follower \
+  --bundle /private/repairs/OBJECT_BATCH
+```
+
+Use `--state-dir` if the follower uses a custom replica scrub state
+directory. The default is the data directory's `.replica-scrub` sibling.
+The report includes the destination follower's applied position and a
+status for each payload. Preview checks the sealed local finding, the
+current bucket generation and object identity, and the replacement bytes.
+
+Repeat with `--apply` to publish and verify eligible replacements. If
+catch-up replaced an object after the finding was recorded, its result is
+`superseded`. The command continues eligible repairs and exits nonzero
+when any entry needs attention. A retry reports `already_healthy` for
+verified replacements. Run `replica-preflight --verify-data` against the
+source before resuming catch-up or proceeding with a switchover.
+
+#### Plan which findings the primary can supply
+
+Use a current follower findings export to check source availability before
+preparing a bundle.
+
+```sh
+object-storagectl plan-scrub-repair-batch \
+  --source http://127.0.0.1:29000 --region us-east-1 \
+  --findings-file findings.json --eligible-findings /private/repairs/eligible.json
+```
+
+Planning checks replication lineage, catalog identities, retained journal
+references, and payload file types and sizes without downloading data.
+Each finding receives a verdict such as `available`, `superseded`,
+`upload_closed`, `missing_payload`, `wrong_size`, or
+`no_retained_reference`. The report includes the count and bytes available.
+If the probe succeeds, the optional `--eligible-findings` file contains
+only the available findings. Pass it to `prepare-scrub-repair-batch`,
+which rechecks the source and verifies each downloaded payload's SHA-256.
+The planning command uses the primary's updated private replication API.
+
+#### Plan which findings a paused donor can supply
+
+Pause the donor's catch-up worker before inspecting its data directory.
+Use the affected follower's exported findings, including objects,
+multipart parts, and retained journal payloads.
+
+```sh
+object-storagectl plan-scrub-repair-batch \
+  --replica-dir /srv/gregale/object-donor \
+  --findings-file findings.json --eligible-findings /private/repairs/donor-eligible.json
+```
+
+The plan records the donor's position and checks the affected follower's
+recorded positions against the donor's history. It reports whether each
+exact payload is available, missing, the wrong size, superseded, or no
+longer referenced in the donor's journal. Pass the eligible file to
+`prepare-scrub-repair-batch --replica-dir`. Preparation rechecks the
+source and verifies SHA-256 before publishing the bundle.
+
+Use `replica-scrub-repair-batch` to apply each available subset to the
+affected follower. Findings outside a bundle can be addressed with a
+separate source. Run `replica-preflight --verify-data` after addressing
+all findings.
+
+#### Plan repairs across the primary and paused donors
+
+Use `--plan-dir` to check several sources against one follower findings
+export. The primary is checked first when supplied. Repeat `--replica-dir`
+in donor preference order, with the catch-up worker paused on each donor.
+
+```sh
+object-storagectl plan-scrub-repair-batch \
+  --source http://127.0.0.1:29000 --region us-east-1 \
+  --replica-dir /srv/gregale/object-donor-a \
+  --replica-dir /srv/gregale/object-donor-b \
+  --findings-file findings.json --plan-dir /private/repairs/REPAIR_PLAN
+```
+
+Each finding is assigned to the first source that can supply its exact
+payload. The command publishes a new private directory containing
+`plan.json`, one findings file for each source with assignments, and
+`unresolved.json` if any findings remain. The report lists each
+assignment and the verdict from each source that checked the finding.
+If a source fails its check, the report records the error and planning
+continues against the remaining sources.
+
+#### Prepare bundles from a saved repair plan
+
+Keep the donor catch-up workers paused during preparation. For an
+unfinished primary bundle, supply the plan's primary endpoint and signing
+region using the same environment credentials used for planning.
+
+```sh
+object-storagectl prepare-scrub-repair-plan \
+  --plan-dir /private/repairs/REPAIR_PLAN --output-dir /private/repairs/BUNDLES \
+  --source http://127.0.0.1:29000 --region us-east-1
+```
+
+Preparation checks the saved findings against the plan and verifies each
+source's identity and payload checksums. It publishes a bundle for each
+successful source group and reports group failures and unresolved
+findings in JSON. A group failure returns a nonzero exit status.
+
+Retry with the same plan and private output directory. Preparation
+verifies existing bundles and reuses them, and retains checkpoints for
+interrupted primary downloads. Donor-only runs and retries with a
+completed primary bundle can omit `--source`.
+
+#### Preview and apply a saved repair plan
+
+Pause catch-up on the affected follower and use the same plan and output
+directories used for preparation.
+
+```sh
+object-storagectl replica-scrub-repair-plan \
+  --data-dir /srv/gregale/object-follower \
+  --plan-dir /private/repairs/REPAIR_PLAN --output-dir /private/repairs/BUNDLES
+```
+
+The command previews each finding while holding the follower and its scrub
+state locks. It validates the retained journal once and checks that the
+prepared bundles match the plan. Pass `--state-dir` if the scrub used a
+custom state directory.
+
+Repeat with `--apply` to publish verified replacements. The report covers
+completed repairs and entries that still need attention, including missing
+bundles and unresolved findings. The command exits nonzero when findings
+still need attention, and applies eligible repairs independently. After
+preparing missing bundles, repeat with the same directories to pick up
+remaining repairs. Already healthy payloads are recognized by checksum.
+Use `replica-preflight` to check readiness against a live source.
+
+#### Verify the follower's data after plan repair
+
+Add `--verify-data` to check the follower's entire local catalog and payloads
+after applying the plan. This works with donor-sourced bundles while the
+primary is offline. Verification runs under the same follower lock and
+reports its result alongside the individual repairs and the follower's
+applied sequence and hash.
+
+```sh
+object-storagectl replica-scrub-repair-plan --apply --verify-data \
+  --data-dir /srv/gregale/object-follower \
+  --plan-dir /private/repairs/REPAIR_PLAN --output-dir /private/repairs/BUNDLES \
+  --verify-checkpoint /private/repairs/follower-verification.db \
+  --verify-workers 4 --verify-max-issues 32
+```
+
+Use the same checkpoint on retry to reuse checksums for unchanged files.
+`--verify-bytes-per-second` sets the checksum read rate, and
+`--verify-progress` emits progress on stderr. A verification failure returns
+a nonzero status and identifies the affected path, including damage outside
+the plan. Successfully applied repairs remain in place.
+
+#### Recheck payload failures from an offline repair report
+
+Save the JSON from `replica-scrub-repair-plan --verify-data` outside the
+follower data directory. Use `--verify-max-issues` during verification to
+collect repairable payload issues. Keep the follower paused and import the
+report into a targeted scrub.
+
+```sh
+object-storagectl replica-scrub --data-dir /srv/gregale/object-follower \
+  --from-repair-report /private/repairs/repair-report.json
+```
+
+The report must match the follower's identity, applied sequence and hash,
+and retained journal floor. The scrub resolves each reported payload
+against the current catalog and rechecks its bytes. If the status is
+`running`, resume with the same data and state directories and omit
+`--from-repair-report`.
+
+Once the scan finishes, use `replica-scrub --export-findings` to write the
+confirmed damage. Pass a nonempty export to
+`plan-scrub-repair-batch --findings-file` to prepare the next repair.
+
+#### Export findings for a follow-up plan
+
+For another repair plan, add
+`--remaining-findings /private/repairs/remaining.json` to the preview or
+apply command. Gregale rechecks payloads from the current plan under
+the follower lock and exports the ones that are still current and
+damaged.
+
+With both `--apply` and `--verify-data`, the export also includes confirmed
+payload damage found outside the original plan. Gregale rechecks those
+issues, records the scrub evidence needed to repair them, and includes
+each finding once. Use `--verify-max-issues` to collect multiple payload
+failures. The report includes verification coverage and the outcome of
+each recheck. The single-file export fits the planner's 100-finding limit.
+Additional verified issues stay visible in the
+report. An interrupted verification leaves its partial report and
+checkpoint available for retry.
+
+Pass a nonempty export to `plan-scrub-repair-batch --findings-file` with
+the next source.
+
+For larger repair rounds, use `--remaining-findings-dir /private/repairs/REMAINING`
+in place of `--remaining-findings`. Gregale publishes a new private
+directory with `manifest.json` and numbered files such as
+`findings-001.json`. The manifest records the follower position, counts,
+payload byte totals, and verification coverage when available. Every
+confirmed current finding from the run appears once, and each numbered
+file fits the planner's batch limits.
+
+Plan the entire export with `--findings-dir`.
+
+```sh
+object-storagectl plan-scrub-repair-batch \
+  --findings-dir /private/repairs/REMAINING \
+  --replica-dir /srv/gregale/object-donor \
+  --plan-dir /private/repairs/FOLLOW_UP_PLANS
+```
+
+The planner checks every file against the manifest's follower position,
+counts, and byte totals and rejects duplicate targets across files.
+It checks the live primary first when supplied and paused donors in
+the order supplied. The output contains a summary `manifest.json` and
+a standard repair plan directory per findings file, such as `batch-001`.
+The summary gives assigned and unresolved counts and byte totals.
+
+Prepare all batches with `--plans-dir`.
+
+```sh
+object-storagectl prepare-scrub-repair-plan \
+  --plans-dir /private/repairs/FOLLOW_UP_PLANS \
+  --output-dir /private/repairs/FOLLOW_UP_BUNDLES
+```
+
+Preparation checks the summary and every batch plan before writing
+bundles. Each batch has its own output directory, such as `batch-001`,
+with the usual verified bundles and checkpoints. The report lists prepared
+bundles, failed groups, and unresolved findings. A preparation failure
+returns a nonzero status and other batches can still finish.
+
+Retry with the same plan and output directories to recheck and reuse
+completed bundles and resume unfinished primary downloads. Supply
+`--source` for unfinished primary bundles.
+
+To try another source, add `--retry-findings-dir /private/repairs/RETRY`
+when preparing with `--plans-dir`. Gregale exports the findings from groups
+without verified bundles and the findings that had no assigned source.
+The new private directory preserves the saved plan's follower position
+and scan coverage. The preparation report includes its manifest under
+`retry_findings_directory`. If preparation finishes with failed groups,
+the command publishes the export and returns a nonzero status.
+An empty manifest means every finding has a verified bundle.
+
+Pass a nonempty retry export to `plan-scrub-repair-batch --findings-dir`
+with another source and a new plan directory. Prepare those plans into a
+new bundle directory.
+
+Preview all prepared batches with the same plan and bundle directories.
+
+```sh
+object-storagectl replica-scrub-repair-plan \
+  --data-dir /srv/gregale/object-follower \
+  --plans-dir /private/repairs/FOLLOW_UP_PLANS \
+  --output-dir /private/repairs/FOLLOW_UP_BUNDLES
+```
+
+Repeat with `--apply` to publish eligible repairs. Gregale holds one
+follower lock and one scrub-evidence lock across the batch plans and
+checks each batch's bundle bindings. The report includes results per batch
+and finding, including missing bundles and unresolved findings. A batch
+that needs attention returns a nonzero status and other batches can still
+finish. Retry after preparing missing bundles to pick up remaining repairs.
+
+To preview or apply both sets together, add `--retry-plans-dir` and
+`--retry-output-dir` to the command with the original `--plans-dir` and
+`--output-dir`. Gregale checks that the retry plans describe the same
+follower position and contain only targets from the original plans. It
+checks the preparation bindings before applying repairs.
+
+Gregale uses an original replacement when its bundle and bytes are valid.
+If the original source is unassigned or its replacement is unavailable or
+invalid, Gregale checks the retry bundle for that finding. The report lists
+each finding once. The `source_plan`, `source_batch`, and `source` fields
+identify the bundle used or attempted.
+
+With `--verify-data`, Gregale runs one full verification pass after
+processing all supplied plans. Use `--remaining-findings-dir` for one batched
+export of the damage that remains.
+
+Use `replica-scrub-repair-batch` to work with one prepared bundle. The
+source-specific `assigned_findings` files also work with
+`prepare-scrub-repair-batch`.
+
+#### Resume live-primary bundle preparation
+
+Add `--checkpoint-dir` to keep prepared ranges across a disconnect or
+process restart.
+
+```sh
+object-storagectl prepare-scrub-repair-batch \
+  --source http://127.0.0.1:29000 --region us-east-1 \
+  --findings-file findings.json --bundle /private/repairs/OBJECT_BATCH \
+  --checkpoint-dir /private/repairs/OBJECT_BATCH_CHECKPOINT
+```
+
+Use a dedicated private directory on the same filesystem as the bundle
+destination. Repeat the command with the same selection, destination,
+and checkpoint directory. Preparation verifies the saved prefix and
+resumes from the last fully written range. A changed source identity,
+replaced object or part, or pruned source journal reference stops the
+retry. Keep the checkpoint files private. After the bundle publishes,
+its payloads live in the bundle directory and the checkpoint retains
+the metadata needed to recognize a completed retry.
+
+#### Repair an active multipart part
+
+Run `replica-scrub --include-parts` to collect `part` findings. Use the
+same `prepare-scrub-repair-batch --source` workflow to read exact parts from
+the live primary, even after the part upload's journal record has been compacted.
+A batch can contain both parts and committed objects. The `--max-objects`
+limit counts each selected part as one entry. A verified backup or a healthy
+paused donor in the same stream can also supply the exact bytes.
+
+The live primary checks that each upload is active and unexpired and that
+the bucket generation, upload ID, part number, blob ID, size, and SHA-256
+match. It rechecks the selection before the command publishes the bundle.
+If a part has changed or its upload has closed or expired on the follower,
+the preview and apply report it as `superseded`. Apply replaces the payload
+bytes and verifies the checksum on readback.
+
+#### Include retained journal payloads in the batch
+
+Select current `journal_blob` findings in the same JSON array as the object
+and part findings. Each journal payload counts toward the same
+`--max-objects` and `--max-bytes` limits.
+
+With `prepare-scrub-repair-batch --source`, the command scans the live
+primary's retained journal once for the selected digests, verifies each
+payload's size and SHA-256, and rechecks the references before publishing.
+
+If the live-primary plan reports `no_retained_reference`, a paused donor
+follower may still retain the record and payload. Pause the donor's
+catch-up worker and [check availability](#plan-which-findings-a-paused-donor-can-supply)
+before preparing a bundle from its data directory.
+
+```sh
+object-storagectl prepare-scrub-repair-batch \
+  --replica-dir /srv/gregale/object-donor \
+  --findings-file findings.json --bundle /private/repairs/MIXED_BATCH
+```
+
+The donor must be a different follower in the same stream. While holding
+its process lock, the command checks the affected follower's recorded
+positions against the donor's retained history or exact compaction
+checkpoint. It scans the retained journal once for the selected digests
+and verifies every selected payload's size and SHA-256 before publishing.
+The resulting bundle records the donor's position and the retained
+journal references and can be applied only to the affected follower.
+Resume the donor once preparation finishes.
+
+Run one `replica-scrub-repair-batch` preview and apply on the paused follower.
+If the follower has since pruned a journal reference, the report marks the
+entry `superseded` and continues with eligible entries. Retry an interrupted
+apply with the same bundle, then run `replica-preflight --verify-data`.
+
+### Repair a retained journal payload from a follower
+
+Export one current `journal_blob` item from the scrub findings to
+`finding.json`. Pause catch-up on a follower in the same stream that still
+retains the digest. Prepare the bundle from the follower's settled journal
+and verified payload.
+
+```sh
+object-storagectl prepare-journal-repair \
+  --replica-dir /srv/gregale/object-follower \
+  --finding-file finding.json --bundle /private/repairs/JOURNAL_BUNDLE
+```
+
+The bundle contains one blob and records the stream, digest, expected size,
+finding ID, and donor position. Keep it on a trusted private path. The
+follower can resume catch-up once preparation finishes.
+
+Fence gateway traffic and stop the primary. Preview the repair and repeat
+with `--apply` if the result is `ready`.
+
+```sh
+object-storagectl journal-repair --data-dir /srv/gregale/object-data \
+  --bundle /private/repairs/JOURNAL_BUNDLE
+```
+
+Repair takes the primary's process lock and validates its settled journal
+directly. The stream and on-disk finding must match, and a replayable
+record must reference the digest and size. This lets the operator repair a
+missing payload even when its absence prevents startup. Apply publishes
+the exact verified bytes atomically, reads them back, and marks the
+finding verified while preserving journal records and replication cursors.
+Retry an interrupted apply with the same bundle. `already_healthy` confirms
+that the current payload's bytes match.
+
+### Repair a paused follower's retained journal payload
+
+Pause catch-up on the affected follower. Use its
+[`replica-scrub` findings](#scrub-a-paused-follower) to export the current
+`journal_blob` finding. In a two-node deployment, prepare the bundle
+while the primary is serving. Use its private replication endpoint through
+an authenticated encrypted tunnel or private TLS boundary. Set the primary's
+`FAAS_OBJECT_NODE_ACCESS_KEY_ID` and `FAAS_OBJECT_NODE_SECRET_ACCESS_KEY`
+in the environment.
+
+```sh
+object-storagectl prepare-journal-repair \
+  --source http://127.0.0.1:29000 --region us-east-1 \
+  --finding-file finding.json --bundle /private/repairs/JOURNAL_BUNDLE
+```
+
+Preparation verifies the follower's recorded position against the primary
+and requires a retained journal entry for the exact payload. It downloads
+the bytes in bounded ranges, checks their size and SHA-256, and confirms
+that the source entry is still retained before publishing the bundle. The
+manifest records the primary identity, sampled position, and reference
+entry. You can also prepare a bundle with `--replica-dir` from a healthy
+paused follower in the same stream that retains the payload.
+
+Preview the repair on the affected follower.
+
+```sh
+object-storagectl replica-journal-repair \
+  --data-dir /srv/gregale/object-follower \
+  --bundle /private/repairs/JOURNAL_BUNDLE
+```
+
+Use `--state-dir` if the affected follower uses a custom replica scrub
+state directory. The default is the data directory's `.replica-scrub`
+sibling. The repair locks the follower and its scrub evidence, then
+checks that the finding belongs to that follower and that its settled
+journal still references the exact digest and size. The JSON report
+includes the donor position and the destination follower's applied
+position.
+
+Repeat the command with `--apply` after a `ready` preview. Apply
+publishes the verified bytes atomically, reads them back, and records
+the finding as verified. A retry returns `already_healthy` when the
+payload matches. Run `replica-preflight --verify-data` against the source
+before resuming catch-up or proceeding with a switchover.
 
 ## Persistence and recovery
 
@@ -478,6 +1202,20 @@ tokens resume by key; new tokens reject a different bucket generation. Concurren
 writes can affect later pages, so a listing is not a multi-page snapshot.
 Coherent source inventory remains available; optional logical usage counters
 are described below. Cumulative billing metering remains separate work.
+
+`ListMultipartUploads` reads the current bucket generation's active-upload
+membership from the same catalog. Each page verifies at most 100 authoritative
+session records and applies the requested prefix and markers to unexpired
+uploads. `ListParts` checks the upload's part count against its index keys,
+then seeks past the requested part marker and opens at most `max-parts + 1`
+authoritative part records, including the lookahead. The listing-work counter
+includes these session and part reads.
+
+`UploadPart` checks capacity under the catalog write lock using the indexed
+byte total, the authenticated audit total, and the stored record of the part
+being replaced. Replacement applies the size difference. If the catalog is
+unavailable or disagrees with the stored state, the node checks capacity by
+scanning the durable part records.
 
 The private `.catalog-index.db` is rebuilt from authoritative records at every
 primary startup, in transactions of at most 128 records. Startup still scans the
@@ -1006,6 +1744,89 @@ Bounded automatic compaction now runs in the daemon and continuous follower;
 broader publication pipelining remains future work. The offline command can also
 reclaim history; do not manually delete retained files.
 
+### Read a running follower's status
+
+Add `--status-file` to the follow command to publish a private, atomic JSON
+snapshot. Use a dedicated path outside the follower and scrub state directories.
+The parent directory must already exist and be writable only by its owner.
+
+```sh
+/tmp/object-storagectl replica-catch-up \
+  --data-dir /srv/gregale/object-follower \
+  --source http://127.0.0.1:19000 --region us-east-1 --follow \
+  --status-file /srv/gregale/follower-status/status.json
+
+/tmp/object-storagectl replica-status \
+  --status-file /srv/gregale/follower-status/status.json
+```
+
+The live reader can run alongside the worker. The snapshot includes the latest
+sampled replication, scrub and compaction progress, plus the time of the last
+successful source check. The worker publishes routine updates at most once per
+second and publishes state changes promptly. A transient replication error
+enters `retrying`. A terminal error enters `failed`. Graceful shutdown records
+`stopped`. Publication errors after startup are logged and replay continues.
+
+The reader adds `stale` and `source_check_stale` flags. Both checks use a
+two-minute limit by default. Use `--max-age` to match your monitoring interval.
+The command exits zero for a fresh `following` report with a fresh source check.
+The nested `progress` fields describe the recorded sample. Use
+[`replica-preflight`](#check-the-candidate-with-replica-preflight) for planned
+handoff checks.
+
+### Monitor a running follower
+
+Enroll follower hosts by adding them to the `object_storage_followers` Ansible
+inventory group. Set the account that runs the follow worker and the `job`
+and `instance` labels of the host's existing node exporter scrape:
+
+```ini
+[object_storage_followers]
+replica-a faas_object_storage_follower_user=objectstore faas_object_storage_follower_metrics_job=node-compute faas_object_storage_follower_metrics_instance=192.0.2.30:9100
+```
+
+Install `object-storagectl` on the follower and run the
+[follower monitoring playbook](../deploy/ansible/object_storage_follower_monitoring.yml).
+It schedules the exporter every 30 seconds under the follow worker's account,
+with the `node_exporter` group available for textfile writes. The status file
+keeps its private permissions. The role defaults to
+`/usr/local/bin/object-storagectl` and `/srv/gregale/follower-status/status.json`.
+Override those paths with `faas_object_storage_follower_binary` and
+`faas_object_storage_follower_status_file` as needed.
+
+Converge the Prometheus role with the same inventory to load the follower rules
+and register each expected scrape. Prometheus can then alert when an enrolled
+host's entire metrics file disappears. Set
+`faas_object_storage_follower_monitoring_enabled: false` and converge both roles
+to withdraw a host. Retire an existing manual exporter before enabling the timer
+so each scrape target serves one follower metrics file.
+
+For a manual setup, run the exporter periodically under an account that can
+read the private follow status file and write to the node exporter textfile
+directory:
+
+```sh
+/tmp/object-storagectl replica-metrics \
+  --status-file /srv/gregale/follower-status/status.json \
+  --metrics-file /var/lib/node_exporter/textfile_collector/gregale_s3_follower.prom
+```
+
+The command atomically publishes the latest sampled lag, worker state, scrub
+failures, and the original snapshot and verified source-check timestamps. If
+the snapshot is missing or unreadable, it exports status availability as zero,
+clears the earlier samples from the textfile, and exits nonzero.
+
+For a manual setup, load the [follower alert rules](../pkg/promqlrules/object_node_follower.yaml)
+on the monitoring server. The rules warn about missing or stale snapshots, an
+unhealthy worker, lag above 1,000 records for five minutes, and failed scrub
+targets. The rules check the original timestamps against a two-minute window,
+so a frozen metrics file ages out even if node exporter keeps serving it.
+
+For a status or worker warning, check the follow worker, its source connectivity,
+and the exporter timer. For sustained lag, compare replay throughput with source
+writes and check the source's retained journal floor. For scrub failures, pause
+the worker to inspect `replica-scrub --findings` for the affected worklist.
+
 ## Publication preparation and replication work limits
 
 PUT, part upload and multipart completion verify immutable replay bytes before
@@ -1112,7 +1933,9 @@ VM image: the local role fence cannot arbitrate cloned writers.
 2. On the follower host, keep an encrypted tunnel to the old primary's loopback
    listener. This example uses local port 29000 for that tunnel so port 19000 is
    available for the eventual successor. Supply the old primary's operator
-   credentials through the existing environment variables.
+   credentials through the existing environment variables. Use
+   [replica-preflight](#check-the-candidate-with-replica-preflight) to check
+   the candidate's position and scrub coverage before fencing.
 
    ```sh
    /tmp/object-storagectl primary-fence \
@@ -1139,8 +1962,9 @@ VM image: the local role fence cannot arbitrate cloned writers.
      --source http://127.0.0.1:29000 --region us-east-1
    ```
 
-   Repeat bounded steps until `caught_up` is true. Inspect `replica-status` if
-   needed: received and applied sequence/hash must both match the handoff.
+   Repeat bounded steps until `caught_up` is true. Run `replica-preflight`
+   again and look for `handoff_matched`. The received and applied positions
+   must both match the sealed handoff.
    Then promote using live confirmation from that same fenced source:
 
    ```sh
@@ -1196,6 +2020,171 @@ before supporting unreachable-primary failover. This procedure does not create
 automatic routing or leader election. The separately configured durability mode
 continues to govern service acknowledgements.
 
+### Check the candidate with replica-preflight
+
+With the catch-up worker stopped, run the same read-only check before fencing
+and again before promotion. It uses the existing authenticated replication
+endpoint and takes the follower's process lock for the duration of the check.
+
+```sh
+/tmp/object-storagectl replica-preflight \
+  --data-dir /srv/gregale/object-follower \
+  --source http://127.0.0.1:29000 --region us-east-1
+```
+
+The JSON report includes the source and follower positions, the lag in journal
+records when the positions can be compared, and the sequence of any pending
+local journal entry. Check the `reason` field for the current phase:
+
+| Reason | Meaning |
+| --- | --- |
+| `fence_required` | The follower matches the sampled head of an unfenced primary. |
+| `handoff_matched` | The sealed handoff names this follower and matches its applied and received checkpoints. |
+| `catch_up_required` | Replay more records from the same source and check again. |
+| `reseed_required` | The applied position is below the source's retained journal floor. |
+| `handoff_target_mismatch`, `durability_target_mismatch` | This follower differs from the sealed target or the designated durability replica. |
+| `source_mismatch`, `source_unavailable` | The authenticated source does not verify against the follower's lineage or could not be checked. |
+| `local_state_unavailable`, `not_follower`, `local_upgrade_required` | The local state cannot be checked as a current-format follower. |
+| `local_pruning_pending`, `local_transfer_pending` | The follower has unfinished pruning or transfer state. |
+| `authority_epoch_exhausted` | The stream has reached the authority epoch limit. |
+| `data_verification_failed`, `data_verification_canceled` | The optional full data check failed or was interrupted. |
+
+Once inspection starts, the CLI prints JSON even when it exits nonzero.
+`fence_required` and `handoff_matched` exit zero. Use `reason` to distinguish
+the two before taking the next step.
+
+If you use a custom scrub checkpoint directory, supply it with
+`--scrub-state-dir`. The `scrub` report includes the latest failure and stale
+counts, the time and position of the last clean scan, and whether that position
+is current or older. Checkpoint coverage is advisory. The fence and promotion
+commands still perform full catalog and payload validation.
+
+#### Rehearse full data verification
+
+Add `--verify-data` while the follower is paused to run the same path, catalog,
+receipt, and payload checks used for promotion. This reads the follower's files
+and checks live objects, multipart parts, and retained replay payloads against
+their recorded checksums. The scan leaves recognized unpublished temporary
+files in place and reports how many it encountered.
+
+```sh
+/tmp/object-storagectl replica-preflight --verify-data \
+  --data-dir /srv/gregale/object-follower \
+  --source http://127.0.0.1:29000 --region us-east-1
+```
+
+The `verification` block gives the result, elapsed time, files and bytes
+successfully checked, and the first failed phase and path when available. The
+file and byte counts include catalog files read during the scan. A settled
+follower can verify its local contents while behind the sampled source head.
+Its overall result remains `catch_up_required` until replay catches up. Pending
+local replay or a failed source check leaves verification `skipped`.
+
+For a long scan, request live progress, choose a worker count, and set a
+checksum read rate:
+
+```sh
+/tmp/object-storagectl replica-preflight --verify-data --verify-progress \
+  --verify-workers 4 --verify-bytes-per-second 8388608 \
+  --data-dir /srv/gregale/object-follower \
+  --source http://127.0.0.1:29000 --region us-east-1
+```
+
+`--verify-progress` emits `replica_verification_progress` JSON lines on
+stderr at phase changes and periodically as work advances. `bytes_read`
+includes files currently being checked. `bytes_verified` counts bytes
+from files whose checks finished successfully. Stdout contains the single final
+preflight report.
+
+`--verify-workers` accepts up to 16 workers for the checksum pass after
+layout and catalog validation. The default of zero uses one worker.
+`--verify-bytes-per-second` sets one read budget shared by all workers.
+The initial burst is limited to one second of the configured rate or 256 KiB,
+whichever is smaller. The default of zero runs without pacing. Canceling
+the scan interrupts pacing waits and returns the partial verification
+report.
+
+To resume completed checksum work after an interruption, set
+`--verify-checkpoint` to a file outside the follower data directory. Use
+an existing parent directory writable only by its owner.
+
+```sh
+/tmp/object-storagectl replica-preflight --verify-data --verify-progress \
+  --verify-checkpoint /srv/gregale/rehearsal/follower-verification.db \
+  --data-dir /srv/gregale/object-follower \
+  --source http://127.0.0.1:29000 --region us-east-1
+```
+
+Run the same command again to reuse completed checksums at the same follower
+journal position. Every run checks the layout and catalog again and rehashes
+files whose identity, size, or timestamps changed. A new journal position
+starts a fresh scan, and a checkpoint from a different follower or stream
+is rejected. Completed checksums are saved in batches and when cancellation
+returns a report. An abrupt stop can discard the last uncommitted batch.
+
+`files_reused` and `bytes_reused` are included in the verified totals when
+the scan finds reusable checksums. `bytes_read` in progress events counts
+only checksum reads from the current run. To reread every file during a
+rehearsal, omit `--verify-checkpoint`. Fence and promotion always run a
+fresh scan.
+
+Set `--verify-max-issues 32` to report several payload failures in one
+rehearsal. The limit can be 1 to 100. The default of zero stops at the
+first failure.
+
+```sh
+/tmp/object-storagectl replica-preflight --verify-data --verify-workers 4 \
+  --verify-max-issues 32 \
+  --verify-checkpoint /srv/gregale/rehearsal/follower-verification.db \
+  --data-dir /srv/gregale/object-follower \
+  --source http://127.0.0.1:29000 --region us-east-1
+```
+
+Each entry in `verification.issues` contains a follower-relative path
+and a reason of `missing_blob`, `size_mismatch`, or `checksum_mismatch`.
+A `scan_status` of `complete` means the scan reached the end.
+`issue_limit_reached` means it recorded the configured number of payload
+failures. Unsafe paths, invalid catalog metadata, read errors, or
+cancellation can leave the scan `incomplete`. Any reported failure makes
+the command exit nonzero. The checkpoint saves successful checksums for
+reuse, and the next run checks failed files again.
+
+#### Recheck preflight failures for repair
+
+Save the preflight JSON report outside the follower's data directory. Keep
+the follower paused and start a targeted scrub with that report.
+
+```sh
+object-storagectl replica-scrub --data-dir /srv/gregale/object-follower \
+  --from-preflight /srv/gregale/rehearsal/preflight.json
+```
+
+The report must match the follower's identity and current journal position.
+The scrub checks the listed object, active multipart part, and retained
+journal payload paths against the current catalog. It rechecks existence,
+size, and SHA-256 within the regular scrub budget. A file whose size and
+checksum now match passes the recheck.
+
+If the status is `running`, resume with the same data and state directories
+and omit `--from-preflight`. Finish any running scrub before importing
+another report. After the targeted scan completes, export its current
+findings while the follower is still at the recorded position.
+
+```sh
+object-storagectl replica-scrub --data-dir /srv/gregale/object-follower \
+  --export-findings /srv/gregale/rehearsal/findings.json
+```
+
+Reuse `--state-dir` if the scan used a custom scrub state directory. The
+export writes a new private JSON file outside the follower and scrub state
+directories. It contains the completed run's current detections. An
+empty array means there are no eligible detections from that run. Pass the
+file to `prepare-scrub-repair-batch --findings-file`. The command reports
+the finding count and payload bytes so you can check the batch limits.
+
+A report with `targeted: true` covers the selected payloads. Full scrub
+coverage is tracked by the most recent successful full scan.
+
 ## Replica-confirmed acknowledgements
 
 Local mode remains the default. Optional replica mode withholds S3 success until
@@ -1234,15 +2223,39 @@ Sequence -1 means no confirmation. Successful catch-up progress includes
 `confirmed_sequence` when the selected worker's report was accepted. Confirming
 a verified baseline requires no new journal entries or object downloads.
 
-The S3 service snapshots the current final journal position after local
-publication and waits for confirmation before sending success headers. This
-includes bucket/object/multipart mutations and positive receipt/inventory
-responses; conditional rejection also waits for its negative receipt. The wait
-holds no catalog lock. Concurrent publications can extend the captured prefix,
-so an unrelated pending write can delay an older receipt/read. Replication RPCs
-continue while ordinary responses wait. In-process `Store` callers still have
-local publication semantics and must explicitly call `WaitForReplica` when they
-need this service-level boundary.
+A newly published object PUT or DELETE, bucket creation or deletion, or
+multipart mutation waits for the final journal position captured for its
+outcome, including newly recorded conditional rejections. Creating an
+existing bucket waits for the current journal head.
+Multipart initiation releases the upload ID after the session record is
+confirmed. A same-receipt initiation replay waits for the current journal head.
+Multipart completion and abort include the final upload state and part cleanup.
+A completion interrupted after freezing its manifest reuses the saved session
+on a matching retry. Gregale revalidates the selected parts before resuming
+assembly, without publishing another freeze record.
+An abort retry uses the position of any outstanding cleanup it records. A repeat
+abort that records no cleanup and a DELETE of an already absent key both wait
+for the current journal head.
+The S3 service waits for confirmation before sending success headers or a
+definitive `412 PreconditionFailed`. Object GET and HEAD capture their journal
+position when opening the object's file and reading its metadata. Full, range,
+and conditional responses wait for that position, including `304 Not Modified`
+and `416 Range Not Satisfiable`. A write published after the file was opened
+can remain pending while the read returns. Each `ListObjectsV2`, `ListParts`,
+and `ListMultipartUploads` page, including a page requested with a zero limit,
+waits for the position captured with its catalog view. `ListParts` reads its
+checksum policy with the part entries. Continuation requests resume at their
+markers and capture a position for each page. Inventory, replays, and other
+outcomes without a captured position wait for the current journal head.
+Private PUT and multipart receipt lookups wait for the exact terminal receipt
+record when Gregale can verify it in the retained journal. A newer pending
+write can sit beyond that receipt's confirmed position. If the receipt record
+has been compacted or cannot be verified, the lookup waits for the current
+final journal position.
+
+The wait holds no catalog lock, so replication RPCs can continue.
+In-process `Store` callers still have local publication semantics and must
+explicitly call `WaitForReplica` when they need this service-level boundary.
 
 The response wait is at most 10 seconds and respects request cancellation.
 Timeout returns 503 `ReplicaDurabilityPending` with no success ETag, size,
@@ -1254,6 +2267,13 @@ until their captured prefix is confirmed, preserving gateway admission holds.
 Missing proof never releases capacity. Large writes or lag can exceed the wait
 even with a healthy follower; catch-up retains its existing 32-record/64-MiB
 per-step transfer bounds.
+
+If the multipart completion request context expires or is canceled before
+local publication, the disk service returns 408 `RequestTimeout` when it can
+send a response. Cancellation before the manifest is frozen leaves the upload
+active and its parts available. Once a manifest is frozen, retry with the same
+upload ID and manifest to resume. After local completion commits, the replica
+confirmation gate applies.
 
 The confirmation endpoint is private SigV4 POST
 `/?gregale-replication=confirm`, with a canonical SHA256-signed JSON body of at

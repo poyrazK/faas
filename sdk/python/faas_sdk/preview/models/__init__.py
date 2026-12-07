@@ -1081,6 +1081,9 @@ from .create_application_standard_publisher_request import CreateApplicationStan
 from .create_application_standard_version_request import CreateApplicationStandardVersionRequest
 from .create_billing_run_request import CreateBillingRunRequest
 from .create_binding_verification_run_request import CreateBindingVerificationRunRequest
+from .create_binding_verification_run_request_object_storage_probes import (
+    CreateBindingVerificationRunRequestObjectStorageProbes,
+)
 from .create_binding_verification_run_request_service_targets import CreateBindingVerificationRunRequestServiceTargets
 from .create_commit_source_body import CreateCommitSourceBody
 from .create_commit_source_request import CreateCommitSourceRequest
@@ -3852,7 +3855,16 @@ from .object_deletion import ObjectDeletion
 from .object_deletion_last_error_code import ObjectDeletionLastErrorCode
 from .object_deletion_request import ObjectDeletionRequest
 from .object_deletion_state import ObjectDeletionState
+from .object_download_part_batch import ObjectDownloadPartBatch
+from .object_download_part_batch_release import ObjectDownloadPartBatchRelease
+from .object_download_part_batch_release_request import ObjectDownloadPartBatchReleaseRequest
+from .object_download_part_batch_request import ObjectDownloadPartBatchRequest
+from .object_download_part_proof import ObjectDownloadPartProof
+from .object_download_part_resume_range import ObjectDownloadPartResumeRange
+from .object_download_plan import ObjectDownloadPlan
+from .object_download_plan_request import ObjectDownloadPlanRequest
 from .object_download_resume_range import ObjectDownloadResumeRange
+from .object_download_signed_part import ObjectDownloadSignedPart
 from .object_encryption import ObjectEncryption
 from .object_encryption_algorithm import ObjectEncryptionAlgorithm
 from .object_encryption_capabilities import ObjectEncryptionCapabilities
@@ -6306,6 +6318,7 @@ from .restore_deleted_app_body import RestoreDeletedAppBody
 from .restore_managed_postgres_database_request import RestoreManagedPostgresDatabaseRequest
 from .restore_mcp_readiness_policy_request import RestoreMCPReadinessPolicyRequest
 from .restore_stored_workflow_revision_request import RestoreStoredWorkflowRevisionRequest
+from .restored_object_probe import RestoredObjectProbe
 from .resume_environment_automation_response import ResumeEnvironmentAutomationResponse
 from .resume_project_migration_request import ResumeProjectMigrationRequest
 from .resume_stored_workflow_failure_pause_request import ResumeStoredWorkflowFailurePauseRequest
@@ -6325,6 +6338,9 @@ from .reuse_workflow_operation_upload_x_gregale_operation_execution_kind import 
     ReuseWorkflowOperationUploadXGregaleOperationExecutionKind,
 )
 from .review_binding_verification_request import ReviewBindingVerificationRequest
+from .review_binding_verification_request_object_storage_probes import (
+    ReviewBindingVerificationRequestObjectStorageProbes,
+)
 from .review_binding_verification_request_service_targets import ReviewBindingVerificationRequestServiceTargets
 from .review_project_binding_verification_request import ReviewProjectBindingVerificationRequest
 from .revoke_application_standard_exception_request import RevokeApplicationStandardExceptionRequest
@@ -6961,6 +6977,9 @@ from .set_app_protection_request_state import SetAppProtectionRequestState
 from .set_app_static_egress_ip_request import SetAppStaticEgressIPRequest
 from .set_application_standard_local_intent_request import SetApplicationStandardLocalIntentRequest
 from .set_binding_release_policy_request import SetBindingReleasePolicyRequest
+from .set_binding_release_policy_request_environment_object_storage_probes import (
+    SetBindingReleasePolicyRequestEnvironmentObjectStorageProbes,
+)
 from .set_binding_release_policy_request_mode import SetBindingReleasePolicyRequestMode
 from .set_canary_route_gate_request import SetCanaryRouteGateRequest
 from .set_canary_route_gate_request_mode import SetCanaryRouteGateRequestMode
@@ -8908,6 +8927,7 @@ __all__ = (
     "CreateAppWebhookRequestRetryPolicy",
     "CreateBillingRunRequest",
     "CreateBindingVerificationRunRequest",
+    "CreateBindingVerificationRunRequestObjectStorageProbes",
     "CreateBindingVerificationRunRequestServiceTargets",
     "CreateCommitSourceBody",
     "CreateCommitSourceRequest",
@@ -11549,7 +11569,16 @@ __all__ = (
     "ObjectDeletionLastErrorCode",
     "ObjectDeletionRequest",
     "ObjectDeletionState",
+    "ObjectDownloadPartBatch",
+    "ObjectDownloadPartBatchRelease",
+    "ObjectDownloadPartBatchReleaseRequest",
+    "ObjectDownloadPartBatchRequest",
+    "ObjectDownloadPartProof",
+    "ObjectDownloadPartResumeRange",
+    "ObjectDownloadPlan",
+    "ObjectDownloadPlanRequest",
     "ObjectDownloadResumeRange",
+    "ObjectDownloadSignedPart",
     "ObjectEncryption",
     "ObjectEncryptionAlgorithm",
     "ObjectEncryptionCapabilities",
@@ -13830,6 +13859,7 @@ __all__ = (
     "ResourceStatusKind",
     "RestoreAppBody",
     "RestoreDeletedAppBody",
+    "RestoredObjectProbe",
     "RestoreManagedPostgresDatabaseRequest",
     "RestoreMCPReadinessPolicyRequest",
     "RestoreStoredWorkflowRevisionRequest",
@@ -13848,6 +13878,7 @@ __all__ = (
     "ReuseWorkflowOperationArtifactXGregaleOperationExecutionKind",
     "ReuseWorkflowOperationUploadXGregaleOperationExecutionKind",
     "ReviewBindingVerificationRequest",
+    "ReviewBindingVerificationRequestObjectStorageProbes",
     "ReviewBindingVerificationRequestServiceTargets",
     "ReviewProjectBindingVerificationRequest",
     "RevokeApplicationStandardExceptionRequest",
@@ -14478,6 +14509,7 @@ __all__ = (
     "SetAppProtectionRequestState",
     "SetAppStaticEgressIPRequest",
     "SetBindingReleasePolicyRequest",
+    "SetBindingReleasePolicyRequestEnvironmentObjectStorageProbes",
     "SetBindingReleasePolicyRequestMode",
     "SetCanaryRouteGateRequest",
     "SetCanaryRouteGateRequestMode",

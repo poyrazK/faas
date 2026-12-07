@@ -3,6 +3,7 @@ package state
 import (
 	"context"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/objectreadprobe"
 	"time"
 )
 
@@ -109,6 +110,15 @@ func (m *MemStore) GetBindingVerificationRun(ctx context.Context, account, app, 
 		return api.BindingVerificationRun{}, err
 	}
 	return observeVerificationRun(ctx, m, m, account, app, publicVerificationRun(r))
+}
+func (m *MemStore) ReadBindingVerificationRunRestoredObjects(_ context.Context, account, app, id string) (map[string]objectreadprobe.Spec, error) {
+	m.mu.Lock()
+	r, err := m.verificationRunLocked(account, app, id)
+	m.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return verificationRunRestoredObjects(r)
 }
 func (m *MemStore) CheckBindingVerificationRun(_ context.Context, account, app, id string, admissions ...[]VerificationRunAdmission) error {
 	m.mu.Lock()

@@ -25,6 +25,13 @@ type MultipartCompletion struct {
 	ExpectedSize         *int64
 }
 
+// MultipartAssemblyNotStarted describes a capacity rejection for an active,
+// unchanged session before its manifest was frozen.
+type MultipartAssemblyNotStarted struct{ ManifestHash string }
+
+func (e *MultipartAssemblyNotStarted) Error() string { return ErrCapacity.Error() }
+func (e *MultipartAssemblyNotStarted) Unwrap() error { return ErrCapacity }
+
 func validManifest(m objectmultipart.Manifest, policy objectchecksum.Policy, maxBytes int64) bool {
 	if !validReceiptID(m.UploadID) || m.Size < 0 || m.Size > maxBytes || len(m.Parts) < 1 || len(m.Parts) > api.MaxMultipartParts || m.IfMatch != "" && m.IfNoneMatch != "" || m.IfNoneMatch != "" && m.IfNoneMatch != "*" || m.Checksum.Policy != policy || !m.Checksum.Valid(len(m.Parts)) {
 		return false
@@ -39,7 +46,10 @@ func validManifest(m objectmultipart.Manifest, policy objectchecksum.Policy, max
 	return true
 }
 
-func (s *Store) completionManifest(u MultipartUpload, request MultipartCompletion) (objectmultipart.Manifest, []MultipartPart, error) {
+func (s *Store) completionManifest(ctx context.Context, u MultipartUpload, request MultipartCompletion) (objectmultipart.Manifest, []MultipartPart, error) {
+	if err := ctx.Err(); err != nil {
+		return objectmultipart.Manifest{}, nil, err
+	}
 	m := objectmultipart.Manifest{UploadID: u.ID, Parts: slices.Clone(request.Parts), IfMatch: request.IfMatch, IfNoneMatch: request.IfNoneMatch}
 	if len(m.Parts) < 1 || len(m.Parts) > api.MaxMultipartParts || m.IfMatch != "" && m.IfNoneMatch != "" || m.IfNoneMatch != "" && m.IfNoneMatch != "*" {
 		return m, nil, ErrInvalid
@@ -54,6 +64,9 @@ func (s *Store) completionManifest(u MultipartUpload, request MultipartCompletio
 		previous = p.PartNumber
 	}
 	for i, p := range m.Parts {
+		if err := ctx.Err(); err != nil {
+			return m, nil, err
+		}
 		part, err := s.readPart(u.ID, p.PartNumber)
 		if err != nil {
 			return m, nil, err
@@ -85,6 +98,9 @@ func (s *Store) completionManifest(u MultipartUpload, request MultipartCompletio
 			checksums = append(checksums, objectchecksum.Part{Number: p.PartNumber, Size: part.Object.Size, Value: part.Object.Checksum})
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return m, nil, err
+	}
 	if !u.Checksum.Empty() {
 		checksum, err := objectchecksum.Build(u.Checksum, checksums)
 		if err != nil {
@@ -110,80 +126,198 @@ func completionMatches(m objectmultipart.Manifest, r MultipartCompletion) bool {
 	return true
 }
 
-// prepareMultipart freezes the manifest while holding the catalog lock. Parts
-// cannot change after this point; assembly streams without holding that lock.
-func (s *Store) prepareMultipart(bucket, key, id string, request MultipartCompletion) (MultipartUpload, []MultipartPart, *Object, *admissionCost, error) {
+func (s *Store) multipartCompletionSessionLocked(bucket, key, id string, request MultipartCompletion) (MultipartUpload, *Object, error) {
 	if err := s.finishPending(false); err != nil {
-		return MultipartUpload{}, nil, nil, nil, err
+		return MultipartUpload{}, nil, err
 	}
 	u, err := s.upload(bucket, key, id)
 	if err != nil {
-		return u, nil, nil, nil, err
+		return u, nil, err
 	}
 	if u.Completion != nil && !completionMatches(*u.Completion, request) {
-		return u, nil, nil, nil, ErrReceiptReuse
+		return u, nil, ErrReceiptReuse
 	}
 	terminal, err := s.settleMultipart(&u)
 	if err != nil {
-		return u, nil, nil, nil, err
+		return u, nil, err
 	}
 	if terminal {
 		r, err := s.readReceipt(u.ReceiptID)
 		if err != nil {
-			return u, nil, nil, nil, err
+			return u, nil, err
 		}
 		if r.Status == ReceiptRejected {
-			return u, nil, nil, nil, ErrPrecondition
+			return u, nil, ErrPrecondition
 		}
-		return u, nil, &r.Object, nil, nil
+		return u, &r.Object, nil
 	}
 	if u.Status != multipartActive && u.Status != multipartCompleting || !time.Now().Before(u.ExpiresAt) {
-		return u, nil, nil, nil, ErrNoUpload
+		return u, nil, ErrNoUpload
 	}
 	if s.assembling[id] {
-		return u, nil, nil, nil, ErrUploadBusy
+		return u, nil, ErrUploadBusy
 	}
-	m, parts, err := s.completionManifest(u, request)
+	return u, nil, nil
+}
+
+type multipartPreparation struct {
+	upload   MultipartUpload
+	parts    []MultipartPart
+	replay   *Object
+	admitted *admissionCost
+	release  func()
+}
+
+type multipartAssemblyReservations struct {
+	beforeFreeze   func(int64) (func(), error)
+	beforeAssembly func(int64) (func(), error)
+}
+
+// prepareMultipart validates and freezes the selected parts under the catalog
+// lock. A pre-freeze reservation runs outside that lock.
+func (s *Store) prepareMultipart(ctx context.Context, bucket, key, id string, request MultipartCompletion, reserve func(int64) (func(), error)) (multipartPreparation, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var prep multipartPreparation
+	u, replay, err := s.multipartCompletionSessionLocked(bucket, key, id, request)
+	if err != nil || replay != nil {
+		prep.replay = replay
+		return prep, err
+	}
+	m, parts, err := s.completionManifest(ctx, u, request)
 	if err != nil {
-		return u, nil, nil, nil, err
+		return prep, err
 	}
-	if u.Completion != nil && u.Completion.Hash() != m.Hash() {
-		return u, nil, nil, nil, ErrCorrupt
+	resuming := u.Completion != nil
+	if resuming && u.Completion.Hash() != m.Hash() {
+		return prep, ErrCorrupt
 	}
-	admitted, err := s.admitWriteLocked("complete", m.Size, u.Completion != nil)
+	if err := ctx.Err(); err != nil {
+		return prep, err
+	}
+	if reserve != nil {
+		catalog := s.inventorySnapshot()
+		release, err := s.reserveMultipartAssemblyOutsideCatalogLock(reserve, m.Size)
+		prep.release = release
+		if err != nil {
+			if errors.Is(err, ErrCapacity) && u.Status == multipartActive && !resuming && ctx.Err() == nil &&
+				time.Now().Before(u.ExpiresAt) && s.inventorySnapshot() == catalog && !s.assembling[id] {
+				return prep, &MultipartAssemblyNotStarted{ManifestHash: m.Hash()}
+			}
+			return prep, err
+		}
+		if err := ctx.Err(); err != nil {
+			return prep, err
+		}
+		current, replay, err := s.multipartCompletionSessionLocked(bucket, key, id, request)
+		if err != nil || replay != nil {
+			prep.replay = replay
+			return prep, err
+		}
+		if current.Generation != u.Generation {
+			return prep, ErrNoUpload
+		}
+		if current.Seal != u.Seal {
+			return prep, ErrUploadBusy
+		}
+		if s.inventorySnapshot() != catalog {
+			if err := s.revalidateMultipartParts(ctx, id, parts); err != nil {
+				return prep, err
+			}
+		}
+	}
+	admitted, err := s.admitWriteLocked("complete", m.Size, resuming)
 	if err != nil {
-		return u, nil, nil, nil, err
+		return prep, err
 	}
-	u.Status, u.Completion = multipartCompleting, &m
-	if err = s.writeMultipart(u); err != nil {
+	if err = ctx.Err(); err != nil {
 		s.releaseAdmissionLocked(admitted)
-		return u, nil, nil, nil, err
+		return prep, err
+	}
+	if !resuming {
+		u.Status, u.Completion = multipartCompleting, &m
+		err = s.writeMultipart(u)
+	} else if s.replication == nil {
+		// A local freeze can become visible before its directory sync succeeds.
+		// Replicated freezes have already been recovered by finishPending.
+		err = syncDirectory(s.multipartPath(id))
+	}
+	if err != nil {
+		s.releaseAdmissionLocked(admitted)
+		return prep, err
 	}
 	s.assembling[id] = true
-	return u, parts, nil, admitted, nil
+	prep.upload, prep.parts, prep.admitted = u, parts, admitted
+	return prep, nil
+}
+
+func (s *Store) reserveMultipartAssemblyOutsideCatalogLock(reserve func(int64) (func(), error), size int64) (func(), error) {
+	s.mu.Unlock()
+	defer s.mu.Lock()
+	return reserve(size)
+}
+
+func (s *Store) revalidateMultipartParts(ctx context.Context, id string, selected []MultipartPart) error {
+	for _, previous := range selected {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		current, err := s.readPart(id, previous.Number)
+		if err != nil {
+			return err
+		}
+		if current.Seal != previous.Seal {
+			return ErrInvalidPart
+		}
+	}
+	return nil
 }
 
 // CompleteMultipart never publishes partial assembly bytes. The reserved space
 // callback executes before assembly and its release executes on every outcome.
 func (s *Store) CompleteMultipart(ctx context.Context, bucket, key, id string, request MultipartCompletion, reserve func(int64) (func(), error)) (Object, error) {
+	return s.completeMultipart(ctx, bucket, key, id, request, multipartAssemblyReservations{beforeAssembly: reserve}, nil)
+}
+
+// CompleteMultipartWithReplicaCommit returns the final position of a new
+// completion or recorded conditional rejection in replica mode, including
+// settlement and part cleanup. Replays and local-mode outcomes return a zero
+// commit.
+func (s *Store) CompleteMultipartWithReplicaCommit(ctx context.Context, bucket, key, id string, request MultipartCompletion, reserve func(int64) (func(), error)) (Object, ReplicaCommit, error) {
+	var commit ReplicaCommit
+	o, err := s.completeMultipart(ctx, bucket, key, id, request, multipartAssemblyReservations{beforeAssembly: reserve}, &commit)
+	return o, commit, err
+}
+
+// CompleteMultipartWithAssemblyReservation obtains the assembly reservation
+// before publishing a freeze and returns the terminal replica position.
+func (s *Store) CompleteMultipartWithAssemblyReservation(ctx context.Context, bucket, key, id string, request MultipartCompletion, reserve func(int64) (func(), error)) (Object, ReplicaCommit, error) {
+	var commit ReplicaCommit
+	o, err := s.completeMultipart(ctx, bucket, key, id, request, multipartAssemblyReservations{beforeFreeze: reserve}, &commit)
+	return o, commit, err
+}
+
+func (s *Store) completeMultipart(ctx context.Context, bucket, key, id string, request MultipartCompletion, reservations multipartAssemblyReservations, commit *ReplicaCommit) (Object, error) {
 	s.life.RLock()
 	defer s.life.RUnlock()
 	if s.closed {
 		return Object{}, ErrClosed
 	}
-	s.mu.Lock()
-	u, parts, replay, admitted, err := s.prepareMultipart(bucket, key, id, request)
-	s.mu.Unlock()
-	defer s.releaseAdmission(admitted)
+	prep, err := s.prepareMultipart(ctx, bucket, key, id, request, reservations.beforeFreeze)
+	if prep.release != nil {
+		defer prep.release()
+	}
+	defer s.releaseAdmission(prep.admitted)
 	if err != nil {
 		return Object{}, err
 	}
-	if replay != nil {
-		return *replay, nil
+	if prep.replay != nil {
+		return *prep.replay, nil
 	}
+	u, parts := prep.upload, prep.parts
 	defer func() { s.mu.Lock(); delete(s.assembling, id); s.mu.Unlock() }()
-	if reserve != nil {
-		release, err := reserve(u.Completion.Size)
+	if reservations.beforeAssembly != nil {
+		release, err := reservations.beforeAssembly(u.Completion.Size)
 		if err != nil {
 			return Object{}, err
 		}
@@ -201,6 +335,10 @@ func (s *Store) CompleteMultipart(ctx context.Context, bucket, key, id string, r
 	o.Modified = time.Now().UTC()
 	o.ETag, o.MultipartParts = multipartETag(parts), len(parts)
 	o.ChecksumAlgorithm, o.Checksum, o.ChecksumType = u.Completion.Checksum.Algorithm, u.Completion.Checksum.Value, u.Completion.Checksum.Type
+	o.CompletedParts = make([]objectchecksum.Part, len(parts))
+	for i, part := range parts {
+		o.CompletedParts[i] = objectchecksum.Part{Number: part.Number, Size: part.Object.Size, Value: u.Completion.Parts[i].Checksum}
+	}
 	prepared, err := s.prepareReplay(ctx, stage, o)
 	if err != nil {
 		return Object{}, err
@@ -218,13 +356,21 @@ func (s *Store) CompleteMultipart(ctx context.Context, bucket, key, id string, r
 	if _, err = s.upload(bucket, key, id); err != nil {
 		return Object{}, err
 	}
+	var before int64
+	if commit != nil && s.replication != nil {
+		before = s.replication.AppliedSequence
+	}
 	r := writeReceipt{Version: 1, ID: u.ReceiptID, Bucket: bucket, Generation: u.Generation, Kind: "multipart", ManifestHash: u.Completion.Hash(), Status: receiptCommitting, IfMatch: request.IfMatch, IfNoneMatch: request.IfNoneMatch, Object: o}
-	o, err = s.publishRecorded(stage, r, PutOptions{IfMatch: request.IfMatch, IfNoneMatch: request.IfNoneMatch})
+	o, published, err := s.publishRecorded(stage, r, PutOptions{IfMatch: request.IfMatch, IfNoneMatch: request.IfNoneMatch})
 	if err != nil && !errors.Is(err, ErrPrecondition) {
 		return Object{}, err
 	}
-	if _, settleErr := s.settleMultipart(&u); settleErr != nil {
+	settled, settleErr := s.settleMultipart(&u)
+	if settleErr != nil {
 		return Object{}, settleErr
+	}
+	if published && settled && commit != nil {
+		*commit = s.replicaCommitSinceLocked(before)
 	}
 	return o, err
 }

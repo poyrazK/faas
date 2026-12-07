@@ -1,15 +1,100 @@
-// Package objectrecovery defines the private, operator-authenticated settlement
-// contract. An acknowledgement follows durable gateway settlement; it never
-// releases customer capacity or establishes the outcome of an unknown write.
+// Package objectrecovery defines the private, operator-authenticated contracts
+// for observing and acknowledging durable storage-node recovery records.
 package objectrecovery
 
 import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/objectmultipart"
 )
 
 const Query = "gregale-recovery"
+
+const MultipartPartAttemptHeader = "X-Gregale-Part-Attempt"
+const CopySourceIDHeader = "X-Gregale-Copy-Source-ID"
+const CopySourceIDSnapshot = "snapshot"
+const CopyDestinationBucketHeader = "X-Gregale-Copy-Destination-Bucket"
+const CopySourceBucketGenerationHeader = "X-Gregale-Copy-Source-Bucket-Generation"
+const CopyDestinationBucketGenerationHeader = "X-Gregale-Copy-Destination-Bucket-Generation"
+
+const (
+	Settle                       = "settle"
+	ProveMultipartInitiation     = "initiation"
+	CancelMultipartInitiation    = "cancel-initiation"
+	MultipartInitiationActive    = "active"
+	MultipartInitiationExpired   = "expired"
+	MultipartInitiationCancelled = "cancelled"
+	ProveMultipartPart           = "part"
+	CancelMultipartPart          = "cancel-part"
+)
+
+type MultipartInitiation struct {
+	ReceiptID string `json:"receipt_id"`
+	Bucket    string `json:"bucket"`
+	Key       string `json:"key"`
+}
+
+type MultipartPart struct {
+	ReceiptID  string `json:"receipt_id"`
+	Bucket     string `json:"bucket"`
+	Key        string `json:"key"`
+	UploadID   string `json:"upload_id"`
+	PartNumber int32  `json:"part_number"`
+	AttemptID  string `json:"attempt_id"`
+}
+
+type MultipartPartProof struct {
+	Version int `json:"version"`
+	MultipartPart
+	Generation string                   `json:"generation"`
+	Size       int64                    `json:"size"`
+	SHA256     string                   `json:"sha256"`
+	ETag       string                   `json:"etag"`
+	Cancelled  bool                     `json:"cancelled,omitempty"`
+	CopySource *MultipartPartCopySource `json:"copy_source,omitempty"`
+}
+
+// MultipartPartCopySource identifies the immutable source and the bytes read
+// from it. Omitted bucket fields identify a source in the destination bucket.
+type MultipartPartCopySource struct {
+	ObjectID         string `json:"object_id"`
+	Key              string `json:"key"`
+	First            int64  `json:"first"`
+	Size             int64  `json:"size"`
+	Bucket           string `json:"bucket,omitempty"`
+	BucketGeneration string `json:"bucket_generation,omitempty"`
+}
+
+type MultipartPartCancellation struct {
+	MultipartPart
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+func ValidPartAttempt(id string) bool {
+	u, err := uuid.Parse(id)
+	return err == nil && u.String() == id && u.Variant() == uuid.RFC4122 && u.Version() == 4
+}
+
+type MultipartInitiationCancellation struct {
+	MultipartInitiation
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+type MultipartInitiationProof struct {
+	Version int `json:"version"`
+	MultipartInitiation
+	UploadID   string `json:"upload_id"`
+	Generation string `json:"generation"`
+	Status     string `json:"status"`
+}
+
+func (p MultipartInitiationProof) Matches(request MultipartInitiation) bool {
+	generation, err := uuid.Parse(p.Generation)
+	return err == nil && generation != uuid.Nil && generation.String() == p.Generation &&
+		p.Version == 1 && p.MultipartInitiation == request && p.UploadID == objectmultipart.NativeUploadID(request.ReceiptID) &&
+		(p.Status == MultipartInitiationActive || p.Status == MultipartInitiationExpired || p.Status == MultipartInitiationCancelled)
+}
 
 type Settlement struct {
 	ID           string `json:"id"`

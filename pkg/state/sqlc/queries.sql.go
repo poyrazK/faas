@@ -7427,6 +7427,34 @@ func (q *Queries) ClaimNotificationForNode(ctx context.Context, db DBTX, arg Cla
 	return i, err
 }
 
+const claimObjectURLDownload = `-- name: ClaimObjectURLDownload :execrows
+UPDATE object_storage_s3_credentials c
+SET url_download_claim_until=clock_timestamp()+($1::bigint * interval '1 millisecond')
+WHERE c.id=$2::uuid AND c.status='active'
+ AND c.url_download_claim_until IS NULL AND c.url_request->'single_use_download'='true'::jsonb
+ AND object_storage_credential_live(c.id)
+ AND object_url_issuer_live(c.account_id,c.bucket_id,c.url_api_key_id,c.permission,c.url_expires_at)
+ AND EXISTS(SELECT 1 FROM object_buckets b WHERE b.id=c.bucket_id AND b.account_id=c.account_id AND b.state='ready'
+   AND (b.environment_clone_operation_id IS NULL OR EXISTS (
+     SELECT 1 FROM project_environment_clone_operations clone_owner
+     WHERE clone_owner.id=b.environment_clone_operation_id AND clone_owner.account_id=b.account_id
+       AND clone_owner.target_environment=b.scope AND clone_owner.status='ready'
+   )))
+`
+
+type ClaimObjectURLDownloadParams struct {
+	LeaseMs int64
+	ID      pgtype.UUID
+}
+
+func (q *Queries) ClaimObjectURLDownload(ctx context.Context, db DBTX, arg ClaimObjectURLDownloadParams) (int64, error) {
+	result, err := db.Exec(ctx, claimObjectURLDownload, arg.LeaseMs, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const claimPrivateNetworkService = `-- name: ClaimPrivateNetworkService :one
 INSERT INTO private_network_service_owners(network_id,account_id,app_id,instance_id,service_address_id)
 VALUES($1,$2,$3,$4,$5)
@@ -26325,6 +26353,16 @@ func (q *Queries) FinishManagedPostgresResizeDatabase(ctx context.Context, db DB
 		&i.RestoreRecoveryTimeline,
 	)
 	return i, err
+}
+
+const finishObjectURLDownload = `-- name: FinishObjectURLDownload :exec
+DELETE FROM object_storage_s3_credentials c
+WHERE c.id=$1 AND c.url_download_claim_until IS NOT NULL AND c.url_request->'single_use_download'='true'::jsonb
+`
+
+func (q *Queries) FinishObjectURLDownload(ctx context.Context, db DBTX, id pgtype.UUID) error {
+	_, err := db.Exec(ctx, finishObjectURLDownload, id)
+	return err
 }
 
 const finishProductionQueueTriggerInvocations = `-- name: FinishProductionQueueTriggerInvocations :exec
@@ -56355,6 +56393,86 @@ func (q *Queries) ListOIDCTrustPoliciesForAccount(ctx context.Context, db DBTX, 
 	return items, nil
 }
 
+const listObjectMultipartPartRecovery = `-- name: ListObjectMultipartPartRecovery :many
+SELECT d.id,d.upload_id,d.part_number,d.transfer_token,g.unsafe_until,(d.copy_intent IS NOT NULL)::boolean AS copy_attempt,b.id, b.account_id, b.app_id, b.name, b.scope, b.region, b.backend_id, b.backend_fingerprint, b.physical_name, b.state, b.lease_token, b.lease_until, b.created_at, b.updated_at, b.attempt_count, b.retry_at, b.last_error_code, b.public_read, b.serve_at, b.environment_clone_source_bucket_id, b.environment_clone_operation_id, b.org_id
+FROM object_multipart_part_writers d
+JOIN object_storage_multipart_uploads u ON u.id=d.upload_id
+JOIN object_storage_multipart_part_grants g ON g.upload_id=d.upload_id AND g.part_number=d.part_number AND g.transfer_token=d.transfer_token
+JOIN object_bucket_mutations m ON m.id=d.id AND m.multipart_part_writer_id=d.id AND m.bucket_id=d.bucket_id AND m.kind='request'
+JOIN object_buckets b ON b.id=d.bucket_id AND b.id=u.bucket_id AND b.account_id=u.account_id AND b.app_id=u.app_id
+WHERE d.id>$1 AND d.managed AND d.dispatched AND NOT d.settled
+AND ((d.copy_intent IS NULL AND d.put_intent @> '{"owned_node_proof":true}'::jsonb)
+     OR COALESCE(d.copy_intent->>'owned_source_id','')<>'')
+AND g.unsafe_until IS NOT NULL AND (d.copy_intent IS NOT NULL OR d.body_sha256<>'' OR g.unsafe_until<=clock_timestamp())
+AND u.state='active' AND u.expires_at>clock_timestamp() AND b.state='ready'
+AND b.backend_id=d.backend_id AND b.backend_fingerprint=d.backend_fingerprint AND b.physical_name=d.physical_name
+ORDER BY d.id LIMIT $2
+`
+
+type ListObjectMultipartPartRecoveryParams struct {
+	AfterID    pgtype.UUID
+	BatchLimit int32
+}
+
+type ListObjectMultipartPartRecoveryRow struct {
+	ID            pgtype.UUID
+	UploadID      pgtype.UUID
+	PartNumber    int32
+	TransferToken string
+	UnsafeUntil   pgtype.Timestamptz
+	CopyAttempt   bool
+	ObjectBucket  ObjectBucket
+}
+
+func (q *Queries) ListObjectMultipartPartRecovery(ctx context.Context, db DBTX, arg ListObjectMultipartPartRecoveryParams) ([]ListObjectMultipartPartRecoveryRow, error) {
+	rows, err := db.Query(ctx, listObjectMultipartPartRecovery, arg.AfterID, arg.BatchLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListObjectMultipartPartRecoveryRow{}
+	for rows.Next() {
+		var i ListObjectMultipartPartRecoveryRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.UploadID,
+			&i.PartNumber,
+			&i.TransferToken,
+			&i.UnsafeUntil,
+			&i.CopyAttempt,
+			&i.ObjectBucket.ID,
+			&i.ObjectBucket.AccountID,
+			&i.ObjectBucket.AppID,
+			&i.ObjectBucket.Name,
+			&i.ObjectBucket.Scope,
+			&i.ObjectBucket.Region,
+			&i.ObjectBucket.BackendID,
+			&i.ObjectBucket.BackendFingerprint,
+			&i.ObjectBucket.PhysicalName,
+			&i.ObjectBucket.State,
+			&i.ObjectBucket.LeaseToken,
+			&i.ObjectBucket.LeaseUntil,
+			&i.ObjectBucket.CreatedAt,
+			&i.ObjectBucket.UpdatedAt,
+			&i.ObjectBucket.AttemptCount,
+			&i.ObjectBucket.RetryAt,
+			&i.ObjectBucket.LastErrorCode,
+			&i.ObjectBucket.PublicRead,
+			&i.ObjectBucket.ServeAt,
+			&i.ObjectBucket.EnvironmentCloneSourceBucketID,
+			&i.ObjectBucket.EnvironmentCloneOperationID,
+			&i.ObjectBucket.OrgID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOrgInvitationsForOrg = `-- name: ListOrgInvitationsForOrg :many
 select
     id,
@@ -65291,6 +65409,20 @@ func (q *Queries) LockNotificationChannel(ctx context.Context, db DBTX, arg Lock
 	return id, err
 }
 
+const lockObjectURLDownloadBucket = `-- name: LockObjectURLDownloadBucket :one
+SELECT b.id FROM object_buckets b JOIN object_storage_s3_credentials c
+ ON c.bucket_id=b.id AND c.account_id=b.account_id
+WHERE c.id=$1 AND c.url_request->'single_use_download'='true'::jsonb
+FOR NO KEY UPDATE OF b
+`
+
+func (q *Queries) LockObjectURLDownloadBucket(ctx context.Context, db DBTX, id pgtype.UUID) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, lockObjectURLDownloadBucket, id)
+	var id_2 pgtype.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
+}
+
 const lockOwnedActiveOperationJobTasksForPurge = `-- name: LockOwnedActiveOperationJobTasksForPurge :many
 SELECT t.run_id,t.status FROM job_tasks t JOIN customer_operations o ON o.job_run_id=t.run_id
 WHERE t.task_index=0 AND t.status IN ('queued','claimed')
@@ -65957,7 +66089,7 @@ func (q *Queries) LockProjectEnvironmentClonePostgresBinding(ctx context.Context
 }
 
 const lockProjectEnvironmentClonePreparedObjectCredential = `-- name: LockProjectEnvironmentClonePreparedObjectCredential :one
-SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix FROM object_storage_s3_credentials
+SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until FROM object_storage_s3_credentials
 WHERE id = $1 AND account_id = $2 AND bucket_id = $3 AND rotation_parent_id IS NULL
 FOR UPDATE
 `
@@ -65997,6 +66129,7 @@ func (q *Queries) LockProjectEnvironmentClonePreparedObjectCredential(ctx contex
 		&i.IssuerAccountID,
 		&i.IssuerAccessRevision,
 		&i.KeyPrefix,
+		&i.UrlDownloadClaimUntil,
 	)
 	return i, err
 }
@@ -73082,7 +73215,7 @@ func (q *Queries) ObjectCopySourceCount(ctx context.Context, db DBTX, credential
 }
 
 const objectCopySourceCredentialLock = `-- name: ObjectCopySourceCredentialLock :one
-SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix FROM object_storage_s3_credentials WHERE id=$1 AND account_id=$2 AND bucket_id=$3
+SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until FROM object_storage_s3_credentials WHERE id=$1 AND account_id=$2 AND bucket_id=$3
  AND rotation_parent_id IS NULL AND url_request IS NULL FOR NO KEY UPDATE
 `
 
@@ -73121,6 +73254,7 @@ func (q *Queries) ObjectCopySourceCredentialLock(ctx context.Context, db DBTX, a
 		&i.IssuerAccountID,
 		&i.IssuerAccessRevision,
 		&i.KeyPrefix,
+		&i.UrlDownloadClaimUntil,
 	)
 	return i, err
 }
@@ -73642,6 +73776,207 @@ func (q *Queries) ObjectDeletionSave(ctx context.Context, db DBTX, arg ObjectDel
 		arg.DeletionVerified,
 	)
 	return err
+}
+
+const objectDownloadBatchReceiptClearExpired = `-- name: ObjectDownloadBatchReceiptClearExpired :exec
+WITH expired AS (
+    SELECT bucket_id, request_id FROM object_download_batch_receipts
+    WHERE expires_at <= clock_timestamp() AND sealed_parts IS NOT NULL
+    ORDER BY expires_at LIMIT $1::int FOR UPDATE SKIP LOCKED
+)
+UPDATE object_download_batch_receipts r SET sealed_parts = NULL
+FROM expired e WHERE (r.bucket_id, r.request_id) = (e.bucket_id, e.request_id)
+`
+
+func (q *Queries) ObjectDownloadBatchReceiptClearExpired(ctx context.Context, db DBTX, batchLimit int32) error {
+	_, err := db.Exec(ctx, objectDownloadBatchReceiptClearExpired, batchLimit)
+	return err
+}
+
+const objectDownloadBatchReceiptGet = `-- name: ObjectDownloadBatchReceiptGet :one
+SELECT r.fingerprint, r.sealed_parts, coalesce(cardinality(r.grant_ids),0)::integer AS grants,
+       (SELECT count(*) FROM object_storage_s3_credentials c
+        WHERE c.id = ANY(r.grant_ids) AND c.bucket_id = b.id
+          AND c.account_id = $1::uuid AND c.status = 'active'
+          AND c.url_download_claim_until IS NULL AND c.url_request->'single_use_download' = 'true'::jsonb
+          AND object_storage_credential_live(c.id)
+          AND object_url_issuer_live(c.account_id, c.bucket_id, c.url_api_key_id, c.permission, c.url_expires_at)) AS unclaimed,
+       coalesce(r.expires_at > clock_timestamp(),false)::boolean AS live,
+       (l.request_id IS NOT NULL)::boolean AS released
+FROM object_buckets b
+LEFT JOIN object_download_batch_receipts r ON r.bucket_id=b.id AND r.request_id=$2::bytea
+LEFT JOIN object_download_batch_releases l ON l.bucket_id=b.id AND l.request_id=$2::bytea
+WHERE b.id=$3::uuid AND b.account_id=$1::uuid AND b.state='ready'
+  AND (r.request_id IS NOT NULL OR l.request_id IS NOT NULL)
+`
+
+type ObjectDownloadBatchReceiptGetParams struct {
+	AccountID pgtype.UUID
+	RequestID []byte
+	BucketID  pgtype.UUID
+}
+
+type ObjectDownloadBatchReceiptGetRow struct {
+	Fingerprint []byte
+	SealedParts [][]byte
+	Grants      int32
+	Unclaimed   int64
+	Live        bool
+	Released    bool
+}
+
+func (q *Queries) ObjectDownloadBatchReceiptGet(ctx context.Context, db DBTX, arg ObjectDownloadBatchReceiptGetParams) (ObjectDownloadBatchReceiptGetRow, error) {
+	row := db.QueryRow(ctx, objectDownloadBatchReceiptGet, arg.AccountID, arg.RequestID, arg.BucketID)
+	var i ObjectDownloadBatchReceiptGetRow
+	err := row.Scan(
+		&i.Fingerprint,
+		&i.SealedParts,
+		&i.Grants,
+		&i.Unclaimed,
+		&i.Live,
+		&i.Released,
+	)
+	return i, err
+}
+
+const objectDownloadBatchReceiptInsert = `-- name: ObjectDownloadBatchReceiptInsert :exec
+INSERT INTO object_download_batch_receipts (bucket_id, request_id, fingerprint, grant_ids, sealed_parts, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6)
+`
+
+type ObjectDownloadBatchReceiptInsertParams struct {
+	BucketID    pgtype.UUID
+	RequestID   []byte
+	Fingerprint []byte
+	GrantIds    []pgtype.UUID
+	SealedParts [][]byte
+	ExpiresAt   pgtype.Timestamptz
+}
+
+func (q *Queries) ObjectDownloadBatchReceiptInsert(ctx context.Context, db DBTX, arg ObjectDownloadBatchReceiptInsertParams) error {
+	_, err := db.Exec(ctx, objectDownloadBatchReceiptInsert,
+		arg.BucketID,
+		arg.RequestID,
+		arg.Fingerprint,
+		arg.GrantIds,
+		arg.SealedParts,
+		arg.ExpiresAt,
+	)
+	return err
+}
+
+const objectDownloadBatchReceiptPrune = `-- name: ObjectDownloadBatchReceiptPrune :exec
+WITH expired AS (
+    SELECT bucket_id, request_id FROM object_download_batch_receipts
+    WHERE expires_at <= clock_timestamp() - interval '15 minutes'
+    ORDER BY expires_at LIMIT $1::int FOR UPDATE SKIP LOCKED
+)
+DELETE FROM object_download_batch_receipts r
+USING expired e WHERE (r.bucket_id, r.request_id) = (e.bucket_id, e.request_id)
+`
+
+func (q *Queries) ObjectDownloadBatchReceiptPrune(ctx context.Context, db DBTX, batchLimit int32) error {
+	_, err := db.Exec(ctx, objectDownloadBatchReceiptPrune, batchLimit)
+	return err
+}
+
+const objectDownloadBatchRelease = `-- name: ObjectDownloadBatchRelease :one
+WITH released AS (
+    INSERT INTO object_download_batch_releases (bucket_id, request_id, expires_at)
+    VALUES ($1::uuid, $2::bytea, clock_timestamp() + interval '15 minutes')
+    ON CONFLICT (bucket_id, request_id) DO NOTHING
+), cleared AS (
+    UPDATE object_download_batch_receipts r SET sealed_parts = NULL
+    WHERE r.bucket_id=$1::uuid AND r.request_id=$2::bytea AND r.sealed_parts IS NOT NULL
+), freed AS (
+    DELETE FROM object_storage_s3_credentials c
+    USING object_download_batch_receipts r
+    WHERE r.bucket_id=$1::uuid AND r.request_id=$2::bytea
+      AND c.id=ANY(r.grant_ids) AND c.bucket_id=r.bucket_id AND c.account_id=$3::uuid
+      AND c.url_download_claim_until IS NULL AND c.url_request->'single_use_download'='true'::jsonb
+      AND c.status='active' AND c.url_expires_at>clock_timestamp()
+    RETURNING c.id
+)
+SELECT count(*) FROM freed
+`
+
+type ObjectDownloadBatchReleaseParams struct {
+	BucketID  pgtype.UUID
+	RequestID []byte
+	AccountID pgtype.UUID
+}
+
+func (q *Queries) ObjectDownloadBatchRelease(ctx context.Context, db DBTX, arg ObjectDownloadBatchReleaseParams) (int64, error) {
+	row := db.QueryRow(ctx, objectDownloadBatchRelease, arg.BucketID, arg.RequestID, arg.AccountID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const objectDownloadBatchReleasePrune = `-- name: ObjectDownloadBatchReleasePrune :exec
+WITH expired AS (
+    SELECT bucket_id, request_id FROM object_download_batch_releases
+    WHERE expires_at <= clock_timestamp()
+    ORDER BY expires_at LIMIT $1::int FOR UPDATE SKIP LOCKED
+)
+DELETE FROM object_download_batch_releases l
+USING expired e WHERE (l.bucket_id, l.request_id) = (e.bucket_id, e.request_id)
+`
+
+func (q *Queries) ObjectDownloadBatchReleasePrune(ctx context.Context, db DBTX, batchLimit int32) error {
+	_, err := db.Exec(ctx, objectDownloadBatchReleasePrune, batchLimit)
+	return err
+}
+
+const objectDownloadURLCredentialsInsert = `-- name: ObjectDownloadURLCredentialsInsert :execrows
+INSERT INTO object_storage_s3_credentials
+(id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission,
+ url_request, url_api_key_id, url_expires_at, issuer_account_id, issuer_access_revision)
+SELECT part.id, $1::uuid, $2::uuid, part.access_key_id,
+       part.secret_sealed, part.kid, $3::text, 'read', part.url_request,
+       $4::uuid, part.expires_at,
+       $5::uuid, $6::bigint
+FROM (
+ SELECT unnest($7::uuid[]) AS id, unnest($8::text[]) AS access_key_id,
+        unnest($9::bytea[]) AS secret_sealed, unnest($10::text[]) AS kid,
+        unnest($11::jsonb[]) AS url_request, unnest($12::timestamptz[]) AS expires_at
+) AS part
+`
+
+type ObjectDownloadURLCredentialsInsertParams struct {
+	AccountID            pgtype.UUID
+	BucketID             pgtype.UUID
+	Label                string
+	UrlApiKeyID          pgtype.UUID
+	IssuerAccountID      pgtype.UUID
+	IssuerAccessRevision pgtype.Int8
+	Ids                  []pgtype.UUID
+	AccessKeys           []string
+	SealedSecrets        [][]byte
+	Kids                 []string
+	Requests             [][]byte
+	Expiries             []pgtype.Timestamptz
+}
+
+func (q *Queries) ObjectDownloadURLCredentialsInsert(ctx context.Context, db DBTX, arg ObjectDownloadURLCredentialsInsertParams) (int64, error) {
+	result, err := db.Exec(ctx, objectDownloadURLCredentialsInsert,
+		arg.AccountID,
+		arg.BucketID,
+		arg.Label,
+		arg.UrlApiKeyID,
+		arg.IssuerAccountID,
+		arg.IssuerAccessRevision,
+		arg.Ids,
+		arg.AccessKeys,
+		arg.SealedSecrets,
+		arg.Kids,
+		arg.Requests,
+		arg.Expiries,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const objectGatewayUploadInsert = `-- name: ObjectGatewayUploadInsert :one
@@ -74471,7 +74806,7 @@ func (q *Queries) ObjectLifecycleMultipartAdmit(ctx context.Context, db DBTX, ar
 }
 
 const objectLifecycleMultipartList = `-- name: ObjectLifecycleMultipartList :many
-SELECT id, account_id, app_id, bucket_id, object_key, size_bytes, part_size_bytes, part_count, content_type, provider_upload_id, completion_parts, state, expires_at, lease_token, lease_until, attempt_count, retry_at, last_error_code, created_at, updated_at, object_metadata, part_revision, completion_if_match, completion_if_none_match, completion_error_code, completion_etag, completion_version_id, completion_recovery_cursor, completion_versions_observed, completion_dispatched, part_url_unsafe_until, lifecycle_scan_id, lifecycle_binding, encryption_snapshot, encryption_lease_token, encryption_verified, fixed_admission, encryption_default_revision, protection_snapshot, protection_lease_token, protection_verified, checksum_snapshot, checksum_verified FROM object_storage_multipart_uploads
+SELECT id, account_id, app_id, bucket_id, object_key, size_bytes, part_size_bytes, part_count, content_type, provider_upload_id, completion_parts, state, expires_at, lease_token, lease_until, attempt_count, retry_at, last_error_code, created_at, updated_at, object_metadata, part_revision, completion_if_match, completion_if_none_match, completion_error_code, completion_etag, completion_version_id, completion_recovery_cursor, completion_versions_observed, completion_dispatched, part_url_unsafe_until, lifecycle_scan_id, lifecycle_binding, encryption_snapshot, encryption_lease_token, encryption_verified, fixed_admission, encryption_default_revision, protection_snapshot, protection_lease_token, protection_verified, checksum_snapshot, checksum_verified, recovery_first_failed_at FROM object_storage_multipart_uploads
 WHERE account_id=$1 AND app_id=$2 AND bucket_id=$3 AND state='active' AND provider_upload_id<>'' AND created_at<=$4 AND id>$5
 ORDER BY id LIMIT $6::int
 `
@@ -74545,6 +74880,7 @@ func (q *Queries) ObjectLifecycleMultipartList(ctx context.Context, db DBTX, arg
 			&i.ProtectionVerified,
 			&i.ChecksumSnapshot,
 			&i.ChecksumVerified,
+			&i.RecoveryFirstFailedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -75027,6 +75363,36 @@ func (q *Queries) ObjectMultipartAbortOwner(ctx context.Context, db DBTX, arg Ob
 	return i, err
 }
 
+const objectMultipartAcquireRecoverySlot = `-- name: ObjectMultipartAcquireRecoverySlot :execrows
+INSERT INTO object_multipart_recovery_slots (backend_id,lease_token,lease_until)
+SELECT b.backend_id,$1::text,$2::timestamptz
+FROM object_buckets b
+WHERE b.id=$3::uuid AND b.backend_id=$4::text
+ON CONFLICT (backend_id) DO UPDATE
+SET lease_token=excluded.lease_token,lease_until=excluded.lease_until,cooldown_until=NULL
+WHERE object_multipart_recovery_slots.lease_until<=clock_timestamp()
+`
+
+type ObjectMultipartAcquireRecoverySlotParams struct {
+	LeaseToken string
+	LeaseUntil pgtype.Timestamptz
+	BucketID   pgtype.UUID
+	BackendID  string
+}
+
+func (q *Queries) ObjectMultipartAcquireRecoverySlot(ctx context.Context, db DBTX, arg ObjectMultipartAcquireRecoverySlotParams) (int64, error) {
+	result, err := db.Exec(ctx, objectMultipartAcquireRecoverySlot,
+		arg.LeaseToken,
+		arg.LeaseUntil,
+		arg.BucketID,
+		arg.BackendID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const objectMultipartActivate = `-- name: ObjectMultipartActivate :execrows
 UPDATE object_storage_multipart_uploads SET state='active',provider_upload_id=$3,
 lease_token=NULL,lease_until=NULL,attempt_count=0,last_error_code='',retry_at=now(),updated_at=now()
@@ -75048,7 +75414,7 @@ func (q *Queries) ObjectMultipartActivate(ctx context.Context, db DBTX, arg Obje
 }
 
 const objectMultipartByKey = `-- name: ObjectMultipartByKey :one
-SELECT id, account_id, app_id, bucket_id, object_key, size_bytes, part_size_bytes, part_count, content_type, provider_upload_id, completion_parts, state, expires_at, lease_token, lease_until, attempt_count, retry_at, last_error_code, created_at, updated_at, object_metadata, part_revision, completion_if_match, completion_if_none_match, completion_error_code, completion_etag, completion_version_id, completion_recovery_cursor, completion_versions_observed, completion_dispatched, part_url_unsafe_until, lifecycle_scan_id, lifecycle_binding, encryption_snapshot, encryption_lease_token, encryption_verified, fixed_admission, encryption_default_revision, protection_snapshot, protection_lease_token, protection_verified, checksum_snapshot, checksum_verified FROM object_storage_multipart_uploads
+SELECT id, account_id, app_id, bucket_id, object_key, size_bytes, part_size_bytes, part_count, content_type, provider_upload_id, completion_parts, state, expires_at, lease_token, lease_until, attempt_count, retry_at, last_error_code, created_at, updated_at, object_metadata, part_revision, completion_if_match, completion_if_none_match, completion_error_code, completion_etag, completion_version_id, completion_recovery_cursor, completion_versions_observed, completion_dispatched, part_url_unsafe_until, lifecycle_scan_id, lifecycle_binding, encryption_snapshot, encryption_lease_token, encryption_verified, fixed_admission, encryption_default_revision, protection_snapshot, protection_lease_token, protection_verified, checksum_snapshot, checksum_verified, recovery_first_failed_at FROM object_storage_multipart_uploads
 WHERE account_id=$1 AND app_id=$2 AND bucket_id=$3 AND object_key=$4
 AND state IN ('initiating','active','completing','completing_conditional','aborting')
 `
@@ -75112,12 +75478,13 @@ func (q *Queries) ObjectMultipartByKey(ctx context.Context, db DBTX, arg ObjectM
 		&i.ProtectionVerified,
 		&i.ChecksumSnapshot,
 		&i.ChecksumVerified,
+		&i.RecoveryFirstFailedAt,
 	)
 	return i, err
 }
 
 const objectMultipartCapacityLock = `-- name: ObjectMultipartCapacityLock :one
-SELECT id, account_id, app_id, bucket_id, object_key, size_bytes, part_size_bytes, part_count, content_type, provider_upload_id, completion_parts, state, expires_at, lease_token, lease_until, attempt_count, retry_at, last_error_code, created_at, updated_at, object_metadata, part_revision, completion_if_match, completion_if_none_match, completion_error_code, completion_etag, completion_version_id, completion_recovery_cursor, completion_versions_observed, completion_dispatched, part_url_unsafe_until, lifecycle_scan_id, lifecycle_binding, encryption_snapshot, encryption_lease_token, encryption_verified, fixed_admission, encryption_default_revision, protection_snapshot, protection_lease_token, protection_verified, checksum_snapshot, checksum_verified FROM object_storage_multipart_uploads
+SELECT id, account_id, app_id, bucket_id, object_key, size_bytes, part_size_bytes, part_count, content_type, provider_upload_id, completion_parts, state, expires_at, lease_token, lease_until, attempt_count, retry_at, last_error_code, created_at, updated_at, object_metadata, part_revision, completion_if_match, completion_if_none_match, completion_error_code, completion_etag, completion_version_id, completion_recovery_cursor, completion_versions_observed, completion_dispatched, part_url_unsafe_until, lifecycle_scan_id, lifecycle_binding, encryption_snapshot, encryption_lease_token, encryption_verified, fixed_admission, encryption_default_revision, protection_snapshot, protection_lease_token, protection_verified, checksum_snapshot, checksum_verified, recovery_first_failed_at FROM object_storage_multipart_uploads
 WHERE id=$1 AND account_id=$2 AND bucket_id=$3 FOR UPDATE
 `
 
@@ -75174,6 +75541,7 @@ func (q *Queries) ObjectMultipartCapacityLock(ctx context.Context, db DBTX, arg 
 		&i.ProtectionVerified,
 		&i.ChecksumSnapshot,
 		&i.ChecksumVerified,
+		&i.RecoveryFirstFailedAt,
 	)
 	return i, err
 }
@@ -75225,7 +75593,7 @@ AND (
     AND (state<>'active' OR expires_at>now())
     AND (state<>'active' OR jsonb_array_length($7::jsonb)>0)) OR
   ($1::text='aborting' AND state IN ('active','aborting') AND provider_upload_id<>'')
-) RETURNING id, account_id, app_id, bucket_id, object_key, size_bytes, part_size_bytes, part_count, content_type, provider_upload_id, completion_parts, state, expires_at, lease_token, lease_until, attempt_count, retry_at, last_error_code, created_at, updated_at, object_metadata, part_revision, completion_if_match, completion_if_none_match, completion_error_code, completion_etag, completion_version_id, completion_recovery_cursor, completion_versions_observed, completion_dispatched, part_url_unsafe_until, lifecycle_scan_id, lifecycle_binding, encryption_snapshot, encryption_lease_token, encryption_verified, fixed_admission, encryption_default_revision, protection_snapshot, protection_lease_token, protection_verified, checksum_snapshot, checksum_verified
+) RETURNING id, account_id, app_id, bucket_id, object_key, size_bytes, part_size_bytes, part_count, content_type, provider_upload_id, completion_parts, state, expires_at, lease_token, lease_until, attempt_count, retry_at, last_error_code, created_at, updated_at, object_metadata, part_revision, completion_if_match, completion_if_none_match, completion_error_code, completion_etag, completion_version_id, completion_recovery_cursor, completion_versions_observed, completion_dispatched, part_url_unsafe_until, lifecycle_scan_id, lifecycle_binding, encryption_snapshot, encryption_lease_token, encryption_verified, fixed_admission, encryption_default_revision, protection_snapshot, protection_lease_token, protection_verified, checksum_snapshot, checksum_verified, recovery_first_failed_at
 `
 
 type ObjectMultipartClaimParams struct {
@@ -75303,8 +75671,28 @@ func (q *Queries) ObjectMultipartClaim(ctx context.Context, db DBTX, arg ObjectM
 		&i.ProtectionVerified,
 		&i.ChecksumSnapshot,
 		&i.ChecksumVerified,
+		&i.RecoveryFirstFailedAt,
 	)
 	return i, err
+}
+
+const objectMultipartClearCompletionHold = `-- name: ObjectMultipartClearCompletionHold :execrows
+UPDATE object_storage_write_admissions
+SET multipart_hold_lease='',multipart_hold_bytes=0,multipart_hold_keys=0
+WHERE id=$1 AND state='pending' AND multipart_hold_lease=$2
+`
+
+type ObjectMultipartClearCompletionHoldParams struct {
+	ID                 pgtype.UUID
+	MultipartHoldLease string
+}
+
+func (q *Queries) ObjectMultipartClearCompletionHold(ctx context.Context, db DBTX, arg ObjectMultipartClearCompletionHoldParams) (int64, error) {
+	result, err := db.Exec(ctx, objectMultipartClearCompletionHold, arg.ID, arg.MultipartHoldLease)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const objectMultipartClearTransfers = `-- name: ObjectMultipartClearTransfers :exec
@@ -75314,6 +75702,38 @@ UPDATE object_storage_multipart_part_grants SET transfer_token=NULL,unsafe_until
 func (q *Queries) ObjectMultipartClearTransfers(ctx context.Context, db DBTX, uploadID pgtype.UUID) error {
 	_, err := db.Exec(ctx, objectMultipartClearTransfers, uploadID)
 	return err
+}
+
+const objectMultipartCompletionHold = `-- name: ObjectMultipartCompletionHold :one
+SELECT id,bucket_id,key_hash,native_version,multipart_hold_lease,multipart_hold_bytes,multipart_hold_keys
+FROM object_storage_write_admissions
+WHERE multipart_upload_id=$1 AND state='pending' AND multipart_hold_lease<>''
+FOR UPDATE
+`
+
+type ObjectMultipartCompletionHoldRow struct {
+	ID                 pgtype.UUID
+	BucketID           pgtype.UUID
+	KeyHash            string
+	NativeVersion      bool
+	MultipartHoldLease string
+	MultipartHoldBytes int64
+	MultipartHoldKeys  int64
+}
+
+func (q *Queries) ObjectMultipartCompletionHold(ctx context.Context, db DBTX, multipartUploadID pgtype.UUID) (ObjectMultipartCompletionHoldRow, error) {
+	row := db.QueryRow(ctx, objectMultipartCompletionHold, multipartUploadID)
+	var i ObjectMultipartCompletionHoldRow
+	err := row.Scan(
+		&i.ID,
+		&i.BucketID,
+		&i.KeyHash,
+		&i.NativeVersion,
+		&i.MultipartHoldLease,
+		&i.MultipartHoldBytes,
+		&i.MultipartHoldKeys,
+	)
+	return i, err
 }
 
 const objectMultipartCopyPartBegin = `-- name: ObjectMultipartCopyPartBegin :exec
@@ -75363,6 +75783,35 @@ func (q *Queries) ObjectMultipartCount(ctx context.Context, db DBTX, bucketID pg
 	return count, err
 }
 
+const objectMultipartDeferRecoverySlot = `-- name: ObjectMultipartDeferRecoverySlot :execrows
+WITH deadline AS (SELECT clock_timestamp() + $4::int * interval '1 second' AS until)
+UPDATE object_multipart_recovery_slots s
+SET lease_token=$1,lease_until=deadline.until,cooldown_until=deadline.until
+FROM deadline
+WHERE s.backend_id=$2 AND s.lease_token=$3 AND s.lease_until>clock_timestamp()
+`
+
+type ObjectMultipartDeferRecoverySlotParams struct {
+	CooldownToken string
+	BackendID     string
+	LeaseToken    string
+	DelaySeconds  int32
+}
+
+// Replace the worker token so a stale release cannot remove the cooldown.
+func (q *Queries) ObjectMultipartDeferRecoverySlot(ctx context.Context, db DBTX, arg ObjectMultipartDeferRecoverySlotParams) (int64, error) {
+	result, err := db.Exec(ctx, objectMultipartDeferRecoverySlot,
+		arg.CooldownToken,
+		arg.BackendID,
+		arg.LeaseToken,
+		arg.DelaySeconds,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const objectMultipartDispatch = `-- name: ObjectMultipartDispatch :execrows
 UPDATE object_storage_multipart_uploads SET completion_dispatched=true,updated_at=now()
 WHERE id=$1 AND lease_token=$2 AND state IN ('completing','completing_conditional')
@@ -75381,67 +75830,112 @@ func (q *Queries) ObjectMultipartDispatch(ctx context.Context, db DBTX, arg Obje
 	return result.RowsAffected(), nil
 }
 
-const objectMultipartDue = `-- name: ObjectMultipartDue :many
-SELECT id, account_id, app_id, bucket_id, object_key, size_bytes, part_size_bytes, part_count, content_type, provider_upload_id, completion_parts, state, expires_at, lease_token, lease_until, attempt_count, retry_at, last_error_code, created_at, updated_at, object_metadata, part_revision, completion_if_match, completion_if_none_match, completion_error_code, completion_etag, completion_version_id, completion_recovery_cursor, completion_versions_observed, completion_dispatched, part_url_unsafe_until, lifecycle_scan_id, lifecycle_binding, encryption_snapshot, encryption_lease_token, encryption_verified, fixed_admission, encryption_default_revision, protection_snapshot, protection_lease_token, protection_verified, checksum_snapshot, checksum_verified FROM object_storage_multipart_uploads
-WHERE (((state IN ('initiating','completing','completing_conditional','aborting')) AND retry_at<=now())
-  OR (state='active' AND expires_at<=now()))
-AND (lease_until IS NULL OR lease_until<now())
-ORDER BY retry_at,id LIMIT $1::int
+const objectMultipartDropCompletionHold = `-- name: ObjectMultipartDropCompletionHold :execrows
+DELETE FROM object_storage_write_admissions WHERE id=$1 AND state='pending' AND multipart_hold_lease=$2
 `
 
-func (q *Queries) ObjectMultipartDue(ctx context.Context, db DBTX, batchLimit int32) ([]ObjectStorageMultipartUpload, error) {
-	rows, err := db.Query(ctx, objectMultipartDue, batchLimit)
+type ObjectMultipartDropCompletionHoldParams struct {
+	ID                 pgtype.UUID
+	MultipartHoldLease string
+}
+
+func (q *Queries) ObjectMultipartDropCompletionHold(ctx context.Context, db DBTX, arg ObjectMultipartDropCompletionHoldParams) (int64, error) {
+	result, err := db.Exec(ctx, objectMultipartDropCompletionHold, arg.ID, arg.MultipartHoldLease)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const objectMultipartDue = `-- name: ObjectMultipartDue :many
+SELECT u.id, u.account_id, u.app_id, u.bucket_id, u.object_key, u.size_bytes, u.part_size_bytes, u.part_count, u.content_type, u.provider_upload_id, u.completion_parts, u.state, u.expires_at, u.lease_token, u.lease_until, u.attempt_count, u.retry_at, u.last_error_code, u.created_at, u.updated_at, u.object_metadata, u.part_revision, u.completion_if_match, u.completion_if_none_match, u.completion_error_code, u.completion_etag, u.completion_version_id, u.completion_recovery_cursor, u.completion_versions_observed, u.completion_dispatched, u.part_url_unsafe_until, u.lifecycle_scan_id, u.lifecycle_binding, u.encryption_snapshot, u.encryption_lease_token, u.encryption_verified, u.fixed_admission, u.encryption_default_revision, u.protection_snapshot, u.protection_lease_token, u.protection_verified, u.checksum_snapshot, u.checksum_verified, u.recovery_first_failed_at,b.backend_id FROM object_storage_multipart_uploads u
+JOIN object_buckets b ON b.id=u.bucket_id
+WHERE ((u.state IN ('initiating','completing','completing_conditional','aborting') AND u.retry_at<=now())
+  OR (u.state='active' AND u.expires_at<=now()))
+AND (u.lease_until IS NULL OR u.lease_until<now())
+AND (NOT $1::boolean OR u.state<>'initiating' OR u.expires_at<=now())
+AND (NOT $2::boolean OR NOT EXISTS (
+  SELECT 1 FROM object_multipart_recovery_slots s WHERE s.backend_id=b.backend_id AND s.lease_until>now()
+))
+AND NOT (b.backend_id=ANY(COALESCE($3::text[], '{}'::text[])))
+AND NOT (u.id=ANY(COALESCE($4::uuid[], '{}'::uuid[])))
+ORDER BY u.retry_at,u.id LIMIT $5::int
+`
+
+type ObjectMultipartDueParams struct {
+	PauseInitiation  bool
+	FreeBackendOnly  bool
+	ExcludedBackends []string
+	SkippedUploads   []pgtype.UUID
+	BatchLimit       int32
+}
+
+type ObjectMultipartDueRow struct {
+	ObjectStorageMultipartUpload ObjectStorageMultipartUpload
+	BackendID                    string
+}
+
+func (q *Queries) ObjectMultipartDue(ctx context.Context, db DBTX, arg ObjectMultipartDueParams) ([]ObjectMultipartDueRow, error) {
+	rows, err := db.Query(ctx, objectMultipartDue,
+		arg.PauseInitiation,
+		arg.FreeBackendOnly,
+		arg.ExcludedBackends,
+		arg.SkippedUploads,
+		arg.BatchLimit,
+	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ObjectStorageMultipartUpload{}
+	items := []ObjectMultipartDueRow{}
 	for rows.Next() {
-		var i ObjectStorageMultipartUpload
+		var i ObjectMultipartDueRow
 		if err := rows.Scan(
-			&i.ID,
-			&i.AccountID,
-			&i.AppID,
-			&i.BucketID,
-			&i.ObjectKey,
-			&i.SizeBytes,
-			&i.PartSizeBytes,
-			&i.PartCount,
-			&i.ContentType,
-			&i.ProviderUploadID,
-			&i.CompletionParts,
-			&i.State,
-			&i.ExpiresAt,
-			&i.LeaseToken,
-			&i.LeaseUntil,
-			&i.AttemptCount,
-			&i.RetryAt,
-			&i.LastErrorCode,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.ObjectMetadata,
-			&i.PartRevision,
-			&i.CompletionIfMatch,
-			&i.CompletionIfNoneMatch,
-			&i.CompletionErrorCode,
-			&i.CompletionEtag,
-			&i.CompletionVersionID,
-			&i.CompletionRecoveryCursor,
-			&i.CompletionVersionsObserved,
-			&i.CompletionDispatched,
-			&i.PartUrlUnsafeUntil,
-			&i.LifecycleScanID,
-			&i.LifecycleBinding,
-			&i.EncryptionSnapshot,
-			&i.EncryptionLeaseToken,
-			&i.EncryptionVerified,
-			&i.FixedAdmission,
-			&i.EncryptionDefaultRevision,
-			&i.ProtectionSnapshot,
-			&i.ProtectionLeaseToken,
-			&i.ProtectionVerified,
-			&i.ChecksumSnapshot,
-			&i.ChecksumVerified,
+			&i.ObjectStorageMultipartUpload.ID,
+			&i.ObjectStorageMultipartUpload.AccountID,
+			&i.ObjectStorageMultipartUpload.AppID,
+			&i.ObjectStorageMultipartUpload.BucketID,
+			&i.ObjectStorageMultipartUpload.ObjectKey,
+			&i.ObjectStorageMultipartUpload.SizeBytes,
+			&i.ObjectStorageMultipartUpload.PartSizeBytes,
+			&i.ObjectStorageMultipartUpload.PartCount,
+			&i.ObjectStorageMultipartUpload.ContentType,
+			&i.ObjectStorageMultipartUpload.ProviderUploadID,
+			&i.ObjectStorageMultipartUpload.CompletionParts,
+			&i.ObjectStorageMultipartUpload.State,
+			&i.ObjectStorageMultipartUpload.ExpiresAt,
+			&i.ObjectStorageMultipartUpload.LeaseToken,
+			&i.ObjectStorageMultipartUpload.LeaseUntil,
+			&i.ObjectStorageMultipartUpload.AttemptCount,
+			&i.ObjectStorageMultipartUpload.RetryAt,
+			&i.ObjectStorageMultipartUpload.LastErrorCode,
+			&i.ObjectStorageMultipartUpload.CreatedAt,
+			&i.ObjectStorageMultipartUpload.UpdatedAt,
+			&i.ObjectStorageMultipartUpload.ObjectMetadata,
+			&i.ObjectStorageMultipartUpload.PartRevision,
+			&i.ObjectStorageMultipartUpload.CompletionIfMatch,
+			&i.ObjectStorageMultipartUpload.CompletionIfNoneMatch,
+			&i.ObjectStorageMultipartUpload.CompletionErrorCode,
+			&i.ObjectStorageMultipartUpload.CompletionEtag,
+			&i.ObjectStorageMultipartUpload.CompletionVersionID,
+			&i.ObjectStorageMultipartUpload.CompletionRecoveryCursor,
+			&i.ObjectStorageMultipartUpload.CompletionVersionsObserved,
+			&i.ObjectStorageMultipartUpload.CompletionDispatched,
+			&i.ObjectStorageMultipartUpload.PartUrlUnsafeUntil,
+			&i.ObjectStorageMultipartUpload.LifecycleScanID,
+			&i.ObjectStorageMultipartUpload.LifecycleBinding,
+			&i.ObjectStorageMultipartUpload.EncryptionSnapshot,
+			&i.ObjectStorageMultipartUpload.EncryptionLeaseToken,
+			&i.ObjectStorageMultipartUpload.EncryptionVerified,
+			&i.ObjectStorageMultipartUpload.FixedAdmission,
+			&i.ObjectStorageMultipartUpload.EncryptionDefaultRevision,
+			&i.ObjectStorageMultipartUpload.ProtectionSnapshot,
+			&i.ObjectStorageMultipartUpload.ProtectionLeaseToken,
+			&i.ObjectStorageMultipartUpload.ProtectionVerified,
+			&i.ObjectStorageMultipartUpload.ChecksumSnapshot,
+			&i.ObjectStorageMultipartUpload.ChecksumVerified,
+			&i.ObjectStorageMultipartUpload.RecoveryFirstFailedAt,
+			&i.BackendID,
 		); err != nil {
 			return nil, err
 		}
@@ -75479,7 +75973,7 @@ const objectMultipartFinishResult = `-- name: ObjectMultipartFinishResult :one
 UPDATE object_storage_multipart_uploads SET state='completed',checksum_verified=$1::boolean,encryption_verified=$2::boolean,protection_verified=$3::boolean,completion_etag=$4,completion_version_id=$5,
  completion_recovery_cursor='',completion_versions_observed=completion_versions_observed OR $6::boolean,
  lease_token=NULL,lease_until=NULL,attempt_count=0,last_error_code='',retry_at=now(),updated_at=now()
-WHERE id=$7 AND lease_token=$8 AND completion_dispatched AND state IN ('completing','completing_conditional') RETURNING id, account_id, app_id, bucket_id, object_key, size_bytes, part_size_bytes, part_count, content_type, provider_upload_id, completion_parts, state, expires_at, lease_token, lease_until, attempt_count, retry_at, last_error_code, created_at, updated_at, object_metadata, part_revision, completion_if_match, completion_if_none_match, completion_error_code, completion_etag, completion_version_id, completion_recovery_cursor, completion_versions_observed, completion_dispatched, part_url_unsafe_until, lifecycle_scan_id, lifecycle_binding, encryption_snapshot, encryption_lease_token, encryption_verified, fixed_admission, encryption_default_revision, protection_snapshot, protection_lease_token, protection_verified, checksum_snapshot, checksum_verified
+WHERE id=$7 AND lease_token=$8 AND completion_dispatched AND state IN ('completing','completing_conditional') RETURNING id, account_id, app_id, bucket_id, object_key, size_bytes, part_size_bytes, part_count, content_type, provider_upload_id, completion_parts, state, expires_at, lease_token, lease_until, attempt_count, retry_at, last_error_code, created_at, updated_at, object_metadata, part_revision, completion_if_match, completion_if_none_match, completion_error_code, completion_etag, completion_version_id, completion_recovery_cursor, completion_versions_observed, completion_dispatched, part_url_unsafe_until, lifecycle_scan_id, lifecycle_binding, encryption_snapshot, encryption_lease_token, encryption_verified, fixed_admission, encryption_default_revision, protection_snapshot, protection_lease_token, protection_verified, checksum_snapshot, checksum_verified, recovery_first_failed_at
 `
 
 type ObjectMultipartFinishResultParams struct {
@@ -75549,6 +76043,7 @@ func (q *Queries) ObjectMultipartFinishResult(ctx context.Context, db DBTX, arg 
 		&i.ProtectionVerified,
 		&i.ChecksumSnapshot,
 		&i.ChecksumVerified,
+		&i.RecoveryFirstFailedAt,
 	)
 	return i, err
 }
@@ -75574,7 +76069,7 @@ func (q *Queries) ObjectMultipartFinishVerifiedAbort(ctx context.Context, db DBT
 }
 
 const objectMultipartGet = `-- name: ObjectMultipartGet :one
-SELECT id, account_id, app_id, bucket_id, object_key, size_bytes, part_size_bytes, part_count, content_type, provider_upload_id, completion_parts, state, expires_at, lease_token, lease_until, attempt_count, retry_at, last_error_code, created_at, updated_at, object_metadata, part_revision, completion_if_match, completion_if_none_match, completion_error_code, completion_etag, completion_version_id, completion_recovery_cursor, completion_versions_observed, completion_dispatched, part_url_unsafe_until, lifecycle_scan_id, lifecycle_binding, encryption_snapshot, encryption_lease_token, encryption_verified, fixed_admission, encryption_default_revision, protection_snapshot, protection_lease_token, protection_verified, checksum_snapshot, checksum_verified FROM object_storage_multipart_uploads
+SELECT id, account_id, app_id, bucket_id, object_key, size_bytes, part_size_bytes, part_count, content_type, provider_upload_id, completion_parts, state, expires_at, lease_token, lease_until, attempt_count, retry_at, last_error_code, created_at, updated_at, object_metadata, part_revision, completion_if_match, completion_if_none_match, completion_error_code, completion_etag, completion_version_id, completion_recovery_cursor, completion_versions_observed, completion_dispatched, part_url_unsafe_until, lifecycle_scan_id, lifecycle_binding, encryption_snapshot, encryption_lease_token, encryption_verified, fixed_admission, encryption_default_revision, protection_snapshot, protection_lease_token, protection_verified, checksum_snapshot, checksum_verified, recovery_first_failed_at FROM object_storage_multipart_uploads
 WHERE account_id=$1 AND app_id=$2 AND bucket_id=$3 AND id=$4
 `
 
@@ -75637,6 +76132,7 @@ func (q *Queries) ObjectMultipartGet(ctx context.Context, db DBTX, arg ObjectMul
 		&i.ProtectionVerified,
 		&i.ChecksumSnapshot,
 		&i.ChecksumVerified,
+		&i.RecoveryFirstFailedAt,
 	)
 	return i, err
 }
@@ -75653,6 +76149,24 @@ type ObjectMultipartInitiationDispatchParams struct {
 
 func (q *Queries) ObjectMultipartInitiationDispatch(ctx context.Context, db DBTX, arg ObjectMultipartInitiationDispatchParams) (int64, error) {
 	result, err := db.Exec(ctx, objectMultipartInitiationDispatch, arg.DispatchToken, arg.MultipartUploadID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const objectMultipartInitiationExpireRecovered = `-- name: ObjectMultipartInitiationExpireRecovered :execrows
+UPDATE object_storage_multipart_uploads SET expires_at=LEAST(expires_at,clock_timestamp())
+WHERE id=$1 AND state='initiating' AND lease_token=$2::text AND lease_until>clock_timestamp()
+`
+
+type ObjectMultipartInitiationExpireRecoveredParams struct {
+	ID            pgtype.UUID
+	RecoveryToken string
+}
+
+func (q *Queries) ObjectMultipartInitiationExpireRecovered(ctx context.Context, db DBTX, arg ObjectMultipartInitiationExpireRecoveredParams) (int64, error) {
+	result, err := db.Exec(ctx, objectMultipartInitiationExpireRecovered, arg.ID, arg.RecoveryToken)
 	if err != nil {
 		return 0, err
 	}
@@ -75679,7 +76193,7 @@ func (q *Queries) ObjectMultipartInitiationObserve(ctx context.Context, db DBTX,
 }
 
 const objectMultipartInitiationRead = `-- name: ObjectMultipartInitiationRead :one
-SELECT multipart_upload_id, dispatched, dispatch_token, provider_upload_id FROM object_multipart_initiation_dispatches WHERE multipart_upload_id=$1
+SELECT multipart_upload_id, dispatched, dispatch_token, provider_upload_id, recovery_token FROM object_multipart_initiation_dispatches WHERE multipart_upload_id=$1
 `
 
 func (q *Queries) ObjectMultipartInitiationRead(ctx context.Context, db DBTX, multipartUploadID pgtype.UUID) (ObjectMultipartInitiationDispatch, error) {
@@ -75690,14 +76204,46 @@ func (q *Queries) ObjectMultipartInitiationRead(ctx context.Context, db DBTX, mu
 		&i.Dispatched,
 		&i.DispatchToken,
 		&i.ProviderUploadID,
+		&i.RecoveryToken,
 	)
 	return i, err
+}
+
+const objectMultipartInitiationRecover = `-- name: ObjectMultipartInitiationRecover :execrows
+UPDATE object_multipart_initiation_dispatches AS d
+SET recovery_token=$1,provider_upload_id=$2
+WHERE d.multipart_upload_id=$3 AND dispatched AND dispatch_token=$4 AND provider_upload_id=''
+AND (NOT $5::boolean OR EXISTS (
+  SELECT 1 FROM object_storage_multipart_uploads u WHERE u.id=d.multipart_upload_id AND u.expires_at<=clock_timestamp()
+))
+`
+
+type ObjectMultipartInitiationRecoverParams struct {
+	RecoveryToken     string
+	ProviderUploadID  string
+	MultipartUploadID pgtype.UUID
+	DispatchToken     string
+	RequireExpired    bool
+}
+
+func (q *Queries) ObjectMultipartInitiationRecover(ctx context.Context, db DBTX, arg ObjectMultipartInitiationRecoverParams) (int64, error) {
+	result, err := db.Exec(ctx, objectMultipartInitiationRecover,
+		arg.RecoveryToken,
+		arg.ProviderUploadID,
+		arg.MultipartUploadID,
+		arg.DispatchToken,
+		arg.RequireExpired,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const objectMultipartInsert = `-- name: ObjectMultipartInsert :one
 INSERT INTO object_storage_multipart_uploads
 (id,account_id,app_id,bucket_id,object_key,size_bytes,part_size_bytes,part_count,content_type,object_metadata,expires_at,encryption_snapshot,protection_snapshot,fixed_admission,encryption_default_revision,checksum_snapshot)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13::jsonb,$14::boolean,$15::bigint,$16::jsonb) RETURNING id, account_id, app_id, bucket_id, object_key, size_bytes, part_size_bytes, part_count, content_type, provider_upload_id, completion_parts, state, expires_at, lease_token, lease_until, attempt_count, retry_at, last_error_code, created_at, updated_at, object_metadata, part_revision, completion_if_match, completion_if_none_match, completion_error_code, completion_etag, completion_version_id, completion_recovery_cursor, completion_versions_observed, completion_dispatched, part_url_unsafe_until, lifecycle_scan_id, lifecycle_binding, encryption_snapshot, encryption_lease_token, encryption_verified, fixed_admission, encryption_default_revision, protection_snapshot, protection_lease_token, protection_verified, checksum_snapshot, checksum_verified
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13::jsonb,$14::boolean,$15::bigint,$16::jsonb) RETURNING id, account_id, app_id, bucket_id, object_key, size_bytes, part_size_bytes, part_count, content_type, provider_upload_id, completion_parts, state, expires_at, lease_token, lease_until, attempt_count, retry_at, last_error_code, created_at, updated_at, object_metadata, part_revision, completion_if_match, completion_if_none_match, completion_error_code, completion_etag, completion_version_id, completion_recovery_cursor, completion_versions_observed, completion_dispatched, part_url_unsafe_until, lifecycle_scan_id, lifecycle_binding, encryption_snapshot, encryption_lease_token, encryption_verified, fixed_admission, encryption_default_revision, protection_snapshot, protection_lease_token, protection_verified, checksum_snapshot, checksum_verified, recovery_first_failed_at
 `
 
 type ObjectMultipartInsertParams struct {
@@ -75783,12 +76329,13 @@ func (q *Queries) ObjectMultipartInsert(ctx context.Context, db DBTX, arg Object
 		&i.ProtectionVerified,
 		&i.ChecksumSnapshot,
 		&i.ChecksumVerified,
+		&i.RecoveryFirstFailedAt,
 	)
 	return i, err
 }
 
 const objectMultipartList = `-- name: ObjectMultipartList :many
-SELECT id, account_id, app_id, bucket_id, object_key, size_bytes, part_size_bytes, part_count, content_type, provider_upload_id, completion_parts, state, expires_at, lease_token, lease_until, attempt_count, retry_at, last_error_code, created_at, updated_at, object_metadata, part_revision, completion_if_match, completion_if_none_match, completion_error_code, completion_etag, completion_version_id, completion_recovery_cursor, completion_versions_observed, completion_dispatched, part_url_unsafe_until, lifecycle_scan_id, lifecycle_binding, encryption_snapshot, encryption_lease_token, encryption_verified, fixed_admission, encryption_default_revision, protection_snapshot, protection_lease_token, protection_verified, checksum_snapshot, checksum_verified FROM object_storage_multipart_uploads
+SELECT id, account_id, app_id, bucket_id, object_key, size_bytes, part_size_bytes, part_count, content_type, provider_upload_id, completion_parts, state, expires_at, lease_token, lease_until, attempt_count, retry_at, last_error_code, created_at, updated_at, object_metadata, part_revision, completion_if_match, completion_if_none_match, completion_error_code, completion_etag, completion_version_id, completion_recovery_cursor, completion_versions_observed, completion_dispatched, part_url_unsafe_until, lifecycle_scan_id, lifecycle_binding, encryption_snapshot, encryption_lease_token, encryption_verified, fixed_admission, encryption_default_revision, protection_snapshot, protection_lease_token, protection_verified, checksum_snapshot, checksum_verified, recovery_first_failed_at FROM object_storage_multipart_uploads
 WHERE account_id=$1 AND app_id=$2 AND bucket_id=$3 AND id>$4
 ORDER BY id LIMIT $5::int
 `
@@ -75860,6 +76407,7 @@ func (q *Queries) ObjectMultipartList(ctx context.Context, db DBTX, arg ObjectMu
 			&i.ProtectionVerified,
 			&i.ChecksumSnapshot,
 			&i.ChecksumVerified,
+			&i.RecoveryFirstFailedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -76050,6 +76598,42 @@ func (q *Queries) ObjectMultipartPartGrantUpsert(ctx context.Context, db DBTX, a
 	return err
 }
 
+const objectMultipartPartOwnedWriterSettled = `-- name: ObjectMultipartPartOwnedWriterSettled :one
+SELECT EXISTS (
+  SELECT 1 FROM object_multipart_part_writers d JOIN object_storage_multipart_uploads u ON u.id=d.upload_id
+  WHERE d.id=$1 AND d.bucket_id=$2 AND u.account_id=$3 AND u.app_id=$4
+  AND d.backend_id=$5 AND d.backend_fingerprint=$6 AND d.physical_name=$7
+  AND d.managed AND d.dispatched AND d.settled
+  AND ((d.copy_intent IS NULL AND d.put_intent @> '{"owned_node_proof":true}'::jsonb AND d.body_sha256<>'')
+       OR COALESCE(d.copy_intent->>'owned_source_id','')<>'')
+) AS settled
+`
+
+type ObjectMultipartPartOwnedWriterSettledParams struct {
+	ID                 pgtype.UUID
+	BucketID           pgtype.UUID
+	AccountID          pgtype.UUID
+	AppID              pgtype.UUID
+	BackendID          string
+	BackendFingerprint string
+	PhysicalName       string
+}
+
+func (q *Queries) ObjectMultipartPartOwnedWriterSettled(ctx context.Context, db DBTX, arg ObjectMultipartPartOwnedWriterSettledParams) (bool, error) {
+	row := db.QueryRow(ctx, objectMultipartPartOwnedWriterSettled,
+		arg.ID,
+		arg.BucketID,
+		arg.AccountID,
+		arg.AppID,
+		arg.BackendID,
+		arg.BackendFingerprint,
+		arg.PhysicalName,
+	)
+	var settled bool
+	err := row.Scan(&settled)
+	return settled, err
+}
+
 const objectMultipartPartPutIntentRead = `-- name: ObjectMultipartPartPutIntentRead :one
 SELECT d.put_intent,d.body_sha256 FROM object_multipart_part_writers d
 JOIN object_storage_multipart_uploads u ON u.id=d.upload_id
@@ -76222,6 +76806,14 @@ FROM object_storage_multipart_uploads u
 WHERE d.id=$1 AND d.upload_id=u.id AND u.account_id=$2 AND u.app_id=$3
 AND d.bucket_id=$4 AND d.backend_id=$5 AND d.backend_fingerprint=$6 AND d.physical_name=$7
 AND d.managed AND d.dispatched AND NOT d.settled
+AND (NOT $8::boolean OR (
+  ((d.copy_intent IS NULL AND d.put_intent @> '{"owned_node_proof":true}'::jsonb)
+   OR COALESCE(d.copy_intent->>'owned_source_id','')<>'') AND EXISTS (
+    SELECT 1 FROM object_storage_multipart_part_grants g
+    WHERE g.upload_id=d.upload_id AND g.part_number=d.part_number AND g.transfer_token=d.transfer_token
+    AND g.unsafe_until<=clock_timestamp()
+  )
+))
 `
 
 type ObjectMultipartPartWriterFinishParams struct {
@@ -76232,6 +76824,7 @@ type ObjectMultipartPartWriterFinishParams struct {
 	BackendID          string
 	BackendFingerprint string
 	PhysicalName       string
+	RequireExpired     bool
 }
 
 func (q *Queries) ObjectMultipartPartWriterFinish(ctx context.Context, db DBTX, arg ObjectMultipartPartWriterFinishParams) (int64, error) {
@@ -76243,6 +76836,7 @@ func (q *Queries) ObjectMultipartPartWriterFinish(ctx context.Context, db DBTX, 
 		arg.BackendID,
 		arg.BackendFingerprint,
 		arg.PhysicalName,
+		arg.RequireExpired,
 	)
 	if err != nil {
 		return 0, err
@@ -76288,6 +76882,76 @@ func (q *Queries) ObjectMultipartRecordPartURL(ctx context.Context, db DBTX, arg
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const objectMultipartRecoveryBacklog = `-- name: ObjectMultipartRecoveryBacklog :many
+WITH due AS (
+  SELECT b.backend_id, count(*) AS due_uploads,
+    min(greatest(u.lease_until,CASE WHEN u.state='active' THEN u.expires_at ELSE u.retry_at END)) AS oldest_due_at
+  FROM object_storage_multipart_uploads u
+  JOIN object_buckets b ON b.id=u.bucket_id
+  WHERE ((u.state IN ('initiating','completing','completing_conditional','aborting') AND u.retry_at<=now())
+    OR (u.state='active' AND u.expires_at<=now()))
+  AND (u.lease_until IS NULL OR u.lease_until<now())
+  AND (NOT $1::boolean OR u.state<>'initiating' OR u.expires_at<=now())
+  GROUP BY b.backend_id
+), busy AS (
+  SELECT backend_id FROM object_multipart_recovery_slots
+  WHERE lease_until>now() AND (cooldown_until IS NULL OR cooldown_until<=now())
+), failures AS (
+  SELECT b.backend_id,u.state AS operation,u.last_error_code AS error_code,
+    coalesce(u.recovery_first_failed_at,CASE WHEN u.retry_at>u.updated_at THEN u.updated_at END) AS first_failed_at
+  FROM object_storage_multipart_uploads u
+  JOIN object_buckets b ON b.id=u.bucket_id
+  WHERE u.state IN ('initiating','completing','completing_conditional','aborting')
+    AND u.last_error_code<>'' AND (u.recovery_first_failed_at IS NOT NULL OR u.retry_at>u.updated_at)
+), oldest_failure AS (
+  SELECT DISTINCT ON (backend_id) backend_id,operation,error_code,first_failed_at
+  FROM failures ORDER BY backend_id,first_failed_at,operation COLLATE "C",error_code COLLATE "C"
+)
+SELECT backend_id::text, coalesce(due.due_uploads,0)::bigint AS due_uploads,
+  due.oldest_due_at::timestamptz AS oldest_due_at, (busy.backend_id IS NOT NULL)::boolean AS slot_busy,
+  oldest_failure.first_failed_at::timestamptz AS first_failed_at,
+  coalesce(oldest_failure.operation,'')::text AS failed_operation, coalesce(oldest_failure.error_code,'')::text AS failure_code
+FROM due FULL JOIN busy USING (backend_id) FULL JOIN oldest_failure USING (backend_id)
+`
+
+type ObjectMultipartRecoveryBacklogRow struct {
+	BackendID       string
+	DueUploads      int64
+	OldestDueAt     pgtype.Timestamptz
+	SlotBusy        bool
+	FirstFailedAt   pgtype.Timestamptz
+	FailedOperation string
+	FailureCode     string
+}
+
+func (q *Queries) ObjectMultipartRecoveryBacklog(ctx context.Context, db DBTX, pauseInitiation bool) ([]ObjectMultipartRecoveryBacklogRow, error) {
+	rows, err := db.Query(ctx, objectMultipartRecoveryBacklog, pauseInitiation)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ObjectMultipartRecoveryBacklogRow{}
+	for rows.Next() {
+		var i ObjectMultipartRecoveryBacklogRow
+		if err := rows.Scan(
+			&i.BackendID,
+			&i.DueUploads,
+			&i.OldestDueAt,
+			&i.SlotBusy,
+			&i.FirstFailedAt,
+			&i.FailedOperation,
+			&i.FailureCode,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const objectMultipartRejectCompletion = `-- name: ObjectMultipartRejectCompletion :execrows
@@ -76337,6 +77001,40 @@ func (q *Queries) ObjectMultipartRejectResult(ctx context.Context, db DBTX, arg 
 	return result.RowsAffected(), nil
 }
 
+const objectMultipartReleaseCompletionCapacity = `-- name: ObjectMultipartReleaseCompletionCapacity :execrows
+UPDATE object_storage_bucket_usage
+SET granted_bytes=granted_bytes-$2::bigint,granted_keys=granted_keys-$3::bigint
+WHERE bucket_id=$1 AND granted_bytes>=$2 AND granted_keys>=$3
+`
+
+type ObjectMultipartReleaseCompletionCapacityParams struct {
+	BucketID  pgtype.UUID
+	HoldBytes int64
+	HoldKeys  int64
+}
+
+func (q *Queries) ObjectMultipartReleaseCompletionCapacity(ctx context.Context, db DBTX, arg ObjectMultipartReleaseCompletionCapacityParams) (int64, error) {
+	result, err := db.Exec(ctx, objectMultipartReleaseCompletionCapacity, arg.BucketID, arg.HoldBytes, arg.HoldKeys)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const objectMultipartReleaseRecoverySlot = `-- name: ObjectMultipartReleaseRecoverySlot :exec
+DELETE FROM object_multipart_recovery_slots WHERE backend_id=$1 AND lease_token=$2
+`
+
+type ObjectMultipartReleaseRecoverySlotParams struct {
+	BackendID  string
+	LeaseToken string
+}
+
+func (q *Queries) ObjectMultipartReleaseRecoverySlot(ctx context.Context, db DBTX, arg ObjectMultipartReleaseRecoverySlotParams) error {
+	_, err := db.Exec(ctx, objectMultipartReleaseRecoverySlot, arg.BackendID, arg.LeaseToken)
+	return err
+}
+
 const objectMultipartReleaseTrackedParts = `-- name: ObjectMultipartReleaseTrackedParts :exec
 WITH released AS (
     DELETE FROM object_storage_multipart_part_grants WHERE upload_id=$1 AND cleanup_tracked
@@ -76353,8 +77051,29 @@ func (q *Queries) ObjectMultipartReleaseTrackedParts(ctx context.Context, db DBT
 	return err
 }
 
+const objectMultipartReleaseUnstarted = `-- name: ObjectMultipartReleaseUnstarted :execrows
+UPDATE object_storage_multipart_uploads u
+SET state='active',size_bytes=0,completion_parts='[]',completion_if_match='',completion_if_none_match='',
+ checksum_snapshot=checksum_snapshot - ARRAY['value','parts'],lease_token=NULL,lease_until=NULL,
+ attempt_count=0,last_error_code='',retry_at=now(),updated_at=now()
+WHERE id=$1 AND lease_token=$2 AND object_multipart_can_release_completion(u.id,u.lease_token)
+`
+
+type ObjectMultipartReleaseUnstartedParams struct {
+	ID         pgtype.UUID
+	LeaseToken pgtype.Text
+}
+
+func (q *Queries) ObjectMultipartReleaseUnstarted(ctx context.Context, db DBTX, arg ObjectMultipartReleaseUnstartedParams) (int64, error) {
+	result, err := db.Exec(ctx, objectMultipartReleaseUnstarted, arg.ID, arg.LeaseToken)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const objectMultipartResultLock = `-- name: ObjectMultipartResultLock :one
-SELECT id, account_id, app_id, bucket_id, object_key, size_bytes, part_size_bytes, part_count, content_type, provider_upload_id, completion_parts, state, expires_at, lease_token, lease_until, attempt_count, retry_at, last_error_code, created_at, updated_at, object_metadata, part_revision, completion_if_match, completion_if_none_match, completion_error_code, completion_etag, completion_version_id, completion_recovery_cursor, completion_versions_observed, completion_dispatched, part_url_unsafe_until, lifecycle_scan_id, lifecycle_binding, encryption_snapshot, encryption_lease_token, encryption_verified, fixed_admission, encryption_default_revision, protection_snapshot, protection_lease_token, protection_verified, checksum_snapshot, checksum_verified FROM object_storage_multipart_uploads WHERE id=$1 AND account_id=$2 AND app_id=$3 AND bucket_id=$4 FOR UPDATE
+SELECT id, account_id, app_id, bucket_id, object_key, size_bytes, part_size_bytes, part_count, content_type, provider_upload_id, completion_parts, state, expires_at, lease_token, lease_until, attempt_count, retry_at, last_error_code, created_at, updated_at, object_metadata, part_revision, completion_if_match, completion_if_none_match, completion_error_code, completion_etag, completion_version_id, completion_recovery_cursor, completion_versions_observed, completion_dispatched, part_url_unsafe_until, lifecycle_scan_id, lifecycle_binding, encryption_snapshot, encryption_lease_token, encryption_verified, fixed_admission, encryption_default_revision, protection_snapshot, protection_lease_token, protection_verified, checksum_snapshot, checksum_verified, recovery_first_failed_at FROM object_storage_multipart_uploads WHERE id=$1 AND account_id=$2 AND app_id=$3 AND bucket_id=$4 FOR UPDATE
 `
 
 type ObjectMultipartResultLockParams struct {
@@ -76416,6 +77135,7 @@ func (q *Queries) ObjectMultipartResultLock(ctx context.Context, db DBTX, arg Ob
 		&i.ProtectionVerified,
 		&i.ChecksumSnapshot,
 		&i.ChecksumVerified,
+		&i.RecoveryFirstFailedAt,
 	)
 	return i, err
 }
@@ -76469,6 +77189,32 @@ func (q *Queries) ObjectMultipartRetryResult(ctx context.Context, db DBTX, arg O
 		arg.DelaySeconds,
 		arg.ID,
 		arg.Token,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const objectMultipartSetCompletionHold = `-- name: ObjectMultipartSetCompletionHold :execrows
+UPDATE object_storage_write_admissions
+SET multipart_hold_lease=$2,multipart_hold_bytes=$3,multipart_hold_keys=$4
+WHERE id=$1 AND kind='multipart' AND state='pending' AND multipart_hold_lease=''
+`
+
+type ObjectMultipartSetCompletionHoldParams struct {
+	ID         pgtype.UUID
+	LeaseToken string
+	HoldBytes  int64
+	HoldKeys   int64
+}
+
+func (q *Queries) ObjectMultipartSetCompletionHold(ctx context.Context, db DBTX, arg ObjectMultipartSetCompletionHoldParams) (int64, error) {
+	result, err := db.Exec(ctx, objectMultipartSetCompletionHold,
+		arg.ID,
+		arg.LeaseToken,
+		arg.HoldBytes,
+		arg.HoldKeys,
 	)
 	if err != nil {
 		return 0, err
@@ -77223,7 +77969,7 @@ func (q *Queries) ObjectS3BindingLockBorrower(ctx context.Context, db DBTX, arg 
 }
 
 const objectS3BindingRevokeLock = `-- name: ObjectS3BindingRevokeLock :one
-SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix FROM object_storage_s3_credentials
+SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until FROM object_storage_s3_credentials
 WHERE id=$1 AND account_id=$2 AND bucket_id=$3
   AND managed_app_id IS NOT NULL AND rotation_parent_id IS NULL
 FOR UPDATE
@@ -77264,6 +78010,7 @@ func (q *Queries) ObjectS3BindingRevokeLock(ctx context.Context, db DBTX, arg Ob
 		&i.IssuerAccountID,
 		&i.IssuerAccessRevision,
 		&i.KeyPrefix,
+		&i.UrlDownloadClaimUntil,
 	)
 	return i, err
 }
@@ -77339,7 +78086,7 @@ func (q *Queries) ObjectS3BindingStampRuntime(ctx context.Context, db DBTX, appI
 }
 
 const objectS3ComputeBindingsHeldBy = `-- name: ObjectS3ComputeBindingsHeldBy :many
-SELECT c.id, c.account_id, c.bucket_id, c.access_key_id, c.secret_sealed, c.kid, c.label, c.permission, c.status, c.created_at, c.last_used_at, c.revoked_at, c.managed_app_id, c.managed_scope, c.managed_prefix, c.rotation_parent_id, c.rotation_wake_id, c.rotation_stamped_at, c.url_request, c.url_api_key_id, c.url_expires_at, c.url_receipt_id, c.issuer_account_id, c.issuer_access_revision, c.key_prefix, b.app_id AS bucket_app_id
+SELECT c.id, c.account_id, c.bucket_id, c.access_key_id, c.secret_sealed, c.kid, c.label, c.permission, c.status, c.created_at, c.last_used_at, c.revoked_at, c.managed_app_id, c.managed_scope, c.managed_prefix, c.rotation_parent_id, c.rotation_wake_id, c.rotation_stamped_at, c.url_request, c.url_api_key_id, c.url_expires_at, c.url_receipt_id, c.issuer_account_id, c.issuer_access_revision, c.key_prefix, c.url_download_claim_until, b.app_id AS bucket_app_id
 FROM object_storage_s3_credentials c
 JOIN object_buckets b ON b.id=c.bucket_id AND b.account_id=c.account_id
 WHERE c.account_id=$1::uuid AND c.managed_app_id=$2::uuid
@@ -77392,6 +78139,7 @@ func (q *Queries) ObjectS3ComputeBindingsHeldBy(ctx context.Context, db DBTX, ar
 			&i.ObjectStorageS3Credential.IssuerAccountID,
 			&i.ObjectStorageS3Credential.IssuerAccessRevision,
 			&i.ObjectStorageS3Credential.KeyPrefix,
+			&i.ObjectStorageS3Credential.UrlDownloadClaimUntil,
 			&i.BucketAppID,
 		); err != nil {
 			return nil, err
@@ -77417,7 +78165,7 @@ func (q *Queries) ObjectS3CredentialCount(ctx context.Context, db DBTX, bucketID
 }
 
 const objectS3CredentialGet = `-- name: ObjectS3CredentialGet :one
-SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix FROM object_storage_s3_credentials
+SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until FROM object_storage_s3_credentials
 WHERE id=$1 AND account_id=$2 AND bucket_id=$3 AND rotation_parent_id IS NULL AND url_request IS NULL
 `
 
@@ -77456,6 +78204,7 @@ func (q *Queries) ObjectS3CredentialGet(ctx context.Context, db DBTX, arg Object
 		&i.IssuerAccountID,
 		&i.IssuerAccessRevision,
 		&i.KeyPrefix,
+		&i.UrlDownloadClaimUntil,
 	)
 	return i, err
 }
@@ -77463,7 +78212,7 @@ func (q *Queries) ObjectS3CredentialGet(ctx context.Context, db DBTX, arg Object
 const objectS3CredentialInsert = `-- name: ObjectS3CredentialInsert :one
 INSERT INTO object_storage_s3_credentials
 (id,account_id,bucket_id,access_key_id,secret_sealed,kid,label,permission,status,managed_app_id,managed_scope,managed_prefix,issuer_account_id,issuer_access_revision,key_prefix)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'active',NULLIF($9::text,'')::uuid,NULLIF($10,''),NULLIF($11,''),$12::uuid,$13::bigint,NULLIF($14::text,'')) RETURNING id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'active',NULLIF($9::text,'')::uuid,NULLIF($10,''),NULLIF($11,''),$12::uuid,$13::bigint,NULLIF($14::text,'')) RETURNING id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until
 `
 
 type ObjectS3CredentialInsertParams struct {
@@ -77527,12 +78276,13 @@ func (q *Queries) ObjectS3CredentialInsert(ctx context.Context, db DBTX, arg Obj
 		&i.IssuerAccountID,
 		&i.IssuerAccessRevision,
 		&i.KeyPrefix,
+		&i.UrlDownloadClaimUntil,
 	)
 	return i, err
 }
 
 const objectS3CredentialList = `-- name: ObjectS3CredentialList :many
-SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix FROM object_storage_s3_credentials
+SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until FROM object_storage_s3_credentials
 WHERE account_id=$1 AND bucket_id=$2 AND status='active' AND rotation_parent_id IS NULL AND url_request IS NULL
 ORDER BY created_at,id
 `
@@ -77577,6 +78327,7 @@ func (q *Queries) ObjectS3CredentialList(ctx context.Context, db DBTX, arg Objec
 			&i.IssuerAccountID,
 			&i.IssuerAccessRevision,
 			&i.KeyPrefix,
+			&i.UrlDownloadClaimUntil,
 		); err != nil {
 			return nil, err
 		}
@@ -77589,7 +78340,7 @@ func (q *Queries) ObjectS3CredentialList(ctx context.Context, db DBTX, arg Objec
 }
 
 const objectS3CredentialListForRekey = `-- name: ObjectS3CredentialListForRekey :many
-SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix FROM object_storage_s3_credentials
+SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until FROM object_storage_s3_credentials
 WHERE status='active' AND id > $1 AND (url_request IS NULL OR url_expires_at>clock_timestamp())
 ORDER BY id LIMIT $2::int
 `
@@ -77634,6 +78385,7 @@ func (q *Queries) ObjectS3CredentialListForRekey(ctx context.Context, db DBTX, a
 			&i.IssuerAccountID,
 			&i.IssuerAccessRevision,
 			&i.KeyPrefix,
+			&i.UrlDownloadClaimUntil,
 		); err != nil {
 			return nil, err
 		}
@@ -77707,7 +78459,7 @@ func (q *Queries) ObjectS3CredentialReseal(ctx context.Context, db DBTX, arg Obj
 }
 
 const objectS3CredentialResolve = `-- name: ObjectS3CredentialResolve :one
-SELECT c.id, c.account_id, c.bucket_id, c.access_key_id, c.secret_sealed, c.kid, c.label, c.permission, c.status, c.created_at, c.last_used_at, c.revoked_at, c.managed_app_id, c.managed_scope, c.managed_prefix, c.rotation_parent_id, c.rotation_wake_id, c.rotation_stamped_at, c.url_request, c.url_api_key_id, c.url_expires_at, c.url_receipt_id, c.issuer_account_id, c.issuer_access_revision, c.key_prefix, b.app_id, b.org_id, b.name AS bucket_name, b.scope AS bucket_scope,
+SELECT c.id, c.account_id, c.bucket_id, c.access_key_id, c.secret_sealed, c.kid, c.label, c.permission, c.status, c.created_at, c.last_used_at, c.revoked_at, c.managed_app_id, c.managed_scope, c.managed_prefix, c.rotation_parent_id, c.rotation_wake_id, c.rotation_stamped_at, c.url_request, c.url_api_key_id, c.url_expires_at, c.url_receipt_id, c.issuer_account_id, c.issuer_access_revision, c.key_prefix, c.url_download_claim_until, b.app_id, b.org_id, b.name AS bucket_name, b.scope AS bucket_scope,
        b.region AS bucket_region, b.backend_id, b.backend_fingerprint,
        b.physical_name, b.state AS bucket_state, b.created_at AS bucket_created_at,
        b.updated_at AS bucket_updated_at
@@ -77721,46 +78473,48 @@ WHERE c.access_key_id=$1 AND c.status='active' AND b.state='ready' AND object_st
         AND clone_owner.target_environment = b.scope AND clone_owner.status = 'ready'
   ))
 
+ AND c.url_download_claim_until IS NULL
  AND (c.url_request IS NULL OR object_url_issuer_live(c.account_id,c.bucket_id,c.url_api_key_id,c.permission,c.url_expires_at))
 `
 
 type ObjectS3CredentialResolveRow struct {
-	ID                   pgtype.UUID
-	AccountID            pgtype.UUID
-	BucketID             pgtype.UUID
-	AccessKeyID          string
-	SecretSealed         []byte
-	Kid                  string
-	Label                string
-	Permission           string
-	Status               string
-	CreatedAt            pgtype.Timestamptz
-	LastUsedAt           pgtype.Timestamptz
-	RevokedAt            pgtype.Timestamptz
-	ManagedAppID         pgtype.UUID
-	ManagedScope         pgtype.Text
-	ManagedPrefix        pgtype.Text
-	RotationParentID     pgtype.UUID
-	RotationWakeID       pgtype.UUID
-	RotationStampedAt    pgtype.Timestamptz
-	UrlRequest           []byte
-	UrlApiKeyID          pgtype.UUID
-	UrlExpiresAt         pgtype.Timestamptz
-	UrlReceiptID         pgtype.UUID
-	IssuerAccountID      pgtype.UUID
-	IssuerAccessRevision pgtype.Int8
-	KeyPrefix            pgtype.Text
-	AppID                pgtype.UUID
-	OrgID                pgtype.UUID
-	BucketName           string
-	BucketScope          string
-	BucketRegion         string
-	BackendID            string
-	BackendFingerprint   string
-	PhysicalName         string
-	BucketState          string
-	BucketCreatedAt      pgtype.Timestamptz
-	BucketUpdatedAt      pgtype.Timestamptz
+	ID                    pgtype.UUID
+	AccountID             pgtype.UUID
+	BucketID              pgtype.UUID
+	AccessKeyID           string
+	SecretSealed          []byte
+	Kid                   string
+	Label                 string
+	Permission            string
+	Status                string
+	CreatedAt             pgtype.Timestamptz
+	LastUsedAt            pgtype.Timestamptz
+	RevokedAt             pgtype.Timestamptz
+	ManagedAppID          pgtype.UUID
+	ManagedScope          pgtype.Text
+	ManagedPrefix         pgtype.Text
+	RotationParentID      pgtype.UUID
+	RotationWakeID        pgtype.UUID
+	RotationStampedAt     pgtype.Timestamptz
+	UrlRequest            []byte
+	UrlApiKeyID           pgtype.UUID
+	UrlExpiresAt          pgtype.Timestamptz
+	UrlReceiptID          pgtype.UUID
+	IssuerAccountID       pgtype.UUID
+	IssuerAccessRevision  pgtype.Int8
+	KeyPrefix             pgtype.Text
+	UrlDownloadClaimUntil pgtype.Timestamptz
+	AppID                 pgtype.UUID
+	OrgID                 pgtype.UUID
+	BucketName            string
+	BucketScope           string
+	BucketRegion          string
+	BackendID             string
+	BackendFingerprint    string
+	PhysicalName          string
+	BucketState           string
+	BucketCreatedAt       pgtype.Timestamptz
+	BucketUpdatedAt       pgtype.Timestamptz
 }
 
 func (q *Queries) ObjectS3CredentialResolve(ctx context.Context, db DBTX, accessKeyID string) (ObjectS3CredentialResolveRow, error) {
@@ -77792,6 +78546,7 @@ func (q *Queries) ObjectS3CredentialResolve(ctx context.Context, db DBTX, access
 		&i.IssuerAccountID,
 		&i.IssuerAccessRevision,
 		&i.KeyPrefix,
+		&i.UrlDownloadClaimUntil,
 		&i.AppID,
 		&i.OrgID,
 		&i.BucketName,
@@ -77849,7 +78604,7 @@ func (q *Queries) ObjectS3CredentialRotationFinalizeForApp(ctx context.Context, 
 }
 
 const objectS3CredentialRotationParentForUpdate = `-- name: ObjectS3CredentialRotationParentForUpdate :one
-SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix FROM object_storage_s3_credentials
+SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until FROM object_storage_s3_credentials
 WHERE id=$1 AND account_id=$2 AND bucket_id=$3 AND status='active'
   AND managed_app_id IS NOT NULL AND rotation_parent_id IS NULL
 FOR UPDATE
@@ -77890,6 +78645,7 @@ func (q *Queries) ObjectS3CredentialRotationParentForUpdate(ctx context.Context,
 		&i.IssuerAccountID,
 		&i.IssuerAccessRevision,
 		&i.KeyPrefix,
+		&i.UrlDownloadClaimUntil,
 	)
 	return i, err
 }
@@ -77917,7 +78673,7 @@ UPDATE object_storage_s3_credentials
 SET access_key_id=$4, secret_sealed=$5, kid=$6, last_used_at=NULL
 WHERE id=$1 AND account_id=$2 AND bucket_id=$3 AND status='active'
   AND managed_app_id IS NOT NULL AND rotation_parent_id IS NULL
-RETURNING id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix
+RETURNING id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until
 `
 
 type ObjectS3CredentialRotationReplaceParams struct {
@@ -77965,6 +78721,7 @@ func (q *Queries) ObjectS3CredentialRotationReplace(ctx context.Context, db DBTX
 		&i.IssuerAccountID,
 		&i.IssuerAccessRevision,
 		&i.KeyPrefix,
+		&i.UrlDownloadClaimUntil,
 	)
 	return i, err
 }
@@ -77973,7 +78730,7 @@ const objectS3CredentialRotationStage = `-- name: ObjectS3CredentialRotationStag
 INSERT INTO object_storage_s3_credentials
 (id,account_id,bucket_id,access_key_id,secret_sealed,kid,label,permission,status,rotation_parent_id,rotation_wake_id,key_prefix)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'active',$9,$10,$11::text)
-RETURNING id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix
+RETURNING id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until
 `
 
 type ObjectS3CredentialRotationStageParams struct {
@@ -78031,6 +78788,7 @@ func (q *Queries) ObjectS3CredentialRotationStage(ctx context.Context, db DBTX, 
 		&i.IssuerAccountID,
 		&i.IssuerAccessRevision,
 		&i.KeyPrefix,
+		&i.UrlDownloadClaimUntil,
 	)
 	return i, err
 }
@@ -78130,7 +78888,7 @@ func (q *Queries) ObjectS3CredentialTouch(ctx context.Context, db DBTX, arg Obje
 }
 
 const objectS3MultipartList = `-- name: ObjectS3MultipartList :many
-SELECT id, account_id, app_id, bucket_id, object_key, size_bytes, part_size_bytes, part_count, content_type, provider_upload_id, completion_parts, state, expires_at, lease_token, lease_until, attempt_count, retry_at, last_error_code, created_at, updated_at, object_metadata, part_revision, completion_if_match, completion_if_none_match, completion_error_code, completion_etag, completion_version_id, completion_recovery_cursor, completion_versions_observed, completion_dispatched, part_url_unsafe_until, lifecycle_scan_id, lifecycle_binding, encryption_snapshot, encryption_lease_token, encryption_verified, fixed_admission, encryption_default_revision, protection_snapshot, protection_lease_token, protection_verified, checksum_snapshot, checksum_verified FROM object_storage_multipart_uploads
+SELECT id, account_id, app_id, bucket_id, object_key, size_bytes, part_size_bytes, part_count, content_type, provider_upload_id, completion_parts, state, expires_at, lease_token, lease_until, attempt_count, retry_at, last_error_code, created_at, updated_at, object_metadata, part_revision, completion_if_match, completion_if_none_match, completion_error_code, completion_etag, completion_version_id, completion_recovery_cursor, completion_versions_observed, completion_dispatched, part_url_unsafe_until, lifecycle_scan_id, lifecycle_binding, encryption_snapshot, encryption_lease_token, encryption_verified, fixed_admission, encryption_default_revision, protection_snapshot, protection_lease_token, protection_verified, checksum_snapshot, checksum_verified, recovery_first_failed_at FROM object_storage_multipart_uploads
 WHERE account_id=$1 AND app_id=$2 AND bucket_id=$3
 AND part_count=0 AND state IN ('active','completing','completing_conditional','aborting')
 AND starts_with(object_key,$4::text)
@@ -78210,6 +78968,7 @@ func (q *Queries) ObjectS3MultipartList(ctx context.Context, db DBTX, arg Object
 			&i.ProtectionVerified,
 			&i.ChecksumSnapshot,
 			&i.ChecksumVerified,
+			&i.RecoveryFirstFailedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -79056,12 +79815,13 @@ func (q *Queries) ObjectTrackedUploadRetry(ctx context.Context, db DBTX, arg Obj
 }
 
 const objectURLCredentialCleanup = `-- name: ObjectURLCredentialCleanup :exec
-DELETE FROM object_storage_s3_credentials WHERE id IN (
+DELETE FROM object_storage_s3_credentials target WHERE target.id IN (
  SELECT c.id FROM object_storage_s3_credentials c
  WHERE c.bucket_id=$1 AND c.url_request IS NOT NULL AND c.url_expires_at<=clock_timestamp()
+ AND (c.url_download_claim_until IS NULL OR c.url_download_claim_until<=clock_timestamp())
  AND (c.url_receipt_id IS NULL OR EXISTS(SELECT 1 FROM object_upload_completions w WHERE w.id=c.url_receipt_id AND w.write_phase='settled'))
  ORDER BY c.url_expires_at,c.id LIMIT $2::int
-)
+) AND (target.url_download_claim_until IS NULL OR target.url_download_claim_until<=clock_timestamp())
 `
 
 type ObjectURLCredentialCleanupParams struct {
@@ -79075,7 +79835,9 @@ func (q *Queries) ObjectURLCredentialCleanup(ctx context.Context, db DBTX, arg O
 }
 
 const objectURLCredentialCount = `-- name: ObjectURLCredentialCount :one
-SELECT count(*) FROM object_storage_s3_credentials WHERE bucket_id=$1 AND url_request IS NOT NULL AND status='active' AND url_expires_at>clock_timestamp()
+SELECT count(*) FROM object_storage_s3_credentials
+WHERE bucket_id=$1 AND url_request IS NOT NULL AND status='active'
+ AND coalesce(url_download_claim_until,url_expires_at)>clock_timestamp()
 `
 
 func (q *Queries) ObjectURLCredentialCount(ctx context.Context, db DBTX, bucketID pgtype.UUID) (int64, error) {
@@ -79107,7 +79869,7 @@ func (q *Queries) ObjectURLCredentialForReceipt(ctx context.Context, db DBTX, ar
 const objectURLCredentialInsert = `-- name: ObjectURLCredentialInsert :one
 INSERT INTO object_storage_s3_credentials
 (id,account_id,bucket_id,access_key_id,secret_sealed,kid,label,permission,url_request,url_api_key_id,url_expires_at,url_receipt_id,issuer_account_id,issuer_access_revision)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::uuid,$11::timestamptz,$12::uuid,$13::uuid,$14::bigint) RETURNING id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::uuid,$11::timestamptz,$12::uuid,$13::uuid,$14::bigint) RETURNING id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until
 `
 
 type ObjectURLCredentialInsertParams struct {
@@ -79171,6 +79933,7 @@ func (q *Queries) ObjectURLCredentialInsert(ctx context.Context, db DBTX, arg Ob
 		&i.IssuerAccountID,
 		&i.IssuerAccessRevision,
 		&i.KeyPrefix,
+		&i.UrlDownloadClaimUntil,
 	)
 	return i, err
 }
@@ -79200,7 +79963,7 @@ func (q *Queries) ObjectURLCredentialLockBucket(ctx context.Context, db DBTX, ar
 }
 
 const objectURLMultipartCredential = `-- name: ObjectURLMultipartCredential :one
-SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix FROM object_storage_s3_credentials WHERE id=$1 AND url_request ? 'multipart' AND status='active'
+SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until FROM object_storage_s3_credentials WHERE id=$1 AND url_request ? 'multipart' AND status='active'
 AND object_url_issuer_live(account_id,bucket_id,url_api_key_id,permission,url_expires_at) FOR UPDATE
 `
 
@@ -79233,6 +79996,7 @@ func (q *Queries) ObjectURLMultipartCredential(ctx context.Context, db DBTX, id 
 		&i.IssuerAccountID,
 		&i.IssuerAccessRevision,
 		&i.KeyPrefix,
+		&i.UrlDownloadClaimUntil,
 	)
 	return i, err
 }
@@ -81749,6 +82513,141 @@ func (q *Queries) OperatorMemoryPressureEvents(ctx context.Context, db DBTX, arg
 	return items, nil
 }
 
+const operatorObjectMultipartRecoveryCooldown = `-- name: OperatorObjectMultipartRecoveryCooldown :one
+SELECT cooldown_until FROM object_multipart_recovery_slots
+WHERE backend_id=$1 AND cooldown_until>now()
+`
+
+func (q *Queries) OperatorObjectMultipartRecoveryCooldown(ctx context.Context, db DBTX, backendID string) (pgtype.Timestamptz, error) {
+	row := db.QueryRow(ctx, operatorObjectMultipartRecoveryCooldown, backendID)
+	var cooldown_until pgtype.Timestamptz
+	err := row.Scan(&cooldown_until)
+	return cooldown_until, err
+}
+
+const operatorObjectMultipartRecoveryList = `-- name: OperatorObjectMultipartRecoveryList :many
+WITH queue AS (
+  SELECT u.id,u.account_id,u.app_id,u.bucket_id,
+    CASE WHEN u.state='active' THEN 'aborting' ELSE u.state END::text AS operation,
+    CASE WHEN u.last_error_code<>'' AND u.state<>'active' THEN
+      coalesce(u.recovery_first_failed_at,CASE WHEN u.retry_at>u.updated_at THEN u.updated_at END)
+    END::timestamptz AS first_failed_at,
+    u.last_error_code,
+    CASE WHEN u.state='active' THEN u.expires_at ELSE u.retry_at END::timestamptz AS retry_at,
+    coalesce(u.lease_until>now(),false)::boolean AS lease_active
+  FROM object_storage_multipart_uploads u
+  JOIN object_buckets b ON b.id=u.bucket_id
+  WHERE b.backend_id=$3::text
+    AND (u.state IN ('initiating','completing','completing_conditional','aborting')
+      OR (u.state='active' AND u.expires_at<=now()))
+)
+SELECT id, account_id, app_id, bucket_id, operation, first_failed_at, last_error_code, retry_at, lease_active FROM queue
+ORDER BY coalesce(first_failed_at,retry_at),id
+LIMIT $2::int OFFSET $1::int
+`
+
+type OperatorObjectMultipartRecoveryListParams struct {
+	PageOffset int32
+	PageSize   int32
+	BackendID  string
+}
+
+type OperatorObjectMultipartRecoveryListRow struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	AppID         pgtype.UUID
+	BucketID      pgtype.UUID
+	Operation     string
+	FirstFailedAt pgtype.Timestamptz
+	LastErrorCode string
+	RetryAt       pgtype.Timestamptz
+	LeaseActive   bool
+}
+
+func (q *Queries) OperatorObjectMultipartRecoveryList(ctx context.Context, db DBTX, arg OperatorObjectMultipartRecoveryListParams) ([]OperatorObjectMultipartRecoveryListRow, error) {
+	rows, err := db.Query(ctx, operatorObjectMultipartRecoveryList, arg.PageOffset, arg.PageSize, arg.BackendID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []OperatorObjectMultipartRecoveryListRow{}
+	for rows.Next() {
+		var i OperatorObjectMultipartRecoveryListRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.AppID,
+			&i.BucketID,
+			&i.Operation,
+			&i.FirstFailedAt,
+			&i.LastErrorCode,
+			&i.RetryAt,
+			&i.LeaseActive,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const operatorObjectMultipartRetry = `-- name: OperatorObjectMultipartRetry :one
+UPDATE object_storage_multipart_uploads u SET retry_at=clock_timestamp()
+FROM object_buckets b
+WHERE u.id=$1 AND b.id=u.bucket_id
+  AND u.state=$2 AND u.state IN ('initiating','completing','completing_conditional','aborting')
+  AND u.retry_at=$3 AND u.retry_at>clock_timestamp()
+  AND (u.lease_until IS NULL OR u.lease_until<=clock_timestamp())
+  AND (NOT $4::boolean OR u.state<>'initiating' OR u.expires_at<=clock_timestamp())
+  AND u.last_error_code IN ('configuration','temporary')
+  AND (u.part_url_unsafe_until IS NULL OR u.part_url_unsafe_until<=clock_timestamp())
+  AND NOT EXISTS (
+    SELECT 1 FROM object_storage_multipart_part_grants g
+    WHERE g.upload_id=u.id AND g.transfer_token IS NOT NULL AND g.unsafe_until>clock_timestamp()
+    UNION ALL
+    SELECT 1 FROM object_multipart_part_writers d WHERE d.upload_id=u.id AND d.dispatched AND NOT d.settled
+  )
+RETURNING u.account_id,u.app_id,u.bucket_id,b.backend_id,u.retry_at
+`
+
+type OperatorObjectMultipartRetryParams struct {
+	UploadID        pgtype.UUID
+	Operation       string
+	ExpectedRetryAt pgtype.Timestamptz
+	PauseInitiation bool
+}
+
+type OperatorObjectMultipartRetryRow struct {
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	BucketID  pgtype.UUID
+	BackendID string
+	RetryAt   pgtype.Timestamptz
+}
+
+// Only move the scheduled retry. The worker still claims its lease, checks
+// provider evidence and settles the original operation.
+func (q *Queries) OperatorObjectMultipartRetry(ctx context.Context, db DBTX, arg OperatorObjectMultipartRetryParams) (OperatorObjectMultipartRetryRow, error) {
+	row := db.QueryRow(ctx, operatorObjectMultipartRetry,
+		arg.UploadID,
+		arg.Operation,
+		arg.ExpectedRetryAt,
+		arg.PauseInitiation,
+	)
+	var i OperatorObjectMultipartRetryRow
+	err := row.Scan(
+		&i.AccountID,
+		&i.AppID,
+		&i.BucketID,
+		&i.BackendID,
+		&i.RetryAt,
+	)
+	return i, err
+}
+
 const operatorSnapshotInventory = `-- name: OperatorSnapshotInventory :many
 SELECT s.id::text AS id, s.deployment_id::text AS deployment_id, d.app_id::text AS app_id,
        a.slug AS app_slug, a.account_id::text AS account_id, d.status AS deployment_status,
@@ -82321,6 +83220,7 @@ const pendingEnvironmentQualificationObjectStorageChecks = `-- name: PendingEnvi
 SELECT q.id::text AS request_id, q.attempt, c.account_id::text AS account_id, q.app_id::text AS app_id, e.slug AS scope,
  c.id::text AS credential_id, c.managed_prefix::text AS prefix, c.permission,
  coalesce(p.object_storage_requirements->>c.managed_prefix,'')::text AS required,
+ (q.binding_context->'environment_object_storage_probes'->c.managed_prefix)::jsonb AS restored_object_probe,
  (SELECT jsonb_agg(jsonb_build_object('key',s.key,'delivery_version',s.delivery_version,'ciphertext',encode(s.ciphertext,'base64'),
    'kid',coalesce(s.kid,''),'value_hash',coalesce(s.value_hash,'')) ORDER BY s.key)
   FROM app_secrets s WHERE s.managed_object_storage_credential_id=c.id AND s.app_id=q.app_id AND s.scope=e.slug)::jsonb AS secrets
@@ -82332,22 +83232,29 @@ LEFT JOIN app_binding_release_policies p ON p.app_id=q.app_id AND p.scope=e.slug
 WHERE q.graph_id=$1::uuid AND q.binding_context IS NOT NULL AND q.lease_until>clock_timestamp()
  AND NOT EXISTS(SELECT 1 FROM object_storage_s3_credentials stage WHERE stage.rotation_parent_id=c.id AND stage.status='active')
  AND environment_binding_object_storage_deliveries(c.id,q.app_id,e.slug) IS NOT NULL
- AND environment_object_storage_mode_covers(c.permission,p.object_storage_requirements->>c.managed_prefix)
+ AND ((environment_restored_object_deadline(q.binding_context->'policy'->'object_storage_requirements'->>c.managed_prefix) IS NULL
+    AND environment_object_storage_mode_covers(c.permission,p.object_storage_requirements->>c.managed_prefix))
+   OR (environment_restored_object_deadline(p.object_storage_requirements->>c.managed_prefix)>clock_timestamp()
+    AND environment_object_storage_mode_covers(c.permission,'read')
+    AND p.mode='enforce' AND p.revision::text=q.binding_context->'policy'->>'revision'
+    AND p.object_storage_requirements=q.binding_context->'policy'->'object_storage_requirements'
+    AND jsonb_typeof(q.binding_context->'environment_object_storage_probes'->c.managed_prefix)='object'))
  AND NOT EXISTS(SELECT 1 FROM environment_qualification_object_storage_receipts r WHERE r.request_id=q.id AND r.attempt=q.attempt AND r.credential_id=c.id)
 ORDER BY q.id, c.id
 `
 
 type PendingEnvironmentQualificationObjectStorageChecksRow struct {
-	RequestID    string
-	Attempt      int64
-	AccountID    string
-	AppID        string
-	Scope        string
-	CredentialID string
-	Prefix       string
-	Permission   string
-	Required     string
-	Secrets      []byte
+	RequestID           string
+	Attempt             int64
+	AccountID           string
+	AppID               string
+	Scope               string
+	CredentialID        string
+	Prefix              string
+	Permission          string
+	Required            string
+	RestoredObjectProbe []byte
+	Secrets             []byte
 }
 
 // ADR-20261019121546: settled managed S3 credentials of a graph's enforced
@@ -82371,6 +83278,7 @@ func (q *Queries) PendingEnvironmentQualificationObjectStorageChecks(ctx context
 			&i.Prefix,
 			&i.Permission,
 			&i.Required,
+			&i.RestoredObjectProbe,
 			&i.Secrets,
 		); err != nil {
 			return nil, err
@@ -88192,7 +89100,7 @@ func (q *Queries) ReadCloneCheckpointObjectPublication(ctx context.Context, db D
 }
 
 const readCloneCheckpointObjectPublicationCredentials = `-- name: ReadCloneCheckpointObjectPublicationCredentials :many
-SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix FROM object_storage_s3_credentials WHERE bucket_id=$1 ORDER BY id FOR UPDATE
+SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until FROM object_storage_s3_credentials WHERE bucket_id=$1 ORDER BY id FOR UPDATE
 `
 
 func (q *Queries) ReadCloneCheckpointObjectPublicationCredentials(ctx context.Context, db DBTX, bucketID pgtype.UUID) ([]ObjectStorageS3Credential, error) {
@@ -88230,6 +89138,7 @@ func (q *Queries) ReadCloneCheckpointObjectPublicationCredentials(ctx context.Co
 			&i.IssuerAccountID,
 			&i.IssuerAccessRevision,
 			&i.KeyPrefix,
+			&i.UrlDownloadClaimUntil,
 		); err != nil {
 			return nil, err
 		}
@@ -102250,20 +103159,21 @@ func (q *Queries) RecordEnvironmentQualificationJobSmokeReceipt(ctx context.Cont
 }
 
 const recordEnvironmentQualificationObjectStorageReceipt = `-- name: RecordEnvironmentQualificationObjectStorageReceipt :exec
-INSERT INTO environment_qualification_object_storage_receipts(request_id,attempt,credential_id,prefix,permission,mode,deliveries)
+INSERT INTO environment_qualification_object_storage_receipts(request_id,attempt,credential_id,prefix,permission,mode,deliveries,restored_object_requirement)
 VALUES($1::uuid,$2::bigint,$3::uuid,$4::text,
- $5::text,$6::text,$7::jsonb)
+ $5::text,$6::text,$7::jsonb,$8::text)
 ON CONFLICT DO NOTHING
 `
 
 type RecordEnvironmentQualificationObjectStorageReceiptParams struct {
-	RequestID    pgtype.UUID
-	Attempt      int64
-	CredentialID pgtype.UUID
-	Prefix       string
-	Permission   string
-	Mode         string
-	Deliveries   []byte
+	RequestID                 pgtype.UUID
+	Attempt                   int64
+	CredentialID              pgtype.UUID
+	Prefix                    string
+	Permission                string
+	Mode                      string
+	Deliveries                []byte
+	RestoredObjectRequirement string
 }
 
 func (q *Queries) RecordEnvironmentQualificationObjectStorageReceipt(ctx context.Context, db DBTX, arg RecordEnvironmentQualificationObjectStorageReceiptParams) error {
@@ -102275,6 +103185,7 @@ func (q *Queries) RecordEnvironmentQualificationObjectStorageReceipt(ctx context
 		arg.Permission,
 		arg.Mode,
 		arg.Deliveries,
+		arg.RestoredObjectRequirement,
 	)
 	return err
 }
@@ -118762,23 +119673,25 @@ func (q *Queries) UpdateApplicationStandardApprovedAssignment(ctx context.Contex
 
 const updateBindingReleasePolicy = `-- name: UpdateBindingReleasePolicy :one
 UPDATE app_binding_release_policies p SET mode=$1,revision=p.revision+1,max_age_seconds=$2,
- require_application_ack=$3,reason=$4,object_storage_requirements=$5::jsonb,queue_requirements=$6::jsonb,updated_at=clock_timestamp()
-FROM apps a WHERE p.app_id=a.id AND a.id=$7 AND a.account_id=$8 AND a.status<>'deleted'
- AND p.scope=$9 AND p.revision=$10
+ require_application_ack=$3,reason=$4,object_storage_requirements=$5::jsonb,queue_requirements=$6::jsonb,
+ environment_object_storage_probes=$7::jsonb,updated_at=clock_timestamp()
+FROM apps a WHERE p.app_id=a.id AND a.id=$8 AND a.account_id=$9 AND a.status<>'deleted'
+ AND p.scope=$10 AND p.revision=$11
 RETURNING to_jsonb(p)::jsonb AS policy
 `
 
 type UpdateBindingReleasePolicyParams struct {
-	Mode                      string
-	MaxAgeSeconds             int64
-	RequireApplicationAck     bool
-	Reason                    string
-	ObjectStorageRequirements []byte
-	QueueRequirements         []byte
-	AppID                     pgtype.UUID
-	AccountID                 pgtype.UUID
-	Scope                     string
-	ExpectedRevision          int64
+	Mode                           string
+	MaxAgeSeconds                  int64
+	RequireApplicationAck          bool
+	Reason                         string
+	ObjectStorageRequirements      []byte
+	QueueRequirements              []byte
+	EnvironmentObjectStorageProbes []byte
+	AppID                          pgtype.UUID
+	AccountID                      pgtype.UUID
+	Scope                          string
+	ExpectedRevision               int64
 }
 
 func (q *Queries) UpdateBindingReleasePolicy(ctx context.Context, db DBTX, arg UpdateBindingReleasePolicyParams) ([]byte, error) {
@@ -118789,6 +119702,7 @@ func (q *Queries) UpdateBindingReleasePolicy(ctx context.Context, db DBTX, arg U
 		arg.Reason,
 		arg.ObjectStorageRequirements,
 		arg.QueueRequirements,
+		arg.EnvironmentObjectStorageProbes,
 		arg.AppID,
 		arg.AccountID,
 		arg.Scope,
@@ -121910,27 +122824,28 @@ func (q *Queries) WorkflowRunDueExists(ctx context.Context, db DBTX, staleMs int
 }
 
 const writeBindingReleasePolicy = `-- name: WriteBindingReleasePolicy :one
-INSERT INTO app_binding_release_policies(app_id,scope,mode,revision,max_age_seconds,require_application_ack,reason,object_storage_requirements,queue_requirements)
-SELECT a.id,$1,$2,$3::bigint+1,$4,$5,$6,$7::jsonb,$8::jsonb
-FROM apps a WHERE a.id=$9 AND a.account_id=$10 AND a.status<>'deleted'
+INSERT INTO app_binding_release_policies(app_id,scope,mode,revision,max_age_seconds,require_application_ack,reason,object_storage_requirements,queue_requirements,environment_object_storage_probes)
+SELECT a.id,$1,$2,$3::bigint+1,$4,$5,$6,$7::jsonb,$8::jsonb,$9::jsonb
+FROM apps a WHERE a.id=$10 AND a.account_id=$11 AND a.status<>'deleted'
  AND $3::bigint=0
 ON CONFLICT(app_id,scope) DO UPDATE SET mode=EXCLUDED.mode,revision=app_binding_release_policies.revision+1,
- max_age_seconds=EXCLUDED.max_age_seconds,require_application_ack=EXCLUDED.require_application_ack,reason=EXCLUDED.reason,object_storage_requirements=EXCLUDED.object_storage_requirements,queue_requirements=EXCLUDED.queue_requirements,updated_at=clock_timestamp()
+ max_age_seconds=EXCLUDED.max_age_seconds,require_application_ack=EXCLUDED.require_application_ack,reason=EXCLUDED.reason,object_storage_requirements=EXCLUDED.object_storage_requirements,queue_requirements=EXCLUDED.queue_requirements,environment_object_storage_probes=EXCLUDED.environment_object_storage_probes,updated_at=clock_timestamp()
 WHERE app_binding_release_policies.revision=$3::bigint
 RETURNING to_jsonb(app_binding_release_policies)::jsonb AS policy
 `
 
 type WriteBindingReleasePolicyParams struct {
-	Scope                     string
-	Mode                      string
-	ExpectedRevision          int64
-	MaxAgeSeconds             int64
-	RequireApplicationAck     bool
-	Reason                    string
-	ObjectStorageRequirements []byte
-	QueueRequirements         []byte
-	AppID                     pgtype.UUID
-	AccountID                 pgtype.UUID
+	Scope                          string
+	Mode                           string
+	ExpectedRevision               int64
+	MaxAgeSeconds                  int64
+	RequireApplicationAck          bool
+	Reason                         string
+	ObjectStorageRequirements      []byte
+	QueueRequirements              []byte
+	EnvironmentObjectStorageProbes []byte
+	AppID                          pgtype.UUID
+	AccountID                      pgtype.UUID
 }
 
 func (q *Queries) WriteBindingReleasePolicy(ctx context.Context, db DBTX, arg WriteBindingReleasePolicyParams) ([]byte, error) {
@@ -121943,6 +122858,7 @@ func (q *Queries) WriteBindingReleasePolicy(ctx context.Context, db DBTX, arg Wr
 		arg.Reason,
 		arg.ObjectStorageRequirements,
 		arg.QueueRequirements,
+		arg.EnvironmentObjectStorageProbes,
 		arg.AppID,
 		arg.AccountID,
 	)

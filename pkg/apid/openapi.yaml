@@ -14367,6 +14367,160 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
 
+  /v1/apps/{slug}/buckets/{bucket}/objects/checksum:
+    parameters:
+      - { name: slug, description: App authorizing the object read., in: path, required: true, schema: { type: string } }
+      - { name: bucket, description: Bucket containing the object., in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getBucketObjectSyncChecksum
+      summary: Read checksum metadata for a sync plan
+      description: Fetches the SHA-256 or multipart checksum layout for an exact current ETag or an owned immutable version. Supply exactly one of If-Match and version_id. Requires the bucket read grant. Each provider metadata request is metered.
+      tags: [storage]
+      x-internal: true
+      parameters:
+        - { name: key, description: Exact object key., in: query, required: true, schema: { type: string } }
+        - { name: If-Match, description: Strong quoted ETag from the current object listing., in: header, schema: { type: string } }
+        - { name: version_id, description: Owned immutable version ID from the version listing., in: query, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Checksum metadata for the selected revision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ObjectSyncChecksum' }
+        default:
+          description: Access denied, revision changed, or checksum unavailable
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/apps/{slug}/buckets/{bucket}/objects/sync-head:
+    parameters:
+      - { name: slug, description: App authorizing the object read., in: path, required: true, schema: { type: string } }
+      - { name: bucket, description: Bucket containing the objects., in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: batchBucketObjectSyncHead
+      summary: Read object metadata for restore preflight
+      description: Reads the current object or exact immutable version for each selector in order. Requires the bucket read grant. Each provider HEAD is metered. Branch overlay buckets use the signed gateway HEAD path.
+      tags: [storage]
+      x-internal: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ObjectSyncHeadBatchRequest' }
+      responses:
+        '200':
+          description: Ordered revision metadata and per-object outcomes
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ObjectSyncHeadBatch' }
+        default:
+          description: The batch was invalid, unavailable, or denied
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/apps/{slug}/buckets/{bucket}/download-plan:
+    parameters:
+      - { name: slug, description: App authorizing the object read., in: path, required: true, schema: { type: string } }
+      - { name: bucket, description: Identifier of the bucket containing the object., in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: planBucketObjectDownload
+      summary: Plan a verified parallel multipart download
+      description: |
+        Requires storage:read or admin and a matching bucket grant. Fetches
+        the verified layout for the current object or an immutable version.
+        Use the part proofs with the batch signing endpoint or with individual
+        authenticated signed-url requests. The response grants no direct access
+        to object bytes. Part proofs expire after ten minutes.
+      tags: [storage]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ObjectDownloadPlanRequest' }
+      responses:
+        '200':
+          description: Verified multipart download plan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ObjectDownloadPlan' }
+        default:
+          description: Invalid request, access denied, selected revision unavailable, or backend unsupported
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/apps/{slug}/buckets/{bucket}/download-plan/parts:
+    parameters:
+      - { name: slug, description: App authorizing the object read., in: path, required: true, schema: { type: string } }
+      - { name: bucket, description: Identifier of the bucket containing the object., in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: signPlannedBucketObjectParts
+      summary: Sign a batch of verified download parts
+      description: |
+        Requires storage:read or admin and a matching bucket grant. Provide
+        the plan's ETag for the current object or its public immutable version
+        ID. All proofs must match the selected revision and their part numbers.
+        Each URL admits one stream. If fewer slots are available than parts
+        requested, the response contains the issued prefix in request order.
+        After downloading those parts, request the unissued parts.
+        If the plan advertises batch recovery, reuse the same private
+        recovery token and request body after a lost response. Recovery
+        returns the original unclaimed URLs within their original lifetime.
+      tags: [storage]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ObjectDownloadPartBatchRequest' }
+      responses:
+        '200':
+          description: Single-use URLs for a nonempty prefix of the requested parts
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ObjectDownloadPartBatch' }
+        default:
+          description: Invalid request or proof, access denied, no URL slots, selected revision unavailable, or backend unsupported
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying a full active URL quota.
+              schema: { type: integer, minimum: 1 }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/apps/{slug}/buckets/{bucket}/download-plan/parts/release:
+    parameters:
+      - { name: slug, description: App authorizing the object read., in: path, required: true, schema: { type: string } }
+      - { name: bucket, description: Identifier of the bucket containing the object., in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: releasePlannedBucketObjectParts
+      summary: Release unused download URLs from a batch
+      description: |
+        Requires the authenticated caller and bucket used to sign the batch.
+        Releases unclaimed URLs identified by the private recovery token.
+        Claimed streams can finish. A release also prevents a pending signing
+        request for the token from reserving grants. Repeating the call returns
+        zero newly released grants.
+      tags: [storage]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ObjectDownloadPartBatchReleaseRequest' }
+      responses:
+        '200':
+          description: Number of unused grants released by this call
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ObjectDownloadPartBatchRelease' }
+        default:
+          description: Invalid request, access denied, or bucket unavailable
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
   /v1/apps/{slug}/buckets/{bucket}/signed-url:
     parameters:
       - { name: slug, description: App authorizing the requested object capability., in: path, required: true, schema: { type: string } }
@@ -14378,11 +14532,16 @@ paths:
         GET requires storage:read or admin; PUT requires storage:write or admin.
         Non-admin keys also require a matching per-bucket grant.
         PUT must declare size_bytes, enforced by signed length (or an empty-body
-        digest for zero bytes). These reusable bearer URLs expire within 15
+        digest for zero bytes). These bearer URLs expire within 15
         minutes and are not retained by the API idempotency cache. Send only
         returned headers to the URL, never Gregale credentials. In browsers,
         Content-Length is set by fetch from the File body, not manually.
       tags: [storage]
+      parameters:
+        - name: X-Gregale-Download-Part-Proof
+          in: header
+          description: Verified plan proof for a single-use URL bound to an exact part and revision.
+          schema: { type: string, maxLength: 512 }
       requestBody:
         required: true
         content:
@@ -14396,6 +14555,10 @@ paths:
               schema: { $ref: '#/components/schemas/ObjectSignedRequest' }
         default:
           description: Invalid request, access denied, or provider unavailable
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying a full active URL quota.
+              schema: { type: integer, minimum: 1 }
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -67912,6 +68075,86 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
+  /v1/admin/ops/object-storage/multipart-recovery:
+    get:
+      tags: [admin]
+      operationId: getOperatorMultipartRecovery
+      summary: Inspect the multipart recovery queue for a backend.
+      description: Returns bounded queue metadata ordered by first failure time or scheduled recovery time. Requires an enrolled MFA-verified operator session.
+      parameters:
+        - in: query
+          name: backend
+          required: true
+          description: Storage backend ID from the recovery alert or registry.
+          schema: { type: string, pattern: '^[a-z][a-z0-9-]{0,62}$', example: primary-s3 }
+        - in: query
+          name: limit
+          description: Maximum number of uploads returned in a page.
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - in: query
+          name: offset
+          description: Page offset, supplied by next_offset on the preceding response.
+          schema: { type: integer, minimum: 0, maximum: 2147483547, default: 0 }
+      responses:
+        '200':
+          description: The current queue page.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperatorMultipartRecoveryResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/admin/ops/object-storage/multipart-recovery/{id}/retry:
+    post:
+      tags: [admin]
+      operationId: advanceOperatorMultipartRetry
+      summary: Advance one eligible scheduled multipart retry.
+      description: |
+        The observed operation and retry time must still match. The recovery
+        worker claims the upload normally. Requires recent operator MFA step-up
+        and an Idempotency-Key. The schedule change and audit record commit together.
+      parameters:
+        - in: path
+          name: id
+          required: true
+          description: Gregale upload UUID from the recovery queue.
+          schema: { type: string, format: uuid }
+        - in: query
+          name: operation
+          required: true
+          description: Operation from the inspected recovery queue row.
+          schema: { type: string, enum: [initiating, completing, completing_conditional, aborting] }
+        - in: query
+          name: expected_retry_at
+          required: true
+          description: Exact retry_at timestamp from the inspected queue row.
+          schema: { type: string, format: date-time, example: '2026-12-05T12:34:56.123456Z' }
+        - in: query
+          name: confirm
+          required: true
+          description: Acknowledge that the scheduled retry will be advanced.
+          schema: { type: string, enum: ['true'] }
+        - in: query
+          name: reason
+          required: true
+          description: Lowercase reason recorded in the operator audit log.
+          schema: { type: string, pattern: '^[a-z0-9_]{1,64}$', example: provider_config_repaired }
+      responses:
+        '200':
+          description: Retry advanced for the existing recovery worker.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperatorMultipartRetryResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
   # ─── Organizations (issue #190 / IAM-6 / ADR-061, PR 5 + PR 7) ──────────
   # Customer-visible org surface. Account-scoped (/v1/orgs list +
   # create) and path-scoped (/v1/orgs/{slug}/...) routes. The
@@ -98774,8 +99017,8 @@ components:
       required: [type, name, scope, status]
       properties:
         required_queue_evidence: { type: string, enum: [consumer_readiness, handler_completion], description: 'Explicit scheduler readiness requirement; a passed policy result does not imply queue connectivity.' }
-        object_storage_mode: { type: string, enum: [read, write, read_write], description: 'Exact admitted canary mode. Older evidence with no mode is listing-only and cannot satisfy write requirements.' }
-        required_object_storage_mode: { type: string, enum: [read, write, read_write] }
+        object_storage_mode: { type: string, enum: [read, write, read_write, restored], description: 'Exact admitted canary mode. Older evidence with no mode is listing-only and cannot satisfy write requirements.' }
+        required_object_storage_mode: { type: string, enum: [read, write, read_write, restored] }
         type: { type: string }
         name: { type: string }
         binding: { type: string }
@@ -98821,8 +99064,14 @@ components:
     ObjectStorageReleaseRequirements:
       type: object
       maxProperties: 32
-      description: 'Managed environment prefix to required canary mode in the selected scope. Prefixes match ^[A-Z][A-Z0-9_]{0,47}$. read covers listing; read_write requires byte transfer; write and read_write require successful cleanup. No implicit probes or writes.'
-      additionalProperties: { type: string, enum: [read, write, read_write] }
+      description: 'Managed environment prefix to required canary in the selected scope. Prefixes match ^[A-Z][A-Z0-9_]{0,47}$. read covers listing; read_write requires byte transfer; write and read_write require successful cleanup. A restored requirement records the reviewed probe fingerprint and expiry.'
+      additionalProperties:
+        anyOf:
+          - { $ref: '#/components/schemas/ObjectStorageReleaseRequirementsAdditionalProperty' }
+          - { type: string, pattern: '^restored:[0-9a-f]{64}:[1-9][0-9]{0,11}$', description: 'Approved object-read fingerprint and expiry as Unix seconds.' }
+    ObjectStorageReleaseRequirementsAdditionalProperty:
+      type: string
+      enum: [read, write, read_write]
     SetObjectStorageBindingReleasePolicyRequest:
       description: Revision-guarded release policy replacement with explicit required object-storage canary modes.
       allOf:
@@ -98851,6 +99100,12 @@ components:
       description: Compare-and-set binding release enforcement for one deployment scope, including evidence age, application acknowledgements and an explicit change reason.
       required: [mode, expected_revision]
       properties:
+        environment_object_storage_probes:
+          type: object
+          maxProperties: 32
+          additionalProperties:
+            $ref: '#/components/schemas/RestoredObjectProbe'
+          description: "Private checked probe inputs by managed binding prefix for GitOps environment qualification. Each supplied probe must match its unexpired restored-object storage requirement."
         queue_requirements: { $ref: '#/components/schemas/QueueReleaseRequirements' }
         object_storage_requirements: { $ref: '#/components/schemas/ObjectStorageReleaseRequirements' }
         mode: { type: string, enum: [off, enforce] }
@@ -98897,7 +99152,8 @@ components:
         managed_service: { $ref: '#/components/schemas/ManagedServiceProbeSpec' }
         task_id: { type: string, format: uuid, description: Original probe task identity for pending observation and durable receipts. }
         target_deployment_id: { type: string, format: uuid, description: Service recipient qualified by the probe; absent for legacy any-replica evidence. }
-        object_storage_mode: { type: string, enum: [read, write, read_write], description: 'Object operation level admitted for this stored verification; missing values denote a legacy listing canary and do not qualify required write operations.' }
+        object_storage_mode: { type: string, enum: [read, write, read_write, restored], description: 'Object operation level admitted for this stored verification; missing values denote a legacy listing canary.' }
+        restored_object_fingerprint: { type: string, pattern: '^[a-f0-9]{64}$', description: 'Fingerprint of the destination, key and checksum bound to a restored-object read.' }
         result: { type: string, description: 'Outcome of the recorded canary: passed, failed or unknown. May describe stale evidence.' }
         reason: { type: string, description: 'Stable reason such as configuration_changed, deployment_changed, probe_pending, report_invalid or report_truncated.' }
         source: { type: string, description: 'Currently task_guest.' }
@@ -98944,6 +99200,7 @@ components:
         runtime_status: { type: string, description: 'Last-known queue consumer liveness (healthy, stale or degraded), otherwise unknown.' }
         verification_status: { type: string, description: 'Latest platform canary: passed, failed, unknown or stale. Managed edges without a known verification contract remain unsupported. Deployment or configuration changes invalidate old evidence. Inventory does not run probes.' }
         verification: { $ref: '#/components/schemas/BindingVerification' }
+        restored_object_verification: { $ref: '#/components/schemas/BindingVerification' }
         refresh: { $ref: '#/components/schemas/BindingRefresh' }
         application_adoption: { $ref: '#/components/schemas/BindingApplicationAdoption' }
         observed_at: { type: string, format: date-time, description: 'Scheduler observation time. Absent when no observation exists.' }
@@ -105060,6 +105317,15 @@ components:
         offset: { type: integer, format: int64, minimum: 1, maximum: 5497558138879, description: Zero-based start of an original upload part. }
         size_bytes: { type: integer, format: int64, minimum: 1, maximum: 5497558138880, description: Total size of the selected object in bytes. }
 
+    ObjectDownloadPartResumeRange:
+      type: object
+      additionalProperties: false
+      description: Inclusive byte range for the unread suffix of one verified multipart part. Offsets are relative to the object. Requires part_number, the plan's part proof header, and the original ETag or immutable version. Omit checksum_mode.
+      required: [start, end]
+      properties:
+        start: { type: integer, format: int64, minimum: 1, maximum: 5497558138879, description: First unread byte strictly inside the original part. }
+        end: { type: integer, format: int64, minimum: 1, maximum: 5497558138879, description: Last byte of the original part. }
+
     ObjectSignRequest:
       description: Exact object operation to authorize at the branded S3 gateway. PUT binds one durable receipt and supports an explicit owned encryption selection.
       type: object
@@ -105069,7 +105335,8 @@ components:
         method: { type: string, enum: [GET, HEAD, PUT] }
         key: { type: string, minLength: 1, maxLength: 1024 }
         version_id: { type: string, format: uuid, description: GET/HEAD only. Exact owned immutable public version UUID. Mutable null and native provider selectors are rejected. Omit for the current object. }
-        if_match: { type: string, minLength: 1, maxLength: 256, description: 'For GET with checksum_mode, one strong quoted ETag pins the current object. For PUT, mutually exclusive with if_none_match. GCS accepts one strong quoted XML ETag or * and binds the observed content generation; a concurrent replacement is rejected even if it has the same ETag. Conditions are fixed in the signed capability.' }
+        part_number: { type: integer, minimum: 1, maximum: 10000, description: GET only. One completed part of a multipart object. Use a strong quoted if_match ETag on owned storage or an immutable version_id on an enrolled versioned S3 backend. The whole-object resume_range field cannot be combined with part_number. }
+        if_match: { type: string, minLength: 1, maxLength: 256, description: 'For GET with checksum_mode or part_number, one strong quoted ETag pins the current object. For PUT, mutually exclusive with if_none_match. GCS accepts one strong quoted XML ETag or * and binds the observed content generation; a concurrent replacement is rejected even if it has the same ETag. Conditions are fixed in the signed capability.' }
         if_none_match: { type: string, enum: ['*'], description: PUT only. Create only if no live object exists. Mutually exclusive with if_match. }
         expires_in: { type: integer, minimum: 0, maximum: 900, default: 300 }
         size_bytes: { type: integer, format: int64, minimum: 0, description: Required for PUT; forbidden for GET. }
@@ -105077,6 +105344,7 @@ components:
         checksum_mode: { type: string, enum: [ENABLED], description: GET only. Requires either an exact If-Match ETag for the current object or a public version ID. }
         verify_multipart: { type: boolean, description: Requires checksum_mode ENABLED and a backend with multipart verification. Return the part manifest when the object has composite SHA-256. }
         resume_range: { $ref: '#/components/schemas/ObjectDownloadResumeRange' }
+        part_resume_range: { $ref: '#/components/schemas/ObjectDownloadPartResumeRange' }
         content_type: { type: string, maxLength: 255, description: PUT only. }
         cache_control: { type: string, maxLength: 255, description: Cache-Control value for PUT. }
         content_disposition: { type: string, maxLength: 255, description: Content-Disposition value for PUT. }
@@ -105099,6 +105367,132 @@ components:
         upload_id: { type: string, format: uuid, description: Durable write receipt for an object PUT URL. Omitted for reads and multipart part URLs. }
         multipart_checksum: { $ref: '#/components/schemas/ObjectMultipartDownloadChecksum' }
 
+    ObjectDownloadPlanRequest:
+      type: object
+      required: [key]
+      properties:
+        key: { type: string, minLength: 1, maxLength: 1024 }
+        version_id: { type: string, format: uuid, description: Public immutable version ID. Omit to select the current object. }
+        if_match: { type: string, description: Strong ETag expected for the current object. Omit when selecting a version ID. }
+    ObjectDownloadPartBatchRequest:
+      type: object
+      required: [key, parts]
+      properties:
+        key: { type: string, minLength: 1, maxLength: 1024 }
+        version_id: { type: string, format: uuid, description: Public immutable version ID. Omit to select the current object. }
+        if_match: { type: string, description: Strong ETag from the plan for the current object. Omit when selecting a version ID. }
+        expires_in: { type: integer, format: int64, minimum: 1, maximum: 900, description: Optional URL lifetime in seconds. }
+        recovery_token:
+          type: string
+          writeOnly: true
+          minLength: 43
+          maxLength: 43
+          pattern: '^[A-Za-z0-9_-]{43}$'
+          description: Private token encoding 32 random bytes in unpadded base64url. Reuse only with the same request body.
+        parts:
+          type: array
+          minItems: 1
+          maxItems: 16
+          description: Proofs for distinct part numbers in the order to issue them.
+          items: { $ref: '#/components/schemas/ObjectDownloadPartProof' }
+    ObjectDownloadPartBatchReleaseRequest:
+      type: object
+      required: [recovery_token]
+      properties:
+        recovery_token:
+          type: string
+          writeOnly: true
+          minLength: 43
+          maxLength: 43
+          pattern: '^[A-Za-z0-9_-]{43}$'
+          description: Private recovery token from the original signing attempt.
+    ObjectDownloadPartBatchRelease:
+      type: object
+      required: [released]
+      properties:
+        released: { type: integer, format: int64, minimum: 0, maximum: 16, description: Number of unclaimed URL grants released. }
+    ObjectDownloadPartProof:
+      type: object
+      required: [part_number, proof]
+      properties:
+        part_number: { type: integer, minimum: 1, maximum: 10000 }
+        proof: { type: string, minLength: 1, maxLength: 512 }
+    ObjectDownloadPartBatch:
+      type: object
+      required: [parts]
+      properties:
+        parts:
+          type: array
+          minItems: 1
+          maxItems: 16
+          description: The parts issued, in request order.
+          items: { $ref: '#/components/schemas/ObjectDownloadSignedPart' }
+    ObjectDownloadSignedPart:
+      type: object
+      required: [part_number, signed]
+      properties:
+        part_number: { type: integer, minimum: 1, maximum: 10000 }
+        signed: { $ref: '#/components/schemas/ObjectSignedRequest' }
+    ObjectSyncChecksum:
+      type: object
+      required: [etag, size_bytes]
+      properties:
+        etag: { type: string, description: Strong quoted ETag of the selected revision. }
+        version_id: { type: string, format: uuid, description: Owned immutable version ID when selected by the request. }
+        size_bytes: { type: integer, format: int64, minimum: 0 }
+        sha256: { type: string, description: Base64-encoded full-object SHA-256. }
+        multipart_checksum: { $ref: '#/components/schemas/ObjectMultipartDownloadChecksum' }
+    ObjectSyncHeadBatchRequest:
+      type: object
+      required: [entries]
+      properties:
+        entries:
+          type: array
+          minItems: 1
+          maxItems: 50
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/ObjectSyncHeadTarget' }
+    ObjectSyncHeadTarget:
+      type: object
+      required: [key]
+      properties:
+        key: { type: string, minLength: 1, maxLength: 1024 }
+        version_id: { type: string, format: uuid, description: Immutable public version ID. Omit to select the current object. }
+    ObjectSyncHeadBatch:
+      type: object
+      required: [entries]
+      properties:
+        entries:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items: { $ref: '#/components/schemas/ObjectSyncHeadResult' }
+    ObjectSyncHeadResult:
+      type: object
+      required: [key, status]
+      properties:
+        key: { type: string }
+        version_id: { type: string, format: uuid, description: Requested public version ID when supplied. }
+        status: { type: string, enum: [observed, missing, unverified] }
+        etag: { type: string, description: Strong quoted ETag for an observed revision. }
+        size_bytes: { type: integer, format: int64, minimum: 0, description: Object size for an observed revision. }
+    ObjectDownloadPlan:
+      type: object
+      required: [etag, size_bytes, manifest, part_proofs, expires_at]
+      properties:
+        etag: { type: string, description: Strong quoted ETag of the selected object revision. }
+        version_id: { type: string, format: uuid }
+        size_bytes: { type: integer, format: int64, minimum: 1 }
+        manifest: { $ref: '#/components/schemas/ObjectMultipartDownloadChecksum' }
+        part_proofs:
+          type: array
+          minItems: 1
+          maxItems: 10000
+          description: Short-lived proofs in the same order as the verified manifest.
+          items: { type: string, maxLength: 512 }
+        expires_at: { type: string, format: date-time }
+        batch_recovery: { type: boolean, description: The batch signing endpoint accepts private recovery tokens. }
+        part_range_retries: { type: boolean, description: The signing endpoint supports single-use URLs for unread part suffixes. }
     ObjectMultipartDownloadChecksum:
       type: object
       description: Ordered proof for one selected object revision with composite SHA-256.
@@ -110632,6 +111026,49 @@ components:
         needs_attention: { type: boolean }
         recovery_guidance: { type: string }
         runbook_url: { type: string, format: uri }
+
+    OperatorMultipartRecoveryItem:
+      type: object
+      description: One upload awaiting or undergoing recovery, identified by Gregale IDs.
+      required: [upload_id, account_id, app_id, bucket_id, operation, retry_at, lease_active]
+      properties:
+        upload_id: { type: string, format: uuid }
+        account_id: { type: string, format: uuid }
+        app_id: { type: string, format: uuid }
+        bucket_id: { type: string, format: uuid }
+        operation: { type: string, enum: [initiating, completing, completing_conditional, aborting] }
+        first_failed_at: { type: string, format: date-time }
+        last_error_code: { type: string }
+        retry_at: { type: string, format: date-time }
+        lease_active: { type: boolean }
+
+    OperatorMultipartRecoveryResponse:
+      type: object
+      description: One page of the multipart recovery queue for a storage backend.
+      required: [backend_id, items]
+      properties:
+        backend_id: { type: string }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/OperatorMultipartRecoveryItem' }
+        next_offset: { type: integer }
+        cooldown_until:
+          type: string
+          format: date-time
+          description: Time at which a worker can next claim the throttled backend's recovery slot.
+        cooldown_reason:
+          type: string
+          enum: [provider_throttled]
+          description: Reason for the backend recovery cooldown.
+
+    OperatorMultipartRetryResponse:
+      type: object
+      description: The new retry time recorded for the recovery worker.
+      required: [backend_id, upload_id, retry_at]
+      properties:
+        backend_id: { type: string }
+        upload_id: { type: string, format: uuid }
+        retry_at: { type: string, format: date-time }
 
     GithubRecoveryStatusResponse:
       description: Operator-safe projections of the GitHub integration's durable recovery queues. Webhook payloads are never included.
@@ -160015,11 +160452,28 @@ components:
         probe_mode: { type: string }
         operations: { type: array, items: { type: string } }
       description: "Selected binding resource and immutable operation planned for a verification receipt."
+    RestoredObjectProbe:
+      type: object
+      required: [endpoint, region, bucket, key, sha256, expires_at]
+      description: "Read-only inputs from a checked restore probe file. The stored release policy authorizes the destination, object and expiry."
+      properties:
+        endpoint: { type: string, format: uri, maxLength: 512 }
+        region: { type: string, maxLength: 255 }
+        bucket: { type: string, maxLength: 255 }
+        key: { type: string, maxLength: 1024 }
+        sha256: { type: string, pattern: '^[A-Za-z0-9+/]{43}=$' }
+        expires_at: { type: string, format: date-time }
     CreateBindingVerificationRunRequest:
       type: object
       description: Review digest must match current policy, configuration and deployment; caller-selected UUID permits create response recovery.
       required: [id, deployment_id, review_digest, ttl_seconds, object_storage_write, queue_publish]
       properties:
+        object_storage_probes:
+          type: object
+          maxProperties: 32
+          additionalProperties:
+            $ref: '#/components/schemas/RestoredObjectProbe'
+          description: "The same policy-approved inputs supplied during review, keyed by managed binding prefix. A restored probe can shorten the run deadline."
         max_concurrency:
           type: integer
           minimum: 1
@@ -160262,6 +160716,12 @@ components:
     ReviewBindingVerificationRequest:
       type: object
       properties:
+        object_storage_probes:
+          type: object
+          maxProperties: 32
+          additionalProperties:
+            $ref: '#/components/schemas/RestoredObjectProbe'
+          description: "Checked restore probes keyed by managed binding prefix. Inputs must match the stored release policy and are omitted from the response."
         deployment_id:
           type: string
           format: uuid

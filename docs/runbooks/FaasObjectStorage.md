@@ -1,7 +1,8 @@
 # FaasObjectStorage
 
 Alerts: `FaasObjectStorageProviderRefusingCredentials`,
-`FaasObjectStorageBucketOperationsStalled`, `FaasObjectStorageInventoryFailing`,
+`FaasObjectStorageBucketOperationsStalled`, `FaasObjectStorageMultipartRecoveryBacklog`,
+`FaasObjectStorageMultipartRecoveryObservationStale`, `FaasObjectStorageInventoryFailing`,
 `FaasObjectStorageInventorySweepStopped`, `FaasObjectStorageInventoryBacklog`,
 `FaasObjectStorageInventoryQuietBacklog`, `FaasObjectStorageInventoryDrift`,
 `FaasS3GatewayErrorRateHigh`,
@@ -46,6 +47,79 @@ Decision records: [ADR 20261023223000](../adr/20261023223000-object-storage-buck
 [ADR 20261030075301](../adr/20261030075301-object-storage-reads-off-the-database.md) (cached read admission),
 [ADR 20261031122757](../adr/20261031122757-s3-gateway-on-compute-nodes.md) (gateway on compute nodes, port share).
 Severity: warn, except `FaasComputeObjectGatewayUnavailable`, which pages.
+
+## Multipart recovery backlog
+
+Use the alert's `backend` label to filter the recorded metrics.
+
+- `faas_object_storage_multipart_recovery:backend_due_uploads` counts uploads
+  eligible for recovery.
+- `faas_object_storage_multipart_recovery:backend_waiting_for_slot_uploads`
+  counts due uploads waiting behind a live backend slot lease.
+- `faas_object_storage_multipart_recovery:backend_slot_busy` reports whether
+  the shared slot has a live lease.
+- `faas_object_storage_multipart_recovery:backend_oldest_due_seconds` reports
+  the oldest eligible upload's wait.
+
+An old queue behind a busy slot points to slow or repeated recovery attempts.
+For an old queue without an active worker, check the backend cooldown in the
+operator queue and look for scheduling or claim failures in apid logs. The
+backlog alert fires after the oldest wait exceeds five minutes for five
+consecutive minutes.
+
+The rules use the newest successful observation per backend across apid
+replicas and omit samples older than two minutes. The stale observation alert
+fires when the backend has no fresh observation for two consecutive minutes.
+Check apid for `multipart recovery backlog observation failed` and verify its
+PostgreSQL connection and database pool.
+
+`FaasObjectStorageMultipartRecoveryRetryStalled` warns when the oldest
+unresolved failure on a backend is over 15 minutes old for two consecutive
+minutes. The age includes scheduled backoff and time spent in a retry. It is
+measured from the current operation's first recorded failure. For uploads
+already in backoff at rollout, the latest recorded failure supplies the
+starting time.
+
+The alert includes the operation and latest error code. Check apid logs for
+`object storage multipart operation deferred` or
+`object storage multipart completion deferred` and compare their error codes
+and retry intervals. For `configuration`, check the backend registration and
+provider configuration. For `cleanup_pending`, check whether outstanding
+part transfers are still draining. The recorded
+`faas_object_storage_multipart_recovery:backend_oldest_failure_seconds`
+metric includes the same operation and error code.
+
+Use an enrolled operator session to inspect the backend named in the alert.
+The queue shows the Gregale upload ID, operation, first failure, next attempt,
+and current upload lease. Use `--offset` with the returned `next_offset`
+to see another page.
+
+```sh
+gregalectl object-storage multipart-recovery --backend "$BACKEND_ID"
+```
+
+After fixing a configuration or temporary provider failure, use the
+operation and exact retry time from that output to advance one retry. Refresh
+operator MFA step-up before making the change.
+
+```sh
+gregalectl object-storage retry-multipart --upload-id "$UPLOAD_ID" \
+  --operation "$OPERATION" --expected-retry-at "$RETRY_AT" \
+  --reason provider_config_repaired --yes
+```
+
+The worker takes the upload through its normal lease and settlement checks.
+A changed retry schedule, an active upload lease, or outstanding part
+transfers prevent the change. The successful schedule change records the
+operator and reason in the audit log.
+
+When a native S3 backend answers multipart recovery with `SlowDown`, the
+queue shows `cooldown_until` and `cooldown_reason=provider_throttled`.
+The recovery worker uses a 30-second cooldown when the response supplies no
+usable retry interval and caps provider intervals at two minutes. The
+deadline is shared across replicas. Advancing an individual upload's retry
+time leaves the backend deadline in force. Once it expires, one worker can
+claim the shared slot and try again.
 
 ## Symptom
 

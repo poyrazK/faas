@@ -1,0 +1,12 @@
+//go:build !darwin && !linux
+
+package main
+
+import (
+	"errors"
+	"os"
+)
+
+func probeBucketSyncFilesystem(*os.Root) (uint64, uint64, error) {
+	return 0, 0, errors.New("filesystem space checks are unavailable on this platform")
+}

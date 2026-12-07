@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/objectreadprobe"
 	"time"
 )
 
@@ -26,6 +27,7 @@ type BindingVerificationRunStore interface {
 	BindingVerificationRunBudget(context.Context, string, string, string) (api.BindingVerificationBudget, error)
 	CreateBindingVerificationRun(context.Context, string, string, VerificationRunCreate) (api.BindingVerificationRun, error)
 	GetBindingVerificationRun(context.Context, string, string, string) (api.BindingVerificationRun, error)
+	ReadBindingVerificationRunRestoredObjects(context.Context, string, string, string) (map[string]objectreadprobe.Spec, error)
 	CheckBindingVerificationRun(context.Context, string, string, string, ...[]VerificationRunAdmission) error
 	AdmitBindingVerificationRunStep(context.Context, string, string, string, int) (api.BindingVerificationRunStep, error)
 	SetBindingVerificationRunStatus(context.Context, string, string, string, string) error
@@ -46,6 +48,11 @@ func validateVerificationRunCreate(account, app string, in VerificationRunCreate
 	for i, step := range r.Steps {
 		if step.Owned {
 			return ErrInvalidArgument
+		}
+		if step.Plan.Type == api.BindingTypeObjectStorage && step.Plan.ProbeMode == api.ObjectStorageRestoredMode {
+			if err := validateRestoredObjectRunAdmission(r, step.Plan, in.Admissions[i].Task); err != nil {
+				return err
+			}
 		}
 		switch step.Plan.Action {
 		case "probe":
@@ -70,11 +77,49 @@ func validateVerificationRunCreate(account, app string, in VerificationRunCreate
 		default:
 			return ErrInvalidArgument
 		}
-		if step.Plan.Type == api.BindingTypeObjectStorage && step.Plan.Action == "probe" && step.Plan.ProbeMode != "read" && !r.ObjectStorageWrite {
+		if step.Plan.Type == api.BindingTypeObjectStorage && step.Plan.Action == "probe" && step.Plan.ProbeMode != "read" &&
+			step.Plan.ProbeMode != api.ObjectStorageRestoredMode && !r.ObjectStorageWrite {
 			return ErrInvalidArgument
 		}
 	}
 	return nil
+}
+
+func validateRestoredObjectRunAdmission(run api.BindingVerificationRun, plan api.BindingVerificationPlanStep, task *CreateAppTaskParams) error {
+	fingerprint, deadline, ok := api.ParseRestoredObjectPolicy(run.Policy.ObjectStorageRequirements[plan.Prefix])
+	if !ok || plan.Scope != run.Scope || plan.Binding != plan.Prefix {
+		return ErrInvalidArgument
+	}
+	if task == nil && plan.Action == "reuse" {
+		return nil
+	}
+	if task == nil || task.BindingVerification == nil || task.BindingVerification.Type != api.BindingTypeRestoredObject ||
+		task.BindingVerification.RestoredObjectFingerprint != fingerprint || task.DeploymentID != run.DeploymentID ||
+		run.ExpiresAt.After(deadline) {
+		return ErrInvalidArgument
+	}
+	return validateBindingVerificationPin(*task)
+}
+
+// Restored probe commands are frozen in private admissions. Run reports only
+// expose the binding prefix and the resource ID.
+func verificationRunRestoredObjects(r verificationRunRecord) (map[string]objectreadprobe.Spec, error) {
+	var specs map[string]objectreadprobe.Spec
+	for _, admission := range r.Admissions {
+		task := admission.Task
+		if task == nil || task.BindingVerification == nil || task.BindingVerification.Type != api.BindingTypeRestoredObject {
+			continue
+		}
+		spec, ok := objectreadprobe.Parse(task.Command, task.CommandShell)
+		if !ok || spec.Fingerprint() != task.BindingVerification.RestoredObjectFingerprint {
+			return nil, ErrConflict
+		}
+		if specs == nil {
+			specs = make(map[string]objectreadprobe.Spec)
+		}
+		specs[spec.Prefix] = spec
+	}
+	return specs, nil
 }
 func verificationRunActive(r api.BindingVerificationRun) error {
 	if r.Status != "pending" || !r.ExpiresAt.After(time.Now()) {

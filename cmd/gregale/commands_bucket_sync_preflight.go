@@ -1,0 +1,564 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"os/signal"
+	"path"
+	"slices"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/objectstorage"
+)
+
+const bucketSyncPreflightTimeout = bucketDownloadSigningRetryBudget + 30*time.Second
+
+type bucketSyncPreflightReport struct {
+	PlanSHA256  string                       `json:"plan_sha256"`
+	App         string                       `json:"app"`
+	Bucket      string                       `json:"bucket_id"`
+	AsOf        time.Time                    `json:"as_of,omitzero"`
+	Ready       bool                         `json:"ready"`
+	Entries     []bucketSyncPreflightEntry   `json:"entries"`
+	Filesystems []bucketSyncFilesystemReport `json:"filesystems,omitempty"`
+}
+
+type bucketSyncPreflightEntry struct {
+	Key        string                  `json:"key"`
+	Path       string                  `json:"path"`
+	Status     string                  `json:"status"`
+	Expected   bucketSyncRemoteObject  `json:"expected"`
+	Observed   *bucketSyncRemoteObject `json:"observed,omitempty"`
+	Detail     string                  `json:"detail,omitempty"`
+	Filesystem string                  `json:"filesystem,omitempty"`
+}
+
+type bucketSyncPreflightClient interface {
+	bucketTransferClient
+	BatchBucketObjectSyncHead(context.Context, string, string, api.ObjectSyncHeadBatchRequest) (api.ObjectSyncHeadBatch, error)
+}
+
+type bucketSyncPreflightOptions struct {
+	checkpointDir    string
+	checkDestination bool
+	publishOnly      bool
+	spaceProbe       bucketSyncSpaceProbe
+	minFreeBytes     uint64
+}
+
+func cmdBucketSyncPreflight(args []string) int {
+	if len(args) == 0 || args[0] == "" {
+		PrintUsage(osStderr, bucketSyncUsage, "bucket")
+		return 1
+	}
+	flags := newFlagSet("bucket sync preflight", flag.ContinueOnError)
+	setFlagOutput(flags, osStderr)
+	resume := flags.Bool("resume", false, "verify completed files before checking pending downloads")
+	publishOnly := flags.Bool("publish-only", false, "preview offline publication of verified staged downloads")
+	checkDestination := flags.Bool("check-destination", false, "check pending restore paths for local conflicts")
+	checkSpace := flags.Bool("check-space", false, "check destination paths and estimate available filesystem space")
+	minFree := flags.String("min-free-bytes", "", "check that this much filesystem space remains after restores")
+	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
+		PrintUsage(osStderr, bucketSyncUsage, "bucket")
+		return 1
+	}
+	plan, digest, err := readSavedBucketSyncPlan(args[0])
+	if err != nil {
+		return printErr("Could not read bucket sync plan", err)
+	}
+	if plan.Direction != "pull" {
+		return printErr("Could not check bucket sync plan", errors.New("preflight requires a saved pull plan"))
+	}
+	if *publishOnly && !*resume {
+		return printErr("Could not check bucket sync plan", errors.New("--publish-only requires --resume"))
+	}
+	options := bucketSyncPreflightOptions{checkDestination: *checkDestination, publishOnly: *publishOnly}
+	if flagWasSet(flags, "min-free-bytes") {
+		bytes, err := parseBucketSyncByteCount(*minFree)
+		if err != nil {
+			return printErr("Could not check bucket sync plan", fmt.Errorf("--min-free-bytes %w", err))
+		}
+		options.minFreeBytes = uint64(bytes)
+	}
+	if *checkSpace || options.minFreeBytes != 0 {
+		options.spaceProbe = probeBucketSyncFilesystem
+	}
+	if *resume {
+		options.checkpointDir, err = findBucketSyncCheckpoint(digest)
+		if err != nil {
+			return printErr("Could not read bucket sync checkpoint", err)
+		}
+		if options.checkpointDir == "" {
+			return printErr("Could not check bucket sync plan", errors.New("no checkpoint for this saved plan in the current Gregale state directory"))
+		}
+	}
+	var client bucketSyncPreflightClient
+	if !options.publishOnly {
+		configured, err := authedClient()
+		if err != nil {
+			return printErr("Not logged in", err)
+		}
+		if endpoint, err := validateConfigAPIBase(configured.BaseURL()); err != nil || endpoint != plan.APIBase {
+			return printErr("Could not check bucket sync plan", errors.New("saved plan belongs to a different API endpoint"))
+		}
+		client = configured
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	report, err := preflightBucketSync(ctx, client, plan, options)
+	if err != nil {
+		return printErr("Could not check bucket sync plan", err)
+	}
+	report.PlanSHA256 = digest
+	if jsonOutput {
+		if code := jsonOut(writeJSON(report)); code != 0 {
+			return code
+		}
+	} else if err := renderBucketSyncPreflight(osStdout, report); err != nil {
+		return printErr("Could not write bucket sync preflight", err)
+	}
+	if !report.Ready {
+		return 1
+	}
+	return 0
+}
+
+func preflightBucketSync(ctx context.Context, client bucketSyncPreflightClient, plan bucketSyncPlan, options bucketSyncPreflightOptions) (bucketSyncPreflightReport, error) {
+	var root, ancestor *os.Root
+	var rootInfo fs.FileInfo
+	checkSpace := options.spaceProbe != nil && !options.publishOnly
+	checkDestination := options.checkDestination || options.publishOnly || checkSpace
+	if options.checkpointDir != "" || checkDestination {
+		var err error
+		ancestor, err = openBucketSyncPullAncestor(plan.Directory)
+		if err != nil {
+			return bucketSyncPreflightReport{}, err
+		}
+		defer ancestor.Close()
+		rootInfo, err = ancestor.Stat(".")
+		if err != nil {
+			return bucketSyncPreflightReport{}, err
+		}
+		if ancestor.Name() == plan.Directory {
+			root = ancestor
+		}
+	}
+	report := bucketSyncPreflightReport{
+		App: plan.App, Bucket: plan.Bucket, AsOf: plan.AsOf, Ready: true, Entries: []bucketSyncPreflightEntry{},
+	}
+	space := bucketSyncSpaceCheck{probe: options.spaceProbe, floor: options.minFreeBytes, index: make(map[bucketSyncFilesystemKey]int)}
+	for i, entry := range plan.Entries {
+		if err := ctx.Err(); err != nil {
+			return bucketSyncPreflightReport{}, err
+		}
+		if entry.Action != "would_download" {
+			continue
+		}
+		row := bucketSyncPreflightEntry{Key: entry.Key, Path: entry.Path, Expected: *entry.Remote}
+		var saved bucketSyncEntryCheckpoint
+		if options.checkpointDir != "" {
+			saved = checkBucketSyncResumeEntry(ctx, root, bucketSyncEntryCheckpointPath(options.checkpointDir, i), entry, &row)
+		}
+		if row.Status == "" && (checkDestination || saved.PullSHA256 != "") {
+			parent, parentExists := checkBucketSyncDestination(ctx, root, entry, saved, &row)
+			if checkSpace && row.Status == "" {
+				required := row.Expected.SizeBytes
+				if parentExists && saved.PullParts != nil {
+					required -= checkBucketSyncStagedParts(ctx, client, plan, entry, parent, saved, &row)
+				}
+				probeRoot := parent
+				if root == nil {
+					probeRoot = ancestor
+				}
+				if row.Status == "" {
+					space.add(probeRoot, required, len(report.Entries))
+				}
+			}
+			if parent != nil {
+				_ = parent.Close()
+			}
+		}
+		report.Entries = append(report.Entries, row)
+	}
+	if rootInfo != nil {
+		current, err := os.Lstat(ancestor.Name())
+		if err != nil || !current.IsDir() || !os.SameFile(rootInfo, current) {
+			return bucketSyncPreflightReport{}, errors.New("restore directory changed during preflight")
+		}
+	}
+	space.finish(&report)
+	var pending []*bucketSyncPreflightEntry
+	for i := range report.Entries {
+		row := &report.Entries[i]
+		if row.Status != "" {
+			continue
+		}
+		if options.publishOnly {
+			row.Status, row.Detail = "deferred", "restore still needs a download"
+			continue
+		}
+		row.Status = "unverified"
+		pending = append(pending, row)
+	}
+
+	useSignedHead := false
+	for entries := range slices.Chunk(pending, api.MaxObjectSyncHeadBatch) {
+		if err := ctx.Err(); err != nil {
+			return bucketSyncPreflightReport{}, err
+		}
+		if !useSignedHead {
+			useSignedHead = checkBucketSyncBatch(ctx, client, plan, entries)
+		}
+		if useSignedHead {
+			for _, row := range entries {
+				if err := ctx.Err(); err != nil {
+					return bucketSyncPreflightReport{}, err
+				}
+				checkBucketSyncRemote(ctx, client, plan, row)
+			}
+		}
+	}
+	for _, row := range report.Entries {
+		report.Ready = report.Ready && (row.Status == "ready" || row.Status == "already_restored")
+	}
+	return report, ctx.Err()
+}
+
+func checkBucketSyncResumeEntry(ctx context.Context, root *os.Root, checkpoint string, entry bucketSyncEntry, row *bucketSyncPreflightEntry) bucketSyncEntryCheckpoint {
+	saved, err := loadBucketSyncEntryCheckpoint(checkpoint, entry)
+	if err != nil {
+		row.Status, row.Detail = "checkpoint_unreadable", redactErrorText(err.Error())
+		return bucketSyncEntryCheckpoint{}
+	}
+	switch saved.Result.Status {
+	case "conflict":
+		row.Status, row.Detail = "conflict", "restore checkpoint records a conflict"
+		if saved.Result.Detail != "" {
+			row.Detail = redactErrorText(saved.Result.Detail)
+		}
+	case "completed":
+		err := verifyBucketSyncRestoredFile(ctx, root, bucketSyncLocalFile{
+			Path: entry.Path, SizeBytes: entry.Remote.SizeBytes, SHA256: saved.PullSHA256,
+		})
+		switch {
+		case err == nil:
+			row.Status, row.Detail = "already_restored", "local file matches its restore checkpoint"
+		case errors.Is(err, fs.ErrNotExist):
+			row.Status, row.Detail = "local_missing", "restored file is missing"
+		case errors.Is(err, errBucketSyncSourceChanged), errors.Is(err, errBucketSyncPullDestination):
+			row.Status, row.Detail = "local_changed", "file differs from its restore checkpoint"
+		default:
+			row.Status, row.Detail = "local_unreadable", redactErrorText(err.Error())
+		}
+	}
+	return saved
+}
+
+// Return the closest existing parent for an eligible path and whether it
+// is the destination's direct parent. The caller closes it after inspection.
+func checkBucketSyncDestination(ctx context.Context, root *os.Root, entry bucketSyncEntry, saved bucketSyncEntryCheckpoint, row *bucketSyncPreflightEntry) (*os.Root, bool) {
+	if root == nil {
+		return nil, false
+	}
+	parent, err := walkBucketSyncPullDirectory(root, path.Dir(entry.Path), false)
+	switch {
+	case errors.Is(err, fs.ErrNotExist) && parent != nil:
+		// Apply can create missing directories when it publishes the file.
+		return parent, false
+	case errors.Is(err, errBucketSyncPullDestination):
+		row.Status, row.Detail = "local_conflict", redactErrorText(err.Error())
+		return nil, false
+	case err != nil:
+		row.Status, row.Detail = "local_unreadable", redactErrorText(err.Error())
+		return nil, false
+	}
+
+	name := path.Base(entry.Path)
+	info, err := parent.Lstat(name)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		if saved.PullSHA256 != "" {
+			checkBucketSyncPublishReady(ctx, root, parent, entry, saved, row)
+		}
+		return parent, true
+	case err != nil:
+		_ = parent.Close()
+		row.Status, row.Detail = "local_unreadable", redactErrorText(err.Error())
+		return nil, false
+	}
+	defer parent.Close()
+	// A completed link can survive an interruption before its checkpoint
+	// update. Apply recognizes that link through the verified staging file.
+	if saved.PullSHA256 != "" && info.Mode().Perm()&0077 == 0 && publishedBucketSyncStage(parent, saved.PullStage, name) {
+		local := bucketSyncLocalFile{Path: name, SizeBytes: entry.Remote.SizeBytes, SHA256: saved.PullSHA256}
+		if verifyBucketSyncRestoredFile(ctx, parent, local) == nil && publishedBucketSyncStage(parent, saved.PullStage, name) {
+			row.Status, row.Detail = "already_restored", "published file matches its staging checkpoint"
+			return nil, false
+		}
+	}
+	row.Status, row.Detail = "local_conflict", "restore destination is occupied"
+	return nil, false
+}
+
+func checkBucketSyncPublishReady(ctx context.Context, root, parent *os.Root, entry bucketSyncEntry, saved bucketSyncEntryCheckpoint, row *bucketSyncPreflightEntry) {
+	before, err := parent.Lstat(saved.PullStage)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		// Apply can download the pinned revision again if the stage is gone.
+		return
+	case err != nil:
+		row.Status, row.Detail = "local_unreadable", redactErrorText(err.Error())
+		return
+	case !before.Mode().IsRegular() || before.Mode().Perm()&0077 != 0:
+		row.Status, row.Detail = "local_conflict", "restore stage is not a private regular file"
+		return
+	}
+	local := bucketSyncLocalFile{Path: saved.PullStage, SizeBytes: entry.Remote.SizeBytes, SHA256: saved.PullSHA256}
+	err = verifyBucketSyncRestoredFile(ctx, parent, local)
+	switch {
+	case errors.Is(err, errBucketSyncSourceChanged), errors.Is(err, errBucketSyncPullDestination), errors.Is(err, fs.ErrNotExist):
+		row.Status, row.Detail = "local_conflict", "restore stage differs from its verified checkpoint"
+		return
+	case err != nil:
+		row.Status, row.Detail = "local_unreadable", redactErrorText(err.Error())
+		return
+	}
+	current, err := openBucketSyncPullDirectory(root, path.Dir(entry.Path), false)
+	if err != nil {
+		row.Status, row.Detail = "local_conflict", "restore stage path changed during preflight"
+		return
+	}
+	defer current.Close()
+	after, err := current.Lstat(saved.PullStage)
+	if err != nil || !os.SameFile(before, after) || before.Mode() != after.Mode() ||
+		before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
+		row.Status, row.Detail = "local_conflict", "restore stage changed during preflight"
+		return
+	}
+	if _, err := current.Lstat(path.Base(entry.Path)); !errors.Is(err, fs.ErrNotExist) {
+		row.Status, row.Detail = "local_conflict", "restore destination changed during preflight"
+		return
+	}
+	row.Status, row.Detail = "ready", "verified stage is ready to publish"
+}
+
+func checkBucketSyncStagedParts(ctx context.Context, client bucketTransferClient, plan bucketSyncPlan, entry bucketSyncEntry, parent *os.Root, saved bucketSyncEntryCheckpoint, row *bucketSyncPreflightEntry) int64 {
+	if !slices.Contains(saved.PullParts.Completed, 1) {
+		return 0
+	}
+	before, err := parent.Lstat(saved.PullStage)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0
+	}
+	if err != nil {
+		row.Status, row.Detail = "local_unreadable", redactErrorText(err.Error())
+		return 0
+	}
+	if !before.Mode().IsRegular() || before.Mode().Perm()&0077 != 0 || checkBucketDownloadLinkCount(before) != nil {
+		row.Status, row.Detail = "local_conflict", "restore stage is not a private regular file"
+		return 0
+	}
+
+	metadataCtx, cancel := context.WithTimeout(ctx, bucketSyncPreflightTimeout)
+	var progress bucketSyncFileProgress
+	download, layout, err := planBucketSyncPullParts(metadataCtx, client, bucketTransferOptions{
+		app: plan.App, bucket: plan.Bucket, key: entry.Key, versionID: entry.Remote.VersionID,
+	}, entry, &progress)
+	cancel()
+	switch {
+	case errors.Is(err, errBucketSyncPullRemote):
+		row.Status, row.Detail = "changed", errBucketSyncPullRemote.Error()
+		return 0
+	case err != nil || layout == "":
+		// Budget the full object when current part checksums are unavailable.
+		return 0
+	case !saved.PullParts.matches(layout, download):
+		row.Status, row.Detail = "changed", "multipart layout differs from the restore checkpoint"
+		return 0
+	}
+	stage, err := openBucketSyncRetainedStage(parent, saved.PullStage, before, os.O_RDONLY)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0
+	}
+	if errors.Is(err, errBucketSyncPullDestination) {
+		row.Status, row.Detail = "local_conflict", "restore stage changed during preflight"
+		return 0
+	}
+	if err != nil {
+		row.Status, row.Detail = "local_unreadable", redactErrorText(err.Error())
+		return 0
+	}
+	defer stage.Close()
+
+	confirmed, err := verifyBucketSyncPullParts(ctx, stage, download, slices.Clone(saved.PullParts.Completed), &progress)
+	if err != nil {
+		row.Status, row.Detail = "local_unreadable", redactErrorText(err.Error())
+		return 0
+	}
+	after, err := parent.Lstat(saved.PullStage)
+	if err != nil || !os.SameFile(before, after) || before.Size() != after.Size() ||
+		!before.ModTime().Equal(after.ModTime()) || before.Mode() != after.Mode() || checkBucketDownloadLinkCount(after) != nil {
+		row.Status, row.Detail = "local_conflict", "restore stage changed during preflight"
+		return 0
+	}
+	return confirmed
+}
+
+// checkBucketSyncBatch requests fallback only for servers without the route or
+// buckets that explicitly require gateway reads.
+func checkBucketSyncBatch(ctx context.Context, client bucketSyncPreflightClient, plan bucketSyncPlan, entries []*bucketSyncPreflightEntry) bool {
+	request := api.ObjectSyncHeadBatchRequest{Entries: make([]api.ObjectSyncHeadTarget, len(entries))}
+	for i, entry := range entries {
+		request.Entries[i] = api.ObjectSyncHeadTarget{Key: entry.Key, VersionID: entry.Expected.VersionID}
+	}
+	response, err := client.BatchBucketObjectSyncHead(ctx, plan.App, plan.Bucket, request)
+	if err != nil {
+		var problem *api.APIError
+		errors.As(err, &problem)
+		if routeNotOffered(err) || problem != nil && problem.Problem.Status == http.StatusNotImplemented &&
+			problem.Problem.Code == "object_storage_unsupported" {
+			return true
+		}
+		detail := "could not obtain batch metadata"
+		if problem != nil && problem.Problem.Status != 0 {
+			detail = fmt.Sprintf("batch metadata request returned HTTP %d", problem.Problem.Status)
+		}
+		for _, row := range entries {
+			row.Detail = detail
+		}
+		return false
+	}
+	if !slices.EqualFunc(request.Entries, response.Entries, func(want api.ObjectSyncHeadTarget, got api.ObjectSyncHeadResult) bool {
+		return want == got.ObjectSyncHeadTarget
+	}) {
+		for _, row := range entries {
+			row.Detail = "batch metadata response did not match the requested entries"
+		}
+		return false
+	}
+	for i, result := range response.Entries {
+		row := entries[i]
+		switch {
+		case result.Status == api.ObjectSyncHeadMissing && result.SizeBytes == nil && result.ETag == "":
+			row.Status, row.Detail = "missing", "planned object revision is unavailable"
+		case result.Status == api.ObjectSyncHeadObserved && result.SizeBytes != nil && *result.SizeBytes >= 0 && objectstorage.ValidExactETag(result.ETag):
+			compareBucketSyncRemote(row, &bucketSyncRemoteObject{
+				ETag: result.ETag, SizeBytes: *result.SizeBytes, VersionID: result.VersionID,
+			})
+		default:
+			row.Detail = "batch metadata could not verify the revision"
+		}
+	}
+	return false
+}
+
+func checkBucketSyncRemote(ctx context.Context, client bucketTransferClient, plan bucketSyncPlan, row *bucketSyncPreflightEntry) {
+	ctx, cancel := context.WithTimeout(ctx, bucketSyncPreflightTimeout)
+	defer cancel()
+	response, err := openBucketDownloadHead(ctx, client, bucketTransferOptions{
+		app: plan.App, bucket: plan.Bucket, key: row.Key, versionID: row.Expected.VersionID,
+	})
+	if err != nil {
+		var remote *api.APIError
+		if errors.As(err, &remote) && remote.Problem.Status == http.StatusNotFound && remote.Problem.Code == "object_storage_not_found" {
+			row.Status, row.Detail = "missing", "planned object revision is unavailable"
+		} else if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			row.Detail = "metadata request timed out"
+		} else if remote != nil && remote.Problem.Status != 0 {
+			row.Detail = fmt.Sprintf("signing the metadata request returned HTTP %d", remote.Problem.Status)
+		} else {
+			row.Detail = "could not obtain remote metadata"
+		}
+		return
+	}
+	defer func() { _ = response.Body.Close() }()
+
+	markers := response.Header.Values("X-Amz-Delete-Marker")
+	deleteMarker := len(markers) == 1 && markers[0] == "true"
+	switch {
+	case response.StatusCode == http.StatusNotFound,
+		response.StatusCode == http.StatusMethodNotAllowed && deleteMarker:
+		row.Status, row.Detail = "missing", "planned object revision is unavailable"
+		return
+	case response.StatusCode != http.StatusOK:
+		row.Detail = fmt.Sprintf("metadata request returned HTTP %d", response.StatusCode)
+		return
+	case len(markers) > 0 && (len(markers) != 1 || markers[0] != "false"):
+		row.Detail = "metadata response has an unexpected delete marker header"
+		return
+	}
+
+	etag, err := bucketTransferETag(response)
+	if err != nil || !objectstorage.ValidExactETag(etag) {
+		row.Detail = "metadata response lacks a strong ETag"
+		return
+	}
+	if response.ContentLength < 0 {
+		row.Detail = "metadata response lacks an object size"
+		return
+	}
+	observed := &bucketSyncRemoteObject{ETag: etag, SizeBytes: response.ContentLength}
+	if row.Expected.VersionID != "" {
+		observed.VersionID, err = bucketTransferVersion(response, "")
+		if err != nil || observed.VersionID == "" {
+			row.Detail = "metadata response lacks a valid version acknowledgment"
+			return
+		}
+	}
+	compareBucketSyncRemote(row, observed)
+}
+
+func compareBucketSyncRemote(row *bucketSyncPreflightEntry, observed *bucketSyncRemoteObject) {
+	row.Observed = observed
+	switch {
+	case observed.VersionID != row.Expected.VersionID:
+		row.Status, row.Detail = "changed", "version ID differs from the plan"
+	case observed.ETag != row.Expected.ETag:
+		row.Status, row.Detail = "changed", "ETag differs from the plan"
+	case observed.SizeBytes != row.Expected.SizeBytes:
+		row.Status, row.Detail = "changed", "size differs from the plan"
+	default:
+		row.Status = "ready"
+	}
+}
+
+func renderBucketSyncPreflight(w io.Writer, report bucketSyncPreflightReport) error {
+	if len(report.Entries) == 0 {
+		if _, err := fmt.Fprintln(w, "No planned downloads to check."); err != nil {
+			return err
+		}
+	} else {
+		table := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+		_, _ = fmt.Fprintln(table, "STATUS\tKEY\tPATH\tDETAIL")
+		for _, entry := range report.Entries {
+			_, _ = fmt.Fprintf(table, "%s\t%q\t%q\t%s\n", entry.Status, entry.Key, entry.Path, entry.Detail)
+		}
+		if err := table.Flush(); err != nil {
+			return err
+		}
+	}
+	for _, filesystem := range report.Filesystems {
+		available := "available space unknown"
+		if filesystem.AvailableBytes != nil {
+			available = fmt.Sprintf("%d bytes available", *filesystem.AvailableBytes)
+		}
+		if filesystem.MinFreeBytes != 0 {
+			available += fmt.Sprintf(", %d-byte free-space floor", filesystem.MinFreeBytes)
+		}
+		if _, err := fmt.Fprintf(w, "Filesystem at %q  %s  %d bytes required, %s\n",
+			filesystem.Directory, filesystem.Status, filesystem.RequiredBytes, available); err != nil {
+			return err
+		}
+	}
+	_, err := fmt.Fprintf(w, "Plan SHA-256 %s\n", report.PlanSHA256)
+	return err
+}

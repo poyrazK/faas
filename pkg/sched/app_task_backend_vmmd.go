@@ -8,6 +8,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/apptaskproto"
 	"github.com/onebox-faas/faas/pkg/dataapiinspectioncommand"
+	"github.com/onebox-faas/faas/pkg/objectreadprobe"
 	"github.com/onebox-faas/faas/pkg/rehearsalcommand"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/wire"
@@ -147,6 +148,9 @@ func (s *routedVmmdAppTaskSession) Execute(ctx context.Context, request AppTaskE
 	}
 	if dataapiinspectioncommand.IsCommand(wireReq.Command) {
 		wireReq.Version = apptaskproto.DataAPIInspectionVersion
+	}
+	if objectreadprobe.IsCommand(wireReq.Command) {
+		wireReq.Version = apptaskproto.ObjectStorageReadVersion
 	}
 	if err := wireReq.Validate(); err != nil {
 		return AppTaskOutcome{}, err

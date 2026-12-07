@@ -11693,6 +11693,33 @@ type SweepStuckBuildsResponse struct {
 	ThresholdISO  string `json:"threshold_iso"`
 }
 
+// OperatorMultipartRecoveryItem projects a durable recovery row by Gregale IDs.
+type OperatorMultipartRecoveryItem struct {
+	UploadID      string     `json:"upload_id"`
+	AccountID     string     `json:"account_id"`
+	AppID         string     `json:"app_id"`
+	BucketID      string     `json:"bucket_id"`
+	Operation     string     `json:"operation"`
+	FirstFailedAt *time.Time `json:"first_failed_at,omitempty"`
+	LastErrorCode string     `json:"last_error_code,omitempty"`
+	RetryAt       time.Time  `json:"retry_at"`
+	LeaseActive   bool       `json:"lease_active"`
+}
+
+type OperatorMultipartRecoveryResponse struct {
+	BackendID      string                          `json:"backend_id"`
+	Items          []OperatorMultipartRecoveryItem `json:"items"`
+	NextOffset     *int                            `json:"next_offset,omitempty"`
+	CooldownUntil  *time.Time                      `json:"cooldown_until,omitempty"`
+	CooldownReason string                          `json:"cooldown_reason,omitempty"`
+}
+
+type OperatorMultipartRetryResponse struct {
+	BackendID string    `json:"backend_id"`
+	UploadID  string    `json:"upload_id"`
+	RetryAt   time.Time `json:"retry_at"`
+}
+
 // GithubRecoveryStatusResponse is the operator-safe projection of githubd's
 // durable recovery queues. Webhook payloads and installation credentials are
 // intentionally absent.

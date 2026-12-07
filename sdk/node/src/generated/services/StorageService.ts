@@ -27,6 +27,12 @@ import type { ObjectBucketVersioningRequest } from '../models/ObjectBucketVersio
 import type { ObjectCapacityReconciliation } from '../models/ObjectCapacityReconciliation.js';
 import type { ObjectDeletion } from '../models/ObjectDeletion.js';
 import type { ObjectDeletionRequest } from '../models/ObjectDeletionRequest.js';
+import type { ObjectDownloadPartBatch } from '../models/ObjectDownloadPartBatch.js';
+import type { ObjectDownloadPartBatchRelease } from '../models/ObjectDownloadPartBatchRelease.js';
+import type { ObjectDownloadPartBatchReleaseRequest } from '../models/ObjectDownloadPartBatchReleaseRequest.js';
+import type { ObjectDownloadPartBatchRequest } from '../models/ObjectDownloadPartBatchRequest.js';
+import type { ObjectDownloadPlan } from '../models/ObjectDownloadPlan.js';
+import type { ObjectDownloadPlanRequest } from '../models/ObjectDownloadPlanRequest.js';
 import type { ObjectEncryptionCapabilities } from '../models/ObjectEncryptionCapabilities.js';
 import type { ObjectLifecycleDeletionList } from '../models/ObjectLifecycleDeletionList.js';
 import type { ObjectLifecyclePreview } from '../models/ObjectLifecyclePreview.js';
@@ -2319,11 +2325,129 @@ export class StorageService {
     });
   }
   /**
+   * Plan a verified parallel multipart download
+   * Requires storage:read or admin and a matching bucket grant. Fetches
+   * the verified layout for the current object or an immutable version.
+   * Use the part proofs with the batch signing endpoint or with individual
+   * authenticated signed-url requests. The response grants no direct access
+   * to object bytes. Part proofs expire after ten minutes.
+   *
+   * @returns ObjectDownloadPlan Verified multipart download plan
+   * @returns Problem Invalid request, access denied, selected revision unavailable, or backend unsupported
+   * @throws ApiError
+   */
+  public static planBucketObjectDownload({
+    slug,
+    bucket,
+    requestBody,
+  }: {
+    /**
+     * App authorizing the object read.
+     */
+    slug: string,
+    /**
+     * Identifier of the bucket containing the object.
+     */
+    bucket: string,
+    requestBody: ObjectDownloadPlanRequest,
+  }): CancelablePromise<ObjectDownloadPlan | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/buckets/{bucket}/download-plan',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Sign a batch of verified download parts
+   * Requires storage:read or admin and a matching bucket grant. Provide
+   * the plan's ETag for the current object or its public immutable version
+   * ID. All proofs must match the selected revision and their part numbers.
+   * Each URL admits one stream. If fewer slots are available than parts
+   * requested, the response contains the issued prefix in request order.
+   * After downloading those parts, request the unissued parts.
+   * If the plan advertises batch recovery, reuse the same private
+   * recovery token and request body after a lost response. Recovery
+   * returns the original unclaimed URLs within their original lifetime.
+   *
+   * @returns ObjectDownloadPartBatch Single-use URLs for a nonempty prefix of the requested parts
+   * @returns Problem Invalid request or proof, access denied, no URL slots, selected revision unavailable, or backend unsupported
+   * @throws ApiError
+   */
+  public static signPlannedBucketObjectParts({
+    slug,
+    bucket,
+    requestBody,
+  }: {
+    /**
+     * App authorizing the object read.
+     */
+    slug: string,
+    /**
+     * Identifier of the bucket containing the object.
+     */
+    bucket: string,
+    requestBody: ObjectDownloadPartBatchRequest,
+  }): CancelablePromise<ObjectDownloadPartBatch | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/buckets/{bucket}/download-plan/parts',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Release unused download URLs from a batch
+   * Requires the authenticated caller and bucket used to sign the batch.
+   * Releases unclaimed URLs identified by the private recovery token.
+   * Claimed streams can finish. A release also prevents a pending signing
+   * request for the token from reserving grants. Repeating the call returns
+   * zero newly released grants.
+   *
+   * @returns ObjectDownloadPartBatchRelease Number of unused grants released by this call
+   * @returns Problem Invalid request, access denied, or bucket unavailable
+   * @throws ApiError
+   */
+  public static releasePlannedBucketObjectParts({
+    slug,
+    bucket,
+    requestBody,
+  }: {
+    /**
+     * App authorizing the object read.
+     */
+    slug: string,
+    /**
+     * Identifier of the bucket containing the object.
+     */
+    bucket: string,
+    requestBody: ObjectDownloadPartBatchReleaseRequest,
+  }): CancelablePromise<ObjectDownloadPartBatchRelease | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/buckets/{bucket}/download-plan/parts/release',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
    * Issue a short-lived direct upload or download URL
    * GET requires storage:read or admin; PUT requires storage:write or admin.
    * Non-admin keys also require a matching per-bucket grant.
    * PUT must declare size_bytes, enforced by signed length (or an empty-body
-   * digest for zero bytes). These reusable bearer URLs expire within 15
+   * digest for zero bytes). These bearer URLs expire within 15
    * minutes and are not retained by the API idempotency cache. Send only
    * returned headers to the URL, never Gregale credentials. In browsers,
    * Content-Length is set by fetch from the File body, not manually.
@@ -2336,6 +2460,7 @@ export class StorageService {
     slug,
     bucket,
     requestBody,
+    xGregaleDownloadPartProof,
   }: {
     /**
      * App authorizing the requested object capability.
@@ -2346,6 +2471,10 @@ export class StorageService {
      */
     bucket: string,
     requestBody: ObjectSignRequest,
+    /**
+     * Verified plan proof for a single-use URL bound to an exact part and revision.
+     */
+    xGregaleDownloadPartProof?: string,
   }): CancelablePromise<ObjectSignedRequest | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
@@ -2353,6 +2482,9 @@ export class StorageService {
       path: {
         'slug': slug,
         'bucket': bucket,
+      },
+      headers: {
+        'X-Gregale-Download-Part-Proof': xGregaleDownloadPartProof,
       },
       body: requestBody,
       mediaType: 'application/json',

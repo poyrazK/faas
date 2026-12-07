@@ -13,6 +13,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/onebox-faas/faas/migrations"
+	"github.com/onebox-faas/faas/pkg/objectmultipart"
+	"github.com/onebox-faas/faas/pkg/objectrecovery"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -89,6 +91,66 @@ func TestPgObjectMultipartInitiationGuardsRollbackAndRestart(t *testing.T) {
 	}
 	if err := restarted.ActivateObjectMultipartUpload(ctx, u.ID, u.LeaseToken, d.ProviderUploadID); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPgObjectMultipartInitiationRecoversWithCurrentLease(t *testing.T) {
+	st, pool, ctx := pgStoreWithPool(t)
+	b, _ := seedAccounting(t, st)
+	u, err := st.ReserveObjectMultipartUpload(ctx, state.ObjectMultipartUpload{
+		ID: uuid.NewString(), AccountID: b.AccountID, AppID: b.AppID, BucketID: b.ID, Key: "original", ExpiresAt: time.Now().Add(time.Hour),
+	}, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, err := st.ClaimObjectMultipartUpload(ctx, b.AccountID, b.AppID, b.ID, u.ID, "first", state.ObjectMultipartInitiating, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DispatchObjectMultipartInitiation(ctx, original); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE object_storage_multipart_uploads SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	replacement := state.NewPgStore(pool)
+	current, err := replacement.ClaimObjectMultipartUpload(ctx, b.AccountID, b.AppID, b.ID, u.ID, "replacement", state.ObjectMultipartInitiating, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof := objectrecovery.MultipartInitiationProof{
+		Version: 1, MultipartInitiation: objectrecovery.MultipartInitiation{ReceiptID: u.ID, Bucket: b.PhysicalName, Key: u.Key},
+		UploadID: objectmultipart.NativeUploadID(u.ID), Generation: uuid.NewString(), Status: objectrecovery.MultipartInitiationExpired,
+	}
+	if err := st.ObserveRecoveredObjectMultipartInitiation(ctx, original, proof); !errors.Is(err, state.ErrConflict) {
+		t.Fatal("superseded lease recorded proof", err)
+	}
+	wrong := proof
+	wrong.Key = "other"
+	if err := replacement.ObserveRecoveredObjectMultipartInitiation(ctx, current, wrong); !errors.Is(err, state.ErrConflict) {
+		t.Fatal("wrong key recorded proof", err)
+	}
+	wrong = proof
+	wrong.UploadID = objectmultipart.NativeUploadID(uuid.NewString())
+	if err := replacement.ObserveRecoveredObjectMultipartInitiation(ctx, current, wrong); !errors.Is(err, state.ErrConflict) {
+		t.Fatal("wrong receipt's native ID recorded proof", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE object_multipart_initiation_dispatches SET provider_upload_id=$2,recovery_token=$3 WHERE multipart_upload_id=$1`, u.ID, proof.UploadID, original.LeaseToken); err == nil {
+		t.Fatal("database accepted a superseded recovery lease")
+	}
+	if err := replacement.ObserveRecoveredObjectMultipartInitiation(ctx, current, proof); err != nil {
+		t.Fatal(err)
+	}
+	d, err := replacement.ReadObjectMultipartInitiation(ctx, current)
+	if err != nil || !d.Dispatched || d.DispatchToken != original.LeaseToken || d.ProviderUploadID != proof.UploadID {
+		t.Fatal("proof changed original dispatch evidence", d, err)
+	}
+	if err := replacement.ActivateObjectMultipartUpload(ctx, u.ID, current.LeaseToken, proof.UploadID); err != nil {
+		t.Fatal(err)
+	}
+	got, err := replacement.GetObjectMultipartUpload(ctx, b.AccountID, b.AppID, b.ID, u.ID)
+	if err != nil || got.State != state.ObjectMultipartActive || got.ProviderUploadID != proof.UploadID || got.ExpiresAt.After(time.Now()) {
+		t.Fatal("recovered record did not preserve the node expiry", got, err)
 	}
 }
 

@@ -6041,6 +6041,9 @@
       "parent": "object-storage",
       "routes": [
         "/dashboard/apps/{}/storage/signed-url",
+        "/v1/apps/{}/buckets/{}/download-plan",
+        "/v1/apps/{}/buckets/{}/download-plan/parts",
+        "/v1/apps/{}/buckets/{}/download-plan/parts/release",
         "/v1/apps/{}/buckets/{}/signed-url",
         "/v1/apps/{}/upload-routes",
         "/v1/orgs/{}/apps/{}/buckets/{}/signed-url"

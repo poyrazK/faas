@@ -15,6 +15,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/objectchecksum"
 	"github.com/onebox-faas/faas/pkg/objectmultipart"
+	"github.com/onebox-faas/faas/pkg/objectrecovery"
 )
 
 const MultipartMetadataHeader = "X-Amz-Meta-Gregale-Upload-Id"
@@ -35,21 +36,22 @@ type MultipartOptions struct {
 }
 
 type MultipartUpload struct {
-	Version    int                       `json:"version"`
-	ID         string                    `json:"id"`
-	ReceiptID  string                    `json:"receipt_id"`
-	Bucket     string                    `json:"bucket"`
-	Generation string                    `json:"generation"`
-	Key        string                    `json:"key"`
-	Status     string                    `json:"status"`
-	CreatedAt  time.Time                 `json:"created_at"`
-	ExpiresAt  time.Time                 `json:"expires_at"`
-	Headers    http.Header               `json:"headers"`
-	Checksum   objectchecksum.Policy     `json:"checksum"`
-	MaxBytes   int64                     `json:"max_bytes"`
-	Completion *objectmultipart.Manifest `json:"completion,omitempty"`
-	Seal       string                    `json:"seal"`
-	SettledAt  *time.Time                `json:"settled_at,omitempty"`
+	Version               int                       `json:"version"`
+	ID                    string                    `json:"id"`
+	ReceiptID             string                    `json:"receipt_id"`
+	Bucket                string                    `json:"bucket"`
+	Generation            string                    `json:"generation"`
+	Key                   string                    `json:"key"`
+	Status                string                    `json:"status"`
+	CreatedAt             time.Time                 `json:"created_at"`
+	ExpiresAt             time.Time                 `json:"expires_at"`
+	Headers               http.Header               `json:"headers"`
+	Checksum              objectchecksum.Policy     `json:"checksum"`
+	MaxBytes              int64                     `json:"max_bytes"`
+	Completion            *objectmultipart.Manifest `json:"completion,omitempty"`
+	Seal                  string                    `json:"seal"`
+	SettledAt             *time.Time                `json:"settled_at,omitempty"`
+	CancelledPartAttempts map[string]int32          `json:"cancelled_part_attempts,omitempty"`
 }
 
 func (s *Store) multipartPath(id string) string { return filepath.Join(s.root, "multipart", id) }
@@ -71,7 +73,7 @@ func (s *Store) readMultipart(id string) (MultipartUpload, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return u, ErrNoUpload
 	}
-	if err != nil || u.Version != 1 || u.ID != id || !validReceiptID(u.ReceiptID) || objectmultipart.NativeUploadID(u.ReceiptID) != id || !ValidBucket(u.Bucket) || !validReceiptID(u.Generation) || !validKey(u.Key) || u.CreatedAt.IsZero() || !u.ExpiresAt.After(u.CreatedAt) || !u.Checksum.Valid() || u.MaxBytes < 1 || u.MaxBytes > api.MaxObjectUploadBytes || u.Headers.Get(MultipartMetadataHeader) != u.ReceiptID || u.Seal != sealMultipart(u).Seal || !validMultipartSettlement(u) {
+	if err != nil || u.Version != 1 || u.ID != id || !validReceiptID(u.ReceiptID) || objectmultipart.NativeUploadID(u.ReceiptID) != id || !ValidBucket(u.Bucket) || !validReceiptID(u.Generation) || !validKey(u.Key) || u.CreatedAt.IsZero() || !u.ExpiresAt.After(u.CreatedAt) || !u.Checksum.Valid() || u.MaxBytes < 1 || u.MaxBytes > api.MaxObjectUploadBytes || u.Headers.Get(MultipartMetadataHeader) != u.ReceiptID || u.Seal != sealMultipart(u).Seal || !validMultipartSettlement(u) || !validCancelledPartAttempts(u) {
 		return u, ErrCorrupt
 	}
 	switch u.Status {
@@ -90,6 +92,10 @@ func (s *Store) readMultipart(id string) (MultipartUpload, error) {
 }
 
 func (s *Store) writeMultipart(u MultipartUpload) error {
+	if u.Status != multipartActive {
+		// A frozen or terminal upload already rejects all part publications.
+		u.CancelledPartAttempts = nil
+	}
 	_, err := s.writeRecord(filepath.Join(s.multipartPath(u.ID), "session.json"), sealMultipart(u))
 	return err
 }
@@ -123,7 +129,49 @@ func (s *Store) MultipartInfo(bucket, key, id string) (MultipartUpload, error) {
 	return s.upload(bucket, key, id)
 }
 
+// ProveMultipartInitiation reads the receipt-bound session and its bucket at a
+// single catalog position, including sessions whose write deadline has passed.
+func (s *Store) ProveMultipartInitiation(request objectrecovery.MultipartInitiation) (objectrecovery.MultipartInitiationProof, ReplicaCommit, error) {
+	s.life.RLock()
+	defer s.life.RUnlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var proof objectrecovery.MultipartInitiationProof
+	if err := s.servingError(); err != nil {
+		return proof, ReplicaCommit{}, err
+	}
+	// A failed local record publication invalidates the catalog index even
+	// when the renamed file is visible to readers.
+	if err := s.requireCatalogIndex(); err != nil {
+		return proof, ReplicaCommit{}, err
+	}
+	if !validReceiptID(request.ReceiptID) || !ValidBucket(request.Bucket) || !validKey(request.Key) {
+		return proof, ReplicaCommit{}, ErrInvalid
+	}
+	u, err := s.upload(request.Bucket, request.Key, objectmultipart.NativeUploadID(request.ReceiptID))
+	if err != nil {
+		return proof, ReplicaCommit{}, err
+	}
+	if u.ReceiptID != request.ReceiptID || u.Status != multipartActive && u.Status != multipartExpired {
+		return proof, ReplicaCommit{}, ErrNoUpload
+	}
+	proof, snapshot := s.multipartInitiationProofLocked(request, u)
+	return proof, snapshot, nil
+}
+
 func (s *Store) CreateMultipart(bucket, key string, options MultipartOptions) (MultipartUpload, error) {
+	return s.createMultipart(bucket, key, options, nil)
+}
+
+// CreateMultipartWithReplicaCommit returns the position of the new session
+// record in replica mode. A replay of an existing session returns a zero commit.
+func (s *Store) CreateMultipartWithReplicaCommit(bucket, key string, options MultipartOptions) (MultipartUpload, ReplicaCommit, error) {
+	var commit ReplicaCommit
+	upload, err := s.createMultipart(bucket, key, options, &commit)
+	return upload, commit, err
+}
+
+func (s *Store) createMultipart(bucket, key string, options MultipartOptions, commit *ReplicaCommit) (MultipartUpload, error) {
 	s.life.RLock()
 	defer s.life.RUnlock()
 	s.mu.Lock()
@@ -211,8 +259,15 @@ func (s *Store) CreateMultipart(bucket, key string, options MultipartOptions) (M
 	if err = syncDirectory(filepath.Dir(s.multipartPath(id))); err != nil {
 		return MultipartUpload{}, err
 	}
+	var before int64
+	if commit != nil && s.replication != nil {
+		before = s.replication.AppliedSequence
+	}
 	if err = s.writeMultipart(u); err != nil {
 		return MultipartUpload{}, err
+	}
+	if commit != nil {
+		*commit = s.replicaCommitSinceLocked(before)
 	}
 	return u, nil
 }
@@ -222,6 +277,19 @@ func (s *Store) activeMultipartCount(bucket, generation string) (int, error) {
 }
 
 func (s *Store) AbortMultipart(bucket, key, id string) error {
+	return s.abortMultipart(bucket, key, id, nil)
+}
+
+// AbortMultipartWithReplicaCommit returns the final position of an abort or
+// outstanding part cleanup recorded by this call in replica mode. An abort
+// with no new journal record returns a zero commit.
+func (s *Store) AbortMultipartWithReplicaCommit(bucket, key, id string) (ReplicaCommit, error) {
+	var commit ReplicaCommit
+	err := s.abortMultipart(bucket, key, id, &commit)
+	return commit, err
+}
+
+func (s *Store) abortMultipart(bucket, key, id string, commit *ReplicaCommit) error {
 	s.life.RLock()
 	defer s.life.RUnlock()
 	s.mu.Lock()
@@ -244,14 +312,23 @@ func (s *Store) AbortMultipart(bucket, key, id string) error {
 	} else if terminal {
 		return ErrNoUpload
 	}
-	if u.Status == multipartAborted || u.Status == multipartExpired {
-		return s.cleanMultipartParts(u.ID)
+	var before int64
+	if commit != nil && s.replication != nil {
+		before = s.replication.AppliedSequence
 	}
-	u.Status = multipartAborted
-	if err = s.writeMultipart(u); err != nil {
+	if u.Status != multipartAborted && u.Status != multipartExpired {
+		u.Status = multipartAborted
+		if err = s.writeMultipart(u); err != nil {
+			return err
+		}
+	}
+	if err = s.cleanMultipartParts(u.ID); err != nil {
 		return err
 	}
-	return s.cleanMultipartParts(u.ID)
+	if commit != nil {
+		*commit = s.replicaCommitSinceLocked(before)
+	}
+	return nil
 }
 
 func (s *Store) cleanMultipartParts(id string) error {

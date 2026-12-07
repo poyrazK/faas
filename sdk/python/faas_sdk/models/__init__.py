@@ -560,6 +560,9 @@ from .create_app_webhook_request_delivery_format import CreateAppWebhookRequestD
 from .create_app_webhook_request_event_filter_item import CreateAppWebhookRequestEventFilterItem
 from .create_app_webhook_request_retry_policy import CreateAppWebhookRequestRetryPolicy
 from .create_binding_verification_run_request import CreateBindingVerificationRunRequest
+from .create_binding_verification_run_request_object_storage_probes import (
+    CreateBindingVerificationRunRequestObjectStorageProbes,
+)
 from .create_binding_verification_run_request_service_targets import CreateBindingVerificationRunRequestServiceTargets
 from .create_cors_preset_request import CreateCorsPresetRequest
 from .create_cron_request import CreateCronRequest
@@ -1624,7 +1627,16 @@ from .object_deletion import ObjectDeletion
 from .object_deletion_last_error_code import ObjectDeletionLastErrorCode
 from .object_deletion_request import ObjectDeletionRequest
 from .object_deletion_state import ObjectDeletionState
+from .object_download_part_batch import ObjectDownloadPartBatch
+from .object_download_part_batch_release import ObjectDownloadPartBatchRelease
+from .object_download_part_batch_release_request import ObjectDownloadPartBatchReleaseRequest
+from .object_download_part_batch_request import ObjectDownloadPartBatchRequest
+from .object_download_part_proof import ObjectDownloadPartProof
+from .object_download_part_resume_range import ObjectDownloadPartResumeRange
+from .object_download_plan import ObjectDownloadPlan
+from .object_download_plan_request import ObjectDownloadPlanRequest
 from .object_download_resume_range import ObjectDownloadResumeRange
+from .object_download_signed_part import ObjectDownloadSignedPart
 from .object_encryption import ObjectEncryption
 from .object_encryption_algorithm import ObjectEncryptionAlgorithm
 from .object_multipart_completed_part import ObjectMultipartCompletedPart
@@ -2692,6 +2704,7 @@ from .restore_deleted_app_body import RestoreDeletedAppBody
 from .restore_managed_postgres_database_request import RestoreManagedPostgresDatabaseRequest
 from .restore_mcp_readiness_policy_request import RestoreMCPReadinessPolicyRequest
 from .restore_stored_workflow_revision_request import RestoreStoredWorkflowRevisionRequest
+from .restored_object_probe import RestoredObjectProbe
 from .resume_stored_workflow_failure_pause_request import ResumeStoredWorkflowFailurePauseRequest
 from .resume_workflow_run_request import ResumeWorkflowRunRequest
 from .retire_stored_workflow_live_baseline_request import RetireStoredWorkflowLiveBaselineRequest
@@ -2700,6 +2713,9 @@ from .retry_deployment_request import RetryDeploymentRequest
 from .retry_deployment_request_from_stage import RetryDeploymentRequestFromStage
 from .retry_policy_dto import RetryPolicyDTO
 from .review_binding_verification_request import ReviewBindingVerificationRequest
+from .review_binding_verification_request_object_storage_probes import (
+    ReviewBindingVerificationRequestObjectStorageProbes,
+)
 from .review_binding_verification_request_service_targets import ReviewBindingVerificationRequestServiceTargets
 from .rollback_cache_status import RollbackCacheStatus
 from .rollback_cache_status_first_hit_state import RollbackCacheStatusFirstHitState
@@ -2902,6 +2918,9 @@ from .session_list_response import SessionListResponse
 from .sessions_revoke_all_response import SessionsRevokeAllResponse
 from .set_account_egress_allowlist_extra_request import SetAccountEgressAllowlistExtraRequest
 from .set_binding_release_policy_request import SetBindingReleasePolicyRequest
+from .set_binding_release_policy_request_environment_object_storage_probes import (
+    SetBindingReleasePolicyRequestEnvironmentObjectStorageProbes,
+)
 from .set_binding_release_policy_request_mode import SetBindingReleasePolicyRequestMode
 from .set_custom_domain_hosts_request import SetCustomDomainHostsRequest
 from .set_deployment_alias_request import SetDeploymentAliasRequest
@@ -3994,6 +4013,7 @@ __all__ = (
     "CreateAppWebhookRequestEventFilterItem",
     "CreateAppWebhookRequestRetryPolicy",
     "CreateBindingVerificationRunRequest",
+    "CreateBindingVerificationRunRequestObjectStorageProbes",
     "CreateBindingVerificationRunRequestServiceTargets",
     "CreateCorsPresetRequest",
     "CreateCronRequest",
@@ -5018,7 +5038,16 @@ __all__ = (
     "ObjectDeletionLastErrorCode",
     "ObjectDeletionRequest",
     "ObjectDeletionState",
+    "ObjectDownloadPartBatch",
+    "ObjectDownloadPartBatchRelease",
+    "ObjectDownloadPartBatchReleaseRequest",
+    "ObjectDownloadPartBatchRequest",
+    "ObjectDownloadPartProof",
+    "ObjectDownloadPartResumeRange",
+    "ObjectDownloadPlan",
+    "ObjectDownloadPlanRequest",
     "ObjectDownloadResumeRange",
+    "ObjectDownloadSignedPart",
     "ObjectEncryption",
     "ObjectEncryptionAlgorithm",
     "ObjectMultipartCompletedPart",
@@ -5959,6 +5988,7 @@ __all__ = (
     "ResourceProfile",
     "RestoreAppBody",
     "RestoreDeletedAppBody",
+    "RestoredObjectProbe",
     "RestoreManagedPostgresDatabaseRequest",
     "RestoreMCPReadinessPolicyRequest",
     "RestoreStoredWorkflowRevisionRequest",
@@ -5970,6 +6000,7 @@ __all__ = (
     "RetryDeploymentRequestFromStage",
     "RetryPolicyDTO",
     "ReviewBindingVerificationRequest",
+    "ReviewBindingVerificationRequestObjectStorageProbes",
     "ReviewBindingVerificationRequestServiceTargets",
     "RollbackCacheStatus",
     "RollbackCacheStatusFirstHitState",
@@ -6166,6 +6197,7 @@ __all__ = (
     "SessionsRevokeAllResponse",
     "SetAccountEgressAllowlistExtraRequest",
     "SetBindingReleasePolicyRequest",
+    "SetBindingReleasePolicyRequestEnvironmentObjectStorageProbes",
     "SetBindingReleasePolicyRequestMode",
     "SetCustomDomainHostsRequest",
     "SetDeploymentAliasRequest",

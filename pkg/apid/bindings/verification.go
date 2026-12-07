@@ -2,7 +2,9 @@ package bindings
 
 import (
 	"encoding/json"
+
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/objectreadprobe"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -12,6 +14,10 @@ func NormalizeVerification(task state.BindingVerificationTask) *api.BindingVerif
 	if task.Pin.ManagedService != nil {
 		spec := *task.Pin.ManagedService
 		result.ManagedService = &spec
+	}
+	if task.Pin.Type == api.BindingTypeRestoredObject {
+		result.ObjectStorageMode = api.ObjectStorageRestoredMode
+		result.RestoredObjectFingerprint = task.Pin.RestoredObjectFingerprint
 	}
 	if !state.AppTaskStatus(task.Status).Terminal() {
 		result.Reason = "probe_pending"
@@ -74,6 +80,20 @@ func NormalizeVerification(task state.BindingVerificationTask) *api.BindingVerif
 		reportFailed = report.Error != ""
 		names = []string{"configuration", "identity", "gateway", "response"}
 		statuses = []string{report.Configuration.Status, report.Identity.Status, report.Gateway.Status, report.Response.Status}
+	case api.BindingTypeRestoredObject:
+		var report api.ObjectStorageReadProbeReport
+		if json.Unmarshal([]byte(task.Stdout), &report) != nil || report.Prefix != task.Pin.Binding ||
+			report.Bytes < 0 || report.Bytes > objectreadprobe.MaxBytes {
+			result.Reason = "report_invalid"
+			return result
+		}
+		passed := task.Pin.RestoredObjectFingerprint != "" && task.Pin.RestoredObjectSHA256 != "" &&
+			report.Passed && report.Code == "verified" && report.SHA256 == task.Pin.RestoredObjectSHA256
+		status := "failed"
+		if passed {
+			status = "passed"
+		}
+		names, statuses = []string{api.RestoredObjectCheck}, []string{status}
 	case api.BindingTypeObjectStorage:
 		result.ObjectStorageMode = task.Pin.ObjectStorageMode
 		if result.ObjectStorageMode == "" {

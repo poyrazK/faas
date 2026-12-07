@@ -1551,16 +1551,17 @@ type AppBindingPromotionRevision struct {
 }
 
 type AppBindingReleasePolicy struct {
-	AppID                     pgtype.UUID
-	Scope                     string
-	Mode                      string
-	Revision                  int64
-	MaxAgeSeconds             int64
-	RequireApplicationAck     bool
-	Reason                    string
-	UpdatedAt                 pgtype.Timestamptz
-	ObjectStorageRequirements []byte
-	QueueRequirements         []byte
+	AppID                          pgtype.UUID
+	Scope                          string
+	Mode                           string
+	Revision                       int64
+	MaxAgeSeconds                  int64
+	RequireApplicationAck          bool
+	Reason                         string
+	UpdatedAt                      pgtype.Timestamptz
+	ObjectStorageRequirements      []byte
+	QueueRequirements              []byte
+	EnvironmentObjectStorageProbes []byte
 }
 
 type AppBindingReleasePolicyHistory struct {
@@ -5991,14 +5992,15 @@ type EnvironmentQualificationJobSmokeReceipt struct {
 }
 
 type EnvironmentQualificationObjectStorageReceipt struct {
-	RequestID    pgtype.UUID
-	Attempt      int64
-	CredentialID pgtype.UUID
-	Prefix       string
-	Permission   string
-	Mode         string
-	Deliveries   []byte
-	RecordedAt   pgtype.Timestamptz
+	RequestID                 pgtype.UUID
+	Attempt                   int64
+	CredentialID              pgtype.UUID
+	Prefix                    string
+	Permission                string
+	Mode                      string
+	Deliveries                []byte
+	RecordedAt                pgtype.Timestamptz
+	RestoredObjectRequirement string
 }
 
 type EnvironmentQualificationOutboundReceipt struct {
@@ -11894,6 +11896,21 @@ type ObjectDeletion struct {
 	DeletionVerified        bool
 }
 
+type ObjectDownloadBatchReceipt struct {
+	BucketID    pgtype.UUID
+	RequestID   []byte
+	Fingerprint []byte
+	GrantIds    []pgtype.UUID
+	SealedParts [][]byte
+	ExpiresAt   pgtype.Timestamptz
+}
+
+type ObjectDownloadBatchRelease struct {
+	BucketID  pgtype.UUID
+	RequestID []byte
+	ExpiresAt pgtype.Timestamptz
+}
+
 type ObjectInventorySchedule struct {
 	BucketID    pgtype.UUID
 	AttemptAt   pgtype.Timestamptz
@@ -11939,6 +11956,7 @@ type ObjectMultipartInitiationDispatch struct {
 	Dispatched        bool
 	DispatchToken     string
 	ProviderUploadID  string
+	RecoveryToken     string
 }
 
 type ObjectMultipartPartWriter struct {
@@ -11956,6 +11974,13 @@ type ObjectMultipartPartWriter struct {
 	CopyIntent         []byte
 	PutIntent          []byte
 	BodySha256         string
+}
+
+type ObjectMultipartRecoverySlot struct {
+	BackendID     string
+	LeaseToken    string
+	LeaseUntil    pgtype.Timestamptz
+	CooldownUntil pgtype.Timestamptz
 }
 
 type ObjectNodeSettlementOutbox struct {
@@ -12220,6 +12245,7 @@ type ObjectStorageMultipartUpload struct {
 	ProtectionVerified         bool
 	ChecksumSnapshot           []byte
 	ChecksumVerified           bool
+	RecoveryFirstFailedAt      pgtype.Timestamptz
 }
 
 // ADR-20261111123000: billing subjects storing more object-storage bytes than their ceiling, with the date their excess is deleted; written only by apid.
@@ -12241,31 +12267,32 @@ type ObjectStorageRequestMetric struct {
 }
 
 type ObjectStorageS3Credential struct {
-	ID                   pgtype.UUID
-	AccountID            pgtype.UUID
-	BucketID             pgtype.UUID
-	AccessKeyID          string
-	SecretSealed         []byte
-	Kid                  string
-	Label                string
-	Permission           string
-	Status               string
-	CreatedAt            pgtype.Timestamptz
-	LastUsedAt           pgtype.Timestamptz
-	RevokedAt            pgtype.Timestamptz
-	ManagedAppID         pgtype.UUID
-	ManagedScope         pgtype.Text
-	ManagedPrefix        pgtype.Text
-	RotationParentID     pgtype.UUID
-	RotationWakeID       pgtype.UUID
-	RotationStampedAt    pgtype.Timestamptz
-	UrlRequest           []byte
-	UrlApiKeyID          pgtype.UUID
-	UrlExpiresAt         pgtype.Timestamptz
-	UrlReceiptID         pgtype.UUID
-	IssuerAccountID      pgtype.UUID
-	IssuerAccessRevision pgtype.Int8
-	KeyPrefix            pgtype.Text
+	ID                    pgtype.UUID
+	AccountID             pgtype.UUID
+	BucketID              pgtype.UUID
+	AccessKeyID           string
+	SecretSealed          []byte
+	Kid                   string
+	Label                 string
+	Permission            string
+	Status                string
+	CreatedAt             pgtype.Timestamptz
+	LastUsedAt            pgtype.Timestamptz
+	RevokedAt             pgtype.Timestamptz
+	ManagedAppID          pgtype.UUID
+	ManagedScope          pgtype.Text
+	ManagedPrefix         pgtype.Text
+	RotationParentID      pgtype.UUID
+	RotationWakeID        pgtype.UUID
+	RotationStampedAt     pgtype.Timestamptz
+	UrlRequest            []byte
+	UrlApiKeyID           pgtype.UUID
+	UrlExpiresAt          pgtype.Timestamptz
+	UrlReceiptID          pgtype.UUID
+	IssuerAccountID       pgtype.UUID
+	IssuerAccessRevision  pgtype.Int8
+	KeyPrefix             pgtype.Text
+	UrlDownloadClaimUntil pgtype.Timestamptz
 }
 
 type ObjectStorageTimelineAcceptance struct {
@@ -12344,17 +12371,20 @@ type ObjectStorageWorkloadCredential struct {
 }
 
 type ObjectStorageWriteAdmission struct {
-	ID                pgtype.UUID
-	BucketID          pgtype.UUID
-	KeyHash           string
-	Kind              string
-	State             string
-	MultipartUploadID pgtype.UUID
-	CreatedAt         pgtype.Timestamptz
-	SettledAt         pgtype.Timestamptz
-	RouteReceipt      bool
-	NativeVersion     bool
-	NativeBytes       int64
+	ID                 pgtype.UUID
+	BucketID           pgtype.UUID
+	KeyHash            string
+	Kind               string
+	State              string
+	MultipartUploadID  pgtype.UUID
+	CreatedAt          pgtype.Timestamptz
+	SettledAt          pgtype.Timestamptz
+	RouteReceipt       bool
+	NativeVersion      bool
+	NativeBytes        int64
+	MultipartHoldLease string
+	MultipartHoldBytes int64
+	MultipartHoldKeys  int64
 }
 
 type ObjectUploadCompletion struct {

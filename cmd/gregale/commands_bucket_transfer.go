@@ -10,9 +10,12 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -20,13 +23,20 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const bucketTransferUsage = "usage: gregale bucket upload <app> <bucket-id> <key> <file> [--content-type TYPE] [--if-match ETAG | --if-none-match '*'] [--resume UPLOAD-ID] [--timeout DURATION] | gregale bucket download <app> <bucket-id> <key> <file> [--force] [--version-id VERSION] [--timeout DURATION]"
+const bucketTransferUsage = "usage: gregale bucket upload <app> <bucket-id> <key> <file> [--content-type TYPE] [--if-match ETAG | --if-none-match '*'] [--checksum sha256] [--parallel N] [--resume UPLOAD-ID] [--timeout DURATION] | gregale bucket download <app> <bucket-id> <key> <file> [--force] [--version-id VERSION] [--parallel N [--resume]] [--timeout DURATION]"
 
 type bucketTransferOptions struct {
 	action, app, bucket, key, path, contentType, versionID, resumeID string
+	checksumAlgorithm                                                string
 	conditions                                                       api.ObjectWriteConditions
 	timeout                                                          time.Duration
-	force, contentTypeSet                                            bool
+	parallel                                                         int
+	force, contentTypeSet, resumeDownload                            bool
+	beforeUpload                                                     func(id string, multipart bool) error
+	multipartProgress                                                func(confirmedBytes int64, committing bool)
+	uploadCatalog                                                    *api.ObjectBucketList
+	maxStagedPartBytes                                               int64
+	multipartSourceSHA256                                            string
 }
 type bucketTransferResult struct {
 	Key       string `json:"key"`
@@ -36,6 +46,7 @@ type bucketTransferResult struct {
 	ETag      string `json:"etag,omitempty"`
 	VersionID string `json:"version_id,omitempty"`
 	Status    string `json:"status"`
+	multipart bool
 }
 
 type bucketTransferClient interface {
@@ -61,13 +72,19 @@ func parseBucketTransfer(args []string) (bucketTransferOptions, error) {
 	fs := newFlagSet("bucket "+o.action, flag.ContinueOnError)
 	setFlagOutput(fs, osStderr)
 	fs.DurationVar(&o.timeout, "timeout", api.ObjectTransferTimeout, "transfer deadline")
+	maxParallel := bucketDownloadMaxWorkers
 	if o.action == "upload" {
+		maxParallel = bucketUploadMaxWorkers
 		fs.StringVar(&o.contentType, "content-type", "application/octet-stream", "object content type")
+		fs.StringVar(&o.checksumAlgorithm, "checksum", "", "verify multipart uploads with sha256")
+		fs.IntVar(&o.parallel, "parallel", 1, "upload multipart parts concurrently")
 		fs.StringVar(&o.resumeID, "resume", "", "resume an owned multipart upload using its local checkpoint")
-		fs.StringVar(&o.conditions.IfMatch, "if-match", "", "replace only the matching ETag (single PUT only)")
-		fs.StringVar(&o.conditions.IfNoneMatch, "if-none-match", "", "use '*' to create only if absent (single PUT only)")
+		fs.StringVar(&o.conditions.IfMatch, "if-match", "", "replace only the matching ETag")
+		fs.StringVar(&o.conditions.IfNoneMatch, "if-none-match", "", "use '*' to create only if absent")
 	} else {
 		fs.StringVar(&o.versionID, "version-id", "", "owned immutable version to download")
+		fs.IntVar(&o.parallel, "parallel", 0, "download verified multipart parts in parallel")
+		fs.BoolVar(&o.resumeDownload, "resume", false, "save and resume a parallel download after interruption")
 		fs.BoolVar(&o.force, "force", false, "replace destination after a complete download")
 	}
 	if err := fs.Parse(args[5:]); err != nil {
@@ -85,14 +102,28 @@ func parseBucketTransfer(args []string) (bucketTransferOptions, error) {
 			emptyCondition = true
 		}
 	})
-	if emptyCondition || !o.conditions.Valid() || o.resumeID != "" && !o.conditions.Empty() {
-		return o, errors.New("write conditions must be mutually exclusive and cannot be used with multipart resume")
+	if emptyCondition || !o.conditions.Valid() {
+		return o, errors.New("choose one valid write condition")
 	}
 	if o.resumeID != "" && !validBucketUploadID(o.resumeID) {
 		return o, errors.New("invalid owned upload ID")
 	}
 	if o.versionID != "" && !validBucketImmutableVersion(o.versionID) {
 		return o, errors.New("invalid immutable version selector")
+	}
+	if flagWasSet(fs, "checksum") {
+		if !strings.EqualFold(o.checksumAlgorithm, bucketUploadSHA256) {
+			return o, errors.New("--checksum requires sha256")
+		}
+		o.checksumAlgorithm = bucketUploadSHA256
+	}
+	if flagWasSet(fs, "parallel") {
+		if o.parallel < 1 || o.parallel > maxParallel {
+			return o, fmt.Errorf("--parallel must be between 1 and %d", maxParallel)
+		}
+	}
+	if o.resumeDownload && o.parallel == 0 {
+		return o, errors.New("--resume requires --parallel for downloads")
 	}
 	if o.action == "upload" && !o.contentTypeSet {
 		o.contentType = uploadContentTypeFor(o.key, o.path)
@@ -127,7 +158,13 @@ func cmdBucketTransfer(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), o.timeout)
+	parent := context.Background()
+	if o.parallel > 1 {
+		var stop context.CancelFunc
+		parent, stop = signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
+		defer stop()
+	}
+	ctx, cancel := context.WithTimeout(parent, o.timeout)
 	defer cancel()
 	result, err := runBucketTransfer(ctx, c, o)
 	if result.Status != "" {
@@ -168,28 +205,64 @@ func runBucketTransfer(ctx context.Context, c bucketTransferClient, o bucketTran
 	if err != nil || !info.Mode().IsRegular() {
 		return bucketTransferResult{}, errors.New("upload source must be a regular file")
 	}
+	return uploadBucketFile(ctx, c, o, file, info.Size())
+}
+
+func uploadBucketFile(ctx context.Context, c bucketTransferClient, o bucketTransferOptions, file *os.File, size int64) (bucketTransferResult, error) {
 	if o.resumeID != "" {
-		return resumeBucketMultipart(ctx, c, o, file, info.Size())
+		result, err := resumeBucketMultipart(ctx, c, o, file, size)
+		result.multipart = true
+		return result, err
 	}
-	catalog, err := c.ListObjectBuckets(ctx, o.app)
-	if err != nil {
+	var catalog api.ObjectBucketList
+	if o.uploadCatalog != nil {
+		catalog = *o.uploadCatalog
+	} else {
+		var err error
+		catalog, err = c.ListObjectBuckets(ctx, o.app)
+		if err != nil {
+			return bucketTransferResult{}, err
+		}
+	}
+	if err := validateBucketUploadCatalog(catalog, size); err != nil {
 		return bucketTransferResult{}, err
 	}
-	if !catalog.Enabled || catalog.MaxSinglePutBytes <= 0 || catalog.MaxUploadBytes < catalog.MaxSinglePutBytes || info.Size() > catalog.MaxUploadBytes {
-		return bucketTransferResult{}, errors.New("upload exceeds the enabled service's size limit")
-	}
-	if info.Size() > catalog.MaxSinglePutBytes && catalog.MaxSinglePutBytes > 0 {
+	if size > catalog.MaxSinglePutBytes {
 		if !o.conditions.Empty() {
-			return bucketTransferResult{}, errors.New("conditional CLI uploads require a single PUT; no multipart upload was created")
+			if !validBucketMultipartConditions(o.conditions) {
+				return bucketTransferResult{}, errors.New("multipart --if-match requires one strong, quoted ETag")
+			}
+			if !slices.ContainsFunc(catalog.Items, func(bucket api.ObjectBucket) bool {
+				return bucket.ID == o.bucket && bucket.ConditionalMultipart
+			}) {
+				return bucketTransferResult{}, errors.New("guarded multipart uploads require a bucket with conditional multipart support")
+			}
 		}
-		return uploadBucketMultipart(ctx, c, o, file, info.Size())
+		if o.checksumAlgorithm != "" && !slices.ContainsFunc(catalog.Items, func(bucket api.ObjectBucket) bool {
+			return bucket.ID == o.bucket && bucket.MultipartChecksumSHA256
+		}) {
+			return bucketTransferResult{}, errors.New("this bucket does not advertise SHA-256 multipart uploads")
+		}
+		result, err := uploadBucketMultipart(ctx, c, o, file, size)
+		result.multipart = result.UploadID != ""
+		return result, err
 	}
-	size := info.Size()
+	if o.checksumAlgorithm != "" {
+		return bucketTransferResult{}, errors.New("--checksum sha256 requires a multipart upload")
+	}
+	if o.multipartSourceSHA256 != "" {
+		return bucketTransferResult{}, errors.New("part-staged source requires a multipart upload")
+	}
 	signed, err := c.SignBucketObject(ctx, o.app, o.bucket, api.ObjectSignRequest{Method: http.MethodPut, Key: o.key, SizeBytes: &size, ContentType: o.contentType, IfMatch: o.conditions.IfMatch, IfNoneMatch: o.conditions.IfNoneMatch})
 	if err != nil {
 		return bucketTransferResult{}, err
 	}
 	result := bucketTransferResult{Key: o.key, Path: o.path, Bytes: size, UploadID: signed.UploadID, Status: "pending"}
+	if o.beforeUpload != nil {
+		if err := o.beforeUpload(signed.UploadID, false); err != nil {
+			return result, err
+		}
+	}
 	response, err := executeBucketCapability(ctx, signed, http.MethodPut, file, size)
 	if err != nil {
 		return result, err
@@ -208,9 +281,43 @@ func runBucketTransfer(ctx context.Context, c bucketTransferClient, o bucketTran
 	return result, nil
 }
 
+func validateBucketUploadCatalog(catalog api.ObjectBucketList, size int64) error {
+	if !catalog.Enabled || catalog.MaxSinglePutBytes <= 0 || catalog.MaxUploadBytes < catalog.MaxSinglePutBytes || size > catalog.MaxUploadBytes {
+		return errors.New("upload exceeds the enabled service's size limit")
+	}
+	return nil
+}
+
+func executeBucketCapability(ctx context.Context, signed api.ObjectSignedRequest, method string, body io.Reader, size int64) (*http.Response, error) {
+	response, err := sendBucketCapability(ctx, signed, method, body, size, "gzip")
+	if err != nil {
+		return nil, err
+	}
+	if err := checkBucketCapabilityResponse(response, method); err != nil {
+		_ = response.Body.Close()
+		return nil, err
+	}
+	return response, nil
+}
+
+func checkBucketCapabilityResponse(response *http.Response, method string) error {
+	if response.StatusCode < 200 || response.StatusCode >= 300 || method == http.MethodGet && response.StatusCode != http.StatusOK || response.Uncompressed {
+		return bucketCapabilityHTTPError(response.StatusCode)
+	}
+	return nil
+}
+
+type bucketCapabilityHTTPError int
+
+func (e bucketCapabilityHTTPError) Error() string {
+	return fmt.Sprintf("transfer rejected (HTTP %d)", e)
+}
+
+var errBucketCapabilityInterrupted = errors.New("transfer interrupted; its outcome may be pending")
+
 // Capability transfers use a fresh unauthenticated client. Neither redirects
 // nor automatic retry can replay an admitted PUT or leak its signed URL.
-func executeBucketCapability(ctx context.Context, signed api.ObjectSignedRequest, method string, body io.Reader, size int64) (*http.Response, error) {
+func sendBucketCapability(ctx context.Context, signed api.ObjectSignedRequest, method string, body io.Reader, size int64, acceptEncoding string) (*http.Response, error) {
 	u, err := url.Parse(signed.URL)
 	if err != nil || u.Host == "" || u.User != nil || u.Fragment != "" || u.Scheme != "https" && (u.Scheme != "http" || u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost" && u.Hostname() != "::1") || signed.Method != method || signed.ExpiresAt.IsZero() || !signed.ExpiresAt.After(time.Now()) {
 		return nil, errors.New("invalid or expired transfer capability")
@@ -224,7 +331,7 @@ func executeBucketCapability(ctx context.Context, signed api.ObjectSignedRequest
 		return nil, errors.New("invalid transfer request")
 	}
 	r.ContentLength = size
-	r.Header.Set("Accept-Encoding", "gzip")
+	r.Header.Set("Accept-Encoding", acceptEncoding)
 	for name, value := range signed.Headers {
 		if strings.EqualFold(name, "Authorization") || strings.EqualFold(name, "Cookie") || strings.EqualFold(name, "Host") {
 			return nil, errors.New("unexpected authentication header in transfer capability")
@@ -240,11 +347,7 @@ func executeBucketCapability(ctx context.Context, signed api.ObjectSignedRequest
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	response, err := client.Do(r)
 	if err != nil {
-		return nil, errors.New("transfer interrupted; its outcome may be pending")
-	}
-	if response.StatusCode < 200 || response.StatusCode >= 300 || method == http.MethodGet && response.StatusCode != http.StatusOK || response.Uncompressed {
-		_ = response.Body.Close()
-		return nil, fmt.Errorf("transfer rejected (HTTP %d)", response.StatusCode)
+		return nil, errBucketCapabilityInterrupted
 	}
 	return response, nil
 }
@@ -257,9 +360,14 @@ func bucketTransferETag(response *http.Response) (string, error) {
 	return values[0], nil
 }
 
+var errBucketDownloadDestinationExists = errors.New("destination exists; use --force to replace it")
+
 func downloadBucketFile(ctx context.Context, c bucketTransferClient, o bucketTransferOptions) (bucketTransferResult, error) {
+	if o.resumeDownload {
+		return resumeBucketDownload(ctx, c, o)
+	}
 	if _, err := os.Lstat(o.path); err == nil && !o.force {
-		return bucketTransferResult{}, errors.New("destination exists; use --force to replace it")
+		return bucketTransferResult{}, errBucketDownloadDestinationExists
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return bucketTransferResult{}, err
 	}
@@ -268,6 +376,45 @@ func downloadBucketFile(ctx context.Context, c bucketTransferClient, o bucketTra
 		return bucketTransferResult{}, fmt.Errorf("create download file: %w", err)
 	}
 	defer func() { _ = file.Close(); _ = os.Remove(file.Name()) }()
+	var result bucketTransferResult
+	if o.parallel != 0 {
+		result, err = downloadBucketParts(ctx, c, o, file)
+	} else {
+		result, err = downloadBucketObject(ctx, c, o, file)
+	}
+	if err != nil {
+		return bucketTransferResult{}, err
+	}
+	if err = file.Sync(); err != nil {
+		return bucketTransferResult{}, err
+	}
+	if err = file.Close(); err != nil {
+		return bucketTransferResult{}, err
+	}
+	if o.parallel != 0 && ctx.Err() != nil {
+		return bucketTransferResult{}, ctx.Err()
+	}
+	if err := publishBucketDownload(file.Name(), o.path, o.force); err != nil {
+		return bucketTransferResult{}, err
+	}
+	result.Key, result.Path, result.Status = o.key, o.path, "completed"
+	return result, nil
+}
+
+func publishBucketDownload(source, destination string, force bool) error {
+	var err error
+	if force {
+		err = os.Rename(source, destination)
+	} else {
+		err = os.Link(source, destination)
+	}
+	if err != nil {
+		return fmt.Errorf("publish download file: %w", err)
+	}
+	return nil
+}
+
+func downloadBucketObject(ctx context.Context, c bucketTransferClient, o bucketTransferOptions, file io.Writer) (bucketTransferResult, error) {
 	signed, err := c.SignBucketObject(ctx, o.app, o.bucket, api.ObjectSignRequest{Method: http.MethodGet, Key: o.key, VersionID: o.versionID})
 	if err != nil {
 		return bucketTransferResult{}, err
@@ -285,21 +432,7 @@ func downloadBucketFile(ctx context.Context, c bucketTransferClient, o bucketTra
 	if err != nil || response.ContentLength >= 0 && n != response.ContentLength {
 		return bucketTransferResult{}, errors.New("download interrupted; destination preserved")
 	}
-	if err = file.Sync(); err != nil {
-		return bucketTransferResult{}, err
-	}
-	if err = file.Close(); err != nil {
-		return bucketTransferResult{}, err
-	}
-	if o.force {
-		err = os.Rename(file.Name(), o.path)
-	} else {
-		err = os.Link(file.Name(), o.path)
-	}
-	if err != nil {
-		return bucketTransferResult{}, fmt.Errorf("publish download file: %w", err)
-	}
-	return bucketTransferResult{Key: o.key, Path: o.path, Bytes: n, ETag: response.Header.Get("ETag"), VersionID: version, Status: "completed"}, nil
+	return bucketTransferResult{Bytes: n, ETag: response.Header.Get("ETag"), VersionID: version}, nil
 }
 
 func cmdUsageObjectStorage(args []string) int {

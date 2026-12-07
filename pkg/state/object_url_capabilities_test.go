@@ -213,3 +213,124 @@ func objectURLCapabilitySuite(t *testing.T, st objectURLTestStore) {
 		t.Fatal("losing or expired URL metered a native attempt", metrics, err)
 	}
 }
+
+func TestObjectURLDownloadClaimMem(t *testing.T) {
+	testObjectURLDownloadClaim(t, state.NewMemStore())
+}
+
+func TestObjectURLDownloadClaimPG(t *testing.T) {
+	st, _ := pgStore(t)
+	testObjectURLDownloadClaim(t, st)
+}
+
+func testObjectURLDownloadClaim(t *testing.T, st objectURLTestStore) {
+	ctx := t.Context()
+	bucket, _ := seedAccounting(t, st)
+	claims := st.(state.ObjectURLDownloadClaimStore)
+	now := time.Now().UTC().Truncate(time.Second)
+	legacy := issueTestDownloadURL(t, st, bucket, accountingPolicy(), false, now.Add(2*time.Minute))
+	if err := claims.ClaimObjectURLDownload(ctx, legacy.ID, time.Minute); !errors.Is(err, state.ErrConflict) {
+		t.Fatal("a reusable URL admitted a single-use claim", err)
+	}
+	if err := claims.FinishObjectURLDownload(ctx, legacy.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.ResolveObjectS3Credential(ctx, legacy.AccessKeyID); err != nil {
+		t.Fatal("finishing a reusable URL removed it", err)
+	}
+
+	signed := issueTestDownloadURL(t, st, bucket, accountingPolicy(), true, now.Add(2*time.Minute))
+	if err := claims.FinishObjectURLDownload(ctx, signed.ID); err != nil {
+		t.Fatal(err)
+	}
+	if c, _, err := st.ResolveObjectS3Credential(ctx, signed.AccessKeyID); err != nil || c.URL == nil || !c.URL.SingleUseDownload {
+		t.Fatal("single-use authority was lost before claim", err)
+	}
+	var wins atomic.Int32
+	var attempts sync.WaitGroup
+	for range 8 {
+		attempts.Go(func() {
+			switch err := claims.ClaimObjectURLDownload(ctx, signed.ID, time.Minute); {
+			case err == nil:
+				wins.Add(1)
+			case !errors.Is(err, state.ErrConflict):
+				t.Error(err)
+			}
+		})
+	}
+	attempts.Wait()
+	if wins.Load() != 1 {
+		t.Fatal("more than one claim was admitted", wins.Load())
+	}
+	if _, _, err := st.ResolveObjectS3Credential(ctx, signed.AccessKeyID); !errors.Is(err, state.ErrNotFound) {
+		t.Fatal("claimed URL resolved", err)
+	}
+	for range 2 {
+		if err := claims.FinishObjectURLDownload(ctx, signed.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := claims.ClaimObjectURLDownload(ctx, signed.ID, time.Minute); !errors.Is(err, state.ErrConflict) {
+		t.Fatal("finished URL admitted a second claim", err)
+	}
+}
+
+func TestObjectURLDownloadClaimHoldsSlotThroughURLExpiryMem(t *testing.T) {
+	st := state.NewMemStore()
+	now := time.Now().UTC().Truncate(time.Second)
+	st.SetClockForTest(func() time.Time { return now })
+	bucket, _ := seedAccounting(t, st)
+	policy := accountingPolicy()
+	policy.MaxMonthlyAuthorizations = 10000
+	policy.MaxMonthlyRequests = 10000
+	for range api.MaxObjectURLCapabilitiesPerBucket - 1 {
+		issueTestDownloadURL(t, st, bucket, policy, false, now.Add(10*time.Minute))
+	}
+	signed := issueTestDownloadURL(t, st, bucket, policy, true, now.Add(time.Minute))
+	if err := st.ClaimObjectURLDownload(t.Context(), signed.ID, 3*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(2 * time.Minute)
+	c := newTestDownloadURL(t, bucket, false, now.Add(5*time.Minute))
+	if _, _, err := st.IssueObjectURLCredential(t.Context(), c, state.ObjectUploadCompletion{}, policy); !errors.Is(err, state.ErrConflict) {
+		t.Fatal("the original URL expiry released an active transfer slot", err)
+	}
+	now = now.Add(2 * time.Minute)
+	if _, _, err := st.IssueObjectURLCredential(t.Context(), c, state.ObjectUploadCompletion{}, policy); err != nil {
+		t.Fatal("the claim deadline did not recover the abandoned slot", err)
+	}
+	if err := st.ClaimObjectURLDownload(t.Context(), signed.ID, time.Minute); !errors.Is(err, state.ErrConflict) {
+		t.Fatal("an abandoned URL could be claimed again", err)
+	}
+}
+
+func issueTestDownloadURL(t *testing.T, st objectURLTestStore, bucket state.ObjectBucket, policy api.ObjectStoragePolicy, singleUse bool, expiry time.Time) state.ObjectS3Credential {
+	t.Helper()
+	c := newTestDownloadURL(t, bucket, singleUse, expiry)
+	saved, _, err := st.IssueObjectURLCredential(t.Context(), c, state.ObjectUploadCompletion{}, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return saved
+}
+
+func newTestDownloadURL(t *testing.T, bucket state.ObjectBucket, singleUse bool, expiry time.Time) state.ObjectS3Credential {
+	t.Helper()
+	access, _, err := api.GenerateObjectS3Credential()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := state.ObjectS3Credential{
+		ID: uuid.NewString(), AccountID: bucket.AccountID, BucketID: bucket.ID, AccessKeyID: access,
+		SecretSealed: []byte("sealed"), KID: "fixture", Label: "download", Permission: state.ObjectBucketPermissionRead,
+		Status: state.ObjectS3CredentialStatusActive,
+		URL:    &state.ObjectURLCapability{Request: api.ObjectSignRequest{Method: "GET", Key: "object", ExpiresIn: 600}, ExpiresAt: expiry},
+	}
+	if singleUse {
+		part := int32(1)
+		c.URL.Request.PartNumber, c.URL.Request.IfMatch = &part, `"selected"`
+		c.URL.DownloadPart = &state.ObjectURLDownloadPart{SizeBytes: 1, ObjectSizeBytes: 1, PartsCount: 1}
+		c.URL.SingleUseDownload = true
+	}
+	return c
+}

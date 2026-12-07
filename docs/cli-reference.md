@@ -2750,7 +2750,7 @@ Read the stored release policy
 
 Replace the release policy using its current revision
 
-`gregale app binding release-policy set [--scope <SCOPE>] [--mode <off|enforce>] [--require-verification] [--max-age <DURATION>] [--require-application-ack] [--object-storage-require <PREFIX=read|write|read_write>] [--clear-object-storage-requirements] [--queue-require <NAME=consumer_readiness>] [--clear-queue-requirements] --expected-revision <N> [--reason <TEXT>] <app>`
+`gregale app binding release-policy set [--scope <SCOPE>] [--mode <off|enforce>] [--require-verification] [--max-age <DURATION>] [--require-application-ack] [--object-storage-require <PREFIX=read|write|read_write>] [--object-storage-probe <PREFIX=FILE>] [--environment-object-storage-probe <PREFIX=FILE>] [--clear-object-storage-requirements] [--queue-require <NAME=consumer_readiness>] [--clear-queue-requirements] --expected-revision <N> [--reason <TEXT>] <app>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -2760,6 +2760,8 @@ Replace the release policy using its current revision
 | `--max-age <DURATION>` | maximum verification age (default 10m; 1s to 24h) |  |
 | `--require-application-ack` | require current application acknowledgements |  |
 | `--object-storage-require <PREFIX=read|write|read_write>` | require storage operations (repeatable; replaces all storage requirements) |  |
+| `--object-storage-probe <PREFIX=FILE>` | require the exact restored object from a checked probe file (repeatable) |  |
+| `--environment-object-storage-probe <PREFIX=FILE>` | approve a checked restore probe for managed environment qualification (repeatable) |  |
 | `--clear-object-storage-requirements` | explicitly remove all storage operation requirements |  |
 | `--queue-require <NAME=consumer_readiness>` | require push queue readiness (repeatable; connectivity remains partial) |  |
 | `--clear-queue-requirements` | explicitly remove all queue readiness requirements |  |
@@ -2927,7 +2929,7 @@ gregale app binding object-storage revoke my-api assets BINDING_ID
 
 Check a private route or test a PostgreSQL or storage binding
 
-`gregale app binding verify [--all] [--require-complete] [--release-policy] [--durable] [--run-id <UUID>] [--progress <MODE>] [--status-read-retries <N>] [--concurrency <N>] [--dry-run] [--postgres <ENVIRONMENT_KEY>] [--outbound <INTEGRATION_ID>] [--object-storage <PREFIX>] [--queue <BINDING>] [--queue-publish] [--object-storage-write] [--release <ID|vN>] [--poll-interval <D>] [--wait-timeout <D>] <app> [<service>]`
+`gregale app binding verify [--all] [--require-complete] [--release-policy] [--durable] [--run-id <UUID>] [--progress <MODE>] [--status-read-retries <N>] [--concurrency <N>] [--dry-run] [--postgres <ENVIRONMENT_KEY>] [--outbound <INTEGRATION_ID>] [--object-storage <PREFIX>] [--probe-file <FILE>] [--object-key <KEY>] [--expected-sha256 <BASE64>] [--expected-bucket <BUCKET>] [--expected-endpoint <URL>] [--expected-region <REGION>] [--queue <BINDING>] [--queue-publish] [--object-storage-write] [--object-storage-probe <PREFIX=FILE>] [--release <ID|vN>] [--poll-interval <D>] [--wait-timeout <D>] <app> [<service>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -2943,9 +2945,16 @@ Check a private route or test a PostgreSQL or storage binding
 | `--postgres <ENVIRONMENT_KEY>` | verify one managed PostgreSQL binding by environment key |  |
 | `--outbound <INTEGRATION_ID>` | verify a configured outbound integration by UUID |  |
 | `--object-storage <PREFIX>` | verify one object-storage binding by environment prefix (read access only) |  |
+| `--probe-file <FILE>` | read the exact restored object from a checked probe file |  |
+| `--object-key <KEY>` | read this exact restored object from the selected deployment |  |
+| `--expected-sha256 <BASE64>` | Base64 SHA-256 from the snapshot manifest |  |
+| `--expected-bucket <BUCKET>` | expected restored bucket name |  |
+| `--expected-endpoint <URL>` | expected HTTPS endpoint of the restored bucket |  |
+| `--expected-region <REGION>` | expected signing region of the restored bucket (default us-east-1) |  |
 | `--queue <BINDING>` | verify a safe push queue message on the exact deployment |  |
 | `--queue-publish` | consent to safe queue messages; --all also requires --deployment |  |
 | `--object-storage-write` | opt into storage upload and cleanup (plus download for read/write); --all requires --deployment |  |
+| `--object-storage-probe <PREFIX=FILE>` | use a checked restore probe in a durable release-policy run (repeatable) |  |
 | `--release <ID|vN>` | exact live deployment to verify, including zero-traffic candidates (also --deployment) |  |
 | `--poll-interval <D>` | status polling interval while the canary runs |  |
 | `--wait-timeout <D>` | maximum time to wait for canaries; bounds the entire --release-policy workflow |  |
@@ -5825,6 +5834,163 @@ List an app&#39;s object-storage buckets and their IDs
 
 `gregale bucket list [<app>]`
 
+### bucket objects
+
+Browse a bucket&#39;s current objects
+
+#### bucket objects list
+
+List a page of objects
+
+`gregale bucket objects list [--prefix <PREFIX>] [--limit <N>] [--cursor <CURSOR>] <app> <bucket-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--prefix <PREFIX>` | key prefix |  |
+| `--limit <N>` | page size (1 to 1000, default 100) |  |
+| `--cursor <CURSOR>` | continuation cursor from the previous page |  |
+
+### bucket sync
+
+Compare a local directory with a bucket
+
+#### bucket sync plan
+
+Preview changes for a directory transfer
+
+`gregale bucket sync plan <app> <bucket-id> <directory> [--direction <DIRECTION>] [--prefix <PREFIX>] [--as-of <TIME>] [--verify] [--out <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--direction <DIRECTION>` | sync direction (default push) | one of `push` · `pull` |
+| `--prefix <PREFIX>` | object key prefix |  |
+| `--as-of <TIME>` | restore retained versions at an RFC 3339 cutoff |  |
+| `--verify` | compare equal-size files using remote SHA-256 metadata |  |
+| `--out <PATH>` | save a new plan for apply |  |
+
+#### bucket sync diff
+
+Compare two saved pull plans offline
+
+`gregale bucket sync diff <before.json> <after.json>`
+
+#### bucket sync preflight
+
+Check whether a saved pull plan is ready
+
+`gregale bucket sync preflight <plan.json> [--resume] [--publish-only] [--check-destination] [--check-space] [--min-free-bytes <SIZE>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--resume` | verify completed files before checking pending downloads |  |
+| `--publish-only` | preview offline publication of verified staged downloads |  |
+| `--check-destination` | check pending restore paths for local conflicts |  |
+| `--check-space` | check destination paths and estimate available filesystem space |  |
+| `--min-free-bytes <SIZE>` | check that this much filesystem space remains after restores |  |
+
+#### bucket sync apply
+
+Apply reviewed transfers from a saved plan
+
+`gregale bucket sync apply <plan.json> --confirm [--plan-sha256 <SHA256>] [--resume] [--publish-only] [--repair-missing] [--receipt <PATH>] [--directory <PATH>] [--stage-changed <PATH>] [--parallel <N>] [--max-staging-bytes <SIZE>] [--min-free-bytes <SIZE>] [--stream-multipart] [--progress <MODE>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--confirm` | apply the reviewed sync plan | required |
+| `--plan-sha256 <SHA256>` | require the reviewed plan&#39;s SHA-256 digest |  |
+| `--resume` | continue the saved sync run |  |
+| `--publish-only` | publish verified staged downloads offline |  |
+| `--repair-missing` | restore missing downloads using a checkpoint or receipt |  |
+| `--receipt <PATH>` | use an exported restore receipt |  |
+| `--directory <PATH>` | inspect a copied restore directory with --receipt |  |
+| `--stage-changed <PATH>` | stage verified replacements for changed files in a separate directory |  |
+| `--parallel <N>` | transfer up to N files at once (1 to 16, default 1) |  |
+| `--max-staging-bytes <SIZE>` | limit temporary transfer data, for example 8GiB |  |
+| `--min-free-bytes <SIZE>` | keep this much free space during restores |  |
+| `--stream-multipart` | stage one verified part at a time for multipart uploads |  |
+| `--progress <MODE>` | live sync progress on stderr (off, plain or ndjson) | one of `off` · `plain` · `ndjson` |
+
+#### bucket sync verify
+
+Check restored files against local checkpoints or a receipt
+
+`gregale bucket sync verify <plan.json> [--export-receipt <PATH>] [--receipt <PATH>] [--directory <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--export-receipt <PATH>` | save a new receipt after verifying the restore |  |
+| `--receipt <PATH>` | verify against an exported restore receipt |  |
+| `--directory <PATH>` | verify a copied restore directory with --receipt |  |
+
+#### bucket sync review-candidates
+
+Review staged recovery candidates offline
+
+`gregale bucket sync review-candidates <plan.json> --receipt <PATH> [--directory <PATH>] --candidates <PATH> [--out <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--receipt <PATH>` | check candidates against an exported restore receipt | required |
+| `--directory <PATH>` | inspect a copied restore directory |  |
+| `--candidates <PATH>` | directory containing staged recovery candidates | required |
+| `--out <PATH>` | save a new recovery review |  |
+
+#### bucket sync apply-review
+
+Apply reviewed recovery candidates and preserve displaced files
+
+`gregale bucket sync apply-review <plan.json> --confirm --receipt <PATH> --review <PATH> --backup-directory <PATH> [--resume]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--confirm` | apply the reviewed recovery candidates | required |
+| `--receipt <PATH>` | verify replacements against an exported restore receipt | required |
+| `--review <PATH>` | apply a saved recovery review | required |
+| `--backup-directory <PATH>` | keep displaced files in a separate backup directory | required |
+| `--resume` | continue the saved recovery apply run |  |
+
+#### bucket sync rollback-review
+
+Roll back completed recovery replacements and preserve displaced files
+
+`gregale bucket sync rollback-review <plan.json> --confirm --receipt <PATH> --review <PATH> --backup-directory <PATH> --preserve-directory <PATH> [--resume]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--confirm` | roll back completed reviewed replacements | required |
+| `--receipt <PATH>` | check installed files against the original restore receipt | required |
+| `--review <PATH>` | use the saved recovery review from apply-review | required |
+| `--backup-directory <PATH>` | read the original files saved by apply-review | required |
+| `--preserve-directory <PATH>` | keep displaced replacements in a separate directory | required |
+| `--resume` | continue the saved recovery rollback run |  |
+
+#### bucket sync recovery-status
+
+Inspect recovery journals and verify files offline
+
+`gregale bucket sync recovery-status <plan.json> --receipt <PATH> --review <PATH> --backup-directory <PATH> [--preserve-directory <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--receipt <PATH>` | check files against the original restore receipt | required |
+| `--review <PATH>` | inspect the saved recovery review | required |
+| `--backup-directory <PATH>` | inspect the backup directory used by apply-review | required |
+| `--preserve-directory <PATH>` | also inspect the rollback-review run for this directory |  |
+
+#### bucket sync recovery-cleanup
+
+Preview or remove redundant completed recovery staging links
+
+`gregale bucket sync recovery-cleanup <plan.json> --receipt <PATH> --review <PATH> --backup-directory <PATH> [--preserve-directory <PATH>] [--confirm]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--receipt <PATH>` | check files against the original restore receipt | required |
+| `--review <PATH>` | inspect the saved recovery review | required |
+| `--backup-directory <PATH>` | check the backup directory used by apply-review | required |
+| `--preserve-directory <PATH>` | also check the rollback-review run for this directory |  |
+| `--confirm` | remove verified redundant staging links |  |
+
 ### bucket delete
 
 Delete an empty bucket (including retained versions)
@@ -5839,13 +6005,15 @@ Delete an empty bucket (including retained versions)
 
 Upload a file with resumable multipart transfers
 
-`gregale bucket upload [--content-type <TYPE>] [--if-match <ETAG>] [--if-none-match <*>] [--resume <UPLOAD-ID>] [--timeout <DURATION>] <app> <bucket-id> <key> <file>`
+`gregale bucket upload [--content-type <TYPE>] [--if-match <ETAG>] [--if-none-match <*>] [--checksum <sha256>] [--parallel <N>] [--resume <UPLOAD-ID>] [--timeout <DURATION>] <app> <bucket-id> <key> <file>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--content-type <TYPE>` | object MIME type |  |
-| `--if-match <ETAG>` | replace a matching object (single PUT only) |  |
-| `--if-none-match <*>` | create only if absent (single PUT only) |  |
+| `--if-match <ETAG>` | replace a matching object on supported buckets |  |
+| `--if-none-match <*>` | create only if absent on supported buckets |  |
+| `--checksum <sha256>` | verify multipart uploads using SHA-256 on supported buckets |  |
+| `--parallel <N>` | upload multipart parts concurrently (1 to 16, default 1) |  |
 | `--resume <UPLOAD-ID>` | resume a multipart upload from its local checkpoint |  |
 | `--timeout <DURATION>` | transfer deadline (default 30m) |  |
 
@@ -5877,11 +6045,13 @@ A PUT URL writes once, and each URL reserves storage when issued, so do not retr
 
 Download an object to a file after a complete transfer
 
-`gregale bucket download [--version-id <VERSION>] [--force] [--timeout <DURATION>] <app> <bucket-id> <key> <file>`
+`gregale bucket download [--version-id <VERSION>] [--parallel <N>] [--resume] [--force] [--timeout <DURATION>] <app> <bucket-id> <key> <file>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--version-id <VERSION>` | download this owned immutable version |  |
+| `--parallel <N>` | verify and download up to N multipart parts concurrently (1-16) |  |
+| `--resume` | save and resume a parallel download after interruption |  |
 | `--force` | replace destination after a complete transfer |  |
 | `--timeout <DURATION>` | transfer deadline (default 30m) |  |
 

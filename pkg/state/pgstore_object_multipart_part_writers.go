@@ -18,7 +18,7 @@ func (s *PgStore) DispatchObjectMultipartPartMutation(ctx context.Context, b Obj
 }
 
 func (s *PgStore) DispatchObjectMultipartPartCopyMutation(ctx context.Context, b ObjectBucket, id string, part int32, token string, intent ObjectMultipartPartCopyIntent) (ObjectBucketMutation, error) {
-	if !validMultipartPartCopyIntent(intent) {
+	if !validMultipartPartCopyDispatch(b, token, intent) {
 		return ObjectBucketMutation{}, ErrConflict
 	}
 	data, err := json.Marshal(intent)
@@ -56,6 +56,14 @@ func (s *PgStore) dispatchMultipartPart(ctx context.Context, b ObjectBucket, id 
 }
 
 func (s *PgStore) FinishObjectMultipartPartMutation(ctx context.Context, r ObjectBucketMutation) error {
+	return s.finishObjectMultipartPartMutation(ctx, r, false)
+}
+
+func (s *PgStore) FinishCancelledObjectMultipartPart(ctx context.Context, r ObjectBucketMutation) error {
+	return s.finishObjectMultipartPartMutation(ctx, r, true)
+}
+
+func (s *PgStore) finishObjectMultipartPartMutation(ctx context.Context, r ObjectBucketMutation, cancelled bool) error {
 	b := r.Bucket
 	if !validObjectMutationBucket(b) || !validObjectMutationToken(r.ID) || r.ID != r.MultipartPartWriterID || r.UploadID != "" || r.MultipartUploadID != "" || r.Kind != ObjectBucketMutationRequest {
 		return ErrConflict
@@ -72,12 +80,27 @@ func (s *PgStore) FinishObjectMultipartPartMutation(ctx context.Context, r Objec
 	if _, err = lockObjectMutationBucket(ctx, tx, b); err != nil {
 		return err
 	}
-	n, err := q.ObjectMultipartPartWriterFinish(ctx, tx, sqlc.ObjectMultipartPartWriterFinishParams{ID: mustPgUUID(r.ID), AccountID: mustPgUUID(b.AccountID), AppID: mustPgUUID(b.AppID), BucketID: mustPgUUID(b.ID), BackendID: b.BackendID, BackendFingerprint: b.BackendFingerprint, PhysicalName: b.PhysicalName})
+	n, err := q.ObjectMultipartPartWriterFinish(ctx, tx, sqlc.ObjectMultipartPartWriterFinishParams{
+		ID: mustPgUUID(r.ID), AccountID: mustPgUUID(b.AccountID), AppID: mustPgUUID(b.AppID), BucketID: mustPgUUID(b.ID),
+		BackendID: b.BackendID, BackendFingerprint: b.BackendFingerprint, PhysicalName: b.PhysicalName, RequireExpired: cancelled,
+	})
 	if err != nil {
 		return mapErr(err)
 	}
 	if n != 1 {
-		return ErrConflict
+		if cancelled {
+			return ErrConflict
+		}
+		settled, err := q.ObjectMultipartPartOwnedWriterSettled(ctx, tx, sqlc.ObjectMultipartPartOwnedWriterSettledParams{
+			ID: mustPgUUID(r.ID), AccountID: mustPgUUID(b.AccountID), AppID: mustPgUUID(b.AppID), BucketID: mustPgUUID(b.ID),
+			BackendID: b.BackendID, BackendFingerprint: b.BackendFingerprint, PhysicalName: b.PhysicalName,
+		})
+		if err != nil {
+			return mapErr(err)
+		}
+		if !settled {
+			return ErrConflict
+		}
 	}
 	return mapErr(tx.Commit(ctx))
 }

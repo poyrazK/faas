@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/objectreadprobe"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 	"time"
 )
@@ -175,6 +176,20 @@ func (s *PgStore) GetBindingVerificationRun(ctx context.Context, account, app, i
 		return api.BindingVerificationRun{}, err
 	}
 	return observeVerificationRun(ctx, s, s, account, app, publicVerificationRun(r))
+}
+func (s *PgStore) ReadBindingVerificationRunRestoredObjects(ctx context.Context, account, app, id string) (map[string]objectreadprobe.Spec, error) {
+	if !canonicalStateUUID(id) {
+		return nil, ErrInvalidArgument
+	}
+	row, err := sqlc.New().ReadBindingVerificationRun(ctx, s.pool, sqlc.ReadBindingVerificationRunParams{ID: mustPgUUID(id), AccountID: mustPgUUID(account), AppID: mustPgUUID(app)})
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	r, err := decodeVerificationRun(row)
+	if err != nil {
+		return nil, err
+	}
+	return verificationRunRestoredObjects(r)
 }
 func (s *PgStore) withVerificationRunTx(ctx context.Context, account, app, id string, checkGraph bool, run func(pgx.Tx, *verificationRunRecord) error) error {
 	if !canonicalStateUUID(id) {

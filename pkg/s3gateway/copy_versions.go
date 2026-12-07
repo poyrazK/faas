@@ -63,23 +63,35 @@ func (h *Handler) resolveCopyVersion(w http.ResponseWriter, r *http.Request, req
 }
 
 func snapshotGatewayCopySource(ctx context.Context, req requestContext, c objectstorage.CopyObjectRequest, copier objectstorage.TrackedObjectCopier) (objectstorage.CopySourceSnapshot, error) {
+	sourceReq := copySourceContext(req)
 	if c.SourceProviderVersionID != "" {
-		s, err := req.provider.(objectstorage.VersionedTrackedObjectCopier).SnapshotVersionCopySource(ctx, req.bucket.PhysicalName, c.SourceKey, c.SourceProviderVersionID)
+		s, err := sourceReq.provider.(objectstorage.VersionedTrackedObjectCopier).SnapshotVersionCopySource(ctx, sourceReq.bucket.PhysicalName, c.SourceKey, c.SourceProviderVersionID)
 		if err == nil && s.ProviderVersionID != c.SourceProviderVersionID {
 			return objectstorage.CopySourceSnapshot{}, objectstorage.ErrUnavailable
 		}
 		return s, err
 	}
-	return copier.SnapshotCopySource(ctx, req.bucket.PhysicalName, c.SourceKey)
+	if req.copySource != nil {
+		if placements, ok := copier.(objectstorage.CrossBucketCopySourceSnapshotter); ok {
+			return placements.SnapshotCrossBucketCopySource(ctx, sourceReq.bucket.PhysicalName, c.SourceKey, req.bucket.PhysicalName)
+		}
+	}
+	return copier.SnapshotCopySource(ctx, sourceReq.bucket.PhysicalName, c.SourceKey)
 }
 
 func snapshotGatewayPartCopySource(ctx context.Context, req requestContext, c objectstorage.MultipartPartCopyRequest, copier objectstorage.MultipartPartCopier) (objectstorage.CopySourceSnapshot, error) {
+	sourceReq := copySourceContext(req)
 	if c.SourceProviderVersionID != "" {
-		s, err := req.provider.(objectstorage.VersionedMultipartPartCopier).SnapshotVersionMultipartCopySource(ctx, req.bucket.PhysicalName, c.SourceKey, c.SourceProviderVersionID)
+		s, err := sourceReq.provider.(objectstorage.VersionedMultipartPartCopier).SnapshotVersionMultipartCopySource(ctx, sourceReq.bucket.PhysicalName, c.SourceKey, c.SourceProviderVersionID)
 		if err == nil && s.ProviderVersionID != c.SourceProviderVersionID {
 			return objectstorage.CopySourceSnapshot{}, objectstorage.ErrUnavailable
 		}
 		return s, err
 	}
-	return copier.SnapshotMultipartCopySource(ctx, req.bucket.PhysicalName, c.SourceKey)
+	if req.copySource != nil {
+		if placements, ok := copier.(objectstorage.CrossBucketMultipartCopySourceSnapshotter); ok {
+			return placements.SnapshotCrossBucketMultipartCopySource(ctx, sourceReq.bucket.PhysicalName, c.SourceKey, req.bucket.PhysicalName)
+		}
+	}
+	return copier.SnapshotMultipartCopySource(ctx, sourceReq.bucket.PhysicalName, c.SourceKey)
 }

@@ -2009,6 +2009,7 @@ export type { ObjectBucketVersioningRequest } from './models/ObjectBucketVersion
 export type { ObjectCapacityReconciliation } from './models/ObjectCapacityReconciliation.js';
 export type { ObjectDeletion } from './models/ObjectDeletion.js';
 export type { ObjectDeletionRequest } from './models/ObjectDeletionRequest.js';
+export type { ObjectDownloadPartResumeRange } from './models/ObjectDownloadPartResumeRange.js';
 export type { ObjectDownloadResumeRange } from './models/ObjectDownloadResumeRange.js';
 export type { ObjectEncryption } from './models/ObjectEncryption.js';
 export type { ObjectEncryptionCapabilities } from './models/ObjectEncryptionCapabilities.js';
@@ -2056,6 +2057,7 @@ export type { ObjectStorageOverCeilingDeletion } from './models/ObjectStorageOve
 export type { ObjectStoragePolicy } from './models/ObjectStoragePolicy.js';
 export type { ObjectStoragePricing } from './models/ObjectStoragePricing.js';
 export type { ObjectStorageReleaseRequirements } from './models/ObjectStorageReleaseRequirements.js';
+export type { ObjectStorageReleaseRequirementsAdditionalProperty } from './models/ObjectStorageReleaseRequirementsAdditionalProperty.js';
 export type { ObjectStorageUsage } from './models/ObjectStorageUsage.js';
 export type { ObjectStorageUsageReport } from './models/ObjectStorageUsageReport.js';
 export type { ObjectStorageUsageResponse } from './models/ObjectStorageUsageResponse.js';
@@ -3393,6 +3395,7 @@ export type { ResizeManagedPostgresDatabaseRequest } from './models/ResizeManage
 export type { ResolvedExecutionLimits } from './models/ResolvedExecutionLimits.js';
 export type { ResourceProfile } from './models/ResourceProfile.js';
 export type { ResourceStatus } from './models/ResourceStatus.js';
+export type { RestoredObjectProbe } from './models/RestoredObjectProbe.js';
 export type { RestoreDrillCursor } from './models/RestoreDrillCursor.js';
 export type { RestoreDrillMaxAge } from './models/RestoreDrillMaxAge.js';
 export type { RestoreDrillPageLimit } from './models/RestoreDrillPageLimit.js';

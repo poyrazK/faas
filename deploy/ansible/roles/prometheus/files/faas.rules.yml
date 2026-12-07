@@ -8735,6 +8735,83 @@ groups:
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasObjectStorage.md"
           summary: "Bucket creates and deletes keep failing"
           description: "apid retried bucket creates or deletes over the last 2h and none succeeded. Customers see buckets stuck in provisioning or deleting. apid logs each attempt as 'object storage operation deferred' with its error_code."
+      # apid replicas observe the same PostgreSQL queue. Use one fresh
+      # observation per backend so counts and slot status stay coherent.
+      - record: faas_object_storage_multipart_recovery:backend_fresh_observer
+        expr: |
+          topk by (backend) (1,
+            (faas_object_storage_multipart_recovery_backend_last_success_timestamp_seconds > 0)
+            and (time() - faas_object_storage_multipart_recovery_backend_last_success_timestamp_seconds <= 120)
+          )
+      - record: faas_object_storage_multipart_recovery:backend_due_uploads
+        expr: |
+          max by (backend) (
+            faas_object_storage_multipart_recovery_backend_due_uploads
+            and faas_object_storage_multipart_recovery:backend_fresh_observer
+          )
+      - record: faas_object_storage_multipart_recovery:backend_waiting_for_slot_uploads
+        expr: |
+          max by (backend) (
+            faas_object_storage_multipart_recovery_backend_waiting_for_slot_uploads
+            and faas_object_storage_multipart_recovery:backend_fresh_observer
+          )
+      - record: faas_object_storage_multipart_recovery:backend_oldest_due_seconds
+        expr: |
+          max by (backend) (
+            faas_object_storage_multipart_recovery_backend_oldest_due_seconds
+            and faas_object_storage_multipart_recovery:backend_fresh_observer
+          )
+      - record: faas_object_storage_multipart_recovery:backend_slot_busy
+        expr: |
+          max by (backend) (
+            faas_object_storage_multipart_recovery_backend_slot_busy
+            and faas_object_storage_multipart_recovery:backend_fresh_observer
+          )
+      - record: faas_object_storage_multipart_recovery:backend_oldest_failure_seconds
+        expr: |
+          max by (backend, operation, error_code) (
+            faas_object_storage_multipart_recovery_backend_oldest_failure_seconds
+            and ignoring (operation, error_code) faas_object_storage_multipart_recovery:backend_fresh_observer
+          )
+      - alert: FaasObjectStorageMultipartRecoveryBacklog
+        expr: faas_object_storage_multipart_recovery:backend_oldest_due_seconds > 300
+        for: 5m
+        labels:
+          severity: warn
+          component: apid
+          family: object_storage
+        annotations:
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasObjectStorage.md"
+          summary: "Multipart recovery is falling behind on {{ $labels.backend }}"
+          description: "The oldest due multipart upload has waited over five minutes for five consecutive minutes. Check the backend's due count, slot wait count, and slot occupancy."
+      - alert: FaasObjectStorageMultipartRecoveryObservationStale
+        expr: |
+          max by (backend) (faas_object_storage_multipart_recovery_backend_last_success_timestamp_seconds) == 0
+          or (time() - max by (backend) (faas_object_storage_multipart_recovery_backend_last_success_timestamp_seconds) > 120)
+        for: 2m
+        labels:
+          severity: warn
+          component: apid
+          family: object_storage
+        annotations:
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasObjectStorage.md"
+          summary: "Multipart recovery observations are stale on {{ $labels.backend }}"
+          description: "No apid replica has a recent successful multipart recovery observation for this backend. Check apid logs and PostgreSQL connectivity."
+      - alert: FaasObjectStorageMultipartRecoveryRetryStalled
+        expr: max by (backend) (faas_object_storage_multipart_recovery:backend_oldest_failure_seconds) > 900
+        for: 2m
+        labels:
+          severity: warn
+          component: apid
+          family: object_storage
+        annotations:
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasObjectStorage.md"
+          summary: "Multipart recovery has an unresolved failure on {{ $labels.backend }}"
+          description: >-
+            The oldest unresolved multipart operation has been failing for {{ $value | humanizeDuration }}.
+            {{ with query (printf "faas_object_storage_multipart_recovery:backend_oldest_failure_seconds{backend=%q}" $labels.backend) -}}
+            Latest failure code {{ label "error_code" (first .) }} during {{ label "operation" (first .) }}.
+            {{- end }}
       - alert: FaasS3GatewayErrorRateHigh
         expr: |
           sum(rate(s3_gateway_ops_total{op="s3_request",code="5xx"}[10m]))

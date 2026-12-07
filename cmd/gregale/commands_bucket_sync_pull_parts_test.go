@@ -1,0 +1,578 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/objectchecksum"
+)
+
+func TestBucketSyncPullResumesWithinPart(t *testing.T) {
+	const mib = 1 << 20
+	for _, scenario := range []struct {
+		name          string
+		partSize      int64
+		interruptedAt int64
+		savedOffset   int64
+		corrupt       bool
+	}{
+		{name: "resume at 256 MiB", partSize: 512 * mib, interruptedAt: 300 * mib, savedOffset: 256 * mib},
+		{name: "restart a corrupt prefix", partSize: 65 * mib, interruptedAt: 64*mib + 4096, savedOffset: 64 * mib, corrupt: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			const tag, key = `"reviewed"`, "large.bin"
+			bucket := uuid.NewString()
+			bucketPath := "/v1/apps/demo/buckets/" + bucket
+			size := scenario.partSize + 1
+			zeroDigest := func(size int64) []byte {
+				t.Helper()
+				hash := sha256.New()
+				if _, err := io.CopyN(hash, bucketSyncZeroReader{}, size); err != nil {
+					t.Fatal(err)
+				}
+				return hash.Sum(nil)
+			}
+			manifest := api.ObjectMultipartDownloadChecksum{}
+			var parts []objectchecksum.Part
+			for i, partSize := range []int64{scenario.partSize, 1} {
+				part := api.ObjectMultipartDownloadPart{
+					PartNumber: int32(i + 1), SizeBytes: partSize, ChecksumSHA256: base64.StdEncoding.EncodeToString(zeroDigest(partSize)),
+				}
+				manifest.Parts = append(manifest.Parts, part)
+				parts = append(parts, objectchecksum.Part{Number: part.PartNumber, Size: part.SizeBytes, Value: part.ChecksumSHA256})
+			}
+			composite, err := objectchecksum.Build(objectchecksum.Policy{Algorithm: "SHA256", Type: objectchecksum.Composite}, parts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			manifest.ChecksumSHA256 = composite.Value
+			partOffsets := []int64{0, scenario.partSize}
+			var readsMu sync.Mutex
+			var reads []int64
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				encoder := json.NewEncoder(w)
+				switch {
+				case r.Method == http.MethodPost && r.URL.Path == bucketPath+"/download-plan":
+					var request api.ObjectDownloadPlanRequest
+					if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Key != key ||
+						request.IfMatch != tag || request.VersionID != "" {
+						t.Errorf("unexpected download plan request %+v (%v)", request, err)
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					_ = encoder.Encode(api.ObjectDownloadPlan{ETag: tag, SizeBytes: size, Manifest: manifest,
+						PartProofs: []string{"proof-1", "proof-2"}, PartRangeRetries: true, ExpiresAt: time.Now().Add(time.Minute)})
+				case r.Method == http.MethodPost && r.URL.Path == bucketPath+"/signed-url":
+					var request api.ObjectSignRequest
+					if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Key != key ||
+						request.IfMatch != tag || !request.ValidSignedPartRead() || *request.PartNumber > 2 {
+						t.Errorf("unexpected part signing request %+v (%v)", request, err)
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					number := strconv.Itoa(int(*request.PartNumber))
+					if r.Header.Get(api.ObjectDownloadPartProofHeader) != "proof-"+number {
+						t.Error("part signing did not use the pinned proof")
+					}
+					offset := partOffsets[*request.PartNumber-1]
+					headers := map[string]string{"If-Match": tag}
+					if interval := request.PartResumeRange; interval != nil {
+						if *request.PartNumber != 1 || interval.End != scenario.partSize-1 {
+							t.Errorf("unexpected signed interval %+v", interval)
+						}
+						offset = interval.Start
+						headers["Range"] = interval.RangeHeader()
+					}
+					_ = encoder.Encode(api.ObjectSignedRequest{
+						URL:    "http://" + r.Host + "/part?number=" + number + "&offset=" + strconv.FormatInt(offset, 10),
+						Method: http.MethodGet, Headers: headers, ExpiresAt: time.Now().Add(time.Minute),
+					})
+				case r.Method == http.MethodGet && r.URL.Path == "/part":
+					number, numberErr := strconv.Atoi(r.URL.Query().Get("number"))
+					offset, offsetErr := strconv.ParseInt(r.URL.Query().Get("offset"), 10, 64)
+					if numberErr != nil || offsetErr != nil || number < 1 || number > 2 || r.Header.Get("If-Match") != tag {
+						t.Errorf("unexpected provider request %s", r.URL)
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					part := manifest.Parts[number-1]
+					start := partOffsets[number-1]
+					interval := api.ObjectDownloadPartResumeRange{Start: offset, End: start + part.SizeBytes - 1}
+					wantRange := ""
+					if offset != start {
+						wantRange = interval.RangeHeader()
+					}
+					if offset < start || offset > interval.End || r.Header.Get("Range") != wantRange {
+						t.Errorf("unexpected Range header %q for %+v", r.Header.Get("Range"), interval)
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					readsMu.Lock()
+					reads = append(reads, offset)
+					readsMu.Unlock()
+					w.Header().Set("ETag", tag)
+					w.Header().Set("Content-Length", strconv.FormatInt(interval.Size(), 10))
+					w.Header().Set("Content-Range", interval.ContentRangeHeader(size))
+					w.Header().Set("X-Amz-Mp-Parts-Count", "2")
+					w.Header().Set("X-Amz-Checksum-Sha256", part.ChecksumSHA256)
+					w.WriteHeader(http.StatusPartialContent)
+					_, _ = io.CopyN(w, bucketSyncZeroReader{}, interval.Size())
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+
+			stdout, stderr := captureBucketSyncPullCLI(t, server.URL)
+			destination := t.TempDir()
+			filename := filepath.Join(destination, key)
+			planFile := filepath.Join(t.TempDir(), "restore.json")
+			plan := bucketSyncPlan{App: "demo", Bucket: bucket, Directory: destination, Direction: "pull", Entries: []bucketSyncEntry{{
+				Key: key, Path: key, Action: "would_download", Remote: &bucketSyncRemoteObject{ETag: tag, SizeBytes: size},
+			}}}
+			if err := saveBucketSyncPlan(t.Context(), server.URL, planFile, &plan); err != nil {
+				t.Fatal(err)
+			}
+			plan, digest, err := readSavedBucketSyncPlan(planFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			options := bucketSyncApplyOptions{parallel: 1, wrapPullStage: func(file *os.File) bucketSyncPullStage {
+				return &bucketSyncLimitedStage{File: file, limit: scenario.interruptedAt, err: syscall.ENOSPC}
+			}}
+			report, err := applyBucketSync(t.Context(), api.NewClient(server.URL, "sync-pull-fixture-token"), plan, digest, options, nil)
+			if err != nil || len(report.Entries) != 1 || report.Entries[0].Status != "insufficient_space" || !report.Entries[0].Resumable {
+				t.Fatalf("interrupted restore did not defer %+v (%v)", report, err)
+			}
+			if _, err := os.Lstat(filename); !os.IsNotExist(err) {
+				t.Fatalf("interrupted restore published its destination (%v)", err)
+			}
+			dir, err := findBucketSyncCheckpoint(digest)
+			if err != nil || dir == "" {
+				t.Fatalf("could not find restore checkpoint (%v)", err)
+			}
+			checkpoint := bucketSyncEntryCheckpointPath(dir, 0)
+			saved, err := loadBucketSyncEntryCheckpoint(checkpoint, plan.Entries[0])
+			if err != nil || saved.PullParts == nil || !slices.Equal(saved.PullParts.Completed, []byte{0, 0}) ||
+				len(saved.PullParts.Prefixes) != 1 || saved.PullParts.Prefixes[1] != (bucketDownloadPartPrefix{
+				Size: scenario.savedOffset, SHA256: base64.StdEncoding.EncodeToString(zeroDigest(scenario.savedOffset)),
+			}) {
+				t.Fatalf("checkpoint does not record the durable prefix %+v (%v)", saved, err)
+			}
+			stage, err := os.OpenFile(filepath.Join(destination, saved.PullStage), os.O_RDWR, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			info, err := stage.Stat()
+			if err != nil || info.Size() != scenario.interruptedAt {
+				_ = stage.Close()
+				t.Fatalf("stage did not stop at the injected offset (%v, %v)", info, err)
+			}
+			resumeOffset := scenario.savedOffset
+			if scenario.corrupt {
+				_, err = stage.WriteAt([]byte{1}, 0)
+				resumeOffset = 0
+			}
+			closeErr := stage.Close()
+			if err != nil || closeErr != nil {
+				t.Fatal(err, closeErr)
+			}
+
+			report = runBucketSyncPullReport(t, stdout, stderr,
+				[]string{"bucket", "sync", "apply", planFile, "--confirm", "--resume", "--progress", "ndjson", "--json"}, 0)
+			if len(report.Entries) != 1 || report.Entries[0].Status != "completed" {
+				t.Fatalf("resume did not complete %+v", report)
+			}
+			readsMu.Lock()
+			got := slices.Clone(reads)
+			readsMu.Unlock()
+			if !slices.Equal(got, []int64{0, resumeOffset, scenario.partSize}) {
+				t.Fatalf("unexpected provider read offsets %v", got)
+			}
+			root, err := os.OpenRoot(destination)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			if err := verifyBucketSyncRestoredFile(t.Context(), root, bucketSyncLocalFile{
+				Path: key, SizeBytes: size, SHA256: hex.EncodeToString(zeroDigest(size)),
+			}); err != nil {
+				t.Fatalf("restored file failed verification (%v)", err)
+			}
+		})
+	}
+}
+
+type bucketSyncZeroReader struct{}
+
+func (bucketSyncZeroReader) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+func TestBucketSyncPullMultipartResume(t *testing.T) {
+	for _, scenario := range []struct {
+		name                  string
+		corrupt, changed      bool
+		unavailable, asOf     bool
+		diskFull              bool
+		guardSpace            bool
+		wantStatus            string
+		wantFirst, wantSecond int32
+		wantWhole             int32
+	}{
+		{name: "reuse verified part", wantStatus: "completed", wantFirst: 1, wantSecond: 1},
+		{name: "verified part reduces space needed", guardSpace: true, wantStatus: "completed", wantFirst: 1, wantSecond: 1},
+		{name: "corrupt part needs space to retry", guardSpace: true, corrupt: true, wantStatus: "insufficient_space", wantFirst: 1},
+		{name: "unavailable layout needs full reservation", guardSpace: true, unavailable: true, wantStatus: "insufficient_space", wantFirst: 1},
+		{name: "disk fills during second part", diskFull: true, wantStatus: "completed", wantFirst: 1, wantSecond: 2},
+		{name: "repair corrupt part", corrupt: true, wantStatus: "completed", wantFirst: 2, wantSecond: 1},
+		{name: "remote revision changed", changed: true, wantStatus: "conflict", wantFirst: 1},
+		{name: "layout no longer available", unavailable: true, wantStatus: "completed", wantFirst: 1, wantWhole: 1},
+		{name: "resume a retained version", asOf: true, wantStatus: "completed", wantFirst: 1, wantSecond: 1},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			const tag, key = `"reviewed-2"`, "reports/archive.bin"
+			cutoff := time.Date(2024, 11, 2, 18, 0, 0, 0, time.UTC)
+			versionID, ifMatch := "", tag
+			if scenario.asOf {
+				versionID, ifMatch = uuid.NewString(), ""
+			}
+			first := bytes.Repeat([]byte("a"), int(api.MinMultipartPartBytes))
+			second := []byte("last part")
+			payloads := [][]byte{first, second}
+			size := int64(len(first) + len(second))
+			parts := make([]objectchecksum.Part, len(payloads))
+			manifest := api.ObjectMultipartDownloadChecksum{}
+			for i, data := range payloads {
+				hash := sha256.Sum256(data)
+				checksum := base64.StdEncoding.EncodeToString(hash[:])
+				number := int32(i + 1)
+				parts[i] = objectchecksum.Part{Number: number, Size: int64(len(data)), Value: checksum}
+				manifest.Parts = append(manifest.Parts, api.ObjectMultipartDownloadPart{
+					PartNumber: number, SizeBytes: int64(len(data)), ChecksumSHA256: checksum,
+				})
+			}
+			composite, err := objectchecksum.Build(objectchecksum.Policy{Algorithm: "SHA256", Type: objectchecksum.Composite}, parts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			manifest.ChecksumSHA256 = composite.Value
+			bucket := uuid.NewString()
+			bucketPath := "/v1/apps/demo/buckets/" + bucket
+			var gets [2]atomic.Int32
+			var wholeGets, secondSigns, heads atomic.Int32
+			var resumed atomic.Bool
+			waiting := make(chan struct{})
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				encoder := json.NewEncoder(w)
+				switch {
+				case !scenario.asOf && r.Method == http.MethodGet && r.URL.Path == bucketPath+"/objects":
+					_ = encoder.Encode(api.BucketObjectPage{Items: []api.BucketObject{{Key: key, ETag: tag, SizeBytes: size}}})
+				case scenario.asOf && r.Method == http.MethodGet && r.URL.Path == bucketPath+"/objects/versions":
+					_ = encoder.Encode(api.ObjectVersionList{Items: []api.ObjectVersion{
+						{Key: key, ETag: tag, SizeBytes: size, VersionID: versionID, LastModified: cutoff},
+					}})
+				case r.Method == http.MethodPost && r.URL.Path == bucketPath+"/objects/sync-head":
+					target := api.ObjectSyncHeadTarget{Key: key, VersionID: versionID}
+					var request api.ObjectSyncHeadBatchRequest
+					if err := json.NewDecoder(r.Body).Decode(&request); err != nil || !slices.Equal(request.Entries, []api.ObjectSyncHeadTarget{target}) {
+						t.Errorf("unexpected preflight metadata request %+v (%v)", request, err)
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					heads.Add(1)
+					_ = encoder.Encode(api.ObjectSyncHeadBatch{Entries: []api.ObjectSyncHeadResult{{
+						ObjectSyncHeadTarget: target, Status: api.ObjectSyncHeadObserved, ETag: tag, SizeBytes: &size,
+					}}})
+				case r.Method == http.MethodPost && r.URL.Path == bucketPath+"/download-plan":
+					var request api.ObjectDownloadPlanRequest
+					if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Key != key ||
+						request.IfMatch != ifMatch || request.VersionID != versionID {
+						t.Errorf("unexpected download plan request %+v (%v)", request, err)
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					if resumed.Load() && scenario.changed {
+						api.WriteProblem(w, api.NewProblem(http.StatusPreconditionFailed, "object_storage_precondition_failed", "", ""))
+						return
+					}
+					if resumed.Load() && scenario.unavailable {
+						api.WriteProblem(w, api.NewProblem(http.StatusNotImplemented, "object_download_plan_unavailable", "", ""))
+						return
+					}
+					_ = encoder.Encode(api.ObjectDownloadPlan{
+						ETag: tag, VersionID: versionID, SizeBytes: size, Manifest: manifest, PartProofs: []string{"proof-1", "proof-2"},
+						ExpiresAt: time.Now().Add(time.Minute),
+					})
+				case r.Method == http.MethodPost && r.URL.Path == bucketPath+"/signed-url":
+					var request api.ObjectSignRequest
+					if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Key != key ||
+						request.IfMatch != ifMatch || request.VersionID != versionID || request.Method != http.MethodGet {
+						t.Errorf("unexpected download signing request %+v (%v)", request, err)
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					number := "whole"
+					if request.PartNumber != nil {
+						number = strconv.Itoa(int(*request.PartNumber))
+						if !request.ValidSignedPartRead() || r.Header.Get(api.ObjectDownloadPartProofHeader) != "proof-"+number {
+							t.Errorf("part %s was not signed against its proof", number)
+							w.WriteHeader(http.StatusBadRequest)
+							return
+						}
+						if number == "2" && !scenario.diskFull && secondSigns.Add(1) == 1 {
+							close(waiting)
+							select {
+							case <-ctx.Done():
+							case <-r.Context().Done():
+							}
+							return
+						}
+					}
+					headers := map[string]string{}
+					if ifMatch != "" {
+						headers["If-Match"], headers["X-Amz-Checksum-Mode"] = ifMatch, "ENABLED"
+					}
+					_ = encoder.Encode(api.ObjectSignedRequest{
+						URL: "http://" + r.Host + "/read?part=" + number, Method: http.MethodGet,
+						Headers: headers, ExpiresAt: time.Now().Add(time.Minute),
+					})
+				case r.Method == http.MethodGet && r.URL.Path == "/read":
+					if r.Header.Get("If-Match") != ifMatch || r.Header.Get("Authorization") != "" {
+						t.Error("unguarded or authenticated provider request", r.Header)
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					w.Header().Set("ETag", tag)
+					if versionID != "" {
+						w.Header().Set("X-Amz-Version-Id", versionID)
+					}
+					value := r.URL.Query().Get("part")
+					if value == "whole" {
+						wholeGets.Add(1)
+						w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+						_, _ = w.Write(first)
+						_, _ = w.Write(second)
+						return
+					}
+					number, err := strconv.Atoi(value)
+					if err != nil || number < 1 || number > len(payloads) {
+						t.Error("invalid part request", value)
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					index := number - 1
+					gets[index].Add(1)
+					part := payloads[index]
+					start := int64(index) * int64(len(first))
+					interval := api.ObjectDownloadPartResumeRange{Start: start, End: start + int64(len(part)) - 1}
+					w.Header().Set("Content-Range", interval.ContentRangeHeader(size))
+					w.Header().Set("Content-Length", strconv.Itoa(len(part)))
+					w.Header().Set("X-Amz-Mp-Parts-Count", "2")
+					w.Header().Set("X-Amz-Checksum-Sha256", manifest.Parts[index].ChecksumSHA256)
+					w.WriteHeader(http.StatusPartialContent)
+					_, _ = w.Write(part)
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			defer func() { cancel(); server.Close() }()
+
+			stdout, stderr := captureBucketSyncPullCLI(t, server.URL)
+			destination := t.TempDir()
+			filename := filepath.Join(destination, "archive.bin")
+			planFile := filepath.Join(t.TempDir(), "plan.json")
+			args := []string{"bucket", "sync", "plan", "demo", bucket, destination,
+				"--direction", "pull", "--prefix", "reports/", "--out", planFile, "--json"}
+			if scenario.asOf {
+				args = append(args, "--as-of", cutoff.Format(time.RFC3339))
+			}
+			if code := run(args); code != 0 {
+				t.Fatalf("plan exited %d, stdout %s, stderr %s", code, stdout, stderr)
+			}
+			plan, digest, err := readSavedBucketSyncPlan(planFile)
+			if err != nil || len(plan.Entries) != 1 {
+				t.Fatal("invalid pull plan", plan, err)
+			}
+			firstCtx, interrupt := context.WithCancel(ctx)
+			firstDone := make(chan struct{})
+			var firstReport bucketSyncApplyReport
+			var firstErr error
+			options := bucketSyncApplyOptions{parallel: 1, stagingLimit: size}
+			firstStatus := "pending"
+			if scenario.diskFull {
+				options.wrapPullStage = func(file *os.File) bucketSyncPullStage {
+					return &bucketSyncLimitedStage{File: file, limit: int64(len(first)) + 1, err: syscall.ENOSPC}
+				}
+				firstStatus = "insufficient_space"
+			}
+			go func() {
+				defer close(firstDone)
+				firstReport, firstErr = applyBucketSync(firstCtx, api.NewClient(server.URL, "sync-pull-fixture-token"),
+					plan, digest, options, nil)
+			}()
+			defer func() { interrupt(); <-firstDone }()
+			if !scenario.diskFull {
+				select {
+				case <-waiting:
+				case <-ctx.Done():
+					t.Fatal("apply did not reach the second part")
+				}
+				interrupt()
+			}
+			<-firstDone
+			if _, err := os.Stat(filename); !os.IsNotExist(err) {
+				t.Fatal("published a partial download", err)
+			}
+			if firstErr != nil || len(firstReport.Entries) != 1 || firstReport.Entries[0].Status != firstStatus || !firstReport.Entries[0].Resumable {
+				t.Fatal("interruption did not retain the staged download", firstReport, firstErr)
+			}
+			checkpointDir, lock, err := openBucketSyncCheckpoint(digest, "", true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkpointPath := bucketSyncEntryCheckpointPath(checkpointDir, 0)
+			saved, err := loadBucketSyncEntryCheckpoint(checkpointPath, plan.Entries[0])
+			_ = lock.Close()
+			if err != nil || saved.PullParts == nil || !slices.Equal(saved.PullParts.Completed, []byte{1, 0}) {
+				t.Fatalf("checkpoint lacks the verified first part: %+v (%v)", saved, err)
+			}
+			if scenario.diskFull {
+				staged, err := os.ReadFile(filepath.Join(destination, saved.PullStage))
+				if err != nil || len(staged) != len(first)+1 || !bytes.Equal(staged[:len(first)], first) || staged[len(first)] != second[0] {
+					t.Fatalf("staging lost downloaded bytes: size %d (%v)", len(staged), err)
+				}
+				if gets[0].Load() != 1 || gets[1].Load() != 1 {
+					t.Fatal("apply re-fetched a part before space was available")
+				}
+			}
+			if scenario.corrupt {
+				stage, err := os.OpenFile(filepath.Join(destination, saved.PullStage), os.O_WRONLY, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = stage.WriteAt([]byte("corrupt"), 0)
+				closeErr := stage.Close()
+				if err != nil || closeErr != nil {
+					t.Fatal(err, closeErr)
+				}
+			}
+			resumed.Store(true)
+			var report bucketSyncApplyReport
+			stagePath := filepath.Join(destination, saved.PullStage)
+			if scenario.guardSpace {
+				checkpointBefore, err := os.ReadFile(checkpointPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				stageBefore, err := os.ReadFile(stagePath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				const floor = 2 << 20
+				available := uint64(size) + floor/2
+				probe := func(*os.Root) (uint64, uint64, error) { return 1, available, nil }
+				client := api.NewClient(server.URL, "sync-pull-fixture-token")
+				preflight, err := preflightBucketSync(ctx, client, plan, bucketSyncPreflightOptions{
+					checkpointDir: checkpointDir, minFreeBytes: floor, spaceProbe: probe,
+				})
+				ready := scenario.wantStatus == "completed"
+				wantPreflight, wantRequired, wantHeads := "ready", uint64(len(second)), int32(1)
+				if !ready {
+					wantPreflight, wantRequired, wantHeads = "insufficient_space", uint64(size), 0
+				}
+				if err != nil || preflight.Ready != ready || len(preflight.Entries) != 1 ||
+					preflight.Entries[0].Status != wantPreflight || len(preflight.Filesystems) != 1 {
+					t.Fatalf("unexpected preflight report %+v (%v)", preflight, err)
+				}
+				filesystem := preflight.Filesystems[0]
+				if filesystem.RequiredBytes != wantRequired || filesystem.AvailableBytes == nil ||
+					*filesystem.AvailableBytes != available || filesystem.MinFreeBytes != floor {
+					t.Fatalf("unexpected preflight capacity %+v", filesystem)
+				}
+				if heads.Load() != wantHeads || gets[0].Load() != 1 || gets[1].Load() != 0 || wholeGets.Load() != 0 {
+					t.Fatal("preflight made unexpected metadata or data requests")
+				}
+				if _, err := os.Lstat(filename); !os.IsNotExist(err) {
+					t.Fatalf("preflight published the destination (%v)", err)
+				}
+				checkUnchanged := func(phase string) {
+					t.Helper()
+					checkpointAfter, err := os.ReadFile(checkpointPath)
+					if err != nil || !bytes.Equal(checkpointAfter, checkpointBefore) {
+						t.Fatalf("%s changed the checkpoint (%v)", phase, err)
+					}
+					stageAfter, err := os.ReadFile(stagePath)
+					if err != nil || !bytes.Equal(stageAfter, stageBefore) {
+						t.Fatalf("%s changed the staged data (%v)", phase, err)
+					}
+				}
+				checkUnchanged("preflight")
+
+				report, err = applyBucketSync(ctx, client, plan, digest, bucketSyncApplyOptions{
+					resume: true, parallel: 1, minFreeBytes: floor, spaceProbe: probe,
+				}, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if scenario.wantStatus == "insufficient_space" {
+					checkUnchanged("apply deferral")
+				}
+			} else {
+				wantCode := 0
+				if scenario.changed {
+					wantCode = 1
+				}
+				report = runBucketSyncPullReport(t, stdout, stderr,
+					[]string{"bucket", "sync", "apply", planFile, "--confirm", "--resume", "--progress", "ndjson", "--json"}, wantCode)
+			}
+			if len(report.Entries) != 1 || report.Entries[0].Status != scenario.wantStatus || report.Entries[0].Version != versionID {
+				t.Fatalf("unexpected resume report %+v", report)
+			}
+			if scenario.wantStatus != "completed" {
+				if _, err := os.Stat(filename); !os.IsNotExist(err) {
+					t.Fatalf("published an incomplete restore (%v)", err)
+				}
+			} else {
+				data, err := os.ReadFile(filename)
+				if err != nil || int64(len(data)) != size ||
+					!bytes.Equal(data[:len(first)], first) || !bytes.Equal(data[len(first):], second) {
+					t.Fatalf("downloaded file did not match (%v)", err)
+				}
+			}
+			if a, b, whole := gets[0].Load(), gets[1].Load(), wholeGets.Load(); a != scenario.wantFirst ||
+				b != scenario.wantSecond || whole != scenario.wantWhole {
+				t.Fatalf("unexpected data requests: first=%d second=%d whole=%d", a, b, whole)
+			}
+			if scenario.wantStatus == "insufficient_space" {
+				if !report.Entries[0].Resumable {
+					t.Fatal("space deferral should be resumable")
+				}
+			} else if _, err := os.Lstat(stagePath); !os.IsNotExist(err) {
+				t.Fatal("terminal pull left its staging file behind", err)
+			}
+		})
+	}
+}

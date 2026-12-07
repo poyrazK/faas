@@ -252,6 +252,12 @@ func bindingPromotionDeadline(report api.BindingCheckReport, inventory api.AppBi
 			deadline = end
 		}
 	}
+	for _, requirement := range report.ObjectStorageRequirements {
+		if _, expires, ok := api.ParseRestoredObjectPolicy(requirement); ok && (deadline.IsZero() || expires.Before(deadline)) {
+			deadline = expires
+			expiration.Code, expiration.Message = "restored_object_policy_expired", "The approved restore probe file expired before promotion."
+		}
+	}
 	for _, item := range inventory.Bindings {
 		if !api.QueueBindingInScope(item, report.Scope) || item.State != "enabled" || item.Access != "push" || item.ObservedAt == nil {
 			continue

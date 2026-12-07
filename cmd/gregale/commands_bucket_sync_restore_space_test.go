@@ -1,0 +1,258 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+func TestBucketSyncRestoreSpaceBudgetKeepsFloor(t *testing.T) {
+	const gib = 1 << 30
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	budget := bucketSyncRestoreSpaceBudget{
+		floor: 2 * gib, reserved: make(map[uint64]uint64),
+		probe: func(*os.Root) (uint64, uint64, error) { return 1, 7 * gib, nil },
+	}
+	release, err := budget.reserve(t.Context(), root, 4*gib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shortage bucketSyncRestoreSpaceError
+	if _, err := budget.reserve(t.Context(), root, 4*gib); !errors.As(err, &shortage) ||
+		shortage.available != 7*gib || shortage.reserved != 4*gib || shortage.floor != 2*gib {
+		t.Fatalf("expected the active download to consume the available headroom (%v)", err)
+	}
+	release()
+	releaseAgain, err := budget.reserve(t.Context(), root, 4*gib)
+	if err != nil {
+		t.Fatalf("reservation was not released (%v)", err)
+	}
+	releaseAgain()
+}
+
+func TestBucketSyncApplyDefersDownloadsOnOneFilesystem(t *testing.T) {
+	const body, etag = "data", `"planned"`
+	paths := []string{"volume-a/first", "volume-a/second", "volume-b/other"}
+	bucket := uuid.NewString()
+	signed := make(chan string, len(paths)+1)
+	otherRead := make(chan struct{}, 1)
+	release := make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/demo/buckets/"+bucket+"/signed-url":
+			var request api.ObjectSignRequest
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil || !request.ValidSignedChecksumRead() || request.IfMatch != etag {
+				t.Errorf("unexpected signing request %+v (%v)", request, err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			signed <- request.Key
+			if strings.HasPrefix(request.Key, "volume-a/") {
+				select {
+				case <-release:
+				case <-r.Context().Done():
+					return
+				}
+			}
+			_ = json.NewEncoder(w).Encode(api.ObjectSignedRequest{
+				URL: "http://" + r.Host + "/download?key=" + url.QueryEscape(request.Key), Method: http.MethodGet,
+				ExpiresAt: time.Now().Add(time.Minute), Headers: map[string]string{"If-Match": etag},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/download" && r.Header.Get("If-Match") == etag:
+			w.Header().Set("ETag", etag)
+			_, _ = io.WriteString(w, body)
+			if r.URL.Query().Get("key") == paths[2] {
+				otherRead <- struct{}{}
+			}
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	defer unblock()
+	_, _ = captureBucketSyncPullCLI(t, server.URL)
+	destination := t.TempDir()
+	for _, name := range []string{"volume-a", "volume-b"} {
+		if err := os.Mkdir(filepath.Join(destination, name), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plan := bucketSyncPlan{App: "demo", Bucket: bucket, Directory: destination, Direction: "pull"}
+	for _, path := range paths {
+		plan.Entries = append(plan.Entries, bucketSyncEntry{
+			Key: path, Path: path, Action: "would_download", Remote: &bucketSyncRemoteObject{ETag: etag, SizeBytes: int64(len(body))},
+		})
+	}
+	filename := filepath.Join(t.TempDir(), "restore.json")
+	if err := saveBucketSyncPlan(t.Context(), server.URL, filename, &plan); err != nil {
+		t.Fatal(err)
+	}
+	_, digest, err := readSavedBucketSyncPlan(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, lock, err := openBucketSyncCheckpoint(digest, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Seed incomplete staging files so the guard must preserve the deferred
+	// file's data and checkpoint until there is room for a retry.
+	saved := make([]bucketSyncEntryCheckpoint, 2)
+	for i := range saved {
+		saved[i] = bucketSyncEntryCheckpoint{
+			Result:    bucketSyncApplyResult{Key: paths[i], Path: paths[i], Action: "would_download", Status: "pending", Resumable: true},
+			PullStage: bucketSyncPullStagePrefix + uuid.NewString(),
+		}
+		if err := os.WriteFile(filepath.Join(destination, "volume-a", saved[i].PullStage), []byte("da"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeBucketSyncCheckpoint(bucketSyncEntryCheckpointPath(dir, i), saved[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var available atomic.Uint64
+	available.Store(7)
+	probed := make(chan struct{}, len(paths)+1)
+	options := bucketSyncApplyOptions{resume: true, parallel: len(paths), minFreeBytes: 2,
+		spaceProbe: func(root *os.Root) (uint64, uint64, error) {
+			probed <- struct{}{}
+			if filepath.Base(root.Name()) == "volume-a" {
+				return 1, available.Load(), nil
+			}
+			return 2, 10, nil
+		},
+	}
+	client := api.NewClient(server.URL, "sync-pull-fixture-token")
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	type outcome struct {
+		report bucketSyncApplyReport
+		err    error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		report, err := applyBucketSync(ctx, client, plan, digest, options, nil)
+		done <- outcome{report, err}
+	}()
+	for range paths {
+		select {
+		case <-probed:
+		case result := <-done:
+			t.Fatalf("apply stopped before checking all files %+v (%v)", result.report, result.err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	select {
+	case <-otherRead:
+	case <-ctx.Done():
+		t.Fatal("the other filesystem did not proceed", ctx.Err())
+	}
+	unblock()
+	var first bucketSyncApplyReport
+	select {
+	case result := <-done:
+		if result.err != nil {
+			t.Fatal(result.err)
+		}
+		first = result.report
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if len(first.Entries) != len(paths) || first.Entries[2].Status != "completed" {
+		t.Fatalf("unexpected apply results %+v", first)
+	}
+	deferred := -1
+	for i, result := range first.Entries[:2] {
+		switch result.Status {
+		case "completed":
+		case "insufficient_space":
+			if deferred >= 0 || !result.Resumable {
+				t.Fatalf("unexpected deferred result %+v", first)
+			}
+			deferred = i
+		default:
+			t.Fatalf("unexpected apply result %+v", result)
+		}
+	}
+	if deferred < 0 || len(signed) != 2 {
+		t.Fatalf("expected one volume-a download to be deferred, saw %d signing calls and %+v", len(signed), first)
+	}
+	for range 2 {
+		if key := <-signed; key == paths[deferred] {
+			t.Errorf("deferred download %q contacted S3", key)
+		}
+	}
+	if checkpoint, err := loadBucketSyncEntryCheckpoint(bucketSyncEntryCheckpointPath(dir, deferred), plan.Entries[deferred]); err != nil || checkpoint != saved[deferred] {
+		t.Fatalf("deferred checkpoint changed %+v (%v)", checkpoint, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(destination, "volume-a", saved[deferred].PullStage)); err != nil || string(data) != "da" {
+		t.Fatalf("deferred staging file changed %q (%v)", data, err)
+	}
+
+	available.Store(10)
+	resumed, err := applyBucketSync(ctx, client, plan, digest, options, nil)
+	if err != nil || len(resumed.Entries) != len(paths) {
+		t.Fatalf("could not resume deferred download %+v (%v)", resumed, err)
+	}
+	for _, result := range resumed.Entries {
+		if result.Status != "completed" {
+			t.Errorf("unexpected resumed result %+v", result)
+		}
+	}
+	if len(signed) != 1 || <-signed != paths[deferred] {
+		t.Fatal("resume did not transfer only the deferred file")
+	}
+}
+
+func TestBucketSyncApplyMinFreeBytesFlag(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("deferred download reached the API %s %s", r.Method, r.URL.Path)
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	out, stderr := captureBucketSyncPullCLI(t, server.URL)
+	plan := bucketSyncPlan{App: "demo", Bucket: uuid.NewString(), Directory: t.TempDir(), Direction: "pull",
+		Entries: []bucketSyncEntry{{
+			Key: "file", Path: "file", Action: "would_download", Remote: &bucketSyncRemoteObject{ETag: `"planned"`, SizeBytes: 3},
+		}},
+	}
+	filename := filepath.Join(t.TempDir(), "restore.json")
+	if err := saveBucketSyncPlan(t.Context(), server.URL, filename, &plan); err != nil {
+		t.Fatal(err)
+	}
+	report := runBucketSyncPullReport(t, out, stderr,
+		[]string{"bucket", "sync", "apply", filename, "--confirm", "--min-free-bytes", "9223372036854775807B", "--progress", "ndjson", "--json"}, 1)
+	want := "insufficient_space"
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		want = "space_unverified"
+	}
+	if len(report.Entries) != 1 || report.Entries[0].Status != want || !report.Entries[0].Resumable {
+		t.Fatalf("unexpected free-space guard result %+v", report)
+	}
+}

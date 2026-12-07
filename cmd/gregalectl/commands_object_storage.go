@@ -45,8 +45,14 @@ type objectStorageReconcileBackend struct {
 
 func cmdObjectStorage(args []string) int {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
-		PrintUsage(os.Stderr, "usage: gregalectl object-storage headroom|reconcile|hold|accept [flags]", dispatchObjectStorage)
+		PrintUsage(os.Stderr, "usage: gregalectl object-storage headroom|reconcile|hold|accept|multipart-recovery|retry-multipart [flags]", dispatchObjectStorage)
 		return 0
+	}
+	switch args[0] {
+	case "multipart-recovery":
+		return cmdMultipartRecovery(args[1:])
+	case "retry-multipart":
+		return cmdRetryMultipart(args[1:])
 	}
 	if args[0] == "headroom" {
 		if err := runObjectStorageHeadroom(args[1:]); err != nil {

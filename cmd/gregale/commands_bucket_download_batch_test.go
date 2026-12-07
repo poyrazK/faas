@@ -1,0 +1,261 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/objectchecksum"
+)
+
+func TestBucketDownloadPartBatches(t *testing.T) {
+	const etag = `"selected"`
+	const partCount, partSize, workers = 40, 2, 8
+	layout := make([]objectchecksum.Part, 0, partCount)
+	plan := api.ObjectDownloadPlan{ETag: etag, SizeBytes: partCount * partSize, ExpiresAt: time.Now().Add(time.Minute)}
+	var object strings.Builder
+	for i := 1; i <= partCount; i++ {
+		content := fmt.Sprintf("%02d", i)
+		object.WriteString(content)
+		sum := sha256.Sum256([]byte(content))
+		checksum := base64.StdEncoding.EncodeToString(sum[:])
+		layout = append(layout, objectchecksum.Part{Number: int32(i), Size: partSize, Value: checksum})
+		plan.Manifest.Parts = append(plan.Manifest.Parts, api.ObjectMultipartDownloadPart{
+			PartNumber: int32(i), SizeBytes: partSize, ChecksumSHA256: checksum,
+		})
+		plan.PartProofs = append(plan.PartProofs, fmt.Sprintf("proof-%d", i))
+	}
+	fullBody := object.String()
+	composite, err := objectchecksum.Build(objectchecksum.Policy{Algorithm: "SHA256", Type: objectchecksum.Composite}, layout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.Manifest.ChecksumSHA256 = composite.Value
+
+	for _, tc := range []struct {
+		name       string
+		slots      int
+		maxBatches int32
+		verified   []int
+		slowFirst  bool
+		quotaHold  time.Duration
+	}{
+		{name: "eight workers", slots: workers, maxBatches: 6},
+		{name: "two available slots", slots: 2, maxBatches: 22},
+		{name: "resume skips verified parts", slots: workers, maxBatches: 6, verified: []int{1, 3, 40}},
+		{name: "refill while first part is still streaming", slots: workers, maxBatches: 7, slowFirst: true},
+		{name: "URL slot opens after five seconds", slots: 1, maxBatches: partCount, quotaHold: 5 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bucket := uuid.NewString()
+			controlPath := "/v1/apps/demo/buckets/" + bucket + "/download-plan"
+			var plans, attempts, batches, reserved atomic.Int32
+			var quotaStart, lastDenial atomic.Pointer[time.Time]
+			var reads [partCount]atomic.Int32
+			firstStarted, releaseFirst := make(chan struct{}), make(chan struct{})
+			completed := make([]bool, partCount)
+			for _, number := range tc.verified {
+				completed[number-1] = true
+			}
+
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodPost && r.URL.Path == controlPath:
+					plans.Add(1)
+					var request api.ObjectDownloadPlanRequest
+					if json.NewDecoder(r.Body).Decode(&request) != nil || request.Key != "key" {
+						t.Error("unexpected plan request")
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					_ = json.NewEncoder(w).Encode(plan)
+
+				case r.Method == http.MethodPost && r.URL.Path == controlPath+"/parts":
+					attempt := attempts.Add(1)
+					var request api.ObjectDownloadPartBatchRequest
+					if json.NewDecoder(r.Body).Decode(&request) != nil || request.Key != "key" ||
+						request.IfMatch != etag || request.ExpiresIn != bucketDownloadURLTTL ||
+						len(request.Parts) == 0 || len(request.Parts)+int(reserved.Load()) > workers {
+						t.Error("signing request exceeded available workers or changed the selected revision")
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					slots := tc.slots - int(reserved.Load())
+					if tc.quotaHold > 0 {
+						now := time.Now()
+						if attempt == 1 {
+							quotaStart.Store(&now)
+						}
+						if previous := lastDenial.Load(); previous != nil && now.Sub(*previous) < time.Second {
+							t.Error("refill retried before the server hint")
+						}
+						if now.Sub(*quotaStart.Load()) < tc.quotaHold {
+							slots = 0
+							lastDenial.Store(&now)
+						}
+					}
+					if slots == 0 {
+						w.Header().Set("Retry-After", "1")
+						api.WriteProblem(w, &api.Problem{
+							Status: http.StatusConflict, Code: "object_storage_conflict", LimitKind: "active_url_capabilities",
+						})
+						return
+					}
+					result := api.ObjectDownloadPartBatch{}
+					for i, part := range request.Parts {
+						n := int(part.PartNumber)
+						if n < 1 || n > partCount || completed[n-1] || reads[n-1].Load() != 0 || part.Proof != plan.PartProofs[n-1] {
+							t.Errorf("unexpected part requested for signing: %d", n)
+							w.WriteHeader(http.StatusBadRequest)
+							return
+						}
+						if i < slots {
+							result.Parts = append(result.Parts, api.ObjectDownloadSignedPart{
+								PartNumber: part.PartNumber,
+								Signed: api.ObjectSignedRequest{
+									Method: http.MethodGet, URL: "http://" + r.Host + "/object?partNumber=" + strconv.Itoa(n),
+									Headers:   map[string]string{"If-Match": etag, "X-Amz-Checksum-Mode": "ENABLED"},
+									ExpiresAt: time.Now().Add(time.Minute),
+								},
+							})
+						}
+					}
+					batches.Add(1)
+					reserved.Add(int32(len(result.Parts)))
+					_ = json.NewEncoder(w).Encode(result)
+
+				case r.Method == http.MethodGet && r.URL.Path == "/object":
+					n, err := strconv.Atoi(r.URL.Query().Get("partNumber"))
+					if err != nil || n < 1 || n > partCount || r.Header.Get("If-Match") != etag ||
+						r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
+						t.Error("unexpected signed data request")
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					start, end := (n-1)*partSize, n*partSize
+					if reads[n-1].Add(1) != 1 {
+						t.Errorf("part %d was read more than once", n)
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					releaseSlot := sync.OnceFunc(func() { reserved.Add(-1) })
+					defer releaseSlot()
+					w.Header().Set("ETag", etag)
+					w.Header().Set("Content-Length", strconv.Itoa(partSize))
+					w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end-1, len(fullBody)))
+					w.Header().Set("X-Amz-Mp-Parts-Count", strconv.Itoa(partCount))
+					w.Header().Set("X-Amz-Checksum-Sha256", layout[n-1].Value)
+					w.WriteHeader(http.StatusPartialContent)
+					if tc.slowFirst {
+						switch n {
+						case 1:
+							_, _ = io.WriteString(w, fullBody[start:start+1])
+							w.(http.Flusher).Flush()
+							start++
+							close(firstStarted)
+							select {
+							case <-releaseFirst:
+							case <-r.Context().Done():
+								return
+							}
+						case workers + 1:
+							select {
+							case <-firstStarted:
+								close(releaseFirst)
+							case <-r.Context().Done():
+								return
+							}
+						}
+					}
+					// The simulated gateway frees the slot as it hands off the final bytes.
+					releaseSlot()
+					_, _ = io.WriteString(w, fullBody[start:end])
+
+				default:
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+
+			destination := filepath.Join(t.TempDir(), "destination")
+			o, err := parseBucketTransfer([]string{"download", "demo", bucket, "key", destination, "--parallel", strconv.Itoa(workers)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			client := api.NewClient(server.URL, "fixture-token")
+			if len(tc.verified) == 0 {
+				if _, err := runBucketTransfer(ctx, client, o); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				file, err := os.Create(destination)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer file.Close()
+				for _, number := range tc.verified {
+					start := (number - 1) * partSize
+					if _, err := file.WriteAt([]byte(fullBody[start:start+partSize]), int64(start)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				selected, err := planBucketDownload(ctx, client, o, etag)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := transferBucketParts(ctx, client, o, file, selected, completed, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := os.ReadFile(destination)
+			if err != nil || string(got) != fullBody {
+				t.Fatalf("download returned %q, error %v", got, err)
+			}
+			minBatches := int32((partCount - len(tc.verified) + tc.slots - 1) / tc.slots)
+			if tc.slowFirst {
+				// The first refill can grant at most seven parts while part 1 holds its slot.
+				minBatches++
+			}
+			if plans.Load() != 1 || batches.Load() < minBatches || batches.Load() > tc.maxBatches || reserved.Load() != 0 {
+				t.Fatalf("got %d plans, %d batches and %d reserved grants, want 1 plan, %d–%d batches and 0 grants",
+					plans.Load(), batches.Load(), reserved.Load(), minBatches, tc.maxBatches)
+			}
+			if tc.quotaHold > 0 {
+				refusals := attempts.Load() - batches.Load()
+				elapsed := time.Since(*quotaStart.Load())
+				if elapsed >= 10*time.Second || refusals < 1 || refusals > 5 {
+					t.Fatalf("download took %s with %d requests while the quota was full", elapsed, refusals)
+				}
+				t.Logf("download completed in %s after %d full-quota responses", elapsed.Round(time.Millisecond), refusals)
+			}
+			t.Logf("%d signing requests for %d parts (%d successful batches)", attempts.Load(), partCount-len(tc.verified), batches.Load())
+			for i := range reads {
+				want := int32(1)
+				if completed[i] {
+					want = 0
+				}
+				if count := reads[i].Load(); count != want {
+					t.Errorf("part %d was read %d times, want %d", i+1, count, want)
+				}
+			}
+		})
+	}
+}

@@ -60,7 +60,7 @@ func (s *Store) beginOnlineRecords(ctx context.Context, through int64, limit int
 		if e.Previous != previous {
 			return ErrCorrupt
 		}
-		record := onlinePruneRecord{sequence: sequence, size: size, proof: proof}
+		record := onlinePruneRecord{sequence: sequence, size: size, path: e.Path, proof: proof}
 		if e.Blob != nil {
 			record.digest = e.Blob.SHA256
 		}
@@ -168,15 +168,23 @@ func (s *Store) flushRecordDebt() error {
 		return ErrCorrupt
 	}
 	for digest, n := range counts {
-		if s.retentionIndex.refs[digest] < n {
+		if s.retentionIndex.refs[digest].count < n {
 			s.retentionIndex.valid = false
 			return ErrCorrupt
 		}
 	}
 	for digest, n := range counts {
-		s.retentionIndex.refs[digest] -= n
-		if s.retentionIndex.refs[digest] == 0 {
+		ref := s.retentionIndex.refs[digest]
+		ref.count -= n
+		if ref.count == 0 {
 			delete(s.retentionIndex.refs, digest)
+		} else {
+			s.retentionIndex.refs[digest] = ref
+		}
+	}
+	for _, r := range plan.debt {
+		if indexed := s.retentionIndex.receipts[r.path]; indexed.sequence == r.sequence {
+			delete(s.retentionIndex.receipts, r.path)
 		}
 	}
 	n := int64(len(plan.debt))

@@ -79,6 +79,7 @@ type Store struct {
 	inventoryBoot        string
 	inventoryEpoch       uint64
 	scrubMu              sync.Mutex
+	scrubRoot            string
 	scrubPersist         func(string, any) (bool, error)
 	replication          *replicationState
 	replicationDirty     bool
@@ -143,7 +144,7 @@ func Open(directory string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = s.initialize(); err != nil {
+	if err = s.initialize(context.Background()); err != nil {
 		_ = s.Close()
 		return nil, fmt.Errorf("object node: initialize data directory: %w", err)
 	}
@@ -165,7 +166,7 @@ func lockStore(root string) (*Store, error) {
 	return s, nil
 }
 
-func (s *Store) initialize() error {
+func (s *Store) initialize(ctx context.Context) error {
 	if err := s.checkFormat(); err != nil {
 		return err
 	}
@@ -195,7 +196,7 @@ func (s *Store) initialize() error {
 	if err := s.recoverReceipts(); err != nil {
 		return err
 	}
-	if err := s.recoverMultipart(); err != nil {
+	if err := s.recoverMultipart(ctx); err != nil {
 		return err
 	}
 	if err := s.recover(); err != nil {
@@ -339,6 +340,10 @@ func writeJSON(path string, value any) (published bool, err error) {
 }
 
 func writeJSONLimit(path string, value any, limit int) (published bool, err error) {
+	return writeJSONWithRename(path, value, limit, os.Rename)
+}
+
+func writeJSONWithRename(path string, value any, limit int, rename func(string, string) error) (published bool, err error) {
 	body, err := json.Marshal(value)
 	if err != nil || len(body) > limit {
 		return false, ErrInvalid
@@ -360,7 +365,7 @@ func writeJSONLimit(path string, value any, limit int) (published bool, err erro
 	if closeErr != nil {
 		return false, closeErr
 	}
-	if err = os.Rename(temporary, path); err != nil {
+	if err = rename(temporary, path); err != nil {
 		return false, err
 	}
 	return true, syncDirectory(filepath.Dir(path))
@@ -374,6 +379,8 @@ func syncDirectory(path string) error {
 	defer func() { _ = dir.Close() }()
 	return dir.Sync()
 }
+
+type directoryVisitor func(string, func(os.DirEntry) error) error
 
 // visitDirectory keeps startup and listing working memory bounded.
 func visitDirectory(path string, visit func(os.DirEntry) error) error {

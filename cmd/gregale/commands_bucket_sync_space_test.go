@@ -1,0 +1,201 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+type bucketSyncSpaceTestClient struct {
+	bucketTransferClient
+	checked []string
+	objects map[string]bucketSyncRemoteObject
+}
+
+func (client *bucketSyncSpaceTestClient) BatchBucketObjectSyncHead(_ context.Context, _, _ string, request api.ObjectSyncHeadBatchRequest) (api.ObjectSyncHeadBatch, error) {
+	response := api.ObjectSyncHeadBatch{}
+	for _, target := range request.Entries {
+		client.checked = append(client.checked, target.Key)
+		object := client.objects[target.Key]
+		response.Entries = append(response.Entries, api.ObjectSyncHeadResult{
+			ObjectSyncHeadTarget: target, Status: api.ObjectSyncHeadObserved, ETag: object.ETag, SizeBytes: &object.SizeBytes,
+		})
+	}
+	return response, nil
+}
+
+func TestBucketSyncPreflightSpaceByFilesystem(t *testing.T) {
+	const gib = 1 << 30
+	dir := t.TempDir()
+	for _, relative := range []string{"volume-a/existing", "volume-b", "volume-c"} {
+		if err := os.MkdirAll(filepath.Join(dir, relative), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plan := bucketSyncPlan{App: "demo", Bucket: uuid.NewString(), Directory: dir, Direction: "pull"}
+	client := &bucketSyncSpaceTestClient{objects: make(map[string]bucketSyncRemoteObject)}
+	paths := []string{"volume-a/existing/partial", "volume-a/missing/nested/file", "volume-b/remaining", "volume-b/done", "volume-b/occupied", "volume-c/unknown"}
+	sizes := []int64{5 * gib, 3 * gib, gib, 3, 8 * gib, gib}
+	for i, path := range paths {
+		remote := &bucketSyncRemoteObject{SizeBytes: sizes[i], ETag: `"planned"`}
+		plan.Entries = append(plan.Entries, bucketSyncEntry{Key: path, Path: path, Action: "would_download", Remote: remote})
+		client.objects[path] = *remote
+	}
+	for _, i := range []int{3, 4} {
+		if err := os.WriteFile(filepath.Join(dir, paths[i]), []byte("old"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkpoints := t.TempDir()
+	partial := bucketSyncEntryCheckpoint{
+		Result:    bucketSyncApplyResult{Key: paths[0], Path: paths[0], Action: "would_download", Status: "pending"},
+		PullStage: bucketSyncPullStagePrefix + uuid.NewString(),
+	}
+	if err := os.WriteFile(filepath.Join(dir, "volume-a/existing", partial.PullStage), []byte("part"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeBucketSyncCheckpoint(bucketSyncEntryCheckpointPath(checkpoints, 0), partial); err != nil {
+		t.Fatal(err)
+	}
+	completed := bucketSyncEntryCheckpoint{
+		Result:     bucketSyncApplyResult{Key: paths[3], Path: paths[3], Action: "would_download", Status: "completed", ETag: `"planned"`},
+		PullStage:  bucketSyncPullStagePrefix + uuid.NewString(),
+		PullSHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("old"))),
+	}
+	if err := writeBucketSyncCheckpoint(bucketSyncEntryCheckpointPath(checkpoints, 3), completed); err != nil {
+		t.Fatal(err)
+	}
+
+	var probed []string
+	report, err := preflightBucketSync(t.Context(), client, plan, bucketSyncPreflightOptions{
+		checkpointDir: checkpoints,
+		spaceProbe: func(root *os.Root) (uint64, uint64, error) {
+			relative, err := filepath.Rel(dir, root.Name())
+			if err != nil {
+				t.Fatal(err)
+			}
+			relative = filepath.ToSlash(relative)
+			probed = append(probed, relative)
+			switch relative {
+			case "volume-a/existing":
+				return 1, 6 * gib, nil
+			case "volume-a":
+				return 1, 5 * gib, nil
+			case "volume-b":
+				return 2, gib, nil
+			default:
+				return 0, 0, errors.New("space measurement unavailable")
+			}
+		},
+	})
+	if err != nil || report.Ready || len(report.Entries) != len(paths) || len(report.Filesystems) != 3 {
+		t.Fatalf("unexpected preflight report %+v (%v)", report, err)
+	}
+	if !slices.Equal(probed, []string{"volume-a/existing", "volume-a", "volume-b", "volume-c"}) {
+		t.Errorf("unexpected filesystem probes %v", probed)
+	}
+	if !slices.Equal(client.checked, []string{paths[2]}) {
+		t.Errorf("unexpected remote metadata checks %v", client.checked)
+	}
+	wantStatuses := []string{"insufficient_space", "insufficient_space", "ready", "already_restored", "local_conflict", "space_unverified"}
+	for i, entry := range report.Entries {
+		if entry.Status != wantStatuses[i] {
+			t.Errorf("unexpected entry %d %+v", i, entry)
+		}
+	}
+	first, second, third := report.Filesystems[0], report.Filesystems[1], report.Filesystems[2]
+	if first.Status != "insufficient_space" || first.RequiredBytes != 8*gib ||
+		first.AvailableBytes == nil || *first.AvailableBytes != 5*gib || first.Directory != filepath.Join(dir, "volume-a/existing") {
+		t.Errorf("unexpected capacity on the first filesystem %+v", first)
+	}
+	if second.Status != "sufficient" || second.RequiredBytes != gib || second.AvailableBytes == nil || *second.AvailableBytes != gib {
+		t.Errorf("unexpected capacity on the second filesystem %+v", second)
+	}
+	if third.Status != "space_unverified" || third.RequiredBytes != gib || third.AvailableBytes != nil || third.Detail == "" {
+		t.Errorf("unexpected capacity on the third filesystem %+v", third)
+	}
+	if report.Entries[0].Filesystem != first.Directory || report.Entries[1].Filesystem != first.Directory {
+		t.Error("entries on the same filesystem did not share the capacity report")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "volume-a/missing")); !os.IsNotExist(err) {
+		t.Fatalf("preflight touched a missing directory (%v)", err)
+	}
+}
+
+func TestBucketSyncPreflightCheckSpaceCLI(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("filesystem measurements require Linux or macOS")
+	}
+	const key, etag = "new-directory/empty", `"empty"`
+	size := int64(0)
+	bucket := uuid.NewString()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/apps/demo/buckets/"+bucket+"/objects/sync-head" {
+			t.Errorf("unexpected API request %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(api.ObjectSyncHeadBatch{Entries: []api.ObjectSyncHeadResult{{
+			ObjectSyncHeadTarget: api.ObjectSyncHeadTarget{Key: key},
+			Status:               api.ObjectSyncHeadObserved, ETag: etag, SizeBytes: &size,
+		}}})
+	}))
+	defer server.Close()
+	out, stderr := captureBucketSyncPullCLI(t, server.URL)
+	ancestor := t.TempDir()
+	destination := filepath.Join(ancestor, "missing", "restore")
+	plan := bucketSyncPlan{
+		App: "demo", Bucket: bucket, Directory: destination, Direction: "pull",
+		Entries: []bucketSyncEntry{{
+			Key: key, Path: key, Action: "would_download", Remote: &bucketSyncRemoteObject{ETag: etag},
+		}},
+	}
+	filename := filepath.Join(t.TempDir(), "restore.json")
+	if err := saveBucketSyncPlan(t.Context(), server.URL, filename, &plan); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"bucket", "sync", "preflight", filename, "--check-space", "--json"}
+	if code := run(args); code != 0 {
+		t.Fatalf("preflight exited %d. stdout %s, stderr %s", code, out, stderr)
+	}
+	var report bucketSyncPreflightReport
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil || !report.Ready ||
+		len(report.Filesystems) != 1 || len(report.Entries) != 1 {
+		t.Fatalf("unexpected report %s (%v)", out, err)
+	}
+	filesystem := report.Filesystems[0]
+	if filesystem.Directory != ancestor || filesystem.Status != "sufficient" ||
+		filesystem.RequiredBytes != 0 || filesystem.AvailableBytes == nil || report.Entries[0].Status != "ready" {
+		t.Fatalf("unexpected capacity report %s", out)
+	}
+	out.Reset()
+	stderr.Reset()
+	const floor = uint64(1<<63 - 1)
+	args = []string{"bucket", "sync", "preflight", filename, "--min-free-bytes", fmt.Sprint(floor, "B"), "--json"}
+	if code := run(args); code != 1 {
+		t.Fatalf("preflight with a free-space floor exited %d. stdout %s, stderr %s", code, out, stderr)
+	}
+	report = bucketSyncPreflightReport{}
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil || report.Ready || len(report.Filesystems) != 1 ||
+		report.Filesystems[0].MinFreeBytes != floor || report.Filesystems[0].RequiredBytes != 0 ||
+		len(report.Entries) != 1 || report.Entries[0].Status != "insufficient_space" {
+		t.Fatalf("unexpected free-space floor report %s (%v)", out, err)
+	}
+	for _, path := range []string{filepath.Dir(destination), filepath.Join(os.Getenv("XDG_STATE_HOME"), "gregale", "object-sync")} {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Fatalf("space check touched %q (%v)", path, err)
+		}
+	}
+}

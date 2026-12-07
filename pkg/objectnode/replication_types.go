@@ -14,6 +14,8 @@ import (
 
 const ReplicationQuery = "gregale-replication"
 
+const sequenceKeyDigits = 20
+
 // ReplicationStatus describes physical journal positions, not a quorum commit.
 // Followers never infer a write outcome from their position alone.
 type ReplicationStatus struct {
@@ -70,7 +72,7 @@ func (s *Store) replicationPath(name string) string {
 func journalName(sequence int64) string { return fmtSequence(sequence) + ".json" }
 func fmtSequence(sequence int64) string {
 	value := strconv.FormatInt(sequence, 10)
-	return strings.Repeat("0", 20-len(value)) + value
+	return strings.Repeat("0", sequenceKeyDigits-len(value)) + value
 }
 
 func sealJournal(e JournalEntry) JournalEntry { e.Hash = ""; e.Hash = scrubSeal(e); return e }
@@ -138,7 +140,7 @@ func replicationMetadata(path string, data []byte) (*ReplicationBlob, error) {
 		return nil, nil
 	case len(p) == 3 && p[0] == "multipart" && p[2] == "session.json":
 		var u MultipartUpload
-		if decodeBackupRecord(data, &u) != nil || u.Version != 1 || u.ID != p[1] || !validReceiptID(u.ReceiptID) || u.ID != objectmultipart.NativeUploadID(u.ReceiptID) || u.Seal != sealMultipart(u).Seal || !validMultipartSettlement(u) {
+		if decodeBackupRecord(data, &u) != nil || u.Version != 1 || u.ID != p[1] || !validReceiptID(u.ReceiptID) || u.ID != objectmultipart.NativeUploadID(u.ReceiptID) || u.Seal != sealMultipart(u).Seal || !validMultipartSettlement(u) || !validCancelledPartAttempts(u) {
 			return nil, ErrCorrupt
 		}
 		if !ValidBucket(u.Bucket) || !validReceiptID(u.Generation) || !validKey(u.Key) || u.CreatedAt.IsZero() || !u.ExpiresAt.After(u.CreatedAt) || !u.Checksum.Valid() || u.MaxBytes < 1 || u.MaxBytes > api.MaxObjectUploadBytes || u.Headers.Get(MultipartMetadataHeader) != u.ReceiptID {
@@ -178,6 +180,9 @@ func replicationMetadata(path string, data []byte) (*ReplicationBlob, error) {
 				return nil, ErrCorrupt
 			}
 			o = part.Object
+			if _, err := partCopySource(o); err != nil {
+				return nil, err
+			}
 		}
 		blobPath = filepath.ToSlash(filepath.Join(filepath.Dir(path), o.ID+".data"))
 	default:
@@ -190,7 +195,7 @@ func replicationMetadata(path string, data []byte) (*ReplicationBlob, error) {
 }
 
 func validReplicationObject(o Object) bool {
-	return o.Version == 1 && validReceiptID(o.ID) && validKey(o.Key) && validScrubFindingID(o.SHA256) && o.Size >= 0 && o.Size <= api.MaxObjectUploadBytes && !o.Modified.IsZero() && validObjectETag(o)
+	return o.Version == 1 && validReceiptID(o.ID) && validKey(o.Key) && validScrubFindingID(o.SHA256) && o.Size >= 0 && o.Size <= api.MaxObjectUploadBytes && !o.Modified.IsZero() && validObjectETag(o) && validCompletedParts(o)
 }
 
 func validReplicationBackupPath(path string, directory bool) bool {
