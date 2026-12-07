@@ -27,6 +27,7 @@ type SandboxSourceStore interface {
 	FindReadySandboxSourceSnapshot(context.Context, string, string, int64) (agentstore.SandboxSnapshot, error)
 	ReserveSandboxSourceSnapshot(context.Context, agentstore.SnapshotReservation, string) (agentstore.SandboxSnapshot, bool, error)
 	CompleteSandboxSnapshot(context.Context, string, int64, string) error
+	RequestPendingSandboxSourceDelete(context.Context, string) (bool, error)
 	DeleteSandboxSnapshot(context.Context, string) error
 }
 
@@ -81,7 +82,7 @@ func (h *Handler) UploadSource(w http.ResponseWriter, r *http.Request, acct stat
 		return
 	}
 	if reused {
-		h.respondToReusedSource(w, snap, reservation.MaxBytes)
+		h.respondToReusedSource(ctx, w, snap, reservation.MaxBytes, digest)
 		return
 	}
 
@@ -134,18 +135,46 @@ func validSandboxSourceDigest(digest string) bool {
 	return err == nil && len(sum) == sha256.Size && digest == strings.ToLower(digest)
 }
 
-func (h *Handler) respondToReusedSource(w http.ResponseWriter, snap agentstore.SandboxSnapshot, bytes int64) {
-	if snap.State != agentstore.SandboxSnapshotReady {
-		w.Header().Set("Retry-After", "1")
-		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeSandboxNotReady, "Sandbox source upload in progress",
-			"retry this upload when the original request finishes"))
-		return
+func (h *Handler) respondToReusedSource(ctx context.Context, w http.ResponseWriter, snap agentstore.SandboxSnapshot, size int64, digest string) {
+	if snap.State == agentstore.SandboxSnapshotPending {
+		if size != snap.ReservedBytes {
+			api.WriteProblem(w, api.ErrValidation("Content-Length does not match the pending source archive"))
+			return
+		}
+		ready, prob := h.recoverSandboxSource(ctx, snap, digest)
+		if prob != nil {
+			if prob.Code == api.CodeSandboxNotReady {
+				w.Header().Set("Retry-After", "1")
+			}
+			api.WriteProblem(w, prob)
+			return
+		}
+		snap = ready
 	}
-	if bytes != snap.Bytes {
+	if size != snap.Bytes {
 		api.WriteProblem(w, api.ErrValidation("Content-Length does not match the existing source archive"))
 		return
 	}
 	httpkit.WriteJSON(w, http.StatusOK, snapshotView(snap))
+}
+
+func (h *Handler) recoverSandboxSource(ctx context.Context, snap agentstore.SandboxSnapshot, digest string) (agentstore.SandboxSnapshot, *api.Problem) {
+	body, err := h.Files.Get(ctx, snap.StorageKey)
+	if storage.IsNotFound(err) {
+		return snap, api.NewProblem(http.StatusConflict, api.CodeSandboxNotReady, "Sandbox source upload in progress",
+			"retry this upload when the original request finishes")
+	}
+	if err != nil {
+		return snap, api.ErrCapacity("could not read the pending sandbox source")
+	}
+	defer body.Close()
+	if err := workspacearchive.ReadVerified(body, snap.ReservedBytes, digest, func(r io.Reader) error {
+		_, err := io.Copy(io.Discard, r)
+		return err
+	}); err != nil {
+		return snap, api.ErrCapacity("could not verify the pending sandbox source")
+	}
+	return h.completeSandboxSource(ctx, snap, digest)
 }
 
 func (h *Handler) publishSource(ctx context.Context, plan api.Plan, snap agentstore.SandboxSnapshot, body io.Reader, digest string) (agentstore.SandboxSnapshot, *api.Problem) {
@@ -169,15 +198,18 @@ func (h *Handler) publishSource(ctx context.Context, plan api.Plan, snap agentst
 		return snap, api.ErrCapacity("could not save the sandbox source")
 	}
 
-	// Once completion is attempted it may commit even if the request loses
-	// the response. Keep the row and object so a retry can recover it, or
-	// the existing snapshot sweeper can delete an abandoned reservation.
+	// A subsequent upload can verify the object and finish this reservation.
 	completing = true
-	if err := h.SourceSnapshots.CompleteSandboxSnapshot(ctx, snap.ID, snap.ReservedBytes, digest); err != nil {
-		return snap, api.ErrCapacity("could not confirm the sandbox source snapshot")
-	}
+	return h.completeSandboxSource(ctx, snap, digest)
+}
+
+func (h *Handler) completeSandboxSource(ctx context.Context, snap agentstore.SandboxSnapshot, digest string) (agentstore.SandboxSnapshot, *api.Problem) {
+	// A competing retry may have finalized the row, or the update may have
+	// committed even if its response was lost. Confirm the persisted receipt.
+	_ = h.SourceSnapshots.CompleteSandboxSnapshot(ctx, snap.ID, snap.ReservedBytes, digest)
 	ready, err := h.Store.SandboxSnapshot(ctx, snap.AccountID, snap.ID)
-	if err != nil {
+	if err != nil || ready.State != agentstore.SandboxSnapshotReady || ready.DeleteRequestedAt != nil ||
+		!h.now().Before(ready.ExpiresAt) || ready.Bytes != snap.ReservedBytes || ready.SHA256 != digest {
 		return snap, api.ErrCapacity("could not confirm the sandbox source snapshot")
 	}
 	return ready, nil
@@ -210,8 +242,14 @@ func (h *Handler) discardSandboxSource(ctx context.Context, snap agentstore.Sand
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if attemptedStorage {
+		// The object might have been committed even though Put failed. Fence
+		// completion before deleting it, so a retry cannot publish a receipt
+		// for an object that this worker removes.
+		claimed, err := h.SourceSnapshots.RequestPendingSandboxSourceDelete(ctx, snap.ID)
+		if err != nil || !claimed {
+			return
+		}
 		if err := h.Files.Delete(ctx, snap.StorageKey); err != nil && !storage.IsNotFound(err) {
-			_ = h.Store.RequestSandboxSnapshotDelete(ctx, snap.AccountID, snap.ID)
 			return
 		}
 	}

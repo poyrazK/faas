@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -41,9 +43,21 @@ func TestSandboxJobTimelineSeparatesCommandAndReportOutcomes(t *testing.T) {
 	mux.HandleFunc("POST "+guestPath+"/exec", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(sandboxproto.ExecResult{Handle: handle})
 	})
-	mux.HandleFunc("GET "+guestPath+"/exec/"+handle, func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET "+guestPath+"/exec/"+handle, func(w http.ResponseWriter, r *http.Request) {
 		exitCode := 0
-		_ = json.NewEncoder(w).Encode(sandboxproto.ExecOutput{Command: sandboxproto.Command{Handle: handle, ExitCode: &exitCode}})
+		out := sandboxproto.ExecOutput{Command: sandboxproto.Command{Handle: handle, ExitCode: &exitCode}}
+		if r.URL.Query().Get("stdout_offset") == "0" {
+			out.Stdout = []byte(strings.Repeat("x", api.SandboxMCPStreamMaxBytes))
+			out.Stderr = []byte("note")
+			out.StdoutOffset, out.StderrOffset = api.SandboxMCPStreamMaxBytes, 4
+		} else {
+			if r.URL.Query().Get("stdout_offset") != strconv.Itoa(api.SandboxMCPStreamMaxBytes) || r.URL.Query().Get("stderr_offset") != "4" {
+				t.Errorf("log cursors = %v", r.URL.Query())
+			}
+			out.Stdout = []byte("tail")
+			out.StdoutOffset, out.StderrOffset = api.SandboxMCPStreamMaxBytes+4, 4
+		}
+		_ = json.NewEncoder(w).Encode(out)
 	})
 	mux.HandleFunc("POST "+guestPath+"/workspace:persist", func(w http.ResponseWriter, r *http.Request) {
 		checkpoint, err := jobs.SandboxJob(r.Context(), account, jobID)
@@ -73,12 +87,17 @@ func TestSandboxJobTimelineSeparatesCommandAndReportOutcomes(t *testing.T) {
 	f.store.sessions[0].State = agentstore.SandboxReady
 	step() // Source snapshot is already restored in the ready VM.
 	step() // Dispatch the command.
-	step() // Observe exit 0.
+	step() // A full stdout page and a short stderr page.
+	step() // Drain the remaining stdout and observe exit 0.
 	step() // Observe the report failure.
 	step() // Request teardown.
 	f.store.sessions[0].State = agentstore.SandboxClosed
 	step() // Observe teardown.
 
+	tail, err := reader.ReadSandboxJobLogs(t.Context(), jobID, api.SandboxMCPStreamMaxBytes, 0)
+	if err != nil || string(tail.Stdout) != "tail" || string(tail.Stderr) != "note" || tail.Truncated || !tail.Done {
+		t.Fatalf("final log page = %+v, %v", tail, err)
+	}
 	reopened, err := reader.GetSandboxJob(t.Context(), jobID)
 	if err != nil || reopened.State != api.SandboxJobFailed || reopened.Phase != "" || reopened.ExitCode == nil ||
 		*reopened.ExitCode != 0 || reopened.Archive != nil || reopened.Problem == nil || reopened.Problem.Detail != resultProblem.Detail ||
@@ -91,7 +110,7 @@ func TestSandboxJobTimelineSeparatesCommandAndReportOutcomes(t *testing.T) {
 		duration       time.Duration
 	}{
 		{api.SandboxJobPhaseProvisioning, api.SandboxJobSucceeded, 2 * time.Second},
-		{api.SandboxJobPhaseCommand, api.SandboxJobSucceeded, 2 * time.Second},
+		{api.SandboxJobPhaseCommand, api.SandboxJobSucceeded, 3 * time.Second},
 		{api.SandboxJobPhaseSavingReport, api.SandboxJobFailed, time.Second},
 		{api.SandboxJobPhaseCleanup, api.SandboxJobSucceeded, 2 * time.Second},
 	}

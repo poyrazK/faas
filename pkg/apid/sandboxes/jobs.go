@@ -24,6 +24,8 @@ type SandboxJobStore interface {
 	ListSandboxJobs(context.Context, string, api.SandboxJobListParams) (api.SandboxJobList, error)
 	CancelSandboxJob(context.Context, string, string) (agentstore.SandboxJob, error)
 	ClaimSandboxJob(context.Context) (agentstore.SandboxJob, error)
+	ClaimSandboxJobWithoutArchiving(context.Context) (agentstore.SandboxJob, error)
+	RenewSandboxJobLease(context.Context, string, string) error
 	SaveSandboxJob(context.Context, agentstore.SandboxJob, time.Duration, bool) error
 	PruneSandboxJobs(context.Context) error
 }
@@ -113,7 +115,11 @@ func (h *Handler) prepareJob(r *http.Request, acct state.Account, req *agentstor
 	if req.TimeoutSeconds > 0 {
 		timeout = req.TimeoutSeconds
 	}
-	lifetime := min(api.SandboxMaxLifetimeSec[idx], timeout+300)
+	lifetime := timeout + 300
+	if req.Artifact != "" {
+		lifetime += api.SandboxPersistTimeoutSec
+	}
+	lifetime = min(api.SandboxMaxLifetimeSec[idx], lifetime)
 	admission, prob := h.jobAdmission(ctx, acct, lifetime, req)
 	if prob != nil {
 		return admission, 0, prob

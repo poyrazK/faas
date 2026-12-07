@@ -220,7 +220,16 @@ func startSandboxTTY(ctx context.Context, client *api.Client, session api.Sandbo
 	terminal := &sandboxTerminal{sandboxSessionConnection: &sandboxSessionConnection{client: client, session: session}}
 	command.Background, command.TTY = true, true
 	var started sandboxproto.Command
-	if err := terminal.call(ctx, http.MethodPost, "/exec", nil, command, &started); err != nil {
+	err := terminal.call(ctx, http.MethodPost, "/exec", nil, command, &started)
+	var limit *api.APIError
+	if errors.As(err, &limit) && limit.Problem.Status == http.StatusForbidden && limit.Problem.Code == api.CodeAgentLimit &&
+		limit.Problem.Observed != nil && *limit.Problem.Observed == int64(command.Timeout) &&
+		limit.Problem.Limit != nil && *limit.Problem.Limit > 0 && *limit.Problem.Limit < int64(command.Timeout) {
+		// The gateway refused the timeout before starting a command.
+		command.Timeout = int(*limit.Problem.Limit)
+		err = terminal.call(ctx, http.MethodPost, "/exec", nil, command, &started)
+	}
+	if err != nil {
 		return nil, err
 	}
 	if !sandboxHandle.MatchString(started.Handle) {

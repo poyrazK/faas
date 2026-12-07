@@ -122,6 +122,19 @@ func (s *sandboxJobFixtureStore) ClaimSandboxJob(context.Context) (agentstore.Sa
 	return s.job, nil
 }
 
+func (s *sandboxJobFixtureStore) ClaimSandboxJobWithoutArchiving(ctx context.Context) (agentstore.SandboxJob, error) {
+	return s.ClaimSandboxJob(ctx)
+}
+
+func (s *sandboxJobFixtureStore) RenewSandboxJobLease(_ context.Context, id, token string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.job.ID != id || s.job.Lease != token || s.job.State != api.SandboxJobSavingArchive || s.job.CancelRequested {
+		return agentstore.ErrSandboxJobLeaseLost
+	}
+	return nil
+}
+
 func (s *sandboxJobFixtureStore) SaveSandboxJob(_ context.Context, job agentstore.SandboxJob, _ time.Duration, release bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

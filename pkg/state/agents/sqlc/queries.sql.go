@@ -504,6 +504,7 @@ FROM (
     SELECT id FROM sandbox_jobs
     WHERE state NOT IN ('succeeded', 'failed', 'cancelled') AND next_at <= now()
       AND (lease_until IS NULL OR lease_until <= now())
+      AND (NOT $3::boolean OR state <> 'archiving' OR cancel_requested)
     ORDER BY next_at, id
     LIMIT 1 FOR UPDATE SKIP LOCKED
 ) AS work
@@ -512,12 +513,13 @@ RETURNING j.id, j.account_id, j.sandbox_id, j.idempotency_key, j.request, j.prog
 `
 
 type ClaimSandboxJobParams struct {
-	Token        string
-	LeaseSeconds int32
+	Token         string
+	LeaseSeconds  int32
+	SkipArchiving bool
 }
 
 func (q *Queries) ClaimSandboxJob(ctx context.Context, db DBTX, arg ClaimSandboxJobParams) (SandboxJob, error) {
-	row := db.QueryRow(ctx, claimSandboxJob, arg.Token, arg.LeaseSeconds)
+	row := db.QueryRow(ctx, claimSandboxJob, arg.Token, arg.LeaseSeconds, arg.SkipArchiving)
 	var i SandboxJob
 	err := row.Scan(
 		&i.ID,
@@ -617,16 +619,24 @@ const completeSandboxSnapshot = `-- name: CompleteSandboxSnapshot :execrows
 UPDATE sandbox_workspace_snapshots SET state='ready', bytes=$1::bigint, sha256=$2::text, ready_at=now()
  WHERE id=$3::text::uuid AND state='pending' AND delete_requested_at IS NULL
  AND (sha256 IS NULL OR sha256=$2::text) AND $1::bigint <= reserved_bytes
+ AND (sandbox_id<>'00000000-0000-0000-0000-000000000000'::uuid OR
+      (expires_at>now() AND created_at>=now()-make_interval(secs=>$4::double precision)))
 `
 
 type CompleteSandboxSnapshotParams struct {
-	Bytes      int64
-	Sha256     string
-	SnapshotID string
+	Bytes                   int64
+	Sha256                  string
+	SnapshotID              string
+	SourcePendingTtlSeconds float64
 }
 
 func (q *Queries) CompleteSandboxSnapshot(ctx context.Context, db DBTX, arg CompleteSandboxSnapshotParams) (int64, error) {
-	result, err := db.Exec(ctx, completeSandboxSnapshot, arg.Bytes, arg.Sha256, arg.SnapshotID)
+	result, err := db.Exec(ctx, completeSandboxSnapshot,
+		arg.Bytes,
+		arg.Sha256,
+		arg.SnapshotID,
+		arg.SourcePendingTtlSeconds,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -7245,6 +7255,27 @@ func (q *Queries) RenewAgentRunLease(ctx context.Context, db DBTX, arg RenewAgen
 	return cancel_requested, err
 }
 
+const renewSandboxJobLease = `-- name: RenewSandboxJobLease :execrows
+UPDATE sandbox_jobs
+SET lease_until = now() + make_interval(secs => $1::int)
+WHERE id = $2::text::uuid AND lease_token = $3::text AND lease_until > now()
+  AND state = 'saving_archive' AND NOT cancel_requested
+`
+
+type RenewSandboxJobLeaseParams struct {
+	LeaseSeconds int32
+	JobID        string
+	Token        string
+}
+
+func (q *Queries) RenewSandboxJobLease(ctx context.Context, db DBTX, arg RenewSandboxJobLeaseParams) (int64, error) {
+	result, err := db.Exec(ctx, renewSandboxJobLease, arg.LeaseSeconds, arg.JobID, arg.Token)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const renewSandboxSessionLease = `-- name: RenewSandboxSessionLease :one
 UPDATE sandbox_sessions SET lease_expires_at=now()+make_interval(secs=>$1::double precision),
   last_activity_at=greatest(last_activity_at, $2::timestamptz), updated_at=now()
@@ -7303,6 +7334,20 @@ type RequestAgentRunCancelParams struct {
 // agentd stops a started run after a short grace period (ADR-20261027090010 §4).
 func (q *Queries) RequestAgentRunCancel(ctx context.Context, db DBTX, arg RequestAgentRunCancelParams) (int64, error) {
 	result, err := db.Exec(ctx, requestAgentRunCancel, arg.RunID, arg.AccountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const requestPendingSandboxSourceDelete = `-- name: RequestPendingSandboxSourceDelete :execrows
+UPDATE sandbox_workspace_snapshots SET delete_requested_at=now()
+ WHERE id=$1::text::uuid AND sandbox_id='00000000-0000-0000-0000-000000000000'::uuid
+ AND state='pending' AND delete_requested_at IS NULL
+`
+
+func (q *Queries) RequestPendingSandboxSourceDelete(ctx context.Context, db DBTX, snapshotID string) (int64, error) {
+	result, err := db.Exec(ctx, requestPendingSandboxSourceDelete, snapshotID)
 	if err != nil {
 		return 0, err
 	}

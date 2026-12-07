@@ -244,3 +244,28 @@ func TestRequestTimeoutStreamBodyRemainsUnbounded(t *testing.T) {
 		t.Fatal("constructor mutated the default transport")
 	}
 }
+
+func TestSandboxWorkspacePersistUsesArchiveDeadline(t *testing.T) {
+	client := api.NewClient("https://example.test", "account-token")
+	client.WrapTransport(func(http.RoundTripper) http.RoundTripper {
+		return timeoutRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.Method != http.MethodPost || r.URL.Path != "/v1/sandboxes/session/workspace:persist" ||
+				r.Header.Get("Authorization") != "Bearer sandbox-token" {
+				t.Errorf("incorrect persistence request: %s %s", r.Method, r.URL.Path)
+			}
+			deadline, ok := r.Context().Deadline()
+			if !ok || time.Until(deadline) < api.SandboxWorkspacePersistTimeout()-time.Minute {
+				t.Errorf("archive request budget = %v", time.Until(deadline))
+			}
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
+				Body: io.NopCloser(strings.NewReader(`{"snapshot_id":"snapshot","bytes":25}`))}, nil
+		})
+	})
+	archive, err := client.PersistSandboxWorkspace(t.Context(), "session", "sandbox-token", "report")
+	if err != nil || archive.SnapshotID != "snapshot" || archive.Bytes != 25 {
+		t.Fatalf("archive = %+v, %v", archive, err)
+	}
+	if client.HTTPClient().Timeout != api.DefaultClientTimeout {
+		t.Fatal("archive call changed the JSON client timeout")
+	}
+}

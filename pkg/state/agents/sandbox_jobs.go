@@ -234,9 +234,30 @@ func (s *Store) CancelSandboxJob(ctx context.Context, account, id string) (Sandb
 }
 
 func (s *Store) ClaimSandboxJob(ctx context.Context) (SandboxJob, error) {
+	return s.claimSandboxJob(ctx, false)
+}
+
+// ClaimSandboxJobWithoutArchiving leaves new archive writes to other workers.
+// A canceled job or a reclaimed archive write still needs timely cleanup.
+func (s *Store) ClaimSandboxJobWithoutArchiving(ctx context.Context) (SandboxJob, error) {
+	return s.claimSandboxJob(ctx, true)
+}
+
+func (s *Store) claimSandboxJob(ctx context.Context, skipArchiving bool) (SandboxJob, error) {
 	return decodeSandboxJob(s.q.ClaimSandboxJob(ctx, s.pool, sqlc.ClaimSandboxJobParams{
-		Token: uuid.NewString(), LeaseSeconds: int32(SandboxJobLease / time.Second),
+		Token: uuid.NewString(), LeaseSeconds: int32(SandboxJobLease / time.Second), SkipArchiving: skipArchiving,
 	}))
+}
+
+// RenewSandboxJobLease extends ownership of an in-flight archive write.
+func (s *Store) RenewSandboxJobLease(ctx context.Context, id, token string) error {
+	rows, err := s.q.RenewSandboxJobLease(ctx, s.pool, sqlc.RenewSandboxJobLeaseParams{
+		JobID: id, Token: token, LeaseSeconds: int32(SandboxJobLease / time.Second),
+	})
+	if err == nil && rows != 1 {
+		return ErrSandboxJobLeaseLost
+	}
+	return err
 }
 
 // SaveSandboxJob checkpoints the phase under the current lease. A checkpoint

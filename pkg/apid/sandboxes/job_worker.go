@@ -28,12 +28,14 @@ func (h *Handler) RunJobs(ctx context.Context) {
 		return
 	}
 	for range 3 {
-		go h.runJobLoop(ctx, false)
+		go h.runJobLoop(ctx, h.Jobs.ClaimSandboxJob, false)
 	}
-	h.runJobLoop(ctx, true)
+	// Leave a worker available for command polling and cleanup when the
+	// other workers are occupied by long archive writes.
+	h.runJobLoop(ctx, h.Jobs.ClaimSandboxJobWithoutArchiving, true)
 }
 
-func (h *Handler) runJobLoop(ctx context.Context, prune bool) {
+func (h *Handler) runJobLoop(ctx context.Context, claim func(context.Context) (agentstore.SandboxJob, error), prune bool) {
 	ticker := time.NewTicker(jobStepDelay)
 	defer ticker.Stop()
 	var nextPrune time.Time
@@ -46,7 +48,7 @@ func (h *Handler) runJobLoop(ctx context.Context, prune bool) {
 				nextPrune = h.now().Add(time.Minute)
 			}
 		}
-		err := h.ProcessJob(ctx)
+		err := h.processJob(ctx, claim)
 		if err != nil && !errors.Is(err, agentstore.ErrNotFound) && !errors.Is(err, agentstore.ErrSandboxJobLeaseLost) && ctx.Err() == nil && h.Log != nil {
 			h.Log.WarnContext(ctx, "process sandbox job", "err", err)
 		}
@@ -61,15 +63,23 @@ func (h *Handler) runJobLoop(ctx context.Context, prune bool) {
 // ProcessJob runs one leased step. Keeping it separate from the poll loop also
 // allows integration fixtures to simulate a worker restart between steps.
 func (h *Handler) ProcessJob(ctx context.Context) error {
+	return h.processJob(ctx, h.Jobs.ClaimSandboxJob)
+}
+
+func (h *Handler) processJob(ctx context.Context, claim func(context.Context) (agentstore.SandboxJob, error)) error {
 	claimCtx, stop := context.WithTimeout(ctx, 3*time.Second)
-	job, err := h.Jobs.ClaimSandboxJob(claimCtx)
+	job, err := claim(claimCtx)
 	stop()
 	if err != nil {
 		return err
 	}
 	claimed := job
 	job.Progress.Timeline = slices.Clone(job.Progress.Timeline)
-	stepCtx, cancel := context.WithTimeout(ctx, jobStepTimeout)
+	timeout := jobStepTimeout
+	if job.State == api.SandboxJobArchiving && !job.CancelRequested {
+		timeout = api.SandboxWorkspacePersistTimeout()
+	}
+	stepCtx, cancel := context.WithTimeout(ctx, timeout)
 	err = h.stepJob(stepCtx, &job)
 	cancel()
 	if ctx.Err() != nil {
@@ -241,8 +251,8 @@ func (h *Handler) pollJobCommand(ctx context.Context, job *agentstore.SandboxJob
 		h.finishJob(job, api.SandboxJobFailed, api.ErrCapacity("the sandbox returned an unreadable command result"))
 		return nil
 	}
-	appendJobLogs(logs, out)
-	if out.Running || len(out.Stdout)+len(out.Stderr) == page && !logs.Truncated {
+	clipped := appendJobLogs(logs, out)
+	if out.Running || (len(out.Stdout) == page || len(out.Stderr) == page) && !clipped {
 		return nil
 	}
 	// Older guests omitted zero exit codes from finished command results.
@@ -269,14 +279,16 @@ func dispatchJobProblem(job *agentstore.SandboxJob, err error, detail string) *a
 	return jobStepProblem(err, detail)
 }
 
-func appendJobLogs(logs *api.SandboxJobLogs, out sandboxproto.ExecOutput) {
+func appendJobLogs(logs *api.SandboxJobLogs, out sandboxproto.ExecOutput) (clipped bool) {
 	budget := api.SandboxTaskOutputMaxBytes - len(logs.Stdout) - len(logs.Stderr)
 	n := min(len(out.Stdout), budget)
 	logs.Stdout = append(logs.Stdout, out.Stdout[:n]...)
 	m := min(len(out.Stderr), budget-n)
 	logs.Stderr = append(logs.Stderr, out.Stderr[:m]...)
 	logs.StdoutOffset, logs.StderrOffset = out.StdoutOffset, out.StderrOffset
-	logs.Truncated = logs.Truncated || out.SkippedOutput || n != len(out.Stdout) || m != len(out.Stderr)
+	clipped = n != len(out.Stdout) || m != len(out.Stderr)
+	logs.Truncated = logs.Truncated || out.SkippedOutput || clipped
+	return clipped
 }
 
 func (h *Handler) saveJobArchive(ctx context.Context, job *agentstore.SandboxJob, token string) error {
@@ -286,7 +298,20 @@ func (h *Handler) saveJobArchive(ctx context.Context, job *agentstore.SandboxJob
 		return err
 	}
 	directory := path.Join(sandboxJobWorkdir(job), job.Request.Artifact)
-	archive, err := h.JobClient.PersistSandboxWorkspace(ctx, job.SandboxID, token, directory)
+	archiveCtx, cancel := context.WithCancel(ctx)
+	renewed := make(chan error, 1)
+	go func() {
+		err := h.maintainSandboxArchiveLease(archiveCtx, job.ID, job.Lease, agentstore.SandboxJobLease/3)
+		renewed <- err
+		if err != nil {
+			cancel()
+		}
+	}()
+	archive, err := h.JobClient.PersistSandboxWorkspace(archiveCtx, job.SandboxID, token, directory)
+	cancel()
+	if leaseErr := <-renewed; leaseErr != nil {
+		return leaseErr
+	}
 	if err != nil || archive.SnapshotID == "" {
 		h.finishJob(job, api.SandboxJobFailed, dispatchJobProblem(job, err, "could not save the sandbox job's result directory"))
 		return nil
@@ -295,6 +320,26 @@ func (h *Handler) saveJobArchive(ctx context.Context, job *agentstore.SandboxJob
 	finishJobPhase(job, api.SandboxJobSucceeded, h.now())
 	h.finishJob(job, jobCommandOutcome(job), nil)
 	return nil
+}
+
+// Archive persistence may outlast the standard step lease. Stop the call
+// if the worker cannot extend its lease or if the job was canceled.
+func (h *Handler) maintainSandboxArchiveLease(ctx context.Context, id, token string, interval time.Duration) error {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			renewCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			err := h.Jobs.RenewSandboxJobLease(renewCtx, id, token)
+			cancel()
+			if err != nil && ctx.Err() == nil {
+				return err
+			}
+		}
+	}
 }
 
 func sandboxJobWorkdir(job *agentstore.SandboxJob) string {

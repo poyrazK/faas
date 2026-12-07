@@ -1311,7 +1311,14 @@ SELECT id::text AS id,account_id::text AS account_id,sandbox_id::text AS sandbox
 -- name: CompleteSandboxSnapshot :execrows
 UPDATE sandbox_workspace_snapshots SET state='ready', bytes=sqlc.arg(bytes)::bigint, sha256=sqlc.arg(sha256)::text, ready_at=now()
  WHERE id=sqlc.arg(snapshot_id)::text::uuid AND state='pending' AND delete_requested_at IS NULL
- AND (sha256 IS NULL OR sha256=sqlc.arg(sha256)::text) AND sqlc.arg(bytes)::bigint <= reserved_bytes;
+ AND (sha256 IS NULL OR sha256=sqlc.arg(sha256)::text) AND sqlc.arg(bytes)::bigint <= reserved_bytes
+ AND (sandbox_id<>'00000000-0000-0000-0000-000000000000'::uuid OR
+      (expires_at>now() AND created_at>=now()-make_interval(secs=>sqlc.arg(source_pending_ttl_seconds)::double precision)));
+
+-- name: RequestPendingSandboxSourceDelete :execrows
+UPDATE sandbox_workspace_snapshots SET delete_requested_at=now()
+ WHERE id=sqlc.arg(snapshot_id)::text::uuid AND sandbox_id='00000000-0000-0000-0000-000000000000'::uuid
+ AND state='pending' AND delete_requested_at IS NULL;
 
 -- name: DeleteSandboxSnapshot :execrows
 DELETE FROM sandbox_workspace_snapshots WHERE id=sqlc.arg(snapshot_id)::text::uuid;
@@ -2105,11 +2112,18 @@ FROM (
     SELECT id FROM sandbox_jobs
     WHERE state NOT IN ('succeeded', 'failed', 'cancelled') AND next_at <= now()
       AND (lease_until IS NULL OR lease_until <= now())
+      AND (NOT sqlc.arg(skip_archiving)::boolean OR state <> 'archiving' OR cancel_requested)
     ORDER BY next_at, id
     LIMIT 1 FOR UPDATE SKIP LOCKED
 ) AS work
 WHERE j.id = work.id
 RETURNING j.*;
+
+-- name: RenewSandboxJobLease :execrows
+UPDATE sandbox_jobs
+SET lease_until = now() + make_interval(secs => sqlc.arg(lease_seconds)::int)
+WHERE id = sqlc.arg(job_id)::text::uuid AND lease_token = sqlc.arg(token)::text AND lease_until > now()
+  AND state = 'saving_archive' AND NOT cancel_requested;
 
 -- name: SaveSandboxJob :execrows
 UPDATE sandbox_jobs

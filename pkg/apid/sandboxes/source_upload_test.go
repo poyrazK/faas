@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
@@ -61,7 +63,7 @@ func (f sandboxSourceFixtureStore) CompleteSandboxSnapshot(_ context.Context, id
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for i, s := range f.snapshots {
-		if s.ID == id {
+		if s.ID == id && s.State == agentstore.SandboxSnapshotPending && s.DeleteRequestedAt == nil {
 			f.snapshots[i].State, f.snapshots[i].Bytes, f.snapshots[i].SHA256 = agentstore.SandboxSnapshotReady, size, digest
 			return nil
 		}
@@ -69,11 +71,80 @@ func (f sandboxSourceFixtureStore) CompleteSandboxSnapshot(_ context.Context, id
 	return agentstore.ErrNotFound
 }
 
+func (f sandboxSourceFixtureStore) RequestPendingSandboxSourceDelete(_ context.Context, id string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, snapshot := range f.snapshots {
+		if snapshot.ID == id && snapshot.State == agentstore.SandboxSnapshotPending && snapshot.DeleteRequestedAt == nil {
+			now := f.now()
+			f.snapshots[i].DeleteRequestedAt = &now
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (f sandboxSourceFixtureStore) DeleteSandboxSnapshot(_ context.Context, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.snapshots = slices.DeleteFunc(f.snapshots, func(s agentstore.SandboxSnapshot) bool { return s.ID == id })
 	return nil
+}
+
+type interruptedSourceCompletion struct {
+	sandboxSourceFixtureStore
+	attempts atomic.Int32
+}
+
+func (s *interruptedSourceCompletion) CompleteSandboxSnapshot(ctx context.Context, id string, size int64, digest string) error {
+	if s.attempts.Add(1) == 1 {
+		return errors.New("database unavailable before commit")
+	}
+	return s.sandboxSourceFixtureStore.CompleteSandboxSnapshot(ctx, id, size, digest)
+}
+
+func TestSandboxSourceUploadRetryFinalizesTheSavedObject(t *testing.T) {
+	f := newFixture(t)
+	store := &interruptedSourceCompletion{sandboxSourceFixtureStore: sandboxSourceFixtureStore{f.store}}
+	f.h.SourceSnapshots = store
+	files, err := storage.NewLocalStorageBackend(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.h.Files = files
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.h.UploadSource(w, r, pro())
+	}))
+	defer server.Close()
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "source.txt"), []byte("source"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var archive bytes.Buffer
+	if err := workspacearchive.CreateSource(t.Context(), &archive, root, 1<<20, 10); err != nil {
+		t.Fatal(err)
+	}
+	size := int64(archive.Len())
+	digest := fmt.Sprintf("%x", sha256.Sum256(archive.Bytes()))
+	client := api.NewClient(server.URL, "local-test-token")
+	var uploadProblem *api.APIError
+	if _, err := client.UploadSandboxSource(t.Context(), bytes.NewReader(archive.Bytes()), size, digest); !errors.As(err, &uploadProblem) || uploadProblem.Problem.Status < 500 {
+		t.Fatalf("first upload = %v, want finalization failure", err)
+	}
+	f.store.mu.Lock()
+	var pending agentstore.SandboxSnapshot
+	if len(f.store.snapshots) == 1 {
+		pending = f.store.snapshots[0]
+	}
+	f.store.mu.Unlock()
+	if pending.State != agentstore.SandboxSnapshotPending {
+		t.Fatalf("first upload left state %q", pending.State)
+	}
+	receipt, err := client.UploadSandboxSource(t.Context(), bytes.NewReader(archive.Bytes()), size, digest)
+	if err != nil || receipt.ID != pending.ID || receipt.State != agentstore.SandboxSnapshotReady ||
+		receipt.SHA256 != digest || receipt.Bytes != size || store.attempts.Load() != 2 {
+		t.Fatalf("retry = %+v, completions %d, %v", receipt, store.attempts.Load(), err)
+	}
 }
 
 func TestSandboxSourceUploadAndJobRerunKeepTheOriginalBytes(t *testing.T) {

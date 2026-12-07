@@ -58,8 +58,39 @@ func TestSandboxJobAdmissionAndFencedCancellation(t *testing.T) {
 	if _, err := s.ClaimSandboxJob(ctx); !errors.Is(err, agents.ErrNotFound) {
 		t.Fatalf("competing claim: %v", err)
 	}
+	claimed.State = api.SandboxJobArchiving
+	if err := s.SaveSandboxJob(ctx, claimed, 0, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClaimSandboxJobWithoutArchiving(ctx); !errors.Is(err, agents.ErrNotFound) {
+		t.Fatalf("ordinary worker claimed an archive write: %v", err)
+	}
+	claimed, err = s.ClaimSandboxJob(ctx)
+	if err != nil || claimed.State != api.SandboxJobArchiving {
+		t.Fatalf("archive claim = %+v, %v", claimed, err)
+	}
+	claimed.State = api.SandboxJobSavingArchive
+	if err := s.SaveSandboxJob(ctx, claimed, 0, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE sandbox_jobs SET lease_until = now() + interval '10 seconds' WHERE id = $1", claimed.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RenewSandboxJobLease(ctx, claimed.ID, "different-worker"); !errors.Is(err, agents.ErrSandboxJobLeaseLost) {
+		t.Fatalf("wrong worker renewed the lease: %v", err)
+	}
+	if err := s.RenewSandboxJobLease(ctx, claimed.ID, claimed.Lease); err != nil {
+		t.Fatalf("archive renewal: %v", err)
+	}
+	var extended bool
+	if err := pool.QueryRow(ctx, "SELECT lease_until > now() + interval '1 minute' FROM sandbox_jobs WHERE id = $1", claimed.ID).Scan(&extended); err != nil || !extended {
+		t.Fatalf("lease extended = %v, %v", extended, err)
+	}
 	if _, err := s.CancelSandboxJob(ctx, account, claimed.ID); err != nil {
 		t.Fatal(err)
+	}
+	if err := s.RenewSandboxJobLease(ctx, claimed.ID, claimed.Lease); !errors.Is(err, agents.ErrSandboxJobLeaseLost) {
+		t.Fatalf("lease renewal after cancellation: %v", err)
 	}
 	claimed.State = api.SandboxJobStarting
 	if err := s.SaveSandboxJob(ctx, claimed, 0, false); !errors.Is(err, agents.ErrSandboxJobLeaseLost) {

@@ -128,18 +128,22 @@ var sandboxDataTransport = sync.OnceValue(func() http.RoundTripper {
 // sandboxSession is the client with the session token as its credential.
 // Redirects are not followed, so the token never leaves the API origin.
 func (c *Client) sandboxSession(token string) *Client {
+	return c.sandboxSessionWithTimeout(token, SandboxDataTimeout, sandboxDataTransport)
+}
+
+func (c *Client) sandboxSessionWithTimeout(token string, timeout time.Duration, transport func() http.RoundTripper) *Client {
 	session := *c
 	session.token = token
 	session.cache = nil
 	cli := *c.http
 	cli.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	if cli.Timeout != 0 && cli.Timeout < SandboxDataTimeout {
-		cli.Timeout = SandboxDataTimeout
+	if cli.Timeout != 0 && cli.Timeout < timeout {
+		cli.Timeout = timeout
 	}
 	// Only the default transport is swapped; a caller's own transport
 	// (tests, custom TLS) is kept as configured.
 	if _, ok := cli.Transport.(agentReasonTransport); ok {
-		cli.Transport = sandboxDataTransport()
+		cli.Transport = transport()
 	}
 	session.http = &cli
 	return &session

@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
 
@@ -164,7 +165,12 @@ func (s *Store) ReserveSandboxSourceSnapshot(ctx context.Context, r SnapshotRese
 // size and digest. ErrSnapshotUnavailable: the reservation is gone (swept,
 // or deleted on request) or the archive is larger than it.
 func (s *Store) CompleteSandboxSnapshot(ctx context.Context, id string, bytes int64, sha256 string) error {
-	n, err := s.q.CompleteSandboxSnapshot(ctx, s.pool, sqlc.CompleteSandboxSnapshotParams{Bytes: bytes, Sha256: sha256, SnapshotID: id})
+	// Leave an upload-sized margin between source completion and the
+	// pending snapshot sweep, which can delete the object before its row.
+	sourcePendingLimit := float64(api.SandboxSnapshotPendingSec) - api.SandboxSourceUploadTimeout.Seconds()
+	n, err := s.q.CompleteSandboxSnapshot(ctx, s.pool, sqlc.CompleteSandboxSnapshotParams{
+		Bytes: bytes, Sha256: sha256, SnapshotID: id, SourcePendingTtlSeconds: sourcePendingLimit,
+	})
 	if err != nil {
 		return fmt.Errorf("complete sandbox snapshot: %w", err)
 	}
@@ -172,6 +178,12 @@ func (s *Store) CompleteSandboxSnapshot(ctx context.Context, id string, bytes in
 		return ErrSnapshotUnavailable
 	}
 	return nil
+}
+
+// RequestPendingSandboxSourceDelete fences source completion before deletion.
+func (s *Store) RequestPendingSandboxSourceDelete(ctx context.Context, id string) (bool, error) {
+	rows, err := s.q.RequestPendingSandboxSourceDelete(ctx, s.pool, id)
+	return rows == 1, err
 }
 
 // DeleteSandboxSnapshot removes a snapshot's row; its archive is the

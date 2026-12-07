@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sync"
 	"time"
 )
 
@@ -39,17 +40,27 @@ func (c *Client) ImportSandboxWorkspace(ctx context.Context, id, token, director
 	return out, err
 }
 
+// SandboxWorkspacePersistTimeout includes time for the VM to finish the
+// archive and for the gateway to return its receipt.
+func SandboxWorkspacePersistTimeout() time.Duration {
+	return time.Duration(SandboxPersistTimeoutSec+15) * time.Second
+}
+
+var sandboxWorkspacePersistTransport = sync.OnceValue(func() http.RoundTripper {
+	return newClientTransportWithHeaderTimeout(SandboxWorkspacePersistTimeout())
+})
+
 // PersistSandboxWorkspace prepares an immutable archive of a directory.
 func (c *Client) PersistSandboxWorkspace(ctx context.Context, id, token, directory string) (PersistSandboxWorkspaceResponse, error) {
 	var out PersistSandboxWorkspaceResponse
+	if token == "" {
+		return out, errors.New("api: sandbox session token is required")
+	}
 	client := *c
 	client.http = c.uploadHTTP()
-	raw, err := client.SandboxData(ctx, id, token, http.MethodPost, "/workspace:persist", nil,
-		PersistSandboxWorkspaceRequest{Path: directory})
-	if err != nil {
-		return out, err
-	}
-	err = json.Unmarshal(raw, &out)
+	session := client.sandboxSessionWithTimeout(token, SandboxWorkspacePersistTimeout(), sandboxWorkspacePersistTransport)
+	err := session.doWithoutIdempotencyKey(ctx, http.MethodPost, sandboxDataPath(id, "/workspace:persist", nil),
+		PersistSandboxWorkspaceRequest{Path: directory}, &out)
 	return out, err
 }
 

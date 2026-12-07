@@ -49,6 +49,9 @@ func TestSandboxSourceSnapshotsReuseOnlyAccountOwnedLiveContent(t *testing.T) {
 	if err := store.CompleteSandboxSnapshot(ctx, first.ID, size, digest); err != nil {
 		t.Fatal(err)
 	}
+	if marked, err := store.RequestPendingSandboxSourceDelete(ctx, first.ID); err != nil || marked {
+		t.Fatalf("cleanup claimed a ready source: %v, %v", marked, err)
+	}
 	ready, reused, err := reserve(account, time.Hour)
 	if err != nil || !reused || ready.ID != first.ID || ready.SHA256 != digest || ready.Bytes != size {
 		t.Fatalf("ready snapshot %+v, reused %v, %v", ready, reused, err)
@@ -63,6 +66,15 @@ func TestSandboxSourceSnapshotsReuseOnlyAccountOwnedLiveContent(t *testing.T) {
 		t.Fatalf("foreign allocation %+v, reused %v, %v", foreign, reused, err)
 	}
 
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_workspace_snapshots SET created_at=now()-interval '1 hour' WHERE id=$1`, foreign.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CompleteSandboxSnapshot(ctx, foreign.ID, size, digest); !errors.Is(err, agents.ErrSnapshotUnavailable) {
+		t.Fatalf("stale source completion: %v", err)
+	}
+	if marked, err := store.RequestPendingSandboxSourceDelete(ctx, foreign.ID); err != nil || !marked {
+		t.Fatalf("pending source cleanup claim: %v, %v", marked, err)
+	}
 	if err := store.RequestSandboxSnapshotDelete(ctx, account, first.ID); err != nil {
 		t.Fatal(err)
 	}

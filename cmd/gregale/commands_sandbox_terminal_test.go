@@ -41,6 +41,7 @@ func TestSandboxTerminalLaunchDetachAndResume(t *testing.T) {
 	const handle = "c123456789abcdef0"
 	base := "/v1/sandboxes/" + id
 	sent := make(chan []byte, 1)
+	timeouts := make(chan int64, 3)
 	apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		httpPath := r.URL.Path
 		switch httpPath {
@@ -61,6 +62,7 @@ func TestSandboxTerminalLaunchDetachAndResume(t *testing.T) {
 				Rows, Cols int
 				Background bool
 				TTY        bool
+				Timeout    int64 `json:"timeout_ms"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 				t.Error(err)
@@ -69,6 +71,11 @@ func TestSandboxTerminalLaunchDetachAndResume(t *testing.T) {
 				request.Rows != 27 || request.Cols != 96 || request.Env["DISABLE_AUTOUPDATER"] != "1" ||
 				len(request.Cmd) != 6 || request.Cmd[4] != "octocat/Hello-World" || request.Cmd[5] != "master" {
 				t.Errorf("unexpected terminal startup request: %+v", request)
+			}
+			timeouts <- request.Timeout
+			if request.Timeout > 300_000 {
+				api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeAgentLimit, "Sandbox limit reached", "command timeout").WithLimit(300_000, request.Timeout))
+				return
 			}
 			_ = json.NewEncoder(w).Encode(sandboxproto.Command{Handle: handle, TTY: true, Running: true})
 		case base + "/exec/" + handle + "/input":
@@ -97,9 +104,15 @@ func TestSandboxTerminalLaunchDetachAndResume(t *testing.T) {
 	client := api.NewClient(apiSrv.URL, "account")
 	preset, _ := agentpresets.Lookup(api.AgentPresetClaudeCode)
 	start, err := startSandboxTerminal(ctx, client, api.Sandbox{ID: id, State: "queued"}, preset,
-		sandboxTerminalInput{Rows: 27, Cols: 96}, 120, "octocat/Hello-World", "master", "/workspace")
+		sandboxTerminalInput{Rows: 27, Cols: 96}, 1500, "octocat/Hello-World", "master", "/workspace")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(timeouts) != 2 {
+		t.Fatalf("terminal starts = %d, want 2", len(timeouts))
+	}
+	if initial, negotiated := <-timeouts, <-timeouts; initial != 1_500_000 || negotiated != 300_000 {
+		t.Fatalf("terminal timeouts = %d then %d", initial, negotiated)
 	}
 	if err := relaySandboxInput(ctx, start, strings.NewReader("abc\x1dignored")); err != nil {
 		t.Fatal(err)
