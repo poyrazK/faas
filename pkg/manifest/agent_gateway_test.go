@@ -124,3 +124,27 @@ func TestAgentEgressGatewayValidateNode(t *testing.T) {
 		})
 	}
 }
+
+// adr: 20261117185346 amendment 2026-12-06 N5 — per_node places a gateway
+// on every compute host and excludes node.
+func TestAgentEgressGatewayValidatePerNode(t *testing.T) {
+	g := AgentEgressGateway{TunnelCIDR: "10.78.0.0/16", Proxy: true, PerNode: true}
+	if errs := g.validate("203.0.113.0/24", nil); len(errs) != 0 {
+		t.Fatalf("valid per-node gateway rejected: %v", errs)
+	}
+	if !g.NodePlaced() || !g.PlacedOn("fsn-2") || !g.PlacedOn("fsn-3.faas") {
+		t.Fatal("a per-node gateway is not placed on every host")
+	}
+	if got := g.ClientEndpoint(); got != "10.79.255.2:51821" {
+		t.Errorf("ClientEndpoint = %q", got)
+	}
+	both := g
+	both.Node = "fsn-2"
+	if errs := both.validate("", nil); len(errs) == 0 || !strings.Contains(errs.Error(), "egress.agent_gateway.per_node") {
+		t.Fatalf("node with per_node: errs = %v", errs)
+	}
+	named := AgentEgressGateway{TunnelCIDR: "10.78.0.0/16", Node: "fsn-2"}
+	if !named.PlacedOn("fsn-2.faas", "fsn-2") || named.PlacedOn("fsn-3", "fsn-3.faas") {
+		t.Fatal("a named node gateway is placed on the wrong hosts")
+	}
+}

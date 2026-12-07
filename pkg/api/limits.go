@@ -85,6 +85,13 @@ const (
 	SecretVersionsPerKey       = 10
 )
 
+// Command cron defaults: what a command cron gets when --timeout-seconds or
+// --max-output-bytes is omitted (the crons table's column defaults).
+const (
+	CronCommandDefaultTimeoutSeconds = 600
+	CronCommandDefaultMaxOutputBytes = 1 << 20
+)
+
 // Pipeline limits bound durable orchestration independently of Run concurrency.
 const (
 	ExecutionPipelineReuseRetention     = 24 * time.Hour
@@ -12594,6 +12601,14 @@ const (
 	SandboxPreviewConnsPerSession = 32
 )
 
+// Sandbox CLI requests are limited per sandbox, with a separate database
+// concurrency budget to leave connections available for control-plane work.
+const (
+	SandboxCLIRequestsPerSecond = 4
+	SandboxCLIRequestBurst      = 8
+	SandboxCLIDBConcurrency     = 2
+)
+
 var (
 	// AgentsPerAccount caps the agents an account defines.
 	AgentsPerAccount = [4]int{0, 10, 50, 200}
@@ -17497,6 +17512,12 @@ const (
 	IssueCursorMaxBytes   = 2048
 	IssueMaxTokenLifetime = 90 * 24 * time.Hour
 	IssueMaxClockSkew     = 5 * time.Minute
+	// IssueRegressionClockSkew is how far a reporter's clock may lag apid's
+	// before an occurrence after a resolve reads as late delivery (r125).
+	IssueRegressionClockSkew = time.Second
+	// IssueIngestUnavailableRetryAfter is the Retry-After apid sends when an
+	// ingest credential cannot be checked because the store is unavailable.
+	IssueIngestUnavailableRetryAfter = 5 * time.Second
 	// IssueHTTPBatchMaxCount bounds the weight of one gateway aggregation.
 	IssueHTTPBatchMaxCount int64 = 1_000_000_000
 )
@@ -17572,6 +17593,13 @@ const IssueMaintenanceBatch = 1000
 const IssueMaintenanceInterval = time.Minute
 const IssueIngestPurgeBatch = 100
 
+// IssueGroupRowsCapMultiplier bounds stored issue groups per app at this
+// multiple of the plan's issue cap. Only open issues and issues with
+// retained events count against the cap itself; closed groups whose
+// evidence aged out stay for regression matching until this ceiling, where
+// the least recently seen of them are pruned.
+const IssueGroupRowsCapMultiplier = 4
+
 // Attribution scans return complete payloads. Bound each page by bytes as
 // well as rows so valid source-mapped events fit within apid's memory budget.
 const IssueAttributionBatch = 50
@@ -17589,6 +17617,18 @@ const IssueAttributionReviewBudget = 5 * time.Second
 // invocation has no evidence to wait for and is checked once.
 const IssueAttributionRetryWindow = time.Hour
 const IssueMaxBatchEvents = 32
+
+// IssueOTLPExportMaxEvents bounds exception records in one OTLP export. It
+// matches the OpenTelemetry batch processors' default batch size (512);
+// apid commits them in IssueMaxBatchEvents-sized atomic chunks, and records
+// beyond it are reported as rejected rather than failing the export.
+const IssueOTLPExportMaxEvents = 512
+
+// IssueOTLPExportMaxBytes bounds one OTLP/HTTP export body. Exporters send
+// every log record of a batch, not only exceptions, so a single event's
+// IssueEventMaxBytes is far too small; 4 MiB matches the collector's default
+// receive limit.
+const IssueOTLPExportMaxBytes = 4 << 20
 
 // DeploymentTrafficPercentTotal is the complete serving traffic weight.
 const DeploymentTrafficPercentTotal = 100

@@ -698,6 +698,55 @@ func TestRenderManifestAnsibleFiles_AgentNodeGateway(t *testing.T) {
 	}
 }
 
+// adr: 20261117185346 amendment 2026-12-06 N5 — per_node gives every
+// compute host its own client and gateway vars, each on its own slice, and
+// no gateway host.
+func TestRenderManifestAnsibleFiles_AgentPerNodeGateway(t *testing.T) {
+	yaml := strings.Replace(validManifestYAML,
+		"    - name: fsn-1\n      role: control-plane\n",
+		"    - name: fsn-1\n      role: control-plane\n      address: fsn-1.gregale.dev:7100\n"+
+			"    - name: fsn-2\n      role: compute-only\n      address: fsn-2.gregale.dev:50051\n"+
+			"    - name: fsn-3\n      role: compute-only\n      address: fsn-3.gregale.dev:50051\n", 1)
+	yaml += "egress:\n  agent_gateway:\n    tunnel_cidr: 10.78.0.0/16\n    proxy: true\n    per_node: true\n"
+	m, err := manifest.Parse([]byte(yaml))
+	if err != nil {
+		t.Fatalf("manifest.Parse: %v", err)
+	}
+	if errs := m.Validate(); errs != nil {
+		t.Fatalf("manifest.Validate: %v", errs)
+	}
+	files, err := renderManifestAnsibleFiles(m, t.TempDir())
+	if err != nil {
+		t.Fatalf("renderManifestAnsibleFiles: %v", err)
+	}
+	vars := map[string]string{}
+	for _, file := range files {
+		switch {
+		case strings.HasSuffix(file.Path, "fsn-1.yml"), strings.HasSuffix(file.Path, "fsn-2.yml"), strings.HasSuffix(file.Path, "fsn-3.yml"):
+			vars[filepath.Base(file.Path)] = string(file.Body)
+		case strings.HasSuffix(file.Path, "hosts.ini"):
+			if strings.Contains(string(file.Body), "agent_egress_gateway") {
+				t.Errorf("inventory has a gateway host for per-node gateways:\n%s", file.Body)
+			}
+		}
+	}
+	for host, slice := range map[string]string{"fsn-2.yml": "10.78.8.0/22", "fsn-3.yml": "10.78.12.0/22"} {
+		for _, want := range []string{
+			`faas_agent_egress_gateway_endpoint: "10.79.255.2:51821"`,
+			fmt.Sprintf("faas_agent_egress_node_slice: %q", slice),
+			"faas_agent_egress_node_gateway: true\n",
+			`faas_agent_egress_proxy_url: "http://10.78.0.1:15081"`,
+		} {
+			if !strings.Contains(vars[host], want) {
+				t.Errorf("%s missing %s:\n%s", host, want, vars[host])
+			}
+		}
+	}
+	if strings.Contains(vars["fsn-1.yml"], "faas_agent_egress_") {
+		t.Errorf("the control plane got agent egress vars:\n%s", vars["fsn-1.yml"])
+	}
+}
+
 // ADR-520: public_edge.custom_domains turns on the control plane's
 // on-demand customer certificates. Only the control plane runs the public
 // edge, so compute hosts must not receive the switches.

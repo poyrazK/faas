@@ -29,6 +29,12 @@ func TestIssueFrequencyAlertsPostgres(t *testing.T) {
 	store := apidserver.IssueNativeStore(e)
 	frequency := store.(state.IssueFrequencyAlertStore)
 	issueStore := store.(state.IssueStore)
+	// Alert rules may only name environments the app's issues can carry
+	// (r143), so the app gets a staging stage for the "staging" rule below.
+	if _, err := (*e.Store()).CreateDeployment(t.Context(), state.Deployment{AppID: app.ID, Scope: "staging", Kind: state.DeploymentKindImage,
+		ImageDigest: "sha256:" + strings.Repeat("5", 64), Status: state.DeployLive, CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
 	endpoint := "/v1/apps/" + app.Slug + "/issue-frequency-alert-policy"
 	policy := apidserver.IssueDecode[api.IssueFrequencyAlertPolicy](t, e.Do(t, http.MethodGet, endpoint, nil, nil), 200)
 	if policy.Revision != 0 || len(policy.Rules) != 0 {

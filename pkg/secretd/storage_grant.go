@@ -15,6 +15,7 @@ import (
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
 	"github.com/onebox-faas/faas/pkg/storagegrant"
+	"github.com/onebox-faas/faas/pkg/storagekey"
 )
 
 // ErrUnknownDeployment is returned by StorageGrantStore.DeploymentApp.
@@ -35,11 +36,13 @@ type StorageGrantStore interface {
 	// of accountID.
 	NodeRunsSandboxOf(ctx context.Context, accountID, nodeID string) (bool, error)
 	// NodeRunsSandboxTemplateOf reports whether nodeID runs a live sandbox
-	// session whose template appID builds.
+	// session using an unpinned template the app builds.
 	NodeRunsSandboxTemplateOf(ctx context.Context, appID, nodeID string) (bool, error)
-	// NodeRunsJob reports whether nodeID runs a task instance of jobID that
-	// is not over, or a live sandbox session that boots its image.
-	NodeRunsJob(ctx context.Context, jobID, nodeID string) (bool, error)
+	// SandboxTemplateBootOwner returns the placed sandbox's account for a pinned rootfs.
+	SandboxTemplateBootOwner(ctx context.Context, key, nodeID string) (string, error)
+	// NodeRunsJob checks the job's task placement. A nonempty sandboxBootKey
+	// also permits a read if the node has placement for that sandbox image.
+	NodeRunsJob(ctx context.Context, jobID, nodeID, sandboxBootKey string) (bool, error)
 	// RecordStorageGrant appends one audit row.
 	RecordStorageGrant(ctx context.Context, r StorageGrantRecord) error
 }
@@ -78,8 +81,9 @@ func (s *Server) WithStorageGrants(store StorageGrantStore, signer storagegrant.
 
 // storageSubject groups a request's keys by owner and access.
 type storageSubject struct {
-	subject storagegrant.Subject
-	access  string
+	subject        storagegrant.Subject
+	access         string
+	sandboxBootKey string
 }
 
 // GrantStorageObjects implements secretdpb.SecretdServer.
@@ -112,6 +116,15 @@ func (s *Server) GrantStorageObjects(ctx context.Context, req *secretdpb.GrantSt
 			access = accessWrite
 		}
 		key := storageSubject{subject: storagegrant.Resolve(r.Key), access: access}
+		if access == accessRead && (key.subject.Class == storagegrant.ClassDeployment || key.subject.Class == storagegrant.ClassJob) {
+			bootKey := r.Key
+			if signature, ok := strings.CutPrefix(bootKey, "sigs/"); ok {
+				bootKey = strings.TrimSuffix(signature, ".sig")
+			}
+			if key.subject.Class == storagegrant.ClassJob || storagekey.IsSandboxTemplateLayer(bootKey) {
+				key.sandboxBootKey = bootKey
+			}
+		}
 		// Build outputs are created by nodes, never replaced. Platform
 		// objects may be replaced, but only conditioned on the current
 		// object (Validate requires it), so no update is lost
@@ -215,6 +228,16 @@ func (s *Server) admitStorage(ctx context.Context, name, nodeID string, sub stor
 		}
 		appID, budgetKey = run.AppID, run.AppID
 	case storagegrant.ClassDeployment:
+		if sub.sandboxBootKey != "" {
+			account, err := s.storage.store.SandboxTemplateBootOwner(ctx, sub.sandboxBootKey, nodeID)
+			if err != nil {
+				return lookupFailed("sandbox template placement", err)
+			}
+			if account != "" {
+				budgetKey = "sandbox:" + account
+				break
+			}
+		}
 		var err error
 		appID, err = s.storage.store.DeploymentApp(ctx, sub.subject.ID)
 		if errors.Is(err, ErrUnknownDeployment) {
@@ -256,7 +279,7 @@ func (s *Server) admitStorage(ctx context.Context, name, nodeID string, sub stor
 		}
 		appID, budgetKey = run.AppID, run.AppID
 	case storagegrant.ClassJob:
-		ok, err := s.jobPlaced(ctx, name, nodeID, sub.subject.ID)
+		ok, err := s.jobPlaced(ctx, name, nodeID, sub.subject.ID, sub.sandboxBootKey)
 		if err != nil {
 			return lookupFailed("job", err)
 		}
@@ -300,19 +323,18 @@ func (s *Server) deploymentPlaced(ctx context.Context, name, nodeID, appID, depl
 	return s.storage.store.NodeBuildsDeployment(ctx, deploymentID, name, s.now().Add(-buildRunWindow))
 }
 
-// jobPlaced: the node holds the job's live materialization lease or runs
-// one of its task instances.
-func (s *Server) jobPlaced(ctx context.Context, name, nodeID, jobID string) (bool, error) {
+// jobPlaced checks the job's materialization lease and runtime placement.
+func (s *Server) jobPlaced(ctx context.Context, name, nodeID, jobID, sandboxBootKey string) (bool, error) {
 	owner, until, err := s.store.JobMaterializationLease(ctx, jobID)
 	switch {
 	case errors.Is(err, ErrUnknownJob):
-		// No lease row: only a task instance can place the job here.
+		// Check runtime placement, including pins that outlive the job row.
 	case err != nil:
 		return false, err
 	case strings.HasPrefix(owner, name+"/") && s.now().Before(until):
 		return true, nil
 	}
-	return s.storage.store.NodeRunsJob(ctx, jobID, nodeID)
+	return s.storage.store.NodeRunsJob(ctx, jobID, nodeID, sandboxBootKey)
 }
 
 // createOnlyClass: nodes may create these objects but never replace them

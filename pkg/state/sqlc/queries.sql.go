@@ -42472,6 +42472,36 @@ func (q *Queries) IssueAddTransition(ctx context.Context, db DBTX, arg IssueAddT
 	return err
 }
 
+const issueAlertEnvironments = `-- name: IssueAlertEnvironments :many
+SELECT rs.environment_slug::text AS environment FROM project_release_members rm
+ JOIN project_release_sets rs ON rs.id = rm.release_id WHERE rm.app_id = $1
+UNION SELECT d.scope::text FROM deployments d WHERE d.app_id = $1 AND d.scope NOT IN ('', 'production', 'default')
+UNION SELECT i.environment::text FROM app_issues i WHERE i.app_id = $1
+`
+
+// The environments an app's issues can be filed under besides "application":
+// its project release environments, its stage deployment scopes, and any
+// environment an issue already carries (Issues hunt r143).
+func (q *Queries) IssueAlertEnvironments(ctx context.Context, db DBTX, appID pgtype.UUID) ([]string, error) {
+	rows, err := db.Query(ctx, issueAlertEnvironments, appID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var environment string
+		if err := rows.Scan(&environment); err != nil {
+			return nil, err
+		}
+		items = append(items, environment)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const issueApplySplitRule = `-- name: IssueApplySplitRule :one
 WITH selected AS MATERIALIZED (
  SELECT e.id,e.deployment_id,e.occurred_at,e.occurrence_count,
@@ -42621,6 +42651,21 @@ SELECT count(*) FROM app_issues WHERE app_id = $1
 
 func (q *Queries) IssueCount(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error) {
 	row := db.QueryRow(ctx, issueCount, appID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const issueCountActive = `-- name: IssueCountActive :one
+SELECT count(*) FROM app_issues i WHERE i.app_id = $1
+AND (i.state = 'open' OR EXISTS (SELECT 1 FROM issue_events e WHERE e.issue_id = i.id))
+`
+
+// Issues that count against the plan cap: open ones and any that still
+// hold retained evidence. Resolved or ignored groups whose events aged out
+// stay for regression matching but no longer use the cap.
+func (q *Queries) IssueCountActive(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error) {
+	row := db.QueryRow(ctx, issueCountActive, appID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -42921,7 +42966,7 @@ func (q *Queries) IssueDeleteOwnershipRules(ctx context.Context, db DBTX, appID 
 const issueDeploymentScope = `-- name: IssueDeploymentScope :one
 SELECT d.id, d.commit_sha, d.image_digest, d.created_at FROM deployments d JOIN apps a ON a.id = d.app_id
 WHERE d.id = $1 AND d.app_id = $2 AND a.account_id = $3
-AND ($4::text = 'application' OR EXISTS (
+AND ($4::text = 'application' OR d.scope = $4::text OR EXISTS (
  SELECT 1 FROM project_release_members rm JOIN project_release_sets rs ON rs.id = rm.release_id
  WHERE rm.app_id = a.id AND rm.deployment_id = d.id AND rs.environment_slug = $4::text AND rs.account_id = a.account_id))
 `
@@ -42989,6 +43034,30 @@ func (q *Queries) IssueEnrichAttribution(ctx context.Context, db DBTX, arg Issue
 		arg.PreviousTenantID,
 		arg.PreviousCheckedAt,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const issueEvictOldestEvents = `-- name: IssueEvictOldestEvents :execrows
+WITH oldest AS (
+ SELECT e.app_id,e.deployment_id,e.event_id FROM issue_events e
+ WHERE e.app_id=$1
+ ORDER BY e.received_at LIMIT $2 FOR UPDATE OF e SKIP LOCKED
+)
+DELETE FROM issue_events e USING oldest x WHERE e.app_id=x.app_id AND e.deployment_id=x.deployment_id AND e.event_id=x.event_id
+`
+
+type IssueEvictOldestEventsParams struct {
+	AppID      pgtype.UUID
+	BatchLimit int32
+}
+
+// At the retained-events cap the oldest evidence makes room for new events,
+// so a noisy issue can never stop the app from recording new failures.
+func (q *Queries) IssueEvictOldestEvents(ctx context.Context, db DBTX, arg IssueEvictOldestEventsParams) (int64, error) {
+	result, err := db.Exec(ctx, issueEvictOldestEvents, arg.AppID, arg.BatchLimit)
 	if err != nil {
 		return 0, err
 	}
@@ -44538,6 +44607,32 @@ func (q *Queries) IssuePolicyOrg(ctx context.Context, db DBTX, orgID pgtype.UUID
 	return i, err
 }
 
+const issuePruneStaleGroup = `-- name: IssuePruneStaleGroup :execrows
+DELETE FROM app_issues d WHERE d.id = (
+ SELECT i.id FROM app_issues i
+ WHERE i.app_id = $1 AND i.state <> 'open'
+ AND NOT (i.state = 'ignored' AND (i.ignored_until IS NULL OR i.ignored_until > now()))
+ AND NOT EXISTS (SELECT 1 FROM issue_events e WHERE e.issue_id = i.id OR e.original_issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM issue_tracker_links t WHERE t.issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM issue_split_rules sr WHERE sr.source_issue_id = i.id OR sr.target_issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM issue_group_links l WHERE l.issue_id = i.id OR l.canonical_issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM app_issues s WHERE s.split_source_issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM native_issue_ticket_receipts r WHERE r.issue_id = i.id)
+ ORDER BY i.last_seen_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+`
+
+// Bounds app_issues rows: drops the least recently seen closed group that
+// has no retained events, no grouping links, no split branches or rules, no
+// tracker links or ticket receipts, and is not still ignored (an active or
+// indefinite ignore is a decision the next occurrence must find).
+func (q *Queries) IssuePruneStaleGroup(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error) {
+	result, err := db.Exec(ctx, issuePruneStaleGroup, appID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const issuePurgeEvents = `-- name: IssuePurgeEvents :exec
 DELETE FROM issue_events WHERE app_id = $1 AND received_at < $2
 `
@@ -44760,6 +44855,31 @@ func (q *Queries) IssueRevokeToken(ctx context.Context, db DBTX, arg IssueRevoke
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const issueRolledBack = `-- name: IssueRolledBack :one
+SELECT EXISTS (SELECT 1 FROM deployments d JOIN deployments f ON f.app_id = d.app_id
+ WHERE d.id = $1 AND f.id = $2
+ AND d.scope IS NOT DISTINCT FROM f.scope
+ -- superseded: the fix served and was replaced. A fix still building or
+ -- staged has not shipped, so an older live release is not a rollback.
+ AND d.status = 'live' AND f.status = 'superseded')::bool
+`
+
+type IssueRolledBackParams struct {
+	DeploymentID      pgtype.UUID
+	FixedDeploymentID pgtype.UUID
+}
+
+// A deployment older than an issue's fix that serves again while the fix no
+// longer does: the fix was rolled back, so the failure has regressed.
+// Only within the fix's own scope: a live deployment of another stage is
+// not a rollback of this one.
+func (q *Queries) IssueRolledBack(ctx context.Context, db DBTX, arg IssueRolledBackParams) (bool, error) {
+	row := db.QueryRow(ctx, issueRolledBack, arg.DeploymentID, arg.FixedDeploymentID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const issueSetNewIssueAssignee = `-- name: IssueSetNewIssueAssignee :one
@@ -45856,7 +45976,11 @@ SELECT EXISTS (
  ) OR EXISTS (
  SELECT 1 FROM environment_build_artifact_pins p JOIN source_build_rootfs f ON f.id=p.artifact_id
  WHERE f.input_snapshot->>'storage_key'=$2::text
- ) OR EXISTS (SELECT 1 FROM environment_recovery_retained_keys p WHERE p.storage_key=$2::text) AS referenced
+ ) OR EXISTS (SELECT 1 FROM environment_recovery_retained_keys p WHERE p.storage_key=$2::text)
+ OR EXISTS (
+    SELECT 1 FROM sandbox_sessions sb WHERE sb.state NOT IN ('closed', 'failed', 'expired')
+       AND (sb.pinned_template_rootfs_key = $2::text OR sb.pinned_registry_rootfs_key = $2::text)
+ ) AS referenced
 `
 
 type LayerArtifactHasReferencesParams struct {
@@ -83379,8 +83503,11 @@ func (q *Queries) PendingEnvironmentQualificationPostgresChecks(ctx context.Cont
 }
 
 const pendingLayerArtifactDeletions = `-- name: PendingLayerArtifactDeletions :many
-SELECT storage_key, state, coalesce(deletion_id::text, '')::text AS deletion_id FROM layer_artifact_retention
-WHERE state = 'deleting' OR (state = 'retained' AND delete_requested_at IS NOT NULL) ORDER BY storage_key
+SELECT r.storage_key, r.state, coalesce(r.deletion_id::text, '')::text AS deletion_id FROM layer_artifact_retention r
+WHERE r.state = 'deleting' OR (r.state = 'retained' AND r.delete_requested_at IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM sandbox_sessions sb WHERE sb.state NOT IN ('closed', 'failed', 'expired')
+      AND (sb.pinned_template_rootfs_key = r.storage_key OR sb.pinned_registry_rootfs_key = r.storage_key)
+)) ORDER BY r.storage_key
 `
 
 type PendingLayerArtifactDeletionsRow struct {
@@ -108966,7 +109093,7 @@ const requestTelemetryCircuitBreakerSummary = `-- name: RequestTelemetryCircuitB
 WITH weighted AS (
     SELECT latency_ms,
            SUM(count::bigint) AS requests,
-           SUM(count::bigint) FILTER (WHERE status >= 500 AND status < 600) AS server_errors,
+           SUM(count::bigint) FILTER (WHERE status >= 500 AND status < 600 AND NOT (status = 501 AND method NOT IN ('GET', 'POST'))) AS server_errors,
            SUM(count::bigint) FILTER (WHERE cold_boot) AS cold_boot_requests,
            COALESCE(SUM(count::bigint) FILTER (WHERE NOT long_lived), 0) AS latency_requests,
            COALESCE(SUM(count::bigint) FILTER (WHERE cold_boot AND NOT long_lived), 0) AS cold_boot_latency_requests
@@ -109050,7 +109177,13 @@ type RequestTelemetryCircuitBreakerSummaryRow struct {
 // overall p95, and cold-boot-only p95 in SQL so each progression tick transfers
 // only one row. A long-lived session's duration (WebSocket, event or gRPC
 // stream) is not a request latency: it counts as a request and a 5xx but stays
-// out of both percentiles (ADR-20261028110044 amendment 7).
+// out of both percentiles (ADR-20261028110044 amendment 7). A 501 to any
+// method but GET or POST is the app declining a method it never implemented
+// (HEAD, OPTIONS, PUT probes), not a failure: prod hunt r113 rolled back a
+// fresh release on six of them. A 501 to GET or POST still counts, so a
+// release whose router refuses everything is still caught.
+// RequestTelemetryKnownServerErrors filters the same way, so the known-error
+// subtraction never removes errors this summary did not count.
 func (q *Queries) RequestTelemetryCircuitBreakerSummary(ctx context.Context, db DBTX, arg RequestTelemetryCircuitBreakerSummaryParams) (RequestTelemetryCircuitBreakerSummaryRow, error) {
 	row := db.QueryRow(ctx, requestTelemetryCircuitBreakerSummary,
 		arg.AppID,
@@ -109388,7 +109521,7 @@ WITH known AS (
        AND deployment_id = $5::uuid
        AND received_at >= $6::timestamptz
        AND received_at < $7::timestamptz
-       AND status >= 500 AND status < 600
+       AND status >= 500 AND status < 600 AND NOT (status = 501 AND method NOT IN ('GET', 'POST'))
 )
 SELECT COALESCE(SUM(r.count::bigint), 0)::bigint AS known_server_errors
   FROM request_telemetry AS r
@@ -109397,7 +109530,7 @@ SELECT COALESCE(SUM(r.count::bigint), 0)::bigint AS known_server_errors
    AND r.deployment_id = $2::uuid
    AND r.received_at >= $3::timestamptz
    AND r.received_at < $4::timestamptz
-   AND r.status >= 500 AND r.status < 600
+   AND r.status >= 500 AND r.status < 600 AND NOT (r.status = 501 AND r.method NOT IN ('GET', 'POST'))
 `
 
 type RequestTelemetryKnownServerErrorsParams struct {

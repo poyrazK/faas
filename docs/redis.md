@@ -267,7 +267,7 @@ gregale redis import sessions sessions.rdb
 ```
 
 Both run through a session of an app bound to the cache, like
-`gregale redis connect`, and take the same `--app` and `--environment`.
+`gregale redis connect`, and take the same `--app` and `--env`.
 
 - Export reads every key with `SCAN`, `DUMP` and `PTTL` while the cache keeps
   serving. Each key is copied whole, but keys written during the export may
