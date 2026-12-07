@@ -100,9 +100,13 @@ func TestApplyConsumerCredentials(t *testing.T) {
 				t.Fatalf("consumer header = %q", got)
 			}
 			refs := edgeSecretHeadersFrom(r.Context())
-			if len(refs) != 1 || refs[0].GetName() != "Gregale-Credential-github-token" ||
-				refs[0].GetConsumerId() != "consumer-1" || refs[0].GetCredentialName() != "github_token" || refs[0].GetSecretId() != "" {
-				t.Fatalf("refs = %v", refs)
+			if len(refs) != 2 || refs[0].GetName() != "Gregale-Credential-github-token" || refs[0].GetAction() != "set" ||
+				refs[0].GetConsumerId() != "consumer-1" || refs[0].GetCredentialName() != "github_token" ||
+				refs[0].GetSecretId() != "" || refs[0].GetSecretAppId() != app.ID {
+				t.Fatalf("header ref = %v", refs)
+			}
+			if refs[1].GetName() != api.CredentialTicketHeader || refs[1].GetAction() != "fetch" || refs[1].GetCredentialName() != "sdk_key" {
+				t.Fatalf("fetch ref = %v", refs[1])
 			}
 		}
 		if src.setCalls != 1 || src.fieldCall != 1 {

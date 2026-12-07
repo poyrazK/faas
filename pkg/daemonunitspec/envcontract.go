@@ -275,6 +275,7 @@ var EnvContract = []EnvVar{
 	{Name: "FAAS_COMPUTE_MAX_CONCURRENCY", Owners: []string{"vmmd"}, Source: EnvSourceDropin, Note: "host-fact-derived live-instance ceiling installed by node_join"},
 	{Name: "FAAS_COMPUTE_MEM_MB", Owners: []string{"vmmd"}, Source: EnvSourceDropin, Note: "host memory reported by node_join"},
 	{Name: "FAAS_COMPUTE_VCPUS", Owners: []string{"vmmd"}, Source: EnvSourceDropin, Note: "host vCPU count reported by node_join"},
+	{Name: "FAAS_CONSUMER_CREDENTIALS_ENDPOINT", Owners: []string{"guest"}, Source: EnvSourceGuest, Default: "http://169.254.169.254/v1/consumer-credentials/", Note: "ADR-20261206150000 §5: guest-init stamps the fetch-mode consumer credential base URL; GET it plus a field name with the request's Gregale-Credential-Ticket header"},
 	{Name: "FAAS_CONSUMER_USAGE_OUTBOX_ROOT", Owners: []string{"gatewayd-internal"}, Source: EnvSourceDefault, Note: "optional durable financial usage spool override; defaults to /var/lib/faas/consumer-usage"},
 	{Name: "FAAS_CONTROL_PLANE_API_TARGET", Owners: []string{"gatewayd-public", "shared"}, Source: EnvSourceUnit},
 	{Name: "FAAS_COSIGN_BIN", Owners: []string{"imaged", "shared"}, Source: EnvSourceDefault, Default: "/usr/local/bin/cosign", Note: "the release-pinned cosign node join stages; imaged runs it offline to verify platform base provenance (ADR-20261029155852)"},

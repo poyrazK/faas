@@ -1,0 +1,73 @@
+---
+# The consumer domain (ADR-20261206150000). API consumers' upstream
+# credentials for sold MCP servers are sealed by apid to the recipient and
+# opened only by secretd, per call, for the instance's node. Both live on the
+# control plane; no compute host, and no daemon that serves the seller, ever
+# holds the identity. Unstaged, both files and apid's drop-in are removed:
+# apid then refuses entry (503 consumer_credentials_unavailable) and secretd
+# refuses OpenConsumerCredential, so calls needing a credential fail closed.
+#
+# Single-box hosts get the same files: secretd and apid run there too.
+
+# 0400 root:root. systemd hands the identity to secretd alone as a
+# credential (secretd_service role).
+- name: seal_domains — install the consumer domain identity for secretd
+  ansible.builtin.copy:
+    src: "{{ faas_seal_domain_consumer_identity_src }}"
+    dest: /etc/faas/secrets/domains/consumer.age
+    owner: root
+    group: root
+    mode: "0400"
+  no_log: true
+  notify: restart faas-secretd for seal domains
+  when: faas_seal_domain_consumer_identity_src | length > 0
+
+- name: seal_domains — install the consumer domain recipient for apid
+  ansible.builtin.copy:
+    src: "{{ faas_seal_domain_consumer_recipient_src }}"
+    dest: /etc/faas/secrets/domains/consumer.age.pub
+    owner: root
+    group: root
+    mode: "0444"
+  notify: restart faas-apid for seal domains
+  when: faas_seal_domain_consumer_recipient_src | length > 0
+
+- name: seal_domains — remove the unstaged consumer domain identity
+  ansible.builtin.file:
+    path: /etc/faas/secrets/domains/consumer.age
+    state: absent
+  notify: restart faas-secretd for seal domains
+  when: faas_seal_domain_consumer_identity_src | length == 0
+
+- name: seal_domains — remove the unstaged consumer domain recipient
+  ansible.builtin.file:
+    path: /etc/faas/secrets/domains/consumer.age.pub
+    state: absent
+  notify: restart faas-apid for seal domains
+  when: faas_seal_domain_consumer_recipient_src | length == 0
+
+- name: seal_domains — create the apid drop-in directory for the consumer domain
+  ansible.builtin.file:
+    path: /etc/systemd/system/faas-apid.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: faas_seal_domain_consumer_recipient_src | length > 0
+
+- name: seal_domains — have apid seal consumer credentials to the domain
+  ansible.builtin.template:
+    src: 60-faas-seal-domain-consumer-writer.conf.j2
+    dest: /etc/systemd/system/faas-apid.service.d/60-faas-seal-domain-consumer.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart faas-apid for seal domains
+  when: faas_seal_domain_consumer_recipient_src | length > 0
+
+- name: seal_domains — remove apid's consumer domain drop-in
+  ansible.builtin.file:
+    path: /etc/systemd/system/faas-apid.service.d/60-faas-seal-domain-consumer.conf
+    state: absent
+  notify: restart faas-apid for seal domains
+  when: faas_seal_domain_consumer_recipient_src | length == 0

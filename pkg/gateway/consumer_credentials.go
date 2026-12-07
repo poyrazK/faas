@@ -109,8 +109,8 @@ func (h *Handler) applyConsumerCredentials(w http.ResponseWriter, r *http.Reques
 		return false
 	}
 	for _, f := range fields {
-		if f.Delivery == api.ConsumerCredentialDeliveryHeader && set[f.Name] {
-			recordConsumerCredentialHeader(r, auth.ConsumerID, f.Name)
+		if set[f.Name] {
+			recordConsumerCredentialHeader(r, app.ID, auth.ConsumerID, f)
 		}
 	}
 	return true
@@ -140,10 +140,17 @@ func missingRequiredCredential(fields []ConsumerCredentialField, set map[string]
 	return ConsumerCredentialField{}, false
 }
 
-// recordConsumerCredentialHeader adds one reference for vmmd to open.
-func recordConsumerCredentialHeader(r *http.Request, consumerID, name string) {
-	refs := append(edgeSecretHeadersFrom(r.Context()), &vmmdpb.EdgeSecretHeader{
-		Name: api.ConsumerCredentialHeaderName(name), Action: "set", ConsumerId: consumerID, CredentialName: name})
+// recordConsumerCredentialHeader adds one reference for vmmd: a header
+// field's value to open, or a fetch field for the request's ticket (§5).
+// A fetch reference is named Gregale-Credential-Ticket so a vmmd without
+// fetch mode refuses it.
+func recordConsumerCredentialHeader(r *http.Request, appID, consumerID string, f ConsumerCredentialField) {
+	ref := &vmmdpb.EdgeSecretHeader{Name: api.ConsumerCredentialHeaderName(f.Name), Action: "set",
+		SecretAppId: appID, ConsumerId: consumerID, CredentialName: f.Name}
+	if f.Delivery == api.ConsumerCredentialDeliveryFetch {
+		ref.Name, ref.Action = api.CredentialTicketHeader, "fetch"
+	}
+	refs := append(edgeSecretHeadersFrom(r.Context()), ref)
 	*r = *r.WithContext(context.WithValue(r.Context(), edgeSecretHeadersKey{}, refs))
 }
 

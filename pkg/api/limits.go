@@ -2161,6 +2161,13 @@ const (
 	ConsumerCredentialStateCacheTTL = time.Minute
 	// The gateway reuses a consumer's credentials page link this long.
 	ConsumerCredentialLinkCacheTTL = 10 * time.Minute
+	// A fetch-mode ticket (§5) redeems while its request is in flight, at
+	// most ConsumerCredentialTicketMaxLife, and this long after it ends.
+	ConsumerCredentialTicketTTL     = time.Minute
+	ConsumerCredentialTicketMaxLife = 15 * time.Minute
+	// One vmmd keeps at most this many live tickets; past it a forward
+	// that needs one is refused.
+	ConsumerCredentialTicketsMax = 65536
 )
 
 // Consumer self-service sign-up (ADR-20261021143000).

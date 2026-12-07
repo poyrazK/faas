@@ -54,9 +54,9 @@ const MCPURLElicitationRequiredCode = -32042
 
 // Problem codes.
 const (
-	CodeConsumerCredentialRequired    = "consumer_credential_required"
+	CodeConsumerCredentialRequired     = "consumer_credential_required"
 	CodeConsumerCredentialsUnavailable = "consumer_credentials_unavailable"
-	CodeConsumerCredentialInvalid     = "consumer_credential_invalid"
+	CodeConsumerCredentialInvalid      = "consumer_credential_invalid"
 	CodeConsumerCredentialsRateLimited = "consumer_credentials_rate_limited"
 	CodeConsumerCredentialFieldLimit   = "consumer_credential_field_limit_exceeded"
 )
@@ -116,8 +116,9 @@ type ConsumerCredentialsResponse struct {
 var consumerCredentialName = lazyregexp.New(`^[a-z][a-z0-9_]{0,31}$`)
 
 // ValidConsumerCredentialName reports whether name can name a field.
+// "ticket" is reserved: its header is CredentialTicketHeader.
 func ValidConsumerCredentialName(name string) bool {
-	return consumerCredentialName.MatchString(name)
+	return name != "ticket" && consumerCredentialName.MatchString(name)
 }
 
 // ConsumerCredentialHeaderName is the header a header-mode field reaches

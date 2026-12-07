@@ -58,6 +58,12 @@ func TestMCPSeller(t *testing.T) {
 	s.step("tool_cap_refuses", j.toolCapRefuses)
 	s.check("customer_usage_metered", j.customerUsageMetered)
 	s.check("seller_stats", j.sellerStats)
+	// ADR-20261206150000: per-customer upstream credentials.
+	s.step("credential_declared", j.credentialDeclared)
+	s.step("credential_required_elicits", j.credentialRequiredElicits)
+	s.step("credential_set_on_page", j.credentialSetOnPage)
+	s.check("tool_sees_credential", j.toolSeesCredential)
+	s.step("credential_removed", j.credentialRemoved)
 	s.check("revoked_customer_refused", j.revokedCustomerRefused)
 	s.check("listing_unpublished", j.listingUnpublished)
 }
@@ -71,6 +77,9 @@ type mcpSellerJourney struct {
 	source   string // the MCP server's source directory
 	customer string // the consumer the customer's first sign-in created
 	session  *mcpSession
+	// The consumer credential steps (mcp_consumer_credentials_test.go).
+	credentialDeclaredOK           bool
+	credentialURL, credentialValue string
 }
 
 func (j *mcpSellerJourney) cli(t *testing.T, timeout time.Duration, args ...string) cliResult {
@@ -177,6 +186,7 @@ func (j *mcpSellerJourney) serverDeployed(t *testing.T) {
 	j.cliOK(t, 2*time.Minute, "mcp", "server", "init", "--path", j.source, "--runtime", "node",
 		"--auth", "external-oauth", "--issuer", j.issuer, "--jwks-url", j.issuer+"/jwks.json",
 		"--resource", j.resource, "--scopes", "mcp:tools")
+	j.instrumentCredentialProbe(t)
 	j.tg.deploySlots <- struct{}{}
 	defer func() { <-j.tg.deploySlots }()
 	res := j.tg.execInEnv(t, j.tg.token, j.source, "", append(mcpSellerEnv, "MCP_TOKEN="+j.token(t, "seller-deploy")),
