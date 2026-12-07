@@ -204,3 +204,31 @@ func (r Reply) IsError() bool { return r.kind == '-' || r.kind == '!' }
 // IsPush reports whether the reply is a RESP3 push (a pub/sub message or a
 // tracking invalidation) rather than the answer to a command.
 func (r Reply) IsPush() bool { return r.kind == '>' }
+
+// Text is a simple, error or bulk reply's text.
+func (r Reply) Text() string { return r.text }
+
+// IsNil reports a nil reply.
+func (r Reply) IsNil() bool { return r.nil }
+
+// Elements are an aggregate reply's elements.
+func (r Reply) Elements() []Reply { return r.elements }
+
+// Int is an integer reply's value.
+func (r Reply) Int() (int64, error) {
+	if r.kind != ':' {
+		return 0, fmt.Errorf("not an integer reply: %q", r.text)
+	}
+	return strconv.ParseInt(r.text, 10, 64)
+}
+
+// RequestBytes encodes args, which may hold binary data, as one RESP array.
+func RequestBytes(args ...[]byte) []byte {
+	out := fmt.Appendf(nil, "*%d\r\n", len(args))
+	for _, arg := range args {
+		out = fmt.Appendf(out, "$%d\r\n", len(arg))
+		out = append(out, arg...)
+		out = append(out, '\r', '\n')
+	}
+	return out
+}
