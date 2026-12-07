@@ -496,6 +496,7 @@ func testGitHubActionsFastAPI(t *testing.T, gated, rollback bool) {
 			return raw
 		}
 		before := readLogs(original.ID, original.BuildID, false)
+		must(store.SetAccountAgentApprovalDefault(ctx, account.ID, []string{api.AgentApprovalProduction}))
 		writer := newKey("failed release actions", []string{api.ScopeAgent, api.ScopeAppsRead, api.ScopeDeployWrite})
 		recovery := newStagedCheckSurfaceFixture(t, s, handler, server.URL, cli, writer, account.ID, "core", "release")
 		type reviewAction struct {
@@ -519,6 +520,7 @@ func testGitHubActionsFastAPI(t *testing.T, gated, rollback bool) {
 			return raw
 		}
 		writerAPI := api.NewClient(server.URL, writer)
+		ownerAPI := api.NewClient(server.URL, adminKey)
 		requestApproval := func(surface stagedCheckSurfaceFixture, tool string, args any) ([]byte, string) {
 			t.Helper()
 			raw := call(surface, tool, args, true)
@@ -799,14 +801,22 @@ func testGitHubActionsFastAPI(t *testing.T, gated, rollback bool) {
 			t.Fatalf("fresh MCP watch could not recover the accepted attempt: %s", pendingPromotion)
 		}
 		s.runPromotionCheckPass(ctx, store)
+		_, verifyApprovalErr := writerAPI.VerifyDeploymentPromotion(ctx, app.Slug, pending.Promotion.AttemptID, api.PromotionServingVerificationRequest{})
+		verifyApproval := api.AsProblem(verifyApprovalErr)
+		if verifyApproval == nil || verifyApproval.Code != api.CodeApprovalRequired || verifyApproval.AgentApproval == nil {
+			t.Fatalf("expected approval for verification of the exact promotion: %v", verifyApprovalErr)
+		}
+		must(store.DecideAgentApproval(ctx, verifyApproval.AgentApproval.ID, true, account.ID, "Verify the accepted promotion on the exact FastAPI deployment"))
 		verifyCLI := exec.CommandContext(ctx, cli, "--non-interactive", "--json", "release", "traffic", "verify",
 			"--app", app.Slug, "--attempt", pending.Promotion.AttemptID)
 		verifyCLI.Dir = t.TempDir()
 		verifyCLI.Env = append(os.Environ(), "GREGALE_API_URL="+server.URL, "GREGALE_TOKEN="+writer, "XDG_STATE_HOME="+fresh.stateHome)
+		var verifyStderr bytes.Buffer
+		verifyCLI.Stderr = &verifyStderr
 		raw, err := verifyCLI.Output()
 		var exit *exec.ExitError
-		if err != nil && (!rollback || !errors.As(err, &exit) || exit.ExitCode() != 1) {
-			t.Fatalf("CLI could not resume the attempt: %s (%v)", raw, err)
+		if err != nil && (!rollback || !errors.As(err, &exit) || exit.ExitCode() != 1 || len(raw) == 0) {
+			t.Fatalf("CLI could not resume the attempt: %s (%v)", verifyStderr.String(), err)
 		}
 		var cliProduction struct {
 			Proof api.PromotionServingVerification `json:"serving_verification"`
@@ -1133,7 +1143,7 @@ func testGitHubActionsFastAPI(t *testing.T, gated, rollback bool) {
 			}
 			planDraft := func() api.PromotionRepairSubmission {
 				t.Helper()
-				p, err := writerAPI.SavePromotionRepairSubmission(ctx, app.Slug, attempt, report)
+				p, err := ownerAPI.SavePromotionRepairSubmission(ctx, app.Slug, attempt, report)
 				must(err)
 				if p.Status != api.RepairSubmissionReview || p.Path != "/catalog" || p.App != app.Slug ||
 					p.CompareURL != "https://github.com/"+repo+"/compare/"+p.BaseCommit+"..."+draft.FixCommit ||
@@ -1183,6 +1193,8 @@ func testGitHubActionsFastAPI(t *testing.T, gated, rollback bool) {
 			if cliReview := hostedStatusCLI(); !reflect.DeepEqual(cliReview, pendingDraftReview) || remoteCreates.Load() != 1 {
 				t.Fatalf("fresh CLI did not recover the same pending review after the dropped write: %+v; %s", cliReview, incomplete)
 			}
+			_, recoveryApproval := requestApproval(freshDraftSession, resumeDraft.Tool, resumeDraft.Arguments)
+			must(store.DecideAgentApproval(ctx, recoveryApproval, true, account.ID, "Reconcile the exact approved repair draft"))
 			draftResultSnapshot := call(freshDraftSession, resumeDraft.Tool, resumeDraft.Arguments, false)
 			var published api.PromotionRepairSubmission
 			must(json.Unmarshal(draftResultSnapshot, &published))
@@ -1197,7 +1209,7 @@ func testGitHubActionsFastAPI(t *testing.T, gated, rollback bool) {
 			t.Logf("Hosted repair pending snapshot: %s", pendingDraftSnapshot)
 			t.Logf("Hosted repair draft snapshot: %s", draftResultSnapshot)
 			interruptRepairDraft.Store(true)
-			if _, err := writerAPI.RegisterPromotionRepairDraft(ctx, app.Slug, attempt, draft); err == nil || !repairDraftDisconnected.Load() {
+			if _, err := ownerAPI.RegisterPromotionRepairDraft(ctx, app.Slug, attempt, draft); err == nil || !repairDraftDisconnected.Load() {
 				t.Fatalf("expected the accepted draft registration response to be lost: %v", err)
 			}
 			repairSurface := newStagedCheckSurfaceFixture(t, s, handler, server.URL, cli, writer, account.ID, "core", "release", "diagnose")
@@ -1233,7 +1245,7 @@ func testGitHubActionsFastAPI(t *testing.T, gated, rollback bool) {
 			if !reflect.DeepEqual(&statusDraft, pendingView.Repair) || pendingView.VerifyRepair != nil {
 				t.Fatalf("fresh CLI and hosted MCP recovered different drafts: %+v; %s", statusDraft, pendingDraft)
 			}
-			registered, err := writerAPI.RegisterPromotionRepairDraft(ctx, app.Slug, attempt, draft)
+			registered, err := ownerAPI.RegisterPromotionRepairDraft(ctx, app.Slug, attempt, draft)
 			must(err)
 			if registered.RegressionRepairRegistration != draft {
 				t.Fatalf("idempotent registration returned another draft: %+v", registered)
@@ -1284,6 +1296,8 @@ func testGitHubActionsFastAPI(t *testing.T, gated, rollback bool) {
 				readyView.VerifyRepair.Arguments["path"] != "/catalog" {
 				t.Fatalf("incorrect preview verification action: %s", readyDraft)
 			}
+			_, previewApproval := requestApproval(repairSurface, readyView.VerifyRepair.Tool, readyView.VerifyRepair.Arguments)
+			must(store.DecideAgentApproval(ctx, previewApproval, true, account.ID, "Verify the exact private preview repair"))
 			previewResult := call(repairSurface, readyView.VerifyRepair.Tool, readyView.VerifyRepair.Arguments, false)
 			verifiedDraft, draftView := repairWatch("verified")
 			watchArgs := []string{"release", "rebuild", original.ID, "--rebuild", plan.ID, "--watch"}

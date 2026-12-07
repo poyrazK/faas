@@ -6,20 +6,20 @@ from typing import Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
-from ..models.agent_approval_response_comparison_execution_status import (
-    AgentApprovalResponseComparisonExecutionStatus,
-    check_agent_approval_response_comparison_execution_status,
+from ..models.comparison_approval_execution_status import (
+    ComparisonApprovalExecutionStatus,
+    check_comparison_approval_execution_status,
 )
 from ..types import UNSET, Unset
 
-T = TypeVar("T", bound="AgentApprovalResponseComparisonExecution")
+T = TypeVar("T", bound="ComparisonApprovalExecution")
 
 
 @_attrs_define
-class AgentApprovalResponseComparisonExecution:
+class ComparisonApprovalExecution:
     """The outcome of a reviewed comparison canary advance approved in the browser."""
 
-    status: AgentApprovalResponseComparisonExecutionStatus
+    status: ComparisonApprovalExecutionStatus
     audit_id: str | Unset = UNSET
     """The retained traffic change audit ID when applied."""
     code: str | Unset = UNSET
@@ -50,20 +50,20 @@ class AgentApprovalResponseComparisonExecution:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
-        status = check_agent_approval_response_comparison_execution_status(d.pop("status"))
+        status = check_comparison_approval_execution_status(d.pop("status"))
 
         audit_id = d.pop("audit_id", UNSET)
 
         code = d.pop("code", UNSET)
 
-        agent_approval_response_comparison_execution = cls(
+        comparison_approval_execution = cls(
             status=status,
             audit_id=audit_id,
             code=code,
         )
 
-        agent_approval_response_comparison_execution.additional_properties = d
-        return agent_approval_response_comparison_execution
+        comparison_approval_execution.additional_properties = d
+        return comparison_approval_execution
 
     @property
     def additional_keys(self) -> list[str]:

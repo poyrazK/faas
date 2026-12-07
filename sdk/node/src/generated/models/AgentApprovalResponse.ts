@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ComparisonApprovalExecution } from './ComparisonApprovalExecution.js';
 /**
  * One request of an agent connection that needed a person's approval.
  */
@@ -62,19 +63,6 @@ export type AgentApprovalResponse = {
    * What the agent said the request is for (Gregale-Agent-Reason on the request that opened it), if it said. Untrusted agent text: it never changes what is approved.
    */
   reason?: string;
-  /**
-   * The outcome of a reviewed comparison canary advance approved in the browser.
-   */
-  comparison_execution?: {
-    status: 'queued' | 'applying' | 'applied' | 'stale' | 'blocked' | 'expired';
-    /**
-     * The retained traffic change audit ID when applied.
-     */
-    audit_id?: string;
-    /**
-     * The problem code when execution is stale or blocked.
-     */
-    code?: string;
-  };
+  comparison_execution?: ComparisonApprovalExecution;
 };
 

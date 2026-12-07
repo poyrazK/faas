@@ -68885,6 +68885,134 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/agent-connections/{id}/approvals:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: API key id of the connected agent.
+        schema: { type: string }
+    get:
+      tags: [keys]
+      operationId: agentConnectionApprovals
+      summary: Read what a connected agent asks a person to approve.
+      description: |
+        The kinds of action this agent must have a person approve before
+        Gregale carries them out, and where that comes from: the
+        connection's own choice, the account's default or the platform
+        default (billing changes only). An organization's floor is
+        included. An agent key may read only its own.
+      responses:
+        '200':
+          description: The agent's approval setting.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentApprovalSettingsResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    put:
+      tags: [keys]
+      operationId: setAgentConnectionApprovals
+      summary: Choose what a connected agent asks a person to approve.
+      description: |
+        Sets the connection's own approval categories, overriding the
+        account's default. Needs an admin credential; an agent cannot change
+        its own. An organization's floor and the agent's budget still apply.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentApprovalSettingsRequest' }
+      responses:
+        '200':
+          description: The agent's approval setting after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentApprovalSettingsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    delete:
+      tags: [keys]
+      operationId: resetAgentConnectionApprovals
+      summary: Make a connected agent follow the account's approval default.
+      description: |
+        Forgets the connection's own approval categories, so it follows the
+        account's default again. Needs an admin credential.
+      responses:
+        '200':
+          description: The agent's approval setting after the reset.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentApprovalSettingsResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/account/agent-approvals:
+    get:
+      tags: [keys]
+      operationId: accountAgentApprovals
+      summary: Read what the account's agents ask a person to approve.
+      description: |
+        The approval categories of every agent connection that did not
+        choose its own: the account's default when it set one, otherwise
+        the platform default, which asks only before billing changes.
+      responses:
+        '200':
+          description: The account's approval default.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentApprovalSettingsResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    put:
+      tags: [keys]
+      operationId: setAccountAgentApprovals
+      summary: Choose what the account's agents ask a person to approve.
+      description: |
+        Sets the approval categories of every agent connection of the
+        account that did not choose its own, existing ones included. Needs
+        an admin credential; agents cannot change it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentApprovalSettingsRequest' }
+      responses:
+        '200':
+          description: The account's approval default after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentApprovalSettingsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    delete:
+      tags: [keys]
+      operationId: resetAccountAgentApprovals
+      summary: Return the account's agents to the platform approval default.
+      description: |
+        Forgets the account's default, so agent connections that did not
+        choose their own ask only before billing changes. Needs an admin
+        credential.
+      responses:
+        '200':
+          description: The account's approval default after the reset.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentApprovalSettingsResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /v1/agent-connections/self/undo/plan:
     post:
       tags: [keys]
@@ -68892,7 +69020,8 @@ paths:
       summary: Plan undoing the calling agent's own changes.
       description: |
         An agent key plans an undo of its own changes, like a person's plan.
-        Applying it needs a person's approval.
+        Applying it needs a person's approval when the connection asks
+        approval for undo or production changes.
       requestBody:
         required: true
         content:
@@ -124147,12 +124276,71 @@ components:
         preview_response_contract_sha256:
           type: string
           description: Digest of the verification contract selected for a PR preview.
+        rebuild:
+          type: object
+          description: Exact deployment and cache mode selected when this rebuild was accepted.
+          required: [original_deployment_id, cache_mode]
+          properties:
+            original_deployment_id: { type: string }
+            cache_mode: { type: string, enum: [reuse, bypass] }
+        preview_verification:
+          $ref: '#/components/schemas/PreviewVerificationResponse'
+        preview_fix_failed_deployment_id:
+          type: string
+          description: Failed preview deployment associated with this fix.
+        preview_fix_publication:
+          type: object
+          description: Publication attempt and status of the preview fix comparison.
+          properties:
+            status: { type: string }
+            attempt_id: { type: string }
+            github_check_url: { type: string, format: uri }
+            published_at: { type: string, format: date-time }
+        preview_route_publications:
+          type: object
+          description: Publication records keyed by the captured request pair.
+          additionalProperties:
+            type: object
+            additionalProperties: true
+        preview_route_check_generation:
+          type: integer
+          format: int64
+          description: Revision of the set of preview route publication records.
+        staged_preview_route_checks:
+          type: object
+          description: Recorded route checks keyed by the captured request pair.
+          additionalProperties:
+            type: object
+            required: [attempt_id, result]
+            properties:
+              attempt_id: { type: string }
+              result: { $ref: '#/components/schemas/StagedPreviewRoute' }
         staged_predecessor_deployment_id:
           type: string
           description: Deployment serving before this production candidate staged.
         staged_response_path:
           type: string
           description: Application response path required for this staged production candidate.
+        staged_verification_workflow:
+          type: boolean
+          description: Whether the staged release uses the recorded verification workflow.
+        staged_check_policy_revision:
+          type: integer
+          format: int64
+          description: Check-policy revision captured for the staged release.
+        staged_github_check:
+          type: object
+          description: GitHub Actions requirement captured for this staged release.
+          required: [repository, repository_id, installation_id, branch]
+          properties:
+            selector: { type: string }
+            repository: { type: string }
+            repository_id: { type: integer, format: int64 }
+            installation_id: { type: integer, format: int64 }
+            branch: { type: string }
+            deployment_scoped: { type: boolean }
+            deployment_selector: { type: string }
+            policy: { $ref: '#/components/schemas/DeploymentCheckPolicy' }
         staged_browser_check_spec:
           type: string
           description: Repository-relative Playwright spec required before this candidate receives traffic.
@@ -145165,6 +145353,26 @@ components:
         undone: { type: integer, minimum: 0, description: "Changes undone." }
         failed: { type: integer, minimum: 0, description: "Changes whose undo was refused." }
 
+    AgentApprovalSettingsRequest:
+      description: "Kinds of action a person must approve: category names, or [\"all\"] or [\"none\"] alone."
+      type: object
+      required: [approval_categories]
+      additionalProperties: false
+      properties:
+        approval_categories:
+          type: array
+          items: { type: string, enum: [delete, production, credentials, billing, undo, all, none] }
+
+    AgentApprovalSettingsResponse:
+      description: The approval setting that applies to the account's agents or to one agent.
+      type: object
+      required: [approval_categories, source]
+      properties:
+        connection_id: { type: string, description: "The agent connection; absent for the account default." }
+        approval_categories: { type: array, items: { type: string }, description: "Kinds of action a person must approve, the organization's floor included." }
+        source: { type: string, enum: [connection, account, default], description: "Where the setting comes from." }
+        floor: { type: array, items: { type: string }, description: "The organization's minimum, when it set one." }
+
     AgentBudgetRequest:
       description: "Sets an agent connection's budget: exactly one of monthly_cents, unlimited or default."
       type: object
@@ -145188,7 +145396,7 @@ components:
         approval_categories:
           type: array
           description: Kinds of action every agent acting in the organization must have a person approve; omit to keep the current ones.
-          items: { type: string, enum: [delete, production, credentials, billing] }
+          items: { type: string, enum: [delete, production, credentials, billing, undo] }
         approval_channels:
           type: array
           maxItems: 5
@@ -145307,13 +145515,16 @@ components:
         note: { type: string, maxLength: 280, description: "Why the person denied this request, if they said; absent otherwise." }
         reason: { type: string, maxLength: 280, description: "What the agent said the request is for (Gregale-Agent-Reason on the request that opened it), if it said. Untrusted agent text: it never changes what is approved." }
         comparison_execution:
-          type: object
-          description: The outcome of a reviewed comparison canary advance approved in the browser.
-          required: [status]
-          properties:
-            status: { type: string, enum: [queued, applying, applied, stale, blocked, expired] }
-            audit_id: { type: string, description: The retained traffic change audit ID when applied. }
-            code: { type: string, description: The problem code when execution is stale or blocked. }
+          $ref: '#/components/schemas/ComparisonApprovalExecution'
+
+    ComparisonApprovalExecution:
+      type: object
+      description: The outcome of a reviewed comparison canary advance approved in the browser.
+      required: [status]
+      properties:
+        status: { type: string, enum: [queued, applying, applied, stale, blocked, expired] }
+        audit_id: { type: string, description: The retained traffic change audit ID when applied. }
+        code: { type: string, description: The problem code when execution is stale or blocked. }
 
     AgentApprovalsResponse:
       description: "Approval requests, newest first: an agent's own, or those pending that the caller may decide."
@@ -145363,7 +145574,7 @@ components:
           type: [string, "null"]
           description: PRESENT ONLY on POST /v1/keys and POST /v1/keys/{id}/rotate responses. Never returned again.
         projects: { type: array, items: { type: string }, description: "Project slugs the key was limited to, on the create response of a limited agent key." }
-        approval_categories: { type: array, items: { type: string, enum: [delete, production, credentials, billing] }, description: "Kinds of action the agent key must have a person approve, on the create response when the request chose them." }
+        approval_categories: { type: array, items: { type: string, enum: [delete, production, credentials, billing, undo] }, description: "Kinds of action the agent key must have a person approve, on the create response when the request chose them." }
       example: {id: "0123456789abcdef0123456789abcdef", org_id: "8b1f5e5d-273e-5a18-ae00-58fceba4fe6c", prefix: "fp_live_ab12cd34", label: "ci-deploy", scopes: [apps:read, deploy:write], created_at: "2026-08-02T11:25:00Z", expires_at: "2027-08-02T11:25:00Z", status: "active", last_used_at: "2026-07-25T13:25:00Z"}
 
     DeployTokenResponse:
@@ -145437,7 +145648,7 @@ components:
           description: "Requested permission set. The server rejects unknown scopes. github:manage controls customer GitHub connection stored workflow. Object-storage read/write scopes do not expose data until a storage manager grants the key access to a logical bucket."
           example: [apps:read, deploy:write]
         projects: { type: array, maxItems: 100, items: { type: string }, description: "Project slugs the key is limited to. Only an agent key (scope agent) can be limited; it then reaches only apps in these projects and cannot carry Postgres scopes. Omit for every project." }
-        approval_categories: { type: array, items: { type: string, enum: [delete, production, credentials, billing] }, description: "Kinds of action an agent key must have a person approve before Gregale carries out the request. Omit for every kind; send an empty list for none. Only agent keys take this field." }
+        approval_categories: { type: array, items: { type: string, enum: [delete, production, credentials, billing, undo] }, description: "Kinds of action an agent key must have a person approve before Gregale carries out the request. Omit to follow the account's default (billing only unless changed with PUT /v1/account/agent-approvals); send an empty list for none. Only agent keys take this field." }
         expires_in_s: { type: integer, format: int64, minimum: 60, example: 7200, description: "Shortens the key's lifetime to this many seconds, from 60 up to its default lifetime (a year, 90 days for an agent key). Omit for the default." }
 
     RotateKeyRequest:
@@ -154067,13 +154278,15 @@ components:
       type: object
       additionalProperties: false
       required: [app_id, scope, path]
-      description: Explicit identity and one GET path; named scopes require project_id and environment_id.
+      description: Explicit identity and one path to check. Named scopes require project_id and environment_id.
       properties:
         app_id: { type: string, pattern: '^[a-f0-9-]{32,36}$' }
         scope: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,39}$' }
         project_id: { type: string, pattern: '^[a-f0-9-]{32,36}$' }
         environment_id: { type: string, pattern: '^[a-f0-9-]{32,36}$' }
-        path: { type: string, maxLength: 2048, description: App-relative GET path with optional query; no fragment or controls. }
+        path: { type: string, maxLength: 2048, description: App-relative path with optional query. Fragments and control characters are excluded. }
+        method: { type: string, enum: [GET, HEAD], description: Preview inspection method. The standard deployment check uses GET with this property omitted. }
+        trace: { type: boolean, description: Include gateway trace evidence when the preview inspection operation supports tracing. }
 
     DeploymentResponseCheckResult:
       type: object
@@ -154087,9 +154300,22 @@ components:
         project_id: { type: string, pattern: '^[a-f0-9-]{32,36}$' }
         environment_id: { type: string, pattern: '^[a-f0-9-]{32,36}$' }
         instance_id: { type: string, pattern: '^[a-f0-9-]{32,36}$' }
+        method: { type: string, enum: [GET, HEAD], description: Method used when specified by the preview inspection request. }
         http_status: { type: integer, minimum: 200, maximum: 599 }
         body: { type: string, maxLength: 4096, description: UTF-8 response preview bounded to 4096 bytes. }
         body_truncated: { type: boolean }
+        trace:
+          $ref: '#/components/schemas/DeploymentResponseCheckTrace'
+
+    DeploymentResponseCheckTrace:
+      type: object
+      description: Gateway evidence for an explicitly traced preview check.
+      required: [request_id, trace_id, finished_at, latency_ms]
+      properties:
+        request_id: { type: string }
+        trace_id: { type: string }
+        finished_at: { type: string, format: date-time }
+        latency_ms: { type: integer, minimum: 0 }
 
     InvokeRequest:
       description: "Body for POST /v1/apps/{slug}/invoke[/async]. Method defaults to POST; path defaults to `/`."

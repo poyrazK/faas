@@ -112,9 +112,11 @@ from .agent_approval_pending_info_category import AgentApprovalPendingInfoCatego
 from .agent_approval_pending_info_status import AgentApprovalPendingInfoStatus
 from .agent_approval_response import AgentApprovalResponse
 from .agent_approval_response_category import AgentApprovalResponseCategory
-from .agent_approval_response_comparison_execution import AgentApprovalResponseComparisonExecution
-from .agent_approval_response_comparison_execution_status import AgentApprovalResponseComparisonExecutionStatus
 from .agent_approval_response_status import AgentApprovalResponseStatus
+from .agent_approval_settings_request import AgentApprovalSettingsRequest
+from .agent_approval_settings_request_approval_categories_item import AgentApprovalSettingsRequestApprovalCategoriesItem
+from .agent_approval_settings_response import AgentApprovalSettingsResponse
+from .agent_approval_settings_response_source import AgentApprovalSettingsResponseSource
 from .agent_approval_webhook_payload import AgentApprovalWebhookPayload
 from .agent_approval_webhook_payload_category import AgentApprovalWebhookPayloadCategory
 from .agent_approval_webhook_payload_status import AgentApprovalWebhookPayloadStatus
@@ -968,6 +970,8 @@ from .commit_source_response import CommitSourceResponse
 from .commit_source_response_contract_version import CommitSourceResponseContractVersion
 from .commit_source_response_destination import CommitSourceResponseDestination
 from .compare_platform_tenant_self_workflow_readiness_body import ComparePlatformTenantSelfWorkflowReadinessBody
+from .comparison_approval_execution import ComparisonApprovalExecution
+from .comparison_approval_execution_status import ComparisonApprovalExecutionStatus
 from .comparison_canary_abort_guard import ComparisonCanaryAbortGuard
 from .comparison_canary_abort_receipt import ComparisonCanaryAbortReceipt
 from .comparison_canary_advance_guard import ComparisonCanaryAdvanceGuard
@@ -1769,7 +1773,10 @@ from .deployment_response_build_cache_status import DeploymentResponseBuildCache
 from .deployment_response_canary_preset import DeploymentResponseCanaryPreset
 from .deployment_response_check_capabilities import DeploymentResponseCheckCapabilities
 from .deployment_response_check_request import DeploymentResponseCheckRequest
+from .deployment_response_check_request_method import DeploymentResponseCheckRequestMethod
 from .deployment_response_check_result import DeploymentResponseCheckResult
+from .deployment_response_check_result_method import DeploymentResponseCheckResultMethod
+from .deployment_response_check_trace import DeploymentResponseCheckTrace
 from .deployment_response_deployed_via_type_1 import DeploymentResponseDeployedViaType1
 from .deployment_response_deployed_via_type_2_type_1 import DeploymentResponseDeployedViaType2Type1
 from .deployment_response_deployed_via_type_3_type_1 import DeploymentResponseDeployedViaType3Type1
@@ -1791,7 +1798,19 @@ from .deployment_stage_history_entry_name import DeploymentStageHistoryEntryName
 from .deployment_stage_history_entry_status import DeploymentStageHistoryEntryStatus
 from .deployment_stage_state import DeploymentStageState
 from .deployment_stage_state_current import DeploymentStageStateCurrent
+from .deployment_stage_state_preview_fix_publication import DeploymentStageStatePreviewFixPublication
+from .deployment_stage_state_preview_route_publications import DeploymentStageStatePreviewRoutePublications
+from .deployment_stage_state_preview_route_publications_additional_property import (
+    DeploymentStageStatePreviewRoutePublicationsAdditionalProperty,
+)
+from .deployment_stage_state_rebuild import DeploymentStageStateRebuild
+from .deployment_stage_state_rebuild_cache_mode import DeploymentStageStateRebuildCacheMode
 from .deployment_stage_state_retry_requested_stage import DeploymentStageStateRetryRequestedStage
+from .deployment_stage_state_staged_github_check import DeploymentStageStateStagedGithubCheck
+from .deployment_stage_state_staged_preview_route_checks import DeploymentStageStateStagedPreviewRouteChecks
+from .deployment_stage_state_staged_preview_route_checks_additional_property import (
+    DeploymentStageStateStagedPreviewRouteChecksAdditionalProperty,
+)
 from .deployment_staging_receipt import DeploymentStagingReceipt
 from .deployment_staging_receipt_status import DeploymentStagingReceiptStatus
 from .deployment_staging_request import DeploymentStagingRequest
@@ -8616,9 +8635,11 @@ __all__ = (
     "AgentApprovalPendingInfoStatus",
     "AgentApprovalResponse",
     "AgentApprovalResponseCategory",
-    "AgentApprovalResponseComparisonExecution",
-    "AgentApprovalResponseComparisonExecutionStatus",
     "AgentApprovalResponseStatus",
+    "AgentApprovalSettingsRequest",
+    "AgentApprovalSettingsRequestApprovalCategoriesItem",
+    "AgentApprovalSettingsResponse",
+    "AgentApprovalSettingsResponseSource",
     "AgentApprovalsResponse",
     "AgentApprovalWebhookPayload",
     "AgentApprovalWebhookPayloadCategory",
@@ -9458,6 +9479,8 @@ __all__ = (
     "CommitSourceResponseContractVersion",
     "CommitSourceResponseDestination",
     "ComparePlatformTenantSelfWorkflowReadinessBody",
+    "ComparisonApprovalExecution",
+    "ComparisonApprovalExecutionStatus",
     "ComparisonCanaryAbortGuard",
     "ComparisonCanaryAbortReceipt",
     "ComparisonCanaryAdvanceGuard",
@@ -10232,7 +10255,10 @@ __all__ = (
     "DeploymentResponseCanaryPreset",
     "DeploymentResponseCheckCapabilities",
     "DeploymentResponseCheckRequest",
+    "DeploymentResponseCheckRequestMethod",
     "DeploymentResponseCheckResult",
+    "DeploymentResponseCheckResultMethod",
+    "DeploymentResponseCheckTrace",
     "DeploymentResponseDeployedViaType1",
     "DeploymentResponseDeployedViaType2Type1",
     "DeploymentResponseDeployedViaType3Type1",
@@ -10254,7 +10280,15 @@ __all__ = (
     "DeploymentStageHistoryEntryStatus",
     "DeploymentStageState",
     "DeploymentStageStateCurrent",
+    "DeploymentStageStatePreviewFixPublication",
+    "DeploymentStageStatePreviewRoutePublications",
+    "DeploymentStageStatePreviewRoutePublicationsAdditionalProperty",
+    "DeploymentStageStateRebuild",
+    "DeploymentStageStateRebuildCacheMode",
     "DeploymentStageStateRetryRequestedStage",
+    "DeploymentStageStateStagedGithubCheck",
+    "DeploymentStageStateStagedPreviewRouteChecks",
+    "DeploymentStageStateStagedPreviewRouteChecksAdditionalProperty",
     "DeploymentStagingReceipt",
     "DeploymentStagingReceiptStatus",
     "DeploymentStagingRequest",

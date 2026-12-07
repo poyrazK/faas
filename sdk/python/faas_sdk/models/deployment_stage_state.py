@@ -20,7 +20,13 @@ if TYPE_CHECKING:
     from ..models.deployment_hosting_verification import DeploymentHostingVerification
     from ..models.deployment_retry_intent import DeploymentRetryIntent
     from ..models.deployment_stage_history_entry import DeploymentStageHistoryEntry
+    from ..models.deployment_stage_state_preview_fix_publication import DeploymentStageStatePreviewFixPublication
+    from ..models.deployment_stage_state_preview_route_publications import DeploymentStageStatePreviewRoutePublications
+    from ..models.deployment_stage_state_rebuild import DeploymentStageStateRebuild
+    from ..models.deployment_stage_state_staged_github_check import DeploymentStageStateStagedGithubCheck
+    from ..models.deployment_stage_state_staged_preview_route_checks import DeploymentStageStateStagedPreviewRouteChecks
     from ..models.preview_browser_check import PreviewBrowserCheck
+    from ..models.preview_verification_response import PreviewVerificationResponse
 
 
 T = TypeVar("T", bound="DeploymentStageState")
@@ -60,10 +66,30 @@ class DeploymentStageState:
     while the hosting receipt records its verdict."""
     preview_response_contract_sha256: str | Unset = UNSET
     """Digest of the verification contract selected for a PR preview."""
+    rebuild: DeploymentStageStateRebuild | Unset = UNSET
+    """Exact deployment and cache mode selected when this rebuild was accepted."""
+    preview_verification: PreviewVerificationResponse | Unset = UNSET
+    """The response check recorded against a specific preview deployment and commit."""
+    preview_fix_failed_deployment_id: str | Unset = UNSET
+    """Failed preview deployment associated with this fix."""
+    preview_fix_publication: DeploymentStageStatePreviewFixPublication | Unset = UNSET
+    """Publication attempt and status of the preview fix comparison."""
+    preview_route_publications: DeploymentStageStatePreviewRoutePublications | Unset = UNSET
+    """Publication records keyed by the captured request pair."""
+    preview_route_check_generation: int | Unset = UNSET
+    """Revision of the set of preview route publication records."""
+    staged_preview_route_checks: DeploymentStageStateStagedPreviewRouteChecks | Unset = UNSET
+    """Recorded route checks keyed by the captured request pair."""
     staged_predecessor_deployment_id: str | Unset = UNSET
     """Deployment serving before this production candidate staged."""
     staged_response_path: str | Unset = UNSET
     """Application response path required for this staged production candidate."""
+    staged_verification_workflow: bool | Unset = UNSET
+    """Whether the staged release uses the recorded verification workflow."""
+    staged_check_policy_revision: int | Unset = UNSET
+    """Check-policy revision captured for the staged release."""
+    staged_github_check: DeploymentStageStateStagedGithubCheck | Unset = UNSET
+    """GitHub Actions requirement captured for this staged release."""
     staged_browser_check_spec: str | Unset = UNSET
     """Repository-relative Playwright spec required before this candidate receives traffic."""
     staged_browser_check: PreviewBrowserCheck | Unset = UNSET
@@ -110,9 +136,41 @@ class DeploymentStageState:
 
         preview_response_contract_sha256 = self.preview_response_contract_sha256
 
+        rebuild: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.rebuild, Unset):
+            rebuild = self.rebuild.to_dict()
+
+        preview_verification: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.preview_verification, Unset):
+            preview_verification = self.preview_verification.to_dict()
+
+        preview_fix_failed_deployment_id = self.preview_fix_failed_deployment_id
+
+        preview_fix_publication: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.preview_fix_publication, Unset):
+            preview_fix_publication = self.preview_fix_publication.to_dict()
+
+        preview_route_publications: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.preview_route_publications, Unset):
+            preview_route_publications = self.preview_route_publications.to_dict()
+
+        preview_route_check_generation = self.preview_route_check_generation
+
+        staged_preview_route_checks: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.staged_preview_route_checks, Unset):
+            staged_preview_route_checks = self.staged_preview_route_checks.to_dict()
+
         staged_predecessor_deployment_id = self.staged_predecessor_deployment_id
 
         staged_response_path = self.staged_response_path
+
+        staged_verification_workflow = self.staged_verification_workflow
+
+        staged_check_policy_revision = self.staged_check_policy_revision
+
+        staged_github_check: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.staged_github_check, Unset):
+            staged_github_check = self.staged_github_check.to_dict()
 
         staged_browser_check_spec = self.staged_browser_check_spec
 
@@ -144,10 +202,30 @@ class DeploymentStageState:
             field_dict["hosting_verification"] = hosting_verification
         if preview_response_contract_sha256 is not UNSET:
             field_dict["preview_response_contract_sha256"] = preview_response_contract_sha256
+        if rebuild is not UNSET:
+            field_dict["rebuild"] = rebuild
+        if preview_verification is not UNSET:
+            field_dict["preview_verification"] = preview_verification
+        if preview_fix_failed_deployment_id is not UNSET:
+            field_dict["preview_fix_failed_deployment_id"] = preview_fix_failed_deployment_id
+        if preview_fix_publication is not UNSET:
+            field_dict["preview_fix_publication"] = preview_fix_publication
+        if preview_route_publications is not UNSET:
+            field_dict["preview_route_publications"] = preview_route_publications
+        if preview_route_check_generation is not UNSET:
+            field_dict["preview_route_check_generation"] = preview_route_check_generation
+        if staged_preview_route_checks is not UNSET:
+            field_dict["staged_preview_route_checks"] = staged_preview_route_checks
         if staged_predecessor_deployment_id is not UNSET:
             field_dict["staged_predecessor_deployment_id"] = staged_predecessor_deployment_id
         if staged_response_path is not UNSET:
             field_dict["staged_response_path"] = staged_response_path
+        if staged_verification_workflow is not UNSET:
+            field_dict["staged_verification_workflow"] = staged_verification_workflow
+        if staged_check_policy_revision is not UNSET:
+            field_dict["staged_check_policy_revision"] = staged_check_policy_revision
+        if staged_github_check is not UNSET:
+            field_dict["staged_github_check"] = staged_github_check
         if staged_browser_check_spec is not UNSET:
             field_dict["staged_browser_check_spec"] = staged_browser_check_spec
         if staged_browser_check is not UNSET:
@@ -162,7 +240,17 @@ class DeploymentStageState:
         from ..models.deployment_hosting_verification import DeploymentHostingVerification
         from ..models.deployment_retry_intent import DeploymentRetryIntent
         from ..models.deployment_stage_history_entry import DeploymentStageHistoryEntry
+        from ..models.deployment_stage_state_preview_fix_publication import DeploymentStageStatePreviewFixPublication
+        from ..models.deployment_stage_state_preview_route_publications import (
+            DeploymentStageStatePreviewRoutePublications,
+        )
+        from ..models.deployment_stage_state_rebuild import DeploymentStageStateRebuild
+        from ..models.deployment_stage_state_staged_github_check import DeploymentStageStateStagedGithubCheck
+        from ..models.deployment_stage_state_staged_preview_route_checks import (
+            DeploymentStageStateStagedPreviewRouteChecks,
+        )
         from ..models.preview_browser_check import PreviewBrowserCheck
+        from ..models.preview_verification_response import PreviewVerificationResponse
 
         d = dict(src_dict)
         current = check_deployment_stage_state_current(d.pop("current"))
@@ -230,9 +318,63 @@ class DeploymentStageState:
 
         preview_response_contract_sha256 = d.pop("preview_response_contract_sha256", UNSET)
 
+        _rebuild = d.pop("rebuild", UNSET)
+        rebuild: DeploymentStageStateRebuild | Unset
+        if isinstance(_rebuild, Unset):
+            rebuild = UNSET
+        else:
+            rebuild = DeploymentStageStateRebuild.from_dict(_rebuild)
+
+        _preview_verification = d.pop("preview_verification", UNSET)
+        preview_verification: PreviewVerificationResponse | Unset
+        if isinstance(_preview_verification, Unset):
+            preview_verification = UNSET
+        else:
+            preview_verification = PreviewVerificationResponse.from_dict(_preview_verification)
+
+        preview_fix_failed_deployment_id = d.pop("preview_fix_failed_deployment_id", UNSET)
+
+        _preview_fix_publication = d.pop("preview_fix_publication", UNSET)
+        preview_fix_publication: DeploymentStageStatePreviewFixPublication | Unset
+        if isinstance(_preview_fix_publication, Unset):
+            preview_fix_publication = UNSET
+        else:
+            preview_fix_publication = DeploymentStageStatePreviewFixPublication.from_dict(_preview_fix_publication)
+
+        _preview_route_publications = d.pop("preview_route_publications", UNSET)
+        preview_route_publications: DeploymentStageStatePreviewRoutePublications | Unset
+        if isinstance(_preview_route_publications, Unset):
+            preview_route_publications = UNSET
+        else:
+            preview_route_publications = DeploymentStageStatePreviewRoutePublications.from_dict(
+                _preview_route_publications
+            )
+
+        preview_route_check_generation = d.pop("preview_route_check_generation", UNSET)
+
+        _staged_preview_route_checks = d.pop("staged_preview_route_checks", UNSET)
+        staged_preview_route_checks: DeploymentStageStateStagedPreviewRouteChecks | Unset
+        if isinstance(_staged_preview_route_checks, Unset):
+            staged_preview_route_checks = UNSET
+        else:
+            staged_preview_route_checks = DeploymentStageStateStagedPreviewRouteChecks.from_dict(
+                _staged_preview_route_checks
+            )
+
         staged_predecessor_deployment_id = d.pop("staged_predecessor_deployment_id", UNSET)
 
         staged_response_path = d.pop("staged_response_path", UNSET)
+
+        staged_verification_workflow = d.pop("staged_verification_workflow", UNSET)
+
+        staged_check_policy_revision = d.pop("staged_check_policy_revision", UNSET)
+
+        _staged_github_check = d.pop("staged_github_check", UNSET)
+        staged_github_check: DeploymentStageStateStagedGithubCheck | Unset
+        if isinstance(_staged_github_check, Unset):
+            staged_github_check = UNSET
+        else:
+            staged_github_check = DeploymentStageStateStagedGithubCheck.from_dict(_staged_github_check)
 
         staged_browser_check_spec = d.pop("staged_browser_check_spec", UNSET)
 
@@ -254,8 +396,18 @@ class DeploymentStageState:
             build_dependency_gate=build_dependency_gate,
             hosting_verification=hosting_verification,
             preview_response_contract_sha256=preview_response_contract_sha256,
+            rebuild=rebuild,
+            preview_verification=preview_verification,
+            preview_fix_failed_deployment_id=preview_fix_failed_deployment_id,
+            preview_fix_publication=preview_fix_publication,
+            preview_route_publications=preview_route_publications,
+            preview_route_check_generation=preview_route_check_generation,
+            staged_preview_route_checks=staged_preview_route_checks,
             staged_predecessor_deployment_id=staged_predecessor_deployment_id,
             staged_response_path=staged_response_path,
+            staged_verification_workflow=staged_verification_workflow,
+            staged_check_policy_revision=staged_check_policy_revision,
+            staged_github_check=staged_github_check,
             staged_browser_check_spec=staged_browser_check_spec,
             staged_browser_check=staged_browser_check,
         )

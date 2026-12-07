@@ -384,6 +384,15 @@
     "kind": "account_identity"
   },
   {
+    "table": "account_agent_approval_defaults",
+    "columns": [
+      "account_id",
+      "categories",
+      "updated_at"
+    ],
+    "kind": "account_identity"
+  },
+  {
     "table": "api_key_connect_grants",
     "columns": [
       "granted_at",

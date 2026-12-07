@@ -318,3 +318,25 @@ SET comparison_execution_status = sqlc.arg(status)::text, comparison_execution_l
     comparison_execution_code = sqlc.arg(code)::text
 WHERE id = sqlc.arg(id)::uuid AND comparison_execution_status = 'applying'
   AND comparison_execution_lease_until = sqlc.arg(lease_until)::timestamptz;
+
+-- name: UpsertAPIKeyApprovalCategories :exec
+-- ADR-20261104140058 amendment 2026-12-06: a person changes a connection's
+-- own categories after it was minted.
+INSERT INTO api_key_approval_categories (key_id, categories)
+VALUES (sqlc.arg(key_id)::uuid, sqlc.arg(categories)::text[])
+ON CONFLICT (key_id) DO UPDATE SET categories = EXCLUDED.categories;
+
+-- name: DeleteAPIKeyApprovalCategories :exec
+-- The connection falls back to its account's default.
+DELETE FROM api_key_approval_categories WHERE key_id = sqlc.arg(key_id)::uuid;
+
+-- name: GetAccountAgentApprovalDefault :one
+SELECT categories FROM account_agent_approval_defaults WHERE account_id = sqlc.arg(account_id)::uuid;
+
+-- name: UpsertAccountAgentApprovalDefault :exec
+INSERT INTO account_agent_approval_defaults (account_id, categories, updated_at)
+VALUES (sqlc.arg(account_id)::uuid, sqlc.arg(categories)::text[], now())
+ON CONFLICT (account_id) DO UPDATE SET categories = EXCLUDED.categories, updated_at = now();
+
+-- name: DeleteAccountAgentApprovalDefault :exec
+DELETE FROM account_agent_approval_defaults WHERE account_id = sqlc.arg(account_id)::uuid;

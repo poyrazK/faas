@@ -75,6 +75,8 @@ export type { AgentApprovalChannelsRequest } from './models/AgentApprovalChannel
 export type { AgentApprovalChannelsResponse } from './models/AgentApprovalChannelsResponse.js';
 export type { AgentApprovalPendingInfo } from './models/AgentApprovalPendingInfo.js';
 export type { AgentApprovalResponse } from './models/AgentApprovalResponse.js';
+export type { AgentApprovalSettingsRequest } from './models/AgentApprovalSettingsRequest.js';
+export type { AgentApprovalSettingsResponse } from './models/AgentApprovalSettingsResponse.js';
 export type { AgentApprovalsResponse } from './models/AgentApprovalsResponse.js';
 export type { AgentApprovalWebhookPayload } from './models/AgentApprovalWebhookPayload.js';
 export type { AgentBudgetRequest } from './models/AgentBudgetRequest.js';
@@ -531,6 +533,7 @@ export type { CommitPublicationHistoryResponse } from './models/CommitPublicatio
 export type { CommitReceiptResponse } from './models/CommitReceiptResponse.js';
 export type { CommitRouting } from './models/CommitRouting.js';
 export type { CommitSourceResponse } from './models/CommitSourceResponse.js';
+export type { ComparisonApprovalExecution } from './models/ComparisonApprovalExecution.js';
 export type { ComparisonCanaryAbortGuard } from './models/ComparisonCanaryAbortGuard.js';
 export type { ComparisonCanaryAbortReceipt } from './models/ComparisonCanaryAbortReceipt.js';
 export type { ComparisonCanaryAdvanceGuard } from './models/ComparisonCanaryAdvanceGuard.js';
@@ -985,6 +988,7 @@ export type { DeploymentResponse } from './models/DeploymentResponse.js';
 export type { DeploymentResponseCheckCapabilities } from './models/DeploymentResponseCheckCapabilities.js';
 export type { DeploymentResponseCheckRequest } from './models/DeploymentResponseCheckRequest.js';
 export type { DeploymentResponseCheckResult } from './models/DeploymentResponseCheckResult.js';
+export type { DeploymentResponseCheckTrace } from './models/DeploymentResponseCheckTrace.js';
 export type { DeploymentRetryIntent } from './models/DeploymentRetryIntent.js';
 export type { DeploymentRoutePolicySnapshotResponse } from './models/DeploymentRoutePolicySnapshotResponse.js';
 export type { DeploymentRuntimeResponse } from './models/DeploymentRuntimeResponse.js';

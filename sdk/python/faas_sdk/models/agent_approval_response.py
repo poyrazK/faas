@@ -16,7 +16,7 @@ from ..models.agent_approval_response_status import AgentApprovalResponseStatus,
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
-    from ..models.agent_approval_response_comparison_execution import AgentApprovalResponseComparisonExecution
+    from ..models.comparison_approval_execution import ComparisonApprovalExecution
 
 
 T = TypeVar("T", bound="AgentApprovalResponse")
@@ -56,7 +56,7 @@ class AgentApprovalResponse:
     reason: str | Unset = UNSET
     """What the agent said the request is for (Gregale-Agent-Reason on the request that opened it), if it said.
     Untrusted agent text: it never changes what is approved."""
-    comparison_execution: AgentApprovalResponseComparisonExecution | Unset = UNSET
+    comparison_execution: ComparisonApprovalExecution | Unset = UNSET
     """The outcome of a reviewed comparison canary advance approved in the browser."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -128,7 +128,7 @@ class AgentApprovalResponse:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.agent_approval_response_comparison_execution import AgentApprovalResponseComparisonExecution
+        from ..models.comparison_approval_execution import ComparisonApprovalExecution
 
         d = dict(src_dict)
         id = UUID(d.pop("id"))
@@ -165,11 +165,11 @@ class AgentApprovalResponse:
         reason = d.pop("reason", UNSET)
 
         _comparison_execution = d.pop("comparison_execution", UNSET)
-        comparison_execution: AgentApprovalResponseComparisonExecution | Unset
+        comparison_execution: ComparisonApprovalExecution | Unset
         if isinstance(_comparison_execution, Unset):
             comparison_execution = UNSET
         else:
-            comparison_execution = AgentApprovalResponseComparisonExecution.from_dict(_comparison_execution)
+            comparison_execution = ComparisonApprovalExecution.from_dict(_comparison_execution)
 
         agent_approval_response = cls(
             id=id,

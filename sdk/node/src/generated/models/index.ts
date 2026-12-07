@@ -168,6 +168,8 @@ export type { AgentApprovalChannelsRequest } from './AgentApprovalChannelsReques
 export type { AgentApprovalChannelsResponse } from './AgentApprovalChannelsResponse.js';
 export type { AgentApprovalPendingInfo } from './AgentApprovalPendingInfo.js';
 export type { AgentApprovalResponse } from './AgentApprovalResponse.js';
+export type { AgentApprovalSettingsRequest } from './AgentApprovalSettingsRequest.js';
+export type { AgentApprovalSettingsResponse } from './AgentApprovalSettingsResponse.js';
 export type { AgentApprovalWebhookPayload } from './AgentApprovalWebhookPayload.js';
 export type { AgentApprovalsResponse } from './AgentApprovalsResponse.js';
 export type { AgentBudgetRequest } from './AgentBudgetRequest.js';
@@ -526,6 +528,7 @@ export type { CommitPublicationHistoryResponse } from './CommitPublicationHistor
 export type { CommitReceiptResponse } from './CommitReceiptResponse.js';
 export type { CommitRouting } from './CommitRouting.js';
 export type { CommitSourceResponse } from './CommitSourceResponse.js';
+export type { ComparisonApprovalExecution } from './ComparisonApprovalExecution.js';
 export type { ComparisonCanaryAbortGuard } from './ComparisonCanaryAbortGuard.js';
 export type { ComparisonCanaryAbortReceipt } from './ComparisonCanaryAbortReceipt.js';
 export type { ComparisonCanaryAdvanceGuard } from './ComparisonCanaryAdvanceGuard.js';
@@ -981,6 +984,7 @@ export type { DeploymentResponse } from './DeploymentResponse.js';
 export type { DeploymentResponseCheckCapabilities } from './DeploymentResponseCheckCapabilities.js';
 export type { DeploymentResponseCheckRequest } from './DeploymentResponseCheckRequest.js';
 export type { DeploymentResponseCheckResult } from './DeploymentResponseCheckResult.js';
+export type { DeploymentResponseCheckTrace } from './DeploymentResponseCheckTrace.js';
 export type { DeploymentRetryIntent } from './DeploymentRetryIntent.js';
 export type { DeploymentRoutePolicySnapshotResponse } from './DeploymentRoutePolicySnapshotResponse.js';
 export type { DeploymentRuntimeResponse } from './DeploymentRuntimeResponse.js';

@@ -3,11 +3,14 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { DeploymentBuildDependencyGate } from './DeploymentBuildDependencyGate.js';
+import type { DeploymentCheckPolicy } from './DeploymentCheckPolicy.js';
 import type { DeploymentDependencyGate } from './DeploymentDependencyGate.js';
 import type { DeploymentHostingVerification } from './DeploymentHostingVerification.js';
 import type { DeploymentRetryIntent } from './DeploymentRetryIntent.js';
 import type { DeploymentStageHistoryEntry } from './DeploymentStageHistoryEntry.js';
 import type { PreviewBrowserCheck } from './PreviewBrowserCheck.js';
+import type { PreviewVerificationResponse } from './PreviewVerificationResponse.js';
+import type { StagedPreviewRoute } from './StagedPreviewRoute.js';
 /**
  * Customer-visible deployment stage progress. `current` is the open stage, or an empty string once the deployment is live, failed or cancelled and that stage has moved into `history`.
  */
@@ -38,6 +41,42 @@ export type DeploymentStageState = {
    */
   preview_response_contract_sha256?: string;
   /**
+   * Exact deployment and cache mode selected when this rebuild was accepted.
+   */
+  rebuild?: {
+    original_deployment_id: string;
+    cache_mode: 'reuse' | 'bypass';
+  };
+  preview_verification?: PreviewVerificationResponse;
+  /**
+   * Failed preview deployment associated with this fix.
+   */
+  preview_fix_failed_deployment_id?: string;
+  /**
+   * Publication attempt and status of the preview fix comparison.
+   */
+  preview_fix_publication?: {
+    status?: string;
+    attempt_id?: string;
+    github_check_url?: string;
+    published_at?: string;
+  };
+  /**
+   * Publication records keyed by the captured request pair.
+   */
+  preview_route_publications?: Record<string, Record<string, any>>;
+  /**
+   * Revision of the set of preview route publication records.
+   */
+  preview_route_check_generation?: number;
+  /**
+   * Recorded route checks keyed by the captured request pair.
+   */
+  staged_preview_route_checks?: Record<string, {
+    attempt_id: string;
+    result: StagedPreviewRoute;
+  }>;
+  /**
    * Deployment serving before this production candidate staged.
    */
   staged_predecessor_deployment_id?: string;
@@ -45,6 +84,27 @@ export type DeploymentStageState = {
    * Application response path required for this staged production candidate.
    */
   staged_response_path?: string;
+  /**
+   * Whether the staged release uses the recorded verification workflow.
+   */
+  staged_verification_workflow?: boolean;
+  /**
+   * Check-policy revision captured for the staged release.
+   */
+  staged_check_policy_revision?: number;
+  /**
+   * GitHub Actions requirement captured for this staged release.
+   */
+  staged_github_check?: {
+    selector?: string;
+    repository: string;
+    repository_id: number;
+    installation_id: number;
+    branch: string;
+    deployment_scoped?: boolean;
+    deployment_selector?: string;
+    policy?: DeploymentCheckPolicy;
+  };
   /**
    * Repository-relative Playwright spec required before this candidate receives traffic.
    */

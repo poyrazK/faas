@@ -36,7 +36,11 @@ func cmdHostedProductionFix(app, attempt, path, commit, branch, review, recovery
 		result, err = client.ApplyPromotionRepairSubmission(ctx, slug, attempt, review)
 	case recovery != "":
 		review = recovery
-		result, err = client.RecoverPromotionRepairSubmission(ctx, slug, attempt, recovery)
+		result, err = client.GetPromotionRepairSubmission(ctx, slug, attempt)
+		if err != nil || result.Status != api.RepairSubmissionDraft || result.App != slug ||
+			result.PromotionAttemptID != attempt || result.ReviewID != review {
+			result, err = client.RecoverPromotionRepairSubmission(ctx, slug, attempt, recovery)
+		}
 	default:
 		result, err = client.GetPromotionRepairSubmission(ctx, slug, attempt)
 	}

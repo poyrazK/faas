@@ -24,12 +24,18 @@ const (
 const AgentApprovalBudget = "budget"
 
 // AgentApprovalUndo is an agent applying an undo of its own changes
-// (ADR-20261112080601 §4). It always asks; a connection cannot opt out.
+// (ADR-20261112080601 §4). Since ADR-20261104140058 amendment 2026-12-06 it
+// is a category a connection may choose; it also asks wherever production
+// or delete does.
 const AgentApprovalUndo = "undo"
 
-// AgentApprovalCategories lists every category, in display order. An agent
-// connection that chose none gets all of them.
-var AgentApprovalCategories = []string{AgentApprovalDelete, AgentApprovalProduction, AgentApprovalCredentials, AgentApprovalBilling}
+// AgentApprovalCategories lists every category, in display order.
+var AgentApprovalCategories = []string{AgentApprovalDelete, AgentApprovalProduction, AgentApprovalCredentials, AgentApprovalBilling, AgentApprovalUndo}
+
+// DefaultAgentApprovalCategories is what a connection that chose no
+// categories asks for when its account set no default: agents act alone
+// except where money moves (ADR-20261104140058 amendment 2026-12-06).
+var DefaultAgentApprovalCategories = []string{AgentApprovalBilling}
 
 // Agent approval request states.
 const (
@@ -214,3 +220,30 @@ func (c *Client) SetAgentApprovalChannels(ctx context.Context, channels []string
 	err := c.do(ctx, "PUT", "/v1/agent-approvals/channels", AgentApprovalChannelsRequest{Channels: channels}, &out)
 	return out, err
 }
+
+// AgentApprovalSettingsRequest chooses the kinds of action a person must
+// approve (ADR-20261104140058 amendment 2026-12-06): category names, or
+// "all" or "none" alone.
+type AgentApprovalSettingsRequest struct {
+	ApprovalCategories []string `json:"approval_categories"`
+}
+
+// AgentApprovalSettingsResponse is the approval setting that applies to the
+// account's connections or to one connection.
+type AgentApprovalSettingsResponse struct {
+	// ConnectionID names the connection; empty for the account default.
+	ConnectionID string `json:"connection_id,omitempty"`
+	// ApprovalCategories is what applies, the organization's floor included.
+	ApprovalCategories []string `json:"approval_categories"`
+	// Source says where it comes from: connection, account or default.
+	Source string `json:"source"`
+	// Floor is the organization's minimum, when it set one.
+	Floor []string `json:"floor,omitempty"`
+}
+
+// Sources of an approval setting.
+const (
+	AgentApprovalSourceConnection = "connection"
+	AgentApprovalSourceAccount    = "account"
+	AgentApprovalSourceDefault    = "default"
+)

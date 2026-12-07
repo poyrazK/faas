@@ -106,10 +106,11 @@ func (a storeAuthAdapter) APIKeyProjectLimit(ctx context.Context, keyID string) 
 // An agent key's risky requests wait for a person's approval
 // (ADR-20261104140058).
 var (
-	_ middleware.AgentApprovalGate       = storeAuthAdapter{}
-	_ middleware.AgentApprovalWindowGate = storeAuthAdapter{}
-	_ middleware.OrgAgentPolicyReader    = storeAuthAdapter{}
-	_ middleware.AgentConnectGrantReader = storeAuthAdapter{}
+	_ middleware.AgentApprovalGate            = storeAuthAdapter{}
+	_ middleware.AgentApprovalWindowGate      = storeAuthAdapter{}
+	_ middleware.OrgAgentPolicyReader         = storeAuthAdapter{}
+	_ middleware.AgentConnectGrantReader      = storeAuthAdapter{}
+	_ middleware.AccountApprovalDefaultReader = storeAuthAdapter{}
 )
 
 // errNoApprovalStore fails a gated request closed on a store that cannot
@@ -122,6 +123,17 @@ func (a storeAuthAdapter) APIKeyApprovalCategories(ctx context.Context, keyID st
 		return nil, false, nil
 	}
 	return store.APIKeyApprovalCategories(ctx, keyID)
+}
+
+// AccountAgentApprovalDefault forwards the account's approval default
+// (ADR-20261104140058 amendment 2026-12-06); a store without it has none,
+// so api.DefaultAgentApprovalCategories applies.
+func (a storeAuthAdapter) AccountAgentApprovalDefault(ctx context.Context, accountID string) ([]string, bool, error) {
+	store, ok := a.Store.(state.AgentApprovalSettingsStore)
+	if !ok {
+		return nil, false, nil
+	}
+	return store.AccountAgentApprovalDefault(ctx, accountID)
 }
 
 // APIKeyConnectGrant is the key's Connect grant (ADR-20261127160000); a

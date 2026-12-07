@@ -10784,7 +10784,7 @@ Add Gregale&#39;s hosted MCP server to your agents
 | `--ci` | set up an agent in GitHub Actions: key, repository secret, workflow |  |
 | `--repo <OWNER/NAME>` | GitHub repository for --ci (default: the current clone&#39;s) |  |
 | `--scopes <LIST>` | agent key scopes for --ci (default agent,deploy:write) |  |
-| `--approvals <LIST>` | kinds of action the --ci key needs approval for (default every kind; none) |  |
+| `--approvals <LIST>` | kinds of action the --ci key needs approval for (default: the account&#39;s, billing only unless changed; all; none) |  |
 
 Examples:
 
@@ -13063,6 +13063,66 @@ Save a reviewed environment policy with revision CAS
 | `--env <SCOPE>` | environment (default default) (also --scope) |  |
 | `--file <PATH>` | reviewed policy JSON | required |
 
+### mcp approval
+
+get · set
+
+#### mcp approval get
+
+Show or choose what your agents ask a person to approve
+
+`gregale mcp approval get [--set <LIST>] [--reset] [<list>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--set <LIST>` | kinds of action to approve: delete, production, credentials, billing, undo, all or none |  |
+| `--reset` | return to the platform default (billing only) |  |
+
+Examples:
+
+```sh
+gregale mcp approval get
+gregale mcp approval set delete,production,billing
+gregale mcp approval set all
+gregale mcp approval set --reset
+```
+
+By default an agent asks a person only before billing changes; everything else it does without waiting. Choose more here for every agent of the account that did not choose its own, existing ones included.
+
+Categories: delete, production, credentials, billing, undo; all or none. An undo also asks when production or delete is chosen.
+
+An organization&#39;s approval floor and an agent&#39;s monthly budget still apply whatever you choose.
+
+Changing it needs an admin credential; an agent key cannot.
+
+#### mcp approval set
+
+Show or choose what your agents ask a person to approve
+
+`gregale mcp approval set [--set <LIST>] [--reset] [<list>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--set <LIST>` | kinds of action to approve: delete, production, credentials, billing, undo, all or none |  |
+| `--reset` | return to the platform default (billing only) |  |
+
+Examples:
+
+```sh
+gregale mcp approval get
+gregale mcp approval set delete,production,billing
+gregale mcp approval set all
+gregale mcp approval set --reset
+```
+
+By default an agent asks a person only before billing changes; everything else it does without waiting. Choose more here for every agent of the account that did not choose its own, existing ones included.
+
+Categories: delete, production, credentials, billing, undo; all or none. An undo also asks when production or delete is chosen.
+
+An organization&#39;s approval floor and an agent&#39;s monthly budget still apply whatever you choose.
+
+Changing it needs an admin credential; an agent key cannot.
+
 ### mcp observer
 
 Validate observer credentials, namespace and metric readiness
@@ -13519,7 +13579,7 @@ Create an org API key; the plaintext is shown once
 | `--scopes <SCOPES>` | comma-separated scopes (default admin) |  |
 | `--role <ROLE>` | cap on the organization role the key acts with (default: follows your role) | one of `admin` · `developer` · `viewer` · `billing` |
 | `--projects <SLUG,...>` | limit an agent key to these projects (comma-separated slugs) |  |
-| `--approvals <LIST>` | kinds of action an agent key must have a person approve: delete, production, credentials, billing, all or none (default all) |  |
+| `--approvals <LIST>` | kinds of action an agent key must have a person approve: delete, production, credentials, billing, undo, all or none (default: the account&#39;s, billing only unless changed) |  |
 
 #### org key get
 
@@ -13789,7 +13849,7 @@ Mint a new API key
 | `--agent` | a key for a coding agent: adds the agent scope so risky requests ask a person and always-on cost is held to an agent budget (default scopes agent,apps:read,deploy:write) |  |
 | `--scopes <SCOPE,...>` | comma-separated API key scopes; omit for full admin access |  |
 | `--projects <SLUG,...>` | limit an agent key to these projects (comma-separated slugs) |  |
-| `--approvals <LIST>` | kinds of action an agent key must have a person approve: delete, production, credentials, billing, all or none (default all) |  |
+| `--approvals <LIST>` | kinds of action an agent key must have a person approve: delete, production, credentials, billing, undo, all or none (default: the account&#39;s, billing only unless changed) |  |
 
 Examples:
 

@@ -297,7 +297,7 @@ gregale release rebuild DEPLOYMENT_ID --rebuild REBUILD_ID
 
 The default cache mode is `reuse`. Choose `bypass` to build with fresh
 artifact and dependency caches and a cold builder. The receipt reports
-`build_cache_status: bypassed` once builderd records that decision.
+`build_cache_status: bypassed` once the builder records that decision.
 A rebuild still resolves mutable dependencies using the repository's build
 instructions.
 

@@ -91,12 +91,13 @@ func registerAgentApprovals(s *mcp.Server, m *management) {
 	register(s, m, agentBudgetTool, "Read this agent's monthly always-on budget and committed cost.", m.agentBudget)
 	register(s, m, planUndoTool, "Review undoing this agent's writes, newest first. Pass plan_digest to gregale_apply_undo.", m.planUndo)
 	if m.opts.AllowWrites {
-		registerTool(s, m, applyUndoTool, "Undo this agent's reviewed changes. Follow approval_required, then retry unchanged.", false, m.applyUndo)
+		registerTool(s, m, applyUndoTool, "Undo your own changes from a plan. If the connection asks approval for undo, production or delete changes, follow the approval_required recovery, then repeat this call with the same inputs.", false, m.applyUndo)
 	}
 }
 
 // An agent undoes its own changes (ADR-20261112080601 §4): planning is
-// free, applying always waits for a person's approval.
+// free; applying waits for a person when the connection asks approval for
+// undo, production or delete (ADR-20261104140058 amendment 2026-12-06).
 const (
 	planUndoTool  = "gregale_plan_undo"
 	applyUndoTool = "gregale_apply_undo"
