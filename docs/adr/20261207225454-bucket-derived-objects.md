@@ -162,6 +162,8 @@ kill switch and restore fence close rendering with the rest of the mount.
   billed and capped by what exists; there is no new meter.
 - The render limits are constants in `pkg/api/limits.go`, beside the public
   read limits they extend; they can move to runtime config with them.
-- Not in this ADR: rendering for private buckets through signed URLs, and
-  automatic invalidation when a source is overwritten (the receipts make it
-  possible later: an `object.created` on a source can purge its derived keys).
+- Not in this ADR: rendering for private buckets through signed URLs,
+  copying derive rules into full environment clones (a clone's bucket starts
+  without rules), and automatic invalidation when a source is overwritten
+  (the receipts make it possible later: an `object.created` on a source can
+  purge its derived keys).
