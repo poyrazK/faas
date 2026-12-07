@@ -11,7 +11,6 @@ package vmmdgrpc
 import (
 	"context"
 	"errors"
-	"net"
 	"os"
 	"path/filepath"
 	"time"
@@ -50,7 +49,15 @@ func RegisterInstanceBridgeMetrics(reg prometheus.Registerer) error {
 	for _, r := range []string{bridgeActivityAgree, bridgeActivityBridgeBusy, bridgeActivityVMMDBusy, bridgeActivityError} {
 		instanceBridgeActivityChecks.WithLabelValues(r)
 	}
-	return reg.Register(instanceBridgeActivityChecks)
+	for op, results := range instanceBridgeGateResults {
+		for _, r := range results {
+			instanceBridgeGateOps.WithLabelValues(op, r)
+		}
+	}
+	if err := reg.Register(instanceBridgeActivityChecks); err != nil {
+		return err
+	}
+	return reg.Register(instanceBridgeGateOps)
 }
 
 // instanceBridgeControlEnabled reports whether bridge units get a control
@@ -91,38 +98,59 @@ func (m *streamBridgeManager) connectControl(ctx context.Context, entry *streamB
 		return
 	}
 	client, err := dialBridgeControl(ctx, entry)
+	var stats instancebridge.Stats
+	if err == nil {
+		// The first STATS tells a gate-capable bridge (P1d slice 2) from a
+		// slice 1 one, which reports no gate.
+		readCtx, cancel := context.WithTimeout(ctx, bridgeControlReadTimeout)
+		stats, err = client.Stats(readCtx)
+		cancel()
+		if err != nil {
+			_ = client.Close()
+		}
+	}
 	if err != nil {
 		instanceBridgeActivityChecks.WithLabelValues(bridgeActivityError).Inc()
 		m.log.Debug("vmmd: instance bridge control unavailable", "instance", entry.instance, "err", err)
 		return
 	}
 	m.mu.Lock()
+	entry.gate = stats.Gate != ""
+	m.mu.Unlock()
+	if !m.installControl(entry, client) {
+		return
+	}
+	if entry.gate {
+		m.syncGate(ctx, entry, client, stats)
+	}
+}
+
+// installControl makes client entry's control connection, closing the one it
+// replaces. It reports false, and closes client, when the entry has closed.
+func (m *streamBridgeManager) installControl(entry *streamBridgeEntry, client *instancebridge.ControlClient) bool {
+	m.mu.Lock()
 	if entry.closed {
 		m.mu.Unlock()
 		_ = client.Close()
-		return
+		return false
 	}
 	old := entry.control
 	entry.control = client
 	m.mu.Unlock()
-	if old != nil {
+	if old != nil && old != client {
 		_ = old.Close()
 	}
+	return true
 }
 
 func dialBridgeControl(ctx context.Context, entry *streamBridgeEntry) (*instancebridge.ControlClient, error) {
-	dialCtx, cancel := context.WithTimeout(ctx, bridgeControlDialTimeout)
-	defer cancel()
-	var d net.Dialer
-	conn, err := d.DialContext(dialCtx, "unix", bridgeControlSocket(entry.socket))
+	conn, err := dialBridgeControlConn(ctx, entry)
 	if err != nil {
 		return nil, err
 	}
-	if err := entry.identity.verifyBridgePeer(conn); err != nil {
-		_ = conn.Close()
-		return nil, err
-	}
-	client, err := instancebridge.NewControlClient(dialCtx, conn, entry.instance)
+	helloCtx, cancel := context.WithTimeout(ctx, bridgeControlDialTimeout)
+	defer cancel()
+	client, err := instancebridge.NewControlClient(helloCtx, conn, entry.instance)
 	if err != nil {
 		_ = conn.Close()
 		return nil, err
@@ -135,9 +163,14 @@ func (m *streamBridgeManager) closeControl(entry *streamBridgeEntry) {
 	m.mu.Lock()
 	client := entry.control
 	entry.control = nil
+	stopWatch := entry.watchCancel
+	entry.watchCancel = nil
 	m.mu.Unlock()
 	if client != nil {
 		_ = client.Close()
+	}
+	if stopWatch != nil {
+		stopWatch()
 	}
 }
 

@@ -363,6 +363,12 @@ func (m *Manager) quietPauseOne(ctx context.Context, c quietCandidate, now time.
 		st.paused.Store(false)
 		return
 	}
+	// The bridges must agree too (connection-survival ADR P1d): from here
+	// their gates hold new work until a resume reopens them.
+	if !m.quiesceBridges(ctx, c.id, c.after) {
+		st.paused.Store(false)
+		return
+	}
 	pauseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), quietVMMTimeout)
 	err := pauser.PauseVM(pauseCtx, lease)
 	cancel()
@@ -383,6 +389,7 @@ func (m *Manager) quietPauseOne(ctx context.Context, c quietCandidate, now time.
 				"instance", c.id, "err", err, "resume_err", rerr)
 			return
 		}
+		m.reopenBridges(context.WithoutCancel(ctx), c.id)
 		st.paused.Store(false)
 		st.epoch.Add(1)
 		m.log.Warn("quiet pause: pause failed; instance keeps running", "instance", c.id, "err", err)
@@ -468,6 +475,8 @@ func (m *Manager) QuietResume(ctx context.Context, instance string) error {
 		st.lastStarted, st.lastEnded = st.since, time.Now()
 		st.pausedTotal += st.lastEnded.Sub(st.lastStarted)
 	}
+	// The guest runs: let the work the bridges held through.
+	m.reopenBridges(context.WithoutCancel(ctx), instance)
 	st.paused.Store(false)
 	st.since = time.Time{}
 	st.epoch.Add(1)
