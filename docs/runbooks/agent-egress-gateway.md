@@ -204,8 +204,11 @@ The alerts below are in `faas.rules.yml` (group `faas_egress_gateways`).
   `FaasEgressGatewayUnreachable` fires with it, the host or `wg-obs` is down,
   not the proxy: check the tunnel's handshake on the control plane first. On a
   compute node's gateway (`node` or `per_node`, amendment N6) the `gateway`
-  label is the node; if `FaasAgentProxyMetricsRelayDown` fires with it, only
-  the relay is down.
+  label is the node. The relay does not depend on the proxy: if
+  `FaasAgentProxyMetricsRelayDown` fired first, the relay is down and the
+  proxy may still be fine, so read its metrics on the node (below) before
+  treating the page as an outage. A node is paged only once it has the relay,
+  so a rollout that reaches the control plane first does not page.
 - **`FaasAgentNodeGatewayDown` (page).** A compute node's gateway namespace,
   its firewall or its tunnel unit (`faas-agentgw-netns`, `-firewall`, `-wg`)
   is not active. The node's agent sessions reach nothing and vmmd refuses new

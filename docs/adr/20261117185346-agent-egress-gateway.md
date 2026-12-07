@@ -252,10 +252,12 @@ vmmd's switch and the session path do not change.
 
 - **A relay on the host.** `faas-agentgw-metrics.socket` listens on `9473` (`daemonunitspec.AgentProxydNodeMetricsPort`) in the host's namespace, and `systemd-socket-proxyd` hands each scrape to `10.79.255.6:9473` over the uplink veth. It carries metrics only. The node's firewall opens `9473` to the control-plane addresses only, while the node runs the gateway with its proxy. The role installs it with the proxy and removes it with the gateway.
 - **Discovery.** apid serves `/v1/internal/metrics/agentproxyd-node-targets` from the active compute registry, like the other compute daemons. Its targets carry `job="agentproxyd"`, the gateway hosts' job. Prometheus copies each target's `node` to `gateway`, so `FaasAgentProxyDown`, `FaasAgentEgressRefusalSpike` and `FaasAgentEgressUnregisteredRefusals` cover node gateways unchanged.
-- **Only nodes with a gateway.** The manifest renders `faas_agentproxyd_node_scrape` and a node regex on the control plane: every node with `per_node`, the named node with `node`. Prometheus keeps only those targets, so a node without a gateway never pages.
+- **Only nodes with a gateway.** The manifest renders `faas_agentproxyd_node_scrape` and a regex of node names on the control plane: every compute-only host of the manifest with `per_node`, the named one with `node`. Prometheus keeps only those targets, so a registry node without a gateway is never scraped.
+- **A rollout does not page.** The control plane converges before the nodes, so it scrapes a node before `node_join` gives it the relay and the firewall rule. `FaasAgentProxyDown` counts a node's target only once the node reports `faas-agentgw-metrics.socket` (`and on(node)` its systemd unit state); a gateway host's targets, which have no `node` label, count as before.
+- **The relay does not depend on the proxy.** Stopping `agentproxyd` leaves the relay up, so a stopped proxy shows as `FaasAgentProxyDown` alone. A stopped relay shows as `FaasAgentProxyMetricsRelayDown` (2 minutes) before `FaasAgentProxyDown` (3 minutes).
 - **New alerts:**
   - `FaasAgentNodeGatewayDown` (page): `faas-agentgw-netns`, `-firewall` or `-wg` not active for 3 minutes, from node_exporter's systemd collector.
-  - `FaasAgentProxyMetricsRelayDown` (warn): the relay socket not active for 10 minutes, so `FaasAgentProxyDown` fires whatever the proxy's state.
+  - `FaasAgentProxyMetricsRelayDown` (warn): the relay socket not active for 2 minutes, so `FaasAgentProxyDown` fires whatever the proxy's state.
 - The connection log is unchanged: it stays in each node's `agentproxyd` journal namespace (N5).
 
 ## Rejected alternatives

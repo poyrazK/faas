@@ -147,10 +147,10 @@ tests:
               summary: "The agent egress gateway on bhs-2.faas is down: faas-agentgw-wg.service is not active"
               description: "faas-agentgw-wg.service on bhs-2.faas has not been active for 3 minutes. The node's agent egress gateway runs in its faas-agentgw namespace, so without its namespace, firewall or tunnel the node's sandbox sessions with web or registries egress reach nothing (they fail closed) and vmmd refuses to boot new ones. systemctl status faas-agentgw-wg.service and journalctl -u faas-agentgw-wg.service on the node show why."
               runbook_url: https://github.com/poyrazK/faas/blob/main/docs/runbooks/agent-egress-gateway.md
-      - eval_time: 9m
+      - eval_time: 1m
         alertname: FaasAgentProxyMetricsRelayDown
         exp_alerts: []
-      - eval_time: 11m
+      - eval_time: 3m
         alertname: FaasAgentProxyMetricsRelayDown
         exp_alerts:
           - exp_labels:
@@ -163,5 +163,17 @@ tests:
               state: active
             exp_annotations:
               summary: The agentproxyd metrics relay on bhs-2.faas is down
-              description: faas-agentgw-metrics.socket on bhs-2.faas has not been active for 10 minutes, so the control plane cannot scrape that node's agentproxyd and FaasAgentProxyDown fires for it whether or not the proxy is up. systemctl restart faas-agentgw-metrics.socket on the node, or re-run node_join.
+              description: "faas-agentgw-metrics.socket on bhs-2.faas has not been active for 2 minutes, so the control plane cannot scrape that node's agentproxyd, and FaasAgentProxyDown fires for it a minute later whether or not the proxy is up. The relay does not depend on the proxy, so while this alert fires the proxy may be fine: check it on the node (curl -s http://10.79.255.6:9473/metrics) before treating the page as an outage. systemctl restart faas-agentgw-metrics.socket on the node, or re-run node_join."
               runbook_url: https://github.com/poyrazK/faas/blob/main/docs/runbooks/agent-egress-gateway.md
+
+  # N6 rollout: the control plane scrapes a node before node_join gives it the
+  # relay. Without a faas-agentgw-metrics.socket series the node is not paged.
+  - name: a node without its relay yet is not paged
+    interval: 1m
+    input_series:
+      - series: up{job="agentproxyd",instance="192.0.2.3:9473",node="bhs-3.faas",gateway="bhs-3.faas"}
+        values: 0+0x15
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FaasAgentProxyDown
+        exp_alerts: []

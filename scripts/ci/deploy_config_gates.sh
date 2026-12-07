@@ -128,7 +128,7 @@ templates() {
   ansible control_plane -i inventory/hosts.ini -c local \
     -e @roles/prometheus/defaults/main.yml \
     -e ansible_hostname=ci-control-plane \
-    -e '{"faas_agentproxyd_node_scrape": true, "faas_agentproxyd_node_scrape_nodes": "bhs-3(\\.faas)?"}' \
+    -e '{"faas_agentproxyd_node_scrape": true, "faas_agentproxyd_node_scrape_nodes": "(bhs-2|bhs-3)(\\.faas)?"}' \
     -m ansible.builtin.template \
     -a "src=$(pwd)/roles/prometheus/templates/prometheus.yml.j2 dest=$RUNNER_TEMP/prometheus-with-agentproxyd-node.yml"
   ansible control_plane -i inventory/hosts.ini -c local \

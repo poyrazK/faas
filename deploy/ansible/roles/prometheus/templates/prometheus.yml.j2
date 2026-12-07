@@ -172,7 +172,7 @@ scrape_configs:
     relabel_configs:
       - source_labels: [node]
         # to_json: a regex's backslashes are not YAML double-quote escapes.
-        regex: {{ faas_agentproxyd_node_scrape_nodes | default('.+') | to_json }}
+        regex: {{ faas_agentproxyd_node_scrape_nodes | to_json }}
         action: keep
       - source_labels: [node]
         target_label: gateway

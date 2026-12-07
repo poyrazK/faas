@@ -11207,8 +11207,19 @@ groups:
   - name: faas_egress_gateways
     interval: 30s
     rules:
+      # A gateway host's targets have no node label. A compute node's (N6)
+      # count only once the node has its relay socket: the control plane
+      # converges first, and a node still on the previous release has neither
+      # relay nor firewall rule yet, which is a rollout, not an outage.
       - alert: FaasAgentProxyDown
-        expr: up{job="agentproxyd"} == 0
+        expr: |
+          up{job="agentproxyd",node=""} == 0
+          or
+          (
+            up{job="agentproxyd",node!=""} == 0
+            and on(node)
+            node_systemd_unit_state{job="node-compute",name="faas-agentgw-metrics.socket",state="active"}
+          )
         for: 3m
         labels:
           severity: page
@@ -11234,17 +11245,18 @@ groups:
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/agent-egress-gateway.md"
 
       # N6: the relay that carries a node gateway's metrics is down; the proxy
-      # itself may be fine, but nothing watches it.
+      # itself may be fine, but nothing watches it. It fires before
+      # FaasAgentProxyDown (2m against 3m), so the page arrives with it.
       - alert: FaasAgentProxyMetricsRelayDown
         expr: node_systemd_unit_state{job="node-compute",name="faas-agentgw-metrics.socket",state="active"} == 0
-        for: 10m
+        for: 2m
         labels:
           severity: warn
           component: agent-egress-gateway
           family: egress_gateways
         annotations:
           summary: "The agentproxyd metrics relay on {{ $labels.node }} is down"
-          description: "faas-agentgw-metrics.socket on {{ $labels.node }} has not been active for 10 minutes, so the control plane cannot scrape that node's agentproxyd and FaasAgentProxyDown fires for it whether or not the proxy is up. systemctl restart faas-agentgw-metrics.socket on the node, or re-run node_join."
+          description: "faas-agentgw-metrics.socket on {{ $labels.node }} has not been active for 2 minutes, so the control plane cannot scrape that node's agentproxyd, and FaasAgentProxyDown fires for it a minute later whether or not the proxy is up. The relay does not depend on the proxy, so while this alert fires the proxy may be fine: check it on the node (curl -s http://10.79.255.6:9473/metrics) before treating the page as an outage. systemctl restart faas-agentgw-metrics.socket on the node, or re-run node_join."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/agent-egress-gateway.md"
 
       - alert: FaasEgressGatewayUnreachable

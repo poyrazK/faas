@@ -696,7 +696,7 @@ func TestRenderManifestAnsibleFiles_AgentNodeGateway(t *testing.T) {
 	// N6: the control plane scrapes the one node's proxy.
 	for _, file := range files {
 		if strings.HasSuffix(file.Path, "fsn-1.yml") {
-			for _, want := range []string{"faas_agentproxyd_node_scrape: true\n", `faas_agentproxyd_node_scrape_nodes: "fsn-2(\\.faas)?"`} {
+			for _, want := range []string{"faas_agentproxyd_node_scrape: true\n", `faas_agentproxyd_node_scrape_nodes: "(fsn-2)(\\.faas)?"`} {
 				if !strings.Contains(string(file.Body), want) {
 					t.Errorf("control plane vars missing %s:\n%s", want, file.Body)
 				}
@@ -756,7 +756,7 @@ func TestRenderManifestAnsibleFiles_AgentPerNodeGateway(t *testing.T) {
 		t.Errorf("the control plane got agent egress vars:\n%s", vars["fsn-1.yml"])
 	}
 	// N6: the control plane scrapes every node's proxy.
-	for _, want := range []string{"faas_agentproxyd_node_scrape: true\n", `faas_agentproxyd_node_scrape_nodes: ".+"`} {
+	for _, want := range []string{"faas_agentproxyd_node_scrape: true\n", `faas_agentproxyd_node_scrape_nodes: "(fsn-2|fsn-3)(\\.faas)?"`} {
 		if !strings.Contains(vars["fsn-1.yml"], want) {
 			t.Errorf("control plane vars missing %s:\n%s", want, vars["fsn-1.yml"])
 		}

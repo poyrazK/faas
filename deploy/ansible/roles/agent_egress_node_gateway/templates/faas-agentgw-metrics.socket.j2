@@ -3,10 +3,11 @@
 # faas-agentgw namespace, on the uplink address every node shares. This
 # socket takes the control plane's scrape on the host, where the node's
 # firewall admits it from the control-plane addresses only, and hands it to
-# faas-agentgw-metrics.service.
+# faas-agentgw-metrics.service. It is independent of the proxy, so a stopped
+# proxy shows as FaasAgentProxyDown alone and a stopped relay as
+# FaasAgentProxyMetricsRelayDown.
 [Unit]
 Description=Gregale node agentproxyd metrics relay (ADR-20261117185346)
-PartOf=faas-agentproxyd.service
 
 [Socket]
 ListenStream={{ faas_agentproxyd_node_metrics_port }}

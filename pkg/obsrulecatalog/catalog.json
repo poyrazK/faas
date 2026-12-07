@@ -4,7 +4,7 @@
   "sets": [
     {
       "id": "gregale-core-v1",
-      "revision": "e8a7ad9860cf5497b055b7210beaae28374d3dd8f2cd270956689781dd8bfacd",
+      "revision": "76947f8996a5b59064169710b3f740035ed42560ce44d43da94c9f498188aef0",
       "files": [
         "faas.rules.yml"
       ],
@@ -4175,11 +4175,11 @@
           "group_name": "faas_egress_gateways",
           "rule_name": "FaasAgentProxyDown",
           "definition": {
-            "expression_hash": "b2fc5cfbe99314b51f91325255ba1239e2448439efedc0f4b8c47cba13ce568c",
+            "expression_hash": "8ccec78493d12e1cb2a9babfe032473d258b3ae61f288bd317cfaa1c2eba30c9",
             "labels_hash": "8ee9948a2ac575d746a2ea5178250c8b09d657449605c0e5e4af4729e3aee50e",
             "for_seconds": 180,
             "keep_firing_for_seconds": 0,
-            "fingerprint": "6b8c3430215b1c0b3ec7ee87f38e55829a2635728b3912ef905069c3307f2066"
+            "fingerprint": "adaa74b4ea73de35a1b2ec1c61211b0f8004f21dad6b6ecdb42b91fcad369dcd"
           }
         },
         {
@@ -4749,9 +4749,9 @@
           "definition": {
             "expression_hash": "6196930ba868dfd78ed2b92e36f5fe9ac2fed0842e39f74e99269774ba197611",
             "labels_hash": "9f8ec06cfab3fbf725c5c6dc24b62985e963dc6b4f682b3835744373d0c41ec5",
-            "for_seconds": 600,
+            "for_seconds": 120,
             "keep_firing_for_seconds": 0,
-            "fingerprint": "0c8e06b4a655915d970dcfa55fdf3541f4555a79b1571b77325da3b445cfe6e6"
+            "fingerprint": "a86ae0a837389656535e6cba461738610a07413230f3eafaf6171ae1493a339c"
           }
         },
         {
@@ -7670,7 +7670,7 @@
     },
     {
       "id": "gregale-full-v1",
-      "revision": "649c199fc1bf2dcae0e592453d6833e11bb3d008971a89b2a29f6579ff7bded5",
+      "revision": "5f991523eef11d0e503c58eb08b03b601aae4134ee69470c63b2d4b1abcb0c39",
       "files": [
         "bridge.rules.yml",
         "data_placement.yaml",
@@ -12053,11 +12053,11 @@
           "group_name": "faas_egress_gateways",
           "rule_name": "FaasAgentProxyDown",
           "definition": {
-            "expression_hash": "b2fc5cfbe99314b51f91325255ba1239e2448439efedc0f4b8c47cba13ce568c",
+            "expression_hash": "8ccec78493d12e1cb2a9babfe032473d258b3ae61f288bd317cfaa1c2eba30c9",
             "labels_hash": "8ee9948a2ac575d746a2ea5178250c8b09d657449605c0e5e4af4729e3aee50e",
             "for_seconds": 180,
             "keep_firing_for_seconds": 0,
-            "fingerprint": "6b8c3430215b1c0b3ec7ee87f38e55829a2635728b3912ef905069c3307f2066"
+            "fingerprint": "adaa74b4ea73de35a1b2ec1c61211b0f8004f21dad6b6ecdb42b91fcad369dcd"
           }
         },
         {
@@ -12627,9 +12627,9 @@
           "definition": {
             "expression_hash": "6196930ba868dfd78ed2b92e36f5fe9ac2fed0842e39f74e99269774ba197611",
             "labels_hash": "9f8ec06cfab3fbf725c5c6dc24b62985e963dc6b4f682b3835744373d0c41ec5",
-            "for_seconds": 600,
+            "for_seconds": 120,
             "keep_firing_for_seconds": 0,
-            "fingerprint": "0c8e06b4a655915d970dcfa55fdf3541f4555a79b1571b77325da3b445cfe6e6"
+            "fingerprint": "a86ae0a837389656535e6cba461738610a07413230f3eafaf6171ae1493a339c"
           }
         },
         {

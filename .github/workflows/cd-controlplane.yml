@@ -1781,6 +1781,10 @@ jobs:
           # The optional daemons were restarted by the steps above, so a
           # release that fixes one is not gated on its previous failed start
           # (rc.300 left mcp-bridged down and rc.301 failed here).
+          # The compute set names scrape jobs; node agentproxyd targets
+          # (job_name agentproxyd-node) carry job="agentproxyd" from apid's
+          # discovery, so the "agentproxyd" entry is the one that skips them
+          # (ADR-20261117185346 N6).
           targets_healthy=0
           for _ in $(seq 1 20); do
             if curl -fsS http://127.0.0.1:9095/api/v1/targets |
