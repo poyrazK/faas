@@ -953,6 +953,9 @@ type Engine struct {
 	// workerStops tracks worker stops the pool reconciler runs in the
 	// background (see worker_stop.go).
 	workerStops *workerStopTracker
+	// cacheRetires tracks the background retires of a running managed
+	// cache's older captures (retireRestoredCacheCapture).
+	cacheRetires sync.WaitGroup
 
 	// nodeKeys is the in-memory (key_id → *ecdsa.PublicKey)
 	// registry the ReportCapacity handler consults to verify
@@ -4325,7 +4328,7 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 		depID:     dep.ID,
 		initState: initState,
 		haveSnap:  haveSnap,
-		// A managed cache's restored VM holds its data; its capture is
+		// A managed cache's running VM holds its data; its older captures are
 		// retired once the VM runs (retireRestoredCacheCapture).
 		managedCache: runsManagedValkey(dep),
 		snapID:       snap.ID,
@@ -4843,7 +4846,7 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 	// snapshot-miss backoff is cleared so a later miss starts a fresh
 	// sequence, without delaying the newly routable target.
 	e.recordPublishedInstanceTransition(ctx, fresh, state.StateRunning, bootInput.appID, bootInput.depID, bookkeeping)
-	e.retireRestoredCacheCapture(ctx, bootInput, out.Method == vmmdpb.WakeMethod_WAKE_COLD_BOOT)
+	e.retireRestoredCacheCapture(ctx, bootInput)
 	// ADR-20261105090246: what the boot proved (its observed workload class
 	// and the secrets it delivered) is recorded before the wake answers, or
 	// after it when async_wake_finalize is on. Both records are best-effort.

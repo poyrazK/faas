@@ -656,9 +656,13 @@ closed by a later slice:
   park, bringing back keys deleted since. Live rows are also kept per CPU
   platform (ADR-20261024225612 amendment 1), so a wake on another CPU type
   could restore an even older capture. Owner decision: come back empty.
-  - Once a VM restored from a capture is RUNNING, schedd retires that
-    capture and every other live capture of the deployment, both tiers and
-    all platforms. A crash or node loss while running then cold-boots the
+  - Once a VM of the cache is RUNNING, however it booted (restored, cold
+    booted, or a restore that fell back, including the node-local fallback
+    that keeps its capture for other nodes), schedd retires every live
+    capture of the deployment created before that moment, both tiers and
+    all platforms. It does so after the wake answers, off the app lock, so
+    wake latency is unchanged; a park's newer capture is never touched.
+    A crash or node loss while running then cold-boots the
     cache empty. A clean park captures again, so park and wake still keep
     the data. A restore from a lineage parent's capture
     (ADR-20261031193635 slice 5b) is left alone: that capture is no
@@ -689,7 +693,11 @@ closed by a later slice:
     and falls back to a full one while those are switched off.
   - **Import refuses a non-empty cache** unless `--merge` (`RESTORE
     REPLACE`) or `--replace` (`FLUSHALL SYNC` first, typed confirmation
-    or `--yes`). A refused key stops the import; earlier keys stay.
+    or `--yes`; from standard input only `--yes`). Nothing is written until
+    the file is known to load: a probe `RESTORE` with a 1970 expiry checks
+    that the cache reads its RDB version, and a regular file is read whole
+    (records and checksum) first. A key the cache refuses later stops the
+    import; the keys already loaded stay and are counted.
   - **Best effort, not point in time.** The cache keeps serving during an
     export; each key is consistent, the file as a whole is not. Documented;
     no `CLIENT PAUSE`, which would stall every writer.

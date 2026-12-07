@@ -240,13 +240,8 @@ func cmdRedisImport(args []string) int {
 		PrintUsage(osStderr, redisImportUsage, "redis")
 		return 1
 	}
-	if parsed.replace {
-		if code := requireAutomationConfirmation(parsed.yes, "--yes"); code != 0 {
-			return code
-		}
-		if !parsed.yes && jsonOutput {
-			return printErr("Confirmation required", errors.New("redis import --replace requires --yes in JSON mode"))
-		}
+	if code := redisImportPreflight(parsed); code != 0 {
+		return code
 	}
 	in, closeIn, err := redisImportSource(parsed.file)
 	if err != nil {
@@ -272,26 +267,54 @@ func cmdRedisImport(args []string) int {
 		return printErr(tunnel.failure, redisCacheNotFound(parsed.cache, err))
 	}
 	defer tunnel.close()
-	mode := redisrdb.ImportIntoEmpty
-	switch {
-	case parsed.merge:
-		mode = redisrdb.ImportMerge
-	case parsed.replace:
-		mode = redisrdb.ImportReplace
-	}
 	var stats redisrdb.ImportStats
 	progress := redisTransferProgress("Imported %d keys")
 	err = withRedisConn(ctx, tunnel, func(conn net.Conn) error {
-		stats, err = redisrdb.Import(ctx, bufferedConn(conn), in, mode, time.Now, func(s redisrdb.ImportStats) { progress(s.Keys) })
+		stats, err = redisrdb.Import(ctx, bufferedConn(conn), in, redisImportMode(parsed), time.Now, func(s redisrdb.ImportStats) { progress(s.Keys) })
 		return err
 	})
-	if errors.Is(err, redisrdb.ErrNotEmpty) {
+	return reportRedisImport(tunnel.created.Cache, stats, err)
+}
+
+// redisImportPreflight refuses what cannot be confirmed before anything
+// starts. --replace from standard input needs --yes: the typed confirmation
+// would read the dump.
+func redisImportPreflight(parsed redisTransferArgs) int {
+	if !parsed.replace {
+		return 0
+	}
+	if code := requireAutomationConfirmation(parsed.yes, "--yes"); code != 0 {
+		return code
+	}
+	if !parsed.yes && jsonOutput {
+		return printErr("Confirmation required", errors.New("redis import --replace requires --yes in JSON mode"))
+	}
+	if !parsed.yes && parsed.file == "-" {
+		return printErr("Confirmation required", errors.New("redis import - --replace reads the dump from standard input, so it cannot ask; pass --yes"))
+	}
+	return 0
+}
+
+func redisImportMode(parsed redisTransferArgs) redisrdb.ImportMode {
+	switch {
+	case parsed.merge:
+		return redisrdb.ImportMerge
+	case parsed.replace:
+		return redisrdb.ImportReplace
+	}
+	return redisrdb.ImportIntoEmpty
+}
+
+func reportRedisImport(cache string, stats redisrdb.ImportStats, err error) int {
+	switch {
+	case errors.Is(err, redisrdb.ErrNotEmpty):
 		return printErr("Import refused", fmt.Errorf("%w; add --merge to overwrite matching keys, or --replace to empty the cache first", err))
+	case err != nil && stats.Keys == 0:
+		return printErr("Import failed", err)
+	case err != nil:
+		return printErr(fmt.Sprintf("Import stopped; %d keys were loaded", stats.Keys), err)
 	}
-	if err != nil {
-		return printErr(fmt.Sprintf("Import stopped after %d keys", stats.Keys), err)
-	}
-	return printRedisImport(tunnel.created.Cache, stats)
+	return printRedisImport(cache, stats)
 }
 
 func printRedisImport(cache string, stats redisrdb.ImportStats) int {
@@ -308,30 +331,51 @@ func printRedisImport(cache string, stats redisrdb.ImportStats) int {
 	return 0
 }
 
-// redisImportSource opens the dump (- is standard input) and checks it
-// starts like an RDB file before a session VM is started for it.
+// redisImportSource opens the dump (- is standard input) before a session VM
+// is started for it. A regular file is read whole first (redisrdb.Validate),
+// so a damaged one, or one holding what a cache cannot load, is refused
+// before anything starts; it is returned seekable, and Import checks it again
+// before it writes. Standard input can be read only once: it is checked
+// for an RDB header here and the rest as it loads.
 func redisImportSource(path string) (io.Reader, func(), error) {
-	var f *os.File
 	if path == "-" {
-		f = os.Stdin
-	} else {
-		var err error
-		if f, err = os.Open(path); err != nil {
-			return nil, nil, err
+		r := bufio.NewReaderSize(os.Stdin, 1<<16)
+		head, err := r.Peek(9)
+		if err != nil || !isRDBHeader(head) {
+			return nil, nil, errors.New("standard input is not an RDB file")
 		}
+		return r, func() {}, nil
 	}
-	closeIn := func() {
-		if f != os.Stdin {
-			_ = f.Close()
-		}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, nil, err
 	}
-	r := bufio.NewReaderSize(f, 1<<16)
-	head, err := r.Peek(9)
-	if err != nil || !strings.HasPrefix(string(head), "REDIS") && !strings.HasPrefix(string(head), "VALKEY") {
+	closeIn := func() { _ = f.Close() }
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		closeIn()
+		return nil, nil, fmt.Errorf("%s is not a regular file; pipe it with - instead", path)
+	}
+	head := make([]byte, 9)
+	if _, err := io.ReadFull(f, head); err != nil || !isRDBHeader(head) {
 		closeIn()
 		return nil, nil, fmt.Errorf("%s is not an RDB file", path)
 	}
-	return r, closeIn, nil
+	if _, err := f.Seek(0, io.SeekStart); err == nil {
+		_, err = redisrdb.Validate(bufio.NewReaderSize(f, 1<<16))
+		if err != nil {
+			closeIn()
+			return nil, nil, fmt.Errorf("%s cannot be loaded: %w", path, err)
+		}
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		closeIn()
+		return nil, nil, err
+	}
+	return f, closeIn, nil
+}
+
+func isRDBHeader(head []byte) bool {
+	return strings.HasPrefix(string(head), "REDIS") || strings.HasPrefix(string(head), "VALKEY")
 }
 
 // redisTransferProgress prints a progress line at most every two seconds.

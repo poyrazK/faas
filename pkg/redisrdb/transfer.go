@@ -2,6 +2,8 @@ package redisrdb
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -170,14 +172,49 @@ type ImportStats struct {
 	Version   uint16
 }
 
+// Validate reads a whole RDB file: its header, every record and its
+// checksum. It returns the file's version.
+func Validate(in io.Reader) (uint16, error) {
+	rd, err := NewReader(in)
+	if err != nil {
+		return 0, err
+	}
+	for {
+		_, err := rd.Next()
+		if errors.Is(err, io.EOF) {
+			return rd.Version(), nil
+		}
+		if err != nil {
+			return 0, err
+		}
+	}
+}
+
 // Import loads an RDB file into the database conn is connected to with
 // RESTORE. It stops at the first key the cache refuses.
+//
+// Nothing is written until the file is known to load: the cache must read
+// the file's RDB version (a probe RESTORE that creates no key), and a file
+// that can be read twice (an io.ReadSeeker) is read whole first, so a
+// damaged one or one holding a type the cache cannot load fails before
+// --replace empties the cache. A stream is checked as it loads.
 func Import(ctx context.Context, conn io.ReadWriter, in io.Reader, mode ImportMode, now func() time.Time, progress func(ImportStats)) (ImportStats, error) {
+	if seeker, ok := in.(io.ReadSeeker); ok {
+		if _, err := Validate(in); err != nil {
+			return ImportStats{}, err
+		}
+		if _, err := seeker.Seek(0, io.SeekStart); err != nil {
+			return ImportStats{}, err
+		}
+	}
 	rd, err := NewReader(in)
 	if err != nil {
 		return ImportStats{}, err
 	}
 	replies := rediscli.NewReader(conn, maxReply)
+	if err := probeVersion(conn, replies, rd.Version()); err != nil {
+		return ImportStats{}, err
+	}
 	if err := prepareImport(conn, replies, mode); err != nil {
 		return ImportStats{}, err
 	}
@@ -185,10 +222,11 @@ func Import(ctx context.Context, conn io.ReadWriter, in io.Reader, mode ImportMo
 	var batch []Record
 	size := 0
 	flush := func() error {
-		if err := restoreBatch(conn, replies, batch, mode, rd.Version()); err != nil {
+		loaded, err := restoreBatch(conn, replies, batch, mode, rd.Version())
+		stats.Keys += loaded
+		if err != nil {
 			return err
 		}
-		stats.Keys += len(batch)
 		batch, size = batch[:0], 0
 		if progress != nil {
 			progress(stats)
@@ -262,9 +300,35 @@ func command(conn io.Writer, replies *rediscli.Reader, args ...string) error {
 	return nil
 }
 
-func restoreBatch(conn io.Writer, replies *rediscli.Reader, batch []Record, mode ImportMode, version uint16) error {
+// probeVersion asks the cache whether it reads RDB version: RESTORE checks
+// a payload's version before anything else, and an expiry in 1970 makes a
+// payload it accepts create no key.
+func probeVersion(conn io.Writer, replies *rediscli.Reader, version uint16) error {
+	var suffix [8]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		return err
+	}
+	key := "gregale:import-probe:" + hex.EncodeToString(suffix[:])
+	payload := DumpPayload(typeString, []byte{0x01, 'x'}, version)
+	if _, err := conn.Write(rediscli.RequestBytes([]byte("RESTORE"), []byte(key), []byte("1"), payload, []byte("ABSTTL"))); err != nil {
+		return err
+	}
+	reply, err := replies.Read()
+	if err != nil {
+		return err
+	}
+	if reply.IsError() {
+		return fmt.Errorf("the cache cannot load this file, nothing was changed: RDB version %d (written by a newer Redis or Valkey?): %s", version, reply.Text())
+	}
+	return nil
+}
+
+// restoreBatch pipelines one RESTORE per record and returns how many the
+// cache accepted: with the error of the first it refused, every other key of
+// the batch is still loaded.
+func restoreBatch(conn io.Writer, replies *rediscli.Reader, batch []Record, mode ImportMode, version uint16) (int, error) {
 	if len(batch) == 0 {
-		return nil
+		return 0, nil
 	}
 	var req []byte
 	for _, rec := range batch {
@@ -278,19 +342,23 @@ func restoreBatch(conn io.Writer, replies *rediscli.Reader, batch []Record, mode
 		req = append(req, rediscli.RequestBytes(args...)...)
 	}
 	if _, err := conn.Write(req); err != nil {
-		return err
+		return 0, err
 	}
 	var first error
+	loaded := 0
 	for _, rec := range batch { // read every reply, so the connection stays in step
 		reply, err := replies.Read()
 		if err != nil {
-			return err
+			return loaded, err
 		}
-		if reply.IsError() && first == nil {
+		switch {
+		case !reply.IsError():
+			loaded++
+		case first == nil:
 			first = restoreError(rec.Key, reply.Text(), version)
 		}
 	}
-	return first
+	return loaded, first
 }
 
 func restoreError(key, text string, version uint16) error {

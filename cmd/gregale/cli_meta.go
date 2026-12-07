@@ -7429,7 +7429,7 @@ var cliCommands = []cliCommand{
 			}, Notes: []string{
 				"Loads each key with RESTORE through a session of a bound app. Without --merge or --replace a cache that holds keys is refused.",
 				"Reads RDB files of Redis up to 7.2 and of Valkey; keys of database 0 only. Keys whose expiry has passed are skipped, and function libraries are not loaded.",
-				"A key the cache refuses (out of memory, or a newer RDB version) stops the import; the keys before it stay loaded.",
+				"A damaged file, or one in an RDB version the cache cannot read, is refused before anything changes. A key the cache refuses (out of memory) stops the import; the keys already loaded stay, and the command says how many. With --replace from standard input, pass --yes.",
 			}, Examples: []string{"gregale redis import sessions sessions.rdb", "gregale redis import sessions dump.rdb --merge", "gregale redis import sessions dump.rdb --replace --yes"}},
 			{Name: "update", Short: "Move a cache to the current Valkey release; its data is kept", Positionals: []string{"<name>"}},
 			{Name: "restart", Short: "Restart a Redis-compatible cache; its data is kept", Positionals: []string{"<name>"}},

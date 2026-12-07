@@ -17,6 +17,7 @@ package sched
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -42,47 +43,64 @@ func (e *Engine) isManagedCacheHandoff(ctx context.Context, deploymentID string)
 	return runsManagedValkey(dep) && api.IsManagedValkeyHandoffCommand(dep.OverrideEntrypoint)
 }
 
-// retireRestoredCacheCapture retires the capture a managed cache was just
-// restored from, once the restored VM is RUNNING (ADR-20261116192126
-// amendment 7). From then on the VM holds the cache's data and the capture
-// is an older copy of it. Kept live, a crash of the VM or a loss of its node
-// would restore that copy on the next wake: writes since the last park gone,
-// keys deleted since then back. Retired, the next wake cold-boots an empty
-// cache, which is what a cache-only product promises, and the next park
-// captures the VM's memory again.
+// retireRestoredCacheCapture retires every live capture of a managed cache's
+// deployment once a VM of it is RUNNING (ADR-20261116192126 amendment 7).
+// From then on that VM holds the cache's data and every capture is an older
+// copy of it. Kept live, a crash of the VM or a loss of its node would
+// restore that copy on the next wake: writes since gone, keys deleted since
+// back. Retired, the next wake cold-boots an empty cache, which is what a
+// cache-only product promises, and the next park captures the VM again.
 //
-// Every live capture of the deployment goes, not only the one restored: a
-// capture another CPU platform keeps (ADR-20261024225612 amendment 1) is an
-// older copy still, and a wake on such a node would restore it.
+// It holds however the VM booted. A restored VM makes its capture stale. A
+// cold-booted one (no capture for this node's CPU, or a restore that fell
+// back, including the node-local fallback that keeps its capture for other
+// nodes) serves empty, so a capture another CPU platform keeps
+// (ADR-20261024225612 amendment 1) is older still. A restore from a lineage
+// parent's capture is no row of the cache's own and is left alone.
 //
-// A cold boot restored nothing, and a cold-boot fallback already retires a
-// bad capture. Retiring is best-effort: a failure leaves today's rollback
-// behaviour for this one wake, never a lost running cache.
-func (e *Engine) retireRestoredCacheCapture(ctx context.Context, in bootInput, coldBooted bool) {
-	if !in.managedCache || !in.haveSnap || in.snapID == "" || in.branchCapture || coldBooted {
+// The retire runs after the wake answers, off the app lock, so it adds no
+// wake latency. It retires only captures created before the VM ran: a park
+// that captures meanwhile publishes a newer one, which stays. Retiring is
+// best-effort: a failure leaves the rollback for this one wake, never a lost
+// running cache.
+func (e *Engine) retireRestoredCacheCapture(ctx context.Context, in bootInput) {
+	if !in.managedCache || in.branchCapture {
 		return
 	}
-	ids := []string{in.snapID}
+	runningAt := time.Now()
+	e.cacheRetires.Add(1)
+	go func() {
+		defer e.cacheRetires.Done()
+		retireCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		e.retireCacheCapturesBefore(retireCtx, in, runningAt)
+	}()
+}
+
+func (e *Engine) retireCacheCapturesBefore(ctx context.Context, in bootInput, runningAt time.Time) {
 	for _, tier := range []string{state.SnapshotTierInit, state.SnapshotTierWarm} {
 		rows, err := state.LiveSnapshotsForTier(ctx, e.store, in.depID, tier)
 		if err != nil {
-			e.log.Warn("sched: list a restored managed cache's captures", "app", in.appID, "deployment", in.depID, "err", err)
+			e.log.Warn("sched: list a running managed cache's captures", "app", in.appID, "deployment", in.depID, "err", err)
 			continue
 		}
 		for _, row := range rows {
-			if row.ID != in.snapID {
-				ids = append(ids, row.ID)
+			if row.CreatedAt.After(runningAt) {
+				continue // a park's capture of this VM, published since
 			}
+			if err := e.store.MarkSnapshotStale(ctx, row.ID); err != nil {
+				e.log.Warn("sched: retire a running managed cache's capture", "app", in.appID, "snapshot", row.ID, "err", err)
+				continue
+			}
+			e.log.Info("sched: retired an older capture of a running managed cache", "app", in.appID, "snapshot", row.ID,
+				"restored_from", in.haveSnap && row.ID == in.snapID)
 		}
-	}
-	for _, id := range ids {
-		if err := e.store.MarkSnapshotStale(ctx, id); err != nil {
-			e.log.Warn("sched: retire a restored managed cache capture", "app", in.appID, "snapshot", id, "err", err)
-			continue
-		}
-		e.log.Info("sched: retired a capture of a restored managed cache", "app", in.appID, "snapshot", id, "restored_from", id == in.snapID)
 	}
 }
+
+// WaitCacheCaptureRetires blocks until every capture retire started so far
+// has finished. Tests use it to observe settled state.
+func (e *Engine) WaitCacheCaptureRetires() { e.cacheRetires.Wait() }
 
 // keepsMemoryAtPark reports whether app is a managed cache, whose park must
 // capture its memory instead of reusing or discarding it. A lookup error

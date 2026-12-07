@@ -3658,6 +3658,15 @@ func ParseRedisTransferArgs(args []string, importing bool) (string, string, stri
 	return p.cache, p.file, p.output, p.merge, p.replace, p.yes, err
 }
 
+// RedisImportPreflight runs `redis import`'s checks that need no login.
+func RedisImportPreflight(args []string) int {
+	p, err := parseRedisTransferArgs("import", args, true)
+	if err != nil {
+		return 1
+	}
+	return redisImportPreflight(p)
+}
+
 // RedisImportSource opens an import's dump the way the command does.
 func RedisImportSource(path string) (io.Reader, func(), error) { return redisImportSource(path) }
 

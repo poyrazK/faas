@@ -89,3 +89,34 @@ func TestRedisExportTargetRenamesOnlyOnSuccess(t *testing.T) {
 		t.Fatalf("export left %d files, want only the dump", len(entries))
 	}
 }
+
+// --replace from standard input cannot ask for the typed confirmation, which
+// would read the dump; it needs --yes and is refused up front without it.
+func TestRedisImportReplaceFromStdinNeedsYes(t *testing.T) {
+	if code := main.RedisImportPreflight([]string{"sessions", "-", "--replace"}); code == 0 {
+		t.Fatal("--replace from standard input without --yes passed the preflight")
+	}
+	if code := main.RedisImportPreflight([]string{"sessions", "-", "--replace", "--yes"}); code != 0 {
+		t.Fatalf("--replace --yes from standard input refused: %d", code)
+	}
+	if code := main.RedisImportPreflight([]string{"sessions", "-", "--merge"}); code != 0 {
+		t.Fatalf("--merge from standard input refused: %d", code)
+	}
+}
+
+// A damaged dump file is refused before any session VM starts, so an
+// import never empties a cache for a file that cannot load.
+func TestRedisImportRefusesADamagedFileUpFront(t *testing.T) {
+	raw, err := os.ReadFile("../../pkg/redisrdb/testdata/redis84.rdb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw[len(raw)-1] ^= 0xff
+	path := filepath.Join(t.TempDir(), "damaged.rdb")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := main.RedisImportSource(path); err == nil {
+		t.Fatal("a damaged dump was accepted")
+	}
+}

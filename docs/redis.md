@@ -279,12 +279,14 @@ Both run through a session of an app bound to the cache, like
 - Import loads each key with `RESTORE`. It refuses a cache that already
   holds keys unless you add `--merge` (overwrite the keys the file has, keep
   the rest) or `--replace` (empty the cache first; it asks you to type the
-  cache's name, or pass `--yes`).
-- Import reads RDB files of Valkey and of Redis up to 7.2. A file from Redis
-  7.4 or later is refused key by key. Only database 0 is loaded. Keys whose
-  expiry has passed are skipped, and function libraries are not loaded.
+  cache's name, or pass `--yes`; reading the dump from standard input with
+  `-`, pass `--yes`).
+- Import reads RDB files of Valkey and of Redis up to 7.2. A damaged file,
+  or one from Redis 7.4 or later, is refused before the cache is changed.
+  Only database 0 is loaded. Keys whose expiry has passed are skipped, and
+  function libraries are not loaded.
 - A key the cache refuses, for instance because it is full, stops the
-  import; the keys loaded before it stay.
+  import; the keys already loaded stay, and the command says how many.
 
 ## Resize, update and restart
 
