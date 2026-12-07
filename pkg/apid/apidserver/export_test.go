@@ -293,6 +293,7 @@ const GatewaydPublicEdgeMetricsDiscoveryPath = gatewaydPublicEdgeMetricsDiscover
 const CloudflaredMetricsDiscoveryPath = cloudflaredMetricsDiscoveryPath
 const S3GatewayComputeMetricsDiscoveryPath = s3GatewayComputeMetricsDiscoveryPath
 const CloudflaredS3MetricsDiscoveryPath = cloudflaredS3MetricsDiscoveryPath
+const AgentproxydNodeMetricsDiscoveryPath = agentproxydNodeMetricsDiscoveryPath
 const ServiceCallerKeysCacheControl = serviceCallerKeysCacheControl
 
 // sessionCookie is the legacy session cookie name test fixtures send; the
@@ -1695,6 +1696,9 @@ func (r *server) S3GatewayComputeMetricsDiscovery(p0 http.ResponseWriter, p1 *ht
 }
 func (r *server) CloudflaredS3MetricsDiscovery(p0 http.ResponseWriter, p1 *http.Request) {
 	r.cloudflaredS3MetricsDiscovery(p0, p1)
+}
+func (r *server) AgentproxydNodeMetricsDiscovery(p0 http.ResponseWriter, p1 *http.Request) {
+	r.agentproxydNodeMetricsDiscovery(p0, p1)
 }
 func (r *server) SendTestAlertPresetCore(p0 context.Context, p1 state.Account, p2 string, p3 string) (api.TestAlertPresetResponse, *api.Problem) {
 	return r.sendTestAlertPresetCore(p0, p1, p2, p3)

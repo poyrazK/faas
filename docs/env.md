@@ -1,7 +1,10 @@
 # Environment variables
 
-Environment variables are mutable, non-secret configuration applied on the
-next cold wake. Store credentials with [sealed secrets](secrets.md) instead.
+Reference for an app's variables: plain and sealed values, files and stdin,
+shared project configuration, history and rollback, running locally, and the
+config guard. Start with the [secrets guide](secrets.md), which covers where
+values live and the common tasks; changes apply at the next cold wake unless
+you pass `--restart`.
 
 ```bash
 gregale env pull --app my-api
@@ -40,9 +43,10 @@ printf 'LOG_LEVEL=info\nREGION=us\n' | gregale env push --app my-api --from-stdi
 gregale env unset --app my-api --plain LOG_LEVEL
 ```
 
-The effective precedence is OS environment, manifest environment, shared
-project configuration, the app's own variables, then sealed secrets. Changes
-invalidate cached snapshots so old configuration cannot return through restore.
+When a key is set in more than one place, the value closest to the app wins;
+the order is in [Where a key's value comes from](secrets.md#where-a-keys-value-comes-from).
+Changes invalidate cached snapshots so old configuration cannot return through
+restore.
 A running process keeps its current environment unless `--restart` requests a
 fresh cold boot.
 

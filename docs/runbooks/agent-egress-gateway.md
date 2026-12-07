@@ -200,9 +200,27 @@ reached B.
 The alerts below are in `faas.rules.yml` (group `faas_egress_gateways`).
 
 - **`FaasAgentProxyDown` (page).** Prometheus cannot scrape `agentproxyd`.
-  Agent web egress is refused while the proxy is down. If
+  Agent web egress is refused while the proxy is down. On a gateway host, if
   `FaasEgressGatewayUnreachable` fires with it, the host or `wg-obs` is down,
-  not the proxy: check the tunnel's handshake on the control plane first.
+  not the proxy: check the tunnel's handshake on the control plane first. On a
+  compute node's gateway (`node` or `per_node`, amendment N6) the `gateway`
+  label is the node. The relay does not depend on the proxy: if
+  `FaasAgentProxyMetricsRelayDown` fired first, the relay is down and the
+  proxy may still be fine, so read its metrics on the node (below) before
+  treating the page as an outage. A node is paged only once it has the relay,
+  so a rollout that reaches the control plane first does not page.
+- **`FaasAgentNodeGatewayDown` (page).** A compute node's gateway namespace,
+  its firewall or its tunnel unit (`faas-agentgw-netns`, `-firewall`, `-wg`)
+  is not active. The node's agent sessions reach nothing and vmmd refuses new
+  ones. On the node: `systemctl status <unit>`, `journalctl -u <unit>`, and
+  `sudo ip netns exec faas-agentgw wg show`. `systemctl restart
+  faas-agentgw-netns` restarts the whole chain; re-running `node_join`
+  rebuilds it.
+- **`FaasAgentProxyMetricsRelayDown` (warn).** `faas-agentgw-metrics.socket`,
+  which relays the control plane's scrape on port 9473 into the namespace, is
+  not active, so the node's proxy goes unwatched. `systemctl restart
+  faas-agentgw-metrics.socket` on the node. To read the proxy's metrics on the
+  node directly: `curl -s http://10.79.255.6:9473/metrics`.
 - **`FaasEgressGatewayUnreachable` (warn).** Prometheus cannot reach the
   gateway's Alloy. Check `sudo wg show wg-obs latest-handshakes` on the
   control plane, then `systemctl status alloy wg-quick@wg-obs` on the
