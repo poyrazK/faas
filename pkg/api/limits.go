@@ -22521,4 +22521,7 @@ const (
 	ObjectDeriveMaxBytes             = 32 << 20
 	ObjectDeriveNotFoundTTL          = time.Minute
 	ObjectDeriveRenderTimeout        = 30 * time.Second
+	// ObjectDeriveStoreTimeout bounds storing a render, separately from the
+	// app's render budget.
+	ObjectDeriveStoreTimeout = 60 * time.Second
 )

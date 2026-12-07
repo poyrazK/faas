@@ -50,6 +50,9 @@ func TestValidateObjectDeriveRule(t *testing.T) {
 		"route query":    func(r *ObjectDeriveRule) { r.Route = "/x?y=1" },
 		"route relative": func(r *ObjectDeriveRule) { r.Route = "x" },
 		"route dotdot":   func(r *ObjectDeriveRule) { r.Route = "/a/../b" },
+		"route internal": func(r *ObjectDeriveRule) { r.Route = "/v1/internal/realtime/internal/connections" },
+		"route metrics":  func(r *ObjectDeriveRule) { r.Route = "/V1/Internal/metrics" },
+		"route synth":    func(r *ObjectDeriveRule) { r.Route = "/v1/synthesize" },
 		"source unknown": func(r *ObjectDeriveRule) { r.Source = "{other}" },
 		"source self":    func(r *ObjectDeriveRule) { r.Source = r.Pattern },
 		"values unknown": func(r *ObjectDeriveRule) { r.Values = map[string][]string{"height": {"1"}} },
@@ -116,5 +119,14 @@ func TestObjectDeriveTemplateQueryAndAllowList(t *testing.T) {
 	r := ObjectDeriveRule{Values: map[string][]string{"width": {"100", "200"}}}
 	if !ObjectDeriveAllowed(r, values) || ObjectDeriveAllowed(r, map[string]string{"width": "300"}) {
 		t.Fatal("allow list")
+	}
+}
+
+func TestObjectDeriveRouteReserved(t *testing.T) {
+	for route, want := range map[string]bool{"/v1/internal": true, "/v1/internal/metrics": true, "/v1/invocations": true,
+		"/v1/synthesize/x": true, "/v1/internals": false, "/_derive/thumb": false, "/v1/thumbs": false} {
+		if got := ObjectDeriveRouteReserved(route); got != want {
+			t.Errorf("ObjectDeriveRouteReserved(%q) = %v", route, got)
+		}
 	}
 }

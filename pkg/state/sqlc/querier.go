@@ -5046,6 +5046,9 @@ type Querier interface {
 	ListReleasePerformanceRolloutHistory(ctx context.Context, db DBTX, arg ListReleasePerformanceRolloutHistoryParams) ([]ListReleasePerformanceRolloutHistoryRow, error)
 	ListReleasePerformanceSnapshots(ctx context.Context, db DBTX, arg ListReleasePerformanceSnapshotsParams) ([]ListReleasePerformanceSnapshotsRow, error)
 	ListReleasesUndoneByDatabaseSwitches(ctx context.Context, db DBTX, arg ListReleasesUndoneByDatabaseSwitchesParams) ([]string, error)
+	// The edge's read: a bucket's rules with its account's plan, which decides
+	// whether they may render (a downgrade stops renders at once).
+	ListRenderableObjectDeriveRules(ctx context.Context, db DBTX, arg ListRenderableObjectDeriveRulesParams) ([]ListRenderableObjectDeriveRulesRow, error)
 	// Account-wide `gregale trace` lookup: the newest retained row per app for
 	// one public trace id, in a single read through request_telemetry_trace_idx.
 	// The caller validates the id as 32 lowercase hex characters, so the row-UUID

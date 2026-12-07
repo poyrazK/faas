@@ -799,7 +799,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		reads, stopReads := startPublicReadAdmitter(ctx, pgStore, publicStorageRegistry, opsMetrics.Registry(), log)
 		defer stopReads()
 		rootHandler, err = publicObjectStorageRoot(pgStore, credentials, publicStorageRegistry, reads, hostLookups, publicReadClientKey(trustedIngressCIDRs), func() bool { return s3Flag.Load() && fenceOpen() },
-			tenantSurfacesFlag.Load, domains, controlPlaneHandler, &objectstorage.DeriveConfig{Rules: pgStore, Store: pgStore, Metrics: deriveMetrics}, log)
+			tenantSurfacesFlag.Load, domains, controlPlaneHandler, &objectstorage.DeriveConfig{Rules: pgStore, Store: pgStore, App: refuseComputePrivatePaths(controlPlaneHandler), Metrics: deriveMetrics}, log)
 		if err != nil {
 			return err
 		}

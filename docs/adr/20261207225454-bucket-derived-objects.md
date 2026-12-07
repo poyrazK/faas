@@ -36,7 +36,7 @@ rules, stored in `object_derive_rules`:
 |---|---|
 | `name` | stable id, `^[a-z][a-z0-9-]{0,62}$`, unique per bucket |
 | `pattern` | object key pattern the rule renders, e.g. `w{width}/{key...}` |
-| `route` | app path Gregale calls to render, e.g. `/_derive/thumb` |
+| `route` | app path Gregale calls to render, e.g. `/_derive/thumb`; never a platform path (`/v1/internal…`, `/v1/synthesize`, `/v1/invocations…`), which the app path serves ahead of the app, refused when set and again at render |
 | `source` | optional key template of the object it renders from, e.g. `{key}` |
 | `values` | optional allow-list per placeholder, e.g. `{"width":["100","200","400"]}` |
 | `max_bytes` | largest rendered object stored, default 10 MiB, at most 32 MiB and the backend's single-PUT limit |
@@ -63,18 +63,24 @@ patterns.
 ### 3. Render on miss
 
 The public read handler serves a key exactly as before. Only when the
-provider answers `404` for a key that a rule matches:
+provider answers `404` for a `GET` or `HEAD` of a key that a rule matches
+(a `HEAD` renders too, so it agrees with the `GET` after it, and gets the
+headers only), while the bucket's account is on a plan that runs app code
+(the edge reads the rules with the account's plan, so a downgrade to Free
+stops renders at once):
 
 1. The placeholder values are checked against `values`.
-2. A per-bucket render limiter (5/s, bursts 20) and a per-client limiter
+2. A recent `404` from the app for the same key (60 s, in memory) is
+   answered `404` again without waking the app or spending a limiter.
+3. A per-bucket render limiter (5/s, bursts 20) and a per-client limiter
    (1/s, bursts 5) are spent; past either the viewer gets `429`. A
    per-gateway cap of 16 renders in flight answers `503` with `Retry-After`.
-3. If the rule has a `source`, the gateway `HEAD`s the source object. A
+4. Concurrent misses for one bucket and key on a gateway share one source
+   check and one render.
+5. If the rule has a `source`, the gateway `HEAD`s the source object. A
    missing source is a `404` without waking the app, so random keys cannot
-   wake it.
-4. A recent `404` from a render of the same key (60 s, in memory) is
-   answered `404` again without waking the app.
-5. Concurrent misses for one bucket and key on a gateway share one render.
+   wake it; it is not remembered, because the source may still be
+   uploading.
 6. The gateway sends the app `GET <route>?<placeholders>&source=<source>` (`source` is a reserved placeholder name)
    through the normal app path on the viewer's host, so the app wakes as for any
    request and the app's edge rules apply. The result is stored for every
@@ -85,7 +91,7 @@ provider answers `404` for a key that a rule matches:
    asks for `Accept-Encoding: identity`, sends `User-Agent:
    gregale-derive/1`, and sets `X-Gregale-Derive-Rule`,
    `X-Gregale-Derive-Bucket`, `X-Gregale-Derive-Key` and
-   `X-Gregale-Derive-Source`. A render times out after 30 s.
+   `X-Gregale-Derive-Source`. A render times out after 30 s; storing it has its own 60 s budget.
 7. The app's answer:
    - `200` with a valid, non-active `Content-Type` and a body within
      `max_bytes`: stored at the key, then served with the mount's
@@ -112,7 +118,7 @@ itself) is an ordinary app request: only the gateway stores, so a forged
 
 The gateway writes the object through the same tracked gateway write the S3
 gateway uses (`BeginTrackedGatewayUpload`, origin `gateway`, subject
-`derive:<rule id>`), so it is admitted against the bucket, account and
+`derive:<rule name>`), so it is admitted against the bucket, account and
 organization ceilings, counted in stored bytes, recorded as a provider request,
 receipted, recovered after a crash, and emits `object.created` like any other
 write (upload triggers and notification rules see it). The bucket's default
@@ -141,14 +147,14 @@ every other mount request there.
 A derived object is an ordinary object: delete it (or its prefix) and the
 next view renders it again. `gregale bucket derive purge APP BUCKET RULE
 [--source KEY]` deletes the objects a rule rendered, found through the
-derive receipts (`subject_id = 'derive:<rule id>'`), optionally only those
+derive receipts (`subject_id = 'derive:<rule name>'`), optionally only those
 rendered from one source. It lists only keys the render still owns: the
 key's latest completed tracked write is the render and no completed deletion
 came after it. Each key is deleted only while the object there still has the
 ETag the render stored, so an object the customer wrote over a render, even
 outside a tracked write, is kept (`skipped`). A call handles 100 keys in key
 order and returns a cursor (`next`, passed back as `after`); the CLI follows
-it. Version the key (`w200/v3/cat.png`) when a renderer changes. Deleting a
+it. Receipts name the rule, so a deleted or renamed rule's objects can still be purged by its old name (without `--source`, which needs the pattern). Version the key (`w200/v3/cat.png`) when a renderer changes. Deleting a
 rule keeps the objects it rendered.
 
 ### 7. Surfaces

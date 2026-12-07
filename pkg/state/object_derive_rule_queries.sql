@@ -81,3 +81,16 @@ SELECT k.object_key, k.etag
    AND (gone.deleted_at IS NULL OR gone.deleted_at < k.created_at)
  ORDER BY k.object_key
  LIMIT sqlc.arg(row_limit)::int;
+
+-- name: ListRenderableObjectDeriveRules :many
+-- The edge's read: a bucket's rules with its account's plan, which decides
+-- whether they may render (a downgrade stops renders at once).
+SELECT r.id::text AS id, r.account_id::text AS account_id, r.app_id::text AS app_id, r.bucket_id::text AS bucket_id,
+       r.name, r.pattern, r.route, r.source, r.allowed_values, r.max_bytes, r.managed_by, r.enabled, r.created_at, r.updated_at,
+       a.plan AS account_plan
+  FROM object_derive_rules r
+  JOIN accounts a ON a.id = r.account_id
+ WHERE r.account_id = sqlc.arg(account_id)::uuid
+   AND r.app_id = sqlc.arg(app_id)::uuid
+   AND r.bucket_id = sqlc.arg(bucket_id)::uuid
+ ORDER BY r.name;

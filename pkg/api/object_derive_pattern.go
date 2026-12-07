@@ -183,6 +183,9 @@ func ValidateObjectDeriveRule(r ObjectDeriveRule) (*ObjectDerivePattern, error) 
 			return nil, fmt.Errorf("rule %s: route must not contain . or .. segments", r.Name)
 		}
 	}
+	if ObjectDeriveRouteReserved(r.Route) {
+		return nil, fmt.Errorf("rule %s: route %s is a platform path, not an app route", r.Name, r.Route)
+	}
 	if r.Source != "" {
 		if len(r.Source) > 512 || strings.HasPrefix(r.Source, "/") {
 			return nil, fmt.Errorf("rule %s: source must be an object key template up to 512 bytes", r.Name)
@@ -313,3 +316,26 @@ func ErrObjectDeriveRuleLimit(observed int) *Problem {
 		fmt.Sprintf("a bucket holds at most %d derive rules across the API and the manifest; this change would leave %d", MaxObjectDeriveRulesPerBucket, observed)).
 		WithLimit(MaxObjectDeriveRulesPerBucket, int64(observed)).WithDocs(ObjectDeriveDocsURL)
 }
+
+// objectDeriveReservedRoutes are path prefixes the app path behind the edge
+// serves for the platform, ahead of every app's own routes:
+// gatewayd-internal's private management and metrics API and its scheduler
+// synth routes. A render request must never reach them: its answer would be
+// stored in a public bucket.
+var objectDeriveReservedRoutes = []string{"/v1/internal", "/v1/synthesize", "/v1/invocations"}
+
+// ObjectDeriveRouteReserved reports whether route is, or is under, a platform
+// path. The comparison ignores case so no spelling slips past a
+// case-insensitive router.
+func ObjectDeriveRouteReserved(route string) bool {
+	lower := strings.ToLower(route)
+	for _, p := range objectDeriveReservedRoutes {
+		if lower == p || strings.HasPrefix(lower, p+"/") || strings.HasPrefix(lower, p+":") {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidObjectDeriveRuleName reports whether name is a valid rule name.
+func ValidObjectDeriveRuleName(name string) bool { return objectDeriveRuleNameRE.MatchString(name) }

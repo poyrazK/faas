@@ -148,6 +148,9 @@ func (s *Service) EnsureManifestBuckets(ctx context.Context, acct state.Account,
 	if !ok || !bindingOK {
 		return nil, objectstorage.ErrUnavailable
 	}
+	// Like the CLI deploy: one derive list per resolved bucket, or the last
+	// entry would silently replace the others' rules.
+	deriveEntries := map[string]string{}
 	for _, want := range buckets {
 		var bucket state.ObjectBucket
 		if want.Create {
@@ -191,6 +194,10 @@ func (s *Service) EnsureManifestBuckets(ctx context.Context, acct state.Account,
 			}
 		}
 		if want.Derive != nil {
+			if first, dup := deriveEntries[bucket.ID]; dup {
+				return api.ErrValidation(fmt.Sprintf("buckets %q and %q resolve to the same bucket; declare derive once per resolved bucket", first, want.Name)), nil
+			}
+			deriveEntries[bucket.ID] = want.Name
 			if prob, err := s.ensureManifestDeriveRules(ctx, acct, app, bucket, *want.Derive); prob != nil || err != nil {
 				return prob, err
 			}

@@ -26,7 +26,9 @@ import (
 
 // DeriveConfig configures rendering on a public read handler.
 type DeriveConfig struct {
-	Rules state.ObjectDeriveRuleReader
+	// Rules reads the rules the edge may render: none while the account's
+	// plan does not run app code.
+	Rules state.ObjectDeriveRenderRuleReader
 	// App receives render requests: the app path behind the public read
 	// handler. Required unless Forward is set.
 	App http.Handler
@@ -154,7 +156,7 @@ func (d *deriver) bucketRules(ctx context.Context, bucket state.ObjectBucket) (d
 		// must not fail the read for the others.
 		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), deriveRuleReadTimeout)
 		defer cancel()
-		rules, err := d.cfg.Rules.ListObjectDeriveRules(readCtx, bucket.AccountID, bucket.AppID, bucket.ID)
+		rules, err := d.cfg.Rules.ListRenderableObjectDeriveRules(readCtx, bucket.AccountID, bucket.AppID, bucket.ID)
 		if err != nil {
 			return deriveRuleEntry{}, err
 		}
@@ -212,11 +214,13 @@ type renderMeter struct {
 	served  bool
 }
 
-// serveMiss answers a GET whose object is missing when a rule matches its
-// key, and reports whether it did. A false return leaves the response
-// untouched for the caller's 404. A nil meter sends bodies unmetered.
+// serveMiss answers a GET or HEAD whose object is missing when a rule
+// matches its key, and reports whether it did. A false return leaves the
+// response untouched for the caller's 404. A nil meter sends bodies
+// unmetered. A HEAD renders like a GET (so it agrees with the GET that
+// follows) and gets the headers without the body.
 func (d *deriver) serveMiss(w http.ResponseWriter, r *http.Request, bucket state.ObjectBucket, key string, meter *renderMeter) bool {
-	if d == nil || r.Method != http.MethodGet {
+	if d == nil || r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return false
 	}
 	stored, rule, values, ok := d.match(r.Context(), bucket, key)
@@ -239,44 +243,18 @@ func (d *deriver) serveMiss(w http.ResponseWriter, r *http.Request, bucket state
 		http.NotFound(w, r)
 		return true
 	}
-	if d.clientKey != nil {
-		if client := d.clientKey(r); client != "" && !d.clients.allow(bucket.ID+"\x00"+client) {
-			d.cfg.Metrics.count("limited")
-			w.Header().Set("Retry-After", "1")
-			http.Error(w, "too many renders for this public bucket from this client", http.StatusTooManyRequests)
-			return true
-		}
-	}
-	if !d.buckets.allow(bucket.ID) {
-		d.cfg.Metrics.count("limited")
-		w.Header().Set("Retry-After", "1")
-		http.Error(w, "too many renders for this public bucket", http.StatusTooManyRequests)
+	if d.limited(w, r, bucket) {
 		return true
 	}
-	source := ""
-	if rule.Source != "" {
-		var err error
-		source, err = api.ExpandObjectDeriveTemplate(rule.Source, values)
-		if err != nil || source == key || !ValidKey(source) || !validPublicKey(source) {
-			d.cfg.Metrics.count("source_missing")
-			http.NotFound(w, r)
-			return true
-		}
-		exists, err := d.sourceExists(r.Context(), bucket, source)
-		if err != nil {
-			d.cfg.Log.Warn("object derive source check failed", "bucket_id", bucket.ID, "err", err)
-			http.Error(w, "object storage is temporarily unavailable", http.StatusServiceUnavailable)
-			return true
-		}
-		if !exists {
-			d.cfg.Metrics.count("source_missing")
-			d.rememberNotFound(missKey)
-			http.NotFound(w, r)
-			return true
-		}
+	source, ok := renderSource(rule, values, key)
+	if !ok {
+		d.cfg.Metrics.count("source_missing")
+		http.NotFound(w, r)
+		return true
 	}
+	// Viewers missing one key at once share the source check and the render.
 	ch := d.renders.DoChan(missKey, func() (any, error) {
-		return d.render(r, bucket, stored, values, key, source), nil
+		return d.checkAndRender(r, bucket, stored, values, key, source), nil
 	})
 	select {
 	case res := <-ch:
@@ -286,53 +264,121 @@ func (d *deriver) serveMiss(w http.ResponseWriter, r *http.Request, bucket state
 	return true
 }
 
+// limited answers 429 when the client's or the bucket's render budget is
+// spent, and reports whether it did.
+func (d *deriver) limited(w http.ResponseWriter, r *http.Request, bucket state.ObjectBucket) bool {
+	message := ""
+	if d.clientKey != nil {
+		if client := d.clientKey(r); client != "" && !d.clients.allow(bucket.ID+"\x00"+client) {
+			message = "too many renders for this public bucket from this client"
+		}
+	}
+	if message == "" && !d.buckets.allow(bucket.ID) {
+		message = "too many renders for this public bucket"
+	}
+	if message == "" {
+		return false
+	}
+	d.cfg.Metrics.count("limited")
+	w.Header().Set("Retry-After", "1")
+	http.Error(w, message, http.StatusTooManyRequests)
+	return true
+}
+
+// renderSource expands a rule's source key for a missed key; "" when the
+// rule has none. ok is false when the expansion is not a readable key.
+func renderSource(rule api.ObjectDeriveRule, values map[string]string, key string) (string, bool) {
+	if rule.Source == "" {
+		return "", true
+	}
+	source, err := api.ExpandObjectDeriveTemplate(rule.Source, values)
+	if err != nil || source == key || !ValidKey(source) || !validPublicKey(source) {
+		return "", false
+	}
+	return source, true
+}
+
+// deriveSourceCheckTimeout bounds the shared source HEAD.
+const deriveSourceCheckTimeout = 10 * time.Second
+
+// checkAndRender checks the source, once for every viewer sharing this miss,
+// then renders. A missing source is not remembered: it may be uploading.
+func (d *deriver) checkAndRender(viewer *http.Request, bucket state.ObjectBucket, rule state.ObjectDeriveRule, values map[string]string, key, source string) deriveRender {
+	if source != "" {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(viewer.Context()), deriveSourceCheckTimeout)
+		exists, err := d.sourceExists(ctx, bucket, source)
+		cancel()
+		if err != nil {
+			d.cfg.Log.Warn("object derive source check failed", "bucket_id", bucket.ID, "err", err)
+			return deriveRender{status: http.StatusServiceUnavailable, outcome: "source_unavailable"}
+		}
+		if !exists {
+			d.cfg.Metrics.count("source_missing")
+			return deriveRender{status: http.StatusNotFound, outcome: "source_missing"}
+		}
+	}
+	return d.render(viewer, bucket, rule, values, key, source)
+}
+
 func (d *deriver) write(w http.ResponseWriter, r *http.Request, result deriveRender, meter *renderMeter) {
-	switch result.status {
-	case http.StatusOK:
-		if meter != nil && meter.reserve != nil {
-			if err := meter.reserve(r.Context(), int64(len(result.body))); err != nil {
-				if meter.refuse != nil {
-					meter.refuse(w, err)
-				} else {
-					http.Error(w, "object storage is temporarily unavailable", http.StatusServiceUnavailable)
-				}
-				return
-			}
-		}
-		h := w.Header()
-		h.Set("Content-Type", result.contentType)
-		h.Set("Content-Length", strconv.Itoa(len(result.body)))
-		h.Set("X-Content-Type-Options", "nosniff")
-		if result.outcome == "stored" {
-			h.Set("Cache-Control", publicCacheControl)
-			h.Set(api.ObjectDeriveOutcomeHeader, "rendered")
-			if result.etag != "" {
-				h.Set("ETag", result.etag)
-			}
-		} else {
-			h.Set("Cache-Control", "no-store")
-			h.Set(api.ObjectDeriveOutcomeHeader, "rendered-unstored")
-		}
-		w.WriteHeader(http.StatusOK)
-		body := io.Reader(bytes.NewReader(result.body))
-		if meter != nil && meter.pace != nil {
-			body = meter.pace(r.Context(), body)
-		}
-		n, _ := io.Copy(w, body)
-		if meter != nil {
-			meter.served = true
-			if meter.record != nil {
-				meter.record(r.Context(), n)
-			}
-		}
-	case http.StatusNotFound:
+	switch {
+	case result.status == http.StatusOK:
+		d.writeRendered(w, r, result, meter)
+	case result.status == http.StatusNotFound:
 		http.Error(w, "object not found", http.StatusNotFound)
+	case result.outcome == "source_unavailable":
+		http.Error(w, "object storage is temporarily unavailable", http.StatusServiceUnavailable)
 	default:
 		if result.retryAfter {
 			w.Header().Set("Retry-After", "1")
 		}
 		api.WriteProblem(w, api.NewProblem(result.status, "object_derive_failed", "Render failed",
 			"the app's derive route did not return a storable object"))
+	}
+}
+
+// writeRendered serves a rendered object, metered like a public read body. A
+// HEAD gets the headers only.
+func (d *deriver) writeRendered(w http.ResponseWriter, r *http.Request, result deriveRender, meter *renderMeter) {
+	head := r.Method == http.MethodHead
+	if meter != nil && meter.reserve != nil && !head {
+		if err := meter.reserve(r.Context(), int64(len(result.body))); err != nil {
+			if meter.refuse != nil {
+				meter.refuse(w, err)
+			} else {
+				http.Error(w, "object storage is temporarily unavailable", http.StatusServiceUnavailable)
+			}
+			return
+		}
+	}
+	h := w.Header()
+	h.Set("Content-Type", result.contentType)
+	h.Set("Content-Length", strconv.Itoa(len(result.body)))
+	h.Set("X-Content-Type-Options", "nosniff")
+	if result.outcome == "stored" {
+		h.Set("Cache-Control", publicCacheControl)
+		h.Set(api.ObjectDeriveOutcomeHeader, "rendered")
+		if result.etag != "" {
+			h.Set("ETag", result.etag)
+		}
+	} else {
+		h.Set("Cache-Control", "no-store")
+		h.Set(api.ObjectDeriveOutcomeHeader, "rendered-unstored")
+	}
+	w.WriteHeader(http.StatusOK)
+	if meter != nil {
+		meter.served = true
+	}
+	if head {
+		return
+	}
+	body := io.Reader(bytes.NewReader(result.body))
+	if meter != nil && meter.pace != nil {
+		body = meter.pace(r.Context(), body)
+	}
+	n, _ := io.Copy(w, body)
+	if meter != nil && meter.record != nil {
+		meter.record(r.Context(), n)
 	}
 }
 
@@ -483,6 +529,12 @@ func identityEncoding(contentEncoding string) bool {
 }
 
 func (d *deriver) render(viewer *http.Request, bucket state.ObjectBucket, rule state.ObjectDeriveRule, values map[string]string, key, source string) deriveRender {
+	// Validation refuses platform routes; a rule stored before that check
+	// existed must not reach them either.
+	if api.ObjectDeriveRouteReserved(rule.Route) {
+		d.cfg.Metrics.count("failed")
+		return deriveRender{status: http.StatusBadGateway, outcome: "failed"}
+	}
 	select {
 	case d.slots <- struct{}{}:
 		defer func() { <-d.slots }()
@@ -490,18 +542,47 @@ func (d *deriver) render(viewer *http.Request, bucket state.ObjectBucket, rule s
 		d.cfg.Metrics.count("busy")
 		return deriveRender{status: http.StatusServiceUnavailable, retryAfter: true, outcome: "busy"}
 	}
-	// The render outlives the viewer that started it: others may share it.
+	rec := d.callApp(viewer, bucket, rule, values, key, source)
+	result := d.renderResult(bucket, key, rec)
+	if result.outcome != "render" {
+		return result
+	}
+	// The store has its own deadline, so a render that used most of its
+	// budget is still kept rather than rendered again on the next view.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(viewer.Context()), api.ObjectDeriveStoreTimeout)
+	defer cancel()
+	etag, err := d.store(ctx, viewer, bucket, rule, key, result.contentType, result.body)
+	if err != nil {
+		d.cfg.Log.Warn("object derive store failed", "bucket_id", bucket.ID, "rule", rule.Name, "err", err)
+		d.cfg.Metrics.count("unstored")
+		result.outcome = "unstored"
+		return result
+	}
+	d.cfg.Metrics.count("stored")
+	result.etag, result.outcome = etag, "stored"
+	return result
+}
+
+// callApp sends the render request through the app path and records the
+// answer up to the rule's max_bytes. The render outlives the viewer that
+// started it: others may share it.
+func (d *deriver) callApp(viewer *http.Request, bucket state.ObjectBucket, rule state.ObjectDeriveRule, values map[string]string, key, source string) *renderRecorder {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(viewer.Context()), api.ObjectDeriveRenderTimeout)
 	defer cancel()
-	req := renderRequest(ctx, viewer, bucket, rule, values, key, source)
 	limit := effectiveDeriveMaxBytes(rule)
 	if d.registry.MaxSinglePutBytes > 0 {
 		limit = min(limit, d.registry.MaxSinglePutBytes)
 	}
 	rec := &renderRecorder{header: http.Header{}, limit: limit}
 	started := time.Now()
-	d.cfg.App.ServeHTTP(rec, req)
+	d.cfg.App.ServeHTTP(rec, renderRequest(ctx, viewer, bucket, rule, values, key, source))
 	d.cfg.Metrics.observe(time.Since(started))
+	return rec
+}
+
+// renderResult classifies the app's answer. Outcome "render" is a storable
+// object; anything else is final.
+func (d *deriver) renderResult(bucket state.ObjectBucket, key string, rec *renderRecorder) deriveRender {
 	status := rec.status
 	if status == 0 {
 		status = http.StatusOK
@@ -525,14 +606,7 @@ func (d *deriver) render(viewer *http.Request, bucket state.ObjectBucket, rule s
 		d.cfg.Metrics.count("no_store")
 		return deriveRender{status: http.StatusOK, body: body, contentType: contentType, outcome: "no_store"}
 	}
-	etag, err := d.store(ctx, viewer, bucket, rule, key, contentType, body)
-	if err != nil {
-		d.cfg.Log.Warn("object derive store failed", "bucket_id", bucket.ID, "rule", rule.Name, "err", err)
-		d.cfg.Metrics.count("unstored")
-		return deriveRender{status: http.StatusOK, body: body, contentType: contentType, outcome: "unstored"}
-	}
-	d.cfg.Metrics.count("stored")
-	return deriveRender{status: http.StatusOK, body: body, contentType: contentType, etag: etag, outcome: "stored"}
+	return deriveRender{status: http.StatusOK, body: body, contentType: contentType, outcome: "render"}
 }
 
 func effectiveDeriveMaxBytes(rule state.ObjectDeriveRule) int64 {
@@ -568,7 +642,7 @@ func (d *deriver) store(ctx context.Context, viewer *http.Request, bucket state.
 	u := &uploadHandler{registry: d.registry, requestMetrics: d.metrics, now: d.cfg.Now, log: d.cfg.Log}
 	c, err := st.BeginTrackedGatewayUpload(ctx, state.ObjectUploadCompletion{
 		ID: NewWriteReceiptID(), AccountID: bucket.AccountID, AppID: bucket.AppID, BucketID: bucket.ID,
-		SubjectID: state.ObjectDeriveSubject(rule.ID), Key: key, Bytes: int64(len(body)), ContentType: contentType,
+		SubjectID: state.ObjectDeriveSubject(rule.Name), Key: key, Bytes: int64(len(body)), ContentType: contentType,
 		RequestID: viewer.Header.Get(api.RequestIDHeader), Status: "pending", QueueNodeSettlement: QueueOwnedNodeSettlement(backend.Provider),
 	}, d.registry.Accounting)
 	if err != nil {

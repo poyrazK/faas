@@ -117,7 +117,7 @@ func upsertObjectDeriveRules(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, cu
 		}
 	}
 	if len(others)+len(rules) > api.MaxObjectDeriveRulesPerBucket {
-		return nil, ErrConflict
+		return nil, ErrObjectDeriveRuleLimit
 	}
 	keep := make([]pgtype.UUID, 0, len(rules))
 	for _, r := range rules {
@@ -172,6 +172,31 @@ func (s *pgCore) ListObjectDeriveReceipts(ctx context.Context, accountID, bucket
 	out := make([]ObjectDeriveReceipt, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, ObjectDeriveReceipt{Key: row.ObjectKey, ETag: row.Etag})
+	}
+	return out, nil
+}
+
+var _ ObjectDeriveRenderRuleReader = (*pgCore)(nil)
+
+func (s *pgCore) ListRenderableObjectDeriveRules(ctx context.Context, accountID, appID, bucketID string) ([]ObjectDeriveRule, error) {
+	rows, err := sqlc.New().ListRenderableObjectDeriveRules(ctx, s.pool, sqlc.ListRenderableObjectDeriveRulesParams{
+		AccountID: mustPgUUID(accountID), AppID: mustPgUUID(appID), BucketID: mustPgUUID(bucketID),
+	})
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	out := make([]ObjectDeriveRule, 0, len(rows))
+	for _, row := range rows {
+		if !api.Plan(row.AccountPlan).TriggersAllowed() {
+			return []ObjectDeriveRule{}, nil
+		}
+		r, err := objectDeriveRuleFromRow(sqlc.ListObjectDeriveRulesRow{ID: row.ID, AccountID: row.AccountID, AppID: row.AppID, BucketID: row.BucketID,
+			Name: row.Name, Pattern: row.Pattern, Route: row.Route, Source: row.Source, AllowedValues: row.AllowedValues, MaxBytes: row.MaxBytes,
+			ManagedBy: row.ManagedBy, Enabled: row.Enabled, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
 	}
 	return out, nil
 }

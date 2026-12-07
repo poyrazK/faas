@@ -207,6 +207,80 @@ func (q *Queries) ListObjectDeriveRules(ctx context.Context, db DBTX, arg ListOb
 	return items, nil
 }
 
+const listRenderableObjectDeriveRules = `-- name: ListRenderableObjectDeriveRules :many
+SELECT r.id::text AS id, r.account_id::text AS account_id, r.app_id::text AS app_id, r.bucket_id::text AS bucket_id,
+       r.name, r.pattern, r.route, r.source, r.allowed_values, r.max_bytes, r.managed_by, r.enabled, r.created_at, r.updated_at,
+       a.plan AS account_plan
+  FROM object_derive_rules r
+  JOIN accounts a ON a.id = r.account_id
+ WHERE r.account_id = $1::uuid
+   AND r.app_id = $2::uuid
+   AND r.bucket_id = $3::uuid
+ ORDER BY r.name
+`
+
+type ListRenderableObjectDeriveRulesParams struct {
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	BucketID  pgtype.UUID
+}
+
+type ListRenderableObjectDeriveRulesRow struct {
+	ID            string
+	AccountID     string
+	AppID         string
+	BucketID      string
+	Name          string
+	Pattern       string
+	Route         string
+	Source        string
+	AllowedValues []byte
+	MaxBytes      int64
+	ManagedBy     string
+	Enabled       bool
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+	AccountPlan   string
+}
+
+// The edge's read: a bucket's rules with its account's plan, which decides
+// whether they may render (a downgrade stops renders at once).
+func (q *Queries) ListRenderableObjectDeriveRules(ctx context.Context, db DBTX, arg ListRenderableObjectDeriveRulesParams) ([]ListRenderableObjectDeriveRulesRow, error) {
+	rows, err := db.Query(ctx, listRenderableObjectDeriveRules, arg.AccountID, arg.AppID, arg.BucketID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRenderableObjectDeriveRulesRow{}
+	for rows.Next() {
+		var i ListRenderableObjectDeriveRulesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.AppID,
+			&i.BucketID,
+			&i.Name,
+			&i.Pattern,
+			&i.Route,
+			&i.Source,
+			&i.AllowedValues,
+			&i.MaxBytes,
+			&i.ManagedBy,
+			&i.Enabled,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.AccountPlan,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockObjectBucketForDeriveRules = `-- name: LockObjectBucketForDeriveRules :one
 SELECT id::text AS id
   FROM object_buckets

@@ -49,7 +49,7 @@ type ObjectDeriveRuleReader interface {
 // replaces the rules managedBy set on the bucket with rules, keeps the other
 // owner's, and returns the bucket's whole set. A name the other owner holds
 // is ErrObjectDeriveRuleClash; more than api.MaxObjectDeriveRulesPerBucket
-// rules in all is ErrConflict.
+// rules in all is ErrObjectDeriveRuleLimit.
 type ObjectDeriveRuleStore interface {
 	ObjectDeriveRuleReader
 	ReplaceObjectDeriveRules(ctx context.Context, accountID, appID, bucketID, managedBy string, rules []ObjectDeriveRule) ([]ObjectDeriveRule, error)
@@ -64,7 +64,7 @@ type ObjectDeriveReceipt struct {
 
 // ObjectDeriveReceiptReader lists, in key order after afterKey, the keys a
 // rule's renders still own, from write receipts (subject
-// ObjectDeriveSubject(rule ID)): the key's latest completed tracked write is
+// ObjectDeriveSubject(rule name)): the key's latest completed tracked write is
 // the render and no completed deletion of the key came after it. A key the
 // customer overwrote through a tracked write, or one already deleted, is not
 // listed.
@@ -72,8 +72,23 @@ type ObjectDeriveReceiptReader interface {
 	ListObjectDeriveReceipts(ctx context.Context, accountID, bucketID, subject, afterKey string, limit int) ([]ObjectDeriveReceipt, error)
 }
 
-// ObjectDeriveSubject is the write-receipt subject of a rule's renders.
-func ObjectDeriveSubject(ruleID string) string { return "derive:" + ruleID }
+// ObjectDeriveRenderRuleReader is the edge's read: a bucket's enabled rules
+// while the bucket's account may run them (its plan runs app code, like
+// triggers), so a downgrade stops renders without waiting for the rules to
+// be removed. It returns no rules otherwise.
+type ObjectDeriveRenderRuleReader interface {
+	ListRenderableObjectDeriveRules(ctx context.Context, accountID, appID, bucketID string) ([]ObjectDeriveRule, error)
+}
+
+// ObjectDeriveSubject is the write-receipt subject of a rule's renders. It
+// names the rule (unique per bucket, and receipts are per bucket), so a
+// purge still finds a rule's renders after the rule is deleted, renamed away
+// or recreated.
+func ObjectDeriveSubject(ruleName string) string { return "derive:" + ruleName }
+
+// ErrObjectDeriveRuleLimit is a replacement that would leave more than
+// api.MaxObjectDeriveRulesPerBucket rules on a bucket.
+var ErrObjectDeriveRuleLimit = errors.New("state: too many object derive rules")
 
 func cloneDeriveValues(values map[string][]string) map[string][]string {
 	if len(values) == 0 {
@@ -161,7 +176,7 @@ func (m *MemStore) ReplaceObjectDeriveRules(ctx context.Context, accountID, appI
 		}
 	}
 	if len(kept)+len(rules) > api.MaxObjectDeriveRulesPerBucket {
-		return nil, ErrConflict
+		return nil, ErrObjectDeriveRuleLimit
 	}
 	if m.objectDeriveRules == nil {
 		m.objectDeriveRules = map[string]ObjectDeriveRule{}
@@ -253,4 +268,16 @@ func (m *MemStore) ListObjectDeriveReceipts(ctx context.Context, accountID, buck
 		out = append(out, ObjectDeriveReceipt{Key: key, ETag: c.ETag})
 	}
 	return out, nil
+}
+
+var _ ObjectDeriveRenderRuleReader = (*MemStore)(nil)
+
+func (m *MemStore) ListRenderableObjectDeriveRules(ctx context.Context, accountID, appID, bucketID string) ([]ObjectDeriveRule, error) {
+	m.mu.Lock()
+	acct, ok := m.accounts[accountID]
+	m.mu.Unlock()
+	if !ok || !acct.Plan.TriggersAllowed() {
+		return []ObjectDeriveRule{}, nil
+	}
+	return m.ListObjectDeriveRules(ctx, accountID, appID, bucketID)
 }

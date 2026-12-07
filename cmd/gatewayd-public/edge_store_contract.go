@@ -30,7 +30,7 @@ var (
 	_ state.ObjectTrackedUploadMutationStore = (*state.EdgeStore)(nil)
 	_ state.ObjectTrackedUploadStore         = (*state.EdgeStore)(nil)
 	// pkg/objectstorage derive.go (ADR-20261207225454)
-	_ state.ObjectDeriveRuleReader          = (*state.EdgeStore)(nil)
+	_ state.ObjectDeriveRenderRuleReader    = (*state.EdgeStore)(nil)
 	_ state.ObjectTrackedGatewayUploadStore = (*state.EdgeStore)(nil)
 	_ state.ObjectBucketObjectLockStore     = (*state.EdgeStore)(nil)
 	_ state.PlatformTenantHostBindingReader = (*state.EdgeStore)(nil)

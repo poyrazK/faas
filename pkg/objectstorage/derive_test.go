@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -205,7 +206,7 @@ func TestDeriveRendersOnceThenServesFromTheBucket(t *testing.T) {
 	if got := f.provider.objects["w200/cat.png"]; got != "thumb:200:cat.png" {
 		t.Fatalf("stored = %q", got)
 	}
-	receipts, err := f.store.ListObjectDeriveReceipts(context.Background(), f.bucket.AccountID, f.bucket.ID, state.ObjectDeriveSubject(ruleID(t, f)), "", 10)
+	receipts, err := f.store.ListObjectDeriveReceipts(context.Background(), f.bucket.AccountID, f.bucket.ID, state.ObjectDeriveSubject("thumbs"), "", 10)
 	if err != nil || len(receipts) != 1 || receipts[0].Key != "w200/cat.png" || receipts[0].ETag != `"etag-w200/cat.png"` {
 		t.Fatalf("receipts = %+v %v", receipts, err)
 	}
@@ -216,15 +217,6 @@ func TestDeriveRendersOnceThenServesFromTheBucket(t *testing.T) {
 	if f.appCalls.Load() != 1 {
 		t.Fatalf("app called %d times, want once", f.appCalls.Load())
 	}
-}
-
-func ruleID(t *testing.T, f *deriveFixture) string {
-	t.Helper()
-	rules, err := f.store.ListObjectDeriveRules(context.Background(), f.bucket.AccountID, f.bucket.AppID, f.bucket.ID)
-	if err != nil || len(rules) != 1 {
-		t.Fatal(rules, err)
-	}
-	return rules[0].ID
 }
 
 func TestDeriveRefusesWithoutWakingTheApp(t *testing.T) {
@@ -331,5 +323,59 @@ func TestDeriveSharesConcurrentRenders(t *testing.T) {
 	}
 	if f.appCalls.Load() != 1 || f.provider.writes != 1 {
 		t.Fatalf("app calls %d writes %d, want one each", f.appCalls.Load(), f.provider.writes)
+	}
+}
+
+func (f *deriveFixture) head(path string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodHead, "http://media-app.apps.example"+path, nil)
+	res := httptest.NewRecorder()
+	f.handler.ServeHTTP(res, req)
+	return res
+}
+
+func TestDeriveRendersOnHead(t *testing.T) {
+	f := newDeriveFixture(t, nil)
+	res := f.head("/img/w200/cat.png")
+	if res.Code != http.StatusOK || res.Body.Len() != 0 || res.Header().Get("Content-Length") != strconv.Itoa(len("thumb:200:cat.png")) {
+		t.Fatalf("head = %d %q %v", res.Code, res.Body.String(), res.Header())
+	}
+	if got := f.get("/img/w200/cat.png"); got.Code != http.StatusOK || got.Body.String() != "thumb:200:cat.png" || f.appCalls.Load() != 1 {
+		t.Fatalf("get after head = %d %q, app calls %d", got.Code, got.Body.String(), f.appCalls.Load())
+	}
+}
+
+func TestDeriveDoesNotRememberAMissingSource(t *testing.T) {
+	f := newDeriveFixture(t, nil)
+	if res := f.get("/img/w200/new.png"); res.Code != http.StatusNotFound {
+		t.Fatalf("missing source = %d", res.Code)
+	}
+	f.provider.mu.Lock()
+	f.provider.objects["new.png"], f.provider.types["new.png"] = "src", "image/png"
+	f.provider.mu.Unlock()
+	if res := f.get("/img/w200/new.png"); res.Code != http.StatusOK || f.appCalls.Load() != 1 {
+		t.Fatalf("after the source upload = %d, app calls %d", res.Code, f.appCalls.Load())
+	}
+}
+
+func TestDeriveNeverRendersAPlatformRoute(t *testing.T) {
+	f := newDeriveFixture(t, nil)
+	// A rule stored before route validation refused platform paths.
+	if _, err := f.store.ReplaceObjectDeriveRules(context.Background(), f.bucket.AccountID, f.bucket.AppID, f.bucket.ID, api.ObjectDeriveManagedByAPI, []state.ObjectDeriveRule{{
+		ID: uuid.NewString(), Name: "thumbs", Pattern: "w{width}/{key...}", Route: "/v1/internal/metrics", Enabled: true,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if res := f.get("/img/w200/cat.png"); res.Code != http.StatusBadGateway || f.appCalls.Load() != 0 {
+		t.Fatalf("platform route = %d, app calls %d", res.Code, f.appCalls.Load())
+	}
+}
+
+func TestDeriveStopsWhenThePlanNoLongerRunsAppCode(t *testing.T) {
+	f := newDeriveFixture(t, nil)
+	if err := f.store.UpdateAccountPlan(context.Background(), f.bucket.AccountID, api.PlanFree); err != nil {
+		t.Fatal(err)
+	}
+	if res := f.get("/img/w200/cat.png"); res.Code != http.StatusNotFound || f.appCalls.Load() != 0 {
+		t.Fatalf("free plan = %d, app calls %d", res.Code, f.appCalls.Load())
 	}
 }

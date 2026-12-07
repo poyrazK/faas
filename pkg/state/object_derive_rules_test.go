@@ -107,6 +107,20 @@ func objectDeriveRulesSuite(t *testing.T, base state.Store) {
 		t.Fatalf("api replace = %+v %v", got, err)
 	}
 	thumbsID := got[0].ID
+	// The edge renders a bucket's rules only while the plan runs app code.
+	edge := base.(state.ObjectDeriveRenderRuleReader)
+	if renderable, err := edge.ListRenderableObjectDeriveRules(ctx, acct.ID, app.ID, bucket.ID); err != nil || len(renderable) != 1 || renderable[0].Name != "thumbs" {
+		t.Fatalf("renderable on pro = %+v %v", renderable, err)
+	}
+	if err := base.UpdateAccountPlan(ctx, acct.ID, api.PlanFree); err != nil {
+		t.Fatal(err)
+	}
+	if renderable, err := edge.ListRenderableObjectDeriveRules(ctx, acct.ID, app.ID, bucket.ID); err != nil || len(renderable) != 0 {
+		t.Fatalf("renderable on free = %+v %v", renderable, err)
+	}
+	if err := base.UpdateAccountPlan(ctx, acct.ID, api.PlanPro); err != nil {
+		t.Fatal(err)
+	}
 	got, err = rules.ReplaceObjectDeriveRules(ctx, acct.ID, app.ID, bucket.ID, api.ObjectDeriveManagedByManifest, []state.ObjectDeriveRule{rule("webp", "{key...}.webp")})
 	if err != nil || len(got) != 2 {
 		t.Fatalf("manifest replace kept the api rule? %+v %v", got, err)
@@ -129,8 +143,8 @@ func objectDeriveRulesSuite(t *testing.T, base state.Store) {
 	for i := range many {
 		many[i] = rule("r"+uuid.NewString()[:6], "p"+uuid.NewString()[:6]+"/{key...}")
 	}
-	if _, err := rules.ReplaceObjectDeriveRules(ctx, acct.ID, app.ID, bucket.ID, api.ObjectDeriveManagedByAPI, many); !errors.Is(err, state.ErrConflict) {
-		t.Fatalf("21 rules in all = %v, want conflict", err)
+	if _, err := rules.ReplaceObjectDeriveRules(ctx, acct.ID, app.ID, bucket.ID, api.ObjectDeriveManagedByAPI, many); !errors.Is(err, state.ErrObjectDeriveRuleLimit) {
+		t.Fatalf("21 rules in all = %v, want the limit", err)
 	}
 	if got, err = rules.ReplaceObjectDeriveRules(ctx, acct.ID, app.ID, bucket.ID, api.ObjectDeriveManagedByAPI, []state.ObjectDeriveRule{}); err != nil || len(got) != 1 || got[0].Name != "webp" {
 		t.Fatalf("clearing api rules = %+v %v", got, err)

@@ -167,7 +167,7 @@ func (s *Service) applyDeriveRules(ctx context.Context, acct state.Account, app 
 		}
 		return nil, api.NewProblem(http.StatusConflict, "object_derive_rule_owned", "Rule name in use",
 			"a rule with this name was set by "+other+"; rename the rule or delete the other one first"), nil
-	case errors.Is(err, state.ErrConflict):
+	case errors.Is(err, state.ErrObjectDeriveRuleLimit):
 		return nil, api.ErrObjectDeriveRuleLimit(others + len(rules)), nil
 	case err != nil:
 		return nil, nil, err
@@ -218,6 +218,17 @@ func (s *Service) PurgeObjectDeriveRule(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	rule, err := findDeriveRule(r.Context(), st, b, r.PathValue("rule"))
+	if errors.Is(err, state.ErrNotFound) && api.ValidObjectDeriveRuleName(r.PathValue("rule")) {
+		// Renders are receipted under the rule's name, so a deleted or
+		// renamed rule's objects can still be purged; only --source needs
+		// the rule's pattern.
+		if in.Source != "" {
+			api.WriteProblem(w, api.NewProblem(http.StatusConflict, "object_derive_rule_deleted", "Rule no longer exists",
+				"--source needs the rule's pattern; purge the deleted rule's objects without --source"))
+			return
+		}
+		rule, err = state.ObjectDeriveRule{Name: r.PathValue("rule")}, nil
+	}
 	if err != nil {
 		BucketProblem(w, err)
 		return
@@ -251,7 +262,7 @@ func (s *Service) purgeDerived(ctx context.Context, acct state.Account, b state.
 	if !ok {
 		return out, objectstorage.ErrUnsupported
 	}
-	page, err := receipts.ListObjectDeriveReceipts(ctx, b.AccountID, b.ID, state.ObjectDeriveSubject(rule.ID), in.After, api.MaxObjectDerivePurgeKeys+1)
+	page, err := receipts.ListObjectDeriveReceipts(ctx, b.AccountID, b.ID, state.ObjectDeriveSubject(rule.Name), in.After, api.MaxObjectDerivePurgeKeys+1)
 	if err != nil {
 		return out, err
 	}
