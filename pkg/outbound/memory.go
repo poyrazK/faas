@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -53,6 +55,9 @@ type memoryState struct {
 	usageMonth               string
 	monthlyAICost            int64
 	aiUsage                  map[memoryAIUsageKey]AIUsageTotals
+	// aiCostFractions are each caller/model rollup's cost remainders below
+	// one millicent (ADR-20261207081550).
+	aiCostFractions map[memoryAIUsageKey]int64
 	// userUsage is today's per-end-user rollup (ADR-994), and tagUsage the
 	// per-tag one, with the tags the latest admissions limited (ADR-1436).
 	userUsage      map[string]AIUserUsageTotals
@@ -583,6 +588,7 @@ func (s *memoryState) rollDay(today string) {
 		s.bindingDailyCounts = make(map[string]int64)
 		s.bindingAITokenCounts = make(map[string]int64)
 		s.aiUsage = make(map[memoryAIUsageKey]AIUsageTotals)
+		s.aiCostFractions = nil
 		s.userUsage = make(map[string]AIUserUsageTotals)
 		s.tagUsage = make(map[string]AIUserUsageTotals)
 		s.contentCaptures = 0
@@ -654,12 +660,13 @@ func (b *MemoryBackend) RecordAIUsageAlerts(ctx context.Context, record AIUsageR
 		minute.tokens += record.Usage.BudgetTokens()
 		state.bindingMinutes[record.Caller] = minute
 	}
-	state.dailyAICost += record.CostMillicents
-	state.monthlyAICost += record.CostMillicents
 	key := memoryAIUsageKey{caller: record.Caller, model: record.Usage.Model}
 	if _, exists := state.aiUsage[key]; !exists && memoryDistinctModels(state.aiUsage) >= api.OutboundAIUsageModelsPerDay {
 		key.model = aiUsageOverflowModel
 	}
+	record = state.carryAICost(key, record)
+	state.dailyAICost += record.CostMillicents
+	state.monthlyAICost += record.CostMillicents
 	row := state.aiUsage[key]
 	row.Requests++
 	switch record.Outcome {
@@ -1004,3 +1011,37 @@ var _ RetryBudgetBackend = (*MemoryBackend)(nil)
 var _ ProviderCooldownBackend = (*MemoryBackend)(nil)
 var _ AIUsageBackend = (*MemoryBackend)(nil)
 var _ AIBudgetAlertRecorder = (*MemoryBackend)(nil)
+
+// carryAICost adds the call's cost remainder to its caller/model rollup's
+// and settles the call at its whole millicents, plus one when the
+// remainders fill a millicent, as the Postgres rollup does
+// (ADR-20261207081550). A log-export line written with the whole
+// millicents is rewritten to the settled cost.
+func (s *memoryState) carryAICost(key memoryAIUsageKey, record AIUsageRecord) AIUsageRecord {
+	if record.CostFraction == 0 {
+		return record
+	}
+	if s.aiCostFractions == nil {
+		s.aiCostFractions = make(map[memoryAIUsageKey]int64)
+	}
+	fraction := s.aiCostFractions[key] + record.CostFraction
+	whole := record.CostMillicents
+	if fraction >= aiCostFractionScale {
+		fraction -= aiCostFractionScale
+		whole++
+	}
+	s.aiCostFractions[key] = fraction
+	if record.Export != nil && whole != record.CostMillicents {
+		export := *record.Export
+		export.Line = strings.Replace(export.Line, aiLogExportCostField(record.CostMillicents), aiLogExportCostField(whole), 1)
+		record.Export = &export
+	}
+	record.CostMillicents, record.CostFraction = whole, 0
+	return record
+}
+
+// aiLogExportCostField is a log-export line's cost field and the comma
+// after it, which no other field of the line can contain.
+func aiLogExportCostField(millicents int64) string {
+	return `"cost_millicents":` + strconv.FormatInt(millicents, 10) + ","
+}

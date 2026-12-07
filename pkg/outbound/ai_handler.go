@@ -277,7 +277,7 @@ func (h *Handler) settleAIUsage(ctx context.Context, integration Integration, ap
 		h.Metrics.ObserveAIUnpriced(metricIntegrationID)
 	}
 	if estimated, estimatedCost, ok := estimatedAIUsage(outcome, usage, settlement); ok {
-		usage, cost = estimated, estimatedCost
+		usage, cost = estimated, aiExactCost{Millicents: estimatedCost}
 		span.SetAttributes(attribute.Bool("gregale.ai.usage_estimated", true))
 	}
 	settled := settledAIUsage{usage: usage, outcome: outcome, cost: cost, timeToFirstByte: timeToFirstByte, capture: observer.capture}
@@ -294,7 +294,7 @@ func (h *Handler) settleAIUsage(ctx context.Context, integration Integration, ap
 type settledAIUsage struct {
 	usage           AIUsage
 	outcome         AIUsageOutcome
-	cost            int64
+	cost            aiExactCost
 	timeToFirstByte time.Duration
 	capture         *aiContentCapture
 	// toolCalls and toolSignature are the tool calls the response requested
@@ -310,9 +310,12 @@ type settledAIUsage struct {
 // Ordinary calls and realtime responses (ADR 20261019072722) share it.
 func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integration, appID string, settlement aiSettlement,
 	settled settledAIUsage, span oteltrace.Span, metricIntegrationID string) {
-	usage, outcome, cost, timeToFirstByte := settled.usage, settled.outcome, settled.cost, settled.timeToFirstByte
+	usage, outcome, exact, timeToFirstByte := settled.usage, settled.outcome, settled.cost, settled.timeToFirstByte
+	// A run's spend cap, replays and the span keep the call's cost rounded
+	// up; the usage record carries it exactly (ADR-20261207081550).
+	cost := exact.roundedUp()
 	h.Metrics.ObserveAIUsage(metricIntegrationID, outcome, usage, timeToFirstByte)
-	h.Metrics.ObserveAICost(metricIntegrationID, cost)
+	h.Metrics.ObserveAICost(metricIntegrationID, exact)
 	h.settleAgentRunSpend(ctx, settlement.leaseID, cost, metricIntegrationID)
 	span.SetAttributes(aiSpanAttributes(integration.AIProvider, outcome, usage, timeToFirstByte)...)
 	if cost > 0 {
@@ -348,8 +351,9 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 		instanceID = settlement.instanceID
 	}
 	record := AIUsageRecord{
-		IntegrationID: integration.ID, Caller: caller, Outcome: outcome, Usage: usage, CostMillicents: cost,
-		EndUser: settlement.endUser, Tags: settlement.tags, LeaseID: settlement.leaseID,
+		IntegrationID: integration.ID, Caller: caller, Outcome: outcome, Usage: usage, CostMillicents: exact.Millicents,
+		CostFraction: exact.Fraction,
+		EndUser:      settlement.endUser, Tags: settlement.tags, LeaseID: settlement.leaseID,
 		PromptCacheSavedMillicents: promptCacheSavedMillicents(integration, usage, cost),
 		TraceID:                    settlement.traceID, ToolCalls: settled.toolCalls, ToolSignature: settled.toolSignature,
 		CallID: settlement.callID, QualityFlags: settled.qualityFlags, InstanceID: instanceID,

@@ -131,7 +131,7 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 		}, []string{"outcome"}),
 		aiCost: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "outbound_ai_cost_millicents_total",
-			Help: "Customer-priced AI cost settled by integration, in millicents rounded up per call.",
+			Help: "Customer-priced AI cost settled by integration, in millicents, exact to a fraction of a millicent.",
 		}, []string{"integration_id"}),
 		aiRouteFallbacks: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "outbound_ai_route_fallbacks_total",
@@ -509,11 +509,13 @@ func (m *Metrics) ObserveAIBatchSettled(outcome AIUsageOutcome) {
 	m.aiBatches.WithLabelValues(string(outcome)).Inc()
 }
 
-func (m *Metrics) ObserveAICost(integrationID string, millicents int64) {
-	if m == nil || m.aiCost == nil || millicents <= 0 {
+// ObserveAICost adds a settled call's exact cost, fractions of a millicent
+// included (ADR-20261207081550).
+func (m *Metrics) ObserveAICost(integrationID string, cost aiExactCost) {
+	if m == nil || m.aiCost == nil || (cost.Millicents <= 0 && cost.Fraction <= 0) {
 		return
 	}
-	m.aiCost.WithLabelValues(integrationID).Add(float64(millicents))
+	m.aiCost.WithLabelValues(integrationID).Add(float64(cost.Millicents) + float64(cost.Fraction)/aiCostFractionScale)
 }
 
 // ObserveAIRouteCall counts one route call by its strategy and how its

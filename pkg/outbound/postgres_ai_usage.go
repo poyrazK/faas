@@ -14,6 +14,22 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
+// A call's settled cost is its whole millicents plus one when the caller
+// and model's day carries a remainder over a millicent (ADR-20261207081550).
+// The caller/model rollup, the first statement of the second round trip,
+// works it out and stores it in a transaction-local setting, which every
+// later statement of the settlement reads.
+const (
+	aiCallCostSetting      = "faas.ai_call_cost_millicents"
+	aiCostFractionScaleSQL = "60000000"
+)
+
+// aiCallCostSQL is the call's settled cost, or param when the setting is
+// unset (a statement sent before the rollup).
+func aiCallCostSQL(param string) string {
+	return "COALESCE(NULLIF(current_setting('" + aiCallCostSetting + "', true), '')::bigint, " + param + "::bigint)"
+}
+
 // RecordAIUsage settles one AI call (ADR-988).
 func (b *PostgresBackend) RecordAIUsage(ctx context.Context, record AIUsageRecord) error {
 	_, err := b.RecordAIUsageAlerts(ctx, record)
@@ -93,8 +109,8 @@ type openedAISettlement struct {
 }
 
 // openAISettlement claims the call's settlement key, reads the integration's
-// limits, and inserts the request-log row and the export line (ADR-1340),
-// in one round trip.
+// limits, and inserts the request-log row, in one round trip. The export
+// line (ADR-1340) waits for the second, which knows the settled cost.
 func openAISettlement(ctx context.Context, tx pgx.Tx, integrationID, leaseID uuid.UUID, record AIUsageRecord) (openedAISettlement, error) {
 	batch := &pgx.Batch{}
 	if leaseID != uuid.Nil {
@@ -110,9 +126,6 @@ func openAISettlement(ctx context.Context, tx pgx.Tx, integrationID, leaseID uui
 		  FROM outbound_integrations WHERE id = $1`, integrationID)
 	if record.Log != nil {
 		queueAIRequestLog(batch, integrationID, record)
-	}
-	if record.Export != nil {
-		queueAILogExport(batch, record.Export)
 	}
 	results := tx.SendBatch(ctx, batch)
 	opened, err := scanOpenedAISettlement(results, leaseID, record)
@@ -152,24 +165,31 @@ func scanOpenedAISettlement(results pgx.BatchResults, leaseID uuid.UUID, record 
 			return opened, err
 		}
 	}
-	if record.Export != nil {
-		if _, err := results.Exec(); err != nil {
-			return opened, err
-		}
-	}
 	return opened, nil
 }
 
 // queueAILogExport adds the call's line to the export outbox the gateways
-// read for the app's log drains (ADR-1340).
-func queueAILogExport(batch *pgx.Batch, export *AILogExport) {
+// read for the app's log drains (ADR-1340). The line was written with the
+// call's whole millicents; it is sent after the rollup, so it carries the
+// settled cost (ADR-20261207081550).
+func queueAILogExport(batch *pgx.Batch, export *AILogExport, costMillicents int64) {
 	attributes, err := json.Marshal(export.Attributes)
 	if err != nil || export.Attributes == nil {
 		attributes = []byte("{}")
 	}
 	batch.Queue(`
 		INSERT INTO outbound_ai_log_exports (app_id, account_id, line, attributes)
-		VALUES ($1, $2, $3, $4::jsonb)`, uuid.MustParse(export.AppID), uuid.MustParse(export.AccountID), export.Line, string(attributes))
+		VALUES ($1, $2, replace($3, '"cost_millicents":' || $5::bigint || ',',
+		                        '"cost_millicents":' || `+aiCallCostSQL("$5")+` || ','), $4::jsonb)`,
+		uuid.MustParse(export.AppID), uuid.MustParse(export.AccountID), export.Line, string(attributes), costMillicents)
+}
+
+// queueAIRequestLogCost sets the request-log row's cost, inserted with the
+// call's whole millicents, to its settled cost (ADR-20261207081550).
+func queueAIRequestLogCost(batch *pgx.Batch, logID uuid.UUID, costMillicents int64) {
+	batch.Queue(`
+		UPDATE outbound_ai_request_log SET cost_millicents = `+aiCallCostSQL("$2")+`
+		 WHERE id = $1 AND cost_millicents <> `+aiCallCostSQL("$2"), logID, costMillicents)
 }
 
 // settleAIUsageRows adds the call to the caller/model and end-user rollups
@@ -185,7 +205,7 @@ func settleAIUsageRows(ctx context.Context, tx pgx.Tx, integrationID, leaseID uu
 		endUser:  record.EndUser != "",
 		tags:     len(record.Tags) > 0,
 		trace:    record.TraceID != "",
-		counters: record.Usage.BudgetTokens() > 0 || record.CostMillicents > 0,
+		counters: record.Usage.BudgetTokens() > 0 || record.CostMillicents > 0 || record.CostFraction > 0,
 		binding:  record.Usage.BudgetTokens() > 0 && appCaller(record.Caller),
 		lease:    leaseID != uuid.Nil,
 		content:  record.Log != nil && record.Log.Content != nil,
@@ -194,6 +214,10 @@ func settleAIUsageRows(ctx context.Context, tx pgx.Tx, integrationID, leaseID uu
 		// ADR 20261022153155: an app instance's call counts toward its
 		// deployment; a cache hit settles elsewhere and never reaches here.
 		deployment: appCaller(record.Caller) && validUUID(record.Caller) && validUUID(record.InstanceID) && !record.Cached,
+		// ADR-20261207081550: only a call with a remainder may settle above
+		// the whole millicents its log row was inserted with.
+		logCost: record.Log != nil && record.CostFraction > 0,
+		export:  record.Export != nil,
 	}
 	plan.evaluation = plan.content && record.EvaluationSampled
 	batch := &pgx.Batch{}
@@ -226,6 +250,12 @@ func settleAIUsageRows(ctx context.Context, tx pgx.Tx, integrationID, leaseID uu
 	if plan.deployment {
 		queueAIDeploymentMinute(batch, record)
 	}
+	if plan.logCost {
+		queueAIRequestLogCost(batch, opened.logID, record.CostMillicents)
+	}
+	if plan.export {
+		queueAILogExport(batch, record.Export, record.CostMillicents)
+	}
 	results := tx.SendBatch(ctx, batch)
 	crossings, err := scanAIUsageRows(results, record, opened, plan)
 	if closeErr := results.Close(); err == nil {
@@ -236,7 +266,7 @@ func settleAIUsageRows(ctx context.Context, tx pgx.Tx, integrationID, leaseID uu
 
 // aiSettlementPlan names the statements one settlement sends.
 type aiSettlementPlan struct {
-	endUser, tags, trace, counters, binding, lease, content, evaluation, route, prompt, deployment bool
+	endUser, tags, trace, counters, binding, lease, content, evaluation, route, prompt, deployment, logCost, export bool
 }
 
 // queueAIDeploymentMinute adds an app instance's call to its deployment's
@@ -259,7 +289,7 @@ func queueAIDeploymentMinute(batch *pgx.Batch, record AIUsageRecord) {
 		INSERT INTO outbound_ai_deployment_minutes AS stats
 		    (deployment_id, minute, app_id, calls, error_calls, flagged_calls, cost_millicents, input_tokens, output_tokens,
 		     ttfb_calls, ttfb_ms_total)
-		SELECT instance.deployment_id, date_trunc('minute', now()), instance.app_id, 1, $3, $4, $5, $6, $7, $8, $9
+		SELECT instance.deployment_id, date_trunc('minute', now()), instance.app_id, 1, $3, $4, `+aiCallCostSQL("$5")+`, $6, $7, $8, $9
 		  FROM instances instance
 		 WHERE instance.id = $1 AND instance.app_id = $2 AND instance.deployment_id IS NOT NULL
 		ON CONFLICT (deployment_id, minute) DO UPDATE SET
@@ -292,7 +322,7 @@ func queueAIRouteAttempt(batch *pgx.Batch, record AIUsageRecord) {
 	batch.Queue(`
 		INSERT INTO outbound_ai_route_target_minutes AS stats
 		    (route_id, position, minute, calls, errors, ttfb_calls, ttfb_ms_total, cost_millicents)
-		SELECT $1, $2, date_trunc('minute', now()), 1, $3, $4, $5, $6
+		SELECT $1, $2, date_trunc('minute', now()), 1, $3, $4, $5, `+aiCallCostSQL("$6")+`
 		 WHERE EXISTS (SELECT 1 FROM outbound_ai_route_canaries canary WHERE canary.route_id = $1 AND canary.state = 'active')
 		    OR EXISTS (SELECT 1 FROM outbound_ai_routes route WHERE route.id = $1 AND route.strategy IN ('latency', 'cost'))
 		ON CONFLICT (route_id, position, minute) DO UPDATE SET
@@ -319,7 +349,7 @@ func queueAIPromptAttempt(batch *pgx.Batch, record AIUsageRecord) {
 	batch.Queue(`
 		INSERT INTO outbound_ai_prompt_version_minutes AS stats
 		    (prompt_id, version, minute, calls, errors, ttfb_calls, ttfb_ms_total, cost_millicents)
-		VALUES ($1, $2, date_trunc('minute', now()), 1, $3, $4, $5, $6)
+		VALUES ($1, $2, date_trunc('minute', now()), 1, $3, $4, $5, `+aiCallCostSQL("$6")+`)
 		ON CONFLICT (prompt_id, version, minute) DO UPDATE SET
 		    calls = stats.calls + 1,
 		    errors = stats.errors + EXCLUDED.errors,
@@ -347,11 +377,12 @@ func queueAIUsageCounters(batch *pgx.Batch, integrationID uuid.UUID, record AIUs
 			       daily_ai_token_count = CASE WHEN daily_usage_date = (now() AT TIME ZONE 'UTC')::date
 			                                   THEN daily_ai_token_count + $2 ELSE $2 END,
 			       daily_ai_cost_millicents = CASE WHEN daily_usage_date = (now() AT TIME ZONE 'UTC')::date
-			                                       THEN daily_ai_cost_millicents + $3 ELSE $3 END,
+			                                       THEN daily_ai_cost_millicents + call.cost ELSE call.cost END,
 			       monthly_ai_cost_millicents = CASE WHEN monthly_usage_month = (date_trunc('month', now() AT TIME ZONE 'UTC'))::date
-			                                         THEN monthly_ai_cost_millicents + $3 ELSE $3 END,
+			                                         THEN monthly_ai_cost_millicents + call.cost ELSE call.cost END,
 			       daily_usage_date = (now() AT TIME ZONE 'UTC')::date,
 			       monthly_usage_month = (date_trunc('month', now() AT TIME ZONE 'UTC'))::date
+			  FROM (SELECT `+aiCallCostSQL("$3")+` AS cost) call
 			 WHERE integration_id = $1
 			RETURNING daily_ai_token_count, daily_ai_cost_millicents, monthly_ai_cost_millicents`,
 			integrationID, record.Usage.BudgetTokens(), record.CostMillicents)
@@ -383,7 +414,9 @@ func queueAIUsageCounters(batch *pgx.Batch, integrationID uuid.UUID, record AIUs
 // scanAIUsageRows reads the settlement's results in the order they were
 // queued and turns the counters into budget crossings.
 func scanAIUsageRows(results pgx.BatchResults, record AIUsageRecord, opened openedAISettlement, plan aiSettlementPlan) ([]aiBudgetCrossing, error) {
-	if _, err := results.Exec(); err != nil {
+	// The rollup returns the call's settled cost (ADR-20261207081550).
+	var cost int64
+	if err := results.QueryRow().Scan(&cost); err != nil {
 		return nil, err
 	}
 	var user aiUserDay
@@ -404,7 +437,7 @@ func scanAIUsageRows(results pgx.BatchResults, record AIUsageRecord, opened open
 			return nil, err
 		}
 	}
-	budgetTokens, cost := record.Usage.BudgetTokens(), record.CostMillicents
+	budgetTokens := record.Usage.BudgetTokens()
 	limits := opened.limits
 	day, month := utcDayStart(opened.now), utcMonthStart(opened.now)
 	var crossings []aiBudgetCrossing
@@ -464,7 +497,10 @@ func scanAIUsageRows(results pgx.BatchResults, record AIUsageRecord, opened open
 			return nil, err
 		}
 	}
-	if plan.deployment {
+	for _, sent := range []bool{plan.deployment, plan.logCost, plan.export} {
+		if !sent {
+			continue
+		}
 		if _, err := results.Exec(); err != nil {
 			return nil, err
 		}
@@ -501,7 +537,7 @@ func queueAIUsageRollup(batch *pgx.Batch, integrationID uuid.UUID, record AIUsag
 		     input_tokens, cached_input_tokens, cache_write_tokens, output_tokens, cost_millicents,
 		     images, audio_seconds, characters, video_seconds, web_searches, file_searches, code_session_gb,
 		     cached_requests, cache_saved_millicents, prompt_cache_saved_millicents, input_audio_tokens, output_audio_tokens,
-		     truncated_requests, refused_requests, empty_requests, invalid_json_requests, tool_error_requests)
+		     truncated_requests, refused_requests, empty_requests, invalid_json_requests, tool_error_requests, cost_fraction)
 		SELECT $1, day.today, $2,
 		       CASE WHEN EXISTS (SELECT 1 FROM outbound_ai_usage_daily existing
 		                          WHERE existing.integration_id = $1 AND existing.usage_date = day.today
@@ -510,7 +546,7 @@ func queueAIUsageRollup(batch *pgx.Batch, integrationID uuid.UUID, record AIUsag
 		                   WHERE existing.integration_id = $1 AND existing.usage_date = day.today) < $4
 		            THEN $3 ELSE $5 END,
 		       1, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24,
-		       $25, $26, $27, $28, $29
+		       $25, $26, $27, $28, $29, $30
 		  FROM (SELECT (now() AT TIME ZONE 'UTC')::date AS today) day
 		ON CONFLICT (integration_id, usage_date, caller, model) DO UPDATE SET
 		    requests = usage.requests + 1,
@@ -520,7 +556,9 @@ func queueAIUsageRollup(batch *pgx.Batch, integrationID uuid.UUID, record AIUsag
 		    cached_input_tokens = usage.cached_input_tokens + EXCLUDED.cached_input_tokens,
 		    cache_write_tokens = usage.cache_write_tokens + EXCLUDED.cache_write_tokens,
 		    output_tokens = usage.output_tokens + EXCLUDED.output_tokens,
-		    cost_millicents = usage.cost_millicents + EXCLUDED.cost_millicents,
+		    cost_millicents = usage.cost_millicents + EXCLUDED.cost_millicents
+		                      + (usage.cost_fraction + EXCLUDED.cost_fraction) / `+aiCostFractionScaleSQL+`,
+		    cost_fraction = (usage.cost_fraction + EXCLUDED.cost_fraction) % `+aiCostFractionScaleSQL+`,
 		    images = usage.images + EXCLUDED.images,
 		    audio_seconds = usage.audio_seconds + EXCLUDED.audio_seconds,
 		    characters = usage.characters + EXCLUDED.characters,
@@ -538,14 +576,16 @@ func queueAIUsageRollup(batch *pgx.Batch, integrationID uuid.UUID, record AIUsag
 		    empty_requests = usage.empty_requests + EXCLUDED.empty_requests,
 		    invalid_json_requests = usage.invalid_json_requests + EXCLUDED.invalid_json_requests,
 		    tool_error_requests = usage.tool_error_requests + EXCLUDED.tool_error_requests,
-		    updated_at = now()`,
+		    updated_at = now()
+		RETURNING set_config('`+aiCallCostSetting+`',
+		          ($12::bigint + CASE WHEN usage.cost_fraction < $30::bigint THEN 1 ELSE 0 END)::text, true)::bigint`,
 		integrationID, record.Caller, usage.Model, api.OutboundAIUsageModelsPerDay, aiUsageOverflowModel,
 		errorRequests, unknownRequests, usage.InputTokens, usage.CachedInputTokens, usage.CacheWriteTokens,
 		usage.OutputTokens, record.CostMillicents, usage.Images, usage.AudioSeconds, usage.Characters, usage.VideoSeconds,
 		usage.WebSearches, usage.FileSearches, usage.CodeSessionGB, cachedRequests(record), record.CacheSavedMillicents,
 		record.PromptCacheSavedMillicents, usage.InputAudioTokens, usage.OutputAudioTokens,
 		flagged(record, AIQualityTruncated), flagged(record, AIQualityRefused), flagged(record, AIQualityEmpty),
-		flagged(record, AIQualityInvalidJSON), flagged(record, AIQualityToolError))
+		flagged(record, AIQualityInvalidJSON), flagged(record, AIQualityToolError), record.CostFraction)
 }
 
 // flagged counts a call carrying a quality flag (ADR 20261021171712).

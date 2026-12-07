@@ -58,7 +58,7 @@ func queueAIUserUsageRollup(batch *pgx.Batch, integrationID uuid.UUID, record AI
 		              OR (SELECT count(*) FROM outbound_ai_user_usage_daily existing
 		                   WHERE existing.integration_id = $1 AND existing.usage_date = day.today) < $3
 		            THEN $2 ELSE $4 END,
-		       1, $5, $6, $7, $8
+		       1, $5, $6, $7, `+aiCallCostSQL("$8")+`
 		  FROM (SELECT (now() AT TIME ZONE 'UTC')::date AS today) day
 		ON CONFLICT (integration_id, usage_date, end_user) DO UPDATE SET
 		    requests = usage.requests + 1,
