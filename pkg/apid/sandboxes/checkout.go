@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
@@ -59,7 +60,13 @@ func (h *Handler) Checkout(w http.ResponseWriter, r *http.Request, acct state.Ac
 		body, err := json.Marshal(result)
 		if err == nil {
 			source := api.SandboxJobWorkspaceSource{SandboxID: result.SandboxID, Workdir: result.Workdir}
-			err = h.WorkspaceCaptures.PutIdempotent(ctx, acct.ID, workspaceCheckoutKey(source), http.StatusOK, body)
+			key := workspaceCheckoutKey(source)
+			// Use a fingerprinted receipt so the expiry index also covers it.
+			fingerprint := sha256.Sum256(body)
+			_, err = h.WorkspaceCaptures.ReserveIdempotentRequest(ctx, acct.ID, key, fingerprint[:], time.Minute)
+			if err == nil {
+				err = h.WorkspaceCaptures.PutIdempotent(ctx, acct.ID, key, http.StatusOK, body)
+			}
 		}
 		if err != nil {
 			api.WriteProblem(w, h.problem(acct, "sandbox.checkout.record", err))
@@ -70,7 +77,7 @@ func (h *Handler) Checkout(w http.ResponseWriter, r *http.Request, acct state.Ac
 }
 
 func workspaceCheckoutKey(source api.SandboxJobWorkspaceSource) string {
-	return "sandbox checkout root\n" + source.SandboxID + "\n" + source.Workdir
+	return agentstore.SandboxCheckoutReceiptPrefix + source.SandboxID + "\n" + source.Workdir
 }
 
 func (h *Handler) checkout(ctx context.Context, acct state.Account, id string, req api.SandboxCheckoutRequest, appReadAllowed bool) (api.SandboxCheckout, *api.Problem) {

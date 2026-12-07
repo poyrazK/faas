@@ -29,9 +29,10 @@ type WorkspaceCaptureStore interface {
 }
 
 type workspaceCaptureReceipt struct {
-	Request    api.SandboxJobWorkspaceRerunRequest
-	SnapshotID string
-	AttemptID  string
+	Request         api.SandboxJobWorkspaceRerunRequest
+	SnapshotID      string
+	AttemptID       string
+	StartSnapshotID string
 }
 
 func workspaceCaptureKey(origin, key string) string {
@@ -129,12 +130,14 @@ func (h *Handler) captureJobWorkspace(r *http.Request, acct state.Account, origi
 
 	// Validate and record the attempt before dispatching any write. A new
 	// request can recover the agentd snapshot by its predetermined ID.
-	if err := h.prepareWorkspaceCapture(r.WithContext(ctx), acct, origin, req); err != nil {
+	startSnapshotID, err := h.prepareWorkspaceCapture(r.WithContext(ctx), acct, origin, req)
+	if err != nil {
 		h.releaseWorkspaceCapture(ctx, acct.ID, captureKey)
 		return "", err
 	}
 	attempt := uuid.NewString()
-	receipt := workspaceCaptureReceipt{Request: req, AttemptID: attempt, SnapshotID: sandboxproto.JobArchiveSnapshotID(req.SandboxID, attempt)}
+	receipt := workspaceCaptureReceipt{Request: req, AttemptID: attempt, StartSnapshotID: startSnapshotID,
+		SnapshotID: sandboxproto.JobArchiveSnapshotID(req.SandboxID, attempt)}
 	body, err := json.Marshal(receipt)
 	if err == nil {
 		err = h.WorkspaceCaptures.PutIdempotent(ctx, acct.ID, captureKey, http.StatusAccepted, body)
@@ -153,51 +156,51 @@ func (h *Handler) releaseWorkspaceCapture(ctx context.Context, account, key stri
 	_ = h.WorkspaceCaptures.ReleaseIdempotent(save, account, key)
 }
 
-func (h *Handler) prepareWorkspaceCapture(r *http.Request, acct state.Account, origin string, req api.SandboxJobWorkspaceRerunRequest) error {
+func (h *Handler) prepareWorkspaceCapture(r *http.Request, acct state.Account, origin string, req api.SandboxJobWorkspaceRerunRequest) (string, error) {
 	original, err := h.Jobs.SandboxJob(r.Context(), acct.ID, origin)
-	if err != nil {
-		return err
-	}
-	input, err := workspaceRerunInput(original, req)
-	if err != nil {
-		return err
-	}
-	if prob := h.JobSecrets.bind(r, acct.ID, &input); prob != nil {
-		return prob
-	}
-	_, err = h.workspaceCaptureToken(r.Context(), acct, req.SandboxJobWorkspaceSource)
-	return err
-}
-
-func (h *Handler) workspaceCaptureToken(ctx context.Context, acct state.Account, source api.SandboxJobWorkspaceSource) (string, error) {
-	if h.JobClient == nil {
-		return "", api.ErrCapacity("sandbox jobs cannot access the compute service")
-	}
-	sb, err := h.Store.Sandbox(ctx, acct.ID, source.SandboxID)
 	if err != nil {
 		return "", err
 	}
-	if sb.RequiresAppRead {
-		return "", linkedAppAccessDenied()
+	input, err := workspaceRerunInput(original, req)
+	if err != nil {
+		return "", err
 	}
-	if sb.TenantID != "" {
-		return "", api.ErrSandboxUnsupported("workspace source", "workspace reruns require an account sandbox")
-	}
-	if prob := h.CheckJobSandboxAccess(ctx, acct.ID, sb.ID); prob != nil {
+	if prob := h.JobSecrets.bind(r, acct.ID, &input); prob != nil {
 		return "", prob
 	}
+	_, snapshotID, err := h.workspaceCaptureToken(r.Context(), acct, req.SandboxJobWorkspaceSource)
+	return snapshotID, err
+}
+
+func (h *Handler) workspaceCaptureToken(ctx context.Context, acct state.Account, source api.SandboxJobWorkspaceSource) (token, snapshotID string, err error) {
+	if h.JobClient == nil {
+		return "", "", api.ErrCapacity("sandbox jobs cannot access the compute service")
+	}
+	sb, err := h.Store.Sandbox(ctx, acct.ID, source.SandboxID)
+	if err != nil {
+		return "", "", err
+	}
+	if sb.RequiresAppRead {
+		return "", "", linkedAppAccessDenied()
+	}
+	if sb.TenantID != "" {
+		return "", "", api.ErrSandboxUnsupported("workspace source", "workspace reruns require an account sandbox")
+	}
+	if prob := h.CheckJobSandboxAccess(ctx, acct.ID, sb.ID); prob != nil {
+		return "", "", prob
+	}
 	if sb.CloseRequestedAt != nil || agentstore.SandboxTerminal(sb.State) {
-		return "", agentstore.ErrSandboxNotLive
+		return "", "", agentstore.ErrSandboxNotLive
 	}
 	if sb.State != agentstore.SandboxReady && sb.State != agentstore.SandboxFrozen {
-		return "", api.NewProblem(http.StatusConflict, api.CodeSandboxNotReady, "Sandbox not ready",
+		return "", "", api.NewProblem(http.StatusConflict, api.CodeSandboxNotReady, "Sandbox not ready",
 			"wait for the source sandbox to be ready before capturing its workspace")
 	}
-	token := h.view(acct, sb, true).Token
+	token = h.view(acct, sb, true).Token
 	if token == "" {
-		return "", api.ErrCapacity("could not authorize the sandbox workspace")
+		return "", "", api.ErrCapacity("could not authorize the sandbox workspace")
 	}
-	return token, nil
+	return token, sb.WorkspaceSnapshotID, nil
 }
 
 // SubmitWorkspaceRerun admits a new job using the captured source and the
@@ -263,6 +266,7 @@ func (h *Handler) submitWorkspaceRerun(r *http.Request, acct state.Account, orig
 		return job, agentstore.ErrSandboxJobKeyReused
 	}
 	input.SnapshotID = receipt.SnapshotID
+	input.WorkspaceStartSnapshotID = receipt.StartSnapshotID
 	if original.Request.SnapshotID == "" {
 		input.WorkspaceCheckout, err = h.workspaceCheckout(r.Context(), acct.ID, receipt.Request.SandboxJobWorkspaceSource)
 		if err != nil {

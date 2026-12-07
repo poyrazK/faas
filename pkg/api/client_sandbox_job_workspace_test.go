@@ -20,6 +20,7 @@ func TestRerunSandboxJobFromWorkspaceRetriesTransientPolling(t *testing.T) {
 	const child = "44ea133c-9d7b-4d15-b33a-acfc5ec6ca46"
 	for _, tc := range []struct {
 		name         string
+		busy         bool
 		captureFails bool
 		submitFails  bool
 		captures     int32
@@ -27,6 +28,7 @@ func TestRerunSandboxJobFromWorkspaceRetriesTransientPolling(t *testing.T) {
 	}{
 		{name: "temporary poll failure", captures: 3, submissions: 1},
 		{name: "recorded capture failure", captureFails: true, captures: 2},
+		{name: "busy poll preserves recorded failure", busy: true, captureFails: true, captures: 3},
 		{name: "submission failure", submitFails: true, captures: 3, submissions: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -42,16 +44,21 @@ func TestRerunSandboxJobFromWorkspaceRetriesTransientPolling(t *testing.T) {
 					if polling != (request != 1) {
 						t.Errorf("capture request %d has poll=%t", request, polling)
 					}
+					if tc.busy && request == 2 {
+						api.WriteProblem(w, api.NewProblem(http.StatusServiceUnavailable, api.CodeSandboxWorkspaceCaptureBusy,
+							"Workspace capture unavailable", "cleanup is in progress"))
+						return
+					}
+					if tc.captureFails && request >= 2 {
+						api.WriteProblem(w, api.ErrCapacity("archive write failed").
+							WithHeader(api.SandboxWorkspaceCaptureOutcomeHeader, api.SandboxWorkspaceCaptureOutcomeFailed))
+						return
+					}
 					switch request {
 					case 1:
 						w.WriteHeader(http.StatusAccepted)
 						_ = json.NewEncoder(w).Encode(api.CaptureSandboxJobWorkspaceResponse{Pending: true})
 					case 2:
-						if tc.captureFails {
-							api.WriteProblem(w, api.ErrCapacity("archive write failed").
-								WithHeader(api.SandboxWorkspaceCaptureOutcomeHeader, api.SandboxWorkspaceCaptureOutcomeFailed))
-							return
-						}
 						http.Error(w, "proxy temporarily unavailable", http.StatusServiceUnavailable)
 					default:
 						_ = json.NewEncoder(w).Encode(api.CaptureSandboxJobWorkspaceResponse{SnapshotID: snapshot})

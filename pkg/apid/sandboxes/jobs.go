@@ -74,6 +74,47 @@ func (h *Handler) CreateJob(w http.ResponseWriter, r *http.Request, acct state.A
 	httpkit.WriteJSON(w, http.StatusAccepted, job.View())
 }
 
+// ReplayJobLocalSource recovers a submission without requiring its old
+// snapshot to exist or admitting work for a missing key.
+func (h *Handler) ReplayJobLocalSource(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if !h.jobStoreAvailable(w) || !h.configured(w) {
+		return
+	}
+	key, ok := sandboxJobKey(w, r)
+	if !ok {
+		return
+	}
+	var req api.SandboxJobLocalSourceReplayRequest
+	if !httpkit.DecodeJSONLimit(w, r, &req, requestMaxBytes) {
+		return
+	}
+	if req.SourceBytes <= 0 || !validSandboxSourceDigest(req.SourceSHA256) {
+		api.WriteProblem(w, api.ErrValidation("give positive archive bytes and a lowercase SHA-256"))
+		return
+	}
+	if req.SnapshotID != "" || req.SandboxCheckoutRequest != (api.SandboxCheckoutRequest{}) {
+		api.WriteProblem(w, api.ErrValidation("local source replay requires only the archive bytes and digest"))
+		return
+	}
+	if prob := req.ValidateCommand(); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	job, err := h.Jobs.SandboxJobByKey(r.Context(), acct.ID, key)
+	if err != nil {
+		h.writeJob(w, acct, job, err, http.StatusOK)
+		return
+	}
+	snapshot := job.Request.SourceSnapshot
+	req.SnapshotID = job.Request.SnapshotID
+	if snapshot == nil || snapshot.SandboxID != "" || snapshot.Bytes != req.SourceBytes || snapshot.SHA256 != req.SourceSHA256 ||
+		!job.SameRequest(agentstore.SandboxJobInput{CreateSandboxJobRequest: req.CreateSandboxJobRequest}) {
+		api.WriteProblem(w, sandboxJobKeyReused())
+		return
+	}
+	httpkit.WriteJSON(w, http.StatusOK, job.View())
+}
+
 func (h *Handler) admitJob(r *http.Request, acct state.Account, key string, req agentstore.SandboxJobInput) (agentstore.SandboxJob, error) {
 	admission, _, err := h.prepareJob(r, acct, &req, 0)
 	if err != nil {

@@ -486,3 +486,50 @@ func TestSandboxJobCancellationWinsBeforeCompletionCheckpoint(t *testing.T) {
 		t.Fatalf("job = %+v, %v", job, err)
 	}
 }
+
+func TestSandboxJobReplaysLocalSourceAfterSnapshotDeletion(t *testing.T) {
+	f := newFixture(t)
+	const sourceID = "954cf12d-9fca-43c7-9a30-edfa55af9177"
+	const key = "local-source-retry"
+	const oldDigest = "fb7a74e31893067c0b49a40d3fe2d716482eefe685be91e2a7da95f359906e15"
+	command := api.CreateSandboxJobRequest{Command: []string{"cat", "file.txt"}}
+	prior := agentstore.SandboxJob{ID: jobID, AccountID: account, State: api.SandboxJobSucceeded,
+		Request: agentstore.SandboxJobInput{CreateSandboxJobRequest: command,
+			SourceSnapshot: &api.SandboxSnapshot{ID: sourceID, Bytes: 32, SHA256: oldDigest, State: "ready"}}}
+	prior.Request.SnapshotID = sourceID
+	f.h.Jobs = &sandboxJobFixtureStore{sessions: f.store, key: key, job: prior}
+	replay := func(replayKey string, request api.SandboxJobLocalSourceReplayRequest) *httptest.ResponseRecorder {
+		t.Helper()
+		body, err := json.Marshal(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest(http.MethodPost, "/v1/sandbox-jobs/replay-local-source", bytes.NewReader(body))
+		r.Header.Set("Idempotency-Key", replayKey)
+		w := httptest.NewRecorder()
+		f.h.ReplayJobLocalSource(w, r, pro())
+		return w
+	}
+	request := api.SandboxJobLocalSourceReplayRequest{CreateSandboxJobRequest: command, SourceSHA256: oldDigest, SourceBytes: 32}
+	w := replay(key, request)
+	var job api.SandboxJob
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &job) != nil || job.ID != prior.ID ||
+		job.SourceSnapshot == nil || job.SourceSnapshot.ID != sourceID {
+		t.Fatalf("replayed job = %d %s", w.Code, w.Body)
+	}
+	if w = replay("unknown-key", request); w.Code != http.StatusNotFound {
+		t.Fatalf("unused key = %d %s", w.Code, w.Body)
+	}
+	request.SourceBytes++
+	if w = replay(key, request); w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("changed archive = %d %s", w.Code, w.Body)
+	}
+	request.SourceBytes--
+	request.Command = []string{"ls"}
+	if w = replay(key, request); w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("changed command = %d %s", w.Code, w.Body)
+	}
+	if len(f.store.sessions) != 0 {
+		t.Fatal("local source replay admitted a new session")
+	}
+}

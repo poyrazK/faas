@@ -114,7 +114,7 @@ func (h *Handler) advanceWorkspaceCapture(ctx context.Context, acct state.Accoun
 		}
 		return "", h.checkPendingWorkspaceCapture(ctx, snap, dispatch)
 	}
-	token, err := h.workspaceCaptureToken(ctx, acct, receipt.Request.SandboxJobWorkspaceSource)
+	token, _, err := h.workspaceCaptureToken(ctx, acct, receipt.Request.SandboxJobWorkspaceSource)
 	if err != nil {
 		h.releaseWorkspaceCapture(ctx, acct.ID, dispatchKey)
 		return "", err

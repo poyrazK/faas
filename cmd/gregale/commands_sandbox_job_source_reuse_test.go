@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
@@ -189,5 +190,69 @@ func TestSandboxJobCLIReusesUnchangedSourceBeforeUpload(t *testing.T) {
 	defer mu.Unlock()
 	if !slices.Equal(uploaded, []string{"original\n", "edited\n", "edited\n"}) {
 		t.Fatalf("uploaded source contents = %q", uploaded)
+	}
+}
+
+func TestSandboxJobCLIRecoversLocalSourceWithoutReplacementUpload(t *testing.T) {
+	const sourceID = "f78dd533-0cc1-458e-9322-504aff526833"
+	const jobID = "0326dea6-1032-45f2-873f-844ba187247f"
+	const key = "local-retry"
+	source := t.TempDir()
+	if err := os.WriteFile(filepath.Join(source, "message.txt"), []byte("same source\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var archive bytes.Buffer
+	if err := workspacearchive.CreateSource(t.Context(), &archive, source, 1<<20, 10); err != nil {
+		t.Fatal(err)
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256(archive.Bytes()))
+	prior := api.SandboxSnapshot{ID: sourceID, State: "ready", SHA256: digest, Bytes: int64(archive.Len())}
+	for _, race := range []bool{false, true} {
+		name := "already admitted"
+		if race {
+			name = "admitted during retry"
+		}
+		t.Run(name, func(t *testing.T) {
+			var replays atomic.Int32
+			stdout, stderr := commandSandboxCLI(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v1/sandbox-jobs/replay-local-source":
+					if r.Method != http.MethodPost || r.Header.Get("Idempotency-Key") != key {
+						t.Errorf("unexpected replay request %s %s", r.Method, r.URL.Path)
+					}
+					var req api.SandboxJobLocalSourceReplayRequest
+					if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.SnapshotID != "" ||
+						req.SourceSHA256 != digest || req.SourceBytes != prior.Bytes || !slices.Equal(req.Command, []string{"cat", "message.txt"}) {
+						t.Errorf("local source replay = %+v, %v", req, err)
+					}
+					if replays.Add(1) == 1 && race {
+						http.NotFound(w, r)
+						return
+					}
+					_ = json.NewEncoder(w).Encode(api.SandboxJob{ID: jobID, State: api.SandboxJobSucceeded, SourceSnapshot: &prior})
+				case "/v1/sandbox-snapshots/source/lookup":
+					if !race {
+						t.Error("a recovered job still looked up a snapshot")
+					}
+					replacement := prior
+					replacement.ID = uuid.NewString()
+					_ = json.NewEncoder(w).Encode(replacement)
+				case "/v1/sandbox-jobs":
+					if !race {
+						t.Error("a recovered job still submitted a job")
+					}
+					api.WriteProblem(w, api.NewProblem(http.StatusUnprocessableEntity, api.CodeIdempotencyKeyReused,
+						"Idempotency-Key reused", "a previous admission committed"))
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					http.NotFound(w, r)
+				}
+			})
+			args := []string{"--json", "sandbox", "job", "run", "--source", source, "--key", key, "--detach", "--", "cat", "message.txt"}
+			var job api.SandboxJob
+			if code := main.Run(args); code != 0 || json.Unmarshal(stdout.Bytes(), &job) != nil || job.ID != jobID {
+				t.Fatalf("local source replay exited %d, output %s %s", code, stdout, stderr)
+			}
+		})
 	}
 }

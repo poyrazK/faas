@@ -234,3 +234,29 @@ func TestSandboxJobWorkspaceRerunBindsReplayToCapturedSource(t *testing.T) {
 		t.Fatalf("a different secret choice reused the original key: %v", err)
 	}
 }
+
+func TestSandboxJobPruneExpiresCheckoutReceipts(t *testing.T) {
+	pool, store := agentdFixture(t)
+	ctx := t.Context()
+	const expired = agents.SandboxCheckoutReceiptPrefix + "expired"
+	const live = agents.SandboxCheckoutReceiptPrefix + "live"
+	const unrelated = "unrelated expired receipt"
+	if _, err := pool.Exec(ctx, `INSERT INTO idempotency_keys (account_id, key, response_status, response_body, created_at, request_digest)
+		VALUES ($1, $2, 200, ''::bytea, now() - interval '25 hours', decode(repeat('00', 32), 'hex')),
+		       ($1, $3, 200, ''::bytea, now() - interval '23 hours', decode(repeat('00', 32), 'hex')),
+		       ($1, $4, 200, ''::bytea, now() - interval '25 hours', decode(repeat('00', 32), 'hex'))`,
+		account, expired, live, unrelated); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PruneSandboxJobs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var expiredCount, keptCount int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE key = $2), count(*) FILTER (WHERE key IN ($3, $4))
+		FROM idempotency_keys WHERE account_id = $1`, account, expired, live, unrelated).Scan(&expiredCount, &keptCount); err != nil {
+		t.Fatal(err)
+	}
+	if expiredCount != 0 || keptCount != 2 {
+		t.Fatalf("after prune: %d expired checkout receipts, %d current or unrelated receipts", expiredCount, keptCount)
+	}
+}

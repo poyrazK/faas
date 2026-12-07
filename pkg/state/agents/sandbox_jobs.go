@@ -46,14 +46,15 @@ type SandboxJobProgress struct {
 // idempotency key to the original job even when both requests pin the same SHA.
 type SandboxJobInput struct {
 	api.CreateSandboxJobRequest
-	SecretBindings    []api.SandboxJobSecretBinding  `json:"secret_bindings,omitempty"`
-	EffectiveNetwork  *api.SandboxNetwork            `json:"effective_network,omitempty"`
-	TemplateID        string                         `json:"template_id,omitempty"`
-	TemplateBuild     *SandboxJobTemplateBuild       `json:"template_build,omitempty"`
-	RerunOf           string                         `json:"rerun_of,omitempty"`
-	WorkspaceSource   *api.SandboxJobWorkspaceSource `json:"workspace_source,omitempty"`
-	WorkspaceCheckout *api.SandboxCheckout           `json:"workspace_checkout,omitempty"`
-	SourceSnapshot    *api.SandboxSnapshot           `json:"source_snapshot,omitempty"`
+	SecretBindings           []api.SandboxJobSecretBinding  `json:"secret_bindings,omitempty"`
+	EffectiveNetwork         *api.SandboxNetwork            `json:"effective_network,omitempty"`
+	TemplateID               string                         `json:"template_id,omitempty"`
+	TemplateBuild            *SandboxJobTemplateBuild       `json:"template_build,omitempty"`
+	RerunOf                  string                         `json:"rerun_of,omitempty"`
+	WorkspaceStartSnapshotID string                         `json:"workspace_start_snapshot_id,omitempty"`
+	WorkspaceSource          *api.SandboxJobWorkspaceSource `json:"workspace_source,omitempty"`
+	WorkspaceCheckout        *api.SandboxCheckout           `json:"workspace_checkout,omitempty"`
+	SourceSnapshot           *api.SandboxSnapshot           `json:"source_snapshot,omitempty"`
 }
 
 type SandboxJob struct {
@@ -292,4 +293,13 @@ func (s *Store) ReleaseSandboxJob(ctx context.Context, id, token, archiveID stri
 	return err
 }
 
-func (s *Store) PruneSandboxJobs(ctx context.Context) error { return s.q.PruneSandboxJobs(ctx, s.pool) }
+// SandboxCheckoutReceiptPrefix identifies short-lived checkout provenance
+// in the shared idempotency table.
+const SandboxCheckoutReceiptPrefix = "sandbox checkout root\n"
+
+func (s *Store) PruneSandboxJobs(ctx context.Context) error {
+	return errors.Join(
+		s.q.PruneSandboxJobs(ctx, s.pool),
+		s.q.PruneSandboxCheckoutReceipts(ctx, s.pool, SandboxCheckoutReceiptPrefix),
+	)
+}

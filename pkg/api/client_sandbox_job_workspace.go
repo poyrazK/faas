@@ -113,7 +113,7 @@ func (c *Client) RerunSandboxJobFromWorkspace(ctx context.Context, id, key strin
 			delay = max(delay, RetryAfterAt(err, now).Sub(now))
 			switch {
 			case problem != nil && problem.Problem.Code == CodeSandboxWorkspaceCaptureBusy:
-				poll, transientFailures = false, 0
+				transientFailures = 0
 			case poll && transientFailures < 2 && delay <= maxReadRetryDelay && TransientReadError(err):
 				transientFailures++
 			default:

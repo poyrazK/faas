@@ -3918,6 +3918,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/sandbox-job-secrets/{project}/{environment}/{key}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).RevokeJobSecret))))))
 	mux.HandleFunc("POST /v1/sandbox-jobs/check", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).CheckJob))))))
 	mux.HandleFunc("POST /v1/sandbox-jobs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).CreateJob))))))
+	mux.HandleFunc("POST /v1/sandbox-jobs/replay-local-source", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).ReplayJobLocalSource))))))
 	mux.HandleFunc("GET /v1/sandbox-jobs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).ListJobs))))))
 	mux.HandleFunc("POST /v1/sandbox-jobs/{id}/rerun", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).RerunJob))))))
 	mux.HandleFunc("POST /v1/sandbox-jobs/{id}/workspace-source", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).CaptureJobWorkspace))))))

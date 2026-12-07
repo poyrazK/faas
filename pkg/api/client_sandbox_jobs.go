@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"net/http"
 	"net/url"
@@ -231,6 +232,25 @@ func (c *Client) CreateSandboxJob(ctx context.Context, key string, request Creat
 	var job SandboxJob
 	err := c.doWithIdempotencyKey(ctx, http.MethodPost, "/v1/sandbox-jobs", request, &job, key)
 	return job, err
+}
+
+// SandboxJobLocalSourceReplayRequest describes an earlier local submission
+// using the staged archive's identity, which survives snapshot replacement.
+type SandboxJobLocalSourceReplayRequest struct {
+	CreateSandboxJobRequest
+	SourceBytes  int64  `json:"source_bytes"`
+	SourceSHA256 string `json:"source_sha256"`
+}
+
+// RecoverSandboxJobFromLocalSource replays an existing submission by key
+// and local archive contents. A missing job or older API returns found=false.
+func (c *Client) RecoverSandboxJobFromLocalSource(ctx context.Context, key string, request SandboxJobLocalSourceReplayRequest) (job SandboxJob, found bool, err error) {
+	err = c.doWithIdempotencyKey(ctx, http.MethodPost, "/v1/sandbox-jobs/replay-local-source", request, &job, key)
+	var problem *APIError
+	if errors.As(err, &problem) && (problem.Problem.Status == http.StatusNotFound || problem.Problem.Status == http.StatusMethodNotAllowed) {
+		return SandboxJob{}, false, nil
+	}
+	return job, err == nil, err
 }
 
 func (c *Client) ListSandboxJobs(ctx context.Context, p SandboxJobListParams) (SandboxJobList, error) {

@@ -75,7 +75,9 @@ func TestSandboxJobPatchReadsPinnedSources(t *testing.T) {
 			child := agentstore.SandboxJob{ID: childID, AccountID: account, State: api.SandboxJobSucceeded}
 			child.Request.RerunOf = parent.ID
 			workdir := "/workspace"
-			if !snapshotBase {
+			if snapshotBase {
+				child.Request.WorkspaceStartSnapshotID = baseID
+			} else {
 				workdir = "/workspace/checkout-debug/repo-wrapper"
 				child.Request.WorkspaceCheckout = &api.SandboxCheckout{SandboxID: sourceSession, Workdir: workdir,
 					Repository: "octocat/private", CommitSHA: checkoutSHA}
@@ -116,7 +118,24 @@ func TestSandboxJobPatchReadsPinnedSources(t *testing.T) {
 				t.Fatalf("nested capture result = %d %s", w.Code, w.Body)
 			}
 			child.Request.WorkspaceSource.Workdir = workdir
-			if !snapshotBase {
+			if snapshotBase {
+				jobs.job.Request.WorkspaceStartSnapshotID = editedID
+				w = get()
+				if w.Code != http.StatusConflict {
+					t.Fatalf("unrelated snapshot baseline = %d %s", w.Code, w.Body)
+				}
+				jobs.job.Request.WorkspaceStartSnapshotID = ""
+				w = get()
+				if w.Code != http.StatusConflict {
+					t.Fatalf("unknown starting snapshot = %d %s", w.Code, w.Body)
+				}
+				f.store.sessions = []agentstore.Sandbox{{ID: sourceSession, AccountID: account, WorkspaceSnapshotID: baseID}}
+				w = get()
+				if w.Code != http.StatusOK {
+					t.Fatalf("older capture with known session = %d %s", w.Code, w.Body)
+				}
+				jobs.job.Request.WorkspaceStartSnapshotID = baseID
+			} else {
 				jobs.job.Request.WorkspaceCheckout = nil
 				w = get()
 				if w.Code != http.StatusConflict || fetches != 1 {

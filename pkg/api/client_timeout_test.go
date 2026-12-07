@@ -328,6 +328,38 @@ func TestSandboxArchiveResumesAfterTruncatedBody(t *testing.T) {
 	}
 }
 
+func TestSandboxArchiveRetriesBeforeFirstByte(t *testing.T) {
+	const path = "/v1/sandbox-snapshots/snapshot/archive"
+	const full = "archive"
+	client := api.NewClient("https://example.test", "account-token")
+	var calls int
+	client.WrapTransport(func(http.RoundTripper) http.RoundTripper {
+		return timeoutRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls++
+			if r.URL.Path != path || r.Header.Get("Range") != "" || r.Header.Get("Authorization") != "" {
+				t.Errorf("unexpected request %s %v", r.URL.Path, r.Header)
+			}
+			payload := ""
+			if calls > 1 {
+				payload = full
+			}
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Accept-Ranges": {"bytes"}},
+				Body: io.NopCloser(strings.NewReader(payload)), ContentLength: int64(len(full))}, nil
+		})
+	})
+	link := api.SandboxArchiveLink{SnapshotID: "snapshot", URL: path + "?" + api.SandboxFileLinkTokenParam + "=fixture",
+		Bytes: int64(len(full))}
+	body, err := client.OpenSandboxArchive(t.Context(), link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer body.Close()
+	got, err := io.ReadAll(body)
+	if err != nil || string(got) != full || calls != 2 {
+		t.Fatalf("retried body = %q, %v, %d requests", got, err, calls)
+	}
+}
+
 func TestSandboxArchiveResumeBudgetTracksProgress(t *testing.T) {
 	const path = "/v1/sandbox-snapshots/snapshot/archive"
 	const size int64 = 256 << 20

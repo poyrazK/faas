@@ -61,7 +61,11 @@ func (h *Handler) jobPatch(r *http.Request, acct state.Account, id string, previ
 		return out, api.NewProblem(http.StatusConflict, "sandbox_job_patch_base_unavailable", "Baseline commit unavailable",
 			"the parent job has no recorded repository commit")
 	}
-	if !jobPatchRootsMatch(parent, edited.Request) {
+	rootsMatch, err := h.jobPatchRootsMatch(ctx, acct.ID, parent, edited.Request)
+	if err != nil {
+		return out, err
+	}
+	if !rootsMatch {
 		return out, api.NewProblem(http.StatusConflict, "sandbox_job_patch_root_mismatch", "Patch source root unavailable",
 			"capture the full source directory returned by a new sandbox job debug session, then export the patch from that rerun")
 	}
@@ -83,14 +87,27 @@ func (h *Handler) jobPatch(r *http.Request, acct state.Account, id string, previ
 	return out, nil
 }
 
-func jobPatchRootsMatch(parent agentstore.SandboxJob, edited agentstore.SandboxJobInput) bool {
+func (h *Handler) jobPatchRootsMatch(ctx context.Context, account string, parent agentstore.SandboxJob, edited agentstore.SandboxJobInput) (bool, error) {
 	source := edited.WorkspaceSource
 	if parent.Request.SnapshotID != "" {
-		return source.Workdir == "/workspace"
+		if source.Workdir != "/workspace" {
+			return false, nil
+		}
+		startSnapshotID := edited.WorkspaceStartSnapshotID
+		if startSnapshotID == "" {
+			// Older captures can use the session's immutable starting snapshot
+			// while the session receipt is still available.
+			session, err := h.Store.Sandbox(ctx, account, source.SandboxID)
+			if err != nil && !errors.Is(err, agentstore.ErrNotFound) {
+				return false, err
+			}
+			startSnapshotID = session.WorkspaceSnapshotID
+		}
+		return startSnapshotID == parent.Request.SnapshotID, nil
 	}
 	base := parent.Progress.Checkout
 	if base == nil {
-		return false
+		return false, nil
 	}
 	checkout := edited.WorkspaceCheckout
 	if checkout == nil {
@@ -98,7 +115,7 @@ func jobPatchRootsMatch(parent agentstore.SandboxJob, edited agentstore.SandboxJ
 		checkout = base
 	}
 	return checkout.SandboxID == source.SandboxID && checkout.Workdir == source.Workdir &&
-		checkout.CommitSHA == base.CommitSHA && strings.EqualFold(checkout.Repository, base.Repository)
+		checkout.CommitSHA == base.CommitSHA && strings.EqualFold(checkout.Repository, base.Repository), nil
 }
 
 func (h *Handler) readJobPatchBase(r *http.Request, acct state.Account, job agentstore.SandboxJob) (sandboxpatch.Tree, string, error) {

@@ -774,7 +774,8 @@ already dispatched command. If you provision a credential again after revoking
 it, submit a new job to grant the new binding.
 
 Reuse the same key and request to recover
-the same job. Use `gregale_get_sandbox_job` and `gregale_read_sandbox_job_logs`
+the same job. For a CLI job submitted from a local directory, the same key and
+archive contents recover its receipt after the uploaded snapshot expires. Use `gregale_get_sandbox_job` and `gregale_read_sandbox_job_logs`
 to read its current state and retained output. Use `gregale_wait_sandbox_job`
 to wait by job ID for up to `wait_seconds` (1 to 45 seconds, default 20).
 It returns the job receipt with `done: true` for a terminal result, or the
@@ -863,8 +864,9 @@ quota and retention.
 Run `gregale sandbox job patch $RERUN_ID --out fix.patch` to export the edited
 source changes against the parent job's recorded commit or workspace snapshot.
 Capture the full directory returned by `gregale sandbox job debug` to export a
-patch. For a snapshot baseline that directory is `/workspace`. For a repository
-baseline Gregale verifies the checkout directory and pinned commit.
+patch. For a snapshot baseline, capture `/workspace` from a session that started
+with the parent's source snapshot. For a repository baseline Gregale verifies
+the checkout directory and pinned commit.
 The command writes a new file for a complete patch. Review it and run
 `git apply --check fix.patch` in a checkout of the baseline before applying it.
 Binary changes, changed symlinks, and text files over 256 KiB are reported

@@ -142,6 +142,7 @@ func cmdSandboxJobRun(args []string) int {
 	} else if prob := req.Validate(); prob != nil {
 		return printErr("Invalid sandbox job", prob)
 	}
+	recoverLocalSubmission := *key != ""
 	if !*check && *key == "" {
 		*key = uuid.NewString()
 	}
@@ -171,7 +172,7 @@ func cmdSandboxJobRun(args []string) int {
 	}
 	var job api.SandboxJob
 	if *source != "" {
-		job, err = submitSandboxJobWithLocalSource(ctx, client, *source, *key, req)
+		job, err = submitSandboxJobWithLocalSource(ctx, client, *source, *key, req, recoverLocalSubmission)
 		var sourceErr sandboxSourcePreparationError
 		if errors.As(err, &sourceErr) {
 			return printErr("Could not prepare the local sandbox source", sourceErr)

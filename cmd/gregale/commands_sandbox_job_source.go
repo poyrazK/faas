@@ -19,7 +19,7 @@ type sandboxSourcePreparationError struct{ error }
 
 func (e sandboxSourcePreparationError) Unwrap() error { return e.error }
 
-func submitSandboxJobWithLocalSource(ctx context.Context, client *Client, directory, key string, request api.CreateSandboxJobRequest) (api.SandboxJob, error) {
+func submitSandboxJobWithLocalSource(ctx context.Context, client *Client, directory, key string, request api.CreateSandboxJobRequest, recoverSubmission bool) (api.SandboxJob, error) {
 	file, err := os.CreateTemp("", "gregale-sandbox-source-*")
 	if err != nil {
 		return api.SandboxJob{}, sandboxSourcePreparationError{err}
@@ -33,6 +33,27 @@ func submitSandboxJobWithLocalSource(ctx context.Context, client *Client, direct
 		return api.SandboxJob{}, sandboxSourcePreparationError{err}
 	}
 	digest := hex.EncodeToString(hash.Sum(nil))
+	replay := api.SandboxJobLocalSourceReplayRequest{
+		CreateSandboxJobRequest: request, SourceBytes: size, SourceSHA256: digest,
+	}
+	recover := func() (api.SandboxJob, bool, error) {
+		job, found, err := client.RecoverSandboxJobFromLocalSource(ctx, key, replay)
+		if !found {
+			return job, false, err
+		}
+		if job.SourceSnapshot == nil {
+			return api.SandboxJob{}, false, errors.New("the recovered job did not include a source snapshot")
+		}
+		if err := verifySandboxJobSource(*job.SourceSnapshot, size, digest); err != nil {
+			return api.SandboxJob{}, false, err
+		}
+		return job, true, nil
+	}
+	if recoverSubmission {
+		if job, found, err := recover(); found || err != nil {
+			return job, err
+		}
+	}
 	upload := func() (api.SandboxSnapshot, error) {
 		if _, err := file.Seek(0, io.SeekStart); err != nil {
 			return api.SandboxSnapshot{}, err
@@ -68,6 +89,12 @@ func submitSandboxJobWithLocalSource(ctx context.Context, client *Client, direct
 		reused = false
 		request.SnapshotID = snapshot.ID
 		job, err = client.CreateSandboxJob(ctx, key, request)
+	}
+	if recoverSubmission && errors.As(err, &problem) && problem.Problem.Code == api.CodeIdempotencyKeyReused {
+		// Admission can finish after the initial recovery request.
+		if recovered, found, recoverErr := recover(); found || recoverErr != nil {
+			return recovered, recoverErr
+		}
 	}
 	if reused {
 		fmt.Fprintf(osStderr, "Reusing source snapshot %s\n", snapshot.ID)

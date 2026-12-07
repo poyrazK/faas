@@ -35,6 +35,7 @@ func TestSandboxJobWorkspaceRerunCapturesEditsAndReusesChild(t *testing.T) {
 	f.h.WorkspaceCaptures = captureStore
 	origin, key := jobID, "edited-rerun"
 	const sandboxID = "948972fe-b234-4374-9202-efa222e91fc2"
+	const startingSnapshotID = "4144e4ac-a7a2-4fe9-ade2-5db14104186a"
 	var snapshotID string
 	const templateID = "28c9f53f-cdaf-4f39-bdf7-1c2ac137b58d"
 	const buildID = "b8d15bc4-3a49-41be-b657-75cab9a13429"
@@ -57,7 +58,7 @@ func TestSandboxJobWorkspaceRerunCapturesEditsAndReusesChild(t *testing.T) {
 	}
 	f.h.Files = local
 	f.store.sessions = []agentstore.Sandbox{{
-		ID: sandboxID, AccountID: account, Kind: api.SandboxKindEphemeral,
+		ID: sandboxID, AccountID: account, Kind: api.SandboxKindEphemeral, WorkspaceSnapshotID: startingSnapshotID,
 		State: agentstore.SandboxReady, ExpiresAt: f.now.Add(time.Hour),
 	}}
 	repo := checkoutTarball(t, "project/edited.txt")
@@ -234,6 +235,7 @@ func TestSandboxJobWorkspaceRerunCapturesEditsAndReusesChild(t *testing.T) {
 		stored.Request.Artifact != original.Request.Artifact || stored.Request.TimeoutSeconds != 45 ||
 		stored.Request.WorkspaceSource == nil || *stored.Request.WorkspaceSource != choice.SandboxJobWorkspaceSource ||
 		stored.Request.WorkspaceCheckout == nil || *stored.Request.WorkspaceCheckout != checkout ||
+		stored.Request.WorkspaceStartSnapshotID != startingSnapshotID ||
 		stored.Request.EffectiveNetwork.Mode != api.SandboxNetworkNone {
 		t.Fatalf("edited job inputs = %+v, %v", stored.Request, err)
 	}

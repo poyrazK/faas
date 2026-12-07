@@ -160,7 +160,7 @@ func (r *sandboxArchiveReader) Read(p []byte) (int, error) {
 		// The response body can report a transport-specific read error,
 		// including a stream reset. Resume only the remaining bytes, with
 		// the original receipt and the same bounded retry policy.
-		if err == nil || r.retries == 0 || r.offset == 0 || r.offset >= r.link.Bytes || r.ctx.Err() != nil {
+		if err == nil || r.retries == 0 || r.offset >= r.link.Bytes || r.ctx.Err() != nil {
 			return n, err
 		}
 		if resumeErr := r.resume(body); resumeErr != nil {
@@ -235,10 +235,11 @@ func (r *sandboxArchiveReader) openRemaining() error {
 		}
 		r.link = link
 	}
-	body, err := r.client.OpenSandboxArchiveFrom(r.ctx, r.link, r.offset)
+	response, err := r.client.openSandboxArchive(r.ctx, r.link, r.offset)
 	if err != nil {
 		return err
 	}
+	body := response.Body
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.body == nil {

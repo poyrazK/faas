@@ -2197,6 +2197,18 @@ DELETE FROM sandbox_jobs WHERE id IN (
     ORDER BY j.expires_at LIMIT 100
 );
 
+-- name: PruneSandboxCheckoutReceipts :exec
+-- Fingerprinted receipts use idempotency_keys_publish_receipts_created_at_idx.
+WITH expired AS (
+    SELECT account_id, key FROM idempotency_keys
+     WHERE request_digest IS NOT NULL
+       AND created_at <= now() - interval '24 hours'
+       AND key LIKE (sqlc.arg(key_prefix)::text || '%')
+     ORDER BY created_at LIMIT 100 FOR UPDATE SKIP LOCKED
+)
+DELETE FROM idempotency_keys AS receipt USING expired
+ WHERE receipt.account_id = expired.account_id AND receipt.key = expired.key;
+
 -- name: ListSandboxJobHistory :many
 SELECT j.id, j.sandbox_id, j.state, j.cancel_requested, j.created_at, j.updated_at, j.expires_at,
        (j.request - 'command')::jsonb AS request,
