@@ -41,6 +41,71 @@ type AgentEgressGateway struct {
 	// traffic directly. The gateway needs a release with agentproxyd
 	// installed before this is turned on.
 	Proxy bool `yaml:"proxy,omitempty"`
+	// Node places the gateway on this compute host itself, in a network
+	// namespace reached over a local WireGuard underlay
+	// (ADR-20261117185346 amendment 2026-12-06), in place of Endpoint,
+	// PublicKey, SSHHost and Addresses: its keys are minted on the node and
+	// its traffic leaves from the node's own address. Only this host is an
+	// agent egress client. Replacing it with those fields later moves the
+	// gateway to a dedicated host with no other change.
+	Node string `yaml:"node,omitempty"`
+	// PerNode places a gateway like Node on every compute host, each in its
+	// own namespace, serving its own slice and leaving from its own address
+	// (ADR-20261117185346 amendment 2026-12-06, N5): apps and sandbox
+	// sessions share compute nodes, so every node is a pool node. It and
+	// Node exclude each other.
+	PerNode bool `yaml:"per_node,omitempty"`
+}
+
+// AgentNodeGatewayNetwork holds a node-placed gateway's two local links
+// (ADR-20261117185346 amendment 2026-12-06): the WireGuard underlay, host
+// .1 and namespace .2, and the namespace's uplink, host .5 and namespace .6.
+var AgentNodeGatewayNetwork = netip.MustParsePrefix("10.79.255.0/29")
+
+// AgentNodeGatewayListenPort is a node-placed gateway's WireGuard port on
+// its underlay address.
+const AgentNodeGatewayListenPort = 51821
+
+// AgentNodeGatewayLinks are a node-placed gateway's link addresses: the
+// underlay's host and namespace ends, and the uplink's.
+func AgentNodeGatewayLinks() (underlayHost, underlayGateway, uplinkHost, uplinkGateway netip.Addr) {
+	a := AgentNodeGatewayNetwork.Addr()
+	underlayHost = a.Next()
+	underlayGateway = underlayHost.Next()
+	uplinkHost = underlayGateway.Next().Next().Next()
+	uplinkGateway = uplinkHost.Next()
+	return underlayHost, underlayGateway, uplinkHost, uplinkGateway
+}
+
+// NodePlaced reports whether the gateway runs on a compute host itself.
+func (g *AgentEgressGateway) NodePlaced() bool { return g != nil && (g.Node != "" || g.PerNode) }
+
+// PlacedOn reports whether a node-placed gateway runs on the compute host
+// known by any of names: every host with PerNode, the named one with Node.
+func (g *AgentEgressGateway) PlacedOn(names ...string) bool {
+	if !g.NodePlaced() {
+		return false
+	}
+	if g.PerNode {
+		return true
+	}
+	for _, n := range names {
+		if n == g.Node {
+			return true
+		}
+	}
+	return false
+}
+
+// ClientEndpoint is the WireGuard endpoint the compute hosts dial: the
+// manifest's for a gateway host, the namespace's underlay address for a
+// node-placed one.
+func (g *AgentEgressGateway) ClientEndpoint() string {
+	if g.NodePlaced() {
+		_, gw, _, _ := AgentNodeGatewayLinks()
+		return netip.AddrPortFrom(gw, AgentNodeGatewayListenPort).String()
+	}
+	return g.Endpoint
 }
 
 // AgentProxyRegistrationPort is agentproxyd's registration listener on the
@@ -130,6 +195,9 @@ func (g *AgentEgressGateway) validate(overlayCIDR string, tenant *TenantEgressGa
 	if g == nil {
 		return nil
 	}
+	if g.NodePlaced() {
+		return append(g.validateNode(overlayCIDR, tenant), g.validateTunnel(overlayCIDR, tenant)...)
+	}
 	var errs Errors
 	add := func(field, msg string) { errs = append(errs, Error{"egress.agent_gateway." + field, msg}) }
 	host, port, err := net.SplitHostPort(g.Endpoint)
@@ -162,6 +230,42 @@ func (g *AgentEgressGateway) validate(overlayCIDR string, tenant *TenantEgressGa
 			add(fmt.Sprintf("addresses[%d]", i), fmt.Sprintf("%q is listed twice", raw))
 		}
 		seen[a] = true
+	}
+	return errs
+}
+
+// validateNode checks a node-placed gateway: none of a gateway host's
+// fields, a node name that takes a slice of the tunnel, and local links that
+// overlap neither the tunnels nor the overlay.
+func (g *AgentEgressGateway) validateNode(overlayCIDR string, tenant *TenantEgressGateway) Errors {
+	var errs Errors
+	add := func(field, msg string) { errs = append(errs, Error{"egress.agent_gateway." + field, msg}) }
+	for _, f := range []struct {
+		name string
+		set  bool
+	}{{"endpoint", g.Endpoint != ""}, {"public_key", g.PublicKey != ""}, {"ssh_host", g.SSHHost != ""}, {"addresses", len(g.Addresses) > 0}} {
+		if f.set {
+			add(f.name, "must be empty when node places the gateway on a compute host; its keys are minted there and its traffic leaves from the node's address")
+		}
+	}
+	if g.Node != "" && g.PerNode {
+		add("per_node", "node and per_node exclude each other: name one host, or place a gateway on every compute host")
+	}
+	// With per_node every compute host's slice is checked as its vars are
+	// rendered.
+	if g.Node != "" {
+		if _, _, err := AgentNodeSlice(g.TunnelCIDR, g.Prefix(), g.Node); err != nil {
+			add("node", err.Error())
+		}
+	}
+	others := []string{g.TunnelCIDR, overlayCIDR, tenantBridgeCIDR.String()}
+	if tenant != nil {
+		others = append(others, tenant.TunnelCIDR)
+	}
+	for _, raw := range others {
+		if p, err := netip.ParsePrefix(raw); err == nil && p.Overlaps(AgentNodeGatewayNetwork) {
+			add("node", fmt.Sprintf("the gateway's local links %s overlap %s", AgentNodeGatewayNetwork, p))
+		}
 	}
 	return errs
 }

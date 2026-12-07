@@ -51,12 +51,15 @@ func UnitVmmd() daemonunit.Unit {
 			"faas-borrowed.slice",
 			"faas-tenant-free.slice", "faas-tenant-hobby.slice",
 			"faas-tenant-pro.slice", "faas-tenant-scale.slice",
+			// Sandbox sessions (ADR-20261205174347 amendment 2).
+			"faas-tenant-sandbox.slice",
 			// Spec §11 fence pins: keep the per-VM cgroup controllers
 			// enabled across systemd reloads (roles/systemd_slices).
 			"faas-tenant-fence.slice",
 			"faas-tenant-free-fence.slice", "faas-tenant-hobby-fence.slice",
 			"faas-tenant-pro-fence.slice", "faas-tenant-scale-fence.slice",
 			"faas-cp-build-fence.slice", "faas-borrowed-fence.slice",
+			"faas-tenant-sandbox-fence.slice",
 			"nftables.service", "br-tenants-up.service",
 		},
 		Wants: []string{
@@ -65,12 +68,15 @@ func UnitVmmd() daemonunit.Unit {
 			"faas-borrowed.slice",
 			"faas-tenant-free.slice", "faas-tenant-hobby.slice",
 			"faas-tenant-pro.slice", "faas-tenant-scale.slice",
+			// Sandbox sessions (ADR-20261205174347 amendment 2).
+			"faas-tenant-sandbox.slice",
 			// Spec §11 fence pins: keep the per-VM cgroup controllers
 			// enabled across systemd reloads (roles/systemd_slices).
 			"faas-tenant-fence.slice",
 			"faas-tenant-free-fence.slice", "faas-tenant-hobby-fence.slice",
 			"faas-tenant-pro-fence.slice", "faas-tenant-scale-fence.slice",
 			"faas-cp-build-fence.slice", "faas-borrowed-fence.slice",
+			"faas-tenant-sandbox-fence.slice",
 			"nftables.service", "br-tenants-up.service",
 		},
 		StartLimitIntervalSec: "60s",

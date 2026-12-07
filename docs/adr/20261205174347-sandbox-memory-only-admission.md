@@ -111,7 +111,7 @@ The charge is capped at `ram_mb` + 8 MB.
 - Host page cache (`file`) is excluded: it's reclaimable, and finding 4 shows it overstates a session by up to 450 MB.
 - vmmd reports the figure as `InstanceStats.charge_bytes` from each VM's `memory.stat`, forwarded on the capacity stream (#8488). schedd keeps it per VM for every VM, VMs without an instances row included (`Reader.VMCharge`), and uses `memory.current` for a VM whose vmmd predates the field.
 - The start charge covers a session only while its VM may still be booting: admitted after the latest sample, or within `SandboxStartChargeGraceSec` (30 s) before it. A session the samples still miss after that, and every session while the samples are stale, is charged `ram_mb` + 8 MB, because the node measurement never includes it.
-- vmmd streams to its own schedd only, so samples reach the schedd local to the session's node. A schedd admitting for another node therefore charges that node's sessions `ram_mb` + 8 MB, as today: the switch goes on the pool node's local schedd.
+- vmmd streams to its own schedd only, so samples reach the schedd local to the session's node. Production admits sessions on the control-plane schedd, which places them on the pool node, so the pool node's schedd publishes each VM's charge in its node memory report (ADR 20261101091815) and the admitting schedd reads them (amendment 1). Without fresh published charges the admitting schedd has none of the node's VMs, and charges them `ram_mb` + 8 MB once their start grace ends.
 - The placement chooser uses the same terms (start charge, ceiling less the headroom), so it never picks a node Admit then refuses.
 - Without a fresh node measurement, the node falls back to reservations and every session counts at `ram_mb` + 8 MB again.
 
@@ -267,3 +267,40 @@ Each step is a PR behind its own switch, off by default. A step goes on in produ
 - Should a sandbox node keep a small app reserve, or none? This ADR assumes none.
 - Is a fixed thaw headroom enough, or should admission also count how many sessions sit reclaimed, since those are what can grow back at once (§4)?
 - Does pause-on-pressure need a per-account fairness rule, so one account's idle sessions are paused before another's?
+
+## Amendment 1 (2026-12-06): per-VM charges reach the admitting scheduler
+
+**Finding.** On production (rc.398) the control-plane schedd admits every sandbox session and places it on bhs-3 (`FAAS_SCHEDD_AGENT_RUN_NODES`), but vmmd on bhs-3 streams its per-VM stats only to bhs-3's schedd. With the switch on the control plane, every session would go unsampled and be charged `ram_mb` + 8 MB after `SandboxStartChargeGraceSec`. With it on bhs-3, nothing changes, because bhs-3's schedd doesn't admit sessions. Measured on 2026-12-06, a session that did work fell from 1030 MB to 78 MB once frozen and compressed. The control plane couldn't see it.
+
+**Decision.** With `FAAS_SCHEDD_SANDBOX_MEASURED_CHARGE=1`, a schedd that owns a node publishes each VM's charge with its node memory report, every `NodeMemoryReportSeconds`:
+- `node_memory_reports.vm_charge_mb` maps instance id to MB;
+- `vm_charge_at` is when vmmd's stats were read.
+
+A schedd charging sessions on a peer node uses the published charges, if `vm_charge_at` is at most `NodeMemoryPeerMaxAgeSeconds` old. Otherwise it uses its own reading, as before. Charges, grace and fallbacks are unchanged. The switch goes on both the pool node's schedd, which publishes, and the admitting schedd.
+- Freshness is judged by `vm_charge_at`, not `measured_at`. A previous schedd still upserts the row without the new columns, so it leaves the old charges in place. Those age out instead of looking fresh.
+- A node with no VMs publishes an empty set, so its new sessions keep the start charge within the grace.
+- The control plane's sandbox charges are at most ~6 s staler than local samples (2 s vmmd tick, 2 s report, 2 s read). That gap is well inside the 30 s grace and the 10% thaw headroom.
+
+**Rejected (amendment 1).** Moving sandbox admission to the pool node's schedd. That would change which schedd admits and owns agent runs, and it would need separate routing for each pool node. The report path already carries node memory between schedulers.
+
+## Amendment 2 (2026-12-07): sessions share compute nodes with apps, and yield CPU to them
+
+**Owner decision (2026-12-06):** no separate sandbox nodes; apps and sandbox sessions work together on the same compute nodes. This ADR's "sandbox node" now means any compute node that hosts sessions. §4's measured charge and 90% stop for new sessions keep memory headroom for app wakes.
+
+**Finding.** A session runs as an execution guest: it keeps its `cpu.max` quota (`CPUMillicores`), but its `cpu.weight` is its memory's (`SizeCPUWeight`), the same as an app instance of the same size. Under CPU contention, a session's `npm install` or build takes as large a share as an app's wake or requests.
+
+**Why not a lower per-VM weight.** Compute nodes run with flat tenant cgroups off (`vmmd_flat_tenant_cgroups: false`), so each VM sits in its plan's sub-slice and the kernel first splits the tenant slice evenly between the sub-slices. A session's per-VM weight competes only with VMs of its own plan, so a Pro session's install would still take as much CPU from Hobby apps as before.
+
+**Decision.** With `FAAS_SANDBOX_CPU_SLICE` on (group_vars `vmmd_sandbox_cpu_slice`), vmmd launches every sandbox session VM in `faas-tenant-sandbox.slice`, a sibling of the plan sub-slices inside `faas-tenant.slice` and its memory fence. `roles/systemd_slices` creates it with `CPUWeight=2` (`api.SandboxSliceCPUWeight`), an eighth of each plan sub-slice's 16 (`api.TenantPlanSliceCPUWeight`).
+- Under contention all sessions together hold that share, whatever their plans and number. With one busy plan sub-slice, sessions get 2/18 of the tenant CPU, close to the 10/110 borrowed builds get against tenants. Inside the slice, sessions share by their memory's `SizeCPUWeight`, as before.
+- Quotas are unchanged, and an idle host still lets a session use its whole quota. CPU still never gates admission (§2).
+- **Starts keep their speed.** While any session starts, vmmd raises the slice to `api.SandboxSliceStartupCPUWeight` (16, one plan sub-slice) and writes 2 back when the last start is done. A start runs from the wake (cold boot, warm or pause-capture restore, readiness, template commands) through the workspace unpack, browser profile and recorder, up to the session's `booted` event.
+  - Each start holds the boost for at most `api.SandboxStartBoostMax` (30 s), so a start whose ready command never succeeds cannot keep the slice at a plan's share. A user who starts sessions without pause can still keep it up; per-account session caps bound how many run.
+  - vmmd writes the constant, not a value it read, so a vmmd that died mid-start leaves no lasting boost; a systemd reload also writes 2. A failed boost write is retried by the next overlapping start.
+  - While the boost is up, running sessions share it too.
+- **Warm snapshot captures** are platform work with fixed deadlines (`agentRunReadyWindow`, the browser prewarm). They launch in their plan's sub-slice as before.
+- **Release order.** The switch is off in vmmd's code and in group_vars. `systemd_slices` creates the slice on every node; turn the switch on only after every compute node runs a vmmd that reads the slice. A host without the slice keeps sessions in their plan's sub-slice. Sessions already running keep their cgroup until they next wake.
+- Adoption, native process recovery, the orphan cgroup reaper, the per-VM stats reader and leakcheck all look in the new slice.
+- **Rollback.** An older vmmd does not look in the slice. Before rolling vmmd back past this release, turn the switch off and let the sessions in the slice end.
+- **Flat tenant cgroups.** With them on, the switch has no effect: the slice would compete with per-VM weights (`ram_mb / 16`, thousands on a full host), and both its weights would need resizing first.
+- `TestSandboxSliceWeightsMatchAPI` keeps the unit's `CPUWeight=2` and the role's plan sub-slice default equal to the `pkg/api` constants.

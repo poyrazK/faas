@@ -2322,7 +2322,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	localImages := fs.Bool("local-images", false, "deploy a Compose project from local Docker: build its build: services locally and upload them, with image: tags that exist only on this machine")
 	bootLocalImage := fs.Bool("boot", false, "with --local-image (or --local-images: the whole Compose project), first run it with local Docker and stop the deploy if it crashes, listens on the wrong address, runs out of memory or fails its HTTP or gRPC health check")
 	bootEnvFile := fs.String("boot-env-file", "", "with --boot, KEY=VALUE lines for the local boot only, docker env-file format; nothing in it is uploaded")
-	dockerConfigPath := fs.String("docker-config", "", "with --image, save the credential `docker login` stored for the image's registry to the app; with --project --atomic, read Compose image tags with it (default ~/.docker)")
+	dockerConfigPath := fs.String("docker-config", "", "with --image, save the credential `docker login` stored for the image's registry to the app; in a Compose project, send its image services' registry credentials and save them to the project (an atomic release also pins tags with it, default ~/.docker)")
 	imageArchivePath := fs.String("image-archive", "", "deploy a linux/amd64 image from a `docker save` archive without a registry")
 	tarball := fs.String("tarball", "", "path to source archive (tar.gz)")
 	sourcePath := fs.String("path", "", "deploy this source directory (relative to the current directory)")
@@ -2631,10 +2631,12 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	}
 	// Read the registry credential before any network call, so a missing
 	// `docker login` fails before the deploy changes anything.
-	// An atomic project release reads --docker-config only to pin its
-	// Compose image tags (ADR-20261019120004 amendment 1).
+	// A project deploy reads --docker-config for its Compose image
+	// services instead: to pin an atomic release's tags (ADR-20261019120004
+	// amendment 1) and to send their registries' credentials
+	// (ADR-20261205140000).
 	singleImageConfig := *dockerConfigPath
-	if *safeProjectDeploy && *image == "" {
+	if *image == "" && (*safeProjectDeploy || *projectDeploy || explicit["project-slug"] || *localImages || *deployOnly != "" || *deployExclude != "") {
 		singleImageConfig = ""
 	}
 	registryCredential, credentialErr := resolveDeployDockerConfig(ctx, singleImageConfig, *image, runDockerCredentialHelper)
@@ -4080,7 +4082,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			}
 			defer func() { _ = os.Remove(path) }()
 			renderSecretScanWarnings(scanFindings, osStderr)
-			PrintProgress(os.Stderr, "packing %d file(s) from committed HEAD", n)
+			PrintProgress(osStderr, "packing %d file(s) from committed HEAD", n)
 			*tarball = path
 		}
 		// Run the source-directory auto-detect + auto-pack switch when
@@ -4107,7 +4109,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			}
 			defer func() { _ = os.Remove(path) }()
 			renderSecretScanWarnings(scanFindings, osStderr)
-			PrintProgress(os.Stderr, "packing %d project file(s) from %s", n, filepath.Base(sourceDir))
+			PrintProgress(osStderr, "packing %d project file(s) from %s", n, filepath.Base(sourceDir))
 			*tarball = path
 		}
 		if *tarball == "" {
@@ -4160,7 +4162,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 				}
 				defer func() { _ = os.Remove(path) }()
 				renderSecretScanWarnings(scanFindings, osStderr)
-				PrintProgress(os.Stderr, "packing %d file(s) from %s", n, filepath.Base(sourceDir))
+				PrintProgress(osStderr, "packing %d file(s) from %s", n, filepath.Base(sourceDir))
 				*tarball = path
 				resolvedShape = shapeFunction
 			case shapeApp:
@@ -4186,7 +4188,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 				if fw == fwDocker {
 					*dockerfile = true
 				}
-				PrintProgress(os.Stderr, "packing %d file(s) from %s", n, filepath.Base(sourceDir))
+				PrintProgress(osStderr, "packing %d file(s) from %s", n, filepath.Base(sourceDir))
 				*tarball = path
 				resolvedShape = shapeApp
 			}
@@ -4404,6 +4406,14 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 					return printErr("Could not pin image tags", err)
 				}
 			}
+			if explicit["docker-config"] {
+				// The preview checks the images with them; only an
+				// apply stores them.
+				var err error
+				if ctx, err = projectRegistryCredentialsContext(ctx, sourceDir, previewImages, *dockerConfigPath); err != nil {
+					return printErr("Could not read registry credentials", err)
+				}
+			}
 			return runProjectDeployPreviewWithMode(ctx, client, *tarball, *projectSlug,
 				*bindingRepo, *productionBranch, *deployOnly, *deployExclude, *installID,
 				*deployShowAffected, *diffJSON,
@@ -4525,6 +4535,11 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			// (ADR-20261019120004 amendment 1).
 			if ctx, err = atomicImagePinsContext(ctx, sourceDir, composeImages, *dockerConfigPath); err != nil {
 				return printErr("Could not pin image tags", err)
+			}
+		}
+		if explicit["docker-config"] {
+			if ctx, err = projectRegistryCredentialsContext(ctx, sourceDir, composeImages, *dockerConfigPath); err != nil {
+				return printErr("Could not read registry credentials", err)
 			}
 		}
 		plan, err := client.ScanProjectWithBindingEnvironment(ctx, openTarball, filepath.Base(*tarball),
@@ -6518,8 +6533,8 @@ func cmdCrons(args []string) int {
 		command := fs.String("command", "", "executable for a deployment-attached command cron")
 		commandArgs := registerJobsMultiFlag(fs, "arg", "append one command argument; repeat as needed")
 		commandShell := fs.Bool("shell", false, "run --command as a shell string (requires exactly one string and no --arg flags)")
-		timeoutSeconds := fs.Int("timeout-seconds", 0, "command timeout in seconds (default: 600; command crons only)")
-		maxOutputBytes := fs.Int("max-output-bytes", 0, "maximum captured output bytes (default: 1048576; command crons only)")
+		timeoutSeconds := fs.Int("timeout-seconds", 0, fmt.Sprintf("command timeout in seconds (default: %d; command crons only)", api.CronCommandDefaultTimeoutSeconds))
+		maxOutputBytes := fs.Int("max-output-bytes", 0, fmt.Sprintf("maximum captured output bytes (default: %d; command crons only)", api.CronCommandDefaultMaxOutputBytes))
 		timezone := fs.String("timezone", "", "IANA timezone (defaults to UTC)")
 		skipIfRunning := fs.Bool("skip-if-running", false, "skip a scheduled fire while the previous cron run is active")
 		schedulePolicyJSON := fs.String("schedule-policy", "", "versioned schedule policy as JSON")
@@ -6566,6 +6581,7 @@ func cmdCrons(args []string) int {
 		}
 		pathSet := false
 		retryFlagsSet := false
+		badLimit := ""
 		fs.Visit(func(f *flag.Flag) {
 			if f.Name == "path" {
 				pathSet = true
@@ -6573,7 +6589,18 @@ func cmdCrons(args []string) int {
 			if f.Name == "retry-max" || f.Name == "retry-backoff-seconds" {
 				retryFlagsSet = true
 			}
+			// Prod hunt r97: an explicit 0 silently became the 600-second default.
+			if f.Name == "timeout-seconds" && *timeoutSeconds <= 0 {
+				badLimit = fmt.Sprintf("--timeout-seconds must be at least 1; omit it for the %d-second default", api.CronCommandDefaultTimeoutSeconds)
+			}
+			if f.Name == "max-output-bytes" && *maxOutputBytes <= 0 {
+				badLimit = fmt.Sprintf("--max-output-bytes must be at least 1; omit it for the %d-byte default", api.CronCommandDefaultMaxOutputBytes)
+			}
 		})
+		if badLimit != "" {
+			fmt.Fprintln(os.Stderr, badLimit)
+			return 1
+		}
 		if *command != "" && pathSet {
 			fmt.Fprintln(os.Stderr, "--path and --command are mutually exclusive")
 			return 1
@@ -6949,7 +6976,7 @@ func cmdKeys(args []string) int {
 		fs := newFlagSet("keys add", flag.ContinueOnError)
 		scopesCSV := fs.String("scopes", "", "comma-separated API key scopes (default: admin)")
 		projectsCSV := fs.String("projects", "", "limit an agent key to these projects, comma-separated slugs")
-		approvalsCSV := fs.String("approvals", "", "kinds of action an agent key must have a person approve: delete,production,credentials,billing, all or none (default all)")
+		approvalsCSV := fs.String("approvals", "", "kinds of action an agent key must have a person approve: delete,production,credentials,billing,undo, all or none (default: the account's, billing only unless changed)")
 		expires := fs.Duration("expires", 0, "expire the key after this long, e.g. 2h or 720h (default: the key's full lifetime)")
 		agentKey := fs.Bool("agent", false, "a key for a coding agent: adds the agent scope, so risky requests need a person's approval and always-on cost is held to the agent's budget (default scopes: "+strings.Join(agentKeyDefaultScopes, ",")+")")
 		if err := fs.Parse(flags); err != nil {
@@ -7271,10 +7298,10 @@ func cmdUsageList(args []string) int {
 		// trailing column is noise.
 		if u.TXBytes > 0 || u.NetTxBytes > 0 {
 			_, _ = fmt.Fprintf(osStdout, "%s — %d · %.3f · %s\n",
-				appLabel(slugs, u.AppID), u.Requests, api.GBHoursFromMBSeconds(u.MBSeconds), usageTrafficCell(u.TXBytes, u.NetTxBytes))
+				usageAppLabel(slugs, u), u.Requests, api.GBHoursFromMBSeconds(u.MBSeconds), usageTrafficCell(u.TXBytes, u.NetTxBytes))
 			continue
 		}
-		_, _ = fmt.Fprintf(osStdout, "%s — %d · %.3f\n", appLabel(slugs, u.AppID), u.Requests, api.GBHoursFromMBSeconds(u.MBSeconds))
+		_, _ = fmt.Fprintf(osStdout, "%s — %d · %.3f\n", usageAppLabel(slugs, u), u.Requests, api.GBHoursFromMBSeconds(u.MBSeconds))
 	}
 	_, _ = fmt.Fprintf(osStdout, "Total: %.3f GB-hours across %d apps\n", api.GBHoursFromMBSeconds(totalMBSeconds), len(rows))
 	_, _ = fmt.Fprintf(osStdout, "Plan allowance: included %d GB-h this month, shared by every app\n", rows[0].IncludedGBHours)
@@ -8613,7 +8640,7 @@ func streamDeployLogsContextWithOptions(ctx context.Context, c *Client, dep api.
 	warnWaitStopped := func(format string, args ...any) {
 		finishWaiting()
 		if !jsonOutput {
-			PrintWarn(os.Stderr, format, args...)
+			PrintWarn(osStderr, format, args...)
 		}
 	}
 	if !opts.quiet {
@@ -8777,7 +8804,7 @@ streamLoop:
 					if opts.prefixBuildLogs {
 						prefix = "build | "
 					}
-					_ = printTerminalSafeLines(os.Stdout, prefix, entry.Line)
+					_ = printTerminalSafeLines(osStdout, prefix, entry.Line)
 				}
 			case "stage":
 				// ADR-117 §3: server-side stage diff — drive the
@@ -8835,7 +8862,7 @@ streamLoop:
 					Reason string `json:"reason"`
 				}
 				if !opts.quiet && json.Unmarshal([]byte(e.Data), &end) == nil && end.Reason != "" {
-					PrintWarn(os.Stderr, "build log stream ended (%s); checking deployment status…", end.Reason)
+					PrintWarn(osStderr, "build log stream ended (%s); checking deployment status…", end.Reason)
 				}
 				break streamLoop
 			case streamEventError:
@@ -9071,10 +9098,10 @@ func terminalExitForDeploymentWithFailureContext(ctx context.Context, c *Client,
 	// build-cancelled exit code (H10-48).
 	switch d.Status {
 	case deploymentStatusCancelled:
-		PrintWarn(os.Stderr, "deployment %s was cancelled before it went live; the live release is unchanged", d.ID)
+		PrintWarn(osStderr, "deployment %s was cancelled before it went live; the live release is unchanged", d.ID)
 		return 2
 	case deploymentStatusSuperseded:
-		PrintWarn(os.Stderr, "deployment %s was superseded by a newer deployment before it went live", d.ID)
+		PrintWarn(osStderr, "deployment %s was superseded by a newer deployment before it went live", d.ID)
 		return 2
 	}
 	// The SSE terminal frame can carry only the lifecycle status; a failed
@@ -9087,11 +9114,11 @@ func terminalExitForDeploymentWithFailureContext(ctx context.Context, c *Client,
 		onFailure(d, "", d.Error)
 	}
 	code := renderDeployFailure(d)
-	printDeployFailureEvidence(os.Stderr, appSlug, d)
-	printBuildFailureExcerpt(ctx, c, os.Stderr, d)
+	printDeployFailureEvidence(osStderr, appSlug, d)
+	printBuildFailureExcerpt(ctx, c, osStderr, d)
 	if c != nil {
-		printPostgresReleaseDiagnosis(ctx, c, os.Stderr, appSlug, d)
-		printReleaseTaskOutput(ctx, c, os.Stderr, appSlug, d)
+		printPostgresReleaseDiagnosis(ctx, c, osStderr, appSlug, d)
+		printReleaseTaskOutput(ctx, c, osStderr, appSlug, d)
 	}
 	return code
 }
@@ -9102,13 +9129,13 @@ func terminalExitForBuildWithFailureContext(ctx context.Context, c *Client, b ap
 		return renderSuccessfulDeployment(ctx, c, dep, appSlug)
 	}
 	if b.Status == buildStatusCancelled {
-		PrintWarn(os.Stderr, "build %s was cancelled; deployment %s did not complete", b.ID, b.DeploymentID)
+		PrintWarn(osStderr, "build %s was cancelled; deployment %s did not complete", b.ID, b.DeploymentID)
 		return 2
 	}
 	// Failed build — surface the lifecycle info. End users hitting
 	// this path are CI scripts that lost their SSE; the canonical
 	// log path includes the required app slug positional argument.
-	PrintWarn(os.Stderr, "build %s failed (failure_class=%s); inspect logs with: gregale logs %s --deployment %s --follow",
+	PrintWarn(osStderr, "build %s failed (failure_class=%s); inspect logs with: gregale logs %s --deployment %s --follow",
 		b.ID, b.FailureClass, appSlug, b.DeploymentID)
 	if onFailure != nil {
 		onFailure(api.DeploymentResponse{
@@ -9189,10 +9216,10 @@ func printDeployNoHTTPSentence(executionMode, appSlug string) {
 func renderDeployFailure(d api.DeploymentResponse) int {
 	if strings.TrimSpace(d.Error) == "" {
 		if cause := firstInspectFailureText(d.ErrorWhy); cause != "" {
-			PrintFail(os.Stderr, "%s", cause)
+			PrintFail(osStderr, "%s", cause)
 			return 1
 		}
-		PrintFail(os.Stderr, "Deployment %s failed without a server reason. Inspect details with: gregale release get %s", d.ID, d.ID)
+		PrintFail(osStderr, "Deployment %s failed without a server reason. Inspect details with: gregale release get %s", d.ID, d.ID)
 		return 1
 	}
 	if d.ErrorCode != "" {
@@ -9206,24 +9233,24 @@ func renderDeployFailure(d api.DeploymentResponse) int {
 			Fix:    d.ErrorFix,
 		}
 		if lifted := mapFailureProblem(problem); lifted != "" {
-			PrintFail(os.Stderr, "%s", lifted)
+			PrintFail(osStderr, "%s", lifted)
 			// A process that exited 0 did not crash: it finished. Say so,
 			// since the catalog copy above reads as a crash.
 			if d.ErrorCode == api.CodeAppStartupCrash && strings.Contains(d.Error, api.StartupCleanExitMarker) {
-				_, _ = fmt.Fprintln(os.Stderr, "  your start command exited with status 0: it ran to completion instead of serving.\n  Start a long-running server in the foreground that listens on $PORT (a Dockerfile needs a CMD or ENTRYPOINT that does).")
+				_, _ = fmt.Fprintln(osStderr, "  your start command exited with status 0: it ran to completion instead of serving.\n  Start a long-running server in the foreground that listens on $PORT (a Dockerfile needs a CMD or ENTRYPOINT that does).")
 			}
 			// The catalog copy says the crash output "is in the error
 			// detail" but never showed it; on prod the real cause
 			// ("Error: X is not set", nginx's [emerg] line) was only
 			// reachable through a second command (H10-21).
 			if excerpt := startupCrashExcerpt(d.Error); len(excerpt) > 0 {
-				_, _ = fmt.Fprintln(os.Stderr, "  last output from your app:")
+				_, _ = fmt.Fprintln(osStderr, "  last output from your app:")
 				for _, line := range excerpt {
-					_, _ = fmt.Fprintf(os.Stderr, "    %s\n", line)
+					_, _ = fmt.Fprintf(osStderr, "    %s\n", line)
 				}
 			}
 			if hint := startupCrashCauseHint(d.ErrorCode, d.Error); hint != "" {
-				_, _ = fmt.Fprintf(os.Stderr, "  %s\n", hint)
+				_, _ = fmt.Fprintf(osStderr, "  %s\n", hint)
 			}
 			if d.Error == "infra" {
 				return 3
@@ -9231,7 +9258,7 @@ func renderDeployFailure(d api.DeploymentResponse) int {
 			return 1
 		}
 	}
-	PrintFail(os.Stderr, "%s", mapFailureMessage(d.Error))
+	PrintFail(osStderr, "%s", mapFailureMessage(d.Error))
 	if d.Error == "infra" {
 		return 3
 	}
@@ -9628,10 +9655,10 @@ func warnDeployStreamInterrupted(quiet bool, err error) {
 	if errors.Is(err, errDeployStreamIdle) {
 		// The idle watchdog closed it: say so, so a silent connection is
 		// not mistaken for a server error.
-		PrintWarn(os.Stderr, "build log stream interrupted (%v); following deployment status…", err)
+		PrintWarn(osStderr, "build log stream interrupted (%v); following deployment status…", err)
 		return
 	}
-	PrintWarn(os.Stderr, "build log stream interrupted; following deployment status…")
+	PrintWarn(osStderr, "build log stream interrupted; following deployment status…")
 }
 
 // cmdDomainsList lists the account's custom domains, or one app's with --app.

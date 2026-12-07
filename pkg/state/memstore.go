@@ -480,6 +480,8 @@ type MemStore struct {
 	releaseFreezes map[string]ReleaseFreeze
 	// orgResourceMoves mirrors org_resource_moves (ADR-20261129140000).
 	orgResourceMoves []OrgResourceMove
+	// environmentChanges mirrors environment_changes (ADR-20261205155648).
+	environmentChanges map[string]EnvironmentChange
 	// releaseGates mirrors app_release_gates (ADR-20261019071734).
 	releaseGates map[string]ReleaseGate
 	// releaseGateProbes mirrors release_gate_probe_results
@@ -1584,6 +1586,9 @@ type MemStore struct {
 	keyProjectLimits map[string][]string       // ADR-20261104085712
 	// ADR-20261104140058: agent keys' approval categories and requests.
 	keyApprovalCategories map[string][]string
+	// accountApprovalDefaults mirrors account_agent_approval_defaults
+	// (ADR-20261104140058 amendment 2026-12-06).
+	accountApprovalDefaults map[string][]string
 	// keyConnectGrants mirrors api_key_connect_grants (ADR-20261127160000).
 	keyConnectGrants map[string]AgentConnectGrant
 	agentApprovals   map[string]AgentApproval
@@ -1666,32 +1671,38 @@ type MemStore struct {
 	projectEnvironmentApprovals               map[string]ProjectEnvironmentApproval
 	projectEnvironmentConfigs                 map[string][]ProjectEnvironmentConfig
 	projectEnvironmentSecrets                 map[string]ProjectEnvironmentSecret
-	secretGroups                              map[string]SecretGroup
-	secretGroupValues                         map[string]SecretGroupValue
-	secretGroupVersions                       map[string][]SecretGroupValueVersion
-	secretGroupLinks                          map[string]SecretGroupLink
-	secretGroupPresenceChangedAt              map[SecretGroupLinkTarget]time.Time
-	projectEnvironmentSecretChanges           map[string][]api.ProjectReleaseSealedVariableChange
-	wafEmergencyExclusions                    map[string]map[string]AppWAFEmergencyExclusion
-	projectComposeDatastores                  map[string][]string // project ID → names (ADR-20261019120004 am. 2)
-	projectSharedSecretGenerations            map[string]int64
-	projectAppStageAdmissions                 map[string]string
-	projectEnvironmentRoutePolicies           map[string]ProjectEnvironmentRoutePolicy
-	projectEnvironmentEdgePolicies            map[string]ProjectEnvironmentEdgePolicy
-	projectEnvironmentBranches                map[string]ProjectEnvironmentBranch           // environment ID
-	projectEnvironmentBranchDeployments       map[string]projectEnvironmentBranchDeployment // deployment ID
-	projectEnvironmentBranchDatabases         map[string]ProjectEnvironmentBranchDatabase   // copy row ID
-	projectEnvironmentBranchBuckets           map[string]ProjectEnvironmentBranchBucket     // copy row ID
-	environmentBranchCaptures                 map[string]EnvironmentBranchCapture           // parent deployment ID
-	environmentBranchCaptureObjects           map[string]EnvironmentBranchCaptureObject     // storage key
-	objectBucketOverlays                      map[string]ObjectBucketOverlay                // bucket ID
-	objectBucketOverlayTombstones             map[string]map[string]bool                    // bucket ID -> key
-	projectEnvironmentPromotions              map[string]ProjectEnvironmentPromotion
-	projectEnvironmentPromotionFlags          map[string]promotionFeatureFlags
-	projectEnvironmentQualifications          map[string][]ProjectEnvironmentQualification
-	projectReleaseSets                        map[string]ProjectReleaseSet
-	activeProjectReleaseSets                  map[string]string
-	projectEnvironmentPromotionWorkloads      map[string][]ProjectEnvironmentPromotionWorkload
+	// projectEnvironmentSecretAges remembers, per key, when each value it
+	// held was first set (value hash → time), as the version table does in
+	// Postgres (ADR-20261205144951).
+	projectEnvironmentSecretAges         map[string]map[string]time.Time
+	secretGroups                         map[string]SecretGroup
+	secretGroupValues                    map[string]SecretGroupValue
+	secretRotationPolicies               map[string]SecretRotationPolicy
+	secretGroupVersions                  map[string][]SecretGroupValueVersion
+	secretGroupLinks                     map[string]SecretGroupLink
+	secretGroupPresenceChangedAt         map[SecretGroupLinkTarget]time.Time
+	projectEnvironmentSecretChanges      map[string][]api.ProjectReleaseSealedVariableChange
+	wafEmergencyExclusions               map[string]map[string]AppWAFEmergencyExclusion
+	projectComposeDatastores             map[string][]string                                  // project ID → names (ADR-20261019120004 am. 2)
+	projectRegistryCreds                 map[projectRegistryCredKey]ProjectRegistryCredential // ADR-20261205140000
+	projectSharedSecretGenerations       map[string]int64
+	projectAppStageAdmissions            map[string]string
+	projectEnvironmentRoutePolicies      map[string]ProjectEnvironmentRoutePolicy
+	projectEnvironmentEdgePolicies       map[string]ProjectEnvironmentEdgePolicy
+	projectEnvironmentBranches           map[string]ProjectEnvironmentBranch           // environment ID
+	projectEnvironmentBranchDeployments  map[string]projectEnvironmentBranchDeployment // deployment ID
+	projectEnvironmentBranchDatabases    map[string]ProjectEnvironmentBranchDatabase   // copy row ID
+	projectEnvironmentBranchBuckets      map[string]ProjectEnvironmentBranchBucket     // copy row ID
+	environmentBranchCaptures            map[string]EnvironmentBranchCapture           // parent deployment ID
+	environmentBranchCaptureObjects      map[string]EnvironmentBranchCaptureObject     // storage key
+	objectBucketOverlays                 map[string]ObjectBucketOverlay                // bucket ID
+	objectBucketOverlayTombstones        map[string]map[string]bool                    // bucket ID -> key
+	projectEnvironmentPromotions         map[string]ProjectEnvironmentPromotion
+	projectEnvironmentPromotionFlags     map[string]promotionFeatureFlags
+	projectEnvironmentQualifications     map[string][]ProjectEnvironmentQualification
+	projectReleaseSets                   map[string]ProjectReleaseSet
+	activeProjectReleaseSets             map[string]string
+	projectEnvironmentPromotionWorkloads map[string][]ProjectEnvironmentPromotionWorkload
 	// githubDeployBranches stores the optional branch→scope rules keyed by
 	// project ID. It mirrors github_deploy_branches in Postgres.
 	githubDeployBranches map[string]map[string]string
@@ -4356,6 +4367,7 @@ func (m *MemStore) deleteProjectLocked(projectID string) error {
 	}
 	delete(m.projects, projectID)
 	delete(m.projectComposeDatastores, projectID)
+	m.deleteProjectRegistryCredsLocked(projectID)
 	for id, operation := range m.projectRollbackOperations {
 		if operation.ProjectID == projectID {
 			delete(m.projectRollbackOperations, id)
@@ -4409,6 +4421,7 @@ func (m *MemStore) deleteProjectLocked(projectID string) error {
 			m.deleteEnvironmentWorkloadIntentsLocked("", environmentID)
 			m.deleteEnvironmentBudgetConfigsLocked(environmentID)
 			delete(m.projectEnvironmentSecretChanges, environmentID)
+			m.deleteSecretRotationPoliciesOfEnvironmentLocked(m.projectEnvironments[environmentID])
 			delete(m.projectEnvironments, environmentID)
 		}
 	}
@@ -4728,6 +4741,7 @@ func (m *MemStore) DeleteProjectEnvironmentWithCleanup(
 	})
 	m.deleteProjectEnvironmentBranchLocked(environmentID)
 	delete(m.projectEnvironmentSecretChanges, environmentID)
+	m.deleteSecretRotationPoliciesOfEnvironmentLocked(m.projectEnvironments[environmentID])
 	delete(m.projectEnvironments, environmentID)
 	for sourceID, memory := range m.environmentGitOps {
 		if memory.source.EnvironmentID == environmentID {
@@ -9114,6 +9128,13 @@ func (m *MemStore) createDeployment(ctx context.Context, d Deployment, activity 
 	if err != nil {
 		return Deployment{}, 0, err
 	}
+	hold, err := deploymentHoldForCreate(ctx, d)
+	if err != nil {
+		return Deployment{}, 0, err
+	}
+	if hold.result != nil && !hold.change.ExpiresAt.After(time.Now()) {
+		return Deployment{}, 0, ErrInvalidArgument
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.checkOrgAccessLocked(ctx); err != nil {
@@ -9524,6 +9545,9 @@ func (m *MemStore) createDeployment(ctx context.Context, d Deployment, activity 
 	if schedule.result != nil {
 		schedule.schedule.DeploymentID = d.ID
 		schedule.result.Created, schedule.result.Replaced = m.scheduleReleaseLocked(schedule.schedule, schedule.replacedCode, schedule.replacedDetail, time.Now())
+	}
+	if hold.result != nil {
+		*hold.result = m.holdDeploymentLocked(hold, d.ID)
 	}
 	d.StageState = m.deployments[d.ID].StageState
 	return d, outboxID, nil
@@ -23645,12 +23669,12 @@ func (m *MemStore) UpsertAppSecretInScope(ctx context.Context, accountID, appID,
 		if err := m.credentialChangeLocked(accountID, appID, scope, key, false, now.UTC()); err != nil {
 			return err
 		}
-		m.secrets[k] = AppSecret{
+		m.secrets[k] = m.withValueChangedAt(k, AppSecret{
 			AccountID: accountID, AppID: appID, Scope: scope, Key: key,
 			Ciphertext: ciphertext, SecretClass: SecretClassPersistent,
 			SecretVersion: 1, DeliveryVersion: 1, DeliveryStatus: SecretDeliveryPending,
 			CreatedAt: now, UpdatedAt: now,
-		}
+		})
 		return nil
 	}
 	if existing.AccountID != accountID {
@@ -23672,7 +23696,7 @@ func (m *MemStore) UpsertAppSecretInScope(ctx context.Context, accountID, appID,
 	existing.LastDeliveryAttemptAt = nil
 	existing.LastDeliveryErrorCode = ""
 	existing.UpdatedAt = now
-	m.secrets[k] = existing
+	m.secrets[k] = m.withValueChangedAt(k, existing)
 	return nil
 }
 
@@ -23700,12 +23724,12 @@ func (m *MemStore) UpsertAppSecretWithKidInScope(ctx context.Context, accountID,
 		if err := m.credentialChangeLocked(accountID, appID, scope, key, false, now.UTC()); err != nil {
 			return err
 		}
-		m.secrets[k] = AppSecret{
+		m.secrets[k] = m.withValueChangedAt(k, AppSecret{
 			AccountID: accountID, AppID: appID, Scope: scope, Key: key,
 			Ciphertext: ciphertext, Kid: kid, SecretClass: SecretClassPersistent,
 			SecretVersion: 1, DeliveryVersion: 1, DeliveryStatus: SecretDeliveryPending,
 			CreatedAt: now, UpdatedAt: now,
-		}
+		})
 		return nil
 	}
 	if existing.AccountID != accountID {
@@ -23728,7 +23752,7 @@ func (m *MemStore) UpsertAppSecretWithKidInScope(ctx context.Context, accountID,
 	existing.LastDeliveryAttemptAt = nil
 	existing.LastDeliveryErrorCode = ""
 	existing.UpdatedAt = now
-	m.secrets[k] = existing
+	m.secrets[k] = m.withValueChangedAt(k, existing)
 	return nil
 }
 
@@ -23772,13 +23796,13 @@ func (m *MemStore) upsertAppSecretWithClassInScopeLocked(ctx context.Context, ac
 		if err := m.credentialChangeLocked(accountID, appID, scope, key, false, now.UTC()); err != nil {
 			return err
 		}
-		m.secrets[k] = AppSecret{
+		m.secrets[k] = m.withValueChangedAt(k, AppSecret{
 			AccountID: accountID, AppID: appID, Scope: scope, Key: key,
 			Ciphertext: ciphertext, Kid: kid, ValueHash: valueHash,
 			SecretClass:   defaultSecretClass(secretClass),
 			SecretVersion: 1, DeliveryVersion: 1, DeliveryStatus: SecretDeliveryPending,
 			CreatedAt: now, UpdatedAt: now,
-		}
+		})
 		return nil
 	}
 	if existing.AccountID != accountID {
@@ -23805,7 +23829,7 @@ func (m *MemStore) upsertAppSecretWithClassInScopeLocked(ctx context.Context, ac
 	existing.LastDeliveryAttemptAt = nil
 	existing.LastDeliveryErrorCode = ""
 	existing.UpdatedAt = now
-	m.secrets[k] = existing
+	m.secrets[k] = m.withValueChangedAt(k, existing)
 	return nil
 }
 
@@ -23838,7 +23862,7 @@ func (m *MemStore) ResealAppSecretWithKidAndValueHashInScope(_ context.Context, 
 	existing.Kid = kid
 	existing.ValueHash = valueHash
 	existing.UpdatedAt = time.Now()
-	m.secrets[k] = existing
+	m.secrets[k] = m.withValueChangedAt(k, existing)
 	return nil
 }
 
@@ -23895,7 +23919,7 @@ func (m *MemStore) PutManagedPostgresSecret(ctx context.Context, secret AppSecre
 		secret.DeliveryStatus = SecretDeliveryPending
 	}
 	secret.UpdatedAt = now
-	m.secrets[k] = secret
+	m.secrets[k] = m.withValueChangedAt(k, secret)
 	if configChanged {
 		m.markAppRuntimeConfigChangedAndSnapshotsStaleLocked(secret.AppID, now)
 	}
@@ -23970,7 +23994,7 @@ func (m *MemStore) PutManagedObjectStorageSecret(_ context.Context, secret AppSe
 	secret.LastDeliveryAttemptAt = nil
 	secret.LastDeliveryErrorCode = ""
 	secret.UpdatedAt = now
-	m.secrets[k] = secret
+	m.secrets[k] = m.withValueChangedAt(k, secret)
 	return nil
 }
 
@@ -24348,13 +24372,19 @@ func (m *MemStore) ListAppSecretsForAccount(_ context.Context, accountID string,
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	slugOf := make(map[string]string, len(m.apps))
+	deleted := map[string]bool{}
 	for _, a := range m.apps {
 		slugOf[a.ID] = a.Slug
+		deleted[a.ID] = a.Status == AppDeleted
 	}
-	var beforeSlug, beforeKey string
+	// The cursor is slug|scope|key, as PgStore reads it.
+	var beforeSlug, beforeScope, beforeKey string
 	if before != "" {
-		parts := strings.SplitN(before, "|", 2)
-		beforeSlug, beforeKey = parts[0], parts[1]
+		parts := strings.SplitN(before, "|", 3)
+		for len(parts) < 3 {
+			parts = append(parts, "")
+		}
+		beforeSlug, beforeScope, beforeKey = parts[0], parts[1], parts[2]
 	}
 	var out []AccountAppSecret
 	for _, s := range m.secrets {
@@ -24365,34 +24395,44 @@ func (m *MemStore) ListAppSecretsForAccount(_ context.Context, accountID string,
 		if !ok {
 			continue
 		}
-		if before != "" {
-			if slug < beforeSlug || (slug == beforeSlug && s.Key <= beforeKey) {
-				continue
-			}
+		if before != "" && !accountAppSecretAfter(slug, s.Scope, s.Key, beforeSlug, beforeScope, beforeKey) {
+			continue
 		}
 		out = append(out, AccountAppSecret{
-			AccountID:   s.AccountID,
-			AppID:       s.AppID,
-			AppSlug:     slug,
-			Key:         s.Key,
-			Scope:       s.Scope,
-			SecretClass: defaultSecretClass(s.SecretClass),
-			Ciphertext:  s.Ciphertext,
-			ValueHash:   s.ValueHash,
-			CreatedAt:   s.CreatedAt,
-			UpdatedAt:   s.UpdatedAt,
+			AccountID:      s.AccountID,
+			AppID:          s.AppID,
+			AppSlug:        slug,
+			Key:            s.Key,
+			Scope:          s.Scope,
+			SecretClass:    defaultSecretClass(s.SecretClass),
+			Ciphertext:     s.Ciphertext,
+			ValueHash:      s.ValueHash,
+			CreatedAt:      s.CreatedAt,
+			UpdatedAt:      s.UpdatedAt,
+			ValueChangedAt: valueChangedAtOr(s.ValueChangedAt, s.UpdatedAt),
+			Managed:        s.ManagedPostgresBindingID != "" || s.ManagedCredentialRef != "" || s.ManagedObjectStorageCredentialID != "",
+			AppDeleted:     deleted[s.AppID],
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].AppSlug != out[j].AppSlug {
-			return out[i].AppSlug < out[j].AppSlug
-		}
-		return out[i].Key < out[j].Key
+		return accountAppSecretAfter(out[j].AppSlug, out[j].Scope, out[j].Key, out[i].AppSlug, out[i].Scope, out[i].Key)
 	})
 	if len(out) > limit {
 		out = out[:limit]
 	}
 	return out, nil
+}
+
+// accountAppSecretAfter reports whether (slug, scope, key) sorts after the
+// cursor row, in ListAppSecretsForAccount's order.
+func accountAppSecretAfter(slug, scope, key, afterSlug, afterScope, afterKey string) bool {
+	if slug != afterSlug {
+		return slug > afterSlug
+	}
+	if scope != afterScope {
+		return scope > afterScope
+	}
+	return key > afterKey
 }
 
 // CountAppSecrets is the quota helper. Mirrors PgStore.CountAppSecrets.
@@ -24459,7 +24499,7 @@ func (m *MemStore) RecordAppSecretDelivery(_ context.Context, result AppSecretDe
 			secret.DeliveryStatus = SecretDeliveryFailed
 			secret.LastDeliveryErrorCode = result.ErrorCode
 		}
-		m.secrets[k] = secret
+		m.secrets[k] = m.withValueChangedAt(k, secret)
 		updated++
 	}
 	return updated, nil
@@ -24500,7 +24540,7 @@ func (m *MemStore) RecordAppSecretRuntimeReload(_ context.Context, result AppSec
 			secret.LastRuntimeReloadAt = &at
 			secret.LastRuntimeReloadErrorCode = result.ErrorCode
 			secret.LastRuntimeReloadInstanceID = result.InstanceID
-			m.secrets[k] = secret
+			m.secrets[k] = m.withValueChangedAt(k, secret)
 		}
 		observationKey := secretRuntimeReloadObservationKey{
 			AppID: result.AppID, Scope: candidate.Scope, Key: candidate.Key, InstanceID: result.InstanceID, WorkloadName: result.WorkloadName,

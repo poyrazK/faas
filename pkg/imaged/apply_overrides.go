@@ -217,6 +217,8 @@ func applyAppLifecycle(manifest api.AppManifest, app state.App) api.AppManifest 
 	// (ADR-20261023090000); like service URLs, they come from the app's
 	// project-reconciled manifest.
 	manifest.SecretFiles = api.CloneSecretFiles(app.Manifest.ProjectSecretFiles)
+	// Compose configs rootfs writes into the app layer (ADR-20261206120000).
+	manifest.ConfigFiles = api.CloneConfigFiles(app.Manifest.ProjectConfigFiles)
 	manifest.AfterRestore = nil
 	if app.Manifest.AfterRestore != nil {
 		hook := *app.Manifest.AfterRestore

@@ -500,7 +500,9 @@ func TestMan_RegistryDocumentsRequiredLeafFlags(t *testing.T) {
 	}
 	var buf bytes.Buffer
 	renderManCommand(&buf, c)
-	for _, want := range []string{"gregale registry list --app <slug>", "gregale registry rm --app <slug> --registry <host>"} {
+	// --app or --project names the owner (exactly one, checked at run time);
+	// --registry is required.
+	for _, want := range []string{"gregale registry list [--app <slug>] [--project <slug>]", "gregale registry rm [--app <slug>] [--project <slug>] --registry <host>"} {
 		if !strings.Contains(buf.String(), escapeRoff(want)) {
 			t.Errorf("man registry missing required leaf syntax %q: %s", want, buf.String())
 		}

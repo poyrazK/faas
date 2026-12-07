@@ -2,7 +2,8 @@ package main
 
 // `gregale sandbox browser` (ADR-20261128180713): `watch` opens a browser
 // session's live view for a person, and list or delete the account's saved browser
-// profiles.
+// profiles. requests, logs, read and export read its capture
+// (ADR-20261206083500).
 
 import (
 	"context"
@@ -16,7 +17,7 @@ import (
 )
 
 const (
-	sandboxBrowserUsage         = "usage: gregale sandbox browser <watch|profiles|recordings|proxies|captcha-channels|devices> [args]"
+	sandboxBrowserUsage         = "usage: gregale sandbox browser <watch|requests|logs|read|export|respond|profiles|recordings|proxies|captcha-channels|devices> [args]"
 	sandboxBrowserDevicesUsage  = "usage: gregale sandbox browser devices list"
 	sandboxBrowserLiveUsage     = "usage: gregale sandbox browser watch <sandbox-id> [--control]"
 	sandboxBrowserProfilesUsage = "usage: gregale sandbox browser profiles <list|create|rm> [args] [--org ORG]"
@@ -41,6 +42,16 @@ func cmdSandboxBrowser(args []string) int {
 		return cmdSandboxBrowserCaptchaChannels(args[1:])
 	case "devices":
 		return cmdSandboxBrowserDevices(args[1:])
+	case "requests":
+		return cmdSandboxBrowserLog(args[1:], api.SandboxBrowserActionNetwork)
+	case "logs":
+		return cmdSandboxBrowserLog(args[1:], api.SandboxBrowserActionConsole)
+	case "read":
+		return cmdSandboxBrowserBody(args[1:])
+	case "export":
+		return cmdSandboxBrowserHAR(args[1:])
+	case "respond":
+		return cmdSandboxBrowserRespond(args[1:])
 	}
 	printCommandValidation(os.Stderr, "unknown sandbox browser subcommand %q\n", args[0])
 	return unknownSubcommandChoices(os.Stderr, "sandbox-browser", parent, args[0])

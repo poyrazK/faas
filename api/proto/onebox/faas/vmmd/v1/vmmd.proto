@@ -3759,6 +3759,14 @@ message RunSandboxStart {
   // ADR-20261205144118 §3: the browser's viewport and user agent, which
   // vmmd puts in gregale-browser's start command.
   RunSandboxDevice device = 36;
+  // ADR-20261206083500 §3: the browser keeps bodies in its network capture,
+  // up to the plan's budget; vmmd puts both in gregale-browser's start
+  // command.
+  bool browser_capture_bodies = 37;
+  // ADR-20261206152828 §2: how the browser answers its pages' JavaScript
+  // dialogs: accept, dismiss or leave; empty is auto. vmmd puts it in
+  // gregale-browser's start command.
+  string browser_dialogs = 38;
 }
 
 // RunSandboxAction is one browser action on a live session
@@ -3810,6 +3818,33 @@ message RunSandboxAction {
   // api.ValidateSandboxBrowserMCPCall and passes the arguments after "--".
   string mcp_tool = 19;
   string mcp_arguments = 20;
+  // capture is a capture read's fields (ADR-20261206083500 §4).
+  RunSandboxCaptureRead capture = 21;
+  // dialog answers the tab's open JavaScript dialog, or the first one the
+  // action opens (ADR-20261206152828 §3).
+  RunSandboxDialogAnswer dialog = 22;
+}
+
+// RunSandboxDialogAnswer is an action's answer to a JavaScript dialog
+// (ADR-20261206152828 §3): OK (accept) or Cancel, and a prompt's text with
+// OK. vmmd validates it with api.ValidateSandboxBrowserDialogAnswer.
+message RunSandboxDialogAnswer {
+  bool accept = 1;
+  string text = 2;
+}
+
+// RunSandboxCaptureRead is a capture read's fields (ADR-20261206083500 §4): network's
+// limit, after, url_contains and errors_only; console's limit, after and
+// level; network_body's entry; har's path. vmmd validates them with
+// api.ValidateSandboxBrowserCapture.
+message RunSandboxCaptureRead {
+  int32 limit = 1;
+  int64 after = 2;
+  string url_contains = 3;
+  bool errors_only = 4;
+  string level = 5;
+  int64 entry = 6;
+  string path = 7;
 }
 
 // RunSandboxDesktopAction is a desktop action's fields.

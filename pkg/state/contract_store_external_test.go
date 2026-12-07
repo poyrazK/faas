@@ -49,6 +49,7 @@ type contractTestStore interface {
 	state.OrgAgentStore
 	state.KeyProjectLimitStore
 	state.AgentApprovalStore
+	state.AgentApprovalSettingsStore
 	state.AgentApprovalNotificationStore
 	state.AgentApprovalChannelStore
 	state.AgentActivityStore

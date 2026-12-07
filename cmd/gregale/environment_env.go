@@ -177,7 +177,7 @@ func environmentEnvSetSealed(client *api.Client, project, environment string, pa
 		}
 	}
 	// One kind per key: drop plain copies of the keys just sealed.
-	removed, err := editEnvironmentConfig(client, project, environment, func(doc map[string]json.RawMessage) bool {
+	removed, err := editEnvironmentConfig(context.Background(), client, project, environment, func(doc map[string]json.RawMessage) bool {
 		changed := false
 		for _, pair := range pairs {
 			if _, ok := doc[pair.Key]; ok && api.ProjectEnvironmentConfigEnvKey(pair.Key) {
@@ -216,7 +216,7 @@ func environmentEnvSetPlain(client *api.Client, project, environment string, pai
 	if err := refusePlainCredentials(values); err != nil {
 		return printErr("Refusing to store a credential as plain", fmt.Errorf("%w; nothing was written", err))
 	}
-	_, err := editEnvironmentConfig(client, project, environment, func(doc map[string]json.RawMessage) bool {
+	_, err := editEnvironmentConfig(context.Background(), client, project, environment, func(doc map[string]json.RawMessage) bool {
 		for _, pair := range pairs {
 			raw, _ := json.Marshal(pair.Value)
 			doc[pair.Key] = raw
@@ -278,7 +278,7 @@ func environmentEnvUnset(args []string) int {
 		return environmentEnvUnsetJSON(keys, false)
 	}
 	var missing string
-	_, err = editEnvironmentConfig(client, project, environment, func(doc map[string]json.RawMessage) bool {
+	_, err = editEnvironmentConfig(context.Background(), client, project, environment, func(doc map[string]json.RawMessage) bool {
 		// Every key must be a plain variable before anything is removed, so
 		// a typo removes nothing; document-only entries are not variables.
 		missing = ""
@@ -324,8 +324,7 @@ func environmentEnvUnsetJSON(keys []string, plain bool) int {
 // stores it only if nobody changed it in between, retrying on a conflict. It
 // returns the keys whose entries edit changed or removed. edit reports whether
 // it changed anything; when it did not, nothing is written.
-func editEnvironmentConfig(client *api.Client, project, environment string, edit func(map[string]json.RawMessage) bool) (map[string]bool, error) {
-	ctx := context.Background()
+func editEnvironmentConfig(ctx context.Context, client *api.Client, project, environment string, edit func(map[string]json.RawMessage) bool) (map[string]bool, error) {
 	for attempt := 0; ; attempt++ {
 		current, err := client.GetProjectEnvironmentConfig(ctx, project, environment)
 		if err != nil {

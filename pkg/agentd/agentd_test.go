@@ -57,10 +57,24 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		CREATE TABLE jobs (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, status text NOT NULL DEFAULT 'active',
 			image_storage_key text, image_materialization_status text NOT NULL DEFAULT 'pending', image_materialization_error text);
 		CREATE TABLE apps (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, slug text NOT NULL, status text NOT NULL DEFAULT 'active');
+		CREATE TABLE layer_artifact_retention (storage_key text PRIMARY KEY, state text NOT NULL DEFAULT 'retained');
 		CREATE TABLE deployments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), app_id uuid NOT NULL, status text NOT NULL,
 			error text, rootfs_key text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now());
 		CREATE TABLE managed_realtime_endpoints (id uuid PRIMARY KEY);`); err != nil {
 		t.Fatal(err)
+	}
+	// The sandbox pin trigger reuses the production layer retention fence.
+	retention, err := migrations.FS.ReadFile("20261004095153116_clone_layer_artifact_retention.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, fence, ok := strings.Cut(string(retention), "CREATE OR REPLACE FUNCTION require_retained_layer_artifact")
+	if !ok {
+		t.Fatal("layer retention migration lacks its reference fence")
+	}
+	fence, _, _ = strings.Cut(fence, "CREATE OR REPLACE FUNCTION guard_deployment_layer_artifacts")
+	if _, err := pool.Exec(ctx, "CREATE OR REPLACE FUNCTION require_retained_layer_artifact"+fence); err != nil {
+		t.Fatalf("apply layer reference fence: %v", err)
 	}
 	for _, name := range []string{"20261029093503390_agent_runs.sql", "20261029093510563_agent_run_execution.sql",
 		"20261029093517736_agent_run_model_access.sql", "20261029093524909_agent_run_checkout.sql", "20261029093538256_agent_deliveries.sql", "20261029093545429_agent_delivery_destinations.sql", "20261029093606948_agent_run_workflow_steps.sql",
@@ -100,7 +114,19 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		// ADR-20261203195815: organization profiles and session caps.
 		"20261204101334100_sandbox_browser_org_profiles_caps.sql", "20261205121410100_sandbox_session_locale.sql",
 		// ADR-20261205144118: browser viewport and device.
-		"20261205203354100_sandbox_session_device.sql"} {
+		"20261205203354100_sandbox_session_device.sql",
+		// ADR-20261124075005 amendment 9 (kind CHECK v4), then ADR-20261206083500:
+		// browser network capture (kind CHECK v5, browser_capture_bodies).
+		"20261203092001501_sandbox_actions_desktop_tree.sql", "20261203092010122_sandbox_actions_desktop_tree_validate.sql",
+		"20261206084319100_sandbox_browser_capture.sql", "20261206084319200_sandbox_browser_capture_validate.sql",
+		// ADR-20261206152828: browser dialogs.
+		"20261206152828100_sandbox_browser_dialogs.sql", "20261206152828200_sandbox_browser_dialogs_validate.sql",
+		"20261206202656100_sandbox_cli_apps.sql", "20261206202656200_sandbox_cli_authorization.sql",
+		"20261206202656300_sandbox_app_read_boundaries.sql", "20261206202656400_sandbox_app_read_backfill.sql",
+		"20261206202656500_sandbox_protected_storage.sql", "20261206202656600_sandbox_protected_storage_indexes.sql",
+		"20261206202656700_sandbox_profile_app_read_backfill.sql",
+		// ADR-20261124075005 amendment 21: claimable sessions notify.
+		"20261207150631100_sandbox_session_claimable_notify.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

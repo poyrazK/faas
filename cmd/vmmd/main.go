@@ -66,6 +66,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/snapshothipd"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/storagegrant/secretdgrant"
 	"github.com/onebox-faas/faas/pkg/storagekey"
@@ -1211,6 +1212,8 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// must not own either background activity.
 	mgr.WithLifecycleContext(ctx)
 	mgr.WithFlatTenantCgroups(cfg.FlatTenantCgroups)
+	// ADR-20261205174347 amendment 2: sessions yield CPU to apps.
+	mgr.WithSandboxCPUSlice(cfg.SandboxCPUSlice)
 	mgr.WithPrivateNetworkMembers(privateNetworkMemberSource(store, identityNodeID), privateNetworkMemberRelease(store, identityNodeID))
 	mgr.WithPrivateNetworkTransportIdentitySource(func(ctx context.Context, account, network, region string) (uint32, error) {
 		source, ok := store.(state.PrivateNetworkTransportStore)
@@ -1847,6 +1850,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 	defer closeTraceReceiver()
 	guestReceiverHealth := newGuestVsockReceiverHealth(ops.Registry())
+	if pool != nil && nodeID != "" {
+		if err := mgr.RegisterSandboxCLIReceiver(ctx, jailer, nodeID, agentstore.New(pool), store); err != nil {
+			return fmt.Errorf("register sandbox CLI receiver: %w", err)
+		}
+	}
 	jailer.WithGuestVsockTransportObserver(guestReceiverHealth.Observe)
 	if functionlifetime.NativeQualificationBuild {
 		if err := mgr.RegisterFunctionExecutionReceiver(jailer); err != nil {
@@ -2274,7 +2282,12 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	impl.WithInstanceBridgeHandoff(cfg.AdoptRunningVMs && cfg.AdoptionRecord)
 	impl.ReconcileInstanceBridgeUnits(ctx)
 	// Bridge activity counters in shadow (connection-survival ADR P1d):
-	// returns at once unless FAAS_INSTANCE_BRIDGE_CONTROL=1.
+	// returns at once unless FAAS_INSTANCE_BRIDGE_CONTROL=1. The counter goes
+	// on the ops registry: /metrics serves only vmmd's own registries. It is
+	// diagnostic only, so a failure is logged rather than stopping vmmd.
+	if err := vmmdgrpc.RegisterInstanceBridgeMetrics(ops.Registry()); err != nil {
+		log.Warn("vmmd: instance bridge activity metric not registered", "err", err)
+	}
 	go impl.RunInstanceBridgeActivityShadow(ctx)
 	if err := enableDatabaseVMs(ctx, impl, cfg.DatabaseVMs, mgr.JailLeases(), log); err != nil {
 		return err

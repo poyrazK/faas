@@ -7,6 +7,7 @@ import type { IssueActivity } from './IssueActivity.js';
 import type { IssueImpact } from './IssueImpact.js';
 import type { IssueOccurrence } from './IssueOccurrence.js';
 import type { IssueRelease } from './IssueRelease.js';
+import type { IssueRouteCount } from './IssueRouteCount.js';
 import type { IssueSplitRule } from './IssueSplitRule.js';
 /**
  * Canonical issue metadata and independently paginated combined history. Linked IDs resolve to their current canonical issue; original identities and counters appear in group_members.
@@ -25,6 +26,10 @@ export type IssueDetail = {
   releases: Array<IssueRelease>;
   activity: Array<IssueActivity>;
   impact: IssueImpact;
+  /**
+   * Retained occurrences per route in the window, busiest first. An HTTP issue spans every route that returned its status.
+   */
+  routes?: Array<IssueRouteCount>;
   next_event_cursor?: string;
   next_release_cursor?: string;
   next_activity_cursor?: string;

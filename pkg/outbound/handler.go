@@ -1318,9 +1318,38 @@ const (
 	titleOutboundBudgetExhausted     = "Outbound integration budget is exhausted"
 )
 
+// ShouldRetryHeader is the header the OpenAI and Anthropic SDKs read before
+// retrying a 429: "false" stops their default retries (two, with backoff).
+const ShouldRetryHeader = "X-Should-Retry"
+
+// sdkRetryWaitLimit bounds the Retry-After the OpenAI and Anthropic SDKs
+// wait out: they honor 0 <= t < 60 s and retry on their own short backoff
+// (about 0.5-8 s) for anything longer, including exactly 60.
+const sdkRetryWaitLimit = 60
+
+// refusalWorthRetrying reports whether an SDK's default retry of a refusal
+// can succeed. A call whose own reservation does not fit, and a budget spent
+// until it resets, refuse the same call again; a budget held by calls in
+// flight (aiBudgetHeldRetry), a rate limit and a provider cooldown clear
+// within the SDK's wait (official SDK compatibility test, 2026-12-06).
+func refusalWorthRetrying(code, retryAfter string) bool {
+	switch code {
+	case CodeAIReservationExceedsBudget:
+		return false
+	case CodeOutboundBudgetExhausted:
+		seconds, err := strconv.Atoi(retryAfter)
+		return err == nil && seconds < sdkRetryWaitLimit
+	}
+	return true
+}
+
 // writeAdmissionRefusal writes a refused admission's problem.
 func writeAdmissionRefusal(w http.ResponseWriter, reason, retry string) {
-	switch code, _ := admissionRefusalProblem(reason); code {
+	code, _ := admissionRefusalProblem(reason)
+	if !refusalWorthRetrying(code, retry) {
+		w.Header().Set(ShouldRetryHeader, "false")
+	}
+	switch code {
 	case CodeAIReservationExceedsBudget:
 		writeProblem(w, http.StatusTooManyRequests, CodeAIReservationExceedsBudget, titleAIReservationExceedsBudget, retry)
 	case CodeOutboundRateLimited:

@@ -168,6 +168,10 @@ const (
 	// OrgMultipleOwners releases adding more owners to an organization
 	// (ADR-20261201201442).
 	OrgMultipleOwners = "org_multiple_owners"
+	// ProtectedEnvironmentApprovals releases holding a developer's change to
+	// a protected project environment for an owner's or admin's approval
+	// (ADR-20261205155648).
+	ProtectedEnvironmentApprovals = "protected_environment_approvals"
 )
 
 // EdgeFeatures are the edge rule features apid refuses to configure and
@@ -776,6 +780,18 @@ var catalog = []Spec{
 		Consumers:    []string{"apid"},
 		Attributes:   []Attribute{AttributeOrg, AttributePlan},
 		HealthRoutes: []string{"POST /v1/orgs/{slug}/moves"},
+	},
+	{
+		Key:        ProtectedEnvironmentApprovals,
+		Capability: "protected-environment-approvals",
+		Label:      "Protected environment approvals",
+		Description: "A protected project environment, production included, holds a developer's or API key's deploy as a release staged " +
+			"without traffic until an owner or admin approves it; owners and admins deploy there directly. Decided per organization. " +
+			"Off, a protected environment other than production refuses direct releases instead, and held changes stay as they are.",
+		ADR:          "ADR-20261205155648",
+		Consumers:    []string{"apid"},
+		Attributes:   []Attribute{AttributeOrg},
+		HealthRoutes: []string{"POST /v1/projects/{slug}/environments/{environment}/changes/{id}/approve"},
 	},
 	{
 		Key:   OrgMultipleOwners,

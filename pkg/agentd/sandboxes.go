@@ -43,7 +43,7 @@ import (
 type SandboxStore interface {
 	ClaimSandbox(ctx context.Context, owner, token string, ttl time.Duration, maxLive func(plan string) int) (agentstore.SandboxClaim, bool, error)
 	ClaimDetachedSandbox(ctx context.Context, owner, token string, ttl, grace time.Duration) (agentstore.SandboxClaim, bool, error)
-	MarkSandboxPlaced(ctx context.Context, id, token, nodeID string) error
+	MarkSandboxPlaced(ctx context.Context, id, token, nodeID, instanceID string) error
 	MarkSandboxReady(ctx context.Context, id, token, nodeID, instanceID string) error
 	RenewSandbox(ctx context.Context, id, token string, ttl time.Duration, lastActivity time.Time) (agentstore.SandboxLease, error)
 	SetSandboxFrozen(ctx context.Context, id, token string, frozen bool) error
@@ -216,13 +216,16 @@ type Sandboxes struct {
 	actions sandboxActions
 	// wakes are the held sessions' renewal nudges (sandbox_wakes.go).
 	wakes sessionWakes
+	// claimable wakes the claim loop when a session becomes claimable
+	// (ADR-20261124075005 amendment 21).
+	claimable chan struct{}
 }
 
 // NewSandboxes returns a replica's session driver; cfg is the replica's
 // lease and poll configuration.
 func (a *Agentd) NewSandboxes(store SandboxStore, schedd SandboxSchedd, scfg SandboxConfig) *Sandboxes {
 	return &Sandboxes{store: store, schedd: schedd, cfg: a.cfg, scfg: scfg.withDefaults(), log: a.log, metrics: a.metrics, now: time.Now,
-		actions: sandboxActions{ended: make(chan struct{}, 1)}}
+		actions: sandboxActions{ended: make(chan struct{}, 1)}, claimable: make(chan struct{}, 1)}
 }
 
 // Run claims and holds sessions until ctx ends, and sweeps their expired
@@ -246,7 +249,7 @@ func (s *Sandboxes) Run(ctx context.Context) error {
 			if err != nil && ctx.Err() == nil {
 				s.log.Warn("agentd: sandbox claim failed", "err", err)
 			}
-			if !sleep(ctx, s.cfg.PollInterval) {
+			if !s.waitClaim(ctx) {
 				return nil
 			}
 			continue
@@ -462,8 +465,14 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		Persistent: persistent, Base: sandboxBase(claim),
 		EgressProxyId: claim.EgressProxyID, EgressProxySealed: claim.EgressProxySealed,
 		Locale: sandboxLocaleToProto(claim), Device: sandboxDeviceToProto(claim),
+		BrowserCaptureBodies: claim.Browser && claim.CaptureBodies,
+		BrowserDialogs:       sandboxDialogs(claim),
 	}
 	profile, profileStart, err := s.sessionBrowserProfile(ctx, claim)
+	if errors.Is(err, agentstore.ErrSandboxAppReadRequired) {
+		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, "browser_profile_unavailable", err.Error()})
+		return
+	}
 	if err != nil {
 		s.log.Warn("agentd: sandbox start waits for its browser profile", "sandbox_id", claim.ID, "err", err)
 		s.requeue(ctx, claim, status.Error(codes.Unavailable, err.Error()))
@@ -637,7 +646,7 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 			// snapshot through secretd grants before it boots the VM. A
 			// reattach boots nothing.
 			if ss.claim.Reattach == nil {
-				if err := s.store.MarkSandboxPlaced(ctx, ss.claim.ID, ss.claim.LeaseToken, placed.GetNodeId()); err != nil {
+				if err := s.store.MarkSandboxPlaced(ctx, ss.claim.ID, ss.claim.LeaseToken, placed.GetNodeId(), placed.GetInstance()); err != nil {
 					return err
 				}
 			}

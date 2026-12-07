@@ -13,7 +13,7 @@ import { test } from 'node:test';
 import { run } from '@openai/agents-core';
 import { Manifest, SandboxAgent, SandboxError, SandboxUnsupportedFeatureError, shell } from '@openai/agents-core/sandbox';
 import { ScriptedModel, assistantMessage, functionCall } from '@openai/agents-core/testing';
-import { GregaleSandboxClient } from '../src/index.js';
+import { GregaleSandboxClient, type GregaleBrowserDialog } from '../src/index.js';
 import { splitTcpAddress } from '../src/session.js';
 import { triagePullRequest } from '../examples/pr-triage.js';
 
@@ -62,6 +62,7 @@ class FakeGregale {
   browserUp = false;
   actions: Record<string, unknown>[] = [];
   actionReads = 0;
+  actionResults = new Map<number, Record<string, unknown>>();
   lives: Record<string, unknown>[] = [];
   profileSaves = 0;
   profilesDeleted: string[] = [];
@@ -134,6 +135,10 @@ class FakeGregale {
     if (control && method === 'POST' && path === `${base}/actions`) {
       this.actions.push(JSON.parse(text));
       return json(202, { sandbox_id: ID, seq: this.actions.length, kind: 'click', state: 'pending', result_url: `${base}/actions/1` });
+    }
+    const actionSeq = Number(path.startsWith(`${base}/actions/`) ? path.slice(`${base}/actions/`.length) : NaN);
+    if (control && method === 'GET' && this.actionResults.has(actionSeq)) {
+      return json(200, { sandbox_id: ID, seq: actionSeq, state: 'done', kind: 'network', ...this.actionResults.get(actionSeq) });
     }
     if (control && method === 'GET' && path === `${base}/actions/1`) {
       // The first read's wait runs out with the action still running.
@@ -606,6 +611,33 @@ test('browser actions, the live view and profiles', async () => {
   assert.deepEqual(fake.profilesDeleted, ['shop/x']);
 });
 
+test('browser network and console capture', async () => {
+  const { fake, client } = setup();
+  const session = await client.create({ options: { browser: true, captureBodies: true } });
+  assert.equal(fake.created?.capture_bodies, true);
+  const entry = { seq: 7, state: 'failed', method: 'GET', url: 'https://api.test/x', error: 'net::ERR_FAILED', started_at: 't' };
+  fake.actionResults.set(1, { exit_code: 0, result: { entries: [entry], next_after: 7, dropped: 2, pending: 1 } });
+  fake.actionResults.set(2, { exit_code: 0, result: { entries: [], next_after: 0, dropped: 0 } });
+  fake.actionResults.set(3, { exit_code: 0, result: { entry: 7, encoding: 'text', body: '{}' } });
+  fake.actionResults.set(4, { exit_code: 0, result: { path: '/workspace/a.har', entries: 3, bytes: 99 } });
+  fake.actionResults.set(5, { exit_code: 1, output: 'this session does not keep bodies' });
+
+  assert.deepEqual(await session.browserNetwork({ errorsOnly: true, after: 3, urlContains: 'api' }), {
+    entries: [entry], nextAfter: 7, dropped: 2, pending: 1,
+  });
+  assert.deepEqual(await session.browserConsole({ level: 'error' }), { entries: [], nextAfter: 0, dropped: 0 });
+  assert.deepEqual(await session.browserNetworkBody(7), { entry: 7, mimeType: '', encoding: 'text', body: '{}', truncated: false });
+  assert.deepEqual(await session.browserHar('/workspace/a.har'), { path: '/workspace/a.har', entries: 3, bytes: 99 });
+  await assert.rejects(session.browserNetworkBody(8), /does not keep bodies/);
+  assert.deepEqual(fake.actions, [
+    { kind: 'network', errors_only: true, after: 3, url_contains: 'api' },
+    { kind: 'console', level: 'error' },
+    { kind: 'network_body', entry: 7 },
+    { kind: 'har', path: '/workspace/a.har' },
+    { kind: 'network_body', entry: 8 },
+  ]);
+});
+
 test('desktop profiles', async () => {
   const { fake, client } = setup();
   const session = await client.create({ options: { preset: 'desktop', desktopProfile: { name: 'home', mode: 'read_only' } } });
@@ -731,4 +763,17 @@ test('the PR triage example checks out the PR and reports', async () => {
   assert.ok(clone?.cmd[2]?.includes("origin 'refs/pull/42/head'"));
   assert.ok(fake.commands.some((c) => c.cmd[2] === 'git -C /workspace/repo log -1 --stat'));
   assert.equal(fake.deleted, 1);
+});
+
+test('browser dialogs: session policy and an action answer', async () => {
+  const { fake, client } = setup();
+  const session = await client.create({ options: { browser: true, dialogs: 'leave' } });
+  assert.equal(fake.created?.dialogs, 'leave');
+  const open = { type: 'confirm', message: 'Delete?', answer: 'open', tab: 1 };
+  fake.actionResults.set(1, { exit_code: 0, result: { url: 'https://e.test/', elements: [], dialog_open: open } });
+  const res = await session.browserAction({ kind: 'snapshot', dialog: { accept: true, text: 'Ada' } });
+  assert.deepEqual(fake.actions, [{ kind: 'snapshot', dialog: { accept: true, text: 'Ada' } }]);
+  assert.deepEqual((res.result as { dialog_open: GregaleBrowserDialog }).dialog_open, open);
+  await client.create({ options: { browser: true } });
+  assert.equal(fake.created?.dialogs, undefined);
 });

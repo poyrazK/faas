@@ -149,6 +149,12 @@ type SandboxWakeRequest struct {
 	// Device is a browser session's viewport and user agent, which
 	// gregale-browser's start command carries (ADR-20261205144118 §3).
 	Device api.SandboxDeviceSettings
+	// CaptureBodies keeps bodies in the browser's network capture
+	// (ADR-20261206083500 §3).
+	CaptureBodies bool
+	// Dialogs is how the browser answers its pages' JavaScript dialogs
+	// (ADR-20261206152828 §2): accept, dismiss or leave; "" is auto.
+	Dialogs string
 }
 
 // WakeSandbox cold-boots one sandbox session VM on the execution-only path
@@ -220,6 +226,7 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	}
 	inst, err := m.Wake(ctx, WakeRequest{
 		Instance: req.Instance, ExecutionOnly: true, sandboxID: req.SandboxID, sandboxNetwork: network,
+		sandboxWarmCapture: req.warmCapture,
 		sandboxEgressAllow: req.EgressAllow, sandboxEgressDeny: req.EgressDeny,
 		sandboxManifest: manifest, AccountID: req.AccountID, Plan: req.Plan,
 		BaseKey: req.BaseKey, LayerKey: layer, VcpuCount: req.VcpuCount, MemSizeMiB: req.MemSizeMiB,
@@ -314,8 +321,31 @@ const (
 // which guest-init's /bin/sh -c reads: a guest from before downloads
 // ignores it, where it would refuse an unknown flag.
 func sandboxBrowserCommands(req SandboxWakeRequest) SandboxWakeRequest {
-	req.StartCmd, req.ReadyCmd, req.ReadyTimeout = sandboxBrowserStartCommand(req.Plan, req.Locale, req.Device), sandboxBrowserReadyCmd, sandboxBrowserReadyTimeout
+	req.StartCmd = sandboxCaptureEnv(req.Plan, req.CaptureBodies) + sandboxDialogsEnv(req.Dialogs) +
+		sandboxBrowserStartCommand(req.Plan, req.Locale, req.Device)
+	req.ReadyCmd, req.ReadyTimeout = sandboxBrowserReadyCmd, sandboxBrowserReadyTimeout
 	return req
+}
+
+// sandboxCaptureEnv is the environment that keeps bodies in the browser's
+// network capture, up to the plan's budget (ADR-20261206083500 §3), or ""
+// when the session does not ask. A guest from before capture ignores it.
+func sandboxCaptureEnv(plan api.Plan, bodies bool) string {
+	budget := api.SandboxBrowserCaptureBodiesMaxBytes[plan.PlanIndex()] >> 20
+	if !bodies || budget < 1 {
+		return ""
+	}
+	return fmt.Sprintf("GREGALE_BROWSER_CAPTURE_BODIES=1 GREGALE_BROWSER_CAPTURE_BODIES_MB=%d ", budget)
+}
+
+// sandboxDialogsEnv is the environment that sets how the browser answers
+// its pages' JavaScript dialogs (ADR-20261206152828 §2), or "" for auto or
+// a policy that is not one. A guest from before dialogs ignores it.
+func sandboxDialogsEnv(policy string) string {
+	if policy == "" || !api.ValidSandboxBrowserDialogs(policy) {
+		return ""
+	}
+	return "GREGALE_BROWSER_DIALOGS=" + policy + " "
 }
 
 // sandboxBrowserStartCommand is the browser's start command on plan, with
