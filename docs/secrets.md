@@ -298,7 +298,7 @@ Keys that already exist in the target are skipped and listed;
 `--only A,B` imports just those keys, `--prefix SHOP_` renames them all, a key
 that is not a valid Gregale key stops the import unless you pass
 `--skip-invalid`, empty values are skipped, and the import must fit the plan's
-secret limit (an overwritten plain key becomes a new sealed key). `--dry-run`
+per-value size and secret limits (an overwritten plain key becomes a new sealed key). `--dry-run`
 prints the plan without values, and warns when it would pass the limit; `--json` prints a
 receipt without values.
 

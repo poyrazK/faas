@@ -37,6 +37,13 @@ func useImportRunner(t *testing.T, out string) *fakeImportRunner {
 // the keys written by PUT, across app secrets and group values.
 func importServer(t *testing.T, quota, count int) func() []string {
 	t.Helper()
+	return importServerWithApp(t, quota, count, "running", "")
+}
+
+// importServerWithApp also serves GET /v1/apps/hello with the app's status
+// and resource plan; the fresh restart endpoint refuses a parked app.
+func importServerWithApp(t *testing.T, quota, count int, status, plan string) func() []string {
+	t.Helper()
 	var mu sync.Mutex
 	var puts []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -60,6 +67,15 @@ func importServer(t *testing.T, quota, count int) func() []string {
 			_ = json.NewEncoder(w).Encode(api.AppEnvListResponse{Env: []api.AppEnvResponse{{Key: "P"}}})
 		case strings.HasSuffix(path, "/reach"):
 			_ = json.NewEncoder(w).Encode(api.SecretGroupReachResponse{})
+		case r.Method == http.MethodGet && path == "/v1/apps/hello":
+			if plan != "" {
+				w.Header().Set(api.AppResourcePlanHeader, plan)
+			}
+			_, _ = w.Write([]byte(`{"slug":"hello","status":"` + status + `"}`))
+		case r.Method == http.MethodPost && path == "/v1/apps/hello/restart":
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"title":"App not active","status":409,"code":"app_not_active","detail":"parked"}`))
 		case strings.HasSuffix(path, "/secret-groups/stripe"):
 			_ = json.NewEncoder(w).Encode(api.SecretGroupResponse{Group: api.SecretGroup{Name: "stripe"},
 				Values: []api.SecretGroupValue{{Key: "B"}}, KeyLimit: quota})
@@ -172,6 +188,7 @@ func TestEnvImportRefusesBadInput(t *testing.T) {
 		{name: "key off aws", args: []string{"env", "import", "doppler:shop/prd", "--app", "hello", "--key", "X"}},
 		{name: "restart project env", args: []string{"env", "import", "doppler:shop/prd", "--project-env", "shop/prod", "--restart"}},
 		{name: "no source", args: []string{"env", "import", "--app", "hello"}},
+		{name: "invalid --key even with --skip-invalid", args: []string{"env", "import", "aws-sm:prod/token", "--key", "my-token", "--skip-invalid", "--app", "hello"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -274,5 +291,53 @@ func TestEnvImportPartialFailureRemovesPlainCopies(t *testing.T) {
 	}
 	if _, ok := configPut["DATABASE_URL"]; !ok {
 		t.Fatalf("DATABASE_URL was not sealed, yet its plain value was removed: %v", configPut)
+	}
+}
+
+func TestEnvImportRefusesOversizedValuesBeforeWriting(t *testing.T) {
+	big := strings.Repeat("x", 5000) // over Free's 4K per-secret value limit
+	for _, dryRun := range []bool{false, true} {
+		puts := importServerWithApp(t, 25, 1, "running", "free")
+		useImportRunner(t, `{"A":"1","C":"`+big+`"}`)
+		stdout, _, restore := main.SwapIO(t)
+		args := []string{"env", "import", "doppler:shop/prd", "--app", "hello"}
+		if dryRun {
+			args = append([]string{"--json"}, append(args, "--dry-run")...)
+		}
+		code := main.Run(args)
+		out := stdout.String()
+		restore()
+		if got := puts(); len(got) != 0 {
+			t.Fatalf("dryRun=%v wrote %v", dryRun, got)
+		}
+		if !dryRun && code == 0 {
+			t.Fatal("an import with an oversized value exited 0")
+		}
+		if dryRun && (code != 0 || !strings.Contains(out, "byte limit per secret: C")) {
+			t.Fatalf("dry run exit=%d out=%s", code, out)
+		}
+	}
+}
+
+func TestEnvImportRestartOfParkedAppSucceeds(t *testing.T) {
+	puts := importServerWithApp(t, 25, 1, "evicted_cold", "")
+	useImportRunner(t, `{"A":"1"}`)
+	stdout, _, restore := main.SwapIO(t)
+	defer restore()
+	if code := main.Run([]string{"--json", "env", "import", "doppler:shop/prd", "--app", "hello", "--restart"}); code != 0 {
+		t.Fatalf("exit = %d, out = %s", code, stdout.String())
+	}
+	if got := strings.Join(puts(), ","); got != "A" {
+		t.Fatalf("PUT keys = %q", got)
+	}
+	var receipt struct {
+		Result   string   `json:"result"`
+		Warnings []string `json:"warnings"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &receipt); err != nil {
+		t.Fatal(err)
+	}
+	if receipt.Result != "applied" || len(receipt.Warnings) != 1 || !strings.Contains(receipt.Warnings[0], "parked") {
+		t.Fatalf("receipt = %+v", receipt)
 	}
 }

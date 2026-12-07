@@ -25,6 +25,9 @@ var secretImportRunner secretimport.Runner = secretimport.ExecRunner{}
 // sign-in.
 const secretImportFetchTimeout = 5 * time.Minute
 
+// importCleanupTimeout bounds removing plain copies after the writes.
+const importCleanupTimeout = 30 * time.Second
+
 const envImportUsage = "usage: gregale env import <doppler:<project>/<config> | op://<vault>/<item> | aws-sm:<secret-id> | vault:<path>> [--app <slug> [--scope <scope>] | --project-env <project>/<environment> | --secret-group <name> [--org <org>]] [--overwrite] [--only KEY,...] [--prefix P] [--skip-invalid] [--key NAME] [--restart] [--dry-run]"
 
 // envImportReceipt is `env import`'s JSON. It never carries a value.
@@ -36,6 +39,7 @@ type envImportReceipt struct {
 	Result           string   `json:"result"`
 	DryRun           bool     `json:"dry_run,omitempty"`
 	LimitWarning     string   `json:"limit_warning,omitempty"`
+	Warnings         []string `json:"warnings,omitempty"`
 	Created          []string `json:"created"`
 	Overwritten      []string `json:"overwritten"`
 	SkippedExisting  []string `json:"skipped_existing"`
@@ -64,6 +68,9 @@ type importTarget interface {
 	describe() string
 	// existing lists the target's keys of both kinds.
 	existing(ctx context.Context) (importExisting, error)
+	// valueLimit is the owner plan's per-value byte limit; 0 when it cannot
+	// be read (the server still enforces it).
+	valueLimit(ctx context.Context) int
 	write(ctx context.Context, key, value string) error
 	// cleanup removes plain copies of the overwritten keys that were sealed;
 	// it runs even after a failed write (one kind per key).
@@ -115,21 +122,22 @@ func envImport(args []string) int {
 	if err != nil {
 		return printErr("Could not read the keys already in "+target.describe(), err)
 	}
+	opts.plan.ValueMaxBytes = target.valueLimit(ctx)
 	plan, err := secretimport.BuildPlan(pairs, existing.all, opts.plan)
 	if err != nil {
 		return printErr("Nothing imported", err)
 	}
 	receipt := newEnvImportReceipt(opts, target, plan)
-	limitErr := importLimitError(target, existing, plan)
+	limitErr := errors.Join(importLimitError(target, existing, plan), plan.TooLargeError())
 	if opts.dryRun {
 		// A dry run still shows the plan, so the keys for --only can be picked.
 		if limitErr != nil {
-			receipt.LimitWarning = limitErr.Error()
+			receipt.LimitWarning = strings.ReplaceAll(limitErr.Error(), "\n", "; ")
 		}
 		return finishEnvImportDryRun(receipt)
 	}
 	if limitErr != nil {
-		return printErr("Import would pass the plan limit", fmt.Errorf("%w; nothing was written", limitErr))
+		return printErr("Import would pass a plan limit", fmt.Errorf("%s; nothing was written", strings.ReplaceAll(limitErr.Error(), "\n", "; ")))
 	}
 	return applyEnvImport(ctx, target, plan, opts, receipt)
 }
@@ -179,6 +187,13 @@ func parseEnvImportFlags(args []string) (envImportOptions, bool) {
 			if k = strings.TrimSpace(k); k != "" {
 				opts.plan.Only = append(opts.plan.Only, k)
 			}
+		}
+	}
+	if opts.awsKey != "" {
+		// --skip-invalid must not drop the one key the user named.
+		if problem := api.ValidateSecretKey(opts.plan.Prefix + opts.awsKey); problem != nil {
+			printErr("Invalid --key", fmt.Errorf("%s: %s", opts.plan.Prefix+opts.awsKey, problem.Detail))
+			return opts, false
 		}
 	}
 	if opts.awsKey != "" && src.Provider != secretimport.AWSSM {
@@ -238,7 +253,7 @@ func fetchImportPairs(ctx context.Context, opts envImportOptions) ([]secretimpor
 	defer cancel()
 	pairs, err := secretimport.Fetch(ctx, secretImportRunner, opts.source, opts.awsKey)
 	if errors.Is(err, secretimport.ErrCLIMissing) {
-		return nil, printErr("Provider CLI not found", fmt.Errorf("%w; %s; nothing was written", err, opts.source.Provider.InstallHint()))
+		return nil, printErr("Provider CLI not found", fmt.Errorf("%w; %s (see %s/secrets#import-from-another-secret-manager); nothing was written", err, opts.source.Provider.InstallHint(), cliDocsURL))
 	}
 	if err != nil {
 		return nil, printErr("Could not read "+opts.source.Ref, fmt.Errorf("%w; nothing was written", err))
@@ -308,7 +323,11 @@ func applyEnvImport(ctx context.Context, target importTarget, plan secretimport.
 	}
 	// Overwritten keys sealed so far lose their plain copies even when a
 	// later write failed, so no key is left as both kinds.
-	if err := target.cleanup(ctx, writtenOverwrites(receipt)); err != nil {
+	// Its own context: after Ctrl-C the import's context is cancelled, and
+	// the cleanup must still run.
+	cleanupCtx, cancelCleanup := context.WithTimeout(context.WithoutCancel(ctx), importCleanupTimeout)
+	defer cancelCleanup()
+	if err := target.cleanup(cleanupCtx, writtenOverwrites(receipt)); err != nil {
 		writeErr = errors.Join(writeErr, err)
 		if receipt.Result == "applied" {
 			receipt.Result = "cleanup_failed"
@@ -445,13 +464,51 @@ func (t *appImportTarget) finish(ctx context.Context, _ []string, restart bool, 
 		}
 		return nil
 	}
-	// A snapshot restart would keep the old environment in process memory.
-	out, err := t.client.RestartAppFresh(ctx, t.app)
+	// Same as `env push --restart`: a fresh restart (a snapshot one would keep
+	// the old environment in process memory), success for a parked app, and a
+	// wait until the rolling refresh is done.
+	wakeID, parked, err := restartAfterSecretChange(ctx, t.client, t.app)
 	if err != nil {
 		return fmt.Errorf("restart %s: %w", t.app, err)
 	}
-	receipt.RestartRequested, receipt.WakeID = true, out.WakeID
+	if parked {
+		receipt.Warnings = append(receipt.Warnings, parkedSecretChangeNote)
+		if !jsonOutput {
+			PrintOK(osStdout, "%s", parkedSecretChangeNote)
+		}
+		return nil
+	}
+	receipt.RestartRequested, receipt.WakeID = true, wakeID
+	if err := waitSecretRestart(ctx, t.client, t.app, wakeID); err != nil {
+		return fmt.Errorf("restart %s: %w", t.app, err)
+	}
 	return nil
+}
+
+func (t *appImportTarget) valueLimit(ctx context.Context) int {
+	info, err := t.client.GetApp(ctx, t.app)
+	if err != nil {
+		return 0
+	}
+	return planValueLimit(string(info.ResourcePlan))
+}
+
+// planValueLimit is a plan's per-secret value limit, or 0 for an unknown plan.
+func planValueLimit(plan string) int {
+	limits, ok := api.LimitsFor(api.Plan(plan))
+	if !ok {
+		return 0
+	}
+	return limits.SecretValueMaxBytes
+}
+
+// accountValueLimit reads the caller's own plan.
+func accountValueLimit(ctx context.Context, client *api.Client) int {
+	account, err := client.Whoami(ctx)
+	if err != nil {
+		return 0
+	}
+	return planValueLimit(account.Plan)
 }
 
 type projectEnvImportTarget struct {
@@ -485,6 +542,10 @@ func (t *projectEnvImportTarget) existing(ctx context.Context) (importExisting, 
 		out.all[k] = true
 	}
 	return out, nil
+}
+
+func (t *projectEnvImportTarget) valueLimit(ctx context.Context) int {
+	return accountValueLimit(ctx, t.client)
 }
 
 func (t *projectEnvImportTarget) write(ctx context.Context, key, value string) error {
@@ -551,6 +612,17 @@ func (t *groupImportTarget) existing(ctx context.Context) (importExisting, error
 		out.all[v.Key], out.sealed[v.Key] = true, true
 	}
 	return out, nil
+}
+
+func (t *groupImportTarget) valueLimit(ctx context.Context) int {
+	if t.org == "" {
+		return accountValueLimit(ctx, t.client)
+	}
+	org, err := t.client.GetOrg(ctx, t.org)
+	if err != nil {
+		return 0
+	}
+	return planValueLimit(org.Plan)
 }
 
 func (t *groupImportTarget) write(ctx context.Context, key, value string) error {

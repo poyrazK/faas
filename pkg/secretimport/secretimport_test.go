@@ -146,6 +146,26 @@ func TestFetch(t *testing.T) {
 	}
 }
 
+func TestBuildPlanValueLimit(t *testing.T) {
+	pairs := []secretimport.Pair{{Key: "A", Value: "12345"}, {Key: "B", Value: "1"}, {Key: "C", Value: "123456"}}
+	existing := map[string]bool{"C": true}
+	plan, err := secretimport.BuildPlan(pairs, existing, secretimport.PlanOptions{ValueMaxBytes: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// C is skipped as existing, so its size does not matter.
+	if strings.Join(plan.TooLarge, ",") != "A" || plan.TooLargeError() == nil {
+		t.Fatalf("too large = %v", plan.TooLarge)
+	}
+	plan, err = secretimport.BuildPlan(pairs, existing, secretimport.PlanOptions{ValueMaxBytes: 4, Overwrite: true})
+	if err != nil || strings.Join(plan.TooLarge, ",") != "A,C" {
+		t.Fatalf("too large = %v err = %v", plan.TooLarge, err)
+	}
+	if plan, _ := secretimport.BuildPlan(pairs, existing, secretimport.PlanOptions{}); plan.TooLargeError() != nil {
+		t.Fatal("no limit set, yet values were refused")
+	}
+}
+
 func TestBuildPlan(t *testing.T) {
 	pairs := []secretimport.Pair{{Key: "A", Value: "1"}, {Key: "B", Value: "2"}, {Key: "C", Value: ""}, {Key: "bad-key", Value: "x"}}
 	existing := map[string]bool{"B": true}

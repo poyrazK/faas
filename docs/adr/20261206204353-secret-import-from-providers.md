@@ -89,6 +89,8 @@ The command reads the whole source, then checks before writing anything:
   drops invalid keys instead of stopping);
 - `--only KEY,...` keeps just the named keys;
 - empty values are skipped with a warning, as in `env push`;
+- every value to write fits the owner plan's per-secret value limit
+  (`SecretValueMaxBytes`);
 - the keys to create fit the target's plan limit (`SecretCountMax`,
   `ProjectSecretCountMax`, `SecretGroupKeyCountMax`). An overwritten plain key
   counts as a new sealed key, since sealing it adds one. A limit error names

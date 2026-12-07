@@ -17,6 +17,8 @@ type PlanOptions struct {
 	Only        []string // keys after the prefix; empty keeps every key
 	SkipInvalid bool
 	Overwrite   bool
+	// ValueMaxBytes is the target owner's per-value limit; 0 skips the check.
+	ValueMaxBytes int
 }
 
 // Plan is what an import will do. Values ride only in Create and Overwrite.
@@ -26,6 +28,19 @@ type Plan struct {
 	SkippedExisting []string `json:"skipped_existing"`
 	SkippedInvalid  []string `json:"skipped_invalid"`
 	SkippedEmpty    []string `json:"skipped_empty"`
+	// TooLarge lists keys to write whose value is over ValueMaxBytes; an
+	// import with any refuses before the first write.
+	TooLarge []string `json:"too_large"`
+	maxBytes int
+}
+
+// TooLargeError reports values over the per-value limit, or nil.
+func (p Plan) TooLargeError() error {
+	if len(p.TooLarge) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%d value(s) are over the plan's %d-byte limit per secret: %s; leave them out with --only",
+		len(p.TooLarge), p.maxBytes, strings.Join(p.TooLarge, ", "))
 }
 
 // Writes is every pair the plan writes, creates first.
@@ -44,7 +59,7 @@ func (e *InvalidKeysError) Error() string {
 // BuildPlan applies the options to the fetched pairs against the target's
 // existing keys. It never writes.
 func BuildPlan(pairs []Pair, existing map[string]bool, opts PlanOptions) (Plan, error) {
-	plan := Plan{SkippedExisting: []string{}, SkippedInvalid: []string{}, SkippedEmpty: []string{}}
+	plan := Plan{SkippedExisting: []string{}, SkippedInvalid: []string{}, SkippedEmpty: []string{}, TooLarge: []string{}, maxBytes: opts.ValueMaxBytes}
 	only := map[string]bool{}
 	for _, k := range opts.Only {
 		only[k] = true
@@ -70,6 +85,9 @@ func BuildPlan(pairs []Pair, existing map[string]bool, opts PlanOptions) (Plan, 
 			plan.Overwrite = append(plan.Overwrite, Pair{Key: key, Value: p.Value})
 		default:
 			plan.Create = append(plan.Create, Pair{Key: key, Value: p.Value})
+		}
+		if opts.ValueMaxBytes > 0 && len(p.Value) > opts.ValueMaxBytes && (opts.Overwrite || !existing[key]) {
+			plan.TooLarge = append(plan.TooLarge, key)
 		}
 	}
 	sort.Strings(invalid)
