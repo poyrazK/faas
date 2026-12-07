@@ -234,13 +234,12 @@ func (s *Sandboxes) startAction(ctx context.Context, store SandboxActionStore, a
 	}
 }
 
-// takesActions reports whether a session runs actions: every session that
-// runs no task. A browser takes browser actions, a desktop desktop ones
-// (ADR-20261124075005 amendment 4), and any session the exec kinds
-// gregale_sandbox writes (ADR-20261207200000 §2). Rows exist only for
-// sessions a tool opened, so a session no tool opened gets none.
+// takesActions reports whether a session runs actions: a browser takes
+// browser actions, a desktop desktop ones (ADR-20261124075005 amendment 4),
+// and a session gregale_sandbox opened the exec kinds (ADR-20261207200000
+// §2). A task session takes none, and no other session is polled.
 func takesActions(claim agentstore.SandboxClaim) bool {
-	return claim.Task == nil
+	return claim.Task == nil && (claim.Browser || claim.DesktopResolution != "" || claim.Exec)
 }
 
 // execFrame is an exec session action's fields on the stream, or nil for

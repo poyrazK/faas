@@ -27,10 +27,6 @@ import (
 // for the guest's answer.
 const execActionSlack = 15 * time.Second
 
-// execFileReadMaxBytes is the most of a file file_read returns; exec's
-// head -c or sed read further.
-const execFileReadMaxBytes = 64 << 10
-
 // execActionInput is an exec action's fields as api.ValidateSandboxExecAction
 // checks them.
 func execActionInput(a *vmmdpb.RunSandboxAction) api.SandboxExecAction {
@@ -128,7 +124,7 @@ func fitExecResult(out api.SandboxExecResult, stdout, stderr *headTail) []byte {
 }
 
 func execFileRead(ctx context.Context, conn net.Conn, in api.SandboxExecAction) ([]byte, error) {
-	req := sandboxproto.Request{Op: sandboxproto.OpFileRead, Path: in.Path, MaxBytes: execFileReadMaxBytes}
+	req := sandboxproto.Request{Op: sandboxproto.OpFileRead, Path: in.Path, MaxBytes: api.SandboxExecFileReadMaxBytes}
 	var body bytes.Buffer
 	var res sandboxproto.TransferResult
 	err := sandboxproto.Do(ctx, conn, req, func(_ uint32, data []byte) error {
@@ -272,5 +268,25 @@ func (h *headTail) String() (string, int64) {
 	if h.dropped == 0 {
 		return string(h.head) + string(h.tail), 0
 	}
-	return string(h.head) + fmt.Sprintf("\n[... %d bytes dropped ...]\n", h.dropped) + string(h.tail), h.dropped
+	// The cuts fall on rune boundaries: a split rune's bytes go with the
+	// dropped ones, so the answer's JSON keeps no U+FFFD at the marker.
+	head, tail := wholeRunesHead(h.head), h.tail
+	for i := 0; i < utf8.UTFMax && len(tail) > 0 && !utf8.RuneStart(tail[0]); i++ {
+		tail = tail[1:]
+	}
+	dropped := h.dropped + int64(len(h.head)-len(head)+len(h.tail)-len(tail))
+	return string(head) + fmt.Sprintf("\n[... %d bytes dropped ...]\n", dropped) + string(tail), dropped
+}
+
+// wholeRunesHead is b without a rune its end cuts short.
+func wholeRunesHead(b []byte) []byte {
+	for i := len(b) - 1; i >= 0 && i >= len(b)-utf8.UTFMax; i-- {
+		if utf8.RuneStart(b[i]) {
+			if utf8.FullRune(b[i:]) {
+				return b
+			}
+			return b[:i]
+		}
+	}
+	return b
 }

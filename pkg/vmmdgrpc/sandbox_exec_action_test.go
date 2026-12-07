@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -137,6 +138,14 @@ func TestHeadTailShrinksToFit(t *testing.T) {
 	h.Shrink()
 	if s, _ := h.String(); h.Len() >= before || !strings.HasSuffix(s, "END") {
 		t.Fatalf("shrink kept %d of %d", h.Len(), before)
+	}
+	// Multi-byte text keeps whole runes on both sides of the marker.
+	wide := newHeadTail()
+	for range 50 {
+		wide.Write([]byte(strings.Repeat("€", 3_333)))
+	}
+	if s, dropped := wide.String(); !utf8.ValidString(s) || dropped <= 0 {
+		t.Fatalf("wide text split a rune: valid %v, dropped %d", utf8.ValidString(s), dropped)
 	}
 	small := newHeadTail()
 	small.Write([]byte("ok"))

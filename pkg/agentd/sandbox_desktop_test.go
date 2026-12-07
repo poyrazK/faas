@@ -50,8 +50,12 @@ func TestDesktopCommands(t *testing.T) {
 // only when it has one, its settle wait defaulted.
 func TestDesktopActionFrames(t *testing.T) {
 	desktop := agentstore.SandboxClaim{Preset: api.SandboxPresetDesktop, DesktopResolution: "1024x768"}
-	if !takesActions(desktop) || !takesActions(agentstore.SandboxClaim{Browser: true}) || !takesActions(agentstore.SandboxClaim{}) {
+	if !takesActions(desktop) || !takesActions(agentstore.SandboxClaim{Browser: true}) || !takesActions(agentstore.SandboxClaim{Exec: true}) {
 		t.Fatal("takesActions")
+	}
+	// A plain session no tool opened is not polled for actions.
+	if takesActions(agentstore.SandboxClaim{}) {
+		t.Fatal("plain session takes actions")
 	}
 	if takesActions(agentstore.SandboxClaim{Browser: true, Task: &agentstore.SandboxTask{}}) {
 		t.Fatal("a task session takes actions")

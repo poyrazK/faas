@@ -164,6 +164,7 @@ func TestSandboxRefusalsAreToolResults(t *testing.T) {
 		{"no session", map[string]any{"action": "exec", "shell": "ls"}, "gregale_sandbox: exec needs the session_id"},
 		{"open field later", map[string]any{"action": "exec", "session_id": "sbx-exec", "shell": "ls", "network": "web"}, "gregale_sandbox: preset, image, template"},
 		{"exec field on open", map[string]any{"action": "open", "shell": "ls"}, "gregale_sandbox: open takes preset"},
+		{"exec field on close", map[string]any{"action": "close", "session_id": "sbx-exec", "shell": "rm -rf build"}, "gregale_sandbox: close takes only session_id"},
 		{"argv and shell", map[string]any{"action": "exec", "session_id": "sbx-exec", "shell": "ls", "argv": []string{"ls"}}, "gregale_sandbox: exec needs argv or shell, not both"},
 		{"neither", map[string]any{"action": "exec", "session_id": "sbx-exec"}, "gregale_sandbox: exec needs argv or shell, not both"},
 		{"timeout over the plan", map[string]any{"action": "exec", "session_id": "sbx-exec", "shell": "ls",
@@ -231,14 +232,15 @@ func TestSandboxActionEndsReachTheirThreadAndFit(t *testing.T) {
 		actionEnd("e-5", "sbx-exec", "call_5", "file_write", 5, &zero, string(wrote)),
 		ended,
 		actionEnd("e-7", "sbx-exec", "call_7", "file_read", 7, &minusOne, "not_found: no such file\n"),
+		actionEnd("e-8", "sbx-exec", "call_8", "exec", 8, nil, "the action did not finish within its timeout"),
 	}
 	for i := range sessions.ends {
 		sessions.ends[i].Call.IssuedAt = f.now
 	}
-	if settled, err := f.h.DeliverSandboxActions(context.Background()); err != nil || settled != 7 || len(f.inbox.messages) != 7 {
+	if settled, err := f.h.DeliverSandboxActions(context.Background()); err != nil || settled != 8 || len(f.inbox.messages) != 8 {
 		t.Fatalf("deliver = %d, %v, inbox %d", settled, err, len(f.inbox.messages))
 	}
-	results := make([]map[string]any, 7)
+	results := make([]map[string]any, 8)
 	for i, m := range f.inbox.messages {
 		if len(m.Data) > api.AgentCallbackPayloadMaxBytes {
 			t.Fatalf("message %d is %d bytes", i, len(m.Data))
@@ -269,5 +271,8 @@ func TestSandboxActionEndsReachTheirThreadAndFit(t *testing.T) {
 	}
 	if r := results[6]; r["action"] != "read_file" || r["error"] != "not_found: no such file" {
 		t.Fatalf("an action that could not run %v", r)
+	}
+	if r := results[7]; r["error"] != "the action did not finish within its timeout" {
+		t.Fatalf("agentd's timeout is not a session end: %v", r)
 	}
 }

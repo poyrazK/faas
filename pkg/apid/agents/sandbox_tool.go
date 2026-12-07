@@ -101,7 +101,7 @@ func sandboxTool() rapTool {
 				"shell":   str("exec: a shell command line, run as sh -c, instead of argv"),
 				"workdir": str("exec: the directory it runs in; /workspace by default"),
 				"env": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"},
-					"description": "exec: environment variables for the command"},
+					"description": "exec: environment variables for the command. Not a secret store: values are kept until the command ends"},
 				"timeout_s": map[string]any{"type": "integer", "minimum": 1,
 					"description": "exec: seconds before the command is killed; the plan's maximum by default"},
 				"path":     str("read_file, write_file, list_files: a path in /workspace, relative or absolute"),
@@ -128,16 +128,20 @@ func sandboxArgs(plan api.Plan, raw json.RawMessage) (sandboxArguments, api.Sand
 		return args, api.SandboxExecAction{}, "arguments must be an object with an action and that action's fields"
 	}
 	openOnly := args.Preset != "" || args.Image != "" || args.Template != "" || args.Network != "" || args.RAMMB != 0 || args.LifetimeS != 0
+	actionFields := len(args.Argv) > 0 || args.Shell != "" || args.Workdir != "" || len(args.Env) > 0 || args.TimeoutS != 0 ||
+		args.Path != "" || args.Content != "" || args.Encoding != "" || args.Mode != 0 || args.Depth != 0
 	switch args.Action {
 	case "open":
-		if args.SessionID != "" || len(args.Argv) > 0 || args.Shell != "" || args.Workdir != "" || len(args.Env) > 0 || args.TimeoutS != 0 ||
-			args.Path != "" || args.Content != "" || args.Encoding != "" || args.Mode != 0 || args.Depth != 0 {
+		if args.SessionID != "" || actionFields {
 			return args, api.SandboxExecAction{}, "open takes preset, image or template, and network, ram_mb and lifetime_s"
 		}
 		return args, api.SandboxExecAction{}, ""
 	case "close":
 		if args.SessionID == "" {
 			return args, api.SandboxExecAction{}, "close needs the session_id open returned"
+		}
+		if openOnly || actionFields {
+			return args, api.SandboxExecAction{}, "close takes only session_id; run any last command with exec first"
 		}
 		return args, api.SandboxExecAction{}, ""
 	}
@@ -334,6 +338,9 @@ func sandboxEndResult(end agentstore.SandboxActionEnd) sandboxToolResult {
 	}
 	result := sandboxToolResult{SessionID: end.SessionID, Action: action, Seq: end.Seq}
 	switch {
+	case end.ExitCode == nil && len(bytes.TrimSpace(end.Output)) > 0:
+		// agentd's own end, such as a timeout: the session may still run.
+		result.Error = string(bytes.ToValidUTF8(bytes.TrimSpace(end.Output), nil))
 	case end.ExitCode == nil:
 		result.Error = "the session ended before the action finished"
 		if end.OutcomeCode != "" {

@@ -38,7 +38,7 @@ func TestExecSessions(t *testing.T) {
 		t.Fatalf("thread = %+v, %v", th, err)
 	}
 	claim, found, err := s.ClaimSandbox(ctx, "agentd", "tok", ttl, maxLive(5))
-	if err != nil || !found || claim.ID != sb.ID {
+	if err != nil || !found || claim.ID != sb.ID || !claim.Exec {
 		t.Fatalf("claim = %+v, %v, %v", claim, found, err)
 	}
 	next, err := s.NextSandboxActions(ctx, []string{sb.ID})
@@ -74,6 +74,11 @@ func TestExecSessions(t *testing.T) {
 		}
 		if err := s.FinishSandboxAction(ctx, next[0].ID, "tok", &code, []byte(`{}`), agents.SandboxScreenshot{}); err != nil {
 			t.Fatal(err)
+		}
+		// An exec action's env values leave the row as it ends.
+		var env *string
+		if err := pool.QueryRow(ctx, `SELECT args->'exec'->>'env' FROM sandbox_actions WHERE id=$1`, next[0].ID).Scan(&env); err != nil || env != nil {
+			t.Fatalf("step %d keeps env %v, %v", i, env, err)
 		}
 	}
 	call.ToolCallID = "call_bad"

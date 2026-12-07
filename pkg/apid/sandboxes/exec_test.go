@@ -7,6 +7,7 @@ package sandboxes_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -37,6 +38,11 @@ func TestAdmitExecSession(t *testing.T) {
 	}
 	if len(f.store.sessions) != 0 {
 		t.Fatalf("a refused open created %d sessions", len(f.store.sessions))
+	}
+	// Free refuses on its own zero, the session lifetime.
+	if _, _, p := f.h.AdmitExecSession(ctx, state.Account{ID: account, Plan: api.PlanFree}, agentstore.ExecOpen{}, call); p == nil ||
+		!strings.Contains(p.Detail, "SandboxMaxLifetimeSec") {
+		t.Fatalf("free refusal = %+v", p)
 	}
 	sb, existing, p := f.h.AdmitExecSession(ctx, pro(), agentstore.ExecOpen{}, call)
 	a := f.store.admitted

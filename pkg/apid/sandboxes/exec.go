@@ -29,8 +29,14 @@ func (h *Handler) AdmitExecSession(ctx context.Context, acct state.Account, open
 	}
 	idx := acct.Plan.PlanIndex()
 	idle, lifetime := api.SandboxExecIdleCloseSec[idx], api.SandboxMaxLifetimeSec[idx]
-	if idle == 0 || lifetime == 0 || api.SandboxExecActionTimeoutSec[idx] == 0 {
-		return sb, false, api.ErrAgentLimit(acct.Plan, "SandboxExecIdleCloseSec", 0, 1)
+	for _, l := range []struct {
+		name  string
+		value int
+	}{{"SandboxMaxLifetimeSec", lifetime}, {"SandboxExecIdleCloseSec", idle}, {"SandboxExecActionTimeoutSec", api.SandboxExecActionTimeoutSec[idx]}} {
+		if l.value == 0 {
+			// The plan's own zero is the limit that refuses it.
+			return sb, false, api.ErrAgentLimit(acct.Plan, l.name, 0, 1)
+		}
 	}
 	if open.LifetimeS != 0 {
 		// admission checks it against the plan.

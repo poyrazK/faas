@@ -41,7 +41,8 @@ Actions: `open`, `exec`, `read_file`, `write_file`, `list_files`, `close`.
 - `exec` runs `argv`, or `shell` as `sh -c`, with optional `workdir`, `env`
   and `timeout_s`. It runs in the foreground only. A failing command is an
   answer, not an error: the result carries `exit_code`, `stdout`, `stderr`,
-  `timed_out` and `wall_time_ms`.
+  `timed_out` and `wall_time_ms`. `env` is not a secret store: the values
+  stay in the action's row only until the action ends, when they are removed.
 - `read_file` returns up to 64 KiB of a file: text, or base64 when the bytes
   are not UTF-8. `write_file` writes at most `SandboxExecWriteMaxBytes`
   (4 KiB: the stored action's arguments are at most
@@ -53,7 +54,8 @@ Actions: `open`, `exec`, `read_file`, `write_file`, `list_files`, `close`.
   `list_files` lists up to `SandboxExecListDepthMax` levels and
   `SandboxExecListEntriesMax` entries. Paths are confined to the workspace by
   the guest.
-- `close` closes the session and answers at once.
+- `close` closes the session and answers at once. It takes only
+  `session_id`; any other field is refused, so nothing is silently dropped.
 
 Only the thread that opened a session may act on it. The same rule as
 gregale_browser applies: a session whose thread can no longer hear it is
@@ -119,8 +121,9 @@ actions".
 
 - A stateless agent can build, test and run code without a second harness,
   and pays only for the session's RAM while it runs.
-- agentd's action pump now polls every held non-task session's open rows,
-  not only browsers' and desktops'. The query reads the partial index of open
-  rows, so the cost is the list of held sessions per replica.
+- agentd's action pump also polls sessions gregale_sandbox opened, besides
+  browsers and desktops. agentd knows one from its claim: its first action
+  (seq 1) is an exec kind. A plain session no tool opened is not polled.
+- The limits live in `pkg/api/limits.go` with the other sandbox limits.
 - Background commands (servers), ports, code cells and attaching to a session
   the app created over HTTP are not part of this slice.
