@@ -216,13 +216,16 @@ type Sandboxes struct {
 	actions sandboxActions
 	// wakes are the held sessions' renewal nudges (sandbox_wakes.go).
 	wakes sessionWakes
+	// claimable wakes the claim loop when a session becomes claimable
+	// (ADR-20261124075005 amendment 21).
+	claimable chan struct{}
 }
 
 // NewSandboxes returns a replica's session driver; cfg is the replica's
 // lease and poll configuration.
 func (a *Agentd) NewSandboxes(store SandboxStore, schedd SandboxSchedd, scfg SandboxConfig) *Sandboxes {
 	return &Sandboxes{store: store, schedd: schedd, cfg: a.cfg, scfg: scfg.withDefaults(), log: a.log, metrics: a.metrics, now: time.Now,
-		actions: sandboxActions{ended: make(chan struct{}, 1)}}
+		actions: sandboxActions{ended: make(chan struct{}, 1)}, claimable: make(chan struct{}, 1)}
 }
 
 // Run claims and holds sessions until ctx ends, and sweeps their expired
@@ -246,7 +249,7 @@ func (s *Sandboxes) Run(ctx context.Context) error {
 			if err != nil && ctx.Err() == nil {
 				s.log.Warn("agentd: sandbox claim failed", "err", err)
 			}
-			if !sleep(ctx, s.cfg.PollInterval) {
+			if !s.waitClaim(ctx) {
 				return nil
 			}
 			continue

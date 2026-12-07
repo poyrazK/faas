@@ -56,6 +56,11 @@ func (b *Builder) RepublishWithManifest(ctx context.Context, be storage.StorageB
 	if err := p.New.Validate(); err != nil {
 		return ArtifactIdentity{}, 0, err
 	}
+	// Compose configs are files beside the manifest (ADR-20261206120000);
+	// swapping the manifest alone would leave the old ones in the layer.
+	if !api.EqualConfigFiles(p.Old.ConfigFiles, p.New.ConfigFiles) {
+		return ArtifactIdentity{}, 0, fmt.Errorf("%w: compose configs differ", ErrManifestPatchUnsupported)
+	}
 	var oldBytes, newBytes bytes.Buffer
 	if err := api.WriteManifest(&oldBytes, p.Old); err != nil {
 		return ArtifactIdentity{}, 0, err

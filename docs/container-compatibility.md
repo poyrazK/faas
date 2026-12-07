@@ -766,6 +766,41 @@ value; otherwise they change on the next start. A secret that is not set has
 no file. Only the service's main process gets the files, not sidecars, jobs or
 app tasks. At most 16 files per service (`SecretFilesMax`).
 
+### Config files
+
+A service's `configs` are written into its filesystem at deploy time:
+
+```yaml
+services:
+  proxy:
+    image: nginx:1.27
+    configs:
+      - source: nginx_conf
+        target: /etc/nginx/conf.d/default.conf
+      - motd                        # /motd, mode 0444
+configs:
+  nginx_conf:
+    file: ./nginx/default.conf      # a file in the deployed source
+  motd:
+    content: |
+      hello
+```
+
+Each entry names a top-level config declared with `file:` (a path in the
+uploaded source, relative to the Compose file that declares it) or `content:`;
+both take `${VAR}` values like the rest of the file, and configs declared in
+an included file work too. `target` is an absolute path and defaults to
+`/<source>`; it replaces a file the image has there. A target under `/proc`,
+`/sys`, `/dev`, `/tmp`, `/run/secrets`, `/run/faas` or `/etc/faas` is left out
+with a warning, and one that is a directory in the image fails the build.
+`mode` defaults to `0444`; the files are owned by root and `uid`/`gid` are
+ignored, so give a service that does not run as root a mode it can read. `environment:` and
+`external:` configs, and a `file:` outside the source or missing from it, are
+left out with a warning. The files are part of the app's image, so changing
+one deploys a new version, and they are not secret: use `secrets` for
+credentials. At most 32 configs per service (`ConfigFilesMax`), 64 KiB each
+(`ConfigFileMaxBytes`) and 256 KiB together (`ConfigFilesTotalMaxBytes`).
+
 ### Memory and replica counts
 
 A service's size and count set its app's settings:
@@ -837,13 +872,12 @@ The scan reports every other Compose key instead of dropping it silently:
 
 | Keys | Result |
 |---|---|
-| `build` (`context`, `dockerfile`, `args`, `target`, `secrets`), `command`, `cpus`, `depends_on`, `deploy` (`replicas`, `resources.limits.memory`, `resources.limits.cpus`), `entrypoint`, `expose`, `healthcheck`, `image`, `mem_limit`, `ports`, `profiles`, `scale`, `secrets` (`environment:` sources), `stop_grace_period`, `stop_signal`, `user`, `working_dir`, `x-gregale-*` | Applied. |
+| `build` (`context`, `dockerfile`, `args`, `target`, `secrets`), `command`, `cpus`, `depends_on`, `deploy` (`replicas`, `resources.limits.memory`, `resources.limits.cpus`), `entrypoint`, `expose`, `healthcheck`, `image`, `mem_limit`, `ports`, `profiles`, `scale`, `secrets` (`environment:` sources), `configs` (`file:` and `content:` sources), `stop_grace_period`, `stop_signal`, `user`, `working_dir`, `x-gregale-*` | Applied. |
 | `environment`, `env_file` | Names applied: the plan lists each one without a value under **Needs a value**. Plain `environment:` values are imported only with `x-gregale-env-import: true`, on a reviewed deploy; `env_file` values are never imported. See above. |
 | `container_name`, `init`, `stdin_open`, `tty`, `platform: linux/amd64`, `x-*` extensions | Ignored without a warning; they have no effect on a microVM service. |
 | `volumes`, `tmpfs` | Warning: no persistent volumes or bind mounts; each start gets a fresh filesystem. |
 | Other `deploy` keys (`restart_policy`, `placement`, `update_config`, `resources.reservations`, …), `cpu_shares`, `cpu_quota`, `cpuset`, `mem_reservation`, `memswap_limit` | Warning, with the reason for each. |
 | `restart` | Warning: the platform starts, parks and restarts services. |
-| `configs` | Warning: build the file into the image or use environment variables. |
 | `networks`, `network_mode`, `links`, `external_links` | Warning: services reach each other through `depends_on` service bindings. |
 | `cap_add`, `privileged`, `devices`, `security_opt`, `ulimits` and other kernel controls | Warning: each service runs in its own microVM. |
 | `dns`, `extra_hosts`, `hostname` and other guest networking keys | Warning: guest networking is managed by the platform. |
