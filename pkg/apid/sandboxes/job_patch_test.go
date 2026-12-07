@@ -57,7 +57,10 @@ func TestSandboxJobPatchReadsPinnedSources(t *testing.T) {
 				parent.Request.SourceSnapshot = put(baseID, jobPatchFixtureArchive(t, "", "baseline\n"))
 			} else {
 				parent.Request.SandboxCheckoutRequest = api.SandboxCheckoutRequest{Repository: "octocat/private", Ref: "moving-branch", InstallationID: 123}
-				parent.Progress.Checkout = &api.SandboxCheckout{CommitSHA: checkoutSHA}
+				parent.Progress.Checkout = &api.SandboxCheckout{
+					SandboxID: "48918f98-5139-4e3a-9712-9da8a1b89ee9", Workdir: "/workspace/checkout-original/repo-wrapper",
+					Repository: "octocat/private", CommitSHA: checkoutSHA,
+				}
 			}
 			baseArchive := jobPatchFixtureArchive(t, "repo-wrapper", "baseline\n")
 			var fetches int
@@ -71,11 +74,17 @@ func TestSandboxJobPatchReadsPinnedSources(t *testing.T) {
 			edited := jobPatchFixtureArchive(t, "", "retained edit\n")
 			child := agentstore.SandboxJob{ID: childID, AccountID: account, State: api.SandboxJobSucceeded}
 			child.Request.RerunOf = parent.ID
-			child.Request.WorkspaceSource = &api.SandboxJobWorkspaceSource{SandboxID: sourceSession, Workdir: "/workspace/project"}
+			workdir := "/workspace"
+			if !snapshotBase {
+				workdir = "/workspace/checkout-debug/repo-wrapper"
+				child.Request.WorkspaceCheckout = &api.SandboxCheckout{SandboxID: sourceSession, Workdir: workdir,
+					Repository: "octocat/private", CommitSHA: checkoutSHA}
+			}
+			child.Request.WorkspaceSource = &api.SandboxJobWorkspaceSource{SandboxID: sourceSession, Workdir: workdir}
 			child.Request.SnapshotID = editedID
 			child.Request.SourceSnapshot = put(editedID, edited)
-			f.h.Jobs = &sandboxJobFixtureStore{sessions: f.store, job: child,
-				history: []sandboxJobFixtureEntry{{job: parent}}}
+			jobs := &sandboxJobFixtureStore{sessions: f.store, job: child, history: []sandboxJobFixtureEntry{{job: parent}}}
+			f.h.Jobs = jobs
 			get := func() *httptest.ResponseRecorder {
 				r := httptest.NewRequest(http.MethodGet, "/v1/sandbox-jobs/"+childID+"/patch", nil)
 				r.SetPathValue("id", childID)
@@ -99,6 +108,23 @@ func TestSandboxJobPatchReadsPinnedSources(t *testing.T) {
 				t.Fatalf("commit baseline receipt = %+v, fetches %d", response, fetches)
 			}
 
+			child.Request.WorkspaceSource.Workdir = workdir + "/nested"
+			w = get()
+			var problem api.Problem
+			if w.Code != http.StatusConflict || json.Unmarshal(w.Body.Bytes(), &problem) != nil ||
+				problem.Code != "sandbox_job_patch_root_mismatch" {
+				t.Fatalf("nested capture result = %d %s", w.Code, w.Body)
+			}
+			child.Request.WorkspaceSource.Workdir = workdir
+			if !snapshotBase {
+				jobs.job.Request.WorkspaceCheckout = nil
+				w = get()
+				if w.Code != http.StatusConflict || fetches != 1 {
+					t.Fatalf("unverified checkout result = %d %s, baseline reads = %d", w.Code, w.Body, fetches)
+				}
+				jobs.job.Request.WorkspaceCheckout = child.Request.WorkspaceCheckout
+			}
+
 			// A different gzip timestamp leaves the tar contents intact but
 			// does not match the receipt. The route must not publish any diff.
 			edited[4] ^= 1
@@ -106,7 +132,6 @@ func TestSandboxJobPatchReadsPinnedSources(t *testing.T) {
 				t.Fatal(err)
 			}
 			w = get()
-			var problem api.Problem
 			if w.Code != http.StatusUnprocessableEntity || json.Unmarshal(w.Body.Bytes(), &problem) != nil ||
 				problem.Code != "sandbox_job_patch_archive_invalid" || strings.Contains(w.Body.String(), "retained edit") {
 				t.Fatalf("corrupt archive result = %d %s", w.Code, w.Body)

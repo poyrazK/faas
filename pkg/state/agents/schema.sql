@@ -446,6 +446,16 @@ CREATE TABLE sandbox_session_domains (
  first_seen timestamptz NOT NULL,
  PRIMARY KEY (sandbox_id, refused, domain)
 );
+-- Shared idempotency receipts (00001_init.sql).
+CREATE TABLE idempotency_keys (
+    key text NOT NULL,
+    account_id uuid NOT NULL,
+    response_status integer NOT NULL,
+    response_body bytea NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (account_id, key)
+);
+
 CREATE TABLE sandbox_workspace_snapshots (
  id uuid PRIMARY KEY,
  account_id uuid NOT NULL,

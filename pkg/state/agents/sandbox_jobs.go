@@ -46,13 +46,14 @@ type SandboxJobProgress struct {
 // idempotency key to the original job even when both requests pin the same SHA.
 type SandboxJobInput struct {
 	api.CreateSandboxJobRequest
-	SecretBindings   []api.SandboxJobSecretBinding  `json:"secret_bindings,omitempty"`
-	EffectiveNetwork *api.SandboxNetwork            `json:"effective_network,omitempty"`
-	TemplateID       string                         `json:"template_id,omitempty"`
-	TemplateBuild    *SandboxJobTemplateBuild       `json:"template_build,omitempty"`
-	RerunOf          string                         `json:"rerun_of,omitempty"`
-	WorkspaceSource  *api.SandboxJobWorkspaceSource `json:"workspace_source,omitempty"`
-	SourceSnapshot   *api.SandboxSnapshot           `json:"source_snapshot,omitempty"`
+	SecretBindings    []api.SandboxJobSecretBinding  `json:"secret_bindings,omitempty"`
+	EffectiveNetwork  *api.SandboxNetwork            `json:"effective_network,omitempty"`
+	TemplateID        string                         `json:"template_id,omitempty"`
+	TemplateBuild     *SandboxJobTemplateBuild       `json:"template_build,omitempty"`
+	RerunOf           string                         `json:"rerun_of,omitempty"`
+	WorkspaceSource   *api.SandboxJobWorkspaceSource `json:"workspace_source,omitempty"`
+	WorkspaceCheckout *api.SandboxCheckout           `json:"workspace_checkout,omitempty"`
+	SourceSnapshot    *api.SandboxSnapshot           `json:"source_snapshot,omitempty"`
 }
 
 type SandboxJob struct {

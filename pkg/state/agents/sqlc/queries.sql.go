@@ -6687,6 +6687,22 @@ func (q *Queries) PutSandboxJobSecret(ctx context.Context, db DBTX, arg PutSandb
 	return i, err
 }
 
+const putSandboxWorkspaceCancellation = `-- name: PutSandboxWorkspaceCancellation :exec
+INSERT INTO idempotency_keys (key, account_id, response_status, response_body)
+VALUES ($1::text, $2::text::uuid, 204, ''::bytea)
+ON CONFLICT (account_id, key) DO UPDATE SET created_at = now()
+`
+
+type PutSandboxWorkspaceCancellationParams struct {
+	CancellationKey string
+	AccountID       string
+}
+
+func (q *Queries) PutSandboxWorkspaceCancellation(ctx context.Context, db DBTX, arg PutSandboxWorkspaceCancellationParams) error {
+	_, err := db.Exec(ctx, putSandboxWorkspaceCancellation, arg.CancellationKey, arg.AccountID)
+	return err
+}
+
 const readSandboxJob = `-- name: ReadSandboxJob :one
 SELECT id, account_id, sandbox_id, idempotency_key, request, progress, state, cancel_requested, lease_token, lease_until, next_at, created_at, updated_at, expires_at FROM sandbox_jobs WHERE account_id = $1::text::uuid AND id = $2::text::uuid
 `
@@ -8325,6 +8341,26 @@ func (q *Queries) SandboxTemplateBuildAvailable(ctx context.Context, db DBTX, ar
 	var available bool
 	err := row.Scan(&available)
 	return available, err
+}
+
+const sandboxWorkspaceCanceled = `-- name: SandboxWorkspaceCanceled :one
+SELECT EXISTS (
+    SELECT FROM idempotency_keys
+     WHERE key = $1::text AND account_id = $2::text::uuid
+       AND created_at > now() - interval '24 hours'
+)
+`
+
+type SandboxWorkspaceCanceledParams struct {
+	CancellationKey string
+	AccountID       string
+}
+
+func (q *Queries) SandboxWorkspaceCanceled(ctx context.Context, db DBTX, arg SandboxWorkspaceCanceledParams) (bool, error) {
+	row := db.QueryRow(ctx, sandboxWorkspaceCanceled, arg.CancellationKey, arg.AccountID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const saveSandboxJob = `-- name: SaveSandboxJob :execrows

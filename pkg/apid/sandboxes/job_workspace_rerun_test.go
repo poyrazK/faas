@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -36,7 +38,6 @@ func TestSandboxJobWorkspaceRerunCapturesEditsAndReusesChild(t *testing.T) {
 	var snapshotID string
 	const templateID = "28c9f53f-cdaf-4f39-bdf7-1c2ac137b58d"
 	const buildID = "b8d15bc4-3a49-41be-b657-75cab9a13429"
-	const workdir = "/workspace/checkout-working/project"
 	template := &agentstore.SandboxJobTemplateBuild{BuildID: buildID}
 	original := agentstore.SandboxJob{ID: origin, AccountID: account, State: api.SandboxJobFailed, Request: agentstore.SandboxJobInput{
 		CreateSandboxJobRequest: api.CreateSandboxJobRequest{
@@ -59,6 +60,17 @@ func TestSandboxJobWorkspaceRerunCapturesEditsAndReusesChild(t *testing.T) {
 		ID: sandboxID, AccountID: account, Kind: api.SandboxKindEphemeral,
 		State: agentstore.SandboxReady, ExpiresAt: f.now.Add(time.Hour),
 	}}
+	repo := checkoutTarball(t, "project/edited.txt")
+	f.h.OpenCheckout = func(context.Context, state.Account, api.SandboxCheckoutRequest, int64) (sandboxes.CheckoutArchive, *api.Problem) {
+		return checkoutSource(repo), nil
+	}
+	f.h.PublishCheckout = func(context.Context, string, string, string, io.Reader) error { return nil }
+	var checkout api.SandboxCheckout
+	if code := f.call(t, f.h.Checkout, pro(), http.MethodPost, "", checkoutRequest, sandboxID, &checkout); code != http.StatusOK {
+		t.Fatalf("checkout returned %d", code)
+	}
+	workdir := checkout.Workdir
+
 	source := t.TempDir()
 	if err := os.WriteFile(filepath.Join(source, "edited.txt"), []byte("edited one\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -221,6 +233,7 @@ func TestSandboxJobWorkspaceRerunCapturesEditsAndReusesChild(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(stored.Request.Command, original.Request.Command) ||
 		stored.Request.Artifact != original.Request.Artifact || stored.Request.TimeoutSeconds != 45 ||
 		stored.Request.WorkspaceSource == nil || *stored.Request.WorkspaceSource != choice.SandboxJobWorkspaceSource ||
+		stored.Request.WorkspaceCheckout == nil || *stored.Request.WorkspaceCheckout != checkout ||
 		stored.Request.EffectiveNetwork.Mode != api.SandboxNetworkNone {
 		t.Fatalf("edited job inputs = %+v, %v", stored.Request, err)
 	}

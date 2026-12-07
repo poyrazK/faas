@@ -672,10 +672,43 @@ func (c *LocalCacheBackend) GetRange(ctx context.Context, key string, offset, le
 	}
 	if !c.refresh() {
 		if cached, ok := c.openCache(key); ok {
-			return rangeBody(cached, offset, length)
+			// A resume may arrive at a cold replica. The shared parent must
+			// be able to reopen at a nonzero offset.
+			resumable := offset == 0 && length > 1 && c.parentCanResume(ctx, key)
+			body, err := rangeBody(cached, offset, length)
+			if body, ok := body.(*rangeReadCloser); ok {
+				body.resumable = resumable
+			}
+			return body, err
 		}
 	}
 	return GetRange(ctx, c.parent, c.parentKey(key), offset, length)
+}
+
+func (c *LocalCacheBackend) parentCanResume(ctx context.Context, key string) bool {
+	// Limit the check so an unavailable parent does not prevent a warm read.
+	probeCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	parentKey := c.parentKey(key)
+	switch parent := c.parent.(type) {
+	case ByteRangeReader:
+		body, err := parent.GetRange(probeCtx, parentKey, 1, 1)
+		if err != nil {
+			return false
+		}
+		defer body.Close()
+		_, wrapped := body.(*rangeReadCloser)
+		return !wrapped || RangeCanResume(body)
+	case *LocalStorageBackend:
+		body, err := GetRange(probeCtx, parent, parentKey, 1, 1)
+		if err != nil {
+			return false
+		}
+		defer body.Close()
+		return RangeCanResume(body)
+	default:
+		return false
+	}
 }
 
 // Refresh bypasses an existing local entry, reads the canonical parent, and

@@ -188,3 +188,36 @@ func TestSweepableSandboxSnapshots(t *testing.T) {
 		t.Fatalf("a swept reservation completed: %v", err)
 	}
 }
+
+func TestSandboxSnapshotCancellationSurvivesSweep(t *testing.T) {
+	pool, store := agentdFixture(t)
+	ctx := t.Context()
+	sb := admitSandbox(t, store, agents.SandboxAdmission{})
+	reservation := agents.SnapshotReservation{
+		SnapshotID: uuid.NewString(), AccountID: account, SandboxID: sb.ID,
+		MaxBytes: 100, QuotaBytes: 100, ExpiresAt: time.Now().Add(time.Hour),
+	}
+	if _, err := store.ReserveSandboxSnapshot(ctx, reservation); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CancelSandboxSnapshot(ctx, other, reservation.SnapshotID); !errors.Is(err, agents.ErrNotFound) {
+		t.Fatalf("another account cancelled the snapshot: %v", err)
+	}
+	if err := store.CancelSandboxSnapshot(ctx, account, reservation.SnapshotID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteSandboxSnapshot(ctx, reservation.SnapshotID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ReserveSandboxSnapshot(ctx, reservation); !errors.Is(err, agents.ErrSnapshotUnavailable) {
+		t.Fatalf("swept workspace capture was reserved again: %v", err)
+	}
+	// The fence has the same lifetime as the original capture receipt.
+	if _, err := pool.Exec(ctx, "update idempotency_keys set created_at = now() - interval '25 hours' where key = $1",
+		agents.SandboxWorkspaceCancellationKey(reservation.SnapshotID)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ReserveSandboxSnapshot(ctx, reservation); err != nil {
+		t.Fatalf("expired cancellation still fenced reservation: %v", err)
+	}
+}

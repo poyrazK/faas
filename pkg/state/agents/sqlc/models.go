@@ -261,6 +261,14 @@ type GithubInstallation struct {
 	SealedAt       pgtype.Timestamptz
 }
 
+type IdempotencyKey struct {
+	Key            string
+	AccountID      pgtype.UUID
+	ResponseStatus int32
+	ResponseBody   []byte
+	CreatedAt      pgtype.Timestamptz
+}
+
 type Job struct {
 	ID                         pgtype.UUID
 	AccountID                  pgtype.UUID

@@ -35,6 +35,9 @@ func open(t *testing.T) *pgxpool.Pool {
 	ctx := context.Background()
 	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro',
 			status text NOT NULL DEFAULT 'active', abuse_hold_at timestamptz);
+		CREATE TABLE idempotency_keys (key text NOT NULL, account_id uuid NOT NULL,
+			response_status integer NOT NULL, response_body bytea NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+			PRIMARY KEY (account_id, key));
 		CREATE TABLE orgs (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro', personal_org boolean NOT NULL DEFAULT false,
 			personal_owner_account_id uuid, deleted_pending boolean NOT NULL DEFAULT false);
 		CREATE TABLE api_keys (id uuid PRIMARY KEY, account_id uuid NOT NULL, org_id uuid NOT NULL,

@@ -62,6 +62,10 @@ type ByteRangeReader interface {
 // ErrRangeUnsupported means the backend cannot seek to the requested bytes.
 var ErrRangeUnsupported = errors.New("storage: direct byte-range reads unsupported")
 
+// A fallback already opened the object and found it could not seek. Wrapper
+// backends must propagate that result instead of fetching the full object again.
+var errRangeCannotSeek = fmt.Errorf("%w: object reader cannot seek", ErrRangeUnsupported)
+
 // GetRange returns the requested interval in the logical artifact.
 func GetRange(ctx context.Context, backend StorageBackend, key string, offset, length int64) (io.ReadCloser, error) {
 	if offset < 0 || length <= 0 || offset > math.MaxInt64-length {
@@ -75,7 +79,7 @@ func GetRange(ctx context.Context, backend StorageBackend, key string, offset, l
 			}
 			return &rangeReadCloser{Reader: body, Closer: body, resumable: true}, nil
 		}
-		if !errors.Is(err, ErrRangeUnsupported) {
+		if !errors.Is(err, ErrRangeUnsupported) || errors.Is(err, errRangeCannotSeek) {
 			return nil, err
 		}
 	}
@@ -104,7 +108,7 @@ func rangeBody(body io.ReadCloser, offset, length int64) (io.ReadCloser, error) 
 	if offset > 0 {
 		if !seekable {
 			_ = body.Close()
-			return nil, ErrRangeUnsupported
+			return nil, errRangeCannotSeek
 		}
 		if _, err := seeker.Seek(offset, io.SeekStart); err != nil {
 			_ = body.Close()

@@ -81,7 +81,8 @@ func TestWorkspaceCaptureRecoversAbandonedPendingReservation(t *testing.T) {
 		t.Fatal(err)
 	}
 	var problem *api.Problem
-	if _, err := h.advanceWorkspaceCapture(ctx, acct, receipt, false); !errors.As(err, &problem) || problem.Detail != failure.Detail || store.snapshot.DeleteRequestedAt != nil {
+	if _, err := h.advanceWorkspaceCapture(ctx, acct, receipt, false); !errors.As(err, &problem) || problem.Detail != failure.Detail || store.snapshot.DeleteRequestedAt != nil ||
+		len(problem.HasHeader(api.SandboxWorkspaceCaptureOutcomeHeader)) == 0 {
 		t.Fatalf("active failed capture = %v, deletion %v", err, store.snapshot.DeleteRequestedAt)
 	}
 	deletedDuringCapture := now
@@ -93,5 +94,20 @@ func TestWorkspaceCaptureRecoversAbandonedPendingReservation(t *testing.T) {
 	now = now.Add(2 * time.Minute)
 	if _, err := h.advanceWorkspaceCapture(ctx, acct, receipt, true); !errors.As(err, &problem) || problem.Code != api.CodeSandboxWorkspaceCaptureBusy || store.snapshot.DeleteRequestedAt == nil {
 		t.Fatalf("abandoned capture = %v, deletion %v", err, store.snapshot.DeleteRequestedAt)
+	}
+}
+
+func TestWorkspaceCaptureDoesNotReviveSweptCancellation(t *testing.T) {
+	ctx := t.Context()
+	acct := state.Account{ID: "account"}
+	h := &Handler{Store: &captureSnapshotFixture{}, WorkspaceCaptures: state.NewMemStore()}
+	receipt := workspaceCaptureReceipt{SnapshotID: "swept-snapshot", AttemptID: "attempt"}
+	if err := h.WorkspaceCaptures.PutIdempotent(ctx, acct.ID, agentstore.SandboxWorkspaceCancellationKey(receipt.SnapshotID), http.StatusNoContent, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, retry := range []bool{false, true} {
+		if _, err := h.advanceWorkspaceCapture(ctx, acct, receipt, retry); !errors.Is(err, agentstore.ErrSnapshotUnavailable) {
+			t.Fatalf("advance swept cancellation with retry=%t = %v", retry, err)
+		}
 	}
 }

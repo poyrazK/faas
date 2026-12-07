@@ -86,7 +86,7 @@ func (h *Handler) DeleteSnapshot(w http.ResponseWriter, r *http.Request, acct st
 		return
 	}
 	id := r.PathValue("id")
-	if err := h.Store.RequestSandboxSnapshotDelete(r.Context(), acct.ID, id); err != nil {
+	if err := h.Store.CancelSandboxSnapshot(r.Context(), acct.ID, id); err != nil {
 		api.WriteProblem(w, h.snapshotProblem(acct, "sandbox.snapshot.delete", err))
 		return
 	}

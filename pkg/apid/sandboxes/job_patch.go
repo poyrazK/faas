@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
@@ -56,6 +57,14 @@ func (h *Handler) jobPatch(r *http.Request, acct state.Account, id string, previ
 	if err != nil {
 		return out, err
 	}
+	if parent.Request.SnapshotID == "" && (parent.Progress.Checkout == nil || !canonicalSandboxSHA(parent.Progress.Checkout.CommitSHA)) {
+		return out, api.NewProblem(http.StatusConflict, "sandbox_job_patch_base_unavailable", "Baseline commit unavailable",
+			"the parent job has no recorded repository commit")
+	}
+	if !jobPatchRootsMatch(parent, edited.Request) {
+		return out, api.NewProblem(http.StatusConflict, "sandbox_job_patch_root_mismatch", "Patch source root unavailable",
+			"capture the full source directory returned by a new sandbox job debug session, then export the patch from that rerun")
+	}
 	after, source, err := h.readJobPatchSnapshot(r, acct, edited, "edited")
 	if err != nil {
 		return out, err
@@ -74,15 +83,28 @@ func (h *Handler) jobPatch(r *http.Request, acct state.Account, id string, previ
 	return out, nil
 }
 
+func jobPatchRootsMatch(parent agentstore.SandboxJob, edited agentstore.SandboxJobInput) bool {
+	source := edited.WorkspaceSource
+	if parent.Request.SnapshotID != "" {
+		return source.Workdir == "/workspace"
+	}
+	base := parent.Progress.Checkout
+	if base == nil {
+		return false
+	}
+	checkout := edited.WorkspaceCheckout
+	if checkout == nil {
+		// The parent itself may be the capture session.
+		checkout = base
+	}
+	return checkout.SandboxID == source.SandboxID && checkout.Workdir == source.Workdir &&
+		checkout.CommitSHA == base.CommitSHA && strings.EqualFold(checkout.Repository, base.Repository)
+}
+
 func (h *Handler) readJobPatchBase(r *http.Request, acct state.Account, job agentstore.SandboxJob) (sandboxpatch.Tree, string, error) {
 	if job.Request.SnapshotID != "" {
 		tree, _, err := h.readJobPatchSnapshot(r, acct, job, "baseline")
 		return tree, "", err
-	}
-	checkout := job.Progress.Checkout
-	if checkout == nil || !canonicalSandboxSHA(checkout.CommitSHA) {
-		return nil, "", api.NewProblem(http.StatusConflict, "sandbox_job_patch_base_unavailable", "Baseline commit unavailable",
-			"the parent job has no recorded repository commit")
 	}
 	idx := acct.Plan.PlanIndex()
 	limit := min(api.AgentCheckoutArchiveMaxBytes[idx], api.SandboxJobPatchArchiveMaxBytes)
@@ -90,7 +112,7 @@ func (h *Handler) readJobPatchBase(r *http.Request, acct state.Account, job agen
 		return nil, "", api.ErrSandboxUnsupported("checkout", "connected repository checkout is unavailable")
 	}
 	req := job.Request.SandboxCheckoutRequest
-	req.Ref = checkout.CommitSHA
+	req.Ref = job.Progress.Checkout.CommitSHA
 	source, prob := h.OpenCheckout(r.Context(), acct, req, limit)
 	if prob != nil {
 		if prob.Status == http.StatusRequestEntityTooLarge {

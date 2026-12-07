@@ -54,7 +54,7 @@ func (h *Handler) advanceWorkspaceCapture(ctx context.Context, acct state.Accoun
 		return "", nil
 	}
 	if dispatch.Failure != nil && !retry {
-		return "", dispatch.Failure
+		return "", dispatch.recordedFailure()
 	}
 
 	h.captureSlotsOnce.Do(func() { h.captureSlots = make(chan struct{}, 3) })
@@ -90,7 +90,7 @@ func (h *Handler) advanceWorkspaceCapture(ctx context.Context, acct state.Accoun
 			return "", nil
 		}
 		if dispatch.Failure != nil && !retry {
-			return "", dispatch.Failure
+			return "", dispatch.recordedFailure()
 		}
 		reclaimed, err := h.WorkspaceCaptures.ReclaimIdempotent(ctx, acct.ID, dispatchKey, reservation.Status, reservation.Body)
 		if err != nil {
@@ -137,6 +137,10 @@ func (h *Handler) advanceWorkspaceCapture(ctx context.Context, acct state.Accoun
 type workspaceCaptureDispatch struct {
 	ActiveUntil time.Time    `json:"active_until"`
 	Failure     *api.Problem `json:"failure,omitempty"`
+}
+
+func (d workspaceCaptureDispatch) recordedFailure() *api.Problem {
+	return d.Failure.WithHeader(api.SandboxWorkspaceCaptureOutcomeHeader, api.SandboxWorkspaceCaptureOutcomeFailed)
 }
 
 func readWorkspaceCaptureDispatch(status int, body []byte) (workspaceCaptureDispatch, error) {
@@ -191,7 +195,7 @@ func (h *Handler) checkPendingWorkspaceCapture(ctx context.Context, snap agentst
 	}
 	if h.now().Before(activeUntil) {
 		if dispatch.Failure != nil {
-			return dispatch.Failure
+			return dispatch.recordedFailure()
 		}
 		return nil
 	}
@@ -220,6 +224,11 @@ func (h *Handler) completeWorkspaceCapture(ctx context.Context, account string, 
 }
 
 func (h *Handler) workspaceCaptureSnapshot(ctx context.Context, account string, receipt workspaceCaptureReceipt) (agentstore.SandboxSnapshot, error) {
+	if _, _, err := h.WorkspaceCaptures.GetIdempotent(ctx, account, agentstore.SandboxWorkspaceCancellationKey(receipt.SnapshotID)); err == nil {
+		return agentstore.SandboxSnapshot{}, agentstore.ErrSnapshotUnavailable
+	} else if !errors.Is(err, state.ErrNotFound) {
+		return agentstore.SandboxSnapshot{}, err
+	}
 	snap, err := h.Store.SandboxSnapshot(ctx, account, receipt.SnapshotID)
 	if errors.Is(err, agentstore.ErrNotFound) {
 		return agentstore.SandboxSnapshot{}, nil

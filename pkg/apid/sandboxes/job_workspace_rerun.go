@@ -263,7 +263,31 @@ func (h *Handler) submitWorkspaceRerun(r *http.Request, acct state.Account, orig
 		return job, agentstore.ErrSandboxJobKeyReused
 	}
 	input.SnapshotID = receipt.SnapshotID
+	if original.Request.SnapshotID == "" {
+		input.WorkspaceCheckout, err = h.workspaceCheckout(r.Context(), acct.ID, receipt.Request.SandboxJobWorkspaceSource)
+		if err != nil {
+			return job, err
+		}
+	}
 	return h.admitJob(r, acct, key, input)
+}
+
+// workspaceCheckout pins checkout provenance in the rerun receipt so patch
+// export remains valid after the interactive session and its receipt expire.
+func (h *Handler) workspaceCheckout(ctx context.Context, account string, source api.SandboxJobWorkspaceSource) (*api.SandboxCheckout, error) {
+	status, body, err := h.WorkspaceCaptures.GetIdempotent(ctx, account, workspaceCheckoutKey(source))
+	if errors.Is(err, state.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var checkout api.SandboxCheckout
+	if status != http.StatusOK || json.Unmarshal(body, &checkout) != nil ||
+		checkout.SandboxID != source.SandboxID || checkout.Workdir != source.Workdir {
+		return nil, api.ErrCapacity("the sandbox checkout receipt is unavailable")
+	}
+	return &checkout, nil
 }
 
 func (h *Handler) workspaceRerunIDs(w http.ResponseWriter, r *http.Request, acct state.Account) (string, string, bool) {

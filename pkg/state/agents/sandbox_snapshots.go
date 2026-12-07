@@ -39,6 +39,12 @@ func SandboxSnapshotKey(accountID, snapshotID string) string {
 	return "agents/workspaces/" + accountID + "/" + snapshotID + ".tar.gz"
 }
 
+// SandboxWorkspaceCancellationKey names the receipt that survives deletion
+// of a workspace snapshot row by the sweeper.
+func SandboxWorkspaceCancellationKey(snapshotID string) string {
+	return "sandbox workspace cancellation\n" + snapshotID
+}
+
 // SandboxSnapshot is one persisted workspace.
 type SandboxSnapshot struct {
 	ID            string
@@ -73,12 +79,22 @@ type SnapshotReservation struct {
 // the account's quota, up to MaxBytes, and returns it. A full quota is a
 // *LimitError on SandboxSnapshotBytesPerAccount.
 func (s *Store) ReserveSandboxSnapshot(ctx context.Context, r SnapshotReservation) (SandboxSnapshot, error) {
-	if !isUUID(r.SnapshotID) || !isUUID(r.SandboxID) || r.MaxBytes <= 0 || r.QuotaBytes <= 0 {
+	id, err := uuid.Parse(r.SnapshotID)
+	if err != nil || !isUUID(r.SandboxID) || r.MaxBytes <= 0 || r.QuotaBytes <= 0 {
 		return SandboxSnapshot{}, fmt.Errorf("reserve sandbox snapshot: invalid reservation")
 	}
 	key := SandboxSnapshotKey(r.AccountID, r.SnapshotID)
 	var reserved int64
-	err := s.locked(ctx, r.AccountID, func(tx pgx.Tx) error {
+	err = s.locked(ctx, r.AccountID, func(tx pgx.Tx) error {
+		cancelled, err := s.q.SandboxWorkspaceCanceled(ctx, tx, sqlc.SandboxWorkspaceCanceledParams{
+			AccountID: r.AccountID, CancellationKey: SandboxWorkspaceCancellationKey(id.String()),
+		})
+		if err != nil {
+			return fmt.Errorf("check sandbox workspace cancellation: %w", err)
+		}
+		if cancelled {
+			return ErrSnapshotUnavailable
+		}
 		// Workspaces and browser profiles share the quota.
 		used, err := s.storedBytes(ctx, tx, r.AccountID)
 		if err != nil {
@@ -270,6 +286,31 @@ func (s *Store) RequestSandboxSnapshotDelete(ctx context.Context, accountID, id 
 		return ErrNotFound
 	}
 	return nil
+}
+
+// CancelSandboxSnapshot records a user deletion and fences future capture
+// reservations for the same snapshot. The sweeper can remove the snapshot
+// without removing the cancellation receipt.
+func (s *Store) CancelSandboxSnapshot(ctx context.Context, accountID, id string) error {
+	snapshotID, err := uuid.Parse(id)
+	if err != nil {
+		return ErrNotFound
+	}
+	id = snapshotID.String()
+	return s.locked(ctx, accountID, func(tx pgx.Tx) error {
+		n, err := s.q.RequestSandboxSnapshotDelete(ctx, tx, sqlc.RequestSandboxSnapshotDeleteParams{
+			SnapshotID: id, AccountID: accountID,
+		})
+		if err != nil {
+			return fmt.Errorf("request sandbox snapshot delete: %w", err)
+		}
+		if n == 0 {
+			return ErrNotFound
+		}
+		return s.q.PutSandboxWorkspaceCancellation(ctx, tx, sqlc.PutSandboxWorkspaceCancellationParams{
+			AccountID: accountID, CancellationKey: SandboxWorkspaceCancellationKey(id),
+		})
+	})
 }
 
 // RequestPendingSandboxWorkspaceCaptureDelete fences an abandoned capture

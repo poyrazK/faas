@@ -862,6 +862,9 @@ quota and retention.
 
 Run `gregale sandbox job patch $RERUN_ID --out fix.patch` to export the edited
 source changes against the parent job's recorded commit or workspace snapshot.
+Capture the full directory returned by `gregale sandbox job debug` to export a
+patch. For a snapshot baseline that directory is `/workspace`. For a repository
+baseline Gregale verifies the checkout directory and pinned commit.
 The command writes a new file for a complete patch. Review it and run
 `git apply --check fix.patch` in a checkout of the baseline before applying it.
 Binary changes, changed symlinks, and text files over 256 KiB are reported

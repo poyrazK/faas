@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -54,7 +55,22 @@ func (h *Handler) Checkout(w http.ResponseWriter, r *http.Request, acct state.Ac
 		api.WriteProblem(w, prob)
 		return
 	}
+	if h.WorkspaceCaptures != nil {
+		body, err := json.Marshal(result)
+		if err == nil {
+			source := api.SandboxJobWorkspaceSource{SandboxID: result.SandboxID, Workdir: result.Workdir}
+			err = h.WorkspaceCaptures.PutIdempotent(ctx, acct.ID, workspaceCheckoutKey(source), http.StatusOK, body)
+		}
+		if err != nil {
+			api.WriteProblem(w, h.problem(acct, "sandbox.checkout.record", err))
+			return
+		}
+	}
 	httpkit.WriteJSON(w, http.StatusOK, result)
+}
+
+func workspaceCheckoutKey(source api.SandboxJobWorkspaceSource) string {
+	return "sandbox checkout root\n" + source.SandboxID + "\n" + source.Workdir
 }
 
 func (h *Handler) checkout(ctx context.Context, acct state.Account, id string, req api.SandboxCheckoutRequest, appReadAllowed bool) (api.SandboxCheckout, *api.Problem) {

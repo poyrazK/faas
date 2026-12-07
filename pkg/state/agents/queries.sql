@@ -1343,6 +1343,18 @@ SELECT id::text AS id,account_id::text AS account_id,sandbox_id::text AS sandbox
 UPDATE sandbox_workspace_snapshots SET delete_requested_at=coalesce(delete_requested_at, now())
  WHERE id=sqlc.arg(snapshot_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
 
+-- name: PutSandboxWorkspaceCancellation :exec
+INSERT INTO idempotency_keys (key, account_id, response_status, response_body)
+VALUES (sqlc.arg(cancellation_key)::text, sqlc.arg(account_id)::text::uuid, 204, ''::bytea)
+ON CONFLICT (account_id, key) DO UPDATE SET created_at = now();
+
+-- name: SandboxWorkspaceCanceled :one
+SELECT EXISTS (
+    SELECT FROM idempotency_keys
+     WHERE key = sqlc.arg(cancellation_key)::text AND account_id = sqlc.arg(account_id)::text::uuid
+       AND created_at > now() - interval '24 hours'
+);
+
 -- name: RequestPendingSandboxWorkspaceCaptureDelete :execrows
 -- A capture can only discard the exact pending reservation it inspected.
 UPDATE sandbox_workspace_snapshots SET delete_requested_at=now()

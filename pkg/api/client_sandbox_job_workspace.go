@@ -72,26 +72,54 @@ var sandboxWorkspaceCaptureTransport = sync.OnceValue(func() http.RoundTripper {
 const SandboxWorkspaceCapturePreference = "respond-async"
 const SandboxWorkspaceCapturePollParam = "poll"
 
+// SandboxWorkspaceCaptureOutcomeHeader identifies a recorded capture failure
+// so clients can distinguish it from a temporary interruption while polling.
+const SandboxWorkspaceCaptureOutcomeHeader = "X-Faas-Sandbox-Workspace-Capture-Outcome"
+const SandboxWorkspaceCaptureOutcomeFailed = "failed"
+
+type sandboxWorkspaceCaptureRequestError struct{ error }
+
+func (e *sandboxWorkspaceCaptureRequestError) Error() string {
+	return "capture the sandbox workspace: " + e.error.Error()
+}
+
+func (e *sandboxWorkspaceCaptureRequestError) Unwrap() error { return e.error }
+
 // RerunSandboxJobFromWorkspace waits for a durable workspace capture, then
 // admits the rerun with the same key. Canceling the wait leaves the capture
 // available for a subsequent request.
 func (c *Client) RerunSandboxJobFromWorkspace(ctx context.Context, id, key string, req SandboxJobWorkspaceRerunRequest) (SandboxJob, error) {
 	ctx, cancel := context.WithTimeout(ctx, SandboxWorkspacePersistTimeout()+2*time.Minute)
 	defer cancel()
-	for poll := false; ; {
+	poll, transientFailures := false, 0
+	for {
 		job, pending, err := c.rerunSandboxJobFromWorkspace(ctx, id, key, req, poll)
 		delay := time.Second
-		if err != nil {
+		if err == nil {
+			if !pending {
+				return job, nil
+			}
+			poll, transientFailures = true, 0
+		} else {
+			var capture *sandboxWorkspaceCaptureRequestError
+			if !errors.As(err, &capture) {
+				return job, err
+			}
 			var problem *APIError
-			if !errors.As(err, &problem) || problem.Problem.Code != CodeSandboxWorkspaceCaptureBusy {
+			if errors.As(err, &problem) && len(problem.Problem.HasHeader(SandboxWorkspaceCaptureOutcomeHeader)) > 0 {
 				return job, err
 			}
 			now := time.Now()
 			delay = max(delay, RetryAfterAt(err, now).Sub(now))
-		} else if !pending {
-			return job, nil
+			switch {
+			case problem != nil && problem.Problem.Code == CodeSandboxWorkspaceCaptureBusy:
+				poll, transientFailures = false, 0
+			case poll && transientFailures < 2 && delay <= maxReadRetryDelay && TransientReadError(err):
+				transientFailures++
+			default:
+				return job, err
+			}
 		}
-		poll = pending
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
@@ -141,7 +169,7 @@ func (c *Client) rerunSandboxJobFromWorkspace(ctx context.Context, id, key strin
 	headers := http.Header{"Prefer": {SandboxWorkspaceCapturePreference}}
 	err = c.doWithClientAndHeadersAndIdempotencyKey(ctx, captureHTTP, http.MethodPost, capturePath, req, &source, key, headers)
 	if err != nil {
-		return job, false, fmt.Errorf("capture the sandbox workspace: %w", err)
+		return job, false, &sandboxWorkspaceCaptureRequestError{err}
 	}
 	if source.Pending {
 		return job, true, nil
