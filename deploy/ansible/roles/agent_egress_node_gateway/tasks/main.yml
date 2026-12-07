@@ -18,6 +18,8 @@
         state: stopped
         enabled: false
       loop:
+        - faas-agentgw-metrics.socket
+        - faas-agentgw-metrics.service
         - faas-agentproxyd.service
         - faas-agentgw-wg.service
         - faas-agentgw-firewall.service
@@ -30,6 +32,8 @@
         path: "{{ item }}"
         state: absent
       loop:
+        - /etc/systemd/system/faas-agentgw-metrics.socket
+        - /etc/systemd/system/faas-agentgw-metrics.service
         - /etc/systemd/system/faas-agentproxyd.service
         - /etc/systemd/system/faas-agentgw-wg.service
         - /etc/systemd/system/faas-agentgw-firewall.service
@@ -180,10 +184,14 @@
       ansible.builtin.include_tasks: agentproxyd.yml
       when: faas_agentproxyd_enabled | bool
 
-    - name: agent_egress_node_gateway — stop agentproxyd while the proxy is off
+    - name: agent_egress_node_gateway — stop agentproxyd and its metrics relay while the proxy is off
       ansible.builtin.systemd_service:
-        name: faas-agentproxyd.service
+        name: "{{ item }}"
         enabled: false
         state: stopped
+      loop:
+        - faas-agentgw-metrics.socket
+        - faas-agentgw-metrics.service
+        - faas-agentproxyd.service
       failed_when: false
       when: not (faas_agentproxyd_enabled | bool)

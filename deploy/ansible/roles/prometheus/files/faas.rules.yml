@@ -11200,8 +11200,9 @@ groups:
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasNeond.md"
 
   # ADR-20261117185346 amendment 2026-11-19: the egress gateway hosts, scraped
-  # over wg-obs. agentproxyd fails closed, so a down proxy is an agent web
-  # egress outage. Refusals are agentproxyd's own policy outcomes;
+  # over wg-obs, and (amendment N6) the gateways in compute nodes' faas-agentgw
+  # namespaces, scraped through each node's relay; both are job="agentproxyd".
+  # agentproxyd fails closed, so a down proxy is an agent web egress outage. Refusals are agentproxyd's own policy outcomes;
   # upstream_error (the destination failed) is not one.
   - name: faas_egress_gateways
     interval: 30s
@@ -11215,7 +11216,35 @@ groups:
           family: egress_gateways
         annotations:
           summary: "agentproxyd on {{ $labels.gateway }} is down"
-          description: "Control-plane Prometheus cannot scrape agentproxyd on {{ $labels.gateway }} over wg-obs. While the proxy is down, agent TCP 80 and 443 are refused (it fails closed), so sandbox sessions with web egress reach no site. If FaasEgressGatewayUnreachable fires too, the host or wg-obs is down rather than the proxy."
+          description: "Control-plane Prometheus cannot scrape agentproxyd on {{ $labels.gateway }}. While the proxy is down, agent TCP 80 and 443 are refused (it fails closed), so sandbox sessions with web egress reach no site. On a gateway host, if FaasEgressGatewayUnreachable fires too, the host or wg-obs is down rather than the proxy. On a compute node's gateway, if FaasAgentProxyMetricsRelayDown fires too, only the metrics relay is down."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/agent-egress-gateway.md"
+
+      # N6: a node gateway's namespace, firewall or tunnel unit is down. The
+      # units exist only on nodes placed with a gateway.
+      - alert: FaasAgentNodeGatewayDown
+        expr: node_systemd_unit_state{job="node-compute",name=~"faas-agentgw-(netns|firewall|wg)[.]service",state="active"} == 0
+        for: 3m
+        labels:
+          severity: page
+          component: agent-egress-gateway
+          family: egress_gateways
+        annotations:
+          summary: "The agent egress gateway on {{ $labels.node }} is down: {{ $labels.name }} is not active"
+          description: "{{ $labels.name }} on {{ $labels.node }} has not been active for 3 minutes. The node's agent egress gateway runs in its faas-agentgw namespace, so without its namespace, firewall or tunnel the node's sandbox sessions with web or registries egress reach nothing (they fail closed) and vmmd refuses to boot new ones. systemctl status {{ $labels.name }} and journalctl -u {{ $labels.name }} on the node show why."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/agent-egress-gateway.md"
+
+      # N6: the relay that carries a node gateway's metrics is down; the proxy
+      # itself may be fine, but nothing watches it.
+      - alert: FaasAgentProxyMetricsRelayDown
+        expr: node_systemd_unit_state{job="node-compute",name="faas-agentgw-metrics.socket",state="active"} == 0
+        for: 10m
+        labels:
+          severity: warn
+          component: agent-egress-gateway
+          family: egress_gateways
+        annotations:
+          summary: "The agentproxyd metrics relay on {{ $labels.node }} is down"
+          description: "faas-agentgw-metrics.socket on {{ $labels.node }} has not been active for 10 minutes, so the control plane cannot scrape that node's agentproxyd and FaasAgentProxyDown fires for it whether or not the proxy is up. systemctl restart faas-agentgw-metrics.socket on the node, or re-run node_join."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/agent-egress-gateway.md"
 
       - alert: FaasEgressGatewayUnreachable

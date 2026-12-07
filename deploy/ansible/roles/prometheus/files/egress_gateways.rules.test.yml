@@ -29,7 +29,7 @@ tests:
               gateway: agent-egress-gateway
             exp_annotations:
               summary: agentproxyd on agent-egress-gateway is down
-              description: Control-plane Prometheus cannot scrape agentproxyd on agent-egress-gateway over wg-obs. While the proxy is down, agent TCP 80 and 443 are refused (it fails closed), so sandbox sessions with web egress reach no site. If FaasEgressGatewayUnreachable fires too, the host or wg-obs is down rather than the proxy.
+              description: Control-plane Prometheus cannot scrape agentproxyd on agent-egress-gateway. While the proxy is down, agent TCP 80 and 443 are refused (it fails closed), so sandbox sessions with web egress reach no site. On a gateway host, if FaasEgressGatewayUnreachable fires too, the host or wg-obs is down rather than the proxy. On a compute node's gateway, if FaasAgentProxyMetricsRelayDown fires too, only the metrics relay is down.
               runbook_url: https://github.com/poyrazK/faas/blob/main/docs/runbooks/agent-egress-gateway.md
       - eval_time: 9m
         alertname: FaasEgressGatewayUnreachable
@@ -93,4 +93,75 @@ tests:
             exp_annotations:
               summary: agentproxyd on agent-egress-gateway refuses connections from unregistered agent VMs
               description: Agent VMs are connecting without a live registration, so the proxy cannot name them and refuses them. vmmd's registrations or renewals are not arriving over wg-agent; check vmmd's journal on the nodes for agent egress registration renewal failed and the wg-agent handshakes.
+              runbook_url: https://github.com/poyrazK/faas/blob/main/docs/runbooks/agent-egress-gateway.md
+
+  # N6: a compute node's gateway is scraped as job agentproxyd with the node as
+  # its gateway; its units and relay alert on their own. A node without a
+  # gateway has no such units and stays quiet.
+  - name: a node gateway's proxy, units and relay alert
+    interval: 1m
+    input_series:
+      - series: up{job="agentproxyd",instance="192.0.2.2:9473",node="bhs-2.faas",gateway="bhs-2.faas"}
+        values: 0+0x15
+      - series: node_systemd_unit_state{job="node-compute",node="bhs-2.faas",name="faas-agentgw-wg.service",state="active"}
+        values: 0+0x15
+      - series: node_systemd_unit_state{job="node-compute",node="bhs-2.faas",name="faas-agentgw-netns.service",state="active"}
+        values: 1+0x15
+      - series: node_systemd_unit_state{job="node-compute",node="bhs-2.faas",name="faas-agentgw-metrics.socket",state="active"}
+        values: 0+0x15
+      - series: node_systemd_unit_state{job="node-compute",node="bhs-3.faas",name="faas-agentgw-wg.service",state="active"}
+        values: 1+0x15
+      - series: node_systemd_unit_state{job="node-compute",node="bhs-3.faas",name="faas-agentgw-wg.service",state="inactive"}
+        values: 0+0x15
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: FaasAgentProxyDown
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              component: agentproxyd
+              family: egress_gateways
+              job: agentproxyd
+              instance: 192.0.2.2:9473
+              node: bhs-2.faas
+              gateway: bhs-2.faas
+            exp_annotations:
+              summary: agentproxyd on bhs-2.faas is down
+              description: Control-plane Prometheus cannot scrape agentproxyd on bhs-2.faas. While the proxy is down, agent TCP 80 and 443 are refused (it fails closed), so sandbox sessions with web egress reach no site. On a gateway host, if FaasEgressGatewayUnreachable fires too, the host or wg-obs is down rather than the proxy. On a compute node's gateway, if FaasAgentProxyMetricsRelayDown fires too, only the metrics relay is down.
+              runbook_url: https://github.com/poyrazK/faas/blob/main/docs/runbooks/agent-egress-gateway.md
+      - eval_time: 2m
+        alertname: FaasAgentNodeGatewayDown
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: FaasAgentNodeGatewayDown
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              component: agent-egress-gateway
+              family: egress_gateways
+              job: node-compute
+              node: bhs-2.faas
+              name: faas-agentgw-wg.service
+              state: active
+            exp_annotations:
+              summary: "The agent egress gateway on bhs-2.faas is down: faas-agentgw-wg.service is not active"
+              description: "faas-agentgw-wg.service on bhs-2.faas has not been active for 3 minutes. The node's agent egress gateway runs in its faas-agentgw namespace, so without its namespace, firewall or tunnel the node's sandbox sessions with web or registries egress reach nothing (they fail closed) and vmmd refuses to boot new ones. systemctl status faas-agentgw-wg.service and journalctl -u faas-agentgw-wg.service on the node show why."
+              runbook_url: https://github.com/poyrazK/faas/blob/main/docs/runbooks/agent-egress-gateway.md
+      - eval_time: 9m
+        alertname: FaasAgentProxyMetricsRelayDown
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: FaasAgentProxyMetricsRelayDown
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              component: agent-egress-gateway
+              family: egress_gateways
+              job: node-compute
+              node: bhs-2.faas
+              name: faas-agentgw-metrics.socket
+              state: active
+            exp_annotations:
+              summary: The agentproxyd metrics relay on bhs-2.faas is down
+              description: faas-agentgw-metrics.socket on bhs-2.faas has not been active for 10 minutes, so the control plane cannot scrape that node's agentproxyd and FaasAgentProxyDown fires for it whether or not the proxy is up. systemctl restart faas-agentgw-metrics.socket on the node, or re-run node_join.
               runbook_url: https://github.com/poyrazK/faas/blob/main/docs/runbooks/agent-egress-gateway.md

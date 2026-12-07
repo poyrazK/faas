@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -250,6 +251,9 @@ func renderManifestAnsibleFiles(m *manifest.Manifest, outputDir string) ([]manif
 			body += renderEdgeDNSVars(m.PublicEdge, m.Fleet.Hosts, m.DNS.AppsDomain)
 		}
 		body += renderComputeObjectGatewayVars(m.ObjectStorage, host)
+		if host.Role == roleControlPlane {
+			body += renderAgentProxydNodeScrapeVars(m.Egress.AgentGateway)
+		}
 		body += renderLogArchiveVars(m.LogArchive, host.Role == roleComputeOnly)
 		probeVars, probeErr := renderServingProbeVars(m.ServingProbes, m.Fleet.Hosts)
 		if probeErr != nil {
@@ -1303,6 +1307,22 @@ func renderAgentNodeGatewayVars(g *manifest.AgentEgressGateway) (string, error) 
 	fmt.Fprintf(&b, "faas_agentproxyd_enabled: %t\n", g.Proxy)
 	fmt.Fprintf(&b, "faas_agentproxyd_registration_port: %d\n", manifest.AgentProxyRegistrationPort)
 	return b.String(), nil
+}
+
+// renderAgentProxydNodeScrapeVars turns on the control plane's scrape of
+// node-placed agentproxyd (ADR-20261117185346 amendment N6). Discovery lists
+// every active compute node; the regex keeps those that run a gateway: all of
+// them with per_node, the named one with node. Registry names may carry the
+// .faas suffix or not.
+func renderAgentProxydNodeScrapeVars(g *manifest.AgentEgressGateway) string {
+	if !g.NodePlaced() || !g.Proxy {
+		return ""
+	}
+	nodes := ".+"
+	if !g.PerNode {
+		nodes = regexp.QuoteMeta(strings.TrimSuffix(g.Node, ".faas")) + `(\.faas)?`
+	}
+	return fmt.Sprintf("faas_agentproxyd_node_scrape: true\nfaas_agentproxyd_node_scrape_nodes: %q\n", nodes)
 }
 
 // renderAgentEgressGatewayHostVars is the gateway host's side of the agent

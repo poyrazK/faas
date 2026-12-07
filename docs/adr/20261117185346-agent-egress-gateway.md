@@ -246,6 +246,18 @@ vmmd's switch and the session path do not change.
 - Per-domain fleet caps (§4) become per-node caps: N gateways allow N times a domain's cap. Accepted while there are two compute nodes. A dedicated gateway host (N3) restores fleet-wide caps.
 - Moving to a dedicated host is still N3: replace `per_node` with the gateway host's fields.
 
+### N6. Amendment 2026-12-07: watching the gateways on compute nodes
+
+**Context.** The scrape jobs and alerts of A3 reach gateway hosts over `wg-obs`. A gateway on a compute node (N1, N5) serves `agentproxyd`'s metrics inside its namespace, on the uplink address `10.79.255.6`, which is the same on every node. Nothing scraped it, and nothing alerted when the namespace's units stopped. Since agents fail closed, an unwatched gateway is a silent outage of every web and registries session on its node.
+
+- **A relay on the host.** `faas-agentgw-metrics.socket` listens on `9473` (`daemonunitspec.AgentProxydNodeMetricsPort`) in the host's namespace, and `systemd-socket-proxyd` hands each scrape to `10.79.255.6:9473` over the uplink veth. It carries metrics only. The node's firewall opens `9473` to the control-plane addresses only, while the node runs the gateway with its proxy. The role installs it with the proxy and removes it with the gateway.
+- **Discovery.** apid serves `/v1/internal/metrics/agentproxyd-node-targets` from the active compute registry, like the other compute daemons. Its targets carry `job="agentproxyd"`, the gateway hosts' job. Prometheus copies each target's `node` to `gateway`, so `FaasAgentProxyDown`, `FaasAgentEgressRefusalSpike` and `FaasAgentEgressUnregisteredRefusals` cover node gateways unchanged.
+- **Only nodes with a gateway.** The manifest renders `faas_agentproxyd_node_scrape` and a node regex on the control plane: every node with `per_node`, the named node with `node`. Prometheus keeps only those targets, so a node without a gateway never pages.
+- **New alerts:**
+  - `FaasAgentNodeGatewayDown` (page): `faas-agentgw-netns`, `-firewall` or `-wg` not active for 3 minutes, from node_exporter's systemd collector.
+  - `FaasAgentProxyMetricsRelayDown` (warn): the relay socket not active for 10 minutes, so `FaasAgentProxyDown` fires whatever the proxy's state.
+- The connection log is unchanged: it stays in each node's `agentproxyd` journal namespace (N5).
+
 ## Rejected alternatives
 
 - **A dedicated gateway host now.** That is the stronger isolation, and the owner chose speed. It remains a manifest change.
