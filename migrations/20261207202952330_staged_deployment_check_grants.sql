@@ -2,7 +2,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE staged_deployment_check_grants (
+CREATE TABLE IF NOT EXISTS staged_deployment_check_grants (
     deployment_id uuid NOT NULL REFERENCES deployments(id) ON DELETE CASCADE,
     run_id bigint NOT NULL CHECK (run_id > 0),
     run_attempt bigint NOT NULL CHECK (run_attempt > 0),

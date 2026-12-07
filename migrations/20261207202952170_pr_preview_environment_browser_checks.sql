@@ -2,9 +2,9 @@
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
-ALTER TABLE github_deploy_policies ADD COLUMN preview_browser_spec text NOT NULL DEFAULT '';
+ALTER TABLE github_deploy_policies ADD COLUMN IF NOT EXISTS preview_browser_spec text NOT NULL DEFAULT '';
 
-CREATE TABLE pr_preview_environment_browser_checks (
+CREATE TABLE IF NOT EXISTS pr_preview_environment_browser_checks (
     id uuid PRIMARY KEY,
     root_app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
     commit_sha text NOT NULL,
@@ -19,19 +19,19 @@ CREATE TABLE pr_preview_environment_browser_checks (
     UNIQUE (root_app_id, commit_sha, selection_sha, run_id, run_attempt)
 );
 
-CREATE INDEX pr_preview_environment_browser_selection
+CREATE INDEX IF NOT EXISTS pr_preview_environment_browser_selection
     ON pr_preview_environment_browser_checks (root_app_id, commit_sha, selection_sha, created_at DESC, id DESC);
 
-CREATE INDEX pr_preview_environment_browser_trigger ON pr_preview_environment_browser_checks (trigger_deployment_id);
+CREATE INDEX IF NOT EXISTS pr_preview_environment_browser_trigger ON pr_preview_environment_browser_checks (trigger_deployment_id);
 
-CREATE TABLE pr_preview_environment_browser_grants (
+CREATE TABLE IF NOT EXISTS pr_preview_environment_browser_grants (
     check_id uuid NOT NULL REFERENCES pr_preview_environment_browser_checks(id) ON DELETE CASCADE,
     deployment_id uuid NOT NULL REFERENCES deployments(id) ON DELETE CASCADE,
     token_digest text NOT NULL CHECK (length(token_digest) = 64),
     expires_at timestamptz NOT NULL,
     PRIMARY KEY (check_id, deployment_id)
 );
-CREATE INDEX pr_preview_environment_browser_grant_token
+CREATE INDEX IF NOT EXISTS pr_preview_environment_browser_grant_token
     ON pr_preview_environment_browser_grants (deployment_id, token_digest);
 
 -- +goose Down

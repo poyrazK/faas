@@ -1,7 +1,7 @@
 -- migration-compat: expand
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
-CREATE TABLE promotion_repair_patch_runs (
+CREATE TABLE IF NOT EXISTS promotion_repair_patch_runs (
     app_id uuid NOT NULL,
     attempt_id text NOT NULL,
     id text NOT NULL CHECK (id ~ '^[0-9a-f]{32}$'),
@@ -14,7 +14,7 @@ CREATE TABLE promotion_repair_patch_runs (
     PRIMARY KEY (app_id,attempt_id,id),
     FOREIGN KEY (app_id,attempt_id) REFERENCES deployment_promotion_receipts(app_id,attempt_id) ON DELETE CASCADE
 );
-CREATE INDEX promotion_repair_patch_runs_due ON promotion_repair_patch_runs (created_at,id)
+CREATE INDEX IF NOT EXISTS promotion_repair_patch_runs_due ON promotion_repair_patch_runs (created_at,id)
     WHERE status IN ('queued','running');
 
 -- +goose Down

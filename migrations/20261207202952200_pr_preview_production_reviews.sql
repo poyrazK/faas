@@ -2,7 +2,7 @@
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
-CREATE TABLE pr_preview_production_reviews (
+CREATE TABLE IF NOT EXISTS pr_preview_production_reviews (
     id uuid PRIMARY KEY,
     app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
     account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -26,9 +26,9 @@ CREATE TABLE pr_preview_production_reviews (
     CHECK ((candidate_deployment_id IS NULL) = (candidate_revision IS NULL))
 );
 
-CREATE INDEX pr_preview_production_review_lookup
+CREATE INDEX IF NOT EXISTS pr_preview_production_review_lookup
     ON pr_preview_production_reviews (app_id, pr_number, lower(repository));
-CREATE INDEX pr_preview_production_review_waiting
+CREATE INDEX IF NOT EXISTS pr_preview_production_review_waiting
     ON pr_preview_production_reviews (app_id, merge_commit_sha)
     WHERE candidate_deployment_id IS NULL;
 

@@ -5,7 +5,7 @@ SET LOCAL lock_timeout = '5s';
 -- Complete the investigation and create its immutable deliveries together.
 -- The investigation UUID is the logical event ID across all recipients.
 -- +goose StatementBegin
-CREATE FUNCTION deliver_saved_preview_rollout_investigation() RETURNS trigger
+CREATE OR REPLACE FUNCTION deliver_saved_preview_rollout_investigation() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     event_name CONSTANT text := 'rollout.investigation.ready';
@@ -63,7 +63,7 @@ END;
 $$;
 -- +goose StatementEnd
 
-CREATE TRIGGER saved_preview_rollout_investigation_ready
+CREATE OR REPLACE TRIGGER saved_preview_rollout_investigation_ready
 AFTER UPDATE OF completed_at ON saved_preview_rollout_investigations
 FOR EACH ROW WHEN (OLD.completed_at IS NULL AND NEW.completed_at IS NOT NULL)
 EXECUTE FUNCTION deliver_saved_preview_rollout_investigation();
@@ -72,7 +72,7 @@ EXECUTE FUNCTION deliver_saved_preview_rollout_investigation();
 -- Wake the same revision check from the retained receipt, using the existing
 -- outbox generation and worker.
 -- +goose StatementBegin
-CREATE FUNCTION refresh_saved_preview_restoration_check() RETURNS trigger
+CREATE OR REPLACE FUNCTION refresh_saved_preview_restoration_check() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
     EXECUTE format($queue$
@@ -91,7 +91,7 @@ END;
 $$;
 -- +goose StatementEnd
 
-CREATE TRIGGER saved_preview_restoration_github_check
+CREATE OR REPLACE TRIGGER saved_preview_restoration_github_check
 AFTER UPDATE OF serving_verification ON deployment_promotion_receipts
 FOR EACH ROW WHEN (NEW.scope = 'default' AND NEW.serving_verification ? 'staged_preview_check_id'
     AND jsonb_typeof(NEW.serving_verification #> '{comparison_canary,restoration}') = 'object'

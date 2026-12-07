@@ -2,7 +2,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE staged_deployment_check_retries (
+CREATE TABLE IF NOT EXISTS staged_deployment_check_retries (
     id uuid PRIMARY KEY,
     deployment_id uuid NOT NULL REFERENCES deployments(id) ON DELETE CASCADE,
     run_id text NOT NULL,

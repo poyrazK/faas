@@ -2,7 +2,7 @@
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
-ALTER TABLE deployment_rollback_operations ADD COLUMN production_verify_after timestamptz;
+ALTER TABLE deployment_rollback_operations ADD COLUMN IF NOT EXISTS production_verify_after timestamptz;
 
 
 -- +goose Down

@@ -3,8 +3,8 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 ALTER TABLE deployment_promotion_receipts
-    ADD COLUMN production_check_path text,
-    ADD COLUMN production_verify_after timestamptz;
+    ADD COLUMN IF NOT EXISTS production_check_path text,
+    ADD COLUMN IF NOT EXISTS production_verify_after timestamptz;
 
 
 -- +goose Down

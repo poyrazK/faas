@@ -2,7 +2,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE comparison_rollout_transitions (
+CREATE TABLE IF NOT EXISTS comparison_rollout_transitions (
     app_id uuid NOT NULL,
     attempt_id text NOT NULL,
     finished_at timestamptz NOT NULL CHECK (isfinite(finished_at)),
@@ -12,7 +12,7 @@ CREATE TABLE comparison_rollout_transitions (
         REFERENCES deployment_promotion_receipts (app_id, attempt_id) ON DELETE CASCADE
 );
 
-CREATE INDEX comparison_rollout_transitions_history_idx
+CREATE INDEX IF NOT EXISTS comparison_rollout_transitions_history_idx
     ON comparison_rollout_transitions (app_id, finished_at DESC, attempt_id DESC);
 
 -- +goose StatementBegin
@@ -28,7 +28,7 @@ $$;
 -- Save the traffic transition independently of the deployment's reusable stage state.
 -- Every advance, abort and production replacement writes through deployments.
 -- +goose StatementBegin
-CREATE FUNCTION capture_comparison_rollout_transition() RETURNS trigger
+CREATE OR REPLACE FUNCTION capture_comparison_rollout_transition() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     finished timestamptz := CASE WHEN NEW.rollout_state = 'complete'
@@ -51,7 +51,7 @@ END;
 $$;
 -- +goose StatementEnd
 
-CREATE TRIGGER comparison_rollout_transition
+CREATE OR REPLACE TRIGGER comparison_rollout_transition
 AFTER UPDATE OF rollout_state, rollout_completed_at, rollout_aborted_at ON deployments
 FOR EACH ROW WHEN (NEW.scope = 'default' AND NEW.stage_state ? 'comparison_canary_attempt' AND (
     (NEW.rollout_state = 'complete' AND NEW.rollout_completed_at IS NOT NULL AND

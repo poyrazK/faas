@@ -2,9 +2,9 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 ALTER TABLE promotion_repair_patch_runs
-    ADD COLUMN publication jsonb,
-    ADD COLUMN publication_expires_at timestamptz;
-CREATE INDEX promotion_repair_patch_publication_due
+    ADD COLUMN IF NOT EXISTS publication jsonb,
+    ADD COLUMN IF NOT EXISTS publication_expires_at timestamptz;
+CREATE INDEX IF NOT EXISTS promotion_repair_patch_publication_due
     ON promotion_repair_patch_runs (publication_expires_at)
     WHERE publication IS NOT NULL;
 

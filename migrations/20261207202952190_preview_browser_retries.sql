@@ -2,7 +2,7 @@
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
-CREATE TABLE preview_browser_retries (
+CREATE TABLE IF NOT EXISTS preview_browser_retries (
     id uuid PRIMARY KEY,
     account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     root_app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE,

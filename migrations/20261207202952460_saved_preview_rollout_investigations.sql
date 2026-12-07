@@ -3,7 +3,7 @@
 SET LOCAL lock_timeout = '5s';
 
 -- Replay workers from an earlier release only claim work from their own table.
-CREATE TABLE saved_preview_rollout_investigations (
+CREATE TABLE IF NOT EXISTS saved_preview_rollout_investigations (
     app_id uuid NOT NULL,
     attempt_id text NOT NULL,
     id uuid NOT NULL DEFAULT gen_random_uuid(),
@@ -17,7 +17,7 @@ CREATE TABLE saved_preview_rollout_investigations (
         OR (collect_after IS NULL AND completed_at IS NOT NULL AND evidence IS NOT NULL AND jsonb_typeof(evidence) = 'object'))
 );
 
-CREATE INDEX saved_preview_rollout_investigations_due
+CREATE INDEX IF NOT EXISTS saved_preview_rollout_investigations_due
     ON saved_preview_rollout_investigations (collect_after, app_id, attempt_id)
     WHERE collect_after IS NOT NULL;
 
@@ -34,7 +34,7 @@ $$;
 -- Enqueue in the same transaction that restores the predecessor. A manual
 -- abort without a confirmed failure does not produce an investigation.
 -- +goose StatementBegin
-CREATE FUNCTION enqueue_saved_preview_rollout_investigation() RETURNS trigger
+CREATE OR REPLACE FUNCTION enqueue_saved_preview_rollout_investigation() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
     EXECUTE format($enqueue$
@@ -58,7 +58,7 @@ END;
 $$;
 -- +goose StatementEnd
 
-CREATE TRIGGER saved_preview_rollout_investigate_abort
+CREATE OR REPLACE TRIGGER saved_preview_rollout_investigate_abort
 AFTER INSERT ON saved_preview_rollout_transitions
 FOR EACH ROW WHEN (NEW.rollout_state = 'aborted')
 EXECUTE FUNCTION enqueue_saved_preview_rollout_investigation();

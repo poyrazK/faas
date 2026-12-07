@@ -2,7 +2,7 @@
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
-CREATE TABLE pr_preview_fix_tracks (
+CREATE TABLE IF NOT EXISTS pr_preview_fix_tracks (
     app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
     failed_deployment_id uuid NOT NULL REFERENCES deployments(id) ON DELETE CASCADE,
     failed_revision bigint NOT NULL,
@@ -13,7 +13,7 @@ CREATE TABLE pr_preview_fix_tracks (
     CHECK (fix_commit_sha ~ '^[0-9a-f]{40}$')
 );
 
-CREATE INDEX pr_preview_fix_tracks_pending
+CREATE INDEX IF NOT EXISTS pr_preview_fix_tracks_pending
     ON pr_preview_fix_tracks (app_id, pr_number, fix_commit_sha)
     WHERE fix_deployment_id IS NULL;
 

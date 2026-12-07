@@ -2,7 +2,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE comparison_rollout_investigations (
+CREATE TABLE IF NOT EXISTS comparison_rollout_investigations (
     app_id uuid NOT NULL,
     attempt_id text NOT NULL,
     id uuid NOT NULL DEFAULT gen_random_uuid(),
@@ -16,7 +16,7 @@ CREATE TABLE comparison_rollout_investigations (
         OR (collect_after IS NULL AND completed_at IS NOT NULL AND evidence IS NOT NULL AND jsonb_typeof(evidence) = 'object'))
 );
 
-CREATE INDEX comparison_rollout_investigations_due
+CREATE INDEX IF NOT EXISTS comparison_rollout_investigations_due
     ON comparison_rollout_investigations (collect_after, app_id, attempt_id)
     WHERE collect_after IS NOT NULL;
 

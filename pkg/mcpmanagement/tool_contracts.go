@@ -43,8 +43,45 @@ func registeredToolOutputSchema(name string) *jsonschema.Schema {
 // in gregale://contracts/errors and docs/mcp.md.
 func toolOutputSchema(name string) map[string]any {
 	schema := toolResponseSchema(name, false)
+	compactReleaseDiscovery(name, schema)
 	omitSchemaDefaults(schema)
 	return schema
+}
+
+// The Core release tools are always in agent context. Advertise their
+// identities and continuations, and keep detailed evidence in result validation.
+func compactReleaseDiscovery(name string, schema map[string]any) {
+	var fields []string
+	switch name {
+	case openReleaseTool:
+		fields = []string{"status", "source_url", "preview", "preview_choices", "choices", "next", "build_logs_next", "inspect_preview", "diagnose_failure"}
+	case getGitHubPushReleaseTool:
+		fields = []string{"status", "terminal", "repository", "commit_sha", "deployment_id", "build_id", "http_check", "ci_run", "rebuild_review"}
+	case getDeploymentRebuildTool:
+		fields = []string{"id", "status", "app", "deployment_id", "build_id", "observation", "release_action"}
+	case getDeploymentCheckRetryTool:
+		fields = []string{"retry_id", "deployment_id", "status", "run_url"}
+	case previewReviewTool:
+		fields = []string{"app", "diagnosis", "preview_review", "preview_failure_evidence", "preview_fix_handoff"}
+	case previewInspectionTool:
+		fields = []string{"root_slug", "deployment_id", "commit_sha", "pr_head_sha", "http_status", "body", "recheck"}
+	case previewRequestEvidenceTool:
+		fields = []string{"deployment_id", "request_id", "commit_sha", "http_status", "logs", "logs_status"}
+	default:
+		return
+	}
+
+	original := schema["properties"].(map[string]any)
+	discovery := make(map[string]any, len(fields))
+	for _, name := range fields {
+		field := original[name].(map[string]any)
+		if field["type"] == "object" || field["type"] == "array" {
+			discovery[name] = map[string]any{"type": field["type"]}
+		} else {
+			discovery[name] = field
+		}
+	}
+	schema["properties"] = discovery
 }
 
 func toolResponseSchema(name string, detailed bool) map[string]any {

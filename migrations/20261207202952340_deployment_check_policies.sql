@@ -2,13 +2,13 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE deployment_check_policies (
+CREATE TABLE IF NOT EXISTS deployment_check_policies (
     app_id uuid PRIMARY KEY REFERENCES apps(id) ON DELETE CASCADE,
     revision bigint NOT NULL CHECK (revision > 0),
     required_checks text[] NOT NULL CHECK (cardinality(required_checks) <= 4)
 );
 
-CREATE TABLE staged_deployment_policy_grants (
+CREATE TABLE IF NOT EXISTS staged_deployment_policy_grants (
     deployment_id uuid NOT NULL REFERENCES deployments(id) ON DELETE CASCADE,
     run_id bigint NOT NULL CHECK (run_id > 0),
     run_attempt bigint NOT NULL CHECK (run_attempt > 0),

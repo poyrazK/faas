@@ -3,8 +3,8 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 ALTER TABLE deployment_promotion_receipts
-    ADD COLUMN incident_repair_check jsonb,
-    ADD COLUMN incident_repair_verify_after timestamptz;
+    ADD COLUMN IF NOT EXISTS incident_repair_check jsonb,
+    ADD COLUMN IF NOT EXISTS incident_repair_verify_after timestamptz;
 
 
 -- +goose Down

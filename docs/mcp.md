@@ -945,8 +945,10 @@ with `gregale_create_sandbox` and `preset: desktop`, optionally with a
 - `gregale_act_sandbox_desktop` uses the mouse and keyboard: `click`,
   `double_click`, `triple_click` (selects a line or field), `right_click`,
   `middle_click`, `move` and `drag` at pixel
-  coordinates from the last screenshot, `mouse_down`/`mouse_up`, `scroll`
-  (optionally at `x`,`y`), `type` (up to 4,096 characters per call), `key`
+  coordinates from the last screenshot, `mouse_down`/`mouse_up` and `scroll`
+  (each optionally at `x`,`y`, where the pointer moves first; a drag made
+  of `mouse_down`, `move` calls and `mouse_up` ends in a page's drop
+  target), `type` (up to 4,096 characters per call), `key`
   (keys or chords such as `ctrl+l`), `launch` (a program such as `firefox`)
   and `open` (a file or URL), or acts on a tree element by its `ref`
   (`element`: `click`, `focus`, `set_text` or one of its actions). It waits
@@ -5041,8 +5043,9 @@ acceptance, continuing can observe and verify the release without `apply`.
 If the result is `configuration_pending` for `postgres_changes`, continue with
 the same ID until `install_command` appears. Run that command from the source
 directory on the machine with the Postgres owner connection, then continue the
-same run to check the response. If you don't have the manifest in that
-directory, pass `--connection-url-env` with the local owner URL variable's name.
+same run to check the response. The command checks that the pending install
+still belongs to the deployment and capture from the saved run. If you don't
+have the manifest in that directory, pass `--connection-url-env` with the local owner URL variable's name.
 The review is valid for 15 minutes. A native upload approval keeps its original
 plan available until the approval deadline. Once accepted, the deployment receipt
 is available for 24 hours. A bridge with persistent state can resume the same

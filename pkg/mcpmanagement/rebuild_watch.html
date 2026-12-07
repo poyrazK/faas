@@ -105,6 +105,7 @@
   let previewRelease = null;
   let previewLookup = null;
   let previewContinuation = null;
+  let previewSelection = null;
   let previewLogs = null;
   let previewFailure = null;
   let failurePending = false;
@@ -199,28 +200,50 @@
     schedule();
   }
 
+  function selectedPreviewHead(preview) {
+    return preview?.pr_head_sha || preview?.commit_sha;
+  }
+
+  function exactPreviewSelector(args, result) {
+    const p = result.preview;
+    return !!args && /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/.test(result.repo) &&
+      result.commit_sha === selectedPreviewHead(p) && samePreviewSource(args, result) &&
+      args.app === p.parent_app && args.deployment_id === p.deployment_id && !args.url && !args.rebuild_id;
+  }
+
   function receivePreview(next) {
     const p = next?.preview;
     const slug = /^[a-z0-9][a-z0-9-]*$/;
+    const head = selectedPreviewHead(p);
     const check = p?.verification;
+    const byCommit = next?.repo !== undefined || next?.commit_sha !== undefined;
+    const resume = byCommit && next?.next?.tool === "gregale_open_release" ? next.next.arguments : null;
     let link;
     try { link = new URL(next?.source_url); } catch {}
     const exactPath = "/dashboard/apps/" + p?.preview_app + "/deployments/" + p?.deployment_id;
     const valid = next?.status === "preview_release" && p && slug.test(p.parent_app) && Number.isInteger(p.pr_number) && p.pr_number > 0 &&
       p.preview_app === "pr-" + p.pr_number + "-" + p.parent_app && isID(p.parent_app_id) && isID(p.preview_app_id) &&
-      isID(p.deployment_id) && /^[a-f0-9]{40}$/.test(p.commit_sha) && /^[a-z_]+$/.test(p.status) &&
+      isID(p.deployment_id) && /^[a-f0-9]{40}$/.test(p.commit_sha) && /^[a-f0-9]{40}$/.test(head) && /^[a-z_]+$/.test(p.status) &&
+      (!p.pr_head_sha || p.pr_head_sha !== p.commit_sha) &&
+      (!byCommit || exactPreviewSelector(resume, next)) &&
+      (!previewLookup || byCommit && samePreviewSource(next, previewLookup)) &&
+      (!previewContinuation?.app || p.parent_app === previewContinuation.app) &&
       (!p.readiness || p.status === "live" && ["pending", "ready", "failed", "superseded"].includes(p.readiness)) &&
-      (!p.build_id || isID(p.build_id)) && link?.protocol === "https:" && !link.username && !link.password && !link.search &&
-      (link.pathname === exactPath && ["", "#preview-response"].includes(link.hash) ||
-        link.pathname === "/dashboard/releases/" + p.deployment_id && !link.hash) &&
-      (!check || check.deployment_id === p.deployment_id && check.commit_sha === p.commit_sha &&
+      (!p.build_id || isID(p.build_id)) && link?.protocol === "https:" && !link.username && !link.password &&
+      (link.pathname === exactPath && ["", "#preview-response"].includes(link.hash) &&
+        (!link.search || p.pr_head_sha && link.search === "?preview_head=" + head) ||
+        link.pathname === "/dashboard/releases/" + p.deployment_id && !link.hash && !link.search) &&
+      (!check || check.deployment_id === p.deployment_id && check.commit_sha === head &&
         check.root_slug === p.preview_app && Number.isInteger(check.http_status) && check.http_status >= 200 && check.http_status <= 599);
-    if (!valid || previewRelease && (previewRelease.source_url !== next.source_url ||
-        ["parent_app_id", "preview_app_id", "deployment_id", "commit_sha"].some(key => previewRelease.preview[key] !== p[key]))) {
+    if (!valid || previewRelease && (
+        link.origin !== new URL(previewRelease.source_url).origin || link.pathname !== new URL(previewRelease.source_url).pathname ||
+        ["parent_app_id", "preview_app_id", "deployment_id", "commit_sha", "pr_head_sha"].some(key => previewRelease.preview[key] !== p[key]) ||
+        (previewSelection && (byCommit ? !samePreviewSource(next, previewSelection) : p.pr_head_sha)))) {
       pause("Could not confirm the exact preview. Refresh the linked deployment.");
       return;
     }
     previewRelease = next;
+    if (resume) previewSelection = {repo: resume.repo, commit_sha: resume.commit_sha, app: resume.app, deployment_id: resume.deployment_id};
     previewLookup = previewContinuation = null;
     node("choices").hidden = true;
     node("choices").replaceChildren();
@@ -231,9 +254,9 @@
       ({superseded: "Superseded", failed: "Failed", cancelled: "Cancelled"}[p.status] || pretty(p.status));
     node("details").hidden = false;
     node("app").textContent = p.preview_app + " · PR #" + p.pr_number;
-    node("commit").textContent = p.commit_sha;
+    node("commit").textContent = head;
     field("deployment", p.deployment_id);
-    field("build", [p.build_id, pretty(p.build_status)].filter(Boolean).join(" · "));
+    field("build", [p.build_id, pretty(p.build_status), p.pr_head_sha ? "Built from " + p.commit_sha : ""].filter(Boolean).join(" · "));
     node("http-label").textContent = "Recorded response";
     field("http", check ? ["GET", check.checked_path, "· HTTP " + check.http_status].filter(Boolean).join(" ") : "");
     renderPreviewFailure(next);
@@ -313,10 +336,11 @@
     return typeof seq === "string" && /^(0|[1-9][0-9]{0,18})$/.test(seq);
   }
 
-  function exactBuildLogAction(action, url, build, after) {
+  function exactBuildLogAction(action, result, build, after) {
     const args = action?.arguments;
-    return action?.tool === "gregale_open_release" && args?.url === url &&
-      args.build_id === build && args.after_seq === after;
+    if (action?.tool !== "gregale_open_release" || !args || args.build_id !== build || args.after_seq !== after) return false;
+    if (result.preview.pr_head_sha && result.repo) return exactPreviewSelector(args, result);
+    return args.url === result.source_url && !args.repo && !args.commit_sha && !args.app && !args.deployment_id && !args.rebuild_id;
   }
 
   function previewTerminal(p) {
@@ -332,7 +356,7 @@
     const page = p.build_log_page;
     if (!previewLogs && page && isID(page.build_id) && logSequence(page.after_seq)) {
       previewLogs = {build: page.build_id, after: page.after_seq, next: null, lines: [], dropped: 0, started: false, more: false, warning: ""};
-    } else if (!previewLogs && capabilities.serverTools && p.build_id && exactBuildLogAction(next, result.source_url, p.build_id, "0")) {
+    } else if (!previewLogs && capabilities.serverTools && p.build_id && exactBuildLogAction(next, result, p.build_id, "0")) {
       previewLogs = {build: p.build_id, after: "0", next, lines: [], dropped: 0, started: false, more: false, warning: ""};
     }
     if (!previewLogs) {
@@ -383,7 +407,7 @@
     }
     if (page.status !== "available" || result.preview.build_id !== log.build ||
         (page.more && page.lines.length !== 16) ||
-        !exactBuildLogAction(result.build_logs_next, result.source_url, log.build, page.next_after_seq)) return false;
+        !exactBuildLogAction(result.build_logs_next, result, log.build, page.next_after_seq)) return false;
     let after = log.after;
     for (const line of page.lines) {
       if (!line || !logSequence(line.seq) || BigInt(line.seq) <= BigInt(after) || typeof line.line !== "string") return false;
@@ -468,7 +492,7 @@
       const next = getValue(result);
       if (!samePreviewSource(next, before) || next.preview?.deployment_id !== choice.deployment_id ||
           next.preview?.parent_app !== choice.app || next.preview?.parent_app_id !== choice.app_id ||
-          next.preview?.pr_number !== choice.pr_number || next.preview?.commit_sha !== before.commit_sha) throw new Error();
+          next.preview?.pr_number !== choice.pr_number || selectedPreviewHead(next.preview) !== before.commit_sha) throw new Error();
       receive(result);
     } catch {
       if (connected && previewLookup === before) notice("Could not open this preview. Try the selected deployment again.");
@@ -805,7 +829,7 @@
     try {
       const input = previewLogs?.next ? {name: previewLogs.next.tool, arguments: previewLogs.next.arguments} :
         previewContinuation ? {name: "gregale_open_release", arguments: previewContinuation} :
-        previewRelease ? {name: "gregale_open_release", arguments: {url: previewRelease.source_url}} :
+        previewRelease ? {name: "gregale_open_release", arguments: previewSelection || {url: previewRelease.source_url}} :
         {name: "gregale_get_deployment_rebuild", arguments: {app: selected.app, deployment_id: selected.original_deployment_id, rebuild_id: selected.id}};
       const result = await request("tools/call", input);
       if (connected) receive(result);

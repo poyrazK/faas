@@ -2,11 +2,11 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-ALTER TABLE github_check_updates ADD COLUMN production_workflow_delivered_at timestamptz;
+ALTER TABLE github_check_updates ADD COLUMN IF NOT EXISTS production_workflow_delivered_at timestamptz;
 
 -- Keep this release's workflow opt-in across stage writes by older daemons.
 -- +goose StatementBegin
-CREATE FUNCTION preserve_staged_verification_workflow() RETURNS trigger
+CREATE OR REPLACE FUNCTION preserve_staged_verification_workflow() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     NEW.stage_state := jsonb_set(coalesce(NEW.stage_state, '{}'::jsonb),
@@ -16,7 +16,7 @@ END;
 $$;
 -- +goose StatementEnd
 
-CREATE TRIGGER deployments_staged_verification_workflow
+CREATE OR REPLACE TRIGGER deployments_staged_verification_workflow
     BEFORE UPDATE OF stage_state ON deployments FOR EACH ROW
     WHEN (OLD.stage_state->'staged_verification_workflow' = 'true'::jsonb)
     EXECUTE FUNCTION preserve_staged_verification_workflow();

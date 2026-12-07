@@ -2,7 +2,7 @@
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
-CREATE TABLE pr_preview_feedback (
+CREATE TABLE IF NOT EXISTS pr_preview_feedback (
     id uuid PRIMARY KEY,
     root_app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
     deployment_id uuid NOT NULL,
@@ -19,7 +19,7 @@ CREATE TABLE pr_preview_feedback (
        AND (resolved_at IS NULL) = (resolved_commit_sha IS NULL))
 );
 
-CREATE INDEX pr_preview_feedback_root_list
+CREATE INDEX IF NOT EXISTS pr_preview_feedback_root_list
     ON pr_preview_feedback (root_app_id, (resolved_at IS NULL) DESC, created_at DESC, id DESC);
 
 -- +goose Down

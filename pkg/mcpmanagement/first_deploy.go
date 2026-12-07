@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/safetext"
 )
@@ -112,7 +113,18 @@ func (m *management) continueFirstDeploy(ctx context.Context, args firstDeployAr
 			configuration.PostgresChanges == api.DeploymentPostgresChangesPendingInstall) {
 		out.Status, out.ConfigurationPending = "configuration_pending", "postgres_changes"
 		if configuration.PostgresChanges == api.DeploymentPostgresChangesPendingInstall {
-			out.InstallCommand = "gregale postgres-changes install --app " + safetext.ShellSingleQuote(out.App)
+			status, err := m.client.GetPostgresChanges(ctx, out.App)
+			if err != nil {
+				return nil, err
+			}
+			if pending := status.PendingInstall; pending != nil && api.ValidDeploymentResponseCheckID(pending.CaptureID) {
+				selectedID, _ := uuid.Parse(d.ID)
+				installDeploymentID, err := uuid.Parse(pending.DeploymentID)
+				if err == nil && installDeploymentID == selectedID {
+					out.InstallCommand = "gregale postgres-changes install --app " + safetext.ShellSingleQuote(out.App) +
+						" --deployment-id " + safetext.ShellSingleQuote(d.ID) + " --capture-id " + safetext.ShellSingleQuote(pending.CaptureID)
+				}
+			}
 		}
 		next := m.recoveryTool(Recovery{Action: "retry_read"}, continueFirstDeployTool, map[string]any{"plan_id": args.PlanID})
 		next.ReuseInputs = args.Path != "/"

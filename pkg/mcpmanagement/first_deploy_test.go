@@ -27,6 +27,7 @@ func TestFirstDeployMCPResumesPrivateFastAPIAfterRestart(t *testing.T) {
 	var acceptedAt time.Time
 	var submissions int
 	var publishReceipt bool
+	var pendingCapture api.PostgresChangesPendingInstall
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		switch {
@@ -40,6 +41,10 @@ func TestFirstDeployMCPResumesPrivateFastAPIAfterRestart(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(api.DeploymentSubmissionReceipt{
 				AttemptID: nativeAttempt, AppID: response.app.ID, DeploymentID: response.deployment.ID, AcceptedAt: acceptedAt,
 			})
+		case req.URL.Path == "/v1/apps/alpha/postgres-changes":
+			backend.mu.Lock()
+			defer backend.mu.Unlock()
+			_ = json.NewEncoder(w).Encode(api.PostgresChangesResponse{PendingInstall: &pendingCapture})
 		case req.URL.Path == "/v1/deployments/"+response.deployment.ID+"/url":
 			_ = json.NewEncoder(w).Encode(api.DeploymentPreviewURL{DeploymentID: response.deployment.ID, AppID: response.app.ID, Alive: true, URL: "https://private-release.test"})
 		case req.URL.Path == "/v1/deployments/"+response.deployment.ID || req.URL.Path == "/v1/deployments/response-check/capabilities":
@@ -181,17 +186,32 @@ func TestFirstDeployMCPResumesPrivateFastAPIAfterRestart(t *testing.T) {
 	defer closeThird()
 	configuration := api.NewDeploymentConfigurationStatus("", "")
 	response.deployment.Configuration = &configuration
-	for _, phase := range []string{api.DeploymentPostgresChangesPending, api.DeploymentPostgresChangesPendingInstall} {
-		configuration.PostgresChanges = phase
+	const capture = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	for _, tc := range []struct {
+		phase, deployment, command string
+	}{
+		{api.DeploymentPostgresChangesPending, response.deployment.ID, ""},
+		{api.DeploymentPostgresChangesPendingInstall, applicationResponseProjectID, ""},
+		{api.DeploymentPostgresChangesPendingInstall, response.deployment.ID,
+			"gregale postgres-changes install --app 'alpha' --deployment-id '" + response.deployment.ID + "' --capture-id '" + capture + "'"},
+	} {
+		configuration.PostgresChanges = tc.phase
+		backend.mu.Lock()
+		pendingCapture = api.PostgresChangesPendingInstall{DeploymentID: tc.deployment, CaptureID: capture}
+		backend.mu.Unlock()
 		pending := callTool(t, t.Context(), third, continueFirstDeployTool, observe, false)
 		if string(pending["status"]) != `"configuration_pending"` || string(pending["configuration_pending"]) != `"postgres_changes"` ||
 			string(pending["verified"]) != "false" || response.checks != 0 {
-			t.Fatalf("configuration %s: %v", phase, pending)
+			t.Fatalf("configuration %s: %v", tc.phase, pending)
 		}
-		install := string(pending["install_command"])
-		if phase == api.DeploymentPostgresChangesPending && install != "" ||
-			phase == api.DeploymentPostgresChangesPendingInstall && !strings.Contains(install, "gregale postgres-changes install --app 'alpha'") {
-			t.Fatalf("installation guidance for %s = %s", phase, install)
+		var command string
+		if install := pending["install_command"]; len(install) != 0 {
+			if err := json.Unmarshal(install, &command); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if command != tc.command {
+			t.Fatalf("installation guidance for %s on %s = %q, want %q", tc.phase, tc.deployment, command, tc.command)
 		}
 	}
 	configuration.PostgresChanges = ""

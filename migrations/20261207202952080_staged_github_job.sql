@@ -5,7 +5,9 @@ SET LOCAL lock_timeout = '5s';
 -- Keep the admission requirement through stage updates from older workers
 -- and require the traffic transaction to authorize the first live weight.
 -- +goose StatementBegin
-CREATE OR REPLACE FUNCTION guard_staged_github_job() RETURNS trigger
+DO $migration$ BEGIN
+    IF to_regprocedure('guard_staged_github_job()') IS NULL THEN
+CREATE FUNCTION guard_staged_github_job() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE requirement jsonb;
 BEGIN
@@ -29,6 +31,8 @@ BEGIN
     RETURN NEW;
 END;
 $$;
+    END IF;
+END $migration$;
 -- +goose StatementEnd
 
 CREATE OR REPLACE TRIGGER deployments_staged_github_job

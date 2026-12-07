@@ -5,7 +5,7 @@ SET LOCAL lock_timeout = '5s';
 -- The existing signed delivery ledger retries each recipient independently.
 -- Key the logical event by app and attempt, so replay and fan-out keep the ID.
 -- +goose StatementBegin
-CREATE FUNCTION enqueue_comparison_rollout_outcome(
+CREATE OR REPLACE FUNCTION enqueue_comparison_rollout_outcome(
     source_schema name, source_app uuid, source_attempt text, outcome text, proof jsonb
 ) RETURNS void
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
@@ -46,7 +46,7 @@ $$;
 -- +goose StatementEnd
 
 -- +goose StatementBegin
-CREATE FUNCTION notify_comparison_rollout_abort() RETURNS trigger
+CREATE OR REPLACE FUNCTION notify_comparison_rollout_abort() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
     EXECUTE format('SELECT %I.enqueue_comparison_rollout_outcome($1, $2, $3, $4, NULL)', TG_TABLE_SCHEMA)
@@ -56,7 +56,7 @@ END;
 $$;
 -- +goose StatementEnd
 
-CREATE TRIGGER comparison_rollout_abort_webhook
+CREATE OR REPLACE TRIGGER comparison_rollout_abort_webhook
 AFTER INSERT ON comparison_rollout_transitions
 FOR EACH ROW WHEN (NEW.rollout_state = 'aborted')
 EXECUTE FUNCTION notify_comparison_rollout_abort();

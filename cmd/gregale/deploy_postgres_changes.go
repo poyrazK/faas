@@ -98,6 +98,8 @@ func (step deployPostgresChangesStep) apply(ctx context.Context, client postgres
 	if os.Getenv(step.OwnerEnv) == "" {
 		return false, nil
 	}
-	err = installPostgresChanges(ctx, client, slug, step.OwnerEnv, status.PendingInstall.CaptureID)
+	err = installPostgresChanges(ctx, client, slug, step.OwnerEnv, postgresChangesInstallTarget{
+		deploymentID: status.PendingInstall.DeploymentID, captureID: status.PendingInstall.CaptureID,
+	})
 	return err == nil, err
 }

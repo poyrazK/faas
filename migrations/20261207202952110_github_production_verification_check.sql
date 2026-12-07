@@ -5,6 +5,8 @@ SET LOCAL lock_timeout = '5s';
 -- The existing deployment trigger wakes the outbox for traffic and canary
 -- changes. The proof can arrive after those writes and in another process.
 -- +goose StatementBegin
+DO $migration$ BEGIN
+    IF to_regprocedure('enqueue_github_production_verification_check()') IS NULL THEN
 CREATE FUNCTION enqueue_github_production_verification_check() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -27,9 +29,11 @@ BEGIN
     RETURN NEW;
 END;
 $$;
+    END IF;
+END $migration$;
 -- +goose StatementEnd
 
-CREATE TRIGGER deployment_promotion_receipts_github_verification_check
+CREATE OR REPLACE TRIGGER deployment_promotion_receipts_github_verification_check
     AFTER INSERT OR UPDATE OF serving_verification ON deployment_promotion_receipts
     FOR EACH ROW EXECUTE FUNCTION enqueue_github_production_verification_check();
 

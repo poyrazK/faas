@@ -2,13 +2,13 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-ALTER TABLE release_automation ADD COLUMN rollout text NOT NULL DEFAULT 'direct'
+ALTER TABLE release_automation ADD COLUMN IF NOT EXISTS rollout text NOT NULL DEFAULT 'direct'
     CHECK (rollout IN ('direct', 'balanced'));
 
 -- An already-started rollout keeps its immutable identity through stage
 -- updates, including writes by an older worker during a rolling upgrade.
 -- +goose StatementBegin
-CREATE FUNCTION preserve_automatic_staged_canary() RETURNS trigger
+CREATE OR REPLACE FUNCTION preserve_automatic_staged_canary() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     IF OLD.stage_state ? 'automatic_staged_canary' THEN
@@ -19,13 +19,13 @@ BEGIN
 END;
 $$;
 -- +goose StatementEnd
-CREATE TRIGGER deployments_automatic_staged_canary_preserve
+CREATE OR REPLACE TRIGGER deployments_automatic_staged_canary_preserve
     BEFORE UPDATE OF stage_state ON deployments FOR EACH ROW
     WHEN (OLD.stage_state ? 'automatic_staged_canary')
     EXECUTE FUNCTION preserve_automatic_staged_canary();
 
 -- +goose StatementBegin
-CREATE FUNCTION settle_automatic_staged_canary() RETURNS trigger
+CREATE OR REPLACE FUNCTION settle_automatic_staged_canary() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE marker jsonb := OLD.stage_state->'automatic_staged_canary';
 BEGIN
@@ -49,7 +49,7 @@ BEGIN
 END;
 $$;
 -- +goose StatementEnd
-CREATE TRIGGER deployments_automatic_staged_canary_settle
+CREATE OR REPLACE TRIGGER deployments_automatic_staged_canary_settle
     AFTER UPDATE OF rollout_state ON deployments FOR EACH ROW
     WHEN (OLD.stage_state ? 'automatic_staged_canary' AND NEW.scope = 'default'
         AND OLD.canary_preset = 'balanced' AND OLD.canary_total_steps > 0
@@ -59,7 +59,7 @@ CREATE TRIGGER deployments_automatic_staged_canary_settle
 -- A worker from before this migration can still try the direct cutover.
 -- Refuse that automatic receipt when the app now requires a canary.
 -- +goose StatementBegin
-CREATE FUNCTION guard_automatic_staged_canary_receipt() RETURNS trigger
+CREATE OR REPLACE FUNCTION guard_automatic_staged_canary_receipt() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     IF EXISTS (
@@ -74,7 +74,7 @@ BEGIN
 END;
 $$;
 -- +goose StatementEnd
-CREATE TRIGGER deployment_promotion_receipts_staged_canary_guard
+CREATE OR REPLACE TRIGGER deployment_promotion_receipts_staged_canary_guard
     BEFORE INSERT ON deployment_promotion_receipts FOR EACH ROW
     WHEN (NEW.automatic) EXECUTE FUNCTION guard_automatic_staged_canary_receipt();
 

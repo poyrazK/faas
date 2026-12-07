@@ -2,7 +2,7 @@
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
-CREATE TABLE deployment_browser_checks (
+CREATE TABLE IF NOT EXISTS deployment_browser_checks (
     deployment_id uuid PRIMARY KEY REFERENCES deployments(id) ON DELETE CASCADE,
     workflow_run_id text NOT NULL,
     run_attempt bigint NOT NULL CHECK (run_attempt > 0),

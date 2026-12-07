@@ -2,7 +2,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE saved_preview_rollout_transitions (
+CREATE TABLE IF NOT EXISTS saved_preview_rollout_transitions (
     app_id uuid NOT NULL,
     attempt_id text NOT NULL,
     finished_at timestamptz NOT NULL CHECK (isfinite(finished_at)),
@@ -12,7 +12,7 @@ CREATE TABLE saved_preview_rollout_transitions (
         REFERENCES deployment_promotion_receipts (app_id, attempt_id) ON DELETE CASCADE
 );
 
-CREATE INDEX saved_preview_rollout_transitions_history_idx
+CREATE INDEX IF NOT EXISTS saved_preview_rollout_transitions_history_idx
     ON saved_preview_rollout_transitions (app_id, finished_at DESC, attempt_id DESC);
 
 -- +goose StatementBegin
@@ -28,7 +28,7 @@ $$;
 -- Record saved-preview transitions independently of reusable deployment state.
 -- Older control planes can still read their existing replay transition table.
 -- +goose StatementBegin
-CREATE FUNCTION capture_saved_preview_rollout_transition() RETURNS trigger
+CREATE OR REPLACE FUNCTION capture_saved_preview_rollout_transition() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     finished timestamptz := CASE WHEN NEW.rollout_state = 'complete'
@@ -52,7 +52,7 @@ END;
 $$;
 -- +goose StatementEnd
 
-CREATE TRIGGER saved_preview_rollout_transition
+CREATE OR REPLACE TRIGGER saved_preview_rollout_transition
 AFTER UPDATE OF rollout_state, rollout_completed_at, rollout_aborted_at ON deployments
 FOR EACH ROW WHEN (NEW.scope = 'default' AND NEW.stage_state ? 'comparison_canary_attempt' AND (
     (NEW.rollout_state = 'complete' AND NEW.rollout_completed_at IS NOT NULL AND

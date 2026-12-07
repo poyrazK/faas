@@ -2,7 +2,7 @@
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
-CREATE TABLE pr_preview_review_links (
+CREATE TABLE IF NOT EXISTS pr_preview_review_links (
     deployment_id uuid PRIMARY KEY REFERENCES deployments(id) ON DELETE CASCADE,
     app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
     path text NOT NULL CHECK (length(path) BETWEEN 1 AND 2048),
