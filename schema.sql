@@ -35801,6 +35801,26 @@ ALTER TABLE public.account_abuse_strikes ALTER COLUMN id ADD GENERATED ALWAYS AS
 
 
 --
+-- Name: account_agent_approval_defaults; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.account_agent_approval_defaults (
+    account_id uuid NOT NULL,
+    categories text[] DEFAULT '{}'::text[] NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT account_agent_approval_defaults_categories_check CHECK ((categories <@ ARRAY['delete'::text, 'production'::text, 'credentials'::text, 'billing'::text, 'undo'::text])),
+    CONSTRAINT account_agent_approval_defaults_updated_at_check CHECK (isfinite(updated_at))
+);
+
+
+--
+-- Name: TABLE account_agent_approval_defaults; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.account_agent_approval_defaults IS 'ADR-20261104140058 amendment 2026-12-06: the approval categories of an account''s agent connections that chose none; apid is the only writer.';
+
+
+--
 -- Name: account_async_quota; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -38102,7 +38122,7 @@ CREATE TABLE public.api_key_approval_categories (
     key_id uuid NOT NULL,
     categories text[] NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT api_key_approval_categories_categories_check CHECK ((categories <@ ARRAY['delete'::text, 'production'::text, 'credentials'::text, 'billing'::text]))
+    CONSTRAINT api_key_approval_categories_categories_v2_check CHECK ((categories <@ ARRAY['delete'::text, 'production'::text, 'credentials'::text, 'billing'::text, 'undo'::text]))
 );
 
 
@@ -59276,7 +59296,7 @@ CREATE TABLE public.org_agent_policies (
     approval_categories text[] DEFAULT '{}'::text[] NOT NULL,
     max_agent_budget_cents bigint,
     CONSTRAINT org_agent_policies_allowed_scopes_check CHECK ((allowed_scopes <@ ARRAY['deploy:write'::text, 'secrets:request'::text, 'storage:manage'::text, 'postgres:manage'::text])),
-    CONSTRAINT org_agent_policies_approval_categories_check CHECK ((approval_categories <@ ARRAY['delete'::text, 'production'::text, 'credentials'::text, 'billing'::text]))
+    CONSTRAINT org_agent_policies_approval_categories_v2_check CHECK ((approval_categories <@ ARRAY['delete'::text, 'production'::text, 'credentials'::text, 'billing'::text, 'undo'::text]))
 );
 
 
@@ -73295,6 +73315,14 @@ ALTER TABLE ONLY public.status_incidents ALTER COLUMN id SET DEFAULT nextval('pu
 
 ALTER TABLE ONLY public.account_abuse_strikes
     ADD CONSTRAINT account_abuse_strikes_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: account_agent_approval_defaults account_agent_approval_defaults_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.account_agent_approval_defaults
+    ADD CONSTRAINT account_agent_approval_defaults_pkey PRIMARY KEY (account_id);
 
 
 --
@@ -112474,6 +112502,14 @@ CREATE TRIGGER zz_retired_workload_execution BEFORE INSERT OR UPDATE ON public.t
 --
 
 CREATE TRIGGER zz_workload_retirement_source_lifecycle BEFORE DELETE OR UPDATE ON public.environment_git_sources FOR EACH ROW EXECUTE FUNCTION public.guard_workload_retirement_source_lifecycle();
+
+
+--
+-- Name: account_agent_approval_defaults account_agent_approval_defaults_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.account_agent_approval_defaults
+    ADD CONSTRAINT account_agent_approval_defaults_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

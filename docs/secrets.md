@@ -264,6 +264,47 @@ gregale env audit --fail-on-stale
 It exits non-zero when any key is overdue. Intervals are 1 day to 10 years, and
 an owner keeps at most 5,000 policies (`SecretRotationPolicyCountMax`).
 
+## Import from another secret manager
+
+`gregale env import` copies secrets out of Doppler, 1Password, AWS Secrets
+Manager or HashiCorp Vault and seals them. It runs the provider's own CLI on
+your machine with your existing login, so Gregale never sees or stores a
+provider credential, and no plaintext file is written.
+
+```
+gregale env import doppler:shop/prd --app api --dry-run
+gregale env import op://Production/stripe --secret-group stripe-live
+gregale env import aws-sm:prod/api --app api --env production --restart
+gregale env import vault:secret/shop --project-env shop/staging
+```
+
+| Source | Needs | Imports |
+| --- | --- | --- |
+| `doppler:<project>/<config>` (or `doppler:` for the directory's `doppler setup`) | `doppler` CLI, logged in | every secret of the config |
+| `op://<vault>/<item>` | `op` CLI, signed in | each labelled field of the item |
+| `aws-sm:<secret-id or ARN>` | `aws` CLI with `secretsmanager:GetSecretValue` | the keys of a JSON secret; `--key NAME` imports the whole string as one key |
+| `vault:<mount>/<path>` | `vault` CLI with `VAULT_ADDR` and a token | the keys of a KV v1 or v2 secret |
+
+Region, profile and address come from each CLI's own configuration, for example
+`AWS_PROFILE=prod gregale env import aws-sm:prod/api --app api`.
+
+The target is the linked app (or `--app`/`--scope`), a project environment
+(`--project-env <project>/<environment>`) or an existing secret group
+(`--secret-group <name> [--org ORG]`). Every imported value is sealed.
+
+Keys that already exist in the target are skipped and listed;
+`--overwrite` replaces them, and the old value stays in history for
+`rotate --undo`. Before anything is written the command checks every key:
+`--only A,B` imports just those keys, `--prefix SHOP_` renames them all, a key
+that is not a valid Gregale key stops the import unless you pass
+`--skip-invalid`, empty values are skipped, and the import must fit the plan's
+per-value size and secret limits (an overwritten plain key becomes a new sealed key). `--dry-run`
+prints the plan without values, and warns when it would pass the limit; `--json` prints a
+receipt without values.
+
+An import is a one-time copy: later changes in the source are not followed. Run
+it again with `--overwrite` to pick them up.
+
 ## Reload secrets without a restart
 
 This section is for apps that swap credentials inside a running process, such

@@ -123,8 +123,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261206202656300_sandbox_app_read_boundaries.sql", "20261206202656400_sandbox_app_read_backfill.sql",
 		"20261206202656500_sandbox_protected_storage.sql", "20261206202656600_sandbox_protected_storage_indexes.sql",
 		"20261206202656700_sandbox_profile_app_read_backfill.sql",
-		"20261207153217100_sandbox_jobs.sql",
-		"20261207153217400_sandbox_job_template_build.sql"} {
+		"20261207171212100_sandbox_jobs.sql",
+		"20261207171212400_sandbox_job_template_build.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

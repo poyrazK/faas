@@ -1,4 +1,4 @@
--- filename: 20261207153217100_sandbox_jobs.sql
+-- filename: 20261207171212100_sandbox_jobs.sql
 -- migration-compat: expand
 
 -- +goose Up
