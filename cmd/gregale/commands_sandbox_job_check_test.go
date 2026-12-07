@@ -34,8 +34,8 @@ func TestSandboxJobCLICheckSendsMetadataWithoutUploading(t *testing.T) {
 		var req api.SandboxJobCheckRequest
 		dec := json.NewDecoder(r.Body)
 		dec.DisallowUnknownFields()
-		if err := dec.Decode(&req); err != nil || req.LocalSourceBytes <= 0 || req.SnapshotID != "" ||
-			req.Repository != "" || req.Artifact != "reports" || req.Network == nil || !slices.Equal(req.Network.Allow, []string{"example.com"}) ||
+		if err := dec.Decode(&req); err != nil || req.LocalSourceBytes <= 0 || req.LocalSourceUnpackedBytes == nil ||
+			*req.LocalSourceUnpackedBytes != int64(len(marker)) || req.SnapshotID != "" || req.Repository != "" || req.Artifact != "reports" || req.Network == nil || !slices.Equal(req.Network.Allow, []string{"example.com"}) ||
 			!slices.Equal(req.Secrets, []api.SandboxJobSecretRef{ref}) {
 			t.Errorf("check request %+v, %v", req, err)
 		}

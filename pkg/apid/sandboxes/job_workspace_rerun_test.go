@@ -117,10 +117,16 @@ func TestSandboxJobWorkspaceRerunCapturesEditsAndReusesChild(t *testing.T) {
 		}
 		receipt := api.PersistSandboxWorkspaceResponse{SnapshotID: snapshotID, Bytes: int64(archive.Len()),
 			SHA256: fmt.Sprintf("%x", sha256.Sum256(archive.Bytes())), ExpiresAt: f.now.Add(time.Hour)}
+		key := agentstore.SandboxSnapshotKey(account, snapshotID)
+		if err := local.Put(r.Context(), key, bytes.NewReader(archive.Bytes())); err != nil {
+			t.Errorf("save captured workspace: %v", err)
+			http.Error(w, "capture failed", http.StatusInternalServerError)
+			return
+		}
 		f.store.mu.Lock()
 		f.store.snapshots = append(f.store.snapshots, agentstore.SandboxSnapshot{
 			ID: snapshotID, SandboxID: sandboxID, AccountID: account, State: agentstore.SandboxSnapshotReady,
-			StorageKey: agentstore.SandboxSnapshotKey(account, snapshotID), Bytes: receipt.Bytes, SHA256: receipt.SHA256, ExpiresAt: receipt.ExpiresAt,
+			StorageKey: key, Bytes: receipt.Bytes, SHA256: receipt.SHA256, ExpiresAt: receipt.ExpiresAt,
 		})
 		f.store.mu.Unlock()
 		// The snapshot committed, but the worker never got its receipt.

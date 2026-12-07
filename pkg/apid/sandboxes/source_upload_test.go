@@ -154,7 +154,7 @@ func TestSandboxSourceUploadRetryFinalizesTheSavedObject(t *testing.T) {
 	}
 }
 
-func TestSandboxJobRejectsLocalSourceLargerThanItsDisk(t *testing.T) {
+func TestSandboxJobRejectsSourceLargerThanItsDisk(t *testing.T) {
 	f := newFixture(t)
 	jobs := &sandboxJobFixtureStore{sessions: f.store}
 	f.h.Jobs = jobs
@@ -185,7 +185,7 @@ func TestSandboxJobRejectsLocalSourceLargerThanItsDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	size, digest := int64(archive.Len()), fmt.Sprintf("%x", sha256.Sum256(archive.Bytes()))
-	requireLimit := func(err error) {
+	requireLimit := func(t *testing.T, err error) {
 		t.Helper()
 		var problem *api.APIError
 		if !errors.As(err, &problem) || problem.Problem.Status != http.StatusRequestEntityTooLarge ||
@@ -193,8 +193,14 @@ func TestSandboxJobRejectsLocalSourceLargerThanItsDisk(t *testing.T) {
 			t.Fatalf("expected job source size limit, got %v", err)
 		}
 	}
+	check := api.SandboxJobCheckRequest{
+		CreateSandboxJobRequest: api.CreateSandboxJobRequest{Command: []string{"true"}},
+		LocalSourceBytes:        size, LocalSourceUnpackedBytes: &unpacked,
+	}
+	_, err = client.CheckSandboxJob(t.Context(), check)
+	requireLimit(t, err)
 	_, err = client.UploadSandboxSource(t.Context(), bytes.NewReader(archive.Bytes()), size, digest)
-	requireLimit(err)
+	requireLimit(t, err)
 	if len(f.store.snapshots) != 0 {
 		t.Fatal("oversized upload left a snapshot reservation")
 	}
@@ -206,18 +212,28 @@ func TestSandboxJobRejectsLocalSourceLargerThanItsDisk(t *testing.T) {
 	if err := files.Put(t.Context(), key, bytes.NewReader(archive.Bytes())); err != nil {
 		t.Fatal(err)
 	}
-	for _, storedSize := range []*int64{nil, &unpacked} {
-		f.store.mu.Lock()
-		f.store.snapshots = []agentstore.SandboxSnapshot{{
-			ID: id, AccountID: account, SandboxID: uuid.Nil.String(), StorageKey: key, State: agentstore.SandboxSnapshotReady,
-			Bytes: size, SHA256: digest, UnpackedBytes: storedSize, ExpiresAt: f.now.Add(time.Hour),
-		}}
-		f.store.mu.Unlock()
-		req := api.CreateSandboxJobRequest{SnapshotID: id, Command: []string{"true"}}
-		_, err := client.CheckSandboxJob(t.Context(), api.SandboxJobCheckRequest{CreateSandboxJobRequest: req})
-		requireLimit(err)
-		_, err = client.CreateSandboxJob(t.Context(), "oversized", req)
-		requireLimit(err)
+	for _, tc := range []struct {
+		name          string
+		sandboxID     string
+		unpackedBytes *int64
+	}{
+		{"legacy upload", uuid.Nil.String(), nil},
+		{"upload with recorded size", uuid.Nil.String(), &unpacked},
+		{"captured snapshot", uuid.NewString(), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f.store.mu.Lock()
+			f.store.snapshots = []agentstore.SandboxSnapshot{{
+				ID: id, AccountID: account, SandboxID: tc.sandboxID, StorageKey: key, State: agentstore.SandboxSnapshotReady,
+				Bytes: size, SHA256: digest, UnpackedBytes: tc.unpackedBytes, ExpiresAt: f.now.Add(time.Hour),
+			}}
+			f.store.mu.Unlock()
+			req := api.CreateSandboxJobRequest{SnapshotID: id, Command: []string{"true"}}
+			_, err := client.CheckSandboxJob(t.Context(), api.SandboxJobCheckRequest{CreateSandboxJobRequest: req})
+			requireLimit(t, err)
+			_, err = client.CreateSandboxJob(t.Context(), "oversized", req)
+			requireLimit(t, err)
+		})
 	}
 	if len(f.store.sessions) != 0 || jobs.job.ID != "" {
 		t.Fatal("oversized source created a job or sandbox")

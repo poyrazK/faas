@@ -264,9 +264,9 @@ func readSandboxSourceSize(body io.Reader, bytes int64, digest string, limit int
 	return size, err
 }
 
-// Check the current plan at job admission, including when a receipt is reused
-// after a plan change. Older receipts need a bounded read of the stored archive.
-func (h *Handler) checkSandboxJobLocalSource(ctx context.Context, plan api.Plan, snap agentstore.SandboxSnapshot) error {
+// Check the destination disk budget for both uploaded and captured sources.
+// Captures and older uploads need a bounded read when no unpacked size was recorded.
+func (h *Handler) checkSandboxJobSnapshot(ctx context.Context, plan api.Plan, snap agentstore.SandboxSnapshot) error {
 	limit := sandboxJobSourceLimit(plan)
 	if snap.UnpackedBytes != nil {
 		if *snap.UnpackedBytes > limit {
@@ -279,7 +279,7 @@ func (h *Handler) checkSandboxJobLocalSource(ctx context.Context, plan api.Plan,
 	}
 	ctx, cancel := context.WithTimeout(ctx, api.SandboxSourceUploadTimeout)
 	defer cancel()
-	body, err := h.Files.Get(ctx, snap.StorageKey)
+	body, err := storage.GetRange(ctx, h.Files, snap.StorageKey, 0, snap.Bytes)
 	if storage.IsNotFound(err) {
 		return agentstore.ErrSnapshotUnavailable
 	}
@@ -287,10 +287,17 @@ func (h *Handler) checkSandboxJobLocalSource(ctx context.Context, plan api.Plan,
 		return api.ErrCapacity("could not read the sandbox source")
 	}
 	defer body.Close()
-	if _, err := readSandboxSourceSize(body, snap.Bytes, snap.SHA256, limit); err != nil {
-		if errors.Is(err, workspacearchive.ErrUnpackedSize) {
-			return sandboxJobSourceTooLarge(plan)
-		}
+	validate := workspacearchive.ValidateSnapshot
+	if snap.SandboxID == uuid.Nil.String() {
+		validate = workspacearchive.Validate
+	}
+	err = workspacearchive.ReadVerified(body, snap.Bytes, snap.SHA256, func(r io.Reader) error {
+		return validate(r, limit, api.SandboxArchiveEntriesMax)
+	})
+	if errors.Is(err, workspacearchive.ErrUnpackedSize) {
+		return sandboxJobSourceTooLarge(plan)
+	}
+	if err != nil {
 		return api.ErrCapacity("could not verify the sandbox source")
 	}
 	return nil

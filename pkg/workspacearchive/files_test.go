@@ -92,6 +92,9 @@ func TestArchiveReportReadingIgnoresAnAbsoluteGuestSymlink(t *testing.T) {
 	if err != nil || string(data) != report {
 		t.Fatalf("report read with guest-only link = %q, %v", data, err)
 	}
+	if err := workspacearchive.ValidateSnapshot(bytes.NewReader(archive), int64(len(report)), 10); err != nil {
+		t.Fatalf("snapshot check rejected an archive with a guest-only link: %v", err)
+	}
 
 	root, err := os.OpenRoot(t.TempDir())
 	if err != nil {

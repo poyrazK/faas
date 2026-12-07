@@ -19,32 +19,38 @@ import (
 // worktree, Git chooses the tracked and unignored paths and the archive
 // reads their current working-tree contents.
 func CreateSource(ctx context.Context, w io.Writer, source string, maxBytes int64, maxEntries int) error {
+	_, err := CreateSourceWithSize(ctx, w, source, maxBytes, maxEntries)
+	return err
+}
+
+// CreateSourceWithSize also reports the unpacked bytes selected for the archive.
+func CreateSourceWithSize(ctx context.Context, w io.Writer, source string, maxBytes int64, maxEntries int) (int64, error) {
 	absolute, err := filepath.Abs(source)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	info, err := os.Lstat(absolute)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if !info.IsDir() {
-		return errors.New("the sandbox source must be a directory")
+		return 0, errors.New("the sandbox source must be a directory")
 	}
 	// A directory reached through an ancestor symlink can still be inside
 	// a worktree. Discover Git and read files from the same physical path.
 	absolute, err = filepath.EvalSymlinks(absolute)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	inside, err := hasGitWorktree(absolute)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	var selected []string
 	if inside {
 		selected, err = gitSourcePaths(ctx, absolute, maxEntries)
 		if err != nil {
-			return err
+			return 0, err
 		}
 	}
 	return createArchive(w, absolute, maxBytes, maxEntries, selected, true)

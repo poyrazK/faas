@@ -37,21 +37,26 @@ func TestSandboxSourceUsesWorkingTreeAndIgnoreRules(t *testing.T) {
 	put("ignored-but-tracked.txt", "indexed first")
 	run("add", "--", ".gitignore", "tracked.txt", "deleted.txt")
 	run("add", "-f", "--", "ignored-but-tracked.txt")
-	put("tracked.txt", "edited in the working tree")
+	const trackedContents = "edited in the working tree"
+	put("tracked.txt", trackedContents)
 	put("untracked.txt", "new")
 	put("ignored-secret", "ignored")
 	if err := os.Remove(filepath.Join(root, "deleted.txt")); err != nil {
 		t.Fatal(err)
 	}
-	pack := func() []byte {
+	pack := func(tracked string) []byte {
 		t.Helper()
 		var archive bytes.Buffer
-		if err := workspacearchive.CreateSource(t.Context(), &archive, root, 1<<20, 100); err != nil {
+		size, err := workspacearchive.CreateSourceWithSize(t.Context(), &archive, root, 1<<20, 100)
+		if err != nil {
 			t.Fatal(err)
+		}
+		if want := int64(len("ignored-*\n") + len(tracked) + len("indexed first") + len("new")); size != want {
+			t.Fatalf("unpacked bytes = %d, want %d", size, want)
 		}
 		return archive.Bytes()
 	}
-	archive := pack()
+	archive := pack(trackedContents)
 	other := t.TempDir()
 	cmd := exec.CommandContext(t.Context(), git, "-C", other, "init", "-q")
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -59,14 +64,14 @@ func TestSandboxSourceUsesWorkingTreeAndIgnoreRules(t *testing.T) {
 	}
 	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
 	t.Setenv("GIT_WORK_TREE", other)
-	if again := pack(); !bytes.Equal(archive, again) {
+	if again := pack(trackedContents); !bytes.Equal(archive, again) {
 		t.Fatal("an inherited Git worktree changed the source archive")
 	}
 	touch := time.Now().Add(24 * time.Hour)
 	if err := os.Chtimes(filepath.Join(root, "tracked.txt"), touch, touch); err != nil {
 		t.Fatal(err)
 	}
-	if again := pack(); !bytes.Equal(archive, again) {
+	if again := pack(trackedContents); !bytes.Equal(archive, again) {
 		t.Fatal("an mtime-only change changed the source archive")
 	}
 	destination, err := os.OpenRoot(t.TempDir())
@@ -90,8 +95,9 @@ func TestSandboxSourceUsesWorkingTreeAndIgnoreRules(t *testing.T) {
 			t.Errorf("unexpected archive entry %s: %v", name, err)
 		}
 	}
-	put("tracked.txt", "edited again")
-	if again := pack(); bytes.Equal(archive, again) {
+	const editedContents = "edited again"
+	put("tracked.txt", editedContents)
+	if again := pack(editedContents); bytes.Equal(archive, again) {
 		t.Fatal("a working-tree edit kept the same archive")
 	}
 

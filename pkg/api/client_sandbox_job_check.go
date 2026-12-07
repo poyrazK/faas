@@ -13,13 +13,18 @@ const (
 )
 
 // SandboxJobCheckRequest describes a job without submitting it. The CLI can
-// send the byte count of a pending local upload in place of a source ID.
+// send the compressed and unpacked byte counts of a pending local upload
+// in place of a source ID.
 type SandboxJobCheckRequest struct {
 	CreateSandboxJobRequest
-	LocalSourceBytes int64 `json:"local_source_bytes,omitempty"`
+	LocalSourceBytes         int64  `json:"local_source_bytes,omitempty"`
+	LocalSourceUnpackedBytes *int64 `json:"local_source_unpacked_bytes,omitempty"`
 }
 
 func (r SandboxJobCheckRequest) Validate() *Problem {
+	if r.LocalSourceUnpackedBytes != nil && (r.LocalSourceBytes <= 0 || *r.LocalSourceUnpackedBytes < 0) {
+		return ErrValidation("local_source_unpacked_bytes must be nonnegative and requires positive local_source_bytes")
+	}
 	if r.LocalSourceBytes == 0 {
 		return r.CreateSandboxJobRequest.Validate()
 	}

@@ -28,7 +28,7 @@ func submitSandboxJobWithLocalSource(ctx context.Context, client *Client, direct
 	defer file.Close()
 
 	hash := sha256.New()
-	size, err := writeSandboxJobSource(ctx, io.MultiWriter(file, hash), directory)
+	size, _, err := writeSandboxJobSource(ctx, io.MultiWriter(file, hash), directory)
 	if err != nil {
 		return api.SandboxJob{}, sandboxSourcePreparationError{err}
 	}
@@ -104,13 +104,14 @@ func submitSandboxJobWithLocalSource(ctx context.Context, client *Client, direct
 	return job, err
 }
 
-func writeSandboxJobSource(ctx context.Context, dst io.Writer, directory string) (int64, error) {
+func writeSandboxJobSource(ctx context.Context, dst io.Writer, directory string) (compressedBytes, unpackedBytes int64, err error) {
 	limit := sandboxTransferMaxBytes()
 	writer := &sandboxArchiveWriter{ctx: ctx, w: dst, left: limit}
-	if err := workspacearchive.CreateSource(ctx, writer, directory, limit, api.SandboxArchiveEntriesMax); err != nil {
-		return 0, err
+	unpackedBytes, err = workspacearchive.CreateSourceWithSize(ctx, writer, directory, limit, api.SandboxArchiveEntriesMax)
+	if err != nil {
+		return 0, 0, err
 	}
-	return limit - writer.left, nil
+	return limit - writer.left, unpackedBytes, nil
 }
 
 func verifySandboxJobSource(snapshot api.SandboxSnapshot, size int64, digest string) error {

@@ -11,11 +11,12 @@ import (
 func checkSandboxJob(ctx context.Context, client *Client, directory string, request api.CreateSandboxJobRequest) int {
 	req := api.SandboxJobCheckRequest{CreateSandboxJobRequest: request}
 	if directory != "" {
-		size, err := writeSandboxJobSource(ctx, io.Discard, directory)
+		size, unpackedBytes, err := writeSandboxJobSource(ctx, io.Discard, directory)
 		if err != nil {
 			return printErr("Could not prepare the local sandbox source", err)
 		}
 		req.LocalSourceBytes = size
+		req.LocalSourceUnpackedBytes = &unpackedBytes
 	}
 	result, err := client.CheckSandboxJob(ctx, req)
 	if err != nil {

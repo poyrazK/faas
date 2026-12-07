@@ -33,6 +33,10 @@ func (h *Handler) CheckJob(w http.ResponseWriter, r *http.Request, acct state.Ac
 		api.WriteProblem(w, h.sandboxJobProblem(acct, err))
 		return
 	}
+	if check.LocalSourceUnpackedBytes != nil && *check.LocalSourceUnpackedBytes > sandboxJobSourceLimit(acct.Plan) {
+		api.WriteProblem(w, sandboxJobSourceTooLarge(acct.Plan))
+		return
+	}
 	out := api.SandboxJobCheck{
 		Preset: admission.Preset, Template: req.Template, Network: *req.EffectiveNetwork,
 		Secrets: req.Secrets, RAMMB: admission.RAMMB, TimeoutSeconds: timeout,

@@ -105,6 +105,18 @@ func TestSandboxTerminalReusesPublicCheckout(t *testing.T) {
 	if data, err := os.ReadFile(file); err != nil || string(data) != "local edit\n" {
 		t.Fatalf("reopen changed the file: %q, %v", data, err)
 	}
+	mustRun(checkout, git, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "different HEAD")
+	head := mustRun(checkout, git, "rev-parse", "HEAD")
+	if out, err := launch(checkout, repository, "release"); err == nil ||
+		!strings.Contains(out, "HEAD differs from the commit recorded for --ref release") || strings.Contains(out, "launched") {
+		t.Fatalf("different HEAD: %v: %s", err, out)
+	}
+	if got := mustRun(checkout, git, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("failed reopen changed HEAD from %s to %s", head, got)
+	}
+	if data, err := os.ReadFile(file); err != nil || string(data) != "local edit\n" {
+		t.Fatalf("failed reopen changed the file: %q, %v", data, err)
+	}
 	if out, err := launch(checkout, "gregale-test/different", "release"); err == nil || !strings.Contains(out, "different Git origin") {
 		t.Fatalf("different origin: %v: %s", err, out)
 	}

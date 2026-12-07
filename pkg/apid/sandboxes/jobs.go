@@ -226,10 +226,8 @@ func (h *Handler) prepareJobSource(ctx context.Context, acct state.Account, req 
 		if req.SourceSnapshot != nil && snapshot.SHA256 != req.SourceSnapshot.SHA256 {
 			return agentstore.ErrSnapshotUnavailable
 		}
-		if snapshot.SandboxID == uuid.Nil.String() {
-			if err := h.checkSandboxJobLocalSource(ctx, acct.Plan, snapshot); err != nil {
-				return err
-			}
+		if err := h.checkSandboxJobSnapshot(ctx, acct.Plan, snapshot); err != nil {
+			return err
 		}
 		view := snapshotView(snapshot)
 		req.SourceSnapshot = &view

@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -51,9 +53,11 @@ func TestSandboxJobDebugAdmitsPinnedSource(t *testing.T) {
 				expiry = f.now.Add(-time.Second)
 			}
 			digest := strings.Repeat("a", 64)
+			unpackedBytes := int64(1024)
 			f.store.snapshots = []agentstore.SandboxSnapshot{{
-				ID: snapshotID, AccountID: account, State: agentstore.SandboxSnapshotReady,
-				StorageKey: agentstore.SandboxSnapshotKey(account, snapshotID), Bytes: 512, SHA256: digest, ExpiresAt: expiry,
+				ID: snapshotID, AccountID: account, SandboxID: uuid.Nil.String(), State: agentstore.SandboxSnapshotReady,
+				StorageKey: agentstore.SandboxSnapshotKey(account, snapshotID), Bytes: 512, SHA256: digest,
+				UnpackedBytes: &unpackedBytes, ExpiresAt: expiry,
 			}}
 			var checked api.SandboxCheckoutRequest
 			f.h.CheckJobCheckout = func(_ context.Context, acct state.Account, req api.SandboxCheckoutRequest) (api.SandboxCheckoutRequest, *api.Problem) {

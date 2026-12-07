@@ -53,10 +53,17 @@ if [ -n "$1" ]; then
       git init -q .
       git remote add origin "$repo_url"
     fi
-    if [ "$(git config --local --get gregale.checkoutRef || :)" != "$2" ] || ! git rev-parse --verify -q HEAD >/dev/null; then
+    read -r saved_ref saved_commit <<< "$(git config --local --get gregale.checkout || :)"
+    if [ "$saved_ref" = "$2" ] && [ -n "$saved_commit" ]; then
+      if [ "$(git rev-parse --verify -q HEAD || :)" != "$saved_commit" ]; then
+        echo "The workspace HEAD differs from the commit recorded for --ref $2. Open without --repo to use the current checkout." >&2
+        exit 1
+      fi
+    else
       git fetch --depth=1 -- origin "$2"
-      git checkout -q --detach FETCH_HEAD
-      git config --local gregale.checkoutRef "$2"
+      commit=$(git rev-parse --verify 'FETCH_HEAD^{commit}')
+      git checkout -q --detach "$commit"
+      git config --local gregale.checkout "$2 $commit"
     fi
   elif [ -z "$origin" ]; then
     git clone --depth=1 "$repo_url" .

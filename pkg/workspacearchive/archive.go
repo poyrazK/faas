@@ -18,25 +18,27 @@ import (
 // Create writes the contents of source as gzip-compressed tar. It keeps
 // executable bits and only accepts directories and regular files.
 func Create(w io.Writer, source string, maxBytes int64, maxEntries int) error {
-	return createArchive(w, source, maxBytes, maxEntries, nil, false)
+	_, err := createArchive(w, source, maxBytes, maxEntries, nil, false)
+	return err
 }
 
-func createArchive(w io.Writer, source string, maxBytes int64, maxEntries int, selected []string, sourceArchive bool) error {
+func createArchive(w io.Writer, source string, maxBytes int64, maxEntries int, selected []string, sourceArchive bool) (int64, error) {
 	info, err := os.Lstat(source)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if !info.IsDir() {
-		return errors.New("the import source must be a directory")
+		return 0, errors.New("the import source must be a directory")
 	}
 	root, err := os.OpenRoot(source)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer root.Close()
 	gz := gzip.NewWriter(w)
 	tw := tar.NewWriter(gz)
 	entries := 0
+	var unpackedBytes int64
 	visit := func(name string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil || name == "." {
 			return walkErr
@@ -55,11 +57,11 @@ func createArchive(w io.Writer, source string, maxBytes int64, maxEntries int, s
 		if err != nil {
 			return err
 		}
-		if info.Size() > maxBytes && info.Mode().IsRegular() {
-			return errors.New("workspace archive exceeds the unpacked size limit")
-		}
 		if info.Mode().IsRegular() {
-			maxBytes -= info.Size()
+			if info.Size() > maxBytes-unpackedBytes {
+				return ErrUnpackedSize
+			}
+			unpackedBytes += info.Size()
 		}
 		return writeEntry(root, tw, name, info, sourceArchive)
 	}
@@ -68,7 +70,7 @@ func createArchive(w io.Writer, source string, maxBytes int64, maxEntries int, s
 	} else {
 		err = visitSelected(root, selected, visit)
 	}
-	return errors.Join(err, tw.Close(), gz.Close())
+	return unpackedBytes, errors.Join(err, tw.Close(), gz.Close())
 }
 
 func writeEntry(root *os.Root, tw *tar.Writer, name string, info fs.FileInfo, stable bool) error {
@@ -152,6 +154,12 @@ func ValidatedSourceSize(r io.Reader, maxBytes int64, maxEntries int) (int64, er
 		return nil
 	})
 	return size, err
+}
+
+// ValidateSnapshot checks a captured workspace archive against the unpacking
+// limits. A captured workspace can include symbolic links.
+func ValidateSnapshot(r io.Reader, maxBytes int64, maxEntries int) error {
+	return walkArchive(r, maxBytes, maxEntries, true, func(_ *tar.Reader, _ *tar.Header, _ string) error { return nil })
 }
 
 // ReadFilePrefix reads up to prefixBytes from one regular file and checks
