@@ -754,7 +754,7 @@ reads a private key from an app secret instead: `default` reads
 `BUILD_SSH_KEY`, any other id reads `BUILD_SSH_KEY_<ID>` (upper-cased, other
 characters as `_`), so `ssh: [github]` reads `BUILD_SSH_KEY_GITHUB`. Store the
 whole key file, for example
-`gregale secrets set BUILD_SSH_KEY="$(cat ~/.ssh/deploy_key)"`; a read-only
+`gregale env set BUILD_SSH_KEY="$(cat ~/.ssh/deploy_key)"`; a read-only
 deploy key is best. Keys protected by a passphrase are refused. A local path
 (`github=~/.ssh/id_ed25519`) is not uploaded and is reported with the secret to
 set. The Dockerfile checks host keys itself, as with Docker (the

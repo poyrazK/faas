@@ -297,7 +297,7 @@ func composeBuildSSH(raw any) ([]api.DockerfileBuildSSH, []string, error) {
 		}
 		secret := api.DockerfileBuildSSHSecret(e.id)
 		if e.file != "" {
-			warnings = append(warnings, fmt.Sprintf("build.ssh %s: the key file %s is not uploaded; the build reads the key from the app secret %s (gregale secrets set %s)", e.id, e.file, secret, secret))
+			warnings = append(warnings, fmt.Sprintf("build.ssh %s: the key file %s is not uploaded; the build reads the key from the app secret %s (gregale env set %s)", e.id, e.file, secret, secret))
 		}
 		out = append(out, api.DockerfileBuildSSH{ID: e.id, Secret: secret})
 	}

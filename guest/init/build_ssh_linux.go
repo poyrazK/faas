@@ -41,7 +41,7 @@ func writeBuildSSHKeys(keys []api.DockerfileBuildSSH, values map[string]string, 
 	for i, key := range keys {
 		value, ok := values[key.Secret]
 		if !ok {
-			return fmt.Errorf("build.ssh %s (app secret %s) was not delivered to the builder; set it with `gregale secrets set %s`", key.ID, key.Secret, key.Secret)
+			return fmt.Errorf("build.ssh %s (app secret %s) was not delivered to the builder; set it with `gregale env set %s`", key.ID, key.Secret, key.Secret)
 		}
 		if problem := buildSSHKeyProblem(value); problem != "" {
 			return fmt.Errorf("build.ssh %s (app secret %s) %s", key.ID, key.Secret, problem)
