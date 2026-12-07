@@ -32,8 +32,9 @@ class CreateKeyRequest:
     """Project slugs the key is limited to. Only an agent key (scope agent) can be limited; it then reaches only
     apps in these projects and cannot carry Postgres scopes. Omit for every project."""
     approval_categories: list[CreateKeyRequestApprovalCategoriesItem] | Unset = UNSET
-    """Kinds of action an agent key must have a person approve before Gregale carries out the request. Omit for
-    every kind; send an empty list for none. Only agent keys take this field."""
+    """Kinds of action an agent key must have a person approve before Gregale carries out the request. Omit to
+    follow the account's default (billing only unless changed with PUT /v1/account/agent-approvals); send an empty
+    list for none. Only agent keys take this field."""
     expires_in_s: int | Unset = UNSET
     """Shortens the key's lifetime to this many seconds, from 60 up to its default lifetime (a year, 90 days for an
     agent key). Omit for the default."""
