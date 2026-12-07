@@ -299,8 +299,25 @@ issue was ignored or suppress explicit lifecycle webhooks such as `issue.ignored
 Issue identity survives deployments. Grouping removes line numbers and known
 container/build roots but preserves source directories and function names.
 Use an explicit fingerprint for unsupported or unstable stack representations.
-HTTP 5xx observations are a separate source from instrumented exceptions and
-may produce a separate issue for the same incident. Updated gateways assign a
+HTTP 5xx observations are a separate source from instrumented exceptions.
+They group by status and error class per app (`http-status-v1`, grouping
+version 4), across routes and methods: one failing handler or backend is one
+issue, titled for example `HTTP 500 Internal Server Error from the app`. The
+issue's detail lists its busiest routes (`routes`, at most 20) with their
+counts; a split rule on `route` separates a route that fails for a different
+reason. A 502, 503 or 504 the app itself returned has the `upstream_5xx`
+class and its own issue (`… from the app (a service it calls failed)`): the
+app's proxy or client could not reach something it depends on. A 5xx the app
+never began to answer is Gregale's (`wake_failed`) and opens no issue.
+HTTP issues recorded before this grouping keep their version-1 identity
+(route, status and class); new occurrences open version-4 issues.
+When the app's SDK reported an exception for the same request ID, the
+gateway's 5xx for that request joins the exception's issue and is not counted
+again (ingestion outcome `attached_exception`). apid holds each gateway record
+until ten seconds after its request so that the app's report, which the SDKs
+send at once, usually arrives first; at most 4,096 records (256 per app) wait,
+and past that bound a record is recorded without waiting. A report arriving
+later than that leaves both issues. Updated gateways assign a
 unique ID to each emitted record, independent of a caller-supplied request ID.
 Older gateways retain their previous request-ID-based deduplication until they
 are upgraded. New gateways keep per-millisecond counts in folded 5xx records,
@@ -1095,6 +1112,11 @@ matching does not recognize every possible sensitive value.
 Debugger links resolve only scoped, unambiguous retained request telemetry. A
 request ID can resolve through a unique retained journal entry with a trace ID;
 without an exact retained trace, the link remains absent.
+Where gateways keep the request-ID journal on their own node
+(`local_request_id_journal`), issue detail resolves the newest three unlinked
+occurrences per page the way `gregale debug request` does, asking the
+gateways; a link is kept only when the request ran on the occurrence's
+deployment and, if the occurrence has a trace ID, on that trace.
 Missing evidence is shown explicitly. Request telemetry does not retain bodies,
 so issue metadata cannot automatically reproduce an exception. Use the existing
 sanitized replay corpus and a private environment with appropriate secrets and

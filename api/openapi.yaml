@@ -159357,8 +159357,8 @@ components:
         fingerprint_override: { type: string }
         grouping_strategy:
           type: string
-          enum: [legacy, failure-site-v1, cause-chain-v1]
-          description: "Defaults to unchanged version 1. failure-site-v1 selects version 2 and creates separate groups without migrating existing history. cause-chain-v1 selects version 3 using the deepest complete reported cause."
+          enum: [legacy, failure-site-v1, cause-chain-v1, http-status-v1]
+          description: "Defaults to unchanged version 1. failure-site-v1 selects version 2 and creates separate groups without migrating existing history. cause-chain-v1 selects version 3 using the deepest complete reported cause. http-status-v1 selects version 4 for HTTP 5xx occurrences only: one group per status and error class across routes and methods."
         frame_order:
           type: string
           enum: [newest-first, oldest-first]
@@ -159427,15 +159427,15 @@ components:
       properties:
         cause_index: { type: integer, minimum: 0, maximum: 7, description: "Zero-based selected cause index; absent when grouping uses the outer exception." }
         grouping_version: { type: integer }
-        strategy: { type: string, enum: [legacy, failure-site-v1, cause-chain-v1] }
-        basis: { type: string, enum: [override, application-frames, failure-site, fallback] }
+        strategy: { type: string, enum: [legacy, failure-site-v1, cause-chain-v1, http-status-v1] }
+        basis: { type: string, enum: [override, application-frames, failure-site, fallback, http-status] }
         source_kind: { type: string }
         exception_type: { type: string }
         frames: { type: array, items: { $ref: '#/components/schemas/IssueGroupingFrame' } }
         route: { type: string }
         http_status: { type: integer }
-        discriminator_kind: { type: string, enum: [none, override, error-code, message] }
-        discriminator_value: { type: string, description: "Selected sanitized override, stable error code, or normalized message. May be empty for an empty message." }
+        discriminator_kind: { type: string, enum: [none, override, error-code, message, http-status] }
+        discriminator_value: { type: string, description: "Selected sanitized override, stable error code, normalized message, or HTTP status. May be empty for an empty message." }
 
     IssueOccurrence:
       description: "Retained sanitized occurrence with verified platform attribution and optional debugger correlation."
@@ -159953,9 +159953,18 @@ components:
         releases: { type: array, items: { $ref: '#/components/schemas/IssueRelease' } }
         activity: { type: array, items: { $ref: '#/components/schemas/IssueActivity' } }
         impact: { $ref: '#/components/schemas/IssueImpact' }
+        routes: { type: array, maxItems: 20, description: "Retained occurrences per route in the window, busiest first. An HTTP issue spans every route that returned its status.", items: { $ref: '#/components/schemas/IssueRouteCount' } }
         next_event_cursor: { type: string }
         next_release_cursor: { type: string }
         next_activity_cursor: { type: string }
+
+    IssueRouteCount:
+      description: "One route's share of an issue's retained occurrences in the window."
+      type: object
+      required: [route, events]
+      properties:
+        route: { type: string }
+        events: { type: integer, format: int64 }
 
     ListIssuesResponse:
       description: "A bounded page of grouped issues with an opaque continuation cursor."

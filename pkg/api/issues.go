@@ -64,6 +64,12 @@ type IssueFrame struct {
 	InApp    bool   `json:"in_app"`
 }
 
+// IssueUpstreamErrorClass is the gateway's error class for a 502, 503 or 504
+// the app itself returned: typically its own proxy or client could not reach
+// a service it calls, so it is not a crash in the app's code (r119). The
+// app_errors error_class CHECK already allows it.
+const IssueUpstreamErrorClass = "upstream_5xx"
+
 type Issue struct {
 	SplitSourceIssueID       string              `json:"split_source_issue_id,omitempty"`
 	ID                       string              `json:"id"`
@@ -238,7 +244,11 @@ type IssueImpact struct {
 }
 
 type IssueDetail struct {
-	SplitRules         []IssueSplitRule  `json:"split_rules,omitempty"`
+	SplitRules []IssueSplitRule `json:"split_rules,omitempty"`
+	// Routes counts the window's retained occurrences per route, busiest
+	// first, at most IssueRoutesMax. HTTP issues span every route that
+	// returned their status.
+	Routes             []IssueRouteCount `json:"routes,omitempty"`
 	Issue              Issue             `json:"issue"`
 	GroupMembers       []Issue           `json:"group_members,omitempty"`
 	Events             []IssueOccurrence `json:"events"`
@@ -250,6 +260,15 @@ type IssueDetail struct {
 	NextEventCursor    string            `json:"next_event_cursor,omitempty"`
 }
 
+// IssueRouteCount is one route's share of an issue's occurrences.
+type IssueRouteCount struct {
+	Route  string `json:"route"`
+	Events int64  `json:"events"`
+}
+
+// IssueRoutesMax bounds the routes an issue detail lists.
+const IssueRoutesMax = 20
+
 type ListIssuesResponse struct {
 	Items      []Issue `json:"items"`
 	NextCursor string  `json:"next_cursor,omitempty"`
@@ -260,6 +279,10 @@ type IssueEventResponse struct {
 	EventID   string `json:"event_id"`
 	Duplicate bool   `json:"duplicate"`
 	Regressed bool   `json:"regressed"`
+	// AttachedToException: a gateway HTTP record for a request the app
+	// already reported as an exception; it joined that issue and opened no
+	// HTTP issue. Never set on the public ingest API.
+	AttachedToException bool `json:"-"`
 }
 
 type IssueActionRequest struct {
