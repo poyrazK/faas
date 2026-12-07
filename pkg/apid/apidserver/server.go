@@ -2602,12 +2602,15 @@ func (s *server) handler() http.Handler {
 		CountStatuses: []int{http.StatusUnauthorized},
 	}, s.auth(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.postAccountEmailChange)))))
 	mux.HandleFunc("POST /v1/auth/verify-email/resend", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.resendEmailVerification))))
-	// Refusals (another account's or a dead token) charge the per-IP bucket
-	// the browser link routes use; a keyed success does not, so a CI fleet
-	// behind one NAT does not lock itself out of /login.
-	mux.Handle("POST /v1/auth/verify-email/confirm", s.dashboardCredentialLimit(middleware.AuthLimitConfig{
-		CountStatuses: []int{http.StatusForbidden, http.StatusGone},
-	}, s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.confirmEmailVerification)))))
+	// Token refusals (another account's or a dead token) charge the per-IP
+	// bucket the browser link routes use. The limiter sits inside the
+	// authentication, MFA and scope checks, so a key without full access or
+	// a keyed success never charges it and a CI fleet behind one NAT does
+	// not lock itself out of /login. (authLimited already runs requireMFA.)
+	mux.HandleFunc("POST /v1/auth/verify-email/confirm", s.authLimited(s.requireScope(api.ScopesAdminOnly...)(
+		s.accountCredentialLimit(middleware.AuthLimitConfig{
+			CountStatuses: []int{http.StatusForbidden, http.StatusGone},
+		}, s.confirmEmailVerification))))
 	mux.HandleFunc("POST /v1/auth/logout", s.auth(s.requireMFA(s.logout)))
 	// The session inventory carries the owner's sign-in IPs and user
 	// agents, so a narrow automation key (usage:read, deploy:write, an

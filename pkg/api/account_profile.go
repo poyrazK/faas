@@ -29,9 +29,13 @@ type EmailVerificationResendResponse struct {
 }
 
 // EmailVerificationConfirmRequest is the POST /v1/auth/verify-email/confirm
-// body: the token from the mailed verification link.
+// body: the token from the mailed verification link. LinkHost, when the
+// caller had the whole link, is the link's host; a server that knows which
+// host its mails link to refuses another Gregale's link unspent
+// (verification_link_other_server).
 type EmailVerificationConfirmRequest struct {
-	Token string `json:"token"`
+	Token    string `json:"token"`
+	LinkHost string `json:"link_host,omitempty"`
 }
 
 // EmailVerificationConfirmResponse is POST /v1/auth/verify-email/confirm.

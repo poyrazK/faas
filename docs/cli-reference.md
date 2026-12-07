@@ -12685,10 +12685,10 @@ Examples:
 
 ```sh
 gregale account email verify
-gregale account email verify 'https://api.gregale.dev/v1/auth/verify-email?token=...'
+gregale account email verify 'https://gregale.dev/v1/auth/verify-email?token=...'
 ```
 
-With no argument, mails a new 24-hour link. With the link from that mail (or its token), verifies the address without a browser, using this CLI&#39;s credentials; a link sent for another account is refused.
+With no argument, mails a new 24-hour link. With the link from that mail (or its token), verifies the address without a browser, using this CLI&#39;s credentials. A link sent for another account, or by another Gregale, is refused without being used up.
 
 #### account email update
 

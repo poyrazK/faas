@@ -6,7 +6,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"net"
 	"net/url"
 	"os"
 	"strings"
@@ -159,11 +158,11 @@ func cmdAccountEmailVerify(args []string) int {
 // CLI's credentials, so an agent with only a mailbox finishes signup
 // without a browser.
 func confirmEmailVerification(client *api.Client, arg string) int {
-	token, err := emailVerificationToken(arg, apiBase())
+	token, linkHost, err := emailVerificationToken(arg)
 	if err != nil {
 		return printErr("Invalid verification link", err)
 	}
-	out, err := client.ConfirmEmailVerification(context.Background(), token)
+	out, err := client.ConfirmEmailVerification(context.Background(), token, linkHost)
 	if err != nil {
 		return printErr("Could not verify your email address", err)
 	}
@@ -178,61 +177,53 @@ func confirmEmailVerification(client *api.Client, arg string) int {
 	return 0
 }
 
-// emailVerificationToken accepts the whole link from the mail or the bare
-// token, and returns the token.
-// A link must come from the Gregale the CLI talks to, so a token is never
-// sent to another environment's API.
-func emailVerificationToken(arg, base string) (string, error) {
+// emailVerificationToken accepts the whole link from the mail, its path or
+// the bare token, and returns the token and the link's host ("" without
+// one). The token only ever goes to the API the CLI uses; the server checks
+// the host, because only it knows which host its mails link to, and
+// refuses another Gregale's link unspent.
+func emailVerificationToken(arg string) (token, linkHost string, err error) {
 	arg = strings.TrimSpace(arg)
-	if !strings.Contains(arg, "://") {
-		if !strings.Contains(arg, "/verify-email") {
-			if arg == "" || strings.ContainsAny(arg, "/?=& ") {
-				return "", errors.New("pass the link from the verification email, or its token")
-			}
-			return arg, nil
+	if !strings.Contains(arg, "/verify-email") {
+		if arg == "" || strings.ContainsAny(arg, "/?=& ") {
+			return "", "", errors.New("pass the link from the verification email, or its token")
 		}
+		token, err := verificationTokenShape(arg)
+		return token, "", err
+	}
+	isPath := strings.HasPrefix(arg, "/")
+	if !isPath && !strings.Contains(arg, "://") {
 		arg = "https://" + arg // a link shown without its scheme
 	}
 	u, err := url.Parse(arg)
 	if err != nil {
-		return "", fmt.Errorf("parse link: %w", err)
+		return "", "", fmt.Errorf("parse link: %w", err)
 	}
-	token := strings.TrimSpace(u.Query().Get("token"))
+	if !isPath && u.Hostname() == "" {
+		return "", "", errors.New("the link has no host; pass the whole link from the email, or its token")
+	}
+	token = strings.TrimSpace(u.Query().Get("token"))
 	if !strings.HasSuffix(u.Path, "/verify-email") || token == "" {
-		return "", errors.New("this is not a Gregale email verification link")
+		return "", "", errors.New("this is not a Gregale email verification link")
 	}
-	if !sameGregale(u.Hostname(), base) {
-		return "", fmt.Errorf("this link is from %s, but the CLI uses %s; sign in to that Gregale (or set GREGALE_API_URL), or pass just the link's token if it is the same server", u.Hostname(), base)
+	if token, err = verificationTokenShape(token); err != nil {
+		return "", "", err
 	}
-	return token, nil
+	return token, strings.ToLower(u.Hostname()), nil
 }
 
-// sameGregale reports whether linkHost belongs to the Gregale at base: its
-// API host, the platform domain the mails link to (the API host without its
-// "api." label) or that domain's www host. Other subdomains are other
-// environments (api.staging.gregale.dev is not prod). A local apid links to
-// whichever loopback name the request used, so loopback names match each
-// other.
-func sameGregale(linkHost, base string) bool {
-	b, err := url.Parse(base)
-	if err != nil || b.Hostname() == "" {
-		return false
+// verificationTokenShape checks a token before it is sent, so a mangled
+// copy is not reported as an expired link. A token copied out of raw
+// (quoted-printable) mail keeps the "3D" of the encoded "=": that is
+// dropped.
+func verificationTokenShape(token string) (string, error) {
+	if looksLikeVerificationToken(token) {
+		return token, nil
 	}
-	apiHost := strings.ToLower(b.Hostname())
-	linkHost = strings.ToLower(linkHost)
-	if isLoopbackHost(apiHost) && isLoopbackHost(linkHost) {
-		return true
+	if trimmed := strings.TrimPrefix(token, "3D"); trimmed != token && looksLikeVerificationToken(trimmed) {
+		return trimmed, nil
 	}
-	domain := strings.TrimPrefix(apiHost, "api.")
-	return linkHost == apiHost || linkHost == domain || linkHost == "www."+domain
-}
-
-func isLoopbackHost(host string) bool {
-	if host == "localhost" {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	return "", errors.New(`the token is incomplete or altered; copy the link from the decoded email (in raw quoted-printable mail "=3D" stands for "=" and a line ending in "=" continues on the next line)`)
 }
 
 // looksLikeVerificationToken matches the mailed token: unpadded base64url of

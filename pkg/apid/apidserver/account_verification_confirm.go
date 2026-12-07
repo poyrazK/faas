@@ -1,73 +1,56 @@
 package apidserver
 
 import (
-	"encoding/base64"
+	"net"
 	"net/http"
-	"strings"
 
-	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/emailverify"
+	"github.com/onebox-faas/faas/pkg/middleware"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-// confirmEmailVerification is POST /v1/auth/verify-email/confirm, the way a
-// CLI or agent spends the mailed link without a browser. The token proves
-// the mailbox; the caller's own credential proves the account, which is
-// what the signed-in browser proves on the link page (ADR 20261109120000).
-// A token issued for another account is refused unspent, so the owner of a
-// squatted address still cannot verify the squatter's account by passing
-// the link on.
+// confirmEmailVerification is POST /v1/auth/verify-email/confirm
+// (emailverify.Confirmer).
 func (s *server) confirmEmailVerification(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	w.Header().Set("Cache-Control", "no-store")
-	var req api.EmailVerificationConfirmRequest
-	if err := decodeJSON(r, &req); err != nil {
-		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeBadRequest,
-			"Invalid request body", "send {\"token\": \"...\"} with the token from the verification link"))
-		return
+	c := emailverify.Confirmer{
+		Consume:   s.store.ConsumeEmailVerificationToken,
+		LinkHosts: s.emailLinkHosts(r),
+		Log:       s.log,
 	}
-	actor := actorAccount(r, acct)
-	if actor.EmailVerified() {
-		writeJSON(w, http.StatusOK, api.EmailVerificationConfirmResponse{Status: "already_verified", Email: actor.Email})
-		return
+	if peek, ok := s.store.(state.EmailVerificationPeekStore); ok {
+		c.TokenAccount = peek.EmailVerificationTokenAccount
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(req.Token))
-	if err != nil || len(raw) != api.EmailVerificationTokenBytes {
-		api.WriteProblem(w, api.ErrVerificationLinkInvalid())
-		return
+	if s.audit != nil {
+		c.Audit = s.audit.Emit
 	}
-	hash := api.HashToken(raw)
-	if !s.verificationTokenOwnedBy(w, r, hash, actor.ID) {
-		return
-	}
-	accountID, err := s.store.ConsumeEmailVerificationToken(r.Context(), hash)
-	if err != nil {
-		s.log.Info("email_verification.invalid_token", "err", err)
-		api.WriteProblem(w, api.ErrVerificationLinkInvalid())
-		return
-	}
-	s.audit.Emit(r.Context(), "auth.email_verified", &accountID, map[string]any{"method": "email_link_api"})
-	writeJSON(w, http.StatusOK, api.EmailVerificationConfirmResponse{Status: "verified", Email: actor.Email})
+	c.ServeHTTP(w, r, actorAccount(r, acct))
 }
 
-// verificationTokenOwnedBy refuses, without spending it, a token that was
-// not issued to accountID. Without a store that can look a token up it
-// refuses every token: consuming first would spend another account's link.
-func (s *server) verificationTokenOwnedBy(w http.ResponseWriter, r *http.Request, hash []byte, accountID string) bool {
-	peek, ok := s.store.(state.EmailVerificationPeekStore)
-	if !ok {
-		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeForbidden,
-			"Verification needs a browser here", "open the link in a browser signed in to the account instead"))
-		return false
+// emailLinkHosts are the hosts verification mails link to: the configured
+// platform domain, its www host and the API host the request reached. With
+// no platform domain a mail links to whichever host its request used, which
+// this request cannot know, so nothing is checked.
+func (s *server) emailLinkHosts(r *http.Request) []string {
+	platform := s.platformHost()
+	if platform == "" || platform == domainUnset {
+		return nil
 	}
-	ownerID, err := peek.EmailVerificationTokenAccount(r.Context(), hash)
-	if err != nil {
-		api.WriteProblem(w, api.ErrVerificationLinkInvalid())
-		return false
+	apiHost := r.Host
+	if h, _, err := net.SplitHostPort(r.Host); err == nil {
+		apiHost = h
 	}
-	if ownerID != accountID {
-		s.audit.Emit(r.Context(), "auth.email_verification_refused", &accountID, map[string]any{"reason": "other_account"})
-		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeForbidden,
-			"This link is for a different account", "sign in as the account the link was sent for, then run the command again"))
-		return false
+	return []string{platform, "www." + platform, apiHost}
+}
+
+// accountCredentialLimit charges the shared dashboard per-IP bucket for the
+// statuses in cfg, counting only what next answers: wrapped inside the
+// authentication, scope and MFA checks, their refusals never reach it.
+func (s *server) accountCredentialLimit(cfg middleware.AuthLimitConfig, next accountHandler) accountHandler {
+	if s.dashboardAuthLimiter == nil {
+		s.dashboardAuthLimiter = middleware.NewLimiter(cfg)
 	}
-	return true
+	limit := middleware.AuthLimitWithLimiter(cfg, s.dashboardAuthLimiter)
+	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+		limit(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { next(w, r, acct) })).ServeHTTP(w, r)
+	}
 }

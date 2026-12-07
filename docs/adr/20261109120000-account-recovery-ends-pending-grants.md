@@ -94,3 +94,13 @@ still cannot verify a squatter's account. A link the owner forwards to the
 squatter was already usable from the squatter's signed-in browser; the key
 path adds no new case. The route stays open after the 30-day grace, like the
 resend.
+
+The CLI sends the token only to the API it uses, with the link's host. Only
+the server knows which host its mails link to (its platform domain, which
+self-hosted installs need not put under an `api.` name), so the server, not
+the CLI, refuses another Gregale's link: `409
+verification_link_other_server`, token unspent. Without a configured platform
+domain a mail links to whichever host its request used and the host is not
+checked. Token refusals (`403`, `410`) charge the per-IP bucket the sign-in
+routes share; the limiter sits inside the authentication, MFA and scope
+checks, so a scope refusal or a success never charges it.
