@@ -135528,6 +135528,7 @@ components:
         scope: { type: string }
         instances: { type: integer, description: Booted instances that hold their environment. }
         stale_instances: { type: integer, description: Instances that booted before the latest value change. }
+        overridden_keys: { type: array, items: { type: string }, description: "The group's keys this app scope sets itself. Its own value wins, so the group's value does not reach it." }
 
     SecretGroupReachResponse:
       description: The app scopes one secret group reaches.
@@ -144692,6 +144693,7 @@ components:
       required: [app_id, mb_seconds, requests, included_gb_hours]
       properties:
         app_id: { type: string, pattern: '^[a-f0-9]{32}$', example: "0123456789abcdef0123456789abcdef" }
+        app_slug: { type: string, description: "The app's slug, kept for an app deleted since; absent when the app row is gone." }
         mb_seconds: { type: integer, format: int64 }
         requests: { type: integer, format: int64 }
         included_gb_hours: { type: integer, format: int64 }
@@ -153767,6 +153769,7 @@ components:
         app_id: { type: string, description: App that owns this live deployment. }
         deployment_id: { type: string, description: Deployment that entered the live state. }
         status: { type: string, enum: [live] }
+        environment: { type: string, description: "Environment the deployment serves; production for the default scope. Absent on deliveries enqueued before it was added." }
       additionalProperties: true
 
     DeploymentFailedWebhookPayload:
@@ -153777,6 +153780,7 @@ components:
         app_id: { type: string, description: App that owns this failed deployment. }
         deployment_id: { type: string, description: Deployment that entered the failed state. }
         status: { type: string, enum: [failed] }
+        environment: { type: string, description: "Environment the failed deployment was for; production for the default scope. Absent on deliveries enqueued before it was added." }
         error_code: { type: string }
         error_hint: { type: string }
         error_why: { type: string }
@@ -159353,8 +159357,8 @@ components:
         fingerprint_override: { type: string }
         grouping_strategy:
           type: string
-          enum: [legacy, failure-site-v1, cause-chain-v1]
-          description: "Defaults to unchanged version 1. failure-site-v1 selects version 2 and creates separate groups without migrating existing history. cause-chain-v1 selects version 3 using the deepest complete reported cause."
+          enum: [legacy, failure-site-v1, cause-chain-v1, http-status-v1]
+          description: "Defaults to unchanged version 1. failure-site-v1 selects version 2 and creates separate groups without migrating existing history. cause-chain-v1 selects version 3 using the deepest complete reported cause. http-status-v1 selects version 4 for HTTP 5xx occurrences only: one group per status and error class across routes and methods."
         frame_order:
           type: string
           enum: [newest-first, oldest-first]
@@ -159423,15 +159427,15 @@ components:
       properties:
         cause_index: { type: integer, minimum: 0, maximum: 7, description: "Zero-based selected cause index; absent when grouping uses the outer exception." }
         grouping_version: { type: integer }
-        strategy: { type: string, enum: [legacy, failure-site-v1, cause-chain-v1] }
-        basis: { type: string, enum: [override, application-frames, failure-site, fallback] }
+        strategy: { type: string, enum: [legacy, failure-site-v1, cause-chain-v1, http-status-v1] }
+        basis: { type: string, enum: [override, application-frames, failure-site, fallback, http-status] }
         source_kind: { type: string }
         exception_type: { type: string }
         frames: { type: array, items: { $ref: '#/components/schemas/IssueGroupingFrame' } }
         route: { type: string }
         http_status: { type: integer }
-        discriminator_kind: { type: string, enum: [none, override, error-code, message] }
-        discriminator_value: { type: string, description: "Selected sanitized override, stable error code, or normalized message. May be empty for an empty message." }
+        discriminator_kind: { type: string, enum: [none, override, error-code, message, http-status] }
+        discriminator_value: { type: string, description: "Selected sanitized override, stable error code, normalized message, or HTTP status. May be empty for an empty message." }
 
     IssueOccurrence:
       description: "Retained sanitized occurrence with verified platform attribution and optional debugger correlation."
@@ -159558,7 +159562,7 @@ components:
           maxLength: 63
           description: Compound-rule environment selector; leave empty to evaluate every issue environment.
         minimum_events: { type: integer, format: int64, minimum: 1, maximum: 100000 }
-        minimum_customers: { type: integer, format: int64, minimum: 1, maximum: 10000 }
+        minimum_customers: { type: integer, format: int64, minimum: 0, maximum: 10000 }
         window_seconds: { type: integer, format: int64, minimum: 60, maximum: 86400 }
         cooldown_seconds: { type: integer, format: int64, minimum: 60, maximum: 604800 }
     IssueCompoundAlertPolicy:
@@ -159949,9 +159953,18 @@ components:
         releases: { type: array, items: { $ref: '#/components/schemas/IssueRelease' } }
         activity: { type: array, items: { $ref: '#/components/schemas/IssueActivity' } }
         impact: { $ref: '#/components/schemas/IssueImpact' }
+        routes: { type: array, maxItems: 20, description: "Retained occurrences per route in the window, busiest first. An HTTP issue spans every route that returned its status.", items: { $ref: '#/components/schemas/IssueRouteCount' } }
         next_event_cursor: { type: string }
         next_release_cursor: { type: string }
         next_activity_cursor: { type: string }
+
+    IssueRouteCount:
+      description: "One route's share of an issue's retained occurrences in the window."
+      type: object
+      required: [route, events]
+      properties:
+        route: { type: string }
+        events: { type: integer, format: int64 }
 
     ListIssuesResponse:
       description: "A bounded page of grouped issues with an opaque continuation cursor."

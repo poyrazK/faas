@@ -398,7 +398,8 @@ func cmdInvocationsGet(args []string) int {
 	if jsonOutput {
 		return jsonOut(writeJSON(inv))
 	}
-	renderInvocation(osStdout, inv)
+	// Prod hunt r98: the block named the app by UUID only.
+	renderInvocationForApp(osStdout, inv, appLabel(appSlugsByIDContext(ctx, client), inv.AppID))
 	return 0
 }
 
@@ -416,8 +417,17 @@ func cmdInvocationsGet(args []string) int {
 // Method and Path are empty for queue and cron invocations and are then
 // left out; they printed as blank lines (prod hunt r31).
 func renderInvocation(w io.Writer, inv api.Invocation) {
+	renderInvocationForApp(w, inv, inv.AppID)
+}
+
+// renderInvocationForApp is renderInvocation with the app's label (its slug
+// when known).
+func renderInvocationForApp(w io.Writer, inv api.Invocation, app string) {
+	if inv.AppID != "" && !strings.Contains(app, inv.AppID) {
+		app += " (" + inv.AppID + ")"
+	}
 	_, _ = fmt.Fprintf(w, "Invocation: %s\n", inv.ID)
-	_, _ = fmt.Fprintf(w, "App:        %s\n", inv.AppID)
+	_, _ = fmt.Fprintf(w, "App:        %s\n", app)
 	if inv.InstanceID != "" {
 		_, _ = fmt.Fprintf(w, "Instance:   %s\n", inv.InstanceID)
 	}
