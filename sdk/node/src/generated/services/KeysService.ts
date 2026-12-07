@@ -6,6 +6,8 @@ import type { AgentActivityResponse } from '../models/AgentActivityResponse.js';
 import type { AgentApprovalChannelsRequest } from '../models/AgentApprovalChannelsRequest.js';
 import type { AgentApprovalChannelsResponse } from '../models/AgentApprovalChannelsResponse.js';
 import type { AgentApprovalResponse } from '../models/AgentApprovalResponse.js';
+import type { AgentApprovalSettingsRequest } from '../models/AgentApprovalSettingsRequest.js';
+import type { AgentApprovalSettingsResponse } from '../models/AgentApprovalSettingsResponse.js';
 import type { AgentApprovalsResponse } from '../models/AgentApprovalsResponse.js';
 import type { AgentBudgetRequest } from '../models/AgentBudgetRequest.js';
 import type { AgentBudgetResponse } from '../models/AgentBudgetResponse.js';
@@ -503,9 +505,212 @@ export class KeysService {
     });
   }
   /**
+   * Read what a connected agent asks a person to approve.
+   * The kinds of action this agent must have a person approve before
+   * Gregale carries them out, and where that comes from: the
+   * connection's own choice, the account's default or the platform
+   * default (billing changes only). An organization's floor is
+   * included. An agent key may read only its own.
+   *
+   * @returns AgentApprovalSettingsResponse The agent's approval setting.
+   * @throws ApiError
+   */
+  public static agentConnectionApprovals({
+    id,
+  }: {
+    /**
+     * API key id of the connected agent.
+     */
+    id: string,
+  }): CancelablePromise<AgentApprovalSettingsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/agent-connections/{id}/approvals',
+      path: {
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Choose what a connected agent asks a person to approve.
+   * Sets the connection's own approval categories, overriding the
+   * account's default. Needs an admin credential; an agent cannot change
+   * its own. An organization's floor and the agent's budget still apply.
+   *
+   * @returns AgentApprovalSettingsResponse The agent's approval setting after the change.
+   * @throws ApiError
+   */
+  public static setAgentConnectionApprovals({
+    id,
+    requestBody,
+  }: {
+    /**
+     * API key id of the connected agent.
+     */
+    id: string,
+    requestBody: AgentApprovalSettingsRequest,
+  }): CancelablePromise<AgentApprovalSettingsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/agent-connections/{id}/approvals',
+      path: {
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Make a connected agent follow the account's approval default.
+   * Forgets the connection's own approval categories, so it follows the
+   * account's default again. Needs an admin credential.
+   *
+   * @returns AgentApprovalSettingsResponse The agent's approval setting after the reset.
+   * @throws ApiError
+   */
+  public static resetAgentConnectionApprovals({
+    id,
+  }: {
+    /**
+     * API key id of the connected agent.
+     */
+    id: string,
+  }): CancelablePromise<AgentApprovalSettingsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/agent-connections/{id}/approvals',
+      path: {
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read what the account's agents ask a person to approve.
+   * The approval categories of every agent connection that did not
+   * choose its own: the account's default when it set one, otherwise
+   * the platform default, which asks only before billing changes.
+   *
+   * @returns AgentApprovalSettingsResponse The account's approval default.
+   * @throws ApiError
+   */
+  public static accountAgentApprovals(): CancelablePromise<AgentApprovalSettingsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/account/agent-approvals',
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Choose what the account's agents ask a person to approve.
+   * Sets the approval categories of every agent connection of the
+   * account that did not choose its own, existing ones included. Needs
+   * an admin credential; agents cannot change it.
+   *
+   * @returns AgentApprovalSettingsResponse The account's approval default after the change.
+   * @throws ApiError
+   */
+  public static setAccountAgentApprovals({
+    requestBody,
+  }: {
+    requestBody: AgentApprovalSettingsRequest,
+  }): CancelablePromise<AgentApprovalSettingsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/account/agent-approvals',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Return the account's agents to the platform approval default.
+   * Forgets the account's default, so agent connections that did not
+   * choose their own ask only before billing changes. Needs an admin
+   * credential.
+   *
+   * @returns AgentApprovalSettingsResponse The account's approval default after the reset.
+   * @throws ApiError
+   */
+  public static resetAccountAgentApprovals(): CancelablePromise<AgentApprovalSettingsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/account/agent-approvals',
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
    * Plan undoing the calling agent's own changes.
    * An agent key plans an undo of its own changes, like a person's plan.
-   * Applying it needs a person's approval.
+   * Applying it needs a person's approval when the connection asks
+   * approval for undo or production changes.
    *
    * @returns AgentUndoPlan The undo plan.
    * @throws ApiError

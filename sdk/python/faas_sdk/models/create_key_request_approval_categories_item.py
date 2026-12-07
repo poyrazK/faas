@@ -1,12 +1,13 @@
 from typing import Literal
 
-CreateKeyRequestApprovalCategoriesItem = Literal["billing", "credentials", "delete", "production"]
+CreateKeyRequestApprovalCategoriesItem = Literal["billing", "credentials", "delete", "production", "undo"]
 
 CREATE_KEY_REQUEST_APPROVAL_CATEGORIES_ITEM_VALUES: set[CreateKeyRequestApprovalCategoriesItem] = {
     "billing",
     "credentials",
     "delete",
     "production",
+    "undo",
 }
 
 

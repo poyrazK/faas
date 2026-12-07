@@ -23,6 +23,11 @@ func TestAgentApprovalNeedsRecentSignInToApprove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Approvals are opt-in (ADR-20261104140058 amendment 2026-12-06): this
+	// account opts its agents into every category.
+	if err := store.SetAccountAgentApprovalDefault(ctx, acct.ID, api.AgentApprovalCategories); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := store.CreateApp(ctx, state.App{AccountID: acct.ID, Slug: "prod-svc", Type: state.AppTypeApp}); err != nil {
 		t.Fatal(err)
 	}
