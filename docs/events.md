@@ -99,6 +99,48 @@ and [ADR-432](adr/432-event-workflow-starts.md). Independent workflow admission
 and its upgrade requirements are recorded in
 [ADR-648](adr/648-independent-workflow-event-routing.md).
 
+## Platform events
+
+Gregale publishes events about your own resources to your event bus, from
+`gregale.*` sources, so a subscription or a stored workflow can react to them
+without a webhook receiver
+([ADR-20261207230000](adr/20261207230000-platform-events-on-the-event-bus.md)):
+
+| Source | Type | When | `data` |
+|---|---|---|---|
+| `gregale.deployments` | `deployment.live` | A deployment starts serving | `app_id`, `deployment_id`, `environment`, `status` |
+| `gregale.deployments` | `deployment.failed` | A deployment fails | the same, and `error_code` |
+| `gregale.deployments` | `rollout.completed` | A progressive rollout reaches 100% | `app_id`, `deployment_id`, `environment`, `rollout_state`, `traffic_percent` |
+| `gregale.deployments` | `rollout.aborted` | A progressive rollout is aborted | the same |
+| `gregale.storage` | `object.created`, `object.removed` | See [object storage events](object-storage.md#events-and-notifications) | |
+
+`environment` is `production` for production deployments, otherwise the
+deployment's scope. An event of a project environment's deployment goes only to
+that environment's subscriptions, and only production events start workflows.
+An app's events stay inside its company.
+
+```yaml
+event_triggers:
+  - source: gregale.deployments
+    type: deployment.failed
+```
+
+Platform events follow three rules:
+
+- **Kept only when received.** An event is stored only when a subscription or
+  workflow receives it at the moment it is published. A subscription created
+  later cannot replay or backfill platform events nobody received.
+- **Not counted.** Platform events do not count toward your plan's retained
+  event limits or publish rate.
+- **IDs and small facts.** `data` carries resource IDs, the new state and short
+  codes, never names, addresses or text a person wrote. Read the rest from the
+  API with the IDs.
+
+Each transition is a new event with its own `id`: a deployment that goes live
+again after a rollback publishes a second `deployment.live`. You cannot publish
+to a `gregale.*` source yourself. Outbound webhooks for the same changes are
+unchanged.
+
 ## Internal event subscriptions
 
 Applications can subscribe to events published through Gregale's internal

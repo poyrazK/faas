@@ -171,32 +171,27 @@ CREATE OR REPLACE FUNCTION publish_deployment_platform_events() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 DECLARE
-    event_type text;
-    event_data jsonb;
     app_account uuid;
     app_project uuid;
     environment uuid;
     production boolean := COALESCE(NULLIF(NEW.scope, ''), 'default') IN ('default', 'production');
+    base jsonb;
+    rollout_type text;
 BEGIN
-    IF NEW.status IS DISTINCT FROM OLD.status AND NEW.status IN ('live', 'failed') THEN
-        event_type := 'deployment.' || NEW.status;
-        event_data := jsonb_build_object('status', NEW.status);
-        IF NEW.status = 'failed' THEN
-            event_data := event_data || jsonb_strip_nulls(jsonb_build_object('error_code', NULLIF(NEW.error_code, '')));
-        END IF;
-    ELSIF NEW.rollout_state IS DISTINCT FROM OLD.rollout_state
-          AND OLD.rollout_state IN ('pending', 'rolling_out') THEN
+    -- One UPDATE can change both columns (going live completes a pending
+    -- rollout), and each change is its own event, as each has its own
+    -- outbound webhook trigger.
+    IF NEW.rollout_state IS DISTINCT FROM OLD.rollout_state
+       AND OLD.rollout_state IN ('pending', 'rolling_out') THEN
         IF NEW.rollout_state = 'complete' AND NEW.status = 'live' THEN
-            event_type := 'rollout.completed';
+            rollout_type := 'rollout.completed';
         ELSIF NEW.rollout_state = 'aborted' AND OLD.status = 'live'
               AND NEW.status IN ('live', 'superseded') THEN
-            event_type := 'rollout.aborted';
-        ELSE
-            RETURN NULL;
+            rollout_type := 'rollout.aborted';
         END IF;
-        event_data := jsonb_build_object('rollout_state', NEW.rollout_state,
-                                         'traffic_percent', NEW.traffic_percent);
-    ELSE
+    END IF;
+    IF NOT (NEW.status IS DISTINCT FROM OLD.status AND NEW.status IN ('live', 'failed'))
+       AND rollout_type IS NULL THEN
         RETURN NULL;
     END IF;
 
@@ -210,12 +205,25 @@ BEGIN
         SELECT e.id INTO environment FROM project_environments e
          WHERE e.project_id = app_project AND e.slug = NEW.scope;
     END IF;
-    event_data := jsonb_build_object(
+    base := jsonb_build_object(
         'app_id', NEW.app_id,
         'deployment_id', NEW.id,
-        'environment', CASE WHEN production THEN 'production' ELSE NEW.scope END) || event_data;
-    PERFORM publish_platform_event(app_account, 'gregale.deployments', event_type, event_data,
-                                   environment, 'app:' || NEW.app_id::text);
+        'environment', CASE WHEN production THEN 'production' ELSE NEW.scope END);
+
+    IF NEW.status IS DISTINCT FROM OLD.status AND NEW.status IN ('live', 'failed') THEN
+        PERFORM publish_platform_event(app_account, 'gregale.deployments', 'deployment.' || NEW.status,
+            base || jsonb_build_object('status', NEW.status)
+                 || CASE WHEN NEW.status = 'failed'
+                         THEN jsonb_strip_nulls(jsonb_build_object('error_code', NULLIF(NEW.error_code, '')))
+                         ELSE '{}'::jsonb END,
+            environment, 'app:' || NEW.app_id::text);
+    END IF;
+    IF rollout_type IS NOT NULL THEN
+        PERFORM publish_platform_event(app_account, 'gregale.deployments', rollout_type,
+            base || jsonb_build_object('rollout_state', NEW.rollout_state,
+                                       'traffic_percent', NEW.traffic_percent),
+            environment, 'app:' || NEW.app_id::text);
+    END IF;
     RETURN NULL;
 END;
 $$;

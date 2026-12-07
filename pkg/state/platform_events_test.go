@@ -108,8 +108,10 @@ func deploymentPlatformEvents(t *testing.T, st state.Store, ctx context.Context)
 		}
 		byType[envelope.Type] = envelope
 	}
-	if len(got) != 2 {
-		t.Fatalf("events = %d (%v), want deployment.live and deployment.failed", len(got), byType)
+	// A deployment going live also completes its pending rollout, as the
+	// rollout outcome webhook does.
+	if len(got) != 3 || byType[api.DeploymentEventLive].ID == "" || byType[api.DeploymentEventFailed].ID == "" || byType[api.DeploymentEventRolloutCompleted].ID == "" {
+		t.Fatalf("events = %d (%v), want deployment.live, deployment.failed and rollout.completed", len(got), byType)
 	}
 	var data api.DeploymentPlatformEvent
 	if err = json.Unmarshal(byType[api.DeploymentEventLive].Data, &data); err != nil {
@@ -132,22 +134,10 @@ func deploymentPlatformEvents(t *testing.T, st state.Store, ctx context.Context)
 		}
 	}
 
-	// A rollout that completes publishes rollout.completed.
-	now := time.Now().UTC()
-	if _, err = st.SafedeployStampRollout(ctx, live.ID, "pending", &now, nil, nil, ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = st.SafedeployStampRollout(ctx, live.ID, "complete", &now, &now, nil, ""); err != nil {
-		t.Fatal(err)
-	}
-	got = drainPlatformEvents(t, st)
-	if len(got) != 1 || got[0].Type != api.DeploymentEventRolloutCompleted {
-		t.Fatalf("rollout events = %+v, want one rollout.completed", got)
-	}
-	if err = json.Unmarshal(got[0].Data, &data); err != nil {
+	if err = json.Unmarshal(byType[api.DeploymentEventRolloutCompleted].Data, &data); err != nil {
 		t.Fatal(err)
 	}
 	if data.DeploymentID != live.ID || data.RolloutState != "complete" || data.TrafficPercent == nil {
-		t.Fatalf("rollout data = %s", got[0].Data)
+		t.Fatalf("rollout data = %+v", data)
 	}
 }

@@ -10832,13 +10832,14 @@ BEGIN
         recipients := event_recipients_in_producer_reach(NEW.subject, NEW.data->>'producer', recipients);
     END IF;
 
-    -- Object storage events nobody receives are not kept: an object
-    -- write loop must not grow the outbox (ADR-614 amendment 2026-11-13).
-    -- Other platform events keep their row: publish acceptance and
-    -- receipts read it.
+    -- Platform events nobody receives are not kept: an object write loop
+    -- or a busy deploy pipeline must not grow the outbox (ADR-614
+    -- amendment 2026-11-13, ADR-20261207230000 §2). gregale.github, .api,
+    -- .send and .commit.* keep their row: publish acceptance and receipts
+    -- read it.
     -- Object notifications add their recipients after this trigger and
     -- insert the row themselves when it is missing.
-    IF jsonb_array_length(recipients) = 0 AND NEW.data->>'source' = 'gregale.storage' THEN
+    IF jsonb_array_length(recipients) = 0 AND platform_event_drops_unreceived(NEW.data->>'source') THEN
         RETURN NULL;
     END IF;
 
@@ -27025,6 +27026,15 @@ END $$;
 
 
 --
+-- Name: platform_event_drops_unreceived(text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.platform_event_drops_unreceived(source text) RETURNS boolean
+    LANGUAGE sql IMMUTABLE
+    AS $$ SELECT source IN ('gregale.storage', 'gregale.deployments') $$;
+
+
+--
 -- Name: populate_legacy_status_incident_public_fields(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -29141,6 +29151,72 @@ $$;
 
 
 --
+-- Name: publish_deployment_platform_events(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_deployment_platform_events() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    app_account uuid;
+    app_project uuid;
+    environment uuid;
+    production boolean := COALESCE(NULLIF(NEW.scope, ''), 'default') IN ('default', 'production');
+    base jsonb;
+    rollout_type text;
+BEGIN
+    -- One UPDATE can change both columns (going live completes a pending
+    -- rollout), and each change is its own event, as each has its own
+    -- outbound webhook trigger.
+    IF NEW.rollout_state IS DISTINCT FROM OLD.rollout_state
+       AND OLD.rollout_state IN ('pending', 'rolling_out') THEN
+        IF NEW.rollout_state = 'complete' AND NEW.status = 'live' THEN
+            rollout_type := 'rollout.completed';
+        ELSIF NEW.rollout_state = 'aborted' AND OLD.status = 'live'
+              AND NEW.status IN ('live', 'superseded') THEN
+            rollout_type := 'rollout.aborted';
+        END IF;
+    END IF;
+    IF NOT (NEW.status IS DISTINCT FROM OLD.status AND NEW.status IN ('live', 'failed'))
+       AND rollout_type IS NULL THEN
+        RETURN NULL;
+    END IF;
+
+    SELECT a.account_id, a.project_id INTO app_account, app_project FROM apps a WHERE a.id = NEW.app_id;
+    IF app_account IS NULL THEN
+        RETURN NULL;
+    END IF;
+    -- The environment an in-guest publish of this deployment gets
+    -- (DeploymentEventEnvironment): its stage, or none for production.
+    IF NOT production THEN
+        SELECT e.id INTO environment FROM project_environments e
+         WHERE e.project_id = app_project AND e.slug = NEW.scope;
+    END IF;
+    base := jsonb_build_object(
+        'app_id', NEW.app_id,
+        'deployment_id', NEW.id,
+        'environment', CASE WHEN production THEN 'production' ELSE NEW.scope END);
+
+    IF NEW.status IS DISTINCT FROM OLD.status AND NEW.status IN ('live', 'failed') THEN
+        PERFORM publish_platform_event(app_account, 'gregale.deployments', 'deployment.' || NEW.status,
+            base || jsonb_build_object('status', NEW.status)
+                 || CASE WHEN NEW.status = 'failed'
+                         THEN jsonb_strip_nulls(jsonb_build_object('error_code', NULLIF(NEW.error_code, '')))
+                         ELSE '{}'::jsonb END,
+            environment, 'app:' || NEW.app_id::text);
+    END IF;
+    IF rollout_type IS NOT NULL THEN
+        PERFORM publish_platform_event(app_account, 'gregale.deployments', rollout_type,
+            base || jsonb_build_object('rollout_state', NEW.rollout_state,
+                                       'traffic_percent', NEW.traffic_percent),
+            environment, 'app:' || NEW.app_id::text);
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: publish_instance_on_generation(uuid, uuid, uuid, uuid, uuid, text, text, text, inet, integer, text, uuid, text, text, text, jsonb, text, text, boolean, text, timestamp with time zone, jsonb, jsonb, boolean, jsonb, jsonb, bigint); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -29208,6 +29284,32 @@ BEGIN
             USING ERRCODE = '23514', CONSTRAINT = 'app_runtime_generation_current';
     END IF;
 END $$;
+
+
+--
+-- Name: publish_platform_event(uuid, text, text, jsonb, uuid, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_platform_event(p_account uuid, p_source text, p_type text, p_data jsonb, p_environment uuid, p_producer text) RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO events (actor, kind, subject, data, at)
+    VALUES ('platform', 'event.published', p_account,
+            jsonb_strip_nulls(jsonb_build_object(
+                'specversion', '1.0',
+                'id', gen_random_uuid()::text,
+                'source', p_source,
+                'type', p_type,
+                'time', now(),
+                'datacontenttype', 'application/json',
+                'accountid', p_account::text,
+                'producer', p_producer,
+                'environmentid', p_environment::text))
+            || jsonb_build_object('data', p_data),
+            now());
+END;
+$$;
 
 
 --
@@ -106861,6 +106963,13 @@ CREATE TRIGGER deployments_lifecycle_webhooks AFTER UPDATE OF status ON public.d
 --
 
 CREATE TRIGGER deployments_mail_failure_guard BEFORE INSERT OR DELETE OR UPDATE OF status, app_id, scope, deployed_by_user_id, deleted_at, mail_failure_revision, mail_failed_at, mail_failure_account_id, mail_failure_account_revision, mail_failure_app_revision, mail_failure_success_revision ON public.deployments FOR EACH ROW EXECUTE FUNCTION public.stamp_deployment_mail_failure();
+
+
+--
+-- Name: deployments deployments_platform_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER deployments_platform_events AFTER UPDATE OF status, rollout_state ON public.deployments FOR EACH ROW EXECUTE FUNCTION public.publish_deployment_platform_events();
 
 
 --
