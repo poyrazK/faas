@@ -275,13 +275,16 @@ func (h *publicReadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		if response.StatusCode == http.StatusNotFound {
-			if read != nil {
+			// A rendered body is an anonymous read like any other: it keeps
+			// the admission and is metered. Every other miss is refunded.
+			meter := h.renderMeter(bucket, policy, read)
+			handled := h.derive.serveMiss(w, r, bucket, key, meter)
+			if read != nil && !meter.served {
 				h.readAdmitter.RefundRead(*read)
 			}
-			if h.derive.serveMiss(w, r, bucket, key) {
-				return
+			if !handled {
+				http.NotFound(w, r)
 			}
-			http.NotFound(w, r)
 		} else {
 			http.Error(w, "object storage is temporarily unavailable", http.StatusServiceUnavailable)
 		}
@@ -370,6 +373,31 @@ func (h *publicReadHandler) admit(w http.ResponseWriter, r *http.Request, bucket
 		return nil, false
 	}
 	return nil, true
+}
+
+// renderMeter meters a rendered object's body like an object body: reserved
+// against the egress ceiling under gateway safety, recorded after delivery
+// otherwise, and paced by the edge's transfer limiter.
+func (h *publicReadHandler) renderMeter(bucket state.ObjectBucket, policy api.ObjectStoragePolicy, read *AdmittedRead) *renderMeter {
+	m := &renderMeter{
+		pace:   func(ctx context.Context, body io.Reader) io.Reader { return h.transfers.Reader(ctx, body, TransferDownload) },
+		refuse: writePublicReadRefusal,
+	}
+	if h.registry.Accounting.GatewaySafety() {
+		m.reserve = func(ctx context.Context, n int64) error {
+			if read != nil {
+				return h.readAdmitter.ReserveEgress(*read, n)
+			}
+			return ReserveGatewayBytes(ctx, h.requestMetrics, bucket.ID, n, policy, h.now())
+		}
+		return m
+	}
+	m.record = func(ctx context.Context, n int64) {
+		if err := RecordDeliveredEgress(ctx, h.requestMetrics, bucket.ID, n, h.now()); err != nil {
+			h.log.Warn("public object egress metric write failed", "bucket_id", bucket.ID)
+		}
+	}
+	return m
 }
 
 // reserveEgress reserves a gateway-safety GET's body against the egress

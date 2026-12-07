@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -136,6 +137,9 @@ func newDeriver(c DeriveConfig, registry *Registry, metrics state.ObjectStorageP
 	}, nil
 }
 
+// deriveRuleReadTimeout bounds the shared rule read a miss waits on.
+const deriveRuleReadTimeout = 5 * time.Second
+
 // bucketRules returns the bucket's compiled rules, reusing a recent read.
 func (d *deriver) bucketRules(ctx context.Context, bucket state.ObjectBucket) (deriveRuleEntry, error) {
 	now := d.cfg.Now()
@@ -146,7 +150,11 @@ func (d *deriver) bucketRules(ctx context.Context, bucket state.ObjectBucket) (d
 		return entry, nil
 	}
 	v, err, _ := d.ruleReads.Do(bucket.ID, func() (any, error) {
-		rules, err := d.cfg.Rules.ListObjectDeriveRules(ctx, bucket.AccountID, bucket.AppID, bucket.ID)
+		// Shared by every miss waiting on this bucket: one viewer leaving
+		// must not fail the read for the others.
+		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), deriveRuleReadTimeout)
+		defer cancel()
+		rules, err := d.cfg.Rules.ListObjectDeriveRules(readCtx, bucket.AccountID, bucket.AppID, bucket.ID)
 		if err != nil {
 			return deriveRuleEntry{}, err
 		}
@@ -191,10 +199,23 @@ func (d *deriver) match(ctx context.Context, bucket state.ObjectBucket, key stri
 	return entry.byName[rule.Name], rule, values, true
 }
 
+// renderMeter meters a rendered body the way the public read handler meters
+// an object body: reserved against the anonymous egress ceiling before it is
+// sent (gateway safety) or recorded after it (legacy), and paced like any
+// public transfer. Each viewer sharing a render is metered for its own copy.
+// served reports that a body was sent, so the caller keeps the read admitted.
+type renderMeter struct {
+	reserve func(ctx context.Context, bytes int64) error
+	pace    func(ctx context.Context, body io.Reader) io.Reader
+	record  func(ctx context.Context, bytes int64)
+	refuse  func(w http.ResponseWriter, err error)
+	served  bool
+}
+
 // serveMiss answers a GET whose object is missing when a rule matches its
 // key, and reports whether it did. A false return leaves the response
-// untouched for the caller's 404.
-func (d *deriver) serveMiss(w http.ResponseWriter, r *http.Request, bucket state.ObjectBucket, key string) bool {
+// untouched for the caller's 404. A nil meter sends bodies unmetered.
+func (d *deriver) serveMiss(w http.ResponseWriter, r *http.Request, bucket state.ObjectBucket, key string, meter *renderMeter) bool {
 	if d == nil || r.Method != http.MethodGet {
 		return false
 	}
@@ -259,15 +280,25 @@ func (d *deriver) serveMiss(w http.ResponseWriter, r *http.Request, bucket state
 	})
 	select {
 	case res := <-ch:
-		d.write(w, res.Val.(deriveRender))
+		d.write(w, r, res.Val.(deriveRender), meter)
 	case <-r.Context().Done():
 	}
 	return true
 }
 
-func (d *deriver) write(w http.ResponseWriter, result deriveRender) {
+func (d *deriver) write(w http.ResponseWriter, r *http.Request, result deriveRender, meter *renderMeter) {
 	switch result.status {
 	case http.StatusOK:
+		if meter != nil && meter.reserve != nil {
+			if err := meter.reserve(r.Context(), int64(len(result.body))); err != nil {
+				if meter.refuse != nil {
+					meter.refuse(w, err)
+				} else {
+					http.Error(w, "object storage is temporarily unavailable", http.StatusServiceUnavailable)
+				}
+				return
+			}
+		}
 		h := w.Header()
 		h.Set("Content-Type", result.contentType)
 		h.Set("Content-Length", strconv.Itoa(len(result.body)))
@@ -283,7 +314,17 @@ func (d *deriver) write(w http.ResponseWriter, result deriveRender) {
 			h.Set(api.ObjectDeriveOutcomeHeader, "rendered-unstored")
 		}
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(result.body)
+		body := io.Reader(bytes.NewReader(result.body))
+		if meter != nil && meter.pace != nil {
+			body = meter.pace(r.Context(), body)
+		}
+		n, _ := io.Copy(w, body)
+		if meter != nil {
+			meter.served = true
+			if meter.record != nil {
+				meter.record(r.Context(), n)
+			}
+		}
 	case http.StatusNotFound:
 		http.Error(w, "object not found", http.StatusNotFound)
 	default:
@@ -395,10 +436,51 @@ func (rr *renderRecorder) Flush() {}
 
 var errRenderTooLarge = errors.New("object storage derive: render exceeds the rule's max_bytes")
 
-// renderHeadersDropped are viewer headers a render must not carry: the
-// result is stored for every viewer.
-var renderHeadersDropped = []string{"Cookie", "Authorization", "Proxy-Authorization", "Range", "If-Range", "If-Match",
-	"If-None-Match", "If-Modified-Since", "If-Unmodified-Since", "Content-Length", "Content-Type"}
+// renderHeadersKept are the only viewer headers a render carries. The result
+// is stored and served to every viewer, so nothing that could pick a
+// representation (Accept, Accept-Language, Accept-Encoding, User-Agent,
+// cookies, credentials, conditionals, Range) may reach the app: only the
+// request ID and the edge's client-address and scheme headers, which the app
+// path uses for tracing, client limits and logs.
+var renderHeadersKept = []string{api.RequestIDHeader, "CF-Connecting-IP", "X-Forwarded-For", "X-Real-IP",
+	"X-Forwarded-Proto", "X-Forwarded-Host"}
+
+// renderUserAgent identifies render requests to the app.
+const renderUserAgent = "gregale-derive/1"
+
+// renderRequest builds the request the app renders from: a fresh GET to the
+// rule's route that keeps the viewer's host, peer and context values, and
+// only the allow-listed headers.
+func renderRequest(ctx context.Context, viewer *http.Request, bucket state.ObjectBucket, rule state.ObjectDeriveRule, values map[string]string, key, source string) *http.Request {
+	u := *viewer.URL
+	u.Path, u.RawPath, u.RawQuery, u.Fragment = rule.Route, "", api.ObjectDeriveQuery(values, source), ""
+	req := (&http.Request{
+		Method: http.MethodGet, URL: &u, Proto: viewer.Proto, ProtoMajor: viewer.ProtoMajor, ProtoMinor: viewer.ProtoMinor,
+		Header: http.Header{}, Body: http.NoBody, Host: viewer.Host, RemoteAddr: viewer.RemoteAddr, TLS: viewer.TLS,
+	}).WithContext(ctx)
+	req.RequestURI = u.RequestURI()
+	for _, name := range renderHeadersKept {
+		if v := viewer.Header.Values(name); len(v) > 0 {
+			req.Header[http.CanonicalHeaderKey(name)] = append([]string(nil), v...)
+		}
+	}
+	req.Header.Set("User-Agent", renderUserAgent)
+	req.Header.Set("Accept-Encoding", "identity")
+	req.Header.Set(api.ObjectDeriveRuleHeader, rule.Name)
+	req.Header.Set(api.ObjectDeriveBucketHeader, bucket.Name)
+	req.Header.Set(api.ObjectDeriveKeyHeader, key)
+	if source != "" {
+		req.Header.Set(api.ObjectDeriveSourceHeader, source)
+	}
+	return req
+}
+
+// identityEncoding reports whether a body is stored as sent: the bucket keeps
+// the object's bytes, not a content coding, so a compressed answer is refused.
+func identityEncoding(contentEncoding string) bool {
+	v := strings.TrimSpace(strings.ToLower(contentEncoding))
+	return v == "" || v == "identity"
+}
 
 func (d *deriver) render(viewer *http.Request, bucket state.ObjectBucket, rule state.ObjectDeriveRule, values map[string]string, key, source string) deriveRender {
 	select {
@@ -411,28 +493,7 @@ func (d *deriver) render(viewer *http.Request, bucket state.ObjectBucket, rule s
 	// The render outlives the viewer that started it: others may share it.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(viewer.Context()), api.ObjectDeriveRenderTimeout)
 	defer cancel()
-	req := viewer.Clone(ctx)
-	req.Method = http.MethodGet
-	req.Body = http.NoBody
-	req.ContentLength = 0
-	req.URL.Path = rule.Route
-	req.URL.RawPath = ""
-	req.URL.RawQuery = api.ObjectDeriveQuery(values, source)
-	req.RequestURI = req.URL.RequestURI()
-	for _, name := range renderHeadersDropped {
-		req.Header.Del(name)
-	}
-	for name := range req.Header {
-		if strings.HasPrefix(strings.ToLower(name), "x-gregale-derive") {
-			req.Header.Del(name)
-		}
-	}
-	req.Header.Set(api.ObjectDeriveRuleHeader, rule.Name)
-	req.Header.Set(api.ObjectDeriveBucketHeader, bucket.Name)
-	req.Header.Set(api.ObjectDeriveKeyHeader, key)
-	if source != "" {
-		req.Header.Set(api.ObjectDeriveSourceHeader, source)
-	}
+	req := renderRequest(ctx, viewer, bucket, rule, values, key, source)
 	limit := effectiveDeriveMaxBytes(rule)
 	if d.registry.MaxSinglePutBytes > 0 {
 		limit = min(limit, d.registry.MaxSinglePutBytes)
@@ -450,7 +511,7 @@ func (d *deriver) render(viewer *http.Request, bucket state.ObjectBucket, rule s
 		d.cfg.Metrics.count("not_found")
 		d.rememberNotFound(bucket.ID + "\x00" + key)
 		return deriveRender{status: http.StatusNotFound, outcome: "not_found"}
-	case status != http.StatusOK || rec.overflow:
+	case status != http.StatusOK || rec.overflow || !identityEncoding(rec.header.Get("Content-Encoding")):
 		d.cfg.Metrics.count("failed")
 		return deriveRender{status: http.StatusBadGateway, outcome: "failed"}
 	}

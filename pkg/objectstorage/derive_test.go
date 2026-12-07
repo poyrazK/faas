@@ -74,6 +74,7 @@ type deriveFixture struct {
 	store    *state.MemStore
 	provider *deriveTestProvider
 	bucket   state.ObjectBucket
+	backend  [2]string // ID, fingerprint
 	handler  http.Handler
 	appCalls atomic.Int32
 	app      func(w http.ResponseWriter, r *http.Request)
@@ -99,6 +100,7 @@ func newDeriveFixture(t *testing.T, forward http.Handler) *deriveFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.backend = [2]string{backend.ID, backend.Fingerprint}
 	f.store = state.NewMemStore()
 	account, err := f.store.CreateAccount(ctx, "derive@example.com", api.PlanPro)
 	if err != nil {
@@ -173,9 +175,24 @@ func TestDeriveRendersOnceThenServesFromTheBucket(t *testing.T) {
 		w.Header().Set("Content-Type", "image/webp")
 		_, _ = io.WriteString(w, "thumb:"+r.URL.Query().Get("width")+":"+r.URL.Query().Get("source"))
 	}
-	res := f.get("/img/w200/cat.png", "Cookie", "session=secret", "Authorization", "Bearer x", "X-Gregale-Derive-Key", "forged")
+	res := f.get("/img/w200/cat.png", "Cookie", "session=secret", "Authorization", "Bearer x", "X-Gregale-Derive-Key", "forged",
+		"Accept", "image/avif", "Accept-Language", "fr", "Accept-Encoding", "gzip, br", "User-Agent", "Safari",
+		api.RequestIDHeader, "req-1", "X-Forwarded-For", "203.0.113.9")
 	if res.Code != http.StatusOK || res.Body.String() != "thumb:200:cat.png" {
 		t.Fatalf("render = %d %q", res.Code, res.Body.String())
+	}
+	// Only allow-listed headers reach the app: the stored object must not
+	// depend on whichever viewer triggered the render.
+	for name, want := range map[string]string{"Accept": "", "Accept-Language": "", "Accept-Encoding": "identity", "User-Agent": renderUserAgent,
+		api.RequestIDHeader: "req-1", "X-Forwarded-For": "203.0.113.9"} {
+		if got := seen.Header.Get(name); got != want {
+			t.Errorf("render request %s = %q, want %q", name, got, want)
+		}
+	}
+	// The rendered body is metered like a public read's body.
+	metrics, err := f.store.ListObjectStorageProviderRequestMetrics(context.Background(), f.backend[0], f.backend[1], time.Now().UTC())
+	if err != nil || len(metrics) != 1 || metrics[0].EgressBytes != int64(len("thumb:200:cat.png")) {
+		t.Fatalf("egress metrics = %+v, err=%v", metrics, err)
 	}
 	if res.Header().Get(api.ObjectDeriveOutcomeHeader) != "rendered" || res.Header().Get("Cache-Control") != publicCacheControl || res.Header().Get("Content-Type") != "image/webp" {
 		t.Fatalf("headers = %v", res.Header())
@@ -240,6 +257,11 @@ func TestDeriveAppAnswers(t *testing.T) {
 			_, _ = io.WriteString(w, strings.Repeat("x", 65))
 		}, http.StatusBadGateway, false, "", true},
 		"server error": {func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }, http.StatusBadGateway, false, "", true},
+		"compressed": {func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "image/png")
+			w.Header().Set("Content-Encoding", "gzip")
+			_, _ = io.WriteString(w, "\x1f\x8b")
+		}, http.StatusBadGateway, false, "", true},
 		"no store": {func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "image/png")
 			w.Header().Set("Cache-Control", "private, max-age=60")
