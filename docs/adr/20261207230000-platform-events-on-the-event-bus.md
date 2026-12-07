@@ -36,7 +36,7 @@ the outbound-webhook names where one exists.
 
 | Source | Types | Published from |
 |---|---|---|
-| `gregale.deployments` | `deployment.live`, `deployment.failed`, `deployment.rollout_completed`, `deployment.rollout_aborted` | `deployments` status / rollout_state change |
+| `gregale.deployments` | `deployment.live`, `deployment.failed`, `rollout.completed`, `rollout.aborted` | `deployments` status / rollout_state change |
 | `gregale.builds` | `build.succeeded`, `build.failed` | `builds` status change |
 | `gregale.apps` | `app.parked`, `app.woken`, `app.health_changed` | the transitions that already enqueue those webhooks |
 | `gregale.jobs` | `job.run_finished` | `job_runs` reaching a terminal `aggregate_status` |
@@ -77,9 +77,10 @@ Rejected: projecting audit rows. Audit is best-effort and written after the
 commit (`pkg/audit`), so a crash in between loses the event, and audit data
 carries actor detail an event must not.
 
-The event `id` is deterministic from the change (for example
-`<deployment id>:live`), so a retried transition is a duplicate the bus
-already refuses (`event_fanout_identity_uniq`).
+The event `id` is a fresh UUID per transition: a deployment can go live
+twice (a rollback returns traffic to it), and each transition is an event. A
+rolled-back transaction publishes nothing, so no deterministic ID is needed to
+drop retries.
 
 ### 4. IDs and small facts only (owner decision 4)
 
