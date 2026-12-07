@@ -90,9 +90,13 @@ func (h *Handler) processJob(ctx context.Context, claim func(context.Context) (a
 		err = h.Jobs.SaveSandboxJob(saveCtx, job, jobStepDelay, true)
 	}
 	if errors.Is(err, agentstore.ErrSandboxJobLeaseLost) {
-		// If cancellation won, the current row is still ours to release.
-		// The next worker can start teardown from the saved checkpoint.
-		return h.Jobs.ReleaseSandboxJob(saveCtx, job.ID, job.Lease)
+		// Release the checkpoint for teardown and discard any archive this
+		// lease completed if cancellation won.
+		var archiveID string
+		if job.Progress.Archive != nil {
+			archiveID = job.Progress.Archive.SnapshotID
+		}
+		return h.Jobs.ReleaseSandboxJob(saveCtx, job.ID, job.Lease, archiveID)
 	}
 	return err
 }
@@ -307,6 +311,9 @@ func (h *Handler) saveJobArchive(ctx context.Context, job *agentstore.SandboxJob
 		}
 	}()
 	archive, err := h.persistJobWorkspace(archiveCtx, job.SandboxID, token, directory)
+	if err == nil && archive.SnapshotID != "" {
+		job.Progress.Archive = &archive
+	}
 	cancel()
 	if leaseErr := <-renewed; leaseErr != nil {
 		return leaseErr
@@ -315,7 +322,6 @@ func (h *Handler) saveJobArchive(ctx context.Context, job *agentstore.SandboxJob
 		h.finishJob(job, api.SandboxJobFailed, dispatchJobProblem(job, err, "could not save the sandbox job's result directory"))
 		return nil
 	}
-	job.Progress.Archive = &archive
 	finishJobPhase(job, api.SandboxJobSucceeded, h.now())
 	h.finishJob(job, jobCommandOutcome(job), nil)
 	return nil

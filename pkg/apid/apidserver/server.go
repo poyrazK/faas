@@ -3920,7 +3920,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/sandbox-jobs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).CreateJob))))))
 	mux.HandleFunc("GET /v1/sandbox-jobs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).ListJobs))))))
 	mux.HandleFunc("POST /v1/sandbox-jobs/{id}/rerun", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).RerunJob))))))
-	mux.HandleFunc("POST /v1/sandbox-jobs/{id}/workspace-source", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(requireSandboxCheckoutGrant(s.idempotent(s.sandboxRoute((*sandboxes.Handler).CaptureJobWorkspace)))))))
+	mux.HandleFunc("POST /v1/sandbox-jobs/{id}/workspace-source", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).CaptureJobWorkspace))))))
 	mux.HandleFunc("POST /v1/sandbox-jobs/{id}/rerun-workspace", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).SubmitWorkspaceRerun))))))
 	mux.HandleFunc("POST /v1/sandbox-jobs/{id}/debug", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(requireSandboxCheckoutGrant(s.idempotent(s.sandboxRoute((*sandboxes.Handler).DebugJob)))))))
 	mux.HandleFunc("GET /v1/sandbox-jobs/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).GetJob))))))

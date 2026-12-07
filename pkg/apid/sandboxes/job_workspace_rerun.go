@@ -1,8 +1,12 @@
 package sandboxes
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -11,6 +15,36 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
+
+// WorkspaceCaptureStore holds a capture receipt independently of job
+// admission, using the same reservation and retention as other keyed calls.
+type WorkspaceCaptureStore interface {
+	GetIdempotent(context.Context, string, string) (int, []byte, error)
+	ReserveIdempotentRequest(context.Context, string, string, []byte, time.Duration) (state.IdempotencyReservation, error)
+	PutIdempotent(context.Context, string, string, int, []byte) error
+	ReleaseIdempotent(context.Context, string, string) error
+}
+
+type workspaceCaptureReceipt struct {
+	Request    api.SandboxJobWorkspaceRerunRequest
+	SnapshotID string
+}
+
+func workspaceCaptureKey(origin, key string) string {
+	return "sandbox workspace capture\n" + origin + "\n" + key
+}
+
+func readWorkspaceCapture(status int, body []byte, req api.SandboxJobWorkspaceRerunRequest) (workspaceCaptureReceipt, error) {
+	var receipt workspaceCaptureReceipt
+	if status != http.StatusCreated || json.Unmarshal(body, &receipt) != nil || uuid.Validate(receipt.SnapshotID) != nil {
+		return receipt, api.ErrCapacity("the sandbox workspace capture receipt is unavailable")
+	}
+	if receipt.Request.SandboxJobWorkspaceSource != req.SandboxJobWorkspaceSource ||
+		!slices.Equal(receipt.Request.Secrets, req.Secrets) {
+		return receipt, agentstore.ErrSandboxJobKeyReused
+	}
+	return receipt, nil
+}
 
 // CaptureJobWorkspace is the independently replayable capture step. Its
 // response lets a client retry admission even if the original session ends.
@@ -29,8 +63,6 @@ func (h *Handler) CaptureJobWorkspace(w http.ResponseWriter, r *http.Request, ac
 	}
 	snapshot, err := h.captureJobWorkspace(r, acct, origin, key, req)
 	if err != nil {
-		// A readiness or capacity refusal can clear with the same key.
-		httpkit.SkipIdempotentReplay(w)
 		api.WriteProblem(w, h.sandboxJobProblem(acct, err))
 		return
 	}
@@ -45,6 +77,41 @@ func (h *Handler) captureJobWorkspace(r *http.Request, acct state.Account, origi
 	if exists {
 		return job.Request.SnapshotID, nil
 	}
+	if h.WorkspaceCaptures == nil {
+		return "", api.ErrCapacity("the sandbox workspace capture store is unavailable")
+	}
+	captureKey := workspaceCaptureKey(origin, key)
+	reservation, err := h.WorkspaceCaptures.ReserveIdempotentRequest(r.Context(), acct.ID, captureKey, nil, 2*api.SandboxWorkspaceCaptureTimeout)
+	if err != nil {
+		return "", err
+	}
+	if reservation.InFlight {
+		return "", api.NewProblem(http.StatusConflict, api.CodeConflict, "Capture in progress",
+			"retry with the same key when the workspace capture finishes").WithHeader("Retry-After", "1")
+	}
+	if !reservation.Reserved {
+		receipt, err := readWorkspaceCapture(reservation.Status, reservation.Body, req)
+		return receipt.SnapshotID, err
+	}
+
+	snapshot, err := h.createWorkspaceCapture(r, acct, origin, req)
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+	defer cancel()
+	if err != nil {
+		_ = h.WorkspaceCaptures.ReleaseIdempotent(saveCtx, acct.ID, captureKey)
+		return "", err
+	}
+	body, err := json.Marshal(workspaceCaptureReceipt{Request: req, SnapshotID: snapshot})
+	if err != nil {
+		return "", err
+	}
+	if err := h.WorkspaceCaptures.PutIdempotent(saveCtx, acct.ID, captureKey, http.StatusCreated, body); err != nil {
+		return "", err
+	}
+	return snapshot, nil
+}
+
+func (h *Handler) createWorkspaceCapture(r *http.Request, acct state.Account, origin string, req api.SandboxJobWorkspaceRerunRequest) (string, error) {
 	original, err := h.Jobs.SandboxJob(r.Context(), acct.ID, origin)
 	if err != nil {
 		return "", err
@@ -147,7 +214,25 @@ func (h *Handler) submitWorkspaceRerun(r *http.Request, acct state.Account, orig
 	if err != nil {
 		return job, err
 	}
-	input.SnapshotID = req.SnapshotID
+	if h.WorkspaceCaptures == nil {
+		return job, api.ErrCapacity("the sandbox workspace capture store is unavailable")
+	}
+	status, body, err := h.WorkspaceCaptures.GetIdempotent(r.Context(), acct.ID, workspaceCaptureKey(origin, key))
+	if errors.Is(err, state.ErrNotFound) {
+		return job, api.NewProblem(http.StatusNotFound, api.CodeSandboxSnapshotNotFound,
+			"Workspace capture unavailable", "capture this workspace with the same job key before submitting the rerun")
+	}
+	if err != nil {
+		return job, err
+	}
+	receipt, err := readWorkspaceCapture(status, body, req.SandboxJobWorkspaceRerunRequest)
+	if err != nil {
+		return job, err
+	}
+	if receipt.SnapshotID != req.SnapshotID {
+		return job, agentstore.ErrSandboxJobKeyReused
+	}
+	input.SnapshotID = receipt.SnapshotID
 	return h.admitJob(r, acct, key, input)
 }
 

@@ -277,11 +277,14 @@ func (s *Store) SaveSandboxJob(ctx context.Context, j SandboxJob, delay time.Dur
 	return err
 }
 
-// ReleaseSandboxJob makes the current row available to another worker without
-// changing its phase or progress.
-func (s *Store) ReleaseSandboxJob(ctx context.Context, id, token string) error {
-	rows, err := s.q.ReleaseSandboxJob(ctx, s.pool, sqlc.ReleaseSandboxJobParams{JobID: id, Token: token})
-	if err == nil && rows != 1 {
+// ReleaseSandboxJob leaves the phase and progress intact. A completed archive
+// from this lease is discarded if cancellation won the checkpoint.
+func (s *Store) ReleaseSandboxJob(ctx context.Context, id, token, archiveID string) error {
+	if !isUUID(archiveID) {
+		archiveID = ""
+	}
+	_, err := s.q.ReleaseSandboxJob(ctx, s.pool, sqlc.ReleaseSandboxJobParams{JobID: id, Token: token, ArchiveID: archiveID})
+	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrSandboxJobLeaseLost
 	}
 	return err

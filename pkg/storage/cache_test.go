@@ -1248,3 +1248,45 @@ func TestLocalCacheBackend_Put_UnwritableCacheStillWritesThrough(t *testing.T) {
 		t.Errorf("parent got %q, want %q", parent.blobs["snap/abc"], payload)
 	}
 }
+
+type rangeFakeBackend struct {
+	*fakeBackend
+	ranges int
+}
+
+func (f *rangeFakeBackend) GetRange(_ context.Context, key string, offset, length int64) (io.ReadCloser, error) {
+	f.ranges++
+	return io.NopCloser(bytes.NewReader(f.blobs[key][offset : offset+length])), nil
+}
+
+func TestLocalCacheBackend_ArchiveRangeSkipsColdCacheFill(t *testing.T) {
+	const key = "agents/workspaces/account/snapshot.tar.gz"
+	parent := &rangeFakeBackend{fakeBackend: newFakeBackend()}
+	parent.blobs[key] = []byte("abcdefghij")
+	cache, err := storage.NewLocalCacheBackend(parent, t.TempDir(), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func() string {
+		t.Helper()
+		body, err := storage.GetRange(t.Context(), cache, key, 3, 4)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer body.Close()
+		raw, err := io.ReadAll(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	if got := read(); got != "defg" || parent.ranges != 1 || parent.gets.Load() != 0 {
+		t.Fatalf("cold range = %q, range requests = %d, full requests = %d", got, parent.ranges, parent.gets.Load())
+	}
+	if err := cache.Put(t.Context(), key, strings.NewReader("abcdefghij")); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(); got != "defg" || parent.ranges != 1 || parent.gets.Load() != 0 {
+		t.Fatalf("warm range = %q, range requests = %d, full requests = %d", got, parent.ranges, parent.gets.Load())
+	}
+}

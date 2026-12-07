@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -74,9 +76,97 @@ func (c *Client) DeleteSandboxSnapshot(ctx context.Context, snapshotID string) e
 	return c.do(ctx, http.MethodDelete, sandboxSnapshotPath(snapshotID), nil, nil)
 }
 
-// OpenSandboxArchive streams a snapshot from a signed link. The caller
-// closes the returned reader and verifies the receipt before publishing it.
+// SandboxArchiveDownloadMaxTimeout leaves room for the public edge to finish
+// forwarding a download after the API's transfer budget ends.
+const SandboxArchiveDownloadMaxTimeout = CustomerRequestEnvelopeTimeout - 15*time.Second
+
+// SandboxArchiveDownloadTimeout budgets a transfer at the gateway's minimum
+// rate, up to the public request envelope. Clients can resume a larger transfer.
+func SandboxArchiveDownloadTimeout(size int64) time.Duration {
+	seconds := min(max(size, 0)/MinObjectGatewayTransferBytesPerSecond+1,
+		int64(SandboxArchiveDownloadMaxTimeout/time.Second))
+	return min(SandboxArchiveDownloadMaxTimeout, max(SandboxDataTimeout, 30*time.Second+time.Duration(seconds)*time.Second))
+}
+
+// OpenSandboxArchive streams a snapshot from a signed link, resuming a
+// bounded number of interrupted reads. The caller closes the reader and
+// verifies the whole receipt before publishing the archive.
 func (c *Client) OpenSandboxArchive(ctx context.Context, link SandboxArchiveLink) (io.ReadCloser, error) {
+	resp, err := c.openSandboxArchive(ctx, link, 0)
+	if err != nil {
+		return nil, err
+	}
+	if c.requestTimeoutExplicit || link.Bytes <= 0 || resp.Header.Get("Accept-Ranges") != "bytes" {
+		return resp.Body, nil
+	}
+	return &sandboxArchiveReader{ctx: ctx, client: c, link: link, body: resp.Body, retries: 2}, nil
+}
+
+type sandboxArchiveReader struct {
+	ctx     context.Context
+	client  *Client
+	link    SandboxArchiveLink
+	body    io.ReadCloser
+	offset  int64
+	retries int
+}
+
+func (r *sandboxArchiveReader) Read(p []byte) (int, error) {
+	for {
+		n, err := r.body.Read(p)
+		r.offset += int64(n)
+		var networkErr net.Error
+		if err == nil || r.retries == 0 || r.offset == 0 || r.offset >= r.link.Bytes || r.ctx.Err() != nil ||
+			!(errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) ||
+				errors.As(err, &networkErr) && networkErr.Timeout()) {
+			return n, err
+		}
+		r.retries--
+		if resumeErr := r.resume(); resumeErr != nil {
+			return n, errors.Join(err, resumeErr)
+		}
+		if n > 0 {
+			return n, nil
+		}
+	}
+}
+
+func (r *sandboxArchiveReader) Close() error { return r.body.Close() }
+
+func (r *sandboxArchiveReader) resume() error {
+	_ = r.body.Close()
+	if !r.link.ExpiresAt.IsZero() && time.Now().After(r.link.ExpiresAt) && r.client.token != "" {
+		link, err := r.client.CreateSandboxArchiveLink(r.ctx, r.link.SnapshotID)
+		if err != nil {
+			return err
+		}
+		if link.SnapshotID != r.link.SnapshotID || link.Bytes != r.link.Bytes || link.SHA256 != r.link.SHA256 {
+			return errors.New("renewed sandbox archive link did not match the original receipt")
+		}
+		r.link = link
+	}
+	body, err := r.client.OpenSandboxArchiveFrom(r.ctx, r.link, r.offset)
+	if err != nil {
+		return err
+	}
+	r.body = body
+	return nil
+}
+
+// OpenSandboxArchiveFrom resumes a signed archive download at offset. The
+// caller must verify the combined bytes against the original link's checksum.
+func (c *Client) OpenSandboxArchiveFrom(ctx context.Context, link SandboxArchiveLink, offset int64) (io.ReadCloser, error) {
+	if offset <= 0 || offset >= link.Bytes {
+		return nil, errors.New("sandbox archive resume offset is outside the archive")
+	}
+	resp, err := c.openSandboxArchive(ctx, link, offset)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Body, nil
+}
+
+func (c *Client) openSandboxArchive(ctx context.Context, link SandboxArchiveLink, offset int64) (*http.Response, error) {
 	u, err := ValidateSandboxArchiveLink(link)
 	if err != nil {
 		return nil, err
@@ -87,7 +177,22 @@ func (c *Client) OpenSandboxArchive(ctx context.Context, link SandboxArchiveLink
 	}
 	// The link is the credential. Do not forward the account credential or
 	// follow redirects that could send the link to another origin.
-	client := c.sandboxSession("")
+	wantStatus := http.StatusOK
+	var wantRange string
+	// A full range streams large archives directly from shared storage on
+	// a cold cache. Older servers can still answer the first read with 200.
+	if offset > 0 || link.Bytes > 64<<20 {
+		interval := strconv.FormatInt(offset, 10) + "-" + strconv.FormatInt(link.Bytes-1, 10)
+		wantStatus = http.StatusPartialContent
+		wantRange = "bytes " + interval + "/" + strconv.FormatInt(link.Bytes, 10)
+		req.Header.Set("Range", "bytes="+interval)
+		req.Header.Set("If-Range", strconv.Quote(link.SHA256))
+	}
+	client := c.sandboxSessionWithTimeout("", SandboxArchiveDownloadTimeout(link.Bytes-offset), sandboxDataTransport)
+	if c.requestTimeoutExplicit {
+		client.http.Timeout = c.http.Timeout
+		client.http.Transport = c.http.Transport
+	}
 	res, err := client.http.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -95,7 +200,16 @@ func (c *Client) OpenSandboxArchive(ctx context.Context, link SandboxArchiveLink
 		}
 		return nil, errors.New("could not reach the sandbox archive download")
 	}
-	if res.StatusCode != http.StatusOK {
+	if offset == 0 && res.StatusCode == http.StatusOK {
+		return res, nil
+	}
+	if offset > 0 && res.StatusCode == http.StatusOK ||
+		res.StatusCode == http.StatusPartialContent && (res.Header.Get("Content-Range") != wantRange ||
+			res.ContentLength != link.Bytes-offset) {
+		_ = res.Body.Close()
+		return nil, errors.New("sandbox archive server did not return the requested byte range")
+	}
+	if res.StatusCode != wantStatus {
 		defer res.Body.Close()
 		body, err := readBoundedResponse(res, maxResponseBodyBytes)
 		if err != nil {
@@ -103,7 +217,7 @@ func (c *Client) OpenSandboxArchive(ctx context.Context, link SandboxArchiveLink
 		}
 		return nil, apiErrorFromResponse(res, body)
 	}
-	return res.Body, nil
+	return res, nil
 }
 
 // ValidateSandboxArchiveLink verifies that the URL is relative to the API and

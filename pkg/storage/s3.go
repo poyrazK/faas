@@ -235,6 +235,39 @@ func (b *S3StorageBackend) Get(ctx context.Context, key string) (io.ReadCloser, 
 	return decodeRemoteArtifact("s3", key, artifact.body, artifact.metadata)
 }
 
+func (b *S3StorageBackend) GetRange(ctx context.Context, key string, offset, length int64) (io.ReadCloser, error) {
+	if err := validateKey(key); err != nil {
+		return nil, err
+	}
+	store, ok := b.store.(*awsS3ArtifactStore)
+	if !ok || remoteArtifactCompressed(b.snapshotCompression, key) {
+		return nil, ErrRangeUnsupported
+	}
+	interval := fmt.Sprintf("%d-%d", offset, offset+length-1)
+	out, err := store.client.GetObject(ctx, &s3.GetObjectInput{
+		Bucket: aws.String(b.bucket), Key: aws.String(key), Range: aws.String("bytes=" + interval),
+	})
+	if err != nil {
+		return nil, normalizeS3Error(err)
+	}
+	encoded := out.ContentEncoding != nil && *out.ContentEncoding != "" && *out.ContentEncoding != "identity"
+	for name, encoding := range out.Metadata {
+		if strings.EqualFold(name, remoteEncodingMetadata) && encoding != "" && encoding != snapshotCompressionNone {
+			encoded = true
+			break
+		}
+	}
+	if encoded {
+		_ = out.Body.Close()
+		return nil, ErrRangeUnsupported
+	}
+	if aws.ToInt64(out.ContentLength) != length || !strings.HasPrefix(aws.ToString(out.ContentRange), "bytes "+interval+"/") {
+		_ = out.Body.Close()
+		return nil, errors.New("storage: s3 returned a different byte range")
+	}
+	return out.Body, nil
+}
+
 func (b *S3StorageBackend) Delete(ctx context.Context, key string) error {
 	if err := validateKey(key); err != nil {
 		return err

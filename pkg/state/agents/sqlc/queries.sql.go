@@ -7236,23 +7236,34 @@ func (q *Queries) RecordSandboxVolumeBackup(ctx context.Context, db DBTX, arg Re
 	return recorded, err
 }
 
-const releaseSandboxJob = `-- name: ReleaseSandboxJob :execrows
-UPDATE sandbox_jobs
-SET lease_token = NULL, lease_until = NULL, next_at = now()
-WHERE id = $1::text::uuid AND lease_token = $2::text AND lease_until > now()
+const releaseSandboxJob = `-- name: ReleaseSandboxJob :one
+WITH released AS (
+    UPDATE sandbox_jobs
+    SET lease_token = NULL, lease_until = NULL, next_at = now()
+    WHERE id = $1::text::uuid AND lease_token = $2::text AND lease_until > now()
+    RETURNING account_id, sandbox_id, state, cancel_requested
+), discard AS (
+    UPDATE sandbox_workspace_snapshots AS s
+    SET delete_requested_at = now()
+    FROM released AS j
+    WHERE j.cancel_requested AND j.state = 'saving_archive'
+      AND s.id = NULLIF($3::text, '')::uuid AND s.sandbox_id = j.sandbox_id
+      AND s.account_id = j.account_id AND s.state = 'ready' AND s.delete_requested_at IS NULL
+)
+SELECT cancel_requested FROM released
 `
 
 type ReleaseSandboxJobParams struct {
-	JobID string
-	Token string
+	JobID     string
+	Token     string
+	ArchiveID string
 }
 
-func (q *Queries) ReleaseSandboxJob(ctx context.Context, db DBTX, arg ReleaseSandboxJobParams) (int64, error) {
-	result, err := db.Exec(ctx, releaseSandboxJob, arg.JobID, arg.Token)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) ReleaseSandboxJob(ctx context.Context, db DBTX, arg ReleaseSandboxJobParams) (bool, error) {
+	row := db.QueryRow(ctx, releaseSandboxJob, arg.JobID, arg.Token, arg.ArchiveID)
+	var cancel_requested bool
+	err := row.Scan(&cancel_requested)
+	return cancel_requested, err
 }
 
 const renewAgentRunLease = `-- name: RenewAgentRunLease :one

@@ -65,6 +65,28 @@ func TestSandboxArchiveLinkPrivacyAndExpiry(t *testing.T) {
 		w.Header().Get("Cache-Control") != "private, no-store" {
 		t.Fatalf("download = %d %s %v", w.Code, w.Body.String(), w.Header())
 	}
+	for _, tc := range []struct {
+		name, header, wantRange, wantBody string
+		status                            int
+	}{
+		{"suffix", "bytes=-7", fmt.Sprintf("bytes %d-%d/%d", len(archive)-7, len(archive)-1, len(archive)), "fixture", http.StatusPartialContent},
+		{"resume", "bytes=10-", fmt.Sprintf("bytes 10-%d/%d", len(archive)-1, len(archive)), archive[10:], http.StatusPartialContent},
+		{"one byte", "bytes=0-0", fmt.Sprintf("bytes 0-0/%d", len(archive)), archive[:1], http.StatusPartialContent},
+		{"unsatisfiable", "bytes=200-", fmt.Sprintf("bytes */%d", len(archive)), "", http.StatusRequestedRangeNotSatisfiable},
+		{"multiple", "bytes=0-1,3-5", fmt.Sprintf("bytes */%d", len(archive)), "", http.StatusRequestedRangeNotSatisfiable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, link.URL, nil)
+			r.SetPathValue("id", id)
+			r.Header.Set("Range", tc.header)
+			w := httptest.NewRecorder()
+			f.h.DownloadArchive(w, r)
+			if w.Code != tc.status || w.Header().Get("Content-Range") != tc.wantRange || w.Body.String() != tc.wantBody ||
+				w.Header().Get("Content-Digest") != "" {
+				t.Fatalf("range = %d %q %v", w.Code, w.Body.String(), w.Header())
+			}
+		})
+	}
 	if w := download(strings.Replace(link.URL, id, otherID, 1), otherID); w.Code != http.StatusNotFound {
 		t.Fatalf("wrong snapshot download = %d", w.Code)
 	}

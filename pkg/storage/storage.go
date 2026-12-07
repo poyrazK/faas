@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"path/filepath"
 	"strings"
 )
@@ -51,6 +52,50 @@ type StorageBackend interface {
 	Put(ctx context.Context, key string, r io.Reader) error
 	Get(ctx context.Context, key string) (io.ReadCloser, error)
 	Delete(ctx context.Context, key string) error
+}
+
+// ByteRangeReader is an optional fast path for reading part of an artifact.
+type ByteRangeReader interface {
+	GetRange(ctx context.Context, key string, offset, length int64) (io.ReadCloser, error)
+}
+
+// ErrRangeUnsupported means the backend cannot seek to the requested bytes.
+var ErrRangeUnsupported = errors.New("storage: direct byte-range reads unsupported")
+
+// GetRange returns the requested interval in the logical artifact.
+func GetRange(ctx context.Context, backend StorageBackend, key string, offset, length int64) (io.ReadCloser, error) {
+	if offset < 0 || length <= 0 || offset > math.MaxInt64-length {
+		return nil, errors.New("storage: invalid byte range")
+	}
+	if reader, ok := backend.(ByteRangeReader); ok {
+		body, err := reader.GetRange(ctx, key, offset, length)
+		if !errors.Is(err, ErrRangeUnsupported) {
+			return body, err
+		}
+	}
+	body, err := backend.Get(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	return rangeBody(body, offset, length)
+}
+
+func rangeBody(body io.ReadCloser, offset, length int64) (io.ReadCloser, error) {
+	if offset > 0 {
+		seeker, ok := body.(io.Seeker)
+		if !ok {
+			_ = body.Close()
+			return nil, ErrRangeUnsupported
+		}
+		if _, err := seeker.Seek(offset, io.SeekStart); err != nil {
+			_ = body.Close()
+			return nil, err
+		}
+	}
+	return struct {
+		io.Reader
+		io.Closer
+	}{io.LimitReader(body, length), body}, nil
 }
 
 // IsRemoteBackendKind reports whether kind selects a shared remote artifact

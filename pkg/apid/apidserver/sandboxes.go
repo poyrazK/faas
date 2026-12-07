@@ -3,8 +3,11 @@ package apidserver
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -107,26 +110,14 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	}
 	if s.store != nil {
 		h.JobAccount = s.store.AccountByID
+		h.WorkspaceCaptures, _ = s.store.(sandboxes.WorkspaceCaptureStore)
 	}
 	domain = strings.TrimPrefix(strings.TrimSpace(s.platformHost()), ".")
 	if domain != "" && domain != domainUnset {
 		h.JobClient = api.NewClient("https://api."+domain, "").SetCompletionCache(nil)
 	}
 	h.PersistJobWorkspace = func(ctx context.Context, id, token, directory string) (api.PersistSandboxWorkspaceResponse, error) {
-		if base := s.gatewayControlURL(ctx); base != "" {
-			client := api.NewClient(base, "").SetCompletionCache(nil)
-			result, err := client.PersistSandboxWorkspace(ctx, id, token, directory)
-			var problem *api.APIError
-			// An older gateway's control listener returns a plain 404 from
-			// the mux before starting an archive.
-			if !errors.As(err, &problem) || problem.Problem.Status != http.StatusNotFound || problem.Problem.Code != "http_error" {
-				return result, err
-			}
-		}
-		if h.JobClient != nil {
-			return h.JobClient.PersistSandboxWorkspace(ctx, id, token, directory)
-		}
-		return api.PersistSandboxWorkspaceResponse{}, api.ErrCapacity("the sandbox compute gateway is unavailable")
+		return persistSandboxJobWorkspace(ctx, s.gatewayControlURLs(ctx), h.JobClient, id, token, directory)
 	}
 	h.EnsureImage = s.ensureSessionImage
 	h.OpenCheckout = s.openSandboxCheckout
@@ -166,6 +157,47 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		}
 	}
 	return nil
+}
+
+var sandboxArchiveControlTransport = sync.OnceValue(func() http.RoundTripper {
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return http.DefaultTransport
+	}
+	transport := base.Clone()
+	transport.Proxy = nil
+	transport.DialContext = (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	transport.ResponseHeaderTimeout = api.SandboxWorkspacePersistTimeout()
+	return transport
+})
+
+func persistSandboxJobWorkspace(ctx context.Context, gateways []string, fallback *api.Client, id, token, directory string) (api.PersistSandboxWorkspaceResponse, error) {
+	for _, base := range gateways {
+		if err := ctx.Err(); err != nil {
+			return api.PersistSandboxWorkspaceResponse{}, err
+		}
+		client := api.NewClient(base, "").SetCompletionCache(nil).WrapTransport(func(http.RoundTripper) http.RoundTripper {
+			return sandboxArchiveControlTransport()
+		})
+		result, err := client.PersistSandboxWorkspace(ctx, id, token, directory)
+		if !sandboxArchiveUnsent(err) {
+			return result, err
+		}
+	}
+	if fallback != nil {
+		return fallback.PersistSandboxWorkspace(ctx, id, token, directory)
+	}
+	return api.PersistSandboxWorkspaceResponse{}, api.ErrCapacity("the sandbox compute gateway is unavailable")
+}
+
+func sandboxArchiveUnsent(err error) bool {
+	var op *net.OpError
+	if errors.As(err, &op) && op.Op == "dial" {
+		return true
+	}
+	// Older private control listeners return a plain mux 404.
+	var problem *api.APIError
+	return errors.As(err, &problem) && problem.Problem.Status == http.StatusNotFound && problem.Problem.Code == "http_error"
 }
 
 // A private archive link carries its own snapshot-scoped authorization.

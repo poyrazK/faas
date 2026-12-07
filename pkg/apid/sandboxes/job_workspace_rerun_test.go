@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -25,6 +27,7 @@ import (
 
 func TestSandboxJobWorkspaceRerunCapturesEditsAndReusesChild(t *testing.T) {
 	f := newFixture(t)
+	f.h.WorkspaceCaptures = state.NewMemStore()
 	origin, key := jobID, "edited-rerun"
 	const sandboxID = "948972fe-b234-4374-9202-efa222e91fc2"
 	const snapshotID = "1ddfb42f-65f2-4b18-ade8-4b7ea521d6cc"
@@ -120,6 +123,20 @@ func TestSandboxJobWorkspaceRerunCapturesEditsAndReusesChild(t *testing.T) {
 	// A submission retry uses the already captured revision, even when the
 	// file changes again before there is capacity for the new job.
 	submit := api.SubmitSandboxJobWorkspaceRerunRequest{SandboxJobWorkspaceRerunRequest: choice, SnapshotID: captured.SnapshotID}
+	otherCapture := f.store.snapshots[0]
+	otherCapture.ID = uuid.NewString()
+	otherCapture.StorageKey = agentstore.SandboxSnapshotKey(account, otherCapture.ID)
+	f.store.snapshots = append(f.store.snapshots, otherCapture)
+	wrong := submit
+	wrong.SnapshotID = otherCapture.ID
+	if w := post(f.h.SubmitWorkspaceRerun, key, wrong); w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("a different receipt from the same session was admitted: %d %s", w.Code, w.Body)
+	}
+	wrong = submit
+	wrong.Workdir = "/workspace/another-directory"
+	if w := post(f.h.SubmitWorkspaceRerun, key, wrong); w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("a different directory reused the capture receipt: %d %s", w.Code, w.Body)
+	}
 	f.store.err = &agentstore.LimitError{Limit: "AgentRunQueuedPerAccount", Max: 1, Observed: 1}
 	if w := post(f.h.SubmitWorkspaceRerun, key, submit); w.Code < 400 {
 		t.Fatalf("expected failed first admission, got %d %s", w.Code, w.Body)

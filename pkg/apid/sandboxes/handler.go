@@ -55,9 +55,10 @@ type Store interface {
 // Handler serves the sandbox routes. Without a store or a token signer they
 // answer capacity_unavailable. Now is time.Now unless set.
 type Handler struct {
-	SourceSnapshots SandboxSourceStore
-	Jobs            SandboxJobStore
-	JobSecrets      *SandboxJobSecretService
+	SourceSnapshots   SandboxSourceStore
+	WorkspaceCaptures WorkspaceCaptureStore
+	Jobs              SandboxJobStore
+	JobSecrets        *SandboxJobSecretService
 	// JobTemplates is enabled after agentd and schedd honor pinned builds.
 	JobTemplates bool
 	JobClient    *api.Client

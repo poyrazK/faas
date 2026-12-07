@@ -2136,10 +2136,21 @@ SET state = sqlc.arg(new_state), progress = sqlc.arg(new_progress),
 WHERE id = sqlc.arg(job_id)::text::uuid AND lease_token = sqlc.arg(token)::text AND lease_until > now()
   AND cancel_requested = sqlc.arg(cancel_requested);
 
--- name: ReleaseSandboxJob :execrows
-UPDATE sandbox_jobs
-SET lease_token = NULL, lease_until = NULL, next_at = now()
-WHERE id = sqlc.arg(job_id)::text::uuid AND lease_token = sqlc.arg(token)::text AND lease_until > now();
+-- name: ReleaseSandboxJob :one
+WITH released AS (
+    UPDATE sandbox_jobs
+    SET lease_token = NULL, lease_until = NULL, next_at = now()
+    WHERE id = sqlc.arg(job_id)::text::uuid AND lease_token = sqlc.arg(token)::text AND lease_until > now()
+    RETURNING account_id, sandbox_id, state, cancel_requested
+), discard AS (
+    UPDATE sandbox_workspace_snapshots AS s
+    SET delete_requested_at = now()
+    FROM released AS j
+    WHERE j.cancel_requested AND j.state = 'saving_archive'
+      AND s.id = NULLIF(sqlc.arg(archive_id)::text, '')::uuid AND s.sandbox_id = j.sandbox_id
+      AND s.account_id = j.account_id AND s.state = 'ready' AND s.delete_requested_at IS NULL
+)
+SELECT cancel_requested FROM released;
 
 -- name: CancelSandboxJob :one
 UPDATE sandbox_jobs

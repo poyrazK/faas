@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -99,9 +102,36 @@ func (h *Handler) DownloadArchive(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) streamSnapshot(w http.ResponseWriter, r *http.Request, snap agentstore.SandboxSnapshot) {
-	body, err := h.Files.Get(r.Context(), snap.StorageKey)
+	etag := strconv.Quote(snap.SHA256)
+	rangeHeader := strings.Join(r.Header.Values("Range"), ",")
+	if ifRange := r.Header.Get("If-Range"); r.Method != http.MethodGet || ifRange != "" && ifRange != etag {
+		rangeHeader = ""
+	}
+	offset, size, ok := snapshotArchiveRange(rangeHeader, snap.Bytes)
+	if !ok {
+		w.Header().Set("Content-Range", "bytes */"+strconv.FormatInt(snap.Bytes, 10))
+		w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), api.SandboxArchiveDownloadTimeout(size))
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	_ = http.NewResponseController(w).SetWriteDeadline(deadline)
+	partial := rangeHeader != ""
+	var body io.ReadCloser
+	var err error
+	if partial {
+		body, err = storage.GetRange(ctx, h.Files, snap.StorageKey, offset, size)
+	} else {
+		body, err = h.Files.Get(ctx, snap.StorageKey)
+	}
 	if storage.IsNotFound(err) {
 		http.NotFound(w, r)
+		return
+	}
+	if errors.Is(err, storage.ErrRangeUnsupported) {
+		api.WriteProblem(w, api.NewProblem(http.StatusNotImplemented, api.CodeSandboxUnsupported,
+			"Archive range unavailable", "archive storage cannot seek to the requested byte range"))
 		return
 	}
 	if err != nil {
@@ -109,16 +139,57 @@ func (h *Handler) streamSnapshot(w http.ResponseWriter, r *http.Request, snap ag
 		return
 	}
 	defer body.Close()
-	digest, _ := hex.DecodeString(snap.SHA256)
-	w.Header().Set("Content-Digest", "sha-256=:"+base64.StdEncoding.EncodeToString(digest)+":")
-	w.Header().Set("Content-Length", strconv.FormatInt(snap.Bytes, 10))
+	w.Header().Set("Accept-Ranges", "bytes")
+	w.Header().Set("ETag", etag)
+	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 	w.Header().Set("Content-Type", "application/gzip")
 	w.Header().Set("Content-Disposition", `attachment; filename="sandbox-workspace.tar.gz"`)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(http.StatusOK)
+	if partial {
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", offset, offset+size-1, snap.Bytes))
+		w.WriteHeader(http.StatusPartialContent)
+	} else {
+		digest, _ := hex.DecodeString(snap.SHA256)
+		w.Header().Set("Content-Digest", "sha-256=:"+base64.StdEncoding.EncodeToString(digest)+":")
+		w.WriteHeader(http.StatusOK)
+	}
 	if r.Method != http.MethodHead {
-		if _, err := io.CopyN(w, body, snap.Bytes); err != nil {
+		if _, err := io.CopyN(w, body, size); err != nil {
 			panic(http.ErrAbortHandler)
 		}
 	}
+}
+
+// snapshotArchiveRange accepts one byte range. The caller validates the full
+// archive size before dispatching here.
+func snapshotArchiveRange(header string, size int64) (offset, length int64, ok bool) {
+	if header == "" {
+		return 0, size, true
+	}
+	value, ok := strings.CutPrefix(header, "bytes=")
+	left, right, found := strings.Cut(value, "-")
+	if !ok || !found || strings.Contains(value, ",") {
+		return 0, 0, false
+	}
+	if left == "" {
+		suffix, err := strconv.ParseUint(right, 10, 63)
+		if err != nil || suffix == 0 {
+			return 0, 0, false
+		}
+		length = min(int64(suffix), size)
+		return size - length, length, true
+	}
+	first, err := strconv.ParseUint(left, 10, 63)
+	if err != nil || int64(first) >= size {
+		return 0, 0, false
+	}
+	last := uint64(size - 1)
+	if right != "" {
+		last, err = strconv.ParseUint(right, 10, 63)
+		if err != nil || last < first {
+			return 0, 0, false
+		}
+		last = min(last, uint64(size-1))
+	}
+	return int64(first), int64(last-first) + 1, true
 }

@@ -148,7 +148,7 @@ func (s *sandboxJobFixtureStore) SaveSandboxJob(_ context.Context, job agentstor
 	return nil
 }
 
-func (s *sandboxJobFixtureStore) ReleaseSandboxJob(_ context.Context, id, lease string) error {
+func (s *sandboxJobFixtureStore) ReleaseSandboxJob(_ context.Context, id, lease, _ string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.job.ID != id || s.job.Lease != lease {

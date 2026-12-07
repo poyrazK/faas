@@ -272,3 +272,51 @@ func TestSandboxWorkspacePersistUsesArchiveDeadline(t *testing.T) {
 		t.Fatal("archive call changed the JSON client timeout")
 	}
 }
+
+func TestSandboxArchiveResumesAfterTruncatedBody(t *testing.T) {
+	const path = "/v1/sandbox-snapshots/snapshot/archive"
+	const full = "ABCDEFGHIJ"
+	client := api.NewClient("https://example.test", "account-token")
+	var calls int
+	client.WrapTransport(func(http.RoundTripper) http.RoundTripper {
+		return timeoutRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls++
+			if r.URL.Path != path || r.Header.Get("Authorization") != "" {
+				t.Errorf("unexpected archive request: %s %s", r.Method, r.URL.Path)
+			}
+			switch calls {
+			case 1:
+				if r.Header.Get("Range") != "" {
+					t.Errorf("first request unexpectedly has a range")
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Accept-Ranges": {"bytes"}},
+					Body: io.NopCloser(strings.NewReader(full[:4])), ContentLength: int64(len(full))}, nil
+			case 2:
+				if r.Header.Get("Range") != "bytes=4-9" || r.Header.Get("If-Range") != `"fixture-digest"` {
+					t.Errorf("unexpected resume headers: %v", r.Header)
+				}
+				return &http.Response{StatusCode: http.StatusPartialContent,
+					Header: http.Header{"Content-Range": {"bytes 4-9/10"}},
+					Body:   io.NopCloser(strings.NewReader(full[4:])), ContentLength: 6}, nil
+			default:
+				t.Fatalf("unexpected archive request number %d", calls)
+				return nil, nil
+			}
+		})
+	})
+	link := api.SandboxArchiveLink{SnapshotID: "snapshot", URL: path + "?" + api.SandboxFileLinkTokenParam + "=fixture",
+		Bytes: int64(len(full)), SHA256: "fixture-digest"}
+	body, err := client.OpenSandboxArchive(t.Context(), link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer body.Close()
+	got, err := io.ReadAll(body)
+	if err != nil || string(got) != full || calls != 2 {
+		t.Fatalf("resumed body = %q, %v, %d requests", got, err, calls)
+	}
+	if api.SandboxArchiveDownloadTimeout(20<<30) <= api.SandboxDataTimeout ||
+		api.SandboxArchiveDownloadTimeout(20<<30) >= api.CustomerRequestEnvelopeTimeout {
+		t.Fatal("large archive timeout falls outside the request envelope")
+	}
+}

@@ -101,8 +101,32 @@ func TestSandboxJobAdmissionAndFencedCancellation(t *testing.T) {
 	if err := s.SaveSandboxJob(ctx, claimed, 0, true); !errors.Is(err, agents.ErrSandboxJobLeaseLost) {
 		t.Fatalf("completion after cancellation: %v", err)
 	}
-	if err := s.ReleaseSandboxJob(ctx, claimed.ID, claimed.Lease); err != nil {
+	var snapshots []agents.SandboxSnapshot
+	for range 2 {
+		const size = 256
+		archive, err := s.ReserveSandboxSnapshot(ctx, agents.SnapshotReservation{
+			AccountID: account, SandboxID: claimed.SandboxID, SnapshotID: uuid.NewString(),
+			MaxBytes: size, QuotaBytes: 1024, ExpiresAt: time.Now().Add(time.Hour),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.CompleteSandboxSnapshot(ctx, archive.ID, size, strings.Repeat("a", 64)); err != nil {
+			t.Fatal(err)
+		}
+		snapshots = append(snapshots, archive)
+	}
+	if err := s.ReleaseSandboxJob(ctx, claimed.ID, "stale-worker", snapshots[1].ID); !errors.Is(err, agents.ErrSandboxJobLeaseLost) {
+		t.Fatalf("discard without current lease: %v", err)
+	}
+	if err := s.ReleaseSandboxJob(ctx, claimed.ID, claimed.Lease, snapshots[0].ID); err != nil {
 		t.Fatal(err)
+	}
+	for i, archive := range snapshots {
+		got, err := s.SandboxSnapshot(ctx, account, archive.ID)
+		if err != nil || (got.DeleteRequestedAt != nil) != (i == 0) {
+			t.Fatalf("archive %s deletion = %v, %v", archive.ID, got.DeleteRequestedAt, err)
+		}
 	}
 	again, err := s.ClaimSandboxJob(ctx)
 	if err != nil || !again.CancelRequested || again.Lease == claimed.Lease ||

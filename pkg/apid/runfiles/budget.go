@@ -26,7 +26,7 @@ func BudgetedHandler(next http.Handler, ordinary reqbudget.MiddlewareConfig) (ht
 
 	sandbox := ordinary
 	sandbox.Default = api.SandboxSourceUploadTimeout + sandboxResponseHeadroom
-	sandbox.Max = sandbox.Default
+	sandbox.Max = api.SandboxArchiveDownloadMaxTimeout
 	sandbox.DefaultFor = sandboxRequestBudget
 	sandboxHandler := sandbox.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		deadline, _ := r.Context().Deadline()
@@ -69,7 +69,7 @@ func sandboxRequestBudget(r *http.Request) time.Duration {
 	case http.MethodGet, http.MethodHead:
 		switch {
 		case sandboxOperationPath(path, "/v1/sandbox-snapshots/", "archive"):
-			return api.SandboxDataTimeout
+			return api.SandboxArchiveDownloadMaxTimeout
 		case r.Method == http.MethodGet && sandboxOperationPath(path, "/v1/sandbox-jobs/", "patch"):
 			return api.SandboxCheckoutTimeout + sandboxResponseHeadroom
 		}
