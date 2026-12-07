@@ -4,7 +4,7 @@
   "sets": [
     {
       "id": "gregale-core-v1",
-      "revision": "61516bdb8135de53a939168a95325c39b6b6b14468342691978d06359b75b7b2",
+      "revision": "76947f8996a5b59064169710b3f740035ed42560ce44d43da94c9f498188aef0",
       "files": [
         "faas.rules.yml"
       ],
@@ -2009,6 +2009,19 @@
             "for_seconds": 7200,
             "keep_firing_for_seconds": 0,
             "fingerprint": "6fe155f9308fa763ff2f84c236afe6c55071226e84fd278345515eeef5a76619"
+          }
+        },
+        {
+          "id": "3e26a41e09fb8458fd3b17b4389a96cf5afbdf7c023c533befe2366ba7f11842",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_egress_gateways",
+          "rule_name": "FaasAgentNodeGatewayDown",
+          "definition": {
+            "expression_hash": "c9a75ada0add3fe6742c735f62f4032fde17264443805a51584049d56c0d2c9f",
+            "labels_hash": "1450ea7e93cd3befbc093be8799698d10f56a0765f89acb800b880d8cff67dfb",
+            "for_seconds": 180,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "5d8f8bf92eed1f9d788610c43978c0ebddd6f083827d7f5624a1dd777bac46df"
           }
         },
         {
@@ -4162,11 +4175,11 @@
           "group_name": "faas_egress_gateways",
           "rule_name": "FaasAgentProxyDown",
           "definition": {
-            "expression_hash": "b2fc5cfbe99314b51f91325255ba1239e2448439efedc0f4b8c47cba13ce568c",
+            "expression_hash": "8ccec78493d12e1cb2a9babfe032473d258b3ae61f288bd317cfaa1c2eba30c9",
             "labels_hash": "8ee9948a2ac575d746a2ea5178250c8b09d657449605c0e5e4af4729e3aee50e",
             "for_seconds": 180,
             "keep_firing_for_seconds": 0,
-            "fingerprint": "6b8c3430215b1c0b3ec7ee87f38e55829a2635728b3912ef905069c3307f2066"
+            "fingerprint": "adaa74b4ea73de35a1b2ec1c61211b0f8004f21dad6b6ecdb42b91fcad369dcd"
           }
         },
         {
@@ -4349,6 +4362,19 @@
             "for_seconds": 0,
             "keep_firing_for_seconds": 0,
             "fingerprint": "06bf4da498379ef274bc0431adef5dc5ba354c4296e8eed8265259ef4e161e7a"
+          }
+        },
+        {
+          "id": "8ee1355505af458a44ae05df39a42b604bf77795867b7bbe7c6fb03edd2160d9",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_event_handler_retry_reconciliation",
+          "rule_name": "FaasEventHandlerRetrySlotReleaseReconciliationStalled",
+          "definition": {
+            "expression_hash": "21cadf8e2b12a1f2959fb7fd922740a9f089afc3ced01f2a62a74cafb4e67c9d",
+            "labels_hash": "f690b6bcc9958566832cedff57dee2c7d80561eb3ce511f218ee1ff578b3dd64",
+            "for_seconds": 5,
+            "keep_firing_for_seconds": 35,
+            "fingerprint": "ffcb3bc15d9d817a4f9e6430261fc8aaa69ad82893308c2c240048fb5f0b3639"
           }
         },
         {
@@ -4713,6 +4739,19 @@
             "for_seconds": 300,
             "keep_firing_for_seconds": 0,
             "fingerprint": "9e2c1343431d22a62b3f95cfb9692ca355fd316bba046a228f4b2ddaa11f3830"
+          }
+        },
+        {
+          "id": "9a5cb58373f395f79fc2d145e1dc3870fb8f05c0ed4b0927488bc8a9da852f16",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_egress_gateways",
+          "rule_name": "FaasAgentProxyMetricsRelayDown",
+          "definition": {
+            "expression_hash": "6196930ba868dfd78ed2b92e36f5fe9ac2fed0842e39f74e99269774ba197611",
+            "labels_hash": "9f8ec06cfab3fbf725c5c6dc24b62985e963dc6b4f682b3835744373d0c41ec5",
+            "for_seconds": 120,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "a86ae0a837389656535e6cba461738610a07413230f3eafaf6171ae1493a339c"
           }
         },
         {
@@ -6367,6 +6406,19 @@
           }
         },
         {
+          "id": "d6136adeaeaf765a0c5ef042a260cad2a8eeb5f4baaf36d13a12cf154010cfe0",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_event_routing",
+          "rule_name": "FaasEventHandlerRetryWakeStalled",
+          "definition": {
+            "expression_hash": "8c3856069087e65ab9aaaee485608b4319079b7934fe3c53704c00366d5132fe",
+            "labels_hash": "f690b6bcc9958566832cedff57dee2c7d80561eb3ce511f218ee1ff578b3dd64",
+            "for_seconds": 60,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "14654fd7b765e01adc3f758d2ef852ea423f809e80199dbc9be996d00d57a39e"
+          }
+        },
+        {
           "id": "d65ef8b09a48d7582e9e88f2e2a77d6668b8ef959950fb488209d3ee5c88c1bf",
           "file_name": "faas.rules.yml",
           "group_name": "faas_billing",
@@ -7618,7 +7670,7 @@
     },
     {
       "id": "gregale-full-v1",
-      "revision": "da2ab1ca53ec929481c012de28fcac4fc25b133bfe6cadd9cf8d63cc58128571",
+      "revision": "5f991523eef11d0e503c58eb08b03b601aae4134ee69470c63b2d4b1abcb0c39",
       "files": [
         "bridge.rules.yml",
         "data_placement.yaml",
@@ -9718,6 +9770,19 @@
             "for_seconds": 7200,
             "keep_firing_for_seconds": 0,
             "fingerprint": "6fe155f9308fa763ff2f84c236afe6c55071226e84fd278345515eeef5a76619"
+          }
+        },
+        {
+          "id": "3e26a41e09fb8458fd3b17b4389a96cf5afbdf7c023c533befe2366ba7f11842",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_egress_gateways",
+          "rule_name": "FaasAgentNodeGatewayDown",
+          "definition": {
+            "expression_hash": "c9a75ada0add3fe6742c735f62f4032fde17264443805a51584049d56c0d2c9f",
+            "labels_hash": "1450ea7e93cd3befbc093be8799698d10f56a0765f89acb800b880d8cff67dfb",
+            "for_seconds": 180,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "5d8f8bf92eed1f9d788610c43978c0ebddd6f083827d7f5624a1dd777bac46df"
           }
         },
         {
@@ -11988,11 +12053,11 @@
           "group_name": "faas_egress_gateways",
           "rule_name": "FaasAgentProxyDown",
           "definition": {
-            "expression_hash": "b2fc5cfbe99314b51f91325255ba1239e2448439efedc0f4b8c47cba13ce568c",
+            "expression_hash": "8ccec78493d12e1cb2a9babfe032473d258b3ae61f288bd317cfaa1c2eba30c9",
             "labels_hash": "8ee9948a2ac575d746a2ea5178250c8b09d657449605c0e5e4af4729e3aee50e",
             "for_seconds": 180,
             "keep_firing_for_seconds": 0,
-            "fingerprint": "6b8c3430215b1c0b3ec7ee87f38e55829a2635728b3912ef905069c3307f2066"
+            "fingerprint": "adaa74b4ea73de35a1b2ec1c61211b0f8004f21dad6b6ecdb42b91fcad369dcd"
           }
         },
         {
@@ -12175,6 +12240,19 @@
             "for_seconds": 0,
             "keep_firing_for_seconds": 0,
             "fingerprint": "06bf4da498379ef274bc0431adef5dc5ba354c4296e8eed8265259ef4e161e7a"
+          }
+        },
+        {
+          "id": "8ee1355505af458a44ae05df39a42b604bf77795867b7bbe7c6fb03edd2160d9",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_event_handler_retry_reconciliation",
+          "rule_name": "FaasEventHandlerRetrySlotReleaseReconciliationStalled",
+          "definition": {
+            "expression_hash": "21cadf8e2b12a1f2959fb7fd922740a9f089afc3ced01f2a62a74cafb4e67c9d",
+            "labels_hash": "f690b6bcc9958566832cedff57dee2c7d80561eb3ce511f218ee1ff578b3dd64",
+            "for_seconds": 5,
+            "keep_firing_for_seconds": 35,
+            "fingerprint": "ffcb3bc15d9d817a4f9e6430261fc8aaa69ad82893308c2c240048fb5f0b3639"
           }
         },
         {
@@ -12539,6 +12617,19 @@
             "for_seconds": 300,
             "keep_firing_for_seconds": 0,
             "fingerprint": "9e2c1343431d22a62b3f95cfb9692ca355fd316bba046a228f4b2ddaa11f3830"
+          }
+        },
+        {
+          "id": "9a5cb58373f395f79fc2d145e1dc3870fb8f05c0ed4b0927488bc8a9da852f16",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_egress_gateways",
+          "rule_name": "FaasAgentProxyMetricsRelayDown",
+          "definition": {
+            "expression_hash": "6196930ba868dfd78ed2b92e36f5fe9ac2fed0842e39f74e99269774ba197611",
+            "labels_hash": "9f8ec06cfab3fbf725c5c6dc24b62985e963dc6b4f682b3835744373d0c41ec5",
+            "for_seconds": 120,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "a86ae0a837389656535e6cba461738610a07413230f3eafaf6171ae1493a339c"
           }
         },
         {
@@ -14268,6 +14359,19 @@
             "for_seconds": 600,
             "keep_firing_for_seconds": 0,
             "fingerprint": "d4be220144787dac7c9df79536003a20bd22344db4fbe91aaeb438f822d16c43"
+          }
+        },
+        {
+          "id": "d6136adeaeaf765a0c5ef042a260cad2a8eeb5f4baaf36d13a12cf154010cfe0",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_event_routing",
+          "rule_name": "FaasEventHandlerRetryWakeStalled",
+          "definition": {
+            "expression_hash": "8c3856069087e65ab9aaaee485608b4319079b7934fe3c53704c00366d5132fe",
+            "labels_hash": "f690b6bcc9958566832cedff57dee2c7d80561eb3ce511f218ee1ff578b3dd64",
+            "for_seconds": 60,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "14654fd7b765e01adc3f758d2ef852ea423f809e80199dbc9be996d00d57a39e"
           }
         },
         {
