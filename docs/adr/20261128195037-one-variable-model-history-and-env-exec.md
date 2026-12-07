@@ -299,7 +299,12 @@ gregale env exec --app api --env staging -- python manage.py shell
   `secret_group.history_purged` with the count, and answers the count
   destroyed (zero when nothing was retained). The CLI asks for confirmation
   unless `--yes`.
+- The app purge resolves `production` to the scope serving it, as the other
+  secret writes do, so it reaches the values they retained.
 - Project environment shared secrets keep only the whole-environment purge
   (deleting or cleaning the environment); a per-key purge there is not built.
+  When the app's project environment also shares the key, the response names
+  it (`project_environment`) and the CLI warns that those values stay.
 - `env rotate --undo KEY --restart` now restarts the app fresh after the
-  restore; it used to accept `--restart` and ignore it.
+  restore; it used to accept `--restart` and ignore it. A restart reaches only
+  production, so `--restart` with another environment is refused.

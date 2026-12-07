@@ -36,11 +36,17 @@ func secretsRotateUndo(args []string, app, scope string, appSource, scopeSource 
 		return printErr("Invalid flags", errors.New("--undo cannot be combined with --from-stdin, --dry-run or --wait-for-ack"))
 	}
 	if len(args) != 1 {
-		return printErr("Invalid arguments", errors.New("usage: gregale env rotate --undo KEY [--app APP] [--env ENV]"))
+		return printErr("Invalid arguments", errors.New("usage: gregale env rotate --undo KEY [--app APP] [--env ENV] [--restart]"))
 	}
 	key := args[0]
 	if problem := api.ValidateSecretKey(key); problem != nil {
 		return printErr("Invalid secret key", errors.New(problem.Detail))
+	}
+	// A restart reaches only the production deployment, so --restart for
+	// another environment would restart production and leave that
+	// environment's instances on the old value.
+	if restart && !productionValueScope(scope) {
+		return printErr("Invalid --restart", fmt.Errorf("--restart restarts only production; %s's instances read the restored value at their next cold wake, so run the undo without --restart", scope))
 	}
 	client, err := authedClient()
 	if err != nil {
@@ -80,4 +86,10 @@ func secretsRotateUndo(args []string, app, scope string, appSource, scopeSource 
 		return jsonOut(writeJSON(receipt))
 	}
 	return 0
+}
+
+// productionValueScope reports whether scope holds production's values: the
+// default scope or the production environment.
+func productionValueScope(scope string) bool {
+	return scope == "" || scope == api.DefaultEnvScope || scope == "production"
 }

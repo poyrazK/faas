@@ -52316,6 +52316,12 @@ components:
           type: integer
           format: int64
           description: Number of retained earlier values destroyed.
+        project_environment:
+          type: string
+          description: |
+            The app's project environment when it also shares the key. Its
+            earlier values are retained apart and this purge does not reach
+            them; absent otherwise.
     SecretGroupValueUndoResponse:
       description: A group key after an undo, and the retained version it restored.
       type: object

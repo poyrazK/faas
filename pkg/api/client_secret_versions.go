@@ -30,6 +30,10 @@ type SecretHistoryPurgeResponse struct {
 	// Group names the secret group of a group key; empty for an app key.
 	Group  string `json:"group,omitempty"`
 	Purged int64  `json:"purged"`
+	// ProjectEnvironment names the app's project environment when it also
+	// shares the key: its earlier values are retained apart, and this purge
+	// does not reach them.
+	ProjectEnvironment string `json:"project_environment,omitempty"`
 }
 
 // PurgeAppSecretHistory destroys every retained earlier value of an app

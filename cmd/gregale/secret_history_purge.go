@@ -51,21 +51,9 @@ func secretsPurgeHistory(args []string) int {
 		return printErr("Not logged in", err)
 	}
 	printMutationTarget(resolvedApp, resolvedScope, appSource, scopeSource)
-	out := make([]api.SecretHistoryPurgeResponse, 0, len(keys))
-	for _, key := range keys {
-		purged, err := client.PurgeAppSecretHistory(context.Background(), resolvedApp, key, resolvedScope)
-		if err != nil {
-			return printErr("Could not purge the history of "+key, err)
-		}
-		out = append(out, purged)
-		if !jsonOutput {
-			printHistoryPurged(purged)
-		}
-	}
-	if jsonOutput {
-		return jsonOut(writeJSON(out))
-	}
-	return 0
+	return purgeEach(keys, func(key string) (api.SecretHistoryPurgeResponse, error) {
+		return client.PurgeAppSecretHistory(context.Background(), resolvedApp, key, resolvedScope)
+	}, "")
 }
 
 // cmdSecretGroupPurgeHistory implements `gregale secret-group version purge
@@ -92,21 +80,57 @@ func cmdSecretGroupPurgeHistory(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	out := make([]api.SecretHistoryPurgeResponse, 0, len(keys))
-	for _, key := range keys {
-		purged, err := client.PurgeSecretGroupValueHistory(context.Background(), org, name, key)
+	return purgeEach(keys, func(key string) (api.SecretHistoryPurgeResponse, error) {
+		return client.PurgeSecretGroupValueHistory(context.Background(), org, name, key)
+	}, " in secret group "+name)
+}
+
+// secretHistoryPurgeReceipt is the --json output of a purge: the keys purged
+// and, when one failed, which key and which keys were not attempted.
+type secretHistoryPurgeReceipt struct {
+	Purged       []api.SecretHistoryPurgeResponse `json:"purged"`
+	Failed       string                           `json:"failed,omitempty"`
+	Error        string                           `json:"error,omitempty"`
+	NotAttempted []string                         `json:"not_attempted,omitempty"`
+}
+
+// purgeEach purges keys in order and stops at the first failure, reporting
+// the keys already purged so a retry knows where it stands.
+func purgeEach(keys []string, purge func(string) (api.SecretHistoryPurgeResponse, error), where string) int {
+	receipt := secretHistoryPurgeReceipt{Purged: make([]api.SecretHistoryPurgeResponse, 0, len(keys))}
+	for i, key := range keys {
+		out, err := purge(key)
 		if err != nil {
-			return printErr("Could not purge the history of "+key+" in secret group "+name, err)
+			receipt.Failed, receipt.Error, receipt.NotAttempted = key, err.Error(), keys[i+1:]
+			if jsonOutput {
+				_ = writeJSON(receipt)
+				return 1
+			}
+			if len(receipt.Purged) > 0 {
+				_, _ = fmt.Fprintf(osStderr, "Already purged: %s\n", strings.Join(purgedKeys(receipt.Purged), ", "))
+			}
+			if len(receipt.NotAttempted) > 0 {
+				_, _ = fmt.Fprintf(osStderr, "Not attempted: %s\n", strings.Join(receipt.NotAttempted, ", "))
+			}
+			return printErr("Could not purge the history of "+key+where, err)
 		}
-		out = append(out, purged)
+		receipt.Purged = append(receipt.Purged, out)
 		if !jsonOutput {
-			printHistoryPurged(purged)
+			printHistoryPurged(out)
 		}
 	}
 	if jsonOutput {
-		return jsonOut(writeJSON(out))
+		return jsonOut(writeJSON(receipt))
 	}
 	return 0
+}
+
+func purgedKeys(done []api.SecretHistoryPurgeResponse) []string {
+	keys := make([]string, 0, len(done))
+	for _, out := range done {
+		keys = append(keys, out.Key)
+	}
+	return keys
 }
 
 func validateSecretKeys(keys []string) int {
@@ -126,5 +150,8 @@ func printHistoryPurged(out api.SecretHistoryPurgeResponse) {
 		PrintOK(osStdout, "Destroyed 1 earlier value of %s; its current value is unchanged.", out.Key)
 	default:
 		PrintOK(osStdout, "Destroyed %d earlier values of %s; its current value is unchanged.", out.Purged, out.Key)
+	}
+	if out.ProjectEnvironment != "" {
+		_, _ = fmt.Fprintf(osStdout, "Warning: %s is also a shared secret of project environment %s. Its earlier values there are kept apart, for up to 30 days, and cannot be purged per key yet.\n", out.Key, out.ProjectEnvironment)
 	}
 }

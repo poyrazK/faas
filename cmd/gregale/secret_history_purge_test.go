@@ -33,7 +33,17 @@ func secretHistoryServer(t *testing.T) *[]string {
 			_ = json.NewEncoder(w).Encode(api.AppRestartResponse{WakeID: "wake-1"})
 		case r.Method == http.MethodDelete && strings.HasPrefix(path, "/v1/apps/api/secrets/") && strings.HasSuffix(path, "/versions"):
 			key := strings.TrimSuffix(strings.TrimPrefix(path, "/v1/apps/api/secrets/"), "/versions")
-			_ = json.NewEncoder(w).Encode(api.SecretHistoryPurgeResponse{Key: key, Scope: r.URL.Query().Get("scope"), Purged: 2})
+			if key == "FAILS" {
+				w.Header().Set("Content-Type", "application/problem+json")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_ = json.NewEncoder(w).Encode(api.ErrCapacity("could not purge"))
+				return
+			}
+			out := api.SecretHistoryPurgeResponse{Key: key, Scope: r.URL.Query().Get("scope"), Purged: 2}
+			if key == "SHARED" {
+				out.ProjectEnvironment = "production"
+			}
+			_ = json.NewEncoder(w).Encode(out)
 		case r.Method == http.MethodDelete && strings.HasSuffix(path, "/versions"):
 			key := strings.TrimSuffix(path[strings.LastIndex(path, "/values/")+len("/values/"):], "/versions")
 			_ = json.NewEncoder(w).Encode(api.SecretHistoryPurgeResponse{Group: "stripe-live", Key: key})
@@ -126,5 +136,54 @@ func TestSecretGroupPurgeHistory(t *testing.T) {
 	}
 	if !strings.Contains(out, "STRIPE_KEY had no earlier values kept; its current value is unchanged.") {
 		t.Fatalf("output %q", out)
+	}
+}
+
+// A purge that fails partway reports the keys already purged and the ones
+// never attempted, so a script knows where it stands.
+func TestEnvPurgeHistoryReportsPartialProgress(t *testing.T) {
+	main.ResetJSONOut(t)
+	calls := secretHistoryServer(t)
+	code, out := runSecrets(t, "--json", "env", "version", "purge", "A_KEY", "FAILS", "C_KEY", "--app", "api", "--scope", "default", "--yes")
+	if code == 0 {
+		t.Fatalf("exit 0 after a failed purge: %s", out)
+	}
+	if len(*calls) != 2 {
+		t.Fatalf("requests %v, want A_KEY then FAILS only", *calls)
+	}
+	var receipt struct {
+		Purged       []api.SecretHistoryPurgeResponse `json:"purged"`
+		Failed       string                           `json:"failed"`
+		NotAttempted []string                         `json:"not_attempted"`
+	}
+	if err := json.Unmarshal([]byte(out), &receipt); err != nil {
+		t.Fatalf("output %q: %v", out, err)
+	}
+	if len(receipt.Purged) != 1 || receipt.Purged[0].Key != "A_KEY" || receipt.Failed != "FAILS" || !slices.Equal(receipt.NotAttempted, []string{"C_KEY"}) {
+		t.Fatalf("receipt %+v", receipt)
+	}
+}
+
+// A key the project environment also shares is purged for the app, with a
+// warning that the environment's earlier values stay.
+func TestEnvPurgeHistoryWarnsAboutProjectEnvironment(t *testing.T) {
+	main.ResetJSONOut(t)
+	secretHistoryServer(t)
+	code, out := runSecrets(t, "env", "version", "purge", "SHARED", "--app", "api", "--scope", "default", "--yes")
+	if code != 0 || !strings.Contains(out, "SHARED is also a shared secret of project environment production") {
+		t.Fatalf("exit %d, output %q", code, out)
+	}
+}
+
+// --restart reaches only production, so an undo in another environment
+// refuses it before restoring anything.
+func TestEnvRotateUndoRefusesRestartOutsideProduction(t *testing.T) {
+	main.ResetJSONOut(t)
+	calls := secretHistoryServer(t)
+	if code, _ := runSecrets(t, "env", "rotate", "--undo", "STRIPE_KEY", "--app", "api", "--scope", "staging", "--restart"); code == 0 {
+		t.Fatal("undo --restart in staging succeeded")
+	}
+	if len(*calls) != 0 {
+		t.Fatalf("requests %v, want none", *calls)
 	}
 }

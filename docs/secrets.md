@@ -110,6 +110,11 @@ import runs the provider's own CLI with your login, so sign in there first
    gregale env version purge STRIPE_SECRET_KEY --app api
    ```
 
+   This purges the app's own key. A key shared by the
+   [project environment](#project-environment-secrets) keeps its earlier
+   values apart, for up to 30 days, and cannot be purged per key yet; the
+   command warns when the app's environment also shares the key.
+
 4. Ask to be reminded next time:
 
    ```bash
