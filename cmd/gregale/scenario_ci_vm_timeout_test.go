@@ -142,7 +142,7 @@ func TestCmdTestCIInitSizesVMTimeoutAndDispatchRepeats(t *testing.T) {
 			// API dispatches must obey the same repeat limit as the UI choices.
 			for _, count := range []int{tc.repeat, len(tc.choices) + 1} {
 				command := exec.CommandContext(t.Context(), "bash", "-c", config)
-				command.Env = append(os.Environ(), "FAAS_API=http://127.0.0.1:1", "FAAS_TOKEN=disposable-test-token",
+				command.Env = append(os.Environ(), "GREGALE_API_URL=http://127.0.0.1:1", "GREGALE_TOKEN=disposable-test-token",
 					"GREGALE_CI_REPEAT="+strconv.Itoa(count), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 				output, err := command.CombinedOutput()
 				if (err == nil) != (count == tc.repeat) {

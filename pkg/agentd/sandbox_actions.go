@@ -8,8 +8,12 @@ package agentd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/url"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
@@ -30,6 +34,12 @@ type SandboxActionStore interface {
 	ClearSandboxScreenshot(ctx context.Context, actionID string) error
 }
 
+// sandboxChallengeRecorder records that an action reached a CAPTCHA
+// (ADR-20261202083459 §3); *agentstore.Store implements it.
+type sandboxChallengeRecorder interface {
+	RecordSandboxBrowserChallenge(ctx context.Context, sandboxID, token, provider, pageOrigin string, interval time.Duration) (bool, error)
+}
+
 // sandboxActionSlack is the time past an action's own timeout agentd waits
 // for its end before it records the action as never ended.
 const sandboxActionSlack = 30 * time.Second
@@ -47,9 +57,54 @@ type actionSession struct {
 type sandboxActions struct {
 	mu       sync.Mutex
 	sessions map[string]*actionSession
+	// ended wakes the pump when an action ends, so the session's next
+	// pending one goes out at once rather than on the next tick.
+	ended chan struct{}
+	// active is when a session was last held, or an action last started or
+	// ended (unix nanoseconds): the pump polls fast only near it.
+	active atomic.Int64
 }
 
-func (a *sandboxActions) add(ss *session, send func(*scheddpb.SandboxRunRequest) error) {
+// sandboxActionTick is how often the pump looks for pending actions
+// (SandboxConfig.ActionTick) within sandboxActionHot of the replica's last
+// action activity. An agent sends its next action a few seconds after the
+// last one's answer; past that window the pump polls on the session tick
+// (SandboxConfig.Tick), as before ActionTick. Each poll reads only the
+// idle held sessions' open rows (sandbox_actions_open_idx).
+const (
+	sandboxActionTick = 100 * time.Millisecond
+	sandboxActionHot  = 30 * time.Second
+)
+
+// touch records action activity at now.
+func (a *sandboxActions) touch(now time.Time) {
+	a.active.Store(now.UnixNano())
+}
+
+// hot reports whether now is within sandboxActionHot of the last activity.
+func (a *sandboxActions) hot(now time.Time) bool {
+	return now.Sub(time.Unix(0, a.active.Load())) < sandboxActionHot
+}
+
+// holds reports whether the replica holds session id.
+func (a *sandboxActions) holds(id string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	_, ok := a.sessions[id]
+	return ok
+}
+
+// actionEnded wakes the pump; a wake already waiting covers this one.
+func (a *sandboxActions) actionEnded(now time.Time) {
+	a.touch(now)
+	select {
+	case a.ended <- struct{}{}:
+	default:
+	}
+}
+
+func (a *sandboxActions) add(ss *session, send func(*scheddpb.SandboxRunRequest) error, now time.Time) {
+	a.touch(now)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.sessions == nil {
@@ -71,16 +126,24 @@ func (s *Sandboxes) actionStore() SandboxActionStore {
 	return st
 }
 
-// pumpActions sends held sessions their next actions until ctx ends.
+// pumpActions sends held sessions their next actions until ctx ends: every
+// ActionTick near action activity, every Tick otherwise, and at once when an
+// action ends.
 func (s *Sandboxes) pumpActions(ctx context.Context) {
-	tick := time.NewTicker(s.scfg.Tick)
+	tick := time.NewTicker(s.scfg.ActionTick)
 	defer tick.Stop()
+	var polled time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+			if now := s.now(); !s.actions.hot(now) && now.Sub(polled) < s.scfg.Tick {
+				continue
+			}
+		case <-s.actions.ended:
 		}
+		polled = s.now()
 		if err := s.PumpActionsOnce(ctx); err != nil && ctx.Err() == nil {
 			s.log.Warn("agentd: sandbox action pump failed", "err", err)
 		}
@@ -146,6 +209,7 @@ func (s *Sandboxes) startAction(ctx context.Context, store SandboxActionStore, a
 	s.actions.mu.Lock()
 	as.running, as.deadline = a.ID, s.now().Add(timeout+sandboxActionSlack)
 	s.actions.mu.Unlock()
+	s.actions.touch(s.now())
 	maxChars := a.Args.MaxChars
 	if maxChars <= 0 {
 		maxChars = api.SandboxBrowserSnapshotDefaultChars
@@ -154,10 +218,51 @@ func (s *Sandboxes) startAction(ctx context.Context, store SandboxActionStore, a
 		ActionId: a.ID, Kind: a.Kind, Url: a.Args.URL, Ref: int32(a.Args.Ref), Text: a.Args.Text, Submit: a.Args.Submit,
 		Key: a.Args.Key, Direction: a.Args.Direction, MaxChars: int32(maxChars), TimeoutMs: timeout.Milliseconds(),
 		MaxOutputBytes: int64(api.SandboxTaskOutputMaxBytes), Screenshot: a.Args.Screenshot, Values: a.Args.Values,
-		WaitFor: a.Args.WaitFor, WaitMs: a.Args.WaitMS, Paths: a.Args.Paths, Tab: int32(a.Args.Tab)}}}
+		WaitFor: a.Args.WaitFor, WaitMs: a.Args.WaitMS, Paths: a.Args.Paths, Tab: int32(a.Args.Tab),
+		Desktop: desktopActionFrame(a), McpTool: a.Args.Tool, McpArguments: a.Args.Arguments, Capture: captureFrame(a),
+		Dialog: dialogFrame(a)}}}
 	if err := as.send(frame); err != nil {
 		s.endAction(ctx, as, a.ID, nil, []byte("the session's VM is gone"), agentstore.SandboxScreenshot{})
 	}
+}
+
+// takesActions reports whether a session runs actions: a browser or a
+// desktop (ADR-20261124075005 amendment 4) that runs no task.
+func takesActions(claim agentstore.SandboxClaim) bool {
+	return (claim.Browser || claim.DesktopResolution != "") && claim.Task == nil
+}
+
+// desktopReadOnlyKinds are the desktop actions that change nothing on the
+// screen; their settle wait defaults to none (ADR-20261124075005 amendment
+// 15), as the guest would wait its whole bound for a change.
+var desktopReadOnlyKinds = []string{"desktop_screenshot", "desktop_windows", "desktop_tree"}
+
+// desktopActionFrame is a desktop_ action's fields on the stream, or nil
+// for a browser action. A point is sent when the action has one; the
+// settle wait's bound defaults to SandboxDesktopSettleDefaultMS (the guest
+// ends it early once the screen is quiet, ADR-20261124075005 amendment 14),
+// or to none for an action that changes nothing.
+func desktopActionFrame(a agentstore.SandboxAction) *scheddpb.SandboxRunDesktopAction {
+	if !agentstore.IsDesktopAction(a.Kind) {
+		return nil
+	}
+	settle := api.SandboxDesktopSettleDefaultMS
+	if slices.Contains(desktopReadOnlyKinds, a.Kind) {
+		settle = 0
+	}
+	d := &scheddpb.SandboxRunDesktopAction{Button: a.Args.Button, Double: a.Args.Double, Triple: a.Args.Triple, Amount: int32(a.Args.Amount), //nolint:gosec // G115: validated scroll amount.
+		Keys: a.Args.Keys, App: a.Args.App, AppArgs: a.Args.AppArgs, Target: a.Args.Target, SettleMs: int32(settle), //nolint:gosec // G115: a settle limit.
+		Ref: int32(a.Args.Ref), ElementAction: a.Args.ElementAction, Scope: a.Args.Scope} //nolint:gosec // G115: validated tree ref.
+	if a.Args.X != nil && a.Args.Y != nil {
+		d.X, d.Y, d.HasPoint = int32(*a.Args.X), int32(*a.Args.Y), true //nolint:gosec // G115: validated screen point.
+	}
+	if a.Args.ToX != nil && a.Args.ToY != nil {
+		d.ToX, d.ToY = int32(*a.Args.ToX), int32(*a.Args.ToY) //nolint:gosec // G115: validated screen point.
+	}
+	if a.Args.SettleMS != nil {
+		d.SettleMs = int32(*a.Args.SettleMS) //nolint:gosec // G115: validated settle wait.
+	}
+	return d
 }
 
 // actionDone records the end vmmd reported. A command that could not run
@@ -198,15 +303,72 @@ func (s *Sandboxes) endAction(ctx context.Context, as *actionSession, id string,
 		if err := store.FinishSandboxAction(context.WithoutCancel(ctx), id, as.ss.claim.LeaseToken, code, output, shot); err != nil {
 			s.log.Warn("agentd: finish sandbox action", "sandbox_id", as.ss.claim.ID, "action_id", id, "err", err)
 		}
+		s.actions.actionEnded(s.now())
+		if code != nil && *code == 0 {
+			s.recordChallenge(ctx, store, as.ss.claim, output)
+		}
 	}
 }
+
+// recordChallenge asks a person to solve the CAPTCHA an action's page
+// shows, when it shows one (ADR-20261202083459 §3).
+func (s *Sandboxes) recordChallenge(ctx context.Context, store SandboxActionStore, claim agentstore.SandboxClaim, output []byte) {
+	rec, ok := store.(sandboxChallengeRecorder)
+	if !ok {
+		return
+	}
+	provider, origin, ok := actionChallenge(output)
+	if !ok {
+		return
+	}
+	asked, err := rec.RecordSandboxBrowserChallenge(context.WithoutCancel(ctx), claim.ID, claim.LeaseToken, provider, origin,
+		time.Duration(api.SandboxBrowserChallengeNotifyIntervalSec)*time.Second)
+	if err != nil {
+		s.log.Warn("agentd: record browser challenge", "sandbox_id", claim.ID, "err", err)
+		return
+	}
+	if asked && s.metrics != nil {
+		s.metrics.browserChallenges.WithLabelValues(provider).Inc()
+	}
+}
+
+// actionChallenge reads the challenge an action's snapshot reports: its
+// provider, and the page's origin (never its path or query).
+func actionChallenge(output []byte) (provider, origin string, ok bool) {
+	var snap struct {
+		URL       string `json:"url"`
+		Challenge *struct {
+			Kind     string `json:"kind"`
+			Provider string `json:"provider"`
+		} `json:"challenge"`
+	}
+	if json.Unmarshal(output, &snap) != nil || snap.Challenge == nil || snap.Challenge.Kind != "captcha" {
+		return "", "", false
+	}
+	// The guest prints the provider: only the ones gregale-browser names
+	// reach the metric's label and the row, so a tenant cannot mint series.
+	provider = snap.Challenge.Provider
+	if !challengeProviders[provider] {
+		provider = "unknown"
+	}
+	if u, err := url.Parse(snap.URL); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
+		origin = u.Scheme + "://" + u.Host
+	}
+	if len(origin) > 512 {
+		origin = ""
+	}
+	return provider, origin, true
+}
+
+var challengeProviders = map[string]bool{"cloudflare": true, "recaptcha": true, "hcaptcha": true, "arkose": true,
+	"datadome": true, "perimeterx": true}
 
 // endOpenActions ends a session's actions in states: running ones as a
 // fresh claim starts, since their VM is gone, and every open one as the
 // session ends.
 func (s *Sandboxes) endOpenActions(ctx context.Context, claim agentstore.SandboxClaim, states ...string) {
 	store := s.actionStore()
-	if store == nil || !claim.Browser || claim.Task != nil {
+	if store == nil || !takesActions(claim) {
 		return
 	}
 	if err := store.EndOpenSandboxActions(context.WithoutCancel(ctx), claim.ID, claim.LeaseToken, states...); err != nil {

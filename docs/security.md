@@ -307,6 +307,20 @@ launch: until they reach yours, creating a rule in either mode, or switching
 one to it, returns `422` with code `edge_feature_unavailable`, and existing
 warn and block rules only observe.
 
+The quickest start is the `inspect-attacks` recipe: one rule on every path
+in `observe` mode, which records detections and never blocks.
+`gregale edge rule suggest` (and the dashboard's "Suggested for this app")
+offers it when your app takes POST, PUT, PATCH or DELETE requests or is being
+probed by scanners. Once a WAF rule has run unchanged for a week, is at least
+14 days old, and its review shows nothing that looks like a false positive,
+the same places offer to switch it to block:
+
+```
+gregale edge rule recipe apply inspect-attacks --app my-site
+gregale edge rule waf review --app my-site
+gregale edge rule suggest --app my-site        # lists "WAF rules ready to block"
+```
+
 Strict inspection reaches accounts one by one too. It covers the in-path
 PHP, Node.js, Java, prototype pollution, session fixation and method checks,
 and URLs over 8 KiB counting as a detection (below). Until it reaches yours,
@@ -457,6 +471,61 @@ WebDAV or other methods).
 produces more false positives; it is available in `observe` only. The
 `edge_waf_detections` alert preset notifies you of bursts, and blocked
 requests also count toward `edge_rejection_pressure`.
+
+### Gregale emergency rules
+
+When an exploit for widely used software is published, Gregale can add an
+emergency rule (`GM-0001`, `GM-0002`, ...) that checks every app's requests
+for it, on every plan and whether or not the app has a `waf` rule. A rule in
+observe records its matches; a rule in block answers 403 naming the rule.
+Gregale usually starts a rule in observe and blocks once it has checked the
+rule does not catch normal traffic. The rules run before your app's own edge
+rules. Rules that read the body check its first 64 KiB, however many fields
+it has (unlike `kind=waf`'s 12 fields within 2 KiB above); content past
+64 KiB is not checked.
+
+Each client network (/24, IPv6 /48) gets a share of the checking time your
+app has for these rules. While a rule in block applies to your app, a
+network that sends more than its share gets 429
+`waf_emergency_network_limited` with `Retry-After: 1`, so a flood cannot
+carry an exploit past the check. During a flood, all the /48s of one IPv6
+/32 share four networks' worth. If your own backend sends thousands of
+requests a second to the app from one network, turn the rule off for that
+app (below).
+
+Matches appear in `gregale edge rule events` and the WAF review as
+"Gregale emergency rule GM-NNNN". List the active rules, how often each
+matched your app's requests (observed or blocked, over `--window` 1h, 24h or
+7d) and what your app excludes:
+
+```
+gregale edge rule emergency list --app my-api --window 7d
+```
+
+Open a rule's example requests in the WAF review:
+
+```
+gregale edge rule waf review --app my-api --rule GM-0001
+```
+
+If a rule refuses requests your app needs, turn it off for that app; the
+change reaches every gateway within seconds:
+
+```
+gregale edge rule emergency disable GM-0001 --app my-api
+gregale edge rule emergency enable GM-0001 --app my-api
+```
+
+An app can turn off at most 50 rules; rules Gregale has since removed do
+not count. A turned-off rule does not protect that app, so patch the
+affected software instead. Turning a rule off or on also empties the app's
+edge response cache.
+
+The list shows the rules the gateways run. A new or changed rule reaches
+every gateway within seconds; if the gateways cannot load a change, they keep
+running the rules they had, and so does the list. A rule that reads
+request bodies sees them only on accounts where in-path body inspection for
+WAF rules has been released, as for your own `waf` rules.
 
 ## Browser challenge
 

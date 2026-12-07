@@ -388,6 +388,8 @@ var routeExclude = map[string]bool{
 	"POST /v1/sandboxes/{id}/live":                              true, // dark behind FAAS_SANDBOX_BROWSER_LIVE
 	"GET /v1/browser-profiles":                                  true, // dark behind FAAS_SANDBOX_BROWSER_PROFILES
 	"DELETE /v1/browser-profiles/{name}":                        true,
+	"GET /v1/desktop-profiles":                                  true, // dark behind FAAS_SANDBOX_DESKTOP_PROFILES
+	"DELETE /v1/desktop-profiles/{name}":                        true,
 	"GET /v1/browser-recordings":                                true, // dark behind FAAS_SANDBOX_BROWSER_RECORDING
 	"GET /v1/sandboxes/{id}/recording":                          true,
 	"GET /v1/sandboxes/{id}/recording/timeline":                 true,
@@ -399,6 +401,14 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandboxes/{id}/egress":                             true,
 	"GET /v1/sandbox-egress-policy":                             true,
 	"PUT /v1/sandbox-egress-policy":                             true,
+	"GET /v1/sandbox-egress-proxies":                            true,
+	"POST /v1/sandbox-egress-proxies":                           true,
+	"DELETE /v1/sandbox-egress-proxies/{name}":                  true,
+	"GET /v1/sandbox-browser-challenge-channels":                true,
+	"PUT /v1/sandbox-browser-challenge-channels":                true,
+	"GET /v1/orgs/{organization}/browser-profiles":              true,
+	"POST /v1/orgs/{organization}/browser-profiles":             true,
+	"DELETE /v1/orgs/{organization}/browser-profiles/{name}":    true,
 	"GET /v1/agents":                                            true,
 	"GET /v1/agents/{agent}":                                    true,
 	"DELETE /v1/agents/{agent}":                                 true,
@@ -692,6 +702,45 @@ var sdkMethodExclude = map[string]bool{
 //
 // Key = "<METHOD> <path>"; value = SDK method name.
 var methodRouteMap = map[string]string{
+	// Secret groups (ADR-20261130214124): one client method serves the
+	// personal and organization routes; org selects the owner.
+	"GET /v1/secret-groups":                                                  "ListSecretGroups",
+	"POST /v1/secret-groups":                                                 "CreateSecretGroup",
+	"GET /v1/secret-groups/{name}":                                           "GetSecretGroup",
+	"DELETE /v1/secret-groups/{name}":                                        "DeleteSecretGroup",
+	"PUT /v1/secret-groups/{name}/values/{key}":                              "SetSecretGroupValue",
+	"DELETE /v1/secret-groups/{name}/values/{key}":                           "DeleteSecretGroupValue",
+	"POST /v1/secret-groups/{name}/values/{key}/rotate":                      "RotateSecretGroupValue",
+	"GET /v1/secret-groups/{name}/values/{key}/versions":                     "ListSecretGroupValueVersions",
+	"POST /v1/secret-groups/{name}/values/{key}/undo":                        "UndoSecretGroupValue",
+	"GET /v1/secret-groups/{name}/links":                                     "ListSecretGroupLinks",
+	"POST /v1/secret-groups/{name}/links":                                    "LinkSecretGroup",
+	"DELETE /v1/secret-groups/{name}/links/{link}":                           "UnlinkSecretGroup",
+	"GET /v1/secret-groups/{name}/reach":                                     "SecretGroupReach",
+	"GET /v1/orgs/{organization}/secret-groups":                              "ListSecretGroups",
+	"POST /v1/orgs/{organization}/secret-groups":                             "CreateSecretGroup",
+	"GET /v1/orgs/{organization}/secret-groups/{name}":                       "GetSecretGroup",
+	"DELETE /v1/orgs/{organization}/secret-groups/{name}":                    "DeleteSecretGroup",
+	"PUT /v1/orgs/{organization}/secret-groups/{name}/values/{key}":          "SetSecretGroupValue",
+	"DELETE /v1/orgs/{organization}/secret-groups/{name}/values/{key}":       "DeleteSecretGroupValue",
+	"POST /v1/orgs/{organization}/secret-groups/{name}/values/{key}/rotate":  "RotateSecretGroupValue",
+	"GET /v1/orgs/{organization}/secret-groups/{name}/values/{key}/versions": "ListSecretGroupValueVersions",
+	"POST /v1/orgs/{organization}/secret-groups/{name}/values/{key}/undo":    "UndoSecretGroupValue",
+	"GET /v1/orgs/{organization}/secret-groups/{name}/links":                 "ListSecretGroupLinks",
+	"POST /v1/orgs/{organization}/secret-groups/{name}/links":                "LinkSecretGroup",
+	"DELETE /v1/orgs/{organization}/secret-groups/{name}/links/{link}":       "UnlinkSecretGroup",
+	"GET /v1/orgs/{organization}/secret-groups/{name}/reach":                 "SecretGroupReach",
+	"GET /v1/secret-rotation-policies":                                       "ListSecretRotationPolicies",
+	"PUT /v1/secret-rotation-policies":                                       "SetSecretRotationPolicy",
+	"DELETE /v1/secret-rotation-policies":                                    "DeleteSecretRotationPolicy",
+	"GET /v1/orgs/{organization}/secret-rotation-policies":                   "ListSecretRotationPolicies",
+	"PUT /v1/orgs/{organization}/secret-rotation-policies":                   "SetSecretRotationPolicy",
+	"DELETE /v1/orgs/{organization}/secret-rotation-policies":                "DeleteSecretRotationPolicy",
+	"GET /v1/secrets/rotation":                                               "SecretRotationReport",
+	"GET /v1/orgs/{organization}/secrets/rotation":                           "SecretRotationReport",
+	"GET /v1/apps/{slug}/secrets/rotation":                                   "AppSecretRotationReport",
+	"PUT /v1/apps/{slug}/secrets/{key}/rotation":                             "SetSecretRotationPolicy",
+	"DELETE /v1/apps/{slug}/secrets/{key}/rotation":                          "DeleteSecretRotationPolicy",
 	// API sandbox management and scoped partner workflows.
 	"DELETE /v1/apps/{slug}/api-sandbox-scenarios/{scenario}":                              "DeleteAPISandboxLibraryScenario",
 	"DELETE /v1/apps/{slug}/deployments/{deployment}/api-sandboxes/{sandbox}":              "EndReleaseAPISandbox",
@@ -819,55 +868,67 @@ var methodRouteMap = map[string]string{
 	"DELETE /v1/orgs/{organization}/projects/_image-uploads": "CancelProjectImageUpload",
 
 	// Reviewed organization billing, project and PostgreSQL routes (ADRs 1348–1350).
-	"GET /v1/orgs/{slug}/billing/status":                                                                 "GetOrgBillingStatus",
-	"GET /v1/orgs/{slug}/usage":                                                                          "GetOrgUsage",
-	"GET /v1/orgs/{slug}/invoices":                                                                       "ListOrgInvoices",
-	"GET /v1/orgs/{slug}/billing/portal":                                                                 "GetOrgBillingPortal",
-	"PATCH /v1/orgs/{slug}/plan":                                                                         "ChangeOrgPlan",
-	"GET /v1/orgs/{slug}/overage-cap":                                                                    "GetOrgOverageCap", // ADR-20261030093512
-	"POST /v1/orgs/{slug}/overage-cap":                                                                   "SetOrgOverageCap",
-	"GET /v1/orgs/{slug}/egress-overage":                                                                 "GetOrgEgressOverage", // ADR-20261104204500
-	"PUT /v1/orgs/{slug}/egress-overage":                                                                 "SetOrgEgressOverage",
-	"PUT /v1/orgs/{slug}/billing/email":                                                                  "SetOrgBillingEmail",   // ADR-20261103131742
-	"GET /v1/orgs/{slug}/billing/costs":                                                                  "GetOrgFinancialCosts", // ADR-20261031211500
-	"POST /v1/orgs/{slug}/billing/budgets/preview":                                                       "PreviewOrgFinancialBudget",
-	"GET /v1/orgs/{slug}/billing/budgets":                                                                "ListOrgFinancialBudgets",
-	"POST /v1/orgs/{slug}/billing/budgets":                                                               "CreateOrgFinancialBudget",
-	"GET /v1/orgs/{slug}/billing/budgets/{id}":                                                           "GetOrgFinancialBudget",
-	"PUT /v1/orgs/{slug}/billing/budgets/{id}":                                                           "UpdateOrgFinancialBudget",
-	"DELETE /v1/orgs/{slug}/billing/budgets/{id}":                                                        "DeleteOrgFinancialBudget",
-	"GET /v1/orgs/{slug}/billing/budgets/{id}/revisions":                                                 "ListOrgFinancialBudgetRevisions",
-	"GET /v1/orgs/{organization}/github/installations":                                                   "ListOrgGitHubInstallations",
-	"GET /v1/orgs/{organization}/projects":                                                               "ListOrgProjects",
-	"GET /v1/orgs/{organization}/projects/{slug}":                                                        "GetOrgProject",
-	"PATCH /v1/orgs/{organization}/projects/{slug}":                                                      "UpdateOrgProject",
-	"DELETE /v1/orgs/{organization}/projects/{slug}":                                                     "DeleteOrgProject",
-	"GET /v1/orgs/{organization}/projects/{slug}/environments":                                           "ListOrgProjectEnvironments",
-	"POST /v1/orgs/{organization}/projects/{slug}/environments":                                          "CreateOrgProjectEnvironment",
-	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}":                             "GetOrgProjectEnvironment",
-	"PATCH /v1/orgs/{organization}/projects/{slug}/environments/{environment}":                           "UpdateOrgProjectEnvironment",
-	"DELETE /v1/orgs/{organization}/projects/{slug}/environments/{environment}":                          "DeleteOrgProjectEnvironment",
-	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/releases":                    "GetOrgProjectEnvironmentReleases",
-	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/release-sets":                "ListOrgProjectReleaseSets",
-	"POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/release-sets":               "PublishOrgProjectReleaseSet",
-	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/release-sets/active":         "GetActiveOrgProjectReleaseSet",
-	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/release-sets/{release}":      "GetOrgProjectReleaseSet",
-	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/state":                       "GetOrgProjectEnvironmentState",
-	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/diff":                        "GetOrgProjectEnvironmentDiff",
-	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/config":                      "GetOrgProjectEnvironmentConfig",
-	"PUT /v1/orgs/{organization}/projects/{slug}/environments/{environment}/config":                      "UpdateOrgProjectEnvironmentConfig",
-	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/config/diff":                 "GetOrgProjectEnvironmentConfigDiff",
-	"GET /v1/projects/{slug}/environments/{environment}/secrets":                                         "ListProjectEnvironmentSecrets",
-	"PUT /v1/projects/{slug}/environments/{environment}/secrets/{key}":                                   "SetProjectEnvironmentSecret",
-	"POST /v1/projects/{slug}/environments/{environment}/secrets/{key}/rotate":                           "RotateProjectEnvironmentSecret",
-	"DELETE /v1/projects/{slug}/environments/{environment}/secrets/{key}":                                "DeleteProjectEnvironmentSecret",
-	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotion-preview":           "GetOrgProjectEnvironmentPromotionPreview",
-	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/approvals/{approval}":        "GetOrgProjectEnvironmentApprovalStatus",
-	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}":      "GetOrgProjectEnvironmentPromotionStatus",
-	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions":                  "ListOrgProjectEnvironmentPromotions",
-	"GET /v1/orgs/{organization}/projects/{slug}/delete-preview":                                         "PreviewDeleteOrgProject",
-	"PUT /v1/orgs/{organization}/projects/{slug}/environments/{environment}/workloads/{workload}/routes": "UpdateOrgProjectEnvironmentRoutes",
-	"POST /v1/orgs/{organization}/projects/scan":                                                         "ScanOrgProject",
+	"GET /v1/orgs/{slug}/billing/status":                                                                           "GetOrgBillingStatus",
+	"GET /v1/orgs/{slug}/usage":                                                                                    "GetOrgUsage",
+	"GET /v1/orgs/{slug}/invoices":                                                                                 "ListOrgInvoices",
+	"GET /v1/orgs/{slug}/billing/portal":                                                                           "GetOrgBillingPortal",
+	"PATCH /v1/orgs/{slug}/plan":                                                                                   "ChangeOrgPlan",
+	"GET /v1/orgs/{slug}/overage-cap":                                                                              "GetOrgOverageCap", // ADR-20261030093512
+	"POST /v1/orgs/{slug}/overage-cap":                                                                             "SetOrgOverageCap",
+	"GET /v1/orgs/{slug}/egress-overage":                                                                           "GetOrgEgressOverage", // ADR-20261104204500
+	"PUT /v1/orgs/{slug}/egress-overage":                                                                           "SetOrgEgressOverage",
+	"PUT /v1/orgs/{slug}/billing/email":                                                                            "SetOrgBillingEmail",   // ADR-20261103131742
+	"GET /v1/orgs/{slug}/billing/costs":                                                                            "GetOrgFinancialCosts", // ADR-20261031211500
+	"POST /v1/orgs/{slug}/billing/budgets/preview":                                                                 "PreviewOrgFinancialBudget",
+	"GET /v1/orgs/{slug}/billing/budgets":                                                                          "ListOrgFinancialBudgets",
+	"POST /v1/orgs/{slug}/billing/budgets":                                                                         "CreateOrgFinancialBudget",
+	"GET /v1/orgs/{slug}/billing/budgets/{id}":                                                                     "GetOrgFinancialBudget",
+	"PUT /v1/orgs/{slug}/billing/budgets/{id}":                                                                     "UpdateOrgFinancialBudget",
+	"DELETE /v1/orgs/{slug}/billing/budgets/{id}":                                                                  "DeleteOrgFinancialBudget",
+	"GET /v1/orgs/{slug}/billing/budgets/{id}/revisions":                                                           "ListOrgFinancialBudgetRevisions",
+	"GET /v1/orgs/{organization}/github/installations":                                                             "ListOrgGitHubInstallations",
+	"GET /v1/orgs/{organization}/projects":                                                                         "ListOrgProjects",
+	"GET /v1/orgs/{organization}/projects/{slug}":                                                                  "GetOrgProject",
+	"PATCH /v1/orgs/{organization}/projects/{slug}":                                                                "UpdateOrgProject",
+	"DELETE /v1/orgs/{organization}/projects/{slug}":                                                               "DeleteOrgProject",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments":                                                     "ListOrgProjectEnvironments",
+	"POST /v1/orgs/{organization}/projects/{slug}/environments":                                                    "CreateOrgProjectEnvironment",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}":                                       "GetOrgProjectEnvironment",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes":                               "ListOrgEnvironmentChanges",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes/{id}":                          "GetOrgEnvironmentChange",
+	"POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes/{id}/approve":                 "ApproveOrgEnvironmentChange",
+	"POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes/{id}/reject":                  "RejectOrgEnvironmentChange",
+	"GET /v1/projects/{slug}/environments/{environment}/changes":                                                   "ListEnvironmentChanges",
+	"GET /v1/projects/{slug}/environments/{environment}/changes/{id}":                                              "GetEnvironmentChange",
+	"POST /v1/projects/{slug}/environments/{environment}/changes/{id}/approve":                                     "ApproveEnvironmentChange",
+	"POST /v1/projects/{slug}/environments/{environment}/changes/{id}/reject":                                      "RejectEnvironmentChange",
+	"PATCH /v1/orgs/{organization}/projects/{slug}/environments/{environment}":                                     "UpdateOrgProjectEnvironment",
+	"DELETE /v1/orgs/{organization}/projects/{slug}/environments/{environment}":                                    "DeleteOrgProjectEnvironment",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/releases":                              "GetOrgProjectEnvironmentReleases",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/release-sets":                          "ListOrgProjectReleaseSets",
+	"POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/release-sets":                         "PublishOrgProjectReleaseSet",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/release-sets/active":                   "GetActiveOrgProjectReleaseSet",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/release-sets/{release}":                "GetOrgProjectReleaseSet",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/release-sets/activations":              "ListOrgProjectReleaseActivations",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/release-sets/activations/{activation}": "GetOrgProjectReleaseActivationDiff",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/state":                                 "GetOrgProjectEnvironmentState",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/diff":                                  "GetOrgProjectEnvironmentDiff",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/config":                                "GetOrgProjectEnvironmentConfig",
+	"PUT /v1/orgs/{organization}/projects/{slug}/environments/{environment}/config":                                "UpdateOrgProjectEnvironmentConfig",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/config/diff":                           "GetOrgProjectEnvironmentConfigDiff",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/config/versions":                       "ListOrgProjectEnvironmentConfigVersions",
+	"GET /v1/projects/{slug}/environments/{environment}/config/versions":                                           "ListProjectEnvironmentConfigVersions", // ADR-20261128195037 §1.6
+	"GET /v1/projects/{slug}/environments/{environment}/secrets":                                                   "ListProjectEnvironmentSecrets",
+	"PUT /v1/projects/{slug}/environments/{environment}/secrets/{key}":                                             "SetProjectEnvironmentSecret",
+	"POST /v1/projects/{slug}/environments/{environment}/secrets/{key}/rotate":                                     "RotateProjectEnvironmentSecret",
+	"DELETE /v1/projects/{slug}/environments/{environment}/secrets/{key}":                                          "DeleteProjectEnvironmentSecret",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotion-preview":                     "GetOrgProjectEnvironmentPromotionPreview",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/approvals/{approval}":                  "GetOrgProjectEnvironmentApprovalStatus",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}":                "GetOrgProjectEnvironmentPromotionStatus",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions":                            "ListOrgProjectEnvironmentPromotions",
+	"GET /v1/orgs/{organization}/projects/{slug}/delete-preview":                                                   "PreviewDeleteOrgProject",
+	"PUT /v1/orgs/{organization}/projects/{slug}/environments/{environment}/workloads/{workload}/routes":           "UpdateOrgProjectEnvironmentRoutes",
+	"POST /v1/orgs/{organization}/projects/scan":                                                                   "ScanOrgProject",
 	// Client.WithProjectOrganization sends these personal methods to the
 	// company forms.
 	"POST /v1/orgs/{organization}/projects/scan/source-ref":                                                            "ScanProjectSourceRef",
@@ -1682,6 +1743,7 @@ var methodRouteMap = map[string]string{
 	"POST /v1/deployments/{id}/approvals":                                "DecideReleaseApproval",
 	"POST /v1/deployments/{id}/release-outcome":                          "RecordReleaseOutcomeCheck",
 	"GET /v1/deployments/{id}/diff":                                      "GetReleaseDiff",
+	"GET /v1/deployments/{id}/diff/activations":                          "ListReleaseDiffActivations",
 	"GET /v1/deployments/{id}/timeline":                                  "GetReleaseTimeline",
 	"GET /v1/scheduled-releases":                                         "ListScheduledReleases",
 	"GET /v1/deployments/{id}/schedule":                                  "GetDeploymentSchedule",
@@ -1689,6 +1751,7 @@ var methodRouteMap = map[string]string{
 	"DELETE /v1/deployments/{id}/schedule":                               "CancelDeploymentSchedule",
 	"GET /v1/apps/{slug}/database-switches":                              "ListDatabaseSwitches",
 	"POST /v1/apps/{slug}/database-switches":                             "CreateDatabaseSwitch",
+	"GET /v1/apps/{slug}/database-switches/rollback-preview":             "PreviewRollbackDatabaseRestore",
 	"GET /v1/apps/{slug}/database-switches/migration":                    "ListMigrationDatabaseSwitches",
 	"POST /v1/apps/{slug}/database-switches/migration":                   "ActivateManagedPostgresMigration",
 	"GET /v1/apps/{slug}/database-switches/migration/{id}":               "GetMigrationDatabaseSwitch",
@@ -1791,6 +1854,8 @@ var methodRouteMap = map[string]string{
 	"GET /v1/projects/{slug}/environments/{environment}/release-sets":                                     "ListProjectReleaseSets",
 	"GET /v1/projects/{slug}/environments/{environment}/release-sets/active":                              "GetActiveProjectReleaseSet",
 	"GET /v1/projects/{slug}/environments/{environment}/release-sets/{release}":                           "GetProjectReleaseSet",
+	"GET /v1/projects/{slug}/environments/{environment}/release-sets/activations":                         "ListProjectReleaseActivations",
+	"GET /v1/projects/{slug}/environments/{environment}/release-sets/activations/{activation}":            "GetProjectReleaseActivationDiff",
 	"POST /v1/projects/{slug}/environments/{environment}/release-sets/verification-runs":                  "CreateProjectBindingVerificationRun",
 	"GET /v1/projects/{slug}/environments/{environment}/release-sets/verification-runs/{run}":             "GetProjectBindingVerificationRun",
 	"DELETE /v1/projects/{slug}/environments/{environment}/release-sets/verification-runs/{run}":          "CancelProjectBindingVerificationRun",
@@ -2081,16 +2146,19 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/mcp-task-compatibility":                                   "GetAppMCPTaskCompatibilityReport",
 	"PUT /v1/apps/{slug}/mcp-task-compatibility":                                   "PutAppMCPTaskCompatibilityReport",
 	"POST /v1/deployments/{id}/mcp-task-hold/retry":                                "RetryDeploymentMCPTaskHold",
-	"GET /v1/apps/{slug}/image-base":                                               "GetAppImageBase",         // literal hyphen; operationId getAppImageBase (ADR-20261127120000 amendment 1)
-	"GET /v1/apps/{slug}/edge-protection":                                          "GetAppEdgeProtection",    // literal hyphen, like env-diff; follows the spec operationId `getAppEdgeProtection`.
-	"GET /v1/apps/{slug}/env-diff":                                                 "GetAppEnvDiff",           // ADR-117 PR-C: env vars + secrets × scopes matrix; matches operationId `getAppEnvDiff` (auto-derivation would produce `GetAppsSlugEnv-diff` because of the literal hyphen in the path segment — the explicit map drops the slug placeholder + the hyphen for Go SDK hygiene, mirroring the `GetAppMetrics` / `GetAppSLO` / `GetAppDataUpstream` precedent above)
-	"GET /v1/apps/{slug}/openapi":                                                  "GetAppOpenAPI",           // issue #975 item #2 / ADR-126 — imported or auto-generated OpenAPI doc per app
-	"POST /v1/apps/{slug}/openapi":                                                 "ImportAppOpenAPI",        // manual upload (item #2 D2/D6); persists via UpsertAppOpenAPIDoc
-	"DELETE /v1/apps/{slug}/openapi":                                               "DeleteAppOpenAPI",        // idempotent wipe of the imported doc (item #2 D5 emits pg_notify)
-	"POST /v1/apps/{slug}/openapi/dry-run":                                         "DryRunAppOpenAPI",        // read-only edge-rule suggestions (item #2 D3)
-	"GET /v1/apps/{slug}/openapi/preview":                                          "PreviewAppOpenAPIPolicy", // read-only declared-vs-observed route-policy preview (roadmap item 11)
-	"POST /v1/apps/{slug}/openapi/apply":                                           "ApplyAppOpenAPIPolicy",   // explicit plan/confirm policy apply
-	"GET /v1/apps/{slug}/openapi/diff":                                             "DiffAppOpenAPIContract",  // ADR-121 production contract gate preview
+	"GET /v1/apps/{slug}/image-base":                                               "GetAppImageBase",              // literal hyphen; operationId getAppImageBase (ADR-20261127120000 amendment 1)
+	"GET /v1/apps/{slug}/edge-rules/waf-emergency":                                 "GetEdgeWAFEmergency",          // literal hyphens; ADR-20261202210153
+	"PUT /v1/apps/{slug}/edge-rules/waf-emergency/{rule}/exclusion":                "SetEdgeWAFEmergencyExclusion", // exclude=true
+	"DELETE /v1/apps/{slug}/edge-rules/waf-emergency/{rule}/exclusion":             "SetEdgeWAFEmergencyExclusion", // exclude=false
+	"GET /v1/apps/{slug}/edge-protection":                                          "GetAppEdgeProtection",         // literal hyphen, like env-diff; follows the spec operationId `getAppEdgeProtection`.
+	"GET /v1/apps/{slug}/env-diff":                                                 "GetAppEnvDiff",                // ADR-117 PR-C: env vars + secrets × scopes matrix; matches operationId `getAppEnvDiff` (auto-derivation would produce `GetAppsSlugEnv-diff` because of the literal hyphen in the path segment — the explicit map drops the slug placeholder + the hyphen for Go SDK hygiene, mirroring the `GetAppMetrics` / `GetAppSLO` / `GetAppDataUpstream` precedent above)
+	"GET /v1/apps/{slug}/openapi":                                                  "GetAppOpenAPI",                // issue #975 item #2 / ADR-126 — imported or auto-generated OpenAPI doc per app
+	"POST /v1/apps/{slug}/openapi":                                                 "ImportAppOpenAPI",             // manual upload (item #2 D2/D6); persists via UpsertAppOpenAPIDoc
+	"DELETE /v1/apps/{slug}/openapi":                                               "DeleteAppOpenAPI",             // idempotent wipe of the imported doc (item #2 D5 emits pg_notify)
+	"POST /v1/apps/{slug}/openapi/dry-run":                                         "DryRunAppOpenAPI",             // read-only edge-rule suggestions (item #2 D3)
+	"GET /v1/apps/{slug}/openapi/preview":                                          "PreviewAppOpenAPIPolicy",      // read-only declared-vs-observed route-policy preview (roadmap item 11)
+	"POST /v1/apps/{slug}/openapi/apply":                                           "ApplyAppOpenAPIPolicy",        // explicit plan/confirm policy apply
+	"GET /v1/apps/{slug}/openapi/diff":                                             "DiffAppOpenAPIContract",       // ADR-121 production contract gate preview
 	"GET /v1/apps/{slug}/github":                                                   "GetGitHubConnection",
 	"GET /v1/preview/{slug}/environment":                                           "GetPreviewEnvironmentStatus", // full recorded PR workload set, not one app's latest deployment
 	"GET /v1/apps/{slug}/github/deployment-policy":                                 "GetGitHubDeploymentPolicy",
@@ -2370,7 +2438,16 @@ var methodRouteMap = map[string]string{
 	"DELETE /v1/edge-rules/{id}":      "DeleteEdgeRule",
 
 	"POST /v1/apps/{slug}/edge-rules/{id}/cache-check":                            "CheckEdgeRuleCache",
+	"POST /v1/apps/{slug}/edge-rules/{id}/cache-inspect":                          "InspectEdgeRuleCache",
+	"GET /v1/apps/{slug}/cache-saved-checks":                                      "ListCacheSavedChecks",
+	"POST /v1/apps/{slug}/cache-saved-checks":                                     "CreateCacheSavedCheck",
+	"POST /v1/apps/{slug}/cache-saved-checks/{check_id}/run":                      "RunCacheSavedCheck",
+	"PATCH /v1/apps/{slug}/cache-saved-checks/{check_id}":                         "SetCacheSavedCheckVersion",
+	"DELETE /v1/apps/{slug}/cache-saved-checks/{check_id}":                        "DeleteCacheSavedCheck",
 	"POST /v1/apps/{slug}/edge-rules/{id}/cache-refresh":                          "CreateCacheRefresh",
+	"POST /v1/apps/{slug}/edge-rules/{id}/cache-refresh/{receipt_id}/recheck":     "RecheckCacheRefresh",
+	"POST /v1/apps/{slug}/edge-rules/{id}/cache-refresh/{receipt_id}/recheck-all": "RecheckAllCacheRefreshRoutes",
+	"POST /v1/apps/{slug}/edge-rules/{id}/cache-refresh/{receipt_id}/save-check":  "SaveCacheRefreshCheck",
 	"GET /v1/apps/{slug}/edge-rules/{id}/cache-refresh":                           "GetCacheRefresh",
 	"GET /v1/apps/{slug}/cache-refresh-plan":                                      "GetCacheDeployPlan",
 	"PUT /v1/apps/{slug}/cache-refresh-plan":                                      "SetCacheDeployPlan",
@@ -2420,6 +2497,10 @@ var methodRouteMap = map[string]string{
 	"POST /v1/apps/{slug}/data-api/mcp/read":                                              "DataAPIMCP", // route picks read/write/delete
 	"POST /v1/apps/{slug}/data-api/mcp/write":                                             "DataAPIMCP",
 	"POST /v1/apps/{slug}/data-api/mcp/delete":                                            "DataAPIMCP",
+	"GET /v1/apps/{slug}/data-api/mcp/agents":                                             "DataAPIMCPAgents", // ADR-20261205134954 agent scopes
+	"PUT /v1/apps/{slug}/data-api/mcp/agents/{name}":                                      "PutDataAPIMCPAgent",
+	"DELETE /v1/apps/{slug}/data-api/mcp/agents/{name}":                                   "DeleteDataAPIMCPAgent",
+	"PUT /v1/apps/{slug}/data-api/mcp/agents-mode":                                        "SetDataAPIMCPAgentsMode",
 	"POST /v1/apps/{slug}/webhooks/{id}/rotate-secret":                                    "RotateAppWebhookSecret",
 	"GET /v1/apps/{slug}/webhooks/{id}/deliveries":                                        "ListAppWebhookDeliveries",
 	"POST /v1/apps/{slug}/webhooks/{id}/deliveries/{did}/retry":                           "RetryAppWebhookDelivery",
@@ -2822,6 +2903,37 @@ var methodRouteMap = map[string]string{
 
 	// ADR-645: historical subscription replay is a metadata-only preview.
 	"GET /v1/apps/{slug}/event-subscriptions/{subscriptionID}/replay-preview": "PreviewEventReplay",
+	"POST /v1/apps/{slug}/event-subscriptions/impact-preview":                 "PreviewEventRoutingImpact",
+	"GET /v1/deployments/{id}/event-recovery":                                 "PreviewReleaseEventRecovery",
+	"GET /v1/deployments/{id}/event-handler-check":                            "GetReleaseEventHandlerCheck",
+	"POST /v1/deployments/{id}/event-handler-check":                           "StartReleaseEventHandlerCheck",
+	"POST /v1/deployments/{id}/event-recovery":                                "ApplyReleaseEventRecovery",
+	"GET /v1/deployments/{id}/event-recovery/executions":                      "PreviewReleaseEventExecutionRecovery",
+	"POST /v1/deployments/{id}/event-recovery/executions":                     "ApplyReleaseEventExecutionRecovery",
+	"GET /v1/deployments/{id}/event-recovery/executions/{jobID}/items":        "ListReleaseEventExecutionRecoveryItems",
+
+	// Release event-routing incidents use the explicit operation names in the Go SDK.
+	"GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/impact":                                                                     "GetReleaseEventRoutingImpact",
+	"GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery":                                                                   "PreviewReleaseEventRoutingRecovery",
+	"GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/receipt":                                                           "RecheckReleaseEventRoutingReceipt",
+	"GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/receipt-watches/{watch_id}/review":                                 "ReviewReleaseEventRoutingReceiptWatch",
+	"GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches":                                                     "ListReleaseEventRoutingRetryBatches",
+	"GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}":                                          "GetReleaseEventRoutingRetryBatch",
+	"GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers":                           "ListReleaseEventRoutingHandlerRetrySelections",
+	"GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers/{selection_id}":            "GetReleaseEventRoutingHandlerRetrySelection",
+	"GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers/{selection_id}/follow-up":  "PreviewReleaseEventRoutingHandlerFollowup",
+	"GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-handlers":                                                    "ListReleaseEventRoutingIncidentHandlerRetrySelections",
+	"GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/status":                                                            "GetReleaseEventRoutingRecoveryStatus",
+	"POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery":                                                                  "ApplyReleaseEventRoutingRecovery",
+	"POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/receipt-watches":                                                  "StartReleaseEventRoutingReceiptWatch",
+	"POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry":                                                            "RetryReleaseEventRoutingRecoveryItem",
+	"POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches":                                                    "CreateReleaseEventRoutingRetryBatch",
+	"POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/cancel":                                  "CancelReleaseEventRoutingRetryBatch",
+	"POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handler":                           "RetryReleaseEventRoutingBatchHandler",
+	"POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers":                          "CreateReleaseEventRoutingHandlerRetrySelection",
+	"POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers/{selection_id}/cancel":    "CancelReleaseEventRoutingHandlerRetrySelection",
+	"POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers/{selection_id}/follow-up": "CreateReleaseEventRoutingHandlerFollowup",
+
 	// ADR-639: historical subscription replay is a bounded durable backfill.
 	"POST /v1/apps/{slug}/event-subscriptions/{subscriptionID}/replays": "CreateEventReplayBackfill",
 	"GET /v1/event-replays/{jobID}":                                     "GetEventReplayBackfill",
@@ -3127,6 +3239,8 @@ var methodRouteMap = map[string]string{
 	// — drop the slug placeholder from the verb.
 	"GET /v1/apps/{slug}/debug/requests":                   "ListAppDebugRequests",
 	"GET /v1/apps/{slug}/debug/requests/export":            "ExportAppDebugRequests",
+	"GET /v1/apps/{slug}/debug/requests/route-discovery":   "GetAppDebugRouteDiscovery",
+	"GET /v1/apps/{slug}/debug/requests/route-recovery":    "GetAppDebugRouteRecovery",
 	"GET /v1/apps/{slug}/debug/requests/{req_id}":          "GetAppDebugRequest",
 	"GET /v1/apps/{slug}/debug/requests/{req_id}/evidence": "GetAppDebugRequestEvidence",
 	"GET /v1/apps/{slug}/debug/coverage":                   "GetAppDebugCoverage",
@@ -3145,6 +3259,10 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/debug/regressions":               "ListAppDebugRegressions",
 	"POST /v1/apps/{slug}/debug/compare":                  "CompareAppDebugDeployments",
 	"POST /v1/apps/{slug}/debug/requests/{req_id}/replay": "ReplayAppDebugRequest",
+
+	"GET /v1/apps/{slug}/release-performance-snapshots":      "ListAppReleasePerformanceSnapshots",
+	"GET /v1/apps/{slug}/release-performance-snapshots/{id}": "GetAppReleasePerformanceSnapshot",
+	"POST /v1/apps/{slug}/release-performance-snapshots":     "SaveAppReleasePerformanceSnapshot",
 
 	// Issue #393 — account-scoped list endpoints. Distinct from the
 	// per-app counterparts (ListInstances / ListSecrets / GetAppMetrics)
@@ -3171,7 +3289,15 @@ var methodRouteMap = map[string]string{
 	// (Swagger-style); the SDK names it GetAppRoutes to match the
 	// sibling per-app family (GetAppMetrics, GetAppSLO, GetApp,
 	// ListApps) — drop the slug placeholder from the verb.
-	"GET /v1/apps/{slug}/routes": "GetAppRoutes",
+	"GET /v1/apps/{slug}/routes":                               "GetAppRoutes",
+	"GET /v1/apps/{slug}/routes/traffic":                       "GetAppRouteTraffic",
+	"GET /v1/apps/{slug}/routes/releases":                      "GetAppRouteReleases",
+	"POST /v1/apps/{slug}/routes/verdicts":                     "SaveAppRouteReleaseVerdict",
+	"GET /v1/apps/{slug}/deployments/{id}/route-verdicts":      "ListAppRouteReleaseVerdicts",
+	"GET /v1/apps/{slug}/deployments/{id}/route-review":        "GetAppRouteReleaseReview",
+	"POST /v1/apps/{slug}/deployments/{id}/route-review":       "SaveAppRouteReleaseReview",
+	"GET /v1/apps/{slug}/deployments/{id}/route-reviews":       "ListAppRouteReleaseReviews",
+	"GET /v1/apps/{slug}/deployments/{id}/route-review-window": "GetAppRouteReleaseReviewWindow",
 	// ADR-270: the hyphenated endpoint needs an explicit legal Go method name.
 	"GET /v1/apps/{slug}/discovered-routes": "GetAppsSlugDiscoveredRoutes",
 
@@ -3248,6 +3374,10 @@ var methodRouteMap = map[string]string{
 	"GET /v1/jobs/{name}/registry-credentials":    "ListJobRegistryCredentials",
 	"PUT /v1/jobs/{name}/registry-credentials":    "SetJobRegistryCredential",
 	"DELETE /v1/jobs/{name}/registry-credentials": "DeleteJobRegistryCredential",
+	// Per-project credentials for Compose image services (ADR-20261205140000).
+	"GET /v1/projects/{slug}/registry-credentials":    "ListProjectRegistryCredentials",
+	"PUT /v1/projects/{slug}/registry-credentials":    "SetProjectRegistryCredential",
+	"DELETE /v1/projects/{slug}/registry-credentials": "DeleteProjectRegistryCredential",
 
 	// Issue #190 / IAM-6 / ADR-061 PR 5 — /v1/orgs/{slug}/... customer
 	// surface. The auto-derivation would produce names with the
@@ -3272,6 +3402,9 @@ var methodRouteMap = map[string]string{
 	"PATCH /v1/orgs/{slug}/members/{user_id}":    "ChangeOrgMemberRole",
 	"DELETE /v1/orgs/{slug}/members/{user_id}":   "RemoveOrgMember",
 	"POST /v1/orgs/{slug}/transfer_ownership":    "TransferOrgOwnership",
+	"POST /v1/orgs/{slug}/moves":                 "MoveIntoOrg",
+	"POST /v1/orgs/{slug}/owners":                "AddOrgOwner",
+	"POST /v1/orgs/{slug}/convert":               "ConvertOrgToPersonal",
 	"GET /v1/orgs/{slug}/security-policy":        "GetOrgSecurityPolicy", // literal hyphen; follows operationId getOrgSecurityPolicy (ADR-20261114170352)
 	"PUT /v1/orgs/{slug}/security-policy":        "PutOrgSecurityPolicy", // follows operationId putOrgSecurityPolicy
 	"GET /v1/invitations/{token}":                "PeekInvitation",
@@ -3423,6 +3556,11 @@ var methodRouteMap = map[string]string{
 	"POST /v1/apps/{slug}/run-artifact-deliveries/{route}":                         "DeliverRunArtifact",
 	"GET /v1/apps/{slug}/run-artifact-deliveries/{route}/{delivery}":               "GetRunArtifactDelivery",
 	"POST /v1/apps/{slug}/run-artifact-deliveries/{route}/{delivery}/download-url": "SignRunArtifactDelivery",
+
+	// Literal hyphen; follows operationIds issueDevPostgresLocalLogin and
+	// revokeDevPostgresLocalLogin (ADR-20261203140817).
+	"POST /v1/dev/sessions/{project}/postgres/local-logins":        "IssueDevPostgresLocalLogin",
+	"DELETE /v1/dev/sessions/{project}/postgres/local-logins/{id}": "RevokeDevPostgresLocalLogin",
 }
 
 func main() {
@@ -3482,6 +3620,7 @@ func (r *reportT) print() {
 // Convenience aliases share a route with its checked path-shaped method.
 // An alias is accounted for only while that route still exists in the spec.
 var methodAliasRoutes = map[string]string{
+	"DeleteSecretGroupValuePurgingHistory": "DELETE /v1/secret-groups/{name}/values/{key}",
 	"ResumeProjectRollback":                "POST /v1/projects/{slug}/rollbacks/{operation}/resume",
 	"StreamExecutionPipeline":              "GET /v1/execution-pipelines/{id}/events",
 	"WatchExecutionPipeline":               "GET /v1/execution-pipelines/{id}/events",

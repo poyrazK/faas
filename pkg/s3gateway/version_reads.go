@@ -101,7 +101,7 @@ func (h *Handler) prepareGatewayRead(r *http.Request, req requestContext, key, n
 	for name, value := range signed.Headers {
 		upstream.Header.Set(name, value)
 	}
-	if req.readPartNumber != 0 || req.credential.URL != nil && (req.credential.URL.Request.ChecksumMode != "" || req.credential.URL.Request.PartResumeRange != nil) {
+	if u := req.credential.URL; req.readPartNumber != 0 || u != nil && (u.Request.ChecksumMode != "" || u.Request.PartResumeRange != nil || u.JobArtifact != nil) {
 		// Preserve the provider's wire bytes and disable automatic transport decoding.
 		upstream.Header.Set("Accept-Encoding", "identity")
 	}

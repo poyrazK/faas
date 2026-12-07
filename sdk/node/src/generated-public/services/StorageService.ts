@@ -34,6 +34,8 @@ import type { ObjectSignRequest } from '../models/ObjectSignRequest.js';
 import type { ObjectStorageComputeBinding } from '../models/ObjectStorageComputeBinding.js';
 import type { ObjectStorageComputeBindingList } from '../models/ObjectStorageComputeBindingList.js';
 import type { ObjectStorageUsageResponse } from '../models/ObjectStorageUsageResponse.js';
+import type { ObjectSyncHeadBatch } from '../models/ObjectSyncHeadBatch.js';
+import type { ObjectSyncHeadBatchRequest } from '../models/ObjectSyncHeadBatchRequest.js';
 import type { ObjectTaggingRequest } from '../models/ObjectTaggingRequest.js';
 import type { ObjectTaggingResult } from '../models/ObjectTaggingResult.js';
 import type { ObjectUploadRoute } from '../models/ObjectUploadRoute.js';
@@ -1134,6 +1136,39 @@ export class StorageService {
         'bucket': bucket,
         'reconciliation': reconciliation,
       },
+    });
+  }
+  /**
+   * Read object metadata for restore preflight
+   * Reads the current object or exact immutable version for each selector in order. Requires the bucket read grant. Each provider HEAD is metered. Branch overlay buckets use the signed gateway HEAD path.
+   * @returns ObjectSyncHeadBatch Ordered revision metadata and per-object outcomes
+   * @returns Problem The batch was invalid, unavailable, or denied
+   * @throws ApiError
+   */
+  public static batchBucketObjectSyncHead({
+    slug,
+    bucket,
+    requestBody,
+  }: {
+    /**
+     * App authorizing the object read.
+     */
+    slug: string,
+    /**
+     * Bucket containing the objects.
+     */
+    bucket: string,
+    requestBody: ObjectSyncHeadBatchRequest,
+  }): CancelablePromise<ObjectSyncHeadBatch | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/buckets/{bucket}/objects/sync-head',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
     });
   }
   /**

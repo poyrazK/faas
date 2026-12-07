@@ -47,3 +47,22 @@ func TestSandboxSessionEnv(t *testing.T) {
 		t.Fatalf("a bad name: %v", err)
 	}
 }
+
+func TestSandboxCLIPathIsAFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{name: "default", want: sandboxDefaultPATH + ":" + sandboxCLIBinDir},
+		{name: "custom", env: map[string]string{"PATH": "/workspace/bin:/usr/bin"}, want: "/workspace/bin:/usr/bin:" + sandboxCLIBinDir},
+		{name: "empty", env: map[string]string{"PATH": ""}, want: sandboxCLIBinDir},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := sandboxEnv("/home/app", "app", false, tc.env)
+			if !slices.Contains(env, "PATH="+tc.want) {
+				t.Fatalf("sandbox PATH differs from %q", tc.want)
+			}
+		})
+	}
+}

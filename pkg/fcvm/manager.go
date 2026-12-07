@@ -4145,10 +4145,13 @@ type WakeRequest struct {
 	// sandboxVolume is a persistent sandbox session's workspace volume
 	// (ADR-20261122132055 §4), a host path WakeSandbox sets.
 	sandboxVolume string
-	// sandboxSessionCapture marks Snapshot as a persistent session's own
-	// pause capture (SandboxWakeRequest.SessionCapture); its restore tracks
-	// dirty pages for diff captures (ADR-20261122132055).
-	sandboxSessionCapture bool
+	// sandboxLayerBytes is an ephemeral sandbox session's drive1 size, its
+	// plan's workspace (WakeSandbox sets it).
+	sandboxLayerBytes int64
+	// sandboxTrackDirty marks a sandbox session restored from a snapshot,
+	// its own capture or a warm one; its restore tracks dirty pages for
+	// diff captures (ADR-20261122132055, ADR-20261124075005 amendment 6).
+	sandboxTrackDirty bool
 	// agentRunWaitPauseAfter is the run's model-wait pause delay, accepted
 	// only with agentRunOnly (ADR-20261027090012).
 	agentRunWaitPauseAfter time.Duration
@@ -4165,6 +4168,10 @@ type WakeRequest struct {
 	// boots so no name escapes it.
 	sandboxEgressAllow []string
 	sandboxEgressDeny  []string
+	// sandboxEgressProxy is a web session's opened customer proxy URL,
+	// registered with the agent egress gateway's proxy
+	// (ADR-20261202083459 §1).
+	sandboxEgressProxy string
 	// sandboxManifest marks a session booted from an image: LayerKey is
 	// a full-rootfs job image, and vmmd stages sandbox.json on its private
 	// drive1 before boot (Lease.SandboxManifest). It holds that file.
@@ -4776,6 +4783,19 @@ func (m *Manager) ColdBoot(ctx context.Context, req ColdBootRequest) (*Instance,
 	})
 }
 
+// jobKernelKey resolves the kernel a job VM boots. schedd names the
+// version-only key storagekey.Kernel(fcVersion); this node may boot a
+// content-addressed key instead (ADR-20261112030000 amendment 1), and a job
+// must boot the same kernel as the node's app VMs, so that alias maps to the
+// node's own key. Any other key (a test fixture, an operator pin) is kept.
+func (m *Manager) jobKernelKey(requested string) string {
+	if requested != "" && m.paths.Kernel != "" && m.fcVersion != "" &&
+		requested == storagekey.Kernel(m.fcVersion) {
+		return m.paths.Kernel
+	}
+	return requested
+}
+
 // BootJob (issue #1184 Workstream A / ADR-099) is the
 // job-task sibling of ColdBoot. Allocates a slot, plumbs the
 // netns, runs the vmmd-side cold-boot path (BootColdBootForJob +
@@ -4930,7 +4950,7 @@ func (m *Manager) BootJob(ctx context.Context, req JobBootRequest) (_ *Instance,
 	// manifest write; the manager just brokers the lease + netns
 	// and stamps the live record.
 	spec := JobColdBootSpec{
-		KernelKey:      req.KernelKey,
+		KernelKey:      m.jobKernelKey(req.KernelKey),
 		BaseKey:        req.BaseKey,
 		ImageRef:       req.ImageRef,
 		Command:        req.Command,
@@ -5290,6 +5310,9 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	// lifetime.
 	lease.Plan = req.Plan
 	lease.AccountID = req.AccountID
+	if req.sandboxID != "" {
+		lease.sandboxCLI = newSandboxCLIIdentity(req.sandboxID)
+	}
 	lease.Networkless = req.networkless()
 	lease.AgentSized = req.sandboxNetwork != ""
 	lease.SandboxManifest = req.sandboxManifest
@@ -6312,16 +6335,17 @@ func (m *Manager) bringUp(ctx context.Context, lease Lease, nc netns.Config, req
 			// path. Non-empty → Restore stages one extra drive
 			// per entry (read-only for sidecars, read-write for
 			// the main workload's drive1). Additive per ADR-016.
-			Workloads:             buildWorkloadsForRestore(req),
-			SecretsEnvJSON:        req.preparedSecretsEnvJSON,
-			APIEnvJSON:            req.preparedAPIEnvJSON,
-			ServiceDiscoveryIP:    serviceDiscoveryIP,
-			Networkless:           req.networkless(),
-			KeepPaused:            req.KeepPaused,
-			AgentInput:            req.agentRunOnly,
-			InputKey:              req.agentRunInputKey,
-			SandboxVolume:         req.sandboxVolume,
-			sandboxSessionCapture: req.sandboxSessionCapture,
+			Workloads:          buildWorkloadsForRestore(req),
+			SecretsEnvJSON:     req.preparedSecretsEnvJSON,
+			APIEnvJSON:         req.preparedAPIEnvJSON,
+			ServiceDiscoveryIP: serviceDiscoveryIP,
+			Networkless:        req.networkless(),
+			KeepPaused:         req.KeepPaused,
+			AgentInput:         req.agentRunOnly,
+			InputKey:           req.agentRunInputKey,
+			SandboxVolume:      req.sandboxVolume,
+			SandboxLayerBytes:  req.sandboxLayerBytes,
+			sandboxTrackDirty:  req.sandboxTrackDirty,
 		}
 		if timings != nil {
 			// ADR-192: hand the pre-restore Manager phases to the VMM so
@@ -6360,6 +6384,13 @@ func (m *Manager) bringUp(ctx context.Context, lease Lease, nc netns.Config, req
 			if errors.Is(rErr, errWakeNetwork) {
 				// The overlapped wake network failed; a cold boot would
 				// need the same namespace (wake_network.go).
+				return WakeRestore, rErr
+			}
+			if errors.Is(rErr, ErrSandboxDiskLow) {
+				// The node is below its sandbox free-disk floor: a cold boot
+				// would stage the same drive and be refused again. The
+				// snapshot is fine, so this is no restore failure; schedd
+				// takes the capacity refusal elsewhere.
 				return WakeRestore, rErr
 			}
 			// Fall back to cold boot into the same netns; kill any half-restored VM.
@@ -6690,6 +6721,14 @@ func (m *Manager) baseScanVerdict(baseKey, scanKey string, scan baseScanSidecar,
 		return "incomplete", api.NewProblem(http.StatusServiceUnavailable, api.CodeScanCritical,
 			"scan sidecar incomplete",
 			fmt.Sprintf("scan sidecar at %q has no fix-available CRITICAL total; refusing to boot (issue #299)", scanKey))
+	}
+	if n > 0 && strings.HasPrefix(baseKey, storagekey.UpstreamBaseKeyPrefix) {
+		// ADR-20261205152258: an upstream base is a public image the customer
+		// built on, not a Gregale base. Its findings (and a failed scan) are
+		// the customer's image's, which boot unrefused when the same bytes sit
+		// in a full rootfs; the per-deploy scan reports them. The sidecar must
+		// still exist and be complete, so an unscanned base never boots.
+		return "", nil
 	}
 	if n >= wire.BaseScanFailedCount {
 		// imaged's placeholder for a scan that failed, not findings (#5709:

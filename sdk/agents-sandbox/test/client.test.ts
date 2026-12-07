@@ -11,9 +11,10 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { test } from 'node:test';
 import { run } from '@openai/agents-core';
-import { Manifest, SandboxAgent, SandboxUnsupportedFeatureError, shell } from '@openai/agents-core/sandbox';
+import { Manifest, SandboxAgent, SandboxError, SandboxUnsupportedFeatureError, shell } from '@openai/agents-core/sandbox';
 import { ScriptedModel, assistantMessage, functionCall } from '@openai/agents-core/testing';
-import { GregaleSandboxClient } from '../src/index.js';
+import { GregaleSandboxClient, type GregaleBrowserDialog } from '../src/index.js';
+import { splitTcpAddress } from '../src/session.js';
 import { triagePullRequest } from '../examples/pr-triage.js';
 
 const API = 'https://api.gregale.test';
@@ -36,6 +37,24 @@ class FakeGregale {
   batch?: Record<string, unknown>;
   refuseBatch = false;
   ports: Record<string, unknown>[] = [];
+  portReads: number[] = [];
+  portView(port: number) {
+    const visibility = this.exposed.get(port);
+    const address = this.tcp.get(port);
+    return {
+      port,
+      visibility,
+      url: `https://${port}-${ID}.preview.test`,
+      created_at: '2026-11-05T00:00:00Z',
+      ...(visibility === 'private' ? { preview_token: 'sbxp1.secret', preview_token_expires_at: '2026-11-05T01:00:00Z' } : {}),
+      ...(address ? { tcp_public_port: Number(address.slice(address.lastIndexOf(':') + 1)), tcp_address: address } : {}),
+    };
+  }
+  tcp = new Map<number, string>();
+  tcpAnswer: string | undefined;
+  /** An apid of the previous release: it ignores tcp. */
+  ignoreTcp = false;
+  exposed = new Map<number, string>();
   fileLinks: Record<string, unknown>[] = [];
   deleted = 0;
   background = new Map<string, { out: string; polls: number; finishAfter: number }>();
@@ -43,9 +62,12 @@ class FakeGregale {
   browserUp = false;
   actions: Record<string, unknown>[] = [];
   actionReads = 0;
+  actionResults = new Map<number, Record<string, unknown>>();
   lives: Record<string, unknown>[] = [];
   profileSaves = 0;
   profilesDeleted: string[] = [];
+  desktopProfilesDeleted: string[] = [];
+  desktopProfileSaves = 0;
   recordingListBefore: string | null = null;
   recordingsDeleted = 0;
 
@@ -98,17 +120,25 @@ class FakeGregale {
     if (control && method === 'POST' && path === `${base}/ports`) {
       const req = JSON.parse(text);
       this.ports.push(req);
-      return json(201, {
-        port: req.port,
-        visibility: req.visibility,
-        url: `https://${req.port}-${ID}.preview.test`,
-        created_at: '2026-11-05T00:00:00Z',
-        ...(req.visibility === 'private' ? { preview_token: 'sbxp1.secret', preview_token_expires_at: '2026-11-05T01:00:00Z' } : {}),
-      });
+      this.exposed.set(req.port, req.visibility);
+      if (req.tcp === true && !this.ignoreTcp) this.tcp.set(req.port, this.tcpAnswer ?? `tcp.test:${50000 + req.port}`);
+      if (req.tcp === false && !this.ignoreTcp) this.tcp.delete(req.port);
+      return json(201, this.portView(req.port));
+    }
+    const portRead = control && method === 'GET' ? new RegExp(`^${base}/ports/(\\d+)$`).exec(path) : null;
+    if (portRead) {
+      const port = Number(portRead[1]);
+      this.portReads.push(port);
+      if (!this.exposed.has(port)) return json(404, { code: 'sandbox_not_found', status: 404 });
+      return json(200, this.portView(port));
     }
     if (control && method === 'POST' && path === `${base}/actions`) {
       this.actions.push(JSON.parse(text));
       return json(202, { sandbox_id: ID, seq: this.actions.length, kind: 'click', state: 'pending', result_url: `${base}/actions/1` });
+    }
+    const actionSeq = Number(path.startsWith(`${base}/actions/`) ? path.slice(`${base}/actions/`.length) : NaN);
+    if (control && method === 'GET' && this.actionResults.has(actionSeq)) {
+      return json(200, { sandbox_id: ID, seq: actionSeq, state: 'done', kind: 'network', ...this.actionResults.get(actionSeq) });
     }
     if (control && method === 'GET' && path === `${base}/actions/1`) {
       // The first read's wait runs out with the action still running.
@@ -120,6 +150,13 @@ class FakeGregale {
     if (control && method === 'POST' && path === `${base}/live`) {
       this.lives.push(JSON.parse(text));
       return json(201, { url: `https://9223-${ID}.preview.test/?t=sbxp1.live`, mode: JSON.parse(text).control ? 'control' : 'view', expires_at: '2026-11-05T01:00:00Z' });
+    }
+    if (control && method === 'GET' && path === '/v1/desktop-profiles') {
+      return json(200, { items: [{ name: 'home', bytes: 4096, generation: 1, created_at: 'c', updated_at: 'u', last_used_at: 'l' }] });
+    }
+    if (control && method === 'DELETE' && path.startsWith('/v1/desktop-profiles/')) {
+      this.desktopProfilesDeleted.push(decodeURIComponent(path.slice('/v1/desktop-profiles/'.length)));
+      return new Response(null, { status: 204 });
     }
     if (control && method === 'GET' && path === '/v1/browser-profiles') {
       return json(200, {
@@ -195,6 +232,9 @@ class FakeGregale {
       case 'POST /browser-profile:save':
         this.profileSaves++;
         return json(200, { bytes: 2048, sha256: 'cd' });
+      case 'POST /desktop-profile:save':
+        this.desktopProfileSaves++;
+        return json(200, { bytes: 4096, sha256: 'ef' });
       case 'POST /workspace:hydrate':
         this.hydrated.push(new Uint8Array(body as Uint8Array));
         return json(200, { bytes: 1, entries: 1 });
@@ -264,6 +304,33 @@ test('create waits for the VM and materializes the manifest', async () => {
   const session = await client.create({ manifest, options: { network: 'web', labels: { team: 'triage' } } });
   assert.equal(fake.state, 'ready');
   assert.deepEqual(fake.created, { preset: 'codex', network: { mode: 'web' }, labels: { team: 'triage' } });
+  // adr: 20261202083459 §1 — an egress proxy implies web.
+  await client.create({ manifest: new Manifest({ entries: {} }), options: { egressProxy: 'office' } });
+  assert.deepEqual(fake.created, { preset: 'codex', network: { mode: 'web', egress_proxy: 'office' } });
+  await assert.rejects(client.create({ manifest: new Manifest({ entries: {} }), options: { network: 'none', egressProxy: 'office' } }), TypeError);
+  // adr: 20261203195815 §2, §4 — an organization's profile and an action cap.
+  await client.create({
+    manifest: new Manifest({ entries: {} }),
+    options: {
+      network: 'web', browser: true, browserProfile: { name: 'crm', org: 'acme' }, maxActions: 40,
+      // adr: 20261204171327 §1 — the session's locale, timezone and location.
+      locale: 'de-DE', timezone: 'Europe/Berlin', geolocation: { latitude: 52.52, longitude: 13.405, accuracy: 50 },
+      // adr: 20261205144118 §1 — the device the browser renders as.
+      device: 'iphone-15', userAgent: 'UA/{chrome}',
+    },
+  });
+  assert.deepEqual(fake.created, {
+    preset: 'codex',
+    network: { mode: 'web' },
+    browser: true,
+    browser_profile: { name: 'crm', org: 'acme' },
+    max_actions: 40,
+    locale: 'de-DE',
+    timezone: 'Europe/Berlin',
+    geolocation: { latitude: 52.52, longitude: 13.405, accuracy: 50 },
+    device: 'iphone-15',
+    user_agent: 'UA/{chrome}',
+  });
   assert.equal(fake.hydrated.length, 1);
   const archive = new TextDecoder('latin1').decode(gunzipSync(fake.hydrated[0]!));
   for (const name of ['README.md', 'hello', 'docs/', 'docs/notes.txt', 'local notes']) assert.ok(archive.includes(name), name);
@@ -425,6 +492,62 @@ test('ports carry their token outside the session state', async () => {
   assert.ok(!serialized.includes('secret') && !serialized.includes('sbx-'));
 });
 
+// adr: 20261027090013 item 17 — a public TCP port is asked for on the
+// ports route and answered as host and port; giving it up sends tcp: false.
+test('public TCP ports', async () => {
+  const { fake, client } = setup();
+  const session = await client.create();
+  const tcp = await session.exposeTcpPort(5432);
+  assert.deepEqual(tcp, { port: 5432, host: 'tcp.test', publicPort: 55432, address: 'tcp.test:55432' });
+  // Exposing the preview again leaves the TCP port alone: no tcp field.
+  await session.resolveExposedPort(5432);
+  await session.releaseTcpPort(5432);
+  assert.deepEqual(fake.ports, [
+    { port: 5432, visibility: 'private', tcp: true },
+    { port: 5432, visibility: 'private' },
+    { port: 5432, visibility: 'private', tcp: false },
+  ]);
+  assert.deepEqual(fake.portReads, [5432]);
+  fake.tcpAnswer = '[2001:db8::1]:50001';
+  assert.deepEqual(await session.exposeTcpPort(6379), { port: 6379, host: '2001:db8::1', publicPort: 50001, address: '[2001:db8::1]:50001' });
+});
+
+test('releasing a TCP port exposes nothing and keeps the visibility', async () => {
+  const { fake, client } = setup();
+  const session = await client.create();
+  // A port never exposed: one read, no expose.
+  await session.releaseTcpPort(6379);
+  // A port exposed without a TCP port: nothing to give up.
+  await session.resolveExposedPort(3000);
+  await session.releaseTcpPort(3000);
+  // A public port keeps its visibility when its TCP port goes.
+  fake.exposed.set(5432, 'public');
+  fake.tcp.set(5432, 'tcp.test:55432');
+  await session.releaseTcpPort(5432);
+  assert.deepEqual(fake.portReads, [6379, 3000, 5432]);
+  assert.deepEqual(fake.ports, [{ port: 3000, visibility: 'private' }, { port: 5432, visibility: 'public', tcp: false }]);
+  assert.equal(fake.tcp.has(5432), false);
+});
+
+test('a Gregale that ignores tcp is an error both ways', async () => {
+  const { fake, client } = setup();
+  const session = await client.create();
+  fake.tcpAnswer = '';
+  await assert.rejects(session.exposeTcpPort(5432), (err: unknown) => err instanceof SandboxError && err.code === 'exposed_port_unavailable' && /stays exposed/.test(err.message));
+  fake.tcpAnswer = undefined;
+  await session.exposeTcpPort(5432);
+  fake.ignoreTcp = true;
+  await assert.rejects(session.releaseTcpPort(5432), (err: unknown) => err instanceof SandboxError && /did not give up/.test(err.message));
+});
+
+test('TCP addresses are host:port', () => {
+  assert.deepEqual(splitTcpAddress('tcp.test:50000'), { host: 'tcp.test', port: 50000 });
+  assert.deepEqual(splitTcpAddress('[2001:db8::1]:50000'), { host: '2001:db8::1', port: 50000 });
+  for (const bad of ['tcp.test', ':50000', 'tcp.test:0', 'tcp.test:70000', 'tcp.test:x', '2001:db8::1']) {
+    assert.throws(() => splitTcpAddress(bad), SandboxError, bad);
+  }
+});
+
 // adr: 20261027090013 item 15 — a file link is minted on the control plane
 // for one workspace file and is never kept in the session state.
 test('file links reach one workspace file', async () => {
@@ -486,6 +609,45 @@ test('browser actions, the live view and profiles', async () => {
   assert.deepEqual(profiles, [{ name: 'shop', bytes: 2048, generation: 3, createdAt: 'c', updatedAt: 'u', lastUsedAt: 'l', inUseBy: ID }]);
   await client.deleteBrowserProfile('shop/x');
   assert.deepEqual(fake.profilesDeleted, ['shop/x']);
+});
+
+test('browser network and console capture', async () => {
+  const { fake, client } = setup();
+  const session = await client.create({ options: { browser: true, captureBodies: true } });
+  assert.equal(fake.created?.capture_bodies, true);
+  const entry = { seq: 7, state: 'failed', method: 'GET', url: 'https://api.test/x', error: 'net::ERR_FAILED', started_at: 't' };
+  fake.actionResults.set(1, { exit_code: 0, result: { entries: [entry], next_after: 7, dropped: 2, pending: 1 } });
+  fake.actionResults.set(2, { exit_code: 0, result: { entries: [], next_after: 0, dropped: 0 } });
+  fake.actionResults.set(3, { exit_code: 0, result: { entry: 7, encoding: 'text', body: '{}' } });
+  fake.actionResults.set(4, { exit_code: 0, result: { path: '/workspace/a.har', entries: 3, bytes: 99 } });
+  fake.actionResults.set(5, { exit_code: 1, output: 'this session does not keep bodies' });
+
+  assert.deepEqual(await session.browserNetwork({ errorsOnly: true, after: 3, urlContains: 'api' }), {
+    entries: [entry], nextAfter: 7, dropped: 2, pending: 1,
+  });
+  assert.deepEqual(await session.browserConsole({ level: 'error' }), { entries: [], nextAfter: 0, dropped: 0 });
+  assert.deepEqual(await session.browserNetworkBody(7), { entry: 7, mimeType: '', encoding: 'text', body: '{}', truncated: false });
+  assert.deepEqual(await session.browserHar('/workspace/a.har'), { path: '/workspace/a.har', entries: 3, bytes: 99 });
+  await assert.rejects(session.browserNetworkBody(8), /does not keep bodies/);
+  assert.deepEqual(fake.actions, [
+    { kind: 'network', errors_only: true, after: 3, url_contains: 'api' },
+    { kind: 'console', level: 'error' },
+    { kind: 'network_body', entry: 7 },
+    { kind: 'har', path: '/workspace/a.har' },
+    { kind: 'network_body', entry: 8 },
+  ]);
+});
+
+test('desktop profiles', async () => {
+  const { fake, client } = setup();
+  const session = await client.create({ options: { preset: 'desktop', desktopProfile: { name: 'home', mode: 'read_only' } } });
+  assert.deepEqual(fake.created?.desktop_profile, { name: 'home', mode: 'read_only' });
+  assert.equal(fake.created?.browser_profile, undefined);
+  assert.deepEqual(await session.saveDesktopProfile(), { bytes: 4096, sha256: 'ef' });
+  assert.equal(fake.desktopProfileSaves, 1);
+  assert.deepEqual(await client.listDesktopProfiles(), [{ name: 'home', bytes: 4096, generation: 1, createdAt: 'c', updatedAt: 'u', lastUsedAt: 'l' }]);
+  await client.deleteDesktopProfile('home');
+  assert.deepEqual(fake.desktopProfilesDeleted, ['home']);
 });
 
 test('browser recordings', async () => {
@@ -601,4 +763,17 @@ test('the PR triage example checks out the PR and reports', async () => {
   assert.ok(clone?.cmd[2]?.includes("origin 'refs/pull/42/head'"));
   assert.ok(fake.commands.some((c) => c.cmd[2] === 'git -C /workspace/repo log -1 --stat'));
   assert.equal(fake.deleted, 1);
+});
+
+test('browser dialogs: session policy and an action answer', async () => {
+  const { fake, client } = setup();
+  const session = await client.create({ options: { browser: true, dialogs: 'leave' } });
+  assert.equal(fake.created?.dialogs, 'leave');
+  const open = { type: 'confirm', message: 'Delete?', answer: 'open', tab: 1 };
+  fake.actionResults.set(1, { exit_code: 0, result: { url: 'https://e.test/', elements: [], dialog_open: open } });
+  const res = await session.browserAction({ kind: 'snapshot', dialog: { accept: true, text: 'Ada' } });
+  assert.deepEqual(fake.actions, [{ kind: 'snapshot', dialog: { accept: true, text: 'Ada' } }]);
+  assert.deepEqual((res.result as { dialog_open: GregaleBrowserDialog }).dialog_open, open);
+  await client.create({ options: { browser: true } });
+  assert.equal(fake.created?.dialogs, undefined);
 });

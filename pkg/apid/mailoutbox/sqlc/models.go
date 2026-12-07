@@ -487,6 +487,14 @@ type ScenarioTestActionPolicy struct {
 	AppID pgtype.UUID
 }
 
+// Weekly secret rotation digests mailed, one per owner, recipient and ISO week; written only by apid.
+type SecretRotationDigestNotice struct {
+	OwnerAccountID     pgtype.UUID
+	RecipientAccountID pgtype.UUID
+	WeekStart          pgtype.Date
+	MailedAt           pgtype.Timestamptz
+}
+
 type Session struct {
 	ID        pgtype.UUID
 	AccountID pgtype.UUID

@@ -68,24 +68,19 @@ func buildLogNoise(line string) bool {
 		strings.HasPrefix(line, "deployment ") || strings.Contains(line, "A complete log of this run can be found")
 }
 
-// printBuildFailureExcerpt adds the failing command's output and the full-log
-// command after a build-stage deploy failure. A log read failure prints only
-// the command.
-func printBuildFailureExcerpt(ctx context.Context, c *Client, w io.Writer, slug string, d api.DeploymentResponse) {
-	if jsonOutput || !buildStageFailure(d) || slug == "" || d.ID == "" {
+// printBuildFailureExcerpt adds the failing command's retained output.
+func printBuildFailureExcerpt(ctx context.Context, c *Client, w io.Writer, d api.DeploymentResponse) {
+	if jsonOutput || c == nil || !buildStageFailure(d) || d.ID == "" {
 		return
 	}
-	if c != nil {
-		readCtx, cancel := context.WithTimeout(ctx, buildLogExcerptTimeout)
-		defer cancel()
-		if excerpt := buildErrorExcerpt(readBuildLog(readCtx, c, d.ID)); len(excerpt) > 0 {
-			_, _ = fmt.Fprintln(w, "  build output:")
-			for _, line := range excerpt {
-				_, _ = fmt.Fprintf(w, "    %s\n", line)
-			}
+	readCtx, cancel := context.WithTimeout(ctx, buildLogExcerptTimeout)
+	defer cancel()
+	if excerpt := buildErrorExcerpt(readBuildLog(readCtx, c, d.ID)); len(excerpt) > 0 {
+		_, _ = fmt.Fprintln(w, "  build output:")
+		for _, line := range excerpt {
+			_, _ = fmt.Fprintf(w, "    %s\n", line)
 		}
 	}
-	_, _ = fmt.Fprintf(w, "  full build log: gregale logs %s --deployment %s\n", slug, d.ID)
 }
 
 // deploymentLogStreamer reads a deployment's log page; *Client is one.

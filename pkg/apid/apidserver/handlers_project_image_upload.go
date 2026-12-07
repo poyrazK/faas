@@ -172,18 +172,16 @@ func localImageNames(uploads map[string]string) []string {
 
 // markProjectLocalImages checks the services a deploy supplies as local
 // images and marks them on the plan. Each must be a selected, deployable
-// service; a managed datastore is never one. An image: service whose Compose
-// command or entrypoint replaces the image's is refused, because the
-// uploaded-image path keeps the image's own ENTRYPOINT and CMD.
+// service; a managed datastore is never one. Local images join an atomic
+// project release like any other service, and an image: service's Compose
+// command and entrypoint apply to its uploaded image as they would to a
+// pulled one (ADR-20261130140000 amendment 1).
 func (s *server) markProjectLocalImages(acct state.Account, req *scanPlanRequest, workloads []reposcan.Workload, plan []api.PlanWorkload, applying bool) *api.Problem {
 	if len(req.LocalImages) == 0 {
 		return nil
 	}
 	if !s.platformFlagEnabled(platformflags.LocalImageDeploys, acct) {
 		return api.ErrImageArchiveUnavailable()
-	}
-	if req.SafeRelease != nil {
-		return api.ErrValidation("--local-images cannot be combined with an atomic project release yet")
 	}
 	byName := make(map[string]int, len(workloads))
 	for i, w := range workloads {
@@ -195,9 +193,6 @@ func (s *server) markProjectLocalImages(acct state.Account, req *scanPlanRequest
 			return api.ErrValidation(fmt.Sprintf("local_images names %q, which is not a service this deploy selects (datastores stay managed)", name))
 		}
 		w := workloads[i]
-		if w.Image != "" && (len(w.Command) > 0 || (w.ImageProcess != nil && w.ImageProcess.Entrypoint != nil)) {
-			return api.ErrValidation(fmt.Sprintf("service %q sets command: or entrypoint: on an image; --local-images keeps the image's own, so set them in the image or deploy it from a registry", w.Name))
-		}
 		if applying && req.LocalImages[name] == "" {
 			return api.ErrValidation(fmt.Sprintf("local_images has no upload for service %q", w.Name))
 		}
@@ -362,7 +357,9 @@ func (s *server) acceptLockedProjectLocalImage(ctx context.Context, acct state.A
 // to a built image.
 func useProjectLocalImage(p *apidsource.EnqueueParams, image projectLocalImage) {
 	p.Kind = state.DeploymentKindDockerfile
-	p.ImageRef, p.ImagePort, p.ImageCommand = "", 0, nil
+	// ImageCommand stays: an image: service's Compose command is frozen into
+	// the uploaded image's profile, and imaged applies it.
+	p.ImageRef, p.ImagePort = "", 0
 	p.DockerfilePath, p.SourceRoot, p.DockerfileBuild = "", "", nil
 	p.SourcePath = image.partPath
 	p.SourceBytes = image.bytes

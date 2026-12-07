@@ -71,7 +71,10 @@ type recordingSegment struct {
 func (s *Sandboxes) sessionBrowserRecording(ctx context.Context, claim agentstore.SandboxClaim) (*scheddpb.SandboxBrowserRecording, error) {
 	store := s.recordingStore()
 	idx := api.Plan(claim.Plan).PlanIndex()
-	if store == nil || !claim.Browser || !claim.Record || api.SandboxBrowserRecordingMaxMB[idx] == 0 {
+	// A desktop records its screen like a browser session its tab
+	// (ADR-20261124075005 amendment 7).
+	recorded := claim.Browser || claim.DesktopResolution != ""
+	if store == nil || !recorded || !claim.Record || api.SandboxBrowserRecordingMaxMB[idx] == 0 {
 		return nil, nil
 	}
 	rec, err := store.StartBrowserRecording(ctx, agentstore.BrowserRecordingStart{AccountID: claim.AccountID, SandboxID: claim.ID,

@@ -42,3 +42,15 @@ func appLabel(slugs map[string]string, appID string) string {
 	}
 	return appID
 }
+
+// usageAppLabel labels a usage row: a deleted app is named by the slug the
+// API kept for it rather than a bare UUID (prod hunt r115).
+func usageAppLabel(slugs map[string]string, u api.UsageResponse) string {
+	if _, live := slugs[u.AppID]; live || u.AppSlug == "" {
+		return appLabel(slugs, u.AppID)
+	}
+	if slugs == nil {
+		return u.AppSlug
+	}
+	return "(deleted) " + u.AppSlug
+}

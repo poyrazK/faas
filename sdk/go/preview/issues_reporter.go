@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -53,17 +54,21 @@ type IssueContext struct {
 	ErrorCode string
 }
 
-// IssueReporterOptions configures a deployment-bound issue reporter. Token
-// must be a short-lived g_issue_ token created for the deployment running this
-// code, not an account API key.
+// IssueReporterOptions configures a deployment-bound issue reporter. Token,
+// or GREGALE_ISSUE_TOKEN when it is empty, is a g_issue_ token for reporters
+// outside Gregale, never an account API key. Without either, a reporter inside
+// a Gregale VM authenticates with the instance's gregale:issues workload token
+// (ADR-20261206120000), which names the running deployment and needs no rotation.
 type IssueReporterOptions struct {
-	BaseURL    string
-	App        string
-	Token      string
-	MaxQueue   int
-	Timeout    time.Duration
-	RetryDelay time.Duration
-	HTTPClient *http.Client
+	BaseURL string
+	App     string
+	Token   string
+	// IdentityEndpoint defaults to FAAS_WORKLOAD_IDENTITY_ENDPOINT.
+	IdentityEndpoint string
+	MaxQueue         int
+	Timeout          time.Duration
+	RetryDelay       time.Duration
+	HTTPClient       *http.Client
 	// GroupingStrategy is empty/legacy by default, or "failure-site-v1"/"cause-chain-v1".
 	// Opting in creates version 2 or 3 groups without migrating existing history.
 	GroupingStrategy      string
@@ -88,6 +93,8 @@ var ErrIssueReporterDropped = errors.New("gregale issue reporter dropped events"
 
 type issueReport struct {
 	body []byte
+	// refreshedToken records one retry with a fresh workload token after 401.
+	refreshedToken bool
 }
 
 type issueDelivery int
@@ -104,6 +111,7 @@ const (
 type IssueReporter struct {
 	endpoint              string
 	token                 string
+	workloadTokens        *issueWorkloadTokens
 	client                *http.Client
 	timeout               time.Duration
 	retryDelay            time.Duration
@@ -136,7 +144,10 @@ func NewIssueReporter(options IssueReporterOptions) (*IssueReporter, error) {
 	if strings.TrimSpace(options.App) == "" {
 		return nil, errors.New("issue app slug is required")
 	}
-	if !strings.HasPrefix(options.Token, "g_issue_") {
+	if options.Token == "" {
+		options.Token = os.Getenv("GREGALE_ISSUE_TOKEN")
+	}
+	if options.Token != "" && !strings.HasPrefix(options.Token, "g_issue_") {
 		return nil, errors.New("a Gregale issue ingest token is required")
 	}
 	switch options.GroupingStrategy {
@@ -191,11 +202,19 @@ func NewIssueReporter(options IssueReporterOptions) (*IssueReporter, error) {
 	clientCopy.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
+	var workloadTokens *issueWorkloadTokens
+	if options.Token == "" {
+		var err error
+		if workloadTokens, err = newIssueWorkloadTokens(options.IdentityEndpoint, &clientCopy); err != nil {
+			return nil, err
+		}
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	reporter := &IssueReporter{
 		endpoint:              base.Scheme + "://" + base.Host + "/v1/apps/" + url.PathEscape(options.App) + "/issue-events",
 		token:                 options.Token,
+		workloadTokens:        workloadTokens,
 		client:                &clientCopy,
 		timeout:               timeout,
 		retryDelay:            retryDelay,
@@ -566,7 +585,13 @@ func (r *IssueReporter) deliver(item *issueReport) (outcome issueDelivery) {
 		return issueDeliveryDropped
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+r.token)
+	token := r.token
+	if r.workloadTokens != nil {
+		if token, err = r.workloadTokens.get(ctx); err != nil {
+			return issueDeliveryRetry
+		}
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := r.client.Do(req)
 	if err != nil {
 		return issueDeliveryRetry
@@ -575,6 +600,13 @@ func (r *IssueReporter) deliver(item *issueReport) (outcome issueDelivery) {
 	_ = resp.Body.Close()
 	if resp.StatusCode == http.StatusAccepted {
 		return issueDeliveryAccepted
+	}
+	if resp.StatusCode == http.StatusUnauthorized && r.workloadTokens != nil && !item.refreshedToken {
+		// A workload token can lapse between fetch and use: retry the event
+		// once with a fresh token before treating the refusal as final.
+		r.workloadTokens.invalidate()
+		item.refreshedToken = true
+		return issueDeliveryRetry
 	}
 	if resp.StatusCode == http.StatusTooManyRequests || (resp.StatusCode == http.StatusServiceUnavailable && resp.Header.Get("Retry-After") != "") {
 		r.retryAfter = issueRetryAfter(resp.Header.Get("Retry-After"), time.Now())

@@ -20,7 +20,6 @@ import (
 	"path"
 	"reflect"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -68,8 +67,9 @@ type sourceRefManifestStaged struct {
 	previousLifecycle     state.AppManifest
 	appliedLifecycle      state.AppManifest
 	// postgresChanges is the validated gregale.yaml postgres_changes block,
-	// installed by handleSourceRefDeploy only after its deployment is queued.
-	postgresChanges *api.PutPostgresChangesRequest
+	// stored with the deployment and reconciled when it serves production.
+	postgresChanges          *deploymentPostgresChanges
+	reconcilePostgresChanges bool
 	// accessRestore is the app's access before the deploy applied its
 	// gregale.yaml access key (ADR-20261124090000 amendment 1).
 	accessRestore *sourceAccessRestore
@@ -80,7 +80,7 @@ type sourceRefManifestStaged struct {
 	// eventSubscriptionIntent is the production deploy's declared set, applied
 	// when its deployment serves all production traffic (ADR-20261101030512).
 	// nil records no intent.
-	eventSubscriptionIntent []string
+	eventSubscriptionIntent *state.DeploymentEventSubscriptionConfig
 }
 
 // sourceRefEventSubscriptionToggle names a subscription a deploy turned back
@@ -445,17 +445,10 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 	if problem := s.applySourceManifestSettings(ctx, acct, app, m, &staged); problem != nil {
 		return staged, problem
 	}
-	if problem := s.applySourceRefQueueBindings(ctx, acct, app, m.QueueBindings, deploymentScope, &staged); problem != nil {
-		return staged, problem
-	}
-	// Changes sources feed the app-wide queue binding only, so an
-	// environment deploy leaves them to production's manifest.
-	if state.IsProductionScope(deploymentScope) {
-		req, problem := s.stageSourcePostgresChanges(ctx, acct, m.PostgresChanges)
-		if problem != nil {
+	if ctx.Value(deferPostgresQueueBindingsKey{}) != true {
+		if problem := s.applySourceRefQueueBindings(ctx, acct, app, m.QueueBindings, deploymentScope, &staged); problem != nil {
 			return staged, problem
 		}
-		staged.postgresChanges = req
 	}
 	if len(m.WorkPolicies) > 0 {
 		policyStore, ok := s.store.(state.AppWorkPolicyStore)
@@ -692,7 +685,9 @@ func eventSubscriptionManifestKey(source, typ string, filter json.RawMessage) (s
 		trimmed = []byte("{}")
 	}
 	var value any
-	if err := json.Unmarshal(trimmed, &value); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(trimmed))
+	decoder.UseNumber()
+	if err := decoder.Decode(&value); err != nil {
 		return "", err
 	}
 	canonical, err := json.Marshal(value)
@@ -702,10 +697,14 @@ func eventSubscriptionManifestKey(source, typ string, filter json.RawMessage) (s
 	return strings.Join([]string{source, typ, string(canonical)}, "\x00"), nil
 }
 
-// applySourceRefEventTriggers installs the manifest's event_triggers for the
-// app and, on a production deploy, makes them the app's whole set
-// (ADR-20261031130000).
+// applySourceRefEventTriggers stages a production release set or applies a direct batch.
 func (s *server) applySourceRefEventTriggers(ctx context.Context, acct state.Account, app state.App, m *gregalemanifest.Manifest, deploymentScope string, staged *sourceRefManifestStaged) *api.Problem {
+	if state.IsProductionScope(deploymentScope) && sourceManifestReconcilesEvents(ctx) {
+		return s.stageReleaseEventSubscriptions(ctx, acct, app, m, staged, false)
+	}
+	if skip, _ := ctx.Value(sourceManifestSkipEventsKey{}).(bool); skip {
+		return nil
+	}
 	eventStore, ok := s.store.(state.EventSubscriptionStore)
 	if !ok {
 		if len(m.EventTriggers) == 0 {
@@ -733,7 +732,6 @@ func (s *server) applySourceRefEventTriggers(ctx context.Context, acct state.Acc
 	if err != nil {
 		return api.ErrCapacity("could not list app event subscriptions")
 	}
-	declared := make(map[string]bool, len(m.EventTriggers))
 	subscriptionKeys := make(map[string]state.EventSubscription, len(subscriptions))
 	ids := make([]string, 0, len(subscriptions))
 	for _, subscription := range subscriptions {
@@ -787,11 +785,6 @@ func (s *server) applySourceRefEventTriggers(ctx context.Context, acct state.Acc
 			if err != nil {
 				return sourceRefEventSubscriptionProblem(err)
 			}
-			if problem := s.applySourceRefEventVersions(ctx, acct.ID, app.ID, row, declaration, createdHere, staged); problem != nil {
-				return problem
-			}
-			row.SchemaVersions, _ = api.NormalizeEventSchemaVersions(declaration.SchemaVersions)
-			subscriptionKeys[key] = row
 			if wasDisabled {
 				staged.eventSubscriptionsEnabled = append(staged.eventSubscriptionsEnabled, sourceRefEventSubscriptionToggle{row.ID, row.AccountID})
 			}
@@ -819,7 +812,6 @@ func (s *server) applySourceRefEventTriggers(ctx context.Context, acct state.Acc
 		}
 		row.SchemaVersions, _ = api.NormalizeEventSchemaVersions(declaration.SchemaVersions)
 		subscriptionKeys[key] = row
-		declared[row.ID] = true
 		previous := bindingByID[row.ID]
 		previousAction := previous.Action
 		if previousAction == "" {
@@ -846,26 +838,14 @@ func (s *server) applySourceRefEventTriggers(ctx context.Context, acct state.Acc
 			FairnessSelector: declaration.WorkFairnessKey,
 			Action:           declaration.EffectiveWorkAction(), Ordered: declaration.Ordered}
 	}
-	// Only production records the app's declared set: the intent is applied
-	// to production subscriptions, never a stage's.
-	reconcile := scope == "" && sourceManifestReconcilesEvents(ctx) && s.manifestEventTriggersNameKnownApps(ctx, app, m)
-	if reconcile {
-		staged.eventSubscriptionIntent = make([]string, 0, len(declared))
-		for id := range declared {
-			staged.eventSubscriptionIntent = append(staged.eventSubscriptionIntent, id)
-		}
-		sort.Strings(staged.eventSubscriptionIntent)
-	}
-	// A stage deploy or a batch trigger create records no intent, but what it
-	// adds counts against the same caps.
-	return s.checkSourceRefEventSubscriptionQuota(ctx, acct, app, len(declared), reconcile, staged)
+	return s.checkSourceRefEventSubscriptionQuota(ctx, acct, app, staged)
 }
 
 // manifestEventTriggersNameKnownApps reports whether every event_triggers
 // entry that names another app names one that exists in the app's account.
 // A manifest still naming an app by a slug it was renamed from would declare
 // nothing for it; recording that as the app's whole set would disable every
-// subscription it has once the release is live, so such a deploy only adds.
+// subscription it has once the release is live, so such a deploy leaves the live set alone.
 func (s *server) manifestEventTriggersNameKnownApps(ctx context.Context, app state.App, m *gregalemanifest.Manifest) bool {
 	for _, declaration := range m.EventTriggers {
 		if declaration.App == "" || declaration.App == app.Slug {
@@ -873,7 +853,7 @@ func (s *server) manifestEventTriggersNameKnownApps(ctx context.Context, app sta
 		}
 		other, err := s.store.AppBySlug(ctx, declaration.App)
 		if err != nil || other.AccountID != app.AccountID || other.Status == state.AppDeleted {
-			s.log.Warn("manifest event_triggers name an unknown app; event subscriptions are only added",
+			s.log.Warn("manifest event_triggers name an unknown app; event subscriptions are unchanged",
 				"app_id", app.ID, "named_app", declaration.App)
 			return false
 		}
@@ -881,15 +861,9 @@ func (s *server) manifestEventTriggersNameKnownApps(ctx context.Context, app sta
 	return true
 }
 
-// checkSourceRefEventSubscriptionQuota holds the app's enabled event
-// subscriptions to the plan's caps (ADR-20261031130000). A production deploy
-// is counted as its declared set will stand once it is live (the app's
-// undeclared subscriptions are disabled then); every other apply counts what
-// is enabled now. Counting after the writes makes concurrent applies of one
-// account safe without a lock: the later of two counts sees both. Only an
-// apply that added or re-enabled a subscription is refused, so an app already
-// over a cap can still shrink.
-func (s *server) checkSourceRefEventSubscriptionQuota(ctx context.Context, acct state.Account, app state.App, declared int, projected bool, staged *sourceRefManifestStaged) *api.Problem {
+// A direct batch apply is checked against the enabled set after its writes.
+// Only a batch that adds or enables a subscription can increase quota usage.
+func (s *server) checkSourceRefEventSubscriptionQuota(ctx context.Context, acct state.Account, app state.App, staged *sourceRefManifestStaged) *api.Problem {
 	if len(staged.eventSubscriptionIDs) == 0 && len(staged.eventSubscriptionsEnabled) == 0 {
 		return nil
 	}
@@ -904,9 +878,6 @@ func (s *server) checkSourceRefEventSubscriptionQuota(ctx context.Context, acct 
 	perApp, perAccount, err := counter.EventSubscriptionQuotaCounts(ctx, app.ID)
 	if err != nil {
 		return api.ErrCapacity("could not count event subscriptions")
-	}
-	if projected {
-		perAccount, perApp = perAccount-perApp+declared, declared
 	}
 	if perApp > limits.EventSubscriptionsPerApp {
 		return api.ErrPlanEventSubscriptionQuota(acct.Plan, api.PlanQuotaScopeApp, limits.EventSubscriptionsPerApp, perApp)

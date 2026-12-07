@@ -829,7 +829,7 @@ func (s *server) handleCommitUpload(w http.ResponseWriter, r *http.Request, acct
 	// Guarded like the cron intent above: contextcheck follows the request
 	// through the branch, not through an unconditional WithContext.
 	if stagedManifest.eventSubscriptionIntent != nil {
-		r = r.WithContext(state.ContextWithDeploymentEventSubscriptions(r.Context(), stagedManifest.eventSubscriptionIntent))
+		r = r.WithContext(state.ContextWithDeploymentEventSubscriptionConfig(r.Context(), stagedManifest.eventSubscriptionIntent))
 	}
 	if manifestProblem != nil {
 		api.WriteProblem(w, manifestProblem)
@@ -860,6 +860,7 @@ func (s *server) handleCommitUpload(w http.ResponseWriter, r *http.Request, acct
 		return
 	}
 	res, err := apidsource.Enqueue(deployCtx, s.store, s.notif, apidsource.EnqueueParams{
+		PrepareBuild:              s.stagePostgresChangesForBuild(acct, app, stagedManifest),
 		OperationDefinitions:      sourceOperationSpecs(manifest),
 		OperationAdmissionEnabled: s.operation.OperationDefinitionsAdmission(app.AccountID, app.ID, rolloutReq.Scope, sourceOperationSpecs(manifest)),
 		Activity:                  s.newDeploymentActivity(r.Context(), r, acct, app, map[string]any{"source": "upload_session", "scope": rolloutReq.Scope}),
@@ -984,7 +985,7 @@ func (s *server) handleCommitUpload(w http.ResponseWriter, r *http.Request, acct
 		api.WriteProblem(w, api.ErrCapacity("could not read deployment"))
 		return
 	}
-	s.auditDeploymentSchedule(r, acct, app, d, scheduleResult)
+	s.auditDeploymentSchedule(r, acct, app, d, sched, scheduleResult)
 	writeJSON(w, http.StatusCreated, s.deploymentResponse(r.Context(), d, app))
 }
 

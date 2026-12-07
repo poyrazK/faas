@@ -36,9 +36,20 @@ RUN apt-get update && \
 
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+# The npm bundled with Node 22 carries flagged dependencies (cross-spawn,
+# brace-expansion, pacote, ip-address, picomatch); replace it with the
+# checksummed npm agent-base pins.
+ARG NPM_VERSION=11.21.2
+ARG NPM_SHA256=8ad8563b81e71b90ef405b140bccf3ba9b5e7884ab210bd49ee4e2f4bc6f61f5
 RUN ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && \
     ln -sf ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx && \
     ln -sf ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack && \
+    cd /tmp && \
+    npm pack "npm@${NPM_VERSION}" --silent && \
+    echo "${NPM_SHA256}  /tmp/npm-${NPM_VERSION}.tgz" | sha256sum -c - && \
+    npm install -g --offline --no-audit --no-fund "/tmp/npm-${NPM_VERSION}.tgz" && \
+    test "$(npm --version)" = "${NPM_VERSION}" && \
+    npm cache clean --force && rm -rf /root/.npm /tmp/npm-*.tgz && \
     node --version && npm --version
 
 # Ubuntu's image has user ubuntu at uid 1000; guest-init runs commands as
@@ -52,3 +63,8 @@ RUN usermod -l app -d /home/app -m ubuntu && \
     chown 1000:1000 /workspace
 
 WORKDIR /workspace
+
+# Layer extraction keeps only permission bits, so imaged restores setuid on
+# sudo when it stages this base (pkg/imaged baseSetuidPaths). The label
+# records that contract in the image config.
+LABEL dev.gregale.base.setuid="/usr/bin/sudo"

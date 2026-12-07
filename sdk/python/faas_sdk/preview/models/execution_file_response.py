@@ -21,7 +21,7 @@ class ExecutionFileResponse:
     status: ExecutionFileResponseStatus
     size_bytes: int
     content_url: str
-    """Relative authenticated content endpoint"""
+    """Relative authenticated content endpoint, never a signed object URL."""
     sha256: str | Unset = UNSET
     expires_at: datetime.datetime | Unset = UNSET
     upload_required: bool | Unset = UNSET

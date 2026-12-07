@@ -318,7 +318,7 @@ func (s *server) handleSourceRefDeploy(w http.ResponseWriter, r *http.Request, a
 	// Guarded like the cron intent above: contextcheck follows the request
 	// through the branch, not through an unconditional WithContext.
 	if stagedManifest.eventSubscriptionIntent != nil {
-		r = r.WithContext(state.ContextWithDeploymentEventSubscriptions(r.Context(), stagedManifest.eventSubscriptionIntent))
+		r = r.WithContext(state.ContextWithDeploymentEventSubscriptionConfig(r.Context(), stagedManifest.eventSubscriptionIntent))
 	}
 	if manifestProblem != nil {
 		api.WriteProblem(w, manifestProblem)
@@ -350,6 +350,7 @@ func (s *server) handleSourceRefDeploy(w http.ResponseWriter, r *http.Request, a
 		return
 	}
 	res, err := apidsource.Enqueue(deployCtx, s.store, s.notif, apidsource.EnqueueParams{
+		PrepareBuild:              s.stagePostgresChangesForBuild(acct, app, stagedManifest),
 		ExpectedReview:            rolloutReq.ExpectedReview,
 		ReviewedRolloutMode:       req.NativeRollout,
 		ReviewedSettings:          reviewedSettings,
@@ -420,9 +421,6 @@ func (s *server) handleSourceRefDeploy(w http.ResponseWriter, r *http.Request, a
 	}
 	manifestCommitted = true
 	sourceAccepted = true
-	// `gregale deploy` installs its own block with PUT; only the
-	// source-ref path (GitHub pushes, `deploy --ref`) installs it here.
-	s.applyStagedPostgresChanges(context.WithoutCancel(r.Context()), acct, app, stagedManifest.postgresChanges)
 	s.auditSourceRefManifestScaling(r.Context(), acct, app, stagedManifest)
 	s.auditSourceRefDeploy(r, acct, app, res, prev, req, resolvedSHA, access, ann)
 	// Reload the deployment row so the response carries the
@@ -434,7 +432,7 @@ func (s *server) handleSourceRefDeploy(w http.ResponseWriter, r *http.Request, a
 		return
 	}
 	d.StagedReview = res.StagedReview
-	s.auditDeploymentSchedule(r, acct, app, d, scheduleResult)
+	s.auditDeploymentSchedule(r, acct, app, d, sched, scheduleResult)
 	writeJSON(w, http.StatusAccepted, s.deploymentResponse(r.Context(), d, app))
 }
 

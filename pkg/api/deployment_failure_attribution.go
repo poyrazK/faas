@@ -11,8 +11,9 @@ import (
 // content: the guest kernel refused the readiness connection, the workload
 // crashed or ran out of its plan memory, the build could not install the
 // customer's dependencies, or a policy gate rejected what the customer
-// shipped: its app layer is over the plan's filesystem cap, or its GitHub
-// branch moved past the commit being deployed (prod 2026-11-28: two Free
+// shipped: its app layer is over the plan's filesystem cap, its function
+// source has no handler file, or its GitHub branch moved past the commit
+// being deployed (prod 2026-11-28: two Free
 // signups' refusals put "deployments degraded" on the public status page).
 // Codes whose evidence can also come from the platform (app_startup_timeout
 // when the guest never answered, deployment_smoke_failed, stage_* timeouts,
@@ -28,6 +29,7 @@ var customerCausedDeploymentFailureCodes = []string{
 	CodeDepInstallFailed,
 	CodeAppStartupCrash,
 	CodeFunctionInitFailed,
+	CodeFunctionHandlerNotFound,
 	CodeExecutionModeConflict,
 	CodeStatelessOnlyViolation,
 	CodeSecurityScanBlocked,

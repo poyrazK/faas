@@ -10,7 +10,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"math"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,7 +21,7 @@ import (
 
 const (
 	sandboxSessionsUsage      = "usage: gregale sandbox session <create|list|get|pause|resume|fork|port-forward|rm> [args]"
-	sandboxSessionCreateUsage = "usage: gregale sandbox session create [--count N] [--preset P | --template T] [--kind ephemeral|persistent] [--ram-mb N] [--label K=V]..."
+	sandboxSessionCreateUsage = "usage: gregale sandbox session create [--count N] [--preset P | --template T] [--kind ephemeral|persistent] [--cli-app SLUG] [--ram-mb N] [--network MODE] [--egress-proxy NAME] [--browser [--record] [--max-actions N] [--profile NAME [--profile-org ORG] [--profile-mode read_write|read_only]]] [--locale TAG] [--timezone ZONE] [--geolocation LAT,LONG[,ACCURACY]] [--device NAME | --viewport WxH[@SCALE] [--mobile]] [--user-agent UA] [--capture-bodies] [--dialogs accept|dismiss|leave] [--lifetime DURATION] [--label K=V]..."
 	sandboxSessionListUsage   = "usage: gregale sandbox session list [--paused] [--state STATE] [--limit N]"
 	sandboxSessionPauseUsage  = "usage: gregale sandbox session pause <id> [--no-wait] [--wait-timeout D]"
 	sandboxSessionResumeUsage = "usage: gregale sandbox session resume <id> [--no-wait] [--wait-timeout D]"
@@ -61,13 +63,32 @@ func cmdSandboxSessions(args []string) int {
 // cmdSandboxSessionCreate queues sessions alike: one create, or with
 // --count above 1 one batch that is admitted whole or not at all.
 func cmdSandboxSessionCreate(args []string) int {
-	flags, positional := splitArgsForFlags(args)
+	flags, positional := splitArgsForFlags(args, "browser", "record", "mobile", "capture-bodies")
 	fs := newFlagSet("sandbox session create", flag.ContinueOnError)
 	count := fs.Int("count", 1, "sessions to start, within the plan's SandboxBatchCreateMax")
 	preset := fs.String("preset", "", "the harness preset (default codex)")
 	template := fs.String("template", "", "start from this sandbox template's newest build")
 	kind := fs.String("kind", "", "ephemeral (default) or persistent")
+	cliApp := fs.String("cli-app", "", "grant the guest CLI read-only access to this personal app")
 	ramMB := fs.Int("ram-mb", 0, "VM memory in MB, within the plan")
+	network := fs.String("network", "", "egress: none, registries (default) or web")
+	egressProxy := fs.String("egress-proxy", "", "a web session leaves through this egress proxy")
+	browser := fs.Bool("browser", false, "boot the sandbox browser in the session")
+	record := fs.Bool("record", false, "record the browser session")
+	maxActions := fs.Int("max-actions", 0, "the most browser actions the session runs (default: the plan's)")
+	lifetime := fs.Duration("lifetime", 0, "end the session after this long (default: the plan's longest)")
+	profile := fs.String("profile", "", "start the browser with this saved browser profile")
+	profileOrg := fs.String("profile-org", "", "the organization that owns --profile")
+	profileMode := fs.String("profile-mode", "", "read_write (default) or read_only")
+	locale := fs.String("locale", "", "the browser's or desktop's language, such as de-DE")
+	timezone := fs.String("timezone", "", "the browser's or desktop's IANA timezone, such as Europe/Berlin")
+	geolocation := fs.String("geolocation", "", "the browser's location: LAT,LONG[,ACCURACY_METRES]")
+	device := fs.String("device", "", "the browser renders as this device (see sandbox browser devices list)")
+	viewport := fs.String("viewport", "", "the browser's viewport: WIDTHxHEIGHT[@SCALE]")
+	mobile := fs.Bool("mobile", false, "with --viewport: a mobile layout with touch")
+	userAgent := fs.String("user-agent", "", "the browser's user agent, over the device's; {chrome} is its version")
+	captureBodies := fs.Bool("capture-bodies", false, "the browser also keeps response and request bodies in its network capture")
+	dialogs := fs.String("dialogs", "", "how the browser answers pages' JavaScript dialogs: accept, dismiss or leave (default: OK alerts, cancel questions)")
 	var labelArgs multiFlag
 	fs.Var(&labelArgs, "label", "label K=V (repeatable)")
 	if err := fs.Parse(flags); err != nil {
@@ -77,12 +98,42 @@ func cmdSandboxSessionCreate(args []string) int {
 		PrintUsage(os.Stderr, sandboxSessionCreateUsage, "sandbox-sessions")
 		return 1
 	}
+	if *egressProxy != "" && *network == "" {
+		*network = api.SandboxNetworkWeb
+	}
+	if *egressProxy != "" && *network != api.SandboxNetworkWeb {
+		printCommandValidation(os.Stderr, "--egress-proxy needs --network web\n")
+		return 1
+	}
+	if problem := sandboxBrowserFlagsProblem(*browser, *preset == "desktop", *record, *maxActions, *profile, *profileOrg, *profileMode, *lifetime); problem != "" {
+		printCommandValidation(os.Stderr, "%s\n", problem)
+		return 1
+	}
 	labels, err := sandboxSessionLabels(labelArgs)
 	if err != nil {
 		printCommandValidation(os.Stderr, "%v\n", err)
 		return 1
 	}
-	req := api.CreateSandboxRequest{Preset: *preset, Template: *template, Kind: *kind, RAMMB: *ramMB, Labels: labels}
+	geo, err := sandboxGeolocationFlag(*geolocation)
+	if err != nil {
+		printCommandValidation(os.Stderr, "%v\n", err)
+		return 1
+	}
+	vp, err := sandboxViewportFlag(*viewport, *mobile)
+	if err != nil {
+		printCommandValidation(os.Stderr, "%v\n", err)
+		return 1
+	}
+	req := api.CreateSandboxRequest{Preset: *preset, Template: *template, Kind: *kind, CLIApp: *cliApp, RAMMB: *ramMB, Labels: labels,
+		Browser: *browser, Record: *record, MaxActions: *maxActions, LifetimeS: int((*lifetime + time.Second - 1) / time.Second),
+		Locale: *locale, Timezone: *timezone, Geolocation: geo, Device: *device, Viewport: vp, UserAgent: *userAgent,
+		CaptureBodies: *captureBodies, Dialogs: *dialogs}
+	if *profile != "" {
+		req.BrowserProfile = &api.SandboxBrowserProfileRef{Name: *profile, Mode: *profileMode, Org: *profileOrg}
+	}
+	if *network != "" {
+		req.Network = &api.SandboxNetwork{Mode: *network, EgressProxy: *egressProxy}
+	}
 	if req.Preset == "" && req.Template == "" {
 		req.Preset = "codex"
 	}
@@ -114,6 +165,68 @@ func cmdSandboxSessionCreate(args []string) int {
 		_, _ = fmt.Fprintf(osStdout, "%s  %s  %s\n", s.ID, s.State, s.Kind)
 	}
 	return 0
+}
+
+// sandboxBrowserFlagsProblem refuses --profile without --browser, --record
+// without --browser or --preset desktop, and a negative cap; apid checks
+// them against the plan.
+func sandboxBrowserFlagsProblem(browser, desktop, record bool, maxActions int, profile, profileOrg, profileMode string, lifetime time.Duration) string {
+	switch {
+	case !browser && profile != "":
+		return "--profile needs --browser"
+	case !browser && !desktop && record:
+		return "--record needs --browser or --preset desktop"
+	case maxActions < 0:
+		return "--max-actions must be at least 1"
+	case lifetime < 0:
+		return "--lifetime must be positive"
+	case profile == "" && (profileOrg != "" || profileMode != ""):
+		return "--profile-org and --profile-mode go with --profile"
+	}
+	return ""
+}
+
+// sandboxGeolocationFlag parses --geolocation LAT,LONG[,ACCURACY]; apid
+// checks the ranges (ADR-20261204171327 §1).
+func sandboxGeolocationFlag(v string) (*api.SandboxGeolocation, error) {
+	if v == "" {
+		return nil, nil
+	}
+	parts := strings.Split(v, ",")
+	if len(parts) < 2 || len(parts) > 3 {
+		return nil, fmt.Errorf("--geolocation is LAT,LONG or LAT,LONG,ACCURACY_METRES; got %q", v)
+	}
+	lat, err1 := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
+	long, err2 := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
+	if err1 != nil || err2 != nil || math.IsNaN(lat) || math.IsInf(lat, 0) || math.IsNaN(long) || math.IsInf(long, 0) {
+		return nil, fmt.Errorf("--geolocation latitude and longitude are numbers such as 52.52,13.405; got %q", v)
+	}
+	geo := &api.SandboxGeolocation{Latitude: lat, Longitude: long}
+	if len(parts) == 3 {
+		acc, err := strconv.Atoi(strings.TrimSpace(parts[2]))
+		if err != nil || acc < 1 {
+			return nil, fmt.Errorf("--geolocation accuracy is whole metres of at least 1; got %q", parts[2])
+		}
+		geo.Accuracy = acc
+	}
+	return geo, nil
+}
+
+// sandboxViewportFlag parses --viewport WxH[@SCALE] and --mobile; apid
+// checks the device as a whole (ADR-20261205144118 §1).
+func sandboxViewportFlag(v string, mobile bool) (*api.SandboxViewport, error) {
+	if v == "" {
+		if mobile {
+			return nil, errors.New("--mobile goes with --viewport; a --device knows whether it is mobile")
+		}
+		return nil, nil
+	}
+	vp, err := api.ParseSandboxViewport(v)
+	if err != nil {
+		return nil, fmt.Errorf("--viewport: %w", err)
+	}
+	vp.Mobile = mobile
+	return &vp, nil
 }
 
 // sandboxSessionLabels parses repeated K=V flags.

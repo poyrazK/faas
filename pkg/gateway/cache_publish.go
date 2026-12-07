@@ -146,7 +146,7 @@ func (h *Handler) prepareCachePublication(r *http.Request, app App, work *cacheP
 		if wakeID != "" {
 			work.result.WokeApp = true
 			h.observeCacheRefresh(app.ID, "wake")
-			h.metrics.observeCacheRuleRefresh(ctx, app.ID, rule.ID, cacheActivityRefreshWake)
+			h.metrics.observeCacheRuleRefresh(ctx, app.ID, rule.ID, cacheActivityPublicationWake)
 		}
 		if err != nil {
 			work.result.Reason = "wake_failed"
@@ -215,18 +215,27 @@ func checkCachePublicationRelease(values []string, expected string) (reason, obs
 	if len(values) == 0 {
 		return "release_version_missing", ""
 	}
-	// Reject both repeated fields and folded lists, even if values agree.
-	if len(values) != 1 {
-		return "release_version_invalid", ""
-	}
-	version := strings.Trim(values[0], " \t")
-	if !api.ValidCacheRefreshReleaseID(version) {
+	version := cacheContentVersion(values)
+	if version == "" {
 		return "release_version_invalid", ""
 	}
 	if version != expected {
 		return "release_version_mismatch", version
 	}
 	return "", ""
+}
+
+// cacheContentVersion accepts one valid version header value. A repeated
+// field or a folded list is ambiguous even when the values agree.
+func cacheContentVersion(values []string) string {
+	if len(values) != 1 {
+		return ""
+	}
+	version := strings.Trim(values[0], " \t")
+	if !api.ValidCacheRefreshReleaseID(version) {
+		return ""
+	}
+	return version
 }
 
 type cacheRefreshSink struct {

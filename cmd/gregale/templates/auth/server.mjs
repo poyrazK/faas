@@ -644,6 +644,12 @@ function upstreamRequest(req, res, path, upstreamPort, headers, { oauth = null, 
     const details = oauth && req.method === 'GET' && response.statusCode === 200 ? authorizationDetails.exec(path.split('?')[0]) : null
     if (details) return withResource(response, res, responseHeaders, oauth, details[1])
     if (oauth?.clientCredentials && req.method === 'GET' && response.statusCode === 200 && /^\/\.well-known\/(oauth-authorization-server|openid-configuration)$/.test(path)) return withClientCredentials(response, res, responseHeaders)
+    // GoTrue marks its key set "public, max-age=600", so Cloudflare kept the
+    // old set for ten minutes after `gregale auth keys rotate` or revoke:
+    // verifiers refused the new key's tokens and still took the revoked
+    // key's (prod Auth canary, 2026-12-06). Verifiers cache keys themselves
+    // and fetch again on an unknown kid, so no shared cache may keep it.
+    if (path.split('?')[0] === '/.well-known/jwks.json') responseHeaders['cache-control'] = 'no-cache'
     res.writeHead(response.statusCode, responseHeaders)
     response.pipe(res)
   })
@@ -825,7 +831,7 @@ export function start(env = process.env) {
     console.error(JSON.stringify({ level: 'error', event: 'domain_join_setup_failed', sqlstate: err?.code ?? null }))
   })
   // Activity retention prunes on the same request-driven schedule.
-  const pruners = [createAuditPruner({ pool, days: config.auditRetentionDays }), createOrgAuditPruner({ pool, days: config.auditRetentionDays }), createAnonymousPruner({ pool, days: config.anonymousRetentionDays }), createAttemptPruner({ pool }), createSignInSeenPruner({ pool }), createSecurityEventPruner({ pool, days: config.security.logDays }),
+  const pruners = [createAuditPruner({ pool, days: config.auditRetentionDays }), createOrgAuditPruner({ pool, days: config.auditRetentionDays }), createAnonymousPruner({ pool, days: config.anonymousRetentionDays, pruned: () => events?.poke() }), createAttemptPruner({ pool }), createSignInSeenPruner({ pool }), createSecurityEventPruner({ pool, days: config.security.logDays }),
     ...(config.oauth ? [createUnusedClientPruner({ pool })] : [])]
   for (const pruner of pruners) pruner.poke()
   server.on('request', (req, res) => {

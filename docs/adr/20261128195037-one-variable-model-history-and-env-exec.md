@@ -101,8 +101,11 @@ Every configuration value is a **variable** with a kind: `sealed` or `plain`.
    was stored since, and the CLI re-reads and retries (3 attempts). Plain keys
    follow ADR-1136 (upper case) and the document's existing refusal of
    secret-shaped names. Switching a key's kind is done by the CLI: it writes
-   the new kind, then removes the other. `environment env history` is not
-   built; config versions are not listable yet.
+   the new kind, then removes the other. `environment env history` lists
+   the stored config versions newest first (`GET
+   .../environments/{environment}/config/versions?limit=N`, 1–100, default
+   20), each with the keys it added, changed or removed against the version
+   before it (2026-12-03).
 
 ### 2. Sealed version history
 

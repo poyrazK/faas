@@ -178,7 +178,7 @@ func renderProjectEnvironmentInspection(in projectEnvironmentInspection) {
 			_, _ = fmt.Fprintf(osStdout, "  domain: %s (%s)\n", domain.Domain, status)
 		}
 	}
-	_, _ = fmt.Fprintln(osStdout, "\nBinding coverage: managed PostgreSQL and object storage metadata only.")
+	_, _ = fmt.Fprintln(osStdout, "\nBinding coverage: managed PostgreSQL and object storage metadata only. Redis caches are bound per environment: gregale redis get NAME lists them.")
 	_, _ = fmt.Fprintln(osStdout, "Runtime health: not checked. A live deployment record does not establish runtime health.")
 	for _, issue := range in.Issues {
 		_, _ = fmt.Fprintf(osStdout, "Attention [%s] %s: %s\n", issue.Code, inspectionCell(issue.WorkloadSlug), issue.Message)

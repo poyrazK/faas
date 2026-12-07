@@ -2,6 +2,8 @@ package state_test
 
 import (
 	"errors"
+	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -333,4 +335,74 @@ func newTestDownloadURL(t *testing.T, bucket state.ObjectBucket, singleUse bool,
 		c.URL.SingleUseDownload = true
 	}
 	return c
+}
+
+func TestJobArtifactURLAdmissionMem(t *testing.T) {
+	jobArtifactURLAdmissionSuite(t, state.NewMemStore())
+}
+
+func TestJobArtifactURLAdmissionPG(t *testing.T) {
+	st, _ := pgStore(t)
+	jobArtifactURLAdmissionSuite(t, st)
+}
+
+func jobArtifactURLAdmissionSuite(t *testing.T, st objectURLTestStore) {
+	t.Helper()
+	ctx := t.Context()
+	b, _ := seedAccounting(t, st)
+	timelines, ok := st.(state.ObjectStorageTimelineStore)
+	if !ok {
+		t.Fatal("Object URL store must also know the accepted timeline")
+	}
+	if err := timelines.BootstrapObjectStorageTimeline(ctx); err != nil {
+		t.Fatal(err)
+	}
+	p := accountingPolicy()
+	since := b.CreatedAt.Add(-time.Second)
+	p.AccountingMode, p.GatewayMeteringSince, p.MaxMonthlyCostMillicents = api.ObjectStorageGatewaySafetyV1, &since, 0
+	p.MaxMonthlyAuthorizations = 2
+	proof := state.ObjectURLJobArtifact{SizeBytes: 3, SHA256: strings.Repeat("a", 64)}
+	var issuedAccess string
+	issue := func() error {
+		t.Helper()
+		access, _, err := api.GenerateObjectS3Credential()
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := state.ObjectS3Credential{ID: uuid.NewString(), AccountID: b.AccountID, BucketID: b.ID, AccessKeyID: access,
+			SecretSealed: []byte("sealed"), KID: "recipient", Label: "url", Permission: state.ObjectBucketPermissionRead,
+			Status: state.ObjectS3CredentialStatusActive, URL: &state.ObjectURLCapability{
+				Request:   api.ObjectSignRequest{Method: http.MethodGet, Key: "job", ExpiresIn: 300},
+				ExpiresAt: time.Now().UTC().Add(4 * time.Minute), JobArtifact: &proof,
+			}}
+		_, _, err = st.IssueObjectURLCredential(ctx, c, state.ObjectUploadCompletion{}, p)
+		if err == nil {
+			issuedAccess = access
+		}
+		return err
+	}
+	if mem, ok := st.(*state.MemStore); ok {
+		mem.SetObjectStorageTimelineForTest("00000002")
+		if err := issue(); !errors.Is(err, state.ErrObjectStorageRestoreFenced) {
+			t.Fatalf("issuance ignored closed restore fence: %v", err)
+		}
+		if _, err := timelines.AcceptObjectStorageTimeline(ctx, "fixture"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := issue(); err != nil {
+		t.Fatalf("two authorizations should admit issue plus redemption: %v", err)
+	}
+	got, _, err := st.ResolveObjectS3Credential(ctx, issuedAccess)
+	if err != nil || got.URL == nil || got.URL.JobArtifact == nil || *got.URL.JobArtifact != proof {
+		t.Fatalf("Job proof did not round trip through credential storage: %v", err)
+	}
+	err = issue()
+	var limit *state.ObjectStorageLimitError
+	if !errors.Is(err, state.ErrObjectBudget) || !errors.As(err, &limit) || limit.Kind != "authorizations" {
+		t.Fatalf("one authorization should refuse link issuance: %v", err)
+	}
+	if err := st.AdmitObjectURL(ctx, b.AccountID, b.ID, "job", 0, false, p); err != nil {
+		t.Fatalf("the first link should still have a redemption authorization: %v", err)
+	}
 }

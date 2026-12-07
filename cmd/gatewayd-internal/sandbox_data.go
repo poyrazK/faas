@@ -26,6 +26,14 @@ func newSandboxDataHandler(deps runDeps, tokens *sandboxtoken.Verifier, log *slo
 	}
 	mux := http.NewServeMux()
 	h := &sandboxdata.Handler{Tokens: tokens, Nodes: deps.nodeCache.cache, Log: log}
+	// ADR-570: the public hop refuses a successful compute-owned answer
+	// without a security snapshot, so every call is enrolled under its
+	// session's account, like task attach and log reads.
+	if registry := deps.trafficRevocations; registry != nil {
+		h.Admit = func(ctx context.Context, w http.ResponseWriter, r *http.Request, accountID string) (context.Context, func(), bool) {
+			return admitPlatformTraffic(ctx, w, r, registry, w.Header(), accountID, "")
+		}
+	}
 	if deps.sandboxResumes != nil {
 		h.Resumer = sandboxResumer{client: deps.sandboxResumes}
 	}
@@ -121,6 +129,13 @@ func newSandboxPreviewHandler(deps runDeps, log *slog.Logger) *sandboxpreview.Ha
 	log.Info("gatewayd-internal: sandbox previews on", "domain", deps.sandboxPreviewDomain)
 	h := &sandboxpreview.Handler{Domain: deps.sandboxPreviewDomain, Routes: previewRoutes{store: agentstore.New(deps.pool)},
 		Tokens: deps.sandboxTokens, Nodes: deps.nodeCache.cache, Log: log}
+	// ADR-570: like the data plane, every preview request is enrolled under
+	// its session's account so the public hop accepts the answer.
+	if registry := deps.trafficRevocations; registry != nil {
+		h.Admit = func(ctx context.Context, w http.ResponseWriter, r *http.Request, accountID string) (context.Context, func(), bool) {
+			return admitPlatformTraffic(ctx, w, r, registry, w.Header(), accountID, "")
+		}
+	}
 	if deps.sandboxResumes != nil {
 		h.Resumer = sandboxPreviewResumer{client: deps.sandboxResumes}
 	}

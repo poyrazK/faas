@@ -76,6 +76,11 @@ const (
 	// instance can use, on the deployments imaged builds for the accounts it
 	// releases (ADR-20261104141122).
 	PostgresPoolSizing = "postgres_pool_sizing"
+	// UpstreamSharedBases keeps an image built on a popular public base
+	// (node:22-alpine, python:3.12-slim, ...) as its own layers over that
+	// base as a shared drive0, instead of a full rootfs, for the accounts it
+	// releases (ADR-20261205152258).
+	UpstreamSharedBases = "upstream_shared_bases"
 	// PostgresCustomRoles releases custom group roles on managed databases
 	// (ADR-20261116213000): the roles API and CLI.
 	PostgresCustomRoles = "postgres_custom_roles"
@@ -157,6 +162,16 @@ const (
 	// EdgeWAFGraphQLValues releases ADR-831 amendment 26: checks score a
 	// GraphQL request's values, not its query text.
 	EdgeWAFGraphQLValues = "edge_waf_graphql_values"
+	// OrgResourceMoves releases moving a project or a standalone app into
+	// another organization (ADR-20261129140000).
+	OrgResourceMoves = "org_resource_moves"
+	// OrgMultipleOwners releases adding more owners to an organization
+	// (ADR-20261201201442).
+	OrgMultipleOwners = "org_multiple_owners"
+	// ProtectedEnvironmentApprovals releases holding a developer's change to
+	// a protected project environment for an owner's or admin's approval
+	// (ADR-20261205155648).
+	ProtectedEnvironmentApprovals = "protected_environment_approvals"
 )
 
 // EdgeFeatures are the edge rule features apid refuses to configure and
@@ -479,6 +494,15 @@ var catalog = []Spec{
 		RetireBy:    "2027-03-31",
 	},
 	{
+		Key:         UpstreamSharedBases,
+		Label:       "Shared upstream base images",
+		Description: "Deploy an image built FROM node:22-alpine, node:24-alpine, python:3.12-slim or python:3.13-slim (any digest of those tags seen in the last 90 days) as only its own layers over a shared copy of that base, for the accounts it releases, so only the customer's layers count toward the plan's image size. Off, those images deploy as a full root filesystem, as before.",
+		ADR:         "ADR-20261205152258",
+		Consumers:   []string{"imaged"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+	},
+	{
 		Key:         StrictBudgets,
 		Capability:  "strict-budgets",
 		Label:       "Strict budgets",
@@ -690,8 +714,9 @@ var catalog = []Spec{
 		RetireBy:   "2027-06-30",
 	},
 	{
-		Key:   MCPGatewayAuth,
-		Label: "MCP gateway auth modes",
+		Key:        MCPGatewayAuth,
+		Label:      "MCP gateway auth modes",
+		Capability: "mcp-gateway-auth",
 		Description: "Let hosted MCP servers authorize callers with consumer keys (api-key) or a Gregale Auth app (oauth-proxy), " +
 			"limit tool calls per caller, and give consumer keys mcp: scopes. Turn on only after the consumer-key scope contract migration and the gateway release. " +
 			"Off, apid refuses those policies and scopes; gateways enforce only policies already stored.",
@@ -744,6 +769,40 @@ var catalog = []Spec{
 		ADR:       "ADR-570",
 		Consumers: []string{"gatewayd-internal"},
 		Default:   Definition{Enabled: true, Default: true},
+	},
+	{
+		Key:        OrgResourceMoves,
+		Capability: "org-resource-moves",
+		Label:      "Organization moves",
+		Description: "Release moving a project, or an app that is not in a project, into another organization with its apps. " +
+			"Decided by the target organization. Off, the move route answers 404.",
+		ADR:          "ADR-20261129140000",
+		Consumers:    []string{"apid"},
+		Attributes:   []Attribute{AttributeOrg, AttributePlan},
+		HealthRoutes: []string{"POST /v1/orgs/{slug}/moves"},
+	},
+	{
+		Key:        ProtectedEnvironmentApprovals,
+		Capability: "protected-environment-approvals",
+		Label:      "Protected environment approvals",
+		Description: "A protected project environment, production included, holds a developer's or API key's deploy as a release staged " +
+			"without traffic until an owner or admin approves it; owners and admins deploy there directly. Decided per organization. " +
+			"Off, a protected environment other than production refuses direct releases instead, and held changes stay as they are.",
+		ADR:          "ADR-20261205155648",
+		Consumers:    []string{"apid"},
+		Attributes:   []Attribute{AttributeOrg},
+		HealthRoutes: []string{"POST /v1/projects/{slug}/environments/{environment}/changes/{id}/approve"},
+	},
+	{
+		Key:   OrgMultipleOwners,
+		Label: "Several organization owners",
+		Description: "Let an organization's owner make another member an owner from a signed-in browser (POST /v1/orgs/{slug}/owners, " +
+			"gregale org owner grant). Owners are equal; the last one cannot step down, leave or be removed. Decided per organization. " +
+			"Off, the route answers 404 and organizations keep one owner; owners added while it was on stay owners.",
+		ADR:        "ADR-20261201201442",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributeOrg},
+		RetireBy:   "2027-06-30",
 	},
 }
 

@@ -826,7 +826,8 @@ func shipOnce(payload []byte) bool {
 
 func writeFullSocket(fd int, payload []byte) bool {
 	for len(payload) > 0 {
-		n, err := unix.Write(fd, payload)
+		// At most vsockWriteMax per write (vsock_write.go).
+		n, err := unix.Write(fd, payload[:min(len(payload), vsockWriteMax)])
 		if err == unix.EINTR {
 			continue
 		}

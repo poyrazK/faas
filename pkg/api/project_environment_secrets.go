@@ -29,6 +29,9 @@ type ProjectEnvironmentSharedSecret struct {
 	ValueHash string `json:"value_hash"`
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at"`
+	// ValueChangedAt is when the value last changed: a reseal or the same
+	// value set again does not count. Absent from older servers.
+	ValueChangedAt string `json:"value_changed_at,omitempty"`
 }
 
 // ProjectEnvironmentSharedSecretsResponse lists an environment's shared secrets.

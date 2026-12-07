@@ -57,14 +57,21 @@ func AgentReasonFromContext(ctx context.Context) string {
 
 // agentReasonTransport adds the context's reason to each request that does
 // not already carry one.
-type agentReasonTransport struct{ next http.RoundTripper }
+type agentReasonTransport struct {
+	next         http.RoundTripper
+	cacheRecheck http.RoundTripper
+}
 
 func (t agentReasonTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	transport := t.next
+	if t.cacheRecheck != nil && req.Context().Value(cacheRefreshRecheckKey{}) == true {
+		transport = t.cacheRecheck
+	}
 	reason := AgentReasonFromContext(req.Context())
 	if reason == "" || req.Header.Get(AgentReasonHeader) != "" {
-		return t.next.RoundTrip(req)
+		return transport.RoundTrip(req)
 	}
 	out := req.Clone(req.Context())
 	out.Header.Set(AgentReasonHeader, reason)
-	return t.next.RoundTrip(out)
+	return transport.RoundTrip(out)
 }

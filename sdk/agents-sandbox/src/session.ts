@@ -52,7 +52,11 @@ export type GregaleBrowserAction = {
     | 'upload'
     | 'tab_open'
     | 'tab_switch'
-    | 'tab_close';
+    | 'tab_close'
+    | 'network'
+    | 'console'
+    | 'network_body'
+    | 'har';
   url?: string;
   ref?: number;
   text?: string;
@@ -66,7 +70,82 @@ export type GregaleBrowserAction = {
   tab?: number;
   maxChars?: number;
   screenshot?: boolean;
+  /** The capture reads' fields (ADR-20261206083500 §4). */
+  limit?: number;
+  after?: number;
+  urlContains?: string;
+  errorsOnly?: boolean;
+  level?: 'all' | 'warning' | 'error';
+  entry?: number;
+  path?: string;
+  /**
+   * Answers the tab's open JavaScript dialog, or the first one the action
+   * opens (ADR-20261206152828 §3): OK with `accept`, and `text` for a
+   * prompt. Not on capture reads.
+   */
+  dialog?: { accept: boolean; text?: string };
 };
+
+/**
+ * A JavaScript dialog a page action's result reports (ADR-20261206152828
+ * §4): `result.dialogs` lists those that opened during the action, and
+ * `result.dialog_open` is one still open on the action's tab.
+ */
+export type GregaleBrowserDialog = {
+  type: 'alert' | 'confirm' | 'prompt' | 'beforeunload';
+  message: string;
+  url?: string;
+  default_prompt?: string;
+  answer: 'accepted' | 'dismissed' | 'open';
+  by?: 'policy' | 'action' | 'person' | 'client';
+  tab?: number;
+};
+
+/** One request in a browser session's network capture; secret header values read [redacted]. */
+export type GregaleNetworkEntry = {
+  seq: number;
+  tab?: number;
+  state: 'pending' | 'done' | 'failed';
+  method: string;
+  url: string;
+  url_truncated?: boolean;
+  type?: string;
+  status?: number;
+  status_text?: string;
+  mime_type?: string;
+  error?: string;
+  from_cache?: boolean;
+  initiator?: string;
+  started_at: string;
+  duration_ms?: number;
+  encoded_bytes?: number;
+  request_headers?: Record<string, string>;
+  response_headers?: Record<string, string>;
+  request_body_bytes?: number;
+  has_body?: boolean;
+};
+
+/** A page of a browser session's requests; read the next with `after: nextAfter`. */
+export type GregaleNetworkPage = { entries: GregaleNetworkEntry[]; nextAfter: number; dropped: number; pending: number };
+
+/** One console message, uncaught exception (`source: exception`) or browser log entry. */
+export type GregaleConsoleEntry = {
+  seq: number;
+  tab?: number;
+  time: string;
+  level: string;
+  source: 'console' | 'exception' | 'log';
+  text: string;
+  text_truncated?: boolean;
+  url?: string;
+  line?: number;
+};
+
+/** A page of a browser session's console; read the next with `after: nextAfter`. */
+export type GregaleConsolePage = { entries: GregaleConsoleEntry[]; nextAfter: number; dropped: number };
+
+/** One request's kept body: text, or base64 when `encoding` says so. */
+export type GregaleNetworkBody = { entry: number; mimeType: string; encoding: 'text' | 'base64'; body: string; truncated: boolean };
 
 /** A browser action's end: the page snapshot as `result`, or why it failed. */
 export type GregaleBrowserActionResult = {
@@ -107,6 +186,14 @@ function browserActionBody(a: GregaleBrowserAction): Record<string, unknown> {
     tab: a.tab,
     max_chars: a.maxChars,
     screenshot: a.screenshot,
+    limit: a.limit,
+    after: a.after,
+    url_contains: a.urlContains,
+    errors_only: a.errorsOnly,
+    level: a.level,
+    entry: a.entry,
+    path: a.path,
+    dialog: a.dialog,
   };
 }
 
@@ -200,6 +287,34 @@ export interface GregaleFileLink {
   op: 'read' | 'write';
   /** RFC 3339. */
   expiresAt: string;
+}
+
+/**
+ * A guest port's public TCP port (GregaleSandboxSession.exposeTcpPort). It is
+ * open to anyone who knows the address, whatever the preview's visibility,
+ * and needs no token. A paused session refuses its connections until it
+ * resumes; a connection never resumes it.
+ */
+export interface GregaleTcpPort {
+  /** The guest port. */
+  port: number;
+  /** Where a client connects: host and publicPort, and both as host:port. */
+  host: string;
+  publicPort: number;
+  address: string;
+}
+
+/** Splits a host:port address; an IPv6 host comes in brackets. */
+export function splitTcpAddress(address: string): { host: string; port: number } {
+  const at = address.lastIndexOf(':');
+  const port = Number(address.slice(at + 1));
+  const host = address.slice(0, at);
+  const bracketed = /^\[([^\]]+)\]$/.exec(host);
+  // An IPv6 host must come in brackets, or its last group reads as the port.
+  if (at <= 0 || !Number.isInteger(port) || port <= 0 || port > 65535 || (!bracketed && host.includes(':'))) {
+    throw new SandboxError(`the API answered a TCP address that is not host:port: ${address}`, 'provider_error', { address });
+  }
+  return { host: bracketed ? bracketed[1]! : host, port };
 }
 
 /** The workspace-relative path of p, or undefined when p is outside it. */
@@ -797,6 +912,54 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
   }
 
   /**
+   * Lists the browser's recent requests in the order they last changed
+   * (ADR-20261206083500): method, URL, status, timing, sizes and headers,
+   * secret values redacted. Page on with `after: page.nextAfter`; a request
+   * listed while pending is listed again once it ends, so keep entries by
+   * `seq`. Each read counts against the session's capture reads.
+   */
+  async browserNetwork(
+    options: { limit?: number; after?: number; urlContains?: string; errorsOnly?: boolean } = {},
+  ): Promise<GregaleNetworkPage> {
+    const r = await this.#captureRead<{ entries: GregaleNetworkEntry[]; next_after: number; dropped: number; pending: number }>({
+      kind: 'network',
+      ...options,
+    });
+    return { entries: r.entries, nextAfter: r.next_after, dropped: r.dropped, pending: r.pending };
+  }
+
+  /** Lists the browser's recent console messages, uncaught exceptions and log entries, oldest first. */
+  async browserConsole(options: { limit?: number; after?: number; level?: 'all' | 'warning' | 'error' } = {}): Promise<GregaleConsolePage> {
+    const r = await this.#captureRead<{ entries: GregaleConsoleEntry[]; next_after: number; dropped: number }>({ kind: 'console', ...options });
+    return { entries: r.entries, nextAfter: r.next_after, dropped: r.dropped };
+  }
+
+  /** Reads one request's response body (at most 128 KiB); needs a session created with captureBodies. */
+  async browserNetworkBody(entry: number): Promise<GregaleNetworkBody> {
+    const r = await this.#captureRead<{ entry: number; mime_type?: string; encoding: 'text' | 'base64'; body: string; truncated?: boolean }>({
+      kind: 'network_body',
+      entry,
+    });
+    return { entry: r.entry, mimeType: r.mime_type ?? '', encoding: r.encoding, body: r.body, truncated: r.truncated === true };
+  }
+
+  /**
+   * Writes the browser's captured requests as a HAR 1.2 file in the
+   * workspace and returns where; read it with `readFile`.
+   */
+  async browserHar(path?: string): Promise<{ path: string; entries: number; bytes: number }> {
+    return await this.#captureRead<{ path: string; entries: number; bytes: number }>({ kind: 'har', ...(path ? { path } : {}) });
+  }
+
+  async #captureRead<T>(action: GregaleBrowserAction): Promise<T> {
+    const res = await this.browserAction(action);
+    if (res.exitCode !== 0 || res.result === undefined) {
+      throw new SandboxError(res.output || `browser ${action.kind} failed`, 'runtime_error', { seq: res.seq });
+    }
+    return res.result as T;
+  }
+
+  /**
    * Opens a live view of the session's browser for a person (ADR-20261128180713
    * §1). With `control` they can take over; agent actions are refused
    * (`browser_human_control`) while they hold it. The URL carries a short-lived token: hand it to the person, not
@@ -817,6 +980,14 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
    */
   async saveBrowserProfile(): Promise<{ bytes: number; sha256: string }> {
     return await this.#json<{ bytes: number; sha256: string }>('POST', '/browser-profile:save');
+  }
+
+  /**
+   * Saves the desktop profile this desktop session holds read_write now,
+   * rather than at close or hand-back.
+   */
+  async saveDesktopProfile(): Promise<{ bytes: number; sha256: string }> {
+    return await this.#json<{ bytes: number; sha256: string }>('POST', '/desktop-profile:save');
   }
 
   /**
@@ -903,6 +1074,47 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
       ...(view.preview_token ? { query: `gregale_preview_token=${encodeURIComponent(view.preview_token)}`, token: view.preview_token } : {}),
       ...(view.preview_token_expires_at ? { tokenExpiresAt: view.preview_token_expires_at } : {}),
     };
+  }
+
+  /**
+   * Gives a guest port a public TCP port on the edge, for Postgres, Redis, a
+   * language server or SSH, within the plan's SandboxTCPPublicPortsMax. The
+   * port is also exposed at its preview URL, with the session's
+   * portVisibility. Calling it again answers the port the guest port holds.
+   * The public port is given up by releaseTcpPort, or when the session ends.
+   */
+  async exposeTcpPort(port: number): Promise<GregaleTcpPort> {
+    const view = await this.#exposeTcp(port, true, this.#options.portVisibility ?? 'private');
+    if (!view.tcp_address) {
+      throw new SandboxError(`this Gregale gives sandbox port ${port} no public TCP port; the port stays exposed at its preview URL`, 'exposed_port_unavailable', { port });
+    }
+    const { host, port: publicPort } = splitTcpAddress(view.tcp_address);
+    return { port, host, publicPort, address: view.tcp_address };
+  }
+
+  /**
+   * Gives up a guest port's public TCP port; its preview URL stays, with its
+   * visibility. A port not exposed, or holding no TCP port, is left alone.
+   * The public port may go to another session at once.
+   */
+  async releaseTcpPort(port: number): Promise<void> {
+    let current: SandboxPortView;
+    try {
+      current = await this.#api.control<SandboxPortView>('GET', `/v1/sandboxes/${this.sandboxId}/ports/${port}`);
+    } catch (err) {
+      if (err instanceof GregaleApiError && err.status === 404) return;
+      throw err;
+    }
+    if (!current.tcp_address) return;
+    const view = await this.#exposeTcp(port, false, current.visibility);
+    if (view.tcp_address) {
+      // An apid that ignores tcp keeps the port open to anyone.
+      throw new SandboxError(`this Gregale did not give up sandbox port ${port}'s public TCP port ${view.tcp_address}`, 'provider_error', { port });
+    }
+  }
+
+  #exposeTcp(port: number, tcp: boolean, visibility: 'private' | 'public'): Promise<SandboxPortView> {
+    return this.#api.control<SandboxPortView>('POST', `/v1/sandboxes/${this.sandboxId}/ports`, { json: { port, visibility, tcp } });
   }
 }
 

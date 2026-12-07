@@ -1073,7 +1073,7 @@ func (h *Handler) download(w http.ResponseWriter, r *http.Request, req requestCo
 	defer h.closeResponseBody(response.Body, req.requestID)
 	// A key an environment branch never wrote reads through to its parent's
 	// bucket (ADR-20261031193635); a delete marker is the branch's own delete.
-	if native == "" && (req.credential.URL == nil || req.credential.URL.DownloadPart == nil) &&
+	if native == "" && (req.credential.URL == nil || req.credential.URL.DownloadPart == nil && req.credential.URL.JobArtifact == nil) &&
 		response.StatusCode == http.StatusNotFound && response.Header.Get("X-Amz-Delete-Marker") == "" &&
 		h.readThroughOverlay(w, r, req, key) {
 		return
@@ -1434,6 +1434,14 @@ func (h *Handler) writeGatewayRead(w http.ResponseWriter, r *http.Request, req r
 	if err != nil {
 		h.providerError(w, r, req, err, key)
 		return
+	}
+	if req.credential.URL != nil && req.credential.URL.JobArtifact != nil {
+		staged, cleanup, ok := h.stageJobArtifact(w, r, req, response)
+		if !ok {
+			return
+		}
+		defer cleanup()
+		response.Body = staged
 	}
 	if r.Method == http.MethodGet && h.registry.Accounting.GatewaySafety() {
 		reserved := error(state.ErrObjectUsageStale)

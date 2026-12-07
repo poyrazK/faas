@@ -277,11 +277,12 @@ type BindingCheckReport struct {
 // BindingPromotionRequest requires passed binding evidence for this promotion.
 // The dedicated route prevents an older server from silently ignoring the gate.
 type BindingPromotionRequest struct {
-	UseRegularCacheRefresh      bool    `json:"use_regular_cache_refresh,omitempty"`
-	ExpectedServingDeploymentID *string `json:"expected_serving_deployment_id,omitempty"`
-	MaxVerificationAge          string  `json:"max_verification_age,omitempty"`
-	AllowUnsupported            bool    `json:"allow_unsupported,omitempty"`
-	RequireApplicationAck       bool    `json:"require_application_ack,omitempty"`
+	EventLossPolicy             *EventLossPromotionPolicy `json:"event_loss_policy,omitempty"`
+	UseRegularCacheRefresh      bool                      `json:"use_regular_cache_refresh,omitempty"`
+	ExpectedServingDeploymentID *string                   `json:"expected_serving_deployment_id,omitempty"`
+	MaxVerificationAge          string                    `json:"max_verification_age,omitempty"`
+	AllowUnsupported            bool                      `json:"allow_unsupported,omitempty"`
+	RequireApplicationAck       bool                      `json:"require_application_ack,omitempty"`
 }
 
 type BindingPromotionResponse struct {

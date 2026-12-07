@@ -20,6 +20,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/projectaccess"
 	promotionapi "github.com/onebox-faas/faas/pkg/apid/promotion"
 	"github.com/onebox-faas/faas/pkg/apid/release"
+	"github.com/onebox-faas/faas/pkg/apid/releaseevents"
 	"github.com/onebox-faas/faas/pkg/openapidiff"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -1483,6 +1484,9 @@ func (s *server) activateProjectEnvironmentPromotionGraph(ctx context.Context, a
 		} else {
 			target, err = publisher.PublishProjectReleaseSetIfActive(ctx, acct.ID, promotion.ProjectID,
 				promotion.ToEnvironment, expectedID, plan.FallbackTargetMembers, plan.ReleaseTTLSeconds, members)
+		}
+		if problem := releaseevents.ProjectReleaseProblem(err); problem != nil {
+			return promotion, problem
 		}
 		if errors.Is(err, state.ErrConflict) {
 			return promotion, s.failProjectEnvironmentPromotionGraph(ctx, acct, promotion, "the release or environment configuration changed after preview; preview and promote again")

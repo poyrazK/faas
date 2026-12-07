@@ -134,5 +134,5 @@ func (s *PgStore) RecordTelemetryCoverage(ctx context.Context, c TelemetryCovera
 // judged by its analytics gaps instead of raw delivery (ADR-20261103113952
 // amendment 6).
 func (s *PgStore) RequestAnalyticsCompleteness(ctx context.Context, appID string, from, until time.Time) ([]string, error) {
-	return s.requestAnalyticsCoverageGaps(ctx, appID, from, until, true)
+	return pgRequestAnalyticsCoverageGaps(ctx, s.pool, appID, from, until, true)
 }

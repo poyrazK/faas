@@ -26,11 +26,18 @@ import (
 // authedClient builds a client using the stored token, or errors (exit 2) if the
 // user isn't logged in.
 func authedClient() (*Client, error) {
+	return authedClientForBase("")
+}
+
+func authedClientForBase(base string) (*Client, error) {
 	tok := loadToken()
 	if tok == "" {
 		return nil, errAuth(errors.New("not logged in — " + authenticationHint()))
 	}
-	return NewClient(apiBase(), tok).WithKindChangeNotice(printKindChange), nil
+	if base == "" {
+		base = apiBase()
+	}
+	return NewClient(base, tok).WithKindChangeNotice(printKindChange), nil
 }
 
 // printKindChange says that a write replaced a key held as the other kind
@@ -367,13 +374,34 @@ func cmdApps(args []string) int {
 	// Columns size to their widest cell: a fixed 10-column STATUS ran a
 	// parked app's status into its deployment ("evicted_cold live", Hunt 12
 	// H12-54).
+	// A cache has no public URL or auth: its row names its private address
+	// (prod hunt 2026-12-05 listed https://<cache>.gregale.app, a 404).
+	caches := redisCacheNames(client)
 	tw := tabwriter.NewWriter(osStdout, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "SLUG\tSTATUS\tDEPLOYMENT\tURL\tAUTH")
 	for _, a := range apps {
+		if caches[a.Slug] {
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s (Redis cache, private)\t-\n", a.Slug, formatAppListStatus(a), formatAppDeploymentAvailability(a), api.ManagedValkeyAddr(a.Slug))
+			continue
+		}
 		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", a.Slug, formatAppListStatus(a), formatAppDeploymentAvailability(a), canonicalAppURL(a), formatAppAuth(a))
 	}
 	_ = tw.Flush()
 	return 0
+}
+
+// redisCacheNames are the account's Redis-compatible caches, by name. A
+// failed read (an older apid, no cache access) lists none.
+func redisCacheNames(client *Client) map[string]bool {
+	list, err := client.ListRedisCaches(context.Background())
+	if err != nil {
+		return nil
+	}
+	names := make(map[string]bool, len(list.Caches))
+	for _, cache := range list.Caches {
+		names[cache.Name] = true
+	}
+	return names
 }
 
 // formatAppListStatus names a parked app "parked", as ps, inspect and the

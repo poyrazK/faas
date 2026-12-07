@@ -810,6 +810,130 @@ func TestNormalizeFunctionHandlerFrom_NodeKeepsSourceAndWritesAdapter(t *testing
 	}
 }
 
+// A Python repository with a Dockerfile created as a Node function has no
+// handler.js (prod 2026-11-30). The build reports the stable
+// function_handler_not_found code imaged keeps, not a raw rootfs error that
+// reached the customer as deploy_failed. A directory at the path is no file.
+func TestNormalizeFunctionHandlerFrom_MissingHandlerIsTypedProblem(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, appDir string)
+	}{
+		{name: "missing", setup: func(t *testing.T, appDir string) {
+			if err := os.WriteFile(filepath.Join(appDir, "app.py"), []byte("print('hi')\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "directory", setup: func(t *testing.T, appDir string) {
+			if err := os.MkdirAll(filepath.Join(appDir, "handler.js"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			staging := t.TempDir()
+			appDir := filepath.Join(staging, "app")
+			if err := os.MkdirAll(appDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			tc.setup(t, appDir)
+			err := NormalizeFunctionHandlerFrom(staging, "/app/handler.js", "/app/node22.js")
+			p := api.AsProblem(err)
+			if p == nil || p.Code != api.CodeFunctionHandlerNotFound {
+				t.Fatalf("err = %v, want a %s problem", err, api.CodeFunctionHandlerNotFound)
+			}
+			if !strings.Contains(p.Detail, "/app/handler.js") || strings.Contains(p.Detail, "rootfs") {
+				t.Fatalf("detail = %q, want the handler path without internal prefixes", p.Detail)
+			}
+		})
+	}
+}
+
+// The detail names the cleaned guest path the build looked at, not the
+// spelling it was given (code review of #8397).
+func TestNormalizeFunctionHandlerFrom_MissingHandlerNamesCleanPath(t *testing.T) {
+	staging := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(staging, "app", "api"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	err := NormalizeFunctionHandlerFrom(staging, "/app/./api//index.js", "/app/node22.js")
+	p := api.AsProblem(err)
+	if p == nil || p.Code != api.CodeFunctionHandlerNotFound {
+		t.Fatalf("err = %v, want a %s problem", err, api.CodeFunctionHandlerNotFound)
+	}
+	if !strings.Contains(p.Detail, "/app/api/index.js") {
+		t.Fatalf("detail = %q, want the cleaned path /app/api/index.js", p.Detail)
+	}
+}
+
+// A Go or binary function's handler source is the build's own /app/server
+// output, not a file the customer writes: a miss there stays a platform
+// deploy_failed, off the customer-caused code (code review of #8397).
+func TestNormalizeFunctionHandlerFrom_MissingGoServerIsNotCustomerCaused(t *testing.T) {
+	staging := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(staging, "app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	err := NormalizeFunctionHandlerFrom(staging, "/app/server", "/app/handler")
+	if err == nil {
+		t.Fatal("missing /app/server built without error")
+	}
+	if p := api.AsProblem(err); p != nil {
+		t.Fatalf("err = %v, want an untyped error, not the %s problem", err, p.Code)
+	}
+}
+
+// The legacy NormalizeFunctionHandler path reports a missing Node or Python
+// handler file, or a directory where it should be, with the same typed
+// problem as NormalizeFunctionHandlerFrom; a Go build-output miss stays
+// untyped.
+func TestNormalizeFunctionHandler_MissingHandlerIsTypedProblem(t *testing.T) {
+	cases := []struct {
+		name      string
+		path      string
+		dir       string // created under staging; "" leaves /app empty
+		wantTyped bool
+		wantIn    string
+	}{
+		{name: "node missing", path: "/app/node22.js", wantTyped: true, wantIn: "/app/handler.js"},
+		{name: "python missing", path: "/app/handler.py", wantTyped: true, wantIn: "/app/handler.py"},
+		{name: "go missing", path: "/app/handler", wantTyped: false},
+		// node22.js is the runner's path, not a file the customer wrote.
+		{name: "node target is a directory", path: "/app/node22.js", dir: "/app/node22.js", wantTyped: false},
+		{name: "node source is a directory", path: "/app/node22.js", dir: "/app/handler.js", wantTyped: true, wantIn: "/app/handler.js"},
+		{name: "python is a directory", path: "/app/handler.py", dir: "/app/handler.py", wantTyped: true, wantIn: "/app/handler.py"},
+		{name: "python uncleaned path is named cleaned", path: "/app//handler.py", wantTyped: true, wantIn: "/app/handler.py"},
+		{name: "go target is a directory", path: "/app/handler", dir: "/app/handler", wantTyped: false},
+		{name: "go source is a directory", path: "/app/handler", dir: "/app/server", wantTyped: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			staging := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(staging, "app"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if tc.dir != "" {
+				if err := os.MkdirAll(filepath.Join(staging, filepath.FromSlash(tc.dir)), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := NormalizeFunctionHandler(staging, tc.path)
+			if err == nil {
+				t.Fatal("normalized without a handler file")
+			}
+			p := api.AsProblem(err)
+			gotTyped := p != nil && p.Code == api.CodeFunctionHandlerNotFound
+			if gotTyped != tc.wantTyped {
+				t.Fatalf("err = %v, typed = %v, want typed = %v", err, gotTyped, tc.wantTyped)
+			}
+			if tc.wantTyped && !strings.Contains(p.Detail, tc.wantIn) {
+				t.Fatalf("detail = %q, want it to name %s", p.Detail, tc.wantIn)
+			}
+		})
+	}
+}
+
 func TestNormalizeFunctionHandlerFrom_PythonWrapsInPlace(t *testing.T) {
 	staging := t.TempDir()
 	appDir := filepath.Join(staging, "app")

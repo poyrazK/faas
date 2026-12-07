@@ -66,6 +66,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/snapshothipd"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/storagegrant/secretdgrant"
 	"github.com/onebox-faas/faas/pkg/storagekey"
@@ -724,8 +725,17 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// empty and let the rest of startup proceed — every snapshot will
 	// be marked stale and every wake will cold-boot, which is the
 	// correct cold-boot-always-works behaviour (ADR-005).
+	//
+	// With kernel_digest set (ADR-20261112030000 amendment 1) the key is
+	// content-addressed, kernel/<fc_version>-<digest>, so a release that
+	// changes the kernel's bytes publishes a new object instead of
+	// colliding with the old one. Snapshots captured on another kernel are
+	// refused by the backing check (ADR-510) and cold-boot.
 	if cfg.KernelKey == "" && fcVersion != "" {
 		cfg.KernelKey = storagekey.Kernel(fcVersion)
+		if cfg.KernelDigest != "" {
+			cfg.KernelKey = storagekey.KernelForDigest(fcVersion, cfg.KernelDigest)
+		}
 	}
 
 	// ADR-20261024225612: every guest boots with cfg.CPUTemplate, which
@@ -1097,6 +1107,8 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithRestoreConcurrency(cfg.RestoreConcurrency).
 		WithRestorePrefetch(!cfg.DisableRestorePrefetch).
 		WithFreePageReporting(freePageReporting).
+		// The squeeze inflates the free-page-reporting balloon.
+		WithSandboxBalloonSqueeze(cfg.SandboxFreezeReclaim && freePageReporting).
 		WithRestoreClockRealtime(restoreClockRealtime).
 		WithSandboxDiffSnapshots(cfg.SandboxDiffSnapshots, fcVersion).
 		WithCPUTemplate(cfg.CPUTemplate).
@@ -1836,6 +1848,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 	defer closeTraceReceiver()
 	guestReceiverHealth := newGuestVsockReceiverHealth(ops.Registry())
+	if pool != nil && nodeID != "" {
+		if err := mgr.RegisterSandboxCLIReceiver(ctx, jailer, nodeID, agentstore.New(pool), store); err != nil {
+			return fmt.Errorf("register sandbox CLI receiver: %w", err)
+		}
+	}
 	jailer.WithGuestVsockTransportObserver(guestReceiverHealth.Observe)
 	if functionlifetime.NativeQualificationBuild {
 		if err := mgr.RegisterFunctionExecutionReceiver(jailer); err != nil {
@@ -2213,6 +2230,8 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithStreamBridgeGoRuntime(cfg.StreamBridgeGOMAXPROCS, cfg.StreamBridgeGOGC).
 		// ADR-20261027090010 §1: agent runs stay off unless this node opts in.
 		WithAgentRuns(strings.TrimSpace(os.Getenv("FAAS_VMMD_AGENT_RUNS")) == "1").
+		// ADR-20261205174347 §5: squeeze and compress idle sandbox sessions.
+		WithSandboxFreezeReclaim(cfg.SandboxFreezeReclaim).
 		// ADR-20261027090013 step 7: sandbox workspaces persist to, and
 		// sessions start from, this node's artifact store.
 		WithExecutionFileStorage(storageBackend).
@@ -2233,6 +2252,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	})
 	if store != nil && pool != nil {
 		startBorrowedBuilderWatcher(ctx, store, pool, borrowedBuilders, log)
+		startSandboxDiskFloorWatcher(ctx, store, pool, jailer, log)
 	}
 	// ADR-20261022184531: Ping tells schedd whether this vmmd can adopt each
 	// configured base generation, so a node that cannot is marked degraded.
@@ -2260,7 +2280,12 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	impl.WithInstanceBridgeHandoff(cfg.AdoptRunningVMs && cfg.AdoptionRecord)
 	impl.ReconcileInstanceBridgeUnits(ctx)
 	// Bridge activity counters in shadow (connection-survival ADR P1d):
-	// returns at once unless FAAS_INSTANCE_BRIDGE_CONTROL=1.
+	// returns at once unless FAAS_INSTANCE_BRIDGE_CONTROL=1. The counter goes
+	// on the ops registry: /metrics serves only vmmd's own registries. It is
+	// diagnostic only, so a failure is logged rather than stopping vmmd.
+	if err := vmmdgrpc.RegisterInstanceBridgeMetrics(ops.Registry()); err != nil {
+		log.Warn("vmmd: instance bridge activity metric not registered", "err", err)
+	}
 	go impl.RunInstanceBridgeActivityShadow(ctx)
 	if err := enableDatabaseVMs(ctx, impl, cfg.DatabaseVMs, mgr.JailLeases(), log); err != nil {
 		return err

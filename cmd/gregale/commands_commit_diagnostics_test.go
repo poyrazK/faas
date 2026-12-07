@@ -81,10 +81,19 @@ func TestCommitInspectionPreservesUnknownAndRetainedFacts(t *testing.T) {
 	}
 	blockedCount := int64(1)
 	c.source.BlockedEvents = &blockedCount
-	out, err = main.InspectCommitEvent(t.Context(), c, source.ID, event, now)
-	if err != nil || out.Acceptance != "blocked" {
-		t.Fatalf("deferred replay with a current snapshot: %+v err=%v", out, err)
+	for _, status := range []string{"replay_pending", "handoff_pending", "receipt_capacity", "cleanup_pending"} {
+		c.source.RelayStatus = status
+		out, err = main.InspectCommitEvent(t.Context(), c, source.ID, event, now)
+		if err != nil || out.Acceptance != "blocked" {
+			t.Fatalf("%s with a current blocked snapshot: %+v err=%v", status, out, err)
+		}
 	}
+	c.source.Enabled = false
+	out, err = main.InspectCommitEvent(t.Context(), c, source.ID, event, now)
+	if err != nil || out.Acceptance != "unknown" || out.DatabaseCommit != "observed" {
+		t.Fatalf("paused source reported a current block: %+v err=%v", out, err)
+	}
+	c.source.Enabled = true
 	c.source.LastCheckedAt = &stale
 	c.source.PollIntervalMS = 600_000
 	c.blocked.Items[0].ObservedAt = stale

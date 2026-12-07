@@ -18,6 +18,8 @@ func setURLDownloadHeaders(headers http.Header, r *http.Request, req requestCont
 	if req.credential.URL != nil && r.Method == http.MethodGet {
 		headers.Set("Content-Disposition", "attachment")
 		headers.Set("Content-Type", "application/octet-stream")
+		// A cached capability response would skip read authorization and metering.
+		headers.Set("Cache-Control", "private, no-store, no-transform")
 		headers.Set("X-Content-Type-Options", "nosniff")
 	}
 }
@@ -40,6 +42,11 @@ func (h *Handler) boundURLRequest(w http.ResponseWriter, r *http.Request, c stat
 	}
 	expected, e := objectstorage.PublicSignedRequestHeaders(objectstorage.SignRequest(u.Request), checksum)
 	valid = valid && e == nil && fixedURLHeaders(r, expected)
+	if u.JobArtifact != nil {
+		for _, name := range []string{"Range", "If-Range", "If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since"} {
+			valid = valid && len(r.Header.Values(name)) == 0
+		}
+	}
 	if !valid {
 		writeS3Error(w, http.StatusForbidden, "AccessDenied", "The signed URL is bound to its original object request.", r.URL.Path, requestID)
 	}

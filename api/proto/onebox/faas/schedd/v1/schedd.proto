@@ -1263,6 +1263,10 @@ message InstanceTelemetry {
   // vmmd's InstanceStats.open_conns_unavailable: conntrack could not be read,
   // so open_conns is not a real zero.
   bool open_conns_unavailable = 28;
+  // vmmd's InstanceStats.charge_bytes: the VM's guest memory (anon + shmem +
+  // zswap pool), without the host page cache resident_bytes counts
+  // (ADR-20261205174347 §4). Absent on older nodes. Additive.
+  google.protobuf.Int64Value charge_bytes = 29;
 }
 
 // ReportCapacityAck is the typed "I consumed all your messages"
@@ -1412,6 +1416,29 @@ message SandboxRunResume {
   string forked_from = 8;
 }
 
+// SandboxLocale is a browser session's locale, timezone and location
+// (ADR-20261204171327 §3): empty strings and has_geo false are unset.
+message SandboxLocale {
+  string locale = 1;
+  string timezone = 2;
+  bool has_geo = 3;
+  double latitude = 4;
+  double longitude = 5;
+  int32 accuracy_m = 6;
+}
+
+// SandboxDevice is the device a browser session's pages render as
+// (ADR-20261205144118 §3): has_viewport false and an empty user_agent are
+// unset.
+message SandboxDevice {
+  bool has_viewport = 1;
+  int32 width = 2;
+  int32 height = 3;
+  double scale = 4;
+  bool mobile = 5;
+  string user_agent = 6;
+}
+
 // SandboxRunStart is the session's machine, already checked against the
 // account's plan.
 message SandboxRunStart {
@@ -1488,6 +1515,20 @@ message SandboxRunStart {
   SandboxBrowserProfile browser_profile = 28;
   // browser_recording records the session's browser (ADR-20261201081510 §1).
   SandboxBrowserRecording browser_recording = 29;
+  // egress_proxy_id and egress_proxy_sealed are a web session's customer
+  // egress proxy, passed through to vmmd (ADR-20261202083459 §1).
+  string egress_proxy_id = 30;
+  bytes egress_proxy_sealed = 31;
+  // ADR-20261204171327 §3: the browser's locale, timezone and location.
+  SandboxLocale locale = 32;
+  // ADR-20261205144118 §3: the browser's viewport and user agent.
+  SandboxDevice device = 33;
+  // ADR-20261206083500 §3: the browser keeps bodies in its network
+  // capture.
+  bool browser_capture_bodies = 34;
+  // ADR-20261206152828 §2: how the browser answers its pages' JavaScript
+  // dialogs: accept, dismiss or leave; empty is auto.
+  string browser_dialogs = 35;
 }
 
 // SandboxRunTask is a sandbox task, as vmmd's RunSandboxTask.
@@ -1536,6 +1577,79 @@ message SandboxRunAction {
   int64 wait_ms = 15;
   repeated string paths = 16;
   int32 tab = 17;
+  // desktop is a desktop_ kind's fields (ADR-20261124075005 amendment 4);
+  // its text is type's, its direction scroll's.
+  SandboxRunDesktopAction desktop = 18;
+  // mcp_tool and mcp_arguments are an mcp action's Playwright MCP call
+  // (ADR-20261202083459 §4): the tool and its arguments as JSON object
+  // text. vmmd validates them.
+  string mcp_tool = 19;
+  string mcp_arguments = 20;
+  // capture is a capture read's fields (ADR-20261206083500 §4).
+  SandboxRunCaptureRead capture = 21;
+  // dialog answers the tab's open JavaScript dialog, or the first one the
+  // action opens (ADR-20261206152828 §3).
+  SandboxRunDialogAnswer dialog = 22;
+}
+
+// SandboxRunDialogAnswer is an action's answer to a JavaScript dialog
+// (ADR-20261206152828 §3): OK (accept) or Cancel, and a prompt's text with
+// OK. vmmd validates it with api.ValidateSandboxBrowserDialogAnswer.
+message SandboxRunDialogAnswer {
+  bool accept = 1;
+  string text = 2;
+}
+
+// SandboxRunCaptureRead is a capture read's fields (ADR-20261206083500 §4): network's
+// limit, after, url_contains and errors_only; console's limit, after and
+// level; network_body's entry; har's path. vmmd validates them with
+// api.ValidateSandboxBrowserCapture.
+message SandboxRunCaptureRead {
+  int32 limit = 1;
+  int64 after = 2;
+  string url_contains = 3;
+  bool errors_only = 4;
+  string level = 5;
+  int64 entry = 6;
+  string path = 7;
+}
+
+// SandboxRunDesktopAction is a desktop action's fields, as vmmd's
+// RunSandboxDesktopAction.
+message SandboxRunDesktopAction {
+  // x and y are the screen point of a click, move, drag start or scroll
+  // (has_point); to_x and to_y a drag's end.
+  int32 x = 1;
+  int32 y = 2;
+  bool has_point = 3;
+  int32 to_x = 4;
+  int32 to_y = 5;
+  // button is left, middle or right; double has a click click twice.
+  string button = 6;
+  bool double = 7;
+  // amount is a scroll's wheel clicks, its direction the action's.
+  int32 amount = 8;
+  // keys are key's keys or chords (e.g. ctrl+l), pressed in order.
+  repeated string keys = 9;
+  // app and app_args are launch's program and arguments.
+  string app = 10;
+  repeated string app_args = 11;
+  // target is open's file path or URL.
+  string target = 12;
+  // settle_ms bounds the wait after the command before the screenshot; the
+  // guest ends it early once the screen is quiet (ADR-20261124075005
+  // amendment 14).
+  int32 settle_ms = 13;
+  // ADR-20261124075005 amendment 9: ref is an element of the last tree and
+  // element_action what an element action does to it (set_text's text is
+  // the action's); scope is what a tree reads, window or all, its program
+  // filter in app.
+  int32 ref = 14;
+  string element_action = 15;
+  string scope = 16;
+  // triple clicks three times (ADR-20261124075005 amendment 11); double
+  // is set with it, so a peer older than the field double clicks.
+  bool triple = 17;
 }
 
 // SandboxRunActionDone is an action's end, as vmmd's RunSandboxActionDone.
@@ -1701,6 +1815,14 @@ message SandboxBrowserProfile {
   string storage_key = 3;
   bytes sealed_key = 4;
   int64 max_bytes = 5;
+  // "desktop" for a desktop profile (ADR-20261124075005 amendment 10);
+  // empty is a browser profile.
+  string kind = 6;
+  // owner_id is the profile's owner namespace: the session's account for a
+  // personal profile, the organization for an org one
+  // (ADR-20261203195815 §1). storage_key sits under it. Empty means the
+  // session's account (callers before the field).
+  string owner_id = 7;
 }
 
 // A browser session's recording, as vmmd's RunSandboxRecording.
@@ -1849,6 +1971,10 @@ message AgentRunBooted {
   // base echoes SandboxRunStart.base for the session schedd booted
   // (ADR-20261128180407 amendment 2).
   string base = 6;
+  // egress_proxy relays vmmd's RunSandboxBooted.egress_proxy
+  // (ADR-20261202083459 §1); agentd closes a session with a proxy that
+  // boots without it.
+  bool egress_proxy = 7;
 }
 
 message AgentRunOutput {

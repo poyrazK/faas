@@ -201,10 +201,14 @@ type fakeAgentProxy struct {
 	unregistered chan netip.Addr
 }
 
-func (p *fakeAgentProxy) Register(_ context.Context, addr netip.Addr, accountID, sandboxID string) error {
+func (p *fakeAgentProxy) Register(_ context.Context, addr netip.Addr, accountID, sandboxID, upstream string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.calls = append(p.calls, "PUT "+addr.String()+" "+accountID+" "+sandboxID)
+	call := "PUT " + addr.String() + " " + accountID + " " + sandboxID
+	if upstream != "" {
+		call += " via " + upstream
+	}
+	p.calls = append(p.calls, call)
 	if p.failRegister {
 		return errors.New("proxy unreachable")
 	}

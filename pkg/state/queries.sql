@@ -425,8 +425,11 @@ WHERE storage_key = sqlc.arg(storage_key)::text AND deletion_id = sqlc.arg(delet
   AND state IN ('deleting', 'deleted');
 
 -- name: PendingLayerArtifactDeletions :many
-SELECT storage_key, state, coalesce(deletion_id::text, '')::text AS deletion_id FROM layer_artifact_retention
-WHERE state = 'deleting' OR (state = 'retained' AND delete_requested_at IS NOT NULL) ORDER BY storage_key;
+SELECT r.storage_key, r.state, coalesce(r.deletion_id::text, '')::text AS deletion_id FROM layer_artifact_retention r
+WHERE r.state = 'deleting' OR (r.state = 'retained' AND r.delete_requested_at IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM sandbox_sessions sb WHERE sb.state NOT IN ('closed', 'failed', 'expired')
+      AND (sb.pinned_template_rootfs_key = r.storage_key OR sb.pinned_registry_rootfs_key = r.storage_key)
+)) ORDER BY r.storage_key;
 
 -- name: InsertProjectEnvironmentCloneLayerPin :exec
 INSERT INTO project_environment_clone_layer_pins(operation_id, app_id, storage_key, bytes)
@@ -481,7 +484,11 @@ SELECT EXISTS (
  ) OR EXISTS (
  SELECT 1 FROM environment_build_artifact_pins p JOIN source_build_rootfs f ON f.id=p.artifact_id
  WHERE f.input_snapshot->>'storage_key'=sqlc.arg(storage_key)::text
- ) OR EXISTS (SELECT 1 FROM environment_recovery_retained_keys p WHERE p.storage_key=sqlc.arg(storage_key)::text) AS referenced;
+ ) OR EXISTS (SELECT 1 FROM environment_recovery_retained_keys p WHERE p.storage_key=sqlc.arg(storage_key)::text)
+ OR EXISTS (
+    SELECT 1 FROM sandbox_sessions sb WHERE sb.state NOT IN ('closed', 'failed', 'expired')
+       AND (sb.pinned_template_rootfs_key = sqlc.arg(storage_key)::text OR sb.pinned_registry_rootfs_key = sqlc.arg(storage_key)::text)
+ ) AS referenced;
 
 -- name: RetainedLayerBytesWithClonePins :one
 WITH retained_deployments AS (
@@ -542,10 +549,16 @@ VALUES (sqlc.arg(account_id)::uuid, sqlc.arg(app_id)::uuid, sqlc.arg(target_scop
 -- name: InsertProjectEnvironmentCloneCapturedSecret :exec
 -- Managed ownership columns are deliberately absent: provider credentials
 -- must be recreated against isolated target bindings by their owner.
-INSERT INTO app_secrets (account_id, app_id, scope, key, ciphertext, kid, value_hash, secret_version, secret_class)
+-- The copy keeps the age of the source value it was captured from: the same
+-- sealed envelope in another scope of the app (ADR-20261205144951).
+INSERT INTO app_secrets (account_id, app_id, scope, key, ciphertext, kid, value_hash, secret_version, secret_class, value_changed_at)
 VALUES (sqlc.arg(account_id)::uuid, sqlc.arg(app_id)::uuid, sqlc.arg(target_scope)::text,
         sqlc.arg(key)::text, sqlc.arg(ciphertext)::bytea, nullif(sqlc.arg(kid)::text, ''),
-        nullif(sqlc.arg(value_hash)::text, ''), nullif(sqlc.arg(secret_version)::bigint, 0), sqlc.arg(secret_class)::text);
+        nullif(sqlc.arg(value_hash)::text, ''), nullif(sqlc.arg(secret_version)::bigint, 0), sqlc.arg(secret_class)::text,
+        (SELECT coalesce(src.value_changed_at, src.updated_at) FROM app_secrets src
+          WHERE src.app_id = sqlc.arg(app_id)::uuid AND src.key = sqlc.arg(key)::text
+            AND src.ciphertext = sqlc.arg(ciphertext)::bytea
+          ORDER BY src.value_changed_at NULLS LAST LIMIT 1));
 
 -- name: ReadProjectEnvironmentCloneSecrets :many
 -- Decode the explicit configuration fields in Go; delivery observations do
@@ -1701,8 +1714,9 @@ where id = $1 and account_id = $2 and app_id = $3;
 -- name: InsertDeploymentEventSubscriptionIntent :exec
 -- ADR-20261101030512: the event subscriptions a production manifest deploy
 -- declares, applied once the deployment serves all production traffic.
-INSERT INTO deployment_event_subscription_intents (deployment_id, app_id, declared_subscription_ids)
-VALUES (sqlc.arg(deployment_id)::uuid, sqlc.arg(app_id)::uuid, sqlc.arg(declared_subscription_ids)::uuid[])
+INSERT INTO deployment_event_subscription_intents (deployment_id, app_id, declared_subscription_ids, release_config, status)
+VALUES (sqlc.arg(deployment_id)::uuid, sqlc.arg(app_id)::uuid, sqlc.arg(declared_subscription_ids)::uuid[],
+        sqlc.narg(release_config)::jsonb, CASE WHEN sqlc.narg(release_config)::jsonb IS NULL THEN 'prepared' ELSE 'staged' END)
 ON CONFLICT (deployment_id) DO NOTHING;
 
 -- name: ListPreparedEventSubscriptionIntents :many
@@ -3872,7 +3886,7 @@ INSERT INTO request_telemetry (
     platform_tenant_id,
     guest_cpu_time_ms, guest_peak_rss_mb, guest_resource_usage_available, flag_evidence,
     content_outcome, trace_inferred, platform_refusal, deployment_pinned, long_lived,
-    execution_path, execution_wake_id, wake_wait_ms
+    execution_path, execution_wake_id, wake_wait_ms, latency_sum_ms, admitted_minute
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9, $10, $11,
@@ -3899,7 +3913,9 @@ INSERT INTO request_telemetry (
     sqlc.arg('long_lived')::bool,
     sqlc.arg('execution_path')::text,
     sqlc.arg('execution_wake_id')::text,
-    sqlc.arg('wake_wait_ms')::int
+    sqlc.arg('wake_wait_ms')::int,
+    sqlc.narg('latency_sum_ms')::bigint,
+    sqlc.narg('admitted_minute')::timestamptz
 );
 
 -- name: RequestTelemetryExecutionPaths :many
@@ -4094,7 +4110,8 @@ SELECT id, deployment_id, route, method, status, latency_ms, count,
        cold_boot, trace_id, received_at, wake_id, instance_id,
        guest_duration_ms, guest_runtime, guest_outcome, guest_error_class,
        consumer_id, node_id, region, commit_sha, deployment_tag,
-       deployment_created_at, image_digest
+       deployment_created_at, image_digest,
+       (trace_id IS NOT NULL AND NOT trace_inferred AND spans_summary IS NOT NULL)::boolean AS has_trace_evidence
 FROM request_telemetry
 WHERE app_id = $1
   AND received_at >= $2
@@ -4102,10 +4119,10 @@ WHERE app_id = $1
   AND (sqlc.arg('cursor_received_at')::timestamptz IS NULL
        OR (received_at, id) < (sqlc.arg('cursor_received_at')::timestamptz,
                                sqlc.arg('cursor_id')::uuid))
-  -- Route labels carry their method ("GET /checkout"). A filter that is a
-  -- bare path ("/checkout") matches the path under every method.
+  -- Legacy bare-path filters also match method-qualified labels. Release
+  -- comparisons use the exact label from their per-route aggregation.
   AND (sqlc.arg('route')::text = '' OR route = sqlc.arg('route')::text
-       OR (sqlc.arg('method')::text = '' AND left(sqlc.arg('route')::text, 1) = '/'
+       OR (NOT sqlc.arg('exact_route')::boolean AND sqlc.arg('method')::text = '' AND left(sqlc.arg('route')::text, 1) = '/'
            AND split_part(route, ' ', 2) = sqlc.arg('route')::text))
   AND (sqlc.arg('method')::text = '' OR request_analytics_method(method) = sqlc.arg('method')::text)
   AND (sqlc.arg('min_status')::int = 0 OR status >= sqlc.arg('min_status')::int)
@@ -4128,10 +4145,28 @@ WHERE app_id = $1
            )
        )
   )
+  -- Same warm cohort as RequestTelemetryBaselineP95ByRoute.
+  AND (NOT sqlc.arg('warm_only')::boolean
+       OR (NOT platform_refusal AND NOT deployment_pinned AND NOT long_lived AND NOT cold_boot))
   AND (sqlc.arg('min_latency_ms')::int = 0
        OR latency_ms >= sqlc.arg('min_latency_ms')::int)
+  AND (NOT sqlc.arg('exact_only')::boolean OR count = 1)
 ORDER BY received_at DESC, id DESC
 LIMIT sqlc.arg('limit')::int;
+
+-- name: SetLiveDeploymentTrafficWeight :exec
+UPDATE deployments
+SET traffic_percent = sqlc.arg('weight')::int,
+    promoted_at = CASE WHEN sqlc.arg('weight')::int = 100 AND traffic_percent < 100
+                       THEN clock_timestamp() ELSE promoted_at END
+WHERE id = sqlc.arg('deployment_id')::uuid AND status = 'live';
+
+-- name: RestoreServiceRolloutTraffic :exec
+UPDATE deployments
+SET traffic_percent = CASE WHEN id = sqlc.arg('predecessor_id')::uuid THEN 100 ELSE 0 END,
+    promoted_at = CASE WHEN id = sqlc.arg('predecessor_id')::uuid AND traffic_percent < 100
+                       THEN clock_timestamp() ELSE promoted_at END
+WHERE app_id = sqlc.arg('app_id')::uuid AND scope = sqlc.arg('scope') AND status = 'live';
 
 -- name: ListRequestTelemetryDependencySpans :many
 -- Bounded read path for route-scoped dependency analytics. The
@@ -4164,6 +4199,27 @@ SELECT id, route, method, count, status, trace_id, received_at, spans_summary,
 FROM ranked
 ORDER BY evidence_rank ASC, received_at DESC, id DESC
 LIMIT $5;
+
+-- name: ListReleaseCompareTraceSamples :many
+-- Release trace breakdowns compare the newest individually retained slow
+-- requests, including rows with missing spans so coverage remains visible.
+-- At minute boundaries, retain single-request rows with span evidence.
+SELECT id, trace_id, trace_inferred, spans_summary
+FROM request_telemetry
+WHERE app_id = sqlc.arg(app_id)
+  AND account_id = sqlc.arg(account_id)
+  AND deployment_id = sqlc.arg(deployment_id)
+  AND route = sqlc.arg(route)
+  AND received_at >= sqlc.arg(window_start)
+  AND received_at < sqlc.arg(window_end)
+  AND latency_ms >= sqlc.arg(min_latency_ms)
+  AND (NOT sqlc.arg(warm_only)::boolean
+       OR (NOT platform_refusal AND NOT deployment_pinned AND NOT long_lived AND NOT cold_boot))
+  AND count = 1
+  AND (received_at <> date_trunc('minute', received_at)
+       OR (trace_id IS NOT NULL AND NOT trace_inferred AND spans_summary IS NOT NULL))
+ORDER BY received_at DESC, id DESC
+LIMIT sqlc.arg(sample_limit)::int;
 
 -- name: RequestTelemetryRouteCustomers :many
 -- One immutable deployment only. Identity joins validate ownership, never
@@ -4353,11 +4409,17 @@ GROUP BY route, latency_ms;
 -- overall p95, and cold-boot-only p95 in SQL so each progression tick transfers
 -- only one row. A long-lived session's duration (WebSocket, event or gRPC
 -- stream) is not a request latency: it counts as a request and a 5xx but stays
--- out of both percentiles (ADR-20261028110044 amendment 7).
+-- out of both percentiles (ADR-20261028110044 amendment 7). A 501 to any
+-- method but GET or POST is the app declining a method it never implemented
+-- (HEAD, OPTIONS, PUT probes), not a failure: prod hunt r113 rolled back a
+-- fresh release on six of them. A 501 to GET or POST still counts, so a
+-- release whose router refuses everything is still caught.
+-- RequestTelemetryKnownServerErrors filters the same way, so the known-error
+-- subtraction never removes errors this summary did not count.
 WITH weighted AS (
     SELECT latency_ms,
            SUM(count::bigint) AS requests,
-           SUM(count::bigint) FILTER (WHERE status >= 500 AND status < 600) AS server_errors,
+           SUM(count::bigint) FILTER (WHERE status >= 500 AND status < 600 AND NOT (status = 501 AND method NOT IN ('GET', 'POST'))) AS server_errors,
            SUM(count::bigint) FILTER (WHERE cold_boot) AS cold_boot_requests,
            COALESCE(SUM(count::bigint) FILTER (WHERE NOT long_lived), 0) AS latency_requests,
            COALESCE(SUM(count::bigint) FILTER (WHERE cold_boot AND NOT long_lived), 0) AS cold_boot_latency_requests
@@ -4431,7 +4493,7 @@ WITH known AS (
        AND deployment_id = sqlc.arg('baseline_id')::uuid
        AND received_at >= sqlc.arg('baseline_since')::timestamptz
        AND received_at < sqlc.arg('baseline_until')::timestamptz
-       AND status >= 500 AND status < 600
+       AND status >= 500 AND status < 600 AND NOT (status = 501 AND method NOT IN ('GET', 'POST'))
 )
 SELECT COALESCE(SUM(r.count::bigint), 0)::bigint AS known_server_errors
   FROM request_telemetry AS r
@@ -4440,7 +4502,7 @@ SELECT COALESCE(SUM(r.count::bigint), 0)::bigint AS known_server_errors
    AND r.deployment_id = sqlc.arg('release_id')::uuid
    AND r.received_at >= sqlc.arg('release_since')::timestamptz
    AND r.received_at < sqlc.arg('release_until')::timestamptz
-   AND r.status >= 500 AND r.status < 600;
+   AND r.status >= 500 AND r.status < 600 AND NOT (r.status = 501 AND r.method NOT IN ('GET', 'POST'));
 
 -- name: RequestTelemetrySharedRouteLatency :one
 -- Release and predecessor p95 over only the method+route pairs both served in
@@ -4500,11 +4562,11 @@ SELECT COALESCE(MAX(total) FILTER (WHERE side = 'release'), 0)::bigint AS releas
   FROM ranked;
 
 -- name: RequestTelemetryBaselineP95ByRoute :many
--- Per-route p50/p95/p99 latency + represented request count for the
+-- Per-route p50/p95/p99 latency, represented requests, and 5xx counts for the
 -- compare endpoint and the regression detector (ADR-127 PR-B
 -- cron + PR Debugger UX v1 compare handler). Single index scan
 -- over the existing request_telemetry_app_dep_received_idx
--- (PR-A migration 00427) so the four aggregates share one
+-- (PR-A migration 00427) so all aggregates share one
 -- window. The recorder collapses burst traffic into bounded
 -- latency-bucket rows with a `count` weight; expand that weight
 -- mathematically instead of treating each aggregate row as one
@@ -4515,10 +4577,13 @@ SELECT COALESCE(MAX(total) FILTER (WHERE side = 'release'), 0)::bigint AS releas
 -- not the deployment's own warm latency, as the release gates do:
 -- platform refusals, requests pinned to a deployment, long-lived
 -- streams and cold boots. Other callers pass false.
+-- A positive slow_request_threshold_ms counts represented requests whose
+-- stored latency (the upper bound for a bucket) meets the inclusive cutoff.
 WITH weighted AS (
     SELECT route,
            latency_ms,
-           SUM(count::bigint) AS weight
+           SUM(count::bigint) AS weight,
+           COALESCE(SUM(count::bigint) FILTER (WHERE status >= 500 AND status < 600), 0)::bigint AS server_errors
     FROM request_telemetry
     WHERE app_id = $1
       AND deployment_id = $2
@@ -4529,6 +4594,8 @@ WITH weighted AS (
 ), ranked AS (
     SELECT route,
            latency_ms,
+           server_errors,
+           weight,
            SUM(weight) OVER (
                PARTITION BY route
                ORDER BY latency_ms
@@ -4539,6 +4606,11 @@ WITH weighted AS (
 ), targets AS (
     SELECT route,
            total,
+           SUM(server_errors)::bigint AS server_errors,
+           COALESCE(SUM(weight) FILTER (
+               WHERE sqlc.arg(slow_request_threshold_ms)::int > 0
+                 AND latency_ms >= sqlc.arg(slow_request_threshold_ms)::int
+           ), 0)::bigint AS slow_requests,
            (total - 1)::numeric * 0.50 AS p50_rank,
            (total - 1)::numeric * 0.95 AS p95_rank,
            (total - 1)::numeric * 0.99 AS p99_rank
@@ -4547,6 +4619,8 @@ WITH weighted AS (
 ), values_at_rank AS (
     SELECT r.route,
            t.total,
+           t.server_errors,
+           t.slow_requests,
            t.p50_rank,
            t.p95_rank,
            t.p99_rank,
@@ -4570,7 +4644,7 @@ WITH weighted AS (
            ) AS p99_high
     FROM ranked AS r
     JOIN targets AS t USING (route)
-    GROUP BY r.route, t.total, t.p50_rank, t.p95_rank, t.p99_rank
+    GROUP BY r.route, t.total, t.server_errors, t.slow_requests, t.p50_rank, t.p95_rank, t.p99_rank
 )
 SELECT route,
        (p50_low + (p50_high - p50_low) *
@@ -4579,7 +4653,9 @@ SELECT route,
            (p95_rank - floor(p95_rank)))::int AS p95_ms,
        (p99_low + (p99_high - p99_low) *
            (p99_rank - floor(p99_rank)))::int AS p99_ms,
-       total::bigint AS n
+       total::bigint AS n,
+       server_errors::bigint AS server_errors,
+       slow_requests::bigint AS slow_requests
 FROM values_at_rank;
 
 -- name: RequestTelemetryAnalyticsSummary :one
@@ -4840,6 +4916,7 @@ WITH filtered AS (
         END::text AS dimension,
         CASE WHEN sqlc.arg('group_by')::text = 'route' THEN request_analytics_method(method)::text ELSE '' END AS method,
         latency_ms,
+        latency_sum_ms,
         cold_boot,
         status,
         guest_duration_ms,
@@ -4868,6 +4945,7 @@ WITH filtered AS (
             ELSE filtered.method
         END AS method,
         filtered.latency_ms,
+        filtered.latency_sum_ms,
         filtered.cold_boot,
         filtered.status,
         filtered.guest_duration_ms,
@@ -4962,13 +5040,24 @@ WITH filtered AS (
     SELECT dimension,
            method,
            latency_ms,
+           sample_count,
            SUM(sample_count) OVER (PARTITION BY dimension, method ORDER BY latency_ms ROWS UNBOUNDED PRECEDING) AS cumulative,
-           SUM(sample_count) OVER (PARTITION BY dimension, method) AS total
+           SUM(sample_count) OVER (PARTITION BY dimension, method) AS total,
+           -- Interpolated inside the bucket like the latency percentiles.
+           latency_ms - CASE
+               WHEN latency_ms <= 0 THEN 0
+               WHEN latency_ms <= 1000 AND latency_ms % 10 = 0 THEN 10
+               WHEN latency_ms <= 5000 AND latency_ms % 50 = 0 THEN 50
+               WHEN latency_ms <= 10000 AND latency_ms % 250 = 0 THEN 250
+               WHEN latency_ms <= 30000 AND latency_ms % 1000 = 0 THEN 1000
+               WHEN latency_ms > 30000 AND latency_ms % 5000 = 0 THEN 5000
+               ELSE 0
+           END AS bucket_floor_ms
     FROM cold_latency_values
 ), cold_percentiles AS (
     SELECT dimension,
            method,
-           (MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.95))::int AS cold_request_p95_ms
+           (MAX(bucket_floor_ms + ceil((total * 0.95 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.95 AND cumulative - sample_count < total * 0.95))::int AS cold_request_p95_ms
     FROM cold_ranked
     GROUP BY dimension, method
 ), guest_latency_values AS (
@@ -4983,14 +5072,25 @@ WITH filtered AS (
     SELECT dimension,
            method,
            guest_duration_ms,
+           sample_count,
            SUM(sample_count) OVER (PARTITION BY dimension, method ORDER BY guest_duration_ms ROWS UNBOUNDED PRECEDING) AS cumulative,
-           SUM(sample_count) OVER (PARTITION BY dimension, method) AS total
+           SUM(sample_count) OVER (PARTITION BY dimension, method) AS total,
+           -- The publisher buckets guest duration with the latency buckets.
+           guest_duration_ms - CASE
+               WHEN guest_duration_ms <= 0 THEN 0
+               WHEN guest_duration_ms <= 1000 AND guest_duration_ms % 10 = 0 THEN 10
+               WHEN guest_duration_ms <= 5000 AND guest_duration_ms % 50 = 0 THEN 50
+               WHEN guest_duration_ms <= 10000 AND guest_duration_ms % 250 = 0 THEN 250
+               WHEN guest_duration_ms <= 30000 AND guest_duration_ms % 1000 = 0 THEN 1000
+               WHEN guest_duration_ms > 30000 AND guest_duration_ms % 5000 = 0 THEN 5000
+               ELSE 0
+           END AS bucket_floor_ms
     FROM guest_latency_values
 ), guest_percentiles AS (
     SELECT dimension,
            method,
-           (MIN(guest_duration_ms) FILTER (WHERE cumulative >= total * 0.50))::int AS guest_execution_p50_ms,
-           (MIN(guest_duration_ms) FILTER (WHERE cumulative >= total * 0.95))::int AS guest_execution_p95_ms
+           (MAX(bucket_floor_ms + ceil((total * 0.50 - (cumulative - sample_count)) * (guest_duration_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.50 AND cumulative - sample_count < total * 0.50))::int AS guest_execution_p50_ms,
+           (MAX(bucket_floor_ms + ceil((total * 0.95 - (cumulative - sample_count)) * (guest_duration_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.95 AND cumulative - sample_count < total * 0.95))::int AS guest_execution_p95_ms
     FROM guest_ranked
     GROUP BY dimension, method
 ), guest_cpu_values AS (
@@ -5005,8 +5105,19 @@ WITH filtered AS (
     SELECT dimension,
            method,
            guest_cpu_time_ms,
+           sample_count,
            SUM(sample_count) OVER (PARTITION BY dimension, method ORDER BY guest_cpu_time_ms ROWS UNBOUNDED PRECEDING) AS cumulative,
-           SUM(sample_count) OVER (PARTITION BY dimension, method) AS total
+           SUM(sample_count) OVER (PARTITION BY dimension, method) AS total,
+           -- The publisher's CPU buckets
+           -- (gateway.requestTelemetryCPUTimeBucketUpperBound).
+           guest_cpu_time_ms - CASE
+               WHEN guest_cpu_time_ms <= 0 THEN 0
+               WHEN guest_cpu_time_ms <= 100 THEN 1
+               WHEN guest_cpu_time_ms <= 500 AND guest_cpu_time_ms % 5 = 0 THEN 5
+               WHEN guest_cpu_time_ms <= 2000 AND guest_cpu_time_ms % 25 = 0 THEN 25
+               WHEN guest_cpu_time_ms > 2000 AND guest_cpu_time_ms % 100 = 0 THEN 100
+               ELSE 0
+           END AS bucket_floor_ms
     FROM guest_cpu_values
 ), guest_resource_metrics AS (
     SELECT assigned.dimension,
@@ -5020,7 +5131,7 @@ WITH filtered AS (
 ), guest_cpu_percentiles AS (
     SELECT dimension,
            method,
-           (MIN(guest_cpu_time_ms) FILTER (WHERE cumulative >= total * 0.95))::int AS guest_cpu_p95_ms
+           (MAX(bucket_floor_ms + ceil((total * 0.95 - (cumulative - sample_count)) * (guest_cpu_time_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.95 AND cumulative - sample_count < total * 0.95))::int AS guest_cpu_p95_ms
     FROM guest_cpu_ranked
     GROUP BY dimension, method
 ), percentiles AS (
@@ -5039,7 +5150,19 @@ WITH filtered AS (
            COALESCE(SUM(request_count) FILTER (WHERE cold_boot), 0)::bigint AS cold_boots,
            -- Total gateway-observed request time; route cost is allocated by
            -- this share (ADR-743) because time, not request count, holds RAM.
-           COALESCE(SUM(latency_ms::bigint * request_count), 0)::bigint AS request_time_ms
+           -- A row's exact latency sum when its gateway sent one; else the
+           -- middle of its latency bucket, not the upper bound, which made
+           -- fast routes read up to 10 ms a request.
+           COALESCE(SUM(COALESCE(latency_sum_ms,
+               round((latency_ms + (latency_ms - CASE
+                   WHEN latency_ms <= 0 THEN 0
+                   WHEN latency_ms <= 1000 AND latency_ms % 10 = 0 THEN 10
+                   WHEN latency_ms <= 5000 AND latency_ms % 50 = 0 THEN 50
+                   WHEN latency_ms <= 10000 AND latency_ms % 250 = 0 THEN 250
+                   WHEN latency_ms <= 30000 AND latency_ms % 1000 = 0 THEN 1000
+                   WHEN latency_ms > 30000 AND latency_ms % 5000 = 0 THEN 5000
+                   ELSE 0
+               END))::numeric / 2 * request_count)::bigint)), 0)::bigint AS request_time_ms
     FROM assigned
     GROUP BY dimension, method
 )
@@ -9905,7 +10028,9 @@ UPDATE invocations i SET state='pending',attempts=0,last_error=NULL,outcome=NULL
     -- letter's result and retention horizon do not carry over.
     result=NULL,result_retention_until=NULL
 FROM production_invocation_work p WHERE p.id=i.id AND i.id=sqlc.arg(invocation_id)::uuid
-    AND i.account_id=sqlc.arg(account_id)::uuid AND i.app_id=sqlc.arg(app_id)::uuid AND i.state='dead_letter' AND NOT EXISTS(SELECT 1 FROM customer_operation_executions e WHERE e.invocation_id=i.id);
+    AND i.account_id=sqlc.arg(account_id)::uuid AND i.app_id=sqlc.arg(app_id)::uuid AND i.state='dead_letter'
+    AND (sqlc.narg(expected_replay_generation)::bigint IS NULL OR i.replay_generation=sqlc.narg(expected_replay_generation)::bigint)
+    AND NOT EXISTS(SELECT 1 FROM customer_operation_executions e WHERE e.invocation_id=i.id);
 
 -- name: DeleteProductionDeadLetterEvents :execrows
 WITH victims AS (SELECT d.id FROM dead_letter_events d JOIN production_dead_letter_events p ON p.id=d.id
@@ -10195,25 +10320,51 @@ SELECT (SELECT values_json FROM deployment_release_secret_snapshots WHERE deploy
     COALESCE((SELECT jsonb_agg(jsonb_build_object('key',s.key,'ciphertext',encode(s.ciphertext,'base64'),
         'secret_class',s.secret_class,'kid',s.kid,'value_hash',s.value_hash,'secret_version',s.secret_version,'delivery_version',s.delivery_version,
         'created_at',s.created_at,'updated_at',s.updated_at,'managed_postgres_binding_id',s.managed_postgres_binding_id,
-        'managed_postgres_access',COALESCE((SELECT b.access FROM managed_postgres_bindings b WHERE b.id=s.managed_postgres_binding_id AND b.account_id=owner.account_id AND b.app_id=owner.app_id AND b.scope=owner.scope AND b.environment_key=s.key AND b.state<>'deleted'),''),
+        'managed_postgres_access',COALESCE(b.access,''),
+        'managed_postgres_database_id',COALESCE(b.database_id::text,''),
+        'managed_postgres_database_name',COALESCE(db.name,''),
         'managed_credential_ref',s.managed_credential_ref,'managed_credential_generation',s.managed_credential_generation,
         'managed_object_storage_credential_id',s.managed_object_storage_credential_id) ORDER BY s.key)
-        FROM app_secrets s WHERE s.account_id=owner.account_id AND s.app_id=owner.app_id AND s.scope=owner.scope),'[]'::jsonb)::jsonb AS secrets,
+        FROM app_secrets s
+        LEFT JOIN managed_postgres_bindings b ON b.id=s.managed_postgres_binding_id
+            AND b.account_id=owner.account_id AND b.app_id=owner.app_id AND b.scope=owner.scope AND b.environment_key=s.key AND b.state<>'deleted'
+        LEFT JOIN managed_postgres_databases db ON db.id=b.database_id AND db.account_id=b.database_account_id
+        WHERE s.account_id=owner.account_id AND s.app_id=owner.app_id AND s.scope=owner.scope),'[]'::jsonb)::jsonb AS secrets,
     COALESCE((SELECT jsonb_object_agg(signal.sidecar_name,signal.signal) FROM deployment_sidecar_secret_reload_signals signal
         WHERE signal.deployment_id=owner.id),'{}'::jsonb)::jsonb AS reload_signals,
     -- ADR-1136: the project environment configuration the deployment inherits.
-    COALESCE((SELECT jsonb_build_object('values',c.config_json,'created_at',c.created_at)
-        FROM project_environment_config_versions c
-        WHERE owner.inherits_project_environment AND c.account_id=owner.account_id AND c.project_id=owner.project_id
-            AND c.environment_slug=CASE WHEN owner.scope='default' THEN 'production' ELSE owner.scope END
-        ORDER BY c.version DESC LIMIT 1),'{}'::jsonb)::jsonb AS project_config,
+    COALESCE((SELECT jsonb_build_object('values',COALESCE(c.config_json,'{}'::jsonb),'created_at',c.created_at,
+        'environment_id',e.id,'version',COALESCE(c.version,0))
+        FROM project_environments e
+        LEFT JOIN LATERAL (
+            SELECT c.config_json,c.created_at,c.version FROM project_environment_config_versions c
+            WHERE c.account_id=e.account_id AND c.project_id=e.project_id AND c.environment_slug=e.slug
+            ORDER BY c.version DESC LIMIT 1
+        ) c ON true
+        WHERE owner.inherits_project_environment AND e.account_id=owner.account_id AND e.project_id=owner.project_id
+            AND e.slug=CASE WHEN owner.scope='default' THEN 'production' ELSE owner.scope END
+            AND (owner.environment_id='' OR e.id::text=owner.environment_id)),'{}'::jsonb)::jsonb AS project_config,
     owner.project_id,
     -- ADR-1139: the project environment secrets the deployment inherits.
     COALESCE((SELECT jsonb_agg(jsonb_build_object('key',p.key,'ciphertext',encode(p.ciphertext,'base64'),'kid',p.kid,
         'value_hash',p.value_hash,'secret_version',p.secret_version,'created_at',p.created_at,'updated_at',p.updated_at) ORDER BY p.key)
         FROM project_environment_secrets p
         WHERE owner.inherits_project_environment AND p.account_id=owner.account_id AND p.project_id=owner.project_id
-            AND p.environment_slug=CASE WHEN owner.scope='default' THEN 'production' ELSE owner.scope END),'[]'::jsonb)::jsonb AS project_secrets
+            AND p.environment_slug=CASE WHEN owner.scope='default' THEN 'production' ELSE owner.scope END),'[]'::jsonb)::jsonb AS project_secrets,
+    -- ADR-20261130214124: secret group values linked to the project
+    -- environment the deployment inherits (layer 'environment') or to the
+    -- app and scope (layer 'app'), within the app's namespace.
+    COALESCE((SELECT jsonb_agg(jsonb_build_object('layer',l.target_kind,'group',g.name,'key',v.key,
+        'ciphertext',encode(v.ciphertext,'base64'),'kid',v.kid,'value_hash',v.value_hash,'secret_version',v.secret_version,
+        'created_at',v.created_at,'updated_at',v.updated_at) ORDER BY l.target_kind,v.key,g.name)
+        FROM secret_group_links l
+        JOIN secret_groups g ON g.id=l.group_id AND g.account_id=owner.account_id
+        JOIN secret_group_values v ON v.group_id=g.id AND v.account_id=owner.account_id
+        WHERE l.account_id=owner.account_id AND (
+            (l.target_kind='environment' AND owner.inherits_project_environment AND l.project_id=owner.project_id
+                AND l.environment_slug=CASE WHEN owner.scope='default' THEN 'production' ELSE owner.scope END)
+            OR (l.target_kind='app' AND l.app_id=owner.app_id
+                AND l.scope=CASE WHEN owner.scope IN ('', 'production') THEN 'default' ELSE owner.scope END))),'[]'::jsonb)::jsonb AS group_secrets
 FROM owner;
 
 -- name: LockRuntimeConfigWorkloadSpec :many
@@ -10756,19 +10907,19 @@ SELECT EXISTS (
 -- its source when gregale.yaml binds the same pair, so a deploy never takes
 -- it over and never removes it later; a hand binding takes over a manifest
 -- one (ADR-20261116192126 amendment 3).
-INSERT INTO managed_valkey_cache_grants (cache_app_id, app_id, account_id, env_key, source)
+INSERT INTO managed_valkey_cache_grants (cache_app_id, app_id, account_id, env_key, source, scope)
 VALUES (sqlc.arg(cache_app_id)::uuid, sqlc.arg(app_id)::uuid, sqlc.arg(account_id)::uuid,
-        sqlc.arg(env_key)::text, sqlc.arg(source)::text)
-ON CONFLICT (cache_app_id, app_id) DO UPDATE SET env_key = EXCLUDED.env_key,
+        sqlc.arg(env_key)::text, sqlc.arg(source)::text, sqlc.arg(scope)::text)
+ON CONFLICT (cache_app_id, app_id) DO UPDATE SET env_key = EXCLUDED.env_key, scope = EXCLUDED.scope,
     source = CASE WHEN EXCLUDED.source = 'manifest' THEN managed_valkey_cache_grants.source ELSE EXCLUDED.source END;
 
 -- name: GetManagedValkeyCacheGrant :one
-SELECT env_key, source FROM managed_valkey_cache_grants
+SELECT env_key, source, scope FROM managed_valkey_cache_grants
 WHERE cache_app_id = sqlc.arg(cache_app_id)::uuid AND app_id = sqlc.arg(app_id)::uuid;
 
 -- name: ListManagedValkeyCacheGrants :many
 -- One cache's bindings to live apps.
-SELECT a.slug AS app_slug, g.env_key, g.source
+SELECT a.slug AS app_slug, g.env_key, g.source, g.scope
 FROM managed_valkey_cache_grants g
 JOIN apps a ON a.id = g.app_id
 WHERE g.cache_app_id = sqlc.arg(cache_app_id)::uuid
@@ -10778,17 +10929,35 @@ ORDER BY a.slug;
 -- name: RevokeManagedValkeyCacheGrant :one
 DELETE FROM managed_valkey_cache_grants
 WHERE cache_app_id = sqlc.arg(cache_app_id)::uuid AND app_id = sqlc.arg(app_id)::uuid
-RETURNING env_key, source;
+RETURNING env_key, source, scope;
 
 -- name: ListAccountManagedValkeyCacheGrants :many
 -- Every binding of an account's caches to its live apps, so a deploy can
 -- find the bindings its gregale.yaml no longer declares.
-SELECT g.cache_app_id, a.slug AS app_slug, g.env_key, g.source
+SELECT g.cache_app_id, g.app_id, a.slug AS app_slug, g.env_key, g.source, g.scope
 FROM managed_valkey_cache_grants g
 JOIN apps a ON a.id = g.app_id
 WHERE g.account_id = sqlc.arg(account_id)::uuid
   AND a.status <> 'deleted' AND a.deleted_at IS NULL
 ORDER BY g.cache_app_id, a.slug;
+
+-- name: ListManagedValkeyCacheHistoryAppIDs :many
+-- Every cache app the account has had, deleted and purged ones included, so
+-- billing keeps their label.
+SELECT app_id::text AS app_id
+FROM managed_valkey_cache_history
+WHERE account_id = sqlc.arg(account_id)::uuid
+ORDER BY created_at, app_id;
+
+-- name: ListManagedValkeyCacheGrantsOfDeletedApps :many
+-- A cache's bindings held by soft-deleted apps. Deleting the cache drops
+-- them, so a restored app never comes back with a URL to a deleted cache.
+SELECT g.app_id, g.env_key, g.source, g.scope
+FROM managed_valkey_cache_grants g
+JOIN apps a ON a.id = g.app_id
+WHERE g.cache_app_id = sqlc.arg(cache_app_id)::uuid
+  AND (a.status = 'deleted' OR a.deleted_at IS NOT NULL)
+ORDER BY g.app_id;
 
 -- name: ListManagedValkeyCacheGrantees :many
 -- The live apps bound to a cache, so deleting it can name them.
@@ -12460,9 +12629,20 @@ FROM orgs WHERE id = sqlc.arg(org_id) FOR SHARE;
 -- name: IssueDeploymentScope :one
 SELECT d.id, d.commit_sha, d.image_digest, d.created_at FROM deployments d JOIN apps a ON a.id = d.app_id
 WHERE d.id = sqlc.arg(deployment_id) AND d.app_id = sqlc.arg(app_id) AND a.account_id = sqlc.arg(account_id)
-AND (sqlc.arg(environment)::text = 'application' OR EXISTS (
+AND (sqlc.arg(environment)::text = 'application' OR d.scope = sqlc.arg(environment)::text OR EXISTS (
  SELECT 1 FROM project_release_members rm JOIN project_release_sets rs ON rs.id = rm.release_id
  WHERE rm.app_id = a.id AND rm.deployment_id = d.id AND rs.environment_slug = sqlc.arg(environment)::text AND rs.account_id = a.account_id));
+-- name: IssueRolledBack :one
+-- A deployment older than an issue's fix that serves again while the fix no
+-- longer does: the fix was rolled back, so the failure has regressed.
+-- Only within the fix's own scope: a live deployment of another stage is
+-- not a rollback of this one.
+SELECT EXISTS (SELECT 1 FROM deployments d JOIN deployments f ON f.app_id = d.app_id
+ WHERE d.id = sqlc.arg(deployment_id) AND f.id = sqlc.arg(fixed_deployment_id)
+ AND d.scope IS NOT DISTINCT FROM f.scope
+ -- superseded: the fix served and was replaced. A fix still building or
+ -- staged has not shipped, so an older live release is not a rollback.
+ AND d.status = 'live' AND f.status = 'superseded')::bool;
 -- name: IssueFindGroup :one
 SELECT * FROM app_issues WHERE app_id = sqlc.arg(app_id) AND environment = sqlc.arg(environment)
 AND grouping_version = sqlc.arg(grouping_version) AND fingerprint = sqlc.arg(fingerprint) FOR UPDATE;
@@ -12558,6 +12738,37 @@ FROM impact_events e LEFT JOIN linked_customers l ON l.issue_id=e.issue_id AND l
 GROUP BY e.issue_id;
 -- name: IssueCount :one
 SELECT count(*) FROM app_issues WHERE app_id = sqlc.arg(app_id);
+-- name: IssueCountActive :one
+-- Issues that count against the plan cap: open ones and any that still
+-- hold retained evidence. Resolved or ignored groups whose events aged out
+-- stay for regression matching but no longer use the cap.
+SELECT count(*) FROM app_issues i WHERE i.app_id = sqlc.arg(app_id)
+AND (i.state = 'open' OR EXISTS (SELECT 1 FROM issue_events e WHERE e.issue_id = i.id));
+-- name: IssuePruneStaleGroup :execrows
+-- Bounds app_issues rows: drops the least recently seen closed group that
+-- has no retained events, no grouping links, no split branches or rules, no
+-- tracker links or ticket receipts, and is not still ignored (an active or
+-- indefinite ignore is a decision the next occurrence must find).
+DELETE FROM app_issues d WHERE d.id = (
+ SELECT i.id FROM app_issues i
+ WHERE i.app_id = sqlc.arg(app_id) AND i.state <> 'open'
+ AND NOT (i.state = 'ignored' AND (i.ignored_until IS NULL OR i.ignored_until > now()))
+ AND NOT EXISTS (SELECT 1 FROM issue_events e WHERE e.issue_id = i.id OR e.original_issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM issue_tracker_links t WHERE t.issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM issue_split_rules sr WHERE sr.source_issue_id = i.id OR sr.target_issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM issue_group_links l WHERE l.issue_id = i.id OR l.canonical_issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM app_issues s WHERE s.split_source_issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM native_issue_ticket_receipts r WHERE r.issue_id = i.id)
+ ORDER BY i.last_seen_at LIMIT 1 FOR UPDATE SKIP LOCKED);
+-- name: IssueEvictOldestEvents :execrows
+-- At the retained-events cap the oldest evidence makes room for new events,
+-- so a noisy issue can never stop the app from recording new failures.
+WITH oldest AS (
+ SELECT e.app_id,e.deployment_id,e.event_id FROM issue_events e
+ WHERE e.app_id=sqlc.arg(app_id)
+ ORDER BY e.received_at LIMIT sqlc.arg(batch_limit) FOR UPDATE OF e SKIP LOCKED
+)
+DELETE FROM issue_events e USING oldest x WHERE e.app_id=x.app_id AND e.deployment_id=x.deployment_id AND e.event_id=x.event_id;
 -- name: IssueCountEvents :one
 SELECT count(*) FROM issue_events WHERE app_id = sqlc.arg(app_id);
 -- name: IssueCountRecentEvents :one
@@ -12578,6 +12789,13 @@ SELECT retained_count, initialized FROM issue_event_usage WHERE app_id=sqlc.arg(
 -- name: IssueInitializeEventUsage :exec
 UPDATE issue_event_usage SET retained_count=sqlc.arg(retained_count), initialized=true
 WHERE app_id=sqlc.arg(app_id) AND NOT initialized;
+-- name: IssueExceptionForRequest :one
+-- The issue of an event the app itself reported (not a gateway HTTP record)
+-- for one request. A gateway 5xx for that request joins it (r119).
+SELECT issue_id FROM issue_events
+WHERE app_id=sqlc.arg(app_id) AND (payload->>'request_id')=sqlc.arg(request_id)::text
+  AND COALESCE(payload->>'source_kind','exception')<>'http'
+ORDER BY received_at LIMIT 1;
 -- name: IssueFindEvent :one
 SELECT issue_id,payload_hash FROM issue_events WHERE app_id=sqlc.arg(app_id) AND deployment_id=sqlc.arg(deployment_id) AND event_id=sqlc.arg(event_id);
 -- name: IssueInsertEvent :exec
@@ -12618,6 +12836,19 @@ WHERE t.issue_id IN (SELECT sqlc.arg(issue_id)::uuid UNION ALL SELECT issue_id F
 AND (sqlc.narg(cursor_time)::timestamptz IS NULL OR (t.created_at,t.id) < (sqlc.narg(cursor_time),sqlc.narg(cursor_id)::uuid))
 ORDER BY t.created_at DESC,t.id DESC LIMIT sqlc.arg(page_limit);
 
+-- name: IssueRouteCounts :many
+-- Retained occurrences per route in the window, busiest first. An HTTP issue
+-- spans every route that returned its status (r118); this says where.
+SELECT COALESCE(e.payload->>'route','')::text AS route,
+ SUM(issue_window_weight(e.occurred_at,e.occurrence_count,e.http_time_buckets,sqlc.arg(since)::timestamptz,sqlc.arg(until)::timestamptz,true,true))::bigint AS events
+FROM issue_events e
+WHERE e.issue_id IN (SELECT sqlc.arg(issue_id)::uuid UNION ALL SELECT issue_id FROM issue_group_links WHERE canonical_issue_id=sqlc.arg(issue_id))
+ AND e.occurred_at >= sqlc.arg(since)::timestamptz - interval '1 second' AND e.occurred_at <= sqlc.arg(until)::timestamptz + interval '1 second'
+ AND COALESCE(e.payload->>'route','')<>''
+GROUP BY 1
+HAVING SUM(issue_window_weight(e.occurred_at,e.occurrence_count,e.http_time_buckets,sqlc.arg(since)::timestamptz,sqlc.arg(until)::timestamptz,true,true))>0
+ORDER BY 2 DESC, 1
+LIMIT sqlc.arg(page_limit);
 -- name: IssueImpact :one
 WITH impact_events AS MATERIALIZED (
  SELECT CASE WHEN e.occurred_at >= sqlc.arg(since)::timestamptz AND e.occurred_at <= sqlc.arg(until)::timestamptz THEN e.verified_platform_tenant_id END AS verified_platform_tenant_id, CASE WHEN e.occurred_at >= sqlc.arg(since)::timestamptz AND e.occurred_at <= sqlc.arg(until)::timestamptz THEN e.verified_consumer_id END AS verified_consumer_id, issue_window_weight(e.occurred_at,e.occurrence_count,e.http_time_buckets,sqlc.arg(since)::timestamptz,sqlc.arg(until)::timestamptz,true,true)::bigint AS occurrence_count FROM issue_events e
@@ -13733,19 +13964,31 @@ SELECT app_id, deployment_id, started_at FROM instances
 WHERE id = sqlc.arg(instance_id)::uuid FOR UPDATE;
 
 -- name: RecordInstanceRuntimeConfigReceipt :execrows
-INSERT INTO instance_runtime_config_receipts(instance_id, wake_id, scope, boundary_at, variables, secret_versions, all_secrets,secret_refs,sidecar_secret_versions)
-SELECT i.id, i.wake_id, d.scope, sqlc.arg(boundary_at)::timestamptz, sqlc.arg(variables)::jsonb, sqlc.arg(secret_versions)::jsonb, sqlc.arg(all_secrets)::boolean,sqlc.arg(secret_refs)::jsonb,sqlc.arg(sidecar_secret_versions)::jsonb
+INSERT INTO instance_runtime_config_receipts(instance_id, wake_id, scope, boundary_at, variables, secret_versions, all_secrets,secret_refs,sidecar_secret_versions,project_config)
+SELECT i.id, i.wake_id, d.scope, sqlc.arg(boundary_at)::timestamptz, sqlc.arg(variables)::jsonb, sqlc.arg(secret_versions)::jsonb, sqlc.arg(all_secrets)::boolean,sqlc.arg(secret_refs)::jsonb,sqlc.arg(sidecar_secret_versions)::jsonb,
+    sqlc.narg(project_config)::jsonb || jsonb_build_object('wake_id',i.wake_id)
 FROM instances i JOIN deployments d ON d.id = i.deployment_id
 WHERE i.id = sqlc.arg(instance_id)::uuid AND i.wake_id = sqlc.arg(wake_id)::uuid AND i.state = 'running'
 AND d.scope = sqlc.arg(scope)::text FOR UPDATE OF i
 ON CONFLICT (instance_id) DO UPDATE SET wake_id = excluded.wake_id, scope = excluded.scope,
     boundary_at = excluded.boundary_at, variables = excluded.variables, secret_versions = excluded.secret_versions,
-    all_secrets = excluded.all_secrets,secret_refs=excluded.secret_refs,sidecar_secret_versions=excluded.sidecar_secret_versions, acknowledged_at = now()
+    all_secrets = excluded.all_secrets,secret_refs=excluded.secret_refs,sidecar_secret_versions=excluded.sidecar_secret_versions, acknowledged_at = now(),
+    project_config=CASE WHEN instance_runtime_config_receipts.wake_id=excluded.wake_id
+                             AND instance_runtime_config_receipts.project_config->>'wake_id'=excluded.wake_id::text
+        THEN coalesce(instance_runtime_config_receipts.project_config || excluded.project_config,
+                      instance_runtime_config_receipts.project_config, excluded.project_config)
+        ELSE excluded.project_config END
 WHERE instance_runtime_config_receipts.wake_id <> excluded.wake_id OR
     (instance_runtime_config_receipts.scope = excluded.scope AND instance_runtime_config_receipts.boundary_at = excluded.boundary_at
      AND instance_runtime_config_receipts.variables = excluded.variables AND instance_runtime_config_receipts.secret_versions = excluded.secret_versions
      AND instance_runtime_config_receipts.all_secrets = excluded.all_secrets AND instance_runtime_config_receipts.secret_refs=excluded.secret_refs
-     AND instance_runtime_config_receipts.sidecar_secret_versions=excluded.sidecar_secret_versions);
+     AND instance_runtime_config_receipts.sidecar_secret_versions=excluded.sidecar_secret_versions
+     AND (excluded.project_config IS NULL
+        OR (instance_runtime_config_receipts.project_config->>'wake_id') IS DISTINCT FROM excluded.wake_id::text
+        OR (instance_runtime_config_receipts.project_config - 'inherited_secret_keys' = excluded.project_config - 'inherited_secret_keys'
+            AND (NOT (instance_runtime_config_receipts.project_config ? 'inherited_secret_keys')
+                 OR NOT (excluded.project_config ? 'inherited_secret_keys')
+                 OR instance_runtime_config_receipts.project_config->'inherited_secret_keys' = excluded.project_config->'inherited_secret_keys'))));
 
 -- name: ClearInstanceRuntimeConfigReceipt :exec
 DELETE FROM instance_runtime_config_receipts WHERE instance_id = sqlc.arg(instance_id)::uuid;
@@ -13798,9 +14041,9 @@ SELECT environment_runtime_inputs_fresh(sqlc.arg(app_id)::uuid, sqlc.arg(scope):
 SELECT environment_runtime_receipt_required(sqlc.arg(app_id)::uuid, sqlc.arg(scope)::text)::boolean AS required;
 
 -- name: InsertSnapshotRuntimeConfigReceipt :exec
-INSERT INTO snapshot_runtime_config_receipts(snapshot_id, scope, boundary_at, variables, secret_versions, all_secrets,secret_refs,sidecar_secret_versions)
+INSERT INTO snapshot_runtime_config_receipts(snapshot_id, scope, boundary_at, variables, secret_versions, all_secrets,secret_refs,sidecar_secret_versions,project_config)
 VALUES (sqlc.arg(snapshot_id)::uuid, sqlc.arg(scope)::text, sqlc.arg(boundary_at)::timestamptz, sqlc.arg(variables)::jsonb,
-    sqlc.arg(secret_versions)::jsonb, sqlc.arg(all_secrets)::boolean,sqlc.arg(secret_refs)::jsonb,sqlc.arg(sidecar_secret_versions)::jsonb);
+    sqlc.arg(secret_versions)::jsonb, sqlc.arg(all_secrets)::boolean,sqlc.arg(secret_refs)::jsonb,sqlc.arg(sidecar_secret_versions)::jsonb,sqlc.narg(project_config)::jsonb);
 
 -- name: ClaimEnvironmentGitSourcePoll :one
 WITH candidate AS (
@@ -16664,7 +16907,8 @@ SELECT s.account_id::text AS account_id, s.app_id::text AS app_id, s.scope, s.ke
  s.last_runtime_reload_at, coalesce(s.last_runtime_reload_error_code, '')::text AS last_runtime_reload_error_code,
  coalesce(s.last_runtime_reload_instance_id, '')::text AS last_runtime_reload_instance_id,
  s.created_at, s.updated_at, coalesce(s.secret_class, 'persistent')::text AS secret_class,
- coalesce(b.access, '')::text AS managed_postgres_access
+ coalesce(b.access, '')::text AS managed_postgres_access,
+ coalesce(s.value_changed_at, s.updated_at)::timestamptz AS value_changed_at
 FROM app_secrets s
 LEFT JOIN managed_postgres_bindings b ON b.id = s.managed_postgres_binding_id
  AND b.account_id = s.account_id AND b.app_id = s.app_id
@@ -19318,7 +19562,8 @@ UPDATE deployments d SET status='building',build_id=queued.id FROM queued
 WHERE d.id=queued.deployment_id AND d.environment_workload_held AND d.status='pending';
 -- name: CommitSourceForManagedAdmission :one
 SELECT c.app_id::text, c.enabled, COALESCE(c.operation_policy,'')::text AS operation_policy,
- c.contract_version, c.allow_tenant_selection, c.destination, a.platform_tenant_required
+ c.contract_version, c.allow_tenant_selection, c.destination, a.platform_tenant_required,
+ (c.queue_name IS NOT NULL AND (c.sealed_connection IS NULL OR c.changes_manifest_paused))::boolean AS needs_changes_install
 FROM commit_sources c JOIN apps a ON a.id=c.app_id AND a.account_id=c.account_id
 WHERE c.account_id=sqlc.arg(account_id)::text::uuid AND c.id=sqlc.arg(source_id)::text::uuid
 FOR UPDATE OF c FOR SHARE OF a;
@@ -19328,8 +19573,8 @@ INSERT INTO commit_sources(account_id,app_id,name,operation_policy,contract_vers
 SELECT sqlc.arg(account_id)::text::uuid,id,sqlc.arg(name)::text,sqlc.arg(operation_policy)::text,sqlc.arg(contract_version)::integer,sqlc.arg(allow_tenant_selection)::boolean
 FROM apps WHERE id=sqlc.arg(app_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
  AND (NOT platform_tenant_required OR sqlc.arg(allow_tenant_selection)::boolean) AND status<>'deleted'
-ON CONFLICT(account_id,name) DO UPDATE SET name=commit_sources.name
-WHERE commit_sources.app_id=excluded.app_id AND commit_sources.operation_policy=excluded.operation_policy
+ON CONFLICT(account_id,name) DO UPDATE SET app_id=excluded.app_id
+WHERE (commit_sources.app_id=excluded.app_id OR commit_sources.app_id IS NULL) AND commit_sources.operation_policy=excluded.operation_policy
  AND commit_sources.contract_version=excluded.contract_version AND commit_sources.allow_tenant_selection=excluded.allow_tenant_selection
  AND commit_sources.destination='operation'
 RETURNING id::text, enabled;
@@ -19341,7 +19586,7 @@ SELECT id::text, source_id::text, event_id::text,
  event_type=sqlc.arg(event_type)::text AND payload=sqlc.arg(payload)::jsonb
  AND routing IS NOT DISTINCT FROM sqlc.narg(routing)::jsonb AS matches
 FROM commit_receipts WHERE account_id=sqlc.arg(account_id)::text::uuid
- AND source_id=sqlc.arg(source_id)::text::uuid AND event_id=sqlc.arg(event_id)::text::uuid;
+ AND source_id=sqlc.arg(source_id)::text::uuid AND event_id=sqlc.arg(event_id)::text::uuid AND publication_acceptance_id IS NULL;
 
 -- name: CommitManagedReceipt :one
 INSERT INTO commit_receipts(id,account_id,source_id,event_id,event_type,payload,operation_id,operation_state,completed_at,routing)
@@ -19367,7 +19612,7 @@ FROM commit_receipts WHERE account_id=sqlc.arg(account_id)::text::uuid
  AND COALESCE(operation_id,invocation_id)=sqlc.arg(operation_id)::text::uuid;
 
 -- name: CommitSourceIdentity :one
-SELECT id::text,app_id::text,name,enabled,COALESCE(operation_policy,'')::text AS operation_policy,
+SELECT id::text,COALESCE(app_id::text,'')::text AS app_id,name,enabled,COALESCE(operation_policy,'')::text AS operation_policy,
  contract_version,allow_tenant_selection,destination,relay_status,last_checked_at,pending_events,blocked_events,oldest_pending_at,
  (CASE WHEN queue_name IS NOT NULL THEN poll_interval_ms ELSE 0 END)::integer AS poll_interval_ms
 FROM commit_sources WHERE account_id=sqlc.arg(account_id)::text::uuid AND id=sqlc.arg(source_id)::text::uuid;
@@ -19401,7 +19646,10 @@ UPDATE commit_sources SET sealed_connection=sqlc.arg(connection)::bytea,
  credential_revision=credential_revision+1,relay_status='unconfigured',
  relay_next_poll_at='-infinity',relay_poll_backoff_ms=0,relay_poll_token=NULL,
  last_checked_at=NULL,pending_events=NULL,blocked_events=NULL,oldest_pending_at=NULL,cleanup_eligible_events=NULL,cleanup_observed_at=NULL
-WHERE account_id=sqlc.arg(account_id)::text::uuid AND id=sqlc.arg(source_id)::text::uuid;
+WHERE account_id=sqlc.arg(account_id)::text::uuid AND id=sqlc.arg(source_id)::text::uuid
+ AND app_id IS NOT NULL AND managed_database_id IS NULL
+ AND changes_pending_install IS NULL AND changes_capture_id IS NULL
+ AND (queue_name IS NULL OR enabled OR sealed_connection IS NOT NULL);
 
 -- name: CommitRelayObservationSummary :one
 WITH observations AS (
@@ -21214,7 +21462,11 @@ UPDATE deployments d SET status = CASE WHEN sqlc.arg(traffic_percent)::integer>0
     OR EXISTS(SELECT 1 FROM project_release_members rm JOIN project_release_sets rs ON rs.id=rm.release_id
         WHERE rm.deployment_id=d.id AND (rs.active OR rs.expires_at>now()))
     OR EXISTS(SELECT 1 FROM durable_work_retained_deployment_refs retained WHERE retained.deployment_id=d.id)
-    THEN 'live' ELSE 'superseded' END, traffic_percent=sqlc.arg(traffic_percent)::integer
+    THEN 'live' ELSE 'superseded' END, traffic_percent=sqlc.arg(traffic_percent)::integer,
+    promoted_at=CASE WHEN sqlc.arg(traffic_percent)::integer=100
+        AND (d.traffic_percent<100 OR sqlc.narg('promotion_at')::timestamptz IS NOT NULL)
+        THEN COALESCE(sqlc.narg('promotion_at')::timestamptz, clock_timestamp())
+        ELSE d.promoted_at END
 WHERE d.id=sqlc.arg(deployment_id)::uuid;
 
 
@@ -23307,6 +23559,10 @@ SELECT id FROM deployments WHERE app_id=sqlc.arg(app_id) AND scope=ANY(sqlc.arg(
 SELECT a.id FROM apps a JOIN alert_rules r ON r.app_id=a.id AND r.account_id=a.account_id
  WHERE r.id=sqlc.arg(rule_id) AND r.action='rollback' FOR UPDATE OF a;
 
+-- name: LockAlertFireApp :one
+SELECT a.status FROM apps a JOIN alert_rules r ON r.app_id = a.id
+ WHERE r.id = sqlc.arg(rule_id)::uuid FOR SHARE OF a;
+
 -- name: ReadAlertRollbackFireFacts :one
 SELECT jsonb_build_object('rule_id',r.id,'account_id',r.account_id,'app_id',coalesce(r.app_id::text,''),
  'app_account_id',coalesce(a.account_id::text,''),'enabled',r.enabled,'action',r.action,'metric',r.metric,'name',r.name,
@@ -23364,10 +23620,10 @@ INSERT INTO alert_historical_rollback_claims(deployment_id,fire_id)
 
 -- name: InsertCustomerAlertRule :one
 INSERT INTO alert_rules(account_id,app_id,name,enabled,metric,comparison,threshold,window_spec,failure_source,event_subscription_id,
- edge_rule_id,action,webhook_url,webhook_secret_sealed,cooldown_minutes,state,post_deploy_rollback_window_seconds,custom_metric_name,slo_id,synthetic_check_id,mcp_min_calls,mcp_for_minutes,mcp_readiness_scope,log_query,created_by_account_id,notify_resolved,custom_metric_labels,observe_only,observation_enabled,environment_scope,recovery_confirmation_checks,environment_id,job_name,cron_id)
+ edge_rule_id,action,webhook_url,webhook_secret_sealed,cooldown_minutes,state,post_deploy_rollback_window_seconds,custom_metric_name,slo_id,synthetic_check_id,mcp_min_calls,mcp_for_minutes,mcp_readiness_scope,log_query,created_by_account_id,notify_resolved,custom_metric_labels,observe_only,observation_enabled,environment_scope,recovery_confirmation_checks,environment_id,job_name,cron_id,observation_started_at)
 VALUES(sqlc.arg(account_id),sqlc.narg(app_id),sqlc.arg(name),sqlc.arg(enabled),sqlc.arg(metric),sqlc.arg(comparison),
  sqlc.arg(threshold),sqlc.arg(window_spec),sqlc.narg(failure_source),sqlc.narg(event_subscription_id),sqlc.narg(edge_rule_id),sqlc.arg(action),sqlc.arg(webhook_url),
- sqlc.arg(webhook_secret_sealed),sqlc.arg(cooldown_minutes),sqlc.arg(state),sqlc.arg(post_deploy_rollback_window_seconds),sqlc.narg(custom_metric_name),sqlc.narg(slo_id),sqlc.narg(synthetic_check_id),sqlc.arg(mcp_min_calls),sqlc.arg(mcp_for_minutes),sqlc.arg(mcp_readiness_scope),sqlc.narg(log_query),sqlc.narg(created_by_account_id),sqlc.arg(notify_resolved),sqlc.narg(custom_metric_labels)::jsonb,sqlc.arg(observe_only),sqlc.arg(observation_enabled),sqlc.arg(environment_scope),sqlc.arg(recovery_confirmation_checks),sqlc.narg(environment_id)::uuid,sqlc.narg(job_name)::text,sqlc.narg(cron_id)::uuid)
+ sqlc.arg(webhook_secret_sealed),sqlc.arg(cooldown_minutes),sqlc.arg(state),sqlc.arg(post_deploy_rollback_window_seconds),sqlc.narg(custom_metric_name),sqlc.narg(slo_id),sqlc.narg(synthetic_check_id),sqlc.arg(mcp_min_calls),sqlc.arg(mcp_for_minutes),sqlc.arg(mcp_readiness_scope),sqlc.narg(log_query),sqlc.narg(created_by_account_id),sqlc.arg(notify_resolved),sqlc.narg(custom_metric_labels)::jsonb,sqlc.arg(observe_only),sqlc.arg(observation_enabled),sqlc.arg(environment_scope),sqlc.arg(recovery_confirmation_checks),sqlc.narg(environment_id)::uuid,sqlc.narg(job_name)::text,sqlc.narg(cron_id)::uuid,CASE WHEN sqlc.arg(observation_enabled)::boolean THEN now() END)
 RETURNING *;
 
 -- name: LockCustomerAlertRule :one
@@ -23388,10 +23644,19 @@ UPDATE alert_rules SET mcp_min_calls=coalesce(sqlc.narg(mcp_min_calls)::integer,
  cron_id=CASE WHEN sqlc.narg(cron_id)::text IS NULL THEN cron_id ELSE nullif(sqlc.narg(cron_id)::text,'')::uuid END,
  state=CASE WHEN observe_only <> sqlc.arg(observe_only)::boolean THEN 'ok' ELSE state END,
  observe_only=sqlc.arg(observe_only),observation_enabled=sqlc.arg(observation_enabled),
+ observation_started_at=sqlc.narg(observation_started_at)::timestamptz,
+ observation_ended_at=sqlc.narg(observation_ended_at)::timestamptz,
+ observation_schedule_at=CASE WHEN sqlc.arg(reset_observation_schedule)::boolean THEN NULL ELSE observation_schedule_at END,
  environment_scope=coalesce(sqlc.narg(environment_scope)::text,environment_scope),
+ environment_scope_id=coalesce(sqlc.narg(environment_scope_id)::uuid, environment_scope_id),
  observed_incidents=sqlc.narg(observed_incidents)::jsonb,
  latest_anomaly_evaluation=NULL,updated_at=sqlc.arg(updated_at)
 WHERE id=sqlc.arg(id) RETURNING *;
+
+-- name: LockAnomalyAlertEnvironment :one
+SELECT id FROM project_environments
+WHERE id=sqlc.arg(id)::uuid AND project_id=sqlc.arg(project_id)::uuid AND slug=sqlc.arg(scope)::text
+FOR SHARE;
 
 -- name: CloseLiveAlertEpisodeForObservation :exec
 UPDATE alert_episodes AS episode SET resolved_at=greatest(episode.opened_at,sqlc.arg(ended_at)::timestamptz)
@@ -23404,29 +23669,46 @@ SELECT observe_only, environment_scope FROM alert_rules WHERE id=sqlc.arg(id) FO
 WITH recorded AS (
  UPDATE alert_rules SET last_evaluated_at=sqlc.arg(evaluated_at)::timestamptz,
  latest_anomaly_evaluation=sqlc.narg(evidence)::jsonb,
- observed_incidents=sqlc.narg(incidents)::jsonb
+ observed_incidents=sqlc.narg(incidents)::jsonb,
+ anomaly_checked_at=coalesce(sqlc.narg(checked_at)::timestamptz, anomaly_checked_at),
+ observation_schedule_at=CASE
+   WHEN observation_schedule_at IS NULL
+     OR observation_interval_seconds <> sqlc.narg(observation_interval_seconds)::integer THEN sqlc.arg(scheduled_at)::timestamptz
+   ELSE observation_schedule_at END,
+ observation_interval_seconds=coalesce(sqlc.narg(observation_interval_seconds)::integer, observation_interval_seconds)
  WHERE id=sqlc.arg(id) AND observe_only AND observation_enabled
+ AND (observation_started_at IS NULL OR sqlc.arg(scheduled_at)::timestamptz > observation_started_at)
  AND environment_scope=sqlc.arg(expected_environment_scope)
  AND updated_at=sqlc.arg(expected_updated_at)::timestamptz
  AND last_evaluated_at IS NOT DISTINCT FROM sqlc.narg(expected_last_evaluated_at)::timestamptz
  AND (last_evaluated_at IS NULL OR last_evaluated_at < sqlc.arg(evaluated_at)::timestamptz)
- RETURNING id
+ AND (sqlc.narg(checked_at)::timestamptz IS NULL OR
+      coalesce(anomaly_checked_at, date_trunc('second', last_evaluated_at), '-infinity'::timestamptz) < sqlc.narg(checked_at)::timestamptz)
+ RETURNING id, observation_schedule_at, observation_interval_seconds
 ), expired AS (
  DELETE FROM alert_observation_checks USING recorded
- WHERE rule_id=recorded.id AND evaluated_at <= sqlc.arg(coverage_cutoff)::timestamptz
+ WHERE rule_id=recorded.id AND evaluated_at < (
+     SELECT max(old.evaluated_at) FROM alert_observation_checks old
+      WHERE old.rule_id = recorded.id AND old.evaluated_at <= sqlc.arg(coverage_cutoff)::timestamptz
+ )
 )
-INSERT INTO alert_observation_checks(rule_id,evaluated_at,skip_reason)
-SELECT id,sqlc.arg(evaluated_at)::timestamptz,sqlc.arg(skip_reason)::text FROM recorded;
+INSERT INTO alert_observation_checks(rule_id, evaluated_at, skip_reason, scheduled_at, schedule_anchor, interval_seconds)
+SELECT id, sqlc.arg(evaluated_at)::timestamptz, sqlc.arg(skip_reason)::text, sqlc.arg(scheduled_at)::timestamptz,
+       observation_schedule_at, observation_interval_seconds FROM recorded;
 
 -- name: ListCustomerAlertObservationCoverage :many
-SELECT checks.skip_reason, count(*) FILTER (WHERE checks.evaluated_at > sqlc.arg(coverage_cutoff)::timestamptz) AS checks_in_window,
- max(checks.evaluated_at)::timestamptz AS last_checked_at
-FROM alert_observation_checks AS checks
-JOIN alert_rules AS rule ON rule.id=checks.rule_id
-WHERE rule.id=sqlc.arg(id) AND rule.observe_only
- AND rule.updated_at=sqlc.arg(expected_updated_at)::timestamptz
- AND checks.evaluated_at <= sqlc.arg(as_of)::timestamptz
-GROUP BY checks.skip_reason ORDER BY checks.skip_reason;
+SELECT checks.evaluated_at, checks.skip_reason,
+       coalesce(checks.scheduled_at, checks.evaluated_at)::timestamptz AS scheduled_at,
+       checks.schedule_anchor, coalesce(checks.interval_seconds, rule.observation_interval_seconds)::integer AS interval_seconds
+  FROM alert_observation_checks checks JOIN alert_rules rule ON rule.id = checks.rule_id
+ WHERE rule.id = sqlc.arg(id) AND rule.observe_only
+   AND rule.updated_at = sqlc.arg(expected_updated_at)::timestamptz
+   AND checks.evaluated_at <= sqlc.arg(as_of)::timestamptz
+   AND (checks.evaluated_at > sqlc.arg(coverage_cutoff)::timestamptz OR checks.evaluated_at = (
+       SELECT max(old.evaluated_at) FROM alert_observation_checks old
+        WHERE old.rule_id = rule.id AND old.evaluated_at <= sqlc.arg(coverage_cutoff)::timestamptz
+   ))
+ ORDER BY checks.evaluated_at;
 
 -- name: DeleteCustomerAlertObservationChecks :exec
 DELETE FROM alert_observation_checks WHERE rule_id=sqlc.arg(id);
@@ -23439,13 +23721,19 @@ WITH scope_aware AS (
 UPDATE alert_rules SET
  last_evaluated_at=sqlc.arg(evaluated_at)::timestamptz,
  latest_anomaly_evaluation=sqlc.narg(evidence)::jsonb,
+ anomaly_checked_at=coalesce(sqlc.narg(checked_at)::timestamptz, anomaly_checked_at),
  updated_at=CASE WHEN state <> sqlc.narg(skipped_state)::text
                  THEN greatest(updated_at,sqlc.arg(evaluated_at)::timestamptz) ELSE updated_at END,
  state=coalesce(sqlc.narg(skipped_state)::text,state)
 FROM scope_aware
-WHERE id=sqlc.arg(id) AND enabled AND comparison IN ('above_baseline','below_baseline')
+WHERE alert_rules.id=sqlc.arg(id) AND enabled AND comparison IN ('above_baseline','below_baseline')
+ AND (sqlc.narg(skipped_state)::text IS DISTINCT FROM 'firing' OR alert_rules.state = 'firing' OR EXISTS (
+     SELECT 1 FROM alert_episodes e WHERE e.rule_id = alert_rules.id AND e.resolved_at IS NULL
+ ))
  AND updated_at=sqlc.arg(expected_updated_at)::timestamptz
  AND (recovery_confirmation_checks = 1 OR last_evaluated_at IS NOT DISTINCT FROM sqlc.narg(expected_last_evaluated_at)::timestamptz)
+ AND (sqlc.narg(checked_at)::timestamptz IS NULL OR
+      coalesce(anomaly_checked_at, date_trunc('second', last_evaluated_at), '-infinity'::timestamptz) < sqlc.narg(checked_at)::timestamptz)
  AND (last_evaluated_at IS NULL OR last_evaluated_at < sqlc.arg(evaluated_at)::timestamptz);
 
 -- name: ReadCustomerAlertRule :one
@@ -23463,6 +23751,27 @@ DELETE FROM alert_episodes e WHERE e.id IN (
     AND NOT EXISTS (SELECT 1 FROM alert_rules r WHERE r.id = o.rule_id)
   ORDER BY o.resolved_at LIMIT sqlc.arg(max_rows)::integer);
 
+-- name: QueueAnomalyPagerDutyResolves :exec
+-- Only integrations that accepted a fire for the closing episode are owed
+-- a resolve. The retry prevents replacing their routing key before delivery.
+INSERT INTO alert_channel_resolve_retries
+    (rule_id, channel_id, observed, resolved_at, attempts, next_attempt_at, recovery_due_at)
+SELECT r.id, c.id, sqlc.arg(observed)::double precision, sqlc.arg(resolved_at)::timestamptz,
+       1, 'infinity'::timestamptz, sqlc.arg(resolved_at)::timestamptz
+  FROM alert_rules r
+  JOIN alert_episodes e ON e.rule_id = r.id AND e.resolved_at = sqlc.arg(resolved_at)::timestamptz
+  JOIN alert_rule_channels b ON b.rule_id = r.id
+  JOIN notification_channels c ON c.id = b.channel_id
+ WHERE r.id = sqlc.arg(rule_id)::uuid AND c.kind = 'pagerduty'
+   AND (c.id = ANY(e.delivered_pagerduty_channel_ids) OR c.id = ANY(e.legacy_pagerduty_channel_ids)
+        OR e.unsettled_pagerduty_fires ? c.id::text)
+   AND NOT EXISTS (
+       SELECT 1 FROM alert_channel_stand_downs s WHERE s.rule_id = r.id AND s.channel_id = c.id
+   )
+ON CONFLICT (rule_id, channel_id) DO UPDATE
+    SET observed = EXCLUDED.observed, resolved_at = EXCLUDED.resolved_at,
+        attempts = 1, next_attempt_at = EXCLUDED.next_attempt_at, recovery_due_at = EXCLUDED.recovery_due_at, last_error = '';
+
 -- name: RecordAlertChannelResolveRetry :exec
 -- A failed recovery notice for one channel (ADR-20261031144636). The first
 -- failure keeps the observation and time it reports; each later one counts
@@ -23476,71 +23785,201 @@ ON CONFLICT (rule_id, channel_id) DO UPDATE
        last_error = EXCLUDED.last_error;
 
 -- name: DeleteAlertChannelResolveRetry :exec
-DELETE FROM alert_channel_resolve_retries
+WITH aware AS MATERIALIZED (SELECT set_config('faas.alert_recovery_writer', 'on', true))
+DELETE FROM alert_channel_resolve_retries USING aware
  WHERE rule_id = sqlc.arg(rule_id)::uuid AND channel_id = sqlc.arg(channel_id)::uuid;
 
 -- name: ClearAlertChannelResolveRetries :exec
--- A new fire of the rule supersedes the recovery it had not delivered.
-DELETE FROM alert_channel_resolve_retries WHERE rule_id = sqlc.arg(rule_id)::uuid;
+-- Anomaly fires retire a PagerDuty recovery only after the route accepts
+-- the new trigger. Other unleased retries are superseded by the new fire.
+DELETE FROM alert_channel_resolve_retries retry
+USING notification_channels channel
+WHERE retry.rule_id = sqlc.arg(rule_id)::uuid AND channel.id = retry.channel_id
+ AND (retry.leased_until IS NULL OR retry.leased_until <= sqlc.arg(now)::timestamptz)
+ AND retry.recovery_due_at IS NULL
+ AND (NOT sqlc.arg(preserve_pagerduty)::boolean OR channel.kind <> 'pagerduty');
+
+-- name: LeaseAlertChannelResolveRetry :execrows
+WITH eligible AS (
+    SELECT r.id FROM alert_rules r
+    JOIN notification_channels c ON c.id = sqlc.arg(channel_id)::uuid
+    WHERE r.id = sqlc.arg(rule_id)::uuid AND r.enabled AND NOT r.observe_only
+      AND (r.state = 'ok' OR (c.kind = 'pagerduty'
+           AND r.comparison IN ('above_baseline', 'below_baseline')
+           AND r.anomaly_episode_channels IS FALSE))
+    FOR UPDATE OF r
+)
+UPDATE alert_channel_resolve_retries x SET leased_until = sqlc.arg(lease_until)::timestamptz
+  FROM eligible r
+ WHERE x.rule_id = r.id AND x.channel_id = sqlc.arg(channel_id)::uuid
+   AND x.resolved_at = sqlc.arg(resolved_at)::timestamptz
+   AND coalesce(x.recovery_due_at, x.next_attempt_at) <= sqlc.arg(now)::timestamptz
+   AND (x.leased_until IS NULL OR x.leased_until <= sqlc.arg(now)::timestamptz);
+
+-- name: DeferAlertChannelResolveRetry :exec
+-- Eligibility can change without a transport attempt. Yield the queue slot
+-- without modifying attempt counts or a lease acquired by another worker.
+UPDATE alert_channel_resolve_retries
+   SET next_attempt_at = CASE WHEN recovery_due_at IS NULL THEN sqlc.arg(next_attempt_at)::timestamptz ELSE next_attempt_at END,
+       recovery_due_at = CASE WHEN recovery_due_at IS NOT NULL THEN sqlc.arg(next_attempt_at)::timestamptz END
+ WHERE rule_id = sqlc.arg(rule_id)::uuid AND channel_id = sqlc.arg(channel_id)::uuid
+   AND resolved_at = sqlc.arg(resolved_at)::timestamptz
+   AND coalesce(recovery_due_at, next_attempt_at) <= sqlc.arg(now)::timestamptz
+   AND (leased_until IS NULL OR leased_until <= sqlc.arg(now)::timestamptz);
+
+-- name: FinishAlertChannelResolveRetry :exec
+WITH aware AS MATERIALIZED (SELECT set_config('faas.alert_recovery_writer', 'on', true)), removed AS (
+    DELETE FROM alert_channel_resolve_retries USING aware
+     WHERE rule_id = sqlc.arg(rule_id)::uuid AND channel_id = sqlc.arg(channel_id)::uuid
+       AND resolved_at = sqlc.arg(resolved_at)::timestamptz AND leased_until = sqlc.arg(lease_until)::timestamptz
+       AND sqlc.narg(next_attempt_at)::timestamptz IS NULL
+)
+UPDATE alert_channel_resolve_retries
+   SET leased_until = NULL, attempts = attempts + 1,
+       next_attempt_at = CASE WHEN recovery_due_at IS NULL THEN sqlc.narg(next_attempt_at)::timestamptz ELSE next_attempt_at END,
+       recovery_due_at = CASE WHEN recovery_due_at IS NOT NULL THEN sqlc.narg(next_attempt_at)::timestamptz END,
+       last_error = sqlc.arg(last_error)::text
+ WHERE rule_id = sqlc.arg(rule_id)::uuid AND channel_id = sqlc.arg(channel_id)::uuid
+   AND resolved_at = sqlc.arg(resolved_at)::timestamptz AND leased_until = sqlc.arg(lease_until)::timestamptz
+   AND sqlc.narg(next_attempt_at)::timestamptz IS NOT NULL;
 
 -- name: DueAlertChannelResolveRetries :many
--- Retries due now whose rule is still enabled and recovered.
-SELECT x.rule_id::text AS rule_id, x.channel_id::text AS channel_id, x.observed, x.resolved_at, x.attempts
+-- A PagerDuty resolve can also run during a newer anomaly episode which
+-- has never sent a channel fire. The lease rechecks this under the rule lock.
+SELECT x.rule_id::text AS rule_id, x.channel_id::text AS channel_id, x.observed, x.resolved_at, x.attempts,
+       (c.kind = 'pagerduty')::boolean AS pager_duty
   FROM alert_channel_resolve_retries x
   JOIN alert_rules r ON r.id = x.rule_id
- WHERE x.next_attempt_at <= sqlc.arg(now)::timestamptz AND r.enabled AND r.state = 'ok'
- ORDER BY x.next_attempt_at, x.rule_id, x.channel_id
+  JOIN notification_channels c ON c.id = x.channel_id
+ WHERE coalesce(x.recovery_due_at, x.next_attempt_at) <= sqlc.arg(now)::timestamptz AND r.enabled AND NOT r.observe_only
+   AND (r.state = 'ok' OR (c.kind = 'pagerduty'
+        AND r.comparison IN ('above_baseline', 'below_baseline')
+        AND r.anomaly_episode_channels IS FALSE))
+   AND (x.leased_until IS NULL OR x.leased_until <= sqlc.arg(now)::timestamptz)
+ ORDER BY coalesce(x.recovery_due_at, x.next_attempt_at), x.rule_id, x.channel_id
  LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: QueueAlertChannelStandDowns :execrows
 -- A rule whose episode ends without it recovering owes each bound channel a
 -- recovery notice (ADR-20261104142830): the channels of its open episode,
 -- and those whose recovery notice is still being retried, which move here.
-WITH rule AS (
-    SELECT r.id, r.account_id, r.app_id, r.name, r.metric FROM alert_rules r WHERE r.id = sqlc.arg(rule_id)::uuid
+WITH aware AS MATERIALIZED (SELECT set_config('faas.alert_recovery_writer', 'on', true)), rule AS (
+    SELECT r.id, r.account_id, r.app_id, r.name, r.metric, r.comparison, r.anomaly_episode_channels
+      FROM alert_rules r WHERE r.id = sqlc.arg(rule_id)::uuid
 ), owed AS (
-    SELECT b.channel_id FROM alert_rule_channels b
-     WHERE b.rule_id = sqlc.arg(rule_id)::uuid
-       AND EXISTS (SELECT 1 FROM alert_episodes e WHERE e.rule_id = sqlc.arg(rule_id)::uuid AND e.resolved_at IS NULL)
+    SELECT b.channel_id FROM alert_rule_channels b JOIN rule r ON r.id = b.rule_id
+      JOIN notification_channels bound ON bound.id = b.channel_id
+     WHERE EXISTS (SELECT 1 FROM alert_episodes e WHERE e.rule_id = r.id AND e.resolved_at IS NULL)
+       AND (r.comparison NOT IN ('above_baseline', 'below_baseline') OR (
+           r.anomaly_episode_channels IS DISTINCT FROM false AND (
+               bound.kind <> 'pagerduty'
+               OR alert_pagerduty_fire_accepted_or_active(r.id, b.channel_id, sqlc.arg(at)::timestamptz))))
     UNION
     SELECT x.channel_id FROM alert_channel_resolve_retries x WHERE x.rule_id = sqlc.arg(rule_id)::uuid
+), selected AS (
+    SELECT c.id, c.kind, c.target_sealed, c.pagerduty_region,
+           c.kind = 'pagerduty' AND (r.comparison IN ('above_baseline', 'below_baseline') OR EXISTS (
+               SELECT 1 FROM alert_channel_resolve_retries x WHERE x.rule_id = r.id AND x.channel_id = c.id
+                 AND x.recovery_due_at IS NOT NULL)) AS protected
+      FROM owed JOIN notification_channels c ON c.id = owed.channel_id CROSS JOIN rule r
+     WHERE sqlc.narg(retained_channel_ids)::uuid[] IS NULL
+        OR (c.kind = 'pagerduty' AND NOT (c.id = ANY(sqlc.narg(retained_channel_ids)::uuid[])))
 ), moved AS (
-    DELETE FROM alert_channel_resolve_retries x WHERE x.rule_id = sqlc.arg(rule_id)::uuid
+    DELETE FROM alert_channel_resolve_retries x USING aware
+     WHERE x.rule_id = sqlc.arg(rule_id)::uuid AND x.channel_id IN (SELECT id FROM selected)
+       AND (x.leased_until IS NULL OR x.leased_until <= sqlc.arg(at)::timestamptz)
 )
 INSERT INTO alert_channel_stand_downs
     (rule_id, channel_id, account_id, app_id, rule_name, rule_metric, reason, queued_at, next_attempt_at,
-     observation_transition, pagerduty_target_sealed, pagerduty_region)
-SELECT rule.id, owed.channel_id, rule.account_id, rule.app_id, rule.name, rule.metric,
+     observation_transition, pagerduty_target_sealed, pagerduty_region, recovery_due_at)
+SELECT rule.id, c.id, rule.account_id, rule.app_id, rule.name, rule.metric,
        sqlc.arg(reason)::text, sqlc.arg(at)::timestamptz, sqlc.arg(at)::timestamptz, sqlc.arg(observation_transition)::boolean,
-       CASE WHEN sqlc.arg(observation_transition)::boolean AND c.kind = 'pagerduty' THEN c.target_sealed END,
-       CASE WHEN sqlc.arg(observation_transition)::boolean AND c.kind = 'pagerduty' THEN c.pagerduty_region END
-  FROM rule CROSS JOIN owed JOIN notification_channels c ON c.id = owed.channel_id
+       CASE WHEN c.protected OR (sqlc.arg(observation_transition)::boolean AND c.kind = 'pagerduty') THEN c.target_sealed END,
+       CASE WHEN c.protected OR (sqlc.arg(observation_transition)::boolean AND c.kind = 'pagerduty') THEN c.pagerduty_region END,
+       CASE WHEN c.protected THEN sqlc.arg(at)::timestamptz END
+  FROM rule CROSS JOIN selected c
 ON CONFLICT (rule_id, channel_id) DO UPDATE SET
-    observation_transition = true,
-    pagerduty_target_sealed = EXCLUDED.pagerduty_target_sealed,
-    pagerduty_region = EXCLUDED.pagerduty_region
- WHERE EXCLUDED.observation_transition AND NOT alert_channel_stand_downs.observation_transition;
+    observation_transition = alert_channel_stand_downs.observation_transition OR EXCLUDED.observation_transition,
+    pagerduty_target_sealed = coalesce(alert_channel_stand_downs.pagerduty_target_sealed, EXCLUDED.pagerduty_target_sealed),
+    pagerduty_region = coalesce(alert_channel_stand_downs.pagerduty_region, EXCLUDED.pagerduty_region),
+    recovery_due_at = coalesce(alert_channel_stand_downs.recovery_due_at, EXCLUDED.recovery_due_at)
+ WHERE (EXCLUDED.observation_transition AND NOT alert_channel_stand_downs.observation_transition)
+    OR (EXCLUDED.recovery_due_at IS NOT NULL AND alert_channel_stand_downs.recovery_due_at IS NULL);
 
 -- name: DueAlertChannelStandDowns :many
 SELECT s.rule_id::text AS rule_id, s.channel_id::text AS channel_id, s.account_id::text AS account_id,
        coalesce(s.app_id::text, '')::text AS app_id, s.rule_name, s.rule_metric, s.reason, s.queued_at, s.attempts,
        s.pagerduty_target_sealed, coalesce(s.pagerduty_region, '')::text AS pagerduty_region
   FROM alert_channel_stand_downs s
- WHERE s.next_attempt_at <= sqlc.arg(now)::timestamptz
- ORDER BY s.next_attempt_at, s.rule_id, s.channel_id
+ WHERE coalesce(s.recovery_due_at, s.next_attempt_at) <= sqlc.arg(now)::timestamptz
+   AND (s.leased_until IS NULL OR s.leased_until <= sqlc.arg(now)::timestamptz)
+   AND NOT EXISTS (
+       SELECT 1 FROM alert_channel_resolve_retries x
+        WHERE x.rule_id = s.rule_id AND x.channel_id = s.channel_id AND x.leased_until > sqlc.arg(now)::timestamptz
+   )
+   AND NOT EXISTS (
+       SELECT 1 FROM alert_deferred_fires f JOIN alert_deliveries d ON d.id = f.delivery_id
+        WHERE d.rule_id = s.rule_id AND f.channel_id = s.channel_id AND f.leased_until > sqlc.arg(now)::timestamptz
+   )
+ ORDER BY coalesce(s.recovery_due_at, s.next_attempt_at), s.rule_id, s.channel_id
  LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: LeaseAlertChannelStandDown :execrows
+UPDATE alert_channel_stand_downs s SET leased_until = sqlc.arg(lease_until)::timestamptz
+ WHERE s.rule_id = sqlc.arg(rule_id)::uuid AND s.channel_id = sqlc.arg(channel_id)::uuid
+   AND s.queued_at = sqlc.arg(queued_at)::timestamptz AND coalesce(s.recovery_due_at, s.next_attempt_at) <= sqlc.arg(now)::timestamptz
+   AND (s.leased_until IS NULL OR s.leased_until <= sqlc.arg(now)::timestamptz)
+   AND NOT EXISTS (
+       SELECT 1 FROM alert_channel_resolve_retries x
+        WHERE x.rule_id = s.rule_id AND x.channel_id = s.channel_id AND x.leased_until > sqlc.arg(now)::timestamptz
+   )
+   AND NOT EXISTS (
+       SELECT 1 FROM alert_deferred_fires f JOIN alert_deliveries d ON d.id = f.delivery_id
+        WHERE d.rule_id = s.rule_id AND f.channel_id = s.channel_id AND f.leased_until > sqlc.arg(now)::timestamptz
+   );
+
+-- name: FinishAlertChannelStandDown :exec
+WITH aware AS MATERIALIZED (SELECT set_config('faas.alert_recovery_writer', 'on', true)), removed AS (
+    DELETE FROM alert_channel_stand_downs USING aware
+     WHERE rule_id = sqlc.arg(rule_id)::uuid AND channel_id = sqlc.arg(channel_id)::uuid
+       AND leased_until = sqlc.arg(lease_until)::timestamptz AND sqlc.narg(next_attempt_at)::timestamptz IS NULL
+    RETURNING rule_id, channel_id, queued_at
+), recovered AS (
+    UPDATE alert_episodes e
+       SET delivered_pagerduty_channel_ids = array_remove(e.delivered_pagerduty_channel_ids, r.channel_id),
+           legacy_pagerduty_channel_ids = array_remove(e.legacy_pagerduty_channel_ids, r.channel_id),
+           unsettled_pagerduty_fires = e.unsettled_pagerduty_fires - r.channel_id::text
+      FROM removed r
+     WHERE sqlc.arg(sent_to_pagerduty)::boolean
+       AND (r.channel_id = ANY(e.delivered_pagerduty_channel_ids) OR r.channel_id = ANY(e.legacy_pagerduty_channel_ids)
+            OR e.unsettled_pagerduty_fires ? r.channel_id::text)
+       AND e.id = (SELECT x.id FROM alert_episodes x
+                    WHERE x.rule_id = r.rule_id AND x.opened_at <= r.queued_at
+                      AND (x.resolved_at IS NULL OR x.resolved_at >= r.queued_at)
+                    ORDER BY x.opened_at DESC LIMIT 1)
+)
+UPDATE alert_channel_stand_downs
+   SET attempts = attempts + 1, leased_until = NULL, next_attempt_at = CASE WHEN recovery_due_at IS NULL THEN sqlc.narg(next_attempt_at)::timestamptz ELSE next_attempt_at END,
+       recovery_due_at = CASE WHEN recovery_due_at IS NOT NULL THEN sqlc.narg(next_attempt_at)::timestamptz END,
+       last_error = sqlc.arg(last_error)::text
+ WHERE rule_id = sqlc.arg(rule_id)::uuid AND channel_id = sqlc.arg(channel_id)::uuid
+   AND leased_until = sqlc.arg(lease_until)::timestamptz AND sqlc.narg(next_attempt_at)::timestamptz IS NOT NULL;
 
 -- name: RecordAlertChannelStandDownAttempt :exec
 UPDATE alert_channel_stand_downs
-   SET attempts = attempts + 1, next_attempt_at = sqlc.arg(next_attempt_at)::timestamptz, last_error = sqlc.arg(last_error)::text
+   SET attempts = attempts + 1,
+       next_attempt_at = CASE WHEN recovery_due_at IS NULL THEN sqlc.arg(next_attempt_at)::timestamptz ELSE next_attempt_at END,
+       recovery_due_at = CASE WHEN recovery_due_at IS NOT NULL THEN sqlc.arg(next_attempt_at)::timestamptz END,
+       last_error = sqlc.arg(last_error)::text
  WHERE rule_id = sqlc.arg(rule_id)::uuid AND channel_id = sqlc.arg(channel_id)::uuid;
 
 -- name: DeleteAlertChannelStandDown :exec
-DELETE FROM alert_channel_stand_downs WHERE rule_id = sqlc.arg(rule_id)::uuid AND channel_id = sqlc.arg(channel_id)::uuid;
+WITH aware AS MATERIALIZED (SELECT set_config('faas.alert_recovery_writer', 'on', true))
+DELETE FROM alert_channel_stand_downs USING aware WHERE rule_id = sqlc.arg(rule_id)::uuid AND channel_id = sqlc.arg(channel_id)::uuid;
 
 -- name: ClearAlertChannelStandDowns :exec
 -- A new fire of the rule supersedes the recovery notices it still owed.
-DELETE FROM alert_channel_stand_downs WHERE rule_id = sqlc.arg(rule_id)::uuid AND NOT observation_transition;
+DELETE FROM alert_channel_stand_downs WHERE rule_id = sqlc.arg(rule_id)::uuid AND NOT observation_transition AND leased_until IS NULL AND recovery_due_at IS NULL;
 
 -- name: AlertChannelStandDownPending :one
 -- A new fire can supersede ordinary stand-downs. On entering Observe only,
@@ -23548,11 +23987,12 @@ DELETE FROM alert_channel_stand_downs WHERE rule_id = sqlc.arg(rule_id)::uuid AN
 WITH superseded AS (
     DELETE FROM alert_channel_stand_downs
      WHERE rule_id = sqlc.arg(rule_id)::uuid AND channel_id = sqlc.arg(channel_id)::uuid
-       AND NOT observation_transition AND sqlc.arg(supersede)::boolean
+       AND NOT observation_transition AND leased_until IS NULL AND recovery_due_at IS NULL AND sqlc.arg(supersede)::boolean
 )
 SELECT EXISTS (
     SELECT 1 FROM alert_channel_stand_downs
-     WHERE rule_id = sqlc.arg(rule_id)::uuid AND channel_id = sqlc.arg(channel_id)::uuid AND observation_transition
+     WHERE rule_id = sqlc.arg(rule_id)::uuid AND channel_id = sqlc.arg(channel_id)::uuid
+       AND (observation_transition OR leased_until IS NOT NULL OR recovery_due_at IS NOT NULL)
 )::boolean AS pending;
 
 -- name: ListPagerDutyObservationStandDownChannels :many
@@ -23560,12 +24000,13 @@ SELECT sqlc.embed(c), coalesce(s.pagerduty_target_sealed, c.target_sealed)::byte
        coalesce(s.pagerduty_region, c.pagerduty_region, '')::text AS stand_down_region
   FROM alert_channel_stand_downs s
   JOIN notification_channels c ON c.id = s.channel_id
- WHERE s.rule_id = sqlc.arg(rule_id)::uuid AND s.observation_transition AND c.kind = 'pagerduty';
+ WHERE s.rule_id = sqlc.arg(rule_id)::uuid AND (s.observation_transition OR s.recovery_due_at IS NOT NULL) AND c.kind = 'pagerduty';
 
 -- name: QueueDeferredAlertFires :many
--- Use the recipients selected by the claim. The current bindings may have
--- changed since that snapshot. Meterd compares actual PagerDuty keys when
--- releasing same-region aliases.
+-- Legacy rules queue only recipients held by a stand-down. Anomaly rules
+-- queue every recipient as part of the claim, before any transport runs.
+-- Ordinary rows use their own due timestamp so an older worker polling
+-- next_attempt_at cannot send them without acquiring a lease.
 WITH live AS (
     SELECT d.id, d.fired_at, r.id AS rule_id, r.webhook_url
       FROM alert_deliveries d JOIN alert_rules r ON r.id = d.rule_id
@@ -23573,99 +24014,319 @@ WITH live AS (
 ), recipients AS (
     SELECT unnest(sqlc.arg(channel_ids)::uuid[]) AS channel_id,
            unnest(sqlc.arg(pagerduty_regions)::text[]) AS pagerduty_region
+), routes AS (
+    SELECT live.id, target.channel_id, ''::text AS webhook_url, live.webhook_url = '' AS channel_only, live.fired_at,
+           EXISTS (
+             SELECT 1 FROM alert_channel_stand_downs s JOIN notification_channels old ON old.id = s.channel_id
+              WHERE s.rule_id = live.rule_id AND (s.observation_transition OR s.recovery_due_at IS NOT NULL)
+                AND (s.channel_id = target.channel_id OR
+                     (old.kind = 'pagerduty' AND target.pagerduty_region = coalesce(s.pagerduty_region, old.pagerduty_region)))
+           ) OR EXISTS (
+             SELECT 1 FROM alert_channel_resolve_retries x JOIN notification_channels old ON old.id = x.channel_id
+              WHERE x.rule_id = live.rule_id AND x.leased_until > live.fired_at
+                AND (x.channel_id = target.channel_id OR
+                     (old.kind = 'pagerduty' AND old.pagerduty_region = target.pagerduty_region))
+           ) AS held
+      FROM live CROSS JOIN recipients target
+     WHERE sqlc.arg(include_channels)::boolean
+    UNION ALL
+    SELECT live.id, NULL::uuid, live.webhook_url, false, live.fired_at,
+           EXISTS (SELECT 1 FROM alert_webhook_stand_downs s WHERE s.rule_id = live.rule_id AND s.webhook_url = live.webhook_url)
+      FROM live WHERE live.webhook_url <> ''
 )
-INSERT INTO alert_deferred_fires (delivery_id, channel_id, webhook_url, channel_only, next_attempt_at)
-SELECT live.id, target.channel_id, '', live.webhook_url = '', live.fired_at
-  FROM live CROSS JOIN recipients target
- WHERE EXISTS (
-    SELECT 1 FROM alert_channel_stand_downs s JOIN notification_channels old ON old.id = s.channel_id
-     WHERE s.rule_id = live.rule_id AND s.observation_transition
-       AND (s.channel_id = target.channel_id OR
-            (old.kind = 'pagerduty' AND target.pagerduty_region = coalesce(s.pagerduty_region, old.pagerduty_region)))
- )
-UNION ALL
-SELECT live.id, NULL::uuid, live.webhook_url, false, live.fired_at FROM live
- WHERE live.webhook_url <> '' AND EXISTS (
-    SELECT 1 FROM alert_webhook_stand_downs s WHERE s.rule_id = live.rule_id AND s.webhook_url = live.webhook_url
- )
-RETURNING coalesce(channel_id::text, '')::text AS channel_id, webhook_url;
+INSERT INTO alert_deferred_fires (delivery_id, channel_id, webhook_url, channel_only, next_attempt_at, ordinary_due_at, started, leased_until)
+SELECT id, channel_id, webhook_url, channel_only,
+       CASE WHEN held THEN fired_at ELSE 'infinity'::timestamptz END,
+       CASE WHEN NOT held THEN fired_at END,
+       NOT held AND sqlc.narg(lease_until)::timestamptz IS NOT NULL,
+       CASE WHEN NOT held THEN sqlc.narg(lease_until)::timestamptz END
+  FROM routes
+ WHERE held OR sqlc.arg(durable)::boolean
+RETURNING id::text AS id, coalesce(channel_id::text, '')::text AS channel_id, webhook_url,
+          channel_only, (ordinary_due_at IS NOT NULL)::boolean AS ordinary;
+
+-- name: SupersedeDeferredAlertFires :exec
+UPDATE alert_deferred_fires f
+   SET superseded = true
+  FROM alert_deliveries d
+ WHERE d.id = f.delivery_id AND d.rule_id = sqlc.arg(rule_id)::uuid;
 
 -- name: AlertDeferredFireRecipients :many
 SELECT coalesce(f.channel_id::text, '')::text AS channel_id, f.webhook_url
   FROM alert_deferred_fires f JOIN alert_deliveries d ON d.id = f.delivery_id
  WHERE d.rule_id = sqlc.arg(rule_id)::uuid AND d.fired_at = sqlc.arg(fired_at)::timestamptz
+   AND NOT f.superseded
+   AND (f.ordinary_due_at IS NULL OR NOT f.started)
    AND (f.channel_id IS NOT NULL OR (NOT f.started AND d.status = 'pending'));
 
 -- name: DueDeferredAlertFires :many
-SELECT f.id::text AS id, d.id::text AS delivery_id, d.rule_id::text AS rule_id,
+SELECT f.id::text AS id, d.id::text AS delivery_id, d.rule_id::text AS rule_id, d.account_id::text AS account_id,
        coalesce(f.channel_id::text, '')::text AS channel_id, f.webhook_url, f.channel_only,
-       d.fired_at, d.status, d.payload, d.observed_value,
+       d.fired_at, d.status, d.payload, d.observed_value, f.superseded, (f.ordinary_due_at IS NOT NULL)::boolean AS ordinary,
        CASE WHEN f.channel_id IS NULL THEN EXISTS (
            SELECT 1 FROM alert_webhook_stand_downs s WHERE s.rule_id = d.rule_id AND s.webhook_url = f.webhook_url
        ) ELSE EXISTS (
            SELECT 1 FROM alert_channel_stand_downs s
-            WHERE s.rule_id = d.rule_id AND s.channel_id = f.channel_id AND s.observation_transition
+            WHERE s.rule_id = d.rule_id AND s.channel_id = f.channel_id AND (s.observation_transition OR s.recovery_due_at IS NOT NULL)
+       ) OR EXISTS (
+           SELECT 1 FROM alert_channel_resolve_retries x
+             JOIN notification_channels old ON old.id = x.channel_id
+             JOIN notification_channels target ON target.id = f.channel_id
+            WHERE x.rule_id = d.rule_id AND x.leased_until > sqlc.arg(now)::timestamptz
+              AND (x.channel_id = f.channel_id OR
+                   (old.kind = 'pagerduty' AND target.kind = 'pagerduty' AND old.pagerduty_region = target.pagerduty_region))
        ) END::boolean AS blocked
   FROM alert_deferred_fires f JOIN alert_deliveries d ON d.id = f.delivery_id
- WHERE f.next_attempt_at <= sqlc.arg(now)::timestamptz
- ORDER BY f.next_attempt_at, f.id
+ WHERE coalesce(f.ordinary_due_at, f.next_attempt_at) <= sqlc.arg(now)::timestamptz
+   AND (f.leased_until IS NULL OR f.leased_until <= sqlc.arg(now)::timestamptz)
+   AND (NOT sqlc.arg(ordinary_only)::boolean OR f.ordinary_due_at IS NOT NULL)
+ ORDER BY coalesce(f.ordinary_due_at, f.next_attempt_at), f.id
  LIMIT sqlc.arg(max_rows)::integer;
 
--- name: StartDeferredWebhookFire :execrows
--- Serialize handing the webhook to transport with edits that end its episode.
-WITH live AS (
+-- name: StartDeferredAlertFire :execrows
+-- Lock the app before the rule, matching fresh claims and app deletion.
+-- A lease makes the delivery retryable after a worker dies.
+WITH live_app AS MATERIALIZED (
+    SELECT a.id FROM alert_deferred_fires f
+    JOIN alert_deliveries d ON d.id = f.delivery_id
+    JOIN alert_rules r ON r.id = d.rule_id
+    JOIN apps a ON a.id = r.app_id
+    WHERE f.id = sqlc.arg(id)::uuid AND a.status <> 'deleted'
+    FOR SHARE OF a
+), live AS (
     SELECT f.id
       FROM alert_deferred_fires f
       JOIN alert_deliveries d ON d.id = f.delivery_id
       JOIN alert_rules r ON r.id = d.rule_id
-     WHERE f.id = sqlc.arg(id)::uuid AND f.channel_id IS NULL
-       AND r.enabled AND NOT r.observe_only AND r.state = 'firing'
-       AND r.last_fired_at = d.fired_at AND r.webhook_url = f.webhook_url AND d.status = 'pending'
-       AND NOT EXISTS (SELECT 1 FROM alert_webhook_stand_downs s WHERE s.rule_id = r.id AND s.webhook_url = f.webhook_url)
+     WHERE f.id = sqlc.arg(id)::uuid AND r.enabled AND NOT r.observe_only AND NOT f.superseded
+       AND (r.app_id IS NULL OR r.app_id IN (SELECT id FROM live_app))
+       AND (r.state = 'firing' OR f.ordinary_due_at IS NOT NULL AND r.state IN ('degraded', 'unknown'))
+       AND r.last_fired_at = d.fired_at
+       AND CASE WHEN f.channel_id IS NULL THEN
+         r.webhook_url = f.webhook_url AND d.status = 'pending'
+         AND NOT EXISTS (SELECT 1 FROM alert_webhook_stand_downs s WHERE s.rule_id = r.id AND s.webhook_url = f.webhook_url)
+       ELSE EXISTS (SELECT 1 FROM alert_rule_channels b WHERE b.rule_id = r.id AND b.channel_id = f.channel_id)
+         AND NOT EXISTS (SELECT 1 FROM alert_channel_stand_downs s
+             WHERE s.rule_id = r.id AND s.channel_id = f.channel_id AND (s.observation_transition OR s.recovery_due_at IS NOT NULL))
+         AND NOT EXISTS (SELECT 1 FROM alert_channel_resolve_retries x
+             JOIN notification_channels old ON old.id = x.channel_id
+             JOIN notification_channels target ON target.id = f.channel_id
+            WHERE x.rule_id = r.id AND x.leased_until > sqlc.arg(now)::timestamptz
+              AND (x.channel_id = f.channel_id OR
+                   (old.kind = 'pagerduty' AND target.kind = 'pagerduty' AND old.pagerduty_region = target.pagerduty_region)))
+       END
      FOR UPDATE OF r
 )
-UPDATE alert_deferred_fires f SET started = true FROM live WHERE f.id = live.id;
+UPDATE alert_deferred_fires f
+   SET started = true, leased_until = sqlc.arg(lease_until)::timestamptz
+  FROM live WHERE f.id = live.id AND coalesce(f.ordinary_due_at, f.next_attempt_at) <= sqlc.arg(now)::timestamptz
+    AND sqlc.arg(lease_until)::timestamptz > sqlc.arg(now)::timestamptz
+    AND NOT f.superseded
+    AND (f.leased_until IS NULL OR f.leased_until <= sqlc.arg(now)::timestamptz);
+
+-- name: BeginDeferredPagerDutyFire :one
+-- Record that this attempt can reach PagerDuty before calling transport.
+-- A replay keeps the first unsettled attempt until acceptance or recovery.
+WITH active AS MATERIALIZED (
+    SELECT f.channel_id, d.rule_id, d.fired_at, f.leased_until
+      FROM alert_deferred_fires f JOIN alert_deliveries d ON d.id = f.delivery_id
+      JOIN notification_channels c ON c.id = f.channel_id
+     WHERE f.id = sqlc.arg(id)::uuid AND f.channel_id = sqlc.arg(channel_id)::uuid
+       AND f.leased_until = sqlc.arg(lease_until)::timestamptz
+       AND c.kind = 'pagerduty' AND c.pagerduty_route_generation = sqlc.arg(route_generation)::bigint
+     FOR SHARE OF f, c
+), episode AS (
+    SELECT e.id, a.channel_id, a.leased_until FROM active a
+    JOIN LATERAL (
+        SELECT x.id FROM alert_episodes x
+         WHERE x.rule_id = a.rule_id AND x.opened_at <= a.fired_at
+           AND (x.resolved_at IS NULL OR x.resolved_at >= a.fired_at)
+         ORDER BY x.opened_at DESC LIMIT 1
+    ) e ON true
+), marked AS (
+    UPDATE alert_episodes e
+       SET unsettled_pagerduty_fires = jsonb_build_object(a.channel_id::text, a.leased_until) || e.unsettled_pagerduty_fires
+      FROM episode a WHERE e.id = a.id
+)
+SELECT EXISTS (SELECT 1 FROM episode)::boolean;
 
 -- name: FinishDeferredAlertFire :one
+-- Commit the recipient, route receipt, and terminal ledger status together.
 WITH removed AS (
-    DELETE FROM alert_deferred_fires WHERE id = sqlc.arg(id)::uuid RETURNING id, delivery_id
+    DELETE FROM alert_deferred_fires WHERE id = sqlc.arg(id)::uuid
+       AND (leased_until IS NULL OR leased_until <= sqlc.arg(now)::timestamptz OR leased_until = sqlc.narg(lease_until)::timestamptz)
+     RETURNING id, delivery_id, webhook_url, channel_only, channel_id, leased_until
+), accepted_pagerduty AS (
+    SELECT d.rule_id, d.fired_at, r.channel_id
+      FROM removed r JOIN alert_deliveries d ON d.id = r.delivery_id
+     WHERE sqlc.arg(pagerduty_route_current)::boolean AND sqlc.arg(failure)::text = ''
+       AND r.leased_until = sqlc.narg(lease_until)::timestamptz
+), recorded AS (
+    UPDATE alert_episodes e
+       SET delivered_pagerduty_channel_ids = CASE WHEN a.channel_id = ANY(e.delivered_pagerduty_channel_ids)
+                                                  THEN e.delivered_pagerduty_channel_ids
+                                                  ELSE array_append(e.delivered_pagerduty_channel_ids, a.channel_id) END,
+           unsettled_pagerduty_fires = e.unsettled_pagerduty_fires - a.channel_id::text
+      FROM accepted_pagerduty a
+     WHERE e.id = (SELECT x.id FROM alert_episodes x
+                    WHERE x.rule_id = a.rule_id AND x.opened_at <= a.fired_at
+                      AND (x.resolved_at IS NULL OR x.resolved_at >= a.fired_at)
+                    ORDER BY x.opened_at DESC LIMIT 1)
+), recovery_writer AS MATERIALIZED (SELECT set_config('faas.alert_recovery_writer', 'on', true)), replaced_recovery AS (
+    DELETE FROM alert_channel_resolve_retries x USING accepted_pagerduty a, recovery_writer
+     WHERE x.rule_id = a.rule_id AND x.channel_id = a.channel_id AND x.resolved_at < a.fired_at
+       AND (x.leased_until IS NULL OR x.leased_until <= sqlc.arg(now)::timestamptz)
+), settled AS (
+    UPDATE alert_deliveries d
+       SET status = CASE WHEN sqlc.arg(failure)::text = '' THEN 'delivered' ELSE 'failed' END,
+           attempt_count = CASE WHEN sqlc.arg(failure)::text = '' THEN 1 ELSE 0 END,
+           last_status_code = CASE WHEN sqlc.arg(failure)::text = '' THEN 200 ELSE 0 END,
+           last_error = nullif(sqlc.arg(failure)::text, ''),
+           delivered_at = CASE WHEN sqlc.arg(failure)::text = '' THEN sqlc.arg(now)::timestamptz ELSE d.delivered_at END
+      FROM removed r
+     WHERE d.id = r.delivery_id AND d.status = 'pending'
+       AND CASE WHEN sqlc.arg(failure)::text = '' THEN
+           r.channel_only AND r.channel_id = sqlc.narg(delivered_channel_id)::uuid
+           AND r.leased_until = sqlc.narg(lease_until)::timestamptz
+       ELSE r.webhook_url <> '' OR (r.channel_only AND NOT EXISTS (
+           SELECT 1 FROM alert_deferred_fires f WHERE f.delivery_id = r.delivery_id AND f.id <> r.id
+       )) END
+    RETURNING d.status
 )
-SELECT NOT EXISTS (
-    SELECT 1 FROM alert_deferred_fires f JOIN removed ON f.delivery_id = removed.delivery_id AND f.id <> removed.id
-)::boolean AS last_recipient;
+SELECT coalesce((SELECT status FROM settled), '')::text AS delivery_status;
 
 -- name: RetryDeferredAlertFire :exec
-UPDATE alert_deferred_fires SET next_attempt_at = sqlc.arg(next_attempt_at)::timestamptz WHERE id = sqlc.arg(id)::uuid;
+-- Clear only the attempt with a recorded failure. An older unsettled lease
+-- still owes PagerDuty a recovery, even when the replay itself failed.
+WITH rejected AS (
+    UPDATE alert_episodes e SET unsettled_pagerduty_fires = e.unsettled_pagerduty_fires - f.channel_id::text
+      FROM alert_deferred_fires f JOIN alert_deliveries d ON d.id = f.delivery_id
+     WHERE f.id = sqlc.arg(id)::uuid AND f.leased_until = sqlc.narg(lease_until)::timestamptz
+       AND (e.unsettled_pagerduty_fires->>f.channel_id::text)::timestamptz = f.leased_until
+       AND e.id = (SELECT x.id FROM alert_episodes x
+                    WHERE x.rule_id = d.rule_id AND x.opened_at <= d.fired_at
+                      AND (x.resolved_at IS NULL OR x.resolved_at >= d.fired_at)
+                    ORDER BY x.opened_at DESC LIMIT 1)
+)
+UPDATE alert_deferred_fires SET
+   next_attempt_at = CASE WHEN ordinary_due_at IS NULL THEN sqlc.arg(next_attempt_at)::timestamptz ELSE next_attempt_at END,
+   ordinary_due_at = CASE WHEN ordinary_due_at IS NOT NULL THEN sqlc.arg(next_attempt_at)::timestamptz END,
+   leased_until = NULL
+ WHERE id = sqlc.arg(id)::uuid
+   AND (leased_until IS NULL OR leased_until <= sqlc.arg(now)::timestamptz OR leased_until = sqlc.narg(lease_until)::timestamptz);
 
--- name: QueueAlertWebhookStandDown :exec
--- Snapshot the pre-edit destination and payload while its live episode is open.
+-- name: QueueAlertWebhookStandDown :one
+-- Snapshot the recipient and episode before changing the rule. The send
+-- checks actual fire delivery after any active fire lease has settled.
 INSERT INTO alert_webhook_stand_downs
-    (rule_id, app_id, rule_name, metric, comparison, threshold, window_spec, environment_scope,
-     webhook_url, webhook_secret_sealed, queued_at, next_attempt_at)
-SELECT r.id, r.app_id, r.name, r.metric, r.comparison, r.threshold, r.window_spec, r.environment_scope,
-       r.webhook_url, r.webhook_secret_sealed, sqlc.arg(at)::timestamptz, sqlc.arg(at)::timestamptz
+    (rule_id, account_id, app_id, rule_name, metric, comparison, threshold, window_spec, environment_scope, environment_id,
+     webhook_url, webhook_secret_sealed, queued_at, next_attempt_at, recovery_due_at, observed, reason, episode_opened_at)
+SELECT r.id, r.account_id, r.app_id, r.name, r.metric, r.comparison, r.threshold, r.window_spec, r.environment_scope, r.environment_id,
+       r.webhook_url, r.webhook_secret_sealed, sqlc.arg(at)::timestamptz,
+       'infinity'::timestamptz, sqlc.arg(at)::timestamptz,
+       sqlc.narg(observed)::double precision, sqlc.arg(reason)::text, episode.opened_at
   FROM alert_rules r
+  JOIN LATERAL (
+      SELECT e.opened_at FROM alert_episodes e
+       WHERE e.rule_id = r.id AND (e.resolved_at IS NULL
+           OR sqlc.narg(observed)::double precision IS NOT NULL AND e.resolved_at >= sqlc.arg(at)::timestamptz)
+       ORDER BY e.opened_at DESC LIMIT 1
+  ) episode ON true
  WHERE r.id = sqlc.arg(rule_id)::uuid AND r.notify_resolved AND r.webhook_url <> ''
-   AND EXISTS (SELECT 1 FROM alert_episodes e WHERE e.rule_id = r.id AND e.resolved_at IS NULL)
-   AND NOT EXISTS (
-       SELECT 1 FROM alert_deferred_fires f JOIN alert_deliveries d ON d.id = f.delivery_id
-        WHERE d.rule_id = r.id AND d.fired_at = r.last_fired_at AND f.webhook_url = r.webhook_url AND NOT f.started AND d.status = 'pending'
-   );
+RETURNING id;
 
 -- name: DueAlertWebhookStandDowns :many
-SELECT id, rule_id, app_id, rule_name, metric, comparison, threshold, window_spec, environment_scope,
-       webhook_url, webhook_secret_sealed, queued_at, attempts
-  FROM alert_webhook_stand_downs
- WHERE next_attempt_at <= sqlc.arg(now)::timestamptz
- ORDER BY next_attempt_at, id
+SELECT id, rule_id, app_id, rule_name, metric, comparison, threshold, window_spec, environment_scope, environment_id,
+       webhook_url, webhook_secret_sealed, queued_at, attempts, observed, reason
+  FROM alert_webhook_stand_downs s
+ WHERE coalesce(recovery_due_at, next_attempt_at) <= sqlc.arg(now)::timestamptz
+   AND (leased_until IS NULL OR leased_until <= sqlc.arg(now)::timestamptz)
+   AND NOT EXISTS (
+       SELECT 1 FROM alert_webhook_stand_downs earlier
+        WHERE earlier.rule_id = s.rule_id AND earlier.webhook_url = s.webhook_url
+          AND (earlier.queued_at, earlier.id) < (s.queued_at, s.id)
+   )
+   AND NOT EXISTS (
+       SELECT 1 FROM alert_deferred_fires f JOIN alert_deliveries d ON d.id = f.delivery_id
+        WHERE d.rule_id = s.rule_id AND f.webhook_url = s.webhook_url AND f.leased_until > sqlc.arg(now)::timestamptz
+   )
+ ORDER BY coalesce(recovery_due_at, next_attempt_at), id
  LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: LeaseAlertWebhookStandDown :one
+UPDATE alert_webhook_stand_downs s
+   SET leased_until = sqlc.arg(lease_until)::timestamptz
+ WHERE s.id = sqlc.arg(id)::uuid
+   AND coalesce(recovery_due_at, next_attempt_at) <= sqlc.arg(now)::timestamptz
+   AND (leased_until IS NULL OR leased_until <= sqlc.arg(now)::timestamptz)
+   AND NOT EXISTS (
+       SELECT 1 FROM alert_webhook_stand_downs earlier
+        WHERE earlier.rule_id = s.rule_id AND earlier.webhook_url = s.webhook_url
+          AND (earlier.queued_at, earlier.id) < (s.queued_at, s.id)
+   )
+   AND NOT EXISTS (
+       SELECT 1 FROM alert_deferred_fires f JOIN alert_deliveries d ON d.id = f.delivery_id
+        WHERE d.rule_id = s.rule_id AND f.webhook_url = s.webhook_url AND f.leased_until > sqlc.arg(now)::timestamptz
+   )
+RETURNING (CASE WHEN s.recipient_accepted
+    OR alert_webhook_fire_accepted(s.rule_id, s.episode_opened_at, s.queued_at, s.webhook_url)
+    THEN s.webhook_secret_sealed END)::bytea AS webhook_secret_sealed;
+
+-- name: SettleDetachedAlertWebhookFire :execrows
+UPDATE alert_webhook_stand_downs
+   SET recipient_accepted = recipient_accepted OR sqlc.arg(accepted)::boolean,
+       pending_fire_delivery_ids = array_remove(pending_fire_delivery_ids, sqlc.arg(delivery_id)::uuid)
+ WHERE sqlc.arg(delivery_id)::uuid = ANY(pending_fire_delivery_ids);
+
+-- name: RotateAlertWebhookStandDownSecrets :exec
+UPDATE alert_webhook_stand_downs
+   SET webhook_secret_sealed = sqlc.arg(webhook_secret_sealed)::bytea
+ WHERE rule_id = sqlc.arg(rule_id)::uuid AND webhook_url = sqlc.arg(webhook_url)::text;
+
+-- name: LockAlertWebhookStandDownRule :exec
+-- Serialize receipt consumption with fire acknowledgments and rule deletion.
+SELECT r.id FROM alert_webhook_stand_downs s JOIN alert_rules r ON r.id = s.rule_id
+ WHERE s.id = sqlc.arg(id)::uuid FOR UPDATE OF r;
+
+-- name: FinishAlertWebhookStandDown :exec
+WITH removed AS (
+    DELETE FROM alert_webhook_stand_downs WHERE id = sqlc.arg(id)::uuid
+       AND leased_until = sqlc.arg(lease_until)::timestamptz AND sqlc.narg(next_attempt_at)::timestamptz IS NULL
+    RETURNING id, rule_id, webhook_url, episode_opened_at, queued_at
+), acknowledged AS (
+    SELECT * FROM removed WHERE sqlc.arg(sent)::boolean
+), recovered_episodes AS (
+    UPDATE alert_episodes e SET webhook_fire_receipts = e.webhook_fire_receipts - a.webhook_url
+      FROM acknowledged a
+     WHERE e.rule_id = a.rule_id AND e.opened_at = a.episode_opened_at
+       AND (e.webhook_fire_receipts->>a.webhook_url)::timestamptz <= a.queued_at
+), recovered_deliveries AS (
+    UPDATE alert_deliveries d SET webhook_recovered = true
+      FROM acknowledged a
+     WHERE d.rule_id = a.rule_id AND d.webhook_url = a.webhook_url AND NOT d.is_test AND NOT d.webhook_recovered
+       AND d.fired_at BETWEEN a.episode_opened_at AND a.queued_at
+), recovered_detached AS (
+    -- A rule deletion can snapshot the same receipt into multiple notices.
+    UPDATE alert_webhook_stand_downs s SET recipient_accepted = false
+      FROM acknowledged a
+     WHERE s.id <> a.id AND s.rule_id = a.rule_id AND s.webhook_url = a.webhook_url
+       AND s.episode_opened_at = a.episode_opened_at AND s.recipient_accepted
+)
+UPDATE alert_webhook_stand_downs
+   SET attempts = attempts + 1, leased_until = NULL,
+       next_attempt_at = CASE WHEN recovery_due_at IS NULL THEN sqlc.narg(next_attempt_at)::timestamptz ELSE next_attempt_at END,
+       recovery_due_at = CASE WHEN recovery_due_at IS NOT NULL THEN sqlc.narg(next_attempt_at)::timestamptz END
+ WHERE id = sqlc.arg(id)::uuid
+   AND leased_until = sqlc.arg(lease_until)::timestamptz AND sqlc.narg(next_attempt_at)::timestamptz IS NOT NULL;
 
 -- name: DeleteAlertWebhookStandDown :exec
 DELETE FROM alert_webhook_stand_downs WHERE id = sqlc.arg(id)::uuid;
 
 -- name: RetryAlertWebhookStandDown :exec
 UPDATE alert_webhook_stand_downs
-   SET attempts = attempts + 1, next_attempt_at = sqlc.arg(next_attempt_at)::timestamptz
+   SET attempts = attempts + 1,
+       next_attempt_at = CASE WHEN recovery_due_at IS NULL THEN sqlc.arg(next_attempt_at)::timestamptz ELSE next_attempt_at END,
+       recovery_due_at = CASE WHEN recovery_due_at IS NOT NULL THEN sqlc.arg(next_attempt_at)::timestamptz END
  WHERE id = sqlc.arg(id)::uuid;
 
 -- name: ListStrandedAlertRules :many
@@ -25326,7 +25987,8 @@ SELECT
  OR EXISTS(SELECT 1 FROM app_mcp_readiness_policy_history p WHERE p.app_id IN (SELECT id FROM scoped_apps) AND p.scope=sqlc.arg(environment)::text)
  OR EXISTS(SELECT 1 FROM mcp_readiness_incidents p WHERE p.app_id IN (SELECT id FROM scoped_apps) AND p.scope=sqlc.arg(environment)::text)
  OR EXISTS(SELECT 1 FROM mcp_readiness_maintenance_windows p WHERE p.app_id IN (SELECT id FROM scoped_apps) AND p.scope=sqlc.arg(environment)::text)
- OR EXISTS(SELECT 1 FROM alert_rules p WHERE p.app_id IN (SELECT id FROM scoped_apps) AND p.mcp_readiness_scope=sqlc.arg(environment)::text)
+ OR EXISTS(SELECT 1 FROM alert_rules p WHERE p.app_id IN (SELECT id FROM scoped_apps)
+     AND (p.mcp_readiness_scope=sqlc.arg(environment)::text OR p.environment_scope=sqlc.arg(environment)::text))
  OR EXISTS(SELECT 1 FROM binding_verification_runs p WHERE p.app_id IN (SELECT id FROM scoped_apps) AND p.scope=sqlc.arg(environment)::text)
  OR EXISTS(SELECT 1 FROM project_binding_verification_runs p WHERE p.project_id=sqlc.arg(project_id)::uuid AND p.environment_slug=sqlc.arg(environment)::text)
  OR EXISTS(SELECT 1 FROM app_tasks p WHERE p.app_id IN (SELECT id FROM scoped_apps) AND p.deployment_scope=sqlc.arg(environment)::text)
@@ -27989,7 +28651,7 @@ VALUES(sqlc.arg(context_key)::text,sqlc.arg(app_id)::text::uuid,sqlc.arg(account
  sqlc.arg(deployment_id)::text::uuid,sqlc.arg(state)::jsonb,sqlc.arg(updated_at)::timestamptz)
 ON CONFLICT(context_key) DO UPDATE SET state=EXCLUDED.state,updated_at=EXCLUDED.updated_at;
 
--- name: EnqueueProfileAlertNotification :exec
+-- name: EnqueueAppWebhookNotification :exec
 WITH recipients AS (
  SELECT array_agg(id ORDER BY id) AS ids FROM app_webhooks
  WHERE app_id=sqlc.arg(app_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND scope='app' AND enabled
@@ -29181,8 +29843,8 @@ INSERT INTO commit_sources(account_id,app_id,name,destination,contract_version)
 SELECT sqlc.arg(account_id)::text::uuid,id,sqlc.arg(name)::text,'event',3
 FROM apps WHERE id=sqlc.arg(app_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
  AND status<>'deleted' AND NOT platform_tenant_required
-ON CONFLICT(account_id,name) DO UPDATE SET name=commit_sources.name
-WHERE commit_sources.app_id=excluded.app_id AND commit_sources.destination='event'
+ON CONFLICT(account_id,name) DO UPDATE SET app_id=excluded.app_id
+WHERE (commit_sources.app_id=excluded.app_id OR commit_sources.app_id IS NULL) AND commit_sources.destination='event'
  AND commit_sources.contract_version=3 AND NOT commit_sources.allow_tenant_selection AND commit_sources.operation_policy IS NULL
 RETURNING id::text,enabled;
 
@@ -29192,7 +29854,7 @@ SELECT id::text,accepted_at,publication_acceptance_id,
  event_type=sqlc.arg(event_type)::text AND payload=sqlc.arg(payload)::jsonb
  AND schema_version=sqlc.arg(schema_version)::text AND routing IS NULL AS matches
 FROM commit_receipts WHERE account_id=sqlc.arg(account_id)::text::uuid
- AND source_id=sqlc.arg(source_id)::text::uuid AND event_id=sqlc.arg(event_id)::text::uuid;
+ AND source_id=sqlc.arg(source_id)::text::uuid AND event_id=sqlc.arg(event_id)::text::uuid AND publication_acceptance_id IS NOT NULL;
 
 -- name: CommitPublicationAcceptance :one
 SELECT id,created_at FROM event_fanout_outbox
@@ -30361,7 +31023,28 @@ RETURNING *;
 -- name: LockNotificationChannel :one
 -- Holds the channel while its delete checks the rules bound to it; a binding
 -- insert waits on the row through its foreign key.
-SELECT id FROM notification_channels WHERE account_id = sqlc.arg(account_id)::uuid AND id = sqlc.arg(id)::uuid FOR UPDATE;
+SELECT kind FROM notification_channels WHERE account_id = sqlc.arg(account_id)::uuid AND id = sqlc.arg(id)::uuid FOR UPDATE;
+
+-- name: ListPagerDutyChannelIncidents :many
+-- Called with the channel locked, serializing it against new fire claims.
+SELECT r.id::text AS id, r.name
+  FROM alert_rules r
+ WHERE r.account_id = sqlc.arg(account_id)::uuid
+   AND (
+       (r.comparison IN ('above_baseline','below_baseline') AND EXISTS (SELECT 1 FROM alert_rule_channels b
+                WHERE b.rule_id = r.id AND b.channel_id = sqlc.arg(channel_id)::uuid
+                  AND ((r.enabled AND r.state = 'firing') OR
+                       EXISTS (SELECT 1 FROM alert_episodes e WHERE e.rule_id = r.id AND e.resolved_at IS NULL))))
+    OR EXISTS (SELECT 1 FROM alert_channel_resolve_retries x
+                WHERE x.rule_id = r.id AND x.channel_id = sqlc.arg(channel_id)::uuid)
+ )
+UNION
+SELECT s.rule_id::text, s.rule_name
+  FROM alert_channel_stand_downs s
+ WHERE s.account_id = sqlc.arg(account_id)::uuid AND s.channel_id = sqlc.arg(channel_id)::uuid
+   AND (sqlc.arg(deleting)::boolean OR s.pagerduty_target_sealed IS NULL)
+ ORDER BY name, id
+ LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: ListRulesOnlyNotifyingChannel :many
 -- Rules with no webhook whose only channel is this one: deleting it would
@@ -30396,6 +31079,10 @@ ON CONFLICT DO NOTHING;
 -- name: ListAlertRuleChannels :many
 SELECT c.* FROM alert_rule_channels b JOIN notification_channels c ON c.id = b.channel_id
 WHERE b.rule_id = sqlc.arg(rule_id)::uuid ORDER BY c.name;
+-- name: ListAlertRuleChannelsForFire :many
+SELECT c.* FROM alert_rule_channels b JOIN notification_channels c ON c.id = b.channel_id
+WHERE b.rule_id = sqlc.arg(rule_id)::uuid ORDER BY c.id FOR SHARE OF c;
+
 -- name: ListAppDeploymentAuditBetween :many
 -- ADR-751 change timeline: one app's deployment_audit rows in [since, until).
 SELECT da.id, da.deployment_id::text AS deployment_id, da.kind, da.at,
@@ -30819,7 +31506,7 @@ FROM environment_workload_qualification_requests q WHERE q.id=sqlc.arg(request_i
 -- last served (serving_ended_at), or after it was created if it never
 -- served. Any started task counts: a failed migration may still have
 -- committed changes.
-SELECT t.deployment_id::text AS deployment_id, d.revision, t.status, t.started_at::timestamptz AS started_at
+SELECT t.id::text AS task_id, t.deployment_id::text AS deployment_id, d.revision, t.status, t.started_at::timestamptz AS started_at
 FROM deployments target
 JOIN app_tasks t ON t.app_id = target.app_id
   AND t.kind IN ('release', 'schema')
@@ -30840,7 +31527,7 @@ ORDER BY t.started_at, t.id;
 -- still served at that moment: it is live, or it stopped serving no earlier
 -- than the target did. A release that served and was rolled back to the
 -- target before then stopped serving earlier, so it is not it.
-SELECT t.deployment_id::text AS deployment_id, d.revision, t.status, t.started_at::timestamptz AS started_at
+SELECT t.id::text AS task_id, t.deployment_id::text AS deployment_id, d.revision, t.status, t.started_at::timestamptz AS started_at
 FROM deployments target
 JOIN app_tasks t ON t.app_id = target.app_id
   AND t.kind = 'release'
@@ -32577,3 +33264,12 @@ SELECT count(*)::bigint FROM invocations
    AND state IN ('failed', 'dead_letter')
    AND coalesce(completed_at, created_at) >= sqlc.arg(since)::timestamptz
    AND (sqlc.narg(source)::text IS NULL OR source = sqlc.narg(source)::text);
+
+-- name: IssueAlertEnvironments :many
+-- The environments an app's issues can be filed under besides "application":
+-- its project release environments, its stage deployment scopes, and any
+-- environment an issue already carries (Issues hunt r143).
+SELECT rs.environment_slug::text AS environment FROM project_release_members rm
+ JOIN project_release_sets rs ON rs.id = rm.release_id WHERE rm.app_id = sqlc.arg(app_id)
+UNION SELECT d.scope::text FROM deployments d WHERE d.app_id = sqlc.arg(app_id) AND d.scope NOT IN ('', 'production', 'default')
+UNION SELECT i.environment::text FROM app_issues i WHERE i.app_id = sqlc.arg(app_id);

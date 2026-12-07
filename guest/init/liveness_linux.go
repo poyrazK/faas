@@ -432,7 +432,8 @@ func writeLivenessResp(f *os.File, resp livenessResp) {
 		slog.Default().Debug("vsock liveness write hdr", "err", err)
 		return
 	}
-	if _, err := f.Write(body); err != nil {
+	// At most vsockWriteMax per write (vsock_write.go).
+	if _, err := vsockWriteAll(f.Write, body); err != nil {
 		slog.Default().Debug("vsock liveness write body", "err", err)
 	}
 }

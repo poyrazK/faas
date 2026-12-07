@@ -14,11 +14,13 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
+	"github.com/onebox-faas/faas/pkg/storagekey"
 )
 
 // Sandbox session states (ADR-20261027090013 §1).
@@ -52,6 +54,7 @@ func SandboxTerminal(state string) bool {
 // Sandbox is one session.
 type Sandbox struct {
 	ID               string
+	RequiresAppRead  bool
 	AccountID        string
 	TenantID         string
 	Kind             string
@@ -81,6 +84,9 @@ type Sandbox struct {
 	// Browser is a session created with the sandbox browser running
 	// (ADR-20261116182615 §1).
 	Browser bool
+	// DesktopResolution is a desktop session's screen, WIDTHxHEIGHT
+	// (ADR-20261124075005 §2); empty for any other session.
+	DesktopResolution string
 	// EgressAllow and EgressDeny are the web-mode domain policy the session
 	// was admitted under (ADR-20261117091026 §2); empty is none.
 	EgressAllow []string
@@ -100,11 +106,50 @@ type Sandbox struct {
 	// StoredBytes is what the session keeps stored: its pause capture and
 	// its newest volume backup's data (ADR-20261122132055 §8).
 	StoredBytes int64
+	// Locale is the session's locale, timezone and location
+	// (ADR-20261204171327 §1).
+	Locale SessionLocale
+	// Device is the device a browser session renders as
+	// (ADR-20261205144118 §1).
+	Device SessionDevice
+	// CaptureBodies says the browser session keeps bodies in its network
+	// capture (ADR-20261206083500 §3).
+	CaptureBodies bool
+	// Dialogs is the browser session's dialog policy (ADR-20261206152828
+	// §2); "" is auto.
+	Dialogs string
 }
 
 // SandboxAdmission is a session to admit. QueuedMax is the plan's
 // AgentRunQueuedPerAccount, which queued sessions share with queued runs.
 type SandboxAdmission struct {
+	// CLIApp is a personal app slug resolved to an immutable ID at admission.
+	CLIApp string
+	// CLIAppIssuerKeyID is the stored API key that delegated app reads.
+	// An empty ID denotes an authenticated account session.
+	CLIAppIssuerKeyID string
+	// AppReadAllowed is the control plane's authorization for protected workspace data.
+	AppReadAllowed bool
+	// TemplatePin is the template revision read by the admitting control plane.
+	TemplatePin *SandboxTemplatePin
+	// EgressProxyID is the customer egress proxy a web session leaves
+	// through (ADR-20261202083459 §1).
+	EgressProxyID string
+	// MaxActions is the session's own action cap (ADR-20261203195815 §4);
+	// 0 is the plan's.
+	MaxActions int
+	// Locale is a browser or desktop session's locale, timezone and
+	// location (ADR-20261204171327 §1), defaults already applied.
+	Locale SessionLocale
+	// Device is a browser session's device, a preset already resolved
+	// (ADR-20261205144118 §1).
+	Device SessionDevice
+	// CaptureBodies keeps bodies in a browser session's network capture
+	// (ADR-20261206083500 §3).
+	CaptureBodies bool
+	// Dialogs is a browser session's dialog policy (ADR-20261206152828
+	// §2); "" is auto.
+	Dialogs        string
 	AccountID      string
 	TenantID       string
 	Kind           string
@@ -128,6 +173,9 @@ type SandboxAdmission struct {
 	TemplateID string
 	// Browser boots the session with the sandbox browser running.
 	Browser bool
+	// DesktopResolution makes a preset desktop session's screen,
+	// WIDTHxHEIGHT (ADR-20261124075005 §2).
+	DesktopResolution string
 	// Task makes the session a sandbox task (ADR-20261116182615 §3).
 	Task *SandboxTask
 	// Ports are exposed with the session (ExposeSandboxPort's rows).
@@ -147,6 +195,12 @@ type SandboxAdmission struct {
 	BrowserProfile *BrowserProfileClaim
 	// Record records the session's browser (ADR-20261201081510 §2).
 	Record bool
+}
+
+// SandboxTemplatePin identifies the build and commands approved at admission.
+type SandboxTemplatePin struct {
+	RootfsKey string
+	SandboxTemplateSpec
 }
 
 // SandboxFilter narrows a session listing. Before pages backwards from a
@@ -218,9 +272,37 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 	if err := s.checkTenant(ctx, tx, a.AccountID, a.TenantID); err != nil {
 		return "", err
 	}
+	requiresAppRead := a.CLIApp != ""
+	if requiresAppRead {
+		if a.TenantID != "" || a.CLIAppIssuerKeyID != "" && !isUUID(a.CLIAppIssuerKeyID) {
+			return "", ErrSandboxCLIApp
+		}
+		active, err := s.q.SandboxCLIAppGrantsEnabled(ctx, tx)
+		if err != nil {
+			return "", fmt.Errorf("read sandbox CLI grant activation: %w", err)
+		}
+		if !active {
+			return "", ErrSandboxCLIAppGrantsDisabled
+		}
+	}
 	if a.WorkspaceSnapshotID != "" {
-		if err := s.usableSnapshot(ctx, tx, a.AccountID, a.WorkspaceSnapshotID); err != nil {
+		protected, err := s.usableSnapshot(ctx, tx, a.AccountID, a.WorkspaceSnapshotID)
+		if err != nil {
 			return "", err
+		}
+		requiresAppRead = requiresAppRead || protected
+	}
+	if requiresAppRead && (!a.AppReadAllowed || a.TenantID != "") {
+		return "", ErrSandboxAppReadRequired
+	}
+	if a.EgressProxyID != "" {
+		// Delete holds the same lock (ADR-20261202083459 §3).
+		present, err := s.q.SandboxEgressProxyExists(ctx, tx, sqlc.SandboxEgressProxyExistsParams{ID: a.EgressProxyID, AccountID: a.AccountID})
+		if err != nil {
+			return "", fmt.Errorf("check egress proxy: %w", err)
+		}
+		if !present {
+			return "", ErrEgressProxyGone
 		}
 	}
 	runs, err := s.q.CountQueuedAgentRuns(ctx, tx, a.AccountID)
@@ -247,16 +329,63 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		Kind: a.Kind, Preset: a.Preset, RamMb: int32(a.RAMMB), NetworkMode: a.NetworkMode, IdleTimeoutSec: int32(a.IdleTimeoutSec),
 		ExpiresAt: pgtype.Timestamptz{Time: a.ExpiresAt, Valid: true}, Labels: labels, WorkspaceSnapshotID: optText(a.WorkspaceSnapshotID),
 		ImageRef: optText(a.ImageRef), ImageJobID: optText(a.ImageJobID), TemplateID: optText(a.TemplateID), Browser: a.Browser,
-		EgressAllow: optRules(a.EgressAllow), EgressDeny: optRules(a.EgressDeny), Vcpu: optInt16(a.VCPU), VolumeGb: optInt(a.VolumeGB)}
+		EgressAllow: optRules(a.EgressAllow), EgressDeny: optRules(a.EgressDeny), Vcpu: optInt16(a.VCPU), VolumeGb: optInt(a.VolumeGB), DesktopResolution: optText(a.DesktopResolution),
+		EgressProxyID: optText(a.EgressProxyID), MaxActions: optInt(a.MaxActions), Locale: optText(a.Locale.Locale),
+		Timezone: optText(a.Locale.Timezone), BrowserCaptureBodies: a.CaptureBodies, RequiresAppRead: requiresAppRead, BrowserDialogs: optText(a.Dialogs)}
+	if requiresAppRead && a.ImageJobID != "" {
+		key, err := s.q.LockReadySandboxRegistryImage(ctx, tx, sqlc.LockReadySandboxRegistryImageParams{
+			JobID: a.ImageJobID, AccountID: a.AccountID, ImageRef: a.ImageRef,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", ErrSandboxBootImageUnavailable
+		}
+		if err != nil {
+			return "", fmt.Errorf("pin sandbox registry image: %w", err)
+		}
+		jobID, valid := storagekey.JobLayerJobID(key)
+		if !valid || jobID != a.ImageJobID || key == storagekey.JobLayer(jobID) {
+			return "", ErrSandboxBootImageUnavailable
+		}
+		params.PinnedRegistryRootfsKey = optText(key)
+	}
+	if requiresAppRead && a.TemplateID != "" {
+		pin := a.TemplatePin
+		if pin == nil || pin.RootfsKey == "" {
+			return "", ErrSandboxCLIApp
+		}
+		params.PinnedTemplateRootfsKey = optText(pin.RootfsKey)
+		params.PinnedTemplateStartCmd = optText(pin.StartCmd)
+		params.PinnedTemplateReadyCmd = optText(pin.ReadyCmd)
+		params.PinnedTemplateReadyTimeoutS = optInt(pin.ReadyTimeoutSec)
+	}
+	params.GeoLatitude, params.GeoLongitude, params.GeoAccuracyM = a.Locale.geoParams()
+	params.Device, params.UserAgent = optText(a.Device.Device), optText(a.Device.UserAgent)
+	params.ViewportWidth, params.ViewportHeight, params.ViewportScale, params.ViewportMobile = a.Device.viewportParams()
 	if a.Task != nil {
 		params.TaskKind, params.TaskUrl, params.TaskMaxChars = optText(a.Task.Kind), optText(a.Task.URL), optInt(a.Task.MaxChars)
 	}
 	id, err := s.q.InsertSandboxSession(ctx, tx, params)
 	if err != nil {
+		var dbErr *pgconn.PgError
+		if errors.As(err, &dbErr) && dbErr.ConstraintName == "layer_artifact_retention_reference_fence" {
+			return "", ErrSandboxBootImageUnavailable
+		}
 		return "", fmt.Errorf("insert sandbox session: %w", err)
 	}
+	if a.CLIApp != "" {
+		n, err := s.q.InsertSandboxCLIApp(ctx, tx, sqlc.InsertSandboxCLIAppParams{
+			SessionID: id, AccountID: a.AccountID, Slug: a.CLIApp, IssuerKeyID: a.CLIAppIssuerKeyID,
+			IssuedByAccountSession: a.CLIAppIssuerKeyID == "",
+		})
+		if err != nil {
+			return "", fmt.Errorf("link sandbox CLI app: %w", err)
+		}
+		if n == 0 {
+			return "", ErrSandboxCLIApp
+		}
+	}
 	if a.BrowserProfile != nil {
-		if err := s.holdBrowserProfile(ctx, tx, a.AccountID, id, *a.BrowserProfile); err != nil {
+		if err := s.holdBrowserProfile(ctx, tx, a, id, requiresAppRead); err != nil {
 			return "", err
 		}
 	}
@@ -477,15 +606,18 @@ func (s *Store) SandboxSessionRequests(ctx context.Context, log *slog.Logger) (<
 }
 
 func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
-	sb := Sandbox{ID: row.ID, AccountID: row.AccountID, TenantID: row.TenantID, Kind: row.Kind, Preset: row.Preset,
+	sb := Sandbox{ID: row.ID, RequiresAppRead: row.RequiresAppRead, AccountID: row.AccountID, TenantID: row.TenantID, Kind: row.Kind, Preset: row.Preset,
 		RAMMB: int(row.RamMb), NetworkMode: row.NetworkMode, State: row.State, IdleTimeoutSec: int(row.IdleTimeoutSec),
 		ExpiresAt: row.ExpiresAt.Time.UTC(), OutcomeCode: row.OutcomeCode.String, OutcomeMessage: row.OutcomeMessage.String,
 		CloseRequestedAt: optTime(row.CloseRequestedAt), LastActivityAt: row.LastActivityAt.Time.UTC(),
 		CreatedAt: row.CreatedAt.Time.UTC(), UpdatedAt: row.UpdatedAt.Time.UTC(), ClosedAt: optTime(row.ClosedAt),
-		NodeID: row.NodeID, InstanceID: row.InstanceID, WorkspaceSnapshotID: row.WorkspaceSnapshotID, ImageRef: row.ImageRef, Browser: row.Browser,
+		NodeID: row.NodeID, InstanceID: row.InstanceID, WorkspaceSnapshotID: row.WorkspaceSnapshotID, ImageRef: row.ImageRef, Browser: row.Browser, DesktopResolution: row.DesktopResolution,
 		EgressAllow: row.EgressAllow, EgressDeny: row.EgressDeny, VCPU: int(row.Vcpu), VolumeGB: int(row.VolumeGb),
 		PauseRequestedAt: optTime(row.PauseRequestedAt), ResumeRequestedAt: optTime(row.ResumeRequestedAt), PausedAt: optTime(row.PausedAt),
-		Durability: row.Durability, ResumedCold: row.ResumedCold, ForkedFrom: row.ForkedFrom, StoredBytes: row.StoredBytes}
+		Durability: row.Durability, ResumedCold: row.ResumedCold, ForkedFrom: row.ForkedFrom, StoredBytes: row.StoredBytes,
+		Locale:        localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),
+		Device:        deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent),
+		CaptureBodies: row.BrowserCaptureBodies, Dialogs: row.BrowserDialogs}
 	if err := json.Unmarshal(row.Labels, &sb.Labels); err != nil {
 		return Sandbox{}, fmt.Errorf("decode sandbox labels: %w", err)
 	}

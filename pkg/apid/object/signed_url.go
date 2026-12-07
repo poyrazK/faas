@@ -83,7 +83,7 @@ func (s *Service) issueSignedBucketObject(w http.ResponseWriter, r *http.Request
 		BucketProblem(w, err)
 		return
 	}
-	out, err := s.issueBucketObjectCapability(r, b, req, permission, downloadPart, downloadPart != nil && len(r.Header.Values(api.ObjectDownloadPartProofHeader)) != 0)
+	out, err := s.issueBucketObjectCapability(r, b, req, permission, downloadPart, downloadPart != nil && len(r.Header.Values(api.ObjectDownloadPartProofHeader)) != 0, nil)
 	if err != nil {
 		BucketProblem(w, err)
 		return
@@ -131,9 +131,18 @@ func (s *Service) signedDownloadPart(r *http.Request, bucket state.ObjectBucket,
 	return &part, nil
 }
 
+// IssueJobArtifactReadCapability issues an exact-key GET through the metered gateway.
+// The caller must have already authorized read access to this ready bucket.
+func (s *Service) IssueJobArtifactReadCapability(r *http.Request, b state.ObjectBucket, req objectstorage.SignRequest, artifact state.ObjectURLJobArtifact) (objectstorage.SignedRequest, error) {
+	if req.Method != http.MethodGet {
+		return objectstorage.SignedRequest{}, objectstorage.ErrInvalid
+	}
+	return s.issueBucketObjectCapability(r, b, req, state.ObjectBucketPermissionRead, nil, false, &artifact)
+}
+
 // The caller has authenticated and authorized the exact bucket before issuing
 // this short-lived gateway capability.
-func (s *Service) issueBucketObjectCapability(r *http.Request, b state.ObjectBucket, req objectstorage.SignRequest, permission string, downloadPart *state.ObjectURLDownloadPart, singleUse bool) (objectstorage.SignedRequest, error) {
+func (s *Service) issueBucketObjectCapability(r *http.Request, b state.ObjectBucket, req objectstorage.SignRequest, permission string, downloadPart *state.ObjectURLDownloadPart, singleUse bool, artifact *state.ObjectURLJobArtifact) (objectstorage.SignedRequest, error) {
 	store, ok := s.Host.Store().(state.ObjectURLCapabilityStore)
 	if !ok {
 		return objectstorage.SignedRequest{}, objectstorage.ErrUnavailable
@@ -144,6 +153,7 @@ func (s *Service) issueBucketObjectCapability(r *http.Request, b state.ObjectBuc
 	}
 	c.URL.DownloadPart = downloadPart
 	c.URL.SingleUseDownload = singleUse
+	c.URL.JobArtifact = artifact
 	c, receipt, err = store.IssueObjectURLCredential(r.Context(), c, receipt, s.Host.ObjectStorage().Accounting)
 	if err != nil {
 		return objectstorage.SignedRequest{}, err

@@ -19,7 +19,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/statefuldenylist"
 )
 
-const doctorUsage = "usage: gregale doctor [--strict] [--json] [--app SLUG] [--path DIR | DIR] | --image REF [--registry-user USER --registry-password-stdin | --docker-config PATH] [--boot [--env-file FILE]]"
+const doctorUsage = "usage: gregale doctor [--strict] [--json] [--app SLUG] [--path DIR | DIR] [--boot [--env-file FILE] [--ram MB]] | --image REF [--registry-user USER --registry-password-stdin | --docker-config PATH] [--boot [--env-file FILE]]"
 
 type doctorImageInspector interface {
 	InspectImage(context.Context, string, *oci.BasicAuth) (oci.ImageInspection, error)
@@ -58,7 +58,7 @@ func registerDoctorImageFlags(fs *flag.FlagSet) *doctorImageFlags {
 	fs.StringVar(&f.user, "registry-user", "", "registry username (requires --registry-password-stdin)")
 	fs.BoolVar(&f.passwordStdin, "registry-password-stdin", false, "read registry password or token from stdin")
 	fs.StringVar(&f.dockerConfig, "docker-config", "", "use the image registry's credentials from this Docker config.json or its directory")
-	fs.BoolVar(&f.boot, "boot", false, "with --image, run the image with local Docker and check it starts, serves HTTP (or gRPC health) on 0.0.0.0:$PORT and stays up")
+	fs.BoolVar(&f.boot, "boot", false, "with --image, run the image with local Docker and check it starts, serves HTTP (or gRPC health) on 0.0.0.0:$PORT and stays up; in a Compose directory, boot the whole project")
 	fs.StringVar(&f.envFile, "env-file", "", "with --boot, pass KEY=VALUE lines from this file to the container, docker env-file format")
 	fs.IntVar(&f.ramMB, "ram", 0, "with --boot, memory limit in MB (default: --app's RAM, else your plan's default for a new app)")
 	fs.StringVar(&f.healthPath, "healthcheck-path", "", "with --boot, probe this readiness path instead of / and require 2xx, as Gregale does (for example /healthz)")
@@ -87,8 +87,10 @@ func (f *doctorImageFlags) validate(fs *flag.FlagSet) error {
 			return errors.New("--docker-config cannot be combined with --registry-user: choose one source of registry credentials")
 		}
 	}
-	if visited["boot"] && f.boot && f.image == "" {
-		return errors.New("--boot requires --image: it runs that image with your local Docker")
+	// --boot without --image boots the Compose project in the directory
+	// (doctor_boot_compose.go); cmdDoctor refuses a directory without one.
+	if f.boot && f.image == "" && (visited["healthcheck-path"] || visited["healthcheck-grpc"] || visited["healthcheck-grpc-service"] || visited["execution-mode"]) {
+		return errComposeBootFlag
 	}
 	if visited["env-file"] && (!f.boot || strings.TrimSpace(f.envFile) == "") {
 		return errors.New("--env-file requires --boot and a file path")
@@ -205,7 +207,7 @@ func runDoctorImageChecks(ctx context.Context, ref string, auth *oci.BasicAuth, 
 func runDoctorImageChecksWithLocal(ctx context.Context, ref string, auth *oci.BasicAuth, inspector doctorImageInspector, local doctorLocalImageReader) doctorReport {
 	rep := doctorReport{Image: &doctorImage{Reference: ref}, Checks: []doctorCheck{}}
 	if hint, denied := statefuldenylist.Match(ref); denied {
-		rep.Checks = append(rep.Checks, doctorCheck{Name: "stateless-only", Status: "error", Code: api.CodeStatelessOnlyViolation, Hint: hint, Fix: "Use a stateless application image and an external data store."})
+		rep.Checks = append(rep.Checks, doctorCheck{Name: "stateless-only", Status: "error", Code: api.CodeStatelessOnlyViolation, Hint: hint, Fix: "Use a stateless application image; for Postgres, `gregale add postgres --app <slug>` (Hobby plan and up), otherwise an external data store."})
 	} else {
 		rep.Checks = append(rep.Checks, doctorCheck{Name: "stateless-only", Status: "ok"})
 	}

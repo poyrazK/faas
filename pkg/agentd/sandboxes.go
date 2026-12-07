@@ -30,6 +30,7 @@ import (
 
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/grpcerr"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
@@ -42,7 +43,7 @@ import (
 type SandboxStore interface {
 	ClaimSandbox(ctx context.Context, owner, token string, ttl time.Duration, maxLive func(plan string) int) (agentstore.SandboxClaim, bool, error)
 	ClaimDetachedSandbox(ctx context.Context, owner, token string, ttl, grace time.Duration) (agentstore.SandboxClaim, bool, error)
-	MarkSandboxPlaced(ctx context.Context, id, token, nodeID string) error
+	MarkSandboxPlaced(ctx context.Context, id, token, nodeID, instanceID string) error
 	MarkSandboxReady(ctx context.Context, id, token, nodeID, instanceID string) error
 	RenewSandbox(ctx context.Context, id, token string, ttl time.Duration, lastActivity time.Time) (agentstore.SandboxLease, error)
 	SetSandboxFrozen(ctx context.Context, id, token string, frozen bool) error
@@ -104,6 +105,12 @@ type SandboxConfig struct {
 	Concurrency int
 	// Tick is how often a session's timers are checked.
 	Tick time.Duration
+	// ActionTick is how often held sessions are sent their next pending
+	// browser or desktop action while actions are under way (Tick
+	// otherwise); unless set, sandboxActionTick, or Tick if that is
+	// shorter. An agent waits on each action before its next step, so a
+	// second's tick added up to a second to every one.
+	ActionTick time.Duration
 	// IdleFreeze is how long a session goes without calls before its VM is
 	// frozen; SandboxIdleFreezeSec unless set.
 	IdleFreeze time.Duration
@@ -126,10 +133,13 @@ type SandboxConfig struct {
 
 func (c SandboxConfig) withDefaults() SandboxConfig {
 	if c.Concurrency <= 0 {
-		c.Concurrency = 64
+		c.Concurrency = api.AgentdSandboxConcurrencyDefault
 	}
 	if c.Tick <= 0 {
 		c.Tick = time.Second
+	}
+	if c.ActionTick <= 0 {
+		c.ActionTick = min(sandboxActionTick, c.Tick)
 	}
 	if c.IdleFreeze <= 0 {
 		c.IdleFreeze = api.SandboxIdleFreezeSec * time.Second
@@ -157,6 +167,10 @@ const (
 	// sandboxOutcomeImage: the seller image the session boots was deleted
 	// or evicted after the claim.
 	sandboxOutcomeImage = "image_unavailable"
+	// sandboxOutcomeEgressProxy: the session's customer egress proxy was
+	// deleted, or its node could not send it through one
+	// (ADR-20261202083459 §1).
+	sandboxOutcomeEgressProxy = "egress_proxy_unavailable"
 	// sandboxOutcomeTaskDone and sandboxOutcomeTaskFailed end a sandbox
 	// task (ADR-20261116182615 §3): its command ran, or could not, or never
 	// reported within its timeout.
@@ -207,7 +221,8 @@ type Sandboxes struct {
 // NewSandboxes returns a replica's session driver; cfg is the replica's
 // lease and poll configuration.
 func (a *Agentd) NewSandboxes(store SandboxStore, schedd SandboxSchedd, scfg SandboxConfig) *Sandboxes {
-	return &Sandboxes{store: store, schedd: schedd, cfg: a.cfg, scfg: scfg.withDefaults(), log: a.log, metrics: a.metrics, now: time.Now}
+	return &Sandboxes{store: store, schedd: schedd, cfg: a.cfg, scfg: scfg.withDefaults(), log: a.log, metrics: a.metrics, now: time.Now,
+		actions: sandboxActions{ended: make(chan struct{}, 1)}}
 }
 
 // Run claims and holds sessions until ctx ends, and sweeps their expired
@@ -404,6 +419,12 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeWorkspace, "the snapshot the session starts from was deleted or expired"})
 		return
 	}
+	// A session whose proxy was deleted never leaves from Gregale's
+	// addresses in its place (ADR-20261202083459 §1).
+	if claim.EgressProxyID != "" && len(claim.EgressProxySealed) == 0 {
+		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeEgressProxy, "the session's egress proxy was deleted"})
+		return
+	}
 	// A resume restores its image's drive from its capture.
 	if claim.ImageMissing && (!claim.Resuming || claim.Resume == nil) {
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeImage, "the image the session boots was deleted before it started"})
@@ -439,8 +460,16 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		Browser: claim.Browser, Task: sandboxTaskToProto(claim),
 		EgressAllow: claim.EgressAllow, EgressDeny: claim.EgressDeny, WebDomainLog: claim.Network == api.SandboxNetworkWeb,
 		Persistent: persistent, Base: sandboxBase(claim),
+		EgressProxyId: claim.EgressProxyID, EgressProxySealed: claim.EgressProxySealed,
+		Locale: sandboxLocaleToProto(claim), Device: sandboxDeviceToProto(claim),
+		BrowserCaptureBodies: claim.Browser && claim.CaptureBodies,
+		BrowserDialogs:       sandboxDialogs(claim),
 	}
 	profile, profileStart, err := s.sessionBrowserProfile(ctx, claim)
+	if errors.Is(err, agentstore.ErrSandboxAppReadRequired) {
+		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, "browser_profile_unavailable", err.Error()})
+		return
+	}
 	if err != nil {
 		s.log.Warn("agentd: sandbox start waits for its browser profile", "sandbox_id", claim.ID, "err", err)
 		s.requeue(ctx, claim, status.Error(codes.Unavailable, err.Error()))
@@ -451,6 +480,9 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		s.log.Warn("agentd: sandbox start waits for its browser recording", "sandbox_id", claim.ID, "err", err)
 		s.requeue(ctx, claim, status.Error(codes.Unavailable, err.Error()))
 		return
+	}
+	if cmd, ready, timeout, ok := desktopCommands(claim); ok {
+		start.StartCmd, start.ReadyCmd, start.ReadyTimeoutMs = cmd, ready, timeout.Milliseconds()
 	}
 	if claim.VolumeGB > 0 {
 		// The session's /workspace is its volume, backed up while a
@@ -574,6 +606,8 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 			return
 		}
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeVMLost, "the session's VM ended unexpectedly"})
+	case egressProxyRefused(recvErr):
+		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeEgressProxy, "the node could not send the session through its egress proxy"})
 	case code == codes.DataLoss:
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeWorkspace, "the session's persisted workspace could not be unpacked"})
 	case code == codes.FailedPrecondition || code == codes.InvalidArgument:
@@ -581,6 +615,13 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 	default:
 		s.requeue(ctx, claim, recvErr)
 	}
+}
+
+// egressProxyRefused reports a boot that vmmd refused because the node
+// could not use the session's customer egress proxy (ADR-20261202083459 §3).
+func egressProxyRefused(err error) bool {
+	p, ok := grpcerr.FromStatus(err)
+	return ok && p != nil && p.Code == api.CodeSandboxEgressProxyUnavailable
 }
 
 // receive handles schedd's events until the stream ends.
@@ -602,7 +643,7 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 			// snapshot through secretd grants before it boots the VM. A
 			// reattach boots nothing.
 			if ss.claim.Reattach == nil {
-				if err := s.store.MarkSandboxPlaced(ctx, ss.claim.ID, ss.claim.LeaseToken, placed.GetNodeId()); err != nil {
+				if err := s.store.MarkSandboxPlaced(ctx, ss.claim.ID, ss.claim.LeaseToken, placed.GetNodeId(), placed.GetInstance()); err != nil {
 					return err
 				}
 			}
@@ -624,6 +665,15 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 			// A policy the node cannot enforce must not run (fails closed).
 			if len(ss.claim.EgressAllow)+len(ss.claim.EgressDeny) > 0 && !ev.GetBooted().GetEgressPolicy() {
 				if ss.decide(agentstore.SandboxFailed, sandboxOutcomeEgressPolicy, "the node cannot enforce the session's egress policy") {
+					_ = send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Close{Close: &scheddpb.SandboxRunClose{}}})
+				}
+				continue
+			}
+			// A session with a customer egress proxy never runs from
+			// Gregale's own addresses: an older schedd or vmmd that dropped
+			// the proxy boots without saying so (fails closed).
+			if ss.claim.EgressProxyID != "" && !ev.GetBooted().GetEgressProxy() {
+				if ss.decide(agentstore.SandboxFailed, sandboxOutcomeEgressProxy, "the node could not send the session through its egress proxy") {
 					_ = send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Close{Close: &scheddpb.SandboxRunClose{}}})
 				}
 				continue
@@ -657,8 +707,8 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 			ss.mu.Unlock()
 			s.log.Info("agentd: sandbox ready", "sandbox_id", ss.claim.ID, "node", placed.GetNodeId(),
 				"method", ev.GetBooted().GetMethod(), "boot_ms", ev.GetBooted().GetBootMs())
-			if ev.GetBooted().GetActions() && ss.claim.Browser && ss.claim.Task == nil {
-				s.actions.add(ss, send)
+			if ev.GetBooted().GetActions() && takesActions(ss.claim) {
+				s.actions.add(ss, send, s.now())
 			}
 		case ev.GetActivity() != nil:
 			a := ev.GetActivity()
@@ -1055,12 +1105,13 @@ func (s *Sandboxes) startTimes(ss *session, bootMs int64) sandboxStartTimes {
 }
 
 // sandboxBase is the platform base a session boots in place of the agent
-// base: "ubuntu" for an Ubuntu preset session, empty otherwise
-// (ADR-20261128180407 amendment 2). An Ubuntu session admitted through the
-// image path records preset "image" and boots its image instead.
+// base: "ubuntu" for an Ubuntu preset session (ADR-20261128180407
+// amendment 2), "desktop" for a desktop (ADR-20261124075005 amendment 2),
+// empty otherwise. An Ubuntu session admitted through the image path records
+// preset "image" and boots its image instead.
 func sandboxBase(c agentstore.SandboxClaim) string {
-	if c.Preset == api.SandboxPresetUbuntu && c.ImageKey == "" {
-		return api.SandboxPresetUbuntu
+	if (c.Preset == api.SandboxPresetUbuntu || c.Preset == api.SandboxPresetDesktop) && c.ImageKey == "" {
+		return c.Preset
 	}
 	return ""
 }

@@ -21,7 +21,7 @@ import (
 
 func cmdProjects(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale projects <list|info|update|environments|rm|rollback|preview-secrets|import|export>", "projects")
+		PrintUsage(os.Stderr, "usage: gregale projects <list|info|update|environments|rm|rollback|preview-secrets|import|export|move>", "projects")
 		return 1
 	}
 	switch args[0] {
@@ -45,6 +45,8 @@ func cmdProjects(args []string) int {
 		return cmdProjectsImport(args[1:])
 	case "export":
 		return cmdProjectsExport(args[1:])
+	case "move":
+		return cmdProjectsMove(args[1:])
 	case subHealth, "wake", subRestart:
 		// `project health|wake|restart <project>` is `app <verb> --project`.
 		if len(args) < 2 || strings.HasPrefix(args[1], "-") {
@@ -65,7 +67,7 @@ func cmdProjects(args []string) int {
 
 func cmdProjectsEnvironments(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale projects environments <list|create|delete|protect|unprotect|inspect|release-sets|releases|qualify|preflight|history|config|secrets|routes|policies|queues|diff|preview|promote|status|rollback|abort|recover|recover-migration>", "projects environments")
+		PrintUsage(os.Stderr, "usage: gregale projects environments <list|create|delete|protect|unprotect|change|inspect|release-sets|releases|qualify|preflight|history|config|secrets|routes|policies|queues|diff|preview|promote|status|rollback|abort|recover|recover-migration>", "projects environments")
 		return 1
 	}
 	// Environment branches are dark (envbranch.go); hidden, the verb is unknown.
@@ -83,6 +85,8 @@ func cmdProjectsEnvironments(args []string) int {
 		return cmdProjectsEnvironmentProtection(args[1:], true)
 	case "unprotect":
 		return cmdProjectsEnvironmentProtection(args[1:], false)
+	case "change", "changes":
+		return cmdProjectsEnvironmentChanges(args[1:])
 	case "inspect":
 		return cmdProjectsEnvironmentInspect(args[1:])
 	case "release-sets":
@@ -1158,7 +1162,9 @@ func cmdProjectsInfo(args []string) int {
 	if jsonOutput {
 		return renderProject(project)
 	}
-	return renderProjectParked(project, parkedProjectApps(ctx, client, project.Workloads))
+	code := renderProjectParked(project, parkedProjectApps(ctx, client, project.Workloads))
+	printProjectRedisCaches(osStdout, projectRedisCaches(ctx, client, projectWorkloadApps(project.Workloads), ""))
+	return code
 }
 
 // parkedProjectApps loads the parked workloads' apps so project info can say
@@ -1358,6 +1364,12 @@ func previewProjectEnvironmentDelete(client *api.Client, project, environment st
 	_, _ = fmt.Fprintf(os.Stderr, "Deleting environment %s of project %s also stops and removes %d deployment(s):\n", environment, project, len(live))
 	for _, workload := range live {
 		_, _ = fmt.Fprintf(os.Stderr, "  %s  %s  %s\n", workload.WorkloadSlug, workload.DeploymentID, workload.Status)
+	}
+	if caches := environmentRedisCaches(client, project, environment); len(caches) > 0 {
+		_, _ = fmt.Fprintf(os.Stderr, "Its Redis cache bindings go with it; the caches themselves stay (gregale redis delete NAME removes one):\n")
+		for _, cache := range caches {
+			_, _ = fmt.Fprintf(os.Stderr, "  %s  bound to %s\n", cache.Name, strings.Join(cache.Bound, ", "))
+		}
 	}
 	_, _ = fmt.Fprintf(os.Stderr, "Repeat with --yes to delete: gregale environment delete %s %s --yes\n", project, environment)
 	return 1

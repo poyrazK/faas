@@ -48,6 +48,9 @@ class EventFanoutAttemptResponse:
     occurred_at: datetime.datetime
     filter_reason: EventFanoutAttemptResponseFilterReason | Unset = UNSET
     """Why routing was filtered without consuming a routing attempt."""
+    filter_reason_code: str | Unset = UNSET
+    """Recorded filter decision code. Known values include schema_version_mismatch, content_filter_mismatch, and
+    subscription_disabled_or_removed."""
     retry_stop_reason: EventFanoutAttemptResponseRetryStopReason | Unset = UNSET
     """Why automatic routing retries stopped; failure_code retains the underlying cause."""
     failure_code: EventFanoutAttemptResponseFailureCode | Unset = UNSET
@@ -75,6 +78,8 @@ class EventFanoutAttemptResponse:
         filter_reason: str | Unset = UNSET
         if not isinstance(self.filter_reason, Unset):
             filter_reason = self.filter_reason
+
+        filter_reason_code = self.filter_reason_code
 
         retry_stop_reason: str | Unset = UNSET
         if not isinstance(self.retry_stop_reason, Unset):
@@ -108,6 +113,8 @@ class EventFanoutAttemptResponse:
         )
         if filter_reason is not UNSET:
             field_dict["filter_reason"] = filter_reason
+        if filter_reason_code is not UNSET:
+            field_dict["filter_reason_code"] = filter_reason_code
         if retry_stop_reason is not UNSET:
             field_dict["retry_stop_reason"] = retry_stop_reason
         if failure_code is not UNSET:
@@ -145,6 +152,8 @@ class EventFanoutAttemptResponse:
         else:
             filter_reason = check_event_fanout_attempt_response_filter_reason(_filter_reason)
 
+        filter_reason_code = d.pop("filter_reason_code", UNSET)
+
         _retry_stop_reason = d.pop("retry_stop_reason", UNSET)
         retry_stop_reason: EventFanoutAttemptResponseRetryStopReason | Unset
         if isinstance(_retry_stop_reason, Unset):
@@ -180,6 +189,7 @@ class EventFanoutAttemptResponse:
             retryable=retryable,
             occurred_at=occurred_at,
             filter_reason=filter_reason,
+            filter_reason_code=filter_reason_code,
             retry_stop_reason=retry_stop_reason,
             failure_code=failure_code,
             last_error=last_error,

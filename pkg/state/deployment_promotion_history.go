@@ -61,12 +61,11 @@ func (m *MemStore) ListDeploymentPromotions(_ context.Context, accountID, appID,
 	}
 	scope = normalizedDeploymentScope(scope)
 	var promotions []DeploymentPromotion
-	for id, at := range m.deploymentPromotedAt {
-		d, ok := m.deployments[id]
-		if !ok || d.AppID != appID || normalizedDeploymentScope(d.Scope) != scope || d.DeletedAt != nil || !at.Before(before) {
+	for id, d := range m.deployments {
+		if d.PromotedAt == nil || d.AppID != appID || normalizedDeploymentScope(d.Scope) != scope || d.DeletedAt != nil || !d.PromotedAt.Before(before) {
 			continue
 		}
-		promotions = append(promotions, DeploymentPromotion{DeploymentID: id, CommitSHA: d.CommitSHA, PromotedAt: at})
+		promotions = append(promotions, DeploymentPromotion{DeploymentID: id, CommitSHA: d.CommitSHA, PromotedAt: *d.PromotedAt})
 	}
 	slices.SortFunc(promotions, func(a, b DeploymentPromotion) int {
 		if order := b.PromotedAt.Compare(a.PromotedAt); order != 0 {

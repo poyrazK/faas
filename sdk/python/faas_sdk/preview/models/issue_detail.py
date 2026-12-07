@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from ..models.issue_impact import IssueImpact
     from ..models.issue_occurrence import IssueOccurrence
     from ..models.issue_release import IssueRelease
+    from ..models.issue_route_count import IssueRouteCount
     from ..models.issue_split_rule import IssueSplitRule
 
 
@@ -39,6 +40,9 @@ class IssueDetail:
     source."""
     group_members: list[Issue] | Unset = UNSET
     """Original fingerprint identities with their own lifetime counters."""
+    routes: list[IssueRouteCount] | Unset = UNSET
+    """Retained occurrences per route in the window, busiest first. An HTTP issue spans every route that returned
+    its status."""
     next_event_cursor: str | Unset = UNSET
     next_release_cursor: str | Unset = UNSET
     next_activity_cursor: str | Unset = UNSET
@@ -78,6 +82,13 @@ class IssueDetail:
                 group_members_item = group_members_item_data.to_dict()
                 group_members.append(group_members_item)
 
+        routes: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.routes, Unset):
+            routes = []
+            for routes_item_data in self.routes:
+                routes_item = routes_item_data.to_dict()
+                routes.append(routes_item)
+
         next_event_cursor = self.next_event_cursor
 
         next_release_cursor = self.next_release_cursor
@@ -99,6 +110,8 @@ class IssueDetail:
             field_dict["split_rules"] = split_rules
         if group_members is not UNSET:
             field_dict["group_members"] = group_members
+        if routes is not UNSET:
+            field_dict["routes"] = routes
         if next_event_cursor is not UNSET:
             field_dict["next_event_cursor"] = next_event_cursor
         if next_release_cursor is not UNSET:
@@ -115,6 +128,7 @@ class IssueDetail:
         from ..models.issue_impact import IssueImpact
         from ..models.issue_occurrence import IssueOccurrence
         from ..models.issue_release import IssueRelease
+        from ..models.issue_route_count import IssueRouteCount
         from ..models.issue_split_rule import IssueSplitRule
 
         d = dict(src_dict)
@@ -161,6 +175,15 @@ class IssueDetail:
 
                 group_members.append(group_members_item)
 
+        _routes = d.pop("routes", UNSET)
+        routes: list[IssueRouteCount] | Unset = UNSET
+        if _routes is not UNSET:
+            routes = []
+            for routes_item_data in _routes:
+                routes_item = IssueRouteCount.from_dict(routes_item_data)
+
+                routes.append(routes_item)
+
         next_event_cursor = d.pop("next_event_cursor", UNSET)
 
         next_release_cursor = d.pop("next_release_cursor", UNSET)
@@ -175,6 +198,7 @@ class IssueDetail:
             impact=impact,
             split_rules=split_rules,
             group_members=group_members,
+            routes=routes,
             next_event_cursor=next_event_cursor,
             next_release_cursor=next_release_cursor,
             next_activity_cursor=next_activity_cursor,

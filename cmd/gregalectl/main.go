@@ -260,6 +260,10 @@ func run(args []string) int {
 	case dispatchStaticEgress:
 		// ADR-20261128090000: the static egress address inventory.
 		return cmdStaticEgressIPs(args[1:])
+	case dispatchWAFEmergency:
+		// ADR-20261202210153: platform WAF emergency rules, compiled here
+		// and written through the hot runtime-configuration path.
+		return cmdWAFEmergencyDispatch(args[1:])
 	case dispatchFlags:
 		// ADR-1700 platform flags: per-account release gates, written
 		// through the hot runtime-configuration path with a version check.

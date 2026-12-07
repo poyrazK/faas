@@ -26,10 +26,15 @@ test('files go to the storage routes with the caller token', async () => {
   assert.deepEqual(await bucket.upload('alice/a b.png', new Blob(['png'], { type: 'image/png' })), row)
   assert.equal(await (await bucket.download('alice/a b.png', { range: { start: 0, end: 1 } })).text(), 'png')
   assert.deepEqual(await bucket.signedUrl('alice/a b.png'), { url: 'https://s3.example/x?X-Amz-Signature=abc', expiresAt: '2026-10-21T00:01:00Z' })
+  assert.equal(requests.at(-1).body, undefined, 'no options sends no body')
+  await bucket.signedUrl('alice/a b.png', { expiresIn: 86400, download: 'avatar.png' })
+  assert.deepEqual(JSON.parse(requests.at(-1).body), { expires_in: 86400, download: 'avatar.png' })
+  assert.equal(requests.at(-1).headers.get('Content-Type'), 'application/json')
   await bucket.remove('alice/a b.png')
   assert.deepEqual(requests.map(r => `${r.method} ${r.url}`), [
     'PUT https://data.example/storage/v1/object/uploads/alice/a%20b.png',
     'GET https://data.example/storage/v1/object/uploads/alice/a%20b.png',
+    'POST https://data.example/storage/v1/sign/uploads/alice/a%20b.png',
     'POST https://data.example/storage/v1/sign/uploads/alice/a%20b.png',
     'DELETE https://data.example/storage/v1/object/uploads/alice/a%20b.png',
   ])

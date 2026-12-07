@@ -36,6 +36,11 @@ type PostgresChangesSpec struct {
 
 var envVarName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 
+// ValidPostgresChangesOwnerEnv reports whether name can identify a local owner URL.
+func ValidPostgresChangesOwnerEnv(name string) bool {
+	return envVarName.MatchString(name)
+}
+
 // Validate checks the block against the manifest's queue bindings.
 func (p *PostgresChangesSpec) Validate(bindings []QueueBinding) error {
 	if p == nil {
@@ -44,7 +49,7 @@ func (p *PostgresChangesSpec) Validate(bindings []QueueBinding) error {
 	if (p.Database == "") == (p.ConnectionURLEnv == "") {
 		return errors.New("set exactly one of database (managed) or connection_url_env (a database you run)")
 	}
-	if p.ConnectionURLEnv != "" && !envVarName.MatchString(p.ConnectionURLEnv) {
+	if p.ConnectionURLEnv != "" && !ValidPostgresChangesOwnerEnv(p.ConnectionURLEnv) {
 		return fmt.Errorf("connection_url_env %q must be an environment variable name", p.ConnectionURLEnv)
 	}
 	found := false

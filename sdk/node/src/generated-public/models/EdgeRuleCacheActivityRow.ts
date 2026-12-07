@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { EdgeRuleCacheWakeReasons } from './EdgeRuleCacheWakeReasons.js';
 /**
  * Cache outcomes, origin requests, and app wakes attributed to a single cache rule.
  */
@@ -14,6 +15,7 @@ export type EdgeRuleCacheActivityRow = {
    * App wakes admitted by eligible GET requests.
    */
   route_wakes?: number;
+  route_wake_reasons?: EdgeRuleCacheWakeReasons;
   /**
    * Responses stored after a normal app wake.
    */

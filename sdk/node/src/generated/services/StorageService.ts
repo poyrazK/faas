@@ -52,6 +52,9 @@ import type { ObjectSignRequest } from '../models/ObjectSignRequest.js';
 import type { ObjectStorageComputeBinding } from '../models/ObjectStorageComputeBinding.js';
 import type { ObjectStorageComputeBindingList } from '../models/ObjectStorageComputeBindingList.js';
 import type { ObjectStorageUsageResponse } from '../models/ObjectStorageUsageResponse.js';
+import type { ObjectSyncChecksum } from '../models/ObjectSyncChecksum.js';
+import type { ObjectSyncHeadBatch } from '../models/ObjectSyncHeadBatch.js';
+import type { ObjectSyncHeadBatchRequest } from '../models/ObjectSyncHeadBatchRequest.js';
 import type { ObjectTaggingRequest } from '../models/ObjectTaggingRequest.js';
 import type { ObjectTaggingResult } from '../models/ObjectTaggingResult.js';
 import type { ObjectUploadRoute } from '../models/ObjectUploadRoute.js';
@@ -2322,6 +2325,90 @@ export class StorageService {
         'bucket': bucket,
         'receipt': receipt,
       },
+    });
+  }
+  /**
+   * Read checksum metadata for a sync plan
+   * Fetches the SHA-256 or multipart checksum layout for an exact current ETag or an owned immutable version. Supply exactly one of If-Match and version_id. Requires the bucket read grant. Each provider metadata request is metered.
+   * @returns ObjectSyncChecksum Checksum metadata for the selected revision
+   * @returns Problem Access denied, revision changed, or checksum unavailable
+   * @throws ApiError
+   */
+  public static getBucketObjectSyncChecksum({
+    slug,
+    bucket,
+    key,
+    ifMatch,
+    versionId,
+  }: {
+    /**
+     * App authorizing the object read.
+     */
+    slug: string,
+    /**
+     * Bucket containing the object.
+     */
+    bucket: string,
+    /**
+     * Exact object key.
+     */
+    key: string,
+    /**
+     * Strong quoted ETag from the current object listing.
+     */
+    ifMatch?: string,
+    /**
+     * Owned immutable version ID from the version listing.
+     */
+    versionId?: string,
+  }): CancelablePromise<ObjectSyncChecksum | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/buckets/{bucket}/objects/checksum',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+      },
+      headers: {
+        'If-Match': ifMatch,
+      },
+      query: {
+        'key': key,
+        'version_id': versionId,
+      },
+    });
+  }
+  /**
+   * Read object metadata for restore preflight
+   * Reads the current object or exact immutable version for each selector in order. Requires the bucket read grant. Each provider HEAD is metered. Branch overlay buckets use the signed gateway HEAD path.
+   * @returns ObjectSyncHeadBatch Ordered revision metadata and per-object outcomes
+   * @returns Problem The batch was invalid, unavailable, or denied
+   * @throws ApiError
+   */
+  public static batchBucketObjectSyncHead({
+    slug,
+    bucket,
+    requestBody,
+  }: {
+    /**
+     * App authorizing the object read.
+     */
+    slug: string,
+    /**
+     * Bucket containing the objects.
+     */
+    bucket: string,
+    requestBody: ObjectSyncHeadBatchRequest,
+  }): CancelablePromise<ObjectSyncHeadBatch | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/buckets/{bucket}/objects/sync-head',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
     });
   }
   /**

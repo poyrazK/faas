@@ -11,7 +11,10 @@ import (
 
 	"filippo.io/age"
 
+	"github.com/onebox-faas/faas/pkg/alertchannels"
 	"github.com/onebox-faas/faas/pkg/alerts"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/statetest"
 	"github.com/onebox-faas/faas/pkg/webhookout"
@@ -232,5 +235,188 @@ func TestObserveOnlySettlesTimedOutDeferredWebhook(t *testing.T) {
 		if timeouts != 1 {
 			t.Fatalf("the same transport timeout was attempted %d times", timeouts)
 		}
+	})
+}
+
+type handoffChannelFunc func(context.Context, alertchannels.Target, alertchannels.Message) error
+
+func (f handoffChannelFunc) Send(ctx context.Context, target alertchannels.Target, message alertchannels.Message) error {
+	return f(ctx, target, message)
+}
+
+func TestAnomalyWebhookRecoveryRetriesWithStableEventID(t *testing.T) {
+	store := state.NewMemStore()
+	rule, ident, _ := seedRule(t, store, state.AlertMetricRequestCount, state.AlertAboveBaseline, 3)
+	rule = updateHandoffRule(t, store, rule.ID, state.UpdateAlertRuleParams{NotifyResolved: new(true)})
+	start := rule.UpdatedAt.Add(time.Minute)
+	var mu sync.Mutex
+	var messages, eventIDs []string
+	dispatch := handoffDispatchFunc(func(_ context.Context, _ webhookout.Target, event webhookout.Event) webhookout.Result {
+		mu.Lock()
+		defer mu.Unlock()
+		kind := event.Payload["event"].(string)
+		messages = append(messages, kind)
+		eventIDs = append(eventIDs, event.ID)
+		if kind == "alert.resolved" && len(messages) == 2 {
+			return webhookout.Result{StatusCode: 503, Err: errors.New("receiver temporarily unavailable")}
+		}
+		return webhookout.Result{StatusCode: 200}
+	})
+	for i, count := range []float64{400, 100, 100, 100} {
+		now := start.Add(time.Duration(i) * time.Minute)
+		e := alerts.NewEvaluator(alerts.EvaluatorOptions{
+			Store: store, Identity: func() *age.X25519Identity { return ident },
+			PromQL:     &anomalyProm{currentSamples: count, pastSamples: 100, trafficDays: 7},
+			Dispatcher: dispatch, Now: func() time.Time { return now }, Log: discardLog(),
+		})
+		stats, err := e.RunOnce(t.Context())
+		if err != nil || i == 1 && stats.ResolvesFailed != 1 {
+			t.Fatalf("tick %d: stats=%+v err=%v", i, stats, err)
+		}
+	}
+	open, err := store.AlertRuleEpisodeOpen(t.Context(), rule.ID)
+	if err != nil || open || !slices.Equal(messages, []string{"alert.fired", "alert.resolved", "alert.resolved"}) ||
+		eventIDs[1] == "" || eventIDs[1] != eventIDs[2] {
+		t.Fatalf("unexpected outcome: open=%v messages=%v err=%v", open, messages, err)
+	}
+
+}
+
+func TestAnomalyPagerDutyRefireWaitsForInFlightResolve(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		store := state.NewMemStore()
+		rule, ident, _ := seedRule(t, store, state.AlertMetricRequestCount, state.AlertAboveBaseline, 3)
+		sealed, err := secretbox.SealBytes(ident.Recipient(), alertchannels.SealNamespace, []byte("0123456789abcdef0123456789abcdef"), 256)
+		if err != nil {
+			t.Fatal(err)
+		}
+		channel, err := store.CreateNotificationChannel(ctx, state.NotificationChannel{
+			AccountID: rule.AccountID, Kind: alertchannels.KindPagerDuty, Name: "test-oncall", TargetSealed: sealed, PagerDutyRegion: "us",
+		}, api.MaxNotificationChannelsPerAccount)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SetAlertRuleChannels(ctx, rule.ID, []string{channel.ID}); err != nil {
+			t.Fatal(err)
+		}
+		enteredResolve, allowResolve := make(chan struct{}), make(chan struct{})
+		var mu sync.Mutex
+		var events []string
+		sender := handoffChannelFunc(func(ctx context.Context, _ alertchannels.Target, msg alertchannels.Message) error {
+			if msg.Event == alertchannels.EventResolve {
+				close(enteredResolve)
+				select {
+				case <-allowResolve:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			events = append(events, msg.Event+":"+msg.DedupKey)
+			return nil
+		})
+		start := rule.UpdatedAt.Add(time.Minute)
+		run := func(count float64, now time.Time) error {
+			e := alerts.NewEvaluator(alerts.EvaluatorOptions{
+				Store: store, Identity: func() *age.X25519Identity { return ident },
+				PromQL:     &anomalyProm{currentSamples: count, pastSamples: 100, trafficDays: 7},
+				Dispatcher: &recordingDispatcher{result: webhookout.Result{StatusCode: 200}},
+				Channels:   sender, Now: func() time.Time { return now }, Log: discardLog(),
+			})
+			_, err := e.RunOnce(ctx)
+			return err
+		}
+		if err := run(400, start); err != nil {
+			t.Fatal(err)
+		}
+		older := make(chan error, 1)
+		go func() { older <- run(100, start.Add(time.Minute)) }()
+		select {
+		case <-enteredResolve:
+		case err := <-older:
+			t.Fatalf("resolve did not reach transport: %v", err)
+		}
+		newer := make(chan error, 1)
+		go func() { newer <- run(400, start.Add(2*time.Minute)) }()
+		synctest.Wait()
+		mu.Lock()
+		before := slices.Clone(events)
+		mu.Unlock()
+		close(allowResolve)
+		if err := <-older; err != nil {
+			t.Fatal(err)
+		}
+		if err := <-newer; err != nil {
+			t.Fatal(err)
+		}
+		if err := run(400, start.Add(3*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{alertchannels.EventFire + ":" + rule.ID, alertchannels.EventResolve + ":" + rule.ID, alertchannels.EventFire + ":" + rule.ID}
+		open, err := store.AlertRuleEpisodeOpen(ctx, rule.ID)
+		if err != nil || !open || !slices.Equal(before, want[:1]) || !slices.Equal(events, want) {
+			t.Fatalf("open=%v before=%v after=%v err=%v", open, before, events, err)
+		}
+
+	})
+}
+
+func TestAnomalyResumedFireDoesNotBlockAnotherAccount(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		store := state.NewMemStore()
+		old, oldIdent, _ := seedRule(t, store, state.AlertMetricRequestCount, state.AlertAboveBaseline, 3)
+		time.Sleep(time.Nanosecond)
+		other, otherIdent, _ := seedRuleForApp(t, store, "other-review-app", state.AlertMetricRequestCount, state.AlertAboveBaseline, 3)
+		firedAt := old.UpdatedAt.Add(time.Minute).Truncate(time.Microsecond)
+		if accepted, err := store.RecordAlertAnomalyEvaluation(ctx, old, firedAt, api.AlertAnomalyEvaluation{}); !accepted || err != nil {
+			t.Fatalf("accepted=%v err=%v", accepted, err)
+		}
+		payload := []byte(`{"rule_id":"` + old.ID + `","event":"alert.fired"}`)
+		if _, claimed, _, err := store.ClaimAlertFire(state.WithAlertFireEvaluation(ctx, old, true, time.Time{}),
+			old.ID, "before-restart-review", payload, 400, firedAt); !claimed || err != nil {
+			t.Fatalf("claimed=%v err=%v", claimed, err)
+		}
+		blocked, release, sentOther := make(chan struct{}), make(chan struct{}), make(chan struct{}, 1)
+		dispatch := handoffDispatchFunc(func(ctx context.Context, _ webhookout.Target, event webhookout.Event) webhookout.Result {
+			switch event.Payload["rule_id"] {
+			case old.ID:
+				close(blocked)
+				select {
+				case <-release:
+				case <-ctx.Done():
+					return webhookout.Result{Err: ctx.Err()}
+				}
+			case other.ID:
+				sentOther <- struct{}{}
+			}
+			return webhookout.Result{StatusCode: 200}
+		})
+		e := alerts.NewEvaluator(alerts.EvaluatorOptions{
+			Store: store, Identities: func() []*age.X25519Identity { return []*age.X25519Identity{oldIdent, otherIdent} },
+			PromQL:     &anomalyProm{currentSamples: 400, pastSamples: 100, trafficDays: 7},
+			Dispatcher: dispatch, Now: func() time.Time { return firedAt.Add(time.Minute) }, Log: discardLog(),
+		})
+		done := make(chan error, 1)
+		go func() { _, err := e.RunOnce(ctx); done <- err }()
+		select {
+		case <-blocked:
+		case err := <-done:
+			t.Fatalf("recovered send never started: %v", err)
+		}
+		synctest.Wait()
+		select {
+		case <-sentOther:
+		default:
+			close(release)
+			t.Fatal("unrelated account waited behind a recovered webhook")
+		}
+		close(release)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+
 	})
 }

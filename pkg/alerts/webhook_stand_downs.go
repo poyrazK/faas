@@ -28,12 +28,12 @@ func (e *Evaluator) startWebhookStandDowns(ctx context.Context, now time.Time) <
 		return result
 	}
 	go func(ctx context.Context) {
-		result <- e.deliverWebhookStandDowns(ctx, store, now, due)
+		result <- e.deliverWebhookStandDowns(ctx, store, due)
 	}(ctx)
 	return result
 }
 
-func (e *Evaluator) deliverWebhookStandDowns(ctx context.Context, store state.AlertWebhookStandDownStore, now time.Time, due []state.AlertWebhookStandDown) Stats {
+func (e *Evaluator) deliverWebhookStandDowns(ctx context.Context, store state.AlertWebhookStandDownStore, due []state.AlertWebhookStandDown) Stats {
 	batchCtx, cancel := context.WithTimeout(ctx, api.AlertWebhookBudget)
 	defer cancel()
 	var stats Stats
@@ -44,26 +44,51 @@ func (e *Evaluator) deliverWebhookStandDowns(ctx context.Context, store state.Al
 			break
 		}
 		e.send(sendCtx, &stats, func(stats *Stats) {
-			if batchCtx.Err() != nil {
-				return
-			}
-			expired := now.Sub(notice.QueuedAt) > api.AlertChannelResolveRetryWindow
-			if expired || e.sendResolve(batchCtx, notice.Rule, nil, state.StandDownDisabled, notice.ID, notice.QueuedAt, now, stats) {
-				if err := store.DeleteAlertWebhookStandDown(ctx, notice.ID); err != nil {
-					e.log.Warn("alerts: remove webhook stand-down", "rule", notice.Rule.ID, "err", err)
-				} else if expired {
-					e.log.Warn("alerts: gave up on a webhook recovery notice", "rule", notice.Rule.ID, "attempts", notice.Attempts)
-				}
-				return
-			}
-			if ctx.Err() == nil {
-				next := now.Add(resolveRetryBackoff(notice.Attempts + 1))
-				if err := store.RetryAlertWebhookStandDown(ctx, notice.ID, next); err != nil {
-					e.log.Warn("alerts: defer webhook stand-down", "rule", notice.Rule.ID, "err", err)
-				}
-			}
+			e.sendWebhookStandDown(ctx, batchCtx, store, notice, stats)
 		})
 	}
 	stats.add(pool.wait())
 	return stats
+}
+
+func (e *Evaluator) sendWebhookStandDown(ctx, sendCtx context.Context, store state.AlertWebhookStandDownStore, notice state.AlertWebhookStandDown, stats *Stats) {
+	if sendCtx.Err() != nil {
+		return
+	}
+	sentAt := e.now()
+	until := sentAt.Add(alertNotificationLease)
+	attemptCtx, cancelAttempt := context.WithTimeout(sendCtx, api.AlertWebhookBudget)
+	defer cancelAttempt()
+	secret, won, err := store.LeaseAlertWebhookStandDown(attemptCtx, notice.ID, sentAt, until)
+	if err != nil {
+		e.log.Warn("alerts: lease webhook recovery notice", "rule", notice.Rule.ID, "err", err)
+	}
+	if !won {
+		return
+	}
+	// Rotation can finish between scanning the queue and claiming a notice.
+	notice.Rule.WebhookSecretSealed = secret
+	reason := notice.Reason
+	if reason == "" && notice.Observed == nil {
+		reason = state.StandDownDisabled
+	}
+	var next time.Time
+	var sent bool
+	// A nil secret from a successful lease means this receiver did not
+	// accept a fire for the episode. Settle the notice without sending.
+	if secret != nil {
+		if sentAt.Sub(notice.QueuedAt) > api.AlertChannelResolveRetryWindow {
+			e.log.Warn("alerts: gave up on a webhook recovery notice", "rule", notice.Rule.ID, "attempts", notice.Attempts)
+		} else {
+			sent = e.sendResolve(attemptCtx, notice.Rule, notice.Observed, reason, notice.ID, notice.QueuedAt, sentAt, stats)
+			if !sent {
+				next = sentAt.Add(resolveRetryBackoff(notice.Attempts + 1))
+			}
+		}
+	}
+	writeCtx, cancel := context.WithTimeout(ctx, alertDeliveryWriteBudget)
+	defer cancel()
+	if err := store.FinishAlertWebhookStandDown(writeCtx, notice.ID, until, next, sent); err != nil {
+		e.log.Warn("alerts: finish webhook recovery notice", "rule", notice.Rule.ID, "err", err)
+	}
 }

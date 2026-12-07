@@ -422,12 +422,20 @@ func TestRemoteManagementOAuthAccountIsolation(t *testing.T) {
 			aliceSession, ctx := f.connect(alice, version)
 			bobSession, _ := f.connect(bob, version)
 			aliceCatalog, err := aliceSession.ListTools(ctx, nil)
-			if err != nil || len(aliceCatalog.Tools) != 168 {
-				t.Fatalf("alice tools=%d error=%v", len(aliceCatalog.Tools), err)
+			if err != nil {
+				t.Fatal(err)
+			}
+			aliceNames := toolNamesOf(aliceCatalog.Tools)
+			if len(aliceNames) != 213 || !slices.Contains(aliceNames, "gregale_get_release_review") {
+				t.Fatalf("alice tool count=%d names=%v", len(aliceNames), aliceNames)
 			}
 			bobCatalog, err := bobSession.ListTools(ctx, nil)
-			if err != nil || len(bobCatalog.Tools) != 147 {
-				t.Fatalf("bob count=%d tools=%+v error=%v", len(bobCatalog.Tools), bobCatalog, err)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bobNames := toolNamesOf(bobCatalog.Tools)
+			if len(bobNames) != 154 || !slices.Contains(bobNames, "gregale_get_release_review") {
+				t.Fatalf("bob tool count=%d names=%v", len(bobNames), bobNames)
 			}
 			aliceContext := callTool(t, ctx, aliceSession, "gregale_context", map[string]any{}, false)
 			bobContext := callTool(t, ctx, bobSession, "gregale_context", map[string]any{}, false)

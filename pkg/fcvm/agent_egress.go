@@ -122,6 +122,10 @@ func agentEgressVM(req WakeRequest) bool {
 // its rules before the boot. The returned func undoes it when the wake fails.
 func (m *Manager) prepareAgentEgressWake(ctx context.Context, req WakeRequest, lease Lease) (func(), error) {
 	if !agentEgressVM(req) || !m.agentEgressOn() {
+		if req.sandboxEgressProxy != "" {
+			// Never leave from Gregale's addresses in its place.
+			return nil, ErrEgressProxyUnavailable
+		}
 		return func() {}, nil
 	}
 	cfg := m.agentEgress.cfg
@@ -158,7 +162,7 @@ func (m *Manager) prepareAgentEgressWake(ctx context.Context, req WakeRequest, l
 		m.mu.Unlock()
 		_ = m.renderHostSMTPAllowlistRules(context.WithoutCancel(ctx), false)
 	}
-	if err := m.registerAgentEgress(ctx, addr, req.Instance, req.AccountID, req.sandboxID); err != nil {
+	if err := m.registerAgentEgress(ctx, addr, req.Instance, req.AccountID, req.sandboxID, req.sandboxEgressProxy); err != nil {
 		undo()
 		return nil, fmt.Errorf("%w: %w", errAgentEgressUnavailable, err)
 	}

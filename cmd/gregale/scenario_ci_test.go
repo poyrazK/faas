@@ -283,7 +283,7 @@ func TestCmdTestCIInitCreatesManualRealVMProfileMatrix(t *testing.T) {
 	if !ok {
 		t.Fatalf("scenario job environment has unexpected type: %T", scenarios["env"])
 	}
-	if _, ok := jobEnv["FAAS_TOKEN"]; ok {
+	if _, ok := jobEnv["GREGALE_TOKEN"]; ok {
 		t.Fatal("Gregale API token is available to every action in the VM job")
 	}
 	steps, ok := scenarios["steps"].([]any)
@@ -296,7 +296,7 @@ func TestCmdTestCIInitCreatesManualRealVMProfileMatrix(t *testing.T) {
 			continue
 		}
 		if stepEnv, ok := step["env"].(map[string]any); ok {
-			if _, ok := stepEnv["FAAS_TOKEN"]; ok {
+			if _, ok := stepEnv["GREGALE_TOKEN"]; ok {
 				t.Errorf("GitHub token exposed to third-party action %v", step["uses"])
 			}
 		}

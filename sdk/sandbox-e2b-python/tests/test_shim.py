@@ -17,9 +17,11 @@ from urllib.parse import parse_qs, urlsplit
 
 from gregale_sandbox_e2b import (
     CommandExitException,
+    InvalidArgumentException,
     NotFoundException,
     PtySize,
     Sandbox,
+    SandboxException,
     SandboxNotFoundException,
     SandboxQuery,
     SandboxState,
@@ -67,11 +69,16 @@ class FakeGregale:
         self.execs: List[Dict[str, Any]] = []
         self.files: Dict[str, bytes] = {}
         self.ports: List[Dict[str, Any]] = []
+        self.tcp_answer: Optional[str] = None
+        self.keep_tcp = False  # an apid of the previous release answers the address even to tcp=False
         self.background: Dict[str, Dict[str, Any]] = {}
         self.inputs: List[Dict[str, Any]] = []
         self.session_env: Optional[Dict[str, str]] = None
         self.code: List[Dict[str, Any]] = []
         self.browser_running = False
+        self.actions: List[Dict[str, Any]] = []
+        self.action_results: Dict[int, Dict[str, Any]] = {}
+        self.action_polls: List[str] = []
 
     def view(self) -> Dict[str, Any]:
         v: Dict[str, Any] = {
@@ -116,6 +123,15 @@ class FakeGregale:
                     return js(201, {"forks": [{**self.view(), "id": FORK, "state": "queued", "kind": "ephemeral"}]})
                 self.state = "pausing" if op == "/pause" else "resuming"
                 return js(202, self.view())
+            if method == "POST" and path == f"{base}/actions":
+                self.actions.append(json.loads(text))
+                return js(202, {"sandbox_id": ID, "seq": len(self.actions), "state": "pending"})
+            if method == "GET" and path.startswith(f"{base}/actions/"):
+                seq = int(path.rsplit("/", 1)[1])
+                self.action_polls.append(query.get("wait", ""))
+                if len(self.action_polls) == 1:
+                    return js(200, {"sandbox_id": ID, "seq": seq, "state": "running"})
+                return js(200, {"sandbox_id": ID, "seq": seq, "state": "done", **self.action_results[seq]})
             if method == "GET" and path == "/v1/sandboxes":
                 return js(200, {"items": [self.view()], "next_before": ""})
             if path == f"/v1/sandboxes/{MISSING}":
@@ -141,9 +157,16 @@ class FakeGregale:
                 view = {"port": req["port"], "url": f"https://{req['port']}-{ID}.preview.test"}
                 if req["visibility"] == "private":
                     view["preview_token"] = "sbxp1.tok"
+                tcp = (self.tcp_answer if self.tcp_answer is not None else f"tcp.test:{50000 + req['port']}") if req.get("tcp") is True or (req.get("tcp") is False and self.keep_tcp) else ""
+                if tcp:
+                    view["tcp_public_port"] = int(tcp.rsplit(":", 1)[1])
+                    view["tcp_address"] = tcp
                 return js(201, view)
             if method == "GET" and path == f"{base}/ports":
-                return js(200, {"items": [{"port": 8080, "url": f"https://8080-{ID}.preview.test"}]})
+                return js(200, {"items": [
+                    {"port": 8080, "url": f"https://8080-{ID}.preview.test"},
+                    {"port": 5432, "url": f"https://5432-{ID}.preview.test", "tcp_public_port": 55432, "tcp_address": "tcp.test:55432"},
+                ]})
             if method == "POST" and path == f"{base}/file-links":
                 req = json.loads(text)
                 self.links.append(req)
@@ -278,6 +301,49 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(custom.sandbox_id, ID)
         self.assertEqual(self.fake.created, {"template": "my-template"})
 
+    def test_create_names_an_egress_proxy_on_a_web_session(self) -> None:
+        # adr: 20261202083459 §1 — an egress proxy implies network web.
+        Sandbox.create("base", egress_proxy="office", **self.opts)
+        self.assertEqual(self.fake.created, {"preset": "codex", "network": {"mode": "web", "egress_proxy": "office"}})
+        with self.assertRaises(InvalidArgumentException):
+            Sandbox.create("base", network="none", egress_proxy="office", **self.opts)
+
+    def test_create_caps_actions_and_names_an_org_profile(self) -> None:
+        # adr: 20261203195815 §2, §4 — an organization's profile by slug and
+        # the session's own action cap.
+        Sandbox.create("base", network="web", browser=True, browser_profile="crm", browser_profile_org="acme",
+                       browser_profile_mode="read_only", max_actions=40, **self.opts)
+        self.assertEqual(self.fake.created, {"preset": "codex", "network": {"mode": "web"}, "browser": True,
+                                             "browser_profile": {"name": "crm", "mode": "read_only", "org": "acme"},
+                                             "max_actions": 40})
+        with self.assertRaises(InvalidArgumentException):
+            Sandbox.create("base", network="web", browser=True, browser_profile_org="acme", **self.opts)
+
+    def test_create_sets_device_viewport_and_user_agent(self) -> None:
+        # adr: 20261205144118 §1, §4
+        Sandbox.create("base", browser=True, device="iphone-15", user_agent="UA/{chrome}", **self.opts)
+        self.assertEqual(self.fake.created, {"preset": "codex", "browser": True, "device": "iphone-15", "user_agent": "UA/{chrome}"})
+        Sandbox.create("base", browser=True, viewport=(768, 1024, 2), mobile=True, **self.opts)
+        self.assertEqual(self.fake.created["viewport"], {"width": 768, "height": 1024, "scale": 2.0, "mobile": True})
+        with self.assertRaises(InvalidArgumentException):
+            Sandbox.create("base", browser=True, viewport=(768,), **self.opts)
+        with self.assertRaises(InvalidArgumentException):
+            Sandbox.create("base", browser=True, viewport=(390.9, 844), **self.opts)
+        with self.assertRaises(InvalidArgumentException):
+            Sandbox.create("base", browser=True, mobile=True, **self.opts)
+
+    def test_create_sets_locale_timezone_and_geolocation(self) -> None:
+        # adr: 20261204171327 §1, §5
+        Sandbox.create("base", network="web", browser=True, locale="de-DE", timezone="Europe/Berlin",
+                       geolocation=(52.52, 13.405), **self.opts)
+        self.assertEqual(self.fake.created, {"preset": "codex", "network": {"mode": "web"}, "browser": True,
+                                             "locale": "de-DE", "timezone": "Europe/Berlin",
+                                             "geolocation": {"latitude": 52.52, "longitude": 13.405}})
+        Sandbox.create("base", browser=True, geolocation=(1, 2, 50), **self.opts)
+        self.assertEqual(self.fake.created["geolocation"], {"latitude": 1.0, "longitude": 2.0, "accuracy": 50})
+        with self.assertRaises(InvalidArgumentException):
+            Sandbox.create("base", browser=True, geolocation=(1,), **self.opts)
+
     def test_browser_starts_chromium_and_answers_its_cdp_endpoint(self) -> None:
         # adr: 20261201180101 §1 — browser() starts Chromium once and hands
         # back a private CDP URL with its preview token.
@@ -292,6 +358,50 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(self.fake.ports[-1], {"port": 9222, "visibility": "private"})
         sbx.browser()
         self.assertEqual(len(self.fake.execs), 4, "a running browser is not started again")
+
+    def test_browser_capture_reads(self) -> None:
+        # adr: 20261206083500 §3, §5
+        sbx = Sandbox.create("base", network="web", browser=True, capture_bodies=True, **self.opts)
+        self.assertEqual(self.fake.created["capture_bodies"], True)
+        with self.assertRaises(InvalidArgumentException):
+            Sandbox.create("base", capture_bodies=True, **self.opts)
+        page = {"entries": [{"seq": 4, "state": "done", "method": "GET", "url": "https://a.test/"}], "next_after": 4, "dropped": 0, "pending": 0}
+        self.fake.action_results = {
+            1: {"exit_code": 0, "result": page},
+            2: {"exit_code": 0, "result": {"entries": [], "next_after": 0, "dropped": 0}},
+            3: {"exit_code": 0, "result": {"entry": 4, "encoding": "text", "body": "{}"}},
+            4: {"exit_code": 0, "result": {"path": "/workspace/x.har", "entries": 1, "bytes": 10}},
+            5: {"exit_code": 1, "output": "request 9 is not in the capture"},
+        }
+        self.assertEqual(sbx.browser_network(errors_only=True, url_contains="a.test", after=2), page)
+        self.assertEqual(self.fake.action_polls[:2], ["20", "20"], "a read is polled until it ends")
+        self.assertEqual(sbx.browser_console(level="error")["next_after"], 0)
+        self.assertEqual(sbx.browser_network_body(4)["body"], "{}")
+        self.assertEqual(sbx.browser_har("/workspace/x.har")["entries"], 1)
+        with self.assertRaises(SandboxException) as gone:
+            sbx.browser_network_body(9)
+        self.assertIn("not in the capture", str(gone.exception))
+        self.assertEqual(self.fake.actions, [
+            {"kind": "network", "after": 2, "url_contains": "a.test", "errors_only": True},
+            {"kind": "console", "level": "error"},
+            {"kind": "network_body", "entry": 4},
+            {"kind": "har", "path": "/workspace/x.har"},
+            {"kind": "network_body", "entry": 9},
+        ])
+
+    def test_browser_dialogs(self) -> None:
+        # adr: 20261206152828 §2, §3
+        sbx = Sandbox.create("base", network="web", browser=True, dialogs="leave", **self.opts)
+        self.assertEqual(self.fake.created["dialogs"], "leave")
+        for bad in ({"dialogs": "auto", "browser": True}, {"dialogs": "accept"}):
+            with self.assertRaises(InvalidArgumentException):
+                Sandbox.create("base", **bad, **self.opts)
+        answered = {"type": "prompt", "message": "Name?", "answer": "accepted", "by": "action", "tab": 1}
+        self.fake.action_results = {1: {"exit_code": 0, "result": {"url": "https://a.test/", "dialogs": [answered]}}}
+        self.assertEqual(sbx.browser_answer_dialog(True, "Ada")["dialogs"], [answered])
+        self.assertEqual(self.fake.actions, [{"kind": "snapshot", "dialog": {"accept": True, "text": "Ada"}}])
+        with self.assertRaises(InvalidArgumentException):
+            sbx.browser_answer_dialog(False, "x")
 
     def test_foreground_commands_answer_stream_and_raise(self) -> None:
         sbx = Sandbox.create(**self.opts)
@@ -356,6 +466,8 @@ class ShimTest(unittest.TestCase):
         first = Sandbox.create(**self.opts)
         again = Sandbox.connect(first.sandbox_id, **self.opts)
         self.assertEqual(again.get_host(8080), f"8080-{ID}.preview.test")
+        # A port's public TCP address survives connect from another process.
+        self.assertEqual(again.get_tcp_address(5432), "tcp.test:55432")
         page = Sandbox.list(query=SandboxQuery(metadata={"team": "evals"}), **self.opts)
         items = page.next_items()
         self.assertEqual([(i.sandbox_id, i.state, i.memory_mb, i.metadata["team"]) for i in items], [(ID, SandboxState.RUNNING, 2048, "evals")])
@@ -381,6 +493,37 @@ class ShimTest(unittest.TestCase):
         with Sandbox.create(**self.opts) as sbx:
             sbx.commands.run("true")
         self.assertEqual(self.fake.deleted, 1)
+
+    # adr: 20261027090013 item 17 — tcp on expose_port is sent only when
+    # set: left out, the server keeps the port's public TCP port.
+    def test_public_tcp_ports(self) -> None:
+        sbx = Sandbox.create(**self.opts)
+        with self.assertRaisesRegex(SandboxException, "tcp=True"):
+            sbx.get_tcp_address(5432)
+        self.assertEqual(sbx.expose_port(5432, tcp=True), f"5432-{ID}.preview.test")
+        self.assertEqual(sbx.get_tcp_address(5432), "tcp.test:55432")
+        sbx.expose_port(5432, tcp=False)
+        with self.assertRaises(SandboxException):
+            sbx.get_tcp_address(5432)
+        sbx.expose_port(3000)
+        self.assertEqual(self.fake.ports, [
+            {"port": 5432, "visibility": "private", "tcp": True},
+            {"port": 5432, "visibility": "private", "tcp": False},
+            {"port": 3000, "visibility": "private"},
+        ])
+        self.fake.tcp_answer = ""
+        with self.assertRaisesRegex(SandboxException, "stays exposed"):
+            sbx.expose_port(6379, tcp=True)
+        # An apid that ignores tcp=False still answers the address.
+        self.fake.tcp_answer = None
+        sbx.expose_port(5432, tcp=True)
+        self.fake.keep_tcp = True
+        with self.assertRaisesRegex(SandboxException, "did not give up"):
+            sbx.expose_port(5432, tcp=False)
+        # A killed session's addresses may go to another session.
+        sbx.kill()
+        with self.assertRaises(SandboxException):
+            sbx.get_tcp_address(5432)
 
     def test_unsupported_calls_name_the_call_and_the_alternative(self) -> None:
         sbx = Sandbox.create(**self.opts)

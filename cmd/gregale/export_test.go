@@ -14,11 +14,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,6 +28,9 @@ import (
 	"github.com/onebox-faas/faas/pkg/bindingrun"
 	"github.com/onebox-faas/faas/pkg/chaos"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
+	"github.com/onebox-faas/faas/pkg/oci"
+	"github.com/onebox-faas/faas/pkg/rediscli"
+	"github.com/onebox-faas/faas/pkg/reposcan"
 )
 
 // Package-level types
@@ -535,6 +540,7 @@ var AuthAdminKeyID = &authAdminKeyID
 var AuthAdminKeyName = &authAdminKeyName
 var AuthEmailTypes = &authEmailTypes
 var AuthKeyChangePoll = &authKeyChangePoll
+var AuthKeyLearnWait = &authKeyLearnWait
 var AuthRestartRetryPause = &authRestartRetryPause
 var AuthRestartRetryWindow = &authRestartRetryWindow
 var AuthSigningKeyName = &authSigningKeyName
@@ -576,8 +582,16 @@ var GitPipeWaitDelay = &gitPipeWaitDelay
 var WithProjectWaitProgress = withProjectWaitProgress
 var ProjectBuildStepInterval = &projectBuildStepInterval
 var WaitForProjectApplyTimeouts = waitForProjectApplyTimeouts
+var CrashExcerptLines = crashExcerptLines
 var OsStdin = &osStdin
 var OsStdout = &osStdout
+
+// BeginTestDeployCapture starts a test workload's deploy capture and returns
+// its finish function.
+func BeginTestDeployCapture(out io.Writer, name string) func(ok bool) {
+	return beginTestDeployCapture(out, name).finish
+}
+
 var ProfileOverride = &profileOverride
 var ProjectEnvironmentClonePollInterval = &projectEnvironmentClonePollInterval
 var ProjectEnvironmentPromotionPollInterval = &projectEnvironmentPromotionPollInterval
@@ -630,6 +644,13 @@ var ApplyTestSweepBaseline = applyTestSweepBaseline
 var ApprovalPolicyRequest = approvalPolicyRequest
 var AssertOneProblem = assertOneProblem
 var AssessTestPreflight = assessTestPreflight
+var TestSessionLease = testSessionLease
+var RegisterScenarioTestRun = registerScenarioTestRun
+var ScenarioTestsOptInHint = scenarioTestsOptInHint
+var TestManifestYAMLError = testManifestYAMLError
+var ChaosManifestError = chaosManifestError
+var AbsoluteTestOutputPaths = absoluteTestOutputPaths
+var ValidateScenarioChaosSpec = validateScenarioChaosSpec
 var AttachDataAPIConnectionBudget = attachDataAPIConnectionBudget
 var AttachPreviewRoutePolicyDrift = attachPreviewRoutePolicyDrift
 var AttachPreviewRouteRequirements = attachPreviewRouteRequirements
@@ -706,6 +727,8 @@ var CapturePreviewRun = capturePreviewRun
 var CaptureStderr = captureStderr
 var CaptureStderrSwap = captureStderrSwap
 var CaptureStdout = captureStdout
+
+var PrintCapturePage = printCapturePage
 var CaptureStdoutSwap = captureStdoutSwap
 var CaptureSuiteTestOutput = captureSuiteTestOutput
 var CheckCapacityForCreate = checkCapacityForCreate
@@ -747,6 +770,7 @@ var CliSessionMetadataPath = cliSessionMetadataPath
 var CmdAI = cmdAI
 var CmdReleaseGates = cmdReleaseGates
 var CmdRedis = cmdRedis
+var CmdSecretGroup = cmdSecretGroup
 var CmdApprovals = cmdApprovals
 var CmdAITokens = cmdAITokens
 var CmdAccount = cmdAccount
@@ -2029,6 +2053,10 @@ var ScaffoldTestHTTPRequests = scaffoldTestHTTPRequests
 var ScanEnvRefs = scanEnvRefs
 var ScanSource = scanSource
 var ScenarioInternalServiceURLs = scenarioInternalServiceURLs
+
+type TestInvocationEvidence = testInvocationEvidence
+
+var CompletedTestInvocation = completedTestInvocation
 var ScheduledReleaseLines = scheduledReleaseLines
 var SecondsOrDurationFlag = secondsOrDurationFlag
 var SecretAckProgress = secretAckProgress
@@ -2036,6 +2064,10 @@ var SecretAckProgressWithRestart = secretAckProgressWithRestart
 var SecretCellSummary = secretCellSummary
 var SecretRuntimeReloadLabel = secretRuntimeReloadLabel
 var SecretUpdatedAtSuffix = secretUpdatedAtSuffix
+var SecretValueAge = secretValueAge
+
+// RenderOverdueSecrets is the post-deploy rotation warning (ADR-20261205144951 §4).
+var RenderOverdueSecrets = renderOverdueSecrets
 var SelectDevCronPath = selectDevCronPath
 var SelectProductOnboardingWorkspace = selectProductOnboardingWorkspace
 var SelectTestReplay = selectTestReplay
@@ -2707,6 +2739,12 @@ func DockerConfigRegistryAuth(ctx context.Context, configPath, image string, hel
 	return dockerConfigRegistryAuth(ctx, configPath, image, helper)
 }
 
+// ADR-20261205140000: a Compose project's registry credentials from a
+// Docker config.
+func ProjectRegistryCredentials(ctx context.Context, sourceDir, configPath string) ([]api.PutAppRegistryCredentialRequest, error) {
+	return projectRegistryCredentials(ctx, sourceDir, nil, configPath, nil)
+}
+
 var RenderRouteMonitorReport = renderRouteMonitorReport
 
 var PreviewCompanionsFromManifest = previewCompanionsFromManifest
@@ -3075,6 +3113,11 @@ var (
 	RenderRouteSplit = renderRouteSplit
 )
 
+// WaitForTestWorkloadPostgres exposes waitForTestWorkloadPostgres.
+func WaitForTestWorkloadPostgres(ctx context.Context, client *api.Client, project, runID string, session api.DevSessionResponse, timeout, poll time.Duration) (api.DevSessionResponse, error) {
+	return waitForTestWorkloadPostgres(ctx, client, project, runID, session, timeout, poll)
+}
+
 // WaitForDevPostgres exposes waitForDevPostgres.
 func WaitForDevPostgres(ctx context.Context, session api.DevSessionResponse, timeout, poll time.Duration, get func(context.Context) (api.DevSessionResponse, error), waiting func(string)) (api.DevSessionResponse, error) {
 	return waitForDevPostgres(ctx, session, timeout, poll, get, waiting)
@@ -3098,6 +3141,15 @@ func RealtimePreviewInView(tier bool, hidden ...string) bool {
 	return realtimePreviewInView(accountCapabilityView(hidden))
 }
 
+// ApplicationAuthInView is applicationAuthInView for the tier defaults (tier)
+// or for an account view that hides hidden.
+func ApplicationAuthInView(tier bool, hidden ...string) bool {
+	if tier {
+		return applicationAuthInView(capabilityView{tier: true})
+	}
+	return applicationAuthInView(accountCapabilityView(hidden))
+}
+
 // MonetizationInView is monetizationInView for the tier defaults (tier) or
 // for an account view that hides hidden.
 func MonetizationInView(tier bool, hidden ...string) bool {
@@ -3107,12 +3159,21 @@ func MonetizationInView(tier bool, hidden ...string) bool {
 	return monetizationInView(accountCapabilityView(hidden))
 }
 
+// MCPGatewayInView is mcpGatewayInView for tier defaults or an account view
+// hiding hidden.
+func MCPGatewayInView(tier bool, hidden ...string) bool {
+	if tier {
+		return mcpGatewayInView(capabilityView{tier: true})
+	}
+	return mcpGatewayInView(accountCapabilityView(hidden))
+}
+
 // VerbsDiscoveredBy lists the verbs of command that discovery shows to an
 // account whose view hides hidden.
 func VerbsDiscoveredBy(command string, hidden ...string) []string {
 	view := accountCapabilityView(hidden)
 	var names []string
-	for _, c := range view.discoverableCommands(visibleCliCommandsWith(realtimePreviewInView(view), monetizationInView(view))) {
+	for _, c := range view.discoverableCommands(visibleCliCommandsWith(applicationAuthInView(view), realtimePreviewInView(view), monetizationInView(view), mcpGatewayInView(view))) {
 		if c.Name == command {
 			for _, sub := range c.Subcommands {
 				names = append(names, sub.Name)
@@ -3127,7 +3188,7 @@ func VerbsDiscoveredBy(command string, hidden ...string) []string {
 func RealtimeVerbsDiscoveredBy(hidden ...string) []string {
 	view := accountCapabilityView(hidden)
 	var names []string
-	for _, command := range view.discoverableCommands(visibleCliCommandsWith(realtimePreviewInView(view), monetizationInView(view))) {
+	for _, command := range view.discoverableCommands(visibleCliCommandsWith(applicationAuthInView(view), realtimePreviewInView(view), monetizationInView(view), mcpGatewayInView(view))) {
 		if command.Name == "realtime" {
 			for _, sub := range command.Subcommands {
 				names = append(names, sub.Name)
@@ -3355,13 +3416,19 @@ type AuthFile = authFile
 type AuthInitResult = authInitResult
 
 var (
-	DetectAuthProject     = detectAuthProject
-	AuthProjectFiles      = authProjectFiles
-	AddPackageDependency  = addPackageDependency
-	AuthDatabaseCost      = authDatabaseCost
-	WireAuthProject       = wireAuthProject
-	DefaultAuthAppName    = defaultAuthAppName
-	AuthAllowsRedirectURL = func(siteURL string, redirects []string, target string) bool {
+	DetectAuthProject      = detectAuthProject
+	AuthProjectFiles       = authProjectFiles
+	AddPackageDependency   = addPackageDependency
+	AuthDatabaseCost       = authDatabaseCost
+	AuthAppRoom            = authAppRoom
+	AuthNeedsEmailProvider = authNeedsEmailProvider
+	AuthEmailStep          = authEmailStep
+	AuthIssuerMoved        = authIssuerMoved
+	AuthSigningIssuer      = authSigningIssuer
+	WireAuthProject        = wireAuthProject
+	AuthNextSteps          = authNextSteps
+	DefaultAuthAppName     = defaultAuthAppName
+	AuthAllowsRedirectURL  = func(siteURL string, redirects []string, target string) bool {
 		return authAllowsRedirect(authPublicSettings{SiteURL: siteURL, RedirectURLs: redirects}, target)
 	}
 	AuthPathTaken         = authPathTaken
@@ -3436,6 +3503,12 @@ var (
 	DataAPIHistoryTarget      = parseDataAPIHistoryTarget
 )
 
+// Data API signed file links (ADR-20261021101510 amendment 4).
+var (
+	DataAPIStorageLink        = dataAPIStorageLink
+	DataAPIStorageLinkOptions = dataAPIStorageLinkOptions
+)
+
 type (
 	DataAPIHistoryTargetSpec     = dataAPIHistoryTarget
 	DataAPIHistoryRestoreReceipt = dataAPIHistoryRestoreReceipt
@@ -3468,3 +3541,108 @@ var DeployManifestRedisCaches = deployManifestRedisCaches
 var MergeManifestRedisEntry = mergeManifestRedisEntry
 var ManifestRedisDrift = manifestRedisDrift
 var ManifestRedisPlanLines = manifestRedisPlanLines
+
+// ComposeBootDatastoreURL is the URL a Compose project boot gives a consumer
+// of the datastore service of kind with its Compose env.
+func ComposeBootDatastoreURL(service, kind string, env map[string]string) string {
+	return composeBootDatastoreURL(composeBootDatastore{service: service, kind: kind, env: env})
+}
+
+// ReadDockerEnvFile reads a boot env file as a Compose project boot does.
+func ReadDockerEnvFile(path string) ([]string, error) { return readDockerEnvFile(path) }
+
+// DevComposeApplies reports whether `dev --local` runs dir as a Compose
+// project (ADR-20261202123558).
+var DevComposeApplies = devComposeApplies
+
+// RunDevCompose runs `dev --local` in the Compose project dir without the
+// developer session until ctx ends; ready is called once everything started.
+func RunDevCompose(ctx context.Context, dir string, port int, reset bool, envPath string, out, errOut io.Writer, ready func()) error {
+	return cmdDevCompose(ctx, devComposeFlags{dir: dir, port: port, offline: true, noRemote: true, reset: reset, envPath: envPath, out: out, errOut: errOut, beforeServe: ready})
+}
+
+// DevComposeBase is the name prefix of a Compose dev run's network,
+// containers and volumes.
+var DevComposeBase = devComposeBase
+
+// DevComposeSessionEnv is the env a container service of the Compose project
+// in dir (resolved config cfgJSON) gets when the developer session has
+// sessionEnv, with its Postgres URL under postgresKey.
+func DevComposeSessionEnv(dir string, cfgJSON []byte, sessionEnv map[string]string, postgresKey, service string) (map[string]string, error) {
+	r := &devComposeRun{base: devComposeBase(dir), containers: map[string]*devComposeContainer{},
+		hostPorts: map[string]int{}, servePorts: map[string]int{}, hostAddrs: map[string]string{}, images: map[string]composeBootImage{}}
+	if err := json.Unmarshal(cfgJSON, &r.cfg); err != nil {
+		return nil, err
+	}
+	var err error
+	if r.scan, err = reposcan.Scan(os.DirFS(dir)); err != nil {
+		return nil, err
+	}
+	if r.composeEnv, err = reposcan.ReadComposeEnv(os.DirFS(dir)); err != nil {
+		return nil, err
+	}
+	r.plan = planComposeBoot(r.cfg, r.scan, nil, nil)
+	r.remote = &devLocalRemote{Env: sessionEnv, postgresKey: postgresKey}
+	r.splitDatastores()
+	for _, app := range r.plan.apps {
+		if strings.EqualFold(app.workload.Name, service) {
+			return r.devComposeEnv(app.workload, app.service, devComposeInContainer, nil), nil
+		}
+	}
+	return nil, fmt.Errorf("no container service %s", service)
+}
+
+// DataAPIPgvectorHint is the generated migration's pgvector hint.
+const DataAPIPgvectorHint = dataAPIPgvectorHint
+
+// CreateDataAPIBinding is createDataAPIBinding with a test-sized retry
+// budget and delay.
+func CreateDataAPIBinding(ctx context.Context, client *api.Client, database, key string, req api.CreateManagedPostgresBindingRequest, budget, delay time.Duration) (api.ManagedPostgresBinding, error) {
+	oldBudget, oldDelay := dataAPIBindingRetryBudget, dataAPIBindingRetryDelay
+	dataAPIBindingRetryBudget, dataAPIBindingRetryDelay = budget, delay
+	defer func() { dataAPIBindingRetryBudget, dataAPIBindingRetryDelay = oldBudget, oldDelay }()
+	return createDataAPIBinding(ctx, client, database, key, req)
+}
+
+// ResolveAtomicImagePinsForTest pins the Compose image tags of an atomic
+// release with a fake registry and no credentials.
+func ResolveAtomicImagePinsForTest(ctx context.Context, root string, local map[string]bool, resolve func(ref string) (oci.ImageResolution, error)) (map[string]api.ProjectImagePin, error) {
+	return resolveAtomicImagePins(ctx, root, local, fakeAtomicImageResolver(resolve), func(context.Context, string) *oci.BasicAuth { return nil })
+}
+
+type fakeAtomicImageResolver func(ref string) (oci.ImageResolution, error)
+
+func (f fakeAtomicImageResolver) ResolveImage(_ context.Context, ref string, _ *oci.BasicAuth) (oci.ImageResolution, error) {
+	return f(ref)
+}
+
+// AuditStaleSecrets runs the account secret audit against client and returns
+// the stale keys (app/scope/key) and how many managed credentials it skipped.
+func AuditStaleSecrets(ctx context.Context, client *api.Client, age time.Duration, now time.Time) ([]string, int, error) {
+	report, err := collectSecretAudit(ctx, client, age, now)
+	if err != nil {
+		return nil, 0, err
+	}
+	keys := make([]string, 0, len(report.StaleSecrets))
+	for _, f := range report.StaleSecrets {
+		keys = append(keys, f.AppSlug+"/"+f.Scope+"/"+f.Key)
+	}
+	return keys, report.ManagedSkipped, nil
+}
+
+// SplitRedisArgs is the `redis connect` prompt's line splitter.
+var SplitRedisArgs = splitRedisArgs
+
+// RunRedisPromptLines drives the `redis connect` prompt over conn with
+// lines as input, writing what a user would see to out.
+func RunRedisPromptLines(conn net.Conn, lines []string, out io.Writer) int {
+	p := &redisPrompt{conn: conn, replies: rediscli.NewReader(conn, redisPromptMaxReply), out: out}
+	return p.loop(bufioLines(strings.NewReader(strings.Join(lines, "\n"))))
+}
+
+// ParseRedisConnectArgs parses `redis connect` arguments into
+// (cache, app, environment, readOnly, proxy, clientArgs).
+func ParseRedisConnectArgs(args []string) (string, string, string, bool, bool, []string, error) {
+	p, err := parseRedisConnectArgs(args)
+	return p.cache, p.app, p.environment, p.readOnly, p.proxy, p.clientArgs, err
+}

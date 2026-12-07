@@ -81,7 +81,7 @@ func pgRebalanceAbortedTrafficTx(ctx context.Context, tx pgx.Tx, dep Deployment)
 	}
 	for _, recipientID := range ids {
 		if recipientID != dep.ID {
-			if err := pgAuthorizeProductionLifecycle(ctx, tx, recipientID, true); err != nil {
+			if err := pgAuthorizeProductionLifecycle(ctx, tx, recipientID, true, false); err != nil {
 				return false, err
 			}
 		}
@@ -91,7 +91,9 @@ func pgRebalanceAbortedTrafficTx(ctx context.Context, tx pgx.Tx, dep Deployment)
 	}
 	weights := RedistributeTraffic(siblings, 100)
 	for i, sibling := range siblings {
-		if _, err := tx.Exec(ctx, `update deployments set traffic_percent = $2 where id = $1`, sibling.ID, weights[i]); err != nil {
+		if err := sqlc.New().SetLiveDeploymentTrafficWeight(ctx, tx, sqlc.SetLiveDeploymentTrafficWeightParams{
+			DeploymentID: mustPgUUID(sibling.ID), Weight: int32(weights[i]),
+		}); err != nil {
 			return false, err
 		}
 	}

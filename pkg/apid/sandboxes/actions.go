@@ -11,6 +11,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -66,9 +67,8 @@ func (h *Handler) CreateAction(w http.ResponseWriter, r *http.Request, acct stat
 		return
 	}
 	id := r.PathValue("id")
-	sb, err := h.Store.Sandbox(r.Context(), acct.ID, id)
-	if err != nil {
-		api.WriteProblem(w, h.problem(acct, "sandbox.action.session", err))
+	sb, ok := h.executionSandbox(w, r, acct, "sandbox.action.session")
+	if !ok {
 		return
 	}
 	if p := h.apiActionSessionRefusal(r.Context(), store, acct, sb); p != nil {
@@ -80,6 +80,9 @@ func (h *Handler) CreateAction(w http.ResponseWriter, r *http.Request, acct stat
 		var key string
 		if key, p = actionIdempotencyKey(r); p == nil {
 			limit := api.SandboxBrowserActionsMax[acct.Plan.PlanIndex()]
+			if api.IsSandboxBrowserCaptureKind(body.Kind) {
+				limit = api.SandboxBrowserCaptureReadsMax[acct.Plan.PlanIndex()]
+			}
 			action, existing, err := store.CreateSandboxAPIAction(r.Context(), acct.ID, id, body.Kind, args, key, limit)
 			if err == nil {
 				httpkit.WriteJSON(w, http.StatusAccepted, api.SandboxActionAccepted{SandboxID: id, Seq: action.Seq, Kind: body.Kind,
@@ -117,7 +120,7 @@ func (h *Handler) apiActionSessionRefusal(ctx context.Context, store ActionStore
 func apiActionArgs(body api.SandboxActionRequest, networkMode string, timeoutSec int) (agentstore.SandboxActionArgs, *api.Problem) {
 	args := agentstore.SandboxActionArgs{URL: body.URL, Ref: body.Ref, Submit: body.Submit, Key: body.Key, Direction: body.Direction,
 		MaxChars: body.MaxChars, Screenshot: body.Screenshot, Values: body.Values, WaitFor: body.WaitFor, WaitMS: body.WaitMS,
-		Paths: body.Paths, Tab: body.Tab}
+		Paths: body.Paths, Tab: body.Tab, Dialog: body.Dialog}
 	if body.Text != nil {
 		args.Text = *body.Text
 	}
@@ -127,10 +130,38 @@ func apiActionArgs(body api.SandboxActionRequest, networkMode string, timeoutSec
 	if body.Kind == "type" && body.Text == nil {
 		return args, api.ErrValidation("type needs a ref from the last snapshot and the text to enter")
 	}
+	if p := mcpActionArgs(body, &args); p != nil {
+		return args, p
+	}
+	if p := captureActionArgs(body, &args); p != nil {
+		return args, p
+	}
 	if refusal := agentstore.ValidateSandboxAction(body.Kind, args, networkMode, timeoutSec); refusal != "" {
 		return args, api.ErrValidation(refusal)
 	}
 	return args, nil
+}
+
+// mcpActionArgs records an mcp action's Playwright MCP call
+// (ADR-20261202083459 §4): its tool and its arguments as canonical JSON.
+// Its screenshot tool always keeps the viewport as the action's screenshot.
+// Other kinds take neither field.
+func mcpActionArgs(body api.SandboxActionRequest, args *agentstore.SandboxActionArgs) *api.Problem {
+	if body.Kind != api.SandboxBrowserActionMCP {
+		if body.Tool != "" || len(body.Arguments) > 0 {
+			return api.ErrValidation("tool and arguments go with kind mcp")
+		}
+		return nil
+	}
+	canonical, err := api.CanonicalSandboxBrowserMCPArguments(body.Arguments)
+	if err != nil {
+		return api.ErrValidation(err.Error())
+	}
+	args.Tool, args.Arguments = body.Tool, canonical
+	if body.Tool == api.SandboxBrowserMCPScreenshotTool {
+		args.Screenshot = true
+	}
+	return nil
 }
 
 // actionIdempotencyKey is the request's Idempotency-Key, or a fresh one
@@ -153,12 +184,31 @@ func (h *Handler) createActionProblem(acct state.Account, limit int, err error) 
 		return api.NewProblem(http.StatusConflict, api.CodeValidation, "Idempotency-Key reused",
 			"this Idempotency-Key already recorded another action on the session; send a new key for a new action")
 	case errors.Is(err, agentstore.ErrSandboxActionsFull):
-		return api.ErrAgentLimit(acct.Plan, "SandboxBrowserActionsMax", limit, limit+1)
+		return actionsFullProblem(acct.Plan, limit, err)
 	case errors.Is(err, agentstore.ErrSandboxActionBusy):
 		return api.ErrCapacity("the session is recording other actions at the same moment; retry this one").
 			WithHeader("Retry-After", "1")
 	}
 	return h.problem(acct, "sandbox.action.create", err)
+}
+
+// actionsFullProblem refuses an action past the session's cap: the plan's
+// SandboxBrowserActionsMax, or the session's own max_actions when that is
+// lower (ADR-20261203195815 §4), so the problem's limit is the one that
+// refused it.
+func actionsFullProblem(plan api.Plan, planLimit int, err error) *api.Problem {
+	full := (*agentstore.SandboxActionsFullError)(nil)
+	if errors.As(err, &full) && full.CaptureReads {
+		// ADR-20261206083500 amendment 1: capture reads have their own cap.
+		return api.ErrAgentLimit(plan, "SandboxBrowserCaptureReadsMax", planLimit, planLimit+1)
+	}
+	if full == nil || full.Limit >= planLimit {
+		return api.ErrAgentLimit(plan, "SandboxBrowserActionsMax", planLimit, planLimit+1)
+	}
+	return api.NewProblem(http.StatusForbidden, api.CodeAgentLimit, "Agent limit reached",
+		fmt.Sprintf("This session's max_actions is %d; this request needs %d.", full.Limit, full.Limit+1)).
+		WithLimit(int64(full.Limit), int64(full.Limit+1)).
+		WithDocs(api.PlansDocsURL)
 }
 
 func randomActionKey() string {
@@ -204,7 +254,7 @@ func (h *Handler) ListActions(w http.ResponseWriter, r *http.Request, acct state
 	out := api.SandboxActionList{Actions: make([]api.SandboxActionSummary, 0, len(rows))}
 	for _, a := range rows {
 		out.Actions = append(out.Actions, api.SandboxActionSummary{Seq: a.Seq, Kind: a.Kind, URL: a.Args.URL, Ref: a.Args.Ref, Tab: a.Args.Tab,
-			State: a.State, ExitCode: a.ExitCode, CreatedAt: a.CreatedAt, FinishedAt: a.FinishedAt, HasScreenshot: a.ScreenshotBytes > 0})
+			Tool: a.Args.Tool, State: a.State, ExitCode: a.ExitCode, CreatedAt: a.CreatedAt, FinishedAt: a.FinishedAt, HasScreenshot: a.ScreenshotBytes > 0})
 	}
 	if len(rows) == limit && rows[len(rows)-1].Seq > 1 {
 		out.NextBefore = rows[len(rows)-1].Seq

@@ -6,13 +6,31 @@ import { Api, toSandboxError, type ApiOptions } from './api.js';
 import { CodeInterpreter, type Context, type Execution, type RunCodeOpts } from './code.js';
 import { Commands, Pty } from './commands.js';
 import { Connection, PAUSED, sleep, type SandboxView } from './connection.js';
-import { InvalidArgumentError, NotFoundError, SandboxNotFoundError, TimeoutError, UnsupportedError } from './errors.js';
+import { InvalidArgumentError, NotFoundError, SandboxError, SandboxNotFoundError, TimeoutError, UnsupportedError } from './errors.js';
 import { Filesystem, WORKSPACE, workspaceRelative } from './filesystem.js';
 
 /** The harness presets a template name may be. */
-const PRESETS = new Set(['codex', 'opencode', 'claude-code', 'code-interpreter']);
+const PRESETS = new Set(['codex', 'opencode', 'claude-code', 'code-interpreter', 'desktop']);
 /** Template names E2B code commonly passes for the stock image. */
 const DEFAULT_TEMPLATES = new Set(['base', 'default']);
+
+/** A browser session's viewport (ADR-20261205144118 §1). */
+export type Viewport = {
+  width: number;
+  height: number;
+  /** Device pixel ratio; 1 when omitted. */
+  scale?: number;
+  /** A mobile layout with touch. */
+  mobile?: boolean;
+};
+
+/** Where a browser session's pages are (ADR-20261204171327 §1). */
+export type Geolocation = {
+  latitude: number;
+  longitude: number;
+  /** Metres; 100 when omitted. */
+  accuracy?: number;
+};
 
 export type ConnectionOpts = ApiOptions & { requestTimeoutMs?: number; signal?: AbortSignal };
 
@@ -37,6 +55,11 @@ export type SandboxOpts = ConnectionOpts & {
   // Gregale options.
   /** none, registries (the default) or web. Overrides allowInternetAccess. */
   network?: 'none' | 'registries' | 'web';
+  /**
+   * The account's egress proxy a web session leaves through, by name
+   * (gregale sandbox browser proxies). Implies network web.
+   */
+  egressProxy?: string;
   /** VM memory, a multiple of 512 within the plan's limit. */
   ramMb?: number;
   /** The session's lifetime in ms, within the plan's limit. */
@@ -59,6 +82,41 @@ export type SandboxOpts = ConnectionOpts & {
   volumeGb?: number;
   /** A persistent session's vCPUs, within the plan. */
   vcpu?: number;
+  /** A desktop's screen, [width, height] (template "desktop"; Desktop.create). */
+  resolution?: [number, number];
+  /**
+   * Record a desktop's screen (Desktop.create): frames when it changes,
+   * paused while anyone holds the interactive view, and a timeline of
+   * windows and actions, kept for the plan's retention days.
+   */
+  record?: boolean;
+  /**
+   * The most desktop or browser actions the session runs, below the plan's
+   * SandboxBrowserActionsMax; the plan's when omitted.
+   */
+  maxActions?: number;
+  /**
+   * The browser's or desktop's language, a BCP 47 tag such as de-DE; the
+   * egress proxy's country's, else en-US, when omitted.
+   */
+  locale?: string;
+  /**
+   * The browser's or desktop's IANA timezone such as Europe/Berlin; the
+   * egress proxy's country's, else UTC, when omitted.
+   */
+  timezone?: string;
+  /** Where a browser session's pages are, when they ask. */
+  geolocation?: Geolocation;
+  /**
+   * The device a browser session renders as: a preset such as iphone-15 or
+   * pixel-8 (`gregale sandbox browser devices list`); 1280x800 desktop when
+   * omitted. Exclusive with viewport.
+   */
+  device?: string;
+  /** A browser session's explicit viewport, in place of device. */
+  viewport?: Viewport;
+  /** The browser's user agent, over the device's; {chrome} is its version. */
+  userAgent?: string;
 };
 
 export type ForkOpts = ConnectionOpts & Pick<SandboxOpts, 'portVisibility' | 'readyTimeoutMs'> & {
@@ -85,7 +143,7 @@ export type SandboxInfo = {
 
 export type SandboxListOpts = ApiOptions & { query?: { metadata?: Record<string, string>; state?: SandboxState[] }; limit?: number };
 
-type PortView = { port: number; url: string; preview_token?: string };
+type PortView = { port: number; url: string; preview_token?: string; tcp_address?: string };
 
 function info(view: SandboxView): SandboxInfo {
   return {
@@ -341,9 +399,13 @@ export class Sandbox {
   async kill(): Promise<boolean> {
     try {
       await this.#conn.control('DELETE', '');
+      this.#ports.clear();
       return true;
     } catch (err) {
-      if (err instanceof NotFoundError) return false;
+      if (err instanceof NotFoundError) {
+        this.#ports.clear();
+        return false;
+      }
       throw err;
     }
   }
@@ -402,11 +464,39 @@ export class Sandbox {
   /**
    * Exposes a port at its preview URL and answers its host. A private
    * port's preview token is what previewToken(port) returns.
+   *
+   * `tcp: true` also gives the port a public TCP port on the edge, for
+   * Postgres, Redis or SSH (getTcpAddress(port) answers it); `tcp: false`
+   * gives it up. Left out, a TCP port the port holds is kept. A public TCP
+   * port is open to anyone who knows its address, whatever the visibility;
+   * a paused session refuses its connections until it resumes.
    */
-  async exposePort(port: number, opts: { visibility?: 'private' | 'public' } = {}): Promise<string> {
-    const view = await this.#conn.control<PortView>('POST', '/ports', { json: { port, visibility: opts.visibility ?? this.#portVisibility } });
+  async exposePort(port: number, opts: { visibility?: 'private' | 'public'; tcp?: boolean } = {}): Promise<string> {
+    const json: Record<string, unknown> = { port, visibility: opts.visibility ?? this.#portVisibility };
+    if (opts.tcp !== undefined) json.tcp = opts.tcp;
+    const view = await this.#conn.control<PortView>('POST', '/ports', { json });
     this.#ports.set(port, view);
+    if (opts.tcp === true && !view.tcp_address) {
+      throw new SandboxError(`this Gregale gives sandbox port ${port} no public TCP port; the port stays exposed at its preview URL`);
+    }
+    if (opts.tcp === false && view.tcp_address) {
+      // An apid that ignores tcp keeps the port open to anyone.
+      throw new SandboxError(`this Gregale did not give up sandbox port ${port}'s public TCP port ${view.tcp_address}`);
+    }
     return new URL(view.url).host;
+  }
+
+  /**
+   * The public TCP address (host:port) of a port exposed with `tcp: true`.
+   * An IPv6 host comes in brackets. It is valid while the session runs: once
+   * it ends, the public port may go to another session.
+   */
+  getTcpAddress(port: number): string {
+    const address = this.#ports.get(port)?.tcp_address;
+    if (!address) {
+      throw new SandboxError(`sandbox port ${port} has no public TCP port: await sandbox.exposePort(${port}, { tcp: true }) first`);
+    }
+    return address;
   }
 
   /**
@@ -484,11 +574,16 @@ function createBody(opts: SandboxOpts): Record<string, unknown> {
   const template = opts.template ?? 'base';
   // A name that is not a preset is one of the account's templates.
   const source = PRESETS.has(template) ? { preset: template } : DEFAULT_TEMPLATES.has(template) ? { preset: 'codex' } : { template };
-  const network = opts.network ?? (opts.allowInternetAccess === true ? 'web' : opts.allowInternetAccess === false ? 'none' : undefined);
+  let network = opts.network ?? (opts.allowInternetAccess === true ? 'web' : opts.allowInternetAccess === false ? 'none' : undefined);
+  if (opts.egressProxy) {
+    // A customer egress proxy is for web sessions (ADR-20261202083459 §1).
+    if (network !== undefined && network !== 'web') throw new InvalidArgumentError("egressProxy needs network 'web'");
+    network = 'web';
+  }
   return {
     ...source,
     ram_mb: opts.ramMb,
-    network: network ? { mode: network } : undefined,
+    network: network ? { mode: network, egress_proxy: opts.egressProxy || undefined } : undefined,
     idle_timeout_s: opts.timeoutMs ? Math.ceil(opts.timeoutMs / 1000) : undefined,
     lifetime_s: opts.lifetimeMs ? Math.ceil(opts.lifetimeMs / 1000) : undefined,
     labels: opts.metadata,
@@ -496,5 +591,14 @@ function createBody(opts: SandboxOpts): Record<string, unknown> {
     kind: opts.kind,
     volume_gb: opts.volumeGb,
     vcpu: opts.vcpu,
+    resolution: opts.resolution ? `${opts.resolution[0]}x${opts.resolution[1]}` : undefined,
+    record: opts.record || undefined,
+    max_actions: opts.maxActions || undefined,
+    locale: opts.locale || undefined,
+    timezone: opts.timezone || undefined,
+    geolocation: opts.geolocation,
+    device: opts.device || undefined,
+    viewport: opts.viewport,
+    user_agent: opts.userAgent || undefined,
   };
 }

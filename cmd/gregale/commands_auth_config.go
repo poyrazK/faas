@@ -726,6 +726,9 @@ func showAuthConfig(ctx context.Context, app api.AppResponse) int {
 // to automated abuse, each with the change that closes it.
 func authSecurityWarnings(settings authPublicSettings) []string {
 	var out []string
+	if authNeedsEmailProvider(settings) {
+		out = append(out, "no email provider: sign-up confirmations, password resets and magic links fail. Add one with --email-provider resend|postmark --email-from FROM --email-api-key-stdin.")
+	}
 	if settings.Signup.Enabled && settings.Captcha == nil {
 		out = append(out, "CAPTCHA is off: bots can create users and try passwords from many addresses. Turn it on with --captcha turnstile|hcaptcha.")
 	}

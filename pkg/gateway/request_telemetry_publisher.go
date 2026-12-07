@@ -221,9 +221,21 @@ func (p *requestTelemetryPublisher) run(ctx context.Context) {
 		// Rows apid refused for their app (an ingest quota) are that app's
 		// gap, which the next boot's coverage already tolerates.
 		lost := func() int64 { return p.platformDroppedTotal.Load() + p.recorder.OverwrittenTotal() }
-		before := lost()
+		before, started := lost(), time.Now()
+		shippedBefore, droppedBefore, platformBefore := p.shippedTotal.Load(), p.droppedTotal.Load(), p.platformDroppedTotal.Load()
 		delivered := p.drainFinal()
-		p.reportFinalCoverage(ctx, delivered && lost() == before)
+		clean := delivered && lost() == before
+		// The process exits right after this drain, before the next metrics
+		// scrape, so its counter increments are never seen: the requests a
+		// gateway counted but shipped here looked lost on every restart
+		// (load day 2026-11-23). This line is the drain's record.
+		p.log.Info("request telemetry final drain",
+			slog.Int64("shipped_requests", p.shippedTotal.Load()-shippedBefore),
+			slog.Int64("lost_requests", lost()-before),
+			slog.Int64("refused_requests", (p.droppedTotal.Load()-droppedBefore)-(p.platformDroppedTotal.Load()-platformBefore)),
+			slog.Duration("elapsed", time.Since(started)),
+			slog.Bool("clean", clean))
+		p.reportFinalCoverage(ctx, clean)
 		p.finalCancel()
 		close(p.doneCh)
 	}()
@@ -678,6 +690,7 @@ func requestTelemetryBucketed(row RequestTelemetryRow) (RequestTelemetryRow, str
 		LatencyBucket:                        row.LatencyMS,
 		ContentOutcome:                       row.ContentOutcome,
 		AnalyticsCounted:                     row.AnalyticsCounted,
+		AdmittedMinute:                       row.AdmittedMinute,
 		bucket:                               bucket,
 	}.String()
 	row.ReceivedAt = bucket
@@ -746,6 +759,7 @@ type bucketKey struct {
 	LatencyBucket                        int
 	ContentOutcome                       string
 	AnalyticsCounted                     bool
+	AdmittedMinute                       time.Time
 	bucket                               time.Time
 }
 

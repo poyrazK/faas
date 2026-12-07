@@ -21,6 +21,7 @@ type anomalyBaseline struct {
 
 type anomalyKey struct {
 	appID, scope, metric, window string
+	scopeReadyAt                 time.Time
 }
 
 type anomalyRead struct {
@@ -86,6 +87,15 @@ type anomalyObservation struct {
 // observeAnomaly evaluates an above_baseline / below_baseline rule.
 func (e *Evaluator) observeAnomaly(ctx context.Context, rule state.AlertRule) anomalyObservation {
 	metric, window := string(rule.Metric), string(rule.WindowSpec)
+	readyAt, ok := e.anomalyScopeReadyAt(ctx, rule)
+	if !ok {
+		return anomalyObservation{skip: skipDegraded, evidence: api.AlertAnomalyEvaluation{Reason: api.AlertAnomalyTelemetryUnavailable}}
+	}
+	if e.anomaly.at.Before(readyAt) {
+		return anomalyObservation{skip: skipInsufficient, evidence: api.AlertAnomalyEvaluation{
+			Reason: api.AlertAnomalyInsufficientHistory, RequiredCount: api.AnomalyBaselineMinDays,
+		}}
+	}
 	observed, source, evidence := appmetrics.FetchAnomalyAlertMetric(ctx, e.promQL, e.log, rule.AppID, rule.EnvironmentScope, window, metric, e.anomaly.at)
 	if appmetrics.IsInsufficientSource(source) {
 		return anomalyObservation{skip: skipInsufficient, evidence: evidence}
@@ -96,7 +106,7 @@ func (e *Evaluator) observeAnomaly(ctx context.Context, rule state.AlertRule) an
 		}
 		return anomalyObservation{skip: skipDegraded, evidence: evidence}
 	}
-	baseline, ok := e.anomalyBaselineFor(ctx, rule)
+	baseline, ok := e.anomalyBaselineFor(ctx, rule, readyAt)
 	if !ok {
 		return anomalyObservation{skip: skipDegraded, evidence: api.AlertAnomalyEvaluation{Reason: api.AlertAnomalyTelemetryUnavailable}}
 	}
@@ -105,6 +115,30 @@ func (e *Evaluator) observeAnomaly(ctx context.Context, rule state.AlertRule) an
 		result.evidence.BaselineDays = &baseline.days
 	}
 	return result
+}
+
+func (e *Evaluator) anomalyScopeReadyAt(ctx context.Context, rule state.AlertRule) (time.Time, bool) {
+	if rule.EnvironmentScope == "" || rule.EnvironmentScope == api.DefaultEnvScope {
+		return time.Time{}, true
+	}
+	if rule.EnvironmentScopeID == "" {
+		return time.Time{}, false
+	}
+	store, ok := e.store.(interface {
+		ProjectEnvironmentBySlug(context.Context, string, string, string) (state.ProjectEnvironment, error)
+	})
+	if !ok {
+		return time.Time{}, false
+	}
+	app, err := e.store.AppByID(ctx, rule.AppID)
+	if err != nil || app.ProjectID == "" {
+		return time.Time{}, false
+	}
+	env, err := store.ProjectEnvironmentBySlug(ctx, app.AccountID, app.ProjectID, rule.EnvironmentScope)
+	if err != nil || env.ID != rule.EnvironmentScopeID {
+		return time.Time{}, false
+	}
+	return appmetrics.AnomalyScopeReadyAt(env.CreatedAt.UTC(), string(rule.WindowSpec)), true
 }
 
 func evaluateAnomaly(observed float64, baseline anomalyBaseline, requiredDays int, metric, comparison string, multiplier float64) anomalyObservation {
@@ -124,16 +158,18 @@ func evaluateAnomaly(observed float64, baseline anomalyBaseline, requiredDays in
 	case api.AlertComparisonAboveBaseline:
 		minimum := api.AnomalyAlertMetrics[metric]
 		switch {
-		case baseline.value == 0:
-			reason = api.AlertAnomalyZeroBaseline
 		case observed < minimum:
 			reason, minimumValue = api.AlertAnomalyMinimumNotReached, &minimum
+		case baseline.value == 0:
+			result.skip = skipInsufficient
+			reason = api.AlertAnomalyZeroBaseline
 		default:
 			result.fires = observed >= trigger
 		}
 	case api.AlertComparisonBelowBaseline:
 		minimum := float64(api.AnomalyAlertMinRequests)
 		if baseline.value < minimum {
+			result.skip = skipInsufficient
 			reason, minimumValue = api.AlertAnomalyMinimumNotReached, &minimum
 		} else {
 			result.fires = observed <= trigger
@@ -158,8 +194,8 @@ func evaluateAnomaly(observed float64, baseline anomalyBaseline, requiredDays in
 // anomalyBaselineFor returns the cached baseline or recomputes it. ok is
 // false when Prometheus could not answer, so the rule degrades rather than
 // firing on a partial history.
-func (e *Evaluator) anomalyBaselineFor(ctx context.Context, rule state.AlertRule) (anomalyBaseline, bool) {
-	key := anomalyKey{appID: rule.AppID, scope: rule.EnvironmentScope, metric: string(rule.Metric), window: string(rule.WindowSpec)}
+func (e *Evaluator) anomalyBaselineFor(ctx context.Context, rule state.AlertRule, readyAt time.Time) (anomalyBaseline, bool) {
+	key := anomalyKey{appID: rule.AppID, scope: rule.EnvironmentScope, metric: string(rule.Metric), window: string(rule.WindowSpec), scopeReadyAt: readyAt}
 	at := e.anomaly.at
 	e.anomaly.mu.Lock()
 	frame := e.anomaly.frames[key]
@@ -180,7 +216,7 @@ func (e *Evaluator) anomalyBaselineFor(ctx context.Context, rule state.AlertRule
 	e.anomaly.reads[key] = read
 	e.anomaly.mu.Unlock()
 
-	values, qualified, source := appmetrics.FetchAnomalyAlertHistory(ctx, e.promQL, e.log, key.appID, key.scope, key.window, key.metric, at)
+	values, qualified, source := appmetrics.FetchAnomalyAlertHistory(ctx, e.promQL, e.log, key.appID, key.scope, key.window, key.metric, at, key.scopeReadyAt)
 	read.ok = source == appmetrics.SourcePrometheus
 	if read.ok {
 		read.baseline = anomalyBaseline{value: median(values), days: qualified}
@@ -232,7 +268,7 @@ func (e *Evaluator) warmAnomalyBaseline(ctx context.Context, key anomalyKey, at 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.warming, key)
-	if ctx.Err() == nil && s.at.Before(at.Add(api.AnomalyBaselineCacheTTL)) {
+	if len(frame.baselines) > 0 && ctx.Err() == nil && s.at.Before(at.Add(api.AnomalyBaselineCacheTTL)) {
 		if s.frames == nil {
 			s.frames = make(map[anomalyKey]anomalyBaselineFrame)
 		}
@@ -250,6 +286,7 @@ func (e *Evaluator) prefetchAnomalyBaselines(ctx context.Context, key anomalyKey
 		if err != nil {
 			return frame
 		}
+		excludeAnomalySamplesBefore(samples, key.scopeReadyAt)
 		history = append(history, samples)
 	}
 	minimum := int64(api.AnomalyAlertMinRequests)

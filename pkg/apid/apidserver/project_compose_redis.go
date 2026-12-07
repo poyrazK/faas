@@ -40,6 +40,10 @@ type composeRedisProvision struct {
 	cache    string
 	existing bool
 	bindings []composeRedisBinding
+	// memoryMB and evictionPolicy come from the service's --maxmemory (or
+	// memory limit) and --maxmemory-policy; zero and empty take defaults.
+	memoryMB       int
+	evictionPolicy string
 }
 
 // composeRedisCacheName names a Compose service's cache. Cache names are app
@@ -138,7 +142,8 @@ func (s *server) composeRedisPlan(ctx context.Context, acct state.Account, proje
 			reasons[m.Name] = composeRedisNoServiceTCP
 			continue
 		}
-		provision := composeRedisProvision{service: m.Name, cache: composeRedisCacheName(projectSlug, m.Name, scope), bindings: bindings}
+		provision := composeRedisProvision{service: m.Name, cache: composeRedisCacheName(projectSlug, m.Name, scope), bindings: bindings,
+			memoryMB: m.MemoryMB, evictionPolicy: m.EvictionPolicy}
 		provision.existing = s.ownsRedisCache(ctx, store, acct, provision.cache)
 		if !provision.existing {
 			if room <= 0 {
@@ -224,10 +229,10 @@ func (s *server) applyComposeRedis(r *http.Request, acct state.Account, scope st
 				return api.NewProblem(http.StatusConflict, "managed_redis_binding_target_missing", "Cache binding target missing",
 					fmt.Sprintf("Compose service %q: no app for workload %q", service, binding.Workload))
 			}
-			if problem := s.grantRedisCache(r.Context(), acct, cacheApp, app, binding.EnvKey, api.RedisBindingSourceCompose); problem != nil {
+			if problem := s.grantRedisCache(r.Context(), acct, cacheApp, app, binding.EnvKey, api.RedisBindingSourceCompose, scope); problem != nil {
 				return problem
 			}
-			if problem := s.sealAndPersist(r.Context(), acct, app, scope, binding.EnvKey, binding.Value, api.SecretClassPersistent, limits); problem != nil {
+			if problem := s.sealAndPersistRecorded(r, acct, app, scope, binding.EnvKey, binding.Value, api.SecretClassPersistent, limits); problem != nil {
 				return problem
 			}
 		}
@@ -242,7 +247,7 @@ func (s *server) applyComposeRedis(r *http.Request, acct state.Account, scope st
 // existing cache with its name, so its consumers can be granted the call.
 func (s *server) composeRedisCacheApp(r *http.Request, acct state.Account, provision composeRedisProvision) (state.App, *api.Problem) {
 	if !provision.existing {
-		app, _, problem := s.provisionRedisCache(r, acct, api.CreateRedisCacheRequest{Name: provision.cache})
+		app, _, problem := s.provisionRedisCache(r, acct, composeRedisCacheRequest(acct.Plan, provision))
 		return app, problem
 	}
 	app, err := s.store.AppBySlug(r.Context(), provision.cache)
@@ -251,6 +256,26 @@ func (s *server) composeRedisCacheApp(r *http.Request, acct state.Account, provi
 			fmt.Sprintf("cache %q is no longer one of this account's caches; apply again", provision.cache))
 	}
 	return app, nil
+}
+
+// composeRedisCacheRequest sizes a Compose service's cache as the service
+// declares: its memory rounded up to the cache step and held to the plan's
+// range, its eviction policy when the cache supports it. Anything else takes
+// the cache defaults, as a size the plan cannot hold would refuse the apply.
+func composeRedisCacheRequest(plan api.Plan, provision composeRedisProvision) api.CreateRedisCacheRequest {
+	req := api.CreateRedisCacheRequest{Name: provision.cache}
+	if mb := provision.memoryMB; mb > 0 {
+		step := api.ManagedValkeyMemoryStepMB
+		mb = (mb + step - 1) / step * step
+		req.MemoryMB = min(max(mb, api.ManagedValkeyMinMemoryMB), api.ManagedValkeyMaxMemoryFor(plan))
+		if req.MemoryMB < api.ManagedValkeyMinMemoryMB {
+			req.MemoryMB = 0
+		}
+	}
+	if api.ValidateManagedValkeyEvictionPolicy(provision.evictionPolicy) == nil {
+		req.EvictionPolicy = provision.evictionPolicy
+	}
+	return req
 }
 
 // problemWithDetail prefixes a problem's detail with where it happened.

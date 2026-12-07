@@ -1,9 +1,13 @@
 package sandboxes
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"io"
 	"net/http"
 	"strconv"
@@ -13,6 +17,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/agentpresets"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
+	"github.com/onebox-faas/faas/pkg/desktopscale"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -129,11 +134,12 @@ type BrowserStore interface {
 // POST /v1/sandboxes with browser: true and network web, so the same
 // switches, plan limits and concurrency apply. It closes after the plan's
 // SandboxBrowserIdleCloseSec without an action and lives at most the
-// plan's SandboxMaxLifetimeSec (ADR-20261201180101 §3). A call already
-// linked returns its session
-// with existing set.
-func (h *Handler) AdmitBrowserSession(ctx context.Context, acct state.Account, url string, maxChars int, record bool,
+// plan's SandboxMaxLifetimeSec (ADR-20261201180101 §3), or the lifetime and
+// actions open asked for (ADR-20261203195815 §4). A call already linked
+// returns its session with existing set.
+func (h *Handler) AdmitBrowserSession(ctx context.Context, acct state.Account, open agentstore.BrowserOpen,
 	call agentstore.SandboxTaskCall) (sb agentstore.Sandbox, existing bool, prob *api.Problem) {
+	url := open.URL
 	store, ok := h.Store.(BrowserStore)
 	if !ok || h.Store == nil {
 		return sb, false, api.ErrCapacity("browser sessions are unavailable on this control-plane host")
@@ -146,14 +152,21 @@ func (h *Handler) AdmitBrowserSession(ctx context.Context, acct state.Account, u
 	if idle == 0 || lifetime == 0 {
 		return sb, false, api.ErrAgentLimit(acct.Plan, "SandboxMaxLifetimeSec", 0, 1)
 	}
+	if open.LifetimeS != 0 {
+		// admission checks it against the plan.
+		lifetime = open.LifetimeS
+	}
 	a, prob := h.admission(ctx, acct, createBody{CreateSandboxRequest: api.CreateSandboxRequest{Preset: agentpresets.Names()[0],
-		Browser: true, Record: record, Network: &api.SandboxNetwork{Mode: api.SandboxNetworkWeb}, IdleTimeoutS: idle, LifetimeS: lifetime}})
+		Browser: true, Record: open.Record, Network: &api.SandboxNetwork{Mode: api.SandboxNetworkWeb, EgressProxy: open.EgressProxy},
+		IdleTimeoutS: idle, LifetimeS: lifetime, MaxActions: open.MaxActions, Locale: open.Locale, Timezone: open.Timezone,
+		Geolocation: open.Geolocation, Device: open.Device, Viewport: open.Viewport, UserAgent: open.UserAgent,
+		CaptureBodies: open.CaptureBodies, Dialogs: open.Dialogs}})
 	if prob != nil {
 		return sb, false, prob
 	}
 	// The session is driven by its actions, not over a preview.
 	a.Ports = nil
-	sb, existing, err := store.CreateBrowserSession(ctx, a, agentstore.SandboxActionArgs{URL: url, MaxChars: maxChars}, call)
+	sb, existing, err := store.CreateBrowserSession(ctx, a, agentstore.SandboxActionArgs{URL: url, MaxChars: open.MaxChars}, call)
 	if err != nil {
 		return sb, false, h.problem(acct, "sandbox.browser.create", err)
 	}
@@ -198,7 +211,7 @@ func (h *Handler) ActionResult(w http.ResponseWriter, r *http.Request, acct stat
 func ActionResultView(id string, seq int, res agentstore.SandboxActionResult) api.SandboxActionResult {
 	out := api.SandboxActionResult{SandboxID: id, Seq: seq, Kind: res.Kind, URL: res.Args.URL, Ref: res.Args.Ref, Key: res.Args.Key,
 		Direction: res.Args.Direction, Values: res.Args.Values, WaitFor: res.Args.WaitFor, WaitMS: res.Args.WaitMS, Paths: res.Args.Paths,
-		Tab: res.Args.Tab, State: res.State, ExitCode: res.ExitCode}
+		Tab: res.Args.Tab, Tool: res.Args.Tool, State: res.State, ExitCode: res.ExitCode}
 	if res.Screenshot.Key != "" && res.Screenshot.Bytes > 0 {
 		out.ScreenshotURL = "/v1/sandboxes/" + id + "/actions/" + strconv.Itoa(seq) + "/screenshot"
 	}
@@ -213,47 +226,186 @@ func ActionResultView(id string, seq int, res agentstore.SandboxActionResult) ap
 
 // ActionScreenshot handles GET /v1/sandboxes/{id}/actions/{seq}/screenshot:
 // the JPEG an action kept (ADR-20261117065818 §5), until its retention ends.
+// ?fit=WIDTHxHEIGHT scales a larger one down to fit that box
+// (ADR-20261124075005 amendment 17). ?crop=X,Y,WIDTH,HEIGHT serves that
+// region of it in its own pixels, scaled down to fit ?fit or, without it,
+// api.SandboxDesktopScaleWidth x api.SandboxDesktopScaleHeight: a desktop
+// agent's zoom (amendment 19).
 func (h *Handler) ActionScreenshot(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if !h.configured(w) {
 		return
 	}
+	shape, problem := screenshotShapeOf(r)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	body, size, problem := h.openActionScreenshot(r, acct)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	defer func() { _ = body.Close() }()
+	src := io.LimitReader(body, size)
+	if shape.reshape {
+		scaled, err := fitScreenshot(src, shape.region, shape.w, shape.h)
+		if err != nil {
+			api.WriteProblem(w, h.screenshotShapeProblem(r.PathValue("id"), err))
+			return
+		}
+		src, size = bytes.NewReader(scaled), int64(len(scaled))
+	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	_, _ = io.Copy(w, src)
+}
+
+// openActionScreenshot opens the screenshot the request's action kept and
+// answers its size, or the problem why it cannot be served.
+func (h *Handler) openActionScreenshot(r *http.Request, acct state.Account) (io.ReadCloser, int64, *api.Problem) {
 	store, ok := h.Store.(BrowserStore)
 	if !ok {
-		api.WriteProblem(w, api.ErrCapacity("browser sessions are unavailable on this control-plane host"))
-		return
+		return nil, 0, api.ErrCapacity("browser sessions are unavailable on this control-plane host")
 	}
 	seq, err := strconv.Atoi(r.PathValue("seq"))
 	if err != nil || seq < 1 {
-		api.WriteProblem(w, api.ErrValidation("seq must be an action's sequence number, from 1"))
-		return
+		return nil, 0, api.ErrValidation("seq must be an action's sequence number, from 1")
 	}
 	res, err := store.SandboxActionResult(r.Context(), acct.ID, r.PathValue("id"), seq)
 	if err != nil {
-		api.WriteProblem(w, h.problem(acct, "sandbox.action.screenshot", err))
-		return
+		return nil, 0, h.problem(acct, "sandbox.action.screenshot", err)
 	}
 	shot := res.Screenshot
 	if shot.Key == "" || shot.Bytes <= 0 || shot.Bytes > int64(api.SandboxScreenshotMaxBytes) {
-		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Screenshot not found",
-			"the action kept no screenshot, or it is past its retention"))
-		return
+		return nil, 0, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Screenshot not found",
+			"the action kept no screenshot, or it is past its retention")
 	}
 	if h.Files == nil {
-		api.WriteProblem(w, api.ErrCapacity("screenshots are unavailable on this control-plane host"))
-		return
+		return nil, 0, api.ErrCapacity("screenshots are unavailable on this control-plane host")
 	}
 	body, err := h.Files.Get(r.Context(), shot.Key)
 	if err != nil {
 		if h.Log != nil {
 			h.Log.Warn("sandboxes: read screenshot", "sandbox_id", r.PathValue("id"), "err", err)
 		}
-		api.WriteProblem(w, api.ErrCapacity("the screenshot could not be read"))
-		return
+		return nil, 0, api.ErrCapacity("the screenshot could not be read")
 	}
-	defer func() { _ = body.Close() }()
-	w.Header().Set("Content-Type", "image/jpeg")
-	w.Header().Set("Content-Length", strconv.FormatInt(shot.Bytes, 10))
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Cache-Control", "private, max-age=3600")
-	_, _ = io.Copy(w, io.LimitReader(body, shot.Bytes))
+	return body, shot.Bytes, nil
+}
+
+// screenshotShape is what ActionScreenshot's ?fit and ?crop ask for:
+// reshape is false for the screenshot as kept.
+type screenshotShape struct {
+	reshape bool
+	w, h    int
+	region  *desktopscale.Region
+}
+
+// screenshotShapeOf reads a screenshot request's ?fit and ?crop. A crop
+// without fit fits api.SandboxDesktopScaleWidth x
+// api.SandboxDesktopScaleHeight (amendment 19).
+func screenshotShapeOf(r *http.Request) (screenshotShape, *api.Problem) {
+	var s screenshotShape
+	if fit := r.URL.Query().Get("fit"); fit != "" {
+		var ok bool
+		if s.w, s.h, ok = desktopscale.ParseSize(fit); !ok {
+			return s, api.ErrValidation("fit must be WIDTHxHEIGHT, such as 1280x800")
+		}
+		s.reshape = true
+	}
+	if c := r.URL.Query().Get("crop"); c != "" {
+		reg, ok := desktopscale.ParseRegion(c)
+		if !ok {
+			return s, api.ErrValidation("crop must be X,Y,WIDTH,HEIGHT in the screenshot's pixels, such as 100,50,400,300")
+		}
+		s.region = &reg
+		if !s.reshape {
+			s.w, s.h = api.SandboxDesktopScaleWidth, api.SandboxDesktopScaleHeight
+		}
+		s.reshape = true
+	}
+	return s, nil
+}
+
+// screenshotShapeProblem is the problem for fitScreenshot's err.
+func (h *Handler) screenshotShapeProblem(id string, err error) *api.Problem {
+	switch {
+	case errors.Is(err, errScreenshotTooLarge):
+		return api.ErrValidation("the screenshot is too large to scale or crop; fetch it without fit or crop")
+	case errors.Is(err, errCropOffScreenshot):
+		return api.ErrValidation(err.Error())
+	}
+	if h.Log != nil {
+		h.Log.Warn("sandboxes: scale screenshot", "sandbox_id", id, "err", err)
+	}
+	return api.ErrCapacity("the screenshot could not be scaled")
+}
+
+// fitScreenshotQuality is the JPEG quality a scaled screenshot is
+// re-encoded at, the MCP desktop tools' default; cropScreenshotQuality a
+// zoom's, higher so small text stays legible.
+const (
+	fitScreenshotQuality  = 75
+	cropScreenshotQuality = 90
+)
+
+// fitScreenshotMaxPixels bounds the screenshots ?fit decodes: four of the
+// largest desktop's screens, room for a tall browser page. Decoding one
+// takes about 7 bytes a pixel, 58 MB at the bound.
+var fitScreenshotMaxPixels = 4 * int64(api.SandboxDesktopWidthMax) * int64(api.SandboxDesktopHeightMax)
+
+// errScreenshotTooLarge: a screenshot past fitScreenshotMaxPixels is not
+// scaled.
+var errScreenshotTooLarge = errors.New("the screenshot is too large to scale")
+
+// errCropOffScreenshot: a crop region not wholly on the screenshot.
+var errCropOffScreenshot = errors.New("crop must be wholly on the screenshot")
+
+// fitScreenshot is the JPEG in src, or its region when region is set,
+// scaled down to fit a w x h box, or as it came when it fits uncropped.
+func fitScreenshot(src io.Reader, region *desktopscale.Region, w, h int) ([]byte, error) {
+	raw, err := io.ReadAll(src)
+	if err != nil {
+		return nil, fmt.Errorf("read screenshot: %w", err)
+	}
+	// The guest wrote this JPEG: its header's size is checked before
+	// decoding, which allocates for every pixel it claims.
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(raw))
+	if err != nil {
+		return nil, fmt.Errorf("read screenshot size: %w", err)
+	}
+	if region != nil && !region.Within(cfg.Width, cfg.Height) {
+		return nil, fmt.Errorf("%w, %dx%d", errCropOffScreenshot, cfg.Width, cfg.Height)
+	}
+	iw, ih, f := desktopscale.FitWithin(cfg.Width, cfg.Height, w, h)
+	if f == 1 && region == nil {
+		return raw, nil
+	}
+	if int64(cfg.Width)*int64(cfg.Height) > fitScreenshotMaxPixels {
+		return nil, errScreenshotTooLarge
+	}
+	img, err := jpeg.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return nil, fmt.Errorf("decode screenshot: %w", err)
+	}
+	if b := img.Bounds(); b.Dx() != cfg.Width || b.Dy() != cfg.Height {
+		return nil, errors.New("decode screenshot: its size differs from its header's")
+	}
+	out, quality := image.Image(nil), fitScreenshotQuality
+	if region != nil {
+		var ok bool
+		if out, ok = desktopscale.Crop(img, *region, w, h); !ok {
+			return nil, errCropOffScreenshot
+		}
+		quality = cropScreenshotQuality
+	} else {
+		out = desktopscale.Downscale(img, iw, ih)
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, out, &jpeg.Options{Quality: quality}); err != nil {
+		return nil, fmt.Errorf("encode screenshot: %w", err)
+	}
+	return buf.Bytes(), nil
 }

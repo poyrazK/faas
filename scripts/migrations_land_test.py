@@ -26,6 +26,14 @@ class PlanRenamesTest(unittest.TestCase):
             "20261113000000200_b.sql": "20261115140000200_b.sql",
         })
 
+    def test_many_branch_migrations_keep_seventeen_digits(self):
+        got = plan_renames([f"20261113000000{i:03d}_m{i:02d}.sql" for i in range(1, 78)],
+                           ["20261114000000000_x.sql"], NOW)
+        # 77 migrations step by 10 so every version keeps 17 digits.
+        self.assertEqual(sorted(got.values())[0], "20261115140000010_m01.sql")
+        self.assertEqual(sorted(got.values())[-1], "20261115140000770_m77.sql")
+        self.assertTrue(all(len(v.split("_")[0]) == 17 for v in got.values()))
+
     def test_main_ahead_of_the_clock_still_sorts_after(self):
         got = plan_renames(["20261113000000100_a.sql"], ["20261116000000000_future.sql"], NOW, jitter=lambda: 61)
         self.assertEqual(got, {"20261113000000100_a.sql": "20261116000101100_a.sql"})

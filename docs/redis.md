@@ -129,6 +129,24 @@ caches included, without a binding. Keep data that one app must not see from
 another in a separate account, or put the apps in projects and bind only the
 apps that need each cache.
 
+### Environments
+
+A binding serves one environment of the app's project. Without
+`--environment` it is production's; to give staging its own cache:
+
+```bash
+gregale redis create sessions-staging
+gregale redis bind sessions-staging --app web --environment staging
+```
+
+The variable is set in that environment only, and only that environment's
+deployments may connect: a staging deployment that still has production's
+URL is refused (`environment_denied`). Copying an environment does not copy
+its cache URLs (the copy lists them under `cache_variables_removed`), so a
+new environment has no cache until you bind one. Deleting an environment
+removes its bindings; the caches themselves stay until `gregale redis delete`.
+`gregale project get` lists the caches bound to the project's apps.
+
 ## Run a command from your machine
 
 ```bash
@@ -147,7 +165,53 @@ redeploy.
 
 It sends one command per call and waits for one reply, so commands that stream
 (`SUBSCRIBE`, `MONITOR`) are refused. Put `--` before a command whose first
-word starts with a dash.
+word starts with a dash. An error reply (`WRONGTYPE …`) prints as the error and
+exits 1; `--json` prints the reply, error and exit code as one object.
+
+Each command runs as an app task, so `gregale app tasks` lists it. A key
+without `deploy:write` (an `apps:read` key, say) sees only the command's name
+there, not its arguments or reply.
+
+### Open an interactive client
+
+```bash
+gregale redis connect sessions
+gregale redis connect sessions --read-only --env staging
+gregale redis connect sessions --proxy --port 6380
+```
+
+`gregale redis connect` opens a session VM of an app bound to the cache, relays
+a local port to the cache through it, and runs `valkey-cli` or `redis-cli`
+against that port. Without either installed it opens its own prompt, with
+redis-cli's quoting, line editing and history, and replies printed the same
+way; `quit` or Ctrl-D leaves. Arguments after `--` go to the client (the prompt
+sends them as one command and exits). `--proxy` only keeps the tunnel open, for
+a GUI or another client: connect to the printed host and port. There is no
+password to copy: the cache admits the bound app's session VM.
+
+The session uses the binding for production, or for the environment named
+with `--environment`, and the first app bound there unless `--app` names
+another. A deleted app's binding is skipped. A cache with no binding there
+is refused with a `redis bind` hint.
+
+With `--read-only`, and always for a key without `deploy:write` (an
+`apps:read` key, say), the session may send read commands only: `GET`,
+`SCAN`, `HGETALL`, `XRANGE`, `SUBSCRIBE` and the like. Scripts are not
+allowed, not even `EVAL_RO`. Every other command answers `NOPERM this
+session is read-only`. The cache proxy enforces this, so no client can write
+through a read-only session. Read-only sessions are rolling out: where they
+are not on yet, `--read-only` answers `redis_read_only_unavailable` and a
+session needs a key with `deploy:write`.
+
+The session VM is a task of the bound app: `gregale app tasks` lists it, it
+counts toward the plan's app-task sessions and is billed like the app's other
+tasks, and it needs interactive sessions (as `gregale app exec -it` does).
+Opening the tunnel does not wake a parked cache; the first command sent to it
+does, and an idle session lets the cache park like any idle client.
+
+Agents connected over MCP can ask for a cache with `gregale_plan_redis`:
+the review names the cache it creates or reuses and the variable it sets,
+and `gregale_apply_provision` creates and binds it.
 
 ## Docker Compose
 
@@ -161,11 +225,27 @@ value; for a service that already had its key set before caches granted calls,
 run `gregale redis bind` once to let it connect. The deploy plan shows each cache it will
 create, or why it will not.
 
+The cache takes its size from the service's `--maxmemory` (for example
+`command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lfu`),
+or else its `mem_limit` or `deploy.resources.limits.memory`, rounded up to
+32 MB and held to the plan's largest cache; `--maxmemory-policy` sets its
+eviction policy. A non-production environment gets its own cache,
+`<project>-<environment>-<service>`. `gregale project export` writes each
+bound cache back as a `valkey` service with its size and policy.
+
 ## Scale to zero
 
 An idle cache parks. Its memory is saved with it, so keys are still there when
 it wakes. The next connection wakes it, and the first command waits for the
 wake.
+
+Idle means no commands that read or write data. An app's open connection
+pool does not keep the cache up: its connections stay open while the cache
+parks, `PING` and other housekeeping are answered without waking it, and the
+next data command wakes it. A connection with a pub/sub subscription,
+client-side tracking or an open `MULTI` or `WATCH` does keep the cache up for
+as long as it stays open. `gregale app park NAME` parks it now, with its data, instead of waiting
+for the idle timeout.
 
 ## What is kept
 
@@ -258,7 +338,9 @@ the memory metric reads only the new cache, so the alert clears at once.
   and name the `gregale redis` command to use: `resize` to change its size,
   `update` to move it to the current Valkey release, `restart` to restart it
   with its data, `delete` to delete it. Reads such as `gregale logs` and
-  `gregale app instances` work.
+  `gregale app instances` work, and so does `gregale app park`. A cache has
+  no public address, so it takes no custom domain; `gregale domain delete`
+  still removes one attached before that refusal.
 
 ## Delete a cache
 

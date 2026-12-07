@@ -14,6 +14,7 @@ import type { SecretRuntimeReloadObservation } from './SecretRuntimeReloadObserv
  *
  */
 export type ScopedAppSecretResponse = {
+  value_changed_at?: string;
   scope: string;
   key: string;
   /**

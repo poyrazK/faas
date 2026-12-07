@@ -10,6 +10,47 @@ SELECT pg_try_advisory_xact_lock(711901248674)::boolean;
 -- name: GetCacheDeployPlan :one
 SELECT * FROM response_cache_deploy_plans WHERE app_id = sqlc.arg(app_id)::uuid;
 
+-- name: ListCacheSavedChecks :many
+SELECT * FROM response_cache_saved_checks
+WHERE app_id = sqlc.arg(app_id)::uuid
+ORDER BY created_at, id;
+
+-- name: GetCacheSavedCheck :one
+SELECT * FROM response_cache_saved_checks
+WHERE app_id = sqlc.arg(app_id)::uuid AND id = sqlc.arg(check_id)::uuid;
+
+-- name: FindCacheSavedCheckForUpdate :one
+SELECT * FROM response_cache_saved_checks
+WHERE app_id = sqlc.arg(app_id)::uuid AND rule_id = sqlc.arg(rule_id)::uuid
+  AND host = sqlc.arg(host)::text AND path = sqlc.arg(path)::text
+ORDER BY created_at, id
+LIMIT 1
+FOR UPDATE;
+
+-- name: InsertCacheSavedCheck :one
+INSERT INTO response_cache_saved_checks (app_id, rule_id, host, path, expected_content_version)
+VALUES (sqlc.arg(app_id)::uuid, sqlc.arg(rule_id)::uuid, sqlc.arg(host)::text, sqlc.arg(path)::text,
+        sqlc.arg(expected_content_version)::text)
+RETURNING *;
+
+-- name: SetCacheSavedCheckVersion :one
+UPDATE response_cache_saved_checks
+SET expected_content_version = sqlc.arg(expected_content_version)::text
+WHERE app_id = sqlc.arg(app_id)::uuid AND id = sqlc.arg(check_id)::uuid
+RETURNING *;
+
+-- name: RecordCacheSavedCheckRun :one
+UPDATE response_cache_saved_checks
+SET last_run = CASE WHEN checked_at IS NULL OR checked_at <= sqlc.arg(checked_at)::timestamptz
+                   THEN sqlc.arg(last_run)::jsonb ELSE last_run END,
+    checked_at = GREATEST(checked_at, sqlc.arg(checked_at)::timestamptz)
+WHERE app_id = sqlc.arg(app_id)::uuid AND id = sqlc.arg(check_id)::uuid
+RETURNING *;
+
+-- name: DeleteCacheSavedCheck :execrows
+DELETE FROM response_cache_saved_checks
+WHERE app_id = sqlc.arg(app_id)::uuid AND id = sqlc.arg(check_id)::uuid;
+
 -- name: SetCacheDeployPlan :one
 INSERT INTO response_cache_deploy_plans (app_id, host, routes, allow_wake, retain_previous, notification_channel_ids, canary_preparation_policy, refill_after_wake, wake_refill_enabled_at)
 VALUES (sqlc.arg(app_id)::uuid, sqlc.arg(host)::text, sqlc.arg(routes)::jsonb,

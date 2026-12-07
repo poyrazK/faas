@@ -16,6 +16,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	canarycatalog "github.com/onebox-faas/faas/pkg/api/canary"
 	"github.com/onebox-faas/faas/pkg/apid/release"
+	"github.com/onebox-faas/faas/pkg/apid/releaseevents"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -111,10 +112,20 @@ func (s *server) advanceCanaryWithLeasePolicy(w http.ResponseWriter, r *http.Req
 	if !requireWorkerLease {
 		audit.Actor = "account:" + acct.ID
 	}
+	// An idle app's later stages advance without their dwell: the worker's
+	// record must itself show the app idle since before the rollout began
+	// (ADR-1321 amendment 1), and APID checks it rather than trusting a flag.
+	idleSkip := requireWorkerLease && d.RolloutStartedAt != nil &&
+		api.IdleAppRolloutDecision(req.Decision, req.ExpectedStep, *d.RolloutStartedAt)
 	var gateDecision api.RouteGateDecision
 	var healthDecision api.RouteHealthDecision
 	var updated state.Deployment
 	var auditID int64
+	var eventLoss *api.EventLossPromotionReport
+	if profileIntent == 100 && state.IsProductionScope(d.Scope) {
+		ctx, report := state.WithStoredEventLossPromotion(r.Context(), acct.ID, d.ID)
+		r, eventLoss = r.WithContext(ctx), report
+	}
 	var cacheCutover api.CanaryCachePreparation
 	gateProblem, err := s.withBindingReleaseTraffic(r, acct, app, d, profileIntent, func(ctx context.Context) error {
 		var writeErr error
@@ -122,7 +133,7 @@ func (s *server) advanceCanaryWithLeasePolicy(w http.ResponseWriter, r *http.Req
 			ExpectedStep: req.ExpectedStep, TrafficPercent: next.Percent,
 			ProfileGateDecision: &profileDecision, ProfileGateOverride: req.ProfileGateOverride, ProfileGateRollback: profileIntent == 0,
 			RequireSafeReleaseLease:   requireWorkerLease,
-			RequireCanaryStageElapsed: requireWorkerLease,
+			RequireCanaryStageElapsed: requireWorkerLease && !idleSkip,
 			CanaryStageDuration:       release.StageDwell(current, req.Decision),
 			Audit:                     audit,
 			RouteCheckFingerprint:     s.routeGateFingerprint,
@@ -137,6 +148,10 @@ func (s *server) advanceCanaryWithLeasePolicy(w http.ResponseWriter, r *http.Req
 	})
 	if gateProblem != nil {
 		api.WriteProblem(w, gateProblem)
+		return
+	}
+	if problem := releaseevents.LossPromotionProblem(err, eventLoss); problem != nil {
+		api.WriteProblem(w, problem)
 		return
 	}
 	if requireWorkerLease && err != nil {
@@ -173,6 +188,8 @@ func (s *server) advanceCanaryWithLeasePolicy(w http.ResponseWriter, r *http.Req
 	response := api.CanaryAdvanceResponse{
 		Deployment: s.deploymentResponse(r.Context(), updated, app), AuditID: int64ToAuditIDString(auditID), RouteGate: &gateDecision, RouteHealth: &healthDecision, ProfileGate: &profileDecision,
 	}
+	response.Deployment.EventLossPromotion = releaseevents.LossPromotionReceipt(eventLoss)
+	releaseevents.RecordLossPromotion(r.Context(), s.audit, acct, app, eventLoss)
 	if cacheCutover.CutoverAt != nil {
 		response.Deployment.CanaryCachePreparation = &cacheCutover
 	}

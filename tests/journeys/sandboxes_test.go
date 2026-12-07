@@ -55,6 +55,10 @@ type sandboxJourney struct {
 	id    string
 	token string // the session's data-plane token
 	label string
+	// top is the journey's top-level test. A key or session one story step
+	// creates and later steps use must be cleaned up when top ends, not when
+	// the creating step's subtest does.
+	top *testing.T
 }
 
 // sandboxView is GET /v1/sandboxes/{id}.
@@ -82,7 +86,7 @@ type sandboxExec struct {
 func TestSandboxes(t *testing.T) {
 	tg := needs(t, tierFull, true)
 	t.Parallel()
-	j := &sandboxJourney{tg: tg, label: tg.slug("sbx")}
+	j := &sandboxJourney{tg: tg, label: tg.slug("sbx"), top: t}
 	s := newStory(t)
 	if !s.step("create_session", j.create) {
 		return
@@ -104,17 +108,25 @@ func TestSandboxes(t *testing.T) {
 	// kept from idling out (SandboxIdleExpirySec) until close_session.
 	s.check("persistent_pause_resume_fork", j.keepingMainAlive(j.persistent))
 	s.check("implicit_resume", j.keepingMainAlive(j.implicitResume))
+	s.check("desktop_actions_and_live_view", j.keepingMainAlive(j.desktop))
 	s.step("close_session", j.close)
 }
 
 // create opens the journey's session, or skips where sessions are not
 // offered. The session is closed when the test ends, whatever happened.
 func (j *sandboxJourney) create(t *testing.T) {
-	j.key = j.tg.scopedKey(t, "sandbox", "deploy:write")
-	j.id = j.createSession(t, map[string]any{})
+	j.key, _ = j.tg.scopedKeyWithID(t, j.cleanupOwner(t), "sandbox", "deploy:write")
+	j.id = j.createSessionOwned(t, j.cleanupOwner(t), map[string]any{})
 }
 
+// createSession opens a session that is closed when t ends.
 func (j *sandboxJourney) createSession(t *testing.T, extra map[string]any) string {
+	t.Helper()
+	return j.createSessionOwned(t, t, extra)
+}
+
+// createSessionOwned opens a session that is closed when owner ends.
+func (j *sandboxJourney) createSessionOwned(t, owner *testing.T, extra map[string]any) string {
 	t.Helper()
 	body := map[string]any{"preset": "codex", "labels": map[string]string{"e2ej": j.label}}
 	for k, v := range extra {
@@ -133,8 +145,18 @@ func (j *sandboxJourney) createSession(t *testing.T, extra map[string]any) strin
 		t.Fatalf("create sandbox answered no id: %s", tail(string(res.body), 500))
 	}
 	id := v.ID
-	t.Cleanup(func() { j.tg.apiCall(http.MethodDelete, "/v1/sandboxes/"+id, nil, j.key) })
+	key := j.key
+	owner.Cleanup(func() { j.tg.apiCall(http.MethodDelete, "/v1/sandboxes/"+id, nil, key) })
 	return id
+}
+
+// cleanupOwner is the test whose end cleans up what t creates: the
+// journey's top-level test when set, so later story steps can still use it.
+func (j *sandboxJourney) cleanupOwner(t *testing.T) *testing.T {
+	if j.top != nil {
+		return j.top
+	}
+	return t
 }
 
 // skipUnavailable skips on the answers that mean sessions are not offered

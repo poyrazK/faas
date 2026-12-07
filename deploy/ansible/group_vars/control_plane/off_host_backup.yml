@@ -10,9 +10,13 @@ off_host_backup_remote: "offhostbox"
 off_host_backup_basebackup_path: "faas-pg-basebackup"
 off_host_backup_wal_path: "faas-pg-wal"
 
-# Basebackups and WAL are a full copy of the control-plane database. Make
-# the `offhostbox` remote an rclone `crypt` remote so they are encrypted
+# Basebackups and WAL are a full copy of the control-plane database. The
+# `offhostbox` remote is an rclone `crypt` remote, so they are encrypted
 # before they leave the host (docs/runbooks/PostgresBackup.md, "Encrypting
-# the off-host copy"). Once that remote is installed, set this to true: the
-# push and the WAL prune then refuse any remote that is not crypt.
-off_host_backup_require_encryption: false
+# the off-host copy"; installed on production-us 2026-12-05). With this on,
+# the push and the WAL prune refuse any remote that is not crypt, the
+# converge refuses a plaintext installed remote, and archive_command keeps
+# WAL local instead of uploading it in plaintext. A control plane that still
+# has a plaintext offhostbox installs the crypt remote (runbook steps 1-4)
+# before its next converge.
+off_host_backup_require_encryption: true

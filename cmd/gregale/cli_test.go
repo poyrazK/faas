@@ -789,8 +789,9 @@ func TestCmdDeploy_FailedStatusFrameRefreshesFailureReason(t *testing.T) {
 		t.Fatal(err)
 	}
 	previousStderr := os.Stderr
-	os.Stderr = w
-	defer func() { os.Stderr = previousStderr }()
+	previousOsStderr := osStderr
+	os.Stderr, osStderr = w, w
+	defer func() { os.Stderr, osStderr = previousStderr, previousOsStderr }()
 
 	t.Setenv("FAAS_API", srv.URL)
 	t.Setenv("FAAS_TOKEN", "fp_live_x")

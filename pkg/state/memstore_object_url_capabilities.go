@@ -72,6 +72,16 @@ func (m *MemStore) IssueObjectURLCredential(ctx context.Context, c ObjectS3Crede
 	if !ok || b.AccountID != c.AccountID || b.State != "ready" || c.URL.Request.Method == http.MethodPut && receipt.AppID != b.AppID {
 		return ObjectS3Credential{}, ObjectUploadCompletion{}, ErrNotFound
 	}
+	if c.URL.JobArtifact != nil {
+		if err := checkObjectStorageServingTimeline(m.acceptedObjectStorageTimeline, m.currentObjectStorageTimelineLocked()); err != nil {
+			return ObjectS3Credential{}, ObjectUploadCompletion{}, err
+		}
+		at := time.Now().UTC()
+		d := objectReadAdmission(m.objectUsageLocked(m.objectBillingSubjectLocked(b), at), b.ID, at, p)
+		if err := d.CheckJobArtifactDownload(c.URL.JobArtifact.SizeBytes, false); err != nil {
+			return ObjectS3Credential{}, ObjectUploadCompletion{}, err
+		}
+	}
 	if c.URL.Request.Method == http.MethodPut {
 		if _, fenced := m.objectWriteFences[b.ID]; fenced {
 			return ObjectS3Credential{}, ObjectUploadCompletion{}, ErrObjectBucketWriteFenced

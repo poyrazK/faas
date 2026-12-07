@@ -104,6 +104,9 @@ func parseSandboxManifest(data []byte) (sandboxManifest, error) {
 type sandboxServer struct {
 	workspace string
 	home      string
+	// workspaceArchiveExclude is the template's top-level runtime state
+	// directory, when the image declares one.
+	workspaceArchiveExclude string
 	// profileArea is sandboxBrowserProfileArea and recordingArea
 	// sandboxBrowserRecordingArea; tests move them.
 	profileArea   string
@@ -177,6 +180,8 @@ func (s *sandboxServer) handle(ctx context.Context, req sandboxproto.Request, ca
 		return s.setSessionEnv(req.Env), nil
 	case sandboxproto.OpForked:
 		return s.forked(req.ForkedFrom), nil
+	case sandboxproto.OpGrowWorkspace:
+		return growSandboxLayer(ctx, s.log, req.DeviceBytes)
 	case sandboxproto.OpCodeRun:
 		return s.codeRun(ctx, req, call)
 	case sandboxproto.OpCodeContext:

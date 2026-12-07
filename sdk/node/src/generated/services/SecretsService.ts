@@ -8,6 +8,8 @@ import type { AppSecretReferenceResponse } from '../models/AppSecretReferenceRes
 import type { AppSecretResponse } from '../models/AppSecretResponse.js';
 import type { AppSecretRevocationResponse } from '../models/AppSecretRevocationResponse.js';
 import type { ConfigRollbackResponse } from '../models/ConfigRollbackResponse.js';
+import type { CreateSecretGroupLinkRequest } from '../models/CreateSecretGroupLinkRequest.js';
+import type { CreateSecretGroupRequest } from '../models/CreateSecretGroupRequest.js';
 import type { EnvExecResponse } from '../models/EnvExecResponse.js';
 import type { ListSecretsForAccountResponse } from '../models/ListSecretsForAccountResponse.js';
 import type { PutAppSecretReferenceRequest } from '../models/PutAppSecretReferenceRequest.js';
@@ -18,6 +20,20 @@ import type { SecretEntryRequest } from '../models/SecretEntryRequest.js';
 import type { SecretEntryResponse } from '../models/SecretEntryResponse.js';
 import type { SecretEntryStatus } from '../models/SecretEntryStatus.js';
 import type { SecretEntryStatusRequest } from '../models/SecretEntryStatusRequest.js';
+import type { SecretGroup } from '../models/SecretGroup.js';
+import type { SecretGroupLink } from '../models/SecretGroupLink.js';
+import type { SecretGroupLinksResponse } from '../models/SecretGroupLinksResponse.js';
+import type { SecretGroupReachResponse } from '../models/SecretGroupReachResponse.js';
+import type { SecretGroupResponse } from '../models/SecretGroupResponse.js';
+import type { SecretGroupsResponse } from '../models/SecretGroupsResponse.js';
+import type { SecretGroupValueResponse } from '../models/SecretGroupValueResponse.js';
+import type { SecretGroupValueUndoResponse } from '../models/SecretGroupValueUndoResponse.js';
+import type { SecretGroupValueVersionsResponse } from '../models/SecretGroupValueVersionsResponse.js';
+import type { SecretRotationPoliciesResponse } from '../models/SecretRotationPoliciesResponse.js';
+import type { SecretRotationPolicy } from '../models/SecretRotationPolicy.js';
+import type { SecretRotationReportResponse } from '../models/SecretRotationReportResponse.js';
+import type { SetSecretGroupValueRequest } from '../models/SetSecretGroupValueRequest.js';
+import type { SetSecretRotationPolicyRequest } from '../models/SetSecretRotationPolicyRequest.js';
 import type { CancelablePromise } from '../core/CancelablePromise.js';
 import { OpenAPI } from '../core/OpenAPI.js';
 import { request as __request } from '../core/request.js';
@@ -709,6 +725,1650 @@ export class SecretsService {
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
         410: `code: upload_session_expired — the resumable-upload session has been swept by the reaper and cannot be appended to or committed. The CLI is expected to detect this on the first PATCH/COMMIT after expiry and mint a fresh session.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List your own secret groups.
+   * Names and key counts of your own secret groups. A group is a named set
+   * of sealed values shared across projects and apps.
+   *
+   * @returns SecretGroupsResponse The groups and the plan's group limit.
+   * @throws ApiError
+   */
+  public static listSecretGroups(): CancelablePromise<SecretGroupsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/secret-groups',
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Create an empty secret group.
+   * Creates an empty group; set its keys afterwards.
+   * @returns SecretGroup The new group.
+   * @throws ApiError
+   */
+  public static createSecretGroup({
+    requestBody,
+  }: {
+    requestBody: CreateSecretGroupRequest,
+  }): CancelablePromise<SecretGroup> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/secret-groups',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: plan_limit_secret_groups`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read a secret group and its keys.
+   * Metadata of the group and its keys; values are write-only and never returned.
+   * @returns SecretGroupResponse The group, its keys and the plan's per-group key limit.
+   * @throws ApiError
+   */
+  public static getSecretGroup({
+    name,
+  }: {
+    /**
+     * Name of the group to read or delete.
+     */
+    name: string,
+  }): CancelablePromise<SecretGroupResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/secret-groups/{name}',
+      path: {
+        'name': name,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Delete a secret group and its values.
+   * Deletes the group and every value it holds.
+   * @returns void
+   * @throws ApiError
+   */
+  public static deleteSecretGroup({
+    name,
+  }: {
+    /**
+     * Name of the group to read or delete.
+     */
+    name: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/secret-groups/{name}',
+      path: {
+        'name': name,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Set a key of a secret group.
+   * Seals the value for the fleet under the group's owner and creates the
+   * key or replaces its value. Platform identity keys are rejected.
+   *
+   * @returns SecretGroupValueResponse The stored group key's metadata.
+   * @throws ApiError
+   */
+  public static setSecretGroupValue({
+    name,
+    key,
+    requestBody,
+  }: {
+    /**
+     * Name of the group whose key is set or removed.
+     */
+    name: string,
+    /**
+     * Secret key. Must start with a letter; A-Z, 0-9, underscore.
+     */
+    key: string,
+    requestBody: SetSecretGroupValueRequest,
+  }): CancelablePromise<SecretGroupValueResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/secret-groups/{name}/values/{key}',
+      path: {
+        'name': name,
+        'key': key,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: plan_limit_secret_group_keys`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        413: `code: secret_value_too_large`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Remove a key from a secret group.
+   * Removes one key and its value from the group. The removed value is retained for undo unless `purge_history=true`.
+   * @returns void
+   * @throws ApiError
+   */
+  public static deleteSecretGroupValue({
+    name,
+    key,
+    purgeHistory = false,
+  }: {
+    /**
+     * Name of the group whose key is set or removed.
+     */
+    name: string,
+    /**
+     * Secret key. Must start with a letter; A-Z, 0-9, underscore.
+     */
+    key: string,
+    /**
+     * Also destroy every retained earlier value of the key, so undo can no longer restore it.
+     */
+    purgeHistory?: boolean,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/secret-groups/{name}/values/{key}',
+      path: {
+        'name': name,
+        'key': key,
+      },
+      query: {
+        'purge_history': purgeHistory,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Replace the value of an existing key of a secret group.
+   * Like PUT on the group key, but an unknown key is 404 instead of being created.
+   * @returns SecretGroupValueResponse The rotated group key's metadata, with its new version.
+   * @throws ApiError
+   */
+  public static rotateSecretGroupValue({
+    name,
+    key,
+    requestBody,
+  }: {
+    /**
+     * Name of the group whose key is rotated.
+     */
+    name: string,
+    /**
+     * Secret key. Must start with a letter; A-Z, 0-9, underscore.
+     */
+    key: string,
+    requestBody: SetSecretGroupValueRequest,
+  }): CancelablePromise<SecretGroupValueResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/secret-groups/{name}/values/{key}/rotate',
+      path: {
+        'name': name,
+        'key': key,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        413: `code: secret_value_too_large`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List an organization's secret groups.
+   * Names and key counts of an organization's secret groups. A group is a named set
+   * of sealed values shared across projects and apps.
+   *
+   * @returns SecretGroupsResponse The organization groups and the plan's group limit.
+   * @throws ApiError
+   */
+  public static listOrgSecretGroups({
+    organization,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+  }): CancelablePromise<SecretGroupsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/secret-groups',
+      path: {
+        'organization': organization,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Create an empty secret group of an organization.
+   * Creates an empty organization group; set its keys afterwards.
+   * @returns SecretGroup The new organization group.
+   * @throws ApiError
+   */
+  public static createOrgSecretGroup({
+    organization,
+    requestBody,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    requestBody: CreateSecretGroupRequest,
+  }): CancelablePromise<SecretGroup> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/secret-groups',
+      path: {
+        'organization': organization,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: plan_limit_secret_groups`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read a secret group of an organization and its keys.
+   * Metadata of the organization group and its keys; values are write-only and never returned.
+   * @returns SecretGroupResponse The organization group, its keys and the plan's per-group key limit.
+   * @throws ApiError
+   */
+  public static getOrgSecretGroup({
+    organization,
+    name,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Name of the organization group to read or delete.
+     */
+    name: string,
+  }): CancelablePromise<SecretGroupResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/secret-groups/{name}',
+      path: {
+        'organization': organization,
+        'name': name,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Delete a secret group of an organization and its values.
+   * Deletes the organization group and every value it holds.
+   * @returns void
+   * @throws ApiError
+   */
+  public static deleteOrgSecretGroup({
+    organization,
+    name,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Name of the organization group to read or delete.
+     */
+    name: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/orgs/{organization}/secret-groups/{name}',
+      path: {
+        'organization': organization,
+        'name': name,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Set a key of a secret group of an organization.
+   * Seals the value for the fleet under the organization group's owner and creates the
+   * key or replaces its value. Platform identity keys are rejected.
+   *
+   * @returns SecretGroupValueResponse The stored organization group key's metadata.
+   * @throws ApiError
+   */
+  public static setOrgSecretGroupValue({
+    organization,
+    name,
+    key,
+    requestBody,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Name of the organization group whose key is set or removed.
+     */
+    name: string,
+    /**
+     * Secret key. Must start with a letter; A-Z, 0-9, underscore.
+     */
+    key: string,
+    requestBody: SetSecretGroupValueRequest,
+  }): CancelablePromise<SecretGroupValueResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/orgs/{organization}/secret-groups/{name}/values/{key}',
+      path: {
+        'organization': organization,
+        'name': name,
+        'key': key,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: plan_limit_secret_group_keys`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        413: `code: secret_value_too_large`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Remove a key from a secret group of an organization.
+   * Removes one key and its value from the organization group.
+   * @returns void
+   * @throws ApiError
+   */
+  public static deleteOrgSecretGroupValue({
+    organization,
+    name,
+    key,
+    purgeHistory = false,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Name of the organization group whose key is set or removed.
+     */
+    name: string,
+    /**
+     * Secret key. Must start with a letter; A-Z, 0-9, underscore.
+     */
+    key: string,
+    /**
+     * Also destroy every retained earlier value of the organization group key, so undo can no longer restore it.
+     */
+    purgeHistory?: boolean,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/orgs/{organization}/secret-groups/{name}/values/{key}',
+      path: {
+        'organization': organization,
+        'name': name,
+        'key': key,
+      },
+      query: {
+        'purge_history': purgeHistory,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Replace the value of an existing key of a secret group of an organization.
+   * Like PUT on the organization group key, but an unknown key is 404 instead of being created.
+   * @returns SecretGroupValueResponse The rotated organization group key's metadata, with its new version.
+   * @throws ApiError
+   */
+  public static rotateOrgSecretGroupValue({
+    organization,
+    name,
+    key,
+    requestBody,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Name of the organization group whose key is rotated.
+     */
+    name: string,
+    /**
+     * Secret key. Must start with a letter; A-Z, 0-9, underscore.
+     */
+    key: string,
+    requestBody: SetSecretGroupValueRequest,
+  }): CancelablePromise<SecretGroupValueResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/secret-groups/{name}/values/{key}/rotate',
+      path: {
+        'organization': organization,
+        'name': name,
+        'key': key,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        413: `code: secret_value_too_large`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List where a secret group is linked.
+   * The project environments and app scopes that receive the group's keys.
+   * @returns SecretGroupLinksResponse The group's links and the per-group link limit.
+   * @throws ApiError
+   */
+  public static listSecretGroupLinks({
+    name,
+  }: {
+    /**
+     * Name of the group whose links are listed or added.
+     */
+    name: string,
+  }): CancelablePromise<SecretGroupLinksResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/secret-groups/{name}/links',
+      path: {
+        'name': name,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Link a secret group to a project environment or an app scope.
+   * Every service of the project environment, or the app in the scope,
+   * receives the group's keys from its next start. Environment links rank
+   * below the environment's own secrets, app links above them, and any
+   * variable or app secret wins. A key another group already gives the
+   * same target at the same level is refused with
+   * secret_group_key_conflict. Linking an existing link returns it.
+   *
+   * @returns SecretGroupLink The group was already linked there; the existing link.
+   * @throws ApiError
+   */
+  public static linkSecretGroup({
+    name,
+    requestBody,
+  }: {
+    /**
+     * Name of the group whose links are listed or added.
+     */
+    name: string,
+    requestBody: CreateSecretGroupLinkRequest,
+  }): CancelablePromise<SecretGroupLink> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/secret-groups/{name}/links',
+      path: {
+        'name': name,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: plan_limit_secret_group_links`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Remove one link of a secret group.
+   * The group's keys stop reaching that target from its next start.
+   * @returns void
+   * @throws ApiError
+   */
+  public static unlinkSecretGroup({
+    name,
+    link,
+  }: {
+    /**
+     * Name of the group to unlink.
+     */
+    name: string,
+    /**
+     * ID of the group link to remove.
+     */
+    link: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/secret-groups/{name}/links/{link}',
+      path: {
+        'name': name,
+        'link': link,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List where a secret group of an organization is linked.
+   * The project environments and app scopes that receive the organization group's keys.
+   * @returns SecretGroupLinksResponse The organization group's links and the per-group link limit.
+   * @throws ApiError
+   */
+  public static listOrgSecretGroupLinks({
+    organization,
+    name,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Name of the organization group whose links are listed or added.
+     */
+    name: string,
+  }): CancelablePromise<SecretGroupLinksResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/secret-groups/{name}/links',
+      path: {
+        'organization': organization,
+        'name': name,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Link a secret group of an organization to a project environment or an app scope.
+   * Every service of the project environment, or the app in the scope,
+   * receives the organization group's keys from its next start. Environment links rank
+   * below the environment's own secrets, app links above them, and any
+   * variable or app secret wins. A key another organization group already gives the
+   * same target at the same level is refused with
+   * secret_group_key_conflict. Linking an existing link returns it.
+   *
+   * @returns SecretGroupLink The organization group was already linked there; the existing link.
+   * @throws ApiError
+   */
+  public static linkOrgSecretGroup({
+    organization,
+    name,
+    requestBody,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Name of the organization group whose links are listed or added.
+     */
+    name: string,
+    requestBody: CreateSecretGroupLinkRequest,
+  }): CancelablePromise<SecretGroupLink> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/secret-groups/{name}/links',
+      path: {
+        'organization': organization,
+        'name': name,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: plan_limit_secret_group_links`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Remove one link of a secret group of an organization.
+   * The organization group's keys stop reaching that target from its next start.
+   * @returns void
+   * @throws ApiError
+   */
+  public static unlinkOrgSecretGroup({
+    organization,
+    name,
+    link,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Name of the organization group to unlink.
+     */
+    name: string,
+    /**
+     * ID of the organization group link to remove.
+     */
+    link: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/orgs/{organization}/secret-groups/{name}/links/{link}',
+      path: {
+        'organization': organization,
+        'name': name,
+        'link': link,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List the apps a secret group reaches.
+   * Every app and deployment scope that receives the group's keys, with how
+   * many of its instances have booted and how many booted before the
+   * group's latest value change, which keep an older value until they boot
+   * again.
+   *
+   * @returns SecretGroupReachResponse The app scopes the group reaches.
+   * @throws ApiError
+   */
+  public static getSecretGroupReach({
+    name,
+  }: {
+    /**
+     * Name of the group whose reach is listed.
+     */
+    name: string,
+  }): CancelablePromise<SecretGroupReachResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/secret-groups/{name}/reach',
+      path: {
+        'name': name,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List the apps a secret group of an organization reaches.
+   * Every app and deployment scope that receives the organization group's keys, with how
+   * many of its instances have booted and how many booted before the
+   * organization group's latest value change, which keep an older value until they boot
+   * again.
+   *
+   * @returns SecretGroupReachResponse The app scopes the organization group reaches.
+   * @throws ApiError
+   */
+  public static getOrgSecretGroupReach({
+    organization,
+    name,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Name of the organization group whose reach is listed.
+     */
+    name: string,
+  }): CancelablePromise<SecretGroupReachResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/secret-groups/{name}/reach',
+      path: {
+        'organization': organization,
+        'name': name,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List your own secret rotation policies.
+   * Rotation policies say how often a sealed key should get a new value: one
+   * key of an app scope, of a secret group or of a project environment, plus
+   * an owner default for every key without its own policy. Policies only
+   * report overdue keys; they never rotate or block anything.
+   *
+   * @returns SecretRotationPoliciesResponse The policies, the owner default's interval and the policy limit.
+   * @throws ApiError
+   */
+  public static listSecretRotationPolicies(): CancelablePromise<SecretRotationPoliciesResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/secret-rotation-policies',
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Create or replace a secret rotation policy.
+   * Names exactly one target: `default`, `app` (with an optional `scope`),
+   * `group`, or `project` and `environment`; every target but the default
+   * names a `key`.
+   *
+   * @returns SecretRotationPolicy The stored policy.
+   * @throws ApiError
+   */
+  public static setSecretRotationPolicy({
+    requestBody,
+  }: {
+    requestBody: SetSecretRotationPolicyRequest,
+  }): CancelablePromise<SecretRotationPolicy> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/secret-rotation-policies',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: secret_rotation_policy_limit`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Clear a secret rotation policy.
+   * The target is named in the query string as for a PUT body.
+   * @returns void
+   * @throws ApiError
+   */
+  public static deleteSecretRotationPolicy({
+    app,
+    scope,
+    group,
+    project,
+    environment,
+    _default,
+    key,
+  }: {
+    /**
+     * Slug of the app whose key the policy covers.
+     */
+    app?: string,
+    /**
+     * Deployment scope of the app key (default: default).
+     */
+    scope?: string,
+    /**
+     * Name of the secret group whose key the policy covers.
+     */
+    group?: string,
+    /**
+     * Slug of the project whose environment key the policy covers.
+     */
+    project?: string,
+    /**
+     * Slug of the project environment.
+     */
+    environment?: string,
+    /**
+     * Clear the owner default instead of one key's policy.
+     */
+    _default?: boolean,
+    /**
+     * Key whose policy to clear; absent for the owner default.
+     */
+    key?: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/secret-rotation-policies',
+      query: {
+        'app': app,
+        'scope': scope,
+        'group': group,
+        'project': project,
+        'environment': environment,
+        'default': _default,
+        'key': key,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List an organization's secret rotation policies.
+   * Same as the personal listing, for the organization's apps, groups and projects.
+   *
+   * @returns SecretRotationPoliciesResponse The organization policies, the organization owner default's interval and the policy limit.
+   * @throws ApiError
+   */
+  public static listOrgSecretRotationPolicies({
+    organization,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+  }): CancelablePromise<SecretRotationPoliciesResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/secret-rotation-policies',
+      path: {
+        'organization': organization,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Create or replace an organization secret rotation policy.
+   * Same as the personal PUT, for a target the organization owns.
+   *
+   * @returns SecretRotationPolicy The stored organization policy.
+   * @throws ApiError
+   */
+  public static setOrgSecretRotationPolicy({
+    organization,
+    requestBody,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    requestBody: SetSecretRotationPolicyRequest,
+  }): CancelablePromise<SecretRotationPolicy> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/orgs/{organization}/secret-rotation-policies',
+      path: {
+        'organization': organization,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: secret_rotation_policy_limit`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Clear an organization secret rotation policy.
+   * Same as the personal DELETE, for a target the organization owns.
+   * @returns void
+   * @throws ApiError
+   */
+  public static deleteOrgSecretRotationPolicy({
+    organization,
+    app,
+    scope,
+    group,
+    project,
+    environment,
+    _default,
+    key,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Slug of the organization app.
+     */
+    app?: string,
+    /**
+     * Deployment scope of the organization app key.
+     */
+    scope?: string,
+    /**
+     * Name of the organization secret group.
+     */
+    group?: string,
+    /**
+     * Slug of the organization project.
+     */
+    project?: string,
+    /**
+     * Slug of the organization project environment.
+     */
+    environment?: string,
+    /**
+     * Clear the organization default.
+     */
+    _default?: boolean,
+    /**
+     * Key whose organization policy to clear.
+     */
+    key?: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/orgs/{organization}/secret-rotation-policies',
+      path: {
+        'organization': organization,
+      },
+      query: {
+        'app': app,
+        'scope': scope,
+        'group': group,
+        'project': project,
+        'environment': environment,
+        'default': _default,
+        'key': key,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Report your own keys that have a rotation policy.
+   * Every sealed key covered by a rotation policy (its own or the owner
+   * default): app secrets, secret-group values and project environment
+   * secrets, with when the value last changed, when it is due and whether
+   * it is ok, due soon or overdue. Most overdue first. Never a value.
+   *
+   * @returns SecretRotationReportResponse The keys with a policy and the overdue and due-soon counts.
+   * @throws ApiError
+   */
+  public static getSecretRotationReport({
+    status,
+  }: {
+    /**
+     * Only keys with this status.
+     */
+    status?: 'ok' | 'due_soon' | 'overdue',
+  }): CancelablePromise<SecretRotationReportResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/secrets/rotation',
+      query: {
+        'status': status,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Report an organization's keys that have a rotation policy.
+   * Same as the personal report, for the keys the organization owns.
+   * @returns SecretRotationReportResponse The organization keys with a policy and their counts.
+   * @throws ApiError
+   */
+  public static getOrgSecretRotationReport({
+    organization,
+    status,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Only organization keys with this status.
+     */
+    status?: 'ok' | 'due_soon' | 'overdue',
+  }): CancelablePromise<SecretRotationReportResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/secrets/rotation',
+      path: {
+        'organization': organization,
+      },
+      query: {
+        'status': status,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Report the keys with a rotation policy that an app reads.
+   * The keys with a policy that the app reads in a deployment scope: its
+   * own secrets, values of secret groups linked to it or to its project
+   * environment, and that environment's secrets. `gregale deploy` warns
+   * with it; nothing is blocked.
+   *
+   * @returns SecretRotationReportResponse The app's keys with a policy and their counts.
+   * @throws ApiError
+   */
+  public static getAppSecretRotationReport({
+    slug,
+    scope,
+  }: {
+    /**
+     * Slug of the app whose keys to report.
+     */
+    slug: string,
+    /**
+     * Deployment scope (default: default).
+     */
+    scope?: string,
+  }): CancelablePromise<SecretRotationReportResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/secrets/rotation',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'scope': scope,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Create or replace the rotation policy of one app key.
+   * The app route resolves an organization app through the app's own
+   * access check, so any member who may manage the app's secrets sets its
+   * policies without naming the organization. Only `every_days` is read
+   * from the body; the path and `scope` name the target.
+   *
+   * @returns SecretRotationPolicy The app key's stored policy.
+   * @throws ApiError
+   */
+  public static setAppSecretRotationPolicy({
+    slug,
+    key,
+    requestBody,
+    scope,
+  }: {
+    /**
+     * Slug of the app that reads the key.
+     */
+    slug: string,
+    /**
+     * Key the policy covers.
+     */
+    key: string,
+    requestBody: SetSecretRotationPolicyRequest,
+    /**
+     * Deployment scope of the key (default: default).
+     */
+    scope?: string,
+  }): CancelablePromise<SecretRotationPolicy> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/secrets/{key}/rotation',
+      path: {
+        'slug': slug,
+        'key': key,
+      },
+      query: {
+        'scope': scope,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: secret_rotation_policy_limit`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Clear the rotation policy of one app key.
+   * Clears the policy the key's own PUT set. The key falls back to the
+   * owner default, if one is set. Works on an app in its delete grace
+   * period, so a policy it left behind can be removed.
+   *
+   * @returns void
+   * @throws ApiError
+   */
+  public static deleteAppSecretRotationPolicy({
+    slug,
+    key,
+    scope,
+  }: {
+    /**
+     * Slug of the app that reads the key.
+     */
+    slug: string,
+    /**
+     * Key the policy covers.
+     */
+    key: string,
+    /**
+     * Deployment scope of the key (default: default).
+     */
+    scope?: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/secrets/{key}/rotation',
+      path: {
+        'slug': slug,
+        'key': key,
+      },
+      query: {
+        'scope': scope,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List the retained earlier values of a key of a secret group.
+   * The key's current metadata and its earlier values, newest first:
+   * metadata only, never a value. Earlier values are kept for 30 days, at
+   * most 10 per key; unsetting the key with `purge_history=true` or
+   * deleting the group destroys them.
+   *
+   * @returns SecretGroupValueVersionsResponse The key's current metadata and retained earlier values.
+   * @throws ApiError
+   */
+  public static listSecretGroupValueVersions({
+    name,
+    key,
+  }: {
+    /**
+     * Name of the group whose key history is listed.
+     */
+    name: string,
+    /**
+     * Secret key. Must start with a letter; A-Z, 0-9, underscore.
+     */
+    key: string,
+  }): CancelablePromise<SecretGroupValueVersionsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/secret-groups/{name}/values/{key}/versions',
+      path: {
+        'name': name,
+        'key': key,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Restore the previous value of a key of a secret group.
+   * Copies back the newest retained value that differs from the current
+   * one (or, for an unset key, the value it had), so every app the group
+   * reaches reads it at its next boot. The replaced value is retained in
+   * turn, so undoing again swaps back: undo toggles between the last two values. 404
+   * `secret_version_not_retained` when nothing earlier is retained.
+   *
+   * @returns SecretGroupValueUndoResponse The key's metadata after the restore, and the version restored.
+   * @throws ApiError
+   */
+  public static undoSecretGroupValue({
+    name,
+    key,
+  }: {
+    /**
+     * Name of the group whose key is restored.
+     */
+    name: string,
+    /**
+     * Secret key. Must start with a letter; A-Z, 0-9, underscore.
+     */
+    key: string,
+  }): CancelablePromise<SecretGroupValueUndoResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/secret-groups/{name}/values/{key}/undo',
+      path: {
+        'name': name,
+        'key': key,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: plan_limit_secret_group_keys`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List the retained earlier values of a key of a secret group of an organization.
+   * The organization group key's current metadata and its earlier values, newest first:
+   * metadata only, never a value. Earlier values are kept for 30 days, at
+   * most 10 per key; unsetting the key with `purge_history=true` or
+   * deleting the group destroys them.
+   *
+   * @returns SecretGroupValueVersionsResponse The organization group key's current metadata and retained earlier values.
+   * @throws ApiError
+   */
+  public static listOrgSecretGroupValueVersions({
+    organization,
+    name,
+    key,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Name of the organization group whose key history is listed.
+     */
+    name: string,
+    /**
+     * Secret key. Must start with a letter; A-Z, 0-9, underscore.
+     */
+    key: string,
+  }): CancelablePromise<SecretGroupValueVersionsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/secret-groups/{name}/values/{key}/versions',
+      path: {
+        'organization': organization,
+        'name': name,
+        'key': key,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Restore the previous value of a key of a secret group of an organization.
+   * For an organization group, copies back the newest retained value that differs from the current
+   * one (or, for an unset key, the value it had), so every app the group
+   * reaches reads it at its next boot. The replaced value is retained in
+   * turn, so undoing again swaps back: undo toggles between the last two values. 404
+   * `secret_version_not_retained` when nothing earlier is retained.
+   *
+   * @returns SecretGroupValueUndoResponse The organization group key's metadata after the restore, and the version restored.
+   * @throws ApiError
+   */
+  public static undoOrgSecretGroupValue({
+    organization,
+    name,
+    key,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Name of the organization group whose key is restored.
+     */
+    name: string,
+    /**
+     * Secret key. Must start with a letter; A-Z, 0-9, underscore.
+     */
+    key: string,
+  }): CancelablePromise<SecretGroupValueUndoResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/secret-groups/{name}/values/{key}/undo',
+      path: {
+        'organization': organization,
+        'name': name,
+        'key': key,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: plan_limit_secret_group_keys`,
+        404: `code: not_found`,
+        409: `code: conflict`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
