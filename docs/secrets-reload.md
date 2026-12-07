@@ -1,11 +1,9 @@
 # Reload secrets without a restart
 
-Reference for apps that apply a changed secret inside a running process. The
-[secrets guide](secrets.md) covers setting, rotating and delivering secrets;
-most apps never need this page.
-
-This section is for apps that swap credentials inside a running process, such
-as a database pool that adopts a rotated password. Without the reload label
+This page is for apps that swap credentials inside a running process, such as
+a database pool that adopts a rotated password; most apps never need it. The
+[secrets guide](secrets.md) covers setting, rotating and delivering secrets.
+Without the reload label
 (`com.gregale.secret-reload-signal`), snapshots and restores still deliver
 current secrets (see
 [Snapshots and secrets](secrets.md#snapshots-and-secrets)), and a change reaches running

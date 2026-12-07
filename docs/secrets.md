@@ -91,7 +91,7 @@ import runs the provider's own CLI with your login, so sign in there first
    gregale env list --app api
    ```
 
-   The key shows `delivered` and an age of zero days. A
+   The key shows `delivered` and `rotated today`. A
    [config guard](env.md#config-guard) watches the first traffic after the
    change and reports a regression.
 
@@ -99,7 +99,7 @@ import runs the provider's own CLI with your login, so sign in there first
 
    ```bash
    gregale env rotate --undo STRIPE_SECRET_KEY --app api
-   gregale app restart api
+   gregale app restart api --fresh
    ```
 
    Earlier values stay sealed for 30 days (at most 10 per key). After a leak,
@@ -170,12 +170,16 @@ gregale env audit --fail-on-stale
 ```
 
 `env check` compares the key names listed in `.gregale/required-secrets.json`
-(found at the project root) or passed with `--required KEY` against the keys
-set, and fails on a missing or undelivered one
-([required configuration](cli-secrets.md#check-required-secret-configuration));
-`env audit --fail-on-stale` exits non-zero when any key is past its
-[rotation](#rotation) interval. Give the CI token only `secrets:write` plus the
-scopes it needs to deploy, and pass values on stdin.
+(found at the project root) or passed with `--required KEY` against the app's
+own sealed secrets in that one scope, and fails on a missing or undelivered one
+([required configuration](cli-secrets.md#check-required-secret-configuration)).
+A key the app gets from a secret group, its project environment or a plain
+variable is reported missing, so list only keys sealed on the app itself.
+`env audit --fail-on-stale` covers every app on the account and exits non-zero
+when any key is past its [rotation](#rotation) interval; run it as a separate
+scheduled job so one stale key elsewhere does not block every build. Give the
+CI token `secrets:write` and `apps:read` (which `env check` and `env audit`
+need) plus the scopes it needs to deploy, and pass values on stdin.
 
 ## Where a key's value comes from
 
@@ -190,7 +194,8 @@ wins. From lowest to highest:
 5. secret groups linked to the app;
 6. the app's own plain variables, sealed secrets and secret references. A
    deployment scope other than `default` also inherits the app's
-   default-scope plain variables, under its own keys.
+   default-scope plain variables, under its own keys;
+7. platform identity variables, which an app cannot override.
 
 A key holds one kind per scope, plain or sealed: setting it as the other kind
 replaces it. Deployments that list their secrets explicitly (`env_secrets`)
@@ -218,7 +223,7 @@ value. The replaced value stays sealed for 30 days, so
 [config history](env.md#config-history).
 
 Use stdin or an environment variable when setting a value in automation, and
-grant CI only `secrets:write` plus the scopes it needs to deploy.
+grant CI only `secrets:write`, `apps:read` and the scopes it needs to deploy.
 
 ## When a change reaches the app
 
