@@ -4,7 +4,7 @@
 -- +goose StatementBegin
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE pr_preview_reused_releases (
+CREATE TABLE IF NOT EXISTS pr_preview_reused_releases (
     deployment_id uuid NOT NULL REFERENCES deployments(id) ON DELETE CASCADE,
     pr_head_sha text NOT NULL,
     PRIMARY KEY (deployment_id, pr_head_sha)
