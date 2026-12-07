@@ -563,6 +563,12 @@ func (e *Engine) drainServiceDeploymentInstances(ctx context.Context, deployment
 // edge stopped→parked", and the instances lingered until the idle timeout).
 // The reaper repeats this drain for superseded deployments that still have
 // live instances, so a lost or failed notification is repaired.
+//
+// preserveSnapshot is ignored for a managed cache's deployment: its VMs are
+// always stopped, running and frozen alike, never parked or captured
+// (ADR-20261116192126 amendment 9). Both callers drain a superseded or ended
+// deployment, whose data a newer VM holds or nobody needs; a caller that must
+// keep a cache's memory has to park it instead.
 func (e *Engine) drainDeploymentInstances(ctx context.Context, deploymentID string, preserveSnapshot bool) {
 	if e == nil || e.store == nil || deploymentID == "" {
 		return
@@ -583,6 +589,14 @@ func (e *Engine) drainDeploymentInstances(ctx context.Context, deploymentID stri
 	}
 	if !e.ownsApp(app) {
 		return
+	}
+	if runsManagedValkey(dep) {
+		// A replaced cache VM is stopped, not parked: the VM that replaced
+		// it holds the data, a park would capture an older copy (retired
+		// again by ADR-20261116192126 amendment 7), and a cache's pooled
+		// clients keep canceling the park, which left the old VM answering
+		// stale reads until the reaper (amendment 9).
+		preserveSnapshot = false
 	}
 	instances, err := e.liveInstancesForApp(ctx, dep.AppID)
 	if err != nil {

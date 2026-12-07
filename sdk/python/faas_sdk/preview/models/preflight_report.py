@@ -31,7 +31,12 @@ class PreflightReport:
     """The commit the verdict was computed from."""
     verdict: PreflightVerdict
     """The assessed result for one source tree: a headline level, the findings
-    behind it, and the run contract that was inferred.
+    behind it, and the run contract that was inferred. A repository that
+    declares several services (Compose, a Procfile, workspace apps) or
+    keeps its one service below the root is answered per service:
+    `services` carries each one's verdict, `level` is the worst of them,
+    `findings` holds only repository-wide observations, and `profile`
+    still describes the repository root.
     """
     plan_budgets: list[PreflightPlanBudget]
     checked_at: datetime.datetime
