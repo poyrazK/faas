@@ -159,6 +159,7 @@
     {"path": "scale-to-zero", "source": "docs/cold-wake.md"},
     {"path": "scaling-policy", "source": "docs/scaling-policy.md"},
     {"path": "secrets", "source": "docs/secrets.md"},
+    {"path": "secrets-reload", "source": "docs/secrets-reload.md"},
     {"path": "security", "source": "docs/security.md"},
     {"path": "sdks", "source": "docs/sdks.md"},
     {"path": "service-map", "source": "docs/service-map.md", "unpublished": "internal capability; not a customer feature"},

@@ -148,16 +148,18 @@ Keep live and test credentials in separate groups (`stripe-live`,
 
 ### Local dev and CI
 
-Run a command locally with a non-production environment's variables, sealed
-values included, without writing a `.env` file:
+Run a command locally with a non-production app environment's variables and
+sealed values, without writing a `.env` file:
 
 ```bash
 gregale env exec --env development -- npm run dev
 ```
 
 Production and protected environments are refused, and every run asks for an
-authenticator code and is recorded; see
-[Run locally with an environment](env.md#run-locally-with-an-environment).
+authenticator code and is recorded. It opens the app's own sealed values in
+that environment, not a project environment's shared secrets, secret-group
+values or default-scope sealed values; set those yourself if the command needs
+them. See [Run locally with an environment](env.md#run-locally-with-an-environment).
 
 In CI, fail the build when a required key is missing or a key is overdue for
 rotation:
@@ -180,11 +182,15 @@ scopes it needs to deploy, and pass values on stdin.
 When the same key is set in more than one place, the one closest to the app
 wins. From lowest to highest:
 
-1. the project environment's configuration document;
-2. secret groups linked to the project environment;
-3. the project environment's own shared secrets;
-4. secret groups linked to the app;
-5. the app's own plain variables, sealed secrets and secret references.
+1. the image's own environment (`ENV`) and the deployment manifest's
+   environment;
+2. the project environment's configuration document;
+3. secret groups linked to the project environment;
+4. the project environment's own shared secrets;
+5. secret groups linked to the app;
+6. the app's own plain variables, sealed secrets and secret references. A
+   deployment scope other than `default` also inherits the app's
+   default-scope plain variables, under its own keys.
 
 A key holds one kind per scope, plain or sealed: setting it as the other kind
 replaces it. Deployments that list their secrets explicitly (`env_secrets`)
