@@ -1135,6 +1135,22 @@ func scanDockerfileForStatefulShape(b []byte) (reason string, datastore bool) {
 	return "", false
 }
 
+// inlineDockerfileProblem applies the accept-time Dockerfile checks to a
+// Compose build.dockerfile_inline (ADR-20261207190000), which no scan of the
+// source reads.
+func inlineDockerfileProblem(options *api.DockerfileBuildOptions) *api.Problem {
+	inline := options.InlineDockerfile()
+	if inline == "" {
+		return nil
+	}
+	if reason, datastore := scanDockerfileForStatefulShape([]byte(inline)); datastore {
+		return api.ErrStatelessDatastore("dockerfile", reason)
+	} else if reason != "" {
+		return api.ErrStatelessOnlyViolation("dockerfile", reason)
+	}
+	return nil
+}
+
 // truthyFlagLiterals are the string values the multipart dockerfile
 // checkbox accepts as "yes". Centralised so goconst doesn't flag
 // repeated literals across the file (and so a future "off"/"no"

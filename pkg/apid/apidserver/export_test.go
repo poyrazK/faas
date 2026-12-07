@@ -2884,3 +2884,6 @@ var OverriddenEnvKeyProblem = overriddenEnvKeyProblem
 
 // Redis exec task redaction for read-only keys (prod hunt 2026-12-05).
 var RedactRedisTaskForReader = redactRedisTaskForReader
+
+// InlineDockerfileProblem exposes the inline Dockerfile accept check (ADR-20261207190000).
+var InlineDockerfileProblem = inlineDockerfileProblem

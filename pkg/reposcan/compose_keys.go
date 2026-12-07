@@ -71,11 +71,6 @@ var composeServiceKeyReasons = map[string]string{
 	"platform":        "services run on linux/amd64",
 }
 
-// composeBuildKeyReasons covers build: keys beyond context, dockerfile, args,
-// target, secrets and ssh.
-var composeBuildKeyReasons = map[string]string{
-	"dockerfile_inline": "inline Dockerfiles are not supported; commit the Dockerfile and point build.dockerfile at it",
-}
 
 // composeServiceKeyWarnings reports the keys of one service that the scan
 // does not apply. raw is the service's decoded mapping after include and
@@ -97,12 +92,10 @@ func composeServiceKeyWarnings(raw map[string]any) []string {
 	if build, ok := raw["build"].(map[string]any); ok {
 		for _, key := range slices.Sorted(maps.Keys(build)) {
 			switch {
-			case key == "context" || key == "dockerfile" || key == "args" || key == "target" || key == "secrets" || key == "ssh" || strings.HasPrefix(key, "x-"):
+			case key == "context" || key == "dockerfile" || key == "args" || key == "target" || key == "secrets" || key == "ssh" || key == "dockerfile_inline" || strings.HasPrefix(key, "x-"):
 				continue
-			case composeBuildKeyReasons[key] != "":
-				warnings = append(warnings, fmt.Sprintf("build.%s ignored: %s", key, composeBuildKeyReasons[key]))
 			default:
-				warnings = append(warnings, fmt.Sprintf("build.%s ignored: the builder uses only build.context, build.dockerfile, build.args, build.target, build.secrets and build.ssh", key))
+				warnings = append(warnings, fmt.Sprintf("build.%s ignored: the builder uses only build.context, build.dockerfile, build.dockerfile_inline, build.args, build.target, build.secrets and build.ssh", key))
 			}
 		}
 	}

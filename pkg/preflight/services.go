@@ -86,6 +86,9 @@ func assessWorkload(fsys fs.FS, w reposcan.Workload, compose []Finding) Service 
 	if dockerfile != "" {
 		service.Findings = append(service.Findings, scanDockerfile(fsys, dockerfile)...)
 	}
+	if inline := w.DockerfileBuild.InlineDockerfile(); inline != "" {
+		service.Findings = append(service.Findings, scanDockerfileBody(inline, w.Source+" (build.dockerfile_inline)")...)
+	}
 	service.Findings = append(service.Findings, compose...)
 	for _, f := range service.Findings {
 		service.Level = worst(service.Level, f.Level)
@@ -121,6 +124,13 @@ func serviceNodeEntryFinding(fsys fs.FS, dir string, profile frameworkprofile.Pr
 // path ("" for none), both repository-relative.
 func buildProfile(fsys fs.FS, w reposcan.Workload) (frameworkprofile.Profile, string, string) {
 	root := cleanDir(w.RootDir)
+	if w.DockerfileBuild.InlineDockerfile() != "" {
+		// An inline Dockerfile builds with Docker whatever the directory
+		// holds (ADR-20261207190000).
+		return frameworkprofile.Profile{
+			Version: frameworkprofile.Version, Framework: "docker", Family: "docker", HealthPath: "/healthz",
+		}, root, ""
+	}
 	dockerfile := ""
 	dir := root
 	if w.Dockerfile != "" {
@@ -211,7 +221,12 @@ func assessDatastore(m reposcan.Managed) Service {
 // scanDockerfile applies the Dockerfile disqualifiers to one service's
 // Dockerfile.
 func scanDockerfile(fsys fs.FS, name string) []Finding {
-	body := readServiceFile(fsys, name)
+	return scanDockerfileBody(readServiceFile(fsys, name), name)
+}
+
+// scanDockerfileBody applies the Dockerfile contract rules to body, citing
+// source.
+func scanDockerfileBody(body, name string) []Finding {
 	if body == "" {
 		return nil
 	}

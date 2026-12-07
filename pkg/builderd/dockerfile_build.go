@@ -14,10 +14,7 @@ import (
 // none. Only Dockerfile builds receive options; ignored reports options that a
 // Railpack build drops.
 func selectDockerfileBuild(app state.App, dep state.Deployment, reviewedSource bool, fw Framework) (options *api.DockerfileBuildOptions, ignored bool, err error) {
-	options = app.Manifest.DockerfileBuild
-	if profile, ok := persistedProfile(dep); ok && profile.DockerfileBuild != nil {
-		options = profile.DockerfileBuild
-	}
+	options = declaredDockerfileBuild(app, dep)
 	if reviewedSource || options.IsZero() {
 		return nil, false, nil
 	}
@@ -28,6 +25,21 @@ func selectDockerfileBuild(app state.App, dep state.Deployment, reviewedSource b
 		return nil, false, err
 	}
 	return options.Clone(), false, nil
+}
+
+// declaredDockerfileBuild returns the build options the deployment froze, else
+// the app's.
+func declaredDockerfileBuild(app state.App, dep state.Deployment) *api.DockerfileBuildOptions {
+	if profile, ok := persistedProfile(dep); ok && profile.DockerfileBuild != nil {
+		return profile.DockerfileBuild
+	}
+	return app.Manifest.DockerfileBuild
+}
+
+// hasInlineDockerfile reports a Compose build.dockerfile_inline
+// (ADR-20261207190000): the build uses Docker whatever the source holds.
+func hasInlineDockerfile(app state.App, dep state.Deployment) bool {
+	return declaredDockerfileBuild(app, dep).InlineDockerfile() != ""
 }
 
 // shadowedBuildArgs names the build arguments a reviewed public build URL of

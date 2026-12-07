@@ -257,6 +257,10 @@ func (s *server) handleSourceRefDeploy(w http.ResponseWriter, r *http.Request, a
 		api.WriteProblem(w, prob)
 		return
 	}
+	if prob := inlineDockerfileProblem(app.Manifest.DockerfileBuild); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	if problem := s.checkReviewedSource(r.Context(), acct, app, req, installID); problem != nil {
 		api.WriteProblem(w, problem)
 		return

@@ -1210,7 +1210,11 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 		// Each workload gets the accept-time stateless check a single-app
 		// deploy gets (ADR-20261026152731). Presence of the Dockerfile is
 		// the builder's call here, so only its contents are checked.
-		if prob := scanForStatefulShapeWithDockerfileAtRoot(staged, false, sourceApp.RootDir, app.Manifest.BuildDockerfile); prob != nil {
+		prob := scanForStatefulShapeWithDockerfileAtRoot(staged, false, sourceApp.RootDir, app.Manifest.BuildDockerfile)
+		if prob == nil {
+			prob = inlineDockerfileProblem(app.Manifest.DockerfileBuild)
+		}
+		if prob != nil {
 			_ = os.Remove(staged)
 			res.Error = prob.Detail
 			out = append(out, res)

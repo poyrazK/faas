@@ -857,6 +857,8 @@ func bridgeSourcePolicy(log *slog.Logger, sourcePath string, app state.App, plan
 		detail = "secret scan: " + secretScanProblemSummary(prob)
 	} else if prob = scanForStatefulShapeAtRoot(sourcePath, false, app.RootDir); prob != nil {
 		detail = "stateless contract: " + prob.Detail
+	} else if prob = inlineDockerfileProblem(app.Manifest.DockerfileBuild); prob != nil {
+		detail = "stateless contract: " + prob.Detail
 	}
 	if prob == nil {
 		return nil
