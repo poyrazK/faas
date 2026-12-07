@@ -3774,11 +3774,15 @@ printf '%s\n' "DATABASE_URL=$DATABASE_URL" | gregale env rotate --app my-api --f
 gregale env rotate --undo STRIPE_SECRET_KEY --app my-api
 ```
 
-### env purge-history
+### env version
 
 Destroy a key&#39;s retained earlier values and keep its current value
 
-`gregale env purge-history [--app <slug>] [--env <SCOPE>] [--yes] <KEY>...`
+#### env version purge
+
+Destroy a key&#39;s retained earlier values and keep its current value
+
+`gregale env version purge [--app <slug>] [--env <SCOPE>] [--yes] <KEY>...`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -3789,7 +3793,7 @@ Destroy a key&#39;s retained earlier values and keep its current value
 Examples:
 
 ```sh
-gregale env purge-history STRIPE_SECRET_KEY --app my-api --yes
+gregale env version purge STRIPE_SECRET_KEY --app my-api --yes
 ```
 
 ### env audit
@@ -4164,6 +4168,27 @@ Share sealed values across projects and apps
 
 `gregale secret-group [<subcommand>]`
 
+### secret-group version
+
+Destroy a key&#39;s retained earlier values and keep its current value
+
+#### secret-group version purge
+
+Destroy a key&#39;s retained earlier values and keep its current value
+
+`gregale secret-group version purge [--yes] [--org <ORG>] <name> <KEY>...`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--yes` | confirm without prompting |  |
+| `--org <ORG>` | organization that owns the group (default: your personal account) |  |
+
+Examples:
+
+```sh
+gregale secret-group version purge stripe-live STRIPE_KEY --yes
+```
+
 ### secret-group list
 
 List secret groups
@@ -4280,23 +4305,6 @@ Remove keys from a group
 |---|---|---|
 | `--purge-history` | also destroy retained earlier values, so rotate --undo cannot bring them back |  |
 | `--org <ORG>` | organization that owns the group (default: your personal account) |  |
-
-### secret-group purge-history
-
-Destroy a key&#39;s retained earlier values and keep its current value
-
-`gregale secret-group purge-history [--yes] [--org <ORG>] <name> <KEY>...`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--yes` | confirm without prompting |  |
-| `--org <ORG>` | organization that owns the group (default: your personal account) |  |
-
-Examples:
-
-```sh
-gregale secret-group purge-history stripe-live STRIPE_KEY --yes
-```
 
 ### secret-group link
 
