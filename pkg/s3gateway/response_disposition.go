@@ -29,10 +29,22 @@ func validResponseDisposition(value string) bool {
 	return err == nil && (kind == "attachment" || kind == "inline")
 }
 
-// applyResponseDisposition sets the requested Content-Disposition. It runs
-// before setURLDownloadHeaders and sandboxObjectResponse, so a Gregale-issued
-// URL capability is still always an attachment and an active type still
-// becomes one (keeping the requested filename).
+// admitResponseDisposition answers 400 for a disposition override that does
+// not parse. Callers run it after the read permission check, so a
+// credential without read access still gets AccessDenied first.
+func admitResponseDisposition(w http.ResponseWriter, r *http.Request, req requestContext, query url.Values) bool {
+	if !query.Has(responseDispositionQuery) || validResponseDisposition(query.Get(responseDispositionQuery)) {
+		return true
+	}
+	writeS3Error(w, http.StatusBadRequest, "InvalidArgument", "response-content-disposition must be attachment or inline with valid parameters.", r.URL.Path, req.requestID)
+	return false
+}
+
+// applyResponseDisposition sets the requested Content-Disposition on links
+// signed with a customer key. Gregale-issued URL capabilities never reach
+// it with an override: they refuse any extra query (boundURLQuery). It runs
+// before sandboxObjectResponse, so an active type still becomes an
+// attachment, keeping the requested filename.
 func applyResponseDisposition(headers http.Header, r *http.Request) {
 	value := operationQuery(r.URL.Query()).Get(responseDispositionQuery)
 	if value == "" || !validResponseDisposition(value) {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"sync"
 
 	"github.com/google/jsonschema-go/jsonschema"
 )
@@ -19,12 +20,24 @@ var toolInputTypeSchemas = map[reflect.Type]*jsonschema.Schema{
 	reflect.TypeFor[json.RawMessage](): {},
 }
 
+// toolInputSchemas holds one inferred schema per input type. Every hosted
+// session builds a new server, and the SDK caches a provided schema by its
+// pointer for the life of the process: a fresh schema per tool per session
+// would grow that cache without bound and redo the reflection each time.
+// One pointer per type keeps it at one entry per tool.
+var toolInputSchemas sync.Map // reflect.Type -> *jsonschema.Schema
+
 // toolInputSchema is In's input schema with toolInputTypeSchemas applied.
 // It panics like mcp.AddTool does on a type no schema describes.
 func toolInputSchema[In any]() *jsonschema.Schema {
+	key := reflect.TypeFor[In]()
+	if schema, ok := toolInputSchemas.Load(key); ok {
+		return schema.(*jsonschema.Schema)
+	}
 	schema, err := jsonschema.For[In](&jsonschema.ForOptions{TypeSchemas: toolInputTypeSchemas})
 	if err != nil {
 		panic(fmt.Sprintf("mcpmanagement: input schema for %T: %v", *new(In), err))
 	}
-	return schema
+	actual, _ := toolInputSchemas.LoadOrStore(key, schema)
+	return actual.(*jsonschema.Schema)
 }

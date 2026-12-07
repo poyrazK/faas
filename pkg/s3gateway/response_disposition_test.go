@@ -60,3 +60,22 @@ func TestGatewayHonoursSignedResponseDisposition(t *testing.T) {
 		t.Fatalf("override on PUT = %d %s", recorder.Code, recorder.Body.String())
 	}
 }
+
+// A credential that may not read gets AccessDenied, not a hint about the
+// override's syntax. The versioned case also pins that a link pinned to a
+// version may carry the override: it used to answer 501 before any check.
+func TestResponseDispositionChecksReadPermissionFirst(t *testing.T) {
+	handler, _, _ := newGatewayTestHandler(t, state.ObjectBucketPermissionWrite, func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Length": {"5"}}, Body: io.NopCloser(strings.NewReader("hello")), Request: r}, nil
+	})
+	for _, target := range []string{
+		"https://s3.gregale.dev/assets/report.txt?response-content-disposition=evil",
+		"https://s3.gregale.dev/assets/report.txt?versionId=v1&response-content-disposition=evil",
+	} {
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, presignedGatewayRequest(t, http.MethodGet, target, nil))
+		if recorder.Code != http.StatusForbidden || !strings.Contains(recorder.Body.String(), "AccessDenied") {
+			t.Fatalf("%s with a write-only key = %d %s", target, recorder.Code, recorder.Body.String())
+		}
+	}
+}

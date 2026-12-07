@@ -450,13 +450,18 @@ func (j *dataAPIAgentsSearchJourney) queryInsights(t *testing.T) {
 // then replaces the file: the old link stops working, the new bytes have
 // their own links (ADR-20261021101510 amendment 4).
 func (j *dataAPIAgentsSearchJourney) signedFileLink(t *testing.T) {
-	enabled := object(t, j.tg.ok(t, 5*time.Minute, "data-api", "storage", "enable", j.app, "--bucket", j.tg.slug("files")).stdout)
+	// Registered before enable: a bucket left behind makes the app
+	// undeletable, so cleanup must run whichever check below fails.
+	bucket := j.tg.slug("files")
+	t.Cleanup(func() { j.removeStorage(t, bucket) })
+	enabled := object(t, j.tg.ok(t, 5*time.Minute, "data-api", "storage", "enable", j.app, "--bucket", bucket).stdout)
 	buckets := asList(field(enabled, "buckets"))
+	if len(buckets) == 1 && str(buckets[0], "name") != "" {
+		bucket = str(buckets[0], "name")
+	}
 	if len(buckets) != 1 || str(buckets[0], "name") == "" {
 		t.Fatalf("storage enable bound no bucket: %s", compact(enabled))
 	}
-	bucket := str(buckets[0], "name")
-	t.Cleanup(func() { j.removeStorage(t, j.tg.slug("files")) })
 	key := str(object(t, j.tg.ok(t, 5*time.Minute, "data-api", "server-key", "create", j.app).stdout), "key")
 	if key == "" {
 		t.Fatal("server-key create showed no key")

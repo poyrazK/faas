@@ -19028,10 +19028,12 @@ const (
 
 	// A drain schedule (a cron the CLI creates) wakes a parked Data API so
 	// changes recorded by other writers publish: each run waits at most
-	// DataAPIChangeHooksDrainWait for the backlog (a path cron takes no
-	// timeout of its own). DataAPIChangeHooksDrainPath is the runtime route,
+	// DataAPIChangeHooksDrainWait for the backlog. A path cron takes no
+	// timeout of its own and runs under the runner's 30 s default
+	// (ADR-1150), so the wait stays below it and the run answers before the
+	// cron cuts it off. DataAPIChangeHooksDrainPath is the runtime route,
 	// answered only for platform cron requests.
-	DataAPIChangeHooksDrainWait = 45 * time.Second
+	DataAPIChangeHooksDrainWait = 25 * time.Second
 	DataAPIChangeHooksDrainPath = "/__gregale/hooks/drain"
 	// Scheduled jobs (ADR-20261130160000): each is one cron on the Data API
 	// app whose path starts with DataAPIJobsPathPrefix. A job name is at

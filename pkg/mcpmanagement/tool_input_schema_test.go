@@ -75,3 +75,12 @@ func TestDataToolsAcceptJSONObjectsOverMCP(t *testing.T) {
 		t.Fatalf("gregale_call_data_function refused an arguments object: %s", raw)
 	}
 }
+
+// Each hosted session builds a new server, and the SDK keeps every provided
+// input schema by pointer for the life of the process. One input type must
+// yield one schema pointer, or that cache grows with every session.
+func TestToolInputSchemaIsSharedPerType(t *testing.T) {
+	if toolInputSchema[dataInsertArgs]() != toolInputSchema[dataInsertArgs]() {
+		t.Fatal("toolInputSchema built a new schema for a type it has already described")
+	}
+}

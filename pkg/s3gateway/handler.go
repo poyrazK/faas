@@ -653,7 +653,7 @@ func (h *Handler) routeObject(w http.ResponseWriter, r *http.Request, req reques
 			h.deleteVersion(w, r, req, key, query.Get("versionId"))
 			return
 		}
-		if (r.Method != http.MethodGet && r.Method != http.MethodHead) || !queryKeysOnly(query, "versionId") {
+		if (r.Method != http.MethodGet && r.Method != http.MethodHead) || !queryKeysOnly(query, "versionId", responseDispositionQuery) || len(query[responseDispositionQuery]) > 1 {
 			h.unsupported(w, r, req.requestID)
 			return
 		}
@@ -661,7 +661,7 @@ func (h *Handler) routeObject(w http.ResponseWriter, r *http.Request, req reques
 			writeS3Error(w, 400, "InvalidArgument", "The version ID is invalid.", r.URL.Path, req.requestID)
 			return
 		}
-		if !h.require(w, req, state.ObjectBucketPermissionRead, r.URL.Path) {
+		if !h.require(w, req, state.ObjectBucketPermissionRead, r.URL.Path) || !admitResponseDisposition(w, r, req, query) {
 			return
 		}
 		h.download(w, r, req, key)
@@ -714,17 +714,13 @@ func (h *Handler) routeObject(w http.ResponseWriter, r *http.Request, req reques
 		h.unsupported(w, r, req.requestID)
 		return
 	}
-	if query.Has(responseDispositionQuery) && !validResponseDisposition(query.Get(responseDispositionQuery)) {
-		writeS3Error(w, http.StatusBadRequest, "InvalidArgument", "response-content-disposition must be attachment or inline with valid parameters.", r.URL.Path, req.requestID)
-		return
-	}
 	if r.Method == http.MethodPut && r.Header.Get("X-Amz-Copy-Source") != "" {
 		h.copyObject(w, r, req, key)
 		return
 	}
 	switch r.Method {
 	case http.MethodGet, http.MethodHead:
-		if !h.require(w, req, state.ObjectBucketPermissionRead, r.URL.Path) || !h.admitRead(w, r, &req, key) {
+		if !h.require(w, req, state.ObjectBucketPermissionRead, r.URL.Path) || !admitResponseDisposition(w, r, req, query) || !h.admitRead(w, r, &req, key) {
 			return
 		}
 		h.download(w, r, req, key)
