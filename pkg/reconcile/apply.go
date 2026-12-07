@@ -511,6 +511,9 @@ func applyProjectImage(manifest *state.AppManifest, w reposcan.Workload) {
 	// Compose secrets become files for built and prebuilt images alike
 	// (ADR-20261023090000).
 	manifest.ProjectSecretFiles = api.CloneSecretFiles(w.SecretFiles)
+	// Compose configs are baked into the app layer for built and prebuilt
+	// images alike (ADR-20261206120000).
+	manifest.ProjectConfigFiles = api.CloneConfigFiles(w.ConfigFiles)
 	// A Compose service run to completion is this app's release command
 	// (ADR-20261102192943); every deploy path reads it from here.
 	manifest.ProjectReleaseCommand, manifest.ProjectReleaseCommandShell = composeReleaseCommand(w)
