@@ -127,6 +127,7 @@ func TestObjectDownloadPlanUsesOneProviderMetadataRequest(t *testing.T) {
 		MaxMonthlyRequests: 10000, MaxMonthlyEgressBytes: 1000, MaxMonthlyAuthorizations: 10000, MaxReportAgeSeconds: 3600,
 	}
 	registry := receiptRecoveryRegistry(t, policy, config)
+	registry.SignedPartDownloadsEnabled = true
 	backend, err := registry.Default("us-east-1")
 	if err != nil {
 		t.Fatal(err)

@@ -135,6 +135,9 @@ func (s *Service) resolveImmutableDownloadVersion(ctx context.Context, bucket st
 }
 
 func (s *Service) supportsSignedDownloadParts(bucket state.ObjectBucket, provider objectstorage.Provider, versioned bool) bool {
+	if !s.Host.ObjectStorage().SignedPartDownloadsEnabled {
+		return false
+	}
 	if versioned {
 		return objectstorage.SupportsVersionedMultipartPartRead(provider) && s.controlBucketBackend(bucket).VerifiedMultipartDownloadSHA256
 	}

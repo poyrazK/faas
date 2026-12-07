@@ -48,6 +48,20 @@ Decision records: [ADR 20261023223000](../adr/20261023223000-object-storage-buck
 [ADR 20261031122757](../adr/20261031122757-s3-gateway-on-compute-nodes.md) (gateway on compute nodes, port share).
 Severity: warn, except `FaasComputeObjectGatewayUnavailable`, which pages.
 
+## Roll out signed part downloads
+
+Keep `FAAS_OBJECT_STORAGE_SIGNED_PART_DOWNLOADS_ENABLED` at its default of
+`0` during a mixed-version rollout. Once every S3 gateway serving the public
+endpoint and any owned nodes serving part reads are upgraded, set it to `1`
+in an apid systemd drop-in on each API host and restart apid.
+The download plan, single-part signing, and batch signing endpoints then
+accept requests for eligible placements. Ordinary object downloads work while
+the flag is off.
+
+Before rolling a gateway back to a version that predates signed part downloads,
+turn the flag off on every apid host and restart apid. Allow up to 15 minutes for
+issued URLs to expire before the rollback.
+
 ## Multipart recovery backlog
 
 Use the alert's `backend` label to filter the recorded metrics.

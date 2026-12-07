@@ -100,6 +100,9 @@ func validateReview(r api.BindingVerificationReview, app string, o CreationOptio
 	return nil
 }
 func validateProjectReview(r api.ProjectBindingVerificationReview, p, env string, o CreationOptions) error {
+	if len(o.ObjectStorageProbes) != 0 {
+		return fmt.Errorf("restored-object probes require an app verification review")
+	}
 	if r.Project != p || r.Environment != env || p == "" || env == "" || r.Manifest.Project != p || r.Manifest.Environment != env || !r.Ready || len(r.Blockers) != 0 || !validDigest(r.ReviewDigest) || r.ReviewedAt.IsZero() || r.ReviewedAt.After(time.Now()) || r.ObjectStorageWrite != o.ObjectStorageWrite || r.QueuePublish != o.QueuePublish || r.ObjectStorageWriteRequired && !o.ObjectStorageWrite || r.QueuePublishRequired && !o.QueuePublish || len(r.Members) == 0 || len(r.Members) > api.ProjectReleaseSetMaxMembers || len(r.Members) != len(r.Manifest.Deployments) || len(r.ReviewDigests) != len(r.Members) {
 		return fmt.Errorf("graph review selection, readiness or explicit consent was not confirmed")
 	}

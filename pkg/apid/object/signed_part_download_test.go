@@ -114,9 +114,26 @@ func TestSignedPartDownloadEndToEnd(t *testing.T) {
 		config.VerifiedDownloadSHA256, config.VerifiedMultipartDownloadSHA256, config.ResumableVerifiedDownloads = true, true, true
 		registry := receiptRecoveryRegistry(t, policy, config)
 		var timeShift atomic.Int64
-		issue, redeem, plan, _, _ := newSignedDownloadFixture(t, st, registry, bucket, &timeShift)
 		number := int32(2)
 		req := api.ObjectSignRequest{Method: "GET", Key: key, PartNumber: &number, IfMatch: o.ETag, ExpiresIn: 60, ChecksumMode: "ENABLED"}
+		blockedIssue, redeemOrdinary, blockedPlan, blockedBatch, _ := newSignedDownloadFixture(t, st, registry, bucket, &timeShift)
+		selection := api.ObjectDownloadPlanRequest{Key: key, IfMatch: o.ETag}
+		beforeRollout := upstreamCalls.Load()
+		blockedPlan(selection, http.StatusNotImplemented)
+		blockedIssue(req, http.StatusNotImplemented)
+		blockedBatch(api.ObjectDownloadPartBatchRequest{
+			ObjectDownloadPlanRequest: selection, ExpiresIn: 60, Parts: []api.ObjectDownloadPartProof{{PartNumber: number, Proof: "proof"}},
+		}, http.StatusNotImplemented)
+		if upstreamCalls.Load() != beforeRollout {
+			t.Fatal("part operation contacted storage before the rollout gate opened")
+		}
+		ordinary := blockedIssue(api.ObjectSignRequest{Method: http.MethodHead, Key: key, ExpiresIn: 60}, http.StatusOK)
+		if status, _, _ := redeemOrdinary(ordinary, nil); status != http.StatusOK {
+			t.Fatalf("ordinary object URL failed with rollout gate off: %d", status)
+		}
+		registry = receiptRecoveryRegistry(t, policy, config)
+		registry.SignedPartDownloadsEnabled = true
+		issue, redeem, plan, _, _ := newSignedDownloadFixture(t, st, registry, bucket, &timeShift)
 		signed := issue(req, http.StatusOK)
 		if signed.Headers["If-Match"] != o.ETag || signed.UploadID != "" || strings.Contains(signed.URL, "/physical/") {
 			t.Fatal("read grant exposed native identity or lacked its ETag")
@@ -340,6 +357,7 @@ func TestSignedVersionPartDownloadEndToEnd(t *testing.T) {
 			MaxMonthlyRequests: 1000, MaxMonthlyEgressBytes: 1000, MaxMonthlyAuthorizations: 100, MaxReportAgeSeconds: 3600,
 		}
 		registry := receiptRecoveryRegistry(t, policy, config)
+		registry.SignedPartDownloadsEnabled = true
 		backend, err := registry.Default("us-east-1")
 		if err != nil {
 			t.Fatal(err)

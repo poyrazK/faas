@@ -126,6 +126,22 @@ func TestReviewedCreationWithRestoredObjectProbe(t *testing.T) {
 	}
 }
 
+func TestProjectReviewRejectsRestoredObjectProbesBeforeRequest(t *testing.T) {
+	c, _, review, options := creationFixture(true)
+	options.ObjectStorageProbes = map[string]api.RestoredObjectProbe{"RESULTS": {Bucket: "results", Key: "report.json"}}
+	_, createErr := CreateProject(testContext(t), c, "project", "production", review, options)
+	_, reconcileErr := ReconcileProject(testContext(t), c, "project", "production", review, options)
+	for _, err := range []error{createErr, reconcileErr} {
+		var creationErr *CreationError
+		if !errors.As(err, &creationErr) || creationErr.Attempted || !strings.Contains(err.Error(), "require an app verification review") {
+			t.Fatalf("expected a local probe validation error, got %v", err)
+		}
+	}
+	if c.writes != 0 || c.reads != 0 {
+		t.Fatalf("unsupported project options triggered %d writes and %d reads", c.writes, c.reads)
+	}
+}
+
 func TestReviewedCreationRejectsSelectionAndConsent(t *testing.T) {
 	for _, graph := range []bool{false, true} {
 		for _, fault := range []string{"uuid", "consent", "ready", "digest", "scope", "member", "ttl", "budget", "plan", "deadline"} {

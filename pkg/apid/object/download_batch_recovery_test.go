@@ -82,6 +82,7 @@ func testObjectDownloadSigningBatchRecovery(t *testing.T, st state.Store, pool *
 	config := receiptRecoveryBackend(upstream.URL, false)
 	config.VerifiedDownloadSHA256, config.VerifiedMultipartDownloadSHA256 = true, true
 	registry := receiptRecoveryRegistry(t, policy, config)
+	registry.SignedPartDownloadsEnabled = true
 	backend, err := registry.Default("us-east-1")
 	if err != nil {
 		t.Fatal(err)

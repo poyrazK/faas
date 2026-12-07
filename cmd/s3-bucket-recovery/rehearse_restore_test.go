@@ -20,6 +20,37 @@ import (
 	"github.com/onebox-faas/faas/pkg/objectreadprobe/handoff"
 )
 
+func TestRehearsalOutputsRejectFilenameAliases(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(t.TempDir(), "linked")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	child := filepath.Join(dir, "child")
+	if err := os.Mkdir(child, 0700); err != nil {
+		t.Fatal(err)
+	}
+	linkedChild := filepath.Join(filepath.Dir(link), "linked-child")
+	if err := os.Symlink(child, linkedChild); err != nil {
+		t.Fatal(err)
+	}
+	parentThroughLink := linkedChild + string(filepath.Separator) + ".." + string(filepath.Separator)
+	for _, options := range []restoreRehearsalOptions{
+		{checkpoint: filepath.Join(dir, "Restore.db"), receipt: filepath.Join(dir, "restore.db")},
+		{receipt: filepath.Join(dir, "caf\u00e9.json"), probePath: filepath.Join(link, "cafe\u0301.json")},
+		{checkpoint: filepath.Join(dir, "restore.db"), receipt: parentThroughLink + "restore.db"},
+	} {
+		if err := checkRehearsalOutputPaths(options); err == nil || !strings.Contains(err.Error(), "require distinct paths") {
+			t.Fatalf("output alias passed rehearsal preflight for %+v, got %v", options, err)
+		}
+	}
+	if err := checkRehearsalOutputPaths(restoreRehearsalOptions{
+		checkpoint: filepath.Join(dir, "restore.db"), receipt: filepath.Join(t.TempDir(), "restore.db"),
+	}); err != nil {
+		t.Fatalf("outputs in distinct directories were rejected: %v", err)
+	}
+}
+
 func TestRehearseRestoreCLI(t *testing.T) {
 	const id, data, contentType = "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "data", "text/csv"
 	const key, mapped, extra = "reports/weekly.csv", "drill/weekly.csv", "unrelated.csv"

@@ -11,6 +11,9 @@ import (
 	"path/filepath"
 	"time"
 	"unicode/utf8"
+
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 )
 
 const restoreRehearsalReceiptVersion = 1
@@ -251,26 +254,38 @@ func saveRestoreRehearsal(primary bucket, options restoreRehearsalOptions, repor
 }
 
 func checkRehearsalOutputPaths(options restoreRehearsalOptions) error {
-	used := make(map[string]string)
+	type outputPath struct {
+		flag, leaf string
+		parent     os.FileInfo
+	}
+	var used []outputPath
+	fold := cases.Fold()
 	for _, file := range []struct{ flag, path string }{
 		{"--checkpoint", options.checkpoint}, {"--save-receipt", options.receipt}, {"--save-probe", options.probePath},
 	} {
 		if file.path == "" {
 			continue
 		}
-		absolute, err := filepath.Abs(file.path)
+		parentPath, filename := filepath.Split(file.path)
+		if parentPath == "" {
+			parentPath = "."
+		}
+		parent, err := os.Stat(parentPath)
 		if err != nil {
 			return fmt.Errorf("%s: %w", file.flag, err)
 		}
-		parent, err := filepath.EvalSymlinks(filepath.Dir(absolute))
-		if err != nil {
-			return fmt.Errorf("%s: %w", file.flag, err)
+		if !parent.IsDir() {
+			return fmt.Errorf("%s parent must be a directory", file.flag)
 		}
-		resolved := filepath.Join(parent, filepath.Base(absolute))
-		if prior := used[resolved]; prior != "" {
-			return fmt.Errorf("%s and %s require distinct paths", file.flag, prior)
+		// Compare directory identities and use portable filename equivalence
+		// even when neither output exists yet.
+		leaf := norm.NFC.String(fold.String(norm.NFC.String(filename)))
+		for _, prior := range used {
+			if leaf == prior.leaf && os.SameFile(parent, prior.parent) {
+				return fmt.Errorf("%s and %s require distinct paths", file.flag, prior.flag)
+			}
 		}
-		used[resolved] = file.flag
+		used = append(used, outputPath{flag: file.flag, leaf: leaf, parent: parent})
 		if file.flag == "--checkpoint" {
 			continue
 		}

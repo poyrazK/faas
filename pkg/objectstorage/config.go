@@ -18,6 +18,10 @@ import (
 
 const minimumOVHAccessLogReportAgeSeconds int64 = 2 * 60 * 60
 
+// SignedPartDownloadsEnabledEnv opts apid in after the serving S3 gateways
+// understand signed part credentials. Older gateways reject their JSON.
+const SignedPartDownloadsEnabledEnv = "FAAS_OBJECT_STORAGE_SIGNED_PART_DOWNLOADS_ENABLED"
+
 // Config contains only non-secret settings and environment variable names.
 // Backend IDs are permanent: retain an old entry while buckets reference it.
 type Config struct {
@@ -130,6 +134,9 @@ type Registry struct {
 	// production is FAAS_ENVIRONMENT=production, where a policy that sells a
 	// plan less than it promises closes provisioning (PlanShortfalls).
 	production bool
+
+	// SignedPartDownloadsEnabled controls issuance by the control plane.
+	SignedPartDownloadsEnabled bool
 }
 
 type Factory func(BackendConfig, func(string) string) (Provider, error)
@@ -173,6 +180,7 @@ func NewRegistry(c Config, getenv func(string) string, factories map[string]Fact
 		return nil, errors.New("object storage: invalid public_region")
 	}
 	r := &Registry{DefaultRegion: c.DefaultRegion, MaxBucketsPerApp: c.MaxBucketsPerApp, MaxUploadBytes: c.MaxUploadBytes, PublicEndpoint: strings.TrimRight(c.PublicEndpoint, "/"), PublicRegion: c.PublicRegion, backends: map[string]Backend{}, defaults: map[string]string{}, pools: map[string][]string{}}
+	r.SignedPartDownloadsEnabled = getenv != nil && getenv(SignedPartDownloadsEnabledEnv) == "1"
 	r.MaxSinglePutBytes, r.MaxPartBytes = c.MaxSinglePutBytes, c.MaxPartBytes
 	r.Transfer, err = NormalizeObjectTransfer(c.Transfer, c.MaxSinglePutBytes, c.MaxPartBytes)
 	if err != nil {
