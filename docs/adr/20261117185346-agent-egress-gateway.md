@@ -236,6 +236,16 @@ vmmd's switch and the session path do not change.
    - check a web session leaves through the proxy and its connection appears in the log;
    - drop `sandbox_node_egress` from the manifest.
 
+### N5. Amendment 2026-12-07: a gateway on every compute node (`per_node`)
+
+**Owner decision (2026-12-06):** no separate sandbox nodes; apps and sandbox sessions share compute nodes. So every compute node can host sessions, and N1's "only the named node is a client" would leave every other node's web sessions without the proxy.
+
+- `egress.agent_gateway.per_node: true` places N1's gateway on every compute host, each in its own `faas-agentgw` namespace. It and `node` exclude each other.
+- Each gateway serves only its own node's slice of the tunnel (§2): its one WireGuard peer is the host's `wg-agent`, and agentproxyd takes registrations only from that slice. The tunnel addresses repeat on every node (the gateway is `10.78.0.1` everywhere), which is safe because each tunnel is local to its host.
+- Each node's agent traffic leaves from that node's own address. The connection log stays per node, in each node's `agentproxyd` journal namespace.
+- Per-domain fleet caps (§4) become per-node caps: N gateways allow N times a domain's cap. Accepted while there are two compute nodes. A dedicated gateway host (N3) restores fleet-wide caps.
+- Moving to a dedicated host is still N3: replace `per_node` with the gateway host's fields.
+
 ## Rejected alternatives
 
 - **A dedicated gateway host now.** That is the stronger isolation, and the owner chose speed. It remains a manifest change.
