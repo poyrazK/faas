@@ -94,4 +94,28 @@ func TestSandboxSourceUsesWorkingTreeAndIgnoreRules(t *testing.T) {
 	if again := pack(); bytes.Equal(archive, again) {
 		t.Fatal("a working-tree edit kept the same archive")
 	}
+
+	physical := filepath.Join(root, "src", "feature")
+	if err := os.MkdirAll(physical, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	put("src/feature/kept.txt", "keep this file")
+	put("src/feature/ignored-build.txt", "ignore this file")
+	alias := filepath.Join(t.TempDir(), "source-alias")
+	if err := os.Symlink(filepath.Join(root, "src"), alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{physical, filepath.Join(alias, "feature")} {
+		var archive bytes.Buffer
+		if err := workspacearchive.CreateSource(t.Context(), &archive, dir, 1<<20, 100); err != nil {
+			t.Fatal(err)
+		}
+		page, err := workspacearchive.ListFiles(&archive, 0, 10, 1<<20, 100)
+		if err != nil || len(page.Files) != 1 || page.Files[0].Path != "kept.txt" {
+			t.Fatalf("source through %q = %+v, %v", dir, page, err)
+		}
+	}
+	if err := workspacearchive.CreateSource(t.Context(), &bytes.Buffer{}, alias, 1<<20, 100); err == nil {
+		t.Fatal("source selection accepted a symlink as the directory itself")
+	}
 }

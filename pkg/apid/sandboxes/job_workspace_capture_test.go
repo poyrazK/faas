@@ -35,6 +35,64 @@ func (s *captureSnapshotFixture) RequestPendingSandboxWorkspaceCaptureDelete(_ c
 	return true, nil
 }
 
+type captureCompletingFixture struct {
+	WorkspaceCaptureStore
+	key      string
+	complete func()
+}
+
+func (s *captureCompletingFixture) GetIdempotent(ctx context.Context, account, key string) (int, []byte, error) {
+	if key == s.key {
+		s.complete()
+	}
+	return s.WorkspaceCaptureStore.GetIdempotent(ctx, account, key)
+}
+
+func TestWorkspaceCaptureRechecksSnapshotAfterCompletion(t *testing.T) {
+	for _, deleted := range []bool{false, true} {
+		name := "ready"
+		if deleted {
+			name = "deleted"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			acct := state.Account{ID: "account"}
+			now := time.Now()
+			snapshots := &captureSnapshotFixture{snapshot: agentstore.SandboxSnapshot{
+				ID: "snapshot", SandboxID: "sandbox", State: agentstore.SandboxSnapshotPending,
+				ExpiresAt: now.Add(time.Hour),
+			}}
+			receipt := workspaceCaptureReceipt{SnapshotID: snapshots.snapshot.ID, AttemptID: "attempt",
+				Request: api.SandboxJobWorkspaceRerunRequest{SandboxJobWorkspaceSource: api.SandboxJobWorkspaceSource{SandboxID: snapshots.snapshot.SandboxID}}}
+			key := workspaceCaptureCompletionKey(receipt)
+			store := state.NewMemStore()
+			completing := &captureCompletingFixture{
+				WorkspaceCaptureStore: store, key: key,
+				complete: func() {
+					snapshots.snapshot.State = agentstore.SandboxSnapshotReady
+					if deleted {
+						snapshots.snapshot.DeleteRequestedAt = &now
+					}
+					if err := store.PutIdempotent(ctx, acct.ID, key, http.StatusCreated, []byte(receipt.SnapshotID)); err != nil {
+						t.Fatal(err)
+					}
+				},
+			}
+			h := &Handler{Store: snapshots, WorkspaceCaptures: completing}
+			id, err := h.advanceWorkspaceCapture(ctx, acct, receipt, false)
+			if deleted {
+				if id != "" || !errors.Is(err, agentstore.ErrSnapshotUnavailable) {
+					t.Fatalf("deleted capture = %q, %v", id, err)
+				}
+				return
+			}
+			if id != receipt.SnapshotID || err != nil {
+				t.Fatalf("completed capture = %q, %v", id, err)
+			}
+		})
+	}
+}
+
 type captureClaimFixture struct {
 	WorkspaceCaptureStore
 	lease time.Duration
@@ -123,12 +181,36 @@ func TestWorkspaceCaptureReclaimsPublishedMarkerWithoutStartup(t *testing.T) {
 	}
 }
 
-func TestWorkspaceCaptureStartupHeartbeatStopsAfterTakeover(t *testing.T) {
+type captureHeartbeatFault struct {
+	WorkspaceCaptureStore
+	key       string
+	lostReply bool
+	lostRead  bool
+}
+
+func (s *captureHeartbeatFault) ReplaceIdempotentResponse(ctx context.Context, account, key string, status int, body []byte, nextStatus int, nextBody []byte) (bool, error) {
+	updated, err := s.WorkspaceCaptureStore.ReplaceIdempotentResponse(ctx, account, key, status, body, nextStatus, nextBody)
+	if err == nil && updated && key == s.key && !s.lostReply {
+		s.lostReply = true
+		return false, errors.New("heartbeat reply was lost after commit")
+	}
+	return updated, err
+}
+
+func (s *captureHeartbeatFault) GetIdempotent(ctx context.Context, account, key string) (int, []byte, error) {
+	if key == s.key && s.lostReply && !s.lostRead {
+		s.lostRead = true
+		return 0, nil, errors.New("heartbeat verification temporarily unavailable")
+	}
+	return s.WorkspaceCaptureStore.GetIdempotent(ctx, account, key)
+}
+
+func TestWorkspaceCaptureStartupHeartbeatRecoversLostReplyAndStopsAfterTakeover(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		const account, key = "account", "dispatch"
-		store := state.NewMemStore()
+		store := &captureHeartbeatFault{WorkspaceCaptureStore: state.NewMemStore(), key: key}
 		h := &Handler{Store: &captureSnapshotFixture{}, WorkspaceCaptures: store}
 		active := workspaceCaptureDispatch{
 			WorkerID: "first", StartupUntil: time.Now().Add(workspaceCaptureClaimLease),
@@ -145,11 +227,13 @@ func TestWorkspaceCaptureStartupHeartbeatStopsAfterTakeover(t *testing.T) {
 		go func() {
 			finished <- h.maintainWorkspaceCaptureStartup(ctx, cancel, account, key, workspaceCaptureReceipt{SnapshotID: "snapshot"}, active, marker)
 		}()
-		time.Sleep(workspaceCaptureStartupHeartbeat)
+		// First the renewal commits without a reply, then its read-back
+		// fails. The next tick sees a CAS miss and rediscovers its lease.
+		time.Sleep(3 * workspaceCaptureStartupHeartbeat)
 		synctest.Wait()
 		renewed, err := h.workspaceCaptureDispatch(ctx, account, key)
-		if err != nil || renewed.WorkerID != active.WorkerID ||
-			!renewed.StartupUntil.Equal(active.StartupUntil.Add(workspaceCaptureStartupHeartbeat)) ||
+		if err != nil || !store.lostReply || !store.lostRead || renewed.WorkerID != active.WorkerID ||
+			!renewed.StartupUntil.Equal(active.StartupUntil.Add(3*workspaceCaptureStartupHeartbeat)) ||
 			!renewed.ActiveUntil.Equal(active.ActiveUntil) {
 			t.Fatalf("renewed marker = %+v, %v", renewed, err)
 		}

@@ -30,6 +30,12 @@ func CreateSource(ctx context.Context, w io.Writer, source string, maxBytes int6
 	if !info.IsDir() {
 		return errors.New("the sandbox source must be a directory")
 	}
+	// A directory reached through an ancestor symlink can still be inside
+	// a worktree. Discover Git and read files from the same physical path.
+	absolute, err = filepath.EvalSymlinks(absolute)
+	if err != nil {
+		return err
+	}
 	inside, err := hasGitWorktree(absolute)
 	if err != nil {
 		return err

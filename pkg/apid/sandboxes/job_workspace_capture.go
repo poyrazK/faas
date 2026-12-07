@@ -46,6 +46,15 @@ func (h *Handler) advanceWorkspaceCapture(ctx context.Context, acct state.Accoun
 		return h.completeWorkspaceCapture(ctx, acct.ID, receipt)
 	}
 	if _, _, err := h.WorkspaceCaptures.GetIdempotent(ctx, acct.ID, workspaceCaptureCompletionKey(receipt)); err == nil {
+		// The worker may have finished between the snapshot read and the
+		// completion lookup. Revalidate the snapshot before reporting loss.
+		completed, err := h.workspaceCaptureSnapshot(ctx, acct.ID, receipt)
+		if err != nil {
+			return "", err
+		}
+		if completed.State == agentstore.SandboxSnapshotReady {
+			return receipt.SnapshotID, nil
+		}
 		return "", agentstore.ErrSnapshotUnavailable
 	} else if !errors.Is(err, state.ErrNotFound) {
 		return "", err
@@ -310,14 +319,30 @@ func (h *Handler) maintainWorkspaceCaptureStartup(ctx context.Context, cancel co
 		}
 		updated, err := h.WorkspaceCaptures.ReplaceIdempotentResponse(check, account, key, http.StatusAccepted, marker, http.StatusAccepted, body)
 		stop()
-		if err != nil {
+		if err == nil && updated {
+			active, marker = next, body
 			continue
 		}
-		if !updated {
-			cancel()
-			return marker
+
+		// A lost response can leave a renewal committed. Even a clean
+		// compare-and-swap miss can reflect an earlier ambiguous renewal.
+		verify, stop := context.WithTimeout(ctx, 5*time.Second)
+		status, stored, err := h.WorkspaceCaptures.GetIdempotent(verify, account, key)
+		stop()
+		if err != nil && !errors.Is(err, state.ErrNotFound) {
+			// Retry while the last confirmed lease is still valid.
+			continue
 		}
-		active, marker = next, body
+		if err == nil && status == http.StatusAccepted {
+			current, err := readWorkspaceCaptureDispatch(status, stored)
+			if err == nil && current.WorkerID == active.WorkerID && current.ActiveUntil.Equal(active.ActiveUntil) &&
+				current.startupActive(h.now()) {
+				active, marker = current, stored
+				continue
+			}
+		}
+		cancel()
+		return marker
 	}
 }
 
