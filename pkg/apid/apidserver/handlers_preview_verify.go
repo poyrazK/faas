@@ -65,7 +65,8 @@ func (s *server) verifyPreview(w http.ResponseWriter, r *http.Request, acct stat
 		api.WriteProblem(w, problem)
 		return
 	}
-	if currentDeployment != deployment || !slices.Equal(current.Members, env.Members) {
+	if currentDeployment != deployment || current.Set.MemberCommit(app.ID) != env.Set.MemberCommit(app.ID) ||
+		!slices.Equal(current.Members, env.Members) {
 		api.WriteProblem(w, previewVerificationChanged())
 		return
 	}
@@ -97,7 +98,7 @@ func selectPreviewVerification(ctx context.Context, reader state.PRPreviewEnviro
 		return env, "", api.ErrCapacity("could not read the PR preview environment")
 	}
 	if env.Set.RootAppID != app.ID || env.Set.PRNumber != app.PreviewPrNumber || env.Set.Closed ||
-		env.Set.CommitSHA != head || env.Set.MemberCommit(app.ID) != head {
+		env.Set.CommitSHA != head {
 		return env, "", previewVerificationChanged()
 	}
 	if previewset.EvaluateSet(env.Set.PRNumber, app.ID, env.Members, env.Set.SetupError).Phase != previewset.PhaseLive {

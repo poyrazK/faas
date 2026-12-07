@@ -297,8 +297,13 @@ func TestPrivateMultiWorkloadPreviewResponseChecks(t *testing.T) {
 		checks[1].CommitSHA != next || checks[1].DeploymentID != fixed.ID || checks[1].Result == nil || checks[1].Result.HTTPStatus != 200 {
 		t.Fatalf("replacement did not clear the check for the exact selected releases: %+v", status.Diagnosis)
 	}
-	if readiness, err := server.releasePreviewReadiness(ctx, selected); err != nil || readiness != api.PreviewReadinessReady {
-		t.Fatalf("the commit follower did not recover with the pinned frontend: %s (%v)", readiness, err)
+	if readiness, err := server.releasePreviewReadiness(ctx, selected); err != nil || readiness != api.PreviewReadinessSuperseded {
+		t.Fatalf("the older frontend watch used the newer head's readiness: %s (%v)", readiness, err)
+	}
+	selectedBackend := fixed
+	selectedBackend.StageState = selected.StageState
+	if readiness, err := server.releasePreviewReadiness(ctx, selectedBackend); err != nil || readiness != api.PreviewReadinessReady {
+		t.Fatalf("the current head did not use its pinned frontend: %s (%v)", readiness, err)
 	}
 	if file := os.Getenv("GREGALE_TEST_WORKLOAD_HTTP_RECEIPTS"); file != "" {
 		raw, err := json.Marshal([]state.Deployment{frontend, failed, fixed})

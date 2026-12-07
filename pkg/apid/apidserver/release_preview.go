@@ -126,6 +126,10 @@ func (s *server) releasePreviewReadiness(ctx context.Context, dep state.Deployme
 		return "", err
 	}
 	set := environment.Set
+	if set.CommitSHA != dep.CommitSHA {
+		// A newer PR head can reuse this deployment but has its own readiness.
+		return api.PreviewReadinessSuperseded, nil
+	}
 	requiredBrowser := set.BrowserSpec != "" && !set.BrowserAdvisory
 	if set.BranchFallback != "" || len(environment.Members) < 2 && !requiredBrowser {
 		return api.PreviewReadinessReady, nil

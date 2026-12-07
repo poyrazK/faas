@@ -127,9 +127,10 @@ creates the preview and records readiness separately from the response check.
 The job runs for same-repository, non-draft PRs other than Dependabot PRs.
 Marking a draft ready for review starts verification. The flag requires
 app-mode previews and enables them. For a project using branch previews,
-pass `--preview-mode app` to switch explicitly. A successful check needs an
-actual deployment for the requested head, including when ignore paths are
-configured.
+pass `--preview-mode app` to switch explicitly. The workflow needs a ready
+preview at the requested PR head. When an unchanged root workload is reused,
+the check records the requested PR head and tests the root deployment selected
+for that head.
 
 The released CLI pins the verifier to its source commit. From a development
 build, pass `--preview-action-sha` with the full published source commit

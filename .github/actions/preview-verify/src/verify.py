@@ -91,14 +91,19 @@ def exchange(api_base, parent, capability, scope):
     return bearer, time.monotonic() + max(1, expires - 30)
 
 
-def deployment_link(member, receipt):
+def deployment_link(api_base, member, receipt):
     slug = member.get("slug", "")
     deployment_id = member.get("deployment_id", "")
-    if re.fullmatch(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]", slug) and DEPLOYMENT_ID.fullmatch(deployment_id):
-        receipt["deployment-id"] = deployment_id
-        receipt["deployment-url"] = (
-            f"https://gregale.dev/dashboard/apps/{slug}?deployment={deployment_id}&tab=Deployments"
-        )
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]", slug) or not DEPLOYMENT_ID.fullmatch(deployment_id):
+        return
+    receipt["deployment-id"] = deployment_id
+    dashboard = urllib.parse.urlsplit(api_base).netloc.removeprefix("api.")
+    preview_url = (member.get("links") or {}).get("url", "")
+    if isinstance(preview_url, str) and PREVIEW_URL.fullmatch(preview_url):
+        preview = urllib.parse.urlsplit(preview_url).netloc
+        if preview.startswith(slug + "."):
+            dashboard = preview.removeprefix(slug + ".")
+    receipt["deployment-url"] = f"https://{dashboard}/dashboard/apps/{slug}/deployments/{deployment_id}"
 
 
 def review_link(value, slug, deployment_id):
@@ -135,10 +140,10 @@ def wait_ready(api_base, route, parent, repository, pr, root, head, seconds, rec
                 root_member = next((member for member in members if member.get("slug") == root), {})
                 if env.get("phase") == "failed":
                     failed = next((member for member in members if member.get("deployment_status") == "failed"), root_member)
-                    deployment_link(failed, receipt)
+                    deployment_link(api_base, failed, receipt)
                     raise CheckFailed("The preview failed to deploy at this commit.")
                 if env.get("phase") == "live" and env.get("ready") is True:
-                    deployment_link(root_member, receipt)
+                    deployment_link(api_base, root_member, receipt)
                     if "deployment-id" not in receipt:
                         raise CheckFailed("The ready preview did not identify its deployment.")
                     return root_member

@@ -31,6 +31,7 @@ def review_url(deployment):
 class PreviewActionTest(unittest.TestCase):
     def setUp(self):
         self.current = 0
+        self.pinned_root = None
         self.advance_during_probe = False
         self.wrong_receipt = False
         self.rebuilt_head = False
@@ -65,7 +66,7 @@ class PreviewActionTest(unittest.TestCase):
                     return self.write_json(
                         root_slug=ROOT, repo_full_name=REPO, pr_number=42, commit_sha=HEADS[fixture.current],
                         phase="live", ready=True, members=[
-                            {"slug": ROOT, "deployment_id": DEPLOYMENTS[fixture.current],
+                            {"slug": ROOT, "deployment_id": DEPLOYMENTS[fixture.current if fixture.pinned_root is None else fixture.pinned_root],
                              "links": {"url": f"https://{ROOT}.gregale.test"}},
                         ],
                     )
@@ -88,20 +89,21 @@ class PreviewActionTest(unittest.TestCase):
                 if self.path != ROUTE + "/verify" or self.headers.get("Authorization") != "Bearer " + TOKEN["preview-verify"]:
                     return self.write_json(403)
                 current = fixture.current
+                deployment = DEPLOYMENTS[current if fixture.pinned_root is None else fixture.pinned_root]
                 if body != {
                     "parent_app": "shop-api", "commit_sha": HEADS[current], "path": "/healthz",
-                    "deployment_id": DEPLOYMENTS[current],
+                    "deployment_id": deployment,
                 }:
                     return self.write_json(409)
-                fixture.probes.append((HEADS[current], DEPLOYMENTS[current]))
+                fixture.probes.append((HEADS[current], deployment))
                 status = fixture.application_response(current)
                 if fixture.advance_during_probe:
                     fixture.current += 1
                     return self.write_json(409)
-                proof = dict(root_slug=ROOT, commit_sha=HEADS[current], deployment_id=DEPLOYMENTS[current],
+                proof = dict(root_slug=ROOT, commit_sha=HEADS[current], deployment_id=deployment,
                              http_status=status, verified=(status < 300))
                 if status < 300:
-                    proof["review_url"] = review_url(DEPLOYMENTS[2 if fixture.wrong_review_link else current])
+                    proof["review_url"] = review_url(DEPLOYMENTS[2] if fixture.wrong_review_link else deployment)
                 fixture.proofs.append(proof)
                 if fixture.wrong_receipt:
                     proof = {**proof, "commit_sha": HEADS[2]}
@@ -156,6 +158,16 @@ class PreviewActionTest(unittest.TestCase):
             self.assertNotIn(secret, text)
         return result.returncode, dict(line.split("=", 1) for line in output.read_text().splitlines()), text
 
+    def test_verifies_pinned_root_for_the_current_pr_head(self):
+        self.current = 2
+        self.pinned_root = 0
+        code, out, text = self.run_action(HEADS[2])
+        self.assertEqual(code, 0, text)
+        self.assertEqual(out["commit-sha"], HEADS[2])
+        self.assertEqual(out["deployment-id"], DEPLOYMENTS[0])
+        self.assertEqual(out["review-url"], review_url(DEPLOYMENTS[0]))
+        self.assertEqual(self.probes, [(HEADS[2], DEPLOYMENTS[0])])
+
     def test_superseded_then_failed_then_repaired_release(self):
         self.advance_during_probe = True
         code, out, text = self.run_action(HEADS[0])
@@ -171,7 +183,7 @@ class PreviewActionTest(unittest.TestCase):
         self.assertEqual(out["status"], "failed")
         self.assertEqual((out["commit-sha"], out["deployment-id"], out["http-status"]), (HEADS[1], DEPLOYMENTS[1], "503"))
         self.assertNotIn("review-url", out)
-        self.assertIn("deployment=" + DEPLOYMENTS[1], out["deployment-url"])
+        self.assertEqual(out["deployment-url"], review_url(DEPLOYMENTS[1]).removesuffix("#preview-response"))
         self.assertIn("Deployment and logs", text)
 
         self.current = 2

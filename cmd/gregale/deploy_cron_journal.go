@@ -122,6 +122,7 @@ func (s *savedDeploySession) reopenPreparedCrons() (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	var newest deploySessionRecord
 	for _, file := range files {
 		if file.Name() == filepath.Base(s.path) || !strings.HasSuffix(file.Name(), ".json") {
 			continue
@@ -134,13 +135,18 @@ func (s *savedDeploySession) reopenPreparedCrons() (bool, error) {
 			continue
 		}
 		j := prior.CronJournal
-		if j == nil || !j.Managed || j.Cleaned || j.Intent.SessionID != s.record.AttemptID || validateCronJournal(prior) != nil {
+		if j == nil || !j.Managed || j.Intent.SessionID != s.record.AttemptID || validateCronJournal(prior) != nil {
 			continue
 		}
-		s.record.CronJournal = j
-		return true, s.save()
+		if newest.CronJournal == nil || prior.CreatedAt.After(newest.CreatedAt) {
+			newest = prior
+		}
 	}
-	return false, nil
+	if newest.CronJournal == nil || newest.CronJournal.Cleaned {
+		return false, nil
+	}
+	s.record.CronJournal = newest.CronJournal
+	return true, s.save()
 }
 
 func (s *savedDeploySession) stageCrons(ctx context.Context, c deployCronStagingClient) error {

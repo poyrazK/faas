@@ -23,6 +23,7 @@ func TestPreviewVerificationRejectsChangedHeadAndScopesOIDC(t *testing.T) {
 	other := apidserver.SeedPreviewAppForTest(t, e, "pr-43-api", "api", 43)
 	head := strings.Repeat("a", 40)
 	nextHead := strings.Repeat("b", 40)
+	pinnedHead := strings.Repeat("c", 40)
 	set := state.PRPreviewSet{InstallationID: 77, RepoFullName: "octo/api", PRNumber: 42,
 		CommitSHA: head, RootAppID: root.ID, MemberAppIDs: []string{root.ID}}
 	if err := store.PutPRPreviewSet(t.Context(), set); err != nil {
@@ -125,5 +126,41 @@ func TestPreviewVerificationRejectsChangedHeadAndScopesOIDC(t *testing.T) {
 	persisted, err = store.GetPRPreviewSet(t.Context(), set.InstallationID, set.RepoFullName, set.PRNumber)
 	if err != nil || persisted.ResponseVerification.DeploymentID != current.ID {
 		t.Fatalf("current verification was not recorded: %+v %v", persisted, err)
+	}
+
+	// Only the worker changed. The new PR head still selects the root that
+	// answered the previous check, but must retain both head identities.
+	ctx := t.Context()
+	sibling := apidserver.SeedPreviewAppForTest(t, e, "pr-42-worker", "worker", 42)
+	set.CommitSHA = pinnedHead
+	set.MemberAppIDs = append(set.MemberAppIDs, sibling.ID)
+	if err := store.PutPRPreviewSet(ctx, set); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateDeployment(ctx, state.Deployment{
+		AppID: sibling.ID, Kind: state.DeploymentKindPreview, CommitSHA: pinnedHead, Status: state.DeployLive,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pins := state.PRPreviewHead{InstallationID: set.InstallationID, RepoFullName: set.RepoFullName,
+		PRNumber: set.PRNumber, CommitSHA: pinnedHead}
+	if err := store.PinPRPreviewMembers(ctx, pins, map[string]string{root.ID: nextHead}); err != nil {
+		t.Fatal(err)
+	}
+	request.CommitSHA = pinnedHead
+	rec = e.Do(t, http.MethodPost, endpoint, request, token)
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &proof) != nil ||
+		!proof.Matches(root.Slug, pinnedHead, current.ID) || !proof.Verified || calls.Load() != 3 {
+		t.Fatalf("pinned verification = %d %s, gateway calls = %d", rec.Code, rec.Body.String(), calls.Load())
+	}
+	persisted, err = store.GetPRPreviewSet(ctx, set.InstallationID, set.RepoFullName, set.PRNumber)
+	if err != nil || !persisted.ResponseVerification.Matches(root.Slug, pinnedHead, current.ID) {
+		t.Fatalf("verification was not recorded for the pinned head: %+v %v", persisted, err)
+	}
+	deployment, err := store.DeploymentByID(ctx, current.ID)
+	var stages state.StageState
+	if err != nil || json.Unmarshal(deployment.StageState, &stages) != nil || stages.PreviewVerification == nil ||
+		!stages.PreviewVerification.Matches(root.Slug, nextHead, current.ID) {
+		t.Fatalf("verification for the old head was overwritten: %s (%v)", deployment.StageState, err)
 	}
 }
