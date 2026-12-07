@@ -572,6 +572,7 @@ var ErrRollbackDeclined = &errRollbackDeclined
 var FakeStripeLiveKey = &fakeStripeLiveKey
 var GithubActionDefaultSHA = &githubActionDefaultSHA
 var JsonOutput = &jsonOutput
+var SecretImportRunner = &secretImportRunner
 var LoopbackBindRegex = &loopbackBindRegex
 var McpNativeCheckWorkers = &mcpNativeCheckWorkers
 var NonInteractive = &nonInteractive

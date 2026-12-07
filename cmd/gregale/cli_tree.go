@@ -205,6 +205,7 @@ var cliTreeAliases = []cliTreeAlias{
 	// `env clone-status` clone project environments and are not listed here.
 	{"env pull", "env pull"},
 	{"env push", "env push"},
+	{"env import", "env import"},
 	{"env diff", "env diff"},
 	{"env history", "env history"},
 	{"env rollback", "env rollback"},
