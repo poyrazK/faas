@@ -70,6 +70,11 @@ func TestBucketSyncPullResumesWithinPart(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				encoder := json.NewEncoder(w)
 				switch {
+				case r.Method == http.MethodPost && r.URL.Path == bucketPath+"/objects/sync-head":
+					target := api.ObjectSyncHeadTarget{Key: key}
+					_ = encoder.Encode(api.ObjectSyncHeadBatch{Entries: []api.ObjectSyncHeadResult{{
+						ObjectSyncHeadTarget: target, Status: api.ObjectSyncHeadObserved, ETag: tag, SizeBytes: &size,
+					}}})
 				case r.Method == http.MethodPost && r.URL.Path == bucketPath+"/download-plan":
 					var request api.ObjectDownloadPlanRequest
 					if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Key != key ||
@@ -197,8 +202,31 @@ func TestBucketSyncPullResumesWithinPart(t *testing.T) {
 				t.Fatal(err, closeErr)
 			}
 
-			report = runBucketSyncPullReport(t, stdout, stderr,
-				[]string{"bucket", "sync", "apply", planFile, "--confirm", "--resume", "--progress", "ndjson", "--json"}, 0)
+			const floor = 2 * mib
+			probe := func(*os.Root) (uint64, uint64, error) {
+				return 1, uint64(floor) + uint64(size-scenario.savedOffset), nil
+			}
+			client := api.NewClient(server.URL, "sync-pull-fixture-token")
+			preflight, err := preflightBucketSync(t.Context(), client, plan, bucketSyncPreflightOptions{
+				checkpointDir: dir, minFreeBytes: floor, spaceProbe: probe,
+			})
+			if err != nil || preflight.Ready == scenario.corrupt || len(preflight.Filesystems) != 1 ||
+				preflight.Filesystems[0].RequiredBytes != uint64(size-resumeOffset) {
+				t.Fatalf("preflight did not account for the verified prefix: %+v (%v)", preflight, err)
+			}
+			report, err = applyBucketSync(t.Context(), client, plan, digest, bucketSyncApplyOptions{
+				resume: true, parallel: 1, minFreeBytes: floor, spaceProbe: probe,
+			}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if scenario.corrupt {
+				if len(report.Entries) != 1 || report.Entries[0].Status != "insufficient_space" || !report.Entries[0].Resumable {
+					t.Fatalf("corrupt prefix must not reduce the reservation: %+v", report)
+				}
+				report = runBucketSyncPullReport(t, stdout, stderr,
+					[]string{"bucket", "sync", "apply", planFile, "--confirm", "--resume", "--progress", "ndjson", "--json"}, 0)
+			}
 			if len(report.Entries) != 1 || report.Entries[0].Status != "completed" {
 				t.Fatalf("resume did not complete %+v", report)
 			}
@@ -236,6 +264,8 @@ func TestBucketSyncPullMultipartResume(t *testing.T) {
 		unavailable, asOf     bool
 		signingUnavailable    bool
 		reclaimSpace          bool
+		interruptedRestart    bool
+		resetSyncFailure      bool
 		diskFull              bool
 		guardSpace            bool
 		wantStatus            string
@@ -248,6 +278,8 @@ func TestBucketSyncPullMultipartResume(t *testing.T) {
 		{name: "unavailable layout needs full reservation after reclaim", guardSpace: true, unavailable: true, wantStatus: "insufficient_space", wantFirst: 1},
 		{name: "unavailable layout reclaims space for whole-object fallback", guardSpace: true, unavailable: true, reclaimSpace: true, wantStatus: "completed", wantFirst: 1, wantWhole: 1},
 		{name: "versioned part signing disabled after planning", guardSpace: true, asOf: true, signingUnavailable: true, reclaimSpace: true, wantStatus: "completed", wantFirst: 1, wantWhole: 1},
+		{name: "resume an interrupted whole-object restart", guardSpace: true, unavailable: true, reclaimSpace: true, interruptedRestart: true, wantStatus: "completed", wantFirst: 1, wantWhole: 1},
+		{name: "failed stage reset sync keeps the multipart checkpoint", guardSpace: true, signingUnavailable: true, reclaimSpace: true, resetSyncFailure: true, wantStatus: "completed", wantFirst: 1, wantWhole: 1},
 		{name: "disk fills during second part", diskFull: true, wantStatus: "completed", wantFirst: 1, wantSecond: 2},
 		{name: "repair corrupt part", corrupt: true, wantStatus: "completed", wantFirst: 2, wantSecond: 1},
 		{name: "remote revision changed", changed: true, wantStatus: "conflict", wantFirst: 1},
@@ -487,6 +519,13 @@ func TestBucketSyncPullMultipartResume(t *testing.T) {
 					t.Fatal(err, closeErr)
 				}
 			}
+			if scenario.interruptedRestart {
+				// Earlier clients could clear the markers before freeing the stage.
+				saved.PullParts = nil
+				if err := writeBucketSyncCheckpoint(checkpointPath, saved); err != nil {
+					t.Fatal(err)
+				}
+			}
 			resumed.Store(true)
 			var report bucketSyncApplyReport
 			stagePath := filepath.Join(destination, saved.PullStage)
@@ -551,9 +590,23 @@ func TestBucketSyncPullMultipartResume(t *testing.T) {
 				}
 				checkUnchanged("preflight")
 
-				report, err = applyBucketSync(ctx, client, plan, digest, bucketSyncApplyOptions{
+				resumeOptions := bucketSyncApplyOptions{
 					resume: true, parallel: 1, minFreeBytes: floor, spaceProbe: probe,
-				}, nil)
+				}
+				if scenario.resetSyncFailure {
+					resumeOptions.wrapPullStage = func(file *os.File) bucketSyncPullStage {
+						return &bucketSyncResetSyncFailureStage{File: file}
+					}
+					failed, err := applyBucketSync(ctx, client, plan, digest, resumeOptions, nil)
+					if err != nil || len(failed.Entries) != 1 || failed.Entries[0].Status != "failed" || !failed.Entries[0].Resumable {
+						t.Fatalf("stage reset failure did not leave a resumable restore: %+v (%v)", failed, err)
+					}
+					if body, err := os.ReadFile(checkpointPath); err != nil || !bytes.Equal(body, checkpointBefore) {
+						t.Fatalf("failed stage reset sync changed the multipart checkpoint: %v", err)
+					}
+					resumeOptions.wrapPullStage = nil
+				}
+				report, err = applyBucketSync(ctx, client, plan, digest, resumeOptions, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -604,4 +657,19 @@ func TestBucketSyncPullMultipartResume(t *testing.T) {
 			}
 		})
 	}
+}
+
+type bucketSyncResetSyncFailureStage struct {
+	*os.File
+}
+
+func (stage *bucketSyncResetSyncFailureStage) Sync() error {
+	info, err := stage.Stat()
+	if err != nil {
+		return err
+	}
+	if info.Size() == 0 {
+		return syscall.EIO
+	}
+	return stage.File.Sync()
 }

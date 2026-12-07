@@ -19,7 +19,7 @@ groups:
           and faas_object_node_follower:status_fresh
       - alert: ObjectNodeFollowerStatusUnavailable
         expr: |
-          max by (job, node_id) (
+          max by (job, instance, node_id) (
             (faas_object_node_follower:expected unless on (job, instance) faas_object_node_follower:status_fresh)
             or (
               (faas_object_node_follower:observed unless on () faas_object_node_follower:inventory_configured)
@@ -37,7 +37,7 @@ groups:
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/owned-object-storage.md#monitor-a-running-follower"
       - alert: ObjectNodeFollowerWorkerUnhealthy
         expr: |
-          max by (job, node_id) (
+          max by (job, instance, node_id) (
             (
               max without (state) (faas_object_node_follower_worker_state{state=~"retrying|failed|stopped"} == 1)
               or (
@@ -58,7 +58,7 @@ groups:
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/owned-object-storage.md#monitor-a-running-follower"
       - alert: ObjectNodeFollowerLagging
         expr: |
-          max by (job, node_id) (
+          max by (job, instance, node_id) (
             (faas_object_node_follower_lag_records > 1000)
             and faas_object_node_follower:source_check_fresh
             and (max without (state) (faas_object_node_follower_worker_state{state="following"} == 1))
@@ -74,7 +74,7 @@ groups:
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/owned-object-storage.md#monitor-a-running-follower"
       - alert: ObjectNodeFollowerScrubFailures
         expr: |
-          max by (job, node_id) (
+          max by (job, instance, node_id) (
             (faas_object_node_follower_scrub_failures > 0) and faas_object_node_follower:status_fresh
           )
         for: 1m

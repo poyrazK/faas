@@ -119,8 +119,8 @@ func TestBucketSyncApplyDefersDownloadsOnOneFilesystem(t *testing.T) {
 	if err := lock.Close(); err != nil {
 		t.Fatal(err)
 	}
-	// Seed incomplete staging files so the guard must preserve the deferred
-	// file's data and checkpoint until there is room for a retry.
+	// Seed incomplete whole-object stages. The guard may reclaim the bytes
+	// while retaining the deferred file's checkpoint for a retry.
 	saved := make([]bucketSyncEntryCheckpoint, 2)
 	for i := range saved {
 		saved[i] = bucketSyncEntryCheckpoint{
@@ -159,7 +159,7 @@ func TestBucketSyncApplyDefersDownloadsOnOneFilesystem(t *testing.T) {
 		report, err := applyBucketSync(ctx, client, plan, digest, options, nil)
 		done <- outcome{report, err}
 	}()
-	for range paths {
+	for range len(paths) + 1 {
 		select {
 		case <-probed:
 		case result := <-done:
@@ -211,8 +211,8 @@ func TestBucketSyncApplyDefersDownloadsOnOneFilesystem(t *testing.T) {
 	if checkpoint, err := loadBucketSyncEntryCheckpoint(bucketSyncEntryCheckpointPath(dir, deferred), plan.Entries[deferred]); err != nil || checkpoint != saved[deferred] {
 		t.Fatalf("deferred checkpoint changed %+v (%v)", checkpoint, err)
 	}
-	if data, err := os.ReadFile(filepath.Join(destination, "volume-a", saved[deferred].PullStage)); err != nil || string(data) != "da" {
-		t.Fatalf("deferred staging file changed %q (%v)", data, err)
+	if _, err := os.Lstat(filepath.Join(destination, "volume-a", saved[deferred].PullStage)); !os.IsNotExist(err) {
+		t.Fatalf("obsolete whole-object stage was not reclaimed: %v", err)
 	}
 
 	available.Store(10)

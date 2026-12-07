@@ -76,25 +76,34 @@ func planBucketSyncPullParts(ctx context.Context, c bucketTransferClient, o buck
 	return download, hex.EncodeToString(digest[:]), nil
 }
 
-func verifyBucketSyncPullParts(ctx context.Context, file io.ReaderAt, plan bucketDownloadPlan, markers []byte, progress *bucketSyncFileProgress) (int64, error) {
-	var confirmed int64
+func verifyBucketSyncPullParts(ctx context.Context, file io.ReaderAt, plan bucketDownloadPlan, markers []byte, prefixes map[int32]bucketDownloadPartPrefix, progress *bucketSyncFileProgress) (completed, partial int64, err error) {
 	progress.update("verifying", 0)
-	for i, part := range bucketDownloadWorkParts(plan) {
-		if markers[i] != 1 {
+	for i, work := range bucketDownloadWorkParts(plan) {
+		if markers[i] == 1 {
+			verified, err := verifyBucketDownloadPart(ctx, file, work, nil)
+			if err != nil {
+				return 0, 0, err
+			}
+			if verified {
+				completed += work.part.SizeBytes
+				progress.update("verifying", completed+partial)
+			} else {
+				markers[i] = 0
+			}
 			continue
 		}
-		verified, err := verifyBucketDownloadPart(ctx, file, part, nil)
-		if err != nil {
-			return 0, err
-		}
-		if verified {
-			confirmed += part.part.SizeBytes
-			progress.update("verifying", confirmed)
-		} else {
-			markers[i] = 0
+		prefix := prefixes[work.part.PartNumber]
+		if plan.partRangeRetries && prefix.valid(work.part.SizeBytes) {
+			work.prefix = prefix
+			saved := bucketPartDownloadProgress{digest: sha256.New()}
+			if err := saved.restorePrefix(ctx, file, work); err != nil {
+				return 0, 0, err
+			}
+			partial += saved.received
+			progress.update("verifying", completed+partial)
 		}
 	}
-	return confirmed, nil
+	return completed, partial, nil
 }
 
 func downloadBucketSyncPullParts(ctx context.Context, c bucketTransferClient, o bucketTransferOptions, file bucketSyncPullStage, plan bucketDownloadPlan, checkpoint string, saved bucketSyncEntryCheckpoint, confirmed int64, progress *bucketSyncFileProgress) (string, error) {

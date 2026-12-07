@@ -20,7 +20,7 @@ tests:
       - eval_time: 4m
         alertname: ObjectNodeFollowerStatusUnavailable
         exp_alerts:
-          - exp_labels: {job: node-compute, node_id: enrolled-follower, severity: warn, component: object-storagectl, family: object_storage}
+          - exp_labels: {job: node-compute, instance: '192.0.2.30:9100', node_id: enrolled-follower, severity: warn, component: object-storagectl, family: object_storage}
             exp_annotations:
               summary: "An S3 follower status snapshot is missing or stale"
               description: "Check the follow worker, its status file, and the replica-metrics timer. Status freshness uses the original snapshot timestamp."
@@ -54,7 +54,7 @@ tests:
       - eval_time: 5m
         alertname: ObjectNodeFollowerStatusUnavailable
         exp_alerts:
-          - exp_labels: {job: node, node_id: follower, severity: warn, component: object-storagectl, family: object_storage}
+          - exp_labels: {job: node, instance: 'private:9100', node_id: follower, severity: warn, component: object-storagectl, family: object_storage}
             exp_annotations:
               summary: "An S3 follower status snapshot is missing or stale"
               description: "Check the follow worker, its status file, and the replica-metrics timer. Status freshness uses the original snapshot timestamp."
@@ -152,3 +152,40 @@ tests:
               runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/owned-object-storage.md#monitor-a-running-follower"
       - {eval_time: 7m, alertname: ObjectNodeFollowerLagging, exp_alerts: []}
       - {eval_time: 7m, alertname: ObjectNodeFollowerScrubFailures, exp_alerts: []}
+
+  - name: enrolled followers on the same scrape job without node IDs alert separately
+    interval: 1m
+    input_series:
+      - {series: 'faas_object_node_follower:inventory_configured', values: '1+0x8'}
+      - {series: 'faas_object_node_follower:expected{job="node",instance="a:9100",node_id="follower-a"}', values: '1+0x8'}
+      - {series: 'faas_object_node_follower:expected{job="node",instance="b:9100",node_id="follower-b"}', values: '1+0x8'}
+      - {series: 'faas_object_node_follower_status_available{job="node",instance="a:9100"}', values: '1+0x8'}
+      - {series: 'faas_object_node_follower_status_available{job="node",instance="b:9100"}', values: '1+0x8'}
+      - {series: 'faas_object_node_follower_status_updated_timestamp_seconds{job="node",instance="a:9100"}', values: '0+60x8'}
+      - {series: 'faas_object_node_follower_status_updated_timestamp_seconds{job="node",instance="b:9100"}', values: '0+60x8'}
+      - {series: 'faas_object_node_follower_source_check_timestamp_seconds{job="node",instance="a:9100"}', values: '0+60x8'}
+      - {series: 'faas_object_node_follower_source_check_timestamp_seconds{job="node",instance="b:9100"}', values: '0+60x8'}
+      - {series: 'faas_object_node_follower_worker_state{job="node",instance="a:9100",state="retrying"}', values: '1+0x2 0+0x5'}
+      - {series: 'faas_object_node_follower_worker_state{job="node",instance="b:9100",state="stopped"}', values: '1+0x2 0+0x5'}
+      - {series: 'faas_object_node_follower_worker_state{job="node",instance="a:9100",state="following"}', values: '0+0x2 1+0x5'}
+      - {series: 'faas_object_node_follower_worker_state{job="node",instance="b:9100",state="following"}', values: '0+0x2 1+0x5'}
+      - {series: 'faas_object_node_follower_lag_records{job="node",instance="a:9100"}', values: '1001+0x8'}
+      - {series: 'faas_object_node_follower_lag_records{job="node",instance="b:9100"}', values: '1002+0x8'}
+      - {series: 'faas_object_node_follower_scrub_failures{job="node",instance="a:9100"}', values: '1+0x8'}
+      - {series: 'faas_object_node_follower_scrub_failures{job="node",instance="b:9100"}', values: '2+0x8'}
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="ObjectNodeFollowerWorkerUnhealthy",alertstate="firing"}'
+        eval_time: 2m
+        exp_samples:
+          - {labels: 'ALERTS{alertname="ObjectNodeFollowerWorkerUnhealthy",alertstate="firing",job="node",instance="a:9100",severity="warn",component="object-storagectl",family="object_storage"}', value: 1}
+          - {labels: 'ALERTS{alertname="ObjectNodeFollowerWorkerUnhealthy",alertstate="firing",job="node",instance="b:9100",severity="warn",component="object-storagectl",family="object_storage"}', value: 1}
+      - expr: 'ALERTS{alertname="ObjectNodeFollowerLagging",alertstate="firing"}'
+        eval_time: 8m
+        exp_samples:
+          - {labels: 'ALERTS{alertname="ObjectNodeFollowerLagging",alertstate="firing",job="node",instance="a:9100",severity="warn",component="object-storagectl",family="object_storage"}', value: 1}
+          - {labels: 'ALERTS{alertname="ObjectNodeFollowerLagging",alertstate="firing",job="node",instance="b:9100",severity="warn",component="object-storagectl",family="object_storage"}', value: 1}
+      - expr: 'ALERTS{alertname="ObjectNodeFollowerScrubFailures",alertstate="firing"}'
+        eval_time: 2m
+        exp_samples:
+          - {labels: 'ALERTS{alertname="ObjectNodeFollowerScrubFailures",alertstate="firing",job="node",instance="a:9100",severity="warn",component="object-storagectl",family="object_storage"}', value: 1}
+          - {labels: 'ALERTS{alertname="ObjectNodeFollowerScrubFailures",alertstate="firing",job="node",instance="b:9100",severity="warn",component="object-storagectl",family="object_storage"}', value: 1}

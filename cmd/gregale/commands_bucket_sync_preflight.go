@@ -352,7 +352,7 @@ func checkBucketSyncPublishReady(ctx context.Context, root, parent *os.Root, ent
 }
 
 func checkBucketSyncStagedParts(ctx context.Context, client bucketTransferClient, plan bucketSyncPlan, entry bucketSyncEntry, parent *os.Root, saved bucketSyncEntryCheckpoint, row *bucketSyncPreflightEntry) int64 {
-	if !slices.Contains(saved.PullParts.Completed, 1) {
+	if !slices.Contains(saved.PullParts.Completed, 1) && len(saved.PullParts.Prefixes) == 0 {
 		return 0
 	}
 	before, err := parent.Lstat(saved.PullStage)
@@ -399,7 +399,7 @@ func checkBucketSyncStagedParts(ctx context.Context, client bucketTransferClient
 	}
 	defer stage.Close()
 
-	confirmed, err := verifyBucketSyncPullParts(ctx, stage, download, slices.Clone(saved.PullParts.Completed), &progress)
+	completed, partial, err := verifyBucketSyncPullParts(ctx, stage, download, slices.Clone(saved.PullParts.Completed), saved.PullParts.Prefixes, &progress)
 	if err != nil {
 		row.Status, row.Detail = "local_unreadable", redactErrorText(err.Error())
 		return 0
@@ -410,7 +410,7 @@ func checkBucketSyncStagedParts(ctx context.Context, client bucketTransferClient
 		row.Status, row.Detail = "local_conflict", "restore stage changed during preflight"
 		return 0
 	}
-	return confirmed
+	return completed + partial
 }
 
 // checkBucketSyncBatch requests fallback only for servers without the route or
