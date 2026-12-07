@@ -561,9 +561,39 @@ def panel_up():
     return mapped("xfdesktop") and mapped("xfce4-panel")
 
 
+TIMELINE = os.path.join(LOG_DIR, "timeline")
+_marked = set()
+
+
+def mark(event):
+    """Appends event and the system's monotonic clock in seconds to the
+    start timeline once per process: start and wait run as separate
+    processes on one clock, so the file reads as one start's steps."""
+    if event in _marked:
+        return
+    _marked.add(event)
+    try:
+        os.makedirs(LOG_DIR, exist_ok=True)
+        with open(TIMELINE, "a") as f:
+            f.write(f"{event} {time.monotonic():.3f}\n")
+    except OSError:
+        pass
+
+
 def desktop_ready():
-    return (os.path.exists(X_SOCKET) and all(listening(p) for p in (VNC_PORT, VNC_VIEW_ONLY_PORT, VIEW_PORT, VIEW_ONLY_PORT))
-            and panel_up())
+    if not os.path.exists(X_SOCKET):
+        return False
+    mark("wait-x")
+    if not all(listening(p) for p in (VNC_PORT, VNC_VIEW_ONLY_PORT, VIEW_PORT, VIEW_ONLY_PORT)):
+        return False
+    mark("wait-ports")
+    if not mapped("xfdesktop"):
+        return False
+    mark("wait-xfdesktop")
+    if not mapped("xfce4-panel"):
+        return False
+    mark("wait-panel")
+    return True
 
 
 def cmd_wait(args):
@@ -572,12 +602,14 @@ def cmd_wait(args):
     second, so waiting here lets the session be ready the moment the
     desktop is. The default stays under guest-init's 10 s bound on one
     attempt; --timeout 0 checks once."""
+    mark("wait")
     deadline = time.monotonic() + max(args.timeout, 0)
     while not desktop_ready():
         if time.monotonic() >= deadline:
             print("the desktop is not ready", file=sys.stderr)
             sys.exit(1)
         time.sleep(0.05)
+    mark("ready")
 
 
 def desktop_processes():
@@ -621,6 +653,7 @@ def cmd_start(args):
     """Starts the desktop and supervises it: a helper that exits is started
     again; if the X server exits, everything stops and so does start."""
     width, height = parse_resolution(args.resolution)
+    mark("start")
     os.makedirs(os.environ.get("XDG_RUNTIME_DIR") or x_env()["XDG_RUNTIME_DIR"], mode=0o700, exist_ok=True)
     xvfb = spawn("xvfb", ["Xvfb", DISPLAY, "-screen", "0", f"{width}x{height}x24", "-nolisten", "tcp",
                           "-dpi", "96", "+extension", "RANDR"])
@@ -629,7 +662,9 @@ def cmd_start(args):
         if xvfb.poll() is not None or time.monotonic() > deadline:
             raise RuntimeError("Xvfb did not start; see /tmp/gregale-desktop/xvfb.log")
         time.sleep(0.05)
+    mark("xvfb")
     procs = {name: [argv, spawn(name, argv), 0.0] for name, argv in desktop_processes()}
+    mark("spawned")
     reload_asked = []
 
     def stop(*_):

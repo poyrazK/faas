@@ -34,6 +34,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -274,11 +275,17 @@ func TestMetalAgentDesktopTool(t *testing.T) {
 		"FAAS_SCHEDD_AGENT_RUNS=1", "FAAS_SCHEDD_AGENT_RUN_NODES=default-local", "FAAS_VMMD_AGENT_RUNS=1",
 		"FAAS_SCHEDD_SANDBOXES=1", "FAAS_SCHEDD_SANDBOX_BASES=desktop", "FAAS_SCHEDD_SANDBOX_BASE_NODES=default-local",
 		"FAAS_AGENTD_SANDBOXES=1", "FAAS_SANDBOX_DESKTOP_BASE=1", "FAAS_SANDBOX_WEB_NETWORK=1", "FAAS_SANDBOX_WEB_NODE_EGRESS=1")
-	// FAAS_E2E_DESKTOP_WARM=1 measures the warm path: schedd pre-captures
-	// the open's shape (2048 MB, 2 vCPU, web) and every open restores it.
+	// FAAS_E2E_DESKTOP_WARM=1 measures the warm path: the first desktop
+	// cold-boots, schedd captures its shape once it closes, and the second
+	// open restores that capture.
 	warm := os.Getenv("FAAS_E2E_DESKTOP_WARM") == "1"
 	if warm {
-		env = append(env, "FAAS_SCHEDD_SANDBOX_SNAPSHOTS=1", "FAAS_SCHEDD_SANDBOX_PREWARM=desktop:2048:2:web")
+		// vmmd writes captures under the store's snap/, which a fresh
+		// local store lacks.
+		if err := os.MkdirAll(filepath.Join(root, "snap"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		env = append(env, "FAAS_SCHEDD_SANDBOX_SNAPSHOTS=1")
 	}
 	pool := pgtest.OpenMigrated(t)
 	h := e2etest.Start(t, pool, e2etest.APID|e2etest.Schedd|e2etest.VMMD|e2etest.GatewaySynthStub|e2etest.Agentd, env...)
@@ -296,9 +303,6 @@ func TestMetalAgentDesktopTool(t *testing.T) {
 		t.Fatalf("turn the sandbox disk floor off: %v", err)
 	}
 	d := newDesktopTool(t, ctx, h)
-	if warm {
-		waitWarmCapture(t, root, 5*time.Minute)
-	}
 
 	// The scripted session: open, an editor, typing, the tree, an element
 	// action, triple click, and the VM side channel the bridge's checks use.
@@ -316,6 +320,7 @@ func TestMetalAgentDesktopTool(t *testing.T) {
 	}
 	t.Logf("desktop %s open with a %d-byte screenshot after %s", open.SessionID, len(image), time.Since(opened).Round(time.Millisecond))
 	session := open.SessionID
+	logStartTimeline(t, ctx, d, session)
 	steps := []map[string]any{
 		{"action": "launch", "app": "mousepad"},
 		{"action": "type", "text": "first line\nsecond line"},
@@ -367,6 +372,9 @@ func TestMetalAgentDesktopTool(t *testing.T) {
 		serveDesktopBridge(t, ctx, d, addr)
 		return
 	}
+	if warm {
+		waitWarmCapture(t, root, 5*time.Minute)
+	}
 	// The node runs the next session from the same cached drives.
 	opened = time.Now()
 	text, _, err = d.call(ctx, map[string]any{"action": "open", "resolution": "1280x800"}, 6*time.Minute)
@@ -375,13 +383,39 @@ func TestMetalAgentDesktopTool(t *testing.T) {
 		t.Fatalf("open a second desktop after the first closed: %v %s", err, text)
 	}
 	t.Logf("second desktop %s open after %s", open.SessionID, time.Since(opened).Round(time.Millisecond))
+	logStartTimeline(t, ctx, d, open.SessionID)
 	if text, _, err := d.call(ctx, map[string]any{"action": "close", "session_id": open.SessionID}, time.Minute); err != nil || !strings.Contains(text, `"closed":true`) {
 		t.Fatalf("close the second desktop: %v %s", err, text)
 	}
 }
 
-// waitWarmCapture waits for schedd's pre-capture of the desktop shape to
-// land in local storage, then a moment more for schedd to record it.
+// logStartTimeline logs the guest's desktop start steps (gregale-desktop's
+// timeline: seconds on the guest's monotonic clock, shown from the first).
+func logStartTimeline(t *testing.T, ctx context.Context, d *desktopTool, session string) {
+	t.Helper()
+	got, err := d.exec(ctx, session, []string{"cat", "/tmp/gregale-desktop/timeline"}, false, false, 20*time.Second)
+	if err != nil || got.ExitCode != 0 {
+		t.Logf("start timeline: %v %+v", err, got)
+		return
+	}
+	var first float64
+	var b strings.Builder
+	for i, line := range strings.Split(strings.TrimSpace(got.Stdout), "\n") {
+		event, at, _ := strings.Cut(line, " ")
+		sec, err := strconv.ParseFloat(at, 64)
+		if err != nil {
+			continue
+		}
+		if i == 0 {
+			first = sec
+		}
+		fmt.Fprintf(&b, " %s=%.0fms", event, (sec-first)*1000)
+	}
+	t.Logf("start timeline:%s", b.String())
+}
+
+// waitWarmCapture waits for schedd's capture of the desktop shape to land
+// in local storage, then a moment more for schedd to record it.
 func waitWarmCapture(t *testing.T, root string, within time.Duration) {
 	t.Helper()
 	started := time.Now()
