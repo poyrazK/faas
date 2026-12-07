@@ -2789,7 +2789,7 @@ for the pending, verified, failed, or superseded result. Gregale retries
 transient routing and attribution failures for up to three minutes.
 After verification, the exact response and current traffic remain separate.
 
-From a terminal, `gregale incidents show INCIDENT_ID` shows the same repair
+From a terminal, `gregale alert incident get INCIDENT_ID` shows the same repair
 progress and a copyable command. Existing CLI plans are read from the current
 profile's local state.
 

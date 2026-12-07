@@ -310,11 +310,11 @@ page resumes the same rebuild. Hosted MCP exposes
 in the release toolset and `gregale_get_deployment_rebuild` in core.
 
 To follow the exact build through staging from the saved receipt, add
-`--watch`. `--timeout` sets the observation deadline, which defaults to
+`--follow`. `--timeout` sets the observation deadline, which defaults to
 10 minutes. After an interrupt or a timeout, reuse the same command.
 
 ```sh
-gregale release rebuild DEPLOYMENT_ID --rebuild REBUILD_ID --watch
+gregale release rebuild DEPLOYMENT_ID --rebuild REBUILD_ID --follow
 ```
 
 The watch reports the build step when available, the builder's cache

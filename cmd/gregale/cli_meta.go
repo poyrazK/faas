@@ -565,6 +565,18 @@ var templateNames13 = []string{
 	"data-api-support-console",
 }
 
+var rolloutRecoverFlags = []cliFlag{
+	{Name: "action", Short: "recover action", ClosedSet: []string{"advance", "promote", "abort"}, Req: true},
+	{Name: "reason", Short: "operator-supplied reason (logged to deployment_audit)", Value: "text"},
+	{Name: "expected-step", Short: "observed canary step; refuse if the canary moved", Value: "N"},
+	{Name: "deployment", Short: "exact deployment for abort", Value: "ID|vN"},
+	{Name: "expected-predecessor", Short: "exact retained predecessor to restore (requires --deployment)", Value: "ID|vN"},
+	{Name: "from-comparison", Short: "comparison UUID of an active balanced canary", Value: "COMPARISON_ID"},
+	{Name: "from-preview-comparison", Short: "saved preview comparison URL of a balanced canary", Value: "URL"},
+	{Name: "yes", Short: "confirm the reviewed comparison canary action", Bool: true},
+	{Name: "wait", Short: "wait for the restored release to answer the original comparison request", Bool: true},
+}
+
 // cliCommands is the manifest. One entry per top-level command in
 // main.go's run() switch. Order matches the dispatch table roughly. Audience
 // metadata drives the default customer help/completion projection without
@@ -8421,7 +8433,7 @@ var cliCommands = []cliCommand{
 		Short:    "Recover a stuck rollout by hand (operator escape hatch)",
 		Audience: cliAudienceOperator,
 		Subcommands: []cliSub{
-			{Name: "recover", Short: "Advance, promote or abort a rollout manually",
+			{Name: "recover", Short: "Advance, promote or abort a rollout manually", Positionals: []string{"<slug>"}, Flags: rolloutRecoverFlags,
 				Notes:    []string{"Use --from-comparison or --from-preview-comparison to review a canary abort or single-step advance. Pass --expected-step to apply a reviewed advance or resume that step. Add --wait to an abort to observe the original production GET."},
 				Examples: []string{"gregale rollouts recover my-api --action abort --from-comparison COMPARISON_ID"}},
 			{Name: "status", Short: "Find the active production canary or inspect an exact release", Flags: []cliFlag{{Name: "release", Value: "ID|vN", Short: "exact deployment (alias --deployment)"}, {Name: "wait", Short: "follow the selected release to completion"}, {Name: "timeout", Value: "duration", Short: "wait deadline (default 10m)"}, {Name: "poll-interval", Value: "duration", Short: "poll interval (default 2s)"}}},
@@ -8433,13 +8445,7 @@ var cliCommands = []cliCommand{
 			}, Examples: []string{"gregale rollouts history shop-api --status failed"}},
 		},
 		Positionals: []string{"<slug>"},
-		Flags: []cliFlag{
-			{Name: "action", Short: "recover action", ClosedSet: []string{"advance", "promote", "abort"}, Req: true},
-			{Name: "reason", Short: "operator-supplied reason (logged to deployment_audit)", Value: "text"},
-			{Name: "expected-step", Short: "observed canary step; refuse if the canary moved (advance, promote)", Value: "N"},
-			{Name: "deployment", Short: "exact deployment for abort", Value: "ID|vN"},
-			{Name: "expected-predecessor", Short: "exact retained predecessor to restore (requires --deployment)", Value: "ID|vN"},
-		},
+		Flags:       rolloutRecoverFlags,
 	},
 	{
 		Name:    "projects",

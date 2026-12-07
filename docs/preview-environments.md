@@ -25,7 +25,7 @@ gregale preview create --app checkout --repo acme/checkout \
 gregale preview wait pr-42-checkout --open
 ```
 
-For a GitHub-managed PR, `preview show` displays every recorded workload at
+For a GitHub-managed PR, `preview get` displays every recorded workload at
 the current PR head. `preview wait` succeeds only when the whole set is live;
 a live root app alone is not enough. A new push moves the command to the new
 head rather than leaving it watching obsolete deployments. Use `--progress`
@@ -34,7 +34,7 @@ readiness, member statuses, the preview URL, expiry, timeout resume command,
 and the next diagnostic action. Developer and older PR previews without a
 recorded workload set retain app-level behavior.
 
-For recorded PR workload sets, `preview show` also includes each member's
+For recorded PR workload sets, `preview get` also includes each member's
 production comparison and its URL, logs, metrics, and configuration links.
 Artifact changes are compared only when both deployments are known; configuration
 differences are reported as categories such as `runtime`, `routing`, or `policies`.
@@ -44,8 +44,8 @@ shown on the root preview's dashboard page.
 From a checkout linked to the root app, inspect a PR by number.
 
 ```sh
-gregale preview show --pr 42
-gregale --json preview show --pr 42 --app shop-api
+gregale preview get --pr 42
+gregale --json preview get --pr 42 --app shop-api
 ```
 
 The diagnosis includes the recorded PR head, the failed workload and stage,
@@ -291,10 +291,10 @@ workflow is being set up, running, or failing. Commit and push the spec,
 workflow, and npm lockfile to the PR. The Gregale GitHub App needs Deployments
 write access. Use app-mode protected HTTP previews for the workloads in the test.
 
-Run `gregale preview show pr-42-web` or call `gregale_get_preview` with
+Run `gregale preview get pr-42-web` or call `gregale_get_preview` with
 `app: web` and `preview: pr-42-web`. The setup status identifies a missing
 workflow at the PR head, missing permission, or the first run's progress.
-With Actions read access, `preview show`, `preview wait`, and
+With Actions read access, `preview get`, `preview wait`, and
 `gregale_get_preview` show the GitHub attempt and the first failing job step
 even when checkout fails before Playwright starts. Open the job link in GitHub
 to rerun it for the same deployment. Run `gregale github setup` again to review
@@ -520,7 +520,7 @@ gregale --json preview request /ready --app shop-web --workload api --deployment
 ```
 
 `--workload` selects a recorded project workload backed by a production app.
-The root workload is the default. Use `preview show --pr 42` to see workload
+The root workload is the default. Use `preview get --pr 42` to see workload
 names. A PR lookup selects from one ready preview snapshot before waking the
 app. The result includes its recorded `pr_head_sha` and the selected
 deployment's actual `commit_sha`. These can differ when a workload keeps
@@ -756,8 +756,8 @@ Paste the GitHub PR URL into chat to read the threads with
 `gregale_get_preview`, or inspect the preview from a linked checkout:
 
 ```sh
-gregale preview show https://github.com/OWNER/REPO/pull/42
-gregale --json preview show --pr 42 --app shop-api
+gregale preview get https://github.com/OWNER/REPO/pull/42
+gregale --json preview get --pr 42 --app shop-api
 ```
 
 Use `--app` to select a parent from an unlinked checkout. The read response
@@ -1081,7 +1081,7 @@ Inspect the status with `gregale release get latest --app shop-api`, or use the
 deployment ID from the check to read a specific candidate. After a passing
 check, review and promote that candidate through the existing production
 approval flow. For direct promotion use
-`gregale release traffic promote --deployment CANDIDATE --if-serving PREDECESSOR`.
+`gregale release traffic promote --release CANDIDATE --if-serving PREDECESSOR`.
 The predecessor identifies the release that served before promotion. Tag
 deployments and branch-to-environment mappings use the standard workflow.
 
@@ -1095,8 +1095,8 @@ review a rollback from the promotion attempt.
 
 ### Follow a preview into production
 
-Run `gregale preview show --pr 42 --app shop-api --production`, or pass the
-GitHub pull request URL to `preview show` with `--production`. In hosted MCP,
+Run `gregale preview get --pr 42 --app shop-api --production`, or pass the
+GitHub pull request URL to `preview get` with `--production`. In hosted MCP,
 call `gregale_get_preview` with the same PR selector and `production: true`.
 
 The handoff shows the preview release and its retained response or
@@ -1458,7 +1458,7 @@ The check uses one developer app slot while the sandbox is active.
 
 ### Verify the merged repair in production
 
-Start with `gregale incidents show INCIDENT_ID` or the core hosted MCP
+Start with `gregale alert incident get INCIDENT_ID` or the core hosted MCP
 tool `gregale_get_incident_repair`. Both show the repair's next step and
 recover an approval or saved plan from their own connection state.
 
@@ -1996,7 +1996,7 @@ readiness, plus each expected workload's latest preview deployment for that
 SHA. A missing or failed sibling cannot produce `ready: true`; a closed PR
 reports `phase: closed` and `ready: false`. The endpoint returns 404 for
 developer previews and legacy PR previews with no recorded set. The CLI's
-`preview show` and `preview wait` use the recorded set when available and
+`preview get` and `preview wait` use the recorded set when available and
 fall back to app-level status for those older previews.
 
 ### Wait for the preview in CI

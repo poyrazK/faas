@@ -130,7 +130,11 @@ touch them. The tables below map each earlier name.
 | `gregale projects` | `gregale project` |
 | `gregale ps` | `gregale app instances` |
 | `gregale release-automation` | `gregale release automation` |
+| `gregale release-checks` | `gregale release checks` |
+| `gregale release-follow` | `gregale release follow` |
 | `gregale release-gates` | `gregale release gate` |
+| `gregale release-open` | `gregale release open` |
+| `gregale release-rebuild` | `gregale release rebuild` |
 | `gregale route-resources` | `gregale metric resources` |
 | `gregale routes` | `gregale api route` |
 | `gregale runs` | `gregale sandbox` |
@@ -299,15 +303,19 @@ touch them. The tables below map each earlier name.
 | `gregale deploy resume` | `gregale release resume` |
 | `gregale deploy retry` | `gregale release attempt retry` |
 | `gregale deploy status` | `gregale release attempt get` |
+| `gregale deployment diagnose` | `gregale release diagnose` |
 | `gregale deployment diff` | `gregale release diff` |
 | `gregale deployment event-check` | `gregale release event check` |
 | `gregale deployment event-recovery preview` | `gregale release event-recovery list` |
 | `gregale deployment event-recovery` | `gregale release event-recovery` |
+| `gregale deployment repair` | `gregale release repair` |
 | `gregale deployment resolve` | `gregale release resolve` |
 | `gregale deployment runtime` | `gregale release runtime` |
 | `gregale deployment status` | `gregale release status` |
+| `gregale deployment submit-fix` | `gregale release submit-fix` |
 | `gregale deployment summary` | `gregale release summary` |
 | `gregale deployment timeline` | `gregale release timeline` |
+| `gregale deployment verify-fix` | `gregale release verify-fix` |
 | `gregale deployment verify` | `gregale release verify` |
 | `gregale deployment wait` | `gregale release wait` |
 | `gregale deployments alias` | `gregale release alias` |

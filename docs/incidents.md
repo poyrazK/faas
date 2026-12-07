@@ -113,7 +113,7 @@ The API is `GET /v1/incidents`, `GET /v1/incidents/{id}`,
 Copy the `incident_id` from a [route regression webhook](route-regression-webhooks.md).
 
 ```bash
-gregale incidents show <incident-id>
+gregale alert incident get <incident-id>
 ```
 
 This read-only lookup uses the app's debugger access and plan. It shows the
