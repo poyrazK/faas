@@ -22,7 +22,7 @@ const OperationsAudience = "gregale:operations"
 const QueuesAudience = "gregale:queues"
 
 // IssuesAudience authenticates exception reports from a running instance
-// (ADR-20261206120000): the instance names its own deployment, so reports
+// (ADR-20261206183000): the instance names its own deployment, so reports
 // can never be filed under a stale release.
 const IssuesAudience = "gregale:issues"
 

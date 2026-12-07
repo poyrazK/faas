@@ -252,7 +252,7 @@ func (s *server) authenticateIssueIngest(w http.ResponseWriter, r *http.Request,
 }
 
 // authenticateIssueWorkload accepts a gregale:issues workload-identity token
-// from a live instance of the app (ADR-20261206120000). The deployment is the
+// from a live instance of the app (ADR-20261206183000). The deployment is the
 // one the instance runs, so a report can never be filed under a stale or
 // rolled-back release, and there is no stored credential to rotate or expire.
 func (s *server) authenticateIssueWorkload(w http.ResponseWriter, r *http.Request, fail func() (state.IssueCredential, state.Account, bool)) (state.IssueCredential, state.Account, bool) {
