@@ -1,0 +1,224 @@
+from http import HTTPStatus
+from typing import Any
+from urllib.parse import quote
+
+import httpx
+
+from ... import errors
+from ...client import AuthenticatedClient, Client
+from ...models.problem import Problem
+from ...models.secret_group_value_undo_response import SecretGroupValueUndoResponse
+from ...types import Response
+
+
+def _get_kwargs(
+    name: str,
+    key: str,
+) -> dict[str, Any]:
+
+    _kwargs: dict[str, Any] = {
+        "method": "post",
+        "url": "/v1/secret-groups/{name}/values/{key}/undo".format(
+            name=quote(str(name), safe=""),
+            key=quote(str(key), safe=""),
+        ),
+    }
+
+    return _kwargs
+
+
+def _parse_response(
+    *, client: AuthenticatedClient | Client, response: httpx.Response
+) -> Problem | SecretGroupValueUndoResponse | None:
+    if response.status_code == 200:
+        response_200 = SecretGroupValueUndoResponse.from_dict(response.json())
+
+        return response_200
+
+    if response.status_code == 400:
+        response_400 = Problem.from_dict(response.json())
+
+        return response_400
+
+    if response.status_code == 401:
+        response_401 = Problem.from_dict(response.json())
+
+        return response_401
+
+    if response.status_code == 403:
+        response_403 = Problem.from_dict(response.json())
+
+        return response_403
+
+    if response.status_code == 404:
+        response_404 = Problem.from_dict(response.json())
+
+        return response_404
+
+    if response.status_code == 409:
+        response_409 = Problem.from_dict(response.json())
+
+        return response_409
+
+    if response.status_code == 429:
+        response_429 = Problem.from_dict(response.json())
+
+        return response_429
+
+    if client.raise_on_unexpected_status:
+        raise errors.UnexpectedStatus(response.status_code, response.content)
+    else:
+        return None
+
+
+def _build_response(
+    *, client: AuthenticatedClient | Client, response: httpx.Response
+) -> Response[Problem | SecretGroupValueUndoResponse]:
+    return Response(
+        status_code=HTTPStatus(response.status_code),
+        content=response.content,
+        headers=response.headers,
+        parsed=_parse_response(client=client, response=response),
+    )
+
+
+def sync_detailed(
+    name: str,
+    key: str,
+    *,
+    client: AuthenticatedClient | Client,
+) -> Response[Problem | SecretGroupValueUndoResponse]:
+    """Restore the previous value of a key of a secret group.
+
+     Copies back the newest retained value that differs from the current
+    one (or, for an unset key, the value it had), so every app the group
+    reaches reads it at its next boot. The replaced value is retained in
+    turn, so undoing again swaps back: undo toggles between the last two values. 404
+    `secret_version_not_retained` when nothing earlier is retained.
+
+    Args:
+        name (str):
+        key (str):
+
+    Raises:
+        errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
+        httpx.TimeoutException: If the request takes longer than Client.timeout.
+
+    Returns:
+        Response[Problem | SecretGroupValueUndoResponse]
+    """
+
+    kwargs = _get_kwargs(
+        name=name,
+        key=key,
+    )
+
+    response = client.get_httpx_client().request(
+        **kwargs,
+    )
+
+    return _build_response(client=client, response=response)
+
+
+def sync(
+    name: str,
+    key: str,
+    *,
+    client: AuthenticatedClient | Client,
+) -> Problem | SecretGroupValueUndoResponse | None:
+    """Restore the previous value of a key of a secret group.
+
+     Copies back the newest retained value that differs from the current
+    one (or, for an unset key, the value it had), so every app the group
+    reaches reads it at its next boot. The replaced value is retained in
+    turn, so undoing again swaps back: undo toggles between the last two values. 404
+    `secret_version_not_retained` when nothing earlier is retained.
+
+    Args:
+        name (str):
+        key (str):
+
+    Raises:
+        errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
+        httpx.TimeoutException: If the request takes longer than Client.timeout.
+
+    Returns:
+        Problem | SecretGroupValueUndoResponse
+    """
+
+    return sync_detailed(
+        name=name,
+        key=key,
+        client=client,
+    ).parsed
+
+
+async def asyncio_detailed(
+    name: str,
+    key: str,
+    *,
+    client: AuthenticatedClient | Client,
+) -> Response[Problem | SecretGroupValueUndoResponse]:
+    """Restore the previous value of a key of a secret group.
+
+     Copies back the newest retained value that differs from the current
+    one (or, for an unset key, the value it had), so every app the group
+    reaches reads it at its next boot. The replaced value is retained in
+    turn, so undoing again swaps back: undo toggles between the last two values. 404
+    `secret_version_not_retained` when nothing earlier is retained.
+
+    Args:
+        name (str):
+        key (str):
+
+    Raises:
+        errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
+        httpx.TimeoutException: If the request takes longer than Client.timeout.
+
+    Returns:
+        Response[Problem | SecretGroupValueUndoResponse]
+    """
+
+    kwargs = _get_kwargs(
+        name=name,
+        key=key,
+    )
+
+    response = await client.get_async_httpx_client().request(**kwargs)
+
+    return _build_response(client=client, response=response)
+
+
+async def asyncio(
+    name: str,
+    key: str,
+    *,
+    client: AuthenticatedClient | Client,
+) -> Problem | SecretGroupValueUndoResponse | None:
+    """Restore the previous value of a key of a secret group.
+
+     Copies back the newest retained value that differs from the current
+    one (or, for an unset key, the value it had), so every app the group
+    reaches reads it at its next boot. The replaced value is retained in
+    turn, so undoing again swaps back: undo toggles between the last two values. 404
+    `secret_version_not_retained` when nothing earlier is retained.
+
+    Args:
+        name (str):
+        key (str):
+
+    Raises:
+        errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
+        httpx.TimeoutException: If the request takes longer than Client.timeout.
+
+    Returns:
+        Problem | SecretGroupValueUndoResponse
+    """
+
+    return (
+        await asyncio_detailed(
+            name=name,
+            key=key,
+            client=client,
+        )
+    ).parsed

@@ -664,8 +664,31 @@ type CreateDeploymentRequest struct {
 	TrafficPercent *int   `json:"traffic_percent,omitempty"`
 }
 
+// StartupProbeFailure is an observed, unsuccessful HTTP startup probe.
+type StartupProbeFailure struct {
+	Method     string `json:"method"`
+	Path       string `json:"path"`
+	HTTPStatus int    `json:"http_status"`
+}
+
+// DeploymentFailureEvidence describes the failed stage and currently serving releases.
+type DeploymentFailureEvidence struct {
+	Stage string `json:"stage,omitempty"`
+	// Nil means traffic could not be read. An empty list means no release was serving.
+	ServingReleases *[]DeploymentServingRelease `json:"serving_releases,omitempty"`
+}
+
+type DeploymentServingRelease struct {
+	DeploymentID   string `json:"deployment_id"`
+	Revision       int    `json:"revision,omitempty"`
+	TrafficPercent int    `json:"traffic_percent"`
+}
+
 // DeploymentResponse is a deployment as returned by the API.
 type DeploymentResponse struct {
+	StartupProbeFailure *StartupProbeFailure       `json:"startup_probe_failure,omitempty"`
+	FailureEvidence     *DeploymentFailureEvidence `json:"failure_evidence,omitempty"`
+
 	DurableEntityValidator *DurableEntityValidatorDeploymentInfo `json:"durable_entity_validator,omitempty"`
 	ID                     string                                `json:"id"`
 	AppID                  string                                `json:"app_id"`
@@ -710,6 +733,7 @@ type DeploymentResponse struct {
 	CanaryTotalSteps      int                            `json:"canary_total_steps,omitempty"`
 	RolloutStartedAt      *time.Time                     `json:"rollout_started_at,omitempty"`
 	RolloutCompletedAt    *time.Time                     `json:"rollout_completed_at,omitempty"`
+	PromotedAt            *time.Time                     `json:"promoted_at,omitempty"`
 	RolloutAbortedAt      *time.Time                     `json:"rollout_aborted_at,omitempty"`
 	RolloutAbortedReason  string                         `json:"rollout_aborted_reason,omitempty"`
 	RollbackOperation     *RollbackOperation             `json:"rollback_operation,omitempty"`

@@ -245,20 +245,26 @@ On a production deploy, the `event_triggers` in `gregale.yaml` are the app's
 whole set of event subscriptions
 ([ADR 20261031130000](adr/20261031130000-event-subscription-reconcile.md)).
 The set takes effect when that release serves all production traffic
-([ADR 20261101030512](adr/20261101030512-event-subscriptions-go-live.md)):
-a scheduled, `--no-traffic`, failed or cancelled deploy disables nothing, and
-the old release's triggers keep delivering until the new one is live.
+([release subscription activation](adr/20261129192000-release-owned-event-subscriptions.md)).
+New, removed, and changed subscriptions take effect together. A dark release
+keeps its proposed set for promotion. Rollback restores the target release's
+retained set, when available.
 
-- A trigger you remove is disabled once the release is live. Events not yet
-  routed to it are not delivered; their receipts show it as filtered.
-  Deliveries that already started finish.
-- Changing a trigger's filter replaces its subscription; the old filter stops
-  delivering.
-- Declaring a trigger again re-enables the same subscription, with its
-  history and controls.
-- A deploy whose `gregale.yaml` has no `event_triggers` disables them all. A
-  deploy without a `gregale.yaml`, a stage deploy and `gregale deploy
-  --no-triggers` leave subscriptions as they are.
+For a production project graph, a dark source candidate can stage its proposed
+set at the account limit. Publication checks the graph's combined subscription
+changes against the account limit.
+
+- A trigger you remove is disabled at cutover. Events not yet routed to it
+  are settled as filtered. Deliveries that already started finish.
+- Changing a trigger's filter replaces its subscription. Declaring the
+  original filter again restores the same subscription, history, and controls.
+- A production source manifest with no `event_triggers` declares an empty set.
+  Deploys without a manifest, named staging deploys, and `--no-triggers` leave
+  the enabled set alone.
+- Use `gregale deploy --plan` to inspect the local declaration. Use
+  `gregale deploy --dry-run` to see additions, removals, and filter changes
+  against the active set. Add `--event-fixtures` to see how those changes
+  affect sample events.
 
 Each plan caps the enabled subscriptions per app and per account:
 
@@ -274,8 +280,8 @@ every trigger of an app at its cap works. A deploy, stage deploy or batch
 trigger create that would go past a cap is refused with `403
 plan_event_subscription_quota`, naming the limit and the count it would have
 reached, and changes nothing. If an `event_triggers` entry names an app that
-doesn't exist (for example after a rename), the deploy only adds
-subscriptions and disables none; update `gregale.yaml` to the new name.
+doesn't exist (for example after a rename), the deploy leaves the active
+subscriptions in place. Update `gregale.yaml` to the new name.
 Numbers in filters are kept exactly, so a filter
 on an integer ID larger than 2^53 matches only that ID.
 
@@ -306,15 +312,18 @@ repeats:
 
 | Header | Stays the same across | Use it to |
 |---|---|---|
-| `x-gregale-event-id` | every delivery, retry and replay of the event, and a republish with the same id | Deduplicate side effects. This is the key to store. |
-| `x-gregale-event-source`, `x-gregale-event-type` | every delivery | Route inside the handler. |
+| `x-gregale-event-id` | every delivery, retry and replay of the event, and a republish with the same id | Deduplicate side effects, together with the source. Ids are unique only within one source. |
+| `x-gregale-event-source`, `x-gregale-event-type` | every delivery | Route inside the handler; the source is part of the deduplication key. |
 | `x-gregale-event-subscription-id` | deliveries to this subscription | Tell apart two subscriptions of the same app that receive the same event. |
 | `x-gregale-event-acceptance-id` | deliveries of this accepted copy | Correlate with the publish receipt (`receipt_url`). A lost event that is published again gets a new one. |
 | `X-Faas-Invocation-Id` | retries of one delivery | Correlate with `gregale invocation` and logs. A recovery replay may run as a new invocation with a new id. |
 | `X-Faas-Invocation-Attempt` | nothing; it counts up from 1 on each retry | Log or back off; never deduplicate on it. |
 
-Deduplicate on `x-gregale-event-id` together with the subscription id when one
-app has several subscriptions to the same event. Record the id in the same
+Gregale identifies an event by its source and id, and a subscription with a
+source wildcard such as `billing.*` receives events from several sources, so
+two of them can use the same id. Deduplicate on `x-gregale-event-source` and
+`x-gregale-event-id` together, and add the subscription id when one app has
+several subscriptions to the same event. Record the key in the same
 transaction as the side effect, so a repeat finds it and stops.
 
 ### Settled receipt retention
@@ -687,8 +696,9 @@ CloudEvents format must read that extension instead of the previous invalid
 
 An API key with `events:publish` can publish and send to an app inbox;
 `queues:send` permits queue sends, and `queues:consume` permits
-[pull leases](queue-pull-leases.md). Existing `deploy:write` keys continue to
-work on these routes.
+[pull leases](queue-pull-leases.md), and `apps:invoke` permits sync and async
+invokes through the API. Existing `deploy:write` keys continue to work on these
+routes.
 
 For a versioned event contract, register an immutable Draft 2020-12 JSON
 Schema with `POST /v1/event-schemas` using a deploy key:
@@ -727,6 +737,773 @@ The summary separates subscriptions that would receive the event from those
 rejected by content filters. `--id` and `--time` can be supplied when a filter
 inspects those CloudEvents attributes. `--json` returns the bounded samples and
 complete match counts; previews require only the read API-key scope.
+
+### Test event routing offline
+
+Run `gregale event test` before deploying to check how a single app's proposed
+subscriptions match sample events. The command uses the same source, type,
+schema-version, and content-filter checks as the router. It runs locally
+without credentials, so you can add it to CI.
+
+For example, declare the subscription in `gregale.yaml`.
+
+```yaml
+event_triggers:
+  - source: billing.*
+    type: invoice.paid
+    schema_versions: [v1]
+    filter: '{"data":{"amount":{"$gt":100}}}'
+```
+
+Save the cases in `fixtures/events.json`.
+
+```json
+[
+  {
+    "name": "large invoice matches",
+    "event": {"id": "invoice-1", "source": "billing.stripe", "type": "invoice.paid", "schemaversion": "v1", "data": {"amount": 150}},
+    "expect": ["would_deliver"]
+  },
+  {
+    "name": "small invoice is filtered",
+    "event": {"id": "invoice-2", "source": "billing.stripe", "type": "invoice.paid", "schemaversion": "v1", "data": {"amount": 50}},
+    "expect": ["content_filter_mismatch"]
+  },
+  {
+    "name": "new schema version is filtered",
+    "event": {"id": "invoice-3", "source": "billing.stripe", "type": "invoice.paid", "schemaversion": "v2", "data": {"amount": 150}},
+    "expect": ["schema_version_mismatch"]
+  }
+]
+```
+
+Give each fixture a unique name and list one expected reason per subscription
+in manifest order. Use `pattern_mismatch` when the source or type does not
+match. Events require `id`, `source`, `type`, and `data`. Use the canonical
+CloudEvents field names, including `schemaversion`. If a filter checks `time`
+or `account_id`, set `time` and `accountid` in the fixture event. The defaults
+are `1970-01-01T00:00:00Z` and `00000000-0000-0000-0000-000000000001`.
+
+```bash
+gregale event test --fixtures fixtures/events.json
+gregale event test --fixtures fixtures/events.json --json
+```
+
+The command looks for `gregale.yaml`, `gregale.yml`, then `gregale.toml` in the
+current directory. Use `--manifest PATH` to select a specific YAML or TOML
+file. Results identify the fixture and the subscription's one-based position,
+source, and type. The command exits with status `1` if any expectation fails
+or the input is invalid. A passing report covers the local subscription
+predicates. Live routing preview also accounts for enabled account
+subscriptions.
+
+### Compare fixture outcomes before deploying
+
+Use the same fixture file to compare the active subscriptions with the ones
+that would take effect at production cutover.
+
+```bash
+gregale deploy --name invoice-worker --dry-run --event-fixtures fixtures/events.json
+gregale deploy --name invoice-worker --dry-run --event-fixtures fixtures/events.json --json
+```
+
+The report groups checks by source and type. It shows matching counts on both
+sides, the active subscription IDs, and the proposed declaration numbers and
+reason codes. Raising the threshold from `100` to `200`, for example, changes
+the large invoice fixture from `would_deliver` to `content_filter_mismatch`.
+Use `"expect": []` when the proposed manifest removes all subscriptions.
+
+JSON includes the full comparison under `preview.event_routing`. A proposed
+outcome that differs from `expect` adds an `event_fixture_mismatch` break and
+exits `1` by default. `--lenient` displays the comparison and allows the
+break. Review intentional routing changes alongside their updated expectations.
+
+This check requires a single-app production source manifest and a credential
+that can read the app’s subscriptions. `--diff` and `--server-diff` also accept
+`--event-fixtures`. The CLI evaluates fixture data locally.
+
+### Compare routing over retained events
+
+Use a history window on a single-app source preview to see how the proposed
+subscriptions would have matched recent traffic. The target app must already
+exist, and the preview uses its current producer reach and enabled subscriptions.
+
+```bash
+gregale deploy --name invoice-worker --dry-run \
+  --event-history-from 2026-10-06T09:00:00Z \
+  --event-history-until 2026-10-06T10:00:00Z --json
+```
+
+The window uses platform acceptance time and ends at the earlier of `until` and
+the observation time. The scan starts with the earliest retained events in that
+window. `--event-history-limit` defaults to 50 and accepts 1–100. The report sets
+`truncated` when more retained events are available in the window. Coverage
+depends on the retained receipts and the scan limit.
+
+Active and proposed totals count subscription matches. An event is counted as a
+gain or loss when the match count rises or falls within a source and type group.
+One event can contribute to both counts if it gains one group and loses another.
+The report includes up to five changed receipt links and the reasons for the
+change. With retained invoices for `50`, `150`, and `250`, raising the threshold
+from `100` to `200` produces `2 → 1` matches and one loss with
+`content_filter_mismatch`.
+
+The report appears under `preview.event_history` in JSON and is advisory by
+default. Add `--max-event-loss N` with both history timestamps to enforce a
+budget in CI. For the invoice sample, a budget of `0` fails and a budget of `1`
+passes when the scan examines all three events.
+
+The gate passes on a nonempty, untruncated scan within budget. A loss count
+above the budget fails the gate even on a truncated scan. An empty or
+truncated scan within budget is `inconclusive`. Both outcomes exit `1`, including
+with `--lenient`. JSON includes the gate under `preview.event_loss_gate` and
+includes any blocking reason in `diff.breaks`.
+
+The history check works with `--diff`, `--server-diff`, and alongside
+`--event-fixtures`.
+Retained payloads stay on the server. The read-only API is
+`POST /v1/apps/{slug}/event-subscriptions/impact-preview` and uses the app read
+scopes and MFA rules of the replay preview.
+
+### Check retained events at production promotion
+
+Pass the same window and budget when promoting a staged production release.
+Gregale uses the subscriptions stored with that release and reads the enabled
+set again in the transaction that establishes 100% production traffic.
+
+```bash
+gregale release traffic promote invoice-worker --release v7 --if-serving v6 \
+  --event-history-from 2026-10-06T09:00:00Z \
+  --event-history-until 2026-10-06T10:00:00Z --max-event-loss 0 --json
+```
+
+The gate applies to immediate promotions of a single app. The target must have
+a stored production subscription declaration. An explicit empty declaration
+compares against removing every subscription. The gate composes with the
+serving deployment condition and `--require-bindings`.
+
+The `event_loss_promotion` receipt includes the deployment ID, fingerprints of
+both configurations, the decision, and the retained-event report. Find it on
+`deployment.event_loss_promotion` in a successful JSON response or
+`event_loss_promotion` in the JSON error when the scan fails the budget or is
+inconclusive. The decision is also emitted as `deployment.event_loss_gate_checked`
+in the audit trail. A failed or inconclusive decision returns HTTP 409 before
+the traffic write. The CLI reports this with conflict exit code `5`.
+
+### Guard the final canary step
+
+Add `event_loss_policy` beside your app's `event_triggers` in `gregale.yaml`.
+For example, this candidate raises the invoice threshold to 200 and accepts
+zero lost matches.
+
+```yaml
+event_loss_policy:
+  lookback: 15m
+  max_event_loss: 0
+  limit: 50
+event_triggers:
+  - source: billing.*
+    type: invoice.paid
+    filter: '{"data":{"amount":{"$gt":200}}}'
+```
+
+Deploy a single-app production canary with `gregale deploy --rollout safe`.
+TOML uses `[event_loss_policy]` beside the `triggers.event` declaration. The
+policy requires an explicit subscription declaration. Use `event_triggers: []`
+in YAML to propose removing all subscriptions. `lookback` is a positive
+duration such as `15m`. The budget defaults to zero and the limit defaults to
+50, with a maximum of 100 examined events.
+
+At the final step, Gregale checks the saved subscriptions against the enabled
+set using retained events accepted during the lookback. A failed, empty, or
+truncated check holds an in-flight rollout at its current traffic split. The
+worker checks a fresh window on its next attempt. The same check runs when a
+person advances the final stage. A deployment without an earlier serving
+release checks the policy before its first 100% activation.
+
+Use `gregale release status DEPLOYMENT_ID` to see the decision, routing
+reasons, and example receipt links. Its JSON includes `event_loss_promotion`.
+The release summary and rollout history also show the recorded decision.
+With the retained invoices above, a budget of `0` holds the canary because
+the `150` invoice loses its match. A budget of `1` permits cutover when the
+scan examines all three invoices.
+
+You can also save the policy on a 0% production candidate. When promoting it
+manually, any history flags add a second check after the saved policy passes.
+Production project publication checks the saved budget for each candidate that
+will take over its app's event subscriptions.
+
+#### Accumulate evidence from the start of the canary
+
+Use `mode: cumulative` to keep counts from the first live canary stage through
+cutover. This mode requires a serving predecessor and an explicit subscription
+declaration. In `event_loss_policy`, set a positive `min_events` and omit
+`lookback`. For example, this checks up to two receipts per batch and requires
+at least three examined events.
+
+```yaml
+event_loss_policy:
+  mode: cumulative
+  min_events: 3
+  limit: 2
+  max_event_loss: 1
+```
+
+Gregale checks newly accepted events on worker ticks and again before final
+cutover. Both manual and automatic advances wait for the pending receipts
+to be checked and for the sample to reach `min_events`. The loss budget applies
+to the whole canary. With the invoice example, budget `0` still holds after
+the receipt for `150` ages out. Budget `1` can pass after all three receipts
+have been checked across two batches.
+
+`gregale release status DEPLOYMENT_ID` shows the current sample, loss reasons,
+and example receipts while the rollout runs. If the active subscription
+matchers change or an unchecked receipt expires, the evidence becomes stale.
+Start a new canary to collect fresh evidence in either case.
+
+Set `hold_timeout: 10m` on a cumulative policy to let Gregale roll back a
+blocked canary. The clock starts when event loss first holds the final step.
+Retries keep the original deadline and its recorded serving predecessor.
+`gregale release status DEPLOYMENT_ID` shows the deadline.
+
+On the first worker check at or after expiry, Gregale rechecks the evidence.
+A passing check clears the hold and the rollout can continue through its
+usual cutover checks. If the gate still blocks, Gregale uses the guarded
+canary rollback to restore the recorded predecessor, provided it is still
+the sole serving sibling and the worker and rollback checks pass. The
+release timeline records the rollback reason and example receipt links.
+
+### Watch event loss after production cutover
+
+Enable `event_loss_watch` in a single-app production manifest with an
+explicit `event_triggers` declaration. This example watches for 30 minutes
+after cutover and alerts after at least two confirmed predecessor matches
+if any of those receipts lost their route.
+
+```yaml
+event_loss_watch:
+  window_seconds: 1800
+  min_events: 2
+  max_event_loss: 0
+```
+
+`window_seconds` defaults to 1800. Set at least 30 seconds with
+`on_breach: rollback` to allow time for the watch worker to sample and act.
+The watch compares newly accepted receipts
+with the predecessor's stored subscription rules and with the routing snapshot
+captured at acceptance. It counts each event once. A loss means the predecessor
+would have matched and the captured subscriptions have no matching application
+route. Handler outcomes are tracked by
+[consumer execution health](events-operations.md#consumer-execution-health).
+
+Use `gregale release status DEPLOYMENT_ID` or
+`gregale release timeline DEPLOYMENT_ID` to see the sample and receipt links.
+A quiet window, a predecessor without stored subscription rules, or incomplete
+evidence is inconclusive when the watch cannot confirm a budget breach. Gregale
+checks a bounded batch on each sweep. If receipts remain unchecked at the end,
+the evidence is incomplete. A watch ending early is also inconclusive unless it
+confirmed a breach.
+
+Subscribe an [app webhook](adr/076-webhook-delivery.md) to `deployment.event_loss_detected`
+for the first confirmed breach of each watch. The default action is `alert`.
+
+To opt in to automatic rollback, set `on_breach: rollback` under
+`event_loss_watch`. Gregale submits one checked rollback while the watch is
+open, once a fresh, fully checked sample confirms a breach. Readiness and
+binding checks still apply. The watched release must still serve full
+production traffic, and its exact predecessor must remain eligible. Queued or
+crossed release commands block automation.
+
+For production project release sets, use `on_breach: alert` (the default) for
+both event watches. Restoring an earlier project release requires a checked
+project rollback.
+
+Status and the timeline show the rollback request, the verified restore or the
+reason the action was blocked. Once the exact predecessor is restored, both
+views link to the recovery preview. Backfill requires operator approval.
+
+### Watch handler outcomes after cutover
+
+Add `event_execution_watch` to a single-app production source manifest with an
+explicit `event_triggers` declaration. This watch starts when the release reaches
+100% and applies its subscriptions.
+
+```yaml
+event_execution_watch:
+  window_seconds: 900
+  min_events: 20
+  max_failed_events: 0
+```
+
+`window_seconds` defaults to 1800. It accepts 1–1800 for alerts and 30–1800
+with `on_breach: rollback`. Gregale follows
+original application event deliveries for receipts accepted during the watch.
+It records the deployment that answered each attempt from the verified guest
+response. It counts an asynchronous delivery as succeeded after its
+acknowledgment completes. A retry on a different deployment keeps the earlier
+attempt's attribution. The sample excludes named environment deliveries, operator
+replays, and backfills.
+
+`min_events` counts distinct receipts with a confirmed result on the watched
+deployment. A receipt with a confirmed failed, retried, or dead-lettered attempt
+counts once toward `max_failed_events`, even if a later retry succeeds. Pending
+and unknown outcomes are listed separately. A wake or transport failure without
+a confirmed guest response has unknown attribution.
+
+`gregale release status DEPLOYMENT_ID` and
+`gregale release timeline DEPLOYMENT_ID` show these counts and example receipt
+links. Subscribe an app webhook to `deployment.event_execution_failed` to get
+one alert when the confirmed sample reaches the minimum and exceeds the failure
+budget. The watch samples up to 1,000 admitted deliveries and 5,000 attempt
+rows and marks truncated samples. A quiet, incomplete, or early-ended watch
+without a confirmed breach ends as inconclusive. An attempt that finishes at or
+after the watch closes remains pending in the final sample.
+
+To opt in to checked automatic rollback, set `on_breach: rollback` and an
+explicit `max_terminal_failed_events` under `event_execution_watch`.
+
+```yaml
+event_execution_watch:
+  window_seconds: 900
+  min_events: 20
+  max_failed_events: 3
+  on_breach: rollback
+  max_terminal_failed_events: 0
+```
+
+For rollback, the minimum counts receipts with a confirmed success,
+terminal failure, or dead letter from the watched deployment. A terminal
+failure or dead letter counts once per receipt toward the rollback budget.
+Retrying, pending, and unknown attempts remain visible in the watch.
+A transient failure that succeeds on retry contributes to the alert budget
+and adds no terminal failure. Either budget can raise the watch's alert.
+
+Gregale rechecks terminal evidence when it requests rollback and before
+moving traffic. A switch requires an untruncated sample and an open watch.
+The candidate must still serve production, and the exact predecessor must
+pass artifact, readiness, binding, and release-command checks. When
+both event watches qualify for the same release window, they share one
+checked operation. Release status and timeline show the action and why it
+was blocked when a check fails.
+
+### Watch the tested event route after cutover
+
+A release that passed a one-hop event handler rehearsal keeps watching its
+tested route while it serves all production traffic. A subscription edit or
+subscriber release change can open an incident when a rehearsal fixture no
+longer reaches exactly the tested subscriber route.
+
+`gregale release timeline DEPLOYMENT_ID` shows when drift was detected,
+which fixture and subscription were involved when known, and when the
+tested route was restored. Subscribe an app webhook to
+`deployment.event_routing_drift_detected` and `deployment.event_routing_restored`
+to receive both transitions with the same `incident_id`. Gregale rechecks
+the route using the stored rehearsal evidence.
+
+### Inspect delivery impact for a routing incident
+
+Open **Delivery impact** on the release timeline or run
+`gregale release timeline DEPLOYMENT_ID --routing-incident INCIDENT_ID`.
+The timeline includes the incident ID, and the command supports `--json`.
+
+The report lists receipts that missed the intended subscriber, reached the
+incident’s extra subscription with an original handler completion, or still
+have an unverified outcome. Each finding links to the retained receipt.
+A receipt can appear in more than one count.
+
+The scan uses app-stamped production publications accepted between the last
+healthy routing check and restoration or the end of the release window.
+Open incidents are checked up to the report time. Older incidents without a
+recorded healthy check start at detection. Coverage reports the scanned
+interval and any gaps from retention or the scan budget. One report checks
+the newest 200 account receipts in the interval and up to 2,000 matching
+recipient outcomes.
+
+### Recover confirmed misses after routing is restored
+
+After the release timeline shows that routing was restored, open
+**Delivery impact**, select **Review recovery**, then review the receipt
+links and approve the group for the tested subscription. You can also use the
+CLI. The preview prints the selection to pass for approval and a cursor
+when more receipts remain to be scanned.
+
+```bash
+gregale release timeline DEPLOYMENT_ID --routing-incident INCIDENT_ID --preview-recovery
+gregale release timeline DEPLOYMENT_ID --routing-incident INCIDENT_ID --preview-recovery --cursor CURSOR
+gregale release timeline DEPLOYMENT_ID --routing-incident INCIDENT_ID --approve-recovery SELECTION
+gregale release timeline DEPLOYMENT_ID
+```
+
+The preview covers retained, settled receipts that omitted the tested
+subscriber at acceptance or have a confirmed original routing failure before
+enqueue. The preview shows the failure code and time beside each eligible
+captured receipt. Gregale checks the original routing checkpoint and attempt
+history and looks for prior invocation evidence. Incomplete evidence counts
+as unverified.
+
+Gregale requires the same tested subscriber release to still serve production
+and each receipt to match a single current route. Each page checks up to 200
+account receipts and shows up
+to 100 eligible receipts. Select **Scan older receipts** or use the continuation
+cursor to page through the incident. A page can have more receipts to scan
+even when it contains no confirmed misses.
+
+Each page shows the fixed incident window, the interval scanned, and counts
+of publisher receipts examined and unverified on that page. Coverage notes
+identify retention gaps or a missing healthy checkpoint. Unverified receipts
+link to their details and show a reason, such as pending routing, pending
+handler completion, or missing history.
+
+Select **Recheck receipt** to read current evidence for one receipt. The
+dashboard checks the acceptance timestamp from the page. In the CLI, add
+`--expected-accepted-at` with the recorded timestamp to enforce the same check.
+
+```bash
+gregale release timeline DEPLOYMENT_ID --routing-incident INCIDENT_ID --recheck-receipt EVENT_ID --source EVENT_SOURCE
+```
+
+A recheck reads the receipt within the incident window. It can verify a late
+original handler completion or return a selection for an eligible receipt.
+Approve that selection separately to start recovery.
+
+Select **Watch receipt** on an unresolved receipt to let Gregale keep checking
+it in the background. The watch follows that exact acceptance. In the CLI,
+run the review with `--json` to read the receipt’s `accepted_at` timestamp.
+
+```bash
+gregale release timeline DEPLOYMENT_ID --routing-incident INCIDENT_ID --watch-receipt EVENT_ID --source EVENT_SOURCE --expected-accepted-at ACCEPTED_AT
+```
+
+The publisher’s release timeline records when the watch starts and its final
+outcome. Gregale can verify the original delivery, find that the receipt is
+now eligible for recovery, or record that the receipt has expired or become
+unavailable. Subscribe a publisher app webhook to
+`deployment.event_routing_receipt_updated` to receive those final outcomes.
+Each account can have up to 100 active watches.
+
+If a receipt becomes eligible, select **Review this receipt** on the release
+timeline. Webhook consumers can open the payload’s `review_url` on their
+Gregale dashboard origin. The link identifies the watch and opens a fresh
+review of the same acceptance. Gregale offers approval for that one receipt
+when it is still eligible. If the evidence changes after the review, the
+approval is rejected and you can recheck the receipt.
+
+After approval, reopen the same link to see the backfill item for that
+acceptance. The review shows routing progress, handler attempts, and the
+saved outcome when it is available. Follow **Backfill item** for the item’s
+metadata or **Handler run** when the invocation is still retained and you
+have access. The recovery status stays readable after the receipt is pruned
+while the backfill item is retained.
+
+Subscribe a publisher app webhook to `deployment.event_routing_recovery_finished`
+to receive the saved terminal outcome for a watched receipt’s approved backfill
+item. The payload includes the original `event_source`, `event_id`, and
+`accepted_at`, the `job_id`, the terminal `outcome`, and links in `item_url`
+and `review_url`. The `stage` identifies `routing` or `handler`. A routing
+outcome includes a `routing_reason` code, such as `backfill_cancelled` or
+`invocation_enqueue_failed`. Retryable failures remain in progress while the
+item can still be retried. Gregale queues the first terminal outcome per
+backfill item. Webhook delivery retries use the same delivery identifiers.
+
+Gregale rechecks routing at approval and before queuing each invocation for
+the tested deployment. Repeating an approval returns the same backfill. The
+publisher's release timeline records the approval, routing progress, and
+handler outcomes.
+
+### Find approved recoveries that still need attention
+
+Open **Delivery impact**, then **Approved recovery status** to see the retained
+approved items for one incident across all backfill jobs. The view includes
+receipts that nobody watched. Open **Backfill item** for the exact acceptance.
+Use **Retryable routing failures only** to find items with a retained retry path.
+If you have deploy access to both apps, select **Retry routing** and confirm to
+requeue that item in its original backfill. Gregale rechecks the exact receipt,
+routing attempt, and tested route before requeuing. The view refreshes after the
+request so you can see if the item is pending or if its status changed.
+
+To retry several failures across backfills, select their checkboxes on the
+current page, choose **Retry selected**, and confirm once. Gregale saves the
+whole selection as one batch. Open **Retry batches** in **Approved recovery
+status** to see pending, waiting, queued, and stopped items after closing the
+dashboard. Changing pages or filters clears an unsubmitted selection.
+
+Open **Incident handler retry selections** under **Approved recovery status**
+to see saved selections from every retry batch in the incident. Filter by
+**In progress**, **Has failures**, **Outcome unavailable**, or **Needs attention**. A selection can
+match several filters when its items have different outcomes. Each entry
+shows its batch and links to the exact saved selection.
+
+The incident API is `GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-handlers`.
+Use `filter=in_progress`, `filter=failed`, `filter=unavailable`, or
+`filter=needs_attention` to narrow the
+results. The list returns up to 20 selections per page. Use `next_cursor` as
+`after` with the same filter to continue. A filtered page can be empty and
+still offer an older page.
+
+**Needs attention** counts failed items until a follow-up records a confirmed
+success for the exact replay. Pending and unsuccessful follow-ups leave their
+source items visible in this view. Open a selection from this filter to see its
+remaining items. Clear **Needs attention only** to see recovered items and
+follow their **View follow-up** links. The links use saved replay evidence and
+remain available after invocation records expire.
+
+Only one backfill per subscription can run at a time. Items blocked by capacity
+show **Waiting for backfill capacity**. After a worker restart, Gregale continues
+with every pending or waiting item. Before requeuing it in the original backfill,
+Gregale checks the exact receipt, routing attempt, tested route, and permissions.
+An ineligible item stops with a saved reason, and the rest of the batch continues.
+
+For each queued retry, the batch shows routing progress and the subscriber's
+execution outcome. Gregale saves terminal evidence for the exact receipt and
+routing generation, including the exact invocation when routing admits one.
+**Delivery outcome unavailable** means Gregale lacks evidence for that exact
+attempt, which can include batches queued before delivery tracking was added.
+
+With deploy access to both apps, choose **Retry handler** on a failed or
+dead-lettered subscriber result while the exact receipt and invocation are
+retained. Gregale rechecks the original acceptance and both generations before
+replaying the invocation. Concurrent requests link the same replay. The batch
+shows the replay status and a link to its invocation next to the original
+failure, and keeps both terminal outcomes after invocation records expire.
+The batch completion webhook counts the original delivery outcome.
+
+API callers can submit the item's `delivery.handler_retry` object as JSON to
+the batch's status URL with `/retry-handler` appended. Read
+`delivery.handler_replay` in the response or when reopening the batch.
+
+To retry several subscriber failures, select their checkboxes in the saved
+routing batch and choose **Retry selected handlers**. Gregale saves the
+selection and processes each item independently, even after a worker restart.
+The batch shows which replays were queued or already linked, and why any items
+were skipped. Open **Handler retry history** in the batch to find earlier
+selections. Each entry shows when it was created, whether work is still in
+progress, and the final counts when available. Select an entry to open its
+saved results and use **Failed only** to inspect its failures.
+
+API callers can use `GET` on the batch's status URL with `/retry-handlers`
+appended. The list returns up to 20 selections per page, newest first. Use
+`next_cursor` as the `after` parameter for the same batch to read older
+selections. Each entry includes its exact `results_url` and `dashboard_url`.
+
+API callers can send the selected `handler_retry` objects in `items` with a
+UUID `idempotency_key` to the batch's status URL with `/retry-handlers` appended.
+Use the same key and items to resend a request. The `Location` header identifies
+the saved selection so callers can read its per-item results later. Each item
+reports an `outcome` and, once linked, `replay_execution` for that exact replay.
+Failed items also include `recovery.status` with links to the follow-up when
+its selection is retained. Incident selection summaries include
+`needs_attention_count`.
+Final `counts` appear after all items and linked replays settle. Saved terminal
+evidence remains available with the selection after the invocation is pruned.
+
+After fixing the subscriber, open a saved selection and choose **Retry failed
+replays**. The preview shows the serving subscriber release and which failed or
+dead-lettered replays still have their original receipt and exact execution.
+Each ineligible item shows a reason. With deploy access to both apps, confirm
+the eligible items to save a follow-up selection. The worker rechecks the
+receipt, exact replay, and reviewed release before queueing each item. A closed
+release window prevents the follow-up from dispatching against a different
+release.
+
+Choose **Protect receipts** in the preview to keep the selected receipts that
+are still retained at confirmation. Saved results show the protection deadline
+when at least one receipt was held. Each hold ends when its item queues, links
+to an existing replay, is skipped or cancelled, or reaches 24 hours from
+confirmation. Protection applies to receipt pruning. The worker still checks
+the exact source execution and serving release.
+
+API callers can append `/follow-up` to the saved selection URL. Use `GET` to
+read the preview and `POST` with the preview's `target_window_id`, the chosen
+eligible `positions`, and a UUID `idempotency_key`. Include
+`"protect_receipts": true` to acquire holds. The response reports their
+`receipt_protection_until` deadline. Resend the same key and inputs after
+an uncertain response to recover the same follow-up and deadline. The saved
+results identify the source selection and the reviewed subscriber deployment.
+
+With deploy access to both apps, choose **Cancel remaining handler retries**
+to stop the selection's pending and waiting items. Its results show which
+items were cancelled, which replays were already linked, and who cancelled
+the selection and when. Linked replays continue to report their outcomes.
+API callers can send `POST` to the saved selection URL with `/cancel` appended.
+Repeated cancellation returns the saved attribution.
+
+Subscribe a publisher app webhook to
+`deployment.event_routing_handler_retry_protection_expiring` to get an early
+warning for protected follow-up retries. Gregale queues one warning per
+selection during its final hour of protection when pending or waiting items
+still hold receipts. The payload includes `receipt_protection_until`,
+`protected_item_count`, and links to the saved selection. The `dashboard_url`
+opens the **Protected and waiting** filter. Each pending or waiting item
+shows its next scheduled attempt and any active receipt protection deadline.
+Capacity waits show the last recorded consumer, app, or account limit and how
+long the item has been waiting when these details are available. Backoffs
+after temporary errors show the last wait reason. The saved selection API
+exposes `next_attempt_at`, `receipt_protection_until`, `wait_reason`,
+`capacity_wait_scope`, and `capacity_wait_started_at` on each item when
+applicable.
+Saved results also show when the worker made the latest attempt and what
+triggered it. The saved selection API exposes this as `last_attempt_at` and
+`last_attempt_trigger`. A slot release, consumer limit increase, or account
+plan upgrade can bring an attempt forward. A later scheduled check records
+its own trigger.
+Use `event_id` to deduplicate delivery retries.
+
+When a consumer delivery releases a slot, Gregale advances one follow-up,
+choosing the longest-waiting retry blocked by a matching consumer, app, or
+account limit. A release from any consumer in the same app can wake an
+app-level wait. A release from any app in the account can wake an account-level
+wait. If a slot release commits while a matching capacity wait is being saved,
+Gregale can use the recorded release to advance the retry after the wait commits,
+including after a worker restart. The worker rechecks consumer, app, and account
+capacity, the receipt, and the reviewed release before queueing. Scheduled
+retries continue during listener reconnects.
+
+Increasing a consumer's delivery limit can also advance its oldest
+capacity-blocked follow-ups. Gregale brings forward up to the newly usable
+slots after accounting for live deliveries and the shared app and account
+limits. Unused wakeups for in-flight retries are saved for one minute so a
+worker can apply them after the consumer waits commit, including after a
+restart. Repeating a saved capacity command returns its original receipt
+without adding wakeups.
+
+An account plan upgrade can advance the oldest eligible follow-ups waiting
+on consumer, app, or account capacity. Gregale compares usable slots under
+both plans, applies saved consumer limits, and shares the newly usable
+account slots across the eligible retries. The upgrade saves any unused
+allowance for in-flight retries for one minute. A restarted worker applies
+it to the oldest eligible committed waits and debits the account, app, and
+consumer allowances together. It checks live deliveries and current
+consumer limits before advancing a wait.
+
+Subscribe a publisher app webhook to
+`deployment.event_routing_handler_retry_selection_finished` to receive the
+final outcomes for a new handler retry selection. Gregale waits for all
+selected items to settle, including replays already linked when an item was
+processed. The payload includes `selection_id`, `batch_id`, and `results_url`
+for the saved selection. Its counts cover successful and failed replays,
+cancelled and skipped items, and outcomes with unavailable evidence. The
+counts sum to `total`. Gregale reuses `event_id` across webhook recipients and
+delivery retries.
+
+Open the webhook's `dashboard_url` on your Gregale dashboard origin to view
+that exact selection, even if a newer one exists. Choose **Failed only** to
+see the items counted as failed, including dead-lettered, expired, and
+superseded replays.
+
+Subscribe a publisher app webhook to `deployment.event_routing_retry_handler_finished`
+to receive one completion event for a linked replay when Gregale records its
+confirmed terminal outcome. The payload identifies the batch and its exact
+item, includes the saved `original` and `replay` execution outcomes, and links
+to the authenticated batch results through `results_url`. Use `event_id` to
+deduplicate deliveries. Gregale reuses it across recipients and delivery retries.
+
+Subscribe a publisher app webhook to `deployment.event_routing_retry_batch_finished`
+to receive final outcomes for new retry batches. Gregale waits for every
+selected item, including pending retries and active subscriber invocations.
+The payload includes `batch_id`, `incident_id`, `deployment_id`, `finished_at`,
+the outcome counts, and `results_url` for the authenticated batch API. The
+`handler_failed` count includes failed, dead-lettered, expired, and superseded
+subscriber invocations. The outcome counts sum to `total`. The payload's
+`event_id` stays the same across recipients and webhook delivery retries.
+
+With deploy access to both apps, open a batch and choose **Cancel remaining
+retries**. Gregale stops its pending and capacity-waiting items and reports how
+many were already queued. Cancelled items show **Cancelled by operator**, and
+the batch records the actor's account and cancellation time. API callers can
+submit `POST` to the batch's status URL with `/cancel` appended and read the
+same saved results on repeat requests.
+
+If the dashboard loses the response, choose **Resend retry batch** to retry the
+same submission. API callers can use
+`POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches`.
+Send `idempotency_key` as a UUID and `items` as the exact retry details from
+approved recovery status. Resending the same key and items in the same order
+returns the saved batch. Use the `Location` response header to read its results.
+
+```bash
+gregale release timeline DEPLOYMENT_ID --routing-incident INCIDENT_ID --recovery-status
+gregale release timeline DEPLOYMENT_ID --routing-incident INCIDENT_ID --recovery-status --retryable-only --json
+```
+
+Use `--after` with the next cursor and the same filter to read older items.
+Status can change between pages. An unavailable receipt can still have a saved
+handler result. If an item reached the handler and the execution evidence is
+unavailable, the view reports an unknown outcome.
+
+### Recover missed events after a release rollback
+
+If a release changed subscriptions at full production cutover and was rolled
+back to its predecessor, preview missed deliveries while that predecessor's
+subscription set is still active.
+
+```bash
+gregale release event-recovery list DEPLOYMENT_ID
+gregale release event-recovery apply DEPLOYMENT_ID --selection TOKEN --yes
+gregale event backfill get JOB_ID
+```
+
+Pass the rolled-back deployment ID. If there are multiple eligible restored
+subscriptions, choose one with `--subscription-id`. Use `--after` to read the
+next page. Each selection covers the confirmed receipts on its own page.
+
+The preview uses the subscription cutover and rollback recorded after this
+feature was enabled. It checks retained receipts accepted in that interval.
+A confirmed receipt matches the restored ordinary subscription and has no
+matching original route to the app or existing backfill to that app. The
+preview shows receipt links and counts for skipped receipts. Work-bound
+subscriptions, unknown routing snapshots, unsettled receipts, and expired
+deliveries are excluded. A retention warning means coverage may be partial.
+
+Approval rechecks the current subscription, the exact window, and every
+selected receipt. A stale selection is rejected and can be previewed again.
+The resulting job uses ordinary backfill delivery, with its existing
+duplicate checks, capacity limits, retry policy, and delivery deadline.
+If you lose the approval response, repeat the same command for the same
+deployment and selection to retrieve the existing job within the idempotency
+window. To approve a fresh backfill after cancelling a job, preview again and
+use a new `--idempotency-key` if the preview returns the same selection.
+
+Use `gregale release status DEPLOYMENT_ID` or
+`gregale release timeline DEPLOYMENT_ID` to see the newest ten retained backfills
+approved for the release. Each job shows routing progress and handler outcomes
+for the selected receipts. The timeline records when each backfill was approved
+and when all of its selected handlers have confirmed success.
+
+### Recover terminal handler failures after a checked rollback
+
+Use the rolled-back deployment ID to review original deliveries with a
+confirmed terminal failure or dead letter attributed to that release.
+
+```bash
+gregale release event-recovery list DEPLOYMENT_ID --executions
+gregale release event-recovery apply DEPLOYMENT_ID --executions --selection TOKEN --yes
+gregale release event-recovery items DEPLOYMENT_ID --job JOB_ID
+```
+
+The preview shows the original invocation, failure time, receipt link, and skip
+counts. It excludes successful deliveries, previously replayed or approved
+deliveries, and failures with incomplete attribution. Each selection covers one
+page. Use `--after` to review the next page. Check any external side effects
+from the original attempt before approving a replay.
+
+Approval creates one durable recovery job for the selection. Repeated approval
+returns that job while it is retained. Gregale verifies the restored production
+window at approval, when it queues the retry, and before delivery. A newer release
+blocks work that has yet to dispatch. The release status and timeline show job
+progress and outcomes. Use the job items to see individual results.
+
+```sh
+gregale event backfill get JOB_ID
+gregale event backfill items JOB_ID
+```
+
+Item details identify the exact invocation and replay generation and link to
+the receipt and handler attempts while they are retained. Pending execution,
+failure, dead-lettering, expiry, and unknown evidence are shown separately.
+Confirmed terminal results remain available for the lifetime of the retained
+backfill job. A later replay has its own outcome.
+
+### Inspect active subscriptions and deliveries
 
 To confirm what Gregale reconciled for an app, list its active manifest
 subscriptions directly:
@@ -929,6 +1706,10 @@ still have an active parent worker.
 
 Each recipient includes its routing attempts, retry time, error, replay count,
 and routing history URL, plus the retained original invocation or cancellation.
+When routing records a filter decision, `filter_reason_code` in the receipt
+and routing history identifies `content_filter_mismatch`,
+`subscription_disabled_or_removed`, or `schema_version_mismatch`.
+The schema-version decision also appears in `filter_reason` for older clients.
 `record_unavailable` means the original execution record was not found after
 routing; it does not assert success. Execution records have independent
 retention. The JSON response supplies applicable selective recovery requests;

@@ -56,9 +56,25 @@ SELECT s.ciphertext FROM edge_rule_header_secrets s
       WHERE r.app_id = s.app_id AND r.kind = 'headers' AND op->>'secret_id' = s.id::text);
 
 -- name: RegistryCredentialSealed :one
--- The app's own credential for one registry host (ADR-20261110210000 slice 3j).
-SELECT username, password_encrypted FROM app_registry_credentials
- WHERE app_id = sqlc.arg(app_id)::uuid AND registry = sqlc.arg(registry)::text;
+-- The app's own credential for one registry host (ADR-20261110210000 slice
+-- 3j), else its project's (ADR-20261205140000).
+SELECT c.username, c.password_encrypted FROM (
+    SELECT 0 AS rank, a.username, a.password_encrypted FROM app_registry_credentials a
+     WHERE a.app_id = sqlc.arg(app_id)::uuid AND a.registry = sqlc.arg(registry)::text
+    UNION ALL
+    SELECT 1 AS rank, p.username, p.password_encrypted FROM project_registry_credentials p
+      JOIN apps ap ON ap.project_id = p.project_id
+     WHERE ap.id = sqlc.arg(app_id)::uuid AND p.registry = sqlc.arg(registry)::text
+) c
+ORDER BY c.rank
+LIMIT 1;
+
+-- name: ProjectRegistryCredentialSealed :one
+-- A project's credential for one registry host, for a deploy's image check
+-- before the project's apps exist (ADR-20261205140000).
+SELECT username, password_encrypted FROM project_registry_credentials
+ WHERE account_id = sqlc.arg(account_id)::uuid AND project_id = sqlc.arg(project_id)::uuid
+   AND registry = sqlc.arg(registry)::text;
 
 -- name: NodePreparesAppImage :one
 -- An unfinished image preparation of one of the app's deployments held by
@@ -132,28 +148,47 @@ SELECT EXISTS (
 ) AS runs;
 
 -- name: NodeRunsJob :one
--- A task instance of the job on the node that is not over, or a live
--- sandbox session on the node that boots the job's image.
+-- Task placement grants access to the job. A sandbox grants read placement
+-- for its unpinned image job or the exact artifact of a live registry pin.
 SELECT (EXISTS (
     SELECT 1 FROM instances
      WHERE job_id = sqlc.arg(job_id)::uuid AND node_id = sqlc.arg(node_id)::uuid
        AND state NOT IN ('stopped', 'failed', 'evicting_account_deleting')
 ) OR EXISTS (
     SELECT 1 FROM sandbox_sessions
-     WHERE image_job_id = sqlc.arg(job_id)::uuid
+     WHERE sqlc.arg(sandbox_boot_key)::text <> ''
+       AND image_job_id = sqlc.arg(job_id)::uuid AND NOT requires_app_read
+       AND pinned_registry_rootfs_key IS NULL
        AND (node_id = sqlc.arg(node_id)::text OR placed_node_id = sqlc.arg(node_id)::text)
-       AND state IN ('starting', 'ready', 'frozen')
+       AND state IN ('starting', 'ready', 'frozen', 'resuming')
+) OR EXISTS (
+    SELECT 1 FROM sandbox_sessions
+     WHERE pinned_registry_rootfs_key = nullif(sqlc.arg(sandbox_boot_key)::text, '')
+       AND requires_app_read
+       AND state NOT IN ('closed', 'failed', 'expired')
+       AND close_requested_at IS NULL AND lease_expires_at > now()
+       AND ((state IN ('ready', 'frozen') AND node_id = sqlc.arg(node_id)::text)
+         OR (state IN ('starting', 'resuming') AND placed_node_id = sqlc.arg(node_id)::text))
 ))::boolean AS runs;
 
 -- name: NodeRunsSandboxTemplateOf :one
--- A live sandbox session on the node whose template is built by the app:
--- the session boots that app's layer (reads only).
+-- Unprotected sessions follow the named template's current builds.
 SELECT EXISTS (
     SELECT 1 FROM sandbox_sessions s JOIN sandbox_templates t ON t.id = s.template_id
-     WHERE t.app_id = sqlc.arg(app_id)::uuid
+     WHERE t.app_id = sqlc.arg(app_id)::uuid AND NOT s.requires_app_read
        AND (s.node_id = sqlc.arg(node_id)::text OR s.placed_node_id = sqlc.arg(node_id)::text)
-       AND s.state IN ('starting', 'ready', 'frozen')
+       AND s.state IN ('starting', 'ready', 'frozen', 'resuming')
 ) AS runs;
+
+-- name: SandboxTemplateBootOwner :one
+-- The pin grants only the exact rootfs, including after app and template purge.
+SELECT s.account_id::text AS account_id FROM sandbox_sessions s
+ WHERE s.pinned_template_rootfs_key = sqlc.arg(storage_key)::text AND s.requires_app_read
+   AND s.state NOT IN ('closed', 'failed', 'expired')
+   AND s.state IN ('starting', 'ready', 'frozen', 'resuming')
+   AND (s.node_id = sqlc.arg(node_id)::text OR s.placed_node_id = sqlc.arg(node_id)::text)
+   AND s.close_requested_at IS NULL AND s.lease_expires_at > now()
+ LIMIT 1;
 
 -- name: NodeBuildsDeployment :one
 -- A running build of the deployment the node claimed, started since since.
@@ -189,3 +224,33 @@ SELECT l.app_id, l.node_name, l.expires_at, d.status, d.scope,
   LEFT JOIN app_verification_contracts c ON c.app_id = l.app_id
   LEFT JOIN mcp_listings m ON m.app_id = l.app_id AND m.contract IS NOT NULL
  WHERE l.deployment_id = sqlc.arg(deployment_id)::uuid;
+
+-- name: DeveloperExecScopeProtected :one
+-- Whether scope is a protected environment of appID's project
+-- (ADR-20261128195037 §3). Apps outside a project have none.
+SELECT EXISTS (
+    SELECT 1 FROM apps a
+      JOIN project_environments pe ON pe.project_id = a.project_id AND pe.slug = sqlc.arg(scope)::text
+     WHERE a.id = sqlc.arg(app_id)::uuid AND pe.protected
+) AS protected;
+
+-- name: AppSecretKeysInScope :many
+-- Every sealed key of the app in one scope, for env exec.
+SELECT key FROM app_secrets
+ WHERE app_id = sqlc.arg(app_id)::uuid AND scope = sqlc.arg(scope)::text
+ ORDER BY key
+ LIMIT 512;
+
+-- name: LockDeveloperOpens :exec
+-- Serializes one person's env exec opens, so the hourly count and the audit
+-- append are atomic.
+SELECT pg_advisory_xact_lock(hashtextextended('gregale:secretd:developer-open:'||sqlc.arg(user_id)::uuid::text,0));
+
+-- name: InsertDeveloperOpenAudit :exec
+INSERT INTO secret_developer_open_audit (account_id, app_id, scope, user_id, entries)
+VALUES (sqlc.arg(account_id)::uuid, sqlc.arg(app_id)::uuid, sqlc.arg(scope)::text, sqlc.arg(user_id)::uuid, sqlc.arg(entries)::integer);
+
+-- name: CountDeveloperOpensSince :one
+-- A person's env exec opens since a time, for the hourly limit.
+SELECT count(*)::integer AS opens FROM secret_developer_open_audit
+ WHERE user_id = sqlc.arg(user_id)::uuid AND opened_at >= sqlc.arg(since)::timestamptz;

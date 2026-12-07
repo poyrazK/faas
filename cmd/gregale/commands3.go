@@ -90,6 +90,8 @@ func cmdSecrets(args []string) int {
 		return secretsRotate(args[1:])
 	case "refs":
 		return cmdSecretReferences(args[1:])
+	case "rotation":
+		return cmdSecretRotation(args[1:])
 	}
 	printCommandValidation(os.Stderr, "unknown secrets subcommand %q\n", args[0])
 	return unknownSubcommandChoices(os.Stderr, "secrets", parent, args[0])
@@ -164,13 +166,22 @@ func secretsList(args []string) int {
 	}
 	filterAppSecretListByDelivery(&resp, *deliveryStatus)
 	filterAppSecretListByKeys(&resp, keys)
+	withPlain := *scope != api.EnvScopeAllSentinel && *secretClass == "" && *deliveryStatus == "" && age == 0
 	if jsonOutput {
+		if withPlain {
+			// ADR-20261128195037 §1.5: one listing; plain variables ride
+			// beside every existing field.
+			return jsonOut(writeJSON(secretListWithPlain{AppSecretListResponse: resp, PlainVariables: plainVariableRows(client, *app, *scope, keys)}))
+		}
 		return jsonOut(writeJSON(resp))
 	}
 	code := renderSecretListHuman(*app, *scope, *secretClass, *olderThan, *deliveryStatus, &resp, keys...)
+	if *scope != api.EnvScopeAllSentinel {
+		printAppRotationDue(context.Background(), client, *app, *scope)
+	}
 	printRecentConfigGuardVerdict(context.Background(), client, *app, *scope)
 	printSecretKeyHints(*app, *scope, secretKeyHints(keys, availableKeys, secretMetadataKeys(&resp)))
-	if *scope != api.EnvScopeAllSentinel && *secretClass == "" && *deliveryStatus == "" && age == 0 {
+	if withPlain {
 		printPlainVariables(osStdout, client, *app, *scope, keys)
 	}
 	return code
@@ -228,7 +239,7 @@ func renderSecretsByScope(w io.Writer, app string, resp *api.AppSecretListRespon
 			_, _ = fmt.Fprintf(w, "  %-48s %-10s · %s · %s%s\n", s+"/"+row.Key, secretClassLabel(row.SecretClass),
 				secretDeliveryRowLabel(row.DeliveryStatus, row.RuntimeReloadTargetsComplete, row.RuntimeReloadObservations), secretRuntimeReloadLabel(row.DeliveryVersion,
 					row.LastRuntimeReloadVersion, row.LastRuntimeReloadProjection, row.LastRuntimeReloadSignal, row.LastRuntimeReloadInstanceID,
-					row.RuntimeReloadObservations, row.RuntimeReloadTargetsComplete), secretUpdatedAtSuffix(row.UpdatedAt))
+					row.RuntimeReloadObservations, row.RuntimeReloadTargetsComplete), secretUpdatedAtSuffix(row.UpdatedAt)+secretValueAgeSuffix(row.ValueChangedAt, time.Now()))
 		}
 	}
 }
@@ -260,7 +271,7 @@ func renderFlatSecrets(w io.Writer, app string, resp *api.AppSecretListResponse)
 		_, _ = fmt.Fprintf(w, "  %-48s %-10s · %s · %s%s\n", scopeOrDefault(s.Scope)+"/"+s.Key, secretClassLabel(s.SecretClass),
 			secretDeliveryRowLabel(s.DeliveryStatus, s.RuntimeReloadTargetsComplete, s.RuntimeReloadObservations), secretRuntimeReloadLabel(s.DeliveryVersion,
 				s.LastRuntimeReloadVersion, s.LastRuntimeReloadProjection, s.LastRuntimeReloadSignal, s.LastRuntimeReloadInstanceID,
-				s.RuntimeReloadObservations, s.RuntimeReloadTargetsComplete), secretUpdatedAtSuffix(s.UpdatedAt))
+				s.RuntimeReloadObservations, s.RuntimeReloadTargetsComplete), secretUpdatedAtSuffix(s.UpdatedAt)+secretValueAgeSuffix(s.ValueChangedAt, time.Now()))
 	}
 }
 
@@ -269,6 +280,32 @@ func secretUpdatedAtSuffix(updatedAt string) string {
 		return ""
 	}
 	return " · updated " + updatedAt
+}
+
+// secretValueAgeSuffix shows how long ago the value last changed
+// (ADR-20261205144951), or nothing when the server did not say.
+func secretValueAgeSuffix(valueChangedAt string, now time.Time) string {
+	if age := secretValueAge(valueChangedAt, now); age != "" {
+		return " · rotated " + age
+	}
+	return ""
+}
+
+// secretValueAge renders when a value last changed as "today", "1 day ago"
+// or "N days ago"; "" when the time is missing or unreadable.
+func secretValueAge(valueChangedAt string, now time.Time) string {
+	changed, err := time.Parse(time.RFC3339, valueChangedAt)
+	if valueChangedAt == "" || err != nil {
+		return ""
+	}
+	switch days := int(now.Sub(changed).Hours() / 24); {
+	case days <= 0:
+		return "today"
+	case days == 1:
+		return "1 day ago"
+	default:
+		return fmt.Sprintf("%d days ago", days)
+	}
 }
 
 // parseSecretAge accepts Go durations plus whole-day values such as 90d.
@@ -549,10 +586,11 @@ func secretsSet(args []string) int {
 	scope := fs.String(secretsCmdScopeFlag, "", "env scope to write into (defaults to linked project environment)")
 	secretClass := fs.String("class", "", "snapshot retention (persistent or ephemeral; omitted updates preserve the class)")
 	waitForAck := fs.Bool("wait-for-ack", false, "wait for application acknowledgements for every updated key")
-	timeout := fs.Duration("timeout", 2*time.Minute, "maximum restart and acknowledgement wait after saving values")
+	timeout := fs.Duration("timeout", 2*time.Minute, "with --wait-for-ack: maximum restart and acknowledgement wait after saving values")
 	restart := fs.Bool("restart", false, "restart app with the updated secrets")
 	noGuard := fs.Bool("no-guard", false, "do not open a config guard for this change (ADR-1451)")
 	plain := fs.Bool("plain", false, "store KEY=VALUE as a readable, non-secret variable instead of a sealed secret")
+	rotateEvery := fs.String("rotate-every", "", "also set a rotation policy for each key, such as 90d (ADR-20261205144951)")
 	orderedArgs, err := reorderSecretsSetArgs(args)
 	if err != nil {
 		return printErr("Invalid secret input", err)
@@ -581,7 +619,7 @@ func secretsSet(args []string) int {
 		}
 	})
 	if *timeout <= 0 || (timeoutSpecified && !*waitForAck) {
-		return printErr("Invalid secret wait options", errors.New("--timeout must be positive and requires --wait-for-ack when supplied"))
+		return printErr("Invalid secret wait options", errors.New("--timeout applies only with --wait-for-ack (add it to wait for the restart and acknowledgements); --restart alone does not wait"))
 	}
 	if fileSpecified && (strings.TrimSpace(*file) == "" || *fromStdin || *interactive || len(positionals) != 0) {
 		return printErr("Invalid secret input", errors.New("--file requires a non-empty path and cannot be combined with --from-stdin, --interactive, or positional KEY=VALUE pairs"))
@@ -592,9 +630,13 @@ func secretsSet(args []string) int {
 	}
 	appSource := targetValueSource(*app, resolvedApp)
 	*app = resolvedApp
+	rotateDays, rotateErr := parseRotateEveryFlag(*rotateEvery)
+	if rotateErr != nil {
+		return printErr("Invalid --rotate-every", rotateErr)
+	}
 	if *plain {
-		if *fromStdin || *interactive || fileSpecified || *secretClass != "" || *waitForAck || *restart || *dryRun {
-			return printErr("Invalid --plain", errors.New("--plain takes KEY=VALUE arguments only; it cannot be combined with --file, --from-stdin, --interactive, --class, --wait-for-ack, --restart or --dry-run"))
+		if *fromStdin || *interactive || fileSpecified || *secretClass != "" || *waitForAck || *restart || *dryRun || rotateDays > 0 {
+			return printErr("Invalid --plain", errors.New("--plain takes KEY=VALUE arguments only; it cannot be combined with --file, --from-stdin, --interactive, --class, --wait-for-ack, --restart, --rotate-every or --dry-run"))
 		}
 		return setPlainVariables(*app, *scope, positionals)
 	}
@@ -603,8 +645,8 @@ func secretsSet(args []string) int {
 		return printErr("Invalid secret class", errors.New("--class must be persistent or ephemeral"))
 	}
 	if *interactive {
-		if *fromStdin || len(positionals) != 0 || *restart || *dryRun || *waitForAck || timeoutSpecified {
-			return printErr("Invalid interactive secret flags", errors.New("--interactive takes no KEY=VALUE pairs, --from-stdin, --restart, --dry-run, --wait-for-ack, or --timeout; the flow offers a restart after saving"))
+		if *fromStdin || len(positionals) != 0 || *restart || *dryRun || *waitForAck || timeoutSpecified || rotateDays > 0 {
+			return printErr("Invalid interactive secret flags", errors.New("--interactive takes no KEY=VALUE pairs, --from-stdin, --restart, --dry-run, --wait-for-ack, --timeout, or --rotate-every; the flow offers a restart after saving, and gregale secrets rotation set adds a policy"))
 		}
 		return secretsSetInteractive(*app, *scope, *secretClass)
 	}
@@ -694,7 +736,15 @@ func secretsSet(args []string) int {
 	}
 
 	printMutationTarget(*app, *scope, appSource, scopeSource)
-	return writeSecretsPairs(context.Background(), client, *app, pairs, *scope, *secretClass, *restart, secretSetWaitOptions{enabled: *waitForAck, timeout: *timeout})
+	code := writeSecretsPairs(context.Background(), client, *app, pairs, *scope, *secretClass, *restart, secretSetWaitOptions{enabled: *waitForAck, timeout: *timeout})
+	if code != 0 || rotateDays == 0 {
+		return code
+	}
+	keys := make([]string, len(pairs))
+	for i, pair := range pairs {
+		keys[i] = pair.Key
+	}
+	return setRotationPolicies(context.Background(), client, "", api.SecretRotationTarget{App: *app, Scope: *scope}, keys, rotateDays)
 }
 
 // warnPlatformOwnedEnvKey says when a saved key never reaches the app as
@@ -821,7 +871,8 @@ func reorderSecretsSetArgs(args []string) ([]string, error) {
 			break
 		}
 		switch {
-		case a == "--app" || a == "-app" || a == "--scope" || a == "-scope" || a == "--class" || a == "-class" || a == "--file" || a == "-file":
+		case a == "--app" || a == "-app" || a == "--scope" || a == "-scope" || a == "--class" || a == "-class" || a == "--file" || a == "-file" ||
+			a == "--rotate-every" || a == "-rotate-every":
 			if i+1 >= len(args) {
 				return nil, fmt.Errorf("%s requires a value", a)
 			}
@@ -837,6 +888,7 @@ func reorderSecretsSetArgs(args []string) ([]string, error) {
 			strings.HasPrefix(a, "--file=") || strings.HasPrefix(a, "-file=") ||
 			strings.HasPrefix(a, "--scope=") || strings.HasPrefix(a, "-scope=") ||
 			strings.HasPrefix(a, "--class=") || strings.HasPrefix(a, "-class=") ||
+			strings.HasPrefix(a, "--rotate-every=") || strings.HasPrefix(a, "-rotate-every=") ||
 			strings.HasPrefix(a, "--timeout=") || strings.HasPrefix(a, "-timeout=") ||
 			a == "--interactive" || a == "-interactive" ||
 			strings.HasPrefix(a, "--interactive=") || strings.HasPrefix(a, "-interactive=") ||
@@ -1170,7 +1222,9 @@ func secretsUnset(args []string) int {
 	waitForAck := fs.Bool("wait-for-ack", false, "wait until every active authorized runtime confirms it removed the secret")
 	timeout := fs.Duration("timeout", 2*time.Minute, "maximum time to wait for runtime acknowledgements")
 	restart := fs.Bool("restart", false, "restart the app so running instances drop the removed secret now")
+	purgeHistory := fs.Bool("purge-history", false, "also delete the key's retained earlier values (kept 30 days for rollback), e.g. after a leak")
 	noGuard := fs.Bool("no-guard", false, "do not open a config guard for this change (ADR-1451)")
+	plain := fs.Bool("plain", false, "remove plain (readable) variables instead of sealed secrets")
 	// Unset names its keys and does not prompt; --yes, which scripts and
 	// agents pass to every removal, used to fail as an unknown flag (prod
 	// hunt r54/r55).
@@ -1185,10 +1239,12 @@ func secretsUnset(args []string) int {
 	}
 	// A leading app slug names the app, as `secrets set <slug> KEY=VALUE`
 	// does; `secrets rm h14-py H14_SWEEP` answered only "no linked Gregale
-	// project context" on production-us rc.297 (Hunt 14 H14-86). Secret keys
-	// are upper-case, so a valid key is never taken for the app.
+	// project context" on production-us rc.297 (Hunt 14 H14-86). Keys may be
+	// lower-case since ADR-20261128195037, so a leading all-lower-case slug
+	// followed by more words is the app, unless --app or a linked checkout
+	// already names a different one (then it is a key).
 	positionals := fs.Args()
-	if len(positionals) > 1 && api.ValidAppSlug(positionals[0]) && api.ValidateSecretKey(positionals[0]) != nil {
+	if len(positionals) > 1 && leadingWordNamesApp(fs, *app, positionals[0]) {
 		if err := mergeLeadingSlug(app, positionals[0]); err != nil {
 			return printErr("Invalid arguments", err)
 		}
@@ -1203,6 +1259,9 @@ func secretsUnset(args []string) int {
 	if (!*interactive && len(positionals) < 1) || (*interactive && len(positionals) != 0) {
 		PrintUsage(os.Stderr, "usage: gregale env unset [--app <slug>] (KEY...|--interactive) [--scope <name>] [--restart] [--dry-run] [--wait-for-ack [--timeout 2m]]", "secrets")
 		return 1
+	}
+	if *plain {
+		return unsetPlainVariables(fs, *app, *scope, positionals)
 	}
 	if *interactive {
 		invalid := false
@@ -1261,6 +1320,9 @@ func secretsUnset(args []string) int {
 		client = client.WithoutConfigGuard()
 	}
 	printMutationTarget(*app, *scope, appSource, scopeSource)
+	if *purgeHistory {
+		client = client.WithPurgeHistory()
+	}
 	if len(keys) > 1 {
 		return executeSecretsUnsetBatch(client, *app, keys, *scope, *restart, *waitForAck, *timeout)
 	}
@@ -1324,7 +1386,7 @@ func orUnknown(s string) string {
 }
 
 func executeSecretsUnset(ctx context.Context, client *Client, app, key, scope string, restart, waitForAck bool, timeout time.Duration) int {
-	revocation, err := client.UnsetSecretWithScopeAndStatus(ctx, app, key, scope)
+	revocation, err := unsetSecretWithStatus(ctx, client, app, key, scope)
 	if err != nil {
 		return printErr("Unset failed", err)
 	}
@@ -1493,7 +1555,10 @@ type secretAuditFinding struct {
 	Key       string `json:"key"`
 	Class     string `json:"secret_class"`
 	UpdatedAt string `json:"updated_at"`
-	Age       string `json:"age"`
+	// ValueChangedAt is when the value last changed (ADR-20261205144951);
+	// the age counts from it when the server sends it.
+	ValueChangedAt string `json:"value_changed_at,omitempty"`
+	Age            string `json:"age"`
 }
 
 type secretAuditReport struct {
@@ -1503,17 +1568,27 @@ type secretAuditReport struct {
 	UnknownUpdatedAtCount int                  `json:"unknown_updated_at_count"`
 	StaleCount            int                  `json:"stale_count"`
 	StaleSecrets          []secretAuditFinding `json:"stale_secrets"`
+	// ManagedSkipped counts credentials the platform rotates (managed
+	// Postgres, object storage), which the audit leaves out.
+	ManagedSkipped int `json:"managed_skipped,omitempty"`
 }
 
 func secretsAudit(args []string) int {
 	fs := newFlagSet("secrets audit", flag.ContinueOnError)
 	olderThan := fs.String("older-than", "", "required age threshold (for example 90d or 2160h)")
 	failOnStale := fs.Bool("fail-on-stale", false, "exit non-zero when any secret exceeds the age threshold")
+	org := fs.String("org", "", "without --older-than: report an organization's keys")
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
 	if rejectUnexpectedFlagArgs(fs) {
 		return 1
+	}
+	if *olderThan == "" {
+		return secretsRotationAudit(*org, *failOnStale)
+	}
+	if *org != "" {
+		return printErr("Invalid --org", fmt.Errorf("--org applies to the rotation policy audit (without --older-than)"))
 	}
 	age, err := parseSecretAge(*olderThan)
 	if err != nil {
@@ -1556,7 +1631,15 @@ func collectSecretAudit(ctx context.Context, client *api.Client, age time.Durati
 		}
 		report.Scanned += len(page.Secrets)
 		for _, secret := range page.Secrets {
-			updated, ok := parseSecretUpdatedAt(secret.UpdatedAt)
+			if secret.Managed {
+				report.ManagedSkipped++
+				continue
+			}
+			changedAt := secret.ValueChangedAt
+			if changedAt == "" {
+				changedAt = secret.UpdatedAt
+			}
+			updated, ok := parseSecretUpdatedAt(changedAt)
 			if !ok {
 				report.UnknownUpdatedAtCount++
 				continue
@@ -1567,7 +1650,8 @@ func collectSecretAudit(ctx context.Context, client *api.Client, age time.Durati
 			secretAge := now.Sub(updated)
 			report.StaleSecrets = append(report.StaleSecrets, secretAuditFinding{
 				AppSlug: secret.AppSlug, Scope: scopeOrDefault(secret.Scope), Key: secret.Key,
-				Class: secretClassLabel(secret.SecretClass), UpdatedAt: secret.UpdatedAt, Age: secretAge.Round(time.Second).String(),
+				Class: secretClassLabel(secret.SecretClass), UpdatedAt: secret.UpdatedAt, ValueChangedAt: secret.ValueChangedAt,
+				Age: secretAge.Round(time.Second).String(),
 			})
 		}
 		if page.NextBefore == "" {
@@ -1584,6 +1668,11 @@ func collectSecretAudit(ctx context.Context, client *api.Client, age time.Durati
 }
 
 func renderSecretAudit(w io.Writer, report secretAuditReport) {
+	defer func() {
+		if report.ManagedSkipped > 0 {
+			_, _ = fmt.Fprintf(w, "%d platform-managed credential(s) skipped: Gregale rotates those.\n", report.ManagedSkipped)
+		}
+	}()
 	if report.StaleCount == 0 {
 		_, _ = fmt.Fprintf(w, "No known timestamps exceed %s (scanned %d; %d unknown updated_at value(s) not classified).\n", report.OlderThan, report.Scanned, report.UnknownUpdatedAtCount)
 		return

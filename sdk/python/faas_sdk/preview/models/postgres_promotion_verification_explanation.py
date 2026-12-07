@@ -25,9 +25,9 @@ class PostgresPromotionVerificationExplanation:
     before_coverage_percent: float
     after_coverage_percent: float
     matching_query_count: int
-    """ Number of queries in the saved comparison that met both thresholds. """
+    """Number of queries in the saved comparison that met both thresholds."""
     queries: list[PostgresPromotionVerificationQuery]
-    """ Highest added execution time per minute first. Every row met both thresholds. """
+    """Highest added execution time per minute first. Every row met both thresholds."""
     largest_added_execution_ms_per_minute: float | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

@@ -60,7 +60,7 @@ func TestProductionLifecycleDatabaseFence(t *testing.T) {
 			}
 			defer tx.Rollback(ctx)
 			if scenario != "unfenced" {
-				if err = state.PgAuthorizeProductionLifecycle(ctx, tx, candidate.ID, false); err != nil {
+				if err = state.PgAuthorizeProductionLifecycle(ctx, tx, candidate.ID, false, true); err != nil {
 					t.Fatal(err)
 				}
 			}

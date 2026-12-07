@@ -130,7 +130,10 @@ func (r *AgentRunner) PrewarmSandboxesOnce(ctx context.Context) int {
 // capture of it runs.
 func (r *AgentRunner) prewarmNode(ctx context.Context, node state.ComputeNode, spec SandboxSpec) bool {
 	slot := r.sandboxShape(node.ID, spec)
-	if r.sandboxSnapshotFor(slot, spec) != nil || !prewarmHasHeadroom(r.engine.Ledger().ResidentRAMForNode(node.ID), node.AdmissionCeilingMB, spec.MemSizeMiB) ||
+	// Bookings understate a node whose sessions book below ram_mb + 8
+	// (sandbox measured charge): the admission figure counts their charge.
+	used := max(r.engine.Ledger().ResidentRAMForNode(node.ID), r.engine.Ledger().AdmissionUsedMB(node.ID))
+	if r.sandboxSnapshotFor(slot, spec) != nil || !prewarmHasHeadroom(used, node.AdmissionCeilingMB, spec.MemSizeMiB) ||
 		!r.claimSandboxCapture(slot, spec) {
 		return false
 	}
@@ -153,7 +156,7 @@ func (r *AgentRunner) prewarmNode(ctx context.Context, node state.ComputeNode, s
 
 // prewarmHasHeadroom reports whether a capture of ramMB keeps the node's
 // admitted RAM within SandboxPrewarmMaxResidencyPct of its ceiling: a capture
-// holds its reservation for up to sandboxSnapshotCaptureTimeout, so it runs
+// holds its reservation for up to sandboxCaptureTimeout, so it runs
 // only where sessions arriving meanwhile still find room.
 func prewarmHasHeadroom(residentMB, ceilingMB, ramMB int) bool {
 	return ceilingMB > 0 && (residentMB+api.BillableRAMMB(ramMB))*100 <= ceilingMB*api.SandboxPrewarmMaxResidencyPct

@@ -54,6 +54,7 @@ func (s *PgStore) AddInstanceResourceMinutes(ctx context.Context, rows []Instanc
 		AccountIds: make([]pgtype.UUID, n), DeploymentIds: make([]pgtype.UUID, n), Samples: make([]int32, n),
 		MemStartMb: make([]int32, n), MemPeakMb: make([]int32, n), MemEndMb: make([]int32, n), MemLimitMb: make([]int32, n),
 		CpuMs: make([]int64, n), CpuPeakMillicores: make([]int32, n), CpuLimitMillicores: make([]int32, n),
+		AwakeReasons: make([]string, n),
 	}
 	for i, r := range rows {
 		p.AppIds[i], p.AccountIds[i], p.DeploymentIds[i] = routeResourceUUID(r.AppID), routeResourceUUID(r.AccountID), routeResourceUUID(r.DeploymentID)
@@ -61,6 +62,7 @@ func (s *PgStore) AddInstanceResourceMinutes(ctx context.Context, rows []Instanc
 		p.Samples[i], p.MemStartMb[i], p.MemPeakMb[i] = int32(r.Samples), int32(r.MemStartMB), int32(r.MemPeakMB)
 		p.MemEndMb[i], p.MemLimitMb[i] = int32(r.MemEndMB), int32(r.MemLimitMB)
 		p.CpuMs[i], p.CpuPeakMillicores[i], p.CpuLimitMillicores[i] = r.CPUMS, int32(r.CPUPeakMillicores), int32(r.CPULimitMillicores)
+		p.AwakeReasons[i] = r.AwakeReason
 	}
 	if err := sqlc.New().AddInstanceResourceMinutes(ctx, s.pool, p); err != nil {
 		return fmt.Errorf("state: add instance resource minutes: %w", err)
@@ -103,6 +105,7 @@ func (s *PgStore) InstanceResourceMinutes(ctx context.Context, appID uuid.UUID, 
 			AppID: appID, InstanceID: r.InstanceID, Minute: r.Minute.Time, Samples: int(r.Samples),
 			MemStartMB: int(r.MemStartMb), MemPeakMB: int(r.MemPeakMb), MemEndMB: int(r.MemEndMb), MemLimitMB: int(r.MemLimitMb),
 			CPUMS: r.CpuMs, CPUPeakMillicores: int(r.CpuPeakMillicores), CPULimitMillicores: int(r.CpuLimitMillicores),
+			AwakeReason: r.AwakeReason,
 		})
 	}
 	return out, len(rows) > limit, nil

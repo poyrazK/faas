@@ -126,7 +126,7 @@ func (s *Service) verifyExistingBackupObject(ctx context.Context, b state.Object
 }
 
 func (s *Service) backupObjectRequest(ctx context.Context, b state.ObjectBucket, sign objectstorage.SignRequest, permission string, body io.Reader) (*http.Response, error) {
-	capability, err := s.issueBucketObjectCapability((&http.Request{}).WithContext(ctx), b, sign, permission)
+	capability, err := s.issueBucketObjectCapability((&http.Request{}).WithContext(ctx), b, sign, permission, nil)
 	if err != nil {
 		return nil, err
 	}

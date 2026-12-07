@@ -19,7 +19,7 @@ class ManagedPostgresErrorHistoryExactWindow:
     from_: datetime.datetime
     until: datetime.datetime
     binding: str | Unset = UNSET
-    """ Binding UUID or unattributed. """
+    """Binding UUID or unattributed."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

@@ -35,10 +35,9 @@ const (
 	// schema. Non-breaking: JSON Schema tolerates unknown
 	// properties by default.
 	AdditivePropertyAdded AdditiveChangeKind = "property_added"
-	// AdditiveOptionalMadeRequired — a property that was
-	// optional in the baseline is now optional in the proposed
-	// (no change). NOT a break. Listed here for completeness
-	// so the renderer can show "no change" if it wishes.
+	// AdditiveResponseSchemaNarrowed describes a compatible output restriction.
+	AdditiveResponseSchemaNarrowed AdditiveChangeKind = "response_schema_narrowed"
+	// AdditiveOptionalMadeRequired records a stronger response guarantee.
 	AdditiveOptionalMadeRequired AdditiveChangeKind = "optional_to_required"
 )
 
@@ -56,6 +55,7 @@ type AdditiveChange struct {
 	Path         string
 	Method       string
 	Status       string
+	MediaType    string
 	PathInSchema string
 	// Field is the renderer-friendly label. For path-added the
 	// label is "endpoint GET /users/{id}"; for property-added
@@ -74,6 +74,14 @@ type AdditiveChange struct {
 // "baseline → proposed" delta the engine surfaces as a
 // customer-facing message.
 func CompareAdditive(baseline, proposed *Spec) []AdditiveChange {
+	return compareAdditive(baseline, proposed, false)
+}
+
+func compareAdditive(baseline, proposed *Spec, release bool) []AdditiveChange {
+	var active map[responseSchemaPair]bool
+	if release {
+		active = make(map[responseSchemaPair]bool)
+	}
 	if baseline == nil || proposed == nil {
 		return nil
 	}
@@ -140,11 +148,12 @@ func CompareAdditive(baseline, proposed *Spec) []AdditiveChange {
 				propCTs := unionSortedKeys(pResp.Content)
 				for _, ct := range difference(propCTs, baseCTs) {
 					out = append(out, AdditiveChange{
-						Kind:   AdditiveContentTypeAdded,
-						Path:   p,
-						Method: m,
-						Status: s,
-						Field:  "content-type " + ct + " " + strings.ToUpper(m) + " " + p + " " + s,
+						Kind:      AdditiveContentTypeAdded,
+						Path:      p,
+						Method:    m,
+						Status:    s,
+						MediaType: ct,
+						Field:     "content-type " + ct + " " + strings.ToUpper(m) + " " + p + " " + s,
 					})
 				}
 				// Content-Type × Properties level.
@@ -155,7 +164,8 @@ func CompareAdditive(baseline, proposed *Spec) []AdditiveChange {
 					if bSch == nil || pSch == nil {
 						continue
 					}
-					out = appendAdditiveProperties(out, p, m, s, ct, "", bSch, pSch)
+					location := AdditiveChange{Kind: AdditivePropertyAdded, Path: p, Method: m, Status: s, MediaType: ct}
+					out = appendAdditiveProperties(out, location, bSch, pSch, baseline, proposed, 0, active)
 				}
 			}
 		}
@@ -171,50 +181,64 @@ func CompareAdditive(baseline, proposed *Spec) []AdditiveChange {
 		if out[i].Status != out[j].Status {
 			return out[i].Status < out[j].Status
 		}
-		return out[i].PathInSchema < out[j].PathInSchema
+		if out[i].PathInSchema != out[j].PathInSchema {
+			return out[i].PathInSchema < out[j].PathInSchema
+		}
+		return out[i].MediaType < out[j].MediaType
 	})
 	return out
 }
 
 // appendAdditiveProperties walks the schema body and emits one
 // AdditivePropertyAdded per property present in proposed but not
-// in baseline. Recursion mirrors [Compare]'s traversal so the
-// additive walks the same surface as the break signal.
-func appendAdditiveProperties(out []AdditiveChange, path, method, status, ct, pathInSchema string, base, prop *Schema) []AdditiveChange {
-	if prop == nil {
+// in baseline. Promotion comparisons bound reference expansion. Release
+// comparisons also bound structural depth and skip active schema pairs.
+func appendAdditiveProperties(out []AdditiveChange, location AdditiveChange, base, prop *Schema, baseline, proposed *Spec, depth int, active map[responseSchemaPair]bool) []AdditiveChange {
+	if base == nil || prop == nil {
 		return out
 	}
-	for name, pChild := range prop.Properties {
-		childPath := joinPath(pathInSchema, "properties."+name)
-		if _, ok := base.Properties[name]; !ok {
-			out = append(out, AdditiveChange{
-				Kind:         AdditivePropertyAdded,
-				Path:         path,
-				Method:       method,
-				Status:       status,
-				PathInSchema: childPath,
-				Field:        childPath,
-			})
+	if active != nil || base.Ref != "" || prop.Ref != "" {
+		if depth >= maxSchemaComparisonDepth {
+			return out
 		}
-		// Recurse into shared children so a deeply-nested
-		// property added fires a similarly-nested additive.
-		if bChild, ok := base.Properties[name]; ok {
-			out = appendAdditiveProperties(out, path, method, status, ct, childPath, bChild, pChild)
+		depth++
+	}
+	base, prop = resolveRef(base, baseline), resolveRef(prop, proposed)
+	if base == nil || prop == nil || base.Ref != "" || prop.Ref != "" {
+		return out
+	}
+	baseProperties, propProperties := base.Properties, prop.Properties
+	if active != nil {
+		pair := responseSchemaPair{base: base, target: prop}
+		if active[pair] {
+			return out
+		}
+		active[pair] = true
+		defer delete(active, pair)
+		base = flattenReleaseResponseObject(base, baseline)
+		prop = flattenReleaseResponseObject(prop, proposed)
+		baseProperties, propProperties = responseProperties(base, baseline), responseProperties(prop, proposed)
+	}
+	for name, propChild := range propProperties {
+		child := location
+		child.PathInSchema = joinPath(location.PathInSchema, schemaPropertyPath(name, active != nil))
+		child.Field = child.PathInSchema
+		if baseChild, ok := baseProperties[name]; ok {
+			out = appendAdditiveProperties(out, child, baseChild, propChild, baseline, proposed, depth, active)
+		} else {
+			out = append(out, child)
 		}
 	}
-	if prop.Items != nil {
-		itemsPath := joinPath(pathInSchema, "items")
+	if prop.Items != nil && (active == nil || comparableResponseArrayItems(base, prop)) {
+		items := location
+		items.PathInSchema = joinPath(location.PathInSchema, "items")
+		items.Field = items.PathInSchema
 		if base.Items == nil {
-			out = append(out, AdditiveChange{
-				Kind:         AdditivePropertyAdded,
-				Path:         path,
-				Method:       method,
-				Status:       status,
-				PathInSchema: itemsPath,
-				Field:        itemsPath,
-			})
+			if !releaseSchemaPair(base, prop) || releaseObjectItemsAdded(base, prop) {
+				out = append(out, items)
+			}
 		} else {
-			out = appendAdditiveProperties(out, path, method, status, ct, itemsPath, base.Items, prop.Items)
+			out = appendAdditiveProperties(out, items, base.Items, prop.Items, baseline, proposed, depth, active)
 		}
 	}
 	return out

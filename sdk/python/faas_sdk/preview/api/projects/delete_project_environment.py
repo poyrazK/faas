@@ -14,11 +14,18 @@ def _get_kwargs(
     slug: str,
     environment: str,
     *,
+    retire_deployments: bool | Unset = UNSET,
     idempotency_key: str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
     if not isinstance(idempotency_key, Unset):
         headers["Idempotency-Key"] = idempotency_key
+
+    params: dict[str, Any] = {}
+
+    params["retire_deployments"] = retire_deployments
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
         "method": "delete",
@@ -26,6 +33,7 @@ def _get_kwargs(
             slug=quote(str(slug), safe=""),
             environment=quote(str(environment), safe=""),
         ),
+        "params": params,
     }
 
     _kwargs["headers"] = headers
@@ -81,6 +89,7 @@ def sync_detailed(
     environment: str,
     *,
     client: AuthenticatedClient | Client,
+    retire_deployments: bool | Unset = UNSET,
     idempotency_key: str | Unset = UNSET,
 ) -> Response[Any | Problem]:
     """Delete an unused project environment.
@@ -95,10 +104,14 @@ def sync_detailed(
     without deleting the environment. Cancellation receipts are retained.
     If managed resources cannot be revoked immediately, cleanup is durably queued and
     retried; the deleted environment returns 202 while cleanup is pending.
+    With retire_deployments=true the environment's live deployments are
+    superseded and in-flight ones cancelled in the same transaction, so an
+    environment still serving a release can be torn down.
 
     Args:
         slug (str):
         environment (str):
+        retire_deployments (bool | Unset):
         idempotency_key (str | Unset):
 
     Raises:
@@ -112,6 +125,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         slug=slug,
         environment=environment,
+        retire_deployments=retire_deployments,
         idempotency_key=idempotency_key,
     )
 
@@ -127,6 +141,7 @@ def sync(
     environment: str,
     *,
     client: AuthenticatedClient | Client,
+    retire_deployments: bool | Unset = UNSET,
     idempotency_key: str | Unset = UNSET,
 ) -> Any | Problem | None:
     """Delete an unused project environment.
@@ -141,10 +156,14 @@ def sync(
     without deleting the environment. Cancellation receipts are retained.
     If managed resources cannot be revoked immediately, cleanup is durably queued and
     retried; the deleted environment returns 202 while cleanup is pending.
+    With retire_deployments=true the environment's live deployments are
+    superseded and in-flight ones cancelled in the same transaction, so an
+    environment still serving a release can be torn down.
 
     Args:
         slug (str):
         environment (str):
+        retire_deployments (bool | Unset):
         idempotency_key (str | Unset):
 
     Raises:
@@ -159,6 +178,7 @@ def sync(
         slug=slug,
         environment=environment,
         client=client,
+        retire_deployments=retire_deployments,
         idempotency_key=idempotency_key,
     ).parsed
 
@@ -168,6 +188,7 @@ async def asyncio_detailed(
     environment: str,
     *,
     client: AuthenticatedClient | Client,
+    retire_deployments: bool | Unset = UNSET,
     idempotency_key: str | Unset = UNSET,
 ) -> Response[Any | Problem]:
     """Delete an unused project environment.
@@ -182,10 +203,14 @@ async def asyncio_detailed(
     without deleting the environment. Cancellation receipts are retained.
     If managed resources cannot be revoked immediately, cleanup is durably queued and
     retried; the deleted environment returns 202 while cleanup is pending.
+    With retire_deployments=true the environment's live deployments are
+    superseded and in-flight ones cancelled in the same transaction, so an
+    environment still serving a release can be torn down.
 
     Args:
         slug (str):
         environment (str):
+        retire_deployments (bool | Unset):
         idempotency_key (str | Unset):
 
     Raises:
@@ -199,6 +224,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         slug=slug,
         environment=environment,
+        retire_deployments=retire_deployments,
         idempotency_key=idempotency_key,
     )
 
@@ -212,6 +238,7 @@ async def asyncio(
     environment: str,
     *,
     client: AuthenticatedClient | Client,
+    retire_deployments: bool | Unset = UNSET,
     idempotency_key: str | Unset = UNSET,
 ) -> Any | Problem | None:
     """Delete an unused project environment.
@@ -226,10 +253,14 @@ async def asyncio(
     without deleting the environment. Cancellation receipts are retained.
     If managed resources cannot be revoked immediately, cleanup is durably queued and
     retried; the deleted environment returns 202 while cleanup is pending.
+    With retire_deployments=true the environment's live deployments are
+    superseded and in-flight ones cancelled in the same transaction, so an
+    environment still serving a release can be torn down.
 
     Args:
         slug (str):
         environment (str):
+        retire_deployments (bool | Unset):
         idempotency_key (str | Unset):
 
     Raises:
@@ -245,6 +276,7 @@ async def asyncio(
             slug=slug,
             environment=environment,
             client=client,
+            retire_deployments=retire_deployments,
             idempotency_key=idempotency_key,
         )
     ).parsed

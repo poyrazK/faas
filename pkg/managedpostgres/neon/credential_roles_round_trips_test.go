@@ -4,7 +4,10 @@ package neon
 // (2026-11-29, bhs-1 to us-east-2), and a database link issues its login on
 // an environment branch's critical path. These budgets keep Ensure from
 // drifting back toward one round trip per statement (44 for a new runtime
-// login before 2026-11-29).
+// login before 2026-11-29, 20 before the pipelined path of 2026-12-01). A
+// migration or runtime login takes three after connecting (read, write and
+// check, commit) plus the closing Terminate; a read-only login keeps the
+// statement-by-statement path.
 
 import (
 	"context"
@@ -72,9 +75,9 @@ func TestEnsureRoundTripBudget(t *testing.T) {
 		role   credentialRole
 		budget int64
 	}{
-		{"new migration login", f.migration, 17},
-		{"new runtime login", f.runtime, 20},
-		{"existing runtime login", f.runtime, 18},
+		{"new migration login", f.migration, 4},
+		{"new runtime login", f.runtime, 4},
+		{"existing runtime login", f.runtime, 4},
 		{"new read-only login", f.readonly, 23},
 	} {
 		writes.Store(0)

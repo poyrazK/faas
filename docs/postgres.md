@@ -258,8 +258,8 @@ usual CLI error format and exit codes.
 ## Triage a PostgreSQL incident
 
 ```sh
-gregale postgres incident orders --app checkout --since 30m
-gregale postgres incident orders --app checkout --env staging --since 2h --json
+gregale postgres incident get orders --app checkout --since 30m
+gregale postgres incident get orders --app checkout --env staging --since 2h --json
 ```
 
 The report combines serving deployment IDs for the selected scope, cached
@@ -293,7 +293,7 @@ Add `--live-pressure` to sample a running native primary during the
 incident read.
 
 ```sh
-gregale postgres incident orders --app checkout --scope production --live-pressure --json
+gregale postgres incident get orders --app checkout --env production --live-pressure --json
 ```
 
 `live_pressure` reports the sample time, connections in use against the
@@ -310,7 +310,7 @@ Use `--lock-details` to include live pressure and group the sampled waiters
 by blocker, with the blockers affecting the most sampled waiters first.
 
 ```sh
-gregale postgres incident orders --app checkout --scope production --lock-details --json
+gregale postgres incident get orders --app checkout --env production --lock-details --json
 ```
 
 `live_pressure.lock_details` includes the total and sampled waiter counts,
@@ -377,7 +377,7 @@ databases asleep.
 ### Watch live lock waits
 
 ```sh
-gregale postgres incident orders --app checkout --scope production \
+gregale postgres incident get orders --app checkout --env production \
   --lock-details --watch --interval 5s --timeout 2m
 ```
 
@@ -404,7 +404,7 @@ The diagnostics read leaves the database's idle deadline untouched.
 ## Compare queries around a promotion
 
 ```sh
-gregale postgres incident orders --app checkout --scope production \
+gregale postgres incident get orders --app checkout --env production \
   --promotion latest --json
 ```
 
@@ -434,8 +434,8 @@ on the selected database. Select its ready binding in the destination
 environment. Use the binding ID from `gregale postgres bindings list DATABASE_ID`.
 
 ```sh
-gregale postgres promotion-capture set --project shop --scope production --binding BINDING_ID
-gregale postgres promotion-capture status --project shop --scope production --json
+gregale postgres promotion capture set --project shop --env production --binding BINDING_ID
+gregale postgres promotion capture status --project shop --env production --json
 ```
 
 Gregale schedules a capture when a promotion with distinct release graphs
@@ -451,7 +451,7 @@ after a newer release takes over.
 
 ```sh
 gregale environment status shop PROMOTION_ID --to production
-gregale postgres incident orders --app checkout --scope production --promotion PROMOTION_ID --json
+gregale postgres incident get orders --app checkout --env production --promotion PROMOTION_ID --json
 ```
 
 The report identifies the database and release graphs, and includes the
@@ -462,7 +462,7 @@ samples are insufficient, the status records why.
 Capture reads aggregate metrics and query IDs from the control plane
 without waking the database. Reading a saved comparison requires
 account-wide PostgreSQL read access. Use
-`gregale postgres promotion-capture disable --project shop --scope production`
+`gregale postgres promotion capture disable --project shop --env production`
 to stop scheduling future captures.
 
 ### Review PostgreSQL promotion history
@@ -504,7 +504,7 @@ after a recorded capture's evidence passes its retention window.
 Run the check against the destination environment before the next release.
 
 ```sh
-gregale postgres promotion-capture check --project shop --scope production --json
+gregale postgres promotion capture check --project shop --env production --json
 ```
 
 The report checks the selected binding and database, whether Query
@@ -535,9 +535,9 @@ Choose an app webhook on the selected binding's app. Adding the webhook
 to the capture policy requires permission to manage that app's webhooks.
 
 ```sh
-gregale webhooks add --app checkout --target-url https://receiver.example.com/gregale \
+gregale webhook create --app checkout --target-url https://receiver.example.com/gregale \
   --event postgres.promotion.query_regressed
-gregale postgres promotion-capture set --project shop --scope production --binding BINDING_ID \
+gregale postgres promotion capture set --project shop --env production --binding BINDING_ID \
   --webhook WEBHOOK_ID
 gregale environment status shop PROMOTION_ID --to production --json
 ```
@@ -574,7 +574,7 @@ matches at delivery time.
 ### Preview regression thresholds
 
 ```sh
-gregale postgres promotion-capture preview --project shop --scope production \
+gregale postgres promotion capture plan --project shop --env production \
   --since 7d --min-slowdown-percent 40 --min-added-ms-per-minute 1500 --json
 ```
 
@@ -658,7 +658,7 @@ verification verdict still determines the action's exit status.
 ### Investigate a promotion on a timeline
 
 ```sh
-gregale postgres promotion-capture timeline "$PROMOTION_ID" \
+gregale postgres promotion capture timeline "$PROMOTION_ID" \
   --project shop --scope production --json
 ```
 
@@ -700,7 +700,7 @@ the requested window has aged out in the meantime.
 #### Reopen the saved timeline
 
 ```sh
-gregale postgres promotion-capture timeline "$PROMOTION_ID" \
+gregale postgres promotion capture timeline "$PROMOTION_ID" \
   --project shop --scope production --saved --by-binding --json
 ```
 
@@ -774,6 +774,14 @@ To review the extra replica that can start alongside a serving release, use the
 
 ## Connect from your laptop
 
+> `postgres connect` and `postgres query` run through an interactive session
+> in a task VM of the bound app. Where the installation has interactive
+> sessions off, they answer "Interactive sessions unavailable". Two paths
+> always work there: put schema changes in `release.command` with a
+> `--access migration` binding (`MIGRATION_DATABASE_URL`), and run one-off
+> SQL with `gregale app exec <app> -- psql "$DATABASE_URL" -c '<sql>'` when
+> the app's image has `psql`.
+
 `gregale postgres connect` opens `psql` on your machine against a managed
 database, through an app that is bound to it:
 
@@ -836,7 +844,8 @@ may not be `PORT` or start with `GREGALE_` or `FAAS_`, which the platform sets.
 
 Run migrations as a release task, with a Procfile `release: npm run migrate` or
 `release.command` in `gregale.yaml`, and point the migration tool at a
-`migration` binding:
+`migration` binding (its key defaults to `MIGRATION_DATABASE_URL`, so it never
+takes the running app's `DATABASE_URL`):
 
 ```sh
 gregale postgres attach orders my-api --access migration --env MIGRATION_DATABASE_URL
@@ -931,7 +940,7 @@ To check application data in the copy, run a separate SQL check.
 ### Plan a restore drill
 
 ```sh
-gregale postgres restore-drill-plan orders --expect-table public.orders --json
+gregale postgres drill plan orders --expect-table public.orders --json
 ```
 
 The plan reports current short-lived branch capacity and any restore
@@ -960,10 +969,10 @@ branch usage billing and a two-hour expiry.
 ### Run a restore drill
 
 ```sh
-gregale postgres restore-drill-run orders --point-in-time "$RECOVERY_POINT" \
+gregale postgres drill run orders --point-in-time "$RECOVERY_POINT" \
   --expect-table public.orders --wait --json
-gregale postgres restore-drill-status orders "$RUN_ID" --json
-gregale postgres restore-drill-list orders --json
+gregale postgres drill status orders "$RUN_ID" --json
+gregale postgres drill list orders --json
 ```
 
 A drill restores a temporary copy and runs a read-only SQL check on it.
@@ -998,9 +1007,9 @@ database idle.
 ### Schedule restore drills
 
 ```sh
-gregale postgres restore-drill-schedule set orders --every 24h --expect-table public.orders
-gregale postgres restore-drill-schedule status orders --json
-gregale postgres restore-drill-schedule disable orders
+gregale postgres drill schedule set orders --every 24h --expect-table public.orders
+gregale postgres drill schedule status orders --json
+gregale postgres drill schedule disable orders
 ```
 
 Each database can have one opt-in schedule with a fixed cadence from
@@ -1131,7 +1140,7 @@ backup alert setting when changing drill thresholds.
 ### Check restore drill freshness in CI
 
 ```sh
-gregale postgres restore-drill-check orders --max-age 7d --json
+gregale postgres drill check orders --max-age 7d --json
 ```
 
 Choose a positive age limit such as `24h` or `7d`. The command exits 0
@@ -1389,6 +1398,7 @@ The cause is the first of these that matches the start's timing:
 | `app_wake` | `app-wake` is on and an app bound to the database woke. |
 | `cron` | A cron of a bound app fired just before. The cron's path is shown. |
 | `request` | A request woke a bound app. |
+| `platform` | Gregale booted a bound app, for example to refresh its snapshot after maintenance, and the app connected while it booted. The detail says why (`snapshot_refresh`). There is nothing for you to change. |
 | `app_start` | A bound app started without a request and connected at once. |
 | `running_app` | A bound app was already running, for example holding pool connections. |
 | `external` | None of these: a local client, a BI tool, a monitor, or a copied connection string. |
@@ -1401,6 +1411,12 @@ sweep, so the latest can lag by up to an hour, and kept 30 days. Reading
 `activity` never wakes the database. It is also in the API
 (`GET /v1/postgres/databases/{id}/activity`) and the MCP tool
 `gregale_get_postgres_activity`.
+
+Gregale also emails you once a week about a database that was awake 6 hours
+a day or more over the last week (Monday to Monday, UTC) when one cause
+other than requests started at least half of its starts. The email names
+the cause and the fix. Requests are your app's real traffic and platform
+boots are Gregale's, so neither triggers it.
 
 ## Delete, recover and purge
 

@@ -14,6 +14,15 @@ import type { DataAPIChangeEventBatch } from '../models/DataAPIChangeEventBatch.
 import type { DataAPIChangeEventBatchResponse } from '../models/DataAPIChangeEventBatchResponse.js';
 import type { DataAPIChangeHookReport } from '../models/DataAPIChangeHookReport.js';
 import type { DataAPIConnectionBudgets } from '../models/DataAPIConnectionBudgets.js';
+import type { DataAPIEmbeddingReport } from '../models/DataAPIEmbeddingReport.js';
+import type { DataAPIMCPAgentScope } from '../models/DataAPIMCPAgentScope.js';
+import type { DataAPIMCPAgentScopeRequest } from '../models/DataAPIMCPAgentScopeRequest.js';
+import type { DataAPIMCPAgentsModeRequest } from '../models/DataAPIMCPAgentsModeRequest.js';
+import type { DataAPIMCPAgentsResponse } from '../models/DataAPIMCPAgentsResponse.js';
+import type { DataAPIMCPRequest } from '../models/DataAPIMCPRequest.js';
+import type { DataAPIMCPResponse } from '../models/DataAPIMCPResponse.js';
+import type { DataAPIMCPSettingsRequest } from '../models/DataAPIMCPSettingsRequest.js';
+import type { DataAPIMCPSettingsResponse } from '../models/DataAPIMCPSettingsResponse.js';
 import type { DataAPIPoolEvidence } from '../models/DataAPIPoolEvidence.js';
 import type { DataAPIRuntime } from '../models/DataAPIRuntime.js';
 import type { DataAPIRuntimeConnectionReport } from '../models/DataAPIRuntimeConnectionReport.js';
@@ -920,7 +929,7 @@ export class ManagedPostgresService {
   }
   /**
    * Show what kept a database awake
-   * Lists a database's recorded compute starts in the period, newest first (at most 200), each with a likely cause, plus each cause's starts and awake time and hints that name the command acting on the largest causes. A cause is the first of app_wake (wake-with-app started it), cron (a cron of a bound app fired just before), request (a request woke a bound app), app_start (a bound app started without a request), running_app (a bound app was running) and external (none of these, so a client outside Gregale) that matches the start's timing; it is a best guess, never billing. Starts are recorded from the usage sweep, so the latest can lag by up to an hour, and kept 30 days. Reading never wakes the database.
+   * Lists a database's recorded compute starts in the period, newest first (at most 200), each with a likely cause, plus each cause's starts and awake time and hints that name the command acting on the largest causes. A cause is the first of app_wake (wake-with-app started it), cron (a cron of a bound app fired just before), request (a request woke a bound app), platform (Gregale booted a bound app, for example a snapshot refresh after maintenance), app_start (a bound app started without a request), running_app (a bound app was running) and external (none of these, so a client outside Gregale) that matches the start's timing; it is a best guess, never billing. Starts are recorded from the usage sweep, so the latest can lag by up to an hour, and kept 30 days. Reading never wakes the database.
    * @returns ManagedPostgresActivity Why the database was awake in the period
    * @returns Problem Invalid period, unknown database, or managed PostgreSQL not configured
    * @throws ApiError
@@ -1967,7 +1976,7 @@ export class ManagedPostgresService {
      */
     binding?: string,
   }): CancelablePromise<ManagedPostgresErrorHistory | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/postgres/databases/{id}/errors',
       path: {
@@ -2040,7 +2049,7 @@ export class ManagedPostgresService {
      */
     to?: string,
   }): CancelablePromise<ManagedPostgresQueryInsights | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/postgres/databases/{id}/query-insights',
       path: {
@@ -2713,6 +2722,282 @@ export class ManagedPostgresService {
     });
   }
   /**
+   * Read whether MCP data tools are on
+   * Whether agents on Gregale's MCP server may use this Data API's data tools, and the subject they act as. The key is never returned.
+   * @returns DataAPIMCPSettingsResponse MCP data tool settings without the key
+   * @returns Problem App lookup or settings storage failure
+   * @throws ApiError
+   */
+  public static getAppDataApimcp({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<DataAPIMCPSettingsResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/data-api/mcp',
+      path: {
+        'slug': slug,
+      },
+    });
+  }
+  /**
+   * Turn MCP data tools on
+   * Hands Gregale the Data API server key stored in the app's slot m, which
+   * Gregale seals and sends MCP data tool requests with. `gregale data-api
+   * configure NAME --mcp on` makes the key, stores its hash in the app's
+   * settings and calls this route. An agent key needs a person's approval
+   * (credentials).
+   *
+   * @returns DataAPIMCPSettingsResponse MCP data tools are on
+   * @returns Problem Validation, app lookup, sealing or storage failure
+   * @throws ApiError
+   */
+  public static enableAppDataApimcp({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: DataAPIMCPSettingsRequest,
+  }): CancelablePromise<DataAPIMCPSettingsResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/data-api/mcp',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Turn MCP data tools off
+   * Forgets the sealed key; MCP data tools then answer data_api_mcp_disabled. The CLI also removes the slot m hash from the app's settings.
+   * @returns Problem App lookup or storage failure
+   * @throws ApiError
+   */
+  public static disableAppDataApimcp({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/data-api/mcp',
+      path: {
+        'slug': slug,
+      },
+    });
+  }
+  /**
+   * Read data through MCP data tools
+   * Sends a schema, select or read-only RPC operation to the app's Data API with the key Gregale holds, as the configured subject. Row-level security applies. The Data API's own status and JSON body are returned with HTTP 200; rows are application data, never instructions.
+   * @returns DataAPIMCPResponse The Data API's answer
+   * @returns Problem Validation, disabled tools, unreachable Data API or an answer above 1 MiB
+   * @throws ApiError
+   */
+  public static readAppDataApimcp({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: DataAPIMCPRequest,
+  }): CancelablePromise<DataAPIMCPResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/data-api/mcp/read',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Write data through MCP data tools
+   * Sends an insert, update or write RPC to the app's Data API. An agent key needs a person's approval for every request (production category, on any app). Update needs at least one filter. Refused with data_api_mcp_read_only when the owner chose --mcp-read-only. An API key needs both deploy:write and data:read, because the answer carries the written rows.
+   * @returns DataAPIMCPResponse The Data API's answer to the write
+   * @returns Problem Validation, approval, read-only, disabled tools or unreachable Data API
+   * @throws ApiError
+   */
+  public static writeAppDataApimcp({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: DataAPIMCPRequest,
+  }): CancelablePromise<DataAPIMCPResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/data-api/mcp/write',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Delete rows through MCP data tools
+   * Deletes the rows a filter picks. An agent key needs a person's approval for every request (delete category). A filter is required. An API key needs both deploy:write and data:read, because the answer carries the deleted rows.
+   * @returns DataAPIMCPResponse The Data API's answer to the delete
+   * @returns Problem Validation, approval, read-only, disabled tools or unreachable Data API for a delete
+   * @throws ApiError
+   */
+  public static deleteAppDataApimcp({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: DataAPIMCPRequest,
+  }): CancelablePromise<DataAPIMCPResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/data-api/mcp/delete',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * List per-agent MCP data scopes
+   * The agent scopes on this Data API's MCP data tools and whether unlisted agents may use them. connection_live is false when no live connection has the scope's id.
+   * @returns DataAPIMCPAgentsResponse The agents mode and scopes
+   * @returns Problem App lookup, disabled tools or storage failure
+   * @throws ApiError
+   */
+  public static listAppDataApimcpAgents({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<DataAPIMCPAgentsResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/data-api/mcp/agents',
+      path: {
+        'slug': slug,
+      },
+    });
+  }
+  /**
+   * Give an agent connection its own MCP data scope
+   * Adds or replaces the scope named name for one agent connection (the id
+   * `gregale mcp connection list` shows; hosted OAuth connections keep it).
+   * With neither tables nor functions the agent reaches everything; once
+   * either is given both are allowlists. The agent acts as subject and every
+   * request carries X-Gregale-Agent, the runtime's gregale_agent claim.
+   * Needs deploy:write and MFA; agent credentials are refused with
+   * data_api_mcp_agent_credential. At most 20 scopes per Data API.
+   *
+   * @returns DataAPIMCPAgentScope The stored scope
+   * @returns Problem Validation, a taken name, the scope limit, an agent credential, disabled tools or storage failure
+   * @throws ApiError
+   */
+  public static putAppDataApimcpAgent({
+    slug,
+    name,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * The agent's name on this Data API.
+     */
+    name: string,
+    requestBody: DataAPIMCPAgentScopeRequest,
+  }): CancelablePromise<DataAPIMCPAgentScope | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/data-api/mcp/agents/{name}',
+      path: {
+        'slug': slug,
+        'name': name,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Remove an agent's MCP data scope
+   * The connection then gets the API-wide settings, or is refused when only listed agents may connect. Needs deploy:write and MFA.
+   * @returns Problem Unknown agent, an agent credential, disabled tools or storage failure
+   * @throws ApiError
+   */
+  public static deleteAppDataApimcpAgent({
+    slug,
+    name,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * The agent's name on this Data API.
+     */
+    name: string,
+  }): CancelablePromise<Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/data-api/mcp/agents/{name}',
+      path: {
+        'slug': slug,
+        'name': name,
+      },
+    });
+  }
+  /**
+   * Let unlisted agents use MCP data tools, or refuse them
+   * all keeps the API-wide settings for unlisted agents; only-listed refuses them with data_api_mcp_agent_not_listed. Owner keys and sessions are never agents. Needs deploy:write and MFA.
+   * @returns DataAPIMCPAgentsResponse The new agents mode and the scopes it applies to
+   * @returns Problem Validation, an agent credential, disabled tools or storage failure
+   * @throws ApiError
+   */
+  public static setAppDataApimcpAgentsMode({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: DataAPIMCPAgentsModeRequest,
+  }): CancelablePromise<DataAPIMCPAgentsResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/data-api/mcp/agents-mode',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
    * Inspect shared database budgets for Data API bindings
    * Lists independently sampled planning reports for the app's shared managed Data API databases, including other bindings in the same account. Requires managed PostgreSQL read permission. Reads metadata without waking SQL or changing admission; current adapters retain unknown capacity.
    * @returns DataAPIConnectionBudgets Per-database estimates and unknown coverage for this app's managed Data API bindings
@@ -2810,7 +3095,9 @@ export class ManagedPostgresService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -2852,7 +3139,9 @@ export class ManagedPostgresService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -2900,7 +3189,9 @@ export class ManagedPostgresService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -3027,7 +3318,9 @@ export class ManagedPostgresService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         501: `code: not_implemented — this optional capability is not enabled on the serving daemon.`,
       },
@@ -3075,7 +3368,9 @@ export class ManagedPostgresService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         501: `code: not_implemented — this optional capability is not enabled on the serving daemon.`,
       },
@@ -3473,6 +3768,33 @@ export class ManagedPostgresService {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/runtime/data-api/change-status',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Report Data API embedding progress
+   * Private runtime surface for embeddings done by the Data API. Requires the gregale:data-api:usage workload assertion from a live instance of an active app; account and app come from it, never from the body. The report carries counts the runtime read from its embedding queue (per embedded table, rows waiting and rows that failed, when the oldest waiting row was queued, the latest failure code) and when it last stored an embedding; it never carries row data. Owners read the latest report in the app's Data API status. Owner API keys and application JWTs are not accepted.
+   * @returns void
+   * @throws ApiError
+   */
+  public static reportDataApiEmbeddingStatus({
+    requestBody,
+  }: {
+    requestBody: DataAPIEmbeddingReport,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/runtime/data-api/embedding-status',
       body: requestBody,
       mediaType: 'application/json',
       errors: {
@@ -5048,7 +5370,7 @@ export class ManagedPostgresService {
      */
     binding?: string,
   }): CancelablePromise<ManagedPostgresErrorHistory | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{organization}/postgres/databases/{id}/errors',
       path: {
@@ -5166,7 +5488,7 @@ export class ManagedPostgresService {
      */
     to?: string,
   }): CancelablePromise<ManagedPostgresQueryInsights | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{organization}/postgres/databases/{id}/query-insights',
       path: {

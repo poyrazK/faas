@@ -79,7 +79,10 @@ connections.
 
 ### Authentication
 
-Each endpoint uses one client authentication mode:
+Each endpoint uses one client authentication mode. Without `--auth-mode` an
+endpoint is `none` (or `static_bearer` when you pass a token), except on an
+app that requires authentication: there `realtime create` refuses until you
+name a mode, and `--auth-mode none` makes the public endpoint explicit.
 
 - `none`: anyone who knows the URL may connect. Use it only for public data.
 - `static_bearer`: clients send `Authorization: Bearer <token>` with a token

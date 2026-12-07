@@ -45,7 +45,7 @@ func (m *MemStore) checkUnreviewedRollbackLocked(app, scope, target string) erro
 func (m *MemStore) releaseRunsAfterLocked(app, scope, target string, since time.Time) []ReleaseRun {
 	var runs []ReleaseRun
 	for _, task := range m.appTasks {
-		if task.AppID == app && task.Kind == AppTaskKindRelease && task.StartedAt != nil && task.StartedAt.After(since) && task.DeploymentID != target && releaseScope(task.DeploymentScope) == releaseScope(scope) {
+		if task.AppID == app && task.Kind.ChangesSchema() && task.StartedAt != nil && task.StartedAt.After(since) && task.DeploymentID != target && releaseScope(task.DeploymentScope) == releaseScope(scope) {
 			runs = append(runs, ReleaseRun{DeploymentID: task.DeploymentID, StartedAt: *task.StartedAt})
 		}
 	}

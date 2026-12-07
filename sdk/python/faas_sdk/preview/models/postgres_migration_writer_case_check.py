@@ -9,9 +9,7 @@ POSTGRES_MIGRATION_WRITER_CASE_CHECK_VALUES: set[PostgresMigrationWriterCaseChec
 }
 
 
-def check_postgres_migration_writer_case_check(
-    value: str,
-) -> PostgresMigrationWriterCaseCheck:
+def check_postgres_migration_writer_case_check(value: str) -> PostgresMigrationWriterCaseCheck:
     if value in POSTGRES_MIGRATION_WRITER_CASE_CHECK_VALUES:
         return value
     raise TypeError(f"Unexpected value {value!r}. Expected one of {POSTGRES_MIGRATION_WRITER_CASE_CHECK_VALUES!r}")

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/onebox-faas/faas/pkg/frameworkprofile"
 	"io"
 	"maps"
 	"net/http"
@@ -1156,6 +1157,11 @@ func cmdAppsRestore(args []string) int {
 		return jsonOut(writeJSON(app))
 	}
 	PrintOK(osStdout, "Restored %s", app.Slug)
+	// A cache's data is deleted with it: the restored cache is empty (prod
+	// hunt 2026-12-05). Any other app's lookup answers 404 and prints nothing.
+	if _, err := client.GetRedisCache(context.Background(), app.Slug); err == nil {
+		_, _ = fmt.Fprintf(osStdout, "%s is a Redis-compatible cache: its settings are back, but its data was deleted with it, so it starts empty.\n", app.Slug)
+	}
 	return 0
 }
 
@@ -1647,7 +1653,8 @@ func configureExistingApp(ctx context.Context, client *Client, existing api.AppR
 		return &api.APIError{Problem: *problem}
 	}
 	if requireAuthnPtr == nil && req.PlatformTenantRequired == nil && appProtocolPtr == nil && publicAuthPtr == nil && req.ResourceProfile == "" &&
-		req.ExecutionMode == "" && req.RestartPolicy == "" && req.StartupDeadlineS == 0 && req.MaxRetries == 0 && req.ServiceReplicas == nil {
+		req.ExecutionMode == "" && req.RestartPolicy == "" && req.StartupDeadlineS == 0 && req.MaxRetries == 0 && req.ServiceReplicas == nil &&
+		!existingHealthPathDiffers(existing, req.HealthPath) {
 		return nil
 	}
 	if requireAuthnPtr != nil && !*requireAuthnPtr && publicAuthPtr != nil && publicAuthPtr.Mode == api.AppPublicAuthModeOpen {
@@ -1677,8 +1684,37 @@ func configureExistingApp(ctx context.Context, client *Client, existing api.AppR
 		profile := req.ResourceProfile
 		upd.ResourceProfile = &profile
 	}
+	if existingHealthPathDiffers(existing, req.HealthPath) {
+		health := req.HealthPath
+		upd.HealthPath = &health
+	}
 	_, err := client.UpdateApp(ctx, req.Slug, upd)
 	return err
+}
+
+// declaredHealthPath is the health path gregale.yaml's hosting.health names,
+// or "" when the source has none or only an inferred one.
+func declaredHealthPath(sourceDir string) string {
+	profile, err := frameworkprofile.AnalyzeDir(sourceDir)
+	if err != nil || !profile.HealthFromConfig {
+		return ""
+	}
+	return profile.HealthPath
+}
+
+// existingHealthPathDiffers reports whether a redeploy declares a health path
+// (gregale.yaml hosting.health) that the app does not have yet. The edge answers the app's health_path, so a stale value kept
+// shadowing a route the new release serves itself. An unnamed path never
+// resets it: that stays `gregale app update --health-path`.
+func existingHealthPathDiffers(existing api.AppResponse, health string) bool {
+	if health == "" {
+		return false
+	}
+	current := existing.Manifest.HealthPath
+	if current == "" {
+		current = "/healthz"
+	}
+	return current != health
 }
 
 // manifestCronClient is the narrow surface deployManifestTriggers
@@ -1983,13 +2019,40 @@ func validateProjectManifestConfig(cwd string) error {
 		return errors.New("retry_policy is supported on single-app deploys; configure each workload separately after project apply")
 	}
 	printManifestWarnings(m)
+	for _, warning := range projectManifestDatabaseWarnings(m) {
+		_, _ = fmt.Fprintf(osStderr, "warning: gregale.yaml %s\n", warning)
+	}
 	return nil
+}
+
+// projectManifestDatabaseWarnings names the databases: entries a project
+// deploy leaves unattached. Only a single-app deploy attaches them
+// (deployManifestPostgresBindings); a project deploy used to drop them
+// without a word, so its apps started with no database credential.
+func projectManifestDatabaseWarnings(m *gregalemanifest.Manifest) []string {
+	var out []string
+	for _, dependency := range m.Databases {
+		app := dependency.App
+		if app == "" {
+			app = "<app>"
+		}
+		command := "gregale postgres attach " + dependency.Database + " " + app
+		if dependency.EnvironmentKey != "" {
+			command += " --env " + dependency.EnvironmentKey
+		}
+		if dependency.Access != "" {
+			command += " --access " + dependency.Access
+		}
+		out = append(out, fmt.Sprintf("databases: a project deploy does not attach %s; after it applies, run `%s` and redeploy that app",
+			dependency.Database, command))
+	}
+	return out
 }
 
 // deployManifestQueueBindings reconciles the optional queue_bindings block as
 // desired state. Binding identity is the stable name; queue_name changes are
 // PATCHed in place so the consumer/autoscaling controller keeps its binding id.
-func deployManifestQueueBindings(ctx context.Context, client manifestQueueBindingClient, slug, cwd string) error {
+func deployManifestQueueBindings(ctx context.Context, client manifestQueueBindingClient, slug, cwd string, sourceDeploy ...bool) error {
 	if cwd == "" {
 		return nil
 	}
@@ -1999,6 +2062,31 @@ func deployManifestQueueBindings(ctx context.Context, client manifestQueueBindin
 	}
 	if err := m.Validate(); err != nil {
 		return err
+	}
+	if len(sourceDeploy) != 0 && sourceDeploy[0] {
+		if status, ok := client.(interface {
+			GetPostgresChanges(context.Context, string) (api.PostgresChangesResponse, error)
+		}); ok {
+			_, err := status.GetPostgresChanges(ctx, slug)
+			var remote *api.APIError
+			switch {
+			case err == nil:
+				return nil // The release owns queue changes for configured capture.
+			case errors.As(err, &remote) && remote.Problem.Code == "postgres_changes_not_found":
+				if m.PostgresChanges != nil {
+					return nil // The first release will provision its capture queue.
+				}
+			case errors.As(err, &remote) && remote.Problem.Code == api.CodeForbidden:
+				// Deploy-only tokens can submit the manifest. Source intake
+				// decides whether its queues can change before rollout.
+				return nil
+			case errors.As(err, &remote) && (remote.Problem.Status == http.StatusNotFound ||
+				remote.Problem.Code == "postgres_changes_unavailable" || remote.Problem.Code == api.CodePlanFeatureGated):
+				// The destination has no Postgres Changes support.
+			default:
+				return fmt.Errorf("read Postgres Changes before applying queue bindings: %w", err)
+			}
+		}
 	}
 	mode, class := manifestQueueBindingDefaults(m)
 	return reconcileQueueBindings(ctx, client, slug, m.QueueBindings, mode, class)
@@ -2231,9 +2319,10 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	fs := newFlagSet("deploy", flag.ContinueOnError)
 	image := fs.String("image", "", "digest-pinned image reference")
 	localImageName := fs.String("local-image", "", "deploy a linux/amd64 image from this machine's Docker without a registry")
-	bootLocalImage := fs.Bool("boot", false, "with --local-image, first run the image with local Docker and stop the deploy if it crashes, listens on the wrong address, runs out of memory or fails its HTTP or gRPC health check")
+	localImages := fs.Bool("local-images", false, "deploy a Compose project from local Docker: build its build: services locally and upload them, with image: tags that exist only on this machine")
+	bootLocalImage := fs.Bool("boot", false, "with --local-image (or --local-images: the whole Compose project), first run it with local Docker and stop the deploy if it crashes, listens on the wrong address, runs out of memory or fails its HTTP or gRPC health check")
 	bootEnvFile := fs.String("boot-env-file", "", "with --boot, KEY=VALUE lines for the local boot only, docker env-file format; nothing in it is uploaded")
-	dockerConfigPath := fs.String("docker-config", "", "with --image, save the credential `docker login` stored for the image's registry to the app")
+	dockerConfigPath := fs.String("docker-config", "", "with --image, save the credential `docker login` stored for the image's registry to the app; in a Compose project, send its image services' registry credentials and save them to the project (an atomic release also pins tags with it, default ~/.docker)")
 	imageArchivePath := fs.String("image-archive", "", "deploy a linux/amd64 image from a `docker save` archive without a registry")
 	tarball := fs.String("tarball", "", "path to source archive (tar.gz)")
 	sourcePath := fs.String("path", "", "deploy this source directory (relative to the current directory)")
@@ -2438,6 +2527,11 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	// CreateApp, upload, deployment, or other write is allowed after the
 	// authenticated client is acquired.
 	dryRun := fs.Bool("dry-run", false, "run deploy preflight without uploading or changing remote state")
+	eventFixtures := fs.String("event-fixtures", "", "compare active and proposed event routing using a local JSON fixture file")
+	eventHistoryFrom := fs.String("event-history-from", "", "inclusive platform acceptance timestamp for retained-event routing impact")
+	eventHistoryUntil := fs.String("event-history-until", "", "exclusive platform acceptance timestamp for retained-event routing impact")
+	eventHistoryLimit := fs.Int("event-history-limit", api.EventReplayPreviewPageDefault, "maximum retained events examined for routing impact")
+	maxEventLoss := fs.Int("max-event-loss", 0, "fail a deploy preview if retained-event losses exceed this budget or the scan is inconclusive")
 	postgresCapacity := fs.Bool("postgres-capacity", false, "review PostgreSQL rollout overlap with a single-app dry run")
 	postgresPoolMax := fs.Int64("postgres-pool-max", 0, "candidate connections per replica per bound database for the PostgreSQL rollout check")
 	explainFiles := fs.Bool("explain-files", false, "with --dry-run, inspect local payload files and exclusion rules without login or remote calls")
@@ -2524,15 +2618,28 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	if localImageCode != 0 {
 		return localImageCode
 	}
-	if err := deployBootFlagProblem(*localImageName, *bootLocalImage, *createOnly, explicit); err != nil {
+	if err := deployBootFlagProblem(*localImageName, *localImages, *bootLocalImage, *createOnly, explicit); err != nil {
 		return printErr("Invalid flags", err)
+	}
+	if *localImages {
+		if err := localImagesFlagProblem(explicit); err != nil {
+			return printErr("Invalid flags", err)
+		}
 	}
 	if localImage != nil {
 		*image = localImage.displayName
 	}
 	// Read the registry credential before any network call, so a missing
 	// `docker login` fails before the deploy changes anything.
-	registryCredential, credentialErr := resolveDeployDockerConfig(ctx, *dockerConfigPath, *image, runDockerCredentialHelper)
+	// A project deploy reads --docker-config for its Compose image
+	// services instead: to pin an atomic release's tags (ADR-20261019120004
+	// amendment 1) and to send their registries' credentials
+	// (ADR-20261205140000).
+	singleImageConfig := *dockerConfigPath
+	if *image == "" && (*safeProjectDeploy || *projectDeploy || explicit["project-slug"] || *localImages || *deployOnly != "" || *deployExclude != "") {
+		singleImageConfig = ""
+	}
+	registryCredential, credentialErr := resolveDeployDockerConfig(ctx, singleImageConfig, *image, runDockerCredentialHelper)
 	if credentialErr != nil {
 		return printErr("Could not read registry credentials", credentialErr)
 	}
@@ -2669,7 +2776,8 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	// --project spelling; otherwise --exclude/--show-affected silently fell
 	// through to the single-app upload path and were ignored.
 	projectRequested := *deployOnly != "" || *deployExclude != "" ||
-		*deployPersistExclude || *deployShowAffected || explicit["project-slug"] || *projectDeploy
+		*deployPersistExclude || *deployShowAffected || explicit["project-slug"] || *projectDeploy ||
+		*localImages // a Compose project from local images (ADR-20261130140000)
 	if *postgresCapacity && projectRequested {
 		return printErr("Invalid PostgreSQL capacity flags", errors.New("the rollout capacity check requires a single-app deploy preview"))
 	}
@@ -2706,6 +2814,45 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	preview, previewErr := deployPreviewRequested(*dryRun, *diff, *serverDiff)
 	if previewErr != nil {
 		return printErr("Invalid flags", previewErr)
+	}
+	unsupportedEventPreview := projectRequested || *image != "" || *repo != "" || *githubSnippet || *simplePlan || *noTriggers || developerSync != nil
+	if explicit["event-fixtures"] {
+		if strings.TrimSpace(*eventFixtures) == "" {
+			return printErr("Invalid flags", errors.New("--event-fixtures requires a JSON fixture path"))
+		}
+		if !preview {
+			return printErr("Invalid flags", errors.New("--event-fixtures requires --dry-run, --diff, or --server-diff"))
+		}
+		if unsupportedEventPreview {
+			return printErr("Invalid flags", errors.New("--event-fixtures requires a single-app source preview with manifest trigger reconciliation"))
+		}
+	}
+	var eventLossBudget *int
+	if explicit["max-event-loss"] {
+		if !preview {
+			return printErr("Invalid flags", errors.New("--max-event-loss requires --dry-run, --diff, or --server-diff"))
+		}
+		if !explicit["event-history-from"] || !explicit["event-history-until"] {
+			return printErr("Invalid flags", errors.New("--max-event-loss requires --event-history-from and --event-history-until"))
+		}
+		if *maxEventLoss < 0 {
+			return printErr("Invalid flags", errors.New("--max-event-loss must be non-negative"))
+		}
+		eventLossBudget = maxEventLoss
+	}
+	var eventHistory *api.EventRoutingImpactRequest
+	if explicit["event-history-from"] || explicit["event-history-until"] || explicit["event-history-limit"] {
+		if !preview {
+			return printErr("Invalid flags", errors.New("event history requires --dry-run, --diff, or --server-diff"))
+		}
+		if unsupportedEventPreview {
+			return printErr("Invalid flags", errors.New("event history requires a single-app source preview with manifest trigger reconciliation"))
+		}
+		var historyErr error
+		eventHistory, historyErr = parseDeployEventHistory(*eventHistoryFrom, *eventHistoryUntil, *eventHistoryLimit)
+		if historyErr != nil {
+			return printErr("Invalid event history window", historyErr)
+		}
 	}
 	// Normalise the new spelling before any source resolution. This keeps
 	// the existing, well-tested read-only diff path as the single
@@ -2912,7 +3059,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	deployFunction, deployApp := *function, *app
 	deployRuntime, deployHandler := *runtime, *handler
 	if *templateName != "" {
-		if !templateAvailable(*templateName) {
+		if !templateAvailableContext(ctx, *templateName) {
 			return printErr("Invalid --template", fmt.Errorf("unknown template %q (known: %s)", *templateName, strings.Join(templates.ListedNames(), ", ")))
 		}
 		if *templateName == templates.PrivateNode {
@@ -3077,6 +3224,13 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		linkedProject, linkErr = linkedProjectSlug(contextDir)
 		if linkErr != nil {
 			return printErr("Could not read local project context", linkErr)
+		}
+		if linkedProject == "" {
+			// Prod hunt r89, rechecked on rc.391: in a checkout with no
+			// saved link, gregale.yaml's project.name fell through to the
+			// single-app lookup below, which refused the project-only
+			// manifest ("pass --app", which deploy then rejected).
+			linkedProject = committedProjectName(contextDir)
 		}
 		if linkedProject != "" {
 			slug = projectDeployPlaceholderSlug(contextDir, linkedProject)
@@ -3474,6 +3628,12 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			return printErr("Invalid deploy manifest", fnErr)
 		}
 		if isFunctionSet {
+			if eventHistory != nil {
+				return printErr("Invalid flags", errors.New("event history requires a single workload"))
+			}
+			if *eventFixtures != "" {
+				return printErr("Invalid flags", errors.New("--event-fixtures requires a single workload"))
+			}
 			if *issueSourceMaps != "" {
 				return printErr("Invalid source-map publication", errors.New("source-map publication requires a single workload; select its source with --path"))
 			}
@@ -3511,6 +3671,13 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			return cmdDeployTarballToExisting(ctx, append([]string{"--project"}, args...), false)
 		}
 	}
+	if !projectRequested && !existingApp && !jsonOutput && sourceDir != "" {
+		if committedName := committedProjectName(sourceDir); committedName != "" {
+			// Prod hunt r89: a plain deploy made a standalone app although
+			// gregale.yaml names a project.
+			PrintProgress(osStderr, "gregale.yaml names project %s; this deploys one standalone app (use --project to deploy the project)", committedName)
+		}
+	}
 	// --project is an explicit, safe opt-in to project apply. Keep the
 	// existing single-app slug rules for --name and --path, while making
 	// tarball/template invocations intuitive by using their basename when
@@ -3525,9 +3692,14 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		case *name == "" && linkedProject != "":
 			projectName = linkedProject
 		case *name == "":
+			// gregale.yaml `project: {name: X}` names the project first
+			// (prod hunt r89: `config explain` said it won, but deploy
+			// used the directory name and doubled the service slug).
 			// Compose names its project at the top level; a directory
 			// name that differs must not claim another project's apps.
-			if composeName := composeProjectName(sourceDir); composeName != "" {
+			if committedName := committedProjectName(sourceDir); committedName != "" {
+				projectName = committedName
+			} else if composeName := composeProjectName(sourceDir); composeName != "" {
 				projectName = composeName
 			}
 		}
@@ -3699,6 +3871,11 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		source, changes := deployPreflightSource(prov, *worktree, dirtyFileCount, *image, *templateName, originalTarball, *sourcePath)
 		preview := newCLIPreview("local inference", slug, *environment, source, changes, "No login or remote state checked; resource defaults and runtime inference are not a deployment guarantee.")
 		deploymentPreviewTargetSources(preview, contextDir, *name != "", explicit["environment"])
+		specs, err := previewEventSubscriptions(diffCLIOptions{Slug: slug, Cwd: sourceDir, Image: *image, Environment: *environment, NoTriggers: *noTriggers})
+		if err != nil {
+			return printErr("Invalid event subscriptions", err)
+		}
+		preview.EventSubscriptions = specs
 		return renderSimpleAppPlanWithWarnings(osStdout, plan, planWarnings, jsonOutput || *diffJSON, preview)
 	}
 	if (deployRuntime != "" || deployHandler != "") && !deployFunction {
@@ -3749,11 +3926,16 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		// is best effort with a short timeout: a first deploy has no app
 		// yet, and an unreadable app only keeps the local-files warning, not
 		// a "not checked" note.
+		// A project deploy's slug names the project, not an app: reading its
+		// env asked apid for /v1/apps/<project>/secrets of an app that need
+		// not exist. The project plan checks each service.
 		var appEnv *doctorAppEnv
-		if *doctorStrict {
+		switch {
+		case projectRequested:
+		case *doctorStrict:
 			loaded := loadDoctorAppEnv(ctx, slug, sourceDir)
 			appEnv = &loaded
-		} else {
+		default:
 			quick, cancel := context.WithTimeout(ctx, doctorAppEnvQuickTimeout)
 			if loaded := loadDoctorAppEnv(quick, slug, sourceDir); loaded.Reason == "" {
 				appEnv = &loaded
@@ -3900,7 +4082,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			}
 			defer func() { _ = os.Remove(path) }()
 			renderSecretScanWarnings(scanFindings, osStderr)
-			PrintProgress(os.Stderr, "packing %d file(s) from committed HEAD", n)
+			PrintProgress(osStderr, "packing %d file(s) from committed HEAD", n)
 			*tarball = path
 		}
 		// Run the source-directory auto-detect + auto-pack switch when
@@ -3927,7 +4109,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			}
 			defer func() { _ = os.Remove(path) }()
 			renderSecretScanWarnings(scanFindings, osStderr)
-			PrintProgress(os.Stderr, "packing %d project file(s) from %s", n, filepath.Base(sourceDir))
+			PrintProgress(osStderr, "packing %d project file(s) from %s", n, filepath.Base(sourceDir))
 			*tarball = path
 		}
 		if *tarball == "" {
@@ -3980,7 +4162,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 				}
 				defer func() { _ = os.Remove(path) }()
 				renderSecretScanWarnings(scanFindings, osStderr)
-				PrintProgress(os.Stderr, "packing %d file(s) from %s", n, filepath.Base(sourceDir))
+				PrintProgress(osStderr, "packing %d file(s) from %s", n, filepath.Base(sourceDir))
 				*tarball = path
 				resolvedShape = shapeFunction
 			case shapeApp:
@@ -4006,7 +4188,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 				if fw == fwDocker {
 					*dockerfile = true
 				}
-				PrintProgress(os.Stderr, "packing %d file(s) from %s", n, filepath.Base(sourceDir))
+				PrintProgress(osStderr, "packing %d file(s) from %s", n, filepath.Base(sourceDir))
 				*tarball = path
 				resolvedShape = shapeApp
 			}
@@ -4089,7 +4271,8 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			Release: deployPreflightScheduled(releaseAt, deployPreflightRelease(
 				*safeDeploy, *canaryPreset, *trafficPercent, rollbackOn5xxPtr,
 			)),
-			Image: *image != "",
+			Image:  *image != "",
+			Caches: manifestRedisPlanLines(sourceDir, slug, *environment),
 		})
 	}
 
@@ -4171,7 +4354,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		CanaryStages: *canaryStages, Environment: *environment, RollbackOn5xx: rollbackOn5xxPtr, DisableStartupCPUBoost: disableStartupCPUBoostPtr,
 		MCPTaskMigrationOverride: *mcpTaskMigrationOverride, Healthcheck: healthcheck, ReadinessProbe: readiness, NoTriggers: *noTriggers,
 		ProjectSlug: *projectSlug, DeployOnly: *deployOnly, DeployExclude: *deployExclude, OverrideFreeze: *overrideFreeze,
-		ReleaseAt: releaseAt, ReleaseNotify: releaseNotify,
+		ReleaseAt: releaseAt, ReleaseNotify: releaseNotify, LocalImages: *localImages,
 	}
 	if preparedIssueSourceMaps != nil {
 		deployIntent.IssueSourceMapsSHA256 = preparedIssueSourceMaps.Digest
@@ -4205,6 +4388,32 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			if *profile != "" {
 				return printErr("Invalid flags", fmt.Errorf("%s applies to a single app and cannot be combined with --project, --only, or --project-slug", resourceSizeSpelling(explicit)))
 			}
+			var previewImages []composeLocalImage
+			if *localImages {
+				// The preview names the local-image services on the scan
+				// but builds and uploads nothing.
+				images, err := previewComposeLocalImages(ctx, sourceDir, splitCSV(*deployOnly), splitCSV(*deployExclude))
+				if err != nil {
+					return printErr("Could not prepare local images", err)
+				}
+				previewImages = images
+				ctx = localImagesScanContext(ctx, images)
+			}
+			if *safeProjectDeploy {
+				// Preview the digests the release would deploy.
+				var err error
+				if ctx, err = atomicImagePinsContext(ctx, sourceDir, previewImages, *dockerConfigPath); err != nil {
+					return printErr("Could not pin image tags", err)
+				}
+			}
+			if explicit["docker-config"] {
+				// The preview checks the images with them; only an
+				// apply stores them.
+				var err error
+				if ctx, err = projectRegistryCredentialsContext(ctx, sourceDir, previewImages, *dockerConfigPath); err != nil {
+					return printErr("Could not read registry credentials", err)
+				}
+			}
 			return runProjectDeployPreviewWithMode(ctx, client, *tarball, *projectSlug,
 				*bindingRepo, *productionBranch, *deployOnly, *deployExclude, *installID,
 				*deployShowAffected, *diffJSON,
@@ -4227,9 +4436,12 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		opts.TrafficPercent = optTrafficPercent(*trafficPercent)
 		opts.Canary = canarySpec
 		opts.Workflows = previewWorkflows
+		opts.EventFixturesPath = *eventFixtures
+		opts.EventHistory = eventHistory
+		opts.MaxEventLoss = eventLossBudget
 		opts.QueueCanaryBindings = queueCanaryNames
 		opts.PRNumber = *prNumber
-		opts.NoTriggers = *noTriggers
+		opts.NoTriggers, opts.Environment = *noTriggers, *environment
 		opts.Safe = *safeDeploy
 		opts.JSON = *diffJSON
 		// --strict is the default; --lenient opts out.
@@ -4304,10 +4516,41 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 				ctx = api.ContextWithProjectStabilization(ctx)
 			}
 		}
+		var composeImages []composeLocalImage
+		if *localImages {
+			composeImages, err = prepareComposeLocalImages(ctx, sourceDir, onlyList, excludeList)
+			if err != nil {
+				return printErr("Could not prepare local images", err)
+			}
+			if *bootLocalImage {
+				if code := runComposeDeployBootCheck(ctx, composeBootFlags{dir: sourceDir, only: onlyList, exclude: excludeList, envFile: *bootEnvFile, ramMB: deployBootRAMMB(*profile), deploy: true}); code != 0 {
+					return code
+				}
+			}
+			ctx = localImagesScanContext(ctx, composeImages)
+		}
+		if *safeProjectDeploy {
+			// An atomic release deploys digests: pin each Compose image tag
+			// now, so the scan and apply bind the same images
+			// (ADR-20261019120004 amendment 1).
+			if ctx, err = atomicImagePinsContext(ctx, sourceDir, composeImages, *dockerConfigPath); err != nil {
+				return printErr("Could not pin image tags", err)
+			}
+		}
+		if explicit["docker-config"] {
+			if ctx, err = projectRegistryCredentialsContext(ctx, sourceDir, composeImages, *dockerConfigPath); err != nil {
+				return printErr("Could not read registry credentials", err)
+			}
+		}
 		plan, err := client.ScanProjectWithBindingEnvironment(ctx, openTarball, filepath.Base(*tarball),
 			*projectSlug, *bindingRepo, prodBranch, *installID, onlyList, excludeList, *deployPersistExclude, *noTriggers, *environment, platformTenantRequiredPtr)
 		if err != nil {
 			return printErr("Scan failed", err)
+		}
+		if *localImages {
+			if err := localImagesPlanProblem(plan, composeImages); err != nil {
+				return printErr("Local images unavailable", err)
+			}
 		}
 		if *safeProjectDeploy && (plan.SafeRelease == nil || *stabilizeProjectDeploy && (plan.SafeRelease.Verification == nil || plan.SafeRelease.Verification.Stabilization == nil || !plan.SafeRelease.Verification.Stabilization.Enabled) || *progressiveProjectDeploy && (plan.SafeRelease.Verification == nil || !plan.SafeRelease.Verification.Progressive || plan.SafeRelease.Configuration == nil) || *workerHealthProjectDeploy && (plan.SafeRelease.Verification == nil || plan.SafeRelease.Verification.WorkerHealth == nil) || *workersProjectDeploy && (plan.SafeRelease.Worker == nil || plan.SafeRelease.Worker.AppID == "" || len(plan.SafeRelease.Worker.BindingHash) != 64) || *migrateProjectDeploy && (plan.SafeRelease.ReleaseCommand == nil || plan.SafeRelease.ReleaseCommand.Compatibility != "backward-compatible" || !plan.SafeRelease.ReleaseCommand.VerifyBaseline || len(plan.SafeRelease.ReleaseCommand.CommandHash) != 64) || *verifyProjectDeploy && plan.SafeRelease.Verification == nil || (*releaseConfigFile != "" || releaseSecretValues != nil) && (plan.SafeRelease.Configuration == nil || plan.SafeRelease.Configuration.RequestHash != releaseConfigRequestHash) || releaseSecretValues != nil && (plan.SafeRelease.Configuration == nil || plan.SafeRelease.Configuration.Secrets == nil)) {
 			return printErr("Safe deploy unavailable", errors.New("server did not provide a safe release plan; no project apply was submitted"))
@@ -4354,6 +4597,26 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			}
 			approvalToken = approval.ApprovalToken
 		}
+		var stagedLocalImages map[string]string
+		if *localImages {
+			// The reviewed plan named these services; stage their images
+			// for the project, then name each upload on the apply.
+			uploads, stageErr := stageComposeLocalImages(ctx, client, plan, composeImages)
+			if stageErr != nil {
+				return printErr("Could not upload local images; no project apply was submitted", stageErr)
+			}
+			ctx = api.ContextWithProjectLocalImages(ctx, uploads)
+			stagedLocalImages = uploads
+		}
+		// Returning before the apply is sent leaves nothing to deploy the
+		// staged uploads; cancel them so they stop holding the account's
+		// open-upload budget.
+		applySent := false
+		defer func() {
+			if !applySent {
+				cancelStagedLocalImages(ctx, client, stagedLocalImages)
+			}
+		}()
 		// Re-open because the previous reader consumed the body.
 		// openCustomerFile is the same helper used in the scan call
 		// above; it's the documented path for any CLI-supplied tarball
@@ -4381,9 +4644,11 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		}
 		projectSession.addWarning(localSourceWarning)
 		applyCtx = api.ContextWithDeploymentAttempt(applyCtx, projectSession.record.Project.AttemptID)
+		applySent = true
 		apply, err := client.ApplyProjectPlanWithInitialSecrets(applyCtx, plan.PlanToken, openTarball2, filepath.Base(*tarball),
 			*projectSlug, *bindingRepo, prodBranch, *installID, onlyList, excludeList, *deployPersistExclude, *noTriggers, *environment, approvalToken,
 			projectDeployInitialSecrets(plan.Workloads, deploySecrets, secretOwners), platformTenantRequiredPtr)
+		releaseUnusedLocalImages(ctx, client, plan, stagedLocalImages, apply, err)
 		if err != nil {
 			var apiErr *APIError
 			if errors.As(err, &apiErr) && apiErr.Problem.Code == "project_submission_mismatch" {
@@ -4437,7 +4702,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			apply, projectWaitTimeouts = waitForProjectApplyTimeouts(withProjectWaitProgress(ctx, osStderr, jsonOutput), client, apply,
 				time.Duration(*waitTimeoutSeconds)*time.Second)
 		}
-		code := renderProjectDeployReceiptAfterWait(plan, apply, projectSession, projectWaitTimeouts, time.Duration(*waitTimeoutSeconds)*time.Second)
+		code := finishProjectDeploy(ctx, client, plan, apply, projectSession, projectWaitTimeouts, time.Duration(*waitTimeoutSeconds)*time.Second)
 		if !jsonOutput {
 			renderProjectEndpointsFor(ctx, osStdout, client, apply, *projectSlug, *environment)
 		}
@@ -4518,6 +4783,10 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			existingReq := createReq
 			if resolvedSimplePlan != nil {
 				existingReq.ExecutionMode = ""
+				// Only gregale.yaml's hosting.health moves an existing app's
+				// health_path; a path inferred from the source must not
+				// overwrite one set with `gregale app update --health-path`.
+				existingReq.HealthPath = declaredHealthPath(sourceDir)
 			}
 			if !*createOnly {
 				if code := guardUnlinkedExistingApp(ctx, client, slug, contextDir, *yes); code != 0 {
@@ -4572,6 +4841,9 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			if err := deployManifestObjectStorageBindings(ctx, client, slug, sourceDir, *environment); err != nil {
 				return printErr("Manifest object-storage bindings failed", err)
 			}
+			if err := deployManifestRedisCaches(ctx, client, slug, sourceDir, *environment); err != nil {
+				return printErr("Manifest Redis caches failed", err)
+			}
 			if jsonOutput {
 				return jsonOut(writeJSON(map[string]any{
 					"slug":   slug,
@@ -4601,6 +4873,9 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	}
 	if err := deployManifestObjectStorageBindings(ctx, client, slug, sourceDir, *environment); err != nil {
 		return printErr("Manifest object-storage bindings failed", err)
+	}
+	if err := deployManifestRedisCaches(ctx, client, slug, sourceDir, *environment); err != nil {
+		return printErr("Manifest Redis caches failed", err)
 	}
 	// ADR-20261122220000: gregale.verify.yaml gates this deployment, so it
 	// is stored before the deployment is created. The contract is app-wide,
@@ -4640,6 +4915,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	// --no-triggers
 	// opts out of the entire fan-out.
 	var sessionLock *flock.Flock
+	productionScope := verifyProductionScope(strings.TrimSpace(*environment)) && verifyProductionScope(manifestScope)
 	savedSession, sessionLock, err := newSavedDeploySession(ctx, client, slug, resolvedApp.ID, sourceDir, deployKey, prov, *safeDeploy, parkedDeploy)
 	if err != nil {
 		return printErr("Could not save deploy session", appExistsNothingDeployed(slug, err))
@@ -4650,6 +4926,16 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	savedSession.record.SimpleAppPlan = newDeployReceipt(api.DeploymentResponse{}, nil, "", "", resolvedSimplePlan).SimpleAppPlan
 	if err := savedSession.save(); err != nil {
 		return printErr("Could not save deploy metadata", err)
+	}
+	if productionScope && !*noTriggers && *trafficPercent != 0 {
+		step, err := readDeployPostgresChanges(sourceDir)
+		if err != nil {
+			return savedSession.failure("Could not save manifest Postgres Changes", "configuration", err)
+		}
+		savedSession.record.PostgresChanges = step
+		if err := savedSession.save(); err != nil {
+			return savedSession.failure("Could not save manifest Postgres Changes", "configuration", err)
+		}
 	}
 	ctx = context.WithValue(ctx, deploySessionContextKey{}, savedSession)
 	ctx = api.ContextWithDeploymentAttempt(ctx, savedSession.record.AttemptID)
@@ -4725,6 +5011,19 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	applyManifestScaling := func() error {
 		return savedSession.applySettings(ctx, client)
 	}
+	applyActivatedManifest := func() error {
+		if err := applyManifestScaling(); err != nil {
+			return err
+		}
+		if !savedSession.record.PostgresChanges.pending() {
+			return nil
+		}
+		deployment, err := client.GetDeployment(ctx, savedSession.record.DeploymentID)
+		if err != nil {
+			return err
+		}
+		return savedSession.applyActivatedPostgresChanges(ctx, client, deployment)
+	}
 	if err := savedSession.stageCrons(ctx, client); err != nil {
 		return savedSession.failure("Could not stage deployment crons", "configuration", err)
 	}
@@ -4738,11 +5037,10 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		}
 	}
 
-	if err := deployManifestQueueBindings(ctx, client, slug, sourceDir); err != nil {
-		return printErr("Manifest queue bindings failed", err)
-	}
-	if err := deployManifestPostgresChanges(ctx, client, slug, sourceDir); err != nil {
-		return printErr("Manifest postgres_changes failed", err)
+	if productionScope {
+		if err := deployManifestQueueBindings(ctx, client, slug, sourceDir, *tarball != ""); err != nil {
+			return printErr("Manifest queue bindings failed", err)
+		}
 	}
 	if err := deployManifestLabels(ctx, client, slug, sourceDir); err != nil {
 		return printErr("Manifest labels failed", err)
@@ -4784,7 +5082,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			Canary:                 canarySpec,
 			RollbackOn5xx:          rollbackOn5xxPtr,
 			DisableStartupCPUBoost: disableStartupCPUBoostPtr, Healthcheck: healthcheck,
-			NoTriggers:               *noTriggers || *trafficPercent == 0,
+			NoTriggers:               *noTriggers,
 			Companions:               sidecarDefs,
 			MCPTaskMigrationOverride: *mcpTaskMigrationOverride,
 			OverrideEnv:              execution.overrideEnv,
@@ -4942,7 +5240,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		// retry_policy); only JSON waits and image deploys applied them
 		// (Hunt 12 H12-30).
 		if code == 0 {
-			if err := applyManifestScaling(); err != nil {
+			if err := applyActivatedManifest(); err != nil {
 				return savedSession.failure("Saved deploy settings remain pending", "configuration", err)
 			}
 		}
@@ -5046,7 +5344,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		darkDeploy:      parkedDeploy,
 	})
 	if code == 0 {
-		if err := applyManifestScaling(); err != nil {
+		if err := applyActivatedManifest(); err != nil {
 			return savedSession.failure("Saved deploy settings remain pending", "configuration", err)
 		}
 	}
@@ -5328,8 +5626,14 @@ func validateRollbackFlags(checked bool, to, current, reason string, wait bool, 
 }
 
 func cmdPark(args []string) int {
+	if len(args) == 0 {
+		// Prod hunt r85: a linked checkout names the app.
+		if linked, err := resolveAppFlagOrContext(""); err == nil && linked != "" {
+			args = []string{linked}
+		}
+	}
 	if len(args) != 1 {
-		PrintUsage(os.Stderr, "usage: gregale app park <slug>", "park-wake")
+		PrintUsage(os.Stderr, "usage: gregale app park [slug]", "park-wake")
 		return 1
 	}
 	client, err := authedClient()
@@ -5345,6 +5649,12 @@ func cmdPark(args []string) int {
 			"status": "parked",
 			"state":  "cold",
 		}))
+	}
+	// A cache keeps its data when it parks; "cold" read as emptied (prod
+	// hunt 2026-12-05). Any other app's lookup answers 404.
+	if _, cacheErr := client.GetRedisCache(context.Background(), args[0]); cacheErr == nil {
+		PrintOK(osStdout, "Parked Redis cache %s with its data; its next connection wakes it.", args[0])
+		return 0
 	}
 	PrintOK(osStdout, "Parked (cold)")
 	app, getErr := client.GetApp(context.Background(), args[0])
@@ -5380,8 +5690,14 @@ func cmdWake(args []string) int {
 			slug = ""
 		}
 	}
+	if slug == "" && fs.NArg() == 0 {
+		// Prod hunt r85: a linked checkout names the app.
+		if linked, err := resolveAppFlagOrContext(""); err == nil {
+			slug = linked
+		}
+	}
 	if slug == "" || *waitTimeout <= 0 || *pollInterval < 100*time.Millisecond {
-		PrintUsage(os.Stderr, "usage: gregale app wake [--wait] [--timeout D] [--poll-interval D] <slug>", "park-wake")
+		PrintUsage(os.Stderr, "usage: gregale app wake [--wait] [--timeout D] [--poll-interval D] [slug]", "park-wake")
 		return 1
 	}
 	client, err := authedClient()
@@ -5613,6 +5929,10 @@ func cmdTrafficPromote(args []string) int {
 	removalMapping := fs.String("route-mapping", "", "reviewed successor mapping JSON")
 	removalApproval := fs.String("route-owner-approval", "", "owner attestation for this exact change")
 	removalAge := fs.Duration("route-evidence-max-age", 72*time.Hour, "maximum route evidence age (at most 72h)")
+	eventHistoryFrom := fs.String("event-history-from", "", "inclusive retained-event acceptance time")
+	eventHistoryUntil := fs.String("event-history-until", "", "exclusive retained-event acceptance time")
+	eventHistoryLimit := fs.Int("event-history-limit", api.EventReplayPreviewPageDefault, "maximum retained events examined at cutover")
+	maxEventLoss := fs.Int("max-event-loss", 0, "maximum events that may lose a match at cutover")
 	at := fs.String("at", "", "start the release's rollout at this time instead of now")
 	releaseNotify := fs.String("release-notify", "", "Slack or email channels told when the scheduled release starts or cannot start")
 	slug, args := peelLeadingSlug(args)
@@ -5643,6 +5963,13 @@ func cmdTrafficPromote(args []string) int {
 	}
 	if ifServingSet && !validDeploymentRef(*ifServing) {
 		return printErr("Traffic promote failed", fmt.Errorf("--if-serving requires a deployment id or vN revision"))
+	}
+	eventLossPolicy, err := trafficEventLossPolicy(fs, *eventHistoryFrom, *eventHistoryUntil, *eventHistoryLimit, *maxEventLoss)
+	if err != nil {
+		return printErr("Invalid promotion event loss policy", err)
+	}
+	if eventLossPolicy != nil && (*at != "" || *releaseNotify != "") {
+		return printErr("Invalid promotion event loss policy", errors.New("--max-event-loss applies to immediate promotion"))
 	}
 	var removalPolicySet bool
 	fs.Visit(func(f *flag.Flag) { removalPolicySet = removalPolicySet || strings.HasPrefix(f.Name, "route-") })
@@ -5724,7 +6051,7 @@ func cmdTrafficPromote(args []string) int {
 		}
 	}
 	if *requireBindings {
-		return promoteTrafficWithBindings(ctx, client, current, servingID, *maxAge, *allowUnsupported, *requireAck, removalGate)
+		return promoteTrafficWithBindings(ctx, client, current, servingID, *maxAge, *allowUnsupported, *requireAck, eventLossPolicy, removalGate)
 	}
 
 	receipt := TrafficPromotionReceipt{
@@ -5733,7 +6060,7 @@ func cmdTrafficPromote(args []string) int {
 		ToPercent:        100,
 		RouteRemovalGate: removalGate,
 	}
-	if current.TrafficPercent == 100 {
+	if current.TrafficPercent == 100 && eventLossPolicy == nil {
 		receipt.AlreadyPromoted = true
 		if jsonOutput {
 			return jsonOut(writeJSON(receipt))
@@ -5743,22 +6070,34 @@ func cmdTrafficPromote(args []string) int {
 	}
 
 	var updated api.DeploymentResponse
-	if ifServingSet {
+	switch {
+	case eventLossPolicy != nil:
+		var expected *string
+		if ifServingSet {
+			expected = &servingID
+		}
+		updated, err = client.PromoteDeploymentWithEventLoss(ctx, deploymentID, expected, *eventLossPolicy)
+	case ifServingSet:
 		updated, err = client.PatchDeploymentTrafficIfServing(ctx, deploymentID, 100, servingID)
-	} else {
+	default:
 		updated, err = client.PatchDeploymentsIdTraffic(ctx, deploymentID, 100)
 	}
 	if err != nil {
-		return printErr("Traffic promote failed", err)
+		return printTrafficPromotionError(err)
 	}
 	if updated.TrafficPercent != 100 {
 		return printErr("Traffic promote failed", fmt.Errorf("deployment %s reports %d%% production traffic after promotion; expected 100%%", deploymentLabel(updated), updated.TrafficPercent))
 	}
+	if err := confirmEventLossPromotion(updated, deploymentID, eventLossPolicy); err != nil {
+		return printErr("Traffic promote failed", err)
+	}
 	receipt.Deployment = updated
 	receipt.ToPercent = updated.TrafficPercent
+	receipt.AlreadyPromoted = current.TrafficPercent == 100
 	if jsonOutput {
 		return jsonOut(writeJSON(receipt))
 	}
+	renderTrafficEventLoss(osStdout, updated.EventLossPromotion)
 	PrintOK(osStdout, "Promoted %s: %d%% → %d%% production traffic.", deploymentLabel(updated), receipt.FromPercent, receipt.ToPercent)
 	return 0
 }
@@ -6194,8 +6533,8 @@ func cmdCrons(args []string) int {
 		command := fs.String("command", "", "executable for a deployment-attached command cron")
 		commandArgs := registerJobsMultiFlag(fs, "arg", "append one command argument; repeat as needed")
 		commandShell := fs.Bool("shell", false, "run --command as a shell string (requires exactly one string and no --arg flags)")
-		timeoutSeconds := fs.Int("timeout-seconds", 0, "command timeout in seconds (default: 600; command crons only)")
-		maxOutputBytes := fs.Int("max-output-bytes", 0, "maximum captured output bytes (default: 1048576; command crons only)")
+		timeoutSeconds := fs.Int("timeout-seconds", 0, fmt.Sprintf("command timeout in seconds (default: %d; command crons only)", api.CronCommandDefaultTimeoutSeconds))
+		maxOutputBytes := fs.Int("max-output-bytes", 0, fmt.Sprintf("maximum captured output bytes (default: %d; command crons only)", api.CronCommandDefaultMaxOutputBytes))
 		timezone := fs.String("timezone", "", "IANA timezone (defaults to UTC)")
 		skipIfRunning := fs.Bool("skip-if-running", false, "skip a scheduled fire while the previous cron run is active")
 		schedulePolicyJSON := fs.String("schedule-policy", "", "versioned schedule policy as JSON")
@@ -6242,6 +6581,7 @@ func cmdCrons(args []string) int {
 		}
 		pathSet := false
 		retryFlagsSet := false
+		badLimit := ""
 		fs.Visit(func(f *flag.Flag) {
 			if f.Name == "path" {
 				pathSet = true
@@ -6249,7 +6589,18 @@ func cmdCrons(args []string) int {
 			if f.Name == "retry-max" || f.Name == "retry-backoff-seconds" {
 				retryFlagsSet = true
 			}
+			// Prod hunt r97: an explicit 0 silently became the 600-second default.
+			if f.Name == "timeout-seconds" && *timeoutSeconds <= 0 {
+				badLimit = fmt.Sprintf("--timeout-seconds must be at least 1; omit it for the %d-second default", api.CronCommandDefaultTimeoutSeconds)
+			}
+			if f.Name == "max-output-bytes" && *maxOutputBytes <= 0 {
+				badLimit = fmt.Sprintf("--max-output-bytes must be at least 1; omit it for the %d-byte default", api.CronCommandDefaultMaxOutputBytes)
+			}
 		})
+		if badLimit != "" {
+			fmt.Fprintln(os.Stderr, badLimit)
+			return 1
+		}
 		if *command != "" && pathSet {
 			fmt.Fprintln(os.Stderr, "--path and --command are mutually exclusive")
 			return 1
@@ -6618,7 +6969,7 @@ func cmdKeys(args []string) int {
 		return 0
 	case subAdd:
 		if hasHelpFlag(args[1:]) {
-			PrintUsage(osStdout, "usage: gregale key create <label> [--agent] [--scopes scope,...] [--projects slug,...] [--approvals category,...|none]", "keys")
+			PrintUsage(osStdout, "usage: gregale key create <label> [--agent] [--scopes scope,...] [--projects slug,...] [--approvals category,...|none] [--expires duration]", "keys")
 			return 0
 		}
 		flags, positional := splitArgsForFlags(args[1:], "agent")
@@ -6626,12 +6977,13 @@ func cmdKeys(args []string) int {
 		scopesCSV := fs.String("scopes", "", "comma-separated API key scopes (default: admin)")
 		projectsCSV := fs.String("projects", "", "limit an agent key to these projects, comma-separated slugs")
 		approvalsCSV := fs.String("approvals", "", "kinds of action an agent key must have a person approve: delete,production,credentials,billing, all or none (default all)")
+		expires := fs.Duration("expires", 0, "expire the key after this long, e.g. 2h or 720h (default: the key's full lifetime)")
 		agentKey := fs.Bool("agent", false, "a key for a coding agent: adds the agent scope, so risky requests need a person's approval and always-on cost is held to the agent's budget (default scopes: "+strings.Join(agentKeyDefaultScopes, ",")+")")
 		if err := fs.Parse(flags); err != nil {
 			return 1
 		}
 		if rejectUnexpectedFlagArgs(fs) || len(positional) != 1 {
-			PrintUsage(os.Stderr, "usage: gregale key create <label> [--agent] [--scopes scope,...] [--projects slug,...] [--approvals category,...|none]", "keys")
+			PrintUsage(os.Stderr, "usage: gregale key create <label> [--agent] [--scopes scope,...] [--projects slug,...] [--approvals category,...|none] [--expires duration]", "keys")
 			return 1
 		}
 		if strings.TrimSpace(positional[0]) == "" {
@@ -6678,7 +7030,10 @@ func cmdKeys(args []string) int {
 		if err != nil {
 			return printErr("Invalid approvals", err)
 		}
-		k, err := client.CreateKeyWith(context.Background(), api.CreateKeyRequest{Label: positional[0], Scopes: scopes, Projects: projects, ApprovalCategories: approvals})
+		if flagWasSet(fs, "expires") && *expires < api.MinAPIKeyRequestedLifetime {
+			return printErr("Invalid expiry", fmt.Errorf("--expires must be at least %s", api.MinAPIKeyRequestedLifetime))
+		}
+		k, err := client.CreateKeyWith(context.Background(), api.CreateKeyRequest{Label: positional[0], Scopes: scopes, Projects: projects, ApprovalCategories: approvals, ExpiresInS: int64(expires.Seconds())})
 		if err != nil {
 			return printErr("Could not create API key", err)
 		}
@@ -6686,6 +7041,9 @@ func cmdKeys(args []string) int {
 			return jsonOut(writeJSON(k))
 		}
 		PrintOK(osStdout, "New API key (shown ONCE):\n  %s", k.Plaintext)
+		if k.ExpiresAt != "" {
+			_, _ = fmt.Fprintf(osStdout, "  expires %s\n", k.ExpiresAt)
+		}
 		return 0
 	case subRm:
 		// Every other delete takes --yes; scripts that passed it here got
@@ -6940,10 +7298,10 @@ func cmdUsageList(args []string) int {
 		// trailing column is noise.
 		if u.TXBytes > 0 || u.NetTxBytes > 0 {
 			_, _ = fmt.Fprintf(osStdout, "%s — %d · %.3f · %s\n",
-				appLabel(slugs, u.AppID), u.Requests, api.GBHoursFromMBSeconds(u.MBSeconds), usageTrafficCell(u.TXBytes, u.NetTxBytes))
+				usageAppLabel(slugs, u), u.Requests, api.GBHoursFromMBSeconds(u.MBSeconds), usageTrafficCell(u.TXBytes, u.NetTxBytes))
 			continue
 		}
-		_, _ = fmt.Fprintf(osStdout, "%s — %d · %.3f\n", appLabel(slugs, u.AppID), u.Requests, api.GBHoursFromMBSeconds(u.MBSeconds))
+		_, _ = fmt.Fprintf(osStdout, "%s — %d · %.3f\n", usageAppLabel(slugs, u), u.Requests, api.GBHoursFromMBSeconds(u.MBSeconds))
 	}
 	_, _ = fmt.Fprintf(osStdout, "Total: %.3f GB-hours across %d apps\n", api.GBHoursFromMBSeconds(totalMBSeconds), len(rows))
 	_, _ = fmt.Fprintf(osStdout, "Plan allowance: included %d GB-h this month, shared by every app\n", rows[0].IncludedGBHours)
@@ -8282,7 +8640,7 @@ func streamDeployLogsContextWithOptions(ctx context.Context, c *Client, dep api.
 	warnWaitStopped := func(format string, args ...any) {
 		finishWaiting()
 		if !jsonOutput {
-			PrintWarn(os.Stderr, format, args...)
+			PrintWarn(osStderr, format, args...)
 		}
 	}
 	if !opts.quiet {
@@ -8446,7 +8804,7 @@ streamLoop:
 					if opts.prefixBuildLogs {
 						prefix = "build | "
 					}
-					_ = printTerminalSafeLines(os.Stdout, prefix, entry.Line)
+					_ = printTerminalSafeLines(osStdout, prefix, entry.Line)
 				}
 			case "stage":
 				// ADR-117 §3: server-side stage diff — drive the
@@ -8504,7 +8862,7 @@ streamLoop:
 					Reason string `json:"reason"`
 				}
 				if !opts.quiet && json.Unmarshal([]byte(e.Data), &end) == nil && end.Reason != "" {
-					PrintWarn(os.Stderr, "build log stream ended (%s); checking deployment status…", end.Reason)
+					PrintWarn(osStderr, "build log stream ended (%s); checking deployment status…", end.Reason)
 				}
 				break streamLoop
 			case streamEventError:
@@ -8740,26 +9098,27 @@ func terminalExitForDeploymentWithFailureContext(ctx context.Context, c *Client,
 	// build-cancelled exit code (H10-48).
 	switch d.Status {
 	case deploymentStatusCancelled:
-		PrintWarn(os.Stderr, "deployment %s was cancelled before it went live; the live release is unchanged", d.ID)
+		PrintWarn(osStderr, "deployment %s was cancelled before it went live; the live release is unchanged", d.ID)
 		return 2
 	case deploymentStatusSuperseded:
-		PrintWarn(os.Stderr, "deployment %s was superseded by a newer deployment before it went live", d.ID)
+		PrintWarn(osStderr, "deployment %s was superseded by a newer deployment before it went live", d.ID)
 		return 2
 	}
 	// The SSE terminal frame can carry only the lifecycle status; a failed
 	// build then printed "Deploy failed: build exited 1" without the
 	// dep_install_failed hint, why and fix the deployment row has (H10-74).
-	if d.ErrorCode == "" {
+	if d.ErrorCode == "" || (d.Status == deploymentStatusFailed && d.FailureEvidence == nil) {
 		d = deploymentWithReceipt(ctx, c, d)
 	}
 	if onFailure != nil {
 		onFailure(d, "", d.Error)
 	}
 	code := renderDeployFailure(d)
-	printBuildFailureExcerpt(ctx, c, os.Stderr, appSlug, d)
+	printDeployFailureEvidence(osStderr, appSlug, d)
+	printBuildFailureExcerpt(ctx, c, osStderr, d)
 	if c != nil {
-		printPostgresReleaseDiagnosis(ctx, c, os.Stderr, appSlug, d)
-		printReleaseTaskOutput(ctx, c, os.Stderr, appSlug, d)
+		printPostgresReleaseDiagnosis(ctx, c, osStderr, appSlug, d)
+		printReleaseTaskOutput(ctx, c, osStderr, appSlug, d)
 	}
 	return code
 }
@@ -8770,13 +9129,13 @@ func terminalExitForBuildWithFailureContext(ctx context.Context, c *Client, b ap
 		return renderSuccessfulDeployment(ctx, c, dep, appSlug)
 	}
 	if b.Status == buildStatusCancelled {
-		PrintWarn(os.Stderr, "build %s was cancelled; deployment %s did not complete", b.ID, b.DeploymentID)
+		PrintWarn(osStderr, "build %s was cancelled; deployment %s did not complete", b.ID, b.DeploymentID)
 		return 2
 	}
 	// Failed build — surface the lifecycle info. End users hitting
 	// this path are CI scripts that lost their SSE; the canonical
 	// log path includes the required app slug positional argument.
-	PrintWarn(os.Stderr, "build %s failed (failure_class=%s); inspect logs with: gregale logs %s --deployment %s --follow",
+	PrintWarn(osStderr, "build %s failed (failure_class=%s); inspect logs with: gregale logs %s --deployment %s --follow",
 		b.ID, b.FailureClass, appSlug, b.DeploymentID)
 	if onFailure != nil {
 		onFailure(api.DeploymentResponse{
@@ -8856,7 +9215,11 @@ func printDeployNoHTTPSentence(executionMode, appSlug string) {
 // pre-cluster rows that only have the raw failure_class string.
 func renderDeployFailure(d api.DeploymentResponse) int {
 	if strings.TrimSpace(d.Error) == "" {
-		PrintFail(os.Stderr, "Deployment %s failed without a server reason. Inspect details with: gregale release get %s", d.ID, d.ID)
+		if cause := firstInspectFailureText(d.ErrorWhy); cause != "" {
+			PrintFail(osStderr, "%s", cause)
+			return 1
+		}
+		PrintFail(osStderr, "Deployment %s failed without a server reason. Inspect details with: gregale release get %s", d.ID, d.ID)
 		return 1
 	}
 	if d.ErrorCode != "" {
@@ -8870,24 +9233,24 @@ func renderDeployFailure(d api.DeploymentResponse) int {
 			Fix:    d.ErrorFix,
 		}
 		if lifted := mapFailureProblem(problem); lifted != "" {
-			PrintFail(os.Stderr, "%s", lifted)
+			PrintFail(osStderr, "%s", lifted)
 			// A process that exited 0 did not crash: it finished. Say so,
 			// since the catalog copy above reads as a crash.
 			if d.ErrorCode == api.CodeAppStartupCrash && strings.Contains(d.Error, api.StartupCleanExitMarker) {
-				_, _ = fmt.Fprintln(os.Stderr, "  your start command exited with status 0: it ran to completion instead of serving.\n  Start a long-running server in the foreground that listens on $PORT (a Dockerfile needs a CMD or ENTRYPOINT that does).")
+				_, _ = fmt.Fprintln(osStderr, "  your start command exited with status 0: it ran to completion instead of serving.\n  Start a long-running server in the foreground that listens on $PORT (a Dockerfile needs a CMD or ENTRYPOINT that does).")
 			}
 			// The catalog copy says the crash output "is in the error
 			// detail" but never showed it; on prod the real cause
 			// ("Error: X is not set", nginx's [emerg] line) was only
 			// reachable through a second command (H10-21).
 			if excerpt := startupCrashExcerpt(d.Error); len(excerpt) > 0 {
-				_, _ = fmt.Fprintln(os.Stderr, "  last output from your app:")
+				_, _ = fmt.Fprintln(osStderr, "  last output from your app:")
 				for _, line := range excerpt {
-					_, _ = fmt.Fprintf(os.Stderr, "    %s\n", line)
+					_, _ = fmt.Fprintf(osStderr, "    %s\n", line)
 				}
 			}
 			if hint := startupCrashCauseHint(d.ErrorCode, d.Error); hint != "" {
-				_, _ = fmt.Fprintf(os.Stderr, "  %s\n", hint)
+				_, _ = fmt.Fprintf(osStderr, "  %s\n", hint)
 			}
 			if d.Error == "infra" {
 				return 3
@@ -8895,7 +9258,7 @@ func renderDeployFailure(d api.DeploymentResponse) int {
 			return 1
 		}
 	}
-	PrintFail(os.Stderr, "%s", mapFailureMessage(d.Error))
+	PrintFail(osStderr, "%s", mapFailureMessage(d.Error))
 	if d.Error == "infra" {
 		return 3
 	}
@@ -8935,21 +9298,52 @@ func startupCrashExcerpt(detail string) []string {
 	if i < 0 {
 		return nil
 	}
+	return crashExcerptLines(strings.Split(detail[i+len(marker):], "\n"))
+}
+
+// crashExcerptLines returns up to eight of lines, starting at the last
+// error-looking one, or the last eight when none matches. Blank lines and
+// guest-init noise are dropped. A project deploy uses it on a failed
+// service's log lines, whose tail is often stack frames below the error.
+//
+// Stack frames ("at com.x.Exception...(X.java:1)", "... 12 more") are never
+// the start, though they may name an Exception class. A Python traceback
+// ends with its exception, whose class need not look like an error
+// ("psycopg2.errors.InsufficientPrivilege: ..."), so once the match is in a
+// traceback the excerpt is its tail.
+func crashExcerptLines(raw []string) []string {
 	var lines []string
-	for _, line := range strings.Split(detail[i+len(marker):], "\n") {
+	for _, line := range raw {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "guest-init: ") {
 			continue
 		}
 		lines = append(lines, line)
 	}
+	if len(lines) == 0 {
+		return nil
+	}
 	start := len(lines) - 8
 	for j := len(lines) - 1; j >= 0; j-- {
 		l := lines[j]
+		if strings.HasPrefix(l, "at ") || strings.HasPrefix(l, "... ") {
+			continue
+		}
 		if strings.Contains(l, "Error:") || strings.Contains(l, "[emerg]") || strings.HasPrefix(l, "Traceback ") ||
 			strings.HasPrefix(l, "panic:") || strings.Contains(l, "Exception") || strings.HasPrefix(l, "fatal error:") {
 			start = j
 			break
+		}
+	}
+	if match := start; match >= 0 {
+		for t := match; t >= 0; t-- {
+			if strings.HasPrefix(lines[t], "Traceback ") {
+				// The match is the traceback, or its final exception.
+				if t == match || match >= len(lines)-8 {
+					start = max(t, len(lines)-8)
+				}
+				break
+			}
 		}
 	}
 	if start < 0 {
@@ -8965,14 +9359,31 @@ func startupCrashExcerpt(detail string) []string {
 // "permission denied for schema public"; the deploy showed only the generic
 // crash fix, so the agent spent turns finding MIGRATION_DATABASE_URL (agent
 // eval 2026-11-23).
+//
+// A Node app that cannot load a module may have lost it to the dependency
+// trace, which ships only the node_modules files the start and release
+// commands load (ADR-20261130205742): name the module and the opt-out.
 func startupCrashCauseHint(code, detail string) string {
-	if code != api.CodeAppStartupCrash || !postgresSchemaDenied.MatchString(detail) {
+	if code != api.CodeAppStartupCrash {
 		return ""
 	}
-	return "PostgreSQL refused a schema change: the serving DATABASE_URL cannot create or alter tables. " +
-		"Attach the database with `gregale postgres attach <db> <app> --env MIGRATION_DATABASE_URL --access migration` " +
-		"and run the change in release.command (gregale.yaml), which receives that credential."
+	if postgresSchemaDenied.MatchString(detail) {
+		return "PostgreSQL refused a schema change: the serving DATABASE_URL cannot create or alter tables. " +
+			"Attach the database with `gregale postgres attach <db> <app> --env MIGRATION_DATABASE_URL --access migration` " +
+			"and run the change in release.command (gregale.yaml), which receives that credential."
+	}
+	if m := nodeModuleMissing.FindStringSubmatch(detail); m != nil {
+		return fmt.Sprintf("Node could not load %q. If it is one of your dependencies, the app layer may have left it out: "+
+			"Gregale ships only the node_modules files your start and release commands load, and a module loaded by a name built at runtime can be missed. "+
+			"Set `trace_dependencies: false` in gregale.yaml and redeploy to ship all of node_modules. If it is not a dependency, add it to package.json.", m[1])
+	}
+	return ""
 }
+
+// nodeModuleMissing matches Node's error for a module it cannot find, from
+// require (`Cannot find module 'x'`) or import (`Cannot find package 'x'`,
+// `Cannot find module '/app/node_modules/x/y.mjs'`).
+var nodeModuleMissing = regexp.MustCompile(`Cannot find (?:module|package) '([^'\n]{1,200})'`)
 
 // postgresSchemaDenied matches PostgreSQL's wording for a refused schema
 // change: creating in a schema, or altering an object the role does not own.
@@ -9244,10 +9655,10 @@ func warnDeployStreamInterrupted(quiet bool, err error) {
 	if errors.Is(err, errDeployStreamIdle) {
 		// The idle watchdog closed it: say so, so a silent connection is
 		// not mistaken for a server error.
-		PrintWarn(os.Stderr, "build log stream interrupted (%v); following deployment status…", err)
+		PrintWarn(osStderr, "build log stream interrupted (%v); following deployment status…", err)
 		return
 	}
-	PrintWarn(os.Stderr, "build log stream interrupted; following deployment status…")
+	PrintWarn(osStderr, "build log stream interrupted; following deployment status…")
 }
 
 // cmdDomainsList lists the account's custom domains, or one app's with --app.

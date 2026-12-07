@@ -202,7 +202,8 @@
     "compute_only": [
       "deploy/ansible/node_join.yml",
       "deploy/ansible/node_join_accept_release.yml",
-      "deploy/ansible/node_join_contract_probe.yml"
+      "deploy/ansible/node_join_contract_probe.yml",
+      "deploy/ansible/roles/_shared/tasks/node_join_withdraw_edge.yml"
     ],
     "blocking": [
       "deploy/ansible/control_plane_converge.yml",
@@ -223,6 +224,8 @@
       "deploy/ansible/standby_takeover.yml",
       "deploy/ansible/tenant_egress_gateway.yml",
       "deploy/ansible/agent_egress_gateway.yml",
+      "deploy/ansible/gateway_observability.yml",
+      "deploy/ansible/vars/gateway_obs.yml",
       "deploy/ansible/verify.yml",
       "deploy/ansible/inventory/hosts.ini",
       "deploy/ansible/roles/control_plane_peer_access/",
@@ -239,6 +242,7 @@
       "deploy/ansible/roles/postgres_standby/",
       "deploy/ansible/roles/tenant_egress_gateway/",
       "deploy/ansible/roles/agent_egress_gateway/",
+      "deploy/ansible/roles/egress_gateway_obs/",
       "deploy/controlplane/",
       "deploy/etc/",
       "deploy/firecracker/",

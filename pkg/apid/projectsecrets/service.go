@@ -38,6 +38,13 @@ type ProtectedConfigGuard interface {
 	ProtectedConfigProblem(ctx context.Context, accountID, projectID, environment string) *api.Problem
 }
 
+// SealedKeyGate is the optional Host seam that refuses a sealed value under a
+// new key the platform cannot deliver yet (ADR-20261128195037). exists
+// reports whether the key already holds a value.
+type SealedKeyGate interface {
+	SealedKeyProblem(ctx context.Context, exists func(context.Context) (bool, error), key string) *api.Problem
+}
+
 // Service is the project secrets surface.
 type Service struct{ Host Host }
 
@@ -100,6 +107,15 @@ func (s Service) write(w http.ResponseWriter, r *http.Request, acct state.Accoun
 	// response (ADR-20261019071733 amendment 11).
 	if guard, ok := s.Host.(ProtectedConfigGuard); ok && !rotate {
 		if problem := guard.ProtectedConfigProblem(r.Context(), project.AccountID, project.ID, environment.Slug); problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
+	}
+	if gate, ok := s.Host.(SealedKeyGate); ok && !rotate {
+		exists := func(ctx context.Context) (bool, error) {
+			return keyExists(ctx, secrets, acct, project, environment, key)
+		}
+		if problem := gate.SealedKeyProblem(r.Context(), exists, key); problem != nil {
 			api.WriteProblem(w, problem)
 			return
 		}
@@ -185,18 +201,28 @@ func (s Service) load(w http.ResponseWriter, r *http.Request, acct state.Account
 }
 
 func (s Service) exists(w http.ResponseWriter, r *http.Request, secrets state.ProjectEnvironmentSecretStore, acct state.Account, project state.Project, environment state.ProjectEnvironment, key string) bool {
-	rows, err := secrets.ListProjectEnvironmentSecrets(r.Context(), acct.ID, project.ID, environment.Slug)
+	found, err := keyExists(r.Context(), secrets, acct, project, environment, key)
 	if err != nil {
 		writeStoreProblem(w, err, project.Slug, environment.Slug)
 		return false
 	}
+	if !found {
+		api.WriteProblem(w, secretNotFound(project.Slug, environment.Slug, key))
+	}
+	return found
+}
+
+func keyExists(ctx context.Context, secrets state.ProjectEnvironmentSecretStore, acct state.Account, project state.Project, environment state.ProjectEnvironment, key string) (bool, error) {
+	rows, err := secrets.ListProjectEnvironmentSecrets(ctx, acct.ID, project.ID, environment.Slug)
+	if err != nil {
+		return false, err
+	}
 	for _, row := range rows {
 		if row.Key == key {
-			return true
+			return true, nil
 		}
 	}
-	api.WriteProblem(w, secretNotFound(project.Slug, environment.Slug, key))
-	return false
+	return false, nil
 }
 
 func (s Service) audit(ctx context.Context, kind string, acct state.Account, project state.Project, environment state.ProjectEnvironment, data map[string]any) {
@@ -231,6 +257,7 @@ func (s Service) toAPI(secret state.ProjectEnvironmentSecret) api.ProjectEnviron
 	return api.ProjectEnvironmentSharedSecret{
 		Key: secret.Key, Version: secret.SecretVersion, Kid: secret.Kid, ValueHash: hash,
 		CreatedAt: secret.CreatedAt.UTC().Format(time.RFC3339Nano), UpdatedAt: secret.UpdatedAt.UTC().Format(time.RFC3339Nano),
+		ValueChangedAt: api.SecretValueChangedAt(secret.ValueChangedAt, secret.UpdatedAt),
 	}
 }
 

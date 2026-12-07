@@ -221,9 +221,21 @@ func (p *requestTelemetryPublisher) run(ctx context.Context) {
 		// Rows apid refused for their app (an ingest quota) are that app's
 		// gap, which the next boot's coverage already tolerates.
 		lost := func() int64 { return p.platformDroppedTotal.Load() + p.recorder.OverwrittenTotal() }
-		before := lost()
+		before, started := lost(), time.Now()
+		shippedBefore, droppedBefore, platformBefore := p.shippedTotal.Load(), p.droppedTotal.Load(), p.platformDroppedTotal.Load()
 		delivered := p.drainFinal()
-		p.reportFinalCoverage(ctx, delivered && lost() == before)
+		clean := delivered && lost() == before
+		// The process exits right after this drain, before the next metrics
+		// scrape, so its counter increments are never seen: the requests a
+		// gateway counted but shipped here looked lost on every restart
+		// (load day 2026-11-23). This line is the drain's record.
+		p.log.Info("request telemetry final drain",
+			slog.Int64("shipped_requests", p.shippedTotal.Load()-shippedBefore),
+			slog.Int64("lost_requests", lost()-before),
+			slog.Int64("refused_requests", (p.droppedTotal.Load()-droppedBefore)-(p.platformDroppedTotal.Load()-platformBefore)),
+			slog.Duration("elapsed", time.Since(started)),
+			slog.Bool("clean", clean))
+		p.reportFinalCoverage(ctx, clean)
 		p.finalCancel()
 		close(p.doneCh)
 	}()
@@ -509,6 +521,7 @@ const requestTelemetryExactPerBucket = 5
 func exactTelemetryRow(original, bucketed RequestTelemetryRow) RequestTelemetryRow {
 	original.EventID = bucketed.EventID
 	original.Count = bucketed.Count
+	original.LatencySumMS, original.LatencyMaxMS, original.latencyExact = bucketed.LatencySumMS, bucketed.LatencyMaxMS, bucketed.latencyExact
 	return original
 }
 
@@ -623,6 +636,10 @@ func requestTelemetryBucketed(row RequestTelemetryRow) (RequestTelemetryRow, str
 		row.EventID = uuid.New()
 	}
 	row.Count = normalizedRequestTelemetryCount(row.Count)
+	if !row.latencyExact {
+		latency := max(row.LatencyMS, 0)
+		row.LatencySumMS, row.LatencyMaxMS, row.latencyExact = int64(latency)*int64(row.Count), latency, true
+	}
 	if row.preserveExact {
 		return row, ""
 	}
@@ -673,6 +690,7 @@ func requestTelemetryBucketed(row RequestTelemetryRow) (RequestTelemetryRow, str
 		LatencyBucket:                        row.LatencyMS,
 		ContentOutcome:                       row.ContentOutcome,
 		AnalyticsCounted:                     row.AnalyticsCounted,
+		AdmittedMinute:                       row.AdmittedMinute,
 		bucket:                               bucket,
 	}.String()
 	row.ReceivedAt = bucket
@@ -682,6 +700,9 @@ func requestTelemetryBucketed(row RequestTelemetryRow) (RequestTelemetryRow, str
 // mergeRequestTelemetry folds row into agg, a row of the same bucket.
 func mergeRequestTelemetry(agg *RequestTelemetryRow, row RequestTelemetryRow) {
 	agg.Count += row.Count
+	agg.LatencySumMS += row.LatencySumMS
+	agg.LatencyMaxMS = max(agg.LatencyMaxMS, row.LatencyMaxMS)
+	agg.latencyExact = agg.latencyExact && row.latencyExact
 	// First non-empty TraceID wins.
 	if agg.TraceID == "" && row.TraceID != "" {
 		agg.TraceID = row.TraceID
@@ -738,6 +759,7 @@ type bucketKey struct {
 	LatencyBucket                        int
 	ContentOutcome                       string
 	AnalyticsCounted                     bool
+	AdmittedMinute                       time.Time
 	bucket                               time.Time
 }
 

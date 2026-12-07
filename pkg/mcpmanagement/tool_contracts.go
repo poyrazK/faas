@@ -1166,10 +1166,12 @@ func toolSuccessSchema(name string) map[string]any {
 		required = []string{"query", "results", "retrieved_at", "next"}
 		add("string", "query", "next")
 		add("boolean", "stale")
-		props["results"] = map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"page", "title", "url", "snippet"}}}
+		// A preview page has no url (the docs site does not serve it); the
+		// agent reads it with gregale_get_docs_page instead.
+		props["results"] = map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"page", "title", "snippet"}}}
 		props["retrieved_at"] = map[string]any{"type": "string", "format": "date-time"}
 	case name == "gregale_get_docs_page":
-		required = []string{"page", "title", "url", "markdown", "headings", "retrieved_at"}
+		required = []string{"page", "title", "markdown", "headings", "retrieved_at"}
 		add("string", "page", "title", "summary", "url", "section", "markdown", "next")
 		add("boolean", "truncated", "stale")
 		props["headings"] = map[string]any{"type": "array", "items": map[string]any{"type": "object"}}
@@ -1182,6 +1184,25 @@ func toolSuccessSchema(name string) map[string]any {
 		required = []string{"id", "app_id", "status"}
 		add("string", "id", "app_id", "status", "scope", "kind")
 		add("integer", "traffic_percent")
+		add("object", "failure_evidence", "build_logs", "next")
+		add("string", "build_logs_status")
+	case name == releaseDiffTool:
+		required = []string{"app", "scope", "deployment_id", "against", "summary", "config", "dependencies", "runtime", "details_truncated"}
+		add("string", "app", "scope", "deployment_id", "against", "summary", "package_name")
+		add("object", "config", "dependencies")
+		props["runtime"] = map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"field"}}}
+		add("boolean", "code_changed", "image_changed", "release_command_changed", "details_truncated")
+	case name == "gregale_get_release_review":
+		required = []string{"project", "environment", "workspace", "activation_id", "activated_at", "through", "review_path", "sources", "events", "page_counts"}
+		add("string", "project", "environment", "workspace", "activation_id", "review_path", "review_url", "change_kind", "workload")
+		add("boolean", "config_details_truncated")
+		add("object", "page_counts", "environment_config", "feature_flags", "gateway_policy", "sealed_variables", "workload_config", "workload_config_adoption", "effective_config")
+		for _, field := range []string{"activated_at", "through"} {
+			props[field] = map[string]any{"type": "string", "format": "date-time"}
+		}
+		props["sources"] = map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"kind", "coverage"}}}
+		props["events"] = map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"id", "kind", "recorded_at"}}}
+		props["next_arguments"] = map[string]any{"type": "object", "required": []string{"review_url", "before"}}
 	}
 	schema := map[string]any{"type": "object", "properties": props, "additionalProperties": true}
 	if len(required) != 0 {
@@ -1245,6 +1266,10 @@ func toolIdempotent(name string, readOnly bool) bool {
 	}
 	if name == "gregale_start_job" || name == "gregale_cancel_job_run" {
 		return true // Caller-stable dispatch key, or native repeat-safe cancellation.
+	}
+	switch name {
+	case "gregale_close_sandbox", "gregale_kill_sandbox_command", "gregale_close_sandbox_port", "gregale_remove_sandbox_file", "gregale_write_sandbox_file", "gregale_update_sandbox":
+		return true // Repeating the call leaves the session as the first left it.
 	}
 	if strings.HasPrefix(name, "gregale_plan_") || name == "gregale_request_secret" || name == "gregale_create_source_upload" {
 		return false

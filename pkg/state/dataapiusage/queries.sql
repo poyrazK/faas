@@ -87,3 +87,14 @@ ON CONFLICT (app_id) DO UPDATE SET reported_at=EXCLUDED.reported_at, pending=EXC
 -- name: GetChangeHookReport :one
 SELECT reported_at,pending,failed,oldest_pending_at,last_published_at,last_failure_code,publishing,last_dropped_at
   FROM data_api_change_hook_reports WHERE app_id=sqlc.arg(app_id)::text::uuid;
+
+-- name: UpsertEmbeddingReport :execrows
+-- Zero rows: the token's app no longer belongs to its account or was deleted.
+INSERT INTO data_api_embedding_reports (app_id, reported_at, report)
+SELECT a.id, sqlc.arg(reported_at)::timestamptz, sqlc.arg(report)::jsonb
+  FROM apps a
+ WHERE a.id=sqlc.arg(app_id)::text::uuid AND a.account_id=sqlc.arg(account_id)::text::uuid AND a.deleted_at IS NULL
+ON CONFLICT (app_id) DO UPDATE SET reported_at=EXCLUDED.reported_at, report=EXCLUDED.report;
+
+-- name: GetEmbeddingReport :one
+SELECT reported_at, report FROM data_api_embedding_reports WHERE app_id=sqlc.arg(app_id)::text::uuid;

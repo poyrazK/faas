@@ -28,7 +28,7 @@ class ManagedPostgresSessionLookup:
     status: ManagedPostgresSessionLookupStatus
     sampled_at: datetime.datetime | Unset = UNSET
     session: ManagedPostgresSession | Unset = UNSET
-    """ Connection and execution state for a sampled database session. """
+    """Connection and execution state for a sampled database session."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

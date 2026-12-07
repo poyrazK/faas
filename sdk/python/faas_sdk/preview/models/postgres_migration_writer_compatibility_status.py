@@ -14,9 +14,7 @@ POSTGRES_MIGRATION_WRITER_COMPATIBILITY_STATUS_VALUES: set[PostgresMigrationWrit
 }
 
 
-def check_postgres_migration_writer_compatibility_status(
-    value: str,
-) -> PostgresMigrationWriterCompatibilityStatus:
+def check_postgres_migration_writer_compatibility_status(value: str) -> PostgresMigrationWriterCompatibilityStatus:
     if value in POSTGRES_MIGRATION_WRITER_COMPATIBILITY_STATUS_VALUES:
         return value
     raise TypeError(

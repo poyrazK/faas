@@ -27,7 +27,7 @@ class PostgresPromotionTimelineEvent:
     source: PostgresPromotionTimelineEventSource
     phase: PostgresPromotionTimelineEventPhase
     likely_cause: str | Unset = UNSET
-    """ Inferred compute-start trigger from activity history. """
+    """Inferred compute-start trigger from activity history."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

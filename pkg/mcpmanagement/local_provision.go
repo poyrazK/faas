@@ -43,9 +43,11 @@ type provisionPlan struct {
 	AlreadyAttached bool `json:"already_attached,omitempty"`
 	// DuplicateOf names an existing cron with the same schedule and path.
 	DuplicateOf string `json:"duplicate_of,omitempty"`
-	domain      string
-	cron        cronSpec
-	existing    map[string]bool
+	// Redis is the cache a gregale_plan_redis review creates and binds.
+	Redis    *redisPlan `json:"redis,omitempty"`
+	domain   string
+	cron     cronSpec
+	existing map[string]bool
 }
 
 type cronSpec struct{ Schedule, Path, Timezone string }
@@ -102,6 +104,9 @@ func registerLocalProvisioning(s *mcp.Server, m *management) {
 	}
 	if consented(api.ScopeManagedPostgresManage) {
 		register(s, m, "gregale_plan_postgres", "Review creating or reusing a managed PostgreSQL database and binding it as DATABASE_URL. Select a project and environment for named scope, database to reuse explicitly, and with_migrations for a separate release-task binding. Apply can take up to ten minutes.", m.planPostgres)
+	}
+	if consented(api.ScopeDeployWrite) && consented(api.ScopeSecretsWrite) {
+		register(s, m, "gregale_plan_redis", "Review creating a private Redis-compatible cache (Valkey) for an app, or reusing one, and binding it as REDIS_URL; the app receives it on its next start.", m.planRedis)
 	}
 	register(s, m, "gregale_plan_cron", "Review adding a cron that POSTs to an app path on a schedule.", m.planCron)
 	const checkDomain = "Check a custom domain's DNS verification and TLS certificate; returns the DNS records still needed."
@@ -376,6 +381,8 @@ func (m *management) applyProvision(ctx context.Context, args applyArgs) (any, e
 			result, err = m.applyDomain(ctx, p)
 		case "cron":
 			result, err = m.applyCron(ctx, p, retry)
+		case "redis":
+			result, err = m.applyRedis(ctx, p)
 		default:
 			result, err = cliObject(ctx, m, p.Provision.Command...)
 		}
@@ -385,7 +392,7 @@ func (m *management) applyProvision(ctx context.Context, args applyArgs) (any, e
 	}
 	out := map[string]any{"plan_id": p.ID, "app": p.App, "kind": p.Provision.Kind, "result": result}
 	switch p.Provision.Kind {
-	case "bucket", "postgres":
+	case "bucket", "postgres", "redis":
 		out["next"] = "Restart or redeploy the app so running instances receive the new variables."
 		if setup := p.Provision.PostgresSetup; setup != nil && len(setup.Bindings) > 1 {
 			out["next"] = "Deploy the app in the reviewed environment with a release command that uses MIGRATION_DATABASE_URL."

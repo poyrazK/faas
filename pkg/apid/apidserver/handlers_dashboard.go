@@ -118,6 +118,8 @@ func (s *server) dashboardHandler(log *slog.Logger) http.HandlerFunc {
 			s.renderAsyncInvocationDetail(w, r, log, acct, id)
 		case path == "/dashboard/failed-events":
 			s.renderFailedEvents(w, r, log, acct)
+		case path == dashboardEventDetailPath:
+			s.renderEventDetail(w, r, log, acct)
 		case path == "/dashboard/apps/new":
 			// Issue #961 / Mega-B PR-3 — thin dashboard deploy
 			// wizard. The CLI's `gregale connect repo <owner>/<name>`
@@ -379,6 +381,10 @@ func (s *server) dashboardHandler(log *slog.Logger) http.HandlerFunc {
 			// posture as /dashboard/ handling; PR-8 review
 			// found trailing-slash 404 otherwise).
 			s.renderOrgsList(w, r, log, acct)
+		case strings.HasPrefix(path, "/dashboard/orgs/") && strings.HasSuffix(path, orgUsageSuffix) &&
+			len(path) > len("/dashboard/orgs/")+len(orgUsageSuffix):
+			// ADR-20261203075738: the organization's usage by project and member.
+			s.renderOrgUsage(w, r, log, acct, strings.TrimSuffix(strings.TrimPrefix(path, "/dashboard/orgs/"), orgUsageSuffix))
 		case len(path) > len("/dashboard/orgs/") &&
 			path[:len("/dashboard/orgs/")] == "/dashboard/orgs/":
 			slug := path[len("/dashboard/orgs/"):]
@@ -2601,6 +2607,8 @@ func dashboardOrgItem(ctx context.Context, log *slog.Logger, store state.Store, 
 		Plan:     string(org.Plan),
 		Role:     string(callerRole),
 		Personal: org.Personal,
+
+		OwnsResources: org.ResourceOwnershipEnabled,
 	}
 	if org.Personal {
 		return item // SeatUsed/SeatLimit stay zero on personal orgs
@@ -2747,6 +2755,7 @@ func (s *server) renderOrgDetail(w http.ResponseWriter, r *http.Request, log *sl
 			!org.DeletedPending && org.Status != state.OrgStatusDeletedPending &&
 			authz.Can(callerRole, authz.OrgActionReadPostgres),
 	}
+	data.MultipleOwners = callerRole == state.OrgRoleOwner && s.multipleOwnersOn(acct.ID, org)
 
 	// Members (best-effort — log + continue on failure).
 	members, err := s.store.ListOrgMembers(r.Context(), org.ID)
@@ -2781,13 +2790,18 @@ func (s *server) renderOrgDetail(w http.ResponseWriter, r *http.Request, log *sl
 			}
 		}
 		items := make([]dashboard.OrgMemberItem, 0, len(members))
+		owners := 0
 		for _, m := range members {
 			if m.RemovedAt != nil {
 				continue
 			}
+			if m.Role == state.OrgRoleOwner {
+				owners++
+			}
 			items = append(items, dashboardMembershipProjection(m, accts))
 		}
 		data.Members = items
+		data.RemovableOwners = data.MultipleOwners && owners > 1
 	}
 
 	// Invitations: cap at the first page (25 rows) — the full

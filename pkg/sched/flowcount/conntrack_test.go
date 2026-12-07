@@ -87,6 +87,67 @@ func TestParseConntrack_CountsBidirectionalFlows(t *testing.T) {
 	}
 }
 
+// ADR-20261107122928 amendment 10: only flows a peer opened toward an
+// instance count as inbound, once per flow. In the canned output inst-A and
+// inst-B only dial out; line 4 is inst-A dialing inst-C, inbound for inst-C.
+func TestParseInboundFlows_CountsOnlyPeerOpenedFlows(t *testing.T) {
+	idx := map[string]string{
+		"10.100.0.5": "inst-A",
+		"10.100.0.7": "inst-B",
+		"10.100.0.6": "inst-C",
+	}
+	counts := parseInboundFlows([]byte(cannedConntrack), idx)
+	if counts["inst-A"] != 0 || counts["inst-B"] != 0 || counts["inst-C"] != 1 || len(counts) != 3 {
+		t.Fatalf("inbound counts = %v, want inst-A=0 inst-B=0 inst-C=1", counts)
+	}
+	// A client reaching inst-B through a host DNAT (node 203.0.113.5:8080 ->
+	// 10.100.0.7:3000) leaves inst-B only in the reply tuple; inst-A's own
+	// SNATed outbound flow (reply dst is the node) is not inbound.
+	nat := `tcp      6 300 ESTABLISHED src=198.51.100.9 dst=203.0.113.5 sport=50000 dport=8080 [ASSURED] src=10.100.0.7 dst=198.51.100.9 sport=3000 dport=50000
+tcp      6 300 ESTABLISHED src=10.100.0.5 dst=140.82.112.3 sport=40000 dport=443 [ASSURED] src=140.82.112.3 dst=203.0.113.5 sport=443 dport=40000
+`
+	if got := parseInboundFlows([]byte(nat), idx); got["inst-A"] != 0 || got["inst-B"] != 1 || got["inst-C"] != 0 {
+		t.Fatalf("NAT inbound counts = %v, want only inst-B=1", got)
+	}
+	if got := parseInboundFlows(nil, idx); len(got) != 3 || got["inst-A"] != 0 {
+		t.Fatalf("empty input counts = %v, want a zero per warmed instance", got)
+	}
+}
+
+func TestReader_OpenInboundSplitsDirection(t *testing.T) {
+	runner := &fakeRunner{out: []byte(cannedConntrack)}
+	r := NewReader(runner, WithTTL(time.Hour))
+	insts := makeInstances(
+		[2]string{"10.100.0.5", "inst-A"},
+		[2]string{"10.100.0.6", "inst-C"},
+	)
+	if _, err := r.OpenInbound(context.Background(), "inst-A"); err == nil {
+		t.Fatal("OpenInbound before Warm: want an unknown error, not a zero")
+	}
+	if err := r.Warm(context.Background(), insts); err != nil {
+		t.Fatalf("Warm: %v", err)
+	}
+	if got, _ := r.Open(context.Background(), "inst-A"); got != 6 {
+		t.Fatalf("inst-A total = %d, want 6", got)
+	}
+	if got, err := r.OpenInbound(context.Background(), "inst-A"); err != nil || got != 0 {
+		t.Fatalf("inst-A inbound = %d, %v; want 0 (outbound only)", got, err)
+	}
+	if got, err := r.OpenInbound(context.Background(), "inst-C"); err != nil || got != 1 {
+		t.Fatalf("inst-C inbound = %d, %v; want 1", got, err)
+	}
+	if _, err := r.OpenInbound(context.Background(), "never-warmed"); err == nil {
+		t.Fatal("OpenInbound for an instance outside the read: want an unknown error")
+	}
+
+	runner.err = errors.New("boom")
+	failing := NewReader(runner)
+	_ = failing.Warm(context.Background(), insts)
+	if _, err := failing.OpenInbound(context.Background(), "inst-C"); err == nil {
+		t.Fatal("OpenInbound after a failed Warm returned no error; want fail-open error")
+	}
+}
+
 func TestParseConntrack_EmptyInputs(t *testing.T) {
 	if got := parseConntrack(nil, map[string]string{"10.0.0.1": "x"}); len(got) != 0 {
 		t.Errorf("empty input should produce empty counts, got %v", got)

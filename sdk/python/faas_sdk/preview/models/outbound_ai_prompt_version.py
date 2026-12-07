@@ -24,7 +24,7 @@ class OutboundAIPromptVersion:
     version: int
     messages: list[OutboundAIPromptMessage]
     variables: list[str]
-    """The distinct placeholder names"""
+    """The distinct placeholder names, sorted."""
     defaults: OutboundAIPromptVersionDefaults
     target: OutboundAIPromptTarget
     """Where a version's calls go: an openai-format route, or a managed AI integration with a model. Exactly one of

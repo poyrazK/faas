@@ -237,6 +237,13 @@ type HostPolicy struct {
 	AgentEgressIface string
 	AgentEgressRules []AgentEgressRule
 
+	// AgentGatewayUplink is a node-placed agent gateway's uplink
+	// (ADR-20261117185346 amendment 2026-12-06): the host end of the veth
+	// out of the gateway's namespace and the link's prefix. Its traffic is
+	// forwarded to PublicIface after every deny and masqueraded to the
+	// node's address, the path agentproxyd dials out on. Nil renders none.
+	AgentGatewayUplink *LocalUplink
+
 	// SMTPAllowlistRules is the host-layer exception list for outbound
 	// submission traffic. Each rule is scoped to one VM host-side source
 	// address and an explicit destination CIDR set. Rules are rendered
@@ -372,6 +379,13 @@ func (p *ServiceTCPHostPolicy) validate(masquerade netip.Prefix, overlays []stri
 // renderer does not branch on them.
 // AgentEgressRule is one live agent VM on the agent tunnel: its host-side
 // lease address and its own address in this node's slice.
+// LocalUplink is a local network namespace's way out: its host-side
+// interface and the link's prefix.
+type LocalUplink struct {
+	Iface  string
+	Prefix netip.Prefix
+}
+
 type AgentEgressRule struct {
 	PerVMHostIP netip.Addr
 	AgentIP     netip.Addr
@@ -409,6 +423,13 @@ type PrivateInputAllowRule struct {
 // host address, so an app can call a platform app through a public hostname
 // that resolves to this node (ADR-20261020123000).
 var tenantHairpinTCPPorts = []int{80, 443}
+
+// hostNDTypes are the neighbor discovery messages the host accepts on its
+// public interface: its own IPv6 needs them, and neighbor advertisements are
+// not conntrack-tracked. Router advertisements stay dropped (hosts configure
+// IPv6 statically) and ICMPv6 errors for real flows already pass as
+// ct related, so neither is listed. Echo requests stay dropped like IPv4's.
+const hostNDTypes = "nd-neighbor-solicit, nd-neighbor-advert"
 
 // DefaultHostPolicy is the platform-wide host nftables policy. Source of
 // truth for the deny-lists per spec §11. Do not inline these values
@@ -649,6 +670,9 @@ func (h HostPolicy) Render() string {
 			panic(fmt.Sprintf("netns: HostPolicy.Render: StaticEgressRules has invalid PerVMHostIP for app=%s account=%s", r.AppID, r.AccountID))
 		}
 	}
+	if u := h.AgentGatewayUplink; u != nil && (u.Iface == "" || !u.Prefix.IsValid()) {
+		panic("netns: HostPolicy.Render: AgentGatewayUplink needs an interface and a prefix")
+	}
 	if len(h.AgentEgressRules) > 0 && h.AgentEgressIface == "" {
 		panic("netns: HostPolicy.Render: AgentEgressRules without AgentEgressIface")
 	}
@@ -778,6 +802,16 @@ func (h HostPolicy) Render() string {
 	fmt.Fprintf(&b, "    iifname %q tcp dport { %s } accept\n", h.BridgeName, joinInts(tenantHairpinTCPPorts, ","))
 	fmt.Fprintf(&b, "    iifname %q meta l4proto { icmp, ipv6-icmp } accept\n", h.BridgeName)
 	fmt.Fprintf(&b, "    iifname %q drop\n", h.BridgeName)
+	// The host's own IPv6 needs neighbor discovery on its public interface:
+	// without it the gateway's advertisements drop under policy drop and IPv6
+	// egress dies once the neighbor cache is flushed (2026-12-03: every Neon
+	// connect waited ~9 s for v6 to time out). Only the public interface, so
+	// tenant bridges (br-tenants, private networks) never reach the host's
+	// neighbor cache; hop limit 255 proves on-link origin (RFC 4861), and MLD
+	// queries from the link keep solicited-node membership alive on snooping
+	// switches.
+	fmt.Fprintf(&b, "    iifname %q icmpv6 type { %s } ip6 hoplimit 255 accept comment %q\n", h.PublicIface, hostNDTypes, "host IPv6 neighbor discovery")
+	fmt.Fprintf(&b, "    iifname %q icmpv6 type mld-listener-query ip6 saddr fe80::/10 accept comment %q\n", h.PublicIface, "host IPv6 multicast listener queries")
 	switch {
 	case len(h.PublicEntryAddrs) > 0:
 		// The drops come before sshd's accept, so the entry addresses carry
@@ -904,6 +938,11 @@ func (h HostPolicy) Render() string {
 		fmt.Fprintf(&b, "    iifname %q ip saddr %s oifname %q accept\n", h.BridgeName, r.PerVMHostIP, h.AgentEgressIface)
 		fmt.Fprintf(&b, "    iifname %q ip saddr %s drop comment %q\n", h.BridgeName, r.PerVMHostIP, "faas agent egress only via the agent tunnel")
 	}
+	// A node-placed agent gateway leaves from the node's address, after the
+	// deny block so it reaches no private range either.
+	if u := h.AgentGatewayUplink; u != nil {
+		fmt.Fprintf(&b, "    iifname %q ip saddr %s oifname %q accept comment %q\n", u.Iface, u.Prefix.Masked(), h.PublicIface, "faas agent gateway uplink")
+	}
 	// Mega-PR-B Commit 2: per-overlay accept rules emitted AFTER the
 	// per-CIDR deny block and BEFORE the broad bridged-tenant allow.
 	// The deny-set stays identical (lateral-movement contract intact);
@@ -983,6 +1022,9 @@ func (h HostPolicy) Render() string {
 	for _, r := range h.AgentEgressRules {
 		fmt.Fprintf(&b, "    ip saddr %s oifname %q snat to %s     # account=%s sandbox=%s\n",
 			r.PerVMHostIP, h.AgentEgressIface, r.AgentIP, r.AccountID, r.SandboxID)
+	}
+	if u := h.AgentGatewayUplink; u != nil {
+		fmt.Fprintf(&b, "    ip saddr %s oifname %q masquerade\n", u.Prefix.Masked(), h.PublicIface)
 	}
 	tenantOut := h.PublicIface
 	if h.TenantEgressIface != "" {

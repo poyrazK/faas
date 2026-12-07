@@ -59,7 +59,7 @@ type addBucketBindingResult struct {
 
 func cmdAdd(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale add <postgres|bucket|datadog|ai|function>", "add")
+		PrintUsage(os.Stderr, "usage: gregale add <postgres|bucket|redis|datadog|ai|function>", "add")
 		return 1
 	}
 	switch args[0] {
@@ -67,6 +67,8 @@ func cmdAdd(args []string) int {
 		return cmdAddPostgres(args[1:])
 	case "bucket":
 		return cmdAddBucket(args[1:])
+	case "redis":
+		return cmdAddRedis(args[1:])
 	case "datadog":
 		return cmdAddDatadog(args[1:])
 	case "ai":
@@ -470,7 +472,7 @@ func cmdAddPostgres(args []string) int {
 	if err != nil {
 		return printErr("Managed PostgreSQL binding is not ready", err)
 	}
-	ensurePostgresEgress(ctx, client, app)
+	announcePostgresEgress(app)
 
 	result := addPostgresResult{AppID: app.ID, Database: database, Binding: binding, DatabaseCreated: databaseCreated}
 	if jsonOutput {

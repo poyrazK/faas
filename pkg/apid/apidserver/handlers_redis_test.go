@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -77,6 +78,63 @@ func TestRedisCacheCreateBindDelete(t *testing.T) {
 		json.Unmarshal(rec.Body.Bytes(), &got) != nil || !slices.Equal(got.BoundApps, []string{"web"}) {
 		t.Fatalf("get after bind: %d %s, want bound_apps [web]", rec.Code, rec.Body.String())
 	}
+	// No client has used the cache: no usage yet (ADR-20261116192126
+	// amendment 2). A gateway sample then shows in get.
+	if got.Usage != nil {
+		t.Fatalf("usage before any sample = %+v", got.Usage)
+	}
+	if err := e.store.RecordManagedValkeyCacheSample(ctx, state.ManagedValkeyCacheSample{
+		AppID: app.ID, SampledAt: time.Now().UTC().Truncate(time.Millisecond), DeploymentID: "dep-1",
+		RunID: strings.Repeat("a", 40), UsedMemoryBytes: 64 << 20, MaxmemoryBytes: 256 << 20, Keys: 12,
+		KeyspaceHits: 9, KeyspaceMisses: 1, ConnectedClients: 2,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got = api.RedisCache{}
+	if rec := e.do(t, "GET", "/v1/redis/sessions", nil, nil); rec.Code != http.StatusOK ||
+		json.Unmarshal(rec.Body.Bytes(), &got) != nil || got.Usage == nil ||
+		got.Usage.UsedMemoryPct != 25 || got.Usage.Keys != 12 || got.Usage.KeyspaceHits != 9 || got.Usage.ConnectedClients != 2 {
+		t.Fatalf("get after a sample: %d %s, want usage at 25%%", rec.Code, rec.Body.String())
+	}
+	// Alert rules are set on the cache's app; the cache guard lets them through.
+	alert := e.do(t, "POST", "/v1/apps/sessions/alerts", api.CreateAlertRuleRequest{
+		Name: "cache full", Metric: api.AlertMetricCacheMemoryUsedPct, Comparison: "gte", Threshold: 90, WindowSpec: "15m",
+		WebhookURL: "https://hooks.example.com/cache", WebhookSecret: "shh",
+	}, nil)
+	if alert.Code != http.StatusCreated {
+		t.Fatalf("cache alert rule: %d %s, want 201", alert.Code, alert.Body.String())
+	}
+	rollbackAction := "rollback"
+	rollback := e.do(t, "POST", "/v1/apps/sessions/alerts", api.CreateAlertRuleRequest{
+		Name: "cache reset rollback", Metric: api.AlertMetricCacheResets, Comparison: "gt", Threshold: 0, WindowSpec: "1h",
+		WebhookURL: "https://hooks.example.com/cache", WebhookSecret: "shh", Action: &rollbackAction,
+	}, nil)
+	if rollback.Code != http.StatusBadRequest && rollback.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("cache alert with rollback: %d %s, want a refusal", rollback.Code, rollback.Body.String())
+	}
+	// Review finding: other metrics could roll back or demote the cache's
+	// deployment. A cache takes only the cache metrics.
+	oom := e.do(t, "POST", "/v1/apps/sessions/alerts", api.CreateAlertRuleRequest{
+		Name: "cache oom rollback", Metric: api.AlertMetricOOMKills, Comparison: "gt", Threshold: 0, WindowSpec: "15m",
+		WebhookURL: "https://hooks.example.com/cache", WebhookSecret: "shh", Action: &rollbackAction,
+	}, nil)
+	if oom.Code != http.StatusConflict || !strings.Contains(oom.Body.String(), "managed_cache_app") {
+		t.Fatalf("oom_kills rule on a cache: %d %s, want 409 managed_cache_app", oom.Code, oom.Body.String())
+	}
+	e.store.SeedAlertPresetForTest(state.AlertPreset{Name: "boot_failing", DisplayName: "App is failing to start", Category: "reliability",
+		Metric: api.AlertMetricBootFailures, Comparison: "gte", Threshold: 3, WindowSpec: "15m", DefaultCooldownMinutes: 60, EnabledInCatalog: true, MinimumPlan: "hobby"})
+	if preset := e.do(t, "POST", "/v1/apps/sessions/alert-presets/boot_failing/enable", api.EnableAlertPresetRequest{
+		WebhookURL: "https://hooks.example.com/cache", WebhookSecret: "shh",
+	}, nil); preset.Code != http.StatusConflict {
+		t.Fatalf("boot_failing preset on a cache: %d %s, want 409", preset.Code, preset.Body.String())
+	}
+	// A cache metric on a plain app would never observe anything.
+	if plain := e.do(t, "POST", "/v1/apps/web/alerts", api.CreateAlertRuleRequest{
+		Name: "not a cache", Metric: api.AlertMetricCacheResets, Comparison: "gt", Threshold: 0, WindowSpec: "1h",
+		WebhookURL: "https://hooks.example.com/cache", WebhookSecret: "shh",
+	}, nil); plain.Code < 400 || plain.Code >= 500 {
+		t.Fatalf("cache metric on a plain app: %d %s, want a 4xx refusal", plain.Code, plain.Body.String())
+	}
 	// Prod hunt r50: deleting a bound cache left web's REDIS_URL pointing at
 	// a deleted cache; it is refused with the unbind step instead.
 	if bound := e.do(t, "DELETE", "/v1/redis/sessions", nil, nil); bound.Code != http.StatusConflict ||
@@ -121,6 +179,19 @@ func TestRedisCacheRestartKeepsSnapshots(t *testing.T) {
 		if _, err := e.store.CompareAndSetAppStatus(context.Background(), app.ID, app.Status, state.AppActive); err != nil {
 			t.Fatalf("activate: %v", err)
 		}
+	}
+	// While the create's VM is still starting, a restart waits for it (prod
+	// hunt 2026-12-05: a restart mid-change raced the handoff).
+	if rec := e.do(t, "POST", "/v1/redis/sessions/restart", nil, map[string]string{"Idempotency-Key": "restart-0"}); rec.Code != http.StatusConflict ||
+		!strings.Contains(rec.Body.String(), "redis_change_in_progress") {
+		t.Fatalf("restart during create: %d %s, want 409 redis_change_in_progress", rec.Code, rec.Body.String())
+	}
+	dep, err := e.store.LatestDeployment(context.Background(), app.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.UpdateDeploymentStatus(context.Background(), dep.ID, state.DeployLive, ""); err != nil {
+		t.Fatal(err)
 	}
 	// ?fresh=true would discard snapshots; a cache restart ignores it.
 	rec := e.do(t, "POST", "/v1/redis/sessions/restart?fresh=true", nil, map[string]string{"Idempotency-Key": "restart-1"})
@@ -215,9 +286,15 @@ func TestRedisCacheResizeAndUpgradeHandOff(t *testing.T) {
 	if err := e.store.UpdateDeploymentStatus(ctx, dep.ID, state.DeployLive, ""); err != nil {
 		t.Fatal(err)
 	}
+	// The live VM already runs the current release: an update deploys
+	// nothing and closes no connection (prod hunt 2026-12-05).
 	up := e.do(t, "POST", "/v1/redis/sessions/upgrade", nil, map[string]string{"Idempotency-Key": "upgrade"})
-	if up.Code != http.StatusAccepted {
-		t.Fatalf("upgrade: %d %s", up.Code, up.Body.String())
+	var upToDate api.RedisCacheChange
+	if up.Code != http.StatusOK || json.Unmarshal(up.Body.Bytes(), &upToDate) != nil || !upToDate.UpToDate || upToDate.DeploymentID != "" {
+		t.Fatalf("upgrade of a current cache: %d %s, want 200 up_to_date", up.Code, up.Body.String())
+	}
+	if latest, err := e.store.LatestDeployment(ctx, app.ID); err != nil || latest.ID != dep.ID {
+		t.Fatalf("an update of a current cache deployed %+v, %v", latest, err)
 	}
 	if rec := e.do(t, "PATCH", "/v1/redis/sessions", api.UpdateRedisCacheRequest{}, map[string]string{"Idempotency-Key": "noop"}); rec.Code != http.StatusBadRequest && rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("empty change: %d", rec.Code)

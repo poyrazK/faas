@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -34,13 +35,14 @@ func connectConfiguredTestServer(t *testing.T, backend *httptest.Server, opts Op
 
 func connectSelectedTestServer(t *testing.T, backend *httptest.Server, opts Options, version string) (*mcp.ClientSession, context.Context) {
 	t.Helper()
-	return connectManagementTestClient(t, api.NewClient(backend.URL, testToken), opts, version)
+	c := api.NewClient(backend.URL, testToken)
+	return connectSelectedTestClient(t, c, opts, version)
 }
 
-func connectManagementTestClient(t *testing.T, client *api.Client, opts Options, version string) (*mcp.ClientSession, context.Context) {
+func connectSelectedTestClient(t *testing.T, c *api.Client, opts Options, version string) (*mcp.ClientSession, context.Context) {
 	t.Helper()
-	client.SetCompletionCache(nil)
-	s, err := NewServer(client, opts)
+	c.SetCompletionCache(nil)
+	s, err := NewServer(c, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,14 +157,20 @@ func TestManagementMCPJourney(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(catalog.Tools) != 177 {
-				t.Fatalf("catalog count=%d, want 177", len(catalog.Tools))
+			names := toolNamesOf(catalog.Tools)
+			if !slices.Contains(names, "gregale_get_release_review") || !slices.Contains(names, "gregale_get_data_agent_activity") {
+				t.Fatalf("catalog count=%d names=%v", len(names), names)
+			}
+			if len(catalog.Tools) != 219 {
+				t.Fatalf("catalog count=%d, want 219", len(catalog.Tools))
 			}
 			foundRecoveryList := false
 			for _, tool := range catalog.Tools {
 				foundRecoveryList = foundRecoveryList || tool.Name == listPostgresRecoveryTool
-				if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint || tool.InputSchema == nil || tool.OutputSchema == nil {
-					t.Errorf("tool lacks read-only annotation or schema: %s", tool.Name)
+				// Preparing a schedule change records a plan for human review.
+				readOnly := tool.Name != projectBackupScheduleChangePlanTool
+				if tool.Annotations == nil || tool.Annotations.ReadOnlyHint != readOnly || tool.InputSchema == nil || tool.OutputSchema == nil {
+					t.Errorf("tool has incorrect read-only annotation or missing schema: %s", tool.Name)
 				}
 			}
 			if !foundRecoveryList {

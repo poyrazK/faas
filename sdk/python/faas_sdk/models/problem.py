@@ -12,6 +12,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.agent_approval_pending_info import AgentApprovalPendingInfo
     from ..models.binding_check_report import BindingCheckReport
+    from ..models.event_loss_promotion_report import EventLossPromotionReport
     from ..models.field_error import FieldError
     from ..models.log_excerpt import LogExcerpt
     from ..models.mcp_tool_scan_finding import MCPToolScanFinding
@@ -60,7 +61,9 @@ class Problem:
     code: str
     """Stable machine-readable error code. See StatusForCode."""
     promotion_schema_check: ProjectPromotionPostgresSchemaObservation | Unset = UNSET
-    """ PostgreSQL schema verdict and observation time for one promotion check. """
+    """PostgreSQL schema verdict and observation time for one promotion check."""
+    event_loss_promotion: EventLossPromotionReport | Unset = UNSET
+    """Retained-event evidence and the gate decision for a production promotion."""
     active_operation_id: UUID | Unset = UNSET
     """The running project rollback identified by a project rollback start conflict."""
     run_budget: RunBudgetRefusal | Unset = UNSET
@@ -213,6 +216,10 @@ class Problem:
         promotion_schema_check: dict[str, Any] | Unset = UNSET
         if not isinstance(self.promotion_schema_check, Unset):
             promotion_schema_check = self.promotion_schema_check.to_dict()
+
+        event_loss_promotion: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.event_loss_promotion, Unset):
+            event_loss_promotion = self.event_loss_promotion.to_dict()
 
         active_operation_id: str | Unset = UNSET
         if not isinstance(self.active_operation_id, Unset):
@@ -374,6 +381,8 @@ class Problem:
         )
         if promotion_schema_check is not UNSET:
             field_dict["promotion_schema_check"] = promotion_schema_check
+        if event_loss_promotion is not UNSET:
+            field_dict["event_loss_promotion"] = event_loss_promotion
         if active_operation_id is not UNSET:
             field_dict["active_operation_id"] = active_operation_id
         if run_budget is not UNSET:
@@ -467,6 +476,7 @@ class Problem:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.agent_approval_pending_info import AgentApprovalPendingInfo
         from ..models.binding_check_report import BindingCheckReport
+        from ..models.event_loss_promotion_report import EventLossPromotionReport
         from ..models.field_error import FieldError
         from ..models.log_excerpt import LogExcerpt
         from ..models.mcp_tool_scan_finding import MCPToolScanFinding
@@ -491,6 +501,13 @@ class Problem:
             promotion_schema_check = UNSET
         else:
             promotion_schema_check = ProjectPromotionPostgresSchemaObservation.from_dict(_promotion_schema_check)
+
+        _event_loss_promotion = d.pop("event_loss_promotion", UNSET)
+        event_loss_promotion: EventLossPromotionReport | Unset
+        if isinstance(_event_loss_promotion, Unset):
+            event_loss_promotion = UNSET
+        else:
+            event_loss_promotion = EventLossPromotionReport.from_dict(_event_loss_promotion)
 
         _active_operation_id = d.pop("active_operation_id", UNSET)
         active_operation_id: UUID | Unset
@@ -685,6 +702,7 @@ class Problem:
             status=status,
             code=code,
             promotion_schema_check=promotion_schema_check,
+            event_loss_promotion=event_loss_promotion,
             active_operation_id=active_operation_id,
             run_budget=run_budget,
             current_sequence=current_sequence,

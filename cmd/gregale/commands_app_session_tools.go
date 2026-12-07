@@ -117,7 +117,12 @@ func (s *appTaskStreamSession) Wait(ctx context.Context) (api.AppTaskAttachTermi
 // openAppTaskStreamSession admits a non-tty interactive task running command
 // and attaches to it.
 func openAppTaskStreamSession(ctx context.Context, client *api.Client, slug string, command []string, waitTimeout time.Duration) (*appTaskStreamSession, func(), error) {
-	request := api.CreateAppTaskRequest{Command: command, Interactive: true}
+	return openAppTaskStreamSessionRequest(ctx, client, slug, api.CreateAppTaskRequest{Command: command, Interactive: true}, waitTimeout)
+}
+
+// openAppTaskStreamSessionRequest is openAppTaskStreamSession for a full
+// interactive request, such as one with its own timeout.
+func openAppTaskStreamSessionRequest(ctx context.Context, client *api.Client, slug string, request api.CreateAppTaskRequest, waitTimeout time.Duration) (*appTaskStreamSession, func(), error) {
 	if _, problem := request.Resolve(); problem != nil {
 		return nil, nil, problem
 	}
@@ -125,14 +130,23 @@ func openAppTaskStreamSession(ctx context.Context, client *api.Client, slug stri
 	if err != nil {
 		return nil, nil, err
 	}
+	return attachAppTaskStreamSession(ctx, client, slug, task, waitTimeout, func() { cancelInteractiveTask(ctx, client, slug, task.ID) })
+}
+
+// attachAppTaskStreamSession attaches to an admitted non-tty interactive
+// task, calling cancelTask when the attach fails so the task VM does not
+// run on unattached. `redis connect` ends its task through the session
+// route, which a read-only session's key may use.
+func attachAppTaskStreamSession(ctx context.Context, client *api.Client, slug string, task api.AppTaskResponse, waitTimeout time.Duration, cancelTask func()) (*appTaskStreamSession, func(), error) {
 	if task.Attach == nil || task.Attach.Token == "" {
+		cancelTask()
 		return nil, nil, errors.New("the server did not return attach credentials")
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, waitTimeout)
 	defer cancel()
 	conn, err := dialAppTaskAttach(waitCtx, client, slug, task, false, nil)
 	if err != nil {
-		cancelInteractiveTask(ctx, client, slug, task.ID)
+		cancelTask()
 		return nil, nil, err
 	}
 	return newAppTaskStreamSession(conn, osStderr), func() { _ = conn.Close() }, nil
@@ -175,7 +189,7 @@ func cmdAppCopy(slug string, args []string) int {
 		if errors.As(err, &apiErr) && apiErr.Problem.Title == api.InteractiveSessionsUnavailableTitle {
 			fallback := "gregale app exec " + quoteCLIArg(slug) + " -- cat " + quoteCLIArg(remote)
 			if local != "-" {
-				fallback += " > " + quoteCLIArg(local)
+				fallback += " > " + quoteCLIArg(appCopyFallbackDest(local, remote))
 			}
 			return printErr("Could not start the copy", fmt.Errorf("app cp needs an interactive session, which this installation does not offer; a text file can be read without one: %s", fallback))
 		}

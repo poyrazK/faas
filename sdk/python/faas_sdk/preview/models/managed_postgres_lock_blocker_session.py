@@ -18,19 +18,19 @@ class ManagedPostgresLockBlockerSession:
 
     pid: int
     state: str
-    """ PostgreSQL session state. """
+    """PostgreSQL session state."""
     waiting_on_lock: bool
-    """ Whether the blocker was also waiting on a lock. """
+    """Whether the blocker was also waiting on a lock."""
     transaction_age_ms: int | Unset = UNSET
-    """ Age of the open transaction at sample time. """
+    """Age of the open transaction at sample time."""
     application_name: str | Unset = UNSET
-    """ Client-reported application name from the same activity sample. """
+    """Client-reported application name from the same activity sample."""
     wait_event_type: str | Unset = UNSET
-    """ PostgreSQL wait event type at sample time. """
+    """PostgreSQL wait event type at sample time."""
     wait_event: str | Unset = UNSET
-    """ PostgreSQL wait event at sample time. """
+    """PostgreSQL wait event at sample time."""
     backend_start: datetime.datetime | Unset = UNSET
-    """ Start time of the PostgreSQL client backend. """
+    """Start time of the PostgreSQL client backend."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

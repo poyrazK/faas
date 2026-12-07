@@ -8,9 +8,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 if TYPE_CHECKING:
-    from ..models.project_promotion_postgres_writer_gate import (
-        ProjectPromotionPostgresWriterGate,
-    )
+    from ..models.project_promotion_postgres_writer_gate import ProjectPromotionPostgresWriterGate
 
 
 T = TypeVar("T", bound="ProjectPromotionPostgresWriterObservation")
@@ -43,9 +41,7 @@ class ProjectPromotionPostgresWriterObservation:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.project_promotion_postgres_writer_gate import (
-            ProjectPromotionPostgresWriterGate,
-        )
+        from ..models.project_promotion_postgres_writer_gate import ProjectPromotionPostgresWriterGate
 
         d = dict(src_dict)
         checked_at = datetime.datetime.fromisoformat(d.pop("checked_at"))

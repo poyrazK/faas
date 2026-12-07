@@ -11,6 +11,7 @@ import (
 
 // ReleaseRun is one started release task of a deployment (ADR-1448).
 type ReleaseRun struct {
+	TaskID       string `json:"-"`
 	DeploymentID string
 	Revision     int
 	Status       AppTaskStatus
@@ -79,7 +80,7 @@ func releaseRunsCrossedByDBTX(ctx context.Context, db sqlc.DBTX, appID, targetID
 	out := make([]ReleaseRun, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, ReleaseRun{
-			DeploymentID: r.DeploymentID, Revision: int(r.Revision),
+			TaskID: r.TaskID, DeploymentID: r.DeploymentID, Revision: int(r.Revision),
 			Status: AppTaskStatus(r.Status), StartedAt: r.StartedAt.Time.UTC(),
 		})
 	}
@@ -96,7 +97,7 @@ func (s *PgStore) ReleaseRunReplacing(ctx context.Context, appID, targetID strin
 	}
 	r := rows[0]
 	return ReleaseRun{
-		DeploymentID: r.DeploymentID, Revision: int(r.Revision),
+		TaskID: r.TaskID, DeploymentID: r.DeploymentID, Revision: int(r.Revision),
 		Status: AppTaskStatus(r.Status), StartedAt: r.StartedAt.Time.UTC(),
 	}, true, nil
 }
@@ -151,7 +152,7 @@ func (m *MemStore) ReleaseRunReplacing(_ context.Context, appID, targetID string
 		if found && !task.StartedAt.After(best.StartedAt) {
 			continue
 		}
-		best = ReleaseRun{DeploymentID: task.DeploymentID, Revision: d.Revision, Status: task.Status, StartedAt: task.StartedAt.UTC()}
+		best = ReleaseRun{TaskID: task.ID, DeploymentID: task.DeploymentID, Revision: d.Revision, Status: task.Status, StartedAt: task.StartedAt.UTC()}
 		found = true
 	}
 	return best, found, nil
@@ -169,12 +170,12 @@ func (m *MemStore) releaseRunsCrossedByLocked(appID, targetID string) []ReleaseR
 	scope := releaseScope(target.Scope)
 	var out []ReleaseRun
 	for _, task := range m.appTasks {
-		if task.AppID != appID || task.Kind != AppTaskKindRelease || task.StartedAt == nil ||
+		if task.AppID != appID || !task.Kind.ChangesSchema() || task.StartedAt == nil ||
 			!task.StartedAt.After(since) || task.DeploymentID == targetID ||
 			releaseScope(task.DeploymentScope) != scope {
 			continue
 		}
-		run := ReleaseRun{DeploymentID: task.DeploymentID, Status: task.Status, StartedAt: task.StartedAt.UTC()}
+		run := ReleaseRun{TaskID: task.ID, DeploymentID: task.DeploymentID, Status: task.Status, StartedAt: task.StartedAt.UTC()}
 		if d, ok := m.deployments[task.DeploymentID]; ok {
 			run.Revision = d.Revision
 		}

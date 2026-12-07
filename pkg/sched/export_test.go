@@ -118,6 +118,7 @@ var BuildKafkaTLSConfig = buildKafkaTLSConfig
 var ChoosePlacementWithCPU = choosePlacementWithCPU
 var ClassifyServiceReplicas = classifyServiceReplicas
 var CompleteClaimedInvocation = completeClaimedInvocation
+var CompleteWithRetry = completeWithRetry
 var ConfigureExecutionMode = configureExecutionMode
 var CountReads = countReads
 var CreateGuardedRun = createGuardedRun
@@ -339,8 +340,8 @@ var ReadWakeRPC = readWakeRPC
 // XWakeLeaderBudget is the deadline a coordinated wake's leader runs under.
 func (e *Engine) XWakeLeaderBudget() time.Duration { return e.wakeLeaderBudget() }
 
-func (e *Engine) XWithPublicAPIURL(env []fcvm.APIEnvEntry) []fcvm.APIEnvEntry {
-	return e.withPublicAPIURL(env)
+func (e *Engine) XWithPublicAPIURL(app state.App, env []fcvm.APIEnvEntry) []fcvm.APIEnvEntry {
+	return e.withPublicAPIURL(app, env)
 }
 
 // XSpendCapSubject is the billing subject whose spend cap governs app.
@@ -1500,7 +1501,37 @@ func StaticEgressNodesForTest(ctx context.Context, store state.Store, accountID,
 	return staticEgressNodes(ctx, store, accountID, ip)
 }
 
+// SandboxCaptureTimeout exposes sandboxCaptureTimeout (ADR-20261124075005 amendment 5).
+func SandboxCaptureTimeout(spec SandboxSpec) time.Duration { return sandboxCaptureTimeout(spec) }
+
 // PrewarmHasHeadroom exposes prewarmHasHeadroom (ADR-20261128180407 amendment 2 §5).
 func PrewarmHasHeadroom(residentMB, ceilingMB, ramMB int) bool {
 	return prewarmHasHeadroom(residentMB, ceilingMB, ramMB)
+}
+
+// WithPendingLayerPlacementForTest exposes withPendingLayerPlacement
+// (ADR-20261204195146).
+func (e *Engine) WithPendingLayerPlacementForTest(ctx context.Context, r Request, app state.App, dep state.Deployment) (Request, error) {
+	return e.withPendingLayerPlacement(ctx, r, app, dep)
+}
+
+// RetryPendingLayerPlacementForTest exposes retryPendingLayerPlacement.
+func (e *Engine) RetryPendingLayerPlacementForTest(ctx context.Context, r *Request, deploymentID string, placeErr error) (bool, error) {
+	return e.retryPendingLayerPlacement(ctx, r, deploymentID, placeErr)
+}
+
+// SetPendingLayerPollForTest shortens the pending-layer poll; the returned
+// func restores it.
+func SetPendingLayerPollForTest(d time.Duration) func() {
+	old := pendingLayerPoll
+	pendingLayerPoll = d
+	return func() { pendingLayerPoll = old }
+}
+
+// SetCompletionRetryDelays shortens the completion retry waits for a test.
+func SetCompletionRetryDelays(t *testing.T, delays ...time.Duration) {
+	t.Helper()
+	previous := completionRetryDelays
+	completionRetryDelays = delays
+	t.Cleanup(func() { completionRetryDelays = previous })
 }

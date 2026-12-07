@@ -41,6 +41,7 @@ func metalImages(t *testing.T) (kernel, base, layer string) {
 	if kernel == "" || base == "" || layer == "" {
 		t.Skip("set FAAS_TEST_KERNEL / FAAS_TEST_BASE_ROOTFS / FAAS_TEST_LAYER_ROOTFS to run metal tests")
 	}
+	requireMetalFirecrackerVersion(t)
 	return kernel, base, layer
 }
 

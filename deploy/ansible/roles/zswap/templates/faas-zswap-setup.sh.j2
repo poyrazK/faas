@@ -26,3 +26,9 @@ echo 0 > "/sys/fs/cgroup${tenant}/memory.zswap.writeback"
 if ! swapon --show=NAME --noheadings | grep -qxF '{{ faas_zswap_swapfile }}'; then
   swapon '{{ faas_zswap_swapfile }}'
 fi
+{% if (faas_zswap_slots_swapfile_size_mb | int) > 0 %}
+# More slots for sandbox nodes (ADR-20261205174347 §5.2), never written.
+if ! swapon --show=NAME --noheadings | grep -qxF '{{ faas_zswap_slots_swapfile }}'; then
+  swapon '{{ faas_zswap_slots_swapfile }}'
+fi
+{% endif %}

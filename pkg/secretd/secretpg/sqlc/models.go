@@ -8,6 +8,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type App struct {
+	ID        pgtype.UUID
+	ProjectID pgtype.UUID
+}
+
 type AppLogDrain struct {
 	ID               pgtype.UUID
 	AppID            pgtype.UUID
@@ -148,19 +153,48 @@ type McpListing struct {
 	ProbeSecret string
 }
 
+type ProjectEnvironment struct {
+	ProjectID pgtype.UUID
+	Slug      string
+	Protected bool
+}
+
+type ProjectRegistryCredential struct {
+	AccountID         pgtype.UUID
+	ProjectID         pgtype.UUID
+	Registry          string
+	Username          string
+	PasswordEncrypted []byte
+}
+
 type SandboxSession struct {
-	ID           pgtype.UUID
-	AccountID    pgtype.UUID
-	NodeID       pgtype.Text
-	PlacedNodeID pgtype.Text
-	State        string
-	TemplateID   pgtype.UUID
-	ImageJobID   pgtype.UUID
+	ID                      pgtype.UUID
+	AccountID               pgtype.UUID
+	NodeID                  pgtype.Text
+	PlacedNodeID            pgtype.Text
+	State                   string
+	TemplateID              pgtype.UUID
+	ImageJobID              pgtype.UUID
+	RequiresAppRead         bool
+	PinnedTemplateRootfsKey pgtype.Text
+	PinnedRegistryRootfsKey pgtype.Text
+	CloseRequestedAt        pgtype.Timestamptz
+	LeaseExpiresAt          pgtype.Timestamptz
 }
 
 type SandboxTemplate struct {
 	ID    pgtype.UUID
 	AppID pgtype.UUID
+}
+
+type SecretDeveloperOpenAudit struct {
+	ID        int64
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	Scope     string
+	UserID    pgtype.UUID
+	Entries   int32
+	OpenedAt  pgtype.Timestamptz
 }
 
 type SecretGrant struct {

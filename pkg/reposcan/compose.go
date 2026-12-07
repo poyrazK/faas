@@ -273,8 +273,13 @@ func detectCompose(fsys fs.FS) ([]workloadSeed, []Managed, []string, error) {
 		// An included service interpolates with its own project's values
 		// (ADR-20261025090000).
 		serviceEnv := links.envFor(name, composeEnv)
+		raw := s
 		if err := interpolateComposeCandidate(&s, serviceEnv, src, name); err != nil {
-			return nil, nil, nil, err
+			datastore, skipped := skippedDatastoreCandidate(raw, serviceEnv, src, name, err)
+			if !skipped {
+				return nil, nil, nil, err
+			}
+			s = datastore
 		}
 		ctx, df, hasBuild, buildErr := buildFromAny(s.Build)
 		if buildErr != nil {
@@ -390,13 +395,23 @@ func detectCompose(fsys fs.FS) ([]workloadSeed, []Managed, []string, error) {
 		}
 		if !hasBuild && isManaged {
 			if hint, ok := denylistKind(s.Image); ok {
-				managed = append(managed, Managed{
+				entry := Managed{
 					Name:    name,
 					Kind:    imageBase(s.Image),
 					EnvHint: hint,
 					Source:  src + ": " + name,
 					Image:   s.Image,
-				})
+				}
+				// A valkey image is the same managed cache as redis; as
+				// kind "valkey" it was never provided (prod hunt
+				// 2026-12-05).
+				if entry.Kind == "valkey" {
+					entry.Kind = "redis"
+				}
+				if entry.Kind == "redis" {
+					entry.MemoryMB, entry.EvictionPolicy = composeRedisSettings(s, command)
+				}
+				managed = append(managed, entry)
 			}
 			continue
 		}

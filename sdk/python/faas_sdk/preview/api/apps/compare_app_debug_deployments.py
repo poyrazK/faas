@@ -62,6 +62,11 @@ def _parse_response(
 
         return response_404
 
+    if response.status_code == 409:
+        response_409 = Problem.from_dict(response.json())
+
+        return response_409
+
     if response.status_code == 429:
         response_429 = Problem.from_dict(response.json())
 
@@ -92,12 +97,24 @@ def sync_detailed(
 ) -> Response[DebugCompareResponse | Problem]:
     """Per-route latency compare.
 
-     Compares two deployments' per-route latency
-    distributions in a shared time window. Body holds the
-    two deployment ids + optional route filter + optional
-    since/until bounds. Returns merged per-route stats with
-    per-deployment p50/p95/p99 + represented request counts. Includes
-    the effective window and retention-clamping metadata.
+     Compares two deployments' per-route latency distributions and returns
+    p50/p95/p99, represented request counts, 5xx counts, and slow counts for the same samples.
+    Request trace_breakdown with one exact route label to inspect a bounded
+    sample for database and outbound HTTP patterns on retained critical paths.
+    The default is a shared one-hour window.
+    Set an empty before_after object to compare the 30 minutes on each side
+    of a verified full traffic handoff. Set both before_after end timestamps
+    to select two manual windows of equal requested length. since overrides
+    the duration in either mode. until applies only to a shared window.
+    Use rollout_stage to list recorded traffic stages for the pair or to
+    compare both releases over the same complete minutes of one stage.
+    Rollout stage selection replaces since, until, and before_after.
+    Set windows to replay the exact effective intervals of a saved comparison.
+    A saved rollout also requires its recorded stage ID. The server validates
+    the original handoff or stage and returns a conflict if a saved interval
+    has fallen outside retention.
+    Returns the effective UTC bounds, with retention and settling flags
+    for each before/after window.
     Invalid lookbacks, invalid/future until values, and windows wholly
     outside current plan retention are rejected. Reads retained telemetry
     without replaying requests or writing platform state. Plan-gated by
@@ -135,12 +152,24 @@ def sync(
 ) -> DebugCompareResponse | Problem | None:
     """Per-route latency compare.
 
-     Compares two deployments' per-route latency
-    distributions in a shared time window. Body holds the
-    two deployment ids + optional route filter + optional
-    since/until bounds. Returns merged per-route stats with
-    per-deployment p50/p95/p99 + represented request counts. Includes
-    the effective window and retention-clamping metadata.
+     Compares two deployments' per-route latency distributions and returns
+    p50/p95/p99, represented request counts, 5xx counts, and slow counts for the same samples.
+    Request trace_breakdown with one exact route label to inspect a bounded
+    sample for database and outbound HTTP patterns on retained critical paths.
+    The default is a shared one-hour window.
+    Set an empty before_after object to compare the 30 minutes on each side
+    of a verified full traffic handoff. Set both before_after end timestamps
+    to select two manual windows of equal requested length. since overrides
+    the duration in either mode. until applies only to a shared window.
+    Use rollout_stage to list recorded traffic stages for the pair or to
+    compare both releases over the same complete minutes of one stage.
+    Rollout stage selection replaces since, until, and before_after.
+    Set windows to replay the exact effective intervals of a saved comparison.
+    A saved rollout also requires its recorded stage ID. The server validates
+    the original handoff or stage and returns a conflict if a saved interval
+    has fallen outside retention.
+    Returns the effective UTC bounds, with retention and settling flags
+    for each before/after window.
     Invalid lookbacks, invalid/future until values, and windows wholly
     outside current plan retention are rejected. Reads retained telemetry
     without replaying requests or writing platform state. Plan-gated by
@@ -173,12 +202,24 @@ async def asyncio_detailed(
 ) -> Response[DebugCompareResponse | Problem]:
     """Per-route latency compare.
 
-     Compares two deployments' per-route latency
-    distributions in a shared time window. Body holds the
-    two deployment ids + optional route filter + optional
-    since/until bounds. Returns merged per-route stats with
-    per-deployment p50/p95/p99 + represented request counts. Includes
-    the effective window and retention-clamping metadata.
+     Compares two deployments' per-route latency distributions and returns
+    p50/p95/p99, represented request counts, 5xx counts, and slow counts for the same samples.
+    Request trace_breakdown with one exact route label to inspect a bounded
+    sample for database and outbound HTTP patterns on retained critical paths.
+    The default is a shared one-hour window.
+    Set an empty before_after object to compare the 30 minutes on each side
+    of a verified full traffic handoff. Set both before_after end timestamps
+    to select two manual windows of equal requested length. since overrides
+    the duration in either mode. until applies only to a shared window.
+    Use rollout_stage to list recorded traffic stages for the pair or to
+    compare both releases over the same complete minutes of one stage.
+    Rollout stage selection replaces since, until, and before_after.
+    Set windows to replay the exact effective intervals of a saved comparison.
+    A saved rollout also requires its recorded stage ID. The server validates
+    the original handoff or stage and returns a conflict if a saved interval
+    has fallen outside retention.
+    Returns the effective UTC bounds, with retention and settling flags
+    for each before/after window.
     Invalid lookbacks, invalid/future until values, and windows wholly
     outside current plan retention are rejected. Reads retained telemetry
     without replaying requests or writing platform state. Plan-gated by
@@ -214,12 +255,24 @@ async def asyncio(
 ) -> DebugCompareResponse | Problem | None:
     """Per-route latency compare.
 
-     Compares two deployments' per-route latency
-    distributions in a shared time window. Body holds the
-    two deployment ids + optional route filter + optional
-    since/until bounds. Returns merged per-route stats with
-    per-deployment p50/p95/p99 + represented request counts. Includes
-    the effective window and retention-clamping metadata.
+     Compares two deployments' per-route latency distributions and returns
+    p50/p95/p99, represented request counts, 5xx counts, and slow counts for the same samples.
+    Request trace_breakdown with one exact route label to inspect a bounded
+    sample for database and outbound HTTP patterns on retained critical paths.
+    The default is a shared one-hour window.
+    Set an empty before_after object to compare the 30 minutes on each side
+    of a verified full traffic handoff. Set both before_after end timestamps
+    to select two manual windows of equal requested length. since overrides
+    the duration in either mode. until applies only to a shared window.
+    Use rollout_stage to list recorded traffic stages for the pair or to
+    compare both releases over the same complete minutes of one stage.
+    Rollout stage selection replaces since, until, and before_after.
+    Set windows to replay the exact effective intervals of a saved comparison.
+    A saved rollout also requires its recorded stage ID. The server validates
+    the original handoff or stage and returns a conflict if a saved interval
+    has fallen outside retention.
+    Returns the effective UTC bounds, with retention and settling flags
+    for each before/after window.
     Invalid lookbacks, invalid/future until values, and windows wholly
     outside current plan retention are rejected. Reads retained telemetry
     without replaying requests or writing platform state. Plan-gated by

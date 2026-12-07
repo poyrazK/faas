@@ -311,21 +311,24 @@ func (s *PgStore) publishOnGenerationFunction(ctx context.Context, p RuntimeInst
 		receiptScope, boundary, allSecrets = p.Inputs.Scope, gitOpsTime(p.Inputs.Boundary), p.Inputs.AllSecrets
 		variables, secrets, refs, sidecars = runtimeConfigInputsJSON(*p.Inputs)
 	}
-	var backoffRecorded bool
+	var backoffRecorded, releaseConfigRecorded bool
 	row := s.pool.QueryRow(ctx, `
 	select (r.published).id, coalesce((r.published).app_id::text, ''), coalesce((r.published).deployment_id::text, ''), (r.published).state,
 	       coalesce((r.published).netns,''), coalesce((r.published).guest_uid,0), coalesce(host((r.published).host_ip),''), (r.published).ram_mb,
 	       (r.published).started_at, (r.published).last_request_at, (r.published).parked_at, (r.published).node_id, (r.published).wake_id,
 	       (r.published).framework_ready_at, (r.published).tail_count, (r.published).mode, (r.published).request_count,
-	       r.snapshot_backoff_recorded
+	       r.snapshot_backoff_recorded,
+	       CASE WHEN $28::jsonb IS NOT NULL THEN
+	           record_deployment_runtime_config((r.published).deployment_id, (r.published).started_at, (r.published).mode, $28::jsonb)
+	       ELSE false END
 	  from publish_instance_on_generation($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::text, $7::text, $8::text, $9::inet,
 	       $10::integer, $11::text, $12::uuid, $13::text, $14::text, $15::text, $16::jsonb, $17::text, $18::text, $19::boolean,
 	       $20::text, $21::timestamptz, $22::jsonb, $23::jsonb, $24::boolean, $25::jsonb, $26::jsonb, $27::bigint) r`,
 		p.InstanceID, p.AppID, p.Fence.DeploymentID, p.NodeID, p.WakeID, p.ExpectedState, p.targetState(), p.Netns, p.HostIP,
 		p.GuestUID, p.ConfigFence.Fingerprint, environmentID, p.Fence.Scope, p.Fence.Fingerprint, eventKind, eventData,
 		notifyChannel, notifyPayload, recordReceipt, receiptScope, boundary, variables, secrets, allSecrets, refs, sidecars,
-		guard.generation)
-	instance, err := scanInstanceCols(func(dest ...any) error { return row.Scan(append(dest, &backoffRecorded)...) })
+		guard.generation, publicationReleaseConfigJSON(p))
+	instance, err := scanInstanceCols(func(dest ...any) error { return row.Scan(append(dest, &backoffRecorded, &releaseConfigRecorded)...) })
 	if err != nil {
 		if mapped, ok := mapAdmissionFunctionError(err, p.NodeID); ok {
 			return Instance{}, mapped

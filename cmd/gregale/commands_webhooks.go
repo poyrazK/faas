@@ -63,7 +63,7 @@ func strInSlice(v string, s []string) bool {
 func cmdWebhooks(args []string) int {
 	parent, _ := lookupCliCommand("webhooks")
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale webhooks <list|add|info|update|rm|deliveries|retry|rotate-secret|account> [args]", "webhooks")
+		PrintUsage(os.Stderr, "usage: gregale webhooks <list|add|info|update|rm|deliveries|retry|rotate-secret|account|inbound> [args]", "webhooks")
 		return 1
 	}
 	switch args[0] {
@@ -90,6 +90,8 @@ func cmdWebhooks(args []string) int {
 		return cmdWebhookRotateSecret(args[1:])
 	case "account":
 		return cmdAccountReleaseWebhooks(args[1:])
+	case "inbound":
+		return cmdWebhooksInbound(args[1:])
 	}
 	printCommandValidation(os.Stderr, "unknown webhooks subcommand %q\n", args[0])
 	return unknownSubcommandChoices(os.Stderr, "webhooks", parent, args[0])
@@ -516,6 +518,9 @@ var webhookIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{32}$|^[0-9a-fA-F]{8}-[0-
 // --event flag. The delivery ledger retains historical values, while new
 // subscriptions expose only events that the running platform can emit.
 var validAppWebhookEvents = map[string]struct{}{
+	api.ReleaseEventRoutingHandlerRetryProtectionExpiringWebhook: {},
+
+	api.ReleaseEventLossWebhookEvent:   {},
 	"realtime.notification.sent":       {},
 	"realtime.notification.failed":     {},
 	"realtime.notification.expired":    {},
@@ -548,6 +553,7 @@ var webhookEventVocab = []string{
 	"realtime.inbox.acknowledged", "realtime.inbox.gap", "realtime.inbox.fallback_required",
 	"app.parked", "app.woken", "deployment.live", "deployment.failed",
 	"app.health.changed",
+	api.ReleaseEventRoutingHandlerRetryProtectionExpiringWebhook,
 	"rollout.completed", "rollout.aborted", "job.finished", "usage_statement.finalized",
 	api.PostgresBackupFirstRunWebhookEvent,
 	api.PostgresBackupFirstRunOverdueWebhookEvent,

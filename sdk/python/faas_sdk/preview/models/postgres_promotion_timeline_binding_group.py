@@ -26,7 +26,7 @@ class PostgresPromotionTimelineBindingGroup:
     binding_id: UUID | Unset = UNSET
     app_id: UUID | Unset = UNSET
     app: str | Unset = UNSET
-    """ App slug when the current binding resolves in the promotion destination. """
+    """App slug when the current binding resolves in the promotion destination."""
     before: PostgresPromotionTimelineBindingWindow | Unset = UNSET
     after: PostgresPromotionTimelineBindingWindow | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

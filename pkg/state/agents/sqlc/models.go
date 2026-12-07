@@ -9,8 +9,10 @@ import (
 )
 
 type Account struct {
-	ID   pgtype.UUID
-	Plan string
+	ID          pgtype.UUID
+	Plan        string
+	Status      string
+	AbuseHoldAt pgtype.Timestamptz
 }
 
 type Agent struct {
@@ -207,9 +209,19 @@ type AgentVersion struct {
 	CapabilityPolicy      []byte
 }
 
+type ApiKey struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	OrgID     pgtype.UUID
+	Scopes    []string
+	Status    string
+	ExpiresAt pgtype.Timestamptz
+}
+
 type App struct {
 	ID              pgtype.UUID
 	AccountID       pgtype.UUID
+	OrgID           pgtype.UUID
 	Slug            string
 	Status          string
 	SandboxTemplate bool
@@ -252,9 +264,15 @@ type Job struct {
 	ID                         pgtype.UUID
 	AccountID                  pgtype.UUID
 	Status                     string
+	ImageRef                   pgtype.Text
 	ImageStorageKey            pgtype.Text
 	ImageMaterializationStatus string
 	ImageMaterializationError  pgtype.Text
+}
+
+type NotificationChannel struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
 }
 
 type ObjectBucket struct {
@@ -262,6 +280,14 @@ type ObjectBucket struct {
 	AccountID pgtype.UUID
 	AppID     pgtype.UUID
 	State     string
+}
+
+type Org struct {
+	ID                     pgtype.UUID
+	PersonalOrg            bool
+	PersonalOwnerAccountID pgtype.UUID
+	DeletedPending         bool
+	Plan                   string
 }
 
 type OutboundIntegration struct {
@@ -282,6 +308,13 @@ type PlatformTenant struct {
 	ID        pgtype.UUID
 	AccountID pgtype.UUID
 	Status    string
+}
+
+type RuntimeConfigEntry struct {
+	ConfigKey      string
+	Scope          string
+	ScopeID        string
+	EffectiveValue []byte
 }
 
 type SandboxAction struct {
@@ -306,6 +339,97 @@ type SandboxAction struct {
 	ScreenshotBytes pgtype.Int8
 }
 
+type SandboxBrowserChallenge struct {
+	ID                 pgtype.UUID
+	AccountID          pgtype.UUID
+	SandboxID          pgtype.UUID
+	Provider           string
+	PageOrigin         string
+	State              string
+	Attempts           int32
+	AvailableAt        pgtype.Timestamptz
+	LeaseUntil         pgtype.Timestamptz
+	FinishedAt         pgtype.Timestamptz
+	LastError          pgtype.Text
+	CreatedAt          pgtype.Timestamptz
+	ChannelsNotifiedAt pgtype.Timestamptz
+	ChannelsDelivered  bool
+}
+
+type SandboxBrowserChallengeChannel struct {
+	AccountID pgtype.UUID
+	ChannelID pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+}
+
+type SandboxBrowserProfile struct {
+	RequiresAppRead   bool
+	ID                pgtype.UUID
+	AccountID         pgtype.UUID
+	Name              string
+	Generation        int32
+	StorageKey        pgtype.Text
+	SealedKey         []byte
+	Bytes             int64
+	Sha256            pgtype.Text
+	WriterSessionID   pgtype.UUID
+	DeleteRequestedAt pgtype.Timestamptz
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+	LastUsedAt        pgtype.Timestamptz
+	Kind              string
+}
+
+type SandboxBrowserProfileSafe struct {
+	ID            pgtype.UUID
+	ProfileID     pgtype.UUID
+	AccountID     pgtype.UUID
+	SandboxID     pgtype.UUID
+	State         string
+	StorageKey    string
+	ReservedBytes int64
+	CreatedAt     pgtype.Timestamptz
+}
+
+type SandboxBrowserRecording struct {
+	ID                pgtype.UUID
+	AccountID         pgtype.UUID
+	SandboxID         pgtype.UUID
+	State             string
+	MaxBytes          int64
+	Bytes             int64
+	Frames            int32
+	DurationMs        int64
+	Truncated         bool
+	RetentionDays     int32
+	StartedAt         pgtype.Timestamptz
+	EndedAt           pgtype.Timestamptz
+	ExpiresAt         pgtype.Timestamptz
+	DeleteRequestedAt pgtype.Timestamptz
+}
+
+type SandboxBrowserRecordingSegment struct {
+	RecordingID   pgtype.UUID
+	N             int32
+	AccountID     pgtype.UUID
+	State         string
+	StorageKey    string
+	ReservedBytes int64
+	Bytes         int64
+	Sha256        pgtype.Text
+	StartMs       int64
+	EndMs         int64
+	Frames        int32
+	CreatedAt     pgtype.Timestamptz
+}
+
+type SandboxCliApp struct {
+	SandboxID              pgtype.UUID
+	AppID                  pgtype.UUID
+	IssuerKeyID            pgtype.UUID
+	IssuedByAccountSession bool
+}
+
 type SandboxEgressPolicy struct {
 	AccountID  pgtype.UUID
 	AllowRules []string
@@ -313,63 +437,103 @@ type SandboxEgressPolicy struct {
 	UpdatedAt  pgtype.Timestamptz
 }
 
+type SandboxEgressProxy struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	Name          string
+	Host          string
+	Port          int32
+	Scheme        string
+	SealedUrl     []byte
+	AupAcceptedBy pgtype.UUID
+	AupAcceptedAt pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+	Country       pgtype.Text
+}
+
 type SandboxPort struct {
-	SandboxID  pgtype.UUID
-	AccountID  pgtype.UUID
-	Port       int32
-	Visibility string
-	CreatedAt  pgtype.Timestamptz
+	SandboxID     pgtype.UUID
+	AccountID     pgtype.UUID
+	Port          int32
+	Visibility    string
+	CreatedAt     pgtype.Timestamptz
+	TcpPublicPort pgtype.Int4
 }
 
 type SandboxSession struct {
-	ID                  pgtype.UUID
-	AccountID           pgtype.UUID
-	TenantID            pgtype.UUID
-	Kind                string
-	Preset              string
-	RamMb               int32
-	NetworkMode         string
-	State               string
-	IdleTimeoutSec      int32
-	ExpiresAt           pgtype.Timestamptz
-	Labels              []byte
-	OutcomeCode         pgtype.Text
-	OutcomeMessage      pgtype.Text
-	LeaseOwner          pgtype.Text
-	LeaseToken          pgtype.Text
-	LeaseExpiresAt      pgtype.Timestamptz
-	NodeID              pgtype.Text
-	PlacedNodeID        pgtype.Text
-	InstanceID          pgtype.Text
-	CloseRequestedAt    pgtype.Timestamptz
-	LastActivityAt      pgtype.Timestamptz
-	CreatedAt           pgtype.Timestamptz
-	UpdatedAt           pgtype.Timestamptz
-	ClosedAt            pgtype.Timestamptz
-	WorkspaceSnapshotID pgtype.UUID
-	TemplateID          pgtype.UUID
-	ImageRef            pgtype.Text
-	ImageJobID          pgtype.UUID
-	EgressAllow         []string
-	EgressDeny          []string
-	Browser             bool
-	TaskKind            pgtype.Text
-	TaskUrl             pgtype.Text
-	TaskMaxChars        pgtype.Int4
-	TaskExitCode        pgtype.Int4
-	TaskOutput          []byte
-	Vcpu                pgtype.Int2
-	VolumeGb            pgtype.Int4
-	ForkCaptureID       pgtype.UUID
-	ForkRequestedAt     pgtype.Timestamptz
-	ForkLocalRefusedAt  pgtype.Timestamptz
-	PauseRequestedAt    pgtype.Timestamptz
-	ResumeRequestedAt   pgtype.Timestamptz
-	PausedAt            pgtype.Timestamptz
-	Durability          pgtype.Text
-	ResumedCold         bool
-	ForkedFrom          pgtype.UUID
-	ResumeNotBefore     pgtype.Timestamptz
+	ID                          pgtype.UUID
+	AccountID                   pgtype.UUID
+	TenantID                    pgtype.UUID
+	Kind                        string
+	Preset                      string
+	RamMb                       int32
+	NetworkMode                 string
+	State                       string
+	IdleTimeoutSec              int32
+	ExpiresAt                   pgtype.Timestamptz
+	Labels                      []byte
+	OutcomeCode                 pgtype.Text
+	OutcomeMessage              pgtype.Text
+	LeaseOwner                  pgtype.Text
+	LeaseToken                  pgtype.Text
+	LeaseExpiresAt              pgtype.Timestamptz
+	NodeID                      pgtype.Text
+	PlacedNodeID                pgtype.Text
+	PlacedInstanceID            pgtype.Text
+	RequiresAppRead             bool
+	PinnedTemplateRootfsKey     pgtype.Text
+	PinnedRegistryRootfsKey     pgtype.Text
+	PinnedTemplateStartCmd      pgtype.Text
+	PinnedTemplateReadyCmd      pgtype.Text
+	PinnedTemplateReadyTimeoutS pgtype.Int4
+	InstanceID                  pgtype.Text
+	CloseRequestedAt            pgtype.Timestamptz
+	LastActivityAt              pgtype.Timestamptz
+	CreatedAt                   pgtype.Timestamptz
+	UpdatedAt                   pgtype.Timestamptz
+	ClosedAt                    pgtype.Timestamptz
+	WorkspaceSnapshotID         pgtype.UUID
+	TemplateID                  pgtype.UUID
+	BrowserProfileID            pgtype.UUID
+	BrowserProfileMode          pgtype.Text
+	ImageRef                    pgtype.Text
+	ImageJobID                  pgtype.UUID
+	EgressAllow                 []string
+	EgressDeny                  []string
+	Browser                     bool
+	Record                      bool
+	TaskKind                    pgtype.Text
+	TaskUrl                     pgtype.Text
+	TaskMaxChars                pgtype.Int4
+	TaskExitCode                pgtype.Int4
+	TaskOutput                  []byte
+	Vcpu                        pgtype.Int2
+	VolumeGb                    pgtype.Int4
+	ForkCaptureID               pgtype.UUID
+	ForkRequestedAt             pgtype.Timestamptz
+	ForkLocalRefusedAt          pgtype.Timestamptz
+	PauseRequestedAt            pgtype.Timestamptz
+	ResumeRequestedAt           pgtype.Timestamptz
+	PausedAt                    pgtype.Timestamptz
+	Durability                  pgtype.Text
+	ResumedCold                 bool
+	ForkedFrom                  pgtype.UUID
+	ResumeNotBefore             pgtype.Timestamptz
+	EgressProxyID               pgtype.UUID
+	MaxActions                  pgtype.Int4
+	Locale                      pgtype.Text
+	Timezone                    pgtype.Text
+	GeoLatitude                 pgtype.Float8
+	GeoLongitude                pgtype.Float8
+	GeoAccuracyM                pgtype.Int4
+	Device                      pgtype.Text
+	ViewportWidth               pgtype.Int4
+	ViewportHeight              pgtype.Int4
+	ViewportScale               pgtype.Float8
+	ViewportMobile              pgtype.Bool
+	UserAgent                   pgtype.Text
+	BrowserCaptureBodies        bool
+	BrowserDialogs              pgtype.Text
 }
 
 type SandboxSessionCapture struct {
@@ -428,12 +592,14 @@ type SandboxSessionUsage struct {
 }
 
 type SandboxStorageHour struct {
-	AccountID      pgtype.UUID
-	Hour           pgtype.Timestamptz
-	PausedSessions int32
-	CaptureBytes   int64
-	VolumeBytes    int64
-	CreatedAt      pgtype.Timestamptz
+	AccountID             pgtype.UUID
+	Hour                  pgtype.Timestamptz
+	PausedSessions        int32
+	CaptureBytes          int64
+	VolumeBytes           int64
+	CreatedAt             pgtype.Timestamptz
+	BrowserProfileBytes   int64
+	BrowserRecordingBytes int64
 }
 
 type SandboxTemplate struct {
@@ -485,6 +651,7 @@ type SandboxWorkspaceSnapshot struct {
 	DeleteRequestedAt pgtype.Timestamptz
 	CreatedAt         pgtype.Timestamptz
 	ReadyAt           pgtype.Timestamptz
+	RequiresAppRead   bool
 }
 
 type WorkflowEvent struct {

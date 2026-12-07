@@ -151,6 +151,15 @@ func (h *Handler) localOCIAppLayer(ctx context.Context, app state.App, dep state
 		keepsToolchain: runtime != "" && sharedruntime.ReleaseNeedsPackageManager(runtime, dep.ReleaseCommand, dep.ReleaseCommandShell),
 		keepsApp:       runtime != "" && len(dep.ReleaseCommand) > 0,
 		plan:           in.Plan,
+		releaseCommand: sharedruntime.CommandLine(dep.ReleaseCommand),
+	}
+	if release.keepsToolchain && !sharedruntime.PythonRuntime(runtime) {
+		// ADR-20261130205742 amendment 1: `npx <bin>` runs the app's own
+		// binary through the npx shim; the toolchain stays only when a bin
+		// is not installed.
+		if bins, ok := sharedruntime.ReleaseNpxBins(dep.ReleaseCommand); ok {
+			release.keepsToolchain, release.npxBins = false, bins
+		}
 	}
 	if info, err := os.Stat(h.guestInitPath); err == nil {
 		release.guestInitBytes = info.Size()
@@ -405,19 +414,30 @@ type appLayerReport struct {
 	// and NitroJSON the output's nitro.json (ADR-20261129100000).
 	NitroServer bool
 	NitroJSON   []byte
+	// NodeTraceList is the builder's dependency list (ADR-20261130205742).
+	NodeTraceList []byte
+	// NodeBins names the entries of /app/node_modules/.bin the layers keep:
+	// the binaries the npx shim can run.
+	NodeBins map[string]bool
 	// trackSizes fills keptSizes: the size of every file the filtered layers
 	// keep, by name, with later layers, whiteouts and hardlinks applied, as
 	// the staged tree will hold them. Only the Nitro choice reads it.
 	trackSizes bool
 	keptSizes  map[string]keptFile
+	// inodes numbers the files keptSizes records; the last number given.
+	inodes int
 	// layer is the index of the layer being filtered.
 	layer int
 }
 
-// keptFile is a kept file's size and the layer that wrote it.
+// keptFile is a kept file's size, the layer that wrote it, and the file it
+// is: a hard link shares its target's inode, and a later layer's file at a
+// name is a new inode, so a link made before the name was replaced still
+// holds the old file.
 type keptFile struct {
 	size  int64
 	layer int
+	inode int
 }
 
 // keepName returns the name a kept entry has in the filtered layer: an /app
@@ -451,6 +471,13 @@ func (r *appLayerReport) noteKept(hdr *tar.Header) {
 		r.NitroServer = true
 	case r.KeepBun && r.BunBinDir == "" && (hdr.Typeflag == tar.TypeReg || hdr.Typeflag == tar.TypeSymlink || hdr.Typeflag == tar.TypeLink):
 		r.BunBinDir = sharedruntime.BunBinDir(hdr.Name)
+	}
+	if bin, ok := strings.CutPrefix(hdr.Name, "app/node_modules/.bin/"); ok && bin != "" && !strings.Contains(bin, "/") &&
+		hdr.Typeflag != tar.TypeDir && !strings.HasPrefix(bin, ".wh.") {
+		if r.NodeBins == nil {
+			r.NodeBins = map[string]bool{}
+		}
+		r.NodeBins[bin] = true
 	}
 }
 
@@ -662,7 +689,8 @@ func filterAppLayers(layers []io.ReadCloser, report *appLayerReport) ([]io.Reade
 				return fail(fmt.Errorf("write function layer %d header: %w", i, err))
 			}
 			var packageJSON bytes.Buffer
-			capture := report != nil && (name == "app/package.json" || name == sharedruntime.NitroBuildInfo) && copyHeader.Typeflag == tar.TypeReg && copyHeader.Size <= 1<<20
+			capture := report != nil && (name == "app/package.json" || name == sharedruntime.NitroBuildInfo) && copyHeader.Typeflag == tar.TypeReg && copyHeader.Size <= 1<<20 ||
+				report != nil && name == sharedruntime.NodeTraceList && copyHeader.Typeflag == tar.TypeReg && copyHeader.Size <= sharedruntime.NodeTraceMaxListBytes
 			if capture {
 				content = io.TeeReader(content, &packageJSON)
 			}
@@ -681,6 +709,8 @@ func filterAppLayers(layers []io.ReadCloser, report *appLayerReport) ([]io.Reade
 			}
 			if capture && name == sharedruntime.NitroBuildInfo {
 				report.NitroJSON = packageJSON.Bytes()
+			} else if capture && name == sharedruntime.NodeTraceList {
+				report.NodeTraceList = packageJSON.Bytes()
 			} else if capture {
 				report.PackageJSON = packageJSON.Bytes()
 			}
@@ -899,6 +929,9 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 		return fmt.Errorf("imaged: Compose healthcheck: %w", err)
 	}
 	config = applySourceBuildProcess(config, *dep)
+	if config, err = applyUploadedImageCommand(config, *dep); err != nil {
+		return fmt.Errorf("imaged: frozen image command: %w", err)
+	}
 	if app.SandboxTemplate && len(config.Entrypoint) == 0 && len(config.Cmd) == 0 {
 		// A template image never runs its own command: sessions run
 		// guest-init's sandbox server, and their commands need a shell.
@@ -980,7 +1013,20 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 		return h.ensureDeploymentRuntimeBase(ctx, selected)
 	})
 	ctx = withImageProgress(ctx, h.store, dep.ID, "app image")
-	result, err := h.localOCIAppLayer(ctx, app, *dep, acct, source, runtime, manifest, rootfs.BuildInput{
+	// ADR-20261204195146: a developer layer built on its owner's node is
+	// written to this node's cache only and uploaded after the hand-off.
+	buildCtx, devLayerNode := h.devLayerBuildContext(ctx, be, app, *dep, appsKey)
+	devLayerHeld := false
+	if devLayerNode != "" {
+		// A layer written node-first and never recorded pending would stay
+		// pinned with no upload: leave it to the cache's eviction.
+		defer func() {
+			if !devLayerHeld {
+				h.releaseDevLayer(be, dep.ID, appsKey)
+			}
+		}()
+	}
+	result, err := h.localOCIAppLayer(buildCtx, app, *dep, acct, source, runtime, manifest, rootfs.BuildInput{
 		GuestInitPath:  h.guestInitPath,
 		Plan:           acct.Plan,
 		Storage:        be,
@@ -1012,11 +1058,21 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 			return fmt.Errorf("imaged: stamp runtime base: %w", err)
 		}
 	}
+	// The pending record goes before the rootfs stamp, so no boot of the
+	// deployment can be placed without it.
+	pendingLayer, err := h.holdDevLayerUpload(ctx, be, dep.ID, devLayerNode, appsKey)
+	if err != nil {
+		return err
+	}
+	devLayerHeld = pendingLayer
 	if err := h.publishSourceRootfs(ctx, app, *dep, appsKey, result, source); err != nil {
 		return fmt.Errorf("imaged: stamp local OCI rootfs: %w", err)
 	}
-	if err := h.replicateLayer(ctx, appsKey); err != nil {
-		return err
+	if !pendingLayer {
+		// A pending layer is replicated after its upload.
+		if err := h.replicateLayer(ctx, appsKey); err != nil {
+			return err
+		}
 	}
 	markLayerPhase(ctx, "publish_rootfs")
 	h.log.Info("imaged: build local OCI app layer", "app", app.Slug, "bytes", result.ContentBytes)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"sort"
@@ -431,6 +432,7 @@ func (s *server) createProjectEnvironment(w http.ResponseWriter, r *http.Request
 	}
 	environment, clone, err := s.persistProjectEnvironment(r, acct, project, req)
 	if err != nil {
+		s.logEnvironmentCreateFailure(r.Context(), project.ID, req, err)
 		writeCreateProjectEnvironmentError(w, project.Slug, req, acct, err)
 		return
 	}
@@ -459,6 +461,7 @@ func (s *server) createProjectEnvironment(w http.ResponseWriter, r *http.Request
 			SecretReferencesCopied: clone.SecretReferencesCopied,
 			ProjectSecretsCopied:   clone.ProjectSecretsCopied,
 			BindingsCopied:         clone.BindingsCopied, RoutesCopied: clone.RoutesCopied, PoliciesCopied: clone.PoliciesCopied, SharedResources: sharedResources,
+			CacheVariablesRemoved: clone.CacheVariablesRemoved,
 		}
 	}
 	writeJSON(w, http.StatusCreated, response)
@@ -548,6 +551,8 @@ func (s *server) persistProjectEnvironment(r *http.Request, acct state.Account, 
 		}
 		return state.ProjectEnvironment{}, result, err
 	}
+	// A cache binding serves one environment (ADR-20261116192126 amendment 5).
+	result.CacheVariablesRemoved = s.dropClonedCacheVariables(ctx, acct, apps, req.FromEnvironment, req.Slug)
 	if !req.ShareResources {
 		result.BindingsCopied = len(preparedBindingIDs)
 		return environment, result, nil
@@ -579,6 +584,29 @@ func (s *server) persistProjectEnvironment(r *http.Request, acct state.Account, 
 	result.BindingsCopied = count
 	result.SharedResources = sharedKinds
 	return environment, result, nil
+}
+
+// logEnvironmentCreateFailure records why an environment create or clone
+// failed. A prod clone on 2026-12-06 answered "Clone cleanup incomplete"
+// with no log line naming the step that failed or the cleanup that did not
+// finish. Error text in the chain is sentinel-level (provider adapters keep
+// raw provider text out of it); reason adds the adapters' loggable reasons.
+func (s *server) logEnvironmentCreateFailure(ctx context.Context, projectID string, req api.CreateProjectEnvironmentRequest, err error) {
+	if s.log == nil {
+		return
+	}
+	level := slog.LevelError
+	var quota *state.ProjectEnvironmentCloneQuotaError
+	if errors.Is(err, state.ErrConflict) || errors.Is(err, state.ErrNotFound) || errors.As(err, &quota) ||
+		errors.Is(err, state.ErrProjectEnvironmentCleanupPending) {
+		level = slog.LevelWarn
+	}
+	s.log.Log(context.WithoutCancel(ctx), level, "project environment create failed",
+		"project_id", projectID, "environment", logsanitize.Field(req.Slug),
+		"from_environment", logsanitize.Field(req.FromEnvironment), "share_resources", req.ShareResources,
+		"cleanup_incomplete", errors.Is(err, errProjectEnvironmentCloneCleanup),
+		"reason", logsanitize.Field(managedpostgres.LoggableReason(err)),
+		"err", logsanitize.FieldAny(err))
 }
 
 func writeCreateProjectEnvironmentError(w http.ResponseWriter, projectSlug string, req api.CreateProjectEnvironmentRequest, acct state.Account, err error) {
@@ -713,6 +741,11 @@ func (s *server) deleteProjectEnvironment(w http.ResponseWriter, r *http.Request
 	if s.deleteProjectEnvironmentBranch(w, r, acct, project, environment) {
 		return
 	}
+	retire := r.URL.Query().Get("retire_deployments") == "true"
+	if retire {
+		// Prod hunt r89: the caller confirmed tearing the environment down.
+		r = r.WithContext(state.WithEnvironmentDeleteRetiresDeployments(r.Context()))
+	}
 	resourceCleanup, err := s.planProjectEnvironmentManagedResourceCleanup(r.Context(), acct, project, environmentSlug)
 	if err != nil {
 		s.logEnvironmentDeleteFailure(project.ID, environmentSlug, "inspect managed resources", err)
@@ -755,8 +788,7 @@ func (s *server) deleteProjectEnvironment(w http.ResponseWriter, r *http.Request
 			api.WriteProblem(w, environmentHasBranchesProblem(environmentSlug))
 		case errors.Is(err, state.ErrConflict):
 			api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict,
-				"Project environment cannot be deleted",
-				"only unprotected, non-production environments without live or in-progress deployments can be deleted"))
+				"Project environment cannot be deleted", environmentDeleteConflictDetail(retire)))
 		default:
 			s.logEnvironmentDeleteFailure(project.ID, environmentSlug, "delete environment", err)
 			api.WriteProblem(w, api.ErrCapacity("could not delete project environment"))
@@ -766,7 +798,9 @@ func (s *server) deleteProjectEnvironment(w http.ResponseWriter, r *http.Request
 	s.audit.Emit(r.Context(), "project.environment.deleted", &acct.ID, map[string]any{
 		"project_id": project.ID, "project_slug": project.Slug,
 		"environment_id": environment.ID, "environment_slug": environment.Slug,
+		"retired_deployments": retire,
 	})
+	s.revokeEnvironmentCacheGrants(context.WithoutCancel(r.Context()), acct, project.ID, environmentSlug)
 	if cleanupJob.ID != "" {
 		cleanupErr := s.cleanupProjectEnvironmentManagedResourcePayload(context.WithoutCancel(r.Context()), acct, cleanupJob.Resources)
 		if cleanupErr == nil {
@@ -806,4 +840,14 @@ func projectEnvironmentResponse(environment state.ProjectEnvironment) api.Projec
 func projectEnvironmentNotFound(projectSlug, environmentSlug string) *api.Problem {
 	return api.NewProblem(http.StatusNotFound, api.CodeNotFound,
 		"Project environment not found", "no environment "+environmentSlug+" exists in project "+projectSlug)
+}
+
+// environmentDeleteConflictDetail names the way through a refused delete: a
+// live deployment is retired by confirming the teardown.
+func environmentDeleteConflictDetail(retired bool) string {
+	if retired {
+		return "only unprotected, non-production environments can be deleted"
+	}
+	return "only unprotected, non-production environments without live or in-progress deployments can be deleted; " +
+		"to stop and remove the environment's deployments with it, repeat with retire_deployments=true (CLI: --yes)"
 }

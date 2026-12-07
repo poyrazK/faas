@@ -116,7 +116,14 @@ var registry = []Spec{
 	{Domain: Runtime, Readers: []string{"vmmd", "secretd"}, Roles: bothRoles, Wired: true, Columns: join(
 		cols("app_secrets", "ciphertext"),
 		cols("project_environment_secrets", "ciphertext"),
+		cols("secret_group_values", "ciphertext"),
 		cols("app_config_guard_secrets", "ciphertext"),
+		// ADR-20261128195037 §2: replaced values kept up to 30 days so a
+		// rollback restores them; copied as stored, never opened by apid.
+		cols("app_secret_versions", "ciphertext"),
+		cols("project_environment_secret_versions", "ciphertext"),
+		// ADR-20261130214124 §7: retained group values, copied back by undo.
+		cols("secret_group_value_versions", "ciphertext"),
 		cols("managed_postgres_cutover_credentials", "ciphertext"),
 		cols("deployment_release_secret_snapshots", "values_json"),
 		cols("project_release_secret_bundles", "values_json"),
@@ -135,6 +142,14 @@ var registry = []Spec{
 		// key, sealed at the source by vmmd exactly as a crash capture's,
 		// opened by vmmd (or secretd by reference) to restore it.
 		cols("snapshots", "sealed_key"),
+		// ADR-20261128180713 §2: a browser profile save's key, sealed at
+		// the source by vmmd to the fleet recipient (no secretd opener
+		// yet), opened by vmmd to load the profile into its next session.
+		cols("sandbox_browser_profiles", "sealed_key"),
+		// ADR-20261202083459 §1: a customer egress proxy's URL, sealed by
+		// apid to the fleet recipient, opened by vmmd to register a
+		// session's VM with the agent egress gateway.
+		cols("sandbox_egress_proxies", "sealed_url"),
 	)},
 	{Domain: Outbound, Readers: []string{"outboundd"}, Roles: cpOnly, Wired: true, Columns: join(
 		cols("outbound_integration_credentials", "authorization_sealed"),
@@ -145,6 +160,9 @@ var registry = []Spec{
 	{Domain: Build, Readers: []string{"imaged", "vmmd", "secretd"}, Roles: bothRoles, Wired: true, Columns: join(
 		cols("app_registry_credentials", "password_encrypted"),
 		cols("job_registry_credentials", "password_encrypted"),
+		// ADR-20261205140000: a Compose project's credentials, opened by the
+		// same pullers when an app holds none of its own for the host.
+		cols("project_registry_credentials", "password_encrypted"),
 	)},
 	{Domain: Source, Readers: []string{"githubd"}, Roles: cpOnly, Wired: true, Columns: join(
 		cols("github_installations", "sealed_install_token"),
@@ -223,6 +241,9 @@ var registry = []Spec{
 		cols("execution_files", "sealed_key"),
 		cols("execution_task_versions", "sealed_definition"),
 		cols("account_billing_connections", "sealed_secret"),
+		// apid keeps the Data API's MCP server key to relay agent requests
+		// (ADR-20261129150000); the runtime only ever sees its hash.
+		cols("data_api_mcp_keys", "sealed_key"),
 		cols("inbound_webhook_endpoints", "signing_secret_sealed", "previous_signing_secret_sealed"),
 		cols("gitlab_oauth_connections", "credentials_sealed"),
 		cols("issue_slack_installations", "token_sealed"),

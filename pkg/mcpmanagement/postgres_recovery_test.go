@@ -155,7 +155,7 @@ func TestPostgresRecoveryListScopesAndDeduplicatesEvidence(t *testing.T) {
 		Toolsets: []string{ToolsetDiagnose}, Environments: &EnvironmentConsent{Named: map[string]EnvironmentGrant{
 			"shop/staging": {Project: "shop", Environment: "staging", ProjectID: projectID, EnvironmentID: stageID, Apps: apps},
 		}}}
-	cs, ctx := connectManagementTestClient(t, api.NewClient(backend.URL, testToken).WithProjectOrganization(org), opts, "2026-07-28")
+	cs, ctx := connectSelectedTestClient(t, api.NewClient(backend.URL, testToken).WithProjectOrganization(org), opts, "2026-07-28")
 	args := postgresRecoveryListArgs{Project: "shop", Environment: "staging"}
 	read := func(args postgresRecoveryListArgs) postgresRecoveryList {
 		t.Helper()

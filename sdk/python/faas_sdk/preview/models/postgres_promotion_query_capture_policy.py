@@ -27,7 +27,7 @@ class PostgresPromotionQueryCapturePolicy:
     enabled_at: datetime.datetime | Unset = UNSET
     regression_alert: PostgresPromotionQueryAlertPolicy | Unset = UNSET
     readiness: PostgresPromotionCaptureReadiness | Unset = UNSET
-    """ Point-in-time readiness for capturing a comparison and using the configured regression webhook, if any. """
+    """Point-in-time readiness for capturing a comparison and using the configured regression webhook, if any."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

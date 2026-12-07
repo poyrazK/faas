@@ -75,9 +75,9 @@ Capture a baseline from the approved target database and environment, then
 check that target before starting the promotion.
 
 ```sh
-gregale postgres schema snapshot orders --app checkout --scope production \
+gregale postgres schema capture orders --app checkout --env production \
   --out approved-schema.json
-gregale postgres schema check orders --app checkout --scope production \
+gregale postgres schema check orders --app checkout --env production \
   --baseline approved-schema.json --json
 ```
 

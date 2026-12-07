@@ -111,6 +111,18 @@ func TestAuthProjectFilesRenderForTheLanguage(t *testing.T) {
 	if strings.Contains(python[0].Content, "fastapi") {
 		t.Error("FastAPI code in a project without FastAPI")
 	}
+	// Found by the 2026-11-29 local trial: the Python SDK's claim is
+	// subject, a backend run without .env needs a clear error, and a session
+	// just returned by the hosted pages skips /sign-in's loop guard.
+	if !strings.Contains(python[0].Content, "claims.subject is the user ID") || !strings.Contains(python[0].Content, "GREGALE_AUTH_URL is not set") {
+		t.Error("the Python helper names claims.subject and explains a missing GREGALE_AUTH_URL")
+	}
+	if node := main.AuthProjectFiles(main.AuthProject{Framework: "node"}, url); !strings.Contains(node[0].Content, "GREGALE_AUTH_URL is not set") {
+		t.Error("the Node helper explains a missing GREGALE_AUTH_URL")
+	}
+	if !strings.Contains(next15[4].Content, "const fresh = await auth.sessionFromUrl()") || !strings.Contains(next15[4].Content, "(!fresh || wasFresh === '1')") {
+		t.Errorf("%s: a fresh hosted sign-in must skip the bounce guard once", next15[4].Path)
+	}
 }
 
 func TestAddPackageDependency(t *testing.T) {
@@ -153,6 +165,59 @@ func TestAuthDatabaseCost(t *testing.T) {
 	cost, err := main.AuthDatabaseCost(api.PlanPro, one)
 	if err != nil || !strings.Contains(cost, "3 database(s) (1 in use)") || !strings.Contains(cost, "75 compute-unit hours") {
 		t.Errorf("Pro: %q, %v", cost, err)
+	}
+}
+
+// The Auth app is a deployed app: a full plan is refused before init makes
+// and waits for a database it could not use.
+func TestAuthAppRoom(t *testing.T) {
+	full := api.AccountResponse{Plan: "hobby", AppCount: 5, Limits: api.AccountLimits{DeployedApps: 5}}
+	if err := main.AuthAppRoom(full); err == nil || !strings.Contains(err.Error(), "allows 5 deployed apps and 5 are in use") {
+		t.Errorf("full plan: %v", err)
+	}
+	if err := main.AuthAppRoom(api.AccountResponse{Plan: "hobby", AppCount: 4, Limits: api.AccountLimits{DeployedApps: 5}}); err != nil {
+		t.Errorf("one place left: %v", err)
+	}
+	if err := main.AuthAppRoom(api.AccountResponse{Plan: "scale", AppCount: 900}); err != nil {
+		t.Errorf("no limit reported: %v", err)
+	}
+}
+
+// A new Auth app without an email provider cannot confirm sign-ups, so init
+// says so first; one with a provider, or with autoconfirm, needs no step.
+func TestAuthInitEmailStep(t *testing.T) {
+	var settings main.AuthPublicSettings
+	settings.Signup.Enabled = true
+	if !main.AuthNeedsEmailProvider(settings) {
+		t.Error("open sign-up with no provider must ask for one")
+	}
+	settings.Signup.Autoconfirm = true
+	if main.AuthNeedsEmailProvider(settings) {
+		t.Error("autoconfirm sends no confirmation")
+	}
+	settings.Signup.Autoconfirm, settings.Email.Configured = false, true
+	if main.AuthNeedsEmailProvider(settings) {
+		t.Error("a configured provider sends it")
+	}
+	if step := main.AuthEmailStep("shop-auth"); !strings.Contains(step, "gregale auth config shop-auth --email-provider resend") || !strings.Contains(step, "email_provider_unconfigured") {
+		t.Errorf("step = %q", step)
+	}
+}
+
+// A custom domain added after the Auth app was made moves the app's URL but
+// not the issuer its tokens carry (AUTH_EXTERNAL_URL is fixed at creation).
+func TestAuthIssuerMoved(t *testing.T) {
+	var settings main.AuthPublicSettings
+	if got := main.AuthIssuerMoved(settings, "https://auth.shop.example/auth/v1"); got != "" {
+		t.Errorf("an app without the issuer field must not warn: %q", got)
+	}
+	settings.Issuer = "https://shop-auth.gregale.app/auth/v1"
+	if got := main.AuthIssuerMoved(settings, settings.Issuer); got != "" {
+		t.Errorf("same issuer warned: %q", got)
+	}
+	got := main.AuthIssuerMoved(settings, "https://auth.shop.example/auth/v1")
+	if !strings.Contains(got, "issued by https://shop-auth.gregale.app/auth/v1") || !strings.Contains(got, "custom domains are not supported") {
+		t.Errorf("warning = %q", got)
 	}
 }
 
@@ -332,6 +397,29 @@ func TestWireAuthProjectSeesOtherExtensionsAndEdgeFiles(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(result.NextSteps, "\n"), "middleware.js already exists, so init did not protect /dashboard") {
 		t.Errorf("next steps do not ask to protect /dashboard by hand: %v", result.NextSteps)
+	}
+}
+
+func TestAuthNextStepsLoadTheEnvFileThisProjectCan(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		project main.AuthProject
+		want    string
+	}{
+		{"commonjs", main.AuthProject{Framework: "node"}, "require('dotenv/config')"},
+		{"commonjs under src", main.AuthProject{Framework: "node", Base: "src"}, "import('./src/gregale-auth.mjs').then("},
+		{"esm", main.AuthProject{Framework: "node", ESM: true}, "node --env-file=.env"},
+		{"typescript", main.AuthProject{Framework: "node", TypeScript: true}, "tsx --env-file=.env"},
+		{"flask", main.AuthProject{Framework: "python"}, "load_dotenv()"},
+		{"fastapi", main.AuthProject{Framework: "python", FastAPI: true}, "uvicorn --env-file .env"},
+	} {
+		steps := strings.Join(main.AuthNextSteps(tc.project, &main.AuthInitResult{URL: "https://shop-auth.gregale.app"}), "\n")
+		if !strings.Contains(steps, tc.want) {
+			t.Errorf("%s: next steps lack %q:\n%s", tc.name, tc.want, steps)
+		}
+	}
+	if steps := strings.Join(main.AuthNextSteps(main.AuthProject{Framework: "node"}, &main.AuthInitResult{URL: "https://shop-auth.gregale.app"}), "\n"); strings.Contains(steps, "import 'dotenv/config'") {
+		t.Errorf("commonjs project told to import: %s", steps)
 	}
 }
 

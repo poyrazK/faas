@@ -73,13 +73,47 @@ func (m *management) checkPlan(ctx context.Context, args getActionArgs) (any, er
 		return nil, invalid("invalid_plan", "saved plan is no longer available")
 	}
 	out := newPlanCheck(p.ID, p.ExpiresAt)
-	replay := out.replay(p.attempted, p.result != nil || p.budgetResult != nil || p.regressionResult != nil)
+	replay := out.replay(p.attempted, p.result != nil || p.budgetResult != nil || p.regressionResult != nil || p.localReceipt != nil)
+	if isFirstDeployProposal(p) {
+		if !m.opts.AllowWrites {
+			out.observe(invalid("writes_disabled", "connection writes are disabled"))
+		} else if err := m.defaultAccess(true); err != nil {
+			out.observe(err)
+		} else if !replay {
+			out.observe(m.checkFirstDeployPlan(ctx, p, out))
+		}
+		guard.value = out
+		return guard, nil
+	}
 	out.observe(m.checkAppPlanAuthority(ctx, p))
 	if !replay {
 		out.observe(m.checkAppPlanBaseline(ctx, p, out))
 	}
 	guard.value = out
 	return guard, nil
+}
+
+func (m *management) checkFirstDeployPlan(ctx context.Context, p *releasePlan, out *planCheck) error {
+	account, err := m.client.Whoami(ctx)
+	if err != nil {
+		return err
+	}
+	if account.ID != p.AccountID {
+		return invalid("account_changed", "account identity changed; create a new connection and plan")
+	}
+	if _, err := m.client.GetApp(ctx, p.App); err == nil {
+		out.BaselineCheck = "changed"
+		return invalid("plan_stale", "the app was created since planning; plan again")
+	} else if !notFound(err) {
+		return err
+	}
+	out.BaselineCheck = "unchanged"
+	if !p.LocalSource.CreateOnly {
+		if err := firstDeployCapacity(account); err != nil {
+			return invalid(api.CodePlanLimitApps, "this account has no available deployed app slots")
+		}
+	}
+	return nil
 }
 
 func planEnvironment(p *releasePlan) string {

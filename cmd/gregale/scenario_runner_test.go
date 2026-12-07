@@ -189,13 +189,45 @@ func TestExpandTestSecretValue(t *testing.T) {
 }
 
 func TestScenarioWorkloadSecretsUseInternalServiceURLs(t *testing.T) {
-	urls := main.ScenarioInternalServiceURLs(map[string]string{"back": "dev-h9c-back-1", "export-api": "dev-export-api-1"})
+	urls := main.ScenarioInternalServiceURLs(map[string]string{"back": "dev-h9c-back-1", "export-api": "dev-export-api-1"}, nil, nil)
 	got, err := main.ExpandTestSecretValue("${service.back.url}/x", urls, nil, nil, "run-123", "secret-456")
 	if err != nil || got != "http://back.svc.gregale:10081/x" {
 		t.Fatalf("expanded = (%q, %v), want the in-platform service URL", got, err)
 	}
 	if urls["export-api"] != "http://export-api.svc.gregale:10081" {
 		t.Fatalf("primary workload URL = %q", urls["export-api"])
+	}
+}
+
+// Async routes act only at the edge, so a sibling's secret must carry an
+// async-routed service's public URL to reach its durable 202 queue entry.
+func TestScenarioAsyncRoutedServiceKeepsPublicURL(t *testing.T) {
+	urls := main.ScenarioInternalServiceURLs(
+		map[string]string{"worker": "dev-worker-1", "notifications": "dev-sink-1"},
+		map[string]string{"worker": "https://dev-worker-1.gregale.app", "notifications": "https://dev-sink-1.gregale.app"},
+		map[string]bool{"worker": true},
+	)
+	if urls["worker"] != "https://dev-worker-1.gregale.app" {
+		t.Fatalf("async-routed worker URL = %q, want its public URL", urls["worker"])
+	}
+	if urls["notifications"] != "http://notifications.svc.gregale:10081" {
+		t.Fatalf("plain service URL = %q, want the in-platform URL", urls["notifications"])
+	}
+}
+
+// An async-routed service's warm evidence is its completed invocation; a
+// failed or another service's invocation does not count.
+func TestCompletedTestInvocation(t *testing.T) {
+	invocations := []main.TestInvocationEvidence{
+		{Service: "worker", State: "failed"},
+		{Service: "other", State: "completed"},
+	}
+	if main.CompletedTestInvocation(invocations, "worker") {
+		t.Fatal("failed invocation counted as completed")
+	}
+	invocations = append(invocations, main.TestInvocationEvidence{Service: "worker", State: "completed"})
+	if !main.CompletedTestInvocation(invocations, "worker") {
+		t.Fatal("completed invocation not found")
 	}
 }
 
@@ -377,7 +409,8 @@ func TestWaitForTestOutputsChecksEveryWorkloadQueue(t *testing.T) {
 }
 
 func (f *testOutputFakeClient) ListBucketObjects(_ context.Context, _, bucket, prefix, cursor string, _ int) (api.BucketObjectPage, error) {
-	if bucket != "exports-123" || prefix != "reports/run-123/" || cursor != "" {
+	// The API addresses a bucket by its ID, never its name.
+	if bucket != "6f1c3f0e-6a4b-4b58-9f1d-1d0f5d0b2a11" || prefix != "reports/run-123/" || cursor != "" {
 		return api.BucketObjectPage{}, fmt.Errorf("unexpected object lookup %q %q %q", bucket, prefix, cursor)
 	}
 	if f.polls < 2 {
@@ -393,7 +426,7 @@ func TestWaitForTestOutputsPollsQueueAndObjects(t *testing.T) {
 	outputs, err := main.WaitForTestOutputs(ctx, client, []string{"test-app"}, main.TestWaitFor{
 		QueueIdle: true,
 		Objects:   []main.TestObjectOutput{{Bucket: "exports", Prefix: "reports/${GREGALE_TEST_RUN_ID}/", MinCount: 1, MinTotalBytes: 1}},
-	}, map[string]main.TestBucketRef{"exports": {Name: "exports-123", AppSlug: "test-app"}}, "run-123")
+	}, map[string]main.TestBucketRef{"exports": {ID: "6f1c3f0e-6a4b-4b58-9f1d-1d0f5d0b2a11", Name: "exports-123", AppSlug: "test-app"}}, "run-123")
 	if err != nil {
 		t.Fatal(err)
 	}

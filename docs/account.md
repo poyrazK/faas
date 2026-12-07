@@ -195,7 +195,7 @@ invite people who only need to look, such as support staff or auditors, as
 
 | Role | Can |
 |---|---|
-| `owner` | Everything an admin can, plus change roles, remove members, change the plan, require two-factor authentication, transfer ownership and delete the organization. There is exactly one owner. |
+| `owner` | Everything an admin can, plus change roles, remove members, change the plan, require two-factor authentication, add or remove owners, transfer ownership and delete the organization. An organization can have several owners; they are equal. |
 | `admin` | Everything a developer can, plus delete apps and projects, change their access and security settings, manage databases and object storage, replay queue messages, invite members other than admins, and create or revoke organization API keys. |
 | `developer` | Read apps and logs, change app settings, deploy, manage secrets, approve releases, attach databases and storage, and send and consume queue messages. |
 | `viewer` | Read apps, logs, projects, databases, storage and queues. Changes nothing. |
@@ -229,24 +229,32 @@ also cancels the invitations you sent that were not yet accepted.
 
 ### Changing roles, removing members and ownership
 
-Only the owner changes roles and removes members:
+Only owners change roles and remove members:
 
 ```bash
 gregale org members update --org acme --user USER_ID --role viewer
 gregale org members rm --org acme --user USER_ID
-gregale org owner set --org acme --to USER_ID
+gregale org owner grant --org acme --member USER_ID   # another owner
+gregale org owner revoke --org acme --member USER_ID  # the owner becomes an admin
+gregale org owner set --org acme --to USER_ID         # hand over; you become an admin
 ```
 
-Nobody can be given the `owner` role directly. To transfer ownership,
-`gregale org owner set` hands it to an existing member, and the previous owner
-becomes an admin.
-Transferring ownership and deleting the organization need a signed-in browser,
-so an API key alone cannot do either. `gregale org owner set` and
-`gregale org delete SLUG` open a confirm page in your browser, where you type
-the organization's slug; the organization's page offers the same as **Make
-owner** next to each member and **delete the organization**. Delete an
-organization's apps before deleting it; a deleted organization cannot be
-restored. The last owner cannot be removed or leave (`409 org_last_owner`).
+An organization can have several owners, and every owner can do everything
+the others can, so add a second owner before the first is away. Invitations
+and `members update` cannot grant `owner`: an owner adds an existing member
+as an owner with `gregale org owner grant`. `gregale org owner set` transfers
+ownership: the member becomes an owner and you become an admin. Every owner is
+emailed when an owner is added, removed or changes.
+
+Adding, removing or demoting an owner, transferring ownership and deleting the
+organization need a signed-in browser, so an API key alone cannot do any of
+them. `gregale org owner grant|revoke|set` and `gregale org delete SLUG` open a
+confirm page in your browser, where you type the organization's slug; the
+organization's page offers the same as **Add as owner**, **Remove as owner**
+and **Make owner** next to each member, and **delete the organization**.
+Delete an organization's apps before deleting it; a deleted organization
+cannot be restored. The last owner cannot step down, be removed or leave
+(`409 org_last_owner`); another owner can leave with `gregale org leave`.
 
 ### Member limits
 
@@ -302,6 +310,92 @@ keys a departing member made with `gregale org key delete` if they may still
 hold them. Transferring ownership and deleting the organization always need
 a signed-in browser. A key cannot make its creator leave the organization.
 
+### Moving a project or app into another organization
+
+A project moves with every app in it; an app that is not in a project moves
+on its own. Use this when work that started on a personal account belongs to
+a team organization now, or to move it back.
+
+```bash
+gregale project move shop --to-org acme
+gregale app move api --to-org acme
+gregale project move shop --from-org acme --to-org acme-labs
+```
+
+The command opens a confirm page in your browser. You must be an owner or
+admin of both organizations, signed in recently. The page lists the apps and
+managed PostgreSQL databases that move and asks you to type the project or
+app name. `--from-org` defaults to the app's own organization, or to your
+personal account for a project.
+
+What moves with the apps: their crons, custom domains, alert rules, object
+buckets, queue bindings, managed PostgreSQL databases (with their backup
+schedules), caches, secrets and environment variables. A database restored
+from one that is being deleted takes that source along. Storage namespaces, bucket contents and secret values do not change, and
+running instances keep running. Usage up to the move stays with the old
+organization; usage after it bills the new one.
+
+The target plan must fit what moves: app count, RAM per app, crons, alert
+rules and managed PostgreSQL databases and classes. Databases, crons and
+alert rules count against the same plan as ones created there: the
+organization's once it pays for its resources, otherwise the plan of the
+account that created them. Otherwise
+the move is refused with the limit it exceeds. Nothing moves out of an
+organization that is suspended, past due or being deleted. If an app or
+database is added or removed while the move runs, nothing moves and you can
+try again. These keep a move from happening until you
+deal with them, and the page names each one:
+
+- a database, cache grant, backup bucket or redirecting domain shared with an
+  app that stays behind;
+- a running restore drill, or a project held for an environment clone;
+- a static egress IP, an open pull request preview, an application standard
+  the old organization assigned, or a queue binding an enforcing Git source
+  manages;
+- a project slug the target organization already uses;
+- a personal account as the target for an app another member created: a
+  personal account holds only its owner's apps.
+
+There is no undo window. To undo a move, move the project or app back; the
+same checks apply. Both organizations' activity feeds record the move, and
+the owners of both organizations get an email about it.
+
+### Converting an organization to a personal account
+
+When you are the only member left, convert the organization instead of
+keeping it: everything in it moves into your personal account and the
+organization is deleted.
+
+```bash
+gregale org convert --org acme
+```
+
+The command opens a confirm page in your browser. You must be the
+organization's only member and its owner, signed in recently. The page lists
+every project and app that moves and asks you to type the organization's
+slug. One step moves them all, with the same things a single move carries;
+either everything moves or nothing does.
+
+- Your personal plan must fit everything at once: app count, RAM per app,
+  crons, alert rules and managed PostgreSQL databases. Upgrade it first if it
+  does not.
+- The organization's API keys and pending invitations are revoked, and the
+  people who created the keys get an email. Make new keys on your personal
+  account for CI.
+- The organization's subscription ends at the end of the billing period.
+  Usage up to the conversion stays with the organization.
+
+The conversion is refused, naming each one, while the organization holds:
+
+- an app or project another account created: a personal account holds only
+  its owner's apps. Delete it or move it to another organization first;
+- a managed PostgreSQL database or object bucket bound to no app, since
+  nothing carries it. Delete it or bind it to an app first;
+- anything that keeps a single move from happening (listed above).
+
+A conversion cannot be undone in one step. To go back, create an organization
+and move projects into it.
+
 ### Require two-factor authentication
 
 The owner can require every member to use two-factor authentication with
@@ -312,7 +406,9 @@ they turn it on.
 ## Export and deletion
 
 Export your data with `gregale account export -o export.json`
-(`--no-secrets` leaves out the sealed secret ciphertext). Exports are
+(`--no-secrets` leaves out the sealed secret ciphertext). Export needs your
+sign-in or an `admin` key: an `apps:read` or agent key cannot export, and
+reads only app-scoped audit events (no sign-ins, keys or members). Exports are
 rate-limited and produce an audit event; store the resulting archive securely
 and delete it when no longer needed.
 

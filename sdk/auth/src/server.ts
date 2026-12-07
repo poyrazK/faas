@@ -25,6 +25,12 @@ export const DEFAULT_LEEWAY_SECONDS = 60
 // an unknown key ID at most once every 30 seconds.
 const jwksTTLMs = 300_000
 const jwksMinRefetchMs = 30_000
+// Without any keys every token fails, so a failed first fetch (the Auth app
+// waking or restarting) is retried sooner.
+const jwksColdRefetchMs = 5_000
+// A fetch that failed this recently means the Auth app is still down, so
+// callers answer at once instead of waiting behind the next fetch.
+const jwksOutageWindowMs = 60_000
 const maxTokenLength = 16 << 10
 const maxBodyBytes = 64 << 10
 
@@ -152,13 +158,16 @@ export function createVerifier(options: VerifierOptions) {
     return keys
   }
 
-  // refresh fetches the key set at most once every 30 seconds; concurrent
-  // callers share one fetch. A failed refresh keeps cached keys working.
+  // refresh fetches the key set at most once every 30 seconds after the last
+  // fetch ended, or every 5 while no key set has been fetched; concurrent
+  // callers share one fetch. While a fetch failed within the outage window,
+  // callers do not wait for the next one: they get that failure, or the
+  // cached keys, at once. A failed refresh keeps cached keys working.
   function refresh(): Promise<void> {
-    if (now() - attemptAt < jwksMinRefetchMs) return fetching ?? Promise.resolve()
-    attemptAt = now()
+    if (fetching) return lastError && now() - attemptAt < jwksOutageWindowMs ? Promise.resolve() : fetching
+    if (now() - attemptAt < (cached ? jwksMinRefetchMs : jwksColdRefetchMs)) return Promise.resolve()
     fetching = fetchKeys().then(keys => { cached = { keys, fetchedAt: now() }; lastError = null }, err => { lastError = err })
-      .finally(() => { fetching = null })
+      .finally(() => { attemptAt = now(); fetching = null })
     return fetching
   }
 
@@ -169,7 +178,9 @@ export function createVerifier(options: VerifierOptions) {
     await refresh()
     const found = cached?.keys.get(kid)
     if (found) return found
-    if (!cached && lastError) throw new AuthError(lastError.status, lastError.code)
+    // The last fetch failed, so the key may be new: 503, as when no keys are
+    // cached, rather than calling a token we could not check invalid.
+    if (lastError) throw new AuthError(lastError.status, lastError.code)
     throw invalid(`unknown signing key ${kid}`)
   }
 

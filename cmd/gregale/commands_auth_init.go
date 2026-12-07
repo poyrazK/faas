@@ -28,7 +28,7 @@ import (
 // flow on the hosted pages and the Auth URL to the project. It never
 // overwrites a file: one that exists is skipped and reported.
 
-const authInitUsage = "usage: gregale auth init [NAME] [--database DATABASE] [--framework next|react|html|node|python] [--dir DIR] [--site-url URL] [--region REGION] [--typescript] [--src] [--next-major N] [--fastapi] [--esm] [--yes] [--dry-run] [--no-write] [--local [--port N]]"
+const authInitUsage = "usage: gregale auth init [NAME] [--database DATABASE] [--framework next|react|html|node|python] [--dir DIR] [--site-url URL] [--region REGION] [--email-provider resend|postmark --email-from FROM --email-api-key-stdin] [--typescript] [--src] [--next-major N] [--fastapi] [--esm] [--yes] [--dry-run] [--no-write] [--local [--port N]]"
 
 // authProject is what init found in the project directory.
 type authProject struct {
@@ -79,20 +79,27 @@ type authInitResource struct {
 }
 
 type authInitResult struct {
-	App        authInitResource `json:"app"`
-	Database   authInitResource `json:"database"`
-	URL        string           `json:"url,omitempty"`
-	Issuer     string           `json:"issuer,omitempty"`
-	Framework  string           `json:"framework"`
-	SiteURL    string           `json:"site_url"`
-	Cost       string           `json:"cost,omitempty"`
-	Files      []authFile       `json:"files"`
-	Env        *authEnvChange   `json:"env,omitempty"`
-	Dependency authDependency   `json:"dependency"`
-	DryRun     bool             `json:"dry_run,omitempty"`
-	NextSteps  []string         `json:"next_steps"`
+	App       authInitResource `json:"app"`
+	Database  authInitResource `json:"database"`
+	URL       string           `json:"url,omitempty"`
+	Issuer    string           `json:"issuer,omitempty"`
+	Framework string           `json:"framework"`
+	SiteURL   string           `json:"site_url"`
+	Cost      string           `json:"cost,omitempty"`
+	// Email is the Auth app's email provider (resend, postmark) or "none":
+	// without one, sign-up confirmations, password resets and magic links
+	// fail with email_provider_unconfigured.
+	Email      string         `json:"email,omitempty"`
+	Files      []authFile     `json:"files"`
+	Env        *authEnvChange `json:"env,omitempty"`
+	Dependency authDependency `json:"dependency"`
+	DryRun     bool           `json:"dry_run,omitempty"`
+	NextSteps  []string       `json:"next_steps"`
 	// redirectStep asks to allow the sign-in return URL on a reused app.
 	redirectStep string
+	// emailStep asks for an email provider when people must confirm their
+	// address and none is set up.
+	emailStep string
 	// local wires the project to gregale auth dev; devCommand starts it
 	// with the port and site URL the project was wired for.
 	local      bool
@@ -101,6 +108,7 @@ type authInitResult struct {
 
 type authInitOptions struct {
 	name, database, framework, dir, siteURL, region string
+	emailProvider, emailFrom, emailAPIKey           string
 	yes, dryRun, noWrite, typescript, src, fastapi  bool
 	esm, local                                      bool
 	nextMajor, port                                 int
@@ -170,6 +178,9 @@ func parseAuthInitFlags(args []string) (authInitOptions, bool) {
 	esm := fs.Bool("esm", false, "the Node project is an ES module package (default: from package.json)")
 	local := fs.Bool("local", false, "wire the project to gregale auth dev on localhost instead of creating anything")
 	port := fs.Int("port", 0, fmt.Sprintf("with --local: the port gregale auth dev listens on (default %d)", authDevDefaultPort))
+	emailProvider := fs.String("email-provider", "", "HTTPS email provider for a new Auth app: resend or postmark (without one, sign-up confirmations and password resets fail)")
+	emailFrom := fs.String("email-from", "", "with --email-provider: sender address, or a display name with the address in angle brackets")
+	emailKeyStdin := fs.Bool("email-api-key-stdin", false, "with --email-provider: read the provider API key from stdin (prompted on a terminal; pass --yes when piping it)")
 	if err := parseInterspersed(fs, args); err != nil || fs.NArg() > 1 {
 		if err == nil {
 			PrintUsage(os.Stderr, authInitUsage, "auth")
@@ -179,6 +190,18 @@ func parseAuthInitFlags(args []string) (authInitOptions, bool) {
 	opts := authInitOptions{name: fs.Arg(0), database: strings.TrimSpace(*database), framework: *framework, dir: *dir, siteURL: *siteURL, region: strings.TrimSpace(*region), yes: *yes, dryRun: *dryRun, noWrite: *noWrite, typescript: *typescript, src: *src, nextMajor: *nextMajor, fastapi: *fastapi, esm: *esm, local: *local, port: *port}
 	if opts.local && opts.port == 0 {
 		opts.port = authDevDefaultPort
+	}
+	if *emailProvider != "" || *emailFrom != "" || *emailKeyStdin {
+		if opts.local {
+			PrintUsage(os.Stderr, authInitUsage, "auth")
+			return authInitOptions{}, false
+		}
+		email := authCreateOptions{}
+		if err := authEmailSettings(&email, *emailProvider, *emailFrom, *emailKeyStdin); err != nil {
+			printErr("Invalid email settings", err)
+			return authInitOptions{}, false
+		}
+		opts.emailProvider, opts.emailFrom, opts.emailAPIKey = email.emailProvider, email.emailFrom, email.emailAPIKey
 	}
 	if (opts.framework != "" && !authFrameworks[opts.framework]) || opts.nextMajor < 0 || (opts.local && (opts.database != "" || opts.region != "" || opts.yes)) ||
 		(!opts.local && opts.port != 0) || opts.port < 0 || opts.port > 65535 {
@@ -397,12 +420,28 @@ func planAuthInit(ctx context.Context, client *api.Client, opts authInitOptions,
 		if opts.database != "" || opts.region != "" {
 			return result, existing, printErr("Auth app exists", fmt.Errorf("%s already exists with its own database, so --database and --region do not apply; drop them, or choose another NAME", opts.name))
 		}
+		// Email settings of an existing app change through auth config,
+		// which init does not run: refuse rather than drop them.
+		if opts.emailProvider != "" {
+			return result, existing, printErr("Auth app exists", fmt.Errorf("%s already exists, so init does not change its email provider; drop the --email flags and run: printf '%%s' \"$API_KEY\" | gregale auth config %s --email-provider %s --email-from %q --email-api-key-stdin", opts.name, opts.name, opts.emailProvider, opts.emailFrom))
+		}
 		code := reuseAuthApp(ctx, app, &result, authSignInReturn(project, opts.siteURL))
 		if code != 0 {
 			return result, existing, code
 		}
 		result.Database = authInitResource{Action: "none"}
 	case isNotFound(err):
+		result.Email = authFirstNonEmpty(opts.emailProvider, "none")
+		if opts.emailProvider == "" {
+			result.emailStep = authEmailStep(opts.name)
+		}
+		// A full plan refuses the Auth app only after a new database was
+		// made and waited for, so it is checked first.
+		if account, err := client.Whoami(ctx); err != nil {
+			return result, existing, printErr("Could not read your plan", err)
+		} else if err := authAppRoom(account); err != nil {
+			return result, existing, printErr("No room for the Auth app", err)
+		}
 		db, code := planAuthDatabase(ctx, client, opts, &result)
 		if code != 0 {
 			return result, existing, code
@@ -443,11 +482,30 @@ func reuseAuthApp(ctx context.Context, app api.AppResponse, result *authInitResu
 	}
 	external, _ := authExternalOrigin(app)
 	result.App = authInitResource{Name: app.Slug, ID: app.ID, Action: "reuse"}
-	result.URL, result.Issuer = external, external+"/auth/v1"
+	result.URL, result.Issuer = external, authSigningIssuer(settings, external+"/auth/v1")
+	if warning := authIssuerMoved(settings, external+"/auth/v1"); warning != "" {
+		PrintWarn(osStderr, "%s", warning)
+	}
 	if !authAllowsRedirect(settings, returnURL) {
 		result.redirectStep = fmt.Sprintf("Allow %s to receive sign-ins: gregale auth config %s --redirect-urls %s", returnURL, app.Slug, strings.Join(append(append([]string{}, settings.RedirectURLs...), returnURL), ","))
 	}
+	result.Email = authFirstNonEmpty(settings.Email.Provider, "none")
+	if authNeedsEmailProvider(settings) {
+		result.emailStep = authEmailStep(app.Slug)
+	}
 	return 0
+}
+
+// authNeedsEmailProvider reports an Auth app whose people must confirm
+// their address (sign-up open, no autoconfirm) while it has no provider to
+// send the confirmation: every email sign-up fails.
+func authNeedsEmailProvider(settings authPublicSettings) bool {
+	return !settings.Email.Configured && settings.Signup.Enabled && !settings.Signup.Autoconfirm
+}
+
+// authEmailStep is the next step that sets up an email provider.
+func authEmailStep(app string) string {
+	return fmt.Sprintf("Add an email provider before anyone signs up: until then sign-up confirmations, password resets and magic links fail (email_provider_unconfigured). printf '%%s' \"$RESEND_API_KEY\" | gregale auth config %s --email-provider resend --email-from 'App <auth@your-domain>' --email-api-key-stdin (or postmark; see Email in docs/application-auth.md)", app)
 }
 
 // authAllowsRedirect mirrors the hosted pages' allowedRedirect: the target
@@ -513,6 +571,18 @@ func planAuthDatabase(ctx context.Context, client *api.Client, opts authInitOpti
 	return db, 0
 }
 
+// authAppRoom reports why the account cannot deploy one more app (the Auth
+// app is an ordinary deployed app), or nil. Init creates the app through
+// POST /v1/apps with no organization or project, so apid counts it against
+// the personal quota, which is the count and limit Whoami reports.
+func authAppRoom(account api.AccountResponse) error {
+	limit := account.Limits.DeployedApps
+	if limit > 0 && account.AppCount >= limit {
+		return fmt.Errorf("the %s plan allows %d deployed apps and %d are in use; delete one (gregale app delete NAME) or change plan (gregale billing plan PLAN)", account.Plan, limit, account.AppCount)
+	}
+	return nil
+}
+
 // authDatabaseCost describes what a new development database uses of the
 // plan, or why the plan cannot hold one.
 func authDatabaseCost(plan api.Plan, databases []api.ManagedPostgresDatabase) (string, error) {
@@ -552,6 +622,11 @@ func confirmAuthInit(result authInitResult, yes bool) int {
 		_, _ = fmt.Fprintf(w, "  use managed PostgreSQL %q\n", result.Database.Name)
 	}
 	_, _ = fmt.Fprintf(w, "  create and deploy the Auth app %q (one app on your plan; it parks when idle), returning sign-ins to %s\n", result.App.Name, result.SiteURL)
+	if result.Email == "none" {
+		_, _ = fmt.Fprintln(w, "  with no email provider: sign-up confirmations and password resets fail until you add one (--email-provider)")
+	} else if result.Email != "" {
+		_, _ = fmt.Fprintf(w, "  send its email with %s\n", result.Email)
+	}
 	added := 0
 	for _, file := range result.Files {
 		if file.Action == "create" {
@@ -590,7 +665,7 @@ func provisionAuthInit(ctx context.Context, client *api.Client, opts authInitOpt
 		return printErr("Database unavailable", err)
 	}
 	result.Database.ID = db.ID
-	authOpts := authCreateOptions{database: db.ID, scope: api.DefaultEnvScope, siteURL: result.SiteURL}
+	authOpts := authCreateOptions{database: db.ID, scope: api.DefaultEnvScope, siteURL: result.SiteURL, emailProvider: opts.emailProvider, emailFrom: opts.emailFrom, emailAPIKey: opts.emailAPIKey}
 	// Deploy progress goes to stderr so stdout carries only init's result.
 	saved := osStdout
 	osStdout = osStderr
@@ -785,6 +860,9 @@ func authPythonDependency(dir string, write bool) (authDependency, error) {
 
 func authNextSteps(project authProject, result *authInitResult) []string {
 	var steps []string
+	if result.emailStep != "" {
+		steps = append(steps, result.emailStep)
+	}
 	if result.redirectStep != "" {
 		steps = append(steps, result.redirectStep)
 	}
@@ -811,9 +889,31 @@ func authNextSteps(project authProject, result *authInitResult) []string {
 	case "html":
 		steps = append(steps, `Add <script type="module" src="/gregale-auth.js"></script> to your pages and a <button data-gregale-sign-in>Sign in</button>`)
 	case "node":
-		steps = append(steps, "Use requireUser (Express) or verifyRequest (fetch handlers) from the gregale-auth module on your API routes")
+		env := authFirstNonEmpty(authEnvFileName(result), ".env")
+		// The helper is .mjs in a CommonJS project, whose entry file can only
+		// require, and before Node 22.12 can load the helper only with import().
+		load := "import 'dotenv/config'"
+		if !project.ESM && !project.TypeScript {
+			load = fmt.Sprintf("require('dotenv/config') (before Node 22.12, load the helper with import('./%s').then(...), since CommonJS has no top-level await)", path.Join(project.Base, "gregale-auth.mjs"))
+		}
+		run := fmt.Sprintf("Run it with the Auth URL from %[1]s: node --env-file=%[1]s <your entry file> (Node 20.6+), or npm install dotenv and put %[2]s first in your entry file", env, load)
+		if project.TypeScript {
+			run = fmt.Sprintf("Run it with the Auth URL from %[1]s: pass it to your TypeScript runner (for example tsx --env-file=%[1]s <your entry file>), or npm install dotenv and put %[2]s first in your entry file", env, load)
+		}
+		steps = append(steps, "Use requireUser (Express) or verifyRequest (fetch handlers) from the gregale-auth module on your API routes", run)
 	case "python":
-		steps = append(steps, "Call verify_header (or current_user with FastAPI) from gregale_auth on your API routes")
+		env := authFirstNonEmpty(authEnvFileName(result), ".env")
+		// load_dotenv() finds the file from the calling module's directory, not
+		// the working directory.
+		dotenv := "from dotenv import load_dotenv; load_dotenv()"
+		if env != ".env" {
+			dotenv = fmt.Sprintf("from dotenv import load_dotenv, find_dotenv; load_dotenv(find_dotenv(%q))", env)
+		}
+		load := fmt.Sprintf("Load the Auth URL from %s before importing gregale_auth (pip install python-dotenv, then %s), or export GREGALE_AUTH_URL", env, dotenv)
+		if project.FastAPI {
+			load = fmt.Sprintf("Load the Auth URL from %[1]s when you run it locally (uvicorn --env-file %[1]s, which needs python-dotenv), or export GREGALE_AUTH_URL", env)
+		}
+		steps = append(steps, "Call verify_header (or current_user with FastAPI) from gregale_auth on your API routes", load)
 	}
 	if result.local {
 		deploy := "When you are ready to deploy, run gregale auth init again without --local: it creates the Auth app and gives the URL to put in " + authFirstNonEmpty(authEnvFileName(result), "your env file")

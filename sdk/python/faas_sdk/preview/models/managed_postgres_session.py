@@ -24,9 +24,9 @@ class ManagedPostgresSession:
     wait_event: str | Unset = UNSET
     application_name: str | Unset = UNSET
     target_id: UUID | Unset = UNSET
-    """ Short-lived cancel target for this execution when available. """
+    """Short-lived cancel target for this execution when available."""
     backend_start: datetime.datetime | Unset = UNSET
-    """ Start time of the PostgreSQL client backend. """
+    """Start time of the PostgreSQL client backend."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

@@ -10,6 +10,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/alertchannels"
 	"github.com/onebox-faas/faas/pkg/flagnotify"
 	"github.com/onebox-faas/faas/pkg/mail"
+	"github.com/onebox-faas/faas/pkg/sandboxchallengenotify"
 	"github.com/onebox-faas/faas/pkg/savedinsightnotify"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -141,4 +142,38 @@ func startFlagNotifications(ctx context.Context, store any, channels flagnotify.
 		Released: release.flagNotifications, Outcome: func(outcome string) { c.WithLabelValues(outcome).Inc() },
 	}
 	go r.Run(ctx)
+}
+
+// startSandboxChallengeNotifications emails accounts whose sandbox browser
+// reached a CAPTCHA, with how to open the live view, and sends it to the
+// channels they bound (ADR-20261202083459 §3). Without a mail transport
+// only channels are told; with neither the rows wait.
+func startSandboxChallengeNotifications(ctx context.Context, challenges sandboxchallengenotify.Challenges, store any, m mail.Sender,
+	channels sandboxchallengenotify.ChannelSender, reg prometheus.Registerer, log *slog.Logger) {
+	accounts, ok := store.(sandboxchallengenotify.Accounts)
+	lister, listOK := store.(sandboxchallengenotify.ChannelLister)
+	hasChannels := listOK && channels != nil
+	if !ok || (m == nil && !hasChannels) {
+		log.Info("meterd: sandbox browser challenge notifications off", "store", ok, "mail", m != nil, "channels", hasChannels)
+		return
+	}
+	c := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "meterd_sandbox_browser_challenge_notifications_total",
+		Help: "Sandbox browser CAPTCHA notifications by outcome: sent (by email or to a bound channel), skipped (no verified email, no channel took it, or the account is gone) or failed. ADR-20261202083459.",
+	}, []string{"outcome"})
+	for _, o := range []string{sandboxchallengenotify.OutcomeSent, sandboxchallengenotify.OutcomeSkipped, sandboxchallengenotify.OutcomeFailed} {
+		c.WithLabelValues(o).Add(0)
+	}
+	if reg != nil {
+		reg.MustRegister(c)
+	}
+	n := &sandboxchallengenotify.Notifier{Challenges: challenges, Accounts: accounts, Log: log,
+		Outcome: func(outcome string) { c.WithLabelValues(outcome).Inc() }}
+	if m != nil {
+		n.Mail = meterdChannelMailer{m}
+	}
+	if hasChannels {
+		n.ChannelList, n.Channels = lister, channels
+	}
+	go n.Run(ctx)
 }

@@ -2,7 +2,7 @@ package sandboxdata
 
 // Workspace archives (ADR-20261027090013 step 7). hydrate unpacks an
 // uploaded tar.gz into the workspace, within the plan's
-// SandboxWorkspaceMaxMB. persist has the session's node archive the
+// SandboxWorkspaceArchiveMaxMB. persist has the session's node archive the
 // workspace into Gregale's artifact store, within the account's
 // SandboxSnapshotBytesPerAccount, and answers with the recorded snapshot,
 // which a new session can start from.
@@ -89,30 +89,75 @@ func (h *Handler) workspacePersist(w http.ResponseWriter, r *http.Request) {
 		SHA256: resp.GetSha256(), Entries: resp.GetEntries(), ExpiresAt: time.UnixMilli(resp.GetExpiresAtUnixMs()).UTC()})
 }
 
-// persist asks the session's node to archive its workspace.
+// persist asks the session's node to archive its workspace. Like a call, it
+// finds the session's VM first: a token that names none waits for one
+// (resuming a paused session), and one that misses its VM resumes the
+// session and persists there. A missed persist ran nowhere, so it is safe to
+// send again.
 func (h *Handler) persist(ctx context.Context, c sandboxtoken.Claims, path string) (*vmmdpb.PersistSandboxWorkspaceResponse, *api.Problem) {
+	if prob := persistPathProblem(path); prob != nil {
+		return nil, prob
+	}
+	st := callStateFrom(ctx)
+	if st != nil && st.claims != nil {
+		c = *st.claims
+	}
+	if !c.Placed() {
+		if !h.canResume(st) {
+			return nil, api.NewProblem(http.StatusConflict, api.CodeSandboxNotReady, "Sandbox not ready",
+				"the session is still starting; read it again for a token that reaches its VM")
+		}
+		resumed, prob := h.resume(ctx, st, c, nil)
+		if prob != nil {
+			return nil, prob
+		}
+		c = resumed
+	}
+	resp, prob, missed := h.persistOnce(ctx, c, path)
+	if !missed || !h.canResume(st) {
+		if !missed {
+			markAnswered(st)
+		}
+		return resp, prob
+	}
+	resumed, rprob := h.resume(ctx, st, c, prob)
+	if rprob != nil {
+		return nil, rprob
+	}
+	resp, prob, _ = h.persistOnce(ctx, resumed, path)
+	return resp, prob
+}
+
+// persistPathProblem refuses a path that is invalid or outside the
+// workspace before anything is reserved; the guest checks again.
+func persistPathProblem(path string) *api.Problem {
 	if path != "" {
 		probe := sandboxproto.Request{Op: sandboxproto.OpArchiveCreate, Path: path, MaxBytes: 1}
 		if err := probe.Validate(); err != nil {
-			return nil, api.ErrValidation(strings.TrimPrefix(err.Error(), sandboxproto.ErrInvalidRequest.Error()+": "))
+			return api.ErrValidation(strings.TrimPrefix(err.Error(), sandboxproto.ErrInvalidRequest.Error()+": "))
 		}
-		// Refused before anything is reserved; the guest checks again.
 		if _, inside := sandboxproto.WorkspacePath(sandboxWorkspace, path); !inside {
-			return nil, api.NewProblem(http.StatusForbidden, api.CodeSandboxOutsideWorkspace, "Sandbox refused the call", "path must be inside the workspace")
+			return api.NewProblem(http.StatusForbidden, api.CodeSandboxOutsideWorkspace, "Sandbox refused the call", "path must be inside the workspace")
 		}
 	}
+	return nil
+}
+
+// persistOnce persists on the VM c names. missed reports that no VM answered
+// there: the node is gone or does not run the session.
+func (h *Handler) persistOnce(ctx context.Context, c sandboxtoken.Claims, path string) (*vmmdpb.PersistSandboxWorkspaceResponse, *api.Problem, bool) {
 	dialCtx, cancel := context.WithTimeout(ctx, nodeDialTimeout)
 	client, closer, ok := h.Nodes.ClientFor(dialCtx, c.NodeID)
 	cancel()
 	if !ok {
-		return nil, api.NewProblem(http.StatusServiceUnavailable, api.CodeInternal, "Node unreachable", "the node running this session is not reachable")
+		return nil, api.NewProblem(http.StatusServiceUnavailable, api.CodeInternal, "Node unreachable", "the node running this session is not reachable"), true
 	}
 	defer func() { _ = closer.Close() }()
 	resp, err := client.PersistSandboxWorkspace(ctx, &vmmdpb.PersistSandboxWorkspaceRequest{Instance: c.InstanceID, SandboxId: c.SandboxID, Path: path})
 	if err != nil {
-		return nil, persistProblem(err)
+		return nil, persistProblem(err), status.Code(err) == codes.NotFound
 	}
-	return resp, nil
+	return resp, nil, false
 }
 
 // persistProblem maps a persist failure: a problem vmmd or agentd raised

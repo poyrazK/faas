@@ -455,6 +455,10 @@ func cmdDeployment(args []string) int {
 		return cmdDeploymentDiff(args[1:])
 	case "timeline":
 		return cmdDeploymentTimeline(args[1:])
+	case "event-recovery":
+		return cmdReleaseEventRecovery(args[1:])
+	case "event-check":
+		return cmdReleaseEventHandlerCheck(args[1:])
 	case "resolve":
 		return cmdDeploymentResolve(args[1:])
 	case "wait":
@@ -552,7 +556,14 @@ func cmdDeploymentWait(args []string) int {
 				if jsonOutput {
 					_ = writeJSON(d)
 				}
-				return printErr("Deployment did not become live", fmt.Errorf("deployment %s reached terminal status %s: %s", d.ID, d.Status, d.Error))
+				detail := fmt.Sprintf("deployment %s reached terminal status %s: %s", d.ID, d.Status, d.Error)
+				if d.ErrorCode != "" {
+					return printErr("Deployment did not become live", &APIError{Problem: api.Problem{
+						Status: 400, Code: d.ErrorCode, Title: "Deployment did not become live",
+						Detail: detail, Hint: d.ErrorHint, Fix: d.ErrorFix, Why: d.ErrorWhy,
+					}})
+				}
+				return printErr("Deployment did not become live", errors.New(detail))
 			}
 			if *rollout && d.RolloutState == rolloutStateAborted {
 				if jsonOutput {
@@ -804,6 +815,13 @@ func cmdDeploymentGet(args []string) int {
 	// customer. `inspect` already renders the same rows.
 	if d.ErrorHint != "" {
 		RenderHintRow(osStdout, d.ErrorHint)
+	}
+	if probe := d.StartupProbeFailure; probe != nil {
+		path := probe.Path
+		if path == "" {
+			path = "(path omitted)"
+		}
+		_, _ = fmt.Fprintf(osStdout, "%-14s %s %s -> HTTP %d\n", "startup probe:", probe.Method, path, probe.HTTPStatus)
 	}
 	if d.ErrorWhy != "" {
 		RenderWhyRow(osStdout, d.ErrorWhy)

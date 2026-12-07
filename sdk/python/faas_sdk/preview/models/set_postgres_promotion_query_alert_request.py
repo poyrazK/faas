@@ -14,12 +14,11 @@ T = TypeVar("T", bound="SetPostgresPromotionQueryAlertRequest")
 @_attrs_define
 class SetPostgresPromotionQueryAlertRequest:
     webhook_id: str
-    """ An enabled JSON or CloudEvents webhook UUID on the binding app, or an empty string to disable notifications.
-    """
+    """An enabled JSON or CloudEvents webhook UUID on the binding app, or an empty string to disable notifications."""
     min_latency_increase_percent: int | Unset = UNSET
-    """ Defaults to 30 when opting in. """
+    """Defaults to 30 when opting in."""
     min_added_execution_ms_per_minute: int | Unset = UNSET
-    """ Defaults to 1000 when opting in. """
+    """Defaults to 1000 when opting in."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

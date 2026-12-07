@@ -216,6 +216,90 @@ func TestMultiServiceProject(t *testing.T) {
 		}
 		t.Logf("metric service_call_wake_ms=%d", int(num(doc, "ms")))
 	})
+	projectEnvironmentEnv(t, tg, s, project)
+}
+
+// projectEnvironmentEnv covers `gregale environment env` (ADR-20261128195037
+// §1): an environment's variables set key by key, sealed by default and
+// plain with --plain, one kind per key, listed without sealed values, and
+// unset. It runs last because the keys land in the project's production
+// configuration.
+func projectEnvironmentEnv(t *testing.T, tg *target, s *story, project string) {
+	const env, plainKey, sealedKey = "production", "E2E_ENV_PLAIN", "E2E_ENV_SEALED"
+	sealedValue := "sealed-" + tg.runID
+	tg.addSensitive(sealedValue)
+	tg.addSensitive("now-sealed-" + tg.runID)
+	// Whatever a failed step left, remove both keys of both kinds. A missing
+	// key is fine.
+	t.Cleanup(func() {
+		if tg.keep && t.Failed() {
+			return
+		}
+		for _, args := range [][]string{
+			{"environment", "env", "unset", project, env, sealedKey},
+			{"environment", "env", "unset", project, env, plainKey},
+			{"environment", "env", "unset", project, env, "--plain", plainKey},
+		} {
+			tg.run(t, time.Minute, args...)
+		}
+	})
+	list := func(t *testing.T) (plain map[string]string, sealed map[string]bool) {
+		t.Helper()
+		res := tg.ok(t, time.Minute, "environment", "env", "list", project, env)
+		if strings.Contains(string(res.stdout), sealedValue) {
+			t.Fatal("environment env list printed a sealed value")
+		}
+		doc := object(t, res.stdout)
+		plain, sealed = map[string]string{}, map[string]bool{}
+		for _, v := range asSlice(field(doc, "plain_variables")) {
+			plain[str(v, "key")] = str(v, "value")
+		}
+		for _, v := range asSlice(field(doc, "sealed")) {
+			sealed[str(v, "key")] = true
+		}
+		return plain, sealed
+	}
+	s.check("environment_env_set", func(t *testing.T) {
+		tg.ok(t, time.Minute, "environment", "env", "set", project, env, "--plain", plainKey+"=plain-value")
+		tg.ok(t, time.Minute, "environment", "env", "set", project, env, sealedKey+"="+sealedValue)
+		plain, sealed := list(t)
+		if plain[plainKey] != "plain-value" || !sealed[sealedKey] || sealed[plainKey] {
+			t.Fatalf("after set: plain %v, sealed %v", plain, sealed)
+		}
+		// Sealing a plain key moves it: one kind per key.
+		tg.ok(t, time.Minute, "environment", "env", "set", project, env, plainKey+"=now-sealed-"+tg.runID)
+		plain, sealed = list(t)
+		if _, still := plain[plainKey]; still || !sealed[plainKey] {
+			t.Fatalf("after sealing %s: plain %v, sealed %v", plainKey, plain, sealed)
+		}
+	})
+	// The document's versions show the plain key added, then removed when it
+	// was sealed; sealed values never appear.
+	s.check("environment_env_history", func(t *testing.T) {
+		res := tg.ok(t, time.Minute, "environment", "env", "history", project, env, "--limit", "5")
+		if strings.Contains(string(res.stdout), sealedValue) {
+			t.Fatal("environment env history printed a sealed value")
+		}
+		var kinds []string
+		for _, v := range asSlice(field(object(t, res.stdout), "versions")) {
+			for _, c := range asSlice(field(v, "changes")) {
+				if str(c, "key") == plainKey {
+					kinds = append(kinds, str(c, "kind"))
+				}
+			}
+		}
+		// Newest first: removed (sealed), then added (set --plain).
+		if len(kinds) < 2 || kinds[0] != "removed" || kinds[len(kinds)-1] != "added" {
+			t.Fatalf("history of %s = %v, want removed ... added", plainKey, kinds)
+		}
+	})
+	s.check("environment_env_unset", func(t *testing.T) {
+		tg.ok(t, time.Minute, "environment", "env", "unset", project, env, sealedKey, plainKey)
+		plain, sealed := list(t)
+		if _, left := plain[plainKey]; left || sealed[plainKey] || sealed[sealedKey] {
+			t.Fatalf("after unset: plain %v, sealed %v", plain, sealed)
+		}
+	})
 }
 
 // expectCall asks a service of the project to make a call (url is its

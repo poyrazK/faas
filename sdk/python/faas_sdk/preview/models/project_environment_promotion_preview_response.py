@@ -42,13 +42,13 @@ class ProjectEnvironmentPromotionPreviewResponse:
     """True when promotion stages deployments dark and atomically activates a project release graph."""
     promotion_hash: str
     promotion_token: str
-    """ Preview identity. Empty for a verdict-only writer preflight and when a requested PostgreSQL schema or
-    detailed writer check blocks promotion. """
+    """Preview identity. Empty for a verdict-only writer preflight and when a requested PostgreSQL schema or
+    detailed writer check blocks promotion."""
     promotion_backup_policy: ProjectPromotionBackupPolicy | Unset = UNSET
     """An environment's revisioned portable backup requirement for new promotion admissions."""
     postgres_recovery: ProjectPromotionPostgresRecovery | Unset = UNSET
-    """ Advisory recovery evidence for destination PostgreSQL bindings. The promotion identity and admission use
-    their own checks. """
+    """Advisory recovery evidence for destination PostgreSQL bindings. The promotion identity and admission use
+    their own checks."""
     postgres_schema: ProjectPromotionPostgresSchemaGate | Unset = UNSET
     """Verdict for the requested schema check, without catalog definitions."""
     postgres_writer: ProjectPromotionPostgresWriterGate | Unset = UNSET
@@ -58,26 +58,25 @@ class ProjectEnvironmentPromotionPreviewResponse:
     secrets: ProjectReleaseSecretConfiguration | Unset = UNSET
     """Candidate and baseline immutable secret version references bound to an atomic release."""
     destination_config_hash: str | Unset = UNSET
-    """ Hash of the configuration resolved with destination service bindings; included in the promotion identity.
-    """
+    """Hash of the configuration resolved with destination service bindings; included in the promotion identity."""
     health: ProjectPromotionHealthPolicy | Unset = UNSET
     """Destination probe and optional migration contract bound to the exact promotion preview and approval."""
     sync_config: bool | Unset = UNSET
     """Whether this exact promotion will copy the source's non-secret configuration to the target."""
     blocking_reasons: list[str] | Unset = UNSET
     from_release_set: ProjectReleaseSetResponse | Unset = UNSET
-    """ Immutable project deployment graph. Active sets do not expire; when replaced, their TTL starts and
-    expires_at is set. """
+    """Immutable project deployment graph. Active sets do not expire; when replaced, their TTL starts and
+    expires_at is set."""
     to_release_set: ProjectReleaseSetResponse | Unset = UNSET
-    """ Immutable project deployment graph. Active sets do not expire; when replaced, their TTL starts and
-    expires_at is set. """
+    """Immutable project deployment graph. Active sets do not expire; when replaced, their TTL starts and
+    expires_at is set."""
     release_ttl_seconds: int | Unset = UNSET
     """Compatibility window used by the promoted release graph."""
     qualification_required: bool | Unset = UNSET
     """True when a protected-target promotion requires a fresh source qualification."""
     qualification: ProjectEnvironmentQualificationResponse | Unset = UNSET
-    """ Non-secret, 24-hour qualification receipt for an immutable release set and the exact source configuration
-    and per-workload secret revision snapshots probed. """
+    """Non-secret, 24-hour qualification receipt for an immutable release set and the exact source configuration
+    and per-workload secret revision snapshots probed."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

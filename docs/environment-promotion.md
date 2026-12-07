@@ -74,7 +74,7 @@ workload, tracked PR, and migration.
 
 ```sh
 gregale environment writer evidence shop --from staging --to production \
-  --app checkout --pr 42 --migration apps/checkout/migrations/042.sql \
+  --app checkout --pr 42 --migration apps/checkout/migrations/add_order_state.sql \
   --out postgres-writer.json
 ```
 
@@ -166,9 +166,9 @@ promotion workflow for review. The manifest contains database and environment
 IDs and SHA-256 digests. Keep the full schema snapshots in private storage.
 
 ```sh
-gregale postgres schema snapshot orders --app checkout --scope production \
+gregale postgres schema capture orders --app checkout --env production \
   --out orders-approved.json
-gregale postgres schema manifest orders-approved.json \
+gregale postgres schema generate orders-approved.json \
   --out postgres-schema.json
 gregale environment preview shop --from staging --to production \
   --postgres-schema-baselines postgres-schema.json --json
@@ -361,8 +361,8 @@ An administrator can require a passing portable backup check for new
 promotions into a protected environment with native PostgreSQL operations.
 
 ```sh
-gregale environment backup-policy shop production --max-age 24h
-gregale environment backup-policy shop production --json
+gregale environment backup policy shop production --max-age 24h
+gregale environment backup policy shop production --json
 gregale environment preview shop --from staging --to production
 ```
 
@@ -385,7 +385,7 @@ request, idempotency key, and unexpired approval. MCP agents can retry the same
 plan ID. In the CLI, run the promotion command again to review and submit
 the release. A policy change requires a fresh preview and approval.
 
-Use `gregale environment backup-policy shop production --max-age off` to
+Use `gregale environment backup policy shop production --max-age off` to
 disable the requirement before removing environment protection. API clients
 can set `promotion_backup_max_age_seconds` on the environment PATCH route
 and read `promotion_backup_policy` in the environment response.
@@ -415,8 +415,8 @@ available in the connection's toolset.
 ### Check destination backups before preparing a promotion
 
 ```sh
-gregale environment backup-check shop production --json
-gregale environment backup-check shop staging --max-age 24h --json
+gregale environment backup check shop production --json
+gregale environment backup check shop staging --max-age 24h --json
 ```
 
 The command reads the destination's saved policy by default. Supply
@@ -434,7 +434,7 @@ Both surfaces require PostgreSQL read access and native PostgreSQL operations.
 
 A complete passing check reports the earliest captured archive's
 `fresh_until`, `seconds_remaining`, and `first_expiring_database_id`.
-Configure a warning window with `gregale environment backup-policy shop production --warn-before 2h`.
+Configure a warning window with `gregale environment backup policy shop production --warn-before 2h`.
 The saved-policy check then shows `active_alert` and per-database
 `schedule_timing` for passing archives within that window.
 
@@ -572,7 +572,7 @@ project for `postgres.backup.first_run.finished`. Apply the plan with that
 receiver's ID. The apply also requires permission to manage the app webhook.
 
 ```sh
-gregale webhooks add --app ci-hooks --target-url https://ci.example.com/gregale \
+gregale webhook create --app ci-hooks --target-url https://ci.example.com/gregale \
   --event postgres.backup.first_run.finished
 gregale postgres backup-schedule orders --project shop \
   --apply PLAN_ID --first-run-webhook ci-hooks/WEBHOOK_ID --json
@@ -594,7 +594,7 @@ Subscribe a JSON or CloudEvents webhook in the reviewed project to
 `postgres.backup.first_run.overdue`. Choose it when applying the plan.
 
 ```sh
-gregale webhooks add --app ci-hooks --target-url https://ci.example.com/gregale \
+gregale webhook create --app ci-hooks --target-url https://ci.example.com/gregale \
   --event postgres.backup.first_run.overdue
 gregale postgres backup-schedule orders --project shop \
   --apply PLAN_ID --first-run-overdue-webhook ci-hooks/WEBHOOK_ID --json
@@ -728,7 +728,7 @@ Both accept `database`, `limit`, and `cursor`.
 ### Find first-backup issues across a project
 
 ```sh
-gregale postgres backup-schedule-issues --project shop --json
+gregale postgres backup schedule issues --project shop --json
 ```
 
 Each result points to one current reviewed schedule revision with missed
@@ -755,7 +755,7 @@ The command exits successfully when the read succeeds.
 To triage the page in one read, pass `--diagnose`.
 
 ```sh
-gregale postgres backup-schedule-issues --project shop --diagnose --json
+gregale postgres backup schedule issues --project shop --diagnose --json
 ```
 
 Overdue rows include the same `pending_diagnostics` as the exact plan
@@ -781,7 +781,7 @@ Both accept `limit`, `cursor`, and `diagnose=true`.
 Use the database and plan ID from schedule issues or history.
 
 ```sh
-gregale postgres backup-schedule-recovery orders --project shop --plan-id PLAN_ID --json
+gregale postgres backup schedule recover orders --project shop --plan-id PLAN_ID --json
 ```
 
 A `ready` preview identifies the existing refresh plan and private bucket.
@@ -792,7 +792,7 @@ to the reviewed plan. Reuse the supplied operation ID and digest when retrying.
 Read the linked attempt from the original plan ID.
 
 ```sh
-gregale postgres backup-schedule-recovery orders --project shop --plan-id PLAN_ID --status --json
+gregale postgres backup schedule recover orders --project shop --plan-id PLAN_ID --status --json
 ```
 
 The receipt reports `not_started`, `in_progress`, `verified`, or `failed`.
@@ -806,7 +806,7 @@ Add `--check-promotion` to evaluate the current saved promotion backup
 policies for the reviewed environments in one read.
 
 ```sh
-gregale postgres backup-schedule-recovery orders --project shop --plan-id PLAN_ID --status --check-promotion --json
+gregale postgres backup schedule recover orders --project shop --plan-id PLAN_ID --status --check-promotion --json
 ```
 
 `promotion_recheck` reports each environment's current backup gate, verified
@@ -827,7 +827,7 @@ the wait, which defaults to 30 minutes. Add `--check-promotion` to check the
 saved backup policies once the linked recovery is verified.
 
 ```sh
-gregale postgres backup-schedule-recovery orders --project shop --plan-id PLAN_ID \
+gregale postgres backup schedule recover orders --project shop --plan-id PLAN_ID \
   --status --wait --timeout 15m --check-promotion --json
 ```
 
@@ -845,9 +845,9 @@ Subscribe an app webhook in the reviewed project to
 approving the reviewed recovery operation.
 
 ```sh
-gregale webhooks add --app ci-hooks --target-url https://ci.example.com/gregale \
+gregale webhook create --app ci-hooks --target-url https://ci.example.com/gregale \
   --event postgres.backup.schedule_recovery.finished
-gregale postgres backup-schedule-recovery orders --project shop --plan-id PLAN_ID \
+gregale postgres backup schedule recover orders --project shop --plan-id PLAN_ID \
   --yes --operation-id OPERATION_ID --plan-digest DIGEST \
   --recovery-webhook ci-hooks/WEBHOOK_ID --json
 ```
@@ -901,9 +901,9 @@ destination's saved policy. Inspect the plan and its private destinations
 before applying it. Gregale rechecks authorization and scope as the batch runs.
 
 ```sh
-gregale environment backup-refresh plan shop production --json
-gregale environment backup-refresh apply shop production BATCH_UUID --plan-digest DIGEST --yes --wait --json
-gregale environment backup-refresh status shop production BATCH_UUID --json
+gregale environment backup refresh plan shop production --json
+gregale environment backup refresh apply shop production BATCH_UUID --plan-digest DIGEST --yes --wait --json
+gregale environment backup refresh status shop production BATCH_UUID --json
 ```
 
 To plan a batch before backups expire, set a warning window on the saved
@@ -914,8 +914,8 @@ destination. Delivery of a replacement archive can temporarily block
 promotion until verification and cleanup finish.
 
 ```sh
-gregale environment backup-refresh plan shop production --include-at-risk --json
-gregale environment backup-refresh apply shop production BATCH_UUID --plan-digest DIGEST --include-at-risk --yes --wait --json
+gregale environment backup refresh plan shop production --include-at-risk --json
+gregale environment backup refresh apply shop production BATCH_UUID --plan-digest DIGEST --include-at-risk --yes --wait --json
 ```
 
 When two or more stale databases qualify and the caller can plan the batch,

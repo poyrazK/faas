@@ -27,9 +27,9 @@ class ManagedPostgresQueryInsights:
     observed_seconds: int
     queries: list[ManagedPostgresQueryInsight]
     until: datetime.datetime | Unset = UNSET
-    """ Requested end for a fixed window. """
+    """Requested end for a fixed window."""
     observed_boots: int | Unset = UNSET
-    """ Number of database boots represented by complete intervals in a fixed window. """
+    """Number of database boots represented by complete intervals in a fixed window."""
     last_sample_at: datetime.datetime | Unset = UNSET
     observed_through: datetime.datetime | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

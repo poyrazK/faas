@@ -113,6 +113,9 @@ func cmdDeployResume(ctx context.Context, args []string) int {
 	if err := s.applySettings(ctx, c); err != nil {
 		return s.failure("Saved deploy settings remain pending", "configuration", err)
 	}
+	if err := s.applyActivatedPostgresChanges(ctx, c, final); err != nil {
+		return s.failure("Saved Postgres Changes remain pending", "configuration", err)
+	}
 	return renderSuccessfulDeploymentWithOptions(ctx, c, final, s.record.AppSlug, s.record.DarkDeploy)
 }
 

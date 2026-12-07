@@ -9,6 +9,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/onebox-faas/faas/pkg/instancebridge"
 )
 
@@ -125,5 +127,34 @@ func TestBridgeControlRefusesWrongInstance(t *testing.T) {
 	m.connectControl(ctx, entry)
 	if entry.control != nil {
 		t.Fatal("trusted a control socket that names another instance")
+	}
+}
+
+// TestRegisterInstanceBridgeMetrics guards the prod miss where the counter
+// sat on the default registry, which vmmd's /metrics does not serve.
+func TestRegisterInstanceBridgeMetrics(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	if err := RegisterInstanceBridgeMetrics(reg); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatalf("gather: %v", err)
+	}
+	var results []string
+	for _, f := range families {
+		if f.GetName() != "vmmd_instance_bridge_activity_checks_total" {
+			continue
+		}
+		for _, m := range f.GetMetric() {
+			for _, l := range m.GetLabel() {
+				results = append(results, l.GetValue())
+			}
+		}
+	}
+	slices.Sort(results)
+	want := []string{bridgeActivityAgree, bridgeActivityBridgeBusy, bridgeActivityError, bridgeActivityVMMDBusy}
+	if !slices.Equal(results, want) {
+		t.Fatalf("results = %v, want %v", results, want)
 	}
 }

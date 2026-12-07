@@ -75,6 +75,9 @@ const (
 // main is guest PID 1. Any fatal error here panics the VM (panic=1 in boot args
 // reboots it), which schedd observes as a failed wake.
 func main() {
+	if os.Getpid() != 1 && filepath.Base(os.Args[0]) == "gregale" {
+		os.Exit(runSandboxCLI(os.Args[1:], os.Stdout, os.Stderr, dialSandboxCLIHost))
+	}
 	// PostgreSQL's archive_command and restore_command run guest-init as an
 	// ordinary process (ADR-1027); only PID 1 boots.
 	if os.Getpid() != 1 && len(os.Args) > 1 && os.Args[1] == "archive-wal" {
@@ -90,6 +93,9 @@ func main() {
 	}
 	if os.Getenv(dependencyInputsHelperEnv) == nextStandaloneHelperValue && os.Getpid() != 1 {
 		os.Exit(runNextStandalone(os.Args[1:]))
+	}
+	if os.Getenv(dependencyInputsHelperEnv) == nodeTraceHelperValue && os.Getpid() != 1 {
+		os.Exit(runNodeTrace(os.Args[1:]))
 	}
 	// A re-executed copy-out child (ADR-1037) never boots.
 	if len(os.Args) > 0 && os.Args[0] == appTaskCopyOutHelperArg0 && os.Getpid() != 1 {
@@ -2147,6 +2153,17 @@ func buildArgv(m api.BuildManifest) []string {
 		prepare += " && { " + dependencyInputsHelperEnv + "=" + nextStandaloneHelperValue + " /proc/1/exe " +
 			shellQuote(planPath) + " " + shellQuote(m.Workdir) + " " + strconv.Itoa(m.AppLayerMaxMB) + " || true; }"
 	}
+	if nodeTraceBuild(m) {
+		// After the Next.js stamp, which the trace leaves to Next; never
+		// fails the build (runNodeTrace).
+		if script, err := writeNodeTraceScript(planPath, m.NodeTraceScript); err != nil {
+			fmt.Fprintf(os.Stderr, "Node dependency trace not applied: %v\n", err)
+		} else {
+			prepare += " && { " + dependencyInputsHelperEnv + "=" + nodeTraceHelperValue + " /proc/1/exe " +
+				shellQuote(planPath) + " " + shellQuote(m.Workdir) + " " + shellQuote(script) + " " +
+				shellQuote(m.StartCommand) + " " + shellQuote(m.ReleaseCommand) + " || true; }"
+		}
+	}
 	if len(m.PublicBuildURLs) > 0 || m.BuildDependencyDigest != "" {
 		prepare += " && " + dependencyInputsHelperEnv + "=" + publicBuildURLsHelperValue + " /proc/1/exe " + shellQuote(planPath)
 	}
@@ -3027,6 +3044,13 @@ func pivotInto(root string) error {
 	}
 	if err := syscall.Chdir("/"); err != nil {
 		return err
+	}
+	// Sandbox sessions share the original executable with their CLI.
+	// Bind it while the runtime base is still mounted under oldroot.
+	if _, err := os.Stat("/" + sandboxManifestRelativePath); err == nil {
+		if err := installSandboxCLI(); err != nil {
+			slog.Default().Warn("sandbox: install Gregale CLI", "err", err)
+		}
 	}
 	// Detach the old root lazily.
 	_ = syscall.Unmount("/oldroot", syscall.MNT_DETACH)

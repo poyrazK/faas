@@ -178,11 +178,14 @@ func ValidateOverride(req api.CreateMCPContractOverrideRequest) (string, time.Du
 	reason := strings.TrimSpace(req.Reason)
 	kind := overrideKind(req.Kind)
 	if !state.ValidMCPContractOverrideKind(kind) {
-		return "", 0, invalid("kind must be contract or tool_scan")
+		return "", 0, invalid("kind must be contract, tool_scan or behavior")
 	}
 	if reason == "" {
-		if kind == state.MCPContractOverrideKindToolScan {
+		switch kind {
+		case state.MCPContractOverrideKindToolScan:
 			return "", 0, invalid("reason is required: say why the flagged tool text is safe for customers' models")
+		case state.MCPContractOverrideKindBehavior:
+			return "", 0, invalid("reason is required: say why paying customers may get different results")
 		}
 		return "", 0, invalid("reason is required: say why paying customers' tools may break")
 	}
@@ -219,7 +222,8 @@ func Response(slug string, b state.MCPContractBaseline, checks []state.MCPContra
 	out := api.MCPContractResponse{App: slug, BaselineSHA256: b.SHA256, BaselineDeploymentID: b.FromDeployment, ListingVersion: b.ListingVersion,
 		Tools: contractTools(b.Contract), ProbeSecret: b.ProbeSecret, Checks: make([]api.MCPContractCheck, 0, len(checks)),
 		BaselineToolScan: mcplisting.ToolScanView(b.ToolScan, b.ToolScanAt, ""),
-		Overrides:        make([]api.MCPContractOverride, 0, len(overrides))}
+		BehaviorChecks:   behaviorCheckCount(b.BehaviorChecks), BehaviorChecksSHA256: b.BehaviorChecksSHA256,
+		Overrides: make([]api.MCPContractOverride, 0, len(overrides))}
 	for _, c := range checks {
 		out.Checks = append(out.Checks, Check(c))
 	}
@@ -237,7 +241,31 @@ func Check(c state.MCPContractCheck) api.MCPContractCheck {
 	return api.MCPContractCheck{DeploymentID: c.DeploymentID, Verdict: c.Verdict, BaselineSHA256: c.BaselineSHA256,
 		ContractSHA256: c.CandidateSHA256, Overridden: c.OverrideID != "", Changes: changes, CheckedAt: c.CheckedAt, AcceptedAt: c.AcceptedAt,
 		ToolScan: mcplisting.ToolScanView(c.ToolScan, &checked, ""), ToolScanNewHigh: c.ToolScanNewHigh,
-		ToolScanOverridden: c.ToolScanOverrideID != ""}
+		ToolScanOverridden: c.ToolScanOverrideID != "", Behavior: behaviorRun(c.Behavior), BehaviorOverridden: c.BehaviorOverrideID != ""}
+}
+
+// behaviorRun decodes a check's stored behavior run; nil when none ran.
+func behaviorRun(raw json.RawMessage) *api.MCPBehaviorRun {
+	if len(raw) == 0 {
+		return nil
+	}
+	var run api.MCPBehaviorRun
+	if json.Unmarshal(raw, &run) != nil {
+		return nil
+	}
+	if run.Results == nil {
+		run.Results = []api.MCPBehaviorResult{}
+	}
+	return &run
+}
+
+// behaviorCheckCount counts a listing's stored behavior checks.
+func behaviorCheckCount(raw json.RawMessage) int {
+	var suite struct {
+		Cases []json.RawMessage `json:"cases"`
+	}
+	_ = json.Unmarshal(raw, &suite)
+	return len(suite.Cases)
 }
 
 // Override converts a stored override to the wire form.

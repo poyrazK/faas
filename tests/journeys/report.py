@@ -32,6 +32,10 @@ import sys
 METRIC_RE = re.compile(r"\bmetric ([a-z0-9_]+)=([0-9.]+)")
 WARNING_RE = re.compile(r"\bwarning: (.*)")
 FILE_LINE_RE = re.compile(r"^\s+\w+\.go:\d+: ")
+# The go command's own progress on stderr, which scripts/e2e-journeys.sh
+# merges into the stream (2>&1): module and toolchain downloads on a cold
+# cache. Not a failure; every other non-JSON line still is.
+GO_COMMAND_RE = re.compile(r"^go: (downloading|finding|extracting) ")
 ICON = {"pass": "PASS", "fail": "FAIL", "skip": "SKIP", "known": "KNOWN"}
 FLAKY_WINDOW = 5
 SLOWER_FACTOR = 1.5
@@ -297,9 +301,11 @@ def main(argv=None):
         try:
             event = json.loads(raw)
         except json.JSONDecodeError:
-            # go test prints build errors as plain text
             report.package_output.append(raw + "\n")
-            report.package_failed = True
+            # go test prints build errors as plain text; the go command's
+            # download progress is not one.
+            if not GO_COMMAND_RE.match(raw):
+                report.package_failed = True
             continue
         finished = report.feed(event)
         if finished and not args.quiet and finished in report.leaves():

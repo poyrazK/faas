@@ -275,11 +275,20 @@ func (h *Handler) fileRead(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	req := sandboxproto.Request{Op: sandboxproto.OpFileRead, Path: r.URL.Query().Get("path")}
+	h.streamFile(w, r, c, r.URL.Query().Get("path"), "")
+}
+
+// streamFile streams one file's contents; disposition, when set, is the
+// answer's Content-Disposition.
+func (h *Handler) streamFile(w http.ResponseWriter, r *http.Request, c sandboxtoken.Claims, path, disposition string) {
+	req := sandboxproto.Request{Op: sandboxproto.OpFileRead, Path: path}
 	started := false
 	_, prob := h.call(r.Context(), c, req, nil, func(_ uint32, chunk []byte) error {
 		if !started {
 			w.Header().Set("Content-Type", "application/octet-stream")
+			if disposition != "" {
+				w.Header().Set("Content-Disposition", disposition)
+			}
 			w.WriteHeader(http.StatusOK)
 			started = true
 		}
@@ -293,6 +302,9 @@ func (h *Handler) fileRead(w http.ResponseWriter, r *http.Request) {
 		panic(http.ErrAbortHandler)
 	case !started:
 		w.Header().Set("Content-Type", "application/octet-stream")
+		if disposition != "" {
+			w.Header().Set("Content-Disposition", disposition)
+		}
 		w.WriteHeader(http.StatusOK)
 	}
 }

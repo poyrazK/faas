@@ -426,17 +426,15 @@ func TestPgIssueFullQuotaCommitsBoundedExpiredCleanup(t *testing.T) {
 	}
 	in.Event.EventID = uuid.NewString()
 	in.Limits.EventsPerApp = 1
-	for i := 0; i < 2; i++ {
-		if _, err := s.RecordIssue(ctx, in); !errors.Is(err, state.ErrIssueQuota) {
-			t.Fatalf("attempt %d: expected quota, got %v", i, err)
-		}
-		var n int
-		if err := pool.QueryRow(ctx, `SELECT count(*) FROM issue_events WHERE app_id=$1`, app.ID).Scan(&n); err != nil || n != 202-(i+1)*api.IssueIngestPurgeBatch {
-			t.Fatalf("attempt %d: cleanup count=%d err=%v", i, n, err)
-		}
-	}
+	// Retention purges a bounded batch of expired events, then the cap
+	// evicts a bounded batch of the oldest: the new event is admitted at
+	// once instead of being refused until cleanup catches up (r138).
 	if _, err := s.RecordIssue(ctx, in); err != nil {
-		t.Fatalf("bounded cleanup did not eventually admit event: %v", err)
+		t.Fatalf("full store refused a new event: %v", err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM issue_events WHERE app_id=$1`, app.ID).Scan(&n); err != nil || n != 202-2*api.IssueIngestPurgeBatch+1 {
+		t.Fatalf("cleanup count=%d err=%v", n, err)
 	}
 }
 

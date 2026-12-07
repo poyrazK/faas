@@ -25,9 +25,9 @@ class ManagedPostgresSessions:
     database_id: UUID
     state: ManagedPostgresSessionsState
     sample: ManagedPostgresSessionSample | Unset = UNSET
-    """ Timestamped snapshot of sessions observed on the running primary. """
+    """Timestamped snapshot of sessions observed on the running primary."""
     lookup: ManagedPostgresSessionLookup | Unset = UNSET
-    """ Result of an exact session inspection on the selected primary. """
+    """Result of an exact session inspection on the selected primary."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

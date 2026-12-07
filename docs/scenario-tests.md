@@ -5,7 +5,10 @@ declarative HTTP checks or repository-owned assertion commands through its
 public Gregale URL. Each lifecycle
 profile gets a distinct run and, when requested, isolated managed PostgreSQL
 databases. The CLI destroys the sessions after the test, including after an
-assertion failure. The server lease is a backstop if the CLI process disappears.
+assertion failure. The server lease is a backstop if the CLI process disappears:
+it lasts the scenario timeout plus 30 minutes (at least one hour), after which
+the platform removes the sessions together with their PostgreSQL databases and
+buckets.
 Each run registers a private service namespace. A service call from a test app
 can only resolve a workload in that run; a missing name cannot reach a
 production app.
@@ -14,6 +17,29 @@ expiring workload before deployment. This prevents plan defaults from rejecting
 customer test requests at the edge. The primary app can instead require
 Gregale consumer keys with `consumer_auth_mode: required`; application-owned
 authentication remains the application's responsibility.
+
+### Before you start
+
+- Real-VM scenario tests are a preview. Join it once per account with
+  `gregale previews join scenario_tests`. `--validate`, `--engine local` and
+  `--engine simulated` need no opt-in.
+- Each workload in a run (the app plus every `services` entry) uses one
+  developer app slot while the run is live: Free 1, Hobby 2, Pro 5, Scale 10.
+  `gregale test --scenario NAME --preflight` reports whether the scenario fits
+  and, when it does not, whether to stop existing sessions (`gregale dev list`,
+  then `gregale dev --stop`) or remove services.
+- The deploy output of each workload is collapsed to one line; a failed deploy
+  prints its last 40 lines. Pass `--verbose` to stream the full output.
+- `--report`, `--junit` and `--html` files are left out of the uploaded source,
+  even when they are written inside the project directory.
+- A failed run prints a `gregale test replay` command when you saved a
+  `--report`; see [Replaying a failed isolated run](#replaying-a-failed-isolated-run).
+- Secrets cannot set names the platform sets in every workload: `PORT` and the
+  app identity variables such as `FAAS_APP_ID`.
+- Service names must be valid workload slugs and cannot equal the project name.
+  In a scenario with restart steps a service also cannot be named `app`, which
+  restart steps use for the primary workload. Restart steps accept either `app`
+  or the project name.
 
 ## Scenario-scoped chaos
 
@@ -54,7 +80,11 @@ gregale chaos inject --scenario customer-export --target payment \
   --latency 1500ms --percent 20 --profile restored
 ```
 
-`--target` and optional `--from` name workloads in the scenario. `--error`
+`--target` and optional `--from` name workloads in the scenario: a service by
+its `services` key and the primary app by its project name (not `app`, which
+only restart steps use). A rule cannot use the same workload as source and
+target. Add `--validate` to check the plan against the manifest without
+deploying anything. `--error`
 returns a synthetic 429 or 5xx response; `--latency` delays selected calls and then
 forwards them. Selection is deterministic for a supplied trace ID and seed.
 Reports include the installed rules and lease expiry, while service-call
@@ -781,6 +811,20 @@ scenarios:
       - [node, test/fixtures/cleanup.mjs]
 ```
 
+`postgres: true` gives the workload a fresh development PostgreSQL database
+for the run, bound like `gregale dev --postgres`: the serving app gets a
+`read_write` login as `DATABASE_URL`, which cannot create tables, and only the
+app's release command gets `MIGRATION_DATABASE_URL`. Create the schema in a
+release command, for example `release: node migrate.js` in a Procfile. The
+runner deploys after both bindings are ready and fails the run if they are
+still provisioning after five minutes. Local `setup`, `command` and `cleanup`
+steps run on your machine and do not receive the database URL; reach the data
+through the app.
+
+Private services answer on port 10081 (`http://worker.svc.gregale:10081`).
+Do not use the legacy port 10080 with `fetch()`: Node, Deno, Bun and browsers
+refuse it as a Fetch "bad port" before connecting.
+
 ## Named suites
 
 Declare suites alongside `scenarios` to run a smoke or regression selection in
@@ -1178,6 +1222,15 @@ gregale test rehearse \
   --engine simulated \
   --report rehearsal.json --html rehearsal.html --markdown rehearsal.md
 ```
+
+> **Availability.** The contained rehearsal features in the sections below
+> (network containment, command execution, action simulation, PostgreSQL and
+> object-storage fixtures, worker, cold-start and suspend/resume rehearsals) each
+> need an operator switch after native qualification, and they are off on
+> Gregale's hosted platform today. A scenario that declares one is refused when
+> the run is registered, before anything is deployed, with a message naming the
+> missing capability. Plain `gregale test rehearse` with the simulated or local
+> engine needs none of them.
 
 Both refs resolve once to immutable commits before execution. The selected
 manifest is read from the invoking checkout, and the declared fixture and
@@ -3124,7 +3177,9 @@ gregale test --scenario api-collection --engine local \
 The importer does not read Postman environment files or reproduce variable
 default values and scope changes. Supply those values as case inputs or explicit
 native fixtures. Imported scenarios that use `${data.*}` currently run with the
-local engine; real-VM case data is not supported yet.
+local engine; real-VM case data is not supported yet. Import says so when the
+collection had variables. The local engine also ignores a scenario's secrets,
+services, PostgreSQL and buckets, and prints a warning when they are declared.
 
 ### Scripts and unsupported features
 
@@ -3146,9 +3201,11 @@ dynamic and vault variables, authentication types other than bearer/noauth,
 custom proxies and certificates, and protocol profile options are rejected.
 Native requests do not reproduce Postman's cookie jar or automatic redirects.
 Collections are limited to 5 MiB, 100 requests, 16 folder levels, and 32 required
-case fields. Import errors leave no partial manifest. `gregale --json test import`
-returns request counts, fallback status counts, omitted script counts, and input
-field mappings without copying variable values or script contents.
+case fields. Import errors leave no partial manifest. To import the requests
+that can be converted, pass `--skip-unsupported`: each skipped request is listed
+with its reason. `gregale --json test import` returns request counts, fallback
+status counts, omitted script counts, skipped requests, and input field mappings
+without copying variable values or script contents.
 
 ## Real-VM lifecycle tests
 
@@ -3242,7 +3299,10 @@ For a worker reached through a public async edge route, declare
 `services.NAME.async_routes`. Gregale creates each route on the isolated
 workload's actual hostname after deployment and waits for the fleet to apply
 it. The worker URL in a sibling secret then reaches a durable HTTP 202 queue
-entry before the worker processes the request.
+entry before the worker processes the request. Async routes act at the edge,
+so `${service.NAME.url}` for a service with `async_routes` is its public
+URL; other services get the in-platform `http://NAME.svc.gregale:10081` URL,
+where HTTP chaos rules act.
 The runner sets per-workload `secrets` on these expiring apps before deploying.
 Values can reference `${service.NAME.url}`, `${service.NAME.slug}`,
 `${bucket.NAME.name}`, `${run.id}`, or `${run.secret}`. The latter is a fresh

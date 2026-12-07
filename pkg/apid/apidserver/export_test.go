@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/onebox-faas/faas/pkg/apid/attention"
+	"github.com/onebox-faas/faas/pkg/apid/envvars"
 	"github.com/onebox-faas/faas/pkg/apid/issueslack"
 	"github.com/onebox-faas/faas/pkg/apid/operatorobs"
 	"github.com/onebox-faas/faas/pkg/apid/postgresexport"
@@ -89,6 +90,12 @@ import (
 )
 
 var ResolveAlertmanagerURL = resolveAlertmanagerURL
+
+var DeploymentChangeSummary = deploymentChangeSummary
+
+var AuditChangeLabel = auditChangeLabel
+
+var HealthConfidenceFlap = healthConfidenceFlap
 
 var ValidateWebhookURL = validateWebhookURL
 
@@ -277,6 +284,7 @@ const RuntimeConfigDataPlacement = runtimeConfigDataPlacement
 const RuntimeConfigDomainDoctor = runtimeConfigDomainDoctor
 const RuntimeConfigDomainDoctorTTL = runtimeConfigDomainDoctorTTL
 const RuntimeConfigHSTS = runtimeConfigHSTS
+const RuntimeConfigMixedCaseSecretKeys = runtimeConfigMixedCaseSecretKeys
 const RuntimeConfigS3 = runtimeConfigS3
 const RuntimeConfigPlatformReleasePause = runtimeConfigPlatformReleasePause
 const SafeReleaseEmergencyGrace = safeReleaseEmergencyGrace
@@ -706,6 +714,12 @@ var NewRuntimeConfigManager = newRuntimeConfigManager
 func (s *server) ConfigureHostingForTest(getenv func(string) string) error {
 	return s.configureHosting(getenv)
 }
+
+// EnvExecOpener is the env exec opener (env_exec.go).
+type EnvExecOpener = envvars.Opener
+
+// SetEnvExecForTest installs an env exec opener.
+func (s *server) SetEnvExecForTest(o EnvExecOpener) { s.envExec = o }
 
 func (s *server) InboundWebhookURLForTest(token string) string { return s.inboundWebhookURL(token) }
 
@@ -1656,7 +1670,7 @@ func (r *server) RollbackProjectEnvironmentPromotion(p0 http.ResponseWriter, p1 
 
 // SourceRefManifestEventIntent is the declared subscription set a
 // production deploy records for go-live (ADR-20261101030512); nil records none.
-func SourceRefManifestEventIntent(staged sourceRefManifestStaged) []string {
+func SourceRefManifestEventIntent(staged sourceRefManifestStaged) *state.DeploymentEventSubscriptionConfig {
 	return staged.eventSubscriptionIntent
 }
 
@@ -2633,6 +2647,10 @@ var LoginNetwork = loginNetwork
 // RouteProbeAccountQueues exposes the per-account probe ordering (H79).
 var RouteProbeAccountQueues = routeProbeAccountQueues
 
+func (r *server) SweepReleaseEventWatchRollbacks(ctx context.Context) {
+	r.sweepReleaseEventWatchRollbacks(ctx)
+}
+
 func (s *server) VerifyPrivateToolPinForTest(ctx context.Context, target api.ToolInvocationTarget, endpoint string) error {
 	return s.verifyPrivateToolPin(ctx, target, endpoint)
 }
@@ -2793,6 +2811,10 @@ func (s *server) DeliverPipelineCallbacksForTest(ctx context.Context) (int, erro
 // AppOOMRecommendation is the operational-summary OOM recommendation (2026-11-13).
 var AppOOMRecommendation = appOOMRecommendation
 
+// AppStatelessRecommendation is the operational-summary local-disk write
+// recommendation (2026-12-05).
+var AppStatelessRecommendation = appStatelessRecommendation
+
 func (s *server) PrivatePublicationReplicaClientForTest(ctx context.Context, target api.ToolInvocationTarget, instance, host, token, version string) (*mcphosting.Client, error) {
 	app, err := s.store.AppByID(ctx, target.AppID)
 	if err != nil {
@@ -2897,3 +2919,6 @@ func (s *server) SetPromotionWriterRehearsalForTest(store *managedpg.MigrationRe
 	s.postgresRehearsals = store
 	s.postgresRehearsalRollout = rollout
 }
+
+// Redis exec task redaction for read-only keys (prod hunt 2026-12-05).
+var RedactRedisTaskForReader = redactRedisTaskForReader

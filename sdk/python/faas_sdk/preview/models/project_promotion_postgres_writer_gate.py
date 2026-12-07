@@ -11,12 +11,8 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.postgres_migration_writer_case import PostgresMigrationWriterCase
-    from ..models.project_promotion_postgres_writer_evidence import (
-        ProjectPromotionPostgresWriterEvidence,
-    )
-    from ..models.project_promotion_postgres_writer_release import (
-        ProjectPromotionPostgresWriterRelease,
-    )
+    from ..models.project_promotion_postgres_writer_evidence import ProjectPromotionPostgresWriterEvidence
+    from ..models.project_promotion_postgres_writer_release import ProjectPromotionPostgresWriterRelease
 
 
 T = TypeVar("T", bound="ProjectPromotionPostgresWriterGate")
@@ -109,12 +105,8 @@ class ProjectPromotionPostgresWriterGate:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.postgres_migration_writer_case import PostgresMigrationWriterCase
-        from ..models.project_promotion_postgres_writer_evidence import (
-            ProjectPromotionPostgresWriterEvidence,
-        )
-        from ..models.project_promotion_postgres_writer_release import (
-            ProjectPromotionPostgresWriterRelease,
-        )
+        from ..models.project_promotion_postgres_writer_evidence import ProjectPromotionPostgresWriterEvidence
+        from ..models.project_promotion_postgres_writer_release import ProjectPromotionPostgresWriterRelease
 
         d = dict(src_dict)
         evidence = ProjectPromotionPostgresWriterEvidence.from_dict(d.pop("evidence"))

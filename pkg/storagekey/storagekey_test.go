@@ -16,6 +16,9 @@ func TestLayout(t *testing.T) {
 		name, got, want string
 	}{
 		{"app layer", storagekey.AppLayer("shop", dep), "apps/shop/" + dep + ".ext4"},
+		{"upstream base", storagekey.BaseForArch("upstream-node22-alpine-0123456789abcdef01234567", "amd64"), "base/upstream-node22-alpine-0123456789abcdef01234567-amd64.ext4"},
+		{"upstream base digest", storagekey.BaseDigestForArch("upstream-node22-alpine-0123456789abcdef01234567", "amd64"), "base/upstream-node22-alpine-0123456789abcdef01234567-amd64.ext4.digest"},
+		{"upstream index entry", storagekey.UpstreamBaseIndexEntry("node22-alpine", "ab12"), "base/index/upstream/node22-alpine/ab12.json"},
 		{"sidecar layer", storagekey.AppSidecarLayer("shop", dep, "redis"), "apps/shop/" + dep + "-redis.ext4"},
 		{"legacy layer", storagekey.Layer(dep), "layers/" + dep + ".ext4"},
 		{"job layer", storagekey.JobLayer("j1"), "jobs/j1.ext4"},
@@ -159,5 +162,20 @@ func TestSandboxSessionSnapshotKeys(t *testing.T) {
 	}
 	if storagekey.IsSandboxSnapshotKey(own, "acct", false) || storagekey.IsSandboxSnapshotKey(own, "acct", true) {
 		t.Fatal("a pause capture must never pass as a warm snapshot")
+	}
+}
+
+// adr: 20261124075005 amendment 2 — the desktop is a platform base named
+// "desktop", and only its drive0 passes as the desktop base.
+func TestSandboxDesktopBase(t *testing.T) {
+	key := storagekey.BaseForArch(storagekey.SandboxBaseRuntimes["desktop"], "amd64")
+	if key != "base/runner-sandbox-desktop-amd64.ext4" || !storagekey.IsSandboxDesktopBase(key) {
+		t.Fatalf("desktop base %q", key)
+	}
+	for _, k := range []string{"", storagekey.BaseForArch(storagekey.SandboxUbuntuBaseRuntime, "amd64"),
+		storagekey.BaseForArch(storagekey.AgentRunBaseRuntime, "amd64"), key + ".digest", storagekey.SandboxLayerForArch("amd64")} {
+		if storagekey.IsSandboxDesktopBase(k) {
+			t.Errorf("IsSandboxDesktopBase(%q) = true", k)
+		}
 	}
 }

@@ -10,9 +10,7 @@ POSTGRES_MIGRATION_WRITER_CASE_STATUS_VALUES: set[PostgresMigrationWriterCaseSta
 }
 
 
-def check_postgres_migration_writer_case_status(
-    value: str,
-) -> PostgresMigrationWriterCaseStatus:
+def check_postgres_migration_writer_case_status(value: str) -> PostgresMigrationWriterCaseStatus:
     if value in POSTGRES_MIGRATION_WRITER_CASE_STATUS_VALUES:
         return value
     raise TypeError(f"Unexpected value {value!r}. Expected one of {POSTGRES_MIGRATION_WRITER_CASE_STATUS_VALUES!r}")

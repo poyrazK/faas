@@ -18,7 +18,7 @@ T = TypeVar("T", bound="SetPostgresPromotionQueryCapturePolicyRequest")
 @_attrs_define
 class SetPostgresPromotionQueryCapturePolicyRequest:
     binding_id: str
-    """ A ready binding UUID, or an empty string to disable future capture. """
+    """A ready binding UUID, or an empty string to disable future capture."""
     regression_alert: SetPostgresPromotionQueryAlertRequest | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

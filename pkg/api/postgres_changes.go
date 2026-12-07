@@ -9,6 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/lazyregexp"
 )
 
@@ -114,6 +115,9 @@ type PutPostgresChangesRequest struct {
 	// capture into it. Empty means a database you run (BYO): install with
 	// `gregale postgres-changes install`.
 	Database string `json:"database,omitempty"`
+	// RestoreSourceID retains the original outbox and receipt identity after
+	// its previous app has been permanently deleted.
+	RestoreSourceID string `json:"restore_source_id,omitempty"`
 	// QueueName is the app's queue binding that receives the changes.
 	QueueName string `json:"queue_name"`
 	// PollIntervalSeconds is how often Gregale reads the outbox (1-600,
@@ -129,6 +133,12 @@ func (r PutPostgresChangesRequest) Validate() error {
 	}
 	if len(r.Database) > 256 {
 		return errors.New("database must be at most 256 bytes")
+	}
+	if r.RestoreSourceID != "" {
+		id, err := uuid.Parse(r.RestoreSourceID)
+		if err != nil || id == uuid.Nil {
+			return errors.New("restore_source_id must be a nonzero UUID")
+		}
 	}
 	if r.PollIntervalSeconds != 0 {
 		d := time.Duration(r.PollIntervalSeconds) * time.Second
@@ -147,16 +157,27 @@ func (r PutPostgresChangesRequest) PollInterval() time.Duration {
 	return time.Duration(r.PollIntervalSeconds) * time.Second
 }
 
-// PostgresChangesResponse is an app's Postgres change capture and its relay
-// health.
-type PostgresChangesResponse struct {
-	SourceID            string               `json:"source_id"`
+// PostgresChangesPendingInstall is a self-managed configuration waiting for
+// the owner to install capture in the customer database.
+type PostgresChangesPendingInstall struct {
+	DeploymentID        string               `json:"deployment_id,omitempty"`
+	CaptureID           string               `json:"capture_id"`
 	QueueName           string               `json:"queue_name"`
-	Database            string               `json:"database,omitempty"`
-	Managed             bool                 `json:"managed"`
 	PollIntervalSeconds int                  `json:"poll_interval_seconds"`
 	Feeds               []PostgresChangeFeed `json:"feeds"`
-	Enabled             bool                 `json:"enabled"`
+}
+
+// PostgresChangesResponse is an app's Postgres change capture and relay health.
+type PostgresChangesResponse struct {
+	CaptureID           string                         `json:"capture_id,omitempty"`
+	PendingInstall      *PostgresChangesPendingInstall `json:"pending_install,omitempty"`
+	SourceID            string                         `json:"source_id"`
+	QueueName           string                         `json:"queue_name"`
+	Database            string                         `json:"database,omitempty"`
+	Managed             bool                           `json:"managed"`
+	PollIntervalSeconds int                            `json:"poll_interval_seconds"`
+	Feeds               []PostgresChangeFeed           `json:"feeds"`
+	Enabled             bool                           `json:"enabled"`
 	// Connected reports whether Gregale holds the relay's login. A BYO
 	// source connects when `gregale postgres-changes install` runs.
 	Connected bool `json:"connected"`

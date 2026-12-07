@@ -16,8 +16,8 @@ T = TypeVar("T", bound="PostgresPromotionTimelineBindingBreakdown")
 @_attrs_define
 class PostgresPromotionTimelineBindingBreakdown:
     groups: list[PostgresPromotionTimelineBindingGroup]
-    """ Binding groups and the unattributed group whose retained counts sum to the corresponding database-wide
-    totals. """
+    """Binding groups and the unattributed group whose retained counts sum to the corresponding database-wide
+    totals."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

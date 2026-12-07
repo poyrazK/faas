@@ -2,6 +2,7 @@ package commitmanaged
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -135,5 +136,31 @@ func TestRealtimeDispatcherSeesOnlyCommittedEventsAndFencesCheckpoint(t *testing
 	var sequence int64
 	if err = pool.QueryRow(ctx, `SELECT sequence FROM gregale_realtime_outbox WHERE event_id=$1::uuid`, event).Scan(&sequence); err != nil || sequence != 7 {
 		t.Fatalf("publication receipt: %d %v", sequence, err)
+	}
+}
+
+func TestRealtimeDispatcherReportsLegacyIndexesAndStillCleans(t *testing.T) {
+	pool := pgtest.OpenDatabase(t)
+	ctx := t.Context()
+	src := state.CommitRelaySource{CommitSource: state.CommitSource{ID: uuid.NewString()}}
+	if _, err := pool.Exec(ctx, commit.Schema+commit.RealtimeSchema); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO public.gregale_commit_binding(source_id) VALUES($1::uuid)`, src.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `DROP INDEX public.gregale_realtime_outbox_pending_age;
+ INSERT INTO public.gregale_realtime_outbox(event_id,endpoint_id,channel,data,published_at,sequence)
+ VALUES(gen_random_uuid(),repeat('a',32),'orders','{}',now()-interval '8 days',1)`); err != nil {
+		t.Fatal(err)
+	}
+	manager := &Manager{Store: &realtimeDispatchFixture{}}
+	_, backlog, err := manager.tickRealtime(ctx, pool, src)
+	if !errors.Is(err, errRealtimePollingUpgrade) || backlog == nil || !backlog.BlockedTruncated {
+		t.Fatalf("legacy index diagnostics: %+v %v", backlog, err)
+	}
+	var remaining int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM public.gregale_realtime_outbox`).Scan(&remaining); err != nil || remaining != 0 {
+		t.Fatalf("legacy cleanup left %d expired rows: %v", remaining, err)
 	}
 }

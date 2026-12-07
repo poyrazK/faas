@@ -91,9 +91,11 @@ func (s *Server) reattachSandbox(stream vmmdpb.Vmmd_RunSandboxServer, start *vmm
 		defer cancel()
 		_ = d.vmm.Destroy(destroyCtx, instance)
 		s.endSandboxActivity(instance, act)
+		s.forgetSandboxActivity(instance, act.owner)
 	}()
 	if err := stream.Send(&vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_Booted{Booted: &vmmdpb.RunSandboxBooted{
 		Method: d.method, Actions: act.runAction != nil, EgressPolicy: true, Reattached: true,
+		EgressProxy: d.wake.EgressProxyID != "",
 	}}}); err != nil {
 		detached = s.detachSandbox(d.wake, act, d.vmm, d.method)
 		return err
@@ -126,6 +128,7 @@ func (s *Server) destroyDetached(ctx context.Context, d *detachedSandbox) {
 	defer cancel()
 	_ = d.vmm.Destroy(destroyCtx, d.wake.Instance)
 	s.endSandboxActivity(d.wake.Instance, d.act)
+	s.forgetSandboxActivity(d.wake.Instance, d.act.owner)
 	if s.log != nil {
 		s.log.Info("vmmd: detached sandbox destroyed", "instance", d.wake.Instance, "sandbox_id", d.wake.SandboxID)
 	}

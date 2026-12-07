@@ -141,6 +141,23 @@ test('a rejected refresh token signs the user out', async () => {
   await assert.rejects(auth.getAccessToken(), { code: 'not_authenticated' })
 })
 
+test('a rate-limited or timed-out refresh keeps the session', async () => {
+  let refusal = 429
+  const api = server({
+    'POST /auth/v1/token': call => call.url.search === '?grant_type=password' ? [200, tokens(1, 1)]
+      : refusal ? [refusal, { error_code: 'over_request_rate_limit' }] : [200, tokens(2, 600)],
+  })
+  const auth = createAuthClient({ url: origin, fetch: api.fetch, store: null })
+  await auth.signInWithPassword({ email: 'a@example.test', password: 'pw' })
+  for (const status of [429, 408]) {
+    refusal = status
+    await assert.rejects(auth.getSession(), err => err instanceof AuthError && err.status === status)
+  }
+  // Still signed in: the next refresh succeeds with the same session.
+  refusal = 0
+  assert.equal(await auth.getAccessToken(), 'access-2')
+})
+
 test('completes redirects from the hosted pages', async () => {
   const stored = new Map()
   const store = { get: () => stored.get('s') ?? null, set: v => { stored.set('s', v) }, remove: () => { stored.delete('s') } }

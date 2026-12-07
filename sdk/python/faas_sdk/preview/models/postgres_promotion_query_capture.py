@@ -40,7 +40,7 @@ class PostgresPromotionQueryCapture:
     expires_at: datetime.datetime
     captured_at: datetime.datetime | Unset = UNSET
     regression_notification: PostgresPromotionQueryNotification | Unset = UNSET
-    """ Decision or delivery status for the opted-in promotion regression webhook. """
+    """Decision or delivery status for the opted-in promotion regression webhook."""
     result: PostgresPromotionQueryImpact | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

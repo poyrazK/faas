@@ -11,12 +11,8 @@ if TYPE_CHECKING:
     from ..models.project_environment_promotion_secret_preview_request_secrets import (
         ProjectEnvironmentPromotionSecretPreviewRequestSecrets,
     )
-    from ..models.project_promotion_postgres_schema_manifest import (
-        ProjectPromotionPostgresSchemaManifest,
-    )
-    from ..models.project_promotion_postgres_writer_evidence import (
-        ProjectPromotionPostgresWriterEvidence,
-    )
+    from ..models.project_promotion_postgres_schema_manifest import ProjectPromotionPostgresSchemaManifest
+    from ..models.project_promotion_postgres_writer_evidence import ProjectPromotionPostgresWriterEvidence
 
 
 T = TypeVar("T", bound="ProjectEnvironmentPromotionSecretPreviewRequest")
@@ -30,8 +26,8 @@ class ProjectEnvironmentPromotionSecretPreviewRequest:
     sync_config: bool
     verify: bool
     secrets: ProjectEnvironmentPromotionSecretPreviewRequestSecrets
-    """ Complete destination secret key/version maps by workload. Values must be staged immutable UUIDs, never
-    plaintext. """
+    """Complete destination secret key/version maps by workload. Values must be staged immutable UUIDs, never
+    plaintext."""
     postgres_schema_baselines: ProjectPromotionPostgresSchemaManifest | Unset = UNSET
     """Reviewed SHA-256 digests for the complete destination managed PostgreSQL inventory."""
     postgres_writer_evidence: ProjectPromotionPostgresWriterEvidence | Unset = UNSET
@@ -76,12 +72,8 @@ class ProjectEnvironmentPromotionSecretPreviewRequest:
         from ..models.project_environment_promotion_secret_preview_request_secrets import (
             ProjectEnvironmentPromotionSecretPreviewRequestSecrets,
         )
-        from ..models.project_promotion_postgres_schema_manifest import (
-            ProjectPromotionPostgresSchemaManifest,
-        )
-        from ..models.project_promotion_postgres_writer_evidence import (
-            ProjectPromotionPostgresWriterEvidence,
-        )
+        from ..models.project_promotion_postgres_schema_manifest import ProjectPromotionPostgresSchemaManifest
+        from ..models.project_promotion_postgres_writer_evidence import ProjectPromotionPostgresWriterEvidence
 
         d = dict(src_dict)
         from_environment = d.pop("from_environment")

@@ -20,7 +20,7 @@ class ProjectPromotionPostgresSchemaObservation:
 
     checked_at: datetime.datetime
     verdict: ProjectPromotionPostgresSchemaGate
-    """ Verdict for the requested schema check, without catalog definitions. """
+    """Verdict for the requested schema check, without catalog definitions."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

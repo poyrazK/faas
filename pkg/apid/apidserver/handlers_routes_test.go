@@ -102,6 +102,9 @@ func TestAppRoutes_IncludesAccountScopedDiscoveredRoutes(t *testing.T) {
 	if len(out.Routes) != 1 || out.Routes[0] != event.DiscoveredRoute {
 		t.Fatalf("routes = %v, want [%q]", out.Routes, event.DiscoveredRoute)
 	}
+	if out.Source != api.AppRoutesSourceUnavailable || len(out.RetainedOnlyRoutes) != 1 || out.RetainedOnlyRoutes[0] != event.DiscoveredRoute {
+		t.Fatalf("route source and retained rows = %q %v", out.Source, out.RetainedOnlyRoutes)
+	}
 }
 
 // TestAppRoutes_EmptyRoutesRendersArrayNotNull asserts that an

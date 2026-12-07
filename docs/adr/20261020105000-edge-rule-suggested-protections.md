@@ -96,3 +96,65 @@ credential stuffing with a browser check than a per-IP limit. The
 alternative is left out when an enabled challenge rule already covers the
 path. The dashboard offers it as a second "log mode" button and
 `gregale edge-rules suggest` prints its command.
+
+## Amendment 2 (2026-12-01): suggest the WAF, then offer block
+
+No app used the WAF (ADR-831) in production, and nothing pointed an app at
+it: suggestions never named a WAF recipe, and an app without a WAF rule is
+never scored, so there were no detections to point at. ADR-20261116120000
+keeps edge recipes as suggestions, not rules created for the user, and this
+amendment keeps that line.
+
+1. **Recipe `inspect-attacks`.** One `kind=waf` rule on `/**` in WAF
+   `observe` mode. It is created enforced, not in log mode: a log-mode rule
+   is left out of the rules a request is scored against
+   (`gateway.ApplicableProtectiveEdgeRules`), so a log-mode WAF rule would
+   record nothing to review. Observe is the WAF's log mode: it scores
+   sampled requests and never blocks. The dashboard's catalog shows it as
+   Pro and above (`EdgeRulesWAFPerApp`).
+
+2. **WAF suggestion from the attack surface.** Without a WAF rule the
+   evidence is the app's own traffic: at least 200 `POST`, `PUT`, `PATCH`
+   or `DELETE` requests, or at least 20 requests to scanner paths
+   (`EdgeRuleScannerPaths`), in the window. It is suggested only when the
+   plan includes WAF rules and the app has no enabled `kind=waf` rule, and
+   it ranks right after the bot suggestion so the five-suggestion cap does
+   not drop it.
+
+3. **Offer block when the review is clean.** The suggestions response
+   gains `waf_promotions`: each enabled, enforced `observe` or `warn` WAF
+   rule that is at least 14 days old
+   (`EdgeWAFPromotionMinRuleAgeDays`), unchanged since the review window
+   began, and whose WAF false-positive review (ADR-831 amendments 13, 21
+   and 25) over the plan's event window (7 days on Pro and Scale) holds no
+   group assessed `likely_false_positive` or `review` that the rule does not
+   already exclude. The offer reads every review group, not the review
+   endpoint's first 50, and counts detected requests rather than group
+   matches (one request can trip several CRS rules). A truncated review
+   offers nothing. A log-mode rule is never offered: it is never scored,
+   so it has no review to vouch for it. Offers need WAF blocking released
+   to the account (`edge_waf_blocking`). Each offer quotes what the review
+   showed; switching runs at paranoia level 1, as block requires.
+   - The user's choice was "clean for 14 days". Detections are kept for the
+     plan's event window, 7 days, so the rule must be 14 days old and clean
+     across the 7 days it has been unchanged; an exclusion restarts the
+     7 days.
+
+4. **Surfaces.** `gregale edge rule suggest` prints the recipe with "Add in
+   observe mode" and lists "WAF rules ready to block" with the review and
+   update commands. The dashboard shows the recipe with an "Add in observe
+   mode" button and a "WAF rules ready to block" card whose "Switch to
+   block" changes only the rule's mode and paranoia level. Under the
+   edge-rule mutation lock it checks the rule is as it read it and
+   otherwise refuses with a conflict, so an exclusion made meanwhile is
+   never overwritten. The recipe's CLI output and catalog say it starts in
+   observe mode, and the catalog offers no "enforce immediately" for it.
+
+### Consequences
+
+- Apps that take writes or are being scanned are pointed at the WAF without
+  a rule being created for them, and the step after observe is offered from
+  evidence rather than left to the customer to remember.
+- An undecided review group blocks the offer, so apps with mixed traffic
+  may wait for an exclusion or a quieter week. That is deliberate: block is
+  offered only when nothing in the review needs a human.

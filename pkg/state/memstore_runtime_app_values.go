@@ -23,11 +23,12 @@ func (m *MemStore) runtimeAppValuesLocked(accountID, appID, deploymentID string)
 		return RuntimeAppValuesSnapshot{}, err
 	}
 	owner.Values = m.runtimeAppEnvRowsLocked(owner)
-	if owner.Inherited, err = m.inheritedProjectEnvLocked(owner); err != nil {
+	var config *RuntimeProjectConfig
+	if owner.Inherited, config, err = m.inheritedProjectEnvLocked(owner); err != nil {
 		return RuntimeAppValuesSnapshot{}, err
 	}
 	d := m.deployments[deploymentID]
-	result := RuntimeAppValuesSnapshot{RuntimeAppEnvSnapshot: owner, Secrets: []AppSecret{}, SecretGrants: RuntimeAppSecretGrants{
+	result := RuntimeAppValuesSnapshot{RuntimeAppEnvSnapshot: owner, ProjectConfig: config, Secrets: []AppSecret{}, SecretGrants: RuntimeAppSecretGrants{
 		OverrideEnvSecrets: append([]byte(nil), d.OverrideEnvSecrets...), Sidecars: append([]byte(nil), d.Sidecars...),
 		ReloadSignal: d.SecretReloadSignal, SidecarReloadSignals: map[string]string{},
 	}}
@@ -44,6 +45,7 @@ func (m *MemStore) runtimeAppValuesLocked(accountID, appID, deploymentID string)
 			Ciphertext: append([]byte(nil), row.Ciphertext...), SecretClass: row.SecretClass, Kid: row.Kid, ValueHash: row.ValueHash,
 			SecretVersion: row.SecretVersion, DeliveryVersion: row.DeliveryVersion, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 			ManagedPostgresBindingID: row.ManagedPostgresBindingID, ManagedPostgresAccess: row.ManagedPostgresAccess, ManagedCredentialRef: row.ManagedCredentialRef,
+			ManagedPostgresDatabaseID: row.ManagedPostgresDatabaseID, ManagedPostgresDatabaseName: row.ManagedPostgresDatabaseName,
 			ManagedCredentialGeneration: row.ManagedCredentialGeneration, ManagedObjectStorageCredentialID: row.ManagedObjectStorageCredentialID,
 		})
 	}
@@ -53,7 +55,7 @@ func (m *MemStore) runtimeAppValuesLocked(accountID, appID, deploymentID string)
 		}
 	}
 	sort.Slice(result.Secrets, func(i, j int) bool { return result.Secrets[i].Key < result.Secrets[j].Key })
-	result.InheritedSecrets = m.inheritedProjectSecretsLocked(result)
+	result.InheritedSecrets = withSecretGroupValues(result, m.inheritedProjectSecretsLocked(result), m.runtimeSecretGroupValuesLocked(result))
 	runtimeApp, err := AppForDeploymentRuntime(m.apps[appID], d)
 	if err != nil {
 		return RuntimeAppValuesSnapshot{}, err
@@ -107,17 +109,23 @@ func inheritsProjectEnvironment(app App) bool {
 
 // inheritedProjectEnvLocked reads the latest configuration of the project
 // environment the owner's scope maps to (ADR-1136).
-func (m *MemStore) inheritedProjectEnvLocked(owner RuntimeAppEnvSnapshot) ([]AppEnv, error) {
+func (m *MemStore) inheritedProjectEnvLocked(owner RuntimeAppEnvSnapshot) ([]AppEnv, *RuntimeProjectConfig, error) {
 	app := m.apps[owner.AppID]
 	if !inheritsProjectEnvironment(app) {
-		return []AppEnv{}, nil
+		return []AppEnv{}, nil, nil
 	}
-	versions := m.projectEnvironmentConfigs[projectEnvironmentConfigKey(app.ProjectID, workloadEnvironmentSlug(owner.Scope))]
-	if len(versions) == 0 {
-		return []AppEnv{}, nil
+	environment := workloadEnvironmentSlug(owner.Scope)
+	versions := m.projectEnvironmentConfigs[projectEnvironmentConfigKey(app.ProjectID, environment)]
+	var latest ProjectEnvironmentConfig
+	if len(versions) > 0 {
+		latest = versions[len(versions)-1]
 	}
-	latest := versions[len(versions)-1]
-	return inheritedProjectEnv(owner.AccountID, owner.AppID, owner.Scope, owner.Values, latest.Values, latest.CreatedAt.UTC())
+	var config *RuntimeProjectConfig
+	if env, err := m.projectEnvironmentBySlugLocked(app.ProjectID, environment); err == nil && (owner.EnvironmentID == "" || owner.EnvironmentID == env.ID) {
+		config = &RuntimeProjectConfig{EnvironmentID: env.ID, Version: latest.Version}
+	}
+	rows, err := inheritedProjectEnv(owner.AccountID, owner.AppID, owner.Scope, owner.Values, latest.Values, latest.CreatedAt.UTC())
+	return rows, config, err
 }
 
 // inheritedProjectSecretsLocked mirrors ReadRuntimeAppValuesForDeployment's

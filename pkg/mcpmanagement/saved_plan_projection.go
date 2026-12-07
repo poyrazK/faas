@@ -28,6 +28,15 @@ func (m *management) projectSavedAppPlan(p *releasePlan) (map[string]any, error)
 		if policy := p.RolloutPolicy; policy != nil {
 			out["rollout_policy"] = m.savedRolloutPolicy(policy)
 		}
+	case "local_deploy":
+		if !isFirstDeployProposal(p) {
+			return nil, invalid("invalid_plan", "saved plan action is unsupported")
+		}
+		source := p.LocalSource
+		out["local_source"] = map[string]any{
+			"new_app": true, "create_only": source.CreateOnly, "uploaded": source.Uploaded,
+			"files": source.Files, "bytes": source.Bytes, "fingerprint": source.Fingerprint,
+		}
 	case "route_budgets":
 		if p.Budgets == nil {
 			return nil, invalid("invalid_plan", "saved route budget review is missing")

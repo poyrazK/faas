@@ -24,6 +24,17 @@ func CanReadInvoices(r *http.Request, target state.Account) bool {
 	return ok && member != nil && member.OrgID == target.ResourceOrgID && authz.Can(member.Role, authz.OrgActionManageBilling)
 }
 
+// AuthorizeMemberUsage refuses a grouping of an organization's costs by
+// member to a role that may not see it (org.view_member_usage,
+// ADR-20261203075738). A personal account's report has one member, so it
+// passes.
+func AuthorizeMemberUsage(r *http.Request, target state.Account, audit authz.AuditEmitter) *api.Problem {
+	if target.ResourceOrgID == "" {
+		return nil
+	}
+	return authz.AuthorizeOrgAction(r.Context(), authz.OrgActionViewMemberUsage, audit)
+}
+
 func Scope(store state.AppOwnerReader, audit authz.AuditEmitter, action authz.OrgAction, next authmw.AccountHandler) authmw.AccountHandler {
 	return func(w http.ResponseWriter, r *http.Request, actor state.Account) {
 		if problem := authz.AuthorizeOrgAction(r.Context(), action, audit); problem != nil {

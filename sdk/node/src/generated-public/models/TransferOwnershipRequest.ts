@@ -5,9 +5,7 @@
 /**
  * POST /v1/orgs/{slug}/transfer_ownership body. The new owner
  * must already be an active member of the org; the previous
- * owner becomes admin on success. The exactly-one-owner
- * invariant is enforced by the partial unique index
- * `org_memberships_one_owner_idx`.
+ * owner becomes admin on success.
  *
  */
 export type TransferOwnershipRequest = {

@@ -23,9 +23,9 @@ class ManagedPostgresActivitySample:
 
     sampled_at: datetime.datetime
     connections: int
-    """ Client sessions across the primary. """
+    """Client sessions across the primary."""
     connection_limit: int
-    """ Engine connection slots available to ordinary logins. """
+    """Engine connection slots available to ordinary logins."""
     active_transactions: int
     oldest_active_transaction_ms: int
     idle_in_transaction: int
@@ -33,7 +33,7 @@ class ManagedPostgresActivitySample:
     lock_waits: int
     blocked_sessions: list[ManagedPostgresLockWait]
     blocker_sessions: list[ManagedPostgresLockBlockerSession] | Unset = UNSET
-    """ Sessions in the selected database observed blocking sampled waiters. """
+    """Sessions in the selected database observed blocking sampled waiters."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

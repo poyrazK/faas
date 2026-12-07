@@ -24,9 +24,13 @@ type ConnRecord struct {
 	Host      string         // the SNI or Host name
 	Dest      netip.AddrPort // the address the VM dialed
 	Egress    netip.Addr     // the agent public address it left from
-	BytesUp   int64          // VM to destination
-	BytesDown int64          // destination to VM
-	Outcome   string
+	Via       string         // the customer proxy it went through, without credentials
+	// ProxyStatus is the customer proxy's answer to CONNECT, 0 when it gave
+	// none.
+	ProxyStatus int
+	BytesUp     int64 // VM to destination
+	BytesDown   int64 // destination to VM
+	Outcome     string
 }
 
 // logConn writes rec as one JSON line.
@@ -49,6 +53,12 @@ func logConn(ctx context.Context, log *slog.Logger, rec *ConnRecord, end time.Ti
 	}
 	if rec.Host != "" {
 		attrs = append(attrs, slog.String("host", rec.Host))
+	}
+	if rec.Via != "" {
+		attrs = append(attrs, slog.String("via_proxy", rec.Via))
+	}
+	if rec.ProxyStatus != 0 {
+		attrs = append(attrs, slog.Int("proxy_status", rec.ProxyStatus))
 	}
 	if rec.Egress.IsValid() {
 		attrs = append(attrs, slog.String("egress", rec.Egress.String()),

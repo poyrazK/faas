@@ -33,6 +33,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/object"
 	"github.com/onebox-faas/faas/pkg/apid/orgbilling"
 	"github.com/onebox-faas/faas/pkg/apid/release"
+	"github.com/onebox-faas/faas/pkg/apid/releaseevents"
 	"github.com/onebox-faas/faas/pkg/apid/trafficguard"
 	"github.com/onebox-faas/faas/pkg/apid/trafficproblem"
 	"github.com/onebox-faas/faas/pkg/auth/middleware"
@@ -409,7 +410,9 @@ func validateUpdateApp(req *api.UpdateAppRequest, acct state.Account, limits api
 		for _, raw := range *req.EgressAllowlist {
 			prefix, err := netip.ParsePrefix(raw)
 			if err != nil {
-				return api.ErrInvalidEgressAllowlist(raw, err)
+				// Prod hunt r93: a hostname answered with Go's
+				// netip.ParsePrefix error text.
+				return api.ErrInvalidEgressAllowlist(raw, egressAllowlistParseError(raw))
 			}
 			if prefix.Bits() == 0 {
 				// "parse failed" for a valid CIDR read as a typo (prod
@@ -1054,6 +1057,11 @@ func egressAllowlistBlockedRange(p netip.Prefix) (netip.Prefix, bool) {
 		if d.Addr().Is4() == p.Addr().Is4() && d.Bits() <= p.Bits() && d.Contains(p.Addr()) {
 			return d, true
 		}
+	}
+	// The service address block (ADR-576) is reached through bindings,
+	// never the allowlist (prod hunt r93).
+	if svc := api.ServiceAddressCIDR(); p.Addr().Is4() && svc.Bits() <= p.Bits() && svc.Contains(p.Addr()) {
+		return svc, true
 	}
 	return netip.Prefix{}, false
 }
@@ -2276,7 +2284,8 @@ func (s *server) getDeployment(w http.ResponseWriter, r *http.Request, acct stat
 		}
 		response.Configuration = &configuration
 	}
-	writeJSON(w, http.StatusOK, s.withRelease(r.Context(), response, d))
+	response = s.withRelease(r.Context(), response, d)
+	writeJSON(w, http.StatusOK, s.withDeploymentFailureEvidence(r.Context(), response))
 }
 
 // updateDeploymentMinInstances (issue #557 closure / ADR-074) is the
@@ -2496,6 +2505,12 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 		api.WriteProblem(w, api.ErrValidation("reviewed promotion requires the exact named environment at 100% traffic and a serving guard"))
 		return
 	}
+	guardCtx, eventLoss, problem := releaseevents.PrepareLossPromotion(guardCtx, s.store, acct.ID, d, req.TrafficPercent, req.EventLossPolicy)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	r = r.WithContext(guardCtx)
 	// Each serving release needs its own instance; refuse a split the app
 	// could not run whole.
 	releaseLimit := api.TrafficSplitMaxReleases(app.MaxConcurrency, acct.Plan)
@@ -2517,6 +2532,11 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 		}
 		return writeErr
 	})
+	releaseevents.RecordLossPromotion(guardCtx, s.audit, acct, app, eventLoss)
+	if problem := releaseevents.LossPromotionProblem(err, eventLoss); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
 	if gateProblem != nil {
 		api.WriteProblem(w, gateProblem)
 		return
@@ -2563,6 +2583,8 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 			api.WriteProblem(w, api.ErrTrafficSplitReleaseLimit(limitErr.Limit, limitErr.Requested))
 		case errors.Is(err, state.ErrMCPTaskCompatibilityGate):
 			api.WriteProblem(w, api.ErrMCPTaskCompatibilityGate(err.Error()))
+		case errors.Is(err, state.ErrReleaseEventHandlerCheckRequired):
+			api.WriteProblem(w, trafficproblem.Policy(err, nil))
 		default:
 			writeCustomerInternalProblem(w, r, s.log, "update deployment traffic split",
 				"Gregale could not update this deployment's traffic split.",
@@ -2595,7 +2617,9 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 			s.log.Warn("apid: notify deployment_changed (traffic) failed", "err", err)
 		}
 	}
-	writeJSON(w, http.StatusOK, s.deploymentResponse(guardCtx, updated, app))
+	resp := s.deploymentResponse(guardCtx, updated, app)
+	resp.EventLossPromotion = releaseevents.LossPromotionReceipt(eventLoss)
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // planMaxFor resolves the per-plan MaxMinInstances cap for the
@@ -2987,7 +3011,7 @@ func (s *server) planRollback(r *http.Request, acct state.Account, app state.App
 		if err != nil {
 			switch {
 			case errors.Is(err, state.ErrNoRollbackTarget):
-				return rollbackPlan{}, api.ErrRollbackTargetNotFound(fmt.Sprintf("no rollback-eligible deployment with id %q belongs to app %q", *req.TargetDeploymentID, app.ID))
+				return rollbackPlan{}, api.ErrRollbackTargetNotFound(fmt.Sprintf("no rollback-eligible deployment with id %q belongs to app %q", *req.TargetDeploymentID, app.Slug))
 			case errors.Is(err, state.ErrRollbackTargetAlreadyLive):
 				candidate, readErr := s.store.DeploymentByID(ctx, *req.TargetDeploymentID)
 				if readErr != nil {
@@ -3722,6 +3746,10 @@ func (s *server) createDomain(w http.ResponseWriter, r *http.Request, acct state
 	if app.PreviewOfSlug != "" {
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict,
 			"Previews cannot have custom domains", "attach the domain to the production app; a preview answers on its own pr-<N>-<app> host"))
+		return
+	}
+	if problem := s.managedCacheDomainProblem(r.Context(), app); problem != nil {
+		s.refuseRedis(w, r, problem, nil, "app_id", app.ID)
 		return
 	}
 	if !s.domainOutsideForeignWildcard(r.Context(), w, domain, app) {
@@ -4903,6 +4931,12 @@ func (s *server) updateCron(w http.ResponseWriter, r *http.Request, acct state.A
 		}
 		retryOptions = append(retryOptions, opts)
 	}
+	if req.Schedule != nil {
+		if problem := s.cronFrequencyProblem(r.Context(), app, acct.Plan, *req.Schedule); problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
+	}
 	var timezonePatch *string
 	if req.Timezone != nil {
 		timezonePatch = &timezone
@@ -5225,7 +5259,11 @@ func (s *server) createKey(w http.ResponseWriter, r *http.Request, acct state.Ac
 		api.WriteProblem(w, api.ErrCapacity("could not generate key"))
 		return
 	}
-	expiresAt := api.NewAPIKeyExpiry(scopes, time.Now())
+	expiresAt, err := api.RequestedAPIKeyExpiry(scopes, req.ExpiresInS, time.Now())
+	if err != nil {
+		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Invalid expiry", err.Error()))
+		return
+	}
 	// PR 6 (issue #190 / IAM-6) dual-write: the legacy /v1/keys
 	// POST persists the key against the caller's personal org
 	// so api_keys.org_id is populated (the 00127 NOT NULL flip).
@@ -5638,6 +5676,28 @@ func (s *server) resolveGraceWindow(ctx context.Context, accountID string) (*int
 
 // --- usage -----------------------------------------------------------------
 
+// usageAppSlugs names each usage row's app (prod hunt r115): the account's
+// live apps in one read, then AppByID, which also answers for a deleted app,
+// only for the rows that read did not name. Best effort: a failed read leaves
+// the row's slug empty.
+func (s *server) usageAppSlugs(ctx context.Context, accountID string, rows []state.Usage) map[string]string {
+	slugs := map[string]string{}
+	if apps, err := s.store.ListApps(ctx, accountID); err == nil {
+		for _, app := range apps {
+			slugs[app.ID] = app.Slug
+		}
+	}
+	for _, u := range rows {
+		if _, ok := slugs[u.AppID]; ok {
+			continue
+		}
+		if app, err := s.store.AppByID(ctx, u.AppID); err == nil {
+			slugs[u.AppID] = app.Slug
+		}
+	}
+	return slugs
+}
+
 func (s *server) getUsage(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	monthStr := r.URL.Query().Get("month")
 	month, err := time.Parse("2006-01", orDefault(monthStr, time.Now().UTC().Format("2006-01")))
@@ -5653,9 +5713,12 @@ func (s *server) getUsage(w http.ResponseWriter, r *http.Request, acct state.Acc
 	}
 	limits := api.MustLimitsFor(acct.Plan)
 	out := make([]api.UsageResponse, 0, len(rows))
+	slugs := s.usageAppSlugs(r.Context(), acct.ID, rows)
 	for _, u := range rows {
+		slug := slugs[u.AppID]
 		out = append(out, api.UsageResponse{
 			AppID:           u.AppID,
+			AppSlug:         slug,
 			MBSeconds:       u.MBSeconds,
 			Requests:        u.Requests,
 			IncludedGBHours: int64(limits.IncludedGBHours),
@@ -6807,6 +6870,8 @@ func (s *server) decoratedDeploymentResponse(parent context.Context, d state.Dep
 		len(d.OverrideReadinessProbe) > 0 ||
 		len(d.OverrideMainDependsOn) > 0
 	resp := api.DeploymentResponse{
+		StartupProbeFailure: deploymentStartupProbeFailure(d),
+
 		StagedReview:      d.StagedReview,
 		PromotionHold:     promotionHold,
 		WorkerDrain:       workerDrain,
@@ -6877,6 +6942,7 @@ func (s *server) decoratedDeploymentResponse(parent context.Context, d state.Dep
 		RolloutState:         state.NormalizeRolloutState(d.RolloutState),
 		RolloutStartedAt:     d.RolloutStartedAt,
 		RolloutCompletedAt:   d.RolloutCompletedAt,
+		PromotedAt:           d.PromotedAt,
 		RolloutAbortedAt:     d.RolloutAbortedAt,
 		RolloutAbortedReason: d.RolloutAbortedReason,
 		RolloutDecision:      release.DecodeDecision(d.RolloutDecision),
@@ -6909,6 +6975,7 @@ func (s *server) decoratedDeploymentResponse(parent context.Context, d state.Dep
 		resp.OverrideCmd = d.OverrideCmd
 	}
 	resp.ScheduledRelease = s.deploymentScheduleView(parent, d, app)
+	resp.HeldChange = s.heldChangeView(parent, d, app)
 	if len(d.OverrideEnv) > 0 {
 		// Decode the jsonb map to surface the KEYS only. Values are
 		// never echoed (ADR-053 §Decision 4). Stable order: sorted
@@ -8144,6 +8211,22 @@ func cronScheduleProblem(s string) *api.Problem {
 	return api.ErrCronInvalid("expected a 5-field cron expression (m h dom mon dow): " + reason)
 }
 
+// cronFrequencyProblem refuses a schedule that fires more often than the
+// app's plan allows (CronMaxRunsPerHour, ADR-20261130160000). The plan is the
+// app's resource account's, as for the cron caps; fallback is used when that
+// account cannot be read.
+func (s *server) cronFrequencyProblem(ctx context.Context, app state.App, fallback api.Plan, schedule string) *api.Problem {
+	plan := fallback
+	if owner, err := state.AppResourceAccount(ctx, s.store, app); err == nil {
+		plan = owner.Plan
+	}
+	limits, ok := api.LimitsFor(plan)
+	if !ok {
+		return nil
+	}
+	return state.CronFrequencyProblem(plan, limits, schedule)
+}
+
 // streamDeploymentLogs serves the build log for a deployment as a
 // real Server-Sent Event stream backed by the deployment_logs table
 // (M7.5 slice 5; spec §14 + ADR-011). Two phases:
@@ -8793,4 +8876,16 @@ func writeFutureUsageMonth(w http.ResponseWriter, month time.Time, monthStr stri
 	api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
 		"Bad month", fmt.Sprintf("month %s has not started; the latest month with usage is %s", monthStr, current)))
 	return true
+}
+
+// egressAllowlistParseError explains an entry that is not a CIDR prefix.
+func egressAllowlistParseError(raw string) error {
+	if addr, err := netip.ParseAddr(raw); err == nil {
+		bits := 32
+		if !addr.Is4() {
+			bits = 128
+		}
+		return fmt.Errorf("entries are CIDR prefixes; write %s/%d for one address", addr, bits)
+	}
+	return errors.New("entries are CIDR prefixes such as 203.0.113.0/24, not hostnames; names your app resolves are already reachable on the allowed ports")
 }

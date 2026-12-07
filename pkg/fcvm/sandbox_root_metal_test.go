@@ -32,12 +32,19 @@ import (
 // only the sandbox marker.
 func sandboxRootLayer(t *testing.T) string {
 	t.Helper()
+	return sandboxLayerWithManifest(t, `{"kind":"sandbox","version":1}`)
+}
+
+// sandboxLayerWithManifest is sandboxRootLayer with its own sandbox.json,
+// for a template's start and ready commands.
+func sandboxLayerWithManifest(t *testing.T, manifest string) string {
+	t.Helper()
 	skel := t.TempDir()
 	marker := filepath.Join(skel, "upper", "etc", "faas", "sandbox.json")
 	if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(marker, []byte(`{"kind":"sandbox","version":1}`), 0o644); err != nil {
+	if err := os.WriteFile(marker, []byte(manifest), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	layer := filepath.Join(t.TempDir(), "sandbox-layer.ext4")
@@ -255,7 +262,9 @@ for host, port in [("169.254.169.254", 80), ("10.100.0.1", 22), ("192.168.1.1", 
 		if err != nil {
 			t.Fatal(err)
 		}
-		if want := int64(api.BillableRAMMB(1024)) << 20; max != want {
+		// The cgroup carries Firecracker's own headroom on top of the
+		// billable RAM (ADR-20261116191801).
+		if want := int64(api.AppVMMemoryMaxMB(1024)) << 20; max != want {
 			t.Fatalf("memory.max %d, want %d", max, want)
 		}
 		// Root asks for twice the VM's memory; the guest's own kernel

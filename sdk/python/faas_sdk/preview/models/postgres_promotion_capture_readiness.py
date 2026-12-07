@@ -31,9 +31,9 @@ class PostgresPromotionCaptureReadiness:
     checks: list[PostgresPromotionCaptureReadinessCheck]
     samples: PostgresPromotionCaptureSamples | Unset = UNSET
     delivery_evidence: PostgresPromotionCaptureDeliveryEvidence | Unset = UNSET
-    """ Latest retained successful delivery for this webhook selection and policy revision, when present. """
+    """Latest retained successful delivery for this webhook selection and policy revision, when present."""
     retry_at: datetime.datetime | Unset = UNSET
-    """ Suggested next check based on recent collection cadence. """
+    """Suggested next check based on recent collection cadence."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

@@ -90,6 +90,22 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("syntax error", out)
 
+    def test_go_command_downloads_do_not_fail_a_passing_run(self):
+        code, _ = run("go: downloading github.com/example/module v1.2.3\n" + stream(
+            {"Action": "run", "Test": "TestPublicSurface"},
+            {"Action": "pass", "Test": "TestPublicSurface", "Elapsed": 1.0},
+            {"Action": "pass", "Elapsed": 1.1},
+        ), "--quiet")
+        self.assertEqual(code, 0)
+
+    def test_other_plain_text_beside_passing_tests_still_fails(self):
+        code, _ = run("fatal error: unexpected signal\n" + stream(
+            {"Action": "run", "Test": "TestPublicSurface"},
+            {"Action": "pass", "Test": "TestPublicSurface", "Elapsed": 1.0},
+            {"Action": "pass", "Elapsed": 1.1},
+        ), "--quiet")
+        self.assertEqual(code, 1)
+
     def test_no_tests_fails(self):
         code, _ = run(stream({"Action": "pass", "Elapsed": 0.1}), "--quiet")
         self.assertEqual(code, 1)

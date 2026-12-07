@@ -41,7 +41,7 @@ class ProjectEnvironmentPromotionSummaryResponse:
     created_at: datetime.datetime
     updated_at: datetime.datetime
     sync_config: bool | Unset = UNSET
-    """ Whether the operation copied non-secret source config to its target. """
+    """Whether the operation copied non-secret source config to its target."""
     error: str | Unset = UNSET
     completed_at: datetime.datetime | Unset = UNSET
     rollback_status: ProjectEnvironmentPromotionSummaryResponseRollbackStatus | Unset = UNSET
@@ -50,8 +50,8 @@ class ProjectEnvironmentPromotionSummaryResponse:
     verification_error: str | Unset = UNSET
     verification_completed_at: datetime.datetime | Unset = UNSET
     postgres_capture: PostgresPromotionCaptureHistoryItem | Unset = UNSET
-    """ Recorded PostgreSQL capture and delivery evidence for one promotion. Present when PostgreSQL history is
-    requested. """
+    """Recorded PostgreSQL capture and delivery evidence for one promotion. Present when PostgreSQL history is
+    requested."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

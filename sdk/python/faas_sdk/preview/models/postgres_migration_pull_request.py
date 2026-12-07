@@ -17,19 +17,11 @@ if TYPE_CHECKING:
     from ..models.postgres_migration_lock_risk import PostgresMigrationLockRisk
     from ..models.postgres_migration_rehearsal import PostgresMigrationRehearsal
     from ..models.postgres_migration_traffic import PostgresMigrationTraffic
-    from ..models.postgres_migration_traffic_budget import (
-        PostgresMigrationTrafficBudget,
-    )
-    from ..models.postgres_migration_traffic_coverage import (
-        PostgresMigrationTrafficCoverage,
-    )
+    from ..models.postgres_migration_traffic_budget import PostgresMigrationTrafficBudget
+    from ..models.postgres_migration_traffic_coverage import PostgresMigrationTrafficCoverage
     from ..models.postgres_migration_traffic_setup import PostgresMigrationTrafficSetup
-    from ..models.postgres_migration_traffic_workload import (
-        PostgresMigrationTrafficWorkload,
-    )
-    from ..models.postgres_migration_writer_compatibility import (
-        PostgresMigrationWriterCompatibility,
-    )
+    from ..models.postgres_migration_traffic_workload import PostgresMigrationTrafficWorkload
+    from ..models.postgres_migration_writer_compatibility import PostgresMigrationWriterCompatibility
 
 
 T = TypeVar("T", bound="PostgresMigrationPullRequest")
@@ -176,21 +168,11 @@ class PostgresMigrationPullRequest:
         from ..models.postgres_migration_lock_risk import PostgresMigrationLockRisk
         from ..models.postgres_migration_rehearsal import PostgresMigrationRehearsal
         from ..models.postgres_migration_traffic import PostgresMigrationTraffic
-        from ..models.postgres_migration_traffic_budget import (
-            PostgresMigrationTrafficBudget,
-        )
-        from ..models.postgres_migration_traffic_coverage import (
-            PostgresMigrationTrafficCoverage,
-        )
-        from ..models.postgres_migration_traffic_setup import (
-            PostgresMigrationTrafficSetup,
-        )
-        from ..models.postgres_migration_traffic_workload import (
-            PostgresMigrationTrafficWorkload,
-        )
-        from ..models.postgres_migration_writer_compatibility import (
-            PostgresMigrationWriterCompatibility,
-        )
+        from ..models.postgres_migration_traffic_budget import PostgresMigrationTrafficBudget
+        from ..models.postgres_migration_traffic_coverage import PostgresMigrationTrafficCoverage
+        from ..models.postgres_migration_traffic_setup import PostgresMigrationTrafficSetup
+        from ..models.postgres_migration_traffic_workload import PostgresMigrationTrafficWorkload
+        from ..models.postgres_migration_writer_compatibility import PostgresMigrationWriterCompatibility
 
         d = dict(src_dict)
         app = d.pop("app")

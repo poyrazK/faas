@@ -87,8 +87,11 @@ func (r *NodeRegistry) Snapshot() []state.ComputeNode {
 // capacity stream. The outer stream frame supplies NodeID and SampledAt.
 // Pointer fields preserve the existing absent-versus-zero semantics.
 type NodeTelemetry struct {
-	InstanceID          string
-	ResidentBytes       *int64
+	InstanceID    string
+	ResidentBytes *int64
+	// ChargeBytes is the VM's guest memory without host page cache
+	// (ADR-20261205174347 §4); nil from an older vmmd.
+	ChargeBytes         *int64
 	DiskUsedBytes       *int64
 	DiskCapacityBytes   *int64
 	CPUPct              *float64
@@ -101,7 +104,13 @@ type NodeTelemetry struct {
 	NetRxBytes          *int64
 	InternalTxBytes     *int64
 	OpenConns           int64
-	FlowSummaries       []flowcount.FlowSummary
+	// OpenInboundConns is the part of OpenConns a peer opened toward the
+	// instance; nil on nodes that do not report the split.
+	OpenInboundConns *int64
+	// OpenConnsUnavailable reports that the node could not read conntrack
+	// for this report: OpenConns is not a real zero.
+	OpenConnsUnavailable bool
+	FlowSummaries        []flowcount.FlowSummary
 	// ADR-361 decision 6 fan-out sample and plan ceiling (0 = none).
 	EgressNewDestinationsPerMin      *int64
 	EgressNewDestinationsLimitPerMin int64
@@ -300,30 +309,79 @@ func cloneNodeTelemetryRows(rows []NodeTelemetry) []NodeTelemetry {
 }
 
 func cloneNodeTelemetry(row NodeTelemetry) NodeTelemetry {
+	if row.OpenInboundConns != nil {
+		v := *row.OpenInboundConns
+		row.OpenInboundConns = &v
+	}
 	row.FlowSummaries = append([]flowcount.FlowSummary(nil), row.FlowSummaries...)
 	return row
 }
 
+// freshestRow returns the instance's row from the most recently received
+// fresh node report (ties broken by node ID). An instance can appear in two
+// nodes' fresh reports during a move or a drain; every flow lookup reads the
+// same row so the total, the inbound count and the summaries agree. The
+// caller holds c.mu.
+func (c *NodeTelemetryCache) freshestRow(instanceID string, now time.Time) (NodeTelemetry, bool) {
+	var (
+		best         NodeTelemetry
+		bestReceived time.Time
+		bestNode     string
+		found        bool
+	)
+	for nodeID, entry := range c.nodes {
+		if now.Sub(entry.lastSeen) > TelemetryFreshness {
+			continue
+		}
+		for _, row := range entry.rows {
+			if row.InstanceID != instanceID {
+				continue
+			}
+			if !found || entry.lastSeen.After(bestReceived) || (entry.lastSeen.Equal(bestReceived) && nodeID < bestNode) {
+				best, bestReceived, bestNode, found = row, entry.lastSeen, nodeID, true
+			}
+			break
+		}
+	}
+	return best, found
+}
+
 // LookupOpenConns returns the freshest compute-side conntrack count for an
-// instance. A miss means the node report is absent or stale; callers should
-// use their safe fallback rather than treating a stale zero as authoritative.
+// instance. A miss means the node report is absent or stale, or the node
+// could not read conntrack; callers should use their safe fallback rather
+// than treating a zero as authoritative.
 func (c *NodeTelemetryCache) LookupOpenConns(instanceID string, now time.Time) (int64, bool) {
 	if c == nil || instanceID == "" {
 		return 0, false
 	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	for _, entry := range c.nodes {
-		if now.Sub(entry.lastSeen) > TelemetryFreshness {
-			continue
-		}
-		for _, row := range entry.rows {
-			if row.InstanceID == instanceID {
-				return row.OpenConns, true
-			}
-		}
+	row, ok := c.freshestRow(instanceID, now)
+	if !ok || row.OpenConnsUnavailable {
+		return 0, false
 	}
-	return 0, false
+	return row.OpenConns, true
+}
+
+// LookupOpenInboundConns returns the freshest compute-side count of flows a
+// peer opened toward an instance, from the same row LookupOpenConns reads.
+// found reports a fresh row for the instance; known reports that its node
+// split the count by direction. A fresh row from an older node, or from a
+// node whose conntrack read failed, is found but not known.
+func (c *NodeTelemetryCache) LookupOpenInboundConns(instanceID string, now time.Time) (value int64, found, known bool) {
+	if c == nil || instanceID == "" {
+		return 0, false, false
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	row, ok := c.freshestRow(instanceID, now)
+	if !ok {
+		return 0, false, false
+	}
+	if row.OpenConnsUnavailable || row.OpenInboundConns == nil {
+		return 0, true, false
+	}
+	return *row.OpenInboundConns, true, true
 }
 
 // LookupInflightRequests returns a fresh per-instance request count and the
@@ -364,17 +422,11 @@ func (c *NodeTelemetryCache) LookupFlowSummaries(instanceID string, now time.Tim
 	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	for _, entry := range c.nodes {
-		if now.Sub(entry.lastSeen) > TelemetryFreshness {
-			continue
-		}
-		for _, row := range entry.rows {
-			if row.InstanceID == instanceID {
-				return append([]flowcount.FlowSummary(nil), row.FlowSummaries...), true
-			}
-		}
+	row, ok := c.freshestRow(instanceID, now)
+	if !ok {
+		return nil, false
 	}
-	return nil, false
+	return append([]flowcount.FlowSummary(nil), row.FlowSummaries...), true
 }
 
 // NodeTelemetryWithNode is the flattened cache view used by the stats

@@ -31,12 +31,8 @@ if TYPE_CHECKING:
     )
     from ..models.project_promotion_backup_receipt import ProjectPromotionBackupReceipt
     from ..models.project_promotion_health import ProjectPromotionHealth
-    from ..models.project_promotion_postgres_schema_receipt import (
-        ProjectPromotionPostgresSchemaReceipt,
-    )
-    from ..models.project_promotion_postgres_writer_receipt import (
-        ProjectPromotionPostgresWriterReceipt,
-    )
+    from ..models.project_promotion_postgres_schema_receipt import ProjectPromotionPostgresSchemaReceipt
+    from ..models.project_promotion_postgres_writer_receipt import ProjectPromotionPostgresWriterReceipt
 
 
 T = TypeVar("T", bound="ProjectEnvironmentPromotionStatusResponse")
@@ -56,8 +52,8 @@ class ProjectEnvironmentPromotionStatusResponse:
     updated_at: datetime.datetime
     workloads: list[ProjectEnvironmentPromotionStatusWorkloadResponse]
     postgres_query_capture: PostgresPromotionQueryCapture | Unset = UNSET
-    """ Historical database-wide query evidence saved for one exact promotion. Available with account-wide
-    PostgreSQL read access until expires_at. """
+    """Historical database-wide query evidence saved for one exact promotion. Available with account-wide
+    PostgreSQL read access until expires_at."""
     schema_receipt: ProjectPromotionPostgresSchemaReceipt | Unset = UNSET
     """Durable schema observations from admission and queued dispatch for the approved manifest."""
     writer_receipt: ProjectPromotionPostgresWriterReceipt | Unset = UNSET
@@ -65,8 +61,8 @@ class ProjectEnvironmentPromotionStatusResponse:
     backup_receipt: ProjectPromotionBackupReceipt | Unset = UNSET
     """Recorded portable backup evidence from promotion admission. Visible with PostgreSQL read access."""
     health: ProjectPromotionHealth | Unset = UNSET
-    """ Durable destination health checkpoint. Includes counts only, without challenge tokens, credentials or
-    response bodies. """
+    """Durable destination health checkpoint. Includes counts only, without challenge tokens, credentials or
+    response bodies."""
     sync_config: bool | Unset = UNSET
     """Config sync was enabled for this promotion."""
     error: str | Unset = UNSET
@@ -219,25 +215,17 @@ class ProjectEnvironmentPromotionStatusResponse:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.postgres_promotion_query_capture import (
-            PostgresPromotionQueryCapture,
-        )
+        from ..models.postgres_promotion_query_capture import PostgresPromotionQueryCapture
         from ..models.project_environment_promotion_release_graph_response import (
             ProjectEnvironmentPromotionReleaseGraphResponse,
         )
         from ..models.project_environment_promotion_status_workload_response import (
             ProjectEnvironmentPromotionStatusWorkloadResponse,
         )
-        from ..models.project_promotion_backup_receipt import (
-            ProjectPromotionBackupReceipt,
-        )
+        from ..models.project_promotion_backup_receipt import ProjectPromotionBackupReceipt
         from ..models.project_promotion_health import ProjectPromotionHealth
-        from ..models.project_promotion_postgres_schema_receipt import (
-            ProjectPromotionPostgresSchemaReceipt,
-        )
-        from ..models.project_promotion_postgres_writer_receipt import (
-            ProjectPromotionPostgresWriterReceipt,
-        )
+        from ..models.project_promotion_postgres_schema_receipt import ProjectPromotionPostgresSchemaReceipt
+        from ..models.project_promotion_postgres_writer_receipt import ProjectPromotionPostgresWriterReceipt
 
         d = dict(src_dict)
         promotion_id = d.pop("promotion_id")

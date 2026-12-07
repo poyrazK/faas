@@ -16,9 +16,9 @@ class PostgresPromotionTimelineArguments:
     environment: str
     promotion_id: UUID
     saved: bool
-    """ Select the saved evidence. """
+    """Select the saved evidence."""
     by_binding: bool
-    """ Include per-binding counts. """
+    """Include per-binding counts."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

@@ -338,6 +338,10 @@ gregale app exec my-api -it -- bash -l
 echo 'select 1;' | gregale app exec my-api -i -- psql "$DATABASE_URL"
 ```
 
+For an app in a project, the command runs on the deployment serving
+production. Add `--environment staging` (or `--env staging`) to run it where
+another environment serves instead.
+
 The VM is never routed, parked or snapshotted and is destroyed when the
 process exits, so the shell cannot affect serving traffic. `-i` streams
 stdin; `-t` allocates a terminal with your window size and follows resizes.

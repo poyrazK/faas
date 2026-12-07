@@ -34,7 +34,7 @@ class PostgresPromotionQueryAlertPreview:
     proposed: PostgresPromotionQueryAlertThresholds
     counts: PostgresPromotionQueryAlertPreviewCounts
     truncated: bool
-    """ When true, counts and items cover only the newest 100 matching captures. """
+    """When true, counts and items cover only the newest 100 matching captures."""
     items: list[PostgresPromotionQueryAlertPreviewItem]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

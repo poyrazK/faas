@@ -12,11 +12,11 @@ T = TypeVar("T", bound="PostgresPromotionTimelineSQLStateCounts")
 @_attrs_define
 class PostgresPromotionTimelineSQLStateCounts:
     deadlock: int
-    """ Deadlock detected (SQLSTATE 40P01). """
+    """Deadlock detected (SQLSTATE 40P01)."""
     lock_not_available: int
-    """ Lock unavailable (SQLSTATE 55P03). """
+    """Lock unavailable (SQLSTATE 55P03)."""
     query_canceled: int
-    """ Query canceled (SQLSTATE 57014). """
+    """Query canceled (SQLSTATE 57014)."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

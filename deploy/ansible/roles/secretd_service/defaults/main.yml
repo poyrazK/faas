@@ -15,6 +15,13 @@ faas_secretd_apps_per_node_hour: ""
 # ciphertext instead of naming the app's own row. Turn on once every schedd
 # and vmmd runs a release that sends references.
 faas_secretd_require_references: false
+# ADR-20261128195037 §3: true gives apid its developer-exec leaf, so
+# `gregale env exec` can open non-production values through secretd.
+faas_env_exec_enabled: false
+# ADR-20261205140000: true gives apid its registry-check leaf, so a project
+# deploy resolves its registry images through secretd before it changes
+# anything. false skips the check (the pull reports a refused image).
+faas_registry_check_enabled: true
 # ADR-20261110210000 slice 3j-4: how a build's registry pulls are held to the
 # repositories its deployment's Dockerfiles name
 # (deployments.build_registry_scope). observe counts

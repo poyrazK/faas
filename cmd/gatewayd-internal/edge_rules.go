@@ -2063,6 +2063,7 @@ func compileWAFRules(storeRules []state.EdgeRule) ([]gateway.EdgeRuleWAFResolved
 			AnomalyThreshold: rule.Action.WAF.AnomalyThreshold,
 			ExcludeRuleIDs:   slices.Clone(rule.Action.WAF.ExcludeRuleIDs),
 			InspectBodyBytes: rule.Action.WAF.InspectBodyBytes,
+			GraphQLPaths:     slices.Clone(rule.Action.WAF.GraphQLPaths),
 		}
 		if prob := action.Validate(); prob != nil {
 			parseErrs = append(parseErrs, gateway.PathGlobError{RuleID: rule.ID, Glob: "action", Err: errors.New(prob.Detail)})
@@ -2082,6 +2083,7 @@ func compileWAFRules(storeRules []state.EdgeRule) ([]gateway.EdgeRuleWAFResolved
 			AnomalyThreshold: action.AnomalyThreshold,
 			ExcludeRuleIDs:   action.ExcludeRuleIDs,
 			InspectBodyBytes: action.InspectBodyBytes,
+			GraphQLPaths:     action.GraphQLPaths,
 			Mode:             action.Mode,
 		})
 	}

@@ -55,7 +55,7 @@ var orgSlugRe = regexp.MustCompile(api.OrgSlugPattern)
 func cmdOrgs(args []string) int {
 	parent, _ := lookupCliCommand("orgs")
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale orgs <list|create|info|activity|update|rm|members|invitations|keys|agent-policy|support-access|transfer-ownership|leave|seat-usage> [args]", "orgs")
+		PrintUsage(os.Stderr, "usage: gregale orgs <list|create|info|activity|update|rm|members|invitations|keys|agent-policy|support-access|transfer-ownership|owner-add|owner-remove|leave|convert|seat-usage> [args]", "orgs")
 		return 1
 	}
 	switch args[0] {
@@ -90,8 +90,14 @@ func cmdOrgs(args []string) int {
 		return cmdOrgsSupportAccess(args[1:])
 	case "transfer-ownership":
 		return cmdOrgsTransferOwnership(args[1:])
+	case "owner-add":
+		return cmdOrgsOwnerAdd(args[1:])
+	case "owner-remove":
+		return cmdOrgsOwnerRemove(args[1:])
 	case "leave":
 		return cmdOrgsLeave(args[1:])
+	case "convert":
+		return cmdOrgsConvert(args[1:])
 	case "seat-usage":
 		return cmdOrgsSeatUsage(args[1:])
 	case "me":
@@ -498,7 +504,7 @@ func cmdOrgsMembersInvite(args []string) int {
 	PrintProgress(osStdout, "token: %s", resp.Token)
 	PrintProgress(osStdout, "expires_at: %s", resp.ExpiresAt)
 	if resp.Emailed {
-		PrintProgress(osStdout, "Emailed %s the invitation link. The token above also works with: gregale invitations accept <token>", *email)
+		PrintProgress(osStdout, "Emailed %s the invitation link. The token above also works with: gregale org invitation accept <token>", *email)
 	} else {
 		PrintProgress(osStdout, "Send the token to the invitee; it is single-use and will NOT be shown again.")
 	}
@@ -641,6 +647,56 @@ func cmdOrgsTransferOwnership(args []string) int {
 	}
 	return handOrgOwnerActionToBrowser(*slug, "/transfer?to="+url.QueryEscape(*to),
 		"Transferring ownership needs your signed-in browser. Confirm it on this page; you become an admin")
+}
+
+// cmdOrgsConvert opens the confirm page that converts an organization whose
+// only member is the caller into their personal account (ADR-20261204061753):
+// like deleting the organization, it needs a signed-in browser.
+func cmdOrgsConvert(args []string) int {
+	fs := newFlagSet("orgs convert", flag.ContinueOnError)
+	slug := fs.String("org", "", "org slug (required)")
+	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+	if rejectUnexpectedFlagArgs(fs) {
+		return 1
+	}
+	if *slug == "" {
+		PrintUsage(os.Stderr, "usage: gregale org convert --org <slug>", "orgs")
+		return 1
+	}
+	return handOrgOwnerActionToBrowser(*slug, "/convert",
+		"Converting an organization to your personal account needs your signed-in browser. Check what moves on this page and confirm")
+}
+
+// cmdOrgsOwnerAdd and cmdOrgsOwnerRemove open the confirm page that adds
+// an owner or makes one an admin (ADR-20261201201442): like a transfer,
+// both need a signed-in browser.
+func cmdOrgsOwnerAdd(args []string) int {
+	return orgOwnerChange(args, "add", "/owners/add",
+		"Adding an owner needs your signed-in browser. Confirm it on this page; owners can do everything you can")
+}
+
+func cmdOrgsOwnerRemove(args []string) int {
+	return orgOwnerChange(args, "remove", "/owners/remove",
+		"Removing an owner needs your signed-in browser. Confirm it on this page; they become an admin")
+}
+
+func orgOwnerChange(args []string, verb, page, message string) int {
+	fs := newFlagSet("orgs owner "+verb, flag.ContinueOnError)
+	slug := fs.String("org", "", "org slug (required)")
+	member := fs.String("member", "", "user-id of the member (required)")
+	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+	if rejectUnexpectedFlagArgs(fs) {
+		return 1
+	}
+	if *slug == "" || *member == "" {
+		PrintUsage(os.Stderr, "usage: gregale org owner "+verb+" --org <slug> --member <user-id>", "orgs")
+		return 1
+	}
+	return handOrgOwnerActionToBrowser(*slug, page+"?member="+url.QueryEscape(*member), message)
 }
 
 func cmdOrgsSeatUsage(args []string) int {

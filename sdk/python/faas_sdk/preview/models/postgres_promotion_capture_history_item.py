@@ -34,17 +34,17 @@ class PostgresPromotionCaptureHistoryItem:
     status: PostgresPromotionCaptureHistoryItemStatus
     code: str
     comparison_outcome: PostgresPromotionCaptureHistoryItemComparisonOutcome | Unset = UNSET
-    """ Outcome from the retained comparison, independent of notification thresholds. """
+    """Outcome from the retained comparison, independent of notification thresholds."""
     database_id: UUID | Unset = UNSET
     decided_at: datetime.datetime | Unset = UNSET
     retry_at: datetime.datetime | Unset = UNSET
     captured_at: datetime.datetime | Unset = UNSET
     expires_at: datetime.datetime | Unset = UNSET
     regression_notification: PostgresPromotionQueryNotification | Unset = UNSET
-    """ Decision or delivery status for the opted-in promotion regression webhook. """
+    """Decision or delivery status for the opted-in promotion regression webhook."""
     follow_up: PostgresPromotionQueryIncidentCall | Unset = UNSET
     saved_timeline: PostgresPromotionCaptureTimeline | Unset = UNSET
-    """ Saved timeline availability for an exact promotion. """
+    """Saved timeline availability for an exact promotion."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

@@ -1,0 +1,38 @@
+rule_files: [faas.rules.yml]
+evaluation_interval: 350s
+
+tests:
+  - interval: 5s
+    input_series:
+      - series: 'up{job="gatewayd-internal",instance="a",gateway_topology="single-box"}'
+        values: '1 _x2 1 _x66 1'
+    promql_expr_test:
+      # The 15s scrape was never checkpointed and falls outside the
+      # instant lookback by the time the gateway recovers at 350s.
+      - expr: faas_cache_activity_recovered_gap_start_timestamp_seconds
+        eval_time: 350s
+        exp_samples:
+          - labels: 'faas_cache_activity_recovered_gap_start_timestamp_seconds{gateway_topology="single-box",instance="a",job="gatewayd-internal"}'
+            value: 15
+      - expr: faas_cache_activity_recovered_gap_end_timestamp_seconds
+        eval_time: 350s
+        exp_samples:
+          - labels: 'faas_cache_activity_recovered_gap_end_timestamp_seconds{gateway_topology="single-box",instance="a",job="gatewayd-internal"}'
+            value: 350
+  - interval: 5s
+    input_series:
+      - series: 'up{job="gatewayd-internal",instance="a",gateway_topology="single-box"}'
+        values: '1 _x2 1 _x63 1 _x2 1'
+    promql_expr_test:
+      # A later healthy scrape is visible at evaluation. The subquery
+      # must still pair the old good scrape with the recovery at 335s.
+      - expr: faas_cache_activity_recovered_gap_start_timestamp_seconds
+        eval_time: 350s
+        exp_samples:
+          - labels: 'faas_cache_activity_recovered_gap_start_timestamp_seconds{gateway_topology="single-box",instance="a",job="gatewayd-internal"}'
+            value: 15
+      - expr: faas_cache_activity_recovered_gap_end_timestamp_seconds
+        eval_time: 350s
+        exp_samples:
+          - labels: 'faas_cache_activity_recovered_gap_end_timestamp_seconds{gateway_topology="single-box",instance="a",job="gatewayd-internal"}'
+            value: 335

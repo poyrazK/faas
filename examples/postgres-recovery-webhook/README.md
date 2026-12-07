@@ -87,14 +87,14 @@ operation, or plan produces a nonzero exit and a JSON error code on stderr.
 
 After approval admits the linked recovery, save a version 1 JSON record with
 the original promotion plan, the reviewed commit, and the admitted recovery's
-identifiers. Use `gregale postgres recovery-record` with the saved original MCP
+identifiers. Use `gregale postgres recovery export` with the saved original MCP
 promotion and the linked recovery status. The command accepts either the
-structured JSON or a successful `gregale mcp call --json` exchange. It checks
+structured JSON or a successful `gregale mcp client call --json` exchange. It checks
 the project, reviewed destination, and admitted operation before emitting
 one line of JSON.
 
 ```sh
-gregale postgres recovery-record --promotion-file original-promotion.json \
+gregale postgres recovery export --promotion-file original-promotion.json \
   --recovery-file linked-recovery.json --commit "$REVIEWED_COMMIT_SHA" \
   --json > release-record.json
 node receiver.mjs context release-record.json

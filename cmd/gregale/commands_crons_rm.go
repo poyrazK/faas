@@ -11,7 +11,7 @@ import (
 // as unknown instead of falling through to a bare usage line (H10-97).
 func cmdCronsRm(args []string) int {
 	fs := newFlagSet("crons-rm", flag.ContinueOnError)
-	fs.Bool("yes", false, "accepted for scripts; crons rm does not prompt")
+	fs.Bool("yes", false, "accepted for scripts; cron delete does not prompt")
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}

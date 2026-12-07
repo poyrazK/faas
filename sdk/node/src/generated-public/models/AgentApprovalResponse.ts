@@ -31,7 +31,7 @@ export type AgentApprovalResponse = {
    */
   status: 'pending' | 'approved' | 'denied' | 'consumed' | 'expired';
   /**
-   * The review page
+   * The review page, while the request is pending.
    */
   review_url?: string;
   /**

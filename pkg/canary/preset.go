@@ -44,6 +44,10 @@ type Store interface {
 	ListCanaryInFlight(ctx context.Context) ([]CanaryRow, error)
 }
 
+type eventLossSampler interface {
+	SampleCanaryEventLoss(context.Context, string) error
+}
+
 // MirrorSummary is the aggregate signal used by a mirror_clean stage
 // condition. It deliberately mirrors only the fields needed by the
 // progression decision so pkg/canary stays independent of pkg/state.
@@ -217,7 +221,13 @@ func (p *Progression) Once(ctx context.Context) (Stats, error) {
 		return stats, nil
 	}
 	now := p.now()
+	sampler, _ := p.Store.(eventLossSampler)
 	for _, row := range rows {
+		if sampler != nil {
+			if err := sampler.SampleCanaryEventLoss(ctx, row.ID); err != nil {
+				p.Log.Warn("canary: sample event loss", "deployment_id", row.ID, "err", err)
+			}
+		}
 		// SAFE-RELEASES production-leveling Stream F: when
 		// CanaryPreset == "custom", the per-row stages live on
 		// the deployment row's canary_stages jsonb column. The
@@ -280,6 +290,9 @@ func (p *Progression) Once(ctx context.Context) (Stats, error) {
 			stats.SkippedOutOfBounds++
 			continue
 		}
+		if nextStage.Percent == 100 && p.recoverEventLossHold(ctx, row, now, &stats) {
+			continue
+		}
 		// Wall-clock boundary: only advance when the current step's
 		// Duration has elapsed since canary_step_started_at. Migration
 		// 00517 (SAFE-RELEASES code-review hardening) locked the
@@ -316,6 +329,16 @@ func (p *Progression) Once(ctx context.Context) (Stats, error) {
 		if !ready {
 			continue
 		}
+		// Past the first stage, an idle app has no users for the remaining
+		// stages to protect: go to 100% now (ADR-1321 amendment 1). The
+		// breaker above already ran this tick's abort and gate checks.
+		var idle *api.RolloutDecision
+		if row.CanaryStep >= 1 {
+			idle = p.idleAppRecord(ctx, row, now)
+		}
+		if idle != nil {
+			record = idle
+		}
 		// Before the timer ends, only conclusive evidence on a stage paced
 		// by evidence (ADR-1321) comes back with a record.
 		elapsed := now.Sub(row.CanaryStepStarted)
@@ -343,6 +366,10 @@ func (p *Progression) Once(ctx context.Context) (Stats, error) {
 				// ADR-20261020085706: apid recorded why the release waits,
 				// and aborts it at the approval timeout.
 				stats.SkippedAwaitingApproval++
+				continue
+			case api.CodeEventLossBudgetExceeded, api.CodeEventLossScanEmpty, api.CodeEventLossScanTruncated,
+				api.CodeEventLossMinimumSamples, api.CodeEventLossObservationStale:
+				stats.SkippedEventLoss++
 				continue
 			}
 			p.Log.Warn("canary: advance failed",
@@ -372,6 +399,10 @@ func (p *Progression) Once(ctx context.Context) (Stats, error) {
 			if c := p.Ops.CanaryProgressionAdvancedTotal(row.CanaryPreset); c != nil {
 				c.Inc()
 			}
+		}
+		if idle != nil {
+			stats.IdleAppAdvanced++
+			p.advanceIdleRemainder(ctx, row, preset, *idle, &stats)
 		}
 		// APID owns the terminal rollout_state transition; the next
 		// list predicate excludes complete rows.
@@ -561,6 +592,68 @@ func (p *Progression) circuitBreakerReady(ctx context.Context, row CanaryRow, st
 		p.recordCircuitBreakerEvent(circuitBreakerHoldEvent(decision.Reason))
 		p.recordHold(ctx, row, rolloutDecisionRecord(row, circuitBreakerHoldEvent(decision.Reason), decision.Reason, &observation, since, now))
 		return false, nil
+	}
+}
+
+// idleAppRecord returns the evidence for taking an idle app's rollout to
+// 100% (ADR-1321 amendment 1), or nil. It reads the candidate and its
+// predecessor from api.CanaryIdleAppLookback before the rollout started:
+// fewer than api.CanaryIdleAppMaxRequests real requests on both together,
+// clean synthetic probes and clean OOM and liveness signals. Agents redeploy
+// quiet apps many times; each later stage otherwise held about 90 s for
+// probes while no user could be affected (31 of 66 adaptive rollouts on
+// production, 2026-11-20..12-04).
+func (p *Progression) idleAppRecord(ctx context.Context, row CanaryRow, now time.Time) *api.RolloutDecision {
+	if row.RolloutStarted.IsZero() {
+		return nil
+	}
+	checker, ok := p.Store.(CircuitBreakerStore)
+	if !ok {
+		return nil
+	}
+	since := row.RolloutStarted.Add(-api.CanaryIdleAppLookback)
+	observation, err := checker.CircuitBreakerObservation(ctx, row, since, now)
+	if err != nil || !observation.HasStable {
+		// The normal ladder carries on; its own read reports the error.
+		return nil
+	}
+	if !ProbeEvidenceAdvanceAllowed(EvaluateCircuitBreaker(observation), observation) {
+		return nil
+	}
+	summary := fmt.Sprintf("idle app: %d real requests since %s; synthetic probes clean, skipping the remaining stages",
+		observation.Candidate.Requests+observation.Stable.Requests, since.UTC().Format(time.RFC3339))
+	record := rolloutDecisionRecord(row, api.RolloutRuleAdvanceProbeEvidence, summary, &observation, since, now)
+	if !api.IdleAppRolloutDecision(&record, row.CanaryStep, row.RolloutStarted) {
+		return nil
+	}
+	return &record
+}
+
+// advanceIdleRemainder takes the stages after the one just advanced to 100%
+// on the same idle-app evidence. APID checks the record again at each step;
+// a refusal leaves the rollout on its normal ladder from that stage.
+func (p *Progression) advanceIdleRemainder(ctx context.Context, row CanaryRow, preset canarycatalog.Preset, record api.RolloutDecision, stats *Stats) {
+	for step := row.CanaryStep + 1; step < preset.TotalSteps()-1; step++ {
+		stage, ok := preset.StageAt(step)
+		if !ok {
+			return
+		}
+		next := row
+		next.CanaryStep, next.TrafficPercent = step, stage.Percent
+		r := record
+		r.Step, r.TrafficPercent = step, stage.Percent
+		if _, err := p.advance(ctx, next, &r); err != nil {
+			p.Log.Info("canary: idle-app advance refused; continuing on the normal ladder",
+				"deployment_id", row.ID, "step", step, "err", err)
+			return
+		}
+		stats.Advanced++
+		stats.IdleAppAdvanced++
+		if p.Ops != nil {
+			if c := p.Ops.CanaryProgressionAdvancedTotal(row.CanaryPreset); c != nil {
+				c.Inc()
+			}
+		}
 	}
 }
 
@@ -805,7 +898,10 @@ type Stats struct {
 	ProbeEvidenceAdvanced int
 	// EarlyAdvanced counts advances taken before the stage's timer
 	// (ADR-1321); each is also counted in Advanced.
-	EarlyAdvanced           int
+	EarlyAdvanced int
+	// IdleAppAdvanced counts stage advances taken because the app was idle
+	// (ADR-1321 amendment 1); each is also counted in Advanced.
+	IdleAppAdvanced         int
 	SkippedUnknownPreset    int
 	SkippedOutOfBounds      int
 	SkippedAlreadyTerminal  int
@@ -817,6 +913,7 @@ type Stats struct {
 	// SkippedAwaitingApproval counts releases waiting for people
 	// (ADR-20261020085706).
 	SkippedAwaitingApproval int
+	SkippedEventLoss        int
 	// SkippedGone counts rows whose app or deployment was deleted between
 	// the list and a gate read.
 	SkippedGone int

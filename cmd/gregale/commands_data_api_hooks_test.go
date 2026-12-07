@@ -221,7 +221,7 @@ func TestDataAPIMonthlyCapsNeedRuntimeReports(t *testing.T) {
 // A drain schedule is one cron on the drain path; enable creates or changes
 // it, off and disable remove it.
 func TestDataAPIHooksDrainSchedule(t *testing.T) {
-	fake := &hooksAPI{}
+	fake := &hooksAPI{status: &api.DataAPIStatus{RuntimeReports: api.DataAPIRuntimeReportsAvailable}}
 	client := newHooksClient(t, fake, "https://api.gregale.example")
 	t.Setenv("FAAS_API", "https://api.gregale.example")
 	ctx := context.Background()

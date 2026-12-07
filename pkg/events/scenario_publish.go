@@ -55,5 +55,6 @@ func NormalizeCapturedPublish(ctx context.Context, registry state.EventSchemaSto
 
 // ScenarioCapture is the capture record of a normalized envelope.
 func ScenarioCapture(e Envelope) state.ScenarioEventCapture {
-	return state.ScenarioEventCapture{ID: e.ID, AccountID: e.AccountID, Source: e.Source, Type: e.Type, SchemaVersion: e.SchemaVersion, Data: e.Data}
+	return state.ScenarioEventCapture{ID: e.ID, AccountID: e.AccountID, Source: e.Source, Type: e.Type, SchemaVersion: e.SchemaVersion, Data: e.Data,
+		EventTime: e.Time.UTC().Format(time.RFC3339Nano)}
 }

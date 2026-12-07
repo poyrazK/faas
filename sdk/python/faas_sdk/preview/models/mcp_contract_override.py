@@ -16,8 +16,8 @@ T = TypeVar("T", bound="MCPContractOverride")
 
 @_attrs_define
 class MCPContractOverride:
-    """An audited permission for one breaking or unverified candidate (kind contract) or one candidate with unreviewed high
-    tool safety scan findings (kind tool_scan).
+    """An audited permission for one breaking or unverified candidate (kind contract), one candidate with unreviewed high
+    tool safety scan findings (kind tool_scan) or one that failed the listing's behavior checks (kind behavior).
 
     """
 

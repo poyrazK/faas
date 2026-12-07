@@ -93,10 +93,18 @@ cause dominates (owner, 2026-11-26).
 A weekly sweep mails the account owner, once per database per week, when a
 scale-to-zero database averaged at least
 `api.ManagedPostgresAwakeNoticeHoursPerDay` (6) awake hours a day over the
-last 7 days and one cause holds at least half of its starts. The email names
-the database, the hours, the cause and its lever, and links the activity
-command. Notices are recorded (`managed_postgres_awake_notices`) so a replica
-never mails twice.
+last complete UTC week (Monday to Monday) and one cause other than `request`
+holds at least `api.ManagedPostgresAwakeNoticeCauseSharePercent` (50) of its
+starts. Requests are the app's own traffic, with nothing to change, so they are
+never noticed. The email names the database, the hours, the cause and its
+lever, and links the activity command. Notices are recorded
+(`managed_postgres_awake_notices`) and marked mailed in the transaction that
+queues the email (template `managed_postgres_awake`, gated by
+`FAAS_INTERNAL_MAIL_MANAGED_POSTGRES_AWAKE_OUTBOX_ENABLED` on apid and maild),
+so a replica never mails twice. The usage sweep runs the pass at most hourly,
+and records a week only `api.ManagedPostgresAwakeNoticeSettle` (12 h) after it
+ends, so the lagging idle-tail reads have recorded its last starts; a start
+with no suspend and no later start counts no time in a notice.
 
 ## Consequences
 
@@ -114,4 +122,32 @@ never mails twice.
   diagnosis, never billing: CU-hours stay the usage ledger's.
 - Nothing new is billed and no plan changes. The table is operational data
   (not cloned into environments).
-- Rollout: the migration, then apid. An older apid ignores the table.
+- Rollout: the migration, then apid. An older apid ignores the table. The
+  email adds `20261130152843100_platform_mail_managed_postgres_awake.sql`
+  (widens the outbox template CHECKs; marked contract, so a full release
+  applies it); deploy maild with apid, then turn the gate on for both.
+
+## Amendment 1 (2026-12-05): platform boots are their own cause
+
+On prod (rc.394), 26 of the 64 `external` starts over ten days were Gregale's
+own boots of a bound app: compute node rolls re-snapshot apps with a cold boot
+(`wake.boot_started` with `trigger: platform.snapshot_refresh`), and the app
+connects while it boots. The boot's instance records its start only once it
+is ready, after the database started, and no `wake.admitted` is written, so
+none of the rules above matched and the activity view told the customer to
+rotate credentials.
+
+The owner chose a separate cause (2026-12-05) over folding these into
+`app_start`:
+
+- `platform`, tried after `request` and before `app_start`: a bound app's
+  `wake.boot_started` whose trigger starts with `platform.`, within 30 seconds
+  before the start (5 seconds after); on prod the app connected 0-3 s after
+  the boot, and a wider window would let a refresh that never connected hide
+  an outside client. Detail: the trigger after `platform.`.
+- It gets no hint and never makes an awake notice: there is nothing for the
+  account to change.
+- `20261205142133100_managed_postgres_activity_platform_cause.sql` widens the
+  cause CHECK (expand). Rows recorded before stay `external` until they are
+  pruned. An older CLI prints the new cause as is; the never-published
+  Python SDK model rejects it until regenerated.

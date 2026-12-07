@@ -110,7 +110,8 @@ func readEventPublishVerdict(readFull func([]byte) error) (api.EventPublishVerdi
 
 func writeAllFD(fd int, frame []byte) error {
 	for len(frame) > 0 {
-		n, err := unix.Write(fd, frame)
+		// At most vsockWriteMax per write (vsock_write.go).
+		n, err := unix.Write(fd, frame[:min(len(frame), vsockWriteMax)])
 		if errors.Is(err, unix.EINTR) {
 			continue
 		}

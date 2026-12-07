@@ -63,7 +63,7 @@ func TestSmallCatalogListsEverything(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if names := toolNamesOf(catalog.Tools); slices.Contains(names, findToolsName) || len(names) != 29 {
+	if names := toolNamesOf(catalog.Tools); slices.Contains(names, findToolsName) || len(names) != 30 {
 		t.Fatalf("core catalog=%v", names)
 	}
 }
@@ -92,7 +92,7 @@ func TestUnavailableCapabilitiesHideTheirTools(t *testing.T) {
 		status int
 		listed bool
 	}{
-		"hidden":   {body: `{"plan":"free","capabilities":[{"key":"incidents","enabled":false}],"hidden_capabilities":["log-search","product-analytics","saved-insights","application-auth"]}`, status: 200},
+		"hidden":   {body: `{"plan":"free","capabilities":[{"key":"incidents","enabled":false}],"hidden_capabilities":["agents","log-search","product-analytics","saved-insights","application-auth"]}`, status: 200},
 		"released": {body: `{"plan":"pro","capabilities":[{"key":"incidents","enabled":true}]}`, status: 200, listed: true},
 		"failed":   {status: 503, listed: true},
 	} {

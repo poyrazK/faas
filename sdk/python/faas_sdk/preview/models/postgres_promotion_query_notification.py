@@ -23,9 +23,9 @@ class PostgresPromotionQueryNotification:
     status: PostgresPromotionQueryNotificationStatus
     code: str
     event_id: UUID | Unset = UNSET
-    """ Stable ID shared by all attempts to deliver the event. """
+    """Stable ID shared by all attempts to deliver the event."""
     delivery_id: UUID | Unset = UNSET
-    """ Delivery in the destination app webhook ledger. """
+    """Delivery in the destination app webhook ledger."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

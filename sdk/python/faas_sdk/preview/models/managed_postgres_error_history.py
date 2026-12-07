@@ -30,11 +30,11 @@ class ManagedPostgresErrorHistory:
     since: datetime.datetime
     events: list[ManagedPostgresQueryError]
     has_more: bool
-    """ More retained events match the filter than the requested limit. """
+    """More retained events match the filter than the requested limit."""
     until: datetime.datetime | Unset = UNSET
-    """ Exclusive end of the exact retained interval when requested. """
+    """Exclusive end of the exact retained interval when requested."""
     retention_status: ManagedPostgresErrorHistoryRetentionStatus | Unset = UNSET
-    """ Retention and time bounds for the exact interval. Collection can be incomplete within those bounds. """
+    """Retention and time bounds for the exact interval. Collection can be incomplete within those bounds."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
