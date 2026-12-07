@@ -7746,6 +7746,8 @@ from .tcp_listener_tls_config import TCPListenerTLSConfig
 from .tcp_listener_tls_config_mode import TCPListenerTLSConfigMode
 from .tcp_listener_tls_status_response import TCPListenerTLSStatusResponse
 from .tcp_listener_tls_status_response_scope import TCPListenerTLSStatusResponseScope
+from .template_deploy import TemplateDeploy
+from .template_deploy_type import TemplateDeployType
 from .template_view import TemplateView
 from .template_view_category import TemplateViewCategory
 from .tenant_hostname_response import TenantHostnameResponse
@@ -15666,6 +15668,8 @@ __all__ = (
     "TCPListenerTLSConfigMode",
     "TCPListenerTLSStatusResponse",
     "TCPListenerTLSStatusResponseScope",
+    "TemplateDeploy",
+    "TemplateDeployType",
     "TemplateView",
     "TemplateViewCategory",
     "TenantHostnameResponse",

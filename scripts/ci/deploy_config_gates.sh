@@ -123,6 +123,14 @@ templates() {
     -e prom_promtail_enabled=true \
     -m ansible.builtin.template \
     -a "src=$(pwd)/roles/prometheus/templates/prometheus.yml.j2 dest=$RUNNER_TEMP/prometheus-with-promtail.yml"
+  # ADR-20261117185346 N6: the node-placed agentproxyd scrape, with the
+  # backslashed node regex gregalectl renders for a node: placement.
+  ansible control_plane -i inventory/hosts.ini -c local \
+    -e @roles/prometheus/defaults/main.yml \
+    -e ansible_hostname=ci-control-plane \
+    -e '{"faas_agentproxyd_node_scrape": true, "faas_agentproxyd_node_scrape_nodes": "(bhs-2|bhs-3)(\\.faas)?"}' \
+    -m ansible.builtin.template \
+    -a "src=$(pwd)/roles/prometheus/templates/prometheus.yml.j2 dest=$RUNNER_TEMP/prometheus-with-agentproxyd-node.yml"
   ansible control_plane -i inventory/hosts.ini -c local \
     -e @roles/prometheus/defaults/main.yml \
     -e ansible_hostname=ci-control-plane \
@@ -146,6 +154,12 @@ templates() {
   grep -q 'job_name: "promtail-compute"' "$RUNNER_TEMP/prometheus-with-promtail.yml"
   grep -q 'http://127.0.0.1:9101/v1/internal/metrics/promtail-targets' "$RUNNER_TEMP/prometheus-with-promtail.yml"
   grep -q 'target_limit: 1000' "$RUNNER_TEMP/prometheus.yml"
+  if grep -q 'job_name: "agentproxyd-node"' "$RUNNER_TEMP/prometheus.yml"; then
+    echo 'default Prometheus config scrapes node agentproxyd without a node-placed gateway' >&2
+    exit 1
+  fi
+  grep -q 'job_name: "agentproxyd-node"' "$RUNNER_TEMP/prometheus-with-agentproxyd-node.yml"
+  grep -q 'http://127.0.0.1:9101/v1/internal/metrics/agentproxyd-node-targets' "$RUNNER_TEMP/prometheus-with-agentproxyd-node.yml"
   grep -q -- '--web.listen-address=127.0.0.1:9095' "$RUNNER_TEMP/prometheus.service"
   if grep -q '{{' "$RUNNER_TEMP/prometheus.service"; then
     echo 'rendered Prometheus systemd unit contains an unresolved template placeholder' >&2
@@ -169,6 +183,9 @@ templates() {
   sed "s#/etc/prometheus#$rules_dir#g" \
     "$RUNNER_TEMP/prometheus.yml" > "$RUNNER_TEMP/prometheus-checked.yml"
   promtool check config "$RUNNER_TEMP/prometheus-checked.yml"
+  sed "s#/etc/prometheus#$rules_dir#g" \
+    "$RUNNER_TEMP/prometheus-with-agentproxyd-node.yml" > "$RUNNER_TEMP/prometheus-agentproxyd-node-checked.yml"
+  promtool check config "$RUNNER_TEMP/prometheus-agentproxyd-node-checked.yml"
 }
 
 case "${1:-}" in

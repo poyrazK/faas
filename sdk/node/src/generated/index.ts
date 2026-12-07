@@ -4180,6 +4180,7 @@ export type { TCPListenerResponse } from './models/TCPListenerResponse.js';
 export type { TCPListenerTLSCertificateStatus } from './models/TCPListenerTLSCertificateStatus.js';
 export type { TCPListenerTLSConfig } from './models/TCPListenerTLSConfig.js';
 export type { TCPListenerTLSStatusResponse } from './models/TCPListenerTLSStatusResponse.js';
+export type { TemplateDeploy } from './models/TemplateDeploy.js';
 export type { TemplateView } from './models/TemplateView.js';
 export type { TenantHostnameResponse } from './models/TenantHostnameResponse.js';
 export type { TenantSurfaceResponse } from './models/TenantSurfaceResponse.js';
