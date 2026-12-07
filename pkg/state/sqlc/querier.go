@@ -9912,7 +9912,7 @@ type Querier interface {
 	// (FlagExperimentStartCursor).
 	StartFlagExperiment(ctx context.Context, db DBTX, arg StartFlagExperimentParams) (FlagExperiment, error)
 	StartMigrationAdmission(ctx context.Context, db DBTX, id pgtype.UUID) (int64, error)
-	StartNativePostgresBackupVerification(ctx context.Context, db DBTX, arg StartNativePostgresBackupVerificationParams) (NativePostgresBackupVerification, error)
+	StartNativePostgresBackupVerification(ctx context.Context, db DBTX, arg StartNativePostgresBackupVerificationParams) (StartNativePostgresBackupVerificationRow, error)
 	StartOperatorPark(ctx context.Context, db DBTX, arg StartOperatorParkParams) (OperatorParkExecution, error)
 	StartOperatorRestartDestroy(ctx context.Context, db DBTX, arg StartOperatorRestartDestroyParams) (OperatorRestartExecution, error)
 	StartPostgresMigrationRehearsal(ctx context.Context, db DBTX, arg StartPostgresMigrationRehearsalParams) (pgtype.Timestamptz, error)

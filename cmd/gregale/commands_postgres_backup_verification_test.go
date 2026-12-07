@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -53,10 +54,10 @@ func TestPostgresBackupVerificationCLI(t *testing.T) {
 	defer server.Close()
 	t.Setenv("FAAS_API", server.URL)
 	t.Setenv("FAAS_TOKEN", "fp_live_test")
-	var stdout bytes.Buffer
-	previous := *main.OsStdout
-	*main.OsStdout = &stdout
-	t.Cleanup(func() { *main.OsStdout = previous })
+	var stdout, stderr bytes.Buffer
+	previousOut, previousErr := *main.OsStdout, *main.OsStderr
+	*main.OsStdout, *main.OsStderr = &stdout, &stderr
+	t.Cleanup(func() { *main.OsStdout, *main.OsStderr = previousOut, previousErr })
 
 	base := []string{"--org", "commerce", "postgres", "backup"}
 	if exit := main.Run(append(base, "verify", "orders", "--run-id", runID, "--json")); exit == 0 || starts.Load() != 0 {
@@ -77,5 +78,13 @@ func TestPostgresBackupVerificationCLI(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &status); err != nil || status.LastDeliveredAt == nil || status.LastPassed == nil ||
 		status.LastPassed.CheckedAt == nil || !status.VerifiedLatest || statusReads.Load() != 1 {
 		t.Fatalf("status missed the delivery or check: %s (%v)", &stdout, err)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	exit := main.Run(append(base, "verify", "orders", "--latest", "--run-id", runID, "--wait", "--timeout", "1ms", "--json"))
+	want := "gregale --org commerce postgres backup status " + database + " --run-id " + runID
+	if exit != 1 || starts.Load() != 2 || !strings.Contains(stderr.String(), "\n"+want+"\n") {
+		t.Fatalf("timed-out verification lost its organization: exit=%d stderr=%s", exit, &stderr)
 	}
 }

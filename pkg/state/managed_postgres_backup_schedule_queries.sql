@@ -104,27 +104,39 @@ WHERE database_id = @database_id AND owner_id = @owner_id AND org_id = @org_id
 ORDER BY created_at DESC, id DESC LIMIT 1;
 
 -- name: StartNativePostgresBackupVerification :one
-INSERT INTO native_postgres_backup_verifications
-(database_id, id, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id, bucket_id, archive_key, manifest_sha256, delivered_at)
-SELECT s.database_id, @id, s.owner_id, s.org_id, @policy_subject, s.bucket_account_id, s.bucket_app_id, s.bucket_id,
-       s.last_archive_key, COALESCE(CASE WHEN s.last_manifest_archive_key = s.last_archive_key THEN s.last_manifest_sha256 END, @legacy_manifest_sha256::text), s.last_success_at
-FROM native_postgres_backup_schedules s
-JOIN managed_postgres_databases d ON d.id = s.database_id
-WHERE s.database_id = @database_id AND s.owner_id = @owner_id AND s.org_id = @org_id
-  AND s.last_archive_key = @archive_key AND s.last_success_at = @delivered_at AND s.bucket_id = @bucket_id
-  AND NOT s.verification_pending
-  AND NOT EXISTS (
-      SELECT 1 FROM native_postgres_backup_refreshes r
-      WHERE r.database_id = s.database_id AND r.finished_at IS NULL
-        AND (r.verification_id = @id OR r.archive_key = s.last_archive_key)
-  )
-  AND d.state = 'ready' AND d.account_id::text = s.owner_id AND COALESCE(d.org_id::text, '') = s.org_id
-  AND NOT EXISTS (
-      SELECT 1 FROM native_postgres_backup_verifications v
-      WHERE v.database_id = s.database_id AND v.created_at > clock_timestamp() - interval '1 minute'
-  )
-ON CONFLICT DO NOTHING
-RETURNING *;
+WITH admitted AS (
+    INSERT INTO native_postgres_backup_verifications
+    (database_id, id, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id, bucket_id, archive_key, manifest_sha256, delivered_at)
+    SELECT s.database_id, @id, s.owner_id, s.org_id, @policy_subject, s.bucket_account_id, s.bucket_app_id, s.bucket_id,
+           s.last_archive_key, COALESCE(CASE WHEN s.last_manifest_archive_key = s.last_archive_key THEN s.last_manifest_sha256 END, @legacy_manifest_sha256::text), s.last_success_at
+    FROM native_postgres_backup_schedules s
+    JOIN managed_postgres_databases d ON d.id = s.database_id
+    WHERE s.database_id = @database_id AND s.owner_id = @owner_id AND s.org_id = @org_id
+      AND s.last_archive_key = @archive_key AND s.last_success_at = @delivered_at AND s.bucket_id = @bucket_id
+      AND NOT s.verification_pending
+      AND NOT EXISTS (
+          SELECT 1 FROM native_postgres_backup_refreshes r
+          WHERE r.database_id = s.database_id AND r.finished_at IS NULL
+            AND (r.verification_id = @id OR r.archive_key = s.last_archive_key)
+      )
+      AND d.state = 'ready' AND d.account_id::text = s.owner_id AND COALESCE(d.org_id::text, '') = s.org_id
+      AND NOT EXISTS (
+          SELECT 1 FROM native_postgres_backup_verifications v
+          WHERE v.database_id = s.database_id AND v.created_at > clock_timestamp() - interval '1 minute'
+      )
+    FOR UPDATE OF s
+    ON CONFLICT DO NOTHING
+    RETURNING *
+), pinned AS (
+    -- Keep legacy verification usable after the authenticated export expires.
+    UPDATE native_postgres_backup_schedules s
+    SET last_manifest_archive_key = a.archive_key, last_manifest_sha256 = a.manifest_sha256
+    FROM admitted a
+    WHERE s.database_id = a.database_id
+      AND (s.last_manifest_archive_key, s.last_manifest_sha256)
+          IS DISTINCT FROM (a.archive_key, a.manifest_sha256)
+)
+SELECT * FROM admitted;
 
 -- name: AdmitNativePostgresScheduledBackupVerification :execrows
 WITH candidate AS (

@@ -1568,27 +1568,39 @@ func (q *Queries) SetNativePostgresBackupVerificationPolicy(ctx context.Context,
 }
 
 const startNativePostgresBackupVerification = `-- name: StartNativePostgresBackupVerification :one
-INSERT INTO native_postgres_backup_verifications
-(database_id, id, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id, bucket_id, archive_key, manifest_sha256, delivered_at)
-SELECT s.database_id, $1, s.owner_id, s.org_id, $2, s.bucket_account_id, s.bucket_app_id, s.bucket_id,
-       s.last_archive_key, COALESCE(CASE WHEN s.last_manifest_archive_key = s.last_archive_key THEN s.last_manifest_sha256 END, $3::text), s.last_success_at
-FROM native_postgres_backup_schedules s
-JOIN managed_postgres_databases d ON d.id = s.database_id
-WHERE s.database_id = $4 AND s.owner_id = $5 AND s.org_id = $6
-  AND s.last_archive_key = $7 AND s.last_success_at = $8 AND s.bucket_id = $9
-  AND NOT s.verification_pending
-  AND NOT EXISTS (
-      SELECT 1 FROM native_postgres_backup_refreshes r
-      WHERE r.database_id = s.database_id AND r.finished_at IS NULL
-        AND (r.verification_id = $1 OR r.archive_key = s.last_archive_key)
-  )
-  AND d.state = 'ready' AND d.account_id::text = s.owner_id AND COALESCE(d.org_id::text, '') = s.org_id
-  AND NOT EXISTS (
-      SELECT 1 FROM native_postgres_backup_verifications v
-      WHERE v.database_id = s.database_id AND v.created_at > clock_timestamp() - interval '1 minute'
-  )
-ON CONFLICT DO NOTHING
-RETURNING database_id, id, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id, bucket_id, archive_key, manifest_sha256, delivered_at, created_at, retry_at, lease_token, lease_until, state, error_code, cleanup_code, captured_at, checked_at, finished_at, cleanup_started_at, scheduled_at, schedule_configuration_id
+WITH admitted AS (
+    INSERT INTO native_postgres_backup_verifications
+    (database_id, id, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id, bucket_id, archive_key, manifest_sha256, delivered_at)
+    SELECT s.database_id, $1, s.owner_id, s.org_id, $2, s.bucket_account_id, s.bucket_app_id, s.bucket_id,
+           s.last_archive_key, COALESCE(CASE WHEN s.last_manifest_archive_key = s.last_archive_key THEN s.last_manifest_sha256 END, $3::text), s.last_success_at
+    FROM native_postgres_backup_schedules s
+    JOIN managed_postgres_databases d ON d.id = s.database_id
+    WHERE s.database_id = $4 AND s.owner_id = $5 AND s.org_id = $6
+      AND s.last_archive_key = $7 AND s.last_success_at = $8 AND s.bucket_id = $9
+      AND NOT s.verification_pending
+      AND NOT EXISTS (
+          SELECT 1 FROM native_postgres_backup_refreshes r
+          WHERE r.database_id = s.database_id AND r.finished_at IS NULL
+            AND (r.verification_id = $1 OR r.archive_key = s.last_archive_key)
+      )
+      AND d.state = 'ready' AND d.account_id::text = s.owner_id AND COALESCE(d.org_id::text, '') = s.org_id
+      AND NOT EXISTS (
+          SELECT 1 FROM native_postgres_backup_verifications v
+          WHERE v.database_id = s.database_id AND v.created_at > clock_timestamp() - interval '1 minute'
+      )
+    FOR UPDATE OF s
+    ON CONFLICT DO NOTHING
+    RETURNING database_id, id, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id, bucket_id, archive_key, manifest_sha256, delivered_at, created_at, retry_at, lease_token, lease_until, state, error_code, cleanup_code, captured_at, checked_at, finished_at, cleanup_started_at, scheduled_at, schedule_configuration_id
+), pinned AS (
+    -- Keep legacy verification usable after the authenticated export expires.
+    UPDATE native_postgres_backup_schedules s
+    SET last_manifest_archive_key = a.archive_key, last_manifest_sha256 = a.manifest_sha256
+    FROM admitted a
+    WHERE s.database_id = a.database_id
+      AND (s.last_manifest_archive_key, s.last_manifest_sha256)
+          IS DISTINCT FROM (a.archive_key, a.manifest_sha256)
+)
+SELECT database_id, id, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id, bucket_id, archive_key, manifest_sha256, delivered_at, created_at, retry_at, lease_token, lease_until, state, error_code, cleanup_code, captured_at, checked_at, finished_at, cleanup_started_at, scheduled_at, schedule_configuration_id FROM admitted
 `
 
 type StartNativePostgresBackupVerificationParams struct {
@@ -1603,7 +1615,34 @@ type StartNativePostgresBackupVerificationParams struct {
 	BucketID             pgtype.UUID
 }
 
-func (q *Queries) StartNativePostgresBackupVerification(ctx context.Context, db DBTX, arg StartNativePostgresBackupVerificationParams) (NativePostgresBackupVerification, error) {
+type StartNativePostgresBackupVerificationRow struct {
+	DatabaseID              pgtype.UUID
+	ID                      pgtype.UUID
+	OwnerID                 string
+	OrgID                   string
+	PolicySubject           string
+	BucketAccountID         pgtype.UUID
+	BucketAppID             pgtype.UUID
+	BucketID                pgtype.UUID
+	ArchiveKey              string
+	ManifestSha256          string
+	DeliveredAt             pgtype.Timestamptz
+	CreatedAt               pgtype.Timestamptz
+	RetryAt                 pgtype.Timestamptz
+	LeaseToken              pgtype.UUID
+	LeaseUntil              pgtype.Timestamptz
+	State                   string
+	ErrorCode               string
+	CleanupCode             string
+	CapturedAt              pgtype.Timestamptz
+	CheckedAt               pgtype.Timestamptz
+	FinishedAt              pgtype.Timestamptz
+	CleanupStartedAt        pgtype.Timestamptz
+	ScheduledAt             pgtype.Timestamptz
+	ScheduleConfigurationID pgtype.UUID
+}
+
+func (q *Queries) StartNativePostgresBackupVerification(ctx context.Context, db DBTX, arg StartNativePostgresBackupVerificationParams) (StartNativePostgresBackupVerificationRow, error) {
 	row := db.QueryRow(ctx, startNativePostgresBackupVerification,
 		arg.ID,
 		arg.PolicySubject,
@@ -1615,7 +1654,7 @@ func (q *Queries) StartNativePostgresBackupVerification(ctx context.Context, db 
 		arg.DeliveredAt,
 		arg.BucketID,
 	)
-	var i NativePostgresBackupVerification
+	var i StartNativePostgresBackupVerificationRow
 	err := row.Scan(
 		&i.DatabaseID,
 		&i.ID,

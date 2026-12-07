@@ -27,6 +27,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/dbguest"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
+	"github.com/onebox-faas/faas/pkg/managedpostgres/pgerrors"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/pgarchive"
 	"github.com/onebox-faas/faas/pkg/pgexport"
@@ -275,6 +276,11 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 		}
 		return run
 	}
+	// Older workers delivered the archive without recording its manifest checksum.
+	if _, err := catalog.Exec(ctx, `UPDATE native_postgres_backup_schedules
+		SET last_manifest_archive_key=NULL, last_manifest_sha256=NULL WHERE database_id=$1`, database); err != nil {
+		t.Fatal(err)
+	}
 	requestID := uuid.NewString()
 	run, err := worker.Start(ctx, owner, org, database, requestID)
 	if err != nil || run.State != "queued" || run.ArchiveID != claim.id || !run.DeliveredAt.Equal(*complete.LastSuccessAt) {
@@ -337,10 +343,17 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 		passed.CheckedAt == nil || passed.FinishedAt == nil || passed.CapturedAt == nil || passed.CleanupCode != "" {
 		t.Fatalf("incomplete receipt or repeated work: %+v targets=%d imports=%d", passed, verify.reservations, verify.imports)
 	}
+	if _, err := catalog.Exec(ctx, "UPDATE native_postgres_exports SET expires_at=now() WHERE id=$1", claim.id); err != nil {
+		t.Fatal(err)
+	}
 	status, err := worker.Status(ctx, owner, org, database)
-	if err != nil || !status.VerifiedLatest || status.LastPassed == nil || status.LastPassed.RunID != requestID ||
+	if err != nil || !status.DeliveryVerifiable || !status.VerifiedLatest || status.LastPassed == nil || status.LastPassed.RunID != requestID ||
 		status.LastDeliveredAt == nil || !status.LastDeliveredAt.Equal(run.DeliveredAt) {
-		t.Fatalf("verification status: %+v %v", status, err)
+		t.Fatalf("verification status after legacy export expiry: %+v %v", status, err)
+	}
+	check, err := managedpostgres.CheckRecordedBackup(ctx, catalog, scheduleUUID(database), time.Now().UTC(), 24*time.Hour)
+	if err != nil || !check.Passed || check.LatestArchiveID != claim.id {
+		t.Fatalf("legacy backup failed the freshness check after export expiry: %+v %v", check, err)
 	}
 
 	for _, tc := range []struct{ name, key, code string }{
@@ -371,6 +384,26 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 			}
 		})
 	}
+	t.Run("rejected SQL login starts cleanup", func(t *testing.T) {
+		if _, err := catalog.Exec(ctx, "UPDATE native_postgres_backup_verifications SET created_at=created_at - interval '2 minutes' WHERE database_id=$1", database); err != nil {
+			t.Fatal(err)
+		}
+		id := uuid.NewString()
+		if _, err := worker.Start(ctx, owner, org, database, id); err != nil {
+			t.Fatal(err)
+		}
+		advance(t, worker, id, "restoring")
+		advance(t, worker, id, "checking")
+		verify.smokeError = pgerrors.ErrAuthenticationFailed
+		defer func() { verify.smokeError = nil }()
+		advance(t, worker, id, "cleaning_up")
+		advance(t, worker, id, "cleaning_up")
+		failed := advance(t, worker, id, "failed")
+		if failed.ErrorCode != "smoke_check_authentication_failed" || failed.CheckedAt != nil || verify.target != nil {
+			t.Fatalf("rejected login did not release the verification target: %+v", failed)
+		}
+	})
+
 	before, err := schedules.Get(ctx, owner, org, database)
 	if err != nil {
 		t.Fatal(err)

@@ -15,6 +15,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/dbguest"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
+	"github.com/onebox-faas/faas/pkg/managedpostgres/pgerrors"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/pgarchive"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -87,7 +88,7 @@ func (s *BackupVerifications) Start(ctx context.Context, owner, org, database, r
 	if err != nil {
 		return run, err
 	}
-	return managedpostgres.BackupVerificationReceipt(row), nil
+	return managedpostgres.BackupVerificationReceipt(sqlc.NativePostgresBackupVerification(row)), nil
 }
 
 // deliveryDigest also handles backups delivered by older workers while their
@@ -280,6 +281,8 @@ func (s *BackupVerifications) advance(ctx context.Context, run sqlc.NativePostgr
 		switch {
 		case err == nil:
 			change.CheckedAt = pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true}
+		case errors.Is(err, pgerrors.ErrAuthenticationFailed):
+			change.ErrorCode = "smoke_check_authentication_failed"
 		case errors.Is(err, managedpostgres.ErrUnavailable), errors.Is(err, managedpostgres.ErrNotReady),
 			errors.Is(err, context.DeadlineExceeded):
 			return change

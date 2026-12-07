@@ -82,7 +82,12 @@ func cmdPostgresBackup(args []string) int {
 	run, err = waitForPostgresBackupVerification(waitCtx, client, org, database, run, 3*time.Second)
 	result := printPostgresBackupVerification(run)
 	if err != nil {
-		_, _ = fmt.Fprintf(os.Stderr, "Stopped waiting for backup verification. Read its status with gregale postgres backup status %s --run-id %s.\n", database, *runID)
+		command := []string{"gregale"}
+		if org != "" {
+			command = append(command, "--org", org)
+		}
+		command = append(command, "postgres", "backup", "status", database, "--run-id", *runID)
+		_, _ = fmt.Fprintf(osStderr, "Stopped waiting for backup verification. Read its status with\n%s\n", devSetupShellCommand(command))
 		return 1
 	}
 	if run.State != "passed" {
