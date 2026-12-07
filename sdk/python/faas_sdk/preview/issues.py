@@ -21,7 +21,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-#: Workload-identity audience for exception reports (ADR-20261206120000).
+#: Workload-identity audience for exception reports (ADR-20261206183000).
 ISSUES_AUDIENCE = "gregale:issues"
 
 
