@@ -218,7 +218,7 @@ func resolveEnvImportTarget(opts *envImportOptions) bool {
 		return false
 	}
 	if opts.restart && opts.projectEnv != "" {
-		printErr("Invalid --restart", errors.New("project environment services read imported values at their next boot; restart them with `gregale restart`"))
+		printErr("Invalid --restart", errors.New("project environment services read imported values at their next boot; restart them with `gregale app restart --project <project>`"))
 		return false
 	}
 	if opts.projectEnv != "" || opts.group != "" {
