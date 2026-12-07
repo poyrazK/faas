@@ -732,6 +732,33 @@ var cliTreeAliases = []cliTreeAlias{
 	// ADR-20261102123523: what a database gives PR previews is a setting.
 	{"postgres previews set", "postgres previews"},
 
+	// Managed PostgreSQL workflows. Earlier spellings remain accepted.
+	{"environment backup alerts", "projects environments backup-alerts"},
+	{"environment backup check", "projects environments backup-check"},
+	{"environment backup coverage", "projects environments backup-coverage"},
+	{"environment backup policy", "projects environments backup-policy"},
+	{"environment backup refresh", "projects environments backup-refresh"},
+	{"postgres backup refresh status", "postgres backup refresh-status"},
+	{"postgres backup schedule issues", "postgres backup-schedule-issues"},
+	{"postgres backup schedule recover", "postgres backup-schedule-recovery"},
+	{"postgres diagnose", "postgres incident"},
+	{"postgres migration plan", "postgres migration preflight"},
+	{"postgres promotion capture", "postgres promotion-capture"},
+	{"postgres promotion capture plan", "postgres promotion-capture preview"},
+	{"postgres recovery ci", "postgres recovery-ci"},
+	{"postgres recovery ci plan", "postgres recovery-ci preflight"},
+	{"postgres recovery ci create", "postgres recovery-ci issue-credential"},
+	{"postgres recovery ci run", "postgres recovery-ci dispatch"},
+	{"postgres recovery export", "postgres recovery-record"},
+	{"postgres drill check", "postgres restore-drill-check"},
+	{"postgres drill list", "postgres restore-drill-list"},
+	{"postgres drill plan", "postgres restore-drill-plan"},
+	{"postgres drill run", "postgres restore-drill-run"},
+	{"postgres drill schedule", "postgres restore-drill-schedule"},
+	{"postgres drill status", "postgres restore-drill-status"},
+	{"postgres schema capture", "postgres schema snapshot"},
+	{"postgres schema generate", "postgres schema manifest"},
+
 	// Operator tools live under the hidden admin command (rule 7) and keep
 	// their names; the naming rules cover the customer tree.
 	{"admin sites", "sites"},

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -38,6 +39,13 @@ func readPromotionPostgresSchemaBaselines(r *http.Request) (*api.ProjectPromotio
 
 func (s *server) attachPromotionPostgresSchema(r *http.Request, acct state.Account, plan *projectEnvironmentPromotionPlan, manifest api.ProjectPromotionPostgresSchemaManifest) {
 	gate := s.observePromotionPostgresSchema(r, acct, plan, manifest).Verdict
+	if gate.Code == "postgres_schema_inventory_mismatch" && !s.canReadPromotionPostgres(r) {
+		gate.Databases = slices.DeleteFunc(gate.Databases, func(row api.ProjectPromotionPostgresSchemaRow) bool {
+			return !slices.ContainsFunc(manifest.Databases, func(baseline api.ProjectPromotionPostgresSchemaBaseline) bool {
+				return baseline.DatabaseID == row.DatabaseID
+			})
+		})
+	}
 	plan.Preview.PostgresSchema = &gate
 	if gate.Matches(manifest) {
 		if problem := bindPromotionPostgresSchema(plan, &manifest); problem == nil {

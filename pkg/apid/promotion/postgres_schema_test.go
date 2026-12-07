@@ -88,6 +88,9 @@ func TestCheckPostgresSchemaUsesExactDestinationInventory(t *testing.T) {
 				raw:   schemaCatalogFixture(tc.column, tc.truncated),
 			}
 			got := CheckPostgresSchema(t.Context(), target, nil, inventory, reader, manifest)
+			if tc.truncated && (got.Code != api.CodePostgresSchemaCatalogLimit || !got.RequiresReview()) {
+				t.Fatalf("truncated catalog must require review: %+v", got)
+			}
 			raw, err := json.Marshal(got)
 			if err != nil || got.Status != tc.want || reader.reads.Load() != tc.reads ||
 				strings.Contains(string(raw), "private-catalog-literal") || strings.Contains(string(raw), manifest.Databases[0].SHA256) {

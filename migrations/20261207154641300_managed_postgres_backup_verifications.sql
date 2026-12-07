@@ -1,4 +1,7 @@
+-- migration-compat: expand
 -- +goose Up
+SET LOCAL lock_timeout = '5s';
+
 ALTER TABLE native_postgres_backup_schedules ADD COLUMN last_manifest_sha256 text, ADD COLUMN last_manifest_archive_key text;
 
 CREATE TABLE native_postgres_backup_verifications (
@@ -42,5 +45,7 @@ CREATE INDEX native_postgres_backup_verifications_expiry_idx
     ON native_postgres_backup_verifications (finished_at) WHERE finished_at IS NOT NULL;
 
 -- +goose Down
+SET LOCAL lock_timeout = '5s';
+
 DROP TABLE native_postgres_backup_verifications;
 ALTER TABLE native_postgres_backup_schedules DROP COLUMN last_manifest_sha256, DROP COLUMN last_manifest_archive_key;

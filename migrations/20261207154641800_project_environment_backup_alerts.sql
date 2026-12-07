@@ -5,7 +5,7 @@ SET LOCAL lock_timeout = '5s';
 ALTER TABLE project_environments
     ADD COLUMN promotion_backup_warn_before_seconds bigint NOT NULL DEFAULT 0,
     ADD CONSTRAINT project_environments_backup_warn_before_check
-        CHECK (promotion_backup_warn_before_seconds BETWEEN 0 AND 9223372036);
+        CHECK (promotion_backup_warn_before_seconds BETWEEN 0 AND 9223372036) NOT VALID;
 
 CREATE TABLE project_environment_backup_alert_schedules (
     environment_id uuid PRIMARY KEY REFERENCES project_environments(id) ON DELETE CASCADE,

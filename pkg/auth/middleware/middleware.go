@@ -911,7 +911,8 @@ func (m *Middleware) RequireSession(next AccountHandler) http.HandlerFunc {
 					// See the package doc on the pointer-mutation
 					// contract (issue #278 / PR #332).
 					//nolint:contextcheck // pointer-mutation contract: r.Context() must be the inherited ctx; capturing into a local breaks observeWrap.
-					r = r.WithContext(withSession(r.Context(), sess))
+					ctx := withSession(r.Context(), sess)
+					r = r.WithContext(context.WithValue(ctx, sessionExpiryCtxKey{}, env.ExpiresAt))
 					//nolint:contextcheck // same pointer-mutation contract: AccountByID reads from r.Context() so the returned principal stamps into the same ctx as withPrincipal below.
 					if acct, err := m.Authn.AccountByID(r.Context(), env.AccountID); err == nil {
 						noteAccount(r, acct.ID)
@@ -1230,7 +1231,7 @@ func (m *Middleware) RequireSessionCookie(w http.ResponseWriter,
 	// (4.5) idle timeout (ADR 20261110120000): a session unused for
 	// api.DashboardSessionIdleTimeout ends, however long its cookie has
 	// left. The row is revoked so the cookie cannot come back to life.
-	if sessionIdle(sess, time.Now()) {
+	if SessionIdle(sess, time.Now()) {
 		if _, revokeErr := m.Lookups.RevokeSession(ctx, env.Sid, env.AccountID); revokeErr != nil && m.Log != nil {
 			m.Log.Warn("idle session revoke failed", "sid", logsanitize.Field(env.Sid), "error", revokeErr.Error())
 		}
@@ -1261,10 +1262,10 @@ func (m *Middleware) RequireSessionCookie(w http.ResponseWriter,
 
 const sessionTouchWindow = 5 * time.Minute
 
-// sessionIdle reports whether sess saw no request for
+// SessionIdle reports whether sess saw no request for
 // api.DashboardSessionIdleTimeout. A row never touched counts from its
 // sign-in.
-func sessionIdle(sess state.Session, now time.Time) bool {
+func SessionIdle(sess state.Session, now time.Time) bool {
 	last := sess.IssuedAt
 	if sess.LastSeenAt != nil && sess.LastSeenAt.After(last) {
 		last = *sess.LastSeenAt

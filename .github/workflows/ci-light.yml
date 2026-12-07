@@ -345,6 +345,7 @@ jobs:
           make postgres-recovery-action-check
           make postgres-schema-baseline-action-check
           make postgres-migration-action-check
+          python3 scripts/ci/postgres_promotion_verify_action_test.py
       - name: release-safety tool tests (migration lint, SLO gate, deploy preflight, post-deploy watch)
         run: |
           python3 scripts/ci/check_migration_expand_contract_test.py

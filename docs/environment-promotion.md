@@ -180,7 +180,8 @@ with the source qualification profile, or set the
 The preview verifies that the manifest covers exactly the destination's
 managed PostgreSQL bindings. It exposes the `postgres_schema` verdict and a
 code for each database. Drift, a missing baseline, or an incomplete catalog
-blocks preflight. Catalog reads may wake suspended databases.
+blocks preflight. Catalog reads may wake suspended databases. A catalog that
+exceeds the snapshot size limit needs review before another promotion is planned.
 
 The CI preflight also verifies that the returned verdict covers the exact
 reviewed manifest fingerprint. The Action summary shows the fingerprint and

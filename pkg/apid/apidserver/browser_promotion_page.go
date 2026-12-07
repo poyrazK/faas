@@ -111,6 +111,8 @@ func browserPromotionSchemaSummary(gate *api.ProjectPromotionPostgresSchemaGate)
 			missing++
 		case "postgres_schema_database_not_bound":
 			unbound++
+		case api.CodePostgresSchemaCatalogLimit:
+			return "The database schema exceeds the catalog size limit."
 		case "postgres_schema_binding_not_ready", "postgres_schema_catalog_unavailable", "postgres_schema_catalog_incomplete":
 			unverified++
 		}

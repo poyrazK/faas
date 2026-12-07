@@ -24,8 +24,9 @@ type BackupBatchScope struct {
 
 // BackupBatchAuthority identifies the credential that admitted a batch.
 type BackupBatchAuthority struct {
-	KeyID     string `json:"key_id,omitempty"`
-	SessionID string `json:"session_id,omitempty"`
+	KeyID     string    `json:"key_id,omitempty"`
+	SessionID string    `json:"session_id,omitempty"`
+	ExpiresAt time.Time `json:"expires_at,omitzero"`
 }
 
 func (a BackupBatchAuthority) Valid() bool {

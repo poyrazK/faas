@@ -21,6 +21,7 @@ const MaxPromotionPostgresSchemaManifestBytes = 6000
 const (
 	CodePromotionPostgresSchemaUnavailable = "promotion_postgres_schema_unavailable"
 	CodePromotionPostgresSchemaNeedsReview = "promotion_postgres_schema_needs_review"
+	CodePostgresSchemaCatalogLimit         = "postgres_schema_catalog_limit_exceeded"
 )
 
 type ProjectPromotionPostgresSchemaManifest struct {
@@ -93,7 +94,7 @@ type ProjectPromotionPostgresSchemaReceipt struct {
 // can be collected again for the same promotion.
 func (g ProjectPromotionPostgresSchemaGate) RequiresReview() bool {
 	return g.Status == "drift" || g.Code == "postgres_schema_inventory_mismatch" ||
-		g.Code == "postgres_schema_destination_mismatch"
+		g.Code == "postgres_schema_destination_mismatch" || g.Code == CodePostgresSchemaCatalogLimit
 }
 
 type ProjectPromotionPostgresSchemaRow struct {

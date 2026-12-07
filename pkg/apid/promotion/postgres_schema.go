@@ -61,6 +61,13 @@ func CheckPostgresSchema(ctx context.Context, target PostgresRecoveryTarget, sto
 		})
 	}
 	_ = checks.Wait()
+	if slices.ContainsFunc(rows, func(row api.ProjectPromotionPostgresSchemaRow) bool {
+		return row.Code == api.CodePostgresSchemaCatalogLimit
+	}) {
+		result := UnknownPostgresSchema(api.CodePostgresSchemaCatalogLimit, "A destination schema exceeds the catalog size limit. Review the affected database before preparing a new plan.")
+		result.Databases = rows
+		return result
+	}
 	if slices.ContainsFunc(rows, func(row api.ProjectPromotionPostgresSchemaRow) bool { return row.Status == "unknown" }) {
 		result := UnknownPostgresSchema("postgres_schema_evidence_unavailable", "Verify the affected database and retry preflight.")
 		result.Databases = rows
@@ -118,7 +125,11 @@ func checkPostgresSchemaDatabase(ctx context.Context, target PostgresRecoveryTar
 	if err != nil {
 		return row
 	}
-	catalog := api.ManagedPostgresQueryResponse{DatabaseID: id, Rows: raw.Rows, RowCount: raw.RowCount, Truncated: raw.Truncated}
+	if raw.Truncated {
+		row.Code = api.CodePostgresSchemaCatalogLimit
+		return row
+	}
+	catalog := api.ManagedPostgresQueryResponse{DatabaseID: id, Rows: raw.Rows, RowCount: raw.RowCount}
 	for _, column := range raw.Columns {
 		catalog.Columns = append(catalog.Columns, api.ManagedPostgresQueryColumn{Name: column.Name, Type: column.Type})
 	}

@@ -23,7 +23,10 @@ func environmentBackupBatchAuthority(r *http.Request) postgresexport.BackupBatch
 		return postgresexport.BackupBatchAuthority{KeyID: key.ID}
 	}
 	if session, ok := authmw.SessionFromContext(r); ok {
-		return postgresexport.BackupBatchAuthority{SessionID: session.ID}
+		expiry := authmw.SessionExpiry(r.Context())
+		if expiry.After(time.Now()) {
+			return postgresexport.BackupBatchAuthority{SessionID: session.ID, ExpiresAt: expiry}
+		}
 	}
 	return postgresexport.BackupBatchAuthority{}
 }
@@ -169,11 +172,15 @@ func (s *server) backupBatchPrincipal(ctx context.Context, claim postgresexport.
 		return state.Account{}, nil, state.ErrOrgAccessRevoked
 	}
 	if claim.Authority.SessionID != "" {
+		now := time.Now()
+		if !claim.Authority.ExpiresAt.After(now) {
+			return state.Account{}, nil, state.ErrOrgAccessRevoked
+		}
 		session, err := s.store.GetSession(ctx, claim.Authority.SessionID)
 		if err != nil {
 			return state.Account{}, nil, err
 		}
-		if session.AccountID != actor.ID || session.RevokedAt != nil {
+		if session.AccountID != actor.ID || session.RevokedAt != nil || authmw.SessionIdle(session, now) {
 			return state.Account{}, nil, state.ErrOrgAccessRevoked
 		}
 		return actor, nil, nil

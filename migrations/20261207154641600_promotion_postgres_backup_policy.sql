@@ -9,7 +9,7 @@ ALTER TABLE project_environments
         promotion_backup_max_age_seconds BETWEEN 0 AND 9223372036
         AND promotion_backup_policy_revision >= 0
         AND (promotion_backup_max_age_seconds = 0 OR (protected AND promotion_backup_policy_revision > 0))
-    );
+    ) NOT VALID;
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';

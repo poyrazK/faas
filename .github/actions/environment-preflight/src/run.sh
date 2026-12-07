@@ -285,6 +285,10 @@ if [[ -n "$schema_manifest_path" ]]; then
 				schema_next_action=review_bindings
 				schema_next_step="Review the destination bindings and their approved baselines before rerunning preflight."
 				;;
+			unknown:postgres_schema_catalog_limit_exceeded)
+				schema_next_action=check_evidence
+				schema_next_step="A destination schema exceeds the catalog size limit. Review the affected database before preparing a new plan."
+				;;
 			unknown:postgres_schema_evidence_unavailable|unknown:postgres_schema_inventory_unavailable)
 				schema_next_action=retry_preflight
 				schema_next_step="Check that PostgreSQL catalog and binding reads are available, then retry preflight with the same reviewed manifest."
