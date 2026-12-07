@@ -170,10 +170,18 @@ func desktopInnerCommand(kind, text, direction string, d *vmmdpb.RunSandboxDeskt
 			return nil, "drag needs to_x and to_y on the screen"
 		}
 		return append(append([]string{"drag"}, xy...), itoa(d.GetToX()), itoa(d.GetToY())), ""
-	case "desktop_mouse_down":
-		return []string{"down", "--button", button}, ""
-	case "desktop_mouse_up":
-		return []string{"up", "--button", button}, ""
+	case "desktop_mouse_down", "desktop_mouse_up":
+		argv := []string{strings.TrimPrefix(kind, "desktop_mouse_"), "--button", button}
+		// With a point the pointer moves there first; without one the button
+		// acts wherever the pointer is.
+		if d.GetHasPoint() {
+			xy, p := point()
+			if p != "" {
+				return nil, p
+			}
+			argv = append(append(argv, "--at"), xy...)
+		}
+		return argv, ""
 	case "desktop_scroll":
 		if !slices.Contains([]string{"up", "down", "left", "right"}, direction) {
 			return nil, "direction must be up, down, left or right"

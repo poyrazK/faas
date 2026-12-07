@@ -226,12 +226,18 @@ def xdotool_argv(cmd, args, size):
         x, y = parse_point(args.x, args.y, size)
         return ["xdotool", "mousemove", x, y]
     if cmd in ("down", "up"):
-        return ["xdotool", "mouse" + cmd, BUTTONS[args.button]]
+        argv = ["xdotool"]
+        if args.at:
+            x, y = parse_point(args.at[0], args.at[1], size)
+            argv += ["mousemove", x, y]
+        if cmd == "up":
+            # The end of a drag made of separate moves: a page's drop target
+            # in Chromium takes the drop only after a second motion over it,
+            # so the pointer nudges a pixel and back before the release.
+            argv += UP_NUDGE
+        return argv + ["mouse" + cmd, BUTTONS[args.button]]
     if cmd == "drag":
-        x1, y1 = parse_point(args.x1, args.y1, size)
-        x2, y2 = parse_point(args.x2, args.y2, size)
-        return ["xdotool", "mousemove", x1, y1, "mousedown", "1",
-                "sleep", "0.1", "mousemove", x2, y2, "sleep", "0.1", "mouseup", "1"]
+        return drag_argv(parse_point(args.x1, args.y1, size), parse_point(args.x2, args.y2, size))
     if cmd == "scroll":
         if not 1 <= args.amount <= SCROLL_MAX:
             raise UsageError(f"scroll amount must be 1-{SCROLL_MAX}; got {args.amount}")
@@ -252,6 +258,26 @@ def xdotool_argv(cmd, args, size):
             raise UsageError("key needs at least one key")
         return ["xdotool", "key", "--clearmodifiers", "--"] + [key_chord(k) for k in args.keys]
     raise UsageError(f"unknown command {cmd}")
+
+
+DRAG_STEPS = 12
+UP_NUDGE = ["mousemove_relative", "--", "1", "0", "sleep", "0.05", "mousemove_relative", "--", "-1", "0", "sleep", "0.15"]
+
+
+def drag_argv(start, end):
+    """The xdotool argv for a left-button drag from start to end. The pointer
+    goes in DRAG_STEPS moves 20 ms apart, not in one jump: a page's HTML5
+    drag and drop in Chromium starts only after motion past the drag
+    threshold, and its drop target sees dragover only from motion that
+    arrives once the drag has begun. A last one-pixel nudge at the end and a
+    pause before the release let the target accept the drop."""
+    (x1, y1), (x2, y2) = [(int(x), int(y)) for x, y in (start, end)]
+    argv = ["xdotool", "mousemove", str(x1), str(y1), "mousedown", "1", "sleep", "0.1"]
+    for i in range(1, DRAG_STEPS + 1):
+        argv += ["mousemove", str(x1 + (x2 - x1) * i // DRAG_STEPS), str(y1 + (y2 - y1) * i // DRAG_STEPS), "sleep", "0.02"]
+    nudge = x2 - 1 if x2 > 0 else x2 + 1
+    return argv + ["mousemove", str(nudge), str(y2), "sleep", "0.05", "mousemove", str(x2), str(y2),
+                   "sleep", "0.15", "mouseup", "1"]
 
 
 def x_env():
@@ -502,8 +528,14 @@ def cmd_launch(args):
     if path is None:
         raise UsageError(f"no program named {args.app}")
     before = window_ids()
-    detach([path] + args.args, args.app)
+    detach([path] + [launch_arg(a) for a in args.args], args.app)
     launched(before, args.app, args.app)
+
+
+def launch_arg(arg):
+    """A launch argument with a leading ~ or ~/ made the home directory, as a
+    shell would: no shell runs the program, and agents write ~/Projects."""
+    return os.path.expanduser(arg) if arg == "~" or arg.startswith("~/") else arg
 
 
 def cmd_open(args):
@@ -1677,15 +1709,18 @@ def cmd_tree(args, at=None, apps=None, active_pid=None, screen=None, now=time.mo
         apps = a11y_apps(at)
         active_pid = focused_window_pid() if args.scope == "window" else None
         screen = screen_size()
-    if args.scope == "window" and active_pid is None:
-        raise RuntimeError("no window is focused; use --scope all")
-    roots = tree_roots(apps, args.scope, args.app, active_pid)
+    scope = args.scope
+    if scope == "window" and active_pid is None:
+        # Nothing has focus (a fresh desktop, or the last window closed): the
+        # whole desktop is the tree the caller can act on.
+        scope = "all"
+    roots = tree_roots(apps, scope, args.app, active_pid)
     if not roots:
         raise RuntimeError("the focused window's program shows no accessible elements; use --scope all or a screenshot"
-                           if args.scope == "window" else "no program shows accessible elements")
+                           if scope == "window" else "no program shows accessible elements")
     walk = TreeWalk(screen, now() + TREE_TIMEOUT_SEC, now)
     for pid, name, node, path in roots:
-        if args.scope == "all" and not walk.truncated:
+        if scope == "all" and not walk.truncated:
             walk.lines.append(f"# {name} (pid {pid})")
         walk.visit(node, path, 0, pid, name)
     save_tree(walk.refs)
@@ -1694,6 +1729,8 @@ def cmd_tree(args, at=None, apps=None, active_pid=None, screen=None, now=time.mo
         print(line)
     if walk.truncated:
         print(f"(truncated at {len(walk.refs)} elements; narrow it with --app or --scope window)")
+    if scope != args.scope:
+        print("(no window is focused, so this is every program's tree)")
 
 
 def save_tree(refs, path=None):
@@ -2311,6 +2348,7 @@ def parser():
     for name in ("down", "up"):
         s = sub.add_parser(name)
         s.add_argument("--button", choices=sorted(BUTTONS), default="left")
+        s.add_argument("--at", nargs=2, metavar=("X", "Y"))
     s = sub.add_parser("drag")
     for name in ("x1", "y1", "x2", "y2"):
         s.add_argument(name)

@@ -99,7 +99,7 @@ type screenshotSandboxDesktopArgs struct {
 type actSandboxDesktopArgs struct {
 	SandboxID     string   `json:"sandbox_id" jsonschema:"Session started with preset desktop"`
 	Action        string   `json:"action" jsonschema:"click, double_click, triple_click, right_click, middle_click, move, drag, mouse_down, mouse_up, scroll, type, key, launch or open"`
-	X             *int     `json:"x,omitempty" jsonschema:"Screen x in pixels from the left, for click kinds, move and drag's start; scroll moves there first when given"`
+	X             *int     `json:"x,omitempty" jsonschema:"Screen x in pixels from the left, for click kinds, move and drag's start; scroll, mouse_down and mouse_up move there first when given"`
 	Y             *int     `json:"y,omitempty" jsonschema:"Screen y in pixels from the top, with x"`
 	ToX           *int     `json:"to_x,omitempty" jsonschema:"drag's end x"`
 	ToY           *int     `json:"to_y,omitempty" jsonschema:"drag's end y"`
@@ -555,10 +555,20 @@ func desktopActionArgv(a actSandboxDesktopArgs) ([][]string, error) {
 		if button != "left" && button != "right" && button != "middle" {
 			return nil, invalid("invalid_argument", "button must be left, right or middle")
 		}
-		if err := unused(map[string]bool{"x": !pointless}); err != nil {
+		if err := unused(map[string]bool{"to_x": a.ToX != nil || a.ToY != nil, "text": a.Text != "", "keys": len(a.Keys) > 0}); err != nil {
 			return nil, err
 		}
-		return [][]string{{strings.TrimPrefix(a.Action, "mouse_"), "--button", button}}, nil
+		// With x and y the pointer moves there first, so a press lands where
+		// the caller means and a drag can go in steps of move calls.
+		steps := [][]string{}
+		if !pointless {
+			xy, err := point(a.X, a.Y, "both x and y, or neither")
+			if err != nil {
+				return nil, err
+			}
+			steps = append(steps, append([]string{"move"}, xy...))
+		}
+		return append(steps, []string{strings.TrimPrefix(a.Action, "mouse_"), "--button", button}), nil
 	case "scroll":
 		switch a.Direction {
 		case "up", "down", "left", "right":

@@ -44,9 +44,9 @@ class InputArgv(unittest.TestCase):
                  "sleep", "0.08", "mousedown", "1", "sleep", "0.02", "mouseup", "1"],
             ("move", "0", "767"): ["xdotool", "mousemove", "0", "767"],
             ("down", "--button", "middle"): ["xdotool", "mousedown", "2"],
-            ("up",): ["xdotool", "mouseup", "1"],
-            ("drag", "1", "2", "3", "4"): ["xdotool", "mousemove", "1", "2", "mousedown", "1", "sleep", "0.1",
-                                           "mousemove", "3", "4", "sleep", "0.1", "mouseup", "1"],
+            ("down", "--at", "7", "8"): ["xdotool", "mousemove", "7", "8", "mousedown", "1"],
+            ("up",): ["xdotool", *gd.UP_NUDGE, "mouseup", "1"],
+            ("up", "--at", "9", "10", "--button", "right"): ["xdotool", "mousemove", "9", "10", *gd.UP_NUDGE, "mouseup", "3"],
             ("scroll", "down"): ["xdotool", "mousedown", "5", "sleep", "0.02", "mouseup", "5"],
             ("scroll", "left", "2"): ["xdotool", "mousedown", "6", "sleep", "0.02", "mouseup", "6",
                                       "sleep", "0.03", "mousedown", "6", "sleep", "0.02", "mouseup", "6"],
@@ -61,6 +61,22 @@ class InputArgv(unittest.TestCase):
             with self.subTest(cli=cli):
                 self.assertEqual(argv_for(*cli), want)
 
+    def test_drag_moves_in_steps(self):
+        # HTML5 drag and drop in Chromium needs motion after the drag starts:
+        # the pointer must reach the target in steps, not one jump.
+        argv = argv_for("drag", "100", "200", "700", "500")
+        self.assertEqual(argv[:8], ["xdotool", "mousemove", "100", "200", "mousedown", "1", "sleep", "0.1"])
+        self.assertEqual(argv[-2:], ["mouseup", "1"])
+        moves = [(int(argv[i + 1]), int(argv[i + 2])) for i, a in enumerate(argv) if a == "mousemove"][1:]
+        self.assertGreaterEqual(len(moves), 10)
+        self.assertEqual(moves[-1], (700, 500))
+        self.assertIn((400, 350), moves)
+        xs = [x for x, _ in moves[:gd.DRAG_STEPS]]
+        self.assertEqual(xs, sorted(xs))
+        self.assertTrue(all(abs(x - 700) <= 1 for x, _ in moves[gd.DRAG_STEPS:]))
+        # A drag to the screen's left edge nudges right, not off the screen.
+        self.assertNotIn("-1", argv_for("drag", "5", "5", "0", "5"))
+
     def test_refused(self):
         refused = [
             ("click", "1024", "0"),
@@ -69,6 +85,7 @@ class InputArgv(unittest.TestCase):
             ("click", "1.5", "2"),
             ("move", "0", "768"),
             ("drag", "0", "0", "2000", "0"),
+            ("down", "--at", "0", "768"),
             ("scroll", "down", "0"),
             ("scroll", "down", "51"),
             ("type", "--", "x" * (gd.TYPE_MAX_CHARS + 1)),
@@ -173,6 +190,13 @@ class Launch(unittest.TestCase):
                                   now=lambda: clock[0], sleep=sleep)
         self.assertEqual(line, "")
         self.assertGreaterEqual(clock[0], 2)
+
+    def test_launch_expands_home(self):
+        home = os.path.expanduser("~")
+        self.assertEqual(gd.launch_arg("~/Projects"), home + "/Projects")
+        self.assertEqual(gd.launch_arg("~"), home)
+        for kept in ("~root", "a~/b", "--x=~/y", "https://example.com/~u"):
+            self.assertEqual(gd.launch_arg(kept), kept)
 
     def test_launch_args_after_dashes(self):
         args = gd.parse(["launch", "chromium", "--", "--incognito", "https://example.com"])
@@ -501,8 +525,11 @@ class Tree(unittest.TestCase):
         self.assertNotIn("# xfce4-panel (pid 7)", lines)  # it shows no window
         with self.assertRaises(RuntimeError):
             self.tree("--scope", "all", "--app", "panel")
-        with self.assertRaises(RuntimeError):
-            self.tree(active_pid=None)
+        # With no window focused the tree falls back to every program.
+        lines = self.tree(active_pid=None)
+        self.assertRegex(lines[0], r"^screen 1024x768, \d+ elements$")
+        self.assertIn("# mousepad (pid 42)", lines)
+        self.assertEqual(lines[-1], "(no window is focused, so this is every program's tree)")
         with self.assertRaises(RuntimeError):
             self.tree(active_pid=999)
         with self.assertRaises(gd.UsageError):

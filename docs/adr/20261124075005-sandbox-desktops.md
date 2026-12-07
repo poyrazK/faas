@@ -487,3 +487,16 @@ Owner decision, 2026-12-07: make opening a desktop faster, starting with agentd'
    - `xfce4-desktop.xml`: a plain backdrop and no desktop icons, so xfdesktop renders no SVG wallpaper and starts no Thunar for the icons. `xfce4-panel.xml`: one panel with the applications menu, the window list, the tray and the clock; Debian's default also ran a dock of launchers, a pager for the one workspace, a logout menu and a directory menu.
 
    Measured on metal: the view servers' CPU 0.6 → 0.35 s, the panel's 0.68 → 0.35 s, the ports up at 0.67–0.72 s instead of 1.1–1.2 s. On a cold page cache the desktop is ready at 5.3 s instead of 5.7–6.6 s and the first open takes 7.3–7.4 s; on a warm one it is ready at 1.7–1.9 s instead of 2.0 s, the open 2.9–3.0 s. A warm snapshot restore is unchanged at 3.5–4.0 s, its start slowed by memory faults rather than CPU. What remains is Xfce's own start, about 1.2 s of its four processes on two vCPUs.
+
+## Amendment 22 (2026-12-07): drags that pages take, and fixes from the hard task eval
+
+An eval of nine harder desktop tasks (multi-app workflows, awkward UI, small web apps, recovery; `scripts/agent-eval/desktop_tasks_hard.json`) passed 26 of 27 container runs and 8 of 9 through the hosted tool. The failure, a board whose cards move by HTML5 drag and drop, and the turns agents spent elsewhere, came from four faults in the desktop's input, now fixed.
+
+1. **`drag` moves in steps.** It jumped the pointer from start to end in one motion, and Chromium starts a page's HTML5 drag only after motion past its threshold and sends `dragover` only for motion after that: the drop never came. The pointer now goes in 12 moves 20 ms apart, nudges a pixel and back at the end and pauses before the release.
+2. **`mouse_down` and `mouse_up` take an optional point.** apid's tool accepted x and y and vmmd dropped them, so a press landed wherever the pointer was; the management server's act tool refused them. With x and y the pointer moves there first (`gregale-desktop down|up --at X Y`; the management server sends a `move` and then the press). `up` nudges a pixel and back before the release, for the same reason as 1: a drag made of separate `move` calls otherwise ended without a drop.
+3. **A tree with nothing focused shows every program.** `tree` with the default window scope failed when no window had focus (a fresh desktop, or the last window closed); it now falls back to `--scope all` and says so on its last line.
+4. **`launch` expands a leading `~`.** No shell runs the program, so `launch thunar ~/Projects` opened a folder named `~`.
+
+Checked on the test node against the board app: two cards dragged to Done and saved with `drag` (before: nothing moved), and with `down --at`, three `move`s and `up`.
+
+Rollout: the desktop base image first. A vmmd that sends `down --at` to a session on an older image fails that action with a usage error rather than pressing in the wrong place.
