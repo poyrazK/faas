@@ -5514,11 +5514,11 @@ var cliCommands = []cliCommand{
 			// ADR-20261206194509: logins in and out as Playwright storageState.
 			{Name: "load-state", Short: "Load logins from a Playwright storageState file into a browser session", Positionals: []string{"<sandbox-id>", "<file|->"},
 				Notes:    []string{"Cookies and localStorage are applied on top of the session's own, over a saved profile's too. The file passes through the session's workspace and is deleted once read; Gregale keeps no copy."},
-				Examples: []string{"gregale sandbox browser load-state 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 storage-state.json"}},
+				Examples: []string{"gregale sandbox browser state import 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 storage-state.json"}},
 			{Name: "save-state", Short: "Save a browser session's logins as a Playwright storageState file", Positionals: []string{"<sandbox-id>"},
 				Notes:    []string{"The file holds the session's cookies and localStorage: keep it like a password."},
 				Flags:    []cliFlag{{Name: "output", Short: "write it to this file (mode 0600) instead of stdout", Value: "FILE"}},
-				Examples: []string{"gregale sandbox browser save-state 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --output storage-state.json"}},
+				Examples: []string{"gregale sandbox browser state export 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --output storage-state.json"}},
 			// ADR-20261205144118 §2: device presets for --device.
 			{Name: "devices", Short: "The device presets a browser session can render as", Subcommands: []cliSub{
 				{Name: subList, Short: "List the device presets: size, scale and whether each is mobile",

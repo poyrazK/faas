@@ -23,8 +23,8 @@ import (
 )
 
 const (
-	sandboxBrowserLoadStateUsage = "usage: gregale sandbox browser load-state <sandbox-id> <file|->"
-	sandboxBrowserSaveStateUsage = "usage: gregale sandbox browser save-state <sandbox-id> [--output FILE]"
+	sandboxBrowserLoadStateUsage = "usage: gregale sandbox browser state import <sandbox-id> <file|->"
+	sandboxBrowserSaveStateUsage = "usage: gregale sandbox browser state export <sandbox-id> [--output FILE]"
 	// sandboxStorageStateWait bounds the wait for a new session to run
 	// before its storage state is loaded.
 	sandboxStorageStateWait = 3 * time.Minute
