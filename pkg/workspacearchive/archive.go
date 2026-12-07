@@ -114,14 +114,24 @@ func archiveLinkTarget(name, target string) (string, error) {
 	if target == "" || path.IsAbs(target) || filepath.VolumeName(target) != "" || strings.ContainsAny(target, "\\\x00") {
 		return "", fmt.Errorf("workspace link %q needs a relative target", name)
 	}
-	// Resolve lexical path components inside the archive before installing
-	// the link. The created target has no parent traversal after a path
-	// component that could itself be a link.
-	local, err := filepath.Localize(path.Join(path.Dir(filepath.ToSlash(name)), target))
-	if err != nil {
+	// Only leading parent segments have a meaning independent of other
+	// links. Keep the original path spelling so resolution is unchanged.
+	descended := false
+	for part := range strings.SplitSeq(target, "/") {
+		switch part {
+		case "", ".":
+		case "..":
+			if descended {
+				return "", fmt.Errorf("workspace link %q uses a parent segment after a target component", name)
+			}
+		default:
+			descended = true
+		}
+	}
+	if _, err := filepath.Localize(path.Join(path.Dir(filepath.ToSlash(name)), target)); err != nil {
 		return "", fmt.Errorf("workspace link %q has a target outside its directory tree", name)
 	}
-	return filepath.Rel(filepath.Dir(name), local)
+	return filepath.FromSlash(target), nil
 }
 
 // Validate checks regular files, directories, paths, limits, and gzip

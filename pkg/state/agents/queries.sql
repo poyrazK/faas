@@ -1370,9 +1370,16 @@ UPDATE sandbox_workspace_snapshots SET delete_requested_at=now()
 -- name: ListSweepableSandboxSnapshots :many
 -- What agentd's sweep deletes: archives past their retention, ones apid
 -- asked to delete, and reservations never completed within pending_ttl.
-SELECT id::text AS id, storage_key FROM sandbox_workspace_snapshots
- WHERE expires_at <= now() OR delete_requested_at IS NOT NULL
-  OR (state='pending' AND created_at < now()-make_interval(secs=>sqlc.arg(pending_ttl_seconds)::double precision))
+SELECT s.id::text AS id, s.storage_key FROM sandbox_workspace_snapshots s
+ WHERE s.expires_at <= now()
+  OR (s.delete_requested_at IS NOT NULL AND NOT (s.state='pending' AND EXISTS (
+     -- A canceled job can still have an upload in flight. Keep its
+     -- fenced reservation until the uploader cleans up or the lease ages out.
+     SELECT 1 FROM sandbox_jobs j
+     WHERE j.account_id = s.account_id AND j.sandbox_id = s.sandbox_id AND j.cancel_requested
+       AND j.progress->>'archive_attempt_snapshot_id' = s.id::text
+  )))
+  OR (s.state='pending' AND s.created_at < now()-make_interval(secs=>sqlc.arg(pending_ttl_seconds)::double precision))
   -- The worker can lose the reply or release its lease before the node
   -- records the archive. Sweep only the checkpointed, unclaimed result.
   OR (state='ready' AND (id, account_id, sandbox_id) IN (

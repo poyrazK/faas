@@ -284,6 +284,7 @@ type workspaceCaptureOutcomeFault struct {
 	*state.MemStore
 	failed           chan struct{}
 	failedCompletion atomic.Bool
+	lostMarkerReply  atomic.Bool
 	expiredCheckout  atomic.Bool
 }
 
@@ -298,7 +299,11 @@ func (s *workspaceCaptureOutcomeFault) PutIdempotent(ctx context.Context, accoun
 	if status == http.StatusCreated && s.failedCompletion.CompareAndSwap(false, true) {
 		return errors.New("workspace capture completion write failed")
 	}
-	return s.MemStore.PutIdempotent(ctx, accountID, key, status, body)
+	err := s.MemStore.PutIdempotent(ctx, accountID, key, status, body)
+	if err == nil && status == http.StatusAccepted && strings.HasPrefix(key, "sandbox workspace dispatch\n") && s.lostMarkerReply.CompareAndSwap(false, true) {
+		return errors.New("workspace capture marker response was lost")
+	}
+	return err
 }
 
 func (s *workspaceCaptureOutcomeFault) GetIdempotent(ctx context.Context, account, key string) (int, []byte, error) {

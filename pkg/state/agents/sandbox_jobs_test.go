@@ -88,6 +88,14 @@ func TestSandboxJobAdmissionAndFencedCancellation(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT lease_until > now() + interval '1 minute' FROM sandbox_jobs WHERE id = $1", claimed.ID).Scan(&extended); err != nil || !extended {
 		t.Fatalf("lease extended = %v, %v", extended, err)
 	}
+	lateReservation := agents.SnapshotReservation{
+		AccountID: account, SandboxID: claimed.SandboxID, SnapshotID: lateArchiveID,
+		MaxBytes: 256, QuotaBytes: 1024, ExpiresAt: time.Now().Add(time.Hour),
+	}
+	pending, err := s.ReserveSandboxSnapshot(ctx, lateReservation)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.CancelSandboxJob(ctx, account, claimed.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -140,16 +148,8 @@ func TestSandboxJobAdmissionAndFencedCancellation(t *testing.T) {
 	if err := s.SaveSandboxJob(ctx, again, 0, true); err != nil {
 		t.Fatal(err)
 	}
-	// The node may record the checkpointed archive after the worker loses the
-	// response and releases its lease. Only completed, unclaimed results can
-	// be swept early, so an in-flight writer retains its reservation.
-	_, err = s.ReserveSandboxSnapshot(ctx, agents.SnapshotReservation{
-		AccountID: account, SandboxID: claimed.SandboxID, SnapshotID: lateArchiveID,
-		MaxBytes: 256, QuotaBytes: 1024, ExpiresAt: time.Now().Add(time.Hour),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	// The writer may still be uploading, so the canceled pending row
+	// stays until its pending TTL even though completion is fenced.
 	assertSweepable := func(wantLate bool) {
 		t.Helper()
 		due, err := s.SweepableSandboxSnapshots(ctx, time.Hour, 10)
@@ -171,10 +171,19 @@ func TestSandboxJobAdmissionAndFencedCancellation(t *testing.T) {
 		}
 	}
 	assertSweepable(false)
-	if err := s.CompleteSandboxSnapshot(ctx, lateArchiveID, 256, strings.Repeat("b", 64)); err != nil {
+	if err := s.CompleteReservedSandboxSnapshot(ctx, lateArchiveID, pending.StorageKey, 256, strings.Repeat("b", 64)); !errors.Is(err, agents.ErrSnapshotUnavailable) {
+		t.Fatalf("completed a canceled pending archive: %v", err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE sandbox_workspace_snapshots SET created_at = now() - interval '2 hours' WHERE id = $1", lateArchiveID); err != nil {
 		t.Fatal(err)
 	}
 	assertSweepable(true)
+	if err := s.DeleteReservedSandboxSnapshot(ctx, lateArchiveID, pending.StorageKey); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReserveSandboxSnapshot(ctx, lateReservation); !errors.Is(err, agents.ErrSnapshotUnavailable) {
+		t.Fatalf("reopened a canceled archive after sweeping: %v", err)
+	}
 }
 
 func TestSandboxJobWorkspaceRerunBindsReplayToCapturedSource(t *testing.T) {

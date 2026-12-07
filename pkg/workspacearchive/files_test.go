@@ -52,7 +52,7 @@ func TestListFilesBoundsPagePathsAndPreservesOffsets(t *testing.T) {
 
 func TestArchiveFilesAndExportWithSymlinks(t *testing.T) {
 	const report = "<testsuite/>"
-	archive := archiveWithReportLink(t, "../reports/junit.xml", report)
+	archive := archiveWithReportLink(t, "../reports/./junit.xml", report)
 	page, err := workspacearchive.ListFiles(bytes.NewReader(archive), 0, 10, 1<<20, 10)
 	want := []workspacearchive.FileEntry{{Path: "reports/junit.xml", SizeBytes: int64(len(report))}}
 	if err != nil || !slices.Equal(page.Files, want) || page.NextOffset != 0 {
@@ -77,7 +77,7 @@ func TestArchiveFilesAndExportWithSymlinks(t *testing.T) {
 	if err := workspacearchive.Extract(bytes.NewReader(archive), root, 1<<20, 10); err != nil {
 		t.Fatal(err)
 	}
-	if target, err := root.Readlink("aliases/latest.xml"); err != nil || filepath.ToSlash(target) != "../reports/junit.xml" {
+	if target, err := root.Readlink("aliases/latest.xml"); err != nil || filepath.ToSlash(target) != "../reports/./junit.xml" {
 		t.Fatalf("exported alias = %q, %v", target, err)
 	}
 	if data, err := root.ReadFile("aliases/latest.xml"); err != nil || string(data) != report {
@@ -103,6 +103,21 @@ func TestArchiveReportReadingIgnoresAnAbsoluteGuestSymlink(t *testing.T) {
 	}
 	if _, err := root.Lstat("aliases/latest.xml"); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("absolute link was installed: %v", err)
+	}
+}
+
+func TestArchiveExportRejectsAmbiguousLinkTarget(t *testing.T) {
+	archive := archiveWithReportLink(t, "old/../../reports/junit.xml", "<testsuite/>")
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := workspacearchive.Extract(bytes.NewReader(archive), root, 1<<20, 10); err == nil {
+		t.Fatal("local export rewrote an ambiguous link target")
+	}
+	if _, err := root.Lstat("aliases/latest.xml"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("ambiguous link was installed: %v", err)
 	}
 }
 

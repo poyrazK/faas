@@ -1,6 +1,7 @@
 package sandboxes
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,10 @@ import (
 const workspaceCapturePollInterval = time.Second
 
 const workspaceCaptureDispatchGrace = time.Minute
+
+// A reservation only covers admission. Once published, the active marker
+// protects the worker for the full archive deadline.
+const workspaceCaptureClaimLease = 2 * api.SandboxWorkspaceCaptureTimeout
 
 func workspaceCaptureDispatchLease() time.Duration {
 	return api.SandboxWorkspacePersistTimeout() + workspaceCaptureDispatchGrace
@@ -74,7 +79,7 @@ func (h *Handler) advanceWorkspaceCapture(ctx context.Context, acct state.Accoun
 
 	// The same reservation holds the active marker or the last outcome.
 	// A successful compare-and-swap is required before redispatch.
-	reservation, err := h.WorkspaceCaptures.ReserveIdempotentRequest(ctx, acct.ID, dispatchKey, nil, workspaceCaptureDispatchLease())
+	reservation, err := h.WorkspaceCaptures.ReserveIdempotentRequest(ctx, acct.ID, dispatchKey, nil, workspaceCaptureClaimLease)
 	if err != nil {
 		return "", err
 	}
@@ -126,12 +131,19 @@ func (h *Handler) advanceWorkspaceCapture(ctx context.Context, acct state.Accoun
 		h.releaseWorkspaceCapture(ctx, acct.ID, dispatchKey)
 		return "", err
 	}
-	markerErr := h.WorkspaceCaptures.PutIdempotent(ctx, acct.ID, dispatchKey, http.StatusAccepted, marker)
-	// Even an interrupted marker write may have committed. Start the
-	// claimed worker so a possibly visible active marker reflects real work.
+	if err := h.WorkspaceCaptures.PutIdempotent(ctx, acct.ID, dispatchKey, http.StatusAccepted, marker); err != nil {
+		// An interrupted write may have committed. Before starting remote
+		// work, confirm it is protected by this worker's active marker.
+		check, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer stop()
+		status, stored, lookupErr := h.WorkspaceCaptures.GetIdempotent(check, acct.ID, dispatchKey)
+		if lookupErr != nil || status != http.StatusAccepted || !bytes.Equal(stored, marker) {
+			return "", err
+		}
+	}
 	started = true
 	go h.runWorkspaceCapture(context.WithoutCancel(ctx), acct, receipt, dispatchKey, token, active)
-	return "", markerErr
+	return "", nil
 }
 
 type workspaceCaptureDispatch struct {

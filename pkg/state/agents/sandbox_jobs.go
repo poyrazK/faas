@@ -230,7 +230,29 @@ func (s *Store) CancelSandboxJob(ctx context.Context, account, id string) (Sandb
 	if !isUUID(id) {
 		return SandboxJob{}, ErrNotFound
 	}
-	job, err := decodeSandboxJob(s.q.CancelSandboxJob(ctx, s.pool, sqlc.CancelSandboxJobParams{AccountID: account, ID: id}))
+	var job SandboxJob
+	err := s.locked(ctx, account, func(tx pgx.Tx) error {
+		var err error
+		job, err = decodeSandboxJob(s.q.CancelSandboxJob(ctx, tx, sqlc.CancelSandboxJobParams{AccountID: account, ID: id}))
+		if err != nil {
+			return err
+		}
+		archiveID := job.Progress.ArchiveAttemptSnapshotID
+		if job.State != api.SandboxJobSavingArchive || !isUUID(archiveID) {
+			return nil
+		}
+
+		// Share the reservation lock so cancellation either fences the
+		// existing archive or prevents it from being reserved later.
+		if _, err := s.q.RequestSandboxSnapshotDelete(ctx, tx, sqlc.RequestSandboxSnapshotDeleteParams{
+			AccountID: account, SnapshotID: archiveID,
+		}); err != nil {
+			return fmt.Errorf("cancel sandbox job archive: %w", err)
+		}
+		return s.q.PutSandboxWorkspaceCancellation(ctx, tx, sqlc.PutSandboxWorkspaceCancellationParams{
+			AccountID: account, CancellationKey: SandboxWorkspaceCancellationKey(archiveID),
+		})
+	})
 	if errors.Is(err, ErrNotFound) {
 		return s.SandboxJob(ctx, account, id)
 	}

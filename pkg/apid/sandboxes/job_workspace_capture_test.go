@@ -34,6 +34,29 @@ func (s *captureSnapshotFixture) RequestPendingSandboxWorkspaceCaptureDelete(_ c
 	return true, nil
 }
 
+type captureClaimFixture struct {
+	WorkspaceCaptureStore
+	lease time.Duration
+}
+
+func (s *captureClaimFixture) ReserveIdempotentRequest(_ context.Context, _, _ string, _ []byte, lease time.Duration) (state.IdempotencyReservation, error) {
+	s.lease = lease
+	return state.IdempotencyReservation{InFlight: true}, nil
+}
+
+func TestWorkspaceCaptureUsesShortDispatchReservation(t *testing.T) {
+	claims := &captureClaimFixture{WorkspaceCaptureStore: state.NewMemStore()}
+	h := &Handler{Store: &captureSnapshotFixture{}, WorkspaceCaptures: claims}
+	receipt := workspaceCaptureReceipt{SnapshotID: "snapshot", AttemptID: "attempt"}
+	var problem *api.Problem
+	if _, err := h.advanceWorkspaceCapture(t.Context(), state.Account{ID: "account"}, receipt, false); !errors.As(err, &problem) || problem.Code != api.CodeSandboxWorkspaceCaptureBusy {
+		t.Fatalf("unpublished claim = %v", err)
+	}
+	if claims.lease <= 0 || claims.lease > 2*api.SandboxWorkspaceCaptureTimeout {
+		t.Fatalf("unpublished claim lease = %s", claims.lease)
+	}
+}
+
 func TestWorkspaceCaptureBackpressureSeparatesNewAndActiveWork(t *testing.T) {
 	ctx := t.Context()
 	acct := state.Account{ID: "account"}
