@@ -50,7 +50,7 @@ func TestPostgresChangesAPIBringYourOwnDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Kind: state.DeploymentKindTarball, Status: state.DeployLive,
+	dep, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Kind: state.DeploymentKindTarball,
 		TrafficPercent: 100, TrafficPercentExplicit: true})
 	if err != nil {
 		t.Fatal(err)
@@ -72,6 +72,9 @@ func TestPostgresChangesAPIBringYourOwnDatabase(t *testing.T) {
 		}
 	}
 	assertInstallStatus(api.DeploymentPostgresChangesPending)
+	if err := store.MarkDeploymentLive(ctx, dep.ID); err != nil {
+		t.Fatal(err)
+	}
 	deploymentPath := path + "?deployment_id=" + dep.ID
 	res := e.Do(t, http.MethodPut, deploymentPath, req, nil)
 	if res.Code != http.StatusOK {
