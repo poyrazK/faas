@@ -6305,6 +6305,9 @@ func (s *server) handler() http.Handler {
 	// main package; the dashboard and the CLI read the same
 	// 17-entry list through independent paths.
 	mux.Handle("GET /v1/templates", s.dashboardChain(s.sessionAuth(http.HandlerFunc(s.listTemplates))))
+	// ADR-20261206162856: a one-click starter's archive, for the console's
+	// new-app wizard to upload. Same cookie-session gate as the catalog.
+	mux.Handle("GET /v1/templates/{name}/archive", s.dashboardChain(s.sessionAuth(http.HandlerFunc(s.templateArchive))))
 
 	// PR-C: /oauth/code-callback is the user-to-server OAuth callback
 	// (the "Connect GitHub" button flow). Sibling of /oauth/callback

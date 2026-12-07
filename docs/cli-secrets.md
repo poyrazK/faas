@@ -1,6 +1,9 @@
 # Secrets and required configuration
 
-Manage secrets from the terminal: set and remove them, watch their delivery to running instances, and declare the names an app requires so missing ones are caught before a deploy.
+Reference for the secret commands' terminal details: guided entry, previews,
+watching delivery to running instances, and declaring the names an app requires
+so missing ones are caught before a deploy. Start with the
+[secrets guide](secrets.md) for where values live and the common tasks.
 
 ## Guided secret entry
 
