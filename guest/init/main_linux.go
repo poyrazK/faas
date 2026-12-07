@@ -2118,6 +2118,11 @@ func buildArgv(m api.BuildManifest) []string {
 			for i, secret := range m.DockerfileBuild.Secrets {
 				argv = append(argv, "--secret", "id="+secret.ID+",env="+buildSecretEnvName(i))
 			}
+			// build.ssh (ADR-20261207173000): buildctl loads each key file
+			// into the agent it forwards for that id.
+			for i, key := range m.DockerfileBuild.SSH {
+				argv = append(argv, "--ssh", key.ID+"="+buildSSHKeyPath(i))
+			}
 		}
 		for _, key := range publicBuildURLKeys(m.PublicBuildURLs) {
 			argv = append(argv, "--opt", "build-arg:"+key+"="+m.PublicBuildURLs[key])
