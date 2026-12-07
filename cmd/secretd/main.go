@@ -59,8 +59,8 @@ type config struct {
 	// also opens API consumers' upstream credentials.
 	consumerIdentityPath string
 	postgresHMACPath     string
-	appsPerNodeHour   int
-	requireReferences bool
+	appsPerNodeHour      int
+	requireReferences    bool
 	// buildRegistryScope (slice 3j-4): how builds' pulls are held to their
 	// deployment's recorded registry scope.
 	buildRegistryScope secretd.BuildRegistryScopeMode

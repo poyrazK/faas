@@ -34,10 +34,12 @@ func (h *host) AppRoute(w http.ResponseWriter, r *http.Request, acct state.Accou
 	}
 	return app, true
 }
-func (h *host) Released(state.Account) bool         { return h.released }
-func (h *host) PublicOrigin() string                 { return "https://api.example" }
-func (h *host) ClientIP(*http.Request) string        { return "192.0.2.1" }
-func (h *host) Audit(_ context.Context, event, _ string, _ map[string]any) { h.audits = append(h.audits, event) }
+func (h *host) Released(state.Account) bool   { return h.released }
+func (h *host) PublicOrigin() string          { return "https://api.example" }
+func (h *host) ClientIP(*http.Request) string { return "192.0.2.1" }
+func (h *host) Audit(_ context.Context, event, _ string, _ map[string]any) {
+	h.audits = append(h.audits, event)
+}
 
 type fixture struct {
 	svc      *consumercreds.Service
