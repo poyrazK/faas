@@ -85,9 +85,6 @@ func validateQueuedPromotionDB(ctx context.Context, tx pgx.Tx, p ProjectEnvironm
 	if view == nil || view.Hash != captured.Hash {
 		return ErrConflict
 	}
-	if err = checkQueuedPromotionBackupPolicyDB(ctx, tx, p, captured); err != nil {
-		return err
-	}
 	flags, err := readPromotionFeatureFlags(ctx, tx, p.AccountID, p.ID)
 	if err != nil {
 		return err
@@ -109,7 +106,7 @@ func validateQueuedPromotionDB(ctx context.Context, tx pgx.Tx, p ProjectEnvironm
 			return mapErr(err)
 		}
 	}
-	return nil
+	return checkQueuedPromotionBackupPolicyDB(ctx, tx, p, captured)
 }
 func queueIntentConflict(err error) bool {
 	return errors.Is(err, ErrConflict) || errors.Is(err, ErrNotFound) || errors.Is(err, ErrInvalidArgument) || errors.Is(err, ErrReleaseConfigurationTransferUnsupported) || errors.Is(err, ErrPromotionWorkerNotReady) || errors.Is(err, ErrProjectEnvironmentBackupPolicyChanged)
@@ -168,19 +165,10 @@ func (s *PgStore) DispatchProjectEnvironmentPromotion(ctx context.Context, accou
 		if err != nil {
 			return nil, err
 		}
-		if err = validateQueuedPromotionDB(ctx, tx, p); errors.Is(err, ErrProjectEnvironmentBackupFreshnessRequired) ||
-			errors.Is(err, ErrProjectEnvironmentBackupGateUnavailable) {
-			next = queuedPromotionDecision(h, "", time.Now().UTC())
-			if next.Generation == h.Generation {
-				if h.Admission.Reason == "backup_not_ready" {
-					return clonePromotionHealth(h), nil
-				}
-				next = clonePromotionHealth(h)
-				next.Admission.Reason = "backup_not_ready"
-				next.Message = "Waiting for a fresh verified destination PostgreSQL backup. No workloads have started."
-				next.Generation++
-			}
-		} else if err != nil {
+		err = validateQueuedPromotionDB(ctx, tx, p)
+		backupWaiting := errors.Is(err, ErrProjectEnvironmentBackupFreshnessRequired) ||
+			errors.Is(err, ErrProjectEnvironmentBackupGateUnavailable)
+		if err != nil && !backupWaiting {
 			if !queueIntentConflict(err) {
 				return nil, err
 			}
@@ -227,12 +215,15 @@ func (s *PgStore) DispatchProjectEnvironmentPromotion(ctx context.Context, accou
 					next = queuedPromotionWriterConflict(h, now)
 				case check != nil && check.Verdict.RequiresReview():
 					next = queuedPromotionSchemaConflict(h, now)
-				case (check != nil && check.Verdict.Status != "match") || (writer != nil && writer.Verdict.Status != "passed"):
-					// Unavailable evidence can be retried under a new lease.
-					if err := tx.Commit(ctx); err != nil {
-						return nil, mapErr(err)
+				case backupWaiting:
+					if h.Admission.Reason != "backup_not_ready" {
+						next = clonePromotionHealth(h)
+						next.Admission.Reason = "backup_not_ready"
+						next.Message = "Waiting for a fresh verified destination PostgreSQL backup. No workloads have started."
+						next.Generation++
 					}
-					return clonePromotionHealth(h), nil
+				case (check != nil && check.Verdict.Status != "match") || (writer != nil && writer.Verdict.Status != "passed"):
+					// Keep the queued generation so unavailable evidence can be retried under a new lease.
 				default:
 					next = startQueuedPromotion(h, now)
 					if writer != nil {
@@ -255,12 +246,14 @@ func (s *PgStore) DispatchProjectEnvironmentPromotion(ctx context.Context, accou
 		return nil, ErrConflict
 	}
 
-	if err = savePromotionHealthDB(ctx, tx, id, h.Generation, next); err != nil {
-		return nil, err
-	}
-	status, verification, message := promotionHealthResult(next)
-	if err = q.UpdatePromotionHealthResult(ctx, tx, sqlc.UpdatePromotionHealthResultParams{PromotionID: id, Status: status, VerificationStatus: verification, ErrorMessage: message}); err != nil {
-		return nil, mapErr(err)
+	if next.Generation != h.Generation {
+		if err = savePromotionHealthDB(ctx, tx, id, h.Generation, next); err != nil {
+			return nil, err
+		}
+		status, verification, message := promotionHealthResult(next)
+		if err = q.UpdatePromotionHealthResult(ctx, tx, sqlc.UpdatePromotionHealthResultParams{PromotionID: id, Status: status, VerificationStatus: verification, ErrorMessage: message}); err != nil {
+			return nil, mapErr(err)
+		}
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err

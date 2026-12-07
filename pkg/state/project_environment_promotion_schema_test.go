@@ -1,6 +1,7 @@
 package state
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
 func TestPromotionSchemaDispatchMemory(t *testing.T) {
@@ -46,7 +48,28 @@ func testPromotionSchemaDispatch(t *testing.T, factory func(*testing.T) Store) {
 					},
 				}
 			}
-			ctx = WithProjectEnvironmentPromotionBackupAdmission(ctx, ProjectEnvironmentPromotionBackupAdmission{EnvironmentID: env.ID})
+			backup := ProjectEnvironmentPromotionBackupAdmission{EnvironmentID: env.ID}
+			pg, persistent := store.(*PgStore)
+			staleBackup := persistent && final == "drift"
+			if staleBackup {
+				protected, maxAge := true, int64(3600)
+				env, err = pg.UpdateProjectEnvironmentProtectionSettings(ctx, f.account.ID, f.project.ID, "production", ProjectEnvironmentProtectionUpdate{
+					Protected: &protected, BackupMaxAgeSeconds: &maxAge,
+				})
+				requirePromotionSnapshot(t, err)
+				policy := api.ProjectPromotionBackupPolicy{Revision: env.PromotionBackupPolicyRevision, MaxAgeSeconds: maxAge}
+				backup.PolicyRevision = policy.Revision
+				backup.Check = func(_ context.Context, _ sqlc.DBTX) (*api.ProjectPromotionBackupReceipt, error) {
+					return &api.ProjectPromotionBackupReceipt{
+						EnvironmentID: env.ID, Policy: policy, Status: "not_applicable", EvaluatedAt: time.Now().UTC(),
+						Databases: []api.ProjectPromotionBackupReceiptDatabase{},
+					}, nil
+				}
+				ctx = WithProjectPromotionBackupDispatchCheck(ctx, func(context.Context, sqlc.DBTX, ProjectPromotionBackupDispatchTarget) (bool, error) {
+					return false, nil
+				})
+			}
+			ctx = WithProjectEnvironmentPromotionBackupAdmission(ctx, backup)
 			f.promotion.SchemaEvidence = &ProjectPromotionSchemaEvidence{
 				Manifest: manifest, Receipt: api.ProjectPromotionPostgresSchemaReceipt{Admission: check("drift", "changed")},
 			}
@@ -101,12 +124,19 @@ func testPromotionSchemaDispatch(t *testing.T, factory func(*testing.T) Store) {
 			retry := WithQueuedPromotionSchemaCheck(ctx, p.ID, lease, h.Generation, check("unknown", "postgres_schema_unavailable"))
 			next, err := dispatch.DispatchProjectEnvironmentPromotion(retry, p.AccountID, p.ID, lease, h.Generation)
 			requirePromotionSnapshot(t, err)
-			if next.Phase != "queued" || next.Admission.StartedAt != nil || next.Generation != h.Generation {
+			if next.Phase != "queued" || next.Admission.StartedAt != nil {
 				t.Fatalf("catalog failure advanced promotion: %+v", next)
 			}
+			if staleBackup {
+				if next.Admission.Reason != "backup_not_ready" || next.Generation != h.Generation+1 {
+					t.Fatalf("expected a retryable backup wait: %+v", next)
+				}
+			} else if next.Generation != h.Generation {
+				t.Fatalf("catalog failure changed the queued generation: %+v", next)
+			}
 			readReceipt("unknown")
-			observed := WithQueuedPromotionSchemaCheck(ctx, p.ID, lease, h.Generation, check(final, "checked"))
-			next, err = dispatch.DispatchProjectEnvironmentPromotion(observed, p.AccountID, p.ID, lease, h.Generation)
+			observed := WithQueuedPromotionSchemaCheck(ctx, p.ID, lease, next.Generation, check(final, "checked"))
+			next, err = dispatch.DispatchProjectEnvironmentPromotion(observed, p.AccountID, p.ID, lease, next.Generation)
 			requirePromotionSnapshot(t, err)
 			if final == "match" && (next.Phase != "preflight" || next.Admission.StartedAt == nil) ||
 				final == "drift" && (next.Phase != "conflicted" || next.Admission.StartedAt != nil) {

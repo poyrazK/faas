@@ -1,5 +1,7 @@
 package api
 
+import "slices"
+
 const PlanEnvironmentPostgresBackupRefreshTool = "gregale_plan_environment_postgres_backup_refresh"
 
 // ProjectEnvironmentBackupBatchFollowUp points to the read-only planner.
@@ -16,6 +18,13 @@ type ProjectEnvironmentBackupBatchPlanArgs struct {
 	Project       string `json:"project" jsonschema:"Consented project slug"`
 	Environment   string `json:"environment" jsonschema:"Consented destination environment"`
 	IncludeAtRisk bool   `json:"include_at_risk,omitempty" jsonschema:"Also review passing backups whose next scheduled start is at or after expiry"`
+}
+
+// HasDeletingBinding reports whether a destination binding is being removed.
+func (d ProjectEnvironmentBackupDatabase) HasDeletingBinding() bool {
+	return slices.ContainsFunc(d.Bindings, func(binding ProjectPromotionRecoveryBinding) bool {
+		return binding.State == "deleting"
+	})
 }
 
 // BackupBatchPlanningAction counts distinct databases that can be reviewed
@@ -45,6 +54,9 @@ func (r ProjectEnvironmentBackupCheckResponse) backupBatchPlanningAction(organiz
 	}
 	eligible := make(map[string]struct{}, len(r.Databases))
 	for _, row := range r.Databases {
+		if row.HasDeletingBinding() {
+			continue
+		}
 		if includeAtRisk && row.CanPlanAtRiskRefresh() || !includeAtRisk && row.RefreshPlanAvailable {
 			eligible[row.BackupCheck.DatabaseID] = struct{}{}
 		}

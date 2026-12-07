@@ -65,16 +65,18 @@ func recoveryCIDispatchReportFailure(err error, timedOut bool) *postgresRecovery
 	if errors.As(err, &pending) {
 		return pending
 	}
-	if timedOut && recoveryCIReportHasCode(err, "recovery_ci_run_unavailable") {
-		retryable := true
-		return newRecoveryCIReportFailure(api.Problem{
-			Status: http.StatusConflict, Code: "recovery_ci_run_pending", Title: "PostgreSQL recovery CI report",
-			Detail: "The wait budget ended before the submitted GitHub run could be verified.",
-			Hint:   "Resume with the run ID from the dispatch receipt.", Retryable: &retryable,
-		})
-	}
 	var problem *api.APIError
 	if errors.As(err, &problem) {
+		if timedOut && problem.Problem.Code == "recovery_ci_run_unavailable" {
+			retryable := true
+			pending := newRecoveryCIReportFailure(api.Problem{
+				Status: http.StatusConflict, Code: "recovery_ci_run_pending", Title: "PostgreSQL recovery CI report",
+				Detail:    "The wait budget ended before the submitted GitHub run could be verified.",
+				Retryable: &retryable, RetryAfterSeconds: problem.Problem.RetryAfterSeconds,
+			})
+			pending.Hint = pending.resumeHint("Resume with the run ID from the dispatch receipt.")
+			return pending
+		}
 		return newRecoveryCIReportFailure(problem.Problem)
 	}
 	return newRecoveryCIReportFailure(api.Problem{

@@ -332,7 +332,7 @@ func lockBackupBatchBindings(ctx context.Context, tx pgx.Tx, projectID, owner st
 		FROM apps a JOIN managed_postgres_bindings b ON b.app_id=a.id AND b.account_id=a.account_id
 		WHERE b.id=ANY($1::uuid[]) AND b.database_id=$2 AND b.database_account_id=$3
 		  AND a.project_id=$4 AND a.status<>'deleted' AND a.preview_of_slug IS NULL
-		  AND b.state<>'deleted' AND b.deleted_at IS NULL
+		  AND b.state NOT IN ('deleting', 'deleted') AND b.deleted_at IS NULL
 		ORDER BY a.id, b.id
 		FOR SHARE OF a, b
 	`, ids, scheduleUUID(target.DatabaseID), scheduleUUID(owner), scheduleUUID(projectID))

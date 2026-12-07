@@ -134,6 +134,8 @@ func (s *server) reviewEnvironmentBackupBatch(w http.ResponseWriter, r *http.Req
 		switch {
 		case row.Refresh != nil && !row.Refresh.Done(), row.BackupCheck.Status == "pending", row.BackupCheck.Status == "cleanup_pending":
 			item.Action = "in_progress"
+		case row.HasDeletingBinding():
+			item.Action, item.Code, item.FollowUp = "needs_attention", "postgres_backup_binding_deleting", nil
 		case row.RefreshPlanAvailable || atRisk:
 			review, _, ok := s.reviewEnvironmentBatchDatabase(w, r, acct, target, item.DatabaseID, "")
 			if !ok {
@@ -174,6 +176,10 @@ func environmentBackupBatchScopeDigest(report api.ProjectEnvironmentBackupCheckR
 	bindings := make([]string, 0, len(report.Databases))
 	for _, row := range report.Databases {
 		for _, binding := range row.Bindings {
+			// Removing a binding from the reviewed scope invalidates outstanding approvals.
+			if binding.State == string(managedpostgres.BindingStateDeleting) {
+				continue
+			}
 			bindings = append(bindings, row.BackupCheck.DatabaseID+"/"+binding.BindingID+"/"+binding.AppID+"/"+binding.EnvironmentKey)
 		}
 	}

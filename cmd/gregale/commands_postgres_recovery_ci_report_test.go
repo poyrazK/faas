@@ -155,6 +155,7 @@ repos/example-org/shop/actions/runs/12345)
   send_response ;;
 repos/example-org/shop/actions/runs/12345/attempts/2)
   status="${RECOVERY_REPORT_ATTEMPT_HTTP_ERROR:-}"
+  retry_after="${RECOVERY_REPORT_ATTEMPT_RETRY_AFTER:-}"
   marker="$RECOVERY_REPORT_FIXTURES/attempt-http-error"
   fixture="${RECOVERY_REPORT_ATTEMPT_RUN:-$RECOVERY_REPORT_FIXTURES/run.json}"
   send_response ;;

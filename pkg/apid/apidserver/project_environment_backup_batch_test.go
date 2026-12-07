@@ -154,6 +154,28 @@ func TestProjectEnvironmentBackupBatchHTTP(t *testing.T) {
 	}
 	request := api.StartManagedPostgresBackupRefreshRequest{PlanDigest: plan.PlanDigest}
 	path := base + plan.BatchID
+	deleting := plan.Databases[0]
+	bindingID := deleting.Bindings[0].BindingID
+	if _, err := pool.Exec(ctx, "UPDATE managed_postgres_bindings SET state='deleting' WHERE id=$1", bindingID); err != nil {
+		t.Fatal(err)
+	}
+	rec = e.Do(t, http.MethodGet, base+"plan", nil, nil)
+	var duringDelete api.ProjectEnvironmentBackupBatchPlan
+	if err := json.Unmarshal(rec.Body.Bytes(), &duringDelete); rec.Code != http.StatusOK || err != nil || duringDelete.RefreshCount() != 1 ||
+		duringDelete.Databases[0].DatabaseID != deleting.DatabaseID || duringDelete.Databases[0].Action != "needs_attention" ||
+		duringDelete.Databases[0].Code != "postgres_backup_binding_deleting" || duringDelete.Databases[0].FollowUp != nil {
+		t.Fatalf("plan offered a refresh for a binding being removed: %d %s (%v)", rec.Code, rec.Body, err)
+	}
+	if followUp := readCheck("", nil).BatchFollowUp; followUp != nil {
+		t.Fatalf("backup check still counted a database with a deleting binding: %+v", followUp)
+	}
+	if rec := e.Do(t, http.MethodPost, path, request, nil); rec.Code != http.StatusConflict {
+		t.Fatalf("started a batch after a reviewed binding began deletion: %d %s", rec.Code, rec.Body)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE managed_postgres_bindings SET state='provisioning' WHERE id=$1", bindingID); err != nil {
+		t.Fatal(err)
+	}
+
 	wrong := api.StartManagedPostgresBackupRefreshRequest{PlanDigest: strings.Repeat("f", 64)}
 	if rec := e.Do(t, http.MethodPost, path, wrong, nil); rec.Code != http.StatusConflict {
 		t.Fatalf("accepted a different digest: %d %s", rec.Code, rec.Body)

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -52,7 +53,7 @@ func testRecoveryCIReportWaitForRun(t *testing.T, dir string, record postgresRec
 		code, output, stderr := invoke(t, append([]string{"--wait-for-run", "2s"}, extraFlags...)...)
 		var pending postgresRecoveryCIReportFailure
 		if code != exitCodeForStatus(http.StatusConflict) || output != "" || json.Unmarshal([]byte(stderr), &pending) != nil ||
-			pending.Code != runCode || pending.GitHub == nil || pending.GitHub.RunID != run.ID.String() || pending.GitHub.RunAttempt != run.Attempt.String() ||
+			pending.Code != runCode || pending.RetryAfterSeconds != nil || pending.GitHub == nil || pending.GitHub.RunID != run.ID.String() || pending.GitHub.RunAttempt != run.Attempt.String() ||
 			pending.GitHub.RepositoryID != run.Repository.ID.String() || pending.Artifact != "gregale-postgres-recovery-12345-2" ||
 			!strings.Contains(pending.Hint, "--attempt 2") {
 			t.Fatalf("pending exit=%d output=%q stderr=%q", code, output, stderr)
@@ -138,6 +139,48 @@ func testRecoveryCIReportWaitForRun(t *testing.T, dir string, record postgresRec
 	}
 	expectReads(attemptPath + artifactListPath)
 	t.Setenv("RECOVERY_REPORT_ARTIFACT_LIST_DELAY", "")
+
+	checkCooldown := func(pending *postgresRecoveryCIReportFailure, want string) {
+		t.Helper()
+		if pending.Code != want || pending.GitHub == nil || pending.GitHub.RunAttempt != "2" ||
+			pending.RetryAfterSeconds == nil || *pending.RetryAfterSeconds < 55 || *pending.RetryAfterSeconds > 60 ||
+			!strings.Contains(pending.Hint, "Wait ") || !strings.Contains(pending.Hint, "--attempt 2") {
+			t.Fatalf("pending response lost the verified attempt or GitHub cooldown: %+v", pending)
+		}
+		pending.hintResumeReceipt()
+		if !strings.Contains(pending.Hint, "Wait ") || !strings.Contains(pending.Hint, "--receipt") {
+			t.Fatalf("receipt resume lost the GitHub cooldown: %s", pending.Hint)
+		}
+	}
+	t.Setenv("RECOVERY_REPORT_ARTIFACT_LIST_HTTP_ERROR", "429 Too Many Requests")
+	t.Setenv("RECOVERY_REPORT_ARTIFACT_LIST_RETRY_AFTER", "60")
+	if err := os.Remove(filepath.Join(dir, "artifact-list-http-error")); err != nil {
+		t.Fatal(err)
+	}
+	code, output, stderr := invoke(t, "--wait-for-run", "2s", "--attempt", "2")
+	var throttled postgresRecoveryCIReportFailure
+	if code != exitCodeForStatus(http.StatusConflict) || output != "" || json.Unmarshal([]byte(stderr), &throttled) != nil {
+		t.Fatalf("expected JSON pending response, exit=%d output=%q stderr=%q", code, output, stderr)
+	}
+	checkCooldown(&throttled, "recovery_ci_artifact_pending")
+	expectReads(attemptPath + artifactListPath)
+	t.Setenv("RECOVERY_REPORT_ARTIFACT_LIST_HTTP_ERROR", "")
+
+	t.Setenv("RECOVERY_REPORT_ATTEMPT_HTTP_ERROR", "429 Too Many Requests")
+	t.Setenv("RECOVERY_REPORT_ATTEMPT_RETRY_AFTER", "60")
+	if err := os.Remove(filepath.Join(dir, "attempt-http-error")); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel = context.WithTimeout(context.Background(), 2*time.Second)
+	_, err = query.fetch(ctx, 10*time.Millisecond)
+	cancel()
+	var pendingRunError *postgresRecoveryCIReportFailure
+	if !errors.As(err, &pendingRunError) {
+		t.Fatalf("expected a pending response for the pinned run: %v", err)
+	}
+	checkCooldown(pendingRunError, "recovery_ci_run_pending")
+	expectReads(latestPath + attemptPath)
+	t.Setenv("RECOVERY_REPORT_ATTEMPT_HTTP_ERROR", "")
 
 	ambiguous := writeFixture("ambiguous-artifact.json", []byte(`{"total_count":2,"artifacts":[]}`))
 	t.Setenv("RECOVERY_REPORT_ARTIFACTS_OVERRIDE", ambiguous)

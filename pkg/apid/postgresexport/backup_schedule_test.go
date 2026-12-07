@@ -745,12 +745,14 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 		}
 		waiting := readWaiting()
 		bindingID := waitingPlan.Databases[0].Bindings[0].BindingID
-		if _, err := catalog.Exec(ctx, "UPDATE managed_postgres_bindings SET state='deleted' WHERE id=$1", bindingID); err != nil {
-			t.Fatal(err)
-		}
 		reviewedItem := waiting.Items[0]
-		if err := batchSchedules.StartBackupBatchItem(ctx, waitingScope, owner, reviewedItem.DatabaseID, reviewedItem.OperationID, waitingPlan.Databases[0].Plan.PlanDigest); !errors.Is(err, ErrBackupRefreshPlanChanged) {
-			t.Fatalf("batch admitted a child after its reviewed binding was removed: %v", err)
+		for _, state := range []string{"deleting", "deleted"} {
+			if _, err := catalog.Exec(ctx, "UPDATE managed_postgres_bindings SET state=$2 WHERE id=$1", bindingID, state); err != nil {
+				t.Fatal(err)
+			}
+			if err := batchSchedules.StartBackupBatchItem(ctx, waitingScope, owner, reviewedItem.DatabaseID, reviewedItem.OperationID, waitingPlan.Databases[0].Plan.PlanDigest); !errors.Is(err, ErrBackupRefreshPlanChanged) {
+				t.Fatalf("batch admitted a child while its reviewed binding was %s: %v", state, err)
+			}
 		}
 		if _, err := catalog.Exec(ctx, "UPDATE managed_postgres_bindings SET state='ready' WHERE id=$1", bindingID); err != nil {
 			t.Fatal(err)
