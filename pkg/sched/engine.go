@@ -4325,8 +4325,11 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 		depID:     dep.ID,
 		initState: initState,
 		haveSnap:  haveSnap,
-		snapID:    snap.ID,
-		snapVer:   snap.FCVersion,
+		// A managed cache's restored VM holds its data; its capture is
+		// retired once the VM runs (retireRestoredCacheCapture).
+		managedCache: runsManagedValkey(dep),
+		snapID:       snap.ID,
+		snapVer:      snap.FCVersion,
 		// #96: snap row's canonical StorageBackend key. F-1 on
 		// CreateSnapshot guarantees non-empty; an empty value here
 		// means a buggy inserter slipped a row past the contract and
@@ -4840,6 +4843,7 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 	// snapshot-miss backoff is cleared so a later miss starts a fresh
 	// sequence, without delaying the newly routable target.
 	e.recordPublishedInstanceTransition(ctx, fresh, state.StateRunning, bootInput.appID, bootInput.depID, bookkeeping)
+	e.retireRestoredCacheCapture(ctx, bootInput, out.Method == vmmdpb.WakeMethod_WAKE_COLD_BOOT)
 	// ADR-20261105090246: what the boot proved (its observed workload class
 	// and the secrets it delivered) is recorded before the wake answers, or
 	// after it when async_wake_finalize is on. Both records are best-effort.
@@ -5060,8 +5064,11 @@ type bootInput struct {
 	depID     string
 	initState state.State
 	haveSnap  bool
-	snapID    string // empty when haveSnap is false
-	snapVer   string // empty when haveSnap is false
+	// managedCache marks a managed Valkey cache's deployment
+	// (runsManagedValkey), read from the deployment row already loaded.
+	managedCache bool
+	snapID       string // empty when haveSnap is false
+	snapVer      string // empty when haveSnap is false
 	// snapKey is the canonical StorageBackend key for the mem blob
 	// (issue #96, ADR-025 axis 2). Read from the snap row under
 	// Phase 2; consumed by Phase 3 to set SnapshotRef.StorageKey.

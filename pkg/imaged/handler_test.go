@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -2466,6 +2467,60 @@ func TestHandleSnapshotWritten_ManagedCacheCaptureReplacesLiveRow(t *testing.T) 
 		}
 		if live.StorageKey != want {
 			t.Fatalf("cache=%v: live snapshot = %q, want %q", cache, live.StorageKey, want)
+		}
+	}
+}
+
+// adr: 20261116192126 amendment 7 — a managed cache's new capture retires the
+// live captures of other CPU platforms too: they hold older data. An ordinary
+// app keeps one live row per platform.
+func TestHandleSnapshotWritten_ManagedCacheCaptureRetiresOtherPlatforms(t *testing.T) {
+	for _, cache := range []bool{true, false} {
+		ctx := context.Background()
+		store := state.NewMemStore()
+		acct, _ := store.CreateAccount(ctx, "u@example.com", "pro")
+		app, _ := store.CreateApp(ctx, state.App{AccountID: acct.ID, Slug: "sessions", RAMMB: 256})
+		dep, _ := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, ImageDigest: "sha256:abc", Kind: state.DeploymentKindImage})
+		otherKey := state.SnapshotCaptureMemKey(dep.ID, state.SnapshotTierInit, "amd1")
+		if _, err := store.CreateSnapshot(ctx, state.Snapshot{
+			DeploymentID: dep.ID, FCVersion: "firecracker-1.10", MemBytes: 256 << 20,
+			StorageKey: otherKey, Tier: state.SnapshotTierInit, CPUModel: "AMD EPYC",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if cache {
+			if _, err := store.CreateManagedValkeyCache(ctx, state.ManagedValkeyCache{
+				AppID: app.ID, AccountID: acct.ID, MemoryMB: 192, EvictionPolicy: "allkeys-lru",
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_ = store.UpdateDeploymentStatus(ctx, dep.ID, state.DeployLive, "")
+		h := New(store, &fakeNotifier{}, fakePuller{}, &fakeBuilder{}, "./init", t.TempDir(), silentLogger())
+		newKey := state.SnapshotCaptureMemKey(dep.ID, state.SnapshotTierInit, "intel1")
+		h.HandleNotification(ctx, db.Notification{
+			Channel: db.NotifySnapshotWritten,
+			Payload: `{"deployment_id":"` + dep.ID + `","storage_key":"` + newKey + `","mem_bytes":268435456,"fc_version":"firecracker-1.10","cpu_model":"Intel Xeon"}`,
+		})
+		rows, err := state.LiveSnapshotsForTier(ctx, store, dep.ID, state.SnapshotTierInit)
+		if err != nil {
+			t.Fatalf("LiveSnapshotsForTier: %v", err)
+		}
+		var keys []string
+		for _, row := range rows {
+			keys = append(keys, row.StorageKey)
+		}
+		want := []string{newKey, otherKey}
+		if cache {
+			want = []string{newKey}
+		}
+		if len(keys) != len(want) {
+			t.Fatalf("cache=%v: live snapshots = %v, want %v", cache, keys, want)
+		}
+		for _, key := range want {
+			if !slices.Contains(keys, key) {
+				t.Fatalf("cache=%v: live snapshots = %v, want %v", cache, keys, want)
+			}
 		}
 	}
 }

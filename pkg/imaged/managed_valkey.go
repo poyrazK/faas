@@ -49,3 +49,30 @@ func (h *Handler) isManagedCacheDeployment(ctx context.Context, deploymentID str
 	_, err = store.GetManagedValkeyCache(ctx, dep.AppID)
 	return err == nil
 }
+
+// retireOtherManagedCacheCaptures retires every live capture of a managed
+// cache's deployment except the one just published (ADR-20261116192126
+// amendment 7). Live rows are kept per CPU platform and per tier, so an older
+// capture from another platform would otherwise outlive this one, and a wake
+// on that platform would bring back keys deleted since. A failed retire is
+// logged: the newest capture is already live.
+func (h *Handler) retireOtherManagedCacheCaptures(ctx context.Context, kept state.Snapshot) {
+	for _, tier := range []string{state.SnapshotTierInit, state.SnapshotTierWarm} {
+		rows, err := state.LiveSnapshotsForTier(ctx, h.store, kept.DeploymentID, tier)
+		if err != nil {
+			h.log.Warn("imaged: list managed cache captures", "deployment", kept.DeploymentID, "tier", tier, "err", err)
+			continue
+		}
+		for _, row := range rows {
+			if row.ID == kept.ID {
+				continue
+			}
+			if err := h.store.MarkSnapshotStale(ctx, row.ID); err != nil {
+				h.log.Warn("imaged: retire older managed cache capture", "deployment", kept.DeploymentID, "snapshot", row.ID, "err", err)
+				continue
+			}
+			h.log.Info("imaged: retired an older managed cache capture", "deployment", kept.DeploymentID,
+				"snapshot", row.ID, "platform", row.CPUPlatform(), "kept", kept.ID)
+		}
+	}
+}
