@@ -34,6 +34,9 @@ type WAFEmergencyResult struct {
 	// so the request gets 429 rather than passing unchecked
 	// (ADR-20261202210153 amendment 4).
 	Refuse bool
+	// Spare: the app had spent its own emergency budget and the check ran
+	// on the gateway's spare budget (amendment 8).
+	Spare bool
 }
 
 // WAFEmergencyChecker checks requests against the active emergency rules.
@@ -75,7 +78,7 @@ func (h *Handler) applyWAFEmergency(w http.ResponseWriter, r *http.Request, app 
 	}
 	sample := newWAFEmergencySample(r, app)
 	if readsBody {
-		sample.Body, sample.BodyTruncated = body.read(w, r, app)
+		sample.Body, sample.BodyTruncated = body.read(w, r, app, api.EdgeWAFEmergencyMaxBodyBytes)
 	}
 	res := h.wafEmergency.CheckEmergency(sample, app.WAFEmergencyExclusions)
 	outcome := res.Outcome
@@ -89,6 +92,9 @@ func (h *Handler) applyWAFEmergency(w http.ResponseWriter, r *http.Request, app 
 	h.metrics.ObserveWAFEmergencyCheck(outcome, res.Seconds)
 	if res.Outcome == WAFInlineSkipped {
 		h.metrics.ObserveWAFEmergencySkip(app.ID, res.SkipReason)
+	}
+	if res.Spare {
+		h.metrics.ObserveWAFEmergencySpare(app.ID)
 	}
 	if res.Refuse {
 		writeWAFEmergencyNetworkLimited(w)

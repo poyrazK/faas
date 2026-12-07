@@ -229,6 +229,82 @@ yet. A linked group cannot be deleted; unlink it first, or pass `--unlink` to
 (`SecretGroupCountMax`: Free 2, Hobby 10, Pro 50, Scale 200) and the keys per
 group (the plan's `ProjectSecretCountMax`); a group has at most 100 links.
 
+## Rotation
+
+Every sealed key records when its value last changed. Listings show that age,
+and restoring an earlier value (an undo, a rollback or setting the old value
+again) keeps the age that value first had, so it never counts as a rotation.
+
+A rotation policy says how often a key should get a new value. Set one per key,
+or an owner default for every key without its own:
+
+```
+gregale secrets rotation set STRIPE_KEY --every 90d --app api [--scope staging]
+gregale secrets rotation set WEBHOOK_SECRET --every 30d --group stripe-live
+gregale secrets rotation set DB_PASSWORD --every 12w --project shop --env production
+gregale secrets rotation set --default --every 1y
+gregale secrets rotation list
+gregale secrets rotation clear STRIPE_KEY --app api
+```
+
+`env set` and `secret-group set` take `--rotate-every 90d` to set the written
+keys' policy in the same command. Add `--org ORG` for an organization's groups,
+projects and default; an app key needs no `--org`.
+
+Policies only report. A key is due soon in the last 7 days before its interval
+ends and overdue after. Overdue keys are marked in `env list` and
+`secret-group list`; `gregale deploy` prints one line naming the overdue keys
+the app reads; and owners can get a weekly digest email. Nothing is rotated or
+blocked. For a CI gate, run:
+
+```
+gregale env audit --fail-on-stale
+```
+
+It exits non-zero when any key is overdue. Intervals are 1 day to 10 years, and
+an owner keeps at most 5,000 policies (`SecretRotationPolicyCountMax`).
+
+## Import from another secret manager
+
+`gregale env import` copies secrets out of Doppler, 1Password, AWS Secrets
+Manager or HashiCorp Vault and seals them. It runs the provider's own CLI on
+your machine with your existing login, so Gregale never sees or stores a
+provider credential, and no plaintext file is written.
+
+```
+gregale env import doppler:shop/prd --app api --dry-run
+gregale env import op://Production/stripe --secret-group stripe-live
+gregale env import aws-sm:prod/api --app api --env production --restart
+gregale env import vault:secret/shop --project-env shop/staging
+```
+
+| Source | Needs | Imports |
+| --- | --- | --- |
+| `doppler:<project>/<config>` (or `doppler:` for the directory's `doppler setup`) | `doppler` CLI, logged in | every secret of the config |
+| `op://<vault>/<item>` | `op` CLI, signed in | each labelled field of the item |
+| `aws-sm:<secret-id or ARN>` | `aws` CLI with `secretsmanager:GetSecretValue` | the keys of a JSON secret; `--key NAME` imports the whole string as one key |
+| `vault:<mount>/<path>` | `vault` CLI with `VAULT_ADDR` and a token | the keys of a KV v1 or v2 secret |
+
+Region, profile and address come from each CLI's own configuration, for example
+`AWS_PROFILE=prod gregale env import aws-sm:prod/api --app api`.
+
+The target is the linked app (or `--app`/`--scope`), a project environment
+(`--project-env <project>/<environment>`) or an existing secret group
+(`--secret-group <name> [--org ORG]`). Every imported value is sealed.
+
+Keys that already exist in the target are skipped and listed;
+`--overwrite` replaces them, and the old value stays in history for
+`rotate --undo`. Before anything is written the command checks every key:
+`--only A,B` imports just those keys, `--prefix SHOP_` renames them all, a key
+that is not a valid Gregale key stops the import unless you pass
+`--skip-invalid`, empty values are skipped, and the import must fit the plan's
+per-value size and secret limits (an overwritten plain key becomes a new sealed key). `--dry-run`
+prints the plan without values, and warns when it would pass the limit; `--json` prints a
+receipt without values.
+
+An import is a one-time copy: later changes in the source are not followed. Run
+it again with `--overwrite` to pick them up.
+
 ## Reload secrets without a restart
 
 This section is for apps that swap credentials inside a running process, such

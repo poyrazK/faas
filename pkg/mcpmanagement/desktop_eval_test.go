@@ -33,11 +33,17 @@ func (f *fakeEvalDesktop) exec(_ context.Context, id string, cmd []string, env m
 		return DesktopExecResult{ExitCode: 2, Stderr: "bad call"}, nil
 	}
 	f.runs = append(f.runs, cmd[1:])
+	var buf bytes.Buffer
+	_ = png.Encode(&buf, image.NewGray(image.Rect(0, 0, 4, 3)))
 	switch cmd[1] {
 	case "screenshot":
-		var buf bytes.Buffer
-		_ = png.Encode(&buf, image.NewGray(image.Rect(0, 0, 4, 3)))
 		return DesktopExecResult{Stdout: base64.StdEncoding.EncodeToString(buf.Bytes())}, nil
+	case "size":
+		return DesktopExecResult{Stdout: "4x3\n"}, nil
+	case "act":
+		// act --print-screenshot (amendment 15): the command, then the screen.
+		line, _ := json.Marshal(map[string]string{"output": "", "screenshot": base64.StdEncoding.EncodeToString(buf.Bytes())})
+		return DesktopExecResult{Stdout: string(line) + "\n"}, nil
 	case "tree":
 		return DesktopExecResult{Stdout: "[1] push button \"Save\" @10,10 actions=press\n"}, nil
 	}
@@ -187,6 +193,28 @@ func TestDesktopEvalTreeVariants(t *testing.T) {
 	}
 	if _, err := NewDesktopEvalServer(DesktopEvalOptions{Exec: (&fakeEvalDesktop{}).exec, TreeAlways: true, PixelsOnly: true}); err == nil {
 		t.Fatal("PixelsOnly with TreeAlways was accepted")
+	}
+}
+
+// TestDesktopEvalFullSize: the full-size variant has no scale field and
+// answers screenshots at the screen's size.
+func TestDesktopEvalFullSize(t *testing.T) {
+	cs := connectDesktopEvalOpts(t, DesktopEvalOptions{Exec: (&fakeEvalDesktop{}).exec, FullSize: true})
+	list, err := cs.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range list.Tools {
+		raw, _ := json.Marshal(tool.InputSchema)
+		if strings.Contains(string(raw), `"scale"`) {
+			t.Errorf("%s offers scale", tool.Name)
+		}
+		if strings.Contains(tool.Description, "1280x800") {
+			t.Errorf("%s says its screenshots are scaled: %s", tool.Name, tool.Description)
+		}
+	}
+	if res, text := evalCall(t, cs, "gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "gde-1"}); res.IsError || !strings.Contains(text, `"width":4`) {
+		t.Fatalf("screenshot: %s", text)
 	}
 }
 

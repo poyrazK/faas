@@ -40,6 +40,7 @@ daemons that run as the `faas` OS user (ADR-20261023104734 amendment,
 | `faas_agentd_enabled` | `true` | `false` stops agentd and removes its drop-in and secret |
 | `faas_agentd_env_src` | `""` | controller-local file with `DATABASE_URL`; required |
 | `faas_agentd_concurrency` | `8` | runs one replica drives at once, 1-256 |
+| `faas_agentd_sandbox_concurrency` | `""` | sandbox sessions one replica holds at once, 1-1000; empty keeps agentd's default (64). Size it to the sandbox nodes' memory (ADR-20261205174347 §3) |
 | `faas_agentd_checkouts` | `true` | prepare runs' checkouts through githubd |
 | `faas_agentd_output_files` | `true` | keep output file contents in the artifact store |
 | `faas_agentd_deliveries` | `true` | run the delivery worker |

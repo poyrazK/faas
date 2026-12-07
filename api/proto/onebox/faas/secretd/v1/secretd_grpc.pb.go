@@ -36,6 +36,7 @@ const (
 	Secretd_GrantStorageObjects_FullMethodName        = "/onebox.faas.secretd.v1.Secretd/GrantStorageObjects"
 	Secretd_OpenVerificationSecrets_FullMethodName    = "/onebox.faas.secretd.v1.Secretd/OpenVerificationSecrets"
 	Secretd_OpenAppSecretsForDeveloper_FullMethodName = "/onebox.faas.secretd.v1.Secretd/OpenAppSecretsForDeveloper"
+	Secretd_CheckRegistryImages_FullMethodName        = "/onebox.faas.secretd.v1.Secretd/CheckRegistryImages"
 )
 
 // SecretdClient is the client API for Secretd service.
@@ -119,6 +120,13 @@ type SecretdClient interface {
 	// (default, production) and protected project environments itself, reads
 	// app_secrets itself, and records the open with the person's id.
 	OpenAppSecretsForDeveloper(ctx context.Context, in *OpenAppSecretsForDeveloperRequest, opts ...grpc.CallOption) (*OpenAppSecretsForDeveloperResponse, error)
+	// CheckRegistryImages resolves a project deploy's registry images before
+	// the deploy changes anything (ADR-20261205140000). Each image is
+	// resolved with the credential its pull would use: one of credentials for
+	// its host, else app_id's own, else the project's, else none. Only apid's
+	// registry-check leaf may call it. Passwords in credentials are used for
+	// this call only and never stored or returned.
+	CheckRegistryImages(ctx context.Context, in *CheckRegistryImagesRequest, opts ...grpc.CallOption) (*CheckRegistryImagesResponse, error)
 }
 
 type secretdClient struct {
@@ -278,6 +286,16 @@ func (c *secretdClient) OpenAppSecretsForDeveloper(ctx context.Context, in *Open
 	return out, nil
 }
 
+func (c *secretdClient) CheckRegistryImages(ctx context.Context, in *CheckRegistryImagesRequest, opts ...grpc.CallOption) (*CheckRegistryImagesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CheckRegistryImagesResponse)
+	err := c.cc.Invoke(ctx, Secretd_CheckRegistryImages_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SecretdServer is the server API for Secretd service.
 // All implementations must embed UnimplementedSecretdServer
 // for forward compatibility.
@@ -359,6 +377,13 @@ type SecretdServer interface {
 	// (default, production) and protected project environments itself, reads
 	// app_secrets itself, and records the open with the person's id.
 	OpenAppSecretsForDeveloper(context.Context, *OpenAppSecretsForDeveloperRequest) (*OpenAppSecretsForDeveloperResponse, error)
+	// CheckRegistryImages resolves a project deploy's registry images before
+	// the deploy changes anything (ADR-20261205140000). Each image is
+	// resolved with the credential its pull would use: one of credentials for
+	// its host, else app_id's own, else the project's, else none. Only apid's
+	// registry-check leaf may call it. Passwords in credentials are used for
+	// this call only and never stored or returned.
+	CheckRegistryImages(context.Context, *CheckRegistryImagesRequest) (*CheckRegistryImagesResponse, error)
 	mustEmbedUnimplementedSecretdServer()
 }
 
@@ -410,6 +435,9 @@ func (UnimplementedSecretdServer) OpenVerificationSecrets(context.Context, *Open
 }
 func (UnimplementedSecretdServer) OpenAppSecretsForDeveloper(context.Context, *OpenAppSecretsForDeveloperRequest) (*OpenAppSecretsForDeveloperResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method OpenAppSecretsForDeveloper not implemented")
+}
+func (UnimplementedSecretdServer) CheckRegistryImages(context.Context, *CheckRegistryImagesRequest) (*CheckRegistryImagesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CheckRegistryImages not implemented")
 }
 func (UnimplementedSecretdServer) mustEmbedUnimplementedSecretdServer() {}
 func (UnimplementedSecretdServer) testEmbeddedByValue()                 {}
@@ -677,6 +705,24 @@ func _Secretd_OpenAppSecretsForDeveloper_Handler(srv interface{}, ctx context.Co
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Secretd_CheckRegistryImages_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CheckRegistryImagesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SecretdServer).CheckRegistryImages(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Secretd_CheckRegistryImages_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SecretdServer).CheckRegistryImages(ctx, req.(*CheckRegistryImagesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Secretd_ServiceDesc is the grpc.ServiceDesc for Secretd service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -735,6 +781,10 @@ var Secretd_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "OpenAppSecretsForDeveloper",
 			Handler:    _Secretd_OpenAppSecretsForDeveloper_Handler,
+		},
+		{
+			MethodName: "CheckRegistryImages",
+			Handler:    _Secretd_CheckRegistryImages_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

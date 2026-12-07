@@ -1080,6 +1080,11 @@ type Manager struct {
 	adoptAdmittedRuntimes bool
 	// adoptionDriveBase: see WithAdoptionDriveBase.
 	adoptionDriveBase bool
+	// sandboxSlice holds faas-tenant-sandbox.slice's startup weight while
+	// sessions start (sandbox_slice.go).
+	sandboxSlice sandboxSliceCPU
+	// sandboxCPUSlice: see WithSandboxCPUSlice.
+	sandboxCPUSlice bool
 	// flatTenantCgroups: see WithFlatTenantCgroups.
 	flatTenantCgroups          bool
 	resourceLinks              map[string]ownedResourceLink
@@ -4163,6 +4168,10 @@ type WakeRequest struct {
 	// public-names resolver). Empty is no network.
 	sandboxID      string
 	sandboxNetwork string
+	// sandboxWarmCapture marks a warm snapshot capture's VM, which
+	// launches in its plan's sub-slice, not the sandbox slice
+	// (sandbox_slice.go).
+	sandboxWarmCapture bool
 	// sandboxEgressAllow and sandboxEgressDeny are a web-mode session's
 	// domain policy (ADR-20261117091026 §3), set on the instance before it
 	// boots so no name escapes it.
@@ -5310,6 +5319,9 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	// lifetime.
 	lease.Plan = req.Plan
 	lease.AccountID = req.AccountID
+	if req.sandboxID != "" {
+		lease.sandboxCLI = newSandboxCLIIdentity(req.sandboxID)
+	}
 	lease.Networkless = req.networkless()
 	lease.AgentSized = req.sandboxNetwork != ""
 	lease.SandboxManifest = req.sandboxManifest
@@ -5323,6 +5335,9 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	}
 	lease.buildMirrors = m.leaseBuildMirrors(req)
 	m.stampCgroupParent(&lease)
+	if parent := m.sandboxCgroupParent(req); parent != "" && !lease.IsBuilder {
+		lease.cgroupParent = parent
+	}
 	if lease.IsBuilder && req.BorrowedBuilder {
 		lease.cgroupParent = BorrowedBuilderCgroupParent
 	}
@@ -6718,6 +6733,14 @@ func (m *Manager) baseScanVerdict(baseKey, scanKey string, scan baseScanSidecar,
 		return "incomplete", api.NewProblem(http.StatusServiceUnavailable, api.CodeScanCritical,
 			"scan sidecar incomplete",
 			fmt.Sprintf("scan sidecar at %q has no fix-available CRITICAL total; refusing to boot (issue #299)", scanKey))
+	}
+	if n > 0 && strings.HasPrefix(baseKey, storagekey.UpstreamBaseKeyPrefix) {
+		// ADR-20261205152258: an upstream base is a public image the customer
+		// built on, not a Gregale base. Its findings (and a failed scan) are
+		// the customer's image's, which boot unrefused when the same bytes sit
+		// in a full rootfs; the per-deploy scan reports them. The sidecar must
+		// still exist and be complete, so an unscanned base never boots.
+		return "", nil
 	}
 	if n >= wire.BaseScanFailedCount {
 		// imaged's placeholder for a scan that failed, not findings (#5709:

@@ -53,3 +53,25 @@ func TestHostPolicyAgentEgressRulesNeedTheInterface(t *testing.T) {
 	p.AgentEgressRules = []AgentEgressRule{{PerVMHostIP: netip.MustParseAddr("10.100.0.9"), AgentIP: netip.MustParseAddr("10.78.8.2")}}
 	_ = p.Render()
 }
+
+// adr: 20261117185346 amendment 2026-12-06 — a node-placed gateway's uplink
+// leaves from the node's address, after the deny block.
+func TestHostPolicyAgentGatewayUplink(t *testing.T) {
+	p := DefaultHostPolicy
+	p.TenantEgressIface = "wg-tenant"
+	p.AgentGatewayUplink = &LocalUplink{Iface: "agwup-h", Prefix: netip.MustParsePrefix("10.79.255.5/30")}
+	out := p.Render()
+	accept := `iifname "agwup-h" ip saddr 10.79.255.4/30 oifname "` + p.PublicIface + `" accept comment "faas agent gateway uplink"`
+	masq := `ip saddr 10.79.255.4/30 oifname "` + p.PublicIface + `" masquerade`
+	for _, want := range []string{accept, masq} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("render missing %q", want)
+		}
+	}
+	if strings.Index(out, "ip daddr 10.0.0.0/8") > strings.Index(out, accept) {
+		t.Error("the uplink accept must follow the private-range deny")
+	}
+	if out := DefaultHostPolicy.Render(); strings.Contains(out, "agwup-h") {
+		t.Error("no uplink, yet the render names it")
+	}
+}

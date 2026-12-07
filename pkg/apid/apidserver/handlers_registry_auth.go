@@ -25,12 +25,11 @@ package apidserver
 import (
 	"errors"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/registrycreds"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
-	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -52,33 +51,7 @@ const maxRegistryBodyBytes = 1 << 20
 //
 // Empty input is rejected at the boundary.
 func normalizeRegistryHost(raw string) (string, error) {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return "", errors.New("registry is required")
-	}
-	// HTTPS-only scheme. Plain http:// would put the customer's
-	// Basic Auth on a cleartext wire (§11 tenant egress + §11
-	// "never log secret values" implies we should also refuse to
-	// SEND them in cleartext). Schemeless inputs are ambiguous
-	// ("ghcr.io" could be a typo for a different host entirely)
-	// and we refuse them at the boundary.
-	switch {
-	case strings.HasPrefix(strings.ToLower(s), "https://"):
-		s = s[len("https://"):]
-	case strings.HasPrefix(strings.ToLower(s), "http://"):
-		return "", errors.New("registry must use https:// (cleartext is not allowed)")
-	default:
-		return "", errors.New("registry must include explicit https:// prefix")
-	}
-	s = strings.ToLower(s)
-	// Drop trailing slashes (the typical user input).
-	s = strings.TrimRight(s, "/")
-	// Reject embedded paths / query / fragment — the host is the
-	// only thing we want.
-	if strings.ContainsAny(s, "/?#") {
-		return "", errors.New("registry contains path/query/fragment")
-	}
-	return s, nil
+	return registrycreds.NormalizeHost(raw)
 }
 
 // toAppRegistryCredentialResponse maps a state row to the wire
@@ -211,18 +184,9 @@ func (s *server) setRegistryCredential(w http.ResponseWriter, r *http.Request, a
 // unseals under the same namespace string and refuses blobs
 // sealed under any other namespace (defence in depth).
 func (s *server) sealAndPersistRegistryCredential(c stdctx, acct state.Account, app state.App, host, username, password string) *api.Problem {
-	recipients, err := registryCredentialRecipients()
-	if err != nil {
-		// Apid started without a host.age.pub (or the build domain's
-		// recipient its write mode needs); refuse to accept plaintext.
-		return api.ErrCapacity("host age recipient not loaded — refusing to seal")
-	}
-	ciphertext, err := secretbox.SealBytesTo(recipients, "registry_creds", []byte(password), api.MaxRegistryPasswordBytes)
-	if err != nil {
-		if prob := api.AsProblem(err); prob != nil {
-			return prob
-		}
-		return api.ErrCapacity("could not seal registry credential")
+	ciphertext, prob := sealRegistryPassword(password)
+	if prob != nil {
+		return prob
 	}
 	if err := s.store.UpsertAppRegistryCredential(c, acct.ID, app.ID, host, username, ciphertext); err != nil {
 		return api.ErrCapacity("could not persist registry credential")

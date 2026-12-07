@@ -48,6 +48,7 @@ type composeCandidate struct {
 	Image       string   `yaml:"image"`
 	Profiles    []string `yaml:"profiles"`
 	Secrets     any      `yaml:"secrets"` // names or {source, target, mode}; written to /run/secrets
+	Configs     any      `yaml:"configs"` // names or {source, target, mode}; baked into the app layer
 	// Resources and replicas (ADR-20261023120000); deploy wins over the
 	// service-level keys.
 	Deploy   any `yaml:"deploy"`
@@ -246,6 +247,19 @@ func detectCompose(fsys fs.FS) ([]workloadSeed, []Managed, []string, error) {
 	)
 	warnings = append(warnings, linkWarnings...)
 	topSecrets, _ := rawDoc["secrets"].(map[string]any)
+	rootConfigs, _ := rawDoc["configs"].(map[string]any)
+	topConfigs, err := resolveComposeConfigDefinitions(rootConfigs, composeEnv, ".", src)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for name, definition := range links.configs {
+		if _, declared := topConfigs[name]; !declared {
+			if topConfigs == nil {
+				topConfigs = map[string]any{}
+			}
+			topConfigs[name] = definition
+		}
+	}
 	projectPolicy, err := interpolateComposeString(c.ServiceBindingPolicy, composeEnv, src, "(top level)", "x-gregale-service-policy")
 	if err != nil {
 		return nil, nil, nil, err
@@ -395,13 +409,23 @@ func detectCompose(fsys fs.FS) ([]workloadSeed, []Managed, []string, error) {
 		}
 		if !hasBuild && isManaged {
 			if hint, ok := denylistKind(s.Image); ok {
-				managed = append(managed, Managed{
+				entry := Managed{
 					Name:    name,
 					Kind:    imageBase(s.Image),
 					EnvHint: hint,
 					Source:  src + ": " + name,
 					Image:   s.Image,
-				})
+				}
+				// A valkey image is the same managed cache as redis; as
+				// kind "valkey" it was never provided (prod hunt
+				// 2026-12-05).
+				if entry.Kind == "valkey" {
+					entry.Kind = "redis"
+				}
+				if entry.Kind == "redis" {
+					entry.MemoryMB, entry.EvictionPolicy = composeRedisSettings(s, command)
+				}
+				managed = append(managed, entry)
 			}
 			continue
 		}
@@ -455,6 +479,13 @@ func detectCompose(fsys fs.FS) ([]workloadSeed, []Managed, []string, error) {
 			return nil, nil, nil, fmt.Errorf("reposcan: %s: %s: %w", src, name, err)
 		}
 		for _, warning := range secretWarnings {
+			warnings = append(warnings, "reposcan: "+src+": "+name+": "+warning)
+		}
+		configFiles, configWarnings, err := composeConfigFiles(fsys, s.Configs, topConfigs)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("reposcan: %s: %s: %w", src, name, err)
+		}
+		for _, warning := range configWarnings {
 			warnings = append(warnings, "reposcan: "+src+": "+name+": "+warning)
 		}
 		resources, resourceWarnings, err := composeResources(s)
@@ -519,6 +550,7 @@ func detectCompose(fsys fs.FS) ([]workloadSeed, []Managed, []string, error) {
 			readinessCheck:      readinessCheck,
 			imageProcess:        process,
 			secretFiles:         secretFiles,
+			configFiles:         configFiles,
 			resources:           resources,
 			command:             command,
 			commandShell:        commandShell,

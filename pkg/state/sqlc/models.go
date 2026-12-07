@@ -109,6 +109,13 @@ type AccountAbuseStrike struct {
 	StruckAt  pgtype.Timestamptz
 }
 
+// ADR-20261104140058 amendment 2026-12-06: the approval categories of an account's agent connections that chose none; apid is the only writer.
+type AccountAgentApprovalDefault struct {
+	AccountID  pgtype.UUID
+	Categories []string
+	UpdatedAt  pgtype.Timestamptz
+}
+
 type AccountAsyncQuotum struct {
 	AccountID       pgtype.UUID
 	MaxInflight     int32
@@ -2294,6 +2301,8 @@ type AppSecret struct {
 	LastRuntimeReloadInstanceID      pgtype.Text
 	SecretVersion                    pgtype.Int8
 	SecretClass                      string
+	// ADR-20261205144951: when the sealed value last changed (not a reseal); NULL for values last written before it, read as updated_at.
+	ValueChangedAt pgtype.Timestamptz
 }
 
 type AppSecretRevocation struct {
@@ -2345,17 +2354,18 @@ type AppSecretRuntimeReloadObservation struct {
 }
 
 type AppSecretVersion struct {
-	ID          int64
-	AccountID   pgtype.UUID
-	AppID       pgtype.UUID
-	Scope       string
-	Key         string
-	Ciphertext  []byte
-	Kid         pgtype.Text
-	ValueHash   pgtype.Text
-	SecretClass string
-	ReplacedBy  string
-	ReplacedAt  pgtype.Timestamptz
+	ID             int64
+	AccountID      pgtype.UUID
+	AppID          pgtype.UUID
+	Scope          string
+	Key            string
+	Ciphertext     []byte
+	Kid            pgtype.Text
+	ValueHash      pgtype.Text
+	SecretClass    string
+	ReplacedBy     string
+	ReplacedAt     pgtype.Timestamptz
+	ValueChangedAt pgtype.Timestamptz
 }
 
 type AppServiceAddressCursor struct {
@@ -2450,6 +2460,7 @@ type AppTaskAttachSession struct {
 	NodeID            pgtype.Text
 	NodeRecordedAt    pgtype.Timestamptz
 	CreatedAt         pgtype.Timestamptz
+	RedisReadOnly     bool
 }
 
 // ADR-20261118070000 service-mesh caller identity of a running app task VM, written by schedd.
@@ -4536,13 +4547,27 @@ type DataApiInspectionExecution struct {
 	FinishedAt      pgtype.Timestamptz
 }
 
+// ADR-20261205134954 per-agent limits (tables, functions, subject, read-only) on a Data API's MCP data tools.
+type DataApiMcpAgentScope struct {
+	AppID        pgtype.UUID
+	ConnectionID pgtype.UUID
+	Name         string
+	Relations    []string
+	Functions    []string
+	Subject      string
+	ReadOnly     bool
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}
+
 // ADR-20261129150000 sealed Data API server key (slot m) apid uses for MCP data tools.
 type DataApiMcpKey struct {
-	AppID     pgtype.UUID
-	SealedKey []byte
-	Subject   string
-	ReadOnly  bool
-	UpdatedAt pgtype.Timestamptz
+	AppID            pgtype.UUID
+	SealedKey        []byte
+	Subject          string
+	ReadOnly         bool
+	UpdatedAt        pgtype.Timestamptz
+	AgentsOnlyListed bool
 }
 
 type DataApiRuntimeConnectionObservation struct {
@@ -5910,6 +5935,26 @@ type EnvironmentBuildArtifactPin struct {
 	SourceID    pgtype.UUID
 	CandidateID pgtype.UUID
 	ArtifactID  pgtype.UUID
+}
+
+type EnvironmentChange struct {
+	ID                   pgtype.UUID
+	AccountID            pgtype.UUID
+	ProjectID            pgtype.UUID
+	EnvironmentID        pgtype.UUID
+	Kind                 string
+	AppID                pgtype.UUID
+	DeploymentID         pgtype.UUID
+	Summary              []byte
+	RequestedByAccountID pgtype.UUID
+	RequestedByPrincipal string
+	State                string
+	DecidedByAccountID   pgtype.UUID
+	DecidedByPrincipal   string
+	DecisionComment      string
+	ExpiresAt            pgtype.Timestamptz
+	CreatedAt            pgtype.Timestamptz
+	DecidedAt            pgtype.Timestamptz
 }
 
 type EnvironmentDeploymentCronActivation struct {
@@ -11138,6 +11183,13 @@ type ManagedValkeyCacheGrant struct {
 	CreatedAt  pgtype.Timestamptz
 	EnvKey     string
 	Source     string
+	Scope      string
+}
+
+type ManagedValkeyCacheHistory struct {
+	AppID     pgtype.UUID
+	AccountID pgtype.UUID
+	CreatedAt pgtype.Timestamptz
 }
 
 type ManagedValkeyCacheSample struct {
@@ -11875,6 +11927,8 @@ type NodeMemoryReport struct {
 	FrozenInstances int32
 	MeasuredAt      pgtype.Timestamptz
 	ReportedAt      pgtype.Timestamptz
+	VmChargeMb      []byte
+	VmChargeAt      pgtype.Timestamptz
 }
 
 type NotificationChannel struct {
@@ -15876,6 +15930,8 @@ type ProjectEnvironmentSecret struct {
 	SecretVersion   int64
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
+	// ADR-20261205144951: when the sealed value last changed (not a reseal); NULL for values last written before it, read as updated_at.
+	ValueChangedAt pgtype.Timestamptz
 }
 
 type ProjectEnvironmentSecretChange struct {
@@ -15904,6 +15960,7 @@ type ProjectEnvironmentSecretVersion struct {
 	ValueHash       string
 	ReplacedBy      string
 	ReplacedAt      pgtype.Timestamptz
+	ValueChangedAt  pgtype.Timestamptz
 }
 
 type ProjectEnvironmentWorkloadDeploymentSpec struct {
@@ -16025,6 +16082,18 @@ type ProjectPromotionWorkerTarget struct {
 	AccountID    pgtype.UUID
 	AppID        pgtype.UUID
 	DeploymentID pgtype.UUID
+}
+
+type ProjectRegistryCredential struct {
+	ID                pgtype.UUID
+	AccountID         pgtype.UUID
+	ProjectID         pgtype.UUID
+	Registry          string
+	Username          string
+	PasswordEncrypted []byte
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+	LastUsedAt        pgtype.Timestamptz
 }
 
 type ProjectReleaseActivationEvent struct {
@@ -18296,7 +18365,8 @@ type SandboxBrowserProfile struct {
 	UpdatedAt         pgtype.Timestamptz
 	LastUsedAt        pgtype.Timestamptz
 	// ADR-20261124075005 amendment 10: browser (a browser session's Chromium profile) or desktop (a desktop session's home); apid sets it at insert.
-	Kind string
+	Kind            string
+	RequiresAppRead bool
 }
 
 // ADR-20261128180713 §2 browser profile saves agentd reserved (pending) or replaced (old); agentd inserts and deletes rows.
@@ -18343,6 +18413,13 @@ type SandboxBrowserRecordingSegment struct {
 	EndMs         int64
 	Frames        int32
 	CreatedAt     pgtype.Timestamptz
+}
+
+type SandboxCliApp struct {
+	SandboxID              pgtype.UUID
+	AppID                  pgtype.UUID
+	IssuerKeyID            pgtype.UUID
+	IssuedByAccountSession bool
 }
 
 // ADR-20261117091026 account default web-mode domain policy, written by apid.
@@ -18440,13 +18517,28 @@ type SandboxSession struct {
 	// ADR-20261124075005: a desktop session's screen as WIDTHxHEIGHT; agentd starts gregale-desktop at it. NULL: not a desktop.
 	DesktopResolution pgtype.Text
 	// ADR-20261202083459 the customer egress proxy a web session leaves through; a missing proxy fails the session.
-	EgressProxyID pgtype.UUID
-	MaxActions    pgtype.Int4
-	Locale        pgtype.Text
-	Timezone      pgtype.Text
-	GeoLatitude   pgtype.Float8
-	GeoLongitude  pgtype.Float8
-	GeoAccuracyM  pgtype.Int4
+	EgressProxyID               pgtype.UUID
+	MaxActions                  pgtype.Int4
+	Locale                      pgtype.Text
+	Timezone                    pgtype.Text
+	GeoLatitude                 pgtype.Float8
+	GeoLongitude                pgtype.Float8
+	GeoAccuracyM                pgtype.Int4
+	Device                      pgtype.Text
+	ViewportWidth               pgtype.Int4
+	ViewportHeight              pgtype.Int4
+	ViewportScale               pgtype.Float8
+	ViewportMobile              pgtype.Bool
+	UserAgent                   pgtype.Text
+	BrowserCaptureBodies        bool
+	BrowserDialogs              pgtype.Text
+	PlacedInstanceID            pgtype.Text
+	RequiresAppRead             bool
+	PinnedTemplateRootfsKey     pgtype.Text
+	PinnedTemplateStartCmd      pgtype.Text
+	PinnedTemplateReadyCmd      pgtype.Text
+	PinnedTemplateReadyTimeoutS pgtype.Int4
+	PinnedRegistryRootfsKey     pgtype.Text
 }
 
 type SandboxSessionCapture struct {
@@ -18568,6 +18660,7 @@ type SandboxWorkspaceSnapshot struct {
 	DeleteRequestedAt pgtype.Timestamptz
 	CreatedAt         pgtype.Timestamptz
 	ReadyAt           pgtype.Timestamptz
+	RequiresAppRead   bool
 }
 
 // Named analytics queries per environment; digests and threshold alerts run by meterd (ADR-20261122190000).
@@ -18934,19 +19027,22 @@ type SecretGroupValue struct {
 	SecretVersion int64
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
+	// ADR-20261205144951: when the sealed value last changed (not a reseal); NULL for values last written before it, read as updated_at.
+	ValueChangedAt pgtype.Timestamptz
 }
 
 type SecretGroupValueVersion struct {
-	ID            int64
-	GroupID       pgtype.UUID
-	AccountID     pgtype.UUID
-	Key           string
-	Ciphertext    []byte
-	Kid           string
-	ValueHash     string
-	SecretVersion int64
-	ReplacedBy    string
-	ReplacedAt    pgtype.Timestamptz
+	ID             int64
+	GroupID        pgtype.UUID
+	AccountID      pgtype.UUID
+	Key            string
+	Ciphertext     []byte
+	Kid            string
+	ValueHash      string
+	SecretVersion  int64
+	ReplacedBy     string
+	ReplacedAt     pgtype.Timestamptz
+	ValueChangedAt pgtype.Timestamptz
 }
 
 type SecretOpenAudit struct {
@@ -18957,6 +19053,27 @@ type SecretOpenAudit struct {
 	Entries  int32
 	OpenedAt pgtype.Timestamptz
 	JobID    pgtype.UUID
+}
+
+// Weekly secret rotation digests mailed, one per owner, recipient and ISO week; written only by apid.
+type SecretRotationDigestNotice struct {
+	OwnerAccountID     pgtype.UUID
+	RecipientAccountID pgtype.UUID
+	WeekStart          pgtype.Date
+	MailedAt           pgtype.Timestamptz
+}
+
+// ADR-20261205144951: rotate-every policies for sealed keys; apid is the only writer.
+type SecretRotationPolicy struct {
+	AccountID  pgtype.UUID
+	TargetKind string
+	TargetID   pgtype.UUID
+	Scope      string
+	Key        string
+	EveryDays  int32
+	CreatedBy  pgtype.UUID
+	CreatedAt  pgtype.Timestamptz
+	UpdatedAt  pgtype.Timestamptz
 }
 
 type SecretVerificationAudit struct {

@@ -160,8 +160,8 @@ func TestApplyWAFEmergencyReadsBodyOnce(t *testing.T) {
 	if h.applyWAFEmergency(w, r, App{ID: "app-1", AccountID: "acct-1"}, &shared) {
 		t.Fatal("clean check refused the request")
 	}
-	if string(checker.last.Body) != body || !shared.done {
-		t.Fatalf("checked body %q (read %v), want the body read once", checker.last.Body, shared.done)
+	if string(checker.last.Body) != body || !shared.started || string(shared.buf) != body {
+		t.Fatalf("checked body %q (read %v, held %q), want the body read once", checker.last.Body, shared.started, shared.buf)
 	}
 	if got, err := io.ReadAll(r.Body); err != nil || string(got) != body {
 		t.Errorf("app received %q (%v), want the body unchanged", got, err)

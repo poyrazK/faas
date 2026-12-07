@@ -110,6 +110,10 @@ from .agent_approval_pending_info_status import AgentApprovalPendingInfoStatus
 from .agent_approval_response import AgentApprovalResponse
 from .agent_approval_response_category import AgentApprovalResponseCategory
 from .agent_approval_response_status import AgentApprovalResponseStatus
+from .agent_approval_settings_request import AgentApprovalSettingsRequest
+from .agent_approval_settings_request_approval_categories_item import AgentApprovalSettingsRequestApprovalCategoriesItem
+from .agent_approval_settings_response import AgentApprovalSettingsResponse
+from .agent_approval_settings_response_source import AgentApprovalSettingsResponseSource
 from .agent_approval_webhook_payload import AgentApprovalWebhookPayload
 from .agent_approval_webhook_payload_category import AgentApprovalWebhookPayloadCategory
 from .agent_approval_webhook_payload_status import AgentApprovalWebhookPayloadStatus
@@ -978,6 +982,7 @@ from .condition import Condition
 from .condition_status import ConditionStatus
 from .condition_type import ConditionType
 from .config_change_receipt import ConfigChangeReceipt
+from .config_file import ConfigFile
 from .config_guard import ConfigGuard
 from .config_guard_decision import ConfigGuardDecision
 from .config_guard_status import ConfigGuardStatus
@@ -1416,6 +1421,12 @@ from .data_api_usage_report import DataAPIUsageReport
 from .data_api_usage_report_response import DataAPIUsageReportResponse
 from .data_api_usage_report_version import DataAPIUsageReportVersion
 from .data_api_user_auth import DataAPIUserAuth
+from .data_apimcp_agent_scope import DataAPIMCPAgentScope
+from .data_apimcp_agent_scope_request import DataAPIMCPAgentScopeRequest
+from .data_apimcp_agents_mode_request import DataAPIMCPAgentsModeRequest
+from .data_apimcp_agents_mode_request_mode import DataAPIMCPAgentsModeRequestMode
+from .data_apimcp_agents_response import DataAPIMCPAgentsResponse
+from .data_apimcp_agents_response_mode import DataAPIMCPAgentsResponseMode
 from .data_apimcp_request import DataAPIMCPRequest
 from .data_apimcp_request_operation import DataAPIMCPRequestOperation
 from .data_apimcp_response import DataAPIMCPResponse
@@ -1646,6 +1657,8 @@ from .debug_telemetry_span import DebugTelemetrySpan
 from .debug_telemetry_span_dependency_type import DebugTelemetrySpanDependencyType
 from .debug_timeline_event import DebugTimelineEvent
 from .debug_timeline_event_phase import DebugTimelineEventPhase
+from .decide_environment_change_request import DecideEnvironmentChangeRequest
+from .decide_environment_change_response import DecideEnvironmentChangeResponse
 from .decide_release_approval_request import DecideReleaseApprovalRequest
 from .decide_release_approval_request_decision import DecideReleaseApprovalRequestDecision
 from .declared_route import DeclaredRoute
@@ -2007,6 +2020,10 @@ from .env_diff_row import EnvDiffRow
 from .env_diff_row_cells import EnvDiffRowCells
 from .env_exec_response import EnvExecResponse
 from .env_exec_response_variables import EnvExecResponseVariables
+from .environment_change import EnvironmentChange
+from .environment_change_kind import EnvironmentChangeKind
+from .environment_change_state import EnvironmentChangeState
+from .environment_change_summary import EnvironmentChangeSummary
 from .environment_definition import EnvironmentDefinition
 from .environment_definition_api_version import EnvironmentDefinitionApiVersion
 from .environment_definition_configuration import EnvironmentDefinitionConfiguration
@@ -2820,6 +2837,7 @@ from .get_obs_runtime_builds_expected_role import GetObsRuntimeBuildsExpectedRol
 from .get_open_api_spec_json_response_200 import GetOpenAPISpecJSONResponse200
 from .get_org_financial_costs_by import GetOrgFinancialCostsBy
 from .get_org_managed_postgres_table_health_sort import GetOrgManagedPostgresTableHealthSort
+from .get_org_secret_rotation_report_status import GetOrgSecretRotationReportStatus
 from .get_outbound_ai_price_catalog_provider import GetOutboundAIPriceCatalogProvider
 from .get_profile_capture_view_kind import GetProfileCaptureViewKind
 from .get_project_insight_events_interval import GetProjectInsightEventsInterval
@@ -2830,6 +2848,7 @@ from .get_route_health_investigation_signal import GetRouteHealthInvestigationSi
 from .get_route_health_investigation_status_code import GetRouteHealthInvestigationStatusCode
 from .get_route_health_report_customer_group_by import GetRouteHealthReportCustomerGroupBy
 from .get_runtime_policy_status_edge_rules_scope import GetRuntimePolicyStatusEdgeRulesScope
+from .get_secret_rotation_report_status import GetSecretRotationReportStatus
 from .get_service_map_range import GetServiceMapRange
 from .get_slow_routes_view import GetSlowRoutesView
 from .get_worker_rollout_observation_scope import GetWorkerRolloutObservationScope
@@ -3070,6 +3089,7 @@ from .issue_release import IssueRelease
 from .issue_release_comparison import IssueReleaseComparison
 from .issue_release_health import IssueReleaseHealth
 from .issue_release_health_request_coverage import IssueReleaseHealthRequestCoverage
+from .issue_route_count import IssueRouteCount
 from .issue_saved_view import IssueSavedView
 from .issue_saved_view_filters import IssueSavedViewFilters
 from .issue_saved_view_filters_sort import IssueSavedViewFiltersSort
@@ -3195,6 +3215,7 @@ from .list_edge_rule_events_outcome import ListEdgeRuleEventsOutcome
 from .list_edge_rule_lists_response import ListEdgeRuleListsResponse
 from .list_egress_flows_verdict import ListEgressFlowsVerdict
 from .list_env_values import ListEnvValues
+from .list_environment_changes_response import ListEnvironmentChangesResponse
 from .list_environment_git_releases_request import ListEnvironmentGitReleasesRequest
 from .list_environment_git_releases_response import ListEnvironmentGitReleasesResponse
 from .list_event_acknowledgment_history_page_kind import ListEventAcknowledgmentHistoryPageKind
@@ -7297,6 +7318,15 @@ from .secret_revocation_target import SecretRevocationTarget
 from .secret_revocation_target_error_code import SecretRevocationTargetErrorCode
 from .secret_revocation_target_reload_support import SecretRevocationTargetReloadSupport
 from .secret_revocation_target_status import SecretRevocationTargetStatus
+from .secret_rotation_item import SecretRotationItem
+from .secret_rotation_item_kind import SecretRotationItemKind
+from .secret_rotation_item_policy_source import SecretRotationItemPolicySource
+from .secret_rotation_item_status import SecretRotationItemStatus
+from .secret_rotation_policies_response import SecretRotationPoliciesResponse
+from .secret_rotation_policy import SecretRotationPolicy
+from .secret_rotation_policy_kind import SecretRotationPolicyKind
+from .secret_rotation_report_response import SecretRotationReportResponse
+from .secret_rotation_target import SecretRotationTarget
 from .secret_runtime_reload_observation import SecretRuntimeReloadObservation
 from .secret_runtime_reload_observation_application_ack import SecretRuntimeReloadObservationApplicationAck
 from .secret_runtime_reload_observation_application_ack_error_code import (
@@ -7438,6 +7468,7 @@ from .set_route_removal_policy_request_mode import SetRouteRemovalPolicyRequestM
 from .set_run_attribution_binding_request import SetRunAttributionBindingRequest
 from .set_run_budget_request import SetRunBudgetRequest
 from .set_secret_group_value_request import SetSecretGroupValueRequest
+from .set_secret_rotation_policy_request import SetSecretRotationPolicyRequest
 from .set_service_wake_ahead_request import SetServiceWakeAheadRequest
 from .set_stored_workflow_enabled_request import SetStoredWorkflowEnabledRequest
 from .set_stored_workflow_failure_policy_request import SetStoredWorkflowFailurePolicyRequest
@@ -8371,6 +8402,10 @@ __all__ = (
     "AgentApprovalResponse",
     "AgentApprovalResponseCategory",
     "AgentApprovalResponseStatus",
+    "AgentApprovalSettingsRequest",
+    "AgentApprovalSettingsRequestApprovalCategoriesItem",
+    "AgentApprovalSettingsResponse",
+    "AgentApprovalSettingsResponseSource",
     "AgentApprovalsResponse",
     "AgentApprovalWebhookPayload",
     "AgentApprovalWebhookPayloadCategory",
@@ -9225,6 +9260,7 @@ __all__ = (
     "ConditionStatus",
     "ConditionType",
     "ConfigChangeReceipt",
+    "ConfigFile",
     "ConfigGuard",
     "ConfigGuardDecision",
     "ConfigGuardStatus",
@@ -9612,6 +9648,12 @@ __all__ = (
     "DataAPIInspectionResponseBindingIdentityStatus",
     "DataAPIInspectionResponseObservation",
     "DataAPIInspectionResponseTaskStatus",
+    "DataAPIMCPAgentScope",
+    "DataAPIMCPAgentScopeRequest",
+    "DataAPIMCPAgentsModeRequest",
+    "DataAPIMCPAgentsModeRequestMode",
+    "DataAPIMCPAgentsResponse",
+    "DataAPIMCPAgentsResponseMode",
     "DataAPIMCPRequest",
     "DataAPIMCPRequestOperation",
     "DataAPIMCPResponse",
@@ -9869,6 +9911,8 @@ __all__ = (
     "DebugTelemetrySpanDependencyType",
     "DebugTimelineEvent",
     "DebugTimelineEventPhase",
+    "DecideEnvironmentChangeRequest",
+    "DecideEnvironmentChangeResponse",
     "DecideReleaseApprovalRequest",
     "DecideReleaseApprovalRequestDecision",
     "DeclaredRoute",
@@ -10228,6 +10272,10 @@ __all__ = (
     "EnvDiffRowCells",
     "EnvExecResponse",
     "EnvExecResponseVariables",
+    "EnvironmentChange",
+    "EnvironmentChangeKind",
+    "EnvironmentChangeState",
+    "EnvironmentChangeSummary",
     "EnvironmentDefinition",
     "EnvironmentDefinitionApiVersion",
     "EnvironmentDefinitionConfiguration",
@@ -11001,6 +11049,7 @@ __all__ = (
     "GetOpenAPISpecJSONResponse200",
     "GetOrgFinancialCostsBy",
     "GetOrgManagedPostgresTableHealthSort",
+    "GetOrgSecretRotationReportStatus",
     "GetOutboundAIPriceCatalogProvider",
     "GetProfileCaptureViewKind",
     "GetProjectInsightEventsInterval",
@@ -11011,6 +11060,7 @@ __all__ = (
     "GetRouteHealthInvestigationStatusCode",
     "GetRouteHealthReportCustomerGroupBy",
     "GetRuntimePolicyStatusEdgeRulesScope",
+    "GetSecretRotationReportStatus",
     "GetServiceMapRange",
     "GetSlowRoutesView",
     "GetWorkerRolloutObservationScope",
@@ -11249,6 +11299,7 @@ __all__ = (
     "IssueReleaseComparison",
     "IssueReleaseHealth",
     "IssueReleaseHealthRequestCoverage",
+    "IssueRouteCount",
     "IssueSavedView",
     "IssueSavedViewFilters",
     "IssueSavedViewFiltersSort",
@@ -11365,6 +11416,7 @@ __all__ = (
     "ListEdgeRuleEventsOutcome",
     "ListEdgeRuleListsResponse",
     "ListEgressFlowsVerdict",
+    "ListEnvironmentChangesResponse",
     "ListEnvironmentGitReleasesRequest",
     "ListEnvironmentGitReleasesResponse",
     "ListEnvValues",
@@ -15202,6 +15254,15 @@ __all__ = (
     "SecretRevocationTargetErrorCode",
     "SecretRevocationTargetReloadSupport",
     "SecretRevocationTargetStatus",
+    "SecretRotationItem",
+    "SecretRotationItemKind",
+    "SecretRotationItemPolicySource",
+    "SecretRotationItemStatus",
+    "SecretRotationPoliciesResponse",
+    "SecretRotationPolicy",
+    "SecretRotationPolicyKind",
+    "SecretRotationReportResponse",
+    "SecretRotationTarget",
     "SecretRuntimeReloadObservation",
     "SecretRuntimeReloadObservationApplicationAck",
     "SecretRuntimeReloadObservationApplicationAckErrorCode",
@@ -15337,6 +15398,7 @@ __all__ = (
     "SetRunAttributionBindingRequest",
     "SetRunBudgetRequest",
     "SetSecretGroupValueRequest",
+    "SetSecretRotationPolicyRequest",
     "SetServiceWakeAheadRequest",
     "SetStoredWorkflowEnabledRequest",
     "SetStoredWorkflowFailurePolicyRequest",

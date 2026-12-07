@@ -53,6 +53,6 @@ export type APIKeyResponse = {
   /**
    * Kinds of action the agent key must have a person approve, on the create response when the request chose them.
    */
-  approval_categories?: Array<'delete' | 'production' | 'credentials' | 'billing'>;
+  approval_categories?: Array<'delete' | 'production' | 'credentials' | 'billing' | 'undo'>;
 };
 

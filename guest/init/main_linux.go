@@ -75,6 +75,9 @@ const (
 // main is guest PID 1. Any fatal error here panics the VM (panic=1 in boot args
 // reboots it), which schedd observes as a failed wake.
 func main() {
+	if os.Getpid() != 1 && filepath.Base(os.Args[0]) == "gregale" {
+		os.Exit(runSandboxCLI(os.Args[1:], os.Stdout, os.Stderr, dialSandboxCLIHost))
+	}
 	// PostgreSQL's archive_command and restore_command run guest-init as an
 	// ordinary process (ADR-1027); only PID 1 boots.
 	if os.Getpid() != 1 && len(os.Args) > 1 && os.Args[1] == "archive-wal" {
@@ -3041,6 +3044,13 @@ func pivotInto(root string) error {
 	}
 	if err := syscall.Chdir("/"); err != nil {
 		return err
+	}
+	// Sandbox sessions share the original executable with their CLI.
+	// Bind it while the runtime base is still mounted under oldroot.
+	if _, err := os.Stat("/" + sandboxManifestRelativePath); err == nil {
+		if err := installSandboxCLI(); err != nil {
+			slog.Default().Warn("sandbox: install Gregale CLI", "err", err)
+		}
 	}
 	// Detach the old root lazily.
 	_ = syscall.Unmount("/oldroot", syscall.MNT_DETACH)

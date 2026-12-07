@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"os"
 	"testing"
 	"time"
 
@@ -14,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/edgewaf"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -45,12 +45,8 @@ func wafEmergencyLoadRules(t *testing.T, n int) api.EdgeWAFEmergencyRuleSet {
 	if n > api.EdgeWAFEmergencyRulesMax {
 		t.Fatalf("FAAS_E2E_WAF_LOAD_EMERGENCY=%d: at most %d rules", n, api.EdgeWAFEmergencyRulesMax)
 	}
-	raw, err := os.ReadFile("../../deploy/waf-emergency/library.json")
+	set, err := edgewaf.EmergencyLibrary()
 	if err != nil {
-		t.Fatal(err)
-	}
-	var set api.EdgeWAFEmergencyRuleSet
-	if err := json.Unmarshal(raw, &set); err != nil {
 		t.Fatalf("library: %v", err)
 	}
 	if len(set.Rules) > n {

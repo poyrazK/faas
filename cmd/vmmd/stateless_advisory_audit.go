@@ -13,7 +13,7 @@ import (
 
 // statelessAdvisoryAuditKind is the audit row kind apid's advisory receiver
 // writes too; `gregale audit --kind-prefix=stateless.advisory` lists both.
-const statelessAdvisoryAuditKind = "stateless.advisory"
+const statelessAdvisoryAuditKind = api.StatelessAdvisoryAuditKind
 
 type statelessAdvisoryEmitter interface {
 	Emit(ctx context.Context, kind string, accountID *string, data map[string]any)

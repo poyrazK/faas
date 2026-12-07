@@ -230,14 +230,18 @@ func operationJobRecovery(op *Operation, def OperationDefinition, req api.Operat
 func (m *MemStore) OperationJobImageRetained(_ context.Context, key string) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.operationJobImageRetainedLocked(key), nil
+}
+
+func (m *MemStore) operationJobImageRetainedLocked(key string) bool {
 	if m.operationData != nil {
 		for _, op := range m.operationData.operations {
 			if op.JobSnapshot != nil && op.JobSnapshot.ImageStorageKeySnapshot == key {
-				return true, nil
+				return true
 			}
 		}
 	}
-	return false, nil
+	return false
 }
 
 // Parent purge closes work that never started and waits for leased execution

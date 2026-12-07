@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import os
 import re
 import sys
 import threading
@@ -17,8 +18,57 @@ from email.utils import parsedate_to_datetime
 from functools import wraps
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+
+#: Workload-identity audience for exception reports (ADR-20261206120000).
+ISSUES_AUDIENCE = "gregale:issues"
+
+
+class _WorkloadTokens:
+    """Caches the instance's gregale:issues token from the loopback endpoint."""
+
+    def __init__(self, endpoint: str | None, timeout: float):
+        endpoint = endpoint or os.environ.get("FAAS_WORKLOAD_IDENTITY_ENDPOINT", "")
+        if not endpoint:
+            raise ValueError(
+                "A Gregale issue ingest token is required outside a Gregale VM (pass token or set GREGALE_ISSUE_TOKEN)"
+            )
+        identity = urlsplit(endpoint)
+        if (
+            identity.scheme != "http"
+            or identity.hostname not in {"127.0.0.1", "::1", "localhost"}
+            or identity.username
+            or identity.password
+            or not identity.path
+        ):
+            raise ValueError("Workload identity endpoint must be loopback HTTP")
+        query = [(k, v) for k, v in parse_qsl(identity.query) if k != "audience"]
+        query.append(("audience", ISSUES_AUDIENCE))
+        self._url = urlunsplit((identity.scheme, identity.netloc, identity.path, urlencode(query), ""))
+        self._opener = build_opener(ProxyHandler({}))
+        self._timeout = timeout
+        self._lock = threading.Lock()
+        self._value = ""
+        self._refresh_at = 0.0
+
+    def get(self) -> str:
+        with self._lock:
+            if self._value and time.monotonic() < self._refresh_at:
+                return self._value
+            with self._opener.open(self._url, timeout=self._timeout) as response:
+                body = json.loads(response.read(16 << 10))
+            token = body.get("access_token") if isinstance(body, dict) else None
+            if not isinstance(token, str) or not token or len(token) > 8192:
+                raise ValueError("Invalid workload identity response")
+            expires = body.get("expires_in")
+            lifetime = float(expires) if isinstance(expires, (int, float)) and not isinstance(expires, bool) and expires > 0 else 300.0
+            self._value, self._refresh_at = token, time.monotonic() + max(lifetime - 60, lifetime / 2)
+            return token
+
+    def invalidate(self) -> None:
+        with self._lock:
+            self._value = ""
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -142,8 +192,9 @@ class IssueReporter:
         self,
         base_url: str,
         app: str,
-        token: str,
+        token: str | None = None,
         *,
+        identity_endpoint: str | None = None,
         max_queue: int = 100,
         timeout: float = 2.0,
         grouping_strategy: str = "legacy",
@@ -159,8 +210,14 @@ class IssueReporter:
             or parsed.fragment
         ):
             raise ValueError("Issue base URL must be an HTTP(S) origin without credentials")
-        if not token.startswith("g_issue_"):
+        # Without a g_issue_ token (argument or GREGALE_ISSUE_TOKEN), a reporter
+        # inside a Gregale VM uses the instance's gregale:issues workload token,
+        # which names the running deployment and needs no rotation.
+        token = token or os.environ.get("GREGALE_ISSUE_TOKEN") or None
+        if token is not None and not token.startswith("g_issue_"):
             raise ValueError("A Gregale issue ingest token is required")
+        self._workload_tokens = _WorkloadTokens(identity_endpoint, max(0.1, min(10.0, timeout))) if token is None else None
+        self._refreshed_event: str | None = None
         if grouping_strategy not in ("legacy", "failure-site-v1", "cause-chain-v1"):
             raise ValueError("Invalid issue grouping strategy")
         if symbolication_strategy is not None and (
@@ -311,16 +368,27 @@ class IssueReporter:
 
     def _send(self, event: dict[str, Any]) -> bool | None:
         try:
+            token = self._workload_tokens.get() if self._workload_tokens else self._token
+        except (URLError, HTTPException, TimeoutError, OSError, ValueError):
+            return None
+        try:
             request = Request(
                 self._url,
                 data=json.dumps(event, ensure_ascii=False).encode(),
                 method="POST",
-                headers={"Content-Type": "application/json", "Authorization": f"Bearer {self._token}", "User-Agent": self._user_agent},
+                headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}", "User-Agent": self._user_agent},
             )
             with self._opener.open(request, timeout=self._timeout) as response:
                 return response.status == 202
         except HTTPError as error:
             status = error.code
+            if status == 401 and self._workload_tokens and self._refreshed_event != event.get("event_id"):
+                # A workload token can lapse between fetch and use: retry the
+                # event once with a fresh token before dropping it.
+                self._workload_tokens.invalidate()
+                self._refreshed_event = event.get("event_id")
+                error.close()
+                return None
             if status == 429 or (status == 503 and error.headers and error.headers.get("Retry-After")):
                 self._retry_delay = _retry_after(error.headers.get("Retry-After") if error.headers else None)
             error.close()

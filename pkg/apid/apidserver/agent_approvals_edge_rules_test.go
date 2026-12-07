@@ -23,6 +23,11 @@ func TestHandlers_AgentEdgeRuleWritesNeedApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Approvals are opt-in (ADR-20261104140058 amendment 2026-12-06): this
+	// account opts its agents into every category.
+	if err := store.SetAccountAgentApprovalDefault(ctx, acct.ID, api.AgentApprovalCategories); err != nil {
+		t.Fatal(err)
+	}
 	apps := map[string]state.App{}
 	for _, app := range []state.App{
 		{AccountID: acct.ID, Slug: "edge-prod", Type: state.AppTypeApp},

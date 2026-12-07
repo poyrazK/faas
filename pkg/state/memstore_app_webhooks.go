@@ -39,12 +39,14 @@ func (m *MemStore) enqueueDeploymentLifecycleWebhooksLocked(dep Deployment) {
 		event = AppWebhookEventDeploymentLive
 		payload = api.DeploymentLiveWebhookPayload{
 			AppID: dep.AppID, DeploymentID: dep.ID, Status: string(DeployLive),
+			Environment: api.DeploymentWebhookEnvironment(dep.Scope),
 		}
 	case DeployFailed:
 		event = AppWebhookEventDeploymentFailed
 		payload = api.DeploymentFailedWebhookPayload{
 			AppID: dep.AppID, DeploymentID: dep.ID, Status: string(DeployFailed),
-			ErrorCode: dep.ErrorCode, ErrorHint: dep.ErrorHint,
+			Environment: api.DeploymentWebhookEnvironment(dep.Scope),
+			ErrorCode:   dep.ErrorCode, ErrorHint: dep.ErrorHint,
 			ErrorWhy: dep.ErrorWhy, ErrorFix: dep.ErrorFix,
 		}
 	default:

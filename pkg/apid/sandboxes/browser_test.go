@@ -50,3 +50,37 @@ func TestCreateBrowserSession(t *testing.T) {
 		t.Fatalf("a listed DevTools port is exposed twice: %d %+v", code, f.store.admitted.Ports)
 	}
 }
+
+func TestBrowserControlPortsStayPrivate(t *testing.T) {
+	f := newFixture(t)
+	f.h.Browser = true
+	f.h.PreviewDomain = previewDomain
+	f.h.TCPHost = "tcp.example.test"
+	for _, body := range []string{
+		`{"preset":"codex","browser":true,"ports":[{"port":9222,"visibility":"public"}]}`,
+		`{"preset":"codex","browser":true,"ports":[{"port":9222},{"port":9221,"visibility":"public"}]}`,
+	} {
+		if _, code := f.create(t, pro(), body); code != http.StatusBadRequest {
+			t.Errorf("create browser with a public control port = %d", code)
+		}
+	}
+	sb, code := f.create(t, pro(), `{"preset":"codex","browser":true}`)
+	if code != http.StatusCreated {
+		t.Fatalf("create browser = %d", code)
+	}
+	for _, body := range []string{
+		`{"port":9221,"visibility":"public"}`,
+		`{"port":9222,"visibility":"public"}`,
+		`{"port":9221,"tcp":true}`,
+		`{"port":9222,"tcp":true}`,
+	} {
+		if code, prob := f.port(t, f.h.ExposePort, pro(), http.MethodPost, sb.ID, "", body, nil); code != http.StatusBadRequest {
+			t.Errorf("expose browser control port = %d %+v", code, prob)
+		}
+	}
+	var port api.SandboxPort
+	if code, prob := f.port(t, f.h.ExposePort, pro(), http.MethodPost, sb.ID, "", `{"port":9222}`, &port); code != http.StatusCreated ||
+		port.Visibility != api.SandboxPortPrivate || port.PreviewToken == "" {
+		t.Fatalf("private DevTools preview = %d %+v %+v", code, prob, port)
+	}
+}

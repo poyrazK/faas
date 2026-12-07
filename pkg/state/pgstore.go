@@ -8106,6 +8106,10 @@ func (s *PgStore) createDeploymentOnce(ctx context.Context, d Deployment, activi
 	if err != nil {
 		return Deployment{}, 0, err
 	}
+	hold, err := deploymentHoldForCreate(ctx, d)
+	if err != nil {
+		return Deployment{}, 0, err
+	}
 	tx, err := s.beginAppTrafficMutation(ctx, d.AppID)
 	if err != nil {
 		return Deployment{}, 0, fmt.Errorf("state: begin tx: %w", err)
@@ -8615,11 +8619,20 @@ func (s *PgStore) createDeploymentOnce(ctx context.Context, d Deployment, activi
 			return Deployment{}, 0, err
 		}
 	}
+	var held DeploymentHoldResult
+	if hold.result != nil {
+		if held, err = holdDeploymentTx(ctx, tx, hold, created.ID); err != nil {
+			return Deployment{}, 0, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return Deployment{}, 0, fmt.Errorf("state: commit create deployment: %w", err)
 	}
 	if schedule.result != nil {
 		*schedule.result = schedules
+	}
+	if hold.result != nil {
+		*hold.result = held
 	}
 	return created, outboxID, nil
 }
@@ -26448,7 +26461,8 @@ func (s *PgStore) ListAllAppSecrets(ctx context.Context, accountID, appID string
 		        coalesce(last_runtime_reload_version, 0), coalesce(last_runtime_reload_revision, ''),
 		        coalesce(last_runtime_reload_projection, ''), coalesce(last_runtime_reload_signal, ''),
 		        last_runtime_reload_at, coalesce(last_runtime_reload_error_code, ''),
-		        coalesce(last_runtime_reload_instance_id, ''), created_at, updated_at, coalesce(secret_class, 'persistent')
+		        coalesce(last_runtime_reload_instance_id, ''), created_at, updated_at, coalesce(secret_class, 'persistent'),
+		        coalesce(value_changed_at, updated_at)
 		 from app_secrets
 		 where account_id = $1 and app_id = $2
 		 order by scope asc, key asc`,
@@ -26469,7 +26483,7 @@ func (s *PgStore) ListAllAppSecrets(ctx context.Context, accountID, appID string
 			&r.LastRuntimeReloadVersion, &r.LastRuntimeReloadRevision,
 			&r.LastRuntimeReloadProjection, &r.LastRuntimeReloadSignal,
 			&r.LastRuntimeReloadAt, &r.LastRuntimeReloadErrorCode, &r.LastRuntimeReloadInstanceID,
-			&r.CreatedAt, &r.UpdatedAt, &r.SecretClass,
+			&r.CreatedAt, &r.UpdatedAt, &r.SecretClass, &r.ValueChangedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -26506,7 +26520,10 @@ func (s *PgStore) ListAppSecretsForAccount(ctx context.Context, accountID string
 		limit = 25
 	}
 	rows, err := s.pool.Query(ctx,
-		`select s.account_id, s.app_id, a.slug, s.key, s.scope, s.ciphertext, coalesce(s.value_hash, '') as value_hash, coalesce(s.secret_class, 'persistent'), s.created_at, s.updated_at
+		`select s.account_id, s.app_id, a.slug, s.key, s.scope, s.ciphertext, coalesce(s.value_hash, '') as value_hash, coalesce(s.secret_class, 'persistent'), s.created_at, s.updated_at,
+		        coalesce(s.value_changed_at, s.updated_at),
+		        (s.managed_postgres_binding_id is not null or s.managed_credential_ref is not null or s.managed_object_storage_credential_id is not null),
+		        a.status = 'deleted'
 		 from app_secrets s
 		 join apps a on a.id = s.app_id
 		 where s.account_id = $1
@@ -26520,7 +26537,7 @@ func (s *PgStore) ListAppSecretsForAccount(ctx context.Context, accountID string
 	var out []AccountAppSecret
 	for rows.Next() {
 		var r AccountAppSecret
-		if err := rows.Scan(&r.AccountID, &r.AppID, &r.AppSlug, &r.Key, &r.Scope, &r.Ciphertext, &r.ValueHash, &r.SecretClass, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		if err := rows.Scan(&r.AccountID, &r.AppID, &r.AppSlug, &r.Key, &r.Scope, &r.Ciphertext, &r.ValueHash, &r.SecretClass, &r.CreatedAt, &r.UpdatedAt, &r.ValueChangedAt, &r.Managed, &r.AppDeleted); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -29768,6 +29785,9 @@ func (s *PgStore) DeleteAccount(ctx context.Context, id string) error {
 		        (select id from apps where account_id = $1 and (org_id is null or org_id in (select id from orgs where personal_org))))`},
 		{"deployments", `delete from deployments
 		   where app_id in (select id from apps where account_id = $1 and (org_id is null or org_id in (select id from orgs where personal_org)))`},
+		// Cache history has no foreign key to apps, so it outlives a purge for
+		// the cost report; it goes with the account.
+		{"managed_valkey_cache_history", `delete from managed_valkey_cache_history where account_id = $1`},
 		{"apps", `delete from apps where account_id = $1 and (org_id is null or org_id in (select id from orgs where personal_org))`},
 		{"api_keys", `delete from api_keys where account_id = $1`},
 		{"idempotency_keys", `delete from idempotency_keys where account_id = $1`},
@@ -35371,6 +35391,11 @@ func (s *PgStore) ClaimInvocationWithCap(ctx context.Context, id, instanceID str
 		return Invocation{}, fmt.Errorf("state: invocations claim cap begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	// Lock order: app, then org policy, then the quota row (see
+	// lockInvocationClaimAppDB).
+	if err := lockInvocationClaimAppDB(ctx, tx, id); err != nil {
+		return Invocation{}, err
+	}
 	if err := sqlc.New().OrgQueueLockInvocationPolicy(ctx, tx, mustPgUUID(id)); err != nil {
 		return Invocation{}, mapErr(err)
 	}

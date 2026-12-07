@@ -42,9 +42,9 @@ func (s *server) appOperationalSummary(ctx context.Context, acct state.Account, 
 	defer cancel()
 	out := api.AppOperationalSummary{Version: 1, AppID: app.ID, CheckedAt: time.Now().UTC()}
 	var wg sync.WaitGroup
-	var oom api.AppOperationalRecommendation
-	var oomFound bool
-	wg.Add(3)
+	var oom, stateless api.AppOperationalRecommendation
+	var oomFound, statelessFound bool
+	wg.Add(4)
 	go func() {
 		defer wg.Done()
 		out.Monitoring = s.appOperationalMonitoring(ctx, acct, app)
@@ -57,8 +57,16 @@ func (s *server) appOperationalSummary(ctx context.Context, acct state.Account, 
 		defer wg.Done()
 		oom, oomFound = s.appOperationalOOMRecommendation(ctx, app)
 	}()
+	go func() {
+		defer wg.Done()
+		stateless, statelessFound = s.appOperationalStatelessRecommendation(ctx, acct, app)
+	}()
 	wg.Wait()
 	out.Recommendations = appOperationalRecommendations(app.Slug, out)
+	if statelessFound {
+		// Files the app is losing now outrank the monitor's generic advice.
+		out.Recommendations = append([]api.AppOperationalRecommendation{stateless}, out.Recommendations...)
+	}
 	if oomFound {
 		// Ahead of the monitor's generic advice: a kill names the cause.
 		out.Recommendations = append([]api.AppOperationalRecommendation{oom}, out.Recommendations...)

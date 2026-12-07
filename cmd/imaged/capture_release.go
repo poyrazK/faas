@@ -30,6 +30,11 @@ type platformReleases struct {
 	// verificationContracts releases gregale.verify.yaml checks
 	// (ADR-20261122220000).
 	verificationContracts func(platformflags.Subject) bool
+	// upstreamBases releases shared upstream base images
+	// (ADR-20261205152258); upstreamBasesOn reports its kill switch, which
+	// gates the catalog index refresh.
+	upstreamBases   func(platformflags.Subject) bool
+	upstreamBasesOn func() bool
 	// devLayerUploadAsync is dev_layer_upload_async_enabled
 	// (ADR-20261204195146).
 	devLayerUploadAsync *atomic.Bool
@@ -69,6 +74,12 @@ func startPlatformReleases(ctx context.Context, getenv func(string) string, stor
 		},
 		verificationContracts: func(subject platformflags.Subject) bool {
 			return decider.Enabled(verificationContractsCapability, subject)
+		},
+		upstreamBases: func(subject platformflags.Subject) bool {
+			return flags.Enabled(platformflags.UpstreamSharedBases, subject)
+		},
+		upstreamBasesOn: func() bool {
+			return flags.Snapshot().GloballyEnabled(platformflags.UpstreamSharedBases)
 		},
 		devLayerUploadAsync: devLayerUploadAsync,
 	}, nil

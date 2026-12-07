@@ -1570,6 +1570,10 @@ func nodeTelemetryFromProto(in []*scheddpb.InstanceTelemetry) []sched.NodeTeleme
 			v := value.GetValue()
 			item.ResidentBytes = &v
 		}
+		if value := row.GetChargeBytes(); value != nil {
+			v := value.GetValue()
+			item.ChargeBytes = &v
+		}
 		if value := row.GetCpuPct(); value != nil {
 			v := value.GetValue()
 			item.CPUPct = &v

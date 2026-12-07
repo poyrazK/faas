@@ -2,20 +2,23 @@ package main
 
 // `gregale sandbox browser` (ADR-20261128180713): `watch` opens a browser
 // session's live view for a person, and list or delete the account's saved browser
-// profiles.
+// profiles. requests, logs, read and export read its capture
+// (ADR-20261206083500).
 
 import (
 	"context"
 	"flag"
 	"fmt"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
 const (
-	sandboxBrowserUsage         = "usage: gregale sandbox browser <watch|profiles|recordings|proxies|captcha-channels> [args]"
+	sandboxBrowserUsage         = "usage: gregale sandbox browser <watch|requests|logs|read|export|respond|profiles|recordings|proxies|captcha-channels|devices> [args]"
+	sandboxBrowserDevicesUsage  = "usage: gregale sandbox browser devices list"
 	sandboxBrowserLiveUsage     = "usage: gregale sandbox browser watch <sandbox-id> [--control]"
 	sandboxBrowserProfilesUsage = "usage: gregale sandbox browser profiles <list|create|rm> [args] [--org ORG]"
 )
@@ -37,6 +40,18 @@ func cmdSandboxBrowser(args []string) int {
 		return cmdSandboxBrowserProxies(args[1:])
 	case "captcha-channels":
 		return cmdSandboxBrowserCaptchaChannels(args[1:])
+	case "devices":
+		return cmdSandboxBrowserDevices(args[1:])
+	case "requests":
+		return cmdSandboxBrowserLog(args[1:], api.SandboxBrowserActionNetwork)
+	case "logs":
+		return cmdSandboxBrowserLog(args[1:], api.SandboxBrowserActionConsole)
+	case "read":
+		return cmdSandboxBrowserBody(args[1:])
+	case "export":
+		return cmdSandboxBrowserHAR(args[1:])
+	case "respond":
+		return cmdSandboxBrowserRespond(args[1:])
 	}
 	printCommandValidation(os.Stderr, "unknown sandbox browser subcommand %q\n", args[0])
 	return unknownSubcommandChoices(os.Stderr, "sandbox-browser", parent, args[0])
@@ -180,6 +195,27 @@ func cmdSandboxBrowserProfileRm(args []string) int {
 	}
 	if !jsonOutput {
 		PrintOK(osStdout, "Deleted browser profile %s", name)
+	}
+	return 0
+}
+
+// cmdSandboxBrowserDevices lists the device presets a browser session may
+// name with --device (ADR-20261205144118 §2). They ship with the CLI.
+func cmdSandboxBrowserDevices(args []string) int {
+	if len(args) != 1 || args[0] != subList {
+		PrintUsage(os.Stderr, sandboxBrowserDevicesUsage, "sandbox-browser")
+		return 1
+	}
+	if jsonOutput {
+		return jsonOut(writeNDJSON(api.SandboxDevicePresets))
+	}
+	for _, p := range api.SandboxDevicePresets {
+		kind := "desktop"
+		if p.Viewport.Mobile {
+			kind = "mobile"
+		}
+		_, _ = fmt.Fprintf(osStdout, "%-14s %4dx%-4d @%-5s %s\n", p.Name, p.Viewport.Width, p.Viewport.Height,
+			strconv.FormatFloat(p.Viewport.Scale, 'f', -1, 64), kind)
 	}
 	return 0
 }

@@ -210,6 +210,21 @@ func (c *respCommand) readRest(r *bufio.Reader) error {
 	return nil
 }
 
+// readArg reads one more argument, if any remain, keeping it like readRest.
+func (c *respCommand) readArg(r *bufio.Reader) error {
+	if c.rest == 0 {
+		return nil
+	}
+	arg, raw, err := respReadBulk(r, respMaxKeptArgBytes)
+	if err != nil {
+		return err
+	}
+	c.args = append(c.args, arg)
+	c.raw = append(c.raw, raw...)
+	c.rest--
+	return nil
+}
+
 // copyRest streams the remaining arguments to w without keeping them.
 func (c *respCommand) copyRest(r *bufio.Reader, w io.Writer) error {
 	for ; c.rest > 0; c.rest-- {

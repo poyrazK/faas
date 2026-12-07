@@ -81,6 +81,9 @@ promtail_journal_units:
   - faas-internal-pki-metrics.service
   - faas-tenant-egress-firewall.service
   - faas-agent-egress-firewall.service
+  - faas-agentgw-netns.service
+  - faas-agentgw-firewall.service
+  - faas-agentgw-wg.service
   - faas-gateway-obs-firewall.service
   - faas-agentproxyd.service
   - faas-overlay-tailscale.service
