@@ -101,12 +101,12 @@ func readFixtureDraft(path string) (githubdgrpc.CIPullRequest, error) {
 }
 
 type previewProductionWebhookBindings struct {
-	*state.PgStore
+	PgStore *state.PgStore
 	install state.GitHubInstall
 }
 
 func (b previewProductionWebhookBindings) GetAppBinding(ctx context.Context, repo, branch string) (state.GitHubBinding, error) {
-	return b.GithubInstallBindingForRepoBranchInstallation(ctx, repo, branch, b.install.InstallationID)
+	return b.PgStore.GithubInstallBindingForRepoBranchInstallation(ctx, repo, branch, b.install.InstallationID)
 }
 
 func (b previewProductionWebhookBindings) ForAccount(_ context.Context, account string) (state.GitHubInstall, error) {

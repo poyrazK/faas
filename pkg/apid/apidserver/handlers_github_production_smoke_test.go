@@ -14,8 +14,8 @@ import (
 )
 
 type productionSmokeTestStore struct {
-	state.Store
-	status string
+	state.Store // teststorecheck:allow the handler type-asserts the optional production smoke receipt methods
+	status      string
 }
 
 func (s *productionSmokeTestStore) GitHubProductionSmokeStatus(context.Context, state.GitHubProductionSmokeTarget) (string, error) {

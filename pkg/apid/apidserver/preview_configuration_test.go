@@ -23,8 +23,8 @@ import (
 )
 
 type previewRetryFixtureStore struct {
-	*state.MemStore
-	requested []state.PRPreviewSet
+	*state.MemStore // teststorecheck:allow the API and webhook use optional preview readers and retry methods together
+	requested       []state.PRPreviewSet
 }
 
 func (s *previewRetryFixtureStore) RequestPRPreviewConfigurationRetry(ctx context.Context, accountID, _ string, set state.PRPreviewSet) error {
