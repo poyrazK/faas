@@ -7,6 +7,9 @@ import type { ManagedPostgresRecoveryAlertPolicy } from './ManagedPostgresRecove
 import type { ManagedPostgresRecoveryBackup } from './ManagedPostgresRecoveryBackup.js';
 import type { ManagedPostgresRecoverySchedule } from './ManagedPostgresRecoverySchedule.js';
 import type { ManagedPostgresRestoreDrillCheck } from './ManagedPostgresRestoreDrillCheck.js';
+/**
+ * A database recovery verdict with drill evidence, alerts and portable backup status.
+ */
 export type ManagedPostgresRecoveryItem = {
   database_id: string;
   name: string;

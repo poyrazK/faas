@@ -9769,7 +9769,7 @@ type Querier interface {
 	SetManagedPostgresPreviewOwner(ctx context.Context, db DBTX, arg SetManagedPostgresPreviewOwnerParams) (ManagedPostgresDatabase, error)
 	SetManagedPostgresRecoveryAlertPolicy(ctx context.Context, db DBTX, arg SetManagedPostgresRecoveryAlertPolicyParams) error
 	SetManagedPostgresRecoveryRegion(ctx context.Context, db DBTX, arg SetManagedPostgresRecoveryRegionParams) (int64, error)
-	SetManagedPostgresRestoreDrillSchedule(ctx context.Context, db DBTX, arg SetManagedPostgresRestoreDrillScheduleParams) error
+	SetManagedPostgresRestoreDrillSchedule(ctx context.Context, db DBTX, arg SetManagedPostgresRestoreDrillScheduleParams) (bool, error)
 	// Customer-chosen scale-to-zero suspend timeouts (gregale postgres
 	// suspend-timeout). No row is the platform default. apid checks the caller owns
 	// the database before writing.

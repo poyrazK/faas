@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { PostgresMigrationWriterCase } from './PostgresMigrationWriterCase.js';
+/**
+ * Evidence that the reviewed migration is compatible with the configured writer cases.
+ */
 export type PostgresMigrationWriterCompatibility = {
   status: 'not_configured' | 'pending' | 'blocked' | 'passed' | 'failed' | 'incomplete';
   code: string;

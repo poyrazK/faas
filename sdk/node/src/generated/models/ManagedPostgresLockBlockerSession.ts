@@ -32,7 +32,7 @@ export type ManagedPostgresLockBlockerSession = {
    */
   wait_event?: string;
   /**
-   * Start time of the PostgreSQL client backend.
+   * The blocker session's original backend start time.
    */
   backend_start?: string;
 };

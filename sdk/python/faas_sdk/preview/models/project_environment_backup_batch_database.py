@@ -26,6 +26,8 @@ T = TypeVar("T", bound="ProjectEnvironmentBackupBatchDatabase")
 
 @_attrs_define
 class ProjectEnvironmentBackupBatchDatabase:
+    """One reviewed database target and the bindings that associate it with the environment."""
+
     database_id: UUID
     action: ProjectEnvironmentBackupBatchDatabaseAction
     code: str
@@ -34,8 +36,11 @@ class ProjectEnvironmentBackupBatchDatabase:
     fresh_until: datetime.datetime | Unset = UNSET
     """Expiry of the current evidence for a selected at-risk refresh."""
     plan: ManagedPostgresBackupRefreshPlan | Unset = UNSET
+    """A review of the schedule and destination that an on-demand backup would use."""
     refresh: ProjectEnvironmentBackupRefreshStatus | Unset = UNSET
+    """The environment's latest refresh status for a dependent PostgreSQL database."""
     follow_up: ProjectEnvironmentBackupFollowUp | Unset = UNSET
+    """A follow-up command or tool grounded in the reviewed backup results."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

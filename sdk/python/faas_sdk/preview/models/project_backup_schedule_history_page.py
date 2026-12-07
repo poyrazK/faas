@@ -18,6 +18,8 @@ T = TypeVar("T", bound="ProjectBackupScheduleHistoryPage")
 
 @_attrs_define
 class ProjectBackupScheduleHistoryPage:
+    """A page of reviewed backup schedule changes with first-run evidence."""
+
     project: str
     project_id: UUID
     items: list[ProjectBackupScheduleHistoryItem]

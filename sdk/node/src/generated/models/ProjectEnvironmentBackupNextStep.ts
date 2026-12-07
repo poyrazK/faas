@@ -5,6 +5,9 @@
 import type { ManagedPostgresRecoveryAction } from './ManagedPostgresRecoveryAction.js';
 import type { ProjectEnvironmentBackupFollowUp } from './ProjectEnvironmentBackupFollowUp.js';
 import type { ProjectPromotionRecoveryBinding } from './ProjectPromotionRecoveryBinding.js';
+/**
+ * A read-only follow-up for an environment backup finding.
+ */
 export type ProjectEnvironmentBackupNextStep = {
   kind: 'wait_for_automatic_verification' | 'wait_for_verification' | 'wait_for_cleanup' | 'verify_current_archive' | 'refresh_delivery' | 'inspect_verification_failure' | 'inspect_delivery' | 'inspect_backup_evidence';
   reason_code: string;

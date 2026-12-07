@@ -26,12 +26,15 @@ T = TypeVar("T", bound="ProjectEnvironmentBackupAlert")
 
 @_attrs_define
 class ProjectEnvironmentBackupAlert:
+    """The current policy or timing concern for an environment's portable backups."""
+
     status: ProjectEnvironmentBackupAlertStatus
     code: ProjectEnvironmentBackupAlertCode
     policy_revision: int
     warn_before_seconds: int
     databases: list[ProjectEnvironmentBackupAlertDatabase]
     follow_up: ProjectEnvironmentBackupFollowUp | Unset = UNSET
+    """A follow-up command or tool grounded in the reviewed backup results."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

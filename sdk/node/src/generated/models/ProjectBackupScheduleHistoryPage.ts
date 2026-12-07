@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ProjectBackupScheduleHistoryItem } from './ProjectBackupScheduleHistoryItem.js';
+/**
+ * A page of reviewed backup schedule changes with first-run evidence.
+ */
 export type ProjectBackupScheduleHistoryPage = {
   project: string;
   project_id: string;

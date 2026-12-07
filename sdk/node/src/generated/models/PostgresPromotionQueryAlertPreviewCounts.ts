@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Counts of matching, non-matching and inconclusive comparisons in the alert preview.
+ */
 export type PostgresPromotionQueryAlertPreviewCounts = {
   evaluated: number;
   comparable: number;

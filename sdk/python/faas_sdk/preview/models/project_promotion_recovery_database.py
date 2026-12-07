@@ -25,6 +25,8 @@ T = TypeVar("T", bound="ProjectPromotionRecoveryDatabase")
 
 @_attrs_define
 class ProjectPromotionRecoveryDatabase:
+    """The recovery evidence available for a database used by the promotion."""
+
     database_id: UUID
     name: str
     status: ProjectPromotionRecoveryDatabaseStatus

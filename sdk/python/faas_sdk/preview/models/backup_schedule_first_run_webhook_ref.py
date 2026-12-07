@@ -14,7 +14,7 @@ class BackupScheduleFirstRunWebhookRef:
     """An existing enabled app webhook in the reviewed project subscribed to the requested first-run event."""
 
     app: str
-    """Destination app slug."""
+    """Slug of the application that owns the selected webhook receiver."""
     webhook_id: str
     """Webhook UUID. Requests accept compact and hyphenated forms, and the receipt uses the hyphenated form."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

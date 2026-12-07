@@ -6,6 +6,9 @@ import type { PostgresPromotionTimelineEvent } from './PostgresPromotionTimeline
 import type { PostgresPromotionTimelineSnapshot } from './PostgresPromotionTimelineSnapshot.js';
 import type { PostgresPromotionTimelineSources } from './PostgresPromotionTimelineSources.js';
 import type { PostgresPromotionTimelineWindow } from './PostgresPromotionTimelineWindow.js';
+/**
+ * A promotion's PostgreSQL observations, release identity and follow-up actions.
+ */
 export type PostgresPromotionTimeline = {
   promotion_id: string;
   project_id: string;

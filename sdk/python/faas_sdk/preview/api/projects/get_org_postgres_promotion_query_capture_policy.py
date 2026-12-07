@@ -96,9 +96,10 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     check: bool | Unset = UNSET,
 ) -> Response[PostgresPromotionQueryCapturePolicy | Problem]:
-    """Read the selected PostgreSQL promotion capture binding and optional readiness.
+    """Read the selected PostgreSQL promotion capture binding and optional readiness (organization scope).
 
-     Requires project environment and account-wide PostgreSQL read access.
+     Requires project environment and account-wide PostgreSQL read access (organization postgres query
+    capture read).
 
     Args:
         organization (str):
@@ -136,9 +137,10 @@ def sync(
     client: AuthenticatedClient | Client,
     check: bool | Unset = UNSET,
 ) -> PostgresPromotionQueryCapturePolicy | Problem | None:
-    """Read the selected PostgreSQL promotion capture binding and optional readiness.
+    """Read the selected PostgreSQL promotion capture binding and optional readiness (organization scope).
 
-     Requires project environment and account-wide PostgreSQL read access.
+     Requires project environment and account-wide PostgreSQL read access (organization postgres query
+    capture read).
 
     Args:
         organization (str):
@@ -171,9 +173,10 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     check: bool | Unset = UNSET,
 ) -> Response[PostgresPromotionQueryCapturePolicy | Problem]:
-    """Read the selected PostgreSQL promotion capture binding and optional readiness.
+    """Read the selected PostgreSQL promotion capture binding and optional readiness (organization scope).
 
-     Requires project environment and account-wide PostgreSQL read access.
+     Requires project environment and account-wide PostgreSQL read access (organization postgres query
+    capture read).
 
     Args:
         organization (str):
@@ -209,9 +212,10 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     check: bool | Unset = UNSET,
 ) -> PostgresPromotionQueryCapturePolicy | Problem | None:
-    """Read the selected PostgreSQL promotion capture binding and optional readiness.
+    """Read the selected PostgreSQL promotion capture binding and optional readiness (organization scope).
 
-     Requires project environment and account-wide PostgreSQL read access.
+     Requires project environment and account-wide PostgreSQL read access (organization postgres query
+    capture read).
 
     Args:
         organization (str):

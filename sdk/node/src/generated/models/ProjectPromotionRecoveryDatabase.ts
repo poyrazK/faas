@@ -5,6 +5,9 @@
 import type { ManagedPostgresBackupCheck } from './ManagedPostgresBackupCheck.js';
 import type { ManagedPostgresRecoveryAction } from './ManagedPostgresRecoveryAction.js';
 import type { ProjectPromotionRecoveryBinding } from './ProjectPromotionRecoveryBinding.js';
+/**
+ * The recovery evidence available for a database used by the promotion.
+ */
 export type ProjectPromotionRecoveryDatabase = {
   database_id: string;
   name: string;

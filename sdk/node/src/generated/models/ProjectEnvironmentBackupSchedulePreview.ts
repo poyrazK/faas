@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { ProjectEnvironmentBackupCompletionForecast } from './ProjectEnvironmentBackupCompletionForecast.js';
 import type { ProjectEnvironmentBackupWorkload } from './ProjectEnvironmentBackupWorkload.js';
+/**
+ * The completion estimate for a proposed backup start in one environment.
+ */
 export type ProjectEnvironmentBackupSchedulePreview = {
   project: string;
   project_id: string;

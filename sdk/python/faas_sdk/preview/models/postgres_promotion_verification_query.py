@@ -15,9 +15,13 @@ T = TypeVar("T", bound="PostgresPromotionVerificationQuery")
 
 @_attrs_define
 class PostgresPromotionVerificationQuery:
+    """A changed query fingerprint that contributed to the promotion verification."""
+
     query_id: str
     before: PostgresQueryComparisonMetrics
+    """The call count and execution metrics observed for a query in a comparison window."""
     after: PostgresQueryComparisonMetrics
+    """The call count and execution metrics observed for a query in a comparison window."""
     latency_increase_percent: float
     added_execution_ms_per_minute: float
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

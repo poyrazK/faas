@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { PostgresPromotionCaptureReadiness } from './PostgresPromotionCaptureReadiness.js';
 import type { PostgresPromotionQueryAlertPolicy } from './PostgresPromotionQueryAlertPolicy.js';
+/**
+ * The selected binding for post-promotion query sampling and any saved alert settings.
+ */
 export type PostgresPromotionQueryCapturePolicy = {
   environment_id: string;
   binding_id?: string;

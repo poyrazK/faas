@@ -25,7 +25,11 @@ JOIN native_postgres_backup_schedule_changes c ON c.id = n.plan_id
 JOIN projects p ON p.id = c.project_id AND p.org_id::text = c.org_id
 JOIN orgs o ON o.id = p.org_id
 JOIN accounts a ON a.id = CASE WHEN o.personal_org THEN o.personal_owner_account_id ELSE (
-    SELECT m.account_id FROM org_memberships m WHERE m.org_id = o.id AND m.role = 'owner' AND m.removed_at IS NULL
+    SELECT m.account_id FROM org_memberships m JOIN accounts eligible ON eligible.id = m.account_id
+    WHERE m.org_id = o.id AND m.role = 'owner' AND m.removed_at IS NULL
+      AND eligible.status IN ('active','past_due') AND eligible.deletion_requested_at IS NULL
+      AND eligible.email_verified_at IS NOT NULL
+    ORDER BY m.joined_at, m.account_id LIMIT 1
 ) END
 WHERE n.plan_id = sqlc.arg(plan_id) AND n.lease_token = sqlc.arg(lease)
   AND n.email_status = 'queued' AND c.receipt IS NOT NULL

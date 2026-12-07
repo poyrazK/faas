@@ -27,6 +27,8 @@ T = TypeVar("T", bound="BackupScheduleRecoveryReceipt")
 
 @_attrs_define
 class BackupScheduleRecoveryReceipt:
+    """The linked recovery refresh and optional webhook delivery evidence."""
+
     status: BackupScheduleRecoveryReceiptStatus
     operation_id: UUID | Unset = UNSET
     refresh_state: BackupScheduleRecoveryReceiptRefreshState | Unset = UNSET

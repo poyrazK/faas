@@ -18,9 +18,12 @@ T = TypeVar("T", bound="ProjectEnvironmentBackupBatchItem")
 
 @_attrs_define
 class ProjectEnvironmentBackupBatchItem:
+    """The current operation or satisfying verification for one database in the batch."""
+
     database_id: UUID
     operation_id: UUID
     refresh: ProjectEnvironmentBackupRefreshStatus | Unset = UNSET
+    """The environment's latest refresh status for a dependent PostgreSQL database."""
     satisfied_by_verification_id: UUID | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

@@ -3,7 +3,11 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { PostgresObservationWindow } from './PostgresObservationWindow.js';
+import type { PostgresPromotionQueryCaptureMetadata } from './PostgresPromotionQueryCaptureMetadata.js';
 import type { PostgresQueryComparison } from './PostgresQueryComparison.js';
+/**
+ * The observed query change between the preceding and promoted releases.
+ */
 export type PostgresPromotionQueryImpact = {
   scope: 'database_wide';
   promotion_id?: string;
@@ -16,5 +20,10 @@ export type PostgresPromotionQueryImpact = {
   before?: PostgresObservationWindow;
   after?: PostgresObservationWindow;
   comparison?: PostgresQueryComparison;
+  /**
+   * Earliest time to check for more comparison evidence.
+   */
+  retry_at?: string;
+  capture?: PostgresPromotionQueryCaptureMetadata;
 };
 

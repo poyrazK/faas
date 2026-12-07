@@ -25,10 +25,13 @@ T = TypeVar("T", bound="PostgresPromotionCaptureReadinessCheck")
 
 @_attrs_define
 class PostgresPromotionCaptureReadinessCheck:
+    """A prerequisite and its observed readiness for PostgreSQL query capture."""
+
     name: PostgresPromotionCaptureReadinessCheckName
     status: PostgresPromotionCaptureReadinessCheckStatus
     code: str
     next_action: PostgresPromotionCaptureNextAction | Unset = UNSET
+    """A suggested check or configuration step associated with capture readiness."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

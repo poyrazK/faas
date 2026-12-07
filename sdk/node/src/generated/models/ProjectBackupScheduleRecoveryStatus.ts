@@ -7,6 +7,9 @@ import type { BackupSchedulePromotionRecheck } from './BackupSchedulePromotionRe
 import type { BackupScheduleRecoveryReceipt } from './BackupScheduleRecoveryReceipt.js';
 import type { ProjectBackupScheduleHistoryCheck } from './ProjectBackupScheduleHistoryCheck.js';
 import type { ProjectBackupScheduleHistoryEnvironment } from './ProjectBackupScheduleHistoryEnvironment.js';
+/**
+ * The tracked recovery attempt and a fresh check of its promotion evidence.
+ */
 export type ProjectBackupScheduleRecoveryStatus = {
   plan_id: string;
   project: string;
@@ -17,7 +20,7 @@ export type ProjectBackupScheduleRecoveryStatus = {
   reviewed_environment_ids?: Array<string>;
   environments: Array<ProjectBackupScheduleHistoryEnvironment>;
   /**
-   * Schedule revision pinned by the reviewed first run.
+   * Backup schedule revision recorded in this recovery status.
    */
   schedule_revision?: string;
   first_run_status: string;

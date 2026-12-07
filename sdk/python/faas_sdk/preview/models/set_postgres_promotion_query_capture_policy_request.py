@@ -17,9 +17,12 @@ T = TypeVar("T", bound="SetPostgresPromotionQueryCapturePolicyRequest")
 
 @_attrs_define
 class SetPostgresPromotionQueryCapturePolicyRequest:
+    """Choose which bound database to sample after promotion and configure its alert."""
+
     binding_id: str
     """A ready binding UUID, or an empty string to disable future capture."""
     regression_alert: SetPostgresPromotionQueryAlertRequest | Unset = UNSET
+    """Select a regression receiver and the thresholds that qualify a query alert."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

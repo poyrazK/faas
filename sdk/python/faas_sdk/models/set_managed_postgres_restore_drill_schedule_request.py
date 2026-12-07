@@ -13,6 +13,8 @@ T = TypeVar("T", bound="SetManagedPostgresRestoreDrillScheduleRequest")
 
 @_attrs_define
 class SetManagedPostgresRestoreDrillScheduleRequest:
+    """The requested restore drill cadence and optional table to check on each copy."""
+
     every_seconds: int
     """Fixed cadence in seconds. The first slot is due one cadence after enabling or changing the schedule."""
     expect_table: str | Unset = UNSET

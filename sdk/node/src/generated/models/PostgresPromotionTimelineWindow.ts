@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The bounds and observation coverage for a promotion timeline interval.
+ */
 export type PostgresPromotionTimelineWindow = {
   start: string;
   end: string;

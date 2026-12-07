@@ -13,6 +13,8 @@ T = TypeVar("T", bound="ProjectEnvironmentBackupBatchPlanArgs")
 
 @_attrs_define
 class ProjectEnvironmentBackupBatchPlanArgs:
+    """The project and environment inputs used to inspect backup freshness."""
+
     project: str
     environment: str
     include_at_risk: bool | Unset = UNSET

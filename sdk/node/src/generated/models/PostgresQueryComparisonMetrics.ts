@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The call count and execution metrics observed for a query in a comparison window.
+ */
 export type PostgresQueryComparisonMetrics = {
   calls: number;
   calls_per_minute: number;

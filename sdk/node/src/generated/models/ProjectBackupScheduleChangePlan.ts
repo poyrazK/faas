@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ProjectBackupScheduleImpact } from './ProjectBackupScheduleImpact.js';
+/**
+ * A saved proposal with its digest, current schedule and projected impact.
+ */
 export type ProjectBackupScheduleChangePlan = {
   id: string;
   expires_at: string;

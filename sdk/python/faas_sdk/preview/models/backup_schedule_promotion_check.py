@@ -12,6 +12,8 @@ T = TypeVar("T", bound="BackupSchedulePromotionCheck")
 
 @_attrs_define
 class BackupSchedulePromotionCheck:
+    """A fresh backup-policy check linked to a reviewed schedule's first-run result."""
+
     environment: str
     environment_id: UUID
     api_path: str

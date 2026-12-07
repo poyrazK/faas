@@ -28,11 +28,14 @@ func (s *PostgresStore) getRestoreDrillSchedule(ctx context.Context, source Data
 }
 
 func (s *PostgresStore) setRestoreDrillSchedule(ctx context.Context, schedule restoreDrillSchedule) error {
-	err := sqlc.New().SetManagedPostgresRestoreDrillSchedule(ctx, s.catalog, sqlc.SetManagedPostgresRestoreDrillScheduleParams{
+	admitted, err := sqlc.New().SetManagedPostgresRestoreDrillSchedule(ctx, s.catalog, sqlc.SetManagedPostgresRestoreDrillScheduleParams{
 		SourceDatabaseID: databaseNullableUUID(schedule.sourceID), AccountID: databaseNullableUUID(schedule.account), OrgID: databaseNullableUUID(schedule.org),
 		PolicySubjectID: databaseNullableUUID(schedule.subject), ScheduleID: databaseNullableUUID(schedule.id), EverySeconds: int32(schedule.everySeconds),
 		ExpectTable: schedule.expectTable, NextDueAt: databaseNullableTime(schedule.nextDue),
 	})
+	if err == nil && !admitted {
+		return ErrNotReady
+	}
 	return mapPostgresError(err)
 }
 

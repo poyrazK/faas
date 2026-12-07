@@ -1953,6 +1953,7 @@ export type { ManagedPostgresRecoveryAlert } from './ManagedPostgresRecoveryAler
 export type { ManagedPostgresRecoveryAlertPolicy } from './ManagedPostgresRecoveryAlertPolicy.js';
 export type { ManagedPostgresRecoveryAlerts } from './ManagedPostgresRecoveryAlerts.js';
 export type { ManagedPostgresRecoveryBackup } from './ManagedPostgresRecoveryBackup.js';
+export type { ManagedPostgresRecoveryBrief } from './ManagedPostgresRecoveryBrief.js';
 export type { ManagedPostgresRecoveryItem } from './ManagedPostgresRecoveryItem.js';
 export type { ManagedPostgresRecoveryReport } from './ManagedPostgresRecoveryReport.js';
 export type { ManagedPostgresRecoverySchedule } from './ManagedPostgresRecoverySchedule.js';
@@ -3018,9 +3019,16 @@ export type { PlatformTenantUsageBucketResponse } from './PlatformTenantUsageBuc
 export type { PlatformTenantUsageResponse } from './PlatformTenantUsageResponse.js';
 export type { PlatformTenantWebhookListResponse } from './PlatformTenantWebhookListResponse.js';
 export type { PlatformTenantWebhookResponse } from './PlatformTenantWebhookResponse.js';
+export type { PostgresBackupRefreshBatchID } from './PostgresBackupRefreshBatchID.js';
+export type { PostgresBackupRefreshOperationID } from './PostgresBackupRefreshOperationID.js';
+export type { PostgresBackupSchedulePlanID } from './PostgresBackupSchedulePlanID.js';
+export type { PostgresBackupVerificationRunID } from './PostgresBackupVerificationRunID.js';
 export type { PostgresChangeFeed } from './PostgresChangeFeed.js';
 export type { PostgresChangesPendingInstall } from './PostgresChangesPendingInstall.js';
 export type { PostgresChangesResponse } from './PostgresChangesResponse.js';
+export type { PostgresEvidenceEnvironment } from './PostgresEvidenceEnvironment.js';
+export type { PostgresEvidenceProjectSlug } from './PostgresEvidenceProjectSlug.js';
+export type { PostgresEvidencePromotionID } from './PostgresEvidencePromotionID.js';
 export type { PostgresMigrationLockProbe } from './PostgresMigrationLockProbe.js';
 export type { PostgresMigrationLockRisk } from './PostgresMigrationLockRisk.js';
 export type { PostgresMigrationPullRequest } from './PostgresMigrationPullRequest.js';
@@ -3052,6 +3060,7 @@ export type { PostgresPromotionQueryAlertPreviewCounts } from './PostgresPromoti
 export type { PostgresPromotionQueryAlertPreviewItem } from './PostgresPromotionQueryAlertPreviewItem.js';
 export type { PostgresPromotionQueryAlertThresholds } from './PostgresPromotionQueryAlertThresholds.js';
 export type { PostgresPromotionQueryCapture } from './PostgresPromotionQueryCapture.js';
+export type { PostgresPromotionQueryCaptureMetadata } from './PostgresPromotionQueryCaptureMetadata.js';
 export type { PostgresPromotionQueryCapturePolicy } from './PostgresPromotionQueryCapturePolicy.js';
 export type { PostgresPromotionQueryImpact } from './PostgresPromotionQueryImpact.js';
 export type { PostgresPromotionQueryIncidentArguments } from './PostgresPromotionQueryIncidentArguments.js';

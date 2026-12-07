@@ -26,6 +26,8 @@ T = TypeVar("T", bound="PostgresPromotionTimeline")
 
 @_attrs_define
 class PostgresPromotionTimeline:
+    """A promotion's PostgreSQL observations, release identity and follow-up actions."""
+
     promotion_id: UUID
     project_id: UUID
     project: str
@@ -35,13 +37,17 @@ class PostgresPromotionTimeline:
     scope: PostgresPromotionTimelineScope
     checked_at: datetime.datetime
     sources: PostgresPromotionTimelineSources
+    """The query and error evidence sources available for a promotion timeline."""
     events: list[PostgresPromotionTimelineEvent]
     database_id: UUID | Unset = UNSET
     previous_release_id: UUID | Unset = UNSET
     target_release_id: UUID | Unset = UNSET
     before: PostgresPromotionTimelineWindow | Unset = UNSET
+    """The bounds and observation coverage for a promotion timeline interval."""
     after: PostgresPromotionTimelineWindow | Unset = UNSET
+    """The bounds and observation coverage for a promotion timeline interval."""
     snapshot: PostgresPromotionTimelineSnapshot | Unset = UNSET
+    """The saved observation timestamp and result used by release verification."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

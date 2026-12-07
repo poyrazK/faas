@@ -12,6 +12,8 @@ T = TypeVar("T", bound="PostgresPromotionQueryAlertPolicy")
 
 @_attrs_define
 class PostgresPromotionQueryAlertPolicy:
+    """The retained receiver and regression thresholds for PostgreSQL promotion alerts."""
+
     webhook_id: UUID
     min_latency_increase_percent: int
     min_added_execution_ms_per_minute: int

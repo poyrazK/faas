@@ -14,6 +14,8 @@ T = TypeVar("T", bound="PostgresPromotionTimelineWindow")
 
 @_attrs_define
 class PostgresPromotionTimelineWindow:
+    """The bounds and observation coverage for a promotion timeline interval."""
+
     start: datetime.datetime
     end: datetime.datetime
     coverage_percent: float | Unset = UNSET

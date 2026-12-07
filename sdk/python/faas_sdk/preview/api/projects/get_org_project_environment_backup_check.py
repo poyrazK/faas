@@ -116,9 +116,10 @@ def sync_detailed(
     database_id: UUID | Unset = UNSET,
     refresh_id: UUID | Unset = UNSET,
 ) -> Response[Problem | ProjectEnvironmentBackupCheckResponse]:
-    """Check portable PostgreSQL backups for a destination environment.
+    """Check portable PostgreSQL backups for a destination environment (organization scope).
 
-     Read-only verdict using the destination's bound workloads and the
+     This operation applies to the selected organization.
+    Read-only verdict using the destination's bound workloads and the
     same latest-delivery freshness rules as promotion admission. Requires
     project environment read access, PostgreSQL read access, and native
     PostgreSQL operations preview. No source environment is required.
@@ -165,9 +166,10 @@ def sync(
     database_id: UUID | Unset = UNSET,
     refresh_id: UUID | Unset = UNSET,
 ) -> Problem | ProjectEnvironmentBackupCheckResponse | None:
-    """Check portable PostgreSQL backups for a destination environment.
+    """Check portable PostgreSQL backups for a destination environment (organization scope).
 
-     Read-only verdict using the destination's bound workloads and the
+     This operation applies to the selected organization.
+    Read-only verdict using the destination's bound workloads and the
     same latest-delivery freshness rules as promotion admission. Requires
     project environment read access, PostgreSQL read access, and native
     PostgreSQL operations preview. No source environment is required.
@@ -209,9 +211,10 @@ async def asyncio_detailed(
     database_id: UUID | Unset = UNSET,
     refresh_id: UUID | Unset = UNSET,
 ) -> Response[Problem | ProjectEnvironmentBackupCheckResponse]:
-    """Check portable PostgreSQL backups for a destination environment.
+    """Check portable PostgreSQL backups for a destination environment (organization scope).
 
-     Read-only verdict using the destination's bound workloads and the
+     This operation applies to the selected organization.
+    Read-only verdict using the destination's bound workloads and the
     same latest-delivery freshness rules as promotion admission. Requires
     project environment read access, PostgreSQL read access, and native
     PostgreSQL operations preview. No source environment is required.
@@ -256,9 +259,10 @@ async def asyncio(
     database_id: UUID | Unset = UNSET,
     refresh_id: UUID | Unset = UNSET,
 ) -> Problem | ProjectEnvironmentBackupCheckResponse | None:
-    """Check portable PostgreSQL backups for a destination environment.
+    """Check portable PostgreSQL backups for a destination environment (organization scope).
 
-     Read-only verdict using the destination's bound workloads and the
+     This operation applies to the selected organization.
+    Read-only verdict using the destination's bound workloads and the
     same latest-delivery freshness rules as promotion admission. Requires
     project environment read access, PostgreSQL read access, and native
     PostgreSQL operations preview. No source environment is required.

@@ -819,6 +819,7 @@ export type { ManagedPostgresRecoveryAlert } from './ManagedPostgresRecoveryAler
 export type { ManagedPostgresRecoveryAlertPolicy } from './ManagedPostgresRecoveryAlertPolicy.js';
 export type { ManagedPostgresRecoveryAlerts } from './ManagedPostgresRecoveryAlerts.js';
 export type { ManagedPostgresRecoveryBackup } from './ManagedPostgresRecoveryBackup.js';
+export type { ManagedPostgresRecoveryBrief } from './ManagedPostgresRecoveryBrief.js';
 export type { ManagedPostgresRecoveryItem } from './ManagedPostgresRecoveryItem.js';
 export type { ManagedPostgresRecoveryReport } from './ManagedPostgresRecoveryReport.js';
 export type { ManagedPostgresRecoverySchedule } from './ManagedPostgresRecoverySchedule.js';

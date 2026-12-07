@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ProjectEnvironmentBackupBatchPlanArgs } from './ProjectEnvironmentBackupBatchPlanArgs.js';
+/**
+ * A command or MCP call for investigating an environment backup alert.
+ */
 export type ProjectEnvironmentBackupAlertAction = {
   code: 'check_environment_backups' | 'plan_at_risk_backup_refresh_batch';
   command_args: Array<string>;

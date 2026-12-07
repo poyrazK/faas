@@ -310,6 +310,20 @@ See [Authentication](auth.md), [Errors](errors.md).
 
 ## B
 
+### `backup_policy_disabled`
+
+HTTP 409 Conflict · Backup policy disabled
+
+See [Environment promotion](environment-promotion.md).
+
+### `backup_schedule_first_run_wait_timeout`
+
+HTTP 408 Request Timeout · PostgreSQL backup wait timed out
+
+Run the same check again to read the latest status or resume waiting.
+
+See [Environment promotion](environment-promotion.md).
+
 ### `bad_gateway`
 
 HTTP 503 Service Unavailable · App connection failed; Cache check unavailable; Edge rule compile error
@@ -541,6 +555,10 @@ See [Plans and pricing](plans.md), [Edge rules](edge-rules.md).
 ### `capacity_unavailable`
 
 HTTP status varies by operation · Many operations send this code; the response's `title` and `detail` name the failure.
+
+### `capture_binding_required`
+
+HTTP 409 Conflict · No PostgreSQL capture binding selected
 
 ### `challenge_required`
 
@@ -1210,6 +1228,10 @@ HTTP 422 Unprocessable Entity · Strict compute activation unavailable; Job comp
 
 HTTP 503 Service Unavailable · Compute admission unavailable
 
+### `first_run_webhook_unavailable`
+
+HTTP 409 Conflict · First-run webhook unavailable
+
 ### `forged`
 
 HTTP 403 Forbidden · GitHub installation could not be verified
@@ -1623,6 +1645,14 @@ See [Plans and pricing](plans.md#what-each-limit-means).
 HTTP 422 Unprocessable Entity · Invalid recover_rollout action
 
 See [Progressive rollouts](rollouts.md#why-a-rollout-advanced-waits-or-stopped).
+
+### `invalid_recovery_ci_check_arguments`
+
+HTTP 400 Bad Request · Could not check the recovery handoff
+
+### `invalid_recovery_ci_check_wait`
+
+HTTP 400 Bad Request · Could not check the recovery handoff
 
 ### `invalid_ref`
 
@@ -2920,6 +2950,12 @@ HTTP 413 Request Entity Too Large · Invocation payload too large
 
 See [Event-driven workloads](event-driven.md).
 
+### `plan_stale`
+
+HTTP 409 Conflict · Backup schedule review required
+
+See [Environment promotion](environment-promotion.md).
+
 ### `plan_static_egress_ip_not_allowed`
 
 HTTP 402 Payment Required · Plan does not unlock static egress IP
@@ -3008,6 +3044,30 @@ HTTP 503 Service Unavailable · Releases are paused
 
 See [Release approvals, freezes and schedules](release-controls.md).
 
+### `postgres_backup_batch_no_work`
+
+HTTP 409 Conflict · No backup refresh is eligible
+
+### `postgres_backup_delivery_unpinned`
+
+HTTP 409 Conflict · Delivery record needs a manifest checksum
+
+### `postgres_backup_not_delivered`
+
+HTTP 409 Conflict · No portable backup has been delivered
+
+### `postgres_backup_refresh_busy`
+
+HTTP 409 Conflict · Backup refresh busy
+
+### `postgres_backup_refresh_plan_changed`
+
+HTTP 409 Conflict · Backup refresh plan changed
+
+### `postgres_backup_verification_busy`
+
+HTTP 409 Conflict · PostgreSQL backup verification is busy
+
 ### `postgres_bypass_rls_conflict`
 
 HTTP 409 Conflict · BYPASSRLS conflicts with Data API or Auth
@@ -3053,6 +3113,10 @@ The statement runs read-only as a login that can read the public schema, for at 
 ### `postgres_query_unsupported`
 
 HTTP 501 Not Implemented · Queries unsupported
+
+### `postgres_schema_catalog_limit_exceeded`
+
+The response's `title` and `detail` describe the failure.
 
 ### `pr_preview_resource_unsupported`
 
@@ -3336,6 +3400,38 @@ HTTP 409 Conflict · Project submission already registered
 
 HTTP 409 Conflict · Project submission intent changed
 
+### `promotion_backup_evidence_unavailable`
+
+HTTP 503 Service Unavailable · Promotion backup evidence unavailable
+
+### `promotion_backup_policy_changed`
+
+HTTP 409 Conflict · Promotion backup policy changed
+
+### `promotion_backup_required`
+
+HTTP 409 Conflict · Promotion requires a fresh verified backup
+
+### `promotion_postgres_schema_needs_review`
+
+The response's `title` and `detail` describe the failure.
+
+### `promotion_postgres_schema_unavailable`
+
+The response's `title` and `detail` describe the failure.
+
+### `promotion_postgres_writer_access_required`
+
+HTTP 403 Forbidden · Writer evidence unavailable
+
+### `promotion_postgres_writer_needs_review`
+
+The response's `title` and `detail` describe the failure.
+
+### `promotion_postgres_writer_unavailable`
+
+The response's `title` and `detail` describe the failure.
+
 ### `promotion_rolled_back`
 
 The response's `title` and `detail` describe the failure.
@@ -3444,6 +3540,32 @@ HTTP 403 Forbidden · Sign in again
 
 See [Authentication](auth.md), [Account and organization management](account.md).
 
+### `recovery_already_started`
+
+HTTP 409 Conflict · Backup schedule recovery already started
+
+See [Environment promotion](environment-promotion.md).
+
+### `recovery_ci_dispatch_receipt_write_failed`
+
+HTTP 409 Conflict · PostgreSQL recovery CI dispatch
+
+### `recovery_ci_report_unavailable`
+
+HTTP 503 Service Unavailable · PostgreSQL recovery CI report
+
+### `recovery_ci_run_pending`
+
+HTTP 409 Conflict · PostgreSQL recovery CI report
+
+### `recovery_webhook_changed`
+
+HTTP 409 Conflict · Recovery webhook changed
+
+### `recovery_webhook_unavailable`
+
+HTTP 409 Conflict · Recovery webhook unavailable
+
 ### `redis_binding_env_exists`
 
 HTTP 409 Conflict · Variable already set
@@ -3489,6 +3611,10 @@ See [Registry credentials](registry-credentials.md).
 ### `regression_changed`
 
 HTTP 409 Conflict · Regression changed
+
+### `regression_webhook_unavailable`
+
+HTTP 409 Conflict · Promotion regression webhook unavailable
 
 ### `release_approval_canary_required`
 
@@ -3712,6 +3838,10 @@ See [Account and organization management](account.md#profile-sign-in-and-session
 
 HTTP 413 Request Entity Too Large · Response exceeded plan cap
 
+### `restore_drill_schedule_requires_regular_credential`
+
+HTTP 403 Forbidden · A regular credential is required
+
 ### `retry_batch_handler_unavailable`
 
 HTTP 409 Conflict · Handler retry unavailable
@@ -3719,6 +3849,12 @@ HTTP 409 Conflict · Handler retry unavailable
 ### `retry_batch_key_conflict`
 
 HTTP 409 Conflict · Retry batch key already used
+
+### `reviewed_environment_changed`
+
+HTTP 409 Conflict · Reviewed environment changed
+
+See [Environment promotion](environment-promotion.md).
 
 ### `rollback_attempt_accepted`
 
@@ -3856,6 +3992,28 @@ See [Scaling policy](scaling-policy.md).
 
 HTTP 503 Service Unavailable · Many operations send this code; the response's `title` and `detail` name the failure.
 
+### `schedule_busy`
+
+HTTP 409 Conflict · Backup schedule review required
+
+See [Environment promotion](environment-promotion.md).
+
+### `schedule_headroom_insufficient`
+
+HTTP 409 Conflict · Backup schedule review required
+
+### `schedule_notification_not_requested`
+
+HTTP 409 Conflict · Backup schedule review required
+
+### `schedule_overdue_webhook_changed`
+
+HTTP 409 Conflict · Backup schedule review required
+
+### `schedule_webhook_changed`
+
+HTTP 409 Conflict · Backup schedule review required
+
 ### `scheduled_release_not_found`
 
 HTTP 404 Not Found · No scheduled release
@@ -3863,6 +4021,12 @@ HTTP 404 Not Found · No scheduled release
 ### `scope_exclusion_not_found`
 
 HTTP 404 Not Found · No persisted exclusion matches
+
+### `scope_incomplete`
+
+HTTP 409 Conflict · Backup schedule review required
+
+See [Environment promotion](environment-promotion.md).
 
 ### `secret_entry_unavailable`
 

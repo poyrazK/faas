@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ProjectBackupScheduleHistoryItem } from './ProjectBackupScheduleHistoryItem.js';
+/**
+ * A page of tracked schedule changes currently requiring investigation.
+ */
 export type ProjectBackupScheduleIssuePage = {
   project: string;
   project_id: string;

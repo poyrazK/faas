@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ProjectEnvironmentBackupCheckResponse } from './ProjectEnvironmentBackupCheckResponse.js';
+/**
+ * The rechecked backup evidence for one environment affected by the schedule.
+ */
 export type BackupSchedulePromotionEnvironmentCheck = {
   environment: string;
   /**

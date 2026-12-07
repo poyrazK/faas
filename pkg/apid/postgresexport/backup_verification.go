@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/dbguest"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/pgarchive"
@@ -359,7 +360,9 @@ func (s *BackupVerifications) restore(ctx context.Context, dest BackupDestinatio
 	progress, err := s.databases.BackupVerificationImportStatus(ctx, run.OwnerID, target)
 	switch {
 	case err == nil && progress.State != managedpostgres.ImportNone:
-		return backupImportVerificationProgress(progress, operation)
+		if progress.OperationID != operation || progress.State != managedpostgres.ImportFailed || progress.ErrorCode != dbguest.ErrCodeArchiveUploadInterrupted {
+			return backupImportVerificationProgress(progress, operation)
+		}
 	case err != nil && !errors.Is(err, managedpostgres.ErrNotFound) && !errors.Is(err, managedpostgres.ErrNotReady):
 		return restoring, "retry"
 	}
@@ -371,6 +374,8 @@ func (s *BackupVerifications) restore(ctx context.Context, dest BackupDestinatio
 	switch {
 	case errors.Is(err, managedpostgres.ErrQuotaExceeded), errors.Is(err, managedpostgres.ErrBranchLimit):
 		return restoring, "target_capacity_unavailable"
+	case errors.Is(err, managedpostgres.ErrBackupVerificationTargetTooSmall):
+		return restoring, dbguest.ErrCodeTargetTooSmall
 	case errors.Is(err, managedpostgres.ErrUnsupported), errors.Is(err, managedpostgres.ErrInvalid):
 		return restoring, "target_configuration_unsupported"
 	case errors.Is(err, managedpostgres.ErrNotFound):
@@ -406,6 +411,8 @@ func backupImportVerificationProgress(progress managedpostgres.ImportStatus, ope
 		return "checking", ""
 	case managedpostgres.ImportFailed:
 		switch progress.ErrorCode {
+		case dbguest.ErrCodeArchiveUploadInterrupted:
+			return restoring, "retry"
 		case "target_too_small", "missing_extensions", "incompatible_extensions", "invalid_archive":
 			return restoring, progress.ErrorCode
 		}

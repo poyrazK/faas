@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ProjectEnvironmentBackupCompletionForecast } from './ProjectEnvironmentBackupCompletionForecast.js';
+/**
+ * A completion estimate for a specific database delivery shown with an alert.
+ */
 export type ProjectEnvironmentBackupAlertForecast = {
   database_id: string;
   database_name: string;

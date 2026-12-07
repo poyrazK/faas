@@ -34,6 +34,8 @@ T = TypeVar("T", bound="ProjectBackupScheduleRecoveryPreview")
 
 @_attrs_define
 class ProjectBackupScheduleRecoveryPreview:
+    """A preview of recovering a failed first delivery against the current schedule."""
+
     plan_id: UUID
     project: str
     project_id: UUID
@@ -52,7 +54,9 @@ class ProjectBackupScheduleRecoveryPreview:
     """Schedule revision pinned by the reviewed first run."""
     first_run_error_code: str | Unset = UNSET
     refresh_plan: ManagedPostgresBackupRefreshPlan | Unset = UNSET
+    """A review of the schedule and destination that an on-demand backup would use."""
     approval: ProjectBackupScheduleRecoveryApproval | Unset = UNSET
+    """The expected schedule and refresh identity required to apply a recovery preview."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { PostgresQueryComparisonMetrics } from './PostgresQueryComparisonMetrics.js';
+/**
+ * The measured before and after impact for a single query fingerprint.
+ */
 export type PostgresQueryComparisonRow = {
   query_id: string;
   verdict: string;

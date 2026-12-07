@@ -18,6 +18,8 @@ T = TypeVar("T", bound="BackupScheduleFirstRunNotification")
 
 @_attrs_define
 class BackupScheduleFirstRunNotification:
+    """Email delivery status for the reviewed schedule's first backup result."""
+
     status: BackupScheduleFirstRunNotificationStatus
     """Email is waiting for the backup result, queued for delivery, accepted by the mail provider, failed after
     retries, or skipped because there is no eligible owner."""

@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The requested restore drill cadence and optional table to check on each copy.
+ */
 export type SetManagedPostgresRestoreDrillScheduleRequest = {
   /**
    * Fixed cadence in seconds. The first slot is due one cadence after enabling or changing the schedule.

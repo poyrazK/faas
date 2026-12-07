@@ -23,6 +23,8 @@ T = TypeVar("T", bound="ManagedPostgresBackupVerificationStatus")
 
 @_attrs_define
 class ManagedPostgresBackupVerificationStatus:
+    """The latest delivery, current verification and last passing archive receipt."""
+
     database_id: UUID
     delivery_verifiable: bool
     """Whether the current delivery can be pinned by manifest checksum."""
@@ -35,11 +37,11 @@ class ManagedPostgresBackupVerificationStatus:
     last_passed: ManagedPostgresBackupVerification | Unset = UNSET
     """A receipt for one scheduled backup. A passing receipt includes confirmed target cleanup."""
     verify_after_delivery: bool | Unset = UNSET
-    """Automatic verification is enabled for new deliveries."""
+    """Whether the schedule automatically verifies each new delivery."""
     verification_pending: bool | Unset = UNSET
-    """The latest delivery is queued for automatic verification."""
+    """Whether the most recent delivery is queued before a verification run starts."""
     verification_blocker: ManagedPostgresBackupVerificationStatusVerificationBlocker | Unset = UNSET
-    """Why the queued delivery is waiting."""
+    """Reason verification of this schedule's latest archive is still queued."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

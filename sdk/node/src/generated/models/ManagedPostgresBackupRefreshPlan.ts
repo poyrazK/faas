@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * A review of the schedule and destination that an on-demand backup would use.
+ */
 export type ManagedPostgresBackupRefreshPlan = {
   database_id: string;
   bucket_app_id: string;

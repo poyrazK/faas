@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Select a regression receiver and the thresholds that qualify a query alert.
+ */
 export type SetPostgresPromotionQueryAlertRequest = {
   /**
    * An enabled JSON or CloudEvents webhook UUID on the binding app, or an empty string to disable notifications.

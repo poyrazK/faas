@@ -69,10 +69,10 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     include_at_risk: bool | Unset = False,
 ) -> Response[Problem | ProjectEnvironmentBackupBatchPlan]:
-    """Review exact scheduled backup refresh targets for an environment.
+    """Review exact scheduled backup refresh targets for an environment (organization scope).
 
      Returns one entry per bound database, the saved policy, and the exact private destinations for
-    refreshes requiring approval.
+    refreshes requiring approval (organization backup refreshes plan read).
 
     Args:
         organization (str):
@@ -110,10 +110,10 @@ def sync(
     client: AuthenticatedClient | Client,
     include_at_risk: bool | Unset = False,
 ) -> Problem | ProjectEnvironmentBackupBatchPlan | None:
-    """Review exact scheduled backup refresh targets for an environment.
+    """Review exact scheduled backup refresh targets for an environment (organization scope).
 
      Returns one entry per bound database, the saved policy, and the exact private destinations for
-    refreshes requiring approval.
+    refreshes requiring approval (organization backup refreshes plan read).
 
     Args:
         organization (str):
@@ -146,10 +146,10 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     include_at_risk: bool | Unset = False,
 ) -> Response[Problem | ProjectEnvironmentBackupBatchPlan]:
-    """Review exact scheduled backup refresh targets for an environment.
+    """Review exact scheduled backup refresh targets for an environment (organization scope).
 
      Returns one entry per bound database, the saved policy, and the exact private destinations for
-    refreshes requiring approval.
+    refreshes requiring approval (organization backup refreshes plan read).
 
     Args:
         organization (str):
@@ -185,10 +185,10 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     include_at_risk: bool | Unset = False,
 ) -> Problem | ProjectEnvironmentBackupBatchPlan | None:
-    """Review exact scheduled backup refresh targets for an environment.
+    """Review exact scheduled backup refresh targets for an environment (organization scope).
 
      Returns one entry per bound database, the saved policy, and the exact private destinations for
-    refreshes requiring approval.
+    refreshes requiring approval (organization backup refreshes plan read).
 
     Args:
         organization (str):

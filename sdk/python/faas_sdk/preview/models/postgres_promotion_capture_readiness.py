@@ -30,6 +30,7 @@ class PostgresPromotionCaptureReadiness:
     checked_at: datetime.datetime
     checks: list[PostgresPromotionCaptureReadinessCheck]
     samples: PostgresPromotionCaptureSamples | Unset = UNSET
+    """Observed query sampling coverage used to decide whether comparisons are ready."""
     delivery_evidence: PostgresPromotionCaptureDeliveryEvidence | Unset = UNSET
     """Latest retained successful delivery for this webhook selection and policy revision, when present."""
     retry_at: datetime.datetime | Unset = UNSET

@@ -266,12 +266,13 @@ func ReportableExtensions(names []string) []string {
 
 // Import error codes.
 const (
-	ErrCodeImportFailed   = "import_failed"
-	ErrCodeInvalidArchive = "invalid_archive"
-	ErrCodeSourceNewer    = "source_newer"
-	ErrCodeSourceDown     = "source_unreachable"
-	ErrCodeExtension      = "extension_unavailable"
-	ErrCodeTargetNotEmpty = "target_not_empty"
+	ErrCodeImportFailed             = "import_failed"
+	ErrCodeInvalidArchive           = "invalid_archive"
+	ErrCodeArchiveUploadInterrupted = "archive_upload_interrupted"
+	ErrCodeSourceNewer              = "source_newer"
+	ErrCodeSourceDown               = "source_unreachable"
+	ErrCodeExtension                = "extension_unavailable"
+	ErrCodeTargetNotEmpty           = "target_not_empty"
 	// ErrCodeTargetTooSmall: the target volume cannot hold the source's
 	// copy and its dump; RequiredVolumeBytes says how large it must be.
 	ErrCodeTargetTooSmall = "target_too_small"

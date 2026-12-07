@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { ProjectEnvironmentBackupAlertDatabase } from './ProjectEnvironmentBackupAlertDatabase.js';
 import type { ProjectEnvironmentBackupFollowUp } from './ProjectEnvironmentBackupFollowUp.js';
+/**
+ * The current policy or timing concern for an environment's portable backups.
+ */
 export type ProjectEnvironmentBackupAlert = {
   status: 'warning' | 'expired';
   code: 'environment_backup_expiring' | 'environment_backup_expired';

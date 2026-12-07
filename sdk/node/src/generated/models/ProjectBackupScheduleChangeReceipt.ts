@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { BackupScheduleFirstRunWebhookRef } from './BackupScheduleFirstRunWebhookRef.js';
+/**
+ * The result of applying a reviewed schedule change to its pinned database.
+ */
 export type ProjectBackupScheduleChangeReceipt = {
   plan_id: string;
   project_id: string;

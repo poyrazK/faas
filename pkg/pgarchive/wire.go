@@ -45,7 +45,10 @@ func ReadLine(reader *bufio.Reader, value any) error {
 
 func ConfirmUpload(reader io.Reader) error {
 	var complete [1]byte
-	if _, err := io.ReadFull(reader, complete[:]); err != nil || complete[0] != UploadComplete {
+	if _, err := io.ReadFull(reader, complete[:]); err != nil {
+		return err
+	}
+	if complete[0] != UploadComplete {
 		return ErrArchive
 	}
 	return nil

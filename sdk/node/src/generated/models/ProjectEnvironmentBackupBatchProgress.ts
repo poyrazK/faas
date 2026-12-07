@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Aggregate deliverability and verification progress for the saved batch.
+ */
 export type ProjectEnvironmentBackupBatchProgress = {
   evaluated_at: string;
   total_databases: number;

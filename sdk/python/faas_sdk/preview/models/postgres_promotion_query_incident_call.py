@@ -20,8 +20,11 @@ T = TypeVar("T", bound="PostgresPromotionQueryIncidentCall")
 
 @_attrs_define
 class PostgresPromotionQueryIncidentCall:
+    """A read-only tool call to review retained PostgreSQL query regression evidence."""
+
     tool: PostgresPromotionQueryIncidentCallTool
     arguments: PostgresPromotionQueryIncidentArguments
+    """The workload and observation bounds for reopening a query incident."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

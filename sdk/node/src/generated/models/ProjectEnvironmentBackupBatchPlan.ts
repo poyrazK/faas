@@ -5,6 +5,9 @@
 import type { ProjectEnvironmentBackupBatchDatabase } from './ProjectEnvironmentBackupBatchDatabase.js';
 import type { ProjectEnvironmentBackupWorkload } from './ProjectEnvironmentBackupWorkload.js';
 import type { ProjectPromotionBackupPolicy } from './ProjectPromotionBackupPolicy.js';
+/**
+ * The exact bound databases and schedule evidence reviewed for a refresh batch.
+ */
 export type ProjectEnvironmentBackupBatchPlan = {
   /**
    * Whether the planner considered passing backups whose schedules start at or after expiry.

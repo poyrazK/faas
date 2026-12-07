@@ -21,6 +21,8 @@ T = TypeVar("T", bound="ProjectEnvironmentBackupFollowUp")
 
 @_attrs_define
 class ProjectEnvironmentBackupFollowUp:
+    """A follow-up command or tool grounded in the reviewed backup results."""
+
     code: ProjectEnvironmentBackupFollowUpCode
     command_args: list[str]
     mcp_tool: str | Unset = UNSET

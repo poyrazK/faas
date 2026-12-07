@@ -12,6 +12,8 @@ T = TypeVar("T", bound="PostgresPromotionTimelineArguments")
 
 @_attrs_define
 class PostgresPromotionTimelineArguments:
+    """The project, environment and promotion identifiers used to read a timeline."""
+
     project: str
     environment: str
     promotion_id: UUID

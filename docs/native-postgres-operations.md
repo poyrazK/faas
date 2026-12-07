@@ -365,7 +365,9 @@ temporary native PostgreSQL database. It restores the archive, runs `SELECT 1`
 in a read-only transaction, and confirms deletion of the temporary database
 before reporting `passed`. Temporary databases use standard provisioning
 capacity and usage. Verification reads the backup in the bucket and leaves the
-source database idle.
+source database idle. The worker retries interrupted transfers. A
+`target_too_small` result means the temporary volume cannot provide the free
+space required to restore the archive on the source backend.
 
 `backup status` shows the last delivery, the latest verification run, and the
 last passing check. `verified_latest` tells you whether that evidence applies

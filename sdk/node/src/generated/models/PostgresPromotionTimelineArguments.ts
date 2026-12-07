@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The project, environment and promotion identifiers used to read a timeline.
+ */
 export type PostgresPromotionTimelineArguments = {
   project: string;
   environment: string;

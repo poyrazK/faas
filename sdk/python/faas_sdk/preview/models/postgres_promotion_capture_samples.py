@@ -14,6 +14,8 @@ T = TypeVar("T", bound="PostgresPromotionCaptureSamples")
 
 @_attrs_define
 class PostgresPromotionCaptureSamples:
+    """Observed query sampling coverage used to decide whether comparisons are ready."""
+
     from_: datetime.datetime
     until: datetime.datetime
     observed_seconds: int

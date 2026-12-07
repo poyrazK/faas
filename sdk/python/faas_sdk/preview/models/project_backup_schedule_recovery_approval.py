@@ -16,11 +16,14 @@ T = TypeVar("T", bound="ProjectBackupScheduleRecoveryApproval")
 
 @_attrs_define
 class ProjectBackupScheduleRecoveryApproval:
+    """The expected schedule and refresh identity required to apply a recovery preview."""
+
     operation_id: UUID
     """Keep this identifier when retrying the approved refresh."""
     api_path: str
     """POST path for the exact refresh operation."""
     request: StartManagedPostgresBackupRefreshRequest
+    """The reviewed digest that authorizes a specific on-demand backup."""
     command_args: list[str]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

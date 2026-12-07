@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { PostgresPromotionTimelineSQLStateCounts } from './PostgresPromotionTimelineSQLStateCounts.js';
+/**
+ * The observed PostgreSQL query errors for one comparison window.
+ */
 export type PostgresPromotionTimelineErrorWindow = {
   status: string;
   code: string;

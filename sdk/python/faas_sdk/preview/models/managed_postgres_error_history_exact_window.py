@@ -15,6 +15,8 @@ T = TypeVar("T", bound="ManagedPostgresErrorHistoryExactWindow")
 
 @_attrs_define
 class ManagedPostgresErrorHistoryExactWindow:
+    """The database, time bounds and optional binding for an exact query error lookback."""
+
     database_id: UUID
     from_: datetime.datetime
     until: datetime.datetime

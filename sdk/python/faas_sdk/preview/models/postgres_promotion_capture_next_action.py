@@ -11,6 +11,8 @@ T = TypeVar("T", bound="PostgresPromotionCaptureNextAction")
 
 @_attrs_define
 class PostgresPromotionCaptureNextAction:
+    """A suggested check or configuration step associated with capture readiness."""
+
     code: str
     message: str
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

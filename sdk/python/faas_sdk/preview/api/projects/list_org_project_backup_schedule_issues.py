@@ -106,9 +106,10 @@ def sync_detailed(
     cursor: str | Unset = UNSET,
     diagnose: bool | Unset = False,
 ) -> Response[Problem | ProjectBackupScheduleIssuePage]:
-    """List first-backup issues for current reviewed PostgreSQL schedule revisions.
+    """List first-backup issues for current reviewed PostgreSQL schedule revisions (organization scope).
 
-     Returns failed or unavailable first-backup evidence and overdue
+     This operation applies to the selected organization.
+    Returns failed or unavailable first-backup evidence and overdue
     pending runs for current reviewed schedule revisions in one project,
     newest applied first.
     Requires project environment and PostgreSQL read access. The limit
@@ -154,9 +155,10 @@ def sync(
     cursor: str | Unset = UNSET,
     diagnose: bool | Unset = False,
 ) -> Problem | ProjectBackupScheduleIssuePage | None:
-    """List first-backup issues for current reviewed PostgreSQL schedule revisions.
+    """List first-backup issues for current reviewed PostgreSQL schedule revisions (organization scope).
 
-     Returns failed or unavailable first-backup evidence and overdue
+     This operation applies to the selected organization.
+    Returns failed or unavailable first-backup evidence and overdue
     pending runs for current reviewed schedule revisions in one project,
     newest applied first.
     Requires project environment and PostgreSQL read access. The limit
@@ -197,9 +199,10 @@ async def asyncio_detailed(
     cursor: str | Unset = UNSET,
     diagnose: bool | Unset = False,
 ) -> Response[Problem | ProjectBackupScheduleIssuePage]:
-    """List first-backup issues for current reviewed PostgreSQL schedule revisions.
+    """List first-backup issues for current reviewed PostgreSQL schedule revisions (organization scope).
 
-     Returns failed or unavailable first-backup evidence and overdue
+     This operation applies to the selected organization.
+    Returns failed or unavailable first-backup evidence and overdue
     pending runs for current reviewed schedule revisions in one project,
     newest applied first.
     Requires project environment and PostgreSQL read access. The limit
@@ -243,9 +246,10 @@ async def asyncio(
     cursor: str | Unset = UNSET,
     diagnose: bool | Unset = False,
 ) -> Problem | ProjectBackupScheduleIssuePage | None:
-    """List first-backup issues for current reviewed PostgreSQL schedule revisions.
+    """List first-backup issues for current reviewed PostgreSQL schedule revisions (organization scope).
 
-     Returns failed or unavailable first-backup evidence and overdue
+     This operation applies to the selected organization.
+    Returns failed or unavailable first-backup evidence and overdue
     pending runs for current reviewed schedule revisions in one project,
     newest applied first.
     Requires project environment and PostgreSQL read access. The limit

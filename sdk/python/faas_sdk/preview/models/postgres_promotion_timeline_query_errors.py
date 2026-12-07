@@ -18,9 +18,14 @@ T = TypeVar("T", bound="PostgresPromotionTimelineQueryErrors")
 
 @_attrs_define
 class PostgresPromotionTimelineQueryErrors:
+    """Query error counts and breakdowns observed in the promotion windows."""
+
     before: PostgresPromotionTimelineErrorWindow
+    """The observed PostgreSQL query errors for one comparison window."""
     after: PostgresPromotionTimelineErrorWindow
+    """The observed PostgreSQL query errors for one comparison window."""
     by_binding: PostgresPromotionTimelineBindingBreakdown | Unset = UNSET
+    """Recorded query errors grouped by binding for a promotion comparison."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

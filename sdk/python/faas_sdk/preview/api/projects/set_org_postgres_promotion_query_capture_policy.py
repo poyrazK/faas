@@ -101,16 +101,18 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: SetPostgresPromotionQueryCapturePolicyRequest,
 ) -> Response[PostgresPromotionQueryCapturePolicy | Problem]:
-    """Select a PostgreSQL binding for comparisons after future promotions.
+    """Select a PostgreSQL binding for comparisons after future promotions (organization scope).
 
      Requires project environment access and account-wide PostgreSQL management access. Query Insights
-    must already be enabled for the selected binding's database.
+    must already be enabled for the selected binding's database (organization postgres query capture
+    update).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (SetPostgresPromotionQueryCapturePolicyRequest):
+        body (SetPostgresPromotionQueryCapturePolicyRequest): Choose which bound database to
+            sample after promotion and configure its alert.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -142,16 +144,18 @@ def sync(
     client: AuthenticatedClient | Client,
     body: SetPostgresPromotionQueryCapturePolicyRequest,
 ) -> PostgresPromotionQueryCapturePolicy | Problem | None:
-    """Select a PostgreSQL binding for comparisons after future promotions.
+    """Select a PostgreSQL binding for comparisons after future promotions (organization scope).
 
      Requires project environment access and account-wide PostgreSQL management access. Query Insights
-    must already be enabled for the selected binding's database.
+    must already be enabled for the selected binding's database (organization postgres query capture
+    update).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (SetPostgresPromotionQueryCapturePolicyRequest):
+        body (SetPostgresPromotionQueryCapturePolicyRequest): Choose which bound database to
+            sample after promotion and configure its alert.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -178,16 +182,18 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: SetPostgresPromotionQueryCapturePolicyRequest,
 ) -> Response[PostgresPromotionQueryCapturePolicy | Problem]:
-    """Select a PostgreSQL binding for comparisons after future promotions.
+    """Select a PostgreSQL binding for comparisons after future promotions (organization scope).
 
      Requires project environment access and account-wide PostgreSQL management access. Query Insights
-    must already be enabled for the selected binding's database.
+    must already be enabled for the selected binding's database (organization postgres query capture
+    update).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (SetPostgresPromotionQueryCapturePolicyRequest):
+        body (SetPostgresPromotionQueryCapturePolicyRequest): Choose which bound database to
+            sample after promotion and configure its alert.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -217,16 +223,18 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: SetPostgresPromotionQueryCapturePolicyRequest,
 ) -> PostgresPromotionQueryCapturePolicy | Problem | None:
-    """Select a PostgreSQL binding for comparisons after future promotions.
+    """Select a PostgreSQL binding for comparisons after future promotions (organization scope).
 
      Requires project environment access and account-wide PostgreSQL management access. Query Insights
-    must already be enabled for the selected binding's database.
+    must already be enabled for the selected binding's database (organization postgres query capture
+    update).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (SetPostgresPromotionQueryCapturePolicyRequest):
+        body (SetPostgresPromotionQueryCapturePolicyRequest): Choose which bound database to
+            sample after promotion and configure its alert.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

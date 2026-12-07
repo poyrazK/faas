@@ -22,6 +22,7 @@ import type { ManagedPostgresQueryRequest } from '../models/ManagedPostgresQuery
 import type { ManagedPostgresQueryResponse } from '../models/ManagedPostgresQueryResponse.js';
 import type { ManagedPostgresRecoveryAlertPolicy } from '../models/ManagedPostgresRecoveryAlertPolicy.js';
 import type { ManagedPostgresRecoveryAlerts } from '../models/ManagedPostgresRecoveryAlerts.js';
+import type { ManagedPostgresRecoveryBrief } from '../models/ManagedPostgresRecoveryBrief.js';
 import type { ManagedPostgresRecoveryReport } from '../models/ManagedPostgresRecoveryReport.js';
 import type { ManagedPostgresResize } from '../models/ManagedPostgresResize.js';
 import type { ManagedPostgresRestoreDrillCheck } from '../models/ManagedPostgresRestoreDrillCheck.js';
@@ -945,8 +946,8 @@ export class ManagedPostgresService {
   /**
    * Enable or update PostgreSQL recovery alerts
    * Sets the alert policy for verified-owner email. Requires managed PostgreSQL manage permission and a verified email.
-   * @returns ManagedPostgresRecoveryAlerts Recovery alert policy and recorded history
-   * @returns Problem Database access or policy validation failed
+   * @returns ManagedPostgresRecoveryAlerts Recovery alert policy and recorded history (restore drill runs alerts update).
+   * @returns Problem Database access or policy validation failed (restore drill runs alerts update).
    * @throws ApiError
    */
   public static setManagedPostgresRecoveryAlerts({
@@ -972,8 +973,8 @@ export class ManagedPostgresService {
   /**
    * Disable PostgreSQL recovery alerts
    * Stops monitoring and records open alerts as resolved by disabling monitoring. Requires managed PostgreSQL manage permission and a verified email.
-   * @returns ManagedPostgresRecoveryAlerts Recovery alert policy and recorded history
-   * @returns Problem Database access or policy validation failed
+   * @returns ManagedPostgresRecoveryAlerts Recovery alert policy and recorded history (restore drill runs alerts disable).
+   * @returns Problem Database access or policy validation failed (restore drill runs alerts disable).
    * @throws ApiError
    */
   public static disableManagedPostgresRecoveryAlerts({
@@ -989,6 +990,45 @@ export class ManagedPostgresService {
       url: '/v1/postgres/databases/{id}/restore-drill-runs/alerts',
       path: {
         'id': id,
+      },
+    });
+  }
+  /**
+   * Inspect recovery readiness for a personal database.
+   * @returns ManagedPostgresRecoveryBrief The recovery verdict and recorded evidence for the requested personal database.
+   * @throws ApiError
+   */
+  public static getManagedPostgresRecoveryStatus({
+    id,
+    maxAge,
+  }: {
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    /**
+     * Maximum age of passing drill evidence for the personal database, such as 24h or 7d. Defaults to 7d.
+     */
+    maxAge?: string,
+  }): CancelablePromise<ManagedPostgresRecoveryBrief> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/postgres/databases/{id}/restore-drill-runs/recovery-status',
+      path: {
+        'id': id,
+      },
+      query: {
+        'max_age': maxAge,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
       },
     });
   }
@@ -1018,8 +1058,8 @@ export class ManagedPostgresService {
   /**
    * Enable or update the restore drill schedule for a personal database
    * Requires managed PostgreSQL manage permission and a regular credential that can authorize recurring branch usage. Repeating the same cadence and table preserves the existing due time.
-   * @returns ManagedPostgresRestoreDrillSchedule Schedule state and latest passing evidence
-   * @returns Problem Database access, plan admission, lookup or validation failed
+   * @returns ManagedPostgresRestoreDrillSchedule Schedule state and latest passing evidence (restore drill runs schedule update).
+   * @returns Problem Database access, plan admission, lookup or validation failed (restore drill runs schedule update).
    * @throws ApiError
    */
   public static setManagedPostgresRestoreDrillSchedule({
@@ -1045,8 +1085,8 @@ export class ManagedPostgresService {
   /**
    * Disable the restore drill schedule for a personal database
    * Requires managed PostgreSQL manage permission. No new drills are scheduled and any admitted run continues its normal lifecycle.
-   * @returns ManagedPostgresRestoreDrillSchedule Schedule state and latest passing evidence
-   * @returns Problem Database access, plan admission, lookup or validation failed
+   * @returns ManagedPostgresRestoreDrillSchedule Schedule state and latest passing evidence (restore drill runs schedule disable).
+   * @returns Problem Database access, plan admission, lookup or validation failed (restore drill runs schedule disable).
    * @throws ApiError
    */
   public static disableManagedPostgresRestoreDrillSchedule({
@@ -1293,9 +1333,9 @@ export class ManagedPostgresService {
   }
   /**
    * Read the organization PostgreSQL recovery report
-   * Reports recorded restore drill evidence and schedule blockers for the authorized managed PostgreSQL inventory. Requires managed PostgreSQL read permission.
-   * @returns ManagedPostgresRecoveryReport Recovery report sorted with databases needing attention first
-   * @returns Problem Inventory access or freshness limit validation failed
+   * Reports recorded restore drill evidence and schedule blockers for the authorized managed PostgreSQL inventory. Requires managed PostgreSQL read permission (organization recovery read).
+   * @returns ManagedPostgresRecoveryReport Recovery report sorted with databases needing attention first (organization recovery read).
+   * @returns Problem Inventory access or freshness limit validation failed (organization recovery read).
    * @throws ApiError
    */
   public static getOrgManagedPostgresRecoveryReport({
@@ -1307,7 +1347,7 @@ export class ManagedPostgresService {
      */
     organization: string,
     /**
-     * Maximum age of passing drill evidence, given as a positive duration or whole days such as 7d.
+     * Maximum age of passing drill evidence, given as a positive duration or whole days such as 7d (organization recovery read).
      */
     maxAge?: string,
   }): CancelablePromise<ManagedPostgresRecoveryReport | Problem> {
@@ -1805,8 +1845,8 @@ export class ManagedPostgresService {
    * signal as the personal schema endpoint. Reading may wake the database.
    * Cache-Control no-store.
    *
-   * @returns ManagedPostgresQueryResponse Bounded schema catalog rows.
-   * @returns Problem Insufficient access, unavailable database, unsupported backend or rate limit.
+   * @returns ManagedPostgresQueryResponse Bounded schema catalog rows (organization schema read).
+   * @returns Problem Insufficient access, unavailable database, unsupported backend or rate limit (organization schema read).
    * @throws ApiError
    */
   public static getOrgManagedPostgresSchema({
@@ -2036,10 +2076,10 @@ export class ManagedPostgresService {
     });
   }
   /**
-   * Read PostgreSQL recovery alerts
-   * Returns the current policy and recent recovery alerts. Requires managed PostgreSQL read permission.
-   * @returns ManagedPostgresRecoveryAlerts Recovery alert policy and recorded history
-   * @returns Problem Database access or policy validation failed
+   * Read PostgreSQL recovery alerts (organization scope).
+   * Returns the current policy and recent recovery alerts. Requires managed PostgreSQL read permission (organization restore drill runs alerts read).
+   * @returns ManagedPostgresRecoveryAlerts Recovery alert policy and recorded history (organization restore drill runs alerts read).
+   * @returns Problem Database access or policy validation failed (organization restore drill runs alerts read).
    * @throws ApiError
    */
   public static getOrgManagedPostgresRecoveryAlerts({
@@ -2065,10 +2105,10 @@ export class ManagedPostgresService {
     });
   }
   /**
-   * Enable or update PostgreSQL recovery alerts
-   * Sets the alert policy for verified-owner email. Requires managed PostgreSQL manage permission and a verified email.
-   * @returns ManagedPostgresRecoveryAlerts Recovery alert policy and recorded history
-   * @returns Problem Database access or policy validation failed
+   * Enable or update PostgreSQL recovery alerts (organization scope).
+   * Sets the alert policy for verified-owner email. Requires managed PostgreSQL manage permission and a verified email (organization restore drill runs alerts update).
+   * @returns ManagedPostgresRecoveryAlerts Recovery alert policy and recorded history (organization restore drill runs alerts update).
+   * @returns Problem Database access or policy validation failed (organization restore drill runs alerts update).
    * @throws ApiError
    */
   public static setOrgManagedPostgresRecoveryAlerts({
@@ -2098,10 +2138,10 @@ export class ManagedPostgresService {
     });
   }
   /**
-   * Disable PostgreSQL recovery alerts
-   * Stops monitoring and records open alerts as resolved by disabling monitoring. Requires managed PostgreSQL manage permission and a verified email.
-   * @returns ManagedPostgresRecoveryAlerts Recovery alert policy and recorded history
-   * @returns Problem Database access or policy validation failed
+   * Disable PostgreSQL recovery alerts (organization scope).
+   * Stops monitoring and records open alerts as resolved by disabling monitoring. Requires managed PostgreSQL manage permission and a verified email (organization restore drill runs alerts disable).
+   * @returns ManagedPostgresRecoveryAlerts Recovery alert policy and recorded history (organization restore drill runs alerts disable).
+   * @returns Problem Database access or policy validation failed (organization restore drill runs alerts disable).
    * @throws ApiError
    */
   public static disableOrgManagedPostgresRecoveryAlerts({
@@ -2127,10 +2167,55 @@ export class ManagedPostgresService {
     });
   }
   /**
+   * Inspect recovery readiness for a organization database.
+   * @returns ManagedPostgresRecoveryBrief The recovery verdict and recorded evidence for the requested organization database.
+   * @throws ApiError
+   */
+  public static getOrgManagedPostgresRecoveryStatus({
+    organization,
+    id,
+    maxAge,
+  }: {
+    /**
+     * Slug of the organization that owns the native PostgreSQL resource.
+     */
+    organization: string,
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    /**
+     * Maximum age of passing drill evidence for the organization database, such as 24h or 7d. Defaults to 7d.
+     */
+    maxAge?: string,
+  }): CancelablePromise<ManagedPostgresRecoveryBrief> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/recovery-status',
+      path: {
+        'organization': organization,
+        'id': id,
+      },
+      query: {
+        'max_age': maxAge,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
    * Read the restore drill schedule for an organization database
-   * Requires managed PostgreSQL read permission. Returns recorded scheduling and drill evidence without contacting the database.
-   * @returns ManagedPostgresRestoreDrillSchedule Schedule state and latest passing evidence
-   * @returns Problem Database access, plan admission, lookup or validation failed
+   * Requires managed PostgreSQL read permission. Returns recorded scheduling and drill evidence without contacting the database (organization restore drill runs schedule read).
+   * @returns ManagedPostgresRestoreDrillSchedule Schedule state and latest passing evidence (organization restore drill runs schedule read).
+   * @returns Problem Database access, plan admission, lookup or validation failed (organization restore drill runs schedule read).
    * @throws ApiError
    */
   public static getOrgManagedPostgresRestoreDrillSchedule({
@@ -2157,9 +2242,9 @@ export class ManagedPostgresService {
   }
   /**
    * Enable or update the restore drill schedule for an organization database
-   * Requires managed PostgreSQL manage permission and a regular credential that can authorize recurring branch usage. Repeating the same cadence and table preserves the existing due time.
-   * @returns ManagedPostgresRestoreDrillSchedule Schedule state and latest passing evidence
-   * @returns Problem Database access, plan admission, lookup or validation failed
+   * Requires managed PostgreSQL manage permission and a regular credential that can authorize recurring branch usage. Repeating the same cadence and table preserves the existing due time (organization restore drill runs schedule update).
+   * @returns ManagedPostgresRestoreDrillSchedule Schedule state and latest passing evidence (organization restore drill runs schedule update).
+   * @returns Problem Database access, plan admission, lookup or validation failed (organization restore drill runs schedule update).
    * @throws ApiError
    */
   public static setOrgManagedPostgresRestoreDrillSchedule({
@@ -2190,9 +2275,9 @@ export class ManagedPostgresService {
   }
   /**
    * Disable the restore drill schedule for an organization database
-   * Requires managed PostgreSQL manage permission. No new drills are scheduled and any admitted run continues its normal lifecycle.
-   * @returns ManagedPostgresRestoreDrillSchedule Schedule state and latest passing evidence
-   * @returns Problem Database access, plan admission, lookup or validation failed
+   * Requires managed PostgreSQL manage permission. No new drills are scheduled and any admitted run continues its normal lifecycle (organization restore drill runs schedule disable).
+   * @returns ManagedPostgresRestoreDrillSchedule Schedule state and latest passing evidence (organization restore drill runs schedule disable).
+   * @returns Problem Database access, plan admission, lookup or validation failed (organization restore drill runs schedule disable).
    * @throws ApiError
    */
   public static disableOrgManagedPostgresRestoreDrillSchedule({

@@ -14,6 +14,8 @@ T = TypeVar("T", bound="BackupScheduleRecoveryNextStepArgs")
 
 @_attrs_define
 class BackupScheduleRecoveryNextStepArgs:
+    """The API or MCP arguments for following up a reviewed first-run recovery."""
+
     project: str
     plan_id: UUID
     database: UUID

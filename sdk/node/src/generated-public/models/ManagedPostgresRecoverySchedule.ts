@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The next scheduled recovery drill and any blocker that delays it.
+ */
 export type ManagedPostgresRecoverySchedule = {
   status: 'scheduled' | 'blocked';
   next_due_at: string;

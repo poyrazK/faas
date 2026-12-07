@@ -25,14 +25,19 @@ T = TypeVar("T", bound="ProjectEnvironmentBackupBatch")
 
 @_attrs_define
 class ProjectEnvironmentBackupBatch:
+    """The saved plan and progress receipt for a backup batch."""
+
     plan: ProjectEnvironmentBackupBatchPlan
+    """The exact bound databases and schedule evidence reviewed for a refresh batch."""
     state: ProjectEnvironmentBackupBatchState
     created_at: datetime.datetime
     items: list[ProjectEnvironmentBackupBatchItem]
     code: str | Unset = UNSET
     finished_at: datetime.datetime | Unset = UNSET
     backup_check: ProjectEnvironmentBackupCheckResponse | Unset = UNSET
+    """Backup evidence and policy verdicts for an environment's live PostgreSQL bindings."""
     progress: ProjectEnvironmentBackupBatchProgress | Unset = UNSET
+    """Aggregate deliverability and verification progress for the saved batch."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

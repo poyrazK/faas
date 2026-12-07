@@ -3,9 +3,12 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { BackupScheduleFirstRunWebhookRef } from './BackupScheduleFirstRunWebhookRef.js';
+/**
+ * The exact database and approval digest for applying a reviewed schedule.
+ */
 export type ApplyProjectBackupScheduleChangeRequest = {
   /**
-   * Database name or canonical UUID from the reviewed plan.
+   * Database name or UUID to apply the reviewed schedule change to.
    */
   database: string;
   /**

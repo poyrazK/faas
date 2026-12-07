@@ -56,10 +56,10 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[ManagedPostgresRecoveryAlerts | Problem]:
-    """Disable PostgreSQL recovery alerts
+    """Disable PostgreSQL recovery alerts (organization scope).
 
      Stops monitoring and records open alerts as resolved by disabling monitoring. Requires managed
-    PostgreSQL manage permission and a verified email.
+    PostgreSQL manage permission and a verified email (organization restore drill runs alerts disable).
 
     Args:
         organization (str):
@@ -91,10 +91,10 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> ManagedPostgresRecoveryAlerts | Problem | None:
-    """Disable PostgreSQL recovery alerts
+    """Disable PostgreSQL recovery alerts (organization scope).
 
      Stops monitoring and records open alerts as resolved by disabling monitoring. Requires managed
-    PostgreSQL manage permission and a verified email.
+    PostgreSQL manage permission and a verified email (organization restore drill runs alerts disable).
 
     Args:
         organization (str):
@@ -121,10 +121,10 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[ManagedPostgresRecoveryAlerts | Problem]:
-    """Disable PostgreSQL recovery alerts
+    """Disable PostgreSQL recovery alerts (organization scope).
 
      Stops monitoring and records open alerts as resolved by disabling monitoring. Requires managed
-    PostgreSQL manage permission and a verified email.
+    PostgreSQL manage permission and a verified email (organization restore drill runs alerts disable).
 
     Args:
         organization (str):
@@ -154,10 +154,10 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> ManagedPostgresRecoveryAlerts | Problem | None:
-    """Disable PostgreSQL recovery alerts
+    """Disable PostgreSQL recovery alerts (organization scope).
 
      Stops monitoring and records open alerts as resolved by disabling monitoring. Requires managed
-    PostgreSQL manage permission and a verified email.
+    PostgreSQL manage permission and a verified email (organization restore drill runs alerts disable).
 
     Args:
         organization (str):

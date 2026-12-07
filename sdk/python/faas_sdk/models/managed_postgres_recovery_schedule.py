@@ -19,6 +19,8 @@ T = TypeVar("T", bound="ManagedPostgresRecoverySchedule")
 
 @_attrs_define
 class ManagedPostgresRecoverySchedule:
+    """The next scheduled recovery drill and any blocker that delays it."""
+
     status: ManagedPostgresRecoveryScheduleStatus
     next_due_at: datetime.datetime
     retry_at: datetime.datetime | Unset = UNSET

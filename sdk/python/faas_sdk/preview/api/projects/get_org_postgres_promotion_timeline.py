@@ -104,9 +104,10 @@ def sync_detailed(
     by_binding: bool | Unset = False,
     saved: bool | Unset = False,
 ) -> Response[PostgresPromotionTimeline | Problem]:
-    """Read the retained PostgreSQL timeline for an exact promotion.
+    """Read the retained PostgreSQL timeline for an exact promotion (organization scope).
 
-     Requires project environment access and account-wide PostgreSQL read access.
+     This operation applies to the selected organization.
+    Requires project environment access and account-wide PostgreSQL read access.
     The timeline aligns saved query comparison windows with promotion events and
     retained database compute starts. SQLSTATE counts include retained events
     only. Timing overlap is an investigation lead.
@@ -153,9 +154,10 @@ def sync(
     by_binding: bool | Unset = False,
     saved: bool | Unset = False,
 ) -> PostgresPromotionTimeline | Problem | None:
-    """Read the retained PostgreSQL timeline for an exact promotion.
+    """Read the retained PostgreSQL timeline for an exact promotion (organization scope).
 
-     Requires project environment access and account-wide PostgreSQL read access.
+     This operation applies to the selected organization.
+    Requires project environment access and account-wide PostgreSQL read access.
     The timeline aligns saved query comparison windows with promotion events and
     retained database compute starts. SQLSTATE counts include retained events
     only. Timing overlap is an investigation lead.
@@ -197,9 +199,10 @@ async def asyncio_detailed(
     by_binding: bool | Unset = False,
     saved: bool | Unset = False,
 ) -> Response[PostgresPromotionTimeline | Problem]:
-    """Read the retained PostgreSQL timeline for an exact promotion.
+    """Read the retained PostgreSQL timeline for an exact promotion (organization scope).
 
-     Requires project environment access and account-wide PostgreSQL read access.
+     This operation applies to the selected organization.
+    Requires project environment access and account-wide PostgreSQL read access.
     The timeline aligns saved query comparison windows with promotion events and
     retained database compute starts. SQLSTATE counts include retained events
     only. Timing overlap is an investigation lead.
@@ -244,9 +247,10 @@ async def asyncio(
     by_binding: bool | Unset = False,
     saved: bool | Unset = False,
 ) -> PostgresPromotionTimeline | Problem | None:
-    """Read the retained PostgreSQL timeline for an exact promotion.
+    """Read the retained PostgreSQL timeline for an exact promotion (organization scope).
 
-     Requires project environment access and account-wide PostgreSQL read access.
+     This operation applies to the selected organization.
+    Requires project environment access and account-wide PostgreSQL read access.
     The timeline aligns saved query comparison windows with promotion events and
     retained database compute starts. SQLSTATE counts include retained events
     only. Timing overlap is an investigation lead.

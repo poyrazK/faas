@@ -6,6 +6,9 @@ import type { ManagedPostgresBackupRefreshPlan } from './ManagedPostgresBackupRe
 import type { ProjectBackupScheduleHistoryCheck } from './ProjectBackupScheduleHistoryCheck.js';
 import type { ProjectBackupScheduleHistoryEnvironment } from './ProjectBackupScheduleHistoryEnvironment.js';
 import type { ProjectBackupScheduleRecoveryApproval } from './ProjectBackupScheduleRecoveryApproval.js';
+/**
+ * A preview of recovering a failed first delivery against the current schedule.
+ */
 export type ProjectBackupScheduleRecoveryPreview = {
   plan_id: string;
   project: string;

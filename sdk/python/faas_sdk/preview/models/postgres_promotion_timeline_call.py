@@ -20,8 +20,11 @@ T = TypeVar("T", bound="PostgresPromotionTimelineCall")
 
 @_attrs_define
 class PostgresPromotionTimelineCall:
+    """A tool call for opening the exact PostgreSQL evidence for a promotion."""
+
     tool: PostgresPromotionTimelineCallTool
     arguments: PostgresPromotionTimelineArguments
+    """The project, environment and promotion identifiers used to read a timeline."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

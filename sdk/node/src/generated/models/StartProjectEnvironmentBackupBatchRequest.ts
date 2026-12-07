@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The reviewed digest and options for admitting a backup refresh batch.
+ */
 export type StartProjectEnvironmentBackupBatchRequest = {
   plan_digest: string;
   /**

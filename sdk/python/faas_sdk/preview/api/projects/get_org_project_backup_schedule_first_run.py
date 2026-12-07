@@ -102,9 +102,10 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     database: str,
 ) -> Response[Problem | ProjectBackupScheduleFirstRun]:
-    """Read the first backup result for a reviewed PostgreSQL schedule change.
+    """Read the first backup result for a reviewed PostgreSQL schedule change (organization scope).
 
-     Read delivery and verification progress for the exact applied schedule
+     This operation applies to the selected organization.
+    Read delivery and verification progress for the exact applied schedule
     revision and scheduled UTC start. After verification passes the result
     compares actual completion with each deadline recorded in the review.
     Requires project environment and PostgreSQL read access.
@@ -145,9 +146,10 @@ def sync(
     client: AuthenticatedClient | Client,
     database: str,
 ) -> Problem | ProjectBackupScheduleFirstRun | None:
-    """Read the first backup result for a reviewed PostgreSQL schedule change.
+    """Read the first backup result for a reviewed PostgreSQL schedule change (organization scope).
 
-     Read delivery and verification progress for the exact applied schedule
+     This operation applies to the selected organization.
+    Read delivery and verification progress for the exact applied schedule
     revision and scheduled UTC start. After verification passes the result
     compares actual completion with each deadline recorded in the review.
     Requires project environment and PostgreSQL read access.
@@ -183,9 +185,10 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     database: str,
 ) -> Response[Problem | ProjectBackupScheduleFirstRun]:
-    """Read the first backup result for a reviewed PostgreSQL schedule change.
+    """Read the first backup result for a reviewed PostgreSQL schedule change (organization scope).
 
-     Read delivery and verification progress for the exact applied schedule
+     This operation applies to the selected organization.
+    Read delivery and verification progress for the exact applied schedule
     revision and scheduled UTC start. After verification passes the result
     compares actual completion with each deadline recorded in the review.
     Requires project environment and PostgreSQL read access.
@@ -224,9 +227,10 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     database: str,
 ) -> Problem | ProjectBackupScheduleFirstRun | None:
-    """Read the first backup result for a reviewed PostgreSQL schedule change.
+    """Read the first backup result for a reviewed PostgreSQL schedule change (organization scope).
 
-     Read delivery and verification progress for the exact applied schedule
+     This operation applies to the selected organization.
+    Read delivery and verification progress for the exact applied schedule
     revision and scheduled UTC start. After verification passes the result
     compares actual completion with each deadline recorded in the review.
     Requires project environment and PostgreSQL read access.

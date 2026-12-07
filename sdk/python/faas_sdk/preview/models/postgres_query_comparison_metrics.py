@@ -11,6 +11,8 @@ T = TypeVar("T", bound="PostgresQueryComparisonMetrics")
 
 @_attrs_define
 class PostgresQueryComparisonMetrics:
+    """The call count and execution metrics observed for a query in a comparison window."""
+
     calls: int
     calls_per_minute: float
     mean_execution_ms: float

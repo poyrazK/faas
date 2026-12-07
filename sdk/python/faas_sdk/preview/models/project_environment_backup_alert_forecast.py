@@ -17,12 +17,15 @@ T = TypeVar("T", bound="ProjectEnvironmentBackupAlertForecast")
 
 @_attrs_define
 class ProjectEnvironmentBackupAlertForecast:
+    """A completion estimate for a specific database delivery shown with an alert."""
+
     database_id: UUID
     database_name: str
     fresh_until: datetime.datetime
     next_run_at: datetime.datetime
     verify_after_delivery: bool
     forecast: ProjectEnvironmentBackupCompletionForecast
+    """The measured timing inputs and projected completion of the next verification."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

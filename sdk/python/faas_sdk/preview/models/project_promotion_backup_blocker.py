@@ -23,6 +23,8 @@ T = TypeVar("T", bound="ProjectPromotionBackupBlocker")
 
 @_attrs_define
 class ProjectPromotionBackupBlocker:
+    """A bound database whose archive evidence prevents promotion."""
+
     database_id: UUID
     code: str
     status: ProjectPromotionBackupBlockerStatus

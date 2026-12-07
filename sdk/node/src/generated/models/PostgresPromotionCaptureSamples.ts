@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Observed query sampling coverage used to decide whether comparisons are ready.
+ */
 export type PostgresPromotionCaptureSamples = {
   from: string;
   until: string;

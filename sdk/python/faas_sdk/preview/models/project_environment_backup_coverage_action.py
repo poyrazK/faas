@@ -25,10 +25,13 @@ T = TypeVar("T", bound="ProjectEnvironmentBackupCoverageAction")
 
 @_attrs_define
 class ProjectEnvironmentBackupCoverageAction:
+    """A read-only command or tool for examining an environment's backup coverage."""
+
     code: ProjectEnvironmentBackupCoverageActionCode
     command_args: list[str]
     mcp_tool: ProjectEnvironmentBackupCoverageActionMcpTool | Unset = UNSET
     mcp_args: ProjectEnvironmentBackupBatchPlanArgs | Unset = UNSET
+    """The project and environment inputs used to inspect backup freshness."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

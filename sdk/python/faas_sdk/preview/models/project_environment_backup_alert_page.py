@@ -17,6 +17,8 @@ T = TypeVar("T", bound="ProjectEnvironmentBackupAlertPage")
 
 @_attrs_define
 class ProjectEnvironmentBackupAlertPage:
+    """A page of backup alerts across the selected project environments."""
+
     items: list[ProjectEnvironmentBackupAlertItem]
     coverage_complete: bool
     """Whether every recorded candidate on this page could be evaluated."""

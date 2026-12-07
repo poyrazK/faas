@@ -17,11 +17,15 @@ T = TypeVar("T", bound="PostgresQueryComparisonRow")
 
 @_attrs_define
 class PostgresQueryComparisonRow:
+    """The measured before and after impact for a single query fingerprint."""
+
     query_id: str
     verdict: str
     code: str
     before: PostgresQueryComparisonMetrics | Unset = UNSET
+    """The call count and execution metrics observed for a query in a comparison window."""
     after: PostgresQueryComparisonMetrics | Unset = UNSET
+    """The call count and execution metrics observed for a query in a comparison window."""
     latency_increased: bool | Unset = UNSET
     call_rate_increased: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

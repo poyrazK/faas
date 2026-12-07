@@ -31,6 +31,8 @@ T = TypeVar("T", bound="ManagedPostgresRecoveryAlert")
 
 @_attrs_define
 class ManagedPostgresRecoveryAlert:
+    """A recorded recovery alert with its evidence, notification state and follow-up."""
+
     alert_id: UUID
     condition: ManagedPostgresRecoveryAlertCondition
     code: str

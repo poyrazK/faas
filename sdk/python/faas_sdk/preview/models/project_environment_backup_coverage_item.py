@@ -24,6 +24,8 @@ T = TypeVar("T", bound="ProjectEnvironmentBackupCoverageItem")
 
 @_attrs_define
 class ProjectEnvironmentBackupCoverageItem:
+    """Backup coverage and the affected workloads for one environment."""
+
     project: str
     project_id: UUID
     environment: str
@@ -34,6 +36,7 @@ class ProjectEnvironmentBackupCoverageItem:
     """Stable reason code for the row's status."""
     workloads: list[ProjectEnvironmentBackupWorkload]
     follow_up: ProjectEnvironmentBackupCoverageAction
+    """A read-only command or tool for examining an environment's backup coverage."""
     last_attempted_at: datetime.datetime | Unset = UNSET
     last_successful_check_at: datetime.datetime | Unset = UNSET
     """Last completed evidence read for this policy and warning window."""

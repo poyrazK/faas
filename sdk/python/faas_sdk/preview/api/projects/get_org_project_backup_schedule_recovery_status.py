@@ -106,9 +106,10 @@ def sync_detailed(
     database: str,
     check_promotion: bool | Unset = False,
 ) -> Response[Problem | ProjectBackupScheduleRecoveryStatus]:
-    """Read the recovery receipt for an exact reviewed backup schedule.
+    """Read the recovery receipt for an exact reviewed backup schedule (organization scope).
 
-     Read the original first-run outcome, the approved refresh linked to this
+     This operation applies to the selected organization.
+    Read the original first-run outcome, the approved refresh linked to this
     plan, and links to the current environment backup checks. Requires project
     and PostgreSQL read access. Request check_promotion to read the current
     saved backup policies and evidence for each reviewed environment.
@@ -152,9 +153,10 @@ def sync(
     database: str,
     check_promotion: bool | Unset = False,
 ) -> Problem | ProjectBackupScheduleRecoveryStatus | None:
-    """Read the recovery receipt for an exact reviewed backup schedule.
+    """Read the recovery receipt for an exact reviewed backup schedule (organization scope).
 
-     Read the original first-run outcome, the approved refresh linked to this
+     This operation applies to the selected organization.
+    Read the original first-run outcome, the approved refresh linked to this
     plan, and links to the current environment backup checks. Requires project
     and PostgreSQL read access. Request check_promotion to read the current
     saved backup policies and evidence for each reviewed environment.
@@ -193,9 +195,10 @@ async def asyncio_detailed(
     database: str,
     check_promotion: bool | Unset = False,
 ) -> Response[Problem | ProjectBackupScheduleRecoveryStatus]:
-    """Read the recovery receipt for an exact reviewed backup schedule.
+    """Read the recovery receipt for an exact reviewed backup schedule (organization scope).
 
-     Read the original first-run outcome, the approved refresh linked to this
+     This operation applies to the selected organization.
+    Read the original first-run outcome, the approved refresh linked to this
     plan, and links to the current environment backup checks. Requires project
     and PostgreSQL read access. Request check_promotion to read the current
     saved backup policies and evidence for each reviewed environment.
@@ -237,9 +240,10 @@ async def asyncio(
     database: str,
     check_promotion: bool | Unset = False,
 ) -> Problem | ProjectBackupScheduleRecoveryStatus | None:
-    """Read the recovery receipt for an exact reviewed backup schedule.
+    """Read the recovery receipt for an exact reviewed backup schedule (organization scope).
 
-     Read the original first-run outcome, the approved refresh linked to this
+     This operation applies to the selected organization.
+    Read the original first-run outcome, the approved refresh linked to this
     plan, and links to the current environment backup checks. Requires project
     and PostgreSQL read access. Request check_promotion to read the current
     saved backup policies and evidence for each reviewed environment.

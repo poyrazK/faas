@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { BackupScheduleFirstRunWebhookDelivery } from './BackupScheduleFirstRunWebhookDelivery.js';
+/**
+ * The linked recovery refresh and optional webhook delivery evidence.
+ */
 export type BackupScheduleRecoveryReceipt = {
   status: 'not_started' | 'in_progress' | 'verified' | 'failed';
   operation_id?: string;

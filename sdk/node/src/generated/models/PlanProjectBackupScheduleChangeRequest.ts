@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The requested schedule change and approved scope for a new review.
+ */
 export type PlanProjectBackupScheduleChangeRequest = {
   /**
    * PostgreSQL database name or canonical UUID.

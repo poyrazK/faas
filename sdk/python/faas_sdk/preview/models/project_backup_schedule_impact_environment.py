@@ -32,6 +32,8 @@ T = TypeVar("T", bound="ProjectBackupScheduleImpactEnvironment")
 
 @_attrs_define
 class ProjectBackupScheduleImpactEnvironment:
+    """The projected headroom of one environment for the reviewed start time."""
+
     environment: str
     environment_id: UUID
     workloads: list[ProjectEnvironmentBackupWorkload]
@@ -43,6 +45,7 @@ class ProjectBackupScheduleImpactEnvironment:
     start_seconds_before_expiry: float | Unset = UNSET
     completion_seconds_before_expiry: float | Unset = UNSET
     completion_forecast: ProjectEnvironmentBackupCompletionForecast | Unset = UNSET
+    """The measured timing inputs and projected completion of the next verification."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

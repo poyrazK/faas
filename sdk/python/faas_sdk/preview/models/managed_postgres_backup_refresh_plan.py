@@ -15,6 +15,8 @@ T = TypeVar("T", bound="ManagedPostgresBackupRefreshPlan")
 
 @_attrs_define
 class ManagedPostgresBackupRefreshPlan:
+    """A review of the schedule and destination that an on-demand backup would use."""
+
     database_id: UUID
     bucket_app_id: UUID
     bucket_id: UUID

@@ -27,6 +27,8 @@ T = TypeVar("T", bound="ManagedPostgresRestoreDrillSchedule")
 
 @_attrs_define
 class ManagedPostgresRestoreDrillSchedule:
+    """The recurring drill configuration, next slot and latest successful check."""
+
     source_database_id: UUID
     enabled: bool
     status: ManagedPostgresRestoreDrillScheduleStatus

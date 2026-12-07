@@ -18,6 +18,8 @@ T = TypeVar("T", bound="ProjectBackupScheduleIssuePage")
 
 @_attrs_define
 class ProjectBackupScheduleIssuePage:
+    """A page of tracked schedule changes currently requiring investigation."""
+
     project: str
     project_id: UUID
     items: list[ProjectBackupScheduleHistoryItem]

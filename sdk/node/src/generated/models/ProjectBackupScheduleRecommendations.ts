@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { ProjectBackupScheduleCandidate } from './ProjectBackupScheduleCandidate.js';
 import type { ProjectBackupScheduleImpact } from './ProjectBackupScheduleImpact.js';
+/**
+ * Candidate daily start times ranked by their projected verification headroom.
+ */
 export type ProjectBackupScheduleRecommendations = {
   window_utc: string;
   minimum_headroom_seconds: number;

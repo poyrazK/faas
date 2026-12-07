@@ -21,7 +21,9 @@ class PostgresPromotionCaptureTimeline:
     """Saved timeline availability for an exact promotion."""
 
     snapshot: PostgresPromotionTimelineSnapshot
+    """The saved observation timestamp and result used by release verification."""
     follow_up: PostgresPromotionTimelineCall | Unset = UNSET
+    """A tool call for opening the exact PostgreSQL evidence for a promotion."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

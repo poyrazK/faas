@@ -19,6 +19,8 @@ T = TypeVar("T", bound="ProjectBackupScheduleFirstRunEnvironment")
 
 @_attrs_define
 class ProjectBackupScheduleFirstRunEnvironment:
+    """The first backup's measured headroom for an affected environment."""
+
     environment: str
     environment_id: UUID
     workloads: list[ProjectEnvironmentBackupWorkload]

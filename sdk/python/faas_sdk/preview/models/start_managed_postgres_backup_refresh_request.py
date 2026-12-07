@@ -10,6 +10,8 @@ T = TypeVar("T", bound="StartManagedPostgresBackupRefreshRequest")
 
 @_attrs_define
 class StartManagedPostgresBackupRefreshRequest:
+    """The reviewed digest that authorizes a specific on-demand backup."""
+
     plan_digest: str
     """Exact digest of the approved schedule and destination."""
 

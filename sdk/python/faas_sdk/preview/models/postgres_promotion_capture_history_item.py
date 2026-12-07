@@ -43,6 +43,7 @@ class PostgresPromotionCaptureHistoryItem:
     regression_notification: PostgresPromotionQueryNotification | Unset = UNSET
     """Decision or delivery status for the opted-in promotion regression webhook."""
     follow_up: PostgresPromotionQueryIncidentCall | Unset = UNSET
+    """A read-only tool call to review retained PostgreSQL query regression evidence."""
     saved_timeline: PostgresPromotionCaptureTimeline | Unset = UNSET
     """Saved timeline availability for an exact promotion."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

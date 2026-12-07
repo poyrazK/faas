@@ -9,6 +9,9 @@ import type { BackupSchedulePendingDiagnostics } from './BackupSchedulePendingDi
 import type { BackupScheduleRecoveryNextStep } from './BackupScheduleRecoveryNextStep.js';
 import type { BackupScheduleRecoveryReceipt } from './BackupScheduleRecoveryReceipt.js';
 import type { ProjectBackupScheduleFirstRunEnvironment } from './ProjectBackupScheduleFirstRunEnvironment.js';
+/**
+ * The first scheduled delivery and verification after applying a reviewed change.
+ */
 export type ProjectBackupScheduleFirstRun = {
   plan_id: string;
   project: string;

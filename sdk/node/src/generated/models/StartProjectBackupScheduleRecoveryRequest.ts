@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { BackupScheduleFirstRunWebhookRef } from './BackupScheduleFirstRunWebhookRef.js';
+/**
+ * The recovery review digest and optional receiver for the exact retry.
+ */
 export type StartProjectBackupScheduleRecoveryRequest = {
   /**
    * Digest from the reviewed recovery preview.

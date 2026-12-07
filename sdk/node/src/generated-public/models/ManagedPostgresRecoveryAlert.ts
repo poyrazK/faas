@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ManagedPostgresRecoveryAction } from './ManagedPostgresRecoveryAction.js';
+/**
+ * A recorded recovery alert with its evidence, notification state and follow-up.
+ */
 export type ManagedPostgresRecoveryAlert = {
   alert_id: string;
   condition: 'failed' | 'stale' | 'blocked' | 'backup_failed' | 'backup_overdue' | 'backup_cleanup_stalled';

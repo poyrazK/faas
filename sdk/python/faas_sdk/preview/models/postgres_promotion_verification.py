@@ -25,6 +25,8 @@ T = TypeVar("T", bound="PostgresPromotionVerification")
 
 @_attrs_define
 class PostgresPromotionVerification:
+    """The PostgreSQL evidence and readiness verdict for verifying a specific promoted release."""
+
     promotion_id: UUID
     project_id: UUID
     project: str
@@ -34,6 +36,7 @@ class PostgresPromotionVerification:
     status: PostgresPromotionVerificationStatus
     code: str
     thresholds: PostgresPromotionQueryAlertThresholds
+    """The latency and execution-time thresholds used to detect a query regression."""
     checked_at: datetime.datetime
     previous_release_id: UUID | Unset = UNSET
     target_release_id: UUID | Unset = UNSET
@@ -42,7 +45,9 @@ class PostgresPromotionVerification:
     captured_at: datetime.datetime | Unset = UNSET
     expires_at: datetime.datetime | Unset = UNSET
     follow_up: PostgresPromotionQueryIncidentCall | Unset = UNSET
+    """A read-only tool call to review retained PostgreSQL query regression evidence."""
     explanation: PostgresPromotionVerificationExplanation | Unset = UNSET
+    """A reason and any threshold that contributed to the release verification verdict."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"filippo.io/age"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
+	"github.com/onebox-faas/faas/pkg/dbguest"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/pgarchive"
@@ -72,10 +74,11 @@ func backupFixtureCommand(ctx context.Context, database *pgxpool.Pool, executabl
 }
 
 type scheduledBackupObjects struct {
-	dest    BackupDestination
-	objects map[string][]byte
-	puts    int
-	lostACK bool
+	dest          BackupDestination
+	objects       map[string][]byte
+	puts          int
+	lostACK       bool
+	interruptRead string
 }
 
 func (b *scheduledBackupObjects) CheckBackupDestination(_ context.Context, dest BackupDestination) error {
@@ -283,7 +286,16 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 	if _, err := worker.Get(ctx, owner, uuid.NewString(), database, requestID); !errors.Is(err, managedpostgres.ErrNotFound) {
 		t.Fatalf("read private receipt from another organization: %v", err)
 	}
+	objects.interruptRead = complete.LastArchive
+	if queued := advance(t, worker, requestID, "queued"); queued.ErrorCode != "" {
+		t.Fatalf("interrupted integrity check recorded a terminal error: %+v", queued)
+	}
 	advance(t, worker, requestID, "restoring")
+	objects.interruptRead = complete.LastArchive
+	if restoring := advance(t, worker, requestID, "restoring"); restoring.ErrorCode != "" ||
+		verify.progress.ErrorCode != dbguest.ErrCodeArchiveUploadInterrupted {
+		t.Fatalf("interrupted upload lost its retry status: %+v %+v", restoring, verify.progress)
+	}
 	advance(t, worker, requestID, "restoring") // pg_restore committed but acknowledgement was lost.
 	if verify.target == nil || verify.imports != 1 {
 		t.Fatalf("archive was not restored before restart")
@@ -900,6 +912,10 @@ func (b *scheduledBackupObjects) OpenBackupObject(ctx context.Context, dest Back
 	if !ok {
 		return nil, objectstorage.ErrNotFound
 	}
+	if b.interruptRead == key {
+		b.interruptRead = ""
+		return io.NopCloser(iotest.ErrReader(io.ErrUnexpectedEOF)), nil
+	}
 	return io.NopCloser(bytes.NewReader(raw)), nil
 }
 
@@ -941,12 +957,18 @@ func (f *backupVerificationFixture) RestoreBackupVerificationTarget(ctx context.
 	if f.target == nil || f.id != id {
 		return managedpostgres.ImportStatus{}, managedpostgres.ErrNotFound
 	}
-	f.imports++
 	restore := backupFixtureCommand(ctx, f.target, "pg_restore", "--single-transaction", "--exit-on-error", "--no-owner", "--no-acl")
 	var archive bytes.Buffer
 	if err := manifest.Copy(&archive, body); err != nil {
+		if errors.Is(err, io.ErrUnexpectedEOF) {
+			f.progress = managedpostgres.ImportStatus{
+				OperationID: operation, State: managedpostgres.ImportFailed, ErrorCode: dbguest.ErrCodeArchiveUploadInterrupted,
+			}
+			return f.progress, nil
+		}
 		return managedpostgres.ImportStatus{}, err
 	}
+	f.imports++
 	restore.Stdin = &archive
 	if output, err := restore.CombinedOutput(); err != nil {
 		return managedpostgres.ImportStatus{}, fmt.Errorf("restore scheduled archive: %w: %s", err, output)

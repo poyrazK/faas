@@ -61,6 +61,7 @@ class PostgresMigrationPullRequest:
     traffic_workloads: list[PostgresMigrationTrafficWorkload] | Unset = UNSET
     """Named workload results on separate disposable databases for the current verified pair."""
     writer_compatibility: PostgresMigrationWriterCompatibility | Unset = UNSET
+    """Evidence that the reviewed migration is compatible with the configured writer cases."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

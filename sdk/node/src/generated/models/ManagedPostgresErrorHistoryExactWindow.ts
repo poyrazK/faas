@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The database, time bounds and optional binding for an exact query error lookback.
+ */
 export type ManagedPostgresErrorHistoryExactWindow = {
   database_id: string;
   from: string;

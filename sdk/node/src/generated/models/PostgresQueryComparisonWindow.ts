@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The duration and sampling coverage used to normalize observed query metrics.
+ */
 export type PostgresQueryComparisonWindow = {
   database_id: string;
   enabled: boolean;

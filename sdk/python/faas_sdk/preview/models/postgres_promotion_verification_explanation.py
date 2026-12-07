@@ -21,6 +21,8 @@ T = TypeVar("T", bound="PostgresPromotionVerificationExplanation")
 
 @_attrs_define
 class PostgresPromotionVerificationExplanation:
+    """A reason and any threshold that contributed to the release verification verdict."""
+
     scope: PostgresPromotionVerificationExplanationScope
     before_coverage_percent: float
     after_coverage_percent: float

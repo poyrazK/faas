@@ -30,7 +30,7 @@ class ManagedPostgresLockBlockerSession:
     wait_event: str | Unset = UNSET
     """PostgreSQL wait event at sample time."""
     backend_start: datetime.datetime | Unset = UNSET
-    """Start time of the PostgreSQL client backend."""
+    """The blocker session's original backend start time."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

@@ -17,8 +17,10 @@ T = TypeVar("T", bound="ApplyProjectBackupScheduleChangeRequest")
 
 @_attrs_define
 class ApplyProjectBackupScheduleChangeRequest:
+    """The exact database and approval digest for applying a reviewed schedule."""
+
     database: str
-    """Database name or canonical UUID from the reviewed plan."""
+    """Database name or UUID to apply the reviewed schedule change to."""
     notify_first_run: bool | Unset = UNSET
     """Request one email to the account or organization owner when the first backup reaches a final result."""
     first_run_webhook: BackupScheduleFirstRunWebhookRef | Unset = UNSET

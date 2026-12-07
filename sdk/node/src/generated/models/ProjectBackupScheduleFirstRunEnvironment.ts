@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ProjectEnvironmentBackupWorkload } from './ProjectEnvironmentBackupWorkload.js';
+/**
+ * The first backup's measured headroom for an affected environment.
+ */
 export type ProjectBackupScheduleFirstRunEnvironment = {
   environment: string;
   environment_id: string;

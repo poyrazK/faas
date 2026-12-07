@@ -15,6 +15,8 @@ T = TypeVar("T", bound="PostgresQueryComparisonWindow")
 
 @_attrs_define
 class PostgresQueryComparisonWindow:
+    """The duration and sampling coverage used to normalize observed query metrics."""
+
     database_id: UUID
     enabled: bool
     since: datetime.datetime

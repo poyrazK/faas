@@ -23,6 +23,8 @@ T = TypeVar("T", bound="ProjectEnvironmentBackupBatchProgress")
 
 @_attrs_define
 class ProjectEnvironmentBackupBatchProgress:
+    """Aggregate deliverability and verification progress for the saved batch."""
+
     evaluated_at: datetime.datetime
     total_databases: int
     verified_databases: int

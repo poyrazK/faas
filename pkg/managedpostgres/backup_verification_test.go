@@ -40,15 +40,22 @@ func TestBackupVerificationTargetPreservesSourceAndArchivedMajor(t *testing.T) {
 	service := testService(t, registry, store)
 	const account, organization = "account-a", "org-a"
 	ctx := WithOwnership(t.Context(), organization, organization)
-	source, err := service.Create(ctx, CreateRequest{AccountID: account, Name: "orders", Spec: testSpec()})
+	sourceSpec := testSpec()
+	sourceSpec.StorageLimitBytes = 50 << 30
+	source, err := service.Create(ctx, CreateRequest{AccountID: account, Name: "orders", Spec: sourceSpec})
 	if err != nil {
 		t.Fatal(err)
 	}
 	id := uuid.NewSHA1(uuid.NameSpaceOID, []byte("verify-archive")).String()
 	digest := sha256.Sum256([]byte("PGDMP"))
 	manifest := pgarchive.Manifest{
-		Source:    pgexport.Source{Major: 16, DatabaseBytes: 1 << 20, CapturedAt: time.Now().UTC(), Extensions: []pgextension.Installed{}},
+		Source:    pgexport.Source{Major: 16, DatabaseBytes: 45 << 30, CapturedAt: time.Now().UTC(), Extensions: []pgextension.Installed{}},
 		SizeBytes: 5, SHA256: hex.EncodeToString(digest[:]),
+	}
+	oversized := manifest
+	oversized.DatabaseBytes = 50 << 30
+	if ready, err := service.EnsureBackupVerificationTarget(ctx, account, source.ID, id, oversized); ready || !errors.Is(err, ErrBackupVerificationTargetTooSmall) {
+		t.Fatalf("target for oversized source ready=%v err=%v", ready, err)
 	}
 	for range 2 {
 		if ready, err := service.EnsureBackupVerificationTarget(ctx, account, source.ID, id, manifest); err != nil || !ready {
@@ -56,7 +63,7 @@ func TestBackupVerificationTargetPreservesSourceAndArchivedMajor(t *testing.T) {
 		}
 	}
 	target, err := store.Get(ctx, account, id)
-	if err != nil || target.Spec.PostgresMajor != 16 || target.OrgID != organization ||
+	if err != nil || target.Spec.PostgresMajor != 16 || target.OrgID != organization || target.Spec.StorageLimitBytes != 100<<30 ||
 		target.ProviderResourceID == source.ProviderResourceID || provider.provisionCalls != 2 || provider.restoreCalls != 0 {
 		t.Fatalf("unexpected target %+v err=%v", target, err)
 	}

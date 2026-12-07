@@ -19,9 +19,12 @@ T = TypeVar("T", bound="ManagedPostgresRecoveryAlerts")
 
 @_attrs_define
 class ManagedPostgresRecoveryAlerts:
+    """The database recovery alert policy and retained alert history."""
+
     database_id: UUID
     alerts: list[ManagedPostgresRecoveryAlert]
     policy: ManagedPostgresRecoveryAlertPolicy | Unset = UNSET
+    """Freshness, schedule-blocker and portable backup thresholds for recovery alerts."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

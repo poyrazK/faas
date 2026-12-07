@@ -29,6 +29,7 @@ class BackupScheduleRecoveryNextStep:
     command_args: list[str]
     mcp_tool: str | Unset = UNSET
     mcp_args: BackupScheduleRecoveryNextStepArgs | Unset = UNSET
+    """The API or MCP arguments for following up a reviewed first-run recovery."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

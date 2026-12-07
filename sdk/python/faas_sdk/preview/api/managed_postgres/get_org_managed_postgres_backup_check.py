@@ -66,10 +66,11 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     max_age: str,
 ) -> Response[ManagedPostgresBackupCheck | Problem]:
-    """Check portable PostgreSQL backup freshness
+    """Check portable PostgreSQL backup freshness (organization scope).
 
      Evaluates a passing receipt for the latest delivery and measures age from the original archive
-    capture. Uses recorded metadata and the server clock. Requires PostgreSQL read permission.
+    capture. Uses recorded metadata and the server clock. Requires PostgreSQL read permission
+    (organization backup verifications check read).
 
     Args:
         organization (str):
@@ -104,10 +105,11 @@ def sync(
     client: AuthenticatedClient | Client,
     max_age: str,
 ) -> ManagedPostgresBackupCheck | Problem | None:
-    """Check portable PostgreSQL backup freshness
+    """Check portable PostgreSQL backup freshness (organization scope).
 
      Evaluates a passing receipt for the latest delivery and measures age from the original archive
-    capture. Uses recorded metadata and the server clock. Requires PostgreSQL read permission.
+    capture. Uses recorded metadata and the server clock. Requires PostgreSQL read permission
+    (organization backup verifications check read).
 
     Args:
         organization (str):
@@ -137,10 +139,11 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     max_age: str,
 ) -> Response[ManagedPostgresBackupCheck | Problem]:
-    """Check portable PostgreSQL backup freshness
+    """Check portable PostgreSQL backup freshness (organization scope).
 
      Evaluates a passing receipt for the latest delivery and measures age from the original archive
-    capture. Uses recorded metadata and the server clock. Requires PostgreSQL read permission.
+    capture. Uses recorded metadata and the server clock. Requires PostgreSQL read permission
+    (organization backup verifications check read).
 
     Args:
         organization (str):
@@ -173,10 +176,11 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     max_age: str,
 ) -> ManagedPostgresBackupCheck | Problem | None:
-    """Check portable PostgreSQL backup freshness
+    """Check portable PostgreSQL backup freshness (organization scope).
 
      Evaluates a passing receipt for the latest delivery and measures age from the original archive
-    capture. Uses recorded metadata and the server clock. Requires PostgreSQL read permission.
+    capture. Uses recorded metadata and the server clock. Requires PostgreSQL read permission
+    (organization backup verifications check read).
 
     Args:
         organization (str):

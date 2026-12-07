@@ -23,6 +23,8 @@ T = TypeVar("T", bound="ProjectBackupScheduleChangeReceipt")
 
 @_attrs_define
 class ProjectBackupScheduleChangeReceipt:
+    """The result of applying a reviewed schedule change to its pinned database."""
+
     plan_id: UUID
     project_id: UUID
     database_id: UUID

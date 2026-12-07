@@ -16,10 +16,16 @@ T = TypeVar("T", bound="PostgresPromotionTimelineSources")
 
 @_attrs_define
 class PostgresPromotionTimelineSources:
+    """The query and error evidence sources available for a promotion timeline."""
+
     promotion: PostgresPromotionTimelineSource
+    """The status and scope of one PostgreSQL timeline evidence source."""
     comparison: PostgresPromotionTimelineSource
+    """The status and scope of one PostgreSQL timeline evidence source."""
     compute_activity: PostgresPromotionTimelineSource
+    """The status and scope of one PostgreSQL timeline evidence source."""
     query_errors: PostgresPromotionTimelineQueryErrors
+    """Query error counts and breakdowns observed in the promotion windows."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

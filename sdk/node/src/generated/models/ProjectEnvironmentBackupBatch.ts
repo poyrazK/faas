@@ -6,6 +6,9 @@ import type { ProjectEnvironmentBackupBatchItem } from './ProjectEnvironmentBack
 import type { ProjectEnvironmentBackupBatchPlan } from './ProjectEnvironmentBackupBatchPlan.js';
 import type { ProjectEnvironmentBackupBatchProgress } from './ProjectEnvironmentBackupBatchProgress.js';
 import type { ProjectEnvironmentBackupCheckResponse } from './ProjectEnvironmentBackupCheckResponse.js';
+/**
+ * The saved plan and progress receipt for a backup batch.
+ */
 export type ProjectEnvironmentBackupBatch = {
   plan: ProjectEnvironmentBackupBatchPlan;
   state: 'running' | 'awaiting_resume' | 'waiting' | 'finished' | 'blocked';

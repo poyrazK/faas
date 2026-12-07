@@ -20,6 +20,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.postgres_observation_window import PostgresObservationWindow
+    from ..models.postgres_promotion_query_capture_metadata import PostgresPromotionQueryCaptureMetadata
     from ..models.postgres_query_comparison import PostgresQueryComparison
 
 
@@ -28,6 +29,8 @@ T = TypeVar("T", bound="PostgresPromotionQueryImpact")
 
 @_attrs_define
 class PostgresPromotionQueryImpact:
+    """The observed query change between the preceding and promoted releases."""
+
     scope: PostgresPromotionQueryImpactScope
     status: PostgresPromotionQueryImpactStatus
     code: str
@@ -37,8 +40,15 @@ class PostgresPromotionQueryImpact:
     target_release_id: UUID | Unset = UNSET
     cutover_at: datetime.datetime | Unset = UNSET
     before: PostgresObservationWindow | Unset = UNSET
+    """The bounds and data coverage of a PostgreSQL comparison interval."""
     after: PostgresObservationWindow | Unset = UNSET
+    """The bounds and data coverage of a PostgreSQL comparison interval."""
     comparison: PostgresQueryComparison | Unset = UNSET
+    """A comparison of ranked query fingerprints using matched database windows."""
+    retry_at: datetime.datetime | Unset = UNSET
+    """Earliest time to check for more comparison evidence."""
+    capture: PostgresPromotionQueryCaptureMetadata | Unset = UNSET
+    """Identity, observation times and notification state for the retained promotion capture."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -78,6 +88,14 @@ class PostgresPromotionQueryImpact:
         if not isinstance(self.comparison, Unset):
             comparison = self.comparison.to_dict()
 
+        retry_at: str | Unset = UNSET
+        if not isinstance(self.retry_at, Unset):
+            retry_at = self.retry_at.isoformat()
+
+        capture: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.capture, Unset):
+            capture = self.capture.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -103,12 +121,17 @@ class PostgresPromotionQueryImpact:
             field_dict["after"] = after
         if comparison is not UNSET:
             field_dict["comparison"] = comparison
+        if retry_at is not UNSET:
+            field_dict["retry_at"] = retry_at
+        if capture is not UNSET:
+            field_dict["capture"] = capture
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.postgres_observation_window import PostgresObservationWindow
+        from ..models.postgres_promotion_query_capture_metadata import PostgresPromotionQueryCaptureMetadata
         from ..models.postgres_query_comparison import PostgresQueryComparison
 
         d = dict(src_dict)
@@ -169,6 +192,20 @@ class PostgresPromotionQueryImpact:
         else:
             comparison = PostgresQueryComparison.from_dict(_comparison)
 
+        _retry_at = d.pop("retry_at", UNSET)
+        retry_at: datetime.datetime | Unset
+        if isinstance(_retry_at, Unset):
+            retry_at = UNSET
+        else:
+            retry_at = datetime.datetime.fromisoformat(_retry_at)
+
+        _capture = d.pop("capture", UNSET)
+        capture: PostgresPromotionQueryCaptureMetadata | Unset
+        if isinstance(_capture, Unset):
+            capture = UNSET
+        else:
+            capture = PostgresPromotionQueryCaptureMetadata.from_dict(_capture)
+
         postgres_promotion_query_impact = cls(
             scope=scope,
             status=status,
@@ -181,6 +218,8 @@ class PostgresPromotionQueryImpact:
             before=before,
             after=after,
             comparison=comparison,
+            retry_at=retry_at,
+            capture=capture,
         )
 
         postgres_promotion_query_impact.additional_properties = d

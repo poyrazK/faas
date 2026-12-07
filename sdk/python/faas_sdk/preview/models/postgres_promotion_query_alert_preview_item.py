@@ -31,6 +31,8 @@ T = TypeVar("T", bound="PostgresPromotionQueryAlertPreviewItem")
 
 @_attrs_define
 class PostgresPromotionQueryAlertPreviewItem:
+    """One promotion's comparison and predicted alert decision."""
+
     promotion_id: UUID
     completed_at: datetime.datetime
     baseline_verdict: PostgresPromotionQueryAlertPreviewItemBaselineVerdict
@@ -38,6 +40,7 @@ class PostgresPromotionQueryAlertPreviewItem:
     change: PostgresPromotionQueryAlertPreviewItemChange
     comparison_code: str | Unset = UNSET
     follow_up: PostgresPromotionQueryIncidentCall | Unset = UNSET
+    """A read-only tool call to review retained PostgreSQL query regression evidence."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

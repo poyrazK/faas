@@ -60,7 +60,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[ManagedPostgresBackupVerification | Problem]:
-    """Read a portable PostgreSQL backup verification receipt
+    """Read a portable PostgreSQL backup verification receipt (organization scope).
 
     Args:
         organization (str):
@@ -95,7 +95,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> ManagedPostgresBackupVerification | Problem | None:
-    """Read a portable PostgreSQL backup verification receipt
+    """Read a portable PostgreSQL backup verification receipt (organization scope).
 
     Args:
         organization (str):
@@ -125,7 +125,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[ManagedPostgresBackupVerification | Problem]:
-    """Read a portable PostgreSQL backup verification receipt
+    """Read a portable PostgreSQL backup verification receipt (organization scope).
 
     Args:
         organization (str):
@@ -158,7 +158,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> ManagedPostgresBackupVerification | Problem | None:
-    """Read a portable PostgreSQL backup verification receipt
+    """Read a portable PostgreSQL backup verification receipt (organization scope).
 
     Args:
         organization (str):

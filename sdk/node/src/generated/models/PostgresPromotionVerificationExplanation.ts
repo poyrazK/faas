@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { PostgresPromotionVerificationQuery } from './PostgresPromotionVerificationQuery.js';
+/**
+ * A reason and any threshold that contributed to the release verification verdict.
+ */
 export type PostgresPromotionVerificationExplanation = {
   scope: 'database_wide';
   before_coverage_percent: number;

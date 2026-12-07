@@ -103,16 +103,18 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: PlanProjectBackupScheduleChangeRequest,
 ) -> Response[Problem | ProjectBackupScheduleChangePlan]:
-    """Review an exact PostgreSQL backup schedule change.
+    """Review an exact PostgreSQL backup schedule change (organization scope).
 
      Record the current backup destination and verification settings with the proposed UTC start. The
     plan expires in ten minutes or at the proposed start. Requires project environment and PostgreSQL
-    management access and write access to the existing private destination.
+    management access and write access to the existing private destination (organization backup schedule
+    changes plan submit).
 
     Args:
         organization (str):
         slug (str):
-        body (PlanProjectBackupScheduleChangeRequest):
+        body (PlanProjectBackupScheduleChangeRequest): The requested schedule change and approved
+            scope for a new review.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -142,16 +144,18 @@ def sync(
     client: AuthenticatedClient | Client,
     body: PlanProjectBackupScheduleChangeRequest,
 ) -> Problem | ProjectBackupScheduleChangePlan | None:
-    """Review an exact PostgreSQL backup schedule change.
+    """Review an exact PostgreSQL backup schedule change (organization scope).
 
      Record the current backup destination and verification settings with the proposed UTC start. The
     plan expires in ten minutes or at the proposed start. Requires project environment and PostgreSQL
-    management access and write access to the existing private destination.
+    management access and write access to the existing private destination (organization backup schedule
+    changes plan submit).
 
     Args:
         organization (str):
         slug (str):
-        body (PlanProjectBackupScheduleChangeRequest):
+        body (PlanProjectBackupScheduleChangeRequest): The requested schedule change and approved
+            scope for a new review.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -176,16 +180,18 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: PlanProjectBackupScheduleChangeRequest,
 ) -> Response[Problem | ProjectBackupScheduleChangePlan]:
-    """Review an exact PostgreSQL backup schedule change.
+    """Review an exact PostgreSQL backup schedule change (organization scope).
 
      Record the current backup destination and verification settings with the proposed UTC start. The
     plan expires in ten minutes or at the proposed start. Requires project environment and PostgreSQL
-    management access and write access to the existing private destination.
+    management access and write access to the existing private destination (organization backup schedule
+    changes plan submit).
 
     Args:
         organization (str):
         slug (str):
-        body (PlanProjectBackupScheduleChangeRequest):
+        body (PlanProjectBackupScheduleChangeRequest): The requested schedule change and approved
+            scope for a new review.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -213,16 +219,18 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: PlanProjectBackupScheduleChangeRequest,
 ) -> Problem | ProjectBackupScheduleChangePlan | None:
-    """Review an exact PostgreSQL backup schedule change.
+    """Review an exact PostgreSQL backup schedule change (organization scope).
 
      Record the current backup destination and verification settings with the proposed UTC start. The
     plan expires in ten minutes or at the proposed start. Requires project environment and PostgreSQL
-    management access and write access to the existing private destination.
+    management access and write access to the existing private destination (organization backup schedule
+    changes plan submit).
 
     Args:
         organization (str):
         slug (str):
-        body (PlanProjectBackupScheduleChangeRequest):
+        body (PlanProjectBackupScheduleChangeRequest): The requested schedule change and approved
+            scope for a new review.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

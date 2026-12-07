@@ -24,6 +24,8 @@ T = TypeVar("T", bound="ProjectEnvironmentBackupScheduleTiming")
 
 @_attrs_define
 class ProjectEnvironmentBackupScheduleTiming:
+    """The schedule's projected position relative to the current verification deadline."""
+
     code: ProjectEnvironmentBackupScheduleTimingCode
     fresh_until: datetime.datetime | Unset = UNSET
     next_run_at: datetime.datetime | Unset = UNSET
@@ -31,7 +33,9 @@ class ProjectEnvironmentBackupScheduleTiming:
     verify_after_delivery: bool | Unset = UNSET
     active_refresh_id: UUID | Unset = UNSET
     completion_forecast: ProjectEnvironmentBackupCompletionForecast | Unset = UNSET
+    """The measured timing inputs and projected completion of the next verification."""
     follow_up: ProjectEnvironmentBackupFollowUp | Unset = UNSET
+    """A follow-up command or tool grounded in the reviewed backup results."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

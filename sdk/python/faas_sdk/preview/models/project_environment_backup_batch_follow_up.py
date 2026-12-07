@@ -24,11 +24,14 @@ T = TypeVar("T", bound="ProjectEnvironmentBackupBatchFollowUp")
 
 @_attrs_define
 class ProjectEnvironmentBackupBatchFollowUp:
+    """A scoped action to recheck backup freshness after the batch finishes."""
+
     code: ProjectEnvironmentBackupBatchFollowUpCode
     eligible_database_count: int
     command_args: list[str]
     mcp_tool: ProjectEnvironmentBackupBatchFollowUpMcpTool
     mcp_args: ProjectEnvironmentBackupBatchPlanArgs
+    """The project and environment inputs used to inspect backup freshness."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

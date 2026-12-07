@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { PostgresPromotionTimelineQueryErrors } from './PostgresPromotionTimelineQueryErrors.js';
 import type { PostgresPromotionTimelineSource } from './PostgresPromotionTimelineSource.js';
+/**
+ * The query and error evidence sources available for a promotion timeline.
+ */
 export type PostgresPromotionTimelineSources = {
   promotion: PostgresPromotionTimelineSource;
   comparison: PostgresPromotionTimelineSource;

@@ -107,17 +107,18 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: ApplyProjectBackupScheduleChangeRequest,
 ) -> Response[Problem | ProjectBackupScheduleChangeReceipt]:
-    """Apply a reviewed PostgreSQL backup schedule change.
+    """Apply a reviewed PostgreSQL backup schedule change (organization scope).
 
      Recheck the protected consumer scope and backup headroom and save the exact reviewed start. Retrying
     the same plan returns its original receipt. Requires current PostgreSQL management and private
-    destination write access.
+    destination write access (organization backup schedule changes apply submit).
 
     Args:
         organization (str):
         slug (str):
         plan_id (UUID):
-        body (ApplyProjectBackupScheduleChangeRequest):
+        body (ApplyProjectBackupScheduleChangeRequest): The exact database and approval digest for
+            applying a reviewed schedule.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -149,17 +150,18 @@ def sync(
     client: AuthenticatedClient | Client,
     body: ApplyProjectBackupScheduleChangeRequest,
 ) -> Problem | ProjectBackupScheduleChangeReceipt | None:
-    """Apply a reviewed PostgreSQL backup schedule change.
+    """Apply a reviewed PostgreSQL backup schedule change (organization scope).
 
      Recheck the protected consumer scope and backup headroom and save the exact reviewed start. Retrying
     the same plan returns its original receipt. Requires current PostgreSQL management and private
-    destination write access.
+    destination write access (organization backup schedule changes apply submit).
 
     Args:
         organization (str):
         slug (str):
         plan_id (UUID):
-        body (ApplyProjectBackupScheduleChangeRequest):
+        body (ApplyProjectBackupScheduleChangeRequest): The exact database and approval digest for
+            applying a reviewed schedule.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -186,17 +188,18 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: ApplyProjectBackupScheduleChangeRequest,
 ) -> Response[Problem | ProjectBackupScheduleChangeReceipt]:
-    """Apply a reviewed PostgreSQL backup schedule change.
+    """Apply a reviewed PostgreSQL backup schedule change (organization scope).
 
      Recheck the protected consumer scope and backup headroom and save the exact reviewed start. Retrying
     the same plan returns its original receipt. Requires current PostgreSQL management and private
-    destination write access.
+    destination write access (organization backup schedule changes apply submit).
 
     Args:
         organization (str):
         slug (str):
         plan_id (UUID):
-        body (ApplyProjectBackupScheduleChangeRequest):
+        body (ApplyProjectBackupScheduleChangeRequest): The exact database and approval digest for
+            applying a reviewed schedule.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -226,17 +229,18 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: ApplyProjectBackupScheduleChangeRequest,
 ) -> Problem | ProjectBackupScheduleChangeReceipt | None:
-    """Apply a reviewed PostgreSQL backup schedule change.
+    """Apply a reviewed PostgreSQL backup schedule change (organization scope).
 
      Recheck the protected consumer scope and backup headroom and save the exact reviewed start. Retrying
     the same plan returns its original receipt. Requires current PostgreSQL management and private
-    destination write access.
+    destination write access (organization backup schedule changes apply submit).
 
     Args:
         organization (str):
         slug (str):
         plan_id (UUID):
-        body (ApplyProjectBackupScheduleChangeRequest):
+        body (ApplyProjectBackupScheduleChangeRequest): The exact database and approval digest for
+            applying a reviewed schedule.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

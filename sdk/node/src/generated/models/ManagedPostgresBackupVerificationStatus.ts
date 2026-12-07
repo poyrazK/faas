@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ManagedPostgresBackupVerification } from './ManagedPostgresBackupVerification.js';
+/**
+ * The latest delivery, current verification and last passing archive receipt.
+ */
 export type ManagedPostgresBackupVerificationStatus = {
   database_id: string;
   latest_archive_id?: string;
@@ -14,15 +17,15 @@ export type ManagedPostgresBackupVerificationStatus = {
   latest_run?: ManagedPostgresBackupVerification;
   last_passed?: ManagedPostgresBackupVerification;
   /**
-   * Automatic verification is enabled for new deliveries.
+   * Whether the schedule automatically verifies each new delivery.
    */
   verify_after_delivery?: boolean;
   /**
-   * The latest delivery is queued for automatic verification.
+   * Whether the most recent delivery is queued before a verification run starts.
    */
   verification_pending?: boolean;
   /**
-   * Why the queued delivery is waiting.
+   * Reason verification of this schedule's latest archive is still queued.
    */
   verification_blocker?: 'previous_verification_active';
   /**

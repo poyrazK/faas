@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ProjectEnvironmentBackupAlertItem } from './ProjectEnvironmentBackupAlertItem.js';
+/**
+ * A page of backup alerts across the selected project environments.
+ */
 export type ProjectEnvironmentBackupAlertPage = {
   items: Array<ProjectEnvironmentBackupAlertItem>;
   /**

@@ -26,6 +26,8 @@ T = TypeVar("T", bound="ProjectBackupScheduleRecoveryStatus")
 
 @_attrs_define
 class ProjectBackupScheduleRecoveryStatus:
+    """The tracked recovery attempt and a fresh check of its promotion evidence."""
+
     plan_id: UUID
     project: str
     project_id: UUID
@@ -37,12 +39,14 @@ class ProjectBackupScheduleRecoveryStatus:
     first_run: ProjectBackupScheduleHistoryCheck
     """Exact read-only API path and CLI arguments to inspect the first backup for this plan."""
     recovery: BackupScheduleRecoveryReceipt
+    """The linked recovery refresh and optional webhook delivery evidence."""
     promotion_checks: list[BackupSchedulePromotionCheck]
     reviewed_environment_ids: list[UUID] | Unset = UNSET
     schedule_revision: UUID | Unset = UNSET
-    """Schedule revision pinned by the reviewed first run."""
+    """Backup schedule revision recorded in this recovery status."""
     first_run_error_code: str | Unset = UNSET
     promotion_recheck: BackupSchedulePromotionRecheck | Unset = UNSET
+    """Promotion backup policy verdicts re-evaluated after the recovery export."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

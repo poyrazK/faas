@@ -5,6 +5,9 @@
 import type { PostgresPromotionQueryAlertThresholds } from './PostgresPromotionQueryAlertThresholds.js';
 import type { PostgresPromotionQueryIncidentCall } from './PostgresPromotionQueryIncidentCall.js';
 import type { PostgresPromotionVerificationExplanation } from './PostgresPromotionVerificationExplanation.js';
+/**
+ * The PostgreSQL evidence and readiness verdict for verifying a specific promoted release.
+ */
 export type PostgresPromotionVerification = {
   promotion_id: string;
   project_id: string;

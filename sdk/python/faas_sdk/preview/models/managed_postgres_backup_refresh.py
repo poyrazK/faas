@@ -23,6 +23,8 @@ T = TypeVar("T", bound="ManagedPostgresBackupRefresh")
 
 @_attrs_define
 class ManagedPostgresBackupRefresh:
+    """Delivery and verification progress for one on-demand portable backup."""
+
     operation_id: UUID
     database_id: UUID
     state: ManagedPostgresBackupRefreshState

@@ -20,12 +20,15 @@ T = TypeVar("T", bound="PostgresPromotionQueryCapturePolicy")
 
 @_attrs_define
 class PostgresPromotionQueryCapturePolicy:
+    """The selected binding for post-promotion query sampling and any saved alert settings."""
+
     environment_id: UUID
     binding_id: UUID | Unset = UNSET
     database_id: UUID | Unset = UNSET
     app_id: UUID | Unset = UNSET
     enabled_at: datetime.datetime | Unset = UNSET
     regression_alert: PostgresPromotionQueryAlertPolicy | Unset = UNSET
+    """The retained receiver and regression thresholds for PostgreSQL promotion alerts."""
     readiness: PostgresPromotionCaptureReadiness | Unset = UNSET
     """Point-in-time readiness for capturing a comparison and using the configured regression webhook, if any."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

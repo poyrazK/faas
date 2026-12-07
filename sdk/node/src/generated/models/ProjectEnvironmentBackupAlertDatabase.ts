@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { ManagedPostgresRecoveryAction } from './ManagedPostgresRecoveryAction.js';
 import type { ProjectPromotionRecoveryBinding } from './ProjectPromotionRecoveryBinding.js';
+/**
+ * The database evidence that contributed to an environment backup alert.
+ */
 export type ProjectEnvironmentBackupAlertDatabase = {
   database_id: string;
   archive_id: string;

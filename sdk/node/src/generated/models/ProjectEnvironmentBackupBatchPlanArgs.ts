@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The project and environment inputs used to inspect backup freshness.
+ */
 export type ProjectEnvironmentBackupBatchPlanArgs = {
   project: string;
   environment: string;

@@ -26,12 +26,15 @@ T = TypeVar("T", bound="ProjectEnvironmentBackupCompletionForecast")
 
 @_attrs_define
 class ProjectEnvironmentBackupCompletionForecast:
+    """The measured timing inputs and projected completion of the next verification."""
+
     status: ProjectEnvironmentBackupCompletionForecastStatus
     reason: ProjectEnvironmentBackupCompletionForecastReason
     sample_count: int
     earliest_completion_at: datetime.datetime | Unset = UNSET
     latest_completion_at: datetime.datetime | Unset = UNSET
     follow_up: ProjectEnvironmentBackupFollowUp | Unset = UNSET
+    """A follow-up command or tool grounded in the reviewed backup results."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

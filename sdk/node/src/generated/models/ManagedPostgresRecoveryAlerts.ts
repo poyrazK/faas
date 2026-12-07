@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { ManagedPostgresRecoveryAlert } from './ManagedPostgresRecoveryAlert.js';
 import type { ManagedPostgresRecoveryAlertPolicy } from './ManagedPostgresRecoveryAlertPolicy.js';
+/**
+ * The database recovery alert policy and retained alert history.
+ */
 export type ManagedPostgresRecoveryAlerts = {
   database_id: string;
   policy?: ManagedPostgresRecoveryAlertPolicy;

@@ -108,9 +108,10 @@ def sync_detailed(
     min_added_ms_per_minute: int | Unset = 1000,
     explain: bool | Unset = False,
 ) -> Response[PostgresPromotionVerification | Problem]:
-    """Check the PostgreSQL query performance budget for an exact promotion.
+    """Check the PostgreSQL query performance budget for an exact promotion (organization scope).
 
-     Reads the retained comparison with account-wide PostgreSQL read access.
+     This operation applies to the selected organization.
+    Reads the retained comparison with account-wide PostgreSQL read access.
     Returns pending while evidence is being collected. Only comparable
     evidence within the supplied budget passes. Each omitted threshold
     uses its standard default independently of notification settings.
@@ -160,9 +161,10 @@ def sync(
     min_added_ms_per_minute: int | Unset = 1000,
     explain: bool | Unset = False,
 ) -> PostgresPromotionVerification | Problem | None:
-    """Check the PostgreSQL query performance budget for an exact promotion.
+    """Check the PostgreSQL query performance budget for an exact promotion (organization scope).
 
-     Reads the retained comparison with account-wide PostgreSQL read access.
+     This operation applies to the selected organization.
+    Reads the retained comparison with account-wide PostgreSQL read access.
     Returns pending while evidence is being collected. Only comparable
     evidence within the supplied budget passes. Each omitted threshold
     uses its standard default independently of notification settings.
@@ -207,9 +209,10 @@ async def asyncio_detailed(
     min_added_ms_per_minute: int | Unset = 1000,
     explain: bool | Unset = False,
 ) -> Response[PostgresPromotionVerification | Problem]:
-    """Check the PostgreSQL query performance budget for an exact promotion.
+    """Check the PostgreSQL query performance budget for an exact promotion (organization scope).
 
-     Reads the retained comparison with account-wide PostgreSQL read access.
+     This operation applies to the selected organization.
+    Reads the retained comparison with account-wide PostgreSQL read access.
     Returns pending while evidence is being collected. Only comparable
     evidence within the supplied budget passes. Each omitted threshold
     uses its standard default independently of notification settings.
@@ -257,9 +260,10 @@ async def asyncio(
     min_added_ms_per_minute: int | Unset = 1000,
     explain: bool | Unset = False,
 ) -> PostgresPromotionVerification | Problem | None:
-    """Check the PostgreSQL query performance budget for an exact promotion.
+    """Check the PostgreSQL query performance budget for an exact promotion (organization scope).
 
-     Reads the retained comparison with account-wide PostgreSQL read access.
+     This operation applies to the selected organization.
+    Reads the retained comparison with account-wide PostgreSQL read access.
     Returns pending while evidence is being collected. Only comparable
     evidence within the supplied budget passes. Each omitted threshold
     uses its standard default independently of notification settings.

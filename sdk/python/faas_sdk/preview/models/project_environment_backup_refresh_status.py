@@ -18,6 +18,8 @@ T = TypeVar("T", bound="ProjectEnvironmentBackupRefreshStatus")
 
 @_attrs_define
 class ProjectEnvironmentBackupRefreshStatus:
+    """The environment's latest refresh status for a dependent PostgreSQL database."""
+
     operation_id: UUID
     state: ProjectEnvironmentBackupRefreshStatusState
     archive_id: UUID | Unset = UNSET

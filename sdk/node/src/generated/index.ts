@@ -1840,6 +1840,7 @@ export type { ManagedPostgresRecoveryAlert } from './models/ManagedPostgresRecov
 export type { ManagedPostgresRecoveryAlertPolicy } from './models/ManagedPostgresRecoveryAlertPolicy.js';
 export type { ManagedPostgresRecoveryAlerts } from './models/ManagedPostgresRecoveryAlerts.js';
 export type { ManagedPostgresRecoveryBackup } from './models/ManagedPostgresRecoveryBackup.js';
+export type { ManagedPostgresRecoveryBrief } from './models/ManagedPostgresRecoveryBrief.js';
 export type { ManagedPostgresRecoveryItem } from './models/ManagedPostgresRecoveryItem.js';
 export type { ManagedPostgresRecoveryReport } from './models/ManagedPostgresRecoveryReport.js';
 export type { ManagedPostgresRecoverySchedule } from './models/ManagedPostgresRecoverySchedule.js';
@@ -3024,9 +3025,16 @@ export type { PlatformTenantUsageBucketResponse } from './models/PlatformTenantU
 export type { PlatformTenantUsageResponse } from './models/PlatformTenantUsageResponse.js';
 export type { PlatformTenantWebhookListResponse } from './models/PlatformTenantWebhookListResponse.js';
 export type { PlatformTenantWebhookResponse } from './models/PlatformTenantWebhookResponse.js';
+export type { PostgresBackupRefreshBatchID } from './models/PostgresBackupRefreshBatchID.js';
+export type { PostgresBackupRefreshOperationID } from './models/PostgresBackupRefreshOperationID.js';
+export type { PostgresBackupSchedulePlanID } from './models/PostgresBackupSchedulePlanID.js';
+export type { PostgresBackupVerificationRunID } from './models/PostgresBackupVerificationRunID.js';
 export type { PostgresChangeFeed } from './models/PostgresChangeFeed.js';
 export type { PostgresChangesPendingInstall } from './models/PostgresChangesPendingInstall.js';
 export type { PostgresChangesResponse } from './models/PostgresChangesResponse.js';
+export type { PostgresEvidenceEnvironment } from './models/PostgresEvidenceEnvironment.js';
+export type { PostgresEvidenceProjectSlug } from './models/PostgresEvidenceProjectSlug.js';
+export type { PostgresEvidencePromotionID } from './models/PostgresEvidencePromotionID.js';
 export type { PostgresMigrationLockProbe } from './models/PostgresMigrationLockProbe.js';
 export type { PostgresMigrationLockRisk } from './models/PostgresMigrationLockRisk.js';
 export type { PostgresMigrationPullRequest } from './models/PostgresMigrationPullRequest.js';
@@ -3058,6 +3066,7 @@ export type { PostgresPromotionQueryAlertPreviewCounts } from './models/Postgres
 export type { PostgresPromotionQueryAlertPreviewItem } from './models/PostgresPromotionQueryAlertPreviewItem.js';
 export type { PostgresPromotionQueryAlertThresholds } from './models/PostgresPromotionQueryAlertThresholds.js';
 export type { PostgresPromotionQueryCapture } from './models/PostgresPromotionQueryCapture.js';
+export type { PostgresPromotionQueryCaptureMetadata } from './models/PostgresPromotionQueryCaptureMetadata.js';
 export type { PostgresPromotionQueryCapturePolicy } from './models/PostgresPromotionQueryCapturePolicy.js';
 export type { PostgresPromotionQueryImpact } from './models/PostgresPromotionQueryImpact.js';
 export type { PostgresPromotionQueryIncidentArguments } from './models/PostgresPromotionQueryIncidentArguments.js';

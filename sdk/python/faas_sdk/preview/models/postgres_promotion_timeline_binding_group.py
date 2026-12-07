@@ -22,13 +22,17 @@ T = TypeVar("T", bound="PostgresPromotionTimelineBindingGroup")
 
 @_attrs_define
 class PostgresPromotionTimelineBindingGroup:
+    """The counts associated with one binding across the comparison windows."""
+
     kind: PostgresPromotionTimelineBindingGroupKind
     binding_id: UUID | Unset = UNSET
     app_id: UUID | Unset = UNSET
     app: str | Unset = UNSET
     """App slug when the current binding resolves in the promotion destination."""
     before: PostgresPromotionTimelineBindingWindow | Unset = UNSET
+    """The binding-specific counts recorded in one observation window."""
     after: PostgresPromotionTimelineBindingWindow | Unset = UNSET
+    """The binding-specific counts recorded in one observation window."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

@@ -109,9 +109,11 @@ def sync_detailed(
     min_slowdown_percent: int | Unset = UNSET,
     min_added_ms_per_minute: int | Unset = UNSET,
 ) -> Response[PostgresPromotionQueryAlertPreview | Problem]:
-    """Preview PostgreSQL regression thresholds against retained promotion comparisons.
+    """Preview PostgreSQL regression thresholds against retained promotion comparisons (organization
+    scope).
 
-     Requires project environment access and account-wide PostgreSQL read access.
+     This operation applies to the selected organization.
+    Requires project environment access and account-wide PostgreSQL read access.
     Evaluates up to the newest 100 completed retained captures of the selected binding.
     Provide at least one proposed threshold. An omitted threshold inherits its baseline value.
 
@@ -157,9 +159,11 @@ def sync(
     min_slowdown_percent: int | Unset = UNSET,
     min_added_ms_per_minute: int | Unset = UNSET,
 ) -> PostgresPromotionQueryAlertPreview | Problem | None:
-    """Preview PostgreSQL regression thresholds against retained promotion comparisons.
+    """Preview PostgreSQL regression thresholds against retained promotion comparisons (organization
+    scope).
 
-     Requires project environment access and account-wide PostgreSQL read access.
+     This operation applies to the selected organization.
+    Requires project environment access and account-wide PostgreSQL read access.
     Evaluates up to the newest 100 completed retained captures of the selected binding.
     Provide at least one proposed threshold. An omitted threshold inherits its baseline value.
 
@@ -200,9 +204,11 @@ async def asyncio_detailed(
     min_slowdown_percent: int | Unset = UNSET,
     min_added_ms_per_minute: int | Unset = UNSET,
 ) -> Response[PostgresPromotionQueryAlertPreview | Problem]:
-    """Preview PostgreSQL regression thresholds against retained promotion comparisons.
+    """Preview PostgreSQL regression thresholds against retained promotion comparisons (organization
+    scope).
 
-     Requires project environment access and account-wide PostgreSQL read access.
+     This operation applies to the selected organization.
+    Requires project environment access and account-wide PostgreSQL read access.
     Evaluates up to the newest 100 completed retained captures of the selected binding.
     Provide at least one proposed threshold. An omitted threshold inherits its baseline value.
 
@@ -246,9 +252,11 @@ async def asyncio(
     min_slowdown_percent: int | Unset = UNSET,
     min_added_ms_per_minute: int | Unset = UNSET,
 ) -> PostgresPromotionQueryAlertPreview | Problem | None:
-    """Preview PostgreSQL regression thresholds against retained promotion comparisons.
+    """Preview PostgreSQL regression thresholds against retained promotion comparisons (organization
+    scope).
 
-     Requires project environment access and account-wide PostgreSQL read access.
+     This operation applies to the selected organization.
+    Requires project environment access and account-wide PostgreSQL read access.
     Evaluates up to the newest 100 completed retained captures of the selected binding.
     Provide at least one proposed threshold. An omitted threshold inherits its baseline value.
 

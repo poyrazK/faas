@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The saved observation timestamp and result used by release verification.
+ */
 export type PostgresPromotionTimelineSnapshot = {
   status: 'saved' | 'pending' | 'not_recorded' | 'expired' | 'unavailable';
   code: string;

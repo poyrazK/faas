@@ -119,9 +119,10 @@ def sync_detailed(
     daily_at_utc: str,
     environment_id: list[UUID] | Unset = UNSET,
 ) -> Response[Problem | ProjectBackupScheduleImpact]:
-    """Compare a PostgreSQL backup schedule across protected project environments.
+    """Compare a PostgreSQL backup schedule across protected project environments (organization scope).
 
-     Compare one proposed daily UTC start against the current backup freshness
+     This operation applies to the selected organization.
+    Compare one proposed daily UTC start against the current backup freshness
     deadline in each protected project environment that uses the database.
     Completion estimates use the current schedule's comparable runs.
     Requires project environment and PostgreSQL read access.
@@ -165,9 +166,10 @@ def sync(
     daily_at_utc: str,
     environment_id: list[UUID] | Unset = UNSET,
 ) -> Problem | ProjectBackupScheduleImpact | None:
-    """Compare a PostgreSQL backup schedule across protected project environments.
+    """Compare a PostgreSQL backup schedule across protected project environments (organization scope).
 
-     Compare one proposed daily UTC start against the current backup freshness
+     This operation applies to the selected organization.
+    Compare one proposed daily UTC start against the current backup freshness
     deadline in each protected project environment that uses the database.
     Completion estimates use the current schedule's comparable runs.
     Requires project environment and PostgreSQL read access.
@@ -206,9 +208,10 @@ async def asyncio_detailed(
     daily_at_utc: str,
     environment_id: list[UUID] | Unset = UNSET,
 ) -> Response[Problem | ProjectBackupScheduleImpact]:
-    """Compare a PostgreSQL backup schedule across protected project environments.
+    """Compare a PostgreSQL backup schedule across protected project environments (organization scope).
 
-     Compare one proposed daily UTC start against the current backup freshness
+     This operation applies to the selected organization.
+    Compare one proposed daily UTC start against the current backup freshness
     deadline in each protected project environment that uses the database.
     Completion estimates use the current schedule's comparable runs.
     Requires project environment and PostgreSQL read access.
@@ -250,9 +253,10 @@ async def asyncio(
     daily_at_utc: str,
     environment_id: list[UUID] | Unset = UNSET,
 ) -> Problem | ProjectBackupScheduleImpact | None:
-    """Compare a PostgreSQL backup schedule across protected project environments.
+    """Compare a PostgreSQL backup schedule across protected project environments (organization scope).
 
-     Compare one proposed daily UTC start against the current backup freshness
+     This operation applies to the selected organization.
+    Compare one proposed daily UTC start against the current backup freshness
     deadline in each protected project environment that uses the database.
     Completion estimates use the current schedule's comparable runs.
     Requires project environment and PostgreSQL read access.

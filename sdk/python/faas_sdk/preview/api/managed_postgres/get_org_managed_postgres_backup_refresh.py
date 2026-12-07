@@ -60,7 +60,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[ManagedPostgresBackupRefresh | Problem]:
-    """Read one PostgreSQL backup refresh receipt
+    """Read one PostgreSQL backup refresh receipt (organization scope).
 
     Args:
         organization (str):
@@ -95,7 +95,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> ManagedPostgresBackupRefresh | Problem | None:
-    """Read one PostgreSQL backup refresh receipt
+    """Read one PostgreSQL backup refresh receipt (organization scope).
 
     Args:
         organization (str):
@@ -125,7 +125,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[ManagedPostgresBackupRefresh | Problem]:
-    """Read one PostgreSQL backup refresh receipt
+    """Read one PostgreSQL backup refresh receipt (organization scope).
 
     Args:
         organization (str):
@@ -158,7 +158,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> ManagedPostgresBackupRefresh | Problem | None:
-    """Read one PostgreSQL backup refresh receipt
+    """Read one PostgreSQL backup refresh receipt (organization scope).
 
     Args:
         organization (str):

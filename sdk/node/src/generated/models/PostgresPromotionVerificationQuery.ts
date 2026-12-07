@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { PostgresQueryComparisonMetrics } from './PostgresQueryComparisonMetrics.js';
+/**
+ * A changed query fingerprint that contributed to the promotion verification.
+ */
 export type PostgresPromotionVerificationQuery = {
   query_id: string;
   before: PostgresQueryComparisonMetrics;

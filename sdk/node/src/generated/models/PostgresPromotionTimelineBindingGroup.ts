@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { PostgresPromotionTimelineBindingWindow } from './PostgresPromotionTimelineBindingWindow.js';
+/**
+ * The counts associated with one binding across the comparison windows.
+ */
 export type PostgresPromotionTimelineBindingGroup = {
   binding_id?: string;
   kind: 'binding' | 'unattributed';

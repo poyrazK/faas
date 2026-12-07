@@ -12,6 +12,8 @@ T = TypeVar("T", bound="PostgresPromotionQueryIncidentArguments")
 
 @_attrs_define
 class PostgresPromotionQueryIncidentArguments:
+    """The workload and observation bounds for reopening a query incident."""
+
     app: str
     project: str
     environment: str

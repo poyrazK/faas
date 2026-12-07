@@ -22,10 +22,13 @@ T = TypeVar("T", bound="ProjectBackupScheduleRecommendations")
 
 @_attrs_define
 class ProjectBackupScheduleRecommendations:
+    """Candidate daily start times ranked by their projected verification headroom."""
+
     window_utc: str
     minimum_headroom_seconds: int
     status: ProjectBackupScheduleRecommendationsStatus
     impact: ProjectBackupScheduleImpact
+    """The current and proposed delivery timing against protected environment deadlines."""
     candidates: list[ProjectBackupScheduleCandidate]
     recommended_daily_at_utc: str | Unset = UNSET
     """Highest ranked candidate that satisfies the headroom and evidence requirements."""

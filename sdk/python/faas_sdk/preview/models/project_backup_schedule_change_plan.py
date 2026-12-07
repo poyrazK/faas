@@ -17,6 +17,8 @@ T = TypeVar("T", bound="ProjectBackupScheduleChangePlan")
 
 @_attrs_define
 class ProjectBackupScheduleChangePlan:
+    """A saved proposal with its digest, current schedule and projected impact."""
+
     id: UUID
     expires_at: datetime.datetime
     current_daily_at_utc: str
@@ -24,6 +26,7 @@ class ProjectBackupScheduleChangePlan:
     bucket_id: UUID
     minimum_headroom_seconds: int
     impact: ProjectBackupScheduleImpact
+    """The current and proposed delivery timing against protected environment deadlines."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

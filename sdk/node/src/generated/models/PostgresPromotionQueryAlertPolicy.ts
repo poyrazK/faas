@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The retained receiver and regression thresholds for PostgreSQL promotion alerts.
+ */
 export type PostgresPromotionQueryAlertPolicy = {
   webhook_id: string;
   min_latency_increase_percent: number;

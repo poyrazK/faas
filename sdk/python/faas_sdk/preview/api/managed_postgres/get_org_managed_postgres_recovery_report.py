@@ -66,7 +66,7 @@ def sync_detailed(
     """Read the organization PostgreSQL recovery report
 
      Reports recorded restore drill evidence and schedule blockers for the authorized managed PostgreSQL
-    inventory. Requires managed PostgreSQL read permission.
+    inventory. Requires managed PostgreSQL read permission (organization recovery read).
 
     Args:
         organization (str):
@@ -101,7 +101,7 @@ def sync(
     """Read the organization PostgreSQL recovery report
 
      Reports recorded restore drill evidence and schedule blockers for the authorized managed PostgreSQL
-    inventory. Requires managed PostgreSQL read permission.
+    inventory. Requires managed PostgreSQL read permission (organization recovery read).
 
     Args:
         organization (str):
@@ -131,7 +131,7 @@ async def asyncio_detailed(
     """Read the organization PostgreSQL recovery report
 
      Reports recorded restore drill evidence and schedule blockers for the authorized managed PostgreSQL
-    inventory. Requires managed PostgreSQL read permission.
+    inventory. Requires managed PostgreSQL read permission (organization recovery read).
 
     Args:
         organization (str):
@@ -164,7 +164,7 @@ async def asyncio(
     """Read the organization PostgreSQL recovery report
 
      Reports recorded restore drill evidence and schedule blockers for the authorized managed PostgreSQL
-    inventory. Requires managed PostgreSQL read permission.
+    inventory. Requires managed PostgreSQL read permission (organization recovery read).
 
     Args:
         organization (str):

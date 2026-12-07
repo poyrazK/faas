@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The environment's latest refresh status for a dependent PostgreSQL database.
+ */
 export type ProjectEnvironmentBackupRefreshStatus = {
   operation_id: string;
   state: 'exporting' | 'delivering' | 'awaiting_verification' | 'verifying' | 'cleaning_up' | 'passed' | 'failed';

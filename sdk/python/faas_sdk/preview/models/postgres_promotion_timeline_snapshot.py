@@ -18,6 +18,8 @@ T = TypeVar("T", bound="PostgresPromotionTimelineSnapshot")
 
 @_attrs_define
 class PostgresPromotionTimelineSnapshot:
+    """The saved observation timestamp and result used by release verification."""
+
     status: PostgresPromotionTimelineSnapshotStatus
     code: str
     schema_version: int | Unset = UNSET

@@ -3529,6 +3529,7 @@ from .managed_postgres_recovery_alerts import ManagedPostgresRecoveryAlerts
 from .managed_postgres_recovery_backup import ManagedPostgresRecoveryBackup
 from .managed_postgres_recovery_backup_state import ManagedPostgresRecoveryBackupState
 from .managed_postgres_recovery_backup_verification_blocker import ManagedPostgresRecoveryBackupVerificationBlocker
+from .managed_postgres_recovery_brief import ManagedPostgresRecoveryBrief
 from .managed_postgres_recovery_item import ManagedPostgresRecoveryItem
 from .managed_postgres_recovery_item_status import ManagedPostgresRecoveryItemStatus
 from .managed_postgres_recovery_report import ManagedPostgresRecoveryReport
@@ -5719,6 +5720,8 @@ from .postgres_promotion_query_alert_preview_item_proposed_verdict import (
 )
 from .postgres_promotion_query_alert_thresholds import PostgresPromotionQueryAlertThresholds
 from .postgres_promotion_query_capture import PostgresPromotionQueryCapture
+from .postgres_promotion_query_capture_metadata import PostgresPromotionQueryCaptureMetadata
+from .postgres_promotion_query_capture_metadata_status import PostgresPromotionQueryCaptureMetadataStatus
 from .postgres_promotion_query_capture_policy import PostgresPromotionQueryCapturePolicy
 from .postgres_promotion_query_capture_status import PostgresPromotionQueryCaptureStatus
 from .postgres_promotion_query_impact import PostgresPromotionQueryImpact
@@ -11994,6 +11997,7 @@ __all__ = (
     "ManagedPostgresRecoveryBackup",
     "ManagedPostgresRecoveryBackupState",
     "ManagedPostgresRecoveryBackupVerificationBlocker",
+    "ManagedPostgresRecoveryBrief",
     "ManagedPostgresRecoveryItem",
     "ManagedPostgresRecoveryItemStatus",
     "ManagedPostgresRecoveryReport",
@@ -14021,6 +14025,8 @@ __all__ = (
     "PostgresPromotionQueryAlertPreviewItemProposedVerdict",
     "PostgresPromotionQueryAlertThresholds",
     "PostgresPromotionQueryCapture",
+    "PostgresPromotionQueryCaptureMetadata",
+    "PostgresPromotionQueryCaptureMetadataStatus",
     "PostgresPromotionQueryCapturePolicy",
     "PostgresPromotionQueryCaptureStatus",
     "PostgresPromotionQueryImpact",

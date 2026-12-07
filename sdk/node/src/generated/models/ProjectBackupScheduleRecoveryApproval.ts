@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { StartManagedPostgresBackupRefreshRequest } from './StartManagedPostgresBackupRefreshRequest.js';
+/**
+ * The expected schedule and refresh identity required to apply a recovery preview.
+ */
 export type ProjectBackupScheduleRecoveryApproval = {
   /**
    * Keep this identifier when retrying the approved refresh.

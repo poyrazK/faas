@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ManagedPostgresRestoreDrillRun } from './ManagedPostgresRestoreDrillRun.js';
+/**
+ * The recurring drill configuration, next slot and latest successful check.
+ */
 export type ManagedPostgresRestoreDrillSchedule = {
   source_database_id: string;
   enabled: boolean;

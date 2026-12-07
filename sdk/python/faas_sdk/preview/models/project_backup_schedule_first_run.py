@@ -37,6 +37,8 @@ T = TypeVar("T", bound="ProjectBackupScheduleFirstRun")
 
 @_attrs_define
 class ProjectBackupScheduleFirstRun:
+    """The first scheduled delivery and verification after applying a reviewed change."""
+
     plan_id: UUID
     project: str
     project_id: UUID
@@ -49,6 +51,7 @@ class ProjectBackupScheduleFirstRun:
     headroom_gate: ProjectBackupScheduleFirstRunHeadroomGate | Unset = UNSET
     """Automation verdict derived from the first-run status. Present on servers with first-run gating."""
     notification: BackupScheduleFirstRunNotification | Unset = UNSET
+    """Email delivery status for the reviewed schedule's first backup result."""
     webhook_delivery: BackupScheduleFirstRunWebhookDelivery | Unset = UNSET
     """Delivery progress for a first-run webhook selected when the reviewed schedule was applied."""
     overdue_webhook_delivery: BackupScheduleFirstRunWebhookDelivery | Unset = UNSET
@@ -58,6 +61,7 @@ class ProjectBackupScheduleFirstRun:
     follow_up: BackupScheduleFirstRunFollowUp | Unset = UNSET
     """An exact command to inspect the outcome or preview a recovery action."""
     recovery: BackupScheduleRecoveryReceipt | Unset = UNSET
+    """The linked recovery refresh and optional webhook delivery evidence."""
     recovery_next_step: BackupScheduleRecoveryNextStep | Unset = UNSET
     """A read for the exact reviewed backup schedule and its linked recovery."""
     reviewed_environment_ids: list[UUID] | Unset = UNSET

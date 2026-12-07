@@ -14,6 +14,8 @@ T = TypeVar("T", bound="PostgresPromotionTimelineSource")
 
 @_attrs_define
 class PostgresPromotionTimelineSource:
+    """The status and scope of one PostgreSQL timeline evidence source."""
+
     status: str
     code: str
     from_: datetime.datetime | Unset = UNSET

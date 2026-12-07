@@ -111,7 +111,7 @@ def sync_detailed(
     cursor: str | Unset = UNSET,
     environment_id: list[UUID] | Unset = UNSET,
 ) -> Response[Problem | ProjectEnvironmentBackupCoveragePage]:
-    """List PostgreSQL backup coverage for protected environments.
+    """List PostgreSQL backup coverage for protected environments (organization scope).
 
      Review the current policy and last scheduled backup evaluation in the caller's organization.
     Requires project environment and PostgreSQL read access and native PostgreSQL operations preview.
@@ -153,7 +153,7 @@ def sync(
     cursor: str | Unset = UNSET,
     environment_id: list[UUID] | Unset = UNSET,
 ) -> Problem | ProjectEnvironmentBackupCoveragePage | None:
-    """List PostgreSQL backup coverage for protected environments.
+    """List PostgreSQL backup coverage for protected environments (organization scope).
 
      Review the current policy and last scheduled backup evaluation in the caller's organization.
     Requires project environment and PostgreSQL read access and native PostgreSQL operations preview.
@@ -190,7 +190,7 @@ async def asyncio_detailed(
     cursor: str | Unset = UNSET,
     environment_id: list[UUID] | Unset = UNSET,
 ) -> Response[Problem | ProjectEnvironmentBackupCoveragePage]:
-    """List PostgreSQL backup coverage for protected environments.
+    """List PostgreSQL backup coverage for protected environments (organization scope).
 
      Review the current policy and last scheduled backup evaluation in the caller's organization.
     Requires project environment and PostgreSQL read access and native PostgreSQL operations preview.
@@ -230,7 +230,7 @@ async def asyncio(
     cursor: str | Unset = UNSET,
     environment_id: list[UUID] | Unset = UNSET,
 ) -> Problem | ProjectEnvironmentBackupCoveragePage | None:
-    """List PostgreSQL backup coverage for protected environments.
+    """List PostgreSQL backup coverage for protected environments (organization scope).
 
      Review the current policy and last scheduled backup evaluation in the caller's organization.
     Requires project environment and PostgreSQL read access and native PostgreSQL operations preview.

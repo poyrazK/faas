@@ -44,6 +44,8 @@ T = TypeVar("T", bound="ProjectBackupScheduleHistoryItem")
 
 @_attrs_define
 class ProjectBackupScheduleHistoryItem:
+    """A historical schedule change with the evidence for its first planned delivery."""
+
     plan_id: UUID
     database: str
     database_id: UUID
@@ -81,6 +83,7 @@ class ProjectBackupScheduleHistoryItem:
     follow_up: BackupScheduleFirstRunFollowUp | Unset = UNSET
     """An exact command to inspect the outcome or preview a recovery action."""
     recovery: BackupScheduleRecoveryReceipt | Unset = UNSET
+    """The linked recovery refresh and optional webhook delivery evidence."""
     recovery_status: ProjectBackupScheduleHistoryCheck | Unset = UNSET
     """Exact read-only API path and CLI arguments to inspect the first backup for this plan."""
     recovery_next_step: BackupScheduleRecoveryNextStep | Unset = UNSET

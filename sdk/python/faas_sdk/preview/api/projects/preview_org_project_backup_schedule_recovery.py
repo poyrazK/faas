@@ -102,9 +102,10 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     database: str,
 ) -> Response[Problem | ProjectBackupScheduleRecoveryPreview]:
-    """Preview recovery for a reviewed PostgreSQL backup delivery failure.
+    """Preview recovery for a reviewed PostgreSQL backup delivery failure (organization scope).
 
-     Check the recorded first run, its current schedule revision, active
+     This operation applies to the selected organization.
+    Check the recorded first run, its current schedule revision, active
     backup work, and the private destination. A ready result includes the
     existing refresh plan digest and an explicit approval request. This read
     requires project and PostgreSQL read access, PostgreSQL management, and
@@ -146,9 +147,10 @@ def sync(
     client: AuthenticatedClient | Client,
     database: str,
 ) -> Problem | ProjectBackupScheduleRecoveryPreview | None:
-    """Preview recovery for a reviewed PostgreSQL backup delivery failure.
+    """Preview recovery for a reviewed PostgreSQL backup delivery failure (organization scope).
 
-     Check the recorded first run, its current schedule revision, active
+     This operation applies to the selected organization.
+    Check the recorded first run, its current schedule revision, active
     backup work, and the private destination. A ready result includes the
     existing refresh plan digest and an explicit approval request. This read
     requires project and PostgreSQL read access, PostgreSQL management, and
@@ -185,9 +187,10 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     database: str,
 ) -> Response[Problem | ProjectBackupScheduleRecoveryPreview]:
-    """Preview recovery for a reviewed PostgreSQL backup delivery failure.
+    """Preview recovery for a reviewed PostgreSQL backup delivery failure (organization scope).
 
-     Check the recorded first run, its current schedule revision, active
+     This operation applies to the selected organization.
+    Check the recorded first run, its current schedule revision, active
     backup work, and the private destination. A ready result includes the
     existing refresh plan digest and an explicit approval request. This read
     requires project and PostgreSQL read access, PostgreSQL management, and
@@ -227,9 +230,10 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     database: str,
 ) -> Problem | ProjectBackupScheduleRecoveryPreview | None:
-    """Preview recovery for a reviewed PostgreSQL backup delivery failure.
+    """Preview recovery for a reviewed PostgreSQL backup delivery failure (organization scope).
 
-     Check the recorded first run, its current schedule revision, active
+     This operation applies to the selected organization.
+    Check the recorded first run, its current schedule revision, active
     backup work, and the private destination. A ready result includes the
     existing refresh plan digest and an explicit approval request. This read
     requires project and PostgreSQL read access, PostgreSQL management, and

@@ -13,6 +13,8 @@ T = TypeVar("T", bound="StartProjectEnvironmentBackupBatchRequest")
 
 @_attrs_define
 class StartProjectEnvironmentBackupBatchRequest:
+    """The reviewed digest and options for admitting a backup refresh batch."""
+
     plan_digest: str
     include_at_risk: bool | Unset = UNSET
     """Whether the reviewed plan included at-risk backup selection."""

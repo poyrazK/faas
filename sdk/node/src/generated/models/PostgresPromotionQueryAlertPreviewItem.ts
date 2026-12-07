@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { PostgresPromotionQueryIncidentCall } from './PostgresPromotionQueryIncidentCall.js';
+/**
+ * One promotion's comparison and predicted alert decision.
+ */
 export type PostgresPromotionQueryAlertPreviewItem = {
   promotion_id: string;
   completed_at: string;

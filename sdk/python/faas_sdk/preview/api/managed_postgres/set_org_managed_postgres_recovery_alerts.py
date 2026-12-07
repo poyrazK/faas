@@ -66,15 +66,16 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: ManagedPostgresRecoveryAlertPolicy,
 ) -> Response[ManagedPostgresRecoveryAlerts | Problem]:
-    """Enable or update PostgreSQL recovery alerts
+    """Enable or update PostgreSQL recovery alerts (organization scope).
 
      Sets the alert policy for verified-owner email. Requires managed PostgreSQL manage permission and a
-    verified email.
+    verified email (organization restore drill runs alerts update).
 
     Args:
         organization (str):
         id (str):
-        body (ManagedPostgresRecoveryAlertPolicy):
+        body (ManagedPostgresRecoveryAlertPolicy): Freshness, schedule-blocker and portable backup
+            thresholds for recovery alerts.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -104,15 +105,16 @@ def sync(
     client: AuthenticatedClient | Client,
     body: ManagedPostgresRecoveryAlertPolicy,
 ) -> ManagedPostgresRecoveryAlerts | Problem | None:
-    """Enable or update PostgreSQL recovery alerts
+    """Enable or update PostgreSQL recovery alerts (organization scope).
 
      Sets the alert policy for verified-owner email. Requires managed PostgreSQL manage permission and a
-    verified email.
+    verified email (organization restore drill runs alerts update).
 
     Args:
         organization (str):
         id (str):
-        body (ManagedPostgresRecoveryAlertPolicy):
+        body (ManagedPostgresRecoveryAlertPolicy): Freshness, schedule-blocker and portable backup
+            thresholds for recovery alerts.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -137,15 +139,16 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: ManagedPostgresRecoveryAlertPolicy,
 ) -> Response[ManagedPostgresRecoveryAlerts | Problem]:
-    """Enable or update PostgreSQL recovery alerts
+    """Enable or update PostgreSQL recovery alerts (organization scope).
 
      Sets the alert policy for verified-owner email. Requires managed PostgreSQL manage permission and a
-    verified email.
+    verified email (organization restore drill runs alerts update).
 
     Args:
         organization (str):
         id (str):
-        body (ManagedPostgresRecoveryAlertPolicy):
+        body (ManagedPostgresRecoveryAlertPolicy): Freshness, schedule-blocker and portable backup
+            thresholds for recovery alerts.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -173,15 +176,16 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: ManagedPostgresRecoveryAlertPolicy,
 ) -> ManagedPostgresRecoveryAlerts | Problem | None:
-    """Enable or update PostgreSQL recovery alerts
+    """Enable or update PostgreSQL recovery alerts (organization scope).
 
      Sets the alert policy for verified-owner email. Requires managed PostgreSQL manage permission and a
-    verified email.
+    verified email (organization restore drill runs alerts update).
 
     Args:
         organization (str):
         id (str):
-        body (ManagedPostgresRecoveryAlertPolicy):
+        body (ManagedPostgresRecoveryAlertPolicy): Freshness, schedule-blocker and portable backup
+            thresholds for recovery alerts.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

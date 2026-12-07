@@ -28,6 +28,8 @@ T = TypeVar("T", bound="ProjectEnvironmentBackupNextStep")
 
 @_attrs_define
 class ProjectEnvironmentBackupNextStep:
+    """A read-only follow-up for an environment backup finding."""
+
     kind: ProjectEnvironmentBackupNextStepKind
     reason_code: str
     instruction: str
@@ -40,6 +42,7 @@ class ProjectEnvironmentBackupNextStep:
     run_id: UUID | Unset = UNSET
     failure_code: str | Unset = UNSET
     follow_up: ProjectEnvironmentBackupFollowUp | Unset = UNSET
+    """A follow-up command or tool grounded in the reviewed backup results."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

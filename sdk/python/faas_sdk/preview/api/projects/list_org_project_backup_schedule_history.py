@@ -106,9 +106,10 @@ def sync_detailed(
     limit: int | Unset = 10,
     cursor: str | Unset = UNSET,
 ) -> Response[Problem | ProjectBackupScheduleHistoryPage]:
-    """List applied changes to a PostgreSQL backup schedule.
+    """List applied changes to a PostgreSQL backup schedule (organization scope).
 
-     List reviewed changes for a single database, newest first. Each entry
+     This operation applies to the selected organization.
+    List reviewed changes for a single database, newest first. Each entry
     describes the recorded first backup outcome and the current status of
     its schedule revision. Requires project environment and PostgreSQL
     read access.
@@ -152,9 +153,10 @@ def sync(
     limit: int | Unset = 10,
     cursor: str | Unset = UNSET,
 ) -> Problem | ProjectBackupScheduleHistoryPage | None:
-    """List applied changes to a PostgreSQL backup schedule.
+    """List applied changes to a PostgreSQL backup schedule (organization scope).
 
-     List reviewed changes for a single database, newest first. Each entry
+     This operation applies to the selected organization.
+    List reviewed changes for a single database, newest first. Each entry
     describes the recorded first backup outcome and the current status of
     its schedule revision. Requires project environment and PostgreSQL
     read access.
@@ -193,9 +195,10 @@ async def asyncio_detailed(
     limit: int | Unset = 10,
     cursor: str | Unset = UNSET,
 ) -> Response[Problem | ProjectBackupScheduleHistoryPage]:
-    """List applied changes to a PostgreSQL backup schedule.
+    """List applied changes to a PostgreSQL backup schedule (organization scope).
 
-     List reviewed changes for a single database, newest first. Each entry
+     This operation applies to the selected organization.
+    List reviewed changes for a single database, newest first. Each entry
     describes the recorded first backup outcome and the current status of
     its schedule revision. Requires project environment and PostgreSQL
     read access.
@@ -237,9 +240,10 @@ async def asyncio(
     limit: int | Unset = 10,
     cursor: str | Unset = UNSET,
 ) -> Problem | ProjectBackupScheduleHistoryPage | None:
-    """List applied changes to a PostgreSQL backup schedule.
+    """List applied changes to a PostgreSQL backup schedule (organization scope).
 
-     List reviewed changes for a single database, newest first. Each entry
+     This operation applies to the selected organization.
+    List reviewed changes for a single database, newest first. Each entry
     describes the recorded first backup outcome and the current status of
     its schedule revision. Requires project environment and PostgreSQL
     read access.

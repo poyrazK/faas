@@ -1511,6 +1511,7 @@ from .managed_postgres_recovery_alerts import ManagedPostgresRecoveryAlerts
 from .managed_postgres_recovery_backup import ManagedPostgresRecoveryBackup
 from .managed_postgres_recovery_backup_state import ManagedPostgresRecoveryBackupState
 from .managed_postgres_recovery_backup_verification_blocker import ManagedPostgresRecoveryBackupVerificationBlocker
+from .managed_postgres_recovery_brief import ManagedPostgresRecoveryBrief
 from .managed_postgres_recovery_item import ManagedPostgresRecoveryItem
 from .managed_postgres_recovery_item_status import ManagedPostgresRecoveryItemStatus
 from .managed_postgres_recovery_report import ManagedPostgresRecoveryReport
@@ -5262,6 +5263,7 @@ __all__ = (
     "ManagedPostgresRecoveryBackup",
     "ManagedPostgresRecoveryBackupState",
     "ManagedPostgresRecoveryBackupVerificationBlocker",
+    "ManagedPostgresRecoveryBrief",
     "ManagedPostgresRecoveryItem",
     "ManagedPostgresRecoveryItemStatus",
     "ManagedPostgresRecoveryReport",

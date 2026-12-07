@@ -14,6 +14,8 @@ T = TypeVar("T", bound="PlanProjectBackupScheduleChangeRequest")
 
 @_attrs_define
 class PlanProjectBackupScheduleChangeRequest:
+    """The requested schedule change and approved scope for a new review."""
+
     database: str
     """PostgreSQL database name or canonical UUID."""
     daily_at_utc: str

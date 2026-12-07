@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { BackupSchedulePromotionEnvironmentCheck } from './BackupSchedulePromotionEnvironmentCheck.js';
+/**
+ * Promotion backup policy verdicts re-evaluated after the recovery export.
+ */
 export type BackupSchedulePromotionRecheck = {
   /**
    * Blocked when a gate fails. Incomplete when a gate could not be evaluated and there is no confirmed blocker.

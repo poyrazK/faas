@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ProjectEnvironmentBackupRefreshStatus } from './ProjectEnvironmentBackupRefreshStatus.js';
+/**
+ * The current operation or satisfying verification for one database in the batch.
+ */
 export type ProjectEnvironmentBackupBatchItem = {
   database_id: string;
   operation_id: string;

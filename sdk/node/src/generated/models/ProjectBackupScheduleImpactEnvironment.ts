@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { ProjectEnvironmentBackupCompletionForecast } from './ProjectEnvironmentBackupCompletionForecast.js';
 import type { ProjectEnvironmentBackupWorkload } from './ProjectEnvironmentBackupWorkload.js';
+/**
+ * The projected headroom of one environment for the reviewed start time.
+ */
 export type ProjectBackupScheduleImpactEnvironment = {
   environment: string;
   environment_id: string;

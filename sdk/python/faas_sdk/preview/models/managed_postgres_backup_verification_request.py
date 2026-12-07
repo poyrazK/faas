@@ -11,6 +11,8 @@ T = TypeVar("T", bound="ManagedPostgresBackupVerificationRequest")
 
 @_attrs_define
 class ManagedPostgresBackupVerificationRequest:
+    """The request identifier used to start or resume verification of the latest delivery."""
+
     request_id: UUID
     """Lowercase UUID to reuse after an uncertain response."""
 

@@ -22,6 +22,8 @@ T = TypeVar("T", bound="BackupSchedulePromotionEnvironmentCheck")
 
 @_attrs_define
 class BackupSchedulePromotionEnvironmentCheck:
+    """The rechecked backup evidence for one environment affected by the schedule."""
+
     environment: str
     environment_id: UUID
     """Environment identity from the reviewed plan."""
@@ -31,6 +33,7 @@ class BackupSchedulePromotionEnvironmentCheck:
     reviewed_database_bound: bool | Unset = UNSET
     """Whether the reviewed database is present in the current complete inventory."""
     backup_check: ProjectEnvironmentBackupCheckResponse | Unset = UNSET
+    """Backup evidence and policy verdicts for an environment's live PostgreSQL bindings."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

@@ -69,12 +69,14 @@ def sync_detailed(
     """Enable or update the restore drill schedule for an organization database
 
      Requires managed PostgreSQL manage permission and a regular credential that can authorize recurring
-    branch usage. Repeating the same cadence and table preserves the existing due time.
+    branch usage. Repeating the same cadence and table preserves the existing due time (organization
+    restore drill runs schedule update).
 
     Args:
         organization (str):
         id (str):
-        body (SetManagedPostgresRestoreDrillScheduleRequest):
+        body (SetManagedPostgresRestoreDrillScheduleRequest): The requested restore drill cadence
+            and optional table to check on each copy.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -107,12 +109,14 @@ def sync(
     """Enable or update the restore drill schedule for an organization database
 
      Requires managed PostgreSQL manage permission and a regular credential that can authorize recurring
-    branch usage. Repeating the same cadence and table preserves the existing due time.
+    branch usage. Repeating the same cadence and table preserves the existing due time (organization
+    restore drill runs schedule update).
 
     Args:
         organization (str):
         id (str):
-        body (SetManagedPostgresRestoreDrillScheduleRequest):
+        body (SetManagedPostgresRestoreDrillScheduleRequest): The requested restore drill cadence
+            and optional table to check on each copy.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -140,12 +144,14 @@ async def asyncio_detailed(
     """Enable or update the restore drill schedule for an organization database
 
      Requires managed PostgreSQL manage permission and a regular credential that can authorize recurring
-    branch usage. Repeating the same cadence and table preserves the existing due time.
+    branch usage. Repeating the same cadence and table preserves the existing due time (organization
+    restore drill runs schedule update).
 
     Args:
         organization (str):
         id (str):
-        body (SetManagedPostgresRestoreDrillScheduleRequest):
+        body (SetManagedPostgresRestoreDrillScheduleRequest): The requested restore drill cadence
+            and optional table to check on each copy.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -176,12 +182,14 @@ async def asyncio(
     """Enable or update the restore drill schedule for an organization database
 
      Requires managed PostgreSQL manage permission and a regular credential that can authorize recurring
-    branch usage. Repeating the same cadence and table preserves the existing due time.
+    branch usage. Repeating the same cadence and table preserves the existing due time (organization
+    restore drill runs schedule update).
 
     Args:
         organization (str):
         id (str):
-        body (SetManagedPostgresRestoreDrillScheduleRequest):
+        body (SetManagedPostgresRestoreDrillScheduleRequest): The requested restore drill cadence
+            and optional table to check on each copy.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

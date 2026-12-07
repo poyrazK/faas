@@ -15,6 +15,8 @@ T = TypeVar("T", bound="PostgresPromotionTimelineBindingBreakdown")
 
 @_attrs_define
 class PostgresPromotionTimelineBindingBreakdown:
+    """Recorded query errors grouped by binding for a promotion comparison."""
+
     groups: list[PostgresPromotionTimelineBindingGroup]
     """Binding groups and the unattributed group whose retained counts sum to the corresponding database-wide
     totals."""

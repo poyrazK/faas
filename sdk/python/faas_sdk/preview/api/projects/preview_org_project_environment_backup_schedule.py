@@ -110,9 +110,10 @@ def sync_detailed(
     database: str,
     daily_at_utc: str,
 ) -> Response[Problem | ProjectEnvironmentBackupSchedulePreview]:
-    """Preview a new start time for a PostgreSQL backup schedule.
+    """Preview a new start time for a PostgreSQL backup schedule (organization scope).
 
-     Compare the proposed next UTC start with the latest verified archive's
+     This operation applies to the selected organization.
+    Compare the proposed next UTC start with the latest verified archive's
     deadline for one environment. Completion estimates use successful runs
     from the current schedule. Requires an enabled environment backup
     policy, an existing schedule, and project environment and PostgreSQL
@@ -157,9 +158,10 @@ def sync(
     database: str,
     daily_at_utc: str,
 ) -> Problem | ProjectEnvironmentBackupSchedulePreview | None:
-    """Preview a new start time for a PostgreSQL backup schedule.
+    """Preview a new start time for a PostgreSQL backup schedule (organization scope).
 
-     Compare the proposed next UTC start with the latest verified archive's
+     This operation applies to the selected organization.
+    Compare the proposed next UTC start with the latest verified archive's
     deadline for one environment. Completion estimates use successful runs
     from the current schedule. Requires an enabled environment backup
     policy, an existing schedule, and project environment and PostgreSQL
@@ -199,9 +201,10 @@ async def asyncio_detailed(
     database: str,
     daily_at_utc: str,
 ) -> Response[Problem | ProjectEnvironmentBackupSchedulePreview]:
-    """Preview a new start time for a PostgreSQL backup schedule.
+    """Preview a new start time for a PostgreSQL backup schedule (organization scope).
 
-     Compare the proposed next UTC start with the latest verified archive's
+     This operation applies to the selected organization.
+    Compare the proposed next UTC start with the latest verified archive's
     deadline for one environment. Completion estimates use successful runs
     from the current schedule. Requires an enabled environment backup
     policy, an existing schedule, and project environment and PostgreSQL
@@ -244,9 +247,10 @@ async def asyncio(
     database: str,
     daily_at_utc: str,
 ) -> Problem | ProjectEnvironmentBackupSchedulePreview | None:
-    """Preview a new start time for a PostgreSQL backup schedule.
+    """Preview a new start time for a PostgreSQL backup schedule (organization scope).
 
-     Compare the proposed next UTC start with the latest verified archive's
+     This operation applies to the selected organization.
+    Compare the proposed next UTC start with the latest verified archive's
     deadline for one environment. Completion estimates use successful runs
     from the current schedule. Requires an enabled environment backup
     policy, an existing schedule, and project environment and PostgreSQL

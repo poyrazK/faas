@@ -24,6 +24,8 @@ T = TypeVar("T", bound="PostgresPromotionQueryAlertPreview")
 
 @_attrs_define
 class PostgresPromotionQueryAlertPreview:
+    """How the proposed thresholds would classify retained promotion comparisons."""
+
     environment_id: UUID
     binding_id: UUID
     database_id: UUID
@@ -31,8 +33,11 @@ class PostgresPromotionQueryAlertPreview:
     until: datetime.datetime
     baseline_source: PostgresPromotionQueryAlertPreviewBaselineSource
     baseline: PostgresPromotionQueryAlertThresholds
+    """The latency and execution-time thresholds used to detect a query regression."""
     proposed: PostgresPromotionQueryAlertThresholds
+    """The latency and execution-time thresholds used to detect a query regression."""
     counts: PostgresPromotionQueryAlertPreviewCounts
+    """Counts of matching, non-matching and inconclusive comparisons in the alert preview."""
     truncated: bool
     """When true, counts and items cover only the newest 100 matching captures."""
     items: list[PostgresPromotionQueryAlertPreviewItem]

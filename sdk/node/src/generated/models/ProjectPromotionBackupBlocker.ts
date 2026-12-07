@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { ManagedPostgresRecoveryAction } from './ManagedPostgresRecoveryAction.js';
 import type { ProjectPromotionRecoveryBinding } from './ProjectPromotionRecoveryBinding.js';
+/**
+ * A bound database whose archive evidence prevents promotion.
+ */
 export type ProjectPromotionBackupBlocker = {
   database_id: string;
   code: string;

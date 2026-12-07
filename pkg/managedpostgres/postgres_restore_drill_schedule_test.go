@@ -136,6 +136,9 @@ func TestPostgresRestoreDrillScheduleReservations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := store.setRestoreDrillSchedule(ctx, due[0]); !errors.Is(err, ErrNotReady) {
+		t.Fatalf("a schedule write admitted before deletion reported success after deletion began: %v", err)
+	}
 	clock = clock.Add(time.Second)
 	if deleted, err := store.FinishDelete(ctx, source.ID, deleting.LeaseToken, clock); err != nil || deleted.State != StateDeleted {
 		t.Fatalf("finish source deletion: %+v %v", deleted, err)

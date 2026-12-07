@@ -17,6 +17,8 @@ T = TypeVar("T", bound="StartProjectBackupScheduleRecoveryRequest")
 
 @_attrs_define
 class StartProjectBackupScheduleRecoveryRequest:
+    """The recovery review digest and optional receiver for the exact retry."""
+
     plan_digest: str
     """Digest from the reviewed recovery preview."""
     recovery_webhook: BackupScheduleFirstRunWebhookRef | Unset = UNSET

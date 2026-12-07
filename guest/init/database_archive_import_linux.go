@@ -172,6 +172,10 @@ func (g *databaseGuest) stageArchiveImport(ctx context.Context, reader io.Reader
 		err = pgarchive.ConfirmUpload(reader)
 	}
 	if err != nil {
+		var readErr net.Error
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &readErr) {
+			return dbguest.ErrCodeArchiveUploadInterrupted, err
+		}
 		return dbguest.ErrCodeInvalidArchive, err
 	}
 	if err := os.Chown(databaseImportDump, g.uid, g.gid); err != nil {

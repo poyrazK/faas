@@ -75,17 +75,18 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: StartManagedPostgresBackupRefreshRequest,
 ) -> Response[ManagedPostgresBackupRefresh | Problem]:
-    """Deliver and verify one fresh PostgreSQL backup
+    """Deliver and verify one fresh PostgreSQL backup (organization scope).
 
      Pins the approved schedule and bucket and preserves the next daily run. Agent requests require human
     approval. Reuse the exact operation UUID and plan digest after an uncertain response. Finished
-    operations are retained for 30 days.
+    operations are retained for 30 days (organization backup refreshes submit).
 
     Args:
         organization (str):
         id (str):
         operation_id (UUID):
-        body (StartManagedPostgresBackupRefreshRequest):
+        body (StartManagedPostgresBackupRefreshRequest): The reviewed digest that authorizes a
+            specific on-demand backup.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -117,17 +118,18 @@ def sync(
     client: AuthenticatedClient | Client,
     body: StartManagedPostgresBackupRefreshRequest,
 ) -> ManagedPostgresBackupRefresh | Problem | None:
-    """Deliver and verify one fresh PostgreSQL backup
+    """Deliver and verify one fresh PostgreSQL backup (organization scope).
 
      Pins the approved schedule and bucket and preserves the next daily run. Agent requests require human
     approval. Reuse the exact operation UUID and plan digest after an uncertain response. Finished
-    operations are retained for 30 days.
+    operations are retained for 30 days (organization backup refreshes submit).
 
     Args:
         organization (str):
         id (str):
         operation_id (UUID):
-        body (StartManagedPostgresBackupRefreshRequest):
+        body (StartManagedPostgresBackupRefreshRequest): The reviewed digest that authorizes a
+            specific on-demand backup.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -154,17 +156,18 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: StartManagedPostgresBackupRefreshRequest,
 ) -> Response[ManagedPostgresBackupRefresh | Problem]:
-    """Deliver and verify one fresh PostgreSQL backup
+    """Deliver and verify one fresh PostgreSQL backup (organization scope).
 
      Pins the approved schedule and bucket and preserves the next daily run. Agent requests require human
     approval. Reuse the exact operation UUID and plan digest after an uncertain response. Finished
-    operations are retained for 30 days.
+    operations are retained for 30 days (organization backup refreshes submit).
 
     Args:
         organization (str):
         id (str):
         operation_id (UUID):
-        body (StartManagedPostgresBackupRefreshRequest):
+        body (StartManagedPostgresBackupRefreshRequest): The reviewed digest that authorizes a
+            specific on-demand backup.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -194,17 +197,18 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: StartManagedPostgresBackupRefreshRequest,
 ) -> ManagedPostgresBackupRefresh | Problem | None:
-    """Deliver and verify one fresh PostgreSQL backup
+    """Deliver and verify one fresh PostgreSQL backup (organization scope).
 
      Pins the approved schedule and bucket and preserves the next daily run. Agent requests require human
     approval. Reuse the exact operation UUID and plan digest after an uncertain response. Finished
-    operations are retained for 30 days.
+    operations are retained for 30 days (organization backup refreshes submit).
 
     Args:
         organization (str):
         id (str):
         operation_id (UUID):
-        body (StartManagedPostgresBackupRefreshRequest):
+        body (StartManagedPostgresBackupRefreshRequest): The reviewed digest that authorizes a
+            specific on-demand backup.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

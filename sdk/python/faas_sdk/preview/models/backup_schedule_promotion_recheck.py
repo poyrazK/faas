@@ -20,6 +20,8 @@ T = TypeVar("T", bound="BackupSchedulePromotionRecheck")
 
 @_attrs_define
 class BackupSchedulePromotionRecheck:
+    """Promotion backup policy verdicts re-evaluated after the recovery export."""
+
     status: BackupSchedulePromotionRecheckStatus
     """Blocked when a gate fails. Incomplete when a gate could not be evaluated and there is no confirmed blocker."""
     environments: list[BackupSchedulePromotionEnvironmentCheck]

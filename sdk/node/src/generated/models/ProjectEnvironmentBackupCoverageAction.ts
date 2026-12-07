@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ProjectEnvironmentBackupBatchPlanArgs } from './ProjectEnvironmentBackupBatchPlanArgs.js';
+/**
+ * A read-only command or tool for examining an environment's backup coverage.
+ */
 export type ProjectEnvironmentBackupCoverageAction = {
   code: 'check_environment_backups' | 'inspect_environment_backup_policy';
   command_args: Array<string>;

@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ProjectEnvironmentBackupCoverageItem } from './ProjectEnvironmentBackupCoverageItem.js';
+/**
+ * A page of backup coverage verdicts for selected environments.
+ */
 export type ProjectEnvironmentBackupCoveragePage = {
   items: Array<ProjectEnvironmentBackupCoverageItem>;
   /**

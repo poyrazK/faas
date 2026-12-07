@@ -12,6 +12,8 @@ T = TypeVar("T", bound="PostgresObservationWindow")
 
 @_attrs_define
 class PostgresObservationWindow:
+    """The bounds and data coverage of a PostgreSQL comparison interval."""
+
     start: datetime.datetime
     end: datetime.datetime
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

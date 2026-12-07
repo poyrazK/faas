@@ -12,6 +12,8 @@ T = TypeVar("T", bound="ProjectEnvironmentBackupWorkload")
 
 @_attrs_define
 class ProjectEnvironmentBackupWorkload:
+    """A workload represented in the environment backup inventory."""
+
     workload_slug: str
     app_id: UUID
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

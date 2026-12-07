@@ -18,11 +18,15 @@ T = TypeVar("T", bound="PostgresQueryComparison")
 
 @_attrs_define
 class PostgresQueryComparison:
+    """A comparison of ranked query fingerprints using matched database windows."""
+
     schema_version: int
     verdict: str
     code: str
     before: PostgresQueryComparisonWindow
+    """The duration and sampling coverage used to normalize observed query metrics."""
     after: PostgresQueryComparisonWindow
+    """The duration and sampling coverage used to normalize observed query metrics."""
     queries: list[PostgresQueryComparisonRow]
     next_step: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

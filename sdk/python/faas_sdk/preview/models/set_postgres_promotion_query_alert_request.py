@@ -13,6 +13,8 @@ T = TypeVar("T", bound="SetPostgresPromotionQueryAlertRequest")
 
 @_attrs_define
 class SetPostgresPromotionQueryAlertRequest:
+    """Select a regression receiver and the thresholds that qualify a query alert."""
+
     webhook_id: str
     """An enabled JSON or CloudEvents webhook UUID on the binding app, or an empty string to disable notifications."""
     min_latency_increase_percent: int | Unset = UNSET

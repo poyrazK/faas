@@ -5,6 +5,9 @@
 import type { ProjectEnvironmentBackupAlertAction } from './ProjectEnvironmentBackupAlertAction.js';
 import type { ProjectEnvironmentBackupAlertForecast } from './ProjectEnvironmentBackupAlertForecast.js';
 import type { ProjectEnvironmentBackupWorkload } from './ProjectEnvironmentBackupWorkload.js';
+/**
+ * An environment alert with affected workloads and suggested follow-up.
+ */
 export type ProjectEnvironmentBackupAlertItem = {
   project: string;
   project_id: string;

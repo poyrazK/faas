@@ -4640,7 +4640,13 @@ export class ProjectsService {
     environment,
     includeAtRisk = false,
   }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
     slug: string,
+    /**
+     * Registered environment name within the selected project.
+     */
     environment: string,
     /**
      * Also include passing backups inside the warning window whose next scheduled run starts at or after expiry.
@@ -4670,8 +4676,17 @@ export class ProjectsService {
     environment,
     batchId,
   }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
     slug: string,
+    /**
+     * Registered environment name within the selected project.
+     */
     environment: string,
+    /**
+     * Identifier of the saved environment backup refresh batch.
+     */
     batchId: string,
   }): CancelablePromise<ProjectEnvironmentBackupBatch | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
@@ -4697,8 +4712,17 @@ export class ProjectsService {
     batchId,
     requestBody,
   }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
     slug: string,
+    /**
+     * Registered environment name within the selected project.
+     */
     environment: string,
+    /**
+     * Identifier of the saved environment backup refresh batch.
+     */
     batchId: string,
     requestBody: StartProjectEnvironmentBackupBatchRequest,
   }): CancelablePromise<Problem | ProjectEnvironmentBackupBatch> {
@@ -4781,11 +4805,11 @@ export class ProjectsService {
      */
     limit?: number,
     /**
-     * Opaque next_cursor from a previous page with the same scope and selectors.
+     * Opaque next_cursor from a previous page with the same scope and selectors (backup coverage read).
      */
     cursor?: string,
     /**
-     * Optionally restrict results to these environment UUIDs. Repeat to select more than one.
+     * Optionally restrict results to these environment UUIDs. Repeat to select more than one (backup coverage read).
      */
     environmentId?: Array<string>,
   }): CancelablePromise<ProjectEnvironmentBackupCoveragePage> {
@@ -4824,7 +4848,13 @@ export class ProjectsService {
     environment,
     check,
   }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
     slug: string,
+    /**
+     * Registered environment name within the selected project.
+     */
     environment: string,
     /**
      * Include a read-only readiness report based on control-plane state and retained evidence when true.
@@ -4856,7 +4886,7 @@ export class ProjectsService {
   /**
    * Select a PostgreSQL binding for comparisons after future promotions.
    * Requires project environment access and account-wide PostgreSQL management access. Query Insights must already be enabled for the selected binding's database.
-   * @returns PostgresPromotionQueryCapturePolicy The selected binding, or just the environment ID when disabled.
+   * @returns PostgresPromotionQueryCapturePolicy The selected binding, or just the environment ID when disabled (postgres query capture update).
    * @throws ApiError
    */
   public static setPostgresPromotionQueryCapturePolicy({
@@ -4864,7 +4894,13 @@ export class ProjectsService {
     environment,
     requestBody,
   }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
     slug: string,
+    /**
+     * Registered environment name within the selected project.
+     */
     environment: string,
     requestBody: SetPostgresPromotionQueryCapturePolicyRequest,
   }): CancelablePromise<PostgresPromotionQueryCapturePolicy> {
@@ -4907,8 +4943,17 @@ export class ProjectsService {
     byBinding = false,
     saved = false,
   }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
     slug: string,
+    /**
+     * Registered environment name within the selected project.
+     */
     environment: string,
+    /**
+     * Identifier of the saved promotion whose PostgreSQL evidence is requested.
+     */
     promotion: string,
     /**
      * Include binding groups and exact error-history follow-ups for the retained query errors.
@@ -4961,8 +5006,17 @@ export class ProjectsService {
     minAddedMsPerMinute = 1000,
     explain = false,
   }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
     slug: string,
+    /**
+     * Registered environment name within the selected project.
+     */
     environment: string,
+    /**
+     * Identifier of the saved promotion whose PostgreSQL evidence is requested.
+     */
     promotion: string,
     /**
      * Minimum increase in mean query execution time as a percentage.
@@ -5018,7 +5072,13 @@ export class ProjectsService {
     minSlowdownPercent,
     minAddedMsPerMinute,
   }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
     slug: string,
+    /**
+     * Registered environment name within the selected project.
+     */
     environment: string,
     /**
      * Positive lookback up to 30 days by promotion completion time (default 7d).
@@ -5075,7 +5135,13 @@ export class ProjectsService {
     databaseId,
     refreshId,
   }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
     slug: string,
+    /**
+     * Registered environment name within the selected project.
+     */
     environment: string,
     /**
      * Explicit maximum original archive capture age, such as 24h or 7d. If omitted, use the destination's enabled backup policy.
@@ -5128,6 +5194,9 @@ export class ProjectsService {
     slug,
     requestBody,
   }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
     slug: string,
     requestBody: PlanProjectBackupScheduleChangeRequest,
   }): CancelablePromise<ProjectBackupScheduleChangePlan> {
@@ -5167,7 +5236,13 @@ export class ProjectsService {
     planId,
     requestBody,
   }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
     slug: string,
+    /**
+     * Identifier of the reviewed backup schedule change.
+     */
     planId: string,
     requestBody: ApplyProjectBackupScheduleChangeRequest,
   }): CancelablePromise<ProjectBackupScheduleChangeReceipt> {
@@ -5193,7 +5268,7 @@ export class ProjectsService {
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
-        503: `The reviewed backup schedule catalog is unavailable.`,
+        503: `The reviewed backup schedule catalog is unavailable (backup schedule changes apply submit).`,
       },
     });
   }
@@ -5215,6 +5290,9 @@ export class ProjectsService {
     cursor,
     diagnose = false,
   }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
     slug: string,
     /**
      * Maximum number of current reviewed schedule candidates to evaluate.
@@ -5272,6 +5350,9 @@ export class ProjectsService {
     limit = 10,
     cursor,
   }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
     slug: string,
     /**
      * Database name or canonical UUID.
@@ -5328,7 +5409,13 @@ export class ProjectsService {
     planId,
     database,
   }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
     slug: string,
+    /**
+     * Identifier of the reviewed backup schedule change.
+     */
     planId: string,
     /**
      * Database name or canonical UUID from the reviewed plan.
@@ -5377,10 +5464,16 @@ export class ProjectsService {
     planId,
     database,
   }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
     slug: string,
+    /**
+     * Identifier of the reviewed backup schedule change.
+     */
     planId: string,
     /**
-     * Database name or canonical UUID from the reviewed plan.
+     * Database name or canonical UUID from the reviewed plan (backup schedule changes recovery preview read).
      */
     database: string,
   }): CancelablePromise<ProjectBackupScheduleRecoveryPreview> {
@@ -5406,7 +5499,7 @@ export class ProjectsService {
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
-        503: `The reviewed backup status catalog is unavailable.`,
+        503: `The reviewed backup status catalog is unavailable (backup schedule changes recovery preview read).`,
       },
     });
   }
@@ -5426,10 +5519,16 @@ export class ProjectsService {
     database,
     checkPromotion = false,
   }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
     slug: string,
+    /**
+     * Identifier of the reviewed backup schedule change.
+     */
     planId: string,
     /**
-     * Database name or canonical UUID from the reviewed plan.
+     * Database name or canonical UUID from the reviewed plan (backup schedule changes recovery status read).
      */
     database: string,
     /**
@@ -5460,7 +5559,7 @@ export class ProjectsService {
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
-        503: `The reviewed backup status catalog is unavailable.`,
+        503: `The reviewed backup status catalog is unavailable (backup schedule changes recovery status read).`,
       },
     });
   }
@@ -5471,7 +5570,7 @@ export class ProjectsService {
    * policy applies. Replay with the same operation UUID and digest to recover
    * an accepted result.
    *
-   * @returns ProjectBackupScheduleRecoveryStatus Recovery receipt for the exact reviewed change.
+   * @returns ProjectBackupScheduleRecoveryStatus Recovery receipt for the exact reviewed change (backup schedule changes recovery submit).
    * @throws ApiError
    */
   public static startProjectBackupScheduleRecovery({
@@ -5481,11 +5580,20 @@ export class ProjectsService {
     database,
     requestBody,
   }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
     slug: string,
+    /**
+     * Identifier of the reviewed backup schedule change.
+     */
     planId: string,
+    /**
+     * Identifier used to address or replay this backup refresh.
+     */
     operationId: string,
     /**
-     * Database name or canonical UUID from the reviewed plan.
+     * Database name or canonical UUID from the reviewed plan (backup schedule changes recovery submit).
      */
     database: string,
     requestBody: StartProjectBackupScheduleRecoveryRequest,
@@ -5517,7 +5625,7 @@ export class ProjectsService {
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
-        503: `The reviewed backup status catalog is unavailable.`,
+        503: `The reviewed backup status catalog is unavailable (backup schedule changes recovery submit).`,
       },
     });
   }
@@ -5537,6 +5645,9 @@ export class ProjectsService {
     dailyAtUtc,
     environmentId,
   }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
     slug: string,
     /**
      * Name or exact UUID of the database bound within the selected scope.
@@ -5599,9 +5710,12 @@ export class ProjectsService {
     minimumHeadroomSeconds,
     environmentId,
   }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
     slug: string,
     /**
-     * Name or exact UUID of the database bound within the selected scope.
+     * Name or exact UUID of the database bound within the selected scope (backup schedule recommendations read).
      */
     database: string,
     /**
@@ -5613,7 +5727,7 @@ export class ProjectsService {
      */
     minimumHeadroomSeconds?: number,
     /**
-     * Optional protected environment UUIDs within the project to evaluate.
+     * Optional protected environment UUIDs within the project to evaluate (backup schedule recommendations read).
      */
     environmentId?: Array<string>,
   }): CancelablePromise<ProjectBackupScheduleRecommendations> {
@@ -5634,7 +5748,7 @@ export class ProjectsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `The database has no enabled backup schedule.`,
+        409: `The database has no enabled backup schedule (backup schedule recommendations read).`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
@@ -5642,7 +5756,7 @@ export class ProjectsService {
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
-        503: `Project backup evidence is unavailable.`,
+        503: `Project backup evidence is unavailable (backup schedule recommendations read).`,
       },
     });
   }
@@ -5663,14 +5777,20 @@ export class ProjectsService {
     database,
     dailyAtUtc,
   }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
     slug: string,
+    /**
+     * Registered environment name within the selected project.
+     */
     environment: string,
     /**
      * Name or exact UUID of the database bound to the environment.
      */
     database: string,
     /**
-     * Proposed daily UTC time in HH:MM format.
+     * Proposed daily UTC time in HH:MM format (backup schedule preview read).
      */
     dailyAtUtc: string,
   }): CancelablePromise<ProjectEnvironmentBackupSchedulePreview> {
@@ -5690,7 +5810,7 @@ export class ProjectsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `The database has no enabled backup schedule.`,
+        409: `The database has no enabled backup schedule (backup schedule preview read).`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
@@ -7682,7 +7802,7 @@ export class ProjectsService {
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
-        503: `Portable backup evidence is unavailable (promotion_backup_evidence_unavailable).`,
+        503: `Portable backup evidence is unavailable (promotion_backup_evidence_unavailable) (organization recovery request).`,
       },
     });
   }
@@ -8511,9 +8631,9 @@ export class ProjectsService {
     });
   }
   /**
-   * Review exact scheduled backup refresh targets for an environment.
-   * Returns one entry per bound database, the saved policy, and the exact private destinations for refreshes requiring approval.
-   * @returns ProjectEnvironmentBackupBatchPlan Reviewed batch plan with an operation ID and digest.
+   * Review exact scheduled backup refresh targets for an environment (organization scope).
+   * Returns one entry per bound database, the saved policy, and the exact private destinations for refreshes requiring approval (organization backup refreshes plan read).
+   * @returns ProjectEnvironmentBackupBatchPlan Reviewed batch plan with an operation ID and digest (organization backup refreshes plan read).
    * @returns Problem Verification is unavailable, conflicts with an active run, or the caller lacks permission.
    * @throws ApiError
    */
@@ -8527,10 +8647,16 @@ export class ProjectsService {
      * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
      */
     organization: string,
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
     slug: string,
+    /**
+     * Registered environment name within the selected project.
+     */
     environment: string,
     /**
-     * Also include passing backups inside the warning window whose next scheduled run starts at or after expiry.
+     * Also include passing backups inside the warning window whose next scheduled run starts at or after expiry (organization backup refreshes plan read).
      */
     includeAtRisk?: boolean,
   }): CancelablePromise<ProjectEnvironmentBackupBatchPlan | Problem> {
@@ -8548,8 +8674,8 @@ export class ProjectsService {
     });
   }
   /**
-   * Read backup batch progress and the current verdict when finished.
-   * @returns ProjectEnvironmentBackupBatch Batch and per-database refresh progress.
+   * Read backup batch progress and the current verdict when finished (organization scope).
+   * @returns ProjectEnvironmentBackupBatch Batch and per-database refresh progress (organization backup refreshes read).
    * @returns Problem Verification is unavailable, conflicts with an active run, or the caller lacks permission.
    * @throws ApiError
    */
@@ -8563,8 +8689,17 @@ export class ProjectsService {
      * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
      */
     organization: string,
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
     slug: string,
+    /**
+     * Registered environment name within the selected project.
+     */
     environment: string,
+    /**
+     * Identifier of the saved environment backup refresh batch.
+     */
     batchId: string,
   }): CancelablePromise<ProjectEnvironmentBackupBatch | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
@@ -8579,10 +8714,10 @@ export class ProjectsService {
     });
   }
   /**
-   * Approve or advance the same reviewed backup refresh batch.
-   * Start at most one exact child operation after approval and a capacity check. Use the same batch ID and digest after approval, between child operations, or after reconnecting. For a plan that includes at-risk backups, send include_at_risk on the first submission and on approval retries. Human approval is required for a new agent request.
+   * Approve or advance the same reviewed backup refresh batch (organization scope).
+   * Start at most one exact child operation after approval and a capacity check. Use the same batch ID and digest after approval, between child operations, or after reconnecting. For a plan that includes at-risk backups, send include_at_risk on the first submission and on approval retries. Human approval is required for a new agent request (organization backup refreshes submit).
    * @returns Problem Verification is unavailable, conflicts with an active run, or the caller lacks permission.
-   * @returns ProjectEnvironmentBackupBatch Updated batch receipt and per-database refresh progress.
+   * @returns ProjectEnvironmentBackupBatch Updated batch receipt and per-database refresh progress (organization backup refreshes submit).
    * @throws ApiError
    */
   public static advanceOrgProjectEnvironmentBackupBatch({
@@ -8596,8 +8731,17 @@ export class ProjectsService {
      * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
      */
     organization: string,
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
     slug: string,
+    /**
+     * Registered environment name within the selected project.
+     */
     environment: string,
+    /**
+     * Identifier of the saved environment backup refresh batch.
+     */
     batchId: string,
     requestBody: StartProjectEnvironmentBackupBatchRequest,
   }): CancelablePromise<Problem | ProjectEnvironmentBackupBatch> {
@@ -8613,14 +8757,14 @@ export class ProjectsService {
       body: requestBody,
       mediaType: 'application/json',
       errors: {
-        428: `Human approval is required for this new agent batch.`,
+        428: `Human approval is required for this new agent batch (organization backup refreshes submit).`,
       },
     });
   }
   /**
-   * List active environment PostgreSQL backup alerts.
+   * List active environment PostgreSQL backup alerts (organization scope).
    * Recheck recorded alert candidates in the caller's organization and include available scheduled completion forecasts. Requires project environment and PostgreSQL read access and native PostgreSQL operations preview. Follow next_cursor even when the page has no items.
-   * @returns ProjectEnvironmentBackupAlertPage Page of currently active alerts from the recorded candidates.
+   * @returns ProjectEnvironmentBackupAlertPage Page of currently active alerts from the recorded candidates (organization backup alerts read).
    * @throws ApiError
    */
   public static listOrgProjectEnvironmentBackupAlerts({
@@ -8634,15 +8778,15 @@ export class ProjectsService {
      */
     organization: string,
     /**
-     * Maximum recorded alert candidates to recheck.
+     * Maximum recorded alert candidates to recheck (organization backup alerts read).
      */
     limit?: number,
     /**
-     * Opaque next_cursor from a previous page with the same scope and selectors.
+     * Opaque next_cursor from a previous page with the same scope and selectors (organization backup alerts read).
      */
     cursor?: string,
     /**
-     * Optionally restrict results to these environment UUIDs. Repeat to select more than one.
+     * Optionally restrict results to these environment UUIDs. Repeat to select more than one (organization backup alerts read).
      */
     environmentId?: Array<string>,
   }): CancelablePromise<ProjectEnvironmentBackupAlertPage> {
@@ -8669,14 +8813,14 @@ export class ProjectsService {
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
-        503: `The backup alert catalog could not be read.`,
+        503: `The backup alert catalog could not be read (organization backup alerts read).`,
       },
     });
   }
   /**
-   * List PostgreSQL backup coverage for protected environments.
+   * List PostgreSQL backup coverage for protected environments (organization scope).
    * Review the current policy and last scheduled backup evaluation in the caller's organization. Requires project environment and PostgreSQL read access and native PostgreSQL operations preview. Follow next_cursor even when the page has no items.
-   * @returns ProjectEnvironmentBackupCoveragePage Page of backup coverage with counts for its visible rows.
+   * @returns ProjectEnvironmentBackupCoveragePage Page of backup coverage with counts for its visible rows (organization backup coverage read).
    * @throws ApiError
    */
   public static listOrgProjectEnvironmentBackupCoverage({
@@ -8690,15 +8834,15 @@ export class ProjectsService {
      */
     organization: string,
     /**
-     * Maximum protected environments on the page.
+     * Maximum protected environments on the page (organization backup coverage read).
      */
     limit?: number,
     /**
-     * Opaque next_cursor from a previous page with the same scope and selectors.
+     * Opaque next_cursor from a previous page with the same scope and selectors (organization backup coverage read).
      */
     cursor?: string,
     /**
-     * Optionally restrict results to these environment UUIDs. Repeat to select more than one.
+     * Optionally restrict results to these environment UUIDs. Repeat to select more than one (organization backup coverage read).
      */
     environmentId?: Array<string>,
   }): CancelablePromise<ProjectEnvironmentBackupCoveragePage> {
@@ -8725,14 +8869,14 @@ export class ProjectsService {
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
-        503: `The backup coverage inventory could not be read.`,
+        503: `The backup coverage inventory could not be read (organization backup coverage read).`,
       },
     });
   }
   /**
-   * Read the selected PostgreSQL promotion capture binding and optional readiness.
-   * Requires project environment and account-wide PostgreSQL read access.
-   * @returns PostgresPromotionQueryCapturePolicy The selected binding, or just the environment ID when disabled.
+   * Read the selected PostgreSQL promotion capture binding and optional readiness (organization scope).
+   * Requires project environment and account-wide PostgreSQL read access (organization postgres query capture read).
+   * @returns PostgresPromotionQueryCapturePolicy The selected binding, or just the environment ID when disabled (organization postgres query capture read).
    * @throws ApiError
    */
   public static getOrgPostgresPromotionQueryCapturePolicy({
@@ -8754,7 +8898,7 @@ export class ProjectsService {
      */
     environment: string,
     /**
-     * Include a read-only readiness report based on control-plane state and retained evidence when true.
+     * Include a read-only readiness report based on control-plane state and retained evidence when true (organization postgres query capture read).
      */
     check?: boolean,
   }): CancelablePromise<PostgresPromotionQueryCapturePolicy> {
@@ -8782,9 +8926,9 @@ export class ProjectsService {
     });
   }
   /**
-   * Select a PostgreSQL binding for comparisons after future promotions.
-   * Requires project environment access and account-wide PostgreSQL management access. Query Insights must already be enabled for the selected binding's database.
-   * @returns PostgresPromotionQueryCapturePolicy The selected binding, or just the environment ID when disabled.
+   * Select a PostgreSQL binding for comparisons after future promotions (organization scope).
+   * Requires project environment access and account-wide PostgreSQL management access. Query Insights must already be enabled for the selected binding's database (organization postgres query capture update).
+   * @returns PostgresPromotionQueryCapturePolicy The selected binding, or just the environment ID when disabled (organization postgres query capture update).
    * @throws ApiError
    */
   public static setOrgPostgresPromotionQueryCapturePolicy({
@@ -8831,13 +8975,14 @@ export class ProjectsService {
     });
   }
   /**
-   * Read the retained PostgreSQL timeline for an exact promotion.
+   * Read the retained PostgreSQL timeline for an exact promotion (organization scope).
+   * This operation applies to the selected organization.
    * Requires project environment access and account-wide PostgreSQL read access.
    * The timeline aligns saved query comparison windows with promotion events and
    * retained database compute starts. SQLSTATE counts include retained events
    * only. Timing overlap is an investigation lead.
    *
-   * @returns PostgresPromotionTimeline Chronological evidence and per-source availability for this promotion.
+   * @returns PostgresPromotionTimeline Chronological evidence and per-source availability for this promotion (organization postgres timeline read).
    * @throws ApiError
    */
   public static getOrgPostgresPromotionTimeline({
@@ -8860,13 +9005,16 @@ export class ProjectsService {
      * Registered environment in the addressed organization project.
      */
     environment: string,
+    /**
+     * Identifier of the saved promotion whose PostgreSQL evidence is requested.
+     */
     promotion: string,
     /**
-     * Include binding groups and exact error-history follow-ups for the retained query errors.
+     * Include binding groups and exact error-history follow-ups for the retained query errors (organization postgres timeline read).
      */
     byBinding?: boolean,
     /**
-     * Read the point-in-time evidence saved with the promotion comparison.
+     * Read the point-in-time evidence saved with the promotion comparison (organization postgres timeline read).
      */
     saved?: boolean,
   }): CancelablePromise<PostgresPromotionTimeline> {
@@ -8896,13 +9044,14 @@ export class ProjectsService {
     });
   }
   /**
-   * Check the PostgreSQL query performance budget for an exact promotion.
+   * Check the PostgreSQL query performance budget for an exact promotion (organization scope).
+   * This operation applies to the selected organization.
    * Reads the retained comparison with account-wide PostgreSQL read access.
    * Returns pending while evidence is being collected. Only comparable
    * evidence within the supplied budget passes. Each omitted threshold
    * uses its standard default independently of notification settings.
    *
-   * @returns PostgresPromotionVerification Verdict and retained evidence metadata for this promotion.
+   * @returns PostgresPromotionVerification Verdict and retained evidence metadata for this promotion (organization postgres verification read).
    * @throws ApiError
    */
   public static getOrgPostgresPromotionVerification({
@@ -8926,17 +9075,20 @@ export class ProjectsService {
      * Registered environment in the addressed organization project.
      */
     environment: string,
+    /**
+     * Identifier of the saved promotion whose PostgreSQL evidence is requested.
+     */
     promotion: string,
     /**
-     * Minimum increase in mean query execution time as a percentage.
+     * Minimum increase in mean query execution time as a percentage (organization postgres verification read).
      */
     minSlowdownPercent?: number,
     /**
-     * Minimum additional execution milliseconds per minute.
+     * Minimum additional execution milliseconds per minute (organization postgres verification read).
      */
     minAddedMsPerMinute?: number,
     /**
-     * Include matching query metrics and sample coverage when a comparable result exists.
+     * Include matching query metrics and sample coverage when a comparable result exists (organization postgres verification read).
      */
     explain?: boolean,
   }): CancelablePromise<PostgresPromotionVerification> {
@@ -8967,12 +9119,13 @@ export class ProjectsService {
     });
   }
   /**
-   * Preview PostgreSQL regression thresholds against retained promotion comparisons.
+   * Preview PostgreSQL regression thresholds against retained promotion comparisons (organization scope).
+   * This operation applies to the selected organization.
    * Requires project environment access and account-wide PostgreSQL read access.
    * Evaluates up to the newest 100 completed retained captures of the selected binding.
    * Provide at least one proposed threshold. An omitted threshold inherits its baseline value.
    *
-   * @returns PostgresPromotionQueryAlertPreview Baseline and proposed threshold eligibility for retained comparisons.
+   * @returns PostgresPromotionQueryAlertPreview Baseline and proposed threshold eligibility for retained comparisons (organization postgres query capture preview read).
    * @throws ApiError
    */
   public static previewOrgPostgresPromotionQueryAlert({
@@ -8996,15 +9149,15 @@ export class ProjectsService {
      */
     environment: string,
     /**
-     * Positive lookback up to 30 days by promotion completion time (default 7d).
+     * Positive lookback up to 30 days by promotion completion time (default 7d) (organization postgres query capture preview read).
      */
     since?: string,
     /**
-     * Proposed minimum increase in mean query execution time as a percentage.
+     * Proposed minimum increase in mean query execution time as a percentage (organization postgres query capture preview read).
      */
     minSlowdownPercent?: number,
     /**
-     * Proposed minimum additional execution milliseconds per minute.
+     * Proposed minimum additional execution milliseconds per minute (organization postgres query capture preview read).
      */
     minAddedMsPerMinute?: number,
   }): CancelablePromise<PostgresPromotionQueryAlertPreview> {
@@ -9035,13 +9188,14 @@ export class ProjectsService {
     });
   }
   /**
-   * Check portable PostgreSQL backups for a destination environment.
+   * Check portable PostgreSQL backups for a destination environment (organization scope).
+   * This operation applies to the selected organization.
    * Read-only verdict using the destination's bound workloads and the
    * same latest-delivery freshness rules as promotion admission. Requires
    * project environment read access, PostgreSQL read access, and native
    * PostgreSQL operations preview. No source environment is required.
    *
-   * @returns ProjectEnvironmentBackupCheckResponse Destination backup verdict. Only a complete ready or not_applicable result satisfies the check.
+   * @returns ProjectEnvironmentBackupCheckResponse Destination backup verdict. Only a complete ready or not_applicable result satisfies the check (organization backup check read).
    * @throws ApiError
    */
   public static getOrgProjectEnvironmentBackupCheck({
@@ -9065,15 +9219,15 @@ export class ProjectsService {
      */
     environment: string,
     /**
-     * Explicit maximum original archive capture age, such as 24h or 7d. If omitted, use the destination's enabled backup policy.
+     * Explicit maximum original archive capture age, such as 24h or 7d. If omitted, use the destination's enabled backup policy (organization backup check read).
      */
     maxAge?: string,
     /**
-     * Bound database UUID to follow together with refresh_id.
+     * Bound database UUID to follow together with refresh_id (organization backup check read).
      */
     databaseId?: string,
     /**
-     * Backup refresh operation UUID to follow together with database_id.
+     * Backup refresh operation UUID to follow together with database_id (organization backup check read).
      */
     refreshId?: string,
   }): CancelablePromise<ProjectEnvironmentBackupCheckResponse> {
@@ -9102,14 +9256,14 @@ export class ProjectsService {
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
-        503: `Destination identity or the backup catalog is unavailable.`,
+        503: `Destination identity or the backup catalog is unavailable (organization backup check read).`,
       },
     });
   }
   /**
-   * Review an exact PostgreSQL backup schedule change.
-   * Record the current backup destination and verification settings with the proposed UTC start. The plan expires in ten minutes or at the proposed start. Requires project environment and PostgreSQL management access and write access to the existing private destination.
-   * @returns ProjectBackupScheduleChangePlan Review of the proposed schedule with an expiring plan UUID.
+   * Review an exact PostgreSQL backup schedule change (organization scope).
+   * Record the current backup destination and verification settings with the proposed UTC start. The plan expires in ten minutes or at the proposed start. Requires project environment and PostgreSQL management access and write access to the existing private destination (organization backup schedule changes plan submit).
+   * @returns ProjectBackupScheduleChangePlan Review of the proposed schedule with an expiring plan UUID (organization backup schedule changes plan submit).
    * @throws ApiError
    */
   public static planOrgProjectBackupScheduleChange({
@@ -9141,7 +9295,7 @@ export class ProjectsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `The current backup schedule, scope, or projected headroom does not support a reviewed plan.`,
+        409: `The current backup schedule, scope, or projected headroom does not support a reviewed plan (organization backup schedule changes plan submit).`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
@@ -9149,14 +9303,14 @@ export class ProjectsService {
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
-        503: `The reviewed backup schedule catalog is unavailable.`,
+        503: `The reviewed backup schedule catalog is unavailable (organization backup schedule changes plan submit).`,
       },
     });
   }
   /**
-   * Apply a reviewed PostgreSQL backup schedule change.
-   * Recheck the protected consumer scope and backup headroom and save the exact reviewed start. Retrying the same plan returns its original receipt. Requires current PostgreSQL management and private destination write access.
-   * @returns ProjectBackupScheduleChangeReceipt Receipt for the schedule change.
+   * Apply a reviewed PostgreSQL backup schedule change (organization scope).
+   * Recheck the protected consumer scope and backup headroom and save the exact reviewed start. Retrying the same plan returns its original receipt. Requires current PostgreSQL management and private destination write access (organization backup schedule changes apply submit).
+   * @returns ProjectBackupScheduleChangeReceipt Receipt for the schedule change (organization backup schedule changes apply submit).
    * @throws ApiError
    */
   public static applyOrgProjectBackupScheduleChange({
@@ -9173,6 +9327,9 @@ export class ProjectsService {
      * Project slug within the organization named in the URL.
      */
     slug: string,
+    /**
+     * Identifier of the reviewed backup schedule change.
+     */
     planId: string,
     requestBody: ApplyProjectBackupScheduleChangeRequest,
   }): CancelablePromise<ProjectBackupScheduleChangeReceipt> {
@@ -9191,7 +9348,7 @@ export class ProjectsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `The plan is stale, the review scope is incomplete, or a backup delivery or refresh is active.`,
+        409: `The plan is stale, the review scope is incomplete, or a backup delivery or refresh is active (organization backup schedule changes apply submit).`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
@@ -9199,12 +9356,13 @@ export class ProjectsService {
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
-        503: `The reviewed backup schedule catalog is unavailable.`,
+        503: `The reviewed backup schedule catalog is unavailable (organization backup schedule changes apply submit).`,
       },
     });
   }
   /**
-   * List first-backup issues for current reviewed PostgreSQL schedule revisions.
+   * List first-backup issues for current reviewed PostgreSQL schedule revisions (organization scope).
+   * This operation applies to the selected organization.
    * Returns failed or unavailable first-backup evidence and overdue
    * pending runs for current reviewed schedule revisions in one project,
    * newest applied first.
@@ -9212,7 +9370,7 @@ export class ProjectsService {
    * bounds schedule candidates. Continue with next_cursor even when a
    * page has no issues.
    *
-   * @returns ProjectBackupScheduleIssuePage Page of current backup schedule issues.
+   * @returns ProjectBackupScheduleIssuePage Page of current backup schedule issues (organization backup schedule issues read).
    * @throws ApiError
    */
   public static listOrgProjectBackupScheduleIssues({
@@ -9231,15 +9389,15 @@ export class ProjectsService {
      */
     slug: string,
     /**
-     * Maximum number of current reviewed schedule candidates to evaluate.
+     * Maximum number of current reviewed schedule candidates to evaluate (organization backup schedule issues read).
      */
     limit?: number,
     /**
-     * Opaque next_cursor from a page for this project.
+     * Opaque next_cursor from a page for this project (organization backup schedule issues read).
      */
     cursor?: string,
     /**
-     * Include pending diagnostics and terminal follow-ups for issues on this page.
+     * Include pending diagnostics and terminal follow-ups for issues on this page (organization backup schedule issues read).
      */
     diagnose?: boolean,
   }): CancelablePromise<ProjectBackupScheduleIssuePage> {
@@ -9267,18 +9425,19 @@ export class ProjectsService {
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
-        503: `The backup schedule issues catalog is unavailable.`,
+        503: `The backup schedule issues catalog is unavailable (organization backup schedule issues read).`,
       },
     });
   }
   /**
-   * List applied changes to a PostgreSQL backup schedule.
+   * List applied changes to a PostgreSQL backup schedule (organization scope).
+   * This operation applies to the selected organization.
    * List reviewed changes for a single database, newest first. Each entry
    * describes the recorded first backup outcome and the current status of
    * its schedule revision. Requires project environment and PostgreSQL
    * read access.
    *
-   * @returns ProjectBackupScheduleHistoryPage Page of applied schedule changes.
+   * @returns ProjectBackupScheduleHistoryPage Page of applied schedule changes (organization backup schedule changes read).
    * @throws ApiError
    */
   public static listOrgProjectBackupScheduleHistory({
@@ -9297,15 +9456,15 @@ export class ProjectsService {
      */
     slug: string,
     /**
-     * Database name or canonical UUID.
+     * Database name or canonical UUID (organization backup schedule changes read).
      */
     database: string,
     /**
-     * Maximum number of applied changes on the page.
+     * Maximum number of applied changes on the page (organization backup schedule changes read).
      */
     limit?: number,
     /**
-     * Opaque next_cursor from a page for this project and database.
+     * Opaque next_cursor from a page for this project and database (organization backup schedule changes read).
      */
     cursor?: string,
   }): CancelablePromise<ProjectBackupScheduleHistoryPage> {
@@ -9333,18 +9492,19 @@ export class ProjectsService {
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
-        503: `The backup schedule history catalog is unavailable.`,
+        503: `The backup schedule history catalog is unavailable (organization backup schedule changes read).`,
       },
     });
   }
   /**
-   * Read the first backup result for a reviewed PostgreSQL schedule change.
+   * Read the first backup result for a reviewed PostgreSQL schedule change (organization scope).
+   * This operation applies to the selected organization.
    * Read delivery and verification progress for the exact applied schedule
    * revision and scheduled UTC start. After verification passes the result
    * compares actual completion with each deadline recorded in the review.
    * Requires project environment and PostgreSQL read access.
    *
-   * @returns ProjectBackupScheduleFirstRun First backup status and reviewed environment deadlines.
+   * @returns ProjectBackupScheduleFirstRun First backup status and reviewed environment deadlines (organization backup schedule changes first run read).
    * @throws ApiError
    */
   public static getOrgProjectBackupScheduleFirstRun({
@@ -9361,9 +9521,12 @@ export class ProjectsService {
      * Project slug within the organization named in the URL.
      */
     slug: string,
+    /**
+     * Identifier of the reviewed backup schedule change.
+     */
     planId: string,
     /**
-     * Database name or canonical UUID from the reviewed plan.
+     * Database name or canonical UUID from the reviewed plan (organization backup schedule changes first run read).
      */
     database: string,
   }): CancelablePromise<ProjectBackupScheduleFirstRun> {
@@ -9390,19 +9553,20 @@ export class ProjectsService {
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
-        503: `The reviewed backup status catalog is unavailable.`,
+        503: `The reviewed backup status catalog is unavailable (organization backup schedule changes first run read).`,
       },
     });
   }
   /**
-   * Preview recovery for a reviewed PostgreSQL backup delivery failure.
+   * Preview recovery for a reviewed PostgreSQL backup delivery failure (organization scope).
+   * This operation applies to the selected organization.
    * Check the recorded first run, its current schedule revision, active
    * backup work, and the private destination. A ready result includes the
    * existing refresh plan digest and an explicit approval request. This read
    * requires project and PostgreSQL read access, PostgreSQL management, and
    * storage write access.
    *
-   * @returns ProjectBackupScheduleRecoveryPreview Recovery readiness for the exact reviewed change.
+   * @returns ProjectBackupScheduleRecoveryPreview Recovery readiness for the exact reviewed change (organization backup schedule changes recovery preview read).
    * @throws ApiError
    */
   public static previewOrgProjectBackupScheduleRecovery({
@@ -9419,9 +9583,12 @@ export class ProjectsService {
      * Project slug within the organization named in the URL.
      */
     slug: string,
+    /**
+     * Identifier of the reviewed backup schedule change.
+     */
     planId: string,
     /**
-     * Database name or canonical UUID from the reviewed plan.
+     * Database name or canonical UUID from the reviewed plan (organization backup schedule changes recovery preview read).
      */
     database: string,
   }): CancelablePromise<ProjectBackupScheduleRecoveryPreview> {
@@ -9448,18 +9615,19 @@ export class ProjectsService {
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
-        503: `The reviewed backup status catalog is unavailable.`,
+        503: `The reviewed backup status catalog is unavailable (organization backup schedule changes recovery preview read).`,
       },
     });
   }
   /**
-   * Read the recovery receipt for an exact reviewed backup schedule.
+   * Read the recovery receipt for an exact reviewed backup schedule (organization scope).
+   * This operation applies to the selected organization.
    * Read the original first-run outcome, the approved refresh linked to this
    * plan, and links to the current environment backup checks. Requires project
    * and PostgreSQL read access. Request check_promotion to read the current
    * saved backup policies and evidence for each reviewed environment.
    *
-   * @returns ProjectBackupScheduleRecoveryStatus Recovery receipt for the exact reviewed change.
+   * @returns ProjectBackupScheduleRecoveryStatus Recovery receipt for the exact reviewed change (organization backup schedule changes recovery status read).
    * @throws ApiError
    */
   public static getOrgProjectBackupScheduleRecoveryStatus({
@@ -9477,13 +9645,16 @@ export class ProjectsService {
      * Project slug within the organization named in the URL.
      */
     slug: string,
+    /**
+     * Identifier of the reviewed backup schedule change.
+     */
     planId: string,
     /**
-     * Database name or canonical UUID from the reviewed plan.
+     * Database name or canonical UUID from the reviewed plan (organization backup schedule changes recovery status read).
      */
     database: string,
     /**
-     * Recheck the current saved promotion backup policies for the reviewed environments.
+     * Recheck the current saved promotion backup policies for the reviewed environments (organization backup schedule changes recovery status read).
      */
     checkPromotion?: boolean,
   }): CancelablePromise<ProjectBackupScheduleRecoveryStatus> {
@@ -9511,18 +9682,19 @@ export class ProjectsService {
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
-        503: `The reviewed backup status catalog is unavailable.`,
+        503: `The reviewed backup status catalog is unavailable (organization backup schedule changes recovery status read).`,
       },
     });
   }
   /**
-   * Approve the exact refresh for a reviewed PostgreSQL backup schedule issue.
+   * Approve the exact refresh for a reviewed PostgreSQL backup schedule issue (organization scope).
+   * This operation applies to the selected organization.
    * Admit one recovery attempt for a retryable delivery failure. Use the
    * operation UUID and digest from the preview. The existing refresh approval
    * policy applies. Replay with the same operation UUID and digest to recover
    * an accepted result.
    *
-   * @returns ProjectBackupScheduleRecoveryStatus Recovery receipt for the exact reviewed change.
+   * @returns ProjectBackupScheduleRecoveryStatus Recovery receipt for the exact reviewed change (organization backup schedule changes recovery submit).
    * @throws ApiError
    */
   public static startOrgProjectBackupScheduleRecovery({
@@ -9541,10 +9713,16 @@ export class ProjectsService {
      * Project slug within the organization named in the URL.
      */
     slug: string,
+    /**
+     * Identifier of the reviewed backup schedule change.
+     */
     planId: string,
+    /**
+     * Identifier used to address or replay this backup refresh.
+     */
     operationId: string,
     /**
-     * Database name or canonical UUID from the reviewed plan.
+     * Database name or canonical UUID from the reviewed plan (organization backup schedule changes recovery submit).
      */
     database: string,
     requestBody: StartProjectBackupScheduleRecoveryRequest,
@@ -9569,7 +9747,7 @@ export class ProjectsService {
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
         409: `code: conflict`,
-        428: `The agent must obtain human approval for this exact operation.`,
+        428: `The agent must obtain human approval for this exact operation (organization backup schedule changes recovery submit).`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
@@ -9577,18 +9755,19 @@ export class ProjectsService {
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
-        503: `The reviewed backup status catalog is unavailable.`,
+        503: `The reviewed backup status catalog is unavailable (organization backup schedule changes recovery submit).`,
       },
     });
   }
   /**
-   * Compare a PostgreSQL backup schedule across protected project environments.
+   * Compare a PostgreSQL backup schedule across protected project environments (organization scope).
+   * This operation applies to the selected organization.
    * Compare one proposed daily UTC start against the current backup freshness
    * deadline in each protected project environment that uses the database.
    * Completion estimates use the current schedule's comparable runs.
    * Requires project environment and PostgreSQL read access.
    *
-   * @returns ProjectBackupScheduleImpact Read-only schedule impact and coverage for the selected scope.
+   * @returns ProjectBackupScheduleImpact Read-only schedule impact and coverage for the selected scope (organization backup schedule impact read).
    * @throws ApiError
    */
   public static previewOrgProjectBackupScheduleImpact({
@@ -9607,15 +9786,15 @@ export class ProjectsService {
      */
     slug: string,
     /**
-     * Name or exact UUID of the database bound within the selected scope.
+     * Name or exact UUID of the database bound within the selected scope (organization backup schedule impact read).
      */
     database: string,
     /**
-     * Proposed daily UTC time in HH:MM format.
+     * Proposed daily UTC time in HH:MM format (organization backup schedule impact read).
      */
     dailyAtUtc: string,
     /**
-     * Optional protected environment UUIDs within the project to evaluate.
+     * Optional protected environment UUIDs within the project to evaluate (organization backup schedule impact read).
      */
     environmentId?: Array<string>,
   }): CancelablePromise<ProjectBackupScheduleImpact> {
@@ -9636,7 +9815,7 @@ export class ProjectsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `The database has no enabled backup schedule.`,
+        409: `The database has no enabled backup schedule (organization backup schedule impact read).`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
@@ -9644,12 +9823,13 @@ export class ProjectsService {
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
-        503: `Project backup evidence is unavailable.`,
+        503: `Project backup evidence is unavailable (organization backup schedule impact read).`,
       },
     });
   }
   /**
-   * Recommend a PostgreSQL backup schedule time within a UTC window.
+   * Recommend a PostgreSQL backup schedule time within a UTC window (organization scope).
+   * This operation applies to the selected organization.
    * Compare candidate UTC starts against one snapshot of the backup freshness
    * deadlines in protected project environments that use the database.
    * Candidates include both window endpoints and every 30 minutes from the
@@ -9658,7 +9838,7 @@ export class ProjectsService {
    * evidence for the selected scope.
    * Requires project environment and PostgreSQL read access.
    *
-   * @returns ProjectBackupScheduleRecommendations Read-only recommendations and evidence for the first ranked candidate.
+   * @returns ProjectBackupScheduleRecommendations Read-only recommendations and evidence for the first ranked candidate (organization backup schedule recommendations read).
    * @throws ApiError
    */
   public static recommendOrgProjectBackupSchedule({
@@ -9678,19 +9858,19 @@ export class ProjectsService {
      */
     slug: string,
     /**
-     * Name or exact UUID of the database bound within the selected scope.
+     * Name or exact UUID of the database bound within the selected scope (organization backup schedule recommendations read).
      */
     database: string,
     /**
-     * Allowed daily UTC start window with distinct endpoints.
+     * Allowed daily UTC start window with distinct endpoints (organization backup schedule recommendations read).
      */
     windowUtc: string,
     /**
-     * Minimum whole seconds between the latest projected completion and archive expiry.
+     * Minimum whole seconds between the latest projected completion and archive expiry (organization backup schedule recommendations read).
      */
     minimumHeadroomSeconds?: number,
     /**
-     * Optional protected environment UUIDs within the project to evaluate.
+     * Optional protected environment UUIDs within the project to evaluate (organization backup schedule recommendations read).
      */
     environmentId?: Array<string>,
   }): CancelablePromise<ProjectBackupScheduleRecommendations> {
@@ -9712,7 +9892,7 @@ export class ProjectsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `The database has no enabled backup schedule.`,
+        409: `The database has no enabled backup schedule (organization backup schedule recommendations read).`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
@@ -9720,19 +9900,20 @@ export class ProjectsService {
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
-        503: `Project backup evidence is unavailable.`,
+        503: `Project backup evidence is unavailable (organization backup schedule recommendations read).`,
       },
     });
   }
   /**
-   * Preview a new start time for a PostgreSQL backup schedule.
+   * Preview a new start time for a PostgreSQL backup schedule (organization scope).
+   * This operation applies to the selected organization.
    * Compare the proposed next UTC start with the latest verified archive's
    * deadline for one environment. Completion estimates use successful runs
    * from the current schedule. Requires an enabled environment backup
    * policy, an existing schedule, and project environment and PostgreSQL
    * read access.
    *
-   * @returns ProjectEnvironmentBackupSchedulePreview Read-only schedule timing preview.
+   * @returns ProjectEnvironmentBackupSchedulePreview Read-only schedule timing preview (organization backup schedule preview read).
    * @throws ApiError
    */
   public static previewOrgProjectEnvironmentBackupSchedule({
@@ -9755,11 +9936,11 @@ export class ProjectsService {
      */
     environment: string,
     /**
-     * Name or exact UUID of the database bound to the environment.
+     * Name or exact UUID of the database bound to the environment (organization backup schedule preview read).
      */
     database: string,
     /**
-     * Proposed daily UTC time in HH:MM format.
+     * Proposed daily UTC time in HH:MM format (organization backup schedule preview read).
      */
     dailyAtUtc: string,
   }): CancelablePromise<ProjectEnvironmentBackupSchedulePreview> {
@@ -9780,7 +9961,7 @@ export class ProjectsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `The database has no enabled backup schedule.`,
+        409: `The database has no enabled backup schedule (organization backup schedule preview read).`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
@@ -9788,7 +9969,7 @@ export class ProjectsService {
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
-        503: `The environment backup catalog is unavailable.`,
+        503: `The environment backup catalog is unavailable (organization backup schedule preview read).`,
       },
     });
   }
@@ -9831,7 +10012,7 @@ export class ProjectsService {
      */
     syncConfig?: boolean,
     /**
-     * Positive duration such as 24h or 7d. With portable backup access, evaluate the original capture of the latest delivered archive for each bound destination database. The result is advisory.
+     * Positive duration such as 24h or 7d. With portable backup access, evaluate the original capture of the latest delivered archive for each bound destination database. The result is advisory (organization promotion preview read).
      */
     backupMaxAge?: string,
     /**
@@ -10080,7 +10261,7 @@ export class ProjectsService {
      */
     status?: 'running' | 'succeeded' | 'failed',
     /**
-     * Include PostgreSQL capture decisions, saved timeline availability, and notification evidence. Requires account-wide PostgreSQL read access.
+     * Include PostgreSQL capture decisions, saved timeline availability, and notification evidence. Requires account-wide PostgreSQL read access (organization recovery read).
      */
     postgres?: boolean,
   }): CancelablePromise<ProjectEnvironmentPromotionListResponse> {
@@ -10950,7 +11131,7 @@ export class ProjectsService {
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
-        503: `Portable backup evidence is unavailable (promotion_backup_evidence_unavailable).`,
+        503: `Portable backup evidence is unavailable (promotion_backup_evidence_unavailable) (organization promote submit).`,
       },
     });
   }

@@ -5,6 +5,9 @@
 import type { PostgresPromotionQueryAlertPreviewCounts } from './PostgresPromotionQueryAlertPreviewCounts.js';
 import type { PostgresPromotionQueryAlertPreviewItem } from './PostgresPromotionQueryAlertPreviewItem.js';
 import type { PostgresPromotionQueryAlertThresholds } from './PostgresPromotionQueryAlertThresholds.js';
+/**
+ * How the proposed thresholds would classify retained promotion comparisons.
+ */
 export type PostgresPromotionQueryAlertPreview = {
   environment_id: string;
   binding_id: string;

@@ -22,6 +22,8 @@ T = TypeVar("T", bound="PostgresPromotionTimelineEvent")
 
 @_attrs_define
 class PostgresPromotionTimelineEvent:
+    """A release transition or observation boundary recorded for the timeline."""
+
     at: datetime.datetime
     kind: str
     source: PostgresPromotionTimelineEventSource

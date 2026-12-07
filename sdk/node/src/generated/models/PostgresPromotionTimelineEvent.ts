@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * A release transition or observation boundary recorded for the timeline.
+ */
 export type PostgresPromotionTimelineEvent = {
   at: string;
   kind: string;

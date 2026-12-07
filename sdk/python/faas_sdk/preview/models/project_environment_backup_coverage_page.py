@@ -19,6 +19,8 @@ T = TypeVar("T", bound="ProjectEnvironmentBackupCoveragePage")
 
 @_attrs_define
 class ProjectEnvironmentBackupCoveragePage:
+    """A page of backup coverage verdicts for selected environments."""
+
     items: list[ProjectEnvironmentBackupCoverageItem]
     counts: ProjectEnvironmentBackupCoveragePageCounts
     """Number of visible rows per status on this page."""

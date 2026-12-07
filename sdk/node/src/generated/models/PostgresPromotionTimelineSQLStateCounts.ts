@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * One SQLSTATE count in the retained PostgreSQL error evidence.
+ */
 export type PostgresPromotionTimelineSQLStateCounts = {
   /**
    * Deadlock detected (SQLSTATE 40P01).

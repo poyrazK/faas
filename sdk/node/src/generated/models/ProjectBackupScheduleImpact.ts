@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ProjectBackupScheduleImpactEnvironment } from './ProjectBackupScheduleImpactEnvironment.js';
+/**
+ * The current and proposed delivery timing against protected environment deadlines.
+ */
 export type ProjectBackupScheduleImpact = {
   project: string;
   project_id: string;

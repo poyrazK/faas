@@ -24,10 +24,13 @@ T = TypeVar("T", bound="ProjectEnvironmentBackupAlertAction")
 
 @_attrs_define
 class ProjectEnvironmentBackupAlertAction:
+    """A command or MCP call for investigating an environment backup alert."""
+
     code: ProjectEnvironmentBackupAlertActionCode
     command_args: list[str]
     mcp_tool: ProjectEnvironmentBackupAlertActionMcpTool
     mcp_args: ProjectEnvironmentBackupBatchPlanArgs
+    """The project and environment inputs used to inspect backup freshness."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

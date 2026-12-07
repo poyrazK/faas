@@ -26,6 +26,8 @@ T = TypeVar("T", bound="ManagedPostgresRecoveryItem")
 
 @_attrs_define
 class ManagedPostgresRecoveryItem:
+    """A database recovery verdict with drill evidence, alerts and portable backup status."""
+
     database_id: UUID
     name: str
     database_state: str
@@ -39,7 +41,9 @@ class ManagedPostgresRecoveryItem:
     """Recorded portable backup delivery and verification evidence for databases with a schedule or retained
     verification history. Included when native PostgreSQL operations are enabled."""
     schedule: ManagedPostgresRecoverySchedule | Unset = UNSET
+    """The next scheduled recovery drill and any blocker that delays it."""
     alert_policy: ManagedPostgresRecoveryAlertPolicy | Unset = UNSET
+    """Freshness, schedule-blocker and portable backup thresholds for recovery alerts."""
     alerts: list[ManagedPostgresRecoveryAlert] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

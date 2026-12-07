@@ -12,6 +12,8 @@ T = TypeVar("T", bound="ProjectPromotionRecoveryBinding")
 
 @_attrs_define
 class ProjectPromotionRecoveryBinding:
+    """The database binding selected as PostgreSQL recovery evidence for a workload."""
+
     workload_slug: str
     app_id: UUID
     binding_id: UUID

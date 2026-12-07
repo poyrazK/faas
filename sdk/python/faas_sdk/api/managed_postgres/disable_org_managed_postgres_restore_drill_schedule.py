@@ -59,7 +59,7 @@ def sync_detailed(
     """Disable the restore drill schedule for an organization database
 
      Requires managed PostgreSQL manage permission. No new drills are scheduled and any admitted run
-    continues its normal lifecycle.
+    continues its normal lifecycle (organization restore drill runs schedule disable).
 
     Args:
         organization (str):
@@ -94,7 +94,7 @@ def sync(
     """Disable the restore drill schedule for an organization database
 
      Requires managed PostgreSQL manage permission. No new drills are scheduled and any admitted run
-    continues its normal lifecycle.
+    continues its normal lifecycle (organization restore drill runs schedule disable).
 
     Args:
         organization (str):
@@ -124,7 +124,7 @@ async def asyncio_detailed(
     """Disable the restore drill schedule for an organization database
 
      Requires managed PostgreSQL manage permission. No new drills are scheduled and any admitted run
-    continues its normal lifecycle.
+    continues its normal lifecycle (organization restore drill runs schedule disable).
 
     Args:
         organization (str):
@@ -157,7 +157,7 @@ async def asyncio(
     """Disable the restore drill schedule for an organization database
 
      Requires managed PostgreSQL manage permission. No new drills are scheduled and any admitted run
-    continues its normal lifecycle.
+    continues its normal lifecycle (organization restore drill runs schedule disable).
 
     Args:
         organization (str):

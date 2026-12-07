@@ -24683,23 +24683,28 @@ JOIN managed_postgres_databases d ON d.id=s.source_database_id AND d.state<>'del
 WHERE s.source_database_id=sqlc.arg(source_database_id) AND s.account_id=sqlc.arg(account_id)
   AND s.org_id IS NOT DISTINCT FROM sqlc.narg(org_id)::uuid;
 
--- name: SetManagedPostgresRestoreDrillSchedule :exec
-INSERT INTO managed_postgres_restore_drill_schedules AS existing
-    (source_database_id,account_id,org_id,policy_subject_id,schedule_id,every_seconds,expect_table,next_due_at,retry_at)
-SELECT d.id,d.account_id,d.org_id,sqlc.arg(policy_subject_id)::uuid,sqlc.arg(schedule_id)::uuid,
-    sqlc.arg(every_seconds)::integer,sqlc.arg(expect_table)::text,sqlc.arg(next_due_at)::timestamptz,sqlc.arg(next_due_at)::timestamptz
-FROM managed_postgres_databases d
-WHERE d.id=sqlc.arg(source_database_id) AND d.account_id=sqlc.arg(account_id) AND d.org_id IS NOT DISTINCT FROM sqlc.narg(org_id)::uuid
-  AND d.state NOT IN ('deleting','deleted')
-FOR SHARE OF d
-ON CONFLICT (source_database_id) DO UPDATE SET
-    account_id=excluded.account_id, org_id=excluded.org_id, policy_subject_id=excluded.policy_subject_id,
-    schedule_id=excluded.schedule_id, every_seconds=excluded.every_seconds, expect_table=excluded.expect_table,
-    next_due_at=excluded.next_due_at, retry_at=excluded.retry_at, code='', next_action='',
-    last_run_id=CASE WHEN existing.account_id=excluded.account_id AND existing.org_id IS NOT DISTINCT FROM excluded.org_id
-        THEN existing.last_run_id END
-WHERE (existing.account_id, existing.org_id, existing.policy_subject_id, existing.every_seconds, existing.expect_table)
-    IS DISTINCT FROM (excluded.account_id, excluded.org_id, excluded.policy_subject_id, excluded.every_seconds, excluded.expect_table);
+-- name: SetManagedPostgresRestoreDrillSchedule :one
+WITH source AS MATERIALIZED (
+    SELECT d.id,d.account_id,d.org_id FROM managed_postgres_databases d
+    WHERE d.id=sqlc.arg(source_database_id) AND d.account_id=sqlc.arg(account_id) AND d.org_id IS NOT DISTINCT FROM sqlc.narg(org_id)::uuid
+      AND d.state NOT IN ('deleting','deleted')
+    FOR SHARE OF d
+), saved AS (
+    INSERT INTO managed_postgres_restore_drill_schedules AS existing
+        (source_database_id,account_id,org_id,policy_subject_id,schedule_id,every_seconds,expect_table,next_due_at,retry_at)
+    SELECT source.id,source.account_id,source.org_id,sqlc.arg(policy_subject_id)::uuid,sqlc.arg(schedule_id)::uuid,
+        sqlc.arg(every_seconds)::integer,sqlc.arg(expect_table)::text,sqlc.arg(next_due_at)::timestamptz,sqlc.arg(next_due_at)::timestamptz
+    FROM source
+    ON CONFLICT (source_database_id) DO UPDATE SET
+        account_id=excluded.account_id, org_id=excluded.org_id, policy_subject_id=excluded.policy_subject_id,
+        schedule_id=excluded.schedule_id, every_seconds=excluded.every_seconds, expect_table=excluded.expect_table,
+        next_due_at=excluded.next_due_at, retry_at=excluded.retry_at, code='', next_action='',
+        last_run_id=CASE WHEN existing.account_id=excluded.account_id AND existing.org_id IS NOT DISTINCT FROM excluded.org_id
+            THEN existing.last_run_id END
+    WHERE (existing.account_id, existing.org_id, existing.policy_subject_id, existing.every_seconds, existing.expect_table)
+        IS DISTINCT FROM (excluded.account_id, excluded.org_id, excluded.policy_subject_id, excluded.every_seconds, excluded.expect_table)
+)
+SELECT EXISTS (SELECT 1 FROM source)::boolean AS admitted;
 
 -- name: DeleteManagedPostgresRestoreDrillSchedule :exec
 DELETE FROM managed_postgres_restore_drill_schedules
@@ -33245,7 +33250,11 @@ JOIN managed_postgres_recovery_alert_policies p ON p.source_database_id=d.id AND
     AND p.org_id IS NOT DISTINCT FROM d.org_id
 JOIN orgs o ON o.id=d.org_id
 JOIN accounts a ON a.id=CASE WHEN o.personal_org THEN o.personal_owner_account_id ELSE (
-    SELECT m.account_id FROM org_memberships m WHERE m.org_id=o.id AND m.role='owner' AND m.removed_at IS NULL
+    SELECT m.account_id FROM org_memberships m JOIN accounts eligible ON eligible.id = m.account_id
+    WHERE m.org_id=o.id AND m.role='owner' AND m.removed_at IS NULL
+      AND eligible.status IN ('active','past_due') AND eligible.deletion_requested_at IS NULL
+      AND eligible.email_verified_at IS NOT NULL
+    ORDER BY m.joined_at, m.account_id LIMIT 1
 ) END
 WHERE event.id=sqlc.arg(id) AND event.lease_token=sqlc.arg(lease_token) AND event.resolved_at IS NULL
     AND (event.archive_id IS NULL OR p.backup_grace_seconds > 0)

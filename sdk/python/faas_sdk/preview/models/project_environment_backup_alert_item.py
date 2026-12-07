@@ -25,6 +25,8 @@ T = TypeVar("T", bound="ProjectEnvironmentBackupAlertItem")
 
 @_attrs_define
 class ProjectEnvironmentBackupAlertItem:
+    """An environment alert with affected workloads and suggested follow-up."""
+
     project: str
     project_id: UUID
     environment: str
@@ -35,9 +37,11 @@ class ProjectEnvironmentBackupAlertItem:
     evaluated_at: datetime.datetime
     workloads: list[ProjectEnvironmentBackupWorkload]
     follow_up: ProjectEnvironmentBackupAlertAction
+    """A command or MCP call for investigating an environment backup alert."""
     completion_forecasts: list[ProjectEnvironmentBackupAlertForecast] | Unset = UNSET
     """Scheduled completion forecasts for passing backups in the warning window."""
     backup_check_follow_up: ProjectEnvironmentBackupAlertAction | Unset = UNSET
+    """A command or MCP call for investigating an environment backup alert."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

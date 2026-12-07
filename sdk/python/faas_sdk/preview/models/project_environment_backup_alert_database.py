@@ -18,6 +18,8 @@ T = TypeVar("T", bound="ProjectEnvironmentBackupAlertDatabase")
 
 @_attrs_define
 class ProjectEnvironmentBackupAlertDatabase:
+    """The database evidence that contributed to an environment backup alert."""
+
     database_id: UUID
     archive_id: UUID
     run_id: UUID

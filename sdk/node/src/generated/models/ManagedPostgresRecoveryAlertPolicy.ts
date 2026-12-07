@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Freshness, schedule-blocker and portable backup thresholds for recovery alerts.
+ */
 export type ManagedPostgresRecoveryAlertPolicy = {
   max_age_seconds: number;
   blocked_after_seconds: number;

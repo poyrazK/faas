@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ManagedPostgresRecoveryItem } from './ManagedPostgresRecoveryItem.js';
+/**
+ * Recovery verdicts for the databases visible in the selected workspace.
+ */
 export type ManagedPostgresRecoveryReport = {
   evaluated_at: string;
   max_age_seconds: number;

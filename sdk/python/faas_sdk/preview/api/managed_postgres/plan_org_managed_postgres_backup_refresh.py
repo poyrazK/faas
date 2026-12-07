@@ -56,11 +56,11 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[ManagedPostgresBackupRefreshPlan | Problem]:
-    """Review a fresh PostgreSQL backup delivery and verification
+    """Review a fresh PostgreSQL backup delivery and verification (organization scope).
 
      Reads the current daily schedule and exact private bucket. The proposed operation exports an
     archive, delivers it to that bucket, restores it into a temporary database, checks SQL and confirms
-    cleanup. Storage and verification usage applies.
+    cleanup. Storage and verification usage applies (organization backup refreshes plan read).
 
     Args:
         organization (str):
@@ -92,11 +92,11 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> ManagedPostgresBackupRefreshPlan | Problem | None:
-    """Review a fresh PostgreSQL backup delivery and verification
+    """Review a fresh PostgreSQL backup delivery and verification (organization scope).
 
      Reads the current daily schedule and exact private bucket. The proposed operation exports an
     archive, delivers it to that bucket, restores it into a temporary database, checks SQL and confirms
-    cleanup. Storage and verification usage applies.
+    cleanup. Storage and verification usage applies (organization backup refreshes plan read).
 
     Args:
         organization (str):
@@ -123,11 +123,11 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[ManagedPostgresBackupRefreshPlan | Problem]:
-    """Review a fresh PostgreSQL backup delivery and verification
+    """Review a fresh PostgreSQL backup delivery and verification (organization scope).
 
      Reads the current daily schedule and exact private bucket. The proposed operation exports an
     archive, delivers it to that bucket, restores it into a temporary database, checks SQL and confirms
-    cleanup. Storage and verification usage applies.
+    cleanup. Storage and verification usage applies (organization backup refreshes plan read).
 
     Args:
         organization (str):
@@ -157,11 +157,11 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> ManagedPostgresBackupRefreshPlan | Problem | None:
-    """Review a fresh PostgreSQL backup delivery and verification
+    """Review a fresh PostgreSQL backup delivery and verification (organization scope).
 
      Reads the current daily schedule and exact private bucket. The proposed operation exports an
     archive, delivers it to that bucket, restores it into a temporary database, checks SQL and confirms
-    cleanup. Storage and verification usage applies.
+    cleanup. Storage and verification usage applies (organization backup refreshes plan read).
 
     Args:
         organization (str):

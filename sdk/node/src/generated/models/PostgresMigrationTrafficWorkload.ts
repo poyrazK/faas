@@ -5,6 +5,9 @@
 import type { PostgresMigrationTraffic } from './PostgresMigrationTraffic.js';
 import type { PostgresMigrationTrafficBudget } from './PostgresMigrationTrafficBudget.js';
 import type { PostgresMigrationTrafficCoverage } from './PostgresMigrationTrafficCoverage.js';
+/**
+ * The name, evidence and repeatable replay inputs for a synthetic traffic workload.
+ */
 export type PostgresMigrationTrafficWorkload = {
   name: string;
   status: 'passed' | 'failed' | 'unmeasured';

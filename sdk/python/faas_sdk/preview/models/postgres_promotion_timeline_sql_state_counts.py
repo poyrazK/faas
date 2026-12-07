@@ -11,6 +11,8 @@ T = TypeVar("T", bound="PostgresPromotionTimelineSQLStateCounts")
 
 @_attrs_define
 class PostgresPromotionTimelineSQLStateCounts:
+    """One SQLSTATE count in the retained PostgreSQL error evidence."""
+
     deadlock: int
     """Deadlock detected (SQLSTATE 40P01)."""
     lock_not_available: int

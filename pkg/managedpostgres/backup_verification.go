@@ -9,6 +9,10 @@ import (
 	"github.com/onebox-faas/faas/pkg/pgarchive"
 )
 
+// ErrBackupVerificationTargetTooSmall means the provider's largest target
+// cannot satisfy the archive import's free-space requirement.
+var ErrBackupVerificationTargetTooSmall = errors.New("backup verification target storage limit is too small")
+
 // EnsureBackupVerificationTarget uses the same hidden database reservation as
 // migration rehearsals. The caller derives the target ID from its durable run.
 func (s *Service) EnsureBackupVerificationTarget(ctx context.Context, account, sourceID, targetID string, manifest pgarchive.Manifest) (bool, error) {
@@ -42,6 +46,14 @@ func (s *Service) EnsureBackupVerificationTarget(ctx context.Context, account, s
 		const gib = 1 << 30
 		size := max(manifest.DatabaseBytes, manifest.SizeBytes)
 		storageBytes := (2*size + size/4 + 2*gib - 1) / gib * gib
+		if limit := backend.Capabilities.MaxStorageBytes; limit > 0 && storageBytes > limit {
+			// The import needs twice the source and leaves a free-space floor.
+			// Use the maximum volume when only the provisioning headroom exceeds it.
+			storageBytes = limit / gib * gib
+			if 2*size+max(storageBytes/20, 128<<20) > storageBytes {
+				return false, ErrBackupVerificationTargetTooSmall
+			}
+		}
 		spec := Spec{Region: source.Spec.Region, PostgresMajor: manifest.Major, Class: ClassDevelopment,
 			Availability: AvailabilitySingleZone, ScaleToZero: true, StorageLimitBytes: storageBytes}
 		target, err := s.create(ctx, CreateRequest{AccountID: account, Name: migrationRehearsalDatabaseName(targetID), Spec: spec}, targetID, backend)

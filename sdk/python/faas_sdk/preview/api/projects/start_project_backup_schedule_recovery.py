@@ -133,7 +133,8 @@ def sync_detailed(
         plan_id (UUID):
         operation_id (UUID):
         database (str):
-        body (StartProjectBackupScheduleRecoveryRequest):
+        body (StartProjectBackupScheduleRecoveryRequest): The recovery review digest and optional
+            receiver for the exact retry.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -179,7 +180,8 @@ def sync(
         plan_id (UUID):
         operation_id (UUID):
         database (str):
-        body (StartProjectBackupScheduleRecoveryRequest):
+        body (StartProjectBackupScheduleRecoveryRequest): The recovery review digest and optional
+            receiver for the exact retry.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -220,7 +222,8 @@ async def asyncio_detailed(
         plan_id (UUID):
         operation_id (UUID):
         database (str):
-        body (StartProjectBackupScheduleRecoveryRequest):
+        body (StartProjectBackupScheduleRecoveryRequest): The recovery review digest and optional
+            receiver for the exact retry.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -264,7 +267,8 @@ async def asyncio(
         plan_id (UUID):
         operation_id (UUID):
         database (str):
-        body (StartProjectBackupScheduleRecoveryRequest):
+        body (StartProjectBackupScheduleRecoveryRequest): The recovery review digest and optional
+            receiver for the exact retry.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

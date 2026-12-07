@@ -8,6 +8,9 @@ import type { ProjectEnvironmentBackupDatabase } from './ProjectEnvironmentBacku
 import type { ProjectEnvironmentBackupNextStep } from './ProjectEnvironmentBackupNextStep.js';
 import type { ProjectEnvironmentBackupWorkload } from './ProjectEnvironmentBackupWorkload.js';
 import type { ProjectPromotionBackupPolicy } from './ProjectPromotionBackupPolicy.js';
+/**
+ * Backup evidence and policy verdicts for an environment's live PostgreSQL bindings.
+ */
 export type ProjectEnvironmentBackupCheckResponse = {
   project_slug: string;
   project_id: string;

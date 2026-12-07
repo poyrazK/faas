@@ -123,9 +123,10 @@ def sync_detailed(
     minimum_headroom_seconds: int | Unset = 0,
     environment_id: list[UUID] | Unset = UNSET,
 ) -> Response[Problem | ProjectBackupScheduleRecommendations]:
-    """Recommend a PostgreSQL backup schedule time within a UTC window.
+    """Recommend a PostgreSQL backup schedule time within a UTC window (organization scope).
 
-     Compare candidate UTC starts against one snapshot of the backup freshness
+     This operation applies to the selected organization.
+    Compare candidate UTC starts against one snapshot of the backup freshness
     deadlines in protected project environments that use the database.
     Candidates include both window endpoints and every 30 minutes from the
     window start. An end earlier than the start crosses midnight. The
@@ -175,9 +176,10 @@ def sync(
     minimum_headroom_seconds: int | Unset = 0,
     environment_id: list[UUID] | Unset = UNSET,
 ) -> Problem | ProjectBackupScheduleRecommendations | None:
-    """Recommend a PostgreSQL backup schedule time within a UTC window.
+    """Recommend a PostgreSQL backup schedule time within a UTC window (organization scope).
 
-     Compare candidate UTC starts against one snapshot of the backup freshness
+     This operation applies to the selected organization.
+    Compare candidate UTC starts against one snapshot of the backup freshness
     deadlines in protected project environments that use the database.
     Candidates include both window endpoints and every 30 minutes from the
     window start. An end earlier than the start crosses midnight. The
@@ -222,9 +224,10 @@ async def asyncio_detailed(
     minimum_headroom_seconds: int | Unset = 0,
     environment_id: list[UUID] | Unset = UNSET,
 ) -> Response[Problem | ProjectBackupScheduleRecommendations]:
-    """Recommend a PostgreSQL backup schedule time within a UTC window.
+    """Recommend a PostgreSQL backup schedule time within a UTC window (organization scope).
 
-     Compare candidate UTC starts against one snapshot of the backup freshness
+     This operation applies to the selected organization.
+    Compare candidate UTC starts against one snapshot of the backup freshness
     deadlines in protected project environments that use the database.
     Candidates include both window endpoints and every 30 minutes from the
     window start. An end earlier than the start crosses midnight. The
@@ -272,9 +275,10 @@ async def asyncio(
     minimum_headroom_seconds: int | Unset = 0,
     environment_id: list[UUID] | Unset = UNSET,
 ) -> Problem | ProjectBackupScheduleRecommendations | None:
-    """Recommend a PostgreSQL backup schedule time within a UTC window.
+    """Recommend a PostgreSQL backup schedule time within a UTC window (organization scope).
 
-     Compare candidate UTC starts against one snapshot of the backup freshness
+     This operation applies to the selected organization.
+    Compare candidate UTC starts against one snapshot of the backup freshness
     deadlines in protected project environments that use the database.
     Candidates include both window endpoints and every 30 minutes from the
     window start. An end earlier than the start crosses midnight. The

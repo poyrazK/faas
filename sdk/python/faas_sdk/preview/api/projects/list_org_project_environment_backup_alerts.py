@@ -111,7 +111,7 @@ def sync_detailed(
     cursor: str | Unset = UNSET,
     environment_id: list[UUID] | Unset = UNSET,
 ) -> Response[Problem | ProjectEnvironmentBackupAlertPage]:
-    """List active environment PostgreSQL backup alerts.
+    """List active environment PostgreSQL backup alerts (organization scope).
 
      Recheck recorded alert candidates in the caller's organization and include available scheduled
     completion forecasts. Requires project environment and PostgreSQL read access and native PostgreSQL
@@ -153,7 +153,7 @@ def sync(
     cursor: str | Unset = UNSET,
     environment_id: list[UUID] | Unset = UNSET,
 ) -> Problem | ProjectEnvironmentBackupAlertPage | None:
-    """List active environment PostgreSQL backup alerts.
+    """List active environment PostgreSQL backup alerts (organization scope).
 
      Recheck recorded alert candidates in the caller's organization and include available scheduled
     completion forecasts. Requires project environment and PostgreSQL read access and native PostgreSQL
@@ -190,7 +190,7 @@ async def asyncio_detailed(
     cursor: str | Unset = UNSET,
     environment_id: list[UUID] | Unset = UNSET,
 ) -> Response[Problem | ProjectEnvironmentBackupAlertPage]:
-    """List active environment PostgreSQL backup alerts.
+    """List active environment PostgreSQL backup alerts (organization scope).
 
      Recheck recorded alert candidates in the caller's organization and include available scheduled
     completion forecasts. Requires project environment and PostgreSQL read access and native PostgreSQL
@@ -230,7 +230,7 @@ async def asyncio(
     cursor: str | Unset = UNSET,
     environment_id: list[UUID] | Unset = UNSET,
 ) -> Problem | ProjectEnvironmentBackupAlertPage | None:
-    """List active environment PostgreSQL backup alerts.
+    """List active environment PostgreSQL backup alerts (organization scope).
 
      Recheck recorded alert candidates in the caller's organization and include available scheduled
     completion forecasts. Requires project environment and PostgreSQL read access and native PostgreSQL

@@ -18,6 +18,8 @@ T = TypeVar("T", bound="PostgresPromotionTimelineErrorWindow")
 
 @_attrs_define
 class PostgresPromotionTimelineErrorWindow:
+    """The observed PostgreSQL query errors for one comparison window."""
+
     status: str
     code: str
     from_: datetime.datetime | Unset = UNSET
@@ -25,6 +27,7 @@ class PostgresPromotionTimelineErrorWindow:
     retry_at: datetime.datetime | Unset = UNSET
     collection_enabled_now: bool | Unset = UNSET
     counts: PostgresPromotionTimelineSQLStateCounts | Unset = UNSET
+    """One SQLSTATE count in the retained PostgreSQL error evidence."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

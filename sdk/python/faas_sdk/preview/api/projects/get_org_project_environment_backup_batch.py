@@ -63,7 +63,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Problem | ProjectEnvironmentBackupBatch]:
-    """Read backup batch progress and the current verdict when finished.
+    """Read backup batch progress and the current verdict when finished (organization scope).
 
     Args:
         organization (str):
@@ -101,7 +101,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Problem | ProjectEnvironmentBackupBatch | None:
-    """Read backup batch progress and the current verdict when finished.
+    """Read backup batch progress and the current verdict when finished (organization scope).
 
     Args:
         organization (str):
@@ -134,7 +134,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Problem | ProjectEnvironmentBackupBatch]:
-    """Read backup batch progress and the current verdict when finished.
+    """Read backup batch progress and the current verdict when finished (organization scope).
 
     Args:
         organization (str):
@@ -170,7 +170,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Problem | ProjectEnvironmentBackupBatch | None:
-    """Read backup batch progress and the current verdict when finished.
+    """Read backup batch progress and the current verdict when finished (organization scope).
 
     Args:
         organization (str):

@@ -11,6 +11,8 @@ T = TypeVar("T", bound="PostgresPromotionQueryAlertThresholds")
 
 @_attrs_define
 class PostgresPromotionQueryAlertThresholds:
+    """The latency and execution-time thresholds used to detect a query regression."""
+
     min_latency_increase_percent: int
     min_added_execution_ms_per_minute: int
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

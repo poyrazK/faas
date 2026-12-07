@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { ProjectEnvironmentBackupCoverageAction } from './ProjectEnvironmentBackupCoverageAction.js';
 import type { ProjectEnvironmentBackupWorkload } from './ProjectEnvironmentBackupWorkload.js';
+/**
+ * Backup coverage and the affected workloads for one environment.
+ */
 export type ProjectEnvironmentBackupCoverageItem = {
   project: string;
   project_id: string;

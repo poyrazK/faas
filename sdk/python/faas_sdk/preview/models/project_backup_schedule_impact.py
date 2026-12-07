@@ -31,6 +31,8 @@ T = TypeVar("T", bound="ProjectBackupScheduleImpact")
 
 @_attrs_define
 class ProjectBackupScheduleImpact:
+    """The current and proposed delivery timing against protected environment deadlines."""
+
     project: str
     project_id: UUID
     database_id: UUID

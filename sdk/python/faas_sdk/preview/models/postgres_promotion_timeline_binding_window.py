@@ -18,8 +18,12 @@ T = TypeVar("T", bound="PostgresPromotionTimelineBindingWindow")
 
 @_attrs_define
 class PostgresPromotionTimelineBindingWindow:
+    """The binding-specific counts recorded in one observation window."""
+
     counts: PostgresPromotionTimelineSQLStateCounts
+    """One SQLSTATE count in the retained PostgreSQL error evidence."""
     follow_up: ManagedPostgresErrorHistoryExactWindow | Unset = UNSET
+    """The database, time bounds and optional binding for an exact query error lookback."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

@@ -23,6 +23,8 @@ T = TypeVar("T", bound="PostgresMigrationTrafficWorkload")
 
 @_attrs_define
 class PostgresMigrationTrafficWorkload:
+    """The name, evidence and repeatable replay inputs for a synthetic traffic workload."""
+
     name: str
     status: PostgresMigrationTrafficWorkloadStatus
     path: str | Unset = UNSET

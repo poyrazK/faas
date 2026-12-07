@@ -11,6 +11,8 @@ T = TypeVar("T", bound="PostgresPromotionQueryAlertPreviewCounts")
 
 @_attrs_define
 class PostgresPromotionQueryAlertPreviewCounts:
+    """Counts of matching, non-matching and inconclusive comparisons in the alert preview."""
+
     evaluated: int
     comparable: int
     insufficient_evidence: int

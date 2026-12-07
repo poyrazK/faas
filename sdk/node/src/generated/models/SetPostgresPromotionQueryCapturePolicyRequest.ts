@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { SetPostgresPromotionQueryAlertRequest } from './SetPostgresPromotionQueryAlertRequest.js';
+/**
+ * Choose which bound database to sample after promotion and configure its alert.
+ */
 export type SetPostgresPromotionQueryCapturePolicyRequest = {
   /**
    * A ready binding UUID, or an empty string to disable future capture.

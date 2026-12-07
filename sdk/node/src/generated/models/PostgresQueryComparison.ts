@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { PostgresQueryComparisonRow } from './PostgresQueryComparisonRow.js';
 import type { PostgresQueryComparisonWindow } from './PostgresQueryComparisonWindow.js';
+/**
+ * A comparison of ranked query fingerprints using matched database windows.
+ */
 export type PostgresQueryComparison = {
   schema_version: number;
   verdict: string;

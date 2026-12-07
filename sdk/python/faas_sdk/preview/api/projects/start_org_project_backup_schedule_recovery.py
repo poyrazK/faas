@@ -124,9 +124,10 @@ def sync_detailed(
     body: StartProjectBackupScheduleRecoveryRequest,
     database: str,
 ) -> Response[Problem | ProjectBackupScheduleRecoveryStatus]:
-    """Approve the exact refresh for a reviewed PostgreSQL backup schedule issue.
+    """Approve the exact refresh for a reviewed PostgreSQL backup schedule issue (organization scope).
 
-     Admit one recovery attempt for a retryable delivery failure. Use the
+     This operation applies to the selected organization.
+    Admit one recovery attempt for a retryable delivery failure. Use the
     operation UUID and digest from the preview. The existing refresh approval
     policy applies. Replay with the same operation UUID and digest to recover
     an accepted result.
@@ -137,7 +138,8 @@ def sync_detailed(
         plan_id (UUID):
         operation_id (UUID):
         database (str):
-        body (StartProjectBackupScheduleRecoveryRequest):
+        body (StartProjectBackupScheduleRecoveryRequest): The recovery review digest and optional
+            receiver for the exact retry.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -173,9 +175,10 @@ def sync(
     body: StartProjectBackupScheduleRecoveryRequest,
     database: str,
 ) -> Problem | ProjectBackupScheduleRecoveryStatus | None:
-    """Approve the exact refresh for a reviewed PostgreSQL backup schedule issue.
+    """Approve the exact refresh for a reviewed PostgreSQL backup schedule issue (organization scope).
 
-     Admit one recovery attempt for a retryable delivery failure. Use the
+     This operation applies to the selected organization.
+    Admit one recovery attempt for a retryable delivery failure. Use the
     operation UUID and digest from the preview. The existing refresh approval
     policy applies. Replay with the same operation UUID and digest to recover
     an accepted result.
@@ -186,7 +189,8 @@ def sync(
         plan_id (UUID):
         operation_id (UUID):
         database (str):
-        body (StartProjectBackupScheduleRecoveryRequest):
+        body (StartProjectBackupScheduleRecoveryRequest): The recovery review digest and optional
+            receiver for the exact retry.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -217,9 +221,10 @@ async def asyncio_detailed(
     body: StartProjectBackupScheduleRecoveryRequest,
     database: str,
 ) -> Response[Problem | ProjectBackupScheduleRecoveryStatus]:
-    """Approve the exact refresh for a reviewed PostgreSQL backup schedule issue.
+    """Approve the exact refresh for a reviewed PostgreSQL backup schedule issue (organization scope).
 
-     Admit one recovery attempt for a retryable delivery failure. Use the
+     This operation applies to the selected organization.
+    Admit one recovery attempt for a retryable delivery failure. Use the
     operation UUID and digest from the preview. The existing refresh approval
     policy applies. Replay with the same operation UUID and digest to recover
     an accepted result.
@@ -230,7 +235,8 @@ async def asyncio_detailed(
         plan_id (UUID):
         operation_id (UUID):
         database (str):
-        body (StartProjectBackupScheduleRecoveryRequest):
+        body (StartProjectBackupScheduleRecoveryRequest): The recovery review digest and optional
+            receiver for the exact retry.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -264,9 +270,10 @@ async def asyncio(
     body: StartProjectBackupScheduleRecoveryRequest,
     database: str,
 ) -> Problem | ProjectBackupScheduleRecoveryStatus | None:
-    """Approve the exact refresh for a reviewed PostgreSQL backup schedule issue.
+    """Approve the exact refresh for a reviewed PostgreSQL backup schedule issue (organization scope).
 
-     Admit one recovery attempt for a retryable delivery failure. Use the
+     This operation applies to the selected organization.
+    Admit one recovery attempt for a retryable delivery failure. Use the
     operation UUID and digest from the preview. The existing refresh approval
     policy applies. Replay with the same operation UUID and digest to recover
     an accepted result.
@@ -277,7 +284,8 @@ async def asyncio(
         plan_id (UUID):
         operation_id (UUID):
         database (str):
-        body (StartProjectBackupScheduleRecoveryRequest):
+        body (StartProjectBackupScheduleRecoveryRequest): The recovery review digest and optional
+            receiver for the exact retry.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

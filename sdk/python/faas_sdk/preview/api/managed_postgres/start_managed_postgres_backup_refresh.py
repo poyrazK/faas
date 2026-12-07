@@ -81,7 +81,8 @@ def sync_detailed(
     Args:
         id (str):
         operation_id (UUID):
-        body (StartManagedPostgresBackupRefreshRequest):
+        body (StartManagedPostgresBackupRefreshRequest): The reviewed digest that authorizes a
+            specific on-demand backup.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -120,7 +121,8 @@ def sync(
     Args:
         id (str):
         operation_id (UUID):
-        body (StartManagedPostgresBackupRefreshRequest):
+        body (StartManagedPostgresBackupRefreshRequest): The reviewed digest that authorizes a
+            specific on-demand backup.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -154,7 +156,8 @@ async def asyncio_detailed(
     Args:
         id (str):
         operation_id (UUID):
-        body (StartManagedPostgresBackupRefreshRequest):
+        body (StartManagedPostgresBackupRefreshRequest): The reviewed digest that authorizes a
+            specific on-demand backup.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -191,7 +194,8 @@ async def asyncio(
     Args:
         id (str):
         operation_id (UUID):
-        body (StartManagedPostgresBackupRefreshRequest):
+        body (StartManagedPostgresBackupRefreshRequest): The reviewed digest that authorizes a
+            specific on-demand backup.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

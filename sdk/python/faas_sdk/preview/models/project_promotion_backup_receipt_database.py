@@ -19,6 +19,8 @@ T = TypeVar("T", bound="ProjectPromotionBackupReceiptDatabase")
 
 @_attrs_define
 class ProjectPromotionBackupReceiptDatabase:
+    """A database and the verification pinned in a PostgreSQL promotion receipt."""
+
     verification: ManagedPostgresBackupVerification
     """A receipt for one scheduled backup. A passing receipt includes confirmed target cleanup."""
     bindings: list[ProjectPromotionRecoveryBinding]

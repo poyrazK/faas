@@ -21,6 +21,8 @@ T = TypeVar("T", bound="PostgresMigrationWriterCase")
 
 @_attrs_define
 class PostgresMigrationWriterCase:
+    """The result of exercising one application writer during a migration rehearsal."""
+
     name: str
     status: PostgresMigrationWriterCaseStatus
     code: str

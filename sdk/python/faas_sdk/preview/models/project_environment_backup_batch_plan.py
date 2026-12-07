@@ -20,6 +20,8 @@ T = TypeVar("T", bound="ProjectEnvironmentBackupBatchPlan")
 
 @_attrs_define
 class ProjectEnvironmentBackupBatchPlan:
+    """The exact bound databases and schedule evidence reviewed for a refresh batch."""
+
     batch_id: UUID
     plan_digest: str
     project_slug: str

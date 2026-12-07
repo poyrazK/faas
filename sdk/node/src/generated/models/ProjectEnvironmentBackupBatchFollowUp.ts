@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ProjectEnvironmentBackupBatchPlanArgs } from './ProjectEnvironmentBackupBatchPlanArgs.js';
+/**
+ * A scoped action to recheck backup freshness after the batch finishes.
+ */
 export type ProjectEnvironmentBackupBatchFollowUp = {
   code: 'plan_backup_refresh_batch' | 'plan_at_risk_backup_refresh_batch';
   eligible_database_count: number;

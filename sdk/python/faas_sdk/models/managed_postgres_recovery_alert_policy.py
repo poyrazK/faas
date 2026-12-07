@@ -13,6 +13,8 @@ T = TypeVar("T", bound="ManagedPostgresRecoveryAlertPolicy")
 
 @_attrs_define
 class ManagedPostgresRecoveryAlertPolicy:
+    """Freshness, schedule-blocker and portable backup thresholds for recovery alerts."""
+
     max_age_seconds: int
     blocked_after_seconds: int
     backup_grace_seconds: int | Unset = UNSET

@@ -28,6 +28,8 @@ T = TypeVar("T", bound="ProjectEnvironmentBackupSchedulePreview")
 
 @_attrs_define
 class ProjectEnvironmentBackupSchedulePreview:
+    """The completion estimate for a proposed backup start in one environment."""
+
     project: str
     project_id: UUID
     environment: str
@@ -51,6 +53,7 @@ class ProjectEnvironmentBackupSchedulePreview:
     """Signed time between the latest estimated completion and the deadline. Negative values indicate a possible
     shortfall."""
     completion_forecast: ProjectEnvironmentBackupCompletionForecast | Unset = UNSET
+    """The measured timing inputs and projected completion of the next verification."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

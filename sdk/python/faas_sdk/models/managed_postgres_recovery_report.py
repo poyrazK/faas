@@ -16,6 +16,8 @@ T = TypeVar("T", bound="ManagedPostgresRecoveryReport")
 
 @_attrs_define
 class ManagedPostgresRecoveryReport:
+    """Recovery verdicts for the databases visible in the selected workspace."""
+
     evaluated_at: datetime.datetime
     max_age_seconds: float
     needs_attention_count: int

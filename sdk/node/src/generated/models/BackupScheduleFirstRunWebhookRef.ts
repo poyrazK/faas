@@ -7,7 +7,7 @@
  */
 export type BackupScheduleFirstRunWebhookRef = {
   /**
-   * Destination app slug.
+   * Slug of the application that owns the selected webhook receiver.
    */
   app: string;
   /**

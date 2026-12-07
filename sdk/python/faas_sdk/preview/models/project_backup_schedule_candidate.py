@@ -19,6 +19,8 @@ T = TypeVar("T", bound="ProjectBackupScheduleCandidate")
 
 @_attrs_define
 class ProjectBackupScheduleCandidate:
+    """A proposed UTC start and its estimated effect on the selected environments."""
+
     daily_at_utc: str
     proposed_next_run_at: datetime.datetime
     status: ProjectBackupScheduleCandidateStatus

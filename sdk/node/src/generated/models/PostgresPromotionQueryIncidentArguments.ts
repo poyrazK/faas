@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The workload and observation bounds for reopening a query incident.
+ */
 export type PostgresPromotionQueryIncidentArguments = {
   app: string;
   project: string;

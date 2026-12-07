@@ -86,7 +86,8 @@ def sync_detailed(
         slug (str):
         environment (str):
         batch_id (UUID):
-        body (StartProjectEnvironmentBackupBatchRequest):
+        body (StartProjectEnvironmentBackupBatchRequest): The reviewed digest and options for
+            admitting a backup refresh batch.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -129,7 +130,8 @@ def sync(
         slug (str):
         environment (str):
         batch_id (UUID):
-        body (StartProjectEnvironmentBackupBatchRequest):
+        body (StartProjectEnvironmentBackupBatchRequest): The reviewed digest and options for
+            admitting a backup refresh batch.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -167,7 +169,8 @@ async def asyncio_detailed(
         slug (str):
         environment (str):
         batch_id (UUID):
-        body (StartProjectEnvironmentBackupBatchRequest):
+        body (StartProjectEnvironmentBackupBatchRequest): The reviewed digest and options for
+            admitting a backup refresh batch.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -208,7 +211,8 @@ async def asyncio(
         slug (str):
         environment (str):
         batch_id (UUID):
-        body (StartProjectEnvironmentBackupBatchRequest):
+        body (StartProjectEnvironmentBackupBatchRequest): The reviewed digest and options for
+            admitting a backup refresh batch.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

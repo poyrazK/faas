@@ -59,7 +59,7 @@ def sync_detailed(
     """Read the restore drill schedule for an organization database
 
      Requires managed PostgreSQL read permission. Returns recorded scheduling and drill evidence without
-    contacting the database.
+    contacting the database (organization restore drill runs schedule read).
 
     Args:
         organization (str):
@@ -94,7 +94,7 @@ def sync(
     """Read the restore drill schedule for an organization database
 
      Requires managed PostgreSQL read permission. Returns recorded scheduling and drill evidence without
-    contacting the database.
+    contacting the database (organization restore drill runs schedule read).
 
     Args:
         organization (str):
@@ -124,7 +124,7 @@ async def asyncio_detailed(
     """Read the restore drill schedule for an organization database
 
      Requires managed PostgreSQL read permission. Returns recorded scheduling and drill evidence without
-    contacting the database.
+    contacting the database (organization restore drill runs schedule read).
 
     Args:
         organization (str):
@@ -157,7 +157,7 @@ async def asyncio(
     """Read the restore drill schedule for an organization database
 
      Requires managed PostgreSQL read permission. Returns recorded scheduling and drill evidence without
-    contacting the database.
+    contacting the database (organization restore drill runs schedule read).
 
     Args:
         organization (str):

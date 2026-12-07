@@ -32,6 +32,8 @@ T = TypeVar("T", bound="ProjectEnvironmentBackupCheckResponse")
 
 @_attrs_define
 class ProjectEnvironmentBackupCheckResponse:
+    """Backup evidence and policy verdicts for an environment's live PostgreSQL bindings."""
+
     project_slug: str
     project_id: UUID
     environment: str
@@ -50,8 +52,11 @@ class ProjectEnvironmentBackupCheckResponse:
     first_expiring_database_id: UUID | Unset = UNSET
     next_steps: list[ProjectEnvironmentBackupNextStep] | Unset = UNSET
     active_alert: ProjectEnvironmentBackupAlert | Unset = UNSET
+    """The current policy or timing concern for an environment's portable backups."""
     batch_follow_up: ProjectEnvironmentBackupBatchFollowUp | Unset = UNSET
+    """A scoped action to recheck backup freshness after the batch finishes."""
     proactive_batch_follow_up: ProjectEnvironmentBackupBatchFollowUp | Unset = UNSET
+    """A scoped action to recheck backup freshness after the batch finishes."""
     policy: ProjectPromotionBackupPolicy | Unset = UNSET
     """An environment's revisioned portable backup requirement for new promotion admissions."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

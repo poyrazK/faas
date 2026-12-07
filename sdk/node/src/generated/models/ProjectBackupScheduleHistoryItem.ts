@@ -8,6 +8,9 @@ import type { BackupScheduleRecoveryNextStep } from './BackupScheduleRecoveryNex
 import type { BackupScheduleRecoveryReceipt } from './BackupScheduleRecoveryReceipt.js';
 import type { ProjectBackupScheduleHistoryCheck } from './ProjectBackupScheduleHistoryCheck.js';
 import type { ProjectBackupScheduleHistoryEnvironment } from './ProjectBackupScheduleHistoryEnvironment.js';
+/**
+ * A historical schedule change with the evidence for its first planned delivery.
+ */
 export type ProjectBackupScheduleHistoryItem = {
   plan_id: string;
   database: string;

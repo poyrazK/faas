@@ -22,6 +22,8 @@ T = TypeVar("T", bound="PostgresMigrationWriterCompatibility")
 
 @_attrs_define
 class PostgresMigrationWriterCompatibility:
+    """Evidence that the reviewed migration is compatible with the configured writer cases."""
+
     status: PostgresMigrationWriterCompatibilityStatus
     code: str
     path: str

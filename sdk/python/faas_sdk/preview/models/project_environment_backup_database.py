@@ -20,12 +20,16 @@ T = TypeVar("T", bound="ProjectEnvironmentBackupDatabase")
 
 @_attrs_define
 class ProjectEnvironmentBackupDatabase:
+    """A bound database and the verification evidence used by its environment."""
+
     backup_check: ManagedPostgresBackupCheck
     """Recorded portable backup freshness evidence for the latest delivery."""
     bindings: list[ProjectPromotionRecoveryBinding]
     refresh_plan_available: bool | Unset = UNSET
     refresh: ProjectEnvironmentBackupRefreshStatus | Unset = UNSET
+    """The environment's latest refresh status for a dependent PostgreSQL database."""
     schedule_timing: ProjectEnvironmentBackupScheduleTiming | Unset = UNSET
+    """The schedule's projected position relative to the current verification deadline."""
     delivery_error_code: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

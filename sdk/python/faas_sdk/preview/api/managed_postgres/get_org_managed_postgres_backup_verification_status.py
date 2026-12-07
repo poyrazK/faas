@@ -56,10 +56,10 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[ManagedPostgresBackupVerificationStatus | Problem]:
-    """Read portable PostgreSQL backup delivery and verification status
+    """Read portable PostgreSQL backup delivery and verification status (organization scope).
 
      Returns the latest scheduled delivery, latest verification run, and last passing receipt. Requires
-    PostgreSQL read permission.
+    PostgreSQL read permission (organization backup verifications read).
 
     Args:
         organization (str):
@@ -91,10 +91,10 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> ManagedPostgresBackupVerificationStatus | Problem | None:
-    """Read portable PostgreSQL backup delivery and verification status
+    """Read portable PostgreSQL backup delivery and verification status (organization scope).
 
      Returns the latest scheduled delivery, latest verification run, and last passing receipt. Requires
-    PostgreSQL read permission.
+    PostgreSQL read permission (organization backup verifications read).
 
     Args:
         organization (str):
@@ -121,10 +121,10 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[ManagedPostgresBackupVerificationStatus | Problem]:
-    """Read portable PostgreSQL backup delivery and verification status
+    """Read portable PostgreSQL backup delivery and verification status (organization scope).
 
      Returns the latest scheduled delivery, latest verification run, and last passing receipt. Requires
-    PostgreSQL read permission.
+    PostgreSQL read permission (organization backup verifications read).
 
     Args:
         organization (str):
@@ -154,10 +154,10 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> ManagedPostgresBackupVerificationStatus | Problem | None:
-    """Read portable PostgreSQL backup delivery and verification status
+    """Read portable PostgreSQL backup delivery and verification status (organization scope).
 
      Returns the latest scheduled delivery, latest verification run, and last passing receipt. Requires
-    PostgreSQL read permission.
+    PostgreSQL read permission (organization backup verifications read).
 
     Args:
         organization (str):

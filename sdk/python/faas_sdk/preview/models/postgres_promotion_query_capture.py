@@ -42,6 +42,7 @@ class PostgresPromotionQueryCapture:
     regression_notification: PostgresPromotionQueryNotification | Unset = UNSET
     """Decision or delivery status for the opted-in promotion regression webhook."""
     result: PostgresPromotionQueryImpact | Unset = UNSET
+    """The observed query change between the preceding and promoted releases."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ManagedPostgresBackupVerification } from './ManagedPostgresBackupVerification.js';
+/**
+ * Delivery and verification progress for one on-demand portable backup.
+ */
 export type ManagedPostgresBackupRefresh = {
   operation_id: string;
   database_id: string;

@@ -56,9 +56,10 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[ManagedPostgresRecoveryAlerts | Problem]:
-    """Read PostgreSQL recovery alerts
+    """Read PostgreSQL recovery alerts (organization scope).
 
-     Returns the current policy and recent recovery alerts. Requires managed PostgreSQL read permission.
+     Returns the current policy and recent recovery alerts. Requires managed PostgreSQL read permission
+    (organization restore drill runs alerts read).
 
     Args:
         organization (str):
@@ -90,9 +91,10 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> ManagedPostgresRecoveryAlerts | Problem | None:
-    """Read PostgreSQL recovery alerts
+    """Read PostgreSQL recovery alerts (organization scope).
 
-     Returns the current policy and recent recovery alerts. Requires managed PostgreSQL read permission.
+     Returns the current policy and recent recovery alerts. Requires managed PostgreSQL read permission
+    (organization restore drill runs alerts read).
 
     Args:
         organization (str):
@@ -119,9 +121,10 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[ManagedPostgresRecoveryAlerts | Problem]:
-    """Read PostgreSQL recovery alerts
+    """Read PostgreSQL recovery alerts (organization scope).
 
-     Returns the current policy and recent recovery alerts. Requires managed PostgreSQL read permission.
+     Returns the current policy and recent recovery alerts. Requires managed PostgreSQL read permission
+    (organization restore drill runs alerts read).
 
     Args:
         organization (str):
@@ -151,9 +154,10 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> ManagedPostgresRecoveryAlerts | Problem | None:
-    """Read PostgreSQL recovery alerts
+    """Read PostgreSQL recovery alerts (organization scope).
 
-     Returns the current policy and recent recovery alerts. Requires managed PostgreSQL read permission.
+     Returns the current policy and recent recovery alerts. Requires managed PostgreSQL read permission
+    (organization restore drill runs alerts read).
 
     Args:
         organization (str):

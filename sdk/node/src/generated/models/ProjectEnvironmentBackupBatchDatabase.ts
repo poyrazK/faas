@@ -6,6 +6,9 @@ import type { ManagedPostgresBackupRefreshPlan } from './ManagedPostgresBackupRe
 import type { ProjectEnvironmentBackupFollowUp } from './ProjectEnvironmentBackupFollowUp.js';
 import type { ProjectEnvironmentBackupRefreshStatus } from './ProjectEnvironmentBackupRefreshStatus.js';
 import type { ProjectPromotionRecoveryBinding } from './ProjectPromotionRecoveryBinding.js';
+/**
+ * One reviewed database target and the bindings that associate it with the environment.
+ */
 export type ProjectEnvironmentBackupBatchDatabase = {
   database_id: string;
   action: 'refresh' | 'ready' | 'in_progress' | 'needs_attention';

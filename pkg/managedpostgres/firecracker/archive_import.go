@@ -66,7 +66,7 @@ func (p *Provider) ImportArchive(ctx context.Context, id, operation string, mani
 			break
 		}
 		if err != nil {
-			return managedpostgres.ImportStatus{}, errors.Join(managedpostgres.ErrInvalid, pgarchive.ErrArchive)
+			return managedpostgres.ImportStatus{}, errors.Join(managedpostgres.ErrInvalid, err)
 		}
 	}
 	if err := stream.CloseSend(); err != nil {
