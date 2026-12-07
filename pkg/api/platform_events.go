@@ -1,0 +1,35 @@
+package api
+
+// Platform event sources Gregale publishes to an account's event bus
+// (ADR-20261207230000). Their data carries resource IDs and small facts only.
+const (
+	DeploymentEventSource = "gregale.deployments"
+
+	DeploymentEventLive             = "deployment.live"
+	DeploymentEventFailed           = "deployment.failed"
+	DeploymentEventRolloutCompleted = "rollout.completed"
+	DeploymentEventRolloutAborted   = "rollout.aborted"
+)
+
+// PlatformEventDropsUnreceived reports whether an event of source is kept
+// only when a subscription or workflow receives it at publish time. It
+// mirrors the SQL function platform_event_drops_unreceived.
+func PlatformEventDropsUnreceived(source string) bool {
+	switch source {
+	case ObjectEventSource, DeploymentEventSource:
+		return true
+	}
+	return false
+}
+
+// DeploymentPlatformEvent is the data of a gregale.deployments event.
+// Environment is "production" for the default scope, else the scope.
+type DeploymentPlatformEvent struct {
+	AppID          string `json:"app_id"`
+	DeploymentID   string `json:"deployment_id"`
+	Environment    string `json:"environment"`
+	Status         string `json:"status,omitempty"`
+	ErrorCode      string `json:"error_code,omitempty"`
+	RolloutState   string `json:"rollout_state,omitempty"`
+	TrafficPercent *int   `json:"traffic_percent,omitempty"`
+}
