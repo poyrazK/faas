@@ -143,6 +143,12 @@ type Workload struct {
 	// SecretFiles are the service's Compose secrets, written to /run/secrets
 	// (ADR-20261023090000). They name app secrets, never values.
 	SecretFiles []api.SecretFile
+	// ConfigFiles are the service's Compose configs with their content, baked
+	// into its app layer (ADR-20261206120000).
+	ConfigFiles []api.ConfigFile
+	// ConfigFilesSHA256 stands in for ConfigFiles when a workload is rebuilt
+	// from a plan, which carries only their digest.
+	ConfigFilesSHA256 string
 	// Resources are the service's Compose deploy.replicas and resource
 	// limits (ADR-20261023120000); nil declares none.
 	Resources *api.ComposeResources
@@ -293,6 +299,15 @@ type CronSchedule struct {
 	Expression string
 	Enabled    bool
 	Timezone   string `json:",omitempty"`
+}
+
+// ConfigDigest returns api.ConfigFilesDigest of the workload's configs, or
+// the digest a plan carried when the workload was rebuilt from one.
+func (w Workload) ConfigDigest() string {
+	if len(w.ConfigFiles) > 0 {
+		return api.ConfigFilesDigest(w.ConfigFiles)
+	}
+	return w.ConfigFilesSHA256
 }
 
 // CronSchedules returns the complete schedule set and adapts legacy detector
