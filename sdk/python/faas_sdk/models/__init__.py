@@ -526,6 +526,7 @@ from .compose_process_stop_signal import ComposeProcessStopSignal
 from .compose_resources import ComposeResources
 from .compose_resources_cpu_millicores import ComposeResourcesCpuMillicores
 from .config_change_receipt import ConfigChangeReceipt
+from .config_file import ConfigFile
 from .config_guard import ConfigGuard
 from .config_guard_decision import ConfigGuardDecision
 from .config_guard_status import ConfigGuardStatus
@@ -4276,6 +4277,7 @@ __all__ = (
     "ComposeResources",
     "ComposeResourcesCpuMillicores",
     "ConfigChangeReceipt",
+    "ConfigFile",
     "ConfigGuard",
     "ConfigGuardDecision",
     "ConfigGuardStatus",

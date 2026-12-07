@@ -11453,7 +11453,7 @@ func (m *OpsMetrics) ObserveIssueEvent(outcome string) {
 		return
 	}
 	switch outcome {
-	case "accepted", "duplicate", "invalid", "quota_exceeded", "rate_limited", "conflict", "db_error", "retry_recovered", "retry_dropped", "retry_skipped":
+	case "accepted", "duplicate", "invalid", "quota_exceeded", "rate_limited", "conflict", "db_error", "retry_recovered", "retry_dropped", "retry_skipped", "attached_exception":
 	default:
 		return
 	}
