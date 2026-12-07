@@ -381,7 +381,7 @@ func ConnectApproves(rule Rule, chosen bool, floor []string) bool {
 		return false
 	}
 	return rule.Category != api.AgentApprovalUndo ||
-		!(slices.Contains(floor, api.AgentApprovalProduction) || slices.Contains(floor, api.AgentApprovalDelete))
+		(!slices.Contains(floor, api.AgentApprovalProduction) && !slices.Contains(floor, api.AgentApprovalDelete))
 }
 
 // Classify returns the rule for a request's route pattern, and false when
