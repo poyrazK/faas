@@ -429,6 +429,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     run = sub.add_parser("run", help="run tasks × variants")
     run.add_argument("--tasks", default="", help="comma-separated task ids (default: all)")
+    run.add_argument("--task-file", default=str(TASKS), help="the task list (desktop_tasks_hard.json: the harder set)")
     run.add_argument("--variants", default=",".join(VARIANTS))
     run.add_argument("--repeat", type=int, default=1)
     run.add_argument("--image", default="gregale/sandbox-desktop:eval")
@@ -441,9 +442,10 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--out", default="", help="results directory (default: a new temp directory)")
     run.add_argument("--keep", action="store_true", help="keep each run's desktop container")
     run.add_argument("--bridge", default="http://127.0.0.1:18790", help="the hosted variant's desktop bridge")
-    sub.add_parser("list", help="list the tasks")
+    listing = sub.add_parser("list", help="list the tasks")
+    listing.add_argument("--task-file", default=str(TASKS))
     options = parser.parse_args(argv)
-    tasks = load_tasks()
+    tasks = load_tasks(Path(options.task_file))
     if options.command == "list":
         for t in tasks:
             print(f"{t['id']:22} {t['kind']}")
