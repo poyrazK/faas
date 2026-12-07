@@ -3646,3 +3646,21 @@ func ParseRedisConnectArgs(args []string) (string, string, string, bool, bool, [
 	p, err := parseRedisConnectArgs(args)
 	return p.cache, p.app, p.environment, p.readOnly, p.proxy, p.clientArgs, err
 }
+
+// Real-VM case data (scenario_case_data.go).
+type TestCaseRun = testCaseRun
+
+func HasTestCaseData(cases []testDataCase) bool { return hasTestCaseData(cases) }
+func ValidateRealVMCaseData(scenario testScenario, baselines bool) error {
+	return validateRealVMCaseData(scenario, baselines)
+}
+func WithTestEnv(env []string, set map[string]string) []string { return withTestEnv(env, set) }
+func RunTestCaseRows(receipt *testRunReceipt, env []string, cases []testDataCase, advancePhase func(string), exercise func(string, []string, map[string]any, func(string)) bool) []testCaseRun {
+	return runTestCaseRows(receipt, env, cases, advancePhase, exercise)
+}
+func ExpandTestCaseReceipts(deploy testRunReceipt, cases []testDataCase, rows []testCaseRun) []testRunReceipt {
+	return expandTestCaseReceipts(deploy, cases, rows)
+}
+func CaseRunCount(cases []testDataCase) int                  { return testCaseRunCount(cases) }
+func CaseRowsFailed(rows []testCaseRun) bool                 { return testCaseRowsFailed(rows) }
+func NewTestCommandExecutionSpec() *testCommandExecutionSpec { return &testCommandExecutionSpec{} }

@@ -297,7 +297,7 @@ func estimateTestSuiteWorkloadMinutes(scenarios []testPreparedScenario, repeat i
 	estimate := 0
 	for _, scenario := range scenarios {
 		if scenario.Engine == "real-vm" {
-			estimate += estimateTestWorkloadMinutes(scenario.Scenario, len(scenario.Profiles)*repeat)
+			estimate += estimateTestWorkloadMinutes(scenario.Scenario, len(scenario.Profiles)*repeat*testCaseRunCount(scenario.Cases))
 		}
 	}
 	return estimate

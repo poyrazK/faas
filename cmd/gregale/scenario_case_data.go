@@ -48,6 +48,8 @@ func validateRealVMCaseData(scenario testScenario, baselines bool) error {
 		return errors.New("real-vm case data does not support behavior comparison")
 	case scenario.Load != nil:
 		return errors.New("real-vm case data does not support load")
+	case scenario.CommandExecution != nil:
+		return errors.New("real-vm case data does not support contained commands (command_execution)")
 	case scenario.efficiencyIdleGap > 0:
 		return errors.New("real-vm case data does not support efficiency sampling")
 	case baselines:
@@ -91,8 +93,32 @@ func runTestCaseRows(receipt *testRunReceipt, env []string, cases []testDataCase
 		row.FinishedAt = time.Now().UTC()
 		rows = append(rows, row)
 	}
-	receipt.Requests, receipt.Invocations, receipt.Outputs, receipt.Deliveries, receipt.QueueIdle, receipt.Error = nil, nil, nil, nil, false, ""
+	// The deploy keeps every row's invocations: lifecycle evidence uses them
+	// to prove async-routed services ran hot.
+	var invocations []testInvocationEvidence
+	for _, row := range rows {
+		invocations = append(invocations, row.Invocations...)
+	}
+	receipt.Requests, receipt.Invocations, receipt.Outputs, receipt.Deliveries, receipt.QueueIdle, receipt.Error = nil, invocations, nil, nil, false, ""
 	return rows
+}
+
+// testCaseRunCount is how many runs share a real-VM deploy: one per data
+// row, or one without data.
+func testCaseRunCount(cases []testDataCase) int {
+	if hasTestCaseData(cases) {
+		return len(cases)
+	}
+	return 1
+}
+
+func testCaseRowsFailed(rows []testCaseRun) bool {
+	for _, row := range rows {
+		if row.Error != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func newTestCaseRunID() (string, error) {
@@ -138,6 +164,7 @@ func expandTestCaseReceipts(deploy testRunReceipt, cases []testDataCase, rows []
 			rowError = row.Error
 		} else {
 			receipt.RunID = ""
+			receipt.Invocations = nil
 			if deploy.Error == "" {
 				rowError = "case not run on the shared deploy"
 			}

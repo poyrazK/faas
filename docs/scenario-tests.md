@@ -2793,9 +2793,13 @@ share the app's state, including databases and buckets, so key data by run ID.
 With `--profile cold` or `restored`, only the first row meets the cold or
 restored VM; later rows reach a running app. Lifecycle evidence and cleanup
 belong to the deploy, so a deploy failure fails every row. Rows always all run;
-`--fail-fast` stops later profiles. Real-VM case data does not support staged
+`--fail-fast` stops later profiles. The scenario `timeout` applies per row:
+the shared deploy's budget, session lease and `--max-workload-minutes` estimate
+grow with the number of rows. The phase timeline follows the first row; its
+last phase fails when any row failed. Real-VM case data does not support staged
 `steps`, scenario `chaos`, resilience campaigns, behavior comparison, load,
-efficiency sampling or baselines, and row receipts are not replayable.
+contained commands (`command_execution`), efficiency sampling or baselines,
+and row receipts are not replayable.
 
 Each row runs the whole scenario with a fresh run ID and capture map. Cases run
 in file order; `--repeat N` repeats all rows N times. With a manually supplied

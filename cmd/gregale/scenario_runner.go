@@ -619,7 +619,7 @@ func cmdTestWithChaos(args []string, chaosOverride *testChaosSpec) int {
 		// A preflight answers "would this run start?", so it applies the same
 		// workload guard the run applies (suite preflights already did).
 		if *maxWorkloadMinutes > 0 {
-			if estimate := estimateTestWorkloadMinutes(scenarios[*scenarioName], len(profiles)*(*repeat)); estimate > *maxWorkloadMinutes {
+			if estimate := estimateTestWorkloadMinutes(scenarios[*scenarioName], len(profiles)*(*repeat)*testCaseRunCount(cases)); estimate > *maxWorkloadMinutes {
 				return printErr("Test resource guard exceeded", fmt.Errorf("up to %d workload-minutes exceed --max-workload-minutes %d; select fewer profiles or attempts, or raise the limit", estimate, *maxWorkloadMinutes))
 			}
 		}
@@ -648,7 +648,7 @@ func cmdTestWithChaos(args []string, chaosOverride *testChaosSpec) int {
 		}
 	}
 	if *engine == "real-vm" && *maxWorkloadMinutes > 0 {
-		estimate := estimateTestWorkloadMinutes(scenario, len(profiles)*(*repeat))
+		estimate := estimateTestWorkloadMinutes(scenario, len(profiles)*(*repeat)*testCaseRunCount(cases))
 		if estimate > *maxWorkloadMinutes {
 			return printErr("Test resource guard exceeded", fmt.Errorf("up to %d workload-minutes exceed --max-workload-minutes %d; select fewer profiles or attempts, or raise the limit", estimate, *maxWorkloadMinutes))
 		}
@@ -1276,6 +1276,9 @@ func runTestProfileWithCases(parent context.Context, client *Client, name string
 	if scenario.Timeout != "" {
 		timeout, _ = time.ParseDuration(scenario.Timeout)
 	}
+	// Rows share one deploy, so the run's budget and session lease grow
+	// with them: the scenario timeout applies per row.
+	timeout *= time.Duration(testCaseRunCount(cases))
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	ctx = withTestGRPCScenario(ctx, scenario.GRPC, manifestDir)
@@ -2004,7 +2007,13 @@ func runTestProfileWithCases(parent context.Context, client *Client, name string
 		}
 	}
 	receipt.captureWakeEvidence(recorder)
-	advancePhase("lifecycle_evidence")
+	if testCaseRowsFailed(*rows) {
+		// The row phases follow the first row; the last one closes failed
+		// when any row failed, since receipt.Error holds only deploy errors.
+		phases.advance("lifecycle_evidence", "failed")
+	} else {
+		advancePhase("lifecycle_evidence")
+	}
 	verifyContainedColdWakes()
 	if testColdStartSpec(scenario, profile) == nil {
 		if err := verifyTestProfile(ctx, client, session.App.Slug, profile, receipt.Evidence); err != nil {
