@@ -12407,6 +12407,12 @@ const (
 	// LimitNOFILE allows two descriptors per connection (client and guest)
 	// plus the bridge's own.
 	InstanceBridgeMaxConnections = DefaultConntrackCap
+	// InstanceBridgeResumeWaitSeconds is how long a quiet-paused instance's
+	// bridge holds a new request or session for vmmd to resume the guest
+	// (ADR-1151 quiet pause, connection-survival ADR §2, P1d slice 2). Past
+	// it, while vmmd is restarting, the work is refused with a retryable 503
+	// (instance_resuming).
+	InstanceBridgeResumeWaitSeconds = 10
 
 	// MaxPreparedNetworkCacheSize bounds unused host network namespaces.
 	// This is separate from admitted VMs, RAM, vCPUs, and per-app concurrency.
