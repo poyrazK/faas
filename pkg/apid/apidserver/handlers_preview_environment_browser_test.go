@@ -58,24 +58,34 @@ func TestPrivatePreviewEnvironmentBrowserCheck(t *testing.T) {
 		parent, err := store.CreateApp(ctx, state.App{AccountID: account.ID, ProjectID: project.ID, Slug: slug, WorkloadName: slug,
 			Type: state.AppTypeApp, Status: state.AppActive, RAMMB: 128})
 		must(err)
-		preview := state.App{AccountID: account.ID, ProjectID: project.ID, Slug: "pr-42-" + slug, WorkloadName: slug,
+		child, err := store.CreateApp(ctx, state.App{AccountID: account.ID, ProjectID: project.ID, Slug: "pr-42-" + slug, WorkloadName: slug,
 			Type: state.AppTypeApp, Status: state.AppActive, RAMMB: 128, PreviewOfSlug: slug, PreviewPrNumber: 42,
-			PreviewPrState: state.PreviewPrStateOpen, RequireAuthn: true}
-		if slug == "browser-api" {
-			preview.OnlyAllowDeclaredRoutes = true
-			preview.DeclaredRoutes = []state.DeclaredRoute{
-				{Path: "/items/{id}", Methods: []string{http.MethodGet}},
-				{Path: "/submit", Methods: []string{http.MethodPost}},
-				{Path: "/ready", Methods: []string{http.MethodGet}},
-				{Path: "/catalog", Methods: []string{http.MethodGet}},
-			}
-		}
-		child, err := store.CreateApp(ctx, preview)
+			PreviewPrState: state.PreviewPrStateOpen, RequireAuthn: true})
 		must(err)
 		return parent, child
 	}
 	parent, frontend := create("browser-web")
-	_, backend := create("browser-api")
+	apiParent, backend := create("browser-api")
+	enabled := true
+	routes := []state.DeclaredRoute{
+		{Path: "/items/{id}", Methods: []string{http.MethodGet}},
+		{Path: "/submit", Methods: []string{http.MethodPost}},
+		{Path: "/ready", Methods: []string{http.MethodGet}},
+		{Path: "/catalog", Methods: []string{http.MethodGet}},
+	}
+	_, err = store.UpdateApp(ctx, apiParent.ID, state.UpdateAppParams{
+		RequireAuthn: &enabled, SetRequireAuthn: true,
+		OnlyAllowDeclaredRoutes: &enabled, SetOnlyAllowDeclaredRoutes: true,
+		DeclaredRoutes: &routes, SetDeclaredRoutes: true,
+	})
+	must(err)
+	backend, err = store.AppByID(ctx, backend.ID)
+	must(err)
+	if !previewBrowserAppEligible(backend) || !backend.OnlyAllowDeclaredRoutes || !slices.ContainsFunc(backend.DeclaredRoutes, func(route state.DeclaredRoute) bool {
+		return route.Path == "/ready" && slices.Contains(route.Methods, http.MethodGet)
+	}) {
+		t.Fatal("preview did not inherit the production app's route policy")
+	}
 	head := strings.Repeat("a", 40)
 	frontendHead := head
 	specDigest := strings.Repeat("1", 64)
