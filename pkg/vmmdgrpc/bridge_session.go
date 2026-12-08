@@ -173,6 +173,19 @@ func dialBridgeSession(ctx context.Context, socket string, id bridgeIdentity, ki
 	case err == nil:
 		s.frames = instancebridge.NewFrameReader(r)
 		return s, nil
+	case errors.As(err, &dial) && dial.Resuming():
+		// A quiet gate held the session for its whole resume wait (vmmd
+		// restarting, P1d): retryable, never the guest's fault.
+		s.release()
+		return nil, status.Errorf(codes.Unavailable, "instance bridge: %s", dial.Message)
+	case errors.As(err, &dial) && dial.Frozen():
+		// A frozen gate (P1d slice 3): the same answer as refuseFrozen, so
+		// the gateway wakes the instance through schedd.
+		s.release()
+		return nil, frozenStatus()
+	case errors.As(err, &dial) && dial.Closing():
+		s.release()
+		return nil, status.Errorf(codes.Unavailable, "instance bridge: %s", dial.Message)
 	case errors.As(err, &dial) && kind == instancebridge.KindRaw:
 		s.end(&instancebridge.SessionError{Code: instancebridge.CodeDial, Message: dial.Message})
 		return s, nil

@@ -55,6 +55,15 @@ func (s *server) setIssueFrequencyAlertPolicy(w http.ResponseWriter, r *http.Req
 		return
 	}
 	in.Rules = rules
+	environments := make([]string, 0, len(rules))
+	for _, rule := range rules {
+		if rule.Environment != "" {
+			environments = append(environments, rule.Environment)
+		}
+	}
+	if !s.issueAlertEnvironmentsKnown(w, r, app.ID, environments) {
+		return
+	}
 	out, err := st.SetIssueFrequencyAlertPolicy(r.Context(), app.ID, app.AccountID, in)
 	if err != nil {
 		writeIssueError(w, err)

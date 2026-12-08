@@ -44,7 +44,7 @@ func TestBuildSecretEnvSkipsBuildsWithoutSecrets(t *testing.T) {
 		{Framework: api.FrameworkDockerfile, DockerfileBuild: &api.DockerfileBuildOptions{Target: "runtime"}},
 		{Framework: api.FrameworkRailpackNode, DockerfileBuild: &api.DockerfileBuildOptions{Secrets: []api.DockerfileBuildSecret{{ID: "npm", Secret: "NPM_TOKEN"}}}},
 	} {
-		if env, err := buildSecretEnvAt(manifest, filepath.Join(dir, "secrets.env"), filepath.Join(dir, "docker")); err != nil || env != nil {
+		if env, err := buildSecretEnvAt(manifest, filepath.Join(dir, "secrets.env"), filepath.Join(dir, "docker"), filepath.Join(dir, "ssh")); err != nil || env != nil {
 			t.Fatalf("%+v: env=%q err=%v", manifest, env, err)
 		}
 	}
@@ -66,7 +66,7 @@ func TestBuildSecretEnvStagesRegistryDockerConfig(t *testing.T) {
 	}
 	manifest := api.BuildManifest{Framework: api.FrameworkDockerfile,
 		DockerfileBuild: &api.DockerfileBuildOptions{Secrets: []api.DockerfileBuildSecret{{ID: "npm", Secret: "NPM_TOKEN"}}}}
-	env, err := buildSecretEnvAt(manifest, secretsPath, dockerDir)
+	env, err := buildSecretEnvAt(manifest, secretsPath, dockerDir, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestBuildSecretEnvStagesRegistryDockerConfig(t *testing.T) {
 	}
 	reserved := api.BuildManifest{Framework: api.FrameworkDockerfile,
 		DockerfileBuild: &api.DockerfileBuildOptions{Secrets: []api.DockerfileBuildSecret{{ID: "cfg", Secret: api.BuildRegistryAuthKey}}}}
-	if _, err := buildSecretEnvAt(reserved, secretsPath, dockerDir); err == nil {
+	if _, err := buildSecretEnvAt(reserved, secretsPath, dockerDir, t.TempDir()); err == nil {
 		t.Fatal("the registry Docker config was mounted as a build secret")
 	}
 }

@@ -11044,6 +11044,37 @@ paths:
               schema: {$ref: '#/components/schemas/Problem'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/secrets/{key}/versions:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/SecretKey'
+      - $ref: '#/components/parameters/EnvScope'
+    delete:
+      tags: [secrets]
+      operationId: purgeAppSecretHistory
+      summary: Destroy a sealed secret's retained earlier values.
+      description: |
+        Deletes every retained earlier value of the key and keeps its current
+        value, so a leaked value can be destroyed after a rotation without
+        removing the key the app still reads. `undo` and rollbacks can no
+        longer restore the destroyed values. No configuration changes, so no
+        config revision is written. A key with no earlier values purges
+        nothing.
+      responses:
+        '200':
+          description: How many earlier values were destroyed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretHistoryPurgeResponse'}
+        '400':
+          description: 'Invalid key or scope of the purge: any of {secret_invalid_key, env_scope_invalid, env_scope_reserved}.'
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
   /v1/apps/{slug}/env/exec:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -18310,6 +18341,272 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/secret-rotation-policies:
+    get:
+      tags: [secrets]
+      operationId: listSecretRotationPolicies
+      summary: List your own secret rotation policies.
+      description: |
+        Rotation policies say how often a sealed key should get a new value: one
+        key of an app scope, of a secret group or of a project environment, plus
+        an owner default for every key without its own policy. Policies only
+        report overdue keys; they never rotate or block anything.
+      responses:
+        '200':
+          description: The policies, the owner default's interval and the policy limit.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretRotationPoliciesResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    put:
+      tags: [secrets]
+      operationId: setSecretRotationPolicy
+      summary: Create or replace a secret rotation policy.
+      description: |
+        Names exactly one target: `default`, `app` (with an optional `scope`),
+        `group`, or `project` and `environment`; every target but the default
+        names a `key`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SetSecretRotationPolicyRequest'}
+      responses:
+        '200':
+          description: The stored policy.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretRotationPolicy'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/SecretRotationPolicyLimit'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      tags: [secrets]
+      operationId: deleteSecretRotationPolicy
+      summary: Clear a secret rotation policy.
+      description: The target is named in the query string as for a PUT body.
+      parameters:
+        - {name: app, in: query, required: false, schema: {type: string}, description: Slug of the app whose key the policy covers.}
+        - {name: scope, in: query, required: false, schema: {type: string}, description: "Deployment scope of the app key (default: default)."}
+        - {name: group, in: query, required: false, schema: {type: string}, description: Name of the secret group whose key the policy covers.}
+        - {name: project, in: query, required: false, schema: {type: string}, description: Slug of the project whose environment key the policy covers.}
+        - {name: environment, in: query, required: false, schema: {type: string}, description: Slug of the project environment.}
+        - {name: default, in: query, required: false, schema: {type: boolean}, description: Clear the owner default instead of one key's policy.}
+        - {name: key, in: query, required: false, schema: {type: string}, description: Key whose policy to clear; absent for the owner default.}
+      responses:
+        '204': {description: The policy was cleared.}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/orgs/{organization}/secret-rotation-policies:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+    get:
+      tags: [secrets]
+      operationId: listOrgSecretRotationPolicies
+      summary: List an organization's secret rotation policies.
+      description: |
+        Same as the personal listing, for the organization's apps, groups and projects.
+      responses:
+        '200':
+          description: The organization policies, the organization owner default's interval and the policy limit.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretRotationPoliciesResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    put:
+      tags: [secrets]
+      operationId: setOrgSecretRotationPolicy
+      summary: Create or replace an organization secret rotation policy.
+      description: |
+        Same as the personal PUT, for a target the organization owns.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SetSecretRotationPolicyRequest'}
+      responses:
+        '200':
+          description: The stored organization policy.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretRotationPolicy'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/SecretRotationPolicyLimit'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      tags: [secrets]
+      operationId: deleteOrgSecretRotationPolicy
+      summary: Clear an organization secret rotation policy.
+      description: Same as the personal DELETE, for a target the organization owns.
+      parameters:
+        - {name: app, in: query, required: false, schema: {type: string}, description: Slug of the organization app.}
+        - {name: scope, in: query, required: false, schema: {type: string}, description: Deployment scope of the organization app key.}
+        - {name: group, in: query, required: false, schema: {type: string}, description: Name of the organization secret group.}
+        - {name: project, in: query, required: false, schema: {type: string}, description: Slug of the organization project.}
+        - {name: environment, in: query, required: false, schema: {type: string}, description: Slug of the organization project environment.}
+        - {name: default, in: query, required: false, schema: {type: boolean}, description: Clear the organization default.}
+        - {name: key, in: query, required: false, schema: {type: string}, description: Key whose organization policy to clear.}
+      responses:
+        '204': {description: The organization policy was cleared.}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/secrets/rotation:
+    get:
+      tags: [secrets]
+      operationId: getSecretRotationReport
+      summary: Report your own keys that have a rotation policy.
+      description: |
+        Every sealed key covered by a rotation policy (its own or the owner
+        default): app secrets, secret-group values and project environment
+        secrets, with when the value last changed, when it is due and whether
+        it is ok, due soon or overdue. Most overdue first. Never a value.
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Only keys with this status.
+          schema: {type: string, enum: [ok, due_soon, overdue]}
+      responses:
+        '200':
+          description: The keys with a policy and the overdue and due-soon counts.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretRotationReportResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/orgs/{organization}/secrets/rotation:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+    get:
+      tags: [secrets]
+      operationId: getOrgSecretRotationReport
+      summary: Report an organization's keys that have a rotation policy.
+      description: Same as the personal report, for the keys the organization owns.
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Only organization keys with this status.
+          schema: {type: string, enum: [ok, due_soon, overdue]}
+      responses:
+        '200':
+          description: The organization keys with a policy and their counts.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretRotationReportResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/secrets/rotation:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: Slug of the app whose keys to report.
+        schema: {type: string}
+    get:
+      tags: [secrets]
+      operationId: getAppSecretRotationReport
+      summary: Report the keys with a rotation policy that an app reads.
+      description: |
+        The keys with a policy that the app reads in a deployment scope: its
+        own secrets, values of secret groups linked to it or to its project
+        environment, and that environment's secrets. `gregale deploy` warns
+        with it; nothing is blocked.
+      parameters:
+        - name: scope
+          in: query
+          required: false
+          description: "Deployment scope (default: default)."
+          schema: {type: string}
+      responses:
+        '200':
+          description: The app's keys with a policy and their counts.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretRotationReportResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/secrets/{key}/rotation:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: Slug of the app that reads the key.
+        schema: {type: string}
+      - name: key
+        in: path
+        required: true
+        description: Key the policy covers.
+        schema: {type: string}
+      - name: scope
+        in: query
+        required: false
+        description: "Deployment scope of the key (default: default)."
+        schema: {type: string}
+    put:
+      tags: [secrets]
+      operationId: setAppSecretRotationPolicy
+      summary: Create or replace the rotation policy of one app key.
+      description: |
+        The app route resolves an organization app through the app's own
+        access check, so any member who may manage the app's secrets sets its
+        policies without naming the organization. Only `every_days` is read
+        from the body; the path and `scope` name the target.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SetSecretRotationPolicyRequest'}
+      responses:
+        '200':
+          description: The app key's stored policy.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretRotationPolicy'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/SecretRotationPolicyLimit'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      tags: [secrets]
+      operationId: deleteAppSecretRotationPolicy
+      summary: Clear the rotation policy of one app key.
+      description: |
+        Clears the policy the key's own PUT set. The key falls back to the
+        owner default, if one is set. Works on an app in its delete grace
+        period, so a policy it left behind can be removed.
+      responses:
+        '204': {description: The app key's policy was cleared.}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/secret-groups/{name}/values/{key}/versions:
     parameters:
       - name: name
@@ -18337,6 +18634,26 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      tags: [secrets]
+      operationId: purgeSecretGroupValueHistory
+      summary: Destroy the retained earlier values of a key of a secret group.
+      description: |
+        Deletes every retained earlier value of the key and keeps its current
+        value, so a leaked value can be destroyed after a rotation without
+        unsetting the key linked apps still read. `undo` can no longer bring
+        the destroyed values back. A key with no earlier values purges nothing.
+      responses:
+        '200':
+          description: How many earlier values of the group key were destroyed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretHistoryPurgeResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
   /v1/secret-groups/{name}/values/{key}/undo:
     parameters:
       - name: name
@@ -18395,6 +18712,26 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      tags: [secrets]
+      operationId: purgeOrgSecretGroupValueHistory
+      summary: Destroy the retained earlier values of a key of a secret group of an organization.
+      description: |
+        For an organization group, deletes every retained earlier value of the key and keeps its current
+        value, so a leaked value can be destroyed after a rotation without
+        unsetting the key linked apps still read. `undo` can no longer bring
+        the destroyed values back. A key with no earlier values purges nothing.
+      responses:
+        '200':
+          description: How many earlier values of the organization group key were destroyed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretHistoryPurgeResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
   /v1/orgs/{organization}/secret-groups/{name}/values/{key}/undo:
     parameters:
       - $ref: '#/components/parameters/OrgProjectOrganization'
@@ -24327,6 +24664,132 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/agent-connections/{id}/approvals:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: API key id of the connected agent.
+        schema: {type: string}
+    get:
+      tags: [keys]
+      operationId: agentConnectionApprovals
+      summary: Read what a connected agent asks a person to approve.
+      description: |
+        The kinds of action this agent must have a person approve before
+        Gregale carries them out, and where that comes from: the
+        connection's own choice, the account's default or the platform
+        default (billing changes only). An organization's floor is
+        included. An agent key may read only its own.
+      responses:
+        '200':
+          description: The agent's approval setting.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentApprovalSettingsResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    put:
+      tags: [keys]
+      operationId: setAgentConnectionApprovals
+      summary: Choose what a connected agent asks a person to approve.
+      description: |
+        Sets the connection's own approval categories, overriding the
+        account's default. Needs an admin credential; an agent cannot change
+        its own. An organization's floor and the agent's budget still apply.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AgentApprovalSettingsRequest'}
+      responses:
+        '200':
+          description: The agent's approval setting after the change.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentApprovalSettingsResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      tags: [keys]
+      operationId: resetAgentConnectionApprovals
+      summary: Make a connected agent follow the account's approval default.
+      description: |
+        Forgets the connection's own approval categories, so it follows the
+        account's default again. Needs an admin credential.
+      responses:
+        '200':
+          description: The agent's approval setting after the reset.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentApprovalSettingsResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/account/agent-approvals:
+    get:
+      tags: [keys]
+      operationId: accountAgentApprovals
+      summary: Read what the account's agents ask a person to approve.
+      description: |
+        The approval categories of every agent connection that did not
+        choose its own: the account's default when it set one, otherwise
+        the platform default, which asks only before billing changes.
+      responses:
+        '200':
+          description: The account's approval default.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentApprovalSettingsResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    put:
+      tags: [keys]
+      operationId: setAccountAgentApprovals
+      summary: Choose what the account's agents ask a person to approve.
+      description: |
+        Sets the approval categories of every agent connection of the
+        account that did not choose its own, existing ones included. Needs
+        an admin credential; agents cannot change it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AgentApprovalSettingsRequest'}
+      responses:
+        '200':
+          description: The account's approval default after the change.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentApprovalSettingsResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      tags: [keys]
+      operationId: resetAccountAgentApprovals
+      summary: Return the account's agents to the platform approval default.
+      description: |
+        Forgets the account's default, so agent connections that did not
+        choose their own ask only before billing changes. Needs an admin
+        credential.
+      responses:
+        '200':
+          description: The account's approval default after the reset.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentApprovalSettingsResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/agent-connections/self/undo/plan:
     post:
       tags: [keys]
@@ -24334,7 +24797,8 @@ paths:
       summary: Plan undoing the calling agent's own changes.
       description: |
         An agent key plans an undo of its own changes, like a person's plan.
-        Applying it needs a person's approval.
+        Applying it needs a person's approval when the connection asks
+        approval for undo or production changes.
       requestBody:
         required: true
         content:
@@ -25436,6 +25900,34 @@ paths:
                 - {"name": "hello-node", "category": "hello", "description": "minimal Node.js HTTP server — first-touch smoke test"}
                 - {"name": "cron-worker", "category": "stateless-contract", "description": "scheduled job worker with retries — bring your own schedule"}
         '401': {$ref: '#/components/responses/Unauthorized'}
+  /v1/templates/{name}/archive:
+    get:
+      tags: [templates]
+      operationId: getTemplateArchive
+      security: [{cookieAuth: []}]
+      summary: Archive of a one-click starter, for the console to deploy.
+      description: |
+        Cookie-session-authenticated (NOT API-key), like the catalog.
+        Returns the tar.gz that `gregale deploy --template NAME` uploads. The console uploads it through
+        `POST /v1/uploads` when a starter's catalog row carries `deploy`.
+
+        Only a listed starter with a `deploy` hint is served, and only while
+        the `one_click_starters` platform flag is on for the account. Any
+        other name answers 404 `not_found`.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: The starter's name, as `GET /v1/templates` lists it.
+          schema: {type: string, example: hello-node}
+      responses:
+        '200':
+          description: The starter's source archive, one top-level directory named after the starter.
+          content:
+            application/gzip:
+              schema: {type: string, format: binary}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
   # ─── Usage ────────────────────────────────────────────────────────────────
   /v1/usage:
     get:
@@ -42588,6 +43080,22 @@ components:
           items:
             $ref: '#/components/schemas/SecretFile'
           description: "App secrets guest-init writes to /run/secrets for the main workload. Set from the app's Compose service secrets."
+        config_files:
+          type: array
+          maxItems: 32
+          items:
+            $ref: '#/components/schemas/ConfigFile'
+          description: "Files written into the main workload's filesystem when the app is deployed. Set from the app's Compose service configs."
+        hostname:
+          type: string
+          maxLength: 64
+          description: "The guest's hostname, from the app's Compose service hostname. Omitted means the platform default."
+        extra_hosts:
+          type: array
+          maxItems: 64
+          items:
+            $ref: '#/components/schemas/HostEntry'
+          description: "Lines added to the guest's /etc/hosts, from the app's Compose service extra_hosts."
         stop_grace_period:
           type: [string, "null"]
           description: "OCI StopGracePeriod as a Go duration string (e.g. \"30s\"). Per-plan cap (Hobby 30s, Pro 60s, Scale 120s) enforced by Validate."
@@ -50799,6 +51307,20 @@ components:
           type: string
           description: "One-line customer-facing blurb."
           example: "minimal Node.js HTTP server — first-touch smoke test"
+        deploy: {$ref: '#/components/schemas/TemplateDeploy'}
+    TemplateDeploy:
+      description: |
+        How the console deploys a starter that needs no setup:
+        upload GET /v1/templates/{name}/archive, setting runtime and handler
+        for a function starter. Present only on such starters, and only while
+        the one_click_starters platform flag is on; absent, the starter keeps
+        the CLI step.
+      type: object
+      required: [type]
+      properties:
+        type: {type: string, enum: [app, function]}
+        runtime: {type: string, description: "The function runtime, e.g. node22. Function starters only.", example: "node22"}
+        handler: {type: string, description: "The function handler. Function starters only.", example: "handler.handler"}
     # ─── Crons ────────────────────────────────────────────────────────────
     CronResponse:
       description: "An app schedule: either an HTTP-path cron or a deployment-attached command cron."
@@ -51648,6 +52170,7 @@ components:
       type: object
       required: [key, version, kid, value_hash, created_at, updated_at]
       properties:
+        value_changed_at: {type: string, format: date-time}
         key: {type: string}
         version: {type: integer, format: int64, minimum: 1, description: "Increases on every value change."}
         kid: {type: string, description: "Recipient of the fleet key that sealed the value."}
@@ -51693,12 +52216,94 @@ components:
       type: object
       required: [key, version, kid, value_hash, created_at, updated_at]
       properties:
+        value_changed_at: {type: string, format: date-time}
         key: {type: string}
         version: {type: integer, format: int64, minimum: 1, description: "Increases on every change of this group key."}
         kid: {type: string, description: "Recipient of the fleet key that sealed this group value."}
         value_hash: {type: string, description: "Per-owner HMAC fingerprint of this group value."}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
+    SecretRotationItem:
+      description: One sealed key with a rotation policy; the target fields are those of SecretRotationTarget. Never a value.
+      type: object
+      required: [kind, value_changed_at, every_days, policy_source, due_at, status]
+      properties:
+        kind: {type: string, enum: [app, group, project_environment]}
+        app: {type: string}
+        scope: {type: string}
+        group: {type: string}
+        project: {type: string}
+        environment: {type: string}
+        default: {type: boolean}
+        key: {type: string}
+        value_changed_at: {type: string, format: date-time}
+        every_days: {type: integer}
+        policy_source: {type: string, enum: [key, default], description: Whether the key's own policy or the owner default covers it.}
+        due_at: {type: string, format: date-time}
+        status: {type: string, enum: [ok, due_soon, overdue]}
+        overdue_days: {type: integer, description: Whole days past due; absent unless overdue.}
+    SecretRotationReportResponse:
+      description: Keys with a rotation policy, most overdue first.
+      type: object
+      required: [items, overdue, due_soon]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/SecretRotationItem'}
+        overdue: {type: integer, description: How many keys are overdue.}
+        due_soon: {type: integer, description: How many keys are due within seven days.}
+        truncated:
+          type: boolean
+          description: Set when the owner has more app secrets than a report reads (20,000); keys past them are missing.
+    SecretRotationTarget:
+      description: What a rotation policy covers; its fields are part of SetSecretRotationPolicyRequest and SecretRotationPolicy.
+      type: object
+      properties:
+        app: {type: string, description: Slug of the app the policy targets.}
+        scope: {type: string, description: "With app: deployment scope (default: default)."}
+        group: {type: string, description: Secret group name.}
+        project: {type: string, description: Slug of the project the policy targets.}
+        environment: {type: string, description: "With project: environment slug."}
+        default: {type: boolean, description: "The owner default, for every key without its own policy."}
+        key: {type: string, description: The key; absent for the owner default.}
+    SetSecretRotationPolicyRequest:
+      description: One rotation policy target (see SecretRotationTarget) and its interval.
+      type: object
+      required: [every_days]
+      properties:
+        app: {type: string}
+        scope: {type: string}
+        group: {type: string}
+        project: {type: string}
+        environment: {type: string}
+        default: {type: boolean}
+        key: {type: string}
+        every_days: {type: integer, minimum: 1, maximum: 3650, description: Rotation interval in days.}
+    SecretRotationPolicy:
+      description: One stored rotation policy, its target named by slug (see SecretRotationTarget).
+      type: object
+      required: [kind, every_days, updated_at]
+      properties:
+        kind: {type: string, enum: [default, app, group, project_environment]}
+        app: {type: string}
+        scope: {type: string}
+        group: {type: string}
+        project: {type: string}
+        environment: {type: string}
+        default: {type: boolean}
+        key: {type: string}
+        every_days: {type: integer, minimum: 1, maximum: 3650}
+        updated_at: {type: string, format: date-time}
+    SecretRotationPoliciesResponse:
+      description: An owner's rotation policies.
+      type: object
+      required: [policies, default_days, limit]
+      properties:
+        policies:
+          type: array
+          items: {$ref: '#/components/schemas/SecretRotationPolicy'}
+        default_days: {type: integer, description: The owner default's interval in days; 0 when there is none.}
+        limit: {type: integer, description: SecretRotationPolicyCountMax.}
     CreateSecretGroupRequest:
       description: The new group's name.
       type: object
@@ -51763,6 +52368,7 @@ components:
         scope: {type: string}
         instances: {type: integer, description: Booted instances that hold their environment.}
         stale_instances: {type: integer, description: Instances that booted before the latest value change.}
+        overridden_keys: {type: array, items: {type: string}, description: "The group's keys this app scope sets itself. Its own value wins, so the group's value does not reach it."}
     SecretGroupReachResponse:
       description: The app scopes one secret group reaches.
       type: object
@@ -51806,6 +52412,28 @@ components:
         versions:
           type: array
           items: {$ref: '#/components/schemas/SecretGroupValueVersion'}
+    SecretHistoryPurgeResponse:
+      description: A history purge of one key; the key's current value is unchanged.
+      type: object
+      required: [key, purged]
+      properties:
+        key: {type: string}
+        scope:
+          type: string
+          description: Deployment scope of an app key; absent for a group key.
+        group:
+          type: string
+          description: Secret group of a group key; absent for an app key.
+        purged:
+          type: integer
+          format: int64
+          description: Number of retained earlier values destroyed.
+        project_environment:
+          type: string
+          description: |
+            The app's project environment when it also shares the key. Its
+            earlier values are retained apart and this purge does not reach
+            them; absent otherwise.
     SecretGroupValueUndoResponse:
       description: A group key after an undo, and the retained version it restored.
       type: object
@@ -52890,6 +53518,36 @@ components:
           minimum: 0
           maximum: 511
           description: "Permission bits; omitted means 0444."
+    ConfigFile:
+      type: object
+      description: "A Compose config written into the app's filesystem at deploy time. A changed config deploys a new version."
+      required: [target, content]
+      properties:
+        target:
+          type: string
+          maxLength: 1024
+          description: "Absolute path of the file in the app."
+        mode:
+          type: integer
+          minimum: 0
+          maximum: 511
+          description: "File permission bits; omitted means 0444."
+        content:
+          type: string
+          format: byte
+          description: "The file's bytes, base64-encoded (at most 64 KiB)."
+    HostEntry:
+      type: object
+      description: "A Compose extra_hosts entry: the name resolves to the address in the guest's /etc/hosts."
+      required: [host, ip]
+      properties:
+        host:
+          type: string
+          maxLength: 253
+          description: "The host name."
+        ip:
+          type: string
+          description: "The IPv4 or IPv6 address it resolves to."
     ComposeResources:
       type: object
       description: "A Compose service's deploy.replicas and deploy.resources.limits, converted to app settings. Omitted fields are undeclared and keep the app's own settings."
@@ -53001,6 +53659,20 @@ components:
           items:
             $ref: '#/components/schemas/SecretFile'
           description: "Compose secrets written to /run/secrets."
+        config_files_sha256:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: "SHA-256 identifying the Compose configs written into the service's filesystem, without their content. Omitted when it has none."
+        hostname:
+          type: string
+          maxLength: 64
+          description: "The service's Compose hostname, which its guest uses. Omitted when it declares none."
+        extra_hosts:
+          type: array
+          maxItems: 64
+          items:
+            $ref: '#/components/schemas/HostEntry'
+          description: "The service's Compose extra_hosts, added to its guest's /etc/hosts."
         resources:
           $ref: '#/components/schemas/ComposeResources'
         command:
@@ -57009,6 +57681,24 @@ components:
           items: {$ref: '#/components/schemas/AgentUndoItem'}
         undone: {type: integer, minimum: 0, description: "Changes undone."}
         failed: {type: integer, minimum: 0, description: "Changes whose undo was refused."}
+    AgentApprovalSettingsRequest:
+      description: "Kinds of action a person must approve: category names, or [\"all\"] or [\"none\"] alone."
+      type: object
+      required: [approval_categories]
+      additionalProperties: false
+      properties:
+        approval_categories:
+          type: array
+          items: {type: string, enum: [delete, production, credentials, billing, undo, all, none]}
+    AgentApprovalSettingsResponse:
+      description: The approval setting that applies to the account's agents or to one agent.
+      type: object
+      required: [approval_categories, source]
+      properties:
+        connection_id: {type: string, description: "The agent connection; absent for the account default."}
+        approval_categories: {type: array, items: {type: string}, description: "Kinds of action a person must approve, the organization's floor included."}
+        source: {type: string, enum: [connection, account, default], description: "Where the setting comes from."}
+        floor: {type: array, items: {type: string}, description: "The organization's minimum, when it set one."}
     AgentBudgetRequest:
       description: "Sets an agent connection's budget: exactly one of monthly_cents, unlimited or default."
       type: object
@@ -57031,7 +57721,7 @@ components:
         approval_categories:
           type: array
           description: Kinds of action every agent acting in the organization must have a person approve; omit to keep the current ones.
-          items: {type: string, enum: [delete, production, credentials, billing]}
+          items: {type: string, enum: [delete, production, credentials, billing, undo]}
         approval_channels:
           type: array
           maxItems: 5
@@ -57190,7 +57880,7 @@ components:
           type: [string, "null"]
           description: PRESENT ONLY on POST /v1/keys and POST /v1/keys/{id}/rotate responses. Never returned again.
         projects: {type: array, items: {type: string}, description: "Project slugs the key was limited to, on the create response of a limited agent key."}
-        approval_categories: {type: array, items: {type: string, enum: [delete, production, credentials, billing]}, description: "Kinds of action the agent key must have a person approve, on the create response when the request chose them."}
+        approval_categories: {type: array, items: {type: string, enum: [delete, production, credentials, billing, undo]}, description: "Kinds of action the agent key must have a person approve, on the create response when the request chose them."}
       example: {id: "0123456789abcdef0123456789abcdef", org_id: "8b1f5e5d-273e-5a18-ae00-58fceba4fe6c", prefix: "fp_live_ab12cd34", label: "ci-deploy", scopes: ['apps:read', 'deploy:write'], created_at: "2026-08-02T11:25:00Z", expires_at: "2027-08-02T11:25:00Z", status: "active", last_used_at: "2026-07-25T13:25:00Z"}
     DeployTokenResponse:
       description: "Metadata for a per-app deploy token. The fp_deploy_ plaintext is returned only on create and rotate responses."
@@ -57258,7 +57948,7 @@ components:
           description: "Requested permission set. The server rejects unknown scopes. github:manage controls customer GitHub connection stored workflow. Object-storage read/write scopes do not expose data until a storage manager grants the key access to a logical bucket."
           example: ['apps:read', 'deploy:write']
         projects: {type: array, maxItems: 100, items: {type: string}, description: "Project slugs the key is limited to. Only an agent key (scope agent) can be limited; it then reaches only apps in these projects and cannot carry Postgres scopes. Omit for every project."}
-        approval_categories: {type: array, items: {type: string, enum: [delete, production, credentials, billing]}, description: "Kinds of action an agent key must have a person approve before Gregale carries out the request. Omit for every kind; send an empty list for none. Only agent keys take this field."}
+        approval_categories: {type: array, items: {type: string, enum: [delete, production, credentials, billing, undo]}, description: "Kinds of action an agent key must have a person approve before Gregale carries out the request. Omit to follow the account's default (billing only unless changed with PUT /v1/account/agent-approvals); send an empty list for none. Only agent keys take this field."}
         expires_in_s: {type: integer, format: int64, minimum: 60, example: 7200, description: "Shortens the key's lifetime to this many seconds, from 60 up to its default lifetime (a year, 90 days for an agent key). Omit for the default."}
     RotateKeyRequest:
       description: "Optional body of POST /v1/keys/{id}/rotate. `grace_window_days` overrides, for this rotation only, how many days the old key keeps working; `0` revokes it at once (use it for a leaked key). Omitted uses the account's grace window or the plan default (7 days)."
@@ -57608,6 +58298,7 @@ components:
       type: object
       required: [key, scope, secret_class, created_at, updated_at, delivery_version, delivery_status]
       properties:
+        value_changed_at: {type: string, format: date-time}
         config_change:
           $ref: '#/components/schemas/ConfigChangeReceipt'
           description: "Present on writes: the config revision recorded and the config guard watching it."
@@ -57688,6 +58379,7 @@ components:
       type: object
       required: [scope, key, secret_class, created_at, updated_at, delivery_version, delivery_status]
       properties:
+        value_changed_at: {type: string, format: date-time}
         scope:
           type: string
           pattern: '^([a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?|__all__)$'
@@ -58792,6 +59484,7 @@ components:
       required: [app_id, mb_seconds, requests, included_gb_hours]
       properties:
         app_id: {type: string, pattern: '^[a-f0-9]{32}$', example: "0123456789abcdef0123456789abcdef"}
+        app_slug: {type: string, description: "The app's slug, kept for an app deleted since; absent when the app row is gone."}
         mb_seconds: {type: integer, format: int64}
         requests: {type: integer, format: int64}
         included_gb_hours: {type: integer, format: int64}
@@ -59471,6 +60164,8 @@ components:
       type: object
       required: [app_id, app_slug, key, scope, secret_class, ciphertext, created_at, updated_at]
       properties:
+        value_changed_at: {type: string, format: date-time, description: "When the value last changed; a reseal or the same value set again does not count."}
+        managed: {type: boolean, description: "Gregale provisions and rotates this credential; secret audits skip it."}
         app_id:
           type: string
           pattern: '^[a-f0-9]{32}$'
@@ -62760,6 +63455,7 @@ components:
         app_id: {type: string, description: App that owns this live deployment.}
         deployment_id: {type: string, description: Deployment that entered the live state.}
         status: {type: string, enum: [live]}
+        environment: {type: string, description: "Environment the deployment serves; production for the default scope. Absent on deliveries enqueued before it was added."}
       additionalProperties: true
     DeploymentFailedWebhookPayload:
       type: object
@@ -62769,6 +63465,7 @@ components:
         app_id: {type: string, description: App that owns this failed deployment.}
         deployment_id: {type: string, description: Deployment that entered the failed state.}
         status: {type: string, enum: [failed]}
+        environment: {type: string, description: "Environment the failed deployment was for; production for the default scope. Absent on deliveries enqueued before it was added."}
         error_code: {type: string}
         error_hint: {type: string}
         error_why: {type: string}
@@ -72387,6 +73084,11 @@ components:
           schema: {$ref: '#/components/schemas/Problem'}
     PlanLimitSecretGroups:
       description: 'code: plan_limit_secret_groups'
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    SecretRotationPolicyLimit:
+      description: 'code: secret_rotation_policy_limit'
       content:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}

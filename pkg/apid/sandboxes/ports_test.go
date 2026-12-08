@@ -303,3 +303,28 @@ func TestPortsPublicTCP(t *testing.T) {
 		t.Fatalf("tcp at create = %d %+v", code, prob)
 	}
 }
+
+func TestDesktopControlPortsStayPrivate(t *testing.T) {
+	f := newFixture(t)
+	f.h.DesktopBase = true
+	f.h.PreviewDomain = previewDomain
+	f.h.TCPHost = "tcp.example.test"
+	sb, code := f.create(t, pro(), `{"preset":"desktop"}`)
+	if code != http.StatusCreated {
+		t.Fatalf("create desktop = %d", code)
+	}
+	for _, body := range []string{
+		`{"port":6080,"visibility":"public"}`,
+		`{"port":6081,"tcp":true}`,
+		`{"port":5901,"visibility":"public"}`,
+	} {
+		if code, prob := f.port(t, f.h.ExposePort, pro(), http.MethodPost, sb.ID, "", body, nil); code != http.StatusBadRequest {
+			t.Errorf("expose desktop control port = %d %+v", code, prob)
+		}
+	}
+	var port api.SandboxPort
+	if code, prob := f.port(t, f.h.ExposePort, pro(), http.MethodPost, sb.ID, "", `{"port":6080}`, &port); code != http.StatusCreated ||
+		port.Visibility != api.SandboxPortPrivate || port.PreviewToken == "" {
+		t.Fatalf("private desktop preview = %d %+v %+v", code, prob, port)
+	}
+}

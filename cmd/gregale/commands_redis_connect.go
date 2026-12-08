@@ -76,28 +76,14 @@ func cmdRedisConnect(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
-	ln, err := net.Listen("tcp", net.JoinHostPort(parsed.address, strconv.Itoa(parsed.port)))
-	if err != nil {
-		return printErr("Could not listen locally", err)
-	}
-	defer func() { _ = ln.Close() }()
-	created, err := client.CreateRedisSession(ctx, parsed.cache, api.CreateRedisSessionRequest{
+	tunnel, err := openRedisTunnel(ctx, client, parsed.cache, api.CreateRedisSessionRequest{
 		App: parsed.app, Environment: parsed.environment, ReadOnly: parsed.readOnly,
-	})
+	}, parsed.address, parsed.port, parsed.waitTimeout)
 	if err != nil {
-		return printErr("Could not open a Redis session", err)
+		return printErr(tunnel.failure, err)
 	}
-	PrintProgress(osStderr, "Connecting to %s through %s%s", created.Cache, created.App, redisSessionLabel(created))
-	session, closeSession, err := attachAppTaskStreamSession(ctx, client, created.App, created.Task, parsed.waitTimeout, func() {
-		cancelRedisSession(ctx, client, created)
-	})
-	if err != nil {
-		return printErr("Could not start the tunnel", err)
-	}
-	defer closeSession()
-	forward := func(forwardCtx context.Context) error {
-		return forwardAppTaskSession(forwardCtx, ln, session, session.stdout, closeSession)
-	}
+	defer tunnel.close()
+	ln, created, session, forward := tunnel.ln, tunnel.created, tunnel.session, tunnel.forward
 	host, port := tunnelEndpoint(ln.Addr())
 	if parsed.proxy {
 		PrintOK(osStderr, "Tunnel to %s open on %s (Ctrl-C to stop)", created.Cache, ln.Addr())

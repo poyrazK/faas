@@ -208,6 +208,12 @@ gregale ai routes canary <route-id> --position 2 --percent 10
 gregale ai usage <id>
 ```
 
+Costs are counted in millicents (USD 0.00001) at your price list, exactly: a
+call worth less than a whole millicent keeps the rest, and the day counts a
+millicent each time those remainders fill one. One call's logged cost is
+therefore its whole millicents or one more, and a day's total is within a
+millicent of the price list per caller and model.
+
 Name the end user of a call with the `X-Gregale-AI-User` header (an opaque ID,
 not an e-mail address) to get per-user usage and limits.
 
@@ -422,6 +428,8 @@ end user (`X-Gregale-AI-User`) has their own answers;
 | `413 outbound_ai_batch_too_large` | The batch is larger than the gateway can size. |
 | `403 outbound_ai_realtime_policy_unenforceable` | The integration's content policy checks requests or responses, which a realtime session's audio cannot be checked against. |
 | Realtime `error` event, then close code `1008` | A cap or limit refused the session's next response (the codes of the `429` rows above), the session reached its one-hour limit, or the provider sent a message the gateway could not read. |
+
+The OpenAI and Anthropic SDKs retry a 429 twice by default. A refusal that cannot clear until the cap resets carries `X-Should-Retry: false`: `outbound_ai_reservation_exceeds_budget`, `outbound_budget_exhausted` with a `Retry-After` of 60 seconds or more, and `outbound_budget_exhausted` with no `Retry-After` (the trace limits, which never reset). Those SDKs honor it, so the error reaches your code at once instead of after the retries.
 
 A model with no price in the integration's list or the built-in catalog
 costs nothing in usage reports; under a cost cap it is refused (above).

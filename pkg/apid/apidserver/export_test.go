@@ -292,6 +292,7 @@ const GatewaydPublicEdgeMetricsDiscoveryPath = gatewaydPublicEdgeMetricsDiscover
 const CloudflaredMetricsDiscoveryPath = cloudflaredMetricsDiscoveryPath
 const S3GatewayComputeMetricsDiscoveryPath = s3GatewayComputeMetricsDiscoveryPath
 const CloudflaredS3MetricsDiscoveryPath = cloudflaredS3MetricsDiscoveryPath
+const AgentproxydNodeMetricsDiscoveryPath = agentproxydNodeMetricsDiscoveryPath
 const ServiceCallerKeysCacheControl = serviceCallerKeysCacheControl
 
 // sessionCookie is the legacy session cookie name test fixtures send; the
@@ -1695,6 +1696,9 @@ func (r *server) S3GatewayComputeMetricsDiscovery(p0 http.ResponseWriter, p1 *ht
 func (r *server) CloudflaredS3MetricsDiscovery(p0 http.ResponseWriter, p1 *http.Request) {
 	r.cloudflaredS3MetricsDiscovery(p0, p1)
 }
+func (r *server) AgentproxydNodeMetricsDiscovery(p0 http.ResponseWriter, p1 *http.Request) {
+	r.agentproxydNodeMetricsDiscovery(p0, p1)
+}
 func (r *server) SendTestAlertPresetCore(p0 context.Context, p1 state.Account, p2 string, p3 string) (api.TestAlertPresetResponse, *api.Problem) {
 	return r.sendTestAlertPresetCore(p0, p1, p2, p3)
 }
@@ -2886,3 +2890,16 @@ var RequestEventsForTest = requestEvents
 
 // Redis exec task redaction for read-only keys (prod hunt 2026-12-05).
 var RedactRedisTaskForReader = redactRedisTaskForReader
+
+// InlineDockerfileProblem exposes the inline Dockerfile accept check (ADR-20261207190000).
+var InlineDockerfileProblem = inlineDockerfileProblem
+
+// ScanForAppStatefulShapeAtRoot exposes the app-aware accept-time stateless check (ADR-20261207190000).
+var ScanForAppStatefulShapeAtRoot = scanForAppStatefulShapeAtRoot
+
+// ResolveSourceDockerfileBuildOptions returns the Dockerfile path and options
+// resolveSourceDockerfileBuild picks for a source without a gregale.yaml.
+func ResolveSourceDockerfileBuildOptions(sourcePath string, app state.App) (string, *api.DockerfileBuildOptions, bool, *api.Problem) {
+	build, ok, problem := resolveSourceDockerfileBuild(sourcePath, app.RootDir, app, nil)
+	return build.path, build.options, ok, problem
+}

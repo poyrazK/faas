@@ -86,6 +86,14 @@ func (a *sandboxActions) hot(now time.Time) bool {
 	return now.Sub(time.Unix(0, a.active.Load())) < sandboxActionHot
 }
 
+// holds reports whether the replica holds session id.
+func (a *sandboxActions) holds(id string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	_, ok := a.sessions[id]
+	return ok
+}
+
 // actionEnded wakes the pump; a wake already waiting covers this one.
 func (a *sandboxActions) actionEnded(now time.Time) {
 	a.touch(now)
@@ -163,7 +171,7 @@ func (s *Sandboxes) PumpActionsOnce(ctx context.Context) error {
 	}
 	s.actions.mu.Unlock()
 	for _, as := range overdue {
-		s.endAction(ctx, as, as.running, nil, []byte("the browser action did not finish within its timeout"), agentstore.SandboxScreenshot{})
+		s.endAction(ctx, as, as.running, nil, []byte("the action did not finish within its timeout"), agentstore.SandboxScreenshot{})
 	}
 	if len(idle) == 0 {
 		return nil
@@ -191,6 +199,14 @@ func (s *Sandboxes) startAction(ctx context.Context, store SandboxActionStore, a
 		return
 	}
 	timeout := time.Duration(api.SandboxBrowserActionTimeoutSec[plan.PlanIndex()]) * time.Second
+	if api.IsSandboxExecActionKind(a.Kind) {
+		// ADR-20261207200000 §3: an exec runs up to its own timeout.
+		var timeoutS int
+		if a.Args.Exec != nil {
+			timeoutS = a.Args.Exec.TimeoutS
+		}
+		timeout = time.Duration(api.SandboxExecTimeout(plan, a.Kind, timeoutS)) * time.Second
+	}
 	started, err := store.StartSandboxAction(ctx, a.ID, as.ss.claim.LeaseToken)
 	if err != nil || !started {
 		if err != nil {
@@ -211,16 +227,30 @@ func (s *Sandboxes) startAction(ctx context.Context, store SandboxActionStore, a
 		Key: a.Args.Key, Direction: a.Args.Direction, MaxChars: int32(maxChars), TimeoutMs: timeout.Milliseconds(),
 		MaxOutputBytes: int64(api.SandboxTaskOutputMaxBytes), Screenshot: a.Args.Screenshot, Values: a.Args.Values,
 		WaitFor: a.Args.WaitFor, WaitMs: a.Args.WaitMS, Paths: a.Args.Paths, Tab: int32(a.Args.Tab),
-		Desktop: desktopActionFrame(a), McpTool: a.Args.Tool, McpArguments: a.Args.Arguments, Capture: captureFrame(a)}}}
+		Desktop: desktopActionFrame(a), McpTool: a.Args.Tool, McpArguments: a.Args.Arguments, Capture: captureFrame(a),
+		Dialog: dialogFrame(a), StorageState: storageStateFrame(a), Exec: execFrame(a)}}}
 	if err := as.send(frame); err != nil {
 		s.endAction(ctx, as, a.ID, nil, []byte("the session's VM is gone"), agentstore.SandboxScreenshot{})
 	}
 }
 
-// takesActions reports whether a session runs actions: a browser or a
-// desktop (ADR-20261124075005 amendment 4) that runs no task.
+// takesActions reports whether a session runs actions: a browser takes
+// browser actions, a desktop desktop ones (ADR-20261124075005 amendment 4),
+// and a session gregale_sandbox opened the exec kinds (ADR-20261207200000
+// §2). A task session takes none, and no other session is polled.
 func takesActions(claim agentstore.SandboxClaim) bool {
-	return (claim.Browser || claim.DesktopResolution != "") && claim.Task == nil
+	return claim.Task == nil && (claim.Browser || claim.DesktopResolution != "" || claim.Exec)
+}
+
+// execFrame is an exec session action's fields on the stream, or nil for
+// another kind.
+func execFrame(a agentstore.SandboxAction) *scheddpb.SandboxRunExecAction {
+	e := a.Args.Exec
+	if e == nil || !api.IsSandboxExecActionKind(a.Kind) {
+		return nil
+	}
+	return &scheddpb.SandboxRunExecAction{Argv: e.Argv, Shell: e.Shell, Workdir: e.Workdir, Env: e.Env,
+		TimeoutS: int32(e.TimeoutS), Path: e.Path, Content: e.Content, Mode: e.Mode, Depth: int32(e.Depth)} //nolint:gosec // G115: validated by apid.
 }
 
 // desktopReadOnlyKinds are the desktop actions that change nothing on the
@@ -269,7 +299,7 @@ func (s *Sandboxes) actionDone(ctx context.Context, ss *session, d *scheddpb.San
 	if d.GetError() != "" {
 		code, output = -1, []byte(d.GetError())
 	} else if d.GetTimedOut() {
-		code, output = -1, []byte("the browser action timed out")
+		code, output = -1, []byte("the action timed out")
 	}
 	var shot agentstore.SandboxScreenshot
 	if n := d.GetScreenshotBytes(); n > 0 && n <= int64(api.SandboxScreenshotMaxBytes) {

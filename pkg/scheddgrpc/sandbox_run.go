@@ -63,7 +63,7 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		Persistent: start.GetPersistent(), Base: start.GetBase(),
 		EgressProxyID: start.GetEgressProxyId(), EgressProxySealed: start.GetEgressProxySealed(),
 		Locale: sandboxLocaleFromProto(start.GetLocale()), Device: sandboxDeviceFromProto(start.GetDevice()),
-		CaptureBodies: start.GetBrowserCaptureBodies(),
+		CaptureBodies: start.GetBrowserCaptureBodies(), Dialogs: start.GetBrowserDialogs(),
 		Volume: sched.SandboxVolume{GB: int(start.GetVolumeGb()), BackupID: start.GetVolumeBackupId(),
 			BackupEvery: time.Duration(start.GetVolumeBackupIntervalMs()) * time.Millisecond,
 			NodeID:      start.GetVolumeNodeId(), StoredBackupID: start.GetVolumeStoredBackupId(),
@@ -262,7 +262,36 @@ func sandboxActionFromProto(a *scheddpb.SandboxRunAction) *sched.SandboxAction {
 		Timeout: time.Duration(a.GetTimeoutMs()) * time.Millisecond, MaxOutputBytes: a.GetMaxOutputBytes(), Screenshot: a.GetScreenshot(),
 		Values: a.GetValues(), WaitFor: a.GetWaitFor(), WaitMS: a.GetWaitMs(), Paths: a.GetPaths(), Tab: int(a.GetTab()),
 		Desktop: desktopActionFromProto(a.GetDesktop()), MCPTool: a.GetMcpTool(), MCPArguments: a.GetMcpArguments(),
-		Capture: sandboxCaptureFromProto(a.GetCapture())}
+		Capture: sandboxCaptureFromProto(a.GetCapture()), Dialog: sandboxDialogFromProto(a.GetDialog()),
+		StorageState: sandboxStorageStateFromProto(a.GetStorageState()), Exec: sandboxExecFromProto(a.GetExec())}
+}
+
+// sandboxStorageStateFromProto is a storage state action's workspace file
+// (ADR-20261206194509 §2), nil when it carries none.
+func sandboxStorageStateFromProto(s *scheddpb.SandboxRunStorageState) *api.SandboxBrowserStorageState {
+	if s == nil {
+		return nil
+	}
+	return &api.SandboxBrowserStorageState{Path: s.GetPath(), Remove: s.GetRemove()}
+}
+
+// sandboxExecFromProto is an exec session action's fields
+// (ADR-20261207200000 §2), nil when the action is not one.
+func sandboxExecFromProto(e *scheddpb.SandboxRunExecAction) *api.SandboxExecAction {
+	if e == nil {
+		return nil
+	}
+	return &api.SandboxExecAction{Argv: e.GetArgv(), Shell: e.GetShell(), Workdir: e.GetWorkdir(), Env: e.GetEnv(),
+		TimeoutS: int(e.GetTimeoutS()), Path: e.GetPath(), Content: e.GetContent(), Mode: e.GetMode(), Depth: int(e.GetDepth())}
+}
+
+// sandboxDialogFromProto is an action's answer to a JavaScript dialog
+// (ADR-20261206152828 §3), nil when it carries none.
+func sandboxDialogFromProto(d *scheddpb.SandboxRunDialogAnswer) *api.SandboxBrowserDialogAnswer {
+	if d == nil {
+		return nil
+	}
+	return &api.SandboxBrowserDialogAnswer{Accept: d.GetAccept(), Text: d.GetText()}
 }
 
 // sandboxCaptureFromProto is a capture read's fields (ADR-20261206083500
