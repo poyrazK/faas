@@ -3,6 +3,7 @@ package apidserver
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,13 +15,19 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
+const postgresPromotionCapturePollInterval = 15 * time.Second
+
 func (s *server) runPostgresPromotionCaptureWorker(ctx context.Context) {
 	store, ok := s.store.(state.ProjectPostgresPromotionCaptureStore)
 	releases, readable := s.store.(state.ProjectReleaseSetReader)
 	if !ok || !readable || s.managedPostgres == nil {
 		return
 	}
-	tick := time.NewTicker(15 * time.Second)
+	// A slow comparison must not hold up alerts for completed captures.
+	var relay sync.WaitGroup
+	relay.Go(func() { s.runPostgresPromotionQueryAlertRelay(ctx, store) })
+	defer relay.Wait()
+	tick := time.NewTicker(postgresPromotionCapturePollInterval)
 	defer tick.Stop()
 	var pruneAt time.Time
 	for ctx.Err() == nil {
@@ -32,7 +39,7 @@ func (s *server) runPostgresPromotionCaptureWorker(ctx context.Context) {
 			}
 			cancel()
 		}
-		for range 8 {
+		for i := 0; i < 8 && ctx.Err() == nil; i++ {
 			lease := uuid.NewString()
 			claimCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			job, err := store.ClaimPostgresPromotionCapture(claimCtx, lease)
@@ -57,6 +64,18 @@ func (s *server) runPostgresPromotionCaptureWorker(ctx context.Context) {
 				cancel()
 			}
 		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+func (s *server) runPostgresPromotionQueryAlertRelay(ctx context.Context, store state.ProjectPostgresPromotionCaptureStore) {
+	tick := time.NewTicker(postgresPromotionCapturePollInterval)
+	defer tick.Stop()
+	for ctx.Err() == nil {
 		for range 8 {
 			if ctx.Err() != nil {
 				return
