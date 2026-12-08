@@ -10257,7 +10257,7 @@ Add Gregale&#39;s hosted MCP server to your agents
 | `--check` | only check why an agent does not see Gregale; changes nothing |  |
 | `--ci` | set up an agent in GitHub Actions: key, repository secret, workflow |  |
 | `--repo <OWNER/NAME>` | GitHub repository for --ci (default: the current clone&#39;s) |  |
-| `--scopes <LIST>` | agent key scopes for --ci (default agent,deploy:write) |  |
+| `--scopes <LIST>` | agent key scopes for --ci (default: what --toolsets needs; agent,deploy:write for core) |  |
 | `--approvals <LIST>` | kinds of action the --ci key needs approval for (default: the account&#39;s, billing only unless changed; all; none) |  |
 
 Examples:
@@ -10269,11 +10269,12 @@ gregale mcp connect --client claude-code --project
 gregale mcp connect --headless --yes
 gregale mcp connect --check
 gregale mcp connect --ci --repo acme/api
+gregale mcp connect --headless --toolsets sandbox --yes
 ```
 
 With no --client, connects the clients it finds on this machine, asking for each one in a terminal.
 
-The agent signs in through your browser the first time it connects; nothing secret is written. --headless mints an agent key instead and the config reads it from GREGALE_AGENT_KEY.
+The agent signs in through your browser the first time it connects; nothing secret is written. --headless mints an agent key instead and the config reads it from GREGALE_AGENT_KEY. The key holds deploy:write, or only sandboxes:write when --toolsets is sandbox alone; --ci does the same unless --scopes names the scopes.
 
 Claude Code is configured with claude mcp add; Codex&#39;s ~/.codex/config.toml gets only its [mcp_servers.gregale] table; Cursor, VS Code, Windsurf and Antigravity get a gregale entry in their JSON config, keeping everything else; Antigravity signs in only through the browser, so --headless skips it. Claude Desktop adds remote servers only in its settings, so connect prints those steps.
 

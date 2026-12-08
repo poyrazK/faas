@@ -48,6 +48,10 @@ type Options struct {
 	Token       string
 	Timeout     time.Duration
 	AllowWrites bool
+	// SandboxWrites lists the sandbox session write tools without
+	// AllowWrites: an agent key with sandboxes:write and no deploy:write
+	// (ADR-20261208082038 §4).
+	SandboxWrites bool
 	// AllowToolInvocation is independent consent for native-granted hosted calls.
 	// It never grants deployments, configuration writes or application tokens.
 	AllowToolInvocation        bool

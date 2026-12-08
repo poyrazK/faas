@@ -17,6 +17,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/mcpmanagement"
 )
 
 // gregale mcp connect writes the hosted Gregale MCP server into the user's
@@ -76,7 +77,7 @@ type mcpConnectSummary struct {
 	Clients  []mcpConnectResult `json:"clients"`
 }
 
-const mcpConnectUsage = "usage: gregale mcp connect [--client claude-code|codex|cursor|vscode|windsurf|antigravity|claude-desktop]... [--project] [--toolsets LIST] [--headless] [--force] [--dry-run] [--yes] | --check | --ci [--repo OWNER/NAME] [--scopes LIST] [--approvals LIST] [--force] [--dry-run]"
+const mcpConnectUsage = "usage: gregale mcp connect [--client claude-code|codex|cursor|vscode|windsurf|antigravity|claude-desktop]... [--project] [--toolsets LIST] [--headless] [--force] [--dry-run] [--yes] | --check | --ci [--repo OWNER/NAME] [--toolsets LIST] [--scopes LIST] [--approvals LIST] [--force] [--dry-run]"
 
 func cmdMCPConnect(args []string) int {
 	fs := newFlagSet("mcp connect", flag.ContinueOnError)
@@ -91,7 +92,7 @@ func cmdMCPConnect(args []string) int {
 	check := fs.Bool("check", false, "only check why an agent does not see Gregale; changes nothing")
 	ci := fs.Bool("ci", false, "set up an agent in GitHub Actions: mint an agent key, store it as a repository secret with gh, write a workflow")
 	repo := fs.String("repo", "", "GitHub repository for --ci, OWNER/NAME (default: the current clone's)")
-	scopes := fs.String("scopes", api.ScopeAgent+","+api.ScopeDeployWrite, "agent key scopes for --ci")
+	scopes := fs.String("scopes", api.ScopeAgent+","+api.ScopeDeployWrite, "agent key scopes for --ci (default: what --toolsets needs; agent,deploy:write for core)")
 	approvals := fs.String("approvals", "", "kinds of action the --ci key needs approval for (default: the account's, billing only unless changed; all; none)")
 	flags, positional := splitArgsForFlags(args, "project", "headless", "force", "dry-run", "yes", "check", "ci")
 	if err := fs.Parse(flags); err != nil || len(positional) != 0 {
@@ -106,8 +107,15 @@ func cmdMCPConnect(args []string) int {
 		if err != nil {
 			return printErr("Invalid --approvals", err)
 		}
-		return runMCPConnectCI(mcpConnectCIOptions{Repo: strings.TrimSpace(*repo), Scopes: splitList(*scopes), Approvals: cats,
-			Force: *force, DryRun: *dryRun, URL: strings.TrimRight(apiBase(), "/") + "/mcp"})
+		ciScopes, err := agentKeyScopesForToolsets(*toolsets)
+		if err != nil {
+			return printErr("Invalid --toolsets", err)
+		}
+		if flagSet(fs, "scopes") {
+			ciScopes = splitList(*scopes)
+		}
+		return runMCPConnectCI(mcpConnectCIOptions{Repo: strings.TrimSpace(*repo), Scopes: ciScopes, Approvals: cats,
+			Toolsets: strings.TrimSpace(*toolsets), Force: *force, DryRun: *dryRun, URL: strings.TrimRight(apiBase(), "/") + "/mcp"})
 	}
 	opts := mcpConnectOptions{URL: strings.TrimRight(apiBase(), "/") + "/mcp", Toolsets: strings.TrimSpace(*toolsets),
 		Project: *project, Headless: *headless, Force: *force, DryRun: *dryRun}
@@ -126,7 +134,7 @@ func cmdMCPConnect(args []string) int {
 	summary := mcpConnectSummary{URL: opts.URL, Endpoint: mcpEndpointCheck(opts.URL)}
 	var key string
 	if opts.Headless && !opts.DryRun {
-		minted, err := mintConnectAgentKey(selected)
+		minted, err := mintConnectAgentKey(selected, opts.Toolsets)
 		if err != nil {
 			return printErr("Could not mint an agent key", err)
 		}
@@ -447,7 +455,7 @@ func mcpConnectHeaders(opts mcpConnectOptions, keyRef string) []string {
 	return h
 }
 
-func mintConnectAgentKey(clients []string) (api.APIKeyResponse, error) {
+func mintConnectAgentKey(clients []string, toolsets string) (api.APIKeyResponse, error) {
 	host, _ := os.Hostname()
 	label := "mcp-" + strings.Join(clients, "-")
 	if host != "" {
@@ -456,7 +464,25 @@ func mintConnectAgentKey(clients []string) (api.APIKeyResponse, error) {
 	if len(label) > 64 {
 		label = label[:64]
 	}
-	return mintAgentKey(label, []string{api.ScopeAgent, api.ScopeDeployWrite}, nil)
+	scopes, err := agentKeyScopesForToolsets(toolsets)
+	if err != nil {
+		return api.APIKeyResponse{}, err
+	}
+	return mintAgentKey(label, scopes, nil)
+}
+
+// agentKeyScopesForToolsets is what a headless or CI agent key needs for the
+// toolsets its agent lists (ADR-20261208082038 §5): sandboxes:write when the
+// sandbox toolset is the only one, else deploy:write as before.
+func agentKeyScopesForToolsets(spec string) ([]string, error) {
+	sets, err := mcpmanagement.ParseToolsets(spec)
+	if err != nil {
+		return nil, err
+	}
+	if len(sets) == 1 && sets[0] == mcpmanagement.ToolsetSandbox {
+		return []string{api.ScopeAgent, api.ScopeSandboxesWrite}, nil
+	}
+	return []string{api.ScopeAgent, api.ScopeDeployWrite}, nil
 }
 
 func printMCPConnectSummary(s mcpConnectSummary, key string, opts mcpConnectOptions) int {

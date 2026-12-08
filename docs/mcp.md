@@ -116,10 +116,15 @@ of those tools are listed.
 | Key scope | Tools |
 |---|---|
 | `agent` (always with `apps:read`) | Inspection |
-| `deploy:write` | Upload deploys, promotion, rollback, domains, crons |
+| `deploy:write` | Upload deploys, promotion, rollback, domains, crons, and the sandbox tools |
+| `sandboxes:write` | The sandbox tools only (create, run commands and code, files, close) |
 | `secrets:request` | Asking a person to enter a secret on a Gregale page |
 | `storage:manage` | Buckets |
 | `postgres:manage`, `postgres:read` | PostgreSQL databases |
+
+An agent that only needs a sandbox gets a key without deploy access:
+`gregale mcp connect --headless --toolsets sandbox` mints `agent` and
+`sandboxes:write`, and `--ci --toolsets sandbox` does the same.
 
 The key reaches every app in its account. Agent keys expire after 90 days by
 default; rotate them like any key. Revoking the key ends the agent's access at
