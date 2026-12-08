@@ -822,8 +822,9 @@ type server struct {
 	// sessions (`gregale app exec -it`). It requires appTaskAPIEnabled.
 	interactiveAppTasksEnabled bool
 	// redisReadOnlySessionsEnabled admits read-only `gregale redis connect`
-	// sessions (ADR-20261116192126 amendment 6, FAAS_REDIS_READ_ONLY_SESSIONS)
-	// once every gatewayd-internal enforces them.
+	// sessions (ADR-20261116192126 amendment 6, FAAS_REDIS_READ_ONLY_SESSIONS).
+	// Main sets it from the env, where it is on unless the operator turns it
+	// off; the zero value (off) only serves servers built without that wiring.
 	redisReadOnlySessionsEnabled bool
 	// imageRunsEnabled is the operator gate for POST /v1/image-runs
 	// (ADR-1161, FAAS_IMAGE_RUNS).

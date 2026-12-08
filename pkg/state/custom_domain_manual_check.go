@@ -50,7 +50,7 @@ func (m *MemStore) BeginCustomDomainManualCheck(_ context.Context, claim CustomD
 		return false, nil
 	}
 	d.VerificationManualCheckAt = now
-	m.domains[d.Domain] = d
+	m.putCustomDomainLocked(d.Domain, d)
 	return true, nil
 }
 

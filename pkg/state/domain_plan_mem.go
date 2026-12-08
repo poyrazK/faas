@@ -168,7 +168,7 @@ func (m *MemStore) ApplyDomainBindings(ctx context.Context, in DomainPlanInput, 
 	}
 	// All validation precedes mutation, including the whole-set routing guard.
 	for name, d := range proposed {
-		m.domains[name] = d
+		m.putCustomDomainLocked(name, d)
 		delete(m.doctorObs, name)
 		for app, domain := range m.defaultDomains {
 			if domain == name {
