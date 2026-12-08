@@ -19523,6 +19523,47 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/auth/verify-email/confirm:
+    post:
+      tags: [auth]
+      operationId: verifyEmailWithKey
+      summary: Verify the email address with the token from the mailed link.
+      description: |
+        The browser-free way to spend a verification link: send the `token`
+        query value of the mailed link with the account's own full-access API
+        key. The token proves the mailbox and the key proves the account, as
+        a signed-in browser does on the link page. A token issued for another
+        account is refused with `403` and is not spent, as is a link from
+        another Gregale (`409`) when `link_host` is sent. Only these token
+        refusals (`403`, `410`) count toward the per-IP limit shared with the
+        sign-in routes. Available after the 30-day verification period ends,
+        when other routes answer `email_verification_required`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmailVerificationConfirmRequest' }
+      responses:
+        '200':
+          description: The address is verified, or already was.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmailVerificationConfirmResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: The link was mailed by another Gregale (`verification_link_other_server`); the token is not spent.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '410':
+          description: The token is invalid, expired or already used.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /v1/auth/sessions/revoke_all:
     post:
       tags: [auth]
@@ -74206,6 +74247,242 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
+  /v1/projects/{slug}/environments/{environment}/insights/keys:
+    get:
+      tags: [flags]
+      operationId: listProjectAnalyticsIngestKeys
+      summary: List the environment's analytics ingest keys.
+      description: "Active server and browser ingest keys with their display prefix, allowed origins and last use; never the keys. Requires product analytics on a plan that keeps analytics."
+      parameters:
+        - { $ref: '#/components/parameters/FlagsProjectSlug' }
+        - { $ref: '#/components/parameters/FlagsEnvironment' }
+      responses:
+        '200':
+          description: The environment's active ingest keys.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnalyticsIngestKeyList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    post:
+      tags: [flags]
+      operationId: createProjectAnalyticsIngestKey
+      summary: Create an analytics ingest key.
+      description: "A server key (gik_s_) is a secret for POST /v1/events from any backend. A browser key (gik_p_) is publishable: analytics events only, from 1 to 10 allowed https origins (http only for localhost). The key is returned once. At most 10 active keys per environment (409 analytics_ingest_key_limit)."
+      parameters:
+        - { $ref: '#/components/parameters/FlagsProjectSlug' }
+        - { $ref: '#/components/parameters/FlagsEnvironment' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateAnalyticsIngestKeyRequest' }
+      responses:
+        '201':
+          description: The created key, with the key itself.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnalyticsIngestKey' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/projects/{slug}/environments/{environment}/insights/keys/{id}:
+    delete:
+      tags: [flags]
+      operationId: revokeProjectAnalyticsIngestKey
+      summary: Revoke an analytics ingest key.
+      description: "Events sent with the key are refused from then on."
+      parameters:
+        - { $ref: '#/components/parameters/FlagsProjectSlug' }
+        - { $ref: '#/components/parameters/FlagsEnvironment' }
+        - { name: id, in: path, required: true, description: Ingest key ID., schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: The key is revoked. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/projects/{slug}/environments/{environment}/insights/settings:
+    get:
+      tags: [flags]
+      operationId: getProjectAnalyticsSettings
+      summary: Read the environment's analytics settings.
+      parameters:
+        - { $ref: '#/components/parameters/FlagsProjectSlug' }
+        - { $ref: '#/components/parameters/FlagsEnvironment' }
+      responses:
+        '200':
+          description: The environment's analytics settings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnalyticsSettings' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    patch:
+      tags: [flags]
+      operationId: updateProjectAnalyticsSettings
+      summary: Change the environment's analytics settings.
+      description: "request_events turns each request the environment's apps serve to a verified customer into a gregale.request event (route, method and status properties; latency as the value), from that moment on. Request events count toward the monthly event quota."
+      parameters:
+        - { $ref: '#/components/parameters/FlagsProjectSlug' }
+        - { $ref: '#/components/parameters/FlagsEnvironment' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateAnalyticsSettingsRequest' }
+      responses:
+        '200':
+          description: The updated settings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnalyticsSettings' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/projects/{slug}/environments/{environment}/insights/export:
+    get:
+      tags: [flags]
+      operationId: exportProjectAnalyticsEvents
+      summary: Download the environment's raw analytics events.
+      description: "Read-only. One NDJSON page of up to 10,000 events, oldest id first, within the plan's analytics retention. A full page names the next cursor in the X-Gregale-Next-Cursor header."
+      parameters:
+        - { $ref: '#/components/parameters/FlagsProjectSlug' }
+        - { $ref: '#/components/parameters/FlagsEnvironment' }
+        - { name: from, in: query, required: false, description: "RFC 3339 start; default 7 days ago.", schema: { type: string, format: date-time } }
+        - { name: until, in: query, required: false, description: "RFC 3339 end; default now.", schema: { type: string, format: date-time } }
+        - { name: event, in: query, required: false, description: Only this event., schema: { type: string } }
+        - { name: cursor, in: query, required: false, description: "The previous page's X-Gregale-Next-Cursor.", schema: { type: string } }
+      responses:
+        '200':
+          description: One page of events, one AnalyticsExportEvent per line.
+          headers:
+            X-Gregale-Next-Cursor:
+              description: The next page's cursor; absent on the last page.
+              schema: { type: string }
+          content:
+            application/x-ndjson:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/projects/{slug}/environments/{environment}/insights/export/destinations:
+    get:
+      tags: [flags]
+      operationId: listProjectAnalyticsExportDestinations
+      summary: List the environment's analytics export destinations.
+      description: "Bucket and webhook exports with their progress and last error; never their secrets."
+      parameters:
+        - { $ref: '#/components/parameters/FlagsProjectSlug' }
+        - { $ref: '#/components/parameters/FlagsEnvironment' }
+      responses:
+        '200':
+          description: The environment's export destinations.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnalyticsExportDestinationList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    post:
+      tags: [flags]
+      operationId: createProjectAnalyticsExportDestination
+      summary: Create an analytics export destination.
+      description: "A bucket (any S3-compatible service) gets each complete UTC day as gzipped NDJSON at <prefix>/environment=<slug>/date=YYYY-MM-DD/events-<n>.ndjson.gz. A webhook gets new events every minute in signed batches of up to 500; its signing secret is returned once. Secrets are sealed at rest; the target must pass the egress check. At most 5 per environment (409 analytics_export_destination_limit)."
+      parameters:
+        - { $ref: '#/components/parameters/FlagsProjectSlug' }
+        - { $ref: '#/components/parameters/FlagsEnvironment' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateAnalyticsExportDestinationRequest' }
+      responses:
+        '201':
+          description: The created destination.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnalyticsExportDestination' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/projects/{slug}/environments/{environment}/insights/export/destinations/{name}:
+    delete:
+      tags: [flags]
+      operationId: deleteProjectAnalyticsExportDestination
+      summary: Delete an analytics export destination.
+      description: "Nothing more is sent to it."
+      parameters:
+        - { $ref: '#/components/parameters/FlagsProjectSlug' }
+        - { $ref: '#/components/parameters/FlagsEnvironment' }
+        - { name: name, in: path, required: true, description: Destination name., schema: { type: string } }
+      responses:
+        '204': { description: The destination is deleted. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/events:
+    options:
+      tags: [flags]
+      operationId: preflightAnalyticsEvents
+      summary: CORS preflight for browser analytics events.
+      description: "Allows POST with Authorization and Content-Type from any origin; the POST itself checks the browser key's allowed origins."
+      security: []
+      responses:
+        '204': { description: The preflight answer. }
+    post:
+      tags: [flags]
+      operationId: postAnalyticsEvents
+      summary: Send analytics events with an ingest key.
+      description: "Events from any backend (server key) or a browser (browser key, from its allowed origins). Each event names its customer by customer_id or customer_ref (the platform tenant's external reference); unknown customers are dropped. Names starting gregale. are reserved and counted invalid. A server key sent with an Origin header is refused. Accepted events count against the monthly event quota; browser events never feed experiments. Each key sends at most 20 batches a second."
+      security:
+        - analyticsIngestKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IngestEventsRequest' }
+      responses:
+        '200':
+          description: What happened to each ingested event, and this month's event usage.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FlagEventsResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /v1/projects/{slug}/environments/{environment}/cohorts:
     get:
       tags: [flags]
@@ -86238,6 +86515,10 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: Platform-issued short-lived RS256 workload JWT with audience gregale:operations. Current invocation claim proof is also required.
+    analyticsIngestKey:
+      type: http
+      scheme: bearer
+      description: "An analytics ingest key: a secret server key (gik_s_) or a publishable browser key (gik_p_)."
     flagsWorkloadIdentity:
       type: http
       scheme: bearer
@@ -104552,6 +104833,134 @@ components:
         events: { $ref: '#/components/schemas/InsightEventSeries' }
         funnel: { $ref: '#/components/schemas/InsightFunnel' }
         retention: { $ref: '#/components/schemas/InsightRetention' }
+    CreateAnalyticsIngestKeyRequest:
+      description: Creates an analytics ingest key.
+      type: object
+      additionalProperties: false
+      required: [kind, name]
+      properties:
+        kind: { type: string, enum: [server, browser] }
+        name: { type: string, pattern: '^[a-z][a-z0-9_.-]{0,63}$' }
+        allowed_origins:
+          type: array
+          maxItems: 10
+          description: "Browser keys only: 1 to 10 origins, scheme://host[:port]."
+          items: { type: string }
+    AnalyticsIngestKey:
+      description: An analytics ingest key; key is set only in the response that created it.
+      type: object
+      required: [id, kind, name, key_prefix, allowed_origins, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [server, browser] }
+        name: { type: string }
+        key_prefix: { type: string }
+        allowed_origins: { type: array, items: { type: string } }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time }
+        key: { type: string }
+    AnalyticsIngestKeyList:
+      description: An environment's active ingest keys.
+      type: object
+      required: [keys]
+      properties:
+        keys: { type: array, items: { $ref: '#/components/schemas/AnalyticsIngestKey' } }
+    AnalyticsSettings:
+      description: An environment's analytics settings.
+      type: object
+      required: [request_events]
+      properties:
+        request_events: { type: boolean }
+        updated_at: { type: string, format: date-time }
+    UpdateAnalyticsSettingsRequest:
+      description: Changes an environment's analytics settings; an omitted field keeps its value.
+      type: object
+      additionalProperties: false
+      properties:
+        request_events: { type: boolean }
+    IngestEvent:
+      description: "One event for POST /v1/events: a FlagEvent whose customer is named by customer_id or customer_ref."
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { type: string, pattern: '^[a-z][a-z0-9_.-]{0,63}$' }
+        customer_id: { type: string, format: uuid }
+        customer_ref: { type: string, maxLength: 256, description: The platform tenant's external reference. }
+        value: { type: integer, format: int64, minimum: -1000000000000, maximum: 1000000000000 }
+        at: { type: string, format: date-time }
+        subject: { type: string, maxLength: 128 }
+        properties:
+          type: object
+          maxProperties: 10
+          additionalProperties: { type: string, maxLength: 256 }
+        flags:
+          type: object
+          maxProperties: 32
+          additionalProperties: { type: string }
+    IngestEventsRequest:
+      description: A batch of events sent with an ingest key.
+      type: object
+      additionalProperties: false
+      required: [events]
+      properties:
+        events:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { $ref: '#/components/schemas/IngestEvent' }
+    AnalyticsExportEvent:
+      description: One exported analytics event (an NDJSON line).
+      type: object
+      required: [id, name, at, customer_id, value, properties, flags, source]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        at: { type: string, format: date-time }
+        customer_id: { type: string, format: uuid }
+        subject_hash: { type: string }
+        value: { type: integer, format: int64 }
+        properties: { type: object, additionalProperties: { type: string } }
+        flags: { type: object, additionalProperties: { type: string } }
+        source: { type: string, enum: [app, server, browser, request] }
+    CreateAnalyticsExportDestinationRequest:
+      description: "Creates a bucket or webhook export. A bucket needs endpoint, bucket, access_key_id and secret_access_key; a webhook needs url."
+      type: object
+      additionalProperties: false
+      required: [kind, name]
+      properties:
+        kind: { type: string, enum: [bucket, webhook] }
+        name: { type: string, pattern: '^[a-z][a-z0-9_.-]{0,63}$' }
+        endpoint: { type: string, format: uri }
+        region: { type: string }
+        bucket: { type: string }
+        prefix: { type: string, maxLength: 200 }
+        access_key_id: { type: string, maxLength: 128 }
+        secret_access_key: { type: string, maxLength: 512 }
+        url: { type: string, format: uri }
+    AnalyticsExportDestination:
+      description: An analytics export destination; signing_secret is set only in the response that created a webhook destination.
+      type: object
+      required: [id, kind, name, config, enabled, cursor_event_id, next_attempt_at, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [bucket, webhook] }
+        name: { type: string }
+        config: { type: object, additionalProperties: { type: string } }
+        enabled: { type: boolean }
+        exported_through_day: { type: string, format: date }
+        cursor_event_id: { type: integer, format: int64 }
+        next_attempt_at: { type: string, format: date-time }
+        last_success_at: { type: string, format: date-time }
+        last_error: { type: string }
+        created_at: { type: string, format: date-time }
+        signing_secret: { type: string }
+    AnalyticsExportDestinationList:
+      description: An environment's export destinations.
+      type: object
+      required: [destinations]
+      properties:
+        destinations: { type: array, items: { $ref: '#/components/schemas/AnalyticsExportDestination' } }
     FlagEventsRequest:
       description: A batch of runtime conversion events.
       type: object
@@ -151478,6 +151887,20 @@ components:
       required: [status]
       properties:
         status: { type: string, enum: [sent, already_verified] }
+        email: { type: string, format: email }
+    EmailVerificationConfirmRequest:
+      description: "Body of `POST /v1/auth/verify-email/confirm`."
+      type: object
+      required: [token]
+      properties:
+        token: { type: string, maxLength: 128, description: "The `token` query value of the mailed verification link." }
+        link_host: { type: string, maxLength: 253, description: "The host of the link the token came from, when the caller had the whole link. A server with a platform domain refuses another Gregale's link with `409 verification_link_other_server`, without spending the token." }
+    EmailVerificationConfirmResponse:
+      description: "Result of `POST /v1/auth/verify-email/confirm`."
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [verified, already_verified] }
         email: { type: string, format: email }
     SecurityActivityResponse:
       description: "Body of `GET /v1/account/security-activity`."

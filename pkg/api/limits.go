@@ -3506,6 +3506,31 @@ const (
 	FlagsMaxOwnerBytes = 128
 )
 
+// Analytics event sources and export (ADR 20261205221000). Structural
+// bounds; every plan with analytics retention gets them.
+const (
+	// AnalyticsIngestKeysPerEnvironment bounds active ingest keys.
+	AnalyticsIngestKeysPerEnvironment = 10
+	// AnalyticsIngestKeyOriginsMax bounds a browser key's allowed origins.
+	AnalyticsIngestKeyOriginsMax = 10
+	// AnalyticsIngestKeyRequestsPerSecond and AnalyticsIngestKeyBurst rate
+	// limit POST /v1/events per key.
+	AnalyticsIngestKeyRequestsPerSecond = 20
+	AnalyticsIngestKeyBurst             = 40
+	// AnalyticsRequestEventsPerRow caps the gregale.request events one
+	// collapsed request telemetry row becomes.
+	AnalyticsRequestEventsPerRow = 100
+	// AnalyticsExportPageRows bounds one download page.
+	AnalyticsExportPageRows = 10_000
+	// AnalyticsExportDestinationsPerEnvironment bounds bucket and webhook
+	// exports.
+	AnalyticsExportDestinationsPerEnvironment = 5
+	// AnalyticsExportBucketFileRows bounds one exported NDJSON file.
+	AnalyticsExportBucketFileRows = 100_000
+	// AnalyticsExportWebhookBatch bounds one webhook delivery.
+	AnalyticsExportWebhookBatch = 500
+)
+
 // Product analytics bounds (ADR 20261117084505). Retention is per plan:
 // Limits.AnalyticsRetentionDays; events share Limits.FlagEventsPerMonth.
 const (
@@ -3695,6 +3720,15 @@ const (
 	FlagsMaxProgressiveLatencyMS             = 600000
 	FlagsMinProgressiveWindowSeconds         = 60
 	FlagsMaxProgressiveWindowSeconds         = 604800
+)
+
+// Defaults `gregale flag rollout set --stages` gives a progression's
+// evidence gate when the command names no threshold.
+const (
+	FlagsDefaultProgressiveMinimumRequests = 100
+	FlagsDefaultProgressiveHTTP5xxBP       = 100 // 1%
+	FlagsDefaultProgressiveP95LatencyMS    = 2000
+	FlagsDefaultProgressiveWindowSeconds   = 3600
 )
 
 // Platform flag (ADR-1700) structural bounds. They keep every daemon's
@@ -12875,6 +12909,12 @@ var (
 	SandboxDesktopAppArgsMax         = 16
 	SandboxDesktopArgMaxBytes        = 1024
 	SandboxDesktopTargetMaxBytes     = 2048
+	// One act call (amendment 23) runs at most SandboxDesktopActionStepsMax
+	// steps, each an action as one call would take, and its steps type at
+	// most SandboxDesktopMCPTypeMaxChars together. The steps run within the
+	// act tool's time less a reserve for the answer; a call that runs out
+	// answers the step it was in (pkg/mcpmanagement desktopStepsContext).
+	SandboxDesktopActionStepsMax = 10
 	// A desktop's accessibility tree (amendment 9) lists at most
 	// SandboxDesktopTreeMaxElements elements; gregale-desktop tree cuts the
 	// rest and says so. A tree's refs number its elements from 1, so an

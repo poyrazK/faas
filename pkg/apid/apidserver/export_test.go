@@ -2563,6 +2563,9 @@ func (r *server) ResetSecurityMailLimiter() {
 	r.ageSharedMailSlots(-1)
 }
 
+// SetVerificationLinkOrigin sets the mail outbox's verification origin.
+func (r *server) SetVerificationLinkOrigin(origin string) { r.verificationLinkOrigin = origin }
+
 // SetVerificationClock moves the clock the email-verification grace reads.
 func (r *server) SetVerificationClock(now func() time.Time) { r.verificationClock = now }
 
@@ -2885,6 +2888,8 @@ var GenericInboundWebhookTimestampProblem = genericInboundWebhookTimestampProble
 var ValidateInboundWebhookDeliveryPath = validateInboundWebhookDeliveryPath
 
 var OverriddenEnvKeyProblem = overriddenEnvKeyProblem
+
+var RequestEventsForTest = requestEvents
 
 // Redis exec task redaction for read-only keys (prod hunt 2026-12-05).
 var RedactRedisTaskForReader = redactRedisTaskForReader

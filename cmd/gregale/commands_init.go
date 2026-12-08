@@ -506,6 +506,8 @@ func docsURLForTemplate(name string) string {
 		return secretsDocsURL
 	case "durable-entity-node":
 		return "https://gregale.dev/docs/durable-entity-development"
+	case "flags-node":
+		return "https://gregale.dev/docs/flags"
 	case "data-api", "data-api-starter", "data-api-teams", "data-api-support-console":
 		return "https://gregale.dev/docs/data-api"
 	case "mcp-node", "mcp-node-tasks", "mcp-go", "mcp-go-tasks", "mcp-python", "mcp-python-tasks":
