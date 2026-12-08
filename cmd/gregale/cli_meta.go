@@ -8772,6 +8772,9 @@ var cliCommands = []cliCommand{
 			{Name: "unset", Short: "Remove keys from a group", Positionals: []string{"<name>", "<KEY>..."}, Flags: append([]cliFlag{
 				{Name: "purge-history", Bool: true, Short: "also destroy retained earlier values, so rotate --undo cannot bring them back"},
 			}, secretGroupOrgFlags...)},
+			{Name: "purge-history", Short: "Destroy a key's retained earlier values and keep its current value", Positionals: []string{"<name>", "<KEY>..."}, Flags: append([]cliFlag{
+				{Name: "yes", Bool: true, Short: "confirm without prompting"},
+			}, secretGroupOrgFlags...), Examples: []string{"gregale secret-group version purge stripe-live STRIPE_KEY --yes"}},
 			{Name: "link", Short: "Link a group to a project environment or an app scope", Positionals: []string{"<name>"}, Flags: append(append([]cliFlag{}, secretGroupTargetFlags...), secretGroupOrgFlags...),
 				Examples: []string{"gregale secret-group link stripe-live --project shop --env production", "gregale secret-group link sentry --app api"}},
 			{Name: "unlink", Short: "Remove one link of a group", Positionals: []string{"<name>"}, Flags: append(append([]cliFlag{}, secretGroupTargetFlags...), secretGroupOrgFlags...)},
@@ -8848,6 +8851,11 @@ var cliCommands = []cliCommand{
 				{Name: "purge-history", Short: "also delete the key's retained earlier values (kept 30 days for rollback), e.g. after a leak", Bool: true},
 				{Name: "plain", Short: "remove plain (readable) variables instead of sealed secrets", Bool: true},
 				{Name: "yes", Short: "accepted for scripts; removing named keys does not prompt", Bool: true},
+			}},
+			{Name: "purge-history", Short: "Destroy a key's retained earlier values and keep its current value", Examples: []string{"gregale env version purge STRIPE_SECRET_KEY --app my-api --yes"}, Positionals: []string{"<KEY>..."}, Flags: []cliFlag{
+				{Name: "app", Short: "app slug (defaults to linked project app)", Value: "slug"},
+				{Name: "scope", Short: "env scope of the keys (defaults to linked project environment)", Value: "SCOPE"},
+				{Name: "yes", Short: "confirm without prompting", Bool: true},
 			}},
 			{Name: "list-all", Short: "List every secret across apps", Examples: []string{"gregale secrets list-all --class ephemeral", "gregale secrets list-all --older-than 90d"}, Flags: []cliFlag{
 				{Name: "before", Short: "pagination cursor from a previous call's next_before", Value: "slug|key"},

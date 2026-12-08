@@ -158,7 +158,7 @@ func (s *server) checkReleaseAutomationCandidate(ctx context.Context, store stat
 	if err != nil {
 		return automaticPromotionBlocked(d.ID, api.ErrCapacity("could not read the app"))
 	}
-	acct, err := s.store.AccountByID(ctx, app.AccountID)
+	acct, err := state.AppResourceAccount(ctx, s.store, app)
 	if err != nil || !acct.MayDeploy() || !acct.Plan.TrafficSplitAllowed() || !supportsReleaseAutomation(app) || app.Status != state.AppActive {
 		return automaticPromotionBlocked(d.ID, api.NewProblem(http.StatusConflict, "automatic_promotion_ineligible", "Automatic promotion is unavailable for this app", "Check the app and account status."))
 	}

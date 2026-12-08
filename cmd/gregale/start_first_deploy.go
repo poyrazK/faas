@@ -128,7 +128,9 @@ func cmdFirstDeploy(args []string, name, id string, apply bool, checkPath string
 			return printErr("First deploy review expired", errors.New("inspect this app's release history before reviewing a new run"))
 		}
 		if !apply {
-			return jsonOut(writeJSON(run.result("review_required")))
+			out := run.result("review_required")
+			out.NextCommand = firstDeployResumeCommand(run.ID, checkPath, true)
+			return jsonOut(writeJSON(out))
 		}
 		if code := run.submit(ctx, statePath, client, account, checkPath); code != 0 {
 			return code

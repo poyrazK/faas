@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -128,10 +129,14 @@ func TestFirstDeployMCPResumesPrivateFastAPIAfterRestart(t *testing.T) {
 	}, false)
 	id := planID(t, plan)
 	observe := map[string]any{"plan_id": id, "path": response.path}
-	apply := map[string]any{"plan_id": id, "path": response.path, "apply": true}
-	if review := callTool(t, t.Context(), first, continueFirstDeployTool, observe, false); string(review["status"]) != `"review_required"` {
-		t.Fatalf("review = %v", review)
+	review := callTool(t, t.Context(), first, continueFirstDeployTool, observe, false)
+	var recovery Recovery
+	if string(review["status"]) != `"review_required"` || json.Unmarshal(review["recovery"], &recovery) != nil ||
+		recovery.Tool != continueFirstDeployTool || !recovery.ReuseInputs || recovery.Arguments["plan_id"] != id || recovery.Arguments["apply"] != true {
+		t.Fatalf("review must keep the selected path when applying: %v", review)
 	}
+	apply := maps.Clone(observe)
+	maps.Copy(apply, recovery.Arguments)
 	callTool(t, t.Context(), first, continueFirstDeployTool, apply, true)
 	closeFirst()
 
@@ -249,7 +254,18 @@ func TestAcceptedFirstDeployReceiptSurvivesReviewExpiry(t *testing.T) {
 	if err := restarted.restorePlans(); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, receipt, err := restarted.firstDeployPlan(t.Context(), id); err != nil || receipt == nil {
+	if _, _, receipt, err := restarted.firstDeployPlan(t.Context(), firstDeployArgs{PlanID: id}); err != nil || receipt == nil {
 		t.Fatalf("accepted receipt not recovered: %v, %v", receipt, err)
+	}
+	restarted.plans[id].localInFlight = true
+	args := firstDeployArgs{PlanID: id, Apply: true, Path: "/items/5?q=gregale"}
+	applying, _, _, err := restarted.firstDeployPlan(t.Context(), args)
+	if err != nil || applying.Status != "applying" || applying.Recovery == nil {
+		t.Fatalf("in-flight plan did not offer recovery: %+v (%v)", applying, err)
+	}
+	recovery := applying.Recovery
+	if recovery.Action != "retry_read" || recovery.Tool != continueFirstDeployTool ||
+		!recovery.ReuseInputs || recovery.Arguments["plan_id"] != id || recovery.Arguments["apply"] != false {
+		t.Fatalf("in-flight recovery must retain the path and only observe: %+v", recovery)
 	}
 }

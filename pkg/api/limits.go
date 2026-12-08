@@ -12413,6 +12413,10 @@ const (
 	// it, while vmmd is restarting, the work is refused with a retryable 503
 	// (instance_resuming).
 	InstanceBridgeResumeWaitSeconds = 10
+	// InstanceBridgeCloseGraceSeconds caps how long a closing bridge gate
+	// lets open sessions and requests end on their own before it ends the
+	// rest (connection-survival ADR §2 "Teardown", §4; P1d slice 3).
+	InstanceBridgeCloseGraceSeconds = 10
 
 	// MaxPreparedNetworkCacheSize bounds unused host network namespaces.
 	// This is separate from admitted VMs, RAM, vCPUs, and per-app concurrency.

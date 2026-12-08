@@ -4075,6 +4075,7 @@ export type { SecretGroupValueUndoResponse } from './SecretGroupValueUndoRespons
 export type { SecretGroupValueVersion } from './SecretGroupValueVersion.js';
 export type { SecretGroupValueVersionsResponse } from './SecretGroupValueVersionsResponse.js';
 export type { SecretGroupsResponse } from './SecretGroupsResponse.js';
+export type { SecretHistoryPurgeResponse } from './SecretHistoryPurgeResponse.js';
 export type { SecretKey } from './SecretKey.js';
 export type { SecretReferenceEnvironment } from './SecretReferenceEnvironment.js';
 export type { SecretRevocationTarget } from './SecretRevocationTarget.js';

@@ -30,6 +30,33 @@ func (f *automaticPromotionGitHubFixture) GetReleaseJob(_ context.Context, targe
 	return githubdgrpc.ReleaseJob{Status: f.checkStatus, RunID: 2026, Attempt: 2}, nil
 }
 
+func TestAutomaticPromotionUsesOrganizationEligibility(t *testing.T) {
+	e := setup(t, api.PlanFree)
+	ctx := t.Context()
+	org, err := e.store.CreateOrg(ctx, state.Org{Slug: "automation-team", Plan: api.PlanFree})
+	if err != nil || !org.ResourceOwnershipEnabled {
+		t.Fatalf("expected an organization resource owner: %+v (%v)", org, err)
+	}
+	app, err := e.store.CreateApp(ctx, state.App{AccountID: e.acct.ID, OrgID: org.ID,
+		Slug: "automatic-team-api", Type: state.AppTypeApp, Status: state.AppActive, RAMMB: 256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.UpdateAccountStatus(ctx, e.acct.ID, state.AccountPastDue); err != nil {
+		t.Fatal(err)
+	}
+	staged, err := e.store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Kind: state.DeploymentKindGitHub,
+		CommitSHA: strings.Repeat("a", 40), Scope: api.DefaultEnvScope, TrafficPercentExplicit: true,
+		StageState: json.RawMessage(`{"staged_response_path":"/healthz"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := e.s.checkReleaseAutomationCandidate(ctx, e.store, state.ReleaseAutomationClaim{AppID: app.ID})
+	if got.DeploymentID != staged.ID || got.Blocker != "staged_response_not_verified" {
+		t.Fatalf("expected the active organization's candidate to reach staged verification: %+v", got)
+	}
+}
+
 func TestAutomaticStagedPromotionResumesVerificationAndPausesOnRollback(t *testing.T) {
 	e := setup(t, api.PlanPro)
 	ctx := t.Context()

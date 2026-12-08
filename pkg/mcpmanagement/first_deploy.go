@@ -50,7 +50,7 @@ func (m *management) continueFirstDeploy(ctx context.Context, args firstDeployAr
 	if !api.ValidDeploymentResponseCheckPath(args.Path) {
 		return nil, invalid("invalid_argument", "path must be a bounded app-relative GET path without a fragment or controls")
 	}
-	out, appID, receipt, err := m.firstDeployPlan(ctx, args.PlanID)
+	out, appID, receipt, err := m.firstDeployPlan(ctx, args)
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +69,7 @@ func (m *management) continueFirstDeploy(ctx context.Context, args firstDeployAr
 		if err != nil {
 			return nil, err
 		}
-		out, appID, _, err = m.firstDeployPlan(ctx, args.PlanID)
+		out, appID, _, err = m.firstDeployPlan(ctx, args)
 		if err != nil {
 			return nil, err
 		}
@@ -95,7 +95,7 @@ func (m *management) continueFirstDeploy(ctx context.Context, args firstDeployAr
 	out.Deployment = &deployment
 	if !deploymentTerminal(d) || d.Status == "live" && !api.DeploymentReadinessComplete(d.StageState) {
 		out.Status = "pending"
-		next := m.recoveryTool(Recovery{Action: "retry_read"}, continueFirstDeployTool, map[string]any{"plan_id": args.PlanID})
+		next := m.recoveryTool(Recovery{Action: "retry_read"}, continueFirstDeployTool, map[string]any{"plan_id": args.PlanID, "apply": false})
 		// If the caller chose a path, the original arguments retain it.
 		next.ReuseInputs = args.Path != "/"
 		out.Recovery = &next
@@ -126,7 +126,7 @@ func (m *management) continueFirstDeploy(ctx context.Context, args firstDeployAr
 				}
 			}
 		}
-		next := m.recoveryTool(Recovery{Action: "retry_read"}, continueFirstDeployTool, map[string]any{"plan_id": args.PlanID})
+		next := m.recoveryTool(Recovery{Action: "retry_read"}, continueFirstDeployTool, map[string]any{"plan_id": args.PlanID, "apply": false})
 		next.ReuseInputs = args.Path != "/"
 		out.Recovery = &next
 		return out, nil
@@ -151,10 +151,10 @@ func (m *management) continueFirstDeploy(ctx context.Context, args firstDeployAr
 	return &guardedRead{value: out, check: guard.check}, nil
 }
 
-func (m *management) firstDeployPlan(ctx context.Context, id string) (firstDeployResult, string, any, error) {
+func (m *management) firstDeployPlan(ctx context.Context, args firstDeployArgs) (firstDeployResult, string, any, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	p := m.plans[id]
+	p := m.plans[args.PlanID]
 	if p == nil || !p.HostedFirstDeploy || p.Action != "local_deploy" {
 		return firstDeployResult{}, "", nil, invalid("invalid_plan", "use this connection's uploaded first-release plan")
 	}
@@ -167,7 +167,7 @@ func (m *management) firstDeployPlan(ctx context.Context, id string) (firstDeplo
 	out := firstDeployResult{RunID: p.ID, AccountID: p.AccountID, App: p.App, Environment: api.DefaultEnvScope, Status: "review_required"}
 	if p.localInFlight {
 		out.Status = "applying"
-		next := m.recoveryTool(Recovery{Action: "retry_read"}, continueFirstDeployTool, map[string]any{"plan_id": p.ID})
+		next := m.recoveryTool(Recovery{Action: "retry_read", ReuseInputs: args.Path != "" && args.Path != "/"}, continueFirstDeployTool, map[string]any{"plan_id": p.ID, "apply": false})
 		out.Recovery = &next
 		return out, "", nil, nil
 	}
@@ -181,10 +181,10 @@ func (m *management) firstDeployPlan(ctx context.Context, id string) (firstDeplo
 		}
 	}
 	if p.localReceipt == nil {
-		if _, err := m.checkedLocalDeploy(ctx, id); err != nil {
+		if _, err := m.checkedLocalDeploy(ctx, args.PlanID); err != nil {
 			return firstDeployResult{}, "", nil, err
 		}
-		next := m.recoveryTool(Recovery{Action: "retry_same_plan"}, continueFirstDeployTool, map[string]any{"plan_id": p.ID, "apply": true})
+		next := m.recoveryTool(Recovery{Action: "retry_same_plan", ReuseInputs: args.Path != "" && args.Path != "/"}, continueFirstDeployTool, map[string]any{"plan_id": p.ID, "apply": true})
 		out.Recovery = &next
 	} else if time.Now().After(p.ExpiresAt) {
 		return firstDeployResult{}, "", nil, invalid("plan_expired", "first deploy run expired; inspect the accepted release directly")

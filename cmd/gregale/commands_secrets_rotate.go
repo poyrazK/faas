@@ -90,7 +90,7 @@ func secretsRotate(args []string) int {
 	scopeSource := targetValueSource(*scope, resolvedScope)
 	*scope = resolvedScope
 	if *undo {
-		return secretsRotateUndo(fs.Args(), *app, *scope, appSource, scopeSource, *fromStdin || *dryRun || *waitForAck)
+		return secretsRotateUndo(fs.Args(), *app, *scope, appSource, scopeSource, *restart, *fromStdin || *dryRun || *waitForAck)
 	}
 
 	var pair secretsPair

@@ -139,6 +139,11 @@ postgres_changes:
 		t.Fatalf("review: (%d) %+v %s", code, reviewed, osStderr)
 	}
 	runID = reviewed.ID
+	wantResume := "gregale --non-interactive --json start --resume " + reviewed.ID + " --yes --check-path " + recoveryArgument(path)
+	code, recheck := invoke("--resume", reviewed.ID, "--check-path", path)
+	if code != 0 || recheck.Status != "review_required" || recheck.NextCommand != wantResume || accepted || checks != 0 {
+		t.Fatalf("review with a selected path: (%d) %+v %s", code, recheck, osStderr)
+	}
 	stderrFile, err := os.CreateTemp(t.TempDir(), "first-deploy-stderr")
 	if err != nil {
 		t.Fatal(err)
@@ -163,7 +168,6 @@ postgres_changes:
 	if err := json.NewDecoder(stderrFile).Decode(&interrupted); err != nil {
 		t.Fatalf("first deploy recovery: %v", err)
 	}
-	wantResume := "gregale --non-interactive --json start --resume " + reviewed.ID + " --yes --check-path " + recoveryArgument(path)
 	if interrupted.Recovery.NextCommand != wantResume || interrupted.Recovery.ResumeCommand != wantResume ||
 		interrupted.Recovery.DeploymentID != deploymentID {
 		t.Fatalf("incorrect first deploy recovery: %+v", interrupted.Recovery)
