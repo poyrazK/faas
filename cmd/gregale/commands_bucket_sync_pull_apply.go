@@ -630,6 +630,30 @@ func inspectBucketSyncPullStage(parent *os.Root, stage string) (os.FileInfo, err
 	return info, nil
 }
 
+func reclaimBucketSyncPullReplacements(ctx context.Context, root *os.Root, checkpointDir string, entries []bucketSyncEntry, receiptChecksums map[string]string) {
+	// An earlier download can need the space held by a later entry's
+	// replacement. Reclaim it before any restore workers take reservations.
+	// Workers still handle checkpoint and cleanup errors for individual entries.
+	for i, entry := range entries {
+		if ctx.Err() != nil {
+			return
+		}
+		if entry.Action != "would_download" {
+			continue
+		}
+		saved, err := loadBucketSyncEntryCheckpoint(bucketSyncEntryCheckpointPath(checkpointDir, i), entry)
+		if err != nil || saved.PullReplacement == "" ||
+			receiptChecksums != nil && !saved.matchesRestoreReceipt(receiptChecksums[entry.Path]) {
+			continue
+		}
+		parent, err := openBucketSyncPullDirectory(root, path.Dir(entry.Path), false)
+		if err == nil {
+			_ = removeBucketSyncPullReplacement(parent, saved.PullReplacement)
+			_ = parent.Close()
+		}
+	}
+}
+
 func removeBucketSyncPullReplacement(parent *os.Root, name string) error {
 	if name == "" {
 		return nil

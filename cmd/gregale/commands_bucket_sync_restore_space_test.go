@@ -22,6 +22,82 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
+func TestBucketSyncResumeReclaimsReplacementBeforeSpaceAdmission(t *testing.T) {
+	const first, later = "a.bin", "z.bin"
+	const etag, body = `"planned"`, "restored"
+	const floor = 1 << 20
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch filepath.Base(r.URL.Path) {
+		case "download-plan":
+			api.WriteProblem(w, api.NewProblem(http.StatusServiceUnavailable, "object_storage_unavailable", "", ""))
+		case "signed-url":
+			var request api.ObjectSignRequest
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Key != first || request.IfMatch != etag {
+				t.Errorf("unexpected download request %+v (%v)", request, err)
+				http.NotFound(w, r)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(api.ObjectSignedRequest{
+				URL: "http://" + r.Host + "/body", Method: http.MethodGet,
+				Headers: map[string]string{"If-Match": etag}, ExpiresAt: time.Now().Add(time.Minute),
+			})
+		case "body":
+			w.Header().Set("ETag", etag)
+			_, _ = io.WriteString(w, body)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	captureBucketSyncPullCLI(t, server.URL)
+	plan := bucketSyncPlan{
+		APIBase: server.URL, App: "demo", Bucket: uuid.NewString(), Directory: t.TempDir(), Direction: "pull",
+		Entries: []bucketSyncEntry{
+			{Key: first, Path: first, Action: "would_download", Remote: &bucketSyncRemoteObject{ETag: etag, SizeBytes: int64(len(body))}},
+			{Key: later, Path: later, Action: "would_download", Remote: &bucketSyncRemoteObject{ETag: etag, SizeBytes: api.MinMultipartPartBytes + 1}},
+		},
+	}
+	digest := strings.Repeat("a", 64)
+	checkpointDir, lock, err := openBucketSyncCheckpoint(digest, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	saved := bucketSyncEntryCheckpoint{
+		Result:          bucketSyncApplyResult{Key: later, Path: later, Action: "would_download", Status: "pending", Resumable: true},
+		PullStage:       bucketSyncPullStagePrefix + uuid.NewString(),
+		PullReplacement: bucketSyncPullReplacementPrefix + uuid.NewString(),
+		PullParts:       &bucketSyncPullParts{LayoutSHA256: strings.Repeat("b", 64), Completed: []byte{1, 1}},
+	}
+	const original = "damaged original"
+	if err := os.WriteFile(filepath.Join(plan.Directory, saved.PullStage), []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(plan.Directory, saved.PullReplacement), []byte("interrupted replacement"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeBucketSyncCheckpoint(bucketSyncEntryCheckpointPath(checkpointDir, 1), saved); err != nil {
+		t.Fatal(err)
+	}
+	options := bucketSyncApplyOptions{resume: true, parallel: 1, minFreeBytes: floor, spaceProbe: func(root *os.Root) (uint64, uint64, error) {
+		_, err := root.Lstat(saved.PullReplacement)
+		if os.IsNotExist(err) {
+			return 1, floor + uint64(len(body)), nil
+		}
+		return 1, floor, err
+	}}
+	report, err := applyBucketSync(t.Context(), api.NewClient(server.URL, "fixture"), plan, digest, options, nil)
+	if err != nil || len(report.Entries) != 2 || report.Entries[0].Status != "completed" || report.Entries[1].Status != "pending" {
+		t.Fatalf("resume did not reclaim space before the first download: %+v (%v)", report, err)
+	}
+	if content, err := os.ReadFile(filepath.Join(plan.Directory, saved.PullStage)); err != nil || string(content) != original {
+		t.Fatalf("resume changed the original stage: %q (%v)", content, err)
+	}
+}
+
 func TestBucketSyncRestoreSpaceBudgetKeepsFloor(t *testing.T) {
 	const gib = 1 << 30
 	root, err := os.OpenRoot(t.TempDir())

@@ -152,6 +152,7 @@ func TestBucketSyncPreflightChecksSharedCapacityAndVolumeLimits(t *testing.T) {
 		name           string
 		firstFree      uint64
 		secondFree     uint64
+		secondRecheck  uint64
 		firstReserve   uint64
 		firstUsed      uint64
 		secondReserve  uint64
@@ -165,6 +166,7 @@ func TestBucketSyncPreflightChecksSharedCapacityAndVolumeLimits(t *testing.T) {
 	}{
 		{name: "overcommitted pool", firstFree: 100 * gib, secondFree: 100 * gib, firstRequired: 60 * gib, secondRequired: 60 * gib, want: [2]string{"insufficient_space", "insufficient_space"}},
 		{name: "volume quota", firstFree: 45 * gib, secondFree: 100 * gib, firstRequired: 35 * gib, secondRequired: 35 * gib, want: [2]string{"insufficient_space", "ready"}},
+		{name: "volume loses space during the pool recheck", firstFree: 80 * gib, secondFree: 80 * gib, secondRecheck: 32 * gib, firstRequired: 30 * gib, secondRequired: 20 * gib, want: [2]string{"ready", "insufficient_space"}},
 		{name: "capacity within both limits", firstFree: 45 * gib, secondFree: 100 * gib, firstRequired: 20 * gib, secondRequired: 50 * gib, want: [2]string{"ready", "ready"}},
 		{name: "both volumes quota-limited", firstFree: 40 * gib, secondFree: 40 * gib, firstRequired: 20 * gib, secondRequired: 20 * gib, want: [2]string{"ready", "ready"}},
 		{name: "destination can use its own reserve", firstFree: 170 * gib, secondFree: 100 * gib, firstReserve: 90 * gib, firstUsed: 20 * gib, firstRequired: 80 * gib, secondRequired: 55 * gib, want: [2]string{"ready", "ready"}},
@@ -188,17 +190,21 @@ func TestBucketSyncPreflightChecksSharedCapacityAndVolumeLimits(t *testing.T) {
 				client.objects[file] = remote
 				plan.Entries = append(plan.Entries, bucketSyncEntry{Key: file, Path: file, Action: "would_download", Remote: &remote})
 			}
+			secondAvailable := tc.secondFree
 			probe := func(parent *os.Root) (bucketSyncFilesystemSample, error) {
 				if filepath.Base(parent.Name()) == "a" {
 					return bucketSyncFilesystemSample{device: 1, pool: 3, available: tc.firstFree, reserve: tc.firstReserve, used: tc.firstUsed, reserveUnknown: tc.reserveUnknown}, nil
 				}
-				return bucketSyncFilesystemSample{device: 2, pool: 3, available: tc.secondFree, reserve: tc.secondReserve, used: tc.secondUsed}, nil
+				return bucketSyncFilesystemSample{device: 2, pool: 3, available: secondAvailable, reserve: tc.secondReserve, used: tc.secondUsed}, nil
 			}
 			report, err := preflightBucketSync(t.Context(), client, plan, bucketSyncPreflightOptions{
 				spaceProbe: probe, minFreeBytes: 20 * gib,
 				poolProbe: func(_ context.Context, pool uint64) (uint64, error) {
 					if pool != 3 {
 						t.Fatalf("unexpected pool %d", pool)
+					}
+					if tc.secondRecheck != 0 {
+						secondAvailable = tc.secondRecheck
 					}
 					if tc.poolError {
 						return 0, errors.New("container capacity unavailable")
@@ -215,6 +221,9 @@ func TestBucketSyncPreflightChecksSharedCapacityAndVolumeLimits(t *testing.T) {
 			got := [2]string{report.Entries[0].Status, report.Entries[1].Status}
 			if got != tc.want || report.Ready != (tc.want == [2]string{"ready", "ready"}) {
 				t.Fatalf("expected %v, got %+v", tc.want, report)
+			}
+			if reported := report.Filesystems[1].AvailableBytes; reported == nil || *reported != secondAvailable {
+				t.Fatalf("unexpected reported space on the second volume: %+v", report.Filesystems[1])
 			}
 		})
 	}

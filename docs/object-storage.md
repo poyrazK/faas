@@ -292,8 +292,8 @@ Downloads without a verified layout restart from the beginning of the file.
 When every part is already staged and the planner is unavailable, apply
 compares the stage against a guarded whole-object read before publishing it.
 If the stage differs, apply keeps it until a verified replacement is ready.
-Replacing the stage requires space for a second copy. On resume, apply removes
-any interrupted replacement before measuring space for another download.
+Replacing the stage requires space for a second copy. Before an online resume
+starts downloads, apply removes interrupted replacements tracked by the run.
 Apply checks any advertised full-object SHA-256 against the downloaded bytes.
 Save a fresh plan to reconsider conflicts. Use `--max-staging-bytes` to limit
 the bytes reserved by active downloads. The `--stream-multipart` flag applies

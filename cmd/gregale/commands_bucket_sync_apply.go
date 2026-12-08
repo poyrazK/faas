@@ -258,6 +258,9 @@ func applyBucketSync(ctx context.Context, c bucketSyncApplyClient, plan bucketSy
 	progress.start()
 	outcome := "stopped"
 	defer func() { progress.finish(outcome) }()
+	if options.resume && !options.publishOnly && plan.Direction == "pull" && root != nil {
+		reclaimBucketSyncPullReplacements(ctx, root, dir, plan.Entries, options.receiptChecksums)
+	}
 	report := bucketSyncApplyReport{
 		App: plan.App, Bucket: plan.Bucket, Direction: plan.Direction, AsOf: plan.AsOf,
 		CandidateDirectory: options.candidateDirectory, Entries: make([]bucketSyncApplyResult, len(plan.Entries)),
