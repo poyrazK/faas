@@ -512,11 +512,12 @@ func IsSandboxBrowserControlPort(port int) bool {
 const SandboxBrowserLivePort = 9223
 
 // Browser action kinds (ADR-20261117065818 §1, ADR-20261128180713 §3,
-// ADR-20261202083459 §4, ADR-20261206083500 §4), as gregale-browser act takes
-// them.
+// ADR-20261202083459 §4, ADR-20261206083500 §4, ADR-20261206194509 §2), as
+// gregale-browser act takes them.
 var SandboxBrowserActionKinds = []string{"navigate", "click", "type", "press", "scroll", "back", "snapshot",
 	"select", "hover", "wait", "upload", "tab_open", "tab_switch", "tab_close", SandboxBrowserActionMCP,
-	SandboxBrowserActionNetwork, SandboxBrowserActionConsole, SandboxBrowserActionNetworkBody, SandboxBrowserActionHAR}
+	SandboxBrowserActionNetwork, SandboxBrowserActionConsole, SandboxBrowserActionNetworkBody, SandboxBrowserActionHAR,
+	SandboxBrowserActionStorageStateImport, SandboxBrowserActionStorageStateExport}
 
 // SandboxDesktopActionKinds are a desktop session's action kinds
 // (ADR-20261124075005 amendment 4): gregale_desktop's actions, each a
@@ -1170,6 +1171,9 @@ type SandboxActionRequest struct {
 	// Dialog answers the tab's open JavaScript dialog, or the first one the
 	// action opens (ADR-20261206152828 §3).
 	Dialog *SandboxBrowserDialogAnswer `json:"dialog,omitempty"`
+	// StorageState is a storage_state_import's or storage_state_export's
+	// workspace file (ADR-20261206194509 §2).
+	StorageState *SandboxBrowserStorageState `json:"storage_state,omitempty"`
 }
 
 // SandboxBrowserProfileRef names a browser profile and how a session holds

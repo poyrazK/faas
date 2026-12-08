@@ -52,7 +52,12 @@ type streamBridgeEntry struct {
 	unit *bridgeUnit
 	// control is the bridge unit's control connection (bridge_control.go);
 	// nil without FAAS_INSTANCE_BRIDGE_CONTROL. Guarded by the manager's mu.
-	control   *instancebridge.ControlClient
+	control *instancebridge.ControlClient
+	// gate reports that the bridge has a gate (bridge_gate.go, P1d slice
+	// 2), and watch is its running resume watcher. Guarded by the
+	// manager's mu.
+	gate      bool
+	watch     *resumeWatch
 	client    *http.Client
 	transport *http2.Transport
 	waitDone  chan struct{}
@@ -121,6 +126,11 @@ type streamBridgeManager struct {
 	// instance across its bridges (noteGuestTransport); forget drops it.
 	instanceGuestErrors map[string]int
 	log                 *slog.Logger
+	// Bridge gates (bridge_gate.go). quietGate reads vmmd's quiet pause
+	// state; resumeHeld, when set, resumes an instance whose bridge holds work.
+	// Guarded by mu.
+	quietGate  quietGateReader
+	resumeHeld func(instance string)
 
 	idleTimeout  time.Duration
 	reapInterval time.Duration

@@ -16,7 +16,7 @@ import (
 func TestSandboxSourceSnapshotsReuseOnlyAccountOwnedLiveContent(t *testing.T) {
 	pool := open(t)
 	ctx := t.Context()
-	raw, err := migrations.FS.ReadFile("20261207171212300_sandbox_workspace_source_index.sql")
+	raw, err := migrations.FS.ReadFile("20261208094833300_sandbox_workspace_source_index.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

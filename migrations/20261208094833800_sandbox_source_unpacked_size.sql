@@ -1,4 +1,4 @@
--- filename: 20261208014200000_sandbox_source_unpacked_size.sql
+-- filename: 20261208094833800_sandbox_source_unpacked_size.sql
 -- migration-compat: expand
 
 -- +goose Up

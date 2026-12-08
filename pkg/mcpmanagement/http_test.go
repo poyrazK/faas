@@ -426,7 +426,7 @@ func TestRemoteManagementOAuthAccountIsolation(t *testing.T) {
 				t.Fatal(err)
 			}
 			aliceNames := toolNamesOf(aliceCatalog.Tools)
-			if len(aliceNames) != 233 || !slices.Contains(aliceNames, "gregale_get_release_review") || !slices.Contains(aliceNames, "gregale_start_sandbox_job") {
+			if len(aliceNames) != 235 || !slices.Contains(aliceNames, "gregale_get_release_review") || !slices.Contains(aliceNames, "gregale_start_sandbox_job") {
 				t.Fatalf("alice tool count=%d names=%v", len(aliceNames), aliceNames)
 			}
 			bobCatalog, err := bobSession.ListTools(ctx, nil)

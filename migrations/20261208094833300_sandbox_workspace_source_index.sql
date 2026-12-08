@@ -1,4 +1,4 @@
--- filename: 20261207171212300_sandbox_workspace_source_index.sql
+-- filename: 20261208094833300_sandbox_workspace_source_index.sql
 -- migration-compat: expand
 -- +goose NO TRANSACTION
 

@@ -183,6 +183,9 @@ var cliTreeAliases = []cliTreeAlias{
 	// `sandbox` alone is the agent runs group (owner's call).
 	{"sandbox session", "sandbox-sessions"},
 	{"sandbox job", "sandbox-jobs"},
+	// ADR-20261206194509: logins in and out as Playwright storageState.
+	{"sandbox browser state import", "sandbox-browser load-state"},
+	{"sandbox browser state export", "sandbox-browser save-state"},
 	{"sandbox browser watch", "sandbox-browser live"},
 	{"sandbox browser captcha", "sandbox-browser captcha-channels"},
 	{"sandbox browser", "sandbox-browser"},

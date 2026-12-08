@@ -60,3 +60,17 @@ func TestSourceBuildRegistryScope(t *testing.T) {
 		t.Fatalf("no archive = %#v, want unrecorded", got)
 	}
 }
+
+// ADR-20261207190000: an inline Dockerfile's FROM lines join the scope, also
+// when the source holds no Dockerfile of its own.
+func TestSourceBuildRegistryScopeInline(t *testing.T) {
+	inline := &api.DockerfileBuildOptions{Inline: "ARG TAG=1\nFROM ghcr.io/acme/private:${TAG}\n"}
+	plain := writeScopeArchive(t, map[string]string{"main.go": "package main\n"})
+	if got, want := sourceBuildRegistryScope(EnqueueParams{AppID: "app", SourcePath: plain, DockerfileBuild: inline}), []string{"ghcr.io/acme/private"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("scope = %v, want %v", got, want)
+	}
+	withFile := writeScopeArchive(t, map[string]string{"Dockerfile": "FROM quay.io/acme/web\n"})
+	if got, want := sourceBuildRegistryScope(EnqueueParams{AppID: "app", SourcePath: withFile, DockerfileBuild: inline}), []string{"ghcr.io/acme/private", "quay.io/acme/web"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("scope = %v, want %v", got, want)
+	}
+}

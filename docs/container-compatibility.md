@@ -732,6 +732,33 @@ never stored in the image, its cache or Gregale's records; a build whose
 secret is not set fails with its name. Builds with secrets run on a fresh
 builder. At most 16 secrets per build (`DockerfileBuildSecretsMax`).
 
+### Inline Dockerfiles
+
+`build.dockerfile_inline` writes the Dockerfile in the Compose file instead of
+the source:
+
+```yaml
+services:
+  api:
+    build:
+      context: ./api
+      dockerfile_inline: |
+        FROM node:22-alpine
+        WORKDIR /app
+        COPY . .
+        RUN npm ci --omit=dev
+        CMD ["node", "server.js"]
+```
+
+The service builds with this Dockerfile and the context's files, as with
+`docker compose build`, even when the context holds a `package.json` or its
+own Dockerfile. Compose interpolates the text, so write `$$` for a `$` the
+Dockerfile itself reads (`RUN echo $$HOME`). Setting both `build.dockerfile`
+and `build.dockerfile_inline` is refused. The text gets the same checks as a
+Dockerfile in the source: a datastore base image or a `VOLUME` is refused,
+and private base images pull with the app's registry credential. Changing it
+rebuilds. At most 64 KiB (`DockerfileInlineMaxBytes`).
+
 ### SSH keys at build time
 
 `build.ssh` lets a Dockerfile clone private repositories over SSH:
@@ -906,7 +933,7 @@ The scan reports every other Compose key instead of dropping it silently:
 
 | Keys | Result |
 |---|---|
-| `build` (`context`, `dockerfile`, `args`, `target`, `secrets`, `ssh`), `command`, `cpus`, `depends_on`, `deploy` (`replicas`, `resources.limits.memory`, `resources.limits.cpus`), `entrypoint`, `expose`, `healthcheck`, `image`, `mem_limit`, `ports`, `profiles`, `scale`, `secrets` (`environment:` sources), `configs` (`file:` and `content:` sources), `stop_grace_period`, `stop_signal`, `user`, `working_dir`, `x-gregale-*` | Applied. |
+| `build` (`context`, `dockerfile`, `dockerfile_inline`, `args`, `target`, `secrets`, `ssh`), `command`, `cpus`, `depends_on`, `deploy` (`replicas`, `resources.limits.memory`, `resources.limits.cpus`), `entrypoint`, `expose`, `healthcheck`, `image`, `mem_limit`, `ports`, `profiles`, `scale`, `secrets` (`environment:` sources), `configs` (`file:` and `content:` sources), `stop_grace_period`, `stop_signal`, `user`, `working_dir`, `x-gregale-*` | Applied. |
 | `environment`, `env_file` | Names applied: the plan lists each one without a value under **Needs a value**. Plain `environment:` values are imported only with `x-gregale-env-import: true`, on a reviewed deploy; `env_file` values are never imported. See above. |
 | `container_name`, `init`, `stdin_open`, `tty`, `platform: linux/amd64`, `x-*` extensions | Ignored without a warning; they have no effect on a microVM service. |
 | `volumes`, `tmpfs` | Warning: no persistent volumes or bind mounts; each start gets a fresh filesystem. |
@@ -916,7 +943,7 @@ The scan reports every other Compose key instead of dropping it silently:
 | `cap_add`, `privileged`, `devices`, `security_opt`, `ulimits` and other kernel controls | Warning: each service runs in its own microVM. |
 | `dns`, `extra_hosts`, `hostname` and other guest networking keys | Warning: guest networking is managed by the platform. |
 | `labels`, `logging`, `pull_policy`, any other `platform` | Warning. |
-| `build.dockerfile_inline`, other `build.*` keys | Warning: the builder uses only `build.context`, `build.dockerfile`, `build.args`, `build.target`, `build.secrets` and `build.ssh`. |
+| Other `build.*` keys | Warning: the builder uses only `build.context`, `build.dockerfile`, `build.dockerfile_inline`, `build.args`, `build.target`, `build.secrets` and `build.ssh`. |
 | Any other service key | Warning: not supported. |
 
 Managed database and cache services (for example `postgres`) do not report

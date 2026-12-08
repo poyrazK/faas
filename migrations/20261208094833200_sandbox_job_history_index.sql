@@ -1,4 +1,4 @@
--- filename: 20261207171212200_sandbox_job_history_index.sql
+-- filename: 20261208094833200_sandbox_job_history_index.sql
 -- migration-compat: expand
 -- +goose NO TRANSACTION
 

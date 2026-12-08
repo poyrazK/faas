@@ -131,9 +131,11 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		// ADR-20261124075005 amendment 21: claimable sessions notify.
 		"20261207150631100_sandbox_session_claimable_notify.sql",
 
-		"20261207171212100_sandbox_jobs.sql",
-		"20261207171212400_sandbox_job_template_build.sql",
-		"20261208014200000_sandbox_source_unpacked_size.sql"} {
+		"20261208094833100_sandbox_jobs.sql",
+		"20261208094833400_sandbox_job_template_build.sql",
+		"20261208094833800_sandbox_source_unpacked_size.sql",
+		// ADR-20261206194509: storage state kinds (kind CHECK v6).
+		"20261208090000100_sandbox_browser_storage_state.sql", "20261208090000200_sandbox_browser_storage_state_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
