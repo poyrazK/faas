@@ -167,7 +167,8 @@ func TestDesktopBaseSessionStartsItsCommandsAfterAColdBoot(t *testing.T) {
 }
 
 // adr: 20261116182615 §3 — a task's command is one exec in the session; its
-// result keeps stdout only, at most the task's output cap.
+// result keeps stdout, at most the task's output cap, and the start of
+// stderr apart (ADR-20261124075005 amendment 24).
 func TestRunSandboxTaskKeepsStdoutWithinItsCap(t *testing.T) {
 	vmm := &browserGuestVMM{fakeVMM: &fakeVMM{}, stdout: `{"title":"Example"}`, stderr: "chromium noise"}
 	m := newTestManager(&fakeInputRunner{}, vmm)
@@ -177,7 +178,7 @@ func TestRunSandboxTaskKeepsStdoutWithinItsCap(t *testing.T) {
 	t.Cleanup(func() { _ = m.Destroy(context.Background(), "sbx-task") })
 	argv := []string{"gregale-browser", "fetch", "--", "https://example.com/"}
 	res, err := m.RunSandboxTask(t.Context(), "sbx-task", "sbx-sbx-task", argv, time.Minute, 1024)
-	if err != nil || res.ExitCode != 0 || string(res.Output) != `{"title":"Example"}` || res.Truncated {
+	if err != nil || res.ExitCode != 0 || string(res.Output) != `{"title":"Example"}` || res.Truncated || string(res.Stderr) != "chromium noise" {
 		t.Fatalf("task = %+v, %v", res, err)
 	}
 	ops := vmm.ops()
