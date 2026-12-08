@@ -85,7 +85,7 @@ func TestSweepEnvironmentBackupAlertsContinuesAfterSettledFailure(t *testing.T) 
 }
 
 type recoveryAlertIsolationStore struct {
-	state.Store
+	state.Store // teststorecheck:allow exposes the optional backup alert, email, and webhook interfaces the worker type-asserts
 	state.ProjectEnvironmentBackupAlertStore
 	environmentStarted, mailClaimed, webhookRelayed chan struct{}
 	mailClaimOnce                                   sync.Once

@@ -12,7 +12,7 @@ import (
 )
 
 type promotionCaptureRelayTestStore struct {
-	state.Store
+	state.Store // teststorecheck:allow exposes the optional release reader and promotion capture store the worker type-asserts
 	state.ProjectReleaseSetReader
 	state.ProjectPostgresPromotionCaptureStore
 	comparing chan struct{}
