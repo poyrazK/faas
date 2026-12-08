@@ -27,6 +27,7 @@ func cmdFlagsNotifications(args []string) int {
 	if err != nil {
 		return 1
 	}
+	defaultLinkedProject(project)
 	if *project == "" || len(positionals) != 0 || (verb == "set" && len(channels) == 0) {
 		needs := "--project"
 		if verb == "set" {
