@@ -30,16 +30,16 @@ func TestSandboxDoctorInspectsPolicyAndOnlyProbesAvailableGuests(t *testing.T) {
 		expiry                      time.Time
 		deny                        []string
 		logUnavailable              bool
-		result                      api.SandboxExecResult
+		result                      api.SandboxForegroundExecResult
 		wantStatus                  string
 		wantHTTP                    int
 		wantExec, wantReady         bool
 	}{
 		{name: "passive", state: "ready", mode: "web", wantReady: true},
 		{name: "unauthenticated HTTPS succeeds", state: "ready", mode: "web", provider: "anthropic", wantExec: true, wantReady: true,
-			result: api.SandboxExecResult{Stdout: `{"status":"reachable","http_status":401}`, Stderr: "secret-from-guest-output"}, wantStatus: "reachable", wantHTTP: 401},
+			result: api.SandboxForegroundExecResult{Stdout: `{"status":"reachable","http_status":401}`, Stderr: "secret-from-guest-output"}, wantStatus: "reachable", wantHTTP: 401},
 		{name: "ready frozen guest", state: "frozen", mode: "web", provider: "anthropic", wantExec: true, wantReady: true,
-			result: api.SandboxExecResult{Stdout: `{"status":"reachable","http_status":200}`}, wantStatus: "reachable", wantHTTP: 200},
+			result: api.SandboxForegroundExecResult{Stdout: `{"status":"reachable","http_status":200}`}, wantStatus: "reachable", wantHTTP: 200},
 		{name: "registry policy", state: "ready", mode: "registries", provider: "anthropic", wantStatus: "policy_denied"},
 		{name: "explicit web denial", state: "ready", mode: "web", provider: "anthropic", deny: []string{"anthropic.com"}, wantStatus: "policy_denied"},
 		{name: "policy fallback", state: "ready", mode: "web", provider: "anthropic", deny: []string{"anthropic.com"}, logUnavailable: true, wantStatus: "policy_denied"},
@@ -47,13 +47,13 @@ func TestSandboxDoctorInspectsPolicyAndOnlyProbesAvailableGuests(t *testing.T) {
 		{name: "expired", state: "expired", mode: "web", provider: "anthropic", expiry: now.Add(-time.Minute), wantStatus: "not_tested"},
 		{name: "expired before state refresh", state: "ready", mode: "web", provider: "anthropic", expiry: now.Add(-time.Minute), wantStatus: "not_tested"},
 		{name: "DNS", state: "ready", mode: "web", provider: "anthropic", wantExec: true,
-			result: api.SandboxExecResult{Stdout: `{"status":"dns_error"}`}, wantStatus: "dns_error"},
+			result: api.SandboxForegroundExecResult{Stdout: `{"status":"dns_error"}`}, wantStatus: "dns_error"},
 		{name: "TLS", state: "ready", mode: "web", provider: "anthropic", wantExec: true,
-			result: api.SandboxExecResult{Stdout: `{"status":"tls_error"}`}, wantStatus: "tls_error"},
+			result: api.SandboxForegroundExecResult{Stdout: `{"status":"tls_error"}`}, wantStatus: "tls_error"},
 		{name: "timeout", state: "ready", mode: "web", provider: "anthropic", wantExec: true,
-			result: api.SandboxExecResult{TimedOut: true, ExitCode: 137}, wantStatus: "timeout"},
+			result: api.SandboxForegroundExecResult{TimedOut: true, ExitCode: 137}, wantStatus: "timeout"},
 		{name: "untrusted result", state: "ready", mode: "web", provider: "anthropic", wantExec: true,
-			result: api.SandboxExecResult{Stdout: `{"status":"secret-from-guest-output","http_status":401}`}, wantStatus: "not_tested"},
+			result: api.SandboxForegroundExecResult{Stdout: `{"status":"secret-from-guest-output","http_status":401}`}, wantStatus: "not_tested"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls atomic.Int32

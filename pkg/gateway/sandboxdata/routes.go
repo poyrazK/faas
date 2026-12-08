@@ -34,7 +34,7 @@ type execBody struct {
 }
 
 // ExecResponse is the JSON result of a foreground sandbox command.
-type ExecResponse = api.SandboxExecResult
+type ExecResponse = api.SandboxForegroundExecResult
 
 func (h *Handler) exec(w http.ResponseWriter, r *http.Request) {
 	c, ok := h.claims(w, r)

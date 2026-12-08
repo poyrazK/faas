@@ -96,7 +96,7 @@ func inspectAnthropic(ctx context.Context, client *api.Client, sb api.Sandbox, s
 }
 
 func interpretAnthropicResult(p Probe, raw json.RawMessage) Probe {
-	var exec api.SandboxExecResult
+	var exec api.SandboxForegroundExecResult
 	var received struct {
 		Status     string `json:"status"`
 		HTTPStatus int    `json:"http_status"`

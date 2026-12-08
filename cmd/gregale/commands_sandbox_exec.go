@@ -57,7 +57,7 @@ func cmdSandboxSessionExec(args []string) int {
 	if req.Background {
 		return runBackgroundSandboxCommand(ctx, session, req)
 	}
-	var result api.SandboxExecResult
+	var result api.SandboxForegroundExecResult
 	if err := session.call(ctx, http.MethodPost, "/exec", nil, req, &result); err != nil {
 		return printErr("Could not run the sandbox command", err)
 	}
@@ -157,11 +157,11 @@ func runBackgroundSandboxCommand(ctx context.Context, session *sandboxSessionCon
 	return jsonOut(err)
 }
 
-func renderSandboxExecResult(id string, result api.SandboxExecResult) int {
+func renderSandboxExecResult(id string, result api.SandboxForegroundExecResult) int {
 	if jsonOutput {
 		view := struct {
 			SandboxID string `json:"sandbox_id"`
-			api.SandboxExecResult
+			api.SandboxForegroundExecResult
 		}{id, result}
 		if code := jsonOut(writeJSON(view)); code != 0 {
 			return code

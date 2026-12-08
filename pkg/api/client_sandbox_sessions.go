@@ -45,8 +45,8 @@ func (c *Client) CloseSandboxPort(ctx context.Context, id string, port int) erro
 	return c.do(ctx, http.MethodDelete, "/v1/sandboxes/"+url.PathEscape(id)+"/ports/"+strconv.Itoa(port), nil, nil)
 }
 
-// SandboxExecResult answers a foreground sandbox command.
-type SandboxExecResult struct {
+// SandboxForegroundExecResult answers a foreground sandbox command.
+type SandboxForegroundExecResult struct {
 	Stdout          string  `json:"stdout"`
 	Stderr          string  `json:"stderr"`
 	ExitCode        int     `json:"exit_code"`

@@ -135,7 +135,9 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261208094833400_sandbox_job_template_build.sql",
 		"20261208094833800_sandbox_source_unpacked_size.sql",
 		// ADR-20261206194509: storage state kinds (kind CHECK v6).
-		"20261208090000100_sandbox_browser_storage_state.sql", "20261208090000200_sandbox_browser_storage_state_validate.sql"} {
+		"20261208090000100_sandbox_browser_storage_state.sql", "20261208090000200_sandbox_browser_storage_state_validate.sql",
+		// ADR-20261207200000: gregale_sandbox exec kinds (kind CHECK v7).
+		"20261208091358100_sandbox_exec_actions.sql", "20261208091358200_sandbox_exec_actions_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

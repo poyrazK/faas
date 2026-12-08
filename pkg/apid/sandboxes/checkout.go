@@ -176,7 +176,8 @@ func (h *Handler) checkoutArchive(ctx context.Context, acct state.Account, sb ag
 		}
 		var remote *api.APIError
 		if errors.As(err, &remote) && (attemptKey == "" ||
-			remote.Problem.Status < 500 && remote.Problem.Code != api.CodeSandboxEntryExists) {
+			remote.Problem.Status < 500 && remote.Problem.Code != api.CodeSandboxPathExists &&
+				remote.Problem.Code != api.CodeSandboxDirectoryNotEmpty) {
 			return out, &remote.Problem
 		}
 		if attemptKey != "" {

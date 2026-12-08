@@ -462,7 +462,7 @@ func TestSandboxDoctorToolsKeepInspectionAndProbeSeparate(t *testing.T) {
 	}
 
 	f.execAnswer = func(_ map[string]any) (int, any) {
-		return http.StatusOK, api.SandboxExecResult{Stdout: `{"status":"reachable","http_status":401}`}
+		return http.StatusOK, api.SandboxForegroundExecResult{Stdout: `{"status":"reachable","http_status":401}`}
 	}
 	cs, ctx = connectSandboxClient(t, f, Options{AllowWrites: true, Toolsets: []string{ToolsetSandbox}}, nil)
 	args["provider"] = "anthropic"

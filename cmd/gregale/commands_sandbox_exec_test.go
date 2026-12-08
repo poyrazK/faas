@@ -59,10 +59,10 @@ func TestSandboxSessionExecCLI(t *testing.T) {
 		name string
 		json bool
 		want int
-		out  api.SandboxExecResult
+		out  api.SandboxForegroundExecResult
 	}{
-		{name: "foreground exit", want: 7, out: api.SandboxExecResult{Stdout: "test summary\n", Stderr: "test error\n", ExitCode: 7}},
-		{name: "timeout JSON", json: true, want: 124, out: api.SandboxExecResult{Stdout: "partial\n", TimedOut: true, ExitCode: 143, Signal: 15, OutputTruncated: true}},
+		{name: "foreground exit", want: 7, out: api.SandboxForegroundExecResult{Stdout: "test summary\n", Stderr: "test error\n", ExitCode: 7}},
+		{name: "timeout JSON", json: true, want: 124, out: api.SandboxForegroundExecResult{Stdout: "partial\n", TimedOut: true, ExitCode: 143, Signal: 15, OutputTruncated: true}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			stdout, stderr := commandSandboxCLI(t, func(w http.ResponseWriter, r *http.Request) {
@@ -97,9 +97,9 @@ func TestSandboxSessionExecCLI(t *testing.T) {
 			if tt.json {
 				var result struct {
 					SandboxID string `json:"sandbox_id"`
-					api.SandboxExecResult
+					api.SandboxForegroundExecResult
 				}
-				if err := json.Unmarshal(stdout.Bytes(), &result); err != nil || result.SandboxID != commandSandboxID || result.SandboxExecResult != tt.out {
+				if err := json.Unmarshal(stdout.Bytes(), &result); err != nil || result.SandboxID != commandSandboxID || result.SandboxForegroundExecResult != tt.out {
 					t.Fatalf("result = %+v, %v", result, err)
 				}
 			} else if stdout.String() != tt.out.Stdout || stderr.String() != tt.out.Stderr {

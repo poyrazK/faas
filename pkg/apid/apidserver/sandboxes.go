@@ -155,6 +155,10 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		if h.DesktopBase {
 			s.agentAPI.DesktopOpen = h.AdmitDesktopSession
 		}
+		// ADR-20261207200000: gregale_sandbox, once its switch is on.
+		if strings.TrimSpace(getenv("FAAS_AGENT_SANDBOX_TOOL")) == "1" {
+			s.agentAPI.ExecOpen = h.AdmitExecSession
+		}
 	}
 	return nil
 }
