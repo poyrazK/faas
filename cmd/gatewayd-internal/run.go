@@ -4203,8 +4203,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 	// ADR-20261027090013: sandbox session commands and files run in the
 	// session's VM, so they are compute-owned like attach.
-	if sandbox := newSandboxDataHandler(deps, deps.sandboxTokens, log); sandbox != nil {
-		apidHandler = sandboxDataCarveOut{sandbox: sandbox, next: apidHandler}
+	sandboxData := newSandboxDataHandler(deps, deps.sandboxTokens, log)
+	if sandboxData != nil {
+		apidHandler = sandboxDataCarveOut{sandbox: sandboxData, next: apidHandler}
 	}
 	if preview := newSandboxPreviewHandler(deps, log); preview != nil {
 		apidHandler = sandboxPreviewCarveOut{preview: preview, next: apidHandler}
@@ -4445,6 +4446,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	} else {
 		controlMux = gateway.ControlMux(handler.Metrics(), readyProbe.ReadyFunc(), deps.drain)
 	}
+	mountSandboxArchiveControl(controlMux, sandboxData)
 	// Test and operator cache reset for direct database repairs. The control
 	// listener is loopback-only; ordinary mutations still invalidate through
 	// the edge_rule_changed notification.
@@ -5126,6 +5128,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			apps = appsControl
 		}
 		privateMux := newPrivateControlMux(apps, http.HandlerFunc(responseChecker.Capabilities), realtimeControlProxy)
+		mountSandboxArchiveControl(privateMux, sandboxData)
 		privateListener, err := gateway.ListenControl(addr)
 		if err != nil {
 			return fmt.Errorf("gatewayd: private control listen %s: %w", addr, err)

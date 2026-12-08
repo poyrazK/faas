@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -36,18 +37,28 @@ func (s *server) WithGatewaydControlFromRegistry(on bool) *server {
 // and response checks forward to the target instance's own node, and the
 // streaming-cap rules are the same everywhere. "" means unavailable.
 func (s *server) gatewayControlURL(ctx context.Context) string {
+	if urls := s.gatewayControlURLs(ctx); len(urls) > 0 {
+		return urls[0]
+	}
+	return ""
+}
+
+func (s *server) gatewayControlURLs(ctx context.Context) []string {
 	if !s.gatewaydControlFromRegistry {
-		return s.gatewaydControlURL
+		if s.gatewaydControlURL == "" {
+			return nil
+		}
+		return []string{s.gatewaydControlURL}
 	}
 	if s.store == nil {
-		return ""
+		return nil
 	}
 	nodes, err := s.store.ListComputeNodes(ctx, false)
 	if err != nil {
 		if s.log != nil {
 			s.log.Warn("gateway control: list compute nodes", "err", err)
 		}
-		return ""
+		return nil
 	}
 	target := daemonMetricsTarget(api.GatewaydPrivateControlPort)
 	var hosts []string
@@ -56,15 +67,16 @@ func (s *server) gatewayControlURL(ctx context.Context) string {
 			continue
 		}
 		if hostPort, ok := target(*node.GatewayTargetURL); ok {
-			hosts = append(hosts, hostPort)
+			hosts = append(hosts, "http://"+hostPort)
 		}
 	}
 	if len(hosts) == 0 {
-		return ""
+		return nil
 	}
 	sort.Strings(hosts)
-	next := s.gatewayControlNext.Add(1) - 1
-	return "http://" + hosts[next%uint64(len(hosts))]
+	hosts = slices.Compact(hosts)
+	next := (s.gatewayControlNext.Add(1) - 1) % uint64(len(hosts))
+	return append(slices.Clone(hosts[next:]), hosts[:next]...)
 }
 
 type cacheInspectionRoster struct {

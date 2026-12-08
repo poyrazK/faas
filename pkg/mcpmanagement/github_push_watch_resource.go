@@ -17,7 +17,7 @@ var githubPushWatchHTML string
 
 func registerGitHubPushWatchResource(s *mcp.Server, publicAPIBase string) {
 	host := previewrepro.DashboardHost(publicAPIBase)
-	view := withRebuildPromotion(strings.Replace(githubPushWatchHTML, "__GREGALE_DASHBOARD_HOST__", html.EscapeString(host), 1))
+	view := withReleaseWatchScripts(strings.Replace(githubPushWatchHTML, "__GREGALE_DASHBOARD_HOST__", html.EscapeString(host), 1))
 	s.AddResource(&mcp.Resource{
 		URI: githubPushWatchURI, Name: "github-push-watch", Title: "Gregale production release", MIMEType: mcpAppMIMEType,
 	}, func(_ context.Context, _ *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {

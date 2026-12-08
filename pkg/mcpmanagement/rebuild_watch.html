@@ -93,6 +93,7 @@
 </main>
 <script>
 /* GREGALE_REBUILD_PROMOTION */
+/* GREGALE_RELEASE_WATCH_RETRY */
 (() => {
   "use strict";
   const protocolVersion = "2026-01-26";
@@ -116,6 +117,7 @@
   let connected = false;
   let refreshing = false;
   let refreshAllowed = true;
+  let retryDelay = 0;
   let capabilities = {};
   let timer;
   let resize;
@@ -161,6 +163,17 @@
   }
 
   function receive(result) {
+    const retry = releaseWatchRetryDelay(result);
+    if (retry !== null && (selected || previewRelease || previewContinuation)) {
+      if (refreshAllowed) {
+        retryDelay = retry;
+        notice(refreshDelay() !== null ? "Release status temporarily unavailable. Retrying the selected release…" :
+          "Release status temporarily unavailable. Refresh to try again.");
+        schedule();
+      }
+      return;
+    }
+    retryDelay = 0;
     const next = getValue(result);
     if (previewRelease || (!selected && !choosing && next?.preview)) {
       if (previewLookup && (!samePreviewSource(next, previewLookup) ||
@@ -837,7 +850,7 @@
     clearTimeout(timer);
     const delay = refreshDelay();
     if (connected && refreshAllowed && delay !== null &&
-        !refreshing && !document.hidden && capabilities.serverTools) timer = setTimeout(refresh, delay);
+        !refreshing && !document.hidden && capabilities.serverTools) timer = setTimeout(refresh, Math.max(delay, retryDelay));
   }
 
   async function refresh() {

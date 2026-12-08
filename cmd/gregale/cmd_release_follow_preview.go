@@ -121,7 +121,7 @@ func followGitPreview(q api.PreviewReleaseSelector, logs bool, cursor api.Previe
 						if !p.MatchesBuildLogCursor(cursor) {
 							return printErr("Could not confirm the build log page", deploymentrebuild.ErrIdentity)
 						}
-						if page.Status == api.PreviewBuildLogsUnavailable && result.BuildLogsStatus != page.Status && !jsonOutput {
+						if page.Status == api.PreviewBuildLogsUnavailable && result.BuildLogsStatus != page.Status && !once && !p.Terminal() && !jsonOutput {
 							PrintProgress(os.Stderr, "Build logs are unavailable for the selected build.")
 						}
 						if !emitPreviewBuildLogPage(&result.Resume, page) {
@@ -142,11 +142,24 @@ func followGitPreview(q api.PreviewReleaseSelector, logs bool, cursor api.Previe
 			}
 			if once || current.Status == api.PreviewReleaseChoose || current.Status == api.PreviewReleaseNotFound ||
 				current.Preview != nil && current.Preview.Terminal() {
-				result.WatchStatus = "complete"
-				if once {
+				logsUnavailable := logs && current.Preview != nil &&
+					(result.BuildLogsStatus == api.PreviewBuildLogsUnavailable ||
+						current.Preview.Terminal() && result.BuildLogsStatus == "")
+				switch {
+				case logsUnavailable:
+					result.BuildLogsStatus, result.WatchStatus = api.PreviewBuildLogsUnavailable, "logs_unavailable"
+					if !jsonOutput {
+						PrintProgress(os.Stderr, "Build logs are unavailable for the selected build. Resume with %s", previewFollowCommand(result.Resume, logs))
+					}
+				case once:
 					result.WatchStatus = "snapshot"
+				default:
+					result.WatchStatus = "complete"
 				}
 				if jsonOutput && writePreviewFollowSummary(result, logs) != 0 {
+					return 1
+				}
+				if logsUnavailable {
 					return 1
 				}
 				if once || current.Preview != nil && current.Preview.Succeeded() {

@@ -5,7 +5,8 @@ import { runInNewContext } from "node:vm";
 
 const resource = name => fs.readFileSync(new URL("../../pkg/mcpmanagement/" + name, import.meta.url), "utf8");
 const script = resource("rebuild_watch.html").split("<script>")[1].split("</script>")[0]
-  .replace("/* GREGALE_REBUILD_PROMOTION */", resource("rebuild_promotion.js"));
+  .replace("/* GREGALE_REBUILD_PROMOTION */", resource("rebuild_promotion.js"))
+  .replace("/* GREGALE_RELEASE_WATCH_RETRY */", resource("release_watch_retry.js"));
 const elements = new Map();
 function node(id) {
   if (!elements.has(id)) {
@@ -202,6 +203,17 @@ assert.equal(node("release").href, headURL);
 assert.equal(node("preview-log-lines").textContent, "Exact build output");
 assert.match(node("message").textContent, /Retrying the selected release/);
 
+const unavailablePreview = runTimer(4000);
+const unavailablePreviewCall = messages.at(-1);
+assert.deepEqual({...unavailablePreviewCall.params.arguments}, nextPage("1").arguments);
+receive({id: unavailablePreviewCall.id, result: {isError: true, structuredContent: {status: 503, code: "capacity_unavailable"}}});
+await unavailablePreview;
+assert.equal(node("phase").textContent, "building");
+assert.equal(node("release").href, headURL);
+assert.equal(node("release").hidden, false);
+assert.equal(node("preview-log-lines").textContent, "Exact build output");
+assert.match(node("message").textContent, /temporarily unavailable/);
+
 const resumedPreview = runTimer(4000);
 const resumedPreviewCall = messages.at(-1);
 assert.deepEqual({...resumedPreviewCall.params.arguments}, nextPage("1").arguments);
@@ -243,4 +255,4 @@ assert.equal(node("release").hidden, true);
 assert.match(node("message").textContent, /read cancelled/);
 assert.equal(timers.size, 0);
 
-console.log("Release card preserved exact preview and rebuild selections across host timeouts.");
+console.log("Release card preserved exact preview and rebuild selections across host timeouts and retryable API errors.");

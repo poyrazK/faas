@@ -23,9 +23,12 @@ var openWorldTools = map[string]bool{
 	"gregale_test_tool":                 true,
 	// Sandbox commands and code can reach the web (network web), and a
 	// port serves the session to anyone it is shared with.
-	"gregale_run_sandbox_command": true,
-	"gregale_run_sandbox_code":    true,
-	"gregale_expose_sandbox_port": true,
+	"gregale_rerun_sandbox_job":      true,
+	"gregale_start_sandbox_job":      true,
+	"gregale_run_sandbox_command":    true,
+	"gregale_probe_sandbox_provider": true,
+	"gregale_run_sandbox_code":       true,
+	"gregale_expose_sandbox_port":    true,
 	// A desktop opens URLs and runs browsers on the web.
 	"gregale_act_sandbox_desktop": true,
 }

@@ -5,7 +5,8 @@ import { runInNewContext } from "node:vm";
 
 const resource = name => fs.readFileSync(new URL("../../pkg/mcpmanagement/" + name, import.meta.url), "utf8");
 const script = resource("github_push_watch.html").split("<script>")[1].split("</script>")[0]
-  .replace("/* GREGALE_REBUILD_PROMOTION */", resource("rebuild_promotion.js"));
+  .replace("/* GREGALE_REBUILD_PROMOTION */", resource("rebuild_promotion.js"))
+  .replace("/* GREGALE_RELEASE_WATCH_RETRY */", resource("release_watch_retry.js"));
 
 function element() {
   const selectors = new Map();
@@ -147,6 +148,33 @@ await resumedRefresh;
 assert.equal(timeout.node("phase").textContent, "Release verified");
 assert.equal(timeout.node("notice").hidden, true);
 
+const busy = await attachCard(true);
+busy.result(checking);
+const unavailableRefresh = busy.runTimer(4000);
+const unavailableCall = busy.messages.at(-1);
+assert.deepEqual({...unavailableCall.params.arguments}, checkingArgs);
+const unavailableRead = {isError: true, structuredContent: {status: 503, code: "capacity_unavailable"}};
+busy.receive({method: "ui/notifications/tool-result", params: unavailableRead});
+busy.receive({id: unavailableCall.id, result: unavailableRead});
+await unavailableRefresh;
+assert.equal(busy.node("phase").textContent, "Checking readiness");
+assert.equal(busy.node("open-release").hidden, false);
+assert.match(busy.node("notice").textContent, /Retrying the selected release/);
+const rateLimitedRefresh = busy.runTimer(4000);
+const rateLimitedCall = busy.messages.at(-1);
+assert.deepEqual({...rateLimitedCall.params.arguments}, checkingArgs);
+busy.receive({id: rateLimitedCall.id, result: {isError: true, content: [{type: "text",
+  text: JSON.stringify({status: 429, code: "api_rate_limited", retry_after_seconds: 7})}]}});
+await rateLimitedRefresh;
+assert.throws(() => busy.runTimer(4000), /Expected a 4000ms timer/);
+const capacityRecovered = busy.runTimer(7000);
+const capacityRecoveredCall = busy.messages.at(-1);
+assert.deepEqual({...capacityRecoveredCall.params.arguments}, checkingArgs);
+busy.receive({id: capacityRecoveredCall.id, result: {structuredContent: exact}});
+await capacityRecovered;
+assert.equal(busy.node("phase").textContent, "Release verified");
+assert.equal(busy.node("notice").hidden, true);
+
 const choiceTimeout = await attachCard(true);
 choiceTimeout.result(ambiguous);
 const timedOutChoice = choiceTimeout.choices()[1].handlers.click();
@@ -160,4 +188,4 @@ choiceTimeout.receive({id: resumedChoiceCall.id, result: {structuredContent: exa
 await resumedChoice;
 assert.equal(choiceTimeout.node("open-release").href, "https://gregale.dev/dashboard/releases/" + second);
 
-console.log("Production release card offered exact deployment choices and preserved the selected run during timeout recovery.");
+console.log("Production release card preserved the selected run during timeouts and retryable API errors.");

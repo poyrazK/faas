@@ -895,13 +895,38 @@ A typical loop:
 
 1. `gregale_create_sandbox` starts a session and waits up to 20 seconds for it
    to be ready.
+   To import source from a connected GitHub repository, give `checkout` with
+   `repository` (`owner/name`) and optionally `ref` and `installation_id`.
+   The receipt includes the resolved commit and `checkout.workdir`. The workspace
+   receives editable source files without Git object history. If the sandbox
+   is still starting or the import fails, use `gregale_checkout_sandbox_repo`
+   with the returned sandbox ID and checkout arguments. Pass the returned
+   `checkout_idempotency_key` as `idempotency_key` to recover the original
+   checkout. For a CLI checkout, pass `--idempotency-key KEY` and reuse that
+   key when retrying the same checkout.
 2. `gregale_run_sandbox_command` runs a shell line or an argv. A foreground
    command answers with its exit code, stdout and stderr and runs for at most
    60 seconds. Start dev servers and longer work with `background: true`,
-   then read the output in pages with `gregale_get_sandbox_command`.
+   then read the output in pages with `gregale_get_sandbox_command`. The CLI
+   uses the same handles. Run `gregale sandbox session exec ID --background -- PROGRAM`
+   and read the output with `gregale sandbox session logs ID HANDLE --follow`.
+   Use the checkout receipt's `workdir` in MCP or `--workdir` in the CLI.
+   If a session or agent fails to start, `gregale_sandbox_doctor` reads the
+   session state, expiry, effective egress policy, and recent denied domains.
+   With writes enabled, `gregale_probe_sandbox_provider` with
+   `provider: "anthropic"` checks HTTPS from the guest when the session and
+   policy allow it. An HTTP 401
+   shows that Anthropic is reachable. Check Claude sign-in separately.
 3. `gregale_write_sandbox_file`, `gregale_read_sandbox_file`,
    `gregale_list_sandbox_files` and `gregale_remove_sandbox_file` work on the
    workspace (up to 256 KiB per write and 64 KiB per read through MCP).
+   For a directory of results, `gregale_create_sandbox_archive_link` returns
+   a private download URL, its expiry, byte count, and SHA-256. The snapshot
+   uses the account's workspace snapshot quota and retention policy.
+   The CLI can upload a local directory with `gregale sandbox session import`
+   and download a directory with `gregale sandbox session export --directory`.
+   Directory transfers create new paths and preserve executable bits on
+   regular files. They reject symbolic links and special entries.
 4. `gregale_expose_sandbox_port` gives a server a preview URL. A private URL
    needs the returned preview token. A public URL answers anyone, so the
    client asks you to confirm first; a client that cannot ask gets a private
@@ -909,6 +934,203 @@ A typical loop:
 5. `gregale_close_sandbox` discards the session. A persistent session
    (`kind: persistent`) can instead be paused with its memory kept,
    resumed later, or forked into copies.
+
+For a single command with retained results, `gregale_start_sandbox_job` accepts a
+connected GitHub repository or a workspace `snapshot_id`, an argv, an optional
+result directory relative to the source, and an idempotency key. Set `template`
+to boot the latest ready build of an account-owned template. The receipt records
+`template` and `template_build_id`. Set `network.mode` to `none`, `registries`
+(default), or `web` where web egress is enabled. The optional `network.allow` and
+`network.deny` lists narrow web egress within the account policy. Each domain
+rule covers that domain and its subdomains. Account deny rules still apply.
+The job receipt records the effective `network` at admission. The CLI accepts
+`--network` and repeatable `--allow-domain` and `--deny-domain` flags.
+
+`gregale_check_sandbox_job` checks a proposed job using the same account scopes as
+submission. Pass its repository or snapshot ID, command, and any template,
+network, secret references, or timeout you intend to use. The result shows
+source eligibility, the ready template build, effective egress policy, eligible
+secret references, and the requested and maximum command timeout. It checks
+repository installation access. Checkout and guest connectivity are evaluated
+when the job runs. A new submission with an explicit allow rule fully covered by
+a deny rule returns `sandbox_job_domain_denied`.
+
+In the CLI, add `--check` to `gregale sandbox job run`. For `--source`, the CLI
+measures the compressed and unpacked source locally. It sends both sizes and the
+archive checksum so the server can check the writable disk limit and remaining
+snapshot quota, including whether it can reuse an existing receipt. Submission
+uploads the source when needed and evaluates the current policy again. Use `--json` for
+structured results in CI.
+
+Save a job definition as `sandbox-job.json` to reuse its settings in CI.
+Run `gregale sandbox job run --file sandbox-job.json --check` to check it, then
+`gregale sandbox job run --file sandbox-job.json` to submit it.
+
+```json
+{
+  "version": 1,
+  "source": ".",
+  "template": "project-test",
+  "command": ["./scripts/integration-test"],
+  "network": {"mode": "web", "allow": ["api.anthropic.com"]},
+  "secrets": [{"env": "ANTHROPIC_API_KEY", "reference": "demo/test/ANTHROPIC_API_KEY"}],
+  "timeout_seconds": 120,
+  "artifact": "test-results"
+}
+```
+
+Choose exactly one of `source`, `repository`, or `snapshot_id`. A relative
+`source` is resolved from the job file's directory. `artifact` is relative to
+the sandbox workspace's source directory. For repository and snapshot jobs,
+the fields other than `version` are the same fields used by the MCP job tools.
+Set `--check`, `--detach`, `--out`, and `--key` per invocation. The command
+and other job settings come from the file. Definitions must be a single JSON
+object of up to 64 KiB. Unknown and duplicate fields are rejected.
+
+When sandbox job secrets are enabled, pass `secrets` as an array of
+`{"env":"PROVIDER_TOKEN","reference":"demo/test/PROVIDER_TOKEN"}` entries.
+Provision the sandbox-only credential in an existing non-production project
+environment using `gregale sandbox job secret set demo/test/PROVIDER_TOKEN --from-stdin`.
+The CLI job flag is `--secret PROVIDER_TOKEN=demo/test/PROVIDER_TOKEN`.
+Use an account-wide key with `secrets:write` to provision, rotate, or revoke.
+Starting or rerunning a job with bindings and reading its logs or reports
+requires `secrets:read` in addition to the usual route scopes. The sandbox job
+worker passes the value as an environment variable to the trusted command.
+The receipt records reference, binding ID, and resolved version. Commands can
+write credential values into their logs and reports. Reports from these jobs
+are download-only and use authorized archive links.
+
+Run `secret set` again to rotate a value in place. A rerun checks access again and
+reads the binding's current version at dispatch. Run
+`gregale sandbox job secret revoke demo/test/PROVIDER_TOKEN` to block commands
+whose worker has yet to resolve that binding. Cancel a job separately to stop an
+already dispatched command. If you provision a credential again after revoking
+it, submit a new job to grant the new binding.
+
+Reuse the same key and request to recover
+the same job. For a CLI job submitted from a local directory, the same key and
+archive contents recover its receipt after the uploaded snapshot expires. Use `gregale_get_sandbox_job` and `gregale_read_sandbox_job_logs`
+to read its current state and retained output. Use `gregale_wait_sandbox_job`
+to wait by job ID for up to `wait_seconds` (1 to 45 seconds, default 20).
+It returns the job receipt with `done: true` for a terminal result, or the
+latest receipt with `done: false` when the wait expires. Job receipts include the
+current `phase` and a `timeline` of phases the worker observed, with start times,
+finish times, and outcomes. For failed jobs, the receipt also includes a
+`failure` with the failed phase, a stable code, a message, and a suggested next
+action. The CLI displays it in `gregale sandbox job get` and `gregale sandbox job wait`.
+A report-saving failure can appear alongside a successful command exit. For jobs restored from a source snapshot, provisioning
+includes the restore. To wait from a terminal and save a report, use
+`gregale sandbox job wait $JOB_ID --out ./test-results`.
+The job closes its ephemeral sandbox after it saves the requested
+archive. While the snapshot is retained, `gregale_list_sandbox_job_artifact_files`
+returns a verified page of relative file paths and sizes in archive order.
+Pass the `job_id` and optionally a `limit` (default 50, maximum 100). If the
+response has a `next_offset`, pass it as `offset` to get the next page.
+The CLI equivalent is `gregale sandbox job artifact get $JOB_ID --list`.
+`gregale_read_sandbox_job_artifact_file` can read a single report file even after the sandbox closes. Pass
+`{"job_id":"…","path":"junit.xml"}` to read `junit.xml` from the root of the saved
+artifact directory. The tool verifies the archive before returning up to 16 KiB
+of source text, the full file size in `size_bytes`, and a `truncated` flag.
+Report contents are untrusted data. The read uses the same account permissions
+as `gregale_get_sandbox_job_artifact`, which issues a private archive download link.
+If the archive is too large to verify in one MCP call, use that download link
+or run `gregale sandbox job artifact get $JOB_ID --out PATH`. Report comparisons
+still return the job receipts and any report they could verify.
+
+Use `gregale_summarize_sandbox_job_report` with
+`{"job_id":"…","path":"junit.xml"}` to summarize JUnit XML from a retained
+artifact. The path is relative to the saved artifact directory. The CLI
+equivalent is `gregale sandbox job report $JOB_ID --junit junit.xml`. Add
+`--json` for the same fields as MCP. The summary includes test counts, up to
+20 failed or errored test names, and the job's recorded state and exit code
+when available. A successfully read summary exits zero even if the job failed.
+Report files are limited to 1 MiB and 5,000 test cases. Missing files return
+`sandbox_job_report_not_found`, invalid XML returns
+`sandbox_job_report_invalid`, and exceeded parser limits return
+`sandbox_job_report_limit_exceeded`. The summary uses the same archive
+permissions and retention as an artifact file read.
+
+Use `gregale_compare_sandbox_jobs` with `before_job_id` and `after_job_id`
+to compare the recorded source, template build, egress rules, exit results,
+failure phase, and phase durations. The CLI equivalent is
+`gregale sandbox job compare $BEFORE $AFTER`. Add `--junit junit.xml` in the
+CLI or `"path":"junit.xml"` in MCP to compare the same relative path in both
+saved artifacts. CLI `--json` returns the same fields as MCP.
+
+The comparison shows count deltas when both reports parse. It lists up to 20
+transitions between passing and failing or errored tests using unique suite,
+class and case names present in both runs. The `case_set` field reports whether
+the identities are the same, different, or unknown. Missing, expired, invalid,
+or oversized reports leave the receipt comparison available. Archive
+permissions and verification are required for each report. A successful
+comparison exits zero regardless of either job's recorded command result.
+
+Run `gregale sandbox job debug open $JOB_ID` in a terminal to open a shell in a
+fresh ephemeral sandbox. It starts from the job's exact repository commit or
+source snapshot and its retained template build. It uses the current account
+egress policy. The job's command and secret bindings stay out of the debug
+session. For authenticated testing, sign in or supply credentials inside the
+debug session explicitly. The debug sandbox lasts up to 15 minutes and can
+be closed earlier with `gregale sandbox session delete $SANDBOX_ID`.
+
+Use `--detach` or `--json` to prepare the sandbox without attaching a shell.
+The MCP equivalent is `gregale_open_sandbox_job_debug_session` with `job_id`
+and a new `idempotency_key`. It accepts `wait_seconds` for the boot wait
+(0 to 45, default 20). A ready result includes `sandbox_id` and `workdir`
+for existing sandbox file and command tools. If the sandbox is still starting,
+retry with the same key to finish preparing its source. In the CLI, pass that
+key with `--key`. If the source or template build is unavailable, the response
+identifies the missing input.
+
+After editing the debug workspace, run
+`gregale sandbox job retry $JOB_ID --from-session $SANDBOX_ID --workdir $WORKDIR --key edit-1`.
+Gregale captures the selected workspace directory and admits a child job from
+that immutable snapshot. The child uses the parent's command, pinned template
+build, and report settings under current egress policy. Its receipt records
+`rerun_of` and the new `source_snapshot` including its digest. Compare it with
+the original job using `gregale sandbox job compare`.
+
+For an edited rerun, supply any job credentials explicitly with repeatable
+`--secret ENV=PROJECT/ENVIRONMENT/KEY`. The MCP equivalent is
+`gregale_rerun_sandbox_job_from_workspace` with `job_id`, `sandbox_id`,
+`workdir`, `idempotency_key`, and optional `secrets`. Retry with the same key
+and settings to reuse the captured source after an admission failure. Use a
+new key to capture further edits. A source snapshot uses the usual snapshot
+quota and retention.
+
+Run `gregale sandbox job patch export $RERUN_ID --out fix.patch` to export the edited
+source changes against the parent job's recorded commit or workspace snapshot.
+Capture the full directory returned by `gregale sandbox job debug open` to export a
+patch. For a snapshot baseline, capture `/workspace` from a session that started
+with the parent's source snapshot. For a repository baseline Gregale verifies
+the checkout directory and pinned commit.
+The command writes a new file for a complete patch. Review it and run
+`git apply --check fix.patch` in a checkout of the baseline before applying it.
+Binary changes, changed symlinks, and text files over 256 KiB are reported
+as unsupported. The comparison accepts source archives up to 64 MiB and
+20,000 entries and exports patches up to 512 KiB.
+
+Use `gregale_get_sandbox_job_patch` with `job_id` to review the change list
+and up to 8 KiB of diff. The preview stops at a file boundary. Its
+`patch_truncated` and `files_truncated` fields indicate omitted preview
+content. Use the CLI for an apply-ready patch. Both surfaces require access
+to the retained source snapshots and the parent's connected repository when
+its baseline is a commit.
+
+`gregale_cancel_sandbox_job` requests cancellation. Use `gregale_list_sandbox_jobs`
+to find recent jobs by repository and state. `gregale_rerun_sandbox_job` starts a
+new job from the original resolved commit or workspace snapshot, using its
+command and output settings. Each rerun checks the original network settings
+against the current account policy. A template-backed rerun uses the original build
+and its original boot commands while the build is retained. If the build is
+unavailable, submit a new job to use the latest ready build. Source snapshots
+follow the account's workspace snapshot retention period. The CLI can upload a working tree and run it with
+`gregale sandbox job run --source . -- ./scripts/test`. Add
+`--template project-test` to use a template with tools already installed. The CLI reuses a ready
+source snapshot from the same account when the archive size and checksum match.
+Each run submits a new job unless it repeats an existing idempotency key.
+Use a new key for each intentional rerun and reuse it if the submission needs a
+retry.
 
 `gregale_run_sandbox_code` runs Python cells in a `code-interpreter`
 session; variables persist between calls. Large results such as images are

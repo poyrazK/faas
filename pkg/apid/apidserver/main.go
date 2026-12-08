@@ -2578,6 +2578,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	go srv.runAutomaticRouteCheckWorker(ctx)
 	go srv.runRouteMonitorWorker(ctx)
 	go srv.runRouteProbeWorker(ctx)
+	if srv.sandboxAPI != nil {
+		go srv.sandboxAPI.RunJobs(ctx)
+	}
 	go srv.runWorkflowReadinessSubscriptionWorker(ctx)
 	go srv.runWorkflowReadinessReminderWorker(ctx)
 	go srv.runSupportAccessSummaries(ctx)

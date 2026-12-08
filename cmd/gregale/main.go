@@ -689,6 +689,8 @@ func run(args []string) (status int) {
 		return cmdDeployTokens(args[1:])
 	case "sandbox-templates":
 		return cmdSandboxTemplates(args[1:])
+	case "sandbox-jobs":
+		return cmdSandboxJobs(args[1:])
 	case "sandbox-sessions":
 		return cmdSandboxSessions(args[1:])
 	case "sandbox-browser":
@@ -1296,6 +1298,10 @@ func localHelpArguments(path string, positionals []string, flags []cliFlag, flag
 	if !flagsAfterPositionals {
 		appendRequiredFlags()
 	}
+	var commandArgs []string
+	if end := slices.Index(positionals, "--"); end >= 0 {
+		positionals, commandArgs = positionals[:end], positionals[end:]
+	}
 	for _, positional := range positionals {
 		path += " " + positional
 	}
@@ -1304,6 +1310,9 @@ func localHelpArguments(path string, positionals []string, flags []cliFlag, flag
 	}
 	if hasOptional {
 		path += " [flags]"
+	}
+	if len(commandArgs) > 0 {
+		path += " " + strings.Join(commandArgs, " ")
 	}
 	return path
 }

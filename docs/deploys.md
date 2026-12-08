@@ -207,9 +207,10 @@ gregale release follow --preview --logs --repo owner/repo --commit FULL_SHA \
 ```
 
 With `--json --logs`, each JSON line includes the build output and its `resume`
-checkpoint. The final watch result carries the latest cursor. Gregale reports
-unavailable logs when retained records cannot be attributed to the selected
-build.
+checkpoint. The final watch result carries the latest cursor. If the command
+ends with logs unavailable, it exits with status 1 and reports
+`watch_status: "logs_unavailable"` in JSON. Use the saved cursor to resume the
+same build if its logs become available.
 
 When the recorded response check failed, the watch prints a `gregale preview
 trace` command if you can read its retained request evidence. JSON includes the

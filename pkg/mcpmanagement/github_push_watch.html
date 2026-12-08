@@ -119,6 +119,7 @@
 </main>
 <script>
 /* GREGALE_REBUILD_PROMOTION */
+/* GREGALE_RELEASE_WATCH_RETRY */
 (() => {
   "use strict";
   const protocolVersion = "2026-01-26";
@@ -134,6 +135,7 @@
   const dashboard = document.querySelector('meta[name="gregale-dashboard-host"]').content;
   let selected, initialArgs, pendingDeployment, timer, resize, parentOrigin;
   let sequence = 0, capabilities = {};
+  let retryDelay = 0;
   let connected = false, available = false, refreshing = false;
   let logGeneration = 0, pendingNestedCalls = 0;
   let rebuild, rebuildTimer, rebuildBusy = false, rebuildNeedsRead = false;
@@ -221,12 +223,23 @@
   }
 
   function receive(result) {
+    const retry = releaseWatchRetryDelay(result);
+    if (retry !== null && selected) {
+      if (available) {
+        retryDelay = retry;
+        feedback(followingRelease() && node("command").hidden ? "Release status temporarily unavailable. Retrying the selected release…" :
+          "Release status temporarily unavailable. Refresh to try again.", "notice");
+        schedule();
+      }
+      return;
+    }
     const next = snapshot(result);
     if (!validRelease(next)) {
       pause("Could not confirm the selected release.");
       return;
     }
     selected = next;
+    retryDelay = 0;
     pendingDeployment = undefined;
     available = true;
     render();
@@ -534,7 +547,7 @@
   function schedule() {
     clearTimeout(timer);
     if (connected && available && followingRelease() && !refreshing && !document.hidden && node("command").hidden && capabilities.serverTools) {
-      timer = setTimeout(refresh, 4000);
+      timer = setTimeout(refresh, Math.max(4000, retryDelay));
     }
   }
 

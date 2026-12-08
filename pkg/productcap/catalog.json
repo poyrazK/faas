@@ -90,6 +90,8 @@
         "/v1/sandbox-browser-challenge-channels",
         "/v1/sandbox-egress-policy",
         "/v1/sandbox-egress-proxies",
+        "/v1/sandbox-job-secrets",
+        "/v1/sandbox-jobs",
         "/v1/sandbox-snapshots",
         "/v1/sandbox-storage",
         "/v1/sandbox-templates",
@@ -99,6 +101,7 @@
         "agents",
         "sandbox-browser",
         "sandbox-desktop",
+        "sandbox-jobs",
         "sandbox-sessions",
         "sandbox-templates"
       ],
