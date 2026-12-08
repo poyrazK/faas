@@ -14363,6 +14363,31 @@
     }
   },
   {
+    "table": "object_derive_rules",
+    "columns": [
+      "account_id",
+      "allowed_values",
+      "app_id",
+      "bucket_id",
+      "created_at",
+      "enabled",
+      "id",
+      "managed_by",
+      "max_bytes",
+      "name",
+      "pattern",
+      "route",
+      "source",
+      "updated_at"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "app",
+      "strategy": "production_only"
+    }
+  },
+  {
     "table": "object_bucket_mutations",
     "columns": [
       "backend_fingerprint",

@@ -12312,6 +12312,23 @@ type ObjectDeletion struct {
 	DeletionVerified        bool
 }
 
+type ObjectDeriveRule struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	AppID         pgtype.UUID
+	BucketID      pgtype.UUID
+	Name          string
+	Pattern       string
+	Route         string
+	Source        string
+	AllowedValues []byte
+	MaxBytes      int64
+	ManagedBy     string
+	Enabled       bool
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
 type ObjectInventorySchedule struct {
 	BucketID    pgtype.UUID
 	AttemptAt   pgtype.Timestamptz
