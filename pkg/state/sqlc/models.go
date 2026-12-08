@@ -12579,6 +12579,7 @@ type ObjectStorageS3Credential struct {
 	IssuerAccountID      pgtype.UUID
 	IssuerAccessRevision pgtype.Int8
 	KeyPrefix            pgtype.Text
+	Keyless              bool
 }
 
 type ObjectStorageTimelineAcceptance struct {
@@ -12654,6 +12655,7 @@ type ObjectStorageWorkloadCredential struct {
 	KeyPrefix    pgtype.Text
 	CreatedAt    pgtype.Timestamptz
 	ExpiresAt    pgtype.Timestamptz
+	BindingID    pgtype.UUID
 }
 
 type ObjectStorageWriteAdmission struct {
