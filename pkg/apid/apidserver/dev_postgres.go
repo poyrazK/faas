@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/postgresaccess"
@@ -92,7 +93,7 @@ func (s *server) ensureDevPostgres(ctx context.Context, acct state.Account, app 
 		RestoreWindowSeconds: 0,
 	}
 	if existing != nil {
-		if existing.Spec.Class != managedpostgres.ClassDevelopment || !existing.Spec.ScaleToZero || existing.Spec.Availability != managedpostgres.AvailabilitySingleZone {
+		if !isDevPostgresDatabase(*existing) {
 			return nil, managedpostgres.ErrConflict
 		}
 		if request.Region == "" {
@@ -214,7 +215,8 @@ func (s *server) devPostgresDatabaseURLFree(ctx context.Context, acct state.Acco
 // describeDevPostgres returns the safe state of the automatically named
 // database whose DATABASE_URL binding belongs to this developer app, without
 // creating or changing anything. A same-named database without that binding
-// is not reported, matching cleanupDevPostgres's ownership rule.
+// is not reported; cleanupDevPostgres also reclaims one that has only its
+// migration binding left, so a half-finished teardown can complete.
 func (s *server) describeDevPostgres(ctx context.Context, app state.App) (*api.DevPostgresResponse, error) {
 	if s.managedPostgres == nil || s.managedPostgresBindings == nil {
 		return nil, nil
@@ -258,7 +260,8 @@ func (s *server) describeDevPostgres(ctx context.Context, app state.App) (*api.D
 }
 
 // cleanupDevPostgres removes the sandbox's reserved database or the developer
-// database whose automatically named DATABASE_URL binding proves ownership.
+// database: named after the app, of the development shape ensureDevPostgres
+// creates, and still holding one of its own bindings.
 func (s *server) cleanupDevPostgres(ctx context.Context, app state.App) error {
 	if app.PreviewOfSlug == "" || app.PreviewPrNumber != 0 || s.managedPostgres == nil || s.managedPostgresBindings == nil {
 		return nil
@@ -282,21 +285,28 @@ func (s *server) cleanupDevPostgres(ctx context.Context, app state.App) error {
 		}
 		// A sandbox reserves the database ID at app creation, so its
 		// database can be reclaimed even after partial binding setup.
+		// Either of the database's own bindings proves the developer app owns
+		// it. Requiring DATABASE_URL alone stranded an environment for good:
+		// List omits deleted bindings, so once an interrupted cleanup had
+		// removed DATABASE_URL, every retry skipped the database and the
+		// leftover MIGRATION_DATABASE_URL refused the app's soft delete
+		// (production, 2026-12-06). The database must also have the
+		// development shape: a binding key alone could be a customer's.
 		owned := sandbox
+		var own []managedpostgres.Binding
 		for _, binding := range bindings {
-			if binding.AppID == app.ID && binding.Scope == api.DefaultEnvScope && binding.EnvironmentKey == devPostgresEnvironmentKey {
-				owned = true
+			if binding.AppID == app.ID && binding.Scope == api.DefaultEnvScope && isDevPostgresBindingKey(binding.EnvironmentKey) {
+				owned = owned || isDevPostgresDatabase(database)
+				own = append(own, binding)
 			}
 		}
 		if !owned {
 			return nil
 		}
 		// The database's own bindings (devPostgresBindings) go with it; any
-		// other binding makes the delete below refuse.
-		for _, binding := range bindings {
-			if binding.AppID != app.ID || binding.Scope != api.DefaultEnvScope || !isDevPostgresBindingKey(binding.EnvironmentKey) {
-				continue
-			}
+		// other binding makes the delete below refuse. DATABASE_URL goes
+		// last so a partial cleanup keeps the plainest ownership proof.
+		for _, binding := range orderDevPostgresBindingsForDelete(own) {
 			if _, deleteErr := s.managedPostgresBindings.Delete(ctx, app.AccountID, binding.ID); deleteErr != nil && !errors.Is(deleteErr, managedpostgres.ErrNotFound) {
 				return fmt.Errorf("delete dev postgres binding: %w", deleteErr)
 			}
@@ -346,4 +356,29 @@ func isDevPostgresBindingKey(key string) bool {
 		}
 	}
 	return false
+}
+
+// orderDevPostgresBindingsForDelete puts DATABASE_URL after the database's
+// other bindings: it is the plainest ownership proof, so a cleanup cut short
+// keeps it for the retry.
+func orderDevPostgresBindingsForDelete(bindings []managedpostgres.Binding) []managedpostgres.Binding {
+	ordered := slices.Clone(bindings)
+	slices.SortStableFunc(ordered, func(a, b managedpostgres.Binding) int {
+		return devPostgresDeleteRank(a) - devPostgresDeleteRank(b)
+	})
+	return ordered
+}
+
+func devPostgresDeleteRank(binding managedpostgres.Binding) int {
+	if binding.EnvironmentKey == devPostgresEnvironmentKey {
+		return 1
+	}
+	return 0
+}
+
+// isDevPostgresDatabase reports whether a database has the shape
+// ensureDevPostgres creates, so cleanup never reclaims a customer database
+// that merely shares the developer app's name.
+func isDevPostgresDatabase(database managedpostgres.Database) bool {
+	return database.Spec.Class == managedpostgres.ClassDevelopment && database.Spec.ScaleToZero && database.Spec.Availability == managedpostgres.AvailabilitySingleZone
 }
