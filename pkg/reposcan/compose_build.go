@@ -56,11 +56,7 @@ func composeDockerfileBuild(fsys fs.FS, build any, rawBuild map[string]any, env 
 	}
 	warnings = append(warnings, sshWarnings...)
 	options := &api.DockerfileBuildOptions{Args: args, Secrets: buildSecrets, SSH: buildSSH, Inline: inline}
-	buildTimeWarnings, err := composeBuildTimeOptions(declared, options)
-	if err != nil {
-		return nil, nil, err
-	}
-	warnings = append(warnings, buildTimeWarnings...)
+	warnings = append(warnings, composeBuildTimeOptions(declared, options)...)
 	if raw, ok := declared["target"]; ok && raw != nil {
 		target, isString := raw.(string)
 		if !isString {

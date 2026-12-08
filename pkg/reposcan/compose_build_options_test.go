@@ -2,6 +2,7 @@ package reposcan
 
 import (
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -75,24 +76,54 @@ func TestComposeBuildTimeOptions(t *testing.T) {
 	}
 }
 
-func TestComposeBuildTimeOptionsRejectInvalid(t *testing.T) {
+// The scan only warned about these keys before ADR-20261208130000, so a value
+// the builder cannot apply is left out with a warning; it never fails the scan.
+func TestComposeBuildTimeOptionsLeaveOutInvalid(t *testing.T) {
 	for _, tc := range []struct{ name, build, want string }{
-		{"bad cache ref", "build: {context: ., cache_from: [\"Not A Ref\"]}", "build.cache_from"},
-		{"network not a string", "build: {context: ., network: [a]}", "build.network must be a string"},
-		{"bad shm", "build: {context: ., shm_size: lots}", "build.shm_size"},
-		{"shm over cap", "build: {context: ., shm_size: 2g}", "build.shm_size is 2048 MB"},
-		{"ulimit list", "build: {context: ., ulimits: [nofile]}", "build.ulimits must be a mapping"},
-		{"ulimit missing hard", "build: {context: ., ulimits: {nofile: {soft: 1}}}", "must set soft and hard"},
-		{"unknown ulimit", "build: {context: ., ulimits: {files: 1}}", `build.ulimits "files" is not a ulimit`},
-		{"bad extra host", "build: {context: ., extra_hosts: [\"bad host:1.2.3.4\"]}", "build.extra_hosts"},
-		{"label object", "build: {context: ., labels: {a: {b: c}}}", "build.labels.a must be"},
+		{"bad cache ref", "build: {context: ., cache_from: [\"Not A Ref\"]}", `build.cache_from Not A Ref ignored: build.cache_from "Not A Ref" is not an image reference`},
+		{"unset variable cache ref", "build: {context: ., cache_from: [\"${CI_IMAGE}:cache\"]}", "build.cache_from :cache ignored"},
+		{"registry without ref", "build: {context: ., cache_from: [\"type=registry\"]}", "build.cache_from type=registry ignored"},
+		{"cache_from not a list", "build: {context: ., cache_from: {a: b}}", "build.cache_from ignored: it must be a list"},
+		{"network not a string", "build: {context: ., network: [a]}", "build.network ignored: it must be a string"},
+		{"bad shm", "build: {context: ., shm_size: lots}", "build.shm_size ignored"},
+		{"shm over cap", "build: {context: ., shm_size: 2g}", "build.shm_size ignored: build.shm_size is 2048 MB"},
+		{"ulimit list", "build: {context: ., ulimits: [nofile]}", "build.ulimits ignored: it must be a mapping"},
+		{"ulimit missing hard", "build: {context: ., ulimits: {nofile: {soft: 1}}}", "build.ulimits ignored: nofile must set soft and hard"},
+		{"unknown ulimit", "build: {context: ., ulimits: {files: 1}}", `build.ulimits ignored: build.ulimits "files" is not a ulimit`},
+		{"unlimited nofile", "build: {context: ., ulimits: {nofile: -1}}", "build.ulimits ignored: build.ulimits.nofile cannot be unlimited"},
+		{"bad extra host", "build: {context: ., extra_hosts: [\"bad host:1.2.3.4\"]}", "build.extra_hosts ignored"},
+		{"label object", "build: {context: ., labels: {a: {b: c}}}", "build.labels ignored: a must be"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := "services:\n  api:\n    " + tc.build + "\n    ports: [8080]\n"
-			_, err := scanCompose(t, body, "Dockerfile", multiStageDockerfile)
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("scan error = %v, want %q", err, tc.want)
+			result, err := scanCompose(t, body, "Dockerfile", multiStageDockerfile)
+			if err != nil {
+				t.Fatalf("scan error = %v, want a warning", err)
+			}
+			if got := composeBuildWorkload(t, result, "api").DockerfileBuild; got != nil {
+				t.Fatalf("DockerfileBuild = %+v, want the value left out", got)
+			}
+			if !containsWarning(result.Warnings, tc.want) {
+				t.Fatalf("warnings %q lack %q", result.Warnings, tc.want)
 			}
 		})
+	}
+}
+
+func TestComposeBuildCacheFromCap(t *testing.T) {
+	refs := make([]string, 0, api.DockerfileBuildCacheFromMax+1)
+	for i := range api.DockerfileBuildCacheFromMax + 1 {
+		refs = append(refs, "ghcr.io/acme/api:c"+strconv.Itoa(i))
+	}
+	body := "services:\n  api:\n    build: {context: ., cache_from: [" + strings.Join(refs, ", ") + "]}\n    ports: [8080]\n"
+	result, err := scanCompose(t, body, "Dockerfile", multiStageDockerfile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := composeBuildWorkload(t, result, "api").DockerfileBuild; got == nil || len(got.CacheFrom) != api.DockerfileBuildCacheFromMax {
+		t.Fatalf("DockerfileBuild = %+v", got)
+	}
+	if !containsWarning(result.Warnings, "at most 8 cache images are imported") {
+		t.Fatalf("warnings = %q", result.Warnings)
 	}
 }

@@ -27,7 +27,7 @@ func ValidateDockerfileBuildCacheRef(ref string) error {
 		return fmt.Errorf("build.cache_from %q is not an image reference", ref)
 	}
 	if _, err := dockerfilebase.Canonical(ref); err != nil {
-		return fmt.Errorf("build.cache_from %q is not an image reference", ref)
+		return fmt.Errorf("build.cache_from %q is not an image reference: %w", ref, err)
 	}
 	return nil
 }
@@ -67,6 +67,10 @@ func validateDockerfileBuildUlimits(ulimits []DockerfileBuildUlimit) error {
 		if limit.Soft < -1 || limit.Hard < -1 {
 			return fmt.Errorf("build.ulimits.%s must be -1 (unlimited) or more", limit.Name)
 		}
+		if limit.Name == "nofile" && (limit.Soft == -1 || limit.Hard == -1) {
+			// The kernel caps RLIMIT_NOFILE at fs.nr_open; unlimited fails every RUN step.
+			return fmt.Errorf("build.ulimits.nofile cannot be unlimited (-1); give a number")
+		}
 		if limit.Hard != -1 && (limit.Soft == -1 || limit.Soft > limit.Hard) {
 			return fmt.Errorf("build.ulimits.%s soft limit %d is above its hard limit %d", limit.Name, limit.Soft, limit.Hard)
 		}
@@ -91,6 +95,26 @@ func validateDockerfileBuildLabels(labels map[string]string) error {
 		return fmt.Errorf("build.labels encode to %d bytes; the limit is %d", len(encoded), DockerfileBuildArgsEncodedMaxBytes)
 	}
 	return nil
+}
+
+// HasBuildTimeOptions reports whether any build-time option is set.
+func (o *DockerfileBuildOptions) HasBuildTimeOptions() bool {
+	return o != nil && (len(o.CacheFrom) > 0 || o.Network != "" || len(o.ExtraHosts) > 0 || o.ShmSizeMB != 0 || len(o.Ulimits) > 0 || len(o.Labels) > 0)
+}
+
+// WithoutBuildTimeOptions returns a copy without the build-time options, or
+// nil when nothing else is set: what a builder guest from before
+// ADR-20261208130000 applies and acknowledges.
+func (o *DockerfileBuildOptions) WithoutBuildTimeOptions() *DockerfileBuildOptions {
+	out := o.Clone()
+	if out == nil {
+		return nil
+	}
+	out.CacheFrom, out.Network, out.ExtraHosts, out.ShmSizeMB, out.Ulimits, out.Labels = nil, "", nil, 0, nil, nil
+	if out.IsZero() {
+		return nil
+	}
+	return out
 }
 
 // BuildKitArgs returns the buildctl flags for the build-time options, in a

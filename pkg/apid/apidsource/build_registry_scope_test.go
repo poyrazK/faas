@@ -83,4 +83,9 @@ func TestSourceBuildRegistryScopeCacheFrom(t *testing.T) {
 	if got, want := sourceBuildRegistryScope(EnqueueParams{AppID: "app", SourcePath: archive, DockerfileBuild: options}), []string{"ghcr.io/acme/api", "quay.io/acme/web"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("scope = %v, want %v", got, want)
 	}
+	// A Railpack build never imports them, so the credential stays closed.
+	plain := writeScopeArchive(t, map[string]string{"main.go": "package main\n"})
+	if got := sourceBuildRegistryScope(EnqueueParams{AppID: "app", SourcePath: plain, DockerfileBuild: options}); got == nil || len(got) != 0 {
+		t.Fatalf("no Dockerfile = %#v, want an empty recorded scope", got)
+	}
 }

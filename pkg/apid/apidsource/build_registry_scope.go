@@ -29,11 +29,10 @@ func sourceBuildRegistryScope(p EnqueueParams) []string {
 		// source's Dockerfiles stay in scope as for any other selection.
 		result, found, err = mergeInlineRegistryScope(result, found, inline, args)
 	}
-	if repos := p.DockerfileBuild.CacheFromRepositories(); err == nil && len(repos) > 0 {
+	if repos := p.DockerfileBuild.CacheFromRepositories(); err == nil && found && len(repos) > 0 {
 		// build.cache_from images (ADR-20261208130000) are pulled with the
-		// same credential as FROM images.
+		// same credential as FROM images, by Dockerfile builds only.
 		result, err = dockerfilebase.Merge(result, dockerfilebase.Result{Repositories: repos})
-		found = true
 	}
 	if err != nil {
 		if p.Log != nil {

@@ -15,67 +15,86 @@ import (
 var composeBuildTimeKeys = []string{"cache_from", "network", "extra_hosts", "shm_size", "ulimits", "labels"}
 
 // composeBuildTimeOptions reads build.cache_from, network, extra_hosts,
-// shm_size, ulimits and labels into options. Values the builder cannot apply
-// are left out with a warning; malformed values are errors.
-func composeBuildTimeOptions(declared map[string]any, options *api.DockerfileBuildOptions) ([]string, error) {
+// shm_size, ulimits and labels into options. The scan used to ignore these
+// keys with a warning, so a value the builder cannot apply, malformed or over
+// a limit, is still only a warning and is left out; it never fails the scan.
+func composeBuildTimeOptions(declared map[string]any, options *api.DockerfileBuildOptions) []string {
 	var warnings []string
-	cacheFrom, cacheWarnings, err := composeBuildCacheFrom(declared["cache_from"])
-	if err != nil {
-		return nil, err
+	leaveOut := func(key string, err error) {
+		warnings = append(warnings, fmt.Sprintf("build.%s ignored: %v", key, err))
 	}
+	cacheFrom, cacheWarnings := composeBuildCacheFrom(declared["cache_from"])
 	warnings = append(warnings, cacheWarnings...)
 	options.CacheFrom = cacheFrom
-	network, networkWarning, err := composeBuildNetwork(declared["network"])
-	if err != nil {
-		return nil, err
-	}
-	if networkWarning != "" {
-		warnings = append(warnings, networkWarning)
-	}
-	options.Network = network
-	hosts, hostWarnings, err := composeExtraHosts(declared["extra_hosts"])
-	if err != nil {
-		return nil, fmt.Errorf("build.%w", err)
-	}
-	for _, warning := range hostWarnings {
-		warnings = append(warnings, "build."+warning)
-	}
-	options.ExtraHosts = hosts
-	if raw := declared["shm_size"]; raw != nil {
-		mb, err := composeMemoryMB(raw)
-		if err != nil {
-			return nil, fmt.Errorf("build.shm_size: %w", err)
+	if network, warning, err := composeBuildNetwork(declared["network"]); err != nil {
+		leaveOut("network", err)
+	} else {
+		if warning != "" {
+			warnings = append(warnings, warning)
 		}
-		options.ShmSizeMB = mb
+		options.Network = network
 	}
-	if options.Ulimits, err = composeBuildUlimits(declared["ulimits"]); err != nil {
-		return nil, err
+	if hosts, hostWarnings, err := composeExtraHosts(declared["extra_hosts"]); err != nil {
+		leaveOut("extra_hosts", err)
+	} else if err := (&api.DockerfileBuildOptions{ExtraHosts: hosts}).Validate(); err != nil {
+		leaveOut("extra_hosts", err)
+	} else {
+		for _, warning := range hostWarnings {
+			// The service key's advice (depends_on) does not apply to a build.
+			if head, _, ok := strings.Cut(warning, " left out:"); ok {
+				warning = head + " left out: a build has no host machine to reach"
+			}
+			warnings = append(warnings, "build."+warning)
+		}
+		options.ExtraHosts = hosts
 	}
-	if options.Labels, err = composeBuildLabels(declared["labels"]); err != nil {
-		return nil, err
+	if raw := declared["shm_size"]; raw != nil {
+		if mb, err := composeMemoryMB(raw); err != nil {
+			leaveOut("shm_size", err)
+		} else if err := (&api.DockerfileBuildOptions{ShmSizeMB: mb}).Validate(); err != nil {
+			leaveOut("shm_size", err)
+		} else {
+			options.ShmSizeMB = mb
+		}
 	}
-	return warnings, nil
+	if ulimits, err := composeBuildUlimits(declared["ulimits"]); err != nil {
+		leaveOut("ulimits", err)
+	} else if err := (&api.DockerfileBuildOptions{Ulimits: ulimits}).Validate(); err != nil {
+		leaveOut("ulimits", err)
+	} else {
+		options.Ulimits = ulimits
+	}
+	if labels, err := composeBuildLabels(declared["labels"]); err != nil {
+		leaveOut("labels", err)
+	} else if err := (&api.DockerfileBuildOptions{Labels: labels}).Validate(); err != nil {
+		leaveOut("labels", err)
+	} else {
+		options.Labels = labels
+	}
+	return warnings
 }
 
 // composeBuildCacheFrom keeps registry caches: a plain image reference or
-// type=registry,ref=<image>. Other cache types are left out with a warning.
-func composeBuildCacheFrom(raw any) ([]string, []string, error) {
+// type=registry,ref=<image>. Other cache types, malformed references and
+// entries over DockerfileBuildCacheFromMax are left out with a warning.
+func composeBuildCacheFrom(raw any) ([]string, []string) {
 	var items []any
 	switch typed := raw.(type) {
 	case nil:
-		return nil, nil, nil
+		return nil, nil
 	case string:
 		items = []any{typed}
 	case []any:
 		items = typed
 	default:
-		return nil, nil, fmt.Errorf("build.cache_from must be a list of image references")
+		return nil, []string{"build.cache_from ignored: it must be a list of image references"}
 	}
 	var refs, warnings []string
 	for _, item := range items {
 		text, ok := item.(string)
 		if !ok {
-			return nil, nil, fmt.Errorf("build.cache_from entries must be image references")
+			warnings = append(warnings, fmt.Sprintf("build.cache_from entry %v ignored: it must be an image reference", item))
+			continue
 		}
 		text = strings.TrimSpace(text)
 		ref := text
@@ -92,13 +111,19 @@ func composeBuildCacheFrom(raw any) ([]string, []string, error) {
 			ref = attrs["ref"]
 		}
 		if err := api.ValidateDockerfileBuildCacheRef(ref); err != nil {
-			return nil, nil, err
+			warnings = append(warnings, fmt.Sprintf("build.cache_from %s ignored: %v", text, err))
+			continue
 		}
-		if !slices.Contains(refs, ref) {
-			refs = append(refs, ref)
+		if slices.Contains(refs, ref) {
+			continue
 		}
+		if len(refs) == api.DockerfileBuildCacheFromMax {
+			warnings = append(warnings, fmt.Sprintf("build.cache_from %s ignored: at most %d cache images are imported", text, api.DockerfileBuildCacheFromMax))
+			continue
+		}
+		refs = append(refs, ref)
 	}
-	return refs, warnings, nil
+	return refs, warnings
 }
 
 // composeBuildNetwork honors "none". The default network needs nothing;
@@ -109,7 +134,7 @@ func composeBuildNetwork(raw any) (string, string, error) {
 	}
 	name, ok := raw.(string)
 	if !ok {
-		return "", "", fmt.Errorf("build.network must be a string")
+		return "", "", fmt.Errorf("it must be a string")
 	}
 	switch name = strings.TrimSpace(name); name {
 	case "", "default", "sandbox":
@@ -131,7 +156,7 @@ func composeBuildUlimits(raw any) ([]api.DockerfileBuildUlimit, error) {
 	}
 	declared, ok := raw.(map[string]any)
 	if !ok {
-		return nil, fmt.Errorf("build.ulimits must be a mapping")
+		return nil, fmt.Errorf("it must be a mapping")
 	}
 	limits := make([]api.DockerfileBuildUlimit, 0, len(declared))
 	for _, name := range slices.Sorted(maps.Keys(declared)) {
@@ -141,17 +166,20 @@ func composeBuildUlimits(raw any) ([]api.DockerfileBuildUlimit, error) {
 			soft, softOK := composeUlimitValue(value["soft"])
 			hard, hardOK := composeUlimitValue(value["hard"])
 			if !softOK || !hardOK {
-				return nil, fmt.Errorf("build.ulimits.%s must set soft and hard as numbers", name)
+				return nil, fmt.Errorf("%s must set soft and hard as numbers", name)
 			}
 			limit.Soft, limit.Hard = soft, hard
 		default:
 			n, ok := composeUlimitValue(value)
 			if !ok {
-				return nil, fmt.Errorf("build.ulimits.%s must be a number or {soft, hard}", name)
+				return nil, fmt.Errorf("%s must be a number or {soft, hard}", name)
 			}
 			limit.Soft, limit.Hard = n, n
 		}
 		limits = append(limits, limit)
+	}
+	if len(limits) == 0 {
+		return nil, nil
 	}
 	return limits, nil
 }
@@ -188,7 +216,7 @@ func composeBuildLabels(raw any) (map[string]string, error) {
 			}
 			text, ok := composeScalarString(value)
 			if !ok {
-				return nil, fmt.Errorf("build.labels.%s must be a string, number or boolean", key)
+				return nil, fmt.Errorf("%s must be a string, number or boolean", key)
 			}
 			labels[key] = text
 		}
@@ -196,13 +224,13 @@ func composeBuildLabels(raw any) (map[string]string, error) {
 		for _, item := range typed {
 			entry, ok := item.(string)
 			if !ok {
-				return nil, fmt.Errorf("build.labels list entries must be key=value")
+				return nil, fmt.Errorf("list entries must be key=value")
 			}
 			key, value, _ := strings.Cut(entry, "=")
 			labels[key] = value
 		}
 	default:
-		return nil, fmt.Errorf("build.labels must be a mapping or a list")
+		return nil, fmt.Errorf("it must be a mapping or a list")
 	}
 	if len(labels) == 0 {
 		return nil, nil

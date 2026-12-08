@@ -56,10 +56,19 @@ acknowledgement hash, and apply only to Dockerfile builds:
 Options that are not set leave the JSON unchanged (`omitempty`), so existing
 apps keep their build-options hash and see no diff.
 
+The scan used to ignore these keys with a warning, and Compose files that
+carry them already deploy. A value the builder cannot apply (malformed, an
+unset variable, over a limit, `nofile: -1`) is therefore still only a
+warning and is left out. It never fails the scan.
+
 ## Release skew
 
 An older builder guest drops the new fields when it decodes the build
-manifest. Its acknowledgement hash then differs, and builderd refuses the
-artifact ("did not acknowledge the Compose build arguments"), as it does for
-args and target. A build that uses the new options fails until the runtime
-release reaches the builder image; every other build is unaffected.
+manifest. Its acknowledgement hash would then differ, and builderd would
+refuse the artifact. Because control plane ships before runtime, apps that
+already declare these keys would start failing. builderd therefore sends the
+options only when `FAAS_BUILDER_COMPOSE_BUILD_OPTIONS=1` is set. Until then
+it leaves them out and logs that they were ignored, which is the previous
+behaviour. The guest acknowledges the rest. Turn it on once the runtime
+release that applies the options has reached the builder image on every
+compute node.
