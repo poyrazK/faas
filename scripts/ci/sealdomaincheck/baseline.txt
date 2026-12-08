@@ -46,6 +46,8 @@ plain account_email_changes.token_hash
 plain accounts.mfa_recovery_codes_hash
 plain agent_approval_requests.body_sha256
 plain analytics_events.subject_hash
+# ADR 20261205221000 §1: SHA-256 of an analytics ingest key; the key itself is never stored.
+plain analytics_ingest_keys.key_hash
 plain api_consumer_signups.claim_hash
 plain api_keys.key_sha256
 # Sandbox invite, report-share and receiver outcome tokens are stored as SHA-256 digests.
