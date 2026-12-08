@@ -25,7 +25,7 @@ func cmdSandboxJobs(args []string) int {
 	const command = "sandbox-jobs"
 	parent, _ := lookupCliCommand(command)
 	if len(args) == 0 || sandboxJobHelp(args) {
-		PrintUsage(os.Stderr, "usage: gregale sandbox job <run|list|get|wait|logs|rerun|cancel|artifact|report|compare|debug|patch|secret>", command)
+		PrintUsage(os.Stderr, "usage: gregale sandbox job <run|list|get|wait|logs|retry|cancel|artifact|report|compare|debug|patch|secret>", "sandbox-jobs")
 		return 0
 	}
 	switch args[0] {
