@@ -226,12 +226,19 @@ def xdotool_argv(cmd, args, size):
         x, y = parse_point(args.x, args.y, size)
         return ["xdotool", "mousemove", x, y]
     if cmd in ("down", "up"):
-        return ["xdotool", "mouse" + cmd, BUTTONS[args.button]]
+        argv = ["xdotool"]
+        if args.at:
+            x, y = parse_point(args.at[0], args.at[1], size)
+            argv += ["mousemove", x, y]
+            if cmd == "up" and args.button == "left":
+                # The end of a drag made of separate moves: a page's drop
+                # target in Chromium takes the drop only after a second
+                # motion over it. dispatch gives a left release with no
+                # point the pointer's own, so it nudges too.
+                argv += nudge(int(x), int(y))
+        return argv + ["mouse" + cmd, BUTTONS[args.button]]
     if cmd == "drag":
-        x1, y1 = parse_point(args.x1, args.y1, size)
-        x2, y2 = parse_point(args.x2, args.y2, size)
-        return ["xdotool", "mousemove", x1, y1, "mousedown", "1",
-                "sleep", "0.1", "mousemove", x2, y2, "sleep", "0.1", "mouseup", "1"]
+        return drag_argv(parse_point(args.x1, args.y1, size), parse_point(args.x2, args.y2, size))
     if cmd == "scroll":
         if not 1 <= args.amount <= SCROLL_MAX:
             raise UsageError(f"scroll amount must be 1-{SCROLL_MAX}; got {args.amount}")
@@ -252,6 +259,30 @@ def xdotool_argv(cmd, args, size):
             raise UsageError("key needs at least one key")
         return ["xdotool", "key", "--clearmodifiers", "--"] + [key_chord(k) for k in args.keys]
     raise UsageError(f"unknown command {cmd}")
+
+
+DRAG_STEPS = 12
+
+
+def nudge(x, y):
+    """xdotool commands that move the pointer a pixel aside and back to x, y
+    and pause before a release, so a page's drop target sees motion over
+    it. The pixel is to the left, or to the right at the screen's left edge."""
+    return ["mousemove", str(x - 1 if x > 0 else x + 1), str(y), "sleep", "0.05", "mousemove", str(x), str(y), "sleep", "0.15"]
+
+
+def drag_argv(start, end):
+    """The xdotool argv for a left-button drag from start to end. The pointer
+    goes in DRAG_STEPS moves 20 ms apart, not in one jump: a page's HTML5
+    drag and drop in Chromium starts only after motion past the drag
+    threshold, and its drop target sees dragover only from motion that
+    arrives once the drag has begun. A last one-pixel nudge at the end and a
+    pause before the release let the target accept the drop."""
+    (x1, y1), (x2, y2) = [(int(x), int(y)) for x, y in (start, end)]
+    argv = ["xdotool", "mousemove", str(x1), str(y1), "mousedown", "1", "sleep", "0.1"]
+    for i in range(1, DRAG_STEPS + 1):
+        argv += ["mousemove", str(x1 + (x2 - x1) * i // DRAG_STEPS), str(y1 + (y2 - y1) * i // DRAG_STEPS), "sleep", "0.02"]
+    return argv + nudge(x2, y2) + ["mouseup", "1"]
 
 
 def x_env():
@@ -417,10 +448,15 @@ def cmd_screenshot(args):
     sys.stdout.buffer.flush()
 
 
-def cmd_cursor(_args):
+def pointer():
+    """The pointer's position as two strings."""
     fields = dict(line.split("=", 1) for line in
                   run(["xdotool", "getmouselocation", "--shell"], capture=True).decode().split() if "=" in line)
-    print(f"{fields['X']} {fields['Y']}")
+    return fields["X"], fields["Y"]
+
+
+def cmd_cursor(_args):
+    print(" ".join(pointer()))
 
 
 def cmd_size(_args):
@@ -502,8 +538,14 @@ def cmd_launch(args):
     if path is None:
         raise UsageError(f"no program named {args.app}")
     before = window_ids()
-    detach([path] + args.args, args.app)
+    detach([path] + [launch_arg(a) for a in args.args], args.app)
     launched(before, args.app, args.app)
+
+
+def launch_arg(arg):
+    """A launch argument with a leading ~ or ~/ made the home directory, as a
+    shell would: no shell runs the program, and agents write ~/Projects."""
+    return os.path.expanduser(arg) if arg == "~" or arg.startswith("~/") else arg
 
 
 def cmd_open(args):
@@ -1625,16 +1667,21 @@ class TreeWalk:
                 self.visit(child, [*path, i], depth, pid, app)
 
 
+NO_PID = 0
+
+
 def focused_window_pid():
-    """The pid of the program that owns the focused window, or None."""
+    """The pid of the program that owns the focused window; None when no
+    window has focus, NO_PID when one has but names no pid (an X window
+    without _NET_WM_PID, such as xmessage's)."""
     try:
-        out = run(["xdotool", "getactivewindow", "getwindowpid"], capture=True)
-    except RuntimeError:
+        window = run(["xdotool", "getactivewindow"], capture=True).split()[0]
+    except (RuntimeError, IndexError):
         return None
     try:
-        return int(out.split()[0])
-    except (ValueError, IndexError):
-        return None
+        return int(run(["xdotool", "getwindowpid", window], capture=True).split()[0])
+    except (RuntimeError, ValueError, IndexError):
+        return NO_PID
 
 
 def safe_states(node):
@@ -1677,15 +1724,22 @@ def cmd_tree(args, at=None, apps=None, active_pid=None, screen=None, now=time.mo
         apps = a11y_apps(at)
         active_pid = focused_window_pid() if args.scope == "window" else None
         screen = screen_size()
-    if args.scope == "window" and active_pid is None:
-        raise RuntimeError("no window is focused; use --scope all")
-    roots = tree_roots(apps, args.scope, args.app, active_pid)
+    scope = args.scope
+    if scope == "window" and active_pid == NO_PID:
+        # Not "nothing focused": a window, maybe a modal popup, has focus and
+        # the others' trees would hide it.
+        raise RuntimeError("the focused window names no program, so it has no accessibility tree; take a screenshot")
+    if scope == "window" and active_pid is None:
+        # Nothing has focus (a fresh desktop, or the last window closed): the
+        # whole desktop is the tree the caller can act on.
+        scope = "all"
+    roots = tree_roots(apps, scope, args.app, active_pid)
     if not roots:
         raise RuntimeError("the focused window's program shows no accessible elements; use --scope all or a screenshot"
-                           if args.scope == "window" else "no program shows accessible elements")
+                           if scope == "window" else "no program shows accessible elements")
     walk = TreeWalk(screen, now() + TREE_TIMEOUT_SEC, now)
     for pid, name, node, path in roots:
-        if args.scope == "all" and not walk.truncated:
+        if scope == "all" and not walk.truncated:
             walk.lines.append(f"# {name} (pid {pid})")
         walk.visit(node, path, 0, pid, name)
     save_tree(walk.refs)
@@ -1693,7 +1747,10 @@ def cmd_tree(args, at=None, apps=None, active_pid=None, screen=None, now=time.mo
     for line in walk.lines:
         print(line)
     if walk.truncated:
-        print(f"(truncated at {len(walk.refs)} elements; narrow it with --app or --scope window)")
+        print(f"(truncated at {len(walk.refs)} elements; narrow it with --app"
+              + (")" if scope != args.scope else " or --scope window)"))
+    if scope != args.scope:
+        print("(no window is focused, so this is every program's tree)")
 
 
 def save_tree(refs, path=None):
@@ -2311,6 +2368,7 @@ def parser():
     for name in ("down", "up"):
         s = sub.add_parser(name)
         s.add_argument("--button", choices=sorted(BUTTONS), default="left")
+        s.add_argument("--at", nargs=2, metavar=("X", "Y"))
     s = sub.add_parser("drag")
     for name in ("x1", "y1", "x2", "y2"):
         s.add_argument(name)
@@ -2338,6 +2396,7 @@ def parser():
     s.add_argument("--print-screenshot", choices=["jpeg", "png"])
     s.add_argument("--quality", type=int)
     s.add_argument("--action-id")
+    s.add_argument("--wait", action="store_true")
     s.add_argument("command", nargs=argparse.REMAINDER)
     s = sub.add_parser("record-on")
     s.add_argument("flags", nargs=argparse.REMAINDER)
@@ -2540,17 +2599,22 @@ def act_run(args, inner):
     """act's command, settle wait and screenshot."""
     bound = args.settle_ms / 1000
     shoot = bool(args.screenshot or args.print_screenshot)
+    # --wait settles without a screenshot: a step of several in one call
+    # waits for the screen as the next step would (amendment 23).
+    wait = args.wait and not shoot and bound > 0
     before = None
     output = b""
     if inner:
         command = parse(inner)
-        if shoot and bound > 0:
+        if (shoot or wait) and bound > 0:
             before = screen_crc(min(bound, SETTLE_BEFORE_TIMEOUT_S))
         if args.print_screenshot:
             output = stdout_of(lambda: dispatch(command))
         else:
             dispatch(command)
             sys.stdout.flush()
+    if wait:
+        settle(bound, before=before, idle=SETTLE_POINTER_IDLE_S.get(inner[0]) if inner else None)
     if not shoot:
         return
     quality = None if args.print_screenshot == "png" else (ACT_JPEG_QUALITY if args.quality is None else args.quality)
@@ -2590,6 +2654,8 @@ COMMANDS = {
 def dispatch(args):
     """Runs one parsed command."""
     if args.cmd in INPUT_COMMANDS:
+        if args.cmd == "up" and args.button == "left" and not args.at:
+            args.at = list(pointer())
         size = screen_size() if args.cmd in ("click", "move", "drag") or getattr(args, "at", None) else (0, 0)
         run(xdotool_argv(args.cmd, args, size))
     else:

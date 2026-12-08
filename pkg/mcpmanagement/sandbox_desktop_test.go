@@ -44,7 +44,7 @@ func desktopFakeScreen(t *testing.T, w, h int) *sandboxAPI {
 		case "act":
 			i := slices.Index(argv, "--")
 			res := answer(argv[i+1:])
-			if res["exit_code"] != 0 {
+			if res["exit_code"] != 0 || !slices.Contains(argv[:i], any("--print-screenshot")) {
 				return res
 			}
 			line, _ := json.Marshal(map[string]string{"output": res["stdout"].(string), "screenshot": base64.StdEncoding.EncodeToString(shot.Bytes())})
@@ -206,6 +206,30 @@ func TestActOnAnOlderImageRunsTheSteps(t *testing.T) {
 	res, out = desktopCall(t, cs, "gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "action": "element", "ref": 2, "element_action": "press", "settle_ms": 0})
 	if res.IsError || stringField(t, out, "output") != `[2] button "Go": press (accessibility)` || resultImage(res) == nil {
 		t.Fatalf("element = %v", out)
+	}
+}
+
+// TestActPressAtAPoint: a mouse_down at a point is one act command, the
+// point its --at; a desktop whose image predates amendment 22 refuses --at
+// before running anything, and the tool runs a move and the press instead.
+func TestActPressAtAPoint(t *testing.T) {
+	f := desktopFake(t)
+	answer := f.execAnswer
+	f.execAnswer = func(body map[string]any) (int, any) {
+		if argv, _ := body["cmd"].([]any); len(argv) > 1 && argv[1] == "act" && slices.Contains(argv, any("--at")) {
+			return http.StatusOK, map[string]any{"stderr": "gregale-desktop: error: unrecognized arguments: --at 5 6\n", "exit_code": 2}
+		}
+		return answer(body)
+	}
+	cs, _ := connectSandboxClient(t, f, Options{AllowWrites: true, Toolsets: []string{ToolsetSandbox}}, nil)
+	res, out := desktopCall(t, cs, "gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "action": "mouse_down", "x": 5, "y": 6, "settle_ms": 0})
+	if res.IsError || resultImage(res) == nil {
+		t.Fatalf("mouse_down = %v content=%+v", out, res.Content)
+	}
+	want := [][]any{{"size"}, {"act", "--settle-ms", "0", "--print-screenshot", "jpeg", "--quality", "75", "--", "down", "--button", "left", "--at", "5", "6"},
+		{"move", "5", "6"}, {"down", "--button", "left"}, {"screenshot", "--format", "jpeg", "--quality", "75", "--base64"}}
+	if got := execArgvs(f); !reflect.DeepEqual(got, want) {
+		t.Fatalf("argvs = %v", got)
 	}
 }
 
@@ -395,6 +419,10 @@ func TestDesktopActionArgv(t *testing.T) {
 		{"right", actSandboxDesktopArgs{Action: "right_click", X: n(1), Y: n(2)}, [][]string{{"click", "1", "2", "--button", "right"}}, ""},
 		{"drag", actSandboxDesktopArgs{Action: "drag", X: n(1), Y: n(2), ToX: n(3), ToY: n(4)}, [][]string{{"drag", "1", "2", "3", "4"}}, ""},
 		{"down", actSandboxDesktopArgs{Action: "mouse_down"}, [][]string{{"down", "--button", "left"}}, ""},
+		{"down at a point", actSandboxDesktopArgs{Action: "mouse_down", X: n(5), Y: n(6)}, [][]string{{"move", "5", "6"}, {"down", "--button", "left"}}, ""},
+		{"up at a point", actSandboxDesktopArgs{Action: "mouse_up", X: n(7), Y: n(8), Button: "right"}, [][]string{{"move", "7", "8"}, {"up", "--button", "right"}}, ""},
+		{"down with x only", actSandboxDesktopArgs{Action: "mouse_down", X: n(5)}, nil, "both x and y, or neither"},
+		{"down with to_x", actSandboxDesktopArgs{Action: "mouse_down", ToX: n(5), ToY: n(6)}, nil, "to_x does not go with mouse_down"},
 		{"scroll in place", actSandboxDesktopArgs{Action: "scroll", Direction: "up", Amount: 5}, [][]string{{"scroll", "up", "5"}}, ""},
 		{"keys", actSandboxDesktopArgs{Action: "key", Keys: []string{"ctrl+l", "Return"}}, [][]string{{"key", "--", "ctrl+l", "Return"}}, ""},
 		{"launch", actSandboxDesktopArgs{Action: "launch", App: "firefox", Args: []string{"https://example.com"}}, [][]string{{"launch", "firefox", "--", "https://example.com"}}, ""},
@@ -512,10 +540,15 @@ func TestActOnceLimits(t *testing.T) {
 	}
 
 	for msg, want := range map[string]bool{
-		"unrecognized arguments: --print-screenshot":         true,
-		"arguments non reconnus : --print-screenshot jpeg":   true,
-		"x must be within the 1024-pixel screen; got 1500":   false,
-		"screenshot and print-screenshot do not go together": false,
+		"unrecognized arguments: --print-screenshot":                 true,
+		"unrecognized arguments: --at 5 6":                           true,
+		"gregale-desktop: error: unrecognized arguments: --at 5 6\n": true,
+		"arguments non reconnus : --at 5 6":                          true,
+		"down takes --at only with x and y; got --at 5":              false,
+		"(5, 6) is outside the screen; drop --at or use x":           false,
+		"arguments non reconnus : --print-screenshot jpeg":           true,
+		"x must be within the 1024-pixel screen; got 1500":           false,
+		"screenshot and print-screenshot do not go together":         false,
 	} {
 		if got := desktopActOnceUnknown(invalid("invalid_argument", msg)); got != want {
 			t.Errorf("desktopActOnceUnknown(%q) = %v, want %v", msg, got, want)

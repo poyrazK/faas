@@ -141,6 +141,12 @@ func WorkloadAdmissionReasonsWithManaged(workloads []reposcan.Workload, managed 
 		if err := api.ValidateConfigFiles(workload.ConfigFiles); err != nil {
 			reasons = append(reasons, fmt.Sprintf("workload %q has invalid configs: %s", workload.Name, err))
 		}
+		if err := api.ValidateGuestHostname(workload.Hostname); err != nil {
+			reasons = append(reasons, fmt.Sprintf("workload %q has an invalid hostname: %s", workload.Name, err))
+		}
+		if err := api.ValidateHostEntries(workload.ExtraHosts); err != nil {
+			reasons = append(reasons, fmt.Sprintf("workload %q has invalid extra_hosts: %s", workload.Name, err))
+		}
 		if workload.Image != "" && !workload.DockerfileBuild.IsZero() {
 			reasons = append(reasons, fmt.Sprintf("workload %q is a prebuilt image; build options apply only to Dockerfile builds", workload.Name))
 		}

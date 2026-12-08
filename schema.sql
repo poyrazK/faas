@@ -37324,6 +37324,20 @@ CREATE TABLE public.analytics_cohorts (
 
 
 --
+-- Name: analytics_environment_settings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.analytics_environment_settings (
+    environment_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    request_events boolean DEFAULT false NOT NULL,
+    request_cursor_at timestamp with time zone,
+    request_cursor_id uuid,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: analytics_events; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -37338,7 +37352,9 @@ CREATE TABLE public.analytics_events (
     value bigint DEFAULT 0 NOT NULL,
     properties jsonb DEFAULT '{}'::jsonb NOT NULL,
     flags jsonb DEFAULT '{}'::jsonb NOT NULL,
-    CONSTRAINT analytics_events_chk CHECK (((name ~ '^[a-z][a-z0-9_.-]{0,63}$'::text) AND ((subject_hash IS NULL) OR (length(subject_hash) = 32)) AND (jsonb_typeof(properties) = 'object'::text) AND (jsonb_typeof(flags) = 'object'::text)))
+    source text DEFAULT 'app'::text NOT NULL,
+    CONSTRAINT analytics_events_chk CHECK (((name ~ '^[a-z][a-z0-9_.-]{0,63}$'::text) AND ((subject_hash IS NULL) OR (length(subject_hash) = 32)) AND (jsonb_typeof(properties) = 'object'::text) AND (jsonb_typeof(flags) = 'object'::text))),
+    CONSTRAINT analytics_events_source_chk CHECK ((source = ANY (ARRAY['app'::text, 'server'::text, 'browser'::text, 'request'::text])))
 );
 
 
@@ -37359,6 +37375,53 @@ CREATE SEQUENCE public.analytics_events_id_seq
 --
 
 ALTER SEQUENCE public.analytics_events_id_seq OWNED BY public.analytics_events.id;
+
+
+--
+-- Name: analytics_export_destinations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.analytics_export_destinations (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    project_id uuid NOT NULL,
+    environment_id uuid NOT NULL,
+    kind text NOT NULL,
+    name text NOT NULL,
+    config jsonb DEFAULT '{}'::jsonb NOT NULL,
+    secret_sealed bytea NOT NULL,
+    enabled boolean DEFAULT true NOT NULL,
+    exported_through_day date,
+    cursor_event_id bigint DEFAULT 0 NOT NULL,
+    lease_until timestamp with time zone,
+    next_attempt_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_success_at timestamp with time zone,
+    last_error text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT analytics_export_destinations_chk CHECK (((kind = ANY (ARRAY['bucket'::text, 'webhook'::text])) AND (name ~ '^[a-z][a-z0-9_.-]{0,63}$'::text) AND (jsonb_typeof(config) = 'object'::text) AND (length(last_error) <= 1024)))
+);
+
+
+--
+-- Name: analytics_ingest_keys; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.analytics_ingest_keys (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    project_id uuid NOT NULL,
+    environment_id uuid NOT NULL,
+    kind text NOT NULL,
+    name text NOT NULL,
+    key_hash bytea NOT NULL,
+    key_prefix text NOT NULL,
+    allowed_origins text[] DEFAULT '{}'::text[] NOT NULL,
+    created_by text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_used_at timestamp with time zone,
+    revoked_at timestamp with time zone,
+    CONSTRAINT analytics_ingest_keys_chk CHECK (((kind = ANY (ARRAY['server'::text, 'browser'::text])) AND (length(key_hash) = 32) AND (name ~ '^[a-z][a-z0-9_.-]{0,63}$'::text) AND (cardinality(allowed_origins) <= 10) AND ((kind = 'browser'::text) = (cardinality(allowed_origins) > 0))))
+);
 
 
 --
@@ -57995,6 +58058,35 @@ CREATE TABLE public.object_deletions (
 
 
 --
+-- Name: object_derive_rules; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.object_derive_rules (
+    id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    bucket_id uuid NOT NULL,
+    name text NOT NULL,
+    pattern text NOT NULL,
+    route text NOT NULL,
+    source text DEFAULT ''::text NOT NULL,
+    allowed_values jsonb DEFAULT '{}'::jsonb NOT NULL,
+    max_bytes bigint NOT NULL,
+    managed_by text DEFAULT 'api'::text NOT NULL,
+    enabled boolean DEFAULT true NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT object_derive_rules_allowed_values_check CHECK ((jsonb_typeof(allowed_values) = 'object'::text)),
+    CONSTRAINT object_derive_rules_managed_by_check CHECK ((managed_by = ANY (ARRAY['api'::text, 'manifest'::text]))),
+    CONSTRAINT object_derive_rules_max_bytes_check CHECK (((max_bytes > 0) AND (max_bytes <= 33554432))),
+    CONSTRAINT object_derive_rules_name_check CHECK ((name ~ '^[a-z][a-z0-9-]{0,62}$'::text)),
+    CONSTRAINT object_derive_rules_pattern_check CHECK (((length(pattern) >= 1) AND (length(pattern) <= 512))),
+    CONSTRAINT object_derive_rules_route_check CHECK ((((length(route) >= 1) AND (length(route) <= 512)) AND ("left"(route, 1) = '/'::text))),
+    CONSTRAINT object_derive_rules_source_check CHECK ((length(source) <= 512))
+);
+
+
+--
 -- Name: object_inventory_schedule; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -69197,7 +69289,7 @@ CREATE TABLE public.sandbox_actions (
     idempotency_key text,
     CONSTRAINT sandbox_actions_args_check CHECK (((jsonb_typeof(args) = 'object'::text) AND (octet_length((args)::text) <= 8192))),
     CONSTRAINT sandbox_actions_check CHECK (((state = 'done'::text) = (finished_at IS NOT NULL))),
-    CONSTRAINT sandbox_actions_kind_v5_check CHECK ((kind = ANY (ARRAY['navigate'::text, 'click'::text, 'type'::text, 'press'::text, 'scroll'::text, 'back'::text, 'snapshot'::text, 'select'::text, 'hover'::text, 'wait'::text, 'upload'::text, 'tab_open'::text, 'tab_switch'::text, 'tab_close'::text, 'mcp'::text, 'network'::text, 'console'::text, 'network_body'::text, 'har'::text, 'desktop_screenshot'::text, 'desktop_click'::text, 'desktop_move'::text, 'desktop_drag'::text, 'desktop_mouse_down'::text, 'desktop_mouse_up'::text, 'desktop_scroll'::text, 'desktop_type'::text, 'desktop_key'::text, 'desktop_launch'::text, 'desktop_open'::text, 'desktop_windows'::text, 'desktop_tree'::text, 'desktop_element'::text]))),
+    CONSTRAINT sandbox_actions_kind_v8_check CHECK ((kind = ANY (ARRAY['navigate'::text, 'click'::text, 'type'::text, 'press'::text, 'scroll'::text, 'back'::text, 'snapshot'::text, 'select'::text, 'hover'::text, 'wait'::text, 'upload'::text, 'tab_open'::text, 'tab_switch'::text, 'tab_close'::text, 'mcp'::text, 'network'::text, 'console'::text, 'network_body'::text, 'har'::text, 'storage_state_import'::text, 'storage_state_export'::text, 'desktop_screenshot'::text, 'desktop_click'::text, 'desktop_move'::text, 'desktop_drag'::text, 'desktop_mouse_down'::text, 'desktop_mouse_up'::text, 'desktop_scroll'::text, 'desktop_type'::text, 'desktop_key'::text, 'desktop_launch'::text, 'desktop_open'::text, 'desktop_windows'::text, 'desktop_tree'::text, 'desktop_element'::text, 'desktop_steps'::text, 'exec'::text, 'file_read'::text, 'file_write'::text, 'file_list'::text]))),
     CONSTRAINT sandbox_actions_origin_check CHECK ((((endpoint_id IS NOT NULL) AND (thread_id IS NOT NULL) AND (tool_call_id IS NOT NULL) AND (issued_at IS NOT NULL) AND (idempotency_key IS NULL)) OR ((endpoint_id IS NULL) AND (thread_id IS NULL) AND (tool_call_id IS NULL) AND (issued_at IS NULL) AND (idempotency_key IS NOT NULL) AND ((char_length(idempotency_key) >= 1) AND (char_length(idempotency_key) <= 255))))),
     CONSTRAINT sandbox_actions_output_check CHECK (((output IS NULL) OR (octet_length(output) <= 262144))),
     CONSTRAINT sandbox_actions_seq_check CHECK ((seq >= 1)),
@@ -69484,6 +69576,47 @@ COMMENT ON TABLE public.sandbox_egress_proxies IS 'ADR-20261202083459 customer e
 
 
 --
+-- Name: sandbox_job_secrets; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_job_secrets (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    environment_id uuid NOT NULL,
+    key text NOT NULL,
+    ciphertext bytea NOT NULL,
+    version bigint DEFAULT 1 NOT NULL,
+    CONSTRAINT sandbox_job_secrets_ciphertext_check CHECK (((octet_length(ciphertext) >= 1) AND (octet_length(ciphertext) <= 8192))),
+    CONSTRAINT sandbox_job_secrets_key_check CHECK ((key ~ '^[A-Za-z][A-Za-z0-9_]{0,127}$'::text)),
+    CONSTRAINT sandbox_job_secrets_version_check CHECK ((version > 0))
+);
+
+
+--
+-- Name: sandbox_jobs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_jobs (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    sandbox_id uuid NOT NULL,
+    idempotency_key text NOT NULL,
+    request jsonb NOT NULL,
+    progress jsonb DEFAULT '{}'::jsonb NOT NULL,
+    state text DEFAULT 'queued'::text NOT NULL,
+    cancel_requested boolean DEFAULT false NOT NULL,
+    lease_token text,
+    lease_until timestamp with time zone,
+    next_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT sandbox_jobs_check CHECK (((lease_token IS NULL) = (lease_until IS NULL))),
+    CONSTRAINT sandbox_jobs_idempotency_key_check CHECK (((octet_length(idempotency_key) >= 1) AND (octet_length(idempotency_key) <= 128))),
+    CONSTRAINT sandbox_jobs_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'ready'::text, 'starting'::text, 'running'::text, 'archiving'::text, 'saving_archive'::text, 'closing'::text, 'succeeded'::text, 'failed'::text, 'cancelled'::text])))
+);
+
+
+--
 -- Name: sandbox_ports; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -69698,6 +69831,10 @@ CREATE TABLE public.sandbox_sessions (
     pinned_template_ready_cmd text,
     pinned_template_ready_timeout_s integer,
     pinned_registry_rootfs_key text,
+    template_build_id uuid,
+    template_start_cmd text,
+    template_ready_cmd text,
+    template_ready_timeout_s integer,
     CONSTRAINT sandbox_sessions_browser_dialogs_check CHECK (((browser_dialogs IS NULL) OR (browser_dialogs = ANY (ARRAY['accept'::text, 'dismiss'::text, 'leave'::text])))),
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_closed_check CHECK (((state = ANY (ARRAY['closed'::text, 'expired'::text, 'failed'::text])) = (closed_at IS NOT NULL))),
@@ -69897,6 +70034,7 @@ CREATE TABLE public.sandbox_workspace_snapshots (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     ready_at timestamp with time zone,
     requires_app_read boolean DEFAULT false NOT NULL,
+    unpacked_bytes bigint,
     CONSTRAINT sandbox_workspace_snapshots_check CHECK (((bytes IS NULL) OR ((bytes >= 0) AND (bytes <= reserved_bytes)))),
     CONSTRAINT sandbox_workspace_snapshots_ready_check CHECK (((state = 'ready'::text) = ((ready_at IS NOT NULL) AND (bytes IS NOT NULL) AND (sha256 IS NOT NULL)))),
     CONSTRAINT sandbox_workspace_snapshots_reserved_bytes_check CHECK ((reserved_bytes > 0)),
@@ -73835,11 +73973,43 @@ ALTER TABLE ONLY public.analytics_cohorts
 
 
 --
+-- Name: analytics_environment_settings analytics_environment_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_environment_settings
+    ADD CONSTRAINT analytics_environment_settings_pkey PRIMARY KEY (environment_id);
+
+
+--
 -- Name: analytics_events analytics_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.analytics_events
     ADD CONSTRAINT analytics_events_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: analytics_export_destinations analytics_export_destinations_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_export_destinations
+    ADD CONSTRAINT analytics_export_destinations_name_key UNIQUE (environment_id, name);
+
+
+--
+-- Name: analytics_export_destinations analytics_export_destinations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_export_destinations
+    ADD CONSTRAINT analytics_export_destinations_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: analytics_ingest_keys analytics_ingest_keys_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_ingest_keys
+    ADD CONSTRAINT analytics_ingest_keys_pkey PRIMARY KEY (id);
 
 
 --
@@ -83219,6 +83389,22 @@ ALTER TABLE ONLY public.object_deletions
 
 
 --
+-- Name: object_derive_rules object_derive_rules_bucket_id_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.object_derive_rules
+    ADD CONSTRAINT object_derive_rules_bucket_id_name_key UNIQUE (bucket_id, name);
+
+
+--
+-- Name: object_derive_rules object_derive_rules_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.object_derive_rules
+    ADD CONSTRAINT object_derive_rules_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: object_inventory_schedule object_inventory_schedule_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -88171,6 +88357,46 @@ ALTER TABLE ONLY public.sandbox_egress_proxies
 
 
 --
+-- Name: sandbox_job_secrets sandbox_job_secrets_environment_id_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_secrets
+    ADD CONSTRAINT sandbox_job_secrets_environment_id_key_key UNIQUE (environment_id, key);
+
+
+--
+-- Name: sandbox_job_secrets sandbox_job_secrets_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_secrets
+    ADD CONSTRAINT sandbox_job_secrets_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_jobs sandbox_jobs_account_id_idempotency_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_jobs
+    ADD CONSTRAINT sandbox_jobs_account_id_idempotency_key_key UNIQUE (account_id, idempotency_key);
+
+
+--
+-- Name: sandbox_jobs sandbox_jobs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_jobs
+    ADD CONSTRAINT sandbox_jobs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_jobs sandbox_jobs_sandbox_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_jobs
+    ADD CONSTRAINT sandbox_jobs_sandbox_id_key UNIQUE (sandbox_id);
+
+
+--
 -- Name: sandbox_ports sandbox_ports_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -90536,6 +90762,13 @@ CREATE INDEX analytics_cohorts_refresh_idx ON public.analytics_cohorts USING btr
 
 
 --
+-- Name: analytics_environment_settings_request_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX analytics_environment_settings_request_idx ON public.analytics_environment_settings USING btree (environment_id) WHERE request_events;
+
+
+--
 -- Name: analytics_events_at_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -90550,6 +90783,13 @@ CREATE INDEX analytics_events_customer_at_idx ON public.analytics_events USING b
 
 
 --
+-- Name: analytics_events_env_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX analytics_events_env_id_idx ON public.analytics_events USING btree (environment_id, id);
+
+
+--
 -- Name: analytics_events_env_name_at_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -90561,6 +90801,27 @@ CREATE INDEX analytics_events_env_name_at_idx ON public.analytics_events USING b
 --
 
 CREATE INDEX analytics_events_subject_at_idx ON public.analytics_events USING btree (environment_id, subject_hash, at) WHERE (subject_hash IS NOT NULL);
+
+
+--
+-- Name: analytics_export_destinations_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX analytics_export_destinations_due_idx ON public.analytics_export_destinations USING btree (next_attempt_at) WHERE enabled;
+
+
+--
+-- Name: analytics_ingest_keys_env_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX analytics_ingest_keys_env_idx ON public.analytics_ingest_keys USING btree (environment_id) WHERE (revoked_at IS NULL);
+
+
+--
+-- Name: analytics_ingest_keys_hash_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX analytics_ingest_keys_hash_idx ON public.analytics_ingest_keys USING btree (key_hash);
 
 
 --
@@ -95594,6 +95855,20 @@ CREATE INDEX idempotency_keys_publish_receipts_created_at_idx ON public.idempote
 
 
 --
+-- Name: idempotency_keys_sandbox_capture_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idempotency_keys_sandbox_capture_expiry_idx ON public.idempotency_keys USING btree (created_at) WHERE (starts_with(key, ('sandbox workspace capture'::text || chr(10))) OR starts_with(key, ('sandbox workspace dispatch'::text || chr(10))) OR starts_with(key, ('sandbox workspace completed'::text || chr(10))) OR starts_with(key, ('sandbox workspace cancellation'::text || chr(10))));
+
+
+--
+-- Name: idempotency_keys_sandbox_checkout_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idempotency_keys_sandbox_checkout_expiry_idx ON public.idempotency_keys USING btree (created_at) WHERE starts_with(key, ('sandbox checkout root'::text || chr(10)));
+
+
+--
 -- Name: inbound_webhook_endpoints_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -98202,6 +98477,13 @@ CREATE UNIQUE INDEX object_deletions_active_key ON public.object_deletions USING
 --
 
 CREATE INDEX object_deletions_due ON public.object_deletions USING btree (retry_at, id) WHERE (state = ANY (ARRAY['prepared'::text, 'dispatched'::text]));
+
+
+--
+-- Name: object_derive_rules_app_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX object_derive_rules_app_idx ON public.object_derive_rules USING btree (account_id, app_id);
 
 
 --
@@ -101971,6 +102253,27 @@ CREATE INDEX sandbox_cli_apps_app_idx ON public.sandbox_cli_apps USING btree (ap
 
 
 --
+-- Name: sandbox_jobs_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_jobs_expiry_idx ON public.sandbox_jobs USING btree (expires_at) WHERE (state = ANY (ARRAY['succeeded'::text, 'failed'::text, 'cancelled'::text]));
+
+
+--
+-- Name: sandbox_jobs_history_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_jobs_history_idx ON public.sandbox_jobs USING btree (account_id, created_at DESC, id DESC);
+
+
+--
+-- Name: sandbox_jobs_runnable_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_jobs_runnable_idx ON public.sandbox_jobs USING btree (next_at, id) WHERE (state <> ALL (ARRAY['succeeded'::text, 'failed'::text, 'cancelled'::text]));
+
+
+--
 -- Name: sandbox_ports_tcp_public_port_uniq; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -102087,6 +102390,13 @@ CREATE INDEX sandbox_workspace_snapshots_expiry_idx ON public.sandbox_workspace_
 --
 
 CREATE INDEX sandbox_workspace_snapshots_pending_idx ON public.sandbox_workspace_snapshots USING btree (created_at) WHERE (state = 'pending'::text);
+
+
+--
+-- Name: sandbox_workspace_sources_digest_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_workspace_sources_digest_idx ON public.sandbox_workspace_snapshots USING btree (account_id, sha256) WHERE ((sandbox_id = '00000000-0000-0000-0000-000000000000'::uuid) AND (delete_requested_at IS NULL));
 
 
 --
@@ -113058,6 +113368,22 @@ ALTER TABLE ONLY public.analytics_cohorts
 
 
 --
+-- Name: analytics_environment_settings analytics_environment_settings_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_environment_settings
+    ADD CONSTRAINT analytics_environment_settings_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: analytics_environment_settings analytics_environment_settings_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_environment_settings
+    ADD CONSTRAINT analytics_environment_settings_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
 -- Name: analytics_events analytics_events_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -113079,6 +113405,54 @@ ALTER TABLE ONLY public.analytics_events
 
 ALTER TABLE ONLY public.analytics_events
     ADD CONSTRAINT analytics_events_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: analytics_export_destinations analytics_export_destinations_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_export_destinations
+    ADD CONSTRAINT analytics_export_destinations_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: analytics_export_destinations analytics_export_destinations_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_export_destinations
+    ADD CONSTRAINT analytics_export_destinations_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: analytics_export_destinations analytics_export_destinations_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_export_destinations
+    ADD CONSTRAINT analytics_export_destinations_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE CASCADE;
+
+
+--
+-- Name: analytics_ingest_keys analytics_ingest_keys_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_ingest_keys
+    ADD CONSTRAINT analytics_ingest_keys_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: analytics_ingest_keys analytics_ingest_keys_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_ingest_keys
+    ADD CONSTRAINT analytics_ingest_keys_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: analytics_ingest_keys analytics_ingest_keys_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_ingest_keys
+    ADD CONSTRAINT analytics_ingest_keys_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE CASCADE;
 
 
 --
@@ -123930,6 +124304,30 @@ ALTER TABLE ONLY public.object_deletions
 
 
 --
+-- Name: object_derive_rules object_derive_rules_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.object_derive_rules
+    ADD CONSTRAINT object_derive_rules_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: object_derive_rules object_derive_rules_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.object_derive_rules
+    ADD CONSTRAINT object_derive_rules_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: object_derive_rules object_derive_rules_bucket_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.object_derive_rules
+    ADD CONSTRAINT object_derive_rules_bucket_id_fkey FOREIGN KEY (bucket_id) REFERENCES public.object_buckets(id) ON DELETE CASCADE;
+
+
+--
 -- Name: object_inventory_schedule object_inventory_schedule_bucket_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -129935,6 +130333,30 @@ ALTER TABLE ONLY public.sandbox_egress_policies
 
 ALTER TABLE ONLY public.sandbox_egress_proxies
     ADD CONSTRAINT sandbox_egress_proxies_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_job_secrets sandbox_job_secrets_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_secrets
+    ADD CONSTRAINT sandbox_job_secrets_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_jobs sandbox_jobs_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_jobs
+    ADD CONSTRAINT sandbox_jobs_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_jobs sandbox_jobs_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_jobs
+    ADD CONSTRAINT sandbox_jobs_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
 
 
 --

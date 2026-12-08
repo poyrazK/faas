@@ -243,7 +243,8 @@ func TestComposeUnsupportedKeysWarn(t *testing.T) {
       context: .
       args: {NODE_ENV: production}
       target: runtime
-      cache_from: [api:latest]
+      cache_to: [type=local,dest=/tmp/cache]
+      privileged: true
     platform: linux/arm64
   db:
     image: postgres:16
@@ -260,7 +261,8 @@ func TestComposeUnsupportedKeysWarn(t *testing.T) {
 		"web: labels ignored: container labels are not used",
 		"web: networks ignored: services reach each other through depends_on service bindings",
 		"web: mystery ignored: not supported by Gregale",
-		"api: build.cache_from ignored: the builder uses only build.context, build.dockerfile, build.args, build.target, build.secrets and build.ssh",
+		"api: build.cache_to ignored: Gregale keeps its own build cache for each app",
+		"api: build.privileged ignored: the builder uses only build.args, build.cache_from, build.context, build.dockerfile, build.dockerfile_inline, build.extra_hosts, build.labels, build.network, build.secrets, build.shm_size, build.ssh, build.target, build.ulimits",
 		"api: platform ignored: services run on linux/amd64",
 	} {
 		if !containsWarning(result.Warnings, want) {

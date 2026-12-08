@@ -82,7 +82,7 @@ func TestBridgeControlConnectReadAndClose(t *testing.T) {
 	if entry.control == nil {
 		t.Fatal("no control connection after connectControl")
 	}
-	end := counters.BeginRequest()
+	end, _ := counters.AdmitRequest(context.Background())
 	got := m.readBridgeActivity(ctx)
 	if len(got) != 1 || got[0].instance != "inst-1" || got[0].err != nil || got[0].stats.Inflight != 1 {
 		t.Fatalf("readBridgeActivity = %+v, want inst-1 with 1 in flight", got)

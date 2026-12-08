@@ -2,11 +2,14 @@ package api_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -129,6 +132,47 @@ func TestRequestTimeoutOperationBudgets(t *testing.T) {
 	}
 }
 
+func TestSandboxSourceUploadRequestBudget(t *testing.T) {
+	const origin = "https://example.test"
+	for _, test := range []struct {
+		name   string
+		client *api.Client
+		caller time.Duration
+		want   time.Duration
+	}{
+		{"default", api.NewClient(origin, "test-token"), 0, api.SandboxSourceUploadTimeout},
+		{"request override", api.NewClientWithRequestTimeout(origin, "test-token", time.Minute), 0, time.Minute},
+		{"upload override", api.NewClientWithDeployTimeout(origin, "test-token", 2*time.Minute), 0, 2 * time.Minute},
+		{"caller deadline", api.NewClient(origin, "test-token"), 2 * time.Second, 2 * time.Second},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := t.Context()
+			if test.caller > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, test.caller)
+				defer cancel()
+			}
+			called := false
+			test.client.WrapTransport(func(http.RoundTripper) http.RoundTripper {
+				return timeoutRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+					called = true
+					deadline, ok := r.Context().Deadline()
+					if remaining := time.Until(deadline); !ok || remaining > test.want || remaining < test.want-time.Second {
+						t.Errorf("source upload budget = %s, want %s", remaining, test.want)
+					}
+					if r.Header.Get("Authorization") != "Bearer test-token" {
+						t.Error("source upload lost authorization")
+					}
+					return &http.Response{StatusCode: http.StatusCreated, Header: make(http.Header), ContentLength: 2, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+				})
+			})
+			if _, err := test.client.UploadSandboxSource(ctx, strings.NewReader("archive"), 7, strings.Repeat("a", 64)); err != nil || !called {
+				t.Fatalf("source upload failed: %v (transport called=%v)", err, called)
+			}
+		})
+	}
+}
+
 func TestCacheRefreshRecheckUsesItsOperationBudget(t *testing.T) {
 	for _, test := range []struct {
 		name     string
@@ -242,5 +286,278 @@ func TestRequestTimeoutStreamBodyRemainsUnbounded(t *testing.T) {
 	}
 	if transport.ResponseHeaderTimeout != time.Nanosecond {
 		t.Fatal("constructor mutated the default transport")
+	}
+}
+
+func TestSandboxWorkspacePersistUsesArchiveDeadline(t *testing.T) {
+	client := api.NewClient("https://example.test", "account-token")
+	client.WrapTransport(func(http.RoundTripper) http.RoundTripper {
+		return timeoutRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.Method != http.MethodPost || r.URL.Path != "/v1/sandboxes/session/workspace:persist" ||
+				r.Header.Get("Authorization") != "Bearer sandbox-token" {
+				t.Errorf("incorrect persistence request: %s %s", r.Method, r.URL.Path)
+			}
+			deadline, ok := r.Context().Deadline()
+			if !ok || time.Until(deadline) < api.SandboxWorkspacePersistTimeout()-time.Minute {
+				t.Errorf("archive request budget = %v", time.Until(deadline))
+			}
+			const body = `{"snapshot_id":"snapshot","bytes":25}`
+			return &http.Response{
+				StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
+				Body: io.NopCloser(strings.NewReader(body)), ContentLength: int64(len(body)),
+			}, nil
+		})
+	})
+	archive, err := client.PersistSandboxWorkspace(t.Context(), "session", "sandbox-token", "report")
+	if err != nil || archive.SnapshotID != "snapshot" || archive.Bytes != 25 {
+		t.Fatalf("archive = %+v, %v", archive, err)
+	}
+	if client.HTTPClient().Timeout != api.DefaultClientTimeout {
+		t.Fatal("archive call changed the JSON client timeout")
+	}
+}
+
+func TestSandboxArchiveResumesAfterTruncatedBody(t *testing.T) {
+	const path = "/v1/sandbox-snapshots/snapshot/archive"
+	const full = "ABCDEFGHIJ"
+	client := api.NewClient("https://example.test", "account-token")
+	var calls int
+	client.WrapTransport(func(http.RoundTripper) http.RoundTripper {
+		return timeoutRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls++
+			if r.URL.Path != path || r.Header.Get("Authorization") != "" {
+				t.Errorf("unexpected archive request: %s %s", r.Method, r.URL.Path)
+			}
+			switch calls {
+			case 1:
+				if r.Header.Get("Range") != "" {
+					t.Errorf("first request unexpectedly has a range")
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Accept-Ranges": {"bytes"}},
+					Body: io.NopCloser(strings.NewReader(full[:4])), ContentLength: int64(len(full))}, nil
+			case 2:
+				if r.Header.Get("Range") != "bytes=4-9" {
+					t.Errorf("unexpected first resume: %v", r.Header)
+				}
+				return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody}, nil
+			case 3:
+				if r.Header.Get("Range") != "bytes=4-9" || r.Header.Get("If-Range") != `"fixture-digest"` {
+					t.Errorf("unexpected resume headers: %v", r.Header)
+				}
+				return &http.Response{StatusCode: http.StatusPartialContent,
+					Header: http.Header{"Content-Range": {"bytes 4-9/10"}},
+					Body:   io.NopCloser(strings.NewReader(full[4:])), ContentLength: 6}, nil
+			default:
+				t.Fatalf("unexpected archive request number %d", calls)
+				return nil, nil
+			}
+		})
+	})
+	link := api.SandboxArchiveLink{SnapshotID: "snapshot", URL: path + "?" + api.SandboxFileLinkTokenParam + "=fixture",
+		Bytes: int64(len(full)), SHA256: "fixture-digest"}
+	body, err := client.OpenSandboxArchive(t.Context(), link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer body.Close()
+	got, err := io.ReadAll(body)
+	if err != nil || string(got) != full || calls != 3 {
+		t.Fatalf("resumed body = %q, %v, %d requests", got, err, calls)
+	}
+	if api.SandboxArchiveDownloadTimeout(20<<30) <= api.SandboxDataTimeout ||
+		api.SandboxArchiveDownloadTimeout(20<<30) >= api.CustomerRequestEnvelopeTimeout {
+		t.Fatal("large archive timeout falls outside the request envelope")
+	}
+}
+
+func TestSandboxArchiveRetriesBeforeFirstByte(t *testing.T) {
+	const path = "/v1/sandbox-snapshots/snapshot/archive"
+	const full = "archive"
+	client := api.NewClient("https://example.test", "account-token")
+	var calls int
+	client.WrapTransport(func(http.RoundTripper) http.RoundTripper {
+		return timeoutRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls++
+			if r.URL.Path != path || r.Header.Get("Range") != "" || r.Header.Get("Authorization") != "" {
+				t.Errorf("unexpected request %s %v", r.URL.Path, r.Header)
+			}
+			payload := ""
+			if calls > 1 {
+				payload = full
+			}
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Accept-Ranges": {"bytes"}},
+				Body: io.NopCloser(strings.NewReader(payload)), ContentLength: int64(len(full))}, nil
+		})
+	})
+	link := api.SandboxArchiveLink{SnapshotID: "snapshot", URL: path + "?" + api.SandboxFileLinkTokenParam + "=fixture",
+		Bytes: int64(len(full))}
+	body, err := client.OpenSandboxArchive(t.Context(), link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer body.Close()
+	got, err := io.ReadAll(body)
+	if err != nil || string(got) != full || calls != 2 {
+		t.Fatalf("retried body = %q, %v, %d requests", got, err, calls)
+	}
+}
+
+func TestSandboxArchiveRenewsLinkThatExpiresDuringResume(t *testing.T) {
+	const path = "/v1/sandbox-snapshots/snapshot/archive"
+	const receiptDigest = "fixture-digest"
+	const full = "helloworld"
+	client := api.NewClient("https://example.test", "account-token")
+	var requests, renewals int
+	var expires time.Time
+	link := api.SandboxArchiveLink{SnapshotID: "snapshot", URL: path + "?" + api.SandboxFileLinkTokenParam + "=old",
+		Bytes: int64(len(full)), SHA256: receiptDigest}
+	expires = time.Now().Add(500 * time.Millisecond)
+	link.ExpiresAt = expires
+	client.WrapTransport(func(http.RoundTripper) http.RoundTripper {
+		return timeoutRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.Method == http.MethodPost {
+				renewals++
+				if r.URL.Path != path+"-link" || r.Header.Get("Authorization") != "Bearer account-token" {
+					t.Errorf("unexpected renewal %s %v", r.URL.Path, r.Header)
+				}
+				renewed := link
+				renewed.URL = path + "?" + api.SandboxFileLinkTokenParam + "=new"
+				renewed.ExpiresAt = time.Now().Add(time.Minute)
+				raw, err := json.Marshal(renewed)
+				if err != nil {
+					return nil, err
+				}
+				return &http.Response{StatusCode: http.StatusCreated, ContentLength: int64(len(raw)),
+					Body: io.NopCloser(strings.NewReader(string(raw)))}, nil
+			}
+			requests++
+			if requests == 1 {
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Accept-Ranges": {"bytes"}},
+					Body: io.NopCloser(strings.NewReader(full[:5])), ContentLength: int64(len(full))}, nil
+			}
+			if r.Header.Get("Range") != "bytes=5-9" || r.Header.Get("If-Range") != `"fixture-digest"` ||
+				r.Header.Get("Authorization") != "" {
+				t.Errorf("unexpected resume headers %v", r.Header)
+			}
+			if r.URL.Query().Get(api.SandboxFileLinkTokenParam) == "old" {
+				if !time.Now().Before(expires) {
+					t.Fatal("the resume must begin before the link expires")
+				}
+				time.Sleep(time.Until(expires) + time.Millisecond)
+				return &http.Response{StatusCode: http.StatusNotFound, ContentLength: 0, Body: http.NoBody}, nil
+			}
+			return &http.Response{StatusCode: http.StatusPartialContent, Header: http.Header{"Content-Range": {"bytes 5-9/10"}},
+				Body: io.NopCloser(strings.NewReader(full[5:])), ContentLength: 5}, nil
+		})
+	})
+	body, err := client.OpenSandboxArchive(t.Context(), link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer body.Close()
+	got, err := io.ReadAll(body)
+	if err != nil || string(got) != full || requests != 3 || renewals != 1 {
+		t.Fatalf("resumed body = %q, %v, %d downloads and %d renewals", got, err, requests, renewals)
+	}
+}
+
+func TestSandboxArchiveResumeBudgetTracksProgress(t *testing.T) {
+	const path = "/v1/sandbox-snapshots/snapshot/archive"
+	const size int64 = 256 << 20
+	for _, tc := range []struct {
+		name         string
+		fragment     int64
+		wantBytes    int64
+		wantRequests int
+	}{
+		{"making progress", 64 << 20, size, 4},
+		{"persistently interrupted", 1, 3, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := api.NewClient("https://example.test", "")
+			var requests int
+			client.WrapTransport(func(http.RoundTripper) http.RoundTripper {
+				return timeoutRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+					offset := int64(requests) * tc.fragment
+					requests++
+					if want := fmt.Sprintf("bytes=%d-%d", offset, size-1); r.Header.Get("Range") != want {
+						t.Fatalf("range = %q, want %q", r.Header.Get("Range"), want)
+					}
+					return &http.Response{
+						StatusCode: http.StatusPartialContent,
+						Header: http.Header{
+							"Accept-Ranges": {"bytes"},
+							"Content-Range": {fmt.Sprintf("bytes %d-%d/%d", offset, size-1, size)},
+						},
+						ContentLength: size - offset,
+						Body:          io.NopCloser(io.LimitReader(archiveZeroReader{}, tc.fragment)),
+					}, nil
+				})
+			})
+			body, err := client.OpenSandboxArchive(t.Context(), api.SandboxArchiveLink{SnapshotID: "snapshot",
+				URL: path + "?" + api.SandboxFileLinkTokenParam + "=fixture", Bytes: size, SHA256: "fixture-digest"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer body.Close()
+			got, err := io.Copy(io.Discard, body)
+			wantErr := tc.wantBytes < size
+			if (err != nil) != wantErr || got != tc.wantBytes || requests != tc.wantRequests {
+				t.Fatalf("copied %d bytes in %d requests, err %v", got, requests, err)
+			}
+		})
+	}
+}
+
+type archiveZeroReader struct{}
+
+func (archiveZeroReader) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+func TestSandboxArchiveResumesAfterHTTP2StreamReset(t *testing.T) {
+	const full = "ABCDEFGHIJ"
+	const path = "/v1/sandbox-snapshots/fixture/archive"
+	var requests atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor != 2 || r.URL.Path != path {
+			t.Errorf("unexpected archive request: %s %s", r.Proto, r.URL.Path)
+		}
+		switch requests.Add(1) {
+		case 1:
+			w.Header().Set("Accept-Ranges", "bytes")
+			w.Header().Set("Content-Length", fmt.Sprint(len(full)))
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, full[:4])
+			w.(http.Flusher).Flush()
+			panic(http.ErrAbortHandler)
+		case 2:
+			if got := r.Header.Get("Range"); got != "bytes=4-9" {
+				t.Errorf("resume range %q", got)
+			}
+			w.Header().Set("Content-Length", "6")
+			w.Header().Set("Content-Range", "bytes 4-9/10")
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = io.WriteString(w, full[4:])
+		default:
+			t.Error("unexpected extra archive request")
+		}
+	}))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	defer server.Close()
+	client := api.NewClient(server.URL, "")
+	client.WrapTransport(func(http.RoundTripper) http.RoundTripper { return server.Client().Transport })
+	body, err := client.OpenSandboxArchive(t.Context(), api.SandboxArchiveLink{
+		SnapshotID: "fixture", URL: path + "?" + api.SandboxFileLinkTokenParam + "=fixture", Bytes: int64(len(full)), SHA256: "fixture",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer body.Close()
+	got, err := io.ReadAll(body)
+	if err != nil || string(got) != full || requests.Load() != 2 {
+		t.Fatalf("read %q, error %T %v, %d request(s)", got, err, err, requests.Load())
 	}
 }

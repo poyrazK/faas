@@ -1,0 +1,156 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/onebox-faas/faas/pkg/flags"
+)
+
+// flagInitSnippets are the first lines of Flags code per language. The API
+// URL comes from GREGALE_API_URL, which Gregale sets in every app
+// (ADR-20261018101500 amendment 2026-12-04).
+var flagInitSnippets = map[string]string{
+	"node": `import { GregaleFlags, GREGALE_FLAG_EVIDENCE_HEADER } from '@gregale/sdk-node/preview';
+
+const flags = new GregaleFlags({ apiURL: process.env.GREGALE_API_URL! });
+await flags.start();
+
+// In a request handler:
+return flags.runRequest(request.headers, async () => {
+  const on = flags.boolean('%[1]s', false).value;
+  flags.used('%[1]s');
+  const response = on ? await newBehavior(request) : await oldBehavior(request);
+  flags.track('%[1]s_done'); // an event experiments and insights can count
+  response.headers.set(GREGALE_FLAG_EVIDENCE_HEADER, flags.responseEvidence());
+  return response;
+});`,
+	"python": `import os
+from faas_sdk.preview import GregaleFlags, GregaleFlagsMiddleware
+
+flags = GregaleFlags(api_url=os.environ["GREGALE_API_URL"])
+app = GregaleFlagsMiddleware(existing_app, flags)  # await flags.start() on startup
+
+# In a request handler:
+if flags.boolean("%[1]s", False).value:
+    flags.used("%[1]s")
+    ...  # new behavior
+flags.track("%[1]s_done")  # an event experiments and insights can count`,
+	"go": `flags, err := preview.NewGregaleFlags(preview.GregaleFlagsOptions{APIURL: os.Getenv("GREGALE_API_URL")})
+if err != nil {
+	return err
+}
+if err := flags.Start(ctx); err != nil {
+	return err
+}
+defer flags.Close()
+handler := flags.Middleware(mux)
+
+// In a request handler:
+decision, _ := flags.Boolean(r.Context(), "%[1]s", false)
+_ = flags.Used(r.Context(), "%[1]s")
+if decision.Value.(bool) {
+	// new behavior
+}
+flags.Track(r.Context(), "%[1]s_done", 0) // an event experiments and insights can count`,
+}
+
+// detectFlagInitLanguage reads the project files in dir.
+func detectFlagInitLanguage(dir string) string {
+	for _, probe := range []struct{ file, lang string }{
+		{"package.json", "node"}, {"go.mod", "go"}, {"pyproject.toml", "python"}, {"requirements.txt", "python"},
+	} {
+		if _, err := os.Stat(filepath.Join(dir, probe.file)); err == nil {
+			return probe.lang
+		}
+	}
+	return "node"
+}
+
+// cmdFlagsInit is `gregale flag init [KEY]`: create a first flag (unless
+// --no-create) and print the code that checks it in the project's language.
+func cmdFlagsInit(args []string) int {
+	fs := newFlagSet("flags-init", flag.ContinueOnError)
+	project := fs.String("project", "", "project slug")
+	environment := fs.String("environment", "production", "named project environment")
+	lang := fs.String("lang", "", "node, python or go (default: detected from the directory)")
+	noCreate := fs.Bool("no-create", false, "only print the code; create no flag")
+	positionals, err := parseInterleaved(fs, args)
+	if err != nil {
+		return 1
+	}
+	if len(positionals) > 1 {
+		PrintUsage(os.Stderr, "gregale flag init takes at most one flag KEY", "flags")
+		return 1
+	}
+	key := "new-feature"
+	if len(positionals) == 1 {
+		key = positionals[0]
+	}
+	if !flags.ValidKey(key) {
+		printCommandValidation(os.Stderr, "gregale flag init: %q is not a valid flag key (lowercase letter, then up to 63 of a-z 0-9 _ -)\n", key)
+		return 1
+	}
+	if *lang == "" {
+		*lang = detectFlagInitLanguage(".")
+	}
+	snippet, ok := flagInitSnippets[*lang]
+	if !ok {
+		printCommandValidation(os.Stderr, "gregale flag init: --lang is node, python or go, not %q\n", *lang)
+		return 1
+	}
+	snippet = fmt.Sprintf(snippet, key)
+
+	created, version := false, int64(0)
+	if !*noCreate {
+		defaultLinkedProject(project)
+		if *project == "" {
+			PrintUsage(os.Stderr, "gregale flag init needs --project (or a linked checkout), or --no-create", "flags")
+			return 1
+		}
+		client, err := authedClient()
+		if err != nil {
+			return printErr("Not logged in", err)
+		}
+		ctx := context.Background()
+		snap, err := readFlagsSnapshot(ctx, client, *project, *environment)
+		if err != nil {
+			return printErr("Flags operation failed", err)
+		}
+		if _, err := flags.FindFlag(&snap.Config, key); err != nil {
+			version, _, err = runFlagsEdit(ctx, client, *project, *environment, flagsEdit(flags.EditCreate(key, nil, nil, "created by gregale flag init")))
+			if err != nil {
+				return printErr("Flags operation failed", err)
+			}
+			created = true
+		}
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(map[string]any{"key": key, "lang": *lang, "created": created, "version": version, "snippet": snippet}))
+	}
+	w := osStdout
+	switch {
+	case created:
+		_, _ = fmt.Fprintf(w, "Created %s (off for everyone: default false, version %d) in %s/%s.\n\n", key, version, *project, *environment)
+	case !*noCreate:
+		_, _ = fmt.Fprintf(w, "%s already exists in %s/%s; nothing changed.\n\n", key, *project, *environment)
+	}
+	_, _ = fmt.Fprintf(w, "1. Install the %s SDK: https://gregale.dev/docs/sdks\n\n2. Check the flag (%s):\n\n%s\n\n", *lang, *lang, indentLines(snippet, "    "))
+	_, _ = fmt.Fprintf(w, "3. Deploy, then turn it on step by step:\n\n    gregale flag rollout set %[1]s 10\n    gregale flag rollout set %[1]s 10 --stages 10,50,100 --every 1h\n\n", key)
+	_, _ = fmt.Fprintf(w, "4. See who got it and what happened:\n\n    gregale flag inspect --key %[1]s --customer-id CUSTOMER\n    gregale insight event list %[1]s_done\n", key)
+	return 0
+}
+
+func indentLines(s, prefix string) string {
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		if l != "" {
+			lines[i] = prefix + l
+		}
+	}
+	return strings.Join(lines, "\n")
+}

@@ -190,6 +190,7 @@ var registry = []Spec{
 		cols("alert_webhook_stand_downs", "webhook_secret_sealed"),
 		cols("alert_channel_stand_downs", "pagerduty_target_sealed"),
 		cols("notification_channels", "target_sealed"),
+		cols("analytics_export_destinations", "secret_sealed"),
 		cols("mcp_readiness_pagerduty_policies", "integration_key_sealed"),
 		cols("mcp_readiness_fallback_policies", "integration_key_sealed", "webhook_secret_sealed"),
 	)},
@@ -233,6 +234,7 @@ var registry = []Spec{
 		cols("tool_oauth_connections", "credentials_ciphertext"),
 		cols("tool_oauth_authorizations", "flow_ciphertext"),
 		cols("hosted_task_source_intents", "ciphertext"),
+		cols("sandbox_job_secrets", "ciphertext"),
 		// apid seals a managed workflow's plan and its workflow worker
 		// opens it; schedd never reads it.
 		cols("agent_execution_workflows", "sealed_plan"),

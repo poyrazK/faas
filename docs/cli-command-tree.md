@@ -135,6 +135,7 @@ touch them. The tables below map each earlier name.
 | `gregale runs` | `gregale sandbox` |
 | `gregale sandbox-browser` | `gregale sandbox browser` |
 | `gregale sandbox-desktop` | `gregale sandbox desktop` |
+| `gregale sandbox-jobs` | `gregale sandbox job` |
 | `gregale sandbox-sessions` | `gregale sandbox session` |
 | `gregale sandbox-templates` | `gregale sandbox template` |
 | `gregale scan` | `gregale deploy --plan` |
@@ -432,6 +433,7 @@ touch them. The tables below map each earlier name.
 | `gregale flags experiments ship` | `gregale flag experiment promote` |
 | `gregale flags experiments start` | `gregale flag experiment start` |
 | `gregale flags experiments stop` | `gregale flag experiment stop` |
+| `gregale flags init` | `gregale flag init` |
 | `gregale flags kill` | `gregale flag kill set` |
 | `gregale flags notifications clear` | `gregale flag notify clear` |
 | `gregale flags notifications get` | `gregale flag notify get` |
@@ -450,8 +452,14 @@ touch them. The tables below map each earlier name.
 | `gregale insights cohorts get` | `gregale insight cohort get` |
 | `gregale insights cohorts list` | `gregale insight cohort list` |
 | `gregale insights cohorts refresh` | `gregale insight cohort refresh` |
+| `gregale insights destinations create` | `gregale insight destination create` |
+| `gregale insights destinations delete` | `gregale insight destination delete` |
+| `gregale insights destinations list` | `gregale insight destination list` |
 | `gregale insights events` | `gregale insight event list` |
 | `gregale insights funnel` | `gregale insight funnel get` |
+| `gregale insights keys create` | `gregale insight key create` |
+| `gregale insights keys delete` | `gregale insight key delete` |
+| `gregale insights keys list` | `gregale insight key list` |
 | `gregale insights requests` | `gregale insight request list` |
 | `gregale insights retention` | `gregale insight retention get` |
 | `gregale insights saved delete` | `gregale insight saved delete` |
@@ -459,6 +467,8 @@ touch them. The tables below map each earlier name.
 | `gregale insights saved list` | `gregale insight saved list` |
 | `gregale insights saved run` | `gregale insight saved run` |
 | `gregale insights saved save` | `gregale insight saved create` |
+| `gregale insights settings get` | `gregale insight setting get` |
+| `gregale insights settings set` | `gregale insight setting set` |
 | `gregale invitations accept` | `gregale org invitation accept` |
 | `gregale invitations peek` | `gregale org invitation peek` |
 | `gregale issues bulk` | `gregale debug issue update --issues <ISSUES>` |
@@ -663,10 +673,19 @@ touch them. The tables below map each earlier name.
 | `gregale runs workflow rerun` | `gregale sandbox workflow retry` |
 | `gregale sandbox-browser captcha-channels` | `gregale sandbox browser captcha` |
 | `gregale sandbox-browser live` | `gregale sandbox browser watch` |
+| `gregale sandbox-browser load-state` | `gregale sandbox browser state import` |
+| `gregale sandbox-browser save-state` | `gregale sandbox browser state export` |
+| `gregale sandbox-jobs artifact` | `gregale sandbox job artifact get` |
+| `gregale sandbox-jobs debug` | `gregale sandbox job debug open` |
+| `gregale sandbox-jobs patch` | `gregale sandbox job patch export` |
+| `gregale sandbox-jobs rerun` | `gregale sandbox job retry` |
+| `gregale sandbox-sessions checkout` | `gregale sandbox session repo import` |
 | `gregale sandbox-templates build` | `gregale sandbox template publish` |
+| `gregale secret-group purge-history` | `gregale secret-group version purge` |
 | `gregale secrets audit` | `gregale env audit` |
 | `gregale secrets check` | `gregale env check` |
 | `gregale secrets list` | `gregale env list` |
+| `gregale secrets purge-history` | `gregale env version purge` |
 | `gregale secrets refs` | `gregale env ref` |
 | `gregale secrets requirements` | `gregale env requirement` |
 | `gregale secrets rotate` | `gregale env rotate` |

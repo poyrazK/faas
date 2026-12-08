@@ -57,6 +57,7 @@ var routeActions = map[string]authz.OrgAction{
 	"DELETE /v1/apps/{slug}/secrets/{key}":                authz.OrgActionManageAppSecrets,
 	"POST /v1/apps/{slug}/secrets/{key}/rotate":           authz.OrgActionManageAppSecrets,
 	"POST /v1/apps/{slug}/secrets/{key}/undo":             authz.OrgActionManageAppSecrets,
+	"DELETE /v1/apps/{slug}/secrets/{key}/versions":       authz.OrgActionManageAppSecrets,
 	// Rotation policies only report (ADR-20261205144951): reading them takes
 	// read access, setting one takes the app's secret permission.
 	"GET /v1/apps/{slug}/secrets/rotation":            authz.OrgActionReadApp,

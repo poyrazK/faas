@@ -104,3 +104,44 @@ func (s *server) purgeRemovedSecretHistory(w http.ResponseWriter, r *http.Reques
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
+
+// purgeAppSecretHistory serves DELETE /v1/apps/{slug}/secrets/{key}/versions
+// (ADR-20261128195037, amendment 2026-12-07) through envvars.PurgeHistory.
+// The scope resolves as the other secret writes do (production to the scope
+// serving it), so the purge reaches the values those writes retained.
+func (s *server) purgeAppSecretHistory(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	key := r.PathValue("key")
+	if prob := api.ValidateSecretKey(key); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	app, ok := s.loadApp(w, r, acct, r.PathValue("slug"))
+	if !ok {
+		return
+	}
+	requested, _, prob := scopeFromQuery(r, false)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	scope, prob := s.appValueScope(r.Context(), app, requested)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	versions, ok := s.store.(state.SecretVersionStore)
+	if !ok {
+		api.WriteProblem(w, api.ErrCapacity("secret history is unavailable"))
+		return
+	}
+	projects, _ := s.store.(envvars.ProjectSecretLister)
+	out, err := envvars.PurgeHistory(r.Context(), versions, projects, acct.ID, app, requested, scope, key)
+	if err != nil {
+		api.WriteProblem(w, api.ErrCapacity("could not purge the key's retained versions; retry"))
+		return
+	}
+	s.audit.Emit(r.Context(), "secret.history_purged", &acct.ID, map[string]any{
+		"app_id": app.ID, "scope": scope, "name": key, "versions": out.Purged,
+	})
+	writeJSON(w, http.StatusOK, out)
+}

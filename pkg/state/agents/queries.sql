@@ -498,7 +498,8 @@ SELECT image_storage_key::text AS storage_key FROM jobs
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,workspace_snapshot_id,
   image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,vcpu,volume_gb,desktop_resolution,egress_proxy_id,
   max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
-  browser_capture_bodies,browser_dialogs,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key)
+  browser_capture_bodies,browser_dialogs,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
+  template_build_id,template_start_cmd,template_ready_cmd,template_ready_timeout_s)
 VALUES (sqlc.arg(account_id)::text::uuid,sqlc.narg(tenant_id)::text::uuid,sqlc.arg(kind)::text,sqlc.arg(preset)::text,
   sqlc.arg(ram_mb)::integer,sqlc.arg(network_mode)::text,sqlc.arg(idle_timeout_sec)::integer,sqlc.arg(expires_at)::timestamptz,
   sqlc.arg(labels)::jsonb,sqlc.narg(workspace_snapshot_id)::text::uuid,sqlc.narg(image_ref)::text,sqlc.narg(image_job_id)::text::uuid,
@@ -510,7 +511,9 @@ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.narg(tenant_id)::text::uuid,sqlc.a
   sqlc.narg(viewport_width)::integer,sqlc.narg(viewport_height)::integer,sqlc.narg(viewport_scale)::double precision,
   sqlc.narg(viewport_mobile)::boolean,sqlc.narg(user_agent)::text,sqlc.arg(browser_capture_bodies)::boolean,sqlc.narg(browser_dialogs)::text,sqlc.arg(requires_app_read)::boolean,
   sqlc.narg(pinned_template_rootfs_key)::text,sqlc.narg(pinned_template_start_cmd)::text,
-  sqlc.narg(pinned_template_ready_cmd)::text,sqlc.narg(pinned_template_ready_timeout_s)::integer,sqlc.narg(pinned_registry_rootfs_key)::text)
+  sqlc.narg(pinned_template_ready_cmd)::text,sqlc.narg(pinned_template_ready_timeout_s)::integer,sqlc.narg(pinned_registry_rootfs_key)::text,
+  sqlc.narg(template_build_id)::text::uuid,sqlc.narg(template_start_cmd)::text,
+  sqlc.narg(template_ready_cmd)::text,sqlc.narg(template_ready_timeout_s)::integer)
 RETURNING id::text AS id;
 
 -- name: CountPersistentSandboxSessions :one
@@ -613,7 +616,11 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id FROM sandbox_session
    OR EXISTS (SELECT 1 FROM jobs j WHERE j.id=sb.image_job_id AND j.account_id=sb.account_id
    AND NOT sb.requires_app_read AND j.status <> 'deleted' AND j.image_materialization_status='ready' AND j.image_storage_key IS NOT NULL)
    OR EXISTS (SELECT 1 FROM sandbox_templates t JOIN deployments d ON d.app_id=t.app_id
-   WHERE t.id=sb.template_id AND t.account_id=sb.account_id AND NOT sb.requires_app_read AND d.status='live' AND d.rootfs_key <> ''))
+   WHERE t.id=sb.template_id AND t.account_id=sb.account_id AND NOT sb.requires_app_read AND d.deleted_at IS NULL AND d.rootfs_key <> ''
+   AND NOT EXISTS (SELECT 1 FROM layer_artifact_retention r WHERE r.storage_key=d.rootfs_key AND r.state<>'retained')
+   AND (
+     (sb.template_build_id IS NULL AND d.status='live') OR
+     (d.id=sb.template_build_id AND d.status IN ('live','superseded')))))
  AND (sb.forked_from IS NULL OR EXISTS (SELECT 1 FROM sandbox_session_captures c
    WHERE c.id=sb.fork_capture_id AND (c.uploaded_at IS NOT NULL OR sb.fork_local_refused_at IS NULL))))
  OR (sb.state='paused' AND sb.resume_requested_at IS NOT NULL AND sb.close_requested_at IS NULL AND sb.expires_at > now()
@@ -633,18 +640,22 @@ UPDATE sandbox_sessions SET state=CASE WHEN state='paused' THEN 'resuming' ELSE 
 
 -- name: GetSandboxSessionClaim :one
 -- A session that starts from a persisted workspace carries its archive's
--- key; workspace_missing marks one whose snapshot is gone or deleted.
+-- key; workspace_missing marks one whose snapshot is expired or unavailable.
 SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, sb.network_mode, sb.idle_timeout_sec, sb.expires_at, sb.created_at,
   (sb.close_requested_at IS NOT NULL)::boolean AS close_requested,
   coalesce(ws.storage_key, '')::text AS workspace_key,
-  (sb.workspace_snapshot_id IS NOT NULL AND (ws.id IS NULL OR ws.state <> 'ready' OR ws.delete_requested_at IS NOT NULL))::boolean AS workspace_missing,
+  (sb.workspace_snapshot_id IS NOT NULL AND (ws.id IS NULL OR ws.state <> 'ready' OR ws.delete_requested_at IS NOT NULL OR ws.expires_at <= now()))::boolean AS workspace_missing,
   coalesce(sb.pinned_template_rootfs_key, sb.pinned_registry_rootfs_key,
     CASE WHEN NOT sb.requires_app_read AND j.status <> 'deleted' AND j.image_materialization_status='ready' THEN j.image_storage_key END,
     tpl.rootfs_key, '')::text AS image_key,
   (sb.image_ref IS NOT NULL)::boolean AS from_image,
-  coalesce(sb.pinned_template_start_cmd, st.start_cmd, '')::text AS start_cmd,
-  coalesce(sb.pinned_template_ready_cmd, st.ready_cmd, '')::text AS ready_cmd,
-  coalesce(sb.pinned_template_ready_timeout_s, st.ready_timeout_s, 0)::integer AS ready_timeout_s, sb.browser, sb.record,
+  coalesce(sb.template_build_id::text, '')::text AS template_build_id,
+  coalesce(CASE WHEN sb.template_build_id IS NOT NULL THEN sb.template_start_cmd END, sb.pinned_template_start_cmd, CASE WHEN sb.template_build_id IS NULL THEN st.start_cmd END, '')::text AS start_cmd,
+  coalesce(CASE WHEN sb.template_build_id IS NOT NULL THEN sb.template_ready_cmd END, sb.pinned_template_ready_cmd, CASE WHEN sb.template_build_id IS NULL THEN st.ready_cmd END, '')::text AS ready_cmd,
+  coalesce(CASE WHEN sb.template_build_id IS NOT NULL THEN sb.template_ready_timeout_s END, sb.pinned_template_ready_timeout_s, CASE WHEN sb.template_build_id IS NULL THEN st.ready_timeout_s END, 0)::integer AS ready_timeout_s, sb.browser, sb.record,
+  -- ADR-20261207200000 §2: the kind of the session's first action, which
+  -- says the tool that opened it; empty when none did.
+  coalesce((SELECT fa.kind FROM sandbox_actions fa WHERE fa.session_id = sb.id AND fa.seq = 1), '')::text AS first_action_kind,
   coalesce(sb.desktop_resolution, '')::text AS desktop_resolution,
   coalesce(sb.task_kind, '')::text AS task_kind, coalesce(sb.task_url, '')::text AS task_url,
   coalesce(sb.task_max_chars, 0)::integer AS task_max_chars,
@@ -677,7 +688,11 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
  LEFT JOIN sandbox_workspace_snapshots ws ON ws.id=sb.workspace_snapshot_id AND ws.account_id=sb.account_id
  LEFT JOIN jobs j ON j.id=sb.image_job_id AND j.account_id=sb.account_id
  LEFT JOIN LATERAL (SELECT d.rootfs_key FROM sandbox_templates t JOIN deployments d ON d.app_id=t.app_id
-   WHERE t.id=sb.template_id AND t.account_id=sb.account_id AND NOT sb.requires_app_read AND d.status='live' AND d.rootfs_key <> ''
+   WHERE t.id=sb.template_id AND t.account_id=sb.account_id AND NOT sb.requires_app_read AND d.deleted_at IS NULL AND d.rootfs_key <> ''
+   AND NOT EXISTS (SELECT 1 FROM layer_artifact_retention r WHERE r.storage_key=d.rootfs_key AND r.state<>'retained')
+   AND (
+     (sb.template_build_id IS NULL AND d.status='live') OR
+     (d.id=sb.template_build_id AND d.status IN ('live','superseded')))
    ORDER BY d.created_at DESC, d.id DESC LIMIT 1) tpl ON true
  WHERE sb.id=sqlc.arg(session_id)::text::uuid;
 
@@ -1250,8 +1265,12 @@ UPDATE sandbox_sessions SET state='expired', outcome_code='lifetime', outcome_me
 -- A queued session whose image cannot be had never starts: its runner job
 -- was evicted or deleted, its image failed to pull, or its template was
 -- deleted.
-UPDATE sandbox_sessions sb SET state='failed', outcome_code='image_unavailable',
-  outcome_message=left(CASE WHEN sb.image_ref LIKE 'template:%'
+UPDATE sandbox_sessions sb SET state='failed',
+  outcome_code=CASE WHEN sb.template_build_id IS NULL THEN 'image_unavailable' ELSE 'sandbox_template_build_unavailable' END,
+  outcome_message=left(CASE WHEN sb.template_build_id IS NOT NULL
+    THEN 'build ' || sb.template_build_id::text || ' of template ' || substr(sb.image_ref, 10) ||
+      ' is no longer available. Start a new job to use the latest build'
+    WHEN sb.image_ref LIKE 'template:%'
     THEN 'the template ' || substr(sb.image_ref, 10) || ' was deleted before the session started'
     ELSE 'the image ' || sb.image_ref || ' could not be prepared' ||
       coalesce(': ' || (SELECT j.image_materialization_error FROM jobs j WHERE j.id=sb.image_job_id), '') END, 2048),
@@ -1261,7 +1280,11 @@ UPDATE sandbox_sessions sb SET state='failed', outcome_code='image_unavailable',
  AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id=sb.image_job_id AND j.account_id=sb.account_id AND j.status <> 'deleted'
    AND NOT sb.requires_app_read AND j.image_materialization_status <> 'failed')
  AND NOT EXISTS (SELECT 1 FROM sandbox_templates t JOIN deployments d ON d.app_id=t.app_id
-   WHERE t.id=sb.template_id AND t.account_id=sb.account_id AND NOT sb.requires_app_read AND d.status='live' AND d.rootfs_key <> '');
+   WHERE t.id=sb.template_id AND t.account_id=sb.account_id AND NOT sb.requires_app_read AND d.deleted_at IS NULL AND d.rootfs_key <> ''
+   AND NOT EXISTS (SELECT 1 FROM layer_artifact_retention r WHERE r.storage_key=d.rootfs_key AND r.state<>'retained')
+   AND (
+     (sb.template_build_id IS NULL AND d.status='live') OR
+     (d.id=sb.template_build_id AND d.status IN ('live','superseded'))));
 
 -- name: SandboxSnapshotBytesUsed :one
 -- ADR-20261027090013 step 7: an account's persisted workspaces count their
@@ -1271,31 +1294,69 @@ SELECT coalesce(sum(coalesce(bytes, reserved_bytes)), 0)::bigint FROM sandbox_wo
  WHERE account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: InsertSandboxSnapshot :exec
-INSERT INTO sandbox_workspace_snapshots (id,account_id,sandbox_id,storage_key,reserved_bytes,expires_at,requires_app_read)
+INSERT INTO sandbox_workspace_snapshots (id,account_id,sandbox_id,storage_key,reserved_bytes,expires_at,sha256,requires_app_read)
 VALUES (sqlc.arg(snapshot_id)::text::uuid,sqlc.arg(account_id)::text::uuid,sqlc.arg(sandbox_id)::text::uuid,sqlc.arg(storage_key)::text,
-  sqlc.arg(reserved_bytes)::bigint,sqlc.arg(expires_at)::timestamptz,coalesce((
+  sqlc.arg(reserved_bytes)::bigint,sqlc.arg(expires_at)::timestamptz,sqlc.narg(source_sha256)::text,coalesce((
     SELECT sb.requires_app_read FROM sandbox_sessions sb
     WHERE sb.id=sqlc.arg(sandbox_id)::text::uuid AND sb.account_id=sqlc.arg(account_id)::text::uuid
   ), false));
 
+-- name: RetainLiveSandboxJobSource :one
+-- A job may queue until its sandbox expires. Keep the source live for that
+-- interval, and require that it was still available when admission locked it.
+UPDATE sandbox_workspace_snapshots
+ SET expires_at = greatest(expires_at, sqlc.arg(sandbox_expires_at)::timestamptz)
+ WHERE id=sqlc.arg(snapshot_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
+   AND state='ready' AND delete_requested_at IS NULL AND expires_at > clock_timestamp()
+ RETURNING expires_at;
+
+-- name: FindSandboxSourceSnapshot :one
+-- The nil origin identifies direct uploads, whose digest is recorded at reservation.
+SELECT id::text AS id,account_id::text AS account_id,sandbox_id::text AS sandbox_id,state,storage_key,reserved_bytes,
+  coalesce(bytes, 0)::bigint AS bytes,coalesce(sha256, '')::text AS sha256,expires_at,delete_requested_at,created_at,ready_at,requires_app_read,unpacked_bytes
+ FROM sandbox_workspace_snapshots
+ WHERE account_id=sqlc.arg(account_id)::text::uuid
+ AND sandbox_id='00000000-0000-0000-0000-000000000000'::uuid AND sha256=sqlc.arg(sha256)::text
+ AND NOT requires_app_read AND expires_at > now() AND delete_requested_at IS NULL
+ ORDER BY created_at DESC, id DESC LIMIT 1;
+
 -- name: CompleteSandboxSnapshot :execrows
-UPDATE sandbox_workspace_snapshots SET state='ready', bytes=sqlc.arg(bytes)::bigint, sha256=sqlc.arg(sha256)::text, ready_at=now()
+UPDATE sandbox_workspace_snapshots SET state='ready', bytes=sqlc.arg(bytes)::bigint, sha256=sqlc.arg(sha256)::text,
+  unpacked_bytes=sqlc.narg(unpacked_bytes)::bigint, ready_at=now()
  WHERE id=sqlc.arg(snapshot_id)::text::uuid AND state='pending' AND delete_requested_at IS NULL
- AND sqlc.arg(bytes)::bigint <= reserved_bytes;
+ AND (sqlc.arg(storage_key)::text = '' OR storage_key=sqlc.arg(storage_key)::text)
+ AND (sha256 IS NULL OR sha256=sqlc.arg(sha256)::text) AND sqlc.arg(bytes)::bigint <= reserved_bytes
+ AND (sandbox_id<>'00000000-0000-0000-0000-000000000000'::uuid OR
+      (expires_at>now() AND created_at>=now()-make_interval(secs=>sqlc.arg(source_pending_ttl_seconds)::double precision)));
+
+-- name: RequestPendingSandboxSourceDelete :execrows
+UPDATE sandbox_workspace_snapshots SET delete_requested_at=now()
+ WHERE id=sqlc.arg(snapshot_id)::text::uuid AND sandbox_id='00000000-0000-0000-0000-000000000000'::uuid
+ AND state='pending' AND delete_requested_at IS NULL;
+
+-- name: ExpireRejectedSandboxSnapshot :exec
+-- The node finished the upload, so the sweeper can delete the fenced object.
+UPDATE sandbox_workspace_snapshots SET expires_at = LEAST(expires_at, now())
+ WHERE id=sqlc.arg(snapshot_id)::text::uuid AND storage_key=sqlc.arg(storage_key)::text
+   AND state='pending' AND delete_requested_at IS NOT NULL;
 
 -- name: DeleteSandboxSnapshot :execrows
 DELETE FROM sandbox_workspace_snapshots WHERE id=sqlc.arg(snapshot_id)::text::uuid;
 
+-- name: DeleteReservedSandboxSnapshot :exec
+DELETE FROM sandbox_workspace_snapshots
+ WHERE id=sqlc.arg(snapshot_id)::text::uuid AND storage_key=sqlc.arg(storage_key)::text;
+
 -- name: GetSandboxSnapshot :one
 SELECT id::text AS id,account_id::text AS account_id,sandbox_id::text AS sandbox_id,state,storage_key,reserved_bytes,
-  coalesce(bytes, 0)::bigint AS bytes,coalesce(sha256, '')::text AS sha256,expires_at,delete_requested_at,created_at,ready_at,requires_app_read
+  coalesce(bytes, 0)::bigint AS bytes,coalesce(sha256, '')::text AS sha256,expires_at,delete_requested_at,created_at,ready_at,requires_app_read,unpacked_bytes
  FROM sandbox_workspace_snapshots WHERE id=sqlc.arg(snapshot_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: ListSandboxSnapshots :many
 -- Newest first, without the ones apid asked to delete; a page continues
 -- before the (created_at, id) of the last row.
 SELECT id::text AS id,account_id::text AS account_id,sandbox_id::text AS sandbox_id,state,storage_key,reserved_bytes,
-  coalesce(bytes, 0)::bigint AS bytes,coalesce(sha256, '')::text AS sha256,expires_at,delete_requested_at,created_at,ready_at,requires_app_read
+  coalesce(bytes, 0)::bigint AS bytes,coalesce(sha256, '')::text AS sha256,expires_at,delete_requested_at,created_at,ready_at,requires_app_read,unpacked_bytes
  FROM sandbox_workspace_snapshots
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND delete_requested_at IS NULL
  AND (sqlc.narg(before_created_at)::timestamptz IS NULL OR (created_at, id) < (sqlc.narg(before_created_at)::timestamptz, sqlc.narg(before_id)::text::uuid))
@@ -1306,13 +1367,48 @@ SELECT id::text AS id,account_id::text AS account_id,sandbox_id::text AS sandbox
 UPDATE sandbox_workspace_snapshots SET delete_requested_at=coalesce(delete_requested_at, now())
  WHERE id=sqlc.arg(snapshot_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
 
+-- name: PutSandboxWorkspaceCancellation :exec
+INSERT INTO idempotency_keys (key, account_id, response_status, response_body)
+VALUES (sqlc.arg(cancellation_key)::text, sqlc.arg(account_id)::text::uuid, 204, ''::bytea)
+ON CONFLICT (account_id, key) DO UPDATE SET created_at = now();
+
+-- name: SandboxWorkspaceCanceled :one
+SELECT EXISTS (
+    SELECT FROM idempotency_keys
+     WHERE key = sqlc.arg(cancellation_key)::text AND account_id = sqlc.arg(account_id)::text::uuid
+       AND created_at > now() - interval '24 hours'
+);
+
+-- name: RequestPendingSandboxWorkspaceCaptureDelete :execrows
+-- A capture can only discard the exact pending reservation it inspected.
+UPDATE sandbox_workspace_snapshots SET delete_requested_at=now()
+ WHERE id=sqlc.arg(snapshot_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
+   AND sandbox_id=sqlc.arg(sandbox_id)::text::uuid AND created_at=sqlc.arg(created_at)::timestamptz
+   AND state='pending' AND delete_requested_at IS NULL;
+
 -- name: ListSweepableSandboxSnapshots :many
 -- What agentd's sweep deletes: archives past their retention, ones apid
 -- asked to delete, and reservations never completed within pending_ttl.
-SELECT id::text AS id, storage_key FROM sandbox_workspace_snapshots
- WHERE expires_at <= now() OR delete_requested_at IS NOT NULL
-  OR (state='pending' AND created_at < now()-make_interval(secs=>sqlc.arg(pending_ttl_seconds)::double precision))
- ORDER BY created_at LIMIT sqlc.arg(max_rows)::integer;
+SELECT s.id::text AS id, s.storage_key FROM sandbox_workspace_snapshots s
+ WHERE s.expires_at <= now()
+  OR (s.delete_requested_at IS NOT NULL AND NOT (s.state='pending' AND EXISTS (
+     -- A canceled job can still have an upload in flight. Keep its
+     -- fenced reservation until the uploader cleans up or the lease ages out.
+     SELECT 1 FROM sandbox_jobs j
+     WHERE j.account_id = s.account_id AND j.sandbox_id = s.sandbox_id AND j.cancel_requested
+       AND j.progress->>'archive_attempt_snapshot_id' = s.id::text
+  )))
+  OR (s.state='pending' AND s.created_at < now()-make_interval(secs=>sqlc.arg(pending_ttl_seconds)::double precision))
+  -- The worker can lose the reply or release its lease before the node
+  -- records the archive. Sweep only the checkpointed, unclaimed result.
+  OR (state='ready' AND (id, account_id, sandbox_id) IN (
+     SELECT (j.progress->>'archive_attempt_snapshot_id')::uuid, j.account_id, j.sandbox_id
+     FROM sandbox_jobs j
+     WHERE (j.cancel_requested OR j.state IN ('closing', 'failed', 'cancelled'))
+       AND j.progress->>'archive_attempt_snapshot_id' IS NOT NULL
+       AND j.progress->'archive'->>'snapshot_id' IS DISTINCT FROM j.progress->>'archive_attempt_snapshot_id'
+  ))
+ ORDER BY created_at LIMIT sqlc.arg(max_rows)::integer FOR UPDATE OF s SKIP LOCKED;
 
 -- name: CountSandboxPorts :one
 -- ADR-20261027090013 §11: a session's other exposed ports, against SandboxExposedPortsMax.
@@ -1441,10 +1537,22 @@ JOIN apps a ON a.id = t.app_id
 LEFT JOIN LATERAL (SELECT d.id, d.status, d.error FROM deployments d WHERE d.app_id = t.app_id
   ORDER BY d.created_at DESC, d.id DESC LIMIT 1) latest ON true
 LEFT JOIN LATERAL (SELECT d.id, d.rootfs_key, d.created_at FROM deployments d WHERE d.app_id = t.app_id
-  AND d.status = 'live' AND d.rootfs_key <> '' ORDER BY d.created_at DESC, d.id DESC LIMIT 1) live ON true
+  AND d.status = 'live' AND d.deleted_at IS NULL AND d.rootfs_key <> ''
+  AND NOT EXISTS (SELECT 1 FROM layer_artifact_retention r WHERE r.storage_key=d.rootfs_key AND r.state<>'retained')
+  ORDER BY d.created_at DESC, d.id DESC LIMIT 1) live ON true
 WHERE t.account_id = sqlc.arg(account_id)::text::uuid
   AND (sqlc.arg(name)::text = '' OR t.name = sqlc.arg(name)::text)
 ORDER BY t.name;
+
+-- name: SandboxTemplateBuildAvailable :one
+-- A previously selected build remains usable after a newer one goes live.
+SELECT EXISTS (
+  SELECT 1 FROM sandbox_templates t JOIN deployments d ON d.app_id=t.app_id
+   WHERE t.id=sqlc.arg(template_id)::text::uuid AND t.account_id=sqlc.arg(account_id)::text::uuid
+   AND d.id=sqlc.arg(build_id)::text::uuid AND d.status IN ('live','superseded')
+   AND d.deleted_at IS NULL AND d.rootfs_key <> ''
+   AND NOT EXISTS (SELECT 1 FROM layer_artifact_retention r WHERE r.storage_key=d.rootfs_key AND r.state<>'retained')
+)::boolean AS available;
 
 -- name: RecordSandboxTaskResult :execrows
 -- ADR-20261116182615 §3: agentd records a sandbox task's end under its lease,
@@ -1521,7 +1629,10 @@ UPDATE sandbox_actions a SET state='running', started_at=now()
 -- name: FinishSandboxAction :one
 -- agentd records a running action's end under its session's lease. A nil
 -- exit code is an action that never ran to its end.
+-- An exec action's env values leave the row as it ends (ADR-20261207200000
+-- §2): they are kept only while the action waits or runs.
 UPDATE sandbox_actions a SET state='done', exit_code=sqlc.narg(exit_code)::integer, output=sqlc.narg(output)::bytea, finished_at=now(),
+  args=a.args #- '{exec,env}',
   screenshot_key=sqlc.narg(screenshot_key)::text, screenshot_bytes=sqlc.narg(screenshot_bytes)::bigint,
   -- An HTTP API action (ADR-20261128180713 §3) answers no thread: its
   -- caller reads it, so it is settled as it ends.
@@ -1537,7 +1648,7 @@ UPDATE sandbox_actions a SET state='done', exit_code=sqlc.narg(exit_code)::integ
 -- the ended actions apid delivers into a thread (ADR-20261124075005
 -- amendment 20): an HTTP API action is settled as it ends.
 WITH ended AS (
-  UPDATE sandbox_actions a SET state='done', finished_at=now(),
+  UPDATE sandbox_actions a SET state='done', finished_at=now(), args=a.args #- '{exec,env}',
     delivered_at=CASE WHEN a.endpoint_id IS NULL THEN now() ELSE a.delivered_at END
    FROM sandbox_sessions sb
    WHERE a.session_id=sqlc.arg(session_id)::text::uuid AND a.state = ANY(sqlc.arg(states)::text[]) AND sb.id=a.session_id
@@ -1569,7 +1680,10 @@ SELECT sb.state, coalesce(a.endpoint_id::text, '')::text AS endpoint_id, coalesc
   coalesce((SELECT k.args->>'scale_from' FROM sandbox_actions k WHERE k.session_id = sb.id AND k.screenshot_key IS NOT NULL
     AND k.screenshot_bytes > 0 ORDER BY k.seq DESC LIMIT 1), '')::text AS kept_shot_scale_from,
   coalesce((SELECT s.seq FROM sandbox_actions s WHERE s.session_id = sb.id AND s.args @> '{"screenshot": true}'
-    ORDER BY s.seq DESC LIMIT 1), 0)::integer AS last_shot_seq
+    ORDER BY s.seq DESC LIMIT 1), 0)::integer AS last_shot_seq,
+  -- ADR-20261207200000 §2: whether the session runs a browser, and the kind
+  -- of its first action, which says the tool that opened it.
+  sb.browser, a.kind AS first_kind
  FROM sandbox_sessions sb JOIN sandbox_actions a ON a.session_id = sb.id AND a.seq = 1
  WHERE sb.id = sqlc.arg(session_id)::text::uuid AND sb.account_id = sqlc.arg(account_id)::text::uuid;
 
@@ -2044,6 +2158,157 @@ DELETE FROM sandbox_egress_proxies ep
 SELECT EXISTS (SELECT 1 FROM sandbox_egress_proxies ep JOIN sandbox_sessions sb ON sb.egress_proxy_id=ep.id
   WHERE ep.account_id=sqlc.arg(account_id)::text::uuid AND ep.name=sqlc.arg(name)::text
     AND sb.state NOT IN ('closed','failed','expired'))::boolean AS in_use;
+
+-- name: ReadSandboxJobByKey :one
+SELECT * FROM sandbox_jobs WHERE account_id = sqlc.arg(account_id)::text::uuid AND idempotency_key = sqlc.arg(idempotency_key);
+
+-- name: ReadSandboxJob :one
+SELECT * FROM sandbox_jobs WHERE account_id = sqlc.arg(account_id)::text::uuid AND id = sqlc.arg(id)::text::uuid;
+
+-- name: InsertSandboxJob :one
+INSERT INTO sandbox_jobs (account_id, sandbox_id, idempotency_key, request, expires_at)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(sandbox_id)::text::uuid, sqlc.arg(idempotency_key), sqlc.arg(request), sqlc.arg(expires_at))
+RETURNING *;
+
+-- name: ClaimSandboxJob :one
+UPDATE sandbox_jobs AS j
+SET lease_token = sqlc.arg(token)::text, lease_until = now() + make_interval(secs => sqlc.arg(lease_seconds)::int)
+FROM (
+    SELECT id FROM sandbox_jobs
+    WHERE state NOT IN ('succeeded', 'failed', 'cancelled') AND next_at <= now()
+      AND (lease_until IS NULL OR lease_until <= now())
+      AND (NOT sqlc.arg(skip_archiving)::boolean OR state <> 'archiving' OR cancel_requested)
+    ORDER BY next_at, id
+    LIMIT 1 FOR UPDATE SKIP LOCKED
+) AS work
+WHERE j.id = work.id
+RETURNING j.*;
+
+-- name: RenewSandboxJobLease :execrows
+UPDATE sandbox_jobs
+SET lease_until = now() + make_interval(secs => sqlc.arg(lease_seconds)::int)
+WHERE id = sqlc.arg(job_id)::text::uuid AND lease_token = sqlc.arg(token)::text AND lease_until > now()
+  AND state = 'saving_archive' AND NOT cancel_requested;
+
+-- name: SaveSandboxJob :execrows
+UPDATE sandbox_jobs
+SET state = sqlc.arg(new_state), progress = sqlc.arg(new_progress),
+    next_at = CASE WHEN cancel_requested AND sqlc.arg(new_state) <> 'closing' THEN now()
+                   ELSE now() + make_interval(secs => sqlc.arg(delay_seconds)::int) END,
+    lease_token = CASE WHEN sqlc.arg(release)::boolean THEN NULL ELSE lease_token END,
+    lease_until = CASE WHEN sqlc.arg(release)::boolean THEN NULL ELSE lease_until END,
+    updated_at = now()
+WHERE id = sqlc.arg(job_id)::text::uuid AND lease_token = sqlc.arg(token)::text AND lease_until > now()
+  AND cancel_requested = sqlc.arg(cancel_requested);
+
+-- name: ReleaseSandboxJob :one
+WITH released AS (
+    UPDATE sandbox_jobs
+    SET lease_token = NULL, lease_until = NULL, next_at = now()
+    WHERE id = sqlc.arg(job_id)::text::uuid AND lease_token = sqlc.arg(token)::text AND lease_until > now()
+    RETURNING account_id, sandbox_id, state, cancel_requested
+), discard AS (
+    UPDATE sandbox_workspace_snapshots AS s
+    SET delete_requested_at = now()
+    FROM released AS j
+    WHERE j.cancel_requested AND j.state = 'saving_archive'
+      AND s.id = NULLIF(sqlc.arg(archive_id)::text, '')::uuid AND s.sandbox_id = j.sandbox_id
+      AND s.account_id = j.account_id AND s.state = 'ready' AND s.delete_requested_at IS NULL
+)
+SELECT cancel_requested FROM released;
+
+-- name: CancelSandboxJob :one
+UPDATE sandbox_jobs
+SET cancel_requested = true, next_at = now(), updated_at = now()
+WHERE account_id = sqlc.arg(account_id)::text::uuid AND id = sqlc.arg(id)::text::uuid AND state NOT IN ('closing', 'succeeded', 'failed', 'cancelled')
+RETURNING *;
+
+-- name: PruneSandboxJobs :exec
+DELETE FROM sandbox_jobs WHERE id IN (
+    SELECT j.id FROM sandbox_jobs j
+    WHERE j.expires_at <= now() AND j.state IN ('succeeded', 'failed', 'cancelled')
+      AND (NOT (j.request ? 'secret_bindings') OR NOT EXISTS (
+        SELECT 1 FROM sandbox_workspace_snapshots s
+        WHERE s.account_id = j.account_id AND s.sandbox_id = j.sandbox_id AND s.expires_at > now()
+      ))
+    ORDER BY j.expires_at LIMIT 100
+);
+
+-- name: PruneSandboxCheckoutReceipts :exec
+-- Match idempotency_keys_sandbox_checkout_expiry_idx.
+WITH expired AS (
+    SELECT account_id, key FROM idempotency_keys
+     WHERE starts_with(key, 'sandbox checkout root' || chr(10))
+       AND created_at <= now() - interval '24 hours'
+     ORDER BY created_at LIMIT 100 FOR UPDATE SKIP LOCKED
+)
+DELETE FROM idempotency_keys AS receipt USING expired
+ WHERE receipt.account_id = expired.account_id AND receipt.key = expired.key;
+
+-- name: PruneSandboxCaptureReceipts :exec
+-- Match idempotency_keys_sandbox_capture_expiry_idx.
+WITH expired AS (
+    SELECT account_id, key FROM idempotency_keys
+     WHERE (starts_with(key, 'sandbox workspace capture' || chr(10))
+         OR starts_with(key, 'sandbox workspace dispatch' || chr(10))
+         OR starts_with(key, 'sandbox workspace completed' || chr(10))
+         OR starts_with(key, 'sandbox workspace cancellation' || chr(10)))
+       AND created_at <= now() - interval '24 hours'
+     ORDER BY created_at LIMIT 100 FOR UPDATE SKIP LOCKED
+)
+DELETE FROM idempotency_keys AS receipt USING expired
+ WHERE receipt.account_id = expired.account_id AND receipt.key = expired.key;
+
+-- name: ListSandboxJobHistory :many
+SELECT j.id, j.sandbox_id, j.state, j.cancel_requested, j.created_at, j.updated_at, j.expires_at,
+       (j.request - 'command')::jsonb AS request,
+       ((j.progress - 'logs') || jsonb_build_object('logs', jsonb_build_object('truncated',
+         COALESCE(j.progress #> '{logs,truncated}', 'false'::jsonb))))::jsonb AS progress
+FROM sandbox_jobs j
+WHERE j.account_id = sqlc.arg(account_id)::text::uuid
+  AND (sqlc.arg(repository)::text = '' OR lower(j.request->>'repository') = lower(sqlc.arg(repository)::text))
+  AND (sqlc.arg(state)::text = '' OR j.state = sqlc.arg(state)::text)
+  AND (sqlc.arg(before_id)::text = '' OR (j.created_at, j.id) < (
+    SELECT b.created_at, b.id FROM sandbox_jobs b
+    WHERE b.account_id = j.account_id AND b.id = NULLIF(sqlc.arg(before_id)::text, '')::uuid
+  ))
+ORDER BY j.created_at DESC, j.id DESC
+LIMIT sqlc.arg(page_size)::int;
+
+-- name: CountSandboxJobSecrets :one
+SELECT count(*)::integer FROM sandbox_job_secrets s JOIN project_environments e ON e.id=s.environment_id
+ WHERE e.account_id=sqlc.arg(account_id)::text::uuid AND e.id=sqlc.arg(environment_id)::text::uuid;
+
+-- name: FindSandboxJobSecret :one
+SELECT s.id::text FROM sandbox_job_secrets s JOIN project_environments e ON e.id=s.environment_id
+ WHERE e.account_id=sqlc.arg(account_id)::text::uuid AND e.id=sqlc.arg(environment_id)::text::uuid
+ AND e.slug NOT IN ('production','default') AND s.key=sqlc.arg(secret_key)::text;
+
+-- name: PutSandboxJobSecret :one
+INSERT INTO sandbox_job_secrets (environment_id,key,ciphertext)
+SELECT e.id, sqlc.arg(secret_key)::text, sqlc.arg(ciphertext)::bytea
+ FROM project_environments e WHERE e.account_id=sqlc.arg(account_id)::text::uuid
+ AND e.id=sqlc.arg(environment_id)::text::uuid AND e.slug NOT IN ('production','default')
+ON CONFLICT (environment_id,key) DO UPDATE
+ SET ciphertext=excluded.ciphertext, version=sandbox_job_secrets.version+1
+RETURNING id::text, version;
+
+-- name: ReadSandboxJobSecret :one
+SELECT s.environment_id::text AS environment_id, s.key, s.ciphertext, s.version
+ FROM sandbox_job_secrets s JOIN project_environments e ON e.id=s.environment_id
+ WHERE e.account_id=sqlc.arg(account_id)::text::uuid AND s.id=sqlc.arg(binding_id)::text::uuid
+ AND e.slug NOT IN ('production','default');
+
+-- name: RevokeSandboxJobSecret :execrows
+DELETE FROM sandbox_job_secrets s USING project_environments e
+ WHERE s.environment_id=e.id AND e.account_id=sqlc.arg(account_id)::text::uuid
+ AND e.id=sqlc.arg(environment_id)::text::uuid AND e.slug NOT IN ('production','default') AND s.key=sqlc.arg(secret_key)::text;
+-- name: SandboxJobUsesSecrets :one
+SELECT EXISTS (
+    SELECT 1 FROM sandbox_jobs
+    WHERE account_id = sqlc.arg(account_id)::text::uuid AND sandbox_id = sqlc.arg(sandbox_id)::text::uuid
+      AND request ? 'secret_bindings'
+)::boolean AS uses_secrets;
 
 -- name: InsertSandboxCLIApp :execrows
 INSERT INTO sandbox_cli_apps (sandbox_id, app_id, issuer_key_id, issued_by_account_session)

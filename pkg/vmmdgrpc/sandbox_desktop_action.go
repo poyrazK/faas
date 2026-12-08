@@ -49,8 +49,12 @@ func sessionActionCommand(a *vmmdpb.RunSandboxAction, wake fcvm.SandboxWakeReque
 func sandboxDesktopActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan) (argv []string, timeout time.Duration, maxOutput int64, problem string) {
 	timeout = time.Duration(a.GetTimeoutMs()) * time.Millisecond
 	d := a.GetDesktop()
+	limit := time.Duration(api.SandboxBrowserActionTimeoutSec[plan.PlanIndex()]) * time.Second
+	if a.GetKind() == api.SandboxDesktopActionSteps {
+		limit = time.Duration(api.SandboxDesktopStepsTimeoutSec) * time.Second
+	}
 	switch {
-	case timeout <= 0 || timeout > time.Duration(api.SandboxBrowserActionTimeoutSec[plan.PlanIndex()])*time.Second:
+	case timeout <= 0 || timeout > limit:
 		return nil, 0, 0, "timeout_ms is outside the plan"
 	case a.GetMaxOutputBytes() < 1 || a.GetMaxOutputBytes() > int64(api.SandboxTaskOutputMaxBytes):
 		return nil, 0, 0, "max_output_bytes is out of range"
@@ -68,6 +72,14 @@ func sandboxDesktopActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan) (arg
 		argv = append(argv, "--screenshot", path)
 	}
 	inner, problem := desktopInnerCommand(a.GetKind(), a.GetText(), a.GetDirection(), d)
+	if a.GetKind() == api.SandboxDesktopActionSteps {
+		// The last step is the action's own command, answered with the
+		// screen; runDesktopSteps runs the others before it (amendment 23).
+		var steps []desktopStep
+		if steps, problem = desktopSteps(d); problem == "" {
+			inner = steps[len(steps)-1].inner
+		}
+	}
 	if problem != "" {
 		return nil, 0, 0, problem
 	}
@@ -75,6 +87,19 @@ func sandboxDesktopActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan) (arg
 		argv = append(append(argv, "--"), inner...)
 	}
 	return argv, timeout, a.GetMaxOutputBytes(), ""
+}
+
+// desktopPointerMove is the command vmmd runs before a mouse_down or
+// mouse_up with a point: gregale-desktop move to it (ADR-20261124075005
+// amendment 22). A separate command rather than down/up --at, which a
+// desktop on an older image, or restored from an older snapshot or
+// template, refuses. nil for any other action.
+func desktopPointerMove(a *vmmdpb.RunSandboxAction) []string {
+	d := a.GetDesktop()
+	if (a.GetKind() != "desktop_mouse_down" && a.GetKind() != "desktop_mouse_up") || !d.GetHasPoint() {
+		return nil
+	}
+	return []string{sandboxDesktopCmd, "move", strconv.Itoa(int(d.GetX())), strconv.Itoa(int(d.GetY()))}
 }
 
 // desktopTreeCommand is gregale-desktop tree or element for an
@@ -170,10 +195,15 @@ func desktopInnerCommand(kind, text, direction string, d *vmmdpb.RunSandboxDeskt
 			return nil, "drag needs to_x and to_y on the screen"
 		}
 		return append(append([]string{"drag"}, xy...), itoa(d.GetToX()), itoa(d.GetToY())), ""
-	case "desktop_mouse_down":
-		return []string{"down", "--button", button}, ""
-	case "desktop_mouse_up":
-		return []string{"up", "--button", button}, ""
+	case "desktop_mouse_down", "desktop_mouse_up":
+		// A point is checked here and moved to by desktopPointerMove, before
+		// this command; without one the button acts wherever the pointer is.
+		if d.GetHasPoint() {
+			if _, p := point(); p != "" {
+				return nil, p
+			}
+		}
+		return []string{strings.TrimPrefix(kind, "desktop_mouse_"), "--button", button}, ""
 	case "desktop_scroll":
 		if !slices.Contains([]string{"up", "down", "left", "right"}, direction) {
 			return nil, "direction must be up, down, left or right"

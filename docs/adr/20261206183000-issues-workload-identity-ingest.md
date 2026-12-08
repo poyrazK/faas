@@ -1,4 +1,4 @@
-# ADR-20261206120000 · Issues ingest accepts workload identity; rollbacks regress resolved issues
+# ADR-20261206183000 · Issues ingest accepts workload identity; rollbacks regress resolved issues
 
 - **Status:** accepted.
 - **Date:** 2026-12-06

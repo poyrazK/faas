@@ -380,8 +380,9 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	}()
 	// Any browser session takes actions: a web one on public pages, the
 	// others on the pages they serve themselves (ADR-20261128180713 §3). A
-	// desktop takes desktop actions (ADR-20261124075005 amendment 4).
-	if runner != nil && (wake.Browser || desktop) && task == nil {
+	// desktop takes desktop actions (ADR-20261124075005 amendment 4), and
+	// any session gregale_sandbox's exec kinds (ADR-20261207200000 §2).
+	if runner != nil && task == nil {
 		act.runAction = func(ctx context.Context, a *vmmdpb.RunSandboxAction) { s.runSandboxAction(ctx, runner, wake, act, a) }
 	}
 	if runner != nil && profile.GetMode() == "read_write" {
@@ -1287,6 +1288,20 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 			return nil, 0, 0, problem
 		}
 		argv = append(argv, sandboxCaptureFlags(a.GetKind(), c)...)
+	case api.SandboxBrowserActionStorageStateImport, api.SandboxBrowserActionStorageStateExport:
+		// ADR-20261206194509 §2: the workspace file is a flag; the file
+		// itself never passes through vmmd.
+		var st *api.SandboxBrowserStorageState
+		if p := a.GetStorageState(); p != nil {
+			st = &api.SandboxBrowserStorageState{Path: p.GetPath(), Remove: p.GetRemove()}
+		}
+		if a.GetScreenshot() {
+			return nil, 0, 0, a.GetKind() + " takes no screenshot"
+		}
+		if problem := api.ValidateSandboxBrowserStorageState(a.GetKind(), st); problem != "" {
+			return nil, 0, 0, problem
+		}
+		argv = append(argv, sandboxStorageStateFlags(st)...)
 	case api.SandboxBrowserActionMCP:
 		// ADR-20261202083459 §4: the tool is a flag from a closed set; its
 		// arguments are one JSON object after "--", with only the names
@@ -1318,6 +1333,19 @@ func sandboxDialogFlags(d api.SandboxBrowserDialogAnswer) []string {
 	out := []string{"--dialog", "accept"}
 	if d.Text != "" {
 		out = append(out, "--dialog-text-b64", base64.StdEncoding.EncodeToString([]byte(d.Text)))
+	}
+	return out
+}
+
+// sandboxStorageStateFlags are a validated storage state action's flags for
+// gregale-browser act (ADR-20261206194509 §2).
+func sandboxStorageStateFlags(s *api.SandboxBrowserStorageState) []string {
+	if s == nil || s.Path == "" {
+		return nil
+	}
+	out := []string{"--path", s.Path}
+	if s.Remove {
+		out = append(out, "--remove")
 	}
 	return out
 }
@@ -1378,15 +1406,22 @@ func (s *Server) runSandboxAction(ctx context.Context, runner sandboxTaskRunner,
 
 func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner, wake fcvm.SandboxWakeRequest, act *sandboxActivity,
 	a *vmmdpb.RunSandboxAction) *vmmdpb.RunSandboxEvent {
-	argv, timeout, maxOutput, problem := sessionActionCommand(a, wake)
+	exec := api.IsSandboxExecActionKind(a.GetKind())
+	var argv []string
+	var timeout time.Duration
+	var maxOutput int64
+	var problem string
+	if exec {
+		problem = execActionCheck(a, wake)
+	} else {
+		argv, timeout, maxOutput, problem = sessionActionCommand(a, wake)
+	}
 	if problem != "" {
 		return actionDone(a.GetActionId(), problem)
 	}
-	// A recorded session's timeline names each action (ADR-20261201081510
-	// §5); only a guest whose recorder started knows the flag. It goes after
-	// gregale-browser's action kind, or after gregale-desktop's act
-	// (ADR-20261124075005 amendment 7).
-	if act.uploadRecording != nil {
+	// A recorded session's timeline names each action (ADR-20261201081510 §5); only a guest whose recorder
+	// started knows the flag. It goes after gregale-browser's action kind, or gregale-desktop's act (amendment 7).
+	if act.uploadRecording != nil && !exec {
 		if _, err := uuid.Parse(a.GetActionId()); err == nil {
 			argv = withActionID(argv, a.GetActionId(), slices.Contains(api.SandboxDesktopActionKinds, a.GetKind()))
 		}
@@ -1408,6 +1443,25 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 	if err := s.prepareGuest(ctx, wake.Instance); err != nil {
 		return actionDone(a.GetActionId(), "the session is resuming")
 	}
+	if exec {
+		out, err := s.runExecAction(ctx, wake, a)
+		if err != nil {
+			return actionDone(a.GetActionId(), err.Error())
+		}
+		return &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_ActionDone{ActionDone: &vmmdpb.RunSandboxActionDone{
+			ActionId: a.GetActionId(), Output: out}}}
+	}
+	var steps *desktopStepsRun
+	var failed *vmmdpb.RunSandboxEvent
+	if a.GetKind() == api.SandboxDesktopActionSteps {
+		// ADR-20261124075005 amendment 23: the steps before the last.
+		timeout, steps, failed = s.runDesktopSteps(ctx, runner, wake, a, timeout, maxOutput)
+	} else {
+		timeout, failed = runDesktopPointerMove(ctx, runner, wake, a, timeout, maxOutput)
+	}
+	if failed != nil {
+		return failed
+	}
 	res, err := runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, argv, timeout, maxOutput)
 	if err != nil {
 		return actionDone(a.GetActionId(), err.Error())
@@ -1419,9 +1473,68 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 		}
 		s.removeScreenshot(ctx, wake, a.GetActionId())
 	}
+	if steps != nil {
+		return s.desktopStepsEnd(ctx, runner, wake, a, steps, res, shot)
+	}
+	output, truncated := actionOutput(res, maxOutput)
 	return &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_ActionDone{ActionDone: &vmmdpb.RunSandboxActionDone{
-		ActionId: a.GetActionId(), ExitCode: int32(res.ExitCode), Output: res.Output, TimedOut: res.TimedOut, Truncated: res.Truncated,
+		ActionId: a.GetActionId(), ExitCode: int32(res.ExitCode), Output: output, TimedOut: res.TimedOut, Truncated: truncated,
 		ScreenshotBytes: shot}}}
+}
+
+// actionOutput is a session action's output and whether it was cut: its
+// standard output, or, when it failed having printed nothing there, why
+// from its standard error (commandError), within maxOutput as the output
+// would be.
+func actionOutput(res fcvm.SandboxTaskResult, maxOutput int64) ([]byte, bool) {
+	if res.ExitCode == 0 || len(strings.TrimSpace(string(res.Output))) > 0 || len(strings.TrimSpace(string(res.Stderr))) == 0 {
+		return res.Output, res.Truncated
+	}
+	why, cut := commandError(res.Stderr), res.StderrCut
+	if maxOutput > 0 && int64(len(why)) > maxOutput {
+		why, cut = truncateUTF8(why, int(maxOutput)), true
+	}
+	return []byte(why), cut
+}
+
+// commandError is why a guest command failed, from its standard error:
+// the last line gregale-desktop or gregale-browser printed as its own,
+// which comes after any noise from the programs they run (Chromium's), or
+// else all of it.
+func commandError(stderr []byte) string {
+	text := strings.TrimSpace(strings.ToValidUTF8(string(stderr), ""))
+	lines := strings.Split(text, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if line := strings.TrimSpace(lines[i]); strings.HasPrefix(line, sandboxDesktopCmd+": ") || strings.HasPrefix(line, "gregale-browser: ") {
+			return line
+		}
+	}
+	return text
+}
+
+// runDesktopPointerMove runs the move before a mouse_down or mouse_up at a
+// point (desktopPointerMove) and returns the time left of the action's
+// timeout for the press, so the two together keep within it; or the
+// action's end when the move failed. Any other action keeps its timeout.
+func runDesktopPointerMove(ctx context.Context, runner sandboxTaskRunner, wake fcvm.SandboxWakeRequest, a *vmmdpb.RunSandboxAction,
+	timeout time.Duration, maxOutput int64) (time.Duration, *vmmdpb.RunSandboxEvent) {
+	move := desktopPointerMove(a)
+	if move == nil {
+		return timeout, nil
+	}
+	start := time.Now()
+	res, err := runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, move, timeout, maxOutput)
+	if err != nil {
+		return 0, actionDone(a.GetActionId(), err.Error())
+	}
+	left := timeout - time.Since(start)
+	if res.ExitCode != 0 || res.TimedOut || left <= 0 {
+		output, truncated := actionOutput(res, maxOutput)
+		return 0, &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_ActionDone{ActionDone: &vmmdpb.RunSandboxActionDone{
+			ActionId: a.GetActionId(), ExitCode: int32(res.ExitCode), Output: output, TimedOut: res.TimedOut || left <= 0,
+			Truncated: truncated}}}
+	}
+	return left, nil
 }
 
 // sandboxScreenshotPath is where gregale-browser act writes an action's

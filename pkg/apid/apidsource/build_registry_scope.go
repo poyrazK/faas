@@ -1,6 +1,7 @@
 package apidsource
 
 import (
+	"github.com/onebox-faas/faas/pkg/dockerfilebase"
 	"github.com/onebox-faas/faas/pkg/frameworkprofile"
 )
 
@@ -23,6 +24,16 @@ func sourceBuildRegistryScope(p EnqueueParams) []string {
 		args = p.DockerfileBuild.Args
 	}
 	result, found, err := frameworkprofile.DockerfileRegistryScope(p.SourcePath, p.SourceRoot, explicit, args)
+	if inline := p.DockerfileBuild.InlineDockerfile(); err == nil && inline != "" {
+		// An inline Dockerfile (ADR-20261207190000) is the build's own; the
+		// source's Dockerfiles stay in scope as for any other selection.
+		result, found, err = mergeInlineRegistryScope(result, found, inline, args)
+	}
+	if repos := p.DockerfileBuild.CacheFromRepositories(); err == nil && found && len(repos) > 0 {
+		// build.cache_from images (ADR-20261208130000) are pulled with the
+		// same credential as FROM images, by Dockerfile builds only.
+		result, err = dockerfilebase.Merge(result, dockerfilebase.Result{Repositories: repos})
+	}
 	if err != nil {
 		if p.Log != nil {
 			p.Log.Warn("apidsource.Enqueue: build registry scope not recorded", "app", p.AppID, "err", err)
@@ -40,4 +51,18 @@ func sourceBuildRegistryScope(p EnqueueParams) []string {
 		return []string{}
 	}
 	return result.Repositories
+}
+
+// mergeInlineRegistryScope adds the repositories an inline Dockerfile pulls
+// to the source's scope.
+func mergeInlineRegistryScope(source dockerfilebase.Result, found bool, inline string, args map[string]string) (dockerfilebase.Result, bool, error) {
+	parsed, err := dockerfilebase.Parse([]byte(inline), args)
+	if err != nil {
+		return dockerfilebase.Result{}, true, err
+	}
+	if !found {
+		return parsed, true, nil
+	}
+	merged, err := dockerfilebase.Merge(source, parsed)
+	return merged, true, err
 }

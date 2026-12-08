@@ -92,6 +92,8 @@ func cmdSecrets(args []string) int {
 		return cmdSecretReferences(args[1:])
 	case "rotation":
 		return cmdSecretRotation(args[1:])
+	case "purge-history":
+		return secretsPurgeHistory(args[1:])
 	}
 	printCommandValidation(os.Stderr, "unknown secrets subcommand %q\n", args[0])
 	return unknownSubcommandChoices(os.Stderr, "secrets", parent, args[0])

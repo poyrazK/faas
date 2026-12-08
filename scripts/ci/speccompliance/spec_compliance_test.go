@@ -860,6 +860,27 @@ var routeExclude = map[string]bool{
 
 	// ADR-20261110200000: CSRF-protected HTML form on the organization page.
 	"POST /dashboard/orgs/{slug}/github/{installationID}/disconnect": true,
+
+	// Sandbox workflows remain under the internal agents capability.
+	"POST /v1/sandboxes/{id}/checkout":                             true,
+	"PUT /v1/sandbox-job-secrets/{project}/{environment}/{key}":    true,
+	"DELETE /v1/sandbox-job-secrets/{project}/{environment}/{key}": true,
+	"GET /v1/sandbox-jobs":                                         true,
+	"POST /v1/sandbox-jobs":                                        true,
+	"POST /v1/sandbox-jobs/check":                                  true,
+	"POST /v1/sandbox-jobs/replay-local-source":                    true,
+	"GET /v1/sandbox-jobs/{id}":                                    true,
+	"POST /v1/sandbox-jobs/{id}/cancel":                            true,
+	"POST /v1/sandbox-jobs/{id}/debug":                             true,
+	"GET /v1/sandbox-jobs/{id}/logs":                               true,
+	"GET /v1/sandbox-jobs/{id}/patch":                              true,
+	"POST /v1/sandbox-jobs/{id}/rerun":                             true,
+	"POST /v1/sandbox-jobs/{id}/rerun-workspace":                   true,
+	"POST /v1/sandbox-jobs/{id}/workspace-source":                  true,
+	"GET /v1/sandbox-snapshots/source/lookup":                      true,
+	"POST /v1/sandbox-snapshots/source":                            true,
+	"GET /v1/sandbox-snapshots/{id}/archive":                       true,
+	"POST /v1/sandbox-snapshots/{id}/archive-link":                 true,
 }
 
 func init() {
@@ -1949,6 +1970,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "compose_resources.go"),    // ADR-20261023120000 Compose deploy resources and replicas.
 		filepath.Join(root, "pkg", "api", "secret_files.go"),         // ADR-20261023090000 Compose secrets written to /run/secrets.
 		filepath.Join(root, "pkg", "api", "config_files.go"),         // ADR-20261206120000 Compose configs baked into the app layer.
+		filepath.Join(root, "pkg", "api", "guest_hosts.go"),          // ADR-20261208090000 Compose hostname and extra_hosts.
 		filepath.Join(root, "pkg", "api", "environment_gitops.go"),
 		filepath.Join(root, "pkg", "api", "environment_gitops_explanation.go"),
 		filepath.Join(root, "pkg", "api", "environment_workload_retirement.go"), // ADR-1331 retained workload retirement and recovery DTO
@@ -2079,6 +2101,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 
 		filepath.Join(root, "pkg", "api", "service_bindings.go"),
 		filepath.Join(root, "pkg", "api", "object_storage.go"),
+		filepath.Join(root, "pkg", "api", "object_derive.go"),
 		filepath.Join(root, "pkg", "api", "object_versions.go"),
 		filepath.Join(root, "pkg", "api", "durable_entities.go"),
 		filepath.Join(root, "pkg", "api", "durable_entity_inspection.go"),
@@ -2509,6 +2532,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "feature_flag_kill.go"),      // ADR-20261117215858: flag kill switch
 		filepath.Join(root, "pkg", "api", "managed_postgres_query.go"), // ADR-20261117215858: read-only queries
 		filepath.Join(root, "pkg", "api", "env_exec.go"),               // ADR-20261128195037: env exec
+		filepath.Join(root, "pkg", "api", "analytics_sources.go"),      // ADR-20261205221000: analytics event sources and export
 	}
 	dtos, err := scanDTOs(files)
 	if err != nil {

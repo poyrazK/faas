@@ -49,6 +49,9 @@ type composeCandidate struct {
 	Profiles    []string `yaml:"profiles"`
 	Secrets     any      `yaml:"secrets"` // names or {source, target, mode}; written to /run/secrets
 	Configs     any      `yaml:"configs"` // names or {source, target, mode}; baked into the app layer
+	// Hostname and ExtraHosts are applied by the guest (ADR-20261208090000).
+	Hostname   any `yaml:"hostname"`
+	ExtraHosts any `yaml:"extra_hosts"`
 	// Resources and replicas (ADR-20261023120000); deploy wins over the
 	// service-level keys.
 	Deploy   any `yaml:"deploy"`
@@ -111,12 +114,17 @@ func buildFromAny(v any) (string, string, bool, error) {
 		if strings.TrimSpace(rawDockerfile) != "" && df == "" {
 			return "", "", false, fmt.Errorf("dockerfile path must name a file")
 		}
+		_, hasInline := x["dockerfile_inline"]
+		if hasInline && df != "" {
+			// Compose refuses both too: neither one would be the build's.
+			return "", "", false, fmt.Errorf("set build.dockerfile or build.dockerfile_inline, not both")
+		}
 		if ctx == "" && df == "" {
 			// Compose defaults the context to the project directory; a
 			// declaration with only build options still builds it.
 			_, hasArgs := x["args"]
 			_, hasTarget := x["target"]
-			if !hasArgs && !hasTarget {
+			if !hasArgs && !hasTarget && !hasInline {
 				return "", "", false, nil
 			}
 			ctx = "."
@@ -510,6 +518,17 @@ func detectCompose(fsys fs.FS) ([]workloadSeed, []Managed, []string, error) {
 		for _, warning := range configWarnings {
 			warnings = append(warnings, "reposcan: "+src+": "+name+": "+warning)
 		}
+		hostname, err := composeHostname(s.Hostname)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("reposcan: %s: %s: %w", src, name, err)
+		}
+		extraHosts, hostWarnings, err := composeExtraHosts(s.ExtraHosts)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("reposcan: %s: %s: %w", src, name, err)
+		}
+		for _, warning := range hostWarnings {
+			warnings = append(warnings, "reposcan: "+src+": "+name+": "+warning)
+		}
 		resources, resourceWarnings, err := composeResources(s)
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("reposcan: %s: %s: %w", src, name, err)
@@ -573,6 +592,8 @@ func detectCompose(fsys fs.FS) ([]workloadSeed, []Managed, []string, error) {
 			imageProcess:        process,
 			secretFiles:         secretFiles,
 			configFiles:         configFiles,
+			hostname:            hostname,
+			extraHosts:          extraHosts,
 			resources:           resources,
 			command:             command,
 			commandShell:        commandShell,

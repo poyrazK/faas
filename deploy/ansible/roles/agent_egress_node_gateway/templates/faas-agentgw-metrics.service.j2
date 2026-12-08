@@ -1,0 +1,32 @@
+# {{ ansible_managed }}
+# ADR-20261117185346 amendment N6: relays the control plane's scrape from
+# faas-agentgw-metrics.socket to agentproxyd's metrics listener in the
+# namespace, over the uplink veth. It carries metrics only.
+[Unit]
+Description=Gregale node agentproxyd metrics relay (ADR-20261117185346)
+Requires=faas-agentgw-metrics.socket
+After=faas-agentgw-metrics.socket faas-agentproxyd.service
+
+[Service]
+ExecStart={{ faas_agentproxyd_node_socket_proxyd }} --exit-idle-time=60s {{ faas_agent_egress_node_uplink_gateway | regex_replace('/.*$', '') }}:9473
+DynamicUser=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+MemoryMax=64M
+TasksMax=64

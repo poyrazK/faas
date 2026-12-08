@@ -88,6 +88,9 @@ type SandboxAdmission struct {
 	// ImageKey is the seller image's full-rootfs artifact the session
 	// boots in place of the platform sandbox layer; vmmd checks its shape.
 	ImageKey string
+	// PinnedTemplateBuild boots the job's image directly because a template's
+	// warm slot is replaced on a rebuild.
+	PinnedTemplateBuild bool
 	// StartCmd, ReadyCmd and ReadyTimeout are a template session's commands.
 	StartCmd     string
 	ReadyCmd     string
@@ -264,6 +267,11 @@ type SandboxAction struct {
 	// Dialog answers the tab's open JavaScript dialog, or the first one the
 	// action opens (ADR-20261206152828 §3).
 	Dialog *api.SandboxBrowserDialogAnswer
+	// StorageState is a storage state action's workspace file
+	// (ADR-20261206194509 §2).
+	StorageState *api.SandboxBrowserStorageState
+	// Exec is an exec session action's fields (ADR-20261207200000 §2).
+	Exec *api.SandboxExecAction
 }
 
 // SandboxDesktopAction is a desktop action's fields, relayed as agentd
@@ -285,6 +293,16 @@ type SandboxDesktopAction struct {
 	Ref           int
 	ElementAction string
 	Scope         string
+	// Steps are a desktop_steps action's steps (ADR-20261124075005
+	// amendment 23).
+	Steps []SandboxDesktopStep
+}
+
+// SandboxDesktopStep is one step of a desktop_steps action, relayed as
+// agentd sent it.
+type SandboxDesktopStep struct {
+	Kind, Text, Direction string
+	Desktop               *SandboxDesktopAction
 }
 
 // SandboxActionDone is a browser action's end as vmmd reports it.
@@ -479,11 +497,12 @@ type SandboxPersistGrant struct {
 
 // SandboxPersistDone is vmmd's report of a written archive, or Failed.
 type SandboxPersistDone struct {
-	RequestID  string
-	SnapshotID string
-	Bytes      int64
-	SHA256     string
-	Failed     bool
+	RequestID     string
+	SnapshotID    string
+	Bytes         int64
+	SHA256        string
+	Failed        bool
+	UnpackedBytes *int64
 	// SealedKey is a browser profile save's sealed crashcrypt key.
 	SealedKey []byte
 }
@@ -694,7 +713,9 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		return r.runResumedSandbox(ctx, router, placement, spec, hooks, control)
 	}
 	shape := r.sandboxShape(placement.NodeID, spec)
-	spec.Snapshot = r.sandboxSnapshotFor(shape, spec)
+	if !a.PinnedTemplateBuild {
+		spec.Snapshot = r.sandboxSnapshotFor(shape, spec)
+	}
 	var method string
 	booted := hooks.Booted
 	hooks.Booted = func(ctx context.Context, b SandboxBooted) error {
@@ -713,7 +734,7 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 	}
 	// A session that cold-booted and ended cleanly proves the shape boots;
 	// its capture runs under the session's reservation, which it releases.
-	if method == vmmdpb.WakeMethod_WAKE_COLD_BOOT.String() && r.claimSandboxCapture(shape, spec) {
+	if !a.PinnedTemplateBuild && method == vmmdpb.WakeMethod_WAKE_COLD_BOOT.String() && r.claimSandboxCapture(shape, spec) {
 		capturing = true
 		go r.captureSandbox(context.WithoutCancel(ctx), placement, spec, shape, release)
 	}
@@ -784,6 +805,8 @@ func (a SandboxAdmission) validate() error {
 		return &AgentRunInvalidError{Reason: fmt.Sprintf("sandbox vCPU %d is outside the %s plan", a.VCPU, a.Plan)}
 	case a.network() != api.SandboxNetworkNone && a.network() != api.SandboxNetworkRegistries && a.network() != api.SandboxNetworkWeb:
 		return &AgentRunInvalidError{Reason: fmt.Sprintf("sandbox network mode %q is not supported", a.Network)}
+	case a.PinnedTemplateBuild && !storagekey.IsSandboxTemplateLayer(a.ImageKey):
+		return &AgentRunInvalidError{Reason: "a pinned build needs a sandbox template image"}
 	case a.Browser && (a.ImageKey != "" || a.StartCmd != "" || a.ReadyCmd != ""):
 		return &AgentRunInvalidError{Reason: "the sandbox browser goes with a preset session, without commands of its own"}
 	}
@@ -991,7 +1014,7 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 			if hooks.PersistDone != nil {
 				d := event.GetPersistDone()
 				err = hooks.PersistDone(ctx, SandboxPersistDone{RequestID: d.GetRequestId(), SnapshotID: d.GetSnapshotId(),
-					Bytes: d.GetBytes(), SHA256: d.GetSha256(), Failed: d.GetFailed(), SealedKey: d.GetSealedKey()})
+					Bytes: d.GetBytes(), SHA256: d.GetSha256(), Failed: d.GetFailed(), SealedKey: d.GetSealedKey(), UnpackedBytes: d.UnpackedBytes})
 			}
 		case event.GetUsage() != nil:
 			if hooks.Usage != nil {
@@ -1093,7 +1116,8 @@ func sandboxControlFrame(req SandboxControl) *vmmdpb.RunSandboxRequest {
 				Direction: a.Direction, MaxChars: int32(a.MaxChars), TimeoutMs: a.Timeout.Milliseconds(), MaxOutputBytes: a.MaxOutputBytes,
 				Screenshot: a.Screenshot, Values: a.Values, WaitFor: a.WaitFor, WaitMs: a.WaitMS, Paths: a.Paths, Tab: int32(a.Tab),
 				Desktop: desktopActionToVMMD(a.Desktop), McpTool: a.MCPTool, McpArguments: a.MCPArguments,
-				Capture: sandboxCaptureToVMMProto(a.Capture), Dialog: sandboxDialogToVMMProto(a.Dialog)}}}
+				Capture: sandboxCaptureToVMMProto(a.Capture), Dialog: sandboxDialogToVMMProto(a.Dialog),
+				StorageState: sandboxStorageStateToVMMProto(a.StorageState), Exec: sandboxExecToVMMProto(a.Exec)}}}
 		}
 	}
 	return nil
@@ -1195,6 +1219,15 @@ func sandboxDeviceToVMMProto(d api.SandboxDeviceSettings) *vmmdpb.RunSandboxDevi
 	return out
 }
 
+// sandboxStorageStateToVMMProto is a storage state action's workspace file
+// for vmmd (ADR-20261206194509 §2), nil for other kinds.
+func sandboxStorageStateToVMMProto(s *api.SandboxBrowserStorageState) *vmmdpb.RunSandboxStorageState {
+	if s == nil {
+		return nil
+	}
+	return &vmmdpb.RunSandboxStorageState{Path: s.Path, Remove: s.Remove}
+}
+
 // sandboxDialogToVMMProto is an action's answer to a JavaScript dialog on
 // vmmd's action (ADR-20261206152828 §3), nil when it carries none.
 func sandboxDialogToVMMProto(d *api.SandboxBrowserDialogAnswer) *vmmdpb.RunSandboxDialogAnswer {
@@ -1202,6 +1235,16 @@ func sandboxDialogToVMMProto(d *api.SandboxBrowserDialogAnswer) *vmmdpb.RunSandb
 		return nil
 	}
 	return &vmmdpb.RunSandboxDialogAnswer{Accept: d.Accept, Text: d.Text}
+}
+
+// sandboxExecToVMMProto is an exec session action's fields on vmmd's
+// stream (ADR-20261207200000 §2), nil when the action is not one.
+func sandboxExecToVMMProto(e *api.SandboxExecAction) *vmmdpb.RunSandboxExecAction {
+	if e == nil {
+		return nil
+	}
+	return &vmmdpb.RunSandboxExecAction{Argv: e.Argv, Shell: e.Shell, Workdir: e.Workdir, Env: e.Env,
+		TimeoutS: int32(e.TimeoutS), Path: e.Path, Content: e.Content, Mode: e.Mode, Depth: int32(e.Depth)} //nolint:gosec // G115: validated by apid and vmmd.
 }
 
 // sandboxDialogsForVMM is a browser session's dialog policy for vmmd
@@ -1237,8 +1280,13 @@ func desktopActionToVMMD(d *SandboxDesktopAction) *vmmdpb.RunSandboxDesktopActio
 	if d == nil {
 		return nil
 	}
-	return &vmmdpb.RunSandboxDesktopAction{X: int32(d.X), Y: int32(d.Y), HasPoint: d.HasPoint, ToX: int32(d.ToX), ToY: int32(d.ToY), //nolint:gosec // G115: agentd bounds points to the screen.
+	out := &vmmdpb.RunSandboxDesktopAction{X: int32(d.X), Y: int32(d.Y), HasPoint: d.HasPoint, ToX: int32(d.ToX), ToY: int32(d.ToY), //nolint:gosec // G115: agentd bounds points to the screen.
 		Button: d.Button, Double: d.Double, Triple: d.Triple, Amount: int32(d.Amount), Keys: d.Keys, App: d.App, AppArgs: d.AppArgs, //nolint:gosec // G115: bounded scroll amount.
 		Target: d.Target, SettleMs: int32(d.SettleMS), //nolint:gosec // G115: bounded settle wait.
 		Ref: int32(d.Ref), ElementAction: d.ElementAction, Scope: d.Scope} //nolint:gosec // G115: agentd bounds the tree ref.
+	for _, st := range d.Steps {
+		out.Steps = append(out.Steps, &vmmdpb.RunSandboxDesktopStep{Kind: st.Kind, Text: st.Text, Direction: st.Direction,
+			Desktop: desktopActionToVMMD(st.Desktop)})
+	}
+	return out
 }

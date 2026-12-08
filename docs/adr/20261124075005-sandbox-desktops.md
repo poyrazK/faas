@@ -183,10 +183,10 @@ A fork or pause capture of a running desktop with Chromium open takes 6.6–7.4 
 
 - A warm desktop restore that does not copy the drive: boot the platform drive read-only with the session's writes in an overlay on a per-session layer, so a capture couples only that small layer. That changes the image session's drive layout and needs its own decision. Until warm restores beat the cold boot on the reference node, `FAAS_SCHEDD_SANDBOX_SNAPSHOTS` stays off where desktops run; on the test host's `/srv/fc` they tie it (4.5 s against 4.1 s).
 
-- Audio, clipboard sync with the viewer, file drag and drop into the view.
+- Audio.
 - Several displays per session, GPU rendering.
-- A `gregale_desktop` tool for stateless agents.
-- Recording a session to video.
+
+(Clipboard sync and file drop came in amendment 8, `gregale_desktop` in amendment 4, and session recording in amendment 7.)
 
 ## Amendment 1 (2026-11-29): landing on main beside the shared Ubuntu base
 
@@ -487,3 +487,59 @@ Owner decision, 2026-12-07: make opening a desktop faster, starting with agentd'
    - `xfce4-desktop.xml`: a plain backdrop and no desktop icons, so xfdesktop renders no SVG wallpaper and starts no Thunar for the icons. `xfce4-panel.xml`: one panel with the applications menu, the window list, the tray and the clock; Debian's default also ran a dock of launchers, a pager for the one workspace, a logout menu and a directory menu.
 
    Measured on metal: the view servers' CPU 0.6 → 0.35 s, the panel's 0.68 → 0.35 s, the ports up at 0.67–0.72 s instead of 1.1–1.2 s. On a cold page cache the desktop is ready at 5.3 s instead of 5.7–6.6 s and the first open takes 7.3–7.4 s; on a warm one it is ready at 1.7–1.9 s instead of 2.0 s, the open 2.9–3.0 s. A warm snapshot restore is unchanged at 3.5–4.0 s, its start slowed by memory faults rather than CPU. What remains is Xfce's own start, about 1.2 s of its four processes on two vCPUs.
+
+## Amendment 22 (2026-12-07): drags that pages take, and fixes from the hard task eval
+
+An eval of nine harder desktop tasks (multi-app workflows, awkward UI, small web apps, recovery; `scripts/agent-eval/desktop_tasks_hard.json`) passed 26 of 27 container runs and 8 of 9 through the hosted tool. The failure, a board whose cards move by HTML5 drag and drop, and the turns agents spent elsewhere, came from four faults in the desktop's input, now fixed.
+
+1. **`drag` moves in steps.** It jumped the pointer from start to end in one motion, and Chromium starts a page's HTML5 drag only after motion past its threshold and sends `dragover` only for motion after that: the drop never came. The pointer now goes in 12 moves 20 ms apart, nudges a pixel and back at the end and pauses before the release.
+2. **`mouse_down` and `mouse_up` take an optional point.** apid's tool accepted x and y and vmmd dropped them, so a press landed wherever the pointer was; the management server's act tool refused them. With x and y the pointer moves there first. vmmd runs `gregale-desktop move X Y` as a command of its own before the act, so a desktop on any image takes it, including one restored from an older snapshot or template. The management server folds the point into its one act command as `down|up --at X Y`; an image older than this amendment refuses `--at` before running anything, and the tool runs a `move` and the press instead, as for `--print-screenshot` (amendment 15). A left-button `up` nudges a pixel aside and back before the release, at the point given or the pointer's own, for the same reason as 1: a drag made of separate `move` calls otherwise ended without a drop. Other buttons release where they are.
+3. **A tree with nothing focused shows every program.** `tree` with the default window scope failed when no window had focus (a fresh desktop, or the last window closed); it now falls back to `--scope all` and says so on its last line; cut short, it then suggests only `--app`. A focused window that names no program (no `_NET_WM_PID`, such as an `xmessage` popup) is not a fallback: the others' trees would hide a modal popup, so `tree` says to take a screenshot. vmmd's move and the press share the action's timeout.
+4. **`launch` expands a leading `~`.** No shell runs the program, so `launch thunar ~/Projects` opened a folder named `~`.
+
+Checked on the test node against the board app: two cards dragged to Done and saved with `drag` (before: nothing moved), and with `down --at`, three `move`s and `up`.
+
+Rollout: any order. vmmd's separate move works on every image, the management server falls back on an older one, and the guest's new `--at`, steps and nudge reach a session with the desktop base image.
+
+## Amendment 23 (2026-12-08): several actions in one call
+
+Owner decision, 2026-12-08: fewer turns per task, by letting one call carry several actions, on both the MCP act tool and the stateless agents' `gregale_desktop`; a call stops at the first step that fails.
+
+In the hard-task eval (amendment 22) agents made 14.4 desktop calls a task. 42% were actions sent with `screenshot: false`, chained between two looks at the screen, because the agent had planned them from one screenshot: click a field, type, press tab, type, press enter. Each was a model turn. Folding each chain into one call would have left 8.4 calls a task; the board task 29 → 9, the wizard 17 → 8 (`scripts/agent-eval/desktop_turns.py` classifies a run's calls).
+
+1. **`action: "steps"` on the MCP act tool.** `steps` holds up to `SandboxDesktopActionStepsMax` (10) actions, each with its own action and fields as a call takes them; the screenshot, settle, format, quality, tree and scale fields are the call's. The steps type at most `SandboxDesktopMCPTypeMaxChars` together. Every step is checked, and its points scaled, before any runs.
+2. **The screen settles between steps.** Each step but the last runs as `gregale-desktop act --settle-ms 500 --wait`: `--wait` waits for the screen to go quiet, as the settle before a screenshot does (amendment 14), without taking one, so a menu a click opens is drawn before the next step clicks into it. The pacing that the round trip between two calls used to give is now the screen's own. The last step runs as one action does, and the call answers with the screen after it.
+3. **Stop at the first failure.** A step that fails ends the call: the answer says `done: false`, `failed_step` (from 1), `steps_done`, `error`, and carries the screen at that moment (with `screenshot: false`, where to look). The steps after it never run. A failure that is not the step's own (the session is gone, the exec failed) is the call's error, as for one action. A last step that ran but whose screen or tree could not be read is not a failed step (the agent would run it again): the call answers `done: true` with `screenshot_error`. The steps run within the act tool's time less a reserve for the answer; a step cut off by it is the failed step, with `desktop_timeout`, and the answer still carries the screen.
+4. **`settle_ms` with `screenshot: false`** waits for the screen after the action (`act --wait`) instead of being refused; agents asked for it.
+5. **Older images.** An image before this amendment refuses `--wait` before running anything; the tool then runs the step alone and pauses 300 ms (`SandboxDesktopStepPauseMS`).
+6. **Eval.** Variant `one-step` serves the act tool without steps, to compare with `tree`; `tool_use` counts each step as an action and `step_calls` the calls that carried steps.
+
+The eval (2026-12-08, the hard tasks twice each) took 125 calls with steps against 203 without, 7.9 turns a task against 12.3, every run passing both ways.
+
+**Slice 2: the hosted `gregale_desktop`.** `sandbox_actions` keeps one row per tool call (`UNIQUE (endpoint_id, thread_id, tool_call_id)`), so a steps call is one action of a new kind:
+
+7. **`desktop_steps`.** `gregale_desktop` takes `action: "steps"` with `steps`, each one of the actions that change the screen (the clicks, move, drag, mouse_down/up, scroll, type, key, launch, open_target, element) and its fields; screenshot, settle_ms and scale are the call's, and every step's points are scaled as the call's are. The row is kind `desktop_steps` (kind CHECK v8) with the steps in its `args`; apid checks them as each kind's action is checked, and their typed text together within `SandboxDesktopActionTypeMaxChars`.
+8. **vmmd runs the steps.** The steps travel to vmmd as `RunSandboxDesktopAction.steps` (schedd's `SandboxRunDesktopAction.steps`), each a kind, its text and direction and its fields. vmmd runs each step but the last as `act --wait`, a mouse press at a point after its move, and the last as the action's own command with its screenshot. An image without `--wait` refuses it with a usage error before running anything; vmmd discards the guest's standard error, and a step's own usage error (a point off the screen, a program not installed, a stale ref) also exits 2, so on an exit 2 vmmd runs a bare `act --settle-ms 0 --wait`, which runs nothing on an image that has `--wait`. Only when that exits 2 too does it take the image for an older one and run the step alone with a `SandboxDesktopStepPauseMS` pause, and the later steps without `--wait`; otherwise the step failed.
+9. **Its own time.** The steps run as one action of at most `SandboxDesktopStepsTimeoutSec` (90 s), not the plan's 30 s action time: ten steps with a launch's wait for its window and a settle each. A step cut off by it is the failed step.
+10. **The answer.** vmmd answers JSON: `steps_done`, and on a failure `failed_step`, `error` and exit code 1, with a screenshot taken then; step outputs and the last step's output. The tool result carries `steps_done`, `failed_step`, `error` ("step N failed: ...") and `step_outputs` beside the screenshot URL. An answer that is not that JSON (a vmmd before this slice refuses the kind) stays the error it is. Each step output and the error are kept to `SandboxDesktopStepOutputMaxBytes`, and the answer to the action's `max_output_bytes` (vmmd drops the last step outputs first, then the last step's output, then shortens the error), so it always fits the row's output; `truncated` in the answer, `output_truncated` in the tool result, says when anything was cut, as does an output the guest cut. The screenshot after a failed step takes at most `SandboxDesktopStepsShotTimeoutSec`.
+11. **Size.** Ten steps can pass every step's check and still not fit the row's `args` (`SandboxActionArgsMaxBytes`; the stored JSON escapes what the call need not), so apid refuses such a call in the tool result ("send fewer or shorter steps") rather than failing the insert.
+
+**Rollout.** Units release in the usual order, so apid would offer steps before schedd, agentd and vmmd carry them: an older agentd or schedd drops the steps, and an older vmmd refuses the kind. apid therefore offers `steps` only with `FAAS_AGENT_DESKTOP_STEPS=1`; unset, the tool neither lists nor takes it. The switch goes on once schedd, agentd and vmmd run this release. Desktop images without `--wait` keep working (item 8).
+
+**Hosted eval (2026-12-08).** The seven tasks of `scripts/agent-eval/desktop_tasks.json` through `gregale_desktop` on the real path (`desktop_eval.py --variants hosted`, TestMetalAgentDesktopTool's bridge: apid, agentd, schedd and vmmd with a desktop VM, nested KVM test host), the same build with the switch on and off:
+
+| `FAAS_AGENT_DESKTOP_STEPS` | Success | Mean turns | Mean cost | Mean agent time |
+|---|---|---|---|---|
+| 1 | 6/7 | 8.4 | $0.34 | 32 s |
+| unset | 7/7 | 13.9 | $0.40 | 40 s |
+
+Steps cut the turns by 40%, the cost by 15% and the agent's time by 20%, as the MCP act tool's steps did (item 6). The longest task, sorting files in Thunar, went from 31 turns to 16. The one miss (terminal-scrollback) set the spin button's text and tabbed away, then answered from the screenshot before the setting was saved; two reruns passed. On the same run four steps (launch, type, key, type) took 1.5 s as one action, and a step that failed with a usage error ended the call at that step without being taken for an older image.
+
+## Amendment 24 (2026-12-08): a failed action says why
+
+The hosted eval's failing step answered `step 2 failed: it exited 2`: vmmd kept only a guest command's standard output, and gregale-desktop and gregale-browser print why a command failed (a point off the screen, a program not installed, a stale ref) on standard error.
+
+1. `fcvm.RunSandboxTask` keeps the last `SandboxTaskStderrMaxBytes` (2048) of a command's standard error, from a rune's first byte, apart from its output and outside its output cap. The last, not the first: gregale-browser prints its own error after whatever Chromium logged.
+2. A browser or desktop action, or a step, that fails with nothing on standard output answers why from that standard error instead (vmmd `actionOutput`): the last line gregale-desktop or gregale-browser printed as its own (`gregale-desktop: …`), or else all of it. The tool result then reads `step 2 failed: no program named …`. It is cut to the action's `max_output_bytes` on a rune boundary, and the end is marked truncated when it was cut or earlier standard error was dropped. Output on standard output still wins, and a sandbox task's own result (`RunSandboxTaskDone`) is unchanged.
+3. **The API's `output`.** A failed action's `output` already carried why it failed when it could not run or timed out (exit code -1, agentd). It now also carries this error when the command printed nothing on standard output; `SandboxActionResult.Output` says so. There is no separate field: a client that reads `output` only after exit code 0 sees no change, and one that shows a failure's `output` now shows a reason instead of nothing.
+4. **Rollout.** vmmd alone; an older vmmd answers the exit code as before.

@@ -450,13 +450,18 @@ func (j *dataAPIAgentsSearchJourney) queryInsights(t *testing.T) {
 // then replaces the file: the old link stops working, the new bytes have
 // their own links (ADR-20261021101510 amendment 4).
 func (j *dataAPIAgentsSearchJourney) signedFileLink(t *testing.T) {
-	enabled := object(t, j.tg.ok(t, 5*time.Minute, "data-api", "storage", "enable", j.app, "--bucket", j.tg.slug("files")).stdout)
+	// Registered before enable: a bucket left behind makes the app
+	// undeletable, so cleanup must run whichever check below fails.
+	bucket := j.tg.slug("files")
+	t.Cleanup(func() { j.removeStorage(t, bucket) })
+	enabled := object(t, j.tg.ok(t, 5*time.Minute, "data-api", "storage", "enable", j.app, "--bucket", bucket).stdout)
 	buckets := asList(field(enabled, "buckets"))
+	if len(buckets) == 1 && str(buckets[0], "name") != "" {
+		bucket = str(buckets[0], "name")
+	}
 	if len(buckets) != 1 || str(buckets[0], "name") == "" {
 		t.Fatalf("storage enable bound no bucket: %s", compact(enabled))
 	}
-	bucket := str(buckets[0], "name")
-	t.Cleanup(func() { j.removeStorage(t) })
 	key := str(object(t, j.tg.ok(t, 5*time.Minute, "data-api", "server-key", "create", j.app).stdout), "key")
 	if key == "" {
 		t.Fatal("server-key create showed no key")
@@ -499,8 +504,6 @@ func (j *dataAPIAgentsSearchJourney) signedFileLink(t *testing.T) {
 	}
 }
 
-// removeStorage deletes the bucket storage enable created: data-api delete
-// refuses an app that owns one.
 // agentScope lists the agent's connection with one table, its own subject
 // and reads only (ADR-20261205134954). It then sees only that table and only
 // the row its claim and subject pick, is refused elsewhere, and the refusal
@@ -543,10 +546,19 @@ func toolCallText(t *testing.T, s *mcpSession, name string, args map[string]any)
 	return string(raw)
 }
 
-func (j *dataAPIAgentsSearchJourney) removeStorage(t *testing.T) {
-	key := j.tg.scopedKey(t, "storage")
-	if id := j.tg.findBucket(key, j.app); id != "" {
-		j.tg.removeBucket(t, key, &journeyBucket{app: j.app, id: id})
+// removeStorage deletes the bucket storage enable created: data-api delete
+// refuses an app that owns one. It empties and deletes it with the owner's
+// CLI login; the scoped-key lookup it used found no bucket on prod (run on
+// rc.398, 2026-12-06), leaving the app undeletable.
+func (j *dataAPIAgentsSearchJourney) removeStorage(t *testing.T, bucket string) {
+	if j.tg.keep && t.Failed() {
+		t.Logf("keeping bucket %s of %s for debugging (GREGALE_E2E_KEEP=1)", bucket, j.app)
+		return
+	}
+	for _, args := range [][]string{{"bucket", "purge", j.app, bucket, "--yes"}, {"bucket", "delete", j.app, bucket, "--yes"}} {
+		if res := j.tg.run(t, 2*time.Minute, args...); res.exit != 0 && !strings.Contains(res.problem(), "not_found") {
+			t.Logf("warning: cleanup %s: %s", strings.Join(args[:2], " "), res.problem())
+		}
 	}
 }
 

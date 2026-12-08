@@ -12,7 +12,8 @@ stay stateless: a bucket is not a disk mounted into the VM.
 > notifications.
 >
 > **Preview, released per account:** versioning, Object Lock, lifecycle rules,
-> bucket encryption settings, CORS rules and bucket grants for API keys. The
+> bucket encryption settings, CORS rules, bucket grants for API keys and
+> derived objects. The
 > sections below mark them. Gregale's storage region does not support
 > versioning or Object Lock yet.
 
@@ -140,6 +141,93 @@ Reads of a mount are served before your app's edge rules and access control:
 those behind your app instead. SVG and XML objects are served with
 `Content-Security-Policy: sandbox`, so opening one directly cannot run script
 on your app's hostname.
+
+### Derived objects (preview)
+
+Derived objects are in preview, released per account, on Hobby and higher
+plans: rendering runs your app's code.
+
+A public bucket can render an object the first time someone asks for it,
+through your app, and serve it from the bucket after that. Thumbnails, resized
+or re-encoded images and document previews then cost one render per size, only
+for the sizes people actually request, and your app sleeps on every later view.
+
+Add a derive rule to a public bucket, such as one created with
+`gregale add bucket media --app my-api --public --serve-at /img`:
+
+```yaml
+buckets:
+  - bucket: media
+    derive:
+      - name: thumbs
+        pattern: w{width}/{key...}   # the object key the rule renders
+        route: /_derive/thumb        # the app path Gregale calls
+        source: "{key}"              # the object it renders from
+        values:
+          width: ["100", "200", "400"]
+```
+
+Or with the CLI: `gregale bucket derive set my-api BUCKET_ID rules.json`,
+where the file holds `{"rules": [...]}` with the same fields.
+
+When `https://<your-app-host>/img/w200/cat.png` is requested and the bucket
+(mounted at `/img`) has no `w200/cat.png`:
+
+1. Gregale checks `width` against `values` and that the source `cat.png`
+   exists. If either check fails, the viewer gets `404` without waking your app.
+2. It calls your app with `GET /_derive/thumb?width=200&source=cat.png`. The
+   request carries `X-Gregale-Derive-Rule`, `X-Gregale-Derive-Bucket`,
+   `X-Gregale-Derive-Key` (`w200/cat.png`) and `X-Gregale-Derive-Source`
+   headers, and none of the viewer's cookies or `Authorization`.
+3. Your app reads the source through its bucket binding and answers `200` with
+   the bytes and a `Content-Type`. Gregale stores them at `w200/cat.png` and
+   serves them. Every later request is a plain public read.
+
+In a pattern, `{name}` matches one path segment and `{name...}` matches the
+rest of the key, at most once; literal text may surround both
+(`{key...}.webp`). `source` is a reserved placeholder name. When several rules
+match, the one with the longest text before its first placeholder wins.
+
+What your app's answer does:
+
+| App answers | Viewer gets | Stored |
+|---|---|---|
+| `200` with a `Content-Type` | the object, `X-Gregale-Derive: rendered` | yes |
+| `200` with `Cache-Control: no-store` or `private` | the object, not cached | no |
+| `404` or `410` | `404`, remembered for a minute | no |
+| HTML, SVG, XML or JavaScript, no type, more than `max_bytes` (default 10 MiB, at most 32 MiB), or any other status | `502 object_derive_failed` | no |
+
+- Rendered objects are ordinary objects: they count toward your storage,
+  trigger `object.created` notifications, and you can delete them. Version
+  the key (`w200/v2/…`) when your renderer changes, or delete what a rule
+  rendered with `gregale bucket derive purge my-api BUCKET_ID thumbs
+  [--source cat.png] [--dry-run]`. Purge only deletes an object while it is
+  still the one the render stored: if you wrote your own object at that key,
+  it is kept and counted as skipped.
+- The app sees only what it needs to render: your app's host, the request ID
+  and the client address. Viewer headers such as `Accept`,
+  `Accept-Language`, `User-Agent` and cookies are not sent, because the
+  result is stored for everyone; put choices like format or size in the key.
+  Answer uncompressed: a response with `Content-Encoding` other than
+  identity is refused.
+- A served render is billed like any public read of the object (request and
+  egress).
+- Renders must be deterministic for their key: two requests at once may both
+  render, and the last write wins.
+- Each bucket renders at most 5 objects a second (bursts to 20), and one
+  client address at most 1 a second (bursts to 5); past that, viewers get
+  `429`. A full renderer answers `503` with `Retry-After`.
+- A render runs through your app's normal routing, so your edge rules apply
+  to it. A public auth mode on the app (Basic, bearer, IP allowlist) refuses
+  renders.
+- If storing fails, for example because the account is at its storage ceiling,
+  the viewer still gets the rendered object once, with
+  `X-Gregale-Derive: rendered-unstored`.
+- Rules exist only on public buckets. `derive: []` removes the rules the
+  manifest set; rules set with the CLI are kept, and a name used by both fails
+  the deploy. A bucket holds up to 20 rules. A pattern, route or source is
+  at most 512 bytes, and a placeholder's `values` list holds at most 64
+  values of at most 128 bytes each.
 
 ## Upload and download files
 
@@ -342,9 +430,16 @@ customer shares that host. Every response carries
 `X-Content-Type-Options: nosniff`, and an object without a type is served as
 `application/octet-stream`. An active type keeps its `Content-Type` but is
 served as an attachment (keeping a stored filename) with a sandboxing
-`Content-Security-Policy`, including when a presigned URL asks for another
-`response-content-type`. To host pages, serve a public bucket on your app's own
+`Content-Security-Policy`. To host pages, serve a public bucket on your app's own
 hostname.
+
+A presigned `GET` or `HEAD`, including one pinned to a `versionId`, may set the
+download name with a signed `response-content-disposition` of `attachment` or
+`inline` (for example `attachment; filename="Q4 report.txt"`). An active type
+is still served as an attachment, keeping that name. Any other value answers
+`400 InvalidArgument`. The other `response-*` overrides, such as
+`response-content-type`, answer `501 NotImplemented`. Gregale-issued URL
+capabilities take no extra query parameters.
 
 ## Use an S3 SDK
 
@@ -872,6 +967,7 @@ what you used.
 | Copy-source buckets per S3 credential | 32 |
 | Lifecycle rules per bucket | 1,000 |
 | Notification rules per bucket | 1,000 |
+| Derive rules per bucket | 20 |
 | CORS rules per bucket | 100 |
 | Anonymous reads of a public bucket | 75% of the account's monthly request and egress ceilings; 100 per second per bucket; 10 per second per client address per bucket; missing keys not counted |
 | Requests through `s3.gregale.dev` | 100 per second per account, bursts of 200; more answer `503 SlowDown`, which S3 SDKs retry with backoff |
