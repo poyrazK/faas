@@ -3988,6 +3988,8 @@ type SandboxRunStart struct {
 	// ADR-20261206152828 §2: how the browser answers its pages' JavaScript
 	// dialogs: accept, dismiss or leave; empty is auto.
 	BrowserDialogs string `protobuf:"bytes,35,opt,name=browser_dialogs,json=browserDialogs,proto3" json:"browser_dialogs,omitempty"`
+	// A pinned template job cold-boots image_key instead of using a mutable warm slot.
+	PinnedTemplateBuild bool `protobuf:"varint,36,opt,name=pinned_template_build,json=pinnedTemplateBuild,proto3" json:"pinned_template_build,omitempty"`
 	// credentials_sealed and credentials_set are the session's brokered
 	// credentials (ADR-20261208174206 §6), relayed to vmmd as they are.
 	CredentialsSealed []byte `protobuf:"bytes,45,opt,name=credentials_sealed,json=credentialsSealed,proto3" json:"credentials_sealed,omitempty"`
@@ -4269,6 +4271,13 @@ func (x *SandboxRunStart) GetBrowserDialogs() string {
 		return x.BrowserDialogs
 	}
 	return ""
+}
+
+func (x *SandboxRunStart) GetPinnedTemplateBuild() bool {
+	if x != nil {
+		return x.PinnedTemplateBuild
+	}
+	return false
 }
 
 func (x *SandboxRunStart) GetCredentialsSealed() []byte {
@@ -7063,7 +7072,9 @@ type SandboxRunPersistDone struct {
 	Sha256     string                 `protobuf:"bytes,4,opt,name=sha256,proto3" json:"sha256,omitempty"`
 	Failed     bool                   `protobuf:"varint,5,opt,name=failed,proto3" json:"failed,omitempty"`
 	// sealed_key is a browser profile save's crashcrypt key, sealed.
-	SealedKey     []byte `protobuf:"bytes,6,opt,name=sealed_key,json=sealedKey,proto3" json:"sealed_key,omitempty"`
+	SealedKey []byte `protobuf:"bytes,6,opt,name=sealed_key,json=sealedKey,proto3" json:"sealed_key,omitempty"`
+	// Present for workspace captures that measured the unpacked size.
+	UnpackedBytes *int64 `protobuf:"varint,7,opt,name=unpacked_bytes,json=unpackedBytes,proto3,oneof" json:"unpacked_bytes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7138,6 +7149,13 @@ func (x *SandboxRunPersistDone) GetSealedKey() []byte {
 		return x.SealedKey
 	}
 	return nil
+}
+
+func (x *SandboxRunPersistDone) GetUnpackedBytes() int64 {
+	if x != nil && x.UnpackedBytes != nil {
+		return *x.UnpackedBytes
+	}
+	return 0
 }
 
 type SandboxRunPersistRecorded struct {
@@ -12710,7 +12728,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x05scale\x18\x04 \x01(\x01R\x05scale\x12\x16\n" +
 	"\x06mobile\x18\x05 \x01(\bR\x06mobile\x12\x1d\n" +
 	"\n" +
-	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\xd0\f\n" +
+	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\x84\r\n" +
 	"\x0fSandboxRunStart\x12\x1d\n" +
 	"\n" +
 	"sandbox_id\x18\x01 \x01(\tR\tsandboxId\x12\x1d\n" +
@@ -12752,7 +12770,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x06locale\x18  \x01(\v2$.onebox.faas.schedd.v1.SandboxLocaleR\x06locale\x12<\n" +
 	"\x06device\x18! \x01(\v2$.onebox.faas.schedd.v1.SandboxDeviceR\x06device\x124\n" +
 	"\x16browser_capture_bodies\x18\" \x01(\bR\x14browserCaptureBodies\x12'\n" +
-	"\x0fbrowser_dialogs\x18# \x01(\tR\x0ebrowserDialogs\x12-\n" +
+	"\x0fbrowser_dialogs\x18# \x01(\tR\x0ebrowserDialogs\x122\n" +
+	"\x15pinned_template_build\x18$ \x01(\bR\x13pinnedTemplateBuild\x12-\n" +
 	"\x12credentials_sealed\x18- \x01(\fR\x11credentialsSealed\x12'\n" +
 	"\x0fcredentials_set\x18. \x01(\tR\x0ecredentialsSet\"\x9c\x01\n" +
 	"\x0eSandboxRunTask\x12\x12\n" +
@@ -12984,7 +13003,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"storageKey\x12\x1b\n" +
 	"\tmax_bytes\x18\x04 \x01(\x03R\bmaxBytes\x12+\n" +
 	"\x12expires_at_unix_ms\x18\x05 \x01(\x03R\x0fexpiresAtUnixMs\x12\x18\n" +
-	"\arefusal\x18\x06 \x01(\fR\arefusal\"\xbc\x01\n" +
+	"\arefusal\x18\x06 \x01(\fR\arefusal\"\xfb\x01\n" +
 	"\x15SandboxRunPersistDone\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1f\n" +
@@ -12994,7 +13013,9 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x06sha256\x18\x04 \x01(\tR\x06sha256\x12\x16\n" +
 	"\x06failed\x18\x05 \x01(\bR\x06failed\x12\x1d\n" +
 	"\n" +
-	"sealed_key\x18\x06 \x01(\fR\tsealedKey\"V\n" +
+	"sealed_key\x18\x06 \x01(\fR\tsealedKey\x12*\n" +
+	"\x0eunpacked_bytes\x18\a \x01(\x03H\x00R\runpackedBytes\x88\x01\x01B\x11\n" +
+	"\x0f_unpacked_bytes\"V\n" +
 	"\x19SandboxRunPersistRecorded\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1a\n" +
@@ -14022,6 +14043,7 @@ func file_onebox_faas_schedd_v1_schedd_proto_init() {
 		(*SandboxRunEvent_ForkRefused)(nil),
 		(*SandboxRunEvent_Evacuate)(nil),
 	}
+	file_onebox_faas_schedd_v1_schedd_proto_msgTypes[74].OneofWrappers = []any{}
 	file_onebox_faas_schedd_v1_schedd_proto_msgTypes[76].OneofWrappers = []any{
 		(*AgentRunRequest_Start)(nil),
 		(*AgentRunRequest_Cancel)(nil),

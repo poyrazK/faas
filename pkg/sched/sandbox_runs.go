@@ -92,6 +92,9 @@ type SandboxAdmission struct {
 	// ImageKey is the seller image's full-rootfs artifact the session
 	// boots in place of the platform sandbox layer; vmmd checks its shape.
 	ImageKey string
+	// PinnedTemplateBuild boots the job's image directly because a template's
+	// warm slot is replaced on a rebuild.
+	PinnedTemplateBuild bool
 	// StartCmd, ReadyCmd and ReadyTimeout are a template session's commands.
 	StartCmd     string
 	ReadyCmd     string
@@ -505,11 +508,12 @@ type SandboxPersistGrant struct {
 
 // SandboxPersistDone is vmmd's report of a written archive, or Failed.
 type SandboxPersistDone struct {
-	RequestID  string
-	SnapshotID string
-	Bytes      int64
-	SHA256     string
-	Failed     bool
+	RequestID     string
+	SnapshotID    string
+	Bytes         int64
+	SHA256        string
+	Failed        bool
+	UnpackedBytes *int64
 	// SealedKey is a browser profile save's sealed crashcrypt key.
 	SealedKey []byte
 }
@@ -721,7 +725,9 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		return r.runResumedSandbox(ctx, router, placement, spec, hooks, control)
 	}
 	shape := r.sandboxShape(placement.NodeID, spec)
-	spec.Snapshot = r.sandboxSnapshotFor(shape, spec)
+	if !a.PinnedTemplateBuild {
+		spec.Snapshot = r.sandboxSnapshotFor(shape, spec)
+	}
 	var method string
 	booted := hooks.Booted
 	hooks.Booted = func(ctx context.Context, b SandboxBooted) error {
@@ -740,7 +746,7 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 	}
 	// A session that cold-booted and ended cleanly proves the shape boots;
 	// its capture runs under the session's reservation, which it releases.
-	if method == vmmdpb.WakeMethod_WAKE_COLD_BOOT.String() && r.claimSandboxCapture(shape, spec) {
+	if !a.PinnedTemplateBuild && method == vmmdpb.WakeMethod_WAKE_COLD_BOOT.String() && r.claimSandboxCapture(shape, spec) {
 		capturing = true
 		go r.captureSandbox(context.WithoutCancel(ctx), placement, spec, shape, release)
 	}
@@ -811,6 +817,8 @@ func (a SandboxAdmission) validate() error {
 		return &AgentRunInvalidError{Reason: fmt.Sprintf("sandbox vCPU %d is outside the %s plan", a.VCPU, a.Plan)}
 	case a.network() != api.SandboxNetworkNone && a.network() != api.SandboxNetworkRegistries && a.network() != api.SandboxNetworkWeb:
 		return &AgentRunInvalidError{Reason: fmt.Sprintf("sandbox network mode %q is not supported", a.Network)}
+	case a.PinnedTemplateBuild && !storagekey.IsSandboxTemplateLayer(a.ImageKey):
+		return &AgentRunInvalidError{Reason: "a pinned build needs a sandbox template image"}
 	case a.Browser && (a.ImageKey != "" || a.StartCmd != "" || a.ReadyCmd != ""):
 		return &AgentRunInvalidError{Reason: "the sandbox browser goes with a preset session, without commands of its own"}
 	}
@@ -1019,7 +1027,7 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 			if hooks.PersistDone != nil {
 				d := event.GetPersistDone()
 				err = hooks.PersistDone(ctx, SandboxPersistDone{RequestID: d.GetRequestId(), SnapshotID: d.GetSnapshotId(),
-					Bytes: d.GetBytes(), SHA256: d.GetSha256(), Failed: d.GetFailed(), SealedKey: d.GetSealedKey()})
+					Bytes: d.GetBytes(), SHA256: d.GetSha256(), Failed: d.GetFailed(), SealedKey: d.GetSealedKey(), UnpackedBytes: d.UnpackedBytes})
 			}
 		case event.GetUsage() != nil:
 			if hooks.Usage != nil {

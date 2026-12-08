@@ -56,7 +56,8 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 	admission := sched.SandboxAdmission{SandboxID: start.GetSandboxId(), AccountID: start.GetAccountId(), Plan: api.Plan(start.GetPlan()),
 		RAMMB: int(start.GetRamMb()), VCPU: int(start.GetVcpu()), CPUMillicores: int(start.GetCpuMillicores()),
 		Network: start.GetNetworkMode(), WorkspaceKey: start.GetWorkspaceKey(), ImageKey: start.GetImageKey(),
-		StartCmd: start.GetStartCmd(), ReadyCmd: start.GetReadyCmd(), ReadyTimeout: time.Duration(start.GetReadyTimeoutMs()) * time.Millisecond,
+		PinnedTemplateBuild: start.GetPinnedTemplateBuild(),
+		StartCmd:            start.GetStartCmd(), ReadyCmd: start.GetReadyCmd(), ReadyTimeout: time.Duration(start.GetReadyTimeoutMs()) * time.Millisecond,
 		Browser: start.GetBrowser(), BrowserProfile: browserProfileFromProto(start.GetBrowserProfile()),
 		BrowserRecording: browserRecordingFromProto(start.GetBrowserRecording()), Task: sandboxTaskFromProto(start.GetTask()),
 		EgressAllow: start.GetEgressAllow(), EgressDeny: start.GetEgressDeny(), WebDomainLog: start.GetWebDomainLog(),
@@ -127,7 +128,7 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		},
 		PersistDone: func(_ context.Context, d sched.SandboxPersistDone) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_PersistDone{PersistDone: &scheddpb.SandboxRunPersistDone{
-				RequestId: d.RequestID, SnapshotId: d.SnapshotID, Bytes: d.Bytes, Sha256: d.SHA256, Failed: d.Failed, SealedKey: d.SealedKey}}})
+				RequestId: d.RequestID, SnapshotId: d.SnapshotID, Bytes: d.Bytes, Sha256: d.SHA256, Failed: d.Failed, SealedKey: d.SealedKey, UnpackedBytes: d.UnpackedBytes}}})
 		},
 		Usage: func(_ context.Context, u sched.AgentRunUsage) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Usage{Usage: agentRunUsageToProto(u)}})

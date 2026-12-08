@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	sandboxSessionsUsage      = "usage: gregale sandbox session <create|list|get|pause|resume|fork|port-forward|rm> [args]"
+	sandboxSessionsUsage      = "usage: gregale sandbox session <create|open|checkout|exec|logs|doctor|attach|import|export|list|get|pause|resume|fork|port-forward|rm> [args]"
 	sandboxSessionCreateUsage = "usage: gregale sandbox session create [--count N] [--preset P | --template T] [--kind ephemeral|persistent] [--cli-app SLUG] [--ram-mb N] [--network MODE] [--egress-proxy NAME] [--browser [--record] [--max-actions N] [--profile NAME [--profile-org ORG] [--profile-mode read_write|read_only]]] [--locale TAG] [--timezone ZONE] [--geolocation LAT,LONG[,ACCURACY]] [--device NAME | --viewport WxH[@SCALE] [--mobile]] [--user-agent UA] [--capture-bodies] [--dialogs accept|dismiss|leave] [--storage-state FILE] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--lifetime DURATION] [--label K=V]..."
 	sandboxSessionListUsage   = "usage: gregale sandbox session list [--paused] [--state STATE] [--limit N]"
 	sandboxSessionPauseUsage  = "usage: gregale sandbox session pause <id> [--no-wait] [--wait-timeout D]"
@@ -41,6 +41,22 @@ func cmdSandboxSessions(args []string) int {
 	switch args[0] {
 	case subCreate:
 		return cmdSandboxSessionCreate(args[1:])
+	case "open":
+		return cmdSandboxSessionOpen(args[1:])
+	case "checkout":
+		return cmdSandboxSessionCheckout(args[1:])
+	case "exec":
+		return cmdSandboxSessionExec(args[1:])
+	case "logs":
+		return cmdSandboxSessionLogs(args[1:])
+	case "doctor":
+		return cmdSandboxSessionDoctor(args[1:])
+	case "attach":
+		return cmdSandboxSessionAttach(args[1:])
+	case "import":
+		return cmdSandboxSessionImport(args[1:])
+	case "export":
+		return cmdSandboxSessionExport(args[1:])
 	case subList:
 		return cmdSandboxSessionList(args[1:])
 	case subGet:

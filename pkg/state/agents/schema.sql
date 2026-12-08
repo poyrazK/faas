@@ -282,6 +282,10 @@ CREATE TABLE sandbox_sessions (
  closed_at timestamptz,
  workspace_snapshot_id uuid,
  template_id uuid,
+ template_build_id uuid,
+ template_start_cmd text,
+ template_ready_cmd text,
+ template_ready_timeout_s integer,
  browser_profile_id uuid,
  browser_profile_mode text,
  image_ref text,
@@ -445,6 +449,16 @@ CREATE TABLE sandbox_session_domains (
  first_seen timestamptz NOT NULL,
  PRIMARY KEY (sandbox_id, refused, domain)
 );
+-- Shared idempotency receipts (00001_init.sql).
+CREATE TABLE idempotency_keys (
+    key text NOT NULL,
+    account_id uuid NOT NULL,
+    response_status integer NOT NULL,
+    response_body bytea NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (account_id, key)
+);
+
 CREATE TABLE sandbox_workspace_snapshots (
  id uuid PRIMARY KEY,
  account_id uuid NOT NULL,
@@ -458,8 +472,11 @@ CREATE TABLE sandbox_workspace_snapshots (
  delete_requested_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT now(),
  ready_at timestamptz,
- requires_app_read boolean NOT NULL DEFAULT false
+ requires_app_read boolean NOT NULL DEFAULT false,
+ unpacked_bytes bigint
 );
+CREATE INDEX sandbox_workspace_sources_digest_idx ON sandbox_workspace_snapshots (account_id, sha256)
+ WHERE sandbox_id = '00000000-0000-0000-0000-000000000000'::uuid AND delete_requested_at IS NULL;
 CREATE TABLE sandbox_browser_profiles (
  requires_app_read boolean NOT NULL DEFAULT false,
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -586,7 +603,12 @@ CREATE TABLE deployments (
  status text NOT NULL,
  error text,
  rootfs_key text NOT NULL DEFAULT '',
+ deleted_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE layer_artifact_retention (
+ storage_key text PRIMARY KEY,
+ state text NOT NULL
 );
 CREATE TABLE sandbox_templates (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -619,6 +641,46 @@ CREATE TABLE agent_run_approval_decisions (
  decided_by text NOT NULL DEFAULT '',
  decided_at timestamptz NOT NULL DEFAULT now()
 );
+
+CREATE TABLE project_environments (
+ id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ slug text NOT NULL
+);
+
+CREATE TABLE sandbox_job_secrets (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ environment_id uuid NOT NULL REFERENCES project_environments(id) ON DELETE CASCADE,
+ key text NOT NULL,
+ ciphertext bytea NOT NULL,
+ version bigint NOT NULL DEFAULT 1,
+ UNIQUE (environment_id, key)
+);
+
+CREATE TABLE sandbox_jobs (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    sandbox_id uuid NOT NULL UNIQUE REFERENCES sandbox_sessions(id) ON DELETE CASCADE,
+    idempotency_key text NOT NULL CHECK (octet_length(idempotency_key) BETWEEN 1 AND 128),
+    request jsonb NOT NULL,
+    progress jsonb NOT NULL DEFAULT '{}',
+    state text NOT NULL DEFAULT 'queued' CHECK (state IN ('queued', 'ready', 'starting', 'running', 'archiving', 'saving_archive', 'closing', 'succeeded', 'failed', 'cancelled')),
+    cancel_requested boolean NOT NULL DEFAULT false,
+    lease_token text,
+    lease_until timestamptz,
+    next_at timestamptz NOT NULL DEFAULT now(),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    expires_at timestamptz NOT NULL,
+    UNIQUE (account_id, idempotency_key),
+    CHECK ((lease_token IS NULL) = (lease_until IS NULL))
+);
+
+CREATE INDEX sandbox_jobs_history_idx ON sandbox_jobs (account_id, created_at DESC, id DESC);
+CREATE INDEX sandbox_jobs_runnable_idx ON sandbox_jobs (next_at, id)
+    WHERE state NOT IN ('succeeded', 'failed', 'cancelled');
+CREATE INDEX sandbox_jobs_expiry_idx ON sandbox_jobs (expires_at)
+    WHERE state IN ('succeeded', 'failed', 'cancelled');
 
 CREATE TABLE sandbox_cli_apps (
  sandbox_id uuid PRIMARY KEY,

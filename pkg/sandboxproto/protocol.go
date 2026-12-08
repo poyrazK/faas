@@ -93,6 +93,7 @@ const (
 	OpFileRename     = "file_rename"
 	OpArchiveCreate  = "archive_create"
 	OpArchiveExtract = "archive_extract"
+	OpArchiveInstall = "archive_install"
 	// OpPortConnect opens a TCP connection to a guest port on loopback and
 	// splices it with the operation's data frames (ADR-20261027090013 §11):
 	// the host's data frames go to the port, a data-end frame half-closes
@@ -243,6 +244,8 @@ type Request struct {
 	DeviceBytes int64 `json:"device_bytes,omitempty"`
 	// MaxEntries bounds an extracted archive.
 	MaxEntries int `json:"max_entries,omitempty"`
+	// IncludeUnpackedBytes opts in to the optional archive_create result field.
+	IncludeUnpackedBytes bool `json:"include_unpacked_bytes,omitempty"`
 	// Area names where an archive operation's path is: empty is the
 	// workspace; AreaBrowserProfile is the browser profile's staging
 	// directory (ADR-20261128180713 §2), outside the workspace so a
@@ -335,7 +338,7 @@ func (r Request) Validate() error {
 		err = firstError(validPath("path", r.Path), validPath("to", r.To))
 	case OpArchiveCreate:
 		err = firstError(validPath("path", r.Path), positive("max_bytes", r.MaxBytes, MaxArchiveBytes))
-	case OpArchiveExtract:
+	case OpArchiveExtract, OpArchiveInstall:
 		err = firstError(validPath("path", r.Path), positive("max_bytes", r.MaxBytes, MaxArchiveBytes),
 			positiveInt("max_entries", r.MaxEntries, MaxArchiveEntries))
 	case OpPortConnect:
@@ -363,6 +366,9 @@ func (r Request) Validate() error {
 	if err == nil {
 		err = r.validateArea()
 	}
+	if err == nil && r.IncludeUnpackedBytes && r.Op != OpArchiveCreate {
+		err = errors.New("only archive creation can report unpacked size")
+	}
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidRequest, err)
 	}
@@ -389,7 +395,7 @@ func (r Request) validateArea() error {
 }
 
 // HostOnlyFields reports whether r sets a field only vmmd may set.
-func (r Request) HostOnlyFields() bool { return r.Area != "" }
+func (r Request) HostOnlyFields() bool { return r.Area != "" || r.IncludeUnpackedBytes }
 
 // Code context actions (code_context).
 const (
@@ -731,9 +737,10 @@ type TransferResult struct {
 
 // ArchiveResult ends an archive's creation or extraction.
 type ArchiveResult struct {
-	Bytes   int64  `json:"bytes"`
-	Entries int    `json:"entries"`
-	SHA256  string `json:"sha256,omitempty"`
+	Bytes         int64  `json:"bytes"`
+	Entries       int    `json:"entries"`
+	SHA256        string `json:"sha256,omitempty"`
+	UnpackedBytes *int64 `json:"unpacked_bytes,omitempty"`
 }
 
 // ErrorFrame is the guest's report that an operation failed.

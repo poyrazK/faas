@@ -251,6 +251,7 @@ type Deployment struct {
 	Status    string
 	Error     pgtype.Text
 	RootfsKey string
+	DeletedAt pgtype.Timestamptz
 	CreatedAt pgtype.Timestamptz
 }
 
@@ -258,6 +259,14 @@ type GithubInstallation struct {
 	AccountID      pgtype.UUID
 	InstallationID int64
 	SealedAt       pgtype.Timestamptz
+}
+
+type IdempotencyKey struct {
+	Key            string
+	AccountID      pgtype.UUID
+	ResponseStatus int32
+	ResponseBody   []byte
+	CreatedAt      pgtype.Timestamptz
 }
 
 type Job struct {
@@ -268,6 +277,11 @@ type Job struct {
 	ImageStorageKey            pgtype.Text
 	ImageMaterializationStatus string
 	ImageMaterializationError  pgtype.Text
+}
+
+type LayerArtifactRetention struct {
+	StorageKey string
+	State      string
 }
 
 type NotificationChannel struct {
@@ -308,6 +322,12 @@ type PlatformTenant struct {
 	ID        pgtype.UUID
 	AccountID pgtype.UUID
 	Status    string
+}
+
+type ProjectEnvironment struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	Slug      string
 }
 
 type RuntimeConfigEntry struct {
@@ -451,6 +471,31 @@ type SandboxEgressProxy struct {
 	Country       pgtype.Text
 }
 
+type SandboxJob struct {
+	ID              pgtype.UUID
+	AccountID       pgtype.UUID
+	SandboxID       pgtype.UUID
+	IdempotencyKey  string
+	Request         []byte
+	Progress        []byte
+	State           string
+	CancelRequested bool
+	LeaseToken      pgtype.Text
+	LeaseUntil      pgtype.Timestamptz
+	NextAt          pgtype.Timestamptz
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+	ExpiresAt       pgtype.Timestamptz
+}
+
+type SandboxJobSecret struct {
+	ID            pgtype.UUID
+	EnvironmentID pgtype.UUID
+	Key           string
+	Ciphertext    []byte
+	Version       int64
+}
+
 type SandboxPort struct {
 	SandboxID     pgtype.UUID
 	AccountID     pgtype.UUID
@@ -494,6 +539,10 @@ type SandboxSession struct {
 	ClosedAt                    pgtype.Timestamptz
 	WorkspaceSnapshotID         pgtype.UUID
 	TemplateID                  pgtype.UUID
+	TemplateBuildID             pgtype.UUID
+	TemplateStartCmd            pgtype.Text
+	TemplateReadyCmd            pgtype.Text
+	TemplateReadyTimeoutS       pgtype.Int4
 	BrowserProfileID            pgtype.UUID
 	BrowserProfileMode          pgtype.Text
 	ImageRef                    pgtype.Text
@@ -655,6 +704,7 @@ type SandboxWorkspaceSnapshot struct {
 	CreatedAt         pgtype.Timestamptz
 	ReadyAt           pgtype.Timestamptz
 	RequiresAppRead   bool
+	UnpackedBytes     pgtype.Int8
 }
 
 type WorkflowEvent struct {

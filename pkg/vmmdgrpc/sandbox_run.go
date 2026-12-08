@@ -1480,9 +1480,40 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 	if steps != nil {
 		return s.desktopStepsEnd(ctx, runner, wake, a, steps, res, shot)
 	}
+	output, truncated := actionOutput(res, maxOutput)
 	return &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_ActionDone{ActionDone: &vmmdpb.RunSandboxActionDone{
-		ActionId: a.GetActionId(), ExitCode: int32(res.ExitCode), Output: res.Output, TimedOut: res.TimedOut, Truncated: res.Truncated,
+		ActionId: a.GetActionId(), ExitCode: int32(res.ExitCode), Output: output, TimedOut: res.TimedOut, Truncated: truncated,
 		ScreenshotBytes: shot}}}
+}
+
+// actionOutput is a session action's output and whether it was cut: its
+// standard output, or, when it failed having printed nothing there, why
+// from its standard error (commandError), within maxOutput as the output
+// would be.
+func actionOutput(res fcvm.SandboxTaskResult, maxOutput int64) ([]byte, bool) {
+	if res.ExitCode == 0 || len(strings.TrimSpace(string(res.Output))) > 0 || len(strings.TrimSpace(string(res.Stderr))) == 0 {
+		return res.Output, res.Truncated
+	}
+	why, cut := commandError(res.Stderr), res.StderrCut
+	if maxOutput > 0 && int64(len(why)) > maxOutput {
+		why, cut = truncateUTF8(why, int(maxOutput)), true
+	}
+	return []byte(why), cut
+}
+
+// commandError is why a guest command failed, from its standard error:
+// the last line gregale-desktop or gregale-browser printed as its own,
+// which comes after any noise from the programs they run (Chromium's), or
+// else all of it.
+func commandError(stderr []byte) string {
+	text := strings.TrimSpace(strings.ToValidUTF8(string(stderr), ""))
+	lines := strings.Split(text, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if line := strings.TrimSpace(lines[i]); strings.HasPrefix(line, sandboxDesktopCmd+": ") || strings.HasPrefix(line, "gregale-browser: ") {
+			return line
+		}
+	}
+	return text
 }
 
 // runDesktopPointerMove runs the move before a mouse_down or mouse_up at a
@@ -1502,9 +1533,10 @@ func runDesktopPointerMove(ctx context.Context, runner sandboxTaskRunner, wake f
 	}
 	left := timeout - time.Since(start)
 	if res.ExitCode != 0 || res.TimedOut || left <= 0 {
+		output, truncated := actionOutput(res, maxOutput)
 		return 0, &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_ActionDone{ActionDone: &vmmdpb.RunSandboxActionDone{
-			ActionId: a.GetActionId(), ExitCode: int32(res.ExitCode), Output: res.Output, TimedOut: res.TimedOut || left <= 0,
-			Truncated: res.Truncated}}}
+			ActionId: a.GetActionId(), ExitCode: int32(res.ExitCode), Output: output, TimedOut: res.TimedOut || left <= 0,
+			Truncated: truncated}}}
 	}
 	return left, nil
 }

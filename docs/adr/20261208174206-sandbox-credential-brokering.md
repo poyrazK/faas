@@ -140,7 +140,10 @@ The first release (owner) carries credentials everywhere a session is made:
 - **MCP:** `gregale_create_sandbox` takes group-sourced credentials only. An MCP client must not pass a raw key through a model's context.
 - **`gregale_sandbox`** (stateless agents) takes group-sourced credentials only, for the same reason. The model also picks the hosts there, and no person approves the call. So each host must fall under an explicit allow rule of the account's egress policy. An account with no allow rules refuses an agent's credentials. Otherwise a prompt-injected agent could send a group value to a host of its own choosing.
 - **Browser and desktop sessions:** the same `credentials`, trusted by Chromium (§5).
-- **Jobs** (ADR-20261206154100, PR #8561): a job's secret bindings gain `broker: {hosts, headers?, query?}`. A brokered binding becomes a credential of the job's session in place of an environment value. This lands after #8561 merges.
+- **Jobs** (ADR-20261206154100, PR #8561): a job's secret bindings gain `broker: {hosts, headers?, query?}`. A brokered binding becomes a credential of the job's session in place of an environment value:
+  - apid opens the job secret when it admits the job, as it already does for the command's environment, and seals it with the session's credentials;
+  - the command's environment leaves it out, since the guest already holds its placeholder;
+  - the CLI form is `--secret ENV=PROJECT/ENVIRONMENT/KEY@HOST[,HOST]`.
 
 ### Limits (`pkg/api/limits.go`)
 

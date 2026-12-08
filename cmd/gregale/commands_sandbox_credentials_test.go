@@ -1,17 +1,20 @@
-package main
+package main_test
 
 // adr: 20261208174206 §8 — the CLI names group credentials as
 // ENV=GROUP/KEY@HOSTS and reads inline values from the local environment,
-// never argv; malformed flags and unset variables are refused.
+// never argv; malformed flags and unset variables are refused. A job's
+// --secret ENV=PROJECT/ENVIRONMENT/KEY@HOSTS brokers that secret.
 
 import (
 	"testing"
+
+	main "github.com/onebox-faas/faas/cmd/gregale"
 )
 
 func TestSandboxCredentialFlags(t *testing.T) {
 	env := map[string]string{"OPENAI_API_KEY": "sk-local"}
 	getenv := func(k string) (string, bool) { v, ok := env[k]; return v, ok }
-	creds, err := sandboxCredentialFlags([]string{"GITHUB_TOKEN=ci/GH_TOKEN@github.com,API.github.com"},
+	creds, err := main.SandboxCredentialFlags([]string{"GITHUB_TOKEN=ci/GH_TOKEN@github.com,API.github.com"},
 		[]string{"OPENAI_API_KEY@api.openai.com"}, getenv)
 	if err != nil {
 		t.Fatal(err)
@@ -27,8 +30,22 @@ func TestSandboxCredentialFlags(t *testing.T) {
 		"value in argv":  {nil, {"T=secret@a.example.com"}},
 		"address host":   {nil, {"OPENAI_API_KEY@10.0.0.1"}},
 	} {
-		if _, err := sandboxCredentialFlags(tc[0], tc[1], getenv); err == nil {
+		if _, err := main.SandboxCredentialFlags(tc[0], tc[1], getenv); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+func TestSandboxJobBrokeredSecretFlag(t *testing.T) {
+	refs, err := main.SandboxJobSecretRefs([]string{"GITHUB_TOKEN=demo/test/GITHUB_TOKEN@API.github.com,uploads.github.com", "NPM_TOKEN=demo/test/NPM_TOKEN"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(refs) != 2 || refs[0].Reference != "demo/test/GITHUB_TOKEN" || refs[0].Broker == nil ||
+		len(refs[0].Broker.Hosts) != 2 || refs[0].Broker.Hosts[0] != "api.github.com" || refs[1].Broker != nil {
+		t.Fatalf("refs = %+v", refs)
+	}
+	if _, err := main.SandboxJobSecretRefs([]string{"GITHUB_TOKEN=demo/test/GITHUB_TOKEN@"}); err == nil {
+		t.Fatal("an empty host list was accepted")
 	}
 }

@@ -1529,6 +1529,8 @@ message SandboxRunStart {
   // ADR-20261206152828 §2: how the browser answers its pages' JavaScript
   // dialogs: accept, dismiss or leave; empty is auto.
   string browser_dialogs = 35;
+  // A pinned template job cold-boots image_key instead of using a mutable warm slot.
+  bool pinned_template_build = 36;
   // credentials_sealed and credentials_set are the session's brokered
   // credentials (ADR-20261208174206 §6), relayed to vmmd as they are.
   bytes credentials_sealed = 45;
@@ -1916,6 +1918,8 @@ message SandboxRunPersistDone {
   bool failed = 5;
   // sealed_key is a browser profile save's crashcrypt key, sealed.
   bytes sealed_key = 6;
+  // Present for workspace captures that measured the unpacked size.
+  optional int64 unpacked_bytes = 7;
 }
 
 message SandboxRunPersistRecorded {
