@@ -170,7 +170,7 @@ func insertAnalyticsEvents(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, in F
 	if err != nil {
 		return err
 	}
-	p := sqlc.InsertAnalyticsEventsParams{AccountID: acct, EnvironmentID: env}
+	p := sqlc.InsertAnalyticsEventsFromParams{AccountID: acct, EnvironmentID: env, Source: in.analyticsSource()}
 	for _, e := range events {
 		props := map[string]string{}
 		for k, v := range e.Properties {
@@ -202,7 +202,7 @@ func insertAnalyticsEvents(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, in F
 		p.Properties = append(p.Properties, string(propsJSON))
 		p.Flags = append(p.Flags, string(flagsJSON))
 	}
-	if err := q.InsertAnalyticsEvents(ctx, tx, p); err != nil {
+	if err := q.InsertAnalyticsEventsFrom(ctx, tx, p); err != nil {
 		return fmt.Errorf("analytics events: insert: %w", err)
 	}
 	return nil

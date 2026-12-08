@@ -258,14 +258,16 @@ type server struct {
 	// reader for the post-release watch (ADR-20261019071734; tests).
 	releaseGateEvidence   state.ReleaseGateEvidenceStore
 	flagsWorkloadVerifier *workloadidentity.Verifier
-	statementInvoices     statementinvoices.Service // ADR-1502; Host wired in newServer
-	billingRuns           billingruns.Service       // ADR-1503; Host wired in newServer
-	billingSync           billingsync.Service       // ADR-20261029094512; Host wired in newServer
-	consumerBilling       consumerbilling.Service   // ADR-1506; Host wired in newServer
-	consumerCredits       consumercredits.Service   // ADR-1306; Host wired in newServer
-	consumerControls      consumercontrols.Service  // ADR-1314, ADR-1315; Host wired in newServer
-	consumerSignup        consumersignup.Service    // ADR-20261021143000; Host wired in newServer
-	tenantPlans           tenantplans.Service       // ADR-1307; Host wired in newServer
+	// analyticsIngestLimit rate-limits POST /v1/events per ingest key.
+	analyticsIngestLimit analyticsIngestLimiter
+	statementInvoices    statementinvoices.Service // ADR-1502; Host wired in newServer
+	billingRuns          billingruns.Service       // ADR-1503; Host wired in newServer
+	billingSync          billingsync.Service       // ADR-20261029094512; Host wired in newServer
+	consumerBilling      consumerbilling.Service   // ADR-1506; Host wired in newServer
+	consumerCredits      consumercredits.Service   // ADR-1306; Host wired in newServer
+	consumerControls     consumercontrols.Service  // ADR-1314, ADR-1315; Host wired in newServer
+	consumerSignup       consumersignup.Service    // ADR-20261021143000; Host wired in newServer
+	tenantPlans          tenantplans.Service       // ADR-1307; Host wired in newServer
 	// platformFlagBootstrap holds the boot-time fallbacks for platform flags
 	// (ADR-1700): customer Flags and the AI gateway gate and rollout.
 	platformFlagBootstrap map[string]platformflags.Definition
@@ -2737,6 +2739,18 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("PUT /v1/projects/{slug}/environments/{environment}/insights/saved/{key}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.replaceSavedInsight))))
 	mux.HandleFunc("DELETE /v1/projects/{slug}/environments/{environment}/insights/saved/{key}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.deleteSavedInsight))))
 	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/run", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.runSavedInsight)))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/keys", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.listAnalyticsIngestKeys)))
+	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/keys", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createAnalyticsIngestKey))))
+	mux.HandleFunc("DELETE /v1/projects/{slug}/environments/{environment}/insights/keys/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.revokeAnalyticsIngestKey))))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/settings", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getAnalyticsSettings)))
+	mux.HandleFunc("PATCH /v1/projects/{slug}/environments/{environment}/insights/settings", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.updateAnalyticsSettings))))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/export", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.exportAnalyticsEvents)))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/export/destinations", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.listAnalyticsExportDestinations)))
+	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/export/destinations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createAnalyticsExportDestination))))
+	mux.HandleFunc("DELETE /v1/projects/{slug}/environments/{environment}/insights/export/destinations/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.deleteAnalyticsExportDestination))))
+	// Ingest-key authenticated (ADR 20261205221000 §2); no account token.
+	mux.HandleFunc("OPTIONS /v1/events", ingestAnalyticsEventsPreflight)
+	mux.Handle("POST /v1/events", middleware.AuthLimitWithLimiter(middleware.AuthLimitConfig{Log: s.log}, s.apiAuthLimiter)(http.HandlerFunc(s.ingestAnalyticsEvents)))
 	// ADR 20261119102741 §3: analytics cohorts, targeted with gregale.cohort.
 	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/cohorts", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.listInsightCohorts)))
 	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/cohorts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createInsightCohort))))
