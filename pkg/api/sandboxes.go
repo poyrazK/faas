@@ -515,9 +515,20 @@ var SandboxBrowserActionKinds = []string{"navigate", "click", "type", "press", "
 // gregale-desktop command that vmmd runs under act with a screenshot after
 // it. desktop_screenshot runs no command. desktop_tree and desktop_element
 // read the accessibility tree and act on one of its elements (amendment 9).
+// desktop_steps runs several of the step kinds in order (amendment 23).
 var SandboxDesktopActionKinds = []string{"desktop_screenshot", "desktop_click", "desktop_move", "desktop_drag", "desktop_mouse_down",
 	"desktop_mouse_up", "desktop_scroll", "desktop_type", "desktop_key", "desktop_launch", "desktop_open", "desktop_windows",
-	"desktop_tree", "desktop_element"}
+	"desktop_tree", "desktop_element", SandboxDesktopActionSteps}
+
+// SandboxDesktopActionSteps is the desktop kind that runs a list of steps,
+// each one of SandboxDesktopStepKinds (ADR-20261124075005 amendment 23).
+const SandboxDesktopActionSteps = "desktop_steps"
+
+// SandboxDesktopStepKinds are the kinds a desktop_steps step takes: the
+// actions that change the screen; a screenshot, the window list, a tree and
+// steps itself are not steps.
+var SandboxDesktopStepKinds = []string{"desktop_click", "desktop_move", "desktop_drag", "desktop_mouse_down", "desktop_mouse_up",
+	"desktop_scroll", "desktop_type", "desktop_key", "desktop_launch", "desktop_open", "desktop_element"}
 
 // SandboxDesktopTreeScopes are what a desktop tree reads (ADR-20261124075005
 // amendment 9): the focused program's active window, or every program's
