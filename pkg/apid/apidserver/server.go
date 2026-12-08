@@ -2137,7 +2137,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("PUT /v1/apps/{slug}/buckets/{bucket}/cors", s.authLimited(s.requireMFA(s.requireScope(api.ScopesStorageManageSurface...)(s.object.PutObjectBucketCORS))))
 	mux.HandleFunc("DELETE /v1/apps/{slug}/buckets/{bucket}/cors", s.authLimited(s.requireMFA(s.requireScope(api.ScopesStorageManageSurface...)(s.object.DeleteObjectBucketCORS))))
 	// ADR-20261207225454: derive rules render missing public objects through the app.
-	mux.HandleFunc("GET /v1/apps/{slug}/buckets/{bucket}/derive-rules", s.authLimited(s.requireScope(api.ScopesStorageBindingReadSurface...)(s.object.ListObjectDeriveRules)))
+	mux.HandleFunc("GET /v1/apps/{slug}/buckets/{bucket}/derive-rules", s.authLimited(s.requireMFA(s.requireScope(api.ScopesStorageBindingReadSurface...)(s.object.ListObjectDeriveRules))))
 	mux.HandleFunc("PUT /v1/apps/{slug}/buckets/{bucket}/derive-rules", s.authLimited(s.requireMFA(s.requireScope(api.ScopesStorageManageSurface...)(s.object.PutObjectDeriveRules))))
 	mux.HandleFunc("DELETE /v1/apps/{slug}/buckets/{bucket}/derive-rules/{rule}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesStorageManageSurface...)(s.object.DeleteObjectDeriveRule))))
 	mux.HandleFunc("POST /v1/apps/{slug}/buckets/{bucket}/derive-rules/{rule}/purge", s.authLimited(s.requireMFA(s.requireScope(api.ScopesStorageManageSurface...)(s.object.PurgeObjectDeriveRule))))

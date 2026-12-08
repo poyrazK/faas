@@ -340,6 +340,9 @@ func (d *deriver) write(w http.ResponseWriter, r *http.Request, result deriveRen
 		http.Error(w, "object not found", http.StatusNotFound)
 	case result.outcome == "source_unavailable":
 		http.Error(w, "object storage is temporarily unavailable", http.StatusServiceUnavailable)
+	case result.outcome == "busy":
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, "too many renders in progress; retry shortly", http.StatusServiceUnavailable)
 	case result.outcome == "limited":
 		w.Header().Set("Retry-After", "1")
 		http.Error(w, result.message, http.StatusTooManyRequests)
@@ -468,15 +471,17 @@ func (d *deriver) sourceExists(ctx context.Context, bucket state.ObjectBucket, s
 type renderRecorder struct {
 	header   http.Header
 	status   int
-	body     bytes.Buffer
+	body     []byte
 	limit    int64
 	overflow bool
 }
 
 func (rr *renderRecorder) Header() http.Header { return rr.header }
 
+// WriteHeader keeps the final status. Informational answers (103 Early
+// Hints) come before it and are dropped.
 func (rr *renderRecorder) WriteHeader(status int) {
-	if rr.status == 0 {
+	if rr.status == 0 && (status < 100 || status > 199) {
 		rr.status = status
 	}
 }
@@ -487,14 +492,23 @@ func (rr *renderRecorder) Write(p []byte) (int, error) {
 	}
 	// Past the limit the body is discarded but accepted: an error would make
 	// a reverse proxy abort the copy with a panic. The render still fails.
-	if rr.overflow || int64(rr.body.Len()+len(p)) > rr.limit {
+	need := int64(len(rr.body)) + int64(len(p))
+	if rr.overflow || need > rr.limit {
 		if !rr.overflow {
 			rr.overflow = true
-			rr.body.Reset()
+			rr.body = nil
 		}
 		return len(p), nil
 	}
-	return rr.body.Write(p)
+	// Grow by doubling but never past the limit, so a render holds at most
+	// limit bytes.
+	if need > int64(cap(rr.body)) {
+		grown := make([]byte, len(rr.body), min(max(2*int64(cap(rr.body)), need, 4096), rr.limit))
+		copy(grown, rr.body)
+		rr.body = grown
+	}
+	rr.body = append(rr.body, p...)
+	return len(p), nil
 }
 
 // Flush lets streaming apps write through the recorder.
@@ -619,7 +633,8 @@ func (d *deriver) renderResult(bucket state.ObjectBucket, key string, rec *rende
 		d.cfg.Metrics.count("failed")
 		return deriveRender{status: http.StatusBadGateway, outcome: "failed"}
 	}
-	body := bytes.Clone(rec.body.Bytes())
+	// The recorder is not reused, so its buffer becomes the render.
+	body := rec.body
 	if noStoreResponse(rec.header.Get("Cache-Control")) {
 		d.cfg.Metrics.count("no_store")
 		return deriveRender{status: http.StatusOK, body: body, contentType: contentType, outcome: "no_store"}

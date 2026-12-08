@@ -177,7 +177,11 @@ rule keeps the objects it rendered.
 The `object-storage-derive` capability (preview, Hobby and up: a render runs
 app code, like triggers) gates rule creation; an account without it gets
 `403 object_storage_derive_unavailable`. A gateway renders only for rules
-that exist, so the capability is the switch, and the existing object storage
+that exist; the edge does not read capabilities. Revoking the capability
+therefore stops new rule writes but not renders for rules already saved, as
+with Datadog destinations: to stop one account's renders, delete its rules
+(`gregale bucket derive delete`, or `set` with an empty list). A plan that no
+longer allows triggers stops renders at once, and the existing object storage
 kill switch and restore fence close rendering with the rest of the mount.
 
 ## Consequences

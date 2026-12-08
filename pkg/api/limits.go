@@ -22533,4 +22533,10 @@ const (
 	ObjectDeriveRuleErrorTTL    = 5 * time.Second
 	// ObjectDeriveSourceCheckTimeout bounds the source HEAD shared by a miss.
 	ObjectDeriveSourceCheckTimeout = 10 * time.Second
+	// A rule's pattern, route and source template are each at most
+	// MaxObjectDeriveTemplateBytes; an allow-list holds at most
+	// MaxObjectDeriveAllowedValues values of at most MaxObjectDeriveValueBytes.
+	MaxObjectDeriveTemplateBytes = 512
+	MaxObjectDeriveAllowedValues = 64
+	MaxObjectDeriveValueBytes    = 128
 )

@@ -46,20 +46,23 @@ func TestValidateObjectDeriveRule(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, mutate := range map[string]func(*ObjectDeriveRule){
-		"name":           func(r *ObjectDeriveRule) { r.Name = "Thumbs" },
-		"route query":    func(r *ObjectDeriveRule) { r.Route = "/x?y=1" },
-		"route relative": func(r *ObjectDeriveRule) { r.Route = "x" },
-		"route dotdot":   func(r *ObjectDeriveRule) { r.Route = "/a/../b" },
-		"route internal": func(r *ObjectDeriveRule) { r.Route = "/v1/internal/realtime/internal/connections" },
-		"route metrics":  func(r *ObjectDeriveRule) { r.Route = "/V1/Internal/metrics" },
-		"route synth":    func(r *ObjectDeriveRule) { r.Route = "/v1/synthesize" },
-		"source unknown": func(r *ObjectDeriveRule) { r.Source = "{other}" },
-		"source self":    func(r *ObjectDeriveRule) { r.Source = r.Pattern },
-		"values unknown": func(r *ObjectDeriveRule) { r.Values = map[string][]string{"height": {"1"}} },
-		"values empty":   func(r *ObjectDeriveRule) { r.Values = map[string][]string{"width": {}} },
-		"max bytes":      func(r *ObjectDeriveRule) { r.MaxBytes = ObjectDeriveMaxBytes + 1 },
-		"reserved":       func(r *ObjectDeriveRule) { r.Pattern = "w{source}/{key...}"; r.Values = nil },
-		"managed by":     func(r *ObjectDeriveRule) { r.ManagedBy = "someone" },
+		"name":                     func(r *ObjectDeriveRule) { r.Name = "Thumbs" },
+		"route query":              func(r *ObjectDeriveRule) { r.Route = "/x?y=1" },
+		"route relative":           func(r *ObjectDeriveRule) { r.Route = "x" },
+		"route dotdot":             func(r *ObjectDeriveRule) { r.Route = "/a/../b" },
+		"route internal":           func(r *ObjectDeriveRule) { r.Route = "/v1/internal/realtime/internal/connections" },
+		"route metrics":            func(r *ObjectDeriveRule) { r.Route = "/V1/Internal/metrics" },
+		"route synth":              func(r *ObjectDeriveRule) { r.Route = "/v1/synthesize" },
+		"source unknown":           func(r *ObjectDeriveRule) { r.Source = "{other}" },
+		"source empty placeholder": func(r *ObjectDeriveRule) { r.Source = "orig/{}/{key}" },
+		"source stray brace":       func(r *ObjectDeriveRule) { r.Source = "orig/{key}}" },
+		"source open brace":        func(r *ObjectDeriveRule) { r.Source = "orig/{key" },
+		"source self":              func(r *ObjectDeriveRule) { r.Source = r.Pattern },
+		"values unknown":           func(r *ObjectDeriveRule) { r.Values = map[string][]string{"height": {"1"}} },
+		"values empty":             func(r *ObjectDeriveRule) { r.Values = map[string][]string{"width": {}} },
+		"max bytes":                func(r *ObjectDeriveRule) { r.MaxBytes = ObjectDeriveMaxBytes + 1 },
+		"reserved":                 func(r *ObjectDeriveRule) { r.Pattern = "w{source}/{key...}"; r.Values = nil },
+		"managed by":               func(r *ObjectDeriveRule) { r.ManagedBy = "someone" },
 	} {
 		r := ok
 		mutate(&r)

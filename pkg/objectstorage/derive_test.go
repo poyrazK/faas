@@ -449,3 +449,39 @@ func TestDeriveKeepsAnObjectWrittenDuringTheRender(t *testing.T) {
 		t.Fatalf("object = %q after %d writes, want the customer's untouched", got, writes)
 	}
 }
+
+func TestDeriveWaitsPastEarlyHints(t *testing.T) {
+	f := newDeriveFixture(t, nil)
+	f.app = func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Link", "</style.css>; rel=preload")
+		w.WriteHeader(http.StatusEarlyHints)
+		w.Header().Set("Content-Type", "image/webp")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "hinted")
+	}
+	if res := f.get("/img/w100/cat.png"); res.Code != http.StatusOK || res.Body.String() != "hinted" {
+		t.Fatalf("= %d %q", res.Code, res.Body.String())
+	}
+}
+
+func TestRenderRecorderHoldsAtMostItsLimit(t *testing.T) {
+	rec := &renderRecorder{header: http.Header{}, limit: 5000}
+	for range 5 {
+		_, _ = rec.Write(make([]byte, 1000))
+	}
+	if rec.overflow || len(rec.body) != 5000 || cap(rec.body) != 5000 {
+		t.Fatalf("len %d cap %d overflow %v", len(rec.body), cap(rec.body), rec.overflow)
+	}
+	_, _ = rec.Write([]byte{1})
+	if !rec.overflow || rec.body != nil {
+		t.Fatal("over the limit kept the body")
+	}
+}
+
+func TestDeriveBusyIsNotBlamedOnTheApp(t *testing.T) {
+	res := httptest.NewRecorder()
+	(&deriver{}).write(res, httptest.NewRequest(http.MethodGet, "/", nil), deriveRender{status: http.StatusServiceUnavailable, retryAfter: true, outcome: "busy"}, nil)
+	if res.Code != http.StatusServiceUnavailable || res.Header().Get("Retry-After") == "" || strings.Contains(res.Body.String(), "object_derive_failed") {
+		t.Fatalf("busy = %d %v %q", res.Code, res.Header(), res.Body.String())
+	}
+}

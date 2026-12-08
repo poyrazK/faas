@@ -124,6 +124,9 @@ func (s *Service) PutObjectDeriveRules(w http.ResponseWriter, r *http.Request, a
 // applyDeriveRules validates and stores the rules owner sets on a bucket,
 // for the API and for a server-side gregale.yaml apply.
 func (s *Service) applyDeriveRules(ctx context.Context, acct state.Account, app state.App, b state.ObjectBucket, st state.ObjectDeriveRuleStore, owner string, in []api.ObjectDeriveRule) ([]state.ObjectDeriveRule, *api.Problem, error) {
+	if len(in) > api.MaxObjectDeriveRulesPerBucket {
+		return nil, api.ErrObjectDeriveRuleLimit(len(in)), nil
+	}
 	if err := api.ValidateObjectDeriveRules(in); err != nil {
 		return nil, api.ErrValidation(err.Error()), nil
 	}

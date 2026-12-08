@@ -14193,7 +14193,7 @@
     "capabilities": [],
     "clone": {
       "owner": "app",
-      "unavailable": "object_bucket_setting_unavailable"
+      "strategy": "production_only"
     }
   },
   {

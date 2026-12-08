@@ -36,8 +36,8 @@ type ObjectDerivePattern struct {
 // {name} matches one or more characters other than "/" and {name...}
 // matches the rest of the key, at most once.
 func CompileObjectDerivePattern(pattern string) (*ObjectDerivePattern, error) {
-	if pattern == "" || len(pattern) > 512 || !utf8.ValidString(pattern) {
-		return nil, fmt.Errorf("pattern must be 1 to 512 bytes of UTF-8")
+	if pattern == "" || len(pattern) > MaxObjectDeriveTemplateBytes || !utf8.ValidString(pattern) {
+		return nil, fmt.Errorf("pattern must be 1 to %d bytes of UTF-8", MaxObjectDeriveTemplateBytes)
 	}
 	if strings.HasPrefix(pattern, "/") {
 		return nil, fmt.Errorf("pattern is an object key and must not start with /")
@@ -130,21 +130,30 @@ func (p *ObjectDerivePattern) Match(key string) (map[string]string, bool) {
 	return out, true
 }
 
-// ExpandObjectDeriveTemplate fills template's placeholders from values.
+// ExpandObjectDeriveTemplate fills template's placeholders from values. A
+// placeholder must name one of them, and braces must pair.
 func ExpandObjectDeriveTemplate(template string, values map[string]string) (string, error) {
-	var missing string
-	out := objectDerivePlaceholderRE.ReplaceAllStringFunc(template, func(token string) string {
-		name := strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(token, "{"), "}"), "...")
-		value, ok := values[name]
-		if !ok && missing == "" {
-			missing = name
+	var b strings.Builder
+	last := 0
+	for _, loc := range objectDerivePlaceholderRE.FindAllStringSubmatchIndex(template, -1) {
+		literal := template[last:loc[0]]
+		if strings.ContainsAny(literal, "{}") {
+			return "", fmt.Errorf("source has an unbalanced { or }")
 		}
-		return value
-	})
-	if missing != "" {
-		return "", fmt.Errorf("source uses {%s}, which the pattern does not have", missing)
+		b.WriteString(literal)
+		name := strings.TrimSuffix(template[loc[2]:loc[3]], "...")
+		value, ok := values[name]
+		if !ok || !objectDeriveParamNameRE.MatchString(name) {
+			return "", fmt.Errorf("source uses {%s}, which the pattern does not have", name)
+		}
+		b.WriteString(value)
+		last = loc[1]
 	}
-	return out, nil
+	if strings.ContainsAny(template[last:], "{}") {
+		return "", fmt.Errorf("source has an unbalanced { or }")
+	}
+	b.WriteString(template[last:])
+	return b.String(), nil
 }
 
 // ObjectDeriveQuery is the query string of a render request: the pattern's
@@ -175,7 +184,7 @@ func ValidateObjectDeriveRule(r ObjectDeriveRule) (*ObjectDerivePattern, error) 
 			return nil, fmt.Errorf("rule %s: placeholder {%s} is reserved; the edge sends it itself", r.Name, name)
 		}
 	}
-	if len(r.Route) > 512 || !objectDeriveRouteRE.MatchString(r.Route) || strings.Contains(r.Route, "//") {
+	if len(r.Route) > MaxObjectDeriveTemplateBytes || !objectDeriveRouteRE.MatchString(r.Route) || strings.Contains(r.Route, "//") {
 		return nil, fmt.Errorf("rule %s: route must be an app path such as /_derive/thumb, without a query", r.Name)
 	}
 	for _, segment := range strings.Split(strings.TrimPrefix(r.Route, "/"), "/") {
@@ -187,8 +196,8 @@ func ValidateObjectDeriveRule(r ObjectDeriveRule) (*ObjectDerivePattern, error) 
 		return nil, fmt.Errorf("rule %s: route %s is a platform path, not an app route", r.Name, r.Route)
 	}
 	if r.Source != "" {
-		if len(r.Source) > 512 || strings.HasPrefix(r.Source, "/") {
-			return nil, fmt.Errorf("rule %s: source must be an object key template up to 512 bytes", r.Name)
+		if len(r.Source) > MaxObjectDeriveTemplateBytes || strings.HasPrefix(r.Source, "/") {
+			return nil, fmt.Errorf("rule %s: source must be an object key template up to %d bytes", r.Name, MaxObjectDeriveTemplateBytes)
 		}
 		values := make(map[string]string, len(p.names))
 		for _, name := range p.names {
@@ -205,12 +214,12 @@ func ValidateObjectDeriveRule(r ObjectDeriveRule) (*ObjectDerivePattern, error) 
 		if !slices.Contains(p.names, name) {
 			return nil, fmt.Errorf("rule %s: values names {%s}, which the pattern does not have", r.Name, name)
 		}
-		if len(allowed) == 0 || len(allowed) > 64 {
-			return nil, fmt.Errorf("rule %s: values for {%s} must list 1 to 64 values", r.Name, name)
+		if len(allowed) == 0 || len(allowed) > MaxObjectDeriveAllowedValues {
+			return nil, fmt.Errorf("rule %s: values for {%s} must list 1 to %d values", r.Name, name, MaxObjectDeriveAllowedValues)
 		}
 		for _, v := range allowed {
-			if v == "" || len(v) > 128 || strings.Contains(v, "/") {
-				return nil, fmt.Errorf("rule %s: value %q for {%s} must be 1 to 128 bytes without /", r.Name, v, name)
+			if v == "" || len(v) > MaxObjectDeriveValueBytes || strings.Contains(v, "/") {
+				return nil, fmt.Errorf("rule %s: value %q for {%s} must be 1 to %d bytes without /", r.Name, v, name, MaxObjectDeriveValueBytes)
 			}
 		}
 	}

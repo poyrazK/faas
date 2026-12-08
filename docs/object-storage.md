@@ -225,7 +225,9 @@ What your app's answer does:
   `X-Gregale-Derive: rendered-unstored`.
 - Rules exist only on public buckets. `derive: []` removes the rules the
   manifest set; rules set with the CLI are kept, and a name used by both fails
-  the deploy. A bucket holds up to 20 rules.
+  the deploy. A bucket holds up to 20 rules. A pattern, route or source is
+  at most 512 bytes, and a placeholder's `values` list holds at most 64
+  values of at most 128 bytes each.
 
 ## Upload and download files
 

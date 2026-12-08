@@ -3,6 +3,7 @@
 package object
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -82,5 +83,24 @@ func TestSameObjectETag(t *testing.T) {
 		if got := sameObjectETag(tc.a, tc.b); got != tc.want {
 			t.Errorf("sameObjectETag(%q, %q) = %v", tc.a, tc.b, got)
 		}
+	}
+}
+
+func TestDeriveRulesOverTheLimitAnswerTheLimitProblem(t *testing.T) {
+	in := make([]api.ObjectDeriveRule, api.MaxObjectDeriveRulesPerBucket+1)
+	_, prob, err := (&Service{}).applyDeriveRules(context.Background(), state.Account{}, state.App{}, state.ObjectBucket{}, nil, api.ObjectDeriveManagedByAPI, in)
+	if err != nil || prob == nil {
+		t.Fatalf("prob = %v, err = %v", prob, err)
+	}
+	res := httptest.NewRecorder()
+	api.WriteProblem(res, prob)
+	var problem struct {
+		Code     string `json:"code"`
+		Limit    int64  `json:"limit"`
+		Observed int64  `json:"observed"`
+	}
+	_ = json.Unmarshal(res.Body.Bytes(), &problem)
+	if problem.Code != "object_derive_rule_limit" || problem.Limit != api.MaxObjectDeriveRulesPerBucket || problem.Observed != int64(len(in)) {
+		t.Fatalf("problem = %s", res.Body.String())
 	}
 }
