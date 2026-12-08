@@ -45,6 +45,9 @@ const (
 	MaxManifestBytes = 4 << 20
 	// maxTags bounds the in-memory tag resolutions.
 	maxTags = 20_000
+	// maxConfirmed bounds the remembered (repository, object) pairs the
+	// cache has seen upstream serve under that repository.
+	maxConfirmed = 100_000
 )
 
 var (
@@ -75,7 +78,14 @@ type Cache struct {
 	tokens tokenCache
 
 	mu   sync.Mutex
-	tags map[string]tagEntry
+	tags *lru[tagEntry]
+	// confirmed holds "<kind>|<name>|<digest>" for each object upstream
+	// served under that repository name. A stored object is shared by
+	// digest across every session on the node, so it is served under a
+	// name only once that name is confirmed to hold it: otherwise a
+	// session could ask for a neighbour's layer under a made-up name and
+	// learn from the hit what the neighbour pulled.
+	confirmed *lru[struct{}]
 }
 
 type tagEntry struct {
@@ -163,7 +173,11 @@ func (c *Cache) serveManifestTag(w http.ResponseWriter, r *http.Request, name, t
 	accept := requestAccept(r)
 	key := name + ":" + tag + "|" + accept
 	c.mu.Lock()
-	entry, known := c.tags[key]
+	var entry tagEntry
+	known := false
+	if c.tags != nil {
+		entry, known = c.tags.Get(key)
+	}
 	c.mu.Unlock()
 	now := c.clock()
 	if known && now.Sub(entry.resolved) < TagTTL && c.Store.HasManifest(entry.digest) {
@@ -190,25 +204,76 @@ func (c *Cache) serveManifestTag(w http.ResponseWriter, r *http.Request, name, t
 		return
 	}
 	c.rememberTag(key, tagEntry{digest: digest, contentType: contentType, resolved: now})
+	// Upstream resolved the tag under this name, so the digest is this
+	// repository's.
+	c.confirm("manifests", name, digest)
 	c.serveManifestDigest(w, r, name, digest, accept, true)
 }
 
+// rememberTag keeps a resolution, dropping the least recently used one when
+// the map is full: O(1) under the lock every manifest request takes.
 func (c *Cache) rememberTag(key string, e tagEntry) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.tags == nil {
-		c.tags = map[string]tagEntry{}
+		c.tags = newLRU[tagEntry](maxTags)
 	}
-	if len(c.tags) >= maxTags {
-		var oldest string
-		for k, v := range c.tags {
-			if oldest == "" || v.resolved.Before(c.tags[oldest].resolved) {
-				oldest = k
-			}
+	c.tags.Put(key, e)
+}
+
+// confirm records that upstream serves the object under name.
+func (c *Cache) confirm(kind, name, digest string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.confirmed == nil {
+		c.confirmed = newLRU[struct{}](maxConfirmed)
+	}
+	c.confirmed.Put(kind+"|"+name+"|"+digest, struct{}{})
+}
+
+// servesUnder reports whether a stored object may be served under name:
+// the name is confirmed already, or upstream answers HEAD for it under the
+// name now. When an upstream cannot answer, the stored object is served:
+// a pull keeps working through an outage, which a probe cannot tell from a
+// neighbour's pull only while that outage lasts.
+func (c *Cache) servesUnder(r *http.Request, kind, name, digest, accept string) bool {
+	key := kind + "|" + name + "|" + digest
+	c.mu.Lock()
+	ok := false
+	if c.confirmed != nil {
+		_, ok = c.confirmed.Get(key)
+	}
+	c.mu.Unlock()
+	if ok {
+		return true
+	}
+	if kind == "manifests" {
+		accept = manifestAccept(accept)
+	} else {
+		accept = ""
+	}
+	notFound, failed := 0, 0
+	for _, up := range c.Upstreams {
+		resp, err := c.fetch(r.Context(), http.MethodHead, up, name, "/v2/"+name+"/"+kind+"/"+digest, accept, "")
+		if err != nil {
+			failed++
+			continue
 		}
-		delete(c.tags, oldest)
+		_ = resp.Body.Close()
+		switch resp.StatusCode {
+		case http.StatusOK:
+			c.confirm(kind, name, digest)
+			return true
+		case http.StatusNotFound, http.StatusUnauthorized, http.StatusForbidden:
+			notFound++
+		default:
+			failed++
+		}
 	}
-	c.tags[key] = e
+	// Refused only when every upstream answered and none has it under the
+	// name, as resolveTag decides not_found: a mirror without the image
+	// while Docker Hub is down is not a "no".
+	return notFound == 0 || failed > 0
 }
 
 // resolveTag asks each upstream for the tag's digest with HEAD; an upstream
@@ -260,6 +325,11 @@ func (c *Cache) serveManifestDigest(w http.ResponseWriter, r *http.Request, name
 		}
 	}
 	body, contentType, err := c.Store.Manifest(digest)
+	if err == nil && !c.servesUnder(r, "manifests", name, digest, accept) {
+		record("not_found")
+		registryError(w, http.StatusNotFound, "MANIFEST_UNKNOWN", "not a public Docker Hub image")
+		return
+	}
 	if err != nil {
 		var fetchErr error
 		for _, up := range c.Upstreams {
@@ -323,6 +393,7 @@ func (c *Cache) fetchManifest(ctx context.Context, up, name, path, accept, want 
 		return "", "", nil, fmt.Errorf("%s: manifest digest %s, want %s", up, digest, want)
 	}
 	contentType = resp.Header.Get("Content-Type")
+	c.confirm("manifests", name, digest)
 	if err := c.Store.PutManifest(digest, contentType, body); err != nil {
 		c.logger().Warn("registrycache: manifest served, not kept", "digest", digest, "err", err)
 	}
@@ -334,6 +405,11 @@ func (c *Cache) fetchManifest(ctx context.Context, up, name, path, accept, want 
 func (c *Cache) serveBlob(w http.ResponseWriter, r *http.Request, name, digest string) {
 	if f, size, err := c.Store.OpenBlob(digest); err == nil {
 		defer func() { _ = f.Close() }()
+		if !c.servesUnder(r, "blobs", name, digest, "") {
+			c.Metrics.request("not_found")
+			registryError(w, http.StatusNotFound, "BLOB_UNKNOWN", "not a public Docker Hub blob")
+			return
+		}
 		c.Metrics.request("hit")
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("Docker-Content-Digest", digest)
@@ -351,6 +427,9 @@ func (c *Cache) serveBlob(w http.ResponseWriter, r *http.Request, name, digest s
 		if err != nil {
 			errs = append(errs, err)
 			continue
+		}
+		if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent {
+			c.confirm("blobs", name, digest)
 		}
 		if ranged != "" && (resp.StatusCode == http.StatusPartialContent || resp.StatusCode == http.StatusRequestedRangeNotSatisfiable) {
 			c.Metrics.request("passthrough")
@@ -391,7 +470,8 @@ func (c *Cache) relayBlob(w http.ResponseWriter, r *http.Request, resp *http.Res
 	}
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodHead {
-		c.Metrics.request("miss")
+		// Upstream answered a HEAD; nothing was fetched or stored.
+		c.Metrics.request("head")
 		return
 	}
 	var pending *PendingBlob
@@ -406,14 +486,23 @@ func (c *Cache) relayBlob(w http.ResponseWriter, r *http.Request, resp *http.Res
 		_, _ = io.Copy(w, resp.Body)
 		return
 	}
-	c.Metrics.request("miss")
 	defer pending.Abort()
 	// The guest checks the digest itself; the store keeps the blob only
-	// when it matches. A guest that goes away ends the copy.
+	// when it matches. A guest that goes away ends the copy. The request
+	// counts once: a miss, or a digest mismatch when upstream's bytes were
+	// wrong.
 	if _, err := io.Copy(io.MultiWriter(w, pending), resp.Body); err != nil {
+		c.Metrics.request("miss")
 		return
 	}
-	if err := pending.Commit(); err != nil {
+	err = pending.Commit()
+	switch {
+	case errors.Is(err, errDigestMismatch):
+		c.Metrics.request("digest_mismatch")
+	default:
+		c.Metrics.request("miss")
+	}
+	if err != nil {
 		c.logger().Warn("registrycache: blob not kept", "digest", digest, "err", err)
 	}
 }

@@ -5,6 +5,7 @@ package fcvm
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"sync"
@@ -17,8 +18,18 @@ const (
 	// sandboxDockerMirrorConnections bounds the cache's streams across
 	// every VM (each VM's listener is capped too).
 	sandboxDockerMirrorConnections = 512
-	// sandboxDockerMirrorIdle closes a guest connection left idle.
-	sandboxDockerMirrorIdle = 2 * time.Minute
+	// sandboxDockerMirrorPerVM bounds one session's streams. dockerd pulls
+	// three layers at a time by default, so 16 leaves room for manifests
+	// and a second pull while one session cannot hold the node's budget.
+	sandboxDockerMirrorPerVM = 16
+	// sandboxDockerMirrorPerAccount bounds one account's streams across its
+	// sessions on the node, so no account holds more than an eighth of
+	// sandboxDockerMirrorConnections.
+	sandboxDockerMirrorPerAccount = 64
+	// sandboxDockerMirrorIdle closes a guest connection left idle. dockerd
+	// reopens one when it pulls again, so a short timeout costs little and
+	// stops idle keep-alives holding slots.
+	sandboxDockerMirrorIdle = 15 * time.Second
 )
 
 // RegisterSandboxDockerMirror serves h, the node's Docker Hub cache, to
@@ -28,8 +39,9 @@ const (
 // concurrently with Wake; production wires it before serving traffic.
 func (m *Manager) RegisterSandboxDockerMirror(v *JailerVMM, h http.Handler) error {
 	ln := newHandoffListener()
+	budget := newMirrorBudget(sandboxDockerMirrorPerVM, sandboxDockerMirrorPerAccount)
 	err := v.registerGuestVsockLeaseHandler(sandboxproto.DockerMirrorHostPort, sandboxDockerMirrorConnections, func(lease Lease, conn net.Conn) (string, error) {
-		return serveSandboxDockerMirror(ln, lease, conn)
+		return serveSandboxDockerMirror(ln, budget, lease, conn)
 	})
 	if err != nil {
 		return err
@@ -44,16 +56,57 @@ func (m *Manager) RegisterSandboxDockerMirror(v *JailerVMM, h http.Handler) erro
 // serveSandboxDockerMirror hands one guest stream to the cache's server and
 // waits until the server is done with it: the receiver closes conn when
 // this returns.
-func serveSandboxDockerMirror(ln *handoffListener, lease Lease, conn net.Conn) (string, error) {
+func serveSandboxDockerMirror(ln *handoffListener, budget *mirrorBudget, lease Lease, conn net.Conn) (string, error) {
 	if !lease.sandboxDocker {
 		return "refused", errors.New("fcvm: the Docker Hub cache serves only Docker sessions")
 	}
+	if !budget.take(lease.Instance, lease.AccountID) {
+		return "overload", fmt.Errorf("fcvm: the Docker Hub cache allows %d streams per session and %d per account", budget.perVM, budget.perAccount)
+	}
+	defer budget.give(lease.Instance, lease.AccountID)
 	done, err := ln.hand(conn)
 	if err != nil {
 		return "closed", err
 	}
 	<-done
 	return "", nil
+}
+
+// mirrorBudget counts the cache's open streams per session and per account,
+// so one tenant cannot hold the node-wide budget and starve its neighbours.
+type mirrorBudget struct {
+	perVM, perAccount int
+	mu                sync.Mutex
+	vms, accounts     map[string]int
+}
+
+func newMirrorBudget(perVM, perAccount int) *mirrorBudget {
+	return &mirrorBudget{perVM: perVM, perAccount: perAccount, vms: map[string]int{}, accounts: map[string]int{}}
+}
+
+// take reserves one stream for instance and account; false means either is
+// at its cap.
+func (b *mirrorBudget) take(instance, account string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.vms[instance] >= b.perVM || b.accounts[account] >= b.perAccount {
+		return false
+	}
+	b.vms[instance]++
+	b.accounts[account]++
+	return true
+}
+
+// give returns a stream take reserved.
+func (b *mirrorBudget) give(instance, account string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.vms[instance]--; b.vms[instance] <= 0 {
+		delete(b.vms, instance)
+	}
+	if b.accounts[account]--; b.accounts[account] <= 0 {
+		delete(b.accounts, account)
+	}
 }
 
 // handoffListener is a net.Listener fed connections that were accepted

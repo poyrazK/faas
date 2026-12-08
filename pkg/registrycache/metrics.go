@@ -15,7 +15,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	m := &Metrics{
 		requests: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "vmmd_sandbox_registry_cache_requests_total",
-			Help: "Docker Hub cache requests from sandbox sessions, by result: hit, miss, stale (served while upstreams were unreachable), not_found, passthrough (served, not kept), digest_mismatch or error.",
+			Help: "Docker Hub cache requests from sandbox sessions, by result, one per request: hit, miss, head (a blob HEAD answered from upstream), stale (served while upstreams were unreachable), not_found, passthrough (served, not kept), digest_mismatch or error.",
 		}, []string{"result"}),
 		bytes: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "vmmd_sandbox_registry_cache_bytes",

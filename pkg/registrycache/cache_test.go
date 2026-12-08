@@ -33,12 +33,13 @@ type fakeRegistry struct {
 	manifests map[string][]byte // tag -> body
 	blobs     map[string][]byte // digest -> body
 	corrupt   bool              // serve blobs with wrong bytes
+	only      map[string]string // digest -> the one repository serving it
 	down      bool
 	calls     []string
 }
 
 func newFakeRegistry(t *testing.T) *fakeRegistry {
-	f := &fakeRegistry{t: t, manifests: map[string][]byte{}, blobs: map[string][]byte{}}
+	f := &fakeRegistry{t: t, manifests: map[string][]byte{}, blobs: map[string][]byte{}, only: map[string]string{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -119,6 +120,9 @@ func (f *fakeRegistry) serve(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(body)
 	case "blobs":
 		body, found := f.blobs[ref]
+		if repo, pinned := f.only[ref]; pinned && repo != name {
+			found = false
+		}
 		if !found {
 			w.WriteHeader(http.StatusNotFound)
 			return
@@ -434,5 +438,121 @@ func TestAnUnreadableObjectLeavesTheDisk(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("the forgotten manifest is still on disk: %v", err)
+	}
+}
+
+// A stored layer is shared by digest across the node's sessions; asked for
+// under a repository that does not hold it, the cache answers as Docker Hub
+// would (404), so a session cannot learn what a neighbour pulled.
+func TestAStoredBlobIsNotServedUnderAnotherRepository(t *testing.T) {
+	up := newFakeRegistry(t)
+	layer := up.setBlob([]byte("internal tool layer"))
+	up.only[layer] = "acme/tool"
+	c := newTestCache(t, 1<<20, up)
+	if rec := get(t, c, http.MethodGet, "/v2/acme/tool/blobs/"+layer, ""); rec.Code != http.StatusOK {
+		t.Fatalf("the neighbour's pull: %d", rec.Code)
+	}
+	if rec := get(t, c, http.MethodGet, "/v2/zzz/nonexistent/blobs/"+layer, ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("a probe under a made-up name: %d, want 404", rec.Code)
+	}
+	// A repository upstream confirms is served from the store.
+	delete(up.only, layer)
+	before := len(up.callLog())
+	if rec := get(t, c, http.MethodGet, "/v2/library/other/blobs/"+layer, ""); rec.Code != http.StatusOK {
+		t.Fatalf("a repository that holds the layer: %d", rec.Code)
+	}
+	calls := up.callLog()[before:]
+	if len(calls) != 1 || !strings.HasPrefix(calls[0], "HEAD ") {
+		t.Fatalf("confirming under a new name: %v, want one HEAD", calls)
+	}
+	// Confirmed once, served again without asking.
+	before = len(up.callLog())
+	get(t, c, http.MethodGet, "/v2/library/other/blobs/"+layer, "")
+	if calls := up.callLog()[before:]; len(calls) != 0 {
+		t.Fatalf("a confirmed name asked upstream again: %v", calls)
+	}
+}
+
+// A blob request counts once: a corrupt upstream blob is a digest_mismatch,
+// not also a miss, and a HEAD that fetched nothing is a head.
+func TestABlobRequestCountsOnce(t *testing.T) {
+	up := newFakeRegistry(t)
+	layer := up.setBlob([]byte("real"))
+	up.corrupt = true
+	c := newTestCache(t, 1<<20, up)
+	m := NewMetrics(prometheus.NewRegistry())
+	c.Metrics = m
+	count := func(result string) float64 { return testutil.ToFloat64(m.requests.WithLabelValues(result)) }
+	get(t, c, http.MethodGet, "/v2/library/alpine/blobs/"+layer, "")
+	if count("digest_mismatch") != 1 || count("miss") != 0 {
+		t.Fatalf("corrupt blob: digest_mismatch %v miss %v, want 1 and 0", count("digest_mismatch"), count("miss"))
+	}
+	get(t, c, http.MethodHead, "/v2/library/alpine/blobs/"+layer, "")
+	if count("head") != 1 || count("miss") != 0 {
+		t.Fatalf("HEAD: head %v miss %v, want 1 and 0", count("head"), count("miss"))
+	}
+}
+
+// Last use survives a vmmd restart: a read stamps the file's mtime, so a
+// hot old layer outlives a cold newer one when the reopened store evicts.
+func TestLastUseSurvivesAReopen(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenStore(dir, 1<<20, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	store.now = func() time.Time { return now }
+	put := func(b []byte) string {
+		d := digestOf(b)
+		p, err := store.NewBlob(d, int64(len(b)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = p.Write(b)
+		if err := p.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	hot := put([]byte(strings.Repeat("h", 100)))
+	now = now.Add(24 * time.Hour)
+	cold := put([]byte(strings.Repeat("c", 100)))
+	now = now.Add(24 * time.Hour)
+	f, _, err := store.OpenBlob(hot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+
+	reopened, err := OpenStore(dir, 150, nil, nil) // room for one
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := reopened.OpenBlob(cold); err == nil {
+		t.Fatal("the cold blob outlived the hot one")
+	}
+	f, _, err = reopened.OpenBlob(hot)
+	if err != nil {
+		t.Fatalf("the hot blob was evicted by download time: %v", err)
+	}
+	_ = f.Close()
+}
+
+// Remembered tags are bounded and drop the least recently used in O(1).
+func TestTagsDropTheLeastRecentlyUsed(t *testing.T) {
+	l := newLRU[int](2)
+	l.Put("a", 1)
+	l.Put("b", 2)
+	l.Get("a")
+	l.Put("c", 3)
+	if _, ok := l.Get("b"); ok {
+		t.Fatal("b, the least recently used, was kept")
+	}
+	if v, ok := l.Get("a"); !ok || v != 1 {
+		t.Fatal("a, used since, was dropped")
+	}
+	if l.Len() != 2 {
+		t.Fatalf("len %d, want 2", l.Len())
 	}
 }

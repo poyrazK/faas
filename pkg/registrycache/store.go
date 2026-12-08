@@ -21,6 +21,13 @@ import (
 // the disk is at its free-space floor.
 var ErrNotStored = errors.New("registrycache: not stored")
 
+// errDigestMismatch is a blob whose bytes do not hash to its digest.
+var errDigestMismatch = errors.New("registrycache: blob digest mismatch")
+
+// stampInterval bounds how often a read rewrites an object's mtime, which
+// carries its last use across vmmd restarts.
+const stampInterval = time.Hour
+
 // Store keeps manifests and blobs under Dir by digest, evicting the least
 // recently used past MaxBytes.
 type Store struct {
@@ -40,6 +47,9 @@ type Store struct {
 type storeEntry struct {
 	size     int64
 	lastUsed time.Time
+	// stamped is the last use the file's mtime records; OpenStore reads
+	// lastUsed back from it.
+	stamped time.Time
 }
 
 // OpenStore opens (creating) dir and indexes what is already there.
@@ -73,7 +83,7 @@ func OpenStore(dir string, maxBytes int64, minFree func() int64, metrics *Metric
 			// A file that vanished while walking is simply not indexed.
 			if info, infoErr := d.Info(); infoErr == nil {
 				rel, _ := filepath.Rel(dir, p)
-				s.entries[rel] = &storeEntry{size: info.Size(), lastUsed: info.ModTime()}
+				s.entries[rel] = &storeEntry{size: info.Size(), lastUsed: info.ModTime(), stamped: info.ModTime()}
 				s.total += info.Size()
 			}
 			return nil
@@ -101,12 +111,25 @@ func rel(kind, digest string) string {
 	return filepath.Join(kind, strings.TrimPrefix(digest, "sha256:"))
 }
 
+// touch marks an object used. At most once per stampInterval it also
+// writes the time to the file's mtime, so eviction after a vmmd restart
+// still follows use, not download time.
 func (s *Store) touch(r string) bool {
+	now := s.clock()
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	e, ok := s.entries[r]
+	stamp := false
 	if ok {
-		e.lastUsed = s.clock()
+		e.lastUsed = now
+		if now.Sub(e.stamped) >= stampInterval {
+			e.stamped, stamp = now, true
+		}
+	}
+	s.mu.Unlock()
+	if stamp {
+		// Best effort: a failed stamp only ages the object after a restart.
+		//nolint:forbidigo // vmmd's own cache directory
+		_ = os.Chtimes(filepath.Join(s.dir, r), now, now)
 	}
 	return ok
 }
@@ -244,8 +267,7 @@ func (p *PendingBlob) Commit() error {
 	}
 	got := "sha256:" + hex.EncodeToString(p.h.Sum(nil))
 	if got != p.digest {
-		p.s.metrics.request("digest_mismatch")
-		return fmt.Errorf("registrycache: blob digest %s, want %s", got, p.digest)
+		return fmt.Errorf("%w: %s, want %s", errDigestMismatch, got, p.digest)
 	}
 	if !p.s.room(p.written) {
 		return ErrNotStored
@@ -290,7 +312,10 @@ func (s *Store) commit(tmp, r string, size int64) error {
 	if old, ok := s.entries[r]; ok {
 		s.total -= old.size
 	}
-	s.entries[r] = &storeEntry{size: size, lastUsed: s.clock()}
+	now := s.clock()
+	s.entries[r] = &storeEntry{size: size, lastUsed: now, stamped: now}
+	//nolint:forbidigo // vmmd's own cache directory
+	_ = os.Chtimes(filepath.Join(s.dir, r), now, now)
 	s.total += size
 	s.evictLocked()
 	return nil

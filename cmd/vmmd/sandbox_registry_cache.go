@@ -26,7 +26,8 @@ const sandboxRegistryCacheDirDefault = "/srv/fc/sandbox-registry-cache"
 // FAAS_DOCKER_HUB_MIRRORS and then Docker Hub, under
 // FAAS_VMMD_SANDBOX_REGISTRY_CACHE_DIR, capped at
 // FAAS_VMMD_SANDBOX_REGISTRY_CACHE_GB. minFree is the node's sandbox
-// free-disk floor in bytes.
+// free-disk floor in bytes. A bad setting is an error; a cache directory
+// that cannot be opened is logged and serves no cache.
 func sandboxRegistryCacheFromEnv(getenv func(string) string, minFree func() int64, reg prometheus.Registerer, log *slog.Logger) (http.Handler, error) {
 	switch mode := strings.TrimSpace(getenv("FAAS_VMMD_SANDBOX_REGISTRY_CACHE")); mode {
 	case "", "off":
@@ -54,7 +55,12 @@ func sandboxRegistryCacheFromEnv(getenv func(string) string, minFree func() int6
 	metrics := registrycache.NewMetrics(reg)
 	store, err := registrycache.OpenStore(dir, int64(gb)<<30, minFree, metrics)
 	if err != nil {
-		return nil, fmt.Errorf("vmmd: sandbox registry cache: %w", err)
+		// The cache is optional: a damaged or unreadable directory leaves
+		// Docker sessions pulling from Docker Hub themselves rather than
+		// keeping vmmd, and every VM on the node, down. Only a bad setting
+		// above stops vmmd.
+		log.Error("vmmd: sandbox registry cache unavailable; Docker sessions pull without it", "dir", dir, "err", err)
+		return nil, nil
 	}
 	log.Info("vmmd: serving Docker sessions a Docker Hub cache", "dir", dir, "cap_gb", gb, "mirrors", mirrors)
 	return registrycache.New(store, mirrors, sandboxRegistryCacheClient(), metrics, log), nil
