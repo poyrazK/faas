@@ -174,7 +174,7 @@ func keylessCredentials(ctx context.Context, rawURL string) (aws.Credentials, er
 	if err != nil {
 		return aws.Credentials{}, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return aws.Credentials{}, fmt.Errorf("credential endpoint answered %d", resp.StatusCode)
 	}
