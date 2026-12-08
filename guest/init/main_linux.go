@@ -1502,6 +1502,9 @@ func runBuildOnce(m api.BuildManifest) error {
 	}
 
 	secretEnv, secretErr := buildSecretEnv(m)
+	if secretErr == nil {
+		secretErr = writeInlineDockerfile(m, buildInlineDockerfileDir)
+	}
 	if secretErr != nil {
 		if restoreRailpackConfig != nil {
 			_ = restoreRailpackConfig()
@@ -2094,12 +2097,12 @@ func buildArgv(m api.BuildManifest) []string {
 			"/usr/local/bin/buildctl", "--addr", "unix:///run/buildkit/buildkitd.sock", "build",
 			"--frontend", "dockerfile.v0",
 			"--local", "context=" + contextDir,
-			"--local", "dockerfile=" + m.Workdir,
+			"--local", "dockerfile=" + buildDockerfileDir(m),
 		}
 		if m.BuildDependencyDigest != "" {
 			argv = append(argv, "--no-cache")
 		}
-		if m.DockerfilePath != "" {
+		if m.DockerfilePath != "" && m.DockerfileBuild.InlineDockerfile() == "" {
 			argv = append(argv, "--opt", "filename="+m.DockerfilePath)
 		}
 		if m.DockerfileBuild != nil && m.DockerfileBuild.Target != "" {

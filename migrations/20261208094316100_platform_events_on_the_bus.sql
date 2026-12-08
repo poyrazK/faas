@@ -1,4 +1,4 @@
--- filename: 20261207230000100_platform_events_on_the_bus.sql
+-- filename: 20261208094316100_platform_events_on_the_bus.sql
 -- migration-compat: expand
 
 -- ADR-20261207230000 slice 1: Gregale publishes platform events to the

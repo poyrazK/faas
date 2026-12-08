@@ -1,10 +1,10 @@
--- filename: 20261208000000100_platform_event_families.sql
+-- filename: 20261208094316200_platform_event_families.sql
 -- migration-compat: expand
 
 -- ADR-20261207230000 slices 2-5: Product Control, Issues, jobs, builds,
 -- apps (park/wake), alerts, budgets, managed Postgres and custom domains
 -- publish platform events in the transaction of the change, through
--- publish_platform_event (20261207230000100). Each is kept only when a
+-- publish_platform_event (20261208094316100). Each is kept only when a
 -- subscription or workflow receives it. Data is IDs and small facts only:
 -- no names, titles, messages or other text a person wrote.
 --

@@ -182,6 +182,9 @@ var cliTreeAliases = []cliTreeAlias{
 	// ADR-20261122132055: sessions sit under `sandbox session`, since
 	// `sandbox` alone is the agent runs group (owner's call).
 	{"sandbox session", "sandbox-sessions"},
+	// ADR-20261206194509: logins in and out as Playwright storageState.
+	{"sandbox browser state import", "sandbox-browser load-state"},
+	{"sandbox browser state export", "sandbox-browser save-state"},
 	{"sandbox browser watch", "sandbox-browser live"},
 	{"sandbox browser captcha", "sandbox-browser captcha-channels"},
 	{"sandbox browser", "sandbox-browser"},
@@ -197,6 +200,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"env unset", "secrets unset"},
 	{"env list", "secrets list"},
 	{"env rotate", "secrets rotate"},
+	{"env version purge", "secrets purge-history"},
 	{"env audit", "secrets audit"},
 	{"env check", "secrets check"},
 	{"env ref", "secrets refs"},
@@ -298,6 +302,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"export", "export"},
 	{"pipeline", "pipeline"},
 	{"data-api", "data-api"},
+	{"secret-group version purge", "secret-group purge-history"},
 	{"secret-group", "secret-group"},
 	{"ai", "ai"},
 	{"realtime", "realtime"},

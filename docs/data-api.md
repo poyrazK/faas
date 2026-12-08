@@ -1994,7 +1994,7 @@ gregale data-api search drain shop-data --every off
 ```
 
 (`search add ... --drain-every 10m --app shop-data` sets it when it writes the
-migration.) Each wake embeds for up to 45 seconds at the same rate. Wakes are
+migration.) Each wake embeds for up to 25 seconds at the same rate. Wakes are
 billed run time and use one of the app's crons, so Free, which has none,
 embeds only while the API is awake. [Change hooks](#change-hooks) use the same
 schedule: one cron wakes the API for both. Embedding calls are

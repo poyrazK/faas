@@ -14,12 +14,16 @@ import (
 
 // DockerfileBuildOptions are a source-built Compose service's build arguments
 // and target stage (ADR-20261019142544), build secrets (ADR-20261022185329)
-// and SSH keys (ADR-20261207173000). They apply only to Dockerfile builds.
+// SSH keys (ADR-20261207173000) and inline Dockerfile (ADR-20261207190000).
+// They apply only to Dockerfile builds.
 type DockerfileBuildOptions struct {
 	Args    map[string]string       `json:"args,omitempty"`
 	Target  string                  `json:"target,omitempty"`
 	Secrets []DockerfileBuildSecret `json:"secrets,omitempty"`
 	SSH     []DockerfileBuildSSH    `json:"ssh,omitempty"`
+	// Inline is build.dockerfile_inline: the Dockerfile itself, used in
+	// place of a file in the source. The build context is unchanged.
+	Inline string `json:"inline,omitempty"`
 }
 
 // DockerfileBuildSSH forwards the private key in app secret Secret to the
@@ -72,12 +76,21 @@ func (o *DockerfileBuildOptions) Clone() *DockerfileBuildOptions {
 	if o == nil {
 		return nil
 	}
-	return &DockerfileBuildOptions{Args: maps.Clone(o.Args), Target: o.Target, Secrets: slices.Clone(o.Secrets), SSH: slices.Clone(o.SSH)}
+	return &DockerfileBuildOptions{Args: maps.Clone(o.Args), Target: o.Target, Secrets: slices.Clone(o.Secrets), SSH: slices.Clone(o.SSH), Inline: o.Inline}
 }
 
 // IsZero reports options that change nothing about the build.
 func (o *DockerfileBuildOptions) IsZero() bool {
-	return o == nil || (len(o.Args) == 0 && o.Target == "" && len(o.Secrets) == 0 && len(o.SSH) == 0)
+	return o == nil || (len(o.Args) == 0 && o.Target == "" && len(o.Secrets) == 0 && len(o.SSH) == 0 && o.Inline == "")
+}
+
+// InlineDockerfile returns the inline Dockerfile, or "" when the build reads
+// one from the source.
+func (o *DockerfileBuildOptions) InlineDockerfile() string {
+	if o == nil {
+		return ""
+	}
+	return o.Inline
 }
 
 // SecretNames returns the app secrets the build reads, its build secrets'
@@ -122,6 +135,15 @@ func (o *DockerfileBuildOptions) ArgNames() []string {
 func (o *DockerfileBuildOptions) Validate() error {
 	if o == nil {
 		return nil
+	}
+	if len(o.Inline) > DockerfileInlineMaxBytes {
+		return fmt.Errorf("build.dockerfile_inline is %d bytes; the limit is %d", len(o.Inline), DockerfileInlineMaxBytes)
+	}
+	if strings.ContainsRune(o.Inline, '\x00') {
+		return fmt.Errorf("build.dockerfile_inline must not contain NUL")
+	}
+	if o.Inline != "" && strings.TrimSpace(o.Inline) == "" {
+		return fmt.Errorf("build.dockerfile_inline is empty")
 	}
 	if len(o.Args) > DockerfileBuildArgsMax {
 		return fmt.Errorf("build.args has %d arguments; the limit is %d", len(o.Args), DockerfileBuildArgsMax)
