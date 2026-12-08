@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -514,10 +515,16 @@ func TestBucketSyncPreflightCreditsRejectedMultipartStage(t *testing.T) {
 	for _, tc := range []struct {
 		name, code             string
 		status                 int
+		free                   uint64
+		emptyStage             bool
+		changedInHead          bool
 		wantStage, wantSibling string
 	}{
 		{name: "stale revision", status: http.StatusPreconditionFailed, code: "object_storage_precondition_failed", wantStage: "changed", wantSibling: "space_unverified"},
 		{name: "temporary planner failure", status: http.StatusServiceUnavailable, code: "object_storage_unavailable", wantStage: "insufficient_space", wantSibling: "insufficient_space"},
+		{name: "planner failure with enough space", status: http.StatusServiceUnavailable, code: "object_storage_unavailable", free: 16 * mib, wantStage: "unverified", wantSibling: "ready"},
+		{name: "planner failure with an empty retained stage", status: http.StatusServiceUnavailable, code: "object_storage_unavailable", free: 16 * mib, emptyStage: true, wantStage: "unverified", wantSibling: "ready"},
+		{name: "HEAD confirms a change after planner failure", status: http.StatusServiceUnavailable, code: "object_storage_unavailable", free: 16 * mib, changedInHead: true, wantStage: "changed", wantSibling: "ready"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const stagedPath, siblingPath = "staged/file", "sibling/file"
@@ -532,6 +539,26 @@ func TestBucketSyncPreflightCreditsRejectedMultipartStage(t *testing.T) {
 				}
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost && filepath.Base(r.URL.Path) == "sync-head" && tc.free != 0 {
+					var request api.ObjectSyncHeadBatchRequest
+					if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+						t.Errorf("could not decode HEAD request: %v", err)
+						http.Error(w, "invalid request", http.StatusBadRequest)
+						return
+					}
+					response := api.ObjectSyncHeadBatch{}
+					for _, entry := range request.Entries {
+						tag := remote.ETag
+						if tc.changedInHead && entry.Key == stagedPath {
+							tag = `"changed"`
+						}
+						response.Entries = append(response.Entries, api.ObjectSyncHeadResult{
+							ObjectSyncHeadTarget: entry, Status: api.ObjectSyncHeadObserved, ETag: tag, SizeBytes: &remote.SizeBytes,
+						})
+					}
+					_ = json.NewEncoder(w).Encode(response)
+					return
+				}
 				if r.Method != http.MethodPost || filepath.Base(r.URL.Path) != "download-plan" {
 					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 					http.NotFound(w, r)
@@ -550,16 +577,28 @@ func TestBucketSyncPreflightCreditsRejectedMultipartStage(t *testing.T) {
 				PullStage: bucketSyncPullStagePrefix + uuid.NewString(),
 				PullParts: &bucketSyncPullParts{LayoutSHA256: fmt.Sprintf("%064d", 1), Completed: []byte{0, 0}},
 			}
-			if err := parent.WriteFile(saved.PullStage, bytes.Repeat([]byte("s"), 3*mib), 0600); err != nil {
+			var contents []byte
+			if !tc.emptyStage {
+				contents = bytes.Repeat([]byte("s"), 3*mib)
+			}
+			if err := parent.WriteFile(saved.PullStage, contents, 0600); err != nil {
+				t.Fatal(err)
+			}
+			before, err := parent.Lstat(saved.PullStage)
+			if err != nil {
 				t.Fatal(err)
 			}
 			stage := estimateBucketSyncReclaimableStage(parent, saved.PullStage)
-			if stage.bytes < 3*mib {
+			if stage.bytes < uint64(len(contents)) {
 				t.Fatalf("expected allocated stage bytes, got %+v", stage)
 			}
 			checkpoints := t.TempDir()
 			if err := writeBucketSyncCheckpoint(bucketSyncEntryCheckpointPath(checkpoints, 0), saved); err != nil {
 				t.Fatal(err)
+			}
+			free := tc.free
+			if free == 0 {
+				free = 5 * mib
 			}
 			report, err := preflightBucketSync(t.Context(), api.NewClient(server.URL, "fixture"), plan, bucketSyncPreflightOptions{
 				checkpointDir: checkpoints, minFreeBytes: mib,
@@ -568,15 +607,18 @@ func TestBucketSyncPreflightCreditsRejectedMultipartStage(t *testing.T) {
 					if filepath.Base(parent.Name()) == "sibling" {
 						device++
 					}
-					return bucketSyncFilesystemSample{device: device, pool: 3, available: 5 * mib}, nil
+					return bucketSyncFilesystemSample{device: device, pool: 3, available: free}, nil
 				},
-				poolProbe: func(context.Context, uint64) (uint64, error) { return 5 * mib, nil },
+				poolProbe: func(context.Context, uint64) (uint64, error) { return free, nil },
 			})
 			if err != nil || report.Ready || len(report.Entries) != 2 ||
 				report.Entries[0].Status != tc.wantStage || report.Entries[1].Status != tc.wantSibling {
 				t.Fatalf("unexpected preflight report: %+v (%v)", report, err)
 			}
-			if info, err := parent.Lstat(saved.PullStage); err != nil || !sameBucketSyncStage(stage.info, info) {
+			if tc.wantStage == "unverified" && !strings.Contains(report.Entries[0].Detail, tc.code) {
+				t.Fatalf("planner failure was omitted: %+v", report.Entries[0])
+			}
+			if info, err := parent.Lstat(saved.PullStage); err != nil || !sameBucketSyncStage(before, info) {
 				t.Fatalf("preflight changed the stage (%v)", err)
 			}
 		})

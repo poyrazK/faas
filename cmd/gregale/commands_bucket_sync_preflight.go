@@ -40,6 +40,8 @@ type bucketSyncPreflightEntry struct {
 	Observed   *bucketSyncRemoteObject `json:"observed,omitempty"`
 	Detail     string                  `json:"detail,omitempty"`
 	Filesystem string                  `json:"filesystem,omitempty"`
+
+	plannerFailure string
 }
 
 type bucketSyncPreflightClient interface {
@@ -251,7 +253,11 @@ func preflightBucketSync(ctx context.Context, client bucketSyncPreflightClient, 
 			}
 		}
 	}
-	for _, row := range report.Entries {
+	for i := range report.Entries {
+		row := &report.Entries[i]
+		if row.Status == "ready" && row.plannerFailure != "" {
+			row.Status, row.Detail = "unverified", row.plannerFailure
+		}
 		report.Ready = report.Ready && (row.Status == "ready" || row.Status == "already_restored")
 	}
 	return report, ctx.Err()
@@ -435,10 +441,6 @@ func checkBucketSyncStagedParts(ctx context.Context, client bucketTransferClient
 		return noProgress
 	}
 	hasProgress := slices.Contains(saved.PullParts.Completed, 1) || len(saved.PullParts.Prefixes) != 0
-	if !hasProgress && before.Size() == 0 {
-		return noProgress
-	}
-
 	metadataCtx, cancel := context.WithTimeout(ctx, bucketSyncPreflightTimeout)
 	var progress bucketSyncFileProgress
 	download, layout, err := planBucketSyncPullParts(metadataCtx, client, bucketTransferOptions{
@@ -450,6 +452,10 @@ func checkBucketSyncStagedParts(ctx context.Context, client bucketTransferClient
 		row.Status, row.Detail = "changed", errBucketSyncPullRemote.Error()
 		return bucketSyncPreflightStage{reclaim: estimateUnchangedBucketSyncStage(parent, saved.PullStage, before)}
 	case err != nil:
+		// A planner failure is distinct from whole-object fallback.
+		// Keep the full space estimate and allow the remote check to
+		// report a missing or changed object.
+		row.plannerFailure = "could not verify multipart download plan: " + redactErrorText(err.Error())
 		return noProgress
 	case layout == "":
 		// Whole-object fallback discards an incomplete stage before

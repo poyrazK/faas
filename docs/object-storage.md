@@ -392,7 +392,9 @@ downloads, it checks the pinned layout and part checksums and counts the
 parts that still need to be fetched. When the layout is unavailable and apply
 will restart an incomplete multipart download as a whole-object read, preflight
 budgets the full planned size and estimates the space reclaimed by discarding
-the stage. A complete stage of the expected size may be published in place
+the stage. A failed planner request keeps the full space estimate and reports
+`unverified` if the entry would otherwise be ready.
+A complete stage of the expected size may be published in place
 after apply verifies its bytes. If space is only sufficient for in-place
 publication, preflight reports `space_unverified`. It also estimates
 reclaimable space for incomplete single-stream downloads.
@@ -417,7 +419,8 @@ When download order determines which quota-limited files fit and can change the
 shared result, preflight reports `space_unverified`. Interrupted replacements
 reclaimed at startup can contribute shared space even when their volume is over
 quota or their destination is occupied. Online resume preflight reports a
-local conflict for a replacement that fails apply's file validation.
+local conflict for a replacement that fails apply's file validation, including
+immutable and append-only replacements where the filesystem exposes those flags.
 Preflight also reports
 `space_unverified` when cleanup on a sibling volume might make a currently
 blocked download fit, or when capacity depends on when workers discard their

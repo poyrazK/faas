@@ -25,6 +25,10 @@ func estimateBucketSyncReclaimableStage(*os.Root, string) bucketSyncReclaimableS
 	return bucketSyncReclaimableStage{}
 }
 
+func bucketSyncReplacementRemovalBlocked(*os.Root, string, os.FileInfo) bool {
+	return false
+}
+
 func sameBucketSyncStage(os.FileInfo, os.FileInfo) bool {
 	return false
 }

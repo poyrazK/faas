@@ -9,6 +9,55 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func TestBucketSyncPreflightRejectsProtectedReplacement(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		flag int
+	}{
+		{name: "immutable", flag: unix.UF_IMMUTABLE},
+		{name: "append only", flag: unix.UF_APPEND},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, err := os.OpenRoot(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			const name = "replacement"
+			if err := root.WriteFile(name, make([]byte, 4096), 0600); err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(root.Name(), name)
+			if err := unix.Chflags(file, tc.flag); err != nil {
+				if errors.Is(err, unix.ENOTSUP) {
+					t.Skipf("test filesystem does not support file flags: %v", err)
+				}
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := unix.Chflags(file, 0); err != nil {
+					t.Errorf("could not clear temporary file flags: %v", err)
+				}
+			})
+			check := bucketSyncSpaceCheck{probe: func(*os.Root) (bucketSyncFilesystemSample, error) {
+				t.Fatal("preflight tried to credit a protected replacement")
+				return bucketSyncFilesystemSample{}, nil
+			}}
+			var row bucketSyncPreflightEntry
+			checkBucketSyncResumeReplacement(root, ".", name, &check, &row)
+			if row.Status != "local_conflict" {
+				t.Fatalf("expected a local conflict for the protected replacement: %+v", row)
+			}
+			if err := removeBucketSyncPullReplacement(root, name); !errors.Is(err, errBucketSyncPullDestination) {
+				t.Fatalf("apply did not reject the protected replacement: %v", err)
+			}
+			if _, err := root.Lstat(name); err != nil {
+				t.Fatalf("protected replacement did not survive: %v", err)
+			}
+		})
+	}
+}
+
 func TestBucketSyncAPFSVolumesShareRestoreReservations(t *testing.T) {
 	var space unix.Statfs_t
 	copy(space.Fstypename[:], "apfs")

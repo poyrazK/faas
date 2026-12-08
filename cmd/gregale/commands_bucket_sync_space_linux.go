@@ -19,6 +19,25 @@ func probeBucketSyncPoolAvailable(context.Context, uint64) (uint64, error) {
 
 func measureBucketSyncVolumeReserve(*os.File, *bucketSyncFilesystemSample) {}
 
+func bucketSyncReplacementRemovalBlocked(parent *os.Root, name string, info os.FileInfo) bool {
+	dir, err := parent.Open(".")
+	if err != nil {
+		return false
+	}
+	defer dir.Close()
+	var stat unix.Statx_t
+	if err := unix.Statx(int(dir.Fd()), name, unix.AT_SYMLINK_NOFOLLOW, unix.STATX_BASIC_STATS, &stat); err != nil {
+		// Older kernels and some filesystems do not expose these flags.
+		return false
+	}
+	before, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Mask&unix.STATX_INO == 0 || stat.Ino != before.Ino ||
+		unix.Mkdev(stat.Dev_major, stat.Dev_minor) != uint64(before.Dev) {
+		return false
+	}
+	return stat.Attributes&stat.Attributes_mask&(unix.STATX_ATTR_IMMUTABLE|unix.STATX_ATTR_APPEND) != 0
+}
+
 func bucketSyncStagePrivateBytes(_ *os.Root, _ string, _ os.FileInfo, allocated uint64) uint64 {
 	return allocated
 }

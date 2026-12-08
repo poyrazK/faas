@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -662,6 +663,9 @@ func inspectBucketSyncPullReplacement(parent *os.Root, name string) (os.FileInfo
 	stat, owned := info.Sys().(*syscall.Stat_t)
 	if checkBucketDownloadLinkCount(info) != nil || !owned || stat.Uid != uint32(os.Geteuid()) {
 		return nil, errBucketSyncPullDestination
+	}
+	if bucketSyncReplacementRemovalBlocked(parent, name, info) {
+		return nil, fmt.Errorf("%w: interrupted restore replacement is protected from removal", errBucketSyncPullDestination)
 	}
 	return info, nil
 }
