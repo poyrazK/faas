@@ -107,6 +107,7 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/sandboxes/{id}/files:mkdir", withCallState(h.fileChange(sandboxproto.OpFileMkdir)))
 	mux.HandleFunc("POST /v1/sandboxes/{id}/files:rename", withCallState(h.fileChange(sandboxproto.OpFileRename)))
 	mux.HandleFunc("POST /v1/sandboxes/{id}/workspace:hydrate", withCallState(h.workspaceHydrate))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/workspace:import", withCallState(h.workspaceImport))
 	mux.HandleFunc("POST /v1/sandboxes/{id}/workspace:persist", withCallState(h.workspacePersist))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/tcp/{port}", withCallState(h.tcpTunnel))
 	mux.HandleFunc("POST /v1/sandboxes/{id}/browser-profile:save", withCallState(h.browserProfileSave))
@@ -296,7 +297,13 @@ func (h *Handler) callOnce(ctx context.Context, c sandboxtoken.Claims, req sandb
 	// The upload is sent before the answer is read, so the request body is
 	// never read after the handler returns; an early guest refusal ends the
 	// stream, which stops the upload.
-	sendInput(stream, upload)
+	if err := sendInput(stream, upload); err != nil && req.Op == sandboxproto.OpArchiveInstall {
+		var limitErr *http.MaxBytesError
+		if errors.As(err, &limitErr) {
+			return nil, workspaceImportTooLarge(limitErr.Limit, limitErr.Limit+1), false, false
+		}
+		return nil, api.ErrValidation("the directory upload ended before all bytes arrived"), false, false
+	}
 	framed := false
 	for {
 		ev, err := stream.Recv()
@@ -321,11 +328,11 @@ func (h *Handler) callOnce(ctx context.Context, c sandboxtoken.Claims, req sandb
 }
 
 // sendInput streams upload as data frames and a data-end frame, then ends
-// the caller's side of the stream.
-func sendInput(stream vmmdpb.Vmmd_SandboxCallClient, upload io.Reader) {
+// the caller's side of the stream. It reports errors reading the upload.
+func sendInput(stream vmmdpb.Vmmd_SandboxCallClient, upload io.Reader) error {
 	defer func() { _ = stream.CloseSend() }()
 	if upload == nil {
-		return
+		return nil
 	}
 	buf := make([]byte, sandboxproto.ChunkBytes)
 	for {
@@ -333,16 +340,16 @@ func sendInput(stream vmmdpb.Vmmd_SandboxCallClient, upload io.Reader) {
 		if n > 0 {
 			frame := &vmmdpb.SandboxFrame{Type: sandboxproto.FrameData, Body: append([]byte(nil), buf[:n]...)}
 			if stream.Send(&vmmdpb.SandboxCallRequest{Message: &vmmdpb.SandboxCallRequest_Frame{Frame: frame}}) != nil {
-				return
+				return nil
 			}
 		}
 		if errors.Is(err, io.EOF) {
 			end := &vmmdpb.SandboxFrame{Type: sandboxproto.FrameDataEnd}
 			_ = stream.Send(&vmmdpb.SandboxCallRequest{Message: &vmmdpb.SandboxCallRequest_Frame{Frame: end}})
-			return
+			return nil
 		}
 		if err != nil {
-			return
+			return err
 		}
 	}
 }

@@ -15,11 +15,15 @@ import (
 var errJUnitInvalid = errors.New("invalid JUnit report")
 var errJUnitLimit = errors.New("JUnit report limit exceeded")
 
-type junitFrame struct{ kind, suite string }
+type junitFrame struct {
+	kind, suite  string
+	suiteClipped bool
+}
 type junitCase struct {
 	name, class, suite, message, problemType string
 	detail                                   strings.Builder
 	failed, errored, skipped, truncated      bool
+	suiteClipped                             bool
 }
 type junitParser struct {
 	report            TestReport
@@ -27,12 +31,48 @@ type junitParser struct {
 	current           *junitCase
 	namespace         string
 	root, declaration bool
+	observeCase       func(JUnitCase)
 }
 
-// Parse only already verified, bounded artifact bytes. encoding/xml has no
+// ParseJUnit parses already verified, bounded artifact bytes. encoding/xml has no
 // resolver, custom entities or CharsetReader. Directives and non-declaration
 // processing instructions are rejected instead of being interpreted.
-func parseJUnit(ctx context.Context, raw []byte, ref ArtifactRef) (TestReport, error) {
+func ParseJUnit(ctx context.Context, raw []byte, ref ArtifactRef) (TestReport, error) {
+	return parseJUnit(ctx, raw, ref, nil)
+}
+
+// JUnitCaseID identifies a testcase within its immediate suite.
+type JUnitCaseID struct {
+	Suite string `json:"suite,omitempty"`
+	Class string `json:"class,omitempty"`
+	Name  string `json:"name"`
+}
+
+type JUnitCase struct {
+	ID         JUnitCaseID
+	Outcome    string
+	Identified bool
+}
+
+const (
+	JUnitPassed  = "passed"
+	JUnitFailed  = "failed"
+	JUnitErrored = "errored"
+	JUnitSkipped = "skipped"
+)
+
+// ParseJUnitCases also collects case identities and outcomes for comparisons. Only a
+// parsed report returns an inventory. Cases with missing or clipped names cannot be matched.
+func ParseJUnitCases(ctx context.Context, raw []byte, ref ArtifactRef) (TestReport, []JUnitCase, error) {
+	var cases []JUnitCase
+	report, err := parseJUnit(ctx, raw, ref, func(test JUnitCase) { cases = append(cases, test) })
+	if report.Status != ReportParsed {
+		cases = nil
+	}
+	return report, cases, err
+}
+
+func parseJUnit(ctx context.Context, raw []byte, ref ArtifactRef, observeCase func(JUnitCase)) (TestReport, error) {
 	if err := ctx.Err(); err != nil {
 		return TestReport{}, err
 	}
@@ -41,7 +81,7 @@ func parseJUnit(ctx context.Context, raw []byte, ref ArtifactRef) (TestReport, e
 		base.Status = ReportLimit
 		return base, nil
 	}
-	p := junitParser{report: TestReport{ArtifactRef: ref, Status: ReportParsed}}
+	p := junitParser{report: TestReport{ArtifactRef: ref, Status: ReportParsed}, observeCase: observeCase}
 	decoder := xml.NewDecoder(bytes.NewReader(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf})))
 	for tokens := 0; ; tokens++ {
 		if err := ctx.Err(); err != nil {
@@ -142,7 +182,7 @@ func (p *junitParser) start(value xml.StartElement) error {
 			if p.report.Tests >= api.CIJUnitMaxCases {
 				return errJUnitLimit
 			}
-			p.current = &junitCase{name: junitAttribute(value, "name"), class: junitAttribute(value, "classname"), suite: parent.suite}
+			p.current = &junitCase{name: junitAttribute(value, "name"), class: junitAttribute(value, "classname"), suite: parent.suite, suiteClipped: parent.suiteClipped}
 			frame.kind = "case"
 		case parent.kind == "case" && (value.Name.Local == "failure" || value.Name.Local == "error" || value.Name.Local == "skipped"):
 			if err := p.problem(value); err != nil {
@@ -160,7 +200,7 @@ func (p *junitParser) start(value xml.StartElement) error {
 func (p *junitParser) suiteFrame(value xml.StartElement) junitFrame {
 	name, truncated := clipReportText(junitAttribute(value, "name"), api.CIJUnitNameMaxBytes)
 	p.report.Truncated = p.report.Truncated || truncated
-	return junitFrame{kind: "suite", suite: name}
+	return junitFrame{kind: "suite", suite: name, suiteClipped: truncated}
 }
 
 func junitAttribute(value xml.StartElement, name string) string {
@@ -200,15 +240,27 @@ func (p *junitParser) finishCase() {
 	c := p.current
 	p.current = nil
 	p.report.Tests++
+	outcome := JUnitPassed
 	switch {
 	case c.errored:
 		p.report.Errors++
+		outcome = JUnitErrored
 	case c.failed:
 		p.report.Failed++
+		outcome = JUnitFailed
 	case c.skipped:
 		p.report.Skipped++
+		outcome = JUnitSkipped
 	default:
 		p.report.Passed++
+	}
+	if p.observeCase != nil {
+		name, nameClipped := clipReportText(c.name, api.CIJUnitNameMaxBytes)
+		class, classClipped := clipReportText(c.class, api.CIJUnitNameMaxBytes)
+		p.observeCase(JUnitCase{
+			ID: JUnitCaseID{Suite: c.suite, Class: class, Name: name}, Outcome: outcome,
+			Identified: name != "" && !nameClipped && !classClipped && !c.suiteClipped,
+		})
 	}
 	if !c.failed && !c.errored {
 		return
