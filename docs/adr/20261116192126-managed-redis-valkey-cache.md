@@ -630,7 +630,20 @@ closed by a later slice:
     read-only sessions only with `FAAS_REDIS_READ_ONLY_SESSIONS=1`, set once
     every gatewayd-internal carries the check. Until then `--read-only` is
     refused (`redis_read_only_unavailable`) and a session needs
-    `deploy:write`.
+    `deploy:write`. The check shipped in v0.1.18-rc.400; prod turned the
+    gate on by hand on 2026-12-08, and the release after rc.400 makes it the
+    default (`FAAS_REDIS_READ_ONLY_SESSIONS=0`, `false`, `off` or `no` turns
+    it off for an installation whose nodes run an older gatewayd-internal).
+    Release compatibility covers N beside N-1 only, and apid upgrades before
+    the nodes, so an installation that upgrades past rc.400 in one step sets
+    the gate off until every node runs the new gatewayd-internal. apid does
+    not check node versions itself: the gate is an operator switch, and an
+    automatic check would only cover an upgrade path we do not support.
+  - **Carrier app on Postgres.** Through rc.400 the Postgres store listed a
+    cache's grants without their `app_id`, so `redis connect` found no
+    carrier and answered "not bound" (or "no such app" with `--app`) on
+    every Postgres installation; only the in-memory store filled it. The
+    release after rc.400 reads `app_id` with the grant.
   - **Ending a session.** `DELETE /v1/redis/{name}/sessions/{id}?app=APP`
     ends a session task of that cache; the CLI calls it when the attach
     fails so the VM does not run on. A read key may end a read-only
