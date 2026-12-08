@@ -404,6 +404,9 @@ PRIORITY_RULES = [
     (r"^/v1/sales(?:/|$)|^/dashboard/sales$|^sales(?:-|$)", "Sales workspace and lead management"),
     (r"^docs-and-trust$", "Docs site and trust pages"),
     (r"^ai-(content-policy|request-replay)$", "AI gateway"),
+    # ADR-20261208115402: managed prompts and access tokens stay preview while
+    # the AI gateway is beta, so they have their own inventory row.
+    (r"ai-prompts|ai-access-tokens|^ai (prompts|tokens)", "Managed prompts and AI access tokens"),
     (r"^security-headers$", "Edge rules (incl"),
     (r"^signed-urls$", "Object storage"),
     # ADR-20261121230052: these object-storage sub-features stay preview while
