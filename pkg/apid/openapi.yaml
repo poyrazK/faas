@@ -115329,7 +115329,7 @@ components:
         managed_kind:
           type: string
           enum: [auth]
-          description: "auth for the app the account runs for Gregale Auth outside its plan's deployed apps (ADR-20261206194000). Omitted for every other app."
+          description: "auth for the app the account runs for Gregale Auth outside its plan's deployed apps. Omitted for every other app."
         project_id:
           type: string
           format: uuid
@@ -118078,7 +118078,7 @@ components:
         managed_kind:
           type: string
           enum: [auth]
-          description: "auth creates the app for Gregale Auth (gregale auth create). One such app per account runs outside the plan's deployed apps and deploys only with a ready auth database binding; a further one is created as a plain app. Requires Gregale Auth on the account (ADR-20261206194000)."
+          description: "auth creates the app for Gregale Auth (gregale auth create). One such app per account runs outside the plan's deployed apps and deploys only with a ready auth database binding; a further one is created as a plain app. Requires Gregale Auth on the account."
         visibility: { type: string, enum: [public, internal], default: public, description: "Ingress exposure for the new app. Choose internal to make it service-only; available on every plan." }
         allowed_service_callers:
           type: array

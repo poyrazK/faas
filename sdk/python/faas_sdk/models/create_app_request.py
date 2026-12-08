@@ -85,7 +85,7 @@ class CreateAppRequest:
     managed_kind: CreateAppRequestManagedKind | Unset = UNSET
     """auth creates the app for Gregale Auth (gregale auth create). One such app per account runs outside the
     plan's deployed apps and deploys only with a ready auth database binding; a further one is created as a plain
-    app. Requires Gregale Auth on the account (ADR-20261206194000)."""
+    app. Requires Gregale Auth on the account."""
     visibility: CreateAppRequestVisibility | Unset = "public"
     """Ingress exposure for the new app. Choose internal to make it service-only; available on every plan."""
     allowed_service_callers: list[str] | Unset = UNSET

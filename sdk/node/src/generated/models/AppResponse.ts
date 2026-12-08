@@ -29,7 +29,7 @@ export type AppResponse = {
   slug: string;
   type: 'app' | 'function';
   /**
-   * auth for the app the account runs for Gregale Auth outside its plan's deployed apps (ADR-20261206194000). Omitted for every other app.
+   * auth for the app the account runs for Gregale Auth outside its plan's deployed apps. Omitted for every other app.
    */
   managed_kind?: 'auth';
   /**
