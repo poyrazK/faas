@@ -2252,17 +2252,37 @@ Outbound admission is temporarily unavailable
 
 The account's AI calls per second are at the plan limit
 
+### `outbound_ai_batch_too_large`
+
+HTTP 413 Request Entity Too Large · The batch is larger than the gateway can size against the integration's caps
+
 ### `outbound_ai_batch_unavailable`
 
 AI batches are unavailable; The batch could not be reserved
+
+### `outbound_ai_batch_unreadable`
+
+HTTP 400 Bad Request · The gateway could not read the batch's requests to size them against the integration's caps
 
 ### `outbound_ai_call_not_found`
 
 No logged call of this app on this integration has that ID; feedback needs the integration's request log
 
+### `outbound_ai_content_blocked`
+
+HTTP 400 Bad Request
+
 ### `outbound_ai_content_flagged`
 
 The response's `title` and `detail` describe the failure.
+
+### `outbound_ai_content_unreadable`
+
+HTTP 400 Bad Request · The gateway could not read the AI request body to apply the content policy
+
+### `outbound_ai_endpoint_unmetered`
+
+HTTP 403 Forbidden · The gateway cannot meter this AI call against the integration's caps; set allow_unmetered in the AI policy to let such calls through
 
 ### `outbound_ai_evaluation_limit`
 
@@ -2290,37 +2310,29 @@ The AI gateway is not enabled on this platform
 
 HTTP 403 Forbidden · AI gateway unavailable; AI access tokens unavailable; The AI gateway is not enabled for this account
 
+### `outbound_ai_max_tokens_exceeded`
+
+HTTP 400 Bad Request · The answers asked for exceed this app's output-token ceiling; The requested output tokens, times the answers asked for, exceed this app's ceiling
+
+### `outbound_ai_max_tokens_unenforceable`
+
+HTTP 400 Bad Request · The gateway cannot apply this app's output-token ceiling to the request
+
+### `outbound_ai_model_not_allowed`
+
+HTTP 403 Forbidden · The model is not allowed for this app
+
+### `outbound_ai_model_unpriced`
+
+HTTP 403 Forbidden · The model has no price, so the integration's cost caps cannot count it; add it to the integration's price list or allow unmetered calls
+
 ### `outbound_ai_moderation_unavailable`
 
 The request could not be checked against the moderation policy
 
-### `outbound_ai_prompt_limit`
+### `outbound_ai_realtime_policy_unenforceable`
 
-The response's `title` and `detail` describe the failure.
-
-### `outbound_ai_prompt_not_found`
-
-AI prompt not found; AI prompt version not found
-
-### `outbound_ai_prompt_request_invalid`
-
-The prompt request is invalid
-
-### `outbound_ai_prompt_target_unavailable`
-
-The prompt version's target is unavailable
-
-### `outbound_ai_prompt_unavailable`
-
-AI prompt is temporarily unavailable
-
-### `outbound_ai_prompt_variable_missing`
-
-A prompt variable is missing
-
-### `outbound_ai_prompts_unavailable`
-
-The response's `title` and `detail` describe the failure.
+HTTP 403 Forbidden · The integration's content policy cannot check realtime sessions; turn its request, moderation and response checks off to use them
 
 ### `outbound_ai_realtime_unavailable`
 
@@ -2340,15 +2352,35 @@ See [CLI guide](cli-setup.md).
 
 The response's `title` and `detail` describe the failure.
 
+### `outbound_ai_request_too_large`
+
+HTTP 413 Request Entity Too Large · AI request body exceeds the size the gateway can check against the content policy; AI request body exceeds the size the gateway can check or sign
+
 ### `outbound_ai_reservation_exceeds_budget`
 
 The call's reservation does not fit the budget left: set a smaller max_tokens (or the format's output limit), since a call that names none reserves its model's longest response
 
 See [AI gateway](ai-gateway.md).
 
+### `outbound_ai_response_blocked`
+
+The response's `title` and `detail` describe the failure.
+
+### `outbound_ai_response_flagged`
+
+The response's `title` and `detail` describe the failure.
+
+### `outbound_ai_response_unchecked`
+
+The gateway could not check the AI response against the content policy
+
 ### `outbound_ai_route_limit`
 
 The response's `title` and `detail` describe the failure.
+
+### `outbound_ai_route_realtime_unsupported`
+
+HTTP 400 Bad Request · Routes cannot carry realtime sessions; call an integration directly
 
 ### `outbound_ai_routes_unavailable`
 

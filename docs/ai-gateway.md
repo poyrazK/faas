@@ -6,9 +6,11 @@ gateway holds the provider key, enforces token and cost caps before a call
 reaches the provider, and records usage and cost per app, model and end user.
 
 The AI gateway is in **beta** on Hobby, Pro and Scale. `gregale feature list`
-(or `GET /v1/capabilities`) shows whether it is on for your account. Managed
-prompts and access tokens ([Outside Gregale](#outside-gregale)) are still in
-preview and are enabled per account; contact support to have them turned on.
+(or `GET /v1/capabilities`) shows whether it is on for your account; while the
+beta rolls out, contact support if it is not. Managed prompts
+([SDK helpers](#sdk-helpers)) and access tokens
+([Outside Gregale](#outside-gregale)) are still in preview and are enabled per
+account; contact support to have them turned on.
 
 ## What you get
 
@@ -42,7 +44,7 @@ preview and are enabled per account; contact support to have them turned on.
 - **Fallback routes.** Try targets in order across providers. An
   OpenAI-format route translates chat completions, the Responses API and
   embeddings for Anthropic, Gemini, Bedrock and Vertex.
-- **Managed prompts.** Keep prompts on Gregale instead of in code: push a
+- **Managed prompts (preview).** Keep prompts on Gregale instead of in code: push a
   prompt file as an immutable version, call it by name with variables, and
   roll a new version out, canary it, evaluate it or roll it back without a
   deploy. Each version's calls, cost and feedback are counted apart.
@@ -55,7 +57,7 @@ preview and are enabled per account; contact support to have them turned on.
 - **Evaluations.** Before a canary, replay your latest real calls on the new
   model and let a judge model compare its answers with the current ones. A
   passing evaluation can start the canary for you.
-- **Access tokens.** Call the gateway from your laptop, CI or a notebook as one
+- **Access tokens (preview).** Call the gateway from your laptop, CI or a notebook as one
   of your apps, with the same caps and usage, using an expiring token in place
   of the provider key.
 - **Batches.** OpenAI, Azure OpenAI and Anthropic batch jobs are capped before
@@ -172,9 +174,10 @@ GEMINI_API_KEY=... gregale add ai --app my-api --provider gemini
 ```
 
 Gemini has no base-URL variable its SDK reads, so `gregale add ai` sets
-`GREGALE_AI_GEMINI_BASE_URL` (and `GREGALE_AI_BASE_URL`) and the app calls the
-Gemini REST API under it. The app sends no key; the gateway adds the stored
-one:
+`GREGALE_AI_GEMINI_BASE_URL` and the app calls the Gemini REST API under it.
+Use that variable rather than `GREGALE_AI_BASE_URL`, which keeps pointing at
+another provider's AI integration when the app already has one. The app sends
+no key; the gateway adds the stored one:
 
 ```js
 const base = process.env.GREGALE_AI_GEMINI_BASE_URL;
@@ -312,7 +315,7 @@ ai_gateway_feedback(integration=id, call_id=call_id, rating="bad", label="wrong_
 `opaqueAIUserId` / `opaque_ai_user_id` turns an e-mail address into an
 end-user ID that is not personal data.
 
-`aiPrompt` / `ai_prompt` calls a managed prompt by name. The result carries
+`aiPrompt` / `ai_prompt` calls a managed prompt (preview) by name. The result carries
 the answer text, the version that served it and the call ID for feedback:
 
 ```ts
@@ -465,9 +468,10 @@ A model with no price in the integration's list or the built-in catalog
 costs nothing in usage reports; under a cost cap it is refused (above).
 Request bodies a content policy must inspect are limited to 4 MiB.
 
-Retention: daily usage and budget alerts 90 days, per-end-user usage and
-quality alerts 31 days, usage by deployment 14 days, the request log and
-traces 7 days, captured content and replays 3 days.
+Retention: daily usage and budget alerts 90 days, per-end-user and per-tag
+usage and quality alerts 31 days, evaluations 30 days, usage by deployment 14
+days, the request log, traces and batches 7 days, captured content and replays
+3 days.
 
 ## Plans
 
