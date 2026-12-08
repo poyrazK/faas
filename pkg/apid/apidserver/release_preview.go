@@ -27,11 +27,7 @@ func (s *server) readReleasePreview(r *http.Request, acct state.Account, slug, i
 		return nil, nil
 	}
 	ctx := r.Context()
-	dep, err := s.store.DeploymentByID(ctx, id)
-	if errors.Is(err, state.ErrNotFound) && api.ValidDeploymentResponseCheckID(id) && len(id) == 36 {
-		// Dashboard links are normalized, and some stores retain compact UUIDs.
-		dep, err = s.store.DeploymentByID(ctx, strings.ReplaceAll(id, "-", ""))
-	}
+	dep, err := s.deploymentByDashboardID(ctx, id)
 	if errors.Is(err, state.ErrNotFound) {
 		return nil, nil
 	}

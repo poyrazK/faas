@@ -97,7 +97,7 @@ func (s *server) resolvePreviewURLInspection(ctx context.Context, input api.Prev
 		if err != nil {
 			return member, root, parent, "", 0, api.ErrValidation(err.Error())
 		}
-		deployment, err := s.store.DeploymentByID(ctx, id)
+		deployment, err := s.deploymentByDashboardID(ctx, id)
 		if err != nil || deployment.Kind != state.DeploymentKindPreview || deployment.Scope != api.DefaultEnvScope ||
 			deployment.PRNumber <= 0 || deployment.DeletedAt != nil {
 			return member, root, parent, "", 0, previewURLRegistryProblem(err)
@@ -111,6 +111,15 @@ func (s *server) resolvePreviewURLInspection(ctx context.Context, input api.Prev
 	}
 	member, root, parent, revision, problem = s.resolvePreviewHost(ctx, host)
 	return member, root, parent, "", revision, problem
+}
+
+// Dashboard links use canonical UUIDs, while some stores retain compact IDs.
+func (s *server) deploymentByDashboardID(ctx context.Context, id string) (state.Deployment, error) {
+	deployment, err := s.store.DeploymentByID(ctx, id)
+	if errors.Is(err, state.ErrNotFound) && len(id) == 36 && api.ValidDeploymentResponseCheckID(id) {
+		return s.store.DeploymentByID(ctx, strings.ReplaceAll(id, "-", ""))
+	}
+	return deployment, err
 }
 
 // resolvePreviewHost treats the supplied host as a registry selector. The
