@@ -119,13 +119,14 @@ func (s *server) unverifiedSignInRefused(w http.ResponseWriter, r *http.Request,
 // Changing the address stays open: an account that signed up with a typo
 // can only prove an address by moving to one it receives mail at.
 var overdueVerificationAllowed = map[string]bool{
-	"POST /v1/auth/verify-email/resend": true,
-	"POST /v1/account/email":            true,
-	"POST /v1/auth/logout":              true,
-	"GET /v1/auth/csrf":                 true,
-	"GET /v1/account":                   true,
-	"GET /v1/account/health":            true,
-	"DELETE /v1/account":                true,
+	"POST /v1/auth/verify-email/resend":  true,
+	"POST /v1/auth/verify-email/confirm": true,
+	"POST /v1/account/email":             true,
+	"POST /v1/auth/logout":               true,
+	"GET /v1/auth/csrf":                  true,
+	"GET /v1/account":                    true,
+	"GET /v1/account/health":             true,
+	"DELETE /v1/account":                 true,
 }
 
 // requireVerificationNotOverdue gates authenticated API routes for an
