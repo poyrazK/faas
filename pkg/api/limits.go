@@ -22579,6 +22579,50 @@ const (
 	SandboxUserAgentMaxLen     = 512
 )
 
+// Derived objects (ADR-20261207225454). A public bucket's derive rules wake
+// the app to render a missing object at most ObjectDeriveRenderRatePerBucket
+// times per second per bucket (burst ObjectDeriveRenderBurstPerBucket) and
+// ObjectDeriveRenderRatePerClient per client address (burst
+// ObjectDeriveRenderBurstPerClient) on each gatewayd-public process, with at
+// most MaxObjectDeriveRendersInFlight renders running there at once. A render
+// the app answers 404 is remembered for ObjectDeriveNotFoundTTL. A rules
+// request body is at most MaxObjectDeriveRulesBodyBytes; one purge call
+// handles at most MaxObjectDerivePurgeKeys keys (each is checked and deleted
+// at the provider) and returns a cursor for the rest.
+const (
+	MaxObjectDeriveRulesPerBucket    = 20
+	MaxObjectDeriveRulesBodyBytes    = 128 << 10
+	MaxObjectDerivePurgeKeys         = 100
+	ObjectDeriveRenderRatePerBucket  = 5
+	ObjectDeriveRenderBurstPerBucket = 20
+	ObjectDeriveRenderRatePerClient  = 1
+	ObjectDeriveRenderBurstPerClient = 5
+	MaxObjectDeriveRendersInFlight   = 16
+	MaxObjectDeriveNotFoundEntries   = 10_000
+	ObjectDeriveDefaultMaxBytes      = 10 << 20
+	ObjectDeriveMaxBytes             = 32 << 20
+	ObjectDeriveNotFoundTTL          = time.Minute
+	ObjectDeriveRenderTimeout        = 30 * time.Second
+	// ObjectDeriveStoreTimeout bounds storing a render, separately from the
+	// app's render budget.
+	ObjectDeriveStoreTimeout = 60 * time.Second
+	// ObjectDeriveRulesTTL is how long an edge reuses a bucket's rules;
+	// ObjectDeriveRuleReadTimeout bounds the read a missed key waits on, and
+	// a failed read answers plain 404s for ObjectDeriveRuleErrorTTL before
+	// it is tried again, so an outage does not stall every public 404.
+	ObjectDeriveRulesTTL        = 30 * time.Second
+	ObjectDeriveRuleReadTimeout = 2 * time.Second
+	ObjectDeriveRuleErrorTTL    = 5 * time.Second
+	// ObjectDeriveSourceCheckTimeout bounds the source HEAD shared by a miss.
+	ObjectDeriveSourceCheckTimeout = 10 * time.Second
+	// A rule's pattern, route and source template are each at most
+	// MaxObjectDeriveTemplateBytes; an allow-list holds at most
+	// MaxObjectDeriveAllowedValues values of at most MaxObjectDeriveValueBytes.
+	MaxObjectDeriveTemplateBytes = 512
+	MaxObjectDeriveAllowedValues = 64
+	MaxObjectDeriveValueBytes    = 128
+)
+
 // Exec session limits (ADR-20261207200000 §3). One exec action runs at most
 // SandboxExecActionTimeoutSec (its own timeout_s may be lower); a session
 // closes after SandboxExecIdleCloseSec without an action, and at the plan's
