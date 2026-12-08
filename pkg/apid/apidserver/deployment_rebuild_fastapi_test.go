@@ -39,6 +39,14 @@ import (
 var rebuildFastAPISource string
 
 func TestDeploymentRebuildFastAPI(t *testing.T) {
+	for _, checkScope := range []string{"policy", "commit", "deployment"} {
+		t.Run(checkScope, func(t *testing.T) {
+			testDeploymentRebuildFastAPI(t, checkScope)
+		})
+	}
+}
+
+func testDeploymentRebuildFastAPI(t *testing.T, checkScope string) {
 	fastAPI, cli := os.Getenv("GREGALE_TEST_PREVIEW_PRODUCTION_FASTAPI"), os.Getenv("GREGALE_TEST_PREVIEW_PRODUCTION_CLI")
 	if fastAPI == "" || cli == "" {
 		t.Skip("set the private FastAPI fixture URL and built CLI path")
@@ -98,16 +106,27 @@ func TestDeploymentRebuildFastAPI(t *testing.T) {
 	defer customer.Close()
 	admin := api.NewClient(customer.URL, adminKey)
 	view := newStagedCheckSurfaceFixture(t, s, handler, customer.URL, cli, agent, acct.ID)
-	policy, err := admin.SetDeploymentCheckPolicy(ctx, app.Slug, api.SetDeploymentCheckPolicyRequest{ExpectedRevision: new(int64), RequiredChecks: []string{selector}})
-	must(err)
-
+	zero := 0
+	request := api.SourceRefDeployRequest{
+		Repo: repo, Ref: commit, SourceBranch: "main", NoTriggers: true, TrafficPercent: &zero,
+		StageVerificationPath: "/catalog",
+	}
+	var policyRevision int64
+	switch checkScope {
+	case "policy":
+		policy, err := admin.SetDeploymentCheckPolicy(ctx, app.Slug, api.SetDeploymentCheckPolicyRequest{ExpectedRevision: new(int64), RequiredChecks: []string{selector}})
+		must(err)
+		policyRevision = policy.Revision
+		request.StageBrowserCheckSpec = "tests/production.spec.ts"
+	case "commit":
+		request.StageGitHubCheck = selector
+	case "deployment":
+		request.StageDeploymentCheck = selector
+	}
 	source, err := admin.ReviewSourceRef(ctx, app.Slug, api.SourceReviewRequest{Repo: repo, Ref: commit})
 	must(err)
-	zero := 0
-	original, err := admin.DeployFromSourceRef(ctx, app.Slug, api.SourceRefDeployRequest{
-		Repo: repo, Ref: commit, SourceBranch: "main", ExpectedSource: &source, NoTriggers: true, TrafficPercent: &zero,
-		StageVerificationPath: "/catalog",
-	})
+	request.ExpectedSource = &source
+	original, err := admin.DeployFromSourceRef(ctx, app.Slug, request)
 	must(err)
 	if original.BuildID == "" {
 		t.Fatalf("missing original build: %+v", original)
@@ -178,8 +197,19 @@ func TestDeploymentRebuildFastAPI(t *testing.T) {
 	}
 	plan := runCLI("--cache", "bypass")
 	if plan.OriginalDeploymentID != original.ID || plan.Status != "planned" || plan.CommitSHA != commit ||
-		plan.TrafficPercent != 0 || plan.PolicyRevision != policy.Revision || len(plan.RequiredChecks) != 1 || plan.RequiredChecks[0] != selector {
+		plan.TrafficPercent != 0 || plan.PolicyRevision != policyRevision || len(plan.RequiredChecks) != 1 || plan.RequiredChecks[0] != selector {
 		t.Fatalf("unexpected rebuild review: %+v", plan)
+	}
+	if checkScope == "commit" {
+		saved, err := store.GetDeploymentRebuild(ctx, original.ID, plan.ID)
+		must(err)
+		if saved.CommitCheck != selector || saved.DeploymentCheck != "" {
+			t.Fatalf("review lost the original commit-scoped check: %+v", saved)
+		}
+		// Exercise applying a review saved before the check scope was recorded.
+		_, err = pool.Exec(ctx, `UPDATE deployment_rebuilds
+			SET review = (review - 'CommitCheck') || jsonb_build_object('DeploymentCheck', $2::text) WHERE id = $1`, plan.ID, selector)
+		must(err)
 	}
 	page := view.browser.getPage("/dashboard/apps/" + app.Slug + "/deployments/" + original.ID + "?rebuild=" + plan.ID)
 	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "Review rebuild") {
@@ -253,18 +283,28 @@ func TestDeploymentRebuildFastAPI(t *testing.T) {
 		t.Fatal("rebuilt deployment was eligible for traffic before its own checks passed")
 	}
 	job := githubdgrpc.ReleaseJob{Status: api.GitHubReleaseCheckPending, RunID: 13, Attempt: 1, JobID: 23, CheckRunID: 33}
-	github.jobs[502] = job
-	access, problem := s.exchangeStagedDeploymentCheck(ctx, acct, app.ID, oidc.Claims{
-		Repository: repo, RepositoryID: "8", SHA: commit, WorkflowRef: repo + "/" + workflow + "@refs/heads/main",
-		EventName: "deployment_status", RunID: strconv.FormatInt(job.RunID, 10), RunAttempt: "1", CheckRunID: strconv.FormatInt(job.CheckRunID, 10),
-	}, api.StagedDeploymentCheckRequest{DeploymentID: rebuilt.ID, GitHubDeploymentID: 502})
-	if problem != nil {
-		t.Fatal(problem)
+	claims := oidc.Claims{Repository: repo, RepositoryID: "8", SHA: commit, WorkflowRef: repo + "/" + workflow + "@refs/heads/main",
+		EventName: "deployment_status", RunID: strconv.FormatInt(job.RunID, 10), RunAttempt: "1", CheckRunID: strconv.FormatInt(job.CheckRunID, 10)}
+	requirement := rebuilt.StagedGitHubRequirement()
+	if requirement == nil || requirement.DeploymentScoped != (checkScope != "commit") {
+		t.Fatalf("rebuild changed GitHub check scope: %+v", requirement)
 	}
-	grant, err := url.Parse(access.AccessURL)
-	must(err)
-	_, err = store.AuthorizePreviewBrowserGrant(ctx, app.ID, rebuilt.ID, previewaccess.TokenDigest(grant.Fragment), time.Now())
-	must(err)
+	jobDeployment := int64(502)
+	if checkScope == "commit" {
+		jobDeployment = 0
+	}
+	github.jobs[jobDeployment] = job
+	if requirement.DeploymentScoped {
+		access, problem := s.exchangeStagedDeploymentCheck(ctx, acct, app.ID, claims,
+			api.StagedDeploymentCheckRequest{DeploymentID: rebuilt.ID, GitHubDeploymentID: 502})
+		if problem != nil {
+			t.Fatal(problem)
+		}
+		grant, err := url.Parse(access.AccessURL)
+		must(err)
+		_, err = store.AuthorizePreviewBrowserGrant(ctx, app.ID, rebuilt.ID, previewaccess.TokenDigest(grant.Fragment), time.Now())
+		must(err)
+	}
 	probe, err := http.NewRequestWithContext(ctx, http.MethodGet, fastAPI+"/"+rebuilt.ID+"/catalog", nil)
 	must(err)
 	probe.Header.Set("X-Fixture-Authorization", "private-preview")
@@ -275,14 +315,55 @@ func TestDeploymentRebuildFastAPI(t *testing.T) {
 		t.Fatalf("FastAPI response: status %d, deployment %q", res.StatusCode, res.Header.Get(api.DeploymentIDHeader))
 	}
 	job.Status = api.GitHubReleaseCheckFailed
-	github.jobs[502] = job
+	github.jobs[jobDeployment] = job
 	blocked := readMCPWatch(plan.ID)
 	if blocked.Observation.Phase != "blocked" || blocked.Observation.Blocker == nil ||
 		blocked.Observation.Blocker.Name != selector || blocked.Observation.Blocker.Status != api.GitHubReleaseCheckFailed {
 		t.Fatalf("watch reported the wrong blocker: %+v", blocked)
 	}
 	job.Status = api.GitHubReleaseCheckPassed
-	github.jobs[502] = job
+	github.jobs[jobDeployment] = job
+
+	if request.StageBrowserCheckSpec != "" {
+		browserRequest := api.PreviewBrowserCheckRequest{
+			DeploymentID: rebuilt.ID, GitHubDeploymentID: 502, Spec: request.StageBrowserCheckSpec,
+		}
+		browserClaims := claims
+		browserClaims.RunID = "14"
+		exchange := func(claims oidc.Claims, request api.PreviewBrowserCheckRequest) (api.PreviewBrowserCheckGrant, *api.Problem) {
+			return s.exchangePreviewBrowserCheck(ctx, acct, app.ID, claims, request)
+		}
+		opened, problem := exchange(browserClaims, browserRequest)
+		if problem != nil || opened.AccessURL == "" || opened.Check.Outcome != api.PreviewBrowserCheckRunning {
+			t.Fatalf("first browser grant = %+v, %v", opened, problem)
+		}
+		finish := browserRequest
+		finish.Outcome, finish.ObservedDeployment = api.PreviewBrowserCheckPassed, res.Header.Get(api.DeploymentIDHeader)
+		passed, problem := exchange(browserClaims, finish)
+		if problem != nil || !passed.Check.PassedFor(commit, rebuilt.ID) {
+			t.Fatalf("browser pass = %+v, %v", passed, problem)
+		}
+		browserClaims.RunAttempt = "2"
+		reused, problem := exchange(browserClaims, browserRequest)
+		if problem != nil || reused.AccessURL != "" || !reused.Check.PassedFor(commit, rebuilt.ID) ||
+			reused.Check.WorkflowRunID != browserClaims.RunID || !reused.Check.UpdatedAt.Equal(passed.Check.UpdatedAt) {
+			t.Fatalf("rerun did not return only the original passing receipt: %+v, %v", reused, problem)
+		}
+		wrongDeployment := browserRequest
+		wrongDeployment.GitHubDeploymentID++
+		if _, problem := exchange(browserClaims, wrongDeployment); problem == nil || problem.Status != http.StatusConflict {
+			t.Fatalf("wrong GitHub deployment reused a passing receipt: %v", problem)
+		}
+		browserClaims.RunID = "15"
+		if _, problem := exchange(browserClaims, browserRequest); problem == nil || problem.Status != http.StatusConflict {
+			t.Fatalf("another workflow reused a passing receipt: %v", problem)
+		}
+		var attempt int64
+		must(pool.QueryRow(ctx, "SELECT run_attempt FROM deployment_browser_checks WHERE deployment_id = $1", rebuilt.ID).Scan(&attempt))
+		if attempt != 1 {
+			t.Fatalf("successful workflow attempt changed to %d", attempt)
+		}
+	}
 
 	// A newer candidate of the same commit is now queued. Both readers
 	// must continue to use the first rebuild's IDs and recorded response.

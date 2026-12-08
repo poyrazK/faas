@@ -110,7 +110,7 @@ func Read(ctx context.Context, client *api.Client, appID, originalID, rebuildID,
 	case "building", "failed":
 		readBuildSteps(ctx, client, &out)
 	case "checking", "superseded":
-		if err := readStagingChecks(ctx, client, &out, d.AppID); err != nil {
+		if err := readStagingChecks(ctx, client, &out, d.AppID, stage.StagedGitHubCheck); err != nil {
 			return Watch{}, err
 		}
 		if p := out.Promotion; p != nil && p.Failure != nil && api.ValidPreviewReviewPath(p.Failure.Path) {
@@ -196,7 +196,7 @@ func describeDeployment(out Watch, d api.DeploymentResponse, stage state.StageSt
 	return view
 }
 
-func readStagingChecks(ctx context.Context, client *api.Client, out *Watch, appID string) error {
+func readStagingChecks(ctx context.Context, client *api.Client, out *Watch, appID string, requirement *state.StagedGitHubCheck) error {
 	view := &out.Observation
 	if view.HTTPCheck == nil || view.HTTPCheck.Status != "verified" {
 		return nil
@@ -224,7 +224,7 @@ func readStagingChecks(ctx context.Context, client *api.Client, out *Watch, appI
 	if staging.Path != view.HTTPCheck.Path || staging.Status != "verified" || staging.HTTPStatus != view.HTTPCheck.HTTPStatus {
 		return ErrIdentity
 	}
-	if blocker, err := firstBlocker(*out, staging); err != nil {
+	if blocker, err := firstBlocker(*out, staging, requirement); err != nil {
 		return err
 	} else if blocker != nil {
 		view.Blocker = blocker
@@ -244,23 +244,27 @@ func readStagingChecks(ctx context.Context, client *api.Client, out *Watch, appI
 	return nil
 }
 
-func firstBlocker(out Watch, staging *api.ReleaseStagingEvidence) (*Blocker, error) {
-	var jobs []api.GitHubReleaseCheckEvidence
+func firstBlocker(out Watch, staging *api.ReleaseStagingEvidence, requirement *state.StagedGitHubCheck) (*Blocker, error) {
+	observed := make(map[string]string)
 	if policy := staging.CheckPolicy; policy != nil {
 		if policy.Revision != out.PolicyRevision || policy.Status == api.DeploymentCheckPolicyChanged {
 			return &Blocker{Kind: "deployment_policy", Status: api.DeploymentCheckPolicyChanged}, nil
 		}
-		jobs = policy.Checks
+		for _, job := range policy.Checks {
+			if job.DeploymentID != out.DeploymentID || job.CommitSHA != out.CommitSHA {
+				return nil, fmt.Errorf("%w: GitHub job", ErrIdentity)
+			}
+			observed[job.Workflow+":"+job.Job] = job.Status
+		}
 	}
-	if staging.GitHubCheck != nil {
-		jobs = append(jobs, *staging.GitHubCheck)
-	}
-	observed := make(map[string]string, len(jobs))
-	for _, job := range jobs {
-		if job.DeploymentID != out.DeploymentID || job.CommitSHA != out.CommitSHA {
+	if job := staging.GitHubCheck; job != nil {
+		selector := job.Workflow + ":" + job.Job
+		commitScoped := requirement != nil && requirement.Policy == nil && !requirement.DeploymentScoped &&
+			requirement.JobSelector() == selector
+		if job.CommitSHA != out.CommitSHA || (job.DeploymentID != out.DeploymentID && !(commitScoped && job.DeploymentID == "")) {
 			return nil, fmt.Errorf("%w: GitHub job", ErrIdentity)
 		}
-		observed[job.Workflow+":"+job.Job] = job.Status
+		observed[selector] = job.Status
 	}
 	var pending *Blocker
 	for _, selector := range out.RequiredChecks {

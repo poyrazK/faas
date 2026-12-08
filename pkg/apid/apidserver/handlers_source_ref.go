@@ -131,11 +131,15 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 		api.WriteProblem(w, checkPolicyProblem)
 		return
 	}
-	if rebuild != nil && (checkPolicy.Revision != rebuild.PolicyRevision ||
-		rebuild.DeploymentCheck == "" && !slices.Equal(checkPolicy.RequiredChecks, rebuild.RequiredChecks) ||
-		rebuild.DeploymentCheck != "" && len(checkPolicy.RequiredChecks) != 0) {
-		api.WriteProblem(w, rebuildStale("the deployment check policy changed since review"))
-		return
+	if rebuild != nil {
+		required := rebuild.RequiredChecks
+		if rebuild.CommitCheck != "" || rebuild.DeploymentCheck != "" {
+			required = nil
+		}
+		if checkPolicy.Revision != rebuild.PolicyRevision || !slices.Equal(checkPolicy.RequiredChecks, required) {
+			api.WriteProblem(w, rebuildStale("the deployment check policy changed since review"))
+			return
+		}
 	}
 	if problem := s.verifiedProductionStage(r.Context(), acct, app, req, len(checkPolicy.RequiredChecks) != 0); problem != nil {
 		api.WriteProblem(w, problem)

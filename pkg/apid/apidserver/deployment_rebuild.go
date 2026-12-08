@@ -103,8 +103,13 @@ func (s *server) reviewDeploymentRebuild(ctx context.Context, acct state.Account
 		RequiredChecks: append([]string{}, policy.RequiredChecks...), BrowserCheckSpec: browser, Status: "planned",
 	}
 	if check := d.StagedGitHubRequirement(); len(plan.RequiredChecks) == 0 && check != nil && check.Policy == nil {
-		plan.DeploymentCheck = check.JobSelector()
-		plan.RequiredChecks = append(plan.RequiredChecks, plan.DeploymentCheck)
+		selector := check.JobSelector()
+		plan.RequiredChecks = append(plan.RequiredChecks, selector)
+		if check.DeploymentScoped {
+			plan.DeploymentCheck = selector
+		} else {
+			plan.CommitCheck = selector
+		}
 	}
 	return plan, nil
 }
@@ -192,7 +197,7 @@ func (s *server) applyDeploymentRebuild(w http.ResponseWriter, r *http.Request, 
 	request := api.SourceRefDeployRequest{
 		ExpectedSource: &plan.Source, Repo: plan.Repository, Ref: plan.CommitSHA, SourceBranch: plan.Branch,
 		StageVerificationPath: plan.ProbePath, StageBrowserCheckSpec: plan.BrowserCheckSpec,
-		StageDeploymentCheck: plan.DeploymentCheck, TrafficPercent: &zero, NoTriggers: true,
+		StageGitHubCheck: plan.CommitCheck, StageDeploymentCheck: plan.DeploymentCheck, TrafficPercent: &zero, NoTriggers: true,
 	}
 	s.deploySourceRef(w, r, acct, request, &plan)
 }
@@ -221,6 +226,11 @@ func (s *server) loadDeploymentRebuild(w http.ResponseWriter, r *http.Request, a
 	case err != nil:
 		api.WriteProblem(w, api.ErrCapacity("could not read the rebuild receipt"))
 	default:
+		// Older reviews stored both legacy check scopes in DeploymentCheck.
+		if check := d.StagedGitHubRequirement(); plan.CommitCheck == "" && plan.DeploymentCheck != "" &&
+			check != nil && check.Policy == nil && !check.DeploymentScoped && check.JobSelector() == plan.DeploymentCheck {
+			plan.CommitCheck, plan.DeploymentCheck = plan.DeploymentCheck, ""
+		}
 		plan, err = s.observeDeploymentRebuild(r.Context(), app, plan)
 		if err == nil {
 			return plan, app, store, true

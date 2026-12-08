@@ -14,6 +14,7 @@ type DeploymentRebuildPlan struct {
 	api.DeploymentRebuild
 	Source          api.SourceReviewResponse
 	Branch          string
+	CommitCheck     string `json:",omitempty"`
 	DeploymentCheck string
 	StartedAt       time.Time `json:"-"`
 	ClaimUntil      time.Time `json:"-"`

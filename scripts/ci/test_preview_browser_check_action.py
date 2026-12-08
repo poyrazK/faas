@@ -33,6 +33,35 @@ class PreviewBrowserCheckActionTest(unittest.TestCase):
                         browser_check.main()
                     playwright.assert_not_called()
 
+    def test_production_rerun_reuses_only_an_exact_passing_receipt(self):
+        passed = {
+            "deployment_id": DEPLOYMENT,
+            "commit_sha": HEAD,
+            "outcome": "passed",
+            "observed_deployment_id": DEPLOYMENT,
+            "workflow_run_id": "123",
+        }
+        for check, access, accepted in (
+            (passed, "", True),
+            ({**passed, "observed_deployment_id": ""}, "", False),
+            ({**passed, "workflow_run_id": "124"}, "", False),
+            (passed, "https://fixture.example", False),
+        ):
+            with self.subTest(check=check, access=access):
+                with (
+                    patch.object(browser_check, "deployment_event", return_value=(HEAD, PRODUCTION.copy())),
+                    patch.object(browser_check, "exchange", return_value=(200, {"check": check, "access_url": access})) as exchange,
+                    patch.dict(browser_check.os.environ, {"GITHUB_RUN_ID": "123", "GITHUB_STEP_SUMMARY": ""}),
+                    patch.object(browser_check, "run_playwright") as playwright,
+                ):
+                    if accepted:
+                        self.assertEqual(browser_check.main(), 0)
+                    else:
+                        with self.assertRaises(browser_check.BrowserCheckRejected):
+                            browser_check.main()
+                    exchange.assert_called_once()
+                    playwright.assert_not_called()
+
     def test_rejected_production_result_fails_after_playwright(self):
         for problem in (CHANGED, SUPERSEDED, {}):
             with self.subTest(problem=problem):

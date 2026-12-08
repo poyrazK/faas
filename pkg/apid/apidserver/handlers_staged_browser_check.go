@@ -55,10 +55,11 @@ func (s *server) exchangeStagedBrowserCheck(ctx context.Context, account state.A
 	check := api.PreviewBrowserCheck{CommitSHA: dep.CommitSHA, DeploymentID: dep.ID, Outcome: request.Outcome,
 		WorkflowRunID: claims.RunID, FirstFailure: request.FirstFailure, ObservedDeployment: request.ObservedDeployment, UpdatedAt: time.Now().UTC()}
 	if request.Outcome != "" {
-		if err := recorder.RecordStagedBrowserCheck(ctx, target, check, state.PreviewBrowserGrant{}); err != nil {
+		recorded, err := recorder.RecordStagedBrowserCheck(ctx, target, check, state.PreviewBrowserGrant{})
+		if err != nil {
 			return response, previewBrowserCheckStoreProblem(err)
 		}
-		return api.PreviewBrowserCheckGrant{Check: check}, nil
+		return api.PreviewBrowserCheckGrant{Check: recorded}, nil
 	}
 	check.Outcome = api.PreviewBrowserCheckRunning
 	address, err := s.mcpReadinessPreview(ctx, app, dep)
@@ -72,11 +73,16 @@ func (s *server) exchangeStagedBrowserCheck(ctx context.Context, account state.A
 	token := previewaccess.NewToken()
 	grant := state.PreviewBrowserGrant{AppID: app.ID, DeploymentID: dep.ID, TokenDigest: previewaccess.TokenDigest(token),
 		ExpiresAt: check.UpdatedAt.Add(previewBrowserCheckTTL)}
-	if err := recorder.RecordStagedBrowserCheck(ctx, target, check, grant); err != nil {
+	recorded, err := recorder.RecordStagedBrowserCheck(ctx, target, check, grant)
+	if err != nil {
 		return response, previewBrowserCheckStoreProblem(err)
 	}
-	link.Path, link.Fragment = previewaccess.AccessPath, token
-	return api.PreviewBrowserCheckGrant{Check: check, AccessURL: link.String()}, nil
+	response.Check = recorded
+	if recorded.Outcome != api.PreviewBrowserCheckPassed {
+		link.Path, link.Fragment = previewaccess.AccessPath, token
+		response.AccessURL = link.String()
+	}
+	return response, nil
 }
 
 func stagedBrowserCheckChanged() *api.Problem {

@@ -18,18 +18,19 @@ type StagedBrowserCheckTarget struct {
 }
 
 type StagedBrowserCheckStore interface {
-	RecordStagedBrowserCheck(context.Context, StagedBrowserCheckTarget, api.PreviewBrowserCheck, PreviewBrowserGrant) error
+	RecordStagedBrowserCheck(context.Context, StagedBrowserCheckTarget, api.PreviewBrowserCheck, PreviewBrowserGrant) (api.PreviewBrowserCheck, error)
 }
 
 // RecordStagedBrowserCheck serializes a grant or receipt with traffic changes.
-func (s *PgStore) RecordStagedBrowserCheck(ctx context.Context, target StagedBrowserCheckTarget, check api.PreviewBrowserCheck, grant PreviewBrowserGrant) error {
+func (s *PgStore) RecordStagedBrowserCheck(ctx context.Context, target StagedBrowserCheckTarget, check api.PreviewBrowserCheck, grant PreviewBrowserGrant) (api.PreviewBrowserCheck, error) {
+	var prior api.PreviewBrowserCheck
 	raw, err := json.Marshal(check)
 	if err != nil {
-		return err
+		return api.PreviewBrowserCheck{}, err
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return err
+		return api.PreviewBrowserCheck{}, err
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 
@@ -60,13 +61,29 @@ func (s *PgStore) RecordStagedBrowserCheck(ctx context.Context, target StagedBro
 		for update of d`, check.DeploymentID, target.AppID, target.GitHubDeploymentID,
 		check.CommitSHA, target.Repository, target.Spec).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrConflict
+		return api.PreviewBrowserCheck{}, ErrConflict
 	}
 	if err != nil {
-		return err
+		return api.PreviewBrowserCheck{}, err
 	}
 
 	if check.Outcome == api.PreviewBrowserCheckRunning {
+		// A rerun of the same workflow can reuse a passing receipt without reopening access.
+		err := tx.QueryRow(ctx, `
+			select d.stage_state->'staged_browser_check'
+			from deployment_browser_checks b join deployments d on d.id = b.deployment_id
+			where b.deployment_id = $1::uuid and b.workflow_run_id = $2 and b.run_attempt <= $3
+			  and b.outcome = 'passed' and b.response_observed`,
+			id, check.WorkflowRunID, target.RunAttempt).Scan(&prior)
+		switch {
+		case err == nil:
+			if !prior.PassedFor(check.CommitSHA, id) || prior.WorkflowRunID != check.WorkflowRunID {
+				return api.PreviewBrowserCheck{}, ErrConflict
+			}
+			return prior, nil
+		case !errors.Is(err, pgx.ErrNoRows):
+			return api.PreviewBrowserCheck{}, err
+		}
 		tag, err := tx.Exec(ctx, `
 			insert into deployment_browser_checks
 			  (deployment_id, workflow_run_id, run_attempt, outcome, token_digest, expires_at, updated_at)
@@ -81,10 +98,10 @@ func (s *PgStore) RecordStagedBrowserCheck(ctx context.Context, target StagedBro
 			       (deployment_browser_checks.run_attempt = excluded.run_attempt and deployment_browser_checks.outcome = 'running'))`,
 			id, check.WorkflowRunID, target.RunAttempt, grant.TokenDigest, grant.ExpiresAt, check.UpdatedAt)
 		if err != nil {
-			return err
+			return api.PreviewBrowserCheck{}, err
 		}
 		if tag.RowsAffected() != 1 {
-			return ErrConflict
+			return api.PreviewBrowserCheck{}, ErrConflict
 		}
 	} else {
 		tag, err := tx.Exec(ctx, `
@@ -94,10 +111,10 @@ func (s *PgStore) RecordStagedBrowserCheck(ctx context.Context, target StagedBro
 			id, check.WorkflowRunID, target.RunAttempt, check.Outcome, check.FirstFailure, check.UpdatedAt,
 			check.ObservedDeployment == id)
 		if err != nil {
-			return err
+			return api.PreviewBrowserCheck{}, err
 		}
 		if tag.RowsAffected() != 1 {
-			return ErrConflict
+			return api.PreviewBrowserCheck{}, ErrConflict
 		}
 	}
 
@@ -107,7 +124,10 @@ func (s *PgStore) RecordStagedBrowserCheck(ctx context.Context, target StagedBro
 		  set stage_state = jsonb_set(stage_state, '{staged_browser_check}', $2::jsonb)
 		  where id = $1::uuid returning id as deployment_id
 		)`+enqueuePreviewBrowserCheck, id, raw); err != nil {
-		return err
+		return api.PreviewBrowserCheck{}, err
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return api.PreviewBrowserCheck{}, err
+	}
+	return check, nil
 }

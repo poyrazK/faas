@@ -236,6 +236,13 @@ def main():
     access = grant.get("access_url", "")
     if status != 200 or identity.get("deployment_id") != deployment or identity.get("commit_sha") != head:
         raise ValueError("Gregale did not grant access to the exact preview")
+    if not request.get("pr_number") and identity.get("outcome") == "passed":
+        run_id = os.environ.get("GITHUB_RUN_ID")
+        if (access or identity.get("observed_deployment_id") != deployment
+                or not run_id or identity.get("workflow_run_id") != run_id):
+            raise BrowserCheckRejected("Gregale did not confirm a prior browser check for this workflow and deployment.")
+        write_summary(f"Browser check already passed for deployment {deployment} at {head}.")
+        return 0
     workloads = None
     if request.get("environment"):
         workloads = validate_workload_access(grant, identity, request)
@@ -260,11 +267,15 @@ def main():
         summary = f"Browser check {identity['id']} {request['outcome']} at {head}. Workload releases: {releases}."
     if failure:
         summary += f" First failure: {failure}."
+    write_summary(summary)
+    return 1 if failure else 0
+
+
+def write_summary(summary):
     print(summary)
     if path := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(path, "a", encoding="utf-8") as output:
             output.write(summary + "\n")
-    return 1 if failure else 0
 
 
 def committed_spec_digest(head, spec):

@@ -100,6 +100,27 @@ func TestWatchUsesRecordedBuildAndExactEvidence(t *testing.T) {
 		t.Fatalf("an HTTP result from another deployment became proof: %+v (%v)", checking, err)
 	}
 	d.APIHostingReceipt = nativeProof(builtID)
+	const workflow, job = ".github/workflows/ci.yml", "production tests"
+	r.RequiredChecks = []string{workflow + ":" + job}
+	timeline.Evidence.Staging.GitHubCheck = &api.GitHubReleaseCheckEvidence{
+		Workflow: workflow, Job: job, CommitSHA: sha, Status: api.GitHubReleaseCheckPassed,
+	}
+	stage := state.StageState{Rebuild: &r.DeploymentRebuildSource, StagedResponsePath: r.ProbePath,
+		StagedPredecessorID: originalID, StagedGitHubCheck: &state.StagedGitHubCheck{
+			DeploymentScoped: true, DeploymentSelector: r.RequiredChecks[0],
+		}}
+	d.StageState, err = json.Marshal(stage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := read(&active); !errors.Is(err, ErrIdentity) {
+		t.Fatalf("commit evidence accepted for a deployment-scoped requirement: %v", err)
+	}
+	stage.StagedGitHubCheck = &state.StagedGitHubCheck{Selector: r.RequiredChecks[0]}
+	d.StageState, err = json.Marshal(stage)
+	if err != nil {
+		t.Fatal(err)
+	}
 	verified, err := read(&active)
 	if err != nil || verified.Observation.Phase != "verified" || verified.Observation.HTTPCheck == nil ||
 		verified.Observation.HTTPCheck.DeploymentID != builtID || verified.Observation.HTTPCheck.HTTPStatus != 200 {
