@@ -435,3 +435,28 @@ func TestPublicSpecFailsClosed(t *testing.T) {
 		t.Errorf("malformed spec returned %q, want an error document", got)
 	}
 }
+
+// Analytics ingest shares /v1/events with a released capability but belongs
+// to feature flags: hiding flags removes its operations and the schemas only
+// they use, and keeping flags keeps them.
+func TestFilterSpecHidesSharedPathOperations(t *testing.T) {
+	flagsHidden := func(path string) bool {
+		return strings.HasPrefix(path, "/v1/runtime/flags")
+	}
+	hidden := decodeSpec(t, FilterSpec(openapiYAML, flagsHidden, allVisible))
+	if item, ok := hidden.Paths["/v1/events"].(map[string]any); ok {
+		for _, method := range []string{"options", "post"} {
+			if _, ok := item[method]; ok {
+				t.Errorf("hidden flags still publish %s /v1/events", method)
+			}
+		}
+	}
+	if _, ok := hidden.Components["schemas"]["FlagEventsResponse"]; ok {
+		t.Error("hidden flags still publish FlagEventsResponse")
+	}
+	shown := decodeSpec(t, FilterSpec(openapiYAML, func(string) bool { return false }, allVisible))
+	item, _ := shown.Paths["/v1/events"].(map[string]any)
+	if _, ok := item["post"]; !ok {
+		t.Error("visible flags lost POST /v1/events")
+	}
+}
