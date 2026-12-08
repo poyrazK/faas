@@ -232,17 +232,19 @@ type SandboxJobLogs struct {
 // SandboxJobSnapshotVerifyTimeout bounds the server's read of older snapshots
 // whose receipts lack unpacked size metadata.
 const SandboxJobSnapshotVerifyTimeout = 5 * time.Minute
-const sandboxJobSnapshotAdmissionTimeout = SandboxJobSnapshotVerifyTimeout + 10*time.Second
+
+// SandboxJobSnapshotAdmissionTimeout allows time to return a response after verification.
+const SandboxJobSnapshotAdmissionTimeout = SandboxJobSnapshotVerifyTimeout + 10*time.Second
 
 var sandboxJobAdmissionTransport = sync.OnceValue(func() http.RoundTripper {
-	return newClientTransportWithHeaderTimeout(sandboxJobSnapshotAdmissionTimeout)
+	return newClientTransportWithHeaderTimeout(SandboxJobSnapshotAdmissionTimeout)
 })
 
 func (c *Client) sandboxJobAdmissionHTTP(snapshotPossible bool) *http.Client {
 	if !snapshotPossible || c.requestTimeoutExplicit {
 		return c.http
 	}
-	return c.sandboxSessionWithTimeout(c.token, sandboxJobSnapshotAdmissionTimeout, sandboxJobAdmissionTransport).http
+	return c.sandboxSessionWithTimeout(c.token, SandboxJobSnapshotAdmissionTimeout, sandboxJobAdmissionTransport).http
 }
 
 func (c *Client) CreateSandboxJob(ctx context.Context, key string, request CreateSandboxJobRequest) (SandboxJob, error) {

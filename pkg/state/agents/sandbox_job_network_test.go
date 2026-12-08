@@ -28,7 +28,7 @@ func TestSandboxJobNetworkUsesCurrentAccountPolicyOnRerun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.CompleteSandboxSnapshot(ctx, source.ID, 10, digest); err != nil {
+	if err := store.CompleteSandboxSourceSnapshot(ctx, source.ID, source.StorageKey, 10, digest, 10); err != nil {
 		t.Fatal(err)
 	}
 	tokens, err := sandboxtoken.NewIssuer(bytes.Repeat([]byte{1}, 32))

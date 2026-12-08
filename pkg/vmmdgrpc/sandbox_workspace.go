@@ -220,9 +220,22 @@ func (s *Server) writeWorkspaceArchive(ctx context.Context, instance, sandboxID,
 	// before streaming. Retry with their original request shape.
 	if p, ok := grpcerr.FromStatus(err); ok && p != nil && p.Code == api.CodeValidation && p.Detail == "the request is not valid JSON" {
 		req.IncludeUnpackedBytes = false
-		return s.writeGuestArchive(ctx, instance, sandboxID, req, s.sandboxStorage, grant.GetStorageKey())
+		result, err = s.writeGuestArchive(ctx, instance, sandboxID, req, s.sandboxStorage, grant.GetStorageKey())
 	}
-	return result, err
+	if err != nil {
+		return result, err
+	}
+	// Restore counts every entry, including empty files and directories.
+	// Check the receipt before agentd can mark the archive ready.
+	if result.Entries > api.SandboxArchiveEntriesMax {
+		s.deleteArchive(ctx, s.sandboxStorage, grant.GetStorageKey())
+		problem := sandboxproto.Problem(sandboxproto.ErrorFrame{
+			Code:    sandboxproto.CodeTooLarge,
+			Message: fmt.Sprintf("the archive has more than %d entries", api.SandboxArchiveEntriesMax),
+		})
+		return sandboxproto.ArchiveResult{}, grpcerr.ToStatus(problem)
+	}
+	return result, nil
 }
 
 // writeGuestArchive streams the guest's archive_create req into key in

@@ -57,7 +57,7 @@ func TestSandboxJobTemplateBuildSurvivesRebuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.CompleteSandboxSnapshot(ctx, source.ID, size, digest); err != nil {
+	if err := store.CompleteSandboxSourceSnapshot(ctx, source.ID, source.StorageKey, size, digest, size); err != nil {
 		t.Fatal(err)
 	}
 

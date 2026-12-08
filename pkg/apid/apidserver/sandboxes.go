@@ -217,6 +217,13 @@ func (s *server) sandboxRoute(next func(*sandboxes.Handler, http.ResponseWriter,
 	}
 }
 
+func sandboxJobAdmissionDeadline(next accountHandler) accountHandler {
+	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(api.SandboxJobSnapshotAdmissionTimeout))
+		next(w, r, acct)
+	}
+}
+
 // sandboxEphemeralShape is plan's ephemeral sandbox caps from the hot
 // sandbox_ephemeral_shape key (ADR-20261128180407 §3); without runtime config,
 // or with a stored value that no longer parses, the defaults apply.

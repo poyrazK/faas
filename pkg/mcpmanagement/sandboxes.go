@@ -80,6 +80,7 @@ var sandboxTools = []string{
 // sandboxForegroundTools have a longer budget for running or waiting on sandbox work.
 var sandboxForegroundTools = map[string]bool{
 	"gregale_run_sandbox_command": true, "gregale_run_sandbox_code": true, "gregale_wait_sandbox_job": true,
+	"gregale_start_sandbox_job": true, "gregale_check_sandbox_job": true, "gregale_rerun_sandbox_job": true,
 	readSandboxJobArtifactFileTool: true, listSandboxJobArtifactFilesTool: true, summarizeSandboxJobReportTool: true, compareSandboxJobsTool: true, openSandboxJobDebugTool: true, rerunSandboxJobFromWorkspaceTool: true, readSandboxJobPatchTool: true,
 	"gregale_create_sandbox": true, "gregale_create_sandbox_archive_link": true, "gregale_checkout_sandbox_repo": true, "gregale_probe_sandbox_provider": true,
 }
@@ -87,11 +88,14 @@ var sandboxForegroundTools = map[string]bool{
 // sandboxToolTimeouts are foreground tools that run more than one command
 // and so need longer than sandboxToolTimeout.
 var sandboxToolTimeouts = map[string]time.Duration{
+	"gregale_start_sandbox_job":           api.SandboxJobSnapshotAdmissionTimeout + 15*time.Second,
+	"gregale_check_sandbox_job":           api.SandboxJobSnapshotAdmissionTimeout + 15*time.Second,
+	"gregale_rerun_sandbox_job":           api.SandboxJobSnapshotAdmissionTimeout + 15*time.Second,
 	"gregale_create_sandbox_archive_link": api.SandboxDataTimeout + 15*time.Second,
 	"gregale_create_sandbox":              sandboxMaxWait*time.Second + api.SandboxCheckoutTimeout + 15*time.Second,
 	"gregale_checkout_sandbox_repo":       api.SandboxCheckoutTimeout + 15*time.Second,
-	openSandboxJobDebugTool:               sandboxMaxWait*time.Second + api.SandboxCheckoutTimeout + 15*time.Second,
-	rerunSandboxJobFromWorkspaceTool:      api.SandboxDataTimeout + 30*time.Second,
+	openSandboxJobDebugTool:               api.SandboxJobSnapshotAdmissionTimeout + sandboxMaxWait*time.Second + api.SandboxCheckoutTimeout + 15*time.Second,
+	rerunSandboxJobFromWorkspaceTool:      api.SandboxWorkspaceCaptureTimeout + api.SandboxJobSnapshotAdmissionTimeout + 15*time.Second,
 	readSandboxJobPatchTool:               api.SandboxCheckoutTimeout + 15*time.Second,
 	readSandboxJobArtifactFileTool:        sandboxArtifactInspectionTimeout,
 	listSandboxJobArtifactFilesTool:       sandboxArtifactInspectionTimeout,

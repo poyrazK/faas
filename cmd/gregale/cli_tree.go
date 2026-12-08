@@ -181,7 +181,12 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox template", "sandbox-templates"},
 	// ADR-20261122132055: sessions sit under `sandbox session`, since
 	// `sandbox` alone is the agent runs group (owner's call).
+	{"sandbox session repo import", "sandbox-sessions checkout"},
 	{"sandbox session", "sandbox-sessions"},
+	{"sandbox job artifact get", "sandbox-jobs artifact"},
+	{"sandbox job debug open", "sandbox-jobs debug"},
+	{"sandbox job patch export", "sandbox-jobs patch"},
+	{"sandbox job retry", "sandbox-jobs rerun"},
 	{"sandbox job", "sandbox-jobs"},
 	// ADR-20261206194509: logins in and out as Playwright storageState.
 	{"sandbox browser state import", "sandbox-browser load-state"},

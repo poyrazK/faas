@@ -115,6 +115,9 @@ func (v *workspaceVMM) guest(_ context.Context, req sandboxproto.Request, call *
 		_, _ = call.Data().Write([]byte(workspaceArchive))
 		sum := sha256.Sum256([]byte(workspaceArchive))
 		result := sandboxproto.ArchiveResult{Bytes: int64(len(workspaceArchive)), Entries: 4, SHA256: hex.EncodeToString(sum[:])}
+		if req.Path == "too-many-entries" {
+			result.Entries = api.SandboxArchiveEntriesMax + 1
+		}
 		if req.IncludeUnpackedBytes {
 			unpackedBytes := int64(1024)
 			result.UnpackedBytes = &unpackedBytes
@@ -286,6 +289,7 @@ func TestPersistRefusalsLeaveNoArchive(t *testing.T) {
 		{"quota refusal", &vmmdpb.RunSandboxPersistGrant{Refusal: limit}, true, "", api.CodeAgentLimit},
 		{"not recorded", granted(), false, "", api.CodeSandboxWorkspaceUnavailable},
 		{"guest refusal", granted(), true, "huge", api.CodeSandboxTooLarge},
+		{"receipt over the restore entry limit", granted(), true, "too-many-entries", api.CodeSandboxTooLarge},
 	} {
 		store := &memStorage{blob: map[string][]byte{}}
 		cli := newWorkspaceClient(t, &workspaceVMM{sandboxRunVMM: newSandboxRunVMM()}, store)
@@ -299,7 +303,7 @@ func TestPersistRefusalsLeaveNoArchive(t *testing.T) {
 		if keys := store.keys(); len(keys) != 0 {
 			t.Errorf("%s: archive left behind: %v", tc.name, keys)
 		}
-		if tc.path == "huge" {
+		if tc.code == api.CodeSandboxTooLarge {
 			if d := <-done; !d.GetFailed() {
 				t.Errorf("%s: agentd was not told the reservation failed: %+v", tc.name, d)
 			}

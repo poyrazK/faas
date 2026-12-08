@@ -666,6 +666,11 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-browser live` | `gregale sandbox browser watch` |
 | `gregale sandbox-browser load-state` | `gregale sandbox browser state import` |
 | `gregale sandbox-browser save-state` | `gregale sandbox browser state export` |
+| `gregale sandbox-jobs artifact` | `gregale sandbox job artifact get` |
+| `gregale sandbox-jobs debug` | `gregale sandbox job debug open` |
+| `gregale sandbox-jobs patch` | `gregale sandbox job patch export` |
+| `gregale sandbox-jobs rerun` | `gregale sandbox job retry` |
+| `gregale sandbox-sessions checkout` | `gregale sandbox session repo import` |
 | `gregale sandbox-templates build` | `gregale sandbox template publish` |
 | `gregale secrets audit` | `gregale env audit` |
 | `gregale secrets check` | `gregale env check` |

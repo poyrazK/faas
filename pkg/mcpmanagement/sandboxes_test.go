@@ -488,3 +488,17 @@ func TestSandboxArtifactInspectionUsesTransferBudget(t *testing.T) {
 		}
 	}
 }
+
+func TestSandboxJobToolsCoverSnapshotAdmission(t *testing.T) {
+	for name, work := range map[string]time.Duration{
+		"gregale_start_sandbox_job":      0,
+		"gregale_check_sandbox_job":      0,
+		"gregale_rerun_sandbox_job":      0,
+		openSandboxJobDebugTool:          sandboxMaxWait*time.Second + api.SandboxCheckoutTimeout,
+		rerunSandboxJobFromWorkspaceTool: api.SandboxWorkspaceCaptureTimeout,
+	} {
+		if got, want := managementToolTimeout(name, api.DefaultClientTimeout), api.SandboxJobSnapshotAdmissionTimeout+work; got <= want {
+			t.Errorf("%s uses %s, want more than %s for admission and other work", name, got, want)
+		}
+	}
+}
