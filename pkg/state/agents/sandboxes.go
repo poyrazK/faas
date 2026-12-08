@@ -118,6 +118,9 @@ type Sandbox struct {
 	// Dialogs is the browser session's dialog policy (ADR-20261206152828
 	// §2); "" is auto.
 	Dialogs string
+	// Credentials are the session's brokered credentials as GET shows
+	// them, never a value (ADR-20261208174206 §1).
+	Credentials []api.SandboxCredentialView
 }
 
 // SandboxAdmission is a session to admit. QueuedMax is the plan's
@@ -149,17 +152,23 @@ type SandboxAdmission struct {
 	CaptureBodies bool
 	// Dialogs is a browser session's dialog policy (ADR-20261206152828
 	// §2); "" is auto.
-	Dialogs        string
-	AccountID      string
-	TenantID       string
-	Kind           string
-	Preset         string
-	RAMMB          int
-	NetworkMode    string
-	IdleTimeoutSec int
-	ExpiresAt      time.Time
-	Labels         map[string]string
-	QueuedMax      int
+	Dialogs string
+	// CredentialsSealed, CredentialsSet and Credentials are the session's
+	// brokered credentials (ADR-20261208174206 §6): sealed by apid to the
+	// fleet recipient bound to the set, and the display fields.
+	CredentialsSealed []byte
+	CredentialsSet    string
+	Credentials       []api.SandboxCredentialView
+	AccountID         string
+	TenantID          string
+	Kind              string
+	Preset            string
+	RAMMB             int
+	NetworkMode       string
+	IdleTimeoutSec    int
+	ExpiresAt         time.Time
+	Labels            map[string]string
+	QueuedMax         int
 	// WorkspaceSnapshotID starts the session from a persisted workspace,
 	// which must be the account's and ready.
 	WorkspaceSnapshotID string
@@ -332,6 +341,13 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		EgressAllow: optRules(a.EgressAllow), EgressDeny: optRules(a.EgressDeny), Vcpu: optInt16(a.VCPU), VolumeGb: optInt(a.VolumeGB), DesktopResolution: optText(a.DesktopResolution),
 		EgressProxyID: optText(a.EgressProxyID), MaxActions: optInt(a.MaxActions), Locale: optText(a.Locale.Locale),
 		Timezone: optText(a.Locale.Timezone), BrowserCaptureBodies: a.CaptureBodies, RequiresAppRead: requiresAppRead, BrowserDialogs: optText(a.Dialogs)}
+	if len(a.CredentialsSealed) > 0 {
+		views, err := json.Marshal(a.Credentials)
+		if err != nil {
+			return "", fmt.Errorf("encode sandbox credentials: %w", err)
+		}
+		params.CredentialsSealed, params.CredentialsSet, params.Credentials = a.CredentialsSealed, optText(a.CredentialsSet), views
+	}
 	if requiresAppRead && a.ImageJobID != "" {
 		key, err := s.q.LockReadySandboxRegistryImage(ctx, tx, sqlc.LockReadySandboxRegistryImageParams{
 			JobID: a.ImageJobID, AccountID: a.AccountID, ImageRef: a.ImageRef,
@@ -620,6 +636,11 @@ func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
 		CaptureBodies: row.BrowserCaptureBodies, Dialogs: row.BrowserDialogs}
 	if err := json.Unmarshal(row.Labels, &sb.Labels); err != nil {
 		return Sandbox{}, fmt.Errorf("decode sandbox labels: %w", err)
+	}
+	if len(row.Credentials) > 0 && string(row.Credentials) != "[]" {
+		if err := json.Unmarshal(row.Credentials, &sb.Credentials); err != nil {
+			return Sandbox{}, fmt.Errorf("decode sandbox credentials: %w", err)
+		}
 	}
 	return sb, nil
 }

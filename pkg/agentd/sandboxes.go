@@ -171,6 +171,10 @@ const (
 	// deleted, or its node could not send it through one
 	// (ADR-20261202083459 §1).
 	sandboxOutcomeEgressProxy = "egress_proxy_unavailable"
+	// sandboxOutcomeCredentialBroker: the session's node or guest could not
+	// broker its credentials (ADR-20261208174206 §6); it never runs with a
+	// value inside.
+	sandboxOutcomeCredentialBroker = api.CodeSandboxCredentialBrokerUnsupported
 	// sandboxOutcomeTaskDone and sandboxOutcomeTaskFailed end a sandbox
 	// task (ADR-20261116182615 §3): its command ran, or could not, or never
 	// reported within its timeout.
@@ -464,6 +468,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		EgressAllow: claim.EgressAllow, EgressDeny: claim.EgressDeny, WebDomainLog: claim.Network == api.SandboxNetworkWeb,
 		Persistent: persistent, Base: sandboxBase(claim),
 		EgressProxyId: claim.EgressProxyID, EgressProxySealed: claim.EgressProxySealed,
+		CredentialsSealed: claim.CredentialsSealed, CredentialsSet: claim.CredentialsSet,
 		Locale: sandboxLocaleToProto(claim), Device: sandboxDeviceToProto(claim),
 		BrowserCaptureBodies: claim.Browser && claim.CaptureBodies,
 		BrowserDialogs:       sandboxDialogs(claim),
@@ -609,6 +614,8 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 			return
 		}
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeVMLost, "the session's VM ended unexpectedly"})
+	case credentialBrokerRefused(recvErr):
+		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeCredentialBroker, "the node could not broker the session's credentials"})
 	case egressProxyRefused(recvErr):
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeEgressProxy, "the node could not send the session through its egress proxy"})
 	case code == codes.DataLoss:
@@ -618,6 +625,14 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 	default:
 		s.requeue(ctx, claim, recvErr)
 	}
+}
+
+// credentialBrokerRefused reports a boot that vmmd refused because the node
+// or the guest could not broker the session's credentials
+// (ADR-20261208174206 §6).
+func credentialBrokerRefused(err error) bool {
+	p, ok := grpcerr.FromStatus(err)
+	return ok && p != nil && p.Code == api.CodeSandboxCredentialBrokerUnsupported
 }
 
 // egressProxyRefused reports a boot that vmmd refused because the node
@@ -677,6 +692,15 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 			// the proxy boots without saying so (fails closed).
 			if ss.claim.EgressProxyID != "" && !ev.GetBooted().GetEgressProxy() {
 				if ss.decide(agentstore.SandboxFailed, sandboxOutcomeEgressProxy, "the node could not send the session through its egress proxy") {
+					_ = send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Close{Close: &scheddpb.SandboxRunClose{}}})
+				}
+				continue
+			}
+			// A session with credentials never runs without its broker: an
+			// older schedd or vmmd that dropped them boots without saying so
+			// (fails closed, ADR-20261208174206 §6).
+			if len(ss.claim.CredentialsSealed) > 0 && !ev.GetBooted().GetCredentialBroker() {
+				if ss.decide(agentstore.SandboxFailed, sandboxOutcomeCredentialBroker, "the node could not broker the session's credentials") {
 					_ = send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Close{Close: &scheddpb.SandboxRunClose{}}})
 				}
 				continue

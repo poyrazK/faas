@@ -88,6 +88,16 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 			}
 			return secretbox.SealBytes(outboundCredentialRecipient(), namespace, plain, agentproxy.UpstreamURLMaxBytes)
 		},
+		// ADR-20261208174206 rollout: brokered credentials are on once
+		// agentproxyd, vmmd, schedd and agentd carry them.
+		Credentials: strings.TrimSpace(getenv("FAAS_SANDBOX_CREDENTIALS")) == "1",
+		// Sealed to the fleet recipient, which every vmmd opens.
+		SealCredentials: func(namespace string, plain []byte) ([]byte, error) {
+			if outboundCredentialRecipient == nil {
+				return nil, errors.New("apid: FAAS_FLEET_AGE_RECIPIENT_PATH unset")
+			}
+			return secretbox.SealBytes(outboundCredentialRecipient(), namespace, plain, sandboxes.SandboxCredentialsPlainMax)
+		},
 		Audit: func(ctx context.Context, action, accountID string, fields map[string]any) {
 			s.audit.Emit(ctx, action, &accountID, fields)
 		},

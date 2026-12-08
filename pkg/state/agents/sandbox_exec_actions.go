@@ -23,6 +23,8 @@ type ExecOpen struct {
 	Network   string
 	RAMMB     int
 	LifetimeS int
+	// Credentials are brokered secret group values (ADR-20261208174206 §8).
+	Credentials []api.SandboxCredential
 }
 
 // CreateExecSession admits a gregale_sandbox session for a tool call with

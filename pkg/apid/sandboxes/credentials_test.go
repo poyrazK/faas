@@ -1,0 +1,203 @@
+// adr: 20261208174206 §1–§2, §4–§7 — a create with credentials needs the
+// switch and a web or registries network; each credential gets a fresh
+// placeholder, the response and the store never hold a value, the sealed
+// blob carries the values and a CA constrained to the credential hosts,
+// group sources are sealed by secretd's sealer, and credential hosts join
+// the session's allow list without widening the account's.
+package sandboxes_test
+
+import (
+	"context"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
+	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+)
+
+// openTestBlob undoes the test sealer: namespace|plain.
+func openTestBlob(t *testing.T, blob []byte) (string, api.SandboxCredentialsSealed) {
+	t.Helper()
+	ns, plain, ok := strings.Cut(string(blob), "|")
+	if !ok {
+		t.Fatalf("blob %q", blob)
+	}
+	var out api.SandboxCredentialsSealed
+	if err := json.Unmarshal([]byte(plain), &out); err != nil {
+		t.Fatal(err)
+	}
+	return ns, out
+}
+
+func credentialFixture(t *testing.T) *fixture {
+	t.Helper()
+	f := newFixture(t)
+	f.h.WebNetwork, f.h.EgressPolicy, f.h.Credentials = true, true, true
+	f.h.SealCredentials = func(namespace string, plain []byte) ([]byte, error) {
+		return append([]byte(namespace+"|"), plain...), nil
+	}
+	return f
+}
+
+func TestCreateWithInlineCredentials(t *testing.T) {
+	f := credentialFixture(t)
+	body := `{"preset":"codex","network":{"mode":"web"},"credentials":[
+	  {"env":"GITHUB_TOKEN","hosts":["github.com","api.github.com"],"value":"ghp_secret123"},
+	  {"env":"SVC_KEY","hosts":["*.svc.example.net"],"value":"svc-secret","headers":["X-Api-Key"],"query":["key"]}]}`
+	var sb api.Sandbox
+	raw := &json.RawMessage{}
+	if code := f.call(t, f.h.Create, pro(), http.MethodPost, "/v1/sandboxes", body, "", raw); code != http.StatusCreated {
+		t.Fatalf("create = %d %s", code, *raw)
+	}
+	if strings.Contains(string(*raw), "ghp_secret123") || strings.Contains(string(*raw), "svc-secret") {
+		t.Fatalf("the response carried a value: %s", *raw)
+	}
+	if err := json.Unmarshal(*raw, &sb); err != nil {
+		t.Fatal(err)
+	}
+	if len(sb.Credentials) != 2 || sb.Credentials[0].Env != "GITHUB_TOKEN" || sb.Credentials[0].Source != api.SandboxCredentialSourceInline ||
+		!api.ValidSandboxCredentialPlaceholder(sb.Credentials[0].Placeholder) || sb.Credentials[0].Placeholder == sb.Credentials[1].Placeholder {
+		t.Fatalf("credentials = %+v", sb.Credentials)
+	}
+	a := f.store.admitted
+	if a.CredentialsSet == "" || len(a.CredentialsSealed) == 0 {
+		t.Fatalf("admission = %+v", a)
+	}
+	ns, sealed := openTestBlob(t, a.CredentialsSealed)
+	if ns != api.SandboxCredentialsNamespace(a.CredentialsSet) {
+		t.Fatalf("namespace = %q", ns)
+	}
+	if len(sealed.Credentials) != 2 || sealed.Credentials[0].Value != "ghp_secret123" ||
+		sealed.Credentials[0].Placeholder != sb.Credentials[0].Placeholder || sealed.Credentials[1].Headers[0] != "X-Api-Key" {
+		t.Fatalf("sealed = %+v", sealed.Credentials)
+	}
+	block, _ := pem.Decode([]byte(sealed.CACertPEM))
+	ca, err := x509.ParseCertificate(block.Bytes)
+	if err != nil || !ca.IsCA || !slices.Equal(ca.PermittedDNSDomains, []string{"api.github.com", "github.com", "svc.example.net"}) {
+		t.Fatalf("CA = %v %v", ca.PermittedDNSDomains, err)
+	}
+	if !strings.Contains(sealed.CAKeyPEM, "PRIVATE KEY") {
+		t.Fatal("the CA key is not sealed with the values")
+	}
+}
+
+func TestCreateCredentialsRefusals(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body string
+		off  bool
+	}{
+		"switch off":            {off: true, body: `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"T","hosts":["a.example.com"],"value":"v"}]}`},
+		"no network":            {body: `{"preset":"codex","network":{"mode":"none"},"credentials":[{"env":"T","hosts":["a.example.com"],"value":"v"}]}`},
+		"header injection":      {body: `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"T","hosts":["a.example.com"],"value":"v\r\nX: 1"}]}`},
+		"no hosts":              {body: `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"T","hosts":[],"value":"v"}]}`},
+		"an address host":       {body: `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"T","hosts":["10.0.0.1"],"value":"v"}]}`},
+		"both sources":          {body: `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"T","hosts":["a.example.com"],"value":"v","secret":{"group":"g","key":"K"}}]}`},
+		"platform variable":     {body: `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"NODE_EXTRA_CA_CERTS","hosts":["a.example.com"],"value":"v"}]}`},
+		"repeated variable":     {body: `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"T","hosts":["a.example.com"],"value":"v"},{"env":"T","hosts":["b.example.com"],"value":"w"}]}`},
+		"group without secretd": {body: `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"T","hosts":["a.example.com"],"secret":{"group":"ci","key":"T"}}]}`},
+	} {
+		f := credentialFixture(t)
+		f.h.Credentials = !tc.off
+		if code := f.call(t, f.h.Create, pro(), http.MethodPost, "/v1/sandboxes", tc.body, "", nil); code < 400 {
+			t.Errorf("%s: create = %d", name, code)
+		}
+		if len(f.store.sessions) != 0 {
+			t.Errorf("%s: a session was admitted", name)
+		}
+	}
+}
+
+func TestCreateWithGroupCredential(t *testing.T) {
+	f := credentialFixture(t)
+	var gotGroup, gotKey, gotNS string
+	f.h.SealGroupCredential = func(_ context.Context, _ state.Account, group, key, namespace, by string) ([]byte, *api.Problem) {
+		gotGroup, gotKey, gotNS = group, key, namespace
+		if by == "" {
+			t.Error("no creator for secretd's record")
+		}
+		return []byte("sealed-by-secretd"), nil
+	}
+	var sb api.Sandbox
+	if code := f.call(t, f.h.Create, pro(), http.MethodPost, "/v1/sandboxes",
+		`{"preset":"codex","network":{"mode":"registries"},"credentials":[{"env":"GITHUB_TOKEN","hosts":["github.com"],"secret":{"group":"ci","key":"GITHUB_TOKEN"}}]}`,
+		"", &sb); code != http.StatusCreated {
+		t.Fatalf("create = %d", code)
+	}
+	if sb.Credentials[0].Source != "ci/GITHUB_TOKEN" || gotGroup != "ci" || gotKey != "GITHUB_TOKEN" ||
+		gotNS != api.SandboxCredentialsNamespace(f.store.admitted.CredentialsSet) {
+		t.Fatalf("source %q, sealer got %q %q %q", sb.Credentials[0].Source, gotGroup, gotKey, gotNS)
+	}
+	_, sealed := openTestBlob(t, f.store.admitted.CredentialsSealed)
+	if sealed.Credentials[0].Value != "" || string(sealed.Credentials[0].ValueSealed) != "sealed-by-secretd" {
+		t.Fatalf("sealed = %+v", sealed.Credentials[0])
+	}
+	f.h.SealGroupCredential = func(context.Context, state.Account, string, string, string, string) ([]byte, *api.Problem) {
+		return nil, api.NewProblem(http.StatusNotFound, "secret_group_value_not_found", "Secret group value not found", "no such value")
+	}
+	if code := f.call(t, f.h.Create, pro(), http.MethodPost, "/v1/sandboxes",
+		`{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"T","hosts":["github.com"],"secret":{"group":"ci","key":"NOPE"}}]}`,
+		"", nil); code != http.StatusNotFound {
+		t.Fatalf("a missing group value = %d", code)
+	}
+}
+
+func TestCredentialHostsJoinTheAllowListWithoutWideningIt(t *testing.T) {
+	f := credentialFixture(t)
+	f.store.egress = agentstore.SandboxEgressPolicy{Allow: []string{"example.com"}, Deny: []string{"admin.example.com"}}
+	var sb api.Sandbox
+	if code := f.call(t, f.h.Create, pro(), http.MethodPost, "/v1/sandboxes",
+		`{"preset":"codex","network":{"mode":"web","allow":["docs.example.com"]},"credentials":[{"env":"T","hosts":["api.example.com","*.svc.example.com"],"value":"v"}]}`,
+		"", &sb); code != http.StatusCreated {
+		t.Fatalf("create = %d", code)
+	}
+	if want := []string{"api.example.com", "docs.example.com", "svc.example.com"}; !slices.Equal(sb.Network.Allow, want) {
+		t.Fatalf("allow = %v, want %v", sb.Network.Allow, want)
+	}
+	for name, body := range map[string]string{
+		"outside the account's allow": `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"T","hosts":["api.github.com"],"value":"v"}]}`,
+		"denied host":                 `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"T","hosts":["admin.example.com"],"value":"v"}]}`,
+	} {
+		if code := f.call(t, f.h.Create, pro(), http.MethodPost, "/v1/sandboxes", body, "", nil); code < 400 {
+			t.Errorf("%s: create = %d", name, code)
+		}
+	}
+}
+
+var _ sandboxes.GroupCredentialSealer = nil
+
+// adr: 20261208174206 §8 — gregale_sandbox's credentials are secret group
+// values whose hosts an explicit account allow rule covers, and they imply
+// network web.
+func TestExecSessionCredentialsNeedAnAllowRule(t *testing.T) {
+	f := credentialFixture(t)
+	f.h.SealGroupCredential = func(context.Context, state.Account, string, string, string, string) ([]byte, *api.Problem) {
+		return []byte("sealed-by-secretd"), nil
+	}
+	call := agentstore.SandboxTaskCall{EndpointID: "ep-1", ThreadID: "t-1", ToolCallID: "call_1", IssuedAt: f.now}
+	group := api.SandboxCredential{Env: "T", Hosts: []string{"api.example.com"}, Secret: &api.SandboxCredentialSecret{Group: "ai", Key: "K"}}
+	inline := api.SandboxCredential{Env: "T", Hosts: []string{"api.example.com"}, Value: "v"}
+	ctx := context.Background()
+	if _, _, p := f.h.AdmitExecSession(ctx, pro(), agentstore.ExecOpen{Credentials: []api.SandboxCredential{group}}, call); p == nil {
+		t.Fatal("an account without allow rules let an agent choose a credential host")
+	}
+	f.store.egress = agentstore.SandboxEgressPolicy{Allow: []string{"example.com"}}
+	if _, _, p := f.h.AdmitExecSession(ctx, pro(), agentstore.ExecOpen{Credentials: []api.SandboxCredential{inline}}, call); p == nil {
+		t.Fatal("an agent gave a value inline")
+	}
+	if len(f.store.sessions) != 0 {
+		t.Fatalf("a refused open created %d sessions", len(f.store.sessions))
+	}
+	if _, _, p := f.h.AdmitExecSession(ctx, pro(), agentstore.ExecOpen{Credentials: []api.SandboxCredential{group}}, call); p != nil {
+		t.Fatalf("open = %+v", p)
+	}
+	if a := f.store.admitted; a.NetworkMode != api.SandboxNetworkWeb || len(a.Credentials) != 1 || a.Credentials[0].Source != "ai/K" {
+		t.Fatalf("admitted network %q, credentials %+v", a.NetworkMode, a.Credentials)
+	}
+}

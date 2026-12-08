@@ -534,6 +534,9 @@ type SandboxSession struct {
 	UserAgent                   pgtype.Text
 	BrowserCaptureBodies        bool
 	BrowserDialogs              pgtype.Text
+	CredentialsSealed           []byte
+	CredentialsSet              pgtype.UUID
+	Credentials                 []byte
 }
 
 type SandboxSessionCapture struct {

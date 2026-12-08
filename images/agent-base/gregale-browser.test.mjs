@@ -1332,3 +1332,16 @@ test('the capture remembers visited origins and leaves the storage state tab out
     server.close();
   }
 });
+
+// ADR-20261208174206 §5: the browser trusts the session's broker CA by its
+// key hash when egress_trust wrote one, and adds nothing otherwise.
+test('egressTrustArgs trusts the broker CA only when its hash is there', async () => {
+  const { egressTrustArgs } = await import('./gregale-browser.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'egress-'));
+  const hash = 'n4bQgYhMfWWaL+qgxVrQFaO/TxsrC4Is0V1sFbDwCgg=';
+  writeFileSync(join(dir, 'ok.spki'), hash + '\n');
+  writeFileSync(join(dir, 'bad.spki'), 'x --evil-flag\n');
+  assert.deepEqual(egressTrustArgs(join(dir, 'ok.spki')), [`--ignore-certificate-errors-spki-list=${hash}`]);
+  assert.deepEqual(egressTrustArgs(join(dir, 'bad.spki')), []);
+  assert.deepEqual(egressTrustArgs(join(dir, 'missing.spki')), []);
+});

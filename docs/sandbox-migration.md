@@ -226,3 +226,30 @@ A session created with `"browser": true` runs Chromium. Besides its DevTools por
 | `none` | Nothing |
 | `registries` (default) | npm, PyPI, crates.io, the Go module proxy, GitHub, and the Alpine, Debian and Ubuntu mirrors, over HTTPS only |
 | `web` | Not available yet |
+
+## Keep API keys out of the sandbox
+
+A brokered credential reaches the session only as a placeholder. Gregale's egress proxy swaps the placeholder for the real value on requests to the hosts you name, so code in the sandbox can use the key but never read it.
+
+```sh
+# A value from a secret group.
+gregale sandbox session create --network web \
+  --credential GITHUB_TOKEN=ci/GITHUB_TOKEN@github.com,api.github.com
+
+# A value from your local environment. It never goes in argv.
+OPENAI_API_KEY=sk-... gregale sandbox session create --credential-value OPENAI_API_KEY@api.openai.com
+```
+
+The API takes `credentials` on `POST /v1/sandboxes`:
+
+```json
+{"preset": "codex", "network": {"mode": "web"},
+ "credentials": [{"env": "OPENAI_API_KEY", "hosts": ["api.openai.com"], "value": "sk-..."}]}
+```
+
+- **What the guest sees.** `$OPENAI_API_KEY` holds `gregale_ph_…`. SDKs and CLIs read it as usual.
+- **Where the swap happens.** The proxy swaps the placeholder in the `Authorization` header, including inside the base64 of a `Basic` value. That covers git over HTTPS with `x-access-token:$GITHUB_TOKEN`. It also swaps in the headers you list in `headers` and the query parameters you list in `query`. A placeholder anywhere else, or one sent to another host, goes out unchanged and is worthless there.
+- **Hosts.** `api.example.com` matches that name only. `*.example.com` matches every name below `example.com`. With an egress allow list, credential hosts are added to it. They must fall under the account's allow rules, and a deny rule that covers one refuses the session.
+- **TLS.** For credential hosts only, the proxy terminates TLS with a certificate from the session's own CA. That CA is limited to those hosts, and the session trusts it: system bundles, `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, and Chromium in browser and desktop sessions. Clients that pin certificates, and Java's default trust store, cannot reach a credential host.
+- **Limits.** Response headers that echo a value are scrubbed back to the placeholder, but response bodies are not. Broker a value only to hosts you trust with it. A template's start command on a cold boot runs before the placeholders are set.
+- **Plain HTTP.** The proxy never sends a credential over plain HTTP.

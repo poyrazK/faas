@@ -1529,6 +1529,10 @@ message SandboxRunStart {
   // ADR-20261206152828 §2: how the browser answers its pages' JavaScript
   // dialogs: accept, dismiss or leave; empty is auto.
   string browser_dialogs = 35;
+  // credentials_sealed and credentials_set are the session's brokered
+  // credentials (ADR-20261208174206 §6), relayed to vmmd as they are.
+  bytes credentials_sealed = 45;
+  string credentials_set = 46;
 }
 
 // SandboxRunTask is a sandbox task, as vmmd's RunSandboxTask.
@@ -2017,6 +2021,10 @@ message AgentRunBooted {
   // (ADR-20261202083459 §1); agentd closes a session with a proxy that
   // boots without it.
   bool egress_proxy = 7;
+  // credential_broker relays vmmd's RunSandboxBooted.credential_broker
+  // (ADR-20261208174206 §6); agentd closes a session with credentials that
+  // boots without it.
+  bool credential_broker = 12;
 }
 
 message AgentRunOutput {

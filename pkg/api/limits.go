@@ -12948,6 +12948,17 @@ var (
 	// log keeps (ADR-20261117091026 §4); its granted ones are bounded by
 	// SandboxWebDistinctDomains.
 	SandboxEgressRefusedLogMax = 1000
+	// SandboxCredentialsMax bounds a session's brokered credentials
+	// (ADR-20261208174206 §1); SandboxCredentialHostsMax each one's hosts,
+	// SandboxCredentialValueMaxBytes its value, and SandboxCredentialFieldsMax
+	// its header and its query names.
+	SandboxCredentialsMax          = 20
+	SandboxCredentialHostsMax      = 10
+	SandboxCredentialValueMaxBytes = 4096
+	SandboxCredentialFieldsMax     = 8
+	// SandboxCredentialCAValidityDays is how long a session's broker CA is
+	// valid (ADR-20261208174206 §5).
+	SandboxCredentialCAValidityDays = 400
 	// SandboxEgressProxiesMax bounds the customer egress proxies an account
 	// registers (ADR-20261202083459 §1). Free registers none.
 	SandboxEgressProxiesMax = [4]int{0, 2, 5, 20}

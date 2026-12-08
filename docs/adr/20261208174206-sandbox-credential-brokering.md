@@ -101,10 +101,10 @@ A guest-init from before this ADR refuses the unknown operation. vmmd then destr
 
 ### 6. Sealing and transport
 
-- apid seals one blob per session to the fleet recipient (`secretbox`, as for egress proxies). It is bound to the namespace `sandbox-credentials/<origin session id>` and holds the CA key and, for each credential, its placeholder, value, hosts, headers and query names.
-- A **fork** copies the blob, the CA certificate, the placeholders and the origin id. A fork's guest already trusts the CA and holds the placeholders, because it restores the source's memory.
+- apid seals one blob per session to the fleet recipient (`secretbox`, as for egress proxies). It is bound to the namespace `sandbox-credentials/<credential set id>`, a UUID apid draws for the session at admission, and holds the CA key and, for each credential, its placeholder, value, hosts, headers and query names.
+- A **fork** copies the blob, the display fields and the credential set id. A fork's guest already trusts the CA and holds the placeholders, because it restores the source's memory.
 - Like the egress proxy fields, the blob, the origin id and the CA certificate travel:
-  - on the session row (`sandbox_sessions.credentials_sealed`, `credentials_origin`, `credentials_ca_pem`, and `credentials` jsonb for the display fields);
+  - on the session row (`sandbox_sessions.credentials_sealed`, `credentials_set`, and `credentials` jsonb for the display fields; the CA certificate is inside the blob);
   - then on the claim, agentd's start frame, schedd's `SandboxRunStart`, vmmd's `RunSandboxStart`;
   - then in vmmd's agentproxy registration.
 - vmmd opens the blob with the fleet identity and checks the namespace. It sends the CA key and the credentials in the registration (`PUT /v1/registrations/{addr}`), inside the agent tunnel. The body limit grows to 128 KiB.
@@ -128,11 +128,11 @@ The first release (owner) carries credentials everywhere a session is made:
 
 - **API:** `POST /v1/sandboxes`, and `POST /v1/sandboxes:batch_create` with the same body.
 - **CLI:**
-  - `gregale sandbox session create --credential ENV=group/key@host[,host]` and `--credential-value ENV@host[,host]`, which reads the value from stdin or a prompt, never argv;
+  - `gregale sandbox session create --credential ENV=group/key@host[,host]` and `--credential-value ENV@host[,host]`, which reads the value of the local environment variable ENV (as `docker run -e ENV` does), never argv;
   - `gregale sandbox session get` shows the credentials.
 - **SDKs:** the TypeScript and Python E2B shims (`credentials`) and the Agents SDK.
 - **MCP:** `gregale_create_sandbox` takes group-sourced credentials only. An MCP client must not pass a raw key through a model's context.
-- **`gregale_sandbox`** (stateless agents) takes group-sourced credentials only, for the same reason.
+- **`gregale_sandbox`** (stateless agents) takes group-sourced credentials only, for the same reason. The model also picks the hosts there, and no person approves the call. So each host must fall under an explicit allow rule of the account's egress policy. An account with no allow rules refuses an agent's credentials. Otherwise a prompt-injected agent could send a group value to a host of its own choosing.
 - **Browser and desktop sessions:** the same `credentials`, trusted by Chromium (§5).
 - **Jobs** (ADR-20261206154100, PR #8561): a job's secret bindings gain `broker: {hosts, headers?, query?}`. A brokered binding becomes a credential of the job's session in place of an environment value. This lands after #8561 merges.
 

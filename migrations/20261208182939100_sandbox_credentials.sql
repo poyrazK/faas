@@ -1,0 +1,28 @@
+-- filename: 20261208182939100_sandbox_credentials.sql
+-- migration-compat: expand
+
+-- +goose Up
+-- New nullable columns on sandbox_sessions: a brief lock.
+SET LOCAL lock_timeout = '5s';
+-- ADR-20261208174206 §6: a session's brokered credentials. apid is the only
+-- writer. credentials_sealed holds the values and the session's broker CA,
+-- sealed to the fleet recipient and bound to credentials_set, a UUID apid
+-- draws at admission that a fork keeps; only vmmd opens it. credentials
+-- holds what GET shows: each credential's variable, hosts, header and query
+-- names, placeholder and source, never a value.
+ALTER TABLE sandbox_sessions ADD COLUMN IF NOT EXISTS credentials_sealed bytea
+    CHECK (credentials_sealed IS NULL OR octet_length(credentials_sealed) BETWEEN 1 AND 262144);
+ALTER TABLE sandbox_sessions ADD COLUMN IF NOT EXISTS credentials_set uuid;
+ALTER TABLE sandbox_sessions ADD COLUMN IF NOT EXISTS credentials jsonb
+    CHECK (credentials IS NULL OR jsonb_typeof(credentials) = 'array');
+COMMENT ON COLUMN sandbox_sessions.credentials_sealed IS
+    'ADR-20261208174206 the brokered credentials and broker CA, sealed to the fleet recipient bound to credentials_set; only vmmd opens it.';
+COMMENT ON COLUMN sandbox_sessions.credentials_set IS
+    'ADR-20261208174206 the credential set id the sealed credentials are bound to; a fork keeps its source''s.';
+COMMENT ON COLUMN sandbox_sessions.credentials IS
+    'ADR-20261208174206 the brokered credentials as GET shows them: variable, hosts, header and query names, placeholder, source; never a value.';
+
+-- +goose Down
+ALTER TABLE sandbox_sessions DROP COLUMN IF EXISTS credentials;
+ALTER TABLE sandbox_sessions DROP COLUMN IF EXISTS credentials_set;
+ALTER TABLE sandbox_sessions DROP COLUMN IF EXISTS credentials_sealed;

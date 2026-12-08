@@ -2189,7 +2189,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(locale, '')::text AS locale, coalesce(timezone, '')::text AS timezone, geo_latitude, geo_longitude, geo_accuracy_m,
   coalesce(device, '')::text AS device, viewport_width, viewport_height, viewport_scale, viewport_mobile,
   coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies, coalesce(browser_dialogs, '')::text AS browser_dialogs,
-  requires_app_read,
+  requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
@@ -2253,6 +2253,7 @@ type GetSandboxSessionRow struct {
 	BrowserCaptureBodies bool
 	BrowserDialogs       string
 	RequiresAppRead      bool
+	Credentials          []byte
 	StoredBytes          int64
 }
 
@@ -2308,6 +2309,7 @@ func (q *Queries) GetSandboxSession(ctx context.Context, db DBTX, arg GetSandbox
 		&i.BrowserCaptureBodies,
 		&i.BrowserDialogs,
 		&i.RequiresAppRead,
+		&i.Credentials,
 		&i.StoredBytes,
 	)
 	return i, err
@@ -2347,6 +2349,8 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
   (cap.uploaded_at IS NOT NULL)::boolean AS capture_uploaded,
   coalesce(sb.egress_proxy_id::text, '')::text AS egress_proxy_id,
   coalesce(ep.sealed_url, ''::bytea)::bytea AS egress_proxy_sealed,
+  coalesce(sb.credentials_sealed, ''::bytea)::bytea AS credentials_sealed,
+  coalesce(sb.credentials_set::text, '')::text AS credentials_set,
   coalesce(sb.locale, '')::text AS locale, coalesce(sb.timezone, '')::text AS timezone, sb.geo_latitude, sb.geo_longitude, sb.geo_accuracy_m,
   coalesce(sb.device, '')::text AS device, sb.viewport_width, sb.viewport_height, sb.viewport_scale, sb.viewport_mobile,
   coalesce(sb.user_agent, '')::text AS user_agent, sb.browser_capture_bodies,
@@ -2412,6 +2416,8 @@ type GetSandboxSessionClaimRow struct {
 	CaptureUploaded          bool
 	EgressProxyID            string
 	EgressProxySealed        []byte
+	CredentialsSealed        []byte
+	CredentialsSet           string
 	Locale                   string
 	Timezone                 string
 	GeoLatitude              pgtype.Float8
@@ -2479,6 +2485,8 @@ func (q *Queries) GetSandboxSessionClaim(ctx context.Context, db DBTX, sessionID
 		&i.CaptureUploaded,
 		&i.EgressProxyID,
 		&i.EgressProxySealed,
+		&i.CredentialsSealed,
+		&i.CredentialsSet,
 		&i.Locale,
 		&i.Timezone,
 		&i.GeoLatitude,
@@ -3301,14 +3309,18 @@ const insertSandboxFork = `-- name: InsertSandboxFork :one
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,forked_from,fork_capture_id,egress_proxy_id,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
-  browser_capture_bodies,browser_dialogs,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key)
+  browser_capture_bodies,browser_dialogs,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
+  credentials_sealed,credentials_set,credentials)
 SELECT src.account_id, src.tenant_id, $1::text, src.preset, src.ram_mb, src.network_mode, src.idle_timeout_sec,
   $2::timestamptz, $3::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
   src.egress_allow, src.egress_deny, src.vcpu, src.volume_gb, src.id, NULLIF($4::text, '')::uuid,
   src.egress_proxy_id, src.max_actions, src.locale, src.timezone, src.geo_latitude, src.geo_longitude, src.geo_accuracy_m,
   src.device, src.viewport_width, src.viewport_height, src.viewport_scale, src.viewport_mobile, src.user_agent,
   src.browser_capture_bodies,src.browser_dialogs,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
-  src.pinned_template_ready_cmd,src.pinned_template_ready_timeout_s,src.pinned_registry_rootfs_key
+  src.pinned_template_ready_cmd,src.pinned_template_ready_timeout_s,src.pinned_registry_rootfs_key,
+  -- ADR-20261208174206 §6: the fork restores its source's memory, so it
+  -- trusts the same CA and holds the same placeholders.
+  src.credentials_sealed,src.credentials_set,src.credentials
  FROM sandbox_sessions src WHERE src.id=$5::text::uuid AND src.account_id=$6::text::uuid
 RETURNING id::text AS id
 `
@@ -3325,8 +3337,9 @@ type InsertSandboxForkParams struct {
 // A fork is a new session with its source's machine, network, image and
 // volume size, action cap (ADR-20261203195815 §4), locale, timezone and
 // location (ADR-20261204171327 §1), device (ADR-20261205144118 §1) and
-// body capture (ADR-20261206083500 §3) and dialog policy
-// (ADR-20261206152828 §2), queued until its capture is uploaded.
+// body capture (ADR-20261206083500 §3), dialog policy
+// (ADR-20261206152828 §2) and brokered credentials (ADR-20261208174206
+// §6), queued until its capture is uploaded.
 func (q *Queries) InsertSandboxFork(ctx context.Context, db DBTX, arg InsertSandboxForkParams) (string, error) {
 	row := db.QueryRow(ctx, insertSandboxFork,
 		arg.Kind,
@@ -3345,7 +3358,8 @@ const insertSandboxSession = `-- name: InsertSandboxSession :one
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,workspace_snapshot_id,
   image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,vcpu,volume_gb,desktop_resolution,egress_proxy_id,
   max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
-  browser_capture_bodies,browser_dialogs,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key)
+  browser_capture_bodies,browser_dialogs,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
+  credentials_sealed,credentials_set,credentials)
 VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $5::integer,$6::text,$7::integer,$8::timestamptz,
   $9::jsonb,$10::text::uuid,$11::text,$12::text::uuid,
@@ -3357,7 +3371,8 @@ VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $31::integer,$32::integer,$33::double precision,
   $34::boolean,$35::text,$36::boolean,$37::text,$38::boolean,
   $39::text,$40::text,
-  $41::text,$42::integer,$43::text)
+  $41::text,$42::integer,$43::text,
+  $44::bytea,$45::text::uuid,$46::jsonb)
 RETURNING id::text AS id
 `
 
@@ -3405,6 +3420,9 @@ type InsertSandboxSessionParams struct {
 	PinnedTemplateReadyCmd      pgtype.Text
 	PinnedTemplateReadyTimeoutS pgtype.Int4
 	PinnedRegistryRootfsKey     pgtype.Text
+	CredentialsSealed           []byte
+	CredentialsSet              pgtype.Text
+	Credentials                 []byte
 }
 
 func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertSandboxSessionParams) (string, error) {
@@ -3452,6 +3470,9 @@ func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertS
 		arg.PinnedTemplateReadyCmd,
 		arg.PinnedTemplateReadyTimeoutS,
 		arg.PinnedRegistryRootfsKey,
+		arg.CredentialsSealed,
+		arg.CredentialsSet,
+		arg.Credentials,
 	)
 	var id string
 	err := row.Scan(&id)
@@ -4588,7 +4609,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(locale, '')::text AS locale, coalesce(timezone, '')::text AS timezone, geo_latitude, geo_longitude, geo_accuracy_m,
   coalesce(device, '')::text AS device, viewport_width, viewport_height, viewport_scale, viewport_mobile,
   coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies, coalesce(browser_dialogs, '')::text AS browser_dialogs,
-  requires_app_read,
+  requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
@@ -4659,6 +4680,7 @@ type ListSandboxSessionsRow struct {
 	BrowserCaptureBodies bool
 	BrowserDialogs       string
 	RequiresAppRead      bool
+	Credentials          []byte
 	StoredBytes          int64
 }
 
@@ -4727,6 +4749,7 @@ func (q *Queries) ListSandboxSessions(ctx context.Context, db DBTX, arg ListSand
 			&i.BrowserCaptureBodies,
 			&i.BrowserDialogs,
 			&i.RequiresAppRead,
+			&i.Credentials,
 			&i.StoredBytes,
 		); err != nil {
 			return nil, err

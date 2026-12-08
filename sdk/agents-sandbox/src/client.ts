@@ -133,7 +133,30 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
   volumeGb?: number;
   /** A persistent session's vCPUs, within the plan. */
   vcpu?: number;
+  /**
+   * Brokered credentials (ADR-20261208174206): the session sees a
+   * placeholder in each env variable, and the egress gateway swaps the real
+   * value in only on HTTPS requests to the credential's hosts. Implies
+   * network 'web' unless network is 'registries'.
+   */
+  credentials?: GregaleSandboxCredential[];
 }
+
+/** One brokered credential (ADR-20261208174206 §1). */
+export type GregaleSandboxCredential = {
+  /** The guest variable that holds the placeholder. */
+  env: string;
+  /** Where the value may go: api.example.com, or *.example.com. */
+  hosts: string[];
+  /** A secret group value; give this or value. */
+  secret?: { group: string; key: string };
+  /** The value itself, sealed at once and never returned. */
+  value?: string;
+  /** Request headers the placeholder is swapped in besides Authorization. */
+  headers?: string[];
+  /** Query parameters the placeholder is swapped in. */
+  query?: string[];
+};
 
 /** A browser session's viewport (ADR-20261205144118 §1). */
 export type Viewport = {
@@ -390,6 +413,11 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
     if (network !== undefined && network !== 'web') throw new TypeError("egressProxy needs network 'web'");
     network = 'web';
   }
+  if (options.credentials?.length) {
+    // The gateway brokers only where it sees the traffic (ADR-20261208174206 §6).
+    if (network === 'none') throw new TypeError("credentials need network 'web' or 'registries'");
+    network ??= 'web';
+  }
   return {
     preset: options.preset ?? 'codex',
     ram_mb: options.ramMb,
@@ -415,6 +443,7 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
     user_agent: options.userAgent || undefined,
     capture_bodies: options.captureBodies || undefined,
     dialogs: options.dialogs || undefined,
+    credentials: options.credentials?.length ? options.credentials : undefined,
   };
 }
 

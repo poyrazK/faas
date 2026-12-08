@@ -69790,9 +69790,14 @@ CREATE TABLE public.sandbox_sessions (
     pinned_template_ready_cmd text,
     pinned_template_ready_timeout_s integer,
     pinned_registry_rootfs_key text,
+    credentials_sealed bytea,
+    credentials_set uuid,
+    credentials jsonb,
     CONSTRAINT sandbox_sessions_browser_dialogs_check CHECK (((browser_dialogs IS NULL) OR (browser_dialogs = ANY (ARRAY['accept'::text, 'dismiss'::text, 'leave'::text])))),
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_closed_check CHECK (((state = ANY (ARRAY['closed'::text, 'expired'::text, 'failed'::text])) = (closed_at IS NOT NULL))),
+    CONSTRAINT sandbox_sessions_credentials_check CHECK (((credentials IS NULL) OR (jsonb_typeof(credentials) = 'array'::text))),
+    CONSTRAINT sandbox_sessions_credentials_sealed_check CHECK (((credentials_sealed IS NULL) OR ((octet_length(credentials_sealed) >= 1) AND (octet_length(credentials_sealed) <= 262144)))),
     CONSTRAINT sandbox_sessions_desktop_resolution_check CHECK (((desktop_resolution IS NULL) OR (desktop_resolution ~ '^[1-9][0-9]{2,3}x[1-9][0-9]{2,3}$'::text))),
     CONSTRAINT sandbox_sessions_device_check CHECK (((device IS NULL) OR (device ~ '^[a-z0-9][a-z0-9-]{0,31}$'::text))),
     CONSTRAINT sandbox_sessions_durability_check CHECK (((durability IS NULL) OR (durability = ANY (ARRAY['node'::text, 'remote'::text])))),
@@ -69877,6 +69882,27 @@ COMMENT ON COLUMN public.sandbox_sessions.desktop_resolution IS 'ADR-20261124075
 --
 
 COMMENT ON COLUMN public.sandbox_sessions.egress_proxy_id IS 'ADR-20261202083459 the customer egress proxy a web session leaves through; a missing proxy fails the session.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.credentials_sealed; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.credentials_sealed IS 'ADR-20261208174206 the brokered credentials and broker CA, sealed to the fleet recipient bound to credentials_set; only vmmd opens it.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.credentials_set; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.credentials_set IS 'ADR-20261208174206 the credential set id the sealed credentials are bound to; a fork keeps its source''s.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.credentials; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.credentials IS 'ADR-20261208174206 the brokered credentials as GET shows them: variable, hosts, header and query names, placeholder, source; never a value.';
 
 
 --

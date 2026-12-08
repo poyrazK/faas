@@ -2675,6 +2675,10 @@ func toProblem(err error) *api.Problem {
 		return api.NewProblem(402, "financial_budget_held", "Compute budget held", "The workload cannot reserve its next compute execution window.")
 	}
 
+	if errors.Is(err, fcvm.ErrCredentialBrokerUnsupported) {
+		return api.NewProblem(409, api.CodeSandboxCredentialBrokerUnsupported,
+			"Credential broker unavailable", "the node could not broker the session's credentials")
+	}
 	if errors.Is(err, fcvm.ErrEgressProxyUnavailable) {
 		return api.NewProblem(409, api.CodeSandboxEgressProxyUnavailable,
 			"Egress proxy unavailable", "the node could not send the session through its egress proxy")

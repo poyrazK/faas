@@ -58,11 +58,18 @@ func (h *Handler) AdmitExecSession(ctx context.Context, acct state.Account, open
 	}
 	req := api.CreateSandboxRequest{Preset: open.Preset, Image: open.Image, Template: open.Template, RAMMB: open.RAMMB,
 		IdleTimeoutS: idle, LifetimeS: lifetime}
+	if open.Network == "" && len(open.Credentials) > 0 {
+		// The gateway brokers only traffic it sees (ADR-20261208174206 §6).
+		open.Network = api.SandboxNetworkWeb
+	}
 	if open.Network != "" {
 		req.Network = &api.SandboxNetwork{Mode: open.Network}
 	}
 	a, prob := h.admission(ctx, acct, createBody{CreateSandboxRequest: req})
 	if prob != nil {
+		return sb, false, prob
+	}
+	if prob := h.credentials(ctx, acct, open.Credentials, "agent:"+acct.ID, true, &a); prob != nil {
 		return sb, false, prob
 	}
 	// The session is driven by its actions, not over a preview.

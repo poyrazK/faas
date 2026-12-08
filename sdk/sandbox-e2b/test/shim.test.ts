@@ -274,6 +274,15 @@ test('Sandbox.create names an egress proxy on a web session', async () => {
   await assert.rejects(Sandbox.create('base', { ...opts, network: 'none', egressProxy: 'office' }), (err) => err instanceof InvalidArgumentError);
 });
 
+test('Sandbox.create brokers credentials on a web session', async () => {
+  // adr: 20261208174206 §1, §6
+  const { fake, opts } = setup();
+  const credentials = [{ env: 'OPENAI_API_KEY', hosts: ['api.openai.com'], secret: { group: 'ai', key: 'OPENAI' } }];
+  await Sandbox.create('base', { ...opts, credentials });
+  assert.deepEqual(fake.created, { preset: 'codex', network: { mode: 'web' }, credentials });
+  await assert.rejects(Sandbox.create('base', { ...opts, network: 'none', credentials }), (err) => err instanceof InvalidArgumentError);
+});
+
 test('Sandbox.create caps the session\'s actions', async () => {
   // adr: 20261203195815 §4
   const { fake, opts } = setup();

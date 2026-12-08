@@ -232,6 +232,10 @@ const (
 	// through its customer egress proxy (ADR-20261202083459 §3); the session
 	// ends rather than waiting for a node that can.
 	CodeSandboxEgressProxyUnavailable = "egress_proxy_unavailable"
+	// CodeSandboxCredentialBrokerUnsupported: the node or the guest could
+	// not broker a session's credentials (ADR-20261208174206 §6); the
+	// session never runs with a value inside.
+	CodeSandboxCredentialBrokerUnsupported = "credential_broker_unsupported"
 
 	// Exposed ports (ADR-20261027090013 §11).
 	// CodeSandboxPortClosed: nothing listens on the exposed guest port.
@@ -416,6 +420,11 @@ type CreateSandboxRequest struct {
 	// volume within SandboxVolumeMaxGB (SandboxVolumeDefaultGB when 0).
 	VCPU     int `json:"vcpu,omitempty"`
 	VolumeGB int `json:"volume_gb,omitempty"`
+	// Credentials are brokered (ADR-20261208174206 §1): the guest sees only
+	// each one's placeholder, which the agent egress gateway's proxy swaps
+	// for the value on requests to its hosts. They need network web or
+	// registries.
+	Credentials []SandboxCredential `json:"credentials,omitempty"`
 }
 
 // SandboxImageSource is a seller image to cache for a session: the image,
@@ -843,6 +852,9 @@ type Sandbox struct {
 	// Dialogs is the browser session's dialog policy (ADR-20261206152828
 	// §2); "" is auto.
 	Dialogs string `json:"dialogs,omitempty"`
+	// Credentials are the session's brokered credentials, never their
+	// values (ADR-20261208174206 §1).
+	Credentials []SandboxCredentialView `json:"credentials,omitempty"`
 }
 
 // SandboxSnapshot is a persisted workspace (ADR-20261027090013 step 7): a

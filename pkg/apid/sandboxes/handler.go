@@ -149,6 +149,14 @@ type Handler struct {
 	// under namespace; nil refuses registering one.
 	EgressProxies   bool
 	SealEgressProxy func(namespace string, plain []byte) ([]byte, error)
+	// Credentials is FAAS_SANDBOX_CREDENTIALS: brokered credentials
+	// (ADR-20261208174206), on once agentproxyd, vmmd, schedd and agentd
+	// carry them. SealCredentials seals a session's credentials to the
+	// fleet recipient under namespace; SealGroupCredential has secretd seal
+	// one secret group value the same way (nil refuses group sources).
+	Credentials         bool
+	SealCredentials     func(namespace string, plain []byte) ([]byte, error)
+	SealGroupCredential GroupCredentialSealer
 
 	// implicitResumes throttles implicit resume requests per session.
 	implicitResumes resumeThrottle
@@ -213,6 +221,16 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 	httpkit.WriteJSON(w, http.StatusCreated, h.view(acct, sb, true))
 }
 
+// sessionCreator names who creates a session for secretd's record of a
+// group credential open (ADR-20261208174206 §4): the API key, else the
+// account.
+func sessionCreator(r *http.Request, acct state.Account) string {
+	if _, key, _ := middleware.AccountFromContext(r); key != nil {
+		return "key:" + key.ID
+	}
+	return "account:" + acct.ID
+}
+
 // createAdmission checks a create request and returns the session to admit:
 // the platform image, the plan, then the seller image and the template.
 func (h *Handler) createAdmission(r *http.Request, acct state.Account, body *createBody) (agentstore.SandboxAdmission, *api.Problem) {
@@ -224,6 +242,9 @@ func (h *Handler) createAdmission(r *http.Request, acct state.Account, body *cre
 		return agentstore.SandboxAdmission{}, prob
 	}
 	admission, prob := h.admission(ctx, acct, *body)
+	if prob == nil {
+		prob = h.credentials(ctx, acct, body.Credentials, sessionCreator(r, acct), false, &admission)
+	}
 	admission.AppReadAllowed = CanAccessLinkedApp(r, acct)
 	if prob == nil && body.CLIApp != "" {
 		if admission.TenantID != "" || !admission.AppReadAllowed {
@@ -602,6 +623,7 @@ func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken
 	out.Device, out.Viewport, out.UserAgent = deviceView(sb.Device)
 	out.CaptureBodies = sb.CaptureBodies
 	out.Dialogs = sb.Dialogs
+	out.Credentials = sb.Credentials
 	if name, ok := strings.CutPrefix(sb.ImageRef, api.SandboxTemplateRefPrefix); ok {
 		out.Template = name
 	} else {

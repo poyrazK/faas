@@ -815,3 +815,12 @@ test('browser storage state: load on create, load, export', async () => {
   assert.equal(exp.storage_state.remove, undefined);
   assert.equal(`/workspace/${exported}`, exp.storage_state.path);
 });
+
+test('brokered credentials go in the create request and imply web', async () => {
+  const { fake, client } = setup();
+  const credentials = [{ env: 'OPENAI_API_KEY', hosts: ['api.openai.com'], secret: { group: 'ai', key: 'OPENAI' } }];
+  await client.create({ options: { credentials } });
+  assert.deepEqual(fake.created?.credentials, credentials);
+  assert.deepEqual(fake.created?.network, { mode: 'web' });
+  await assert.rejects(client.create({ options: { network: 'none', credentials } }), /credentials need network/);
+});

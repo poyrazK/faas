@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agentproxy"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/netns"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
@@ -143,6 +144,13 @@ type SandboxWakeRequest struct {
 	// the guest. A node without the agent gateway refuses the session.
 	EgressProxyID     string
 	EgressProxySealed []byte
+	// CredentialsSealed are the session's brokered credentials and CA,
+	// sealed by apid to the fleet recipient bound to CredentialsSet
+	// (ADR-20261208174206 §6). vmmd opens them, registers them with the
+	// agent egress gateway's proxy and installs the CA and placeholders in
+	// the guest; a node or guest that cannot refuses the session.
+	CredentialsSealed []byte
+	CredentialsSet    string
 	// Locale is a browser session's locale, timezone and location, which
 	// gregale-browser's start command carries (ADR-20261204171327 §3).
 	Locale api.SandboxLocaleSettings
@@ -214,6 +222,14 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	if err != nil {
 		return nil, err
 	}
+	creds, err := m.openSandboxCredentials(req)
+	if err != nil {
+		return nil, err
+	}
+	var broker *agentproxy.BrokerSpec
+	if creds != nil {
+		broker = creds.broker
+	}
 	// Every session restored from a snapshot tracks dirty pages
 	// (ADR-20261124075005 amendment 6), ephemeral ones too: any running
 	// session can be forked, and a persistent session (it has a volume) never
@@ -232,7 +248,7 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 		BaseKey: req.BaseKey, LayerKey: layer, VcpuCount: req.VcpuCount, MemSizeMiB: req.MemSizeMiB,
 		CPUMillicores: req.CPUMillicores, QuietPauseAfter: req.QuietPauseAfter, Snapshot: req.Snapshot,
 		sandboxVolume: req.Volume, sandboxLayerBytes: layerBytes,
-		sandboxTrackDirty: req.Snapshot != nil, sandboxEgressProxy: upstream,
+		sandboxTrackDirty: req.Snapshot != nil, sandboxEgressProxy: upstream, sandboxBroker: broker,
 	})
 	if err != nil {
 		return nil, err
@@ -252,6 +268,14 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	}
 	if layerBytes > 0 {
 		m.growSandboxWorkspace(ctx, dialer, req.Instance, inst.Method == WakeRestore, layerBytes)
+	}
+	// Before any browser, desktop or template command, on every boot and
+	// restore: the guest trusts the CA and holds the placeholders, or the
+	// session ends (ADR-20261208174206 §5).
+	if creds != nil {
+		if err := installSandboxEgressTrust(ctx, dialer, req.Instance, creds); err != nil {
+			return destroy(err)
+		}
 	}
 	// A cold boot ran the commands from its manifest; a warm snapshot was
 	// captured before them. The browser's and the desktop base's commands

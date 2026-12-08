@@ -308,6 +308,15 @@ class ShimTest(unittest.TestCase):
         with self.assertRaises(InvalidArgumentException):
             Sandbox.create("base", network="none", egress_proxy="office", **self.opts)
 
+    def test_create_brokers_credentials_on_a_web_session(self) -> None:
+        # adr: 20261208174206 §1, §6 — credentials go in the create request
+        # and imply network web; a session without a network refuses them.
+        creds = [{"env": "OPENAI_API_KEY", "hosts": ["api.openai.com"], "secret": {"group": "ai", "key": "OPENAI"}}]
+        Sandbox.create("base", credentials=creds, **self.opts)
+        self.assertEqual(self.fake.created, {"preset": "codex", "network": {"mode": "web"}, "credentials": creds})
+        with self.assertRaises(InvalidArgumentException):
+            Sandbox.create("base", network="none", credentials=creds, **self.opts)
+
     def test_create_caps_actions_and_names_an_org_profile(self) -> None:
         # adr: 20261203195815 §2, §4 — an organization's profile by slug and
         # the session's own action cap.

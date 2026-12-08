@@ -3988,8 +3988,12 @@ type SandboxRunStart struct {
 	// ADR-20261206152828 §2: how the browser answers its pages' JavaScript
 	// dialogs: accept, dismiss or leave; empty is auto.
 	BrowserDialogs string `protobuf:"bytes,35,opt,name=browser_dialogs,json=browserDialogs,proto3" json:"browser_dialogs,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// credentials_sealed and credentials_set are the session's brokered
+	// credentials (ADR-20261208174206 §6), relayed to vmmd as they are.
+	CredentialsSealed []byte `protobuf:"bytes,45,opt,name=credentials_sealed,json=credentialsSealed,proto3" json:"credentials_sealed,omitempty"`
+	CredentialsSet    string `protobuf:"bytes,46,opt,name=credentials_set,json=credentialsSet,proto3" json:"credentials_set,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *SandboxRunStart) Reset() {
@@ -4263,6 +4267,20 @@ func (x *SandboxRunStart) GetBrowserCaptureBodies() bool {
 func (x *SandboxRunStart) GetBrowserDialogs() string {
 	if x != nil {
 		return x.BrowserDialogs
+	}
+	return ""
+}
+
+func (x *SandboxRunStart) GetCredentialsSealed() []byte {
+	if x != nil {
+		return x.CredentialsSealed
+	}
+	return nil
+}
+
+func (x *SandboxRunStart) GetCredentialsSet() string {
+	if x != nil {
+		return x.CredentialsSet
 	}
 	return ""
 }
@@ -7830,9 +7848,13 @@ type AgentRunBooted struct {
 	// egress_proxy relays vmmd's RunSandboxBooted.egress_proxy
 	// (ADR-20261202083459 §1); agentd closes a session with a proxy that
 	// boots without it.
-	EgressProxy   bool `protobuf:"varint,7,opt,name=egress_proxy,json=egressProxy,proto3" json:"egress_proxy,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	EgressProxy bool `protobuf:"varint,7,opt,name=egress_proxy,json=egressProxy,proto3" json:"egress_proxy,omitempty"`
+	// credential_broker relays vmmd's RunSandboxBooted.credential_broker
+	// (ADR-20261208174206 §6); agentd closes a session with credentials that
+	// boots without it.
+	CredentialBroker bool `protobuf:"varint,12,opt,name=credential_broker,json=credentialBroker,proto3" json:"credential_broker,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *AgentRunBooted) Reset() {
@@ -7910,6 +7932,13 @@ func (x *AgentRunBooted) GetBase() string {
 func (x *AgentRunBooted) GetEgressProxy() bool {
 	if x != nil {
 		return x.EgressProxy
+	}
+	return false
+}
+
+func (x *AgentRunBooted) GetCredentialBroker() bool {
+	if x != nil {
+		return x.CredentialBroker
 	}
 	return false
 }
@@ -12681,7 +12710,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x05scale\x18\x04 \x01(\x01R\x05scale\x12\x16\n" +
 	"\x06mobile\x18\x05 \x01(\bR\x06mobile\x12\x1d\n" +
 	"\n" +
-	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\xf8\v\n" +
+	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\xd0\f\n" +
 	"\x0fSandboxRunStart\x12\x1d\n" +
 	"\n" +
 	"sandbox_id\x18\x01 \x01(\tR\tsandboxId\x12\x1d\n" +
@@ -12723,7 +12752,9 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x06locale\x18  \x01(\v2$.onebox.faas.schedd.v1.SandboxLocaleR\x06locale\x12<\n" +
 	"\x06device\x18! \x01(\v2$.onebox.faas.schedd.v1.SandboxDeviceR\x06device\x124\n" +
 	"\x16browser_capture_bodies\x18\" \x01(\bR\x14browserCaptureBodies\x12'\n" +
-	"\x0fbrowser_dialogs\x18# \x01(\tR\x0ebrowserDialogs\"\x9c\x01\n" +
+	"\x0fbrowser_dialogs\x18# \x01(\tR\x0ebrowserDialogs\x12-\n" +
+	"\x12credentials_sealed\x18- \x01(\fR\x11credentialsSealed\x12'\n" +
+	"\x0fcredentials_set\x18. \x01(\tR\x0ecredentialsSet\"\x9c\x01\n" +
 	"\x0eSandboxRunTask\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x10\n" +
 	"\x03url\x18\x02 \x01(\tR\x03url\x12\x1b\n" +
@@ -13008,7 +13039,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x05frame\"E\n" +
 	"\x0eAgentRunPlaced\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x17\n" +
-	"\anode_id\x18\x02 \x01(\tR\x06nodeId\"\xd7\x01\n" +
+	"\anode_id\x18\x02 \x01(\tR\x06nodeId\"\x84\x02\n" +
 	"\x0eAgentRunBooted\x12\x16\n" +
 	"\x06method\x18\x01 \x01(\tR\x06method\x12\x17\n" +
 	"\aboot_ms\x18\x02 \x01(\x03R\x06bootMs\x12\x1e\n" +
@@ -13018,7 +13049,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\aactions\x18\x03 \x01(\bR\aactions\x12#\n" +
 	"\regress_policy\x18\x04 \x01(\bR\fegressPolicy\x12\x12\n" +
 	"\x04base\x18\x06 \x01(\tR\x04base\x12!\n" +
-	"\fegress_proxy\x18\a \x01(\bR\vegressProxy\">\n" +
+	"\fegress_proxy\x18\a \x01(\bR\vegressProxy\x12+\n" +
+	"\x11credential_broker\x18\f \x01(\bR\x10credentialBroker\">\n" +
 	"\x0eAgentRunOutput\x12\x16\n" +
 	"\x06stream\x18\x01 \x01(\tR\x06stream\x12\x14\n" +
 	"\x05chunk\x18\x02 \x01(\fR\x05chunk\"(\n" +

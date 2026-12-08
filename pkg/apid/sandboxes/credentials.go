@@ -1,0 +1,181 @@
+package sandboxes
+
+// Brokered credentials (ADR-20261208174206): apid checks a create
+// request's credentials, draws a placeholder for each and a credential set
+// for the session, makes the session's name-constrained broker CA, and
+// seals the values and the CA key to the fleet recipient. Only vmmd opens
+// them; the guest sees placeholders.
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base32"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/onebox-faas/faas/pkg/agentproxy"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+)
+
+// SandboxCredentialsPlainMax bounds the sealed blob's plaintext; vmmd
+// refuses more.
+const SandboxCredentialsPlainMax = 192 << 10
+
+// GroupCredentialSealer seals one secret group value to the fleet
+// recipient bound to namespace, inside secretd, so apid never holds it
+// (ADR-20261208174206 §4). by names who created the session, for secretd's
+// record.
+type GroupCredentialSealer func(ctx context.Context, acct state.Account, group, key, namespace, sessionBy string) ([]byte, *api.Problem)
+
+var placeholderEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
+
+// newCredentialPlaceholder is gregale_ph_ and 32 lowercase base32
+// characters: 160 random bits.
+func newCredentialPlaceholder() (string, error) {
+	var b [20]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return api.SandboxCredentialPlaceholderPrefix + strings.ToLower(placeholderEncoding.EncodeToString(b[:])), nil
+}
+
+// credentials fills a's brokered credentials from creds, after the network
+// and its egress policy are known.
+//
+// modelChosen marks credentials a model asked for (gregale_sandbox): each
+// must be a secret group value, and each host must fall under an explicit
+// account allow rule, so a prompt-injected agent cannot send a value to a
+// host of its own choosing (ADR-20261208174206 §8).
+func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []api.SandboxCredential, sessionBy string,
+	modelChosen bool, a *agentstore.SandboxAdmission) *api.Problem {
+	if len(creds) == 0 {
+		return nil
+	}
+	if !h.Credentials || h.SealCredentials == nil {
+		return api.ErrSandboxUnsupported("credentials", "brokered credentials are not on for this control plane yet")
+	}
+	if prob := api.ValidateSandboxCredentials(creds); prob != nil {
+		return prob
+	}
+	if a.NetworkMode != api.SandboxNetworkWeb && a.NetworkMode != api.SandboxNetworkRegistries {
+		return api.ErrValidation("credentials need network.mode web or registries: a session without a network has nowhere to send them")
+	}
+	var hosts []string
+	for _, c := range creds {
+		hosts = append(hosts, c.Hosts...)
+	}
+	slices.Sort(hosts)
+	hosts = slices.Compact(hosts)
+	if modelChosen {
+		for _, c := range creds {
+			if c.Secret == nil {
+				return api.ErrValidation("an agent's credentials name a secret group value; values are never given in a tool call")
+			}
+		}
+	}
+	if prob := h.credentialHostsAllowed(ctx, acct, hosts, modelChosen, a); prob != nil {
+		return prob
+	}
+	set := uuid.NewString()
+	namespace := api.SandboxCredentialsNamespace(set)
+	caCert, caKey, err := agentproxy.NewSessionCA(set, hosts, time.Now(), time.Duration(api.SandboxCredentialCAValidityDays)*24*time.Hour)
+	if err != nil {
+		return api.ErrValidation("credentials: " + err.Error())
+	}
+	sealed := api.SandboxCredentialsSealed{CACertPEM: caCert, CAKeyPEM: caKey}
+	views := make([]api.SandboxCredentialView, 0, len(creds))
+	for _, c := range creds {
+		ph, err := newCredentialPlaceholder()
+		if err != nil {
+			return api.ErrCapacity("could not draw a credential placeholder")
+		}
+		sc := api.SandboxSealedCredential{Env: c.Env, Placeholder: ph, Hosts: c.Hosts, Headers: c.Headers, Query: c.Query}
+		view := api.SandboxCredentialView{Env: c.Env, Hosts: c.Hosts, Headers: c.Headers, Query: c.Query, Placeholder: ph,
+			Source: api.SandboxCredentialSourceInline}
+		if c.Secret != nil {
+			if h.SealGroupCredential == nil {
+				return api.ErrSandboxUnsupported("credentials.secret", "secret group credentials are not on for this control plane yet; pass value")
+			}
+			valueSealed, prob := h.SealGroupCredential(ctx, acct, strings.TrimSpace(c.Secret.Group), strings.TrimSpace(c.Secret.Key), namespace, sessionBy)
+			if prob != nil {
+				return prob
+			}
+			sc.ValueSealed = valueSealed
+			view.Source = strings.TrimSpace(c.Secret.Group) + "/" + strings.TrimSpace(c.Secret.Key)
+		} else {
+			sc.Value = c.Value
+		}
+		sealed.Credentials = append(sealed.Credentials, sc)
+		views = append(views, view)
+	}
+	plain, err := json.Marshal(sealed)
+	if err != nil {
+		return api.ErrCapacity("could not encode the credentials")
+	}
+	if len(plain) > SandboxCredentialsPlainMax {
+		return api.ErrValidation("the credentials are too large together")
+	}
+	blob, err := h.SealCredentials(namespace, plain)
+	clear(plain)
+	if err != nil {
+		return api.ErrSandboxUnsupported("credentials", "this control plane cannot seal credentials: "+err.Error())
+	}
+	a.CredentialsSealed, a.CredentialsSet, a.Credentials = blob, set, views
+	return nil
+}
+
+// credentialHostsAllowed keeps credentials inside the session's egress
+// policy (ADR-20261208174206 §7): with an allow list, each host joins it
+// and must fall under the account's allow rules when the account has any;
+// a deny rule that covers a host refuses the session.
+func (h *Handler) credentialHostsAllowed(ctx context.Context, acct state.Account, hosts []string, modelChosen bool,
+	a *agentstore.SandboxAdmission) *api.Problem {
+	for _, host := range hosts {
+		rule := api.SandboxCredentialHostRule(host)
+		if api.SandboxEgressRuleCovered(rule, a.EgressDeny) {
+			return api.ErrValidation(fmt.Sprintf("credential host %q is denied by the session's egress policy, so the credential could never be used", host))
+		}
+	}
+	if len(a.EgressAllow) == 0 && !modelChosen {
+		return nil
+	}
+	account, prob := h.egressPolicy(ctx, acct)
+	if prob != nil {
+		return prob
+	}
+	if modelChosen {
+		for _, host := range hosts {
+			if len(account.Allow) == 0 || !api.SandboxCredentialHostAllowed(host, account.Allow) {
+				return api.ErrValidation(fmt.Sprintf("credential host %q needs an allow rule in the account's egress policy "+
+					"before an agent can send a credential there", host))
+			}
+		}
+		if len(a.EgressAllow) == 0 {
+			return nil
+		}
+	}
+	allow := slices.Clone(a.EgressAllow)
+	for _, host := range hosts {
+		rule := api.SandboxCredentialHostRule(host)
+		if len(account.Allow) > 0 && !api.SandboxCredentialHostAllowed(host, account.Allow) {
+			return api.ErrValidation(fmt.Sprintf("credential host %q is outside the account's egress policy, which a session "+
+				"can narrow but not widen", host))
+		}
+		if !api.SandboxEgressRuleCovered(rule, allow) {
+			allow = append(allow, rule)
+		}
+	}
+	if len(allow) > api.SandboxEgressRulesMax {
+		return api.ErrValidation(fmt.Sprintf("the session's allow list and its credential hosts take at most %d rules", api.SandboxEgressRulesMax))
+	}
+	slices.Sort(allow)
+	a.EgressAllow = allow
+	return nil
+}

@@ -15729,8 +15729,16 @@ type RunSandboxStart struct {
 	// dialogs: accept, dismiss or leave; empty is auto. vmmd puts it in
 	// gregale-browser's start command.
 	BrowserDialogs string `protobuf:"bytes,38,opt,name=browser_dialogs,json=browserDialogs,proto3" json:"browser_dialogs,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// credentials_sealed are a session's brokered credentials and CA, sealed by
+	// apid to the fleet recipient bound to credentials_set, the id apid drew
+	// for the session's credentials, which a fork keeps (ADR-20261208174206
+	// §6). vmmd opens them, puts the
+	// placeholders and the CA in the guest (egress_trust) and the values in
+	// its agent egress registration; the guest never sees a value.
+	CredentialsSealed []byte `protobuf:"bytes,45,opt,name=credentials_sealed,json=credentialsSealed,proto3" json:"credentials_sealed,omitempty"`
+	CredentialsSet    string `protobuf:"bytes,46,opt,name=credentials_set,json=credentialsSet,proto3" json:"credentials_set,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *RunSandboxStart) Reset() {
@@ -16025,6 +16033,20 @@ func (x *RunSandboxStart) GetBrowserCaptureBodies() bool {
 func (x *RunSandboxStart) GetBrowserDialogs() string {
 	if x != nil {
 		return x.BrowserDialogs
+	}
+	return ""
+}
+
+func (x *RunSandboxStart) GetCredentialsSealed() []byte {
+	if x != nil {
+		return x.CredentialsSealed
+	}
+	return nil
+}
+
+func (x *RunSandboxStart) GetCredentialsSet() string {
+	if x != nil {
+		return x.CredentialsSet
 	}
 	return ""
 }
@@ -18305,9 +18327,12 @@ type RunSandboxBooted struct {
 	// egress_proxy is set when the session's VM is registered with the agent
 	// egress gateway through its customer egress proxy (ADR-20261202083459
 	// §1); agentd closes a session with a proxy that boots without it.
-	EgressProxy   bool `protobuf:"varint,6,opt,name=egress_proxy,json=egressProxy,proto3" json:"egress_proxy,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	EgressProxy bool `protobuf:"varint,6,opt,name=egress_proxy,json=egressProxy,proto3" json:"egress_proxy,omitempty"`
+	// credential_broker: the VM's brokered credentials are registered and the
+	// guest trusts the session CA (ADR-20261208174206 §6).
+	CredentialBroker bool `protobuf:"varint,12,opt,name=credential_broker,json=credentialBroker,proto3" json:"credential_broker,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *RunSandboxBooted) Reset() {
@@ -18378,6 +18403,13 @@ func (x *RunSandboxBooted) GetReattached() bool {
 func (x *RunSandboxBooted) GetEgressProxy() bool {
 	if x != nil {
 		return x.EgressProxy
+	}
+	return false
+}
+
+func (x *RunSandboxBooted) GetCredentialBroker() bool {
+	if x != nil {
+		return x.CredentialBroker
 	}
 	return false
 }
@@ -28538,7 +28570,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x05scale\x18\x04 \x01(\x01R\x05scale\x12\x16\n" +
 	"\x06mobile\x18\x05 \x01(\bR\x06mobile\x12\x1d\n" +
 	"\n" +
-	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\xaf\f\n" +
+	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\x87\r\n" +
 	"\x0fRunSandboxStart\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x1d\n" +
 	"\n" +
@@ -28586,7 +28618,9 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x06locale\x18# \x01(\v2%.onebox.faas.vmmd.v1.RunSandboxLocaleR\x06locale\x12=\n" +
 	"\x06device\x18$ \x01(\v2%.onebox.faas.vmmd.v1.RunSandboxDeviceR\x06device\x124\n" +
 	"\x16browser_capture_bodies\x18% \x01(\bR\x14browserCaptureBodies\x12'\n" +
-	"\x0fbrowser_dialogs\x18& \x01(\tR\x0ebrowserDialogs\"\xe1\x06\n" +
+	"\x0fbrowser_dialogs\x18& \x01(\tR\x0ebrowserDialogs\x12-\n" +
+	"\x12credentials_sealed\x18- \x01(\fR\x11credentialsSealed\x12'\n" +
+	"\x0fcredentials_set\x18. \x01(\tR\x0ecredentialsSet\"\xe1\x06\n" +
 	"\x10RunSandboxAction\x12\x1b\n" +
 	"\taction_id\x18\x01 \x01(\tR\bactionId\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x10\n" +
@@ -28776,7 +28810,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x06domain\x18\x01 \x01(\tR\x06domain\x12\x18\n" +
 	"\arefused\x18\x02 \x01(\tR\arefused\x12\x1c\n" +
 	"\n" +
-	"at_unix_ms\x18\x03 \x01(\x03R\batUnixMs\"\xe6\x01\n" +
+	"at_unix_ms\x18\x03 \x01(\x03R\batUnixMs\"\x93\x02\n" +
 	"\x10RunSandboxBooted\x127\n" +
 	"\x06method\x18\x01 \x01(\x0e2\x1f.onebox.faas.vmmd.v1.WakeMethodR\x06method\x12\x17\n" +
 	"\aboot_ms\x18\x02 \x01(\x03R\x06bootMs\x12\x18\n" +
@@ -28785,7 +28819,8 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\n" +
 	"reattached\x18\x05 \x01(\bR\n" +
 	"reattached\x12!\n" +
-	"\fegress_proxy\x18\x06 \x01(\bR\vegressProxy\"r\n" +
+	"\fegress_proxy\x18\x06 \x01(\bR\vegressProxy\x12+\n" +
+	"\x11credential_broker\x18\f \x01(\bR\x10credentialBroker\"r\n" +
 	"\x12RunSandboxActivity\x12&\n" +
 	"\x0fcalls_in_flight\x18\x01 \x01(\x05R\rcallsInFlight\x124\n" +
 	"\x17last_call_ended_unix_ms\x18\x02 \x01(\x03R\x13lastCallEndedUnixMs\"\x12\n" +
