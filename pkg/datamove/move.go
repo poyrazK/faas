@@ -109,6 +109,14 @@ func Move(ctx context.Context, source, target *pgx.Conn, opts Options) (*Result,
 	}
 	defer ttx.Rollback(ctx) //nolint:errcheck // committed below on success
 	res := &Result{Grants: schema.Grants}
+	settings, err := targetSettings(ctx, ttx)
+	if err != nil {
+		return nil, err
+	}
+	schema.PreData, schema.PostData = DropUnknownSettings(schema.PreData, settings), DropUnknownSettings(schema.PostData, settings)
+	if _, err := ttx.Exec(ctx, KeepPublicSQL); err != nil {
+		return nil, fmt.Errorf("record what public already holds on Gregale: %w", err)
+	}
 	if err := prepareTarget(ctx, ttx, inv); err != nil {
 		return nil, err
 	}
@@ -148,10 +156,31 @@ func Move(ctx context.Context, source, target *pgx.Conn, opts Options) (*Result,
 		}
 	}
 	if err := ttx.Commit(ctx); err != nil {
+		// The users file holds password hashes for a move that did not land.
+		if opts.Kind == Supabase && opts.UsersFile != "" {
+			_ = os.Remove(opts.UsersFile)
+		}
 		return nil, fmt.Errorf("commit the move: %w", err)
 	}
 	res.State = &State{Version: 1, Kind: opts.Kind, CopiedAt: time.Now().UTC(), Tables: inv.Tables, Sequences: inv.Sequences, Problems: inv.Problems}
 	return res, nil
+}
+
+// targetSettings names the settings the target server knows.
+func targetSettings(ctx context.Context, tx pgx.Tx) (map[string]bool, error) {
+	rows, err := tx.Query(ctx, `SELECT name FROM pg_settings`)
+	if err != nil {
+		return nil, fmt.Errorf("list the target's settings: %w", err)
+	}
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("list the target's settings: %w", err)
+	}
+	known := make(map[string]bool, len(names))
+	for _, n := range names {
+		known[strings.ToLower(n)] = true
+	}
+	return known, nil
 }
 
 // exportSnapshot opens the read-only transaction every read of a move runs

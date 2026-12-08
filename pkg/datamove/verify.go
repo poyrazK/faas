@@ -123,6 +123,14 @@ func TopUp(ctx context.Context, source, target *pgx.Conn, state *State, say Prog
 			return nil, err
 		}
 	}
+	var resume strings.Builder
+	for _, t := range changed {
+		enable, err := pauseTriggers(ctx, ttx, t)
+		if err != nil {
+			return nil, err
+		}
+		resume.WriteString(enable)
+	}
 	for i := len(changed) - 1; i >= 0; i-- {
 		t := changed[i]
 		if _, err := ttx.Exec(ctx, fmt.Sprintf("DELETE FROM %s t WHERE NOT EXISTS (SELECT 1 FROM gregale_move_%d s WHERE %s)", t.Target(), i, keyMatch(t.Key))); err != nil {
@@ -135,6 +143,11 @@ func TopUp(ctx context.Context, source, target *pgx.Conn, state *State, say Prog
 			return nil, fmt.Errorf("merge %s: %w", t, err)
 		}
 		res.Tables = append(res.Tables, t.String())
+	}
+	if resume.Len() > 0 {
+		if _, err := ttx.Exec(ctx, resume.String()); err != nil {
+			return nil, fmt.Errorf("turn triggers back on: %w", err)
+		}
 	}
 	if err := copySequencesTo(ctx, stx, ttx, state.Sequences); err != nil {
 		return nil, err
@@ -176,8 +189,7 @@ func keyMatch(key []string) string {
 
 // mergeSQL inserts the staged rows and updates those whose key exists.
 // Identity-always columns take the source's values on insert and are never
-// updated. Every existing row is rewritten: a "changed" guard would need an
-// equality operator, which json and some other types lack.
+// updated. Rows whose values did not change are left untouched.
 func mergeSQL(t Table, stage string) string {
 	var set []string
 	for _, c := range t.Columns {
@@ -187,9 +199,11 @@ func mergeSQL(t Table, stage string) string {
 	}
 	conflict := "DO NOTHING"
 	if len(set) > 0 {
-		conflict = "DO UPDATE SET " + strings.Join(set, ", ")
+		// Rows that did not change stay untouched. Compared as text: json
+		// and a few other types have no equality operator.
+		conflict = fmt.Sprintf("DO UPDATE SET %s WHERE ROW(%s)::text IS DISTINCT FROM ROW(%s)::text", strings.Join(set, ", "), prefixed("t", t.Columns), prefixed("EXCLUDED", t.Columns))
 	}
-	return fmt.Sprintf("INSERT INTO %s (%s) OVERRIDING SYSTEM VALUE SELECT %s FROM %s ON CONFLICT (%s) %s", t.Target(), idents(t.Columns), idents(t.Columns), stage, idents(t.Key), conflict)
+	return fmt.Sprintf("INSERT INTO %s AS t (%s) OVERRIDING SYSTEM VALUE SELECT %s FROM %s ON CONFLICT (%s) %s", t.Target(), idents(t.Columns), idents(t.Columns), stage, idents(t.Key), conflict)
 }
 
 // copySequencesTo carries positions to where the sequences live after the
@@ -206,4 +220,49 @@ func copySequencesTo(ctx context.Context, src, dst pgx.Tx, seqs []string) error 
 		}
 	}
 	return nil
+}
+
+func prefixed(alias string, columns []string) string {
+	parts := make([]string, len(columns))
+	for i, c := range columns {
+		parts[i] = alias + "." + ident(c)
+	}
+	return strings.Join(parts, ", ")
+}
+
+// pauseTriggers turns off t's enabled user triggers for the rest of tx and
+// returns the SQL that turns them back on as they were. A top-up replays
+// rows the source already processed: updated_at stamps, audit rows and
+// change events must not fire for them, just as they did not during the
+// first copy, which ran before the triggers existed. Foreign-key triggers
+// are internal and stay on.
+func pauseTriggers(ctx context.Context, tx pgx.Tx, t Table) (string, error) {
+	rows, err := tx.Query(ctx, `SELECT tgname::text, tgenabled::text FROM pg_trigger
+		WHERE tgrelid = $1::regclass AND NOT tgisinternal AND tgenabled <> 'D' ORDER BY tgname`, t.Target())
+	if err != nil {
+		return "", fmt.Errorf("list triggers on %s: %w", t, err)
+	}
+	type trigger struct{ name, state string }
+	var triggers []trigger
+	for rows.Next() {
+		var tr trigger
+		if err := rows.Scan(&tr.name, &tr.state); err != nil {
+			rows.Close()
+			return "", fmt.Errorf("list triggers on %s: %w", t, err)
+		}
+		triggers = append(triggers, tr)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return "", fmt.Errorf("list triggers on %s: %w", t, err)
+	}
+	var enable strings.Builder
+	for _, tr := range triggers {
+		if _, err := tx.Exec(ctx, fmt.Sprintf("ALTER TABLE %s DISABLE TRIGGER %s", t.Target(), ident(tr.name))); err != nil {
+			return "", fmt.Errorf("pause trigger %s on %s: %w", tr.name, t, err)
+		}
+		mode := map[string]string{"A": " ALWAYS", "R": " REPLICA"}[tr.state]
+		fmt.Fprintf(&enable, "ALTER TABLE %s ENABLE%s TRIGGER %s;\n", t.Target(), mode, ident(tr.name))
+	}
+	return enable.String(), nil
 }

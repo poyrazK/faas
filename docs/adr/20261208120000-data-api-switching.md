@@ -75,7 +75,8 @@ objects) or NDJSON. Parquet is later. Two write paths:
   line number. `--upsert-on COLS` merges on a unique key; without it rows are
   inserted and a duplicate fails the import. Batches commit separately, and
   `--resume` continues from the last committed line recorded in a local
-  progress file.
+  progress file (CSV and NDJSON; a JSON array is one value and is not
+  resumable).
 - **RLS path (`--as SUBJECT`).** Rows go through the Data API with a server
   key and `x-gregale-subject`, so the table's policies decide what is
   accepted, exactly as for that user. Batches follow the Data API's request

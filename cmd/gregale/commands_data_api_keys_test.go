@@ -21,6 +21,7 @@ func TestDataAPIKeysRotateAndAuthStoreReadableSettings(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	var mu sync.Mutex
 	env := map[string]string{}
+	secrets := map[string]string{}
 	var calls []string
 	authIssuerServer(t, func(w http.ResponseWriter, r *http.Request) bool {
 		mu.Lock()
@@ -29,6 +30,14 @@ func TestDataAPIKeysRotateAndAuthStoreReadableSettings(t *testing.T) {
 		switch {
 		case r.Method == "GET" && r.URL.Path == "/v1/apps/shop-data":
 			main.WriteJSONTest(w, map[string]any{"id": "data-app", "slug": "shop-data", "type": "app", "url": "https://shop-data.gregale.app"})
+		case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/v1/apps/shop-data/secrets/"):
+			var body struct {
+				Value string `json:"value"`
+			}
+			raw, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(raw, &body)
+			secrets[strings.TrimPrefix(r.URL.Path, "/v1/apps/shop-data/secrets/")] = body.Value
+			w.WriteHeader(http.StatusNoContent)
 		case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/v1/apps/shop-data/env/"):
 			var body struct {
 				Value string `json:"value"`
@@ -77,6 +86,9 @@ func TestDataAPIKeysRotateAndAuthStoreReadableSettings(t *testing.T) {
 	}
 	if env["DATA_API_AUTH_URL"] != "https://shop-auth.gregale.app/auth/v1" {
 		t.Fatalf("auth URL = %q", env["DATA_API_AUTH_URL"])
+	}
+	if secrets["DATA_API_ISSUER"] != "https://shop-auth.gregale.app/auth/v1" || secrets["DATA_API_JWKS_URL"] != "https://shop-auth.gregale.app/auth/v1/.well-known/jwks.json" || secrets["DATA_API_AUDIENCE"] == "" {
+		t.Fatalf("the API should verify the Auth app it serves: %v", secrets)
 	}
 	shown := out.String()
 	if !strings.Contains(shown, "Publishable key: "+key) || !strings.Contains(shown, "URL/auth/v1 forwards to https://shop-auth.gregale.app/auth/v1") || !strings.Contains(shown, "createClient('https://shop-data.gregale.app', '"+key+"')") {

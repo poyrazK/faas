@@ -5,7 +5,7 @@ import { publishableKeyConfig, authProxyConfig, limits } from '../config.mjs'
 import { normalizeCredentials, normalizeProfile } from '../access.mjs'
 import { authProxyTarget, isAuthProxyRequest, proxyAuth } from '../auth-proxy.mjs'
 import { storageRoute, objectURL } from '../storage.mjs'
-import { compatStorageRoute, decodeName, isSignedObjectRequest, serveSignedObject, supabaseError } from '../storage-compat.mjs'
+import { compatStorageRoute, decodeName, handleCompat, isSignedObjectRequest, serveSignedObject, supabaseError } from '../storage-compat.mjs'
 
 // Supabase client compatibility (ADR-20261208120000).
 
@@ -159,4 +159,34 @@ test('compat errors carry the fields storage-js reads', () => {
   assert.deepEqual(supabaseError(404, 'storage_not_found'), { statusCode: '404', error: 'not_found', message: 'Object not found', code: 'NoSuchKey' })
   assert.deepEqual(supabaseError(409, 'storage_exists'), { statusCode: '409', error: 'Duplicate', message: 'The resource already exists' })
   assert.deepEqual(supabaseError(400, 'storage_invalid_name'), { statusCode: '400', error: 'storage_invalid_name', message: 'storage invalid name' })
+})
+
+test('a bulk remove that fails part way still discards the bytes of rows it deleted', async () => {
+  const list = Array.from({ length: 120 }, (_, i) => `f${i}.txt`)
+  let call = 0
+  const discarded = [], problems = []
+  const ctx = {
+    req: [Buffer.from(JSON.stringify({ prefixes: list }))], res: {},
+    route: { action: 'compatRemoveMany', bucket: 'uploads' },
+    config: { storage: { buckets: new Map([['uploads', 'binding']]) } },
+    token: async () => 'token',
+    problem: (res, status, code) => problems.push([status, code]),
+  }
+  const h = {
+    transfer: (_ctx, fn) => fn(undefined),
+    rows: async () => {
+      call++
+      if (call === 3) return { status: 500 }
+      return { status: 200, json: list.slice((call - 1) * 50, call * 50).map(name => ({ name, bucket: 'uploads', key: `k/${name}` })) }
+    },
+    storedKey: row => row.key,
+    discard: async (binding, key) => discarded.push(`${binding}:${key}`),
+    sendJSON: () => assert.fail('a failed remove must not answer 200'),
+    refused: () => assert.fail('not refused'),
+  }
+  await handleCompat(ctx, h)
+  assert.equal(problems.length, 1)
+  assert.deepEqual(problems[0], [503, 'storage_commit_unknown'])
+  assert.equal(discarded.length, 100)
+  assert.equal(discarded[0], 'binding:k/f0.txt')
 })

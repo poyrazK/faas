@@ -235,13 +235,22 @@ async function removeMany(ctx, h) {
   const binding = ctx.config.storage.buckets.get(ctx.route.bucket)
   return h.transfer(ctx, async signal => {
     const removed = []
+    // Each batch commits on its own: when a later one fails, the bytes of
+    // rows already deleted still go, so nothing is left unreferenced.
+    const discard = async () => { for (const key of new Set(removed.map(h.storedKey))) await h.discard(binding, key) }
     for (const batch of chunked(list, nameBatch)) {
       const result = await h.rows(ctx, { method: 'DELETE', query: `bucket=eq.${encodeURIComponent(ctx.route.bucket)}&name=in.${inList(batch)}&${columns}`, prefer: 'return=representation', token: await ctx.token(true), signal })
-      if (result.status === 401 || result.status === 403) return h.refused(ctx, result)
-      if (result.status !== 200 || !Array.isArray(result.json)) return ctx.problem(ctx.res, 503, 'storage_commit_unknown')
+      if (result.status === 401 || result.status === 403) {
+        await discard()
+        return h.refused(ctx, result)
+      }
+      if (result.status !== 200 || !Array.isArray(result.json)) {
+        await discard()
+        return ctx.problem(ctx.res, 503, 'storage_commit_unknown')
+      }
       removed.push(...result.json)
     }
-    for (const key of new Set(removed.map(h.storedKey))) await h.discard(binding, key)
+    await discard()
     h.sendJSON(ctx.res, 200, removed.map(fileObject))
   })
 }

@@ -35,7 +35,8 @@ const supabase = createClient('https://shop-data.gregale.app', 'gpk_…')
   rules. `data-api create` makes one. For an API created earlier, run
   `gregale data-api keys NAME --rotate`. Rotating it replaces the old key.
 - **Signed-in users.** When an API verifies tokens from a Gregale Auth app
-  (`data-api create --auth APP`, or `data-api keys NAME --auth APP` later),
+  (`data-api create --auth APP`, or `data-api keys NAME --auth APP` later,
+  which also points the API's issuer, JWKS and audience at that app),
   the API forwards `URL/auth/v1/*` to that app. `supabase.auth.signUp`,
   `signInWithPassword`, `getUser` and `signOut` then work as on Supabase, and
   `supabase.from(...)` sends the user's token.

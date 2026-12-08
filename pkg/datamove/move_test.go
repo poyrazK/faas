@@ -166,6 +166,10 @@ SELECT pg_stat_force_next_flush()`)
 			t.Errorf("after top-up %+v", c)
 		}
 	}
+	var kept, enabled string
+	if err := check.QueryRow(ctx, `SELECT coalesce(to_regclass('public.app_own')::text, ''), (SELECT tgenabled::text FROM pg_trigger WHERE tgname = 'mark_edit' AND tgrelid = 'api.notes'::regclass)`).Scan(&kept, &enabled); err != nil || kept != "app_own" || enabled != "O" {
+		t.Errorf("public.app_own %q, trigger %q, %v: the move must leave the target's own public tables and turn triggers back on", kept, enabled, err)
+	}
 	exec(ctx, t, check, `INSERT INTO api.notes (owner, body) VALUES ('11111111-1111-1111-1111-111111111111', 'after top-up')`)
 }
 
@@ -204,6 +208,8 @@ CREATE TABLE public.notes (
   body_length int GENERATED ALWAYS AS (length(body)) STORED
 );
 CREATE INDEX notes_owner ON public.notes (owner);
+CREATE FUNCTION public.mark_edit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.body := NEW.body || '+'; RETURN NEW; END $$;
+CREATE TRIGGER mark_edit BEFORE UPDATE ON public.notes FOR EACH ROW EXECUTE FUNCTION public.mark_edit();
 COMMENT ON TABLE public.notes IS 'notes';
 ALTER TABLE public.notes ENABLE ROW LEVEL SECURITY;
 CREATE POLICY own_notes ON public.notes FOR ALL TO authenticated USING (owner = auth.uid()) WITH CHECK (owner = auth.uid());
@@ -275,7 +281,8 @@ END $$`)
 GRANT USAGE ON SCHEMA api TO move_login;
 ALTER DEFAULT PRIVILEGES FOR ROLE move_owner IN SCHEMA api GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO move_login;
 ALTER DEFAULT PRIVILEGES FOR ROLE move_owner IN SCHEMA api GRANT USAGE, SELECT ON SEQUENCES TO move_login;
-GRANT move_login TO move_owner`)
+GRANT move_login TO move_owner;
+CREATE TABLE public.app_own (x int)`)
 	return srcURL.String(), owner.String()
 }
 

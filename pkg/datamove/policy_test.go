@@ -119,6 +119,14 @@ func TestStripMeta(t *testing.T) {
 	}
 }
 
+func TestDropUnknownSettings(t *testing.T) {
+	dump := "SET statement_timeout = 0;\nSET transaction_timeout = 0;\nSELECT pg_catalog.set_config('search_path', '', false);\nCREATE TABLE t ();\n"
+	got := DropUnknownSettings(dump, map[string]bool{"statement_timeout": true})
+	if got != "SET statement_timeout = 0;\nSELECT pg_catalog.set_config('search_path', '', false);\nCREATE TABLE t ();\n" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestCopiedAndTargetSchema(t *testing.T) {
 	for _, c := range []struct {
 		kind   Kind

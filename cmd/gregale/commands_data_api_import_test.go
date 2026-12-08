@@ -24,6 +24,7 @@ func TestDataAPIImportRefusesBadArguments(t *testing.T) {
 		{"import", "shop-data", "bad-name", "rows.csv"},
 		{"import", "shop-data", "a.b.c", "rows.csv"},
 		{"import", "shop-data", "orders", "rows.csv", "--dry-run", "--resume"},
+		{"import", "shop-data", "orders", "rows.json", "--resume"},
 		{"import", "shop-data", "orders", "rows.csv", "--upsert-on", "id;drop"},
 		{"import", "shop-data", "orders", "rows.csv", "--as", "u1", "--migration-app", "migrator"},
 		{"import", "shop-data", "orders", "rows.csv", "--format", "xml"},

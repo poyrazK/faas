@@ -19239,10 +19239,12 @@ const (
 	// DataAPIMaxRows and DataAPIImportRESTBatchBytes (under
 	// DataAPIMaxRequestBytes, leaving room for JSON framing). A dry run
 	// reports at most DataAPIImportMaxFailures refused rows.
+	// One NDJSON line holds at most DataAPIImportMaxLineBytes.
 	DataAPIImportBatchRows      = 5000
 	DataAPIImportBatchBytes     = 8 << 20
 	DataAPIImportRESTBatchBytes = 896 << 10
 	DataAPIImportMaxFailures    = 100
+	DataAPIImportMaxLineBytes   = 16 << 20
 	// `data-api move supabase --verify --project` replays an anonymous read
 	// of each moved table's first DataAPIMoveReadSampleRows rows against
 	// both APIs.

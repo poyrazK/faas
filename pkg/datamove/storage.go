@@ -266,7 +266,12 @@ DROP POLICY IF EXISTS gregale_move_storage_update ON api.storage_objects`
 // policies that stop granting on their own. The copy renews the deadline as
 // it goes. Removals are never granted.
 func StorageGrantSQL(until time.Time) string {
-	condition := fmt.Sprintf("(nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'gregale_access') = 'server' AND statement_timestamp() < %s::timestamptz", literal(until.UTC().Format(time.RFC3339)))
+	// Only the owner's own server keys (rotation slots a and b), never apid's
+	// MCP slot m or a listed agent, and only until the window ends. The
+	// runtime does not tell the CLI which slot its key is in, so the owner's
+	// other rotation key shares the window.
+	claims := "nullif(current_setting('request.jwt.claims', true), '')::jsonb"
+	condition := fmt.Sprintf("(%[1]s ->> 'gregale_access') = 'server' AND (%[1]s ->> 'gregale_server_key') IN ('a', 'b') AND (%[1]s -> 'gregale_agent') IS NULL AND statement_timestamp() < %[2]s::timestamptz", claims, literal(until.UTC().Format(time.RFC3339)))
 	return StorageRevokeSQL + ";\n" +
 		"CREATE POLICY gregale_move_storage_read ON api.storage_objects FOR SELECT USING (" + condition + ");\n" +
 		"CREATE POLICY gregale_move_storage_insert ON api.storage_objects FOR INSERT WITH CHECK (" + condition + ");\n" +

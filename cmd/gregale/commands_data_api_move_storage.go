@@ -98,6 +98,7 @@ func moveDataAPIStorage(ctx context.Context, client *api.Client, opts dataAPIMov
 	if err := renew(); err != nil {
 		return err
 	}
+	PrintWarn(osStderr, "While files copy, both of this API's server keys (slots a and b) can read and write every stored file; agents and MCP tools cannot")
 	defer func() {
 		if _, err := target.Exec(context.WithoutCancel(ctx), datamove.StorageRevokeSQL); err != nil {
 			PrintWarn(osStderr, "Could not remove the temporary gregale_move_storage_* policies on api.storage_objects (they stop granting by %s); drop them: %v", deadline.Format(time.RFC3339), err)

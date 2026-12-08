@@ -111,6 +111,15 @@ func ServiceRolePolicySQL(t Table) string {
 	return fmt.Sprintf("CREATE POLICY gregale_service_role ON %s USING (auth.role() = 'service_role') WITH CHECK (auth.role() = 'service_role');\n", t.Source())
 }
 
+// KeepPublicSQL records what the target's public schema already holds
+// before the move creates anything, so MoveSchemaSQL leaves those objects
+// alone: an app that shares the database keeps its own tables in public.
+const KeepPublicSQL = `CREATE TEMP TABLE gregale_move_kept ON COMMIT DROP AS
+  SELECT 'pg_class'::regclass AS classid, oid AS objid FROM pg_class WHERE relnamespace = to_regnamespace('public')
+  UNION ALL SELECT 'pg_proc'::regclass, oid FROM pg_proc WHERE pronamespace = to_regnamespace('public')
+  UNION ALL SELECT 'pg_type'::regclass, oid FROM pg_type WHERE typnamespace = to_regnamespace('public');
+`
+
 // MoveSchemaSQL moves every object the move created in public into api,
 // where the Data API serves it. Tables take their indexes, constraints,
 // policies, triggers and owned sequences along; references by OID (foreign
@@ -119,6 +128,7 @@ const MoveSchemaSQL = `CREATE SCHEMA IF NOT EXISTS api;
 DO $gregale_move$
 DECLARE
   item record;
+  moved oid[] := '{}';
 BEGIN
   FOR item IN
     SELECT c.oid, c.relkind, c.relname FROM pg_class c
@@ -128,6 +138,7 @@ BEGIN
       -- both move.)
       AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid
         AND (d.deptype = 'e' OR (c.relkind = 'S' AND d.deptype IN ('a', 'i'))))
+      AND NOT EXISTS (SELECT 1 FROM pg_temp.gregale_move_kept k WHERE k.classid = 'pg_class'::regclass AND k.objid = c.oid)
     ORDER BY c.relkind = 'S', c.oid
   LOOP
     EXECUTE format('ALTER %s public.%I SET SCHEMA api',
@@ -138,21 +149,25 @@ BEGIN
     SELECT p.oid FROM pg_proc p
     WHERE p.pronamespace = 'public'::regnamespace
       AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+      AND NOT EXISTS (SELECT 1 FROM pg_temp.gregale_move_kept k WHERE k.classid = 'pg_proc'::regclass AND k.objid = p.oid)
   LOOP
     EXECUTE format('ALTER ROUTINE %s SET SCHEMA api', item.oid::regprocedure);
+    moved := moved || item.oid;
   END LOOP;
   FOR item IN
     SELECT t.oid FROM pg_type t
     WHERE t.typnamespace = 'public'::regnamespace AND t.typtype IN ('e', 'd', 'c', 'r')
       AND (t.typtype <> 'c' OR (SELECT relkind FROM pg_class WHERE oid = t.typrelid) = 'c')
       AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_type'::regclass AND d.objid = t.oid AND d.deptype IN ('e', 'i'))
+      AND NOT EXISTS (SELECT 1 FROM pg_temp.gregale_move_kept k WHERE k.classid = 'pg_type'::regclass AND k.objid = t.oid)
   LOOP
     EXECUTE format('ALTER TYPE %s SET SCHEMA api', item.oid::regtype);
   END LOOP;
-  -- Functions that pinned search_path to public now look in api first.
+  -- Functions moved here that pinned search_path to public now look in
+  -- api first.
   FOR item IN
     SELECT p.oid, cfg FROM pg_proc p CROSS JOIN LATERAL unnest(p.proconfig) cfg
-    WHERE p.pronamespace = 'api'::regnamespace AND cfg ~* '^search_path=.*\mpublic\M'
+    WHERE p.pronamespace = 'api'::regnamespace AND p.oid = ANY (moved) AND cfg ~* '^search_path=.*\mpublic\M'
   LOOP
     EXECUTE format('ALTER ROUTINE %s SET search_path = %s', item.oid::regprocedure,
       regexp_replace(substr(item.cfg, length('search_path=') + 1), '\mpublic\M', 'api, public', 'gi'));

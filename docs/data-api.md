@@ -1628,8 +1628,11 @@ batches of up to 5,000 rows (8 MiB).
   committed.
 - **A refused row stops the import.** The batches before it stay committed.
   Fix the file and run the same command with `--resume`: it continues after
-  the last committed line, which the CLI records next to the file. A file
-  that changed in its first megabyte or its size cannot be resumed.
+  the last committed line, which the CLI records next to the file. Lines
+  after it can change; a file whose committed lines changed cannot be
+  resumed. A JSON array is one value, so it cannot be resumed: convert the
+  rest to NDJSON, or rerun the whole file with `--upsert-on`.
+- **Line size.** One NDJSON line holds at most 16 MiB.
 - **Upserts.** `--upsert-on id` merges rows on a unique key; without it a
   duplicate key fails the import.
 - **Values.** An empty CSV field and a JSON key a row leaves out are `NULL`;
@@ -1671,7 +1674,7 @@ on Gregale, so a failed move leaves nothing behind and can run again.
   and their positions, and every row. Extensions the source uses are created
   when Gregale offers them.
 - `public` lands in `api`, the schema the Data API serves; other schemas keep
-  their names. Functions that pinned `search_path` to `public` get
+  their names. Tables already in the target's `public` stay there. Functions that pinned `search_path` to `public` get
   `api, public`.
 - From Supabase, its own schemas (`auth`, `storage`, `realtime`, `graphql`,
   `extensions`, `vault` and the rest) are not copied as schema; their users
@@ -1710,7 +1713,9 @@ Supabase Storage with the service-role key and uploads it through the Data
 API as its Supabase owner, so `owner` keeps matching. A bucket goes by its
 Data API name (`User-Files` becomes `user_files`). While the copy runs, a
 temporary `gregale_move_storage` policy on `api.storage_objects` lets the
-server key write every file; it is dropped when the copy ends. A file already
+API's own server keys (slots a and b, not agents or MCP tools) read and write
+every file; it lapses on its own within 15 minutes unless the copy renews it,
+and is dropped when the copy ends. A file already
 there with the same size is skipped, so a failed copy runs again where it
 stopped. Supabase storage policies, public buckets and files over the Data
 API's object size limit are listed for you to handle: write the policies on
@@ -1744,7 +1749,8 @@ every row of every moved table, and shows how many writes each table took on
 the source since the copy. Before you switch traffic, stop writes to the
 source and run `--since STATE`: every table that changed is merged on its
 primary key (rows deleted on the source are deleted on Gregale), in one
-transaction. A changed table without a primary or unique key is listed for a
+transaction. Rows that did not change are left alone, and the table's own
+triggers do not fire while it merges (foreign keys are still checked). A changed table without a primary or unique key is listed for a
 manual copy. Run `--verify` again; it exits non-zero until every table
 matches.
 

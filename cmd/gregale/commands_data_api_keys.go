@@ -58,6 +58,17 @@ func storeDataAPIClientSettings(ctx context.Context, client *api.Client, app, sc
 	return nil
 }
 
+// storeDataAPIVerifier points the API's token checks (issuer, JWKS,
+// audience) at an Auth app.
+func storeDataAPIVerifier(ctx context.Context, client *api.Client, app, scope string, auth authIssuer) error {
+	for key, value := range map[string]string{"DATA_API_ISSUER": auth.Issuer, "DATA_API_JWKS_URL": auth.JWKSURL, "DATA_API_AUDIENCE": auth.Audience} {
+		if err := client.SetSecretWithScope(ctx, app, key, value, scope); err != nil {
+			return fmt.Errorf("store %s: %w", key, err)
+		}
+	}
+	return nil
+}
+
 func cmdDataAPIKeys(args []string) int {
 	fs := newFlagSet("data-api keys", flag.ContinueOnError)
 	scope := fs.String("scope", api.DefaultEnvScope, "environment scope")
@@ -83,6 +94,7 @@ func cmdDataAPIKeys(args []string) int {
 	}
 	receipt.URL = dataAPIAppURL(app)
 	newKey, authURL := "", ""
+	var verifier authIssuer
 	if *rotate {
 		if newKey, err = newDataAPIPublishableKey(); err != nil {
 			return printErr("Could not generate a publishable key", err)
@@ -93,10 +105,17 @@ func cmdDataAPIKeys(args []string) int {
 		if resolveErr != nil {
 			return printErr("Could not resolve the Auth app", resolveErr)
 		}
-		authURL = resolved.Issuer
+		authURL, verifier = resolved.Issuer, resolved
 	}
 	if err = storeDataAPIClientSettings(ctx, client, receipt.App, *scope, newKey, authURL); err != nil {
 		return printErr("Could not store the client settings", err)
+	}
+	if authURL != "" {
+		// Tokens supabase-js gets from URL/auth/v1 must verify: the API
+		// trusts the same Auth app it serves, as create --auth sets it up.
+		if err = storeDataAPIVerifier(ctx, client, receipt.App, *scope, verifier); err != nil {
+			return printErr("Could not store the token verifier", err)
+		}
 	}
 	receipt.Changed = newKey != "" || authURL != ""
 	if err = readDataAPIClientSettings(ctx, client, &receipt); err != nil {

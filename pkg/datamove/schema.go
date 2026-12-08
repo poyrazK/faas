@@ -197,6 +197,24 @@ func StripMeta(sql string) string {
 	return b.String()
 }
 
+// DropUnknownSettings removes the dump's `SET name = value;` lines for
+// settings the target server lacks: pg_dump 17 writes SET
+// transaction_timeout, which PostgreSQL 16 rejects, and one failed
+// statement would roll the whole move back.
+func DropUnknownSettings(sql string, known map[string]bool) string {
+	var b strings.Builder
+	for _, line := range strings.SplitAfter(sql, "\n") {
+		if rest, ok := strings.CutPrefix(line, "SET "); ok {
+			name, _, _ := strings.Cut(rest, " ")
+			if !known[strings.ToLower(name)] {
+				continue
+			}
+		}
+		b.WriteString(line)
+	}
+	return b.String()
+}
+
 // splitPassword keeps the password out of the command line: it travels in
 // PGPASSWORD instead.
 func splitPassword(raw string) (string, string, error) {

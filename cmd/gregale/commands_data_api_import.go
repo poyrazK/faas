@@ -47,6 +47,9 @@ type dataAPIImportReceipt struct {
 	DryRun   bool   `json:"dry_run"`
 	Resumed  int    `json:"resumed_after_line,omitempty"`
 	Complete bool   `json:"complete"`
+	// noResume: a JSON array is one value, so a failed import cannot
+	// continue part way; the user converts it to NDJSON instead.
+	noResume bool
 	dataimport.CopyResult
 }
 
@@ -68,7 +71,7 @@ func cmdDataAPIImport(args []string) int {
 	}
 	target := dataimport.Target{Schema: opts.schema, Table: opts.table, Columns: columns, UpsertOn: opts.upsertOn}
 	progressKey := fmt.Sprintf("%s/%s/%s", opts.app, opts.scope, target.Name())
-	receipt := dataAPIImportReceipt{App: opts.app, Table: target.Name(), File: opts.file, Path: "owner", DryRun: opts.dryRun}
+	receipt := dataAPIImportReceipt{App: opts.app, Table: target.Name(), File: opts.file, Path: "owner", DryRun: opts.dryRun, noResume: opts.format == dataimport.JSON}
 	if opts.subject != "" {
 		receipt.Path = "as " + opts.subject
 	}
@@ -93,7 +96,9 @@ func cmdDataAPIImport(args []string) int {
 		}
 		return dataimport.SaveProgress(dataimport.Progress{Target: progressKey, File: opts.file, PrefixSHA256: sum, CommittedLine: b.LastLine(), CommittedRows: committedRows})
 	}
-	if opts.dryRun {
+	// JSON records carry their position in the array, not a file line, so
+	// there is no line prefix to record; --resume is refused for JSON.
+	if opts.dryRun || opts.format == dataimport.JSON {
 		committed = nil
 	}
 	file, err := openCustomerFile(opts.file)
@@ -145,6 +150,10 @@ func parseDataAPIImport(args []string) (dataAPIImportOptions, bool) {
 	var err error
 	if opts.format, err = dataimport.ParseFormat(*format, opts.file); err != nil {
 		_, _ = fmt.Fprintln(os.Stderr, err)
+		return opts, false
+	}
+	if opts.resume && opts.format == dataimport.JSON {
+		_, _ = fmt.Fprintln(os.Stderr, "--resume needs CSV or NDJSON: a JSON array is one value, so an import of it cannot continue part way")
 		return opts, false
 	}
 	valid := api.ValidAppSlug(opts.app) && api.ValidateScope(opts.scope) == nil && dataAPIImportIdentifier.MatchString(opts.schema) && dataAPIImportIdentifier.MatchString(opts.table) &&
@@ -314,6 +323,10 @@ func printDataAPIImport(r dataAPIImportReceipt) int {
 		return 1
 	default:
 		f := r.Failures[0]
+		if r.noResume {
+			_, _ = fmt.Fprintf(osStdout, "Stopped at item %d of the JSON array. %d rows before it are committed; a JSON array cannot be resumed, so convert the rest to NDJSON (one object per line) and import that, or use --upsert-on to rerun the whole file.\n", f.Line, r.Rows)
+			return 1
+		}
 		_, _ = fmt.Fprintf(osStdout, "Stopped at line %d. %d rows before it are committed; fix the file and run the same command with --resume to continue (--dry-run lists every refused row).\n", f.Line, r.Rows)
 		return 1
 	}

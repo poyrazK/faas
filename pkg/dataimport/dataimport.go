@@ -16,6 +16,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // Format is a supported input format.
@@ -272,7 +274,7 @@ func (n *ndjsonReader) Next() (Record, error) {
 }
 
 // MaxLineBytes bounds one NDJSON line.
-const MaxLineBytes = 16 << 20
+const MaxLineBytes = api.DataAPIImportMaxLineBytes
 
 type lineScanner struct {
 	scanner *bufio.Scanner
