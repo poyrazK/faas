@@ -6,7 +6,9 @@ package main
 // session's own environment.
 
 import (
+	"context"
 	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -79,8 +81,17 @@ func TestSandboxEgressTrustRefusesWhatIsNotACA(t *testing.T) {
 	f := newSandboxFixture(t)
 	f.srv.fsRoot = t.TempDir()
 	for _, ca := range []string{"", "not pem", "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"} {
-		if res := f.call(t, sandboxproto.Request{Op: sandboxproto.OpEgressTrust, EgressCA: ca}, nil, nil); res.err == nil {
-			t.Errorf("%q accepted", ca)
+		// A refusal may come before the call is acknowledged or after.
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		host, guest := net.Pipe()
+		go f.srv.serve(ctx, guest)
+		var res sandboxproto.EgressTrustResult
+		err := sandboxproto.Do(ctx, host, sandboxproto.Request{Op: sandboxproto.OpEgressTrust, EgressCA: ca},
+			func(uint32, []byte) error { return nil }, &res)
+		_ = host.Close()
+		cancel()
+		if err == nil || !strings.Contains(err.Error(), "egress_ca") {
+			t.Errorf("%q: err = %v, want a refused egress_ca", ca, err)
 		}
 	}
 	if !sandboxproto.IsHostOnly(sandboxproto.OpEgressTrust) {
