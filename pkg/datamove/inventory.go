@@ -139,7 +139,7 @@ func Inspect(ctx context.Context, q pgx.Tx, kind Kind) (*Inventory, error) {
 	if len(inv.Schemas) == 0 {
 		return nil, fmt.Errorf("the source has no schema to copy")
 	}
-	steps := []func(context.Context, pgx.Tx) error{inv.tables, inv.keys, inv.foreignKeys, inv.sequences, inv.policies, inv.extensions, inv.functions, inv.dependents}
+	steps := []func(context.Context, pgx.Tx) error{inv.tables, inv.keys, inv.foreignKeys, inv.sequences, inv.policies, inv.extensions, inv.functions, inv.dependents, inv.triggers}
 	for _, step := range steps {
 		if err := step(ctx, q); err != nil {
 			return nil, err
@@ -205,7 +205,7 @@ JOIN pg_class c ON c.oid = i.indrelid
 JOIN pg_namespace n ON n.oid = c.relnamespace
 CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
 JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum
-WHERE n.nspname = ANY($1) AND i.indisunique AND i.indpred IS NULL AND i.indexprs IS NULL AND k.ord <= i.indnkeyatts
+WHERE n.nspname = ANY($1) AND i.indisunique AND i.indimmediate AND i.indisvalid AND i.indpred IS NULL AND i.indexprs IS NULL AND k.ord <= i.indnkeyatts
 GROUP BY n.nspname, c.relname, i.indexrelid, i.indisprimary
 HAVING bool_and(a.attnotnull)
 ORDER BY n.nspname, c.relname, i.indisprimary DESC, i.indexrelid`, inv.Schemas)
@@ -398,6 +398,35 @@ ORDER BY s.oid`, inv.Schemas)
 		if _, done := inv.Skip[oid]; !done {
 			inv.skip(oid, schema+"."+name, fmt.Sprintf("reads %s.%s, which the move does not copy", refSchema, ref))
 		}
+	}
+	return rows.Err()
+}
+
+// triggers skips triggers that run a function in a schema the move does not
+// copy, such as Supabase's Database Webhooks (supabase_functions.http_request):
+// they would fail to load and roll the whole move back. Functions of an
+// extension the move installs stay.
+func (inv *Inventory) triggers(ctx context.Context, q pgx.Tx) error {
+	rows, err := q.Query(ctx, `
+SELECT t.oid, n.nspname, c.relname, t.tgname, fn.nspname, p.proname
+FROM pg_trigger t
+JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+JOIN pg_proc p ON p.oid = t.tgfoid JOIN pg_namespace fn ON fn.oid = p.pronamespace
+WHERE NOT t.tgisinternal AND n.nspname = ANY($1)
+  AND NOT (fn.nspname = ANY($1)) AND fn.nspname NOT IN ('pg_catalog', 'information_schema')
+  AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+ORDER BY t.oid`, inv.Schemas)
+	if err != nil {
+		return fmt.Errorf("list triggers: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var oid uint32
+		var schema, table, name, fnSchema, fn string
+		if err := rows.Scan(&oid, &schema, &table, &name, &fnSchema, &fn); err != nil {
+			return fmt.Errorf("list triggers: %w", err)
+		}
+		inv.skip(oid, fmt.Sprintf("%s.%s trigger %s", schema, table, name), fmt.Sprintf("runs %s.%s, which the move does not copy (for a Supabase Database Webhook, use a Data API change hook)", fnSchema, fn))
 	}
 	return rows.Err()
 }

@@ -233,7 +233,7 @@ func compareDataAPIMoveReads(ctx context.Context, client *api.Client, opts dataA
 	if keys.PublishableKey == "" || dataAPIAppURL(app) == "" {
 		return nil, fmt.Errorf("%s has no publishable key or URL yet; run gregale data-api keys %s --rotate", opts.app, opts.app)
 	}
-	httpc := &http.Client{Timeout: 30 * time.Second}
+	httpc := &http.Client{Timeout: api.DataAPIMoveReadTimeout}
 	return datamove.CompareReads(ctx, httpc, datamove.Endpoint{URL: supabaseURL, Key: anonKey},
 		datamove.Endpoint{URL: dataAPIAppURL(app), Key: keys.PublishableKey}, state.Tables, api.DataAPIMoveReadSampleRows)
 }
@@ -281,7 +281,9 @@ func redactDataAPIMoveURL(msg, sourceURL string) string {
 }
 
 func printDataAPIMove(r dataAPIMoveReceipt) int {
-	ok := r.Match == nil || *r.Match
+	// Failed files mean the storage move is not done: a script must not switch
+	// traffic on it.
+	ok := (r.Match == nil || *r.Match) && (r.Storage == nil || r.Storage.Failures == 0)
 	if jsonOutput {
 		if code := jsonOut(writeJSON(r)); code != 0 {
 			return code

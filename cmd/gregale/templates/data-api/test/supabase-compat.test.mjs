@@ -93,6 +93,8 @@ test('storage-js routes parse beside the Gregale routes', () => {
   assert.deepEqual(route('POST', '/storage/v1/object/uploads/a/b.txt'), { action: 'upload', bucket: 'uploads', name: 'a/b.txt', write: true, compat: true, insertOnly: true, multipart: false })
   assert.equal(route('POST', '/storage/v1/object/uploads/a.txt', { 'x-upsert': 'true' }).insertOnly, false)
   assert.equal(route('POST', '/storage/v1/object/uploads/a.txt', { 'content-type': 'multipart/form-data; boundary=x' }).multipart, true)
+  // update() from a browser: a form PUT replaces the object through the form parser.
+  assert.deepEqual(route('PUT', '/storage/v1/object/uploads/a.txt', { 'content-type': 'multipart/form-data; boundary=x' }), { action: 'upload', bucket: 'uploads', name: 'a.txt', write: true, compat: true, insertOnly: false, multipart: true })
   // Gregale's own routes are unchanged, and ignore a query string.
   assert.deepEqual(route('PUT', '/storage/v1/object/uploads/a.txt'), { action: 'upload', bucket: 'uploads', name: 'a.txt', write: true })
   assert.deepEqual(route('GET', '/storage/v1/object/uploads/a%20b.txt?cacheNonce=1'), { action: 'download', bucket: 'uploads', name: 'a b.txt', write: false })

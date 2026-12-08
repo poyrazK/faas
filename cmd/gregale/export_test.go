@@ -3704,3 +3704,9 @@ func ExpandTestCaseReceipts(deploy testRunReceipt, cases []testDataCase, rows []
 func CaseRunCount(cases []testDataCase) int                  { return testCaseRunCount(cases) }
 func CaseRowsFailed(rows []testCaseRun) bool                 { return testCaseRowsFailed(rows) }
 func NewTestCommandExecutionSpec() *testCommandExecutionSpec { return &testCommandExecutionSpec{} }
+
+// DataAPIMoveStorageExit prints a storage move receipt with failures failed
+// files and returns its exit code.
+func DataAPIMoveStorageExit(failures int) int {
+	return printDataAPIMove(dataAPIMoveReceipt{Mode: "storage", App: "shop-data", Storage: &dataAPIMoveStorageReceipt{Copied: 1, Failures: failures}})
+}

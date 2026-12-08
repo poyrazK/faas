@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // RESTTarget is the RLS path (--as): rows go through the Data API with a
@@ -161,7 +163,7 @@ func send(ctx context.Context, target RESTTarget, records []Record, rollback boo
 	req.Header.Set("Prefer", strings.Join(prefer, ","))
 	client := target.Client
 	if client == nil {
-		client = http.DefaultClient
+		client = &http.Client{Timeout: api.DataAPIImportRequestTimeout}
 	}
 	resp, err := client.Do(req)
 	if err != nil {

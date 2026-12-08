@@ -42,7 +42,11 @@ export function compatStorageRoute(req, path, storage) {
   const method = req.method
   if (storage.buckets.has(first)) {
     if (segments.length === 1 && method === 'DELETE') return { action: 'compatRemoveMany', bucket: first, write: true, compat: true }
-    if (segments.length > 1 && method === 'POST') return named('upload', 0, { write: true, insertOnly: req.headers?.['x-upsert'] !== 'true', multipart: /^multipart\/form-data\s*;/i.test(req.headers?.['content-type'] ?? '') })
+    const multipart = /^multipart\/form-data\s*;/i.test(req.headers?.['content-type'] ?? '')
+    if (segments.length > 1 && method === 'POST') return named('upload', 0, { write: true, insertOnly: req.headers?.['x-upsert'] !== 'true', multipart })
+    // storage-js update() from a browser sends a form; a raw body keeps the
+    // Gregale PUT route, which already replaces the object.
+    if (segments.length > 1 && method === 'PUT' && multipart) return named('upload', 0, { write: true, insertOnly: false, multipart })
     return null
   }
   if (!prefixes.has(first)) return null

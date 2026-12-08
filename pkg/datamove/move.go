@@ -114,8 +114,8 @@ func Move(ctx context.Context, source, target *pgx.Conn, opts Options) (*Result,
 		return nil, err
 	}
 	schema.PreData, schema.PostData = DropUnknownSettings(schema.PreData, settings), DropUnknownSettings(schema.PostData, settings)
-	if _, err := ttx.Exec(ctx, KeepPublicSQL); err != nil {
-		return nil, fmt.Errorf("record what public already holds on Gregale: %w", err)
+	if _, err := ttx.Exec(ctx, KeepExistingSQL); err != nil {
+		return nil, fmt.Errorf("record what public and api already hold on Gregale: %w", err)
 	}
 	if err := prepareTarget(ctx, ttx, inv); err != nil {
 		return nil, err

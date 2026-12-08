@@ -19245,10 +19245,14 @@ const (
 	DataAPIImportRESTBatchBytes = 896 << 10
 	DataAPIImportMaxFailures    = 100
 	DataAPIImportMaxLineBytes   = 16 << 20
+	// Each `import --as` request to the Data API ends within
+	// DataAPIImportRequestTimeout.
+	DataAPIImportRequestTimeout = 2 * time.Minute
 	// `data-api move supabase --verify --project` replays an anonymous read
 	// of each moved table's first DataAPIMoveReadSampleRows rows against
-	// both APIs.
+	// both APIs, each request within DataAPIMoveReadTimeout.
 	DataAPIMoveReadSampleRows = 20
+	DataAPIMoveReadTimeout    = 30 * time.Second
 	// `data-api move supabase --storage` grants server keys storage writes
 	// through policies that expire DataAPIMoveStorageGrantWindow ahead and
 	// are renewed as the copy runs, so a copy that dies cannot leave the

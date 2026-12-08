@@ -148,7 +148,7 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
       // A missing or unsafe storage_objects table disables storage, not the API.
       if (config.storageUnavailable) return problem(res, 503, 'storage_unavailable')
       storage = storageRoute(req, config.storage)
-      if (storage.code) { const { code: _, ...fields } = supabaseError(storage.status, storage.code); return problem(res, storage.status, storage.code, storage.compat ? supabaseError(storage.status, storage.code) : fields) }
+      if (storage.code) { const { code: _, ...fields } = supabaseError(storage.status, storage.code); return problem(res, storage.status, storage.code, storage.compat ? { ...supabaseError(storage.status, storage.code), gregale_code: storage.code } : fields) }
     } else if (!hooksOperation && !indexes && !req.url.startsWith('/rest/v1/') && !['/openapi.json', '/openapi-3.1.json', '/__gregale/schema'].includes(req.url)) return problem(res, 404, 'not_found')
     const writes = storage ? storage.write : !['GET', 'HEAD'].includes(req.method)
     // A committed write may have recorded changes: publish them promptly.

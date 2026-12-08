@@ -56,7 +56,7 @@ func TestMoveFromSupabase(t *testing.T) {
 		t.Fatalf("rows %d policies %d, want 11 and 3", res.Rows, res.Policies)
 	}
 	problems := fmt.Sprint(res.State.Problems)
-	for _, want := range []string{"public.profiles foreign key profiles_id_fkey", "public.user_ids", "public.first_user_ids", "policy custom_only", "public.read_users()"} {
+	for _, want := range []string{"public.profiles foreign key profiles_id_fkey", "public.user_ids", "public.first_user_ids", "policy custom_only", "public.read_users()", "public.notes trigger notes_webhook"} {
 		if !strings.Contains(problems, want) {
 			t.Errorf("problems %s do not name %s", problems, want)
 		}
@@ -88,7 +88,10 @@ func TestMoveFromSupabase(t *testing.T) {
 		{`{"gregale_access":"user","sub":"11111111-1111-1111-1111-111111111111"}`, 2},
 		{`{"gregale_access":"user","sub":"not-a-uuid"}`, 0},
 		{`{"gregale_access":"anonymous"}`, 1},
-		{`{"gregale_access":"server"}`, 4},
+		{`{"gregale_access":"server","gregale_server_key":"m"}`, 0},
+		{`{"gregale_access":"server","gregale_server_key":"a","gregale_agent":"bot"}`, 0},
+		{`{"gregale_access":"server","gregale_server_key":"a","sub":"11111111-1111-1111-1111-111111111111"}`, 2},
+		{`{"gregale_access":"server","gregale_server_key":"a"}`, 4},
 	} {
 		var n int
 		exec(ctx, t, check, `SELECT set_config('request.jwt.claims', $1, false)`, c.claims)
@@ -166,6 +169,10 @@ SELECT pg_stat_force_next_flush()`)
 			t.Errorf("after top-up %+v", c)
 		}
 	}
+	var reinsert bool
+	if err := check.QueryRow(ctx, `SELECT has_table_privilege('move_login', 'api.audit_log', 'INSERT')`).Scan(&reinsert); err != nil || reinsert {
+		t.Errorf("api.audit_log INSERT %v, %v: the move re-granted a table it did not create", reinsert, err)
+	}
 	var kept, enabled string
 	if err := check.QueryRow(ctx, `SELECT coalesce(to_regclass('public.app_own')::text, ''), (SELECT tgenabled::text FROM pg_trigger WHERE tgname = 'mark_edit' AND tgrelid = 'api.notes'::regclass)`).Scan(&kept, &enabled); err != nil || kept != "app_own" || enabled != "O" {
 		t.Errorf("public.app_own %q, trigger %q, %v: the move must leave the target's own public tables and turn triggers back on", kept, enabled, err)
@@ -210,6 +217,9 @@ CREATE TABLE public.notes (
 CREATE INDEX notes_owner ON public.notes (owner);
 CREATE FUNCTION public.mark_edit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.body := NEW.body || '+'; RETURN NEW; END $$;
 CREATE TRIGGER mark_edit BEFORE UPDATE ON public.notes FOR EACH ROW EXECUTE FUNCTION public.mark_edit();
+CREATE SCHEMA supabase_functions;
+CREATE FUNCTION supabase_functions.http_request() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
+CREATE TRIGGER notes_webhook AFTER INSERT ON public.notes FOR EACH ROW EXECUTE FUNCTION supabase_functions.http_request();
 COMMENT ON TABLE public.notes IS 'notes';
 ALTER TABLE public.notes ENABLE ROW LEVEL SECURITY;
 CREATE POLICY own_notes ON public.notes FOR ALL TO authenticated USING (owner = auth.uid()) WITH CHECK (owner = auth.uid());
@@ -226,7 +236,7 @@ INSERT INTO public.carts VALUES (1), (2);
 CREATE TABLE public.events (id int NOT NULL, at date NOT NULL, PRIMARY KEY (id, at)) PARTITION BY RANGE (at);
 CREATE TABLE public.events_2026 PARTITION OF public.events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
 INSERT INTO public.events VALUES (1, '2026-03-01');
-CREATE TABLE public.log (line text);
+CREATE TABLE public.log (line text PRIMARY KEY DEFERRABLE INITIALLY DEFERRED);
 INSERT INTO public.log VALUES ('one');
 CREATE POLICY only_mine ON public.notes AS RESTRICTIVE FOR SELECT TO authenticated USING (owner = auth.uid());
 COMMENT ON VIEW public.user_ids IS 'not moved';
@@ -282,7 +292,10 @@ GRANT USAGE ON SCHEMA api TO move_login;
 ALTER DEFAULT PRIVILEGES FOR ROLE move_owner IN SCHEMA api GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO move_login;
 ALTER DEFAULT PRIVILEGES FOR ROLE move_owner IN SCHEMA api GRANT USAGE, SELECT ON SEQUENCES TO move_login;
 GRANT move_login TO move_owner;
-CREATE TABLE public.app_own (x int)`)
+CREATE TABLE public.app_own (x int);
+CREATE TABLE api.audit_log (x int);
+ALTER TABLE api.audit_log OWNER TO move_owner;
+GRANT SELECT ON api.audit_log TO move_login`)
 	return srcURL.String(), owner.String()
 }
 

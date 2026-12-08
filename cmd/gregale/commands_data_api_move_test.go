@@ -91,3 +91,16 @@ func captureMoveStderr(t *testing.T, fn func()) string {
 	fn()
 	return stderr.String()
 }
+
+// A storage move with failed files is not done, so a script must not
+// switch traffic on it.
+func TestDataAPIMoveStorageFailuresExitNonZero(t *testing.T) {
+	_, restore := main.CaptureStdout(t)
+	defer restore()
+	if code := main.DataAPIMoveStorageExit(0); code != 0 {
+		t.Fatalf("clean storage move exit %d", code)
+	}
+	if code := main.DataAPIMoveStorageExit(2); code == 0 {
+		t.Fatal("a storage move with failed files exited 0")
+	}
+}
