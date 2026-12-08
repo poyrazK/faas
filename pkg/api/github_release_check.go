@@ -29,17 +29,21 @@ func ParseGitHubReleaseCheck(selector string) (workflow, job string, valid bool)
 }
 
 type GitHubReleaseCheckEvidence struct {
-	Workflow     string `json:"workflow"`
-	Job          string `json:"job"`
-	Status       string `json:"status"`
-	CommitSHA    string `json:"commit_sha"`
-	RunURL       string `json:"run_url,omitempty"`
-	Attempt      int64  `json:"attempt,omitempty"`
-	DeploymentID string `json:"deployment_id,omitempty"`
-	Retryable    bool   `json:"retryable,omitempty"`
+	Workflow                     string `json:"workflow"`
+	Job                          string `json:"job"`
+	Status                       string `json:"status"`
+	CommitSHA                    string `json:"commit_sha"`
+	RunURL                       string `json:"run_url,omitempty"`
+	Attempt                      int64  `json:"attempt,omitempty"`
+	DeploymentID                 string `json:"deployment_id,omitempty"`
+	Retryable                    bool   `json:"retryable,omitempty"`
+	DeploymentAttestationMissing bool   `json:"deployment_attestation_missing,omitempty"`
 }
 
 func (e GitHubReleaseCheckEvidence) Detail() string {
+	if e.DeploymentAttestationMissing {
+		return "The GitHub Actions job passed without recording access to this staged deployment. Check the deployment-check action and rerun the job."
+	}
 	if e.DeploymentID != "" {
 		switch e.Status {
 		case GitHubReleaseCheckPending:

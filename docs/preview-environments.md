@@ -1088,10 +1088,16 @@ approval flow. For direct promotion use
 The predecessor identifies the release that served before promotion. Tag
 deployments and branch-to-environment mappings use the standard workflow.
 
-For a public HTTP app, add `--verify-production` to check the app's canonical
-production URL after the guarded promotion. The gateway uses normal production
-routing and proves which deployment generated the response on the staged check
-path, or `/` if the candidate has no staged check. Keep the printed attempt ID
+For a public HTTP app, check the app's canonical production URL after the
+guarded promotion. Include the app slug and both deployment IDs.
+
+```sh
+gregale release traffic promote --app shop-api --release CANDIDATE --if-serving PREDECESSOR --verify-production
+```
+
+The gateway uses normal production routing and proves which deployment
+generated the response on the staged check path, or `/` if the candidate has no
+staged check. Keep the printed attempt ID
 to resume from another terminal, or use `gregale release timeline CANDIDATE`
 to recover it by deployment ID. If the check fails with an attributed response,
 review a rollback from the promotion attempt.

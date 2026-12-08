@@ -20,5 +20,9 @@ export type GitHubReleaseCheckEvidence = {
    * The provider exposed a failed job that can be reviewed for retry.
    */
   retryable?: boolean;
+  /**
+   * The completed GitHub job passed without a recorded grant for the exact staged deployment.
+   */
+  deployment_attestation_missing?: boolean;
 };
 

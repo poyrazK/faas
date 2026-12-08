@@ -670,7 +670,9 @@ var cliCommands = []cliCommand{
 				}},
 			}},
 			{Name: "email", Short: "Verify or change your sign-in email", Subcommands: []cliSub{
-				{Name: "verify", Short: "Send a new email verification link"},
+				{Name: "verify", Short: "Send a new email verification link, or confirm one", Positionals: []string{"[LINK|TOKEN]"},
+					Notes:    []string{"With no argument, mails a new 24-hour link. With the link from that mail (or its token), verifies the address without a browser, using this CLI's credentials. A link sent for another account, or by another Gregale, is refused without being used up."},
+					Examples: []string{"gregale account email verify", "gregale account email verify 'https://gregale.dev/v1/auth/verify-email?token=...'"}},
 				{Name: "update", Short: "Open the sign-in email change form in the browser", Notes: []string{"A confirmation link goes to the new address."}},
 			}},
 			{Name: "password", Short: "Change your password", Subcommands: []cliSub{

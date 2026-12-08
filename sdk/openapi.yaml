@@ -5343,6 +5343,46 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/auth/verify-email/confirm:
+    post:
+      tags: [auth]
+      operationId: verifyEmailWithKey
+      summary: Verify the email address with the token from the mailed link.
+      description: |
+        The browser-free way to spend a verification link: send the `token`
+        query value of the mailed link with the account's own full-access API
+        key. The token proves the mailbox and the key proves the account, as
+        a signed-in browser does on the link page. A token issued for another
+        account is refused with `403` and is not spent, as is a link from
+        another Gregale (`409`) when `link_host` is sent. Only these token
+        refusals (`403`, `410`) count toward the per-IP limit shared with the
+        sign-in routes. Available after the 30-day verification period ends,
+        when other routes answer `email_verification_required`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EmailVerificationConfirmRequest'}
+      responses:
+        '200':
+          description: The address is verified, or already was.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EmailVerificationConfirmResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409':
+          description: The link was mailed by another Gregale (`verification_link_other_server`); the token is not spent.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '410':
+          description: The token is invalid, expired or already used.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/auth/sessions/revoke_all:
     post:
       tags: [auth]
@@ -61809,6 +61849,7 @@ components:
         attempt: {type: integer, minimum: 1}
         deployment_id: {type: string, format: uuid, description: The exact candidate when the job is configured for deployment-specific checks.}
         retryable: {type: boolean, description: The provider exposed a failed job that can be reviewed for retry.}
+        deployment_attestation_missing: {type: boolean, description: The completed GitHub job passed without a recorded grant for the exact staged deployment.}
     DeploymentCheckRetryRequest:
       description: "Select the required deployment check and explain why a retry is needed."
       type: object
@@ -65488,6 +65529,20 @@ components:
       required: [status]
       properties:
         status: {type: string, enum: [sent, already_verified]}
+        email: {type: string, format: email}
+    EmailVerificationConfirmRequest:
+      description: "Body of `POST /v1/auth/verify-email/confirm`."
+      type: object
+      required: [token]
+      properties:
+        token: {type: string, maxLength: 128, description: "The `token` query value of the mailed verification link."}
+        link_host: {type: string, maxLength: 253, description: "The host of the link the token came from, when the caller had the whole link. A server with a platform domain refuses another Gregale's link with `409 verification_link_other_server`, without spending the token."}
+    EmailVerificationConfirmResponse:
+      description: "Result of `POST /v1/auth/verify-email/confirm`."
+      type: object
+      required: [status]
+      properties:
+        status: {type: string, enum: [verified, already_verified]}
         email: {type: string, format: email}
     SecurityActivityResponse:
       description: "Body of `GET /v1/account/security-activity`."

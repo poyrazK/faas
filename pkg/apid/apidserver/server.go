@@ -426,8 +426,12 @@ type server struct {
 	resendWebhookSecret string
 	// mailer emits the dunning + quota-warning emails. nil falls back
 	// to the noop sender so callers never need to nil-check.
-	deletionMailOutbox                  *mailoutbox.Service
-	verificationMailOutboxRequested     func() bool
+	deletionMailOutbox              *mailoutbox.Service
+	verificationMailOutboxRequested func() bool
+	// verificationLinkOrigin is FAAS_INTERNAL_MAIL_VERIFICATION_ORIGIN, the
+	// origin the mail outbox builds verification links on; the confirm
+	// route accepts links from its host too.
+	verificationLinkOrigin              string
 	passwordResetMailOutboxRequested    func() bool
 	passwordResetCredentials            *mailoutbox.ResetCredentials
 	magicLinkMailOutboxRequested        func() bool
@@ -2616,6 +2620,15 @@ func (s *server) handler() http.Handler {
 		CountStatuses: []int{http.StatusUnauthorized},
 	}, s.auth(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.postAccountEmailChange)))))
 	mux.HandleFunc("POST /v1/auth/verify-email/resend", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.resendEmailVerification))))
+	// Token refusals (another account's or a dead token) charge the per-IP
+	// bucket the browser link routes use. The limiter sits inside the
+	// authentication, MFA and scope checks, so a key without full access or
+	// a keyed success never charges it and a CI fleet behind one NAT does
+	// not lock itself out of /login. (authLimited already runs requireMFA.)
+	mux.HandleFunc("POST /v1/auth/verify-email/confirm", s.authLimited(s.requireScope(api.ScopesAdminOnly...)(
+		s.accountCredentialLimit(middleware.AuthLimitConfig{
+			CountStatuses: []int{http.StatusForbidden, http.StatusGone},
+		}, s.confirmEmailVerification))))
 	mux.HandleFunc("POST /v1/auth/logout", s.auth(s.requireMFA(s.logout)))
 	// The session inventory carries the owner's sign-in IPs and user
 	// agents, so a narrow automation key (usage:read, deploy:write, an

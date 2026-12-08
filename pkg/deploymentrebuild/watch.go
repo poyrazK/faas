@@ -20,6 +20,7 @@ import (
 )
 
 const PollInterval = 4 * time.Second
+const githubAttestationMissing = "attestation_missing"
 
 var ErrIdentity = errors.New("rebuild evidence did not match the saved receipt")
 
@@ -55,6 +56,7 @@ type Blocker struct {
 	Kind   string `json:"kind"`
 	Name   string `json:"name,omitempty"`
 	Status string `json:"status"`
+	detail string
 }
 
 // Apply reads the saved receipt before sending a mutation. If a previous
@@ -224,6 +226,18 @@ func readStagingChecks(ctx context.Context, client *api.Client, out *Watch, appI
 	if staging.Path != view.HTTPCheck.Path || staging.Status != "verified" || staging.HTTPStatus != view.HTTPCheck.HTTPStatus {
 		return ErrIdentity
 	}
+	switch timeline.Evidence.ApprovalState {
+	case api.ReleaseApprovalStateRejected:
+		view.Phase, view.Terminal = "blocked", true
+		view.Blocker = &Blocker{Kind: "release_approval", Status: api.ReleaseApprovalStateRejected}
+		view.Message = "The release approval was rejected. Review a new release before trying again."
+		return nil
+	case api.ReleaseApprovalStateExpired:
+		view.Phase, view.Terminal = "blocked", true
+		view.Blocker = &Blocker{Kind: "release_approval", Status: api.ReleaseApprovalStateExpired}
+		view.Message = "The release approval expired. Review a new release before trying again."
+		return nil
+	}
 	if blocker, err := firstBlocker(*out, staging, requirement); err != nil {
 		return err
 	} else if blocker != nil {
@@ -231,6 +245,8 @@ func readStagingChecks(ctx context.Context, client *api.Client, out *Watch, appI
 		switch blocker.Status {
 		case "failed", api.DeploymentCheckPolicyChanged:
 			view.Phase, view.Terminal = "blocked", true
+		case githubAttestationMissing:
+			view.Phase, view.Terminal, view.Message = "blocked", true, blocker.detail
 		case apihostingreceipt.StagedBrowserCheckExpired:
 			view.Phase, view.Terminal = "blocked", true
 			view.Message = apihostingreceipt.StagedBrowserCheckDetail(blocker.Status, staging.FirstFailure, staging.BrowserRunURL)
@@ -249,7 +265,7 @@ func readStagingChecks(ctx context.Context, client *api.Client, out *Watch, appI
 }
 
 func firstBlocker(out Watch, staging *api.ReleaseStagingEvidence, requirement *state.StagedGitHubCheck) (*Blocker, error) {
-	observed := make(map[string]string)
+	observed := make(map[string]api.GitHubReleaseCheckEvidence)
 	if policy := staging.CheckPolicy; policy != nil {
 		if policy.Revision != out.PolicyRevision || policy.Status == api.DeploymentCheckPolicyChanged {
 			return &Blocker{Kind: "deployment_policy", Status: api.DeploymentCheckPolicyChanged}, nil
@@ -258,7 +274,7 @@ func firstBlocker(out Watch, staging *api.ReleaseStagingEvidence, requirement *s
 			if job.DeploymentID != out.DeploymentID || job.CommitSHA != out.CommitSHA {
 				return nil, fmt.Errorf("%w: GitHub job", ErrIdentity)
 			}
-			observed[job.Workflow+":"+job.Job] = job.Status
+			observed[job.Workflow+":"+job.Job] = job
 		}
 	}
 	if job := staging.GitHubCheck; job != nil {
@@ -268,11 +284,19 @@ func firstBlocker(out Watch, staging *api.ReleaseStagingEvidence, requirement *s
 		if job.CommitSHA != out.CommitSHA || (job.DeploymentID != out.DeploymentID && !(commitScoped && job.DeploymentID == "")) {
 			return nil, fmt.Errorf("%w: GitHub job", ErrIdentity)
 		}
-		observed[selector] = job.Status
+		observed[selector] = *job
 	}
 	var pending *Blocker
 	for _, selector := range out.RequiredChecks {
-		status := observed[selector]
+		job := observed[selector]
+		status := job.Status
+		if status == api.GitHubReleaseCheckUnavailable && job.DeploymentAttestationMissing {
+			detail := job.Detail()
+			if job.RunURL != "" {
+				detail += " GitHub Actions run: " + job.RunURL
+			}
+			return &Blocker{Kind: "github_job", Name: selector, Status: githubAttestationMissing, detail: detail}, nil
+		}
 		if status == api.GitHubReleaseCheckPassed {
 			continue
 		}

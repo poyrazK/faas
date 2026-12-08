@@ -524,6 +524,8 @@ export type { EdgeWAFReviewGroup } from './EdgeWAFReviewGroup.js';
 export type { EdgeWAFReviewResponse } from './EdgeWAFReviewResponse.js';
 export type { EgressOverageRequest } from './EgressOverageRequest.js';
 export type { EgressOverageResponse } from './EgressOverageResponse.js';
+export type { EmailVerificationConfirmRequest } from './EmailVerificationConfirmRequest.js';
+export type { EmailVerificationConfirmResponse } from './EmailVerificationConfirmResponse.js';
 export type { EmailVerificationResendResponse } from './EmailVerificationResendResponse.js';
 export type { EnableAlertPresetRequest } from './EnableAlertPresetRequest.js';
 export type { EnableEdgeAttackModeRequest } from './EnableEdgeAttackModeRequest.js';

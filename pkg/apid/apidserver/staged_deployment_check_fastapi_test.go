@@ -173,11 +173,11 @@ func TestStagedDeploymentCheckFastAPI(t *testing.T) {
 		t.Fatal("the late result moved traffic to the replacement")
 	}
 	view := newStagedCheckSurfaceFixture(t, s, handler, customer.URL, cli, agent, account.ID)
-	view.require(t, admin, second, api.GitHubReleaseCheckFailed, 1)
+	view.require(t, admin, second, api.GitHubReleaseCheckFailed, 1, false)
 	unverified := jobs[202]
 	unverified.Status = api.GitHubReleaseCheckPassed
 	jobs[202] = unverified
-	view.require(t, admin, second, api.GitHubReleaseCheckUnavailable, 1)
+	view.require(t, admin, second, api.GitHubReleaseCheckUnavailable, 1, true)
 	if _, err := admin.PatchDeploymentTrafficIfServing(ctx, second.ID, 100, base.ID); err == nil {
 		t.Fatal("a passing job without exact deployment access moved traffic")
 	}
@@ -187,7 +187,7 @@ func TestStagedDeploymentCheckFastAPI(t *testing.T) {
 	retry := jobs[202]
 	retry.Status = api.GitHubReleaseCheckPassed
 	jobs[202] = retry
-	view.require(t, admin, second, api.GitHubReleaseCheckPassed, 2)
+	view.require(t, admin, second, api.GitHubReleaseCheckPassed, 2, false)
 	promoted, err := admin.PatchDeploymentTrafficIfServing(ctx, second.ID, 100, base.ID)
 	must(err)
 	if promoted.ID != second.ID || promoted.TrafficPercent != 100 {
@@ -230,12 +230,12 @@ func newStagedCheckSurfaceFixture(t *testing.T, s *server, handler http.Handler,
 		cli: cli, customerURL: customerURL, token: token, stateHome: t.TempDir()}
 }
 
-func (f stagedCheckSurfaceFixture) require(t *testing.T, admin *api.Client, d state.Deployment, status string, attempt int64) {
+func (f stagedCheckSurfaceFixture) require(t *testing.T, admin *api.Client, d state.Deployment, status string, attempt int64, attestationMissing bool) {
 	t.Helper()
 	timeline := f.read(t, admin, d)
 	expected := timeline.Evidence.Staging.GitHubCheck
 	if expected == nil || expected.Status != status || expected.Attempt != attempt || expected.DeploymentID != d.ID ||
-		!strings.HasSuffix(expected.RunURL, "/102/attempts/"+strconv.FormatInt(attempt, 10)) {
+		expected.DeploymentAttestationMissing != attestationMissing || !strings.HasSuffix(expected.RunURL, "/102/attempts/"+strconv.FormatInt(attempt, 10)) {
 		t.Fatalf("wrong exact deployment check: %+v", expected)
 	}
 }

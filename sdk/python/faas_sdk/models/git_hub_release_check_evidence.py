@@ -30,6 +30,8 @@ class GitHubReleaseCheckEvidence:
     """The exact candidate when the job is configured for deployment-specific checks."""
     retryable: bool | Unset = UNSET
     """The provider exposed a failed job that can be reviewed for retry."""
+    deployment_attestation_missing: bool | Unset = UNSET
+    """The completed GitHub job passed without a recorded grant for the exact staged deployment."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -51,6 +53,8 @@ class GitHubReleaseCheckEvidence:
 
         retryable = self.retryable
 
+        deployment_attestation_missing = self.deployment_attestation_missing
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -69,6 +73,8 @@ class GitHubReleaseCheckEvidence:
             field_dict["deployment_id"] = deployment_id
         if retryable is not UNSET:
             field_dict["retryable"] = retryable
+        if deployment_attestation_missing is not UNSET:
+            field_dict["deployment_attestation_missing"] = deployment_attestation_missing
 
         return field_dict
 
@@ -96,6 +102,8 @@ class GitHubReleaseCheckEvidence:
 
         retryable = d.pop("retryable", UNSET)
 
+        deployment_attestation_missing = d.pop("deployment_attestation_missing", UNSET)
+
         git_hub_release_check_evidence = cls(
             workflow=workflow,
             job=job,
@@ -105,6 +113,7 @@ class GitHubReleaseCheckEvidence:
             attempt=attempt,
             deployment_id=deployment_id,
             retryable=retryable,
+            deployment_attestation_missing=deployment_attestation_missing,
         )
 
         git_hub_release_check_evidence.additional_properties = d

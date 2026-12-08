@@ -2012,6 +2012,7 @@ var methodRouteMap = map[string]string{
 	"GET /v1/account/security-activity":              "SecurityActivity",
 	"DELETE /v1/account/sign-in-methods/{provider}":  "UnlinkSignInMethod",
 	"POST /v1/auth/verify-email/resend":              "ResendEmailVerification",
+	"POST /v1/auth/verify-email/confirm":             "ConfirmEmailVerification",
 	"POST /v1/orgs/{slug}/leave":                     "LeaveOrg",
 	"GET /v1/apps/{slug}/forks":                      "ListAppForks",
 	"POST /v1/apps/{slug}/forks":                     "CreateAppFork",

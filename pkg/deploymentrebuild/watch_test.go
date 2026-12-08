@@ -157,6 +157,47 @@ func TestWatchUsesRecordedBuildAndExactEvidence(t *testing.T) {
 		t.Fatalf("passing browser rerun did not clear the blocker: %+v (%v)", recovered, err)
 	}
 
+	for _, status := range []string{api.ReleaseApprovalStateRejected, api.ReleaseApprovalStateExpired} {
+		t.Run(status+" approval", func(t *testing.T) {
+			timeline.Evidence.ApprovalState = status
+			defer func() { timeline.Evidence.ApprovalState = "" }()
+			staging.GitHubCheck.Status = api.GitHubReleaseCheckPending
+			defer func() { staging.GitHubCheck.Status = api.GitHubReleaseCheckPassed }()
+			blocked, err := read(&recovered)
+			view := blocked.Observation
+			if err != nil || view.Phase != "blocked" || !view.Terminal ||
+				view.Blocker == nil || view.Blocker.Kind != "release_approval" || view.Blocker.Status != status ||
+				view.HTTPCheck == nil || view.HTTPCheck.DeploymentID != builtID || view.HTTPCheck.Status != "verified" {
+				t.Fatalf("approval did not stop the watch and retain staged proof: %+v (%v)", view, err)
+			}
+		})
+	}
+
+	t.Run("deployment attestation", func(t *testing.T) {
+		job := staging.GitHubCheck
+		original := *job
+		defer func() { *job = original }()
+		job.DeploymentID, job.Status = builtID, api.GitHubReleaseCheckUnavailable
+		job.RunURL, job.Attempt = "https://github.com/octo/fastapi/actions/runs/12/attempts/1", 1
+		retryable, err := read(&recovered)
+		if v := retryable.Observation; err != nil || v.Phase != "checking" || v.Terminal ||
+			v.Blocker == nil || v.Blocker.Status != api.GitHubReleaseCheckUnavailable {
+			t.Fatalf("a transient lookup failure stopped the watch: %+v (%v)", v, err)
+		}
+		job.DeploymentAttestationMissing = true
+		blocked, err := read(&retryable)
+		if v := blocked.Observation; err != nil || v.Phase != "blocked" || !v.Terminal ||
+			v.Blocker == nil || v.Blocker.Kind != "github_job" || v.Blocker.Status != githubAttestationMissing ||
+			!strings.Contains(v.Message, job.RunURL) || !strings.Contains(v.Message, "deployment-check action") {
+			t.Fatalf("missing attestation did not report the exact attempt and remediation: %+v (%v)", v, err)
+		}
+		job.Status, job.DeploymentAttestationMissing = api.GitHubReleaseCheckPassed, false
+		resumed, err := read(&blocked)
+		if v := resumed.Observation; err != nil || v.Phase != "verified" || v.Blocker != nil {
+			t.Fatalf("the attested rerun did not clear the blocker: %+v (%v)", v, err)
+		}
+	})
+
 	r.DeploymentID = newerID
 	if _, err := read(&active); !errors.Is(err, ErrIdentity) {
 		t.Fatalf("a receipt changed target without a fence: %v", err)

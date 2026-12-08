@@ -43,7 +43,11 @@ func (s *server) stagedGitHubCheck(ctx context.Context, app state.App, d state.D
 			return evidence
 		}
 		hasGrant, err := store.HasStagedDeploymentCheckGrant(ctx, d.ID, stagedDeploymentCheckRun(result, check))
-		if err != nil || !hasGrant {
+		if err != nil {
+			return evidence
+		}
+		if !hasGrant {
+			evidence.DeploymentAttestationMissing = true
 			return evidence
 		}
 	}
