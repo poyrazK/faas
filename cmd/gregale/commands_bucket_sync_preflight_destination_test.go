@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -117,5 +118,51 @@ func TestBucketSyncPreflightChecksDestination(t *testing.T) {
 		if _, err := os.Lstat(path); !os.IsNotExist(err) {
 			t.Errorf("preflight touched %q (%v)", path, err)
 		}
+	}
+}
+
+func TestBucketSyncPreflightRejectsNonWritableRestorePaths(t *testing.T) {
+	if (runtime.GOOS != "darwin" && runtime.GOOS != "linux") || os.Geteuid() == 0 {
+		t.Skip("requires Unix directory permissions enforced for the caller")
+	}
+	for _, tc := range []struct {
+		name, directory, key string
+	}{
+		{name: "existing parent", directory: ".", key: "object"},
+		{name: "missing nested parent", directory: ".", key: "nested/object"},
+		{name: "missing restore root", directory: "restore", key: "object"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ancestor := t.TempDir()
+			if err := os.Chmod(ancestor, 0500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := os.Chmod(ancestor, 0700); err != nil {
+					t.Error(err)
+				}
+			})
+			remote := bucketSyncRemoteObject{ETag: `"planned"`, SizeBytes: 128}
+			plan := bucketSyncPlan{Direction: "pull", Directory: filepath.Join(ancestor, tc.directory), Entries: []bucketSyncEntry{
+				{Key: tc.key, Path: tc.key, Action: "would_download", Remote: &remote},
+			}}
+			for _, opts := range []bucketSyncPreflightOptions{
+				{checkDestination: true},
+				{spaceProbe: func(*os.Root) (bucketSyncFilesystemSample, error) {
+					t.Error("preflight tried to budget a blocked download")
+					return bucketSyncFilesystemSample{device: 1, pool: 1, available: 1 << 20}, nil
+				}},
+			} {
+				metadata := &bucketSyncSpaceTestClient{objects: map[string]bucketSyncRemoteObject{tc.key: remote}}
+				report, err := preflightBucketSync(t.Context(), metadata, plan, opts)
+				if err != nil || report.Ready || len(report.Entries) != 1 ||
+					report.Entries[0].Status != "local_conflict" || len(metadata.checked) != 0 {
+					t.Fatalf("expected a local conflict before any remote checks: %+v (%v)", report, err)
+				}
+			}
+			if entries, err := os.ReadDir(ancestor); err != nil || len(entries) != 0 {
+				t.Fatalf("preflight changed the restore directory: %v (%v)", entries, err)
+			}
+		})
 	}
 }

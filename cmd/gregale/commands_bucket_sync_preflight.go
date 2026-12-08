@@ -138,6 +138,7 @@ func cmdBucketSyncPreflight(args []string) int {
 func preflightBucketSync(ctx context.Context, client bucketSyncPreflightClient, plan bucketSyncPlan, options bucketSyncPreflightOptions) (bucketSyncPreflightReport, error) {
 	var root, ancestor *os.Root
 	var rootInfo fs.FileInfo
+	var rootCreationBlocked bool
 	checkSpace := options.spaceProbe != nil && !options.publishOnly
 	checkDestination := options.checkDestination || options.publishOnly || checkSpace
 	if options.checkpointDir != "" || checkDestination {
@@ -153,6 +154,8 @@ func preflightBucketSync(ctx context.Context, client bucketSyncPreflightClient, 
 		}
 		if ancestor.Name() == plan.Directory {
 			root = ancestor
+		} else if checkDestination && !options.publishOnly {
+			rootCreationBlocked = bucketSyncCreateDirectoryBlocked(ancestor)
 		}
 	}
 	report := bucketSyncPreflightReport{
@@ -178,6 +181,9 @@ func preflightBucketSync(ctx context.Context, client bucketSyncPreflightClient, 
 			// Resume cleans these stages before scheduling, including for
 			// downloads that preflight rules out because of a local conflict.
 			checkBucketSyncResumeReplacement(root, path.Dir(entry.Path), saved.PullReplacement, &space, &row)
+		}
+		if row.Status == "" && rootCreationBlocked {
+			row.Status, row.Detail = "local_conflict", "parent directory does not permit creating the restore directory"
 		}
 		if row.Status == "" && (checkDestination || saved.PullSHA256 != "") {
 			parent, parentExists, occupied := checkBucketSyncDestination(ctx, root, entry, saved, options.publishOnly, &row)
@@ -323,7 +329,9 @@ func checkBucketSyncDestination(ctx context.Context, root *os.Root, entry bucket
 	parent, err := walkBucketSyncPullDirectory(root, path.Dir(entry.Path), false)
 	switch {
 	case errors.Is(err, fs.ErrNotExist) && parent != nil:
-		// Apply can create missing directories when it publishes the file.
+		if !publishOnly && bucketSyncCreateDirectoryBlocked(parent) {
+			row.Status, row.Detail = "local_conflict", "parent directory does not permit creating the restore directory"
+		}
 		return parent, false, false
 	case errors.Is(err, errBucketSyncPullDestination):
 		row.Status, row.Detail = "local_conflict", redactErrorText(err.Error())
@@ -353,6 +361,9 @@ func checkBucketSyncDestination(ctx context.Context, root *os.Root, entry bucket
 					row.Status, row.Detail = "local_conflict", detail
 				}
 			}
+		}
+		if row.Status == "" && !publishOnly && bucketSyncCreateFileBlocked(parent) {
+			row.Status, row.Detail = "local_conflict", "restore directory does not permit creating files"
 		}
 		return parent, true, false
 	case err != nil:

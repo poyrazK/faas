@@ -673,8 +673,8 @@ func bucketSyncStageRemovalBlocker(parent *os.Root, name string, info os.FileInf
 	if bucketSyncStageRemovalBlocked(parent, name, info) {
 		return bucketSyncProtectedStageDetail
 	}
-	if bucketSyncDirectoryWriteBlocked(parent) {
-		return "restore directory does not permit removing the stage"
+	if bucketSyncStageUnlinkBlocked(parent, name) {
+		return "restore filesystem does not permit removing the stage"
 	}
 	return ""
 }
@@ -683,7 +683,7 @@ func bucketSyncStagePublicationBlocker(parent *os.Root, name string, info os.Fil
 	if bucketSyncStageLinkBlocked(parent, name, info) {
 		return "restore stage has file flags that prevent publication"
 	}
-	if bucketSyncDirectoryWriteBlocked(parent) {
+	if bucketSyncCreateFileBlocked(parent) {
 		return "restore directory does not permit publishing the stage"
 	}
 	return ""

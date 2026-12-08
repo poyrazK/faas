@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -72,6 +73,118 @@ func TestBucketSyncPreflightRejectsProtectedStages(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBucketSyncCleanupChecksDeletePermission(t *testing.T) {
+	for _, tc := range []struct {
+		name, directoryACL, stageACL string
+		flags                        int
+		blocked                      bool
+	}{
+		{name: "append-only directory", flags: unix.UF_APPEND, blocked: true},
+		{name: "directory denies delete", directoryACL: "everyone deny delete_child", blocked: true},
+		{name: "file denies delete", stageACL: "everyone deny delete", blocked: true},
+		{name: "directory denies only mkdir", directoryACL: "everyone deny add_subdirectory"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			root, err := os.OpenRoot(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			const name = "replacement"
+			if err := root.WriteFile(name, make([]byte, 4096), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if tc.flags != 0 {
+				if err := unix.Chflags(dir, tc.flags); err != nil {
+					if errors.Is(err, unix.ENOTSUP) {
+						t.Skipf("test filesystem does not support file flags: %v", err)
+					}
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if err := unix.Chflags(dir, 0); err != nil {
+						t.Error(err)
+					}
+				})
+			}
+			if tc.directoryACL != "" {
+				setBucketSyncTestACL(t, dir, tc.directoryACL)
+			}
+			if tc.stageACL != "" {
+				setBucketSyncTestACL(t, filepath.Join(dir, name), tc.stageACL)
+			}
+			var row bucketSyncPreflightEntry
+			checkBucketSyncResumeReplacement(root, ".", name, &bucketSyncSpaceCheck{}, &row)
+			reclaim := estimateBucketSyncReclaimableStage(root, name)
+			err = removeBucketSyncPullReplacement(root, name)
+			if tc.blocked {
+				if row.Status != "local_conflict" || reclaim.bytes != 0 || !errors.Is(err, errBucketSyncPullDestination) {
+					t.Fatalf("expected blocked unlink without reclaim credit: %+v, %d bytes (%v)", row, reclaim.bytes, err)
+				}
+				if _, err := root.Lstat(name); err != nil {
+					t.Fatalf("blocked stage did not survive: %v", err)
+				}
+			} else if row.Status != "" || reclaim.bytes == 0 || err != nil {
+				t.Fatalf("unrelated ACL should allow cleanup: %+v, %d bytes (%v)", row, reclaim.bytes, err)
+			}
+		})
+	}
+}
+
+func TestBucketSyncPublishOnlyAllowsACLThatBlocksSubdirectories(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	const stage, key, body = "stage", "destination", "verified bytes"
+	if err := root.WriteFile(stage, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	setBucketSyncTestACL(t, dir, "everyone deny add_subdirectory")
+	hash := sha256.Sum256([]byte(body))
+	saved := bucketSyncEntryCheckpoint{PullStage: stage, PullSHA256: hex.EncodeToString(hash[:])}
+	entry := bucketSyncEntry{Key: key, Path: key, Remote: &bucketSyncRemoteObject{SizeBytes: int64(len(body))}}
+	var row bucketSyncPreflightEntry
+	checkBucketSyncPublishReady(t.Context(), root, root, entry, saved, &row)
+	if row.Status != "ready" {
+		t.Fatalf("expected an ACL that only blocks mkdir to allow publication: %+v", row)
+	}
+	entry.Path = "nested/destination"
+	row = bucketSyncPreflightEntry{}
+	parent, _, _ := checkBucketSyncDestination(t.Context(), root, entry, bucketSyncEntryCheckpoint{}, false, &row)
+	if parent != nil {
+		_ = parent.Close()
+	}
+	if row.Status != "local_conflict" {
+		t.Fatalf("preflight should reject a restore that needs to create a subdirectory: %+v", row)
+	}
+}
+
+func setBucketSyncTestACL(t *testing.T, name, rule string) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("requires ACLs enforced for the caller")
+	}
+	var space unix.Statfs_t
+	if err := unix.Statfs(name, &space); err != nil {
+		t.Fatal(err)
+	}
+	if unix.ByteSliceToString(space.Fstypename[:]) != "apfs" {
+		t.Skip("requires APFS ACLs")
+	}
+	if output, err := exec.Command("/bin/chmod", "+a", rule, name).CombinedOutput(); err != nil {
+		t.Fatalf("set ACL: %s (%v)", output, err)
+	}
+	t.Cleanup(func() {
+		if output, err := exec.Command("/bin/chmod", "-N", name).CombinedOutput(); err != nil {
+			t.Errorf("clear ACL: %s (%v)", output, err)
+		}
+	})
 }
 
 func TestBucketSyncPublishOnlyWithImmutableVerifiedStage(t *testing.T) {

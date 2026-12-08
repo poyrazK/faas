@@ -19,9 +19,22 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const bucketSyncAPFSPoolFlag uint64 = 1 << 63
-const bucketSyncDirectorySearchFlags = unix.O_SEARCH
-const bucketSyncStageLinkFlags = unix.UF_IMMUTABLE | unix.SF_IMMUTABLE | unix.UF_APPEND | unix.SF_APPEND
+const (
+	bucketSyncAPFSPoolFlag         uint64 = 1 << 63
+	bucketSyncDirectorySearchFlags        = unix.O_SEARCH
+	bucketSyncStageLinkFlags              = unix.UF_IMMUTABLE | unix.SF_IMMUTABLE | unix.UF_APPEND | unix.SF_APPEND
+
+	// Darwin's sys/unistd.h defines separate rights for adding a file
+	// (_WRITE_OK), adding a directory (_APPEND_OK), and deleting an entry.
+	// The creation checks also request _EXECUTE_OK to search the directory.
+	bucketSyncCreateFileAccess      = 1<<10 | 1<<11
+	bucketSyncCreateDirectoryAccess = 1<<13 | 1<<11
+	bucketSyncDeleteAccess          = 1 << 12 // _DELETE_OK
+)
+
+func bucketSyncStageUnlinkBlocked(parent *os.Root, name string) bool {
+	return bucketSyncAccessBlocked(parent, name, bucketSyncDeleteAccess)
+}
 
 func bucketSyncStageRemovalBlocked(_ *os.Root, _ string, info os.FileInfo) bool {
 	stat, ok := info.Sys().(*syscall.Stat_t)

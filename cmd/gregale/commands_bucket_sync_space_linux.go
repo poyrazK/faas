@@ -9,7 +9,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const bucketSyncDirectorySearchFlags = unix.O_PATH | unix.O_DIRECTORY
+const (
+	bucketSyncDirectorySearchFlags  = unix.O_PATH | unix.O_DIRECTORY
+	bucketSyncCreateFileAccess      = unix.W_OK | unix.X_OK
+	bucketSyncCreateDirectoryAccess = bucketSyncCreateFileAccess
+)
 
 func bucketSyncFilesystemPool(device uint64, _ unix.Statfs_t) (uint64, error) {
 	return device, nil
@@ -23,6 +27,15 @@ func measureBucketSyncVolumeReserve(*os.File, *bucketSyncFilesystemSample) {}
 
 func bucketSyncStageRemovalBlocked(parent *os.Root, name string, info os.FileInfo) bool {
 	return bucketSyncStageLinkBlocked(parent, name, info)
+}
+
+func bucketSyncStageUnlinkBlocked(parent *os.Root, _ string) bool {
+	if bucketSyncCreateFileBlocked(parent) {
+		return true
+	}
+	// An append-only directory allows new entries but prevents unlinking.
+	info, err := parent.Stat(".")
+	return err == nil && bucketSyncStageRemovalBlocked(parent, ".", info)
 }
 
 func bucketSyncStageLinkBlocked(parent *os.Root, name string, info os.FileInfo) bool {

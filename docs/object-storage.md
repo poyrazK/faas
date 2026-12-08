@@ -370,13 +370,12 @@ their remote revisions. It works for a fresh plan and with `--resume`.
 gregale bucket sync preflight restore.json --check-destination --json
 ```
 
-Occupied destinations and unsafe parent paths appear as `local_conflict`.
-Paths that cannot be inspected appear as `local_unreadable`. These entries
-skip remote checks and make preflight exit nonzero. Missing parent
-directories are eligible for download because apply can create them. When
-resuming after an interrupted publish, a destination that matches its
-verified staging file appears as `already_restored`. Apply rechecks paths
-when it runs.
+Occupied destinations, unsafe parent paths, and permissions that prevent
+creating files or missing directories appear as `local_conflict`. Paths that
+cannot be inspected appear as `local_unreadable`. These entries skip remote
+checks and make preflight exit nonzero. When resuming after an interrupted
+publish, a destination that matches its verified staging file appears as
+`already_restored`. Apply rechecks paths when it runs.
 
 Use `--check-space` to check destination paths and estimate space for the
 remaining downloads.
@@ -422,11 +421,10 @@ When download order determines which quota-limited files fit and can change the
 shared result, preflight reports `space_unverified`. Interrupted replacements
 reclaimed at startup can contribute shared space even when their volume is over
 quota or their destination is occupied. Online resume preflight reports a
-local conflict for a replacement that fails apply's cleanup checks. This
-includes a non-writable parent directory and immutable or append-only
-replacements on filesystems that expose those flags. Download stages with
-these restrictions contribute zero reclaimable bytes. Preflight reports a
-local conflict when the selected download path would discard one.
+local conflict for a replacement that fails apply's cleanup checks.
+Stages blocked by permissions, deletion ACLs, or immutable and append-only
+flags contribute zero reclaimable bytes. Preflight reports a local conflict
+when the selected download path would discard one.
 Preflight also reports
 `space_unverified` when cleanup on a sibling volume might make a currently
 blocked download fit, or when capacity depends on when workers discard their

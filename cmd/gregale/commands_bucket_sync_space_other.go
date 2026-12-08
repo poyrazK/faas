@@ -33,7 +33,15 @@ func bucketSyncStageLinkBlocked(*os.Root, string, os.FileInfo) bool {
 	return false
 }
 
-func bucketSyncDirectoryWriteBlocked(*os.Root) bool {
+func bucketSyncStageUnlinkBlocked(*os.Root, string) bool {
+	return false
+}
+
+func bucketSyncCreateFileBlocked(*os.Root) bool {
+	return false
+}
+
+func bucketSyncCreateDirectoryBlocked(*os.Root) bool {
 	return false
 }
 

@@ -51,13 +51,21 @@ func sampleBucketSyncFilesystem(parent *os.Root, measureReserve bool) (bucketSyn
 	return sample, nil
 }
 
-func bucketSyncDirectoryWriteBlocked(parent *os.Root) bool {
-	// Check access relative to the opened directory with effective credentials.
-	// A directory can allow entry creation or removal without allowing reads.
+func bucketSyncCreateFileBlocked(parent *os.Root) bool {
+	return bucketSyncAccessBlocked(parent, ".", bucketSyncCreateFileAccess)
+}
+
+func bucketSyncCreateDirectoryBlocked(parent *os.Root) bool {
+	return bucketSyncAccessBlocked(parent, ".", bucketSyncCreateDirectoryAccess)
+}
+
+func bucketSyncAccessBlocked(parent *os.Root, name string, mode uint32) bool {
+	// Check effective access through the opened directory, which may permit
+	// creating or removing entries without permitting directory reads.
 	dir, err := parent.OpenFile(".", bucketSyncDirectorySearchFlags, 0)
 	if err == nil {
 		defer dir.Close()
-		err = unix.Faccessat(int(dir.Fd()), ".", unix.W_OK|unix.X_OK, unix.AT_EACCESS)
+		err = unix.Faccessat(int(dir.Fd()), name, mode, unix.AT_EACCESS|unix.AT_SYMLINK_NOFOLLOW)
 	}
 	return errors.Is(err, os.ErrPermission) || errors.Is(err, unix.EROFS)
 }
