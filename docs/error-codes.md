@@ -84,6 +84,10 @@ HTTP 400 Bad Request · Invalid alert rule
 
 See [Alerts](alerts.md).
 
+### `analytics_archive_unavailable`
+
+HTTP 503 Service Unavailable · Analytics archive unavailable
+
 ### `analytics_cohort_limit`
 
 HTTP 409 Conflict · Cohort limit reached
@@ -95,6 +99,10 @@ HTTP 409 Conflict · Export destination limit reached
 ### `analytics_ingest_key_limit`
 
 HTTP 409 Conflict · Ingest key limit reached
+
+### `analytics_range_archived`
+
+HTTP 422 Unprocessable Entity · Analytics range archived
 
 ### `api_key_expired`
 

@@ -194,10 +194,14 @@ func TestExportPagesArchiveThenPostgres(t *testing.T) {
 	if _, _, err := x.Page(f.ctx, q, analyticsarchive.Cursor{Hot: true, Start: f.now.Add(-api.AnalyticsArchiveDeleteGrace)}, f.now); !errors.Is(err, analyticsarchive.ErrCursorExpired) {
 		t.Fatalf("an old cursor = %v; want ErrCursorExpired", err)
 	}
-	for _, bad := range []string{"a-bad", "a2026-01-01:0:1", "h1", "-1", "x", "17"} {
+	for _, bad := range []string{"a-bad", "a2026-01-01:0:1", "h1", "-1", "x"} {
 		if _, ok := analyticsarchive.ParseCursor(bad); ok {
 			t.Fatalf("cursor %q parsed", bad)
 		}
+	}
+	// A download begun before the cold tier carries on from Postgres.
+	if c, ok := analyticsarchive.ParseCursor("17"); !ok || !c.Hot || c.AfterID != 17 || !c.Start.IsZero() {
+		t.Fatalf("legacy cursor = %+v, %v; want a hot cursor after 17", c, ok)
 	}
 }
 

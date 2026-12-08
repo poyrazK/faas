@@ -151,11 +151,15 @@ func TestAnalyticsColdTier(t *testing.T) {
 		t.Fatalf("bad cursor = %d; want 400", res.Code)
 	}
 
-	res := e.Do(t, http.MethodGet, analyticsSourcesBase+"/events?event=order_completed&from="+from, nil, nil)
+	// A query covers at most api.AnalyticsQueryMaxDays, so the chart stops a
+	// month after the archived day.
+	until := url.QueryEscape(old.AddDate(0, 0, 30).Format(time.RFC3339))
+	res := e.Do(t, http.MethodGet, analyticsSourcesBase+"/events?event=order_completed&from="+from+"&until="+until, nil, nil)
 	var series api.InsightEventSeries
 	if err := json.Unmarshal(res.Body.Bytes(), &series); err != nil || res.Code != http.StatusOK {
 		t.Fatalf("series = %d %s", res.Code, res.Body.String())
 	}
+	monthLater := old.AddDate(0, 0, 30)
 	var archived int64
 	for _, p := range series.Points {
 		if p.Start.Equal(state.AnalyticsDay(old)) {
@@ -169,8 +173,8 @@ func TestAnalyticsColdTier(t *testing.T) {
 		method, path string
 		body         any
 	}{
-		{http.MethodGet, "/events?event=order_completed&by=property:plan&from=" + from, nil},
-		{http.MethodPost, "/funnel", api.InsightFunnelRequest{From: &old, Steps: []api.InsightStepRequest{{Event: "order_completed"}, {Event: "order_refunded"}}}},
+		{http.MethodGet, "/events?event=order_completed&by=property:plan&from=" + from + "&until=" + until, nil},
+		{http.MethodPost, "/funnel", api.InsightFunnelRequest{From: &old, Until: &monthLater, Steps: []api.InsightStepRequest{{Event: "order_completed"}, {Event: "order_refunded"}}}},
 	} {
 		res := e.Do(t, tc.method, analyticsSourcesBase+tc.path, tc.body, nil)
 		if res.Code != http.StatusUnprocessableEntity || !strings.Contains(res.Body.String(), "analytics_range_archived") {

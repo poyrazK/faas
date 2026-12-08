@@ -47,6 +47,14 @@ func ParseCursor(raw string) (Cursor, bool) {
 	if raw == "" {
 		return Cursor{}, true
 	}
+	// A cursor written before the cold tier is the last id alone; it carries
+	// on from Postgres, starting the cursor's life now.
+	if id, err := strconv.ParseInt(raw, 10, 64); err == nil {
+		if id < 0 {
+			return Cursor{}, false
+		}
+		return Cursor{Hot: true, AfterID: id}, true
+	}
 	fields := strings.Split(raw[1:], ":")
 	ints := make([]int64, 0, len(fields))
 	for _, f := range fields[min(1, len(fields)):] {
