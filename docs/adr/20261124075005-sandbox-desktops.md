@@ -500,3 +500,18 @@ An eval of nine harder desktop tasks (multi-app workflows, awkward UI, small web
 Checked on the test node against the board app: two cards dragged to Done and saved with `drag` (before: nothing moved), and with `down --at`, three `move`s and `up`.
 
 Rollout: any order. vmmd's separate move works on every image, the management server falls back on an older one, and the guest's new `--at`, steps and nudge reach a session with the desktop base image.
+
+## Amendment 23 (2026-12-08): several actions in one call
+
+Owner decision, 2026-12-08: fewer turns per task, by letting one call carry several actions, on both the MCP act tool and the stateless agents' `gregale_desktop`; a call stops at the first step that fails.
+
+In the hard-task eval (amendment 22) agents made 14.4 desktop calls a task. 42% were actions sent with `screenshot: false`, chained between two looks at the screen, because the agent had planned them from one screenshot: click a field, type, press tab, type, press enter. Each was a model turn. Folding each chain into one call would have left 8.4 calls a task; the board task 29 → 9, the wizard 17 → 8 (`scripts/agent-eval/desktop_turns.py` classifies a run's calls).
+
+1. **`action: "steps"` on the MCP act tool.** `steps` holds up to `SandboxDesktopActionStepsMax` (10) actions, each with its own action and fields as a call takes them; the screenshot, settle, format, quality, tree and scale fields are the call's. The steps type at most `SandboxDesktopMCPTypeMaxChars` together. Every step is checked, and its points scaled, before any runs.
+2. **The screen settles between steps.** Each step but the last runs as `gregale-desktop act --settle-ms 500 --wait`: `--wait` waits for the screen to go quiet, as the settle before a screenshot does (amendment 14), without taking one, so a menu a click opens is drawn before the next step clicks into it. The pacing that the round trip between two calls used to give is now the screen's own. The last step runs as one action does, and the call answers with the screen after it.
+3. **Stop at the first failure.** A step that fails ends the call: the answer says `done: false`, `failed_step` (from 1), `steps_done`, `error`, and carries the screen at that moment (with `screenshot: false`, where to look). The steps after it never run. A failure that is not the step's own (the session is gone, the exec failed) is the call's error, as for one action. A last step that ran but whose screen or tree could not be read is not a failed step (the agent would run it again): the call answers `done: true` with `screenshot_error`. The steps run within the act tool's time less a reserve for the answer; a step cut off by it is the failed step, with `desktop_timeout`, and the answer still carries the screen.
+4. **`settle_ms` with `screenshot: false`** waits for the screen after the action (`act --wait`) instead of being refused; agents asked for it.
+5. **Older images.** An image before this amendment refuses `--wait` before running anything; the tool then runs the step alone and pauses 300 ms (`desktopStepPause`).
+6. **Eval.** Variant `one-step` serves the act tool without steps, to compare with `tree`; `tool_use` counts each step as an action and `step_calls` the calls that carried steps.
+
+The hosted `gregale_desktop` takes steps in a second slice: `sandbox_actions` keeps one row per tool call (`UNIQUE (endpoint_id, thread_id, tool_call_id)`), so steps there are one action of a new kind, `desktop_steps`, whose steps vmmd runs in order and stops at the first failure — a kind CHECK migration and a steps field in the schedd and vmmd protos.
