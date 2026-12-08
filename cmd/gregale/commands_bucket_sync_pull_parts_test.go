@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -65,6 +66,99 @@ func TestBucketSyncReusesPreparationOnlyForUnchangedStage(t *testing.T) {
 	changed, err := prepareBucketSyncPullStage(t.Context(), file, saved, plan, layout, first, &progress)
 	if err != nil || changed == first || changed.confirmed != 0 || saved.PullParts.Completed[0] != 0 {
 		t.Fatalf("changed stage was not reverified: %+v, marks %v (%v)", changed, saved.PullParts.Completed, err)
+	}
+}
+
+func TestBucketSyncPullFullyStagedChecksRevisionAfterSpaceWait(t *testing.T) {
+	const etag, key = `"planned"`, "file"
+	payloads := [][]byte{bytes.Repeat([]byte("a"), int(api.MinMultipartPartBytes)), []byte("last part")}
+	var manifest api.ObjectMultipartDownloadChecksum
+	var parts []objectchecksum.Part
+	var size int64
+	for i, payload := range payloads {
+		hash := sha256.Sum256(payload)
+		number, length := int32(i+1), int64(len(payload))
+		value := base64.StdEncoding.EncodeToString(hash[:])
+		parts = append(parts, objectchecksum.Part{Number: number, Size: length, Value: value})
+		manifest.Parts = append(manifest.Parts, api.ObjectMultipartDownloadPart{PartNumber: number, SizeBytes: length, ChecksumSHA256: value})
+		size += length
+	}
+	composite, err := objectchecksum.Build(objectchecksum.Policy{Algorithm: "SHA256", Type: objectchecksum.Composite}, parts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest.ChecksumSHA256 = composite.Value
+	download := bucketDownloadPlan{ETag: etag, Size: size, Manifest: &manifest}
+	encoded, err := json.Marshal(download)
+	if err != nil {
+		t.Fatal(err)
+	}
+	layout := sha256.Sum256(encoded)
+	var plans atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req api.ObjectDownloadPlanRequest
+		if r.Method != http.MethodPost || filepath.Base(r.URL.Path) != "download-plan" ||
+			json.NewDecoder(r.Body).Decode(&req) != nil || req.Key != key || req.IfMatch != etag {
+			t.Errorf("unexpected request for a fully staged restore: %s %s %+v", r.Method, r.URL.Path, req)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if plans.Add(1) == 2 {
+			api.WriteProblem(w, api.NewProblem(http.StatusPreconditionFailed, "object_storage_precondition_failed", "", ""))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(api.ObjectDownloadPlan{
+			ETag: etag, SizeBytes: size, Manifest: manifest, PartProofs: []string{"proof-1", "proof-2"}, ExpiresAt: time.Now().Add(time.Minute),
+		})
+	}))
+	defer server.Close()
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	entry := bucketSyncEntry{Key: key, Path: key, Action: "would_download", Remote: &bucketSyncRemoteObject{ETag: etag, SizeBytes: size}}
+	plan := bucketSyncPlan{App: "demo", Bucket: uuid.NewString(), Directory: root.Name(), Direction: "pull"}
+	saved := bucketSyncEntryCheckpoint{
+		Result:    bucketSyncApplyResult{Key: key, Path: key, Action: entry.Action, Status: "pending", Resumable: true},
+		PullStage: bucketSyncPullStagePrefix + uuid.NewString(),
+		PullParts: &bucketSyncPullParts{LayoutSHA256: hex.EncodeToString(layout[:]), Completed: []byte{1, 1}},
+	}
+	if err := root.WriteFile(saved.PullStage, bytes.Join(payloads, nil), 0600); err != nil {
+		t.Fatal(err)
+	}
+	checkpoint := filepath.Join(t.TempDir(), "checkpoint.json")
+	if err := writeBucketSyncCheckpoint(checkpoint, saved); err != nil {
+		t.Fatal(err)
+	}
+	const floor = 1024
+	available := uint64(floor + size)
+	options := bucketSyncApplyOptions{resume: true, minFreeBytes: floor, spaceProbe: func(*os.Root) (uint64, uint64, error) {
+		return 1, available, nil
+	}}
+	ctx := t.Context()
+	client := api.NewClient(server.URL, "fixture")
+	budget := newBucketSyncStagingBudget(ctx, client, plan.App, options)
+	release, err := budget.reserveRestoreSpace(ctx, root, size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	available = floor
+	var progress bucketSyncFileProgress
+	_, err = applyBucketSyncPullEntry(ctx, client, root, plan, entry, checkpoint, saved, options, budget, nil, &progress)
+	release()
+	var wait bucketSyncRestoreSpaceWait
+	if !errors.As(err, &wait) || wait.prepared == nil || wait.prepared.confirmed != size {
+		t.Fatalf("expected the fully staged restore to wait for disk admission: %+v (%v)", wait.prepared, err)
+	}
+	result, err := applyBucketSyncPullEntry(ctx, client, root, plan, entry, checkpoint, saved, options, budget, wait.prepared, &progress)
+	if err != nil || result.Status != "conflict" || plans.Load() != 2 {
+		t.Fatalf("expected conflict after revalidating the pinned layout: %+v, plans=%d (%v)", result, plans.Load(), err)
+	}
+	for _, name := range []string{key, saved.PullStage} {
+		if _, err := root.Lstat(name); !os.IsNotExist(err) {
+			t.Fatalf("conflicting restore left %q on disk: %v", name, err)
+		}
 	}
 }
 

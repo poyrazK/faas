@@ -26,15 +26,18 @@ type bucketSyncFilesystemKey struct {
 
 type bucketSyncSpaceGroup struct {
 	bucketSyncFilesystemReport
+	device   uint64
+	stages   []bucketSyncReclaimableStage
 	entries  []int
 	overflow bool
 }
 
 type bucketSyncReclaimableStage struct {
-	name     string
-	info     os.FileInfo
-	identity [2]uint64
-	bytes    uint64
+	directory string
+	name      string
+	info      os.FileInfo
+	identity  [2]uint64
+	bytes     uint64
 }
 
 type bucketSyncSpaceCheck struct {
@@ -56,7 +59,10 @@ func (check *bucketSyncSpaceCheck) add(parent *os.Root, bytes int64, reclaim buc
 	if !exists {
 		i = len(check.groups)
 		check.index[key] = i
-		group := bucketSyncSpaceGroup{bucketSyncFilesystemReport: bucketSyncFilesystemReport{Directory: directory, MinFreeBytes: check.floor}}
+		group := bucketSyncSpaceGroup{
+			bucketSyncFilesystemReport: bucketSyncFilesystemReport{Directory: directory, MinFreeBytes: check.floor},
+			device:                     device,
+		}
 		if err == nil {
 			group.AvailableBytes = &available
 		} else {
@@ -75,7 +81,9 @@ func (check *bucketSyncSpaceCheck) add(parent *os.Root, bytes int64, reclaim buc
 		current := estimateBucketSyncReclaimableStage(parent, reclaim.name)
 		if sameBucketSyncStage(reclaim.info, current.info) {
 			check.credited[reclaim.identity] = true
-			group.ReclaimableBytes += min(reclaim.bytes, current.bytes, math.MaxUint64-group.ReclaimableBytes)
+			current.directory = directory
+			current.bytes = min(reclaim.bytes, current.bytes)
+			group.stages = append(group.stages, current)
 		}
 	}
 	required := uint64(bytes)
@@ -87,10 +95,60 @@ func (check *bucketSyncSpaceCheck) add(parent *os.Root, bytes int64, reclaim buc
 	group.entries = append(group.entries, entryIndex)
 }
 
+func (stage bucketSyncReclaimableStage) recheck() bucketSyncReclaimableStage {
+	parent, err := os.OpenRoot(stage.directory)
+	if err != nil {
+		return bucketSyncReclaimableStage{}
+	}
+	defer parent.Close()
+	current := estimateBucketSyncReclaimableStage(parent, stage.name)
+	if !sameBucketSyncStage(stage.info, current.info) {
+		return bucketSyncReclaimableStage{}
+	}
+	stage.bytes = min(stage.bytes, current.bytes)
+	return stage
+}
+
+func (group *bucketSyncSpaceGroup) measureReclaimable(probe bucketSyncSpaceProbe) {
+	stages := group.stages
+	if len(group.entries) > 1 && len(stages) != 0 {
+		// A later probe may already include space freed by deleting an
+		// earlier entry's stage. Check all candidates around one shared
+		// sample, while keeping the lowest raw free-space measurement.
+		stages = stages[:0]
+		for _, stage := range group.stages {
+			if current := stage.recheck(); current.bytes != 0 {
+				stages = append(stages, current)
+			}
+		}
+		if len(stages) == 0 {
+			return
+		}
+		parent, err := os.OpenRoot(group.Directory)
+		if err != nil {
+			return
+		}
+		device, available, err := probe(parent)
+		_ = parent.Close()
+		if err != nil || device != group.device {
+			return
+		}
+		*group.AvailableBytes = min(*group.AvailableBytes, available)
+		for i, stage := range stages {
+			stages[i] = stage.recheck()
+		}
+	}
+	for _, stage := range stages {
+		group.ReclaimableBytes += min(stage.bytes, math.MaxUint64-group.ReclaimableBytes)
+	}
+}
+
 func (check *bucketSyncSpaceCheck) finish(report *bucketSyncPreflightReport) {
-	for _, group := range check.groups {
+	for i := range check.groups {
+		group := &check.groups[i]
 		var capacity uint64
 		if group.AvailableBytes != nil {
+			group.measureReclaimable(check.probe)
 			available := *group.AvailableBytes
 			capacity = available + min(group.ReclaimableBytes, math.MaxUint64-available)
 		}

@@ -258,7 +258,8 @@ func applyBucketSyncPullEntry(ctx context.Context, c bucketTransferClient, root 
 	o := bucketTransferOptions{app: plan.App, bucket: plan.Bucket, key: entry.Key, versionID: entry.Remote.VersionID, parallel: 1}
 	var download bucketDownloadPlan
 	var layout string
-	if retained != nil && prepared != nil && prepared.stage == saved.PullStage && saved.PullParts.matches(prepared.layout, prepared.plan) {
+	reusedPlan := retained != nil && prepared != nil && prepared.stage == saved.PullStage && saved.PullParts.matches(prepared.layout, prepared.plan)
+	if reusedPlan {
 		download, layout = prepared.plan, prepared.layout
 	} else {
 		prepared = nil
@@ -355,7 +356,14 @@ func applyBucketSyncPullEntry(ctx context.Context, c bucketTransferClient, root 
 	if saved.PullParts == nil {
 		hash, err = downloadBucketSyncPull(ctx, c, plan, entry, stage, progress)
 	} else if err = syncBucketSyncPullDirectory(parent); err == nil {
-		hash, err = downloadBucketSyncPullParts(ctx, c, o, stage, download, checkpoint, saved, confirmed, progress)
+		if reusedPlan && confirmed == download.Size {
+			// A fully verified stage skips all guarded part reads. Check the
+			// pinned revision again after waiting for disk before publishing it.
+			err = recheckBucketSyncPullPlan(ctx, o, download, progress)
+		}
+		if err == nil {
+			hash, err = downloadBucketSyncPullParts(ctx, c, o, stage, download, checkpoint, saved, confirmed, progress)
+		}
 		if bucketSyncPullPartsUnavailable(err) {
 			// The plan and sign requests can reach different API hosts.
 			// Reset the stage before making the whole-object checkpoint

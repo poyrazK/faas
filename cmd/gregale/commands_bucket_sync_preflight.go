@@ -195,13 +195,13 @@ func preflightBucketSync(ctx context.Context, client bucketSyncPreflightClient, 
 		}
 		report.Entries = append(report.Entries, row)
 	}
+	space.finish(&report)
 	if rootInfo != nil {
 		current, err := os.Lstat(ancestor.Name())
 		if err != nil || !current.IsDir() || !os.SameFile(rootInfo, current) {
 			return bucketSyncPreflightReport{}, errors.New("restore directory changed during preflight")
 		}
 	}
-	space.finish(&report)
 	var pending []*bucketSyncPreflightEntry
 	for i := range report.Entries {
 		row := &report.Entries[i]
@@ -295,12 +295,14 @@ func checkBucketSyncDestination(ctx context.Context, root *os.Root, entry bucket
 		if saved.PullSHA256 != "" {
 			checkBucketSyncPublishReady(ctx, root, parent, entry, saved, row)
 		} else if saved.PullStage != "" {
-			_, stageErr := inspectBucketSyncPullStage(parent, saved.PullStage)
+			stage, stageErr := inspectBucketSyncPullStage(parent, saved.PullStage)
 			switch {
 			case errors.Is(stageErr, errBucketSyncPullDestination):
 				row.Status, row.Detail = "local_conflict", "restore stage is not a private regular file"
 			case stageErr != nil && !errors.Is(stageErr, fs.ErrNotExist):
 				row.Status, row.Detail = "local_unreadable", redactErrorText(stageErr.Error())
+			case stageErr == nil && saved.PullParts != nil && checkBucketDownloadLinkCount(stage) != nil:
+				row.Status, row.Detail = "local_conflict", "multipart restore stage has another hard link"
 			}
 		}
 		return parent, true
@@ -366,9 +368,6 @@ func checkBucketSyncPublishReady(ctx context.Context, root, parent *os.Root, ent
 }
 
 func checkBucketSyncStagedParts(ctx context.Context, client bucketTransferClient, plan bucketSyncPlan, entry bucketSyncEntry, parent *os.Root, saved bucketSyncEntryCheckpoint, row *bucketSyncPreflightEntry) int64 {
-	if !slices.Contains(saved.PullParts.Completed, 1) && len(saved.PullParts.Prefixes) == 0 {
-		return 0
-	}
 	before, err := parent.Lstat(saved.PullStage)
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0
@@ -379,6 +378,9 @@ func checkBucketSyncStagedParts(ctx context.Context, client bucketTransferClient
 	}
 	if !before.Mode().IsRegular() || before.Mode().Perm()&0077 != 0 || checkBucketDownloadLinkCount(before) != nil {
 		row.Status, row.Detail = "local_conflict", "restore stage is not a private regular file"
+		return 0
+	}
+	if !slices.Contains(saved.PullParts.Completed, 1) && len(saved.PullParts.Prefixes) == 0 {
 		return 0
 	}
 

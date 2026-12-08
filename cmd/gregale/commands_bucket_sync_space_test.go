@@ -104,7 +104,11 @@ func TestBucketSyncPreflightSpaceByFilesystem(t *testing.T) {
 	if err != nil || report.Ready || len(report.Entries) != len(paths) || len(report.Filesystems) != 3 {
 		t.Fatalf("unexpected preflight report %+v (%v)", report, err)
 	}
-	if !slices.Equal(probed, []string{"volume-a/existing", "volume-a", "volume-b", "volume-c"}) {
+	wantProbes := []string{"volume-a/existing", "volume-a", "volume-b", "volume-c"}
+	if len(probed) == len(wantProbes)+1 && probed[len(wantProbes)] == "volume-a/existing" {
+		wantProbes = append(wantProbes, "volume-a/existing")
+	}
+	if !slices.Equal(probed, wantProbes) {
 		t.Errorf("unexpected filesystem probes %v", probed)
 	}
 	if !slices.Equal(client.checked, []string{paths[2]}) {
@@ -132,6 +136,108 @@ func TestBucketSyncPreflightSpaceByFilesystem(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "volume-a/missing")); !os.IsNotExist(err) {
 		t.Fatalf("preflight touched a missing directory (%v)", err)
+	}
+}
+
+func TestBucketSyncPreflightGroupsOnlyStableReclaimableStages(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("filesystem allocation measurements require Linux or macOS")
+	}
+	const kib = 1024
+	for _, test := range []struct {
+		name        string
+		removeAt    int
+		wantStatus  string
+		wantProbes  int
+		wantReclaim bool
+	}{
+		{name: "stage remains allocated", wantStatus: "sufficient", wantProbes: 3, wantReclaim: true},
+		{name: "stage removed during a later entry probe", removeAt: 2, wantStatus: "insufficient_space", wantProbes: 2},
+		{name: "stage removed during the shared probe", removeAt: 3, wantStatus: "insufficient_space", wantProbes: 3},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root, err := os.OpenRoot(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			const stage = "obsolete-stage"
+			if err := root.WriteFile(stage, bytes.Repeat([]byte("x"), 32*kib), 0600); err != nil {
+				t.Fatal(err)
+			}
+			reclaim := estimateBucketSyncReclaimableStage(root, stage)
+			if reclaim.bytes < 32*kib {
+				t.Fatalf("expected an allocated stage, got %d bytes", reclaim.bytes)
+			}
+			probes := 0
+			check := bucketSyncSpaceCheck{
+				floor: 8 * kib, index: make(map[bucketSyncFilesystemKey]int), credited: make(map[[2]uint64]bool),
+				probe: func(*os.Root) (uint64, uint64, error) {
+					probes++
+					if probes == test.removeAt {
+						if err := root.Remove(stage); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if probes == 2 {
+						return 1, 104 * kib, nil
+					}
+					return 1, 105 * kib, nil
+				},
+			}
+			check.add(root, 64*kib, reclaim, 0)
+			check.add(root, 64*kib, bucketSyncReclaimableStage{}, 1)
+			report := bucketSyncPreflightReport{Entries: make([]bucketSyncPreflightEntry, 2)}
+			check.finish(&report)
+			group := report.Filesystems[0]
+			if probes != test.wantProbes || group.Status != test.wantStatus ||
+				(group.ReclaimableBytes != 0) != test.wantReclaim || *group.AvailableBytes != 104*kib {
+				t.Fatalf("unexpected result after %d probes: %+v", probes, group)
+			}
+		})
+	}
+}
+
+func TestBucketSyncPreflightRejectsHardlinkedMultipartStageWithoutProgress(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("hard link validation requires Unix metadata")
+	}
+	dir := t.TempDir()
+	remote := bucketSyncRemoteObject{ETag: `"planned"`, SizeBytes: api.MinMultipartPartBytes + 1}
+	entry := bucketSyncEntry{Key: "file", Path: "file", Action: "would_download", Remote: &remote}
+	plan := bucketSyncPlan{App: "demo", Bucket: uuid.NewString(), Directory: dir, Direction: "pull", Entries: []bucketSyncEntry{entry}}
+	saved := bucketSyncEntryCheckpoint{
+		Result:    bucketSyncApplyResult{Key: entry.Key, Path: entry.Path, Action: entry.Action, Status: "pending", Resumable: true},
+		PullStage: bucketSyncPullStagePrefix + uuid.NewString(),
+		PullParts: &bucketSyncPullParts{LayoutSHA256: fmt.Sprintf("%064x", 1), Completed: []byte{0, 0}},
+	}
+	stage := filepath.Join(dir, saved.PullStage)
+	if err := os.WriteFile(stage, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(stage, filepath.Join(dir, "other-link")); err != nil {
+		t.Fatal(err)
+	}
+	checkpoints := t.TempDir()
+	if err := writeBucketSyncCheckpoint(bucketSyncEntryCheckpointPath(checkpoints, 0), saved); err != nil {
+		t.Fatal(err)
+	}
+	probe := func(*os.Root) (uint64, uint64, error) {
+		t.Error("preflight sampled space for a conflicting stage")
+		return 1, 1 << 30, nil
+	}
+	client := &bucketSyncSpaceTestClient{objects: map[string]bucketSyncRemoteObject{entry.Key: remote}}
+	for _, options := range []bucketSyncPreflightOptions{
+		{checkpointDir: checkpoints, checkDestination: true},
+		{checkpointDir: checkpoints, spaceProbe: probe},
+	} {
+		report, err := preflightBucketSync(t.Context(), client, plan, options)
+		if err != nil || report.Ready || len(report.Entries) != 1 || report.Entries[0].Status != "local_conflict" {
+			t.Fatalf("preflight accepted a hard-linked multipart stage: %+v (%v)", report, err)
+		}
+	}
+	if len(client.checked) != 0 {
+		t.Fatalf("preflight checked a conflicting stage's remote object: %v", client.checked)
 	}
 }
 

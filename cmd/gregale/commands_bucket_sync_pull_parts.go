@@ -90,6 +90,21 @@ func planBucketSyncPullParts(ctx context.Context, c bucketTransferClient, o buck
 	return download, hex.EncodeToString(digest[:]), nil
 }
 
+func recheckBucketSyncPullPlan(ctx context.Context, o bucketTransferOptions, download bucketDownloadPlan, progress *bucketSyncFileProgress) error {
+	progress.update("checking_layout", download.Size)
+	planned, err := fetchBucketDownloadPlan(ctx, download.proofs.client, o, download.ETag)
+	if bucketSyncPullPartsUnavailable(err) {
+		return err
+	}
+	if err != nil {
+		return bucketSyncPullReadError(err)
+	}
+	if !download.matchesLayout(planned.SizeBytes, &planned.Manifest) {
+		return errBucketSyncPullRemote
+	}
+	return nil
+}
+
 func prepareBucketSyncPullStage(ctx context.Context, file *os.File, saved bucketSyncEntryCheckpoint, plan bucketDownloadPlan, layout string, previous *bucketSyncPullPreparation, progress *bucketSyncFileProgress) (*bucketSyncPullPreparation, error) {
 	before, err := file.Stat()
 	if err != nil {
