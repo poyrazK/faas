@@ -52,8 +52,8 @@ type SandboxStore interface {
 	PauseLostSandbox(ctx context.Context, id, token string, retention time.Duration) (bool, error)
 	ExpireSandboxLeases(ctx context.Context) (requeued, failed, expired int64, err error)
 	ReserveSandboxSnapshot(ctx context.Context, r agentstore.SnapshotReservation) (agentstore.SandboxSnapshot, error)
-	CompleteSandboxSnapshot(ctx context.Context, id string, bytes int64, sha256 string) error
-	DeleteSandboxSnapshot(ctx context.Context, id string) error
+	CompleteReservedSandboxSnapshot(ctx context.Context, id, key string, bytes int64, sha256 string, unpackedBytes *int64) error
+	DeleteReservedSandboxSnapshot(ctx context.Context, id, key string) error
 	SweepableSandboxSnapshots(ctx context.Context, pendingTTL time.Duration, limit int) ([]agentstore.SweepableSandboxSnapshot, error)
 	RecordSandboxUsage(ctx context.Context, id, token string, u agentstore.SandboxUsage) (bool, error)
 	RecordSandboxTaskResult(ctx context.Context, id, token string, exitCode int, output []byte) error
@@ -335,7 +335,7 @@ type session struct {
 	end *sessionEnd
 	// persists maps each workspace persist's request to the snapshot
 	// reserved for it, so a report names only this session's reservations.
-	persists map[string]string
+	persists map[string]agentstore.SandboxSnapshot
 	// profile is the browser profile the session holds, and profileSaves
 	// its saves' requests to their reservations (ADR-20261128180713 §2).
 	profile      *agentstore.SessionBrowserProfile
@@ -430,7 +430,12 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 	}
 	// A resume restores its image's drive from its capture.
 	if claim.ImageMissing && (!claim.Resuming || claim.Resume == nil) {
-		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeImage, "the image the session boots was deleted before it started"})
+		code, detail := sandboxOutcomeImage, "the image the session boots was deleted before it started"
+		if claim.TemplateBuildID != "" {
+			code = api.CodeSandboxTemplateBuildUnavailable
+			detail = "the pinned template build " + claim.TemplateBuildID + " could not be loaded"
+		}
+		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, code, detail})
 		return
 	}
 	persistent := claim.Kind == agentstore.SandboxPersistent
@@ -459,7 +464,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 	start := &scheddpb.SandboxRunStart{
 		SandboxId: claim.ID, AccountId: claim.AccountID, Plan: claim.Plan, RamMb: int32(claim.RAMMB), Vcpu: int32(vcpu),
 		CpuMillicores: int32(vcpu * 1000), NetworkMode: claim.Network, WorkspaceKey: claim.WorkspaceKey,
-		ImageKey: claim.ImageKey, StartCmd: claim.StartCmd, ReadyCmd: claim.ReadyCmd, ReadyTimeoutMs: claim.ReadyTimeout.Milliseconds(),
+		ImageKey: claim.ImageKey, PinnedTemplateBuild: claim.TemplateBuildID != "", StartCmd: claim.StartCmd, ReadyCmd: claim.ReadyCmd, ReadyTimeoutMs: claim.ReadyTimeout.Milliseconds(),
 		Browser: claim.Browser, Task: sandboxTaskToProto(claim),
 		EgressAllow: claim.EgressAllow, EgressDeny: claim.EgressDeny, WebDomainLog: claim.Network == api.SandboxNetworkWeb,
 		Persistent: persistent, Base: sandboxBase(claim),
@@ -529,7 +534,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		s.requeue(ctx, claim, err)
 		return
 	}
-	ss := &session{claim: claim, lease: claim.SandboxLease, lastActivity: s.now(), persists: map[string]string{}, pauseAsked: claimed,
+	ss := &session{claim: claim, lease: claim.SandboxLease, lastActivity: s.now(), persists: map[string]agentstore.SandboxSnapshot{}, pauseAsked: claimed,
 		frozen: claim.Frozen, claimedAt: claimed, profile: profile, profileSaves: map[string]string{},
 		recordingSegs: map[string]recordingSegment{}}
 	// A running action of an earlier claim ran in a VM that is gone.
