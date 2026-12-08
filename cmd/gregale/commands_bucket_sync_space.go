@@ -96,6 +96,28 @@ type bucketSyncSpaceCheck struct {
 }
 
 func (check *bucketSyncSpaceCheck) add(parent *os.Root, bytes int64, reclaim bucketSyncReclaimableStage, entryIndex int) {
+	group := check.recordSample(parent, reclaim)
+	if len(group.entries) == 0 {
+		group.Directory = filepath.Clean(parent.Name())
+	}
+	required := uint64(bytes)
+	if required > math.MaxUint64-group.RequiredBytes {
+		group.RequiredBytes, group.overflow = math.MaxUint64, true
+	} else {
+		group.RequiredBytes += required
+	}
+	group.entries = append(group.entries, bucketSyncSpaceEntry{index: entryIndex, required: required})
+}
+
+func (check *bucketSyncSpaceCheck) addStartupReclaim(parent *os.Root, reclaim bucketSyncReclaimableStage) {
+	if reclaim.bytes == 0 {
+		return
+	}
+	reclaim.beforeDownloads = true
+	check.recordSample(parent, reclaim)
+}
+
+func (check *bucketSyncSpaceCheck) recordSample(parent *os.Root, reclaim bucketSyncReclaimableStage) *bucketSyncSpaceGroup {
 	sample, err := check.probe(parent)
 	directory := filepath.Clean(parent.Name())
 	key := bucketSyncFilesystemKey{device: sample.device}
@@ -135,13 +157,7 @@ func (check *bucketSyncSpaceCheck) add(parent *os.Root, bytes int64, reclaim buc
 			group.stages = append(group.stages, current)
 		}
 	}
-	required := uint64(bytes)
-	if required > math.MaxUint64-group.RequiredBytes {
-		group.RequiredBytes, group.overflow = math.MaxUint64, true
-	} else {
-		group.RequiredBytes += required
-	}
-	group.entries = append(group.entries, bucketSyncSpaceEntry{index: entryIndex, required: required})
+	return group
 }
 
 func (stage bucketSyncReclaimableStage) recheck() bucketSyncReclaimableStage {
@@ -244,6 +260,9 @@ func (group *bucketSyncSpaceGroup) localCapacity() uint64 {
 }
 
 func (group *bucketSyncSpaceGroup) runnableDemand() (lower, upper uint64, runnable bool) {
+	if len(group.entries) == 0 {
+		return 0, 0, false
+	}
 	capacity := group.localCapacity()
 	if capacity < group.MinFreeBytes {
 		return 0, 0, false
@@ -262,28 +281,30 @@ func (group *bucketSyncSpaceGroup) runnableDemand() (lower, upper uint64, runnab
 		}
 	}
 	slices.Sort(sizes)
+	if len(sizes) == 0 {
+		return 0, 0, runnable
+	}
 	// The smallest files give an upper bound on how many whole downloads
 	// fit. No subset can use more bytes than that many of the largest files.
 	count, remaining := 0, headroom
+	lower = headroom
 	for _, size := range sizes {
+		// If this is the first file omitted in size order, every preceding
+		// file is present and the omitted file cannot fit.
+		lower = min(lower, max(headroom-remaining, headroom-size+1))
 		if size > remaining {
 			break
 		}
 		remaining -= size
 		count++
 	}
-	lower = headroom - remaining
+	if count == len(sizes) {
+		return headroom - remaining, headroom - remaining, true
+	}
 	for _, size := range sizes[len(sizes)-count:] {
 		upper += min(size, headroom-upper)
 	}
-	// Both packing passes produce a feasible lower bound on maximum demand.
-	remaining = headroom
-	for _, size := range slices.Backward(sizes) {
-		if size <= remaining {
-			remaining -= size
-		}
-	}
-	return max(lower, headroom-remaining), upper, runnable
+	return max(lower, sizes[0]), upper, runnable
 }
 
 func (sample bucketSyncFilesystemSample) sharedReclaimable(bytes uint64) uint64 {
@@ -428,6 +449,9 @@ func (check *bucketSyncSpaceCheck) finish(ctx context.Context, report *bucketSyn
 	}
 	for i := range check.groups {
 		group := &check.groups[i]
+		if len(group.entries) == 0 {
+			continue
+		}
 		report.Filesystems = append(report.Filesystems, group.bucketSyncFilesystemReport)
 		for _, entry := range group.entries {
 			row := &report.Entries[entry.index]

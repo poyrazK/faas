@@ -409,9 +409,10 @@ When obsolete stages can free space, it reports `reclaimable_bytes`. It also rep
 available space and the combined demand on any APFS container they share.
 Shared capacity checks count downloads that fit on their own volume, so an
 object over its volume's quota does not consume capacity in the estimate.
-When the set of files that fits under a quota could change the shared result,
-preflight reports `space_unverified`. Interrupted replacements reclaimed at
-startup can contribute shared space even when their volume is over quota.
+When download order determines which quota-limited files fit and can change the
+shared result, preflight reports `space_unverified`. Interrupted replacements
+reclaimed at startup can contribute shared space even when their volume is over
+quota or their destination is occupied.
 On macOS, preflight reads shared capacity through `diskutil` and counts unused
 APFS reserves toward downloads and the free-space floor on the volumes that own
 them. If a measurement is unavailable, preflight reports `space_unverified`

@@ -172,6 +172,15 @@ func preflightBucketSync(ctx context.Context, client bucketSyncPreflightClient, 
 		if options.checkpointDir != "" {
 			saved = checkBucketSyncResumeEntry(ctx, root, bucketSyncEntryCheckpointPath(options.checkpointDir, i), entry, &row)
 		}
+		if checkSpace && root != nil && saved.PullReplacement != "" {
+			// Resume cleans these stages before scheduling, including for
+			// downloads that preflight rules out because of a local conflict.
+			if parent, err := openBucketSyncPullDirectory(root, path.Dir(entry.Path), false); err == nil {
+				reclaim := estimateBucketSyncReclaimableStage(parent, saved.PullReplacement)
+				space.addStartupReclaim(parent, reclaim)
+				_ = parent.Close()
+			}
+		}
 		if row.Status == "" && (checkDestination || saved.PullSHA256 != "") {
 			parent, parentExists := checkBucketSyncDestination(ctx, root, entry, saved, &row)
 			if checkSpace && row.Status == "" {
@@ -179,10 +188,6 @@ func preflightBucketSync(ctx context.Context, client bucketSyncPreflightClient, 
 				var reclaim bucketSyncReclaimableStage
 				if parentExists && saved.PullParts != nil {
 					required -= checkBucketSyncStagedParts(ctx, client, plan, entry, parent, saved, &row)
-					if saved.PullReplacement != "" {
-						reclaim = estimateBucketSyncReclaimableStage(parent, saved.PullReplacement)
-						reclaim.beforeDownloads = true
-					}
 				} else if parentExists && saved.PullStage != "" && saved.PullSHA256 == "" {
 					reclaim = estimateBucketSyncReclaimableStage(parent, saved.PullStage)
 				}

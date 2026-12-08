@@ -243,7 +243,8 @@ func TestBucketSyncSharedCapacityCountsRunnableFilesOnBlockedVolume(t *testing.T
 		{name: "some files fit", capacity: 60, files: []uint64{30, 70}, lower: 30, upper: 30, runnable: true},
 		{name: "headroom fits only one whole file", capacity: 60, files: []uint64{30, 30, 70}, lower: 30, upper: 30, runnable: true},
 		{name: "zero bytes do not raise the nonempty file limit", capacity: 60, files: []uint64{0, 30, 30}, lower: 30, upper: 30, runnable: true},
-		{name: "different file sizes leave uncertainty", capacity: 90, files: []uint64{30, 30, 65}, lower: 65, upper: 70, runnable: true},
+		{name: "admission order determines which file fits", capacity: 72, files: []uint64{30, 48}, lower: 30, upper: 48, runnable: true},
+		{name: "different file sizes leave uncertainty", capacity: 90, files: []uint64{30, 30, 65}, lower: 41, upper: 70, runnable: true},
 		{name: "zero-byte file fits at floor", capacity: 20, files: []uint64{0, 70}, runnable: true},
 		{name: "below the floor", capacity: 15, files: []uint64{0}},
 	} {
@@ -271,8 +272,9 @@ func TestBucketSyncSharedCapacityAccountsForWholeQuotaLimitedFiles(t *testing.T)
 		want      string
 	}{
 		{name: "only one whole file fits", quotaFree: 45, first: 60, other: []int64{30, 30}, want: "sufficient"},
+		{name: "admission order determines the shared result", quotaFree: 62, first: 55, other: []int64{30, 48}, want: "space_unverified"},
 		{name: "only the upper bound exceeds capacity", quotaFree: 80, first: 25, other: []int64{30, 30, 65}, want: "space_unverified"},
-		{name: "a feasible subset exceeds capacity", quotaFree: 80, first: 31, other: []int64{30, 30, 65}, want: "insufficient_space"},
+		{name: "every maximal runnable subset exceeds capacity", quotaFree: 80, first: 50, other: []int64{30, 30, 65}, want: "insufficient_space"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ordinary, err := os.OpenRoot(t.TempDir())
@@ -315,12 +317,15 @@ func TestBucketSyncPreflightCreditsStartupCleanupOnBlockedVolume(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		replacement bool
+		conflict    bool
 		reserve     uint64
 		wantSibling string
+		wantBlocked string
 	}{
-		{name: "shared replacement bytes", replacement: true, wantSibling: "ready"},
-		{name: "private replacement bytes", replacement: true, reserve: 4 * mib, wantSibling: "insufficient_space"},
-		{name: "ordinary stage is removed by its worker", wantSibling: "insufficient_space"},
+		{name: "shared replacement bytes", replacement: true, wantSibling: "ready", wantBlocked: "insufficient_space"},
+		{name: "private replacement bytes", replacement: true, reserve: 4 * mib, wantSibling: "insufficient_space", wantBlocked: "insufficient_space"},
+		{name: "ordinary stage is removed by its worker", wantSibling: "insufficient_space", wantBlocked: "insufficient_space"},
+		{name: "conflicting destination has a shared replacement", replacement: true, conflict: true, wantSibling: "ready", wantBlocked: "local_conflict"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -361,6 +366,11 @@ func TestBucketSyncPreflightCreditsStartupCleanupOnBlockedVolume(t *testing.T) {
 			if err := root.WriteFile(stage, bytes.Repeat([]byte("x"), 3*mib), 0600); err != nil {
 				t.Fatal(err)
 			}
+			if tc.conflict {
+				if err := root.WriteFile("file", []byte("existing destination"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			reclaimable := estimateBucketSyncReclaimableStage(root, stage)
 			if reclaimable.bytes < 3*mib {
 				t.Fatalf("expected allocated stage bytes, got %+v", reclaimable)
@@ -385,7 +395,7 @@ func TestBucketSyncPreflightCreditsStartupCleanupOnBlockedVolume(t *testing.T) {
 			})
 			if err != nil || report.Ready || len(report.Entries) != 3 ||
 				report.Entries[0].Status != tc.wantSibling || report.Entries[1].Status != tc.wantSibling ||
-				report.Entries[2].Status != "insufficient_space" {
+				report.Entries[2].Status != tc.wantBlocked {
 				t.Fatalf("unexpected preflight report: %+v (%v)", report, err)
 			}
 		})
