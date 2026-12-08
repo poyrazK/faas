@@ -2268,6 +2268,12 @@ func (r *server) CleanupDevPostgresForTest(ctx context.Context, app state.App) e
 	return r.cleanupDevPostgres(ctx, app)
 }
 
+// OrderDevPostgresBindingsForDelete is the order cleanupDevPostgres deletes a
+// developer database's bindings in.
+func OrderDevPostgresBindingsForDelete(bindings []managedpostgres.Binding) []managedpostgres.Binding {
+	return orderDevPostgresBindingsForDelete(bindings)
+}
+
 // RequestBillingMailOutboxesForTest selects the three webhook billing-mail
 // outboxes without configuring one, so a delivery that reaches an outbox
 // fails closed with 503 (Hunt 17 H17-3).

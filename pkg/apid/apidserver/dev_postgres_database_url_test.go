@@ -183,3 +183,19 @@ func TestDevPostgresBindingsStateIsReadyOnlyWhenEveryBindingIs(t *testing.T) {
 		})
 	}
 }
+
+// DATABASE_URL is deleted last, so a cleanup cut short between deletes keeps
+// the plainest proof that the developer app owns the database.
+func TestDevPostgresBindingsDeleteDatabaseURLLast(t *testing.T) {
+	in := []managedpostgres.Binding{
+		{ID: "a", EnvironmentKey: "DATABASE_URL"},
+		{ID: "b", EnvironmentKey: "MIGRATION_DATABASE_URL"},
+	}
+	got := apidserver.OrderDevPostgresBindingsForDelete(in)
+	if len(got) != 2 || got[0].ID != "b" || got[1].ID != "a" {
+		t.Fatalf("order = %+v", got)
+	}
+	if in[0].ID != "a" {
+		t.Fatal("ordering changed the caller's slice")
+	}
+}

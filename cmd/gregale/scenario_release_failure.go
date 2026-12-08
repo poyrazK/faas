@@ -10,6 +10,8 @@ import (
 const (
 	testReleaseFailureLines    = 15
 	testReleaseFailureLineSize = 300
+	testReleaseTaskPageSize    = 20
+	testReleaseTaskPages       = 5
 )
 
 type testReleaseTaskClient interface {
@@ -24,30 +26,42 @@ func testReleaseFailureOutput(ctx context.Context, client testReleaseTaskClient,
 	if slug == "" || deploymentID == "" {
 		return ""
 	}
-	list, err := client.ListAppTasks(ctx, slug, 20, 0)
-	if err != nil {
-		return ""
-	}
-	for _, task := range list.Tasks {
-		if task.Kind != api.AppTaskKindRelease || task.DeploymentID != deploymentID ||
-			(task.Status != api.AppTaskStatusFailed && task.Status != api.AppTaskStatusTimedOut) {
-			continue
+	// Tasks list newest first, so the release is normally on the first page;
+	// later pages cover workloads whose jobs or crons ran meanwhile.
+	offset := 0
+	for range testReleaseTaskPages {
+		list, err := client.ListAppTasks(ctx, slug, testReleaseTaskPageSize, offset)
+		if err != nil {
+			return ""
 		}
-		output := task.StderrTail
-		if strings.TrimSpace(output) == "" {
-			output = task.StdoutTail
-		}
-		lines := strings.Split(strings.TrimRight(output, "\n"), "\n")
-		if len(lines) > testReleaseFailureLines {
-			lines = lines[len(lines)-testReleaseFailureLines:]
-		}
-		kept := make([]string, 0, len(lines))
-		for _, line := range lines {
-			if line = redactTestDiagnosticText(line, secrets, testReleaseFailureLineSize); strings.TrimSpace(line) != "" {
-				kept = append(kept, "  "+line)
+		for _, task := range list.Tasks {
+			if task.Kind == api.AppTaskKindRelease && task.DeploymentID == deploymentID &&
+				(task.Status == api.AppTaskStatusFailed || task.Status == api.AppTaskStatusTimedOut) {
+				return formatTestReleaseFailureOutput(task, secrets)
 			}
 		}
-		return strings.Join(kept, "\n")
+		if list.NextOffset <= offset {
+			return ""
+		}
+		offset = list.NextOffset
 	}
 	return ""
+}
+
+func formatTestReleaseFailureOutput(task api.AppTaskResponse, secrets []string) string {
+	output := task.StderrTail
+	if strings.TrimSpace(output) == "" {
+		output = task.StdoutTail
+	}
+	lines := strings.Split(strings.TrimRight(output, "\n"), "\n")
+	if len(lines) > testReleaseFailureLines {
+		lines = lines[len(lines)-testReleaseFailureLines:]
+	}
+	kept := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if line = redactTestDiagnosticText(line, secrets, testReleaseFailureLineSize); strings.TrimSpace(line) != "" {
+			kept = append(kept, "  "+line)
+		}
+	}
+	return strings.Join(kept, "\n")
 }
