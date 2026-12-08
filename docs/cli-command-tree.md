@@ -663,6 +663,8 @@ touch them. The tables below map each earlier name.
 | `gregale runs workflow rerun` | `gregale sandbox workflow retry` |
 | `gregale sandbox-browser captcha-channels` | `gregale sandbox browser captcha` |
 | `gregale sandbox-browser live` | `gregale sandbox browser watch` |
+| `gregale sandbox-browser load-state` | `gregale sandbox browser state import` |
+| `gregale sandbox-browser save-state` | `gregale sandbox browser state export` |
 | `gregale sandbox-templates build` | `gregale sandbox template publish` |
 | `gregale secrets audit` | `gregale env audit` |
 | `gregale secrets check` | `gregale env check` |
