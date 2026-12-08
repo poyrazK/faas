@@ -133,8 +133,8 @@ func (s *server) checkReviewedSource(ctx context.Context, acct state.Account, ap
 }
 
 func reviewedSourceStage(req api.SourceRefDeployRequest, rollout *api.CreateDeploymentRequest) *api.Problem {
-	if req.StageVerificationWorkflow && !api.ValidProbePath(req.StageVerificationPath) {
-		return api.ErrValidation("stage_verification_workflow requires an app-relative production probe path without a query or fragment")
+	if (req.StageVerificationWorkflow || req.StageVerificationPath != "") && !api.ValidStagedProductionVerificationPath(req.StageVerificationPath) {
+		return api.ErrValidation("verified production staging requires a concrete app-relative GET path without a query or fragment")
 	}
 	if req.StageGitHubCheck != "" {
 		if _, _, valid := api.ParseGitHubReleaseCheck(req.StageGitHubCheck); !valid || req.StageVerificationPath == "" {
@@ -160,8 +160,7 @@ func reviewedSourceStage(req api.SourceRefDeployRequest, rollout *api.CreateDepl
 	if !isCanonicalCommitSHA(req.Ref) || (req.SourceBranch != "" && req.StageVerificationPath == "") || !req.NoTriggers || req.Canary != nil || req.Healthcheck != nil || req.RollbackOn5xx != nil || req.DisableStartupCPUBoost != nil {
 		return api.ErrValidation("reviewed source staging requires an immutable commit, no declaration changes, and no rollout overrides")
 	}
-	if req.StageVerificationPath != "" && (!api.ValidDeploymentResponseCheckPath(req.StageVerificationPath) ||
-		req.SourceBranch == "" || req.Environment != "" || req.NativeRollout != "" ||
+	if req.StageVerificationPath != "" && (req.SourceBranch == "" || req.Environment != "" || req.NativeRollout != "" ||
 		req.ReleaseAt != "" || req.OverrideFreeze != "" || req.MCPTaskMigrationOverride ||
 		len(req.ExpectedSource.ReleaseReview.ServingDeploymentIDs) != 1) {
 		return api.ErrValidation("verified staging requires a GET path, the production branch, and one serving production release")

@@ -245,7 +245,7 @@ func (s *server) observeDeploymentPromotion(ctx context.Context, app state.App, 
 	if path == "" {
 		path = "/"
 	}
-	if !api.ValidProbePath(path) {
+	if !api.ValidStagedProductionVerificationPath(path) {
 		return result
 	}
 	return s.observeProductionPath(ctx, app, target, path)

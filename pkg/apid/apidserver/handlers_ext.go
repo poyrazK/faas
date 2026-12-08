@@ -2526,9 +2526,13 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 	}
 
 	checkPath := d.StagedResponsePath()
+	if promotionID != "" && req.QueuedRepair() == nil && checkPath != "" && !api.ValidStagedProductionVerificationPath(checkPath) {
+		api.WriteProblem(w, api.ErrValidation("stage this release with a concrete app-relative GET path without a query or fragment before verified promotion"))
+		return
+	}
 	queueProductionCheck := supportsBackgroundCheck && req.QueuedRepair() == nil && promotionID != "" &&
 		req.ExpectedReview != nil && deploymentScope(d.Scope) == api.DefaultEnvScope &&
-		d.Kind == state.DeploymentKindGitHub && supportsReleaseAutomation(app) && api.ValidProbePath(checkPath)
+		d.Kind == state.DeploymentKindGitHub && supportsReleaseAutomation(app) && api.ValidStagedProductionVerificationPath(checkPath)
 	if selection := req.StagedPreviewRoute; selection != nil {
 		if !queueProductionCheck || !selection.Valid() {
 			api.WriteProblem(w, api.ErrValidation("a saved preview route requires a reviewed production promotion and the original GET path"))

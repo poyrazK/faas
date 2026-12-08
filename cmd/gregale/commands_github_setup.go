@@ -104,10 +104,10 @@ func cmdGithubSetup(args []string) int {
 		requireGitHubCheckSet = requireGitHubCheckSet || f.Name == "require-github-check"
 		requireDeploymentCheckSet = requireDeploymentCheckSet || f.Name == "require-deployment-check"
 	})
-	if verifyProductionSet && (!api.ValidDeploymentResponseCheckPath(*verifyProduction) || strings.Contains(*verifyProduction, "${{") || *rollout != githubSetupRolloutStandard) {
-		return printErr("Invalid --verify-production", errors.New("use an app-relative GET path such as /healthz with the standard rollout"))
+	if verifyProductionSet && (!api.ValidStagedProductionVerificationPath(*verifyProduction) || *rollout != githubSetupRolloutStandard) {
+		return printErr("Invalid --verify-production", errors.New("use a concrete app-relative GET path without a query or fragment, such as /healthz, with the standard rollout"))
 	}
-	if *afterVerified && !api.ValidProbePath(*verifyProduction) {
+	if *afterVerified && !verifyProductionSet {
 		return printErr("Invalid --after-production-verified", errors.New("pass --verify-production with an app-relative health path without a query or fragment"))
 	}
 	if requireBrowserCheckSet && (!verifyProductionSet || !api.ValidBrowserCheckSpec(*requireBrowserCheck)) {

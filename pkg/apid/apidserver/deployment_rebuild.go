@@ -88,7 +88,10 @@ func (s *server) reviewDeploymentRebuild(ctx context.Context, acct state.Account
 		return plan, api.ErrCapacity("could not read deployment checks")
 	}
 	probe := d.StagedResponsePath()
-	if probe == "" && api.ValidDeploymentResponseCheckPath(app.Manifest.Healthz) {
+	if probe != "" && !api.ValidStagedProductionVerificationPath(probe) {
+		return plan, api.ErrValidation("stage the original release with a concrete app-relative GET path without a query or fragment before rebuilding")
+	}
+	if probe == "" && api.ValidStagedProductionVerificationPath(app.Manifest.Healthz) {
 		probe = app.Manifest.Healthz
 	}
 	if probe == "" {

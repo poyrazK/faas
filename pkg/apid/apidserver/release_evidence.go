@@ -221,6 +221,10 @@ func (s *server) stagingEvidenceAction(ctx context.Context, app state.App, d sta
 	if staged.Status != "verified" || response.Status != "live" || response.TrafficPercent != 0 || state.AbortedCanaryCandidate(d) {
 		return nil
 	}
+	if !api.ValidStagedProductionVerificationPath(staged.Path) {
+		return &api.ReleaseNextAction{Kind: api.ReleaseActionOpenStagingCheck,
+			Message: "Stage this release with a concrete app-relative GET path without a query or fragment before verified promotion."}
+	}
 	if d.StagedPreviewRouteBlocked() {
 		return &api.ReleaseNextAction{Kind: api.ReleaseActionOpenStagingCheck, Message: "The saved preview route must pass on this exact staged release before promotion."}
 	}

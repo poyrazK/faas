@@ -86,6 +86,12 @@ func ValidDeploymentResponseCheckPath(path string) bool {
 	return err == nil && len(path) <= DeploymentResponseCheckMaxPathBytes && strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//") && !strings.Contains(path, "\\") && !strings.ContainsRune(path, '#') && u.Host == "" && u.Scheme == "" && strings.IndexFunc(path, unicode.IsControl) < 0
 }
 
+// ValidStagedProductionVerificationPath accepts one concrete app-relative GET
+// path for both the staged and canonical production checks.
+func ValidStagedProductionVerificationPath(path string) bool {
+	return ValidDeploymentResponseCheckPath(path) && ValidProbePath(path)
+}
+
 // DeploymentResponseCheckResult is ephemeral response evidence, not a public
 // ingress or customer-authentication verdict. No workload headers are returned.
 type DeploymentResponseCheckResult struct {

@@ -926,9 +926,10 @@ with reviewed production settings. It stages at 0% traffic and publishes the
 candidate ID, previous serving ID, exact deployment logs, and application HTTP
 status on the GitHub check and workflow summary. The check links to the exact
 release page, where staging evidence and current production traffic are visible.
-The platform requires a 2xx
-from that candidate to mark it ready. Use `--verify-preview /healthz` alongside
-this flag to also check the separate PR preview.
+The platform requires a 2xx from that candidate to mark it ready. Choose a
+concrete app-relative GET path without a query or fragment so the same path
+can be checked after promotion. Use `--verify-preview /healthz` alongside this
+flag to also check the separate PR preview.
 
 To require a browser check before this production candidate takes traffic,
 add a repository-relative Playwright spec and commit the generated workflow.

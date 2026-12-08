@@ -2,6 +2,7 @@ package apidserver
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -28,18 +29,12 @@ func (s *server) exchangeStagedBrowserCheck(ctx context.Context, account state.A
 	if problem := previewBrowserCheckLookupProblem(err); problem != nil {
 		return response, problem
 	}
-	spec, _ := dep.StagedBrowserVerification()
+	spec, prior := dep.StagedBrowserVerification()
 	if app.AccountID != account.ID || app.PreviewOfSlug != "" || app.Status == state.AppDeleted ||
 		api.NormalizeAppVisibility(app.Visibility) != api.AppVisibilityPublic || app.AppProtocol == api.AppProtocolGRPC ||
 		dep.AppID != app.ID || dep.Kind != state.DeploymentKindGitHub || dep.Scope != api.DefaultEnvScope ||
-		dep.CommitSHA != claims.SHA || dep.Status != state.DeployLive || dep.TrafficPercent != 0 || spec != request.Spec ||
+		dep.CommitSHA != claims.SHA || spec != request.Spec ||
 		!strings.EqualFold(dep.SourceURL, "github://"+claims.Repository+"@"+claims.SHA) {
-		return response, stagedBrowserCheckChanged()
-	}
-	httpCheck := apihostingreceipt.StagedDeploymentResponse(api.DeploymentResponse{
-		ID: dep.ID, AppID: dep.AppID, CommitSHA: dep.CommitSHA, Status: string(dep.Status), StageState: dep.StageState, APIHostingReceipt: dep.APIHostingReceipt,
-	})
-	if httpCheck == nil || httpCheck.Status != "verified" {
 		return response, stagedBrowserCheckChanged()
 	}
 	attempt, err := strconv.ParseInt(claims.RunAttempt, 10, 64)
@@ -54,6 +49,24 @@ func (s *server) exchangeStagedBrowserCheck(ctx context.Context, account state.A
 		GitHubDeploymentID: request.GitHubDeploymentID, RunAttempt: attempt}
 	check := api.PreviewBrowserCheck{CommitSHA: dep.CommitSHA, DeploymentID: dep.ID, Outcome: request.Outcome,
 		WorkflowRunID: claims.RunID, FirstFailure: request.FirstFailure, ObservedDeployment: request.ObservedDeployment, UpdatedAt: time.Now().UTC()}
+	if request.Outcome == "" && prior.PassedFor(dep.CommitSHA, dep.ID) && prior.WorkflowRunID == claims.RunID {
+		recorded, err := recorder.ReadPassedStagedBrowserCheck(ctx, target, check)
+		if err == nil {
+			return api.PreviewBrowserCheckGrant{Check: recorded}, nil
+		}
+		if !errors.Is(err, state.ErrNotFound) {
+			return response, previewBrowserCheckStoreProblem(err)
+		}
+	}
+	if dep.Status != state.DeployLive || dep.TrafficPercent != 0 {
+		return response, stagedBrowserCheckChanged()
+	}
+	httpCheck := apihostingreceipt.StagedDeploymentResponse(api.DeploymentResponse{
+		ID: dep.ID, AppID: dep.AppID, CommitSHA: dep.CommitSHA, Status: string(dep.Status), StageState: dep.StageState, APIHostingReceipt: dep.APIHostingReceipt,
+	})
+	if httpCheck == nil || httpCheck.Status != "verified" {
+		return response, stagedBrowserCheckChanged()
+	}
 	if request.Outcome != "" {
 		recorded, err := recorder.RecordStagedBrowserCheck(ctx, target, check, state.PreviewBrowserGrant{})
 		if err != nil {
