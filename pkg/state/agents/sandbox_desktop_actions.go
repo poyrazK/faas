@@ -64,6 +64,9 @@ func ValidateDesktopAction(kind string, a SandboxActionArgs) string {
 		}
 		return point(a.ToX, a.ToY, "to_x and to_y")
 	case "desktop_mouse_down", "desktop_mouse_up":
+		if a.X != nil || a.Y != nil {
+			return point(a.X, a.Y, "both x and y, or neither")
+		}
 	case "desktop_scroll":
 		if !slices.Contains([]string{"up", "down", "left", "right"}, a.Direction) {
 			return "scroll needs direction up, down, left or right"

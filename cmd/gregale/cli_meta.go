@@ -5412,6 +5412,7 @@ var cliCommands = []cliCommand{
 				{Name: "capture-bodies", Short: "the browser also keeps response and request bodies in its network capture", Bool: true},
 				{Name: "dialogs", Short: "how the browser answers pages' JavaScript dialogs (default: OK alerts, cancel questions)", Value: "POLICY",
 					ClosedSet: []string{"accept", "dismiss", "leave"}},
+				{Name: "storage-state", Short: "load these logins (a Playwright storageState file) into the browser once it runs", Value: "FILE"},
 			}, Examples: []string{"gregale sandbox session create --count 20 --label eval=run-7",
 				"gregale sandbox session create --network web --browser --locale de-DE --timezone Europe/Berlin --geolocation 52.52,13.405",
 				"gregale sandbox session create --network web --browser --device iphone-15",
@@ -5516,6 +5517,14 @@ var cliCommands = []cliCommand{
 				Notes:    []string{"A session answers dialogs itself unless it was created with --dialogs leave or a person holds control in its live view."},
 				Flags:    []cliFlag{{Name: "text", Short: "with accept: the answer to a prompt", Value: "TEXT"}},
 				Examples: []string{"gregale sandbox browser respond 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 accept --text 'Ada Lovelace'"}},
+			// ADR-20261206194509: logins in and out as Playwright storageState.
+			{Name: "load-state", Short: "Load logins from a Playwright storageState file into a browser session", Positionals: []string{"<sandbox-id>", "<file|->"},
+				Notes:    []string{"Cookies and localStorage are applied on top of the session's own, over a saved profile's too. The file passes through the session's workspace and is deleted once read; Gregale keeps no copy."},
+				Examples: []string{"gregale sandbox browser state import 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 storage-state.json"}},
+			{Name: "save-state", Short: "Save a browser session's logins as a Playwright storageState file", Positionals: []string{"<sandbox-id>"},
+				Notes:    []string{"The file holds the session's cookies and localStorage: keep it like a password."},
+				Flags:    []cliFlag{{Name: "output", Short: "write it to this file (mode 0600) instead of stdout", Value: "FILE"}},
+				Examples: []string{"gregale sandbox browser state export 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --output storage-state.json"}},
 			// ADR-20261205144118 §2: device presets for --device.
 			{Name: "devices", Short: "The device presets a browser session can render as", Subcommands: []cliSub{
 				{Name: subList, Short: "List the device presets: size, scale and whether each is mobile",
@@ -8510,6 +8519,9 @@ var cliCommands = []cliCommand{
 			{Name: "unset", Short: "Remove keys from a group", Positionals: []string{"<name>", "<KEY>..."}, Flags: append([]cliFlag{
 				{Name: "purge-history", Bool: true, Short: "also destroy retained earlier values, so rotate --undo cannot bring them back"},
 			}, secretGroupOrgFlags...)},
+			{Name: "purge-history", Short: "Destroy a key's retained earlier values and keep its current value", Positionals: []string{"<name>", "<KEY>..."}, Flags: append([]cliFlag{
+				{Name: "yes", Bool: true, Short: "confirm without prompting"},
+			}, secretGroupOrgFlags...), Examples: []string{"gregale secret-group version purge stripe-live STRIPE_KEY --yes"}},
 			{Name: "link", Short: "Link a group to a project environment or an app scope", Positionals: []string{"<name>"}, Flags: append(append([]cliFlag{}, secretGroupTargetFlags...), secretGroupOrgFlags...),
 				Examples: []string{"gregale secret-group link stripe-live --project shop --env production", "gregale secret-group link sentry --app api"}},
 			{Name: "unlink", Short: "Remove one link of a group", Positionals: []string{"<name>"}, Flags: append(append([]cliFlag{}, secretGroupTargetFlags...), secretGroupOrgFlags...)},
@@ -8584,6 +8596,11 @@ var cliCommands = []cliCommand{
 				{Name: "purge-history", Short: "also delete the key's retained earlier values (kept 30 days for rollback), e.g. after a leak", Bool: true},
 				{Name: "plain", Short: "remove plain (readable) variables instead of sealed secrets", Bool: true},
 				{Name: "yes", Short: "accepted for scripts; removing named keys does not prompt", Bool: true},
+			}},
+			{Name: "purge-history", Short: "Destroy a key's retained earlier values and keep its current value", Examples: []string{"gregale env version purge STRIPE_SECRET_KEY --app my-api --yes"}, Positionals: []string{"<KEY>..."}, Flags: []cliFlag{
+				{Name: "app", Short: "app slug (defaults to linked project app)", Value: "slug"},
+				{Name: "scope", Short: "env scope of the keys (defaults to linked project environment)", Value: "SCOPE"},
+				{Name: "yes", Short: "confirm without prompting", Bool: true},
 			}},
 			{Name: "list-all", Short: "List every secret across apps", Examples: []string{"gregale secrets list-all --class ephemeral", "gregale secrets list-all --older-than 90d"}, Flags: []cliFlag{
 				{Name: "before", Short: "pagination cursor from a previous call's next_before", Value: "slug|key"},

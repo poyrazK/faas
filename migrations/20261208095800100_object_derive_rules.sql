@@ -1,4 +1,4 @@
--- filename: 20261207195638100_object_derive_rules.sql
+-- filename: 20261208095800100_object_derive_rules.sql
 -- migration-compat: expand
 
 -- +goose Up
