@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -41,6 +42,8 @@ type fixture struct {
 	reg     *prometheus.Registry
 	server  *forwardd.Server
 	peerUID int
+	// bridge answers the bridge socket's HTTP/2 requests.
+	bridge atomic.Pointer[http.Handler]
 }
 
 // newFixture serves a session bridge for guests on 127.0.0.1, registers it
@@ -61,22 +64,31 @@ func newFixture(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	f := &fixture{reg: prometheus.NewRegistry(), peerUID: bridgeID}
 	ctx, cancel := context.WithCancel(context.Background())
 	var d net.Dialer
 	httpLn := instancebridge.Split(ctx, ln, &instancebridge.Sessions{GuestIP: "127.0.0.1", Dial: d.DialContext})
-	srv := &http.Server{Handler: http.NotFoundHandler(), ReadHeaderTimeout: time.Second}
+	var protocols http.Protocols
+	protocols.SetUnencryptedHTTP2(true)
+	srv := &http.Server{ReadHeaderTimeout: time.Second, Protocols: &protocols,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if h := f.bridge.Load(); h != nil {
+				(*h).ServeHTTP(w, r)
+				return
+			}
+			http.NotFound(w, r)
+		})}
 	go func() { _ = srv.Serve(httpLn) }()
 	t.Cleanup(func() { cancel(); _ = srv.Close() })
 
 	w := bridgeregistry.NewWriter(root, -1)
 	if err := w.Put(bridgeregistry.Entry{
 		Format: bridgeregistry.FormatVersion, Instance: instance, WakeID: wakeID, Generation: gen,
-		Socket: sock, BridgeUID: bridgeID, Protocol: bridgeregistry.Protocol, Unit: "faas-ibridge-" + gen + ".service",
+		Socket: sock, HTTPPort: 8080, BridgeUID: bridgeID, Protocol: bridgeregistry.Protocol, Unit: "faas-ibridge-" + gen + ".service",
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	f := &fixture{reg: prometheus.NewRegistry(), peerUID: bridgeID}
 	f.server = forwardd.New(root, nil, forwardd.NewMetrics(f.reg))
 	f.server.SetPeerUID(func(*net.UnixConn) (int, error) { return f.peerUID, nil })
 	lis := bufconn.Listen(1 << 20)
@@ -313,18 +325,6 @@ func TestForwardRequiresWakeID(t *testing.T) {
 	}
 	if _, err := stream.Recv(); status.Code(err) != codes.InvalidArgument {
 		t.Fatalf("status %v, want InvalidArgument", err)
-	}
-}
-
-// HTTP and raw come in the next slice.
-func TestForwardHTTPUnimplemented(t *testing.T) {
-	f := newFixture(t)
-	stream, err := f.client.ForwardHTTPStream(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := stream.Recv(); status.Code(err) != codes.Unimplemented {
-		t.Fatalf("status %v, want Unimplemented", err)
 	}
 }
 

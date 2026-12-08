@@ -83,7 +83,7 @@ import (
 // Hobby/Pro/Scale 100 MB cap in pkg/api.MaxResponseBodyBytes. The
 // pre-PR-D legacy unary path was capped at 25 MiB; PR-D removes
 // that path so this is the only body cap.
-const ForwardStreamMaxBodyBytes = 100 * 1024 * 1024
+const ForwardStreamMaxBodyBytes = forwardstream.HTTPMaxBodyBytes
 
 // ForwardStreamResponseTimeout is the bridge-side response timeout
 // on the streaming path (ADR-047 PR-B + PR-C, PR-D). Mirrors the
@@ -1406,42 +1406,8 @@ func (s *Server) forwardHTTPStreamV2(stream grpc.BidiStreamingServer[vmmdpb.Forw
 		}
 	}
 
-	// 6. Body goroutine: stream gRPC body_chunks → H2C request
-	// body. Mirrors the v1 body goroutine (forward.go:257-288).
-	bodyErrCh := make(chan error, 1)
-	go func() {
-		var written int64
-		defer func() { _ = bodyPw.Close() }()
-		for {
-			f, err := stream.Recv()
-			if errors.Is(err, io.EOF) {
-				bodyErrCh <- nil
-				return
-			}
-			if err != nil {
-				bodyErrCh <- err
-				return
-			}
-			chunk := f.GetBodyChunk()
-			if len(chunk) == 0 {
-				continue
-			}
-			written += int64(len(chunk))
-			if written > maxBody {
-				bodyErrCh <- status.Errorf(codes.InvalidArgument,
-					"streaming body exceeds %d bytes", maxBody)
-				return
-			}
-			if _, err := bodyPw.Write(chunk); err != nil {
-				if guestStoppedReadingBody(err) {
-					bodyErrCh <- nil
-					return
-				}
-				bodyErrCh <- err
-				return
-			}
-		}
-	}()
+	// 6. Stream gRPC body_chunks into the H2C request body.
+	bodyErrCh := forwardstream.HTTPBodyLoop(stream, bodyPw, maxBody)
 
 	// 7. Issue the bridge request and read the response head. This phase is
 	// intentionally measured separately from the full RPC: it captures the
@@ -1525,30 +1491,6 @@ func (s *Server) forwardHTTPStreamV2(stream grpc.BidiStreamingServer[vmmdpb.Forw
 		}
 	}
 
-	// 8. Mirror guest response headers into the gRPC init frame.
-	initHeaders := make([]*vmmdpb.Header, 0, len(httpResp.Header))
-	for k, vs := range httpResp.Header {
-		// Bridge-side control-plane header (ADR-127 §D3 Layer 7).
-		// The bridge frames its own framing decision here so vmmd
-		// can compute match/mismatch for vmmd_bridge_framing_total.
-		// Stripped from the gRPC init frame — this is a vmmd↔bridge
-		// signal, not a guest response header.
-		if strings.EqualFold(k, "X-Faas-Bridge-Framing") || strings.EqualFold(k, bridgecompletion.RetainedHeader) || strings.EqualFold(k, bridgecompletion.RefusedHeader) ||
-			strings.EqualFold(k, bridgecompletion.GuestErrorHeader) {
-			continue
-		}
-		if strings.EqualFold(k, "Transfer-Encoding") {
-			continue
-		}
-		// Multi-value headers are flattened to one Header entry per
-		// value (the proto's Header.Value is single-value; the v1
-		// path expands via parseBridgeOutput which produces one
-		// entry per value line).
-		for _, v := range vs {
-			initHeaders = append(initHeaders, &vmmdpb.Header{Name: k, Value: v})
-		}
-	}
-
 	// 8a. Bridge framing telemetry (ADR-127 §D3 Layer 7). The
 	// bridge writes X-Faas-Bridge-Framing into the response head
 	// (cmd/vmmd-stream-bridge/main.go::newHandler); we read it here
@@ -1576,68 +1518,11 @@ func (s *Server) forwardHTTPStreamV2(stream grpc.BidiStreamingServer[vmmdpb.Forw
 	if s.ops != nil {
 		s.ops.BridgeFramingTotal(appProtocol, bridgeProtocol, framingLabel).Inc()
 	}
-	// 8b. Trailers (ADR-126 / G19). For the H1+chunked bridge path
-	// (app_protocol=http1), the guest's H1 `Trailer:` headers arrive
-	// in httpResp.Trailer after body EOF. Stdlib populates this map
-	// when the guest declares a `Trailer:` response header naming the
-	// trailer fields; for H2C terminator paths (app_protocol in
-	// {http2, grpc}), this map is empty because trailers ride HTTP/2
-	// HEADERS frames instead — the bridge's H2C terminator forwards
-	// those frames verbatim and a future bridge-side revision will
-	// populate httpResp.Trailer from the trailer HEADERS frame. For
-	// now (PR-A, this commit), the H1+chunked path is the only
-	// populated branch; legacy callers (no Tra proto field) observe
-	// byte-identical behavior because Trailers defaults to nil.
-	//
-	// We only forward trailers once the body has been fully read,
-	// which is true by the time we reach this code path — the
-	// bridge's H1+chunked reader (httputil.NewChunkedReader) blocks
-	// on httpResp.Body until EOF before unblocking
-	// httpResp.Body.Close() above, and httpResp.Trailer is populated
-	// at that EOF.
-	declaredTrailers := make([]*vmmdpb.Header, 0, len(httpResp.Trailer))
-	for k := range httpResp.Trailer {
-		declaredTrailers = append(declaredTrailers, &vmmdpb.Header{Name: k})
-	}
-	if err := stream.Send(&vmmdpb.ForwardHTTPStreamResponse{
-		Frame: &vmmdpb.ForwardHTTPStreamResponse_Init{
-			Init: &vmmdpb.ForwardHTTPResponseInit{
-				Status:   int32(httpResp.StatusCode),
-				Headers:  initHeaders,
-				Trailers: declaredTrailers,
-			},
-		},
-	}); err != nil {
-		return status.Errorf(codes.Internal, "send init: %v", err)
-	}
-
-	// 9. Stream the response body. Mirrors v1 (forward.go:359-388).
-	streamErrCh := make(chan error, 1)
-	go func() {
-		defer close(streamErrCh)
-		streamErrCh <- sendForwardResponseBody(stream, httpResp.Body)
-	}()
-
-	// 10. Wait for the body goroutine, then the response reader.
-	// Order mirrors v1 (forward.go:391-432).
-	bodyErr := <-bodyErrCh
-	streamErr := <-streamErrCh
+	// 8b–10. Relay the guest's response (private bridge headers left out),
+	// its body and trailers, waiting for the request body before the
+	// trailers (forwardstream.RelayHTTPResponse).
+	bodyErr, streamErr := forwardstream.RelayHTTPResponse(stream, httpResp, bodyErrCh)
 	bridgeStreamEnded = streamErr == nil
-	if streamErr == nil && len(httpResp.Trailer) > 0 {
-		finalTrailers := make([]*vmmdpb.Header, 0, len(httpResp.Trailer))
-		for k, vs := range httpResp.Trailer {
-			for _, v := range vs {
-				finalTrailers = append(finalTrailers, &vmmdpb.Header{Name: k, Value: v})
-			}
-		}
-		if err := stream.Send(&vmmdpb.ForwardHTTPStreamResponse{
-			Frame: &vmmdpb.ForwardHTTPStreamResponse_Init{
-				Init: &vmmdpb.ForwardHTTPResponseInit{Trailers: finalTrailers},
-			},
-		}); err != nil {
-			streamErr = status.Errorf(codes.Internal, "send response trailers: %v", err)
-		}
-	}
 
 	// The rollback bridge is a long-running HTTP server, so it must be
 	// explicitly stopped after the response. Persistent mode releases the

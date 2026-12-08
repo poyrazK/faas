@@ -966,6 +966,57 @@ its own.
     sealed edge secret headers is refused with `FailedPrecondition`: only
     vmmd opens them (ADR-20261110210000), so callers keep such streams on
     vmmd.
+  - Slice 5b part 2, HTTP (2026-12-08). The owner chose "the bridge
+    reports, vmmd acts".
+    - forwardd sends `ForwardHTTPStream` over the bridge's HTTP/2 server.
+      It keeps one client per (socket, uid), with the same peer check as
+      sessions, and the same private headers vmmd sends (persistent,
+      protocol, port, host, exchange ID, retain), plus
+      `X-Faas-Bridge-Report: 1`. A client's own `X-Faas-Bridge-*` headers
+      are dropped. The relay code is shared with vmmd: `pkg/forwardstream`
+      `HTTPBodyLoop` and `RelayHTTPResponse` (the bridge's private response
+      headers are left out).
+    - The bridge applies vmmd's per-request duties to a reported exchange
+      and reports them over its control socket. New control requests:
+      `EVENTS` (a superset of `WATCH`: `RESUME`, `GUESTERR <streak>`,
+      `GUESTOK`, `INVOKE <json>`, `STUCK`), `HTTPCAP <n>`, `INFLIGHT` and
+      `REPORTED`.
+      - **Cap:** vmmd sets the cap from the instance's HTTP-forward
+        admission cap. Past it, the bridge answers 429 with
+        `X-Faas-Bridge-Busy: <limit> <observed>`, and forwardd answers 429
+        `concurrency_throttled`, as admission does.
+      - **Guest errors:** vmmd fences the bridge after 3 guest-connection
+        failures in a row and reports the instance unreachable after 6, as
+        it does for its own forwards.
+      - **Invoke hooks:** these fire from `INVOKE`.
+      - **Stuck exchanges:** an exchange still running
+        `TrafficBridgeCompletionTimeout` after its client left is reported
+        `STUCK`, and vmmd fences the bridge. This replaces vmmd's
+        completion wait, so forwardd does not wait.
+      - **Activity:** when only the bridge is busy, vmmd holds the instance
+        active, which covers forwardd's sessions too. vmmd adds `REPORTED`
+        exchanges to the request total, which is schedd's scale signal.
+      - **In-flight trace:** `InflightRequestTrace` asks `INFLIGHT` when vmmd
+        carries nothing itself.
+    - Older bridges answer `ERR unknown request`. vmmd then keeps `WATCH`
+      and never sends forwardd-only requests to them.
+    - Refusals:
+      - A frozen gate is `instance_frozen`.
+      - A closing gate is `Unavailable`.
+      - The open-exchange limit is 429.
+      - A quiet gate's resume-timeout 503 reaches the client unchanged.
+      - Gate and busy headers count only on a response that lacks this
+        exchange's `Retained` echo. The bridge sets that echo on every
+        response the guest handler sees, so a guest cannot fake a refusal.
+    - Requests with sealed edge secret headers are `FailedPrecondition`.
+    - forwardd traffic needs `FAAS_INSTANCE_BRIDGE_CONTROL=1` and
+      `FAAS_INSTANCE_BRIDGE_GATE=1`. Without the gate, quiet pause would
+      pause a guest serving forwardd's requests.
+    - Two gaps remain until vmmd rejects `Forward*`:
+      - The fcvm HTTP-forward drain on migration does not cut forwardd's
+        exchanges. They end when the bridge stops.
+      - Per-request activity labels (dispatch invocation and attempt) stay
+        vmmd-only.
 
   After P2, a vmmd restart cuts nothing, given vmmd adoption.
 - **P3 Generations.**

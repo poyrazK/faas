@@ -8,9 +8,11 @@
 // activity and teardown live in its bridge, so a forwardd restart cuts only
 // its own streams and a vmmd restart cuts none of them.
 //
-// Raw, TCP and UDP are served; HTTP answers Unimplemented until the next
-// slice. Requests carrying sealed edge secret headers are refused: only vmmd
-// opens them (ADR-20261110210000), so callers keep those on vmmd.
+// HTTP goes over the bridge's HTTP/2 server with instancebridge.ReportHeader
+// set, so the bridge applies vmmd's per-request duties and reports them to
+// vmmd; raw, TCP and UDP are sessions. Requests carrying sealed edge secret
+// headers are refused: only vmmd opens them (ADR-20261110210000), so callers
+// keep those on vmmd.
 package forwardd
 
 import (
@@ -40,7 +42,8 @@ type Server struct {
 	log     *slog.Logger
 	metrics *Metrics
 	// peerUID reads a bridge socket's peer uid; tests replace it.
-	peerUID func(*net.UnixConn) (int, error)
+	peerUID     func(*net.UnixConn) (int, error)
+	httpClients httpClients
 }
 
 // New serves the registry at root (bridgeregistry.Root in production).
@@ -68,23 +71,25 @@ const (
 	reasonUnsupported = "unsupported"
 	reasonFrozen      = "frozen"
 	reasonRefused     = "refused"
+	reasonBusy        = "busy"
+	reasonClosing     = "closing"
 )
 
 // NewMetrics registers forwardd's metrics on reg (none when nil).
 func NewMetrics(reg prometheus.Registerer) *Metrics {
 	m := &Metrics{
 		streams: prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "forwardd_streams_active",
-			Help: "Forward streams open through forwardd, by kind (raw, tcp, udp)."}, []string{"kind"}),
+			Help: "Forward streams open through forwardd, by kind (http, raw, tcp, udp)."}, []string{"kind"}),
 		connectSeconds: prometheus.NewHistogram(prometheus.HistogramOpts{Name: "forwardd_bridge_connect_seconds",
 			Help:    "Time from a stream's init to its bridge session being ready.",
 			Buckets: []float64{0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 1, 5, 15}}),
 		connectFails: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "forwardd_bridge_connect_failures_total",
-			Help: "Streams that found no bridge session, by reason (not_found, registry, unsupported, frozen, refused)."}, []string{"reason"}),
+			Help: "Streams the bridge did not take, by reason (not_found, registry, unsupported, frozen, refused, busy, closing)."}, []string{"reason"}),
 	}
-	for _, kind := range []string{instancebridge.KindRaw, instancebridge.KindTCP, instancebridge.KindUDP} {
+	for _, kind := range []string{kindHTTP, instancebridge.KindRaw, instancebridge.KindTCP, instancebridge.KindUDP} {
 		m.streams.WithLabelValues(kind)
 	}
-	for _, reason := range []string{reasonNotFound, reasonRegistry, reasonUnsupported, reasonFrozen, reasonRefused} {
+	for _, reason := range []string{reasonNotFound, reasonRegistry, reasonUnsupported, reasonFrozen, reasonRefused, reasonBusy, reasonClosing} {
 		m.connectFails.WithLabelValues(reason)
 	}
 	if reg != nil {
@@ -93,20 +98,29 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	return m
 }
 
-// open starts a kind session on the bridge the registry serves for the
-// instance's wake. No entry is NotFound, which the gateway handles as a
-// stale target.
-func (s *Server) open(ctx context.Context, kind, instance, wakeID string, port uint32) (*forwardstream.Session, error) {
-	start := time.Now()
+// resolve reads the registry entry for the instance's wake. No entry is
+// NotFound, which the gateway handles as a stale target.
+func (s *Server) resolve(instance, wakeID string) (bridgeregistry.Entry, error) {
 	entry, err := bridgeregistry.Resolve(s.root, instance, wakeID)
 	if errors.Is(err, bridgeregistry.ErrNotFound) {
 		s.metrics.connectFails.WithLabelValues(reasonNotFound).Inc()
-		return nil, status.Errorf(codes.NotFound, "instance %q has no bridge for this wake", instance)
+		return entry, status.Errorf(codes.NotFound, "instance %q has no bridge for this wake", instance)
 	}
 	if err != nil {
 		s.metrics.connectFails.WithLabelValues(reasonRegistry).Inc()
 		s.log.Warn("forwardd: bridge registry", "instance", instance, "err", err)
-		return nil, status.Errorf(codes.Unavailable, "bridge registry: %v", err)
+		return entry, status.Errorf(codes.Unavailable, "bridge registry: %v", err)
+	}
+	return entry, nil
+}
+
+// open starts a kind session on the bridge the registry serves for the
+// instance's wake.
+func (s *Server) open(ctx context.Context, kind, instance, wakeID string, port uint32) (*forwardstream.Session, error) {
+	start := time.Now()
+	entry, err := s.resolve(instance, wakeID)
+	if err != nil {
+		return nil, err
 	}
 	if port == 0 {
 		// Raw and HTTP default to the app port, the bridge's HTTP port.
