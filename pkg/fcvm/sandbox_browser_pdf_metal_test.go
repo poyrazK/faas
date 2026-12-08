@@ -51,11 +51,23 @@ while i < len(b):
     i += 2 + n
 PY`
 
+// pdfPages prints the number of page objects in a PDF, looking inside its
+// Flate streams too (Chromium keeps them in compressed object streams).
+const pdfPages = `python3 - "$1" <<'PY'
+import re, sys, zlib
+b = open(sys.argv[1], "rb").read()
+parts = [b]
+for m in re.finditer(rb"stream\r?\n", b):
+    try:
+        parts.append(zlib.decompressobj().decompress(b[m.end():]))
+    except zlib.error:
+        pass
+print(sum(len(re.findall(rb"/Type\s*/Page\b", x)) for x in parts))
+PY`
+
 func TestMetalSandboxBrowserPDFAndFullPage(t *testing.T) {
 	s := metalStorageStateSession(t, "sbx-web-pdf")
-	if out := s.exec(sandboxPDFServer); strings.TrimSpace(out) != "" {
-		t.Logf("pdf server: %s", out)
-	}
+	s.exec(sandboxPDFServer)
 	s.act("navigate", "--timeout", "30", "--", "http://127.0.0.1:8769/tall")
 
 	var printed struct {
@@ -69,7 +81,7 @@ func TestMetalSandboxBrowserPDFAndFullPage(t *testing.T) {
 	if printed.Path != "/workspace/out/page.pdf" || printed.Bytes < 1000 {
 		t.Fatalf("pdf %+v", printed)
 	}
-	got := strings.Fields(s.exec("head -c 5 /workspace/out/page.pdf; echo; stat -c '%s %a' /workspace/out/page.pdf; grep -ac '/Type */Page[^s]' /workspace/out/page.pdf || true"))
+	got := strings.Fields(s.exec("head -c 5 /workspace/out/page.pdf; echo; stat -c '%s %a' /workspace/out/page.pdf; set -- /workspace/out/page.pdf\n" + pdfPages))
 	if len(got) < 4 || got[0] != "%PDF-" || got[1] != strconv.FormatInt(printed.Bytes, 10) || got[2] != "600" {
 		t.Fatalf("pdf file: %q (reported %d bytes)", got, printed.Bytes)
 	}
