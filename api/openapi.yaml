@@ -110316,7 +110316,7 @@ components:
       properties:
         source: { type: string }
         dry_run: { type: boolean }
-        after: { type: string, description: Resume past this key, a previous result's next. }
+        after: { type: string, description: "Resume past this key, a previous result's next." }
     ObjectDerivePurgeResult:
       type: object
       description: One page of a purge, listing the rendered keys it deleted or would delete.
