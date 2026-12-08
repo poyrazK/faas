@@ -47,7 +47,34 @@ call that the previous generation had cached, and waits for the stream.
 - **Old generation exits:** in r1 and r2 it exited once its stream ended
   (`readiness drained`).
 
+## Production unit, full caches (r4, r5)
+
+r1–r3 ran a mirror unit as `ubuntu`. r4 and r5 ran
+`deploy/systemd/faas-outboundd.service` itself, with only its paths changed:
+`User=faas-outboundd`, `ProtectSystem=strict`, the fleet identity through
+`LoadCredential`, and the `98-faas-outboundd-handoff.conf` drop-in rendered from
+the role template.
+
+Before the change, 45 calls with ~900 KB answers filled the response cache to
+its 32 MiB byte cap (`defaultOutboundCacheBytes`), and their embeddings went
+into the semantic cache.
+
+| Run | Change at +5 s | Result | Caches | Memory (`memory.max` 512 MiB) |
+| --- | --- | --- | --- | --- |
+| r4 | `faas-reload-or-restart` | restarted, because the unit file was newer than the unit's start (the expected path for a changed unit); stream 200, 20/20, `[DONE]` | wrote 73 entries "for the next start", new process loaded them | — |
+| r5 | `faas-reload-or-restart` | hand-off, successor pid serves; stream 200, 20/20, `[DONE]` | probe `big:45` a cache hit (`Age: 6`, 921,820 bytes) | `memory.current` max 161 MiB, `memory.peak` 191 MiB, `oom_kill` 0 |
+
+`NRestarts=0` after both.
+
+**Worst case.** r5 held both generations with a full response cache. The
+semantic index is capped at 64 MiB (`OutboundAISemanticCacheIndexBytesMax`)
+and was not filled: 45 of 2,000 entries. Two generations each holding a full
+semantic index add at most 2 × 64 MiB to the measured peak, about 320 MiB,
+under the 512 MiB limit.
+
 ## Not covered
+
+- **A full semantic index.** See the worst case above.
 
 - **Semantic hits.** The cached entries were exact response-cache hits.
   Semantic hits use the same snapshot file (`cache_snapshot_test.go`).

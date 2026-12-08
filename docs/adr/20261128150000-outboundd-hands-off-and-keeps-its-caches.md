@@ -137,6 +137,11 @@ mirrors `faas-outboundd.service`
   cache hit.
 - **`systemctl restart`:** stopping waited for the stream, wrote the caches
   for the next start, and the new process loaded them.
+- **Production unit, full caches:** the shipped unit (`User=faas-outboundd`,
+  `ProtectSystem=strict`, `LoadCredential`, the role's drop-in) with a full
+  32 MiB response cache handed off through `faas-reload-or-restart`. Cgroup
+  memory peaked at 191 MiB of the 512 MiB `MemoryMax`, with no OOM kill.
+  Two full 64 MiB semantic indexes would add at most 128 MiB to that.
 
 `faas_outboundd_handoff_enabled` now defaults to `true`. The first converge
 that carries this change renders the drop-in with `1`. A changed drop-in
