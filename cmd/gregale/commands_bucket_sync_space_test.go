@@ -256,7 +256,7 @@ func TestBucketSyncSharedCapacityCountsRunnableFilesOnBlockedVolume(t *testing.T
 				group.entries = append(group.entries, bucketSyncSpaceEntry{required: size})
 				group.RequiredBytes += size
 			}
-			if lower, upper, runnable := group.runnableDemand(); lower != tc.lower || upper != tc.upper || runnable != tc.runnable {
+			if lower, upper, runnable := group.runnableDemand(group.localCapacity()); lower != tc.lower || upper != tc.upper || runnable != tc.runnable {
 				t.Fatalf("got demand [%d, %d] and runnable %t, want [%d, %d] and %t", lower, upper, runnable, tc.lower, tc.upper, tc.runnable)
 			}
 		})
@@ -319,6 +319,10 @@ func TestBucketSyncPreflightCreditsStartupCleanupOnBlockedVolume(t *testing.T) {
 		replacement bool
 		conflict    bool
 		reserve     uint64
+		free        uint64
+		quota       uint64
+		oneSibling  bool
+		workerFits  bool
 		wantSibling string
 		wantBlocked string
 	}{
@@ -326,20 +330,35 @@ func TestBucketSyncPreflightCreditsStartupCleanupOnBlockedVolume(t *testing.T) {
 		{name: "private replacement bytes", replacement: true, reserve: 4 * mib, wantSibling: "insufficient_space", wantBlocked: "insufficient_space"},
 		{name: "ordinary stage is removed by its worker", wantSibling: "insufficient_space", wantBlocked: "insufficient_space"},
 		{name: "conflicting destination has a shared replacement", replacement: true, conflict: true, wantSibling: "ready", wantBlocked: "local_conflict"},
+		{name: "startup cleanup could admit a previously blocked sibling", replacement: true, conflict: true, free: 5 * mib, oneSibling: true, wantSibling: "space_unverified", wantBlocked: "local_conflict"},
+		{name: "startup cleanup cannot raise a sibling quota", replacement: true, conflict: true, free: 5 * mib, quota: 4 * mib, oneSibling: true, wantSibling: "insufficient_space", wantBlocked: "local_conflict"},
+		{name: "siblings depend on later worker cleanup", workerFits: true, wantSibling: "space_unverified", wantBlocked: "space_unverified"},
+		{name: "siblings fit even before worker cleanup", workerFits: true, free: 11 * mib, wantSibling: "ready", wantBlocked: "ready"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			checkpoints := t.TempDir()
 			plan := bucketSyncPlan{App: "demo", Bucket: uuid.NewString(), Directory: dir, Direction: "pull"}
 			client := &bucketSyncSpaceTestClient{objects: make(map[string]bucketSyncRemoteObject)}
-			for _, parent := range []string{"a", "b", "limited"} {
+			parents := []string{"a", "b", "limited"}
+			free := tc.free
+			if free == 0 {
+				free = 8 * mib
+			}
+			if tc.oneSibling {
+				parents = []string{"a", "limited"}
+			}
+			for _, parent := range parents {
 				if err := os.Mkdir(filepath.Join(dir, parent), 0700); err != nil {
 					t.Fatal(err)
 				}
 				key := parent + "/file"
 				size := int64(4 * mib)
-				if parent == "limited" {
+				if parent == "limited" || tc.oneSibling {
 					size = 6 * mib
+				}
+				if parent == "limited" && tc.workerFits {
+					size = 2 * mib
 				}
 				remote := bucketSyncRemoteObject{ETag: `"planned"`, SizeBytes: size}
 				client.objects[key] = remote
@@ -375,7 +394,7 @@ func TestBucketSyncPreflightCreditsStartupCleanupOnBlockedVolume(t *testing.T) {
 			if reclaimable.bytes < 3*mib {
 				t.Fatalf("expected allocated stage bytes, got %+v", reclaimable)
 			}
-			if err := writeBucketSyncCheckpoint(bucketSyncEntryCheckpointPath(checkpoints, 2), saved); err != nil {
+			if err := writeBucketSyncCheckpoint(bucketSyncEntryCheckpointPath(checkpoints, len(parents)-1), saved); err != nil {
 				t.Fatal(err)
 			}
 			device := reclaimable.identity[0]
@@ -384,19 +403,32 @@ func TestBucketSyncPreflightCreditsStartupCleanupOnBlockedVolume(t *testing.T) {
 				spaceProbe: func(parent *os.Root) (bucketSyncFilesystemSample, error) {
 					switch filepath.Base(parent.Name()) {
 					case "a":
-						return bucketSyncFilesystemSample{device: device + 1, pool: 3, available: 8 * mib}, nil
+						available := free
+						if tc.quota != 0 {
+							available = min(available, tc.quota)
+						}
+						return bucketSyncFilesystemSample{device: device + 1, pool: 3, available: available}, nil
 					case "b":
-						return bucketSyncFilesystemSample{device: device + 2, pool: 3, available: 8 * mib}, nil
+						return bucketSyncFilesystemSample{device: device + 2, pool: 3, available: free}, nil
 					default:
-						return bucketSyncFilesystemSample{device: device, pool: 3, available: mib, reserve: tc.reserve, used: tc.reserve}, nil
+						available := uint64(mib)
+						if tc.workerFits {
+							available = free
+						}
+						return bucketSyncFilesystemSample{device: device, pool: 3, available: available, reserve: tc.reserve, used: tc.reserve}, nil
 					}
 				},
-				poolProbe: func(context.Context, uint64) (uint64, error) { return 8 * mib, nil },
+				poolProbe: func(context.Context, uint64) (uint64, error) { return free, nil },
 			})
-			if err != nil || report.Ready || len(report.Entries) != 3 ||
-				report.Entries[0].Status != tc.wantSibling || report.Entries[1].Status != tc.wantSibling ||
-				report.Entries[2].Status != tc.wantBlocked {
+			wantReady := tc.wantSibling == "ready" && tc.wantBlocked == "ready"
+			if err != nil || report.Ready != wantReady || len(report.Entries) != len(parents) ||
+				report.Entries[len(parents)-1].Status != tc.wantBlocked {
 				t.Fatalf("unexpected preflight report: %+v (%v)", report, err)
+			}
+			for _, sibling := range report.Entries[:len(parents)-1] {
+				if sibling.Status != tc.wantSibling {
+					t.Fatalf("unexpected sibling status: %+v", sibling)
+				}
 			}
 		})
 	}
@@ -414,7 +446,7 @@ func TestBucketSyncPreflightGroupsOnlyStableReclaimableStages(t *testing.T) {
 		wantProbes  int
 		wantReclaim bool
 	}{
-		{name: "stage remains allocated", wantStatus: "sufficient", wantProbes: 3, wantReclaim: true},
+		{name: "stage remains allocated but readiness depends on cleanup order", wantStatus: "space_unverified", wantProbes: 3, wantReclaim: true},
 		{name: "stage removed during a later entry probe", removeAt: 2, wantStatus: "insufficient_space", wantProbes: 2},
 		{name: "stage removed during the shared probe", removeAt: 3, wantStatus: "insufficient_space", wantProbes: 3},
 	} {
