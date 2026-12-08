@@ -154,12 +154,12 @@ func TestDesktopStepsUsageErrorOnACurrentImage(t *testing.T) {
 	ev := vmmdgrpc.RunDesktopSteps(t.Context(), func(argv []string, _ time.Duration) (fcvm.SandboxTaskResult, error) {
 		ran = append(ran, argv)
 		if slices.Contains(argv, "click") {
-			return fcvm.SandboxTaskResult{ExitCode: 2}, nil
+			return fcvm.SandboxTaskResult{ExitCode: 2, Stderr: []byte("gregale-desktop: (10, 20) is outside the 8x8 screen\n")}, nil
 		}
 		return fcvm.SandboxTaskResult{}, nil
 	}, stepsAction(0, click, typeHi, enter))
 	done, answer := stepsEnd(t, ev)
-	if done.GetExitCode() != 1 || answer.FailedStep != 1 || answer.StepsDone != 0 || answer.Error != "it exited 2" {
+	if done.GetExitCode() != 1 || answer.FailedStep != 1 || answer.StepsDone != 0 || answer.Error != "(10, 20) is outside the 8x8 screen" {
 		t.Fatalf("end %+v, answer %+v", done, answer)
 	}
 	if slices.ContainsFunc(ran, func(argv []string) bool { return argv[1] == "click" || slices.Contains(argv, "hi") }) {

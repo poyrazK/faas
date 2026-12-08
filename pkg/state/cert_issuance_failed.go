@@ -61,7 +61,7 @@ func (m *MemStore) ReleaseCustomDomainCertFailureEmail(_ context.Context, claim 
 	d, ok := m.domains[claim.Domain]
 	if ok && SameCustomDomainClaim(claim, d) && d.CertFailureEmailAt.Equal(at) {
 		d.CertFailureEmailAt = time.Time{}
-		m.domains[claim.Domain] = d
+		m.putCustomDomainLocked(claim.Domain, d)
 	}
 	return nil
 }
@@ -127,6 +127,6 @@ func (m *MemStore) ClaimCustomDomainCertFailureEmail(ctx context.Context, domain
 		return false, nil
 	}
 	d.CertFailureEmailAt = at.UTC()
-	m.domains[domain] = d
+	m.putCustomDomainLocked(domain, d)
 	return true, nil
 }

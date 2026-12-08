@@ -27,7 +27,7 @@ func (m *MemStore) CompleteBuild(_ context.Context, claim Build, path, key strin
 		prov.SBOMStorageKey = m.buildProvenance[claim.ID].SBOMStorageKey
 	}
 	m.putDeploymentLocked(dep.ID, dep)
-	m.builds[b.ID] = b
+	m.putBuildLocked(b.ID, b)
 	m.buildProvenance[b.ID] = prov
 	return nil
 }
@@ -82,7 +82,7 @@ func (m *MemStore) FailBuild(_ context.Context, claim Build, fc FailureClass, me
 		return err
 	}
 	b.Status, b.FailureClass, b.FinishedAt = BuildFailed, fc, time.Now()
-	m.builds[b.ID] = b
+	m.putBuildLocked(b.ID, b)
 	m.failDeploymentLocked(d, message)
 	m.markDeploymentSnapshotsStaleLocked(d.ID)
 	return nil

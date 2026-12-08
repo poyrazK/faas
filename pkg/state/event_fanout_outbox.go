@@ -791,10 +791,10 @@ func (m *MemStore) enqueuePublishedEventLocked(subject *uuid.UUID, payload []byt
 		}
 	}
 	recipients = kept
-	// Mirrors enqueue_event_fanout: an object storage event nobody receives
-	// is not kept (ADR-614 amendment 2026-11-13). Object notifications create
-	// the entry themselves (publishObjectEventLocked).
-	if len(recipients) == 0 && event.Source == api.ObjectEventSource {
+	// Mirrors enqueue_event_fanout: a platform event nobody receives is not
+	// kept (ADR-614 amendment 2026-11-13, ADR-20261207230000 §2). Object
+	// notifications create the entry themselves (publishObjectEventLocked).
+	if len(recipients) == 0 && api.PlatformEventDropsUnreceived(event.Source) {
 		return false, nil
 	}
 	nextID := m.eventFanoutNextID + 1

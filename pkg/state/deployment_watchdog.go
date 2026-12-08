@@ -239,7 +239,7 @@ func (m *MemStore) FailStuckDeployment(_ context.Context, d StuckDeployment, que
 		if b.DeploymentID == d.ID && b.Status == BuildQueued {
 			b.Status = BuildCancelled
 			b.CancelledAt = &now
-			m.builds[id] = b
+			m.putBuildLocked(id, b)
 		}
 	}
 	failed, err := m.setDeploymentFailedLocked(d.ID, code, message)
