@@ -43,7 +43,7 @@ type desktopStepArgs struct {
 	Button        string   `json:"button,omitempty" jsonschema:"mouse_down's and mouse_up's button"`
 	Direction     string   `json:"direction,omitempty" jsonschema:"scroll's direction"`
 	Amount        int      `json:"amount,omitempty" jsonschema:"scroll's wheel clicks"`
-	Text          string   `json:"text,omitempty" jsonschema:"type's text, or element's set_text text"`
+	Text          string   `json:"text,omitempty" jsonschema:"type's text, element's set_text text, or the text a click kind without x and y clicks"`
 	Keys          []string `json:"keys,omitempty" jsonschema:"key's keys or chords"`
 	App           string   `json:"app,omitempty" jsonschema:"launch's program"`
 	Args          []string `json:"args,omitempty" jsonschema:"launch's program arguments"`
@@ -165,7 +165,9 @@ func (m *management) desktopStepsArgv(ctx context.Context, a actSandboxDesktopAr
 		if err != nil {
 			return nil, stepError(i, err)
 		}
-		typed += utf8.RuneCountInString(st.Text)
+		if argvs[len(argvs)-1][0] != "click-text" {
+			typed += utf8.RuneCountInString(st.Text)
+		}
 		out = append(out, argvs)
 	}
 	if typed > api.SandboxDesktopMCPTypeMaxChars {

@@ -1477,5 +1477,84 @@ class Profile(unittest.TestCase):
             self.assertIn(gd.parse([name]).cmd, gd.COMMANDS)
 
 
+def tsv(*words):
+    """Tesseract TSV of word rows: (text, left, top, width, height, conf) in
+    the OCR_SCALE-times screen."""
+    head = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext"
+    rows = [f"5\t1\t1\t1\t1\t{i}\t{l}\t{t}\t{w}\t{h}\t{c}\t{text}" for i, (text, l, t, w, h, c) in enumerate(words, 1)]
+    return "\n".join([head, "1\t1\t0\t0\t0\t0\t0\t0\t2560\t1600\t-1\t"] + rows)
+
+
+# A menu bar and a dialog, at twice the screen's size as Tesseract reads it.
+SCREEN_TSV = tsv(("File", 20, 10, 60, 30, 95), ("Edit", 120, 10, 60, 30, 94),
+                 ("Save", 400, 600, 80, 30, 92), ("Save", 600, 600, 80, 30, 91), ("as...", 690, 600, 70, 30, 90),
+                 ("Cancel", 800, 600, 120, 30, 96), ("noise", 1000, 1000, 50, 30, 12))
+
+
+class FindText(unittest.TestCase):
+    """Text on the screen (ADR-20261124075005 amendment 25)."""
+
+    def words(self):
+        return gd.ocr_words(ocr=SCREEN_TSV)
+
+    def test_words_are_in_screen_pixels_and_confident(self):
+        words = self.words()
+        self.assertEqual([w["text"] for w in words], ["File", "Edit", "Save", "Save", "as...", "Cancel"])
+        self.assertEqual((words[0]["x"], words[0]["y"], words[0]["width"], words[0]["height"]), (10, 5, 30, 15))
+
+    def test_phrases_split_on_gaps(self):
+        texts = [" ".join(w["text"] for w in p) for p in gd.text_phrases(self.words())]
+        self.assertIn("Save as...", texts)
+        self.assertIn("Save", texts)
+        self.assertIn("Cancel", texts)
+
+    def test_matches_exact_first(self):
+        found = gd.find_text("save", self.words())
+        self.assertEqual([(m["text"], m["exact"]) for m in found], [("Save", True), ("Save", False)])
+        first = found[0]
+        self.assertEqual((first["center_x"], first["center_y"]), (220, 307))
+
+    def test_a_phrase_matches_across_words(self):
+        found = gd.find_text("Save  AS…", self.words())
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]["text"], "Save as...")
+        self.assertTrue(found[0]["exact"])
+        self.assertEqual((found[0]["x"], found[0]["width"]), (300, 80))
+
+    def test_click_takes_the_one_exact_match(self):
+        clicks = []
+        out = io.StringIO()
+        args = gd.parse(["click-text", "--double", "--", "Cancel"])
+        with contextlib.redirect_stdout(out):
+            gd.cmd_click_text(args, words=self.words(), xdo=clicks.append)
+        self.assertEqual(clicks[0][:4], ["xdotool", "mousemove", "430", "307"])
+        self.assertEqual(clicks[0].count("mousedown"), 2)
+        self.assertEqual(json.loads(out.getvalue())["clicked"]["text"], "Cancel")
+
+    def test_click_refuses_none_or_several(self):
+        two = gd.ocr_words(ocr=tsv(("OK", 100, 100, 40, 30, 90), ("OK", 900, 900, 40, 30, 90)))
+        with self.assertRaisesRegex(RuntimeError, r"'OK' is on the screen 2 times: 'OK' at \(60, 57\); 'OK' at \(460, 457\)"):
+            gd.cmd_click_text(gd.parse(["click-text", "--", "OK"]), words=two, xdo=lambda argv: None)
+        with self.assertRaisesRegex(RuntimeError, "no text 'Apply' on the screen"):
+            gd.cmd_click_text(gd.parse(["click-text", "--", "Apply"]), words=two, xdo=lambda argv: None)
+
+    def test_find_prints_matches(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            gd.cmd_find_text(gd.parse(["find-text", "--", "Edit"]), words=self.words())
+        got = json.loads(out.getvalue())
+        self.assertEqual(got["query"], "Edit")
+        self.assertEqual([m["text"] for m in got["matches"]], ["Edit"])
+
+    def test_query_is_checked(self):
+        for argv in (["find-text"], ["find-text", "--", "a\tb"], ["find-text", "--", "x" * 201]):
+            with self.assertRaises(gd.UsageError):
+                gd.query_text(gd.parse(argv).text)
+
+    def test_act_runs_them(self):
+        self.assertIn("find-text", gd.ACT_COMMANDS)
+        self.assertIn("click-text", gd.SERVED_COMMANDS)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -528,9 +528,15 @@ var SandboxBrowserActionKinds = []string{"navigate", "click", "type", "press", "
 // it. desktop_screenshot runs no command. desktop_tree and desktop_element
 // read the accessibility tree and act on one of its elements (amendment 9).
 // desktop_steps runs several of the step kinds in order (amendment 23).
+// desktop_find_text reads where text is on the screen (amendment 25).
 var SandboxDesktopActionKinds = []string{"desktop_screenshot", "desktop_click", "desktop_move", "desktop_drag", "desktop_mouse_down",
 	"desktop_mouse_up", "desktop_scroll", "desktop_type", "desktop_key", "desktop_launch", "desktop_open", "desktop_windows",
-	"desktop_tree", "desktop_element", SandboxDesktopActionSteps}
+	"desktop_tree", "desktop_element", SandboxDesktopActionSteps, SandboxDesktopActionFindText}
+
+// SandboxDesktopActionFindText is the desktop kind that answers where a text
+// is on the screen, read by OCR (ADR-20261124075005 amendment 25). A
+// desktop_click with text and no point clicks the one place that text is.
+const SandboxDesktopActionFindText = "desktop_find_text"
 
 // SandboxDesktopActionSteps is the desktop kind that runs a list of steps,
 // each one of SandboxDesktopStepKinds (ADR-20261124075005 amendment 23).

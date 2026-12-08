@@ -56,8 +56,19 @@ func ValidateDesktopAction(kind string, a SandboxActionArgs) string {
 	}
 	switch kind {
 	case "desktop_screenshot", "desktop_windows":
-	case "desktop_click", "desktop_move":
+	case "desktop_click":
+		if a.Text != "" {
+			// A click by text (amendment 25): the one place the text is.
+			if a.X != nil || a.Y != nil {
+				return "click takes x and y, or text, not both"
+			}
+			return findText(a.Text)
+		}
 		return point(a.X, a.Y, "x and y")
+	case "desktop_move":
+		return point(a.X, a.Y, "x and y")
+	case api.SandboxDesktopActionFindText:
+		return findText(a.Text)
 	case "desktop_drag":
 		if p := point(a.X, a.Y, "x and y"); p != "" {
 			return p
@@ -124,6 +135,17 @@ func ValidateDesktopAction(kind string, a SandboxActionArgs) string {
 	return ""
 }
 
+// findText checks the text a find_text action or a click by text looks for
+// (ADR-20261124075005 amendment 25): one line of at most
+// SandboxDesktopFindTextMaxChars characters.
+func findText(t string) string {
+	if strings.TrimSpace(t) == "" || !utf8.ValidString(t) || utf8.RuneCountInString(t) > api.SandboxDesktopFindTextMaxChars ||
+		strings.ContainsFunc(t, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return fmt.Sprintf("text must be one line of 1-%d characters", api.SandboxDesktopFindTextMaxChars)
+	}
+	return ""
+}
+
 // validateDesktopSteps checks a desktop_steps action (ADR-20261124075005
 // amendment 23): 1 to SandboxDesktopActionStepsMax steps, each a step kind
 // valid as its own action, typing at most SandboxDesktopActionTypeMaxChars
@@ -144,7 +166,10 @@ func validateDesktopSteps(a SandboxActionArgs) string {
 		if refusal := ValidateDesktopAction(st.Kind, st.Args()); refusal != "" {
 			return fmt.Sprintf("step %d: %s", i+1, refusal)
 		}
-		typed += utf8.RuneCountInString(st.Text)
+		if st.Kind != "desktop_click" {
+			// A click's text is what it looks for, not what it types.
+			typed += utf8.RuneCountInString(st.Text)
+		}
 	}
 	if typed > api.SandboxDesktopActionTypeMaxChars {
 		return fmt.Sprintf("steps type at most %d characters together; got %d", api.SandboxDesktopActionTypeMaxChars, typed)

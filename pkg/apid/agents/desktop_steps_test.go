@@ -152,11 +152,11 @@ func TestDesktopStepsOff(t *testing.T) {
 	if len(sessions.actions) != 0 {
 		t.Fatalf("steps off acted: %+v", sessions.actions)
 	}
-	schema := fmt.Sprint(agents.DesktopToolSchema(false))
+	schema := fmt.Sprint(agents.DesktopToolSchema(false, false))
 	if strings.Contains(schema, "steps") {
 		t.Fatalf("steps off still lists steps: %s", schema)
 	}
-	if !strings.Contains(fmt.Sprint(agents.DesktopToolSchema(true)), "steps") {
+	if !strings.Contains(fmt.Sprint(agents.DesktopToolSchema(true, false)), "steps") {
 		t.Fatal("steps on does not list steps")
 	}
 }

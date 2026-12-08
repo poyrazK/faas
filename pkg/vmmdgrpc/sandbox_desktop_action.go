@@ -89,6 +89,13 @@ func sandboxDesktopActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan) (arg
 	return argv, timeout, a.GetMaxOutputBytes(), ""
 }
 
+// desktopFindTextOK is whether t is text a find_text or a click by text
+// looks for: one line of at most SandboxDesktopFindTextMaxChars characters.
+func desktopFindTextOK(t string) bool {
+	return strings.TrimSpace(t) != "" && utf8.ValidString(t) && utf8.RuneCountInString(t) <= api.SandboxDesktopFindTextMaxChars &&
+		!strings.ContainsFunc(t, func(r rune) bool { return r < 0x20 || r == 0x7f })
+}
+
 // desktopPointerMove is the command vmmd runs before a mouse_down or
 // mouse_up with a point: gregale-desktop move to it (ADR-20261124075005
 // amendment 22). A separate command rather than down/up --at, which a
@@ -168,18 +175,36 @@ func desktopInnerCommand(kind, text, direction string, d *vmmdpb.RunSandboxDeskt
 	case "desktop_tree", "desktop_element":
 		return desktopTreeCommand(kind, text, d)
 	case "desktop_click":
-		xy, p := point()
-		if p != "" {
-			return nil, p
+		var argv []string
+		if text != "" && !d.GetHasPoint() {
+			// A click by text (amendment 25): click-text finds the one
+			// place it is and clicks its middle.
+			if !desktopFindTextOK(text) {
+				return nil, "text is not one line of text to find"
+			}
+			argv = []string{"click-text", "--button", button}
+		} else {
+			xy, p := point()
+			if p != "" {
+				return nil, p
+			}
+			argv = append(append([]string{"click"}, xy...), "--button", button)
 		}
-		argv := append(append([]string{"click"}, xy...), "--button", button)
 		switch {
 		case d.GetTriple():
 			argv = append(argv, "--triple")
 		case d.GetDouble():
 			argv = append(argv, "--double")
 		}
+		if argv[0] == "click-text" {
+			argv = append(argv, "--", text)
+		}
 		return argv, ""
+	case api.SandboxDesktopActionFindText:
+		if !desktopFindTextOK(text) {
+			return nil, "text is not one line of text to find"
+		}
+		return []string{"find-text", "--", text}, ""
 	case "desktop_move":
 		xy, p := point()
 		if p != "" {

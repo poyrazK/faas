@@ -12937,6 +12937,13 @@ var (
 	SandboxDesktopStepPauseMS         = 300
 	SandboxDesktopStepOutputMaxBytes  = 2048
 	SandboxDesktopStepsShotTimeoutSec = 10
+	// Text on the screen (amendment 25): a find_text action, or a click by
+	// text, looks for one line of at most SandboxDesktopFindTextMaxChars
+	// characters, and find_text answers at most
+	// SandboxDesktopFindTextMaxMatches places (gregale-desktop's
+	// FIND_TEXT_MAX_CHARS and FIND_TEXT_MAX_MATCHES).
+	SandboxDesktopFindTextMaxChars   = 200
+	SandboxDesktopFindTextMaxMatches = 20
 	// A desktop's accessibility tree (amendment 9) lists at most
 	// SandboxDesktopTreeMaxElements elements; gregale-desktop tree cuts the
 	// rest and says so. A tree's refs number its elements from 1, so an
