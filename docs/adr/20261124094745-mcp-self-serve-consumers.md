@@ -42,8 +42,11 @@ link; an OAuth consumer is identified by issuer + subject.
   `sub`. Email is display only and never used to match.
 - **Enrollment.** apid owns consumers, so the gateway never writes them.
   After the MCP JWT rule verifies a token, the gateway looks the identity up
-  (cached 15 seconds, negative 30 s; amended 2026-12-08 from 5 minutes, so a
-  revoke reaches every gateway about as fast as a plan change). On a miss it calls a new apid
+  (cached 15 seconds; refusals 30 s; "off" 5 minutes. Amended 2026-12-08
+  from 5 minutes, so a revoke reaches every gateway about as fast as a plan
+  change. A caller's concurrent misses share one call, a caller who already
+  joined is answered without the sign-up settings lock, and while apid
+  cannot answer the caller's last answer keeps serving for up to 5 minutes). On a miss it calls a new apid
   `Auth.EnrollOAuthConsumer` RPC with app, issuer, subject and email. apid
   creates the consumer (`external_ref` = `oauth:<issuer>#<sub>`, bounded to
   256 bytes by hashing a long subject), the identity, and a plan assignment
