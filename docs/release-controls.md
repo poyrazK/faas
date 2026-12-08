@@ -189,9 +189,14 @@ A held GitHub push names the GitHub login that pushed and its commit. A
 GitHub login isn't linked to a Gregale account, so Gregale can't stop the
 pusher from approving their own push if they are also an owner or admin.
 
-While this is in preview, the settings a held deploy's `gregale.yaml`
-declares (scaling, lifecycle hooks, routes, triggers and the like) apply to
-the app when the deploy is made; only the release waits for approval.
+A held deploy can't change the app's settings. If its `gregale.yaml` would
+change any of them (labels, protection, scaling, lifecycle hooks, retry
+policy, bindings, work policies, routes, triggers or event subscriptions),
+the deploy is refused with `project_environment_approval_required` and names
+what would change, because those settings would apply before the approval.
+Deploy without the change to ask for approval, or ask an owner or admin to
+deploy it. A held deploy whose settings match the app's waits for approval
+as usual.
 
 Turning protected environment approvals off approves nothing: a release held
 while they were on still needs its approval before a developer can give it

@@ -19,6 +19,9 @@ import (
 type sourcePush struct {
 	Scope  string
 	Pusher string
+	// HeldIn names the protected environment the push is held in for
+	// approval; its gregale.yaml may then change no app setting.
+	HeldIn string
 }
 
 func (p sourcePush) actor() string { return resolvedActorString("github", "", p.Pusher) }

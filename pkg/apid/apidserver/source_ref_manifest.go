@@ -424,6 +424,11 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 		}
 		staged.baselineDeploymentID = baseline.ID
 	}
+	if hold, held := heldSourceDeployFrom(ctx); held {
+		if problem := s.heldManifestMetadataProblem(ctx, acct, app, m, hold); problem != nil {
+			return staged, problem
+		}
+	}
 	if problem := s.applyManifestLabels(ctx, acct, app, m.Labels); problem != nil {
 		return staged, problem
 	}
@@ -1019,6 +1024,11 @@ func (s *server) applyBridgeSourceSettings(ctx context.Context, acct state.Accou
 	if problem := s.applySourceManifestSettings(ctx, acct, app, m, &staged); problem != nil {
 		undo(context.WithoutCancel(ctx))
 		return app, func(context.Context) {}, problem
+	}
+	if changed := heldStagedSettings(staged); push.HeldIn != "" && len(changed) > 0 {
+		// A held push's settings would apply before its approval.
+		undo(context.WithoutCancel(ctx))
+		return app, func(context.Context) {}, api.ErrHeldDeployChangesSettings(app.Slug, push.HeldIn, changed)
 	}
 	if staged.lifecycleChanged || staged.scalingChanged || staged.retryPolicyChanged {
 		if reloaded, err := s.store.AppByID(ctx, app.ID); err == nil {

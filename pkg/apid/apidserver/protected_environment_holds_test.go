@@ -12,6 +12,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	authmw "github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/authz"
+	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -22,6 +23,8 @@ type heldServer interface {
 	DeploymentHoldForTest(*http.Request, state.App, *api.CreateDeploymentRequest) (state.EnvironmentChange, bool, *api.Problem)
 	GitHubPushHoldForTest(context.Context, state.App, string) (state.EnvironmentChange, bool, *api.Problem)
 	ApprovalTrafficProblemForTest(context.Context, state.App, state.Deployment) *api.Problem
+	StageHeldManifestForTest(*http.Request, state.Account, state.App, *gregalemanifest.Manifest) (bool, *api.Problem)
+	ApplyBridgeSettingsForTest(context.Context, state.Account, state.App, *gregalemanifest.Manifest, string) *api.Problem
 	EnablePlatformFlagForAll(string)
 	SeedPlatformFlag(string, platformflags.Definition)
 }
@@ -222,6 +225,65 @@ func TestHeldReleaseTrafficWaitsForApproval(t *testing.T) {
 	}
 	if p := srv.ApprovalTrafficProblemForTest(as(f.admin, nil, f.asAdmin).Context(), f.app, third); p != nil {
 		t.Fatalf("flag off: admin giving a rejected release traffic = %+v, want direct", p)
+	}
+}
+
+// A held deploy's gregale.yaml may not change the app's settings: they
+// would apply before the approval. Unchanged settings pass, and a direct
+// deploy applies them (ADR-20261205155648 amendment 1).
+func TestHeldDeployRefusesManifestSettingChanges(t *testing.T) {
+	f, as := newHeldEnvironmentFixture(t, true)
+	ctx := t.Context()
+	owner, err := f.store.AccountByID(ctx, f.app.AccountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev := as(f.developer, nil, f.asDevMem)
+	retry := func(attempts int) *gregalemanifest.Manifest {
+		return &gregalemanifest.Manifest{RetryPolicy: &gregalemanifest.RetryPolicyConfig{MaxAttempts: attempts, BaseSeconds: 1, MaxSeconds: 10}}
+	}
+	retryPolicy := func() string {
+		t.Helper()
+		app, err := f.store.AppByID(ctx, f.app.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(app.RetryPolicyJSON)
+	}
+	held, p := f.srv.StageHeldManifestForTest(dev, owner, f.app, retry(3))
+	if !held || p == nil || p.Code != api.CodeProjectEnvironmentApprovalRequired || !strings.Contains(p.Detail, "retry policy") {
+		t.Fatalf("held deploy changing the retry policy: held %v, problem %+v", held, p)
+	}
+	if got := retryPolicy(); got != "" {
+		t.Fatalf("a refused held deploy left the retry policy %s", got)
+	}
+	if held, p := f.srv.StageHeldManifestForTest(as(f.admin, nil, f.asAdmin), owner, f.app, retry(3)); held || p != nil {
+		t.Fatalf("admin deploy: held %v, problem %+v", held, p)
+	}
+	applied := retryPolicy()
+	if applied == "" {
+		t.Fatal("an admin's deploy did not apply the retry policy")
+	}
+	app, err := f.store.AppByID(ctx, f.app.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held, p := f.srv.StageHeldManifestForTest(dev, owner, app, retry(3)); !held || p != nil {
+		t.Fatalf("held deploy with unchanged settings: held %v, problem %+v", held, p)
+	}
+
+	// A held GitHub push is refused the same way; one applied at once is not.
+	if p := f.srv.ApplyBridgeSettingsForTest(ctx, owner, app, retry(5), "production"); p == nil || !strings.Contains(p.Detail, "retry policy") {
+		t.Fatalf("held push changing the retry policy = %+v", p)
+	}
+	if got := retryPolicy(); got != applied {
+		t.Fatalf("a refused held push changed the retry policy to %s", got)
+	}
+	if p := f.srv.ApplyBridgeSettingsForTest(ctx, owner, app, retry(3), "production"); p != nil {
+		t.Fatalf("held push with unchanged settings = %+v", p)
+	}
+	if p := f.srv.ApplyBridgeSettingsForTest(ctx, owner, app, retry(5), ""); p != nil || retryPolicy() == applied {
+		t.Fatalf("direct push = %+v, retry policy %s", p, retryPolicy())
 	}
 }
 
