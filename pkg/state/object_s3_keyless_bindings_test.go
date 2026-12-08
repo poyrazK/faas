@@ -145,7 +145,7 @@ func objectS3KeylessBindingSuite(t *testing.T, base state.Store) {
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	issued := state.ObjectWorkloadCredential{ID: uuid.NewString(), AccountID: acct.ID, BucketID: bucket.ID, CallerAppID: app.ID, InstanceID: instance.ID,
-		AccessKeyID: state.ObjectWorkloadCredentialAccessKeyPrefix + strings.Repeat("K", 20-len(state.ObjectWorkloadCredentialAccessKeyPrefix)),
+		AccessKeyID:  state.ObjectWorkloadCredentialAccessKeyPrefix + strings.Repeat("K", 20-len(state.ObjectWorkloadCredentialAccessKeyPrefix)),
 		SecretSealed: []byte("seal"), KID: "age1", Permission: state.ObjectBucketPermissionRead, KeyPrefix: "elsewhere/", BindingID: parent.ID,
 		CreatedAt: now, ExpiresAt: now.Add(api.WorkloadObjectCredentialTTL)}
 	if err := workload.CreateObjectWorkloadCredential(ctx, issued); err != nil {

@@ -39,10 +39,10 @@ type ManifestBucket struct {
 // one goes back only by binding again.
 func manifestKeylessMismatch(bucket, app, prefix, bindingID string, wantKeyless bool) error {
 	if wantKeyless {
-		return fmt.Errorf("%w: bucket %q is already bound to %s as %s with a stored key, gregale.yaml asks for keyless; switch it with `gregale app binding object-storage keyless %s %s %s` and redeploy",
+		return fmt.Errorf("%w: bucket %q is already bound to %s as %s with a stored key, gregale.yaml asks for keyless; switch it with `gregale app binding object-storage keyless %s %s %s` and redeploy, or drop `keyless: true` from the bucket's entry",
 			state.ErrConflict, bucket, app, prefix, app, bucket, bindingID)
 	}
-	return fmt.Errorf("%w: bucket %q is already bound to %s as %s without a stored key, gregale.yaml asks for a keyed binding; delete the binding and redeploy",
+	return fmt.Errorf("%w: bucket %q is already bound to %s as %s without a stored key, gregale.yaml asks for a keyed binding; add `keyless: true` to the bucket's entry in gregale.yaml, or delete the binding and redeploy to bind it with a key",
 		state.ErrConflict, bucket, app, prefix)
 }
 

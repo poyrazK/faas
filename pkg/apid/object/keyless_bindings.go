@@ -42,25 +42,52 @@ func (s *Service) KeylessReleased(acct state.Account, app state.App) bool {
 // keylessBindingSecretValues are a keyless binding's variables: the four
 // settings, its credentials URL and, when withDefaults, the AWS SDK defaults.
 func (s *Service) keylessBindingSecretValues(prefix, bucketName string, withDefaults bool) []struct{ key, value string } {
-	endpoint, region := s.Host.ObjectStorage().PublicEndpoint, s.Host.ObjectStorage().PublicRegion
+	return s.keylessValuesAt(s.Host.ObjectStorage().PublicEndpoint, prefix, bucketName, withDefaults)
+}
+
+func (s *Service) keylessValuesAt(endpoint, prefix, bucketName string, withDefaults bool) []struct{ key, value string } {
+	region := s.Host.ObjectStorage().PublicRegion
 	uri := api.WorkloadObjectCredentialsURL(bucketName)
 	values := []struct{ key, value string }{
 		{prefix + "_ENDPOINT", endpoint}, {prefix + "_REGION", region}, {prefix + "_BUCKET", bucketName},
 		{prefix + "_ADDRESSING_STYLE", "path"}, {prefix + api.ObjectStorageKeylessCredentialsURISuffix, uri},
 	}
 	if withDefaults {
-		values = append(values, s.keylessAWSDefaultValues(bucketName)...)
+		values = append(values, s.keylessAWSDefaultsAt(endpoint, bucketName)...)
 	}
 	return values
 }
 
 // keylessAWSDefaultValues are the AWS SDK defaults for bucketName.
 func (s *Service) keylessAWSDefaultValues(bucketName string) []struct{ key, value string } {
+	return s.keylessAWSDefaultsAt(s.Host.ObjectStorage().PublicEndpoint, bucketName)
+}
+
+func (s *Service) keylessAWSDefaultsAt(endpoint, bucketName string) []struct{ key, value string } {
 	return []struct{ key, value string }{
 		{api.WorkloadCredentialsEnv, api.WorkloadObjectCredentialsURL(bucketName)},
-		{api.WorkloadS3EndpointEnv, s.Host.ObjectStorage().PublicEndpoint},
+		{api.WorkloadS3EndpointEnv, endpoint},
 		{"AWS_REGION", s.Host.ObjectStorage().PublicRegion},
 	}
+}
+
+// CloneBindingSecretValues are the variables an environment clone gives
+// its copy of source, a binding in source.ManagedScope, on bucketName at
+// endpoint. A keyless source copies as keyless, with the AWS SDK defaults
+// when the source binding set them; otherwise the copy carries the new key.
+func (s *Service) CloneBindingSecretValues(ctx context.Context, source state.ObjectS3Credential, endpoint, bucketName, accessKeyID, secretAccessKey string) ([]struct{ key, value string }, error) {
+	if !source.Keyless {
+		return ObjectStorageBindingSecretValues(ObjectStorageBindingSecretKeys(source.ManagedPrefix), endpoint,
+			s.Host.ObjectStorage().PublicRegion, bucketName, accessKeyID, secretAccessKey), nil
+	}
+	rows, err := s.Host.Store().ListAppSecretsInScope(ctx, source.AccountID, source.ManagedAppID, source.ManagedScope)
+	if err != nil {
+		return nil, fmt.Errorf("read source binding variables: %w", err)
+	}
+	defaults := slices.ContainsFunc(rows, func(row state.AppSecret) bool {
+		return row.Key == api.WorkloadCredentialsEnv && row.ManagedObjectStorageCredentialID == source.ID
+	})
+	return s.keylessValuesAt(endpoint, source.ManagedPrefix, bucketName, defaults), nil
 }
 
 // keylessAWSDefaultsAvailable reports whether a keyless binding may set the
@@ -195,75 +222,111 @@ func (s *Service) ConvertObjectStorageComputeBindingToKeyless(w http.ResponseWri
 		BucketProblem(w, state.ErrNotFound)
 		return
 	}
+	pending, err := store.PendingObjectS3CredentialRotation(r.Context(), acct.ID, bucket.ID, credential.ID)
+	if err != nil {
+		BucketProblem(w, err)
+		return
+	}
 	if credential.Keyless {
-		api.WriteProblem(w, api.NewProblem(http.StatusConflict, "object_storage_binding_keyless", "Binding is already keyless",
-			"this binding already has no stored key"))
+		s.retryKeylessConversion(w, r, acct, app, bucket, store, credential, pending)
 		return
 	}
-	if prob := s.keylessProblem(acct, app); prob != nil {
-		api.WriteProblem(w, prob)
+	if pending != "" {
+		BucketProblem(w, state.ErrConflict)
 		return
 	}
-	converter, ok := store.(state.ObjectS3KeylessBindingStore)
-	if !ok || !s.ObjectStorageSecretSealReady() {
-		BucketProblem(w, objectstorage.ErrUnavailable)
-		return
-	}
-	if prob, err := s.keylessBucketNameProblem(r.Context(), acct, app, bucket, credential.ID); err != nil || prob != nil {
+	converter, prob, err := s.keylessConversionCheck(r.Context(), acct, app, bucket, store, credential)
+	if err != nil || prob != nil {
 		writeKeylessCheck(w, prob, err)
 		return
 	}
-	if pending, err := store.PendingObjectS3CredentialRotation(r.Context(), acct.ID, bucket.ID, credential.ID); err != nil || pending != "" {
-		if err == nil {
-			err = state.ErrConflict
-		}
-		BucketProblem(w, err)
+	req, defaults, prob, err := s.keylessConversionRequest(r.Context(), acct, app, bucket, credential)
+	if err != nil || prob != nil {
+		writeKeylessCheck(w, prob, err)
 		return
 	}
-	recipients, kid, err := s.Host.StorageCredentialRecipients()
-	if err != nil {
-		BucketProblem(w, objectstorage.ErrUnavailable)
-		return
-	}
-	// The binding keeps a key so every column and inventory keeps its shape,
-	// but it is never delivered and never resolves.
-	accessKeyID, secretAccessKey, err := api.GenerateObjectS3Credential()
-	if err != nil {
-		BucketProblem(w, objectstorage.ErrUnavailable)
-		return
-	}
-	sealed, err := secretbox.SealBytesTo(recipients, s3gateway.CredentialSecretNamespace, []byte(secretAccessKey), 64)
-	if err != nil {
-		BucketProblem(w, objectstorage.ErrUnavailable)
-		return
-	}
-	rows, err := s.Host.Store().ListAppSecretsInScope(r.Context(), acct.ID, app.ID, credential.ManagedScope)
-	if err != nil {
-		BucketProblem(w, err)
-		return
-	}
-	defaults := keylessAWSDefaultsAvailable(rows, app)
-	values := []struct{ key, value string }{{credential.ManagedPrefix + api.ObjectStorageKeylessCredentialsURISuffix, api.WorkloadObjectCredentialsURL(bucket.Name)}}
-	if defaults {
-		values = append(values, s.keylessAWSDefaultValues(bucket.Name)...)
-	}
-	secrets, prob := s.SealObjectStorageBindingValues(acct, app, credential.ID, credential.ManagedScope, values, api.MustLimitsFor(acct.Plan))
-	if prob != nil {
-		api.WriteProblem(w, prob)
-		return
-	}
-	wakeID := uuid.NewString()
-	converted, err := converter.ConvertObjectS3ComputeBindingToKeyless(r.Context(), state.ObjectS3KeylessConversionRequest{
-		AccountID: acct.ID, BucketID: bucket.ID, BindingID: credential.ID, WakeID: wakeID,
-		AccessKeyID: accessKeyID, SecretSealed: sealed, KID: kid, Secrets: secrets,
-	})
+	converted, err := converter.ConvertObjectS3ComputeBindingToKeyless(r.Context(), req)
 	if err != nil {
 		BucketProblem(w, err)
 		return
 	}
 	view := viewObjectStorageComputeBinding(converted)
 	view.AWSSDKDefaults = defaults
-	s.refreshBindingRuntime(w, r, acct, app, bucket, store, credential.ID, wakeID, view, "object_storage.compute_binding_made_keyless")
+	s.refreshBindingRuntime(w, r, acct, app, bucket, store, credential.ID, req.WakeID, view, "object_storage.compute_binding_made_keyless")
+}
+
+// retryKeylessConversion answers a conversion of a binding that is already
+// keyless. A conversion whose runtime refresh failed after the binding
+// changed left its wake pending: deliver it again rather than leave the
+// app's instances on the retired key until something else restarts them.
+func (s *Service) retryKeylessConversion(w http.ResponseWriter, r *http.Request, acct state.Account, app state.App, bucket state.ObjectBucket,
+	store state.ObjectS3CredentialBindingStore, credential state.ObjectS3Credential, pending string) {
+	if pending == "" {
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, "object_storage_binding_keyless", "Binding is already keyless",
+			"this binding already has no stored key"))
+		return
+	}
+	views := []api.ObjectStorageComputeBinding{viewObjectStorageComputeBinding(credential)}
+	s.markAWSSDKDefaults(r.Context(), acct, app, credential.ManagedScope, views)
+	s.refreshBindingRuntime(w, r, acct, app, bucket, store, credential.ID, pending, views[0], "object_storage.compute_binding_made_keyless")
+}
+
+// keylessConversionCheck refuses a conversion the account, the store or the
+// bucket's name cannot carry.
+func (s *Service) keylessConversionCheck(ctx context.Context, acct state.Account, app state.App, bucket state.ObjectBucket,
+	store state.ObjectS3CredentialBindingStore, credential state.ObjectS3Credential) (state.ObjectS3KeylessBindingStore, *api.Problem, error) {
+	if prob := s.keylessProblem(acct, app); prob != nil {
+		return nil, prob, nil
+	}
+	converter, ok := store.(state.ObjectS3KeylessBindingStore)
+	if !ok || !s.ObjectStorageSecretSealReady() {
+		return nil, nil, objectstorage.ErrUnavailable
+	}
+	prob, err := s.keylessBucketNameProblem(ctx, acct, app, bucket, credential.ID)
+	return converter, prob, err
+}
+
+// keylessConversionRequest mints the binding's undelivered key and seals its
+// keyless variables. defaults reports whether they include the AWS SDK ones.
+func (s *Service) keylessConversionRequest(ctx context.Context, acct state.Account, app state.App, bucket state.ObjectBucket,
+	credential state.ObjectS3Credential) (req state.ObjectS3KeylessConversionRequest, defaults bool, prob *api.Problem, err error) {
+	rows, err := s.Host.Store().ListAppSecretsInScope(ctx, acct.ID, app.ID, credential.ManagedScope)
+	if err != nil {
+		return req, false, nil, err
+	}
+	uriKey := credential.ManagedPrefix + api.ObjectStorageKeylessCredentialsURISuffix
+	if slices.ContainsFunc(rows, func(row state.AppSecret) bool { return row.Key == uriKey }) {
+		return req, false, api.NewProblem(http.StatusConflict, "object_storage_binding_secret_conflict", "Binding variable already exists",
+			fmt.Sprintf("The app already has %s in scope %q, so this binding's keyless variables would collide.", uriKey, credential.ManagedScope)).
+			WithHint("Remove the existing variable, or bind the bucket again with another prefix and --keyless."), nil
+	}
+	recipients, kid, err := s.Host.StorageCredentialRecipients()
+	if err != nil {
+		return req, false, nil, objectstorage.ErrUnavailable
+	}
+	// The binding keeps a key so every column and inventory keeps its shape,
+	// but it is never delivered and never resolves.
+	accessKeyID, secretAccessKey, err := api.GenerateObjectS3Credential()
+	if err != nil {
+		return req, false, nil, objectstorage.ErrUnavailable
+	}
+	sealed, err := secretbox.SealBytesTo(recipients, s3gateway.CredentialSecretNamespace, []byte(secretAccessKey), 64)
+	if err != nil {
+		return req, false, nil, objectstorage.ErrUnavailable
+	}
+	defaults = keylessAWSDefaultsAvailable(rows, app)
+	values := []struct{ key, value string }{{uriKey, api.WorkloadObjectCredentialsURL(bucket.Name)}}
+	if defaults {
+		values = append(values, s.keylessAWSDefaultValues(bucket.Name)...)
+	}
+	secrets, prob := s.SealObjectStorageBindingValues(acct, app, credential.ID, credential.ManagedScope, values, api.MustLimitsFor(acct.Plan))
+	if prob != nil {
+		return req, false, prob, nil
+	}
+	return state.ObjectS3KeylessConversionRequest{
+		AccountID: acct.ID, BucketID: bucket.ID, BindingID: credential.ID, WakeID: uuid.NewString(),
+		AccessKeyID: accessKeyID, SecretSealed: sealed, KID: kid, Secrets: secrets,
+	}, defaults, nil, nil
 }
 
 func writeKeylessCheck(w http.ResponseWriter, prob *api.Problem, err error) {
@@ -307,25 +370,8 @@ func (s *Service) refreshBindingRuntime(w http.ResponseWriter, r *http.Request, 
 		httpkit.WriteJSON(w, http.StatusOK, view)
 		return
 	}
-	claimed := false
-	if app.Status == state.AppActive {
-		claimed, err = s.Host.ClaimAppRestart(r.Context(), s.Host.Store(), app.ID)
-		if err != nil {
-			api.WriteProblem(w, api.ErrCapacity("could not claim runtime configuration refresh"))
-			return
-		}
-	}
-	payload, err := json.Marshal(map[string]string{"app_id": app.ID, "wake_id": wakeID})
-	if err == nil {
-		err = s.Host.Notify(r.Context(), db.NotifyRuntimeConfigRestart, string(payload))
-	}
-	if err != nil {
-		if claimed {
-			if releaseErr := s.Host.ReleaseAppRestartClaim(context.WithoutCancel(r.Context()), s.Host.Store(), app.ID); releaseErr != nil {
-				s.Host.Logger().Error("binding refresh: release failed restart claim", "app", app.ID, "err", releaseErr)
-			}
-		}
-		api.WriteProblem(w, api.ErrCapacity("could not queue runtime configuration refresh; retry"))
+	if prob := s.queueBindingRefresh(r.Context(), app, wakeID); prob != nil {
+		api.WriteProblem(w, prob)
 		return
 	}
 	s.Host.EmitAudit(r.Context(), event, &acct.ID, audit)
@@ -355,4 +401,30 @@ func (s *Service) appHoldsRuntime(ctx context.Context, appID string) (bool, erro
 		}
 	}
 	return false, nil
+}
+
+// queueBindingRefresh claims the app's restart when it is active and queues
+// the rolling runtime refresh for wakeID, releasing the claim if it cannot.
+func (s *Service) queueBindingRefresh(ctx context.Context, app state.App, wakeID string) *api.Problem {
+	claimed := false
+	if app.Status == state.AppActive {
+		var err error
+		claimed, err = s.Host.ClaimAppRestart(ctx, s.Host.Store(), app.ID)
+		if err != nil {
+			return api.ErrCapacity("could not claim runtime configuration refresh")
+		}
+	}
+	payload, err := json.Marshal(map[string]string{"app_id": app.ID, "wake_id": wakeID})
+	if err == nil {
+		err = s.Host.Notify(ctx, db.NotifyRuntimeConfigRestart, string(payload))
+	}
+	if err != nil {
+		if claimed {
+			if releaseErr := s.Host.ReleaseAppRestartClaim(context.WithoutCancel(ctx), s.Host.Store(), app.ID); releaseErr != nil {
+				s.Host.Logger().Error("binding refresh: release failed restart claim", "app", app.ID, "err", releaseErr)
+			}
+		}
+		return api.ErrCapacity("could not queue runtime configuration refresh; retry")
+	}
+	return nil
 }

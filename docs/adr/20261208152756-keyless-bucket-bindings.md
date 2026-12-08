@@ -74,7 +74,15 @@ created in; workload credentials live 30 minutes.
   verification proves the keyless path end to end. It accepts only the guest's
   own loopback URL.
 - An environment clone refuses an app holding a keyless binding during the
-  preview: clone capture copies the six keyed variables only.
+  preview: clone capture copies the six keyed variables only, so it stops
+  with the `keyless_bucket_binding_unsupported` blocker. A shared or copied
+  bucket binding made for a new environment outside a captured clone stays
+  keyless, with the AWS SDK defaults when the source binding set them.
+- Environment qualification cannot reach a guest's loopback endpoint: for a
+  keyless binding it checks the sealed variables and that the credentials URL
+  names the bucket; the in-guest probe checks the credentials themselves.
+- A switch whose runtime refresh failed after the binding changed is retried
+  by switching again: the pending refresh is delivered again.
 
 ### 2. Issuing credentials
 

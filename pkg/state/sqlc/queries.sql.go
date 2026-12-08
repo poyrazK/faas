@@ -1774,7 +1774,8 @@ SELECT c.id AS binding_id, b.name AS bucket_name, c.managed_scope AS scope, c.ma
                  AND stage.status = 'active') AS rotation_pending,
        COALESCE((SELECT stage.rotation_wake_id::text FROM object_storage_s3_credentials stage
                  WHERE stage.rotation_parent_id = c.id AND stage.account_id = c.account_id
-                   AND stage.status = 'active' ORDER BY stage.id LIMIT 1), '')::text AS rotation_wake_id
+                   AND stage.status = 'active' ORDER BY stage.id LIMIT 1), '')::text AS rotation_wake_id,
+       c.keyless
 FROM object_storage_s3_credentials c
 JOIN object_buckets b ON b.id = c.bucket_id AND b.account_id = c.account_id
 WHERE c.account_id = $1 AND c.managed_app_id = $2
@@ -1800,6 +1801,7 @@ type AppObjectStorageBindingInventoryRow struct {
 	State              string
 	RotationPending    bool
 	RotationWakeID     string
+	Keyless            bool
 }
 
 func (q *Queries) AppObjectStorageBindingInventory(ctx context.Context, db DBTX, arg AppObjectStorageBindingInventoryParams) ([]AppObjectStorageBindingInventoryRow, error) {
@@ -1821,6 +1823,7 @@ func (q *Queries) AppObjectStorageBindingInventory(ctx context.Context, db DBTX,
 			&i.State,
 			&i.RotationPending,
 			&i.RotationWakeID,
+			&i.Keyless,
 		); err != nil {
 			return nil, err
 		}

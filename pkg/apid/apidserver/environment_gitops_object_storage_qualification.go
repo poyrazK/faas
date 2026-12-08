@@ -72,36 +72,25 @@ func candidateObjectStorageCanary(ctx context.Context, prefix, mode string, gete
 
 // verifyCandidateObjectStorageCredentialWith opens each of the six sealed
 // deliveries with the host identities, requires its fingerprint, and runs the
-// bucket canary in the check's mode with exactly those values.
+// bucket canary in the check's mode with exactly those values. A keyless
+// binding (ADR-20261208152756) has no key to run the canary with: its
+// deliveries are opened and fingerprinted the same way, and its credentials
+// URL must name the guest endpoint for its bucket; the runtime probe checks
+// the credentials themselves.
 func verifyCandidateObjectStorageCredentialWith(ctx context.Context, identities []*age.X25519Identity, hmacKey []byte,
 	canary objectStorageCanary, c state.EnvironmentQualificationObjectStorageCheck) error {
 	if len(identities) == 0 || len(hmacKey) == 0 {
 		return errCandidateObjectStorageUnavailable
 	}
+	if candidateObjectStorageKeyless(c) {
+		return verifyKeylessCandidateObjectStorage(identities, hmacKey, c)
+	}
 	keys := object.ObjectStorageBindingSecretKeys(c.Prefix)
 	expected := map[string]bool{keys.Endpoint: true, keys.Region: true, keys.Bucket: true,
 		keys.AccessKeyID: true, keys.SecretAccessKey: true, keys.AddressingStyle: true}
-	values := make(map[string]string, len(expected))
-	for _, s := range c.Secrets {
-		if !expected[s.Key] {
-			return errCandidateObjectStorageChanged
-		}
-		var matching []*age.X25519Identity
-		for _, id := range identities {
-			if id != nil && id.Recipient().String() == s.Kid {
-				matching = append(matching, id)
-			}
-		}
-		envelope, err := secretbox.OpenMulti(matching, s.Ciphertext)
-		if len(matching) == 0 || err != nil || len(envelope) != 1 {
-			return errCandidateObjectStorageUnavailable
-		}
-		value := envelope[s.Key]
-		fingerprint, err := secretbox.ValueFingerprint([]byte(value), hmacKey)
-		if value == "" || err != nil || subtle.ConstantTimeCompare([]byte(fingerprint), []byte(s.ValueHash)) != 1 {
-			return errCandidateObjectStorageChanged
-		}
-		values[s.Key] = value
+	values, err := openCandidateObjectStorageDeliveries(identities, hmacKey, c.Secrets, expected)
+	if err != nil {
+		return err
 	}
 	if len(values) != len(expected) {
 		return errCandidateObjectStorageChanged
@@ -115,4 +104,67 @@ func verifyCandidateObjectStorageCredentialWith(ctx context.Context, identities 
 		return errCandidateObjectStorageProbe
 	}
 	return nil
+}
+
+// candidateObjectStorageKeyless reports a check on a keyless binding: its
+// deliveries carry the credentials URL.
+func candidateObjectStorageKeyless(c state.EnvironmentQualificationObjectStorageCheck) bool {
+	for _, secret := range c.Secrets {
+		if secret.Key == c.Prefix+api.ObjectStorageKeylessCredentialsURISuffix {
+			return true
+		}
+	}
+	return false
+}
+
+func verifyKeylessCandidateObjectStorage(identities []*age.X25519Identity, hmacKey []byte, c state.EnvironmentQualificationObjectStorageCheck) error {
+	allowed := map[string]bool{}
+	for _, suffix := range api.ObjectStorageKeylessBindingSuffixes {
+		allowed[c.Prefix+suffix] = true
+	}
+	for _, key := range api.ObjectStorageKeylessAWSDefaults {
+		allowed[key] = true
+	}
+	values, err := openCandidateObjectStorageDeliveries(identities, hmacKey, c.Secrets, allowed)
+	if err != nil {
+		return err
+	}
+	for _, suffix := range api.ObjectStorageKeylessBindingSuffixes {
+		if values[c.Prefix+suffix] == "" {
+			return errCandidateObjectStorageChanged
+		}
+	}
+	if values[c.Prefix+api.ObjectStorageKeylessCredentialsURISuffix] != api.WorkloadObjectCredentialsURL(values[c.Prefix+"_BUCKET"]) {
+		return errCandidateObjectStorageChanged
+	}
+	return nil
+}
+
+// openCandidateObjectStorageDeliveries opens each delivery with the host
+// identities and requires its fingerprint; a delivery outside allowed means
+// the binding changed.
+func openCandidateObjectStorageDeliveries(identities []*age.X25519Identity, hmacKey []byte, secrets []state.EnvironmentQualificationObjectStorageSecret, allowed map[string]bool) (map[string]string, error) {
+	values := make(map[string]string, len(allowed))
+	for _, s := range secrets {
+		if !allowed[s.Key] {
+			return nil, errCandidateObjectStorageChanged
+		}
+		var matching []*age.X25519Identity
+		for _, id := range identities {
+			if id != nil && id.Recipient().String() == s.Kid {
+				matching = append(matching, id)
+			}
+		}
+		envelope, err := secretbox.OpenMulti(matching, s.Ciphertext)
+		if len(matching) == 0 || err != nil || len(envelope) != 1 {
+			return nil, errCandidateObjectStorageUnavailable
+		}
+		value := envelope[s.Key]
+		fingerprint, err := secretbox.ValueFingerprint([]byte(value), hmacKey)
+		if value == "" || err != nil || subtle.ConstantTimeCompare([]byte(fingerprint), []byte(s.ValueHash)) != 1 {
+			return nil, errCandidateObjectStorageChanged
+		}
+		values[s.Key] = value
+	}
+	return values, nil
 }

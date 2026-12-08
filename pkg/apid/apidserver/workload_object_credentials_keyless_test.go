@@ -226,7 +226,70 @@ func TestKeylessBucketBindingStaysInItsEnvironment(t *testing.T) {
 	}
 }
 
-func scopeSecretKeys(t *testing.T, store state.Store, accountID, appID string) []string {
+// A switch whose rolling refresh is still pending is delivered again on a
+// retry rather than refused, and a switch whose credentials URL variable is
+// already taken says which variable collides.
+func TestKeylessBucketBindingSwitchRetriesAndConflicts(t *testing.T) {
+	_, restore := apidserver.WithTestIdentities(t)
+	defer restore()
+	e := apidserver.SetupSecrets(t, api.PlanPro)
+	server, store := *e.S(), *e.Store()
+	ctx := t.Context()
+	if err := (*server.RuntimeConfig()).Apply(apidserver.RuntimeConfigS3, json.RawMessage("true")); err != nil {
+		t.Fatal(err)
+	}
+	server.WithObjectStorage(apidserver.ObjectRegistry(t, newStorageTestObjectProvider(map[string][]byte{}, nil), newStorageTestObjectProvider(nil, nil), "external"))
+	if rec := e.Do(t, http.MethodPost, "/v1/apps", api.CreateAppRequest{Slug: "web"}, nil); rec.Code != http.StatusCreated {
+		t.Fatalf("create app: %d %s", rec.Code, rec.Body.String())
+	}
+	app, err := store.AppBySlug(ctx, "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bindKeyed := func(name string) (string, api.ObjectStorageComputeBinding) {
+		t.Helper()
+		bucket := apidserver.BucketResponse(t, e.Do(t, http.MethodPost, "/v1/apps/web/buckets", map[string]any{"name": name}, nil), 201)
+		rec := e.Do(t, http.MethodPost, "/v1/apps/web/buckets/"+bucket.ID+"/compute-bindings",
+			api.CreateObjectStorageComputeBindingRequest{Permission: api.ObjectBucketPermissionRead}, nil)
+		var binding api.ObjectStorageComputeBinding
+		if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &binding) != nil {
+			t.Fatalf("bind %s: %d %s", name, rec.Code, rec.Body.String())
+		}
+		return bucket.ID, binding
+	}
+	convert := func(bucketID, bindingID string) (int, api.ObjectStorageComputeBinding, string) {
+		t.Helper()
+		rec := e.Do(t, http.MethodPost, "/v1/apps/web/buckets/"+bucketID+"/compute-bindings/"+bindingID+"/keyless", struct{}{}, nil)
+		var binding api.ObjectStorageComputeBinding
+		_ = json.Unmarshal(rec.Body.Bytes(), &binding)
+		return rec.Code, binding, rec.Body.String()
+	}
+
+	clash, clashBinding := bindKeyed("clash")
+	if rec := e.Do(t, http.MethodPut, "/v1/apps/web/secrets/GREGALE_S3_CLASH_CREDENTIALS_URI", api.PutAppSecretRequest{Value: "mine"}, nil); rec.Code >= 300 {
+		t.Fatalf("set secret: %d %s", rec.Code, rec.Body.String())
+	}
+	if code, _, body := convert(clash, clashBinding.ID); code != http.StatusConflict ||
+		!strings.Contains(body, "object_storage_binding_secret_conflict") || !strings.Contains(body, "GREGALE_S3_CLASH_CREDENTIALS_URI") {
+		t.Fatalf("switch onto a taken variable: %d %s", code, body)
+	}
+
+	// A live deployment keeps the refresh pending: nothing here finishes it.
+	if _, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Kind: state.DeploymentKindImage,
+		ImageDigest: "sha256:" + uuid.NewString(), Status: state.DeployLive}); err != nil {
+		t.Fatal(err)
+	}
+	assets, binding := bindKeyed("assets")
+	code, first, body := convert(assets, binding.ID)
+	if code != http.StatusOK || !first.Keyless || !first.RotationPending {
+		t.Fatalf("switch: %d %s", code, body)
+	}
+	if code, again, body := convert(assets, binding.ID); code != http.StatusOK || !again.Keyless || !again.RotationPending {
+		t.Fatalf("retry a pending switch: %d %s", code, body)
+	}
+}
+
+func scopeSecretKeys(t *testing.T,store state.Store, accountID, appID string) []string {
 	t.Helper()
 	rows, err := store.ListAppSecretsInScope(t.Context(), accountID, appID, state.DefaultEnvScope)
 	if err != nil {

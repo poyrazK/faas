@@ -667,7 +667,9 @@ bindings, the defaults belong to the first; name the bucket on the second's
 - Code running outside Gregale cannot use a keyless binding; keep a keyed
   binding or an API key for it.
 - During the preview, an environment clone refuses an app that holds a keyless
-  binding.
+  binding (blocker `keyless_bucket_binding_unsupported`).
+- If gregale.yaml declares the bucket, set `keyless: true` on its entry after
+  switching, or the next deploy refuses the mismatch.
 - Until keyless bindings are released to your account, `keyless` is refused
   with `403 object_storage_keyless_unavailable`.
 

@@ -252,6 +252,9 @@ func cmdBindingsObjectStorageRefresh(args []string, sub, verb string, call func(
 		}
 	} else {
 		renderObjectStorageBinding(result)
+		if sub == "keyless" {
+			_, _ = fmt.Fprintln(osStdout, "If gregale.yaml declares this bucket, add `keyless: true` to its entry so the next deploy keeps the binding keyless.")
+		}
 	}
 	if timedOut {
 		PrintFail(osStderr, "timed out after %s waiting for object-storage binding %s refresh", waitOptions.WaitTimeout, bindingID)
