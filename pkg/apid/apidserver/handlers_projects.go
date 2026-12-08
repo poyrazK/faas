@@ -655,29 +655,64 @@ func (s *server) updateProjectEnvironment(w http.ResponseWriter, r *http.Request
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Bad request", err.Error()))
 		return
 	}
-	if req.Protected == nil {
+	if req.Empty() {
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
-			"Empty update", "protected is required"))
+			"Empty update", "protected, change_expiry_minutes or notify_channels is required"))
 		return
 	}
-	environment, err := s.store.UpdateProjectEnvironmentProtection(r.Context(), acct.ID, project.ID, r.PathValue("environment"), *req.Protected)
-	if err != nil {
-		if errors.Is(err, state.ErrNotFound) {
-			api.WriteProblem(w, projectEnvironmentNotFound(project.Slug, r.PathValue("environment")))
-		} else if errors.Is(err, state.ErrProjectEnvironmentCloneUnfinished) {
-			api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict, "Environment clone unfinished",
-				"the environment is still being cloned; protect it once its clone is ready"))
-		} else {
-			api.WriteProblem(w, api.ErrCapacity("could not update project environment"))
-		}
+	if err := req.ValidateChangePolicy(); err != nil {
+		api.WriteProblem(w, api.ErrValidation(err.Error()))
 		return
 	}
+	// Channel names resolve before anything is written.
+	channelIDs, problem := s.environmentChangeChannelIDs(r.Context(), acct.ID, req.NotifyChannels)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	environment, problem := s.updateEnvironmentProtection(r.Context(), acct, project, r.PathValue("environment"), req.Protected)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	policy, problem := s.updateEnvironmentChangePolicy(r.Context(), acct, project, environment, req.ChangeExpiryMinutes, channelIDs)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	response := s.projectEnvironmentPolicyResponse(r.Context(), acct.ID, environment, policy)
 	s.audit.Emit(r.Context(), "project.environment.updated", &acct.ID, map[string]any{
 		"project_id": project.ID, "project_slug": project.Slug,
 		"environment_id": environment.ID, "environment_slug": environment.Slug,
-		"protected": environment.Protected,
+		"protected": environment.Protected, "change_expiry_minutes": response.ChangeExpiryMinutes,
+		"notify_channels": response.NotifyChannels,
 	})
-	writeJSON(w, http.StatusOK, projectEnvironmentResponse(environment))
+	writeJSON(w, http.StatusOK, response)
+}
+
+// updateEnvironmentProtection sets protection when protected is given, and
+// otherwise reads the environment.
+func (s *server) updateEnvironmentProtection(ctx context.Context, acct state.Account, project state.Project, slug string, protected *bool) (state.ProjectEnvironment, *api.Problem) {
+	var (
+		environment state.ProjectEnvironment
+		err         error
+	)
+	if protected != nil {
+		environment, err = s.store.UpdateProjectEnvironmentProtection(ctx, acct.ID, project.ID, slug, *protected)
+	} else {
+		environment, err = s.store.ProjectEnvironmentBySlug(ctx, acct.ID, project.ID, slug)
+	}
+	switch {
+	case err == nil:
+		return environment, nil
+	case errors.Is(err, state.ErrNotFound):
+		return environment, projectEnvironmentNotFound(project.Slug, slug)
+	case errors.Is(err, state.ErrProjectEnvironmentCloneUnfinished):
+		return environment, api.NewProblem(http.StatusConflict, api.CodeConflict, "Environment clone unfinished",
+			"the environment is still being cloned; protect it once its clone is ready")
+	default:
+		return environment, api.ErrCapacity("could not update project environment")
+	}
 }
 
 // logEnvironmentDeleteFailure records why an environment delete answered 503;

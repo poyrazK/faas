@@ -25,6 +25,10 @@ type heldServer interface {
 	ApprovalTrafficProblemForTest(context.Context, state.App, state.Deployment) *api.Problem
 	StageHeldManifestForTest(*http.Request, state.Account, state.App, *gregalemanifest.Manifest) (bool, *api.Problem)
 	ApplyBridgeSettingsForTest(context.Context, state.Account, state.App, *gregalemanifest.Manifest, string) *api.Problem
+	CaptureMailForTest() func() []string
+	AnnounceHeldForTest(context.Context, state.App, state.DeploymentHoldResult)
+	RecordEnvironmentDecisionForTest(context.Context, state.Account, state.EnvironmentChange, string, bool)
+	SweepExpiredEnvironmentChangesForTest(context.Context, time.Time) int
 	EnablePlatformFlagForAll(string)
 	SeedPlatformFlag(string, platformflags.Definition)
 }
@@ -284,6 +288,92 @@ func TestHeldDeployRefusesManifestSettingChanges(t *testing.T) {
 	}
 	if p := f.srv.ApplyBridgeSettingsForTest(ctx, owner, app, retry(5), ""); p != nil || retryPolicy() == applied {
 		t.Fatalf("direct push = %+v, retry policy %s", p, retryPolicy())
+	}
+}
+
+// An environment's own expiry and channels apply to its held changes: the
+// channels hear a change held, decided and expired, each once, and the
+// requester is mailed the decision and the expiry (ADR-20261205155648
+// slice 1b).
+func TestHeldChangeExpiryAndNotices(t *testing.T) {
+	f, as := newHeldEnvironmentFixture(t, true)
+	ctx := t.Context()
+	channel := "22222222-2222-4222-8222-222222222222"
+	if _, err := f.store.SetEnvironmentChangePolicy(ctx, f.app.AccountID, f.app.ProjectID, "production",
+		state.EnvironmentChangePolicy{TTL: 2 * time.Hour, NotifyChannelIDs: []string{channel}}); err != nil {
+		t.Fatal(err)
+	}
+	mail := f.srv.CaptureMailForTest()
+	dev := as(f.developer, nil, f.asDevMem)
+	hold := func() state.EnvironmentChange {
+		t.Helper()
+		change, held, p := f.srv.DeploymentHoldForTest(dev, f.app, &api.CreateDeploymentRequest{})
+		if !held || p != nil {
+			t.Fatalf("held = %v (%+v)", held, p)
+		}
+		if until := time.Until(change.ExpiresAt); until < 2*time.Hour-time.Minute || until > 2*time.Hour+time.Minute {
+			t.Fatalf("held change expires in %s, want the environment's 2h", until)
+		}
+		hctx, result := state.ContextWithDeploymentHold(ctx, change)
+		if _, err := f.store.CreateDeployment(hctx, state.Deployment{AppID: f.app.ID, Kind: state.DeploymentKindImage,
+			Status: state.DeployLive, TrafficPercent: 0, TrafficPercentExplicit: true}); err != nil {
+			t.Fatal(err)
+		}
+		f.srv.AnnounceHeldForTest(ctx, f.app, *result)
+		return result.Created
+	}
+	events := func(deploymentID string) map[string]string {
+		t.Helper()
+		due, err := f.store.DueReleaseApprovalEvents(ctx, time.Now().Add(time.Hour), 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for _, ev := range due {
+			if ev.DeploymentID == deploymentID {
+				if len(ev.ChannelIDs) != 1 || ev.ChannelIDs[0] != channel {
+					t.Fatalf("event %s went to %v, want the environment's channel", ev.Event, ev.ChannelIDs)
+				}
+				out[ev.Event] = string(ev.Payload)
+			}
+		}
+		return out
+	}
+
+	first := hold()
+	if got := events(first.DeploymentID)[state.ReleaseApprovalEventEnvironmentChangeRequested]; !strings.Contains(got, `"environment":"production"`) ||
+		!strings.Contains(got, `"event":"environment_change_requested"`) {
+		t.Fatalf("requested notice = %s", got)
+	}
+	decided, err := f.store.DecideEnvironmentChange(ctx, state.EnvironmentChangeDecision{
+		ID: first.ID, Approve: true, DecidedByAccountID: f.admin.ID, DecidedByPrincipal: f.admin.Email, Now: time.Now(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.srv.RecordEnvironmentDecisionForTest(ctx, f.admin, decided, f.app.Slug, true)
+	if got := events(first.DeploymentID)[state.ReleaseApprovalEventEnvironmentChangeApproved]; !strings.Contains(got, f.admin.Email) {
+		t.Fatalf("approved notice = %q, want the approver", got)
+	}
+
+	second := hold()
+	if n := f.srv.SweepExpiredEnvironmentChangesForTest(ctx, second.ExpiresAt.Add(time.Minute)); n != 1 {
+		t.Fatalf("expiry sweep announced %d changes, want 1", n)
+	}
+	if n := f.srv.SweepExpiredEnvironmentChangesForTest(ctx, second.ExpiresAt.Add(2*time.Minute)); n != 0 {
+		t.Fatalf("second expiry sweep announced %d changes, want 0", n)
+	}
+	if _, ok := events(second.DeploymentID)[state.ReleaseApprovalEventEnvironmentChangeExpired]; !ok {
+		t.Fatal("expired change was not announced")
+	}
+	sent := strings.Join(mail(), "\n")
+	for _, want := range []string{
+		f.developer.Email + ": [Gregale] Approved: held-shop-api in production",
+		f.developer.Email + ": [Gregale] Approval timed out: held-shop-api in production",
+	} {
+		if !strings.Contains(sent, want) {
+			t.Fatalf("mail sent:\n%s\nwant %q", sent, want)
+		}
 	}
 }
 

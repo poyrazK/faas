@@ -482,6 +482,11 @@ type MemStore struct {
 	orgResourceMoves []OrgResourceMove
 	// environmentChanges mirrors environment_changes (ADR-20261205155648).
 	environmentChanges map[string]EnvironmentChange
+	// environmentChangePolicies and environmentChangesExpiryNotified mirror
+	// project_environments' change_* columns and
+	// environment_changes.expiry_notified_at.
+	environmentChangePolicies        map[string]EnvironmentChangePolicy
+	environmentChangesExpiryNotified map[string]bool
 	// releaseGates mirrors app_release_gates (ADR-20261019071734).
 	releaseGates map[string]ReleaseGate
 	// releaseGateProbes mirrors release_gate_probe_results

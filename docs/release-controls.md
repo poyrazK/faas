@@ -176,7 +176,15 @@ an owner's or admin's approval. Production can be protected too.
 
 ```sh
 gregale environment protect shop production
+gregale environment protect shop production --expires-in 24h --notify ops-slack,release-mail
 ```
+
+`--expires-in` sets how long a held change waits for a decision, from 1 hour
+to 14 days (`336h`); `default` restores 72 hours. `--notify` names up to 5
+Slack or email notification channels (`gregale alert channel create`) told
+when a change is held, approved, rejected or expires; `--notify ""` tells
+none. The requester is mailed when their change is approved, rejected or
+expires.
 
 **Who waits.** A developer's deploy, and a deploy made with an organization
 API key, a CI deploy token or a GitHub push, is held. Owners and admins deploy
@@ -212,12 +220,16 @@ approves it:
   change: 9a2e… (expires 2026-12-08 16:04)
   review: https://gregale.dev/dashboard/changes/9a2e…
   approve: gregale environment change approve shop production 9a2e…
+  wait for the decision: gregale environment change get shop production 9a2e… --wait
 ```
 
 With `--json` the deployment carries `held_change`. Until the change is
 approved, a developer can't give the release traffic by hand (`409
 environment_change_held`). A newer held deploy of the same app supersedes an
-older pending one. A pending change expires after 72 hours.
+older pending one. A pending change expires after the environment's expiry
+(72 hours unless set). `gregale environment change get … --wait` waits until
+the change is decided or expires (`--timeout` stops sooner); it exits 3 if
+the change is still pending when it stops.
 
 **Deciding.** An owner or admin approves or rejects, in the dashboard or with
 the CLI after `gregale login` (organization API keys can't decide). Nobody

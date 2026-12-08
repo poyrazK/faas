@@ -3,6 +3,8 @@ package apidserver
 import (
 	"context"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
@@ -49,4 +51,33 @@ func (s *server) StageHeldManifestForTest(r *http.Request, acct state.Account, a
 func (s *server) ApplyBridgeSettingsForTest(ctx context.Context, acct state.Account, app state.App, m *gregalemanifest.Manifest, heldIn string) *api.Problem {
 	_, _, p := s.applyBridgeSourceSettings(ctx, acct, app, m, sourcePush{HeldIn: heldIn})
 	return p
+}
+
+// CaptureMailForTest replaces the mailer; the returned func lists what was
+// sent as "to: subject".
+func (s *server) CaptureMailForTest() func() []string {
+	m := &recordingMailer{}
+	s.mailer = m
+	return func() []string {
+		var out []string
+		for _, msg := range m.snapshot() {
+			out = append(out, strings.Join(msg.To, ",")+": "+msg.Subject)
+		}
+		return out
+	}
+}
+
+// AnnounceHeldForTest announces a held deploy as its audit does.
+func (s *server) AnnounceHeldForTest(ctx context.Context, app state.App, held state.DeploymentHoldResult) {
+	s.announceHeldChange(ctx, app, held)
+}
+
+// RecordEnvironmentDecisionForTest audits and announces a decided change.
+func (s *server) RecordEnvironmentDecisionForTest(ctx context.Context, acct state.Account, decided state.EnvironmentChange, appSlug string, approve bool) {
+	s.recordEnvironmentDecision(ctx, acct, decided, appSlug, approve)
+}
+
+// SweepExpiredEnvironmentChangesForTest runs one expiry sweep.
+func (s *server) SweepExpiredEnvironmentChangesForTest(ctx context.Context, now time.Time) int {
+	return s.sweepExpiredEnvironmentChanges(ctx, now)
 }

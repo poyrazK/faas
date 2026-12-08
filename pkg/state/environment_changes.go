@@ -102,6 +102,115 @@ type EnvironmentChangeStore interface {
 	// EnvironmentChangeForDeployment returns the latest change recorded for
 	// a staged release, in any state, or ErrNotFound.
 	EnvironmentChangeForDeployment(ctx context.Context, deploymentID string) (EnvironmentChange, error)
+	// EnvironmentChangePolicy returns an environment's own expiry and
+	// channels for held changes; the zero policy when it set none.
+	EnvironmentChangePolicy(ctx context.Context, environmentID string) (EnvironmentChangePolicy, error)
+	// SetEnvironmentChangePolicy replaces an environment's policy; ErrNotFound
+	// when the account has no such environment.
+	SetEnvironmentChangePolicy(ctx context.Context, accountID, projectID, slug string, p EnvironmentChangePolicy) (EnvironmentChangePolicy, error)
+	// ClaimExpiredEnvironmentChanges claims up to limit pending changes past
+	// their expiry whose expiry was not announced, oldest first; each is
+	// claimed once.
+	ClaimExpiredEnvironmentChanges(ctx context.Context, now time.Time, limit int) ([]EnvironmentChange, error)
+}
+
+// EnvironmentChangePolicy is a protected environment's own expiry for held
+// changes and the channels told about them.
+type EnvironmentChangePolicy struct {
+	// TTL is 0 for api.ProtectedChangeTTLDefault.
+	TTL              time.Duration
+	NotifyChannelIDs []string
+}
+
+// TTLOrDefault is how long a change held under p stays pending.
+func (p EnvironmentChangePolicy) TTLOrDefault() time.Duration {
+	if p.TTL <= 0 {
+		return api.ProtectedChangeTTLDefault
+	}
+	return p.TTL
+}
+
+func validateEnvironmentChangePolicy(p EnvironmentChangePolicy) error {
+	if p.TTL != 0 && (p.TTL < api.ProtectedChangeTTLMin || p.TTL > api.ProtectedChangeTTLMax || p.TTL%time.Second != 0) {
+		return ErrInvalidArgument
+	}
+	if len(p.NotifyChannelIDs) > api.ReleaseApprovalNotifyChannelsMax {
+		return ErrInvalidArgument
+	}
+	for _, id := range p.NotifyChannelIDs {
+		if _, err := uuid.Parse(id); err != nil {
+			return ErrInvalidArgument
+		}
+	}
+	return nil
+}
+
+func environmentChangePolicyFromRow(ttl pgtype.Int4, channels []pgtype.UUID) EnvironmentChangePolicy {
+	p := EnvironmentChangePolicy{NotifyChannelIDs: []string{}}
+	if ttl.Valid {
+		p.TTL = time.Duration(ttl.Int32) * time.Second
+	}
+	for _, id := range channels {
+		p.NotifyChannelIDs = append(p.NotifyChannelIDs, pgUUIDString(id))
+	}
+	return p
+}
+
+// EnvironmentChangePolicy returns an environment's policy for held changes.
+func (s *PgStore) EnvironmentChangePolicy(ctx context.Context, environmentID string) (EnvironmentChangePolicy, error) {
+	if _, err := uuid.Parse(environmentID); err != nil {
+		return EnvironmentChangePolicy{}, ErrNotFound
+	}
+	row, err := envsql.New().ChangePolicy(ctx, s.pool, mustPgUUID(environmentID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return EnvironmentChangePolicy{}, ErrNotFound
+	}
+	if err != nil {
+		return EnvironmentChangePolicy{}, fmt.Errorf("state: read held change policy: %w", err)
+	}
+	return environmentChangePolicyFromRow(row.ChangeTtlSeconds, row.ChangeNotifyChannelIds), nil
+}
+
+// SetEnvironmentChangePolicy replaces an environment's policy.
+func (s *PgStore) SetEnvironmentChangePolicy(ctx context.Context, accountID, projectID, slug string, p EnvironmentChangePolicy) (EnvironmentChangePolicy, error) {
+	if err := validateEnvironmentChangePolicy(p); err != nil {
+		return EnvironmentChangePolicy{}, err
+	}
+	for _, id := range []string{accountID, projectID} {
+		if _, err := uuid.Parse(id); err != nil {
+			return EnvironmentChangePolicy{}, ErrNotFound
+		}
+	}
+	ttl := pgtype.Int4{}
+	if p.TTL > 0 {
+		ttl = pgtype.Int4{Int32: int32(p.TTL / time.Second), Valid: true} //nolint:gosec // validated to at most 14 days
+	}
+	row, err := envsql.New().SetChangePolicy(ctx, s.pool, envsql.SetChangePolicyParams{
+		TtlSeconds: ttl, ChannelIds: pgUUIDList(p.NotifyChannelIDs),
+		AccountID: mustPgUUID(accountID), ProjectID: mustPgUUID(projectID), Slug: slug,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return EnvironmentChangePolicy{}, ErrNotFound
+	}
+	if err != nil {
+		return EnvironmentChangePolicy{}, fmt.Errorf("state: set held change policy: %w", err)
+	}
+	return environmentChangePolicyFromRow(row.ChangeTtlSeconds, row.ChangeNotifyChannelIds), nil
+}
+
+// ClaimExpiredEnvironmentChanges claims expired, unannounced changes.
+func (s *PgStore) ClaimExpiredEnvironmentChanges(ctx context.Context, now time.Time, limit int) ([]EnvironmentChange, error) {
+	rows, err := envsql.New().ClaimExpiredChanges(ctx, s.pool, envsql.ClaimExpiredChangesParams{
+		Now: pgTime(now.UTC()), RowLimit: int32(clampEnvironmentChangeLimit(limit)), //nolint:gosec // clamped to EnvironmentChangeListMax
+	})
+	if err != nil {
+		return nil, fmt.Errorf("state: claim expired held changes: %w", err)
+	}
+	out := make([]EnvironmentChange, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, environmentChangeFromRow(r))
+	}
+	return out, nil
 }
 
 var (

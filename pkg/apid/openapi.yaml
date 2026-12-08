@@ -134294,6 +134294,13 @@ components:
           not: { const: default }
           description: Project environment slug; the reserved app scope `default` cannot be used.
         protected: { type: boolean }
+        change_expiry_minutes:
+          type: integer
+          description: How long the environment's held changes wait for a decision, when it set its own expiry.
+        notify_channels:
+          type: array
+          items: { type: string }
+          description: Notification channels told about the environment's held changes.
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         cloned_from: { type: string }
@@ -136757,11 +136764,25 @@ components:
         next_before: { type: string, description: Opaque cursor for the next older page. }
 
     UpdateProjectEnvironmentRequest:
-      description: Protection policy update for a project environment.
+      description: >-
+        Protection update for a project environment: whether it is protected,
+        how long its held changes wait for a decision, and which channels hear
+        about them. Omitted fields stay as they are; at least one is required.
       type: object
-      required: [protected]
+      minProperties: 1
       properties:
         protected: { type: boolean }
+        change_expiry_minutes:
+          type: integer
+          minimum: 0
+          maximum: 20160
+          description: How long a held change waits for a decision, 60 to 20160 minutes; 0 restores the default 72 hours.
+        notify_channels:
+          type: array
+          maxItems: 5
+          uniqueItems: true
+          items: { type: string, minLength: 1 }
+          description: Names of Slack or email notification channels told when a change is held, approved, rejected or expires; empty tells none.
 
     ProjectWorkloadResponse:
       description: Live app attached to a durable project and its latest release state.
