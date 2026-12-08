@@ -252,7 +252,11 @@ func TestHeldDeployRefusesManifestSettingChanges(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return string(app.RetryPolicyJSON)
+		// An unset policy reads as "" or, after a rollback, "{}".
+		if got := string(app.RetryPolicyJSON); got != "{}" && got != "null" {
+			return got
+		}
+		return ""
 	}
 	held, p := f.srv.StageHeldManifestForTest(dev, owner, f.app, retry(3))
 	if !held || p == nil || p.Code != api.CodeProjectEnvironmentApprovalRequired || !strings.Contains(p.Detail, "retry policy") {
