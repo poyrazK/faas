@@ -56,7 +56,7 @@ func cmdSandboxSessionCheckout(args []string) int {
 	receipt, err := client.CheckoutSandbox(api.ContextWithIdempotencyKey(ctx, *key), positional[0], req)
 	if err != nil {
 		if !jsonOutput {
-			fmt.Fprintf(osStderr, "Checkout retry key (pass with --idempotency-key): %s\n", *key)
+			PrintWarn(osStderr, "Checkout retry key (pass with --idempotency-key): %s", *key)
 		}
 		return printErr("Could not check out the repository", err)
 	}
@@ -68,5 +68,5 @@ func cmdSandboxSessionCheckout(args []string) int {
 }
 
 func printSandboxCheckout(receipt api.SandboxCheckout) {
-	fmt.Fprintf(osStderr, "Checked out %s at %s into %s\n", receipt.Repository, receipt.CommitSHA, receipt.Workdir)
+	_, _ = fmt.Fprintf(osStderr, "Checked out %s at %s into %s\n", receipt.Repository, receipt.CommitSHA, receipt.Workdir)
 }
