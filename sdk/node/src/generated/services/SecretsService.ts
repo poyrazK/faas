@@ -639,7 +639,7 @@ export class SecretsService {
         'scope': scope,
       },
       errors: {
-        400: `Invalid key or scope: any of {secret_invalid_key, env_scope_invalid, env_scope_reserved}.`,
+        400: `Invalid key or scope of the purge: any of {secret_invalid_key, env_scope_invalid, env_scope_reserved}.`,
         401: `code: unauthorized`,
         404: `code: not_found`,
         429: `429 application/problem+json response. Authentication throttling uses
@@ -2301,7 +2301,7 @@ export class SecretsService {
    * unsetting the key linked apps still read. `undo` can no longer bring
    * the destroyed values back. A key with no earlier values purges nothing.
    *
-   * @returns SecretHistoryPurgeResponse How many earlier values were destroyed.
+   * @returns SecretHistoryPurgeResponse How many earlier values of the group key were destroyed.
    * @throws ApiError
    */
   public static purgeSecretGroupValueHistory({
@@ -2441,12 +2441,12 @@ export class SecretsService {
   }
   /**
    * Destroy the retained earlier values of a key of a secret group of an organization.
-   * Deletes every retained earlier value of the key and keeps its current
+   * For an organization group, deletes every retained earlier value of the key and keeps its current
    * value, so a leaked value can be destroyed after a rotation without
    * unsetting the key linked apps still read. `undo` can no longer bring
    * the destroyed values back. A key with no earlier values purges nothing.
    *
-   * @returns SecretHistoryPurgeResponse How many earlier values were destroyed.
+   * @returns SecretHistoryPurgeResponse How many earlier values of the organization group key were destroyed.
    * @throws ApiError
    */
   public static purgeOrgSecretGroupValueHistory({

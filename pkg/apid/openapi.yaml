@@ -38808,7 +38808,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/SecretHistoryPurgeResponse' }
         '400':
-          description: 'Invalid key or scope: any of {secret_invalid_key, env_scope_invalid, env_scope_reserved}.'
+          description: 'Invalid key or scope of the purge: any of {secret_invalid_key, env_scope_invalid, env_scope_reserved}.'
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -50562,7 +50562,7 @@ paths:
         the destroyed values back. A key with no earlier values purges nothing.
       responses:
         '200':
-          description: How many earlier values were destroyed.
+          description: How many earlier values of the group key were destroyed.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SecretHistoryPurgeResponse' }
@@ -50636,13 +50636,13 @@ paths:
       operationId: purgeOrgSecretGroupValueHistory
       summary: Destroy the retained earlier values of a key of a secret group of an organization.
       description: |
-        Deletes every retained earlier value of the key and keeps its current
+        For an organization group, deletes every retained earlier value of the key and keeps its current
         value, so a leaked value can be destroyed after a rotation without
         unsetting the key linked apps still read. `undo` can no longer bring
         the destroyed values back. A key with no earlier values purges nothing.
       responses:
         '200':
-          description: How many earlier values were destroyed.
+          description: How many earlier values of the organization group key were destroyed.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SecretHistoryPurgeResponse' }

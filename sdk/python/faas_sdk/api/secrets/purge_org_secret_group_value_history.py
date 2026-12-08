@@ -88,7 +88,7 @@ def sync_detailed(
 ) -> Response[Problem | SecretHistoryPurgeResponse]:
     """Destroy the retained earlier values of a key of a secret group of an organization.
 
-     Deletes every retained earlier value of the key and keeps its current
+     For an organization group, deletes every retained earlier value of the key and keeps its current
     value, so a leaked value can be destroyed after a rotation without
     unsetting the key linked apps still read. `undo` can no longer bring
     the destroyed values back. A key with no earlier values purges nothing.
@@ -128,7 +128,7 @@ def sync(
 ) -> Problem | SecretHistoryPurgeResponse | None:
     """Destroy the retained earlier values of a key of a secret group of an organization.
 
-     Deletes every retained earlier value of the key and keeps its current
+     For an organization group, deletes every retained earlier value of the key and keeps its current
     value, so a leaked value can be destroyed after a rotation without
     unsetting the key linked apps still read. `undo` can no longer bring
     the destroyed values back. A key with no earlier values purges nothing.
@@ -163,7 +163,7 @@ async def asyncio_detailed(
 ) -> Response[Problem | SecretHistoryPurgeResponse]:
     """Destroy the retained earlier values of a key of a secret group of an organization.
 
-     Deletes every retained earlier value of the key and keeps its current
+     For an organization group, deletes every retained earlier value of the key and keeps its current
     value, so a leaked value can be destroyed after a rotation without
     unsetting the key linked apps still read. `undo` can no longer bring
     the destroyed values back. A key with no earlier values purges nothing.
@@ -201,7 +201,7 @@ async def asyncio(
 ) -> Problem | SecretHistoryPurgeResponse | None:
     """Destroy the retained earlier values of a key of a secret group of an organization.
 
-     Deletes every retained earlier value of the key and keeps its current
+     For an organization group, deletes every retained earlier value of the key and keeps its current
     value, so a leaked value can be destroyed after a rotation without
     unsetting the key linked apps still read. `undo` can no longer bring
     the destroyed values back. A key with no earlier values purges nothing.

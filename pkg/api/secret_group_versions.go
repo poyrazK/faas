@@ -65,3 +65,19 @@ func (c *Client) PurgeSecretGroupValueHistory(ctx context.Context, org, name, ke
 	path := secretGroupPath(org, name) + "/values/" + url.PathEscape(key) + "/versions"
 	return out, c.do(ctx, http.MethodDelete, path, nil, &out)
 }
+
+// SecretHistoryPurgeResponse reports a history purge: how many retained
+// earlier values of one key were destroyed. The key's current value is left
+// as it is (ADR-20261128195037, amendment 2026-12-07).
+type SecretHistoryPurgeResponse struct {
+	Key string `json:"key"`
+	// Scope is the deployment scope of an app key; empty for a group key.
+	Scope string `json:"scope,omitempty"`
+	// Group names the secret group of a group key; empty for an app key.
+	Group  string `json:"group,omitempty"`
+	Purged int64  `json:"purged"`
+	// ProjectEnvironment names the app's project environment when it also
+	// shares the key: its earlier values are retained apart, and this purge
+	// does not reach them.
+	ProjectEnvironment string `json:"project_environment,omitempty"`
+}
