@@ -124,7 +124,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261206202656500_sandbox_protected_storage.sql", "20261206202656600_sandbox_protected_storage_indexes.sql",
 		"20261206202656700_sandbox_profile_app_read_backfill.sql",
 		// ADR-20261207200000: gregale_sandbox exec kinds (kind CHECK v6).
-		"20261207174535585_sandbox_exec_actions.sql", "20261207174540555_sandbox_exec_actions_validate.sql"} {
+		"20261208013335100_sandbox_exec_actions.sql", "20261208013335200_sandbox_exec_actions_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

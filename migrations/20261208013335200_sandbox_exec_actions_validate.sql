@@ -1,7 +1,7 @@
--- filename: 20261207174540555_sandbox_exec_actions_validate.sql
+-- filename: 20261208013335200_sandbox_exec_actions_validate.sql
 -- migration-compat: expand
 -- ADR-20261207200000 §2: validates the kind CHECK added NOT VALID by
--- 20261207174535585, then drops the previous kind CHECK, which refuses the
+-- 20261208013335100, then drops the previous kind CHECK, which refuses the
 -- exec session kinds. Each step is its own transaction, so the validation
 -- scans under a lock that never blocks writes, and only the drop takes a
 -- brief exclusive lock.
@@ -18,7 +18,7 @@ ALTER TABLE sandbox_actions DROP CONSTRAINT IF EXISTS sandbox_actions_kind_v5_ch
 -- +goose Down
 SET lock_timeout = '5s';
 -- The previous kind CHECK comes back NOT VALID: exec session rows may exist
--- until 20261207174535585's down deletes them.
+-- until 20261208013335100's down deletes them.
 -- +goose StatementBegin
 DO $actions$
 BEGIN
