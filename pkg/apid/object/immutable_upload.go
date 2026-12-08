@@ -8,12 +8,28 @@ import (
 	"hash"
 	"io"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync/atomic"
 
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/state"
 )
+
+// SetBackupGatewayAddress configures the colocated S3 gateway for managed
+// backup transfers. A blank address keeps the registered public endpoint.
+func (s *Service) SetBackupGatewayAddress(address string) error {
+	if address = strings.TrimSpace(address); address == "" {
+		s.backupGateway = netip.AddrPort{}
+		return nil
+	}
+	gateway, err := netip.ParseAddrPort(address)
+	if err != nil || !gateway.Addr().IsLoopback() || gateway.Port() == 0 {
+		return objectstorage.ErrConfiguration
+	}
+	s.backupGateway = gateway
+	return nil
+}
 
 // CheckPrivateBackupBucket validates the current placement before the caller
 // queues a dump. Each upload uses the bucket's current protection and quota.
@@ -137,15 +153,26 @@ func (s *Service) backupObjectRequest(ctx context.Context, b state.ObjectBucket,
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, sign.Method, capability.URL, body)
+	return s.sendBackupObjectRequest(ctx, capability, sign.SizeBytes, body)
+}
+
+func (s *Service) sendBackupObjectRequest(ctx context.Context, signed objectstorage.SignedRequest, size *int64, body io.Reader) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, signed.Method, signed.URL, body)
 	if err != nil {
 		return nil, objectstorage.ErrConfiguration
 	}
-	for name, value := range capability.Headers {
+	if s.backupGateway.IsValid() {
+		// Only change the connection address. The gateway still verifies
+		// the original signed Host, path, and query.
+		req.Host = req.URL.Host
+		req.URL.Host = s.backupGateway.String()
+		req.URL.Scheme = "http"
+	}
+	for name, value := range signed.Headers {
 		req.Header.Set(name, value)
 	}
-	if sign.SizeBytes != nil {
-		req.ContentLength = *sign.SizeBytes
+	if size != nil {
+		req.ContentLength = *size
 	}
 	req.Header.Set("Accept-Encoding", "identity")
 	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}

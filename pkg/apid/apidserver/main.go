@@ -1856,6 +1856,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			"shortfalls", shortfalls, "docs", "docs/ops/object-storage-operator-notes.md")
 	}
 	srv.WithObjectStorage(objectRegistry)
+	if err := srv.object.SetBackupGatewayAddress(deps.getenv("FAAS_POSTGRES_BACKUP_GATEWAY_ADDR")); err != nil {
+		return fmt.Errorf("apid FAAS_POSTGRES_BACKUP_GATEWAY_ADDR must be a loopback IP and nonzero port: %w", err)
+	}
 	if err := srv.configureHosting(deps.getenv); err != nil {
 		return fmt.Errorf("apid internal hosting configuration: %w", err)
 	}

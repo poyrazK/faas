@@ -14,6 +14,19 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
+func (s *server) runBackupScheduleFirstRunWebhooks(ctx context.Context, store state.ProjectBackupScheduleFirstRunWebhookStore) {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		s.sweepBackupScheduleFirstRunWebhooks(ctx, store)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
 func (s *server) sweepBackupScheduleFirstRunWebhooks(ctx context.Context, store state.ProjectBackupScheduleFirstRunWebhookStore) {
 	for _, relay := range []func(context.Context, time.Time) error{
 		store.RelayProjectBackupScheduleFirstRunWebhook,

@@ -16,16 +16,18 @@ func (s *server) runManagedPostgresRecoveryAlerts(ctx context.Context) {
 	if s.managedPostgres == nil {
 		return
 	}
+	var workers sync.WaitGroup
+	defer workers.Wait()
 	if environmentAlerts, ok := s.store.(state.ProjectEnvironmentBackupAlertStore); ok {
-		var worker sync.WaitGroup
-		worker.Go(func() { s.runEnvironmentBackupAlerts(ctx, environmentAlerts) })
-		defer worker.Wait()
+		workers.Go(func() { s.runEnvironmentBackupAlerts(ctx, environmentAlerts) })
+	}
+	if firstRunWebhooks, ok := s.store.(state.ProjectBackupScheduleFirstRunWebhookStore); ok {
+		workers.Go(func() { s.runBackupScheduleFirstRunWebhooks(ctx, firstRunWebhooks) })
 	}
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	var pruneAfter time.Time
 	firstRunNotifications, _ := s.store.(state.ProjectBackupScheduleFirstRunNotificationStore)
-	firstRunWebhooks, _ := s.store.(state.ProjectBackupScheduleFirstRunWebhookStore)
 	for ctx.Err() == nil {
 		if err := s.managedPostgres.EvaluateRecoveryAlerts(ctx); err != nil && ctx.Err() == nil {
 			s.log.Warn("managed postgres recovery alert evaluation failed")
@@ -38,9 +40,6 @@ func (s *server) runManagedPostgresRecoveryAlerts(ctx context.Context) {
 		now := time.Now().UTC()
 		if firstRunNotifications != nil && ctx.Err() == nil {
 			s.sweepBackupScheduleFirstRunNotifications(ctx, firstRunNotifications, time.Now)
-		}
-		if firstRunWebhooks != nil && ctx.Err() == nil {
-			s.sweepBackupScheduleFirstRunWebhooks(ctx, firstRunWebhooks)
 		}
 		if now.After(pruneAfter) && ctx.Err() == nil {
 			pruneAfter = now.Add(time.Hour)

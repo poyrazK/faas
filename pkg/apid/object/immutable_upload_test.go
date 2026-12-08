@@ -6,8 +6,14 @@ import (
 	"errors"
 	"hash"
 	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/objectstorage"
 )
 
 func TestVerifiedBackupBodyRequiresExactDigestAndSize(t *testing.T) {
@@ -31,5 +37,72 @@ func TestVerifiedBackupBodyRequiresExactDigestAndSize(t *testing.T) {
 		if !tc.valid && (!errors.Is(err, errBackupIntegrity) || len(got) >= len(content) || reader.verified.Load()) {
 			t.Fatalf("invalid object was streamed completely: %q %v", got, err)
 		}
+	}
+}
+
+func TestManagedBackupUsesLocalGatewayWithOriginalSignature(t *testing.T) {
+	const endpoint = "https://s3.example.test:8443"
+	const archive = "PGDMPtest"
+	for _, method := range []string{http.MethodPut, http.MethodGet} {
+		t.Run(method, func(t *testing.T) {
+			size := int64(len(archive))
+			sign := objectstorage.SignRequest{Method: method, Key: "postgres-backups/a%2F b.dump", ExpiresIn: 300}
+			var body io.Reader
+			if method == http.MethodPut {
+				sign.SizeBytes, sign.IfNoneMatch = &size, "*"
+				body = strings.NewReader(archive)
+			}
+			signed, err := objectstorage.PresignPublicObject(t.Context(), endpoint, "us-east-1", "backups", "fixture-access", "fixture-secret", sign, time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			public, err := url.Parse(signed.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Host != public.Host || r.URL.RequestURI() != public.RequestURI() || r.Method != method {
+					t.Errorf("signed request changed: %s %s%s", r.Method, r.Host, r.URL.RequestURI())
+				}
+				if r.Header.Get("Accept-Encoding") != "identity" {
+					t.Error("expected identity encoding")
+				}
+				if method == http.MethodPut {
+					payload, err := io.ReadAll(r.Body)
+					if err != nil || string(payload) != archive || r.ContentLength != size || r.Header.Get("If-None-Match") != "*" {
+						t.Errorf("incorrect conditional archive PUT: %q, length %d, error %v", payload, r.ContentLength, err)
+					}
+				}
+				w.WriteHeader(http.StatusOK)
+			}))
+			t.Cleanup(gateway.Close)
+			var svc Service
+			if err := svc.SetBackupGatewayAddress(gateway.Listener.Addr().String()); err != nil {
+				t.Fatal(err)
+			}
+			response, err := svc.sendBackupObjectRequest(t.Context(), signed, sign.SizeBytes, body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer response.Body.Close()
+			if response.StatusCode != http.StatusOK {
+				t.Fatalf("backup gateway status = %d", response.StatusCode)
+			}
+		})
+	}
+}
+
+func TestBackupGatewayRequiresLoopbackAddress(t *testing.T) {
+	var svc Service
+	for _, addr := range []string{"s3.example.test:8084", "192.0.2.1:8084", "127.0.0.1:0", "http://127.0.0.1:8084"} {
+		if err := svc.SetBackupGatewayAddress(addr); !errors.Is(err, objectstorage.ErrConfiguration) {
+			t.Errorf("accepted backup gateway address %q: %v", addr, err)
+		}
+	}
+	if err := svc.SetBackupGatewayAddress("[::1]:8084"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SetBackupGatewayAddress(""); err != nil || svc.backupGateway.IsValid() {
+		t.Fatalf("could not clear backup gateway: %v", err)
 	}
 }

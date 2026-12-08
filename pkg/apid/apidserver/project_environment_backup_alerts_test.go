@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/capgate"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/platformflags"
@@ -85,8 +87,10 @@ func TestSweepEnvironmentBackupAlertsContinuesAfterSettledFailure(t *testing.T) 
 type recoveryAlertIsolationStore struct {
 	state.Store
 	state.ProjectEnvironmentBackupAlertStore
-	state.ProjectBackupScheduleFirstRunNotificationStore
 	environmentStarted, mailClaimed, webhookRelayed chan struct{}
+	mailClaimOnce                                   sync.Once
+	firstRunPending                                 bool
+	waitForMail                                     <-chan struct{}
 }
 
 func (s *recoveryAlertIsolationStore) EvaluateProjectEnvironmentBackupAlert(ctx context.Context, _ time.Time, _ state.ProjectEnvironmentBackupAlertEvaluator) error {
@@ -102,14 +106,33 @@ func (*recoveryAlertIsolationStore) ClaimProjectEnvironmentBackupAlert(context.C
 func (s *recoveryAlertIsolationStore) ClaimProjectBackupScheduleFirstRunNotification(ctx context.Context, _ time.Time) (state.ProjectBackupScheduleFirstRunNotificationDelivery, error) {
 	select {
 	case <-s.environmentStarted:
-		close(s.mailClaimed)
+		s.mailClaimOnce.Do(func() { close(s.mailClaimed) })
 	case <-ctx.Done():
 		return state.ProjectBackupScheduleFirstRunNotificationDelivery{}, ctx.Err()
+	}
+	if s.firstRunPending {
+		s.firstRunPending = false
+		return state.ProjectBackupScheduleFirstRunNotificationDelivery{Attempts: 1}, nil
 	}
 	return state.ProjectBackupScheduleFirstRunNotificationDelivery{}, state.ErrNotFound
 }
 
-func (s *recoveryAlertIsolationStore) RelayProjectBackupScheduleFirstRunWebhook(context.Context, time.Time) error {
+func (*recoveryAlertIsolationStore) ReadProjectBackupScheduleFirstRunNotification(context.Context, state.ProjectBackupScheduleFirstRunNotificationDelivery) (state.ProjectBackupScheduleFirstRunNotice, error) {
+	return state.ProjectBackupScheduleFirstRunNotice{OwnerEmail: "owner@example.test"}, nil
+}
+
+func (*recoveryAlertIsolationStore) SettleProjectBackupScheduleFirstRunNotification(context.Context, state.ProjectBackupScheduleFirstRunNotificationDelivery, api.BackupScheduleFirstRunNotificationStatus, time.Time) error {
+	return nil
+}
+
+func (s *recoveryAlertIsolationStore) RelayProjectBackupScheduleFirstRunWebhook(ctx context.Context, _ time.Time) error {
+	if s.waitForMail != nil {
+		select {
+		case <-s.waitForMail:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	close(s.webhookRelayed)
 	return state.ErrNotFound
 }
@@ -123,6 +146,14 @@ func (*recoveryAlertIsolationStore) RelayProjectBackupScheduleRecoveryWebhook(co
 }
 
 type recoveryAlertTestMailer struct{ noopMailer }
+
+type blockingRecoveryAlertMailer struct{ started chan struct{} }
+
+func (m blockingRecoveryAlertMailer) Send(ctx context.Context, _ Message) error {
+	close(m.started)
+	<-ctx.Done()
+	return ctx.Err()
+}
 
 func TestFirstRunNotificationsProceedDuringEnvironmentBackupEvaluation(t *testing.T) {
 	store := &recoveryAlertIsolationStore{
@@ -152,5 +183,29 @@ func TestFirstRunNotificationsProceedDuringEnvironmentBackupEvaluation(t *testin
 		case <-ctx.Done():
 			t.Fatalf("first-run %s waited for a stalled environment evaluation", notification.name)
 		}
+	}
+}
+
+func TestFirstRunWebhookProceedsDuringMailDelivery(t *testing.T) {
+	mailer := blockingRecoveryAlertMailer{started: make(chan struct{})}
+	store := &recoveryAlertIsolationStore{
+		environmentStarted: make(chan struct{}), mailClaimed: make(chan struct{}), webhookRelayed: make(chan struct{}),
+		firstRunPending: true, waitForMail: mailer.started,
+	}
+	s := &server{
+		store: store, log: slog.New(slog.DiscardHandler),
+		managedPostgres: &managedpostgres.Service{}, mailer: mailer,
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.runManagedPostgresRecoveryAlerts(ctx)
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+	select {
+	case <-store.webhookRelayed:
+	case <-ctx.Done():
+		t.Fatal("first-run webhook waited for a stalled mail send")
 	}
 }
