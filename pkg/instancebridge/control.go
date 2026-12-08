@@ -13,17 +13,24 @@ package instancebridge
 //	client → bridge  "STATS\n"
 //	bridge → client  "STATS <inflight> <sessions> <last-end-unix-nanos>\n"
 //	client → bridge  "GATE\n"
-//	bridge → client  "GATE <open|quiet>\n"
+//	bridge → client  "GATE <open|quiet|frozen|closing>\n"
 //	client → bridge  "QUIESCE <min-idle-nanos>\n"
 //	bridge → client  "IDLE\n" (the gate is now quiet) or "BUSY\n"
+//	client → bridge  "FREEZE <min-idle-nanos>\n"
+//	bridge → client  "IDLE\n" (the gate is now frozen) or "BUSY\n"
 //	client → bridge  "OPEN\n"
 //	bridge → client  "OPEN\n"
+//	client → bridge  "CLOSE <grace-nanos> <reason>\n"
+//	bridge → client  "CLOSED <sessions-ended>\n"
 //	client → bridge  "WATCH\n"
 //	bridge → client  "RESUME\n" once per burst held at a quiet gate (gate.go)
 //
-// The gate requests are slice 2's. A slice 1 bridge answers GATE with an
-// error and closes the connection, so vmmd learns it has no gate, redials,
-// and never quiesces it. STATS keeps its slice 1 form, so a slice 1 vmmd
+// The gate requests are slice 2's; FREEZE, CLOSE and the frozen and closing
+// states are slice 3's. A slice 2 bridge answers them with an error and
+// closes the connection (ErrUnsupported); vmmd then treats it as it did
+// before slice 3, closing the bridge at a freeze. A slice 1 bridge
+// answers GATE with an error and closes the connection, so vmmd learns it
+// has no gate, redials, and never quiesces it. STATS keeps its slice 1 form, so a slice 1 vmmd
 // still reads a newer bridge. After WATCH the connection
 // carries only resume events; vmmd keeps a second connection for them.
 // The client checks that the hello names the instance it expects before it
@@ -70,11 +77,14 @@ type Counters struct {
 	// The gate (gate.go). mu guards these, and every increment of inflight
 	// and sessions.
 	mu        sync.Mutex
-	quiet     bool
+	state     string // a Gate* state; "" is open
 	held      int
 	resumeSeq uint64
-	opened    chan struct{} // closed when a quiet gate reopens
+	opened    chan struct{} // closed when a quiet gate leaves quiet
 	changed   chan struct{} // closed when the gate or the held work changes
+	// live cancels each admitted session, for a retirement.
+	live    map[uint64]context.CancelCauseFunc
+	liveSeq uint64
 }
 
 // Stats is a snapshot of Counters.
@@ -83,7 +93,7 @@ type Stats struct {
 	Sessions int64
 	// LastEnd is when the last request or session ended; zero if none has.
 	LastEnd time.Time
-	// Gate is GateOpen or GateQuiet. Snapshot fills it; STATS on the wire
+	// Gate is the gate state (GateOpen, ...). Snapshot fills it; STATS on the wire
 	// does not carry it (ControlClient.Gate reads it).
 	Gate string
 }
@@ -164,46 +174,77 @@ func serveControlConn(ctx context.Context, conn net.Conn, instance string, c *Co
 			return
 		}
 		cmd, arg, _ := strings.Cut(req, " ")
-		switch cmd {
-		case "STATS":
-			s := c.Snapshot()
-			var end int64
-			if !s.LastEnd.IsZero() {
-				end = s.LastEnd.UnixNano()
-			}
-			if _, err := fmt.Fprintf(conn, "STATS %d %d %d\n", s.Inflight, s.Sessions, end); err != nil {
-				return
-			}
-		case "GATE":
-			if _, err := fmt.Fprintf(conn, "GATE %s\n", c.GateState()); err != nil {
-				return
-			}
-		case "QUIESCE":
-			minIdle, err := strconv.ParseInt(arg, 10, 64)
-			if err != nil || minIdle < 0 {
-				_, _ = fmt.Fprintf(conn, "ERR bad idle time\n")
-				return
-			}
-			answer := "BUSY"
-			if c.Quiesce(time.Duration(minIdle)) {
-				answer = "IDLE"
-			}
+		if cmd == "WATCH" {
+			serveWatch(ctx, conn, r, c)
+			return
+		}
+		answer, keep := answerControl(ctx, conn, c, cmd, arg)
+		if answer != "" {
 			if _, err := fmt.Fprintf(conn, "%s\n", answer); err != nil {
 				return
 			}
-		case "OPEN":
-			c.Open()
-			if _, err := fmt.Fprintf(conn, "OPEN\n"); err != nil {
-				return
-			}
-		case "WATCH":
-			serveWatch(ctx, conn, r, c)
-			return
-		default:
-			_, _ = fmt.Fprintf(conn, "ERR unknown request\n")
+		}
+		if !keep {
 			return
 		}
 	}
+}
+
+// answerControl answers one request. keep false ends the connection, after
+// the answer if there is one.
+func answerControl(ctx context.Context, conn net.Conn, c *Counters, cmd, arg string) (answer string, keep bool) {
+	switch cmd {
+	case "STATS":
+		s := c.Snapshot()
+		var end int64
+		if !s.LastEnd.IsZero() {
+			end = s.LastEnd.UnixNano()
+		}
+		return fmt.Sprintf("STATS %d %d %d", s.Inflight, s.Sessions, end), true
+	case "GATE":
+		return "GATE " + c.GateState(), true
+	case "QUIESCE", "FREEZE":
+		return answerCloseGate(c, cmd, arg)
+	case "CLOSE":
+		// The grace period may outlast the idle deadline; the client waits
+		// for it.
+		_ = conn.SetReadDeadline(time.Time{})
+		return answerRetire(ctx, c, arg)
+	case "OPEN":
+		c.Open()
+		return "OPEN", true
+	}
+	return "ERR unknown request", false
+}
+
+// answerCloseGate answers QUIESCE or FREEZE.
+func answerCloseGate(c *Counters, cmd, arg string) (string, bool) {
+	minIdle, err := strconv.ParseInt(arg, 10, 64)
+	if err != nil || minIdle < 0 {
+		return "ERR bad idle time", false
+	}
+	closeGate := c.Quiesce
+	if cmd == "FREEZE" {
+		closeGate = c.Freeze
+	}
+	if closeGate(time.Duration(minIdle)) {
+		return "IDLE", true
+	}
+	return "BUSY", true
+}
+
+// answerRetire answers CLOSE <grace-nanos> <reason>.
+func answerRetire(ctx context.Context, c *Counters, arg string) (string, bool) {
+	graceArg, reason, _ := strings.Cut(arg, " ")
+	grace, err := strconv.ParseInt(graceArg, 10, 64)
+	if err != nil || grace < 0 || !validCloseReason(reason) {
+		return "ERR bad close request", false
+	}
+	n, err := c.Retire(ctx, time.Duration(grace), reason)
+	if err != nil {
+		return "", false
+	}
+	return "CLOSED " + strconv.Itoa(n), true
 }
 
 // readControlLine reads one line of at most maxControlLine bytes, without
@@ -320,7 +361,7 @@ func (c *ControlClient) Gate(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("bridge control gate: %w", err)
 	}
 	state, ok := strings.CutPrefix(line, "GATE ")
-	if !ok || state != GateOpen && state != GateQuiet {
+	if !ok || !knownGateState(state) {
 		return "", fmt.Errorf("bridge control gate: unexpected answer %q", line)
 	}
 	return state, nil
@@ -342,6 +383,79 @@ func (c *ControlClient) Quiesce(ctx context.Context, minIdle time.Duration) (boo
 	return false, fmt.Errorf("bridge control quiesce: unexpected answer %q", line)
 }
 
+// ErrUnsupported is the answer to FREEZE or CLOSE from a bridge that
+// predates them (slice 2). That bridge has closed the connection.
+var ErrUnsupported = errors.New("bridge does not support this gate request")
+
+// Freeze asks the bridge to freeze its gate if the instance has been idle
+// for minIdle (gate.go). It reports whether the gate is frozen.
+func (c *ControlClient) Freeze(ctx context.Context, minIdle time.Duration) (bool, error) {
+	line, err := c.roundTrip(ctx, "FREEZE "+strconv.FormatInt(int64(max(minIdle, 0)), 10))
+	if err != nil {
+		if strings.Contains(err.Error(), "unknown request") {
+			return false, ErrUnsupported
+		}
+		return false, fmt.Errorf("bridge control freeze: %w", err)
+	}
+	switch line {
+	case "IDLE":
+		return true, nil
+	case "BUSY":
+		return false, nil
+	}
+	return false, fmt.Errorf("bridge control freeze: unexpected answer %q", line)
+}
+
+// Retire closes the bridge's gate for good (gate.go): open work gets up to
+// grace to end, then the bridge ends the remaining sessions with reason. It
+// returns how many sessions the bridge ended. reason is one of the ADR §4
+// close reasons.
+func (c *ControlClient) Retire(ctx context.Context, grace time.Duration, reason string) (int, error) {
+	if !validCloseReason(reason) {
+		return 0, fmt.Errorf("bridge control close: bad reason %q", reason)
+	}
+	grace = min(max(grace, 0), MaxCloseGrace)
+	line, err := c.roundTripFor(ctx, "CLOSE "+strconv.FormatInt(int64(grace), 10)+" "+reason, grace)
+	if err != nil {
+		if strings.Contains(err.Error(), "unknown request") {
+			return 0, ErrUnsupported
+		}
+		return 0, fmt.Errorf("bridge control close: %w", err)
+	}
+	n, ok := strings.CutPrefix(line, "CLOSED ")
+	ended, err := strconv.Atoi(n)
+	if !ok || err != nil || ended < 0 {
+		return 0, fmt.Errorf("bridge control close: unexpected answer %q", line)
+	}
+	return ended, nil
+}
+
+// Close reasons (connection-survival ADR §4).
+const (
+	CloseRestart  = "restart"
+	CloseCap      = "cap"
+	CloseIdle     = "idle"
+	CloseTeardown = "teardown"
+	CloseDrain    = "drain"
+	CloseReboot   = "reboot"
+)
+
+func validCloseReason(reason string) bool {
+	switch reason {
+	case CloseRestart, CloseCap, CloseIdle, CloseTeardown, CloseDrain, CloseReboot:
+		return true
+	}
+	return false
+}
+
+func knownGateState(state string) bool {
+	switch state {
+	case GateOpen, GateQuiet, GateFrozen, GateClosing:
+		return true
+	}
+	return false
+}
+
 // Open reopens the bridge's gate.
 func (c *ControlClient) Open(ctx context.Context) error {
 	line, err := c.roundTrip(ctx, "OPEN")
@@ -355,6 +469,12 @@ func (c *ControlClient) Open(ctx context.Context) error {
 }
 
 func (c *ControlClient) roundTrip(ctx context.Context, req string) (string, error) {
+	return c.roundTripFor(ctx, req, 0)
+}
+
+// roundTripFor is roundTrip for a request the bridge may take extra time
+// beyond the timeout to answer.
+func (c *ControlClient) roundTripFor(ctx context.Context, req string, extra time.Duration) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	// The request's time starts once it holds the connection: a request
@@ -363,6 +483,7 @@ func (c *ControlClient) roundTrip(ctx context.Context, req string) (string, erro
 	if timeout <= 0 {
 		timeout = defaultControlTimeout
 	}
+	timeout += extra
 	deadline := time.Now().Add(timeout)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d

@@ -672,9 +672,11 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-jobs rerun` | `gregale sandbox job retry` |
 | `gregale sandbox-sessions checkout` | `gregale sandbox session repo import` |
 | `gregale sandbox-templates build` | `gregale sandbox template publish` |
+| `gregale secret-group purge-history` | `gregale secret-group version purge` |
 | `gregale secrets audit` | `gregale env audit` |
 | `gregale secrets check` | `gregale env check` |
 | `gregale secrets list` | `gregale env list` |
+| `gregale secrets purge-history` | `gregale env version purge` |
 | `gregale secrets refs` | `gregale env ref` |
 | `gregale secrets requirements` | `gregale env requirement` |
 | `gregale secrets rotate` | `gregale env rotate` |
