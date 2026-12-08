@@ -191,6 +191,12 @@ upcoming changes.
 - **Vercel** (website hosting): serves the gregale.dev website,
   documentation and web front end, and sees website visitors' request
   metadata. Account data and applications are not stored there.
+- **PostHog** (usage analytics, EU: Frankfurt; from 2027-01-07): records
+  which pages and controls of the gregale.dev website, sign-in and
+  dashboard are used, where errors appear, and a page recording in which
+  every typed value and all dashboard text is hidden. Events carry the
+  account ID after sign-in, never the email address. It never receives
+  customer app data, logs or secrets.
 - **Amazon Web Services** (test environments): runs test and development
   environments with test accounts and synthetic data only; production
   customer data is not copied there.

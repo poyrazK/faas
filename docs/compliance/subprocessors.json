@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://docs.gregale.dev/dpa/subprocessors.schema.json",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "effective_date": "2026-11-22",
   "notice_window_days": 30,
   "controller_artifact_path": "docs/compliance/subprocessors.json",
@@ -9,6 +9,26 @@
   "generator": "cmd/subprocessor-md",
   "dpa_reference": "docs/DPA.md §7",
   "sub_processors": [
+    {
+      "id": "analytics-posthog",
+      "category": "product-analytics",
+      "vendor": "PostHog",
+      "service": "Usage analytics and masked session replay for the gregale.dev website, sign-in and dashboard",
+      "data_categories": [
+        "pages viewed, buttons and links pressed, scroll depth and errors shown, with URLs reduced to page shapes",
+        "page recordings with every typed value and all dashboard text hidden",
+        "browser, device type, approximate location derived from the IP address (the address itself is not kept), and the account ID after sign-in (never email)"
+      ],
+      "data_region": "EU (PostHog Cloud EU, Frankfurt)",
+      "encryption": "TLS in transit; PostHog-managed encryption at rest",
+      "retention_days": 365,
+      "dpa_signed": false,
+      "dpa_reference": "PostHog Data Processing Agreement (to be signed from the PostHog organization settings before the effective date)",
+      "operator_switch_env": "VITE_FEATURE_PRODUCT_ANALYTICS",
+      "rationale": "Shows where visitors stop on the sign-in and signup forms and where dashboard users get stuck. The web front end sends events through a same-origin path on gregale.dev; it stores nothing beyond the browser tab, sets no cookies, and is off under Do Not Track or Global Privacy Control.",
+      "notice_published_at": "2026-12-08",
+      "effective_date": "2027-01-07"
+    },
     {
       "id": "hosting-ovhcloud",
       "category": "infrastructure-hosting",
