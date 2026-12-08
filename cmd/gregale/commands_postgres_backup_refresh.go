@@ -74,15 +74,17 @@ func cmdPostgresBackupRefresh(args []string, status bool) int {
 		if preview && jsonOutput {
 			return jsonOut(writeJSON(plan))
 		}
-		out := osStderr
-		if preview {
-			out = osStdout
-		}
-		_, _ = fmt.Fprintf(out, "Database\t%s (%s)\nPrivate bucket\t%s (app %s)\nDaily schedule\t%s UTC\nNext daily run\t%s\nPlan digest\t%s\n", fs.Arg(0), database,
-			plan.BucketID, plan.BucketAppID, plan.DailyAtUTC, plan.NextRunAt.UTC().Format(time.RFC3339), plan.PlanDigest)
-		_, _ = fmt.Fprintln(out, "Export a fresh archive, deliver it to this bucket, restore it into a temporary database, check SQL, and delete the temporary database. Standard storage and verification usage applies.")
-		if plan.PromotionReadinessNotice != "" {
-			_, _ = fmt.Fprintln(out, plan.PromotionReadinessNotice)
+		if !jsonOutput {
+			out := osStderr
+			if preview {
+				out = osStdout
+			}
+			_, _ = fmt.Fprintf(out, "Database\t%s (%s)\nPrivate bucket\t%s (app %s)\nDaily schedule\t%s UTC\nNext daily run\t%s\nPlan digest\t%s\n", fs.Arg(0), database,
+				plan.BucketID, plan.BucketAppID, plan.DailyAtUTC, plan.NextRunAt.UTC().Format(time.RFC3339), plan.PlanDigest)
+			_, _ = fmt.Fprintln(out, "Export a fresh archive, deliver it to this bucket, restore it into a temporary database, check SQL, and delete the temporary database. Standard storage and verification usage applies.")
+			if plan.PromotionReadinessNotice != "" {
+				_, _ = fmt.Fprintln(out, plan.PromotionReadinessNotice)
+			}
 		}
 		if preview {
 			return 0
@@ -98,16 +100,22 @@ func cmdPostgresBackupRefresh(args []string, status bool) int {
 		if operation == "" {
 			operation = uuid.NewString()
 		}
-		_, _ = fmt.Fprintf(osStderr, "Backup refresh operation %s. Plan digest %s.\n", operation, plan.PlanDigest)
+		if !jsonOutput {
+			_, _ = fmt.Fprintf(osStderr, "Backup refresh operation %s. Plan digest %s.\n", operation, plan.PlanDigest)
+		}
 		run, err = client.StartManagedPostgresBackupRefresh(ctx, org, database, operation, api.StartManagedPostgresBackupRefreshRequest{PlanDigest: plan.PlanDigest})
 		if err != nil {
-			return printErr("Could not start backup refresh "+operation, err)
+			return printErr("Could not start backup refresh "+operation, &backupStartError{
+				err: err, recovery: backupStartRecovery{OperationID: operation, PlanDigest: plan.PlanDigest},
+			})
 		}
 	}
 	if wait {
 		waitCtx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
-		run, err = waitForPostgresBackupRefresh(waitCtx, client, org, database, run, 3*time.Second)
+		run, err = waitForPostgresBackup(waitCtx, run, 3*time.Second, func(ctx context.Context) (api.ManagedPostgresBackupRefresh, error) {
+			return client.GetManagedPostgresBackupRefresh(ctx, org, database, run.OperationID)
+		})
 	}
 	code := printPostgresBackupRefresh(run)
 	if err != nil {
@@ -123,24 +131,6 @@ func cmdPostgresBackupRefresh(args []string, status bool) int {
 		return 1
 	}
 	return code
-}
-
-func waitForPostgresBackupRefresh(ctx context.Context, client *api.Client, org, database string, run api.ManagedPostgresBackupRefresh, interval time.Duration) (api.ManagedPostgresBackupRefresh, error) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for !run.Done() {
-		select {
-		case <-ctx.Done():
-			return run, ctx.Err()
-		case <-ticker.C:
-			next, err := client.GetManagedPostgresBackupRefresh(ctx, org, database, run.OperationID)
-			if err != nil {
-				return run, err
-			}
-			run = next
-		}
-	}
-	return run, nil
 }
 
 func printPostgresBackupRefresh(run api.ManagedPostgresBackupRefresh) int {

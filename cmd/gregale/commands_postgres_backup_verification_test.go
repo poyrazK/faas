@@ -24,7 +24,7 @@ func TestPostgresBackupVerificationCLI(t *testing.T) {
 		DatabaseID: database, RunID: runID, ArchiveID: "1cd99b11-a48e-4ee0-b6e0-bf84b2fb3301",
 		CreatedAt: now, DeliveredAt: now.Add(-time.Hour), CheckedAt: &now, FinishedAt: &now, State: "passed",
 	}
-	var starts, statusReads atomic.Int32
+	var starts, statusReads, pollReads atomic.Int32
 	var failedRequestID atomic.Value
 	var failStart atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -52,6 +52,10 @@ func TestPostgresBackupVerificationCLI(t *testing.T) {
 			w.WriteHeader(http.StatusAccepted)
 			_ = json.NewEncoder(w).Encode(queued)
 		case "GET " + path + "/" + runID:
+			if pollReads.Add(1) == 1 {
+				api.WriteProblem(w, api.NewProblem(http.StatusServiceUnavailable, "service_unavailable", "Temporarily unavailable", "Temporary polling failure."))
+				return
+			}
 			_ = json.NewEncoder(w).Encode(passed)
 		case "GET " + path:
 			statusReads.Add(1)
@@ -80,7 +84,7 @@ func TestPostgresBackupVerificationCLI(t *testing.T) {
 		t.Fatalf("verification exit=%d output=%s", exit, &stdout)
 	}
 	var receipt api.ManagedPostgresBackupVerification
-	if err := json.Unmarshal(stdout.Bytes(), &receipt); err != nil || receipt.State != "passed" || receipt.RunID != runID || starts.Load() != 1 {
+	if err := json.Unmarshal(stdout.Bytes(), &receipt); err != nil || receipt.State != "passed" || receipt.RunID != runID || starts.Load() != 1 || pollReads.Load() != 2 {
 		t.Fatalf("unexpected verification receipt: %s (%v)", &stdout, err)
 	}
 	stdout.Reset()

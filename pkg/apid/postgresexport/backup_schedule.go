@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -154,7 +155,17 @@ func (s *BackupSchedules) Delete(ctx context.Context, owner, org, database strin
 	}
 }
 
+const backupDeliveryWorkers = 3
+
 func (s *BackupSchedules) Run(ctx context.Context, log *slog.Logger) {
+	var workers sync.WaitGroup
+	for range backupDeliveryWorkers {
+		workers.Go(func() { s.runWorker(ctx, log) })
+	}
+	workers.Wait()
+}
+
+func (s *BackupSchedules) runWorker(ctx context.Context, log *slog.Logger) {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	for ctx.Err() == nil {

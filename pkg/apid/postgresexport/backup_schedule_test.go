@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"strings"
@@ -72,6 +73,23 @@ func backupFixtureCommand(ctx context.Context, database *pgxpool.Pool, executabl
 	cmd := exec.CommandContext(ctx, executable, append(args, options...)...)
 	cmd.Env = append(os.Environ(), "PGPASSWORD="+cfg.Password)
 	return cmd
+}
+
+type blockingBackupDestination struct {
+	BackupObjects
+	bucketID string
+	blocked  chan struct{}
+	other    chan struct{}
+}
+
+func (b blockingBackupDestination) CheckBackupDestination(ctx context.Context, dest BackupDestination) error {
+	if dest.BucketID == b.bucketID {
+		close(b.blocked)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	close(b.other)
+	return managedpostgres.ErrUnavailable
 }
 
 type scheduledBackupObjects struct {
@@ -213,6 +231,47 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 	if _, err := schedules.Set(ctx, owner, database, "03:00", foreign, nil); !errors.Is(err, managedpostgres.ErrNotFound) {
 		t.Fatalf("unrelated destination accepted: %v", err)
 	}
+	t.Run("a blocked delivery permits another database to advance", func(t *testing.T) {
+		blocked, other := uuid.NewString(), uuid.NewString()
+		blockedBucket := uuid.NewString()
+		for index, db := range []string{blocked, other} {
+			if _, err := catalog.Exec(ctx, "INSERT INTO managed_postgres_databases VALUES ($1,$2,$3,'ready')", db, owner, org); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if _, err := catalog.Exec(ctx, "DELETE FROM managed_postgres_databases WHERE id=$1", db); err != nil {
+					t.Error(err)
+				}
+			})
+			bucketID := dest.BucketID
+			if index == 0 {
+				bucketID = blockedBucket
+			}
+			due := time.Now().Add(-time.Duration(2-index) * time.Minute)
+			if _, err := catalog.Exec(ctx, `INSERT INTO native_postgres_backup_schedules
+				(database_id, owner_id, org_id, bucket_account_id, bucket_app_id, bucket_id, utc_minute, next_run_at, retry_at)
+				VALUES ($1, $2, $3, $4, $5, $6, 180, $7, $7)`, db, owner, org, dest.BucketAccountID, dest.BucketAppID, bucketID, due); err != nil {
+				t.Fatal(err)
+			}
+		}
+		blocker := blockingBackupDestination{BackupObjects: objects, bucketID: blockedBucket, blocked: make(chan struct{}), other: make(chan struct{})}
+		parallel := NewBackupSchedules(catalog, exports, blocker)
+		work, stop := context.WithTimeout(t.Context(), 8*time.Second)
+		stopped := make(chan struct{})
+		go func() {
+			defer close(stopped)
+			parallel.Run(work, slog.New(slog.DiscardHandler))
+		}()
+		defer func() { stop(); <-stopped }()
+		for _, reached := range []chan struct{}{blocker.blocked, blocker.other} {
+			select {
+			case <-reached:
+			case <-work.Done():
+				t.Fatal("a second database could not advance while the first delivery was blocked")
+			}
+		}
+	})
+
 	if _, err := catalog.Exec(ctx, "UPDATE native_postgres_backup_schedules SET next_run_at = now() - interval '1 day', retry_at = now() WHERE database_id=$1", database); err != nil {
 		t.Fatal(err)
 	}
@@ -243,6 +302,20 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 	if err != nil || pending.LastSuccessAt != nil || pending.ActiveRunID != claim.id || pending.LastError != "delivery_failed" {
 		t.Fatalf("uncertain manifest commit: %+v %v", pending, err)
 	}
+	// Let the normal export retention elapse while delivery is still retryable.
+	if _, err := catalog.Exec(ctx, "UPDATE native_postgres_exports SET expires_at=clock_timestamp() WHERE id=$1", claim.id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := catalog.Exec(ctx, "UPDATE native_postgres_export_objects SET expires_at=clock_timestamp() WHERE export_id=$1", claim.id); err != nil {
+		t.Fatal(err)
+	}
+	if err := exports.expire(ctx); err != nil {
+		t.Fatal(err)
+	}
+	retained, err := sqlc.New().CountNativePostgresRetainedExports(ctx, catalog, sqlc.CountNativePostgresRetainedExportsParams{OwnerID: owner, OrgID: org})
+	if err != nil || retained != 1 {
+		t.Fatalf("retained export must still count toward capacity: %d (%v)", retained, err)
+	}
 	schedules = NewBackupSchedules(catalog, exports, objects)
 	replay, err := schedules.Set(ctx, owner, database, "03:00", dest, nil)
 	if err != nil || replay.ActiveRunID != claim.id {
@@ -252,6 +325,16 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 	complete, err := schedules.Get(ctx, owner, org, database)
 	if err != nil || complete.LastSuccessAt == nil || complete.State != "scheduled" || complete.LastError != "" || !complete.NextRunAt.After(time.Now()) {
 		t.Fatalf("completed schedule: %+v %v", complete, err)
+	}
+	if _, err := exports.Status(ctx, owner, org, database, claim.id); !errors.Is(err, managedpostgres.ErrNotFound) {
+		t.Fatalf("delivery completion should release the staging retention: %v", err)
+	}
+	// Restore the normal retention for the legacy verification fixture below.
+	if _, err := catalog.Exec(ctx, "UPDATE native_postgres_exports SET expires_at=clock_timestamp()+interval '1 hour' WHERE id=$1", claim.id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := catalog.Exec(ctx, "UPDATE native_postgres_export_objects SET expires_at=clock_timestamp()+interval '1 hour' WHERE export_id=$1", claim.id); err != nil {
+		t.Fatal(err)
 	}
 	if len(objects.objects) != 2 || objects.puts != 2 || driver.captures != 1 {
 		t.Fatalf("duplicate backup: objects=%d puts=%d captures=%d", len(objects.objects), objects.puts, driver.captures)
@@ -1062,6 +1145,27 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 		active, _, err := batchSchedules.GetBackupBatch(ctx, stillAtRisk)
 		if err != nil || active.Items[0].SatisfiedByVerificationID != "" || active.Items[0].Refresh == nil {
 			t.Fatalf("newer verification still fell within the warning window before the next run. Expected a refresh: %+v (%v)", active, err)
+		}
+		if err := sqlc.New().FailUnavailableNativePostgresBackupRefreshes(ctx, catalog); err != nil {
+			t.Fatal(err)
+		}
+		readyRun, err := batchSchedules.GetRefresh(ctx, owner, org, database, item.OperationID, "")
+		if err != nil || readyRun.State != "exporting" || readyRun.Done() {
+			t.Fatalf("reconciler ended a valid reserved delivery: %+v (%v)", readyRun, err)
+		}
+		if _, err := catalog.Exec(ctx, "UPDATE managed_postgres_databases SET state='deleted' WHERE id=$1", database); err != nil {
+			t.Fatal(err)
+		}
+		if err := sqlc.New().FailUnavailableNativePostgresBackupRefreshes(ctx, catalog); err != nil {
+			t.Fatal(err)
+		}
+		deleted, _, err := batchSchedules.GetBackupBatch(ctx, stillAtRisk)
+		if err != nil || deleted.Items[0].Refresh == nil || !deleted.Items[0].Refresh.Done() || deleted.Items[0].Refresh.ErrorCode != "source_unavailable" {
+			t.Fatalf("deleted source left its batch child active: %+v (%v)", deleted, err)
+		}
+		released, err := batchSchedules.Get(ctx, owner, org, database)
+		if err != nil || released.ActiveRunID != "" || released.State != "scheduled" {
+			t.Fatalf("deleted source retained its delivery reservation: %+v (%v)", released, err)
 		}
 	})
 

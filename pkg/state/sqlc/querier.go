@@ -2381,6 +2381,7 @@ type Querier interface {
 	// A capture still capturing after the timeout lost its scheduler.
 	FailStaleCrashCaptures(ctx context.Context, db DBTX, arg FailStaleCrashCapturesParams) ([]CrashCapture, error)
 	FailStaleProfileCaptures(ctx context.Context, db DBTX, arg FailStaleProfileCapturesParams) (int64, error)
+	// Take the schedule lock before the refresh, as the delivery worker does.
 	FailUnavailableNativePostgresBackupRefreshes(ctx context.Context, db DBTX) error
 	FailedCheckedRollbackTarget(ctx context.Context, db DBTX, targetID pgtype.UUID) (bool, error)
 	// A synchronized standby's node becomes the database's: running if its

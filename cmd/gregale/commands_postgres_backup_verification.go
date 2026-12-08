@@ -72,14 +72,16 @@ func cmdPostgresBackup(args []string) int {
 	}
 	run, err := client.StartManagedPostgresBackupVerification(ctx, org, database, api.ManagedPostgresBackupVerificationRequest{RequestID: *runID})
 	if err != nil {
-		return printErr("Could not start backup verification "+*runID, &backupVerificationStartError{err: err, recovery: backupVerificationRecovery{RunID: *runID}})
+		return printErr("Could not start backup verification "+*runID, &backupStartError{err: err, recovery: backupStartRecovery{RunID: *runID}})
 	}
 	if !wait {
 		return printPostgresBackupVerification(run)
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	run, err = waitForPostgresBackupVerification(waitCtx, client, org, database, run, 3*time.Second)
+	run, err = waitForPostgresBackup(waitCtx, run, 3*time.Second, func(ctx context.Context) (api.ManagedPostgresBackupVerification, error) {
+		return client.GetManagedPostgresBackupVerification(ctx, org, database, run.RunID)
+	})
 	result := printPostgresBackupVerification(run)
 	if err != nil {
 		command := recoveryCLIArgs()
@@ -96,32 +98,40 @@ func cmdPostgresBackup(args []string) int {
 	return result
 }
 
-type backupVerificationRecovery struct {
-	RunID string `json:"run_id"`
+type backupStartRecovery struct {
+	RunID       string `json:"run_id,omitempty"`
+	OperationID string `json:"operation_id,omitempty"`
+	PlanDigest  string `json:"plan_digest,omitempty"`
 }
 
-type backupVerificationStartError struct {
+type backupStartError struct {
 	err      error
-	recovery backupVerificationRecovery
+	recovery backupStartRecovery
 }
 
-func (e *backupVerificationStartError) Error() string { return e.err.Error() }
-func (e *backupVerificationStartError) Unwrap() error { return e.err }
+func (e *backupStartError) Error() string { return e.err.Error() }
+func (e *backupStartError) Unwrap() error { return e.err }
 
-func waitForPostgresBackupVerification(ctx context.Context, client *api.Client, org, database string, run api.ManagedPostgresBackupVerification, interval time.Duration) (api.ManagedPostgresBackupVerification, error) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
+func waitForPostgresBackup[T interface{ Done() bool }](ctx context.Context, run T, interval time.Duration, read func(context.Context) (T, error)) (T, error) {
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
 	for !run.Done() {
 		select {
 		case <-ctx.Done():
 			return run, ctx.Err()
-		case <-ticker.C:
+		case <-timer.C:
 		}
-		next, err := client.GetManagedPostgresBackupVerification(ctx, org, database, run.RunID)
-		if err != nil {
+		next, err := read(ctx)
+		if err == nil {
+			run = next
+			timer.Reset(interval)
+			continue
+		}
+		if !api.TransientReadError(err) {
 			return run, err
 		}
-		run = next
+		now := time.Now()
+		timer.Reset(max(interval, api.RetryAfterAt(err, now).Sub(now)))
 	}
 	return run, nil
 }

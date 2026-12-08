@@ -365,9 +365,12 @@ temporary native PostgreSQL database. It restores the archive, runs `SELECT 1`
 in a read-only transaction, and confirms deletion of the temporary database
 before reporting `passed`. Temporary databases use standard provisioning
 capacity and usage. Verification reads the backup in the bucket and leaves the
-source database idle. Delivery can spend up to 65 minutes transferring an\narchive, within its existing three-hour limit. The worker retries interrupted\nverification transfers and allows up
-to 64 minutes for the integrity download and up to one hour for the import
-upload, subject to the remaining execution window. While other databases
+source database idle. Delivery can spend up to 65 minutes transferring an
+archive within its three-hour window. The staged export remains available to
+delivery retries until that window ends. The worker retries interrupted
+verification transfers and allows up to 64 minutes for the integrity download
+and up to one hour for the import upload, subject to the remaining execution
+window. While other databases
 occupy the available slots, the run stays in `restoring` with
 `target_capacity_unavailable` and retries once per minute. A
 `target_too_small` result means the temporary volume cannot provide the free
@@ -382,6 +385,7 @@ starts when a worker first claims the run. Workers renew 90-second claims
 during transfers, so another worker can take over after a crash. If a run shows `cleaning_up`, the
 worker keeps retrying cleanup. Finished receipts are available for 30 days.
 
+Waits retry temporary status-read failures within the configured timeout.
 A local timeout or interrupt ends the wait. Use `backup status` with the run ID
 to follow the server-side run. If the start request fails with `--json`, read
 `recovery.run_id` from the error and reuse that ID with
@@ -404,9 +408,10 @@ gregale postgres backup get orders OPERATION_UUID --json
 ```
 
 Interactive runs prompt for approval. When approving a saved preview in
-automation, pass `--yes --plan-digest DIGEST`. Keep the operation ID and
-digest printed at submission. After an uncertain response, use
-`--operation-id OPERATION_UUID --plan-digest DIGEST` with `refresh`, or read
+automation, pass `--yes --plan-digest DIGEST`. After an uncertain start, use
+`--operation-id OPERATION_UUID --plan-digest DIGEST` to replay the same
+`refresh` request. The JSON error contains `recovery.operation_id` and
+`recovery.plan_digest`. Text mode prints both before submitting. Use
 `refresh-status` to follow an admitted operation. Finished receipts are
 available for 30 days.
 

@@ -20,6 +20,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/pgexport"
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
 	"github.com/onebox-faas/faas/pkg/storage"
 )
 
@@ -76,10 +77,16 @@ func (s *Service) Start(ctx context.Context, owner, database, id string) (api.Ma
 	if !errors.Is(err, managedpostgres.ErrNotFound) {
 		return api.ManagedPostgresExport{}, err
 	}
+	count, err := sqlc.New().CountNativePostgresRetainedExports(ctx, tx, sqlc.CountNativePostgresRetainedExportsParams{OwnerID: owner, OrgID: source.OrgID})
+	if err != nil {
+		return api.ManagedPostgresExport{}, err
+	}
+	if count >= maxRetainedPostgresExports {
+		return api.ManagedPostgresExport{}, managedpostgres.ErrConflict
+	}
 	res, err := tx.Exec(ctx, `INSERT INTO native_postgres_exports (id, database_id, owner_id, org_id, generation, state, expires_at)
-		SELECT $1, $2, $3, $4, $5, 'queued', clock_timestamp() + interval '3 hours'
-		WHERE (SELECT count(*) FROM native_postgres_exports WHERE owner_id=$3 AND org_id=$4 AND expires_at > clock_timestamp()) < $6
-		ON CONFLICT DO NOTHING`, id, database, owner, source.OrgID, source.ObservedGeneration, maxRetainedPostgresExports)
+		VALUES ($1, $2, $3, $4, $5, 'queued', clock_timestamp() + interval '3 hours')
+		ON CONFLICT DO NOTHING`, id, database, owner, source.OrgID, source.ObservedGeneration)
 	if err != nil {
 		return api.ManagedPostgresExport{}, err
 	}
@@ -97,12 +104,21 @@ type rowReader interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }
 
+// Ready exports referenced by an active schedule retain their exact bytes and
+// manifest until delivery releases the run or reaches its deadline. Only the
+// published object is pinned, so abandoned capture attempts still expire.
+const backupExportDeadline = `(SELECT s.run_deadline FROM native_postgres_backup_schedules s
+	WHERE e.state='ready' AND s.database_id=e.database_id AND s.run_id=e.id
+	AND s.owner_id=e.owner_id AND s.org_id=e.org_id)`
+
 func read(ctx context.Context, db rowReader, owner, org, database, id string) (api.ManagedPostgresExport, string, error) {
 	var result api.ManagedPostgresExport
 	var artifactToken string
 	var raw []byte
-	err := db.QueryRow(ctx, `SELECT id::text, state, expires_at, manifest, coalesce(artifact_token::text, '') FROM native_postgres_exports
-		WHERE id=$1 AND database_id=$2 AND owner_id=$3 AND org_id=$4 AND expires_at > clock_timestamp()`, id, database, owner, org).
+	err := db.QueryRow(ctx, `SELECT id::text, state, retained_until, manifest, coalesce(artifact_token::text, '')
+		FROM (SELECT e.*, greatest(e.expires_at, `+backupExportDeadline+`) AS retained_until
+		      FROM native_postgres_exports e WHERE id=$1 AND database_id=$2 AND owner_id=$3 AND org_id=$4) retained
+		WHERE retained_until > clock_timestamp()`, id, database, owner, org).
 		Scan(&result.ID, &result.State, &result.ExpiresAt, &raw, &artifactToken)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return result, "", managedpostgres.ErrNotFound
@@ -316,8 +332,10 @@ func (s *Service) expire(ctx context.Context) error {
 		return err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
-	rows, err := tx.Query(ctx, `SELECT export_id::text, token::text FROM native_postgres_export_objects
-		WHERE expires_at <= clock_timestamp() ORDER BY expires_at LIMIT 16 FOR UPDATE SKIP LOCKED`)
+	rows, err := tx.Query(ctx, `SELECT o.export_id::text, o.token::text FROM native_postgres_export_objects o
+		LEFT JOIN native_postgres_exports e ON e.id=o.export_id AND e.artifact_token=o.token
+		WHERE o.expires_at <= clock_timestamp() AND greatest(o.expires_at, `+backupExportDeadline+`) <= clock_timestamp()
+		ORDER BY o.expires_at LIMIT 16 FOR UPDATE OF o SKIP LOCKED`)
 	if err != nil {
 		return err
 	}
@@ -339,7 +357,8 @@ func (s *Service) expire(ctx context.Context) error {
 		}
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM native_postgres_exports WHERE id IN (
-		SELECT id FROM native_postgres_exports WHERE expires_at <= clock_timestamp()
+		SELECT id FROM native_postgres_exports e WHERE expires_at <= clock_timestamp()
+		AND greatest(e.expires_at, `+backupExportDeadline+`) <= clock_timestamp()
 		AND (lease_until IS NULL OR lease_until <= clock_timestamp()) LIMIT 16 FOR UPDATE SKIP LOCKED)`); err != nil {
 		return err
 	}

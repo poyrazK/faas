@@ -270,8 +270,10 @@ func (q *Queries) ClaimNativePostgresBackupVerification(ctx context.Context, db 
 }
 
 const countNativePostgresRetainedExports = `-- name: CountNativePostgresRetainedExports :one
-SELECT count(*) FROM native_postgres_exports
-WHERE owner_id = $1 AND org_id = $2 AND expires_at > clock_timestamp()
+SELECT count(*) FROM native_postgres_exports e
+LEFT JOIN native_postgres_backup_schedules s ON e.state = 'ready' AND s.database_id = e.database_id
+    AND s.run_id = e.id AND s.owner_id = e.owner_id AND s.org_id = e.org_id
+WHERE e.owner_id = $1 AND e.org_id = $2 AND greatest(e.expires_at, s.run_deadline) > clock_timestamp()
 `
 
 type CountNativePostgresRetainedExportsParams struct {
@@ -307,19 +309,41 @@ func (q *Queries) DeleteNativePostgresBackupSchedule(ctx context.Context, db DBT
 }
 
 const failUnavailableNativePostgresBackupRefreshes = `-- name: FailUnavailableNativePostgresBackupRefreshes :exec
-UPDATE native_postgres_backup_refreshes r SET
-    state = 'failed', finished_at = clock_timestamp(), error_code = 'source_unavailable'
-WHERE (r.database_id, r.id) IN (
+WITH unavailable AS (
+    SELECT s.database_id, r.id
+    FROM native_postgres_backup_schedules s
+    JOIN managed_postgres_databases d ON d.id = s.database_id
+    JOIN native_postgres_backup_refreshes r ON r.database_id = s.database_id AND r.archive_id = s.run_id
+        AND r.owner_id = s.owner_id AND r.org_id = s.org_id
+    WHERE s.refresh_run AND r.state = 'delivering'
+      AND (s.lease_until IS NULL OR s.lease_until <= clock_timestamp())
+      AND (d.state = 'deleted' OR d.account_id::text <> s.owner_id OR COALESCE(d.org_id::text, '') <> s.org_id
+           OR (d.state <> 'ready' AND s.run_deadline <= clock_timestamp()))
+    ORDER BY r.created_at LIMIT 100 FOR UPDATE OF s SKIP LOCKED
+), released AS (
+    UPDATE native_postgres_backup_schedules s SET
+        run_id = NULL, run_deadline = NULL, refresh_run = false, export_queued = false,
+        lease_token = NULL, lease_until = NULL, retry_at = s.next_run_at, last_error_code = 'source_unavailable'
+    FROM unavailable u WHERE s.database_id = u.database_id
+    RETURNING u.database_id, u.id
+), detached AS (
     SELECT pending.database_id, pending.id FROM native_postgres_backup_refreshes pending
     JOIN managed_postgres_databases d ON d.id = pending.database_id
     LEFT JOIN native_postgres_backup_schedules s ON s.database_id = pending.database_id
-    WHERE (pending.state = 'delivering' AND (s.run_id IS DISTINCT FROM pending.archive_id OR NOT s.refresh_run))
-       OR (pending.state = 'awaiting_verification' AND pending.delivered_at < clock_timestamp() - interval '3 hours'
-           AND (d.state <> 'ready' OR d.account_id::text <> pending.owner_id OR COALESCE(d.org_id::text, '') <> pending.org_id))
+    WHERE (pending.state = 'delivering' AND
+           (s.run_id IS DISTINCT FROM pending.archive_id OR NOT s.refresh_run
+            OR (s.owner_id, s.org_id) IS DISTINCT FROM (pending.owner_id, pending.org_id)))
+       OR (pending.state = 'awaiting_verification' AND
+           (d.state = 'deleted' OR (pending.delivered_at < clock_timestamp() - interval '3 hours'
+           AND (d.state <> 'ready' OR d.account_id::text <> pending.owner_id OR COALESCE(d.org_id::text, '') <> pending.org_id))))
     ORDER BY pending.created_at LIMIT 100 FOR UPDATE OF pending SKIP LOCKED
 )
+UPDATE native_postgres_backup_refreshes r SET
+    state = 'failed', finished_at = clock_timestamp(), error_code = 'source_unavailable'
+WHERE (r.database_id, r.id) IN (SELECT database_id, id FROM released UNION ALL SELECT database_id, id FROM detached)
 `
 
+// Take the schedule lock before the refresh, as the delivery worker does.
 func (q *Queries) FailUnavailableNativePostgresBackupRefreshes(ctx context.Context, db DBTX) error {
 	_, err := db.Exec(ctx, failUnavailableNativePostgresBackupRefreshes)
 	return err
@@ -985,7 +1009,9 @@ LEFT JOIN native_postgres_backup_refreshes r ON r.database_id = d.id
     AND r.id = CASE WHEN d.id = $2::uuid THEN $3::uuid
                     ELSE active.id END
 LEFT JOIN native_postgres_exports x ON x.id = r.archive_id AND x.database_id = d.id
-    AND x.owner_id = r.owner_id AND x.org_id = r.org_id AND x.expires_at > clock_timestamp()
+    AND x.owner_id = r.owner_id AND x.org_id = r.org_id
+    AND (x.expires_at > clock_timestamp()
+         OR (x.state = 'ready' AND s.run_id = x.id AND s.run_deadline > clock_timestamp()))
 LEFT JOIN native_postgres_backup_verifications v ON v.database_id = d.id AND v.id = r.verification_id
     AND v.owner_id = r.owner_id AND v.org_id = r.org_id
 WHERE d.id = ANY($4::uuid[]) AND COALESCE(d.org_id::text, '') = $1

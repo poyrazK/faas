@@ -23,8 +23,18 @@ func TestPostgresBackupRefreshCLI(t *testing.T) {
 	digest := strings.Repeat("a", 64)
 	now := time.Now().UTC()
 	var posts, plans, waitReads atomic.Int32
-	var finishWhileWaiting atomic.Bool
+	var finishWhileWaiting, failStart atomic.Bool
+	var lostOperation atomic.Value
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if failStart.Load() && r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, root) {
+			lostOperation.Store(strings.TrimPrefix(r.URL.Path, root))
+			var req api.StartManagedPostgresBackupRefreshRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlanDigest != digest {
+				t.Errorf("CLI submitted a different digest: %+v (%v)", req, err)
+			}
+			api.WriteProblem(w, api.NewProblem(http.StatusBadGateway, "fixture_response_lost", "Response lost", "The fixture lost the response after admission."))
+			return
+		}
 		switch r.Method + " " + r.URL.Path {
 		case "GET " + base:
 			_ = json.NewEncoder(w).Encode(api.ManagedPostgresDatabaseList{Items: []api.ManagedPostgresDatabase{{ID: db, Name: "orders"}}})
@@ -48,9 +58,15 @@ func TestPostgresBackupRefreshCLI(t *testing.T) {
 				return
 			}
 			run := api.ManagedPostgresBackupRefresh{OperationID: id, DatabaseID: db, State: "cleaning_up", CreatedAt: now}
-			if finishWhileWaiting.Load() && waitReads.Add(1) > 1 {
-				run.State = "passed"
-				run.FinishedAt = &now
+			if finishWhileWaiting.Load() {
+				switch waitReads.Add(1) {
+				case 2:
+					api.WriteProblem(w, api.NewProblem(http.StatusBadGateway, "bad_gateway", "Gateway unavailable", "Temporary polling failure."))
+					return
+				case 3:
+					run.State = "passed"
+					run.FinishedAt = &now
+				}
 			}
 			_ = json.NewEncoder(w).Encode(run)
 		default:
@@ -107,11 +123,29 @@ func TestPostgresBackupRefreshCLI(t *testing.T) {
 	}
 	finishWhileWaiting.Store(true)
 	stdout.Reset()
-	if exit := main.Run(append(start, "--wait", "--timeout", "10s")); exit != 0 || posts.Load() != 1 || waitReads.Load() != 2 {
+	if exit := main.Run(append(start, "--wait", "--timeout", "10s")); exit != 0 || posts.Load() != 1 || waitReads.Load() != 3 {
 		t.Fatalf("wait failed to observe the existing operation through cleanup: exit %d posts %d reads %d", exit, posts.Load(), waitReads.Load())
 	}
 	run = api.ManagedPostgresBackupRefresh{}
 	if err := json.Unmarshal(stdout.Bytes(), &run); err != nil || run.OperationID != id || run.State != "passed" || run.FinishedAt == nil {
 		t.Fatalf("wait lost the finished receipt: %s (%v)", &stdout, err)
+	}
+
+	failStart.Store(true)
+	stdout.Reset()
+	failureOutput, restoreStderr := main.CaptureStderr(t)
+	exit = main.Run(append(args, "--yes"))
+	restoreStderr()
+	var failure struct {
+		api.Problem
+		Recovery struct {
+			OperationID string `json:"operation_id"`
+			PlanDigest  string `json:"plan_digest"`
+		} `json:"recovery"`
+	}
+	if err := json.Unmarshal([]byte(failureOutput.String()), &failure); err != nil || exit == 0 || stdout.Len() != 0 ||
+		failure.Code != "fixture_response_lost" || failure.Recovery.OperationID == "" ||
+		failure.Recovery.OperationID != lostOperation.Load() || failure.Recovery.PlanDigest != digest {
+		t.Fatalf("uncertain refresh lost its recovery receipt: exit=%d stderr=%s (%v)", exit, failureOutput.String(), err)
 	}
 }
