@@ -276,10 +276,13 @@ func (s *server) listConsumerKeys(w http.ResponseWriter, r *http.Request, acct s
 // repeated ones. The billing scope only reaches API monetization's
 // self-service routes, so it is not offered until monetization is released
 // (ADR-20261018090210).
-func (s *server) consumerKeyScopesProblem(accountID string, scopes []string) *api.Problem {
-	billing := s.apiMonetizationFor(accountID)
+func (s *server) consumerKeyScopesProblem(acct state.Account, scopes []string) *api.Problem {
+	billing := s.apiMonetizationFor(acct.ID)
 	// "mcp:<scope>" scopes grant only hosted MCP access (ADR-20261122194324).
-	mcp := s.platformFlagFor(platformflags.MCPGatewayAuth, platformflags.Subject{AccountID: accountID})
+	// They follow the subject the edge releases MCP policies for (account
+	// and plan): with the account alone, a release by plan showed the MCP
+	// commands while every mcp: scope was refused.
+	mcp := s.platformFlagEnabled(platformflags.MCPGatewayAuth, acct)
 	vocabulary := []string{"read", "write", "admin"}
 	if billing {
 		vocabulary = append(vocabulary, "billing")
@@ -333,7 +336,7 @@ func (s *server) createConsumerKey(w http.ResponseWriter, r *http.Request, acct 
 			WithDocs("https://gregale.dev/docs/api-monetization"))
 		return
 	}
-	if problem := s.consumerKeyScopesProblem(acct.ID, req.Scopes); problem != nil {
+	if problem := s.consumerKeyScopesProblem(acct, req.Scopes); problem != nil {
 		api.WriteProblem(w, problem)
 		return
 	}

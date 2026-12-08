@@ -37,8 +37,8 @@ func (h consumerSignupHost) ConsumerFeatureAllowed(w http.ResponseWriter, acct s
 	return h.s.consumerFeatureAllowed(w, acct)
 }
 
-func (h consumerSignupHost) KeyScopesProblem(accountID string, scopes []string) *api.Problem {
-	return h.s.consumerKeyScopesProblem(accountID, scopes)
+func (h consumerSignupHost) KeyScopesProblem(acct state.Account, scopes []string) *api.Problem {
+	return h.s.consumerKeyScopesProblem(acct, scopes)
 }
 
 func (h consumerSignupHost) StripeKey(ctx context.Context, accountID string) (string, bool, *api.Problem) {
