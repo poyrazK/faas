@@ -183,9 +183,17 @@ func TestProjectEnvironmentBackupBatchHTTP(t *testing.T) {
 	if before := e.Do(t, http.MethodGet, path, nil, nil); before.Code != http.StatusNotFound {
 		t.Fatalf("preview created a batch: %d %s", before.Code, before.Body)
 	}
+	batchToken, batchHash, err := api.GenerateAPIKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	batchKey, err := store.CreateAPIKey(ctx, account.ID, batchHash, "background-rotation", api.ScopesAdminOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
 	read := func(method string, body any, want int) api.ProjectEnvironmentBackupBatch {
 		t.Helper()
-		rec := e.Do(t, method, path, body, nil)
+		rec := e.Do(t, method, path, body, map[string]string{"Authorization": "Bearer " + batchToken})
 		var batch api.ProjectEnvironmentBackupBatch
 		if err := json.Unmarshal(rec.Body.Bytes(), &batch); rec.Code != want || err != nil || len(batch.Items) != 2 || batch.Plan.BatchID != plan.BatchID ||
 			batch.Plan.PlanDigest != plan.PlanDigest || rec.Header().Get("Cache-Control") != "no-store" {
@@ -251,6 +259,15 @@ func TestProjectEnvironmentBackupBatchHTTP(t *testing.T) {
 		return batch.Items[0].Refresh != nil && batch.Items[0].Refresh.State == "cleaning_up"
 	})
 	stop()
+	// The admitted batch should continue under the predecessor's grace window
+	// when the key rotates between children.
+	_, successorHash, err := api.GenerateAPIKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.RotateAPIKey(ctx, account.ID, batchKey.ID, successorHash, "background-rotated", time.Hour); err != nil {
+		t.Fatal(err)
+	}
 	worker.cleanupAllowed.Store(true)
 	firstDone := wait(firstID, func(batch api.ProjectEnvironmentBackupBatch) bool {
 		return batch.Items[0].Refresh != nil && batch.Items[0].Refresh.Done()

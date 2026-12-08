@@ -202,10 +202,37 @@ func waitForPostgresBackupScheduleRecovery(ctx context.Context, client *api.Clie
 			return latest, err
 		}
 	}
-	if checkPromotion && latest.Recovery.Status == api.BackupScheduleRecoveryVerified {
-		return readLinked(true)
+	if !checkPromotion || latest.Recovery.Status != api.BackupScheduleRecoveryVerified {
+		return latest, nil
 	}
-	return latest, nil
+	for {
+		latest, err = readLinked(true)
+		if err != nil || !retryBackupSchedulePromotionRecheck(latest.PromotionRecheck) {
+			return latest, err
+		}
+		if err := sleepContext(ctx, interval); err != nil {
+			return latest, err
+		}
+	}
+}
+
+func retryBackupSchedulePromotionRecheck(recheck *api.BackupSchedulePromotionRecheck) bool {
+	if recheck == nil || recheck.Status != api.BackupSchedulePromotionIncomplete {
+		return false
+	}
+	retry := false
+	for _, environment := range recheck.Environments {
+		if environment.Status != api.BackupSchedulePromotionIncomplete {
+			continue
+		}
+		switch environment.ReasonCode {
+		case api.BackupSchedulePromotionCheckUnavailable, api.BackupSchedulePromotionEvidenceIncomplete:
+			retry = true
+		default:
+			return false
+		}
+	}
+	return retry
 }
 
 func setBackupScheduleRecoveryStatusProfile(result *api.ProjectBackupScheduleRecoveryStatus) {

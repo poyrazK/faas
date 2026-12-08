@@ -10,6 +10,7 @@ const (
 	BackupSchedulePromotionEnvironmentChanged = "reviewed_environment_changed"
 	BackupSchedulePromotionPolicyDisabled     = "backup_policy_disabled"
 	BackupSchedulePromotionCheckUnavailable   = "environment_backup_check_unavailable"
+	BackupSchedulePromotionEvidenceIncomplete = "environment_backup_check_evidence_incomplete"
 	BackupSchedulePromotionConsentIncomplete  = "environment_backup_check_consent_incomplete"
 )
 

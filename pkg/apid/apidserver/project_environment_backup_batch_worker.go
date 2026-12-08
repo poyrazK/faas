@@ -191,7 +191,8 @@ func (s *server) backupBatchPrincipal(ctx context.Context, claim postgresexport.
 	if err != nil {
 		return state.Account{}, nil, err
 	}
-	if key.Status != string(state.APIKeyStatusActive) || key.RevokedAt != nil ||
+	usableStatus := key.Status == string(state.APIKeyStatusActive) || key.Status == string(state.APIKeyStatusGrace)
+	if !usableStatus || key.RevokedAt != nil ||
 		key.ExpiresAt != nil && !key.ExpiresAt.After(time.Now()) ||
 		key.OrgID != "" && key.OrgID != claim.Scope.OrgID {
 		return state.Account{}, nil, state.ErrOrgAccessRevoked

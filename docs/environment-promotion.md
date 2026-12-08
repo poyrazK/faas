@@ -824,7 +824,9 @@ links. Promotion admission reevaluates its own destination and policy.
 
 Use `--status --wait` to watch an admitted recovery. Set `--timeout` to bound
 the wait, which defaults to 30 minutes. Add `--check-promotion` to check the
-saved backup policies once the linked recovery is verified.
+saved backup policies once the linked recovery is verified. If a catalog
+read leaves the promotion evidence temporarily unavailable, the wait retries
+within the same timeout.
 
 ```sh
 gregale postgres backup schedule recover orders --project shop --plan-id PLAN_ID \

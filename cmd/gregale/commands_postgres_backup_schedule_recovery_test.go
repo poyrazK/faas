@@ -55,6 +55,17 @@ func TestPostgresBackupScheduleRecoveryWaitCLI(t *testing.T) {
 		Environment: environment.Environment, EnvironmentID: environment.EnvironmentID,
 		Status: api.BackupSchedulePromotionIncomplete, ReasonCode: api.BackupSchedulePromotionPolicyDisabled,
 	}}}
+	unavailable := &api.BackupSchedulePromotionRecheck{Status: api.BackupSchedulePromotionIncomplete, Environments: []api.BackupSchedulePromotionEnvironmentCheck{{
+		Environment: environment.Environment, EnvironmentID: environment.EnvironmentID,
+		Status: api.BackupSchedulePromotionIncomplete, ReasonCode: api.BackupSchedulePromotionCheckUnavailable,
+	}}}
+	partialCheck := *ready.Environments[0].BackupCheck
+	partialCheck.Status, partialCheck.Code = api.BackupSchedulePromotionIncomplete, api.BackupSchedulePromotionEvidenceIncomplete
+	partialCheck.InventoryComplete, partialCheck.Workloads = false, []api.ProjectEnvironmentBackupWorkload{}
+	partial := &api.BackupSchedulePromotionRecheck{Status: api.BackupSchedulePromotionIncomplete, Environments: []api.BackupSchedulePromotionEnvironmentCheck{{
+		Environment: environment.Environment, EnvironmentID: environment.EnvironmentID,
+		Status: partialCheck.Status, ReasonCode: partialCheck.Code, BackupCheck: &partialCheck,
+	}}}
 	swapped := verified
 	swapped.OperationID = uuid.NewString()
 
@@ -69,6 +80,7 @@ func TestPostgresBackupScheduleRecoveryWaitCLI(t *testing.T) {
 		reads                  []read
 		last                   api.BackupScheduleRecoveryReceipt
 		gate                   string
+		recheckReason          string
 		exit                   int
 		resumable              bool
 	}{
@@ -78,6 +90,12 @@ func TestPostgresBackupScheduleRecoveryWaitCLI(t *testing.T) {
 				{recheck: ready, retryAfter: "1"}, {receipt: verified, recheck: ready},
 			},
 			last: verified, gate: api.BackupSchedulePromotionReady},
+		{name: "retry_unavailable_promotion_evidence", timeout: "30s", outcome: "verified",
+			reads: []read{{receipt: verified}, {receipt: verified, recheck: unavailable}, {receipt: verified, recheck: partial}, {receipt: verified, recheck: ready}},
+			last:  verified, gate: api.BackupSchedulePromotionReady},
+		{name: "unavailable_promotion_evidence_times_out", timeout: "1s", outcome: "timed_out",
+			reads: []read{{receipt: verified}, {receipt: verified, recheck: unavailable}}, last: verified,
+			gate: api.BackupSchedulePromotionIncomplete, recheckReason: api.BackupSchedulePromotionCheckUnavailable, exit: 3, resumable: true},
 		{name: "incomplete_promotion", timeout: "15s", outcome: "promotion_blocked",
 			reads: []read{{receipt: verified}, {receipt: verified, recheck: incomplete}},
 			last:  verified, gate: api.BackupSchedulePromotionIncomplete, exit: 1},
@@ -163,6 +181,10 @@ func TestPostgresBackupScheduleRecoveryWaitCLI(t *testing.T) {
 			}
 			if gotGate != tc.gate {
 				t.Fatalf("promotion gate=%q, want %q", gotGate, tc.gate)
+			}
+			if tc.recheckReason != "" && (result.PromotionRecheck == nil || len(result.PromotionRecheck.Environments) != 1 ||
+				result.PromotionRecheck.Environments[0].ReasonCode != tc.recheckReason) {
+				t.Fatalf("wait lost the latest promotion evidence: %s", &stdout)
 			}
 			var resume []string
 			if tc.resumable {

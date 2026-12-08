@@ -95,7 +95,7 @@ func (s *server) readProjectEnvironmentBackupCheck(ctx context.Context, acct sta
 	grant, _ := projectaccess.From(ctx)
 	report := api.ProjectEnvironmentBackupCheckResponse{
 		ProjectSlug: project.Slug, ProjectID: project.ID, Environment: slug, EvaluatedAt: time.Now().UTC(),
-		Status: "incomplete", Code: "environment_backup_check_evidence_incomplete",
+		Status: "incomplete", Code: api.BackupSchedulePromotionEvidenceIncomplete,
 		Workloads: []api.ProjectEnvironmentBackupWorkload{}, Databases: []api.ProjectEnvironmentBackupDatabase{},
 	}
 	var age time.Duration
@@ -178,7 +178,7 @@ func (s *server) readProjectEnvironmentBackupCheck(ctx context.Context, acct sta
 			return report, api.ErrCapacity("The destination backup inventory could not be read.")
 		}
 		// Never return a successful or partial verdict if the snapshot failed.
-		report.Status, report.Code = "incomplete", "environment_backup_check_evidence_incomplete"
+		report.Status, report.Code = "incomplete", api.BackupSchedulePromotionEvidenceIncomplete
 		report.InventoryComplete = false
 		report.Workloads = []api.ProjectEnvironmentBackupWorkload{}
 		report.Databases = []api.ProjectEnvironmentBackupDatabase{}
