@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -49,14 +51,34 @@ func TestPg_AnalyticsArchiveBookkeeping(t *testing.T) {
 		t.Fatalf("archive day before record = %v, %v", ok, err)
 	}
 	key := "faas-analytics/" + f.acct + "/" + f.env + "/x.ndjson.gz.age"
-	rec := state.AnalyticsArchivedDay{AccountID: f.acct, EnvironmentID: f.env, Day: day, ObjectKey: key, Events: 3, Bytes: 99}
-	if err := s.RecordAnalyticsArchiveDay(ctx, rec); err != nil {
-		t.Fatal(err)
+	rec := state.AnalyticsArchivedDay{AccountID: f.acct, EnvironmentID: f.env, Day: day, ObjectKey: key}
+	first, second := uuid.NewString(), uuid.NewString()
+	if ok, err := s.ClaimAnalyticsArchiveDay(ctx, rec, first, now, now.Add(-time.Hour)); err != nil || !ok {
+		t.Fatalf("claim = %v, %v", ok, err)
 	}
-	if err := s.RecordAnalyticsArchiveDay(ctx, rec); err != nil {
-		t.Fatalf("re-record = %v; want idempotent", err)
+	if ok, err := s.ClaimAnalyticsArchiveDay(ctx, rec, second, now, now.Add(-time.Hour)); err != nil || ok {
+		t.Fatalf("claim over a live claim = %v, %v; want refused", ok, err)
 	}
-	if d, ok, err := s.AnalyticsArchiveDay(ctx, f.env, day); err != nil || !ok || d.ObjectKey != key || d.Events != 3 {
+	if d, ok, err := s.AnalyticsArchiveDay(ctx, f.env, day); err != nil || !ok || d.Done {
+		t.Fatalf("claimed day = %+v, %v, %v; want not done", d, ok, err)
+	}
+	if days, err := s.AnalyticsArchiveDays(ctx, f.env, day, day.AddDate(0, 0, 1)); err != nil || len(days) != 0 {
+		t.Fatalf("archive days while claimed = %+v, %v; want none", days, err)
+	}
+	// A stale claim is taken over; its first holder can no longer complete.
+	if ok, err := s.ClaimAnalyticsArchiveDay(ctx, rec, second, now, now.Add(time.Hour)); err != nil || !ok {
+		t.Fatalf("stale takeover = %v, %v", ok, err)
+	}
+	if ok, err := s.CompleteAnalyticsArchiveDay(ctx, f.env, day, first, 3, 99); err != nil || ok {
+		t.Fatalf("complete by the old claim = %v, %v; want refused", ok, err)
+	}
+	if ok, err := s.CompleteAnalyticsArchiveDay(ctx, f.env, day, second, 3, 99); err != nil || !ok {
+		t.Fatalf("complete = %v, %v", ok, err)
+	}
+	if ok, err := s.ClaimAnalyticsArchiveDay(ctx, rec, uuid.NewString(), now, now.Add(time.Hour)); err != nil || ok {
+		t.Fatalf("claim of a done day = %v, %v; want refused", ok, err)
+	}
+	if d, ok, err := s.AnalyticsArchiveDay(ctx, f.env, day); err != nil || !ok || !d.Done || d.ObjectKey != key || d.Events != 3 {
 		t.Fatalf("archive day = %+v, %v, %v", d, ok, err)
 	}
 	series, err := s.AnalyticsDailySeries(ctx, f.env, "signup", day, day.AddDate(0, 0, 1))

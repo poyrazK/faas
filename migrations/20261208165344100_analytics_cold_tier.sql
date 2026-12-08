@@ -1,7 +1,8 @@
 -- filename: 20261208165344100_analytics_cold_tier.sql
 -- ADR 20261208165344: analytics cold tier. Raw events older than the hot
 -- window move to the archive bucket one (environment, UTC day) at a time.
--- analytics_archive_days records each archived day's object; environment_id
+-- analytics_archive_days claims and then records each archived day's
+-- object (raw rows are deleted only once it is done); environment_id
 -- has no foreign key so the row outlives a deleted environment until its
 -- object is deleted. analytics_daily keeps per-event day summaries so event
 -- charts span the plan's whole retention.
@@ -17,9 +18,15 @@ CREATE TABLE IF NOT EXISTS analytics_archive_days (
     events bigint NOT NULL,
     bytes bigint NOT NULL,
     archived_at timestamptz NOT NULL DEFAULT now(),
+    -- claimed while one apid seals and uploads the day; done once the
+    -- object and summaries exist and raw rows may be deleted.
+    state text NOT NULL DEFAULT 'claimed',
+    claim_id uuid NOT NULL,
+    claimed_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (environment_id, day),
     CONSTRAINT analytics_archive_days_chk CHECK (
-        events >= 0 AND bytes >= 0 AND object_key LIKE 'faas-analytics/%')
+        state IN ('claimed', 'done')
+        AND events >= 0 AND bytes >= 0 AND object_key LIKE 'faas-analytics/%')
 );
 CREATE INDEX IF NOT EXISTS analytics_archive_days_day_idx ON analytics_archive_days (day);
 CREATE INDEX IF NOT EXISTS analytics_archive_days_account_idx ON analytics_archive_days (account_id);

@@ -40,9 +40,15 @@ cold tier.
 
 ### 2. Archive
 
-apid's flag experiment reconciler archives, each pass, a bounded number of
-(environment, UTC day) pairs that are older than the hot window, inside the
-plan's retention, and not yet archived:
+apid's flag experiment reconciler archives, each pass (bounded to four
+minutes), a bounded number of (environment, UTC day) pairs that are older
+than the hot window, inside the plan's retention, not yet archived, of
+accounts with no pending deletion:
+
+- It first claims the day in `analytics_archive_days` (state `claimed`, a
+  claim id). Every apid runs the reconciler, so a day another apid holds is
+  skipped; a claim older than an hour, long past any pass, may be taken
+  over.
 
 - It reads the day's events in id order, writes them as NDJSON (one
   `AnalyticsExportRow` per line, the download shape), gzips the stream and
@@ -53,11 +59,13 @@ plan's retention, and not yet archived:
   `faas-analytics/{account}/{environment}/{YYYY}/{MM}/{DD}.ndjson.gz.age` in
   the runtime-log archive bucket, with apid's existing read-write archive
   credentials (`FAAS_LOG_ARCHIVE_*`). No new bucket, credential or key.
-- It writes the day's per-event summary (§3) and an `analytics_archive_days`
-  row (object key, events, bytes), then deletes the day's rows from
-  `analytics_events` in batches. Rows are deleted only after the object and
-  its row exist; a crash in between re-archives the same day under the same
-  key.
+- It marks the day `done` only if its claim is still live, writing the
+  day's per-event summary (§3) in the same transaction, then deletes the
+  day's rows from `analytics_events` in batches. Raw rows are deleted only
+  from a done day, so every sealed object holds the whole day; a crash
+  before done re-archives the same day under the same key.
+- A day that fails waits an hour before it is tried again, and a failed
+  expiry is skipped, so failures never stall the rest.
 - A day is archived once. Events that arrive later for an archived day are
   already outside `FlagEventMaxAge`, so they cannot exist.
 
@@ -80,7 +88,8 @@ raw rows for the rest, and only in the shape summaries can answer: day
 buckets, no breakdown, no property filter. Units of a day are that day's
 distinct units. Any other query that reaches before the hot window is
 refused with `analytics_range_archived`, which names the hot window and the
-download.
+download. An apid without an archive bucket archives nothing and refuses
+nothing.
 
 ### 4. Funnels, retention, cohorts, experiments
 
@@ -92,7 +101,10 @@ rollout metrics never read `analytics_events` past the hot window today.
 The download (`gregale insight export`, `GET .../analytics/export`) reads
 archived days from the archive and newer days from Postgres, oldest first.
 Its cursor is opaque: an archived page's cursor names the day and the last
-id; a Postgres page's is the last id, as before. Bucket and webhook exports
+id; a Postgres page's is the last id, as before. The Postgres part skips
+rows of done days, which may still be being deleted, and keeps every other
+day, so a day that failed to archive is still downloaded. An apid that
+cannot read the archive answers 503 `analytics_archive_unavailable`. Bucket and webhook exports
 read Postgres and are unchanged: they run daily, well inside the hot window.
 
 ## Consequences
@@ -101,6 +113,10 @@ read Postgres and are unchanged: they run daily, well inside the hot window.
   ~6 GB a year in the archive bucket.
 - Old windows lose breakdowns, filters and sub-day buckets; the download
   still has every event.
+- A day is sealed in apid's memory, and each download page re-reads its
+  archived day from the start (stopping at the page's end). Both scale with
+  the day's size; a day of millions of events wants per-day parts, a
+  follow-up if one appears.
 - The archive depends on the runtime-log archive bucket. An apid without one
   reports it already (`apid_log_archive_enabled`), and analytics simply stay
   hot.

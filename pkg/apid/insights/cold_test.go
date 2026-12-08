@@ -25,9 +25,12 @@ func TestSeriesReadsArchivedDaySummaries(t *testing.T) {
 		state.FlagConversionEvent{CustomerID: b, Name: "signup", At: hot.Add(time.Hour), Value: 8},
 	)
 	env := f.scope.EnvironmentID
-	if err := f.store.RecordAnalyticsArchiveDay(f.ctx, state.AnalyticsArchivedDay{AccountID: f.scope.AccountID, EnvironmentID: env,
-		Day: archivedDay, ObjectKey: "faas-analytics/x", Events: 2}); err != nil {
-		t.Fatal(err)
+	if ok, err := f.store.ClaimAnalyticsArchiveDay(f.ctx, state.AnalyticsArchivedDay{AccountID: f.scope.AccountID, EnvironmentID: env,
+		Day: archivedDay, ObjectKey: "faas-analytics/x"}, "claim", f.now, f.now); err != nil || !ok {
+		t.Fatalf("claim = %v, %v", ok, err)
+	}
+	if ok, err := f.store.CompleteAnalyticsArchiveDay(f.ctx, env, archivedDay, "claim", 2, 10); err != nil || !ok {
+		t.Fatalf("complete = %v, %v", ok, err)
 	}
 	// One of the archived day's raw rows is still waiting for deletion.
 	if n, err := f.store.DeleteAnalyticsEventsOfDay(f.ctx, env, archivedDay, 1); err != nil || n != 1 {

@@ -221,14 +221,14 @@ func TestArchiveKeepsRawEventsWhenNotArchived(t *testing.T) {
 	if err := f.archiver().Run(f.ctx, f.now, retention()); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, _ := f.store.AnalyticsArchiveDay(f.ctx, f.scope.EnvironmentID, old); ok {
-		t.Fatal("a failed upload recorded the day")
+	if d, _, _ := f.store.AnalyticsArchiveDay(f.ctx, f.scope.EnvironmentID, old); d.Done {
+		t.Fatal("a failed upload marked the day done")
 	}
 	if c, err := f.store.AnalyticsArchiveCandidates(f.ctx, api.AnalyticsHotStart(f.now), []string{string(api.PlanScale)}, 10); err != nil || len(c) != 1 {
 		t.Fatalf("candidates after failure = %+v, %v; want the day again", c, err)
 	}
 	f.objects.failPut = false
-	if err := f.archiver().Run(f.ctx, f.now, retention()); err != nil || len(f.objects.objects) != 1 {
+	if err := f.archiver().Run(f.ctx, f.now.Add(analyticsarchive.ClaimStale+time.Minute), retention()); err != nil || len(f.objects.objects) != 1 {
 		t.Fatalf("retry = %v, %d objects", err, len(f.objects.objects))
 	}
 }

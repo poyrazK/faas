@@ -172,9 +172,9 @@ type Querier interface {
 	// Analytics cold tier (ADR 20261208165344): raw events older than the hot
 	// window move to the archive bucket one (environment, UTC day) at a time.
 	// (account, environment, UTC day) pairs that still have raw events older
-	// than hot_start, for accounts on a plan with a cold tier, oldest first.
-	// Archived days whose rows are not all deleted yet come back too, so the
-	// archiver finishes deleting them.
+	// than hot_start, for accounts on a plan with a cold tier and no pending
+	// deletion, oldest first. Archived days whose rows are not all deleted yet
+	// come back too, so the archiver finishes deleting them.
 	AnalyticsArchiveCandidates(ctx context.Context, db DBTX, arg AnalyticsArchiveCandidatesParams) ([]AnalyticsArchiveCandidatesRow, error)
 	// Customers with at least min_count matching events since since_at, in
 	// customer order, at most max_rows (ADR 20261119102741 §3).
@@ -571,6 +571,10 @@ type Querier interface {
 	ClaimAPISandboxSuiteRun(ctx context.Context, db DBTX, arg ClaimAPISandboxSuiteRunParams) (ApiSandboxSuiteRun, error)
 	// meterd leases due notifications; a lapsed lease makes a row due again.
 	ClaimAgentApprovalNotifications(ctx context.Context, db DBTX, arg ClaimAgentApprovalNotificationsParams) ([]ClaimAgentApprovalNotificationsRow, error)
+	// Claims a day for one archiver: a new claim, or a claim older than
+	// stale_before that its holder abandoned. A done day or a live claim is not
+	// taken.
+	ClaimAnalyticsArchiveDay(ctx context.Context, db DBTX, arg ClaimAnalyticsArchiveDayParams) (int64, error)
 	// Leases due destinations to one meterd for lease_seconds.
 	ClaimAnalyticsExportDestinations(ctx context.Context, db DBTX, arg ClaimAnalyticsExportDestinationsParams) ([]ClaimAnalyticsExportDestinationsRow, error)
 	// Lock order matches ApplyProjectPlan (resource namespace, then its apps).
@@ -903,6 +907,8 @@ type Querier interface {
 	CompensateCloneCheckpointObjectFence(ctx context.Context, db DBTX, arg CompensateCloneCheckpointObjectFenceParams) (int64, error)
 	CompensateCloneCheckpointPostgresFence(ctx context.Context, db DBTX, arg CompensateCloneCheckpointPostgresFenceParams) (int64, error)
 	CompleteAPISandboxPartnerStep(ctx context.Context, db DBTX, arg CompleteAPISandboxPartnerStepParams) (bool, error)
+	// Marks a claimed day done, if the claim is still the caller's.
+	CompleteAnalyticsArchiveDay(ctx context.Context, db DBTX, arg CompleteAnalyticsArchiveDayParams) (int64, error)
 	CompleteAutomaticRouteCheck(ctx context.Context, db DBTX, arg CompleteAutomaticRouteCheckParams) (int64, error)
 	CompleteCloneCheckpointUnusedObjectReservation(ctx context.Context, db DBTX, arg CompleteCloneCheckpointUnusedObjectReservationParams) (int64, error)
 	CompleteCloneTerminalCompensation(ctx context.Context, db DBTX, arg CompleteCloneTerminalCompensationParams) (int64, error)
@@ -2350,7 +2356,7 @@ type Querier interface {
 	// for now; future multi-replica deployment needs SELECT ... FOR
 	// UPDATE SKIP LOCKED).
 	ExpireUploadSession(ctx context.Context, db DBTX, id string) error
-	// Archived days before cutoff_day of accounts on plan.
+	// Archived or claimed days before cutoff_day of accounts on plan.
 	ExpiredAnalyticsArchiveDaysForPlan(ctx context.Context, db DBTX, arg ExpiredAnalyticsArchiveDaysForPlanParams) ([]AnalyticsArchiveDay, error)
 	// ADR-20261101093812: pull leases that lapsed, with what their attempt budget
 	// comes from. A lease on the message's last attempt dead-letters when it
@@ -3349,7 +3355,6 @@ type Querier interface {
 	InsertAlertRollback(ctx context.Context, db DBTX, arg InsertAlertRollbackParams) error
 	// Only channels owned by the rule's account are bound.
 	InsertAlertRuleChannels(ctx context.Context, db DBTX, arg InsertAlertRuleChannelsParams) error
-	InsertAnalyticsArchiveDay(ctx context.Context, db DBTX, arg InsertAnalyticsArchiveDayParams) error
 	// Members must be platform tenants of the cohort's account.
 	InsertAnalyticsCohortMembers(ctx context.Context, db DBTX, arg InsertAnalyticsCohortMembersParams) error
 	// InsertAnalyticsEvents with the events' source. The arrays are parallel; an
@@ -4401,7 +4406,7 @@ type Querier interface {
 	// the handler so the handler can pass an empty string for "no
 	// subject filter" without a NULL literal.
 	ListAllEventsPaged(ctx context.Context, db DBTX, arg ListAllEventsPagedParams) ([]ListAllEventsPagedRow, error)
-	// An environment's archived days in [from_day, until_day), oldest first.
+	// An environment's done archived days in [from_day, until_day), oldest first.
 	ListAnalyticsArchiveDays(ctx context.Context, db DBTX, arg ListAnalyticsArchiveDaysParams) ([]AnalyticsArchiveDay, error)
 	ListAnalyticsCohorts(ctx context.Context, db DBTX, environmentID pgtype.UUID) ([]AnalyticsCohort, error)
 	ListAnalyticsExportDestinations(ctx context.Context, db DBTX, environmentID pgtype.UUID) ([]ListAnalyticsExportDestinationsRow, error)
@@ -6845,8 +6850,8 @@ type Querier interface {
 	OrgQueueUsage(ctx context.Context, db DBTX, orgID pgtype.UUID) (OrgQueueUsageRow, error)
 	// Organization security policy (ADR 20261114170352).
 	OrgSecurityPolicy(ctx context.Context, db DBTX, orgID pgtype.UUID) (OrgSecurityPolicy, error)
-	// Archived days of environments that no longer exist or of accounts on a
-	// plan without a cold tier.
+	// Archived or claimed days of environments that no longer exist or of
+	// accounts on a plan without a cold tier.
 	OrphanAnalyticsArchiveDays(ctx context.Context, db DBTX, arg OrphanAnalyticsArchiveDaysParams) ([]AnalyticsArchiveDay, error)
 	OwnEnvironmentGitOpsField(ctx context.Context, db DBTX, arg OwnEnvironmentGitOpsFieldParams) (int64, error)
 	OwnsPrivateNetworkService(ctx context.Context, db DBTX, arg OwnsPrivateNetworkServiceParams) (bool, error)

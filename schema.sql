@@ -37304,7 +37304,10 @@ CREATE TABLE public.analytics_archive_days (
     events bigint NOT NULL,
     bytes bigint NOT NULL,
     archived_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT analytics_archive_days_chk CHECK (((events >= 0) AND (bytes >= 0) AND (object_key ~~ 'faas-analytics/%'::text)))
+    state text DEFAULT 'claimed'::text NOT NULL,
+    claim_id uuid NOT NULL,
+    claimed_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT analytics_archive_days_chk CHECK (((state = ANY (ARRAY['claimed'::text, 'done'::text])) AND (events >= 0) AND (bytes >= 0) AND (object_key ~~ 'faas-analytics/%'::text)))
 );
 
 

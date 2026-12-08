@@ -856,6 +856,9 @@ type AnalyticsArchiveDay struct {
 	Events        int64
 	Bytes         int64
 	ArchivedAt    pgtype.Timestamptz
+	State         string
+	ClaimID       pgtype.UUID
+	ClaimedAt     pgtype.Timestamptz
 }
 
 type AnalyticsCohort struct {

@@ -24,13 +24,16 @@ type AnalyticsArchiveCandidate struct {
 	Day                      time.Time
 }
 
-// AnalyticsArchivedDay is one archived (environment, UTC day) object.
+// AnalyticsArchivedDay is one archived (environment, UTC day) object. Done
+// is false while an archiver holds the day's claim; raw events of a day are
+// deleted only once it is done.
 type AnalyticsArchivedDay struct {
 	AccountID, EnvironmentID string
 	Day                      time.Time
 	ObjectKey                string
 	Events, Bytes            int64
 	ArchivedAt               time.Time
+	Done                     bool
 }
 
 // AnalyticsDailyRow is one event's summary of one archived UTC day.
@@ -47,18 +50,24 @@ type AnalyticsArchiveStore interface {
 	// AnalyticsArchiveDay reads an archived day; ok is false when the day
 	// is not archived.
 	AnalyticsArchiveDay(ctx context.Context, environmentID string, day time.Time) (AnalyticsArchivedDay, bool, error)
-	// RecordAnalyticsArchiveDay summarizes the day's raw events into
-	// analytics_daily and records the archived object, in one transaction.
-	RecordAnalyticsArchiveDay(ctx context.Context, d AnalyticsArchivedDay) error
+	// ClaimAnalyticsArchiveDay claims d's day for claimID at now: a new
+	// claim, or one taken before staleBefore. It reports false when the day
+	// is done or another archiver holds a live claim.
+	ClaimAnalyticsArchiveDay(ctx context.Context, d AnalyticsArchivedDay, claimID string, now, staleBefore time.Time) (bool, error)
+	// CompleteAnalyticsArchiveDay marks a claimed day done and summarizes
+	// its raw events into analytics_daily, in one transaction. It reports
+	// false when the claim is no longer claimID's.
+	CompleteAnalyticsArchiveDay(ctx context.Context, environmentID string, day time.Time, claimID string, events, bytes int64) (bool, error)
 	// DeleteAnalyticsEventsOfDay deletes up to batch raw events of the day.
 	DeleteAnalyticsEventsOfDay(ctx context.Context, environmentID string, day time.Time, batch int) (int64, error)
-	// AnalyticsArchiveDays lists an environment's archived days in
+	// AnalyticsArchiveDays lists an environment's done archived days in
 	// [from, until), oldest first.
 	AnalyticsArchiveDays(ctx context.Context, environmentID string, from, until time.Time) ([]AnalyticsArchivedDay, error)
 	// AnalyticsDailySeries reads one event's day summaries in [from, until).
 	AnalyticsDailySeries(ctx context.Context, environmentID, name string, from, until time.Time) ([]AnalyticsDailyRow, error)
-	// ExpiredAnalyticsArchiveDays lists archived days past their plan's
-	// retention, of plans without a cold tier, or of deleted environments.
+	// ExpiredAnalyticsArchiveDays lists archived or claimed days past their
+	// plan's retention, of plans without a cold tier, or of deleted
+	// environments, each once.
 	ExpiredAnalyticsArchiveDays(ctx context.Context, now time.Time, retentionDays map[string]int, coldPlans []string, limit int) ([]AnalyticsArchivedDay, error)
 	// ForgetAnalyticsArchiveDay deletes an archived day's row and summaries
 	// once its object is gone.
@@ -77,7 +86,8 @@ func pgDay(t time.Time) pgtype.Date {
 
 func analyticsArchivedDay(r sqlc.AnalyticsArchiveDay) AnalyticsArchivedDay {
 	return AnalyticsArchivedDay{AccountID: pgUUIDString(r.AccountID), EnvironmentID: pgUUIDString(r.EnvironmentID),
-		Day: AnalyticsDay(r.Day.Time), ObjectKey: r.ObjectKey, Events: r.Events, Bytes: r.Bytes, ArchivedAt: r.ArchivedAt.Time.UTC()}
+		Day: AnalyticsDay(r.Day.Time), ObjectKey: r.ObjectKey, Events: r.Events, Bytes: r.Bytes, ArchivedAt: r.ArchivedAt.Time.UTC(),
+		Done: r.State == "done"}
 }
 
 func analyticsArchivedDays(rows []sqlc.AnalyticsArchiveDay) []AnalyticsArchivedDay {
@@ -116,24 +126,37 @@ func (s *PgStore) AnalyticsArchiveDay(ctx context.Context, environmentID string,
 	return analyticsArchivedDay(r), true, nil
 }
 
-// RecordAnalyticsArchiveDay implements AnalyticsArchiveStore.
-func (s *PgStore) RecordAnalyticsArchiveDay(ctx context.Context, d AnalyticsArchivedDay) error {
-	day := AnalyticsDay(d.Day)
+// ClaimAnalyticsArchiveDay implements AnalyticsArchiveStore.
+func (s *PgStore) ClaimAnalyticsArchiveDay(ctx context.Context, d AnalyticsArchivedDay, claimID string, now, staleBefore time.Time) (bool, error) {
+	n, err := sqlc.New().ClaimAnalyticsArchiveDay(ctx, s.pool, sqlc.ClaimAnalyticsArchiveDayParams{
+		AccountID: uuidToPgtype(d.AccountID), EnvironmentID: uuidToPgtype(d.EnvironmentID), Day: pgDay(d.Day),
+		ObjectKey: d.ObjectKey, ClaimID: uuidToPgtype(claimID), ClaimedAt: pgTimestamptzUTC(now), StaleBefore: pgTimestamptzUTC(staleBefore)})
+	if err != nil {
+		return false, fmt.Errorf("claim analytics archive day: %w", err)
+	}
+	return n == 1, nil
+}
+
+// CompleteAnalyticsArchiveDay implements AnalyticsArchiveStore.
+func (s *PgStore) CompleteAnalyticsArchiveDay(ctx context.Context, environmentID string, day time.Time, claimID string, events, bytes int64) (bool, error) {
+	day = AnalyticsDay(day)
 	q := sqlc.New()
+	var done bool
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := q.UpsertAnalyticsDailyForDay(ctx, tx, sqlc.UpsertAnalyticsDailyForDayParams{
-			Day: pgDay(day), EnvironmentID: uuidToPgtype(d.EnvironmentID),
-			DayStart: pgTimestamptzUTC(day), DayEnd: pgTimestamptzUTC(day.AddDate(0, 0, 1))}); err != nil {
+		n, err := q.CompleteAnalyticsArchiveDay(ctx, tx, sqlc.CompleteAnalyticsArchiveDayParams{Events: events, Bytes: bytes,
+			EnvironmentID: uuidToPgtype(environmentID), Day: pgDay(day), ClaimID: uuidToPgtype(claimID)})
+		if err != nil || n != 1 {
 			return err
 		}
-		return q.InsertAnalyticsArchiveDay(ctx, tx, sqlc.InsertAnalyticsArchiveDayParams{
-			AccountID: uuidToPgtype(d.AccountID), EnvironmentID: uuidToPgtype(d.EnvironmentID), Day: pgDay(day),
-			ObjectKey: d.ObjectKey, Events: d.Events, Bytes: d.Bytes})
+		done = true
+		return q.UpsertAnalyticsDailyForDay(ctx, tx, sqlc.UpsertAnalyticsDailyForDayParams{
+			Day: pgDay(day), EnvironmentID: uuidToPgtype(environmentID),
+			DayStart: pgTimestamptzUTC(day), DayEnd: pgTimestamptzUTC(day.AddDate(0, 0, 1))})
 	})
 	if err != nil {
-		return fmt.Errorf("record analytics archive day: %w", err)
+		return false, fmt.Errorf("complete analytics archive day: %w", err)
 	}
-	return nil
+	return done, nil
 }
 
 // DeleteAnalyticsEventsOfDay implements AnalyticsArchiveStore.
@@ -196,7 +219,21 @@ func (s *PgStore) ExpiredAnalyticsArchiveDays(ctx context.Context, now time.Time
 		}
 		out = append(out, analyticsArchivedDays(rows)...)
 	}
-	return out, nil
+	return uniqueArchivedDays(out), nil
+}
+
+// uniqueArchivedDays drops a day listed twice (an orphan past retention).
+func uniqueArchivedDays(days []AnalyticsArchivedDay) []AnalyticsArchivedDay {
+	seen := map[string]bool{}
+	out := days[:0]
+	for _, d := range days {
+		k := d.EnvironmentID + "/" + d.Day.Format(time.DateOnly)
+		if !seen[k] {
+			seen[k] = true
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 // ForgetAnalyticsArchiveDay implements AnalyticsArchiveStore.

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"filippo.io/age"
+	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -33,6 +34,20 @@ const contentType = "application/octet-stream"
 
 // listPageKeys is the erasure list page size.
 const listPageKeys = 1000
+
+const (
+	// PassTimeout bounds one archive pass, so it never holds up the rest of
+	// the reconciler and a claim is never held past ClaimStale.
+	PassTimeout = 4 * time.Minute
+	// ClaimStale is when another archiver may take over an abandoned claim.
+	ClaimStale = time.Hour
+	// RetryAfter is how long a day that failed waits before it is tried
+	// again, so failing days never take every slot of a pass.
+	RetryAfter = time.Hour
+	// candidateFactor reads more candidates than a pass archives, so days
+	// waiting out RetryAfter do not starve the rest.
+	candidateFactor = 5
+)
 
 // Objects is the slice of logarchive.S3Client the cold tier needs.
 type Objects interface {
@@ -75,15 +90,20 @@ type Archiver struct {
 	Recipients func() ([]age.Recipient, error)
 	Metrics    *Metrics
 	Log        *slog.Logger
+	// Failed holds when each (environment, day) last failed; the caller
+	// keeps it across passes. Nil retries every day every pass.
+	Failed map[string]time.Time
 }
 
-// Run is one pass: expire, then archive up to
-// api.AnalyticsArchiveDaysPerPass days. A failing day is logged, counted and
-// retried next pass; its raw events stay.
+// Run is one pass, bounded by PassTimeout: expire, then archive up to
+// api.AnalyticsArchiveDaysPerPass days. A failing day or expiry is logged,
+// counted and retried later; a failing day keeps its raw events.
 func (a Archiver) Run(ctx context.Context, now time.Time, retentionDays map[string]int) error {
 	if a.Store == nil || a.Objects == nil || a.Events == nil || a.Recipients == nil {
 		return nil
 	}
+	ctx, cancel := context.WithTimeout(ctx, PassTimeout)
+	defer cancel()
 	cold := ColdPlans(retentionDays)
 	if err := a.expire(ctx, now, retentionDays, cold); err != nil {
 		return err
@@ -91,42 +111,65 @@ func (a Archiver) Run(ctx context.Context, now time.Time, retentionDays map[stri
 	if len(cold) == 0 {
 		return nil
 	}
-	days, err := a.Store.AnalyticsArchiveCandidates(ctx, api.AnalyticsHotStart(now), cold, api.AnalyticsArchiveDaysPerPass)
+	days, err := a.Store.AnalyticsArchiveCandidates(ctx, api.AnalyticsHotStart(now), cold, candidateFactor*api.AnalyticsArchiveDaysPerPass)
 	if err != nil {
 		return err
 	}
+	tried := 0
 	for _, c := range days {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || tried == api.AnalyticsArchiveDaysPerPass {
 			return ctx.Err()
 		}
-		if err := a.archiveDay(ctx, c); err != nil {
+		k := c.EnvironmentID + "/" + c.Day.Format(time.DateOnly)
+		if at, ok := a.Failed[k]; ok && now.Sub(at) < RetryAfter {
+			continue
+		}
+		tried++
+		if err := a.archiveDay(ctx, c, now); err != nil {
+			if a.Failed != nil {
+				a.Failed[k] = now
+			}
 			a.Metrics.archived("err")
 			a.log().WarnContext(ctx, "analytics archive: day failed", "err", err,
 				"environment", c.EnvironmentID, "day", c.Day.Format(time.DateOnly))
+			continue
 		}
+		delete(a.Failed, k)
 	}
 	return nil
 }
 
-// archiveDay writes the day's object and row unless they exist, then
-// deletes a bounded number of the day's raw events.
-func (a Archiver) archiveDay(ctx context.Context, c state.AnalyticsArchiveCandidate) error {
-	_, done, err := a.Store.AnalyticsArchiveDay(ctx, c.EnvironmentID, c.Day)
+// archiveDay claims the day, writes its object and marks it done unless it
+// is done already, then deletes a bounded number of the day's raw events.
+// Raw events are deleted only from a done day, and a day is done only by
+// the archiver whose claim was live, so a sealed object always holds every
+// event of its day.
+func (a Archiver) archiveDay(ctx context.Context, c state.AnalyticsArchiveCandidate, now time.Time) error {
+	d, ok, err := a.Store.AnalyticsArchiveDay(ctx, c.EnvironmentID, c.Day)
 	if err != nil {
 		return err
 	}
-	if !done {
+	if !ok || !d.Done {
+		claim := uuid.NewString()
+		key := Key(c.AccountID, c.EnvironmentID, c.Day)
+		got, err := a.Store.ClaimAnalyticsArchiveDay(ctx, state.AnalyticsArchivedDay{AccountID: c.AccountID,
+			EnvironmentID: c.EnvironmentID, Day: c.Day, ObjectKey: key}, claim, now, now.Add(-ClaimStale))
+		if err != nil || !got {
+			return err // another archiver holds the day
+		}
 		body, events, err := a.seal(ctx, c.EnvironmentID, c.Day)
 		if err != nil {
 			return err
 		}
-		key := Key(c.AccountID, c.EnvironmentID, c.Day)
 		if err := a.Objects.PutObject(ctx, key, contentType, bytes.NewReader(body), int64(len(body))); err != nil {
 			return fmt.Errorf("put %s: %w", key, err)
 		}
-		if err := a.Store.RecordAnalyticsArchiveDay(ctx, state.AnalyticsArchivedDay{AccountID: c.AccountID,
-			EnvironmentID: c.EnvironmentID, Day: c.Day, ObjectKey: key, Events: events, Bytes: int64(len(body))}); err != nil {
+		done, err := a.Store.CompleteAnalyticsArchiveDay(ctx, c.EnvironmentID, c.Day, claim, events, int64(len(body)))
+		if err != nil {
 			return err
+		}
+		if !done {
+			return errors.New("archive claim taken over before completion")
 		}
 		a.Metrics.archived("ok")
 	}
@@ -194,11 +237,17 @@ func (a Archiver) expire(ctx context.Context, now time.Time, retentionDays map[s
 		return err
 	}
 	for _, d := range days {
-		if err := a.Objects.DeleteObject(ctx, d.ObjectKey); err != nil {
-			return fmt.Errorf("delete %s: %w", d.ObjectKey, err)
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
-		if err := a.Store.ForgetAnalyticsArchiveDay(ctx, d.EnvironmentID, d.Day); err != nil {
-			return err
+		err := a.Objects.DeleteObject(ctx, d.ObjectKey)
+		if err == nil {
+			err = a.Store.ForgetAnalyticsArchiveDay(ctx, d.EnvironmentID, d.Day)
+		}
+		if err != nil {
+			// One stuck object must not stop archiving for everyone.
+			a.log().WarnContext(ctx, "analytics archive: expire failed", "err", err, "key", d.ObjectKey)
+			continue
 		}
 		a.Metrics.expired()
 	}

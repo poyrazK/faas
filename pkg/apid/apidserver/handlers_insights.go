@@ -128,9 +128,14 @@ func (s *server) getInsightEvents(w http.ResponseWriter, r *http.Request, acct s
 	ctx, cancel := context.WithTimeout(r.Context(), api.AnalyticsQueryTimeout)
 	defer cancel()
 	q := r.URL.Query()
-	archive, _ := s.store.(insights.Archive)
-	out, err := insights.Series(ctx, sc.store, insights.SeriesQuery{EnvironmentID: sc.env.ID, Event: q.Get("event"), Where: where,
-		Interval: q.Get("interval"), Unit: q.Get("unit"), By: q.Get("by"), Range: rng, Now: now, Archive: archive})
+	sq := insights.SeriesQuery{EnvironmentID: sc.env.ID, Event: q.Get("event"), Where: where,
+		Interval: q.Get("interval"), Unit: q.Get("unit"), By: q.Get("by"), Range: rng}
+	if s.analyticsColdTier() {
+		// Without an archive bucket every day is still raw.
+		sq.Now = now
+		sq.Archive, _ = s.store.(insights.Archive)
+	}
+	out, err := insights.Series(ctx, sc.store, sq)
 	if err != nil {
 		writeInsightsError(w, err)
 		return
@@ -150,7 +155,7 @@ func (s *server) postInsightFunnel(w http.ResponseWriter, r *http.Request, acct 
 	}
 	now := time.Now()
 	rng, err := insights.ResolveRange(req.From, req.Until, now, api.Plan(acct.Plan).AnalyticsRetentionDays(), insightsDefaultDays)
-	if err == nil {
+	if err == nil && s.analyticsColdTier() {
 		err = insights.RequireHot(rng, now, "a funnel")
 	}
 	if err != nil {
@@ -179,7 +184,7 @@ func (s *server) postInsightRetention(w http.ResponseWriter, r *http.Request, ac
 	}
 	now := time.Now()
 	rng, err := insights.ResolveRange(req.From, req.Until, now, api.Plan(acct.Plan).AnalyticsRetentionDays(), 4*insightsDefaultDays)
-	if err == nil {
+	if err == nil && s.analyticsColdTier() {
 		err = insights.RequireHot(rng, now, "a retention query")
 	}
 	if err != nil {

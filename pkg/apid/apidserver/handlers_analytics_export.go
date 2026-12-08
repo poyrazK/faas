@@ -2,10 +2,12 @@ package apidserver
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/analyticsarchive"
 	"github.com/onebox-faas/faas/pkg/flags"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -28,7 +30,12 @@ func (s *server) exportAnalyticsEvents(w http.ResponseWriter, r *http.Request, a
 		api.WriteProblem(w, problem)
 		return
 	}
-	rows, next, err := s.analyticsExportPage(r.Context(), sc.sources, q, cur, now)
+	rows, next, err := s.analyticsExport(sc.sources).Page(r.Context(), q, cur, now)
+	if errors.Is(err, analyticsarchive.ErrUnavailable) {
+		api.WriteProblem(w, api.NewProblem(http.StatusServiceUnavailable, "analytics_archive_unavailable", "Analytics archive unavailable",
+			"this range includes archived days and the archive cannot be read right now; retry, or start from within the last 90 days"))
+		return
+	}
 	if err != nil {
 		api.WriteProblem(w, api.ErrInternal("analytics export unavailable"))
 		return
@@ -49,7 +56,7 @@ func (s *server) exportAnalyticsEvents(w http.ResponseWriter, r *http.Request, a
 
 // analyticsExportQuery reads from, until (RFC 3339, default the last 7
 // days, never before the plan's retention), event and cursor.
-func analyticsExportQuery(r *http.Request, environmentID string, retentionDays int, now time.Time) (state.AnalyticsExportQuery, analyticsExportCursor, *api.Problem) {
+func analyticsExportQuery(r *http.Request, environmentID string, retentionDays int, now time.Time) (state.AnalyticsExportQuery, analyticsarchive.Cursor, *api.Problem) {
 	v := r.URL.Query()
 	q := state.AnalyticsExportQuery{EnvironmentID: environmentID, Name: v.Get("event"), Until: now,
 		From: now.AddDate(0, 0, -analyticsExportDefaultDays), Limit: api.AnalyticsExportPageRows}
@@ -60,7 +67,7 @@ func analyticsExportQuery(r *http.Request, environmentID string, retentionDays i
 		if raw := v.Get(p.key); raw != "" {
 			t, err := time.Parse(time.RFC3339, raw)
 			if err != nil {
-				return q, analyticsExportCursor{}, api.ErrValidation(p.key + " must be an RFC 3339 time such as 2026-12-01T00:00:00Z")
+				return q, analyticsarchive.Cursor{}, api.ErrValidation(p.key + " must be an RFC 3339 time such as 2026-12-01T00:00:00Z")
 			}
 			*p.dst = t.UTC()
 		}
@@ -69,12 +76,12 @@ func analyticsExportQuery(r *http.Request, environmentID string, retentionDays i
 		q.From = earliest
 	}
 	if !q.Until.After(q.From) {
-		return q, analyticsExportCursor{}, api.ErrValidation("until must be after from, within the plan's analytics retention")
+		return q, analyticsarchive.Cursor{}, api.ErrValidation("until must be after from, within the plan's analytics retention")
 	}
 	if q.Name != "" && !flags.ValidEventName(q.Name) {
-		return q, analyticsExportCursor{}, api.ErrValidation("event must be an event name")
+		return q, analyticsarchive.Cursor{}, api.ErrValidation("event must be an event name")
 	}
-	cur, ok := parseAnalyticsExportCursor(v.Get("cursor"))
+	cur, ok := analyticsarchive.ParseCursor(v.Get("cursor"))
 	if !ok {
 		return q, cur, api.ErrValidation("cursor must be the " + api.AnalyticsExportNextCursorHeader + " value of the previous page")
 	}

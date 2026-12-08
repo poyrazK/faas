@@ -44,6 +44,8 @@ type flagExperimentReconciler struct {
 	notifyChecked map[string]time.Time
 	// archiveMetrics counts analytics cold tier work.
 	archiveMetrics *analyticsarchive.Metrics
+	// archiveFailed holds when each archive day last failed.
+	archiveFailed map[string]time.Time
 }
 
 func startFlagExperimentReconciler(ctx context.Context, s *server, log *slog.Logger) {
@@ -140,7 +142,12 @@ func (r *flagExperimentReconciler) sweepAnalytics(ctx context.Context, now time.
 	}
 	// Days past the hot window move to the archive bucket (ADR
 	// 20261208165344); without a bucket they stay until retention.
-	if err := r.server.analyticsArchiver(r.archiveMetrics).Run(ctx, now, retention); err != nil {
+	archiver := r.server.analyticsArchiver(r.archiveMetrics)
+	if r.archiveFailed == nil {
+		r.archiveFailed = map[string]time.Time{}
+	}
+	archiver.Failed = r.archiveFailed
+	if err := archiver.Run(ctx, now, retention); err != nil {
 		r.warn(ctx, "product analytics: archive pass failed", err)
 	}
 }

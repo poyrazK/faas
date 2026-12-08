@@ -9,8 +9,14 @@ import (
 
 // memAnalyticsArchive is MemStore's analytics cold tier (ADR 20261208165344).
 type memAnalyticsArchive struct {
-	days  map[memArchiveDayKey]AnalyticsArchivedDay
-	daily map[memArchiveDayKey]map[string]AnalyticsDailyRow // name -> row
+	days   map[memArchiveDayKey]AnalyticsArchivedDay
+	claims map[memArchiveDayKey]memArchiveClaim
+	daily  map[memArchiveDayKey]map[string]AnalyticsDailyRow // name -> row
+}
+
+type memArchiveClaim struct {
+	id string
+	at time.Time
 }
 
 type memArchiveDayKey struct {
@@ -22,7 +28,7 @@ func (m *MemStore) analyticsArchiveLocked() *memAnalyticsArchive {
 	fe := m.flagEventsLocked()
 	if fe.archive == nil {
 		fe.archive = &memAnalyticsArchive{days: map[memArchiveDayKey]AnalyticsArchivedDay{},
-			daily: map[memArchiveDayKey]map[string]AnalyticsDailyRow{}}
+			claims: map[memArchiveDayKey]memArchiveClaim{}, daily: map[memArchiveDayKey]map[string]AnalyticsDailyRow{}}
 	}
 	return fe.archive
 }
@@ -34,7 +40,7 @@ func (m *MemStore) AnalyticsArchiveCandidates(_ context.Context, hotStart time.T
 	seen := map[memArchiveDayKey]AnalyticsArchiveCandidate{}
 	for _, e := range m.flagEventsLocked().analytics {
 		acct, ok := m.accounts[e.accountID]
-		if !ok || !e.at.Before(hotStart) || !slices.Contains(plans, string(acct.Plan)) {
+		if !ok || acct.DeletionRequestedAt != nil || !e.at.Before(hotStart) || !slices.Contains(plans, string(acct.Plan)) {
 			continue
 		}
 		k := memArchiveDayKey{e.environmentID, AnalyticsDay(e.at)}
@@ -64,21 +70,46 @@ func (m *MemStore) AnalyticsArchiveDay(_ context.Context, environmentID string, 
 	return d, ok, nil
 }
 
-// RecordAnalyticsArchiveDay implements AnalyticsArchiveStore.
-func (m *MemStore) RecordAnalyticsArchiveDay(_ context.Context, d AnalyticsArchivedDay) error {
+// ClaimAnalyticsArchiveDay implements AnalyticsArchiveStore.
+func (m *MemStore) ClaimAnalyticsArchiveDay(_ context.Context, d AnalyticsArchivedDay, claimID string, now, staleBefore time.Time) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	a := m.analyticsArchiveLocked()
 	d.Day = AnalyticsDay(d.Day)
 	k := memArchiveDayKey{d.EnvironmentID, d.Day}
+	if cur, ok := a.days[k]; ok {
+		if cur.Done || !a.claims[k].at.Before(staleBefore) {
+			return false, nil
+		}
+	} else {
+		d.Done, d.Events, d.Bytes = false, 0, 0
+		a.days[k] = d
+	}
+	a.claims[k] = memArchiveClaim{id: claimID, at: now}
+	return true, nil
+}
+
+// CompleteAnalyticsArchiveDay implements AnalyticsArchiveStore.
+func (m *MemStore) CompleteAnalyticsArchiveDay(_ context.Context, environmentID string, day time.Time, claimID string, events, bytes int64) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a := m.analyticsArchiveLocked()
+	day = AnalyticsDay(day)
+	k := memArchiveDayKey{environmentID, day}
+	d, ok := a.days[k]
+	if !ok || d.Done || a.claims[k].id != claimID {
+		return false, nil
+	}
+	d.Done, d.Events, d.Bytes, d.ArchivedAt = true, events, bytes, time.Now().UTC()
+	a.days[k] = d
 	rows := map[string]AnalyticsDailyRow{}
 	customers, subjects := map[string]map[string]bool{}, map[string]map[string]bool{}
 	for _, e := range m.flagEventsLocked().analytics {
-		if e.environmentID != d.EnvironmentID || !AnalyticsDay(e.at).Equal(d.Day) {
+		if e.environmentID != environmentID || !AnalyticsDay(e.at).Equal(day) {
 			continue
 		}
 		r := rows[e.name]
-		r.Day, r.Events, r.Values = d.Day, r.Events+1, r.Values+e.value
+		r.Day, r.Events, r.Values = day, r.Events+1, r.Values+e.value
 		if customers[e.name] == nil {
 			customers[e.name], subjects[e.name] = map[string]bool{}, map[string]bool{}
 		}
@@ -90,13 +121,7 @@ func (m *MemStore) RecordAnalyticsArchiveDay(_ context.Context, d AnalyticsArchi
 		rows[e.name] = r
 	}
 	a.daily[k] = rows
-	if _, ok := a.days[k]; !ok {
-		if d.ArchivedAt.IsZero() {
-			d.ArchivedAt = time.Now().UTC()
-		}
-		a.days[k] = d
-	}
-	return nil
+	return true, nil
 }
 
 // DeleteAnalyticsEventsOfDay implements AnalyticsArchiveStore.
@@ -125,7 +150,7 @@ func (m *MemStore) AnalyticsArchiveDays(_ context.Context, environmentID string,
 	from, until = AnalyticsDay(from), AnalyticsDay(until)
 	out := []AnalyticsArchivedDay{}
 	for k, d := range m.analyticsArchiveLocked().days {
-		if k.environmentID == environmentID && !k.day.Before(from) && k.day.Before(until) {
+		if d.Done && k.environmentID == environmentID && !k.day.Before(from) && k.day.Before(until) {
 			out = append(out, d)
 		}
 	}
@@ -179,6 +204,7 @@ func (m *MemStore) ForgetAnalyticsArchiveDay(_ context.Context, environmentID st
 	a := m.analyticsArchiveLocked()
 	k := memArchiveDayKey{environmentID, AnalyticsDay(day)}
 	delete(a.days, k)
+	delete(a.claims, k)
 	delete(a.daily, k)
 	return nil
 }

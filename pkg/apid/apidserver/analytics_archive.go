@@ -52,10 +52,20 @@ func (s *server) analyticsArchiver(metrics *analyticsarchive.Metrics) analyticsa
 	return a
 }
 
-// analyticsArchiveReader opens archived days for the download.
-func (s *server) analyticsArchiveReader() analyticsarchive.Reader {
-	return analyticsarchive.Reader{Objects: s.analyticsArchive, Identities: analyticsArchiveIdentities}
+// analyticsExport reads download pages: archived days through this apid's
+// archive bucket, newer ones from sources.
+func (s *server) analyticsExport(sources state.AnalyticsSourceStore) analyticsarchive.Export {
+	x := analyticsarchive.Export{Events: sources,
+		Reader: analyticsarchive.Reader{Objects: s.analyticsArchive, Identities: analyticsArchiveIdentities}}
+	if store, ok := s.store.(state.AnalyticsArchiveStore); ok {
+		x.Archive = store
+	}
+	return x
 }
+
+// analyticsColdTier reports whether this apid has an archive bucket, so
+// ranges before the hot window may be archived (ADR 20261208165344).
+func (s *server) analyticsColdTier() bool { return s.analyticsArchive != nil }
 
 // analyticsRetentionByPlan is each plan's analytics retention in days.
 func analyticsRetentionByPlan() map[string]int {
