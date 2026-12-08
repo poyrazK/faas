@@ -4011,6 +4011,14 @@ from .object_deletion import ObjectDeletion
 from .object_deletion_last_error_code import ObjectDeletionLastErrorCode
 from .object_deletion_request import ObjectDeletionRequest
 from .object_deletion_state import ObjectDeletionState
+from .object_derive_purge_request import ObjectDerivePurgeRequest
+from .object_derive_purge_result import ObjectDerivePurgeResult
+from .object_derive_rule import ObjectDeriveRule
+from .object_derive_rule_managed_by import ObjectDeriveRuleManagedBy
+from .object_derive_rule_values import ObjectDeriveRuleValues
+from .object_derive_rules import ObjectDeriveRules
+from .object_derive_rules_request import ObjectDeriveRulesRequest
+from .object_derive_rules_request_managed_by import ObjectDeriveRulesRequestManagedBy
 from .object_download_resume_range import ObjectDownloadResumeRange
 from .object_encryption import ObjectEncryption
 from .object_encryption_algorithm import ObjectEncryptionAlgorithm
@@ -12185,6 +12193,14 @@ __all__ = (
     "ObjectDeletionLastErrorCode",
     "ObjectDeletionRequest",
     "ObjectDeletionState",
+    "ObjectDerivePurgeRequest",
+    "ObjectDerivePurgeResult",
+    "ObjectDeriveRule",
+    "ObjectDeriveRuleManagedBy",
+    "ObjectDeriveRules",
+    "ObjectDeriveRulesRequest",
+    "ObjectDeriveRulesRequestManagedBy",
+    "ObjectDeriveRuleValues",
     "ObjectDownloadResumeRange",
     "ObjectEncryption",
     "ObjectEncryptionAlgorithm",
