@@ -30,11 +30,11 @@ type ConnRecord struct {
 	ProxyStatus int
 	// Brokered marks a connection the proxy terminated to swap credentials
 	// (ADR-20261208174206 §3); Swaps is how many placeholders it swapped.
-	Brokered    bool
-	Swaps       int64
-	BytesUp     int64 // VM to destination
-	BytesDown   int64 // destination to VM
-	Outcome     string
+	Brokered  bool
+	Swaps     int64
+	BytesUp   int64 // VM to destination
+	BytesDown int64 // destination to VM
+	Outcome   string
 }
 
 // logConn writes rec as one JSON line.
