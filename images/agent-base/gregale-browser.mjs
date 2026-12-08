@@ -397,15 +397,19 @@ export const FULL_PAGE_QUALITIES = [70, 55, 40];
 
 // fullPageParams are Page.captureScreenshot's for the whole of a page whose
 // content is size CSS pixels, at quality, one image pixel per CSS pixel as
-// screenshotParams; clipped says whether a side was cut to max.
+// screenshotParams; clipped says whether a side was cut. Chromium renders
+// the clip at device pixels before scaling it down, so a side is at most
+// max device pixels: max / dpr CSS pixels on a high-DPR device.
 export function fullPageParams(size, dpr, quality, max = FULL_PAGE_MAX_PX) {
-  const side = (v) => Math.max(1, Math.min(Math.ceil(Number(v) || 0), max));
+  const scale = dpr > 1 ? dpr : 1;
+  const cap = Math.max(1, Math.floor(max / scale));
+  const side = (v) => Math.max(1, Math.min(Math.ceil(Number(v) || 0), cap));
   const width = side(size && size.width);
   const height = side(size && size.height);
   return {
     params: { format: 'jpeg', quality, captureBeyondViewport: true,
-      clip: { x: 0, y: 0, width, height, scale: dpr > 1 ? 1 / dpr : 1 } },
-    clipped: !!size && (size.width > max || size.height > max),
+      clip: { x: 0, y: 0, width, height, scale: 1 / scale } },
+    clipped: !!size && (size.width > cap || size.height > cap),
   };
 }
 
@@ -4845,6 +4849,20 @@ export const PDF_FORMATS = {
 const PDF_LENGTH = /^(\d{1,4}(\.\d{1,4})?|\.\d{1,4})(px|in|cm|mm)?$/;
 const PDF_PAGE_RANGES = /^\s*\d{1,5}\s*(-\s*\d{0,5}\s*)?(,\s*\d{1,5}\s*(-\s*\d{0,5}\s*)?)*$/;
 
+// pdfPageRanges says whether s is page_ranges Chromium prints, as
+// api.ValidateSandboxBrowserPDF: the syntax, pages from 1, and no range
+// that ends before it starts.
+export function pdfPageRanges(s) {
+  if (typeof s !== 'string' || s.length > 200 || !PDF_PAGE_RANGES.test(s)) {
+    return false;
+  }
+  return s.split(',').every((part) => {
+    const [from, to] = part.split('-').map((v) => v.trim());
+    const first = Number(from);
+    return first >= 1 && (to === undefined || to === '' || Number(to) >= first);
+  });
+}
+
 // pdfInches is a CSS length as Page.printToPDF takes it, in inches; a bare
 // number is pixels, as Playwright reads it.
 export function pdfInches(v) {
@@ -4955,7 +4973,7 @@ export function pdfParams(o) {
     params.scale = o.scale;
   }
   if (o.page_ranges !== undefined) {
-    if (typeof o.page_ranges !== 'string' || o.page_ranges.length > 200 || !PDF_PAGE_RANGES.test(o.page_ranges)) {
+    if (!pdfPageRanges(o.page_ranges)) {
       throw new Error('gregale-browser act pdf: page_ranges is page numbers and ranges such as 1-5, 8, 11-13');
     }
     params.pageRanges = o.page_ranges.replace(/\s+/g, '');

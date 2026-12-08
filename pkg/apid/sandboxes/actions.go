@@ -202,6 +202,10 @@ func actionsFullProblem(plan api.Plan, planLimit int, err error) *api.Problem {
 		// ADR-20261206083500 amendment 1: capture reads have their own cap.
 		return api.ErrAgentLimit(plan, "SandboxBrowserCaptureReadsMax", planLimit, planLimit+1)
 	}
+	if full != nil && full.PDFs {
+		// ADR-20261208072512 §3: pdf actions have their own cap.
+		return api.ErrAgentLimit(plan, "SandboxBrowserPDFsPerSessionMax", full.Limit, full.Limit+1)
+	}
 	if full == nil || full.Limit >= planLimit {
 		return api.ErrAgentLimit(plan, "SandboxBrowserActionsMax", planLimit, planLimit+1)
 	}

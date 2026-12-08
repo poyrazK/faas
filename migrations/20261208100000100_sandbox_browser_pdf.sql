@@ -40,6 +40,8 @@ $actions$;
 -- +goose StatementEnd
 
 -- +goose Down
+-- Rolling back forgets the keys of kept PDFs, so agentd's sweep can no
+-- longer find them: delete the artifact store's sandbox-pdfs/ prefix too.
 SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin
 DELETE FROM sandbox_actions WHERE kind = 'pdf';

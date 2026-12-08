@@ -12777,9 +12777,13 @@ var (
 	SandboxBrowserPDFMaxBytes         = 25 << 20
 	SandboxBrowserPDFTemplateMaxChars = 16_384
 	SandboxBrowserPDFRetentionSec     = 86_400
+	// ADR-20261208072512 §3: a session runs at most
+	// SandboxBrowserPDFsPerSessionMax pdf actions, so it keeps at most that
+	// many PDFs (each up to SandboxBrowserPDFMaxBytes) at a time.
+	SandboxBrowserPDFsPerSessionMax = 20
 	// ADR-20261208072512 §1: a full-page screenshot's sides are at most
-	// SandboxScreenshotFullPageMaxPx CSS pixels (Chromium's largest
-	// capture); a larger page is clipped.
+	// SandboxScreenshotFullPageMaxPx device pixels (Chromium's largest
+	// capture; CSS pixels times the device scale); a larger page is clipped.
 	SandboxScreenshotFullPageMaxPx = 16_384
 	// ADR-20261128180713 §3: GET …/actions/{seq}?wait= long-polls at most
 	// SandboxActionWaitMaxSec; GET …/actions lists SandboxActionListDefault

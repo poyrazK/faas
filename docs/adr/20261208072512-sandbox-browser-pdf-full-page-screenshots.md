@@ -30,9 +30,11 @@ the guest reads the page's content size (`Page.getLayoutMetrics`) and
 captures it beyond the viewport, at one image pixel per CSS pixel as
 today's screenshots are (§5 of ADR-20261117065818, ADR-20261205144118).
 
-- Each side is at most `SandboxScreenshotFullPageMaxPx` (16,384 CSS px,
-  Chromium's largest capture). A larger page is captured from its top-left
-  corner and the result says `screenshot_clipped: true`.
+- Each side is at most `SandboxScreenshotFullPageMaxPx` (16,384) device
+  pixels, Chromium's largest capture: Chromium renders the page at the
+  session's device scale before scaling the image down, so on a DPR 3
+  phone preset a side is at most 5,461 CSS px. A larger page is captured
+  from its top-left corner and the result says `screenshot_clipped: true`.
 - The image is a JPEG within the same `SandboxScreenshotMaxBytes` as any
   screenshot. A full page that is over it at quality 70 is captured again
   at lower quality (55, then 40). One still over it is not kept, as any
@@ -96,6 +98,11 @@ deletes screenshots. A session's workspace file is the session's to keep;
 the kept copy is how an action's result can be handed on when the
 workspace is gone (or, for `gregale_browser`'s sessions, never reachable).
 
+A session runs at most `SandboxBrowserPDFsPerSessionMax` (20) `pdf`
+actions, so it keeps at most 20 PDFs (500 MiB) at a time; one more is
+refused as an agent limit (`code: agent_limit`, the API's 403 problem, or
+the agent tool's text), before anything is printed.
+
 A copy that could not be kept (the artifact store failing) does not fail
 the action: the file is in `/workspace` and the result has no `pdf_url`.
 
@@ -124,7 +131,7 @@ the action: the file is in `/workspace` and the result has no `pdf_url`.
   which.
 - A PDF can take seconds to print; it runs within the action's timeout.
 - The artifact store holds PDFs for a day after their session, at most
-  25 MiB each and one per `pdf` action, within the session's action cap.
+  25 MiB each and `SandboxBrowserPDFsPerSessionMax` (20) per session.
 - One migration pair: the kind CHECK v8 with `pdf`, the `pdf_key` and
   `pdf_bytes` columns with their CHECKs, and the sweep's index.
 

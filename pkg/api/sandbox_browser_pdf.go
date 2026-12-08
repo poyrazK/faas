@@ -65,6 +65,27 @@ var pdfPageRanges = regexp.MustCompile(`^\s*\d{1,5}\s*(-\s*\d{0,5}\s*)?(,\s*\d{1
 // pdfPageRangesMaxChars bounds page_ranges.
 const pdfPageRangesMaxChars = 200
 
+// validPDFPageRanges is page_ranges Chromium prints: the syntax, pages
+// from 1, and no range that ends before it starts.
+func validPDFPageRanges(s string) bool {
+	if len(s) > pdfPageRangesMaxChars || !pdfPageRanges.MatchString(s) {
+		return false
+	}
+	for _, part := range strings.Split(s, ",") {
+		from, to, ranged := strings.Cut(part, "-")
+		first, _ := strconv.Atoi(strings.TrimSpace(from))
+		if first < 1 {
+			return false
+		}
+		if to = strings.TrimSpace(to); ranged && to != "" {
+			if last, _ := strconv.Atoi(to); last < first {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // SandboxBrowserPDFLengthInches is a valid PDF length in inches, as
 // Chromium's Page.printToPDF takes paper sizes and margins.
 func SandboxBrowserPDFLengthInches(v string) float64 {
@@ -117,8 +138,8 @@ func ValidateSandboxBrowserPDF(kind string, p *SandboxBrowserPDF) string {
 		return "pdf.width and pdf.height must be more than 0"
 	case p.Scale != 0 && (p.Scale < 0.1 || p.Scale > 2):
 		return "pdf.scale must be 0.1 to 2"
-	case p.PageRanges != "" && (len(p.PageRanges) > pdfPageRangesMaxChars || !pdfPageRanges.MatchString(p.PageRanges)):
-		return "pdf.page_ranges is page numbers and ranges such as 1-5, 8, 11-13"
+	case p.PageRanges != "" && !validPDFPageRanges(p.PageRanges):
+		return "pdf.page_ranges is page numbers from 1 and ranges such as 1-5, 8, 11-13"
 	case utf8.RuneCountInString(p.HeaderTemplate) > SandboxBrowserPDFTemplateMaxChars ||
 		utf8.RuneCountInString(p.FooterTemplate) > SandboxBrowserPDFTemplateMaxChars:
 		return "pdf.header_template and pdf.footer_template are at most " + strconv.Itoa(SandboxBrowserPDFTemplateMaxChars) + " characters each"

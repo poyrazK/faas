@@ -57,6 +57,9 @@ func cmdSandboxBrowserPDF(args []string) int {
 		PrintUsage(os.Stderr, sandboxBrowserPDFUsage, "sandbox-browser")
 		return 1
 	}
+	if refuseJSONWithStdoutFile(*output) {
+		return 1
+	}
 	if err := pdfFlagValues(&p, *scale, *margin); err != nil {
 		printCommandValidation(os.Stderr, "%v\n", err)
 		return 1
@@ -151,6 +154,9 @@ func cmdSandboxBrowserScreenshot(args []string) int {
 		PrintUsage(os.Stderr, sandboxBrowserScreenshotUsage, "sandbox-browser")
 		return 1
 	}
+	if refuseJSONWithStdoutFile(*output) {
+		return 1
+	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
@@ -193,6 +199,16 @@ func cmdSandboxBrowserScreenshot(args []string) int {
 		_, _ = fmt.Fprintf(os.Stderr, "The page is larger than %d px on a side; the image is its top-left part.\n", api.SandboxScreenshotFullPageMaxPx)
 	}
 	return 0
+}
+
+// refuseJSONWithStdoutFile refuses --json with --output -: the file and
+// the JSON summary would share stdout.
+func refuseJSONWithStdoutFile(output string) bool {
+	if jsonOutput && output == "-" {
+		printCommandValidation(os.Stderr, "--output - writes the file to stdout, which --json also writes to; give --output a file name\n")
+		return true
+	}
+	return false
 }
 
 // sandboxActionEnd records an action and waits for it to end with exit 0.

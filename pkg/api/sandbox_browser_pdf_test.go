@@ -32,6 +32,8 @@ func TestValidateSandboxBrowserPDF(t *testing.T) {
 		{"a bad format", SandboxBrowserActionPDF, &SandboxBrowserPDF{Format: "a4"}, "pdf.format"},
 		{"a small scale", SandboxBrowserActionPDF, &SandboxBrowserPDF{Scale: 0.05}, "0.1 to 2"},
 		{"bad ranges", SandboxBrowserActionPDF, &SandboxBrowserPDF{PageRanges: "1-3; 5"}, "page_ranges"},
+		{"page 0", SandboxBrowserActionPDF, &SandboxBrowserPDF{PageRanges: "0-2"}, "page_ranges"},
+		{"a reversed range", SandboxBrowserActionPDF, &SandboxBrowserPDF{PageRanges: "1, 5-3"}, "page_ranges"},
 		{"a bad margin", SandboxBrowserActionPDF, &SandboxBrowserPDF{Margin: &SandboxBrowserPDFMargin{Left: "-1cm"}}, "pdf.margin"},
 		{"a long template", SandboxBrowserActionPDF, &SandboxBrowserPDF{FooterTemplate: long}, "at most"},
 		{"outside the workspace", SandboxBrowserActionPDF, &SandboxBrowserPDF{Path: "/etc/a.pdf"}, "under /workspace"},

@@ -5,6 +5,8 @@ package agents_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -91,5 +93,31 @@ func TestSandboxPDFActionKeepsItsPDF(t *testing.T) {
 	}
 	if due, err := s.ExpiredSandboxPDFs(ctx, time.Hour, 10); err != nil || len(due) != 0 {
 		t.Fatalf("a cleared PDF is due again: %+v, %v", due, err)
+	}
+}
+
+// adr: 20261208072512 §3 — a session runs at most
+// SandboxBrowserPDFsPerSessionMax pdf actions; other actions still run.
+func TestSandboxPDFActionsHaveTheirOwnCap(t *testing.T) {
+	_, s := agentdFixture(t)
+	ctx := context.Background()
+	sb := admitSandbox(t, s, agents.SandboxAdmission{Browser: true, NetworkMode: "web"})
+	limit := api.SandboxBrowserPDFsPerSessionMax
+	for i := range limit {
+		if _, _, err := s.CreateSandboxAPIAction(ctx, account, sb.ID, "pdf", agents.SandboxActionArgs{}, fmt.Sprintf("pdf-%d", i), 100); err != nil {
+			t.Fatalf("pdf %d: %v", i, err)
+		}
+	}
+	_, _, err := s.CreateSandboxAPIAction(ctx, account, sb.ID, "pdf", agents.SandboxActionArgs{}, "pdf-over", 100)
+	var full *agents.SandboxActionsFullError
+	if !errors.As(err, &full) || !full.PDFs || full.Limit != limit {
+		t.Fatalf("pdf past the cap = %v", err)
+	}
+	if _, _, err := s.CreateSandboxAPIAction(ctx, account, sb.ID, "snapshot", agents.SandboxActionArgs{}, "snap", 100); err != nil {
+		t.Fatalf("a snapshot after the PDFs: %v", err)
+	}
+	th, err := s.BrowserSessionThread(ctx, account, sb.ID)
+	if err != nil || th.PDFs != limit {
+		t.Fatalf("thread = %+v, %v", th, err)
 	}
 }

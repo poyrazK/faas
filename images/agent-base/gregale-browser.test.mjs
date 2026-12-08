@@ -1351,7 +1351,24 @@ test('a full-page screenshot captures the content size, one pixel per CSS pixel,
   assert.equal(tall.params.clip.height, capture.FULL_PAGE_MAX_PX);
   assert.equal(tall.params.clip.scale, 1);
   assert.equal(tall.clipped, true);
+  // Chromium renders at device pixels: at dpr 3 a side is at most a third
+  // of the cap in CSS pixels.
+  const phone = capture.fullPageParams({ width: 390, height: 10_000 }, 3, 70);
+  assert.equal(phone.params.clip.height, Math.floor(capture.FULL_PAGE_MAX_PX / 3));
+  assert.equal(phone.params.clip.width, 390);
+  assert.equal(phone.clipped, true);
+  assert.equal(capture.fullPageParams({ width: 390, height: 5000 }, 3, 70).clipped, false);
   assert.deepEqual(capture.FULL_PAGE_QUALITIES, [70, 55, 40]);
+});
+
+// ADR-20261208072512 §2: page ranges Chromium refuses are refused first.
+test('pdf page ranges start at page 1 and never run backwards', () => {
+  for (const ok of ['1', '1-3, 5', '7-', ' 2 - 4 ,9']) {
+    assert.equal(capture.pdfPageRanges(ok), true, ok);
+  }
+  for (const bad of ['0', '0-2', '5-3', '1,4-2', '1;2', '', 3]) {
+    assert.equal(capture.pdfPageRanges(bad), false, String(bad));
+  }
 });
 
 // ADR-20261208072512 §2: act pdf.

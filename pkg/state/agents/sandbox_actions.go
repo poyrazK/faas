@@ -233,6 +233,9 @@ type SandboxActionsFullError struct {
 	// CaptureReads: the session ran its capture reads, which count apart
 	// from its actions (ADR-20261206083500 amendment 1).
 	CaptureReads bool
+	// PDFs: the session ran its SandboxBrowserPDFsPerSessionMax pdf
+	// actions (ADR-20261208072512 §3).
+	PDFs bool
 }
 
 func (e *SandboxActionsFullError) Error() string { return ErrSandboxActionsFull.Error() }
@@ -270,7 +273,8 @@ func (s *Store) CreateSandboxAPIAction(ctx context.Context, accountID, sessionID
 		return SandboxAction{}, false, fmt.Errorf("encode sandbox action: %w", err)
 	}
 	params := sqlc.InsertSandboxAPIActionParams{Kind: kind, Args: raw, IdempotencyKey: idempotencyKey, SessionID: sessionID,
-		AccountID: accountID, MaxActions: int32(maxActions), CaptureKinds: api.SandboxBrowserCaptureKinds}
+		AccountID: accountID, MaxActions: int32(maxActions), CaptureKinds: api.SandboxBrowserCaptureKinds,
+		MaxPdfs: int32(api.SandboxBrowserPDFsPerSessionMax)}
 	row, err := s.q.InsertSandboxAPIAction(ctx, s.pool, params)
 	// Two actions posted at once read the same max(seq); the one that loses
 	// the (session_id, seq) race takes the next seq. An Idempotency-Key
@@ -335,6 +339,8 @@ func (s *Store) apiActionRefusal(ctx context.Context, accountID, sessionID, kind
 		}
 	} else if limit := api.SessionActionsCap(maxActions, th.MaxActions); err == nil && th.Actions >= limit && live {
 		return &SandboxActionsFullError{Limit: limit}
+	} else if err == nil && kind == api.SandboxBrowserActionPDF && th.PDFs >= api.SandboxBrowserPDFsPerSessionMax && live {
+		return &SandboxActionsFullError{Limit: api.SandboxBrowserPDFsPerSessionMax, PDFs: true}
 	}
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return err
@@ -632,6 +638,8 @@ type SandboxThread struct {
 	// CaptureReads counts (ADR-20261206083500 amendment 1).
 	Actions      int
 	CaptureReads int
+	// PDFs counts the session's pdf actions (ADR-20261208072512 §3).
+	PDFs int
 	// Record: the session records its browser (ADR-20261201081510 §2).
 	Record bool
 	// Desktop: the session is a gregale_desktop session, not a browser
@@ -710,7 +718,7 @@ func (s *Store) BrowserSessionThread(ctx context.Context, accountID, id string) 
 		return SandboxThread{}, fmt.Errorf("read browser session: %w", err)
 	}
 	return SandboxThread{State: row.State, EndpointID: row.EndpointID, ThreadID: row.ThreadID, Actions: int(row.Actions),
-		CaptureReads: int(row.CaptureReads), Record: row.Record, Desktop: row.Desktop, MaxActions: int(row.MaxActions),
+		CaptureReads: int(row.CaptureReads), PDFs: int(row.Pdfs), Record: row.Record, Desktop: row.Desktop, MaxActions: int(row.MaxActions),
 		DesktopResolution: row.DesktopResolution, LastShot: row.LastShot, LastShotScaleFrom: row.LastShotScaleFrom,
 		KeptShotSeq: int(row.KeptShotSeq), KeptShotScaleFrom: row.KeptShotScaleFrom,
 		LastShotSeq: int(row.LastShotSeq), Browser: row.Browser, Exec: api.IsSandboxExecActionKind(row.FirstKind)}, nil

@@ -245,6 +245,11 @@ func browserArgs(raw json.RawMessage) (browserArguments, agentstore.SandboxActio
 	if args.Dialog != nil && (args.Action == "open" || args.Action == "close") {
 		return args, act, "dialog goes with a page action; open's dialogs sets how the session answers"
 	}
+	if args.PDF != nil && args.PDF.Path != "" {
+		// The session's files are out of reach of this tool: the PDF is
+		// served at pdf_url, never at a path the agent picks.
+		return args, act, "pdf takes no path; the result's pdf_url serves the PDF"
+	}
 	capture := api.SandboxBrowserCapture{Limit: args.Limit, After: args.After, URLContains: args.URLContains, ErrorsOnly: args.ErrorsOnly,
 		Level: args.Level, Entry: args.Entry}
 	if api.IsSandboxBrowserCaptureKind(args.Action) {
@@ -364,6 +369,10 @@ func (h *Handler) startBrowser(ctx context.Context, grant CallbackToken, inv rap
 	} else if limit := api.SandboxSessionActionsMax(caller.Account.Plan, th.MaxActions); th.Actions >= limit {
 		return h.answerTool(ctx, grant, inv, fmt.Sprintf("%s: the session ran its %d actions (max_actions or SandboxBrowserActionsMax); open a new one",
 			toolBrowser, limit))
+	} else if args.Action == api.SandboxBrowserActionPDF && th.PDFs >= api.SandboxBrowserPDFsPerSessionMax {
+		// ADR-20261208072512 §3: pdf actions have their own cap.
+		return h.answerTool(ctx, grant, inv, fmt.Sprintf("%s: the session printed its %d PDFs (SandboxBrowserPDFsPerSessionMax); open a new one",
+			toolBrowser, api.SandboxBrowserPDFsPerSessionMax))
 	}
 	if _, _, err := h.BrowserSessions.CreateSandboxAction(ctx, caller.Account.ID, args.SessionID, args.Action, act, call); err != nil {
 		return h.problem(caller.Account, "record browser action", err)
