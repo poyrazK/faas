@@ -13247,7 +13247,11 @@ type ForwardTCPRequestInit struct {
 	Port     uint32                 `protobuf:"varint,2,opt,name=port,proto3" json:"port,omitempty"`
 	// Optional per-direction byte cap. Zero means the transport default
 	// selected by the receiving vmmd.
-	MaxBytes      int64 `protobuf:"varint,3,opt,name=max_bytes,json=maxBytes,proto3" json:"max_bytes,omitempty"`
+	MaxBytes int64 `protobuf:"varint,3,opt,name=max_bytes,json=maxBytes,proto3" json:"max_bytes,omitempty"`
+	// wake_id names the instance's incarnation. forwardd
+	// (connection-survival ADR §1) serves the stream only from the bridge
+	// its registry records for this instance and wake; vmmd ignores it.
+	WakeId        string `protobuf:"bytes,4,opt,name=wake_id,json=wakeId,proto3" json:"wake_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -13301,6 +13305,13 @@ func (x *ForwardTCPRequestInit) GetMaxBytes() int64 {
 		return x.MaxBytes
 	}
 	return 0
+}
+
+func (x *ForwardTCPRequestInit) GetWakeId() string {
+	if x != nil {
+		return x.WakeId
+	}
+	return ""
 }
 
 // ForwardTCPRequest carries protocol-neutral bytes. The init frame MUST be
@@ -21473,11 +21484,15 @@ func (x *PromoteAdmittedRuntimeResponse) GetReceipt() *RuntimeBootReceipt {
 // ForwardUDPRequestInit targets one admitted instance-local UDP listener.
 // Optional caps may tighten the receiver defaults; they cannot raise them.
 type ForwardUDPRequestInit struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Instance      string                 `protobuf:"bytes,1,opt,name=instance,proto3" json:"instance,omitempty"`
-	Port          uint32                 `protobuf:"varint,2,opt,name=port,proto3" json:"port,omitempty"`
-	MaxBytes      int64                  `protobuf:"varint,3,opt,name=max_bytes,json=maxBytes,proto3" json:"max_bytes,omitempty"`
-	MaxDatagrams  uint64                 `protobuf:"varint,4,opt,name=max_datagrams,json=maxDatagrams,proto3" json:"max_datagrams,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Instance     string                 `protobuf:"bytes,1,opt,name=instance,proto3" json:"instance,omitempty"`
+	Port         uint32                 `protobuf:"varint,2,opt,name=port,proto3" json:"port,omitempty"`
+	MaxBytes     int64                  `protobuf:"varint,3,opt,name=max_bytes,json=maxBytes,proto3" json:"max_bytes,omitempty"`
+	MaxDatagrams uint64                 `protobuf:"varint,4,opt,name=max_datagrams,json=maxDatagrams,proto3" json:"max_datagrams,omitempty"`
+	// wake_id names the instance's incarnation. forwardd
+	// (connection-survival ADR §1) serves the stream only from the bridge
+	// its registry records for this instance and wake; vmmd ignores it.
+	WakeId        string `protobuf:"bytes,5,opt,name=wake_id,json=wakeId,proto3" json:"wake_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -21538,6 +21553,13 @@ func (x *ForwardUDPRequestInit) GetMaxDatagrams() uint64 {
 		return x.MaxDatagrams
 	}
 	return 0
+}
+
+func (x *ForwardUDPRequestInit) GetWakeId() string {
+	if x != nil {
+		return x.WakeId
+	}
+	return ""
 }
 
 type ForwardUDPRequest struct {
@@ -28293,11 +28315,12 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"network_id\x18\x02 \x01(\tR\tnetworkId\x12\x16\n" +
 	"\x06region\x18\x03 \x01(\tR\x06region\x12\x12\n" +
 	"\x04cidr\x18\x04 \x01(\tR\x04cidr\"\x1f\n" +
-	"\x1dRemovePrivateNetworkFabricAck\"d\n" +
+	"\x1dRemovePrivateNetworkFabricAck\"}\n" +
 	"\x15ForwardTCPRequestInit\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x12\n" +
 	"\x04port\x18\x02 \x01(\rR\x04port\x12\x1b\n" +
-	"\tmax_bytes\x18\x03 \x01(\x03R\bmaxBytes\"\x7f\n" +
+	"\tmax_bytes\x18\x03 \x01(\x03R\bmaxBytes\x12\x17\n" +
+	"\awake_id\x18\x04 \x01(\tR\x06wakeId\"\x7f\n" +
 	"\x11ForwardTCPRequest\x12@\n" +
 	"\x04init\x18\x01 \x01(\v2*.onebox.faas.vmmd.v1.ForwardTCPRequestInitH\x00R\x04init\x12\x1f\n" +
 	"\n" +
@@ -28948,12 +28971,13 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\abinding\x18\x01 \x01(\v2'.onebox.faas.vmmd.v1.RuntimeBootBindingR\abinding\x12?\n" +
 	"\x06parent\x18\x02 \x01(\v2'.onebox.faas.vmmd.v1.RuntimeBootReceiptR\x06parent\"c\n" +
 	"\x1ePromoteAdmittedRuntimeResponse\x12A\n" +
-	"\areceipt\x18\x01 \x01(\v2'.onebox.faas.vmmd.v1.RuntimeBootReceiptR\areceipt\"\x89\x01\n" +
+	"\areceipt\x18\x01 \x01(\v2'.onebox.faas.vmmd.v1.RuntimeBootReceiptR\areceipt\"\xa2\x01\n" +
 	"\x15ForwardUDPRequestInit\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x12\n" +
 	"\x04port\x18\x02 \x01(\rR\x04port\x12\x1b\n" +
 	"\tmax_bytes\x18\x03 \x01(\x03R\bmaxBytes\x12#\n" +
-	"\rmax_datagrams\x18\x04 \x01(\x04R\fmaxDatagrams\"|\n" +
+	"\rmax_datagrams\x18\x04 \x01(\x04R\fmaxDatagrams\x12\x17\n" +
+	"\awake_id\x18\x05 \x01(\tR\x06wakeId\"|\n" +
 	"\x11ForwardUDPRequest\x12@\n" +
 	"\x04init\x18\x01 \x01(\v2*.onebox.faas.vmmd.v1.ForwardUDPRequestInitH\x00R\x04init\x12\x1c\n" +
 	"\bdatagram\x18\x02 \x01(\fH\x00R\bdatagramB\a\n" +

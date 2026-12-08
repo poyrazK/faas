@@ -3363,6 +3363,10 @@ message ForwardTCPRequestInit {
   // Optional per-direction byte cap. Zero means the transport default
   // selected by the receiving vmmd.
   int64 max_bytes = 3;
+  // wake_id names the instance's incarnation. forwardd
+  // (connection-survival ADR §1) serves the stream only from the bridge
+  // its registry records for this instance and wake; vmmd ignores it.
+  string wake_id = 4;
 }
 
 // ForwardTCPRequest carries protocol-neutral bytes. The init frame MUST be
@@ -4528,6 +4532,10 @@ message ForwardUDPRequestInit {
   uint32 port = 2;
   int64 max_bytes = 3;
   uint64 max_datagrams = 4;
+  // wake_id names the instance's incarnation. forwardd
+  // (connection-survival ADR §1) serves the stream only from the bridge
+  // its registry records for this instance and wake; vmmd ignores it.
+  string wake_id = 5;
 }
 
 message ForwardUDPRequest {

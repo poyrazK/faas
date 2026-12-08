@@ -1,4 +1,4 @@
-package vmmdgrpc
+package forwardstream_test
 
 import (
 	"bytes"
@@ -7,6 +7,7 @@ import (
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/forwardstream"
 	"github.com/onebox-faas/faas/pkg/udpwire"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -40,10 +41,10 @@ func TestUDPStreamPreservesFrameBoundaries(t *testing.T) {
 		stream.requests = append(stream.requests, &vmmdpb.ForwardUDPRequest{Frame: &vmmdpb.ForwardUDPRequest_Datagram{Datagram: payload}})
 	}
 	var pipe bytes.Buffer
-	if err := udpRequestFrames(stream, &pipe, newUDPBudget(&vmmdpb.ForwardUDPRequestInit{})); err != nil {
+	if err := forwardstream.UDPRequestFrames(stream, &pipe, forwardstream.NewUDPBudget(&vmmdpb.ForwardUDPRequestInit{})); err != nil {
 		t.Fatal(err)
 	}
-	if err := udpResponseFrames(stream, &pipe, newUDPBudget(&vmmdpb.ForwardUDPRequestInit{})); err != nil {
+	if err := forwardstream.UDPResponseFrames(stream, &pipe, forwardstream.NewUDPBudget(&vmmdpb.ForwardUDPRequestInit{})); err != nil {
 		t.Fatal(err)
 	}
 	if len(stream.responses) != len(messages) {
@@ -58,25 +59,25 @@ func TestUDPStreamPreservesFrameBoundaries(t *testing.T) {
 }
 
 func TestUDPStreamBudgets(t *testing.T) {
-	b := newUDPBudget(&vmmdpb.ForwardUDPRequestInit{MaxBytes: 2, MaxDatagrams: 2})
-	if err := b.consume(nil); err != nil {
+	b := forwardstream.NewUDPBudget(&vmmdpb.ForwardUDPRequestInit{MaxBytes: 2, MaxDatagrams: 2})
+	if err := b.Consume(nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.consume([]byte("ok")); err != nil {
+	if err := b.Consume([]byte("ok")); err != nil {
 		t.Fatal(err)
 	}
-	if code := status.Code(b.consume(nil)); code != codes.ResourceExhausted {
+	if code := status.Code(b.Consume(nil)); code != codes.ResourceExhausted {
 		t.Fatalf("empty messages bypassed budget: %s", code)
 	}
-	b = newUDPBudget(&vmmdpb.ForwardUDPRequestInit{MaxBytes: 1})
-	if code := status.Code(b.consume([]byte("ab"))); code != codes.ResourceExhausted {
+	b = forwardstream.NewUDPBudget(&vmmdpb.ForwardUDPRequestInit{MaxBytes: 1})
+	if code := status.Code(b.Consume([]byte("ab"))); code != codes.ResourceExhausted {
 		t.Fatalf("byte cap bypassed: %s", code)
 	}
-	b = newUDPBudget(&vmmdpb.ForwardUDPRequestInit{MaxBytes: api.UDPStreamMaxBytes + 1, MaxDatagrams: api.UDPStreamMaxDatagrams + 1})
-	if b.bytes != api.UDPStreamMaxBytes || b.datagrams != api.UDPStreamMaxDatagrams {
+	b = forwardstream.NewUDPBudget(&vmmdpb.ForwardUDPRequestInit{MaxBytes: api.UDPStreamMaxBytes + 1, MaxDatagrams: api.UDPStreamMaxDatagrams + 1})
+	if b.Bytes != api.UDPStreamMaxBytes || b.Datagrams != api.UDPStreamMaxDatagrams {
 		t.Fatal("caller raised receiver caps")
 	}
-	if code := status.Code(b.consume(make([]byte, api.UDPDatagramMaxBytes+1))); code != codes.InvalidArgument {
+	if code := status.Code(b.Consume(make([]byte, api.UDPDatagramMaxBytes+1))); code != codes.InvalidArgument {
 		t.Fatalf("oversized payload accepted: %s", code)
 	}
 }
@@ -84,7 +85,7 @@ func TestUDPStreamBudgets(t *testing.T) {
 func TestUDPStreamRejectsRepeatedInitAndOversizedResponse(t *testing.T) {
 	stream := &udpTestStream{requests: []*vmmdpb.ForwardUDPRequest{{Frame: &vmmdpb.ForwardUDPRequest_Init{Init: &vmmdpb.ForwardUDPRequestInit{}}}}}
 	var pipe bytes.Buffer
-	if code := status.Code(udpRequestFrames(stream, &pipe, newUDPBudget(&vmmdpb.ForwardUDPRequestInit{}))); code != codes.InvalidArgument {
+	if code := status.Code(forwardstream.UDPRequestFrames(stream, &pipe, forwardstream.NewUDPBudget(&vmmdpb.ForwardUDPRequestInit{}))); code != codes.InvalidArgument {
 		t.Fatalf("init accepted as data: %s", code)
 	}
 	if pipe.Len() != 0 {
@@ -93,7 +94,7 @@ func TestUDPStreamRejectsRepeatedInitAndOversizedResponse(t *testing.T) {
 	if err := udpwire.Write(&pipe, []byte("ab")); err != nil {
 		t.Fatal(err)
 	}
-	if code := status.Code(udpResponseFrames(stream, &pipe, newUDPBudget(&vmmdpb.ForwardUDPRequestInit{MaxBytes: 1}))); code != codes.ResourceExhausted {
+	if code := status.Code(forwardstream.UDPResponseFrames(stream, &pipe, forwardstream.NewUDPBudget(&vmmdpb.ForwardUDPRequestInit{MaxBytes: 1}))); code != codes.ResourceExhausted {
 		t.Fatalf("response byte cap: %s", code)
 	}
 	if len(stream.responses) != 0 {

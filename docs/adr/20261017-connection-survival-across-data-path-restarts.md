@@ -935,6 +935,29 @@ its own.
   - Gateways, tcpd, udpd and the schedd smoke test prefer forwardd per
     node, then by default.
   - vmmd rejects Forward*.
+  - Slice 5a, the daemon with TCP and UDP (2026-12-08). The
+    `onebox.faas.forward.v1.Forwarder` service and `cmd/forwardd`, serving
+    it on `/run/faas/forwardd.sock` (config `/etc/faas/forwardd.toml`:
+    `socket_path`, `registry_root`, `metrics_addr`; a missing file is the
+    defaults). `ForwardTCPRequestInit` and `ForwardUDPRequestInit` gain
+    `wake_id` (additive; vmmd ignores it). forwardd resolves `(instance,
+    wake_id)` with `bridgeregistry.Resolve`: no entry is `NotFound`; it
+    then opens a session on the entry's data socket, accepting only a peer
+    whose uid is the entry's `bridge_uid`, and pumps it with the code vmmd
+    forwards with, now in `pkg/forwardstream` (session dial, TCP and UDP
+    pumps, peer credentials, the `instance_frozen` status). A frozen gate
+    answers `instance_frozen` as vmmd does; a closing gate ends the session
+    with an end frame, so forwardd has no teardown of its own. HTTP and raw
+    answer `Unimplemented` (slice 5b). Metrics `forwardd_streams_active{kind}`,
+    `forwardd_bridge_connect_seconds`,
+    `forwardd_bridge_connect_failures_total{reason}` (`not_found`,
+    `registry`, `unsupported`, `frozen`, `refused`). Not shipped or started
+    yet: the `faas-forward` user, its unit and role, the registry's group
+    read access and release packaging are slice 5c. Before any caller
+    prefers forwardd, vmmd's idle accounting must count the bridge's
+    sessions (it counts only forwards it serves itself, so park could
+    close a stream that only forwardd carries), and the session hello does
+    not yet name the instance (path and uid bind it today).
 
   After P2, a vmmd restart cuts nothing, given vmmd adoption.
 - **P3 Generations.**

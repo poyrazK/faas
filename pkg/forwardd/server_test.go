@@ -1,0 +1,293 @@
+package forwardd_test
+
+// adr: 20261017 connection survival, §1 forwardd (P2)
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
+	"google.golang.org/grpc/test/bufconn"
+
+	forwardpb "github.com/onebox-faas/faas/api/proto/onebox/faas/forward/v1"
+	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
+	"github.com/onebox-faas/faas/pkg/bridgeregistry"
+	"github.com/onebox-faas/faas/pkg/forwardd"
+	"github.com/onebox-faas/faas/pkg/instancebridge"
+)
+
+const (
+	instance = "i1"
+	wakeID   = "w1"
+	gen      = "i1-100-1"
+	bridgeID = 20001
+)
+
+type fixture struct {
+	client  forwardpb.ForwarderClient
+	reg     *prometheus.Registry
+	server  *forwardd.Server
+	peerUID int
+}
+
+// newFixture serves a session bridge for guests on 127.0.0.1, registers it
+// for (instance, wakeID) and returns a Forwarder client over bufconn.
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	root, err := os.MkdirTemp("", "fwd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	sockDir := filepath.Join(root, gen)
+	if err := os.Mkdir(sockDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sock := filepath.Join(sockDir, "http.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	var d net.Dialer
+	httpLn := instancebridge.Split(ctx, ln, &instancebridge.Sessions{GuestIP: "127.0.0.1", Dial: d.DialContext})
+	srv := &http.Server{Handler: http.NotFoundHandler(), ReadHeaderTimeout: time.Second}
+	go func() { _ = srv.Serve(httpLn) }()
+	t.Cleanup(func() { cancel(); _ = srv.Close() })
+
+	w := bridgeregistry.NewWriter(root, -1)
+	if err := w.Put(bridgeregistry.Entry{
+		Format: bridgeregistry.FormatVersion, Instance: instance, WakeID: wakeID, Generation: gen,
+		Socket: sock, BridgeUID: bridgeID, Protocol: bridgeregistry.Protocol, Unit: "faas-ibridge-" + gen + ".service",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	f := &fixture{reg: prometheus.NewRegistry(), peerUID: bridgeID}
+	f.server = forwardd.New(root, nil, forwardd.NewMetrics(f.reg))
+	f.server.SetPeerUID(func(*net.UnixConn) (int, error) { return f.peerUID, nil })
+	lis := bufconn.Listen(1 << 20)
+	gsrv := grpc.NewServer()
+	forwardpb.RegisterForwarderServer(gsrv, f.server)
+	go func() { _ = gsrv.Serve(lis) }()
+	t.Cleanup(gsrv.Stop)
+	conn, err := grpc.NewClient("passthrough:///bufnet",
+		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return lis.Dial() }),
+		grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	f.client = forwardpb.NewForwarderClient(conn)
+	return f
+}
+
+func tcpGuest(t *testing.T, serve func(net.Conn)) uint32 {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() { defer c.Close(); serve(c) }()
+		}
+	}()
+	return uint32(ln.Addr().(*net.TCPAddr).Port)
+}
+
+func openTCP(t *testing.T, f *fixture, wake string, port uint32) (grpc.BidiStreamingClient[vmmdpb.ForwardTCPRequest, vmmdpb.ForwardTCPResponse], *vmmdpb.ForwardTCPResponseInit) {
+	t.Helper()
+	stream, err := f.client.ForwardTCPStream(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Send(&vmmdpb.ForwardTCPRequest{Frame: &vmmdpb.ForwardTCPRequest_Init{Init: &vmmdpb.ForwardTCPRequestInit{
+		Instance: instance, WakeId: wake, Port: port,
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := stream.Recv()
+	if err != nil {
+		return stream, &vmmdpb.ForwardTCPResponseInit{Error: err.Error()}
+	}
+	return stream, resp.GetInit()
+}
+
+// A TCP stream reaches the guest through the bridge the registry names.
+func TestForwardTCPThroughRegistryBridge(t *testing.T) {
+	f := newFixture(t)
+	port := tcpGuest(t, func(c net.Conn) {
+		body, _ := io.ReadAll(c)
+		_, _ = c.Write([]byte("echo:" + string(body)))
+	})
+	stream, init := openTCP(t, f, wakeID, port)
+	if init.GetError() != "" {
+		t.Fatalf("init error: %s", init.GetError())
+	}
+	if err := stream.Send(&vmmdpb.ForwardTCPRequest{Frame: &vmmdpb.ForwardTCPRequest_BodyChunk{BodyChunk: []byte("hi")}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.CloseSend(); err != nil {
+		t.Fatal(err)
+	}
+	var got strings.Builder
+	for {
+		resp, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatalf("recv: %v", err)
+		}
+		got.Write(resp.GetBodyChunk())
+	}
+	if got.String() != "echo:hi" {
+		t.Fatalf("got %q", got.String())
+	}
+}
+
+// Instance ids are reused across wakes: another wake's stream is NotFound,
+// the gateway's stale target, and never reaches this wake's bridge.
+func TestForwardTCPOtherWakeIsNotFound(t *testing.T) {
+	f := newFixture(t)
+	port := tcpGuest(t, func(net.Conn) { t.Error("guest reached for another wake") })
+	stream, init := openTCP(t, f, "w-old", port)
+	if !strings.Contains(init.GetError(), "no bridge for this wake") {
+		t.Fatalf("init error %q", init.GetError())
+	}
+	if _, err := stream.Recv(); status.Code(err) != codes.NotFound {
+		t.Fatalf("status %v, want NotFound", err)
+	}
+	if got := failures(t, f, "not_found"); got != 1 {
+		t.Fatalf("not_found failures %v", got)
+	}
+}
+
+// A socket whose peer is not the entry's bridge uid is refused before any
+// byte is sent.
+func TestForwardTCPRefusesWrongBridgePeer(t *testing.T) {
+	f := newFixture(t)
+	f.peerUID = bridgeID + 1
+	port := tcpGuest(t, func(net.Conn) { t.Error("guest reached through a foreign peer") })
+	stream, init := openTCP(t, f, wakeID, port)
+	if !strings.Contains(init.GetError(), "peer") {
+		t.Fatalf("init error %q", init.GetError())
+	}
+	if _, err := stream.Recv(); status.Code(err) != codes.Unavailable {
+		t.Fatalf("status %v, want Unavailable", err)
+	}
+	if got := failures(t, f, "refused"); got != 1 {
+		t.Fatalf("refused failures %v", got)
+	}
+}
+
+// A UDP stream carries datagrams both ways with their boundaries.
+func TestForwardUDPThroughRegistryBridge(t *testing.T) {
+	f := newFixture(t)
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pc.Close() })
+	go func() {
+		buf := make([]byte, 2048)
+		for {
+			n, addr, err := pc.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			_, _ = pc.WriteTo(append([]byte("echo:"), buf[:n]...), addr)
+		}
+	}()
+	stream, err := f.client.ForwardUDPStream(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Send(&vmmdpb.ForwardUDPRequest{Frame: &vmmdpb.ForwardUDPRequest_Init{Init: &vmmdpb.ForwardUDPRequestInit{
+		Instance: instance, WakeId: wakeID, Port: uint32(pc.LocalAddr().(*net.UDPAddr).Port),
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	if resp, err := stream.Recv(); err != nil || resp.GetInit() == nil || resp.GetInit().GetError() != "" {
+		t.Fatalf("init: %v %v", resp, err)
+	}
+	for _, msg := range []string{"one", "two"} {
+		if err := stream.Send(&vmmdpb.ForwardUDPRequest{Frame: &vmmdpb.ForwardUDPRequest_Datagram{Datagram: []byte(msg)}}); err != nil {
+			t.Fatal(err)
+		}
+		resp, err := stream.Recv()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := string(resp.GetDatagram()); got != "echo:"+msg {
+			t.Fatalf("datagram %q", got)
+		}
+	}
+}
+
+// Requests without a wake id cannot be bound to an incarnation.
+func TestForwardRequiresWakeID(t *testing.T) {
+	f := newFixture(t)
+	stream, err := f.client.ForwardUDPStream(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Send(&vmmdpb.ForwardUDPRequest{Frame: &vmmdpb.ForwardUDPRequest_Init{Init: &vmmdpb.ForwardUDPRequestInit{Instance: instance, Port: 53}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stream.Recv(); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("status %v, want InvalidArgument", err)
+	}
+}
+
+// HTTP and raw come in the next slice.
+func TestForwardHTTPUnimplemented(t *testing.T) {
+	f := newFixture(t)
+	stream, err := f.client.ForwardHTTPStream(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stream.Recv(); status.Code(err) != codes.Unimplemented {
+		t.Fatalf("status %v, want Unimplemented", err)
+	}
+}
+
+func failures(t *testing.T, f *fixture, reason string) float64 {
+	t.Helper()
+	families, err := f.reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fam := range families {
+		if fam.GetName() != "forwardd_bridge_connect_failures_total" {
+			continue
+		}
+		for _, m := range fam.GetMetric() {
+			for _, l := range m.GetLabel() {
+				if l.GetName() == "reason" && l.GetValue() == reason {
+					return m.GetCounter().GetValue()
+				}
+			}
+		}
+	}
+	t.Fatalf("no failures metric for %s", reason)
+	return 0
+}
