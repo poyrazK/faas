@@ -21673,6 +21673,18 @@ const (
 	// DockerfileInlineMaxBytes caps a Compose build.dockerfile_inline
 	// (ADR-20261207190000); the text travels in the deployment's build options.
 	DockerfileInlineMaxBytes = 64 << 10
+	// DockerfileBuildCacheFromMax caps the registry cache images one build
+	// imports (build.cache_from, ADR-20261208130000); DockerfileBuildRefMaxBytes
+	// caps one reference.
+	DockerfileBuildCacheFromMax = 8
+	DockerfileBuildRefMaxBytes  = 512
+	// DockerfileBuildShmSizeMaxMB caps build.shm_size: /dev/shm is RAM inside
+	// the build VM (BuildVMRAMMB), so it stays at half of it.
+	DockerfileBuildShmSizeMaxMB = BuildVMRAMMB / 2
+	// DockerfileBuildLabelsMax caps build.labels; a key is at most
+	// DockerfileBuildLabelKeyMaxBytes and a value DockerfileBuildArgValueMaxBytes.
+	DockerfileBuildLabelsMax        = 64
+	DockerfileBuildLabelKeyMaxBytes = 256
 )
 
 // SecretFilesMax caps the Compose secrets one service writes to
