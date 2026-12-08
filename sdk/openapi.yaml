@@ -44294,7 +44294,7 @@ components:
         check:
           $ref: '#/components/schemas/PreviewBrowserCheck'
         access_url: {type: string, format: uri}
-        probe_path: {type: string, description: App-relative path for the exact deployment identity probe.}
+        probe_path: {type: string, description: App-relative identity probe path for the grant's single deployment.}
         workload_access:
           type: array
           items: {$ref: '#/components/schemas/PreviewBrowserAccess'}

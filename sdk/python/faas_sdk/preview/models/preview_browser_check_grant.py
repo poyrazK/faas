@@ -24,7 +24,7 @@ class PreviewBrowserCheckGrant:
     """Browser verification tied to the selected release or PR workload set and GitHub Actions run."""
     access_url: str | Unset = UNSET
     probe_path: str | Unset = UNSET
-    """App-relative path for the exact deployment identity probe."""
+    """App-relative identity probe path for the grant's single deployment."""
     workload_access: list[PreviewBrowserAccess] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

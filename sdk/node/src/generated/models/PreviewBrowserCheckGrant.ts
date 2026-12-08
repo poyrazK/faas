@@ -11,7 +11,7 @@ export type PreviewBrowserCheckGrant = {
   check: PreviewBrowserCheck;
   access_url?: string;
   /**
-   * App-relative path for the exact deployment identity probe.
+   * App-relative identity probe path for the grant's single deployment.
    */
   probe_path?: string;
   workload_access?: Array<PreviewBrowserAccess>;
