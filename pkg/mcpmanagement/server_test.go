@@ -158,11 +158,12 @@ func TestManagementMCPJourney(t *testing.T) {
 				t.Fatal(err)
 			}
 			names := toolNamesOf(catalog.Tools)
-			if !slices.Contains(names, "gregale_get_release_review") || !slices.Contains(names, "gregale_get_data_agent_activity") {
+			if !slices.Contains(names, "gregale_get_release_review") || !slices.Contains(names, "gregale_get_data_agent_activity") ||
+				!slices.Contains(names, "gregale_get_sandbox_job") || slices.Contains(names, "gregale_start_sandbox_job") {
 				t.Fatalf("catalog count=%d names=%v", len(names), names)
 			}
-			if len(catalog.Tools) != 219 {
-				t.Fatalf("catalog count=%d, want 219", len(catalog.Tools))
+			if len(catalog.Tools) != 225 {
+				t.Fatalf("catalog count=%d, want 225", len(catalog.Tools))
 			}
 			foundRecoveryList := false
 			for _, tool := range catalog.Tools {

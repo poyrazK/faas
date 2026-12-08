@@ -22970,6 +22970,20 @@ func (m *MemStore) ReclaimIdempotent(_ context.Context, accountID, key string, s
 	return true, nil
 }
 
+// ReplaceIdempotentResponse mirrors the durable compare-and-swap operation.
+func (m *MemStore) ReplaceIdempotentResponse(_ context.Context, accountID, key string, status int, body []byte, nextStatus int, nextBody []byte) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	id := accountID + "\x00" + key
+	e, ok := m.idem[id]
+	if !ok || e.status != status || !bytes.Equal(e.body, body) {
+		return false, nil
+	}
+	e.status, e.body, e.created = nextStatus, bytes.Clone(nextBody), time.Now()
+	m.idem[id] = e
+	return true, nil
+}
+
 // ReleaseIdempotent mirrors PgStore: drop an in-flight reservation only.
 func (m *MemStore) ReleaseIdempotent(_ context.Context, accountID, key string) error {
 	m.mu.Lock()

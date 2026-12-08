@@ -25664,6 +25664,21 @@ func (s *PgStore) ReclaimIdempotent(ctx context.Context, accountID, key string, 
 	return tag.RowsAffected() == 1, nil
 }
 
+// ReplaceIdempotentResponse updates a receipt only while it still matches
+// the caller's observed response.
+func (s *PgStore) ReplaceIdempotentResponse(ctx context.Context, accountID, key string, status int, body []byte, nextStatus int, nextBody []byte) (bool, error) {
+	tag, err := s.pool.Exec(ctx,
+		`update idempotency_keys
+		    set response_status = $5, response_body = $6, created_at = now()
+		  where account_id = $1 and key = $2
+		    and response_status = $3 and response_body = $4`,
+		accountID, key, status, body, nextStatus, nextBody)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 // ReleaseIdempotent drops an in-flight reservation without storing a
 // response, so the next request with the key runs instead of waiting out
 // abandonAfter. A completed response is never touched.
