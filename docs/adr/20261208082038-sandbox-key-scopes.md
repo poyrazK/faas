@@ -45,7 +45,11 @@ account kit: `/v1/sandbox-storage`, `/v1/sandbox-snapshots`,
 `/v1/browser-profiles`, `/v1/desktop-profiles`, an organization's browser
 profiles, `/v1/browser-recordings`, `/v1/sandbox-egress-proxies`,
 `/v1/sandbox-egress-policy` and `/v1/sandbox-browser-challenge-channels`.
-Each route keeps whether it is a read or a write today: a route that mints a
+Disposable sandbox jobs are sessions too: `/v1/sandbox-jobs`, a session's
+repository checkout and the workspace source upload under
+`/v1/sandbox-snapshots/source` sit on the same surfaces. A job's secrets
+(`/v1/sandbox-job-secrets`) stay on the secrets write surface, and every
+job and checkout route still needs an account-wide key. Each route keeps whether it is a read or a write today: a route that mints a
 data-plane or preview token (`GET /v1/sandboxes/{id}`, `GET .../ports/{port}`)
 stays on the write surface.
 

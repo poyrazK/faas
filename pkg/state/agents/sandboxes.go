@@ -168,9 +168,10 @@ type SandboxAdmission struct {
 	// (ADR-1161). agentd claims the session once the image is ready.
 	ImageRef   string
 	ImageJobID string
-	// TemplateID boots the session from a sandbox template's newest
-	// finished build; ImageRef is then template:<name>.
-	TemplateID string
+	// TemplateID boots the session from the pinned build, if present, or the
+	// newest finished build. ImageRef is then template:<name>.
+	TemplateID    string
+	TemplateBuild *SandboxJobTemplateBuild
 	// Browser boots the session with the sandbox browser running.
 	Browser bool
 	// DesktopResolution makes a preset desktop session's screen,
@@ -217,15 +218,19 @@ func (s *Store) CreateSandbox(ctx context.Context, a SandboxAdmission) (Sandbox,
 	if err != nil {
 		return Sandbox{}, fmt.Errorf("encode labels: %w", err)
 	}
-	var id string
+	var out Sandbox
 	err = s.locked(ctx, a.AccountID, func(tx pgx.Tx) error {
-		id, err = s.insertSandbox(ctx, tx, a, labels)
+		id, err := s.insertSandbox(ctx, tx, a, labels)
+		if err != nil {
+			return err
+		}
+		out, err = s.sandboxIn(ctx, tx, a.AccountID, id)
 		return err
 	})
 	if err != nil {
 		return Sandbox{}, err
 	}
-	return s.Sandbox(ctx, a.AccountID, id)
+	return out, nil
 }
 
 // CreateSandboxes inserts n queued sessions alike in one transaction under
@@ -295,6 +300,17 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 	if requiresAppRead && (!a.AppReadAllowed || a.TenantID != "") {
 		return "", ErrSandboxAppReadRequired
 	}
+	if build := a.TemplateBuild; build != nil {
+		available, err := s.q.SandboxTemplateBuildAvailable(ctx, tx, sqlc.SandboxTemplateBuildAvailableParams{
+			AccountID: a.AccountID, TemplateID: a.TemplateID, BuildID: build.BuildID,
+		})
+		if err != nil {
+			return "", fmt.Errorf("check pinned sandbox template build: %w", err)
+		}
+		if !available {
+			return "", ErrSandboxTemplateBuildUnavailable
+		}
+	}
 	if a.EgressProxyID != "" {
 		// Delete holds the same lock (ADR-20261202083459 §3).
 		present, err := s.q.SandboxEgressProxyExists(ctx, tx, sqlc.SandboxEgressProxyExistsParams{ID: a.EgressProxyID, AccountID: a.AccountID})
@@ -361,6 +377,12 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 	params.GeoLatitude, params.GeoLongitude, params.GeoAccuracyM = a.Locale.geoParams()
 	params.Device, params.UserAgent = optText(a.Device.Device), optText(a.Device.UserAgent)
 	params.ViewportWidth, params.ViewportHeight, params.ViewportScale, params.ViewportMobile = a.Device.viewportParams()
+	if build := a.TemplateBuild; build != nil {
+		params.TemplateBuildID = optText(build.BuildID)
+		params.TemplateStartCmd = optText(build.StartCmd)
+		params.TemplateReadyCmd = optText(build.ReadyCmd)
+		params.TemplateReadyTimeoutS = optInt(build.ReadyTimeoutSec)
+	}
 	if a.Task != nil {
 		params.TaskKind, params.TaskUrl, params.TaskMaxChars = optText(a.Task.Kind), optText(a.Task.URL), optInt(a.Task.MaxChars)
 	}

@@ -44,8 +44,8 @@ For an agent that only needs a sandbox, mint a key with `sandboxes:write`:
 gregale key create sandbox-agent --scopes sandboxes:write
 ```
 
-`sandboxes:write` creates, drives and closes sandbox sessions and manages
-their snapshots, browser and desktop profiles, recordings and egress proxies;
+`sandboxes:write` creates, drives and closes sandbox sessions, runs
+disposable sandbox jobs, and manages their snapshots, browser and desktop profiles, recordings and egress proxies;
 it includes `sandboxes:read`. It cannot deploy, and a sandbox linked to an app
 still needs `apps:read`. Creating or deleting a sandbox template needs
 `deploy:write`. Existing `apps:read` and `deploy:write` keys keep their
