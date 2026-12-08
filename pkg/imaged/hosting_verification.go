@@ -127,6 +127,9 @@ func (h *Handler) commitHostingFailure(ctx context.Context, app state.App, dep s
 	case apihostingreceipt.SmokeErrorMCPBehaviorFailed:
 		code = api.CodeMCPBehaviorFailed
 		message = smokeErr.Error()
+	case apihostingreceipt.SmokeErrorMCPProbeSecretMissing:
+		code = api.CodeMCPProbeSecretMissing
+		message = smokeErr.Error()
 	}
 	changed, err := store.FailDeploymentWithHostingReceipt(ctx, dep.ID, raw, code, message)
 	if err != nil {
