@@ -42,6 +42,13 @@ func (e *VerificationUnavailableError) Error() string {
 	case SmokeErrorDeploymentMismatch:
 		return "public route reached a different candidate deployment"
 	case SmokeErrorContractUnavailable:
+		// A cause written for customers says why (prod 2026-12-01: every MCP
+		// deploy after a listing failed for minutes with only this sentence
+		// while the node could not open the probe secret).
+		var public *PublicReasonError
+		if errors.As(e.Cause, &public) {
+			return "API contract evidence is unavailable: " + public.Reason
+		}
 		return "API contract evidence is temporarily unavailable"
 	default:
 		return "public route did not prove a response from the candidate application"
@@ -49,6 +56,23 @@ func (e *VerificationUnavailableError) Error() string {
 }
 
 func (e *VerificationUnavailableError) Unwrap() error { return e.Cause }
+
+// PublicReasonError is a cause whose Reason is written for the customer and
+// safe to show: it never holds a secret value, token or internal address.
+// Err stays out of every customer surface.
+type PublicReasonError struct {
+	Reason string
+	Err    error
+}
+
+func (e *PublicReasonError) Error() string {
+	if e.Err == nil {
+		return e.Reason
+	}
+	return e.Reason + ": " + e.Err.Error()
+}
+
+func (e *PublicReasonError) Unwrap() error { return e.Err }
 
 // VerificationRecoveryCode returns a bounded reason only for typed unavailable
 // errors. Plain context errors and negative app-health results remain verdicts.
