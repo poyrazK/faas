@@ -98,6 +98,15 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 			}
 			return secretbox.SealBytes(outboundCredentialRecipient(), namespace, plain, sandboxes.SandboxCredentialsPlainMax)
 		},
+		// Sealed by secretd from the group's value, never opened here.
+		SealGroupCredential: func(ctx context.Context, acct state.Account, group, key, set, by string) ([]byte, *api.Problem) {
+			sealer := s.sandboxGroupSealer.Load()
+			if sealer == nil {
+				return nil, api.ErrSandboxUnsupported("credentials.secret",
+					"secret group credentials are not on for this control plane yet; pass value")
+			}
+			return (*sealer)(ctx, acct, group, key, set, by)
+		},
 		Audit: func(ctx context.Context, action, accountID string, fields map[string]any) {
 			s.audit.Emit(ctx, action, &accountID, fields)
 		},

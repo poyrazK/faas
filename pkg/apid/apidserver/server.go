@@ -155,7 +155,11 @@ type server struct {
 	envExec envvars.Opener
 	// registryChecker resolves a project deploy's registry images through
 	// secretd (ADR-20261205140000); nil skips the check.
-	registryChecker          registrycreds.Checker
+	registryChecker registrycreds.Checker
+	// sandboxGroupSealer has secretd seal secret group values for sandbox
+	// sessions (ADR-20261208174206 §4); nil refuses group credentials. Set
+	// once at startup, after the sandbox handler is built.
+	sandboxGroupSealer       atomic.Pointer[sandboxes.GroupCredentialSealer]
 	apiSandboxProbeClient    *http.Client
 	apiSandboxReceiverClient *http.Client
 	privateTools             *toolregistry.PrivateExecutor

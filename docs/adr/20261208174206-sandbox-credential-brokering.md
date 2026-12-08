@@ -74,6 +74,12 @@ The politeness caps, the blocklist and the connection log apply as they do to a 
   - Every such open is recorded by secretd with the session id, the group, the key and the API key or person that created the session.
   - The value is fixed when the session is created. A later rotation of the group applies to new sessions only, as an egress policy does (ADR-20261117091026 §2).
 - Using a group in a session needs what linking it needs (ADR-20261130214124 §3): the key's `secrets:write` scope, and for an organization's group the `org.manage_secret_groups` action. `deploy:write` alone does not grant it.
+- As built in slice 4:
+  - Only the session account's own groups can be used. A request with an organization's or an app's key is refused, until sessions check `org.manage_secret_groups`.
+  - The apid leaf is `apid-sandbox-credentials.faas`, delivered by the `54-faas-sandbox-credentials.conf` drop-in when `faas_sandbox_group_credentials_enabled` is set.
+  - secretd seals to the fleet recipient (`fleet.age.pub`, `FAAS_SECRETD_SANDBOX_CREDENTIAL_RECIPIENT`), the same one apid seals inline values to.
+  - Seals are recorded in `sandbox_credential_seal_audit`.
+  - `gregale_sandbox` sessions may use the account's groups; the explicit allow rule (§8) still bounds where a value can go.
 
 ### 5. The session CA
 

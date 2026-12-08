@@ -69,7 +69,7 @@ func (h *Handler) AdmitExecSession(ctx context.Context, acct state.Account, open
 	if prob != nil {
 		return sb, false, prob
 	}
-	if prob := h.credentials(ctx, acct, open.Credentials, "agent:"+acct.ID, true, &a); prob != nil {
+	if prob := h.credentials(ctx, acct, open.Credentials, credentialCaller{By: "account:" + acct.ID, ModelChosen: true}, &a); prob != nil {
 		return sb, false, prob
 	}
 	// The session is driven by its actions, not over a preview.

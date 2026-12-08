@@ -29,6 +29,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/role"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
+	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/secretd"
 	"github.com/onebox-faas/faas/pkg/secretd/secretpg"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -63,6 +64,9 @@ type config struct {
 	buildRegistryScope secretd.BuildRegistryScopeMode
 	// controlIdentityPath opens the cluster signing key (slice 3k).
 	controlIdentityPath string
+	// sandboxRecipientPath is the fleet recipient sandbox credentials are
+	// sealed to (ADR-20261208174206 §4); empty refuses SealSandboxCredential.
+	sandboxRecipientPath string
 	// storageGrants (ADR-20261117190000): the store secretd signs
 	// per-object grants for; off refuses GrantStorageObjects.
 	storageGrants storageGrantsConfig
@@ -86,6 +90,8 @@ func configFromEnv(getenv func(string) string) (config, error) {
 		postgresHMACPath:  getenv("FAAS_SECRETD_POSTGRES_HMAC_KEY"),
 		// Optional too: without it MintInternalServiceToken refuses (slice 3k).
 		controlIdentityPath: getenv("FAAS_SECRETD_CONTROL_IDENTITY"),
+		// Optional too: without it SealSandboxCredential refuses.
+		sandboxRecipientPath: getenv("FAAS_SECRETD_SANDBOX_CREDENTIAL_RECIPIENT"),
 	}
 	if cfg.metricsAddr != "" {
 		host, _, err := net.SplitHostPort(cfg.metricsAddr)
@@ -178,6 +184,12 @@ func run(ctx context.Context, log *slog.Logger) error {
 			return fmt.Errorf("secretd: control identity: %w", err)
 		}
 	}
+	var sandboxRecipient *age.X25519Recipient
+	if cfg.sandboxRecipientPath != "" {
+		if sandboxRecipient, err = secretbox.LoadRecipient(cfg.sandboxRecipientPath); err != nil {
+			return fmt.Errorf("secretd: sandbox credential recipient: %w", err)
+		}
+	}
 	pool, err := db.OpenWithAppName(ctx, "", "faas-secretd")
 	if err != nil {
 		return fmt.Errorf("secretd: open database: %w", err)
@@ -233,7 +245,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 		WithDeliveryIdentities(deliveryIdentities).WithBuildIdentities(buildIdentities).
 		WithBuildRegistryScope(cfg.buildRegistryScope).
 		WithInternalServiceKey(clusterKeyLoader(pgState, controlIdentities)).
-		WithPostgresVerification(postgresHMAC, managedpostgres.VerifyCredentialSQL))
+		WithPostgresVerification(postgresHMAC, managedpostgres.VerifyCredentialSQL).
+		WithSandboxCredentialRecipient(sandboxRecipient))
 	go func() {
 		<-ctx.Done()
 		srv.GracefulStop()

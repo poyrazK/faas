@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -224,6 +225,27 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 // sessionCreator names who creates a session for secretd's record of a
 // group credential open (ADR-20261208174206 §4): the API key, else the
 // account.
+// groupCredentialAccess is what using a secret group in a session needs
+// (ADR-20261208174206 §4): what linking a group needs, the secrets:write
+// scope (a dashboard session acts as admin). An organization's or an app's
+// key is refused: organization groups need org.manage_secret_groups, which
+// sessions do not check yet.
+func groupCredentialAccess(r *http.Request) *api.Problem {
+	_, key, _ := middleware.AccountFromContext(r)
+	if key == nil {
+		return nil
+	}
+	if key.AppID != "" || key.OrgID != "" {
+		return api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Secret groups unavailable to this key",
+			"a session's secret group credentials need a personal API key; organization and app keys cannot use them yet")
+	}
+	if !slices.ContainsFunc(key.Scopes, func(s string) bool { return slices.Contains(api.ScopesSecretsWriteSurface, s) }) {
+		return api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Insufficient scope",
+			"a session's secret group credentials need the secrets:write scope, as linking a group does")
+	}
+	return nil
+}
+
 func sessionCreator(r *http.Request, acct state.Account) string {
 	if _, key, _ := middleware.AccountFromContext(r); key != nil {
 		return "key:" + key.ID
@@ -243,7 +265,7 @@ func (h *Handler) createAdmission(r *http.Request, acct state.Account, body *cre
 	}
 	admission, prob := h.admission(ctx, acct, *body)
 	if prob == nil {
-		prob = h.credentials(ctx, acct, body.Credentials, sessionCreator(r, acct), false, &admission)
+		prob = h.credentials(ctx, acct, body.Credentials, credentialCaller{By: sessionCreator(r, acct), Groups: groupCredentialAccess(r)}, &admission)
 	}
 	admission.AppReadAllowed = CanAccessLinkedApp(r, acct)
 	if prob == nil && body.CLIApp != "" {

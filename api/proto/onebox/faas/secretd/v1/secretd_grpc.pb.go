@@ -37,6 +37,7 @@ const (
 	Secretd_OpenVerificationSecrets_FullMethodName    = "/onebox.faas.secretd.v1.Secretd/OpenVerificationSecrets"
 	Secretd_OpenAppSecretsForDeveloper_FullMethodName = "/onebox.faas.secretd.v1.Secretd/OpenAppSecretsForDeveloper"
 	Secretd_CheckRegistryImages_FullMethodName        = "/onebox.faas.secretd.v1.Secretd/CheckRegistryImages"
+	Secretd_SealSandboxCredential_FullMethodName      = "/onebox.faas.secretd.v1.Secretd/SealSandboxCredential"
 )
 
 // SecretdClient is the client API for Secretd service.
@@ -127,6 +128,14 @@ type SecretdClient interface {
 	// registry-check leaf may call it. Passwords in credentials are used for
 	// this call only and never stored or returned.
 	CheckRegistryImages(ctx context.Context, in *CheckRegistryImagesRequest, opts ...grpc.CallOption) (*CheckRegistryImagesResponse, error)
+	// SealSandboxCredential seals one secret group value for a sandbox
+	// session's egress broker (ADR-20261208174206 §4). Only apid's
+	// sandbox-credentials leaf may call it, after checking the caller may use
+	// the group. secretd reads the group's current value itself, opens it with
+	// the runtime domain, checks it is bound to account_id, records the seal
+	// and returns it sealed to the fleet recipient in the credential set's
+	// namespace. The plaintext never leaves secretd.
+	SealSandboxCredential(ctx context.Context, in *SealSandboxCredentialRequest, opts ...grpc.CallOption) (*SealSandboxCredentialResponse, error)
 }
 
 type secretdClient struct {
@@ -296,6 +305,16 @@ func (c *secretdClient) CheckRegistryImages(ctx context.Context, in *CheckRegist
 	return out, nil
 }
 
+func (c *secretdClient) SealSandboxCredential(ctx context.Context, in *SealSandboxCredentialRequest, opts ...grpc.CallOption) (*SealSandboxCredentialResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SealSandboxCredentialResponse)
+	err := c.cc.Invoke(ctx, Secretd_SealSandboxCredential_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SecretdServer is the server API for Secretd service.
 // All implementations must embed UnimplementedSecretdServer
 // for forward compatibility.
@@ -384,6 +403,14 @@ type SecretdServer interface {
 	// registry-check leaf may call it. Passwords in credentials are used for
 	// this call only and never stored or returned.
 	CheckRegistryImages(context.Context, *CheckRegistryImagesRequest) (*CheckRegistryImagesResponse, error)
+	// SealSandboxCredential seals one secret group value for a sandbox
+	// session's egress broker (ADR-20261208174206 §4). Only apid's
+	// sandbox-credentials leaf may call it, after checking the caller may use
+	// the group. secretd reads the group's current value itself, opens it with
+	// the runtime domain, checks it is bound to account_id, records the seal
+	// and returns it sealed to the fleet recipient in the credential set's
+	// namespace. The plaintext never leaves secretd.
+	SealSandboxCredential(context.Context, *SealSandboxCredentialRequest) (*SealSandboxCredentialResponse, error)
 	mustEmbedUnimplementedSecretdServer()
 }
 
@@ -438,6 +465,9 @@ func (UnimplementedSecretdServer) OpenAppSecretsForDeveloper(context.Context, *O
 }
 func (UnimplementedSecretdServer) CheckRegistryImages(context.Context, *CheckRegistryImagesRequest) (*CheckRegistryImagesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CheckRegistryImages not implemented")
+}
+func (UnimplementedSecretdServer) SealSandboxCredential(context.Context, *SealSandboxCredentialRequest) (*SealSandboxCredentialResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SealSandboxCredential not implemented")
 }
 func (UnimplementedSecretdServer) mustEmbedUnimplementedSecretdServer() {}
 func (UnimplementedSecretdServer) testEmbeddedByValue()                 {}
@@ -723,6 +753,24 @@ func _Secretd_CheckRegistryImages_Handler(srv interface{}, ctx context.Context, 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Secretd_SealSandboxCredential_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SealSandboxCredentialRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SecretdServer).SealSandboxCredential(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Secretd_SealSandboxCredential_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SecretdServer).SealSandboxCredential(ctx, req.(*SealSandboxCredentialRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Secretd_ServiceDesc is the grpc.ServiceDesc for Secretd service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -785,6 +833,10 @@ var Secretd_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CheckRegistryImages",
 			Handler:    _Secretd_CheckRegistryImages_Handler,
+		},
+		{
+			MethodName: "SealSandboxCredential",
+			Handler:    _Secretd_SealSandboxCredential_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

@@ -69906,6 +69906,37 @@ COMMENT ON COLUMN public.sandbox_sessions.credentials IS 'ADR-20261208174206 the
 
 
 --
+-- Name: sandbox_credential_seal_audit; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_credential_seal_audit (
+    id bigint NOT NULL,
+    account_id uuid NOT NULL,
+    group_id uuid NOT NULL,
+    key text NOT NULL,
+    credential_set uuid NOT NULL,
+    created_by text NOT NULL,
+    sealed_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_credential_seal_audit_created_by_check CHECK ((created_by ~ '^(key|account):[0-9A-Za-z_-]{1,64}$'::text)),
+    CONSTRAINT sandbox_credential_seal_audit_key_check CHECK (((length(key) >= 1) AND (length(key) <= 128)))
+);
+
+
+--
+-- Name: sandbox_credential_seal_audit_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.sandbox_credential_seal_audit ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.sandbox_credential_seal_audit_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: sandbox_storage_hours; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -88801,6 +88832,14 @@ ALTER TABLE ONLY public.seal_domain_probe
 
 
 --
+-- Name: sandbox_credential_seal_audit sandbox_credential_seal_audit_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_credential_seal_audit
+    ADD CONSTRAINT sandbox_credential_seal_audit_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: secret_developer_open_audit secret_developer_open_audit_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -102477,6 +102516,13 @@ CREATE INDEX scheduled_releases_due ON public.scheduled_releases USING btree (re
 --
 
 CREATE UNIQUE INDEX scheduled_releases_one_pending ON public.scheduled_releases USING btree (app_id) WHERE (state = 'scheduled'::text);
+
+
+--
+-- Name: sandbox_credential_seal_audit_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_credential_seal_audit_account_idx ON public.sandbox_credential_seal_audit USING btree (account_id, sealed_at);
 
 
 --

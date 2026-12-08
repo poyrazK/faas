@@ -259,3 +259,26 @@ CREATE TABLE secret_developer_open_audit (
     entries    integer     NOT NULL,
     opened_at  timestamptz NOT NULL DEFAULT now()
 );
+
+CREATE TABLE secret_groups (
+    id         uuid        NOT NULL,
+    account_id uuid        NOT NULL,
+    name       text        NOT NULL
+);
+
+CREATE TABLE secret_group_values (
+    group_id   uuid  NOT NULL,
+    account_id uuid  NOT NULL,
+    key        text  NOT NULL,
+    ciphertext bytea NOT NULL
+);
+
+CREATE TABLE sandbox_credential_seal_audit (
+    id             bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    account_id     uuid        NOT NULL,
+    group_id       uuid        NOT NULL,
+    key            text        NOT NULL,
+    credential_set uuid        NOT NULL,
+    created_by     text        NOT NULL,
+    sealed_at      timestamptz NOT NULL DEFAULT now()
+);

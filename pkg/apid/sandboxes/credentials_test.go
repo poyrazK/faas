@@ -12,12 +12,14 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
+	"github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -116,9 +118,9 @@ func TestCreateCredentialsRefusals(t *testing.T) {
 
 func TestCreateWithGroupCredential(t *testing.T) {
 	f := credentialFixture(t)
-	var gotGroup, gotKey, gotNS string
-	f.h.SealGroupCredential = func(_ context.Context, _ state.Account, group, key, namespace, by string) ([]byte, *api.Problem) {
-		gotGroup, gotKey, gotNS = group, key, namespace
+	var gotGroup, gotKey, gotSet string
+	f.h.SealGroupCredential = func(_ context.Context, _ state.Account, group, key, set, by string) ([]byte, *api.Problem) {
+		gotGroup, gotKey, gotSet = group, key, set
 		if by == "" {
 			t.Error("no creator for secretd's record")
 		}
@@ -131,8 +133,8 @@ func TestCreateWithGroupCredential(t *testing.T) {
 		t.Fatalf("create = %d", code)
 	}
 	if sb.Credentials[0].Source != "ci/GITHUB_TOKEN" || gotGroup != "ci" || gotKey != "GITHUB_TOKEN" ||
-		gotNS != api.SandboxCredentialsNamespace(f.store.admitted.CredentialsSet) {
-		t.Fatalf("source %q, sealer got %q %q %q", sb.Credentials[0].Source, gotGroup, gotKey, gotNS)
+		gotSet != f.store.admitted.CredentialsSet {
+		t.Fatalf("source %q, sealer got %q %q %q", sb.Credentials[0].Source, gotGroup, gotKey, gotSet)
 	}
 	_, sealed := openTestBlob(t, f.store.admitted.CredentialsSealed)
 	if sealed.Credentials[0].Value != "" || string(sealed.Credentials[0].ValueSealed) != "sealed-by-secretd" {
@@ -199,5 +201,37 @@ func TestExecSessionCredentialsNeedAnAllowRule(t *testing.T) {
 	}
 	if a := f.store.admitted; a.NetworkMode != api.SandboxNetworkWeb || len(a.Credentials) != 1 || a.Credentials[0].Source != "ai/K" {
 		t.Fatalf("admitted network %q, credentials %+v", a.NetworkMode, a.Credentials)
+	}
+}
+
+// adr: 20261208174206 §4 — a session's secret group credentials need what
+// linking a group needs: a personal key with secrets:write (or admin), or a
+// dashboard session. Organization and app keys are refused.
+func TestGroupCredentialsNeedSecretsWrite(t *testing.T) {
+	f := credentialFixture(t)
+	f.h.SealGroupCredential = func(context.Context, state.Account, string, string, string, string) ([]byte, *api.Problem) {
+		return []byte("sealed-by-secretd"), nil
+	}
+	body := `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"T","hosts":["github.com"],"secret":{"group":"ci","key":"K"}}]}`
+	inline := `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"T","hosts":["github.com"],"value":"v"}]}`
+	for name, tc := range map[string]struct {
+		key  *state.APIKey
+		body string
+		want int
+	}{
+		"dashboard session":        {nil, body, http.StatusCreated},
+		"secrets:write key":        {&state.APIKey{ID: "k1", Scopes: []string{api.ScopeSecretsWrite}}, body, http.StatusCreated},
+		"admin key":                {&state.APIKey{ID: "k2", Scopes: []string{api.ScopeAdmin}}, body, http.StatusCreated},
+		"sandboxes key":            {&state.APIKey{ID: "k3", Scopes: []string{"sandboxes:write"}}, body, http.StatusForbidden},
+		"organization key":         {&state.APIKey{ID: "k4", OrgID: "org-1", Scopes: []string{api.ScopeAdmin}}, body, http.StatusForbidden},
+		"sandboxes key and inline": {&state.APIKey{ID: "k5", Scopes: []string{"sandboxes:write"}}, inline, http.StatusCreated},
+	} {
+		r := httptest.NewRequest(http.MethodPost, "/v1/sandboxes", strings.NewReader(tc.body))
+		r = r.WithContext(middleware.WithPrincipal(r.Context(), pro(), tc.key, nil))
+		w := httptest.NewRecorder()
+		f.h.Create(w, r, pro())
+		if w.Code != tc.want {
+			t.Errorf("%s: create = %d, want %d (%s)", name, w.Code, tc.want, w.Body.String())
+		}
 	}
 }

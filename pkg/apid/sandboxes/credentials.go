@@ -29,10 +29,24 @@ import (
 const SandboxCredentialsPlainMax = 192 << 10
 
 // GroupCredentialSealer seals one secret group value to the fleet
-// recipient bound to namespace, inside secretd, so apid never holds it
-// (ADR-20261208174206 §4). by names who created the session, for secretd's
-// record.
-type GroupCredentialSealer func(ctx context.Context, acct state.Account, group, key, namespace, sessionBy string) ([]byte, *api.Problem)
+// recipient in credential set set's namespace, inside secretd, so apid never
+// holds it (ADR-20261208174206 §4). sessionBy names who created the session,
+// for secretd's record.
+type GroupCredentialSealer func(ctx context.Context, acct state.Account, group, key, set, sessionBy string) ([]byte, *api.Problem)
+
+// credentialCaller is who asks for a session's credentials.
+type credentialCaller struct {
+	// By is key:<id> or account:<id>, for secretd's record.
+	By string
+	// ModelChosen marks credentials a model asked for (gregale_sandbox):
+	// each must be a secret group value, and each host must fall under an
+	// explicit account allow rule, so a prompt-injected agent cannot send a
+	// value to a host of its own choosing (ADR-20261208174206 §8).
+	ModelChosen bool
+	// Groups refuses secret group sources when the caller may not use the
+	// account's groups (§4); nil allows them.
+	Groups *api.Problem
+}
 
 var placeholderEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
 
@@ -48,13 +62,9 @@ func newCredentialPlaceholder() (string, error) {
 
 // credentials fills a's brokered credentials from creds, after the network
 // and its egress policy are known.
-//
-// modelChosen marks credentials a model asked for (gregale_sandbox): each
-// must be a secret group value, and each host must fall under an explicit
-// account allow rule, so a prompt-injected agent cannot send a value to a
-// host of its own choosing (ADR-20261208174206 §8).
-func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []api.SandboxCredential, sessionBy string,
-	modelChosen bool, a *agentstore.SandboxAdmission) *api.Problem {
+func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []api.SandboxCredential, caller credentialCaller,
+	a *agentstore.SandboxAdmission) *api.Problem {
+	modelChosen := caller.ModelChosen
 	if len(creds) == 0 {
 		return nil
 	}
@@ -73,11 +83,12 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 	}
 	slices.Sort(hosts)
 	hosts = slices.Compact(hosts)
-	if modelChosen {
-		for _, c := range creds {
-			if c.Secret == nil {
-				return api.ErrValidation("an agent's credentials name a secret group value; values are never given in a tool call")
-			}
+	for _, c := range creds {
+		if modelChosen && c.Secret == nil {
+			return api.ErrValidation("an agent's credentials name a secret group value; values are never given in a tool call")
+		}
+		if c.Secret != nil && caller.Groups != nil {
+			return caller.Groups
 		}
 	}
 	if prob := h.credentialHostsAllowed(ctx, acct, hosts, modelChosen, a); prob != nil {
@@ -103,7 +114,7 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 			if h.SealGroupCredential == nil {
 				return api.ErrSandboxUnsupported("credentials.secret", "secret group credentials are not on for this control plane yet; pass value")
 			}
-			valueSealed, prob := h.SealGroupCredential(ctx, acct, strings.TrimSpace(c.Secret.Group), strings.TrimSpace(c.Secret.Key), namespace, sessionBy)
+			valueSealed, prob := h.SealGroupCredential(ctx, acct, strings.TrimSpace(c.Secret.Group), strings.TrimSpace(c.Secret.Key), set, caller.By)
 			if prob != nil {
 				return prob
 			}
