@@ -158,6 +158,49 @@ func TestProjectEnvironmentBackupCoverageHTTP(t *testing.T) {
 		!failed.LastAttemptedAt.After(*failed.LastSuccessfulCheckAt) || !failed.LastSuccessfulCheckAt.Equal(*healthy.LastSuccessfulCheckAt) || failed.FreshUntil != nil {
 		t.Fatalf("failure erased the prior check or held on to its deadline: %+v", failed)
 	}
+
+	t.Run("timed out check leaves later checks runnable", func(t *testing.T) {
+		age, warn := int64(86400), int64(14400)
+		if _, err := store.UpdateProjectEnvironmentProtectionSettings(ctx, account.ID, unmonitored.ProjectID, unmonitored.Slug,
+			state.ProjectEnvironmentProtectionUpdate{BackupMaxAgeSeconds: &age, BackupWarnBeforeSeconds: &warn}); err != nil {
+			t.Fatal(err)
+		}
+		checkAt := time.Now().UTC().Truncate(time.Microsecond)
+		if _, err := pool.Exec(ctx, `UPDATE project_environment_backup_alert_schedules
+			SET evaluate_at=$3::timestamptz - CASE WHEN environment_id=$1 THEN interval '2 seconds' ELSE interval '1 second' END
+			WHERE environment_id IN ($1,$2)`, env.ID, unmonitored.ID, checkAt); err != nil {
+			t.Fatal(err)
+		}
+		alerts := store.(state.ProjectEnvironmentBackupAlertStore)
+		evalCtx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
+		evaluated := ""
+		err := alerts.EvaluateProjectEnvironmentBackupAlert(evalCtx, checkAt, func(ctx context.Context, db sqlc.DBTX,
+			target state.ProjectEnvironmentBackupAlertTarget, _ []state.App, _ bool) (state.ProjectEnvironmentBackupEvaluation, error) {
+			evaluated = target.Environment.ID
+			_, err := db.Exec(ctx, "SELECT pg_sleep(10)")
+			return state.ProjectEnvironmentBackupEvaluation{}, err
+		})
+		if !errors.Is(err, context.DeadlineExceeded) || evaluated != env.ID {
+			t.Fatalf("oldest evaluation = %s, %v", evaluated, err)
+		}
+		timedOut := item(env, api.BackupCoverageUnknown, "evaluation_failed")
+		if timedOut.LastAttemptedAt == nil || !timedOut.LastAttemptedAt.Equal(checkAt) ||
+			timedOut.LastSuccessfulCheckAt == nil || !timedOut.LastSuccessfulCheckAt.Equal(*healthy.LastSuccessfulCheckAt) ||
+			timedOut.NextCheckAt == nil || !timedOut.NextCheckAt.After(checkAt) {
+			t.Fatalf("timeout did not preserve prior evidence and schedule retry: %+v", timedOut)
+		}
+		evaluated = ""
+		err = alerts.EvaluateProjectEnvironmentBackupAlert(t.Context(), checkAt, func(_ context.Context, _ sqlc.DBTX,
+			target state.ProjectEnvironmentBackupAlertTarget, _ []state.App, _ bool) (state.ProjectEnvironmentBackupEvaluation, error) {
+			evaluated = target.Environment.ID
+			return state.ProjectEnvironmentBackupEvaluation{Status: api.BackupCoverageNotApplicable}, nil
+		})
+		if err != nil || evaluated != unmonitored.ID {
+			t.Fatalf("next evaluation = %s, %v, want %s", evaluated, err, unmonitored.ID)
+		}
+	})
+
 	setPolicy(172800)
 	changed := item(env, api.BackupCoverageUnknown, "evaluation_policy_changed")
 	if changed.LastSuccessfulCheckAt != nil || changed.PolicyRevision == healthy.PolicyRevision {
@@ -201,5 +244,52 @@ func TestProjectEnvironmentBackupCoverageHTTP(t *testing.T) {
 		if rec := e.Do(t, http.MethodGet, orgPath+"?cursor="+first.NextCursor, nil, headers); rec.Code != http.StatusBadRequest {
 			t.Fatalf("personal cursor reached organization coverage: %d %s", rec.Code, rec.Body)
 		}
+
+		peer, err := store.CreateAccount(ctx, "coverage-peer@example.com", api.PlanPro)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.AddOrgMember(ctx, org.ID, peer.ID, state.OrgRoleAdmin, nil); err != nil {
+			t.Fatal(err)
+		}
+		actor := uuid.MustParse(account.ID)
+		if _, _, err := store.(state.OrgOwnerAddStore).AddOrgOwnerWithActivity(ctx, org.ID, peer.ID, state.OrgActivity{
+			OrgID: uuid.MustParse(org.ID), Kind: "org.owner.added", ActorType: state.OrgActivityActorUser,
+			ActorAccountID: &actor, ActorLabel: account.Email, ResourceType: "member", ResourceLabel: peer.Email,
+			SourceType: "org.owner.added", SourceID: peer.ID, Data: []byte(`{}`),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, "UPDATE accounts SET email_verified_at=now() WHERE id=$1", peer.ID); err != nil {
+			t.Fatal(err)
+		}
+		age, warn := int64(86400), int64(14400)
+		if _, err := store.UpdateProjectEnvironmentProtectionSettings(ctx, account.ID, company.ProjectID, company.Slug,
+			state.ProjectEnvironmentProtectionUpdate{BackupMaxAgeSeconds: &age, BackupWarnBeforeSeconds: &warn}); err != nil {
+			t.Fatal(err)
+		}
+
+		checkOwner := func(want state.Account) {
+			t.Helper()
+			checkAt := time.Now().UTC()
+			if _, err := pool.Exec(ctx, `UPDATE project_environment_backup_alert_schedules
+				SET evaluate_at=$2::timestamptz - interval '1 hour' WHERE environment_id=$1`, company.ID, checkAt); err != nil {
+				t.Fatal(err)
+			}
+			var selected state.ProjectEnvironmentBackupAlertTarget
+			err := store.(state.ProjectEnvironmentBackupAlertStore).EvaluateProjectEnvironmentBackupAlert(ctx, checkAt,
+				func(_ context.Context, _ sqlc.DBTX, target state.ProjectEnvironmentBackupAlertTarget, _ []state.App, _ bool) (state.ProjectEnvironmentBackupEvaluation, error) {
+					selected = target
+					return state.ProjectEnvironmentBackupEvaluation{Status: api.BackupCoverageNotApplicable}, nil
+				})
+			if err != nil || selected.Environment.ID != company.ID || selected.OwnerID != want.ID || selected.OwnerEmail != want.Email {
+				t.Fatalf("selected environment %s and owner %s, want %s and %s: %v", selected.Environment.ID, selected.OwnerID, company.ID, want.ID, err)
+			}
+		}
+		checkOwner(account)
+		if _, err := pool.Exec(ctx, "UPDATE accounts SET email_verified_at=NULL WHERE id=$1", account.ID); err != nil {
+			t.Fatal(err)
+		}
+		checkOwner(peer)
 	})
 }

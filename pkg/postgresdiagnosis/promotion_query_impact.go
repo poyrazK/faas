@@ -108,7 +108,10 @@ func ComparePromotionQueryImpact(ctx context.Context, client PromotionQueryEvide
 	}
 	out.PreviousReleaseID, out.TargetReleaseID = graph.PreviousTargetReleaseSetID, graph.TargetReleaseSetID
 	previous, err := client.GetProjectReleaseSet(ctx, project, target.Scope, out.PreviousReleaseID)
-	if err != nil || !impactReleaseMatches(previous, target, out.PreviousReleaseID) || previous.Active || previous.ExpiresAt == nil || previous.TTLSeconds <= 0 {
+	if err != nil {
+		return out.insufficient("release_history_unavailable", "Confirm access to the previous serving release graph and retry.")
+	}
+	if !impactReleaseMatches(previous, target, out.PreviousReleaseID) || previous.Active || previous.ExpiresAt == nil || previous.TTLSeconds <= 0 {
 		return out.insufficient("cutover_unverified", "The previous serving release's retirement could not be verified.")
 	}
 	active, err := client.GetActiveProjectReleaseSet(ctx, project, target.Scope)

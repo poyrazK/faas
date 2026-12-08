@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -95,25 +96,67 @@ func (s *PgStore) ListProjectEnvironmentBackupAlertCandidates(ctx context.Contex
 }
 
 func (s *PgStore) EvaluateProjectEnvironmentBackupAlert(ctx context.Context, now time.Time, evaluate ProjectEnvironmentBackupAlertEvaluator) error {
+	var id, orgID string
+	var revision, warnBefore int64
+	var nextAt time.Time
+	// Move the due time before reading evidence so a stalled or interrupted
+	// evaluator cannot leave this environment at the front of the queue.
+	err := s.pool.QueryRow(ctx, `
+		with candidate as (
+		    select e.id, p.org_id, e.promotion_backup_policy_revision, e.promotion_backup_warn_before_seconds
+		    from project_environments e join projects p on p.id=e.project_id
+		    join project_environment_backup_alert_schedules q on q.environment_id=e.id
+		    where e.promotion_backup_warn_before_seconds > 0
+		      and e.promotion_backup_warn_before_seconds < e.promotion_backup_max_age_seconds
+		      and q.evaluate_at <= $1
+		    order by q.evaluate_at, q.environment_id limit 1 for share of e skip locked for update of q skip locked
+		)
+		update project_environment_backup_alert_schedules q
+		set evaluate_at=$1::timestamptz + interval '2 minutes'
+		from candidate c where q.environment_id=c.id
+		returning q.environment_id, c.org_id, c.promotion_backup_policy_revision,
+		          c.promotion_backup_warn_before_seconds, q.evaluate_at
+	`, now).Scan(&id, &orgID, &revision, &warnBefore, &nextAt)
+	if err != nil {
+		return mapErr(err)
+	}
+	settle := func(ctx context.Context, db sqlc.DBTX, status string, successful bool, freshUntil *time.Time) error {
+		_, err := db.Exec(ctx, `
+			update project_environment_backup_alert_schedules q
+			set evaluate_at=$2::timestamptz + interval '1 minute', last_attempted_at=$2,
+			    last_successful_check_at=case when $7::boolean then $2
+			        when (evaluated_org_id,evaluated_policy_revision,evaluated_warn_before_seconds)=($3::uuid,$4::bigint,$5::bigint)
+			        then last_successful_check_at end,
+			    evaluated_org_id=$3, evaluated_policy_revision=$4, evaluated_warn_before_seconds=$5,
+			    evaluation_status=$6, fresh_until=$8
+			where q.environment_id=$1 and q.evaluate_at=$9
+			  and exists (
+			      select 1 from project_environments e join projects p on p.id=e.project_id
+			      where e.id=q.environment_id and p.org_id=$3
+			        and e.promotion_backup_policy_revision=$4 and e.promotion_backup_warn_before_seconds=$5
+			  )
+		`, id, now, orgID, revision, warnBefore, status, successful, freshUntil, nextAt)
+		return err
+	}
 	var evaluationErr error
-	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
-		var id, orgID string
-		var revision, warnBefore int64
+	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
+		var current bool
 		err := tx.QueryRow(ctx, `
-			select e.id, p.org_id, e.promotion_backup_policy_revision, e.promotion_backup_warn_before_seconds
+			select true
 			from project_environments e join projects p on p.id=e.project_id
 			join project_environment_backup_alert_schedules q on q.environment_id=e.id
-			where e.promotion_backup_warn_before_seconds > 0
-			  and e.promotion_backup_warn_before_seconds < e.promotion_backup_max_age_seconds
-			  and q.evaluate_at <= $1
-			order by q.evaluate_at, q.environment_id limit 1 for share of e skip locked for update of q skip locked
-		`, now).Scan(&id, &orgID, &revision, &warnBefore)
+			where e.id=$1 and q.evaluate_at=$2 and p.org_id=$3
+			  and e.promotion_backup_policy_revision=$4 and e.promotion_backup_warn_before_seconds=$5
+			for share of e skip locked for update of q skip locked
+		`, id, nextAt, orgID, revision, warnBefore).Scan(&current)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
 		var outcome ProjectEnvironmentBackupEvaluation
-		// A failure rolls back alert updates while preserving the attempt and
-		// advancing the schedule for the next sweep.
+		// A failure rolls back alert updates while preserving the attempt.
 		evaluationErr = pgx.BeginFunc(ctx, tx, func(snapshot pgx.Tx) error {
 			target, result, err := evaluateEnvironmentBackupAlert(ctx, snapshot, id, evaluate)
 			outcome = result
@@ -127,19 +170,16 @@ func (s *PgStore) EvaluateProjectEnvironmentBackupAlert(ctx context.Context, now
 		if evaluationErr != nil {
 			status, outcome.FreshUntil = "failed", nil
 		}
-		_, err = tx.Exec(ctx, `
-			update project_environment_backup_alert_schedules
-			set evaluate_at=$2::timestamptz + interval '1 minute', last_attempted_at=$2,
-			    last_successful_check_at=case when $7::boolean then $2
-			        when (evaluated_org_id,evaluated_policy_revision,evaluated_warn_before_seconds)=($3::uuid,$4::bigint,$5::bigint)
-			        then last_successful_check_at end,
-			    evaluated_org_id=$3, evaluated_policy_revision=$4, evaluated_warn_before_seconds=$5,
-			    evaluation_status=$6, fresh_until=$8
-			where environment_id=$1
-		`, id, now, orgID, revision, warnBefore, status, successful, outcome.FreshUntil)
-		return err
+		return settle(ctx, tx, status, successful, outcome.FreshUntil)
 	})
 	if err != nil {
+		if ctx.Err() != nil {
+			// A canceled query can close the transaction's connection. Record
+			// the failed attempt separately if the schedule still belongs to us.
+			retryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			return errors.Join(ctx.Err(), mapErr(err), settle(retryCtx, s.pool, "failed", false, nil))
+		}
 		return mapErr(err)
 	}
 	return evaluationErr
@@ -156,7 +196,11 @@ func evaluateEnvironmentBackupAlert(ctx context.Context, tx pgx.Tx, environmentI
 		join projects p on p.id=e.project_id
 		join orgs o on o.id=p.org_id
 		left join accounts a on a.id=case when o.personal_org then o.personal_owner_account_id else (
-		    select m.account_id from org_memberships m where m.org_id=o.id and m.role='owner' and m.removed_at is null
+		    select m.account_id from org_memberships m join accounts eligible on eligible.id=m.account_id
+		    where m.org_id=o.id and m.role='owner' and m.removed_at is null
+		      and eligible.status in ('active','past_due') and eligible.deletion_requested_at is null
+		      and eligible.email_verified_at is not null
+		    order by m.joined_at, m.account_id limit 1
 		) end and a.status in ('active','past_due') and a.deletion_requested_at is null and a.email_verified_at is not null
 		where e.id=$1 and e.protected and e.promotion_backup_warn_before_seconds > 0
 		  and e.promotion_backup_warn_before_seconds < e.promotion_backup_max_age_seconds

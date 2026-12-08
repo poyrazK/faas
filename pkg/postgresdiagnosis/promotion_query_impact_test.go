@@ -61,6 +61,8 @@ func TestPromotionQueryImpact(t *testing.T) {
 		{"restart", "mixed_database_boots", afterEnd},
 		{"coverage", "low_coverage", afterEnd},
 		{"older_server", "query_window_unavailable", afterEnd},
+		{"previous_release_unavailable", "release_history_unavailable", afterEnd},
+		{"previous_release_still_active", "cutover_unverified", afterEnd},
 		{"new_release", "release_changed_again", afterEnd},
 		{"active_changed_during_read", "release_changed_again", afterEnd},
 		{"rollback", "promotion_rolled_back", afterEnd},
@@ -68,7 +70,7 @@ func TestPromotionQueryImpact(t *testing.T) {
 		{"expired", "history_expired", cutover.Add(24 * time.Hour)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var queryReads, activeReads atomic.Int32
+			var queryReads, activeReads, previousReads atomic.Int32
 			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodGet {
 					t.Errorf("unexpected method %s", r.Method)
@@ -89,7 +91,15 @@ func TestPromotionQueryImpact(t *testing.T) {
 					}
 					body = promotion
 				case projectPath + "/release-sets/" + previousID:
-					body = previous
+					if previousReads.Add(1) == 1 && tc.name == "previous_release_unavailable" {
+						http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+						return
+					}
+					retired := previous
+					if tc.name == "previous_release_still_active" {
+						retired.Active = true
+					}
+					body = retired
 				case projectPath + "/release-sets/active":
 					current := active
 					if activeReads.Add(1) == 2 && tc.name == "active_changed_during_read" {
@@ -155,7 +165,15 @@ func TestPromotionQueryImpact(t *testing.T) {
 					!got.Comparison.Queries[0].CallRateIncreased || queryReads.Load() != 2 || activeReads.Load() != 2 {
 					t.Fatalf("unexpected successful impact: %+v", got)
 				}
-			case "still_sampling", "expired", "new_release", "rollback":
+			case "previous_release_unavailable":
+				if queryReads.Load() != 0 {
+					t.Fatal("comparison read query samples without a previous release")
+				}
+				retried := ReadPromotionQueryImpact(t.Context(), client, target, promotionID, tc.now)
+				if retried.Code != "promotion_query_windows_compared" || queryReads.Load() != 2 {
+					t.Fatalf("comparison did not recover: %+v", retried)
+				}
+			case "still_sampling", "expired", "new_release", "rollback", "previous_release_still_active":
 				if got.Status != "insufficient_evidence" || queryReads.Load() != 0 {
 					t.Fatalf("inconclusive promotion read Query Insights: %+v", got)
 				}
