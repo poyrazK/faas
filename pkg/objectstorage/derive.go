@@ -271,7 +271,7 @@ func (d *deriver) serveMiss(w http.ResponseWriter, r *http.Request, bucket state
 func (d *deriver) startRender(viewer *http.Request, bucket state.ObjectBucket, rule state.ObjectDeriveRule, values map[string]string, key, source string) (result deriveRender) {
 	defer func() {
 		if p := recover(); p != nil {
-			if p != http.ErrAbortHandler {
+			if err, ok := p.(error); !ok || !errors.Is(err, http.ErrAbortHandler) {
 				d.cfg.Log.Error("object derive render panicked", "bucket_id", bucket.ID, "rule", rule.Name, "panic", p)
 			}
 			d.cfg.Metrics.count("failed")
