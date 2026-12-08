@@ -211,8 +211,8 @@ func TestContractUnavailableNamesPublicReason(t *testing.T) {
 		cause error
 		want  string
 	}{
-		{name: "public reason", cause: fmt.Errorf("list: %w", &PublicReasonError{Reason: "the probe secret is not set", Err: errors.New("secretd 10.20.0.1: refused")}),
-			want: "API contract evidence is temporarily unavailable: the probe secret is not set"},
+		{name: "public reason", cause: fmt.Errorf("list: %w", &PublicReasonError{Reason: "the platform could not open the probe secret", Err: errors.New("secretd 10.20.0.1: refused")}),
+			want: "API contract evidence is unavailable: the platform could not open the probe secret"},
 		{name: "internal cause", cause: errors.New("secretd 10.20.0.1: refused"), want: "API contract evidence is temporarily unavailable"},
 	}
 	for _, tc := range tests {

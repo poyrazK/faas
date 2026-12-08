@@ -379,6 +379,11 @@ var catalog = map[string]Render{
 		Why:  "the MCP server has a published listing, so before taking traffic Gregale compared the new release's tools with the contract the listing promised; a tool was removed or its input narrowed, so the release was not promoted and the previous one keeps serving",
 		Fix:  "• run `gregale deployment <id> --json` and read hosting_receipt.smoke.mcp_contract for the breaking changes\n• keep the old tool or argument working, or make the new argument optional\n• to ship the break on purpose: `gregale mcp server deploy --allow-breaking --reason \"...\"`; customers are told through mcp.contract.changed and the listing's changelog",
 	},
+	api.CodeMCPProbeSecretMissing: {
+		Hint: "your MCP listing's probe secret is not set for this deployment; your current release keeps serving",
+		Why:  "the MCP server has a published listing that names a probe secret (--probe-secret), so before taking traffic Gregale lists the new release's tools with that secret as the bearer token; the deployment's environment does not hold it, so the tools could not be listed and the release was not promoted",
+		Fix:  "• set it: `gregale env set --app <slug> <NAME>=<token>` (the name is in the error), then deploy again\n• or republish the listing with another `--probe-secret`, or without one if your server lists tools without a token",
+	},
 	api.CodeImageNotFound: {
 		Hint: "the container image you asked for could not be pulled",
 		Why:  "the registry answered that the image or tag does not exist, or it is private and Gregale had no credentials for it",

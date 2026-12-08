@@ -1148,7 +1148,10 @@ that uses it records it.
 
 A server that checks credentials itself (`external-oauth`) needs a bearer
 token for the check to list its tools: store one as an app secret and
-publish with `--probe-secret <NAME>`; publish refuses without it. Servers
+publish with `--probe-secret <NAME>`; publish refuses without it. A
+production deploy whose environment does not hold that secret is refused
+at once with `mcp_probe_secret_missing`, naming the secret, and the
+previous release keeps serving. Servers
 behind gateway auth need nothing more: the check reaches the candidate
 directly.
 

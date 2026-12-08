@@ -47,7 +47,7 @@ func (e *VerificationUnavailableError) Error() string {
 		// while the node could not open the probe secret).
 		var public *PublicReasonError
 		if errors.As(e.Cause, &public) {
-			return "API contract evidence is temporarily unavailable: " + public.Reason
+			return "API contract evidence is unavailable: " + public.Reason
 		}
 		return "API contract evidence is temporarily unavailable"
 	default:
