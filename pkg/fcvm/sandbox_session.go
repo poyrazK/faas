@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/netns"
@@ -557,17 +558,39 @@ func (m *Manager) sandboxWebEgressRefusal() error {
 }
 
 // SandboxTaskResult is a sandbox task command's end (ADR-20261116182615 §3):
-// its exit code and standard output, capped at the task's limit.
+// its exit code and standard output, capped at the task's limit, and the
+// start of its standard error.
 type SandboxTaskResult struct {
 	ExitCode  int
 	Output    []byte
 	TimedOut  bool
 	Truncated bool
+	// Stderr is the last api.SandboxTaskStderrMaxBytes of standard error,
+	// starting on a UTF-8 boundary, which a failed session action answers
+	// when it printed nothing else: gregale-browser and gregale-desktop
+	// print why last, after any noise from the programs they run.
+	// StderrCut is whether earlier standard error was dropped.
+	Stderr    []byte
+	StderrCut bool
+}
+
+// keepStderrTail appends data to the standard error kept so far and keeps
+// its last api.SandboxTaskStderrMaxBytes, from a rune's first byte.
+func keepStderrTail(kept, data []byte, cut bool) ([]byte, bool) {
+	kept = append(kept, data...)
+	over := len(kept) - api.SandboxTaskStderrMaxBytes
+	if over <= 0 {
+		return kept, cut
+	}
+	for over < len(kept) && !utf8.RuneStart(kept[over]) {
+		over++
+	}
+	return append([]byte(nil), kept[over:]...), true
 }
 
 // RunSandboxTask runs argv in sandboxID's VM as the session's user, bounded
-// by timeout, and returns its exit code and at most maxOutput bytes of its
-// standard output. Standard error is discarded.
+// by timeout, and returns its exit code, at most maxOutput bytes of its
+// standard output and the start of its standard error.
 func (m *Manager) RunSandboxTask(ctx context.Context, instance, sandboxID string, argv []string, timeout time.Duration, maxOutput int64) (SandboxTaskResult, error) {
 	if len(argv) == 0 || timeout <= 0 || maxOutput <= 0 {
 		return SandboxTaskResult{}, errors.New("fcvm: incomplete sandbox task")
@@ -581,6 +604,10 @@ func (m *Manager) RunSandboxTask(ctx context.Context, instance, sandboxID string
 	defer func() { _ = conn.Close() }()
 	var out SandboxTaskResult
 	collect := func(stream uint32, data []byte) error {
+		if stream == sandboxproto.FrameStderr {
+			out.Stderr, out.StderrCut = keepStderrTail(out.Stderr, data, out.StderrCut)
+			return nil
+		}
 		if stream != sandboxproto.FrameStdout {
 			return nil
 		}

@@ -49,8 +49,12 @@ func sessionActionCommand(a *vmmdpb.RunSandboxAction, wake fcvm.SandboxWakeReque
 func sandboxDesktopActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan) (argv []string, timeout time.Duration, maxOutput int64, problem string) {
 	timeout = time.Duration(a.GetTimeoutMs()) * time.Millisecond
 	d := a.GetDesktop()
+	limit := time.Duration(api.SandboxBrowserActionTimeoutSec[plan.PlanIndex()]) * time.Second
+	if a.GetKind() == api.SandboxDesktopActionSteps {
+		limit = time.Duration(api.SandboxDesktopStepsTimeoutSec) * time.Second
+	}
 	switch {
-	case timeout <= 0 || timeout > time.Duration(api.SandboxBrowserActionTimeoutSec[plan.PlanIndex()])*time.Second:
+	case timeout <= 0 || timeout > limit:
 		return nil, 0, 0, "timeout_ms is outside the plan"
 	case a.GetMaxOutputBytes() < 1 || a.GetMaxOutputBytes() > int64(api.SandboxTaskOutputMaxBytes):
 		return nil, 0, 0, "max_output_bytes is out of range"
@@ -68,6 +72,14 @@ func sandboxDesktopActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan) (arg
 		argv = append(argv, "--screenshot", path)
 	}
 	inner, problem := desktopInnerCommand(a.GetKind(), a.GetText(), a.GetDirection(), d)
+	if a.GetKind() == api.SandboxDesktopActionSteps {
+		// The last step is the action's own command, answered with the
+		// screen; runDesktopSteps runs the others before it (amendment 23).
+		var steps []desktopStep
+		if steps, problem = desktopSteps(d); problem == "" {
+			inner = steps[len(steps)-1].inner
+		}
+	}
 	if problem != "" {
 		return nil, 0, 0, problem
 	}

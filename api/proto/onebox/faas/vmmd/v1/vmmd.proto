@@ -3912,6 +3912,20 @@ message RunSandboxDesktopAction {
   // triple clicks three times (ADR-20261124075005 amendment 11); double
   // is set with it, so a peer older than the field double clicks.
   bool triple = 17;
+  // steps are a desktop_steps action's steps, in order (ADR-20261124075005
+  // amendment 23): vmmd runs each under act, the screen settling after
+  // it, stops at the first that fails, and answers JSON of how far they
+  // got. settle_ms is the last step's wait before the screenshot.
+  repeated RunSandboxDesktopStep steps = 18;
+}
+
+// RunSandboxDesktopStep is one step of a desktop_steps action: a step
+// kind, its text and direction, and the rest of its fields.
+message RunSandboxDesktopStep {
+  string kind = 1;
+  string text = 2;
+  string direction = 3;
+  RunSandboxDesktopAction desktop = 4;
 }
 
 // RunSandboxActionDone is an action's end: the command's exit code and
@@ -4215,6 +4229,8 @@ message RunSandboxPersistDone {
   bool failed = 5;
   // sealed_key is a browser profile save's crashcrypt key, sealed.
   bytes sealed_key = 6;
+  // Present for workspace captures that measured the unpacked size.
+  optional int64 unpacked_bytes = 7;
 }
 
 // RunSandboxPersistRecorded: agentd recorded the snapshot as ready, or
@@ -4242,6 +4258,8 @@ message PersistSandboxWorkspaceRequest {
   // path is the directory to archive, relative to /workspace; empty is the
   // whole workspace.
   string path = 3;
+  // Optional job archive attempt, used to reconcile a lost response.
+  string archive_attempt_id = 4;
 }
 
 message PersistSandboxWorkspaceResponse {

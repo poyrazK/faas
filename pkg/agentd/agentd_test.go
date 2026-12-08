@@ -38,6 +38,9 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 	pool := pgtest.Open(t)
 	ctx := context.Background()
 	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro');
+		CREATE TABLE idempotency_keys (key text NOT NULL, account_id uuid NOT NULL,
+			response_status integer NOT NULL, response_body bytea NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+			PRIMARY KEY (account_id, key));
 		CREATE TABLE orgs (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro');
 		CREATE TABLE resource_namespaces (id uuid PRIMARY KEY);
 		CREATE TABLE platform_tenants (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id), status text NOT NULL,
@@ -59,7 +62,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		CREATE TABLE apps (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, slug text NOT NULL, status text NOT NULL DEFAULT 'active');
 		CREATE TABLE layer_artifact_retention (storage_key text PRIMARY KEY, state text NOT NULL DEFAULT 'retained');
 		CREATE TABLE deployments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), app_id uuid NOT NULL, status text NOT NULL,
-			error text, rootfs_key text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now());
+			error text, rootfs_key text NOT NULL DEFAULT '', deleted_at timestamptz, created_at timestamptz NOT NULL DEFAULT now());
 		CREATE TABLE managed_realtime_endpoints (id uuid PRIMARY KEY);`); err != nil {
 		t.Fatal(err)
 	}
@@ -127,10 +130,16 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261206202656700_sandbox_profile_app_read_backfill.sql",
 		// ADR-20261124075005 amendment 21: claimable sessions notify.
 		"20261207150631100_sandbox_session_claimable_notify.sql",
+
+		"20261208094833100_sandbox_jobs.sql",
+		"20261208094833400_sandbox_job_template_build.sql",
+		"20261208094833800_sandbox_source_unpacked_size.sql",
 		// ADR-20261206194509: storage state kinds (kind CHECK v6).
 		"20261208090000100_sandbox_browser_storage_state.sql", "20261208090000200_sandbox_browser_storage_state_validate.sql",
 		// ADR-20261207200000: gregale_sandbox exec kinds (kind CHECK v7).
-		"20261208091358100_sandbox_exec_actions.sql", "20261208091358200_sandbox_exec_actions_validate.sql"} {
+		"20261208091358100_sandbox_exec_actions.sql", "20261208091358200_sandbox_exec_actions_validate.sql",
+		// ADR-20261124075005 amendment 23: desktop_steps (kind CHECK v8).
+		"20261208100512100_sandbox_desktop_steps.sql", "20261208100512200_sandbox_desktop_steps_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

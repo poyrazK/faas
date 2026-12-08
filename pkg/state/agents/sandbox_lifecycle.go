@@ -39,8 +39,9 @@ type SandboxClaim struct {
 	// ImageKey is the seller image's artifact (drive1) in the artifact
 	// store; ImageMissing marks a session from an image that is no longer
 	// ready. A preset session has neither.
-	ImageKey     string
-	ImageMissing bool
+	ImageKey        string
+	ImageMissing    bool
+	TemplateBuildID string
 	// StartCmd, ReadyCmd and ReadyTimeout are a template session's
 	// commands; empty for any other session.
 	StartCmd     string
@@ -247,7 +248,7 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 		VolumeGB: int(row.VolumeGb), VolumeBackupID: volumeBackup, VolumeNodeID: row.VolumeNodeID,
 		VolumeStoredBackupID: row.VolumeStoredBackupID, ID: row.ID, AccountID: row.AccountID, Plan: row.Plan, RAMMB: int(row.RamMb), Network: row.NetworkMode,
 		WorkspaceKey: row.WorkspaceKey, WorkspaceMissing: row.WorkspaceMissing, ImageKey: row.ImageKey,
-		ImageMissing: row.FromImage && row.ImageKey == "", StartCmd: row.StartCmd, ReadyCmd: row.ReadyCmd,
+		ImageMissing: row.FromImage && row.ImageKey == "", TemplateBuildID: row.TemplateBuildID, StartCmd: row.StartCmd, ReadyCmd: row.ReadyCmd,
 		ReadyTimeout: time.Duration(row.ReadyTimeoutS) * time.Second, Browser: row.Browser, DesktopResolution: row.DesktopResolution, Record: row.Record, Exec: api.IsSandboxExecActionKind(row.FirstActionKind), Task: task, EgressAllow: row.EgressAllow, EgressDeny: row.EgressDeny, LeaseToken: token,
 		CreatedAt: row.CreatedAt.Time.UTC(), Preset: row.Preset,
 		Locale:        localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),

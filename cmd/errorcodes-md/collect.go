@@ -97,7 +97,7 @@ func collect(root string) (*collection, error) {
 			if err != nil {
 				return err
 			}
-			if !bytes.Contains(src, []byte("const")) && !bytes.Contains(src, []byte("Problem")) {
+			if !bytes.Contains(src, []byte("const")) && !bytes.Contains(src, []byte("Problem")) && !bytes.Contains(src, []byte("aiCallRejection{")) {
 				return nil
 			}
 			rel, err := filepath.Rel(root, filepath.Dir(p))
@@ -235,6 +235,17 @@ func (c *collection) file(name, pkg string, src []byte) error {
 				s.docs = append(s.docs, sc.str(n.Args[0]))
 			}
 		case *ast.CompositeLit:
+			if sc.isRejectionType(n.Type) {
+				// aiCallRejection{status, code, title}: the AI gateway's
+				// refusals, written as problems by the outbound handler.
+				if len(n.Elts) == 3 {
+					s := get(n)
+					s.status = sc.status(n.Elts[0])
+					s.code = sc.str(n.Elts[1])
+					s.title = sc.str(n.Elts[2])
+				}
+				return true
+			}
 			if !sc.isProblemType(n.Type) {
 				return true
 			}
@@ -337,7 +348,8 @@ func (sc fileScope) helper(fd *ast.FuncDecl) {
 }
 
 // recordCall keeps a call that passes a code-shaped argument (a snake_case
-// literal or a Code* constant), in case its callee is a helper.
+// literal, or a constant named Code* or *Code), in case its callee is a
+// helper.
 func (sc fileScope) recordCall(n *ast.CallExpr) {
 	var pkg, name string
 	switch fun := n.Fun.(type) {
@@ -362,14 +374,20 @@ func (sc fileScope) recordCall(n *ast.CallExpr) {
 				codeLike = true
 			}
 		case *ast.Ident:
-			codeLike = codeLike || strings.HasPrefix(a.Name, "Code")
+			codeLike = codeLike || codeName(a.Name)
 		case *ast.SelectorExpr:
-			codeLike = codeLike || strings.HasPrefix(a.Sel.Name, "Code")
+			codeLike = codeLike || codeName(a.Sel.Name)
 		}
 	}
 	if codeLike {
 		sc.c.calls = append(sc.c.calls, call{pkg: pkg, name: name, args: args})
 	}
+}
+
+// codeName reports whether a constant's name says it holds a code, such as
+// api.CodeAppLimit or aiResponseBlockedCode.
+func codeName(name string) bool {
+	return strings.HasPrefix(name, "Code") || (len(name) > len("Code") && strings.HasSuffix(name, "Code"))
 }
 
 func codeShape(s string) bool {
@@ -408,6 +426,14 @@ func (sc fileScope) isProblemType(t ast.Expr) bool {
 		return t.Sel.Name == "Problem" && sc.isAPI(t.X)
 	}
 	return false
+}
+
+// isRejectionType reports whether t is pkg/outbound's aiCallRejection, a
+// refusal the AI gateway turns into a problem from its positional status,
+// code and title.
+func (sc fileScope) isRejectionType(t ast.Expr) bool {
+	id, ok := t.(*ast.Ident)
+	return ok && id.Name == "aiCallRejection" && sc.pkg == sc.c.module+"/pkg/outbound"
 }
 
 // chainRoot walks down a method chain (x.WithA(…).WithB(…)) to the problem it

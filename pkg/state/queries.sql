@@ -10818,12 +10818,12 @@ ON CONFLICT (cache_app_id, app_id) DO UPDATE SET env_key = EXCLUDED.env_key, sco
     source = CASE WHEN EXCLUDED.source = 'manifest' THEN managed_valkey_cache_grants.source ELSE EXCLUDED.source END;
 
 -- name: GetManagedValkeyCacheGrant :one
-SELECT env_key, source, scope FROM managed_valkey_cache_grants
+SELECT account_id, env_key, source, scope FROM managed_valkey_cache_grants
 WHERE cache_app_id = sqlc.arg(cache_app_id)::uuid AND app_id = sqlc.arg(app_id)::uuid;
 
 -- name: ListManagedValkeyCacheGrants :many
 -- One cache's bindings to live apps.
-SELECT a.slug AS app_slug, g.env_key, g.source, g.scope
+SELECT g.app_id, g.account_id, a.slug AS app_slug, g.env_key, g.source, g.scope
 FROM managed_valkey_cache_grants g
 JOIN apps a ON a.id = g.app_id
 WHERE g.cache_app_id = sqlc.arg(cache_app_id)::uuid
@@ -10833,7 +10833,7 @@ ORDER BY a.slug;
 -- name: RevokeManagedValkeyCacheGrant :one
 DELETE FROM managed_valkey_cache_grants
 WHERE cache_app_id = sqlc.arg(cache_app_id)::uuid AND app_id = sqlc.arg(app_id)::uuid
-RETURNING env_key, source, scope;
+RETURNING account_id, env_key, source, scope;
 
 -- name: ListAccountManagedValkeyCacheGrants :many
 -- Every binding of an account's caches to its live apps, so a deploy can
