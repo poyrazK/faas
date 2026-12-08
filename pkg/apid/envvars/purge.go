@@ -29,18 +29,26 @@ func PurgeHistory(ctx context.Context, versions state.SecretVersionStore, projec
 		return out, nil
 	}
 	environment := projectEnvironmentOf(requested)
+	// The purge already happened: a failed lookup only leaves the warning out.
+	if projectShares(ctx, projects, app, environment, key) {
+		out.ProjectEnvironment = environment
+	}
+	return out, nil
+}
+
+// projectShares reports whether the project environment holds key as a shared
+// secret; false when the lookup fails.
+func projectShares(ctx context.Context, projects ProjectSecretLister, app state.App, environment, key string) bool {
 	shared, err := projects.ListProjectEnvironmentSecrets(ctx, app.AccountID, app.ProjectID, environment)
 	if err != nil {
-		// The purge happened; only the warning is unknown.
-		return out, nil
+		return false
 	}
 	for _, secret := range shared {
 		if secret.Key == key {
-			out.ProjectEnvironment = environment
-			break
+			return true
 		}
 	}
-	return out, nil
+	return false
 }
 
 // projectEnvironmentOf mirrors state's workload environment mapping: the
