@@ -23,15 +23,19 @@ async function openWorkload(context, accessURL, deploymentID, probePath = "/") {
 
   const page = await context.newPage();
   try {
-    const responsePromise = page.waitForResponse(response => response.url() === probe.href, { timeout: 15000 });
-    const navigation = page.goto(probe.href, { waitUntil: "commit", timeout: 15000 }).then(() => null, error => {
-      if (error.message?.includes("net::ERR_ABORTED")) return error;
-      throw error;
-    });
-    const [response, aborted] = await Promise.all([responsePromise, navigation]);
-    // A 204 supplies an HTTP response without committing a browser document.
-    if (aborted && response.status() !== 204) throw aborted;
-    if (await response.headerValue("x-faas-deployment-id") !== deploymentID) {
+    // Pause the original response at its headers. Closing the page then drops
+    // the body without following a redirect or downloading an attachment.
+    const session = await context.newCDPSession(page);
+    await session.send("Fetch.enable", { patterns: [{ requestStage: "Response" }] });
+    const intercepted = new Promise(resolve => session.once("Fetch.requestPaused", resolve));
+    const response = await Promise.race([
+      intercepted,
+      page.goto(probe.href, { waitUntil: "commit", timeout: 15000 }).then(() => {
+        throw new Error("Browser probe did not capture a response");
+      }),
+    ]);
+    const identities = (response.responseHeaders ?? []).filter(header => header.name.toLowerCase() === "x-faas-deployment-id");
+    if (response.request.url !== probe.href || identities.length !== 1 || identities[0].value !== deploymentID) {
       throw new Error("Unexpected deployment identity");
     }
     return access.origin;

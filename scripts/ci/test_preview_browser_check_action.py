@@ -43,33 +43,49 @@ class PreviewBrowserCheckActionTest(unittest.TestCase):
             module = root / "node_modules" / "@playwright" / "test"
             module.mkdir(parents=True)
             (module / "index.js").write_text("""
+const assert = require("node:assert/strict");
+const {EventEmitter} = require("node:events");
+
 exports.chromium = {launch: async () => ({
   close: async () => {},
-  newContext: async () => ({
-    request: {post: async () => ({status: () => 204})},
-    storageState: async () => {},
-    newPage: async () => {
-      let onResponse;
-      return {
-        waitForResponse: predicate => new Promise(resolve => {
-          onResponse = response => { if (predicate(response)) resolve(response); };
-        }),
+  newContext: async () => {
+    let session;
+    let paused = false;
+    return {
+      request: {post: async () => ({status: () => 204})},
+      storageState: async () => {},
+      newCDPSession: async () => {
+        session = new EventEmitter();
+        session.send = async (method, options) => {
+          assert.equal(method, "Fetch.enable");
+          assert.deepEqual(options.patterns, [{requestStage: "Response"}]);
+          paused = true;
+        };
+        return session;
+      },
+      newPage: async () => ({
         goto: async url => {
+          assert.equal(paused, true);
+          const path = new URL(url).pathname;
+          if (path === "/timeout") throw new Error("page.goto: Timeout exceeded");
           const probes = {
             "https://web.example/": "web-id",
             "https://api.example/healthz": "api-id",
+            "https://api.example/ready": "api-id",
+            "https://api.example/reset": "api-id",
+            "https://api.example/download": "api-id",
+            "https://api.example/redirect": "api-id",
           };
-          const path = new URL(url).pathname;
-          const noContent = path === "/ready";
-          const id = noContent || path === "/aborted" || path === "/timeout" ? "api-id" : probes[url];
-          onResponse({url: () => url, status: () => noContent ? 204 : 200, headerValue: async () => id});
-          if (noContent || path === "/aborted") throw new Error("page.goto: net::ERR_ABORTED");
-          if (path === "/timeout") throw new Error("page.goto: Timeout exceeded");
+          const responseHeaders = probes[url] ? [{name: "X-Faas-Deployment-Id", value: probes[url]}] : [];
+          if (path === "/download") responseHeaders.push({name: "Content-Disposition", value: "attachment"});
+          const responseStatusCode = {"/ready": 204, "/reset": 205, "/redirect": 302}[path] ?? 200;
+          session.emit("Fetch.requestPaused", {request: {url}, responseHeaders, responseStatusCode});
+          return new Promise(() => {});
         },
-        close: async () => {},
-      };
-    },
-  }),
+        close: async () => { paused = false; },
+      }),
+    };
+  },
 })};
 """, encoding="utf-8")
             settings = {"directory": directory, "parent": "api", "accessURL": "https://api.example/redeem#token",
@@ -85,7 +101,9 @@ exports.chromium = {launch: async () => ({
                 ({**settings, "deploymentID": "different"}, ""),
                 ({**settings, "probePath": "/ready"}, "api-id"),
                 ({**settings, "probePath": "/ready", "deploymentID": "different"}, ""),
-                ({**settings, "probePath": "/aborted"}, ""),
+                ({**settings, "probePath": "/reset"}, "api-id"),
+                ({**settings, "probePath": "/download"}, "api-id"),
+                ({**settings, "probePath": "/redirect"}, "api-id"),
                 ({**settings, "probePath": "/timeout"}, ""),
                 ({**settings, "probePath": "//web.example/"}, ""),
             ):
@@ -102,7 +120,7 @@ exports.chromium = {launch: async () => ({
             try:
                 spec = Path("fixture.spec.cjs")
                 spec.touch()
-                for count, expected_timeout in ((0, 45), (1, 45), (4, 120)):
+                for count, expected_timeout in ((0, 45), (1, 45), (4, 120), (20, 520)):
                     with (
                         self.subTest(workloads=count),
                         patch.dict(browser_check.os.environ, {"GREGALE_BROWSER_SPEC": spec.name,
@@ -117,6 +135,60 @@ exports.chromium = {launch: async () => ({
                         self.assertEqual(run.call_args.kwargs["timeout"], expected_timeout)
             finally:
                 os.chdir(original_directory)
+
+    def test_project_playwright_stays_within_the_grant_budget(self):
+        workload = {"parent_app": "api", "deployment_id": DEPLOYMENT, "access_url": GRANT["access_url"]}
+
+        def run(command, **kwargs):
+            if command[0] == "node":
+                self.assertEqual(kwargs["timeout"], 20)
+                return subprocess.CompletedProcess(command, 0, stdout=json.dumps([DEPLOYMENT]))
+            self.assertEqual(kwargs["timeout"], 10)
+            Path(kwargs["env"]["GREGALE_PLAYWRIGHT_RESULT"]).write_text('{"passed":true}')
+            return subprocess.CompletedProcess(command, 0)
+
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.dict(browser_check.os.environ, {"GREGALE_BROWSER_SPEC": "fixture.spec.cjs", "GREGALE_PREVIEW_PARENT": "api"}),
+            patch.object(browser_check.time, "monotonic", side_effect=[100, 110]),
+            patch.object(browser_check.subprocess, "run", side_effect=run),
+        ):
+            observed, failure = browser_check.run_playwright(GRANT["access_url"], DEPLOYMENT, directory, [workload],
+                                                             setup_result="", deadline=120)
+            self.assertEqual((observed, failure), ([DEPLOYMENT], ""))
+
+    def test_project_setup_precedes_grant_and_reports_setup_failure(self):
+        project = {**PREVIEW, "environment": True, "spec": "fixture.spec.cjs"}
+        workload = {"parent_app": "api", "preview": "pr-9-api", "deployment_id": DEPLOYMENT,
+                    "commit_sha": HEAD, "access_url": GRANT["access_url"]}
+        events = []
+        attempts = []
+
+        def exchange(request):
+            events.append("exchange")
+            attempts.append(request.copy())
+            if len(attempts) == 1:
+                return 200, {"check": {**GRANT["check"], "id": DEPLOYMENT, "workloads": [workload]},
+                             "workload_access": [workload]}
+            return 200, {"check": {"outcome": "failed"}}
+
+        def setup():
+            events.append("setup")
+            return "Install Chromium"
+
+        with (
+            patch.object(browser_check, "deployment_event", return_value=(HEAD, project)),
+            patch.object(browser_check, "committed_spec_digest", return_value=""),
+            patch.object(browser_check, "prepare_playwright", side_effect=setup),
+            patch.object(browser_check, "exchange", side_effect=exchange),
+            patch.object(browser_check, "mask_access_url"),
+            patch.dict(browser_check.os.environ, {"GITHUB_STEP_SUMMARY": ""}),
+        ):
+            self.assertEqual(browser_check.main(), 1)
+        self.assertEqual(events, ["setup", "exchange", "exchange"])
+        self.assertEqual(attempts[1]["first_failure"], "Install Chromium")
+        self.assertEqual(attempts[1]["check_id"], DEPLOYMENT)
+        self.assertEqual(attempts[1]["observed_workloads"], [])
 
     def test_playwright_reporter_keeps_only_the_verdict_and_failing_title(self):
         run_reporter = """

@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -17,6 +18,8 @@ DEPLOYMENT_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 SHA = re.compile(r"[0-9a-f]{40}")
 TEST_PATH = re.compile(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*\.(?:spec|test)\.(?:[cm]?[jt]s)")
 TITLE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._:/()-]{0,119}")
+# Reserve time to publish the verdict before the 20-minute project grant expires.
+PROJECT_BROWSER_BUDGET = 18 * 60
 
 
 class BrowserCheckRejected(ValueError):
@@ -111,21 +114,38 @@ def deployment_event():
     return head, target
 
 
-def run_playwright(access, deployment, directory, workloads=None, spec_digest="", *, probe_path="/"):
-    observed = [] if workloads else ""
+def prepare_playwright():
     spec = os.environ["GREGALE_BROWSER_SPEC"]
     if (not TEST_PATH.fullmatch(spec) or any(part in (".", "..") for part in spec.split("/"))
             or not Path(spec).is_file() or not Path(spec).resolve().is_relative_to(Path.cwd())):
-        return observed, "Find Playwright spec"
-    playwright = Path("node_modules/.bin/playwright").absolute()
+        return "Find Playwright spec"
     setup = [(["npm", "ci"], "Install repository dependencies", 240)]
     if not os.environ.get("GREGALE_BROWSER_EXECUTABLE"):
-        setup.append(([str(playwright), "install", "--with-deps", "chromium"], "Install Chromium", 300))
+        setup.append(([str(playwright_binary()), "install", "--with-deps", "chromium"], "Install Chromium", 300))
     for command, title, timeout in setup:
         try:
             subprocess.run(command, check=True, timeout=timeout)
         except (OSError, subprocess.SubprocessError):
-            return observed, title
+            return title
+    return ""
+
+
+def playwright_binary():
+    return Path("node_modules/.bin/playwright").absolute()
+
+
+def within_browser_budget(seconds, deadline):
+    return seconds if deadline is None else min(seconds, deadline - time.monotonic())
+
+
+def run_playwright(access, deployment, directory, workloads=None, spec_digest="", *, probe_path="/",
+                   setup_result=None, deadline=None):
+    observed = [] if workloads else ""
+    if setup_result is None:
+        setup_result = prepare_playwright()
+    if setup_result:
+        return observed, setup_result
+    spec = os.environ["GREGALE_BROWSER_SPEC"]
     if spec_digest:
         try:
             matches_committed_spec = hashlib.sha256(Path(spec).read_bytes()).hexdigest() == spec_digest
@@ -133,8 +153,10 @@ def run_playwright(access, deployment, directory, workloads=None, spec_digest=""
             matches_committed_spec = False
         if not matches_committed_spec:
             return observed, "Verify committed Playwright spec"
-    # Allow 20 seconds for browser setup, plus redemption (10s) and navigation (15s) per workload.
-    prepare_timeout = 20 + 25 * (len(workloads) if workloads else 1)
+    # Allow 20 seconds for Chromium startup, plus redemption (10s) and a probe (15s) per workload.
+    prepare_timeout = within_browser_budget(20 + 25 * (len(workloads) if workloads else 1), deadline)
+    if prepare_timeout <= 0:
+        return observed, "Verify exact workloads in Chromium"
     try:
         settings = {"accessURL": access, "deploymentID": deployment, "directory": directory,
                     "workloads": workloads, "parent": os.environ["GREGALE_PREVIEW_PARENT"],
@@ -160,15 +182,18 @@ def run_playwright(access, deployment, directory, workloads=None, spec_digest=""
             {w["parent_app"]: urllib.parse.urlunsplit((*trusted_url(w["access_url"])[:2], "", "", ""))
              for w in workloads}
         )
+    test_timeout = within_browser_budget(480, deadline)
+    if test_timeout <= 0:
+        return observed, "Run Playwright spec"
     try:
         with tempfile.TemporaryDirectory(dir=directory) as result_dir:
             result_path = Path(result_dir).resolve() / "result.json"
             env["GREGALE_PLAYWRIGHT_RESULT"] = str(result_path)
             reporter = ACTION_SOURCE / "reporter.cjs"
             tests = subprocess.run(
-                [str(playwright), "test", "--config", str(Path(directory) / "playwright.config.cjs"),
+                [str(playwright_binary()), "test", "--config", str(Path(directory) / "playwright.config.cjs"),
                  "--reporter", str(reporter), "--", re.escape("/" + spec) + "$"],
-                stdout=subprocess.DEVNULL, env=env, timeout=480, check=False,
+                stdout=subprocess.DEVNULL, env=env, timeout=test_timeout, check=False,
             )
             with result_path.open(encoding="utf-8") as result:
                 verdict = json.loads(result.read(2048))
@@ -214,10 +239,15 @@ def superseded_preview_check(request, status, response):
 
 def main():
     head, request = deployment_event()
+    runner_options = {}
     if request.get("environment"):
         digest = committed_spec_digest(head, request["spec"])
         if digest:
             request["spec_sha256"] = digest
+        # Installation can take nine minutes. Do it before requesting access
+        # so the project grant is available for every workload and the spec.
+        runner_options["setup_result"] = prepare_playwright()
+        runner_options["deadline"] = time.monotonic() + PROJECT_BROWSER_BUDGET
     status, grant = exchange(request)
     if superseded_preview_check(request, status, grant):
         print("A newer preview or browser check replaced this check.")
@@ -247,7 +277,7 @@ def main():
         mask_access_url(access)
     with tempfile.TemporaryDirectory(prefix="gregale-playwright-", dir=os.environ.get("RUNNER_TEMP")) as directory:
         observed, failure = run_playwright(access, deployment, directory, workloads, request.get("spec_sha256", ""),
-                                           probe_path=grant.get("probe_path", "/"))
+                                           probe_path=grant.get("probe_path", "/"), **runner_options)
     request.update({"outcome": "failed" if failure else "passed", "first_failure": failure})
     if workloads:
         request.update({"check_id": identity["id"], "observed_workloads": observed})

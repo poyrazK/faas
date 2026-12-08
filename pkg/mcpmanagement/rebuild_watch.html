@@ -384,6 +384,11 @@
       log.warning = "Build logs are unavailable for the selected build.";
       if (p.build_id) log.next = null;
       log.more = false;
+    } else if (!log.next && capabilities.serverTools && exactBuildLogAction(next, result, log.build, "0")) {
+      // A restored card can receive an unavailable page before it has a tool
+      // reference. Reuse the verified build selector at the saved checkpoint.
+      log.next = {tool: next.tool, arguments: {...next.arguments, after_seq: log.after}};
+      log.started = false;
     }
     box.hidden = false;
     box.querySelector("summary").textContent = "Build logs";

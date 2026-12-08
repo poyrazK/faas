@@ -46,6 +46,11 @@ requires a passing browser check for that deployment.
 
 Run `gregale github setup web --preview --require-preview-browser-check tests/preview.spec.ts`
 on the root app. Commit the generated workflow and repository Playwright spec.
+The generated job allows 35 minutes. It installs repository dependencies and
+Chromium before requesting browser sessions, leaving the access window for the
+workload probes and Playwright spec. Rerun the setup command and commit the
+generated update to apply this schedule to an existing workflow.
+
 Each selected protected HTTP workload gets a deployment-bound browser session.
 The spec uses the root preview as its base URL and can read the exact origins
 of other workloads from the `GREGALE_PREVIEW_WORKLOAD_URLS` JSON map, keyed by

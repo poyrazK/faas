@@ -19,10 +19,6 @@ const messages = [];
 const host = {postMessage: message => messages.push(message)};
 let onMessage;
 const window = {parent: host, addEventListener: (_kind, listener) => { onMessage = listener; }};
-runInNewContext(script, {
-  window, document: {getElementById: node, addEventListener() {}}, URL,
-  setTimeout: () => 1, clearTimeout() {},
-});
 function receive(message) {
   onMessage({source: host, origin: "https://host.example", data: {jsonrpc: "2.0", ...message}});
 }
@@ -30,9 +26,19 @@ function toolResult(structuredContent) {
   receive({method: "ui/notifications/tool-result", params: {structuredContent}});
 }
 
-const init = messages.find(message => message.method === "ui/initialize");
-receive({id: init.id, result: {protocolVersion: init.params.protocolVersion, hostCapabilities: {serverTools: true}}});
-await setImmediate();
+async function attachCard() {
+  elements.clear();
+  messages.length = 0;
+  runInNewContext(script, {
+    window, document: {getElementById: node, addEventListener() {}}, URL,
+    setTimeout: () => 1, clearTimeout() {},
+  });
+  const init = messages.find(message => message.method === "ui/initialize");
+  receive({id: init.id, result: {protocolVersion: init.params.protocolVersion, hostCapabilities: {serverTools: true}}});
+  await setImmediate();
+}
+
+await attachCard();
 
 const head = "b".repeat(40);
 const built = "a".repeat(40);
@@ -139,5 +145,23 @@ assert.equal(compareCall.params.name, "gregale_verify_preview_route");
 assert.equal(compareCall.params.arguments.target_url, target);
 receive({id: compareCall.id, result: {isError: true, structuredContent: {message: "Fixture stopped after checking the target"}}});
 await compare;
+
+await attachCard();
+toolResult(unavailable);
+assert.match(node("preview-log-status").textContent, /unavailable/);
+const freshRead = node("refresh").handlers.click();
+const freshCall = messages.at(-1);
+assert.deepEqual({...freshCall.params.arguments}, selector);
+receive({id: freshCall.id, result: {structuredContent: verified}});
+await freshRead;
+
+const freshLogRead = node("refresh").handlers.click();
+const freshLogCall = messages.at(-1);
+assert.deepEqual({...freshLogCall.params.arguments}, nextPage("1").arguments);
+receive({id: freshLogCall.id, result: {structuredContent: {...verified, build_logs_next: nextPage("2"),
+  preview: {...verified.preview, build_log_page: {...log, after_seq: "1", next_after_seq: "2",
+    lines: [{seq: "2", line: "Output from the restored cursor"}]}}}}});
+await freshLogRead;
+assert.equal(node("preview-log-lines").textContent, "Output from the restored cursor");
 
 console.log("Release card preserved the PR head, receipt, refresh, log cursor, and route targets.");

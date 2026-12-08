@@ -13,6 +13,8 @@ func TestCanRerunOnlyStandaloneGeneratedBrowserJob(t *testing.T) {
 		want           bool
 	}{
 		{"generated job", workflow, true},
+		{"legacy generated deadline", strings.Replace(workflow, "timeout-minutes: 35", "timeout-minutes: 20", 1), true},
+		{"unrecognized deadline", strings.Replace(workflow, "timeout-minutes: 35", "timeout-minutes: 60", 1), false},
 		{"independent job", workflow + "  deploy:\n    runs-on: ubuntu-22.04\n", true},
 		{"dependent job", workflow + "  deploy:\n    needs: [browser-check]\n", false},
 		{"dependent scalar", workflow + "  deploy:\n    needs: browser-check\n", false},

@@ -22,7 +22,7 @@ func Job(app, spec, actionSHA string) string {
     name: %s
     if: ${{ github.event_name == 'deployment_status' && github.event.deployment_status.state == 'success' && github.event.deployment.task == 'gregale-deploy' && startsWith(github.event.deployment.environment, 'preview/') }}
     runs-on: ubuntu-22.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     permissions:
       contents: read
       id-token: write
@@ -69,7 +69,15 @@ func CanRerun(content []byte, app, spec string) bool {
 		return false
 	}
 	var expected map[string]map[string]any
-	if yaml.Unmarshal([]byte(Job(app, spec, sha)), &expected) != nil || !reflect.DeepEqual(job, expected[jobID]) {
+	if yaml.Unmarshal([]byte(Job(app, spec, sha)), &expected) != nil {
+		return false
+	}
+	// Standalone workflows generated before the deadline was extended can
+	// still be rerun while customers update their pinned workflow.
+	if job["timeout-minutes"] == 20 {
+		expected[jobID]["timeout-minutes"] = 20
+	}
+	if !reflect.DeepEqual(job, expected[jobID]) {
 		return false
 	}
 	for name, candidate := range workflow.Jobs {
