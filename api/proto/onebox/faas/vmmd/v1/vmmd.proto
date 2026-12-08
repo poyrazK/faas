@@ -4229,6 +4229,8 @@ message RunSandboxPersistDone {
   bool failed = 5;
   // sealed_key is a browser profile save's crashcrypt key, sealed.
   bytes sealed_key = 6;
+  // Present for workspace captures that measured the unpacked size.
+  optional int64 unpacked_bytes = 7;
 }
 
 // RunSandboxPersistRecorded: agentd recorded the snapshot as ready, or
@@ -4256,6 +4258,8 @@ message PersistSandboxWorkspaceRequest {
   // path is the directory to archive, relative to /workspace; empty is the
   // whole workspace.
   string path = 3;
+  // Optional job archive attempt, used to reconcile a lost response.
+  string archive_attempt_id = 4;
 }
 
 message PersistSandboxWorkspaceResponse {
