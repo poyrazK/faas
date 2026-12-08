@@ -215,8 +215,8 @@ func runDesktopStepCommand(ctx context.Context, runner sandboxTaskRunner, wake f
 	switch {
 	case res.TimedOut:
 		return "the steps ran out of the action's time"
-	case res.ExitCode != 0 && len(strings.TrimSpace(string(res.Output))) > 0:
-		return strings.TrimPrefix(strings.TrimSpace(string(res.Output)), "gregale-desktop: ")
+	case res.ExitCode != 0 && len(strings.TrimSpace(string(actionOutput(res)))) > 0:
+		return strings.TrimPrefix(strings.TrimSpace(string(actionOutput(res))), "gregale-desktop: ")
 	case res.ExitCode != 0:
 		return fmt.Sprintf("it exited %d", res.ExitCode)
 	}
@@ -272,7 +272,7 @@ func desktopStepsDone(id string, code int32, answer desktopStepsAnswer, shot, ma
 func (s *Server) desktopStepsEnd(ctx context.Context, runner sandboxTaskRunner, wake fcvm.SandboxWakeRequest, a *vmmdpb.RunSandboxAction,
 	run *desktopStepsRun, res fcvm.SandboxTaskResult, shot int64) *vmmdpb.RunSandboxEvent {
 	steps := len(a.GetDesktop().GetSteps())
-	output := strings.TrimSpace(string(res.Output))
+	output := strings.TrimSpace(string(actionOutput(res)))
 	switch {
 	case res.TimedOut:
 		return s.desktopStepFailed(ctx, runner, wake, a, run, steps-1, "the steps ran out of the action's time", time.Now())

@@ -557,17 +557,21 @@ func (m *Manager) sandboxWebEgressRefusal() error {
 }
 
 // SandboxTaskResult is a sandbox task command's end (ADR-20261116182615 §3):
-// its exit code and standard output, capped at the task's limit.
+// its exit code and standard output, capped at the task's limit, and the
+// start of its standard error.
 type SandboxTaskResult struct {
 	ExitCode  int
 	Output    []byte
 	TimedOut  bool
 	Truncated bool
+	// Stderr is the first api.SandboxTaskStderrMaxBytes of standard error,
+	// which a failed session action answers when it printed nothing else.
+	Stderr []byte
 }
 
 // RunSandboxTask runs argv in sandboxID's VM as the session's user, bounded
-// by timeout, and returns its exit code and at most maxOutput bytes of its
-// standard output. Standard error is discarded.
+// by timeout, and returns its exit code, at most maxOutput bytes of its
+// standard output and the start of its standard error.
 func (m *Manager) RunSandboxTask(ctx context.Context, instance, sandboxID string, argv []string, timeout time.Duration, maxOutput int64) (SandboxTaskResult, error) {
 	if len(argv) == 0 || timeout <= 0 || maxOutput <= 0 {
 		return SandboxTaskResult{}, errors.New("fcvm: incomplete sandbox task")
@@ -581,6 +585,12 @@ func (m *Manager) RunSandboxTask(ctx context.Context, instance, sandboxID string
 	defer func() { _ = conn.Close() }()
 	var out SandboxTaskResult
 	collect := func(stream uint32, data []byte) error {
+		if stream == sandboxproto.FrameStderr {
+			if room := api.SandboxTaskStderrMaxBytes - len(out.Stderr); room > 0 {
+				out.Stderr = append(out.Stderr, data[:min(room, len(data))]...)
+			}
+			return nil
+		}
 		if stream != sandboxproto.FrameStdout {
 			return nil
 		}

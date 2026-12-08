@@ -1477,8 +1477,19 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 		return s.desktopStepsEnd(ctx, runner, wake, a, steps, res, shot)
 	}
 	return &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_ActionDone{ActionDone: &vmmdpb.RunSandboxActionDone{
-		ActionId: a.GetActionId(), ExitCode: int32(res.ExitCode), Output: res.Output, TimedOut: res.TimedOut, Truncated: res.Truncated,
+		ActionId: a.GetActionId(), ExitCode: int32(res.ExitCode), Output: actionOutput(res), TimedOut: res.TimedOut, Truncated: res.Truncated,
 		ScreenshotBytes: shot}}}
+}
+
+// actionOutput is a session action's output: its standard output, or, when
+// it failed having printed nothing there, the start of its standard error
+// (api.SandboxTaskStderrMaxBytes), where gregale-desktop and
+// gregale-browser print why.
+func actionOutput(res fcvm.SandboxTaskResult) []byte {
+	if res.ExitCode != 0 && len(strings.TrimSpace(string(res.Output))) == 0 && len(res.Stderr) > 0 {
+		return res.Stderr
+	}
+	return res.Output
 }
 
 // runDesktopPointerMove runs the move before a mouse_down or mouse_up at a
@@ -1499,7 +1510,7 @@ func runDesktopPointerMove(ctx context.Context, runner sandboxTaskRunner, wake f
 	left := timeout - time.Since(start)
 	if res.ExitCode != 0 || res.TimedOut || left <= 0 {
 		return 0, &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_ActionDone{ActionDone: &vmmdpb.RunSandboxActionDone{
-			ActionId: a.GetActionId(), ExitCode: int32(res.ExitCode), Output: res.Output, TimedOut: res.TimedOut || left <= 0,
+			ActionId: a.GetActionId(), ExitCode: int32(res.ExitCode), Output: actionOutput(res), TimedOut: res.TimedOut || left <= 0,
 			Truncated: res.Truncated}}}
 	}
 	return left, nil
