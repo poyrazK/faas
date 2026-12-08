@@ -93,7 +93,8 @@
         "/v1/sandbox-snapshots",
         "/v1/sandbox-storage",
         "/v1/sandbox-templates",
-        "/v1/sandboxes"
+        "/v1/sandboxes",
+        "=/v1/sandboxes:batch_create"
       ],
       "cli": [
         "agents",
@@ -392,7 +393,8 @@
         "/v1/keys",
         "/v1/orgs/{}/agent-connections",
         "/v1/orgs/{}/agent-policy",
-        "/v1/orgs/{}/keys"
+        "/v1/orgs/{}/keys",
+        "=/v1/account/agent-approvals"
       ],
       "cli": [
         "keys"
@@ -994,6 +996,9 @@
       ],
       "cli": [
         "build"
+      ],
+      "settings": [
+        "manifest.trace_dependencies"
       ]
     },
     {
@@ -1111,7 +1116,8 @@
       "acceptance_test": "pkg/oci/container_contract_test.go::TestContainerDeploymentContract",
       "routes": [
         "/dashboard/apps/{}/image-published",
-        "/v1/apps/{}/image-published"
+        "/v1/apps/{}/image-published",
+        "=/v1/apps/{}/image-base"
       ]
     },
     {
@@ -2446,7 +2452,8 @@
       "acceptance_test": "pkg/environmentsync/pgintegration/store_test.go::TestEnvironmentGitOpsApprovalAndScope",
       "routes": [
         "/v1/orgs/{}/projects/{}/environments",
-        "/v1/projects/{}/environments"
+        "/v1/projects/{}/environments",
+        "=/dashboard/changes/{}"
       ],
       "cli": [
         "diff",
@@ -3410,10 +3417,14 @@
         "=/v1/redis/{}",
         "/v1/redis/{}/bindings",
         "/v1/redis/{}/restart",
-        "/v1/redis/{}/upgrade"
+        "/v1/redis/{}/upgrade",
+        "/v1/redis/{}/sessions"
       ],
       "cli": [
         "redis"
+      ],
+      "settings": [
+        "manifest.caches"
       ]
     },
     {
@@ -4378,7 +4389,10 @@
         "/v1/orgs/{}/leave",
         "/v1/orgs/{}/members",
         "/v1/orgs/{}/transfer_ownership",
-        "/v1/orgs/{}/security-policy"
+        "/v1/orgs/{}/security-policy",
+        "=/v1/orgs/{}/convert",
+        "=/v1/orgs/{}/moves",
+        "=/v1/orgs/{}/owners"
       ],
       "cli": [
         "orgs",
@@ -4431,7 +4445,8 @@
         "=/v1/apps/{}/webhooks/{}",
         "/v1/apps/{}/webhooks/{}/deliveries",
         "/v1/apps/{}/webhooks/{}/health",
-        "/v1/apps/{}/webhooks/{}/rotate-secret"
+        "/v1/apps/{}/webhooks/{}/rotate-secret",
+        "=/v1/apps/{}/webhooks/{}/data-change-test"
       ],
       "cli": [
         "webhooks"
@@ -4937,7 +4952,11 @@
         "app.release_probe_paths",
         "app.revision_pin_ttl_seconds",
         "app.version_affinity_cookie",
-        "app.version_affinity_managed_cookie"
+        "app.version_affinity_managed_cookie",
+        "manifest.event_execution_watch",
+        "manifest.event_handler_check",
+        "manifest.event_loss_policy",
+        "manifest.event_loss_watch"
       ],
       "routes": [
         "/dashboard/apps/{}/release-safety",
@@ -4951,6 +4970,8 @@
         "/v1/deployments/{}/event-handler-check",
         "/v1/deployments/{}/event-recovery",
         "/v1/deployments/{}/event-recovery/executions",
+        "=/v1/deployments/{}/event-routing-incidents/{}/impact",
+        "/v1/deployments/{}/event-routing-incidents/{}/recovery",
         "/v1/deployments/{}/promote-with-prepared-cache",
         "/v1/deployments/{}/timeline",
         "/v1/deployments/{}/traffic"
@@ -5306,7 +5327,8 @@
       "acceptance_test": "pkg/apid/apidserver/handlers_job_registry_auth_test.go::TestJobRegistryCredentialsRoundTrip",
       "routes": [
         "/dashboard/apps/{}/registry-credentials",
-        "/v1/apps/{}/registry-credentials"
+        "/v1/apps/{}/registry-credentials",
+        "/v1/projects/{}/registry-credentials"
       ],
       "cli": [
         "registry"
@@ -5948,7 +5970,11 @@
         "/v1/apps/{}/secret-revocations",
         "/v1/apps/{}/secrets",
         "/v1/secret-groups",
-        "/v1/secrets"
+        "/v1/secrets",
+        "/v1/orgs/{}/secret-groups",
+        "/v1/orgs/{}/secret-rotation-policies",
+        "=/v1/orgs/{}/secrets/rotation",
+        "/v1/secret-rotation-policies"
       ],
       "cli": [
         "secret-group",
