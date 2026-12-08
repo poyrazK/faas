@@ -120,6 +120,21 @@ const ResumingPrefix = "instance_resuming"
 // succeeds.
 func (e *DialError) Resuming() bool { return strings.HasPrefix(e.Message, ResumingPrefix) }
 
+// FrozenPrefix and ClosingPrefix start the ready errors of sessions a frozen
+// or closing gate refused (ErrFrozen, ErrClosing), as ResumingPrefix does.
+const (
+	FrozenPrefix  = "instance_frozen"
+	ClosingPrefix = "instance_closing"
+)
+
+// Frozen reports that the bridge refused the session because its instance
+// is frozen (ADR-1151): the caller wakes it as for any frozen instance.
+func (e *DialError) Frozen() bool { return strings.HasPrefix(e.Message, FrozenPrefix) }
+
+// Closing reports that the bridge refused the session because its instance
+// is being torn down.
+func (e *DialError) Closing() bool { return strings.HasPrefix(e.Message, ClosingPrefix) }
+
 // ReadReady reads the bridge's answer to a hello: nil, or a *DialError.
 func ReadReady(r *bufio.Reader) error {
 	line, err := readLine(r, maxReadyLine)

@@ -15,6 +15,7 @@ type fakeBridgeGate struct {
 	mu       sync.Mutex
 	busy     bool
 	quiesced []time.Duration
+	freezes  int
 	reopens  int
 }
 
@@ -22,6 +23,13 @@ func (g *fakeBridgeGate) Quiesce(_ context.Context, _ string, minIdle time.Durat
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.quiesced = append(g.quiesced, minIdle)
+	return !g.busy
+}
+
+func (g *fakeBridgeGate) Freeze(context.Context, string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.freezes++
 	return !g.busy
 }
 

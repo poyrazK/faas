@@ -89,6 +89,9 @@ type SandboxActionArgs struct {
 	// ADR-20261206152828 §3: the answer to the tab's open JavaScript
 	// dialog, or to the first one the action opens.
 	Dialog *api.SandboxBrowserDialogAnswer `json:"dialog,omitempty"`
+	// ADR-20261206194509 §2: a storage state action's workspace file, never
+	// the file itself (§5).
+	StorageState *api.SandboxBrowserStorageState `json:"storage_state,omitempty"`
 }
 
 // ValidateSandboxAction checks an action's fields for kind with the rules
@@ -105,6 +108,9 @@ func ValidateSandboxAction(kind string, a SandboxActionArgs, network string, tim
 		return fmt.Sprintf("max_chars must be 1-%d", api.SandboxBrowseMaxChars)
 	}
 	if refusal := api.ValidateSandboxBrowserDialogAnswer(kind, a.Dialog); refusal != "" {
+		return refusal
+	}
+	if refusal := api.ValidateSandboxBrowserStorageState(kind, a.StorageState); refusal != "" {
 		return refusal
 	}
 	switch kind {
@@ -188,6 +194,10 @@ func ValidateSandboxAction(kind string, a SandboxActionArgs, network string, tim
 			return kind + " reads the capture and takes no screenshot"
 		}
 		return api.ValidateSandboxBrowserCapture(kind, a.SandboxBrowserCapture)
+	case api.SandboxBrowserActionStorageStateImport, api.SandboxBrowserActionStorageStateExport:
+		if a.Screenshot {
+			return kind + " takes no screenshot"
+		}
 	default:
 		return "kind must be one of " + strings.Join(api.SandboxBrowserActionKinds, ", ")
 	}

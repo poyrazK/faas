@@ -262,7 +262,17 @@ func sandboxActionFromProto(a *scheddpb.SandboxRunAction) *sched.SandboxAction {
 		Timeout: time.Duration(a.GetTimeoutMs()) * time.Millisecond, MaxOutputBytes: a.GetMaxOutputBytes(), Screenshot: a.GetScreenshot(),
 		Values: a.GetValues(), WaitFor: a.GetWaitFor(), WaitMS: a.GetWaitMs(), Paths: a.GetPaths(), Tab: int(a.GetTab()),
 		Desktop: desktopActionFromProto(a.GetDesktop()), MCPTool: a.GetMcpTool(), MCPArguments: a.GetMcpArguments(),
-		Capture: sandboxCaptureFromProto(a.GetCapture()), Dialog: sandboxDialogFromProto(a.GetDialog())}
+		Capture: sandboxCaptureFromProto(a.GetCapture()), Dialog: sandboxDialogFromProto(a.GetDialog()),
+		StorageState: sandboxStorageStateFromProto(a.GetStorageState())}
+}
+
+// sandboxStorageStateFromProto is a storage state action's workspace file
+// (ADR-20261206194509 §2), nil when it carries none.
+func sandboxStorageStateFromProto(s *scheddpb.SandboxRunStorageState) *api.SandboxBrowserStorageState {
+	if s == nil {
+		return nil
+	}
+	return &api.SandboxBrowserStorageState{Path: s.GetPath(), Remove: s.GetRemove()}
 }
 
 // sandboxDialogFromProto is an action's answer to a JavaScript dialog

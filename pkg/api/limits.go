@@ -12413,6 +12413,10 @@ const (
 	// it, while vmmd is restarting, the work is refused with a retryable 503
 	// (instance_resuming).
 	InstanceBridgeResumeWaitSeconds = 10
+	// InstanceBridgeCloseGraceSeconds caps how long a closing bridge gate
+	// lets open sessions and requests end on their own before it ends the
+	// rest (connection-survival ADR §2 "Teardown", §4; P1d slice 3).
+	InstanceBridgeCloseGraceSeconds = 10
 
 	// MaxPreparedNetworkCacheSize bounds unused host network namespaces.
 	// This is separate from admitted VMs, RAM, vCPUs, and per-app concurrency.
@@ -12759,6 +12763,13 @@ var (
 	SandboxBrowserDialogTextMaxChars  = 1000
 	SandboxBrowserDialogClientGraceMs = 10_000
 	SandboxBrowserDialogLogMax        = 100
+	// ADR-20261206194509 §7: a storage state file, imported or exported, is
+	// at most SandboxBrowserStorageStateMaxBytes, with at most
+	// SandboxBrowserStorageStateCookiesMax cookies (Chromium's own cap per
+	// profile) and SandboxBrowserStorageStateOriginsMax origins.
+	SandboxBrowserStorageStateMaxBytes   = 4 << 20
+	SandboxBrowserStorageStateCookiesMax = 3000
+	SandboxBrowserStorageStateOriginsMax = 200
 	// ADR-20261128180713 §3: GET …/actions/{seq}?wait= long-polls at most
 	// SandboxActionWaitMaxSec; GET …/actions lists SandboxActionListDefault
 	// actions a page unless limit asks for up to SandboxActionListMax.

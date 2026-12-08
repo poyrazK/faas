@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	sandboxBrowserUsage         = "usage: gregale sandbox browser <watch|requests|logs|read|export|respond|profiles|recordings|proxies|captcha-channels|devices> [args]"
+	sandboxBrowserUsage         = "usage: gregale sandbox browser <watch|requests|logs|read|export|respond|load-state|save-state|profiles|recordings|proxies|captcha-channels|devices> [args]"
 	sandboxBrowserDevicesUsage  = "usage: gregale sandbox browser devices list"
 	sandboxBrowserLiveUsage     = "usage: gregale sandbox browser watch <sandbox-id> [--control]"
 	sandboxBrowserProfilesUsage = "usage: gregale sandbox browser profiles <list|create|rm> [args] [--org ORG]"
@@ -50,6 +50,10 @@ func cmdSandboxBrowser(args []string) int {
 		return cmdSandboxBrowserBody(args[1:])
 	case "export":
 		return cmdSandboxBrowserHAR(args[1:])
+	case "load-state":
+		return cmdSandboxBrowserLoadState(args[1:])
+	case "save-state":
+		return cmdSandboxBrowserSaveState(args[1:])
 	case "respond":
 		return cmdSandboxBrowserRespond(args[1:])
 	}
