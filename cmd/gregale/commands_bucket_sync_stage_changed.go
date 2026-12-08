@@ -15,7 +15,7 @@ func applyBucketSyncStageChangedEntry(ctx context.Context, c bucketTransferClien
 	result := bucketSyncApplyResult{Key: entry.Key, Path: entry.Path, Action: entry.Action, Version: entry.Remote.VersionID}
 	if err := ctx.Err(); err != nil {
 		result.Status, result.Detail = "not_attempted", err.Error()
-		return result, nil
+		return result, nil //nolint:nilerr // The entry result records cancellation for the restore manifest.
 	}
 	if !saved.matchesRestoreReceipt(checksum) {
 		return result, errors.New("pull checkpoint does not match the restore receipt SHA-256")

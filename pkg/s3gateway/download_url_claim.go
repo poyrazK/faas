@@ -10,7 +10,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-func (h *Handler) claimDownloadURL(w http.ResponseWriter, r *http.Request, req requestContext) (func(), bool) {
+func (h *Handler) claimDownloadURL(w http.ResponseWriter, r *http.Request, req requestContext) (func(context.Context), bool) {
 	claims, ok := h.store.(state.ObjectURLDownloadClaimStore)
 	deadline, bounded := r.Context().Deadline()
 	if !ok || !bounded {
@@ -25,10 +25,10 @@ func (h *Handler) claimDownloadURL(w http.ResponseWriter, r *http.Request, req r
 		}
 		return nil, false
 	}
-	return func() {
+	return func(ctx context.Context) {
 		// Release on both completed and interrupted streams, including when the
 		// client has disconnected. The claim deadline recovers abandoned slots.
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), api.ObjectMutationObservationTimeout)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), api.ObjectMutationObservationTimeout)
 		defer cancel()
 		if err := claims.FinishObjectURLDownload(ctx, req.credential.ID); err != nil {
 			h.log.Warn("release S3 download URL claim", "request_id", req.requestID, "error", err)

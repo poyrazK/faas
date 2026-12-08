@@ -128,7 +128,7 @@ func publishedBucketDownloadMatchesCheckpoint(ctx context.Context, root *os.Root
 	if err != nil {
 		return false, err
 	}
-	defer progress.Close()
+	defer closeBucketResource(progress)
 	markers, err := readBucketDownloadProgress(progress, len(plan.Manifest.Parts))
 	if err != nil {
 		return false, err

@@ -122,14 +122,14 @@ func reviewBucketSyncCandidates(ctx context.Context, plan bucketSyncPlan, digest
 		return bucketSyncCandidateReview{}, fmt.Errorf("open restore directory: %w", err)
 	}
 	if source != nil {
-		defer source.Close()
+		defer closeBucketResource(source)
 	}
 	candidates, err := openBucketSyncPullRoot(candidatePath, false)
 	if err != nil {
 		return bucketSyncCandidateReview{}, fmt.Errorf("open candidate directory: %w", err)
 	}
 	if candidates != nil {
-		defer candidates.Close()
+		defer closeBucketResource(candidates)
 	}
 	review := bucketSyncCandidateReview{
 		Version: bucketSyncCandidateReviewVersion, PlanSHA256: digest, App: plan.App, Bucket: plan.Bucket, AsOf: plan.AsOf,

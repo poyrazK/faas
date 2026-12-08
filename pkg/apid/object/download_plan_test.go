@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -356,14 +357,14 @@ func TestObjectDownloadPartProofExpires(t *testing.T) {
 	request := objectstorage.SignRequest{Key: "object", PartNumber: &number, IfMatch: `"selected"`}
 	claims := objectDownloadPartClaims{Expires: now.Unix(), Range: state.ObjectURLDownloadPart{SizeBytes: 5, ObjectSizeBytes: 5, PartsCount: 1}}
 	proof := sealObjectDownloadPartProof(key, bucket, request, "", claims)
-	if _, err := verifyObjectDownloadPartProof(key, bucket, request, "", proof, now); err != errObjectDownloadPlanExpired {
+	if _, err := verifyObjectDownloadPartProof(key, bucket, request, "", proof, now); !errors.Is(err, errObjectDownloadPlanExpired) {
 		t.Fatal("expired proof accepted", err)
 	}
-	if _, err := verifyObjectDownloadPartProof([]byte("another-host"), bucket, request, "", proof, now.Add(-time.Second)); err != errObjectDownloadPlanUnavailable {
+	if _, err := verifyObjectDownloadPartProof([]byte("another-host"), bucket, request, "", proof, now.Add(-time.Second)); !errors.Is(err, errObjectDownloadPlanUnavailable) {
 		t.Fatal("proof accepted with a different host key", err)
 	}
 	request.IfMatch = `"other"`
-	if _, err := verifyObjectDownloadPartProof(key, bucket, request, "", proof, now.Add(-time.Second)); err != objectstorage.ErrInvalid {
+	if _, err := verifyObjectDownloadPartProof(key, bucket, request, "", proof, now.Add(-time.Second)); !errors.Is(err, objectstorage.ErrInvalid) {
 		t.Fatal("proof accepted for a different ETag", err)
 	}
 }

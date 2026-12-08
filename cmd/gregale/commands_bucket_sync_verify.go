@@ -44,7 +44,7 @@ func verifyBucketSyncPlan(ctx context.Context, c bucketSyncChecksumReader, plan 
 	if root == nil {
 		return nil
 	}
-	defer root.Close()
+	defer closeBucketResource(root)
 	for i := range plan.Entries {
 		entry := &plan.Entries[i]
 		if entry.Action != "needs_verification" || entry.Local.SizeBytes > api.MaxObjectUploadBytes {

@@ -274,10 +274,12 @@ func TestBucketSyncRestoreQueueRevisitsWaitingEntryOnCancel(t *testing.T) {
 		go func() {
 			done <- runBucketSyncRestoreQueue(ctx, 1, []bucketSyncApplyJob{{}}, nil, func(ctx context.Context, _ *bucketSyncApplyJob) error {
 				visited++
-				if ctx.Err() != nil {
+				select {
+				case <-ctx.Done():
 					return nil
+				default:
+					return bucketSyncRestoreSpaceWait{released: released}
 				}
-				return bucketSyncRestoreSpaceWait{released: released}
 			})
 		}()
 		synctest.Wait()

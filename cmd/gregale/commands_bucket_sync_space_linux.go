@@ -43,7 +43,7 @@ func bucketSyncStageLinkBlocked(parent *os.Root, name string, info os.FileInfo) 
 	if err != nil {
 		return false
 	}
-	defer dir.Close()
+	defer closeBucketResource(dir)
 	var stat unix.Statx_t
 	if err := unix.Statx(int(dir.Fd()), name, unix.AT_SYMLINK_NOFOLLOW, unix.STATX_BASIC_STATS, &stat); err != nil {
 		// Older kernels and some filesystems do not expose these flags.

@@ -431,7 +431,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		defer finish()
+		defer finish(r.Context())
 	}
 	h.route(w, r, request)
 }

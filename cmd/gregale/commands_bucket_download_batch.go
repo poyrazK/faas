@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"sync"
@@ -275,7 +274,7 @@ func signBucketDownloadBatchRequest(ctx context.Context, client bucketDownloadBa
 	if err != nil && ctx.Err() == nil {
 		// An unconfirmed commit must not trigger signing with a fresh token
 		// or fall back to individual signing.
-		return api.ObjectDownloadPartBatch{}, fmt.Errorf("could not recover the download signing batch: %v", err)
+		return api.ObjectDownloadPartBatch{}, errors.New("could not recover the download signing batch: " + err.Error())
 	}
 	return batch, err
 }

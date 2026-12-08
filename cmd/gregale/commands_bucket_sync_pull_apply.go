@@ -94,7 +94,7 @@ func applyBucketSyncReceiptRepairEntry(ctx context.Context, c bucketTransferClie
 	case err == nil:
 		if saved.PullStage != "" {
 			if parent, err := openBucketSyncPullDirectory(root, path.Dir(entry.Path), false); err == nil {
-				defer parent.Close()
+				defer closeBucketResource(parent)
 				if err := removeBucketSyncPullReplacement(parent, saved.PullReplacement); err != nil {
 					return bucketSyncPullOutcome(result, err), nil
 				}
@@ -196,7 +196,7 @@ func applyBucketSyncPullEntry(ctx context.Context, c bucketTransferClient, root 
 		}
 		return saveBucketSyncPullOutcome(checkpoint, result, saved.PullRepairSHA256, err)
 	}
-	defer parent.Close()
+	defer closeBucketResource(parent)
 
 	if err := removeBucketSyncPullReplacement(parent, saved.PullReplacement); err != nil {
 		return bucketSyncPullOutcome(saved.Result, err), nil
@@ -777,7 +777,7 @@ func downloadBucketSyncPull(ctx context.Context, c bucketTransferClient, plan bu
 	if err != nil {
 		return "", err
 	}
-	defer response.Body.Close()
+	defer closeBucketResource(response.Body)
 	if response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusPreconditionFailed ||
 		request.VersionID != "" && response.StatusCode == http.StatusMethodNotAllowed {
 		return "", errBucketSyncPullRemote
@@ -845,7 +845,7 @@ func publishBucketSyncPull(ctx context.Context, root, parent *os.Root, entry buc
 	if err != nil {
 		return bucketSyncPullOutcome(result, errBucketSyncPullDestination), nil
 	}
-	defer current.Close()
+	defer closeBucketResource(current)
 	before, beforeErr := parent.Stat(".")
 	after, afterErr := current.Stat(".")
 	if beforeErr != nil || afterErr != nil || !os.SameFile(before, after) {

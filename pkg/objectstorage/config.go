@@ -180,7 +180,6 @@ func NewRegistry(c Config, getenv func(string) string, factories map[string]Fact
 		return nil, errors.New("object storage: invalid public_region")
 	}
 	r := &Registry{DefaultRegion: c.DefaultRegion, MaxBucketsPerApp: c.MaxBucketsPerApp, MaxUploadBytes: c.MaxUploadBytes, PublicEndpoint: strings.TrimRight(c.PublicEndpoint, "/"), PublicRegion: c.PublicRegion, backends: map[string]Backend{}, defaults: map[string]string{}, pools: map[string][]string{}}
-	r.SignedPartDownloadsEnabled = getenv != nil && getenv(SignedPartDownloadsEnabledEnv) == "1"
 	r.MaxSinglePutBytes, r.MaxPartBytes = c.MaxSinglePutBytes, c.MaxPartBytes
 	r.Transfer, err = NormalizeObjectTransfer(c.Transfer, c.MaxSinglePutBytes, c.MaxPartBytes)
 	if err != nil {
@@ -390,6 +389,7 @@ func NewRegistry(c Config, getenv func(string) string, factories map[string]Fact
 	// Read only once the configuration is valid: a rejected one reads nothing
 	// from the environment.
 	r.production = productionEnvironment(getenv)
+	r.SignedPartDownloadsEnabled = getenv != nil && getenv(SignedPartDownloadsEnabledEnv) == "1"
 	return r, nil
 }
 

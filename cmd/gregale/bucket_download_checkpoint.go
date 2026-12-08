@@ -118,11 +118,16 @@ func bucketDownloadCheckpointName(destination string) string {
 func openBucketDownloadCheckpoint(ctx context.Context, parent, name string, force bool) (*os.Root, *os.File, string, string, error) {
 	// Serialize checkpoint selection and registration on the parent inode.
 	// Only the selected checkpoint stays locked during the transfer.
-	dir, err := os.Open(parent)
+	parentRoot, err := os.OpenRoot(parent)
 	if err != nil {
 		return nil, nil, "", "", err
 	}
-	defer dir.Close()
+	defer closeBucketResource(parentRoot)
+	dir, err := parentRoot.Open(".")
+	if err != nil {
+		return nil, nil, "", "", err
+	}
+	defer closeBucketResource(dir)
 	for {
 		err = syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
@@ -192,7 +197,7 @@ func findBucketDownloadCheckpoint(dir *os.File, destination string) (string, err
 				if err != nil {
 					return "", err
 				}
-				defer os.RemoveAll(probe)
+				defer func() { _ = os.RemoveAll(probe) }()
 				if err := os.Mkdir(filepath.Join(probe, name), 0700); err != nil {
 					return "", err
 				}
@@ -223,10 +228,10 @@ func readBucketDownloadDestination(path string) string {
 	if err != nil {
 		return ""
 	}
-	defer root.Close()
+	defer closeBucketResource(root)
 	file, err := openBucketDownloadStateFile(root, downloadCheckpointDestination, os.O_RDONLY)
 	if err == nil {
-		defer file.Close()
+		defer closeBucketResource(file)
 		var destination string
 		decoder := json.NewDecoder(io.LimitReader(file, api.MaxObjectMultipartCheckpointBytes))
 		if decoder.Decode(&destination) == nil && errors.Is(decoder.Decode(new(any)), io.EOF) &&
@@ -240,7 +245,7 @@ func readBucketDownloadDestination(path string) string {
 	if err != nil {
 		return ""
 	}
-	defer file.Close()
+	defer closeBucketResource(file)
 	decoder := json.NewDecoder(io.LimitReader(file, api.MaxObjectMultipartCheckpointBytes))
 	if start, err := decoder.Token(); err != nil || start != json.Delim('{') {
 		return ""
@@ -447,6 +452,12 @@ func openBucketDownloadStateFile(root *os.Root, name string, mode int) (*os.File
 		return nil, fmt.Errorf("download checkpoint file %q must be private and regular", name)
 	}
 	return file, nil
+}
+
+// closeBucketResource releases a handle after all checked I/O is finished.
+// Use it only for deferred cleanup, after any writes have been committed.
+func closeBucketResource(resource io.Closer) {
+	_ = resource.Close()
 }
 
 func syncBucketDownloadParent(path string) error {

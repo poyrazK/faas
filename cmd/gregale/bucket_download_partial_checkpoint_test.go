@@ -219,15 +219,13 @@ func TestBucketDownloadCheckpointBatchAfterKill(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := bucketDownloadPartPrefix{}
 			for number := int32(1); number <= checkpointBatchTestWorkers; number++ {
+				var want bucketDownloadPartPrefix
 				switch {
 				case phase == "after commit":
 					want = newPrefix
 				case number == 1:
 					want = previous
-				default:
-					want = bucketDownloadPartPrefix{}
 				}
 				part := api.ObjectMultipartDownloadPart{PartNumber: number, SizeBytes: checkpointBatchTestPartSize}
 				if got := checkpoint.prefix(part); got != want {

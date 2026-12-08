@@ -96,14 +96,14 @@ func inspectBucketSyncRecoveryFile(ctx context.Context, roots bucketSyncReviewAp
 		return "", fmt.Errorf("inspect restore directory: %w", err)
 	}
 	if restore != nil {
-		defer restore.Close()
+		defer closeBucketResource(restore)
 	}
 	backup, err := openBucketSyncRecoveryParent(roots.backup, parent)
 	if err != nil {
 		return "", fmt.Errorf("inspect displaced-file directory: %w", err)
 	}
 	if backup != nil {
-		defer backup.Close()
+		defer closeBucketResource(backup)
 	}
 	file := bucketSyncReviewedFile{replacement: replacement, restore: restore, backup: backup, name: name}
 	if journal.Phase == "completed" {
@@ -117,7 +117,7 @@ func inspectBucketSyncRecoveryFile(ctx context.Context, roots bucketSyncReviewAp
 			return "", err
 		}
 		if file.work != nil {
-			defer file.work.Close()
+			defer closeBucketResource(file.work)
 		}
 	}
 	if journal.Phase == "prepared" {

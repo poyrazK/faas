@@ -125,7 +125,7 @@ func verifyBucketSyncRestore(ctx context.Context, plan bucketSyncPlan, digest st
 	if dir != "" || options.receiptChecksums != nil {
 		root, rootErr = openBucketSyncPullRoot(plan.Directory, false)
 		if root != nil {
-			defer root.Close()
+			defer closeBucketResource(root)
 			originalRoot, rootErr = root.Stat(".")
 		}
 	}
@@ -234,7 +234,7 @@ func fingerprintBucketSyncRestoredFile(ctx context.Context, root *os.Root, fileP
 	if err != nil {
 		return bucketSyncFileFingerprint{}, err
 	}
-	defer parent.Close()
+	defer closeBucketResource(parent)
 	before, err := parent.Lstat(name)
 	if err != nil {
 		return bucketSyncFileFingerprint{}, err
@@ -256,7 +256,7 @@ func fingerprintBucketSyncRestoredFile(ctx context.Context, root *os.Root, fileP
 	if err != nil {
 		return bucketSyncFileFingerprint{}, err
 	}
-	defer current.Close()
+	defer closeBucketResource(current)
 	after, err := current.Lstat(name)
 	if err != nil {
 		return bucketSyncFileFingerprint{}, err

@@ -234,7 +234,7 @@ func readBucketSyncCheckpoint(path string, out any) error {
 	if err != nil {
 		return fmt.Errorf("open bucket sync checkpoint: %w", err)
 	}
-	defer file.Close()
+	defer closeBucketResource(file)
 	info, err := file.Stat()
 	if err != nil || info.Size() > bucketSyncCheckpointMaxBytes || runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0 {
 		return errors.New("bucket sync checkpoint must be private and bounded")

@@ -199,7 +199,7 @@ func inspectBucketSyncRecoveryStatus(ctx context.Context, review bucketSyncCandi
 		}
 		*directory.root = root
 		if root != nil {
-			defer root.Close()
+			defer closeBucketResource(root)
 		}
 	}
 	rollbackRoots := bucketSyncReviewApplyRoots{restore: roots.restore, candidates: roots.backup, backup: preserved}

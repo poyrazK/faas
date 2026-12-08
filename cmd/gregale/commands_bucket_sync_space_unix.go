@@ -26,7 +26,7 @@ func sampleBucketSyncFilesystem(parent *os.Root, measureReserve bool) (bucketSyn
 	if err != nil {
 		return bucketSyncFilesystemSample{}, fmt.Errorf("open directory for space check: %w", err)
 	}
-	defer dir.Close()
+	defer closeBucketResource(dir)
 	var info unix.Stat_t
 	if err := unix.Fstat(int(dir.Fd()), &info); err != nil {
 		return bucketSyncFilesystemSample{}, fmt.Errorf("identify destination filesystem: %w", err)
@@ -64,7 +64,7 @@ func bucketSyncAccessBlocked(parent *os.Root, name string, mode uint32) bool {
 	// creating or removing entries without permitting directory reads.
 	dir, err := parent.OpenFile(".", bucketSyncDirectorySearchFlags, 0)
 	if err == nil {
-		defer dir.Close()
+		defer closeBucketResource(dir)
 		err = unix.Faccessat(int(dir.Fd()), name, mode, unix.AT_EACCESS|unix.AT_SYMLINK_NOFOLLOW)
 	}
 	return errors.Is(err, os.ErrPermission) || errors.Is(err, unix.EROFS)

@@ -104,7 +104,7 @@ func measureBucketSyncVolumeReserve(dir *os.File, sample *bucketSyncFilesystemSa
 	attributes := unix.Attrlist{Bitmapcount: 5, Commonattr: unix.ATTR_CMN_RETURNED_ATTRS, Volattr: unix.ATTR_VOL_INFO | volumeAttributes}
 	// One length, five returned attribute masks, then three off_t values.
 	var buffer [48]byte
-	_, _, errno := unix.Syscall6(unix.SYS_FGETATTRLIST, dir.Fd(), uintptr(unsafe.Pointer(&attributes)), //nolint:gosec // G103: x/sys has no fgetattrlist wrapper.
+	_, _, errno := unix.Syscall6(unix.SYS_FGETATTRLIST, dir.Fd(), uintptr(unsafe.Pointer(&attributes)), //nolint:gosec,staticcheck // x/sys has no fgetattrlist wrapper on Darwin.
 		uintptr(unsafe.Pointer(&buffer)), uintptr(len(buffer)), 0, 0) //nolint:gosec // The kernel writes to this fixed-size buffer.
 	runtime.KeepAlive(dir)
 	sample.reserveUnknown = true
@@ -170,7 +170,7 @@ func bucketSyncStagePrivateBytes(parent *os.Root, name string, expected os.FileI
 	if err != nil {
 		return 0
 	}
-	defer file.Close()
+	defer closeBucketResource(file)
 	var space unix.Statfs_t
 	if err := unix.Fstatfs(int(file.Fd()), &space); err != nil {
 		return 0
@@ -186,7 +186,7 @@ func bucketSyncStagePrivateBytes(parent *os.Root, name string, expected os.FileI
 	// getattrlist packs a uint32 length, five returned attribute masks,
 	// then the requested off_t. Each field is aligned to four bytes.
 	var buffer [32]byte
-	_, _, errno := unix.Syscall6(unix.SYS_FGETATTRLIST, file.Fd(), uintptr(unsafe.Pointer(&attributes)), //nolint:gosec // G103: x/sys has no fgetattrlist wrapper.
+	_, _, errno := unix.Syscall6(unix.SYS_FGETATTRLIST, file.Fd(), uintptr(unsafe.Pointer(&attributes)), //nolint:gosec,staticcheck // x/sys has no fgetattrlist wrapper on Darwin.
 		uintptr(unsafe.Pointer(&buffer)), uintptr(len(buffer)), unix.FSOPT_ATTR_CMN_EXTENDED, 0) //nolint:gosec // G103: the kernel writes to this fixed-size buffer.
 	runtime.KeepAlive(file)
 	if errno != 0 || binary.NativeEndian.Uint32(buffer[:4]) != uint32(len(buffer)) ||

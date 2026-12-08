@@ -525,3 +525,21 @@ The eval (2026-12-08, the hard tasks twice each) took 125 calls with steps again
 11. **Size.** Ten steps can pass every step's check and still not fit the row's `args` (`SandboxActionArgsMaxBytes`; the stored JSON escapes what the call need not), so apid refuses such a call in the tool result ("send fewer or shorter steps") rather than failing the insert.
 
 **Rollout.** Units release in the usual order, so apid would offer steps before schedd, agentd and vmmd carry them: an older agentd or schedd drops the steps, and an older vmmd refuses the kind. apid therefore offers `steps` only with `FAAS_AGENT_DESKTOP_STEPS=1`; unset, the tool neither lists nor takes it. The switch goes on once schedd, agentd and vmmd run this release. Desktop images without `--wait` keep working (item 8).
+
+**Hosted eval (2026-12-08).** The seven tasks of `scripts/agent-eval/desktop_tasks.json` through `gregale_desktop` on the real path (`desktop_eval.py --variants hosted`, TestMetalAgentDesktopTool's bridge: apid, agentd, schedd and vmmd with a desktop VM, nested KVM test host), the same build with the switch on and off:
+
+| `FAAS_AGENT_DESKTOP_STEPS` | Success | Mean turns | Mean cost | Mean agent time |
+|---|---|---|---|---|
+| 1 | 6/7 | 8.4 | $0.34 | 32 s |
+| unset | 7/7 | 13.9 | $0.40 | 40 s |
+
+Steps cut the turns by 40%, the cost by 15% and the agent's time by 20%, as the MCP act tool's steps did (item 6). The longest task, sorting files in Thunar, went from 31 turns to 16. The one miss (terminal-scrollback) set the spin button's text and tabbed away, then answered from the screenshot before the setting was saved; two reruns passed. On the same run four steps (launch, type, key, type) took 1.5 s as one action, and a step that failed with a usage error ended the call at that step without being taken for an older image.
+
+## Amendment 24 (2026-12-08): a failed action says why
+
+The hosted eval's failing step answered `step 2 failed: it exited 2`: vmmd kept only a guest command's standard output, and gregale-desktop and gregale-browser print why a command failed (a point off the screen, a program not installed, a stale ref) on standard error.
+
+1. `fcvm.RunSandboxTask` keeps the last `SandboxTaskStderrMaxBytes` (2048) of a command's standard error, from a rune's first byte, apart from its output and outside its output cap. The last, not the first: gregale-browser prints its own error after whatever Chromium logged.
+2. A browser or desktop action, or a step, that fails with nothing on standard output answers why from that standard error instead (vmmd `actionOutput`): the last line gregale-desktop or gregale-browser printed as its own (`gregale-desktop: …`), or else all of it. The tool result then reads `step 2 failed: no program named …`. It is cut to the action's `max_output_bytes` on a rune boundary, and the end is marked truncated when it was cut or earlier standard error was dropped. Output on standard output still wins, and a sandbox task's own result (`RunSandboxTaskDone`) is unchanged.
+3. **The API's `output`.** A failed action's `output` already carried why it failed when it could not run or timed out (exit code -1, agentd). It now also carries this error when the command printed nothing on standard output; `SandboxActionResult.Output` says so. There is no separate field: a client that reads `output` only after exit code 0 sees no change, and one that shows a failure's `output` now shows a reason instead of nothing.
+4. **Rollout.** vmmd alone; an older vmmd answers the exit code as before.

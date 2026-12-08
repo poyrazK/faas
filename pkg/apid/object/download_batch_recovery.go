@@ -101,7 +101,7 @@ func (r *downloadBatchRecovery) seal(parts []api.ObjectDownloadSignedPart) ([][]
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, r.aead.Seal(nil, nil, body, r.associatedData(i)))
+		out = append(out, r.aead.Seal(nil, nil, body, r.associatedData(i))) //nolint:gosec // G407: NewGCMWithRandomNonce generates and prepends the nonce.
 	}
 	return out, nil
 }

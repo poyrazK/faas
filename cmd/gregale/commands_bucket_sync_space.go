@@ -193,7 +193,7 @@ func (stage bucketSyncReclaimableStage) recheck() bucketSyncReclaimableStage {
 	if err != nil {
 		return bucketSyncReclaimableStage{}
 	}
-	defer parent.Close()
+	defer closeBucketResource(parent)
 	current := estimateBucketSyncReclaimableStage(parent, stage.name)
 	if !sameBucketSyncStage(stage.info, current.info) {
 		return bucketSyncReclaimableStage{}
@@ -217,7 +217,7 @@ func (group *bucketSyncSpaceGroup) sampleSpace(probe bucketSyncPreflightSpacePro
 	if err != nil {
 		return bucketSyncFilesystemSample{}, err
 	}
-	defer parent.Close()
+	defer closeBucketResource(parent)
 	sample, err := probe(parent)
 	if err != nil {
 		return bucketSyncFilesystemSample{}, err

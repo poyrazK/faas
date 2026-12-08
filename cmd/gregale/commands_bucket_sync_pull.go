@@ -25,7 +25,7 @@ func planBucketSyncPull(ctx context.Context, c bucketSyncLister, plan *bucketSyn
 		return err
 	}
 	if root != nil {
-		defer root.Close()
+		defer closeBucketResource(root)
 	}
 	if plan.AsOf.IsZero() {
 		err = listBucketSyncCurrentObjects(ctx, c, plan)
@@ -163,7 +163,7 @@ func openBucketSyncPullRoot(directory string, create bool) (*os.Root, error) {
 	if err != nil || root.Name() == directory {
 		return root, err
 	}
-	defer root.Close()
+	defer closeBucketResource(root)
 	if !create {
 		return nil, nil
 	}

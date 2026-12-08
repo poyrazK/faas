@@ -191,8 +191,8 @@ func (h *DiskHandler) authenticate(r *http.Request) (string, error) {
 	if values := r.Header.Values(objectrecovery.CopySourceIDHeader); values != nil {
 		signed := slices.Contains(strings.Split(parsed.SignedHeader, ";"), strings.ToLower(objectrecovery.CopySourceIDHeader))
 		if presigned || !signed || len(values) != 1 || selectors != 0 && r.Method == http.MethodHead ||
-			!(r.Method == http.MethodHead && values[0] == objectrecovery.CopySourceIDSnapshot ||
-				(diskMultipartCopyRequest(r) || diskObjectCopyRequest(r)) && objectrecovery.ValidPartAttempt(values[0])) {
+			(r.Method != http.MethodHead || values[0] != objectrecovery.CopySourceIDSnapshot) &&
+				(!diskMultipartCopyRequest(r) && !diskObjectCopyRequest(r) || !objectrecovery.ValidPartAttempt(values[0])) {
 			err = errSignature
 		}
 	}

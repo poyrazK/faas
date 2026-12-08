@@ -147,7 +147,7 @@ func preflightBucketSync(ctx context.Context, client bucketSyncPreflightClient, 
 		if err != nil {
 			return bucketSyncPreflightReport{}, err
 		}
-		defer ancestor.Close()
+		defer closeBucketResource(ancestor)
 		rootInfo, err = ancestor.Stat(".")
 		if err != nil {
 			return bucketSyncPreflightReport{}, err
@@ -302,7 +302,7 @@ func checkBucketSyncResumeEntry(ctx context.Context, root *os.Root, checkpoint s
 func checkBucketSyncResumeReplacement(root *os.Root, relativeParent, name string, space *bucketSyncSpaceCheck, row *bucketSyncPreflightEntry) {
 	parent, err := openBucketSyncPullDirectory(root, relativeParent, false)
 	if err == nil {
-		defer parent.Close()
+		defer closeBucketResource(parent)
 		var info os.FileInfo
 		info, err = inspectBucketSyncPullReplacement(parent, name)
 		if err == nil && space.probe != nil {
@@ -416,7 +416,7 @@ func checkBucketSyncPublishReady(ctx context.Context, root, parent *os.Root, ent
 		row.Status, row.Detail = "local_conflict", "restore stage path changed during preflight"
 		return
 	}
-	defer current.Close()
+	defer closeBucketResource(current)
 	after, err := current.Lstat(saved.PullStage)
 	if err != nil || !os.SameFile(before, after) || before.Mode() != after.Mode() ||
 		before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
@@ -507,7 +507,7 @@ func checkBucketSyncStagedParts(ctx context.Context, client bucketTransferClient
 		row.Status, row.Detail = "local_unreadable", redactErrorText(err.Error())
 		return noProgress
 	}
-	defer stage.Close()
+	defer closeBucketResource(stage)
 
 	if layout == "" {
 		after, err := parent.Lstat(saved.PullStage)

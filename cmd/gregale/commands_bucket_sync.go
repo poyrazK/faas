@@ -234,7 +234,7 @@ func scanBucketSyncDirectory(ctx context.Context, plan *bucketSyncPlan) error {
 	if err != nil {
 		return err
 	}
-	defer root.Close()
+	defer closeBucketResource(root)
 	return fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr

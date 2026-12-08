@@ -123,7 +123,7 @@ func cleanBucketSyncRecoveryStaging(ctx context.Context, review bucketSyncCandid
 		}
 		*directory.root = root
 		if root != nil {
-			defer root.Close()
+			defer closeBucketResource(root)
 		}
 	}
 

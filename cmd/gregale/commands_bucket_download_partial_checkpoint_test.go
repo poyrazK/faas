@@ -281,7 +281,7 @@ func testBucketDownloadPartialCheckpointAfterKill(t *testing.T, partSize, interr
 			t.Fatal("unexpected number of reads for part", i+1, got)
 		}
 	}
-	file, err := os.Open(destination)
+	file, err := openCustomerFile(destination)
 	if err != nil {
 		t.Fatal(err)
 	}

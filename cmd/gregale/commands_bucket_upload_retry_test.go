@@ -64,7 +64,7 @@ func TestBucketUploadRetriesOnlyConfirmedPreWriteThrottle(t *testing.T) {
 			if err := os.WriteFile(path, []byte("abc"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			file, err := os.Open(path)
+			file, err := openCustomerFile(path)
 			if err != nil {
 				t.Fatal(err)
 			}

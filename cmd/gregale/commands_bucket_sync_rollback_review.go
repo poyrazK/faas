@@ -106,7 +106,7 @@ func rollbackBucketSyncCandidateReview(ctx context.Context, review bucketSyncCan
 	if err != nil {
 		return report, err
 	}
-	defer applyLock.Close()
+	defer closeBucketResource(applyLock)
 	applyRun := bucketSyncCheckpoint{Version: bucketSyncCheckpointVersion, PlanSHA256: review.PlanSHA256, ReviewApplySHA256: applyID}
 	if err := readBucketSyncRunCheckpoint(runPath, applyRun); err != nil {
 		return report, fmt.Errorf("read matching apply-review journal: %w", err)
@@ -115,7 +115,7 @@ func rollbackBucketSyncCandidateReview(ctx context.Context, review bucketSyncCan
 	if err != nil {
 		return report, err
 	}
-	defer targetLock.Close()
+	defer closeBucketResource(targetLock)
 
 	completed, err := bucketSyncCompletedReviewEntries(review, applyDir)
 	if err != nil {
@@ -128,13 +128,13 @@ func rollbackBucketSyncCandidateReview(ctx context.Context, review bucketSyncCan
 		if err != nil {
 			return report, err
 		}
-		defer roots.restore.Close()
+		defer closeBucketResource(roots.restore)
 		roots.candidates, err = openBucketSyncPullRoot(paths.backup, false)
 		if err != nil {
 			return report, err
 		}
 		if roots.candidates != nil {
-			defer roots.candidates.Close()
+			defer closeBucketResource(roots.candidates)
 		}
 		id := bucketSyncReviewRollbackID(applyID, preservePath)
 		run := bucketSyncCheckpoint{Version: bucketSyncCheckpointVersion, PlanSHA256: review.PlanSHA256, ReviewRollbackSHA256: id}
@@ -142,13 +142,13 @@ func rollbackBucketSyncCandidateReview(ctx context.Context, review bucketSyncCan
 		if err != nil {
 			return report, err
 		}
-		defer lock.Close()
+		defer closeBucketResource(lock)
 		checkpointDir = dir
 		roots.backup, err = openBucketSyncPullRoot(preservePath, true)
 		if err != nil {
 			return report, err
 		}
-		defer roots.backup.Close()
+		defer closeBucketResource(roots.backup)
 	}
 	for i, entry := range review.Entries {
 		result := bucketSyncApplyResult{Key: entry.Key, Path: entry.Path, Version: entry.VersionID, Action: "rollback"}

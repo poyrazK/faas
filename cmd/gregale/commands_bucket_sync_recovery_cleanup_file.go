@@ -25,7 +25,7 @@ func removeBucketSyncRecoveryWork(ctx context.Context, roots bucketSyncRecoveryC
 		return "conflict", fmt.Errorf("inspect restore directory: %w", err)
 	}
 	if restore != nil {
-		defer restore.Close()
+		defer closeBucketResource(restore)
 	}
 	workName := path.Base(result.StagingDirectory)
 	work, err := openBucketSyncRecoveryWork(restore, workName)
@@ -35,7 +35,7 @@ func removeBucketSyncRecoveryWork(ctx context.Context, roots bucketSyncRecoveryC
 	if work == nil {
 		return "clean", nil
 	}
-	defer work.Close()
+	defer closeBucketResource(work)
 	links, err := bucketSyncRecoveryWorkLinks(work)
 	if err != nil {
 		return "conflict", err
@@ -46,7 +46,7 @@ func removeBucketSyncRecoveryWork(ctx context.Context, roots bucketSyncRecoveryC
 		return "conflict", fmt.Errorf("inspect backup directory: %w", err)
 	}
 	if backup != nil {
-		defer backup.Close()
+		defer closeBucketResource(backup)
 	}
 	original := *entry.Local.Fingerprint
 	restoreExpected := entry.Expected
@@ -58,7 +58,7 @@ func removeBucketSyncRecoveryWork(ctx context.Context, roots bucketSyncRecoveryC
 			return "conflict", fmt.Errorf("inspect preserve directory: %w", err)
 		}
 		if preserve != nil {
-			defer preserve.Close()
+			defer closeBucketResource(preserve)
 		}
 		if err := verifyBucketSyncReviewFingerprint(ctx, preserve, name, entry.Expected, "preserved replacement"); err != nil {
 			return "conflict", err
@@ -136,7 +136,7 @@ func bucketSyncRecoveryWorkLinks(work *os.Root) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer dir.Close()
+	defer closeBucketResource(dir)
 	entries, err := dir.ReadDir(3)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, err

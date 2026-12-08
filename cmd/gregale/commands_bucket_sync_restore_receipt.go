@@ -22,7 +22,7 @@ func readBucketSyncRestoreReceipt(path string, plan bucketSyncPlan, digest strin
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	defer closeBucketResource(file)
 	var receipt bucketSyncRestoreReceipt
 	decoder := json.NewDecoder(file)
 	decoder.DisallowUnknownFields()

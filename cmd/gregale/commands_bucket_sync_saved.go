@@ -52,7 +52,7 @@ func saveBucketSyncPlan(ctx context.Context, base, path string, plan *bucketSync
 	if err != nil {
 		return err
 	}
-	defer root.Close()
+	defer closeBucketResource(root)
 	plan.Version, plan.APIBase = bucketSyncPlanVersion, endpoint
 	for _, entry := range plan.Entries {
 		if entry.Action != "would_upload" && entry.Action != "would_replace" {
@@ -89,7 +89,7 @@ func readSavedBucketSyncPlanAt(path, directory string) (bucketSyncPlan, string, 
 	if err != nil {
 		return plan, "", err
 	}
-	defer file.Close()
+	defer closeBucketResource(file)
 	hash := sha256.New()
 	decoder := json.NewDecoder(io.TeeReader(file, hash))
 	decoder.DisallowUnknownFields()
@@ -299,7 +299,7 @@ func openBucketSyncSource(root *os.Root, local bucketSyncLocalFile) (*os.File, e
 		parent = next
 	}
 	if parent != root {
-		defer parent.Close()
+		defer closeBucketResource(parent)
 	}
 	name := parts[len(parts)-1]
 	before, err := parent.Lstat(name)
@@ -323,7 +323,7 @@ func readBucketSyncSource(ctx context.Context, root *os.Root, local bucketSyncLo
 	if err != nil {
 		return "", err
 	}
-	defer file.Close()
+	defer closeBucketResource(file)
 	hash := sha256.New()
 	source := bucketContextReader{ctx: ctx, r: file}
 	bounded := &io.LimitedReader{R: source, N: local.SizeBytes}

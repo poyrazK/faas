@@ -224,14 +224,14 @@ func applyBucketSync(ctx context.Context, c bucketSyncApplyClient, plan bucketSy
 			return bucketSyncApplyReport{}, err
 		}
 		if source != nil {
-			defer source.Close()
+			defer closeBucketResource(source)
 		}
 	} else if plan.Direction != "pull" {
 		root, err = openBucketSyncRoot(plan.Directory)
 		if err != nil {
 			return bucketSyncApplyReport{}, err
 		}
-		defer root.Close()
+		defer closeBucketResource(root)
 	}
 	var repairDigest string
 	if options.receiptChecksums != nil {
@@ -241,7 +241,7 @@ func applyBucketSync(ctx context.Context, c bucketSyncApplyClient, plan bucketSy
 	if err != nil {
 		return bucketSyncApplyReport{}, err
 	}
-	defer lock.Close()
+	defer closeBucketResource(lock)
 	if root == nil && (options.candidateDirectory == "" || source != nil) {
 		targetDirectory := plan.Directory
 		if options.candidateDirectory != "" {
@@ -252,7 +252,7 @@ func applyBucketSync(ctx context.Context, c bucketSyncApplyClient, plan bucketSy
 			return bucketSyncApplyReport{}, err
 		}
 		if root != nil {
-			defer root.Close()
+			defer closeBucketResource(root)
 		}
 	}
 	progress.start()

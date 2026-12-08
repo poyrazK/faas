@@ -98,7 +98,7 @@ func readBucketSyncCandidateReview(path string) (bucketSyncCandidateReview, stri
 	if err != nil {
 		return review, "", err
 	}
-	defer file.Close()
+	defer closeBucketResource(file)
 	hash := sha256.New()
 	decoder := json.NewDecoder(io.TeeReader(file, hash))
 	decoder.DisallowUnknownFields()
@@ -205,13 +205,13 @@ func applyBucketSyncCandidateReview(ctx context.Context, review bucketSyncCandid
 		if err != nil {
 			return report, err
 		}
-		defer roots.restore.Close()
+		defer closeBucketResource(roots.restore)
 		roots.candidates, err = openBucketSyncPullRoot(paths.candidates, false)
 		if err != nil {
 			return report, err
 		}
 		if roots.candidates != nil {
-			defer roots.candidates.Close()
+			defer closeBucketResource(roots.candidates)
 		}
 		id := bucketSyncReviewApplyID(reviewDigest, paths)
 		run := bucketSyncCheckpoint{Version: bucketSyncCheckpointVersion, PlanSHA256: review.PlanSHA256, ReviewApplySHA256: id}
@@ -219,18 +219,18 @@ func applyBucketSyncCandidateReview(ctx context.Context, review bucketSyncCandid
 		if err != nil {
 			return report, err
 		}
-		defer lock.Close()
+		defer closeBucketResource(lock)
 		checkpointDir = dir
 		targetLock, err := lockBucketCheckpoint(bucketSyncReviewTargetLockPath(dir, paths.restore), "recovery target")
 		if err != nil {
 			return report, err
 		}
-		defer targetLock.Close()
+		defer closeBucketResource(targetLock)
 		roots.backup, err = openBucketSyncPullRoot(paths.backup, true)
 		if err != nil {
 			return report, err
 		}
-		defer roots.backup.Close()
+		defer closeBucketResource(roots.backup)
 	}
 	for i, entry := range review.Entries {
 		result := bucketSyncApplyResult{Key: entry.Key, Path: entry.Path, Version: entry.VersionID, Action: "replace"}

@@ -39,12 +39,12 @@ func applyBucketSyncReviewedFile(ctx context.Context, roots bucketSyncReviewAppl
 	if err != nil {
 		return bucketSyncReviewPathError("restore directory", err)
 	}
-	defer restore.Close()
+	defer closeBucketResource(restore)
 	backup, err := openBucketSyncPullDirectory(roots.backup, parentPath, true)
 	if err != nil {
 		return bucketSyncReviewPathError("backup directory", err)
 	}
-	defer backup.Close()
+	defer closeBucketResource(backup)
 	file := bucketSyncReviewedFile{replacement: replacement, restore: restore, backup: backup, name: name}
 	var journal bucketSyncReviewFileJournal
 	err = readBucketSyncCheckpoint(checkpoint, &journal)
@@ -95,7 +95,7 @@ func applyBucketSyncReviewedFile(ctx context.Context, roots bucketSyncReviewAppl
 	if err != nil {
 		return err
 	}
-	defer work.Close()
+	defer closeBucketResource(work)
 	file.work = work
 	if info, err := work.Stat("."); err != nil || info.Mode().Perm()&0077 != 0 {
 		return errors.New("recovery staging directory must be private")
@@ -315,7 +315,7 @@ func (file bucketSyncReviewedFile) verifyDisplacedLinkCount(root *os.Root, expec
 		// A completed apply can leave its verified staging link if it exits
 		// before cleanup. Rollback can preserve that inode safely.
 		if work, err := openArtifactTaskDirectory(file.restore, name); err == nil {
-			defer work.Close()
+			defer closeBucketResource(work)
 			dir, dirErr := work.Stat(".")
 			alias, aliasErr := work.Lstat("verified")
 			if dirErr == nil && dir.Mode().Perm()&0077 == 0 && aliasErr == nil && os.SameFile(info, alias) {
@@ -351,11 +351,11 @@ func bucketSyncReviewFileOperation(from, to *os.Root, fromName, toName string, o
 	if err != nil {
 		return err
 	}
-	defer first.Close()
+	defer closeBucketResource(first)
 	second, err := to.Open(".")
 	if err != nil {
 		return err
 	}
-	defer second.Close()
+	defer closeBucketResource(second)
 	return operation(int(first.Fd()), fromName, int(second.Fd()), toName)
 }
