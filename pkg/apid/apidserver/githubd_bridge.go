@@ -659,7 +659,13 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 	// A branch build serves the branch's copied settings: the pull request's
 	// gregale.yaml would otherwise change the production app's.
 	if g.applySettings != nil && manifest != nil && !req.EnvironmentBranch {
-		updated, undo, problem := g.applySettings(ctx, resource, app, pushSettingsManifest(manifest, params), sourcePush{Scope: req.DeploymentScope, Pusher: req.Pusher, HeldIn: hold.environmentSlug()})
+		settings := pushSettingsManifest(manifest, params)
+		if hold != nil {
+			// A held push's function settings are refused if they would
+			// change anything, rather than dropped.
+			settings = manifest
+		}
+		updated, undo, problem := g.applySettings(ctx, resource, app, settings, sourcePush{Scope: req.DeploymentScope, Pusher: req.Pusher, HeldIn: hold.environmentSlug()})
 		if problem != nil {
 			if spooled != req.SourcePath {
 				_ = os.Remove(spooled)

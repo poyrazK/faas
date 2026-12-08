@@ -108,9 +108,9 @@ type EnvironmentChangeStore interface {
 	// SetEnvironmentChangePolicy replaces an environment's policy; ErrNotFound
 	// when the account has no such environment.
 	SetEnvironmentChangePolicy(ctx context.Context, accountID, projectID, slug string, p EnvironmentChangePolicy) (EnvironmentChangePolicy, error)
-	// ClaimExpiredEnvironmentChanges claims up to limit pending changes past
-	// their expiry whose expiry was not announced, oldest first; each is
-	// claimed once.
+	// ClaimExpiredEnvironmentChanges claims up to limit pending changes that
+	// expired within api.ProtectedChangeExpiryNoticeWindow of now and whose
+	// expiry was not announced, oldest first; each is claimed once.
 	ClaimExpiredEnvironmentChanges(ctx context.Context, now time.Time, limit int) ([]EnvironmentChange, error)
 }
 
@@ -201,7 +201,7 @@ func (s *PgStore) SetEnvironmentChangePolicy(ctx context.Context, accountID, pro
 // ClaimExpiredEnvironmentChanges claims expired, unannounced changes.
 func (s *PgStore) ClaimExpiredEnvironmentChanges(ctx context.Context, now time.Time, limit int) ([]EnvironmentChange, error) {
 	rows, err := envsql.New().ClaimExpiredChanges(ctx, s.pool, envsql.ClaimExpiredChangesParams{
-		Now: pgTime(now.UTC()), RowLimit: int32(clampEnvironmentChangeLimit(limit)), //nolint:gosec // clamped to EnvironmentChangeListMax
+		Now: pgTime(now.UTC()), NotBefore: pgTime(now.UTC().Add(-api.ProtectedChangeExpiryNoticeWindow)), RowLimit: int32(clampEnvironmentChangeLimit(limit)), //nolint:gosec // clamped to EnvironmentChangeListMax
 	})
 	if err != nil {
 		return nil, fmt.Errorf("state: claim expired held changes: %w", err)

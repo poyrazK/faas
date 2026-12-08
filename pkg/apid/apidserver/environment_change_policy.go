@@ -35,12 +35,17 @@ func (s *server) updateEnvironmentChangePolicy(ctx context.Context, acct state.A
 		return state.EnvironmentChangePolicy{}, api.ErrCapacity("held change settings are unavailable")
 	}
 	policy, err := store.EnvironmentChangePolicy(ctx, environment.ID)
+	if expiryMinutes == nil && channelIDs == nil {
+		// Only shown in the response: a protection change already applied
+		// does not fail on it.
+		if err != nil {
+			logCustomerFailure(s.log, "read held change policy", err)
+		}
+		return policy, nil
+	}
 	if err != nil {
 		logCustomerFailure(s.log, "read held change policy", err)
 		return policy, api.ErrCapacity("could not read the environment's held change settings")
-	}
-	if expiryMinutes == nil && channelIDs == nil {
-		return policy, nil
 	}
 	if expiryMinutes != nil {
 		policy.TTL = time.Duration(*expiryMinutes) * time.Minute

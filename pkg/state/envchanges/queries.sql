@@ -58,13 +58,15 @@ WHERE p.id = e.project_id AND p.account_id = sqlc.arg(account_id)::uuid
 RETURNING e.change_ttl_seconds, e.change_notify_channel_ids;
 
 -- name: ClaimExpiredChanges :many
--- Claims pending changes past their expiry whose expiry was not announced
--- yet, oldest first, so each is announced once.
+-- Claims pending changes that expired after not_before and whose expiry was
+-- not announced yet, oldest first, so each is announced once. Older
+-- expiries (from before announcements existed, or a long outage) stay quiet.
 UPDATE environment_changes
 SET expiry_notified_at = sqlc.arg(now)::timestamptz
 WHERE id IN (
     SELECT c.id FROM environment_changes c
     WHERE c.state = 'pending' AND c.expires_at <= sqlc.arg(now)::timestamptz AND c.expiry_notified_at IS NULL
+      AND c.expires_at > sqlc.arg(not_before)::timestamptz
     ORDER BY c.expires_at
     LIMIT sqlc.arg(row_limit)::integer
     FOR UPDATE SKIP LOCKED

@@ -90,7 +90,7 @@ type ProjectEnvironmentResponse struct {
 	Protected bool   `json:"protected"`
 	// ChangeExpiryMinutes is how long the environment's held changes wait
 	// for a decision; NotifyChannels names the channels told about them.
-	// Both are shown when the environment set them.
+	// The response to an environment update shows both when set.
 	ChangeExpiryMinutes int                                       `json:"change_expiry_minutes,omitempty"`
 	NotifyChannels      []string                                  `json:"notify_channels,omitempty"`
 	CreatedAt           string                                    `json:"created_at"`

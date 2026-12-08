@@ -25,8 +25,6 @@ import (
 type heldDeploy struct {
 	environment state.ProjectEnvironment
 	change      state.EnvironmentChange
-	// policy is the environment's expiry and channels when it was held.
-	policy state.EnvironmentChangePolicy
 }
 
 // environmentApprovalsOn reports whether protected environments hold changes
@@ -155,7 +153,7 @@ func (s *server) deploymentHold(r *http.Request, app state.App, req *api.CreateD
 		RequestedByAccountID: schedulerAccountID(r, owner), RequestedByPrincipal: releaseApprovalActorLabel(r, owner),
 		ExpiresAt: time.Now().UTC().Add(policy.TTLOrDefault()),
 	}
-	return &heldDeploy{environment: env, change: change, policy: policy}, nil
+	return &heldDeploy{environment: env, change: change}, nil
 }
 
 // githubPushHold is the GitHub bridge's bridgePushHolder. A push acts like
@@ -192,7 +190,7 @@ func (s *server) githubPushHold(ctx context.Context, app state.App, push githubP
 		}),
 		RequestedByPrincipal: githubPushPrincipal(push.Login), ExpiresAt: time.Now().UTC().Add(policy.TTLOrDefault()),
 	}
-	return &heldDeploy{environment: env, change: change, policy: policy}, nil
+	return &heldDeploy{environment: env, change: change}, nil
 }
 
 // githubPush is what the bridge knows of a push it may hold.

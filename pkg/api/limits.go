@@ -2634,8 +2634,10 @@ const ProtectedChangeTTLMin = time.Hour
 const ProtectedChangeTTLMax = 14 * 24 * time.Hour
 
 // apid looks for held changes that expired undecided every
-// ProtectedChangeExpiryCheckInterval, to announce them.
+// ProtectedChangeExpiryCheckInterval, to announce them; a change that expired
+// more than ProtectedChangeExpiryNoticeWindow ago is not announced.
 const ProtectedChangeExpiryCheckInterval = time.Minute
+const ProtectedChangeExpiryNoticeWindow = 24 * time.Hour
 const ProtectedChangeCommentMax = 1000
 const ProtectedChangeListMax = 200
 const ProtectedChangePrincipalMax = 200

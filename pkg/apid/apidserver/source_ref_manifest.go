@@ -442,6 +442,11 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 	if problem != nil {
 		return staged, problem
 	}
+	if hold, held := heldSourceDeployFrom(ctx); held && createsManagedPostgres(resolved) {
+		// A created database is never removed implicitly, so a held deploy is
+		// refused before one exists.
+		return staged, api.ErrHeldDeployChangesSettings(app.Slug, hold.environment.Slug, []string{"databases"})
+	}
 	bindingIDs, problem := s.bindResolvedManagedPostgresBindings(ctx, acct, resolved, []state.App{app})
 	if problem != nil {
 		return staged, problem

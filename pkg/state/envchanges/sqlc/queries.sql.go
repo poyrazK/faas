@@ -98,22 +98,25 @@ SET expiry_notified_at = $1::timestamptz
 WHERE id IN (
     SELECT c.id FROM environment_changes c
     WHERE c.state = 'pending' AND c.expires_at <= $1::timestamptz AND c.expiry_notified_at IS NULL
+      AND c.expires_at > $2::timestamptz
     ORDER BY c.expires_at
-    LIMIT $2::integer
+    LIMIT $3::integer
     FOR UPDATE SKIP LOCKED
 )
 RETURNING id, account_id, project_id, environment_id, kind, app_id, deployment_id, summary, requested_by_account_id, requested_by_principal, state, decided_by_account_id, decided_by_principal, decision_comment, expires_at, created_at, decided_at, expiry_notified_at
 `
 
 type ClaimExpiredChangesParams struct {
-	Now      pgtype.Timestamptz
-	RowLimit int32
+	Now       pgtype.Timestamptz
+	NotBefore pgtype.Timestamptz
+	RowLimit  int32
 }
 
-// Claims pending changes past their expiry whose expiry was not announced
-// yet, oldest first, so each is announced once.
+// Claims pending changes that expired after not_before and whose expiry was
+// not announced yet, oldest first, so each is announced once. Older
+// expiries (from before announcements existed, or a long outage) stay quiet.
 func (q *Queries) ClaimExpiredChanges(ctx context.Context, db DBTX, arg ClaimExpiredChangesParams) ([]EnvironmentChange, error) {
-	rows, err := db.Query(ctx, claimExpiredChanges, arg.Now, arg.RowLimit)
+	rows, err := db.Query(ctx, claimExpiredChanges, arg.Now, arg.NotBefore, arg.RowLimit)
 	if err != nil {
 		return nil, err
 	}

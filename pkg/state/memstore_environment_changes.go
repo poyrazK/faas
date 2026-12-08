@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // holdDeploymentLocked mirrors holdDeploymentTx. Caller holds m.mu.
@@ -165,7 +166,8 @@ func (m *MemStore) ClaimExpiredEnvironmentChanges(_ context.Context, now time.Ti
 	defer m.mu.Unlock()
 	var out []EnvironmentChange
 	for id, c := range m.environmentChanges {
-		if c.State == EnvironmentChangePending && !now.Before(c.ExpiresAt) && !m.environmentChangesExpiryNotified[id] {
+		if c.State == EnvironmentChangePending && !now.Before(c.ExpiresAt) && !m.environmentChangesExpiryNotified[id] &&
+			c.ExpiresAt.After(now.Add(-api.ProtectedChangeExpiryNoticeWindow)) {
 			out = append(out, cloneEnvironmentChange(c))
 		}
 	}

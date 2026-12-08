@@ -132,6 +132,13 @@ func testEnvironmentChanges(t *testing.T, store state.Store) {
 	if again, err := changes.ClaimExpiredEnvironmentChanges(ctx, later, 0); err != nil || len(again) != 0 {
 		t.Fatalf("claimed twice = %+v %v", again, err)
 	}
+	// A change that expired more than a day before the sweep stays quiet.
+	if _, _, err := hold(time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if stale, err := changes.ClaimExpiredEnvironmentChanges(ctx, time.Now().Add(time.Hour+api.ProtectedChangeExpiryNoticeWindow+time.Minute), 0); err != nil || len(stale) != 0 {
+		t.Fatalf("claimed a long-expired change = %+v %v", stale, err)
+	}
 
 	testEnvironmentChangePolicy(t, changes, acct.ID, project.ID, env)
 }

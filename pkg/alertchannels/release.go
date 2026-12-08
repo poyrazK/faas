@@ -28,16 +28,6 @@ const (
 	EventEnvironmentChangeExpired   = "environment_change_expired"
 )
 
-// IsEnvironmentChangeEvent reports whether event is about a change held in a
-// protected environment.
-func IsEnvironmentChangeEvent(event string) bool {
-	switch event {
-	case EventEnvironmentChangeRequested, EventEnvironmentChangeApproved, EventEnvironmentChangeRejected, EventEnvironmentChangeExpired:
-		return true
-	}
-	return false
-}
-
 // ReleaseNotice is the snapshot apid records for one approval event; meterd
 // renders it. ReviewURL opens the approval page, which acts only for a
 // signed-in person with access to the app.
@@ -292,7 +282,7 @@ func releaseEmailContent(n ReleaseNotice) (subject, body string) {
 	case EventScheduleStarted, EventScheduleBlocked:
 		b.WriteString("\nYou receive this because this scheduled release notifies this address.\n")
 	case EventEnvironmentChangeRequested, EventEnvironmentChangeApproved, EventEnvironmentChangeRejected, EventEnvironmentChangeExpired:
-		fmt.Fprintf(&b, "\nYou receive this because the %s environment of project %s notifies this address. Change it with `gregale environment protect %s %s --notify`.\n",
+		fmt.Fprintf(&b, "\nYou receive this because the %s environment of project %s notifies this address. An owner or admin changes its channels with `gregale environment protect %s %s --notify CHANNEL,...` while it is protected.\n",
 			n.Environment, n.Project, n.Project, n.Environment)
 	default:
 		b.WriteString("\nYou receive this because this app's release approval policy notifies this address. Change it with `gregale approvals require --notify`.\n")

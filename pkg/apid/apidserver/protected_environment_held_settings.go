@@ -80,6 +80,16 @@ func (s *server) heldManifestMetadataProblem(ctx context.Context, acct state.Acc
 	return api.ErrHeldDeployChangesSettings(app.Slug, hold.environment.Slug, changed)
 }
 
+// createsManagedPostgres reports whether binding resolved creates a database.
+func createsManagedPostgres(resolved []resolvedManagedPostgresBinding) bool {
+	for _, binding := range resolved {
+		if binding.create != nil {
+			return true
+		}
+	}
+	return false
+}
+
 // heldStagedSettings names the app settings staging a held deploy's
 // gregale.yaml changed. Release-tied staging (crons and production event
 // subscriptions, which cut over with the release) is not a setting.
