@@ -36,13 +36,24 @@ type Store struct {
 	// minFree reports the node's free-disk floor in bytes; nothing is
 	// stored that would leave the filesystem below it.
 	minFree func() int64
-	metrics *Metrics
-	now     func() time.Time
+	// freeBytes reports the filesystem's free bytes; tests replace it.
+	freeBytes func() (int64, error)
+	metrics   *Metrics
+	now       func() time.Time
 
 	mu      sync.Mutex
 	entries map[string]*storeEntry
 	total   int64
+	// outstanding is the bytes writes in progress have reserved and not
+	// yet written: free space already counts what they wrote, not what
+	// they will. Every reservation checks the floor against free space
+	// less this, so concurrent downloads cannot together cross it.
+	outstanding int64
 }
+
+// reserveStep is how much more an object of unknown size reserves each
+// time it outgrows its reservation.
+const reserveStep = 8 << 20
 
 type storeEntry struct {
 	size     int64
@@ -61,6 +72,13 @@ func OpenStore(dir string, maxBytes int64, minFree func() int64, metrics *Metric
 		minFree = func() int64 { return 0 }
 	}
 	s := &Store{dir: dir, maxBytes: maxBytes, minFree: minFree, metrics: metrics, entries: map[string]*storeEntry{}}
+	s.freeBytes = func() (int64, error) {
+		var st unix.Statfs_t
+		if err := unix.Statfs(dir, &st); err != nil {
+			return 0, err
+		}
+		return int64(st.Bavail) * int64(st.Bsize), nil //nolint:unconvert // field types differ by platform
+	}
 	for _, sub := range []string{"blobs", "manifests", "tmp"} {
 		//nolint:forbidigo // vmmd's own cache directory
 		if err := os.MkdirAll(filepath.Join(dir, sub), 0o700); err != nil {
@@ -169,9 +187,10 @@ func (s *Store) PutManifest(digest, contentType string, body []byte) error {
 		contentType = ""
 	}
 	data := append([]byte(contentType+"\n"), body...)
-	if !s.room(int64(len(data))) {
+	if !s.reserve(int64(len(data))) {
 		return ErrNotStored
 	}
+	defer s.unreserve(int64(len(data)))
 	//nolint:forbidigo // vmmd's own cache directory
 	tmp, err := os.CreateTemp(filepath.Join(s.dir, "tmp"), "manifest-")
 	if err != nil {
@@ -216,42 +235,69 @@ type PendingBlob struct {
 	h       hash.Hash
 	digest  string
 	written int64
-	limit   int64
-	done    bool
+	// expected is how many bytes the blob has reserved in all; the part
+	// not yet written is in the store's outstanding.
+	expected int64
+	limit    int64
+	done     bool
 }
 
-// NewBlob starts storing a blob of size bytes (-1 when unknown).
+// NewBlob starts storing a blob of size bytes (-1 when unknown). A known
+// size is reserved whole; an unknown one reserves as it grows.
 func (s *Store) NewBlob(digest string, size int64) (*PendingBlob, error) {
 	limit := s.maxObject()
-	if size > limit || (size >= 0 && !s.room(size)) {
+	if size > limit {
+		return nil, ErrNotStored
+	}
+	expected := max(size, 0)
+	if !s.reserve(expected) {
 		return nil, ErrNotStored
 	}
 	//nolint:forbidigo // vmmd's own cache directory
 	f, err := os.CreateTemp(filepath.Join(s.dir, "tmp"), "blob-")
 	if err != nil {
+		s.unreserve(expected)
 		return nil, err
 	}
-	return &PendingBlob{s: s, f: f, h: sha256.New(), digest: digest, limit: limit}, nil
+	return &PendingBlob{s: s, f: f, h: sha256.New(), digest: digest, expected: expected, limit: limit}, nil
 }
 
-// Write implements io.Writer. Past the object limit the blob is dropped,
-// but Write keeps succeeding so the guest's copy goes on.
+// Write implements io.Writer. Past the object limit, past the disk's floor
+// or on a write error the blob is dropped, but Write keeps succeeding so the
+// guest's copy goes on.
 func (p *PendingBlob) Write(b []byte) (int, error) {
 	if p.done {
 		return len(b), nil
 	}
-	p.written += int64(len(b))
-	if p.written > p.limit {
+	n := int64(len(b))
+	if p.written+n > p.limit {
 		p.Abort()
 		return len(b), nil
 	}
+	if p.written+n > p.expected {
+		grow := max(p.written+n-p.expected, reserveStep)
+		if !p.s.reserve(grow) {
+			p.Abort()
+			return len(b), nil
+		}
+		p.expected += grow
+	}
 	if _, writeErr := p.f.Write(b); writeErr == nil {
 		p.h.Write(b)
+		p.written += n
+		// Those bytes are on disk now, which free space counts.
+		p.s.unreserve(n)
 	} else {
 		// The disk refused: drop the blob, keep serving the guest.
 		p.Abort()
 	}
 	return len(b), nil
+}
+
+// release returns what the blob reserved and did not write.
+func (p *PendingBlob) release() {
+	p.s.unreserve(p.expected - p.written)
+	p.expected = p.written
 }
 
 // Commit checks the digest and moves the blob into the store.
@@ -260,6 +306,7 @@ func (p *PendingBlob) Commit() error {
 		return ErrNotStored
 	}
 	p.done = true
+	p.release()
 	name := p.f.Name()
 	defer func() { _ = os.Remove(name) }() //nolint:forbidigo // vmmd's own cache directory
 	if err := p.f.Close(); err != nil {
@@ -269,9 +316,8 @@ func (p *PendingBlob) Commit() error {
 	if got != p.digest {
 		return fmt.Errorf("%w: %s, want %s", errDigestMismatch, got, p.digest)
 	}
-	if !p.s.room(p.written) {
-		return ErrNotStored
-	}
+	// The bytes are already on disk and were checked against the floor as
+	// they were written; the rename moves them, it adds nothing.
 	return p.s.commit(name, rel("blobs", p.digest), p.written)
 }
 
@@ -281,6 +327,7 @@ func (p *PendingBlob) Abort() {
 		return
 	}
 	p.done = true
+	p.release()
 	_ = p.f.Close()
 	_ = os.Remove(p.f.Name()) //nolint:forbidigo // vmmd's own cache directory
 }
@@ -288,18 +335,27 @@ func (p *PendingBlob) Abort() {
 // maxObject bounds one object: a quarter of the cap.
 func (s *Store) maxObject() int64 { return s.maxBytes / 4 }
 
-// room reports whether size more bytes keep the filesystem above the floor.
-func (s *Store) room(size int64) bool {
+// reserve claims size more bytes if they, with every write in progress,
+// keep the filesystem above the floor.
+func (s *Store) reserve(size int64) bool {
 	floor := s.minFree()
-	if floor <= 0 {
-		return true
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if floor > 0 {
+		free, err := s.freeBytes()
+		if err != nil || free-s.outstanding-size < floor {
+			return false
+		}
 	}
-	var st unix.Statfs_t
-	if err := unix.Statfs(s.dir, &st); err != nil {
-		return false
-	}
-	free := int64(st.Bavail) * int64(st.Bsize) //nolint:unconvert // field types differ by platform
-	return free-size >= floor
+	s.outstanding += size
+	return true
+}
+
+// unreserve returns bytes reserve claimed.
+func (s *Store) unreserve(size int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.outstanding = max(s.outstanding-size, 0)
 }
 
 func (s *Store) commit(tmp, r string, size int64) error {

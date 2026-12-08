@@ -258,7 +258,7 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	listenWait := agentRunDialWindow + req.ReadyTimeout
 	if dockerBoot != "" {
 		// A cold boot starts Docker before the commands.
-		listenWait += time.Duration(api.SandboxDockerReadyTimeoutSec) * time.Second
+		listenWait += sandboxDockerStartBudget()
 	}
 	if err := awaitSandboxListener(ctx, dialer, req.Instance, listenWait); err != nil {
 		return destroy(err)

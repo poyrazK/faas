@@ -162,6 +162,45 @@ func TestAFailedDockerStartStopsDockerd(t *testing.T) {
 	}
 }
 
+func TestADockerdWhoseChildHoldsItsOutputStillEnds(t *testing.T) {
+	// containerd can inherit dockerd's stdout and outlive it. The start
+	// must still see dockerd exit instead of waiting for EOF forever.
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "child")
+	dockerd := filepath.Join(dir, "dockerd")
+	script := "#!/bin/sh\nsetsid sh -c 'echo $$ > " + pidFile + "; exec sleep 30' &\nsleep 0.2\nexit 1\n"
+	if err := os.WriteFile(dockerd, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if raw, err := os.ReadFile(pidFile); err == nil {
+			if pid, _ := strconv.Atoi(strings.TrimSpace(string(raw))); pid > 0 {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
+	s := newSandboxServer(t.TempDir(), t.TempDir(), -1, execRunner{uid: -1}, slog.New(slog.DiscardHandler))
+	e := s.docker
+	e.find = func() string { return dockerd }
+	e.prepare = func(*slog.Logger, bool) error { return nil }
+	e.socket, e.configPath, e.logPath = filepath.Join(dir, "none.sock"), filepath.Join(dir, "daemon.json"), filepath.Join(dir, "dockerd.log")
+	done := make(chan error, 1)
+	go func() {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		_, err := e.startLocked(context.Background(), s, false, 20*time.Second)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "exited before it was ready") {
+			t.Fatalf("start = %v, want dockerd exited before it was ready", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the start waited on output a child of dockerd still holds")
+	}
+}
+
 // fakeDockerd serves /_ping and /version on a unix socket.
 func fakeDockerd(t *testing.T) string {
 	t.Helper()

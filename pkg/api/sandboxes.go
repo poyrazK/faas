@@ -50,18 +50,31 @@ var SandboxRegistryDomains = []string{
 	"alpinelinux.org", "deb.debian.org", "security.debian.org", "archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com",
 	// Container registries for Docker sessions (ADR-20261207161113 §5),
 	// with the hosts their blob downloads redirect to. Docker Hub:
-	// registry-1/auth/index on docker.io, its Cloudflare CDN on
-	// docker.com, and its S3 bucket for US clients.
-	"docker.io", "docker.com", "docker-images-prod.s3.dualstack.us-east-1.amazonaws.com",
+	// registry-1/auth/index on docker.io and its Cloudflare CDN on
+	// docker.com. Its S3 bucket is in SandboxRegistryExactHosts.
+	"docker.io", "docker.com",
 	// GitHub (blobs on pkg-containers.githubusercontent.com, above), Quay
 	// (cdnNN.quay.io), Google (gcr.io, *.pkg.dev, mirror.gcr.io; blobs on
 	// the same hosts), Microsoft (blobs on *.data.mcr.microsoft.com) and
-	// AWS public (blobs on its CloudFront distribution).
-	"ghcr.io", "quay.io", "gcr.io", "pkg.dev", "mcr.microsoft.com", "public.ecr.aws", "d2glxqk2uabbnd.cloudfront.net",
+	// AWS public (its CloudFront distribution is an exact host).
+	"ghcr.io", "quay.io", "gcr.io", "pkg.dev", "mcr.microsoft.com", "public.ecr.aws",
+}
+
+// SandboxRegistryExactHosts are registries-mode names matched exactly, never
+// with subdomains: hosts under a shared cloud domain where anyone can name a
+// subdomain. Any S3 bucket called "<x>.docker-images-prod" is served at
+// <x>.docker-images-prod.s3.dualstack.us-east-1.amazonaws.com, so a suffix
+// match would open a customer-owned bucket to a session.
+var SandboxRegistryExactHosts = []string{
+	// Docker Hub's blob bucket for US clients.
+	"docker-images-prod.s3.dualstack.us-east-1.amazonaws.com",
+	// AWS public ECR's blob CloudFront distribution.
+	"d2glxqk2uabbnd.cloudfront.net",
 }
 
 // SandboxRegistryHost reports whether a registries-mode session may resolve
-// name: one of SandboxRegistryDomains or a subdomain of one.
+// name: one of SandboxRegistryDomains or a subdomain of one, or exactly one
+// of SandboxRegistryExactHosts.
 func SandboxRegistryHost(name string) bool {
 	name = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(name)), ".")
 	if name == "" {
@@ -72,7 +85,7 @@ func SandboxRegistryHost(name string) bool {
 			return true
 		}
 	}
-	return false
+	return slices.Contains(SandboxRegistryExactHosts, name)
 }
 
 // sandboxWebReservedTLDs are the last labels a web-mode session may not
@@ -898,7 +911,9 @@ type HydrateSandboxWorkspaceResponse struct {
 	Entries int64 `json:"entries"`
 }
 
-// SandboxOutcome says how a session ended.
+// SandboxOutcome says how a session ended. On a paused session it says why
+// its last resume did not start (code docker_unavailable: Docker did not
+// start, ADR-20261207161113 §1); it clears when the session resumes.
 type SandboxOutcome struct {
 	Code    string `json:"code"`
 	Message string `json:"message,omitempty"`

@@ -11,25 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
-)
-
-const (
-	// sandboxDockerMirrorConnections bounds the cache's streams across
-	// every VM (each VM's listener is capped too).
-	sandboxDockerMirrorConnections = 512
-	// sandboxDockerMirrorPerVM bounds one session's streams. dockerd pulls
-	// three layers at a time by default, so 16 leaves room for manifests
-	// and a second pull while one session cannot hold the node's budget.
-	sandboxDockerMirrorPerVM = 16
-	// sandboxDockerMirrorPerAccount bounds one account's streams across its
-	// sessions on the node, so no account holds more than an eighth of
-	// sandboxDockerMirrorConnections.
-	sandboxDockerMirrorPerAccount = 64
-	// sandboxDockerMirrorIdle closes a guest connection left idle. dockerd
-	// reopens one when it pulls again, so a short timeout costs little and
-	// stops idle keep-alives holding slots.
-	sandboxDockerMirrorIdle = 15 * time.Second
 )
 
 // RegisterSandboxDockerMirror serves h, the node's Docker Hub cache, to
@@ -39,14 +22,17 @@ const (
 // concurrently with Wake; production wires it before serving traffic.
 func (m *Manager) RegisterSandboxDockerMirror(v *JailerVMM, h http.Handler) error {
 	ln := newHandoffListener()
-	budget := newMirrorBudget(sandboxDockerMirrorPerVM, sandboxDockerMirrorPerAccount)
-	err := v.registerGuestVsockLeaseHandler(sandboxproto.DockerMirrorHostPort, sandboxDockerMirrorConnections, func(lease Lease, conn net.Conn) (string, error) {
+	budget := newMirrorBudget(api.SandboxRegistryCacheStreamsPerSession, api.SandboxRegistryCacheStreamsPerAccount)
+	err := v.registerGuestVsockLeaseHandler(sandboxproto.DockerMirrorHostPort, api.SandboxRegistryCacheStreams, func(lease Lease, conn net.Conn) (string, error) {
 		return serveSandboxDockerMirror(ln, budget, lease, conn)
 	})
 	if err != nil {
 		return err
 	}
-	srv := &http.Server{Handler: h, ReadHeaderTimeout: 30 * time.Second, IdleTimeout: sandboxDockerMirrorIdle}
+	// The stream budget is in pkg/api/limits.go. dockerd reopens an idle
+	// connection when it pulls again, so a short idle timeout costs little
+	// and stops keep-alives holding slots.
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: 30 * time.Second, IdleTimeout: time.Duration(api.SandboxRegistryCacheIdleSec) * time.Second}
 	// Serve returns only when the listener closes, which vmmd never does.
 	go func() { _ = srv.Serve(ln) }()
 	m.sandboxDockerMirror = true

@@ -13065,6 +13065,17 @@ var (
 	// filesystem below sandbox_node_min_free_disk_gb.
 	SandboxRegistryCacheGBDefault = 50
 	SandboxRegistryCacheGBMax     = 10_000
+	// SandboxRegistryCacheStreams bounds the Docker Hub cache's open
+	// streams on a node (ADR-20261207161113 §6), PerSession one session's
+	// (dockerd pulls three layers at a time, so 16 leaves room for
+	// manifests and a second pull) and PerAccount one account's across its
+	// sessions on the node (an eighth of the node's), so one tenant cannot
+	// hold the node's streams and push its neighbours to Docker Hub.
+	// SandboxRegistryCacheIdleSec closes a connection left idle.
+	SandboxRegistryCacheStreams           = 512
+	SandboxRegistryCacheStreamsPerSession = 16
+	SandboxRegistryCacheStreamsPerAccount = 64
+	SandboxRegistryCacheIdleSec           = 15
 	// SandboxPausedBytesFreePerAccount is the stored bytes of paused sessions
 	// (captures and volume backups) an account keeps free each month (§8).
 	SandboxPausedBytesFreePerAccount = [4]int64{0, 5 << 30, 25 << 30, 100 << 30}

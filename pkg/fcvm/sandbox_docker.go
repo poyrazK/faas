@@ -26,14 +26,24 @@ func (e *SandboxDockerError) Error() string {
 }
 
 // sandboxDockerStartSlack is the time docker_start may take beyond the
-// daemon's own ready timeout: the dial, the mounts and the answer.
-const sandboxDockerStartSlack = 10 * time.Second
+// daemon's own ready timeout, so a slow failure reaches the host with the
+// guest's reason (dockerd's log) instead of a bare timeout: the dial, the
+// storage and cgroup prepare, guest-init stopping a dockerd that did not
+// come up (dockerdStopGrace, 5 s, then SIGKILL), draining its output (2 s),
+// the log tail and the answer.
+const sandboxDockerStartSlack = 30 * time.Second
+
+// sandboxDockerStartBudget is the most a docker_start, at boot or asked,
+// may take.
+func sandboxDockerStartBudget() time.Duration {
+	return time.Duration(api.SandboxDockerReadyTimeoutSec)*time.Second + sandboxDockerStartSlack
+}
 
 // startSandboxDocker asks guest-init to start the session's Docker Engine
 // and waits until dockerd answers.
 func startSandboxDocker(ctx context.Context, dialer SandboxDialer, instance string, mirror bool) (string, error) {
 	timeout := time.Duration(api.SandboxDockerReadyTimeoutSec) * time.Second
-	startCtx, cancel := context.WithTimeout(ctx, timeout+sandboxDockerStartSlack)
+	startCtx, cancel := context.WithTimeout(ctx, sandboxDockerStartBudget())
 	defer cancel()
 	conn, err := dialer.DialSandbox(startCtx, instance)
 	if err != nil {

@@ -270,18 +270,37 @@ func (e *dockerEngine) run(s *sandboxServer, dockerd string) (sandboxProcess, <-
 			_, _ = io.Copy(out, r)
 		}()
 	}
+	// exited closes when dockerd itself exits, not when its output ends:
+	// containerd and the shims it starts may inherit the pipes and hold
+	// them open after dockerd is gone, and a start or a supervisor waiting
+	// on EOF would then wait forever. The rest of the output is drained for
+	// at most dockerdOutputDrain, then the pipes are closed under any
+	// holder.
 	exited := make(chan struct{})
 	go func() {
 		_ = proc.wait()
-		pumps.Wait()
+		close(exited)
+		drained := make(chan struct{})
+		go func() {
+			pumps.Wait()
+			close(drained)
+		}()
+		select {
+		case <-drained:
+		case <-time.After(dockerdOutputDrain):
+		}
 		proc.closeOutput()
+		<-drained
 		if logFile != nil {
 			_ = logFile.Close()
 		}
-		close(exited)
 	}()
 	return proc, exited, nil
 }
+
+// dockerdOutputDrain bounds how long an exited dockerd's output is read
+// before its pipes are closed.
+const dockerdOutputDrain = 2 * time.Second
 
 // supervise restarts a dockerd that exits after it was ready, at most
 // dockerRestarts times in dockerRestartWindow, with a growing pause.

@@ -2,6 +2,7 @@ package registrycache
 
 import (
 	"bytes"
+	"errors"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -34,6 +35,7 @@ type fakeRegistry struct {
 	blobs     map[string][]byte // digest -> body
 	corrupt   bool              // serve blobs with wrong bytes
 	only      map[string]string // digest -> the one repository serving it
+	gate      chan struct{}     // when set before any request, blob GETs wait on it
 	down      bool
 	calls     []string
 }
@@ -69,6 +71,9 @@ func (f *fakeRegistry) callLog() []string {
 }
 
 func (f *fakeRegistry) serve(w http.ResponseWriter, r *http.Request) {
+	if f.gate != nil && r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/blobs/") && r.Header.Get("Authorization") != "" {
+		<-f.gate
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.down {
@@ -554,5 +559,91 @@ func TestTagsDropTheLeastRecentlyUsed(t *testing.T) {
 	}
 	if l.Len() != 2 {
 		t.Fatalf("len %d, want 2", l.Len())
+	}
+}
+
+// Concurrent misses for one blob download it once: the others wait and are
+// served from the store, so N sessions pulling a new image cost one copy of
+// each layer against Docker Hub's anonymous limit.
+func TestConcurrentMissesDownloadABlobOnce(t *testing.T) {
+	up := newFakeRegistry(t)
+	layer := up.setBlob([]byte(strings.Repeat("l", 1000)))
+	up.gate = make(chan struct{})
+	c := newTestCache(t, 1<<20, up)
+	path := "/v2/library/node/blobs/" + layer
+	codes := make(chan int, 5)
+	go func() { codes <- get(t, c, http.MethodGet, path, "").Code }()
+	waitInflight := time.Now().Add(5 * time.Second)
+	for {
+		c.mu.Lock()
+		_, leading := c.inflight["blobs|"+layer]
+		c.mu.Unlock()
+		if leading {
+			break
+		}
+		if time.Now().After(waitInflight) {
+			t.Fatal("the first miss never started its download")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	for range 4 {
+		go func() { codes <- get(t, c, http.MethodGet, path, "").Code }()
+	}
+	time.Sleep(100 * time.Millisecond)
+	close(up.gate)
+	for range 5 {
+		if code := <-codes; code != http.StatusOK {
+			t.Fatalf("a pull answered %d", code)
+		}
+	}
+	gets := 0
+	for _, call := range up.callLog() {
+		if call == "GET "+path {
+			gets++
+		}
+	}
+	if gets != 1 {
+		t.Fatalf("upstream blob GETs = %d, want 1", gets)
+	}
+}
+
+// Writes in progress reserve their bytes, so concurrent downloads cannot
+// together take the disk below its floor; an object of unknown size
+// reserves as it grows and is dropped when it cannot.
+func TestDownloadsReserveDiskAgainstTheFloor(t *testing.T) {
+	store, err := OpenStore(t.TempDir(), 1<<30, func() int64 { return 9_000 }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.freeBytes = func() (int64, error) { return 10_000, nil } // 1,000 bytes above the floor
+	a := digestOf([]byte("a"))
+	first, err := store.NewBlob(a, 600)
+	if err != nil {
+		t.Fatalf("the first download: %v", err)
+	}
+	if _, err := store.NewBlob(digestOf([]byte("b")), 600); !errors.Is(err, ErrNotStored) {
+		t.Fatalf("a second download past the floor: %v, want ErrNotStored", err)
+	}
+	first.Abort()
+	second, err := store.NewBlob(digestOf([]byte("b")), 600)
+	if err != nil {
+		t.Fatalf("after the first was dropped: %v", err)
+	}
+	second.Abort()
+
+	body := []byte("unknown size")
+	unknown, err := store.NewBlob(digestOf(body), -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = unknown.Write(body) // needs a reserveStep the floor does not leave
+	if err := unknown.Commit(); !errors.Is(err, ErrNotStored) {
+		t.Fatalf("an unknown-size blob past the floor: %v, want ErrNotStored", err)
+	}
+	store.mu.Lock()
+	left := store.outstanding
+	store.mu.Unlock()
+	if left != 0 {
+		t.Fatalf("outstanding after every write ended = %d, want 0", left)
 	}
 }

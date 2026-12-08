@@ -721,6 +721,7 @@ WITH session AS (
 )
 UPDATE sandbox_sessions sb SET state='ready', node_id=sqlc.arg(node_id)::text, instance_id=sqlc.arg(instance_id)::text,
   last_activity_at=now(), paused_at=NULL, durability=NULL, resumed_cold=sqlc.arg(resumed_cold)::boolean,
+  outcome_code=NULL, outcome_message=NULL,
   expires_at=now()+make_interval(secs=>sqlc.arg(run_seconds)::double precision), updated_at=now()
  WHERE sb.id IN (SELECT id FROM session);
 
@@ -741,10 +742,13 @@ UPDATE sandbox_sessions SET state=CASE WHEN sqlc.arg(frozen)::boolean THEN 'froz
 -- name: ReturnSandboxSessionResume :execrows
 -- A resume that never booted goes back to paused with its capture. retry
 -- keeps the request, so a claim tries again after retry_seconds; a refused
--- resume drops it until apid asks again.
+-- resume drops it until apid asks again. outcome_code and outcome_message
+-- say why a refused resume did not start (ADR-20261207161113 §1: Docker did
+-- not start), or are cleared; the session stays paused with its workspace.
 UPDATE sandbox_sessions SET state='paused',
   resume_requested_at=CASE WHEN sqlc.arg(retry)::boolean THEN coalesce(resume_requested_at, now()) ELSE NULL END,
   resume_not_before=CASE WHEN sqlc.arg(retry)::boolean THEN now()+make_interval(secs=>sqlc.arg(retry_seconds)::double precision) END,
+  outcome_code=sqlc.narg(outcome_code)::text, outcome_message=sqlc.narg(outcome_message)::text,
   lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL, updated_at=now()
  WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text AND state='resuming';
 

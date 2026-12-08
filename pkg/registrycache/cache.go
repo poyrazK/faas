@@ -86,6 +86,47 @@ type Cache struct {
 	// session could ask for a neighbour's layer under a made-up name and
 	// learn from the hit what the neighbour pulled.
 	confirmed *lru[struct{}]
+	// inflight holds a channel per object being fetched, closed when the
+	// fetch ends: a concurrent miss for the same object waits for it and
+	// then reads the store, instead of downloading it again.
+	inflight map[string]chan struct{}
+}
+
+// lead makes the caller the one fetching key, returning the func that ends
+// it, or returns the channel of the fetch already under way.
+func (c *Cache) lead(key string) (done func(), wait <-chan struct{}) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if ch, ok := c.inflight[key]; ok {
+		return nil, ch
+	}
+	if c.inflight == nil {
+		c.inflight = map[string]chan struct{}{}
+	}
+	ch := make(chan struct{})
+	c.inflight[key] = ch
+	return func() {
+		c.mu.Lock()
+		delete(c.inflight, key)
+		c.mu.Unlock()
+		close(ch)
+	}, nil
+}
+
+// follow waits for another request's fetch of key, if one is under way,
+// and reports whether the caller should go on (false: the client left).
+// The leader's fetch is bounded by its own request.
+func (c *Cache) follow(r *http.Request, key string) (done func(), ok bool) {
+	done, wait := c.lead(key)
+	if wait == nil {
+		return done, true
+	}
+	select {
+	case <-wait:
+		return nil, true
+	case <-r.Context().Done():
+		return nil, false
+	}
 }
 
 type tagEntry struct {
@@ -325,6 +366,18 @@ func (c *Cache) serveManifestDigest(w http.ResponseWriter, r *http.Request, name
 		}
 	}
 	body, contentType, err := c.Store.Manifest(digest)
+	if err != nil {
+		// One fetch per manifest at a time; a follower reads what it stored.
+		done, ok := c.follow(r, "manifests|"+digest)
+		if !ok {
+			return
+		}
+		if done != nil {
+			defer done()
+		} else {
+			body, contentType, err = c.Store.Manifest(digest)
+		}
+	}
 	if err == nil && !c.servesUnder(r, "manifests", name, digest, accept) {
 		record("not_found")
 		registryError(w, http.StatusNotFound, "MANIFEST_UNKNOWN", "not a public Docker Hub image")
@@ -403,23 +456,26 @@ func (c *Cache) fetchManifest(ctx context.Context, up, name, path, accept, want 
 // serveBlob serves a blob from the store or streams it from upstream while
 // storing it.
 func (c *Cache) serveBlob(w http.ResponseWriter, r *http.Request, name, digest string) {
-	if f, size, err := c.Store.OpenBlob(digest); err == nil {
-		defer func() { _ = f.Close() }()
-		if !c.servesUnder(r, "blobs", name, digest, "") {
-			c.Metrics.request("not_found")
-			registryError(w, http.StatusNotFound, "BLOB_UNKNOWN", "not a public Docker Hub blob")
-			return
-		}
-		c.Metrics.request("hit")
-		w.Header().Set("Content-Type", "application/octet-stream")
-		w.Header().Set("Docker-Content-Digest", digest)
-		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
-		http.ServeContent(w, r, "", time.Time{}, f)
+	if c.serveStoredBlob(w, r, name, digest) {
 		return
 	}
 	// A ranged GET (a resumed download) is passed through with its range:
 	// the partial body is relayed as the upstream answers it, never stored.
 	ranged := r.Header.Get("Range")
+	if ranged == "" && r.Method == http.MethodGet {
+		// One download per blob at a time: a concurrent miss waits for it
+		// and is served from the store, or fetches itself when the first
+		// could not keep it.
+		done, ok := c.follow(r, "blobs|"+digest)
+		if !ok {
+			return
+		}
+		if done != nil {
+			defer done()
+		} else if c.serveStoredBlob(w, r, name, digest) {
+			return
+		}
+	}
 	var errs []error
 	notFound := 0
 	for _, up := range c.Upstreams {
@@ -456,6 +512,27 @@ func (c *Cache) serveBlob(w http.ResponseWriter, r *http.Request, name, digest s
 	c.Metrics.request("error")
 	c.logger().Warn("registrycache: blob fetch failed", "name", name, "digest", digest, "err", errors.Join(errs...))
 	registryError(w, http.StatusBadGateway, "UNAVAILABLE", "Docker Hub did not answer")
+}
+
+// serveStoredBlob answers from the store when it holds the blob and the
+// name is confirmed to hold it, and reports whether it answered.
+func (c *Cache) serveStoredBlob(w http.ResponseWriter, r *http.Request, name, digest string) bool {
+	f, size, err := c.Store.OpenBlob(digest)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	if !c.servesUnder(r, "blobs", name, digest, "") {
+		c.Metrics.request("not_found")
+		registryError(w, http.StatusNotFound, "BLOB_UNKNOWN", "not a public Docker Hub blob")
+		return true
+	}
+	c.Metrics.request("hit")
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Docker-Content-Digest", digest)
+	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	http.ServeContent(w, r, "", time.Time{}, f)
+	return true
 }
 
 // relayBlob copies a full upstream blob to the guest and, for a GET

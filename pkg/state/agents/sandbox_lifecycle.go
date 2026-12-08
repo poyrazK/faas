@@ -315,11 +315,19 @@ func (s *Store) CancelSandboxPause(ctx context.Context, id, token string, frozen
 
 // ReturnSandboxResume puts a resume that never booted back to paused, its
 // capture kept. retry leaves the resume asked for.
-func (s *Store) ReturnSandboxResume(ctx context.Context, id, token string, retry bool, after time.Duration) error {
-	n, err := s.q.ReturnSandboxSessionResume(ctx, s.pool, sqlc.ReturnSandboxSessionResumeParams{Retry: retry,
-		RetrySeconds: after.Seconds(), SessionID: id, LeaseToken: token})
+func (s *Store) ReturnSandboxResume(ctx context.Context, id, token string, retry bool, after time.Duration, refused *SandboxRefusal) error {
+	p := sqlc.ReturnSandboxSessionResumeParams{Retry: retry, RetrySeconds: after.Seconds(), SessionID: id, LeaseToken: token}
+	if refused != nil {
+		p.OutcomeCode = pgtype.Text{String: refused.Code, Valid: true}
+		p.OutcomeMessage = pgtype.Text{String: refused.Message, Valid: true}
+	}
+	n, err := s.q.ReturnSandboxSessionResume(ctx, s.pool, p)
 	return fenced(n, err, "return session resume")
 }
+
+// SandboxRefusal says why a resume did not start; the paused session shows
+// it as its outcome until it resumes (ADR-20261207161113 §1).
+type SandboxRefusal struct{ Code, Message string }
 
 // TouchSandboxCaptures records that a sweep found these captures not yet
 // uploaded, so the next sweeps look at others first.

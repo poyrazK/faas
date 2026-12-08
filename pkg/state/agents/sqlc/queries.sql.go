@@ -6044,6 +6044,7 @@ WITH session AS (
 )
 UPDATE sandbox_sessions sb SET state='ready', node_id=$1::text, instance_id=$2::text,
   last_activity_at=now(), paused_at=NULL, durability=NULL, resumed_cold=$3::boolean,
+  outcome_code=NULL, outcome_message=NULL,
   expires_at=now()+make_interval(secs=>$4::double precision), updated_at=now()
  WHERE sb.id IN (SELECT id FROM session)
 `
@@ -7259,24 +7260,31 @@ const returnSandboxSessionResume = `-- name: ReturnSandboxSessionResume :execrow
 UPDATE sandbox_sessions SET state='paused',
   resume_requested_at=CASE WHEN $1::boolean THEN coalesce(resume_requested_at, now()) ELSE NULL END,
   resume_not_before=CASE WHEN $1::boolean THEN now()+make_interval(secs=>$2::double precision) END,
+  outcome_code=$3::text, outcome_message=$4::text,
   lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL, updated_at=now()
- WHERE id=$3::text::uuid AND lease_token=$4::text AND state='resuming'
+ WHERE id=$5::text::uuid AND lease_token=$6::text AND state='resuming'
 `
 
 type ReturnSandboxSessionResumeParams struct {
-	Retry        bool
-	RetrySeconds float64
-	SessionID    string
-	LeaseToken   string
+	Retry          bool
+	RetrySeconds   float64
+	OutcomeCode    pgtype.Text
+	OutcomeMessage pgtype.Text
+	SessionID      string
+	LeaseToken     string
 }
 
 // A resume that never booted goes back to paused with its capture. retry
 // keeps the request, so a claim tries again after retry_seconds; a refused
-// resume drops it until apid asks again.
+// resume drops it until apid asks again. outcome_code and outcome_message
+// say why a refused resume did not start (ADR-20261207161113 §1: Docker did
+// not start), or are cleared; the session stays paused with its workspace.
 func (q *Queries) ReturnSandboxSessionResume(ctx context.Context, db DBTX, arg ReturnSandboxSessionResumeParams) (int64, error) {
 	result, err := db.Exec(ctx, returnSandboxSessionResume,
 		arg.Retry,
 		arg.RetrySeconds,
+		arg.OutcomeCode,
+		arg.OutcomeMessage,
 		arg.SessionID,
 		arg.LeaseToken,
 	)
