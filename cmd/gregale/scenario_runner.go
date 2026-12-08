@@ -1693,6 +1693,9 @@ func runTestProfileWithCases(parent context.Context, client *Client, name string
 		if deployResult != 0 || deploymentID == "" {
 			osStdout = previousStdout
 			receipt.Error = fmt.Sprintf("source deployment for %s failed (exit %d)", workload.name, deployResult)
+			if output := testReleaseFailureOutput(ctx, client, workload.session.App.Slug, deploymentID, testDiagnosticRedactions(diagnosticSecrets)); output != "" {
+				receipt.Error += "; release command output (last lines):\n" + output
+			}
 			return
 		}
 		if receipt.WorkloadDeploymentIDs == nil {

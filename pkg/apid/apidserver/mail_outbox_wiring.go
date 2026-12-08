@@ -37,6 +37,7 @@ func (s *server) configureMailOutbox(ctx context.Context, pool *pgxpool.Pool, ge
 		return err
 	}
 	s.verificationMailOutboxRequested = func() bool { return getenv(internalmail.VerificationOutboxEnableEnv) == "1" }
+	s.verificationLinkOrigin = getenv(mailoutbox.VerificationOriginEnv)
 	if err := outbox.ConfigureVerification(ctx, getenv); err != nil {
 		return err
 	}

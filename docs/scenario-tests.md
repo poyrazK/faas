@@ -817,7 +817,9 @@ for the run, bound like `gregale dev --postgres`: the serving app gets a
 app's release command gets `MIGRATION_DATABASE_URL`. Create the schema in a
 release command, for example `release: node migrate.js` in a Procfile. The
 runner deploys after both bindings are ready and fails the run if they are
-still provisioning after five minutes. Local `setup`, `command` and `cleanup`
+still provisioning after five minutes. If a release command fails, the run's error
+includes its last 15 output lines, redacted like other diagnostics, because
+the task receipt goes away with the test environment. Local `setup`, `command` and `cleanup`
 steps run on your machine and do not receive the database URL; reach the data
 through the app.
 
