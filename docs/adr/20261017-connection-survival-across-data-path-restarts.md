@@ -958,6 +958,14 @@ its own.
     sessions (it counts only forwards it serves itself, so park could
     close a stream that only forwardd carries), and the session hello does
     not yet name the instance (path and uid bind it today).
+  - Slice 5b part 1, raw (2026-12-08). forwardd serves `ForwardRawStream`
+    as a raw session, with the raw pumps vmmd uses (moved to
+    `pkg/forwardstream`: request cap, head read, response cap, finish).
+    `ForwardRawRequestInit` and `ForwardHTTPRequestInit` gain `wake_id`
+    (additive). A zero port is the entry's `http_port`. A stream carrying
+    sealed edge secret headers is refused with `FailedPrecondition`: only
+    vmmd opens them (ADR-20261110210000), so callers keep such streams on
+    vmmd.
 
   After P2, a vmmd restart cuts nothing, given vmmd adoption.
 - **P3 Generations.**

@@ -51,11 +51,7 @@ type bridgeConn struct {
 
 // bridgeFailed reports a bridge that ended in failure: a process's
 // nonzero exit or a session's failed end.
-func bridgeFailed(err error) bool {
-	var exitErr *exec.ExitError
-	var sessionErr *instancebridge.SessionError
-	return errors.As(err, &exitErr) || errors.As(err, &sessionErr)
-}
+func bridgeFailed(err error) bool { return forwardstream.BridgeFailed(err) }
 
 // openBridgeConn opens a kind connection to the guest's port: a session
 // when sessions are on, else (or when the bridge cannot serve one) a

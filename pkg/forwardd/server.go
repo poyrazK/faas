@@ -8,11 +8,13 @@
 // activity and teardown live in its bridge, so a forwardd restart cuts only
 // its own streams and a vmmd restart cuts none of them.
 //
-// TCP and UDP are served; HTTP and raw answer Unimplemented until the next
-// slice.
+// Raw, TCP and UDP are served; HTTP answers Unimplemented until the next
+// slice. Requests carrying sealed edge secret headers are refused: only vmmd
+// opens them (ADR-20261110210000), so callers keep those on vmmd.
 package forwardd
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"io"
@@ -72,14 +74,14 @@ const (
 func NewMetrics(reg prometheus.Registerer) *Metrics {
 	m := &Metrics{
 		streams: prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "forwardd_streams_active",
-			Help: "Forward streams open through forwardd, by kind (tcp, udp)."}, []string{"kind"}),
+			Help: "Forward streams open through forwardd, by kind (raw, tcp, udp)."}, []string{"kind"}),
 		connectSeconds: prometheus.NewHistogram(prometheus.HistogramOpts{Name: "forwardd_bridge_connect_seconds",
 			Help:    "Time from a stream's init to its bridge session being ready.",
 			Buckets: []float64{0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 1, 5, 15}}),
 		connectFails: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "forwardd_bridge_connect_failures_total",
 			Help: "Streams that found no bridge session, by reason (not_found, registry, unsupported, frozen, refused)."}, []string{"reason"}),
 	}
-	for _, kind := range []string{instancebridge.KindTCP, instancebridge.KindUDP} {
+	for _, kind := range []string{instancebridge.KindRaw, instancebridge.KindTCP, instancebridge.KindUDP} {
 		m.streams.WithLabelValues(kind)
 	}
 	for _, reason := range []string{reasonNotFound, reasonRegistry, reasonUnsupported, reasonFrozen, reasonRefused} {
@@ -105,6 +107,10 @@ func (s *Server) open(ctx context.Context, kind, instance, wakeID string, port u
 		s.metrics.connectFails.WithLabelValues(reasonRegistry).Inc()
 		s.log.Warn("forwardd: bridge registry", "instance", instance, "err", err)
 		return nil, status.Errorf(codes.Unavailable, "bridge registry: %v", err)
+	}
+	if port == 0 {
+		// Raw and HTTP default to the app port, the bridge's HTTP port.
+		port = entry.HTTPPort
 	}
 	session, err := forwardstream.Dial(ctx, entry.Socket, s.verifyPeer(entry.BridgeUID), kind, port)
 	if err != nil {
@@ -220,3 +226,57 @@ func (s *Server) ForwardUDPStream(stream forwardstream.UDPStream) error {
 // notStopped: forwardd has no teardown of its own. A closing gate ends the
 // session with an end frame (§4), which the pumps see as the guest's end.
 func notStopped(context.Context) bool { return false }
+
+// ForwardRawStream carries one upgraded connection (a WebSocket): the
+// request head and bytes in, the guest's response head and bytes out.
+func (s *Server) ForwardRawStream(stream forwardstream.RawStream) error {
+	frame, err := stream.Recv()
+	if err != nil {
+		return status.Errorf(codes.InvalidArgument, "expected init frame: %v", err)
+	}
+	init := frame.GetInit()
+	if init == nil || init.GetInstance() == "" || init.GetWakeId() == "" {
+		return status.Error(codes.InvalidArgument, "first frame must include instance and wake_id")
+	}
+	if len(init.GetEdgeSecretHeaders()) > 0 {
+		return status.Error(codes.FailedPrecondition, "sealed edge secret headers are opened by vmmd; forward this stream through vmmd")
+	}
+	ctx := stream.Context()
+	session, err := s.open(ctx, instancebridge.KindRaw, init.GetInstance(), init.GetWakeId(), init.GetPort())
+	if err != nil {
+		return err
+	}
+	defer session.Release()
+	gauge := s.metrics.streams.WithLabelValues(instancebridge.KindRaw)
+	gauge.Inc()
+	defer gauge.Dec()
+
+	bodyErrCh, bodyWG := forwardstream.RawBodyLoop(stream, session.Input(), init.GetMaxRequestBytes())
+	finish := func() error {
+		return forwardstream.RawFinish(session, bodyErrCh, bodyWG, ctx, session.Stderr, notStopped)
+	}
+	head := bufio.NewReader(session)
+	parsed, err := forwardstream.RawReadHead(head, session.Stderr())
+	if err != nil {
+		// init.error carries the failure on the wire, as vmmd sends it.
+		sendErr := stream.Send(&vmmdpb.ForwardRawResponse{Frame: &vmmdpb.ForwardRawResponse_Init{
+			Init: &vmmdpb.ForwardRawResponseInit{Status: 502, Error: err.Error()},
+		}})
+		_ = finish()
+		if sendErr != nil {
+			return status.Errorf(codes.Internal, "raw bridge head failed (%v) AND init send failed: %v", err, sendErr)
+		}
+		return err
+	}
+	if err := stream.Send(&vmmdpb.ForwardRawResponse{Frame: &vmmdpb.ForwardRawResponse_Init{
+		Init: &vmmdpb.ForwardRawResponseInit{Status: parsed.Status, Headers: parsed.Headers},
+	}}); err != nil {
+		_ = finish()
+		return status.Errorf(codes.Internal, "raw bridge init send: %v", err)
+	}
+	if err := forwardstream.RawPumpBody(stream, head, parsed.Body, init.GetMaxRequestBytes()); err != nil {
+		_ = finish()
+		return err
+	}
+	return finish()
+}

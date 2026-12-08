@@ -3,6 +3,7 @@ package forwardd_test
 // adr: 20261017 connection survival, §1 forwardd (P2)
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"io"
@@ -240,6 +241,63 @@ func TestForwardUDPThroughRegistryBridge(t *testing.T) {
 		if got := string(resp.GetDatagram()); got != "echo:"+msg {
 			t.Fatalf("datagram %q", got)
 		}
+	}
+}
+
+// A raw upgrade's head comes back as the init frame, the rest as body.
+func TestForwardRawThroughRegistryBridge(t *testing.T) {
+	f := newFixture(t)
+	port := tcpGuest(t, func(c net.Conn) {
+		_, _ = bufio.NewReader(c).ReadString('\n')
+		_, _ = io.WriteString(c, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\nhello")
+	})
+	stream, err := f.client.ForwardRawStream(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Send(&vmmdpb.ForwardRawRequest{Frame: &vmmdpb.ForwardRawRequest_Init{Init: &vmmdpb.ForwardRawRequestInit{
+		Instance: instance, WakeId: wakeID, Port: port,
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	_ = stream.Send(&vmmdpb.ForwardRawRequest{Frame: &vmmdpb.ForwardRawRequest_BodyChunk{BodyChunk: []byte("GET /ws HTTP/1.1\r\nUpgrade: websocket\r\n\r\n")}})
+	_ = stream.CloseSend()
+	first, err := stream.Recv()
+	if err != nil || first.GetInit().GetStatus() != 101 || first.GetInit().GetError() != "" {
+		t.Fatalf("init = %v, %v", first, err)
+	}
+	var got []byte
+	for {
+		frame, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatalf("recv: %v", err)
+		}
+		got = append(got, frame.GetBodyChunk()...)
+	}
+	if string(got) != "hello" {
+		t.Fatalf("body = %q", got)
+	}
+}
+
+// Sealed edge secret headers open only in vmmd: forwardd refuses the
+// stream before any byte reaches the guest.
+func TestForwardRawRefusesSealedEdgeHeaders(t *testing.T) {
+	f := newFixture(t)
+	port := tcpGuest(t, func(net.Conn) { t.Error("guest reached with sealed headers") })
+	stream, err := f.client.ForwardRawStream(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Send(&vmmdpb.ForwardRawRequest{Frame: &vmmdpb.ForwardRawRequest_Init{Init: &vmmdpb.ForwardRawRequestInit{
+		Instance: instance, WakeId: wakeID, Port: port, EdgeSecretHeaders: []*vmmdpb.EdgeSecretHeader{{Name: "X-Key"}},
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stream.Recv(); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("status %v, want FailedPrecondition", err)
 	}
 }
 

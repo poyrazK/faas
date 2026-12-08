@@ -8751,8 +8751,12 @@ type ForwardHTTPRequestInit struct {
 	// to the guest request after `headers`. The gateway that matched the rule
 	// never holds the values. Additive per ADR-016: an older gateway sends none.
 	EdgeSecretHeaders []*EdgeSecretHeader `protobuf:"bytes,10,rep,name=edge_secret_headers,json=edgeSecretHeaders,proto3" json:"edge_secret_headers,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// wake_id names the instance's incarnation. forwardd
+	// (connection-survival ADR §1) serves the stream only from the bridge
+	// its registry records for this instance and wake; vmmd ignores it.
+	WakeId        string `protobuf:"bytes,11,opt,name=wake_id,json=wakeId,proto3" json:"wake_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ForwardHTTPRequestInit) Reset() {
@@ -8853,6 +8857,13 @@ func (x *ForwardHTTPRequestInit) GetEdgeSecretHeaders() []*EdgeSecretHeader {
 		return x.EdgeSecretHeaders
 	}
 	return nil
+}
+
+func (x *ForwardHTTPRequestInit) GetWakeId() string {
+	if x != nil {
+		return x.WakeId
+	}
+	return ""
 }
 
 // EdgeSecretHeader (ADR-20261110210000 slice 3i) names one sealed edge-rule
@@ -9862,8 +9873,12 @@ type ForwardRawRequestInit struct {
 	// ForwardHTTPRequestInit. vmmd adds them to the request head, which must
 	// then arrive whole in the first body_chunk (the gateway sends it so).
 	EdgeSecretHeaders []*EdgeSecretHeader `protobuf:"bytes,4,rep,name=edge_secret_headers,json=edgeSecretHeaders,proto3" json:"edge_secret_headers,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// wake_id names the instance's incarnation. forwardd
+	// (connection-survival ADR §1) serves the stream only from the bridge
+	// its registry records for this instance and wake; vmmd ignores it.
+	WakeId        string `protobuf:"bytes,5,opt,name=wake_id,json=wakeId,proto3" json:"wake_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ForwardRawRequestInit) Reset() {
@@ -9922,6 +9937,13 @@ func (x *ForwardRawRequestInit) GetEdgeSecretHeaders() []*EdgeSecretHeader {
 		return x.EdgeSecretHeaders
 	}
 	return nil
+}
+
+func (x *ForwardRawRequestInit) GetWakeId() string {
+	if x != nil {
+		return x.WakeId
+	}
+	return ""
 }
 
 // ForwardRawRequest (issue #676 / ADR-080) is one frame on the
@@ -27960,7 +27982,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x04init\x18\x01 \x01(\v2+.onebox.faas.vmmd.v1.ForwardHTTPRequestInitH\x00R\x04init\x12\x1f\n" +
 	"\n" +
 	"body_chunk\x18\x02 \x01(\fH\x00R\tbodyChunkB\a\n" +
-	"\x05frame\"\xa3\x03\n" +
+	"\x05frame\"\xbc\x03\n" +
 	"\x16ForwardHTTPRequestInit\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x16\n" +
 	"\x06method\x18\x02 \x01(\tR\x06method\x12\x1f\n" +
@@ -27973,7 +27995,8 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x0econtent_length\x18\b \x01(\x03R\rcontentLength\x120\n" +
 	"\x14content_length_known\x18\t \x01(\bR\x12contentLengthKnown\x12U\n" +
 	"\x13edge_secret_headers\x18\n" +
-	" \x03(\v2%.onebox.faas.vmmd.v1.EdgeSecretHeaderR\x11edgeSecretHeaders\"\x7f\n" +
+	" \x03(\v2%.onebox.faas.vmmd.v1.EdgeSecretHeaderR\x11edgeSecretHeaders\x12\x17\n" +
+	"\awake_id\x18\v \x01(\tR\x06wakeId\"\x7f\n" +
 	"\x10EdgeSecretHeader\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06action\x18\x02 \x01(\tR\x06action\x12\"\n" +
@@ -28045,12 +28068,13 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"leaseToken\"|\n" +
 	"\x1bCancelLiveMigrationResponse\x12%\n" +
 	"\x0esource_retired\x18\x01 \x01(\bR\rsourceRetired\x126\n" +
-	"\x17source_protocol_version\x18\x02 \x01(\rR\x15sourceProtocolVersion\"\xca\x01\n" +
+	"\x17source_protocol_version\x18\x02 \x01(\rR\x15sourceProtocolVersion\"\xe3\x01\n" +
 	"\x15ForwardRawRequestInit\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x12\n" +
 	"\x04port\x18\x02 \x01(\rR\x04port\x12*\n" +
 	"\x11max_request_bytes\x18\x03 \x01(\x03R\x0fmaxRequestBytes\x12U\n" +
-	"\x13edge_secret_headers\x18\x04 \x03(\v2%.onebox.faas.vmmd.v1.EdgeSecretHeaderR\x11edgeSecretHeaders\"\x7f\n" +
+	"\x13edge_secret_headers\x18\x04 \x03(\v2%.onebox.faas.vmmd.v1.EdgeSecretHeaderR\x11edgeSecretHeaders\x12\x17\n" +
+	"\awake_id\x18\x05 \x01(\tR\x06wakeId\"\x7f\n" +
 	"\x11ForwardRawRequest\x12@\n" +
 	"\x04init\x18\x01 \x01(\v2*.onebox.faas.vmmd.v1.ForwardRawRequestInitH\x00R\x04init\x12\x1f\n" +
 	"\n" +
