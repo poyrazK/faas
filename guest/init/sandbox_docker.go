@@ -100,6 +100,10 @@ func dockerDaemonConfig(mirrors []string) ([]byte, error) {
 		"default-address-pools": []map[string]any{{"base": dockerAddressPool, "size": 24}},
 		"ip6tables":             false,
 		"live-restore":          false,
+		// The socket's group is the session user's own gid: guest-init
+		// starts commands with that gid and no supplementary groups, so the
+		// image's docker group never applies to them.
+		"group": strconv.Itoa(sandboxUID),
 		"features":              map[string]bool{"containerd-snapshotter": false},
 	}
 	if len(mirrors) > 0 {

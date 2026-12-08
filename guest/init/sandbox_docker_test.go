@@ -29,7 +29,7 @@ func TestDockerDaemonConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	for key, want := range map[string]any{"data-root": dockerDataRoot, "storage-driver": "overlay2", "userland-proxy": true,
-		"bip": dockerBridgeIP, "live-restore": false} {
+		"bip": dockerBridgeIP, "live-restore": false, "group": "1000"} {
 		if cfg[key] != want {
 			t.Errorf("%s = %v, want %v", key, cfg[key], want)
 		}

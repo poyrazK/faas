@@ -190,6 +190,38 @@ func TestPullsATagOnceAndServesItFromDisk(t *testing.T) {
 	}
 }
 
+func TestATagIsKeptWhateverTheAcceptOrder(t *testing.T) {
+	// Docker sends several Accept lines in no fixed order: they are one
+	// set, so a second pull within TagTTL stays on disk.
+	up := newFakeRegistry(t)
+	up.setTag("1", []byte(`{"layers":[]}`))
+	c := newTestCache(t, 1<<20, up)
+	pull := func(lines ...string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodHead, "/v2/library/hello/manifests/1", nil)
+		for _, l := range lines {
+			req.Header.Add("Accept", l)
+		}
+		rec := httptest.NewRecorder()
+		c.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("pull: %d", rec.Code)
+		}
+	}
+	pull("application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.v2+json")
+	first := up.callLog()
+	pull("application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.index.v1+json")
+	if got := up.callLog(); len(got) != len(first) {
+		t.Fatalf("the same types in another order went upstream: %v", got[len(first):])
+	}
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Add("Accept", "b, a")
+	req.Header.Add("Accept", "a")
+	if got := requestAccept(req); got != "a, b" {
+		t.Fatalf("requestAccept = %q, want %q", got, "a, b")
+	}
+}
+
 func TestAMovedTagIsNeverStaleWhileUpstreamAnswers(t *testing.T) {
 	up := newFakeRegistry(t)
 	up.setTag("latest", []byte(`{"v":1}`))

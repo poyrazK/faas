@@ -155,6 +155,11 @@ func TestMetalSandboxDocker(t *testing.T) {
 		if strings.TrimSpace(out) == "" {
 			t.Fatalf("docker as app answered nothing")
 		}
+		// A session's exec runs as uid and gid 1000 with no supplementary
+		// groups: the socket's group must be that gid.
+		if out, code := userExec(t, m, instance, sandboxID, "docker version --format {{.Server.Version}}"); code != 0 || strings.TrimSpace(out) == "" {
+			t.Fatalf("docker through exec as the session user: exit %d\n%s", code, out)
+		}
 	})
 
 	t.Run("pulls Docker Hub through the node cache", func(t *testing.T) {

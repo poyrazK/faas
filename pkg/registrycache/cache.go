@@ -23,6 +23,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -131,7 +132,7 @@ func (c *Cache) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case kind == "blobs" && digestRef.MatchString(ref):
 		c.serveBlob(w, r, name, ref)
 	case kind == "manifests" && digestRef.MatchString(ref):
-		c.serveManifestDigest(w, r, name, ref, r.Header.Get("Accept"))
+		c.serveManifestDigest(w, r, name, ref, requestAccept(r))
 	case kind == "manifests" && tagRef.MatchString(ref):
 		c.serveManifestTag(w, r, name, ref)
 	default:
@@ -159,7 +160,7 @@ func parsePath(p string) (name, kind, ref string, ok bool) {
 
 // serveManifestTag resolves name:tag upstream, then serves its digest.
 func (c *Cache) serveManifestTag(w http.ResponseWriter, r *http.Request, name, tag string) {
-	accept := r.Header.Get("Accept")
+	accept := requestAccept(r)
 	key := name + ":" + tag + "|" + accept
 	c.mu.Lock()
 	entry, known := c.tags[key]
@@ -393,6 +394,23 @@ func (c *Cache) relayBlob(w http.ResponseWriter, r *http.Request, resp *http.Res
 	if err := pending.Commit(); err != nil {
 		c.logger().Warn("registrycache: blob not kept", "digest", digest, "err", err)
 	}
+}
+
+// requestAccept is every media type the client's Accept headers list,
+// sorted and without duplicates. Docker sends several Accept lines, in no
+// fixed order: the first alone would key tags by chance and ask upstream
+// for one type.
+func requestAccept(r *http.Request) string {
+	var types []string
+	for _, line := range r.Header.Values("Accept") {
+		for _, t := range strings.Split(line, ",") {
+			if t = strings.TrimSpace(t); t != "" {
+				types = append(types, t)
+			}
+		}
+	}
+	slices.Sort(types)
+	return strings.Join(slices.Compact(types), ", ")
 }
 
 func manifestAccept(accept string) string {

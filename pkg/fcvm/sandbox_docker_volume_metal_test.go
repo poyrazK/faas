@@ -106,7 +106,9 @@ docker run -d --name keep local/box /bin/sleep 3600 >/dev/null`)
 		t.Fatal(err)
 	}
 
-	// A cold restart: Docker starts again on the same data.
+	// A cold restart: Docker starts again on the same data. The volume is
+	// what reached the disk, like a crash (ADR-005): the container's last
+	// state write may not have, so it reads exited or created, and it starts.
 	cold := req
 	cold.Instance = "sbx-dv-2"
 	if _, err := m.WakeSandbox(ctx, cold); err != nil {
@@ -114,10 +116,14 @@ docker run -d --name keep local/box /bin/sleep 3600 >/dev/null`)
 	}
 	t.Cleanup(func() { _ = m.Destroy(context.Background(), cold.Instance) })
 	out = run(t, cold.Instance, `docker image inspect -f ok local/box; docker inspect -f 'keep={{.State.Status}}' keep
+docker start keep >/dev/null && docker inspect -f 'started={{.State.Running}}' keep
 docker run --rm local/box /bin/echo after-cold-restart`)
-	for _, want := range []string{"ok", "keep=exited", "after-cold-restart"} {
+	for _, want := range []string{"ok", "started=true", "after-cold-restart"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("after a cold restart (want %q):\n%s", want, out)
 		}
+	}
+	if !strings.Contains(out, "keep=exited") && !strings.Contains(out, "keep=created") {
+		t.Fatalf("after a cold restart the container is not kept:\n%s", out)
 	}
 }
