@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -12,6 +13,9 @@ const (
 	AccessPath = "/.well-known/gregale/preview-browser"
 	CookieName = "__Host-gregale-preview"
 )
+
+// BrowserCheckGrantTTL is the validity window for CI browser-check access.
+const BrowserCheckGrantTTL = 20 * time.Minute
 
 func NewToken() string {
 	var secret [32]byte

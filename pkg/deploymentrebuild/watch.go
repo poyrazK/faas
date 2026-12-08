@@ -228,8 +228,12 @@ func readStagingChecks(ctx context.Context, client *api.Client, out *Watch, appI
 		return err
 	} else if blocker != nil {
 		view.Blocker = blocker
-		if blocker.Status == "failed" || blocker.Status == api.DeploymentCheckPolicyChanged {
+		switch blocker.Status {
+		case "failed", api.DeploymentCheckPolicyChanged:
 			view.Phase, view.Terminal = "blocked", true
+		case apihostingreceipt.StagedBrowserCheckExpired:
+			view.Phase, view.Terminal = "blocked", true
+			view.Message = apihostingreceipt.StagedBrowserCheckDetail(blocker.Status, staging.FirstFailure, staging.BrowserRunURL)
 		}
 		return nil
 	}
@@ -288,7 +292,7 @@ func firstBlocker(out Watch, staging *api.ReleaseStagingEvidence, requirement *s
 		if status == "" {
 			status = "pending"
 		}
-		if status == api.PreviewBrowserCheckFailed || pending == nil {
+		if status == api.PreviewBrowserCheckFailed || status == apihostingreceipt.StagedBrowserCheckExpired || pending == nil {
 			return &Blocker{Kind: "browser_check", Name: out.BrowserCheckSpec, Status: status}, nil
 		}
 	}

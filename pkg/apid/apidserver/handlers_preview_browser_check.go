@@ -16,7 +16,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-const previewBrowserCheckTTL = 20 * time.Minute
+const previewBrowserCheckTTL = previewaccess.BrowserCheckGrantTTL
 
 func (s *server) exchangePreviewBrowserCheck(ctx context.Context, account state.Account, parentID string, claims oidc.Claims, request api.PreviewBrowserCheckRequest) (api.PreviewBrowserCheckGrant, *api.Problem) {
 	var response api.PreviewBrowserCheckGrant

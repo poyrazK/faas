@@ -43,6 +43,7 @@ func TestWatchUsesRecordedBuildAndExactEvidence(t *testing.T) {
 		Evidence: &api.ReleaseEvidence{AppID: appID,
 			Staging: &api.ReleaseStagingEvidence{Path: r.ProbePath, Status: "verified", HTTPStatus: 200}}}
 	reads := make(map[string]int)
+	logBuildID := buildID
 	client := api.NewClient("https://api.gregale.dev", "fixture").WrapTransport(func(http.RoundTripper) http.RoundTripper {
 		return rebuildTransport(func(req *http.Request) (*http.Response, error) {
 			if req.Method != http.MethodGet {
@@ -56,10 +57,14 @@ func TestWatchUsesRecordedBuildAndExactEvidence(t *testing.T) {
 			case candidatePath:
 				data = d
 			case candidatePath + "/logs":
-				if req.URL.Query().Get("follow") != "0" || req.URL.Query().Get("limit") != "80" {
-					t.Fatalf("logs were not bounded: %s", req.URL)
+				if req.URL.Query().Get("build_id") != buildID || req.URL.Query().Get("follow") != "0" || req.URL.Query().Get("limit") != "80" {
+					t.Fatalf("logs were not pinned to a bounded build snapshot: %s", req.URL)
 				}
-				return testResponse(logs, "text/event-stream"), nil
+				response := testResponse(logs, "text/event-stream")
+				if logBuildID != "" {
+					response.Header.Set(api.DeploymentBuildLogsIDHeader, logBuildID)
+				}
+				return response, nil
 			case candidatePath + "/timeline":
 				data = timeline
 			default:
@@ -81,6 +86,14 @@ func TestWatchUsesRecordedBuildAndExactEvidence(t *testing.T) {
 	if err != nil || !failed.Observation.Terminal || failed.Observation.FailedStep != "[4/5] RUN npm ci" {
 		t.Fatalf("wrong failing vertex: %+v (%v)", failed, err)
 	}
+	for _, claimed := range []string{"", newerID} {
+		logBuildID = claimed
+		unattributed, err := read(&active)
+		if err != nil || !unattributed.Observation.Terminal || unattributed.Observation.FailedStep != "" || unattributed.Observation.Step != "" {
+			t.Fatalf("watch attributed unconfirmed logs with header %q: %+v (%v)", claimed, unattributed, err)
+		}
+	}
+	logBuildID = buildID
 	nativeProof := func(deployment string) json.RawMessage {
 		raw, err := apihostingreceipt.Encode(apihostingreceipt.Receipt{
 			SchemaVersion: apihostingreceipt.SchemaVersion, AppID: appID, DeploymentID: builtID,
@@ -126,6 +139,24 @@ func TestWatchUsesRecordedBuildAndExactEvidence(t *testing.T) {
 		verified.Observation.HTTPCheck.DeploymentID != builtID || verified.Observation.HTTPCheck.HTTPStatus != 200 {
 		t.Fatalf("exact proof was missing: %+v (%v)", verified, err)
 	}
+	r.BrowserCheckSpec = "tests/production.spec.ts"
+	staging := timeline.Evidence.Staging
+	staging.GitHubCheck.Status = api.GitHubReleaseCheckPending
+	staging.BrowserStatus = apihostingreceipt.StagedBrowserCheckExpired
+	staging.BrowserRunURL = "https://github.com/octo/fastapi/actions/runs/10"
+	expired, err := read(&active)
+	if b := expired.Observation.Blocker; err != nil || expired.Observation.Phase != "blocked" || !expired.Observation.Terminal ||
+		b == nil || b.Kind != "browser_check" || b.Status != apihostingreceipt.StagedBrowserCheckExpired ||
+		!strings.Contains(expired.Observation.Message, "Rerun the GitHub Actions job") ||
+		!strings.Contains(expired.Observation.Message, staging.BrowserRunURL) {
+		t.Fatalf("expired browser attempt did not stop the watch with recovery guidance: %+v (%v)", expired, err)
+	}
+	staging.GitHubCheck.Status, staging.BrowserStatus = api.GitHubReleaseCheckPassed, api.PreviewBrowserCheckPassed
+	recovered, err := read(&expired)
+	if err != nil || recovered.Observation.Phase != "verified" || recovered.Observation.Blocker != nil {
+		t.Fatalf("passing browser rerun did not clear the blocker: %+v (%v)", recovered, err)
+	}
+
 	r.DeploymentID = newerID
 	if _, err := read(&active); !errors.Is(err, ErrIdentity) {
 		t.Fatalf("a receipt changed target without a fence: %v", err)

@@ -20,7 +20,7 @@ func readBuildSteps(ctx context.Context, client *api.Client, out *Watch) {
 	const rows, maxBytes = 80, 128 << 10
 	read, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	body, err := client.StreamDeploymentLogs(read, out.DeploymentID, nil, rows, false)
+	body, err := client.StreamDeploymentBuildLogs(read, out.DeploymentID, out.BuildID, rows)
 	if err != nil {
 		return
 	}

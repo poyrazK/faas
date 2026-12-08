@@ -3,9 +3,15 @@ package apihostingreceipt
 import (
 	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/previewaccess"
 )
+
+// StagedBrowserCheckExpired is an observed status for an unfinished check
+// whose browser access window has elapsed.
+const StagedBrowserCheckExpired = "expired"
 
 // StagedResponse is the redacted, deployment-pinned evidence for a release
 // deliberately held at zero production traffic.
@@ -61,21 +67,37 @@ func StagedDeploymentResponse(d api.DeploymentResponse) *StagedResponse {
 	return evidence
 }
 
-// BrowserCheckStatus retains "pending" before the workflow starts.
+// BrowserCheckStatus observes the grant deadline without altering the saved result.
 func (s StagedResponse) BrowserCheckStatus() string {
 	if s.BrowserCheck == nil {
 		return "pending"
 	}
-	return s.BrowserCheck.Outcome
+	check := s.BrowserCheck
+	if check.Outcome == api.PreviewBrowserCheckRunning && !check.UpdatedAt.IsZero() &&
+		!check.UpdatedAt.Add(previewaccess.BrowserCheckGrantTTL).After(time.Now()) {
+		return StagedBrowserCheckExpired
+	}
+	return check.Outcome
 }
 
 func (s StagedResponse) BrowserCheckDetail() string {
-	message := "Required browser check " + s.BrowserCheckStatus() + "."
-	if s.BrowserCheck != nil && api.ValidPreviewBrowserCheckTitle(s.BrowserCheck.FirstFailure) {
-		message += " First failure: " + s.BrowserCheck.FirstFailure + "."
+	var firstFailure string
+	if s.BrowserCheck != nil {
+		firstFailure = s.BrowserCheck.FirstFailure
 	}
-	if s.BrowserRunURL != "" {
-		message += " GitHub Actions run: " + s.BrowserRunURL
+	return StagedBrowserCheckDetail(s.BrowserCheckStatus(), firstFailure, s.BrowserRunURL)
+}
+
+// StagedBrowserCheckDetail describes an observed check and its GitHub Actions run.
+func StagedBrowserCheckDetail(status, firstFailure, runURL string) string {
+	message := "Required browser check " + status + "."
+	if status == StagedBrowserCheckExpired {
+		message = "The required browser check expired before reporting a result. Rerun the GitHub Actions job for this deployment."
+	} else if api.ValidPreviewBrowserCheckTitle(firstFailure) {
+		message += " First failure: " + firstFailure + "."
+	}
+	if runURL != "" {
+		message += " GitHub Actions run: " + runURL
 	}
 	return message
 }
