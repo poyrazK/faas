@@ -12,9 +12,11 @@ import (
 	"time"
 )
 
-// Managed Redis (ADR-20261116192126) is dark-launched: apid serves it only
-// to accounts the managed-redis capability admits. The journey skips while
-// the account's capabilities report it hidden.
+// Redis-compatible caches (ADR-20261116192126) are a preview on Hobby, Pro
+// and Scale; ADR-20261208222405 moves them to beta once this journey passes
+// on production. apid serves them only to accounts the managed-redis
+// capability admits, and the journey skips while the account's capabilities
+// report it hidden.
 
 // redisJourney is the state TestManagedRedis's steps share.
 type redisJourney struct {
@@ -27,8 +29,10 @@ type redisJourney struct {
 
 // TestManagedRedis is a customer's managed Redis journey through the CLI and
 // an app's public URL: create a cache, bind it to an app, write through the
-// app, then check the data survives the cache parking and waking, a
-// restart, and a resize (which copies the data to a new VM).
+// app, read through `redis connect --read-only` (which refuses a write with
+// NOPERM), then check the data survives the cache parking and waking, a
+// restart, and a resize (which copies the data to a new VM). Last, `redis
+// export` and `redis import --replace` bring back exactly the exported data.
 func TestManagedRedis(t *testing.T) {
 	tg := needs(t, tierFull, true)
 	t.Parallel()
@@ -37,7 +41,8 @@ func TestManagedRedis(t *testing.T) {
 	j.app = tg.app(t, "redis-app")
 	j.base = tg.appURL(j.app)
 	// A cache counts in its own pool (api.RedisCachesMax), not the plan's
-	// app slots (ADR-20261116192126 amendment 4), so it takes no app slot.
+	// app slots (ADR-20261116192126 amendment 4, shipped before rc.400 and
+	// so on every target the journeys run against), so it takes no app slot.
 	j.cache = tg.slug("redis")
 	t.Cleanup(func() { j.cleanupCache(t) })
 	s := newStory(t)
