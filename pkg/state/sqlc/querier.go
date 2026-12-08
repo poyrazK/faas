@@ -3069,7 +3069,7 @@ type Querier interface {
 	GetPostgresRehearsalPRTrafficSetup(ctx context.Context, db DBTX, arg GetPostgresRehearsalPRTrafficSetupParams) ([]byte, error)
 	GetPostgresRehearsalPullRequest(ctx context.Context, db DBTX, arg GetPostgresRehearsalPullRequestParams) (ManagedPostgresRehearsalPullRequest, error)
 	GetPrivateNetworkTransportIdentity(ctx context.Context, db DBTX, arg GetPrivateNetworkTransportIdentityParams) (int32, error)
-	GetProjectBackupScheduleFirstRunNotificationRecipient(ctx context.Context, db DBTX, arg GetProjectBackupScheduleFirstRunNotificationRecipientParams) (GetProjectBackupScheduleFirstRunNotificationRecipientRow, error)
+	GetProjectBackupScheduleFirstRunNotificationContext(ctx context.Context, db DBTX, arg GetProjectBackupScheduleFirstRunNotificationContextParams) (GetProjectBackupScheduleFirstRunNotificationContextRow, error)
 	GetProjectBackupScheduleFirstRunOverdueWebhookBinding(ctx context.Context, db DBTX, deliveryID pgtype.UUID) (GetProjectBackupScheduleFirstRunOverdueWebhookBindingRow, error)
 	GetProjectBackupScheduleFirstRunWebhookBinding(ctx context.Context, db DBTX, deliveryID pgtype.UUID) (GetProjectBackupScheduleFirstRunWebhookBindingRow, error)
 	GetProjectBackupScheduleFirstRunWebhookReceiver(ctx context.Context, db DBTX, arg GetProjectBackupScheduleFirstRunWebhookReceiverParams) (GetProjectBackupScheduleFirstRunWebhookReceiverRow, error)

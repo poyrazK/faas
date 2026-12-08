@@ -13,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"filippo.io/age"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 func TestVerifiedBackupBodyRequiresExactDigestAndSize(t *testing.T) {
@@ -104,5 +106,72 @@ func TestBackupGatewayRequiresLoopbackAddress(t *testing.T) {
 	}
 	if err := svc.SetBackupGatewayAddress(""); err != nil || svc.backupGateway.IsValid() {
 		t.Fatalf("could not clear backup gateway: %v", err)
+	}
+}
+
+type immutableBackupTestHost struct {
+	*storageControlHost
+	recipient *age.X25519Recipient
+}
+
+func (h immutableBackupTestHost) StorageCredentialRecipients() ([]*age.X25519Recipient, string, error) {
+	return []*age.X25519Recipient{h.recipient}, "fixture", nil
+}
+
+func TestImmutableBackupChecksExistingArchiveBeforeConsumingUpload(t *testing.T) {
+	const archive = "PGDMPfixture"
+	sum := sha256.Sum256([]byte(archive))
+	digest := hex.EncodeToString(sum[:])
+	for _, tc := range []struct {
+		name      string
+		status    int
+		stored    string
+		wantPut   bool
+		wantError error
+	}{
+		{name: "already committed", status: http.StatusOK, stored: archive},
+		{name: "absent", status: http.StatusNotFound, wantPut: true},
+		{name: "checksum mismatch", status: http.StatusOK, stored: "PGDMPwrongXX", wantError: errBackupIntegrity},
+		{name: "read unavailable", status: http.StatusServiceUnavailable, wantError: objectstorage.ErrUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method {
+				case http.MethodGet:
+					w.WriteHeader(tc.status)
+					_, _ = io.WriteString(w, tc.stored)
+				case http.MethodPut:
+					if !tc.wantPut {
+						t.Error("unexpected replay of an archive upload")
+					}
+					got, err := io.ReadAll(r.Body)
+					if err != nil || string(got) != archive || r.Header.Get("If-None-Match") != "*" {
+						t.Errorf("invalid conditional PUT body %q: %v", got, err)
+					}
+					w.WriteHeader(http.StatusOK)
+				default:
+					t.Errorf("unexpected request: %s", r.Method)
+					w.WriteHeader(http.StatusMethodNotAllowed)
+				}
+			}))
+			t.Cleanup(gateway.Close)
+			svc, host, _, _, bucket := newStorageControlFixture(t, state.NewMemStore(), gateway.URL)
+			identity, err := age.GenerateX25519Identity()
+			if err != nil {
+				t.Fatal(err)
+			}
+			svc.Host = immutableBackupTestHost{host, identity.Recipient()}
+			if err := svc.SetBackupGatewayAddress(gateway.Listener.Addr().String()); err != nil {
+				t.Fatal(err)
+			}
+			body := strings.NewReader(archive)
+			err = svc.PutImmutableBackupObject(t.Context(), bucket, "postgres-backups/db/archive.dump", "application/octet-stream", digest, int64(len(archive)), body)
+			if !errors.Is(err, tc.wantError) {
+				t.Fatalf("archive upload error = %v, want %v", err, tc.wantError)
+			}
+			if consumed := body.Len() == 0; consumed != tc.wantPut {
+				t.Fatalf("archive stream consumed = %t, want %t", consumed, tc.wantPut)
+			}
+		})
 	}
 }

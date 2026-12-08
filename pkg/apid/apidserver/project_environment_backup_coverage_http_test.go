@@ -262,7 +262,7 @@ func TestProjectEnvironmentBackupCoverageHTTP(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		checkSubjects := func(want ...state.ProjectEnvironmentBackupAlertSubject) {
+		checkSubjects := func(want ...state.ProjectBackupAlertSubject) {
 			t.Helper()
 			checkAt := time.Now().UTC()
 			if _, err := pool.Exec(ctx, `UPDATE project_environment_backup_alert_schedules
@@ -279,8 +279,8 @@ func TestProjectEnvironmentBackupCoverageHTTP(t *testing.T) {
 				t.Fatalf("selected environment %s and subjects %+v, want %s and %+v: %v", selected.Environment.ID, selected.Subjects, company.ID, want, err)
 			}
 		}
-		firstOwner := state.ProjectEnvironmentBackupAlertSubject{AccountID: account.ID, Plan: string(account.Plan), OwnerEmail: account.Email}
-		peerSubject := state.ProjectEnvironmentBackupAlertSubject{AccountID: peer.ID, Plan: string(peer.Plan)}
+		firstOwner := state.ProjectBackupAlertSubject{AccountID: account.ID, Plan: string(account.Plan), OwnerEmail: account.Email}
+		peerSubject := state.ProjectBackupAlertSubject{AccountID: peer.ID, Plan: string(peer.Plan)}
 		checkSubjects(firstOwner, peerSubject)
 
 		actor := uuid.MustParse(account.ID)

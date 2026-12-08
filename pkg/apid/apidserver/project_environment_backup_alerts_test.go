@@ -31,7 +31,7 @@ func TestEnvironmentBackupAlertAudience(t *testing.T) {
 	})
 	s := &server{capGate: capgate.New(catalog, flags.Snapshot)}
 	target := state.ProjectEnvironmentBackupAlertTarget{OrganizationID: org, OrganizationSlug: "shared"}
-	target.Subjects = []state.ProjectEnvironmentBackupAlertSubject{
+	target.Subjects = []state.ProjectBackupAlertSubject{
 		{AccountID: unavailable, Plan: "pro", OwnerEmail: "first@example.test"},
 		{AccountID: admitted, Plan: "pro"},
 	}
@@ -118,7 +118,9 @@ func (s *recoveryAlertIsolationStore) ClaimProjectBackupScheduleFirstRunNotifica
 }
 
 func (*recoveryAlertIsolationStore) ReadProjectBackupScheduleFirstRunNotification(context.Context, state.ProjectBackupScheduleFirstRunNotificationDelivery) (state.ProjectBackupScheduleFirstRunNotice, error) {
-	return state.ProjectBackupScheduleFirstRunNotice{OwnerEmail: "owner@example.test"}, nil
+	return state.ProjectBackupScheduleFirstRunNotice{
+		Subjects: []state.ProjectBackupAlertSubject{{OwnerEmail: "owner@example.test"}},
+	}, nil
 }
 
 func (*recoveryAlertIsolationStore) SettleProjectBackupScheduleFirstRunNotification(context.Context, state.ProjectBackupScheduleFirstRunNotificationDelivery, api.BackupScheduleFirstRunNotificationStatus, time.Time) error {

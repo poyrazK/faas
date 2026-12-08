@@ -45,50 +45,40 @@ func (q *Queries) ClaimProjectBackupScheduleFirstRunNotification(ctx context.Con
 	return i, err
 }
 
-const getProjectBackupScheduleFirstRunNotificationRecipient = `-- name: GetProjectBackupScheduleFirstRunNotificationRecipient :one
+const getProjectBackupScheduleFirstRunNotificationContext = `-- name: GetProjectBackupScheduleFirstRunNotificationContext :one
 SELECT c.owner_id, o.id AS organization_id, p.id AS project_id, p.slug AS project_slug,
-       (CASE WHEN o.personal_org THEN '' ELSE o.slug END)::text AS organization_slug, a.email::text AS email
+       (CASE WHEN o.personal_org THEN '' ELSE o.slug END)::text AS organization_slug
 FROM native_postgres_reviewed_backup_notifications n
 JOIN native_postgres_backup_schedule_changes c ON c.id = n.plan_id
 JOIN projects p ON p.id = c.project_id AND p.org_id::text = c.org_id
 JOIN orgs o ON o.id = p.org_id
-JOIN accounts a ON a.id = CASE WHEN o.personal_org THEN o.personal_owner_account_id ELSE (
-    SELECT m.account_id FROM org_memberships m JOIN accounts eligible ON eligible.id = m.account_id
-    WHERE m.org_id = o.id AND m.role = 'owner' AND m.removed_at IS NULL
-      AND eligible.status IN ('active','past_due') AND eligible.deletion_requested_at IS NULL
-      AND eligible.email_verified_at IS NOT NULL
-    ORDER BY m.joined_at, m.account_id LIMIT 1
-) END
 WHERE n.plan_id = $1 AND n.lease_token = $2
   AND n.email_status = 'queued' AND c.receipt IS NOT NULL
   AND NOT o.deleted_pending AND o.deletion_requested_at IS NULL
-  AND a.status IN ('active', 'past_due') AND a.deletion_requested_at IS NULL AND a.email_verified_at IS NOT NULL
 `
 
-type GetProjectBackupScheduleFirstRunNotificationRecipientParams struct {
+type GetProjectBackupScheduleFirstRunNotificationContextParams struct {
 	PlanID pgtype.UUID
 	Lease  pgtype.UUID
 }
 
-type GetProjectBackupScheduleFirstRunNotificationRecipientRow struct {
+type GetProjectBackupScheduleFirstRunNotificationContextRow struct {
 	OwnerID          string
 	OrganizationID   pgtype.UUID
 	ProjectID        pgtype.UUID
 	ProjectSlug      string
 	OrganizationSlug string
-	Email            string
 }
 
-func (q *Queries) GetProjectBackupScheduleFirstRunNotificationRecipient(ctx context.Context, db DBTX, arg GetProjectBackupScheduleFirstRunNotificationRecipientParams) (GetProjectBackupScheduleFirstRunNotificationRecipientRow, error) {
-	row := db.QueryRow(ctx, getProjectBackupScheduleFirstRunNotificationRecipient, arg.PlanID, arg.Lease)
-	var i GetProjectBackupScheduleFirstRunNotificationRecipientRow
+func (q *Queries) GetProjectBackupScheduleFirstRunNotificationContext(ctx context.Context, db DBTX, arg GetProjectBackupScheduleFirstRunNotificationContextParams) (GetProjectBackupScheduleFirstRunNotificationContextRow, error) {
+	row := db.QueryRow(ctx, getProjectBackupScheduleFirstRunNotificationContext, arg.PlanID, arg.Lease)
+	var i GetProjectBackupScheduleFirstRunNotificationContextRow
 	err := row.Scan(
 		&i.OwnerID,
 		&i.OrganizationID,
 		&i.ProjectID,
 		&i.ProjectSlug,
 		&i.OrganizationSlug,
-		&i.Email,
 	)
 	return i, err
 }

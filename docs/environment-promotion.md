@@ -563,8 +563,9 @@ gregale postgres backup-schedule orders --project shop \
 ```
 
 The apply receipt confirms the opt-in with `notify_first_run: true`. The
-email includes the verdict, reason, a command to recheck the result, and
-the limiting environment and measured headroom when available. Retrying
+email includes the verdict, reason, and the limiting environment and measured
+headroom when available. Gregale prefers a verified owner who can open the
+receipt and includes a recheck command when the recipient has access. Retrying
 the apply returns the original receipt and its original email choice.
 
 To resume CI when the backup finishes, configure an app webhook in the same

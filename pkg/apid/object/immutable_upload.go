@@ -57,6 +57,13 @@ func (s *Service) PutImmutableBackupObject(ctx context.Context, b state.ObjectBu
 	if size <= 0 || !strings.HasPrefix(key, "postgres-backups/") {
 		return objectstorage.ErrInvalid
 	}
+	if strings.HasSuffix(key, ".dump") {
+		// A previous attempt may have committed the dump before manifest
+		// delivery or settlement failed. Verify it before staging another PUT.
+		if err := s.verifyExistingBackupObject(ctx, b, key, digest, size); !errors.Is(err, objectstorage.ErrNotFound) {
+			return err
+		}
+	}
 	if limit := s.Host.ObjectStorage().MaxSinglePutBytes; size > limit {
 		return &state.ObjectStorageLimitError{Kind: "backup_single_put_bytes", Limit: limit, Observed: size, Cause: objectstorage.ErrInvalid}
 	}
@@ -130,8 +137,14 @@ func (s *Service) verifyExistingBackupObject(ctx context.Context, b state.Object
 		return err
 	}
 	defer resp.Body.Close() //nolint:errcheck
-	if resp.StatusCode != http.StatusOK || resp.ContentLength >= 0 && resp.ContentLength != size {
+	if resp.StatusCode == http.StatusNotFound {
 		return objectstorage.ErrNotFound
+	}
+	if resp.StatusCode != http.StatusOK {
+		return objectstorage.ErrUnavailable
+	}
+	if resp.ContentLength >= 0 && resp.ContentLength != size {
+		return errBackupIntegrity
 	}
 	sum := sha256.New()
 	read, err := io.Copy(sum, io.LimitReader(resp.Body, size+1))

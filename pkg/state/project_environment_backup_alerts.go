@@ -15,11 +15,11 @@ type ProjectEnvironmentBackupAlertTarget struct {
 	Environment                      ProjectEnvironment
 	AccountID, ProjectSlug           string
 	OrganizationID, OrganizationSlug string
-	Subjects                         []ProjectEnvironmentBackupAlertSubject
+	Subjects                         []ProjectBackupAlertSubject
 	RecipientEmail                   string
 }
 
-type ProjectEnvironmentBackupAlertSubject struct {
+type ProjectBackupAlertSubject struct {
 	AccountID, Plan, OwnerEmail string
 }
 
@@ -220,7 +220,7 @@ func evaluateEnvironmentBackupAlert(ctx context.Context, tx pgx.Tx, environmentI
 	if err != nil {
 		return target, ProjectEnvironmentBackupEvaluation{}, mapErr(err)
 	}
-	target.Subjects, err = readEnvironmentBackupAlertSubjects(ctx, tx, target.OrganizationID)
+	target.Subjects, err = readProjectBackupAlertSubjects(ctx, tx, target.OrganizationID)
 	if err != nil {
 		return target, ProjectEnvironmentBackupEvaluation{}, err
 	}
@@ -237,7 +237,7 @@ func evaluateEnvironmentBackupAlert(ctx context.Context, tx pgx.Tx, environmentI
 	return target, result, err
 }
 
-func readEnvironmentBackupAlertSubjects(ctx context.Context, tx pgx.Tx, orgID string) ([]ProjectEnvironmentBackupAlertSubject, error) {
+func readProjectBackupAlertSubjects(ctx context.Context, tx pgx.Tx, orgID string) ([]ProjectBackupAlertSubject, error) {
 	// The policy can be managed by verified owners and admins. Only owners
 	// can receive its email. Preserve their membership order for delivery.
 	rows, err := tx.Query(ctx, `
@@ -259,7 +259,7 @@ func readEnvironmentBackupAlertSubjects(ctx context.Context, tx pgx.Tx, orgID st
 	if err != nil {
 		return nil, mapErr(err)
 	}
-	subjects, err := pgx.CollectRows(rows, pgx.RowToStructByPos[ProjectEnvironmentBackupAlertSubject])
+	subjects, err := pgx.CollectRows(rows, pgx.RowToStructByPos[ProjectBackupAlertSubject])
 	return subjects, mapErr(err)
 }
 

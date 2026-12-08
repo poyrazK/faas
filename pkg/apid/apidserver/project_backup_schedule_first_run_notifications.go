@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -59,7 +60,11 @@ func (s *server) deliverBackupScheduleFirstRunNotification(ctx context.Context, 
 		return api.BackupScheduleNotificationSkipped
 	}
 	if err == nil {
-		err = s.sendBackupScheduleFirstRunEmail(sendCtx, notice)
+		email, canRecheck := s.backupScheduleFirstRunRecipient(notice)
+		if email == "" {
+			return api.BackupScheduleNotificationSkipped
+		}
+		err = s.sendBackupScheduleFirstRunEmail(sendCtx, notice, email, canRecheck)
 	}
 	if err == nil {
 		return api.BackupScheduleNotificationSent
@@ -70,13 +75,28 @@ func (s *server) deliverBackupScheduleFirstRunNotification(ctx context.Context, 
 	return api.BackupScheduleNotificationQueued
 }
 
-func (s *server) sendBackupScheduleFirstRunEmail(ctx context.Context, notice state.ProjectBackupScheduleFirstRunNotice) error {
-	run := notice.Run
-	command := []string{"gregale"}
+func (s *server) backupScheduleFirstRunRecipient(notice state.ProjectBackupScheduleFirstRunNotice) (email string, canRecheck bool) {
+	var subject platformflags.Subject
 	if notice.OrganizationSlug != "" {
-		command = append(command, "--org", notice.OrganizationSlug)
+		subject.OrgID = notice.OrganizationID
 	}
-	command = append(command, "postgres", "backup-schedule", run.DatabaseID, "--project", run.Project, "--check-plan", run.PlanID, "--json")
+	for _, candidate := range notice.Subjects {
+		if candidate.OwnerEmail == "" {
+			continue
+		}
+		if email == "" {
+			email = candidate.OwnerEmail
+		}
+		subject.AccountID, subject.Plan = candidate.AccountID, candidate.Plan
+		if s.nativePostgresOperationsEnabled(subject) {
+			return candidate.OwnerEmail, true
+		}
+	}
+	return email, false
+}
+
+func (s *server) sendBackupScheduleFirstRunEmail(ctx context.Context, notice state.ProjectBackupScheduleFirstRunNotice, email string, canRecheck bool) error {
+	run := notice.Run
 	var body strings.Builder
 	_, _ = fmt.Fprintf(&body, "First scheduled PostgreSQL backup for %s/%s\n\nHeadroom gate: %s\nFirst-run status: %s\nRequired headroom: %d seconds\n",
 		run.Project, run.Database, run.GateOutcome(), run.Status, run.MinimumHeadroomSeconds)
@@ -89,7 +109,14 @@ func (s *server) sendBackupScheduleFirstRunEmail(ctx context.Context, notice sta
 			break
 		}
 	}
-	_, _ = fmt.Fprintf(&body, "\nCheck the reviewed plan in Gregale\n%s\n", strings.Join(command, " "))
+	if canRecheck {
+		command := []string{"gregale"}
+		if notice.OrganizationSlug != "" {
+			command = append(command, "--org", notice.OrganizationSlug)
+		}
+		command = append(command, "postgres", "backup-schedule", run.DatabaseID, "--project", run.Project, "--check-plan", run.PlanID, "--json")
+		_, _ = fmt.Fprintf(&body, "\nCheck the reviewed plan in Gregale\n%s\n", strings.Join(command, " "))
+	}
 	subject := fmt.Sprintf("PostgreSQL first backup %s for %s/%s", run.GateOutcome(), run.Project, run.Database)
-	return s.sendPostgresRecoveryEmail(ctx, run.PlanID, notice.OwnerEmail, subject, body.String())
+	return s.sendPostgresRecoveryEmail(ctx, run.PlanID, email, subject, body.String())
 }

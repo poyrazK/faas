@@ -19,9 +19,9 @@ type ProjectBackupScheduleFirstRunNotificationDelivery struct {
 }
 
 type ProjectBackupScheduleFirstRunNotice struct {
-	Run              api.ProjectBackupScheduleFirstRun
-	OrganizationSlug string
-	OwnerEmail       string
+	Run                              api.ProjectBackupScheduleFirstRun
+	OrganizationID, OrganizationSlug string
+	Subjects                         []ProjectBackupAlertSubject
 }
 
 type ProjectBackupScheduleFirstRunNotificationStore interface {
@@ -41,21 +41,26 @@ func (s *PgStore) ClaimProjectBackupScheduleFirstRunNotification(ctx context.Con
 func (s *PgStore) ReadProjectBackupScheduleFirstRunNotification(ctx context.Context, delivery ProjectBackupScheduleFirstRunNotificationDelivery) (ProjectBackupScheduleFirstRunNotice, error) {
 	var notice ProjectBackupScheduleFirstRunNotice
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		recipient, err := sqlc.New().GetProjectBackupScheduleFirstRunNotificationRecipient(ctx, tx, sqlc.GetProjectBackupScheduleFirstRunNotificationRecipientParams{
+		target, err := sqlc.New().GetProjectBackupScheduleFirstRunNotificationContext(ctx, tx, sqlc.GetProjectBackupScheduleFirstRunNotificationContextParams{
 			PlanID: delivery.PlanID, Lease: delivery.Lease,
 		})
 		if err != nil {
 			return mapErr(err)
 		}
-		run, err := readProjectBackupScheduleFirstRun(ctx, tx, recipient.OwnerID, recipient.OrganizationID.String(), recipient.ProjectID.String(), delivery.PlanID.String())
+		run, err := readProjectBackupScheduleFirstRun(ctx, tx, target.OwnerID, target.OrganizationID.String(), target.ProjectID.String(), delivery.PlanID.String())
 		if err != nil {
 			return err
 		}
-		if !run.Done() || recipient.Email == "" {
+		if !run.Done() {
 			return ErrNotFound
 		}
-		run.Project = recipient.ProjectSlug
-		notice = ProjectBackupScheduleFirstRunNotice{Run: run, OwnerEmail: recipient.Email, OrganizationSlug: recipient.OrganizationSlug}
+		orgID := target.OrganizationID.String()
+		subjects, err := readProjectBackupAlertSubjects(ctx, tx, orgID)
+		if err != nil {
+			return err
+		}
+		run.Project = target.ProjectSlug
+		notice = ProjectBackupScheduleFirstRunNotice{Run: run, OrganizationID: orgID, OrganizationSlug: target.OrganizationSlug, Subjects: subjects}
 		return nil
 	})
 	return notice, err

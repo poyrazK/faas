@@ -17,24 +17,16 @@ SET lease_token = sqlc.arg(lease), available_at = sqlc.arg(now_at)::timestamptz 
 FROM candidate WHERE n.plan_id = candidate.plan_id
 RETURNING n.plan_id, n.attempts;
 
--- name: GetProjectBackupScheduleFirstRunNotificationRecipient :one
+-- name: GetProjectBackupScheduleFirstRunNotificationContext :one
 SELECT c.owner_id, o.id AS organization_id, p.id AS project_id, p.slug AS project_slug,
-       (CASE WHEN o.personal_org THEN '' ELSE o.slug END)::text AS organization_slug, a.email::text AS email
+       (CASE WHEN o.personal_org THEN '' ELSE o.slug END)::text AS organization_slug
 FROM native_postgres_reviewed_backup_notifications n
 JOIN native_postgres_backup_schedule_changes c ON c.id = n.plan_id
 JOIN projects p ON p.id = c.project_id AND p.org_id::text = c.org_id
 JOIN orgs o ON o.id = p.org_id
-JOIN accounts a ON a.id = CASE WHEN o.personal_org THEN o.personal_owner_account_id ELSE (
-    SELECT m.account_id FROM org_memberships m JOIN accounts eligible ON eligible.id = m.account_id
-    WHERE m.org_id = o.id AND m.role = 'owner' AND m.removed_at IS NULL
-      AND eligible.status IN ('active','past_due') AND eligible.deletion_requested_at IS NULL
-      AND eligible.email_verified_at IS NOT NULL
-    ORDER BY m.joined_at, m.account_id LIMIT 1
-) END
 WHERE n.plan_id = sqlc.arg(plan_id) AND n.lease_token = sqlc.arg(lease)
   AND n.email_status = 'queued' AND c.receipt IS NOT NULL
-  AND NOT o.deleted_pending AND o.deletion_requested_at IS NULL
-  AND a.status IN ('active', 'past_due') AND a.deletion_requested_at IS NULL AND a.email_verified_at IS NOT NULL;
+  AND NOT o.deleted_pending AND o.deletion_requested_at IS NULL;
 
 -- name: SettleProjectBackupScheduleFirstRunNotification :exec
 UPDATE native_postgres_reviewed_backup_notifications
