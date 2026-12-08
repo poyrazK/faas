@@ -263,7 +263,7 @@ postgres_changes:
 	if code, _ := invoke("--resume", reviewed.ID, "--check-path", path); code == 0 {
 		t.Fatalf("wrong release should fail verification: %d %s", code, osStderr)
 	}
-	if attempts != 3 || checks != 2 || postgresWrites != 2 || f.starts > 1 || f.submissions != 1 {
+	if attempts != 2 || checks != 2 || postgresWrites != 2 || f.starts > 1 || f.submissions != 1 {
 		t.Fatalf("receipt lookups=%d checks=%d Postgres writes=%d starts=%d submissions=%d", attempts, checks, postgresWrites, f.starts, f.submissions)
 	}
 	if f.patches != 2 || f.app.Manifest.RequestTimeoutS != 30 || f.app.ScalingPolicy == nil || f.app.ScalingPolicy.MaxInstances != 3 {
