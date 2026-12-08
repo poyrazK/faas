@@ -27,7 +27,6 @@ func TestObjectS3KeylessBindingPG(t *testing.T) {
 }
 
 func objectS3KeylessBindingSuite(t *testing.T, base state.Store) {
-	t.Helper()
 	ctx := context.Background()
 	buckets := base.(state.ObjectBucketStore)
 	bindings := base.(state.ObjectS3CredentialBindingStore)
@@ -136,7 +135,11 @@ func objectS3KeylessBindingSuite(t *testing.T, base state.Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	instance, err := base.CreateInstanceWithMode(ctx, app.ID, dep.ID, string(state.StateRunning), 512, "default-local", "", "")
+	nodeID := state.DefaultLocalNodeName
+	if pg, ok := base.(*state.PgStore); ok {
+		nodeID = resolveDefaultLocal(t, ctx, pg)
+	}
+	instance, err := base.CreateInstanceWithMode(ctx, app.ID, dep.ID, string(state.StateRunning), 512, nodeID, uuid.NewString(), "service")
 	if err != nil {
 		t.Fatal(err)
 	}
