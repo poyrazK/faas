@@ -1,0 +1,90 @@
+package main_test
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	main "github.com/onebox-faas/faas/cmd/gregale"
+)
+
+func TestDataAPIMoveRefusesBadArguments(t *testing.T) {
+	main.ResetJSONOut(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("FAAS_API", "http://127.0.0.1:1")
+	t.Setenv("FAAS_TOKEN", "fp_live_x")
+	t.Setenv("GREGALE_MOVE_SOURCE_URL", "postgres://u:p@127.0.0.1:1/db")
+	for _, args := range [][]string{
+		{"move", "supabase"},
+		{"move", "firebase", "shop-data"},
+		{"move", "supabase", "Shop Data"},
+		{"move", "supabase", "shop-data", "--verify", "--since", "state.json"},
+		{"move", "postgres", "shop-data", "--migration-app", "Bad App"},
+		{"move", "postgres", "shop-data", "--db-url-env", ""},
+	} {
+		if code := main.CmdDataAPI(args); code == 0 {
+			t.Errorf("%v was accepted", args)
+		}
+	}
+}
+
+// The source URL comes only from the environment, and its password never
+// appears in an error.
+func TestDataAPIMoveKeepsTheSourceURLOutOfErrors(t *testing.T) {
+	main.ResetJSONOut(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("FAAS_API", "http://127.0.0.1:1")
+	t.Setenv("FAAS_TOKEN", "fp_live_x")
+	t.Setenv("GREGALE_MOVE_SOURCE_URL", "")
+	stderr := captureMoveStderr(t, func() {
+		if code := main.CmdDataAPI([]string{"move", "supabase", "shop-data"}); code == 0 {
+			t.Error("a move without a source URL was accepted")
+		}
+	})
+	if !strings.Contains(stderr, "GREGALE_MOVE_SOURCE_URL") {
+		t.Errorf("stderr %q does not name the variable", stderr)
+	}
+	t.Setenv("SOURCE_DB", "postgres://admin:hunter2-secret@127.0.0.1:1/db?sslmode=disable&connect_timeout=1")
+	stderr = captureMoveStderr(t, func() {
+		if code := main.CmdDataAPI([]string{"move", "postgres", "shop-data", "--db-url-env", "SOURCE_DB"}); code == 0 {
+			t.Error("an unreachable source was accepted")
+		}
+	})
+	if strings.Contains(stderr, "hunter2") {
+		t.Errorf("stderr leaks the source password: %q", stderr)
+	}
+}
+
+// A second copy into the same API is refused: its objects already exist.
+func TestDataAPIMoveRefusesASecondCopy(t *testing.T) {
+	main.ResetJSONOut(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("FAAS_API", "http://127.0.0.1:1")
+	t.Setenv("FAAS_TOKEN", "fp_live_x")
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.WriteFile(filepath.Join(dir, "gregale-move-shop-data-default.json"), []byte(`{"version":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GREGALE_MOVE_SOURCE_URL", "postgres://u:p@127.0.0.1:1/db?connect_timeout=1")
+	stderr := captureMoveStderr(t, func() {
+		if code := main.CmdDataAPI([]string{"move", "supabase", "shop-data"}); code == 0 {
+			t.Error("a second copy was accepted")
+		}
+	})
+	if !strings.Contains(stderr, "already records a move") {
+		t.Errorf("stderr = %q", stderr)
+	}
+}
+
+func captureMoveStderr(t *testing.T, fn func()) string {
+	t.Helper()
+	var stderr bytes.Buffer
+	previous := *main.OsStderr
+	*main.OsStderr = &stderr
+	defer func() { *main.OsStderr = previous }()
+	fn()
+	return stderr.String()
+}

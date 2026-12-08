@@ -85,8 +85,8 @@ objects) or NDJSON. Parquet is later. Two write paths:
 
 ### 3. Moving from Supabase or any Postgres
 
-`gregale data-api move-from supabase --project REF --db-url URL` and
-`gregale data-api move-from postgres --db-url URL` copy a source into a new
+`gregale data-api move supabase --project REF --db-url URL` and
+`gregale data-api move postgres --db-url URL` copy a source into a new
 or existing Data API.
 
 - **Runs on the user's machine.** The CLI reads the source and writes to
@@ -106,7 +106,7 @@ or existing Data API.
   policy, grant or function the translator cannot map exactly is reported
   and not applied; the move stops before cutover until the owner resolves it.
 - **Copy, then verify.** One consistent snapshot copy (a repeatable-read
-  export of the source). Then `move-from … --verify` compares row counts and
+  export of the source). Then `move … --verify` compares row counts and
   per-table checksums and replays a sample of read requests against both
   APIs. Writes made to the source after the snapshot are reported by table;
   `--since SNAPSHOT` copies them as a final top-up before the owner switches
@@ -138,3 +138,36 @@ or existing Data API.
 - **Logical replication for near-zero downtime:** needs replication rights on
   the source and much more machinery; copy, verify and top-up covers most
   moves.
+
+## Amendment 1 (2026-12-08): how the database move is built
+
+- **Command shape.** `gregale data-api move supabase|postgres NAME` (the CLI
+  tree takes no hyphenated verbs, so not `move-from`). The
+  source URL is read from an environment variable (`--db-url-env`, default
+  `GREGALE_MOVE_SOURCE_URL`) instead of a `--db-url` flag, so it stays out of
+  shell history and process lists. `--since` takes the state file the copy
+  wrote (`gregale-move-NAME-SCOPE.json`), which records each table and its
+  change counter; it holds no credentials.
+- **One target transaction.** Schema, rows, sequences, policies and the
+  schema move commit together, so a failed move leaves nothing to clean up.
+  The DDL comes from `pg_dump --schema-only --snapshot`, split into pre-data
+  and post-data, with policies, grants, publications and objects that depend
+  on uncopied schemas filtered out of the archive's table of contents by OID.
+- **`public` becomes `api`.** The Data API serves `api` and excludes
+  `public` from its login's grants. Objects are created where the dump names
+  them, then moved with `ALTER … SET SCHEMA` (references by OID follow), and
+  the moved objects get the `api` schema's default grants explicitly.
+- **Translated policies apply to every role**, as `data-api policy add`
+  writes them, with the `auth.role()` condition doing the role check, rather
+  than naming the Data API's login.
+- **`service_role` keeps Supabase's meaning.** It bypasses RLS on Supabase, so
+  every table with RLS gets a `gregale_service_role` policy granting
+  server-key requests full access. This matches Supabase by default; owners
+  who want server keys under their other policies remove it.
+- **Changes since the copy** come from `pg_stat_user_tables` counters read
+  before the snapshot is exported (a racing write is reported, never missed).
+  The top-up merges every changed table on its primary or first all-NOT-NULL
+  unique key: deletes children first, then upserts parents first.
+- **Later slices:** Auth users (Supabase's `auth.users` bcrypt hashes through
+  Auth import), Storage buckets and objects, and replaying sample reads
+  against both APIs in `--verify`.

@@ -1644,6 +1644,77 @@ batches of up to 5,000 rows (8 MiB).
   API; otherwise the CLI refuses it rather than commit.
 - When migrations run from a separate app, pass `--migration-app APP`.
 
+## Move from Supabase or another Postgres
+
+`gregale data-api move` copies a Supabase project's database, or any
+PostgreSQL database, into a Data API. It runs on your machine: the CLI reads
+the source with `pg_dump`, `pg_restore` and `COPY`, and writes through the
+same migration tunnel `data-api import` uses. The source URL is read from an
+environment variable and never reaches Gregale.
+
+```sh
+export GREGALE_MOVE_SOURCE_URL='postgres://postgres:...@db.REF.supabase.co:5432/postgres'
+gregale data-api move supabase shop-data
+gregale data-api move supabase shop-data --verify
+gregale data-api move supabase shop-data --since gregale-move-shop-data-default.json
+```
+
+Install the PostgreSQL client tools first, at the source's major version or
+newer (`--pg-bin DIR` if they are not on `PATH`). For Supabase, use the direct
+connection or the session pooler; the transaction pooler (port 6543) cannot
+hold the snapshot the copy reads.
+
+**What the copy does.** One read-only snapshot of the source; one transaction
+on Gregale, so a failed move leaves nothing behind and can run again.
+
+- Tables, views, functions, types, triggers, indexes, constraints, sequences
+  and their positions, and every row. Extensions the source uses are created
+  when Gregale offers them.
+- `public` lands in `api`, the schema the Data API serves; other schemas keep
+  their names. Functions that pinned `search_path` to `public` get
+  `api, public`.
+- From Supabase, its own schemas (`auth`, `storage`, `realtime`, `graphql`,
+  `extensions`, `vault` and the rest) are not copied. Auth users and
+  Storage files are not moved by this command yet.
+- Grants are not copied: the Data API's login gets the `api` schema's usual
+  grants, and policies decide which rows it sees.
+
+**Policies.** Supabase runs requests as `anon`, `authenticated` or
+`service_role`; the Data API runs every request as one login and puts the
+caller in `request.jwt.claims`. The move creates `auth.uid()`, `auth.jwt()`,
+`auth.role()` and `auth.email()` that read those claims (`auth.role()` is
+`authenticated` for a user token, `anon` without one, `service_role` for a
+server key), and rewrites `TO authenticated` (or `anon`, `service_role`) into
+the matching `auth.role()` condition. On Supabase `service_role` bypasses RLS,
+so every table with RLS also gets a `gregale_service_role` policy that gives
+server-key requests full access. Remove it if your server keys should obey
+your other policies.
+
+**What it lists instead of guessing.** The move commits what it can and lists
+the rest under "items need a manual step":
+
+- foreign keys and views that use `auth.users` or `storage.*` (Gregale Auth
+  users live in the Auth app; keep the column, drop the constraint);
+- policies for any other role;
+- functions whose body names `public.*`, `auth.users` or `storage.*` (bodies
+  are text, so the move cannot rewrite them).
+
+Functions become callable through the API only after you mark them with
+`@gregale:rpc`, as for any Data API function.
+
+**Verify, then top up.** `--verify` compares the row count and a checksum of
+every row of every moved table, and shows how many writes each table took on
+the source since the copy. Before you switch traffic, stop writes to the
+source and run `--since STATE`: every table that changed is merged on its
+primary key (rows deleted on the source are deleted on Gregale), in one
+transaction. A changed table without a primary or unique key is listed for a
+manual copy. Run `--verify` again; it exits non-zero until every table
+matches.
+
+The copy records its tables and their change counters in
+`gregale-move-NAME-SCOPE.json` (`--state FILE`); a second copy into the same
+API is refused while that file exists.
+
 ## File storage
 
 Files are rows: a table `storage_objects` in your API's schema records every

@@ -102,5 +102,7 @@ object answers code `NoSuchKey`, so `exists()` returns `false`.
 - Realtime (`supabase.channel`) uses its own endpoint; see
   [Live reads](data-api.md#live-reads).
 - Edge Functions run as Gregale functions or apps, not under `/functions/v1`.
-- Moving an existing Supabase project, including its users, policies and
-  files, follows ADR-20261208120000.
+- Moving an existing Supabase database, with its policies, is
+  `gregale data-api move supabase`; see
+  [Move from Supabase or another Postgres](data-api.md#move-from-supabase-or-another-postgres).
+  Auth users and Storage files are not moved by it yet.

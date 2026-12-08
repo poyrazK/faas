@@ -7184,6 +7184,21 @@ var cliCommands = []cliCommand{
 				{Name: "scope", Value: "SCOPE", Short: "environment scope"},
 				{Name: "wait-timeout", Value: "DURATION", Short: "maximum time to wait for the tunnel to start"},
 			}},
+			{Name: "move", Short: "Copy a Supabase project's database or any Postgres into a Data API", Positionals: []string{"<supabase|postgres>", "<name>"}, Notes: []string{
+				"Runs on your machine with pg_dump and pg_restore: the source URL (from --db-url-env) never reaches Gregale.",
+				"Copies schema, data and sequences under one snapshot in one transaction; public lands in api. Supabase policies get auth.uid(), auth.jwt() and auth.role() that read Data API claims, and service_role keeps full access.",
+				"Anything it cannot carry over exactly (a policy for another role, a foreign key to auth.users) is listed, not guessed.",
+				"Then --verify compares every table; --since STATE merges source writes made after the copy before you switch traffic.",
+			}, Examples: []string{"GREGALE_MOVE_SOURCE_URL=postgres://... gregale data-api move supabase shop-data", "gregale data-api move supabase shop-data --verify", "gregale data-api move supabase shop-data --since gregale-move-shop-data-default.json"}, Flags: []cliFlag{
+				{Name: "db-url-env", Value: "ENV", Short: "variable holding the source's postgres:// URL (default GREGALE_MOVE_SOURCE_URL)"},
+				{Name: "verify", Short: "compare row counts and checksums with the source"},
+				{Name: "since", Value: "STATE", Short: "merge source writes made since the copy this state file records"},
+				{Name: "state", Value: "FILE", Short: "state file the copy writes (default gregale-move-NAME-SCOPE.json)"},
+				{Name: "pg-bin", Value: "DIR", Short: "directory holding pg_dump and pg_restore"},
+				{Name: "migration-app", Value: "APP", Short: "app holding the migration binding, when not the Data API app"},
+				{Name: "scope", Value: "SCOPE", Short: "environment scope"},
+				{Name: "wait-timeout", Value: "DURATION", Short: "maximum time to wait for the tunnel to start"},
+			}},
 			{Name: "keys", Short: "Show the URL and publishable key supabase-js needs", Positionals: []string{"<name>"}, Notes: []string{"The publishable key is not a secret: it grants what a request without a token gets. createClient(URL, KEY) works unchanged; sign-in goes through URL/auth/v1 when an Auth app is set."}, Examples: []string{"gregale data-api keys shop-data", "gregale data-api keys shop-data --rotate", "gregale data-api keys shop-data --auth shop-auth"}, Flags: []cliFlag{
 				{Name: "rotate", Short: "create the publishable key, or replace it"},
 				{Name: "auth", Value: "APP", Short: "serve this Gregale Auth app at URL/auth/v1 for supabase-js"},

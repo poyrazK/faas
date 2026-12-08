@@ -91,7 +91,7 @@ func cmdDataAPIImport(args []string) int {
 	if opts.dryRun {
 		committed = nil
 	}
-	file, err := os.Open(opts.file)
+	file, err := openCustomerFile(opts.file)
 	if err != nil {
 		return printErr("Could not read "+opts.file, err)
 	}
@@ -153,7 +153,7 @@ func parseDataAPIImport(args []string) (dataAPIImportOptions, bool) {
 // dataAPIImportColumns reads the CSV header, or scans JSON and NDJSON rows
 // for the keys they use.
 func dataAPIImportColumns(opts dataAPIImportOptions) ([]string, error) {
-	file, err := os.Open(opts.file)
+	file, err := openCustomerFile(opts.file)
 	if err != nil {
 		return nil, err
 	}

@@ -1,0 +1,271 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/datamove"
+)
+
+// `gregale data-api move supabase|postgres NAME` (ADR-20261208120000
+// §3). Everything runs on the user's machine: the CLI reads the source with
+// pg_dump and COPY and writes the Data API's database through the migration
+// binding's tunnel, so source credentials never reach Gregale.
+
+const dataAPIMoveUsage = "usage: gregale data-api move supabase|postgres NAME [--db-url-env ENV] [--verify | --since STATE] [--state FILE] [--pg-bin DIR] [--migration-app APP] [--env SCOPE]"
+
+const dataAPIMoveSourceEnv = "GREGALE_MOVE_SOURCE_URL"
+
+type dataAPIMoveOptions struct {
+	kind                     datamove.Kind
+	app, scope, migrationApp string
+	sourceEnv, state, since  string
+	pgBin                    string
+	verify                   bool
+	waitTimeout              time.Duration
+}
+
+type dataAPIMoveReceipt struct {
+	App       string                `json:"app"`
+	Source    datamove.Kind         `json:"source"`
+	Mode      string                `json:"mode"`
+	StateFile string                `json:"state_file"`
+	Tables    int                   `json:"tables,omitempty"`
+	Rows      int64                 `json:"rows,omitempty"`
+	Policies  int                   `json:"policies,omitempty"`
+	Grants    int                   `json:"grants_not_copied,omitempty"`
+	Checks    []datamove.TableCheck `json:"checks,omitempty"`
+	Merged    []string              `json:"merged,omitempty"`
+	Problems  []datamove.Problem    `json:"problems"`
+	Match     *bool                 `json:"match,omitempty"`
+}
+
+func cmdDataAPIMove(args []string) int {
+	opts, ok := parseDataAPIMove(args)
+	if !ok {
+		PrintUsage(os.Stderr, dataAPIMoveUsage, "data-api")
+		return 1
+	}
+	sourceURL := os.Getenv(opts.sourceEnv)
+	if !strings.HasPrefix(sourceURL, "postgres://") && !strings.HasPrefix(sourceURL, "postgresql://") {
+		return printErr("No source database", fmt.Errorf("put the source's postgres:// URL in %s (for Supabase, the direct or session-pooler connection string, not the transaction pooler on port 6543)", opts.sourceEnv))
+	}
+	if !opts.verify && opts.since == "" {
+		if _, err := os.Stat(opts.state); err == nil {
+			return printErr("Already moved", fmt.Errorf("%s already records a move into %s; check it with --verify, or bring it up to date with --since %s", opts.state, opts.app, opts.state))
+		}
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	source, err := pgx.Connect(ctx, sourceURL)
+	if err != nil {
+		return printErr("Could not connect to the source", errors.New(redactDataAPIMoveURL(err.Error(), sourceURL)))
+	}
+	defer func() { _ = source.Close(context.WithoutCancel(ctx)) }()
+	receipt := dataAPIMoveReceipt{App: opts.app, Source: opts.kind, StateFile: opts.state, Problems: []datamove.Problem{}}
+	switch {
+	case opts.verify:
+		receipt.Mode = "verify"
+		err = verifyDataAPIMove(ctx, client, opts, source, &receipt)
+	case opts.since != "":
+		receipt.Mode, receipt.StateFile = "top-up", opts.since
+		err = topUpDataAPIMove(ctx, client, opts, source, &receipt)
+	default:
+		receipt.Mode = "copy"
+		err = runDataAPIMove(ctx, client, opts, source, sourceURL, &receipt)
+	}
+	if err != nil {
+		return printErr("Move failed", errors.New(redactDataAPIMoveURL(err.Error(), sourceURL)))
+	}
+	return printDataAPIMove(receipt)
+}
+
+func parseDataAPIMove(args []string) (dataAPIMoveOptions, bool) {
+	fs := newFlagSet("data-api move", flag.ContinueOnError)
+	sourceEnv := fs.String("db-url-env", dataAPIMoveSourceEnv, "environment variable holding the source's postgres:// URL")
+	verify := fs.Bool("verify", false, "compare row counts and checksums of every moved table and report source writes since the copy")
+	since := fs.String("since", "", "merge what changed on the source since the copy recorded in this state file")
+	state := fs.String("state", "", "where the move records its tables (default gregale-move-NAME-SCOPE.json)")
+	pgBin := fs.String("pg-bin", "", "directory holding pg_dump and pg_restore (default: PATH)")
+	migrationApp := fs.String("migration-app", "", "app holding the migration binding, when it is not the Data API app")
+	scope := fs.String("scope", api.DefaultEnvScope, "environment scope")
+	waitTimeout := fs.Duration("wait-timeout", appExecInteractiveStartupWait, "maximum time to wait for the tunnel's task VM to start")
+	if err := parseInterspersed(fs, args); err != nil || fs.NArg() != 2 {
+		return dataAPIMoveOptions{}, false
+	}
+	kind, err := datamove.ParseKind(fs.Arg(0))
+	if err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, err)
+		return dataAPIMoveOptions{}, false
+	}
+	opts := dataAPIMoveOptions{kind: kind, app: fs.Arg(1), scope: *scope, migrationApp: *migrationApp, sourceEnv: *sourceEnv, state: *state,
+		since: *since, pgBin: *pgBin, verify: *verify, waitTimeout: *waitTimeout}
+	if opts.state == "" {
+		opts.state = fmt.Sprintf("gregale-move-%s-%s.json", opts.app, opts.scope)
+	}
+	valid := api.ValidAppSlug(opts.app) && api.ValidateScope(opts.scope) == nil && !(opts.verify && opts.since != "") &&
+		(opts.migrationApp == "" || api.ValidAppSlug(opts.migrationApp)) && opts.sourceEnv != ""
+	return opts, valid
+}
+
+func (o dataAPIMoveOptions) target() dataAPIImportOptions {
+	return dataAPIImportOptions{app: o.app, scope: o.scope, migrationApp: o.migrationApp, waitTimeout: o.waitTimeout}
+}
+
+func runDataAPIMove(ctx context.Context, client *api.Client, opts dataAPIMoveOptions, source *pgx.Conn, sourceURL string, r *dataAPIMoveReceipt) error {
+	tools, err := datamove.FindTools(opts.pgBin)
+	if err != nil {
+		return err
+	}
+	target, closeTunnel, err := openDataAPIMigrationConn(ctx, client, opts.target())
+	if err != nil {
+		return err
+	}
+	defer closeTunnel()
+	res, err := datamove.Move(ctx, source, target, datamove.Options{Kind: opts.kind, SourceURL: sourceURL, Tools: tools,
+		Progress: func(format string, args ...any) { PrintProgress(osStderr, format, args...) }})
+	if err != nil {
+		return err
+	}
+	// The Data API serves the new tables once PostgREST reloads its schema.
+	_, _ = target.Exec(ctx, "NOTIFY pgrst, 'reload schema'")
+	res.State.App, res.State.Scope = opts.app, opts.scope
+	if err := res.State.Save(opts.state); err != nil {
+		return fmt.Errorf("the move committed, but its state file could not be written: %w", err)
+	}
+	r.Tables, r.Rows, r.Policies, r.Grants = len(res.State.Tables), res.Rows, res.Policies, res.Grants
+	r.Problems = append(r.Problems, res.State.Problems...)
+	return nil
+}
+
+func verifyDataAPIMove(ctx context.Context, client *api.Client, opts dataAPIMoveOptions, source *pgx.Conn, r *dataAPIMoveReceipt) error {
+	state, err := loadDataAPIMoveState(opts.state, opts)
+	if err != nil {
+		return err
+	}
+	target, closeTunnel, err := openDataAPIMigrationConn(ctx, client, opts.target())
+	if err != nil {
+		return err
+	}
+	defer closeTunnel()
+	checks, err := datamove.Verify(ctx, source, target, state)
+	if err != nil {
+		return err
+	}
+	match := true
+	for _, c := range checks {
+		match = match && c.Match()
+	}
+	r.Checks, r.Match, r.Tables = checks, &match, len(checks)
+	r.Problems = append(r.Problems, state.Problems...)
+	return nil
+}
+
+func topUpDataAPIMove(ctx context.Context, client *api.Client, opts dataAPIMoveOptions, source *pgx.Conn, r *dataAPIMoveReceipt) error {
+	state, err := loadDataAPIMoveState(opts.since, opts)
+	if err != nil {
+		return err
+	}
+	target, closeTunnel, err := openDataAPIMigrationConn(ctx, client, opts.target())
+	if err != nil {
+		return err
+	}
+	defer closeTunnel()
+	res, err := datamove.TopUp(ctx, source, target, state, func(format string, args ...any) { PrintProgress(osStderr, format, args...) })
+	if err != nil {
+		return err
+	}
+	if err := state.Save(opts.since); err != nil {
+		return fmt.Errorf("the top-up committed, but %s could not be updated: %w", opts.since, err)
+	}
+	r.Merged, r.Tables = res.Tables, len(res.Tables)
+	r.Problems = append(r.Problems, res.Problems...)
+	return nil
+}
+
+func loadDataAPIMoveState(path string, opts dataAPIMoveOptions) (*datamove.State, error) {
+	state, err := datamove.LoadState(path)
+	if err != nil {
+		return nil, err
+	}
+	if state.App != opts.app || state.Scope != opts.scope || state.Kind != opts.kind {
+		return nil, fmt.Errorf("%s records a move from %s into %s (scope %s), not this one", path, state.Kind, state.App, state.Scope)
+	}
+	return state, nil
+}
+
+// redactDataAPIMoveURL keeps the source URL (and its password) out of
+// errors a driver or pg_dump may echo.
+func redactDataAPIMoveURL(msg, sourceURL string) string {
+	if sourceURL == "" {
+		return msg
+	}
+	return strings.ReplaceAll(msg, sourceURL, "[source URL]")
+}
+
+func printDataAPIMove(r dataAPIMoveReceipt) int {
+	ok := r.Match == nil || *r.Match
+	if jsonOutput {
+		if code := jsonOut(writeJSON(r)); code != 0 {
+			return code
+		}
+		if ok {
+			return 0
+		}
+		return 1
+	}
+	switch r.Mode {
+	case "copy":
+		PrintOK(osStdout, "Moved %d tables (%d rows) and %d policies into %s; state in %s", r.Tables, r.Rows, r.Policies, r.App, r.StateFile)
+		_, _ = fmt.Fprintf(osStdout, "Next: gregale data-api move %s %s --verify\n", r.Source, r.App)
+		if r.Grants > 0 {
+			_, _ = fmt.Fprintf(osStdout, "%d grants were not copied: the Data API's login gets the api schema's grants, and policies decide rows.\n", r.Grants)
+		}
+	case "verify":
+		for _, c := range r.Checks {
+			mark := "✓"
+			if !c.Match() {
+				mark = "✗"
+			}
+			changed := ""
+			if c.ChangedSinceCopy > 0 {
+				changed = fmt.Sprintf(", %d source writes since the copy", c.ChangedSinceCopy)
+			}
+			_, _ = fmt.Fprintf(osStdout, "%s %s: %d rows on the source, %d on Gregale%s\n", mark, c.Table, c.SourceRows, c.TargetRows, changed)
+		}
+		if ok {
+			PrintOK(osStdout, "Every table matches the source")
+		} else {
+			_, _ = fmt.Fprintf(osStdout, "Some tables differ. Stop writes to the source, then run gregale data-api move %s %s --since %s, and verify again.\n", r.Source, r.App, r.StateFile)
+		}
+	case "top-up":
+		if len(r.Merged) == 0 {
+			PrintOK(osStdout, "Nothing changed on the source since the copy")
+		} else {
+			PrintOK(osStdout, "Merged source changes into %s: %s", r.App, strings.Join(r.Merged, ", "))
+		}
+	}
+	if len(r.Problems) > 0 {
+		_, _ = fmt.Fprintf(osStdout, "\n%d items need a manual step before you switch traffic:\n", len(r.Problems))
+		for _, p := range r.Problems {
+			_, _ = fmt.Fprintf(osStdout, "  - %s: %s\n", p.Object, p.Reason)
+		}
+	}
+	if !ok {
+		return 1
+	}
+	return 0
+}

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -107,26 +108,24 @@ func FilterTOC(list []byte, skip map[uint32]Problem) ([]byte, int) {
 	for sc.Scan() {
 		lines = append(lines, sc.Text())
 	}
-	// A comment on a skipped object or policy would fail to restore; its
-	// entry names the object's schema and name, not its OID.
-	skipped := map[string]bool{}
+	// A comment on a skipped object or a policy would fail to restore. Its
+	// entry names the object, not its OID, so each object skipped by OID is
+	// keyed by its own name (the field before the owner) with the fields
+	// that hold its schema.
+	skipped := map[string][]string{}
 	grants := 0
 	keep := make([]bool, len(lines))
 	for i, line := range lines {
 		fields := tocFields(line)
 		keep[i] = fields == nil || keepTOC(fields, skip, &grants)
-		if !keep[i] && len(fields) >= 5 {
-			skipped[fields[len(fields)-3]+" "+fields[len(fields)-2]] = true
+		if !keep[i] && len(fields) >= 5 && skippedByOID(fields, skip) {
+			skipped[fields[len(fields)-2]] = fields[3 : len(fields)-2]
 		}
 	}
 	var out bytes.Buffer
 	for i, line := range lines {
-		if fields := tocFields(line); keep[i] && len(fields) >= 5 && fields[2] == "COMMENT" {
-			for _, name := range fields[4:] {
-				if fields[4] == "POLICY" || skipped[fields[3]+" "+name] {
-					keep[i] = false
-				}
-			}
+		if fields := tocFields(line); keep[i] && len(fields) >= 6 && fields[2] == "COMMENT" {
+			keep[i] = fields[4] != "POLICY" && !(fields[4] == "SCHEMA" && fields[5] == "public") && !commentsOnSkipped(fields, skipped)
 		}
 		if !keep[i] {
 			out.WriteString(";")
@@ -135,6 +134,17 @@ func FilterTOC(list []byte, skip map[uint32]Problem) ([]byte, int) {
 		out.WriteByte('\n')
 	}
 	return out.Bytes(), grants
+}
+
+// commentsOnSkipped reports whether a COMMENT entry ("COMMENT SCHEMA KIND
+// NAME… OWNER") names a skipped object in the same schema.
+func commentsOnSkipped(fields []string, skipped map[string][]string) bool {
+	for _, name := range fields[5 : len(fields)-1] {
+		if where, ok := skipped[name]; ok && slices.Contains(where, fields[3]) {
+			return true
+		}
+	}
+	return false
 }
 
 // tocFields splits an entry after "ID; ", or returns nil for a comment line.
@@ -152,11 +162,15 @@ func tocFields(line string) []string {
 	return nil
 }
 
+func skippedByOID(fields []string, skip map[uint32]Problem) bool {
+	oid, err := strconv.ParseUint(fields[1], 10, 32)
+	_, ok := skip[uint32(oid)]
+	return err == nil && ok
+}
+
 func keepTOC(fields []string, skip map[uint32]Problem, grants *int) bool {
-	if oid, err := strconv.ParseUint(fields[1], 10, 32); err == nil {
-		if _, ok := skip[uint32(oid)]; ok {
-			return false
-		}
+	if skippedByOID(fields, skip) {
+		return false
 	}
 	kind := strings.Join(fields[2:], " ")
 	for _, t := range skippedTOC {
