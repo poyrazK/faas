@@ -8,10 +8,14 @@ episode is one incident.io alert.
 
 In incident.io, create an HTTP alert source and note its config ID and token.
 Create an outbound integration with origin `https://api.incident.io`, method
-`POST` and path prefix `/v2/alert_events/http/`. Set its credential to `Bearer`
-and the alert source token. Bind the integration to the app, replace the example
-integration UUID in stored_workflow.yaml with its ID, and replace
-`ALERT_SOURCE_CONFIG_ID` in both step paths.
+`POST` and path prefix `/v2/alert_events/http` (no trailing slash). Set its
+credential to `Bearer` and the alert source token. Bind the integration to the
+app, replace the example integration UUID in stored_workflow.yaml with its ID,
+and replace `ALERT_SOURCE_CONFIG_ID` in both step paths.
+
+An alert rule that is not scoped to one app (an account or organization rule)
+reaches every app of the company that publishes this workflow, so publish it on
+one app only: each app that publishes it starts its own run for the same alert.
 
 Runtime requires managed workflow outbound execution to be enabled. Outbound
 integrations are a preview capability; ask support to enable them for your

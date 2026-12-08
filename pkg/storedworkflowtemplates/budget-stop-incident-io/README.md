@@ -1,14 +1,16 @@
 # budget-stop-incident-io
 
-Page through incident.io when a financial budget stops work. The policy and
-period form the deduplication key, so one stop is one alert.
+Page through incident.io when a financial budget stops work. The policy,
+period and policy revision form the deduplication key, so a stop after you
+change the budget pages again. Gregale does not resolve the alert: resolve it
+in incident.io once work has resumed.
 
 ## Setup
 
 In incident.io, create an HTTP alert source and note its config ID and token.
 Create an outbound integration with origin `https://api.incident.io`, method
-`POST` and path prefix `/v2/alert_events/http/`. Set its credential to `Bearer`
-and the alert source token. Bind the integration to one app of the account,
+`POST` and path prefix `/v2/alert_events/http` (no trailing slash). Set its
+credential to `Bearer` and the alert source token. Bind the integration to one app of the account,
 replace the example integration UUID in stored_workflow.yaml with its ID, and
 replace `ALERT_SOURCE_CONFIG_ID` in the step path.
 

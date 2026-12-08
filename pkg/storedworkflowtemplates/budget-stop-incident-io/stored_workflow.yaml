@@ -14,5 +14,5 @@ steps:
       title: "Gregale budget {{input.data.policy_id}} stopped work"
       description: "The budget stopped work for the period starting {{input.data.period_start}}. Resume rule: {{input.data.resume_rule}}."
       status: firing
-      deduplication_key: "{{input.data.policy_id}}:{{input.data.period_start}}"
+      deduplication_key: "{{input.data.policy_id}}:{{input.data.period_start}}:{{input.data.revision}}"
     retry: {max_attempts: 3, backoff: exponential}

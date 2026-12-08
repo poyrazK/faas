@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/outbound/routepolicy"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/storedworkflowtemplates"
 	"gopkg.in/yaml.v3"
@@ -100,12 +102,29 @@ func TestPlatformEventStartersUseManagedIntegrations(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// The README's route policy must be one the API accepts and must
+			// admit every step's request.
+			readme, err := os.ReadFile(filepath.Join(tc.name, "README.md"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			match := regexp.MustCompile("path prefix `([^`]+)`").FindSubmatch(readme)
+			if match == nil {
+				t.Fatal("README names no integration path prefix")
+			}
+			policy := routepolicy.Policy{AllowedMethods: []string{"POST"}, AllowedPathPrefixes: []string{string(match[1])}}
+			if err := routepolicy.Validate(policy); err != nil {
+				t.Fatalf("README path prefix %q: %v", match[1], err)
+			}
 			for _, step := range bundle.Definition.Steps {
 				if step.Outbound == nil || step.Path != "" || step.Run != "" {
 					t.Fatalf("step %s must be a managed outbound call", step.Name)
 				}
 				if step.Outbound.IntegrationID != "00000000-0000-0000-0000-000000000001" {
 					t.Fatalf("step %s must use the placeholder integration", step.Name)
+				}
+				if !policy.AllowsRequest(step.Outbound.Method, step.Outbound.Path) {
+					t.Fatalf("README policy %q refuses step %s %s", match[1], step.Name, step.Outbound.Path)
 				}
 			}
 		})
