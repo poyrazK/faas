@@ -331,20 +331,44 @@ func isStringSlice(expr ast.Expr) bool {
 }
 
 func markJSONCommandVector(tested map[string]bool, args []ast.Expr) {
+	var words []string
 	for _, arg := range args {
 		literal, ok := arg.(*ast.BasicLit)
 		if !ok || literal.Kind != token.STRING {
-			return
+			break
 		}
 		value, _ := strconv.Unquote(literal.Value)
-		if value == "--json" || value == "-j" || value == "--json=true" {
+		if len(words) == 0 && (value == "--json" || value == "-j" || value == "--json=true") {
 			continue
 		}
-		if _, known := main.LookupCliCommand(value); known {
-			tested[topLevelDispatcher("cmd"+value)] = true
-		}
+		words = append(words, value)
+	}
+	if len(words) == 0 {
 		return
 	}
+	// A tree path names its command through the tree: `sandbox job run`
+	// is sandbox-jobs, not sandbox.
+	if rewritten, err := main.RewriteCliTree(words); err == nil && len(rewritten) > 0 {
+		if _, known := main.LookupCliCommand(rewritten[0]); known {
+			tested[topLevelDispatcher(cliDispatcherName(rewritten[0]))] = true
+			return
+		}
+	}
+	if _, known := main.LookupCliCommand(words[0]); known {
+		tested[topLevelDispatcher("cmd"+words[0])] = true
+	}
+}
+
+// cliDispatcherName is a command's handler name: sandbox-jobs is
+// cmdSandboxJobs.
+func cliDispatcherName(command string) string {
+	name := "cmd"
+	for _, part := range strings.Split(command, "-") {
+		if part != "" {
+			name += strings.ToUpper(part[:1]) + part[1:]
+		}
+	}
+	return name
 }
 
 func TestJSONAuditDispatcherMapping(t *testing.T) {

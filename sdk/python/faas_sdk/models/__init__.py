@@ -83,6 +83,8 @@ from .agent_undo_item_status import AgentUndoItemStatus
 from .agent_undo_plan import AgentUndoPlan
 from .agent_undo_request import AgentUndoRequest
 from .agent_undo_result import AgentUndoResult
+from .ai_deployment_usage import AIDeploymentUsage
+from .ai_deployment_usage_list import AIDeploymentUsageList
 from .alert_anomaly_evaluation import AlertAnomalyEvaluation
 from .alert_anomaly_evaluation_reason import AlertAnomalyEvaluationReason
 from .alert_delivery_anomaly_evidence import AlertDeliveryAnomalyEvidence
@@ -113,6 +115,10 @@ from .alert_rule_response_failure_source import AlertRuleResponseFailureSource
 from .alert_rule_response_metric import AlertRuleResponseMetric
 from .alert_rule_response_state import AlertRuleResponseState
 from .alert_rule_response_window_spec import AlertRuleResponseWindowSpec
+from .analytics_export_event import AnalyticsExportEvent
+from .analytics_export_event_flags import AnalyticsExportEventFlags
+from .analytics_export_event_properties import AnalyticsExportEventProperties
+from .analytics_export_event_source import AnalyticsExportEventSource
 from .api_key_export_response import APIKeyExportResponse
 from .api_key_export_response_scopes_item import APIKeyExportResponseScopesItem
 from .api_key_response import APIKeyResponse
@@ -672,6 +678,11 @@ from .create_org_api_key_request_role import CreateOrgAPIKeyRequestRole
 from .create_org_api_key_request_scopes_item import CreateOrgAPIKeyRequestScopesItem
 from .create_org_object_bucket_body import CreateOrgObjectBucketBody
 from .create_org_request import CreateOrgRequest
+from .create_outbound_ai_evaluation_request import CreateOutboundAIEvaluationRequest
+from .create_outbound_ai_replay_request import CreateOutboundAIReplayRequest
+from .create_outbound_ai_route_request import CreateOutboundAIRouteRequest
+from .create_outbound_ai_route_request_format import CreateOutboundAIRouteRequestFormat
+from .create_outbound_ai_route_request_strategy import CreateOutboundAIRouteRequestStrategy
 from .create_outbound_credential_key_request import CreateOutboundCredentialKeyRequest
 from .create_outbound_integration_request import CreateOutboundIntegrationRequest
 from .create_outbound_integration_request_ai_provider import CreateOutboundIntegrationRequestAiProvider
@@ -1139,6 +1150,8 @@ from .execution_workflow_response import ExecutionWorkflowResponse
 from .execution_workflow_status_counts import ExecutionWorkflowStatusCounts
 from .execution_workflow_usage import ExecutionWorkflowUsage
 from .export_focus_invoices_format import ExportFOCUSInvoicesFormat
+from .export_outbound_ai_tag_usage_format import ExportOutboundAITagUsageFormat
+from .export_outbound_integration_ai_user_usage_format import ExportOutboundIntegrationAIUserUsageFormat
 from .failure_rule import FailureRule
 from .failure_rule_action import FailureRuleAction
 from .failure_rules import FailureRules
@@ -1215,6 +1228,9 @@ from .fire_cron_request_response import FireCronRequestResponse
 from .fire_cron_request_response_status import FireCronRequestResponseStatus
 from .fire_cron_response import FireCronResponse
 from .fire_cron_response_status import FireCronResponseStatus
+from .flag_events_response import FlagEventsResponse
+from .flag_events_response_dropped import FlagEventsResponseDropped
+from .flag_events_response_month import FlagEventsResponseMonth
 from .gdpr_audit_export_response import GdprAuditExportResponse
 from .gdpr_audit_export_response_action import GdprAuditExportResponseAction
 from .gdpr_audit_export_response_data import GdprAuditExportResponseData
@@ -1244,6 +1260,7 @@ from .get_mcp_readiness_pager_duty_acknowledgements_destination import (
 from .get_open_api_spec_json_response_200 import GetOpenAPISpecJSONResponse200
 from .get_org_financial_costs_by import GetOrgFinancialCostsBy
 from .get_org_secret_rotation_report_status import GetOrgSecretRotationReportStatus
+from .get_outbound_ai_price_catalog_provider import GetOutboundAIPriceCatalogProvider
 from .get_runtime_policy_status_edge_rules_scope import GetRuntimePolicyStatusEdgeRulesScope
 from .get_secret_rotation_report_status import GetSecretRotationReportStatus
 from .get_slow_routes_view import GetSlowRoutesView
@@ -1291,6 +1308,10 @@ from .inbound_webhook_endpoint_response_provider import InboundWebhookEndpointRe
 from .inbound_webhook_endpoint_response_signing_secret_masked import InboundWebhookEndpointResponseSigningSecretMasked
 from .inbound_webhook_receipt_response import InboundWebhookReceiptResponse
 from .inbound_webhook_receipt_response_status import InboundWebhookReceiptResponseStatus
+from .ingest_event import IngestEvent
+from .ingest_event_flags import IngestEventFlags
+from .ingest_event_properties import IngestEventProperties
+from .ingest_events_request import IngestEventsRequest
 from .inject_workflow_event_request import InjectWorkflowEventRequest
 from .inject_workflow_event_response import InjectWorkflowEventResponse
 from .inject_workflow_event_response_status import InjectWorkflowEventResponseStatus
@@ -2374,24 +2395,55 @@ from .org_response_status import OrgResponseStatus
 from .org_security_policy import OrgSecurityPolicy
 from .org_with_role import OrgWithRole
 from .org_with_role_role import OrgWithRoleRole
+from .outbound_ai_budget_alert import OutboundAIBudgetAlert
+from .outbound_ai_budget_alert_budget import OutboundAIBudgetAlertBudget
+from .outbound_ai_budget_alert_list import OutboundAIBudgetAlertList
+from .outbound_ai_budget_alert_threshold_percent import OutboundAIBudgetAlertThresholdPercent
 from .outbound_ai_budget_threshold_webhook_payload import OutboundAIBudgetThresholdWebhookPayload
 from .outbound_ai_budget_threshold_webhook_payload_budget import OutboundAIBudgetThresholdWebhookPayloadBudget
 from .outbound_ai_budget_threshold_webhook_payload_threshold_percent import (
     OutboundAIBudgetThresholdWebhookPayloadThresholdPercent,
 )
+from .outbound_ai_content_body import OutboundAIContentBody
+from .outbound_ai_content_body_encoding import OutboundAIContentBodyEncoding
 from .outbound_ai_content_policy import OutboundAIContentPolicy
 from .outbound_ai_content_policy_email import OutboundAIContentPolicyEmail
 from .outbound_ai_content_policy_iban import OutboundAIContentPolicyIban
 from .outbound_ai_content_policy_payment_card import OutboundAIContentPolicyPaymentCard
 from .outbound_ai_content_policy_secret import OutboundAIContentPolicySecret
+from .outbound_ai_evaluation import OutboundAIEvaluation
+from .outbound_ai_evaluation_item import OutboundAIEvaluationItem
+from .outbound_ai_evaluation_item_verdict import OutboundAIEvaluationItemVerdict
+from .outbound_ai_evaluation_list import OutboundAIEvaluationList
+from .outbound_ai_evaluation_state import OutboundAIEvaluationState
+from .outbound_ai_evaluation_target_stats import OutboundAIEvaluationTargetStats
+from .outbound_ai_evaluation_verdict_type_0 import OutboundAIEvaluationVerdictType0
+from .outbound_ai_long_context_tier import OutboundAILongContextTier
 from .outbound_ai_moderation import OutboundAIModeration
 from .outbound_ai_moderation_action import OutboundAIModerationAction
 from .outbound_ai_moderation_categories_item import OutboundAIModerationCategoriesItem
 from .outbound_ai_moderation_kind import OutboundAIModerationKind
 from .outbound_ai_moderation_on_error import OutboundAIModerationOnError
 from .outbound_ai_online_evaluation import OutboundAIOnlineEvaluation
+from .outbound_ai_price_catalog_response import OutboundAIPriceCatalogResponse
+from .outbound_ai_price_entry import OutboundAIPriceEntry
+from .outbound_ai_price_list_response import OutboundAIPriceListResponse
+from .outbound_ai_quality_alert import OutboundAIQualityAlert
+from .outbound_ai_quality_alert_list import OutboundAIQualityAlertList
+from .outbound_ai_quality_alert_metric import OutboundAIQualityAlertMetric
 from .outbound_ai_quality_drift_webhook_payload import OutboundAIQualityDriftWebhookPayload
 from .outbound_ai_quality_drift_webhook_payload_metric import OutboundAIQualityDriftWebhookPayloadMetric
+from .outbound_ai_replay import OutboundAIReplay
+from .outbound_ai_replay_result import OutboundAIReplayResult
+from .outbound_ai_replay_source import OutboundAIReplaySource
+from .outbound_ai_replay_state import OutboundAIReplayState
+from .outbound_ai_replay_target import OutboundAIReplayTarget
+from .outbound_ai_request_content import OutboundAIRequestContent
+from .outbound_ai_request_log_entry import OutboundAIRequestLogEntry
+from .outbound_ai_request_log_entry_feedback import OutboundAIRequestLogEntryFeedback
+from .outbound_ai_request_log_entry_outcome import OutboundAIRequestLogEntryOutcome
+from .outbound_ai_request_log_entry_quality_flags_item import OutboundAIRequestLogEntryQualityFlagsItem
+from .outbound_ai_request_log_list import OutboundAIRequestLogList
 from .outbound_ai_response_policy import OutboundAIResponsePolicy
 from .outbound_ai_response_policy_blocked_terms import OutboundAIResponsePolicyBlockedTerms
 from .outbound_ai_response_policy_email import OutboundAIResponsePolicyEmail
@@ -2399,9 +2451,34 @@ from .outbound_ai_response_policy_iban import OutboundAIResponsePolicyIban
 from .outbound_ai_response_policy_moderation import OutboundAIResponsePolicyModeration
 from .outbound_ai_response_policy_payment_card import OutboundAIResponsePolicyPaymentCard
 from .outbound_ai_response_policy_secret import OutboundAIResponsePolicySecret
+from .outbound_ai_route import OutboundAIRoute
+from .outbound_ai_route_canary import OutboundAIRouteCanary
+from .outbound_ai_route_canary_reason_type_0 import OutboundAIRouteCanaryReasonType0
+from .outbound_ai_route_canary_state import OutboundAIRouteCanaryState
+from .outbound_ai_route_canary_status import OutboundAIRouteCanaryStatus
+from .outbound_ai_route_format import OutboundAIRouteFormat
+from .outbound_ai_route_list import OutboundAIRouteList
+from .outbound_ai_route_stats import OutboundAIRouteStats
+from .outbound_ai_route_stats_strategy import OutboundAIRouteStatsStrategy
+from .outbound_ai_route_strategy import OutboundAIRouteStrategy
+from .outbound_ai_route_target import OutboundAIRouteTarget
+from .outbound_ai_route_target_stats import OutboundAIRouteTargetStats
 from .outbound_ai_semantic_cache import OutboundAISemanticCache
+from .outbound_ai_tag_limit import OutboundAITagLimit
+from .outbound_ai_tag_limits import OutboundAITagLimits
+from .outbound_ai_tag_usage_export_row import OutboundAITagUsageExportRow
+from .outbound_ai_tag_usage_item import OutboundAITagUsageItem
+from .outbound_ai_tag_usage_response import OutboundAITagUsageResponse
+from .outbound_ai_trace import OutboundAITrace
+from .outbound_ai_trace_call import OutboundAITraceCall
+from .outbound_ai_trace_call_outcome import OutboundAITraceCallOutcome
+from .outbound_ai_trace_list import OutboundAITraceList
+from .outbound_ai_trace_response import OutboundAITraceResponse
+from .outbound_ai_usage_item import OutboundAIUsageItem
+from .outbound_ai_usage_response import OutboundAIUsageResponse
 from .outbound_ai_user_usage_export_row import OutboundAIUserUsageExportRow
 from .outbound_ai_user_usage_item import OutboundAIUserUsageItem
+from .outbound_ai_user_usage_response import OutboundAIUserUsageResponse
 from .outbound_app_binding import OutboundAppBinding
 from .outbound_app_binding_list import OutboundAppBindingList
 from .outbound_binding_probe_policy import OutboundBindingProbePolicy
@@ -2707,7 +2784,17 @@ from .put_job_registry_credential_request import PutJobRegistryCredentialRequest
 from .put_managed_postgres_custom_role_request import PutManagedPostgresCustomRoleRequest
 from .put_managed_postgres_custom_role_request_default_for_item import PutManagedPostgresCustomRoleRequestDefaultForItem
 from .put_managed_postgres_custom_role_request_granted_to_item import PutManagedPostgresCustomRoleRequestGrantedToItem
+from .put_outbound_ai_feedback_request import PutOutboundAIFeedbackRequest
+from .put_outbound_ai_feedback_request_rating import PutOutboundAIFeedbackRequestRating
+from .put_outbound_ai_policy_request import PutOutboundAIPolicyRequest
+from .put_outbound_ai_policy_request_ai_provider import PutOutboundAIPolicyRequestAiProvider
+from .put_outbound_ai_prices_request import PutOutboundAIPricesRequest
+from .put_outbound_ai_route_canary_request import PutOutboundAIRouteCanaryRequest
+from .put_outbound_ai_route_targets_request import PutOutboundAIRouteTargetsRequest
+from .put_outbound_ai_route_targets_request_strategy import PutOutboundAIRouteTargetsRequestStrategy
+from .put_outbound_ai_tag_limits_request import PutOutboundAITagLimitsRequest
 from .put_outbound_binding_ai_budget_request import PutOutboundBindingAIBudgetRequest
+from .put_outbound_binding_ai_guardrails_request import PutOutboundBindingAIGuardrailsRequest
 from .put_outbound_binding_daily_request_budget_request import PutOutboundBindingDailyRequestBudgetRequest
 from .put_outbound_credential_request import PutOutboundCredentialRequest
 from .put_outbound_daily_request_budget_request import PutOutboundDailyRequestBudgetRequest
@@ -3847,6 +3934,8 @@ __all__ = (
     "AgentUndoPlan",
     "AgentUndoRequest",
     "AgentUndoResult",
+    "AIDeploymentUsage",
+    "AIDeploymentUsageList",
     "AlertAnomalyEvaluation",
     "AlertAnomalyEvaluationReason",
     "AlertDeliveryAnomalyEvidence",
@@ -3877,6 +3966,10 @@ __all__ = (
     "AlertRuleResponseMetric",
     "AlertRuleResponseState",
     "AlertRuleResponseWindowSpec",
+    "AnalyticsExportEvent",
+    "AnalyticsExportEventFlags",
+    "AnalyticsExportEventProperties",
+    "AnalyticsExportEventSource",
     "APIKeyExportResponse",
     "APIKeyExportResponseScopesItem",
     "APIKeyResponse",
@@ -4426,6 +4519,11 @@ __all__ = (
     "CreateOrgAPIKeyRequestScopesItem",
     "CreateOrgObjectBucketBody",
     "CreateOrgRequest",
+    "CreateOutboundAIEvaluationRequest",
+    "CreateOutboundAIReplayRequest",
+    "CreateOutboundAIRouteRequest",
+    "CreateOutboundAIRouteRequestFormat",
+    "CreateOutboundAIRouteRequestStrategy",
     "CreateOutboundCredentialKeyRequest",
     "CreateOutboundIntegrationRequest",
     "CreateOutboundIntegrationRequestAiProvider",
@@ -4881,6 +4979,8 @@ __all__ = (
     "ExecutionWorkflowStatusCounts",
     "ExecutionWorkflowUsage",
     "ExportFOCUSInvoicesFormat",
+    "ExportOutboundAITagUsageFormat",
+    "ExportOutboundIntegrationAIUserUsageFormat",
     "FailureRule",
     "FailureRuleAction",
     "FailureRules",
@@ -4957,6 +5057,9 @@ __all__ = (
     "FireCronRequestResponseStatus",
     "FireCronResponse",
     "FireCronResponseStatus",
+    "FlagEventsResponse",
+    "FlagEventsResponseDropped",
+    "FlagEventsResponseMonth",
     "GdprAuditExportResponse",
     "GdprAuditExportResponseAction",
     "GdprAuditExportResponseData",
@@ -4984,6 +5087,7 @@ __all__ = (
     "GetOpenAPISpecJSONResponse200",
     "GetOrgFinancialCostsBy",
     "GetOrgSecretRotationReportStatus",
+    "GetOutboundAIPriceCatalogProvider",
     "GetRuntimePolicyStatusEdgeRulesScope",
     "GetSecretRotationReportStatus",
     "GetSlowRoutesView",
@@ -5031,6 +5135,10 @@ __all__ = (
     "InboundWebhookEndpointResponseSigningSecretMasked",
     "InboundWebhookReceiptResponse",
     "InboundWebhookReceiptResponseStatus",
+    "IngestEvent",
+    "IngestEventFlags",
+    "IngestEventProperties",
+    "IngestEventsRequest",
     "InjectWorkflowEventRequest",
     "InjectWorkflowEventResponse",
     "InjectWorkflowEventResponseStatus",
@@ -5986,22 +6094,53 @@ __all__ = (
     "OrgSecurityPolicy",
     "OrgWithRole",
     "OrgWithRoleRole",
+    "OutboundAIBudgetAlert",
+    "OutboundAIBudgetAlertBudget",
+    "OutboundAIBudgetAlertList",
+    "OutboundAIBudgetAlertThresholdPercent",
     "OutboundAIBudgetThresholdWebhookPayload",
     "OutboundAIBudgetThresholdWebhookPayloadBudget",
     "OutboundAIBudgetThresholdWebhookPayloadThresholdPercent",
+    "OutboundAIContentBody",
+    "OutboundAIContentBodyEncoding",
     "OutboundAIContentPolicy",
     "OutboundAIContentPolicyEmail",
     "OutboundAIContentPolicyIban",
     "OutboundAIContentPolicyPaymentCard",
     "OutboundAIContentPolicySecret",
+    "OutboundAIEvaluation",
+    "OutboundAIEvaluationItem",
+    "OutboundAIEvaluationItemVerdict",
+    "OutboundAIEvaluationList",
+    "OutboundAIEvaluationState",
+    "OutboundAIEvaluationTargetStats",
+    "OutboundAIEvaluationVerdictType0",
+    "OutboundAILongContextTier",
     "OutboundAIModeration",
     "OutboundAIModerationAction",
     "OutboundAIModerationCategoriesItem",
     "OutboundAIModerationKind",
     "OutboundAIModerationOnError",
     "OutboundAIOnlineEvaluation",
+    "OutboundAIPriceCatalogResponse",
+    "OutboundAIPriceEntry",
+    "OutboundAIPriceListResponse",
+    "OutboundAIQualityAlert",
+    "OutboundAIQualityAlertList",
+    "OutboundAIQualityAlertMetric",
     "OutboundAIQualityDriftWebhookPayload",
     "OutboundAIQualityDriftWebhookPayloadMetric",
+    "OutboundAIReplay",
+    "OutboundAIReplayResult",
+    "OutboundAIReplaySource",
+    "OutboundAIReplayState",
+    "OutboundAIReplayTarget",
+    "OutboundAIRequestContent",
+    "OutboundAIRequestLogEntry",
+    "OutboundAIRequestLogEntryFeedback",
+    "OutboundAIRequestLogEntryOutcome",
+    "OutboundAIRequestLogEntryQualityFlagsItem",
+    "OutboundAIRequestLogList",
     "OutboundAIResponsePolicy",
     "OutboundAIResponsePolicyBlockedTerms",
     "OutboundAIResponsePolicyEmail",
@@ -6009,9 +6148,34 @@ __all__ = (
     "OutboundAIResponsePolicyModeration",
     "OutboundAIResponsePolicyPaymentCard",
     "OutboundAIResponsePolicySecret",
+    "OutboundAIRoute",
+    "OutboundAIRouteCanary",
+    "OutboundAIRouteCanaryReasonType0",
+    "OutboundAIRouteCanaryState",
+    "OutboundAIRouteCanaryStatus",
+    "OutboundAIRouteFormat",
+    "OutboundAIRouteList",
+    "OutboundAIRouteStats",
+    "OutboundAIRouteStatsStrategy",
+    "OutboundAIRouteStrategy",
+    "OutboundAIRouteTarget",
+    "OutboundAIRouteTargetStats",
     "OutboundAISemanticCache",
+    "OutboundAITagLimit",
+    "OutboundAITagLimits",
+    "OutboundAITagUsageExportRow",
+    "OutboundAITagUsageItem",
+    "OutboundAITagUsageResponse",
+    "OutboundAITrace",
+    "OutboundAITraceCall",
+    "OutboundAITraceCallOutcome",
+    "OutboundAITraceList",
+    "OutboundAITraceResponse",
+    "OutboundAIUsageItem",
+    "OutboundAIUsageResponse",
     "OutboundAIUserUsageExportRow",
     "OutboundAIUserUsageItem",
+    "OutboundAIUserUsageResponse",
     "OutboundAppBinding",
     "OutboundAppBindingList",
     "OutboundBindingProbePolicy",
@@ -6303,7 +6467,17 @@ __all__ = (
     "PutManagedPostgresCustomRoleRequest",
     "PutManagedPostgresCustomRoleRequestDefaultForItem",
     "PutManagedPostgresCustomRoleRequestGrantedToItem",
+    "PutOutboundAIFeedbackRequest",
+    "PutOutboundAIFeedbackRequestRating",
+    "PutOutboundAIPolicyRequest",
+    "PutOutboundAIPolicyRequestAiProvider",
+    "PutOutboundAIPricesRequest",
+    "PutOutboundAIRouteCanaryRequest",
+    "PutOutboundAIRouteTargetsRequest",
+    "PutOutboundAIRouteTargetsRequestStrategy",
+    "PutOutboundAITagLimitsRequest",
     "PutOutboundBindingAIBudgetRequest",
+    "PutOutboundBindingAIGuardrailsRequest",
     "PutOutboundBindingDailyRequestBudgetRequest",
     "PutOutboundCredentialRequest",
     "PutOutboundDailyRequestBudgetRequest",
