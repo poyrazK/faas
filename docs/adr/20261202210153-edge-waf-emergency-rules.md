@@ -497,3 +497,55 @@ Consequences:
   `gateway_waf_emergency_spare_checks_total` shows which app spent it.
 - Keying IPv6 by /32 at all times was rejected. Every customer of one
   ISP's /32 would share one network's fifth even with no flood.
+
+## Amendment 9 (2026-12-08): score the body the app parses
+
+A review against an Express app on prod (hpk account, all five rules in
+observe) found four ways a body exploit passed every rule while the app
+still parsed it:
+
+- Express (body-parser) inflates `Content-Encoding: gzip`, `deflate` and
+  `br`, but the gateway left a compressed body to the sampled check, so no
+  in-path rule saw it.
+- A UTF-8 byte order mark before a JSON body made Coraza's JSON parser drop
+  every value; body-parser strips it.
+- body-parser decodes a JSON body declared `charset=utf-16` (or any `utf-*`
+  charset, little-endian when no BOM says otherwise). The rules saw the
+  UTF-16 bytes, where `${jndi:` is spread out by zero bytes.
+- GM-0001 and GM-0003 did not read argument names, so a lookup in a JSON
+  key passed, and GM-0001 did not read multipart file names. Loggers record
+  both.
+
+1. Before the in-path check (`kind=waf` rules and emergency rules alike),
+   the gateway decodes the body it read as the app's framework would:
+   - it undoes up to `EdgeWAFInlineBodyMaxCodings` (2) content codings from
+     gzip, x-gzip, deflate (zlib or raw) and br, last applied first. A body
+     with any other coding (zstd, compress) or more codings is left to the
+     sampled check as before.
+   - it decodes a declared non-ASCII charset into UTF-8: UTF-16 and UTF-32
+     (endianness from the suffix, the BOM, or else from where the zero bytes
+     fall), UTF-7, and any other IANA charset such as EBCDIC. ASCII-
+     compatible charsets (UTF-8, Latin-1, Windows-1252) pass unchanged; an
+     unknown name is scored as sent.
+   - it drops a UTF-8 BOM.
+   - the result is cut at the same bound as the read (2 KiB for `kind=waf`,
+     `EdgeWAFEmergencyMaxBodyBytes` for emergency rules) and marked
+     truncated when cut, so a decompression bomb costs at most the bound.
+     A body that does not decode (corrupt gzip) is scored as sent; a
+     compressed prefix that stops mid-stream is scored for what it yields.
+   The app still receives the bytes the client sent.
+2. GM-0001 now also targets `ARGS_NAMES|FILES`, and GM-0003
+   `ARGS_NAMES`. Operators pick this up with `gregalectl waf-emergency add
+   --from-library --replace` once the release is out.
+
+`TestDecodeWAFBody`, `TestApplyWAFEmergencyDecodesBody` and the new
+`TestEmergencyLibrary` cases (JSON key, nested key, multipart file name,
+Text4Shell key) cover the four. The false-positive corpus is unchanged
+(0 of 37,188 benign requests); GM-0001 still catches 74 of 75 CRS
+Log4Shell attacks.
+
+Consequences: the gateway spends inflation time before the check, bounded
+by the read bound: it never produces more than the bound.
+The sampled off-path check is unchanged. A body in an encoding the app
+decodes but the gateway does not (zstd, where an app inflates it itself,
+or a framework-specific charset) still passes in-path.

@@ -7,10 +7,14 @@ func TestEdgeWAFInlineBodyInspectable(t *testing.T) {
 		"":           true,
 		"identity":   true,
 		" Identity ": true,
-		"gzip":       false,
-		"br":         false,
-		"deflate":    false,
-		"gzip, br":   false,
+		"gzip":       true,
+		"br":         true,
+		"deflate":    true,
+		"gzip, br":   true,
+		"zstd":       false,
+		"compress":   false,
+		"gzip, zstd": false,
+		"br, br, br": false,
 	} {
 		if got := EdgeWAFInlineBodyInspectable(enc); got != want {
 			t.Errorf("EdgeWAFInlineBodyInspectable(%q) = %v, want %v", enc, got, want)

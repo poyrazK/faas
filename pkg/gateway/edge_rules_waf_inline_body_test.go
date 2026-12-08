@@ -5,7 +5,7 @@ package gateway
 // api.EdgeWAFMaxInlineBodyBytes of the body in-path, read once and put back,
 // so the app receives the body unchanged. The body is read only when upload
 // admission would read it to the end anyway, under admission's deadlines;
-// compressed bodies are left to the sampled check.
+// bodies in a coding the WAF cannot undo are left to the sampled check.
 
 import (
 	"bytes"
@@ -65,7 +65,9 @@ func TestApplyEdgeRuleWAFInlineBody(t *testing.T) {
 		// gate may too.
 		{name: "chunked octet-stream is scored", body: "x=1", chunked: true, header: map[string]string{"Content-Type": "application/octet-stream"}, wantPrefix: "x=1"},
 		{name: "gRPC to an HTTP app is scored", body: "\x00\x00\x00\x00\x02hi", header: map[string]string{"Content-Type": "application/grpc"}, wantPrefix: "\x00\x00\x00\x00\x02hi"},
-		{name: "compressed body is not scored", body: "\x1f\x8b\x08rest", header: map[string]string{"Content-Encoding": "gzip"}},
+		{name: "gzip body is scored inflated", body: string(gzipBytes(t, `{"q":"1' OR 1=1--"}`)), header: map[string]string{"Content-Encoding": "gzip"},
+			wantPrefix: `{"q":"1' OR 1=1--"}`},
+		{name: "zstd body is not scored", body: "\x28\xb5\x2f\xfdrest", header: map[string]string{"Content-Encoding": "zstd"}},
 		{name: "native gRPC is not read", body: "\x00\x00\x00\x00\x02hi", chunked: true, header: map[string]string{"Content-Type": "application/grpc+proto"},
 			app: App{AppProtocol: api.AppProtocolGRPC}},
 		{name: "baseline set gets no body", body: `{"q":"1' OR 1=1--"}`,

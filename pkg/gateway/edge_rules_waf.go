@@ -222,7 +222,7 @@ func (h *Handler) applyEdgeRuleWAFRule(w http.ResponseWriter, r *http.Request, a
 	sample.GraphQL = wafGraphQLRequest(r, rule) && h.edgeFeatureReleased(platformflags.EdgeWAFGraphQLValues, app)
 	if (rule.Mode == api.EdgeWAFModeWarn || rule.Mode == api.EdgeWAFModeBlock) && h.edgeFeatureReleased(platformflags.EdgeWAFBlocking, app) {
 		if sample.Strict && h.wafInline != nil && h.edgeFeatureReleased(platformflags.EdgeWAFInlineBody, app) {
-			sample.Body, sample.BodyTruncated = body.read(w, r, app, api.EdgeWAFMaxInlineBodyBytes)
+			sample.Body, sample.BodyTruncated = body.inspect(w, r, app, api.EdgeWAFMaxInlineBodyBytes)
 		}
 		res := h.checkEdgeRuleWAFInline(rule, sample)
 		outcome := res.Outcome
@@ -338,6 +338,17 @@ func (b *wafInlineBody) read(w http.ResponseWriter, r *http.Request, app App, li
 		return b.buf[:n], r.ContentLength > int64(limit)
 	}
 	return b.buf[:n], len(b.buf) > limit
+}
+
+// inspect is read, decoded into what the app's framework parses: inflated,
+// in UTF-8 and without a byte order mark (decodeWAFBody). The app still
+// receives the body as sent.
+func (b *wafInlineBody) inspect(w http.ResponseWriter, r *http.Request, app App, limit int) ([]byte, bool) {
+	raw, truncated := b.read(w, r, app, limit)
+	if raw == nil {
+		return nil, truncated
+	}
+	return decodeWAFBody(raw, truncated, r.Header.Get("Content-Encoding"), r.Header.Get("Content-Type"), limit)
 }
 
 // fill reads the body until buf holds want bytes or the body ends, and puts
