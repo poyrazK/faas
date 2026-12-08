@@ -5043,6 +5043,9 @@ acceptance, continuing can observe and verify the release without `apply`.
 If a restart leaves `configuration_pending` for `manifest_settings`, follow
 the returned recovery with `apply: true`. This resumes the saved settings on
 the accepted deployment before checking its response.
+If `configuration_pending` identifies `crons`, continue with the same ID and
+path while cron activation finishes. A `configuration_failed` result includes
+the cron activation reason and a link to inspect the exact deployment.
 If the result is `configuration_pending` for `postgres_changes`, continue with
 the same ID until `install_command` appears. Run that command from the source
 directory on the machine with the Postgres owner connection, then continue the

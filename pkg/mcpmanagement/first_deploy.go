@@ -19,19 +19,20 @@ type firstDeployArgs struct {
 }
 
 type firstDeployResult struct {
-	RunID                string                     `json:"run_id"`
-	AccountID            string                     `json:"account_id"`
-	App                  string                     `json:"app"`
-	Environment          string                     `json:"environment"`
-	Status               string                     `json:"status"`
-	ConfigurationPending string                     `json:"configuration_pending,omitempty"`
-	InstallCommand       string                     `json:"install_command,omitempty"`
-	Deployment           *deploymentView            `json:"deployment,omitempty"`
-	PreviewURL           string                     `json:"preview_url,omitempty"`
-	Verification         *applicationResponseResult `json:"verification,omitempty"`
-	Verified             bool                       `json:"verified"`
-	PublicAccessVerified bool                       `json:"public_access_verified"`
-	Recovery             *Recovery                  `json:"recovery,omitempty"`
+	RunID                string                              `json:"run_id"`
+	AccountID            string                              `json:"account_id"`
+	App                  string                              `json:"app"`
+	Environment          string                              `json:"environment"`
+	Status               string                              `json:"status"`
+	ConfigurationPending string                              `json:"configuration_pending,omitempty"`
+	CronActivation       *api.DeploymentCronActivationStatus `json:"cron_activation,omitempty"`
+	InstallCommand       string                              `json:"install_command,omitempty"`
+	Deployment           *deploymentView                     `json:"deployment,omitempty"`
+	PreviewURL           string                              `json:"preview_url,omitempty"`
+	Verification         *applicationResponseResult          `json:"verification,omitempty"`
+	Verified             bool                                `json:"verified"`
+	PublicAccessVerified bool                                `json:"public_access_verified"`
+	Recovery             *Recovery                           `json:"recovery,omitempty"`
 }
 
 // Accepted first deployments can wait for build capacity for six hours, then
@@ -105,6 +106,21 @@ func (m *management) continueFirstDeploy(ctx context.Context, args firstDeployAr
 		out.Status = "deployment_failed"
 		next := m.recoveryTool(Recovery{Action: "inspect"}, "gregale_get_deployment", map[string]any{"app": out.App, "deployment_id": d.ID})
 		out.Recovery = &next
+		return out, nil
+	}
+
+	if cron := d.Configuration.IncompleteCronActivation(); cron != nil {
+		out.CronActivation = cron
+		if cron.Status == "pending" {
+			out.Status, out.ConfigurationPending = "configuration_pending", "crons"
+			next := m.recoveryTool(Recovery{Action: "retry_read", ReuseInputs: args.Path != "/"},
+				continueFirstDeployTool, map[string]any{"plan_id": args.PlanID, "apply": false})
+			out.Recovery = &next
+		} else {
+			out.Status = "configuration_failed"
+			next := m.recoveryTool(Recovery{Action: "inspect"}, "gregale_get_deployment", map[string]any{"app": out.App, "deployment_id": d.ID})
+			out.Recovery = &next
+		}
 		return out, nil
 	}
 

@@ -22,6 +22,20 @@ type DeploymentCronActivationStatus struct {
 	Hint      string `json:"hint,omitempty"`
 }
 
+// IncompleteCronActivation returns deferred cron work that is still pending
+// or ended without applying, independently of any Postgres Changes status.
+func (c *DeploymentConfigurationStatus) IncompleteCronActivation() *DeploymentCronActivationStatus {
+	if c == nil || c.Complete {
+		return nil
+	}
+	switch c.Crons.Status {
+	case "", "activated", "not_managed":
+		return nil
+	default:
+		return &c.Crons
+	}
+}
+
 // NewDeploymentConfigurationStatus keeps API and CLI diagnostics consistent.
 func NewDeploymentConfigurationStatus(status, reason string) DeploymentConfigurationStatus {
 	c := DeploymentCronActivationStatus{Reason: reason}

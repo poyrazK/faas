@@ -127,7 +127,7 @@ report_configuration() {
 
 wait_staged_response() {
 	local record_url="$1" id="$2" commit="$3" predecessor="$4" release_url="$5" app_id="$7"
-	local timeout="${INPUT_WAIT_TIMEOUT:-1200}" started now renewed="$6" candidate status http_status="" outcome=timeout traffic=""
+	local timeout="${INPUT_WAIT_TIMEOUT:-1200}" started now renewed="$6" candidate status http_status="" outcome=timeout traffic="" rollout=""
 	started="$(date +%s)"
 	while true; do
 		now="$(date +%s)"
@@ -146,6 +146,7 @@ wait_staged_response() {
 					if [ "$status" = live ]; then
 						outcome=unverified
 						traffic="$(jq -r '.traffic_percent | select(type == "number" and . >= 0 and . <= 100 and floor == .)' <<< "$candidate")"
+						rollout="$(jq -r '.rollout_state | select(. == "aborted")' <<< "$candidate")"
 						if [[ "$http_status" == 2?? ]] && [ -n "$traffic" ] && jq -e '.hosting_receipt.smoke.status == "verified"' <<< "$candidate" >/dev/null; then
 							outcome=verified
 						fi
@@ -157,7 +158,7 @@ wait_staged_response() {
 		fi
 		sleep "${GREGALE_STAGE_POLL_SECONDS:-3}"
 	done
-	finish_staged_response "$outcome" "$http_status" "$id" "$commit" "$predecessor" "$release_url" "$record_url/logs" "$traffic"
+	finish_staged_response "$outcome" "$http_status" "$id" "$commit" "$predecessor" "$release_url" "$record_url/logs" "$traffic" "$rollout"
 }
 
 staged_http_status() {
@@ -171,7 +172,7 @@ staged_http_status() {
 }
 
 finish_staged_response() {
-	local status="$1" http_status="$2" id="$3" commit="$4" predecessor="$5" release_url="$6" logs_url="$7" traffic="$8"
+	local status="$1" http_status="$2" id="$3" commit="$4" predecessor="$5" release_url="$6" logs_url="$7" traffic="$8" rollout="$9"
 	local title="Gregale staged release $status" conclusion=failure
 	[ -z "$http_status" ] || title="$title (HTTP $http_status)"
 	local next="Open the release for staging evidence and logs."
@@ -187,7 +188,9 @@ finish_staged_response() {
 		if [ -n "${INPUT_STAGE_BROWSER_CHECK_SPEC:-}" ]; then
 			next="The required production browser check must pass before promotion. $next"
 		fi
-		if [ "$traffic" -gt 0 ]; then
+		if [ "$rollout" = aborted ]; then
+			next="The candidate passed its staged HTTP check. Its production rollout was aborted. Open the release for rollout details."
+		elif [ "$traffic" -gt 0 ]; then
 			next="The candidate was verified at 0% and is now receiving $traffic% of production traffic. Open the release for the current rollout."
 		fi
 	fi
@@ -202,7 +205,7 @@ finish_staged_response() {
 			printf '### %s\n\n' "$title"
 			# shellcheck disable=SC2016 # Markdown inline code.
 			printf -- '- Production commit `%s`\n- Candidate [`%s`](%s) ([logs](%s))\n- Previous production release `%s`\n' "$commit" "$id" "$release_url" "$logs_url" "$predecessor"
-			if [ "$status" = verified ] && [ "$traffic" -gt 0 ]; then
+			if [ "$status" = verified ] && { [ "$rollout" = aborted ] || [ "$traffic" -gt 0 ]; }; then
 				printf '\n%s\n' "$next"
 			elif [ "$status" = verified ]; then
 				local verified_summary="Verified at 0% traffic."

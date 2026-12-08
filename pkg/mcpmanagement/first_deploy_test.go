@@ -235,7 +235,29 @@ func TestFirstDeployMCPResumesPrivateFastAPIAfterRestart(t *testing.T) {
 		t.Fatal("the incorrect settings acknowledgement was accepted")
 	}
 
-	configuration := api.NewDeploymentConfigurationStatus("", "")
+	for _, tc := range []struct {
+		activation, reason, status, recoveryTool string
+	}{
+		{"prepared", "awaiting_activation", "configuration_pending", continueFirstDeployTool},
+		{"conflict", "cron_changed", "configuration_failed", "gregale_get_deployment"},
+		{"discarded", "intent_superseded", "configuration_failed", "gregale_get_deployment"},
+	} {
+		configuration := api.NewDeploymentConfigurationStatus(tc.activation, tc.reason)
+		response.deployment.Configuration = &configuration
+		result := callTool(t, t.Context(), third, continueFirstDeployTool, applySettings, false)
+		var cron api.DeploymentCronActivationStatus
+		if string(result["status"]) != `"`+tc.status+`"` || string(result["verified"]) != "false" ||
+			json.Unmarshal(result["cron_activation"], &cron) != nil || cron != configuration.Crons ||
+			json.Unmarshal(result["recovery"], &recovery) != nil || recovery.Tool != tc.recoveryTool ||
+			settingsRestores.Load() != 1 || response.checks != 0 {
+			t.Fatalf("cron activation %s did not gate verification: %v", tc.activation, result)
+		}
+		if tc.activation == "prepared" && (string(result["configuration_pending"]) != `"crons"` ||
+			!recovery.ReuseInputs || recovery.Arguments["apply"] != false) {
+			t.Fatalf("cron activation poll did not preserve the selected path: %v", result)
+		}
+	}
+	configuration := api.NewDeploymentConfigurationStatus("activated", "")
 	response.deployment.Configuration = &configuration
 	configuration.PostgresChanges = api.DeploymentPostgresChangesPending
 	configured := callTool(t, t.Context(), third, continueFirstDeployTool, applySettings, false)

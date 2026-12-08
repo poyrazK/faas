@@ -37,17 +37,18 @@ type firstDeployRun struct {
 
 type firstDeployResult struct {
 	firstDeployRun
-	Environment          string                             `json:"environment"`
-	TrafficEffect        string                             `json:"traffic_effect"`
-	Status               string                             `json:"status"`
-	ConfigurationPending string                             `json:"configuration_pending,omitempty"`
-	DeploymentStatus     string                             `json:"deployment_status,omitempty"`
-	PreviewURL           string                             `json:"preview_url,omitempty"`
-	Verification         *api.DeploymentResponseCheckResult `json:"verification,omitempty"`
-	VerificationPath     string                             `json:"verification_path,omitempty"`
-	Verified             bool                               `json:"verified"`
-	PublicAccessVerified bool                               `json:"public_access_verified"`
-	NextCommand          string                             `json:"next_command,omitempty"`
+	Environment          string                              `json:"environment"`
+	TrafficEffect        string                              `json:"traffic_effect"`
+	Status               string                              `json:"status"`
+	ConfigurationPending string                              `json:"configuration_pending,omitempty"`
+	CronActivation       *api.DeploymentCronActivationStatus `json:"cron_activation,omitempty"`
+	DeploymentStatus     string                              `json:"deployment_status,omitempty"`
+	PreviewURL           string                              `json:"preview_url,omitempty"`
+	Verification         *api.DeploymentResponseCheckResult  `json:"verification,omitempty"`
+	VerificationPath     string                              `json:"verification_path,omitempty"`
+	Verified             bool                                `json:"verified"`
+	PublicAccessVerified bool                                `json:"public_access_verified"`
+	NextCommand          string                              `json:"next_command,omitempty"`
 }
 
 func cmdFirstDeploy(args []string, name, id string, apply bool, checkPath string) int {
@@ -113,6 +114,17 @@ func cmdFirstDeploy(args []string, name, id string, apply bool, checkPath string
 		if err == nil {
 			if receipt.AttemptID != run.ID || receipt.AppID != run.AppID || !api.ValidDeploymentResponseCheckID(receipt.DeploymentID) || receipt.AcceptedAt.IsZero() {
 				return printErr("Could not recover first deploy acceptance", errors.New("submission receipt does not match this run"))
+			}
+			deployment, err := client.GetDeployment(ctx, receipt.DeploymentID)
+			if err != nil {
+				return printErr("Could not read accepted deployment", err)
+			}
+			if !run.matchesDeployment(deployment, receipt.DeploymentID) {
+				return printErr("Could not recover first deploy acceptance", errors.New("deployment identity does not match the first deploy run"))
+			}
+			if cron := deployment.Configuration.IncompleteCronActivation(); deployment.Status == statusLive && cron != nil {
+				run.DeploymentID = receipt.DeploymentID
+				return run.reportCronActivation(deployment, cron, checkPath)
 			}
 			if err := run.resumeSettings(ctx, client, receipt); err != nil {
 				return printErr("Saved first deploy settings remain pending", err)
@@ -295,15 +307,8 @@ func cmdResumeFirstDeploySettings(ctx context.Context, app, attemptID, deploymen
 		return printErr("First deployment is no longer ready for settings recovery", errors.New("use the live deployment from the original first-deploy attempt"))
 	}
 	run := firstDeployRun{ID: attemptID, App: app, AppID: receipt.AppID}
-	found := false
-	if err := run.withDeploySession(client, receipt.DeploymentID, func(s *savedDeploySession) error {
-		found = true
-		return s.applyFirstDeploySettings(ctx, client, receipt)
-	}); err != nil {
+	if err := run.resumeSettings(ctx, client, receipt); err != nil {
 		return printErr("Saved first deploy settings remain pending", err)
-	}
-	if !found {
-		return printErr("Saved first deploy settings remain pending", errors.New("the first deploy settings checkpoint is unavailable"))
 	}
 	return jsonOut(writeJSON(receipt))
 }
@@ -324,48 +329,50 @@ func (s *savedDeploySession) applyFirstDeploySettings(ctx context.Context, c *Cl
 }
 
 func (r firstDeployRun) withDeploySession(c *Client, deploymentID string, use func(*savedDeploySession) error) error {
+	if r.DeploySessionID != "" && !validDeploySessionID(r.DeploySessionID) {
+		return errors.New("saved first deploy has an invalid deploy session ID")
+	}
 	dir, err := deploySessionDir(c)
 	if err != nil {
 		return err
 	}
-	sessionID := r.DeploySessionID
-	if sessionID == "" {
-		// Earlier runs already saved the native attempt in the deploy session.
-		files, err := os.ReadDir(dir)
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
+	selected, err := r.findDeploySession(dir, deploymentID)
+	if err != nil {
+		return err
+	}
+	// A CLI run is authenticated by its saved account and API endpoint.
+	// After credential renewal, its original journal may be in another
+	// connection directory. Hosted recovery stays within its connection.
+	if (selected == nil || selected.record.DeploymentID == "") && r.AccountID != "" && r.API == c.BaseURL() {
+		dirs, err := os.ReadDir(filepath.Dir(dir))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		var selected time.Time
-		for _, file := range files {
-			if !strings.HasSuffix(file.Name(), ".json") {
+		for _, entry := range dirs {
+			if !entry.IsDir() || len(entry.Name()) != sha256.Size*2 || entry.Name() == filepath.Base(dir) {
 				continue
 			}
-			s, err := loadSavedDeploySession(c, filepath.Join(dir, file.Name()))
-			if err == nil && r.matchesSession(s.record, deploymentID) &&
-				(s.record.DeploymentID != "" || sessionID == "" || s.record.CreatedAt.After(selected)) {
-				sessionID, selected = s.record.ID, s.record.CreatedAt
-				if s.record.DeploymentID != "" {
-					break
-				}
+			if _, err := hex.DecodeString(entry.Name()); err != nil {
+				continue
+			}
+			candidate, err := r.findDeploySession(filepath.Join(filepath.Dir(dir), entry.Name()), deploymentID)
+			if err != nil {
+				return err
+			}
+			if candidate != nil && preferFirstDeploySession(candidate, selected) {
+				selected = candidate
 			}
 		}
-		if sessionID == "" {
-			return nil
-		}
 	}
-	if !validDeploySessionID(sessionID) {
-		return errors.New("saved first deploy has an invalid deploy session ID")
+	if selected == nil {
+		return errors.New("the settings checkpoint for this first deploy is unavailable")
 	}
-	path := filepath.Join(dir, sessionID+".json")
-	lock, err := lockDeploySession(path)
+	lock, err := lockDeploySession(selected.path)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = lock.Close() }()
-	s, err := loadSavedDeploySession(c, path)
+	s, err := loadDeploySessionForConnection(selected.record.Connection, selected.path)
 	if err != nil {
 		return err
 	}
@@ -373,6 +380,57 @@ func (r firstDeployRun) withDeploySession(c *Client, deploymentID string, use fu
 		return errors.New("saved settings belong to a different deployment attempt")
 	}
 	return use(s)
+}
+
+func (r firstDeployRun) findDeploySession(dir, deploymentID string) (*savedDeploySession, error) {
+	if r.DeploySessionID != "" {
+		path := filepath.Join(dir, r.DeploySessionID+".json")
+		s, err := loadDeploySessionForConnection(filepath.Base(dir), path)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !r.matchesSession(s.record, deploymentID) {
+			return nil, errors.New("saved settings belong to a different deployment attempt")
+		}
+		return s, nil
+	}
+	// Earlier runs did not link the deploy-session ID in the first-deploy
+	// record. Find the journal by its native attempt and exact identities.
+	files, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var selected *savedDeploySession
+	for _, file := range files {
+		if !strings.HasSuffix(file.Name(), ".json") || !file.Type().IsRegular() {
+			continue
+		}
+		s, err := loadDeploySessionForConnection(filepath.Base(dir), filepath.Join(dir, file.Name()))
+		if err == nil && r.matchesSession(s.record, deploymentID) && preferFirstDeploySession(s, selected) {
+			selected = s
+		}
+	}
+	return selected, nil
+}
+
+func preferFirstDeploySession(candidate, selected *savedDeploySession) bool {
+	if selected == nil {
+		return true
+	}
+	if (candidate.record.DeploymentID != "") != (selected.record.DeploymentID != "") {
+		return candidate.record.DeploymentID != ""
+	}
+	return candidate.record.CreatedAt.After(selected.record.CreatedAt)
+}
+
+func (r firstDeployRun) matchesDeployment(d api.DeploymentResponse, deploymentID string) bool {
+	return sameUUID(d.ID, deploymentID) && d.AppID == r.AppID && scopeOrDefault(d.Scope) == api.DefaultEnvScope
 }
 
 func (r firstDeployRun) matchesSession(record deploySessionRecord, deploymentID string) bool {
@@ -397,7 +455,7 @@ func (r firstDeployRun) result(status string) firstDeployResult {
 	switch status {
 	case "review_required", "pending", "response_failed", "configuration_pending":
 		out.NextCommand = firstDeployResumeCommand(r.ID, "", status == "review_required")
-	case "deployment_failed":
+	case "deployment_failed", "configuration_failed":
 		out.NextCommand = recoveryCLI() + " release get " + recoveryArgument(r.DeploymentID) + " --app " + recoveryArgument(r.App)
 	}
 	return out
@@ -408,7 +466,7 @@ func (r firstDeployRun) observe(ctx context.Context, client *Client, checkPath s
 	if err != nil {
 		return printErr("Could not read accepted deployment", err)
 	}
-	if !sameUUID(r.DeploymentID, dep.ID) || dep.AppID != r.AppID || scopeOrDefault(dep.Scope) != api.DefaultEnvScope {
+	if !r.matchesDeployment(dep, r.DeploymentID) {
 		return printErr("Could not read accepted deployment", errors.New("deployment identity does not match the first deploy run"))
 	}
 	out := r.result("pending")
@@ -426,6 +484,9 @@ func (r firstDeployRun) observe(ctx context.Context, client *Client, checkPath s
 			return code
 		}
 		return 1
+	}
+	if cron := dep.Configuration.IncompleteCronActivation(); cron != nil {
+		return r.reportCronActivation(dep, cron, checkPath)
 	}
 	var postgresChangesPending bool
 	if err := r.withDeploySession(client, dep.ID, func(session *savedDeploySession) error {
@@ -470,5 +531,19 @@ func (r firstDeployRun) observe(ctx context.Context, client *Client, checkPath s
 		}
 		return 1
 	}
+	return jsonOut(writeJSON(out))
+}
+
+func (r firstDeployRun) reportCronActivation(dep api.DeploymentResponse, cron *api.DeploymentCronActivationStatus, checkPath string) int {
+	out := r.result("configuration_failed")
+	out.DeploymentStatus, out.CronActivation = dep.Status, cron
+	if cron.Status != "pending" {
+		if code := jsonOut(writeJSON(out)); code != 0 {
+			return code
+		}
+		return 1
+	}
+	out.Status, out.ConfigurationPending = "configuration_pending", "crons"
+	out.NextCommand = firstDeployResumeCommand(r.ID, checkPath, false)
 	return jsonOut(writeJSON(out))
 }

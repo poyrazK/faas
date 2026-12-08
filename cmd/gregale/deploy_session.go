@@ -229,6 +229,10 @@ func writePrivateDeployState(path string, record any) error {
 }
 
 func loadSavedDeploySession(c *Client, path string) (*savedDeploySession, error) {
+	return loadDeploySessionForConnection(deployConnection(c), path)
+}
+
+func loadDeploySessionForConnection(connection, path string) (*savedDeploySession, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -242,7 +246,7 @@ func loadSavedDeploySession(c *Client, path string) (*savedDeploySession, error)
 	if r.Project != nil {
 		slugValid = api.ValidProjectSlug(r.AppSlug)
 	}
-	if r.Version != deploySessionVersion || !validDeploySessionID(r.ID) || filepath.Base(path) != r.ID+".json" || r.Connection != deployConnection(c) || !slugValid || r.CreatedAt.IsZero() {
+	if r.Version != deploySessionVersion || !validDeploySessionID(r.ID) || filepath.Base(path) != r.ID+".json" || r.Connection != connection || !slugValid || r.CreatedAt.IsZero() {
 		return nil, errors.New("deploy session has an unsupported format or a different connection")
 	}
 	if r.AttemptID != "" && !api.ValidDeploymentAttemptID(r.AttemptID) {

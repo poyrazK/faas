@@ -401,12 +401,12 @@ func toolSuccessSchema(name string, detailed bool) map[string]any {
 		required = []string{"run_id", "account_id", "app", "environment", "status", "verified", "public_access_verified"}
 		add("string", "run_id", "account_id", "app", "environment", "preview_url")
 		add("boolean", "verified", "public_access_verified")
-		add("object", "deployment", "verification")
+		add("object", "deployment", "verification", "cron_activation")
 		if detailed {
-			props["configuration_pending"] = map[string]any{"type": "string", "enum": []string{"postgres_changes", "manifest_settings"}}
+			props["configuration_pending"] = map[string]any{"type": "string", "enum": []string{"postgres_changes", "manifest_settings", "crons"}}
 			add("string", "install_command")
 		}
-		props["status"] = map[string]any{"type": "string", "enum": []string{"review_required", "applying", "pending", "configuration_pending", "deployment_failed", "response_failed", "verified"}}
+		props["status"] = map[string]any{"type": "string", "enum": []string{"review_required", "applying", "pending", "configuration_pending", "configuration_failed", "deployment_failed", "response_failed", "verified"}}
 		props["recovery"] = map[string]any{"$ref": "#/$defs/recovery"}
 	case name == "gregale_get_plan" || name == "gregale_verify_plan":
 		required = []string{"schema_version", "plan_id", "action", "status", "expires_at", "recovery"}

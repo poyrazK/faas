@@ -31,7 +31,11 @@ func TestFirstDeployCLIRecoversExactPrivateFastAPIRelease(t *testing.T) {
 	deployReliabilityCLI(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/v1/account":
-			_ = json.NewEncoder(w).Encode(api.AccountResponse{ID: "account-1", Plan: "hobby"})
+			accountID := "account-1"
+			if r.Header.Get("Authorization") == "Bearer fp_live_other_account" {
+				accountID = "account-2"
+			}
+			_ = json.NewEncoder(w).Encode(api.AccountResponse{ID: accountID, Plan: "hobby"})
 		case r.URL.Path == "/v1/apps/demo" && !created:
 			http.NotFound(w, r)
 		case r.URL.Path == "/v1/apps" && r.Method == http.MethodPost:
@@ -127,8 +131,8 @@ postgres_changes:
 		osStderr.(*bytes.Buffer).Reset()
 		code := cmdStart(args)
 		var out firstDeployResult
-		if code == 0 {
-			if err := json.Unmarshal(osStdout.(*bytes.Buffer).Bytes(), &out); err != nil {
+		if output := osStdout.(*bytes.Buffer); code == 0 || output.Len() != 0 {
+			if err := json.Unmarshal(output.Bytes(), &out); err != nil {
 				t.Fatalf("invalid receipt: %v (%s)", err, osStdout)
 			}
 		}
@@ -196,11 +200,44 @@ postgres_changes:
 	if err := os.RemoveAll(source); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("FAAS_TOKEN", "fp_live_other_account")
+	if code, _ := invoke("--resume", reviewed.ID, "--check-path", path); code == 0 || attempts != 0 || f.patches != 0 {
+		t.Fatal("a different account recovered the accepted release")
+	}
+	t.Setenv("FAAS_TOKEN", "fp_live_fixture_rotated")
+	f.dep.Status, f.dep.TrafficPercent = "live", 100
+	cronPending := api.NewDeploymentConfigurationStatus("prepared", "awaiting_activation")
+	f.dep.Configuration = &cronPending
+	code, deferred := invoke("--resume", reviewed.ID, "--check-path", path)
+	if code != 0 || deferred.Status != "configuration_pending" || deferred.ConfigurationPending != "crons" ||
+		deferred.CronActivation == nil || *deferred.CronActivation != cronPending.Crons ||
+		deferred.DeploymentID != deploymentID || !strings.Contains(deferred.NextCommand, path) ||
+		checks != 0 || f.patches != 0 {
+		t.Fatalf("cron activation after recovering acceptance: (%d) %+v", code, deferred)
+	}
+	f.dep.Status, f.dep.Configuration = "pending", nil
 	code, pending := invoke("--resume", reviewed.ID, "--check-path", path)
 	if code != 0 || pending.Status != "pending" || pending.DeploymentID != deploymentID || checks != 0 {
 		t.Fatalf("resume: (%d) %+v %s", code, pending, osStderr)
 	}
 	f.dep.Status, f.dep.TrafficPercent = "live", 100
+	for _, tc := range []struct {
+		status, reason string
+	}{
+		{"conflict", "cron_changed"},
+		{"discarded", "intent_superseded"},
+	} {
+		configuration := api.NewDeploymentConfigurationStatus(tc.status, tc.reason)
+		f.dep.Configuration = &configuration
+		code, failed := invoke("--resume", reviewed.ID, "--check-path", path)
+		if code != 1 || failed.Status != "configuration_failed" || failed.CronActivation == nil ||
+			*failed.CronActivation != configuration.Crons || failed.Verified || checks != 0 || postgresWrites != 0 ||
+			!strings.Contains(failed.NextCommand, "release get "+deploymentID) {
+			t.Fatalf("cron activation failure: (%d) %+v", code, failed)
+		}
+	}
+	cronActivated := api.NewDeploymentConfigurationStatus("activated", "")
+	f.dep.Configuration = &cronActivated
 	code, configuration := invoke("--resume", reviewed.ID, "--check-path", path)
 	if code != 0 || configuration.Status != "configuration_pending" || configuration.ConfigurationPending != "postgres_changes" ||
 		configuration.Verified || configuration.DeploymentID != deploymentID || checks != 0 || postgresWrites != 1 ||
@@ -218,7 +255,7 @@ postgres_changes:
 	if code, _ := invoke("--resume", reviewed.ID, "--check-path", path); code == 0 {
 		t.Fatalf("wrong release should fail verification: %d %s", code, osStderr)
 	}
-	if attempts != 1 || checks != 2 || postgresWrites != 2 || f.starts > 1 || f.submissions != 1 {
+	if attempts != 2 || checks != 2 || postgresWrites != 2 || f.starts > 1 || f.submissions != 1 {
 		t.Fatalf("receipt lookups=%d checks=%d Postgres writes=%d starts=%d submissions=%d", attempts, checks, postgresWrites, f.starts, f.submissions)
 	}
 	if f.patches != 2 || f.app.Manifest.RequestTimeoutS != 30 || f.app.ScalingPolicy == nil || f.app.ScalingPolicy.MaxInstances != 3 {

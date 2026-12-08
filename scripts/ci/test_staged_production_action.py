@@ -220,6 +220,24 @@ class StagedProductionActionTest(unittest.TestCase):
         self.assertIn("now receiving 1% of production traffic", self.summary.read_text())
         self.assertNotIn("release traffic promote", self.summary.read_text())
 
+    def test_reports_aborted_rollout_without_promotion_advice(self):
+        probe = self.application_response
+
+        def aborted_before_poll():
+            self.staged["rollout_state"] = "aborted"
+            return probe()
+
+        self.application_response = aborted_before_poll
+        result = self.run_action()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("status=verified", self.output.read_text())
+        self.assertIn("http-status=200", self.output.read_text())
+        self.assertEqual(self.check["conclusion"], "success")
+        self.assertIn("production rollout was aborted", self.check["output"]["summary"])
+        self.assertIn("production rollout was aborted", self.summary.read_text())
+        self.assertNotIn("release traffic promote", self.summary.read_text())
+        self.assertEqual(self.serving, OLD)
+
     def test_opt_in_is_sent_with_the_reviewed_stage_request(self):
         self.publish_verification_status = True
         result = self.run_action()
