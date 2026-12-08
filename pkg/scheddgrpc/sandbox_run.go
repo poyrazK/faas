@@ -311,9 +311,19 @@ func desktopActionFromProto(d *scheddpb.SandboxRunDesktopAction) *sched.SandboxD
 	if d == nil {
 		return nil
 	}
-	return &sched.SandboxDesktopAction{X: int(d.GetX()), Y: int(d.GetY()), HasPoint: d.GetHasPoint(), ToX: int(d.GetToX()), ToY: int(d.GetToY()),
+	out := &sched.SandboxDesktopAction{X: int(d.GetX()), Y: int(d.GetY()), HasPoint: d.GetHasPoint(), ToX: int(d.GetToX()), ToY: int(d.GetToY()),
 		Button: d.GetButton(), Double: d.GetDouble(), Triple: d.GetTriple(), Amount: int(d.GetAmount()), Keys: d.GetKeys(), App: d.GetApp(), AppArgs: d.GetAppArgs(),
 		Target: d.GetTarget(), SettleMS: int(d.GetSettleMs()), Ref: int(d.GetRef()), ElementAction: d.GetElementAction(), Scope: d.GetScope()}
+	// A desktop_steps action's steps (ADR-20261124075005 amendment 23); a
+	// step's own steps are dropped, as vmmd refuses them.
+	for _, st := range d.GetSteps() {
+		var fields *sched.SandboxDesktopAction
+		if sd := st.GetDesktop(); sd != nil && len(sd.GetSteps()) == 0 {
+			fields = desktopActionFromProto(sd)
+		}
+		out.Steps = append(out.Steps, sched.SandboxDesktopStep{Kind: st.GetKind(), Text: st.GetText(), Direction: st.GetDirection(), Desktop: fields})
+	}
+	return out
 }
 
 // DeleteSandboxVolume removes a persistent session's workspace volume from

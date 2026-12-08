@@ -63,6 +63,24 @@ func TestDesktopSessions(t *testing.T) {
 		*next[0].Args.Y != 799 || next[0].Args.Button != "right" || !next[0].Args.Double {
 		t.Fatalf("click = %+v, %v", next, err)
 	}
+	// Amendment 23: a steps action keeps its steps in order.
+	steps := agents.SandboxActionArgs{Screenshot: true, Steps: []agents.SandboxDesktopStep{{Kind: "desktop_click", X: &x, Y: &y},
+		{Kind: "desktop_type", Text: "hi"}}}
+	call.ToolCallID = "call_steps"
+	if _, _, err := s.CreateSandboxAction(ctx, account, sb.ID, api.SandboxDesktopActionSteps, steps, call); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.StartSandboxAction(ctx, next[0].ID, "tok"); err != nil || !ok {
+		t.Fatalf("start click = %v, %v", ok, err)
+	}
+	if err := s.FinishSandboxAction(ctx, next[0].ID, "tok", &code, nil, agents.SandboxActionKept{}); err != nil {
+		t.Fatal(err)
+	}
+	next, err = s.NextSandboxActions(ctx, []string{sb.ID})
+	if err != nil || len(next) != 1 || next[0].Kind != api.SandboxDesktopActionSteps || len(next[0].Args.Steps) != 2 ||
+		next[0].Args.Steps[0].Kind != "desktop_click" || *next[0].Args.Steps[0].Y != 799 || next[0].Args.Steps[1].Text != "hi" {
+		t.Fatalf("steps = %+v, %v", next, err)
+	}
 	call.ToolCallID = "call_bad"
 	if _, _, err := s.CreateSandboxAction(ctx, account, sb.ID, "desktop_shell", agents.SandboxActionArgs{}, call); err == nil {
 		t.Fatal("the table took a kind it does not know")
@@ -77,6 +95,17 @@ func TestValidateDesktopAction(t *testing.T) {
 		want string
 	}{
 		{"desktop_screenshot", agents.SandboxActionArgs{}, ""},
+		{"desktop_steps", agents.SandboxActionArgs{Steps: []agents.SandboxDesktopStep{{Kind: "desktop_click", X: n(1), Y: n(2)},
+			{Kind: "desktop_key", Keys: []string{"Return"}}}}, ""},
+		{"desktop_steps", agents.SandboxActionArgs{}, "1 to 10 steps"},
+		{"desktop_steps", agents.SandboxActionArgs{Steps: make([]agents.SandboxDesktopStep, 11)}, "1 to 10 steps"},
+		{"desktop_steps", agents.SandboxActionArgs{X: n(1), Steps: []agents.SandboxDesktopStep{{Kind: "desktop_move", X: n(1), Y: n(1)}}}, "in its step"},
+		{"desktop_steps", agents.SandboxActionArgs{Steps: []agents.SandboxDesktopStep{{Kind: "desktop_tree"}}}, "step 1: kind must be"},
+		{"desktop_steps", agents.SandboxActionArgs{Steps: []agents.SandboxDesktopStep{{Kind: "desktop_steps"}}}, "step 1: kind must be"},
+		{"desktop_steps", agents.SandboxActionArgs{Steps: []agents.SandboxDesktopStep{{Kind: "desktop_key", Keys: []string{"Tab"}},
+			{Kind: "desktop_click", X: n(1)}}}, "step 2: desktop_click needs x and y"},
+		{"desktop_steps", agents.SandboxActionArgs{Steps: []agents.SandboxDesktopStep{{Kind: "desktop_type", Text: strings.Repeat("a", 600)},
+			{Kind: "desktop_type", Text: strings.Repeat("b", 600)}}}, "together"},
 		{"desktop_click", agents.SandboxActionArgs{X: n(0), Y: n(0)}, ""},
 		{"desktop_click", agents.SandboxActionArgs{X: n(1)}, "needs x and y"},
 		{"desktop_move", agents.SandboxActionArgs{X: n(1920), Y: n(0)}, "must be a pixel"},

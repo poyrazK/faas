@@ -1497,7 +1497,14 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 		return &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_ActionDone{ActionDone: &vmmdpb.RunSandboxActionDone{
 			ActionId: a.GetActionId(), Output: out}}}
 	}
-	timeout, failed := runDesktopPointerMove(ctx, runner, wake, a, timeout, maxOutput)
+	var steps *desktopStepsRun
+	var failed *vmmdpb.RunSandboxEvent
+	if a.GetKind() == api.SandboxDesktopActionSteps {
+		// ADR-20261124075005 amendment 23: the steps before the last.
+		timeout, steps, failed = s.runDesktopSteps(ctx, runner, wake, a, timeout, maxOutput)
+	} else {
+		timeout, failed = runDesktopPointerMove(ctx, runner, wake, a, timeout, maxOutput)
+	}
 	if failed != nil {
 		return failed
 	}
@@ -1511,6 +1518,9 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 			shot = s.storeScreenshot(ctx, wake, a.GetActionId())
 		}
 		s.removeScreenshot(ctx, wake, a.GetActionId())
+	}
+	if steps != nil {
+		return s.desktopStepsEnd(ctx, runner, wake, a, steps, res, shot)
 	}
 	if a.GetKind() == api.SandboxBrowserActionPDF && res.ExitCode == 0 && !res.TimedOut {
 		// ADR-20261208072512 §3: a copy of the workspace file; the file
