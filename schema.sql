@@ -10832,13 +10832,14 @@ BEGIN
         recipients := event_recipients_in_producer_reach(NEW.subject, NEW.data->>'producer', recipients);
     END IF;
 
-    -- Object storage events nobody receives are not kept: an object
-    -- write loop must not grow the outbox (ADR-614 amendment 2026-11-13).
-    -- Other platform events keep their row: publish acceptance and
-    -- receipts read it.
+    -- Platform events nobody receives are not kept: an object write loop
+    -- or a busy deploy pipeline must not grow the outbox (ADR-614
+    -- amendment 2026-11-13, ADR-20261207230000 §2). gregale.github, .api,
+    -- .send and .commit.* keep their row: publish acceptance and receipts
+    -- read it.
     -- Object notifications add their recipients after this trigger and
     -- insert the row themselves when it is missing.
-    IF jsonb_array_length(recipients) = 0 AND NEW.data->>'source' = 'gregale.storage' THEN
+    IF jsonb_array_length(recipients) = 0 AND platform_event_drops_unreceived(NEW.data->>'source') THEN
         RETURN NULL;
     END IF;
 
@@ -27025,6 +27026,31 @@ END $$;
 
 
 --
+-- Name: platform_event_drops_unreceived(text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.platform_event_drops_unreceived(source text) RETURNS boolean
+    LANGUAGE sql IMMUTABLE
+    AS $$ SELECT source IN ('gregale.storage', 'gregale.deployments', 'gregale.product',
+                            'gregale.issues', 'gregale.jobs', 'gregale.builds', 'gregale.apps',
+                            'gregale.alerts', 'gregale.budgets', 'gregale.postgres',
+                            'gregale.domains') $$;
+
+
+--
+-- Name: platform_event_scope_environment(uuid, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.platform_event_scope_environment(p_app uuid, p_scope text) RETURNS uuid
+    LANGUAGE sql STABLE
+    AS $$
+    SELECT e.id FROM apps a JOIN project_environments e ON e.project_id = a.project_id
+     WHERE a.id = p_app AND e.slug = p_scope
+       AND COALESCE(NULLIF(p_scope, ''), 'default') NOT IN ('default', 'production')
+$$;
+
+
+--
 -- Name: populate_legacy_status_incident_public_fields(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -29141,6 +29167,232 @@ $$;
 
 
 --
+-- Name: publish_alert_episode_platform_events(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_alert_episode_platform_events() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    rule record;
+    app uuid;
+    metric text;
+    producer text;
+BEGIN
+    IF TG_OP = 'UPDATE' AND NOT (OLD.resolved_at IS NULL AND NEW.resolved_at IS NOT NULL) THEN
+        RETURN NULL;
+    END IF;
+    -- A live rule's episode carries only its rule: the app, metric, company
+    -- and environment are the rule's (the episode keeps its own copies only
+    -- once the rule is deleted).
+    SELECT r.app_id, r.metric, r.org_id, r.environment_id INTO rule FROM alert_rules r WHERE r.id = NEW.rule_id;
+    app := COALESCE(NEW.app_id, rule.app_id);
+    metric := COALESCE(NEW.rule_metric, rule.metric);
+    IF app IS NOT NULL THEN
+        producer := 'app:' || app::text;
+    ELSIF rule.org_id IS NOT NULL THEN
+        producer := 'org:' || rule.org_id::text;
+    END IF;
+    PERFORM publish_platform_event(NEW.account_id, 'gregale.alerts',
+        CASE WHEN TG_OP = 'INSERT' THEN 'alert.opened' ELSE 'alert.resolved' END,
+        jsonb_build_object('rule_id', NEW.rule_id, 'episode_id', NEW.id, 'opened_at', NEW.opened_at)
+        || jsonb_strip_nulls(jsonb_build_object('app_id', app, 'metric', metric,
+                                                'resolved_at', NEW.resolved_at)),
+        rule.environment_id, producer);
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: publish_app_transition_platform_events(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_app_transition_platform_events() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    app_account uuid;
+BEGIN
+    IF OLD.completed_at IS NOT NULL OR NEW.completed_at IS NULL THEN
+        RETURN NULL;
+    END IF;
+    SELECT a.account_id INTO app_account FROM apps a WHERE a.id = NEW.app_id;
+    IF app_account IS NULL THEN
+        RETURN NULL;
+    END IF;
+    PERFORM publish_platform_event(app_account, 'gregale.apps', TG_ARGV[0],
+        jsonb_build_object('app_id', NEW.app_id, 'transition_id', NEW.id), NULL, 'app:' || NEW.app_id::text);
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: publish_budget_platform_events(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_budget_platform_events() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_TABLE_NAME = 'financial_budget_alerts' THEN
+        PERFORM publish_platform_event(NEW.account_id, 'gregale.budgets', 'budget.threshold_crossed',
+            jsonb_build_object('policy_id', NEW.policy_id, 'revision', NEW.revision,
+                               'period_start', NEW.period_start, 'threshold_millicents', NEW.threshold_millicents),
+            NULL, NULL);
+    ELSE
+        PERFORM publish_platform_event(NEW.account_id, 'gregale.budgets', 'budget.stopped',
+            jsonb_build_object('policy_id', NEW.policy_id, 'revision', NEW.revision,
+                               'period_start', NEW.period_start, 'period_end', NEW.period_end,
+                               'resume_rule', NEW.resume_rule),
+            NULL, NULL);
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: publish_build_platform_events(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_build_platform_events() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    dep record;
+BEGIN
+    IF NEW.status IS NOT DISTINCT FROM OLD.status OR NEW.status NOT IN ('succeeded', 'failed') THEN
+        RETURN NULL;
+    END IF;
+    SELECT d.app_id, d.scope, a.account_id INTO dep
+      FROM deployments d JOIN apps a ON a.id = d.app_id WHERE d.id = NEW.deployment_id;
+    IF NOT FOUND OR (COALESCE(NULLIF(dep.scope, ''), 'default') NOT IN ('default', 'production')
+                     AND platform_event_scope_environment(dep.app_id, dep.scope) IS NULL) THEN
+        -- A stage scope without a project environment publishes nothing:
+        -- unstamped, it would reach production (ADR-20261207230000 §5).
+        RETURN NULL;
+    END IF;
+    PERFORM publish_platform_event(dep.account_id, 'gregale.builds', 'build.' || NEW.status,
+        jsonb_build_object('app_id', dep.app_id, 'deployment_id', NEW.deployment_id, 'build_id', NEW.id,
+                           'status', NEW.status)
+        || jsonb_strip_nulls(jsonb_build_object('failure_class',
+               CASE WHEN NEW.status = 'failed' THEN NULLIF(NEW.failure_class, '') END)),
+        platform_event_scope_environment(dep.app_id, dep.scope), 'app:' || dep.app_id::text);
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: publish_custom_domain_platform_events(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_custom_domain_platform_events() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    app_account uuid;
+    base jsonb := jsonb_build_object('app_id', NEW.app_id, 'domain', NEW.domain::text);
+    -- A domain bound to the production environment's row is production's
+    -- (AccountEventEnvironment): only a stage stamps the event.
+    environment uuid := (SELECT e.id FROM project_environments e
+                          WHERE e.id = NEW.environment_id AND e.slug NOT IN ('default', 'production'));
+BEGIN
+    SELECT a.account_id INTO app_account FROM apps a WHERE a.id = NEW.app_id;
+    IF app_account IS NULL THEN
+        RETURN NULL;
+    END IF;
+    IF OLD.verified_at IS NULL AND NEW.verified_at IS NOT NULL THEN
+        PERFORM publish_platform_event(app_account, 'gregale.domains', 'domain.verified', base,
+                                       environment, 'app:' || NEW.app_id::text);
+    END IF;
+    IF NEW.cert_status IS DISTINCT FROM OLD.cert_status AND NEW.cert_status IN ('issued', 'failed') THEN
+        PERFORM publish_platform_event(app_account, 'gregale.domains',
+            CASE NEW.cert_status WHEN 'issued' THEN 'domain.certificate_issued' ELSE 'domain.certificate_failed' END,
+            base || jsonb_strip_nulls(jsonb_build_object('cert_expires_at',
+                CASE WHEN NEW.cert_status = 'issued' THEN NEW.cert_expires_at END)),
+            environment, 'app:' || NEW.app_id::text);
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: publish_deployment_platform_events(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_deployment_platform_events() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    app_account uuid;
+    app_project uuid;
+    environment uuid;
+    production boolean := COALESCE(NULLIF(NEW.scope, ''), 'default') IN ('default', 'production');
+    base jsonb;
+    rollout_type text;
+BEGIN
+    -- One UPDATE can change both columns (going live completes a pending
+    -- rollout), and each change is its own event, as each has its own
+    -- outbound webhook trigger.
+    IF NEW.rollout_state IS DISTINCT FROM OLD.rollout_state
+       AND OLD.rollout_state IN ('pending', 'rolling_out') THEN
+        IF NEW.rollout_state = 'complete' AND NEW.status = 'live' THEN
+            rollout_type := 'rollout.completed';
+        ELSIF NEW.rollout_state = 'aborted' AND OLD.status = 'live'
+              AND NEW.status IN ('live', 'superseded') THEN
+            rollout_type := 'rollout.aborted';
+        END IF;
+    END IF;
+    IF NOT (NEW.status IS DISTINCT FROM OLD.status AND NEW.status IN ('live', 'failed'))
+       AND rollout_type IS NULL THEN
+        RETURN NULL;
+    END IF;
+
+    SELECT a.account_id, a.project_id INTO app_account, app_project FROM apps a WHERE a.id = NEW.app_id;
+    IF app_account IS NULL THEN
+        RETURN NULL;
+    END IF;
+    -- The environment an in-guest publish of this deployment gets
+    -- (DeploymentEventEnvironment): its stage, or none for production.
+    IF NOT production THEN
+        SELECT e.id INTO environment FROM project_environments e
+         WHERE e.project_id = app_project AND e.slug = NEW.scope;
+        -- A stage scope with no project environment (a project-less app's
+        -- staging or preview) has no subscriptions of its own; publishing it
+        -- unstamped would reach production's (ADR-20261207230000 §5).
+        IF environment IS NULL THEN
+            RETURN NULL;
+        END IF;
+    END IF;
+    base := jsonb_build_object(
+        'app_id', NEW.app_id,
+        'deployment_id', NEW.id,
+        'environment', CASE WHEN production THEN 'production' ELSE NEW.scope END);
+
+    IF NEW.status IS DISTINCT FROM OLD.status AND NEW.status IN ('live', 'failed') THEN
+        PERFORM publish_platform_event(app_account, 'gregale.deployments', 'deployment.' || NEW.status,
+            base || jsonb_build_object('status', NEW.status)
+                 || CASE WHEN NEW.status = 'failed'
+                         THEN jsonb_strip_nulls(jsonb_build_object('error_code', NULLIF(NEW.error_code, '')))
+                         ELSE '{}'::jsonb END,
+            environment, 'app:' || NEW.app_id::text);
+    END IF;
+    IF rollout_type IS NOT NULL THEN
+        PERFORM publish_platform_event(app_account, 'gregale.deployments', rollout_type,
+            base || jsonb_build_object('rollout_state', NEW.rollout_state,
+                                       'traffic_percent', NEW.traffic_percent),
+            environment, 'app:' || NEW.app_id::text);
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: publish_instance_on_generation(uuid, uuid, uuid, uuid, uuid, text, text, text, inet, integer, text, uuid, text, text, text, jsonb, text, text, boolean, text, timestamp with time zone, jsonb, jsonb, boolean, jsonb, jsonb, bigint); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -29208,6 +29460,211 @@ BEGIN
             USING ERRCODE = '23514', CONSTRAINT = 'app_runtime_generation_current';
     END IF;
 END $$;
+
+
+--
+-- Name: publish_issue_platform_events(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_issue_platform_events() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    base jsonb;
+    environment uuid;
+    producer text := 'app:' || NEW.app_id::text;
+BEGIN
+    -- Every occurrence rewrites state and regression_count; most change
+    -- nothing, so leave before any lookup.
+    IF TG_OP = 'UPDATE' AND NEW.regression_count IS NOT DISTINCT FROM OLD.regression_count
+       AND NEW.state IS NOT DISTINCT FROM OLD.state
+       AND NEW.assignee_account_id IS NOT DISTINCT FROM OLD.assignee_account_id
+       AND NEW.assignee_team_id IS NOT DISTINCT FROM OLD.assignee_team_id THEN
+        RETURN NULL;
+    END IF;
+    -- A member of a merged group follows its canonical issue: one action on
+    -- the group is one event, the canonical issue's.
+    IF EXISTS (SELECT 1 FROM issue_group_links l WHERE l.issue_id = NEW.id) THEN
+        RETURN NULL;
+    END IF;
+    base := jsonb_build_object('app_id', NEW.app_id, 'issue_id', NEW.id,
+        'environment', CASE WHEN COALESCE(NULLIF(NEW.environment, ''), 'default') IN ('default', 'production')
+                            THEN 'production' ELSE NEW.environment END);
+    environment := platform_event_scope_environment(NEW.app_id, NEW.environment);
+    IF environment IS NULL AND COALESCE(NULLIF(NEW.environment, ''), 'default') NOT IN ('default', 'production') THEN
+        -- A stage with no project environment publishes nothing: unstamped,
+        -- it would reach production (ADR-20261207230000 §5).
+        RETURN NULL;
+    END IF;
+    IF TG_OP = 'INSERT' THEN
+        PERFORM publish_platform_event(NEW.account_id, 'gregale.issues', 'issue.created', base, environment, producer);
+        RETURN NULL;
+    END IF;
+    IF NEW.regression_count > OLD.regression_count THEN
+        PERFORM publish_platform_event(NEW.account_id, 'gregale.issues', 'issue.regressed',
+            base || jsonb_build_object('regression_count', NEW.regression_count), environment, producer);
+    ELSIF NEW.state IS DISTINCT FROM OLD.state THEN
+        PERFORM publish_platform_event(NEW.account_id, 'gregale.issues',
+            CASE NEW.state WHEN 'resolved' THEN 'issue.resolved' WHEN 'ignored' THEN 'issue.ignored'
+                           ELSE 'issue.reopened' END,
+            base || jsonb_strip_nulls(jsonb_build_object('state', NEW.state,
+                'fixed_deployment_id', CASE WHEN NEW.state = 'resolved' THEN NEW.fixed_deployment_id END)),
+            environment, producer);
+    END IF;
+    IF NEW.assignee_account_id IS DISTINCT FROM OLD.assignee_account_id
+       OR NEW.assignee_team_id IS DISTINCT FROM OLD.assignee_team_id THEN
+        PERFORM publish_platform_event(NEW.account_id, 'gregale.issues', 'issue.assigned',
+            base || jsonb_strip_nulls(jsonb_build_object('assignee_account_id', NEW.assignee_account_id,
+                                                         'assignee_team_id', NEW.assignee_team_id)),
+            environment, producer);
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: publish_job_run_platform_events(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_job_run_platform_events() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.aggregate_status IS NOT DISTINCT FROM OLD.aggregate_status
+       OR NEW.aggregate_status NOT IN ('succeeded', 'failed', 'cancelled', 'dead_letter')
+       OR OLD.aggregate_status IN ('succeeded', 'failed', 'cancelled', 'dead_letter') THEN
+        RETURN NULL;
+    END IF;
+    PERFORM publish_platform_event(NEW.account_id, 'gregale.jobs', 'job.run_finished',
+        jsonb_build_object('job_id', NEW.job_id, 'run_id', NEW.id, 'status', NEW.aggregate_status,
+                           'tasks_succeeded', NEW.tasks_succeeded, 'tasks_failed', NEW.tasks_failed,
+                           'tasks_cancelled', NEW.tasks_cancelled),
+        NULL, NULL);
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: publish_managed_postgres_platform_events(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_managed_postgres_platform_events() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.state IS NOT DISTINCT FROM OLD.state OR NEW.state NOT IN ('ready', 'failed', 'deleted') THEN
+        RETURN NULL;
+    END IF;
+    PERFORM publish_platform_event(NEW.account_id, 'gregale.postgres', 'postgres.' || NEW.state,
+        jsonb_build_object('database_id', NEW.id, 'state', NEW.state, 'previous_state', OLD.state)
+        || jsonb_strip_nulls(jsonb_build_object('error_code',
+               CASE WHEN NEW.state = 'failed' THEN NULLIF(NEW.last_error_code, '') END)),
+        NULL, CASE WHEN NEW.org_id IS NOT NULL THEN 'org:' || NEW.org_id::text END);
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: publish_platform_event(uuid, text, text, jsonb, uuid, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_platform_event(p_account uuid, p_source text, p_type text, p_data jsonb, p_environment uuid, p_producer text) RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO events (actor, kind, subject, data, at)
+    VALUES ('platform', 'event.published', p_account,
+            jsonb_strip_nulls(jsonb_build_object(
+                'specversion', '1.0',
+                'id', gen_random_uuid()::text,
+                'source', p_source,
+                'type', p_type,
+                'time', now(),
+                'datacontenttype', 'application/json',
+                'accountid', p_account::text,
+                'producer', p_producer,
+                'environmentid', p_environment::text))
+            || jsonb_build_object('data', p_data),
+            now());
+END;
+$$;
+
+
+--
+-- Name: publish_product_customer_platform_events(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_product_customer_platform_events() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    base jsonb := jsonb_build_object('app_id', NEW.app_id, 'tenant_id', NEW.tenant_id);
+    producer text := 'app:' || NEW.app_id::text;
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        PERFORM publish_platform_event(NEW.account_id, 'gregale.product', 'product.customer.created',
+            base || jsonb_build_object('plan', NEW.plan, 'revision', NEW.revision,
+                                       'trial', NEW.trial_ends_at IS NOT NULL), NULL, producer);
+        RETURN NULL;
+    END IF;
+    IF OLD.trial_resolved_at IS NULL AND NEW.trial_resolved_at IS NOT NULL THEN
+        IF NEW.plan IS DISTINCT FROM OLD.plan THEN
+            PERFORM publish_platform_event(NEW.account_id, 'gregale.product', 'product.customer.trial_fell_back',
+                base || jsonb_build_object('plan', NEW.plan, 'previous_plan', OLD.plan), NULL, producer);
+        ELSE
+            PERFORM publish_platform_event(NEW.account_id, 'gregale.product', 'product.customer.trial_converted',
+                base || jsonb_build_object('plan', NEW.plan), NULL, producer);
+        END IF;
+    ELSIF NEW.plan IS DISTINCT FROM OLD.plan OR NEW.revision IS DISTINCT FROM OLD.revision THEN
+        PERFORM publish_platform_event(NEW.account_id, 'gregale.product', 'product.customer.plan_changed',
+            base || jsonb_build_object('plan', NEW.plan, 'previous_plan', OLD.plan, 'revision', NEW.revision),
+            NULL, producer);
+    END IF;
+    IF (OLD.payment_method_at IS NULL) <> (NEW.payment_method_at IS NULL) THEN
+        PERFORM publish_platform_event(NEW.account_id, 'gregale.product',
+            CASE WHEN NEW.payment_method_at IS NULL THEN 'product.customer.payment_method_removed'
+                 ELSE 'product.customer.payment_method_saved' END, base, NULL, producer);
+    END IF;
+    IF NEW.suspended IS DISTINCT FROM OLD.suspended THEN
+        PERFORM publish_platform_event(NEW.account_id, 'gregale.product',
+            CASE WHEN NEW.suspended THEN 'product.customer.suspended' ELSE 'product.customer.unsuspended' END,
+            base, NULL, producer);
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: publish_product_overdue_platform_events(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_product_overdue_platform_events() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        PERFORM publish_platform_event(NEW.account_id, 'gregale.product', 'product.customer.overdue_blocked',
+            jsonb_build_object('app_id', NEW.app_id, 'tenant_id', NEW.tenant_id,
+                               'document_id', NEW.document_id, 'due_at', NEW.due_at),
+            NULL, 'app:' || NEW.app_id::text);
+        RETURN NULL;
+    END IF;
+    -- A hold removed because its app or account is going away (a cascade
+    -- or a purge) is no payment: only a lift on a live app is an event.
+    IF NOT EXISTS (SELECT 1 FROM apps a JOIN accounts ac ON ac.id = a.account_id
+                    WHERE a.id = OLD.app_id AND a.status <> 'deleted' AND ac.status <> 'deleted_pending') THEN
+        RETURN NULL;
+    END IF;
+    PERFORM publish_platform_event(OLD.account_id, 'gregale.product', 'product.customer.overdue_unblocked',
+        jsonb_build_object('app_id', OLD.app_id, 'tenant_id', OLD.tenant_id, 'document_id', OLD.document_id),
+        NULL, 'app:' || OLD.app_id::text);
+    RETURN NULL;
+END;
+$$;
 
 
 --
@@ -69576,6 +70033,47 @@ COMMENT ON TABLE public.sandbox_egress_proxies IS 'ADR-20261202083459 customer e
 
 
 --
+-- Name: sandbox_job_secrets; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_job_secrets (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    environment_id uuid NOT NULL,
+    key text NOT NULL,
+    ciphertext bytea NOT NULL,
+    version bigint DEFAULT 1 NOT NULL,
+    CONSTRAINT sandbox_job_secrets_ciphertext_check CHECK (((octet_length(ciphertext) >= 1) AND (octet_length(ciphertext) <= 8192))),
+    CONSTRAINT sandbox_job_secrets_key_check CHECK ((key ~ '^[A-Za-z][A-Za-z0-9_]{0,127}$'::text)),
+    CONSTRAINT sandbox_job_secrets_version_check CHECK ((version > 0))
+);
+
+
+--
+-- Name: sandbox_jobs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_jobs (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    sandbox_id uuid NOT NULL,
+    idempotency_key text NOT NULL,
+    request jsonb NOT NULL,
+    progress jsonb DEFAULT '{}'::jsonb NOT NULL,
+    state text DEFAULT 'queued'::text NOT NULL,
+    cancel_requested boolean DEFAULT false NOT NULL,
+    lease_token text,
+    lease_until timestamp with time zone,
+    next_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT sandbox_jobs_check CHECK (((lease_token IS NULL) = (lease_until IS NULL))),
+    CONSTRAINT sandbox_jobs_idempotency_key_check CHECK (((octet_length(idempotency_key) >= 1) AND (octet_length(idempotency_key) <= 128))),
+    CONSTRAINT sandbox_jobs_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'ready'::text, 'starting'::text, 'running'::text, 'archiving'::text, 'saving_archive'::text, 'closing'::text, 'succeeded'::text, 'failed'::text, 'cancelled'::text])))
+);
+
+
+--
 -- Name: sandbox_ports; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -69790,6 +70288,10 @@ CREATE TABLE public.sandbox_sessions (
     pinned_template_ready_cmd text,
     pinned_template_ready_timeout_s integer,
     pinned_registry_rootfs_key text,
+    template_build_id uuid,
+    template_start_cmd text,
+    template_ready_cmd text,
+    template_ready_timeout_s integer,
     CONSTRAINT sandbox_sessions_browser_dialogs_check CHECK (((browser_dialogs IS NULL) OR (browser_dialogs = ANY (ARRAY['accept'::text, 'dismiss'::text, 'leave'::text])))),
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_closed_check CHECK (((state = ANY (ARRAY['closed'::text, 'expired'::text, 'failed'::text])) = (closed_at IS NOT NULL))),
@@ -69989,6 +70491,7 @@ CREATE TABLE public.sandbox_workspace_snapshots (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     ready_at timestamp with time zone,
     requires_app_read boolean DEFAULT false NOT NULL,
+    unpacked_bytes bigint,
     CONSTRAINT sandbox_workspace_snapshots_check CHECK (((bytes IS NULL) OR ((bytes >= 0) AND (bytes <= reserved_bytes)))),
     CONSTRAINT sandbox_workspace_snapshots_ready_check CHECK (((state = 'ready'::text) = ((ready_at IS NOT NULL) AND (bytes IS NOT NULL) AND (sha256 IS NOT NULL)))),
     CONSTRAINT sandbox_workspace_snapshots_reserved_bytes_check CHECK ((reserved_bytes > 0)),
@@ -88311,6 +88814,46 @@ ALTER TABLE ONLY public.sandbox_egress_proxies
 
 
 --
+-- Name: sandbox_job_secrets sandbox_job_secrets_environment_id_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_secrets
+    ADD CONSTRAINT sandbox_job_secrets_environment_id_key_key UNIQUE (environment_id, key);
+
+
+--
+-- Name: sandbox_job_secrets sandbox_job_secrets_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_secrets
+    ADD CONSTRAINT sandbox_job_secrets_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_jobs sandbox_jobs_account_id_idempotency_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_jobs
+    ADD CONSTRAINT sandbox_jobs_account_id_idempotency_key_key UNIQUE (account_id, idempotency_key);
+
+
+--
+-- Name: sandbox_jobs sandbox_jobs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_jobs
+    ADD CONSTRAINT sandbox_jobs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_jobs sandbox_jobs_sandbox_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_jobs
+    ADD CONSTRAINT sandbox_jobs_sandbox_id_key UNIQUE (sandbox_id);
+
+
+--
 -- Name: sandbox_ports sandbox_ports_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -95769,6 +96312,20 @@ CREATE INDEX idempotency_keys_publish_receipts_created_at_idx ON public.idempote
 
 
 --
+-- Name: idempotency_keys_sandbox_capture_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idempotency_keys_sandbox_capture_expiry_idx ON public.idempotency_keys USING btree (created_at) WHERE (starts_with(key, ('sandbox workspace capture'::text || chr(10))) OR starts_with(key, ('sandbox workspace dispatch'::text || chr(10))) OR starts_with(key, ('sandbox workspace completed'::text || chr(10))) OR starts_with(key, ('sandbox workspace cancellation'::text || chr(10))));
+
+
+--
+-- Name: idempotency_keys_sandbox_checkout_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idempotency_keys_sandbox_checkout_expiry_idx ON public.idempotency_keys USING btree (created_at) WHERE starts_with(key, ('sandbox checkout root'::text || chr(10)));
+
+
+--
 -- Name: inbound_webhook_endpoints_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -102153,6 +102710,27 @@ CREATE INDEX sandbox_cli_apps_app_idx ON public.sandbox_cli_apps USING btree (ap
 
 
 --
+-- Name: sandbox_jobs_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_jobs_expiry_idx ON public.sandbox_jobs USING btree (expires_at) WHERE (state = ANY (ARRAY['succeeded'::text, 'failed'::text, 'cancelled'::text]));
+
+
+--
+-- Name: sandbox_jobs_history_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_jobs_history_idx ON public.sandbox_jobs USING btree (account_id, created_at DESC, id DESC);
+
+
+--
+-- Name: sandbox_jobs_runnable_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_jobs_runnable_idx ON public.sandbox_jobs USING btree (next_at, id) WHERE (state <> ALL (ARRAY['succeeded'::text, 'failed'::text, 'cancelled'::text]));
+
+
+--
 -- Name: sandbox_ports_tcp_public_port_uniq; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -102269,6 +102847,13 @@ CREATE INDEX sandbox_workspace_snapshots_expiry_idx ON public.sandbox_workspace_
 --
 
 CREATE INDEX sandbox_workspace_snapshots_pending_idx ON public.sandbox_workspace_snapshots USING btree (created_at) WHERE (state = 'pending'::text);
+
+
+--
+-- Name: sandbox_workspace_sources_digest_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_workspace_sources_digest_idx ON public.sandbox_workspace_snapshots USING btree (account_id, sha256) WHERE ((sandbox_id = '00000000-0000-0000-0000-000000000000'::uuid) AND (delete_requested_at IS NULL));
 
 
 --
@@ -104222,6 +104807,13 @@ CREATE TRIGGER alert_episodes_capture_legacy_pagerduty BEFORE INSERT ON public.a
 
 
 --
+-- Name: alert_episodes alert_episodes_platform_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER alert_episodes_platform_events AFTER INSERT OR UPDATE OF resolved_at ON public.alert_episodes FOR EACH ROW EXECUTE FUNCTION public.publish_alert_episode_platform_events();
+
+
+--
 -- Name: alert_presets alert_presets_set_updated_at_trg; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -104404,6 +104996,13 @@ CREATE TRIGGER app_forks_status_transition BEFORE UPDATE ON public.app_forks FOR
 
 
 --
+-- Name: app_issues app_issues_platform_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER app_issues_platform_events AFTER INSERT OR UPDATE OF state, regression_count, assignee_account_id, assignee_team_id ON public.app_issues FOR EACH ROW EXECUTE FUNCTION public.publish_issue_platform_events();
+
+
+--
 -- Name: apps app_managed_postgres_bindings_guard; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -104429,6 +105028,13 @@ CREATE TRIGGER app_openapi_docs_set_updated_at_trg BEFORE UPDATE ON public.app_o
 --
 
 CREATE TRIGGER app_owner_authority_check BEFORE INSERT OR UPDATE OF node_id ON public.apps FOR EACH ROW EXECUTE FUNCTION public.app_owner_authority_check();
+
+
+--
+-- Name: app_park_transitions app_park_transitions_platform_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER app_park_transitions_platform_events AFTER UPDATE OF completed_at ON public.app_park_transitions FOR EACH ROW EXECUTE FUNCTION public.publish_app_transition_platform_events('app.parked');
 
 
 --
@@ -104667,6 +105273,13 @@ CREATE TRIGGER app_usage_owner BEFORE INSERT ON public.usage_minutes FOR EACH RO
 --
 
 CREATE TRIGGER app_waf_emergency_exclusions_notify AFTER INSERT OR DELETE ON public.app_waf_emergency_exclusions FOR EACH ROW EXECUTE FUNCTION public.app_waf_emergency_exclusions_notify();
+
+
+--
+-- Name: app_wake_transitions app_wake_transitions_platform_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER app_wake_transitions_platform_events AFTER UPDATE OF completed_at ON public.app_wake_transitions FOR EACH ROW EXECUTE FUNCTION public.publish_app_transition_platform_events('app.woken');
 
 
 --
@@ -105867,6 +106480,13 @@ CREATE TRIGGER builds_builder_node_scope BEFORE INSERT OR UPDATE ON public.build
 
 
 --
+-- Name: builds builds_platform_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER builds_platform_events AFTER UPDATE OF status ON public.builds FOR EACH ROW EXECUTE FUNCTION public.publish_build_platform_events();
+
+
+--
 -- Name: compute_nodes cache_inspection_roster_changed; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -106640,6 +107260,13 @@ CREATE TRIGGER custom_domain_binding_version BEFORE UPDATE OF app_id, environmen
 
 
 --
+-- Name: custom_domains custom_domains_platform_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER custom_domains_platform_events AFTER UPDATE OF verified_at, cert_status ON public.custom_domains FOR EACH ROW EXECUTE FUNCTION public.publish_custom_domain_platform_events();
+
+
+--
 -- Name: customer_operation_executions customer_operation_backend_identity; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -107043,6 +107670,13 @@ CREATE TRIGGER deployments_lifecycle_webhooks AFTER UPDATE OF status ON public.d
 --
 
 CREATE TRIGGER deployments_mail_failure_guard BEFORE INSERT OR DELETE OR UPDATE OF status, app_id, scope, deployed_by_user_id, deleted_at, mail_failure_revision, mail_failed_at, mail_failure_account_id, mail_failure_account_revision, mail_failure_app_revision, mail_failure_success_revision ON public.deployments FOR EACH ROW EXECUTE FUNCTION public.stamp_deployment_mail_failure();
+
+
+--
+-- Name: deployments deployments_platform_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER deployments_platform_events AFTER UPDATE OF status, rollout_state ON public.deployments FOR EACH ROW EXECUTE FUNCTION public.publish_deployment_platform_events();
 
 
 --
@@ -107886,6 +108520,13 @@ CREATE CONSTRAINT TRIGGER finalize_project_release_activation_receipt AFTER INSE
 
 
 --
+-- Name: financial_budget_alerts financial_budget_alerts_platform_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER financial_budget_alerts_platform_events AFTER INSERT ON public.financial_budget_alerts FOR EACH ROW EXECUTE FUNCTION public.publish_budget_platform_events();
+
+
+--
 -- Name: financial_budget_revisions financial_budget_revision_immutable; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -107897,6 +108538,13 @@ CREATE TRIGGER financial_budget_revision_immutable BEFORE DELETE OR UPDATE ON pu
 --
 
 CREATE TRIGGER financial_budget_revision_notify AFTER INSERT ON public.financial_budget_revisions FOR EACH ROW EXECUTE FUNCTION public.notify_financial_budget_revision();
+
+
+--
+-- Name: financial_budget_stops financial_budget_stops_platform_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER financial_budget_stops_platform_events AFTER INSERT ON public.financial_budget_stops FOR EACH ROW EXECUTE FUNCTION public.publish_budget_platform_events();
 
 
 --
@@ -108719,6 +109367,13 @@ CREATE TRIGGER job_runs_capture_dead_letter_event AFTER UPDATE OF dead_letter_co
 
 
 --
+-- Name: job_runs job_runs_platform_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER job_runs_platform_events AFTER UPDATE OF aggregate_status ON public.job_runs FOR EACH ROW EXECUTE FUNCTION public.publish_job_run_platform_events();
+
+
+--
 -- Name: job_runs job_runs_schedule_occurrence; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -108884,6 +109539,13 @@ CREATE TRIGGER managed_postgres_cutover_sql_owner BEFORE INSERT OR UPDATE OF sta
 --
 
 CREATE TRIGGER managed_postgres_database_bindings_guard BEFORE UPDATE OF state ON public.managed_postgres_databases FOR EACH ROW EXECUTE FUNCTION public.guard_managed_postgres_database_bindings();
+
+
+--
+-- Name: managed_postgres_databases managed_postgres_databases_platform_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER managed_postgres_databases_platform_events AFTER UPDATE OF state ON public.managed_postgres_databases FOR EACH ROW EXECUTE FUNCTION public.publish_managed_postgres_platform_events();
 
 
 --
@@ -110375,6 +111037,20 @@ CREATE TRIGGER private_network_peering_set_updated_at_trg BEFORE UPDATE ON publi
 --
 
 CREATE TRIGGER private_network_set_updated_at_trg BEFORE UPDATE ON public.private_networks FOR EACH ROW EXECUTE FUNCTION public.private_network_set_updated_at();
+
+
+--
+-- Name: product_control_customers product_control_customers_platform_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER product_control_customers_platform_events AFTER INSERT OR UPDATE OF plan, revision, suspended, payment_method_at, trial_resolved_at ON public.product_control_customers FOR EACH ROW EXECUTE FUNCTION public.publish_product_customer_platform_events();
+
+
+--
+-- Name: product_control_overdue_holds product_control_overdue_holds_platform_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER product_control_overdue_holds_platform_events AFTER INSERT OR DELETE ON public.product_control_overdue_holds FOR EACH ROW EXECUTE FUNCTION public.publish_product_overdue_platform_events();
 
 
 --
@@ -130205,6 +130881,30 @@ ALTER TABLE ONLY public.sandbox_egress_policies
 
 ALTER TABLE ONLY public.sandbox_egress_proxies
     ADD CONSTRAINT sandbox_egress_proxies_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_job_secrets sandbox_job_secrets_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_secrets
+    ADD CONSTRAINT sandbox_job_secrets_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_jobs sandbox_jobs_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_jobs
+    ADD CONSTRAINT sandbox_jobs_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_jobs sandbox_jobs_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_jobs
+    ADD CONSTRAINT sandbox_jobs_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
 
 
 --

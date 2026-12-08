@@ -662,6 +662,55 @@ func (c *LocalCacheBackend) Get(ctx context.Context, key string) (io.ReadCloser,
 	return c.fetch(ctx, key, c.parentKey(key), c.refresh())
 }
 
+// GetRange serves a cached interval or asks the parent without filling the cache.
+func (c *LocalCacheBackend) GetRange(ctx context.Context, key string, offset, length int64) (io.ReadCloser, error) {
+	if err := validateKey(key); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !c.refresh() {
+		if cached, ok := c.openCache(key); ok {
+			// A resume may arrive at a cold replica. The shared parent must
+			// be able to reopen at a nonzero offset.
+			resumable := offset == 0 && length > 1 && c.parentCanResume(ctx, key)
+			body, err := rangeBody(cached, offset, length)
+			if body, ok := body.(*rangeReadCloser); ok {
+				body.resumable = resumable
+			}
+			return body, err
+		}
+	}
+	return GetRange(ctx, c.parent, c.parentKey(key), offset, length)
+}
+
+func (c *LocalCacheBackend) parentCanResume(ctx context.Context, key string) bool {
+	// Limit the check so an unavailable parent does not prevent a warm read.
+	probeCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	parentKey := c.parentKey(key)
+	switch parent := c.parent.(type) {
+	case ByteRangeReader:
+		body, err := parent.GetRange(probeCtx, parentKey, 1, 1)
+		if err != nil {
+			return false
+		}
+		defer func() { _ = body.Close() }()
+		_, wrapped := body.(*rangeReadCloser)
+		return !wrapped || RangeCanResume(body)
+	case *LocalStorageBackend:
+		body, err := GetRange(probeCtx, parent, parentKey, 1, 1)
+		if err != nil {
+			return false
+		}
+		defer func() { _ = body.Close() }()
+		return RangeCanResume(body)
+	default:
+		return false
+	}
+}
+
 // Refresh bypasses an existing local entry, reads the canonical parent, and
 // replaces the cache before returning it. Unlike the legacy environment seam,
 // this operation is scoped to one call and is safe for a live daemon.
