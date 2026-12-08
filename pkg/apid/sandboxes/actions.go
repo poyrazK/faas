@@ -120,7 +120,7 @@ func (h *Handler) apiActionSessionRefusal(ctx context.Context, store ActionStore
 func apiActionArgs(body api.SandboxActionRequest, networkMode string, timeoutSec int) (agentstore.SandboxActionArgs, *api.Problem) {
 	args := agentstore.SandboxActionArgs{URL: body.URL, Ref: body.Ref, Submit: body.Submit, Key: body.Key, Direction: body.Direction,
 		MaxChars: body.MaxChars, Screenshot: body.Screenshot, Values: body.Values, WaitFor: body.WaitFor, WaitMS: body.WaitMS,
-		Paths: body.Paths, Tab: body.Tab, Dialog: body.Dialog, StorageState: body.StorageState}
+		Paths: body.Paths, Tab: body.Tab, Dialog: body.Dialog, StorageState: body.StorageState, FullPage: body.FullPage, PDF: body.PDF}
 	if body.Text != nil {
 		args.Text = *body.Text
 	}
@@ -254,7 +254,8 @@ func (h *Handler) ListActions(w http.ResponseWriter, r *http.Request, acct state
 	out := api.SandboxActionList{Actions: make([]api.SandboxActionSummary, 0, len(rows))}
 	for _, a := range rows {
 		out.Actions = append(out.Actions, api.SandboxActionSummary{Seq: a.Seq, Kind: a.Kind, URL: a.Args.URL, Ref: a.Args.Ref, Tab: a.Args.Tab,
-			Tool: a.Args.Tool, State: a.State, ExitCode: a.ExitCode, CreatedAt: a.CreatedAt, FinishedAt: a.FinishedAt, HasScreenshot: a.ScreenshotBytes > 0})
+			Tool: a.Args.Tool, State: a.State, ExitCode: a.ExitCode, CreatedAt: a.CreatedAt, FinishedAt: a.FinishedAt, HasScreenshot: a.ScreenshotBytes > 0,
+			HasPDF: a.PDFBytes > 0})
 	}
 	if len(rows) == limit && rows[len(rows)-1].Seq > 1 {
 		out.NextBefore = rows[len(rows)-1].Seq

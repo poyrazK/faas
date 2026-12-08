@@ -12770,6 +12770,17 @@ var (
 	SandboxBrowserStorageStateMaxBytes   = 4 << 20
 	SandboxBrowserStorageStateCookiesMax = 3000
 	SandboxBrowserStorageStateOriginsMax = 200
+	// ADR-20261208072512 §2–§3: a pdf action's PDF is at most
+	// SandboxBrowserPDFMaxBytes; its header and footer templates are at most
+	// SandboxBrowserPDFTemplateMaxChars each; its kept copy outlives the
+	// session by SandboxBrowserPDFRetentionSec.
+	SandboxBrowserPDFMaxBytes         = 25 << 20
+	SandboxBrowserPDFTemplateMaxChars = 16_384
+	SandboxBrowserPDFRetentionSec     = 86_400
+	// ADR-20261208072512 §1: a full-page screenshot's sides are at most
+	// SandboxScreenshotFullPageMaxPx CSS pixels (Chromium's largest
+	// capture); a larger page is clipped.
+	SandboxScreenshotFullPageMaxPx = 16_384
 	// ADR-20261128180713 §3: GET …/actions/{seq}?wait= long-polls at most
 	// SandboxActionWaitMaxSec; GET …/actions lists SandboxActionListDefault
 	// actions a page unless limit asks for up to SandboxActionListMax.

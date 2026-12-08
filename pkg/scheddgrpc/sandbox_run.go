@@ -133,7 +133,7 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		ActionDone: func(_ context.Context, d sched.SandboxActionDone) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_ActionDone{ActionDone: &scheddpb.SandboxRunActionDone{
 				ActionId: d.ActionID, ExitCode: int32(d.ExitCode), Output: d.Output, TimedOut: d.TimedOut, Truncated: d.Truncated,
-				Error: d.Error, ScreenshotBytes: d.ScreenshotBytes}}})
+				Error: d.Error, ScreenshotBytes: d.ScreenshotBytes, PdfBytes: d.PDFBytes}}})
 		},
 		TaskDone: func(_ context.Context, d sched.SandboxTaskDone) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_TaskDone{TaskDone: &scheddpb.SandboxRunTaskDone{
@@ -263,7 +263,7 @@ func sandboxActionFromProto(a *scheddpb.SandboxRunAction) *sched.SandboxAction {
 		Values: a.GetValues(), WaitFor: a.GetWaitFor(), WaitMS: a.GetWaitMs(), Paths: a.GetPaths(), Tab: int(a.GetTab()),
 		Desktop: desktopActionFromProto(a.GetDesktop()), MCPTool: a.GetMcpTool(), MCPArguments: a.GetMcpArguments(),
 		Capture: sandboxCaptureFromProto(a.GetCapture()), Dialog: sandboxDialogFromProto(a.GetDialog()),
-		StorageState: sandboxStorageStateFromProto(a.GetStorageState())}
+		StorageState: sandboxStorageStateFromProto(a.GetStorageState()), FullPage: a.GetFullPage(), PDF: a.GetPdf()}
 }
 
 // sandboxStorageStateFromProto is a storage state action's workspace file

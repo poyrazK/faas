@@ -3826,6 +3826,13 @@ message RunSandboxAction {
   // storage_state is a storage_state_import's or storage_state_export's
   // workspace file (ADR-20261206194509 §2).
   RunSandboxStorageState storage_state = 23;
+  // full_page makes the screenshot the whole page, not the viewport
+  // (ADR-20261208072512 §1).
+  bool full_page = 24;
+  // pdf is a pdf action's workspace file and print options as the JSON of
+  // api.SandboxBrowserPDF (ADR-20261208072512 §2); vmmd validates it with
+  // api.ValidateSandboxBrowserPDF. Empty: the defaults.
+  bytes pdf = 25;
 }
 
 // RunSandboxStorageState is a storage state action's workspace file and, for
@@ -3908,6 +3915,9 @@ message RunSandboxActionDone {
   // screenshot_bytes is the size of the screenshot vmmd stored, or 0 when
   // none was asked or kept.
   int64 screenshot_bytes = 7;
+  // pdf_bytes is the size of a pdf action's PDF vmmd kept, or 0 when none
+  // was (ADR-20261208072512 §3).
+  int64 pdf_bytes = 8;
 }
 
 // RunSandboxTask is a sandbox task: a closed set of kinds, each a fixed

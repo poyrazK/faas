@@ -128,7 +128,9 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		// ADR-20261124075005 amendment 21: claimable sessions notify.
 		"20261207150631100_sandbox_session_claimable_notify.sql",
 		// ADR-20261206194509: storage state kinds (kind CHECK v6).
-		"20261208090000100_sandbox_browser_storage_state.sql", "20261208090000200_sandbox_browser_storage_state_validate.sql"} {
+		"20261208090000100_sandbox_browser_storage_state.sql", "20261208090000200_sandbox_browser_storage_state_validate.sql",
+		// ADR-20261208072512: pdf kind (kind CHECK v7) and kept PDFs.
+		"20261208100000100_sandbox_browser_pdf.sql", "20261208100000200_sandbox_browser_pdf_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

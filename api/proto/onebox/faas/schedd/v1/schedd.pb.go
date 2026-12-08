@@ -4397,7 +4397,14 @@ type SandboxRunAction struct {
 	Dialog *SandboxRunDialogAnswer `protobuf:"bytes,22,opt,name=dialog,proto3" json:"dialog,omitempty"`
 	// storage_state is a storage_state_import's or storage_state_export's
 	// workspace file (ADR-20261206194509 §2).
-	StorageState  *SandboxRunStorageState `protobuf:"bytes,23,opt,name=storage_state,json=storageState,proto3" json:"storage_state,omitempty"`
+	StorageState *SandboxRunStorageState `protobuf:"bytes,23,opt,name=storage_state,json=storageState,proto3" json:"storage_state,omitempty"`
+	// full_page makes the screenshot the whole page, not the viewport
+	// (ADR-20261208072512 §1).
+	FullPage bool `protobuf:"varint,24,opt,name=full_page,json=fullPage,proto3" json:"full_page,omitempty"`
+	// pdf is a pdf action's workspace file and print options as the JSON of
+	// api.SandboxBrowserPDF (ADR-20261208072512 §2); vmmd validates it with
+	// api.ValidateSandboxBrowserPDF. Empty: the defaults.
+	Pdf           []byte `protobuf:"bytes,25,opt,name=pdf,proto3" json:"pdf,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4589,6 +4596,20 @@ func (x *SandboxRunAction) GetDialog() *SandboxRunDialogAnswer {
 func (x *SandboxRunAction) GetStorageState() *SandboxRunStorageState {
 	if x != nil {
 		return x.StorageState
+	}
+	return nil
+}
+
+func (x *SandboxRunAction) GetFullPage() bool {
+	if x != nil {
+		return x.FullPage
+	}
+	return false
+}
+
+func (x *SandboxRunAction) GetPdf() []byte {
+	if x != nil {
+		return x.Pdf
 	}
 	return nil
 }
@@ -5002,8 +5023,11 @@ type SandboxRunActionDone struct {
 	// screenshot_bytes is the size of the screenshot vmmd stored, or 0 when
 	// none was asked or kept.
 	ScreenshotBytes int64 `protobuf:"varint,7,opt,name=screenshot_bytes,json=screenshotBytes,proto3" json:"screenshot_bytes,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// pdf_bytes is the size of a pdf action's PDF vmmd kept, or 0 when none
+	// was (ADR-20261208072512 §3).
+	PdfBytes      int64 `protobuf:"varint,8,opt,name=pdf_bytes,json=pdfBytes,proto3" json:"pdf_bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SandboxRunActionDone) Reset() {
@@ -5081,6 +5105,13 @@ func (x *SandboxRunActionDone) GetError() string {
 func (x *SandboxRunActionDone) GetScreenshotBytes() int64 {
 	if x != nil {
 		return x.ScreenshotBytes
+	}
+	return 0
+}
+
+func (x *SandboxRunActionDone) GetPdfBytes() int64 {
+	if x != nil {
+		return x.PdfBytes
 	}
 	return 0
 }
@@ -12528,7 +12559,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\tmax_chars\x18\x03 \x01(\x05R\bmaxChars\x12\x1d\n" +
 	"\n" +
 	"timeout_ms\x18\x04 \x01(\x03R\ttimeoutMs\x12(\n" +
-	"\x10max_output_bytes\x18\x05 \x01(\x03R\x0emaxOutputBytes\"\xaa\x06\n" +
+	"\x10max_output_bytes\x18\x05 \x01(\x03R\x0emaxOutputBytes\"\xd9\x06\n" +
 	"\x10SandboxRunAction\x12\x1b\n" +
 	"\taction_id\x18\x01 \x01(\tR\bactionId\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x10\n" +
@@ -12556,7 +12587,9 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\rmcp_arguments\x18\x14 \x01(\tR\fmcpArguments\x12F\n" +
 	"\acapture\x18\x15 \x01(\v2,.onebox.faas.schedd.v1.SandboxRunCaptureReadR\acapture\x12E\n" +
 	"\x06dialog\x18\x16 \x01(\v2-.onebox.faas.schedd.v1.SandboxRunDialogAnswerR\x06dialog\x12R\n" +
-	"\rstorage_state\x18\x17 \x01(\v2-.onebox.faas.schedd.v1.SandboxRunStorageStateR\fstorageState\"D\n" +
+	"\rstorage_state\x18\x17 \x01(\v2-.onebox.faas.schedd.v1.SandboxRunStorageStateR\fstorageState\x12\x1b\n" +
+	"\tfull_page\x18\x18 \x01(\bR\bfullPage\x12\x10\n" +
+	"\x03pdf\x18\x19 \x01(\fR\x03pdf\"D\n" +
 	"\x16SandboxRunStorageState\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x16\n" +
 	"\x06remove\x18\x02 \x01(\bR\x06remove\"D\n" +
@@ -12590,7 +12623,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x03ref\x18\x0e \x01(\x05R\x03ref\x12%\n" +
 	"\x0eelement_action\x18\x0f \x01(\tR\relementAction\x12\x14\n" +
 	"\x05scope\x18\x10 \x01(\tR\x05scope\x12\x16\n" +
-	"\x06triple\x18\x11 \x01(\bR\x06triple\"\xe4\x01\n" +
+	"\x06triple\x18\x11 \x01(\bR\x06triple\"\x81\x02\n" +
 	"\x14SandboxRunActionDone\x12\x1b\n" +
 	"\taction_id\x18\x01 \x01(\tR\bactionId\x12\x1b\n" +
 	"\texit_code\x18\x02 \x01(\x05R\bexitCode\x12\x16\n" +
@@ -12598,7 +12631,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\ttimed_out\x18\x04 \x01(\bR\btimedOut\x12\x1c\n" +
 	"\ttruncated\x18\x05 \x01(\bR\ttruncated\x12\x14\n" +
 	"\x05error\x18\x06 \x01(\tR\x05error\x12)\n" +
-	"\x10screenshot_bytes\x18\a \x01(\x03R\x0fscreenshotBytes\"\x9a\x01\n" +
+	"\x10screenshot_bytes\x18\a \x01(\x03R\x0fscreenshotBytes\x12\x1b\n" +
+	"\tpdf_bytes\x18\b \x01(\x03R\bpdfBytes\"\x9a\x01\n" +
 	"\x12SandboxRunTaskDone\x12\x1b\n" +
 	"\texit_code\x18\x01 \x01(\x05R\bexitCode\x12\x16\n" +
 	"\x06output\x18\x02 \x01(\fR\x06output\x12\x1b\n" +

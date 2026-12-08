@@ -472,6 +472,15 @@ func (q *Queries) ClearSandboxBrowserChallengeChannels(ctx context.Context, db D
 	return err
 }
 
+const clearSandboxPDF = `-- name: ClearSandboxPDF :exec
+UPDATE sandbox_actions SET pdf_key = NULL WHERE id = $1::text::uuid
+`
+
+func (q *Queries) ClearSandboxPDF(ctx context.Context, db DBTX, id string) error {
+	_, err := db.Exec(ctx, clearSandboxPDF, id)
+	return err
+}
+
 const clearSandboxScreenshot = `-- name: ClearSandboxScreenshot :exec
 UPDATE sandbox_actions SET screenshot_key = NULL WHERE id = $1::text::uuid
 `
@@ -1235,6 +1244,46 @@ func (q *Queries) ExpireQueuedSandboxSessions(ctx context.Context, db DBTX) (int
 	return result.RowsAffected(), nil
 }
 
+const expiredSandboxPDFs = `-- name: ExpiredSandboxPDFs :many
+SELECT a.id::text AS id, a.pdf_key::text AS pdf_key
+ FROM sandbox_actions a JOIN sandbox_sessions sb ON sb.id = a.session_id
+ WHERE a.pdf_key IS NOT NULL AND sb.closed_at IS NOT NULL
+ AND sb.closed_at < now() - make_interval(secs => $1::integer)
+ ORDER BY sb.closed_at LIMIT $2::integer
+`
+
+type ExpiredSandboxPDFsParams struct {
+	RetentionS int32
+	MaxRows    int32
+}
+
+type ExpiredSandboxPDFsRow struct {
+	ID     string
+	PdfKey string
+}
+
+// ADR-20261208072512 §3: pdf actions' kept PDFs of sessions that ended at
+// least retention_s ago, for agentd's sweep to delete.
+func (q *Queries) ExpiredSandboxPDFs(ctx context.Context, db DBTX, arg ExpiredSandboxPDFsParams) ([]ExpiredSandboxPDFsRow, error) {
+	rows, err := db.Query(ctx, expiredSandboxPDFs, arg.RetentionS, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ExpiredSandboxPDFsRow{}
+	for rows.Next() {
+		var i ExpiredSandboxPDFsRow
+		if err := rows.Scan(&i.ID, &i.PdfKey); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const expiredSandboxScreenshots = `-- name: ExpiredSandboxScreenshots :many
 SELECT a.id::text AS id, a.screenshot_key::text AS screenshot_key
  FROM sandbox_actions a JOIN sandbox_sessions sb ON sb.id = a.session_id
@@ -1468,12 +1517,13 @@ func (q *Queries) FinishEndedSandboxBrowserRecordings(ctx context.Context, db DB
 const finishSandboxAction = `-- name: FinishSandboxAction :one
 UPDATE sandbox_actions a SET state='done', exit_code=$1::integer, output=$2::bytea, finished_at=now(),
   screenshot_key=$3::text, screenshot_bytes=$4::bigint,
+  pdf_key=$5::text, pdf_bytes=$6::bigint,
   -- An HTTP API action (ADR-20261128180713 §3) answers no thread: its
   -- caller reads it, so it is settled as it ends.
   delivered_at=CASE WHEN a.endpoint_id IS NULL THEN now() ELSE a.delivered_at END
  FROM sandbox_sessions sb
- WHERE a.id=$5::text::uuid AND a.state='running' AND sb.id=a.session_id
- AND sb.lease_token=$6::text
+ WHERE a.id=$7::text::uuid AND a.state='running' AND sb.id=a.session_id
+ AND sb.lease_token=$8::text
  RETURNING a.session_id::text AS session_id, (a.endpoint_id IS NOT NULL)::boolean AS deliver
 `
 
@@ -1482,6 +1532,8 @@ type FinishSandboxActionParams struct {
 	Output          []byte
 	ScreenshotKey   pgtype.Text
 	ScreenshotBytes pgtype.Int8
+	PdfKey          pgtype.Text
+	PdfBytes        pgtype.Int8
 	ID              string
 	LeaseToken      string
 }
@@ -1499,6 +1551,8 @@ func (q *Queries) FinishSandboxAction(ctx context.Context, db DBTX, arg FinishSa
 		arg.Output,
 		arg.ScreenshotKey,
 		arg.ScreenshotBytes,
+		arg.PdfKey,
+		arg.PdfBytes,
 		arg.ID,
 		arg.LeaseToken,
 	)
@@ -1960,7 +2014,8 @@ func (q *Queries) GetAgentVersion(ctx context.Context, db DBTX, arg GetAgentVers
 
 const getSandboxAction = `-- name: GetSandboxAction :one
 SELECT a.kind, a.args, a.state, a.exit_code, a.output, coalesce(a.screenshot_key, '')::text AS screenshot_key,
-  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes
+  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes, coalesce(a.pdf_key, '')::text AS pdf_key,
+  coalesce(a.pdf_bytes, 0)::bigint AS pdf_bytes
  FROM sandbox_actions a
  WHERE a.session_id = $1::text::uuid AND a.account_id = $2::text::uuid
  AND a.seq = $3::integer
@@ -1980,6 +2035,8 @@ type GetSandboxActionRow struct {
 	Output          []byte
 	ScreenshotKey   string
 	ScreenshotBytes int64
+	PdfKey          string
+	PdfBytes        int64
 }
 
 // One action of the account's session, for GET /v1/sandboxes/{id}/actions/{seq}.
@@ -1994,6 +2051,8 @@ func (q *Queries) GetSandboxAction(ctx context.Context, db DBTX, arg GetSandboxA
 		&i.Output,
 		&i.ScreenshotKey,
 		&i.ScreenshotBytes,
+		&i.PdfKey,
+		&i.PdfBytes,
 	)
 	return i, err
 }
@@ -4171,7 +4230,7 @@ func (q *Queries) ListNodeOnlySandboxCaptures(ctx context.Context, db DBTX, maxR
 
 const listSandboxActions = `-- name: ListSandboxActions :many
 SELECT a.seq, a.kind, a.args, a.state, a.exit_code, a.created_at, a.finished_at,
-  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes, a.id::text AS id
+  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes, a.id::text AS id, coalesce(a.pdf_bytes, 0)::bigint AS pdf_bytes
  FROM sandbox_actions a
  WHERE a.session_id = $1::text::uuid AND a.account_id = $2::text::uuid
  AND a.seq < $3::integer
@@ -4195,6 +4254,7 @@ type ListSandboxActionsRow struct {
 	FinishedAt      pgtype.Timestamptz
 	ScreenshotBytes int64
 	ID              string
+	PdfBytes        int64
 }
 
 // ADR-20261128180713 §3: a session's actions, newest first, for GET
@@ -4223,6 +4283,7 @@ func (q *Queries) ListSandboxActions(ctx context.Context, db DBTX, arg ListSandb
 			&i.FinishedAt,
 			&i.ScreenshotBytes,
 			&i.ID,
+			&i.PdfBytes,
 		); err != nil {
 			return nil, err
 		}
@@ -5320,7 +5381,7 @@ SELECT a.id::text AS id, a.session_id::text AS session_id, a.account_id::text AS
   coalesce(a.endpoint_id::text, '')::text AS endpoint_id, coalesce(a.thread_id, '')::text AS thread_id,
   coalesce(a.tool_call_id, '')::text AS tool_call_id, coalesce(a.issued_at, a.created_at)::timestamptz AS issued_at, a.exit_code, a.output,
   sb.state AS session_state, coalesce(sb.outcome_code, '')::text AS outcome_code,
-  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes
+  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes, coalesce(a.pdf_bytes, 0)::bigint AS pdf_bytes
  FROM sandbox_actions a JOIN sandbox_sessions sb ON sb.id = a.session_id
  WHERE a.state = 'done' AND a.delivered_at IS NULL AND a.endpoint_id IS NOT NULL
  ORDER BY a.finished_at, a.id LIMIT $1::integer
@@ -5342,6 +5403,7 @@ type ListUndeliveredSandboxActionsRow struct {
 	SessionState    string
 	OutcomeCode     string
 	ScreenshotBytes int64
+	PdfBytes        int64
 }
 
 // Ended gregale_browser actions whose result apid has not yet published
@@ -5372,6 +5434,7 @@ func (q *Queries) ListUndeliveredSandboxActions(ctx context.Context, db DBTX, ma
 			&i.SessionState,
 			&i.OutcomeCode,
 			&i.ScreenshotBytes,
+			&i.PdfBytes,
 		); err != nil {
 			return nil, err
 		}

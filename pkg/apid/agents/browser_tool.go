@@ -59,7 +59,8 @@ var errBrowserNeedsCaller = api.NewProblem(http.StatusUnauthorized, api.CodeUnau
 // (ADR-20261206083500 §5).
 var browserActions = map[string]bool{"navigate": true, "click": true, "type": true, "press": true, "scroll": true, "back": true, "snapshot": true,
 	"select": true, "hover": true, "wait": true, "tab_open": true, "tab_switch": true, "tab_close": true,
-	api.SandboxBrowserActionNetwork: true, api.SandboxBrowserActionConsole: true, api.SandboxBrowserActionNetworkBody: true}
+	api.SandboxBrowserActionNetwork: true, api.SandboxBrowserActionConsole: true, api.SandboxBrowserActionNetworkBody: true,
+	api.SandboxBrowserActionPDF: true}
 
 // browserKeys are the keys press takes, as gregale-browser's ACT_KEYS.
 var browserKeys = api.SandboxBrowserKeys
@@ -115,6 +116,10 @@ type browserArguments struct {
 	// dialogs, and Dialog an action's answer to one (ADR-20261206152828).
 	Dialogs string                          `json:"dialogs"`
 	Dialog  *api.SandboxBrowserDialogAnswer `json:"dialog"`
+	// FullPage makes the screenshot the whole page, and PDF is a pdf
+	// action's print options (ADR-20261208072512).
+	FullPage bool                   `json:"full_page"`
+	PDF      *api.SandboxBrowserPDF `json:"pdf"`
 }
 
 func browserTool() rapTool {
@@ -127,7 +132,8 @@ func browserTool() rapTool {
 			"wait_ms), back, snapshot, tab_open (url), tab_switch (tab) and tab_close (tab) act on that session; close ends it. " +
 			"network (requests: status, timing, redacted headers; limit, after, url_contains, errors_only), console (console " +
 			"messages and uncaught errors; limit, after, level) and network_body (entry, a request's seq; needs open's " +
-			"capture_bodies) read what the session's pages did, without touching them. " +
+			"capture_bodies) read what the session's pages did, without touching them. pdf prints the active tab to a PDF (pdf: " +
+			"Playwright's page.pdf() options in snake case); the result's pdf_url serves it for a day after the session ends. " +
 			"The session answers JavaScript dialogs itself (OK on alerts, Cancel on questions; open's dialogs changes that) and the " +
 			"result's dialogs says what was asked and answered; a page action's dialog ({accept, text}) answers the tab's open " +
 			"dialog or the next one the action opens, and a result with dialog_open has no snapshot until one does. " +
@@ -137,7 +143,7 @@ func browserTool() rapTool {
 			"type": "object",
 			"properties": map[string]any{
 				"action": map[string]any{"type": "string", "enum": []string{"open", "navigate", "click", "hover", "type", "select", "press",
-					"scroll", "wait", "back", "snapshot", "tab_open", "tab_switch", "tab_close", "network", "console", "network_body", "close"}},
+					"scroll", "wait", "back", "snapshot", "tab_open", "tab_switch", "tab_close", "network", "console", "network_body", "pdf", "close"}},
 				"session_id": map[string]any{"type": "string", "description": "The session open returned; every action but open needs it"},
 				"url":        map[string]any{"type": "string", "format": "uri", "description": "open's, navigate's and tab_open's http or https URL"},
 				"ref": map[string]any{"type": "integer", "minimum": 1,
@@ -154,6 +160,10 @@ func browserTool() rapTool {
 				"direction": map[string]any{"type": "string", "enum": []string{"up", "down"}, "description": "scroll's direction"},
 				"screenshot": map[string]any{"type": "boolean",
 					"description": "Also capture the viewport as a JPEG; the result's screenshot_url serves it for a day after the session ends"},
+				"full_page": map[string]any{"type": "boolean",
+					"description": fmt.Sprintf("With screenshot: capture the whole page, not the viewport (each side at most %d px)",
+						api.SandboxScreenshotFullPageMaxPx)},
+				"pdf": browserPDFSchema(),
 				"record": map[string]any{"type": "boolean",
 					"description": "open records the session: its frames and a timeline of its actions; close returns recording_url, a replay page"},
 				"egress_proxy": map[string]any{"type": "string", "maxLength": 63,
@@ -231,7 +241,7 @@ func browserArgs(raw json.RawMessage) (browserArguments, agentstore.SandboxActio
 	}
 	act := agentstore.SandboxActionArgs{URL: args.URL, Ref: args.Ref, Submit: args.Submit, Key: args.Key, Direction: args.Direction,
 		MaxChars: args.MaxChars, Screenshot: args.Screenshot, Values: args.Values, WaitFor: args.WaitFor, WaitMS: args.WaitMS, Tab: args.Tab,
-		Dialog: args.Dialog}
+		Dialog: args.Dialog, FullPage: args.FullPage, PDF: args.PDF}
 	if args.Dialog != nil && (args.Action == "open" || args.Action == "close") {
 		return args, act, "dialog goes with a page action; open's dialogs sets how the session answers"
 	}
@@ -253,7 +263,7 @@ func browserArgs(raw json.RawMessage) (browserArguments, agentstore.SandboxActio
 	}
 	if args.Action != "open" && args.Action != "close" && !browserActions[args.Action] {
 		return args, act, "action must be open, navigate, click, hover, type, select, press, scroll, wait, back, snapshot, tab_open, " +
-			"tab_switch, tab_close, network, console, network_body or close"
+			"tab_switch, tab_close, network, console, network_body, pdf or close"
 	}
 	if (args.EgressProxy != "" || args.LifetimeS != 0 || args.MaxActions != 0 || args.Locale != "" || args.Timezone != "" ||
 		args.Geolocation != nil || args.Device != "" || args.Viewport != nil || args.UserAgent != "" || args.CaptureBodies ||
@@ -442,6 +452,14 @@ type browserToolResult struct {
 	// why an asked-for one was not kept.
 	ScreenshotURL   string `json:"screenshot_url,omitempty"`
 	ScreenshotError string `json:"screenshot_error,omitempty"`
+	// ScreenshotClipped: the full-page screenshot is the page's top-left
+	// part (ADR-20261208072512 §1).
+	ScreenshotClipped bool `json:"screenshot_clipped,omitempty"`
+	// PDF is a pdf action's {path, bytes}; PDFURL serves the PDF, and
+	// PDFError says why it was not kept (ADR-20261208072512 §3).
+	PDF      json.RawMessage `json:"pdf,omitempty"`
+	PDFURL   string          `json:"pdf_url,omitempty"`
+	PDFError string          `json:"pdf_error,omitempty"`
 	// Capture is a capture read's answer (ADR-20261206083500 §4).
 	Capture json.RawMessage `json:"capture,omitempty"`
 	// Dialogs are the JavaScript dialogs the action saw, and DialogOpen
@@ -449,6 +467,33 @@ type browserToolResult struct {
 	Dialogs    []json.RawMessage `json:"dialogs,omitempty"`
 	DialogOpen json.RawMessage   `json:"dialog_open,omitempty"`
 	Error      string            `json:"error,omitempty"`
+}
+
+// browserPDFSchema is the pdf field's schema: Playwright's page.pdf()
+// options in snake case (ADR-20261208072512 §2). The session's files are
+// out of reach, so the path is not offered.
+func browserPDFSchema() map[string]any {
+	length := map[string]any{"type": "string", "maxLength": 12, "description": "A CSS length such as 1cm, 0.5in, 10mm or 20px"}
+	return map[string]any{"type": "object", "description": "pdf's print options; Letter, portrait, no margins when omitted",
+		"properties": map[string]any{
+			"format":           map[string]any{"type": "string", "enum": api.SandboxBrowserPDFFormats},
+			"width":            length,
+			"height":           length,
+			"landscape":        map[string]any{"type": "boolean"},
+			"scale":            map[string]any{"type": "number", "minimum": 0.1, "maximum": 2},
+			"print_background": map[string]any{"type": "boolean", "description": "Print background colours and images"},
+			"page_ranges":      map[string]any{"type": "string", "maxLength": 200, "description": "Such as 1-5, 8, 11-13"},
+			"margin": map[string]any{"type": "object", "additionalProperties": false,
+				"properties": map[string]any{"top": length, "right": length, "bottom": length, "left": length}},
+			"display_header_footer": map[string]any{"type": "boolean"},
+			"header_template": map[string]any{"type": "string", "maxLength": api.SandboxBrowserPDFTemplateMaxChars,
+				"description": "HTML; elements with class date, title, url, pageNumber or totalPages are filled in"},
+			"footer_template":      map[string]any{"type": "string", "maxLength": api.SandboxBrowserPDFTemplateMaxChars},
+			"prefer_css_page_size": map[string]any{"type": "boolean"},
+			"outline":              map[string]any{"type": "boolean", "description": "Add bookmarks from the headings"},
+			"tagged":               map[string]any{"type": "boolean", "description": "An accessible (tagged) PDF"},
+		},
+		"additionalProperties": false}
 }
 
 // browserSnapshot is gregale-browser act's output.
@@ -467,6 +512,10 @@ type browserSnapshot struct {
 	Challenge     json.RawMessage   `json:"challenge"`
 	Dialogs       []json.RawMessage `json:"dialogs"`
 	DialogOpen    json.RawMessage   `json:"dialog_open"`
+	// ADR-20261208072512 §1: a full-page screenshot cut to its largest
+	// size, or not kept for being over the size cap.
+	ScreenshotClipped  bool `json:"screenshot_clipped"`
+	ScreenshotTooLarge bool `json:"screenshot_too_large"`
 }
 
 // browserDialogNotice is what the model reads when its tab has a dialog
@@ -491,11 +540,13 @@ func browserEndResult(end agentstore.SandboxActionEnd) browserToolResult {
 	switch {
 	case end.ExitCode != nil && *end.ExitCode == 0 && api.IsSandboxBrowserCaptureKind(end.Kind) && json.Valid(end.Output):
 		result.Capture = json.RawMessage(bytes.TrimSpace(end.Output))
+	case end.ExitCode != nil && *end.ExitCode == 0 && end.Kind == api.SandboxBrowserActionPDF && json.Valid(end.Output):
+		result.PDF = json.RawMessage(bytes.TrimSpace(end.Output))
 	case end.ExitCode != nil && *end.ExitCode == 0 && json.Unmarshal(end.Output, &snap) == nil:
 		result.URL, result.Title, result.Status, result.Elements = snap.URL, snap.Title, snap.Status, snap.Elements
 		result.MoreElements, result.Text, result.Truncated = snap.MoreElements, snap.Text, snap.Truncated
 		result.Tabs, result.WaitMet, result.PopupsBlocked, result.Downloads = snap.Tabs, snap.WaitMet, snap.PopupsBlocked, snap.Downloads
-		result.Dialogs = snap.Dialogs
+		result.Dialogs, result.ScreenshotClipped = snap.Dialogs, snap.ScreenshotClipped
 		if len(snap.Challenge) > 0 && string(snap.Challenge) != "null" {
 			result.Challenge, result.Notice = snap.Challenge, browserChallengeNotice
 		}
@@ -527,6 +578,12 @@ func (h *Handler) browserEndPost(grant CallbackToken, inv rapInvocation, end age
 	case end.Args.Screenshot && result.Error == "":
 		result.ScreenshotError = fmt.Sprintf("the screenshot was not kept: the page could not be captured, or it was over %d bytes",
 			api.SandboxScreenshotMaxBytes)
+	}
+	switch {
+	case end.PDFBytes > 0:
+		result.PDFURL = result.ResultURL + "/pdf"
+	case end.Kind == api.SandboxBrowserActionPDF && result.Error == "":
+		result.PDFError = "the PDF was printed but could not be kept; try again"
 	}
 	for {
 		text, _ := json.Marshal(result)

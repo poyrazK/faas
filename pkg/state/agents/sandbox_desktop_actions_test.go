@@ -49,7 +49,7 @@ func TestDesktopSessions(t *testing.T) {
 	if ok, err := s.StartSandboxAction(ctx, next[0].ID, "tok"); err != nil || !ok {
 		t.Fatalf("start = %v, %v", ok, err)
 	}
-	if err := s.FinishSandboxAction(ctx, next[0].ID, "tok", &code, nil, agents.SandboxScreenshot{}); err != nil {
+	if err := s.FinishSandboxAction(ctx, next[0].ID, "tok", &code, nil, agents.SandboxActionKept{}); err != nil {
 		t.Fatal(err)
 	}
 	x, y := 0, 799
