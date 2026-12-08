@@ -366,6 +366,9 @@ func testGitHubActionsFastAPI(t *testing.T, gated, rollback bool) {
 	_, err = store.UpsertDeploymentHostingReceipt(ctx, deployed.ID, receipt)
 	must(err)
 	must(store.MarkDeploymentLive(ctx, deployed.ID))
+	beginPushFixtureReadiness(t, ctx, store, deployed.ID)
+	_, err = store.CloseDeploymentStage(ctx, deployed.ID, state.StageReadiness, time.Now())
+	must(err)
 	github.runs[2] = githubdgrpc.PushWorkflowRun{RunID: 42, Attempt: 2, Status: "completed", Conclusion: "success"}
 
 	github.streamBody = io.NopCloser(bytes.NewReader(archive))

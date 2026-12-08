@@ -23,7 +23,7 @@ ORDER BY d.received_at DESC, d.delivery_id
 LIMIT sqlc.arg(max_deliveries)::integer;
 
 -- name: ListGitHubPushReleaseDeployments :many
-SELECT d.id::text AS deployment_id, b.id::text AS build_id, d.status, b.status AS build_status, d.api_hosting_receipt
+SELECT d.id::text AS deployment_id, b.id::text AS build_id, d.status, b.status AS build_status, d.api_hosting_receipt, d.stage_state
 FROM deployments d
 JOIN builds b ON b.id = d.build_id AND b.deployment_id = d.id
 JOIN apps a ON a.id = d.app_id AND a.account_id = sqlc.arg(account_id) AND a.status <> 'deleted'

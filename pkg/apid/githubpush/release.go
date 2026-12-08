@@ -190,6 +190,8 @@ func describeDeployment(out *api.GitHubPushRelease, deployment state.GitHubPushD
 	switch {
 	case deployment.Status.IsTerminal():
 		out.Status, out.Terminal, out.Message = string(deployment.Status), true, "The deployment "+string(deployment.Status)+"."
+	case deployment.Status == state.DeployLive && !api.DeploymentReadinessComplete(deployment.StageState):
+		out.Status, out.Terminal, out.Message = "checking", false, "The exact deployment is finishing its readiness checks."
 	case deployment.Status == state.DeployLive:
 		out.Status, out.Terminal, out.Message = "live", true, "The exact deployment is ready. There is no recorded exact HTTP check."
 		if out.HTTPCheck != nil {

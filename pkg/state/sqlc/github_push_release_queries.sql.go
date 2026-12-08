@@ -175,7 +175,7 @@ func (q *Queries) ListGitHubPushReleaseDeliveries(ctx context.Context, db DBTX, 
 }
 
 const listGitHubPushReleaseDeployments = `-- name: ListGitHubPushReleaseDeployments :many
-SELECT d.id::text AS deployment_id, b.id::text AS build_id, d.status, b.status AS build_status, d.api_hosting_receipt
+SELECT d.id::text AS deployment_id, b.id::text AS build_id, d.status, b.status AS build_status, d.api_hosting_receipt, d.stage_state
 FROM deployments d
 JOIN builds b ON b.id = d.build_id AND b.deployment_id = d.id
 JOIN apps a ON a.id = d.app_id AND a.account_id = $1 AND a.status <> 'deleted'
@@ -206,6 +206,7 @@ type ListGitHubPushReleaseDeploymentsRow struct {
 	Status            string
 	BuildStatus       string
 	ApiHostingReceipt []byte
+	StageState        []byte
 }
 
 func (q *Queries) ListGitHubPushReleaseDeployments(ctx context.Context, db DBTX, arg ListGitHubPushReleaseDeploymentsParams) ([]ListGitHubPushReleaseDeploymentsRow, error) {
@@ -231,6 +232,7 @@ func (q *Queries) ListGitHubPushReleaseDeployments(ctx context.Context, db DBTX,
 			&i.Status,
 			&i.BuildStatus,
 			&i.ApiHostingReceipt,
+			&i.StageState,
 		); err != nil {
 			return nil, err
 		}

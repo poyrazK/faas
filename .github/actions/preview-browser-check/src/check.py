@@ -145,13 +145,15 @@ def run_playwright(access, deployment, directory, workloads=None, spec_digest=""
             matches_committed_spec = False
         if not matches_committed_spec:
             return observed, "Verify committed Playwright spec"
+    # Allow 20 seconds for browser setup, plus redemption (10s) and navigation (15s) per workload.
+    prepare_timeout = 20 + 25 * (len(workloads) if workloads else 1)
     try:
         settings = {"accessURL": access, "deploymentID": deployment, "directory": directory,
                     "workloads": workloads, "parent": os.environ["GREGALE_PREVIEW_PARENT"],
                     "probePath": probe_path}
         probe = subprocess.run(["node", str(ACTION_SOURCE / "prepare.cjs")],
                                input=json.dumps(settings),
-                               text=True, capture_output=True, timeout=45, check=True)
+                               text=True, capture_output=True, timeout=prepare_timeout, check=True)
         if workloads:
             expected = sorted(w["deployment_id"] for w in workloads)
             prepared = json.loads(probe.stdout)

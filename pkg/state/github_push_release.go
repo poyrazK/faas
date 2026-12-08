@@ -28,6 +28,7 @@ type GitHubPushDeployment struct {
 	Status                DeploymentStatus
 	BuildStatus           BuildStatus
 	HostingReceipt        []byte
+	StageState            []byte
 }
 
 type GitHubPushReleaseStore interface {
@@ -71,7 +72,8 @@ func (s *PgStore) GitHubPushDeployments(ctx context.Context, target GitHubPushRe
 	deployments := make([]GitHubPushDeployment, 0, len(rows))
 	for _, row := range rows {
 		deployments = append(deployments, GitHubPushDeployment{DeploymentID: row.DeploymentID, BuildID: row.BuildID,
-			Status: DeploymentStatus(row.Status), BuildStatus: BuildStatus(row.BuildStatus), HostingReceipt: row.ApiHostingReceipt})
+			Status: DeploymentStatus(row.Status), BuildStatus: BuildStatus(row.BuildStatus),
+			HostingReceipt: row.ApiHostingReceipt, StageState: row.StageState})
 	}
 	return deployments, nil
 }

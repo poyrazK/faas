@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -58,7 +59,12 @@ exports.chromium = {launch: async () => ({
             "https://web.example/": "web-id",
             "https://api.example/healthz": "api-id",
           };
-          onResponse({url: () => url, headerValue: async () => probes[url]});
+          const path = new URL(url).pathname;
+          const noContent = path === "/ready";
+          const id = noContent || path === "/aborted" || path === "/timeout" ? "api-id" : probes[url];
+          onResponse({url: () => url, status: () => noContent ? 204 : 200, headerValue: async () => id});
+          if (noContent || path === "/aborted") throw new Error("page.goto: net::ERR_ABORTED");
+          if (path === "/timeout") throw new Error("page.goto: Timeout exceeded");
         },
         close: async () => {},
       };
@@ -77,6 +83,10 @@ exports.chromium = {launch: async () => ({
                 ({**settings, "workloads": workloads}, '["web-id","api-id"]'),
                 ({**settings, "probePath": "/"}, ""),
                 ({**settings, "deploymentID": "different"}, ""),
+                ({**settings, "probePath": "/ready"}, "api-id"),
+                ({**settings, "probePath": "/ready", "deploymentID": "different"}, ""),
+                ({**settings, "probePath": "/aborted"}, ""),
+                ({**settings, "probePath": "/timeout"}, ""),
                 ({**settings, "probePath": "//web.example/"}, ""),
             ):
                 with self.subTest(payload=payload):
@@ -84,6 +94,29 @@ exports.chromium = {launch: async () => ({
                                             input=json.dumps(payload), capture_output=True, text=True, timeout=5)
                     self.assertEqual(result.returncode, 0 if expected else 1)
                     self.assertEqual(result.stdout, expected)
+
+    def test_browser_preparation_budget_covers_each_selected_workload(self):
+        original_directory = Path.cwd()
+        with tempfile.TemporaryDirectory() as directory:
+            os.chdir(directory)
+            try:
+                spec = Path("fixture.spec.cjs")
+                spec.touch()
+                for count, expected_timeout in ((0, 45), (1, 45), (4, 120)):
+                    with (
+                        self.subTest(workloads=count),
+                        patch.dict(browser_check.os.environ, {"GREGALE_BROWSER_SPEC": spec.name,
+                                                            "GREGALE_PREVIEW_PARENT": "api",
+                                                            "GREGALE_BROWSER_EXECUTABLE": "fixture-chromium"}),
+                        patch.object(browser_check.subprocess, "run", side_effect=[
+                            None, subprocess.TimeoutExpired("node", expected_timeout),
+                        ]) as run,
+                    ):
+                        result = browser_check.run_playwright(GRANT["access_url"], DEPLOYMENT, directory, [{}] * count or None)
+                        self.assertEqual(result[1], "Verify exact workloads in Chromium")
+                        self.assertEqual(run.call_args.kwargs["timeout"], expected_timeout)
+            finally:
+                os.chdir(original_directory)
 
     def test_rejected_production_grant_fails_before_playwright(self):
         for problem in (CHANGED, SUPERSEDED, {}):

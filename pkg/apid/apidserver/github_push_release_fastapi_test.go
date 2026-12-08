@@ -232,6 +232,14 @@ func TestGitHubPushReleaseFastAPI(t *testing.T) {
 	_, err = store.UpsertDeploymentHostingReceipt(ctx, push.DeploymentID, receipt)
 	must(err)
 	must(store.MarkDeploymentLive(ctx, push.DeploymentID))
+	beginPushFixtureReadiness(t, ctx, store, push.DeploymentID)
+	pending := readMCP(commit, "", "")
+	if pending.Status != "checking" || pending.Terminal || pending.DeploymentID != push.DeploymentID ||
+		pending.HTTPCheck == nil || pending.HTTPCheck.DeploymentID != push.DeploymentID {
+		t.Fatalf("MCP should continue watching the exact deployment while readiness is open: %+v", pending)
+	}
+	_, err = store.CloseDeploymentStage(ctx, push.DeploymentID, state.StageReadiness, time.Now())
+	must(err)
 
 	review, err := admin.PlanDeploymentRebuild(ctx, baseline.ID, api.DeploymentRebuildCacheBypass)
 	must(err)
@@ -275,6 +283,23 @@ func TestGitHubPushReleaseFastAPI(t *testing.T) {
 	}
 	t.Logf("CLI and hosted MCP agreed that signed push deployment %s / build %s returned FastAPI HTTP %d. The separate same-SHA rebuild %s remained queued.",
 		push.DeploymentID, push.BuildID, cliResult.HTTPCheck.HTTPStatus, rebuild.DeploymentID)
+}
+
+func beginPushFixtureReadiness(t *testing.T, ctx context.Context, store *state.PgStore, deploymentID string) {
+	t.Helper()
+	deployment, err := store.DeploymentByID(ctx, deploymentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stage state.StageState
+	if err := json.Unmarshal(deployment.StageState, &stage); err != nil {
+		t.Fatal(err)
+	}
+	if stage.Current != state.StageReadiness {
+		if _, err := store.AppendDeploymentStage(ctx, deploymentID, stage.Current, state.StageReadiness, time.Now(), ""); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func verifyPrivatePushFastAPI(t *testing.T, baseURL, slug, release string) apihostingreceipt.SmokeResult {
