@@ -517,6 +517,9 @@ func (m *management) promoteDeployment(ctx context.Context, args applyArgs) (any
 		}
 		return nil, invalid("promotion_acceptance_unresolved", "check the original promotion action outcome before proceeding")
 	}
+	if err := requirePromotableCanary(d); err != nil {
+		return nil, err
+	}
 	if p.PullRequestURL != "" {
 		if err := m.verifyBaseline(ctx, p); err != nil {
 			return nil, err

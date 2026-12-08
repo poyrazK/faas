@@ -12,6 +12,7 @@ import (
 )
 
 var ErrReleaseReviewChanged = errors.New("reviewed app configuration or release changed")
+var ErrReviewedCanaryAborted = errors.New("reviewed canary aborted before completing")
 
 type ReleaseReviewStore interface {
 	ReadReleaseReview(context.Context, string, string) (api.AppReleaseReview, error)

@@ -6848,6 +6848,9 @@ func (m *MemStore) updateDeploymentTraffic(ctx context.Context, id string, newPe
 		if len(reviews) != 1 || reviews[0] == nil {
 			return Deployment{}, ErrInvalidArgument
 		}
+		if abortedCanaryCandidate(d) {
+			return Deployment{}, ErrReviewedCanaryAborted
+		}
 		current, err := m.releaseReviewLocked(d.AppID, normalizedDeploymentScope(d.Scope))
 		if err != nil {
 			return Deployment{}, err

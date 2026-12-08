@@ -108,6 +108,25 @@ func TestPlanPromotionReportsRequiredBrowserCheck(t *testing.T) {
 		!strings.Contains(string(plan["staged_response"]), "https://github.com/octo/fastapi/actions/runs/1234") {
 		t.Fatalf("missing browser check in promotion plan: %s", plan)
 	}
+
+	f.mu.Lock()
+	aborted := f.deployments[deployment]
+	aborted.RolloutState, aborted.CanaryTotalSteps = "aborted", 4
+	f.deployments[deployment] = aborted
+	f.mu.Unlock()
+
+	if refused := callTool(t, ctx, cs, "gregale_plan_promotion", args, true); string(refused["code"]) != `"canary_aborted"` {
+		t.Fatalf("planning an aborted rollout returned %s", refused)
+	}
+	applyArgs := map[string]any{"plan_id": planID(t, plan)}
+	if refused := callTool(t, ctx, cs, "gregale_promote_deployment", applyArgs, true); string(refused["code"]) != `"canary_aborted"` {
+		t.Fatalf("applying an earlier plan for an aborted rollout returned %s", refused)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.current != baseline {
+		t.Fatalf("aborted candidate replaced the serving release: %s", f.current)
+	}
 }
 
 func TestPlanPromotionRequiresGitHubJobForExactRelease(t *testing.T) {

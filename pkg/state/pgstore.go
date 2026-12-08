@@ -9449,13 +9449,19 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 	// can't accept traffic — operators route traffic to live rows.
 	targetState := Deployment{ID: id}
 	if err := tx.QueryRow(ctx,
-		`select status, traffic_percent, coalesce(commit_sha, ''), stage_state from deployments where id = $1`,
-		id).Scan(&targetState.Status, &targetState.TrafficPercent, &targetState.CommitSHA, &targetState.StageState); err != nil {
+		`select status, traffic_percent, coalesce(commit_sha, ''), stage_state,
+		        rollout_state, canary_total_steps, rollout_completed_at
+		   from deployments where id = $1`,
+		id).Scan(&targetState.Status, &targetState.TrafficPercent, &targetState.CommitSHA, &targetState.StageState,
+		&targetState.RolloutState, &targetState.CanaryTotalSteps, &targetState.RolloutCompletedAt); err != nil {
 		return Deployment{}, fmt.Errorf("state: read deployment status %s: %w", id, err)
 	}
 	if targetState.Status != DeployLive {
 		return Deployment{}, fmt.Errorf("state: deployment %s status=%s: %w",
 			id, targetState.Status, ErrDeploymentNotLive)
+	}
+	if len(reviews) > 0 && abortedCanaryCandidate(targetState) {
+		return Deployment{}, ErrReviewedCanaryAborted
 	}
 	if err := targetState.checkStagedPreviewRouteTraffic(newPercent); err != nil {
 		return Deployment{}, err

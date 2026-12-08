@@ -19,6 +19,10 @@ TEST_PATH = re.compile(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*\.(?:spec|test)\.(?
 TITLE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._:/()-]{0,119}")
 
 
+class BrowserCheckRejected(ValueError):
+    pass
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *_args, **_kwargs):
         return None
@@ -206,6 +210,11 @@ def validate_workload_access(grant, identity, request):
     return workloads
 
 
+def superseded_preview_check(request, status, response):
+    return (status == 409 and bool(request.get("pr_number")) and isinstance(response, dict)
+            and response.get("code") == "preview_browser_check_superseded")
+
+
 def main():
     head, request = deployment_event()
     if request.get("environment"):
@@ -213,10 +222,15 @@ def main():
         if digest:
             request["spec_sha256"] = digest
     status, grant = exchange(request)
-    if status == 409 and (not request.get("environment") or grant.get("code") in (
-            "preview_verification_target_changed", "preview_browser_check_superseded")):
-        print("This preview is still building, was replaced, or already has a browser check.")
+    if superseded_preview_check(request, status, grant):
+        print("A newer preview or browser check replaced this check.")
         return 0
+    if status == 409 and request.get("pr_number") and isinstance(grant, dict) and grant.get("code") in (
+            "preview_not_ready", "preview_verification_target_changed"):
+        print("This event no longer selects a ready PR preview.")
+        return 0
+    if status == 409:
+        raise BrowserCheckRejected("Gregale rejected the browser check before Playwright ran. Inspect the deployment and its required spec.")
     deployment = request["deployment_id"]
     identity = grant.get("check", {})
     access = grant.get("access_url", "")
@@ -235,11 +249,11 @@ def main():
     else:
         request["observed_deployment_id"] = observed
     status, result = exchange(request)
-    if status == 409:
-        print("The deployment changed before the browser check finished.")
+    if superseded_preview_check(request, status, result):
+        print("A newer preview or browser check replaced this check.")
         return 0
     if status != 200 or result.get("check", {}).get("outcome") != request["outcome"]:
-        raise ValueError("Gregale did not record the browser check")
+        raise BrowserCheckRejected("Gregale did not record the browser check for the selected deployment.")
     summary = f"Browser check {request['outcome']} for deployment {deployment} at {head}."
     if workloads:
         releases = ", ".join(w["parent_app"] + " " + w["deployment_id"] for w in workloads)
@@ -267,5 +281,7 @@ def committed_spec_digest(head, spec):
 if __name__ == "__main__":
     try:
         sys.exit(main())
+    except BrowserCheckRejected as error:
+        sys.exit(str(error))
     except (KeyError, OSError, TypeError, ValueError):
         sys.exit("Could not complete Gregale's browser check. Check the workflow and GitHub binding.")

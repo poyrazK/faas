@@ -10,6 +10,13 @@ import (
 	"github.com/onebox-faas/faas/pkg/previewrepro"
 )
 
+func requirePromotableCanary(d api.DeploymentResponse) error {
+	if d.CanaryTotalSteps > 0 && d.RolloutState == "aborted" && d.RolloutCompletedAt == nil {
+		return invalid("canary_aborted", "This canary aborted before completing. Inspect its rollout and stage a corrected release.")
+	}
+	return nil
+}
+
 func (m *management) requireStagedPromotionChecks(ctx context.Context, d api.DeploymentResponse, required bool) error {
 	timeline, ok := m.exactReleaseTimeline(ctx, d)
 	unavailable := invalid("staged_github_check_required", "Refresh the release after Gregale can verify the required GitHub Actions jobs.")
@@ -249,6 +256,9 @@ func (m *management) planPromotion(ctx context.Context, a planPromotionArgs) (an
 	}
 	if d.AppID != p.AppID || normalizedScope(d.Scope) != p.Scope || d.Status != "live" || d.TrafficPercent != 0 || d.ID == p.ExpectedCurrentID {
 		return nil, invalid("not_staged", "the deployment must be live at 0% traffic in this app and scope; wait for it with gregale_wait_deployment")
+	}
+	if err := requirePromotableCanary(d); err != nil {
+		return nil, err
 	}
 	if p.review == nil || p.review.LatestDeploymentID != d.ID {
 		return nil, invalid("not_latest", "only the app's latest revision can be promoted; a newer deployment exists, so plan its promotion instead")

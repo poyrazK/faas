@@ -218,7 +218,7 @@ func (s *server) stagingEvidenceAction(ctx context.Context, app state.App, d sta
 		return &api.ReleaseNextAction{Kind: api.ReleaseActionOpenStagingCheck, Message: "Inspect the staged application response and build logs.",
 			URL: "/dashboard/apps/" + url.PathEscape(app.Slug) + "/deployments/" + url.PathEscape(d.ID)}
 	}
-	if staged.Status != "verified" || response.Status != "live" || response.TrafficPercent != 0 {
+	if staged.Status != "verified" || response.Status != "live" || response.TrafficPercent != 0 || state.AbortedCanaryCandidate(d) {
 		return nil
 	}
 	if d.StagedPreviewRouteBlocked() {
