@@ -2,9 +2,9 @@ package registrycache
 
 import (
 	"bytes"
-	"errors"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -655,7 +655,7 @@ type stallWriter struct {
 }
 
 func (s *stallWriter) Header() http.Header { return s.header }
-func (s *stallWriter) WriteHeader(int)      {}
+func (s *stallWriter) WriteHeader(int)     {}
 func (s *stallWriter) Write(b []byte) (int, error) {
 	<-s.release
 	return len(b), nil

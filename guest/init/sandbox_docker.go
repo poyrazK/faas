@@ -104,8 +104,8 @@ func dockerDaemonConfig(mirrors []string) ([]byte, error) {
 		// The socket's group is the session user's own gid: guest-init
 		// starts commands with that gid and no supplementary groups, so the
 		// image's docker group never applies to them.
-		"group": strconv.Itoa(sandboxUID),
-		"features":              map[string]bool{"containerd-snapshotter": false},
+		"group":    strconv.Itoa(sandboxUID),
+		"features": map[string]bool{"containerd-snapshotter": false},
 	}
 	if len(mirrors) > 0 {
 		urls := make([]string, 0, len(mirrors))

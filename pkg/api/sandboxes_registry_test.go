@@ -18,8 +18,8 @@ func TestSandboxRegistryHostMatchesDomainsAndSubdomainsOnly(t *testing.T) {
 		// Exact hosts: anyone can name a bucket "<x>.docker-images-prod" or
 		// a subdomain under the distribution's shared parent.
 		"exfil.docker-images-prod.s3.dualstack.us-east-1.amazonaws.com": false,
-		"x.d2glxqk2uabbnd.cloudfront.net": false,
-		"": false, "example.com": false, "evilgithub.com": false, "github.com.evil.net": false,
+		"x.d2glxqk2uabbnd.cloudfront.net":                               false,
+		"":                                                              false, "example.com": false, "evilgithub.com": false, "github.com.evil.net": false,
 		"debian.org": false, "ubuntu.com": false, "golang.org": false, "svc.gregale": false,
 	} {
 		if got := SandboxRegistryHost(name); got != want {

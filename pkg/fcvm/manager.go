@@ -4196,7 +4196,7 @@ type WakeRequest struct {
 	sandboxManifest string
 	// sandboxDockerBoot is Lease.SandboxDockerBoot.
 	sandboxDockerBoot string
-	RehearsalRunID  string // exact durable containment run; ordinary legacy callers may omit it
+	RehearsalRunID    string // exact durable containment run; ordinary legacy callers may omit it
 	// EnvironmentBranchContained asks for the contained branch profile
 	// (ADR-20261031193635). It can only add containment: vmmd reads the
 	// deployment's policy either way, and refuses a mismatch.
