@@ -356,7 +356,7 @@ var catalog = map[string]Render{
 	// probe 2026-11-21, R4-3: 15, 5, 3 and 6 prod failures in 30 days).
 	api.CodeDeploymentVerificationUnavailable: {
 		Hint: "Gregale could not start your new release to check it; your current release keeps serving",
-		Why:  "the platform check that boots the new release once before it takes traffic could not get a slot or a node in time, usually because the app's instances were all busy or a node was being replaced; nothing in your code was tested",
+		Why:  "the platform check that boots the new release once before it takes traffic could not finish, usually because the app's instances were all busy or a node was being replaced, sometimes because a platform service it needs (such as the one that opens an MCP probe secret) was unavailable; the error message names the cause when it is known; nothing in your code was tested",
 		Fix:  "• deploy again; the previous release is still serving\n• if it repeats, check `gregale app health <slug> --explain` for instances held at the app's concurrency limit\n• include the deployment id in a support report if a third attempt fails",
 	},
 	api.CodeReleaseCommandFailed: {

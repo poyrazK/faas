@@ -202,3 +202,25 @@ func TestInvalidSmokeOriginIsTerminalConfigurationFailure(t *testing.T) {
 		}
 	}
 }
+
+// A contract-unavailable failure names a cause written for customers, and
+// keeps every other cause (which may hold internal detail) out of the message.
+func TestContractUnavailableNamesPublicReason(t *testing.T) {
+	tests := []struct {
+		name  string
+		cause error
+		want  string
+	}{
+		{name: "public reason", cause: fmt.Errorf("list: %w", &PublicReasonError{Reason: "the probe secret is not set", Err: errors.New("secretd 10.20.0.1: refused")}),
+			want: "API contract evidence is temporarily unavailable: the probe secret is not set"},
+		{name: "internal cause", cause: errors.New("secretd 10.20.0.1: refused"), want: "API contract evidence is temporarily unavailable"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := (&VerificationUnavailableError{Code: SmokeErrorContractUnavailable, Cause: tc.cause}).Error()
+			if got != tc.want {
+				t.Fatalf("Error() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

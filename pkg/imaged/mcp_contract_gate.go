@@ -412,7 +412,7 @@ func openProbeSecret(ctx context.Context, g ToolContractGate, app state.App, dep
 	}
 	leases, ok := g.Store.(state.VerificationLeaseStore)
 	if g.Secrets == nil || g.NodeName == "" || !ok {
-		return "", nil, errors.New("this node cannot open the MCP probe secret")
+		return "", nil, &apihostingreceipt.PublicReasonError{Reason: "the platform cannot open the MCP probe secret on this node (a Gregale issue, not your server)"}
 	}
 	until := time.Now().Add(budget + api.VerificationLeaseGrace)
 	if err := leases.PutDeploymentVerificationLease(ctx, dep.ID, app.ID, g.NodeName, until); err != nil {
@@ -422,11 +422,12 @@ func openProbeSecret(ctx context.Context, g ToolContractGate, app state.App, dep
 	values, missing, err := g.Secrets.OpenVerificationSecrets(ctx, app.ID, dep.ID, []string{name})
 	if err != nil {
 		release()
-		return "", nil, fmt.Errorf("open MCP probe secret: %w", err)
+		return "", nil, &apihostingreceipt.PublicReasonError{Reason: "the platform's secret service could not open the MCP probe secret (a Gregale issue, not your server)",
+			Err: fmt.Errorf("open MCP probe secret: %w", err)}
 	}
 	if len(missing) > 0 || values[name] == "" {
 		release()
-		return "", nil, fmt.Errorf("the MCP probe secret %s is not set in this deployment's environment", name)
+		return "", nil, &apihostingreceipt.PublicReasonError{Reason: fmt.Sprintf("the MCP probe secret %s is not set in this deployment's environment; set it with gregale env set, or republish the listing with another --probe-secret", name)}
 	}
 	return values[name], release, nil
 }
