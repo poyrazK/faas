@@ -346,7 +346,7 @@ func mergeByKey(seeds []workloadSeed) []Workload {
 			RootDir:             b.rootDir,
 			Dockerfile:          b.dockerfile,
 			DockerfileBuild:     b.dockerfileBuild.Clone(),
-			GoCommand:           goCommandForBuild(b.goCommand, b.dockerfile, b.image),
+			GoCommand:           goCommandForBuild(b.goCommand, b.dockerfile, b.image, b.dockerfileBuild),
 			Image:               b.image,
 			Command:             b.command,
 			CommandShell:        b.commandShell,

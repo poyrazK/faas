@@ -13,7 +13,9 @@ import (
 )
 
 // composeDockerfileBuild reads a source-built service's build.args,
-// build.target (ADR-20261019142544) and build.secrets (ADR-20261022185329).
+// build.target (ADR-20261019142544), build.secrets (ADR-20261022185329),
+// build.ssh (ADR-20261207173000) and build.dockerfile_inline
+// (ADR-20261207190000), which builds with Docker whatever the context holds.
 // build is the interpolated build declaration and rawBuild the same mapping
 // before interpolation; env is the source's .env, which also supplies
 // arguments declared without a value; secrets are the top-level secret
@@ -28,8 +30,13 @@ func composeDockerfileBuild(fsys fs.FS, build any, rawBuild map[string]any, env 
 	_, hasTarget := declared["target"]
 	_, hasSecrets := declared["secrets"]
 	_, hasSSH := declared["ssh"]
-	if !hasArgs && !hasTarget && !hasSecrets && !hasSSH {
+	rawInline, hasInline := declared["dockerfile_inline"]
+	if !hasArgs && !hasTarget && !hasSecrets && !hasSSH && !hasInline {
 		return nil, nil, nil
+	}
+	inline, isString := rawInline.(string)
+	if hasInline && (!isString || strings.TrimSpace(inline) == "") {
+		return nil, nil, fmt.Errorf("build.dockerfile_inline must be the Dockerfile's text")
 	}
 	args, warnings, err := composeBuildArgs(declared["args"], env)
 	if err != nil {
@@ -46,7 +53,7 @@ func composeDockerfileBuild(fsys fs.FS, build any, rawBuild map[string]any, env 
 		return nil, nil, err
 	}
 	warnings = append(warnings, sshWarnings...)
-	options := &api.DockerfileBuildOptions{Args: args, Secrets: buildSecrets, SSH: buildSSH}
+	options := &api.DockerfileBuildOptions{Args: args, Secrets: buildSecrets, SSH: buildSSH, Inline: inline}
 	if raw, ok := declared["target"]; ok && raw != nil {
 		target, isString := raw.(string)
 		if !isString {
@@ -59,6 +66,12 @@ func composeDockerfileBuild(fsys fs.FS, build any, rawBuild map[string]any, env 
 	}
 	if options.IsZero() {
 		return nil, warnings, nil
+	}
+	if options.Inline != "" {
+		if options.Target != "" && !slices.Contains(dockerfileStages(options.Inline), strings.ToLower(options.Target)) {
+			return nil, nil, fmt.Errorf("build.target %q is not a stage in build.dockerfile_inline; name one declared with FROM ... AS", options.Target)
+		}
+		return options, warnings, nil
 	}
 	dockerfilePath, found, err := composeBuildDockerfile(fsys, context, dockerfile)
 	if err != nil {

@@ -19041,17 +19041,18 @@ const (
 
 	// A drain schedule (a cron the CLI creates) wakes a parked Data API so
 	// changes recorded by other writers publish: each run waits at most
-	// DataAPIChangeHooksDrainWait for the backlog and the cron allows
-	// DataAPIChangeHooksDrainCronTimeout. DataAPIChangeHooksDrainPath is the
-	// runtime route, answered only for platform cron requests.
-	DataAPIChangeHooksDrainWait        = 45 * time.Second
-	DataAPIChangeHooksDrainCronTimeout = 60 * time.Second
-	DataAPIChangeHooksDrainPath        = "/__gregale/hooks/drain"
+	// DataAPIChangeHooksDrainWait for the backlog. A path cron takes no
+	// timeout of its own and runs under the runner's 30 s default
+	// (ADR-1150), so the wait stays below it and the run answers before the
+	// cron cuts it off. DataAPIChangeHooksDrainPath is the runtime route,
+	// answered only for platform cron requests.
+	DataAPIChangeHooksDrainWait = 25 * time.Second
+	DataAPIChangeHooksDrainPath = "/__gregale/hooks/drain"
 	// Scheduled jobs (ADR-20261130160000): each is one cron on the Data API
 	// app whose path starts with DataAPIJobsPathPrefix. A job name is at
 	// most DataAPIJobNameMaxLen of [a-z0-9_] and its arguments a JSON object
 	// of at most DataAPIJobArgsMaxBytes. A job runs within the request
-	// deadline; its cron allows DataAPIJobCronTimeout. A failure alert counts
+	// deadline (a path cron takes no timeout of its own). A failure alert counts
 	// failed runs over DataAPIJobAlertWindow.
 	DataAPIJobsPathPrefix  = "/__gregale/jobs/"
 	DataAPIJobNameMaxLen   = 32
@@ -19060,7 +19061,6 @@ const (
 	// its result the runtime logs (ADR-20261130160000).
 	DataAPIJobDefinitionMaxBytes = 8192
 	DataAPIJobResultMaxBytes     = 1024
-	DataAPIJobCronTimeout        = 30 * time.Second
 	DataAPIJobAlertWindow        = "24h"
 	// The change event table stops recording while this many changes wait to
 	// publish (ADR-20261022121642 amendment 2): a stage or an installation
@@ -21595,6 +21595,9 @@ const (
 	// DockerfileBuildSSHMax caps the SSH keys one Dockerfile build forwards
 	// (build.ssh, ADR-20261207173000); each one is an app secret vmmd opens.
 	DockerfileBuildSSHMax = 8
+	// DockerfileInlineMaxBytes caps a Compose build.dockerfile_inline
+	// (ADR-20261207190000); the text travels in the deployment's build options.
+	DockerfileInlineMaxBytes = 64 << 10
 )
 
 // SecretFilesMax caps the Compose secrets one service writes to
