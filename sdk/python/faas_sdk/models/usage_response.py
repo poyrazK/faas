@@ -22,6 +22,8 @@ class UsageResponse:
     mb_seconds: int
     requests: int
     included_gb_hours: int
+    app_slug: str | Unset = UNSET
+    """The app's slug, kept for an app deleted since; absent when the app row is gone."""
     cpu_usec: int | Unset = UNSET
     """Cumulative host cgroup CPU-µs (informational; not billed)."""
     tx_bytes: int | Unset = UNSET
@@ -49,6 +51,8 @@ class UsageResponse:
 
         included_gb_hours = self.included_gb_hours
 
+        app_slug = self.app_slug
+
         cpu_usec = self.cpu_usec
 
         tx_bytes = self.tx_bytes
@@ -69,6 +73,8 @@ class UsageResponse:
                 "included_gb_hours": included_gb_hours,
             }
         )
+        if app_slug is not UNSET:
+            field_dict["app_slug"] = app_slug
         if cpu_usec is not UNSET:
             field_dict["cpu_usec"] = cpu_usec
         if tx_bytes is not UNSET:
@@ -93,6 +99,8 @@ class UsageResponse:
 
         included_gb_hours = d.pop("included_gb_hours")
 
+        app_slug = d.pop("app_slug", UNSET)
+
         cpu_usec = d.pop("cpu_usec", UNSET)
 
         tx_bytes = d.pop("tx_bytes", UNSET)
@@ -108,6 +116,7 @@ class UsageResponse:
             mb_seconds=mb_seconds,
             requests=requests,
             included_gb_hours=included_gb_hours,
+            app_slug=app_slug,
             cpu_usec=cpu_usec,
             tx_bytes=tx_bytes,
             net_tx_bytes=net_tx_bytes,

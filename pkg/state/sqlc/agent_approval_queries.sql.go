@@ -224,6 +224,25 @@ func (q *Queries) DeferAgentApprovalNotification(ctx context.Context, db DBTX, a
 	return err
 }
 
+const deleteAPIKeyApprovalCategories = `-- name: DeleteAPIKeyApprovalCategories :exec
+DELETE FROM api_key_approval_categories WHERE key_id = $1::uuid
+`
+
+// The connection falls back to its account's default.
+func (q *Queries) DeleteAPIKeyApprovalCategories(ctx context.Context, db DBTX, keyID pgtype.UUID) error {
+	_, err := db.Exec(ctx, deleteAPIKeyApprovalCategories, keyID)
+	return err
+}
+
+const deleteAccountAgentApprovalDefault = `-- name: DeleteAccountAgentApprovalDefault :exec
+DELETE FROM account_agent_approval_defaults WHERE account_id = $1::uuid
+`
+
+func (q *Queries) DeleteAccountAgentApprovalDefault(ctx context.Context, db DBTX, accountID pgtype.UUID) error {
+	_, err := db.Exec(ctx, deleteAccountAgentApprovalDefault, accountID)
+	return err
+}
+
 const deleteAgentApprovalChannelBindings = `-- name: DeleteAgentApprovalChannelBindings :exec
 DELETE FROM agent_approval_channel_bindings
 WHERE account_id = $1::uuid AND org_id IS NOT DISTINCT FROM $2::uuid
@@ -320,6 +339,17 @@ func (q *Queries) GetAPIKeyConnectGrant(ctx context.Context, db DBTX, keyID pgty
 	var i GetAPIKeyConnectGrantRow
 	err := row.Scan(&i.GrantedBy, &i.GrantedAt)
 	return i, err
+}
+
+const getAccountAgentApprovalDefault = `-- name: GetAccountAgentApprovalDefault :one
+SELECT categories FROM account_agent_approval_defaults WHERE account_id = $1::uuid
+`
+
+func (q *Queries) GetAccountAgentApprovalDefault(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]string, error) {
+	row := db.QueryRow(ctx, getAccountAgentApprovalDefault, accountID)
+	var categories []string
+	err := row.Scan(&categories)
+	return categories, err
 }
 
 const getAgentApproval = `-- name: GetAgentApproval :one
@@ -919,5 +949,39 @@ func (q *Queries) RetryAgentApprovalNotification(ctx context.Context, db DBTX, a
 		arg.MaxAttempts,
 		arg.ApprovalID,
 	)
+	return err
+}
+
+const upsertAPIKeyApprovalCategories = `-- name: UpsertAPIKeyApprovalCategories :exec
+INSERT INTO api_key_approval_categories (key_id, categories)
+VALUES ($1::uuid, $2::text[])
+ON CONFLICT (key_id) DO UPDATE SET categories = EXCLUDED.categories
+`
+
+type UpsertAPIKeyApprovalCategoriesParams struct {
+	KeyID      pgtype.UUID
+	Categories []string
+}
+
+// ADR-20261104140058 amendment 2026-12-06: a person changes a connection's
+// own categories after it was minted.
+func (q *Queries) UpsertAPIKeyApprovalCategories(ctx context.Context, db DBTX, arg UpsertAPIKeyApprovalCategoriesParams) error {
+	_, err := db.Exec(ctx, upsertAPIKeyApprovalCategories, arg.KeyID, arg.Categories)
+	return err
+}
+
+const upsertAccountAgentApprovalDefault = `-- name: UpsertAccountAgentApprovalDefault :exec
+INSERT INTO account_agent_approval_defaults (account_id, categories, updated_at)
+VALUES ($1::uuid, $2::text[], now())
+ON CONFLICT (account_id) DO UPDATE SET categories = EXCLUDED.categories, updated_at = now()
+`
+
+type UpsertAccountAgentApprovalDefaultParams struct {
+	AccountID  pgtype.UUID
+	Categories []string
+}
+
+func (q *Queries) UpsertAccountAgentApprovalDefault(ctx context.Context, db DBTX, arg UpsertAccountAgentApprovalDefaultParams) error {
+	_, err := db.Exec(ctx, upsertAccountAgentApprovalDefault, arg.AccountID, arg.Categories)
 	return err
 }

@@ -75,6 +75,9 @@ const (
 // main is guest PID 1. Any fatal error here panics the VM (panic=1 in boot args
 // reboots it), which schedd observes as a failed wake.
 func main() {
+	if os.Getpid() != 1 && filepath.Base(os.Args[0]) == "gregale" {
+		os.Exit(runSandboxCLI(os.Args[1:], os.Stdout, os.Stderr, dialSandboxCLIHost))
+	}
 	// PostgreSQL's archive_command and restore_command run guest-init as an
 	// ordinary process (ADR-1027); only PID 1 boots.
 	if os.Getpid() != 1 && len(os.Args) > 1 && os.Args[1] == "archive-wal" {
@@ -404,6 +407,11 @@ func boot() error {
 	_ = f.Close()
 	if err != nil {
 		return err
+	}
+	if err := applyComposeHosts(guestHostsPath, manifest); err != nil {
+		// Like the platform's own hosts entries, a failure only logs: the
+		// app may not need the names (ADR-20261208090000).
+		slog.Default().Warn("compose hostname and extra_hosts", "err", err)
 	}
 	// ADR-047 (amended 2026-11-12): watch state-shaped directories,
 	// including data/ and db/ under the app's working directory, and ship
@@ -1499,6 +1507,9 @@ func runBuildOnce(m api.BuildManifest) error {
 	}
 
 	secretEnv, secretErr := buildSecretEnv(m)
+	if secretErr == nil {
+		secretErr = writeInlineDockerfile(m, buildInlineDockerfileDir)
+	}
 	if secretErr != nil {
 		if restoreRailpackConfig != nil {
 			_ = restoreRailpackConfig()
@@ -2091,12 +2102,12 @@ func buildArgv(m api.BuildManifest) []string {
 			"/usr/local/bin/buildctl", "--addr", "unix:///run/buildkit/buildkitd.sock", "build",
 			"--frontend", "dockerfile.v0",
 			"--local", "context=" + contextDir,
-			"--local", "dockerfile=" + m.Workdir,
+			"--local", "dockerfile=" + buildDockerfileDir(m),
 		}
 		if m.BuildDependencyDigest != "" {
 			argv = append(argv, "--no-cache")
 		}
-		if m.DockerfilePath != "" {
+		if m.DockerfilePath != "" && m.DockerfileBuild.InlineDockerfile() == "" {
 			argv = append(argv, "--opt", "filename="+m.DockerfilePath)
 		}
 		if m.DockerfileBuild != nil && m.DockerfileBuild.Target != "" {
@@ -2114,6 +2125,11 @@ func buildArgv(m api.BuildManifest) []string {
 		if m.DockerfileBuild != nil {
 			for i, secret := range m.DockerfileBuild.Secrets {
 				argv = append(argv, "--secret", "id="+secret.ID+",env="+buildSecretEnvName(i))
+			}
+			// build.ssh (ADR-20261207173000): buildctl loads each key file
+			// into the agent it forwards for that id.
+			for i, key := range m.DockerfileBuild.SSH {
+				argv = append(argv, "--ssh", key.ID+"="+buildSSHKeyPath(i))
 			}
 		}
 		for _, key := range publicBuildURLKeys(m.PublicBuildURLs) {
@@ -3041,6 +3057,13 @@ func pivotInto(root string) error {
 	}
 	if err := syscall.Chdir("/"); err != nil {
 		return err
+	}
+	// Sandbox sessions share the original executable with their CLI.
+	// Bind it while the runtime base is still mounted under oldroot.
+	if _, err := os.Stat("/" + sandboxManifestRelativePath); err == nil {
+		if err := installSandboxCLI(); err != nil {
+			slog.Default().Warn("sandbox: install Gregale CLI", "err", err)
+		}
 	}
 	// Detach the old root lazily.
 	_ = syscall.Unmount("/oldroot", syscall.MNT_DETACH)

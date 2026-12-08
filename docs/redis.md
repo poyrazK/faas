@@ -172,6 +172,43 @@ Each command runs as an app task, so `gregale app tasks` lists it. A key
 without `deploy:write` (an `apps:read` key, say) sees only the command's name
 there, not its arguments or reply.
 
+### Open an interactive client
+
+```bash
+gregale redis connect sessions
+gregale redis connect sessions --read-only --env staging
+gregale redis connect sessions --proxy --port 6380
+```
+
+`gregale redis connect` opens a session VM of an app bound to the cache, relays
+a local port to the cache through it, and runs `valkey-cli` or `redis-cli`
+against that port. Without either installed it opens its own prompt, with
+redis-cli's quoting, line editing and history, and replies printed the same
+way; `quit` or Ctrl-D leaves. Arguments after `--` go to the client (the prompt
+sends them as one command and exits). `--proxy` only keeps the tunnel open, for
+a GUI or another client: connect to the printed host and port. There is no
+password to copy: the cache admits the bound app's session VM.
+
+The session uses the binding for production, or for the environment named
+with `--environment`, and the first app bound there unless `--app` names
+another. A deleted app's binding is skipped. A cache with no binding there
+is refused with a `redis bind` hint.
+
+With `--read-only`, and always for a key without `deploy:write` (an
+`apps:read` key, say), the session may send read commands only: `GET`,
+`SCAN`, `HGETALL`, `XRANGE`, `SUBSCRIBE` and the like. Scripts are not
+allowed, not even `EVAL_RO`. Every other command answers `NOPERM this
+session is read-only`. The cache proxy enforces this, so no client can write
+through a read-only session. Read-only sessions are rolling out: where they
+are not on yet, `--read-only` answers `redis_read_only_unavailable` and a
+session needs a key with `deploy:write`.
+
+The session VM is a task of the bound app: `gregale app tasks` lists it, it
+counts toward the plan's app-task sessions and is billed like the app's other
+tasks, and it needs interactive sessions (as `gregale app exec -it` does).
+Opening the tunnel does not wake a parked cache; the first command sent to it
+does, and an idle session lets the cache park like any idle client.
+
 Agents connected over MCP can ask for a cache with `gregale_plan_redis`:
 the review names the cache it creates or reuses and the variable it sets,
 and `gregale_apply_provision` creates and binds it.
@@ -214,11 +251,49 @@ for the idle timeout.
 
 The cache is a cache: it has no disk persistence or replica.
 
-- Kept: data across parking and waking.
-- Lost: data when the cache's machine fails or the cache crashes.
+- Kept: data across parking and waking, also when the machine of a parked
+  cache fails.
+- Lost: data when the cache crashes or its machine fails while it runs. The
+  cache then starts empty; it never comes back with older data.
 
 Keep data you cannot lose in [managed PostgreSQL](postgres.md) or object
 storage.
+
+## Export and import
+
+Copy a cache's keys to a standard RDB file, and load one into a cache:
+
+```bash
+gregale redis export sessions --output sessions.rdb
+gregale redis import sessions sessions.rdb
+```
+
+Both run through a session of an app bound to the cache, like
+`gregale redis connect`, and take the same `--app` and `--env`.
+
+- Export reads every key with `SCAN`, `DUMP` and `PTTL` while the cache keeps
+  serving. Each key is copied whole, but keys written during the export may
+  be missing or newer. Stop the apps that write for an exact copy.
+- With `--output`, a failed export leaves no file. Without it the dump goes to
+  standard output, and a failed export leaves whatever was already written
+  there; delete it. With `--json`, the result goes to standard output when
+  you use `--output`, and to standard error otherwise.
+- The file loads in Redis and Valkey (`valkey-server --dbfilename
+  sessions.rdb`) as well as with `gregale redis import`.
+- Import loads each key with `RESTORE`. It refuses a cache that already
+  holds keys unless you add `--merge` (overwrite the keys the file has, keep
+  the rest) or `--replace` (empty the cache first; it asks you to type the
+  cache's name, or pass `--yes`; reading the dump from standard input with
+  `-`, pass `--yes`).
+- Import reads RDB files of Valkey and of Redis up to 7.2. A damaged file,
+  or one from Redis 7.4 or later, is refused before the cache is changed.
+  With `--replace`, a dump read from standard input is first copied to a
+  temporary file and checked the same way; otherwise a damaged stream stops
+  the import part way, keeping the keys already loaded.
+  Only database 0 is loaded. Keys whose expiry has passed are skipped, and
+  function libraries are not loaded.
+- A key the cache refuses, for instance because it is full, stops the
+  import; the keys already loaded stay, and the command says how many.
 
 ## Resize, update and restart
 

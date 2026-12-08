@@ -441,3 +441,62 @@ Owner decision, 2026-12-06: a long-running Python server with a small client, me
 
    About 11 ms of every action is saved; what is left is Python's own start (about 20 ms). Starting Python without `site` would save about 2 more, not worth a launcher that must add it back for the fallback.
 6. **Rollout.** The desktop base image alone. An older image has no server and its launcher runs every command itself.
+
+## Amendment 19 (2026-12-06): zoom
+
+Owner decision, 2026-12-06: a zoom action, its region given as x, y, width and height in the pixels of the screenshot the agent is looking at, answered at the screen's own pixels, scaled down only to fit 1280x800, in the MCP tools and the hosted tool. A scaled screenshot (amendments 16 and 17) of a 1920x1080 screen loses a third of its pixels, which small text needs.
+
+1. **The region.** x, y, width and height are on the last screenshot: scaled pixels when it was scaled, screen pixels when it was full size, as the act tool's points are. They are mapped to the screen's pixels the region covers, rounded outward and clipped to the screen (`desktopscale.ScreenRegion`). A region not wholly on the screenshot, or empty, is refused with the screenshot's size; the check compares without adding to the region's fields, so huge values cannot wrap past it. A zoom's own `scale` overrides the last screenshot's, in both tools.
+2. **The image.** The region at the screen's pixels; one larger than `SandboxDesktopScaleWidth` x `SandboxDesktopScaleHeight` (1280x800) is scaled down to fit it, never enlarged. The answer gives the region in screen pixels.
+3. **MCP.** `gregale_screenshot_sandbox_desktop` takes `zoom: {x, y, width, height}`. It takes a fresh screenshot (JPEG at quality 95, so a busy large screen stays within the screenshot cap), crops it on the server and answers in the call's format, JPEG at quality 90 unless asked otherwise. The answer's `zoom` gives the region in screen pixels and the image's size; it has no `screenshot`, as a zoom does not replace the screenshot the act tool's points are on, nor change their scale. It takes no tree or window list.
+4. **Hosted.** `gregale_desktop` takes action `zoom` with x, y, width and height. It records no action and runs nothing in the guest: it answers at once with the `screenshot_url` of the region of the session's last kept screenshot, `GET /v1/sandboxes/{id}/actions/{seq}/screenshot?crop=X,Y,W,H`. That screenshot's own `scale_from` says whether the region is in scaled pixels. A session without a kept screenshot is refused, and so is one whose last screenshot asked for was not kept or is not taken yet, rather than cropping an older screen than the agent saw.
+5. **The endpoint.** `?crop=X,Y,WIDTH,HEIGHT`, in the screenshot's own pixels, serves that region, scaled down to fit `?fit` or, without it, 1280x800, as a JPEG at quality 90. The header's size is checked against the region (422 when it is not wholly on the screenshot) and the decode bound of amendment 17 before decoding.
+6. **Rollout.** apid and the MCP server alone; every desktop image works, as the crop is made on the host.
+
+## Amendment 20 (2026-12-06): actions go out and come back on notifications
+
+Owner decision, 2026-12-06: wake the action path with Postgres notifications instead of polls. Measured on metal at main b3bd9f0ab1 (two runs), an action waited 8–99 ms for agentd to send it (its 100 ms ActionTick) and 7–242 ms for apid to deliver its result (its 250 ms loop): about 175 ms of a 0.3–0.9 s action.
+
+1. **Created.** apid sends `sandbox_action_created` with the session id after it records an action, from the agent tools and the HTTP API. The agentd replica holding that session wakes its pump, which sends the action at once.
+2. **Ended.** agentd sends `sandbox_action_ended` with the session id after it records the end of an action apid delivers into a thread, or ends a session's open ones. An HTTP API action is settled as it ends and sends nothing. apid wakes its delivery loop, which first drains the notifications already queued, so a burst of ends costs one delivery query rather than one each, and posts the results at once.
+3. **Nudges, not delivery.** The sandbox_actions rows stay the truth. A lost notification is caught by the polls, which stay as they are: agentd's ActionTick and apid's 250 ms loop. agentd listens for `sandbox_action_created` on the same subscription as `sandbox_session_request`, so it parks one LISTEN connection for both even with the notify hub off (`FAAS_DB_NOTIFY_HUB=0`). With the hub on, every subscription shares the daemon's one connection.
+4. **Rollout.** Either side can go first: an apid without the notifications leaves agentd on its tick, and an agentd without them leaves apid on its loop.
+5. **Measured** on metal, two runs each, before and after: pickup 8–99 ms → 1–2 ms, deliver 7–242 ms → 4–8 ms. Wall time per action: type 0.46–0.92 s → 0.31–0.46 s, triple click 0.76 → 0.61 s, tree 0.31–0.61 → 0.31 s, screenshot 0.16–0.31 → 0.16 s. The run phase (schedd, vmmd and the guest) is unchanged.
+
+## Amendment 21 (2026-12-07): a queued session is claimed on a notification
+
+Owner decision, 2026-12-07: make opening a desktop faster, starting with agentd's claim. agentd looks for sessions to claim every `PollInterval` (1 s by default), so a new or resumed session waited about half a second, up to a whole one, before any replica picked it up.
+
+1. **The notification.** A trigger on `sandbox_sessions` sends `sandbox_session_claimable` (no payload) when a row is inserted or its `state` or `resume_requested_at` changes and it is then claimable: `queued`, or `paused` with a resume asked for and no retry delay (`resume_not_before`) still to run. pg_notify folds identical notifications within a transaction, so a batch open sends one. A session a claim hands back sends nothing: `starting` back to `queued` when schedd has no room, `resuming` back to `paused`. Woken at once, the replicas would claim and requeue it as fast as the round trips allow while the nodes are full; the poll paces those retries, as before.
+2. **The wake.** agentd listens on the same subscription as `sandbox_session_request` and `sandbox_action_created` (amendment 20), so it parks no extra connection. A notification ends the claim loop's wait at once; several during one pass leave one wake behind them. Every replica wakes and races for the row with `FOR UPDATE SKIP LOCKED`, as the poll already does.
+3. **Nudges, not delivery.** The poll stays as the fallback for a lost notification and for a session that becomes claimable another way: a handed-back session, a retry delay ending, a fork's capture reaching the shared store, an image or template becoming ready, a slot under the account's cap freeing.
+4. **Rollout.** The migration is expand-only and first; an agentd without the listener ignores the notification and keeps polling.
+5. **Measured** on metal, after the change: the first open 7.1–8.2 s (8.2–8.5 s before), a second open on the same node 3.0–3.3 s (3.4–3.8 s before). gregale-desktop now writes its start steps to `/tmp/gregale-desktop/timeline` (the guest's monotonic clock), and `TestMetalAgentDesktopTool` logs them; `FAAS_E2E_DESKTOP_WARM=1` turns warm snapshots on and makes its second open restore the first one's capture.
+
+   | open | boot_ms | desktop start (Xvfb → ports → Xfce mapped) |
+   |---|---|---|
+   | cold boot, cold page cache | 6.8–7.8 s | 0.15 → 2.8 → 5.6–6.6 s |
+   | cold boot, warm page cache | 2.7–2.9 s | 0.06 → 1.1 → 2.0 s |
+   | warm snapshot restore | 3.1–3.6 s | 0.1 → 1.8–1.9 → 2.4–2.8 s |
+
+   A warm snapshot holds the desktop stopped (§3b), so a restore still starts Xvfb, the VNC ports and Xfce, more slowly than a cold boot on a node whose page cache holds the desktop's files: the restored guest faults its memory in. On such a node it saves nothing (3.5–4.1 s end to end against 3.0–3.3 s); it helps only a node whose cache has lost the desktop.
+6. **A lighter desktop start.** The timeline and each process's CPU time showed the start bound by the guest's 2 vCPUs: about 3.3 s of CPU in its first 1.5 s on a warm page cache. Owner decision, 2026-12-07: trim the start rather than capture a running desktop.
+   - gregale-desktop starts its own processes (the two view servers, the recorder, the action server, prewarm's start) through the launcher, which imports the module compiled at build (amendment 16), instead of running the 90 KB file as a script that each of them compiled again.
+   - The view servers keep websockify from importing numpy, which it uses only to unmask what the viewer sends, input events of a few bytes; the import cost each more than the rest of its start.
+   - The D-Bus session starts xfconfd with Xfce's parts instead of on activation, which came 0.65 s after them while they waited on it.
+   - `xfce4-desktop.xml`: a plain backdrop and no desktop icons, so xfdesktop renders no SVG wallpaper and starts no Thunar for the icons. `xfce4-panel.xml`: one panel with the applications menu, the window list, the tray and the clock; Debian's default also ran a dock of launchers, a pager for the one workspace, a logout menu and a directory menu.
+
+   Measured on metal: the view servers' CPU 0.6 → 0.35 s, the panel's 0.68 → 0.35 s, the ports up at 0.67–0.72 s instead of 1.1–1.2 s. On a cold page cache the desktop is ready at 5.3 s instead of 5.7–6.6 s and the first open takes 7.3–7.4 s; on a warm one it is ready at 1.7–1.9 s instead of 2.0 s, the open 2.9–3.0 s. A warm snapshot restore is unchanged at 3.5–4.0 s, its start slowed by memory faults rather than CPU. What remains is Xfce's own start, about 1.2 s of its four processes on two vCPUs.
+
+## Amendment 22 (2026-12-07): drags that pages take, and fixes from the hard task eval
+
+An eval of nine harder desktop tasks (multi-app workflows, awkward UI, small web apps, recovery; `scripts/agent-eval/desktop_tasks_hard.json`) passed 26 of 27 container runs and 8 of 9 through the hosted tool. The failure, a board whose cards move by HTML5 drag and drop, and the turns agents spent elsewhere, came from four faults in the desktop's input, now fixed.
+
+1. **`drag` moves in steps.** It jumped the pointer from start to end in one motion, and Chromium starts a page's HTML5 drag only after motion past its threshold and sends `dragover` only for motion after that: the drop never came. The pointer now goes in 12 moves 20 ms apart, nudges a pixel and back at the end and pauses before the release.
+2. **`mouse_down` and `mouse_up` take an optional point.** apid's tool accepted x and y and vmmd dropped them, so a press landed wherever the pointer was; the management server's act tool refused them. With x and y the pointer moves there first. vmmd runs `gregale-desktop move X Y` as a command of its own before the act, so a desktop on any image takes it, including one restored from an older snapshot or template. The management server folds the point into its one act command as `down|up --at X Y`; an image older than this amendment refuses `--at` before running anything, and the tool runs a `move` and the press instead, as for `--print-screenshot` (amendment 15). A left-button `up` nudges a pixel aside and back before the release, at the point given or the pointer's own, for the same reason as 1: a drag made of separate `move` calls otherwise ended without a drop. Other buttons release where they are.
+3. **A tree with nothing focused shows every program.** `tree` with the default window scope failed when no window had focus (a fresh desktop, or the last window closed); it now falls back to `--scope all` and says so on its last line; cut short, it then suggests only `--app`. A focused window that names no program (no `_NET_WM_PID`, such as an `xmessage` popup) is not a fallback: the others' trees would hide a modal popup, so `tree` says to take a screenshot. vmmd's move and the press share the action's timeout.
+4. **`launch` expands a leading `~`.** No shell runs the program, so `launch thunar ~/Projects` opened a folder named `~`.
+
+Checked on the test node against the board app: two cards dragged to Done and saved with `drag` (before: nothing moved), and with `down --at`, three `move`s and `up`.
+
+Rollout: any order. vmmd's separate move works on every image, the management server falls back on an older one, and the guest's new `--at`, steps and nudge reach a session with the desktop base image.

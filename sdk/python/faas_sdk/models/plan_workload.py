@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from ..models.compose_healthcheck import ComposeHealthcheck
     from ..models.compose_process import ComposeProcess
     from ..models.compose_resources import ComposeResources
+    from ..models.host_entry import HostEntry
     from ..models.plan_detected_by import PlanDetectedBy
     from ..models.plan_source_host import PlanSourceHost
     from ..models.plan_workload_depends_on_conditions import PlanWorkloadDependsOnConditions
@@ -87,6 +88,13 @@ class PlanWorkload:
     """The cmd/<name> main package this service builds from the root of a Go module with several commands."""
     secret_files: list[SecretFile] | Unset = UNSET
     """Compose secrets written to /run/secrets."""
+    config_files_sha256: str | Unset = UNSET
+    """SHA-256 identifying the Compose configs written into the service's filesystem, without their content.
+    Omitted when it has none."""
+    hostname: str | Unset = UNSET
+    """The service's Compose hostname, which its guest uses. Omitted when it declares none."""
+    extra_hosts: list[HostEntry] | Unset = UNSET
+    """The service's Compose extra_hosts, added to its guest's /etc/hosts."""
     resources: ComposeResources | Unset = UNSET
     """A Compose service's deploy.replicas and deploy.resources.limits, converted to app settings. Omitted fields
     are undeclared and keep the app's own settings."""
@@ -223,6 +231,17 @@ class PlanWorkload:
             for secret_files_item_data in self.secret_files:
                 secret_files_item = secret_files_item_data.to_dict()
                 secret_files.append(secret_files_item)
+
+        config_files_sha256 = self.config_files_sha256
+
+        hostname = self.hostname
+
+        extra_hosts: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.extra_hosts, Unset):
+            extra_hosts = []
+            for extra_hosts_item_data in self.extra_hosts:
+                extra_hosts_item = extra_hosts_item_data.to_dict()
+                extra_hosts.append(extra_hosts_item)
 
         resources: dict[str, Any] | Unset = UNSET
         if not isinstance(self.resources, Unset):
@@ -363,6 +382,12 @@ class PlanWorkload:
             field_dict["go_command"] = go_command
         if secret_files is not UNSET:
             field_dict["secret_files"] = secret_files
+        if config_files_sha256 is not UNSET:
+            field_dict["config_files_sha256"] = config_files_sha256
+        if hostname is not UNSET:
+            field_dict["hostname"] = hostname
+        if extra_hosts is not UNSET:
+            field_dict["extra_hosts"] = extra_hosts
         if resources is not UNSET:
             field_dict["resources"] = resources
         if depends_on is not UNSET:
@@ -427,6 +452,7 @@ class PlanWorkload:
         from ..models.compose_healthcheck import ComposeHealthcheck
         from ..models.compose_process import ComposeProcess
         from ..models.compose_resources import ComposeResources
+        from ..models.host_entry import HostEntry
         from ..models.plan_detected_by import PlanDetectedBy
         from ..models.plan_source_host import PlanSourceHost
         from ..models.plan_workload_depends_on_conditions import PlanWorkloadDependsOnConditions
@@ -506,6 +532,19 @@ class PlanWorkload:
                 secret_files_item = SecretFile.from_dict(secret_files_item_data)
 
                 secret_files.append(secret_files_item)
+
+        config_files_sha256 = d.pop("config_files_sha256", UNSET)
+
+        hostname = d.pop("hostname", UNSET)
+
+        _extra_hosts = d.pop("extra_hosts", UNSET)
+        extra_hosts: list[HostEntry] | Unset = UNSET
+        if _extra_hosts is not UNSET:
+            extra_hosts = []
+            for extra_hosts_item_data in _extra_hosts:
+                extra_hosts_item = HostEntry.from_dict(extra_hosts_item_data)
+
+                extra_hosts.append(extra_hosts_item)
 
         _resources = d.pop("resources", UNSET)
         resources: ComposeResources | Unset
@@ -655,6 +694,9 @@ class PlanWorkload:
             build_args=build_args,
             go_command=go_command,
             secret_files=secret_files,
+            config_files_sha256=config_files_sha256,
+            hostname=hostname,
+            extra_hosts=extra_hosts,
             resources=resources,
             depends_on=depends_on,
             depends_on_conditions=depends_on_conditions,

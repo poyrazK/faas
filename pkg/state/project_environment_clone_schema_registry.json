@@ -279,6 +279,15 @@
     "kind": "account_identity"
   },
   {
+    "table": "account_agent_approval_defaults",
+    "columns": [
+      "account_id",
+      "categories",
+      "updated_at"
+    ],
+    "kind": "account_identity"
+  },
+  {
     "table": "api_key_connect_grants",
     "columns": [
       "granted_at",
@@ -2789,6 +2798,7 @@
       "replaced_by",
       "scope",
       "secret_class",
+      "value_changed_at",
       "value_hash"
     ],
     "kind": "operational"
@@ -2859,6 +2869,7 @@
       "secret_class",
       "secret_version",
       "updated_at",
+      "value_changed_at",
       "value_hash"
     ],
     "kind": "configuration",
@@ -2943,6 +2954,7 @@
       "created_at",
       "node_id",
       "node_recorded_at",
+      "redis_read_only",
       "task_id",
       "tty"
     ],
@@ -16040,6 +16052,7 @@
       "caller",
       "characters",
       "code_session_gb",
+      "cost_fraction",
       "cost_millicents",
       "empty_requests",
       "error_requests",
@@ -18718,6 +18731,7 @@
       "project_id",
       "secret_version",
       "updated_at",
+      "value_changed_at",
       "value_hash"
     ],
     "kind": "configuration",
@@ -18743,6 +18757,7 @@
       "project_id",
       "replaced_at",
       "replaced_by",
+      "value_changed_at",
       "value_hash"
     ],
     "kind": "operational"
@@ -19499,6 +19514,16 @@
     }
   },
   {
+    "table": "sandbox_cli_apps",
+    "columns": [
+      "app_id",
+      "issued_by_account_session",
+      "issuer_key_id",
+      "sandbox_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_ports",
     "columns": [
       "account_id",
@@ -19557,6 +19582,7 @@
       "account_id",
       "browser",
       "browser_capture_bodies",
+      "browser_dialogs",
       "browser_profile_id",
       "browser_profile_mode",
       "close_requested_at",
@@ -19595,10 +19621,17 @@
       "outcome_message",
       "pause_requested_at",
       "paused_at",
+      "pinned_registry_rootfs_key",
+      "pinned_template_ready_cmd",
+      "pinned_template_ready_timeout_s",
+      "pinned_template_rootfs_key",
+      "pinned_template_start_cmd",
+      "placed_instance_id",
       "placed_node_id",
       "preset",
       "ram_mb",
       "record",
+      "requires_app_read",
       "resume_not_before",
       "resume_requested_at",
       "resumed_cold",
@@ -19725,6 +19758,7 @@
       "expires_at",
       "id",
       "ready_at",
+      "requires_app_read",
       "reserved_bytes",
       "sandbox_id",
       "sha256",
@@ -21909,7 +21943,33 @@
       "kid",
       "secret_version",
       "updated_at",
+      "value_changed_at",
       "value_hash"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "secret_rotation_digest_notices",
+    "columns": [
+      "mailed_at",
+      "owner_account_id",
+      "recipient_account_id",
+      "week_start"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "secret_rotation_policies",
+    "columns": [
+      "account_id",
+      "created_at",
+      "created_by",
+      "every_days",
+      "key",
+      "scope",
+      "target_id",
+      "target_kind",
+      "updated_at"
     ],
     "kind": "account_identity"
   },
@@ -21950,6 +22010,7 @@
       "replaced_at",
       "replaced_by",
       "secret_version",
+      "value_changed_at",
       "value_hash"
     ],
     "kind": "operational"
@@ -25414,6 +25475,7 @@
       "kind",
       "last_used_at",
       "name",
+      "requires_app_read",
       "sealed_key",
       "sha256",
       "storage_key",

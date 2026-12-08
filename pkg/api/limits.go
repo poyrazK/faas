@@ -60,6 +60,22 @@ const (
 	ProjectImagePinsMaxBytes = 32 << 10
 )
 
+// Secret rotation hygiene (ADR-20261205144951). A rotation policy is whole
+// days in [SecretRotationEveryMinDays, SecretRotationEveryMaxDays]; one owner
+// keeps at most SecretRotationPolicyCountMax policies. A key is due soon
+// within SecretRotationDueSoonDays of its due date. The weekly digest names at
+// most SecretRotationDigestItemsMax keys. A report reads at most
+// SecretRotationReportAppSecretsMax app secrets of one owner and says when it
+// stopped there.
+const (
+	SecretRotationEveryMinDays        = 1
+	SecretRotationEveryMaxDays        = 3650
+	SecretRotationPolicyCountMax      = 5000
+	SecretRotationDueSoonDays         = 7
+	SecretRotationDigestItemsMax      = 20
+	SecretRotationReportAppSecretsMax = 20000
+)
+
 // Sealed value history (ADR-20261128195037 §2), on every plan: a replaced or
 // removed value is kept at most SecretVersionRetentionDays, and at most
 // SecretVersionsPerKey per key. The app_secrets version trigger and the
@@ -67,6 +83,13 @@ const (
 const (
 	SecretVersionRetentionDays = 30
 	SecretVersionsPerKey       = 10
+)
+
+// Command cron defaults: what a command cron gets when --timeout-seconds or
+// --max-output-bytes is omitted (the crons table's column defaults).
+const (
+	CronCommandDefaultTimeoutSeconds = 600
+	CronCommandDefaultMaxOutputBytes = 1 << 20
 )
 
 // Pipeline limits bound durable orchestration independently of Run concurrency.
@@ -5144,6 +5167,31 @@ func SizeCPUWeight(ramMB int) int {
 	return min(SizeCPUWeightMax, max(1, ramMB/16))
 }
 
+// Sandbox sessions share compute nodes with apps (ADR-20261205174347
+// amendment 2). vmmd launches every session VM in faas-tenant-sandbox.slice,
+// a sibling of the per-plan tenant sub-slices, so under CPU contention all
+// sessions together get SandboxSliceCPUWeight against each plan sub-slice's
+// TenantPlanSliceCPUWeight, and an app's wake and requests win over a
+// session's install or build. An idle host still lets a session use its whole
+// quota. While any session starts (boot, restore, readiness) vmmd raises the
+// slice to SandboxSliceStartupCPUWeight, a plan sub-slice's share, and lowers
+// it again once the last start is done, at most SandboxStartBoostMax after
+// each start.
+const (
+	// TenantPlanSliceCPUWeight is every faas-tenant-<plan>.slice's
+	// cpu.weight (roles/systemd_slices faas_tenant_plan_slice_cpu_weight).
+	TenantPlanSliceCPUWeight = 16
+	// SandboxSliceCPUWeight is faas-tenant-sandbox.slice's steady
+	// cpu.weight: an eighth of one plan sub-slice.
+	SandboxSliceCPUWeight = 2
+	// SandboxSliceStartupCPUWeight is the slice's cpu.weight while a
+	// session starts.
+	SandboxSliceStartupCPUWeight = TenantPlanSliceCPUWeight
+	// SandboxStartBoostMax bounds how long one start holds the startup
+	// weight, so a start whose readiness never comes cannot keep it.
+	SandboxStartBoostMax = 30 * time.Second
+)
+
 // Snapshot refresh after a release (ADR-20261106214916). schedd's
 // `snapshot_refresh` runtime config is off, shadow (find and count the
 // snapshots a release made stale, boot nothing) or on.
@@ -5854,6 +5902,10 @@ const (
 // 2026-11-02); s3-gatewayd keeps the rest. The two are separate processes, so
 // each paces to its own part and together they stay within the share.
 const ObjectGatewayPublicReadSharePercent = 33
+
+// SandboxBrowserDocsURL documents browser sessions and their limits; a
+// browser limit error links it (ADR-20261206152828 §7).
+const SandboxBrowserDocsURL = "https://github.com/poyrazK/faas/blob/main/docs/sandbox-migration.md#drive-the-sandbox-browser"
 
 // ObjectStorageLimitsDocsURL documents the object-storage limits an error
 // names.
@@ -12355,6 +12407,16 @@ const (
 	// LimitNOFILE allows two descriptors per connection (client and guest)
 	// plus the bridge's own.
 	InstanceBridgeMaxConnections = DefaultConntrackCap
+	// InstanceBridgeResumeWaitSeconds is how long a quiet-paused instance's
+	// bridge holds a new request or session for vmmd to resume the guest
+	// (ADR-1151 quiet pause, connection-survival ADR §2, P1d slice 2). Past
+	// it, while vmmd is restarting, the work is refused with a retryable 503
+	// (instance_resuming).
+	InstanceBridgeResumeWaitSeconds = 10
+	// InstanceBridgeCloseGraceSeconds caps how long a closing bridge gate
+	// lets open sessions and requests end on their own before it ends the
+	// rest (connection-survival ADR §2 "Teardown", §4; P1d slice 3).
+	InstanceBridgeCloseGraceSeconds = 10
 
 	// MaxPreparedNetworkCacheSize bounds unused host network namespaces.
 	// This is separate from admitted VMs, RAM, vCPUs, and per-app concurrency.
@@ -12574,6 +12636,14 @@ const (
 	SandboxPreviewConnsPerSession = 32
 )
 
+// Sandbox CLI requests are limited per sandbox, with a separate database
+// concurrency budget to leave connections available for control-plane work.
+const (
+	SandboxCLIRequestsPerSecond = 4
+	SandboxCLIRequestBurst      = 8
+	SandboxCLIDBConcurrency     = 2
+)
+
 var (
 	// AgentsPerAccount caps the agents an account defines.
 	AgentsPerAccount = [4]int{0, 10, 50, 200}
@@ -12684,6 +12754,22 @@ var (
 	SandboxBrowserCaptureTextMaxChars        = 4096
 	SandboxBrowserCaptureHARFreeReserveBytes = 16 << 20
 	SandboxBrowserCaptureReadsMax            = [4]int{0, 2000, 5000, 5000}
+	// ADR-20261206152828: a browser session answers its pages' JavaScript
+	// dialogs. An action's prompt answer is at most
+	// SandboxBrowserDialogTextMaxChars characters; in a context a CDP
+	// client created, the client has SandboxBrowserDialogClientGraceMs to
+	// answer a dialog before the session's policy does; the guest keeps the
+	// last SandboxBrowserDialogLogMax dialogs for actions' reports.
+	SandboxBrowserDialogTextMaxChars  = 1000
+	SandboxBrowserDialogClientGraceMs = 10_000
+	SandboxBrowserDialogLogMax        = 100
+	// ADR-20261206194509 §7: a storage state file, imported or exported, is
+	// at most SandboxBrowserStorageStateMaxBytes, with at most
+	// SandboxBrowserStorageStateCookiesMax cookies (Chromium's own cap per
+	// profile) and SandboxBrowserStorageStateOriginsMax origins.
+	SandboxBrowserStorageStateMaxBytes   = 4 << 20
+	SandboxBrowserStorageStateCookiesMax = 3000
+	SandboxBrowserStorageStateOriginsMax = 200
 	// ADR-20261128180713 §3: GET …/actions/{seq}?wait= long-polls at most
 	// SandboxActionWaitMaxSec; GET …/actions lists SandboxActionListDefault
 	// actions a page unless limit asks for up to SandboxActionListMax.
@@ -17468,6 +17554,12 @@ const (
 	IssueCursorMaxBytes   = 2048
 	IssueMaxTokenLifetime = 90 * 24 * time.Hour
 	IssueMaxClockSkew     = 5 * time.Minute
+	// IssueRegressionClockSkew is how far a reporter's clock may lag apid's
+	// before an occurrence after a resolve reads as late delivery (r125).
+	IssueRegressionClockSkew = time.Second
+	// IssueIngestUnavailableRetryAfter is the Retry-After apid sends when an
+	// ingest credential cannot be checked because the store is unavailable.
+	IssueIngestUnavailableRetryAfter = 5 * time.Second
 	// IssueHTTPBatchMaxCount bounds the weight of one gateway aggregation.
 	IssueHTTPBatchMaxCount int64 = 1_000_000_000
 )
@@ -17543,6 +17635,13 @@ const IssueMaintenanceBatch = 1000
 const IssueMaintenanceInterval = time.Minute
 const IssueIngestPurgeBatch = 100
 
+// IssueGroupRowsCapMultiplier bounds stored issue groups per app at this
+// multiple of the plan's issue cap. Only open issues and issues with
+// retained events count against the cap itself; closed groups whose
+// evidence aged out stay for regression matching until this ceiling, where
+// the least recently seen of them are pruned.
+const IssueGroupRowsCapMultiplier = 4
+
 // Attribution scans return complete payloads. Bound each page by bytes as
 // well as rows so valid source-mapped events fit within apid's memory budget.
 const IssueAttributionBatch = 50
@@ -17560,6 +17659,18 @@ const IssueAttributionReviewBudget = 5 * time.Second
 // invocation has no evidence to wait for and is checked once.
 const IssueAttributionRetryWindow = time.Hour
 const IssueMaxBatchEvents = 32
+
+// IssueOTLPExportMaxEvents bounds exception records in one OTLP export. It
+// matches the OpenTelemetry batch processors' default batch size (512);
+// apid commits them in IssueMaxBatchEvents-sized atomic chunks, and records
+// beyond it are reported as rejected rather than failing the export.
+const IssueOTLPExportMaxEvents = 512
+
+// IssueOTLPExportMaxBytes bounds one OTLP/HTTP export body. Exporters send
+// every log record of a batch, not only exceptions, so a single event's
+// IssueEventMaxBytes is far too small; 4 MiB matches the collector's default
+// receive limit.
+const IssueOTLPExportMaxBytes = 4 << 20
 
 // DeploymentTrafficPercentTotal is the complete serving traffic weight.
 const DeploymentTrafficPercentTotal = 100
@@ -18934,17 +19045,18 @@ const (
 
 	// A drain schedule (a cron the CLI creates) wakes a parked Data API so
 	// changes recorded by other writers publish: each run waits at most
-	// DataAPIChangeHooksDrainWait for the backlog and the cron allows
-	// DataAPIChangeHooksDrainCronTimeout. DataAPIChangeHooksDrainPath is the
-	// runtime route, answered only for platform cron requests.
-	DataAPIChangeHooksDrainWait        = 45 * time.Second
-	DataAPIChangeHooksDrainCronTimeout = 60 * time.Second
-	DataAPIChangeHooksDrainPath        = "/__gregale/hooks/drain"
+	// DataAPIChangeHooksDrainWait for the backlog. A path cron takes no
+	// timeout of its own and runs under the runner's 30 s default
+	// (ADR-1150), so the wait stays below it and the run answers before the
+	// cron cuts it off. DataAPIChangeHooksDrainPath is the runtime route,
+	// answered only for platform cron requests.
+	DataAPIChangeHooksDrainWait = 25 * time.Second
+	DataAPIChangeHooksDrainPath = "/__gregale/hooks/drain"
 	// Scheduled jobs (ADR-20261130160000): each is one cron on the Data API
 	// app whose path starts with DataAPIJobsPathPrefix. A job name is at
 	// most DataAPIJobNameMaxLen of [a-z0-9_] and its arguments a JSON object
 	// of at most DataAPIJobArgsMaxBytes. A job runs within the request
-	// deadline; its cron allows DataAPIJobCronTimeout. A failure alert counts
+	// deadline (a path cron takes no timeout of its own). A failure alert counts
 	// failed runs over DataAPIJobAlertWindow.
 	DataAPIJobsPathPrefix  = "/__gregale/jobs/"
 	DataAPIJobNameMaxLen   = 32
@@ -18953,7 +19065,6 @@ const (
 	// its result the runtime logs (ADR-20261130160000).
 	DataAPIJobDefinitionMaxBytes = 8192
 	DataAPIJobResultMaxBytes     = 1024
-	DataAPIJobCronTimeout        = 30 * time.Second
 	DataAPIJobAlertWindow        = "24h"
 	// The change event table stops recording while this many changes wait to
 	// publish (ADR-20261022121642 amendment 2): a stage or an installation
@@ -21485,12 +21596,38 @@ const (
 	// DockerfileBuildSecretsMax caps the build secrets one Dockerfile build
 	// mounts (ADR-20261022185329); each one is an app secret vmmd opens.
 	DockerfileBuildSecretsMax = 16
+	// DockerfileBuildSSHMax caps the SSH keys one Dockerfile build forwards
+	// (build.ssh, ADR-20261207173000); each one is an app secret vmmd opens.
+	DockerfileBuildSSHMax = 8
+	// DockerfileInlineMaxBytes caps a Compose build.dockerfile_inline
+	// (ADR-20261207190000); the text travels in the deployment's build options.
+	DockerfileInlineMaxBytes = 64 << 10
 )
 
 // SecretFilesMax caps the Compose secrets one service writes to
 // /run/secrets (ADR-20261023090000). guest-init sizes the tmpfs it mounts
 // there from it and the largest plan's SecretValueMaxBytes.
 const SecretFilesMax = 16
+
+// ConfigFilesMax caps the Compose configs one service bakes into its app
+// layer (ADR-20261206120000). ConfigFileMaxBytes caps one file and
+// ConfigFilesTotalMaxBytes all of a service's files together, and
+// ConfigFileTargetMaxLen the length of a target path: they travel
+// in the app's manifest, so they are sized for configuration files
+// (nginx.conf, prometheus.yml), not data. Larger files belong in the image.
+const (
+	ConfigFilesMax           = 32
+	ConfigFileTargetMaxLen   = 1024
+	ConfigFileMaxBytes       = 64 << 10
+	ConfigFilesTotalMaxBytes = 256 << 10
+)
+
+// GuestHostnameMaxLen caps a Compose hostname at the kernel's HOST_NAME_MAX;
+// ExtraHostsMax caps a service's extra_hosts entries (ADR-20261208090000).
+const (
+	GuestHostnameMaxLen = 64
+	ExtraHostsMax       = 64
+)
 
 // Public build configuration is intentionally limited to reviewed URL values.
 const (
@@ -22385,4 +22522,34 @@ const (
 	SandboxViewportMaxHeightPx = 2160
 	SandboxViewportMaxScale    = 4.0
 	SandboxUserAgentMaxLen     = 512
+)
+
+// Exec session limits (ADR-20261207200000 §3). One exec action runs at most
+// SandboxExecActionTimeoutSec (its own timeout_s may be lower); a session
+// closes after SandboxExecIdleCloseSec without an action, and at the plan's
+// SandboxMaxLifetimeSec at the latest (the idle close is within the
+// ephemeral SandboxIdleExpirySec), and runs at most SandboxExecActionsMax
+// actions. A file_write carries at most SandboxExecWriteMaxBytes: its row
+// keeps the content in base64 under SandboxActionArgsMaxBytes. An action keeps at
+// most SandboxTaskOutputMaxBytes of output: each exec stream keeps its first
+// SandboxExecStreamHeadBytes and its last bytes up to half of that.
+var (
+	SandboxExecActionTimeoutSec = [4]int{0, 120, 600, 1800}
+	SandboxExecIdleCloseSec     = [4]int{0, 600, 600, 600}
+	SandboxExecActionsMax       = [4]int{0, 500, 2000, 2000}
+)
+
+const (
+	SandboxExecWriteMaxBytes   = 4 << 10
+	SandboxExecArgvMax         = 256
+	SandboxExecEnvMax          = 32
+	SandboxExecPathMaxBytes    = 1024
+	SandboxExecListDepthMax    = 5
+	SandboxExecListEntriesMax  = 500
+	SandboxExecStreamHeadBytes = 16 << 10
+	// SandboxExecFileReadMaxBytes is the most of a file a file_read returns.
+	SandboxExecFileReadMaxBytes = 64 << 10
+	// SandboxActionArgsMaxBytes bounds a sandbox_actions row's args as
+	// Postgres prints them (sandbox_actions.args CHECK).
+	SandboxActionArgsMaxBytes = 8192
 )

@@ -1,7 +1,10 @@
 # Environment variables
 
-Environment variables are mutable, non-secret configuration applied on the
-next cold wake. Store credentials with [sealed secrets](secrets.md) instead.
+Reference for an app's variables: plain and sealed values, files and stdin,
+shared project configuration, history and rollback, running locally, and the
+config guard. Start with the [secrets guide](secrets.md), which covers where
+values live and the common tasks; changes apply at the next cold wake unless
+you pass `--restart`.
 
 ```bash
 gregale env pull --app my-api
@@ -40,9 +43,10 @@ printf 'LOG_LEVEL=info\nREGION=us\n' | gregale env push --app my-api --from-stdi
 gregale env unset --app my-api --plain LOG_LEVEL
 ```
 
-The effective precedence is OS environment, manifest environment, shared
-project configuration, the app's own variables, then sealed secrets. Changes
-invalidate cached snapshots so old configuration cannot return through restore.
+When a key is set in more than one place, the value closest to the app wins;
+the order is in [Where a key's value comes from](secrets.md#where-a-keys-value-comes-from).
+Changes invalidate cached snapshots so old configuration cannot return through
+restore.
 A running process keeps its current environment unless `--restart` requests a
 fresh cold boot.
 
@@ -159,12 +163,15 @@ revision) with a command to fix it.
 
 ```bash
 gregale env rotate --undo STRIPE_SECRET_KEY --app my-api
-gregale env unset LEAKED_TOKEN --app my-api --purge-history
+gregale env version purge LEAKED_TOKEN --app my-api
 ```
 
-`gregale env rotate --undo KEY` restores the key's previous value the same way.
-Retained values are never shown or returned. After a leak, remove the key with
-`--purge-history` so its earlier values are deleted too.
+`gregale env rotate --undo KEY` restores the key's previous value the same way;
+add `--restart` to restart the app so running instances read it now.
+Retained values are never shown or returned. After a leak, rotate the key,
+then `gregale env version purge KEY` destroys its earlier values and keeps the
+current one. To remove the key as well, `gregale env unset KEY --purge-history`
+deletes it with its earlier values.
 
 A project environment's configuration document keeps every version.
 `gregale environment env history` lists them newest first, with the keys each

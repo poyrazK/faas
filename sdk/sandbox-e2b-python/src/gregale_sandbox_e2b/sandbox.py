@@ -7,12 +7,14 @@ and the API key.
 
 from __future__ import annotations
 
+import json
 import math
 import re
+import secrets
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 from urllib.parse import urlsplit
 
 from .api import Api, ApiError, Transport, to_sandbox_error
@@ -205,6 +207,8 @@ class Sandbox:
         mobile: bool = False,
         user_agent: Optional[str] = None,
         capture_bodies: bool = False,
+        dialogs: Optional[str] = None,
+        storage_state: Optional[Union[Dict[str, Any], str, bytes]] = None,
         ready_timeout: float = 120.0,
         transport: Optional[Transport] = None,
         _conn: Optional[Connection] = None,
@@ -240,6 +244,18 @@ class Sandbox:
         if capture_bodies and not browser:
             raise InvalidArgumentException("capture_bodies needs browser=True")
         body["capture_bodies"] = True if capture_bodies else None
+        # ADR-20261206152828 §2: how the browser answers pages' JavaScript
+        # dialogs; unset is OK on alerts and Cancel on questions. A
+        # Playwright script that answers its own dialogs wants "leave".
+        if dialogs is not None and dialogs not in ("accept", "dismiss", "leave"):
+            raise InvalidArgumentException("dialogs is 'accept', 'dismiss' or 'leave'")
+        if dialogs and not browser:
+            raise InvalidArgumentException("dialogs needs browser=True")
+        body["dialogs"] = dialogs or None
+        # ADR-20261206194509: logins loaded once the browser runs, on top
+        # of a browser_profile's; they are not part of the create request.
+        if storage_state is not None and not browser:
+            raise InvalidArgumentException("storage_state needs browser=True")
         if not browser_profile and (browser_profile_org or browser_profile_mode):
             raise InvalidArgumentException("browser_profile_org and browser_profile_mode need browser_profile")
         body["browser_profile"] = (
@@ -260,19 +276,24 @@ class Sandbox:
             raise to_sandbox_error(err, "Sandbox.create") from err
         self._attach(Connection(api, view["id"], None, ready_timeout))
         try:
-            self._start(envs, ports)
+            self._start(envs, ports, storage_state)
         except BaseException:
             _kill_quietly([self])
             raise
 
-    def _start(self, envs: Optional[Dict[str, str]], ports: Optional[List[int]]) -> None:
-        """Waits until a new session runs, then sets its envs and ports."""
+    def _start(
+        self, envs: Optional[Dict[str, str]], ports: Optional[List[int]], storage_state: Optional[Union[Dict[str, Any], str, bytes]] = None
+    ) -> None:
+        """Waits until a new session runs, then sets its envs and ports and
+        loads its storage state."""
         self._conn.wait_ready()
         # The envs are set in the session, so a later connect sees them.
         if envs:
             self.set_envs(envs)
         for port in ports or []:
             self.expose_port(port)
+        if storage_state is not None:
+            self.browser_load_storage_state(storage_state)
 
     def _attach(self, conn: Connection) -> None:
         self._conn = conn
@@ -320,6 +341,9 @@ class Sandbox:
         """
         if not isinstance(count, int) or isinstance(count, bool) or count < 1:
             raise InvalidArgumentException("count must be a whole number of at least 1")
+        storage_state = opts.pop("storage_state", None)
+        if storage_state is not None and not opts.get("browser"):
+            raise InvalidArgumentException("storage_state needs browser=True")
         body = {**_create_body(template, **opts), "count": count}
         api = _ApiOpts(api_key, api_base, request_timeout, transport).api()
         try:
@@ -333,7 +357,7 @@ class Sandbox:
         try:
             # The sessions boot side by side; this waits on each in turn.
             for sandbox in sandboxes:
-                sandbox._start(envs, ports)
+                sandbox._start(envs, ports, storage_state)
         except BaseException:
             _kill_quietly(sandboxes)
             raise
@@ -686,6 +710,55 @@ class Sandbox:
         files.read."""
         return self._browser_capture({"kind": "har", "path": path})
 
+    def browser_answer_dialog(self, accept: bool, text: Optional[str] = None) -> Dict[str, Any]:
+        """Answers the JavaScript dialog open on the browser's active tab
+        (ADR-20261206152828 §3): OK with accept=True, and text for a prompt.
+        Returns the snapshot action's result; its dialogs list the dialog it
+        answered, empty when none was open. Needs browser=True; a session
+        answers dialogs itself unless created with dialogs="leave"."""
+        if text is not None and not accept:
+            raise InvalidArgumentException("text goes with accept=True")
+        dialog: Dict[str, Any] = {"accept": bool(accept)}
+        if text:
+            dialog["text"] = text
+        return self._browser_capture({"kind": "snapshot", "dialog": dialog})
+
+    # Logins in and out as Playwright storageState (ADR-20261206194509): the
+    # file passes through a temporary /workspace file; Gregale keeps no copy.
+
+    def browser_load_storage_state(self, state: Union[Dict[str, Any], str, bytes]) -> Dict[str, Any]:
+        """Loads logins into the browser: a Playwright storageState as a
+        dict or its JSON text. Cookies and localStorage are applied on top
+        of the browser's own. Returns {cookies, origins, skipped}; expired
+        or malformed cookies are skipped. Needs browser=True."""
+        data = state if isinstance(state, bytes) else state.encode() if isinstance(state, str) else json.dumps(state).encode()
+        if len(data) > STORAGE_STATE_MAX_BYTES:
+            raise InvalidArgumentException(f"the storage state is {len(data)} bytes, over 4 MiB")
+        path = _storage_state_temp()
+        self.files.write(path, data)
+        try:
+            return self._browser_capture({"kind": "storage_state_import", "storage_state": {"path": path, "remove": True}})
+        except BaseException:
+            # A refused or failed action may not have read (and removed) it.
+            _remove_quietly(self.files, path)
+            raise
+
+    def browser_storage_state(self) -> Dict[str, Any]:
+        """The browser's logins as a Playwright storageState dict: its
+        cookies and the localStorage of the origins it has visited. Pass it
+        to playwright's new_context(storage_state=...) or another session's
+        browser_load_storage_state. It holds session cookies: keep it like a
+        password. Needs browser=True."""
+        path = _storage_state_temp()
+        try:
+            self._browser_capture({"kind": "storage_state_export", "storage_state": {"path": path}})
+            data = self.files.read(path, format="bytes")
+            if len(data) > STORAGE_STATE_MAX_BYTES:
+                raise SandboxException(f"the storage state is {len(data)} bytes, over 4 MiB")
+            return dict(json.loads(data))
+        finally:
+            _remove_quietly(self.files, path)
+
     def _browser_capture(self, body: Dict[str, Any]) -> Dict[str, Any]:
         accepted = self._conn.control("POST", "/actions", json_body=body)
         seq = accepted["seq"]
@@ -700,6 +773,23 @@ class Sandbox:
     def create_snapshot(self) -> "SnapshotInfo":
         res = self._conn.json("POST", "/workspace:persist", json_body={})
         return SnapshotInfo(snapshot_id=res["snapshot_id"])
+
+
+# The largest storage state a session imports or exports (pkg/api's
+# SandboxBrowserStorageStateMaxBytes).
+STORAGE_STATE_MAX_BYTES = 4 << 20
+
+
+def _storage_state_temp() -> str:
+    """A fresh temporary workspace path for a storage state file."""
+    return f"{WORKSPACE}/.gregale-storage-state-{secrets.token_hex(8)}.json"
+
+
+def _remove_quietly(files: Filesystem, path: str) -> None:
+    try:
+        files.remove(path)
+    except Exception:  # noqa: BLE001 - best effort; the session's end removes it anyway
+        pass
 
 
 @dataclass

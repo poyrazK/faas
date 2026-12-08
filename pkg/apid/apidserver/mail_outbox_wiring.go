@@ -98,6 +98,9 @@ func (s *server) configureMailOutbox(ctx context.Context, pool *pgxpool.Pool, ge
 	if err := outbox.ConfigureManagedPostgresAwake(ctx, getenv); err != nil {
 		return err
 	}
+	if err := outbox.ConfigureSecretRotationDue(ctx, getenv); err != nil {
+		return err
+	}
 	if outbox != nil {
 		if err := outbox.Ready(ctx); err != nil {
 			return errors.New("apid: producer mail outbox schema is unavailable")

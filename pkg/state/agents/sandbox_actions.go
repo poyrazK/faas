@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
 
@@ -84,6 +86,14 @@ type SandboxActionArgs struct {
 	ScaleFrom string `json:"scale_from,omitempty"`
 	// ADR-20261206083500 §4: a capture read's fields.
 	api.SandboxBrowserCapture
+	// ADR-20261206152828 §3: the answer to the tab's open JavaScript
+	// dialog, or to the first one the action opens.
+	Dialog *api.SandboxBrowserDialogAnswer `json:"dialog,omitempty"`
+	// ADR-20261206194509 §2: a storage state action's workspace file, never
+	// the file itself (§5).
+	StorageState *api.SandboxBrowserStorageState `json:"storage_state,omitempty"`
+	// ADR-20261207200000 §2: an exec session action's fields.
+	Exec *api.SandboxExecAction `json:"exec,omitempty"`
 }
 
 // ValidateSandboxAction checks an action's fields for kind with the rules
@@ -98,6 +108,12 @@ func ValidateSandboxAction(kind string, a SandboxActionArgs, network string, tim
 	}
 	if a.MaxChars < 0 || a.MaxChars > api.SandboxBrowseMaxChars {
 		return fmt.Sprintf("max_chars must be 1-%d", api.SandboxBrowseMaxChars)
+	}
+	if refusal := api.ValidateSandboxBrowserDialogAnswer(kind, a.Dialog); refusal != "" {
+		return refusal
+	}
+	if refusal := api.ValidateSandboxBrowserStorageState(kind, a.StorageState); refusal != "" {
+		return refusal
 	}
 	switch kind {
 	case "navigate", "tab_open":
@@ -180,6 +196,10 @@ func ValidateSandboxAction(kind string, a SandboxActionArgs, network string, tim
 			return kind + " reads the capture and takes no screenshot"
 		}
 		return api.ValidateSandboxBrowserCapture(kind, a.SandboxBrowserCapture)
+	case api.SandboxBrowserActionStorageStateImport, api.SandboxBrowserActionStorageStateExport:
+		if a.Screenshot {
+			return kind + " takes no screenshot"
+		}
 	default:
 		return "kind must be one of " + strings.Join(api.SandboxBrowserActionKinds, ", ")
 	}
@@ -250,6 +270,7 @@ func (s *Store) CreateSandboxAPIAction(ctx context.Context, accountID, sessionID
 	}
 	switch {
 	case err == nil:
+		s.nudgeSandboxAction(ctx, db.NotifySandboxActionCreated, sessionID)
 		return SandboxAction{ID: row.ID, SessionID: sessionID, Seq: int(row.Seq), Kind: kind, Args: args}, false, nil
 	case isUniqueViolation(err):
 		return SandboxAction{}, false, ErrSandboxActionBusy
@@ -393,6 +414,7 @@ func (s *Store) CreateSandboxAction(ctx context.Context, accountID, sessionID, k
 		Kind: kind, Args: raw, EndpointID: call.EndpointID, ThreadID: call.ThreadID, ToolCallID: call.ToolCallID,
 		IssuedAt: pgtype.Timestamptz{Time: call.IssuedAt, Valid: true}})
 	if err == nil {
+		s.nudgeSandboxAction(ctx, db.NotifySandboxActionCreated, sessionID)
 		return SandboxAction{ID: row.ID, SessionID: sessionID, Seq: int(row.Seq), Kind: kind, Args: args}, false, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
@@ -451,8 +473,18 @@ func (s *Store) FinishSandboxAction(ctx context.Context, id, token string, exitC
 		params.ScreenshotKey = pgtype.Text{String: shot.Key, Valid: true}
 		params.ScreenshotBytes = pgtype.Int8{Int64: shot.Bytes, Valid: true}
 	}
-	if _, err := s.q.FinishSandboxAction(ctx, s.pool, params); err != nil {
+	// No row: the action is not running or the lease is gone, as before
+	// the session id was returned; nothing ended, so nothing is nudged.
+	row, err := s.q.FinishSandboxAction(ctx, s.pool, params)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
 		return fmt.Errorf("finish sandbox action: %w", err)
+	}
+	// An HTTP API action is settled as it ends: apid has nothing to post.
+	if row.Deliver {
+		s.nudgeSandboxAction(ctx, db.NotifySandboxActionEnded, row.SessionID)
 	}
 	return nil
 }
@@ -461,11 +493,91 @@ func (s *Store) FinishSandboxAction(ctx context.Context, id, token string, exitC
 // running ones on a fresh claim, whose VM is gone, and every open one as
 // the session ends.
 func (s *Store) EndOpenSandboxActions(ctx context.Context, sessionID, token string, states ...string) error {
-	if _, err := s.q.EndOpenSandboxActions(ctx, s.pool, sqlc.EndOpenSandboxActionsParams{SessionID: sessionID, States: states,
-		LeaseToken: token}); err != nil {
+	toDeliver, err := s.q.EndOpenSandboxActions(ctx, s.pool, sqlc.EndOpenSandboxActionsParams{SessionID: sessionID, States: states,
+		LeaseToken: token})
+	if err != nil {
 		return fmt.Errorf("end sandbox actions: %w", err)
 	}
+	if toDeliver > 0 {
+		s.nudgeSandboxAction(ctx, db.NotifySandboxActionEnded, sessionID)
+	}
 	return nil
+}
+
+// nudgeSandboxAction sends channel, db.NotifySandboxActionCreated or
+// db.NotifySandboxActionEnded, for session id (ADR-20261124075005
+// amendment 20). Best effort: the row is recorded, and the receiver's poll
+// finds it if the nudge is lost.
+func (s *Store) nudgeSandboxAction(ctx context.Context, channel, id string) {
+	if channel == db.NotifySandboxActionCreated {
+		_ = s.q.NotifySandboxActionCreated(ctx, s.pool, id)
+		return
+	}
+	_ = s.q.NotifySandboxActionEnded(ctx, s.pool, id)
+}
+
+// SandboxNudge is one of agentd's notifications: a request on a session
+// (db.NotifySandboxSessionRequest), a new action on it
+// (db.NotifySandboxActionCreated), or a session that became claimable
+// (db.NotifySandboxSessionClaimable, with no SessionID).
+type SandboxNudge struct {
+	Channel   string
+	SessionID string
+}
+
+// SandboxSessionNudges streams agentd's session requests and new actions
+// through one subscription, so agentd parks one LISTEN connection for both
+// even with the notify hub off (FAAS_DB_NOTIFY_HUB=0), where each
+// subscription parks its own. A full buffer drops a nudge: the lease
+// renewal and the action tick catch up.
+func (s *Store) SandboxSessionNudges(ctx context.Context, log *slog.Logger) (<-chan SandboxNudge, error) {
+	channels := []string{db.NotifySandboxSessionRequest, db.NotifySandboxActionCreated, db.NotifySandboxSessionClaimable}
+	notes, err := db.SubscribeWithReconnect(ctx, s.pool, channels, log)
+	if err != nil {
+		return nil, fmt.Errorf("listen for sandbox session nudges: %w", err)
+	}
+	out := make(chan SandboxNudge, 64)
+	go func() {
+		defer close(out)
+		for n := range notes {
+			if !slices.Contains(channels, n.Channel) || (n.Channel != db.NotifySandboxSessionClaimable && !isUUID(n.Payload)) {
+				continue
+			}
+			nudge := SandboxNudge{Channel: n.Channel, SessionID: n.Payload}
+			if n.Channel == db.NotifySandboxSessionClaimable {
+				nudge.SessionID = ""
+			}
+			select {
+			case out <- nudge:
+			default:
+			}
+		}
+	}()
+	return out, nil
+}
+
+// SandboxActionNudges streams the session ids sent on channel,
+// db.NotifySandboxActionCreated or db.NotifySandboxActionEnded, until ctx
+// ends. A full buffer drops a nudge: the consumer's poll catches up.
+func (s *Store) SandboxActionNudges(ctx context.Context, channel string, log *slog.Logger) (<-chan string, error) {
+	notes, err := db.SubscribeWithReconnect(ctx, s.pool, []string{channel}, log)
+	if err != nil {
+		return nil, fmt.Errorf("listen on %s: %w", channel, err)
+	}
+	ids := make(chan string, 64)
+	go func() {
+		defer close(ids)
+		for n := range notes {
+			if n.Channel != channel || !isUUID(n.Payload) {
+				continue
+			}
+			select {
+			case ids <- n.Payload:
+			default:
+			}
+		}
+	}()
+	return ids, nil
 }
 
 // CreateBrowserSession admits a gregale_browser session and records its
@@ -495,6 +607,10 @@ type SandboxThread struct {
 	// Desktop: the session is a gregale_desktop session, not a browser
 	// (ADR-20261124075005 amendment 4).
 	Desktop bool
+	// Browser: the session runs a browser; Exec: gregale_sandbox opened it
+	// (ADR-20261207200000 §2), so it takes the exec kinds and no others.
+	Browser bool
+	Exec    bool
 	// MaxActions is the session's own action cap, 0 for the plan's
 	// (ADR-20261203195815 §4).
 	MaxActions int
@@ -507,6 +623,16 @@ type SandboxThread struct {
 	// was answered full size (amendment 17).
 	LastShot          bool
 	LastShotScaleFrom string
+	// KeptShotSeq is the session's last action that kept a screenshot, 0
+	// for none, and KeptShotScaleFrom that action's ScaleFrom: a zoom crops
+	// that screenshot, its region in the pixels the agent saw (amendment 19).
+	KeptShotSeq       int
+	KeptShotScaleFrom string
+	// LastShotSeq is the session's last action that asked for a
+	// screenshot, 0 for none: a zoom refuses when it is not KeptShotSeq,
+	// as the screenshot the agent last saw was not kept (or is not taken
+	// yet) and an older one would be cropped (amendment 19).
+	LastShotSeq int
 }
 
 // BrowserOpen is what a gregale_browser open asks for (ADR-20261117065818
@@ -534,6 +660,9 @@ type BrowserOpen struct {
 	// CaptureBodies keeps bodies in the session's network capture
 	// (ADR-20261206083500 §3).
 	CaptureBodies bool
+	// Dialogs is the session's dialog policy (ADR-20261206152828 §2); ""
+	// is auto.
+	Dialogs string
 }
 
 // BrowserSessionThread reads the account's gregale_browser session id. A
@@ -552,7 +681,9 @@ func (s *Store) BrowserSessionThread(ctx context.Context, accountID, id string) 
 	}
 	return SandboxThread{State: row.State, EndpointID: row.EndpointID, ThreadID: row.ThreadID, Actions: int(row.Actions),
 		CaptureReads: int(row.CaptureReads), Record: row.Record, Desktop: row.Desktop, MaxActions: int(row.MaxActions),
-		DesktopResolution: row.DesktopResolution, LastShot: row.LastShot, LastShotScaleFrom: row.LastShotScaleFrom}, nil
+		DesktopResolution: row.DesktopResolution, LastShot: row.LastShot, LastShotScaleFrom: row.LastShotScaleFrom,
+		KeptShotSeq: int(row.KeptShotSeq), KeptShotScaleFrom: row.KeptShotScaleFrom,
+		LastShotSeq: int(row.LastShotSeq), Browser: row.Browser, Exec: api.IsSandboxExecActionKind(row.FirstKind)}, nil
 }
 
 // SandboxActionEnd is an ended action whose result apid has not yet

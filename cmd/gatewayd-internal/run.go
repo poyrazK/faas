@@ -4933,7 +4933,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		if guestServices == nil {
 			return errors.New("gatewayd: service_tcp_listen requires an available guest service proxy")
 		}
-		drainServiceTCP, err := startServiceTCPProxy(ctx, deps, serviceTCPAddr, guestServices, deps.pgStore, errc, log)
+		drainServiceTCP, err := startServiceTCPProxy(ctx, deps, serviceTCPAddr, guestServices, deps.pgStore, cfg.NodeName, errc, log)
 		if err != nil {
 			return err
 		}

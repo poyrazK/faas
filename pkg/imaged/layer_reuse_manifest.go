@@ -10,7 +10,8 @@ import (
 
 // An app layer's files depend on only a few manifest fields: the shared
 // runner split reads the entrypoint and rewrites the entrypoint, PATH and
-// VIRTUAL_ENV; working directory, user and execution mode shape the start.
+// VIRTUAL_ENV; working directory, user and execution mode shape the start;
+// Compose configs are files in the layer (ADR-20261206120000).
 // Every other field changes only the embedded /etc/faas/app.json, so layer
 // reuse keys on these and patches the manifest file when the rest differs.
 
@@ -20,7 +21,7 @@ var layerContentEnv = []string{"PATH", "VIRTUAL_ENV"}
 // layerContentFields are the AppManifest fields whose value can change an
 // app layer's files. TestLayerManifestFieldsAreClassified fails when a new
 // field is in neither list, so it cannot drop out of the key unnoticed.
-var layerContentFields = []string{"Entrypoint", "WorkingDir", "User", "ExecutionMode", "Env"}
+var layerContentFields = []string{"Entrypoint", "WorkingDir", "User", "ExecutionMode", "Env", "ConfigFiles"}
 
 // layerRuntimeOnlyFields only change the embedded manifest.
 var layerRuntimeOnlyFields = []string{
@@ -31,12 +32,15 @@ var layerRuntimeOnlyFields = []string{
 	"ServiceReplicas", "WorkerReplicas", "Favicon", "RobotsTxt", "HeadWakes", "CrawlerPolicy",
 	"PreAuthRateLimit", "HealthPath", "HealthPathWakes", "SessionAffinity", "VersionAffinityCookie",
 	"VersionAffinityManagedCookie", "RevisionPinTTLSeconds", "ReleasePolicy", "ReleaseProbePaths",
+	// guest-init applies Compose hostname/extra_hosts at boot (ADR-20261208090000).
+	"Hostname", "ExtraHosts",
 }
 
 // layerContentManifest keeps the fields of m that are layer content. Env
 // keeps only layerContentEnv.
 func layerContentManifest(m api.AppManifest) api.AppManifest {
-	out := api.AppManifest{Entrypoint: m.Entrypoint, WorkingDir: m.WorkingDir, User: m.User, ExecutionMode: m.ExecutionMode}
+	out := api.AppManifest{Entrypoint: m.Entrypoint, WorkingDir: m.WorkingDir, User: m.User, ExecutionMode: m.ExecutionMode,
+		ConfigFiles: api.SortedConfigFiles(m.ConfigFiles)}
 	for _, k := range layerContentEnv {
 		if v, ok := m.Env[k]; ok {
 			if out.Env == nil {

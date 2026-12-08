@@ -187,7 +187,16 @@ func aiPriceFor(integration Integration, model string) (AIPrice, bool) {
 	return price, true
 }
 
-// aiCallCostMillicents prices one call of an integration.
+// aiCallExactCost prices one settled call of an integration exactly.
+func aiCallExactCost(integration Integration, usage AIUsage) aiExactCost {
+	price, ok := aiPriceFor(integration, usage.priceModel())
+	if !ok {
+		return aiExactCost{}
+	}
+	return priceExactCost(price, usage)
+}
+
+// aiCallCostMillicents prices one call of an integration, rounded up.
 func aiCallCostMillicents(integration Integration, usage AIUsage) int64 {
 	price, ok := aiPriceFor(integration, usage.priceModel())
 	if !ok {
@@ -205,17 +214,43 @@ func aiCostMillicents(prices []AIPrice, usage AIUsage) int64 {
 	return priceCostMillicents(price, usage)
 }
 
+// aiCostFractionScale is the unit a call's cost below one millicent is kept
+// in: 1/60,000,000 of a millicent, the scale priceExactCost sums at, so the
+// remainder is exact.
+const aiCostFractionScale = 60_000_000
+
+// aiExactCost is a call's cost as whole millicents and the remainder below
+// one millicent, in 1/aiCostFractionScale millicent.
+type aiExactCost struct {
+	Millicents, Fraction int64
+}
+
+// roundedUp is the cost rounded up to a whole millicent, for a reservation
+// or a cap that must never under-count.
+func (c aiExactCost) roundedUp() int64 {
+	if c.Fraction > 0 && c.Millicents < api.MaxOutboundAICostMillicents {
+		return c.Millicents + 1
+	}
+	return c.Millicents
+}
+
 // priceCostMillicents prices one call, rounding up to a whole millicent so
-// a budget never under-counts. Uncached input excludes cached reads, cache
+// a reservation never under-counts. Settlement keeps the exact cost instead
+// (priceExactCost) and carries the remainder (ADR-20261207081550).
+func priceCostMillicents(price AIPrice, usage AIUsage) int64 {
+	return priceExactCost(price, usage).roundedUp()
+}
+
+// priceExactCost prices one call exactly. Uncached input excludes cached reads, cache
 // writes, input image tokens and uncached audio, cached text excludes cached
 // audio, and text output excludes output image and audio tokens, which have
 // their own prices (ADR 20261019072722). A call is priced per image only when
 // it reports no output image tokens, so a model priced both ways is not
 // charged twice (ADR-997). Big integers keep amounts times prices from
 // overflowing.
-func priceCostMillicents(price AIPrice, usage AIUsage) int64 {
+func priceExactCost(price AIPrice, usage AIUsage) aiExactCost {
 	if !usage.Known {
-		return 0
+		return aiExactCost{}
 	}
 	price = price.withLongContext(usage)
 	uncachedAudio := max(usage.InputAudioTokens-usage.CachedInputAudioTokens, 0)
@@ -250,13 +285,9 @@ func priceCostMillicents(price AIPrice, usage AIUsage) int64 {
 	if usage.OutputImageTokens == 0 {
 		total.Add(total, new(big.Int).Mul(big.NewInt(usage.Images), big.NewInt(price.Image*60_000_000)))
 	}
-	scale := big.NewInt(60_000_000)
-	quotient, remainder := new(big.Int).QuoRem(total, scale, new(big.Int))
-	if remainder.Sign() > 0 {
-		quotient.Add(quotient, big.NewInt(1))
+	quotient, remainder := new(big.Int).QuoRem(total, big.NewInt(aiCostFractionScale), new(big.Int))
+	if !quotient.IsInt64() || quotient.Int64() >= api.MaxOutboundAICostMillicents {
+		return aiExactCost{Millicents: api.MaxOutboundAICostMillicents}
 	}
-	if !quotient.IsInt64() || quotient.Int64() > api.MaxOutboundAICostMillicents {
-		return api.MaxOutboundAICostMillicents
-	}
-	return quotient.Int64()
+	return aiExactCost{Millicents: quotient.Int64(), Fraction: remainder.Int64()}
 }

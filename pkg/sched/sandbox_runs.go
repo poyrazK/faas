@@ -82,6 +82,9 @@ type SandboxAdmission struct {
 	// CaptureBodies keeps bodies in the browser's network capture
 	// (ADR-20261206083500 §3).
 	CaptureBodies bool
+	// Dialogs is how the browser answers its pages' JavaScript dialogs
+	// (ADR-20261206152828 §2); "" is auto.
+	Dialogs string
 	// ImageKey is the seller image's full-rootfs artifact the session
 	// boots in place of the platform sandbox layer; vmmd checks its shape.
 	ImageKey string
@@ -258,6 +261,14 @@ type SandboxAction struct {
 	MCPArguments string
 	// Capture is a capture read's fields (ADR-20261206083500 §4).
 	Capture *api.SandboxBrowserCapture
+	// Dialog answers the tab's open JavaScript dialog, or the first one the
+	// action opens (ADR-20261206152828 §3).
+	Dialog *api.SandboxBrowserDialogAnswer
+	// StorageState is a storage state action's workspace file
+	// (ADR-20261206194509 §2).
+	StorageState *api.SandboxBrowserStorageState
+	// Exec is an exec session action's fields (ADR-20261207200000 §2).
+	Exec *api.SandboxExecAction
 }
 
 // SandboxDesktopAction is a desktop action's fields, relayed as agentd
@@ -347,6 +358,9 @@ type SandboxSpec struct {
 	// CaptureBodies keeps bodies in the browser's network capture
 	// (ADR-20261206083500 §3).
 	CaptureBodies bool
+	// Dialogs is how the browser answers its pages' JavaScript dialogs
+	// (ADR-20261206152828 §2); "" is auto.
+	Dialogs string
 	// Task is the session's sandbox task, if it is one.
 	Task *SandboxTask
 	// EgressAllow and EgressDeny are the session's domain policy.
@@ -673,7 +687,7 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		Browser: a.Browser, BrowserProfile: a.BrowserProfile, BrowserRecording: a.BrowserRecording, Task: a.Task,
 		EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, WebDomainLog: a.WebDomainLog, Volume: a.Volume,
 		EgressProxyID: a.EgressProxyID, EgressProxySealed: a.EgressProxySealed, Locale: a.Locale, Device: a.Device,
-		CaptureBodies: a.CaptureBodies, Persistent: a.Persistent && a.Task == nil}
+		CaptureBodies: a.CaptureBodies, Dialogs: a.Dialogs, Persistent: a.Persistent && a.Task == nil}
 	if a.Resume != nil {
 		snap := a.Resume.Snapshot
 		spec.Snapshot, spec.SessionCapture = &snap, true
@@ -873,6 +887,7 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 		Locale:               sandboxLocaleToVMMProto(spec.Locale),
 		Device:               sandboxDeviceToVMMProto(spec.Device),
 		BrowserCaptureBodies: spec.Browser && spec.CaptureBodies,
+		BrowserDialogs:       sandboxDialogsForVMM(spec),
 		Task:                 sandboxTaskToProto(spec.Task),
 		EgressAllow:          spec.EgressAllow, EgressDeny: spec.EgressDeny, WebDomainLog: spec.WebDomainLog,
 		SessionCapture: spec.SessionCapture, ForkedFrom: spec.ForkedFrom,
@@ -1083,7 +1098,8 @@ func sandboxControlFrame(req SandboxControl) *vmmdpb.RunSandboxRequest {
 				Direction: a.Direction, MaxChars: int32(a.MaxChars), TimeoutMs: a.Timeout.Milliseconds(), MaxOutputBytes: a.MaxOutputBytes,
 				Screenshot: a.Screenshot, Values: a.Values, WaitFor: a.WaitFor, WaitMs: a.WaitMS, Paths: a.Paths, Tab: int32(a.Tab),
 				Desktop: desktopActionToVMMD(a.Desktop), McpTool: a.MCPTool, McpArguments: a.MCPArguments,
-				Capture: sandboxCaptureToVMMProto(a.Capture)}}}
+				Capture: sandboxCaptureToVMMProto(a.Capture), Dialog: sandboxDialogToVMMProto(a.Dialog),
+				StorageState: sandboxStorageStateToVMMProto(a.StorageState), Exec: sandboxExecToVMMProto(a.Exec)}}}
 		}
 	}
 	return nil
@@ -1183,6 +1199,43 @@ func sandboxDeviceToVMMProto(d api.SandboxDeviceSettings) *vmmdpb.RunSandboxDevi
 		out.HasViewport, out.Width, out.Height, out.Scale, out.Mobile = true, int32(v.Width), int32(v.Height), v.Scale, v.Mobile //nolint:gosec // G115: at most 3840.
 	}
 	return out
+}
+
+// sandboxStorageStateToVMMProto is a storage state action's workspace file
+// for vmmd (ADR-20261206194509 §2), nil for other kinds.
+func sandboxStorageStateToVMMProto(s *api.SandboxBrowserStorageState) *vmmdpb.RunSandboxStorageState {
+	if s == nil {
+		return nil
+	}
+	return &vmmdpb.RunSandboxStorageState{Path: s.Path, Remove: s.Remove}
+}
+
+// sandboxDialogToVMMProto is an action's answer to a JavaScript dialog on
+// vmmd's action (ADR-20261206152828 §3), nil when it carries none.
+func sandboxDialogToVMMProto(d *api.SandboxBrowserDialogAnswer) *vmmdpb.RunSandboxDialogAnswer {
+	if d == nil {
+		return nil
+	}
+	return &vmmdpb.RunSandboxDialogAnswer{Accept: d.Accept, Text: d.Text}
+}
+
+// sandboxExecToVMMProto is an exec session action's fields on vmmd's
+// stream (ADR-20261207200000 §2), nil when the action is not one.
+func sandboxExecToVMMProto(e *api.SandboxExecAction) *vmmdpb.RunSandboxExecAction {
+	if e == nil {
+		return nil
+	}
+	return &vmmdpb.RunSandboxExecAction{Argv: e.Argv, Shell: e.Shell, Workdir: e.Workdir, Env: e.Env,
+		TimeoutS: int32(e.TimeoutS), Path: e.Path, Content: e.Content, Mode: e.Mode, Depth: int32(e.Depth)} //nolint:gosec // G115: validated by apid and vmmd.
+}
+
+// sandboxDialogsForVMM is a browser session's dialog policy for vmmd
+// (ADR-20261206152828 §2), "" for any other session.
+func sandboxDialogsForVMM(spec SandboxSpec) string {
+	if !spec.Browser {
+		return ""
+	}
+	return spec.Dialogs
 }
 
 // sandboxCaptureToVMMProto is a capture read's fields on vmmd's action

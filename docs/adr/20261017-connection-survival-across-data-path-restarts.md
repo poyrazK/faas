@@ -543,6 +543,8 @@ of the shared `faas`. That is outside this ADR.
   removal)
 - `vmmd_instance_bridge_activity_checks_total{result}` (P1d shadow comparison of
   a bridge's counters with vmmd's activity tracker)
+- `vmmd_instance_bridge_gate_total{op,result}` (P1d gate: quiesce
+  `idle`/`busy`/`error`, reopen and bridge-asked resume `ok`/`error`)
 
 Metrics vmmd emits go on its ops registry and so carry the `vmmd_` prefix:
 an `instance_bridge_*` name above that vmmd emits is served as
@@ -820,6 +822,78 @@ its own.
       `bridge_only_busy`, `vmmd_only_busy`, `error`). It decides nothing
       from them yet. `vmmd_only_busy` is expected for executions and tail
       tasks; `bridge_only_busy` is not while vmmd forwards, and is logged.
+    - Slice 2, the quiet gate (2026-12-07). Every bridge with a control
+      socket has a gate (`pkg/instancebridge/gate.go`). `GATE` answers
+      `GATE open|quiet`; a slice 1 bridge refuses it, so vmmd tells
+      gate-capable bridges from slice 1 ones while STATS keeps its slice 1
+      form (a slice 1 vmmd still reads a newer bridge). `QUIESCE
+      <min-idle-nanos>` answers `IDLE` and
+      closes the gate only when nothing is in flight or held and the last
+      request or session ended at least that long ago, else `BUSY`; counts
+      are taken under the gate's lock, so a request is either counted
+      before the quiesce or held after it. A quiet gate holds new requests
+      and sessions, raises one `RESUME` per burst (first held arrival until
+      none is held) on `WATCH` connections, and after
+      `InstanceBridgeResumeWaitSeconds` (10) refuses held work: HTTP with a
+      503 and `Retry-After: 1`, sessions with an `instance_resuming` ready
+      error, which vmmd returns as gRPC Unavailable. `OPEN` reopens it. Behind `FAAS_INSTANCE_BRIDGE_GATE=1` (vmmd,
+      default off; needs control sockets) quiet pause quiesces every
+      gate-capable bridge of the instance after its own idle checks and
+      before Firecracker pauses, with the instance's quiet pause delay as
+      the idle time; a busy or failed bridge keeps the instance running and
+      reopens the gates already closed. Every successful resume reopens
+      them; a failed one leaves them quiet with the guest marked paused.
+      vmmd keeps one `WATCH` connection per gate-capable bridge and answers
+      `RESUME` by marking activity and resuming the guest; when nothing was
+      paused (a stale gate) it reopens the gates under the instance's pause
+      lock. It pauses an instance only while each of its gate-capable
+      bridges has a control connection and a live watcher. On connecting it
+      reopens a quiet gate whose guest it does not hold paused (after a
+      restart, adoption has resumed the guest); after a failed quiesce or
+      reopen it reconnects and reopens; and every shadow tick it redials
+      lost control connections and restarts stopped watchers. Control
+      requests share one connection, so each one's timeout starts once it
+      holds it. While forwards pass through vmmd the gate
+      never holds them: vmmd resumes the guest before forwarding. Metric
+      `vmmd_instance_bridge_gate_total{op,result}`. Property tests: never
+      paused with open work, one resume per burst. Rolling vmmd back past
+      this slice with the switch on can strand a quiet gate (an older vmmd
+      never sends `OPEN`): turn the switch off and restart vmmd once first.
+    - Slice 3, the frozen and closing gates (2026-12-08). The gate gains
+      `frozen` and `closing`, and `GATE` reports all four states. `FREEZE
+      <min-idle-nanos>` is `QUIESCE`'s idle test (nothing in flight or
+      held) ending in `frozen`; a frozen gate refuses new requests and
+      sessions at once with `instance_frozen` (HTTP 503 with
+      `X-Faas-Bridge-Gate: frozen`; a session ready error vmmd returns as
+      the same `instance_frozen` Unavailable problem `refuseFrozen` gives,
+      so the gateway wakes the instance through schedd). `OPEN` leaves
+      `quiet` or `frozen`. `CLOSE <grace-nanos> <reason>` (a §4 reason)
+      makes the gate `closing` for good: new work is refused with
+      `instance_closing`, work held at a quiet gate is refused, open work
+      gets up to the grace (capped at `InstanceBridgeCloseGraceSeconds`,
+      10) to end, then each remaining session ends with a clean end frame
+      carrying the reason and a FIN to the guest (it then drains the guest for 1 s before closing; a guest still sending after that can see a reset); it answers `CLOSED <n>`
+      with the sessions it ended. In-flight HTTP requests are not cut by
+      `CLOSE`. With `FAAS_INSTANCE_BRIDGE_GATE=1`, `fcvm.Freeze` freezes
+      every gate-capable bridge after its own idle checks and right before
+      the pause (a busy bridge fails the freeze with `ErrInstanceBusy` and
+      reopens the gates already frozen); a failed pause and every thaw
+      reopen them. The freeze then keeps those bridges instead of closing
+      them, so the thaw finds them running. On connecting, vmmd keeps a
+      frozen gate whose guest it holds frozen and reopens any other. A
+      teardown (park, destroy, stop, failed thaw) sends `CLOSE 0 teardown`
+      to each gate-capable bridge before it stops it. A slice 2 bridge
+      refuses `FREEZE` and `CLOSE`; vmmd then freezes the instance anyway
+      and closes that bridge at the freeze, as before. Metric
+      `vmmd_instance_bridge_gate_total` gains `freeze` (idle, busy, error,
+      unready, unsupported) and `retire` (ok, error, unsupported). Property
+      test: never frozen with open work. A frozen or closing gate answers `QUIESCE` with `BUSY`; teardown retires bridges in parallel; any failed freeze reopens the gates, and a thaw reopens them as soon as the guest is no longer marked frozen. `forwardSessions` stays while
+      forwards pass through vmmd; forwardd (P2) uses the closing gate
+      instead. Protocol-level closes (WebSocket 1012, SSE retry, gRPC
+      UNAVAILABLE) remain P4. Rolling vmmd back past this slice with the
+      switch on can strand a frozen gate, and a slice 2 vmmd cannot read a
+      frozen or closing gate (it then never pauses that instance): turn the
+      switch off and restart vmmd once first.
 
   After P1, bridges survive vmmd, but streams are still cut, because the
   RPCs still terminate in vmmd.

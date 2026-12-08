@@ -56,7 +56,9 @@ export type GregaleBrowserAction = {
     | 'network'
     | 'console'
     | 'network_body'
-    | 'har';
+    | 'har'
+    | 'storage_state_import'
+    | 'storage_state_export';
   url?: string;
   ref?: number;
   text?: string;
@@ -78,6 +80,57 @@ export type GregaleBrowserAction = {
   level?: 'all' | 'warning' | 'error';
   entry?: number;
   path?: string;
+  /**
+   * Answers the tab's open JavaScript dialog, or the first one the action
+   * opens (ADR-20261206152828 §3): OK with `accept`, and `text` for a
+   * prompt. Not on capture reads.
+   */
+  dialog?: { accept: boolean; text?: string };
+  /**
+   * The workspace file a storage state action reads or writes
+   * (ADR-20261206194509 §2); `remove` deletes an imported one once read.
+   */
+  storageState?: { path?: string; remove?: boolean };
+};
+
+/**
+ * A browser's logins in Playwright's storageState format (ADR-20261206194509
+ * §1): its cookies, and the localStorage of each origin. It holds session
+ * cookies: keep it like a password.
+ */
+export type GregaleStorageState = {
+  cookies: Array<{
+    name: string;
+    value: string;
+    domain: string;
+    path: string;
+    expires: number;
+    httpOnly: boolean;
+    secure: boolean;
+    sameSite: 'Strict' | 'Lax' | 'None';
+  }>;
+  origins: Array<{ origin: string; localStorage: Array<{ name: string; value: string }> }>;
+};
+
+/** What a storage state import applied; expired or malformed cookies are skipped. */
+export type GregaleStorageStateLoaded = { cookies: number; origins: number; skipped: number };
+
+/** The largest storage state a session imports or exports: 4 MiB. */
+const STORAGE_STATE_MAX_BYTES = 4 << 20;
+
+/**
+ * A JavaScript dialog a page action's result reports (ADR-20261206152828
+ * §4): `result.dialogs` lists those that opened during the action, and
+ * `result.dialog_open` is one still open on the action's tab.
+ */
+export type GregaleBrowserDialog = {
+  type: 'alert' | 'confirm' | 'prompt' | 'beforeunload';
+  message: string;
+  url?: string;
+  default_prompt?: string;
+  answer: 'accepted' | 'dismissed' | 'open';
+  by?: 'policy' | 'action' | 'person' | 'client';
+  tab?: number;
 };
 
 /** One request in a browser session's network capture; secret header values read [redacted]. */
@@ -172,7 +225,14 @@ function browserActionBody(a: GregaleBrowserAction): Record<string, unknown> {
     level: a.level,
     entry: a.entry,
     path: a.path,
+    dialog: a.dialog,
+    storage_state: a.storageState,
   };
+}
+
+/** A fresh temporary workspace path for a storage state file (ADR-20261206194509 §5). */
+function storageStateTemp(): string {
+  return `${WORKSPACE_ROOT}/.gregale-storage-state-${randomBytes(8).toString('hex')}.json`;
 }
 
 /** The guest port the sandbox browser serves its DevTools protocol on. */
@@ -927,6 +987,46 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
    */
   async browserHar(path?: string): Promise<{ path: string; entries: number; bytes: number }> {
     return await this.#captureRead<{ path: string; entries: number; bytes: number }>({ kind: 'har', ...(path ? { path } : {}) });
+  }
+
+  /**
+   * Loads logins into the browser (ADR-20261206194509): a Playwright
+   * storageState, as an object or its JSON text. Cookies and localStorage
+   * are applied on top of the browser's own. The file passes through a
+   * temporary workspace file the action deletes; Gregale keeps no copy.
+   */
+  async loadStorageState(state: GregaleStorageState | string): Promise<GregaleStorageStateLoaded> {
+    const text = typeof state === 'string' ? state : JSON.stringify(state);
+    const data = new TextEncoder().encode(text);
+    if (data.length > STORAGE_STATE_MAX_BYTES) {
+      throw new SandboxError(`the storage state is ${data.length} bytes, over 4 MiB`, 'runtime_error', { bytes: data.length });
+    }
+    const path = storageStateTemp();
+    await this.writeFile(path, data);
+    try {
+      return await this.#captureRead<GregaleStorageStateLoaded>({ kind: 'storage_state_import', storageState: { path, remove: true } });
+    } catch (err) {
+      // A refused or failed action may not have read (and removed) it.
+      await this.#remove(path).catch(() => undefined);
+      throw err;
+    }
+  }
+
+  /**
+   * Returns the browser's logins as a Playwright storageState: its cookies
+   * and the localStorage of the origins it has visited. Pass it to
+   * Playwright's `newContext({ storageState })` or another session's
+   * `loadStorageState`. It holds session cookies: keep it like a password.
+   */
+  async storageState(): Promise<GregaleStorageState> {
+    const path = storageStateTemp();
+    try {
+      await this.#captureRead<unknown>({ kind: 'storage_state_export', storageState: { path } });
+      const data = await this.readFile({ path, maxBytes: STORAGE_STATE_MAX_BYTES });
+      return JSON.parse(new TextDecoder().decode(data)) as GregaleStorageState;
+    } finally {
+      await this.#remove(path).catch(() => undefined);
+    }
   }
 
   async #captureRead<T>(action: GregaleBrowserAction): Promise<T> {

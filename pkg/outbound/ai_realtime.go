@@ -609,9 +609,9 @@ func (s *realtimeSession) settle(ctx context.Context, response *realtimeResponse
 	}
 	settlement := aiSettlement{status: http.StatusOK, attempts: 1, started: response.started, endUser: s.endUser, tags: s.tags,
 		traceID: s.traceID, leaseID: response.leaseID, reserve: response.reserve, billable: true, media: media, instanceID: s.instanceID}
-	cost := aiCallCostMillicents(s.integration, usage)
+	cost := aiCallExactCost(s.integration, usage)
 	if estimated, estimatedCost, ok := estimatedAIUsage(outcome, usage, settlement); ok {
-		usage, cost = estimated, estimatedCost
+		usage, cost = estimated, aiExactCost{Millicents: estimatedCost}
 	}
 	var timeToFirstByte time.Duration
 	if !response.firstByte.IsZero() {

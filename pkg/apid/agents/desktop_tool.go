@@ -44,26 +44,29 @@ var desktopToolActions = map[string]string{"screenshot": "desktop_screenshot", "
 	"tree": "desktop_tree", "element": "desktop_element"}
 
 var desktopToolActionNames = []string{"open", "screenshot", "click", "double_click", "triple_click", "right_click", "middle_click", "move", "drag",
-	"mouse_down", "mouse_up", "scroll", "type", "key", "launch", "open_target", "windows", "tree", "element", "close"}
+	"mouse_down", "mouse_up", "scroll", "type", "key", "launch", "open_target", "windows", "tree", "element", "zoom", "close"}
 
 type desktopArguments struct {
-	Action     string   `json:"action"`
-	SessionID  string   `json:"session_id"`
-	Resolution string   `json:"resolution"`
-	X          *int     `json:"x"`
-	Y          *int     `json:"y"`
-	ToX        *int     `json:"to_x"`
-	ToY        *int     `json:"to_y"`
-	Button     string   `json:"button"`
-	Direction  string   `json:"direction"`
-	Amount     int      `json:"amount"`
-	Text       string   `json:"text"`
-	Keys       []string `json:"keys"`
-	App        string   `json:"app"`
-	Args       []string `json:"args"`
-	Target     string   `json:"target"`
-	Scope      string   `json:"scope"`
-	Ref        int      `json:"ref"`
+	Action     string `json:"action"`
+	SessionID  string `json:"session_id"`
+	Resolution string `json:"resolution"`
+	X          *int   `json:"x"`
+	Y          *int   `json:"y"`
+	ToX        *int   `json:"to_x"`
+	ToY        *int   `json:"to_y"`
+	// Width and Height are zoom's region with X and Y (amendment 19).
+	Width     *int     `json:"width"`
+	Height    *int     `json:"height"`
+	Button    string   `json:"button"`
+	Direction string   `json:"direction"`
+	Amount    int      `json:"amount"`
+	Text      string   `json:"text"`
+	Keys      []string `json:"keys"`
+	App       string   `json:"app"`
+	Args      []string `json:"args"`
+	Target    string   `json:"target"`
+	Scope     string   `json:"scope"`
+	Ref       int      `json:"ref"`
 	// ElementAction is element's action on Ref (amendment 9).
 	ElementAction string `json:"element_action"`
 	Screenshot    *bool  `json:"screenshot"`
@@ -78,12 +81,14 @@ func desktopTool() rapTool {
 		Name: toolDesktop,
 		Description: "Use a Linux desktop (Xfce with Chromium, Firefox, a terminal and an editor), one action per call. open starts " +
 			"a desktop and returns its session_id with a screenshot of it. screenshot, click/double_click/triple_click (selects a line)/right_click/middle_click " +
-			"and move (x, y), drag (x, y to to_x, to_y), mouse_down/mouse_up (button), scroll (direction, amount, optional x, y), " +
+			"and move (x, y), drag (x, y to to_x, to_y), mouse_down/mouse_up (button, optional x, y to move there first), scroll (direction, amount, optional x, y), " +
 			"type (text), key (keys: key names or chords like ctrl+l), launch (app, args), open_target (a file path or URL) and " +
 			"windows act on that session; close ends it. tree (scope, app) lists the focused window's buttons, fields, menus and " +
 			"text as numbered [ref] lines with their roles, names, positions, states and actions; element (ref, element_action, " +
 			"text) acts on one of them without guessing pixels: click, mouse_click, focus, set_text (text) or an action the tree " +
-			"lists, such as press or toggle. A ref holds until the next tree. Coordinates are pixels from the top left of the last screenshot. " +
+			"lists, such as press or toggle. zoom (x, y, width, height) answers at once with a screenshot_url of that region of the " +
+			"last screenshot at the screen's own pixels, for reading small text; it takes no action. A ref holds until the next tree. " +
+			"Coordinates are pixels from the top left of the last screenshot. " +
 			fmt.Sprintf("A screen larger than %dx%d is answered scaled down to fit it, its tree too, and the result gives screen_width and "+
 				"screen_height; x and y on the scaled screenshot are mapped to the screen. scale false gives "+
 				"full-size screenshots and takes screen pixels; a call without scale follows the session's last screenshot. ", api.SandboxDesktopScaleWidth, api.SandboxDesktopScaleHeight) +
@@ -103,6 +108,8 @@ func desktopTool() rapTool {
 				"y":         map[string]any{"type": "integer", "minimum": 0, "description": "Pixels from the top"},
 				"to_x":      map[string]any{"type": "integer", "minimum": 0, "description": "drag's end x"},
 				"to_y":      map[string]any{"type": "integer", "minimum": 0, "description": "drag's end y"},
+				"width":     map[string]any{"type": "integer", "minimum": 1, "description": "zoom's region width, from x, on the last screenshot"},
+				"height":    map[string]any{"type": "integer", "minimum": 1, "description": "zoom's region height, from y, on the last screenshot"},
 				"button":    map[string]any{"type": "string", "enum": api.SandboxDesktopButtons, "description": "mouse_down's and mouse_up's button; left when omitted"},
 				"direction": map[string]any{"type": "string", "enum": []string{"up", "down", "left", "right"}, "description": "scroll's direction"},
 				"amount":    map[string]any{"type": "integer", "minimum": 1, "maximum": api.SandboxDesktopScrollMax, "description": "scroll's wheel clicks; 3 when omitted"},
@@ -149,9 +156,12 @@ func desktopArgs(raw json.RawMessage) (desktopArguments, string, agentstore.Sand
 	case "open":
 		act = agentstore.SandboxActionArgs{Screenshot: true}
 		return args, "desktop_screenshot", act, ""
-	case "close":
+	case "close", "zoom":
 		if args.SessionID == "" {
-			return args, "", act, "close needs the session_id open returned"
+			return args, "", act, args.Action + " needs the session_id open returned"
+		}
+		if args.Action == "zoom" && (args.X == nil || args.Y == nil || args.Width == nil || args.Height == nil) {
+			return args, "", act, "zoom needs x, y, width and height: a region of the last screenshot"
 		}
 		return args, "", act, ""
 	}
@@ -213,6 +223,9 @@ func (h *Handler) startDesktop(ctx context.Context, grant CallbackToken, inv rap
 		text, _ := json.Marshal(map[string]any{"session_id": args.SessionID, "action": "close", "closed": true})
 		return h.answerTool(ctx, grant, inv, string(text))
 	}
+	if args.Action == "zoom" {
+		return h.answerTool(ctx, grant, inv, h.desktopZoom(args, th))
+	}
 	if refusal := desktopScaleCall(&act, desktopSessionScale(args.Scale, th), th.DesktopResolution); refusal != "" {
 		return h.answerTool(ctx, grant, inv, toolDesktop+": "+refusal)
 	}
@@ -271,6 +284,48 @@ func desktopScaleCall(act *agentstore.SandboxActionArgs, scale *bool, resolution
 	return ""
 }
 
+// desktopZoom answers a zoom: the URL of its region of the session's last
+// kept screenshot, cropped at the screen's own pixels by the screenshot
+// endpoint (ADR-20261124075005 amendment 19). The region is in that
+// screenshot's pixels: scaled when it was, unless the call's scale says
+// otherwise. A screenshot asked for since and not kept is refused, not
+// silently replaced by the older one. It records no action and needs no
+// guest.
+func (h *Handler) desktopZoom(args desktopArguments, th agentstore.SandboxThread) string {
+	switch {
+	case th.KeptShotSeq == 0:
+		return toolDesktop + ": zoom crops the session's last screenshot, and it has none yet; take one first"
+	case th.LastShotSeq > th.KeptShotSeq:
+		return toolDesktop + ": the session's last screenshot was not kept, or is not taken yet; take a screenshot, then zoom"
+	}
+	scaled := th.KeptShotScaleFrom != ""
+	if args.Scale != nil {
+		scaled = *args.Scale
+	}
+	screen := th.DesktopResolution
+	if screen == "" {
+		screen = th.KeptShotScaleFrom
+	}
+	sw, sh, ok := desktopscale.ParseSize(screen)
+	if !ok {
+		return toolDesktop + ": the session's screen size is unknown, so zoom cannot map a region; take a screenshot"
+	}
+	region, ok := desktopscale.ScreenRegion(*args.X, *args.Y, *args.Width, *args.Height, sw, sh, scaled)
+	if !ok {
+		iw, ih := sw, sh
+		if scaled {
+			iw, ih, _ = desktopscale.Fit(sw, sh)
+		}
+		return fmt.Sprintf("%s: x, y, width and height must be a region wholly on the last screenshot, %dx%d, from 0,0 at its top left",
+			toolDesktop, iw, ih)
+	}
+	text, _ := json.Marshal(map[string]any{"session_id": args.SessionID, "action": "zoom", "seq": th.KeptShotSeq,
+		"screenshot_url": h.CallbackBaseURL + "/v1/sandboxes/" + args.SessionID + "/actions/" + strconv.Itoa(th.KeptShotSeq) +
+			"/screenshot?crop=" + region.String(),
+		"screen_region": map[string]int{"x": region.X, "y": region.Y, "width": region.Width, "height": region.Height}})
+	return string(text)
+}
+
 // openDesktop admits the thread's desktop session; its first action is the
 // screenshot once the desktop is ready.
 func (h *Handler) openDesktop(ctx context.Context, grant CallbackToken, inv rapInvocation, caller *CallbackCaller, resolution string,
@@ -297,6 +352,8 @@ func desktopSessionRefusal(th agentstore.SandboxThread, err error, grant Callbac
 	switch {
 	case err != nil || th.EndpointID != grant.EndpointID || th.ThreadID != grant.ThreadID:
 		return "no desktop session " + strconv.Quote(id) + " in this thread; open one"
+	case th.Exec:
+		return "session " + strconv.Quote(id) + " is a gregale_sandbox session, not a desktop; use gregale_sandbox for it"
 	case !th.Desktop:
 		return "session " + strconv.Quote(id) + " is a gregale_browser session, not a desktop; use gregale_browser for it"
 	case browserSessionEnded(th.State):

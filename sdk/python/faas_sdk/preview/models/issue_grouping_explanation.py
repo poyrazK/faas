@@ -46,7 +46,8 @@ class IssueGroupingExplanation:
     route: str | Unset = UNSET
     http_status: int | Unset = UNSET
     discriminator_value: str | Unset = UNSET
-    """Selected sanitized override, stable error code, or normalized message. May be empty for an empty message."""
+    """Selected sanitized override, stable error code, normalized message, or HTTP status. May be empty for an
+    empty message."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

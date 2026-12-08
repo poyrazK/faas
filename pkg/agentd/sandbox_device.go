@@ -21,6 +21,33 @@ func sandboxDeviceToProto(claim agentstore.SandboxClaim) *scheddpb.SandboxDevice
 	return out
 }
 
+// dialogFrame is an action's answer to a JavaScript dialog on its frame
+// (ADR-20261206152828 §3), nil when it carries none.
+func dialogFrame(a agentstore.SandboxAction) *scheddpb.SandboxRunDialogAnswer {
+	if a.Args.Dialog == nil {
+		return nil
+	}
+	return &scheddpb.SandboxRunDialogAnswer{Accept: a.Args.Dialog.Accept, Text: a.Args.Dialog.Text}
+}
+
+// storageStateFrame is a storage state action's workspace file for schedd
+// (ADR-20261206194509 §2), nil for other kinds.
+func storageStateFrame(a agentstore.SandboxAction) *scheddpb.SandboxRunStorageState {
+	if a.Args.StorageState == nil {
+		return nil
+	}
+	return &scheddpb.SandboxRunStorageState{Path: a.Args.StorageState.Path, Remove: a.Args.StorageState.Remove}
+}
+
+// sandboxDialogs is a browser session's dialog policy on its start frame
+// (ADR-20261206152828 §2), "" (auto) for any other session.
+func sandboxDialogs(claim agentstore.SandboxClaim) string {
+	if !claim.Browser {
+		return ""
+	}
+	return claim.Dialogs
+}
+
 // captureFrame is a capture read's fields on its action frame
 // (ADR-20261206083500 §4), nil for every other kind.
 func captureFrame(a agentstore.SandboxAction) *scheddpb.SandboxRunCaptureRead {

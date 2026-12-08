@@ -237,6 +237,13 @@ type HostPolicy struct {
 	AgentEgressIface string
 	AgentEgressRules []AgentEgressRule
 
+	// AgentGatewayUplink is a node-placed agent gateway's uplink
+	// (ADR-20261117185346 amendment 2026-12-06): the host end of the veth
+	// out of the gateway's namespace and the link's prefix. Its traffic is
+	// forwarded to PublicIface after every deny and masqueraded to the
+	// node's address, the path agentproxyd dials out on. Nil renders none.
+	AgentGatewayUplink *LocalUplink
+
 	// SMTPAllowlistRules is the host-layer exception list for outbound
 	// submission traffic. Each rule is scoped to one VM host-side source
 	// address and an explicit destination CIDR set. Rules are rendered
@@ -372,6 +379,13 @@ func (p *ServiceTCPHostPolicy) validate(masquerade netip.Prefix, overlays []stri
 // renderer does not branch on them.
 // AgentEgressRule is one live agent VM on the agent tunnel: its host-side
 // lease address and its own address in this node's slice.
+// LocalUplink is a local network namespace's way out: its host-side
+// interface and the link's prefix.
+type LocalUplink struct {
+	Iface  string
+	Prefix netip.Prefix
+}
+
 type AgentEgressRule struct {
 	PerVMHostIP netip.Addr
 	AgentIP     netip.Addr
@@ -656,6 +670,9 @@ func (h HostPolicy) Render() string {
 			panic(fmt.Sprintf("netns: HostPolicy.Render: StaticEgressRules has invalid PerVMHostIP for app=%s account=%s", r.AppID, r.AccountID))
 		}
 	}
+	if u := h.AgentGatewayUplink; u != nil && (u.Iface == "" || !u.Prefix.IsValid()) {
+		panic("netns: HostPolicy.Render: AgentGatewayUplink needs an interface and a prefix")
+	}
 	if len(h.AgentEgressRules) > 0 && h.AgentEgressIface == "" {
 		panic("netns: HostPolicy.Render: AgentEgressRules without AgentEgressIface")
 	}
@@ -921,6 +938,11 @@ func (h HostPolicy) Render() string {
 		fmt.Fprintf(&b, "    iifname %q ip saddr %s oifname %q accept\n", h.BridgeName, r.PerVMHostIP, h.AgentEgressIface)
 		fmt.Fprintf(&b, "    iifname %q ip saddr %s drop comment %q\n", h.BridgeName, r.PerVMHostIP, "faas agent egress only via the agent tunnel")
 	}
+	// A node-placed agent gateway leaves from the node's address, after the
+	// deny block so it reaches no private range either.
+	if u := h.AgentGatewayUplink; u != nil {
+		fmt.Fprintf(&b, "    iifname %q ip saddr %s oifname %q accept comment %q\n", u.Iface, u.Prefix.Masked(), h.PublicIface, "faas agent gateway uplink")
+	}
 	// Mega-PR-B Commit 2: per-overlay accept rules emitted AFTER the
 	// per-CIDR deny block and BEFORE the broad bridged-tenant allow.
 	// The deny-set stays identical (lateral-movement contract intact);
@@ -1000,6 +1022,9 @@ func (h HostPolicy) Render() string {
 	for _, r := range h.AgentEgressRules {
 		fmt.Fprintf(&b, "    ip saddr %s oifname %q snat to %s     # account=%s sandbox=%s\n",
 			r.PerVMHostIP, h.AgentEgressIface, r.AgentIP, r.AccountID, r.SandboxID)
+	}
+	if u := h.AgentGatewayUplink; u != nil {
+		fmt.Fprintf(&b, "    ip saddr %s oifname %q masquerade\n", u.Prefix.Masked(), h.PublicIface)
 	}
 	tenantOut := h.PublicIface
 	if h.TenantEgressIface != "" {

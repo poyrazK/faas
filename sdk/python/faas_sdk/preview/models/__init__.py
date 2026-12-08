@@ -110,6 +110,10 @@ from .agent_approval_pending_info_status import AgentApprovalPendingInfoStatus
 from .agent_approval_response import AgentApprovalResponse
 from .agent_approval_response_category import AgentApprovalResponseCategory
 from .agent_approval_response_status import AgentApprovalResponseStatus
+from .agent_approval_settings_request import AgentApprovalSettingsRequest
+from .agent_approval_settings_request_approval_categories_item import AgentApprovalSettingsRequestApprovalCategoriesItem
+from .agent_approval_settings_response import AgentApprovalSettingsResponse
+from .agent_approval_settings_response_source import AgentApprovalSettingsResponseSource
 from .agent_approval_webhook_payload import AgentApprovalWebhookPayload
 from .agent_approval_webhook_payload_category import AgentApprovalWebhookPayloadCategory
 from .agent_approval_webhook_payload_status import AgentApprovalWebhookPayloadStatus
@@ -978,6 +982,7 @@ from .condition import Condition
 from .condition_status import ConditionStatus
 from .condition_type import ConditionType
 from .config_change_receipt import ConfigChangeReceipt
+from .config_file import ConfigFile
 from .config_guard import ConfigGuard
 from .config_guard_decision import ConfigGuardDecision
 from .config_guard_status import ConfigGuardStatus
@@ -2835,6 +2840,7 @@ from .get_obs_runtime_builds_expected_role import GetObsRuntimeBuildsExpectedRol
 from .get_open_api_spec_json_response_200 import GetOpenAPISpecJSONResponse200
 from .get_org_financial_costs_by import GetOrgFinancialCostsBy
 from .get_org_managed_postgres_table_health_sort import GetOrgManagedPostgresTableHealthSort
+from .get_org_secret_rotation_report_status import GetOrgSecretRotationReportStatus
 from .get_outbound_ai_price_catalog_provider import GetOutboundAIPriceCatalogProvider
 from .get_profile_capture_view_kind import GetProfileCaptureViewKind
 from .get_project_insight_events_interval import GetProjectInsightEventsInterval
@@ -2845,6 +2851,7 @@ from .get_route_health_investigation_signal import GetRouteHealthInvestigationSi
 from .get_route_health_investigation_status_code import GetRouteHealthInvestigationStatusCode
 from .get_route_health_report_customer_group_by import GetRouteHealthReportCustomerGroupBy
 from .get_runtime_policy_status_edge_rules_scope import GetRuntimePolicyStatusEdgeRulesScope
+from .get_secret_rotation_report_status import GetSecretRotationReportStatus
 from .get_service_map_range import GetServiceMapRange
 from .get_slow_routes_view import GetSlowRoutesView
 from .get_worker_rollout_observation_scope import GetWorkerRolloutObservationScope
@@ -2890,6 +2897,7 @@ from .guarded_debug_regression_action_request import GuardedDebugRegressionActio
 from .guarded_debug_regression_action_request_action import GuardedDebugRegressionActionRequestAction
 from .held_link_review import HeldLinkReview
 from .held_links_response import HeldLinksResponse
+from .host_entry import HostEntry
 from .hosted_task_binding_check import HostedTaskBindingCheck
 from .hosted_task_binding_result import HostedTaskBindingResult
 from .hosted_task_binding_result_name import HostedTaskBindingResultName
@@ -3085,6 +3093,7 @@ from .issue_release import IssueRelease
 from .issue_release_comparison import IssueReleaseComparison
 from .issue_release_health import IssueReleaseHealth
 from .issue_release_health_request_coverage import IssueReleaseHealthRequestCoverage
+from .issue_route_count import IssueRouteCount
 from .issue_saved_view import IssueSavedView
 from .issue_saved_view_filters import IssueSavedViewFilters
 from .issue_saved_view_filters_sort import IssueSavedViewFiltersSort
@@ -5611,6 +5620,8 @@ from .preflight_level import PreflightLevel
 from .preflight_plan_budget import PreflightPlanBudget
 from .preflight_profile import PreflightProfile
 from .preflight_report import PreflightReport
+from .preflight_service import PreflightService
+from .preflight_service_kind import PreflightServiceKind
 from .preflight_source import PreflightSource
 from .preflight_verdict import PreflightVerdict
 from .prepare_managed_postgres_cutover_request import PrepareManagedPostgresCutoverRequest
@@ -7309,10 +7320,20 @@ from .secret_group_value_version import SecretGroupValueVersion
 from .secret_group_value_version_replaced_by import SecretGroupValueVersionReplacedBy
 from .secret_group_value_versions_response import SecretGroupValueVersionsResponse
 from .secret_groups_response import SecretGroupsResponse
+from .secret_history_purge_response import SecretHistoryPurgeResponse
 from .secret_revocation_target import SecretRevocationTarget
 from .secret_revocation_target_error_code import SecretRevocationTargetErrorCode
 from .secret_revocation_target_reload_support import SecretRevocationTargetReloadSupport
 from .secret_revocation_target_status import SecretRevocationTargetStatus
+from .secret_rotation_item import SecretRotationItem
+from .secret_rotation_item_kind import SecretRotationItemKind
+from .secret_rotation_item_policy_source import SecretRotationItemPolicySource
+from .secret_rotation_item_status import SecretRotationItemStatus
+from .secret_rotation_policies_response import SecretRotationPoliciesResponse
+from .secret_rotation_policy import SecretRotationPolicy
+from .secret_rotation_policy_kind import SecretRotationPolicyKind
+from .secret_rotation_report_response import SecretRotationReportResponse
+from .secret_rotation_target import SecretRotationTarget
 from .secret_runtime_reload_observation import SecretRuntimeReloadObservation
 from .secret_runtime_reload_observation_application_ack import SecretRuntimeReloadObservationApplicationAck
 from .secret_runtime_reload_observation_application_ack_error_code import (
@@ -7454,6 +7475,7 @@ from .set_route_removal_policy_request_mode import SetRouteRemovalPolicyRequestM
 from .set_run_attribution_binding_request import SetRunAttributionBindingRequest
 from .set_run_budget_request import SetRunBudgetRequest
 from .set_secret_group_value_request import SetSecretGroupValueRequest
+from .set_secret_rotation_policy_request import SetSecretRotationPolicyRequest
 from .set_service_wake_ahead_request import SetServiceWakeAheadRequest
 from .set_stored_workflow_enabled_request import SetStoredWorkflowEnabledRequest
 from .set_stored_workflow_failure_policy_request import SetStoredWorkflowFailurePolicyRequest
@@ -7729,6 +7751,8 @@ from .tcp_listener_tls_config import TCPListenerTLSConfig
 from .tcp_listener_tls_config_mode import TCPListenerTLSConfigMode
 from .tcp_listener_tls_status_response import TCPListenerTLSStatusResponse
 from .tcp_listener_tls_status_response_scope import TCPListenerTLSStatusResponseScope
+from .template_deploy import TemplateDeploy
+from .template_deploy_type import TemplateDeployType
 from .template_view import TemplateView
 from .template_view_category import TemplateViewCategory
 from .tenant_hostname_response import TenantHostnameResponse
@@ -8387,6 +8411,10 @@ __all__ = (
     "AgentApprovalResponse",
     "AgentApprovalResponseCategory",
     "AgentApprovalResponseStatus",
+    "AgentApprovalSettingsRequest",
+    "AgentApprovalSettingsRequestApprovalCategoriesItem",
+    "AgentApprovalSettingsResponse",
+    "AgentApprovalSettingsResponseSource",
     "AgentApprovalsResponse",
     "AgentApprovalWebhookPayload",
     "AgentApprovalWebhookPayloadCategory",
@@ -9241,6 +9269,7 @@ __all__ = (
     "ConditionStatus",
     "ConditionType",
     "ConfigChangeReceipt",
+    "ConfigFile",
     "ConfigGuard",
     "ConfigGuardDecision",
     "ConfigGuardStatus",
@@ -11032,6 +11061,7 @@ __all__ = (
     "GetOpenAPISpecJSONResponse200",
     "GetOrgFinancialCostsBy",
     "GetOrgManagedPostgresTableHealthSort",
+    "GetOrgSecretRotationReportStatus",
     "GetOutboundAIPriceCatalogProvider",
     "GetProfileCaptureViewKind",
     "GetProjectInsightEventsInterval",
@@ -11042,6 +11072,7 @@ __all__ = (
     "GetRouteHealthInvestigationStatusCode",
     "GetRouteHealthReportCustomerGroupBy",
     "GetRuntimePolicyStatusEdgeRulesScope",
+    "GetSecretRotationReportStatus",
     "GetServiceMapRange",
     "GetSlowRoutesView",
     "GetWorkerRolloutObservationScope",
@@ -11113,6 +11144,7 @@ __all__ = (
     "HostedTaskSourceReview",
     "HostedTaskSourceReviewKind",
     "HostedTaskSourceReviewSourceSha256",
+    "HostEntry",
     "HostingRouteCheckResult",
     "HostingRouteCheckResultStatus",
     "HostingRouteCheckSet",
@@ -11280,6 +11312,7 @@ __all__ = (
     "IssueReleaseComparison",
     "IssueReleaseHealth",
     "IssueReleaseHealthRequestCoverage",
+    "IssueRouteCount",
     "IssueSavedView",
     "IssueSavedViewFilters",
     "IssueSavedViewFiltersSort",
@@ -13610,6 +13643,8 @@ __all__ = (
     "PreflightPlanBudget",
     "PreflightProfile",
     "PreflightReport",
+    "PreflightService",
+    "PreflightServiceKind",
     "PreflightSource",
     "PreflightVerdict",
     "PreparedCachePromotionRequest",
@@ -15230,10 +15265,20 @@ __all__ = (
     "SecretGroupValueVersion",
     "SecretGroupValueVersionReplacedBy",
     "SecretGroupValueVersionsResponse",
+    "SecretHistoryPurgeResponse",
     "SecretRevocationTarget",
     "SecretRevocationTargetErrorCode",
     "SecretRevocationTargetReloadSupport",
     "SecretRevocationTargetStatus",
+    "SecretRotationItem",
+    "SecretRotationItemKind",
+    "SecretRotationItemPolicySource",
+    "SecretRotationItemStatus",
+    "SecretRotationPoliciesResponse",
+    "SecretRotationPolicy",
+    "SecretRotationPolicyKind",
+    "SecretRotationReportResponse",
+    "SecretRotationTarget",
     "SecretRuntimeReloadObservation",
     "SecretRuntimeReloadObservationApplicationAck",
     "SecretRuntimeReloadObservationApplicationAckErrorCode",
@@ -15369,6 +15414,7 @@ __all__ = (
     "SetRunAttributionBindingRequest",
     "SetRunBudgetRequest",
     "SetSecretGroupValueRequest",
+    "SetSecretRotationPolicyRequest",
     "SetServiceWakeAheadRequest",
     "SetStoredWorkflowEnabledRequest",
     "SetStoredWorkflowFailurePolicyRequest",
@@ -15632,6 +15678,8 @@ __all__ = (
     "TCPListenerTLSConfigMode",
     "TCPListenerTLSStatusResponse",
     "TCPListenerTLSStatusResponseScope",
+    "TemplateDeploy",
+    "TemplateDeployType",
     "TemplateView",
     "TemplateViewCategory",
     "TenantHostnameResponse",
