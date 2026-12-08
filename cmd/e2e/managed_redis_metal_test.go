@@ -289,6 +289,9 @@ func TestManagedRedisHandoffSoakMetal(t *testing.T) {
 		ackedBefore := w.acked.Load()
 		dep := startRedisSoakHandoff(t, f, method, path, body)
 		waitRedisDeploymentLive(t, ctx, f, store, cacheApp.ID, dep)
+		// The stale-read bound below counts from here, the switch, not from
+		// when writes resume, so it measures how fast the replaced VM stops.
+		liveAt := time.Now()
 		// Writes must resume on the new VM before the next handoff.
 		deadline := time.Now().Add(3 * time.Minute)
 		for w.acked.Load() <= ackedBefore+3 && time.Now().Before(deadline) {
@@ -308,7 +311,6 @@ func TestManagedRedisHandoffSoakMetal(t *testing.T) {
 		var acked int64
 		wantMax := "maxmemory:" + strconv.Itoa(memory<<20) + "\r\n"
 		wantPolicy := "maxmemory_policy:" + policy + "\r\n"
-		liveAt := time.Now()
 		for {
 			acked = w.acked.Load()
 			got = redisMetalDo(t, f, host, "GET soak", "GET marker", "INFO memory")

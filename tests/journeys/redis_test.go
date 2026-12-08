@@ -152,14 +152,20 @@ func (j *redisJourney) resize(t *testing.T) {
 // import into a cache that holds keys is refused without --merge or
 // --replace, and --replace brings back exactly the exported data.
 func (j *redisJourney) exportImport(t *testing.T) {
+	// A check runs even after an earlier one failed; start from known data
+	// so a failure here is about export and import.
+	j.expectKept(t, "before export")
 	dump := filepath.Join(t.TempDir(), "cache.rdb")
 	j.tg.ok(t, 4*time.Minute, "redis", "export", j.cache, "--output", dump)
 	b, err := os.ReadFile(dump)
-	if err != nil || !strings.HasPrefix(string(b), "REDIS") {
+	// Valkey 9 (RDB 80+) writes a VALKEY header, older ones REDIS.
+	if err != nil || (!strings.HasPrefix(string(b), "REDIS") && !strings.HasPrefix(string(b), "VALKEY")) {
 		t.Fatalf("redis export wrote no RDB file (%v, %d bytes)", err, len(b))
 	}
 	got := j.redis(t, "change the data", "SET greeting gone", "DEL counter", "SET extra 1")
-	if got[0] != "+OK\r\n" || got[1] != ":1\r\n" {
+	// The batch is retried while the cache settles, so a retry may find
+	// counter already deleted.
+	if got[0] != "+OK\r\n" || (got[1] != ":1\r\n" && got[1] != ":0\r\n") || got[2] != "+OK\r\n" {
 		t.Fatalf("change the data: %q", got)
 	}
 	refused := j.tg.run(t, 4*time.Minute, "redis", "import", j.cache, dump)
