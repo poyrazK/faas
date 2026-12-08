@@ -308,3 +308,28 @@ gregale env exec --app api --env staging -- python manage.py shell
 - `env rotate --undo KEY --restart` now restarts the app fresh after the
   restore; it used to accept `--restart` and ignore it. A restart reaches only
   production, so `--restart` with another environment is refused.
+
+## Amendment (2026-12-08, environment-scoped restarts and revision scope)
+
+- `--restart` after a secret write (`env set`, `env unset`, `env rotate`,
+  `env rotate --undo`, `env import`, interactive `env set`) restarts only the
+  deployment serving the scope written: the CLI sends
+  `POST /v1/apps/{slug}/restart?fresh=true&scope=<env>`, apid resolves the
+  scope as the write did (`production` → the scope serving it) and queues
+  schedd's scoped runtime-config refresh (`{"scope":…}`), so a staging change
+  leaves production running. Before, every live deployment restarted. The
+  default lane, and any scope schedd does not select as a project
+  environment, still refresh every live deployment.
+- When nothing of the named environment is running, apid queues nothing and
+  answers `200 {"not_running":true}` without a wake id; the CLI reports it as
+  it reports a parked app (the next wake boots with the change). A scoped
+  refresh with nothing resident did no work, so a `--wait` caller waited for
+  a wake id no instance would carry.
+- The 2026-12-07 refusal of `env rotate --undo --restart` outside production
+  is lifted: the restart now reaches that environment.
+- Config revision routes (revision list and get, guard, rollback, batch
+  apply and receipts, `secrets/{key}/undo`) resolve `production` to the
+  scope serving it, as the writes that record those revisions do. On an app
+  served from the legacy default lane, `env rotate --undo KEY --env production`
+  found no revision. `env exec` keeps the requested name: it reads the
+  project environment by that name.

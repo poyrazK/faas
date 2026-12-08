@@ -3418,9 +3418,25 @@ func (s *server) restartApp(w http.ResponseWriter, r *http.Request, acct state.A
 	if !ok {
 		return
 	}
+	refreshScope, prob := s.restartRefreshScope(r, app, fresh)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	if app.Status != state.AppActive {
 		api.WriteProblem(w, appRestartRefusal(app))
 		return
+	}
+	if refreshScope != "" {
+		running, err := s.scopeHasResidentInstances(r.Context(), app.ID, refreshScope)
+		if err != nil {
+			api.WriteProblem(w, api.ErrCapacity("could not read the environment's instances"))
+			return
+		}
+		if !running {
+			writeJSON(w, http.StatusOK, api.AppRestartResponse{NotRunning: true})
+			return
+		}
 	}
 	claimed, err := claimAppRestart(r.Context(), s.store, app.ID)
 	if err != nil {
@@ -3455,7 +3471,7 @@ func (s *server) restartApp(w http.ResponseWriter, r *http.Request, acct state.A
 		app.Slug, app.ID, wakeID)
 	if fresh {
 		channel = db.NotifyRuntimeConfigRestart
-		payload = fmt.Sprintf(`{"app_id":"%s","wake_id":"%s"}`, app.ID, wakeID)
+		payload = runtimeConfigRestartPayload(app.ID, wakeID, refreshScope)
 	}
 	if err := s.notif.Notify(r.Context(), channel, payload); err != nil {
 		if fresh {
@@ -3479,9 +3495,73 @@ func (s *server) restartApp(w http.ResponseWriter, r *http.Request, acct state.A
 		"slug":    app.Slug,
 		"wake_id": wakeID,
 		"fresh":   fresh,
+		"scope":   refreshScope,
 	})
-	s.log.Info("app restart requested", "app", app.ID, "account", acct.ID, "wake_id", wakeID, "fresh", fresh)
+	s.log.Info("app restart requested", "app", app.ID, "account", acct.ID, "wake_id", wakeID, "fresh", fresh, "scope", refreshScope)
 	writeJSON(w, http.StatusAccepted, api.AppRestartResponse{WakeID: wakeID})
+}
+
+// restartRefreshScope resolves a fresh restart's optional ?scope= to the
+// deployment scope schedd refreshes, the way a secret write resolves it, so
+// `env set --env staging --restart` replaces staging's instances and leaves
+// production running. "" refreshes every live deployment: no scope was
+// named, or it names the default or preview lane, which a scoped refresh
+// does not select (schedd scopes refreshes to project environments only).
+func (s *server) restartRefreshScope(r *http.Request, app state.App, fresh bool) (string, *api.Problem) {
+	if r.URL.Query().Get("scope") == "" {
+		return "", nil
+	}
+	if !fresh {
+		return "", api.ErrValidation("scope applies only to a fresh restart; add fresh=true")
+	}
+	scope, _, prob := s.appScopeFromQuery(r, app, false)
+	if prob != nil {
+		return "", prob
+	}
+	if !api.ValidProjectEnvironmentSlug(scope) {
+		return "", nil
+	}
+	return scope, nil
+}
+
+// scopeHasResidentInstances reports whether a deployment of scope has an
+// instance a scoped runtime-config refresh would replace (schedd's
+// runtimeConfigResident states). With none, schedd's scoped refresh does no
+// work and no instance ever carries the wake id a caller would wait on.
+func (s *server) scopeHasResidentInstances(ctx context.Context, appID, scope string) (bool, error) {
+	deployments, err := s.store.ListDeploymentsForApp(ctx, appID, 0, 0)
+	if err != nil {
+		return false, err
+	}
+	inScope := make(map[string]bool)
+	for _, deployment := range deployments {
+		if deployment.Scope == scope {
+			inScope[deployment.ID] = true
+		}
+	}
+	instances, err := s.store.ListInstancesForApp(ctx, appID)
+	if err != nil {
+		return false, err
+	}
+	for _, instance := range instances {
+		if !inScope[instance.DeploymentID] {
+			continue
+		}
+		switch state.State(instance.State) {
+		case state.StateWaking, state.StateColdBooting, state.StateRunning, state.StateWarm, state.StateFrozen, state.StateDraining:
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func runtimeConfigRestartPayload(appID, wakeID, scope string) string {
+	payload := map[string]string{"app_id": appID, "wake_id": wakeID}
+	if scope != "" {
+		payload["scope"] = scope
+	}
+	raw, _ := json.Marshal(payload)
+	return string(raw)
 }
 
 type appStatusCompareAndSetter interface {

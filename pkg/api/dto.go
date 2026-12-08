@@ -2531,7 +2531,11 @@ type LabelsResponse struct {
 // The wake_id is the correlation id schedd carries onto the replacement
 // instance and wake timeline.
 type AppRestartResponse struct {
-	WakeID string `json:"wake_id"`
+	WakeID string `json:"wake_id,omitempty"`
+	// NotRunning reports that a restart scoped to one environment found no
+	// instance of it running, so nothing restarted and WakeID is empty: the
+	// environment's next wake boots with the current configuration.
+	NotRunning bool `json:"not_running,omitempty"`
 }
 
 // RuntimeConfigRestartStatusResponse reports the durable outbox outcome for
