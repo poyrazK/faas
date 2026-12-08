@@ -18,9 +18,11 @@ const counterIncreaseLookback = "1h"
 // counts its highest value; older series keep the reset-aware increase.
 //
 // Known error: a series born inside the window whose process restarts
-// inside it too counts only its larger run, and one that had no sample for
+// inside it too counts only its larger run; one that had no sample for
 // over an hour before the window (a long Prometheus outage) counts its
-// lifetime value.
+// lifetime value; and one whose process restarted just before the window
+// (a sample in the hour before it, then a fresh counter) loses its first
+// in-window scrape as increase() does.
 func CounterIncrease(series, window string) string {
 	return fmt.Sprintf(`((max_over_time(%[1]s[%[2]s]) unless count_over_time(%[1]s[%[3]s] offset %[2]s)) or increase(%[1]s[%[2]s]))`,
 		series, window, counterIncreaseLookback)

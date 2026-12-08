@@ -520,11 +520,16 @@ still parsed it:
    the gateway decodes the body it read as the app's framework would:
    - it undoes up to `EdgeWAFInlineBodyMaxCodings` (2) content codings from
      gzip, x-gzip, deflate (zlib or raw) and br, last applied first. A body
-     with any other coding (zstd, compress) or more codings is left to the
-     sampled check as before.
-   - it decodes a declared non-ASCII charset into UTF-8: UTF-16 and UTF-32
+     with any other coding (zstd, compress, an unknown token) or more
+     codings is scored as sent: it used to be left to the sampled check,
+     but an app that ignores Content-Encoding parses those bytes.
+   - it decodes a declared non-ASCII charset into UTF-8, looking the name
+     up as iconv-lite (Express, Koa) does, letters and digits only, so
+     `UTF_16` and `utf 16le` are UTF-16 and `ucs2` is UTF-16LE: UTF-16 and UTF-32
      (endianness from the suffix, the BOM, or else from where the zero bytes
-     fall), UTF-7, and any other IANA charset such as EBCDIC. ASCII-
+     fall in the first 100 units, as iconv-lite guesses, so a body cannot
+     open in one byte order and pad in the other), UTF-7 and UTF-7-IMAP,
+     and any other IANA charset such as EBCDIC. ASCII-
      compatible charsets (UTF-8, Latin-1, Windows-1252) pass unchanged; an
      unknown name is scored as sent.
    - it drops a UTF-8 BOM.
@@ -547,7 +552,9 @@ still parsed it:
      `kind=waf`'s 2 KiB check reads a prefix of the emergency check's
      decoding.
    - brotli readers are pooled and at most one decode per processor runs
-     at once. A brotli stream chooses its own ring buffer from a few header
+     at once; a decode that waits `EdgeWAFBodyDecodeWait` (20 ms) for a slot
+     gives up and the body is scored as sent only, so one app's flood of
+     brotli bodies cannot hold other apps' requests. A brotli stream chooses its own ring buffer from a few header
      bytes (up to 16 MiB, mostly untouched memory), so this bounds what
      crafted headers can hold at once rather than per request.
    The app still receives the bytes the client sent.
@@ -564,7 +571,9 @@ Log4Shell attacks.
 Consequences: the gateway spends inflation time before the check, bounded
 by the read bound: it never produces more than the bound. A decoded body
 costs a second scan of the bytes as sent. A crafted brotli header can still
-make one decode allocate up to 16 MiB; lowering the stream's window was
+make one decode allocate up to 16 MiB, and decode time is not charged to
+the app's check budget (it is bounded by the output bound and the slots);
+lowering the stream's window was
 rejected, since it changes which distances read the static dictionary
 once the ring buffer fills the window, and so what the check sees.
 

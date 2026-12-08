@@ -5,6 +5,7 @@ import (
 	"compress/flate"
 	"compress/gzip"
 	"compress/zlib"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -99,6 +100,18 @@ func TestDecodeWAFBody(t *testing.T) {
 		{name: "utf-32", ctype: "application/json; charset=utf-32", raw: utf32LE, want: wafDecodeJSON},
 		{name: "utf-7", ctype: "application/json; charset=utf-7", raw: []byte(`{"q":"+ACQAew-jndi:ldap://e2e.invalid/a+AH0-"}`), want: wafDecodeJSON},
 		{name: "utf-7 literal plus", ctype: "text/plain; charset=utf-7", raw: []byte("a+-b"), want: "a+b"},
+		// iconv-lite drops punctuation from charset names and knows IMAP's
+		// UTF-7 (code review of amendment 9).
+		{name: "utf-7-imap", ctype: "application/json; charset=utf-7-imap", raw: []byte(`{"q":"&ACQAew-jndi:ldap://e2e.invalid/a&AH0-"}`), want: wafDecodeJSON},
+		{name: "utf-7-imap literal ampersand", ctype: "text/plain; charset=UTF-7-IMAP", raw: []byte("a&-b"), want: "a&b"},
+		{name: "utf_16le spelling", ctype: "application/json; charset=UTF_16LE", raw: utf16LE, want: wafDecodeJSON},
+		{name: "utf 16 spelling", ctype: `application/json; charset="utf 16"`, raw: utf16LE, want: wafDecodeJSON},
+		{name: "ucs2 is little-endian", ctype: "application/json; charset=ucs2", raw: utf16LE, want: wafDecodeJSON},
+		// Node guesses from the first 100 units: a body that opens in
+		// little-endian and pads in big-endian reads as little-endian.
+		{name: "utf-16 byte order from the opening", ctype: "application/json; charset=utf-16",
+			raw:  append(mustUTF16LEEncode(wafDecodeJSON+strings.Repeat(" ", 40)), bytes.Repeat([]byte{0, 'x'}, 100)...),
+			want: wafDecodeJSON + strings.Repeat(" ", 40) + strings.Repeat("\u7800", 100)},
 		{name: "ebcdic", ctype: "application/json; charset=ibm037", raw: ebcdic, want: wafDecodeJSON},
 		{name: "latin-1 untouched", ctype: "application/x-www-form-urlencoded; charset=iso-8859-1", raw: []byte("q=caf\xe9"), want: "q=caf\xe9"},
 		{name: "unknown charset untouched", ctype: "application/json; charset=x-nope", raw: []byte(wafDecodeJSON), want: wafDecodeJSON},
@@ -134,6 +147,7 @@ func TestEdgeWAFInlineBodyCodings(t *testing.T) {
 		{"gzip, br", []string{"gzip", "br"}, true},
 		{"gzip, gzip, gzip", nil, false},
 		{"zstd", nil, false},
+		{"x-foo", nil, false},
 		{"compress", nil, false},
 	} {
 		got, ok := api.EdgeWAFInlineBodyCodings(tc.enc)
@@ -226,10 +240,29 @@ func TestDecodeWAFBrotliPooled(t *testing.T) {
 			t.Fatalf("decode %d = %q, %v", i, got, err)
 		}
 	}
+	// Every slot busy past the wait: the body is scored as sent.
+	for range cap(wafBrotliDecodes) {
+		wafBrotliDecodes <- struct{}{}
+	}
+	_, err := decodeWAFBrotli(brotliBytes("x"), 1024)
+	for range cap(wafBrotliDecodes) {
+		<-wafBrotliDecodes
+	}
+	if !errors.Is(err, errWAFDecodeBusy) {
+		t.Fatalf("decode with every slot busy = %v, want errWAFDecodeBusy", err)
+	}
 	if _, err := decodeWAFBrotli([]byte("not brotli at all"), 1024); err == nil {
 		t.Error("garbage decoded as brotli")
 	}
 	if got, err := decodeWAFBrotli(brotliBytes("ok"), 1024); err != nil || string(got) != "ok" {
 		t.Fatalf("decode after an error = %q, %v", got, err)
 	}
+}
+
+func mustUTF16LEEncode(s string) []byte {
+	out, err := unicode.UTF16(unicode.LittleEndian, unicode.IgnoreBOM).NewEncoder().Bytes([]byte(s))
+	if err != nil {
+		panic(err)
+	}
+	return out
 }

@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -124,8 +125,22 @@ var (
 	wafBrotliDecodes = make(chan struct{}, max(runtime.GOMAXPROCS(0), 2))
 )
 
+// errWAFDecodeBusy: every brotli decode slot stayed busy for
+// api.EdgeWAFBodyDecodeWait. The body is then scored as sent.
+var errWAFDecodeBusy = errors.New("brotli decode slots busy")
+
 func decodeWAFBrotli(body []byte, limit int) ([]byte, error) {
-	wafBrotliDecodes <- struct{}{}
+	select {
+	case wafBrotliDecodes <- struct{}{}:
+	default:
+		t := time.NewTimer(api.EdgeWAFBodyDecodeWait)
+		select {
+		case wafBrotliDecodes <- struct{}{}:
+			t.Stop()
+		case <-t.C:
+			return nil, errWAFDecodeBusy
+		}
+	}
 	defer func() { <-wafBrotliDecodes }()
 	br := wafBrotliReaders.Get().(*brotli.Reader)
 	defer wafBrotliReaders.Put(br)
@@ -143,14 +158,17 @@ func decodeWAFCharset(body []byte, contentType string) []byte {
 	if err != nil {
 		return body
 	}
-	charset := strings.ToLower(strings.TrimSpace(params["charset"]))
+	name := strings.TrimSpace(params["charset"])
+	charset := normalizeWAFCharset(name)
 	switch charset {
-	case "", "utf-8", "utf8", "us-ascii", "ascii", "iso-8859-1", "latin1":
+	case "", "utf8", "usascii", "ascii", "iso88591", "latin1", "binary":
 		return body
-	case "utf-7", "utf7", "unicode-1-1-utf-7", "csunicode11utf7":
-		return decodeUTF7(body)
+	case "utf7", "unicode11utf7", "csunicode11utf7":
+		return decodeUTF7(body, '+', '/')
+	case "utf7imap":
+		return decodeUTF7(body, '&', ',')
 	}
-	enc := wafCharsetEncoding(charset, body)
+	enc := wafCharsetEncoding(name, charset, body)
 	if enc == nil {
 		return body
 	}
@@ -166,37 +184,60 @@ func decodeWAFCharset(body []byte, contentType string) []byte {
 // from where the zero bytes of ASCII text fall: Node's decoder assumes
 // little-endian where the IANA default is big-endian, so a fixed default
 // would let one side read what the other cannot.
-func wafCharsetEncoding(charset string, body []byte) encoding.Encoding {
+//
+// charset is the name normalised by normalizeWAFCharset; name is as sent,
+// for the IANA registry, which wants its punctuation.
+func wafCharsetEncoding(name, charset string, body []byte) encoding.Encoding {
 	switch charset {
-	case "utf-16", "utf16", "ucs-2", "ucs2":
+	case "utf16":
 		if wafLittleEndian(body, 2) {
 			return unicode.UTF16(unicode.LittleEndian, unicode.UseBOM)
 		}
 		return unicode.UTF16(unicode.BigEndian, unicode.UseBOM)
-	case "utf-16le", "utf16le", "ucs-2le":
+	case "utf16le", "ucs2", "ucs2le": // iconv-lite: ucs2 is UTF-16LE
 		return unicode.UTF16(unicode.LittleEndian, unicode.UseBOM)
-	case "utf-16be", "utf16be", "ucs-2be":
+	case "utf16be", "ucs2be":
 		return unicode.UTF16(unicode.BigEndian, unicode.UseBOM)
-	case "utf-32", "utf32", "ucs-4":
+	case "utf32":
 		if wafLittleEndian(body, 4) {
 			return utf32.UTF32(utf32.LittleEndian, utf32.UseBOM)
 		}
 		return utf32.UTF32(utf32.BigEndian, utf32.UseBOM)
-	case "utf-32le", "utf32le":
+	case "utf32le", "ucs4", "ucs4le": // iconv-lite: ucs4 is UTF-32LE
 		return utf32.UTF32(utf32.LittleEndian, utf32.UseBOM)
-	case "utf-32be", "utf32be":
+	case "utf32be", "ucs4be":
 		return utf32.UTF32(utf32.BigEndian, utf32.UseBOM)
 	}
-	enc, err := ianaindex.IANA.Encoding(charset)
-	if err != nil || enc == nil {
-		return nil
+	for _, n := range []string{name, charset} {
+		if enc, err := ianaindex.IANA.Encoding(n); err == nil && enc != nil {
+			return enc
+		}
 	}
-	return enc
+	return nil
+}
+
+// normalizeWAFCharset is a charset name as iconv-lite (Express, Koa) looks
+// it up: lower case, letters and digits only, so "UTF_16", "utf 16le" and
+// "utf-16le" name what the app decodes them as.
+func normalizeWAFCharset(name string) string {
+	b := make([]byte, 0, len(name))
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		switch {
+		case c >= 'A' && c <= 'Z':
+			b = append(b, c+'a'-'A')
+		case c >= 'a' && c <= 'z', c >= '0' && c <= '9':
+			b = append(b, c)
+		}
+	}
+	return string(b)
 }
 
 // wafLittleEndian reports whether body, in units of width bytes, reads as
-// little-endian: a byte order mark says so, else ASCII characters put their
-// zero bytes last.
+// little-endian, deciding as iconv-lite (Node body parsers) does: a byte
+// order mark says so, else the first wafEndianUnits units vote, little-
+// endian on a tie. Counting further would let a body open in one order and
+// pad in the other, so the app and the WAF read different text.
 func wafLittleEndian(body []byte, width int) bool {
 	switch {
 	case width == 2 && bytes.HasPrefix(body, []byte{0xFF, 0xFE}),
@@ -206,47 +247,79 @@ func wafLittleEndian(body []byte, width int) bool {
 		width == 4 && bytes.HasPrefix(body, []byte{0, 0, 0xFE, 0xFF}):
 		return false
 	}
+	body = body[:min(len(body), wafEndianUnits*width)]
+	if width == 4 {
+		return utf32LittleEndian(body)
+	}
 	low, high := 0, 0
-	for i := 0; i+width <= len(body); i += width {
-		if body[i] != 0 && body[i+width-1] == 0 {
+	for i := 0; i+2 <= len(body); i += 2 {
+		if body[i] != 0 && body[i+1] == 0 {
 			low++
 		}
-		if body[i] == 0 && body[i+width-1] != 0 {
+		if body[i] == 0 && body[i+1] != 0 {
 			high++
 		}
 	}
 	return low >= high
 }
 
-// decodeUTF7 decodes RFC 2152 UTF-7: "+" starts modified base64 of UTF-16BE
-// that runs to the first character outside the base64 alphabet, and a "-"
-// right after it is dropped; "+-" is "+". Bytes that do not decode are kept.
-func decodeUTF7(body []byte) []byte {
-	if bytes.IndexByte(body, '+') < 0 {
+// wafEndianUnits is how many code units iconv-lite reads to guess a byte
+// order.
+const wafEndianUnits = 100
+
+// utf32LittleEndian is iconv-lite's UTF-32 guess: units invalid in one
+// order, less those that look like BMP characters in it, count against it.
+func utf32LittleEndian(body []byte) bool {
+	invalidLE, invalidBE, bmpLE, bmpBE := 0, 0, 0, 0
+	for i := 0; i+4 <= len(body); i += 4 {
+		b := body[i : i+4]
+		if b[0] != 0 || b[1] > 0x10 {
+			invalidBE++
+		}
+		if b[3] != 0 || b[2] > 0x10 {
+			invalidLE++
+		}
+		if b[0] == 0 && b[1] == 0 && (b[2] != 0 || b[3] != 0) {
+			bmpBE++
+		}
+		if (b[0] != 0 || b[1] != 0) && b[2] == 0 && b[3] == 0 {
+			bmpLE++
+		}
+	}
+	return invalidBE-bmpBE >= invalidLE-bmpLE
+}
+
+// decodeUTF7 decodes RFC 2152 UTF-7 (shift '+', slash '/'): shift starts
+// modified base64 of UTF-16BE that runs to the first character outside the
+// base64 alphabet, and a "-" right after it is dropped; shift then "-" is
+// the shift character. UTF-7-IMAP (RFC 3501) is the same with shift '&'
+// and ',' for '/'. Bytes that do not decode are kept.
+func decodeUTF7(body []byte, shift, slash byte) []byte {
+	if bytes.IndexByte(body, shift) < 0 {
 		return body
 	}
 	out := make([]byte, 0, len(body))
 	for i := 0; i < len(body); {
 		c := body[i]
-		if c != '+' {
+		if c != shift {
 			out = append(out, c)
 			i++
 			continue
 		}
 		j := i + 1
-		for j < len(body) && isUTF7Base64(body[j]) {
+		for j < len(body) && isUTF7Base64(body[j], slash) {
 			j++
 		}
 		if j == i+1 {
 			// "+-" is a literal "+"; a lone "+" is kept as it is.
-			out = append(out, '+')
+			out = append(out, shift)
 			if j < len(body) && body[j] == '-' {
 				j++
 			}
 			i = j
 			continue
 		}
-		out = appendUTF7Run(out, body[i+1:j])
+		out = appendUTF7Run(out, body[i+1:j], slash)
 		if j < len(body) && body[j] == '-' {
 			j++
 		}
@@ -255,11 +328,14 @@ func decodeUTF7(body []byte) []byte {
 	return out
 }
 
-func isUTF7Base64(c byte) bool {
-	return c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '+' || c == '/'
+func isUTF7Base64(c, slash byte) bool {
+	return c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '+' || c == slash
 }
 
-func appendUTF7Run(out, run []byte) []byte {
+func appendUTF7Run(out, run []byte, slash byte) []byte {
+	if slash != '/' {
+		run = bytes.ReplaceAll(run, []byte{slash}, []byte{'/'})
+	}
 	// Modified base64 has no padding; a lone trailing character carries
 	// no whole byte.
 	if len(run)%4 == 1 {

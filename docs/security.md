@@ -380,7 +380,7 @@ first 12 JSON values or form fields, within its first 2 KiB. Your app still
 receives the whole body. A gzip, deflate or br body is inflated and a
 UTF-16 or other declared charset decoded before the check. Each checked field costs about 0.05 ms, so the
 bound keeps the check within about 2 ms. Fields past the twelfth, content past
-2 KiB, bodies in a `Content-Encoding` other than gzip, deflate or br,
+2 KiB,
 gRPC streams to gRPC apps and WebSocket upgrades are still only sampled and
 reported. A `block` rule with a penalty can box a client those sampled
 detections name (see [Penalty box](#penalty-box)). Either way, protect body fields
@@ -772,7 +772,7 @@ Some details to know:
   in-path body checks, the first 12 fields of the (inflated) body. Once
   sampled detections are released to your account (after in-path body
   checks), an attack the rule let through (past those
-  fields, in a body coded other than gzip, deflate or br, or when the check was skipped under load)
+  fields, or when the check was skipped under load)
   that the sampled check finds later also counts as a refusal, so a client
   that keeps sending one is boxed. Its request was already served; the box
   refuses the ones after it. Only sampled requests are checked, so under

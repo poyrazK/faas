@@ -333,14 +333,15 @@ func (v wafBodyView) apply(s *WAFSample) {
 // size-derived total and the sliding idle read deadline. So a client that
 // stalls is held no longer than admission would hold it, and a stream that
 // expects a reply before it ends (native gRPC, an upgrade) is never read.
-// It returns nothing for a body api.EdgeWAFInlineBodyInspectable leaves to
-// the sampled check, when the connection cannot take a read deadline, and
+// Every Content-Encoding is read: one the WAF cannot undo is scored as sent
+// (ADR-20261202210153 amendment 9). It returns nothing when the connection
+// cannot take a read deadline, and
 // for a body whose read failed: the error is put back after the bytes read,
 // for admission to answer.
 func (b *wafInlineBody) read(w http.ResponseWriter, r *http.Request, app App, limit int) ([]byte, bool) {
 	if !b.started {
 		b.started = true
-		if !requestHasBody(r) || requestBodyStreams(r, app) || !api.EdgeWAFInlineBodyInspectable(r.Header.Get("Content-Encoding")) {
+		if !requestHasBody(r) || requestBodyStreams(r, app) {
 			b.skip = true
 		}
 		b.rest = r.Body
@@ -517,9 +518,14 @@ func (h *Handler) checkEdgeRuleWAFInline(rule *EdgeRuleWAFResolved, sample WAFSa
 		if res.Outcome == WAFInlineClean && sample.SentBody != nil {
 			sent := sample
 			sent.Body, sent.BodyTruncated, sent.SentBody = sample.SentBody, sample.SentBodyTruncated, nil
-			if alt := h.wafInline.CheckInline(sent); alt.Outcome != WAFInlineClean {
+			alt := h.wafInline.CheckInline(sent)
+			seconds := res.Seconds + alt.Seconds
+			// A skipped second check leaves the request's body partly
+			// unchecked, so it is sampled like any skipped check.
+			if alt.Outcome != WAFInlineClean {
 				res = alt
 			}
+			res.Seconds = seconds
 		}
 	}
 	outcome := res.Outcome

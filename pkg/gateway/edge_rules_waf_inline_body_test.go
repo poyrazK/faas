@@ -5,7 +5,7 @@ package gateway
 // api.EdgeWAFMaxInlineBodyBytes of the body in-path, read once and put back,
 // so the app receives the body unchanged. The body is read only when upload
 // admission would read it to the end anyway, under admission's deadlines;
-// bodies in a coding the WAF cannot undo are left to the sampled check.
+// a body in a coding the WAF cannot undo is scored as sent.
 
 import (
 	"bytes"
@@ -72,7 +72,10 @@ func TestApplyEdgeRuleWAFInlineBody(t *testing.T) {
 			wantPrefix: `{"q":"1' OR 1=1--"}`, wantSent: string(gzipBytes(t, `{"q":"1' OR 1=1--"}`))},
 		{name: "ascii declared utf-16 is scored as sent too", body: `{"q":"1' OR 1=1--"}`, header: map[string]string{"Content-Type": "application/json; charset=utf-16le"},
 			wantPrefix: string(mustUTF16LEDecode(`{"q":"1' OR 1=1--"}`)), wantSent: `{"q":"1' OR 1=1--"}`},
-		{name: "zstd body is not scored", body: "\x28\xb5\x2f\xfdrest", header: map[string]string{"Content-Encoding": "zstd"}},
+		// A coding the WAF cannot undo is scored as sent: an app that
+		// ignores Content-Encoding parses those bytes.
+		{name: "unknown coding is scored as sent", body: `{"q":"1' OR 1=1--"}`, header: map[string]string{"Content-Encoding": "x-foo"},
+			wantPrefix: `{"q":"1' OR 1=1--"}`},
 		{name: "native gRPC is not read", body: "\x00\x00\x00\x00\x02hi", chunked: true, header: map[string]string{"Content-Type": "application/grpc+proto"},
 			app: App{AppProtocol: api.AppProtocolGRPC}},
 		{name: "baseline set gets no body", body: `{"q":"1' OR 1=1--"}`,
