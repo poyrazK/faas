@@ -114,7 +114,7 @@ func initHeaders(req *vmmdpb.ForwardHTTPRequestInit) [][2]string {
 // deadline when it carried a request budget. The caller comes from the same
 // host-owned live identity as ResolveServiceCaller, never a cached address
 // mapping. Anything else answers empty.
-func (s *Server) InflightRequestTrace(_ context.Context, req *vmmdpb.InflightRequestTraceRequest) (*vmmdpb.InflightRequestTraceResponse, error) {
+func (s *Server) InflightRequestTrace(ctx context.Context, req *vmmdpb.InflightRequestTraceRequest) (*vmmdpb.InflightRequestTraceResponse, error) {
 	address, err := netip.ParseAddr(req.GetSourceIp())
 	if err != nil || !address.Is4() {
 		return nil, status.Error(codes.InvalidArgument, "invalid service caller address")
@@ -131,10 +131,21 @@ func (s *Server) InflightRequestTrace(_ context.Context, req *vmmdpb.InflightReq
 		return &vmmdpb.InflightRequestTraceResponse{}, nil
 	}
 	instance := identity.InstanceID
-	if inflight, seen := s.activity.Inflight(instance); !seen || inflight != 1 {
-		return &vmmdpb.InflightRequestTraceResponse{}, nil
+	var forward inflightForward
+	inflight, seen := s.activity.Inflight(instance)
+	if s.streamBridges.activityHeld(instance) {
+		inflight-- // vmmd's hold for work only the bridge carries
 	}
-	forward, ok := s.inflightTraces.only(instance)
+	switch {
+	case seen && inflight == 1:
+		forward, ok = s.inflightTraces.only(instance)
+	case inflight == 0:
+		// Nothing through vmmd: the request may be one forwardd carries,
+		// which only its bridge knows (bridge_events.go).
+		forward, ok = s.streamBridges.bridgeInflight(ctx, instance)
+	default:
+		ok = false
+	}
 	if !ok {
 		return &vmmdpb.InflightRequestTraceResponse{}, nil
 	}

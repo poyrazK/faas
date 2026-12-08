@@ -28,6 +28,8 @@ package instancebridge
 //	bridge → client  resume and reported-exchange events (events.go)
 //	client → bridge  "HTTPCAP <n>\n"
 //	bridge → client  "HTTPCAP <n>\n"
+//	client → bridge  "REPORTED\n"
+//	bridge → client  "REPORTED <reported-exchanges-admitted>\n"
 //	client → bridge  "INFLIGHT\n"
 //	bridge → client  "ONE <traceparent|-> <deadline-unix-ms>\n" or "NONE\n"
 //

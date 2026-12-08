@@ -194,6 +194,9 @@ func TestInflightNamesTheOnlyReportedExchange(t *testing.T) {
 	if _, _, ok, err := client.Inflight(context.Background()); ok || err != nil {
 		t.Fatalf("inflight when idle = %v %v", ok, err)
 	}
+	if total, err := client.Reported(context.Background()); err != nil || total != 1 {
+		t.Fatalf("reported = %d %v, want 1", total, err)
+	}
 }
 
 // A bridge from before reported exchanges refuses each request; the client
@@ -234,6 +237,13 @@ func TestReportsUnsupportedByOlderBridge(t *testing.T) {
 	}
 	if err := client.SetHTTPCap(context.Background(), 3); !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("httpcap on an older bridge: %v", err)
+	}
+	client, err = DialControl(context.Background(), path, "inst")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Reported(context.Background()); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("reported on an older bridge: %v", err)
 	}
 }
 

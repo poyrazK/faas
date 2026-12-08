@@ -95,6 +95,9 @@ type reports struct {
 	httpCap int
 	open    map[uint64]reportedExchange
 	nextID  uint64
+	// total counts reported exchanges admitted: vmmd adds them to its
+	// request count, schedd's scale signal ("REPORTED").
+	total uint64
 }
 
 type reportedExchange struct {
@@ -162,6 +165,7 @@ func (c *Counters) BeginReported(traceparent string, deadline time.Time) (func()
 		r.open = map[uint64]reportedExchange{}
 	}
 	r.nextID++
+	r.total++
 	id := r.nextID
 	r.open[id] = reportedExchange{traceparent: traceparent, deadline: deadline}
 	var once sync.Once
@@ -285,6 +289,11 @@ func answerReports(c *Counters, cmd, arg string) (answer string, keep, ok bool) 
 		}
 		c.SetHTTPCap(n)
 		return "HTTPCAP " + strconv.Itoa(n), true, true
+	case "REPORTED":
+		c.reports.mu.Lock()
+		total := c.reports.total
+		c.reports.mu.Unlock()
+		return "REPORTED " + strconv.FormatUint(total, 10), true, true
 	case "INFLIGHT":
 		tp, deadline, only := c.OnlyInflight()
 		if !only {
@@ -317,6 +326,24 @@ func (c *ControlClient) SetHTTPCap(ctx context.Context, n int) error {
 		return fmt.Errorf("bridge control httpcap: unexpected answer %q", line)
 	}
 	return nil
+}
+
+// Reported reads how many reported exchanges the bridge has admitted since
+// it started.
+func (c *ControlClient) Reported(ctx context.Context) (uint64, error) {
+	line, err := c.roundTrip(ctx, "REPORTED")
+	if err != nil {
+		if strings.Contains(err.Error(), "unknown request") {
+			return 0, ErrUnsupported
+		}
+		return 0, fmt.Errorf("bridge control reported: %w", err)
+	}
+	n, ok := strings.CutPrefix(line, "REPORTED ")
+	total, err := strconv.ParseUint(n, 10, 64)
+	if !ok || err != nil {
+		return 0, fmt.Errorf("bridge control reported: unexpected answer %q", line)
+	}
+	return total, nil
 }
 
 // Inflight reads the traceparent and deadline of the instance's only work

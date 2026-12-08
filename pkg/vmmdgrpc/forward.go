@@ -43,11 +43,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -74,7 +72,6 @@ import (
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/bridgecompletion"
-	"github.com/onebox-faas/faas/pkg/extension"
 	"github.com/onebox-faas/faas/pkg/fcvm"
 	"github.com/onebox-faas/faas/pkg/forwardstream"
 	"github.com/onebox-faas/faas/pkg/instancebridge"
@@ -207,20 +204,7 @@ func (s *Server) ForwardHTTPStream(stream grpc.BidiStreamingServer[vmmdpb.Forwar
 	// absent extension must never add latency to the customer request path,
 	// and with invoke_hook_backoff on, an instance without one gets no events
 	// for a while (ADR-20261025150000).
-	if hooker, ok := s.vmm.(extensionHookVMM); ok && s.invokeHookAllowed(reqInit.GetInstance(), time.Now()) {
-		if metadata := invocationExtensionMetadata(reqInit); len(metadata) > 0 {
-			instance := reqInit.GetInstance()
-			go func() {
-				hookCtx, cancel := context.WithTimeout(context.Background(), extension.DefaultTimeout)
-				defer cancel()
-				err := hooker.TriggerExtensionHook(hookCtx, instance, string(extension.PhaseInvoke), metadata)
-				s.recordInvokeHook(instance, err, time.Now())
-				if err != nil {
-					s.log.Debug("invocation extension hook unavailable", "instance", instance, "err", err)
-				}
-			}()
-		}
-	}
+	s.triggerInvokeHook(reqInit.GetInstance(), func() map[string]string { return invocationExtensionMetadata(reqInit) })
 	// Cap-lift (ADR-047 PR-B + PR-C, PR-D finalization): the
 	// streaming RPC is the only bridge today, so the base
 	// is the streaming cap (100 MiB / 900 s). The legacy
@@ -1686,41 +1670,14 @@ func (s *Server) forwardHTTPStreamV2(stream grpc.BidiStreamingServer[vmmdpb.Forw
 	return nil
 }
 
-// newForwardHTTPRequest preserves the gateway's request-body framing across
-// the gRPC hop. In particular, http.NoBody closes the H2 stream in its initial
-// headers so the bridge can pass a known-empty body to the guest transport.
+// newForwardHTTPRequest: see forwardstream.NewForwardHTTPRequest.
 func newForwardHTTPRequest(ctx context.Context, init *vmmdpb.ForwardHTTPRequestInit, body io.Reader) (*http.Request, error) {
-	method := init.GetMethod()
-	if method == "" {
-		method = "POST"
-	}
-	if init.GetContentLengthKnown() && init.GetContentLength() < 0 {
-		return nil, fmt.Errorf("known content length cannot be negative")
-	}
-	requestBody := body
-	if init.GetContentLengthKnown() && init.GetContentLength() == 0 {
-		requestBody = http.NoBody
-	}
-	req, err := http.NewRequestWithContext(ctx, method, "http://unix"+init.GetRequestUri(), requestBody)
-	if err != nil {
-		return nil, err
-	}
-	if init.GetContentLengthKnown() {
-		req.ContentLength = init.GetContentLength()
-	}
-	return req, nil
+	return forwardstream.NewForwardHTTPRequest(ctx, init, body)
 }
 
-// newGuestHTTPClient returns guest redirects to the customer unchanged.
-// Following Location inside the microVM changes both status and destination
-// before public ingress can deliver the guest response.
+// newGuestHTTPClient: see forwardstream.GuestHTTPClient.
 func newGuestHTTPClient(transport http.RoundTripper) *http.Client {
-	return &http.Client{
-		Transport: transport,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
+	return forwardstream.GuestHTTPClient(transport)
 }
 
 // streamBridgePathEnv lets the test suite point at an alternate
@@ -1907,123 +1864,25 @@ func streamBridgeStaticEnv(reqInit *vmmdpb.ForwardHTTPRequestInit) []string {
 	}
 }
 
-// streamBridgeProtocol applies the operator's vmmd-wide framing override
-// before the per-app protocol translation. This keeps the documented
-// FAAS_BRIDGE_PROTOCOL=h1 surgical rollback effective for both bridge
-// lifecycles; unknown override values intentionally fall back to h1.
+// streamBridgeProtocol applies the operator's FAAS_BRIDGE_PROTOCOL override
+// (the documented h1 rollback) before the per-app translation; see
+// forwardstream.BridgeProtocol.
 func streamBridgeProtocol(reqInit *vmmdpb.ForwardHTTPRequestInit) string {
-	if override := strings.TrimSpace(os.Getenv("FAAS_BRIDGE_PROTOCOL")); override != "" {
-		switch override {
-		case "h1", "h2c":
-			return override
-		default:
-			return "h1"
-		}
-	}
-	return appProtocolToBridgeProtocol(reqInit.GetAppProtocol())
+	return forwardstream.BridgeProtocol(reqInit)
 }
 
-// appProtocolToBridgeProtocol translates the customer's app_protocol
-// (PR #1023 / ADR-124 closed-set `{http1, http2, grpc}`) into the
-// per-stream bridge framing selector (ADR-126 closed-set `{h1, h2c}`).
-// Unknown / empty values fall back to `h1` so legacy callers (no
-// AppProtocol field set) keep working — the H1+chunked path is
-// the default and the load-bearing zero-behavior-change baseline.
-//
-// Closed-set validation belongs here, not in the bridge — the bridge
-// is a stand-alone binary with no DB / no app row access; the
-// authoritative closed-set check is at apid (pkg/api/limits.go
-// AppProtocol validator) + the column-level CHECK constraint
-// `apps_app_protocol_chk` (migrations/00382_apps_app_protocol.sql).
-// This function is the per-request translate, not a validator.
+// appProtocolToBridgeProtocol: see forwardstream.AppProtocolToBridgeProtocol.
 func appProtocolToBridgeProtocol(appProtocol string) string {
-	switch appProtocol {
-	case "http2", "grpc":
-		return "h2c"
-	case "http1", "":
-		return "h1"
-	default:
-		// Unknown value (should never reach here — apid rejects
-		// out-of-set values with 400 app_protocol_invalid before
-		// the gRPC frame leaves apid). Fall back to h1 so a
-		// misconfigured operator gets the legacy path instead of
-		// a crash. The unknown value is logged here as a Warn
-		// (CLAUDE.md mandates slog JSON; the package convention
-		// is slog.Default() for free functions in this file).
-		slog.Warn("vmmdgrpc: unknown app_protocol from ForwardHTTPRequestInit; falling back to legacy h1+chunked bridge path",
-			"app_protocol", appProtocol,
-			"fallback", "h1",
-		)
-		return "h1"
-	}
+	return forwardstream.AppProtocolToBridgeProtocol(appProtocol)
 }
 
-// sanitizeHeaderValue strips CR and LF bytes from a string destined
-// for the bridge's env (FAAS_BRIDGE_HOST, FAAS_BRIDGE_HEADERS,
-// FAAS_BRIDGE_METHOD, FAAS_BRIDGE_URL). The bridge writes these
-// verbatim to the guest TCP socket; CR/LF in a value would let a
-// caller smuggle a complete header line into the trusted inner
-// envelope. v1's shellQuote() closed this hole at the vmmd-side
-// build step (forward.go:1046); v2 must match. The function is
-// deliberately idempotent (any combination of CR/LF collapses to
-// nothing) and rejects NUL too — NUL in an env var truncates at
-// the OS level and the bridge would see only the prefix.
-func sanitizeHeaderValue(s string) string {
-	if s == "" {
-		return ""
-	}
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c == '\r' || c == '\n' || c == 0 {
-			continue
-		}
-		b.WriteByte(c)
-	}
-	return b.String()
-}
+// sanitizeHeaderValue: see forwardstream.SanitizeHeaderValue.
+func sanitizeHeaderValue(s string) string { return forwardstream.SanitizeHeaderValue(s) }
 
-// newStreamBridgeH2CTransport creates an HTTP/2 client transport
-// that speaks H2C (cleartext HTTP/2) over a unix socket. Mirrors
-// newInternalProxyH2CTransport (pkg/gateway/internal_proxy.go:181-230)
-// but is local to this package so the vmmd bridge has no
-// dependency on pkg/gateway.
-//
-// Why x/net/http2 and not stdlib http.Transport: stdlib's
-// ForceAttemptHTTP2 is a no-op for plaintext (memory
-// h2c-transport-over-unix-socket lines 10-12). x/net/http2 with
-// AllowHTTP=true is the canonical Go client for H2C over a
-// non-TLS dialer.
+// newStreamBridgeH2CTransport is an H2C client transport to a bridge socket
+// that checks the bridge's peer identity; see forwardstream.BridgeH2CTransport.
 func newStreamBridgeH2CTransport(sockPath string, id bridgeIdentity) *http2.Transport {
-	return &http2.Transport{
-		AllowHTTP: true,
-		DialTLSContext: func(ctx context.Context, _, _ string, _ *tls.Config) (net.Conn, error) {
-			var d net.Dialer
-			conn, err := d.DialContext(ctx, "unix", sockPath)
-			if err != nil {
-				return nil, err
-			}
-			if err := id.verifyBridgePeer(conn); err != nil {
-				_ = conn.Close()
-				return nil, err
-			}
-			return conn, nil
-		},
-		IdleConnTimeout: 5 * time.Minute,
-		ReadIdleTimeout: 30 * time.Second,
-		PingTimeout:     15 * time.Second,
-		// ADR-127 §D2 (Layer 9) — outbound H2C client transport
-		// pins. Mirrors the same pins on the other two H2C
-		// transports (newGuestH2CTransport in
-		// cmd/vmmd-stream-bridge/h2c_terminator.go and
-		// newInternalProxyH2CTransport in
-		// pkg/gateway/internal_proxy.go). See those sites for
-		// per-field rationale.
-		MaxReadFrameSize:           1 << 20, // 1 MiB
-		MaxHeaderListSize:          1 << 20, // 1 MiB
-		StrictMaxConcurrentStreams: true,
-	}
+	return forwardstream.BridgeH2CTransport(sockPath, id.verifyBridgePeer)
 }
 
 // bridgeWait drains cmd (the spawned bridge), preserving the
@@ -2109,43 +1968,10 @@ func waitForUnixSock(path string, cap time.Duration) error {
 	}
 }
 
-// forwardResponseBodyBuffers holds the 8 KiB read buffers of response-body
-// pumps. A buffer per response was vmmd's largest allocation per request
-// (2026-11-06 allocs profile), mostly for bodies of a few bytes.
-var forwardResponseBodyBuffers = sync.Pool{New: func() any {
-	buf := make([]byte, 8*1024)
-	return &buf
-}}
-
 // forwardResponseSender is the response half of a ForwardHTTPStream.
-type forwardResponseSender interface {
-	Send(*vmmdpb.ForwardHTTPStreamResponse) error
-}
+type forwardResponseSender = forwardstream.ResponseSender
 
-// sendForwardResponseBody streams body to the gateway in chunks of at most
-// 8 KiB, as each read returns them, and reports nil at EOF. Each chunk is a
-// copy: gRPC may still hold a sent message, so the read buffer is reused only
-// for the next read.
+// sendForwardResponseBody: see forwardstream.SendResponseBody.
 func sendForwardResponseBody(stream forwardResponseSender, body io.Reader) error {
-	pooled := forwardResponseBodyBuffers.Get().(*[]byte)
-	defer forwardResponseBodyBuffers.Put(pooled)
-	buf := *pooled
-	for {
-		n, rerr := body.Read(buf)
-		if n > 0 {
-			if serr := stream.Send(&vmmdpb.ForwardHTTPStreamResponse{
-				Frame: &vmmdpb.ForwardHTTPStreamResponse_BodyChunk{
-					BodyChunk: append([]byte(nil), buf[:n]...),
-				},
-			}); serr != nil {
-				return status.Errorf(codes.Internal, "send body chunk: %v", serr)
-			}
-		}
-		if errors.Is(rerr, io.EOF) {
-			return nil
-		}
-		if rerr != nil {
-			return status.Errorf(codes.Internal, "read body: %v", rerr)
-		}
-	}
+	return forwardstream.SendResponseBody(stream, body)
 }
