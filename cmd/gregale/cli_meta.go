@@ -7199,6 +7199,7 @@ var cliCommands = []cliCommand{
 				{Name: "project", Value: "REF|URL", Short: "Supabase project ref or API URL (with --storage)"},
 				{Name: "service-key-env", Value: "ENV", Short: "variable holding the Supabase service-role key (default SUPABASE_SERVICE_ROLE_KEY)"},
 				{Name: "server-key-env", Value: "ENV", Short: "variable holding a Data API server key (default GREGALE_DATA_API_SERVER_KEY)"},
+				{Name: "anon-key-env", Value: "ENV", Short: "variable holding the Supabase anon key; --verify with --project compares reads"},
 				{Name: "pg-bin", Value: "DIR", Short: "directory holding pg_dump and pg_restore"},
 				{Name: "migration-app", Value: "APP", Short: "app holding the migration binding, when not the Data API app"},
 				{Name: "scope", Value: "SCOPE", Short: "environment scope"},

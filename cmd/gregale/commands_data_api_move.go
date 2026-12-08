@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
@@ -34,6 +35,7 @@ type dataAPIMoveOptions struct {
 	verify, storage          bool
 	project, serviceKeyEnv   string
 	serverKeyEnv             string
+	anonKeyEnv               string
 	waitTimeout              time.Duration
 }
 
@@ -51,6 +53,7 @@ type dataAPIMoveReceipt struct {
 	Checks    []datamove.TableCheck      `json:"checks,omitempty"`
 	Merged    []string                   `json:"merged,omitempty"`
 	Storage   *dataAPIMoveStorageReceipt `json:"storage,omitempty"`
+	Reads     []datamove.ReadCheck       `json:"reads,omitempty"`
 	Problems  []datamove.Problem         `json:"problems"`
 	Match     *bool                      `json:"match,omitempty"`
 }
@@ -113,6 +116,7 @@ func parseDataAPIMove(args []string) (dataAPIMoveOptions, bool) {
 	project := fs.String("project", "", "Supabase project ref, or its API URL for a self-hosted Supabase (with --storage)")
 	serviceKeyEnv := fs.String("service-key-env", "SUPABASE_SERVICE_ROLE_KEY", "variable holding the Supabase service-role key (with --storage)")
 	serverKeyEnv := fs.String("server-key-env", "GREGALE_DATA_API_SERVER_KEY", "variable holding a Data API server key (with --storage)")
+	anonKeyEnv := fs.String("anon-key-env", "SUPABASE_ANON_KEY", "variable holding the Supabase anon key (--verify with --project compares reads)")
 	pgBin := fs.String("pg-bin", "", "directory holding pg_dump and pg_restore (default: PATH)")
 	migrationApp := fs.String("migration-app", "", "app holding the migration binding, when it is not the Data API app")
 	scope := fs.String("scope", api.DefaultEnvScope, "environment scope")
@@ -126,7 +130,7 @@ func parseDataAPIMove(args []string) (dataAPIMoveOptions, bool) {
 		return dataAPIMoveOptions{}, false
 	}
 	opts := dataAPIMoveOptions{kind: kind, app: fs.Arg(1), scope: *scope, migrationApp: *migrationApp, sourceEnv: *sourceEnv, state: *state,
-		since: *since, pgBin: *pgBin, verify: *verify, waitTimeout: *waitTimeout, usersFile: *usersFile, storage: *storage, project: *project, serviceKeyEnv: *serviceKeyEnv, serverKeyEnv: *serverKeyEnv}
+		since: *since, pgBin: *pgBin, verify: *verify, waitTimeout: *waitTimeout, usersFile: *usersFile, storage: *storage, project: *project, serviceKeyEnv: *serviceKeyEnv, serverKeyEnv: *serverKeyEnv, anonKeyEnv: *anonKeyEnv}
 	if opts.state == "" {
 		opts.state = fmt.Sprintf("gregale-move-%s-%s.json", opts.app, opts.scope)
 	}
@@ -135,7 +139,8 @@ func parseDataAPIMove(args []string) (dataAPIMoveOptions, bool) {
 	}
 	valid := api.ValidAppSlug(opts.app) && api.ValidateScope(opts.scope) == nil && !(opts.verify && opts.since != "") &&
 		(opts.migrationApp == "" || api.ValidAppSlug(opts.migrationApp)) && opts.sourceEnv != "" &&
-		(!opts.storage || (opts.kind == datamove.Supabase && opts.project != "" && !opts.verify && opts.since == ""))
+		(!opts.storage || (opts.kind == datamove.Supabase && opts.project != "" && !opts.verify && opts.since == "")) &&
+		(opts.project == "" || opts.kind == datamove.Supabase)
 	return opts, valid
 }
 
@@ -190,9 +195,47 @@ func verifyDataAPIMove(ctx context.Context, client *api.Client, opts dataAPIMove
 	for _, c := range checks {
 		match = match && c.Match()
 	}
+	if opts.kind == datamove.Supabase && opts.project != "" {
+		reads, err := compareDataAPIMoveReads(ctx, client, opts, state)
+		if err != nil {
+			return err
+		}
+		for _, c := range reads {
+			match = match && c.Match
+		}
+		r.Reads = reads
+	}
 	r.Checks, r.Match, r.Tables = checks, &match, len(checks)
 	r.Problems = append(r.Problems, state.Problems...)
 	return nil
+}
+
+// compareDataAPIMoveReads replays anonymous reads of the moved tables
+// against Supabase (with its anon key) and the Data API (with its
+// publishable key).
+func compareDataAPIMoveReads(ctx context.Context, client *api.Client, opts dataAPIMoveOptions, state *datamove.State) ([]datamove.ReadCheck, error) {
+	supabaseURL, err := supabaseStorageURL(opts.project)
+	if err != nil {
+		return nil, err
+	}
+	anonKey := os.Getenv(opts.anonKeyEnv)
+	if anonKey == "" {
+		return nil, fmt.Errorf("put the Supabase anon (publishable) key in %s to compare reads", opts.anonKeyEnv)
+	}
+	app, err := client.GetApp(ctx, opts.app)
+	if err != nil {
+		return nil, err
+	}
+	keys := dataAPIKeysReceipt{App: opts.app, Scope: opts.scope}
+	if err := readDataAPIClientSettings(ctx, client, &keys); err != nil {
+		return nil, err
+	}
+	if keys.PublishableKey == "" || dataAPIAppURL(app) == "" {
+		return nil, fmt.Errorf("%s has no publishable key or URL yet; run gregale data-api keys %s --rotate", opts.app, opts.app)
+	}
+	httpc := &http.Client{Timeout: 30 * time.Second}
+	return datamove.CompareReads(ctx, httpc, datamove.Endpoint{URL: supabaseURL, Key: anonKey},
+		datamove.Endpoint{URL: dataAPIAppURL(app), Key: keys.PublishableKey}, state.Tables, api.DataAPIMoveReadSampleRows)
 }
 
 func topUpDataAPIMove(ctx context.Context, client *api.Client, opts dataAPIMoveOptions, source *pgx.Conn, r *dataAPIMoveReceipt) error {

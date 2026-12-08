@@ -168,6 +168,14 @@ or existing Data API.
   before the snapshot is exported (a racing write is reported, never missed).
   The top-up merges every changed table on its primary or first all-NOT-NULL
   unique key: deletes children first, then upserts parents first.
-- **Later slices:** Auth users (Supabase's `auth.users` bcrypt hashes through
-  Auth import), Storage buckets and objects, and replaying sample reads
-  against both APIs in `--verify`.
+- **Auth users** are written from the same snapshot to a local 0600 JSON
+  Lines file (no tokens) and imported with `auth import --from supabase`,
+  keeping IDs and bcrypt hashes; deleted, anonymous and banned users stay
+  behind (a ban has no Gregale equivalent, so importing would unban).
+- **Storage** (`--storage --project REF`) downloads each file with the
+  service-role key and uploads it through the Data API with a server key
+  acting as the owner. A temporary server-only policy on `storage_objects`
+  covers the copy and is dropped after; storage policies and public buckets
+  are listed, not translated.
+- **`--verify --project REF`** also replays an anonymous read of each moved
+  table against both APIs (anon key vs publishable key).

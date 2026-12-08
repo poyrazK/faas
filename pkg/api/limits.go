@@ -19232,6 +19232,10 @@ const (
 	DataAPIImportBatchBytes     = 8 << 20
 	DataAPIImportRESTBatchBytes = 896 << 10
 	DataAPIImportMaxFailures    = 100
+	// `data-api move supabase --verify --project` replays an anonymous read
+	// of each moved table's first DataAPIMoveReadSampleRows rows against
+	// both APIs.
+	DataAPIMoveReadSampleRows = 20
 
 	DataAPIMaxRelations = 1000
 	DataAPIMaxColumns   = 10000

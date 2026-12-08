@@ -1748,6 +1748,12 @@ transaction. A changed table without a primary or unique key is listed for a
 manual copy. Run `--verify` again; it exits non-zero until every table
 matches.
 
+From Supabase, add `--project REF` with the anon key in `SUPABASE_ANON_KEY`
+(`--anon-key-env`) and `--verify` also sends the same anonymous read (the
+first 20 rows of each table moved from `public`, ordered by its key) to
+Supabase and to the Data API with its publishable key, and compares status
+and rows. A mismatch there usually means a policy that did not translate.
+
 The copy records its tables and their change counters in
 `gregale-move-NAME-SCOPE.json` (`--state FILE`); a second copy into the same
 API is refused while that file exists.
