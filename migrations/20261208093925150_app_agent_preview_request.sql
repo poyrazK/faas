@@ -1,4 +1,4 @@
--- filename: 20261208090336150_app_agent_preview_request.sql
+-- filename: 20261208093925150_app_agent_preview_request.sql
 -- migration-compat: expand
 -- +goose NO TRANSACTION
 -- +goose Up
