@@ -177,28 +177,34 @@ func preflightBucketSync(ctx context.Context, client bucketSyncPreflightClient, 
 			// downloads that preflight rules out because of a local conflict.
 			if parent, err := openBucketSyncPullDirectory(root, path.Dir(entry.Path), false); err == nil {
 				reclaim := estimateBucketSyncReclaimableStage(parent, saved.PullReplacement)
-				space.addStartupReclaim(parent, reclaim)
+				space.addCleanup(parent, reclaim, true)
 				_ = parent.Close()
 			}
 		}
 		if row.Status == "" && (checkDestination || saved.PullSHA256 != "") {
-			parent, parentExists := checkBucketSyncDestination(ctx, root, entry, saved, &row)
+			parent, parentExists, occupied := checkBucketSyncDestination(ctx, root, entry, saved, &row)
+			if checkSpace && occupied && saved.PullStage != "" && saved.PullSHA256 == "" {
+				// The worker discards an unverified stage when it finds
+				// the occupied path. The destination stays in conflict.
+				space.addCleanup(parent, estimateBucketSyncReclaimableStage(parent, saved.PullStage), false)
+			}
 			if checkSpace && row.Status == "" {
-				required := row.Expected.SizeBytes
-				var reclaim bucketSyncReclaimableStage
+				var stage bucketSyncPreflightStage
 				if parentExists && saved.PullParts != nil {
-					var verified int64
-					verified, reclaim = checkBucketSyncStagedParts(ctx, client, plan, entry, parent, saved, &row)
-					required -= verified
+					stage = checkBucketSyncStagedParts(ctx, client, plan, entry, parent, saved, &row)
 				} else if parentExists && saved.PullStage != "" && saved.PullSHA256 == "" {
-					reclaim = estimateBucketSyncReclaimableStage(parent, saved.PullStage)
+					stage.reclaim = estimateBucketSyncReclaimableStage(parent, saved.PullStage)
 				}
 				probeRoot := parent
 				if root == nil {
 					probeRoot = ancestor
 				}
 				if row.Status == "" {
-					space.add(probeRoot, required, reclaim, len(report.Entries))
+					space.add(probeRoot, bucketSyncSpaceEntry{
+						index:             len(report.Entries),
+						required:          uint64(row.Expected.SizeBytes - stage.verifiedBytes),
+						mayPublishInPlace: stage.mayPublishInPlace,
+					}, stage.reclaim)
 				}
 			}
 			if parent != nil {
@@ -281,23 +287,24 @@ func checkBucketSyncResumeEntry(ctx context.Context, root *os.Root, checkpoint s
 	return saved
 }
 
-// Return the closest existing parent for an eligible path and whether it
-// is the destination's direct parent. The caller closes it after inspection.
-func checkBucketSyncDestination(ctx context.Context, root *os.Root, entry bucketSyncEntry, saved bucketSyncEntryCheckpoint, row *bucketSyncPreflightEntry) (*os.Root, bool) {
+// Return the closest existing parent, whether it is the direct parent, and
+// whether the final path is occupied by a conflicting file. The caller closes
+// the parent after inspection.
+func checkBucketSyncDestination(ctx context.Context, root *os.Root, entry bucketSyncEntry, saved bucketSyncEntryCheckpoint, row *bucketSyncPreflightEntry) (parent *os.Root, parentExists, occupied bool) {
 	if root == nil {
-		return nil, false
+		return nil, false, false
 	}
 	parent, err := walkBucketSyncPullDirectory(root, path.Dir(entry.Path), false)
 	switch {
 	case errors.Is(err, fs.ErrNotExist) && parent != nil:
 		// Apply can create missing directories when it publishes the file.
-		return parent, false
+		return parent, false, false
 	case errors.Is(err, errBucketSyncPullDestination):
 		row.Status, row.Detail = "local_conflict", redactErrorText(err.Error())
-		return nil, false
+		return nil, false, false
 	case err != nil:
 		row.Status, row.Detail = "local_unreadable", redactErrorText(err.Error())
-		return nil, false
+		return nil, false, false
 	}
 
 	name := path.Base(entry.Path)
@@ -317,24 +324,24 @@ func checkBucketSyncDestination(ctx context.Context, root *os.Root, entry bucket
 				row.Status, row.Detail = "local_conflict", "multipart restore stage has another hard link"
 			}
 		}
-		return parent, true
+		return parent, true, false
 	case err != nil:
 		_ = parent.Close()
 		row.Status, row.Detail = "local_unreadable", redactErrorText(err.Error())
-		return nil, false
+		return nil, false, false
 	}
-	defer parent.Close()
 	// A completed link can survive an interruption before its checkpoint
 	// update. Apply recognizes that link through the verified staging file.
 	if saved.PullSHA256 != "" && info.Mode().Perm()&0077 == 0 && publishedBucketSyncStage(parent, saved.PullStage, name) {
 		local := bucketSyncLocalFile{Path: name, SizeBytes: entry.Remote.SizeBytes, SHA256: saved.PullSHA256}
 		if verifyBucketSyncRestoredFile(ctx, parent, local) == nil && publishedBucketSyncStage(parent, saved.PullStage, name) {
 			row.Status, row.Detail = "already_restored", "published file matches its staging checkpoint"
-			return nil, false
+			_ = parent.Close()
+			return nil, false, false
 		}
 	}
 	row.Status, row.Detail = "local_conflict", "restore destination is occupied"
-	return nil, false
+	return parent, true, true
 }
 
 func checkBucketSyncPublishReady(ctx context.Context, root, parent *os.Root, entry bucketSyncEntry, saved bucketSyncEntryCheckpoint, row *bucketSyncPreflightEntry) {
@@ -379,23 +386,29 @@ func checkBucketSyncPublishReady(ctx context.Context, root, parent *os.Root, ent
 	row.Status, row.Detail = "ready", "verified stage is ready to publish"
 }
 
-func checkBucketSyncStagedParts(ctx context.Context, client bucketTransferClient, plan bucketSyncPlan, entry bucketSyncEntry, parent *os.Root, saved bucketSyncEntryCheckpoint, row *bucketSyncPreflightEntry) (int64, bucketSyncReclaimableStage) {
-	var noReclaim bucketSyncReclaimableStage
+type bucketSyncPreflightStage struct {
+	verifiedBytes     int64
+	reclaim           bucketSyncReclaimableStage
+	mayPublishInPlace bool
+}
+
+func checkBucketSyncStagedParts(ctx context.Context, client bucketTransferClient, plan bucketSyncPlan, entry bucketSyncEntry, parent *os.Root, saved bucketSyncEntryCheckpoint, row *bucketSyncPreflightEntry) bucketSyncPreflightStage {
+	var noProgress bucketSyncPreflightStage
 	before, err := parent.Lstat(saved.PullStage)
 	if errors.Is(err, fs.ErrNotExist) {
-		return 0, noReclaim
+		return noProgress
 	}
 	if err != nil {
 		row.Status, row.Detail = "local_unreadable", redactErrorText(err.Error())
-		return 0, noReclaim
+		return noProgress
 	}
 	if !before.Mode().IsRegular() || before.Mode().Perm()&0077 != 0 || checkBucketDownloadLinkCount(before) != nil {
 		row.Status, row.Detail = "local_conflict", "restore stage is not a private regular file"
-		return 0, noReclaim
+		return noProgress
 	}
 	hasProgress := slices.Contains(saved.PullParts.Completed, 1) || len(saved.PullParts.Prefixes) != 0
 	if !hasProgress && before.Size() == 0 {
-		return 0, noReclaim
+		return noProgress
 	}
 
 	metadataCtx, cancel := context.WithTimeout(ctx, bucketSyncPreflightTimeout)
@@ -407,52 +420,57 @@ func checkBucketSyncStagedParts(ctx context.Context, client bucketTransferClient
 	switch {
 	case errors.Is(err, errBucketSyncPullRemote):
 		row.Status, row.Detail = "changed", errBucketSyncPullRemote.Error()
-		return 0, noReclaim
+		return noProgress
 	case err != nil:
-		return 0, noReclaim
+		return noProgress
 	case layout == "":
 		// Whole-object fallback discards an incomplete stage before
 		// reserving the full size. A complete stage can still be reused.
 		if slices.Contains(saved.PullParts.Completed, 0) {
 			reclaim := estimateBucketSyncReclaimableStage(parent, saved.PullStage)
 			if sameBucketSyncStage(before, reclaim.info) {
-				return 0, reclaim
+				return bucketSyncPreflightStage{reclaim: reclaim}
+			}
+		} else if before.Size() == entry.Remote.SizeBytes {
+			after, err := parent.Lstat(saved.PullStage)
+			if err == nil && sameBucketSyncStage(before, after) {
+				return bucketSyncPreflightStage{mayPublishInPlace: true}
 			}
 		}
-		return 0, noReclaim
+		return noProgress
 	case !saved.PullParts.matches(layout, download):
 		row.Status, row.Detail = "changed", "multipart layout differs from the restore checkpoint"
-		return 0, noReclaim
+		return noProgress
 	}
 	if !hasProgress {
-		return 0, noReclaim
+		return noProgress
 	}
 	stage, err := openBucketSyncRetainedStage(parent, saved.PullStage, before, os.O_RDONLY)
 	if errors.Is(err, fs.ErrNotExist) {
-		return 0, noReclaim
+		return noProgress
 	}
 	if errors.Is(err, errBucketSyncPullDestination) {
 		row.Status, row.Detail = "local_conflict", "restore stage changed during preflight"
-		return 0, noReclaim
+		return noProgress
 	}
 	if err != nil {
 		row.Status, row.Detail = "local_unreadable", redactErrorText(err.Error())
-		return 0, noReclaim
+		return noProgress
 	}
 	defer stage.Close()
 
 	completed, partial, err := verifyBucketSyncPullParts(ctx, stage, download, slices.Clone(saved.PullParts.Completed), saved.PullParts.Prefixes, &progress)
 	if err != nil {
 		row.Status, row.Detail = "local_unreadable", redactErrorText(err.Error())
-		return 0, noReclaim
+		return noProgress
 	}
 	after, err := parent.Lstat(saved.PullStage)
 	if err != nil || !os.SameFile(before, after) || before.Size() != after.Size() ||
 		!before.ModTime().Equal(after.ModTime()) || before.Mode() != after.Mode() || checkBucketDownloadLinkCount(after) != nil {
 		row.Status, row.Detail = "local_conflict", "restore stage changed during preflight"
-		return 0, noReclaim
+		return noProgress
 	}
-	return completed + partial, noReclaim
+	return bucketSyncPreflightStage{verifiedBytes: completed + partial}
 }
 
 // checkBucketSyncBatch requests fallback only for servers without the route or

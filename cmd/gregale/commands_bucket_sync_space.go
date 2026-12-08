@@ -40,37 +40,47 @@ type bucketSyncFilesystemKey struct {
 
 type bucketSyncSpaceGroup struct {
 	bucketSyncFilesystemReport
-	device             uint64
-	pool               uint64
-	stages             []bucketSyncReclaimableStage
-	entries            []bucketSyncSpaceEntry
-	startupReclaimable uint64
-	overflow           bool
+	device              uint64
+	pool                uint64
+	stages              []bucketSyncReclaimableStage
+	entries             []bucketSyncSpaceEntry
+	startupReclaimable  uint64
+	conflictReclaimable uint64
+	replacementBytes    uint64
+	smallestReplacement uint64
+	inPlaceCount        int
+	overflow            bool
 }
 
 type bucketSyncSpaceEntry struct {
-	index    int
-	required uint64
+	index             int
+	required          uint64
+	mayPublishInPlace bool
 }
 
 type bucketSyncReclaimableStage struct {
-	directory       string
-	name            string
-	info            os.FileInfo
-	identity        [2]uint64
-	bytes           uint64
-	beforeDownloads bool
+	directory           string
+	name                string
+	info                os.FileInfo
+	identity            [2]uint64
+	bytes               uint64
+	beforeDownloads     bool
+	discardedOnConflict bool
 }
 
 type bucketSyncPoolReclaim struct {
 	total           uint64
 	beforeDownloads uint64
+	onConflict      uint64
 }
 
 func (reclaim *bucketSyncPoolReclaim) add(stage bucketSyncReclaimableStage) {
 	reclaim.total += min(stage.bytes, math.MaxUint64-reclaim.total)
 	if stage.beforeDownloads {
 		reclaim.beforeDownloads += min(stage.bytes, math.MaxUint64-reclaim.beforeDownloads)
+	}
+	if stage.discardedOnConflict {
+		reclaim.onConflict += min(stage.bytes, math.MaxUint64-reclaim.onConflict)
 	}
 }
 
@@ -103,25 +113,34 @@ type bucketSyncSpaceCheck struct {
 	credited  map[[2]uint64]bool
 }
 
-func (check *bucketSyncSpaceCheck) add(parent *os.Root, bytes int64, reclaim bucketSyncReclaimableStage, entryIndex int) {
+func (check *bucketSyncSpaceCheck) add(parent *os.Root, entry bucketSyncSpaceEntry, reclaim bucketSyncReclaimableStage) {
 	group := check.recordSample(parent, reclaim)
 	if len(group.entries) == 0 {
 		group.Directory = filepath.Clean(parent.Name())
 	}
-	required := uint64(bytes)
-	if required > math.MaxUint64-group.RequiredBytes {
+	if entry.required > math.MaxUint64-group.RequiredBytes {
 		group.RequiredBytes, group.overflow = math.MaxUint64, true
 	} else {
-		group.RequiredBytes += required
+		group.RequiredBytes += entry.required
 	}
-	group.entries = append(group.entries, bucketSyncSpaceEntry{index: entryIndex, required: required})
+	if entry.mayPublishInPlace {
+		group.replacementBytes += min(entry.required, math.MaxUint64-group.replacementBytes)
+		if group.inPlaceCount == 0 {
+			group.smallestReplacement = entry.required
+		} else {
+			group.smallestReplacement = min(group.smallestReplacement, entry.required)
+		}
+		group.inPlaceCount++
+	}
+	group.entries = append(group.entries, entry)
 }
 
-func (check *bucketSyncSpaceCheck) addStartupReclaim(parent *os.Root, reclaim bucketSyncReclaimableStage) {
+func (check *bucketSyncSpaceCheck) addCleanup(parent *os.Root, reclaim bucketSyncReclaimableStage, beforeDownloads bool) {
 	if reclaim.bytes == 0 {
 		return
 	}
-	reclaim.beforeDownloads = true
+	reclaim.beforeDownloads = beforeDownloads
+	reclaim.discardedOnConflict = !beforeDownloads
 	check.recordSample(parent, reclaim)
 }
 
@@ -162,6 +181,7 @@ func (check *bucketSyncSpaceCheck) recordSample(parent *os.Root, reclaim bucketS
 			current.directory = directory
 			current.bytes = min(reclaim.bytes, current.bytes)
 			current.beforeDownloads = reclaim.beforeDownloads
+			current.discardedOnConflict = reclaim.discardedOnConflict
 			group.stages = append(group.stages, current)
 		}
 	}
@@ -211,7 +231,7 @@ func (group *bucketSyncSpaceGroup) sampleSpace(probe bucketSyncPreflightSpacePro
 
 func (group *bucketSyncSpaceGroup) measureReclaimable(probe bucketSyncPreflightSpaceProbe) {
 	stages := group.stages
-	if len(group.entries) > 1 && len(stages) != 0 {
+	if len(stages) != 0 && (len(group.entries) > 1 || len(stages) > 1 || stages[0].discardedOnConflict) {
 		// A later probe may already include space freed by deleting an
 		// earlier entry's stage. Check all candidates around one shared
 		// sample, while keeping the lowest raw free-space measurement.
@@ -232,7 +252,10 @@ func (group *bucketSyncSpaceGroup) measureReclaimable(probe bucketSyncPreflightS
 	}
 	group.ReclaimableBytes = reclaim.total
 	group.startupReclaimable = reclaim.beforeDownloads
+	group.conflictReclaimable = reclaim.onConflict
 }
+
+const bucketSyncInPlaceSpaceDetail = "disk space depends on whether the staged multipart file can be verified and published in place"
 
 func (group *bucketSyncSpaceGroup) updateStatus() {
 	if group.overflow {
@@ -243,8 +266,13 @@ func (group *bucketSyncSpaceGroup) updateStatus() {
 		group.Status = "space_unverified"
 		return
 	}
-	if group.fitsLocalCapacity(group.localCapacity()) {
+	capacity := group.localCapacity()
+	if group.fitsLocalCapacity(capacity) {
 		group.Status, group.Detail = "sufficient", ""
+		return
+	}
+	if group.fitsWithInPlacePublication(capacity) {
+		group.Status, group.Detail = "space_unverified", bucketSyncInPlaceSpaceDetail
 		return
 	}
 	group.Status = "insufficient_space"
@@ -267,19 +295,32 @@ func (group *bucketSyncSpaceGroup) fitsLocalCapacity(capacity uint64) bool {
 	return capacity >= group.MinFreeBytes && group.RequiredBytes <= capacity-group.MinFreeBytes
 }
 
-func (group *bucketSyncSpaceGroup) runnableDemand(capacity uint64) (lower, upper uint64, runnable bool) {
-	if len(group.entries) == 0 {
-		return 0, 0, false
+func (group *bucketSyncSpaceGroup) fitsWithInPlacePublication(capacity uint64) bool {
+	if group.inPlaceCount == 0 {
+		return false
 	}
-	if capacity < group.MinFreeBytes {
+	return group.inPlaceCount == len(group.entries) ||
+		capacity >= group.MinFreeBytes && group.RequiredBytes-group.replacementBytes <= capacity-group.MinFreeBytes
+}
+
+func (group *bucketSyncSpaceGroup) runnableDemand(capacity uint64, assumeInPlace bool) (lower, upper uint64, runnable bool) {
+	required, count := group.RequiredBytes, len(group.entries)
+	if assumeInPlace {
+		required -= group.replacementBytes
+		count -= group.inPlaceCount
+	}
+	if count == 0 || capacity < group.MinFreeBytes {
 		return 0, 0, false
 	}
 	headroom := capacity - group.MinFreeBytes
-	if group.RequiredBytes <= headroom {
-		return group.RequiredBytes, group.RequiredBytes, true
+	if required <= headroom {
+		return required, required, true
 	}
 	var sizes []uint64
 	for _, entry := range group.entries {
+		if assumeInPlace && entry.mayPublishInPlace {
+			continue
+		}
 		if entry.required <= headroom {
 			runnable = true
 			if entry.required != 0 {
@@ -383,6 +424,7 @@ func (check *bucketSyncSpaceCheck) checkSharedPool(ctx context.Context, groups [
 		*group.AvailableBytes = sample.available
 		group.ReclaimableBytes = reclaim.total
 		group.startupReclaimable = reclaim.beforeDownloads
+		group.conflictReclaimable = reclaim.onConflict
 		group.updateStatus()
 		private := sample.reserve - min(sample.reserve, sample.used)
 		local := group.localCapacity()
@@ -395,24 +437,33 @@ func (check *bucketSyncSpaceCheck) checkSharedPool(ctx context.Context, groups [
 		if siblingShared != 0 && (poolErr != nil || sample.reserveUnknown ||
 			sample.available-min(sample.available, private) >= available) {
 			possibleLocal += min(siblingShared, math.MaxUint64-possibleLocal)
-			if group.Status == "insufficient_space" && group.fitsLocalCapacity(possibleLocal) {
+			if group.Status == "insufficient_space" &&
+				(group.fitsLocalCapacity(possibleLocal) || group.fitsWithInPlacePublication(possibleLocal)) {
 				group.Status = "space_unverified"
 				group.Detail = "destination space depends on when workers on sibling volumes discard obsolete stages"
 				siblingStartupShared := possibleStartupShared - min(possibleStartupShared, ownStartupShared)
-				if group.fitsLocalCapacity(local + min(siblingStartupShared, math.MaxUint64-local)) {
+				startupLocal := local + min(siblingStartupShared, math.MaxUint64-local)
+				if group.fitsLocalCapacity(startupLocal) || group.fitsWithInPlacePublication(startupLocal) {
 					group.Detail = "destination space depends on how sibling startup cleanup affects the volume's available space"
 				}
 			}
 		}
-		minDemand, maxDemand, runnable := group.runnableDemand(local)
+		minDemand, maxDemand, runnable := group.runnableDemand(local, false)
 		possiblyRunnable := runnable
 		if possibleLocal != local {
-			_, maxDemand, possiblyRunnable = group.runnableDemand(possibleLocal)
+			_, maxDemand, possiblyRunnable = group.runnableDemand(possibleLocal, false)
 		}
 		if !possiblyRunnable {
 			continue
 		}
 		runnableVolumes++
+		if group.inPlaceCount != 0 {
+			// If a replacement is admitted, it costs at least as much
+			// as the smallest replacement, even if it crowds out a
+			// larger download on this quota-limited volume.
+			minDemand, _, runnable = group.runnableDemand(local, true)
+			minDemand = min(minDemand, group.smallestReplacement)
+		}
 		startupMax := maxDemand
 		startupPrivate := private
 		if sample.reserveUnknown {
@@ -489,9 +540,15 @@ func (check *bucketSyncSpaceCheck) finish(ctx context.Context, report *bucketSyn
 		if len(group.entries) == 0 {
 			continue
 		}
-		if group.Status == "sufficient" && len(group.entries) > 1 && group.startupReclaimable < group.ReclaimableBytes {
+		certainReclaim := group.startupReclaimable
+		if len(group.entries) == 1 {
+			// A lone download can reclaim its own old stage. Cleanup
+			// attached to a conflicting entry still depends on order.
+			certainReclaim = group.ReclaimableBytes - group.conflictReclaimable
+		}
+		if group.Status == "sufficient" && certainReclaim < group.ReclaimableBytes {
 			available := *group.AvailableBytes
-			if !group.fitsLocalCapacity(available + min(group.startupReclaimable, math.MaxUint64-available)) {
+			if !group.fitsLocalCapacity(available + min(certainReclaim, math.MaxUint64-available)) {
 				group.Status = "space_unverified"
 				group.Detail = "destination space depends on when restore workers discard obsolete stages"
 			}
@@ -500,7 +557,9 @@ func (check *bucketSyncSpaceCheck) finish(ctx context.Context, report *bucketSyn
 		for _, entry := range group.entries {
 			row := &report.Entries[entry.index]
 			row.Filesystem = group.Directory
-			if group.Status != "sufficient" {
+			if entry.mayPublishInPlace && group.Status == "insufficient_space" {
+				row.Status, row.Detail = "space_unverified", bucketSyncInPlaceSpaceDetail
+			} else if group.Status != "sufficient" {
 				row.Status, row.Detail = group.Status, group.Detail
 			}
 		}

@@ -256,7 +256,7 @@ func TestBucketSyncSharedCapacityCountsRunnableFilesOnBlockedVolume(t *testing.T
 				group.entries = append(group.entries, bucketSyncSpaceEntry{required: size})
 				group.RequiredBytes += size
 			}
-			if lower, upper, runnable := group.runnableDemand(group.localCapacity()); lower != tc.lower || upper != tc.upper || runnable != tc.runnable {
+			if lower, upper, runnable := group.runnableDemand(group.localCapacity(), false); lower != tc.lower || upper != tc.upper || runnable != tc.runnable {
 				t.Fatalf("got demand [%d, %d] and runnable %t, want [%d, %d] and %t", lower, upper, runnable, tc.lower, tc.upper, tc.runnable)
 			}
 		})
@@ -296,14 +296,60 @@ func TestBucketSyncSharedCapacityAccountsForWholeQuotaLimitedFiles(t *testing.T)
 				},
 				poolProbe: func(context.Context, uint64) (uint64, error) { return 100, nil },
 			}
-			check.add(ordinary, tc.first, bucketSyncReclaimableStage{}, 0)
+			check.add(ordinary, bucketSyncSpaceEntry{required: uint64(tc.first)}, bucketSyncReclaimableStage{})
 			for i, size := range tc.other {
-				check.add(limited, size, bucketSyncReclaimableStage{}, i+1)
+				check.add(limited, bucketSyncSpaceEntry{index: i + 1, required: uint64(size)}, bucketSyncReclaimableStage{})
 			}
 			report := bucketSyncPreflightReport{Entries: make([]bucketSyncPreflightEntry, len(tc.other)+1)}
 			check.finish(t.Context(), &report)
 			if report.Filesystems[0].Status != tc.want || report.Filesystems[1].Status != "insufficient_space" {
 				t.Fatalf("unexpected shared capacity report: %+v", report.Filesystems)
+			}
+		})
+	}
+}
+
+func TestBucketSyncPreflightAccountsForPossibleInPlacePublication(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		free     uint64
+		separate bool
+		want     [2]string
+	}{
+		{name: "shared capacity depends on in-place publication", free: 7, separate: true, want: [2]string{"space_unverified", "space_unverified"}},
+		{name: "local capacity depends on in-place publication", free: 7, want: [2]string{"space_unverified", "space_unverified"}},
+		{name: "unrelated download still lacks space", free: 5, want: [2]string{"insufficient_space", "space_unverified"}},
+		{name: "enough space even if the stage needs replacing", free: 13, separate: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ordinary, err := os.OpenRoot(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ordinary.Close()
+			staged, err := os.OpenRoot(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer staged.Close()
+			check := bucketSyncSpaceCheck{
+				probe: func(parent *os.Root) (bucketSyncFilesystemSample, error) {
+					device := uint64(1)
+					if tc.separate && parent.Name() == staged.Name() {
+						device++
+					}
+					return bucketSyncFilesystemSample{device: device, pool: 3, available: tc.free}, nil
+				},
+				poolProbe: func(context.Context, uint64) (uint64, error) { return tc.free, nil },
+				floor:     1, index: make(map[bucketSyncFilesystemKey]int),
+			}
+			check.add(ordinary, bucketSyncSpaceEntry{required: 6}, bucketSyncReclaimableStage{})
+			check.add(staged, bucketSyncSpaceEntry{index: 1, required: 6, mayPublishInPlace: true}, bucketSyncReclaimableStage{})
+			report := bucketSyncPreflightReport{Entries: make([]bucketSyncPreflightEntry, 2)}
+			check.finish(t.Context(), &report)
+			got := [2]string{report.Entries[0].Status, report.Entries[1].Status}
+			if got != tc.want {
+				t.Fatalf("got statuses %q, want %q: %+v", got, tc.want, report)
 			}
 		})
 	}
@@ -323,6 +369,7 @@ func TestBucketSyncPreflightCreditsStartupCleanupOnBlockedVolume(t *testing.T) {
 		quota       uint64
 		oneSibling  bool
 		workerFits  bool
+		sameVolume  bool
 		wantSibling string
 		wantBlocked string
 	}{
@@ -332,6 +379,8 @@ func TestBucketSyncPreflightCreditsStartupCleanupOnBlockedVolume(t *testing.T) {
 		{name: "worker cleanup could admit a previously blocked sibling", free: 5 * mib, oneSibling: true, wantSibling: "space_unverified", wantBlocked: "insufficient_space"},
 		{name: "quota-blocked worker only frees private reserve", reserve: 4 * mib, free: 5 * mib, oneSibling: true, wantSibling: "insufficient_space", wantBlocked: "insufficient_space"},
 		{name: "conflicting destination has a shared replacement", replacement: true, conflict: true, wantSibling: "ready", wantBlocked: "local_conflict"},
+		{name: "occupied destination frees an obsolete stage on a sibling volume", conflict: true, oneSibling: true, free: 5 * mib, wantSibling: "space_unverified", wantBlocked: "local_conflict"},
+		{name: "occupied destination frees an obsolete stage on the same volume", conflict: true, oneSibling: true, free: 5 * mib, sameVolume: true, wantSibling: "space_unverified", wantBlocked: "local_conflict"},
 		{name: "startup cleanup could admit a previously blocked sibling", replacement: true, conflict: true, free: 5 * mib, oneSibling: true, wantSibling: "space_unverified", wantBlocked: "local_conflict"},
 		{name: "startup cleanup cannot raise a sibling quota", replacement: true, conflict: true, free: 5 * mib, quota: 4 * mib, oneSibling: true, wantSibling: "insufficient_space", wantBlocked: "local_conflict"},
 		{name: "siblings depend on later worker cleanup", workerFits: true, wantSibling: "space_unverified", wantBlocked: "space_unverified"},
@@ -409,12 +458,15 @@ func TestBucketSyncPreflightCreditsStartupCleanupOnBlockedVolume(t *testing.T) {
 						if tc.quota != 0 {
 							available = min(available, tc.quota)
 						}
+						if tc.sameVolume {
+							return bucketSyncFilesystemSample{device: device, pool: 3, available: available}, nil
+						}
 						return bucketSyncFilesystemSample{device: device + 1, pool: 3, available: available}, nil
 					case "b":
 						return bucketSyncFilesystemSample{device: device + 2, pool: 3, available: free}, nil
 					default:
 						available := uint64(mib)
-						if tc.workerFits {
+						if tc.workerFits || tc.sameVolume {
 							available = free
 						}
 						return bucketSyncFilesystemSample{device: device, pool: 3, available: available, reserve: tc.reserve, used: tc.reserve}, nil
@@ -482,8 +534,8 @@ func TestBucketSyncPreflightGroupsOnlyStableReclaimableStages(t *testing.T) {
 					return 1, 105 * kib, nil
 				}),
 			}
-			check.add(root, 64*kib, reclaim, 0)
-			check.add(root, 64*kib, bucketSyncReclaimableStage{}, 1)
+			check.add(root, bucketSyncSpaceEntry{required: 64 * kib}, reclaim)
+			check.add(root, bucketSyncSpaceEntry{index: 1, required: 64 * kib}, bucketSyncReclaimableStage{})
 			report := bucketSyncPreflightReport{Entries: make([]bucketSyncPreflightEntry, 2)}
 			check.finish(t.Context(), &report)
 			group := report.Filesystems[0]
