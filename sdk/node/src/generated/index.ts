@@ -2131,6 +2131,11 @@ export type { ObjectBucketVersioningRequest } from './models/ObjectBucketVersion
 export type { ObjectCapacityReconciliation } from './models/ObjectCapacityReconciliation.js';
 export type { ObjectDeletion } from './models/ObjectDeletion.js';
 export type { ObjectDeletionRequest } from './models/ObjectDeletionRequest.js';
+export type { ObjectDerivePurgeRequest } from './models/ObjectDerivePurgeRequest.js';
+export type { ObjectDerivePurgeResult } from './models/ObjectDerivePurgeResult.js';
+export type { ObjectDeriveRule } from './models/ObjectDeriveRule.js';
+export type { ObjectDeriveRules } from './models/ObjectDeriveRules.js';
+export type { ObjectDeriveRulesRequest } from './models/ObjectDeriveRulesRequest.js';
 export type { ObjectDownloadResumeRange } from './models/ObjectDownloadResumeRange.js';
 export type { ObjectEncryption } from './models/ObjectEncryption.js';
 export type { ObjectEncryptionCapabilities } from './models/ObjectEncryptionCapabilities.js';
