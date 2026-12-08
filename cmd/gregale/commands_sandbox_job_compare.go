@@ -98,7 +98,7 @@ func printComparedSandboxJob(label string, job sandboxreport.ComparedJob) {
 		if phase.DurationMS != nil {
 			fmt.Fprintf(osStdout, "  %s", time.Duration(*phase.DurationMS)*time.Millisecond)
 		} else {
-			fmt.Fprint(osStdout, "  duration unavailable")
+			_, _ = fmt.Fprint(osStdout, "  duration unavailable")
 		}
 		if phase.Outcome != "" {
 			fmt.Fprintf(osStdout, "  %q", phase.Outcome)

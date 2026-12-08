@@ -49,7 +49,7 @@ func cmdSandboxSessionExport(args []string) int {
 	if err != nil {
 		return printErr("Could not open the destination", err)
 	}
-	defer os.Remove(f.Name())
+	defer func() { _ = os.Remove(f.Name()) }()
 	size, err := downloadSandboxExport(ctx, client, s, strings.TrimPrefix(positional[1], "/workspace/"), f)
 	closeErr := f.Close()
 	if err != nil {
@@ -86,7 +86,7 @@ func downloadSandboxExport(ctx context.Context, client *api.Client, session api.
 	if err != nil {
 		return 0, err
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
 		return 0, fmt.Errorf("sandbox file download returned HTTP %d", response.StatusCode)
 	}

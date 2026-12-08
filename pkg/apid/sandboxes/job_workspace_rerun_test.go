@@ -31,7 +31,7 @@ import (
 
 func TestSandboxJobWorkspaceRerunCapturesEditsAndReusesChild(t *testing.T) {
 	f := newFixture(t)
-	captureStore := &workspaceCaptureOutcomeFault{MemStore: state.NewMemStore(), failed: make(chan struct{}, 1)}
+	captureStore := &workspaceCaptureOutcomeFault{WorkspaceCaptureStore: state.NewMemStore(), failed: make(chan struct{}, 1)}
 	f.h.WorkspaceCaptures = captureStore
 	origin, key := jobID, "edited-rerun"
 	const sandboxID = "948972fe-b234-4374-9202-efa222e91fc2"
@@ -287,7 +287,7 @@ func TestSandboxJobWorkspaceRerunCapturesEditsAndReusesChild(t *testing.T) {
 }
 
 type workspaceCaptureOutcomeFault struct {
-	*state.MemStore
+	sandboxes.WorkspaceCaptureStore
 	failed           chan struct{}
 	failedCompletion atomic.Bool
 	lostMarkerReply  atomic.Bool
@@ -298,7 +298,7 @@ func (s *workspaceCaptureOutcomeFault) PutIdempotent(ctx context.Context, accoun
 	if status == http.StatusCreated && s.failedCompletion.CompareAndSwap(false, true) {
 		return errors.New("workspace capture completion write failed")
 	}
-	err := s.MemStore.PutIdempotent(ctx, accountID, key, status, body)
+	err := s.WorkspaceCaptureStore.PutIdempotent(ctx, accountID, key, status, body)
 	if err == nil && status == http.StatusAccepted && strings.HasPrefix(key, "sandbox workspace dispatch\n") && s.lostMarkerReply.CompareAndSwap(false, true) {
 		return errors.New("workspace capture marker response was lost")
 	}
@@ -313,12 +313,12 @@ func (s *workspaceCaptureOutcomeFault) ReplaceIdempotentResponse(ctx context.Con
 		}
 		return false, errors.New("workspace capture outcome write failed")
 	}
-	return s.MemStore.ReplaceIdempotentResponse(ctx, account, key, status, body, nextStatus, nextBody)
+	return s.WorkspaceCaptureStore.ReplaceIdempotentResponse(ctx, account, key, status, body, nextStatus, nextBody)
 }
 
 func (s *workspaceCaptureOutcomeFault) GetIdempotent(ctx context.Context, account, key string) (int, []byte, error) {
 	if s.expiredCheckout.Load() && strings.HasPrefix(key, agentstore.SandboxCheckoutReceiptPrefix) {
 		return 0, nil, state.ErrNotFound
 	}
-	return s.MemStore.GetIdempotent(ctx, account, key)
+	return s.WorkspaceCaptureStore.GetIdempotent(ctx, account, key)
 }

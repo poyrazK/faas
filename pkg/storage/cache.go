@@ -696,7 +696,7 @@ func (c *LocalCacheBackend) parentCanResume(ctx context.Context, key string) boo
 		if err != nil {
 			return false
 		}
-		defer body.Close()
+		defer func() { _ = body.Close() }()
 		_, wrapped := body.(*rangeReadCloser)
 		return !wrapped || RangeCanResume(body)
 	case *LocalStorageBackend:
@@ -704,7 +704,7 @@ func (c *LocalCacheBackend) parentCanResume(ctx context.Context, key string) boo
 		if err != nil {
 			return false
 		}
-		defer body.Close()
+		defer func() { _ = body.Close() }()
 		return RangeCanResume(body)
 	default:
 		return false

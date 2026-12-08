@@ -227,7 +227,7 @@ func TestCheckoutRefusesMismatchedPinnedCommit(t *testing.T) {
 }
 
 type checkoutProvenanceFault struct {
-	*state.MemStore
+	sandboxes.WorkspaceCaptureStore
 	failed bool
 }
 
@@ -236,7 +236,7 @@ func (s *checkoutProvenanceFault) PutIdempotent(ctx context.Context, account, ke
 		s.failed = true
 		return context.DeadlineExceeded
 	}
-	return s.MemStore.PutIdempotent(ctx, account, key, status, body)
+	return s.WorkspaceCaptureStore.PutIdempotent(ctx, account, key, status, body)
 }
 
 func TestCheckoutRetryRecoversPublishedDirectory(t *testing.T) {
@@ -246,7 +246,7 @@ func TestCheckoutRetryRecoversPublishedDirectory(t *testing.T) {
 		t.Fatalf("create returned %d", code)
 	}
 	f.store.sessions[0].State = agentstore.SandboxReady
-	f.h.WorkspaceCaptures = &checkoutProvenanceFault{MemStore: state.NewMemStore()}
+	f.h.WorkspaceCaptures = &checkoutProvenanceFault{WorkspaceCaptureStore: state.NewMemStore()}
 	archive := checkoutTarball(t, "octocat-private-0123456/README.md")
 	f.h.OpenCheckout = func(context.Context, state.Account, api.SandboxCheckoutRequest, int64) (sandboxes.CheckoutArchive, *api.Problem) {
 		return checkoutSource(archive), nil

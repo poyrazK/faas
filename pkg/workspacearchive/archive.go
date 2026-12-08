@@ -34,7 +34,7 @@ func createArchive(w io.Writer, source string, maxBytes int64, maxEntries int, s
 	if err != nil {
 		return 0, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	gz := gzip.NewWriter(w)
 	tw := tar.NewWriter(gz)
 	entries := 0
@@ -93,7 +93,7 @@ func writeEntry(root *os.Root, tw *tar.Writer, name string, info fs.FileInfo, st
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	opened, err := f.Stat()
 	if err != nil {
 		return err
@@ -202,7 +202,7 @@ func walkArchive(r io.Reader, maxBytes int64, maxEntries int, allowLinks bool, v
 	if err != nil {
 		return err
 	}
-	defer gz.Close()
+	defer func() { _ = gz.Close() }()
 	tr := tar.NewReader(gz)
 	for entries := 0; ; entries++ {
 		h, err := tr.Next()

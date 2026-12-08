@@ -193,7 +193,7 @@ func (h *Handler) readJobPatchSnapshot(r *http.Request, acct state.Account, job 
 	if err != nil {
 		return nil, empty, api.ErrCapacity("the sandbox source archive is temporarily unavailable")
 	}
-	defer body.Close()
+	defer func() { _ = body.Close() }()
 	var tree sandboxpatch.Tree
 	err = workspacearchive.ReadVerified(body, snap.Bytes, snap.SHA256, func(r io.Reader) error {
 		var readErr error

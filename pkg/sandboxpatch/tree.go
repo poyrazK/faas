@@ -38,7 +38,7 @@ func ReadTree(ctx context.Context, r io.Reader, checkoutRoot string) (Tree, erro
 	if err != nil {
 		return nil, err
 	}
-	defer gz.Close()
+	defer func() { _ = gz.Close() }()
 	limit := &io.LimitedReader{R: gz, N: api.SandboxJobPatchArchiveMaxBytes + api.SandboxJobPatchMaxEntries*4096 + 1}
 	tr := tar.NewReader(limit)
 	seen := make(map[string]bool)

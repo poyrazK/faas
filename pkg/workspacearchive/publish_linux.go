@@ -11,7 +11,7 @@ func renameExclusive(parent *os.Root, stage, destination string) error {
 	if err != nil {
 		return err
 	}
-	defer dir.Close()
+	defer func() { _ = dir.Close() }()
 	fd := int(dir.Fd())
 	return unix.Renameat2(fd, stage, fd, destination, unix.RENAME_NOREPLACE)
 }

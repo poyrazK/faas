@@ -98,7 +98,7 @@ func (m *management) readVerifiedSandboxArtifact(ctx context.Context, receipt ap
 	if err != nil {
 		return err
 	}
-	defer body.Close()
+	defer func() { _ = body.Close() }()
 
 	err = workspacearchive.ReadVerified(body, receipt.Bytes, receipt.SHA256, func(r io.Reader) error {
 		return read(r, maxBytes)

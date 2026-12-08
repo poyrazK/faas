@@ -159,7 +159,7 @@ func cmdSandboxJobRun(args []string) int {
 		if err != nil {
 			return printErr("Could not open the job artifact destination", err)
 		}
-		defer target.parent.Close()
+		defer func() { _ = target.parent.Close() }()
 	}
 	client, err := authedClientWithDeployTimeout(api.SandboxSourceUploadTimeout)
 	if err != nil {
@@ -378,7 +378,7 @@ func cmdSandboxJobWait(args []string) int {
 		if err != nil {
 			return printErr("Could not open the job artifact destination", err)
 		}
-		defer target.parent.Close()
+		defer func() { _ = target.parent.Close() }()
 	}
 	client, err := authedClient()
 	if err != nil {
@@ -493,7 +493,7 @@ func cmdSandboxJobArtifact(args []string) int {
 		if err != nil {
 			return printErr("Could not open the job artifact destination", err)
 		}
-		defer target.parent.Close()
+		defer func() { _ = target.parent.Close() }()
 	}
 	client, err := authedClient()
 	if err != nil {

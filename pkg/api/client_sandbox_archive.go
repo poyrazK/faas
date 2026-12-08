@@ -32,7 +32,7 @@ func (c *Client) ImportSandboxWorkspace(ctx context.Context, id, token, director
 	if err != nil {
 		return out, err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	body, err := readBoundedResponse(res, maxResponseBodyBytes)
 	if err != nil {
 		return out, err
@@ -200,7 +200,7 @@ func (r *sandboxArchiveReader) resume(previous io.ReadCloser) error {
 		if err == nil {
 			return nil
 		}
-		if r.retries == 0 || r.ctx.Err() != nil || !(TransientReadError(err) || errors.Is(err, errArchiveDownloadTransport)) {
+		if r.retries == 0 || r.ctx.Err() != nil || !TransientReadError(err) && !errors.Is(err, errArchiveDownloadTransport) {
 			return err
 		}
 		now := time.Now()
@@ -332,7 +332,7 @@ func (c *Client) openSandboxArchive(ctx context.Context, link SandboxArchiveLink
 		return nil, errors.New("sandbox archive server did not return the requested byte range")
 	}
 	if res.StatusCode != wantStatus {
-		defer res.Body.Close()
+		defer func() { _ = res.Body.Close() }()
 		body, err := readBoundedResponse(res, maxResponseBodyBytes)
 		if err != nil {
 			if offset > 0 && transientReadProblem(res.StatusCode, "http_error") {

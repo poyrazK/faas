@@ -46,8 +46,8 @@ func cmdSandboxSessionImport(args []string) int {
 	if err != nil {
 		return printErr("Could not prepare the directory", err)
 	}
-	defer os.Remove(file.Name())
-	defer file.Close()
+	defer func() { _ = os.Remove(file.Name()) }()
+	defer func() { _ = file.Close() }()
 	session, err := client.GetSandbox(ctx, positional[0])
 	if err == nil {
 		session, err = sandboxReadyForCommands(ctx, client, session)
@@ -74,13 +74,13 @@ func openSandboxImportArchive(ctx context.Context, source string) (*os.File, err
 	}
 	w := &sandboxArchiveWriter{ctx: ctx, w: f, left: sandboxTransferMaxBytes()}
 	if err := workspacearchive.Create(w, source, sandboxTransferMaxBytes(), api.SandboxArchiveEntriesMax); err != nil {
-		f.Close()
-		os.Remove(f.Name())
+		_ = f.Close()
+		_ = os.Remove(f.Name())
 		return nil, err
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		f.Close()
-		os.Remove(f.Name())
+		_ = f.Close()
+		_ = os.Remove(f.Name())
 		return nil, err
 	}
 	return f, nil
@@ -116,7 +116,7 @@ func exportSandboxDirectory(ctx context.Context, client *Client, sb api.Sandbox,
 	if err != nil {
 		return printErr("Could not open the export destination", err)
 	}
-	defer target.parent.Close()
+	defer func() { _ = target.parent.Close() }()
 	return exportSandboxArchive(ctx, client, sb, rel, target)
 }
 
@@ -140,7 +140,7 @@ func openSandboxArchiveDestination(destination string) (*sandboxArchiveDestinati
 	if errors.Is(err, fs.ErrNotExist) {
 		return &sandboxArchiveDestination{parent: parent, name: name, path: destination}, nil
 	}
-	parent.Close()
+	_ = parent.Close()
 	if err == nil {
 		err = fs.ErrExist
 	}
@@ -217,7 +217,7 @@ func extractSandboxArchive(ctx context.Context, client *Client, link api.Sandbox
 	if err != nil {
 		return err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	return readCLISandboxArchive(ctx, client, link, func(r io.Reader) error {
 		return workspacearchive.Extract(r, root, sandboxTransferMaxBytes(), api.SandboxArchiveEntriesMax)
 	})
@@ -231,7 +231,7 @@ func readCLISandboxArchive(ctx context.Context, client *Client, link api.Sandbox
 	if err != nil {
 		return err
 	}
-	defer body.Close()
+	defer func() { _ = body.Close() }()
 	err = workspacearchive.ReadVerified(body, link.Bytes, link.SHA256, read)
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -250,9 +250,9 @@ func printDirectoryTransfer(verb, directory string, bytes int64, entries *int64,
 		return jsonOut(writeJSON(view))
 	}
 	if entries == nil {
-		fmt.Fprintf(osStdout, "%s %s (%d bytes)\n", verb, directory, bytes)
+		_, _ = fmt.Fprintf(osStdout, "%s %s (%d bytes)\n", verb, directory, bytes)
 		return 0
 	}
-	fmt.Fprintf(osStdout, "%s %s (%d entries, %d bytes)\n", verb, directory, *entries, bytes)
+	_, _ = fmt.Fprintf(osStdout, "%s %s (%d entries, %d bytes)\n", verb, directory, *entries, bytes)
 	return 0
 }

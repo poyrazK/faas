@@ -24,8 +24,8 @@ func submitSandboxJobWithLocalSource(ctx context.Context, client *Client, direct
 	if err != nil {
 		return api.SandboxJob{}, sandboxSourcePreparationError{err}
 	}
-	defer os.Remove(file.Name())
-	defer file.Close()
+	defer func() { _ = os.Remove(file.Name()) }()
+	defer func() { _ = file.Close() }()
 
 	hash := sha256.New()
 	size, _, err := writeSandboxJobSource(ctx, io.MultiWriter(file, hash), directory)

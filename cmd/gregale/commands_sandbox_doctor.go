@@ -66,7 +66,7 @@ func printSandboxDoctor(r sandboxdoctor.Report) {
 		fmt.Fprintf(osStdout, "Outcome %s %s\n", r.Session.Outcome.Code, r.Session.Outcome.Message)
 	}
 	if r.Session.Next != "" {
-		fmt.Fprintln(osStdout, r.Session.Next)
+		_, _ = fmt.Fprintln(osStdout, r.Session.Next)
 	}
 	fmt.Fprintf(osStdout, "Egress mode %s\n", r.Egress.Mode)
 	if len(r.Egress.Allow) > 0 {
@@ -79,12 +79,12 @@ func printSandboxDoctor(r sandboxdoctor.Report) {
 		fmt.Fprintf(osStdout, "Refused %s (%s) at %s\n", entry.Domain, entry.Refused, entry.FirstSeen.Format(time.RFC3339))
 	}
 	if r.Egress.Note != "" {
-		fmt.Fprintln(osStdout, r.Egress.Note)
+		_, _ = fmt.Fprintln(osStdout, r.Egress.Note)
 	}
 	if r.Probe != nil {
 		fmt.Fprintln(osStdout, r.Probe.Summary)
 		if r.Probe.Next != "" {
-			fmt.Fprintln(osStdout, r.Probe.Next)
+			_, _ = fmt.Fprintln(osStdout, r.Probe.Next)
 		}
 	}
 }

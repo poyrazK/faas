@@ -173,7 +173,7 @@ func (h *Handler) recoverSandboxSource(ctx context.Context, plan api.Plan, snap 
 	if err != nil {
 		return snap, api.ErrCapacity("could not read the pending sandbox source")
 	}
-	defer body.Close()
+	defer func() { _ = body.Close() }()
 	unpackedBytes, err := readSandboxSourceSize(body, snap.ReservedBytes, digest, sandboxJobSourceLimit(plan))
 	if errors.Is(err, workspacearchive.ErrUnpackedSize) {
 		return snap, sandboxJobSourceTooLarge(plan)
@@ -195,8 +195,8 @@ func (h *Handler) publishSource(ctx context.Context, plan api.Plan, snap agentst
 	if err != nil {
 		return snap, api.ErrCapacity("could not stage the sandbox source")
 	}
-	defer os.Remove(file.Name())
-	defer file.Close()
+	defer func() { _ = os.Remove(file.Name()) }()
+	defer func() { _ = file.Close() }()
 	unpackedBytes, prob := validateSourceArchive(file, body, digest, snap.ReservedBytes, plan)
 	if prob != nil {
 		return snap, prob
@@ -294,7 +294,7 @@ func (h *Handler) checkSandboxJobSnapshot(ctx context.Context, plan api.Plan, sn
 	if err != nil {
 		return api.ErrCapacity("could not read the sandbox source")
 	}
-	defer body.Close()
+	defer func() { _ = body.Close() }()
 	validate := workspacearchive.ValidateSnapshot
 	if snap.SandboxID == uuid.Nil.String() {
 		validate = workspacearchive.Validate

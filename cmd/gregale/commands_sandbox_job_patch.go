@@ -85,7 +85,7 @@ func exportSandboxJobPatch(ctx context.Context, output string, report api.Sandbo
 		if err != nil {
 			return printErr("Could not open the patch destination", err)
 		}
-		defer root.Close()
+		defer func() { _ = root.Close() }()
 		if err := linkPrivateFileAt(root, filepath.Base(output), ".gregale-sandbox-patch-", []byte(patch)); err != nil {
 			return printErr("Could not save the sandbox job patch", err)
 		}

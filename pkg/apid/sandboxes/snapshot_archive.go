@@ -137,7 +137,7 @@ func (h *Handler) streamSnapshot(w http.ResponseWriter, r *http.Request, snap ag
 			api.WriteProblem(w, api.ErrCapacity("the sandbox archive is temporarily unavailable"))
 			return
 		}
-		defer body.Close()
+		defer func() { _ = body.Close() }()
 	}
 	if storage.RangeCanResume(body) {
 		w.Header().Set("Accept-Ranges", "bytes")

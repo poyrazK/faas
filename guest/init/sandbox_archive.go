@@ -204,7 +204,7 @@ func (s *sandboxServer) archiveInstall(req sandboxproto.Request, call *sandboxpr
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	if rel == "." {
 		return nil, sandboxError(sandboxproto.CodeOutsideWorkspace, "the workspace root cannot be replaced")
 	}
@@ -212,7 +212,7 @@ func (s *sandboxServer) archiveInstall(req sandboxproto.Request, call *sandboxpr
 	if err != nil {
 		return nil, fileError(rel, err)
 	}
-	defer parent.Close()
+	defer func() { _ = parent.Close() }()
 	name := path.Base(rel)
 	if _, err := parent.Lstat(name); err == nil {
 		return nil, sandboxError(sandboxproto.CodeExists, "%s already exists", rel)
