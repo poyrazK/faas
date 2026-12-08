@@ -68,7 +68,7 @@ func TestLinkedContextDefaultsAcrossAppScopedReads(t *testing.T) {
 		{"invoke", func() int { return main.CmdInvoke([]string{"--async"}) }, "/v1/apps/demo/invoke/async"},
 		{"slo", func() int { return main.CmdSLO(nil) }, "/v1/apps/demo/slo"},
 		{"ps", func() int { return main.CmdPS(nil) }, "/v1/apps/demo/instances"},
-		{"wake timeline", func() int { return main.CmdWakeTimeline([]string{"wake-1"}) }, "/v1/apps/demo/wakes/wake-1/timeline"},
+		{"wake timeline", func() int { return main.CmdWakeTimeline([]string{"6f1c2d3e-4b5a-4c6d-8e7f-90a1b2c3d4e5"}) }, "/v1/apps/demo/wakes/6f1c2d3e-4b5a-4c6d-8e7f-90a1b2c3d4e5/timeline"},
 		{"cors ls", func() int { return main.CmdCorsLs(nil) }, "/v1/apps/demo/edge-rules"},
 		{"cors show", func() int { return main.CmdCorsShow(nil) }, "/v1/apps/demo/edge-rules"},
 		{"openapi get", func() int { return main.CmdOpenapiGet(nil) }, "/v1/apps/demo/openapi"},
