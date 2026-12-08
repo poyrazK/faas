@@ -343,7 +343,7 @@ func (m *MemStore) createCustomDomainIfUnderQuotaLocked(ctx context.Context, dom
 		return CustomDomain{}, err
 	}
 	m.dropCustomDomainTLSHostsLocked(domain)
-	m.domains[domain] = d
+	m.putCustomDomainLocked(domain, d)
 	return d, nil
 }
 func (m *MemStore) ClaimCustomDomainsForVerification(_ context.Context, limit int) ([]CustomDomain, error) {
@@ -371,7 +371,7 @@ func (m *MemStore) ClaimCustomDomainsForVerification(_ context.Context, limit in
 			}
 			d.VerificationNextCheckAt = now.Add(delay)
 		}
-		m.domains[k] = d
+		m.putCustomDomainLocked(k, d)
 		out = append(out, d)
 	}
 	return out, nil
@@ -385,7 +385,7 @@ func (m *MemStore) RetryCustomDomainVerification(ctx context.Context, domain str
 	}
 	d.VerificationAttempts = 0
 	d.VerificationNextCheckAt = time.Now()
-	m.domains[domain] = d
+	m.putCustomDomainLocked(domain, d)
 	return nil
 }
 
