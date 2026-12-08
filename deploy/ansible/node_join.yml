@@ -1479,6 +1479,7 @@
           [Service]
           Environment=FAAS_SANDBOX_FREEZE_RECLAIM={{ '1' if (vmmd_sandbox_freeze_reclaim | default(false) | bool) else '0' }}
           Environment=FAAS_SANDBOX_CPU_SLICE={{ '1' if (vmmd_sandbox_cpu_slice | default(false) | bool) else '0' }}
+          Environment=FAAS_VMMD_AGENT_RUNS={{ '1' if (vmmd_agent_runs | default(false) | bool) else '0' }}
 
     # The 2026-11-15 trial set the same switches by hand.
     - name: Remove the hand-installed restore speed-ups drop-in
@@ -1558,6 +1559,19 @@
         content: |
           [Service]
           Environment=FAAS_QUIET_PAUSE_LEDGER={{ '1' if (schedd_quiet_pause_ledger | default(false) | bool) else '0' }}
+
+    # ADR-20261205174347 §4 amendment 1: this node's schedd publishes each
+    # VM's charge for the control plane's schedd, which admits sandbox
+    # sessions (group_vars/compute_nodes/vmmd_sandbox_density.yml).
+    - name: Install schedd's sandbox measured charge switch
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/faas-schedd.service.d/zz-faas-sandbox-charge.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Service]
+          Environment=FAAS_SCHEDD_SANDBOX_MEASURED_CHARGE={{ '1' if (schedd_sandbox_measured_charge | default(false) | bool) else '0' }}
 
     - name: Remove the hand-installed quiet pause ledger drop-in
       ansible.builtin.file:

@@ -3731,3 +3731,8 @@ func DataAPIMoveNextFlags(args ...string) (again, state string) {
 	opts, _ := parseDataAPIMove(args)
 	return opts.nextFlags()
 }
+
+// ReleaseFailureOutputForTest exposes testReleaseFailureOutput.
+func ReleaseFailureOutputForTest(ctx context.Context, client testReleaseTaskClient, slug, deploymentID string, secrets []string) string {
+	return testReleaseFailureOutput(ctx, client, slug, deploymentID, secrets)
+}

@@ -32,17 +32,23 @@ desktops are still off.
   (see the `LABEL dev.gregale.base.setuid` comment in
   `images/agent-base.Dockerfile`).
 
-## 1. vmmd on each agent-pool node
+## 1. vmmd and schedd on each compute node
 
-```ini
-# /etc/systemd/system/faas-vmmd.service.d/60-agents.conf
-[Service]
-Environment=FAAS_VMMD_AGENT_RUNS=1
-```
+`node_join` renders both on every compute node from
+`group_vars/compute_nodes/vmmd_sandbox_density.yml`; a rollout's drained
+restart applies them:
 
-Restart vmmd the way a release does, never with a plain
-`systemctl restart`: on hosts without adoption, that quarantines the node's
-running VMs.
+- `vmmd_agent_runs: true` sets `FAAS_VMMD_AGENT_RUNS=1` in vmmd's
+  `zz-faas-sandbox-density.conf`;
+- `schedd_sandbox_measured_charge: true` sets
+  `FAAS_SCHEDD_SANDBOX_MEASURED_CHARGE=1` in schedd's
+  `zz-faas-sandbox-charge.conf`, so the node publishes each VM's charge for
+  the control plane's schedd (ADR-20261205174347 amendment 1).
+
+Never restart vmmd with a plain `systemctl restart`: on hosts without
+adoption, that quarantines the node's running VMs. A hand
+`60-agents.conf` from before these vars can be deleted once the node runs a
+release that renders them.
 
 ## 2. schedd on the control plane
 
@@ -52,9 +58,15 @@ No Ansible template renders these yet. Write the drop-in by hand:
 # /etc/systemd/system/faas-schedd.service.d/60-agents.conf
 [Service]
 Environment=FAAS_SCHEDD_AGENT_RUNS=1
-Environment=FAAS_SCHEDD_AGENT_RUN_NODES=<agent-pool node name, e.g. bhs-3.faas>
+Environment=FAAS_SCHEDD_AGENT_RUN_NODES=<compute node names, e.g. bhs-2.faas,bhs-3.faas>
 Environment=FAAS_SCHEDD_SANDBOXES=1
+Environment=FAAS_SCHEDD_SANDBOX_MEASURED_CHARGE=1
 ```
+
+List a node only once it runs a release with `vmmd_agent_runs` on: an
+older vmmd refuses the session. Turn measured charge on only once every
+listed node publishes its charges (step 1); until then sessions are
+charged `ram_mb` + 8 MB once their start grace ends.
 
 ```bash
 systemctl daemon-reload && systemctl restart faas-schedd

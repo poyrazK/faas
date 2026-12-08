@@ -275,8 +275,10 @@ func TestIssues(t *testing.T) {
 	s.check("frequency_and_compound_alerts", func(t *testing.T) {
 		skipHidden(t, hidden, "issue-alert-policies")
 		const alertType = "E2EJourneyAlertError"
+		// An app takes one webhook per target URL and webhook_subscribed
+		// already holds /cron; the query string makes this one distinct.
 		hook := object(t, tg.ok(t, time.Minute, "webhook", "create", "--app", slug,
-			"--target-url", tg.appURL(slug)+"/cron", "--retry-policy", "none",
+			"--target-url", tg.appURL(slug)+"/cron?hook=alerts", "--retry-policy", "none",
 			"--event", "issue.frequency_threshold_reached", "--event", "issue.compound_threshold_reached").stdout)
 		hookID := str(hook, "id")
 		if hookID == "" {
@@ -435,9 +437,11 @@ func issueEventOf(t *testing.T, exceptionType, route string, line int) map[strin
 }
 
 // issueHasRoute reports whether an issue detail's route breakdown lists route.
+// HTTP issues record the gateway's "METHOD /path" route; SDK events carry
+// the route as reported.
 func issueHasRoute(detail map[string]any, route string) bool {
 	for _, r := range issueObjects(field(detail, "routes")) {
-		if str(r, "route") == route {
+		if got := str(r, "route"); got == route || strings.HasSuffix(got, " "+route) {
 			return true
 		}
 	}
