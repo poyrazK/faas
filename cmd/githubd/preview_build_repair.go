@@ -21,7 +21,7 @@ func previewBuildRepairSummary(ctx context.Context, store *state.PgStore, dep st
 	}
 	var profile frameworkprofile.Profile
 	if json.Unmarshal(dep.InferredProfile, &profile) != nil || profile.Version == "" {
-		return "", nil
+		return "", nil //nolint:nilerr // A missing or malformed optional profile suppresses the repair suggestion.
 	}
 	switch strings.ToLower(strings.TrimSpace(profile.Framework)) {
 	case "node", "express", "hono", "fastify", "nestjs":
@@ -46,7 +46,7 @@ func previewBuildRepairSummary(ctx context.Context, store *state.PgStore, dep st
 		BuildPlan: &api.BuildPlan{Class: string(app.Type), Framework: "node", Version: profile.FrameworkVer},
 	})
 	if err != nil || plan.RecordedBuild == nil {
-		return "", nil
+		return "", nil //nolint:nilerr // Publish the build check without a suggestion if there is no reproducible plan.
 	}
 	link := api.PreviewDeploymentReviewURL(githubd.PlatformDomain(), app.Slug, dep.ID)
 	return fmt.Sprintf("\n\nPR #%d · `%s` · Build step `%s` exited %d. [Start repair](%s).",

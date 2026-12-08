@@ -33,7 +33,7 @@ func TestCommitReceiptUsageReplayPreservesReconciliation(t *testing.T) {
 }
 
 func TestComparisonCheckMigrationReplayPreservesDelivery(t *testing.T) {
-	const version int64 = 20261207202952270
+	const version int64 = 20261208090336280
 	ctx := t.Context()
 	pool := newMigrationReplayPool(t, []int64{version})
 	if err := db.MigrateUp(ctx, pool); err != nil {

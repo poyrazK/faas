@@ -1,6 +1,7 @@
 package apidserver
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -480,6 +481,13 @@ func TestDashboardReusedPreviewHeadSurvivesNavigationAndRechecks(t *testing.T) {
 	csrf := findDashboardCookie(page.Result().Cookies(), dashboardPreviewResponseCookie)
 	if csrf == nil || csrf.Path != postPath || !strings.Contains(page.Body.String(), `action="`+action+`#preview-response"`) || calls.Load() != 0 {
 		t.Fatal("the dashboard did not pin the PR head through its response check form")
+	}
+
+	browserPath := link.Path + "/preview-browser"
+	browserCookie := findDashboardCookie(page.Result().Cookies(), dashboardPreviewBrowserCookie)
+	if browserCookie == nil || browserCookie.Path != browserPath ||
+		!strings.Contains(page.Body.String(), `action="`+browserPath+"?"+link.RawQuery+`#preview-response"`) {
+		t.Fatal("the browser link form did not preserve the selected head")
 	}
 
 	current := request(http.MethodPost, action, csrf)

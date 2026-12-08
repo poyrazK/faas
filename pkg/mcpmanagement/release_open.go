@@ -186,7 +186,7 @@ func (m *management) previewOpenActions(ctx context.Context, p *api.ReleasePrevi
 	var inspect *savedPlanReference
 	var route string
 	grant := m.previewRequestGrant()
-	if p.Status == "live" && (m.opts.AllowWrites || grant) && m.defaultAccess(!grant) == nil &&
+	if p.Status == "live" && p.Readiness != api.PreviewReadinessSuperseded && (m.opts.AllowWrites || grant) && m.defaultAccess(!grant) == nil &&
 		m.toolListedForContext(ctx, previewInspectionTool) {
 		if p.PRHeadSHA != "" {
 			if source, err := url.Parse(link); err == nil {

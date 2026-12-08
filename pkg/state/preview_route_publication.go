@@ -73,7 +73,7 @@ func (d Deployment) PreviewRoutePublication(lookup api.PreviewRouteComparisonLoo
 
 func (s *PgStore) RecordPRPreviewRoutePublication(ctx context.Context, accountID string, set PRPreviewSet, comparison api.PreviewRouteComparison) error {
 	before, after := comparison.Before, comparison.After
-	if !comparison.Recovered || before.PreviewRequestLookup.Validate() != nil || after.PreviewRequestLookup.Validate() != nil ||
+	if !comparison.Recovered || before.Validate() != nil || after.Validate() != nil ||
 		before.App != after.App || before.WorkloadApp != after.WorkloadApp || before.DeploymentID == after.DeploymentID ||
 		before.RequestID == after.RequestID || before.HTTPStatus < 400 || before.HTTPStatus > 599 ||
 		after.HTTPStatus < 200 || after.HTTPStatus >= 300 || !api.ValidSourceConfigurationCommit(before.CommitSHA) || after.CommitSHA != set.CommitSHA {

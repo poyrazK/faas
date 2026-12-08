@@ -139,8 +139,34 @@ postgres_changes:
 		t.Fatalf("review: (%d) %+v %s", code, reviewed, osStderr)
 	}
 	runID = reviewed.ID
-	if code, _ := invoke("--resume", reviewed.ID, "--yes", "--check-path", path); code != 1 || !accepted || checks != 0 {
+	stderrFile, err := os.CreateTemp(t.TempDir(), "first-deploy-stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stderrFile.Close() }()
+	code = func() int {
+		previousStderr := os.Stderr
+		os.Stderr = stderrFile
+		defer func() { os.Stderr = previousStderr }()
+		code, _ := invoke("--resume", reviewed.ID, "--yes", "--check-path", path)
+		return code
+	}()
+	if code != 1 || !accepted || checks != 0 {
 		t.Fatalf("settings failure after acceptance: (%d) %s", code, osStderr)
+	}
+	var interrupted struct {
+		Recovery deployRecovery `json:"recovery"`
+	}
+	if _, err := stderrFile.Seek(0, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.NewDecoder(stderrFile).Decode(&interrupted); err != nil {
+		t.Fatalf("first deploy recovery: %v", err)
+	}
+	wantResume := "gregale --non-interactive --json start --resume " + reviewed.ID + " --yes --check-path " + recoveryArgument(path)
+	if interrupted.Recovery.NextCommand != wantResume || interrupted.Recovery.ResumeCommand != wantResume ||
+		interrupted.Recovery.DeploymentID != deploymentID {
+		t.Fatalf("incorrect first deploy recovery: %+v", interrupted.Recovery)
 	}
 	client, err := authedClient()
 	if err != nil {

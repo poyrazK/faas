@@ -210,13 +210,13 @@ func (s *server) releasePreviewReadiness(ctx context.Context, dep state.Deployme
 }
 
 func (s *server) previewReadinessForEnvironment(ctx context.Context, dep state.Deployment, environment state.PRPreviewEnvironment, head string) (api.PreviewReleaseReadiness, error) {
-	if !api.DeploymentReadinessComplete(dep.StageState) {
-		return api.PreviewReadinessPending, nil
-	}
 	set := environment.Set
 	if set.CommitSHA != head {
 		// A newer PR head can reuse this deployment but has its own readiness.
 		return api.PreviewReadinessSuperseded, nil
+	}
+	if !api.DeploymentReadinessComplete(dep.StageState) {
+		return api.PreviewReadinessPending, nil
 	}
 	requiredBrowser := set.BrowserSpec != "" && !set.BrowserAdvisory
 	if set.BranchFallback != "" || len(environment.Members) < 2 && !requiredBrowser {

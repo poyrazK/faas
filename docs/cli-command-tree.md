@@ -312,10 +312,10 @@ touch them. The tables below map each earlier name.
 | `gregale deployment resolve` | `gregale release resolve` |
 | `gregale deployment runtime` | `gregale release runtime` |
 | `gregale deployment status` | `gregale release status` |
-| `gregale deployment submit-fix` | `gregale release submit-fix` |
+| `gregale deployment submit-fix` | `gregale release fix submit` |
 | `gregale deployment summary` | `gregale release summary` |
 | `gregale deployment timeline` | `gregale release timeline` |
-| `gregale deployment verify-fix` | `gregale release verify-fix` |
+| `gregale deployment verify-fix` | `gregale release fix verify` |
 | `gregale deployment verify` | `gregale release verify` |
 | `gregale deployment wait` | `gregale release wait` |
 | `gregale deployments alias` | `gregale release alias` |
@@ -623,6 +623,13 @@ touch them. The tables below map each earlier name.
 | `gregale postgres restore-drill-run` | `gregale postgres drill run` |
 | `gregale postgres restore-drill-status` | `gregale postgres drill status` |
 | `gregale postgres suspend-timeout` | `gregale postgres suspend-timeout set` |
+| `gregale preview check-build` | `gregale preview build check` |
+| `gregale preview compare-route` | `gregale preview route compare` |
+| `gregale preview require-browser-check` | `gregale preview browser require` |
+| `gregale preview retry-browser-check` | `gregale preview browser retry` |
+| `gregale preview submit-fix` | `gregale preview fix submit` |
+| `gregale preview track-fix` | `gregale preview fix track` |
+| `gregale preview verify-fix` | `gregale preview fix verify` |
 | `gregale previews join` | `gregale feature join` |
 | `gregale previews leave` | `gregale feature leave` |
 | `gregale projects environments abort` | `gregale environment cancel` |
@@ -672,6 +679,8 @@ touch them. The tables below map each earlier name.
 | `gregale runs workflow rerun` | `gregale sandbox workflow retry` |
 | `gregale sandbox-browser captcha-channels` | `gregale sandbox browser captcha` |
 | `gregale sandbox-browser live` | `gregale sandbox browser watch` |
+| `gregale sandbox-browser load-state` | `gregale sandbox browser state import` |
+| `gregale sandbox-browser save-state` | `gregale sandbox browser state export` |
 | `gregale sandbox-templates build` | `gregale sandbox template publish` |
 | `gregale secrets audit` | `gregale env audit` |
 | `gregale secrets check` | `gregale env check` |

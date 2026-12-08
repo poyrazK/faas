@@ -107,8 +107,9 @@ func (s *server) dashboardPreviewReviewLink(w http.ResponseWriter, r *http.Reque
 		view.SharePath = path
 		if token, err := middleware.IssueForAuthenticatedNamed(s.sessions, action, actor.ID, dashboardPreviewReviewCookie); err == nil {
 			view.ShareCSRF = token
-			view.ShareAction = "/dashboard/apps/" + app.Slug + "/deployments/" + dep.ID + "/preview-review-link"
-			http.SetCookie(w, &http.Cookie{Name: dashboardPreviewReviewCookie, Value: token, Path: view.ShareAction,
+			actionPath := "/dashboard/apps/" + app.Slug + "/deployments/" + dep.ID + "/preview-review-link"
+			view.ShareAction = dashboardPreviewHeadAction(actionPath, view.SelectedPRHead)
+			http.SetCookie(w, &http.Cookie{Name: dashboardPreviewReviewCookie, Value: token, Path: actionPath,
 				HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode, MaxAge: int(middleware.DefaultCSRFTTL.Seconds())})
 		}
 	}

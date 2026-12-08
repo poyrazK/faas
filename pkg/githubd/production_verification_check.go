@@ -75,7 +75,7 @@ func (c *ChecksAPI) recoverProductionCheckID(ctx context.Context, token, repo st
 	if err != nil {
 		return 0, fmt.Errorf("githubd: recover production check-run: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return 0, fmt.Errorf("githubd: recover production check-run: status=%d", resp.StatusCode)
 	}

@@ -3588,6 +3588,7 @@ var cliCommands = []cliCommand{
 			{Name: "timeout", Group: "Confirmation and waiting", Short: "readiness wait limit; seconds or duration, e.g. 10m (default: 1200s; maximum: 24h)", Value: "DURATION"},
 			{Name: "idempotency-key", Group: "Confirmation and waiting", Short: "stable logical retry key for this deployment", Value: "KEY"},
 			{Name: "resume-upload-id", Group: "Confirmation and waiting", Short: "require this existing resumable upload on retry", Value: "ID"},
+			{Name: "first-deploy-target", Group: "Confirmation and waiting", Short: "bind a hosted first deploy to a new or previously reviewed app identity", Value: "ID|new"},
 			{Name: "secrets-file", Group: "Access and secrets", Short: "seal KEY=VALUE pairs before the first deployment", Value: "PATH"},
 			{Name: "secret-scan", Group: "Access and secrets", Short: "scan .env files before packing (default: on)", Value: "on|off", ClosedSet: []string{"on", "off"}},
 			{Name: "diff", Group: "Preview and checks", Short: "alias of --dry-run"},
@@ -5657,6 +5658,7 @@ var cliCommands = []cliCommand{
 				{Name: "capture-bodies", Short: "the browser also keeps response and request bodies in its network capture", Bool: true},
 				{Name: "dialogs", Short: "how the browser answers pages' JavaScript dialogs (default: OK alerts, cancel questions)", Value: "POLICY",
 					ClosedSet: []string{"accept", "dismiss", "leave"}},
+				{Name: "storage-state", Short: "load these logins (a Playwright storageState file) into the browser once it runs", Value: "FILE"},
 			}, Examples: []string{"gregale sandbox session create --count 20 --label eval=run-7",
 				"gregale sandbox session create --network web --browser --locale de-DE --timezone Europe/Berlin --geolocation 52.52,13.405",
 				"gregale sandbox session create --network web --browser --device iphone-15",
@@ -5761,6 +5763,14 @@ var cliCommands = []cliCommand{
 				Notes:    []string{"A session answers dialogs itself unless it was created with --dialogs leave or a person holds control in its live view."},
 				Flags:    []cliFlag{{Name: "text", Short: "with accept: the answer to a prompt", Value: "TEXT"}},
 				Examples: []string{"gregale sandbox browser respond 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 accept --text 'Ada Lovelace'"}},
+			// ADR-20261206194509: logins in and out as Playwright storageState.
+			{Name: "load-state", Short: "Load logins from a Playwright storageState file into a browser session", Positionals: []string{"<sandbox-id>", "<file|->"},
+				Notes:    []string{"Cookies and localStorage are applied on top of the session's own, over a saved profile's too. The file passes through the session's workspace and is deleted once read; Gregale keeps no copy."},
+				Examples: []string{"gregale sandbox browser state import 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 storage-state.json"}},
+			{Name: "save-state", Short: "Save a browser session's logins as a Playwright storageState file", Positionals: []string{"<sandbox-id>"},
+				Notes:    []string{"The file holds the session's cookies and localStorage: keep it like a password."},
+				Flags:    []cliFlag{{Name: "output", Short: "write it to this file (mode 0600) instead of stdout", Value: "FILE"}},
+				Examples: []string{"gregale sandbox browser state export 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --output storage-state.json"}},
 			// ADR-20261205144118 §2: device presets for --device.
 			{Name: "devices", Short: "The device presets a browser session can render as", Subcommands: []cliSub{
 				{Name: subList, Short: "List the device presets: size, scale and whether each is mobile",

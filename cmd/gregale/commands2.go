@@ -2255,6 +2255,7 @@ type deployExecution struct {
 	onReceipt        func(*DeployReceipt) int
 	attemptID        string
 	onSessionSaved   func(string) error
+	resumeCommand    string
 	onSubmission     func(deploySubmission) error
 	onUploadSession  func(deployUploadIdentity) error
 	onSourceSync     func(time.Duration, error)
@@ -4944,6 +4945,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	}
 	defer func() { _ = sessionLock.Close() }()
 	savedSession.addWarning(localSourceWarning)
+	savedSession.resumeOverride = execution.resumeCommand
 	if execution.attemptID != "" {
 		savedSession.record.AttemptID = execution.attemptID
 	} else if *firstDeployTarget != "" {

@@ -128,7 +128,7 @@ func readSandboxArtifact(ctx context.Context, client *http.Client, endpoint, tok
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	return io.ReadAll(io.LimitReader(resp.Body, limit+1))
 }
 
@@ -163,7 +163,7 @@ func readSandboxJSON(ctx context.Context, client *http.Client, method, endpoint,
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	return json.NewDecoder(io.LimitReader(resp.Body, 24<<10)).Decode(out)
 }
 
@@ -179,7 +179,7 @@ func call(ctx context.Context, client *http.Client, method, endpoint, token, con
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		return nil, errors.New("repair sandbox request failed")
 	}
 	return resp, nil

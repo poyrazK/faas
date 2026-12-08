@@ -104,7 +104,7 @@ func loadPreviewFixPublication(ctx context.Context, store *state.PgStore, set st
 	}
 	comparison, err := state.ComparePRPreviewWorkloadFix(member.Slug, set, before, after)
 	if err != nil {
-		return nil, nil
+		return nil, nil //nolint:nilerr // Incomparable releases do not produce a GitHub verdict.
 	}
 	link := apihostingreceipt.PreviewFixReviewURL(githubd.PlatformDomain(), member.Slug, before.ID, after.ID)
 	var verdict string

@@ -30,6 +30,15 @@ func dialogFrame(a agentstore.SandboxAction) *scheddpb.SandboxRunDialogAnswer {
 	return &scheddpb.SandboxRunDialogAnswer{Accept: a.Args.Dialog.Accept, Text: a.Args.Dialog.Text}
 }
 
+// storageStateFrame is a storage state action's workspace file for schedd
+// (ADR-20261206194509 §2), nil for other kinds.
+func storageStateFrame(a agentstore.SandboxAction) *scheddpb.SandboxRunStorageState {
+	if a.Args.StorageState == nil {
+		return nil
+	}
+	return &scheddpb.SandboxRunStorageState{Path: a.Args.StorageState.Path, Remove: a.Args.StorageState.Remove}
+}
+
 // sandboxDialogs is a browser session's dialog policy on its start frame
 // (ADR-20261206152828 §2), "" (auto) for any other session.
 func sandboxDialogs(claim agentstore.SandboxClaim) string {

@@ -3123,7 +3123,7 @@ Run its `start_repair_command` locally and rerun with `--check-fix` after
 editing. The CLI retrieves the original synthetic fixture for both checks.
 
 After the local check passes, review the tested commit with
-`gregale release submit-fix --from-comparison COMPARISON_ID --path PATH` and
+`gregale release fix submit --from-comparison COMPARISON_ID --path PATH` and
 run the emitted apply command. The handoff's `draft` action calls
 `gregale_get_production_comparison_draft` with the app and comparison ID.
 Use it after an interrupted CLI response or when the private PR preview

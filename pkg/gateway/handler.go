@@ -9884,7 +9884,7 @@ type statusRecorder struct {
 	servingProbe               bool
 	previewBrowserTraffic      bool
 	previewBrowserDeploymentID string
-	previewBrowserFailure      func(int)
+	previewBrowserFailure      func(context.Context, int)
 	// sharedCachePrivate is set when an access control decided the request
 	// (keepFromSharedCaches): no shared cache may store the answer.
 	sharedCachePrivate bool
@@ -10049,7 +10049,7 @@ func (s *statusRecorder) prepareResponseHeaders(code int) {
 			if browserEvidence {
 				s.Header().Set(api.DeploymentIDHeader, s.previewBrowserDeploymentID)
 				if s.previewBrowserFailure != nil && code >= http.StatusInternalServerError && code <= 599 {
-					s.previewBrowserFailure(code)
+					s.previewBrowserFailure(s.request.Context(), code)
 				}
 			}
 		}

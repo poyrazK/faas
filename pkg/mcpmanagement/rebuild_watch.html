@@ -267,7 +267,7 @@
       inspectURL.search = "?preview_head=" + head;
       inspectURL.hash = "preview-response";
     }
-    const canTest = p.status === "live" && capabilities.serverTools && action?.tool === "gregale_inspect_preview" &&
+    const canTest = p.status === "live" && p.readiness !== "superseded" && capabilities.serverTools && action?.tool === "gregale_inspect_preview" &&
       action.arguments?.url === inspectURL.href;
     routeTarget = canTest ? inspectURL.href : null;
     node("preview-route").hidden = !canTest;

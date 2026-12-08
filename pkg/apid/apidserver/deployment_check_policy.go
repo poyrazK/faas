@@ -59,7 +59,8 @@ func (s *server) deploymentCheckPolicy(w http.ResponseWriter, r *http.Request, a
 		api.WriteProblem(w, api.ErrCapacity("could not update deployment check settings"))
 	default:
 		if s.audit != nil && policy.Revision != *req.ExpectedRevision {
-			s.audit.Emit(r.Context(), "release.deployment_check_policy_changed", &acct.ID, map[string]any{"app_id": app.ID, "revision": policy.Revision, "check_count": len(policy.RequiredChecks)})
+			actor := actorAccount(r, acct)
+			s.audit.Emit(r.Context(), "release.deployment_check_policy_changed", &actor.ID, map[string]any{"app_id": app.ID, "revision": policy.Revision, "check_count": len(policy.RequiredChecks)})
 		}
 		writeJSON(w, http.StatusOK, policy)
 	}

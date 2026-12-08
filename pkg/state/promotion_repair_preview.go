@@ -95,7 +95,7 @@ func (s *PgStore) CompletePromotionRepairPreview(ctx context.Context, claim Prom
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(context.WithoutCancel(ctx))
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	tag, err := tx.Exec(ctx, `
 		update deployment_promotion_receipts set repair_preview_verified_deployment_id=$3::uuid, repair_preview_verify_after=now()
 		 where app_id=$1::uuid and attempt_id=$2 and repair_preview_verify_after=$4

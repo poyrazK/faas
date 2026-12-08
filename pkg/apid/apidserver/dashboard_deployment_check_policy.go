@@ -63,7 +63,12 @@ func (s *server) dashboardSaveDeploymentChecks(w http.ResponseWriter, r *http.Re
 			checks = append(checks, check)
 		}
 	}
-	slug := url.PathEscape(r.PathValue("slug"))
+	app, err := s.store.AppBySlug(r.Context(), r.PathValue("slug"))
+	if err != nil || !dashboardAppOwner(r, &acct, app) {
+		http.NotFound(w, r)
+		return
+	}
+	slug := url.PathEscape(app.Slug)
 	req := api.SetDeploymentCheckPolicyRequest{ExpectedRevision: &revision, RequiredChecks: checks}
 	handler := s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.deploymentCheckPolicy))
 	response := s.forwardDashboardEdgeRuleJSON(r, acct, http.MethodPut, "/v1/apps/"+slug+"/deployment-check-policy", "", req, dashboardJSONHandler(handler))

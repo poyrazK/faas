@@ -78,6 +78,10 @@ toolResult({...verified, source_url: url + "?preview_head=" + built + "#preview-
 assert.match(node("message").textContent, /Could not confirm the exact preview/);
 assert.equal(node("release").href, verified.source_url);
 const inspect = {tool: "gregale_inspect_preview", arguments: {url: verified.source_url}};
+toolResult({...verified, inspect_preview: inspect, preview: {...verified.preview, readiness: "superseded"}});
+assert.equal(node("phase").textContent, "Superseded");
+assert.equal(node("preview-route").hidden, true);
+assert.equal(node("release").href, headURL);
 toolResult({...verified, inspect_preview: inspect, verify_route_tool: "gregale_verify_preview_route"});
 node("preview-route-path").value = "/items/5";
 node("preview-route-method").value = "GET";

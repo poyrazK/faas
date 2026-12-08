@@ -148,7 +148,7 @@ Sign in with the GitHub CLI for the PR lookup and configure Git HTTPS
 credentials that can push to the repository.
 
 ```sh
-gregale preview submit-fix "$FAILED_RELEASE_URL" --path ../preview-repair --json
+gregale preview fix submit "$FAILED_RELEASE_URL" --path ../preview-repair --json
 ```
 
 Review the repository, PR branch, live head, and the exact commit to push.
@@ -167,7 +167,7 @@ selected releases and the newer check keeps its own result.
 If you already pushed the fix yourself, use `track_fix_command` to track it.
 Save the returned `tracking_url`. It opens the pending status and then the
 comparison for the first preview deployment of that fix commit. Reopening the
-same link with `gregale preview track-fix "$TRACKING_URL" --json` keeps the
+same link with `gregale preview fix track "$TRACKING_URL" --json` keeps the
 selected deployment through later rebuilds and PR pushes.
 
 For Node app previews with a recorded npm process failure, the same checkout
@@ -175,7 +175,7 @@ command replays `npm ci` and `npm run build` in a temporary source copy.
 The workload must have a package lock and a build script. The command uses
 the local Node toolchain and reports the recorded step, both exit codes, and
 local build output in `build_reproduction`. Use the returned check command
-to retry, or run `gregale preview check-build "$FAILED_RELEASE_URL" --path
+to retry, or run `gregale preview build check "$FAILED_RELEASE_URL" --path
 ../preview-repair --fix` after editing. The local replay uses a separate npm
 cache and does not pass the shell's environment values into the build.
 After pushing, `track-fix` or `verify-fix` can reopen the two deployment IDs and report

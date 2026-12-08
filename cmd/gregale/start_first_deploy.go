@@ -130,7 +130,7 @@ func cmdFirstDeploy(args []string, name, id string, apply bool, checkPath string
 		if !apply {
 			return jsonOut(writeJSON(run.result("review_required")))
 		}
-		if code := run.submit(ctx, statePath, client, account); code != 0 {
+		if code := run.submit(ctx, statePath, client, account, checkPath); code != 0 {
 			return code
 		}
 	}
@@ -198,7 +198,7 @@ func firstDeploySourceDigest(snapshot *startSourceSnapshot) string {
 	return hex.EncodeToString(digest.Sum(nil))
 }
 
-func (r *firstDeployRun) submit(ctx context.Context, statePath string, client *Client, account api.AccountResponse) int {
+func (r *firstDeployRun) submit(ctx context.Context, statePath string, client *Client, account api.AccountResponse, checkPath string) int {
 	runner := startRunner{ctx: ctx, client: client, account: account, session: startSession{SourcePath: r.Source}}
 	snapshot, err := runner.snapshotSource(ctx)
 	if err != nil {
@@ -214,6 +214,7 @@ func (r *firstDeployRun) submit(ctx context.Context, statePath string, client *C
 	key := "first-deploy-" + r.ID
 	execution := deployExecution{
 		attemptID:              r.ID,
+		resumeCommand:          firstDeployResumeCommand(r.ID, checkPath, true),
 		sourcePreflightChecked: true,
 		onSessionSaved: func(id string) error {
 			r.DeploySessionID = id
@@ -335,15 +336,23 @@ func (r firstDeployRun) matchesSession(record deploySessionRecord, deploymentID 
 		record.Outcome != deploySubmissionRejected && (record.DeploymentID == "" || sameUUID(record.DeploymentID, deploymentID))
 }
 
+func firstDeployResumeCommand(id, checkPath string, apply bool) string {
+	command := recoveryCLI() + " --non-interactive --json start --resume " + id
+	if apply {
+		command += " --yes"
+	}
+	if checkPath != "" {
+		command += " --check-path " + recoveryArgument(checkPath)
+	}
+	return command
+}
+
 func (r firstDeployRun) result(status string) firstDeployResult {
 	out := firstDeployResult{firstDeployRun: r, Environment: api.DefaultEnvScope, Status: status,
 		TrafficEffect: "Create this app and serve its first release."}
 	switch status {
 	case "review_required", "pending", "response_failed", "configuration_pending":
-		out.NextCommand = recoveryCLI() + " --non-interactive --json start --resume " + r.ID
-		if status == "review_required" {
-			out.NextCommand += " --yes"
-		}
+		out.NextCommand = firstDeployResumeCommand(r.ID, "", status == "review_required")
 	case "deployment_failed":
 		out.NextCommand = recoveryCLI() + " release get " + recoveryArgument(r.DeploymentID) + " --app " + recoveryArgument(r.App)
 	}

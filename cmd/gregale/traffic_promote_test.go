@@ -82,7 +82,7 @@ func TestCmdTrafficPromoteVerifiesAndResumesWithoutReplayingPatch(t *testing.T) 
 	defer restore()
 	code := main.CmdTraffic([]string{"promote", "--app", "my-app", "--deployment", candidate, "--if-serving", predecessor, "--verify-production"})
 	if code != 1 || accepted.Load() == nil || !strings.Contains(stdout.String(), "HTTP 503 from "+candidate) ||
-		!strings.Contains(stdout.String(), "--to "+predecessor+" --expected-current "+candidate) {
+		!strings.Contains(stdout.String(), "release rollback --app my-app --from-promotion "+accepted.Load().AttemptID) {
 		t.Fatalf("promoted but failed check: exit=%d output=%s", code, stdout.String())
 	}
 	code = main.CmdTraffic([]string{"verify", "--app", "my-app", "--attempt", accepted.Load().AttemptID, "--predecessor"})

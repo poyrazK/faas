@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -63,7 +64,12 @@ func checkComparisonCanaryAdvance(ctx context.Context, tx pgx.Tx, d Deployment) 
 	var stage struct {
 		AttemptID string `json:"comparison_canary_attempt"`
 	}
-	if err := json.Unmarshal(d.StageState, &stage); err != nil || stage.AttemptID == "" {
+	if len(d.StageState) != 0 {
+		if err := json.Unmarshal(d.StageState, &stage); err != nil {
+			return fmt.Errorf("read comparison canary stage: %w", err)
+		}
+	}
+	if stage.AttemptID == "" {
 		return nil
 	}
 	receipt, err := readPromotionReceipt(ctx, tx, d.AppID, stage.AttemptID)

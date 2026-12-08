@@ -50,7 +50,7 @@ func decodeRepairComment(body []byte) (githubrepair.Comment, error) {
 	if event.Installation.ID <= 0 || event.Repository.ID <= 0 || event.Issue.Number <= 0 || event.Issue.Number > 2147483647 ||
 		event.Comment.ID <= 0 || event.Sender.ID <= 0 || !api.ValidAgentRepository(event.Repository.FullName) ||
 		login == "" || len(login) > 39 || strings.ContainsFunc(login, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-')
+		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-'
 	}) {
 		return out, errors.New("invalid GitHub repair comment identity")
 	}

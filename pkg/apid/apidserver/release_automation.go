@@ -85,7 +85,8 @@ func (s *server) releaseAutomationPolicy(w http.ResponseWriter, r *http.Request,
 		api.WriteProblem(w, api.ErrCapacity("could not update release automation"))
 	default:
 		if s.audit != nil && policy.Generation != *body.ExpectedGeneration {
-			s.audit.Emit(r.Context(), "release.automation_policy_changed", &acct.ID, map[string]any{"app_id": app.ID, "mode": policy.Mode, "generation": policy.Generation})
+			actor := actorAccount(r, acct)
+			s.audit.Emit(r.Context(), "release.automation_policy_changed", &actor.ID, map[string]any{"app_id": app.ID, "mode": policy.Mode, "generation": policy.Generation})
 		}
 		writeJSON(w, http.StatusOK, policy)
 	}

@@ -207,7 +207,7 @@ For a multi-workload PR preview, use the failed workload's **Start repair**
 link from the GitHub check or `preview_repair_workloads` in
 `gregale_get_preview`. The build repair commands target that workload's
 recorded source root and exact failed deployment. Review
-`gregale preview submit-fix --publish-comparison` with that link to track the
+`gregale preview fix submit --publish-comparison` with that link to track the
 same workload's fix and publish its verdict after the build verifies. The PR
 check still reports the readiness of the whole workload set.
 
@@ -307,7 +307,7 @@ Once the check passes on the current head and its exact selected releases,
 copy the displayed command to make the check required for the entire project.
 
 ```sh
-gregale preview require-browser-check pr-42-web --browser-check "$PASSING_CHECK_ID"
+gregale preview browser require pr-42-web --browser-check "$PASSING_CHECK_ID"
 ```
 
 Gregale rechecks the proof before changing the policy. If the head, selected
@@ -342,10 +342,10 @@ Use `--require-preview-browser-check=` on setup to clear the requirement.
 
 ### Rerun a failed browser job
 
-Run `gregale preview retry-browser-check pr-42-web` to review the current
+Run `gregale preview browser retry pr-42-web` to review the current
 failed or cancelled browser job. The review lists its GitHub attempt, PR head,
 and selected releases. Apply the review with
-`gregale preview retry-browser-check pr-42-web --retry "$PLAN_ID" --apply`.
+`gregale preview browser retry pr-42-web --retry "$PLAN_ID" --apply`.
 Hosted MCP offers the same flow through `gregale_plan_preview_browser_retry`
 and `gregale_apply_preview_browser_retry` in the release catalog.
 
@@ -355,7 +355,7 @@ current GitHub PR head before sending the rerun. Reviews expire after 15
 minutes.
 
 If the request is interrupted, reopen its receipt with
-`gregale preview retry-browser-check pr-42-web --retry "$PLAN_ID"` or
+`gregale preview browser retry pr-42-web --retry "$PLAN_ID"` or
 `gregale_get_preview_browser_retry`. The receipt shows when the next GitHub
 attempt is visible. An unknown outcome keeps the original receipt and does
 not send another rerun. Preview readiness still uses the browser result for
@@ -433,7 +433,7 @@ keep the pinned workload sources and spec. Run `--check-fix` again after
 editing the committed code. Run the reviewed `apply_command` to push.
 
 Open the resulting `tracking_url` in a signed-in browser, pass it to
-`gregale preview verify-fix --wait-for-fix`, or use it as
+`gregale preview fix verify --wait-for-fix`, or use it as
 `fix_verification.review_url` in `gregale_get_preview`. It follows the
 first browser check for the pushed commit. Once available, the exact
 comparison link keeps both runs selected after later pushes.
@@ -1297,7 +1297,7 @@ isolated before-and-after GET check as an uploaded patch.
 ```sh
 gregale release repair --app shop-api --from-promotion ATTEMPT_ID --propose
 gregale release repair --app shop-api --from-promotion ATTEMPT_ID --patch-run RUN_ID
-gregale release submit-fix --app shop-api --from-promotion ATTEMPT_ID --patch-run RUN_ID
+gregale release fix submit --app shop-api --from-promotion ATTEMPT_ID --patch-run RUN_ID
 ```
 
 The run records the original request and passing deployment. A verified
@@ -1356,9 +1356,9 @@ supports up to 32 changed files and 256 KiB of changed file content. Larger
 patches can use the pushed-commit workflow after validation.
 
 ```sh
-gregale release submit-fix --app shop-api --from-promotion ATTEMPT_ID \
+gregale release fix submit --app shop-api --from-promotion ATTEMPT_ID \
   --patch-run RUN_ID
-gregale release submit-fix --hosted --app shop-api --from-promotion ATTEMPT_ID \
+gregale release fix submit --hosted --app shop-api --from-promotion ATTEMPT_ID \
   --apply REVIEW_ID
 ```
 
@@ -1379,7 +1379,7 @@ Commit the tested changes in the repair checkout. Review the draft pull
 request before approving it.
 
 ```sh
-gregale release submit-fix --app shop-api --from-promotion ATTEMPT_ID --path ../shop-repair
+gregale release fix submit --app shop-api --from-promotion ATTEMPT_ID --path ../shop-repair
 ```
 
 The review shows the bound GitHub production branch, its exact head, the
@@ -1395,7 +1395,7 @@ for the app to build the private preview automatically.
 
 For a failed promotion, the reviewed apply command also registers the draft
 on that promotion. Recover the draft and its exact private preview with
-`gregale release submit-fix --app APP --from-promotion ATTEMPT --status`
+`gregale release fix submit --app APP --from-promotion ATTEMPT --status`
 or reopen the original rebuild watch if the promotion began there.
 
 Pass the returned `tracking_url` as `repair_tracking_url` to
@@ -1413,7 +1413,7 @@ Run `release repair --check-fix`, commit the tested tree, and push the commit
 to a repair branch. Submit its local check for hosted review.
 
 ```sh
-gregale release submit-fix --app shop-api --from-promotion ATTEMPT_ID \
+gregale release fix submit --app shop-api --from-promotion ATTEMPT_ID \
   --path ../shop-repair --remote-branch repair/catalog
 ```
 
@@ -1437,7 +1437,7 @@ Base the repair checkout on the current production head and rerun the local
 review and apply the draft plan.
 
 ```sh
-gregale release submit-fix --app shop-api --from-comparison COMPARISON_ID --path ../shop-repair
+gregale release fix submit --app shop-api --from-comparison COMPARISON_ID --path ../shop-repair
 ```
 
 Gregale saves the reviewed base, fix commit, tested tree, and fixture digest
@@ -1447,8 +1447,8 @@ After an interruption, use the comparison ID to recover the draft even from
 a different checkout. Enable private draft PR previews for the bound app.
 
 ```sh
-gregale release submit-fix --app shop-api --from-comparison COMPARISON_ID --status
-gregale release submit-fix --app shop-api --from-comparison COMPARISON_ID --verify-preview DEPLOYMENT_ID
+gregale release fix submit --app shop-api --from-comparison COMPARISON_ID --status
+gregale release fix submit --app shop-api --from-comparison COMPARISON_ID --verify-preview DEPLOYMENT_ID
 ```
 
 Use the preview deployment ID returned by status. Gregale runs the original
@@ -1469,9 +1469,9 @@ merge the approved head. For a regression incident, use the incident ID
 to reopen the recorded merge and find its exact staged production release.
 
 ```sh
-gregale release verify-fix --from-incident INCIDENT_ID
-gregale release verify-fix --from-incident INCIDENT_ID --promote
-gregale release verify-fix --from-incident INCIDENT_ID --check
+gregale release fix verify --from-incident INCIDENT_ID
+gregale release fix verify --from-incident INCIDENT_ID --promote
+gregale release fix verify --from-incident INCIDENT_ID --check
 ```
 
 In hosted MCP, reopen `gregale_get_incident_repair` with the incident ID and
@@ -1489,8 +1489,8 @@ production candidate from the merge record, including after the preview is
 removed.
 
 ```sh
-gregale release verify-fix --app shop-api --from-comparison COMPARISON_ID
-gregale release verify-fix --app shop-api --from-comparison COMPARISON_ID --promote
+gregale release fix verify --app shop-api --from-comparison COMPARISON_ID
+gregale release fix verify --app shop-api --from-comparison COMPARISON_ID --promote
 ```
 
 The promotion checks the original GET on the staged deployment, reviews the
@@ -1502,7 +1502,7 @@ serving receipt. The synthetic fixture stays in the isolated preview check.
 To release the repair gradually, select the balanced rollout during review.
 
 ```sh
-gregale release verify-fix --app shop-api --from-comparison COMPARISON_ID --promote --rollout balanced
+gregale release fix verify --app shop-api --from-comparison COMPARISON_ID --promote --rollout balanced
 ```
 
 Approval pins the candidate, predecessor, and original GET. The candidate
@@ -1632,8 +1632,8 @@ and promote repair**. The original `@gregale repair` reply links to this
 review and reports the production result with the deployment that answered.
 
 ```sh
-gregale release verify-fix --app shop-api --from-promotion ATTEMPT_ID
-gregale release verify-fix --app shop-api --from-promotion ATTEMPT_ID --promote
+gregale release fix verify --app shop-api --from-promotion ATTEMPT_ID
+gregale release fix verify --app shop-api --from-promotion ATTEMPT_ID --promote
 ```
 
 The saved draft pins the reviewed PR head and the original GET. After the preview

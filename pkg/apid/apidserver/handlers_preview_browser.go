@@ -76,8 +76,9 @@ func (s *server) dashboardPreviewBrowser(w http.ResponseWriter, r *http.Request,
 	if view.CanShareBrowser || view.BrowserExpiresAt != "" {
 		if token, err := middleware.IssueForAuthenticatedNamed(s.sessions, action, actor.ID, dashboardPreviewBrowserCookie); err == nil {
 			view.BrowserCSRF = token
-			view.BrowserAction = "/dashboard/apps/" + app.Slug + "/deployments/" + dep.ID + "/preview-browser"
-			http.SetCookie(w, &http.Cookie{Name: dashboardPreviewBrowserCookie, Value: token, Path: view.BrowserAction,
+			actionPath := "/dashboard/apps/" + app.Slug + "/deployments/" + dep.ID + "/preview-browser"
+			view.BrowserAction = dashboardPreviewHeadAction(actionPath, view.SelectedPRHead)
+			http.SetCookie(w, &http.Cookie{Name: dashboardPreviewBrowserCookie, Value: token, Path: actionPath,
 				HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode, MaxAge: int(middleware.DefaultCSRFTTL.Seconds())})
 		}
 	}

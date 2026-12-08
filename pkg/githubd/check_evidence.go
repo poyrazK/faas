@@ -50,7 +50,7 @@ func (c *ChecksAPI) ReadPreviewCheckOutput(ctx context.Context, installationID i
 	if err != nil {
 		return snapshot, err
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
 		return snapshot, fmt.Errorf("githubd: read preview check output: status=%d", response.StatusCode)
 	}

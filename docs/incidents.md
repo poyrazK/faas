@@ -164,7 +164,7 @@ to supply local test values.
 Commit the locally verified tree, then review the fix from the same incident.
 
 ```bash
-gregale release submit-fix --from-incident <incident-id> --path ../catalog-repair
+gregale release fix submit --from-incident <incident-id> --path ../catalog-repair
 ```
 
 The review pins the current base, fix commit, and tested tree. Run the emitted

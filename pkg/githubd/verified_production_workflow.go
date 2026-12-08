@@ -128,7 +128,7 @@ func (c *ChecksAPI) readVerificationPage(ctx context.Context, token, endpoint st
 	if err != nil {
 		return fmt.Errorf("githubd: look up verified production event: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return githubDeploymentsResponseError("look up verified production event", resp)
 	}

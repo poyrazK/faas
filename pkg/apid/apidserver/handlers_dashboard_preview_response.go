@@ -175,14 +175,18 @@ func (s *server) dashboardPreviewResponse(w http.ResponseWriter, r *http.Request
 	if err == nil {
 		view.CSRF = token
 		actionPath := "/dashboard/apps/" + app.Slug + "/deployments/" + dep.ID + "/preview-response"
-		view.Action = actionPath
-		if view.SelectedPRHead != "" {
-			view.Action += "?preview_head=" + view.SelectedPRHead
-		}
+		view.Action = dashboardPreviewHeadAction(actionPath, view.SelectedPRHead)
 		http.SetCookie(w, &http.Cookie{Name: dashboardPreviewResponseCookie, Value: token, Path: actionPath,
 			HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode, MaxAge: int(middleware.DefaultCSRFTTL.Seconds())})
 	}
 	return view, true
+}
+
+func dashboardPreviewHeadAction(path, head string) string {
+	if head != "" {
+		return path + "?preview_head=" + head
+	}
+	return path
 }
 
 func dashboardPreviewResponseUnavailable(head string) *api.Problem {

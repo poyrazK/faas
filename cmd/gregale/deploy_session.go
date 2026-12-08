@@ -55,10 +55,11 @@ type deploySessionUpload struct {
 }
 
 type savedDeploySession struct {
-	record   deploySessionRecord
-	path     string
-	resuming bool
-	key      string
+	record         deploySessionRecord
+	path           string
+	resuming       bool
+	key            string
+	resumeOverride string
 	// warnings are this run's advisory notices for the receipt (for
 	// example credential-looking files in a local-files upload). They are
 	// not saved: a resume does not upload again.
@@ -353,6 +354,9 @@ func (s *savedDeploySession) recoveryWithTimeout(stage string, timeout time.Dura
 	if s.shouldCleanPolicies() && s.hasStagedSettingsToRestore() {
 		r.setResumeCommand(s.resumeCommandWithTimeout(timeout))
 		r.Hint = "No deployment needs to be submitted to recover this attempt. Resume the saved deploy to finish saved deployment settings cleanup; concurrent edits are preserved."
+	}
+	if s.resumeOverride != "" && !s.shouldCleanPolicies() && s.record.Outcome != deploySubmissionRejected {
+		r.setResumeCommand(s.resumeOverride)
 	}
 	return r
 }

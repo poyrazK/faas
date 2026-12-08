@@ -116,8 +116,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"release timeline", "deployment timeline"},
 	{"release diagnose", "deployment diagnose"},
 	{"release repair", "deployment repair"},
-	{"release submit-fix", "deployment submit-fix"},
-	{"release verify-fix", "deployment verify-fix"},
+	{"release fix submit", "deployment submit-fix"},
+	{"release fix verify", "deployment verify-fix"},
 	{"release event check", "deployment event-check"},
 	{"release event-recovery", "deployment event-recovery"},
 	{"release event-recovery list", "deployment event-recovery preview"},
@@ -146,6 +146,13 @@ var cliTreeAliases = []cliTreeAlias{
 	{"release schedule", "scheduled-releases"},
 	{"release mirror", "mirror"},
 	{"preview", "preview"},
+	{"preview build check", "preview check-build"},
+	{"preview route compare", "preview compare-route"},
+	{"preview browser require", "preview require-browser-check"},
+	{"preview browser retry", "preview retry-browser-check"},
+	{"preview fix submit", "preview submit-fix"},
+	{"preview fix track", "preview track-fix"},
+	{"preview fix verify", "preview verify-fix"},
 	{"environment migration recover", "projects environments recover-migration"},
 	{"environment", "projects environments"},
 	// #6612 added `projects preview-secrets`; the tree takes no hyphenated
@@ -191,6 +198,9 @@ var cliTreeAliases = []cliTreeAlias{
 	// ADR-20261122132055: sessions sit under `sandbox session`, since
 	// `sandbox` alone is the agent runs group (owner's call).
 	{"sandbox session", "sandbox-sessions"},
+	// ADR-20261206194509: logins in and out as Playwright storageState.
+	{"sandbox browser state import", "sandbox-browser load-state"},
+	{"sandbox browser state export", "sandbox-browser save-state"},
 	{"sandbox browser watch", "sandbox-browser live"},
 	{"sandbox browser captcha", "sandbox-browser captcha-channels"},
 	{"sandbox browser", "sandbox-browser"},
@@ -962,6 +972,10 @@ var cliTreeAliasIndex = sync.OnceValue(func() map[string]cliTreeAlias {
 			index[alias.New] = alias
 		}
 	}
+	// Keep the original release shortcuts runnable. The command tree and
+	// help use the canonical fix subcommands.
+	index["release submit-fix"] = index["release fix submit"]
+	index["release verify-fix"] = index["release fix verify"]
 	return index
 })
 

@@ -114,7 +114,7 @@ func ReadRegisteredPromotionFix(ctx context.Context, client *api.Client, repair 
 	release, err := ReadProductionFixRelease(ctx, client, repair, t)
 	if err != nil {
 		out.Status = "unavailable"
-		return &out, nil
+		return &out, nil //nolint:nilerr // Retain the registered fix identity when its evidence is unavailable.
 	}
 	if release.MergeCommitSHA != "" {
 		out.Status = "merged"
@@ -136,12 +136,12 @@ func ReadRegisteredPromotionFix(ctx context.Context, client *api.Client, repair 
 	if err != nil || (resource.Parent != nil && resource.Parent.ID != repair.AppID) ||
 		resource.App.Slug != out.Preview || resource.App.PreviewOfSlug != repair.App {
 		out.Status = "unavailable"
-		return &out, nil
+		return &out, nil //nolint:nilerr // Retain the registered fix identity when its evidence is unavailable.
 	}
 	observed, err := readProductionFixPreview(ctx, client, repair, t, resource.App)
 	if err != nil {
 		out.Status = "unavailable"
-		return &out, nil
+		return &out, nil //nolint:nilerr // Retain the registered fix identity when its evidence is unavailable.
 	}
 	return &observed, nil
 }
