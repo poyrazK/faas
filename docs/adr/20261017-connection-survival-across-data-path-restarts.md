@@ -872,7 +872,7 @@ its own.
       `instance_closing`, work held at a quiet gate is refused, open work
       gets up to the grace (capped at `InstanceBridgeCloseGraceSeconds`,
       10) to end, then each remaining session ends with a clean end frame
-      carrying the reason and a FIN to the guest; it answers `CLOSED <n>`
+      carrying the reason and a FIN to the guest (it then drains the guest for 1 s before closing; a guest still sending after that can see a reset); it answers `CLOSED <n>`
       with the sessions it ended. In-flight HTTP requests are not cut by
       `CLOSE`. With `FAAS_INSTANCE_BRIDGE_GATE=1`, `fcvm.Freeze` freezes
       every gate-capable bridge after its own idle checks and right before
@@ -887,7 +887,7 @@ its own.
       and closes that bridge at the freeze, as before. Metric
       `vmmd_instance_bridge_gate_total` gains `freeze` (idle, busy, error,
       unready, unsupported) and `retire` (ok, error, unsupported). Property
-      test: never frozen with open work. `forwardSessions` stays while
+      test: never frozen with open work. A frozen or closing gate answers `QUIESCE` with `BUSY`; teardown retires bridges in parallel; any failed freeze reopens the gates, and a thaw reopens them as soon as the guest is no longer marked frozen. `forwardSessions` stays while
       forwards pass through vmmd; forwardd (P2) uses the closing gate
       instead. Protocol-level closes (WebSocket 1012, SSE retry, gRPC
       UNAVAILABLE) remain P4. Rolling vmmd back past this slice with the

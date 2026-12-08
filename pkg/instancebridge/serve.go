@@ -23,6 +23,9 @@ const (
 	// helloTimeout bounds how long a new connection may take to say what
 	// it is: a slow loris must not hold a goroutine and a descriptor.
 	helloTimeout = 10 * time.Second
+	// retireDrain is how long a retired session reads what the guest still
+	// sends after the bridge's FIN, before it closes the guest socket.
+	retireDrain = time.Second
 )
 
 // Dialer dials the guest from inside the instance's network namespace.
@@ -72,13 +75,23 @@ func (s *Sessions) Serve(ctx context.Context, conn net.Conn, r *bufio.Reader) {
 	}
 	out := NewFrameWriter(conn)
 	in := &sessionInput{conn: conn, r: r}
-	// A retirement closes the guest socket (a FIN, never a reset) and stops
-	// reading the client, so the copies end and the end frame names why.
+	// A retirement stops reading the client and half-closes the guest
+	// socket (a FIN), then drains what the guest still sends for up to
+	// retireDrain, so the copies end and the end frame names why. Closing a
+	// socket with unread data would reset it; past the drain, a guest that
+	// keeps sending can still see a reset.
 	stop := context.AfterFunc(ctx, func() {
-		if _, ok := RetiredReason(ctx); ok {
-			_ = in.Close()
-			_ = guest.Close()
+		if _, ok := RetiredReason(ctx); !ok {
+			return
 		}
+		_ = in.Close()
+		tcp, ok := guest.(*net.TCPConn)
+		if !ok {
+			_ = guest.Close()
+			return
+		}
+		_ = tcp.CloseWrite()
+		_ = tcp.SetReadDeadline(time.Now().Add(retireDrain))
 	})
 	defer stop()
 	switch kind {

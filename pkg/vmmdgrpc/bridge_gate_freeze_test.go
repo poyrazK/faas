@@ -79,6 +79,26 @@ func TestBridgeGateConnectSyncsFrozenGate(t *testing.T) {
 	}
 }
 
+// A reconnect while a freeze is in progress (gate frozen, guest not yet
+// marked frozen) keeps the gate vmmd froze.
+func TestBridgeGateReconnectDuringFreezeKeepsTheGate(t *testing.T) {
+	enableBridgeGate(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m := newStreamBridgeManager(nil)
+	m.setQuietGateReader(fakeFrozenGate{frozen: false})
+	counters, entry := gateBridge(t, ctx, m, "inst-1", "inst-1")
+	m.connectControl(ctx, entry)
+	if !m.freezeInstance(ctx, "inst-1") {
+		t.Fatal("did not freeze an idle bridge")
+	}
+	m.closeControl(entry) // the control connection drops
+	m.repairGates(ctx)
+	if counters.GateState() != instancebridge.GateFrozen {
+		t.Fatalf("gate %s after a repair mid-freeze, want frozen", counters.GateState())
+	}
+}
+
 type fakeFrozenGate struct{ frozen bool }
 
 func (fakeFrozenGate) QuietGate(string) (bool, uint64) { return false, 0 }

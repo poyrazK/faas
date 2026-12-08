@@ -26,6 +26,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -197,16 +198,20 @@ func (m *streamBridgeManager) freezeInstance(ctx context.Context, instance strin
 			return false
 		}
 	}
-	for i, t := range targets {
+	var frozenSoFar []gateTarget
+	for _, t := range targets {
 		if t.noFreeze {
 			continue
 		}
+		// Marked before the request: a reconnect that finds the gate frozen
+		// before vmmd marks the guest frozen keeps it (syncGate).
+		m.setEntryFrozen(t.entry, true)
 		frozen, err := t.client.Freeze(ctx, 0)
 		switch {
 		case errors.Is(err, instancebridge.ErrUnsupported):
 			instanceBridgeGateOps.WithLabelValues("freeze", "unsupported").Inc()
 			m.mu.Lock()
-			t.entry.noFreeze = true
+			t.entry.noFreeze, t.entry.frozen = true, false
 			m.mu.Unlock()
 			// The bridge closed the connection; its gate is still open.
 			m.recoverGate(ctx, t.entry, t.client)
@@ -214,31 +219,27 @@ func (m *streamBridgeManager) freezeInstance(ctx context.Context, instance strin
 		case err != nil:
 			instanceBridgeGateOps.WithLabelValues("freeze", "error").Inc()
 			m.log.Warn("vmmd: instance bridge freeze failed; instance keeps running", "instance", instance, "err", err)
+			m.setEntryFrozen(t.entry, false)
 			m.recoverGate(ctx, t.entry, t.client)
 		case !frozen:
 			instanceBridgeGateOps.WithLabelValues("freeze", "busy").Inc()
+			m.setEntryFrozen(t.entry, false)
 		default:
 			instanceBridgeGateOps.WithLabelValues("freeze", "idle").Inc()
-			m.mu.Lock()
-			t.entry.frozen = true
-			m.mu.Unlock()
+			frozenSoFar = append(frozenSoFar, t)
 			continue
 		}
-		m.openTargets(ctx, frozenTargets(targets[:i]))
+		// Reopen only the gates this pass froze.
+		m.openTargets(ctx, frozenSoFar)
 		return false
 	}
 	return true
 }
 
-// frozenTargets drops the targets freezeInstance did not freeze.
-func frozenTargets(targets []gateTarget) []gateTarget {
-	out := make([]gateTarget, 0, len(targets))
-	for _, t := range targets {
-		if !t.noFreeze {
-			out = append(out, t)
-		}
-	}
-	return out
+func (m *streamBridgeManager) setEntryFrozen(entry *streamBridgeEntry, frozen bool) {
+	m.mu.Lock()
+	entry.frozen = frozen
+	m.mu.Unlock()
 }
 
 // retireGates closes the gates of bridges a teardown is about to stop, so
@@ -257,21 +258,34 @@ func (m *streamBridgeManager) retireGates(ctx context.Context, entries []*stream
 		}
 	}
 	m.mu.Unlock()
+	// In parallel: a wedged bridge costs the teardown one timeout, not one
+	// per bridge.
+	var wg sync.WaitGroup
 	for i, client := range clients {
-		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), bridgeRetireTimeout)
-		n, err := client.Retire(rctx, 0, instancebridge.CloseTeardown)
-		cancel()
-		switch {
-		case errors.Is(err, instancebridge.ErrUnsupported):
-			instanceBridgeGateOps.WithLabelValues("retire", "unsupported").Inc()
-		case err != nil:
-			instanceBridgeGateOps.WithLabelValues("retire", "error").Inc()
-			m.log.Warn("vmmd: instance bridge retire failed; stopping it", "instance", retiring[i].instance, "err", err)
-		default:
-			instanceBridgeGateOps.WithLabelValues("retire", "ok").Inc()
-			if n > 0 {
-				m.log.Info("vmmd: instance bridge ended sessions at teardown", "instance", retiring[i].instance, "sessions", n)
-			}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			m.retireGate(ctx, retiring[i], client)
+		}()
+	}
+	wg.Wait()
+}
+
+// retireGate sends CLOSE 0 teardown to one bridge.
+func (m *streamBridgeManager) retireGate(ctx context.Context, entry *streamBridgeEntry, client *instancebridge.ControlClient) {
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), bridgeRetireTimeout)
+	n, err := client.Retire(rctx, 0, instancebridge.CloseTeardown)
+	cancel()
+	switch {
+	case errors.Is(err, instancebridge.ErrUnsupported):
+		instanceBridgeGateOps.WithLabelValues("retire", "unsupported").Inc()
+	case err != nil:
+		instanceBridgeGateOps.WithLabelValues("retire", "error").Inc()
+		m.log.Warn("vmmd: instance bridge retire failed; stopping it", "instance", entry.instance, "err", err)
+	default:
+		instanceBridgeGateOps.WithLabelValues("retire", "ok").Inc()
+		if n > 0 {
+			m.log.Info("vmmd: instance bridge ended sessions at teardown", "instance", entry.instance, "sessions", n)
 		}
 	}
 }
@@ -339,8 +353,10 @@ func (m *streamBridgeManager) syncGate(ctx context.Context, entry *streamBridgeE
 		if err := client.Open(ctx); err != nil {
 			m.log.Warn("vmmd: reopening a stale quiet instance bridge gate failed", "instance", entry.instance, "err", err)
 		}
-	case state == instancebridge.GateFrozen && m.instanceFrozen(entry.instance):
-		// Adopted through a vmmd restart: the thaw reopens it.
+	case state == instancebridge.GateFrozen && (m.entryFrozen(entry) || m.instanceFrozen(entry.instance)):
+		// vmmd froze it (a freeze in progress marks the entry before the
+		// guest is marked frozen), or it was adopted through a vmmd
+		// restart: the thaw, or a failed freeze, reopens it.
 		m.mu.Lock()
 		entry.frozen = true
 		m.mu.Unlock()
@@ -409,6 +425,13 @@ func (m *streamBridgeManager) instanceQuietPaused(instance string) bool {
 	}
 	paused, _ := q.QuietGate(instance)
 	return paused
+}
+
+// entryFrozen reports whether vmmd froze entry's gate.
+func (m *streamBridgeManager) entryFrozen(entry *streamBridgeEntry) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return entry.frozen
 }
 
 // instanceFrozen reports whether vmmd holds instance frozen (ADR-1151).

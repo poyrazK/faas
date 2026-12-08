@@ -7195,6 +7195,10 @@ func (m *Manager) resumeAndProbe(ctx context.Context, op string, inst *Instance,
 	inst.migrationPaused, inst.warmSpare = false, false
 	m.mu.Unlock()
 	m.clearFrozen(inst) // Rewrites the adoption block, clearing all three.
+	// Once vmmd no longer reports the guest frozen, forwards go through its
+	// bridges: reopen their frozen gates now, not after the resume hook and
+	// healthcheck, or those seconds would refuse them as instance_frozen.
+	m.reopenBridges(context.WithoutCancel(ctx), instance)
 
 	if inst.ImageHealthcheckRequired {
 		checker, ok := m.vmm.(interface {

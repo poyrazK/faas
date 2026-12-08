@@ -31,8 +31,8 @@ func TestFreezeRefusesWhileBusyThenRefusesNewWork(t *testing.T) {
 	if _, err := c.AdmitSession(context.Background()); !errors.Is(err, ErrFrozen) {
 		t.Fatalf("session at a frozen gate: %v, want ErrFrozen", err)
 	}
-	if !c.Quiesce(0) || c.GateState() != GateFrozen {
-		t.Fatal("a quiesce changed a frozen gate")
+	if c.Quiesce(0) || c.GateState() != GateFrozen {
+		t.Fatal("a quiesce of a frozen gate answered IDLE or changed it")
 	}
 	c.Open()
 	mustAdmit(t, c.AdmitRequest)()

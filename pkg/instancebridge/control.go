@@ -174,67 +174,77 @@ func serveControlConn(ctx context.Context, conn net.Conn, instance string, c *Co
 			return
 		}
 		cmd, arg, _ := strings.Cut(req, " ")
-		switch cmd {
-		case "STATS":
-			s := c.Snapshot()
-			var end int64
-			if !s.LastEnd.IsZero() {
-				end = s.LastEnd.UnixNano()
-			}
-			if _, err := fmt.Fprintf(conn, "STATS %d %d %d\n", s.Inflight, s.Sessions, end); err != nil {
-				return
-			}
-		case "GATE":
-			if _, err := fmt.Fprintf(conn, "GATE %s\n", c.GateState()); err != nil {
-				return
-			}
-		case "QUIESCE", "FREEZE":
-			minIdle, err := strconv.ParseInt(arg, 10, 64)
-			if err != nil || minIdle < 0 {
-				_, _ = fmt.Fprintf(conn, "ERR bad idle time\n")
-				return
-			}
-			closeGate := c.Quiesce
-			if cmd == "FREEZE" {
-				closeGate = c.Freeze
-			}
-			answer := "BUSY"
-			if closeGate(time.Duration(minIdle)) {
-				answer = "IDLE"
-			}
+		if cmd == "WATCH" {
+			serveWatch(ctx, conn, r, c)
+			return
+		}
+		answer, keep := answerControl(ctx, conn, c, cmd, arg)
+		if answer != "" {
 			if _, err := fmt.Fprintf(conn, "%s\n", answer); err != nil {
 				return
 			}
-		case "CLOSE":
-			graceArg, reason, _ := strings.Cut(arg, " ")
-			grace, err := strconv.ParseInt(graceArg, 10, 64)
-			if err != nil || grace < 0 || !validCloseReason(reason) {
-				_, _ = fmt.Fprintf(conn, "ERR bad close request\n")
-				return
-			}
-			// The grace period may outlast the idle deadline; the client
-			// waits for it.
-			_ = conn.SetReadDeadline(time.Time{})
-			n, err := c.Retire(ctx, time.Duration(grace), reason)
-			if err != nil {
-				return
-			}
-			if _, err := fmt.Fprintf(conn, "CLOSED %d\n", n); err != nil {
-				return
-			}
-		case "OPEN":
-			c.Open()
-			if _, err := fmt.Fprintf(conn, "OPEN\n"); err != nil {
-				return
-			}
-		case "WATCH":
-			serveWatch(ctx, conn, r, c)
-			return
-		default:
-			_, _ = fmt.Fprintf(conn, "ERR unknown request\n")
+		}
+		if !keep {
 			return
 		}
 	}
+}
+
+// answerControl answers one request. keep false ends the connection, after
+// the answer if there is one.
+func answerControl(ctx context.Context, conn net.Conn, c *Counters, cmd, arg string) (answer string, keep bool) {
+	switch cmd {
+	case "STATS":
+		s := c.Snapshot()
+		var end int64
+		if !s.LastEnd.IsZero() {
+			end = s.LastEnd.UnixNano()
+		}
+		return fmt.Sprintf("STATS %d %d %d", s.Inflight, s.Sessions, end), true
+	case "GATE":
+		return "GATE " + c.GateState(), true
+	case "QUIESCE", "FREEZE":
+		return answerCloseGate(c, cmd, arg)
+	case "CLOSE":
+		// The grace period may outlast the idle deadline; the client waits
+		// for it.
+		_ = conn.SetReadDeadline(time.Time{})
+		return answerRetire(ctx, c, arg)
+	case "OPEN":
+		c.Open()
+		return "OPEN", true
+	}
+	return "ERR unknown request", false
+}
+
+// answerCloseGate answers QUIESCE or FREEZE.
+func answerCloseGate(c *Counters, cmd, arg string) (string, bool) {
+	minIdle, err := strconv.ParseInt(arg, 10, 64)
+	if err != nil || minIdle < 0 {
+		return "ERR bad idle time", false
+	}
+	closeGate := c.Quiesce
+	if cmd == "FREEZE" {
+		closeGate = c.Freeze
+	}
+	if closeGate(time.Duration(minIdle)) {
+		return "IDLE", true
+	}
+	return "BUSY", true
+}
+
+// answerRetire answers CLOSE <grace-nanos> <reason>.
+func answerRetire(ctx context.Context, c *Counters, arg string) (string, bool) {
+	graceArg, reason, _ := strings.Cut(arg, " ")
+	grace, err := strconv.ParseInt(graceArg, 10, 64)
+	if err != nil || grace < 0 || !validCloseReason(reason) {
+		return "ERR bad close request", false
+	}
+	n, err := c.Retire(ctx, time.Duration(grace), reason)
+	if err != nil {
+		return "", false
+	}
+	return "CLOSED " + strconv.Itoa(n), true
 }
 
 // readControlLine reads one line of at most maxControlLine bytes, without

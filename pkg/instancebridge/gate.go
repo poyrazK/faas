@@ -258,15 +258,16 @@ func (c *Counters) idleLocked(minIdle time.Duration) bool {
 
 // Quiesce closes an open gate if the instance is idle: nothing in flight,
 // nothing held, and the last request or session ended at least minIdle ago.
-// It reports whether the gate is now closed (quiet or frozen). A closing
-// gate answers false.
+// It reports whether the gate is now quiet; a quiet gate answers true again.
+// A frozen or closing gate answers false: it refuses work rather than
+// holding it, so it raises no resume and a quiet pause must not rely on it.
 func (c *Counters) Quiesce(minIdle time.Duration) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	switch c.stateLocked() {
-	case GateQuiet, GateFrozen:
+	case GateQuiet:
 		return true
-	case GateClosing:
+	case GateFrozen, GateClosing:
 		return false
 	}
 	if !c.idleLocked(minIdle) {
