@@ -29,11 +29,8 @@ func (s *server) environmentBackupAlertEvaluator(email *environmentBackupAlertEm
 
 func (s *server) evaluateEnvironmentBackupAlert(ctx context.Context, db sqlc.DBTX, target state.ProjectEnvironmentBackupAlertTarget,
 	apps []state.App, graph bool, email *environmentBackupAlertEmailDetails) (state.ProjectEnvironmentBackupEvaluation, error) {
-	subject := platformflags.Subject{AccountID: target.OwnerID, Plan: target.OwnerPlan}
-	if target.OrganizationSlug != "" {
-		subject.OrgID = target.OrganizationID
-	}
-	if !s.nativePostgresOperationsEnabled(subject) {
+	monitored, recipient := s.environmentBackupAlertAudience(target)
+	if !monitored {
 		return state.ProjectEnvironmentBackupEvaluation{Status: api.BackupCoverageUnmonitored}, nil
 	}
 
@@ -84,7 +81,7 @@ func (s *server) evaluateEnvironmentBackupAlert(ctx context.Context, db sqlc.DBT
 			}
 		}
 	}
-	result := state.ProjectEnvironmentBackupEvaluation{Alert: alert, Status: api.BackupCoverageBlocked}
+	result := state.ProjectEnvironmentBackupEvaluation{Alert: alert, Status: api.BackupCoverageBlocked, RecipientEmail: recipient}
 	if alert != nil && alert.Status == "expired" {
 		result.Status = api.BackupCoverageExpired
 		result.FreshUntil = &alert.Databases[0].FreshUntil
@@ -100,6 +97,25 @@ func (s *server) evaluateEnvironmentBackupAlert(ctx context.Context, db sqlc.DBT
 	return result, nil
 }
 
+func (s *server) environmentBackupAlertAudience(target state.ProjectEnvironmentBackupAlertTarget) (bool, string) {
+	subject := platformflags.Subject{}
+	if target.OrganizationSlug != "" {
+		subject.OrgID = target.OrganizationID
+	}
+	monitored := false
+	for _, candidate := range target.Subjects {
+		subject.AccountID, subject.Plan = candidate.AccountID, candidate.Plan
+		if !s.nativePostgresOperationsEnabled(subject) {
+			continue
+		}
+		monitored = true
+		if candidate.OwnerEmail != "" {
+			return true, candidate.OwnerEmail
+		}
+	}
+	return monitored, ""
+}
+
 func (s *server) sweepEnvironmentBackupAlerts(ctx context.Context, store state.ProjectEnvironmentBackupAlertStore, clock func() time.Time) {
 	now := clock().UTC()
 	evaluate := s.environmentBackupAlertEvaluator(nil)
@@ -107,7 +123,14 @@ func (s *server) sweepEnvironmentBackupAlerts(ctx context.Context, store state.P
 		evalCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		err := store.EvaluateProjectEnvironmentBackupAlert(evalCtx, now, evaluate)
 		cancel()
-		if errors.Is(err, state.ErrNotFound) || ctx.Err() != nil {
+		if ctx.Err() != nil {
+			break
+		}
+		if errors.Is(err, state.ErrProjectEnvironmentBackupAlertCheckFailed) {
+			s.log.Warn("project environment backup alert evaluation failed")
+			continue
+		}
+		if errors.Is(err, state.ErrNotFound) {
 			break
 		}
 		if err != nil {
@@ -193,7 +216,7 @@ func (s *server) sendEnvironmentBackupAlert(ctx context.Context, alertID string,
 		}
 		_, _ = fmt.Fprintf(&body, "\nReview in Gregale:\n%s\n", strings.Join(database.Action.CommandArgs, " "))
 	}
-	return s.sendPostgresRecoveryEmail(ctx, alertID, target.OwnerEmail, title+" for "+destination, body.String())
+	return s.sendPostgresRecoveryEmail(ctx, alertID, target.RecipientEmail, title+" for "+destination, body.String())
 }
 
 func writeEnvironmentBackupEmailForecast(body *strings.Builder, row api.ProjectEnvironmentBackupAlertForecast) {

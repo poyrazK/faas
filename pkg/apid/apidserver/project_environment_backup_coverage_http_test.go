@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -150,7 +151,7 @@ func TestProjectEnvironmentBackupCoverageHTTP(t *testing.T) {
 		func(context.Context, sqlc.DBTX, state.ProjectEnvironmentBackupAlertTarget, []state.App, bool) (state.ProjectEnvironmentBackupEvaluation, error) {
 			return state.ProjectEnvironmentBackupEvaluation{}, unavailable
 		})
-	if !errors.Is(err, unavailable) {
+	if !errors.Is(err, unavailable) || !errors.Is(err, state.ErrProjectEnvironmentBackupAlertCheckFailed) {
 		t.Fatalf("catalog failure was lost: %v", err)
 	}
 	failed := item(env, api.BackupCoverageUnknown, "evaluation_failed")
@@ -181,7 +182,7 @@ func TestProjectEnvironmentBackupCoverageHTTP(t *testing.T) {
 			_, err := db.Exec(ctx, "SELECT pg_sleep(10)")
 			return state.ProjectEnvironmentBackupEvaluation{}, err
 		})
-		if !errors.Is(err, context.DeadlineExceeded) || evaluated != env.ID {
+		if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, state.ErrProjectEnvironmentBackupAlertCheckFailed) || evaluated != env.ID {
 			t.Fatalf("oldest evaluation = %s, %v", evaluated, err)
 		}
 		timedOut := item(env, api.BackupCoverageUnknown, "evaluation_failed")
@@ -252,14 +253,6 @@ func TestProjectEnvironmentBackupCoverageHTTP(t *testing.T) {
 		if err := store.AddOrgMember(ctx, org.ID, peer.ID, state.OrgRoleAdmin, nil); err != nil {
 			t.Fatal(err)
 		}
-		actor := uuid.MustParse(account.ID)
-		if _, _, err := store.(state.OrgOwnerAddStore).AddOrgOwnerWithActivity(ctx, org.ID, peer.ID, state.OrgActivity{
-			OrgID: uuid.MustParse(org.ID), Kind: "org.owner.added", ActorType: state.OrgActivityActorUser,
-			ActorAccountID: &actor, ActorLabel: account.Email, ResourceType: "member", ResourceLabel: peer.Email,
-			SourceType: "org.owner.added", SourceID: peer.ID, Data: []byte(`{}`),
-		}); err != nil {
-			t.Fatal(err)
-		}
 		if _, err := pool.Exec(ctx, "UPDATE accounts SET email_verified_at=now() WHERE id=$1", peer.ID); err != nil {
 			t.Fatal(err)
 		}
@@ -269,7 +262,7 @@ func TestProjectEnvironmentBackupCoverageHTTP(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		checkOwner := func(want state.Account) {
+		checkSubjects := func(want ...state.ProjectEnvironmentBackupAlertSubject) {
 			t.Helper()
 			checkAt := time.Now().UTC()
 			if _, err := pool.Exec(ctx, `UPDATE project_environment_backup_alert_schedules
@@ -282,14 +275,27 @@ func TestProjectEnvironmentBackupCoverageHTTP(t *testing.T) {
 					selected = target
 					return state.ProjectEnvironmentBackupEvaluation{Status: api.BackupCoverageNotApplicable}, nil
 				})
-			if err != nil || selected.Environment.ID != company.ID || selected.OwnerID != want.ID || selected.OwnerEmail != want.Email {
-				t.Fatalf("selected environment %s and owner %s, want %s and %s: %v", selected.Environment.ID, selected.OwnerID, company.ID, want.ID, err)
+			if err != nil || selected.Environment.ID != company.ID || !slices.Equal(selected.Subjects, want) {
+				t.Fatalf("selected environment %s and subjects %+v, want %s and %+v: %v", selected.Environment.ID, selected.Subjects, company.ID, want, err)
 			}
 		}
-		checkOwner(account)
+		firstOwner := state.ProjectEnvironmentBackupAlertSubject{AccountID: account.ID, Plan: string(account.Plan), OwnerEmail: account.Email}
+		peerSubject := state.ProjectEnvironmentBackupAlertSubject{AccountID: peer.ID, Plan: string(peer.Plan)}
+		checkSubjects(firstOwner, peerSubject)
+
+		actor := uuid.MustParse(account.ID)
+		if _, _, err := store.(state.OrgOwnerAddStore).AddOrgOwnerWithActivity(ctx, org.ID, peer.ID, state.OrgActivity{
+			OrgID: uuid.MustParse(org.ID), Kind: "org.owner.added", ActorType: state.OrgActivityActorUser,
+			ActorAccountID: &actor, ActorLabel: account.Email, ResourceType: "member", ResourceLabel: peer.Email,
+			SourceType: "org.owner.added", SourceID: peer.ID, Data: []byte(`{}`),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		peerSubject.OwnerEmail = peer.Email
+		checkSubjects(firstOwner, peerSubject)
 		if _, err := pool.Exec(ctx, "UPDATE accounts SET email_verified_at=NULL WHERE id=$1", account.ID); err != nil {
 			t.Fatal(err)
 		}
-		checkOwner(peer)
+		checkSubjects(peerSubject)
 	})
 }

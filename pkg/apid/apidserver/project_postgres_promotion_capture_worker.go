@@ -109,8 +109,7 @@ func (s *server) collectPostgresPromotionCapture(ctx context.Context, store stat
 	target := postgresdiagnosis.IncidentTarget{AppID: job.AppID, ProjectID: job.ProjectID, Scope: job.Environment,
 		EnvironmentID: job.EnvironmentID, DatabaseID: job.DatabaseID}
 	result := postgresdiagnosis.ComparePromotionQueryImpact(ctx, reader, target, projectEnvironmentPromotionStatusResponse(promotion, workloads), now)
-	switch result.Code {
-	case "waiting_for_samples", "release_history_unavailable", "query_window_unavailable":
+	if retryPostgresPromotionCapture(result, now) {
 		return nil
 	}
 	if result.Comparison != nil {
@@ -126,6 +125,18 @@ func (s *server) collectPostgresPromotionCapture(ctx context.Context, store stat
 	}
 	result.PreviousReleaseID, result.TargetReleaseID = job.PreviousReleaseID, job.TargetReleaseID
 	return (*api.PostgresPromotionQueryImpact)(result)
+}
+
+func retryPostgresPromotionCapture(result *postgresdiagnosis.PromotionQueryImpact, now time.Time) bool {
+	switch result.Code {
+	case "waiting_for_samples", "release_history_unavailable", "query_window_unavailable":
+		return true
+	case "low_coverage", "no_observations":
+		// A sample taken before the window closed may still be in flight.
+		return result.After != nil && now.Before(result.After.End.Add(dbqueryinsights.Interval))
+	default:
+		return false
+	}
 }
 
 // The worker reads the same retained windows as the CLI from the control

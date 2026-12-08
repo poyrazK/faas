@@ -15,13 +15,19 @@ type ProjectEnvironmentBackupAlertTarget struct {
 	Environment                      ProjectEnvironment
 	AccountID, ProjectSlug           string
 	OrganizationID, OrganizationSlug string
-	OwnerID, OwnerPlan, OwnerEmail   string
+	Subjects                         []ProjectEnvironmentBackupAlertSubject
+	RecipientEmail                   string
+}
+
+type ProjectEnvironmentBackupAlertSubject struct {
+	AccountID, Plan, OwnerEmail string
 }
 
 type ProjectEnvironmentBackupEvaluation struct {
-	Alert      *api.ProjectEnvironmentBackupAlert
-	Status     api.ProjectEnvironmentBackupCoverageStatus
-	FreshUntil *time.Time
+	Alert          *api.ProjectEnvironmentBackupAlert
+	Status         api.ProjectEnvironmentBackupCoverageStatus
+	FreshUntil     *time.Time
+	RecipientEmail string
 }
 
 func (e ProjectEnvironmentBackupEvaluation) resolvesAlerts() bool {
@@ -30,6 +36,10 @@ func (e ProjectEnvironmentBackupEvaluation) resolvesAlerts() bool {
 }
 
 type ProjectEnvironmentBackupAlertEvaluator func(context.Context, sqlc.DBTX, ProjectEnvironmentBackupAlertTarget, []App, bool) (ProjectEnvironmentBackupEvaluation, error)
+
+// ErrProjectEnvironmentBackupAlertCheckFailed indicates a failed evaluation
+// whose queue entry was already advanced.
+var ErrProjectEnvironmentBackupAlertCheckFailed = errors.New("project environment backup alert check failed")
 
 type ProjectEnvironmentBackupAlertDelivery struct {
 	ID, Lease, EnvironmentID, OrganizationID, DatabaseID, ArchiveID, Stage string
@@ -163,7 +173,7 @@ func (s *PgStore) EvaluateProjectEnvironmentBackupAlert(ctx context.Context, now
 			if err != nil || result.Alert == nil && !result.resolvesAlerts() {
 				return err
 			}
-			return recordEnvironmentBackupAlert(ctx, snapshot, target, result.Alert, now)
+			return recordEnvironmentBackupAlert(ctx, snapshot, target, result, now)
 		})
 		status := string(outcome.Status)
 		successful := evaluationErr == nil && outcome.Status.EvidenceRead()
@@ -173,16 +183,22 @@ func (s *PgStore) EvaluateProjectEnvironmentBackupAlert(ctx context.Context, now
 		return settle(ctx, tx, status, successful, outcome.FreshUntil)
 	})
 	if err != nil {
-		if ctx.Err() != nil {
+		if cause := ctx.Err(); cause != nil {
 			// A canceled query can close the transaction's connection. Record
 			// the failed attempt separately if the schedule still belongs to us.
 			retryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
-			return errors.Join(ctx.Err(), mapErr(err), settle(retryCtx, s.pool, "failed", false, nil))
+			if settleErr := settle(retryCtx, s.pool, "failed", false, nil); settleErr != nil {
+				return errors.Join(cause, mapErr(err), settleErr)
+			}
+			return errors.Join(ErrProjectEnvironmentBackupAlertCheckFailed, cause, mapErr(err))
 		}
 		return mapErr(err)
 	}
-	return evaluationErr
+	if evaluationErr != nil {
+		return errors.Join(ErrProjectEnvironmentBackupAlertCheckFailed, evaluationErr)
+	}
+	return nil
 }
 
 func evaluateEnvironmentBackupAlert(ctx context.Context, tx pgx.Tx, environmentID string, evaluate ProjectEnvironmentBackupAlertEvaluator) (ProjectEnvironmentBackupAlertTarget, ProjectEnvironmentBackupEvaluation, error) {
@@ -190,29 +206,25 @@ func evaluateEnvironmentBackupAlert(ctx context.Context, tx pgx.Tx, environmentI
 	err := tx.QueryRow(ctx, `
 		select e.id, e.project_id, e.slug, e.promotion_backup_max_age_seconds, e.promotion_backup_policy_revision,
 		       e.promotion_backup_warn_before_seconds, p.account_id, p.slug, o.id,
-		       case when o.personal_org then '' else o.slug end,
-		       coalesce(a.id::text, ''), coalesce(a.plan, ''), coalesce(a.email::text, '')
+		       case when o.personal_org then '' else o.slug end
 		from project_environments e
 		join projects p on p.id=e.project_id
 		join orgs o on o.id=p.org_id
-		left join accounts a on a.id=case when o.personal_org then o.personal_owner_account_id else (
-		    select m.account_id from org_memberships m join accounts eligible on eligible.id=m.account_id
-		    where m.org_id=o.id and m.role='owner' and m.removed_at is null
-		      and eligible.status in ('active','past_due') and eligible.deletion_requested_at is null
-		      and eligible.email_verified_at is not null
-		    order by m.joined_at, m.account_id limit 1
-		) end and a.status in ('active','past_due') and a.deletion_requested_at is null and a.email_verified_at is not null
 		where e.id=$1 and e.protected and e.promotion_backup_warn_before_seconds > 0
 		  and e.promotion_backup_warn_before_seconds < e.promotion_backup_max_age_seconds
 		  and not o.deleted_pending and o.deletion_requested_at is null
 	`, environmentID).Scan(&target.Environment.ID, &target.Environment.ProjectID, &target.Environment.Slug,
 		&target.Environment.PromotionBackupMaxAgeSeconds, &target.Environment.PromotionBackupPolicyRevision,
 		&target.Environment.PromotionBackupWarnBeforeSeconds, &target.AccountID, &target.ProjectSlug,
-		&target.OrganizationID, &target.OrganizationSlug, &target.OwnerID, &target.OwnerPlan, &target.OwnerEmail)
+		&target.OrganizationID, &target.OrganizationSlug)
 	if err != nil {
 		return target, ProjectEnvironmentBackupEvaluation{}, mapErr(err)
 	}
-	if target.OwnerID == "" {
+	target.Subjects, err = readEnvironmentBackupAlertSubjects(ctx, tx, target.OrganizationID)
+	if err != nil {
+		return target, ProjectEnvironmentBackupEvaluation{}, err
+	}
+	if len(target.Subjects) == 0 {
 		return target, ProjectEnvironmentBackupEvaluation{Status: api.BackupCoverageUnknown}, nil
 	}
 	var result ProjectEnvironmentBackupEvaluation
@@ -225,8 +237,35 @@ func evaluateEnvironmentBackupAlert(ctx context.Context, tx pgx.Tx, environmentI
 	return target, result, err
 }
 
-func recordEnvironmentBackupAlert(ctx context.Context, tx pgx.Tx, target ProjectEnvironmentBackupAlertTarget, alert *api.ProjectEnvironmentBackupAlert, now time.Time) error {
+func readEnvironmentBackupAlertSubjects(ctx context.Context, tx pgx.Tx, orgID string) ([]ProjectEnvironmentBackupAlertSubject, error) {
+	// The policy can be managed by verified owners and admins. Only owners
+	// can receive its email. Preserve their membership order for delivery.
+	rows, err := tx.Query(ctx, `
+		select a.id::text, a.plan, case when member.is_owner then coalesce(a.email::text, '') else '' end
+		from orgs o
+		join lateral (
+		    select o.personal_owner_account_id as account_id, true as is_owner, null::timestamptz as joined_at
+		    where o.personal_org
+		    union all
+		    select m.account_id, m.role='owner', m.joined_at
+		    from org_memberships m
+		    where m.org_id=o.id and not o.personal_org and m.removed_at is null and m.role in ('owner','admin')
+		) member on true
+		join accounts a on a.id=member.account_id
+		where o.id=$1 and a.status in ('active','past_due')
+		  and a.deletion_requested_at is null and a.email_verified_at is not null
+		order by member.joined_at, a.id
+	`, orgID)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	subjects, err := pgx.CollectRows(rows, pgx.RowToStructByPos[ProjectEnvironmentBackupAlertSubject])
+	return subjects, mapErr(err)
+}
+
+func recordEnvironmentBackupAlert(ctx context.Context, tx pgx.Tx, target ProjectEnvironmentBackupAlertTarget, result ProjectEnvironmentBackupEvaluation, now time.Time) error {
 	env := target.Environment
+	alert := result.Alert
 	var database, archive, stage string
 	if alert != nil {
 		first := alert.Databases[0]
@@ -242,14 +281,19 @@ func recordEnvironmentBackupAlert(ctx context.Context, tx pgx.Tx, target Project
 	if err != nil || alert == nil {
 		return err
 	}
+	emailStatus := "skipped"
+	if result.RecipientEmail != "" {
+		emailStatus = "pending"
+	}
 	_, err = tx.Exec(ctx, `
 		insert into project_environment_backup_alerts
-			(environment_id, org_id, policy_revision, warn_before_seconds, database_id, archive_id, stage, opened_at, available_at)
-		values ($1,$2,$3,$4,$5,$6,$7,$8,$8)
+			(environment_id, org_id, policy_revision, warn_before_seconds, database_id, archive_id, stage, opened_at, available_at, email_status)
+		values ($1,$2,$3,$4,$5,$6,$7,$8,$8,$9)
 		on conflict on constraint project_environment_backup_alert_identity do update
-		set resolved_at=null, email_status='pending', opened_at=$8, available_at=$8, attempts=0, lease_token=null
-		where project_environment_backup_alerts.resolved_at is not null and project_environment_backup_alerts.email_status='skipped'
-	`, env.ID, target.OrganizationID, env.PromotionBackupPolicyRevision, env.PromotionBackupWarnBeforeSeconds, database, archive, stage, now)
+		set resolved_at=null, email_status=excluded.email_status, opened_at=$8, available_at=$8, attempts=0, lease_token=null
+		where project_environment_backup_alerts.email_status='skipped'
+		  and (project_environment_backup_alerts.resolved_at is not null or excluded.email_status='pending')
+	`, env.ID, target.OrganizationID, env.PromotionBackupPolicyRevision, env.PromotionBackupWarnBeforeSeconds, database, archive, stage, now, emailStatus)
 	return err
 }
 
@@ -294,7 +338,7 @@ func (s *PgStore) ReadProjectEnvironmentBackupAlertDelivery(ctx context.Context,
 		if err != nil {
 			return err
 		}
-		if target.OrganizationID != delivery.OrganizationID || target.OwnerEmail == "" ||
+		if target.OrganizationID != delivery.OrganizationID ||
 			target.Environment.PromotionBackupPolicyRevision != delivery.PolicyRevision ||
 			target.Environment.PromotionBackupWarnBeforeSeconds != delivery.WarnBeforeSeconds {
 			return ErrNotFound
@@ -304,6 +348,10 @@ func (s *PgStore) ReadProjectEnvironmentBackupAlertDelivery(ctx context.Context,
 			if !result.resolvesAlerts() {
 				return ErrProjectEnvironmentBackupGateUnavailable
 			}
+			return ErrNotFound
+		}
+		target.RecipientEmail = result.RecipientEmail
+		if target.RecipientEmail == "" {
 			return ErrNotFound
 		}
 		if alert.Status != delivery.Stage || alert.Databases[0].DatabaseID != delivery.DatabaseID || alert.Databases[0].ArchiveID != delivery.ArchiveID {

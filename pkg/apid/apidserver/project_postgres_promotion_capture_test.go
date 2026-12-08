@@ -4,9 +4,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	authmw "github.com/onebox-faas/faas/pkg/auth/middleware"
+	"github.com/onebox-faas/faas/pkg/dbqueryinsights"
+	"github.com/onebox-faas/faas/pkg/postgresdiagnosis"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -29,6 +32,23 @@ func TestPostgresPromotionCaptureRequiresAccountWideRead(t *testing.T) {
 				t.Fatalf("capture read allowed = %t, want %t", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestPromotionCaptureRetriesIncompleteSamplesDuringIngestion(t *testing.T) {
+	end := time.Now()
+	for _, code := range []string{"low_coverage", "no_observations"} {
+		result := &postgresdiagnosis.PromotionQueryImpact{Code: code, After: &postgresdiagnosis.IncidentWindow{End: end}}
+		if !retryPostgresPromotionCapture(result, end) {
+			t.Fatalf("%s finalized before the sample grace period", code)
+		}
+		if retryPostgresPromotionCapture(result, end.Add(dbqueryinsights.Interval)) {
+			t.Fatalf("%s still pending after the sample grace period", code)
+		}
+		result.Code = "promotion_query_windows_compared"
+		if retryPostgresPromotionCapture(result, end) {
+			t.Fatal("a complete comparison waited for the sample grace period")
+		}
 	}
 }
 
