@@ -24,6 +24,12 @@ package instancebridge
 //	bridge → client  "CLOSED <sessions-ended>\n"
 //	client → bridge  "WATCH\n"
 //	bridge → client  "RESUME\n" once per burst held at a quiet gate (gate.go)
+//	client → bridge  "EVENTS\n"
+//	bridge → client  resume and reported-exchange events (events.go)
+//	client → bridge  "HTTPCAP <n>\n"
+//	bridge → client  "HTTPCAP <n>\n"
+//	client → bridge  "INFLIGHT\n"
+//	bridge → client  "ONE <traceparent|-> <deadline-unix-ms>\n" or "NONE\n"
 //
 // The gate requests are slice 2's; FREEZE, CLOSE and the frozen and closing
 // states are slice 3's. A slice 2 bridge answers them with an error and
@@ -85,6 +91,10 @@ type Counters struct {
 	// live cancels each admitted session, for a retirement.
 	live    map[uint64]context.CancelCauseFunc
 	liveSeq uint64
+
+	// reports is what the bridge tells vmmd of the exchanges forwardd
+	// carries (events.go). It has its own lock.
+	reports reports
 }
 
 // Stats is a snapshot of Counters.
@@ -174,8 +184,12 @@ func serveControlConn(ctx context.Context, conn net.Conn, instance string, c *Co
 			return
 		}
 		cmd, arg, _ := strings.Cut(req, " ")
-		if cmd == "WATCH" {
+		switch cmd {
+		case "WATCH":
 			serveWatch(ctx, conn, r, c)
+			return
+		case "EVENTS":
+			serveEvents(ctx, conn, r, c)
 			return
 		}
 		answer, keep := answerControl(ctx, conn, c, cmd, arg)
@@ -213,6 +227,9 @@ func answerControl(ctx context.Context, conn net.Conn, c *Counters, cmd, arg str
 	case "OPEN":
 		c.Open()
 		return "OPEN", true
+	}
+	if answer, keep, ok := answerReports(c, cmd, arg); ok {
+		return answer, keep
 	}
 	return "ERR unknown request", false
 }

@@ -79,15 +79,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/forwardstream"
 	"github.com/onebox-faas/faas/pkg/instancebridge"
 	"github.com/onebox-faas/faas/pkg/netns"
-	"github.com/onebox-faas/faas/pkg/safetext"
 )
-
-// invocationMetadataMaxBytes bounds the HTTP method, request URI and header
-// values copied into invocation extension metadata. This runs on every
-// forwarded request, and the values are attacker-influenced, so the cut uses
-// safetext.Truncate: a byte slice would hand downstream consumers invalid
-// UTF-8 whenever a long header carried multi-byte text.
-const invocationMetadataMaxBytes = 1024
 
 // ForwardStreamMaxBodyBytes is the per-request body cap on the
 // streaming path (ADR-047 PR-B + PR-C, PR-D). Mirrors the
@@ -107,41 +99,14 @@ func invocationExtensionMetadata(req *vmmdpb.ForwardHTTPRequestInit) map[string]
 	if req == nil {
 		return nil
 	}
-	metadata := make(map[string]string, 5)
+	headers := make([][2]string, 0, len(req.GetHeaders()))
 	for _, header := range req.GetHeaders() {
-		if header == nil {
-			continue
-		}
-		value := safetext.Truncate(header.GetValue(), invocationMetadataMaxBytes)
-		switch strings.ToLower(header.GetName()) {
-		case "x-faas-invocation-id":
-			if value != "" {
-				metadata["invocation_id"] = value
-			}
-		case "x-faas-invocation-source":
-			if value != "" {
-				metadata["source"] = value
-			}
-		case "traceparent":
-			if value != "" {
-				metadata["traceparent"] = value
-			}
+		if header != nil {
+			headers = append(headers, [2]string{header.GetName(), header.GetValue()})
 		}
 	}
-	if _, ok := metadata["invocation_id"]; !ok {
-		if _, ok := metadata["source"]; !ok {
-			return nil
-		}
-	}
-	method := safetext.Truncate(req.GetMethod(), invocationMetadataMaxBytes)
-	uri := safetext.Truncate(req.GetRequestUri(), invocationMetadataMaxBytes)
-	if method != "" {
-		metadata["method"] = method
-	}
-	if uri != "" {
-		metadata["uri"] = uri
-	}
-	return metadata
+	// The bridge reports forwardd's invocations with the same rules.
+	return instancebridge.InvocationMetadata(req.GetMethod(), req.GetRequestUri(), headers)
 }
 
 // streamBridgeSessionDeadline is the wall-clock ceiling for a

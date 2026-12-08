@@ -330,7 +330,7 @@ func buildCountingServer(guestIP string, guestPort uint16, deadline time.Time, c
 	guestPool := newGuestTransportPool(guestIP)
 	handler := newHandlerWithPool(guestIP, guestPort, deadline, guestPool)
 	if counters != nil {
-		handler = countRequests(handler, counters)
+		handler = countRequests(reportExchanges(handler, counters), counters)
 	}
 	srv := &http.Server{
 		//nolint:staticcheck // ADR-127 §D2 (Layer 9) — the inner Handler is wrapped with

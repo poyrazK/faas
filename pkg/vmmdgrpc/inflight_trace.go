@@ -4,9 +4,6 @@ package vmmdgrpc
 import (
 	"context"
 	"net/netip"
-	"regexp"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -14,13 +11,9 @@ import (
 	"google.golang.org/grpc/status"
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
-	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/fcvm"
+	"github.com/onebox-faas/faas/pkg/instancebridge"
 )
-
-// traceparentPattern is the W3C trace-context version 00 header with a
-// non-zero trace id and parent id.
-var traceparentPattern = regexp.MustCompile(`^00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$`)
 
 // inflightForward is what vmmd keeps of an HTTP forward while it is in
 // flight: its traceparent (ADR-1138) and when its request budget runs out
@@ -89,38 +82,28 @@ func forwardOf(req *vmmdpb.ForwardHTTPRequestInit, now time.Time) inflightForwar
 	return inflightForward{traceparent: forwardTraceparent(req), deadline: forwardDeadline(req, now)}
 }
 
-// forwardDeadline is when the request's single X-Faas-Deadline-Ms budget,
-// counted from now, runs out; zero without one. Only the gateway sets the
-// header: it drops a customer-supplied x-faas-* header before forwarding.
+// forwardDeadline is when the request's X-Faas-Deadline-Ms budget, counted
+// from now, runs out; zero without one (instancebridge.RequestTrace, which
+// the bridge applies to forwardd's requests).
 func forwardDeadline(req *vmmdpb.ForwardHTTPRequestInit, now time.Time) time.Time {
-	value, count := "", 0
-	for _, h := range req.GetHeaders() {
-		if strings.EqualFold(h.GetName(), api.DeadlineHeader) {
-			value = strings.TrimSpace(h.GetValue())
-			count++
-		}
-	}
-	ms, err := strconv.ParseInt(value, 10, 64)
-	if count != 1 || err != nil || ms <= 0 || ms > api.RequestBudgetPlanMax.Milliseconds() {
-		return time.Time{}
-	}
-	return now.Add(time.Duration(ms) * time.Millisecond)
+	_, deadline := instancebridge.RequestTrace(initHeaders(req), now)
+	return deadline
 }
 
 // forwardTraceparent is the request's single valid W3C traceparent, or "".
 func forwardTraceparent(req *vmmdpb.ForwardHTTPRequestInit) string {
-	value, count := "", 0
+	traceparent, _ := instancebridge.RequestTrace(initHeaders(req), time.Time{})
+	return traceparent
+}
+
+func initHeaders(req *vmmdpb.ForwardHTTPRequestInit) [][2]string {
+	headers := make([][2]string, 0, len(req.GetHeaders()))
 	for _, h := range req.GetHeaders() {
-		if strings.EqualFold(h.GetName(), "traceparent") {
-			value = strings.TrimSpace(h.GetValue())
-			count++
+		if h != nil {
+			headers = append(headers, [2]string{h.GetName(), h.GetValue()})
 		}
 	}
-	match := traceparentPattern.FindStringSubmatch(value)
-	if count != 1 || match == nil || match[1] == strings.Repeat("0", 32) || match[2] == strings.Repeat("0", 16) {
-		return ""
-	}
-	return value
+	return headers
 }
 
 // InflightRequestTrace answers with the traceparent and deadline of the one
