@@ -86,7 +86,7 @@ func (h *Handler) linkOAuthConsumer(w http.ResponseWriter, r *http.Request, app 
 	// This gateway bills the caller's next call to the key's consumer; the
 	// others pick the link up when their cached entry expires.
 	h.oauthConsumerCache.put(oauthConsumerCacheKey(app.ID, issuer, claims.Subject),
-		oauthConsumerEntry{id: consumerID, active: true, expires: time.Now().Add(oauthConsumerTTL)})
+		oauthConsumerEntry{id: consumerID, active: true, expires: time.Now().Add(oauthConsumerTTL), fetched: time.Now()})
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(api.LinkConsumerResponse{ConsumerID: consumerID})
 }
