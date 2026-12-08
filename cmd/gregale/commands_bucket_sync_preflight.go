@@ -187,7 +187,9 @@ func preflightBucketSync(ctx context.Context, client bucketSyncPreflightClient, 
 				required := row.Expected.SizeBytes
 				var reclaim bucketSyncReclaimableStage
 				if parentExists && saved.PullParts != nil {
-					required -= checkBucketSyncStagedParts(ctx, client, plan, entry, parent, saved, &row)
+					var verified int64
+					verified, reclaim = checkBucketSyncStagedParts(ctx, client, plan, entry, parent, saved, &row)
+					required -= verified
 				} else if parentExists && saved.PullStage != "" && saved.PullSHA256 == "" {
 					reclaim = estimateBucketSyncReclaimableStage(parent, saved.PullStage)
 				}
@@ -377,21 +379,23 @@ func checkBucketSyncPublishReady(ctx context.Context, root, parent *os.Root, ent
 	row.Status, row.Detail = "ready", "verified stage is ready to publish"
 }
 
-func checkBucketSyncStagedParts(ctx context.Context, client bucketTransferClient, plan bucketSyncPlan, entry bucketSyncEntry, parent *os.Root, saved bucketSyncEntryCheckpoint, row *bucketSyncPreflightEntry) int64 {
+func checkBucketSyncStagedParts(ctx context.Context, client bucketTransferClient, plan bucketSyncPlan, entry bucketSyncEntry, parent *os.Root, saved bucketSyncEntryCheckpoint, row *bucketSyncPreflightEntry) (int64, bucketSyncReclaimableStage) {
+	var noReclaim bucketSyncReclaimableStage
 	before, err := parent.Lstat(saved.PullStage)
 	if errors.Is(err, fs.ErrNotExist) {
-		return 0
+		return 0, noReclaim
 	}
 	if err != nil {
 		row.Status, row.Detail = "local_unreadable", redactErrorText(err.Error())
-		return 0
+		return 0, noReclaim
 	}
 	if !before.Mode().IsRegular() || before.Mode().Perm()&0077 != 0 || checkBucketDownloadLinkCount(before) != nil {
 		row.Status, row.Detail = "local_conflict", "restore stage is not a private regular file"
-		return 0
+		return 0, noReclaim
 	}
-	if !slices.Contains(saved.PullParts.Completed, 1) && len(saved.PullParts.Prefixes) == 0 {
-		return 0
+	hasProgress := slices.Contains(saved.PullParts.Completed, 1) || len(saved.PullParts.Prefixes) != 0
+	if !hasProgress && before.Size() == 0 {
+		return 0, noReclaim
 	}
 
 	metadataCtx, cancel := context.WithTimeout(ctx, bucketSyncPreflightTimeout)
@@ -403,40 +407,52 @@ func checkBucketSyncStagedParts(ctx context.Context, client bucketTransferClient
 	switch {
 	case errors.Is(err, errBucketSyncPullRemote):
 		row.Status, row.Detail = "changed", errBucketSyncPullRemote.Error()
-		return 0
-	case err != nil || layout == "":
-		// Budget the full object when current part checksums are unavailable.
-		return 0
+		return 0, noReclaim
+	case err != nil:
+		return 0, noReclaim
+	case layout == "":
+		// Whole-object fallback discards an incomplete stage before
+		// reserving the full size. A complete stage can still be reused.
+		if slices.Contains(saved.PullParts.Completed, 0) {
+			reclaim := estimateBucketSyncReclaimableStage(parent, saved.PullStage)
+			if sameBucketSyncStage(before, reclaim.info) {
+				return 0, reclaim
+			}
+		}
+		return 0, noReclaim
 	case !saved.PullParts.matches(layout, download):
 		row.Status, row.Detail = "changed", "multipart layout differs from the restore checkpoint"
-		return 0
+		return 0, noReclaim
+	}
+	if !hasProgress {
+		return 0, noReclaim
 	}
 	stage, err := openBucketSyncRetainedStage(parent, saved.PullStage, before, os.O_RDONLY)
 	if errors.Is(err, fs.ErrNotExist) {
-		return 0
+		return 0, noReclaim
 	}
 	if errors.Is(err, errBucketSyncPullDestination) {
 		row.Status, row.Detail = "local_conflict", "restore stage changed during preflight"
-		return 0
+		return 0, noReclaim
 	}
 	if err != nil {
 		row.Status, row.Detail = "local_unreadable", redactErrorText(err.Error())
-		return 0
+		return 0, noReclaim
 	}
 	defer stage.Close()
 
 	completed, partial, err := verifyBucketSyncPullParts(ctx, stage, download, slices.Clone(saved.PullParts.Completed), saved.PullParts.Prefixes, &progress)
 	if err != nil {
 		row.Status, row.Detail = "local_unreadable", redactErrorText(err.Error())
-		return 0
+		return 0, noReclaim
 	}
 	after, err := parent.Lstat(saved.PullStage)
 	if err != nil || !os.SameFile(before, after) || before.Size() != after.Size() ||
 		!before.ModTime().Equal(after.ModTime()) || before.Mode() != after.Mode() || checkBucketDownloadLinkCount(after) != nil {
 		row.Status, row.Detail = "local_conflict", "restore stage changed during preflight"
-		return 0
+		return 0, noReclaim
 	}
-	return completed + partial
+	return completed + partial, noReclaim
 }
 
 // checkBucketSyncBatch requests fallback only for servers without the route or

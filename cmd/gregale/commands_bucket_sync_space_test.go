@@ -328,7 +328,9 @@ func TestBucketSyncPreflightCreditsStartupCleanupOnBlockedVolume(t *testing.T) {
 	}{
 		{name: "shared replacement bytes", replacement: true, wantSibling: "ready", wantBlocked: "insufficient_space"},
 		{name: "private replacement bytes", replacement: true, reserve: 4 * mib, wantSibling: "insufficient_space", wantBlocked: "insufficient_space"},
-		{name: "ordinary stage is removed by its worker", wantSibling: "insufficient_space", wantBlocked: "insufficient_space"},
+		{name: "siblings depend on cleanup by a quota-blocked worker", wantSibling: "space_unverified", wantBlocked: "insufficient_space"},
+		{name: "worker cleanup could admit a previously blocked sibling", free: 5 * mib, oneSibling: true, wantSibling: "space_unverified", wantBlocked: "insufficient_space"},
+		{name: "quota-blocked worker only frees private reserve", reserve: 4 * mib, free: 5 * mib, oneSibling: true, wantSibling: "insufficient_space", wantBlocked: "insufficient_space"},
 		{name: "conflicting destination has a shared replacement", replacement: true, conflict: true, wantSibling: "ready", wantBlocked: "local_conflict"},
 		{name: "startup cleanup could admit a previously blocked sibling", replacement: true, conflict: true, free: 5 * mib, oneSibling: true, wantSibling: "space_unverified", wantBlocked: "local_conflict"},
 		{name: "startup cleanup cannot raise a sibling quota", replacement: true, conflict: true, free: 5 * mib, quota: 4 * mib, oneSibling: true, wantSibling: "insufficient_space", wantBlocked: "local_conflict"},

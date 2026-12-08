@@ -389,9 +389,11 @@ Preflight sums the bytes still needed by filesystem and uses the nearest
 existing parent for a directory that apply will create. With `--resume`, it
 excludes completed files that match their checkpoints. For staged multipart
 downloads, it checks the pinned layout and part checksums and counts the
-parts that still need to be fetched. It uses the full planned size when the
-layout is unavailable. For incomplete single-stream downloads, it estimates
-the allocated space apply can reclaim by discarding an obsolete stage.
+parts that still need to be fetched. When the layout is unavailable and apply
+will restart an incomplete multipart download as a whole-object read, preflight
+budgets the full planned size and estimates the space reclaimed by discarding
+the stage. It also estimates reclaimable space for incomplete single-stream
+downloads.
 Preflight also estimates the space reclaimable from an interrupted replacement.
 Preflight reads layout metadata and staged files without transferring object
 data or updating checkpoints.
@@ -413,9 +415,10 @@ When download order determines which quota-limited files fit and can change the
 shared result, preflight reports `space_unverified`. Interrupted replacements
 reclaimed at startup can contribute shared space even when their volume is over
 quota or their destination is occupied. Preflight also reports
-`space_unverified` when startup cleanup on a sibling volume might make a
-currently blocked download fit, or when capacity depends on when workers
-discard their obsolete stages.
+`space_unverified` when cleanup on a sibling volume might make a currently
+blocked download fit, or when capacity depends on when workers discard their
+obsolete stages. A worker can discard a stage even when its own volume quota
+still blocks the download.
 On macOS, preflight reads shared capacity through `diskutil` and counts unused
 APFS reserves toward downloads and the free-space floor on the volumes that own
 them. If a measurement is unavailable, preflight reports `space_unverified`
