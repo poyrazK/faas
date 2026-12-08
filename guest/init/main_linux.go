@@ -2131,6 +2131,9 @@ func buildArgv(m api.BuildManifest) []string {
 			for i, key := range m.DockerfileBuild.SSH {
 				argv = append(argv, "--ssh", key.ID+"="+buildSSHKeyPath(i))
 			}
+			// build.cache_from, network, extra_hosts, shm_size, ulimits and
+			// labels (ADR-20261208130000).
+			argv = append(argv, m.DockerfileBuild.BuildKitArgs()...)
 		}
 		for _, key := range publicBuildURLKeys(m.PublicBuildURLs) {
 			argv = append(argv, "--opt", "build-arg:"+key+"="+m.PublicBuildURLs[key])
