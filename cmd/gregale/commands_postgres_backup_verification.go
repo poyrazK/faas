@@ -149,27 +149,30 @@ func printPostgresBackupWaitError(err error, org string, recovery postgresBackup
 }
 
 func waitForPostgresBackup[T interface{ Done() bool }](ctx context.Context, run T, interval time.Duration, read func(context.Context) (T, error)) (T, error) {
-	timer := time.NewTimer(interval)
-	defer timer.Stop()
 	for !run.Done() {
-		select {
-		case <-ctx.Done():
-			return run, ctx.Err()
-		case <-timer.C:
-		}
-		next, err := read(ctx)
-		if err == nil {
-			run = next
-			timer.Reset(interval)
-			continue
-		}
-		if !api.TransientReadError(err) {
+		if err := sleepContext(ctx, interval); err != nil {
 			return run, err
 		}
-		now := time.Now()
-		timer.Reset(max(interval, api.RetryAfterAt(err, now).Sub(now)))
+		next, err := readPostgresBackupWithRetry(ctx, interval, read)
+		if err != nil {
+			return run, err
+		}
+		run = next
 	}
 	return run, nil
+}
+
+func readPostgresBackupWithRetry[T any](ctx context.Context, interval time.Duration, read func(context.Context) (T, error)) (T, error) {
+	for {
+		result, err := read(ctx)
+		if !api.TransientReadError(err) {
+			return result, err
+		}
+		now := time.Now()
+		if err := sleepContext(ctx, max(interval, api.RetryAfterAt(err, now).Sub(now))); err != nil {
+			return result, err
+		}
+	}
 }
 
 func printPostgresBackupVerification(run api.ManagedPostgresBackupVerification) int {

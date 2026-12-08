@@ -866,20 +866,20 @@ func (h *Handler) upload(w http.ResponseWriter, r *http.Request, req requestCont
 	if req.credential.URL == nil && !h.checkWritePressure(w, r, req, "put", r.ContentLength) {
 		return
 	}
-	file, cleanup, ok := h.stageUpload(w, r, req)
-	if !ok {
+	upload := h.stageUpload(w, r, req)
+	if upload == nil {
 		return
 	}
-	defer cleanup()
+	defer upload.cleanup()
 	if _, ok := req.provider.(objectstorage.TrackedObjectPresigner); ok || req.credential.URL != nil {
-		h.performTrackedGatewayPut(w, r, req, key, file, metadata)
+		h.performTrackedGatewayPut(w, r, req, key, upload, metadata)
 		return
 	}
 	if !req.encryption.Empty() {
 		h.unsupported(w, r, req.requestID)
 		return
 	}
-	h.performLegacyGatewayPut(w, r, req, key, file, metadata)
+	h.performLegacyGatewayPut(w, r, req, key, upload.file, metadata)
 }
 
 func (h *Handler) deleteObjects(w http.ResponseWriter, r *http.Request, req requestContext) {

@@ -20,25 +20,30 @@ func validGatewayETag(etag string) bool {
 	return strings.TrimSpace(etag) != "" && len(etag) <= api.MaxObjectWriteETagBytes && !strings.ContainsAny(etag, "\r\n")
 }
 
-func (h *Handler) performTrackedGatewayPut(w http.ResponseWriter, r *http.Request, req requestContext, key string, file *os.File, metadata objectstorage.ObjectMetadata) {
+func (h *Handler) performTrackedGatewayPut(w http.ResponseWriter, r *http.Request, req requestContext, key string, upload *stagedUpload, metadata objectstorage.ObjectMetadata) {
+	// A backup PUT owns a prepared receipt before admission rechecks the URL.
+	abort := upload.abort
+	defer func() {
+		if abort != nil {
+			abort("dispatch_failed")
+		}
+	}()
 	st, c, ok := h.admitGatewayPut(w, r, req, key, metadata.ContentType)
 	if !ok {
 		return
 	}
 	w.Header().Set("X-Gregale-Upload-ID", c.ID)
-	if req.credential.PostgresBackupURL() {
+	if abort != nil {
 		c.RecoveryToken = req.requestID
-	}
-	dispatched := false
-	defer func(parent context.Context) {
-		if !dispatched {
+	} else {
+		abort = func(errorCode string) {
 			c.Status = "failed"
-			c.ErrorCode = "dispatch_failed"
-			_, _ = h.finishGatewayPut(parent, st, c, req.credential.URL != nil)
+			c.ErrorCode = errorCode
+			_, _ = h.finishGatewayPut(r.Context(), st, c, req.credential.URL != nil)
 		}
-	}(r.Context())
+	}
 	ctx := r.Context()
-	upstream, err := h.gatewayPutRequest(ctx, r, req, key, file, metadata, c)
+	upstream, err := h.gatewayPutRequest(ctx, r, req, key, upload.file, metadata, c)
 	if err != nil {
 		if errors.Is(err, state.ErrObjectBudget) || errors.Is(err, state.ErrObjectCapacity) || errors.Is(err, state.ErrObjectUsageStale) || errors.Is(err, state.ErrConflict) {
 			h.writeAdmissionError(w, r, req, err)
@@ -52,7 +57,7 @@ func (h *Handler) performTrackedGatewayPut(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	c = intent
-	dispatched = true
+	abort = nil
 	// Disable redirects even when an injected client permits them. No replayable body.
 	client := *h.transferClient(req.credential)
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }

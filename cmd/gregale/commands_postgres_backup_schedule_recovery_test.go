@@ -59,9 +59,10 @@ func TestPostgresBackupScheduleRecoveryWaitCLI(t *testing.T) {
 	swapped.OperationID = uuid.NewString()
 
 	type read struct {
-		receipt api.BackupScheduleRecoveryReceipt
-		recheck *api.BackupSchedulePromotionRecheck
-		stall   bool
+		receipt    api.BackupScheduleRecoveryReceipt
+		recheck    *api.BackupSchedulePromotionRecheck
+		stall      bool
+		retryAfter string
 	}
 	for _, tc := range []struct {
 		name, timeout, outcome string
@@ -71,9 +72,12 @@ func TestPostgresBackupScheduleRecoveryWaitCLI(t *testing.T) {
 		exit                   int
 		resumable              bool
 	}{
-		{name: "wait_then_recheck", timeout: "15s", outcome: "verified",
-			reads: []read{{receipt: pending}, {receipt: verified}, {receipt: verified, recheck: ready}},
-			last:  verified, gate: api.BackupSchedulePromotionReady},
+		{name: "wait_then_recheck_with_transient_reads", timeout: "30s", outcome: "verified",
+			reads: []read{
+				{retryAfter: "1"}, {receipt: pending}, {retryAfter: "1"}, {receipt: verified},
+				{recheck: ready, retryAfter: "1"}, {receipt: verified, recheck: ready},
+			},
+			last: verified, gate: api.BackupSchedulePromotionReady},
 		{name: "incomplete_promotion", timeout: "15s", outcome: "promotion_blocked",
 			reads: []read{{receipt: verified}, {receipt: verified, recheck: incomplete}},
 			last:  verified, gate: api.BackupSchedulePromotionIncomplete, exit: 1},
@@ -85,15 +89,18 @@ func TestPostgresBackupScheduleRecoveryWaitCLI(t *testing.T) {
 			reads: []read{{receipt: pending}}, last: pending, exit: 3, resumable: true},
 		{name: "timeout_during_recheck", timeout: "1s", outcome: "timed_out",
 			reads: []read{{receipt: verified}, {recheck: ready, stall: true}}, last: verified, exit: 3, resumable: true},
+		{name: "retry_after_exceeds_wait_deadline", timeout: "5s", outcome: "timed_out",
+			reads: []read{{receipt: verified}, {recheck: ready, retryAfter: "60"}}, last: verified, exit: 3, resumable: true},
 		{name: "reject_replaced_operation", timeout: "15s", outcome: "read_failed",
 			reads: []read{{receipt: verified}, {receipt: swapped, recheck: ready}}, last: verified, exit: 1, resumable: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls atomic.Int32
+			var linked atomic.Bool
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				idx := int(calls.Add(1)) - 1
 				wantDB := schedule.Database
-				if idx > 0 {
+				if linked.Load() {
 					wantDB = schedule.DatabaseID
 				}
 				expectedPath := strings.SplitN(schedule.RecoveryStatusCheck(org).APIPath, "?", 2)[0]
@@ -110,6 +117,12 @@ func TestPostgresBackupScheduleRecoveryWaitCLI(t *testing.T) {
 					<-r.Context().Done()
 					return
 				}
+				if step.retryAfter != "" {
+					w.Header().Set("Retry-After", step.retryAfter)
+					api.WriteProblem(w, api.ErrCapacity("The backup schedule recovery receipt could not be read."))
+					return
+				}
+				linked.Store(true)
 				_ = json.NewEncoder(w).Encode(api.ProjectBackupScheduleRecoveryStatus{
 					ProjectBackupScheduleRecoveryScope: schedule, Recovery: step.receipt,
 					PromotionChecks: schedule.RecoveryPromotionChecks(org), PromotionRecheck: step.recheck,

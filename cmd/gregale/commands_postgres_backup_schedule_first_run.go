@@ -11,17 +11,28 @@ import (
 )
 
 func checkPostgresBackupScheduleFirstRun(ctx context.Context, client *api.Client, project, planID, database string, requireHeadroom, wait bool, timeout time.Duration) int {
+	const interval = 3 * time.Second
+	read := func(ctx context.Context) (api.ProjectBackupScheduleFirstRun, error) {
+		return client.GetProjectBackupScheduleFirstRun(ctx, project, planID, database)
+	}
+	var status api.ProjectBackupScheduleFirstRun
+	var err error
 	if wait {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
+		status, err = readPostgresBackupWithRetry(ctx, interval, read)
+	} else {
+		status, err = read(ctx)
 	}
-	status, err := client.GetProjectBackupScheduleFirstRun(ctx, project, planID, database)
 	if err != nil {
+		if wait && ctx.Err() == context.DeadlineExceeded {
+			return printPostgresBackupScheduleFirstRunTimeout()
+		}
 		return printErr("Could not read the reviewed PostgreSQL schedule's first run", err)
 	}
-	if wait && !status.Done() {
-		status, err = waitForPostgresBackupScheduleFirstRun(ctx, client, project, planID, database, status, 3*time.Second)
+	if wait {
+		status, err = waitForPostgresBackup(ctx, status, interval, read)
 	}
 	if jsonOutput {
 		if exit := jsonOut(writeJSON(status)); exit != 0 {
@@ -35,13 +46,7 @@ func checkPostgresBackupScheduleFirstRun(ctx context.Context, client *api.Client
 	}
 	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
-			return printErr("PostgreSQL backup wait timed out", &APIError{Problem: api.Problem{
-				Status: http.StatusRequestTimeout,
-				Code:   "backup_schedule_first_run_wait_timeout",
-				Title:  "PostgreSQL backup wait timed out",
-				Detail: "The latest first-run status was still pending when the wait ended.",
-				Hint:   "Run the same check again to read the latest status or resume waiting.",
-			}})
+			return printPostgresBackupScheduleFirstRunTimeout()
 		}
 		return printErr("Stopped waiting for the reviewed PostgreSQL schedule's first run", err)
 	}
@@ -51,22 +56,14 @@ func checkPostgresBackupScheduleFirstRun(ctx context.Context, client *api.Client
 	return 0
 }
 
-func waitForPostgresBackupScheduleFirstRun(ctx context.Context, client *api.Client, project, planID, database string, status api.ProjectBackupScheduleFirstRun, interval time.Duration) (api.ProjectBackupScheduleFirstRun, error) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for !status.Done() {
-		select {
-		case <-ctx.Done():
-			return status, ctx.Err()
-		case <-ticker.C:
-		}
-		next, err := client.GetProjectBackupScheduleFirstRun(ctx, project, planID, database)
-		if err != nil {
-			return status, err
-		}
-		status = next
-	}
-	return status, nil
+func printPostgresBackupScheduleFirstRunTimeout() int {
+	return printErr("PostgreSQL backup wait timed out", &APIError{Problem: api.Problem{
+		Status: http.StatusRequestTimeout,
+		Code:   "backup_schedule_first_run_wait_timeout",
+		Title:  "PostgreSQL backup wait timed out",
+		Detail: "The wait ended before a terminal first-run status could be read.",
+		Hint:   "Run the same check again to read the latest status or resume waiting.",
+	}})
 }
 
 func renderPostgresBackupScheduleFirstRun(status api.ProjectBackupScheduleFirstRun) {

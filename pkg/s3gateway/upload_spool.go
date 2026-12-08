@@ -40,16 +40,23 @@ func closeUnreadUploadConnection(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Connection", "close")
 	}
 }
-func (h *Handler) stageUpload(w http.ResponseWriter, r *http.Request, req requestContext) (*os.File, func(), bool) {
+
+type stagedUpload struct {
+	file    *os.File
+	cleanup func()
+	abort   func(errorCode string)
+}
+
+func (h *Handler) stageUpload(w http.ResponseWriter, r *http.Request, req requestContext) *stagedUpload {
 	if !h.reserveUploadStage(w, r, req) {
-		return nil, func() {}, false
+		return nil
 	}
 	release := func() { h.releaseSpool(r.ContentLength); h.releasePutSlot(req.bucket.AccountID) }
 	file, err := os.CreateTemp(h.spoolDir, "gregale-s3-put-*")
 	if err != nil {
 		release()
 		writeS3Error(w, http.StatusServiceUnavailable, "ServiceUnavailable", "Gregale could not stage this upload.", r.URL.Path, req.requestID)
-		return nil, func() {}, false
+		return nil
 	}
 	name := file.Name()
 	cleanup := func() {
@@ -59,25 +66,25 @@ func (h *Handler) stageUpload(w http.ResponseWriter, r *http.Request, req reques
 		}
 		release()
 	}
-	var abort func()
+	var abort func(string)
 	if req.credential.PostgresBackupURL() {
 		var ok bool
 		abort, ok = h.startPostgresBackupURLUpload(w, r, req)
 		if !ok {
 			cleanup()
-			return nil, func() {}, false
+			return nil
 		}
 	}
 	if !h.spoolUploadBody(w, r, req, file) {
 		cleanup()
 		if abort != nil {
-			abort()
+			abort("staging_failed")
 		}
-		return nil, func() {}, false
+		return nil
 	}
-	return file, cleanup, true
+	return &stagedUpload{file: file, cleanup: cleanup, abort: abort}
 }
-func (h *Handler) startPostgresBackupURLUpload(w http.ResponseWriter, r *http.Request, req requestContext) (func(), bool) {
+func (h *Handler) startPostgresBackupURLUpload(w http.ResponseWriter, r *http.Request, req requestContext) (func(string), bool) {
 	st, ok := h.store.(interface {
 		state.ObjectURLCapabilityStore
 		state.ObjectTrackedGatewayUploadStore
@@ -94,9 +101,9 @@ func (h *Handler) startPostgresBackupURLUpload(w http.ResponseWriter, r *http.Re
 		h.writeAdmissionError(w, r, req, err)
 		return nil, false
 	}
-	return func() {
+	return func(errorCode string) {
 		c.Status = "failed"
-		c.ErrorCode = "staging_failed"
+		c.ErrorCode = errorCode
 		_, _ = h.finishGatewayPut(r.Context(), st, c, true)
 	}, true
 }

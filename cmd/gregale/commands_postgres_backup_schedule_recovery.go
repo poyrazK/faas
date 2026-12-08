@@ -173,13 +173,17 @@ func runPostgresBackupScheduleRecoveryWait(client *api.Client, project, planID, 
 }
 
 func waitForPostgresBackupScheduleRecovery(ctx context.Context, client *api.Client, project, planID, database string, checkPromotion bool, interval time.Duration) (api.ProjectBackupScheduleRecoveryStatus, error) {
-	latest, err := client.GetProjectBackupScheduleRecoveryStatus(ctx, project, planID, database)
+	latest, err := readPostgresBackupWithRetry(ctx, interval, func(ctx context.Context) (api.ProjectBackupScheduleRecoveryStatus, error) {
+		return client.GetProjectBackupScheduleRecoveryStatus(ctx, project, planID, database)
+	})
 	if err != nil {
 		return api.ProjectBackupScheduleRecoveryStatus{}, err
 	}
 	readLinked := func(check bool) (api.ProjectBackupScheduleRecoveryStatus, error) {
-		next, err := client.GetProjectBackupScheduleRecoveryStatusWithOptions(ctx, project, planID, latest.DatabaseID,
-			api.ProjectBackupScheduleRecoveryStatusOptions{CheckPromotion: check})
+		next, err := readPostgresBackupWithRetry(ctx, interval, func(ctx context.Context) (api.ProjectBackupScheduleRecoveryStatus, error) {
+			return client.GetProjectBackupScheduleRecoveryStatusWithOptions(ctx, project, planID, latest.DatabaseID,
+				api.ProjectBackupScheduleRecoveryStatusOptions{CheckPromotion: check})
+		})
 		if err != nil {
 			return latest, err
 		}

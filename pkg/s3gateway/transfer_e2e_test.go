@@ -254,6 +254,21 @@ func TestPostgresBackupArchiveUploadUsesExtendedBudgetPG(t *testing.T) {
 	postgresBackupArchiveUpload(t, st)
 }
 
+type postSpoolReceiptReadFailure struct {
+	Store
+	state.ObjectURLCapabilityStore
+	state.ObjectTrackedGatewayUploadStore
+	state.ObjectPreparedUploadFailureStore
+}
+
+func (s postSpoolReceiptReadFailure) GetObjectUploadReceipt(ctx context.Context, account, app, route, subject, id string) (state.ObjectUploadCompletion, error) {
+	c, err := s.ObjectTrackedGatewayUploadStore.GetObjectUploadReceipt(ctx, account, app, route, subject, id)
+	if err == nil && c.WritePhase == state.ObjectUploadPrepared && c.RecoveryToken != "" {
+		return state.ObjectUploadCompletion{}, errors.New("catalog temporarily unavailable after staging")
+	}
+	return c, err
+}
+
 func postgresBackupArchiveUpload(t *testing.T, st multipartCopyIntegrationStore) {
 	t.Helper()
 	p := &transferHTTPFixture{path: filepath.Join(t.TempDir(), "archive")}
@@ -295,45 +310,54 @@ func postgresBackupArchiveUpload(t *testing.T, st multipartCopyIntegrationStore)
 	if _, _, err := issuer.IssueObjectURLCredential(ctx, credential, receipt, h.registry.Accounting); !errors.Is(err, state.ErrConflict) {
 		t.Fatalf("ordinary URL got an extended credential lifetime: %v", err)
 	}
-	credential.Label = state.ObjectPostgresBackupURLLabel
-	if _, _, err := issuer.IssueObjectURLCredential(ctx, credential, receipt, h.registry.Accounting); err != nil {
-		t.Fatal(err)
-	}
 	// Public signing requires HTTPS. The local fixture uses HTTP on the
 	// same signed host, and SigV4 does not include the transport scheme.
 	endpoint := strings.Replace(*f.client.Options().BaseEndpoint, "http://", "https://", 1)
-	signed, err := objectstorage.PresignPublicObject(ctx, endpoint, "us-east-1", bucket.Name, access, testSecret, objectstorage.SignRequest(input), now)
-	if err != nil {
-		t.Fatal(err)
+	credential.Label = state.ObjectPostgresBackupURLLabel
+	issue := func() objectstorage.SignedRequest {
+		t.Helper()
+		access, _, err := api.GenerateObjectS3Credential()
+		if err != nil {
+			t.Fatal(err)
+		}
+		credential.ID, credential.AccessKeyID, credential.URL.ReceiptID = uuid.NewString(), access, uuid.NewString()
+		receipt.ID, receipt.SubjectID = credential.URL.ReceiptID, credential.ID
+		if _, _, err := issuer.IssueObjectURLCredential(ctx, credential, receipt, h.registry.Accounting); err != nil {
+			t.Fatalf("could not reserve the archive key: %v", err)
+		}
+		signed, err := objectstorage.PresignPublicObject(ctx, endpoint, "us-east-1", bucket.Name, access, testSecret, objectstorage.SignRequest(input), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return signed
 	}
-	truncated := httptest.NewRequestWithContext(ctx, signed.Method, signed.URL, http.NoBody)
-	truncated.ContentLength = size
-	for name, value := range signed.Headers {
-		truncated.Header.Set(name, value)
+	tracked := st.(state.ObjectTrackedGatewayUploadStore)
+	assertRejected := func(signed objectstorage.SignedRequest, body io.Reader, status int, responseCode, receiptCode string) {
+		t.Helper()
+		r := httptest.NewRequestWithContext(ctx, signed.Method, signed.URL, body)
+		r.ContentLength = size
+		for name, value := range signed.Headers {
+			r.Header.Set(name, value)
+		}
+		response := httptest.NewRecorder()
+		h.ServeHTTP(response, r)
+		if response.Code != status || !strings.Contains(response.Body.String(), responseCode) || p.puts.Load() != 0 {
+			t.Fatalf("rejected archive reached storage or returned an unexpected response: %d %s", response.Code, response.Body.String())
+		}
+		failed, err := tracked.GetObjectUploadReceipt(ctx, bucket.AccountID, bucket.AppID, "", credential.ID, receipt.ID)
+		if err != nil || failed.Status != "failed" || failed.ErrorCode != receiptCode || failed.WritePhase != state.ObjectUploadSettled {
+			t.Fatalf("rejected archive left a pending receipt: %+v (%v)", failed, err)
+		}
 	}
-	rejected := httptest.NewRecorder()
-	h.ServeHTTP(rejected, truncated)
-	if rejected.Code != http.StatusBadRequest || !strings.Contains(rejected.Body.String(), "IncompleteBody") || p.puts.Load() != 0 {
-		t.Fatalf("truncated archive reached storage or returned an unexpected response: %d %s", rejected.Code, rejected.Body.String())
+	assertRejected(issue(), http.NoBody, http.StatusBadRequest, "IncompleteBody", "staging_failed")
+	h.store = postSpoolReceiptReadFailure{
+		Store: st, ObjectURLCapabilityStore: issuer, ObjectTrackedGatewayUploadStore: tracked,
+		ObjectPreparedUploadFailureStore: st.(state.ObjectPreparedUploadFailureStore),
 	}
-	failed, err := st.(state.ObjectTrackedUploadStore).GetObjectUploadReceipt(ctx, bucket.AccountID, bucket.AppID, "", credential.ID, receipt.ID)
-	if err != nil || failed.Status != "failed" || failed.ErrorCode != "staging_failed" || failed.WritePhase != state.ObjectUploadSettled {
-		t.Fatalf("truncated archive left a pending receipt: %+v (%v)", failed, err)
-	}
+	assertRejected(issue(), strings.NewReader("x"), http.StatusServiceUnavailable, "ServiceUnavailable", "dispatch_failed")
+	h.store = st
 
-	access, _, err = api.GenerateObjectS3Credential()
-	if err != nil {
-		t.Fatal(err)
-	}
-	credential.ID, credential.AccessKeyID, credential.URL.ReceiptID = uuid.NewString(), access, uuid.NewString()
-	receipt.ID, receipt.SubjectID = credential.URL.ReceiptID, credential.ID
-	if _, _, err := issuer.IssueObjectURLCredential(ctx, credential, receipt, h.registry.Accounting); err != nil {
-		t.Fatalf("retry could not reserve the same archive key: %v", err)
-	}
-	signed, err = objectstorage.PresignPublicObject(ctx, endpoint, "us-east-1", bucket.Name, access, testSecret, objectstorage.SignRequest(input), now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	signed := issue()
 	localURL := strings.Replace(signed.URL, "https://", "http://", 1)
 	r, err := http.NewRequestWithContext(ctx, signed.Method, localURL, strings.NewReader("x"))
 	if err != nil {

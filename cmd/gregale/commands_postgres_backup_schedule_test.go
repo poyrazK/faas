@@ -386,6 +386,11 @@ func TestPostgresBackupScheduleFirstRunCLI(t *testing.T) {
 		response := result
 		requestCount := calls.Add(1)
 		status, _ := forcedStatus.Load().(string)
+		if status == "catalog_unavailable" || requestCount == 2 {
+			w.Header().Set("Retry-After", "1")
+			api.WriteProblem(w, api.ErrCapacity("The first-run receipt could not be read."))
+			return
+		}
 		switch {
 		case status == "missed_headroom":
 			response.Environments = append([]api.ProjectBackupScheduleFirstRunEnvironment(nil), result.Environments...)
@@ -442,10 +447,10 @@ func TestPostgresBackupScheduleFirstRunCLI(t *testing.T) {
 		checked.MinimumActualHeadroomSeconds == nil || *checked.MinimumActualHeadroomSeconds != deadline.Sub(completed).Seconds() {
 		t.Fatalf("first-run check lost verification headroom: %s (%v)", &stdout, err)
 	}
-	if exit := main.Run(append(args, "--daily-at", "14:00")); exit == 0 || calls.Load() != 2 {
+	if exit := main.Run(append(args, "--daily-at", "14:00")); exit == 0 || calls.Load() != 3 {
 		t.Fatalf("first-run check accepted schedule settings or sent a request: exit=%d calls=%d", exit, calls.Load())
 	}
-	if exit := main.Run([]string{"postgres", "backup-schedule", "orders", "--require-headroom"}); exit == 0 || calls.Load() != 2 {
+	if exit := main.Run([]string{"postgres", "backup-schedule", "orders", "--require-headroom"}); exit == 0 || calls.Load() != 3 {
 		t.Fatalf("gate accepted a missing plan or sent a request: exit=%d calls=%d", exit, calls.Load())
 	}
 
@@ -496,19 +501,33 @@ func TestPostgresBackupScheduleFirstRunCLI(t *testing.T) {
 		t.Fatalf("lookup trusted a follow-up in another organization: exit=%d output=%s", exit, &stdout)
 	}
 
-	forcedStatus.Store("verifying")
-	timeoutOutput, readStderr, restoreIO := main.SwapIO(t)
-	defer restoreIO()
-	exit := main.Run(append(args, "--require-headroom", "--wait", "--timeout", "2s"))
-	var pending api.ProjectBackupScheduleFirstRun
-	if err := json.Unmarshal(timeoutOutput.Bytes(), &pending); err != nil || exit != 3 || pending.HeadroomGate != api.BackupScheduleHeadroomPending {
-		t.Fatalf("timeout lost the last pending verdict: exit=%d output=%s (%v)", exit, timeoutOutput, err)
-	}
-	var problem api.Problem
-	stderr := readStderr()
-	if err := json.Unmarshal([]byte(stderr), &problem); err != nil || problem.Code != "backup_schedule_first_run_wait_timeout" {
-		t.Fatalf("timeout did not report the wait deadline: %s (%v)", stderr, err)
-	}
+	t.Run("timeout_preserves_last_receipt", func(t *testing.T) {
+		forcedStatus.Store("verifying")
+		timeoutOutput, readStderr, restoreIO := main.SwapIO(t)
+		defer restoreIO()
+		exit := main.Run(append(args, "--require-headroom", "--wait", "--timeout", "2s"))
+		var pending api.ProjectBackupScheduleFirstRun
+		if err := json.Unmarshal(timeoutOutput.Bytes(), &pending); err != nil || exit != 3 || pending.HeadroomGate != api.BackupScheduleHeadroomPending {
+			t.Fatalf("timeout lost the last pending verdict: exit=%d output=%s (%v)", exit, timeoutOutput, err)
+		}
+		var problem api.Problem
+		stderr := readStderr()
+		if err := json.Unmarshal([]byte(stderr), &problem); err != nil || problem.Code != "backup_schedule_first_run_wait_timeout" {
+			t.Fatalf("timeout did not report the wait deadline: %s (%v)", stderr, err)
+		}
+	})
+
+	t.Run("timeout_before_first_receipt", func(t *testing.T) {
+		forcedStatus.Store("catalog_unavailable")
+		initialOutput, initialStderr, restoreInitialIO := main.SwapIO(t)
+		defer restoreInitialIO()
+		exit := main.Run(append(args, "--wait", "--timeout", "1s"))
+		var problem api.Problem
+		if stderr := initialStderr(); json.Unmarshal([]byte(stderr), &problem) != nil ||
+			exit != 3 || initialOutput.Len() != 0 || problem.Code != "backup_schedule_first_run_wait_timeout" {
+			t.Fatalf("initial read did not stop at the wait deadline: exit=%d stdout=%s stderr=%s", exit, initialOutput, stderr)
+		}
+	})
 }
 
 func TestPostgresBackupScheduleHistoryCLI(t *testing.T) {
