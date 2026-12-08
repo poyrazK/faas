@@ -20,7 +20,10 @@ import (
 	"github.com/onebox-faas/faas/pkg/objectchecksum"
 )
 
-const bucketSyncPullStagePrefix = ".gregale-sync-pull-"
+const (
+	bucketSyncPullStagePrefix       = ".gregale-sync-pull-"
+	bucketSyncPullReplacementPrefix = ".gregale-sync-pull-replacement-"
+)
 
 type bucketSyncPullStage interface {
 	bucketDownloadPartFile
@@ -48,6 +51,12 @@ func validateBucketSyncPullCheckpoint(saved bucketSyncEntryCheckpoint, entry buc
 	}
 	if saved.PullParts != nil && (saved.Result.Status != "pending" || saved.PullSHA256 != "" || !saved.PullParts.valid()) {
 		return errors.New("invalid multipart pull checkpoint")
+	}
+	if saved.PullReplacement != "" {
+		id, replacement := strings.CutPrefix(saved.PullReplacement, bucketSyncPullReplacementPrefix)
+		if !replacement || !validBucketUploadID(id) || saved.PullReplacement == path.Base(entry.Path) || saved.PullParts == nil {
+			return errors.New("invalid pull replacement stage")
+		}
 	}
 	switch saved.Result.Status {
 	case "pending":
@@ -83,8 +92,11 @@ func applyBucketSyncReceiptRepairEntry(ctx context.Context, c bucketTransferClie
 	case err == nil:
 		if saved.PullStage != "" {
 			if parent, err := openBucketSyncPullDirectory(root, path.Dir(entry.Path), false); err == nil {
+				defer parent.Close()
+				if err := removeBucketSyncPullReplacement(parent, saved.PullReplacement); err != nil {
+					return bucketSyncPullOutcome(result, err), nil
+				}
 				removePublishedBucketSyncStage(parent, saved.PullStage, path.Base(entry.Path))
-				_ = parent.Close()
 			}
 		}
 		result.Status, result.Detail = "skipped", "local file matches its restore receipt"
@@ -183,6 +195,11 @@ func applyBucketSyncPullEntry(ctx context.Context, c bucketTransferClient, root 
 		return saveBucketSyncPullOutcome(checkpoint, result, saved.PullRepairSHA256, err)
 	}
 	defer parent.Close()
+
+	if err := removeBucketSyncPullReplacement(parent, saved.PullReplacement); err != nil {
+		return bucketSyncPullOutcome(saved.Result, err), nil
+	}
+	saved.PullReplacement = ""
 
 	var retained os.FileInfo
 	var removeUnverifiedStage bool
@@ -505,7 +522,12 @@ func replaceBucketSyncPullStage(ctx context.Context, c bucketTransferClient, roo
 	}
 	defer release()
 
-	temporary := bucketSyncPullStagePrefix + uuid.NewString()
+	temporary := bucketSyncPullReplacementPrefix + uuid.NewString()
+	saved.PullReplacement = temporary
+	// Make the replacement discoverable before it can consume disk space.
+	if err := writeBucketSyncCheckpoint(checkpoint, saved); err != nil {
+		return bucketSyncPullCheckpointError(result, err)
+	}
 	file, err := parent.OpenFile(temporary, os.O_RDWR|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
 		return bucketSyncPullOutcome(result, err), nil
@@ -513,7 +535,7 @@ func replaceBucketSyncPullStage(ctx context.Context, c bucketTransferClient, roo
 	defer func() {
 		_ = file.Close()
 		if temporary != "" {
-			_ = parent.Remove(temporary)
+			_ = removeBucketSyncPullReplacement(parent, temporary)
 		}
 	}()
 	progress.update("downloading", 0)
@@ -559,7 +581,7 @@ func publishRecoveredBucketSyncPull(ctx context.Context, root, parent *os.Root, 
 	if err := syncBucketSyncPullDirectory(parent); err != nil {
 		return bucketSyncPullOutcome(result, err), nil
 	}
-	saved.PullSHA256, saved.PullParts = hash, nil
+	saved.PullSHA256, saved.PullParts, saved.PullReplacement = hash, nil, ""
 	if err := writeBucketSyncCheckpoint(checkpoint, saved); err != nil {
 		return bucketSyncPullCheckpointError(result, err)
 	}
@@ -606,6 +628,27 @@ func inspectBucketSyncPullStage(parent *os.Root, stage string) (os.FileInfo, err
 		return nil, errBucketSyncPullDestination
 	}
 	return info, nil
+}
+
+func removeBucketSyncPullReplacement(parent *os.Root, name string) error {
+	if name == "" {
+		return nil
+	}
+	info, err := inspectBucketSyncPullStage(parent, name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	stat, owned := info.Sys().(*syscall.Stat_t)
+	if checkBucketDownloadLinkCount(info) != nil || !owned || stat.Uid != uint32(os.Geteuid()) {
+		return errBucketSyncPullDestination
+	}
+	if err := parent.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return syncBucketSyncPullDirectory(parent)
 }
 
 func openBucketSyncRetainedStage(parent *os.Root, stage string, expected os.FileInfo, mode int) (*os.File, error) {

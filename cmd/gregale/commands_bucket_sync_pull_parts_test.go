@@ -107,6 +107,15 @@ func testBucketSyncFullyStagedSpaceWait(t *testing.T, unavailable, damaged bool)
 		t.Fatal(err)
 	}
 	layout := sha256.Sum256(encoded)
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	entry := bucketSyncEntry{Key: key, Path: key, Action: "would_download", Remote: &bucketSyncRemoteObject{ETag: etag, SizeBytes: size}}
+	checkpoint := filepath.Join(t.TempDir(), "checkpoint.json")
+	interrupted := bucketSyncPullReplacementPrefix + uuid.NewString()
+	const interruptedBytes = 1 << 20
 	var plans atomic.Int32
 	var wholeReads atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -129,7 +138,15 @@ func testBucketSyncFullyStagedSpaceWait(t *testing.T, unavailable, damaged bool)
 			return
 		}
 		if unavailable && r.URL.Path == "/read" && r.Method == http.MethodGet && r.Header.Get("If-Match") == etag {
-			wholeReads.Add(1)
+			if wholeReads.Add(1) == 3 && damaged {
+				current, err := loadBucketSyncEntryCheckpoint(checkpoint, entry)
+				if err != nil || current.PullReplacement == "" || current.PullReplacement == interrupted {
+					t.Errorf("replacement is untracked before download: %+v (%v)", current, err)
+				}
+				if _, err := root.Stat(current.PullReplacement); err != nil {
+					t.Errorf("checkpoint replacement was not opened: %v", err)
+				}
+			}
 			w.Header().Set("ETag", etag)
 			w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 			for _, payload := range payloads {
@@ -158,12 +175,6 @@ func testBucketSyncFullyStagedSpaceWait(t *testing.T, unavailable, damaged bool)
 		})
 	}))
 	defer server.Close()
-	root, err := os.OpenRoot(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer root.Close()
-	entry := bucketSyncEntry{Key: key, Path: key, Action: "would_download", Remote: &bucketSyncRemoteObject{ETag: etag, SizeBytes: size}}
 	plan := bucketSyncPlan{App: "demo", Bucket: uuid.NewString(), Directory: root.Name(), Direction: "pull"}
 	saved := bucketSyncEntryCheckpoint{
 		Result:    bucketSyncApplyResult{Key: key, Path: key, Action: entry.Action, Status: "pending", Resumable: true},
@@ -173,13 +184,17 @@ func testBucketSyncFullyStagedSpaceWait(t *testing.T, unavailable, damaged bool)
 	if err := root.WriteFile(saved.PullStage, bytes.Join(payloads, nil), 0600); err != nil {
 		t.Fatal(err)
 	}
-	checkpoint := filepath.Join(t.TempDir(), "checkpoint.json")
 	if err := writeBucketSyncCheckpoint(checkpoint, saved); err != nil {
 		t.Fatal(err)
 	}
 	const floor = 1024
 	available := uint64(floor + size)
 	options := bucketSyncApplyOptions{resume: true, minFreeBytes: floor, spaceProbe: func(*os.Root) (uint64, uint64, error) {
+		if _, err := root.Lstat(interrupted); err == nil {
+			return 1, available - interruptedBytes, nil
+		} else if !os.IsNotExist(err) {
+			return 0, 0, err
+		}
 		return 1, available, nil
 	}}
 	ctx := t.Context()
@@ -229,6 +244,18 @@ func testBucketSyncFullyStagedSpaceWait(t *testing.T, unavailable, damaged bool)
 			if err != nil || saved.PullParts == nil {
 				t.Fatalf("replacement lost the retry checkpoint: %+v (%v)", saved, err)
 			}
+			// Model a prior process that stopped after writing to its replacement.
+			saved.PullReplacement = interrupted
+			if err := writeBucketSyncCheckpoint(checkpoint, saved); err != nil {
+				t.Fatal(err)
+			}
+			if err := root.WriteFile(interrupted, local[:interruptedBytes], 0600); err != nil {
+				t.Fatal(err)
+			}
+			saved, err = loadBucketSyncEntryCheckpoint(checkpoint, entry)
+			if err != nil {
+				t.Fatal(err)
+			}
 			available = uint64(floor + size)
 			wantPlans, wantReads = 4, 3
 		}
@@ -238,6 +265,13 @@ func testBucketSyncFullyStagedSpaceWait(t *testing.T, unavailable, damaged bool)
 		}
 		if content, err := root.ReadFile(key); err != nil || !bytes.Equal(content, bytes.Join(payloads, nil)) {
 			t.Fatalf("unexpected published contents: %d bytes (%v)", len(content), err)
+		}
+		if files, err := os.ReadDir(root.Name()); err != nil || len(files) != 1 || files[0].Name() != key {
+			t.Fatalf("restore left staging files: %v (%v)", files, err)
+		}
+		completed, err := loadBucketSyncEntryCheckpoint(checkpoint, entry)
+		if err != nil || completed.PullReplacement != "" {
+			t.Fatalf("completed restore retained its replacement receipt: %+v (%v)", completed, err)
 		}
 		return
 	}

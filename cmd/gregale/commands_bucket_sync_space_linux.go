@@ -17,6 +17,8 @@ func probeBucketSyncPoolAvailable(context.Context, uint64) (uint64, error) {
 	return 0, errors.New("container capacity is unavailable for this filesystem")
 }
 
+func measureBucketSyncVolumeReserve(*os.File, *bucketSyncFilesystemSample) {}
+
 func bucketSyncStagePrivateBytes(_ *os.Root, _ string, _ os.FileInfo, allocated uint64) uint64 {
 	return allocated
 }

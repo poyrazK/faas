@@ -152,6 +152,11 @@ func TestBucketSyncPreflightChecksSharedCapacityAndVolumeLimits(t *testing.T) {
 		name           string
 		firstFree      uint64
 		secondFree     uint64
+		firstReserve   uint64
+		firstUsed      uint64
+		secondReserve  uint64
+		secondUsed     uint64
+		reserveUnknown bool
 		firstRequired  int64
 		secondRequired int64
 		poolError      bool
@@ -161,6 +166,10 @@ func TestBucketSyncPreflightChecksSharedCapacityAndVolumeLimits(t *testing.T) {
 		{name: "volume quota", firstFree: 45 * gib, secondFree: 100 * gib, firstRequired: 35 * gib, secondRequired: 35 * gib, want: [2]string{"insufficient_space", "ready"}},
 		{name: "capacity within both limits", firstFree: 45 * gib, secondFree: 100 * gib, firstRequired: 20 * gib, secondRequired: 50 * gib, want: [2]string{"ready", "ready"}},
 		{name: "both volumes quota-limited", firstFree: 40 * gib, secondFree: 40 * gib, firstRequired: 20 * gib, secondRequired: 20 * gib, want: [2]string{"ready", "ready"}},
+		{name: "destination can use its own reserve", firstFree: 170 * gib, secondFree: 100 * gib, firstReserve: 90 * gib, firstUsed: 20 * gib, firstRequired: 80 * gib, secondRequired: 55 * gib, want: [2]string{"ready", "ready"}},
+		{name: "both destinations can use their own reserve", firstFree: 170 * gib, secondFree: 160 * gib, firstReserve: 90 * gib, firstUsed: 20 * gib, secondReserve: 65 * gib, secondUsed: 5 * gib, firstRequired: 110 * gib, secondRequired: 100 * gib, want: [2]string{"ready", "ready"}},
+		{name: "used reserves do not increase available capacity", firstFree: 105 * gib, secondFree: 100 * gib, firstReserve: 90 * gib, firstUsed: 85 * gib, secondReserve: 60 * gib, secondUsed: 60 * gib, firstRequired: 60 * gib, secondRequired: 60 * gib, want: [2]string{"insufficient_space", "insufficient_space"}},
+		{name: "unknown reserves cannot prove capacity", firstFree: 170 * gib, secondFree: 100 * gib, reserveUnknown: true, firstRequired: 80 * gib, secondRequired: 55 * gib, want: [2]string{"space_unverified", "space_unverified"}},
 		{name: "quota samples cannot verify pool", firstFree: 40 * gib, secondFree: 40 * gib, firstRequired: 20 * gib, secondRequired: 20 * gib, poolError: true, want: [2]string{"space_unverified", "space_unverified"}},
 		{name: "volume sample proves sufficient pool capacity", firstFree: 80 * gib, secondFree: 40 * gib, firstRequired: 30 * gib, secondRequired: 20 * gib, poolError: true, want: [2]string{"ready", "ready"}},
 	} {
@@ -179,9 +188,9 @@ func TestBucketSyncPreflightChecksSharedCapacityAndVolumeLimits(t *testing.T) {
 			}
 			probe := func(parent *os.Root) (bucketSyncFilesystemSample, error) {
 				if filepath.Base(parent.Name()) == "a" {
-					return bucketSyncFilesystemSample{device: 1, pool: 3, available: tc.firstFree}, nil
+					return bucketSyncFilesystemSample{device: 1, pool: 3, available: tc.firstFree, reserve: tc.firstReserve, used: tc.firstUsed, reserveUnknown: tc.reserveUnknown}, nil
 				}
-				return bucketSyncFilesystemSample{device: 2, pool: 3, available: tc.secondFree}, nil
+				return bucketSyncFilesystemSample{device: 2, pool: 3, available: tc.secondFree, reserve: tc.secondReserve, used: tc.secondUsed}, nil
 			}
 			report, err := preflightBucketSync(t.Context(), client, plan, bucketSyncPreflightOptions{
 				spaceProbe: probe, minFreeBytes: 20 * gib,

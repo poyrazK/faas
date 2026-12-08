@@ -28,6 +28,7 @@ type bucketSyncEntryCheckpoint struct {
 	Result           bucketSyncApplyResult `json:"result"`
 	Transfer         string                `json:"transfer,omitempty"`
 	PullStage        string                `json:"pull_stage,omitempty"`
+	PullReplacement  string                `json:"pull_replacement,omitempty"`
 	PullSHA256       string                `json:"pull_sha256,omitempty"`
 	PullRepairSHA256 string                `json:"pull_repair_sha256,omitempty"`
 	PullParts        *bucketSyncPullParts  `json:"pull_parts,omitempty"`
@@ -204,7 +205,7 @@ func loadBucketSyncEntryCheckpoint(path string, entry bucketSyncEntry) (bucketSy
 	if entry.Action == "would_download" {
 		return saved, validateBucketSyncPullCheckpoint(saved, entry)
 	}
-	if saved.PullStage != "" || saved.PullSHA256 != "" || saved.PullRepairSHA256 != "" || saved.PullParts != nil || saved.Result.Path != "" {
+	if saved.PullStage != "" || saved.PullReplacement != "" || saved.PullSHA256 != "" || saved.PullRepairSHA256 != "" || saved.PullParts != nil || saved.Result.Path != "" {
 		return bucketSyncEntryCheckpoint{}, errors.New("invalid pull data in an upload checkpoint")
 	}
 	switch saved.Transfer {

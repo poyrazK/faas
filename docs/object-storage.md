@@ -292,7 +292,8 @@ Downloads without a verified layout restart from the beginning of the file.
 When every part is already staged and the planner is unavailable, apply
 compares the stage against a guarded whole-object read before publishing it.
 If the stage differs, apply keeps it until a verified replacement is ready.
-Replacing the stage requires space for a second copy.
+Replacing the stage requires space for a second copy. On resume, apply removes
+any interrupted replacement before measuring space for another download.
 Apply checks any advertised full-object SHA-256 against the downloaded bytes.
 Save a fresh plan to reconsider conflicts. Use `--max-staging-bytes` to limit
 the bytes reserved by active downloads. The `--stream-multipart` flag applies
@@ -405,9 +406,10 @@ The JSON `filesystems` list reports `required_bytes` and `available_bytes`.
 When obsolete stages can free space, it reports `reclaimable_bytes`. It also reports
 `min_free_bytes` when a floor is set. Preflight checks each filesystem's
 available space and the combined demand on any APFS container they share.
-On macOS it reads the shared capacity through `diskutil`. If that measurement
-is unavailable, a volume sample can still establish sufficient space.
-Otherwise preflight reports the shared capacity as `space_unverified`.
+On macOS, preflight reads shared capacity through `diskutil` and counts unused
+APFS reserves toward downloads to the volumes that own them. If a measurement
+is unavailable, preflight reports `space_unverified` unless the remaining
+measurements establish sufficient space.
 
 Space measurements are available on Linux and macOS. Filesystems with too
 little space report `insufficient_space`. Where space cannot be measured,

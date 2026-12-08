@@ -69,6 +69,35 @@ func probeBucketSyncPoolAvailable(ctx context.Context, pool uint64) (uint64, err
 	return bucketSyncAPFSContainerAvailable(output, container)
 }
 
+func measureBucketSyncVolumeReserve(dir *os.File, sample *bucketSyncFilesystemSample) {
+	if sample.pool&bucketSyncAPFSPoolFlag == 0 {
+		return
+	}
+	// Read usage and reserve together. diskutil's CapacityInUse includes
+	// the unused reserve, so it cannot measure how much of it remains.
+	const volumeAttributes = unix.ATTR_VOL_SPACEAVAIL | unix.ATTR_VOL_SPACEUSED | unix.ATTR_VOL_RESERVED_SIZE
+	attributes := unix.Attrlist{Bitmapcount: 5, Commonattr: unix.ATTR_CMN_RETURNED_ATTRS, Volattr: unix.ATTR_VOL_INFO | volumeAttributes}
+	// One length, five returned attribute masks, then three off_t values.
+	var buffer [48]byte
+	_, _, errno := unix.Syscall6(unix.SYS_FGETATTRLIST, dir.Fd(), uintptr(unsafe.Pointer(&attributes)), //nolint:gosec // G103: x/sys has no fgetattrlist wrapper.
+		uintptr(unsafe.Pointer(&buffer)), uintptr(len(buffer)), 0, 0) //nolint:gosec // The kernel writes to this fixed-size buffer.
+	runtime.KeepAlive(dir)
+	sample.reserveUnknown = true
+	if errno != 0 || binary.NativeEndian.Uint32(buffer[:4]) != uint32(len(buffer)) ||
+		binary.NativeEndian.Uint32(buffer[4:8])&unix.ATTR_CMN_RETURNED_ATTRS == 0 ||
+		binary.NativeEndian.Uint32(buffer[8:12])&volumeAttributes != volumeAttributes {
+		return
+	}
+	available := binary.NativeEndian.Uint64(buffer[24:32])
+	used := binary.NativeEndian.Uint64(buffer[32:40])
+	reserve := binary.NativeEndian.Uint64(buffer[40:48])
+	if available > math.MaxInt64 || used > math.MaxInt64 || reserve > math.MaxInt64 {
+		return
+	}
+	sample.available = min(sample.available, available)
+	sample.used, sample.reserve, sample.reserveUnknown = used, reserve, false
+}
+
 func bucketSyncAPFSContainerAvailable(output []byte, container string) (uint64, error) {
 	var report struct {
 		XMLName    xml.Name `xml:"plist"`

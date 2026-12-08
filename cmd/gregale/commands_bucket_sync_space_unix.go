@@ -13,11 +13,15 @@ import (
 )
 
 func probeBucketSyncRestorePool(parent *os.Root) (uint64, uint64, error) {
-	sample, err := probeBucketSyncFilesystem(parent)
+	sample, err := sampleBucketSyncFilesystem(parent, false)
 	return sample.pool, sample.available, err
 }
 
 func probeBucketSyncFilesystem(parent *os.Root) (bucketSyncFilesystemSample, error) {
+	return sampleBucketSyncFilesystem(parent, true)
+}
+
+func sampleBucketSyncFilesystem(parent *os.Root, measureReserve bool) (bucketSyncFilesystemSample, error) {
 	dir, err := parent.Open(".")
 	if err != nil {
 		return bucketSyncFilesystemSample{}, fmt.Errorf("open directory for space check: %w", err)
@@ -40,7 +44,11 @@ func probeBucketSyncFilesystem(parent *os.Root) (bucketSyncFilesystemSample, err
 	if err != nil {
 		return bucketSyncFilesystemSample{}, err
 	}
-	return bucketSyncFilesystemSample{device: device, pool: pool, available: uint64(space.Bavail) * blockBytes}, nil
+	sample := bucketSyncFilesystemSample{device: device, pool: pool, available: uint64(space.Bavail) * blockBytes}
+	if measureReserve {
+		measureBucketSyncVolumeReserve(dir, &sample)
+	}
+	return sample, nil
 }
 
 func estimateBucketSyncReclaimableStage(parent *os.Root, stage string) bucketSyncReclaimableStage {
