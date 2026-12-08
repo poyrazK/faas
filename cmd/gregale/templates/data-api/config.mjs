@@ -433,6 +433,14 @@ export function authProxyConfig(value) {
   return url
 }
 
+// authForwardSecretConfig reads the secret this API shares with its Auth app
+// to sign the client address on forwarded /auth/v1 requests.
+export function authForwardSecretConfig(value) {
+  if (value === undefined || value === '') return null
+  if (!/^[a-f0-9]{64}$/.test(value)) throw new Error('Invalid DATA_API_AUTH_FORWARD_SECRET')
+  return Buffer.from(value, 'hex')
+}
+
 export function runtimeConfig(env) {
   const connection = databaseURL(env.DATABASE_URL)
   const role = decodeURIComponent(new URL(connection).username)
@@ -456,7 +464,7 @@ export function runtimeConfig(env) {
   const storage = storageConfig(env, schemas)
   const pool = poolConfig(env.DATA_API_POOL, coordinatedRefresh)
   const engine = coordinatedRefresh ? pool - 1 : pool
-  return { connection, role, schemas, auth, secret, storage, pool, engine, publishableKey: publishableKeyConfig(env.DATA_API_PUBLISHABLE_KEY), authProxy: authProxyConfig(env.DATA_API_AUTH_URL), serverKeyConcurrency: serverKeyConcurrencyConfig(env.DATA_API_SERVER_KEY_CONCURRENCY, engine), serverKeyRateLimit: rateLimitConfig(env, 'DATA_API_SERVER_KEY_RATE_LIMIT'), coordinatedRefresh, sqlDeadline, queryShapes, slowQueryMs, readOnly, aggregates, publicRead: publicReadConfig(env.DATA_API_PUBLIC_READ, schemas), allowWithoutRLS: allowWithoutRLSConfig(env.DATA_API_ALLOW_WITHOUT_RLS, schemas), serverKeys: serverKeyConfig(env),
+  return { connection, role, schemas, auth, secret, storage, pool, engine, publishableKey: publishableKeyConfig(env.DATA_API_PUBLISHABLE_KEY), authProxy: authProxyConfig(env.DATA_API_AUTH_URL), authForwardSecret: authForwardSecretConfig(env.DATA_API_AUTH_FORWARD_SECRET), serverKeyConcurrency: serverKeyConcurrencyConfig(env.DATA_API_SERVER_KEY_CONCURRENCY, engine), serverKeyRateLimit: rateLimitConfig(env, 'DATA_API_SERVER_KEY_RATE_LIMIT'), coordinatedRefresh, sqlDeadline, queryShapes, slowQueryMs, readOnly, aggregates, publicRead: publicReadConfig(env.DATA_API_PUBLIC_READ, schemas), allowWithoutRLS: allowWithoutRLSConfig(env.DATA_API_ALLOW_WITHOUT_RLS, schemas), serverKeys: serverKeyConfig(env),
     publicRpc: publicRpcConfig(env.DATA_API_PUBLIC_RPC, schemas), usage: usageConfig(env), changeEvents: changeEventsConfig(env, schemas), embeddings: embeddingsConfig(env, schemas), jobs: jobsConfig(env, schemas), publicReadMaxAge: publicReadMaxAge(env.DATA_API_PUBLIC_READ_MAX_AGE, env.DATA_API_PUBLIC_READ !== undefined || env.DATA_API_PUBLIC_RPC !== undefined), connectionObservation: connectionObservationConfig(env), rateLimit: rateLimitConfig(env), userConcurrency: userConcurrencyConfig(env, engine), acceptedContracts: acceptedContracts(env.DATA_API_ACCEPTED_CONTRACTS), origins: (env.DATA_API_ALLOWED_ORIGINS ?? '').split(',').filter(Boolean),
     postgrestEnv: { PGRST_DB_URI: engineDatabaseURL(connection, env), PGRST_DB_SCHEMAS: schemas.join(','), PGRST_JWT_SECRET: secret.toString('base64url'),
       PGRST_SERVER_HOST: '127.0.0.1', PGRST_SERVER_PORT: '3000', PGRST_ADMIN_SERVER_PORT: '3001', PGRST_SERVER_TIMING_ENABLED: 'true',

@@ -130,7 +130,7 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
     // forwarded to the bound Auth app, not Data API usage.
     if (isAuthProxyRequest(req.url)) {
       if (!config.authProxy) return problem(res, 404, 'not_found')
-      return proxyAuth(req, res, config.authProxy, problem)
+      return proxyAuth(req, res, config.authProxy, problem, fetch, config.authForwardSecret)
     }
     // Health checks and preflights are not usage.
     const counted = usage?.start(res)

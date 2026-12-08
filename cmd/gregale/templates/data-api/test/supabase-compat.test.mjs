@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import http from 'node:http'
 import { publishableKeyConfig, authProxyConfig, limits } from '../config.mjs'
 import { normalizeCredentials, normalizeProfile } from '../access.mjs'
-import { authProxyTarget, isAuthProxyRequest, proxyAuth } from '../auth-proxy.mjs'
+import { authProxyTarget, isAuthProxyRequest, proxyAuth, signForwardedClient } from '../auth-proxy.mjs'
+import { createHmac } from 'node:crypto'
 import { storageRoute, objectURL } from '../storage.mjs'
 import { compatStorageRoute, decodeName, handleCompat, isSignedObjectRequest, serveSignedObject, supabaseError } from '../storage-compat.mjs'
 
@@ -51,10 +52,10 @@ test('auth proxy stays under the upstream /auth/v1', () => {
   assert.ok(!isAuthProxyRequest('/auth/v10') && !isAuthProxyRequest('/rest/v1/auth'))
 })
 
-async function proxied(handler, request) {
+async function proxied(handler, request, forwardSecret = null) {
   const seen = []
   const fetchImpl = async (target, init) => { seen.push({ target: target.toString(), init }); return handler(target, init) }
-  const server = http.createServer((req, res) => proxyAuth(req, res, new URL('https://auth.example/auth/v1'), (r, status, code) => { r.writeHead(status, { 'content-type': 'application/problem+json' }); r.end(JSON.stringify({ code })) }, fetchImpl))
+  const server = http.createServer((req, res) => proxyAuth(req, res, new URL('https://auth.example/auth/v1'), (r, status, code) => { r.writeHead(status, { 'content-type': 'application/problem+json' }); r.end(JSON.stringify({ code })) }, fetchImpl, forwardSecret))
   await new Promise(r => server.listen(0, '127.0.0.1', r))
   try {
     const response = await fetch(`http://127.0.0.1:${server.address().port}${request.path}`, request.init)
@@ -75,6 +76,20 @@ test('auth proxy forwards the request without cookies or hop headers and drops u
   assert.equal(seen[0].init.headers['x-faas-node'], undefined)
   assert.equal(seen[0].init.headers.authorization, 'Bearer t')
   assert.equal(seen[0].init.body.toString(), '{"email":"a"}')
+})
+
+test('auth proxy signs the edge-stamped client address for the Auth app and drops a client-sent one', async () => {
+  const secret = Buffer.alloc(32, 7)
+  const request = { path: '/auth/v1/token?grant_type=password', init: { method: 'POST', body: '{}', headers: { 'x-faas-client-ip': '203.0.113.9', 'x-gregale-forwarded-client': '198.51.100.1 1 ' + 'a'.repeat(64) } } }
+  const ok = () => new Response('{}', { status: 200 })
+  const signed = await proxied(ok, request, secret)
+  const [address, at, signature] = signed.seen[0].init.headers['x-gregale-forwarded-client'].split(' ')
+  assert.equal(address, '203.0.113.9')
+  assert.ok(Math.abs(Number(at) - Date.now() / 1000) < 5)
+  assert.equal(signature, createHmac('sha256', secret).update(`${address} ${at}`).digest('hex'))
+  assert.equal(signForwardedClient(secret, '203.0.113.9', 1000).split(' ')[1], '1')
+  const unsigned = await proxied(ok, request)
+  assert.equal(unsigned.seen[0].init.headers['x-gregale-forwarded-client'], undefined)
 })
 
 test('auth proxy refuses large bodies and answers 502 when Auth is unreachable', async () => {

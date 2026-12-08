@@ -1,3 +1,5 @@
+import { createHmac } from 'node:crypto'
+import { isIP } from 'node:net'
 import { Readable } from 'node:stream'
 import { limits } from './config.mjs'
 
@@ -10,7 +12,7 @@ import { limits } from './config.mjs'
 export const authProxyPrefix = '/auth/v1'
 
 // Request headers that describe this hop, not the client's request.
-const hopHeaders = new Set(['host', 'connection', 'keep-alive', 'proxy-authorization', 'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'content-length', 'forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-real-ip', 'cookie'])
+const hopHeaders = new Set(['host', 'connection', 'keep-alive', 'proxy-authorization', 'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'content-length', 'forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-real-ip', 'cookie', 'x-gregale-forwarded-client'])
 // Response headers the gateway sets itself (CORS, request id) or that would
 // leak the upstream's connection handling.
 const responseDrop = new Set(['connection', 'keep-alive', 'transfer-encoding', 'content-length', 'content-encoding', 'set-cookie', 'access-control-allow-origin', 'access-control-allow-credentials', 'access-control-allow-headers', 'access-control-allow-methods', 'access-control-expose-headers', 'access-control-max-age', 'vary', 'x-request-id'])
@@ -44,9 +46,17 @@ async function readBody(req, max) {
   return Buffer.concat(chunks)
 }
 
+// signForwardedClient is the header the Auth app checks (auth/forwarded.mjs):
+// the address, the time in seconds, and an HMAC-SHA256 of both under the
+// secret the two apps share.
+export function signForwardedClient(secret, address, now = Date.now()) {
+  const at = Math.floor(now / 1000)
+  return `${address} ${at} ${createHmac('sha256', secret).update(`${address} ${at}`).digest('hex')}`
+}
+
 // proxyAuth forwards one request and streams the answer back. problem writes
 // the gateway's RFC 7807 errors.
-export async function proxyAuth(req, res, base, problem, fetchImpl = fetch) {
+export async function proxyAuth(req, res, base, problem, fetchImpl = fetch, forwardSecret = null) {
   if (!['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return problem(res, 405, 'method_not_allowed')
   const target = authProxyTarget(base, req.url)
   if (!target) return problem(res, 400, 'invalid_path')
@@ -57,6 +67,10 @@ export async function proxyAuth(req, res, base, problem, fetchImpl = fetch) {
     if (hopHeaders.has(name) || name.startsWith('x-faas-') || value === undefined) continue
     headers[name] = Array.isArray(value) ? value.join(', ') : value
   }
+  // The edge stamps this API's address on what reaches the Auth app, so the
+  // client's address (x-faas-client-ip, set by the edge) travels signed.
+  const client = req.headers['x-faas-client-ip']
+  if (forwardSecret && typeof client === 'string' && isIP(client) !== 0) headers['x-gregale-forwarded-client'] = signForwardedClient(forwardSecret, client)
   let answer
   try {
     answer = await fetchImpl(target, { method: req.method, headers, body, redirect: 'manual', signal: AbortSignal.timeout(limits.authProxyMs) })

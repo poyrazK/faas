@@ -22,6 +22,7 @@ func TestDataAPIKeysRotateAndAuthStoreReadableSettings(t *testing.T) {
 	var mu sync.Mutex
 	env := map[string]string{}
 	secrets := map[string]string{}
+	authSecrets := map[string]string{}
 	var calls []string
 	authIssuerServer(t, func(w http.ResponseWriter, r *http.Request) bool {
 		mu.Lock()
@@ -30,6 +31,14 @@ func TestDataAPIKeysRotateAndAuthStoreReadableSettings(t *testing.T) {
 		switch {
 		case r.Method == "GET" && r.URL.Path == "/v1/apps/shop-data":
 			main.WriteJSONTest(w, map[string]any{"id": "data-app", "slug": "shop-data", "type": "app", "url": "https://shop-data.gregale.app"})
+		case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/v1/apps/shop-auth/secrets/"):
+			var body struct {
+				Value string `json:"value"`
+			}
+			raw, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(raw, &body)
+			authSecrets[strings.TrimPrefix(r.URL.Path, "/v1/apps/shop-auth/secrets/")] = body.Value
+			w.WriteHeader(http.StatusNoContent)
 		case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/v1/apps/shop-data/secrets/"):
 			var body struct {
 				Value string `json:"value"`
@@ -89,6 +98,9 @@ func TestDataAPIKeysRotateAndAuthStoreReadableSettings(t *testing.T) {
 	}
 	if secrets["DATA_API_ISSUER"] != "https://shop-auth.gregale.app/auth/v1" || secrets["DATA_API_JWKS_URL"] != "https://shop-auth.gregale.app/auth/v1/.well-known/jwks.json" || secrets["DATA_API_AUDIENCE"] == "" {
 		t.Fatalf("the API should verify the Auth app it serves: %v", secrets)
+	}
+	if shared := secrets["DATA_API_AUTH_FORWARD_SECRET"]; len(shared) != 64 || authSecrets["AUTH_FORWARDER_SECRET_SHOP_DATA"] != shared {
+		t.Fatalf("the Data API and its Auth app should share a forwarding secret: %v %v", secrets, authSecrets)
 	}
 	shown := out.String()
 	if !strings.Contains(shown, "Publishable key: "+key) || !strings.Contains(shown, "URL/auth/v1 forwards to https://shop-auth.gregale.app/auth/v1") || !strings.Contains(shown, "createClient('https://shop-data.gregale.app', '"+key+"')") {

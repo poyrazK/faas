@@ -40,6 +40,9 @@ const supabase = createClient('https://shop-data.gregale.app', 'gpk_…')
   the API forwards `URL/auth/v1/*` to that app. `supabase.auth.signUp`,
   `signInWithPassword`, `getUser` and `signOut` then work as on Supabase, and
   `supabase.from(...)` sends the user's token.
+  Sign-in limits count each user's own address: the API passes it to the
+  Auth app signed with a secret the two apps share, which those commands set
+  up (they restart the Auth app so it reads the secret).
 - **Server-side code** uses a server key (`gregale data-api server-key
   create`) in place of Supabase's service-role key:
   `createClient(URL, 'gdsk_…')`. Unlike service_role, a server key does not

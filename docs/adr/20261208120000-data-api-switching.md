@@ -64,6 +64,14 @@ Owner decisions (2026-12-08), all three parts:
   API's configuration, never from the request, so the route cannot reach any
   other host. The Data API's own budgets and usage do not count these
   requests.
+  The edge stamps the Data API's address on what it sends the Auth app, so
+  the Data API signs the edge-verified client address with a secret it
+  shares with that app (`x-gregale-forwarded-client`: address, time and
+  HMAC-SHA256; good for 60 s). The Auth app makes a valid one its
+  `X-Real-IP`, so its per-address budgets and GoTrue's rate limits count
+  each user, not the Data API. `create --auth` and `keys --auth` set the
+  secret on both apps (`DATA_API_AUTH_FORWARD_SECRET`,
+  `AUTH_FORWARDER_SECRET_<API>`) and restart the Auth app fresh.
 - Realtime stays on its own endpoint (out of scope here).
 
 ### 2. Bulk import

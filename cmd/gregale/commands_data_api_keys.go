@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -73,6 +75,42 @@ func dataAPIPublishableKeyFor(ctx context.Context, client *api.Client, app, scop
 	return newDataAPIPublishableKey()
 }
 
+// dataAPIAuthForwardSecretEnv holds the secret a Data API signs its
+// clients' addresses with on forwarded /auth/v1 requests; the Auth app holds
+// the same value as dataAPIAuthForwarderEnv(API).
+const dataAPIAuthForwardSecretEnv = "DATA_API_AUTH_FORWARD_SECRET"
+
+// dataAPIAuthForwarderEnv names the Auth app secret for one forwarding API.
+func dataAPIAuthForwarderEnv(dataApp string) string {
+	return "AUTH_FORWARDER_SECRET_" + strings.ToUpper(strings.ReplaceAll(dataApp, "-", "_"))
+}
+
+// linkDataAPIAuthForwarding gives a Data API and its Auth app a new shared
+// secret, so the Auth app counts each forwarded sign-in under the client's
+// address rather than the Data API's (the edge stamps the latter). The
+// Auth app restarts fresh to read it unless noRestart; a parked one reads it
+// on its next wake.
+func linkDataAPIAuthForwarding(ctx context.Context, client *api.Client, dataApp, authApp, scope string, noRestart bool) error {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return err
+	}
+	secret := hex.EncodeToString(raw)
+	if err := client.SetSecretWithScope(ctx, authApp, dataAPIAuthForwarderEnv(dataApp), secret, scope); err != nil {
+		return fmt.Errorf("store the forwarding secret on %s: %w", authApp, err)
+	}
+	if err := client.SetSecretWithScope(ctx, dataApp, dataAPIAuthForwardSecretEnv, secret, scope); err != nil {
+		return fmt.Errorf("store the forwarding secret on %s: %w", dataApp, err)
+	}
+	if noRestart {
+		return nil
+	}
+	if _, _, err := restartDataAPISettings(ctx, client, authApp); err != nil {
+		return fmt.Errorf("restart %s so it reads the forwarding secret (gregale restart %s): %w", authApp, authApp, err)
+	}
+	return nil
+}
+
 // storeDataAPIVerifier points the API's token checks (issuer, JWKS,
 // audience) at an Auth app.
 func storeDataAPIVerifier(ctx context.Context, client *api.Client, app, scope string, auth authIssuer) error {
@@ -130,6 +168,9 @@ func cmdDataAPIKeys(args []string) int {
 		// trusts the same Auth app it serves, as create --auth sets it up.
 		if err = storeDataAPIVerifier(ctx, client, receipt.App, *scope, verifier); err != nil {
 			return printErr("Could not store the token verifier", err)
+		}
+		if err = linkDataAPIAuthForwarding(ctx, client, receipt.App, *authApp, *scope, *noRestart); err != nil {
+			return printErr("Could not link the Auth app", err)
 		}
 	}
 	receipt.Changed = newKey != "" || authURL != ""
