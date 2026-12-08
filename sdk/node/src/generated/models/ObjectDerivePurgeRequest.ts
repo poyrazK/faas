@@ -9,7 +9,7 @@ export type ObjectDerivePurgeRequest = {
   source?: string;
   dry_run?: boolean;
   /**
-   * Resume past this key
+   * Resume past this key, a previous result's next.
    */
   after?: string;
 };
