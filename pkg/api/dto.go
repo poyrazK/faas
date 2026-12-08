@@ -8024,6 +8024,8 @@ type PlanWorkload struct {
 	// extra_hosts, which its guest applies (ADR-20261208090000).
 	Hostname   string      `json:"hostname,omitempty"`
 	ExtraHosts []HostEntry `json:"extra_hosts,omitempty"`
+	// Ulimits are the service's Compose ulimits (ADR-20261208170000).
+	Ulimits []Ulimit `json:"ulimits,omitempty"`
 	// Resources are the Compose deploy.replicas and resource limits the
 	// service declares (ADR-20261023120000).
 	Resources           *ComposeResources `json:"resources,omitempty"`

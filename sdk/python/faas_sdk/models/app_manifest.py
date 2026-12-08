@@ -61,6 +61,7 @@ if TYPE_CHECKING:
     from ..models.secret_file import SecretFile
     from ..models.service_replicas import ServiceReplicas
     from ..models.tracing_config import TracingConfig
+    from ..models.ulimit import Ulimit
     from ..models.warmup_hook import WarmupHook
     from ..models.worker_scaling import WorkerScaling
     from ..models.workload_port import WorkloadPort
@@ -135,6 +136,9 @@ class AppManifest:
     """The guest's hostname, from the app's Compose service hostname. Omitted means the platform default."""
     extra_hosts: list[HostEntry] | Unset = UNSET
     """Lines added to the guest's /etc/hosts, from the app's Compose service extra_hosts."""
+    ulimits: list[Ulimit] | Unset = UNSET
+    """Resource limits guest-init sets on the app process before it runs, from the app's Compose service ulimits,
+    sorted by name."""
     stop_grace_period: None | str | Unset = UNSET
     """OCI StopGracePeriod as a Go duration string (e.g. "30s"). Per-plan cap (Hobby 30s, Pro 60s, Scale 120s)
     enforced by Validate."""
@@ -320,6 +324,13 @@ class AppManifest:
                 extra_hosts_item = extra_hosts_item_data.to_dict()
                 extra_hosts.append(extra_hosts_item)
 
+        ulimits: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.ulimits, Unset):
+            ulimits = []
+            for ulimits_item_data in self.ulimits:
+                ulimits_item = ulimits_item_data.to_dict()
+                ulimits.append(ulimits_item)
+
         stop_grace_period: None | str | Unset
         if isinstance(self.stop_grace_period, Unset):
             stop_grace_period = UNSET
@@ -485,6 +496,8 @@ class AppManifest:
             field_dict["hostname"] = hostname
         if extra_hosts is not UNSET:
             field_dict["extra_hosts"] = extra_hosts
+        if ulimits is not UNSET:
+            field_dict["ulimits"] = ulimits
         if stop_grace_period is not UNSET:
             field_dict["stop_grace_period"] = stop_grace_period
         if execution_mode is not UNSET:
@@ -554,6 +567,7 @@ class AppManifest:
         from ..models.secret_file import SecretFile
         from ..models.service_replicas import ServiceReplicas
         from ..models.tracing_config import TracingConfig
+        from ..models.ulimit import Ulimit
         from ..models.warmup_hook import WarmupHook
         from ..models.worker_scaling import WorkerScaling
         from ..models.workload_port import WorkloadPort
@@ -737,6 +751,15 @@ class AppManifest:
                 extra_hosts_item = HostEntry.from_dict(extra_hosts_item_data)
 
                 extra_hosts.append(extra_hosts_item)
+
+        _ulimits = d.pop("ulimits", UNSET)
+        ulimits: list[Ulimit] | Unset = UNSET
+        if _ulimits is not UNSET:
+            ulimits = []
+            for ulimits_item_data in _ulimits:
+                ulimits_item = Ulimit.from_dict(ulimits_item_data)
+
+                ulimits.append(ulimits_item)
 
         def _parse_stop_grace_period(data: object) -> None | str | Unset:
             if data is None:
@@ -997,6 +1020,7 @@ class AppManifest:
             config_files=config_files,
             hostname=hostname,
             extra_hosts=extra_hosts,
+            ulimits=ulimits,
             stop_grace_period=stop_grace_period,
             execution_mode=execution_mode,
             restart_policy=restart_policy,
