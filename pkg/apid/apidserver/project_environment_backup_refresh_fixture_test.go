@@ -79,7 +79,12 @@ func (f *environmentBackupRefreshProvider) CheckBackupDestination(context.Contex
 	return nil
 }
 
-func (f *environmentBackupRefreshProvider) PutBackupObject(_ context.Context, _ postgresexport.BackupDestination, key, _, _ string, _ int64, body io.Reader) error {
+func (f *environmentBackupRefreshProvider) PutBackupObject(_ context.Context, _ postgresexport.BackupDestination, key, _, _ string, _ int64, openBody func() (io.ReadCloser, error)) error {
+	body, err := openBody()
+	if err != nil {
+		return err
+	}
+	defer body.Close() //nolint:errcheck
 	data, err := io.ReadAll(body)
 	if err != nil {
 		return err

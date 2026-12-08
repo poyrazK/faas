@@ -109,14 +109,26 @@ func (b *scheduledBackupObjects) CheckBackupDestination(_ context.Context, dest 
 	return nil
 }
 
-func (b *scheduledBackupObjects) PutBackupObject(ctx context.Context, dest BackupDestination, key, mediaType, digest string, size int64, body io.Reader) error {
+func (b *scheduledBackupObjects) PutBackupObject(ctx context.Context, dest BackupDestination, key, mediaType, digest string, size int64, openBody func() (io.ReadCloser, error)) error {
 	if err := b.CheckBackupDestination(ctx, dest); err != nil {
 		return err
 	}
 	if strings.HasSuffix(key, ".dump") {
+		if existing, ok := b.objects[key]; ok {
+			sum := sha256.Sum256(existing)
+			if int64(len(existing)) != size || hex.EncodeToString(sum[:]) != digest {
+				return managedpostgres.ErrConflict
+			}
+			return nil
+		}
 		deadline, _ := ctx.Deadline()
 		b.archivePutBudget = time.Until(deadline)
 	}
+	body, err := openBody()
+	if err != nil {
+		return err
+	}
+	defer body.Close() //nolint:errcheck
 	data, err := io.ReadAll(io.LimitReader(body, size+1))
 	sum := sha256.Sum256(data)
 	if err != nil || int64(len(data)) != size || hex.EncodeToString(sum[:]) != digest {
@@ -320,6 +332,11 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 	replay, err := schedules.Set(ctx, owner, database, "03:00", dest, nil)
 	if err != nil || replay.ActiveRunID != claim.id {
 		t.Fatalf("configuration replay reset the run: %+v %v", replay, err)
+	}
+	// The destination already committed the dump. Delivery can use the
+	// catalog's manifest even after the temporary copy becomes unavailable.
+	if err := staging.Delete(ctx, storageKey(claim.id, claim.token)); err != nil {
+		t.Fatal(err)
 	}
 	sweepNow(t)
 	complete, err := schedules.Get(ctx, owner, org, database)

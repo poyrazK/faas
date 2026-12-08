@@ -129,10 +129,6 @@ func (s *server) advanceClaimedEnvironmentBackupBatch(ctx context.Context, claim
 	if !org.Personal {
 		r.SetPathValue("organization", org.Slug)
 	}
-	if !s.capabilityAllowedFor(r, actor) {
-		return "authorization_changed", false, false
-	}
-
 	// The background turn reconstructs a principal from live records and
 	// runs the project and bucket authorization used by a customer request.
 	// It never retains a bearer token or browser cookie.
@@ -140,6 +136,10 @@ func (s *server) advanceClaimedEnvironmentBackupBatch(ctx context.Context, claim
 	var code string
 	var started bool
 	advance := func(w http.ResponseWriter, r *http.Request, owner state.Account) {
+		if !s.capabilityAllowedFor(r, actor) {
+			code = "authorization_changed"
+			return
+		}
 		target, ok := s.backupBatchTarget(w, r, owner)
 		if !ok {
 			return

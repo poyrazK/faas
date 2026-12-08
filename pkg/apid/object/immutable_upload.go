@@ -50,7 +50,8 @@ func (s *Service) CheckPrivateBackupBucket(b state.ObjectBucket) error {
 // PutImmutableBackupObject streams an archive or manifest through Object
 // Storage's signed gateway write path. Its create-only condition makes replay
 // safe even if a provider committed a previous request whose response was lost.
-func (s *Service) PutImmutableBackupObject(ctx context.Context, b state.ObjectBucket, key, mediaType, digest string, size int64, body io.Reader) error {
+// The upload body opens only after an existing archive has been ruled out.
+func (s *Service) PutImmutableBackupObject(ctx context.Context, b state.ObjectBucket, key, mediaType, digest string, size int64, openBody func() (io.ReadCloser, error)) error {
 	if err := s.CheckPrivateBackupBucket(b); err != nil {
 		return err
 	}
@@ -67,12 +68,17 @@ func (s *Service) PutImmutableBackupObject(ctx context.Context, b state.ObjectBu
 	if limit := s.Host.ObjectStorage().MaxSinglePutBytes; size > limit {
 		return &state.ObjectStorageLimitError{Kind: "backup_single_put_bytes", Limit: limit, Observed: size, Cause: objectstorage.ErrInvalid}
 	}
+	body, err := openBody()
+	if err != nil {
+		return err
+	}
+	defer body.Close() //nolint:errcheck
 	reader := &verifiedBackupBody{body: body, digest: digest, remaining: size, sum: sha256.New()}
 	req := objectstorage.SignRequest{
 		Method: http.MethodPut, Key: key, ContentType: mediaType, SizeBytes: &size,
 		IfNoneMatch: "*", Metadata: map[string]string{"sha256": digest},
 	}
-	err := s.putBackupObject(ctx, b, req, reader)
+	err = s.putBackupObject(ctx, b, req, reader)
 	if err == nil {
 		return nil
 	}

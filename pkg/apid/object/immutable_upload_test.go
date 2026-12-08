@@ -165,12 +165,19 @@ func TestImmutableBackupChecksExistingArchiveBeforeConsumingUpload(t *testing.T)
 				t.Fatal(err)
 			}
 			body := strings.NewReader(archive)
-			err = svc.PutImmutableBackupObject(t.Context(), bucket, "postgres-backups/db/archive.dump", "application/octet-stream", digest, int64(len(archive)), body)
+			opened := false
+			err = svc.PutImmutableBackupObject(t.Context(), bucket, "postgres-backups/db/archive.dump", "application/octet-stream", digest, int64(len(archive)), func() (io.ReadCloser, error) {
+				opened = true
+				return io.NopCloser(body), nil
+			})
 			if !errors.Is(err, tc.wantError) {
 				t.Fatalf("archive upload error = %v, want %v", err, tc.wantError)
 			}
 			if consumed := body.Len() == 0; consumed != tc.wantPut {
 				t.Fatalf("archive stream consumed = %t, want %t", consumed, tc.wantPut)
+			}
+			if opened != tc.wantPut {
+				t.Fatalf("archive source opened = %t, want %t", opened, tc.wantPut)
 			}
 		})
 	}

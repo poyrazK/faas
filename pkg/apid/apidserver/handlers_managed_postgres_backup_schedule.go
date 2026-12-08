@@ -46,12 +46,12 @@ func (b postgresBackupBuckets) CheckBackupDestination(ctx context.Context, dest 
 	return b.server.object.CheckPrivateBackupBucket(bucket)
 }
 
-func (b postgresBackupBuckets) PutBackupObject(ctx context.Context, dest postgresexport.BackupDestination, key, mediaType, digest string, size int64, body io.Reader) error {
+func (b postgresBackupBuckets) PutBackupObject(ctx context.Context, dest postgresexport.BackupDestination, key, mediaType, digest string, size int64, openBody func() (io.ReadCloser, error)) error {
 	bucket, err := b.load(ctx, dest)
 	if err != nil {
 		return err
 	}
-	return b.server.object.PutImmutableBackupObject(ctx, bucket, key, mediaType, digest, size, body)
+	return b.server.object.PutImmutableBackupObject(ctx, bucket, key, mediaType, digest, size, openBody)
 }
 
 func (s *server) managedPostgresBackupDatabase(w http.ResponseWriter, r *http.Request, acct state.Account) (managedpostgres.Database, bool) {

@@ -36,7 +36,7 @@ type BackupDestination struct {
 // content matches. Callers publish the manifest after the archive succeeds.
 type BackupObjects interface {
 	CheckBackupDestination(context.Context, BackupDestination) error
-	PutBackupObject(ctx context.Context, dest BackupDestination, key, mediaType, hash string, size int64, body io.Reader) error
+	PutBackupObject(ctx context.Context, dest BackupDestination, key, mediaType, hash string, size int64, openBody func() (io.ReadCloser, error)) error
 }
 
 type BackupSchedules struct {
@@ -224,6 +224,8 @@ func (s *BackupSchedules) deliverClaim(ctx context.Context, row sqlc.NativePostg
 	return s.deliver(ctx, row, dest)
 }
 
+var errBackupArchiveUnavailable = errors.New("staged PostgreSQL backup archive unavailable")
+
 func (s *BackupSchedules) deliver(ctx context.Context, row sqlc.NativePostgresBackupSchedule, dest BackupDestination) error {
 	database, id := row.DatabaseID.String(), row.RunID.String()
 	job, err := s.exports.Status(ctx, row.OwnerID, row.OrgID, database, id)
@@ -245,17 +247,25 @@ func (s *BackupSchedules) deliver(ctx context.Context, row sqlc.NativePostgresBa
 	if err != nil || source.OrgID != row.OrgID {
 		return s.retry(ctx, row, true, "source_unavailable")
 	}
-	manifest, body, err := s.exports.Open(ctx, row.OwnerID, row.OrgID, database, id)
-	if err != nil {
+	if job.Manifest == nil {
 		return s.retry(ctx, row, true, "archive_unavailable")
 	}
-	defer body.Close() //nolint:errcheck
+	manifest := *job.Manifest
 	archiveDate := row.NextRunAt.Time
 	if row.RefreshRun {
 		archiveDate = manifest.CapturedAt
 	}
 	key := fmt.Sprintf("postgres-backups/%s/%s/%s.dump", database, archiveDate.UTC().Format("2006-01-02"), id)
-	digest, err := s.writeBackup(ctx, dest, key, manifest, body)
+	digest, err := s.writeBackup(ctx, dest, key, manifest, func() (io.ReadCloser, error) {
+		_, body, err := s.exports.Open(ctx, row.OwnerID, row.OrgID, database, id)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", errBackupArchiveUnavailable, err)
+		}
+		return body, nil
+	})
+	if errors.Is(err, errBackupArchiveUnavailable) {
+		return s.retry(ctx, row, true, "archive_unavailable")
+	}
 	if err != nil {
 		var limit *state.ObjectStorageLimitError
 		if errors.As(err, &limit) && limit.Kind == "backup_single_put_bytes" {
@@ -266,16 +276,18 @@ func (s *BackupSchedules) deliver(ctx context.Context, row sqlc.NativePostgresBa
 	return s.finish(ctx, row, key, digest, "")
 }
 
-func (s *BackupSchedules) writeBackup(ctx context.Context, dest BackupDestination, key string, manifest api.ManagedPostgresExportManifest, body io.Reader) (string, error) {
+func (s *BackupSchedules) writeBackup(ctx context.Context, dest BackupDestination, key string, manifest api.ManagedPostgresExportManifest, openArchive func() (io.ReadCloser, error)) (string, error) {
 	data, err := json.Marshal(manifest)
 	if err != nil {
 		return "", err
 	}
-	if err := s.objects.PutBackupObject(ctx, dest, key, "application/octet-stream", manifest.SHA256, manifest.SizeBytes, body); err != nil {
+	if err := s.objects.PutBackupObject(ctx, dest, key, "application/octet-stream", manifest.SHA256, manifest.SizeBytes, openArchive); err != nil {
 		return "", err
 	}
 	digest := backupManifestDigest(data)
-	return digest, s.objects.PutBackupObject(ctx, dest, key+".manifest.json", "application/json", digest, int64(len(data)), bytes.NewReader(data))
+	return digest, s.objects.PutBackupObject(ctx, dest, key+".manifest.json", "application/json", digest, int64(len(data)), func() (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(data)), nil
+	})
 }
 
 func (s *BackupSchedules) retry(ctx context.Context, row sqlc.NativePostgresBackupSchedule, queued bool, code string) error {
