@@ -2396,6 +2396,7 @@ def parser():
     s.add_argument("--print-screenshot", choices=["jpeg", "png"])
     s.add_argument("--quality", type=int)
     s.add_argument("--action-id")
+    s.add_argument("--wait", action="store_true")
     s.add_argument("command", nargs=argparse.REMAINDER)
     s = sub.add_parser("record-on")
     s.add_argument("flags", nargs=argparse.REMAINDER)
@@ -2598,17 +2599,22 @@ def act_run(args, inner):
     """act's command, settle wait and screenshot."""
     bound = args.settle_ms / 1000
     shoot = bool(args.screenshot or args.print_screenshot)
+    # --wait settles without a screenshot: a step of several in one call
+    # waits for the screen as the next step would (amendment 23).
+    wait = args.wait and not shoot and bound > 0
     before = None
     output = b""
     if inner:
         command = parse(inner)
-        if shoot and bound > 0:
+        if (shoot or wait) and bound > 0:
             before = screen_crc(min(bound, SETTLE_BEFORE_TIMEOUT_S))
         if args.print_screenshot:
             output = stdout_of(lambda: dispatch(command))
         else:
             dispatch(command)
             sys.stdout.flush()
+    if wait:
+        settle(bound, before=before, idle=SETTLE_POINTER_IDLE_S.get(inner[0]) if inner else None)
     if not shoot:
         return
     quality = None if args.print_screenshot == "png" else (ACT_JPEG_QUALITY if args.quality is None else args.quality)
