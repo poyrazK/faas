@@ -75,6 +75,10 @@ func EdgeWAFEmergencyAppView(appID string, set EdgeWAFEmergencyRuleSet, exclusio
 // EdgeWAFEmergencyRuleLabel is how events and reviews name an emergency rule.
 func EdgeWAFEmergencyRuleLabel(id string) string { return "Gregale emergency rule " + id }
 
+// EdgeWAFEmergencyCategory is a WAF review group's category for a Gregale
+// emergency rule's matches, whose SecLang id falls in no CRS rule file.
+const EdgeWAFEmergencyCategory = "emergency"
+
 // CodeEdgeWAFEmergencyExclusionLimit: the app already excludes
 // EdgeWAFEmergencyRulesMax WAF emergency rules.
 const CodeEdgeWAFEmergencyExclusionLimit = "edge_waf_emergency_exclusion_limit"
