@@ -11461,7 +11461,12 @@ type EdgeRuleEventResponse struct {
 
 // WAFSummary renders a detection's detail for people, for example
 // "sqli, xss · CRS 942100, 941100 · score 10"; empty for other events.
+// A Gregale emergency rule's match (ADR-20261202210153) names the rule: its
+// SecLang id and score say nothing to a customer.
 func (e EdgeRuleEventResponse) WAFSummary() string {
+	if id, ok := EdgeWAFEmergencyRuleIDForUUID(e.RuleID); ok {
+		return EdgeWAFEmergencyRuleLabel(id)
+	}
 	if len(e.WAFRuleIDs) == 0 && len(e.WAFCategories) == 0 {
 		return ""
 	}
