@@ -98092,7 +98092,7 @@ END)::text, '')::text
    )) AS runs
    FROM (VALUES (false, false), (true, false), (false, true)) requested(passed_only, delivery_verdict)
    CROSS JOIN LATERAL (
-     SELECT candidate.database_id, candidate.id, candidate.owner_id, candidate.org_id, candidate.policy_subject, candidate.bucket_account_id, candidate.bucket_app_id, candidate.bucket_id, candidate.archive_key, candidate.manifest_sha256, candidate.delivered_at, candidate.created_at, candidate.retry_at, candidate.lease_token, candidate.lease_until, candidate.state, candidate.error_code, candidate.cleanup_code, candidate.captured_at, candidate.checked_at, candidate.finished_at, candidate.cleanup_started_at, candidate.scheduled_at, candidate.schedule_configuration_id
+     SELECT candidate.database_id, candidate.id, candidate.owner_id, candidate.org_id, candidate.policy_subject, candidate.bucket_account_id, candidate.bucket_app_id, candidate.bucket_id, candidate.archive_key, candidate.manifest_sha256, candidate.delivered_at, candidate.created_at, candidate.retry_at, candidate.lease_token, candidate.lease_until, candidate.state, candidate.error_code, candidate.cleanup_code, candidate.captured_at, candidate.checked_at, candidate.finished_at, candidate.cleanup_started_at, candidate.scheduled_at, candidate.schedule_configuration_id, candidate.started_at
      FROM native_postgres_backup_verifications candidate
      WHERE candidate.database_id=d.id AND candidate.owner_id=d.account_id::text
        AND candidate.org_id=coalesce(d.org_id::text,'')

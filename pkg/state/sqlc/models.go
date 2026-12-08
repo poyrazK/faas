@@ -11874,6 +11874,7 @@ type NativePostgresBackupVerification struct {
 	CleanupStartedAt        pgtype.Timestamptz
 	ScheduledAt             pgtype.Timestamptz
 	ScheduleConfigurationID pgtype.UUID
+	StartedAt               pgtype.Timestamptz
 }
 
 type NativePostgresBaseRefresh struct {

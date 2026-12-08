@@ -24234,6 +24234,9 @@
       "owner_id",
       "policy_subject",
       "retry_at",
+      "schedule_configuration_id",
+      "scheduled_at",
+      "started_at",
       "state"
     ],
     "kind": "operational"

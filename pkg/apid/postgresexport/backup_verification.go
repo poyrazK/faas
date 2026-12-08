@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -26,6 +27,12 @@ var (
 	ErrNoBackupDelivery       = errors.New("no scheduled backup has been delivered to the current destination")
 	ErrBackupDeliveryUnpinned = errors.New("wait for the next scheduled delivery with a recorded manifest checksum")
 	ErrBackupVerificationBusy = errors.New("read the current verification status and wait before starting another run")
+)
+
+const (
+	backupVerificationWorkers          = 3
+	backupVerificationPollInterval     = 5 * time.Second
+	backupVerificationExecutionTimeout = 3 * time.Hour
 )
 
 type BackupVerificationObjects interface {
@@ -181,7 +188,13 @@ func (s *BackupVerifications) Status(ctx context.Context, owner, org, database s
 }
 
 func (s *BackupVerifications) Run(ctx context.Context, log *slog.Logger) {
-	ticker := time.NewTicker(5 * time.Second)
+	var workers sync.WaitGroup
+	for range backupVerificationWorkers {
+		workers.Go(func() { s.runWorker(ctx, log) })
+	}
+	defer workers.Wait()
+
+	ticker := time.NewTicker(backupVerificationPollInterval)
 	defer ticker.Stop()
 	var pruneAt time.Time
 	for ctx.Err() == nil {
@@ -207,6 +220,19 @@ func (s *BackupVerifications) Run(ctx context.Context, log *slog.Logger) {
 		if err := s.admitScheduledVerification(ctx); err != nil && ctx.Err() == nil {
 			log.Warn("PostgreSQL scheduled backup verification admission failed", "err", err)
 		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// Keep archive streams and their leases independent of schedule admission.
+func (s *BackupVerifications) runWorker(ctx context.Context, log *slog.Logger) {
+	ticker := time.NewTicker(backupVerificationPollInterval)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
 		if err := s.sweep(ctx); err != nil && !errors.Is(err, pgx.ErrNoRows) && ctx.Err() == nil {
 			log.Warn("PostgreSQL backup verification sweep failed", "err", err)
 		}
@@ -230,7 +256,7 @@ func (s *BackupVerifications) sweep(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	work, cancel := context.WithDeadline(managedpostgres.WithOwnership(ctx, run.OrgID, run.PolicySubject), run.LeaseUntil.Time.Add(-time.Minute))
+	work, cancel := context.WithDeadline(managedpostgres.WithOwnership(ctx, run.OrgID, run.PolicySubject), backupVerificationWorkDeadline(run))
 	change := s.advance(work, run)
 	workErr := work.Err()
 	cancel()
@@ -254,6 +280,15 @@ func (s *BackupVerifications) sweep(ctx context.Context) error {
 			DatabaseID: run.DatabaseID, VerificationID: run.ID, State: change.State, ErrorCode: change.ErrorCode,
 		})
 	})
+}
+
+func backupVerificationWorkDeadline(run sqlc.NativePostgresBackupVerification) time.Time {
+	leaseDeadline := run.LeaseUntil.Time.Add(-time.Minute)
+	executionDeadline := run.StartedAt.Time.Add(backupVerificationExecutionTimeout)
+	if run.State != "cleaning_up" && executionDeadline.After(time.Now()) && executionDeadline.Before(leaseDeadline) {
+		return executionDeadline
+	}
+	return leaseDeadline
 }
 
 func retryVerification(run sqlc.NativePostgresBackupVerification) sqlc.AdvanceNativePostgresBackupVerificationParams {
@@ -280,7 +315,7 @@ func (s *BackupVerifications) advance(ctx context.Context, run sqlc.NativePostgr
 		}
 		return change
 	}
-	if time.Since(run.CreatedAt.Time) >= 3*time.Hour {
+	if time.Since(run.StartedAt.Time) >= backupVerificationExecutionTimeout {
 		change.ErrorCode = "verification_deadline_exceeded"
 		change.State = "cleaning_up"
 		return change

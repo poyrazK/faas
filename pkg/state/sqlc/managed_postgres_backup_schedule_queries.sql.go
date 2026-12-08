@@ -215,14 +215,18 @@ func (q *Queries) ClaimNativePostgresBackupSchedule(ctx context.Context, db DBTX
 
 const claimNativePostgresBackupVerification = `-- name: ClaimNativePostgresBackupVerification :one
 UPDATE native_postgres_backup_verifications v SET
-    lease_token = $1, lease_until = clock_timestamp() + interval '33 minutes'
+    lease_token = $1, lease_until = clock_timestamp() + interval '33 minutes',
+    started_at = COALESCE(v.started_at, CASE
+        WHEN v.state <> 'queued' OR v.lease_token IS NOT NULL THEN v.created_at
+        ELSE clock_timestamp()
+    END)
 WHERE (v.database_id, v.id) = (
     SELECT pending.database_id, pending.id FROM native_postgres_backup_verifications pending
     WHERE pending.finished_at IS NULL AND pending.retry_at <= clock_timestamp()
       AND (pending.lease_until IS NULL OR pending.lease_until <= clock_timestamp())
     ORDER BY pending.retry_at, pending.database_id LIMIT 1 FOR UPDATE SKIP LOCKED
 )
-RETURNING database_id, id, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id, bucket_id, archive_key, manifest_sha256, delivered_at, created_at, retry_at, lease_token, lease_until, state, error_code, cleanup_code, captured_at, checked_at, finished_at, cleanup_started_at, scheduled_at, schedule_configuration_id
+RETURNING database_id, id, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id, bucket_id, archive_key, manifest_sha256, delivered_at, created_at, retry_at, lease_token, lease_until, state, error_code, cleanup_code, captured_at, checked_at, finished_at, cleanup_started_at, scheduled_at, schedule_configuration_id, started_at
 `
 
 func (q *Queries) ClaimNativePostgresBackupVerification(ctx context.Context, db DBTX, leaseToken pgtype.UUID) (NativePostgresBackupVerification, error) {
@@ -253,6 +257,7 @@ func (q *Queries) ClaimNativePostgresBackupVerification(ctx context.Context, db 
 		&i.CleanupStartedAt,
 		&i.ScheduledAt,
 		&i.ScheduleConfigurationID,
+		&i.StartedAt,
 	)
 	return i, err
 }
@@ -563,7 +568,7 @@ func (q *Queries) GetNativePostgresBackupSchedule(ctx context.Context, db DBTX, 
 }
 
 const getNativePostgresBackupVerification = `-- name: GetNativePostgresBackupVerification :one
-SELECT database_id, id, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id, bucket_id, archive_key, manifest_sha256, delivered_at, created_at, retry_at, lease_token, lease_until, state, error_code, cleanup_code, captured_at, checked_at, finished_at, cleanup_started_at, scheduled_at, schedule_configuration_id FROM native_postgres_backup_verifications
+SELECT database_id, id, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id, bucket_id, archive_key, manifest_sha256, delivered_at, created_at, retry_at, lease_token, lease_until, state, error_code, cleanup_code, captured_at, checked_at, finished_at, cleanup_started_at, scheduled_at, schedule_configuration_id, started_at FROM native_postgres_backup_verifications
 WHERE database_id = $1 AND owner_id = $2 AND org_id = $3 AND id = $4
 `
 
@@ -607,6 +612,7 @@ func (q *Queries) GetNativePostgresBackupVerification(ctx context.Context, db DB
 		&i.CleanupStartedAt,
 		&i.ScheduledAt,
 		&i.ScheduleConfigurationID,
+		&i.StartedAt,
 	)
 	return i, err
 }
@@ -707,7 +713,7 @@ func (q *Queries) InsertNativePostgresBackupRefreshBatch(ctx context.Context, db
 }
 
 const latestNativePostgresBackupVerification = `-- name: LatestNativePostgresBackupVerification :one
-SELECT v.database_id, v.id, v.owner_id, v.org_id, v.policy_subject, v.bucket_account_id, v.bucket_app_id, v.bucket_id, v.archive_key, v.manifest_sha256, v.delivered_at, v.created_at, v.retry_at, v.lease_token, v.lease_until, v.state, v.error_code, v.cleanup_code, v.captured_at, v.checked_at, v.finished_at, v.cleanup_started_at, v.scheduled_at, v.schedule_configuration_id FROM native_postgres_backup_verifications v
+SELECT v.database_id, v.id, v.owner_id, v.org_id, v.policy_subject, v.bucket_account_id, v.bucket_app_id, v.bucket_id, v.archive_key, v.manifest_sha256, v.delivered_at, v.created_at, v.retry_at, v.lease_token, v.lease_until, v.state, v.error_code, v.cleanup_code, v.captured_at, v.checked_at, v.finished_at, v.cleanup_started_at, v.scheduled_at, v.schedule_configuration_id, v.started_at FROM native_postgres_backup_verifications v
 WHERE v.database_id = $1 AND v.owner_id = $2 AND v.org_id = $3
   AND (NOT $4::boolean OR v.state = 'passed')
   AND (NOT $5::boolean OR (
@@ -763,6 +769,7 @@ func (q *Queries) LatestNativePostgresBackupVerification(ctx context.Context, db
 		&i.CleanupStartedAt,
 		&i.ScheduledAt,
 		&i.ScheduleConfigurationID,
+		&i.StartedAt,
 	)
 	return i, err
 }
@@ -1185,7 +1192,7 @@ WITH requested AS (
     UNION ALL SELECT true, false
     UNION ALL SELECT false, true
 )
-SELECT v.database_id, v.id, v.owner_id, v.org_id, v.policy_subject, v.bucket_account_id, v.bucket_app_id, v.bucket_id, v.archive_key, v.manifest_sha256, v.delivered_at, v.created_at, v.retry_at, v.lease_token, v.lease_until, v.state, v.error_code, v.cleanup_code, v.captured_at, v.checked_at, v.finished_at, v.cleanup_started_at, v.scheduled_at, v.schedule_configuration_id, requested.passed_only, requested.delivery_verdict
+SELECT v.database_id, v.id, v.owner_id, v.org_id, v.policy_subject, v.bucket_account_id, v.bucket_app_id, v.bucket_id, v.archive_key, v.manifest_sha256, v.delivered_at, v.created_at, v.retry_at, v.lease_token, v.lease_until, v.state, v.error_code, v.cleanup_code, v.captured_at, v.checked_at, v.finished_at, v.cleanup_started_at, v.scheduled_at, v.schedule_configuration_id, v.started_at, requested.passed_only, requested.delivery_verdict
 FROM managed_postgres_databases d
 LEFT JOIN native_postgres_backup_schedules s ON s.database_id = d.id
     AND s.owner_id = d.account_id::text AND s.org_id = COALESCE(d.org_id::text, '')
@@ -1247,6 +1254,7 @@ func (q *Queries) ReadNativePostgresRecoveryBackupRuns(ctx context.Context, db D
 			&i.NativePostgresBackupVerification.CleanupStartedAt,
 			&i.NativePostgresBackupVerification.ScheduledAt,
 			&i.NativePostgresBackupVerification.ScheduleConfigurationID,
+			&i.NativePostgresBackupVerification.StartedAt,
 			&i.PassedOnly,
 			&i.DeliveryVerdict,
 		); err != nil {
@@ -1611,7 +1619,7 @@ WITH admitted AS (
       )
     FOR UPDATE OF s
     ON CONFLICT DO NOTHING
-    RETURNING database_id, id, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id, bucket_id, archive_key, manifest_sha256, delivered_at, created_at, retry_at, lease_token, lease_until, state, error_code, cleanup_code, captured_at, checked_at, finished_at, cleanup_started_at, scheduled_at, schedule_configuration_id
+    RETURNING database_id, id, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id, bucket_id, archive_key, manifest_sha256, delivered_at, created_at, retry_at, lease_token, lease_until, state, error_code, cleanup_code, captured_at, checked_at, finished_at, cleanup_started_at, scheduled_at, schedule_configuration_id, started_at
 ), pinned AS (
     -- Keep legacy verification usable after the authenticated export expires.
     UPDATE native_postgres_backup_schedules s
@@ -1621,7 +1629,7 @@ WITH admitted AS (
       AND (s.last_manifest_archive_key, s.last_manifest_sha256)
           IS DISTINCT FROM (a.archive_key, a.manifest_sha256)
 )
-SELECT database_id, id, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id, bucket_id, archive_key, manifest_sha256, delivered_at, created_at, retry_at, lease_token, lease_until, state, error_code, cleanup_code, captured_at, checked_at, finished_at, cleanup_started_at, scheduled_at, schedule_configuration_id FROM admitted
+SELECT database_id, id, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id, bucket_id, archive_key, manifest_sha256, delivered_at, created_at, retry_at, lease_token, lease_until, state, error_code, cleanup_code, captured_at, checked_at, finished_at, cleanup_started_at, scheduled_at, schedule_configuration_id, started_at FROM admitted
 `
 
 type StartNativePostgresBackupVerificationParams struct {
@@ -1661,6 +1669,7 @@ type StartNativePostgresBackupVerificationRow struct {
 	CleanupStartedAt        pgtype.Timestamptz
 	ScheduledAt             pgtype.Timestamptz
 	ScheduleConfigurationID pgtype.UUID
+	StartedAt               pgtype.Timestamptz
 }
 
 func (q *Queries) StartNativePostgresBackupVerification(ctx context.Context, db DBTX, arg StartNativePostgresBackupVerificationParams) (StartNativePostgresBackupVerificationRow, error) {
@@ -1701,6 +1710,7 @@ func (q *Queries) StartNativePostgresBackupVerification(ctx context.Context, db 
 		&i.CleanupStartedAt,
 		&i.ScheduledAt,
 		&i.ScheduleConfigurationID,
+		&i.StartedAt,
 	)
 	return i, err
 }

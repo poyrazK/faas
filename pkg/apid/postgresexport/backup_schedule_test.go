@@ -163,6 +163,7 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 		"20261207194723140_native_postgres_backup_schedule_changes.sql",
 		"20261207194723150_native_postgres_reviewed_backup_first_runs.sql",
 		"20261207194723190_native_postgres_reviewed_backup_recoveries.sql",
+		"20261208070134958_native_postgres_backup_verification_start.sql",
 	} {
 		raw, err := os.ReadFile("../../../migrations/" + name)
 		if err != nil {
@@ -292,11 +293,30 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 	if _, err := worker.Get(ctx, owner, uuid.NewString(), database, requestID); !errors.Is(err, managedpostgres.ErrNotFound) {
 		t.Fatalf("read private receipt from another organization: %v", err)
 	}
+	if _, err := catalog.Exec(ctx, `UPDATE native_postgres_backup_verifications
+		SET created_at = clock_timestamp() - interval '4 hours' WHERE database_id = $1 AND id = $2`,
+		database, requestID); err != nil {
+		t.Fatal(err)
+	}
 	objects.interruptRead = complete.LastArchive
 	if queued := advance(t, worker, requestID, "queued"); queued.ErrorCode != "" {
-		t.Fatalf("interrupted integrity check recorded a terminal error: %+v", queued)
+		t.Fatalf("queue delay or an interrupted integrity check ended verification: %+v", queued)
 	}
+	readStart := func() time.Time {
+		t.Helper()
+		var start time.Time
+		if err := catalog.QueryRow(ctx, `SELECT started_at FROM native_postgres_backup_verifications
+			WHERE database_id = $1 AND id = $2 AND started_at > created_at + interval '3 hours'`,
+			database, requestID).Scan(&start); err != nil {
+			t.Fatalf("claim did not start a fresh execution window: %v", err)
+		}
+		return start
+	}
+	started := readStart()
 	advance(t, worker, requestID, "restoring")
+	if !readStart().Equal(started) {
+		t.Fatal("retry reset the execution window")
+	}
 	for _, code := range []string{dbguest.ErrCodeArchivePreflightUnavailable, dbguest.ErrCodeArchiveInspectionInterrupted} {
 		verify.importInterruption = code
 		if restoring := advance(t, worker, requestID, "restoring"); restoring.ErrorCode != "" ||
@@ -363,6 +383,34 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 	if err != nil || !check.Passed || check.LatestArchiveID != claim.id {
 		t.Fatalf("legacy backup failed the freshness check after export expiry: %+v %v", check, err)
 	}
+
+	t.Run("a later pass of an older archive keeps current delivery proof", func(t *testing.T) {
+		olderRun, olderArchive := uuid.NewString(), uuid.NewString()
+		olderKey := strings.Replace(complete.LastArchive, claim.id, olderArchive, 1)
+		if _, err := catalog.Exec(ctx, `INSERT INTO native_postgres_backup_verifications
+			(database_id, id, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id, bucket_id,
+			 archive_key, manifest_sha256, delivered_at, state, captured_at, checked_at, finished_at)
+			SELECT database_id, $3, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id, bucket_id,
+			       $4, manifest_sha256, delivered_at - interval '1 minute', 'passed',
+			       captured_at - interval '1 minute', clock_timestamp(), clock_timestamp()
+			FROM native_postgres_backup_verifications WHERE database_id = $1 AND id = $2`, database, requestID, olderRun, olderKey); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if _, err := catalog.Exec(ctx, "DELETE FROM native_postgres_backup_verifications WHERE database_id = $1 AND id = $2", database, olderRun); err != nil {
+				t.Error(err)
+			}
+		})
+		status, err := worker.Status(ctx, owner, org, database)
+		if err != nil || !status.VerifiedLatest || status.LastPassed == nil || status.LastPassed.RunID != requestID ||
+			status.LatestRun == nil || status.LatestRun.RunID != olderRun {
+			t.Fatalf("the older archive displaced the current receipt: %+v (%v)", status, err)
+		}
+		check, err := managedpostgres.CheckRecordedBackup(ctx, catalog, scheduleUUID(database), time.Now().UTC(), 24*time.Hour)
+		if err != nil || !check.Passed || check.LastPassed == nil || check.LastPassed.RunID != requestID {
+			t.Fatalf("the freshness check lost proof for the current delivery: %+v (%v)", check, err)
+		}
+	})
 
 	for _, tc := range []struct {
 		name, key, code     string
@@ -1083,4 +1131,17 @@ func (f *backupVerificationFixture) closeTarget(ctx context.Context) error {
 		return err
 	}
 	return nil
+}
+
+func TestBackupVerificationExpiresAfterExecutionStarts(t *testing.T) {
+	now := time.Now()
+	run := sqlc.NativePostgresBackupVerification{
+		State:     "queued",
+		StartedAt: pgtype.Timestamptz{Time: now.Add(-backupVerificationExecutionTimeout - time.Minute), Valid: true},
+	}
+	var worker BackupVerifications
+	result := worker.advance(t.Context(), run)
+	if result.State != "cleaning_up" || result.ErrorCode != "verification_deadline_exceeded" {
+		t.Fatalf("expired execution remained active: %+v", result)
+	}
 }

@@ -116,6 +116,7 @@ func TestPostgresBackupScheduleRecoveryWaitCLI(t *testing.T) {
 				})
 			}))
 			t.Cleanup(server.Close)
+			main.SetupConnectionProfiles(t)
 			t.Setenv("FAAS_API", server.URL)
 			t.Setenv("FAAS_TOKEN", "fp_live_test")
 			var stdout bytes.Buffer
@@ -124,6 +125,9 @@ func TestPostgresBackupScheduleRecoveryWaitCLI(t *testing.T) {
 			t.Cleanup(func() { *main.OsStdout = previous })
 			args := []string{"--org", org, "postgres", "backup-schedule-recovery", schedule.Database,
 				"--project", schedule.Project, "--plan-id", schedule.PlanID, "--status", "--wait", "--check-promotion", "--timeout", tc.timeout, "--json"}
+			if tc.resumable {
+				args = append([]string{"--profile", "staging"}, args...)
+			}
 			if exit := main.Run(args); exit != tc.exit || int(calls.Load()) != len(tc.reads) {
 				t.Fatalf("wait exit=%d calls=%d, want %d and %d reads; output=%s", exit, calls.Load(), tc.exit, len(tc.reads), &stdout)
 			}
@@ -150,7 +154,8 @@ func TestPostgresBackupScheduleRecoveryWaitCLI(t *testing.T) {
 			var resume []string
 			if tc.resumable {
 				duration, _ := time.ParseDuration(tc.timeout)
-				resume = append(schedule.RecoveryStatusCheck(org).CommandArgs, "--wait", "--timeout", duration.String(), "--check-promotion")
+				resume = append([]string{"gregale", "--profile", "staging"}, schedule.RecoveryStatusCheck(org).CommandArgs[1:]...)
+				resume = append(resume, "--wait", "--timeout", duration.String(), "--check-promotion")
 			}
 			if !slices.Equal(result.Wait.ResumeCommandArgs, resume) {
 				t.Fatalf("resume arguments=%v, want %v", result.Wait.ResumeCommandArgs, resume)

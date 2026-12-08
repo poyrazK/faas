@@ -369,11 +369,13 @@ source database idle. The worker retries interrupted transfers. A
 `target_too_small` result means the temporary volume cannot provide the free
 space required to restore the archive on the source backend.
 
-`backup status` shows the last delivery, the latest verification run, and the
-last passing check. `verified_latest` tells you whether that evidence applies
-to the current delivery. The receipt includes the archive's capture time and
-the time the SQL check ran. If a run shows `cleaning_up`, the worker keeps
-retrying cleanup. Finished receipts are available for 30 days.
+`backup status` shows the last delivery and the latest verification run.
+`last_passed` shows passing proof for the current delivery when available and
+falls back to the most recent historical pass. `verified_latest` tells you
+whether the current delivery is verified. The receipt includes the archive's
+capture time and the time the SQL check ran. The three-hour execution window
+starts when a worker first claims the run. If a run shows `cleaning_up`, the
+worker keeps retrying cleanup. Finished receipts are available for 30 days.
 
 A local timeout or interrupt ends the wait. Use `backup status` with the run ID
 to follow the server-side run, or reuse that ID with

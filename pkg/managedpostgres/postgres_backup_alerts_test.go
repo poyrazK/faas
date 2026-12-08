@@ -180,6 +180,11 @@ func TestPostgresRecoveryAlertPortableBackupLifecycle(t *testing.T) {
 		t.Fatalf("disabling only backup alerts did not retain history and the drill policy: %+v (%v)", gotPolicy, err)
 	}
 
+	if _, err := pool.Exec(ctx, `UPDATE native_postgres_backup_verifications
+		SET state = 'failed', error_code = 'archive_restore_failed', finished_at = $3 WHERE database_id = $1 AND id = $2`,
+		source.ID, cleanupRun, clock); err != nil {
+		t.Fatal(err)
+	}
 	policy.BackupGraceSeconds = &grace
 	if _, err := service.SetRecoveryAlertPolicy(preview, account, source.ID, policy); err != nil {
 		t.Fatal(err)

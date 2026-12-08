@@ -141,8 +141,9 @@ func runPostgresBackupScheduleRecoveryWait(client *api.Client, project, planID, 
 		}
 	}
 	if err != nil {
-		result.Wait.ResumeCommandArgs = append(scope.RecoveryStatusCheck(client.ProjectOrganization()).CommandArgs,
-			"--wait", "--timeout", timeout.String())
+		statusArgs := scope.RecoveryStatusCheck(client.ProjectOrganization()).CommandArgs
+		result.Wait.ResumeCommandArgs = append(recoveryCLIArgs(), statusArgs[1:]...)
+		result.Wait.ResumeCommandArgs = append(result.Wait.ResumeCommandArgs, "--wait", "--timeout", timeout.String())
 		if checkPromotion {
 			result.Wait.ResumeCommandArgs = append(result.Wait.ResumeCommandArgs, "--check-promotion")
 		}
@@ -161,7 +162,7 @@ func runPostgresBackupScheduleRecoveryWait(client *api.Client, project, planID, 
 		_, _ = fmt.Fprintln(osStdout, result.Wait.Message)
 	}
 	if len(result.Wait.ResumeCommandArgs) != 0 {
-		_, _ = fmt.Fprintf(osStdout, "  Resume\t%s\n", strings.Join(result.Wait.ResumeCommandArgs, " "))
+		_, _ = fmt.Fprintf(osStdout, "  Resume\t%s\n", devSetupShellCommand(result.Wait.ResumeCommandArgs))
 	}
 	return exit
 }

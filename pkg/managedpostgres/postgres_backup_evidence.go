@@ -72,6 +72,9 @@ func BackupVerificationStatus(database string, latest, passed, deliveryVerdict s
 			out.VerificationBlocker = "previous_verification_active"
 		}
 	}
+	if deliveryVerdict.State == "passed" && backupRunMatchesDelivery(deliveryVerdict, delivery, digest) {
+		passed = deliveryVerdict
+	}
 	if passed.ID.Valid {
 		receipt := BackupVerificationReceipt(passed)
 		out.LastPassed = &receipt

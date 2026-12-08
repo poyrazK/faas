@@ -57626,6 +57626,7 @@ CREATE TABLE public.native_postgres_backup_verifications (
     cleanup_started_at timestamp with time zone,
     scheduled_at timestamp with time zone,
     schedule_configuration_id uuid,
+    started_at timestamp with time zone,
     CONSTRAINT native_postgres_backup_verifications_check CHECK (((lease_token IS NULL) = (lease_until IS NULL))),
     CONSTRAINT native_postgres_backup_verifications_check1 CHECK (((finished_at IS NOT NULL) = (state = ANY (ARRAY['passed'::text, 'failed'::text])))),
     CONSTRAINT native_postgres_backup_verifications_check2 CHECK (((state <> 'passed'::text) OR ((checked_at IS NOT NULL) AND (error_code = ''::text)))),
