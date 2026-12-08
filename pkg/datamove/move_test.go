@@ -62,6 +62,22 @@ func TestMoveFromSupabase(t *testing.T) {
 		}
 	}
 
+	stx, err := seed.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storage, err := datamove.InspectStorage(ctx, stx)
+	_ = stx.Rollback(ctx)
+	if err != nil {
+		t.Fatalf("inspect storage: %v", err)
+	}
+	if len(storage.Objects) != 1 || storage.Objects[0] != (datamove.StorageObject{Bucket: "Avatars", Name: "u1/me.png", Owner: "11111111-1111-1111-1111-111111111111", ContentType: "image/png", Size: 7}) || storage.Buckets["Avatars"] != "avatars" {
+		t.Errorf("storage %+v", storage)
+	}
+	if problems := fmt.Sprint(storage.Problems); !strings.Contains(problems, "bucket 2024") || !strings.Contains(problems, "bucket Avatars") || !strings.Contains(problems, "storage policy own files") {
+		t.Errorf("storage problems %s", problems)
+	}
+
 	// The Data API's login sees what each Supabase role saw.
 	check := connect(ctx, t, dstURL)
 	exec(ctx, t, check, `SET ROLE move_login`)
@@ -146,6 +162,16 @@ INSERT INTO auth.users (id, email, encrypted_password, email_confirmed_at, confi
   ('11111111-1111-1111-1111-111111111111', 'a@example.com', '$2a$10$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz01234', now(), 'secret-token', '{"name": "A"}'),
   ('22222222-2222-2222-2222-222222222222', 'b@example.com', NULL, NULL, NULL, NULL);
 INSERT INTO auth.identities VALUES ('4242', '22222222-2222-2222-2222-222222222222', 'github', '{"email": "b@example.com"}');
+CREATE SCHEMA storage;
+CREATE TABLE storage.buckets (id text PRIMARY KEY, name text, public boolean);
+CREATE TABLE storage.objects (id uuid DEFAULT gen_random_uuid(), bucket_id text REFERENCES storage.buckets (id), name text, owner uuid, owner_id text, metadata jsonb);
+ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "own files" ON storage.objects USING (owner_id = auth.uid()::text);
+INSERT INTO storage.buckets VALUES ('Avatars', 'Avatars', true), ('2024', '2024', false);
+INSERT INTO storage.objects (bucket_id, name, owner_id, metadata) VALUES
+  ('Avatars', 'u1/me.png', '11111111-1111-1111-1111-111111111111', '{"mimetype": "image/png", "size": 7}'),
+  ('Avatars', 'u1/.emptyFolderPlaceholder', NULL, '{}'),
+  ('2024', 'report.pdf', NULL, '{"size": 3}');
 CREATE TYPE public.mood AS ENUM ('ok', 'sad');
 CREATE TABLE public.profiles (id uuid PRIMARY KEY REFERENCES auth.users (id), name text NOT NULL);
 CREATE TABLE public.notes (

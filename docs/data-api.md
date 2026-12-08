@@ -1675,7 +1675,7 @@ on Gregale, so a failed move leaves nothing behind and can run again.
   `api, public`.
 - From Supabase, its own schemas (`auth`, `storage`, `realtime`, `graphql`,
   `extensions`, `vault` and the rest) are not copied as schema; their users
-  are exported (below). Storage files are not moved by this command yet.
+  are exported, and Storage files copy with `--storage` (both below).
 - Grants are not copied: the Data API's login gets the `api` schema's usual
   grants, and policies decide which rows it sees.
 
@@ -1695,6 +1695,26 @@ phone confirmation, metadata and GitHub, Google, Apple, Discord, Facebook and
 GitLab sign-ins come along (`provider` and `providers` in app metadata are the
 Auth app's own). Deleted, anonymous and currently banned users are left out
 and listed. Delete the file once the import is done.
+
+**Storage files.** Turn file storage on first (`gregale data-api storage enable
+NAME --bucket BUCKET` for each Supabase bucket), then copy the files:
+
+```sh
+export SUPABASE_SERVICE_ROLE_KEY=...     # Project Settings → API
+export GREGALE_DATA_API_SERVER_KEY=gdsk_...
+gregale data-api move supabase shop-data --storage --project REF
+```
+
+The CLI lists the files from the source database, downloads each one from
+Supabase Storage with the service-role key and uploads it through the Data
+API as its Supabase owner, so `owner` keeps matching. A bucket goes by its
+Data API name (`User-Files` becomes `user_files`). While the copy runs, a
+temporary `gregale_move_storage` policy on `api.storage_objects` lets the
+server key write every file; it is dropped when the copy ends. A file already
+there with the same size is skipped, so a failed copy runs again where it
+stopped. Supabase storage policies, public buckets and files over the Data
+API's object size limit are listed for you to handle: write the policies on
+`api.storage_objects`, add public buckets to the public-read allowlist.
 
 **Policies.** Supabase runs requests as `anon`, `authenticated` or
 `service_role`; the Data API runs every request as one login and puts the

@@ -23,6 +23,9 @@ func TestDataAPIMoveRefusesBadArguments(t *testing.T) {
 		{"move", "supabase", "shop-data", "--verify", "--since", "state.json"},
 		{"move", "postgres", "shop-data", "--migration-app", "Bad App"},
 		{"move", "postgres", "shop-data", "--db-url-env", ""},
+		{"move", "supabase", "shop-data", "--storage"},
+		{"move", "postgres", "shop-data", "--storage", "--project", "abcdefghijklmnopqrst"},
+		{"move", "supabase", "shop-data", "--storage", "--project", "abcdefghijklmnopqrst", "--verify"},
 	} {
 		if code := main.CmdDataAPI(args); code == 0 {
 			t.Errorf("%v was accepted", args)

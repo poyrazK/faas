@@ -105,5 +105,5 @@ object answers code `NoSuchKey`, so `exists()` returns `false`.
 - Moving an existing Supabase database, with its policies, is
   `gregale data-api move supabase`; see
   [Move from Supabase or another Postgres](data-api.md#move-from-supabase-or-another-postgres).
-  Its Auth users import with `gregale auth import --from supabase`; Storage
-  files are not moved yet.
+  Its Auth users import with `gregale auth import --from supabase`, and its
+  Storage files copy with `--storage`.

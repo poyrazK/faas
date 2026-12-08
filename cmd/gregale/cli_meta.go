@@ -7189,12 +7189,16 @@ var cliCommands = []cliCommand{
 				"Copies schema, data and sequences under one snapshot in one transaction; public lands in api. Supabase policies get auth.uid(), auth.jwt() and auth.role() that read Data API claims, and service_role keeps full access.",
 				"Anything it cannot carry over exactly (a policy for another role, a foreign key to auth.users) is listed, not guessed.",
 				"Then --verify compares every table; --since STATE merges source writes made after the copy before you switch traffic.",
-			}, Examples: []string{"GREGALE_MOVE_SOURCE_URL=postgres://... gregale data-api move supabase shop-data", "gregale data-api move supabase shop-data --verify", "gregale data-api move supabase shop-data --since gregale-move-shop-data-default.json"}, Flags: []cliFlag{
+			}, Examples: []string{"GREGALE_MOVE_SOURCE_URL=postgres://... gregale data-api move supabase shop-data", "gregale data-api move supabase shop-data --storage --project abcdefghijklmnopqrst", "gregale data-api move supabase shop-data --verify", "gregale data-api move supabase shop-data --since gregale-move-shop-data-default.json"}, Flags: []cliFlag{
 				{Name: "db-url-env", Value: "ENV", Short: "variable holding the source's postgres:// URL (default GREGALE_MOVE_SOURCE_URL)"},
 				{Name: "verify", Short: "compare row counts and checksums with the source"},
 				{Name: "since", Value: "STATE", Short: "merge source writes made since the copy this state file records"},
 				{Name: "state", Value: "FILE", Short: "state file the copy writes (default gregale-move-NAME-SCOPE.json)"},
 				{Name: "users-file", Value: "FILE", Short: "where a Supabase move writes Auth users for auth import"},
+				{Name: "storage", Short: "copy Supabase Storage files into the Data API's file storage"},
+				{Name: "project", Value: "REF|URL", Short: "Supabase project ref or API URL (with --storage)"},
+				{Name: "service-key-env", Value: "ENV", Short: "variable holding the Supabase service-role key (default SUPABASE_SERVICE_ROLE_KEY)"},
+				{Name: "server-key-env", Value: "ENV", Short: "variable holding a Data API server key (default GREGALE_DATA_API_SERVER_KEY)"},
 				{Name: "pg-bin", Value: "DIR", Short: "directory holding pg_dump and pg_restore"},
 				{Name: "migration-app", Value: "APP", Short: "app holding the migration binding, when not the Data API app"},
 				{Name: "scope", Value: "SCOPE", Short: "environment scope"},

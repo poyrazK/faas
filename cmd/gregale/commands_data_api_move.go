@@ -21,7 +21,7 @@ import (
 // pg_dump and COPY and writes the Data API's database through the migration
 // binding's tunnel, so source credentials never reach Gregale.
 
-const dataAPIMoveUsage = "usage: gregale data-api move supabase|postgres NAME [--db-url-env ENV] [--verify | --since STATE] [--state FILE] [--users-file FILE] [--pg-bin DIR] [--migration-app APP] [--env SCOPE]"
+const dataAPIMoveUsage = "usage: gregale data-api move supabase|postgres NAME [--db-url-env ENV] [--verify | --since STATE | --storage --project REF] [--state FILE] [--users-file FILE] [--pg-bin DIR] [--migration-app APP] [--env SCOPE]"
 
 const dataAPIMoveSourceEnv = "GREGALE_MOVE_SOURCE_URL"
 
@@ -31,25 +31,28 @@ type dataAPIMoveOptions struct {
 	sourceEnv, state, since  string
 	usersFile                string
 	pgBin                    string
-	verify                   bool
+	verify, storage          bool
+	project, serviceKeyEnv   string
+	serverKeyEnv             string
 	waitTimeout              time.Duration
 }
 
 type dataAPIMoveReceipt struct {
-	App       string                `json:"app"`
-	Source    datamove.Kind         `json:"source"`
-	Mode      string                `json:"mode"`
-	StateFile string                `json:"state_file"`
-	Tables    int                   `json:"tables,omitempty"`
-	Rows      int64                 `json:"rows,omitempty"`
-	Policies  int                   `json:"policies,omitempty"`
-	Users     int                   `json:"users,omitempty"`
-	UsersFile string                `json:"users_file,omitempty"`
-	Grants    int                   `json:"grants_not_copied,omitempty"`
-	Checks    []datamove.TableCheck `json:"checks,omitempty"`
-	Merged    []string              `json:"merged,omitempty"`
-	Problems  []datamove.Problem    `json:"problems"`
-	Match     *bool                 `json:"match,omitempty"`
+	App       string                     `json:"app"`
+	Source    datamove.Kind              `json:"source"`
+	Mode      string                     `json:"mode"`
+	StateFile string                     `json:"state_file"`
+	Tables    int                        `json:"tables,omitempty"`
+	Rows      int64                      `json:"rows,omitempty"`
+	Policies  int                        `json:"policies,omitempty"`
+	Users     int                        `json:"users,omitempty"`
+	UsersFile string                     `json:"users_file,omitempty"`
+	Grants    int                        `json:"grants_not_copied,omitempty"`
+	Checks    []datamove.TableCheck      `json:"checks,omitempty"`
+	Merged    []string                   `json:"merged,omitempty"`
+	Storage   *dataAPIMoveStorageReceipt `json:"storage,omitempty"`
+	Problems  []datamove.Problem         `json:"problems"`
+	Match     *bool                      `json:"match,omitempty"`
 }
 
 func cmdDataAPIMove(args []string) int {
@@ -62,7 +65,7 @@ func cmdDataAPIMove(args []string) int {
 	if !strings.HasPrefix(sourceURL, "postgres://") && !strings.HasPrefix(sourceURL, "postgresql://") {
 		return printErr("No source database", fmt.Errorf("put the source's postgres:// URL in %s (for Supabase, the direct or session-pooler connection string, not the transaction pooler on port 6543)", opts.sourceEnv))
 	}
-	if !opts.verify && opts.since == "" {
+	if !opts.verify && opts.since == "" && !opts.storage {
 		if _, err := os.Stat(opts.state); err == nil {
 			return printErr("Already moved", fmt.Errorf("%s already records a move into %s; check it with --verify, or bring it up to date with --since %s", opts.state, opts.app, opts.state))
 		}
@@ -83,6 +86,9 @@ func cmdDataAPIMove(args []string) int {
 	case opts.verify:
 		receipt.Mode = "verify"
 		err = verifyDataAPIMove(ctx, client, opts, source, &receipt)
+	case opts.storage:
+		receipt.Mode = "storage"
+		err = moveDataAPIStorage(ctx, client, opts, source, &receipt)
 	case opts.since != "":
 		receipt.Mode, receipt.StateFile = "top-up", opts.since
 		err = topUpDataAPIMove(ctx, client, opts, source, &receipt)
@@ -103,6 +109,10 @@ func parseDataAPIMove(args []string) (dataAPIMoveOptions, bool) {
 	since := fs.String("since", "", "merge what changed on the source since the copy recorded in this state file")
 	state := fs.String("state", "", "where the move records its tables (default gregale-move-NAME-SCOPE.json)")
 	usersFile := fs.String("users-file", "", "where a Supabase move writes Auth users for auth import (default gregale-move-NAME-SCOPE-users.jsonl)")
+	storage := fs.Bool("storage", false, "copy Supabase Storage files into the Data API's file storage (after the database)")
+	project := fs.String("project", "", "Supabase project ref, or its API URL for a self-hosted Supabase (with --storage)")
+	serviceKeyEnv := fs.String("service-key-env", "SUPABASE_SERVICE_ROLE_KEY", "variable holding the Supabase service-role key (with --storage)")
+	serverKeyEnv := fs.String("server-key-env", "GREGALE_DATA_API_SERVER_KEY", "variable holding a Data API server key (with --storage)")
 	pgBin := fs.String("pg-bin", "", "directory holding pg_dump and pg_restore (default: PATH)")
 	migrationApp := fs.String("migration-app", "", "app holding the migration binding, when it is not the Data API app")
 	scope := fs.String("scope", api.DefaultEnvScope, "environment scope")
@@ -116,7 +126,7 @@ func parseDataAPIMove(args []string) (dataAPIMoveOptions, bool) {
 		return dataAPIMoveOptions{}, false
 	}
 	opts := dataAPIMoveOptions{kind: kind, app: fs.Arg(1), scope: *scope, migrationApp: *migrationApp, sourceEnv: *sourceEnv, state: *state,
-		since: *since, pgBin: *pgBin, verify: *verify, waitTimeout: *waitTimeout, usersFile: *usersFile}
+		since: *since, pgBin: *pgBin, verify: *verify, waitTimeout: *waitTimeout, usersFile: *usersFile, storage: *storage, project: *project, serviceKeyEnv: *serviceKeyEnv, serverKeyEnv: *serverKeyEnv}
 	if opts.state == "" {
 		opts.state = fmt.Sprintf("gregale-move-%s-%s.json", opts.app, opts.scope)
 	}
@@ -124,7 +134,8 @@ func parseDataAPIMove(args []string) (dataAPIMoveOptions, bool) {
 		opts.usersFile = fmt.Sprintf("gregale-move-%s-%s-users.jsonl", opts.app, opts.scope)
 	}
 	valid := api.ValidAppSlug(opts.app) && api.ValidateScope(opts.scope) == nil && !(opts.verify && opts.since != "") &&
-		(opts.migrationApp == "" || api.ValidAppSlug(opts.migrationApp)) && opts.sourceEnv != ""
+		(opts.migrationApp == "" || api.ValidAppSlug(opts.migrationApp)) && opts.sourceEnv != "" &&
+		(!opts.storage || (opts.kind == datamove.Supabase && opts.project != "" && !opts.verify && opts.since == ""))
 	return opts, valid
 }
 
@@ -263,6 +274,12 @@ func printDataAPIMove(r dataAPIMoveReceipt) int {
 			PrintOK(osStdout, "Every table matches the source")
 		} else {
 			_, _ = fmt.Fprintf(osStdout, "Some tables differ. Stop writes to the source, then run gregale data-api move %s %s --since %s, and verify again.\n", r.Source, r.App, r.StateFile)
+		}
+	case "storage":
+		s := r.Storage
+		PrintOK(osStdout, "Copied %d files (%d bytes) into %s; %d were already there", s.Copied, s.Bytes, r.App, s.Skipped)
+		if s.Failures > 0 {
+			_, _ = fmt.Fprintf(osStdout, "%d files failed (listed below); run the same command again to retry them.\n", s.Failures)
 		}
 	case "top-up":
 		if len(r.Merged) == 0 {
