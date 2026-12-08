@@ -94,7 +94,12 @@ SDK's variant matches `flag inspect`, that an experiment counts every
 exposure and conversion in the served arm, that the holdout is refused while
 it runs, that promoting a variant serves it to everyone, layer and holdout
 management, a kill switch, and, when product analytics is on for the account,
-that the tracked events are queryable. A failing step logs the app's `/debug`
+that the tracked events are queryable, a saved insight, a two-step funnel
+(checkout viewed, then ordered) and a retention cohort, a cohort of buyers
+that a flag rule targets, and, where event sources are released, an event
+sent with a server ingest key to `POST /v1/events` and downloaded again with
+`insight export`. Bucket and webhook export delivery are not covered: they
+need an endpoint outside Gregale. A failing step logs the app's `/debug`
 view: the SDK refresh error and the workload-identity and runtime-flags
 statuses. Subject units, ratio, percentile, bandit and segment results stay
 with the apidserver tests.
