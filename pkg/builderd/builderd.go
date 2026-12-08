@@ -186,7 +186,10 @@ type Config struct {
 // Builderd is the orchestrator. It is the cmd/builderd main loop.
 type Builderd struct {
 	executionEnvironmentsEnabled bool
-	executionEnvironmentStorage  storage.StorageBackend
+	// composeBuildOptions sends the Compose build-time options
+	// (WithComposeBuildOptions, ADR-20261208130000).
+	composeBuildOptions         bool
+	executionEnvironmentStorage storage.StorageBackend
 	// releasePaused reports the break-glass release pause (ADR
 	// 20261022140000); while it is true no queued build is claimed.
 	releasePaused func() bool
@@ -1073,13 +1076,16 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		b.markFailed(ctx, build, state.FailureInfra, "load public build URLs", buildStart)
 		return BuildResult{}, publicErr
 	}
-	dockerfileBuild, buildOptionsIgnored, buildOptionsErr := selectDockerfileBuild(app, dep, frozen != nil && frozen.Source != nil, fw)
+	dockerfileBuild, buildOptionsIgnored, buildTimeDeferred, buildOptionsErr := selectDockerfileBuild(app, dep, frozen != nil && frozen.Source != nil, fw, b.composeBuildOptions)
 	if buildOptionsErr != nil {
-		b.markFailed(ctx, build, state.FailureInfra, "invalid Compose build options: "+buildOptionsErr.Error(), buildStart)
+		b.markFailed(ctx, build, state.FailureUserError, "invalid Compose build options: "+buildOptionsErr.Error(), buildStart)
 		return BuildResult{}, buildOptionsErr
 	}
 	if buildOptionsIgnored {
-		b.emitBuildLog(ctx, build.ID, "Compose build.args, build.target, build.secrets and build.ssh ignored: this service builds without a Dockerfile\n")
+		b.emitBuildLog(ctx, build.ID, "Compose build options ignored: this service builds without a Dockerfile\n")
+	}
+	if buildTimeDeferred {
+		b.emitBuildLog(ctx, build.ID, "Compose build.cache_from, network, extra_hosts, shm_size, ulimits and labels ignored: not enabled on this builder yet\n")
 	}
 	if dockerfileBuild != nil && dockerfileBuild.Target != "" {
 		b.emitBuildLog(ctx, build.ID, "building Dockerfile stage "+dockerfileBuild.Target+"\n")
