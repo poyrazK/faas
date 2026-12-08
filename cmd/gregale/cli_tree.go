@@ -182,6 +182,9 @@ var cliTreeAliases = []cliTreeAlias{
 	// ADR-20261122132055: sessions sit under `sandbox session`, since
 	// `sandbox` alone is the agent runs group (owner's call).
 	{"sandbox session", "sandbox-sessions"},
+	// ADR-20261206194509: logins in and out as Playwright storageState.
+	{"sandbox browser state import", "sandbox-browser load-state"},
+	{"sandbox browser state export", "sandbox-browser save-state"},
 	{"sandbox browser watch", "sandbox-browser live"},
 	{"sandbox browser captcha", "sandbox-browser captcha-channels"},
 	{"sandbox browser", "sandbox-browser"},
