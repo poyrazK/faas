@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -85,6 +87,55 @@ func TestPostgresPromotionVerificationWaitTimeout(t *testing.T) {
 			t.Fatalf("wait %t returned %+v, error %v, calls %d", wait, result, err, calls)
 		}
 	}
+}
+
+func TestPostgresPromotionVerificationWaitRetriesReads(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+		defer cancel()
+		temporary := &api.APIError{Problem: *api.ErrCapacity("verification catalog unavailable")}
+		passed := api.PostgresPromotionVerification{PromotionID: "promotion", Status: api.PostgresPromotionVerificationPassed}
+		var calls []time.Duration
+		read := func(context.Context) (api.PostgresPromotionVerification, error) {
+			calls = append(calls, time.Since(start))
+			switch len(calls) {
+			case 1:
+				return api.PostgresPromotionVerification{}, api.WithReadRetryAt(temporary, time.Now().Add(20*time.Second))
+			case 2:
+				now := time.Now()
+				retryAt := now.Add(15 * time.Second)
+				return api.PostgresPromotionVerification{PromotionID: "promotion", Status: api.PostgresPromotionVerificationPending,
+					CheckedAt: now, RetryAt: &retryAt}, nil
+			case 3:
+				return api.PostgresPromotionVerification{}, api.WithReadRetryAt(temporary, time.Now().Add(30*time.Second))
+			case 4:
+				return passed, nil
+			default:
+				t.Fatalf("unexpected status read at %s", time.Since(start))
+				return api.PostgresPromotionVerification{}, nil
+			}
+		}
+		report, err := waitForPostgresPromotionVerification(ctx, true, read)
+		want := []time.Duration{0, 20 * time.Second, 35 * time.Second, 65 * time.Second}
+		if err != nil || report.Status != passed.Status || report.PromotionID != passed.PromotionID || !slices.Equal(calls, want) {
+			t.Fatalf("wait returned %+v with %v after reads at %v, want %v", report, err, calls, want)
+		}
+
+		calls = nil
+		_, err = waitForPostgresPromotionVerification(ctx, false, read)
+		if !api.TransientReadError(err) || len(calls) != 1 {
+			t.Fatalf("one-shot verification returned %v after %d reads", err, len(calls))
+		}
+
+		calls = nil
+		timeout, stop := context.WithTimeout(ctx, 24*time.Second)
+		defer stop()
+		report, err = waitForPostgresPromotionVerification(timeout, true, read)
+		if err != nil || report.Status != api.PostgresPromotionVerificationTimedOut || report.PromotionID != "promotion" || len(calls) != 2 {
+			t.Fatalf("deadline failed to retain the last pending report: %+v (%v) after %d reads", report, err, len(calls))
+		}
+	})
 }
 
 func TestPostgresPromotionTimelineCommand(t *testing.T) {

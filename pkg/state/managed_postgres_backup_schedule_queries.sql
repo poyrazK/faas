@@ -306,6 +306,7 @@ WITH candidate AS (
     SELECT r.* FROM native_postgres_backup_refreshes r
     JOIN managed_postgres_databases d ON d.id = r.database_id
     WHERE r.state = 'awaiting_verification' AND d.state = 'ready'
+      AND r.delivered_at > statement_timestamp() - interval '3 hours'
       AND d.account_id::text = r.owner_id AND COALESCE(d.org_id::text, '') = r.org_id
       AND NOT EXISTS (
           SELECT 1 FROM native_postgres_backup_verifications v
@@ -337,7 +338,7 @@ WHERE (database_id, id) IN (
     ORDER BY f.finished_at LIMIT 100
 );
 
--- name: FailUnavailableNativePostgresBackupRefreshes :exec
+-- name: ReconcileNativePostgresBackupRefreshes :exec
 -- Take the schedule lock before the refresh, as the delivery worker does.
 WITH unavailable AS (
     SELECT s.database_id, r.id
@@ -356,21 +357,28 @@ WITH unavailable AS (
         lease_token = NULL, lease_until = NULL, retry_at = s.next_run_at, last_error_code = 'source_unavailable'
     FROM unavailable u WHERE s.database_id = u.database_id
     RETURNING u.database_id, u.id
-), detached AS (
-    SELECT pending.database_id, pending.id FROM native_postgres_backup_refreshes pending
+), stalled AS (
+    SELECT pending.database_id, pending.id,
+        CASE WHEN pending.state = 'awaiting_verification' AND d.state = 'ready'
+                  AND d.account_id::text = pending.owner_id AND COALESCE(d.org_id::text, '') = pending.org_id
+             THEN 'verification_admission_timeout' ELSE 'source_unavailable' END AS error_code
+    FROM native_postgres_backup_refreshes pending
     JOIN managed_postgres_databases d ON d.id = pending.database_id
     LEFT JOIN native_postgres_backup_schedules s ON s.database_id = pending.database_id
     WHERE (pending.state = 'delivering' AND
            (s.run_id IS DISTINCT FROM pending.archive_id OR NOT s.refresh_run
             OR (s.owner_id, s.org_id) IS DISTINCT FROM (pending.owner_id, pending.org_id)))
        OR (pending.state = 'awaiting_verification' AND
-           (d.state = 'deleted' OR (pending.delivered_at < clock_timestamp() - interval '3 hours'
-           AND (d.state <> 'ready' OR d.account_id::text <> pending.owner_id OR COALESCE(d.org_id::text, '') <> pending.org_id))))
+           (d.state = 'deleted' OR pending.delivered_at <= statement_timestamp() - interval '3 hours'))
     ORDER BY pending.created_at LIMIT 100 FOR UPDATE OF pending SKIP LOCKED
+), failed AS (
+    SELECT database_id, id, 'source_unavailable' AS error_code FROM released
+    UNION ALL
+    SELECT database_id, id, error_code FROM stalled
 )
 UPDATE native_postgres_backup_refreshes r SET
-    state = 'failed', finished_at = clock_timestamp(), error_code = 'source_unavailable'
-WHERE (r.database_id, r.id) IN (SELECT database_id, id FROM released UNION ALL SELECT database_id, id FROM detached);
+    state = 'failed', finished_at = clock_timestamp(), error_code = failed.error_code
+FROM failed WHERE (r.database_id, r.id) = (failed.database_id, failed.id);
 
 -- name: ExpireUnavailableReviewedBackupFirstRunDeliveries :exec
 -- Lock the schedule first so the normal completion trigger settles its matching receipt.

@@ -211,7 +211,7 @@ func (s *BackupVerifications) Run(ctx context.Context, log *slog.Logger) {
 			if err := sqlc.New().PruneNativePostgresBackupRefreshes(ctx, s.schedules.store); err != nil && ctx.Err() == nil {
 				log.Warn("PostgreSQL backup refresh pruning failed", "err", err)
 			}
-			if err := sqlc.New().FailUnavailableNativePostgresBackupRefreshes(ctx, s.schedules.store); err != nil && ctx.Err() == nil {
+			if err := sqlc.New().ReconcileNativePostgresBackupRefreshes(ctx, s.schedules.store); err != nil && ctx.Err() == nil {
 				log.Warn("PostgreSQL backup refresh reconciliation failed", "err", err)
 			}
 			if err := sqlc.New().ExpireUnavailableReviewedBackupFirstRunDeliveries(ctx, s.schedules.store); err != nil && ctx.Err() == nil {

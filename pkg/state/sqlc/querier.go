@@ -2399,8 +2399,6 @@ type Querier interface {
 	// A capture still capturing after the timeout lost its scheduler.
 	FailStaleCrashCaptures(ctx context.Context, db DBTX, arg FailStaleCrashCapturesParams) ([]CrashCapture, error)
 	FailStaleProfileCaptures(ctx context.Context, db DBTX, arg FailStaleProfileCapturesParams) (int64, error)
-	// Take the schedule lock before the refresh, as the delivery worker does.
-	FailUnavailableNativePostgresBackupRefreshes(ctx context.Context, db DBTX) error
 	FailedCheckedRollbackTarget(ctx context.Context, db DBTX, targetID pgtype.UUID) (bool, error)
 	// A synchronized standby's node becomes the database's: running if its
 	// standby VM ran (now promoted), else parked with its promotion pending.
@@ -8393,6 +8391,8 @@ type Querier interface {
 	ReclaimOperatorIntentAttempts(ctx context.Context, db DBTX, threshold pgtype.Timestamptz) (int64, error)
 	RecomputeCustomerOperationJobRun(ctx context.Context, db DBTX, runID pgtype.UUID) error
 	ReconcileManagedPostgresLegacyResource(ctx context.Context, db DBTX, arg ReconcileManagedPostgresLegacyResourceParams) (int64, error)
+	// Take the schedule lock before the refresh, as the delivery worker does.
+	ReconcileNativePostgresBackupRefreshes(ctx context.Context, db DBTX) error
 	ReconcileReleaseEventRoutingHandlerRetryCapacityWake(ctx context.Context, db DBTX, afterAccount pgtype.UUID) (ReconcileReleaseEventRoutingHandlerRetryCapacityWakeRow, error)
 	ReconcileReleaseEventRoutingHandlerRetryConsumerIncreaseWake(ctx context.Context, db DBTX) (bool, error)
 	ReconcileReleaseEventRoutingHandlerRetryPlanWake(ctx context.Context, db DBTX) (bool, error)

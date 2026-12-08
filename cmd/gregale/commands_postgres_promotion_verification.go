@@ -107,26 +107,26 @@ func printPostgresPromotionVerificationExplanation(evidence *api.PostgresPromoti
 }
 
 func waitForPostgresPromotionVerification(ctx context.Context, wait bool, read func(context.Context) (api.PostgresPromotionVerification, error)) (api.PostgresPromotionVerification, error) {
-	report, err := read(ctx)
-	for err == nil && wait && report.Status == api.PostgresPromotionVerificationPending {
-		delay := 10 * time.Second
+	if !wait {
+		return read(ctx)
+	}
+	const interval = 10 * time.Second
+	report, err := readPostgresBackupWithRetry(ctx, interval, read)
+	for err == nil && report.Status == api.PostgresPromotionVerificationPending {
+		delay := interval
 		if report.RetryAt != nil && report.RetryAt.After(report.CheckedAt) {
 			delay = max(delay, report.RetryAt.Sub(report.CheckedAt))
 		}
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			err = ctx.Err()
-		case <-timer.C:
-			var next api.PostgresPromotionVerification
-			next, err = read(ctx)
-			if err == nil {
-				report = next
-			}
+		if err = sleepContext(ctx, delay); err != nil {
+			break
+		}
+		var next api.PostgresPromotionVerification
+		next, err = readPostgresBackupWithRetry(ctx, interval, read)
+		if err == nil {
+			report = next
 		}
 	}
-	if wait && report.Status == api.PostgresPromotionVerificationPending && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	if report.Status == api.PostgresPromotionVerificationPending && errors.Is(err, context.DeadlineExceeded) {
 		report.Status, report.Code = api.PostgresPromotionVerificationTimedOut, "verification_wait_timeout"
 		err = nil
 	}

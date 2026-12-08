@@ -609,7 +609,9 @@ gregale --json postgres promotion-capture verify "$PROMOTION_ID" \
 
 Gregale waits for the saved comparison for that promotion, which requires
 the 30-minute post-promotion observation window. Omit `--wait` to read the
-current verdict once. Verification uses the live regression rule and
+current verdict once. A wait retries temporary read failures within its
+timeout and honors the server's retry timing when available.
+Verification uses the live regression rule and
 defaults to at least 30% higher mean execution time and 1,000 additional
 execution milliseconds per minute on the same query. Override either with
 `--min-slowdown-percent` or `--min-added-ms-per-minute`. Verification

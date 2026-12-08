@@ -16,6 +16,7 @@ WITH candidate AS (
     SELECT r.database_id, r.id, r.owner_id, r.org_id, r.policy_subject, r.configuration_id, r.plan_digest, r.bucket_account_id, r.bucket_app_id, r.bucket_id, r.archive_id, r.verification_id, r.state, r.created_at, r.delivered_at, r.archive_key, r.manifest_sha256, r.error_code, r.finished_at, r.batch_id FROM native_postgres_backup_refreshes r
     JOIN managed_postgres_databases d ON d.id = r.database_id
     WHERE r.state = 'awaiting_verification' AND d.state = 'ready'
+      AND r.delivered_at > statement_timestamp() - interval '3 hours'
       AND d.account_id::text = r.owner_id AND COALESCE(d.org_id::text, '') = r.org_id
       AND NOT EXISTS (
           SELECT 1 FROM native_postgres_backup_verifications v
@@ -364,47 +365,6 @@ FROM released e WHERE r.plan_id = e.plan_id AND r.state = 'awaiting_verification
 // Serialize with scheduled verification admission on the schedule row.
 func (q *Queries) ExpireUnavailableReviewedBackupFirstRunVerifications(ctx context.Context, db DBTX) error {
 	_, err := db.Exec(ctx, expireUnavailableReviewedBackupFirstRunVerifications)
-	return err
-}
-
-const failUnavailableNativePostgresBackupRefreshes = `-- name: FailUnavailableNativePostgresBackupRefreshes :exec
-WITH unavailable AS (
-    SELECT s.database_id, r.id
-    FROM native_postgres_backup_schedules s
-    JOIN managed_postgres_databases d ON d.id = s.database_id
-    JOIN native_postgres_backup_refreshes r ON r.database_id = s.database_id AND r.archive_id = s.run_id
-        AND r.owner_id = s.owner_id AND r.org_id = s.org_id
-    WHERE s.refresh_run AND r.state = 'delivering'
-      AND (s.lease_until IS NULL OR s.lease_until <= clock_timestamp())
-      AND (d.state = 'deleted' OR d.account_id::text <> s.owner_id OR COALESCE(d.org_id::text, '') <> s.org_id
-           OR (d.state <> 'ready' AND s.run_deadline <= clock_timestamp()))
-    ORDER BY r.created_at LIMIT 100 FOR UPDATE OF s SKIP LOCKED
-), released AS (
-    UPDATE native_postgres_backup_schedules s SET
-        run_id = NULL, run_deadline = NULL, refresh_run = false, export_queued = false,
-        lease_token = NULL, lease_until = NULL, retry_at = s.next_run_at, last_error_code = 'source_unavailable'
-    FROM unavailable u WHERE s.database_id = u.database_id
-    RETURNING u.database_id, u.id
-), detached AS (
-    SELECT pending.database_id, pending.id FROM native_postgres_backup_refreshes pending
-    JOIN managed_postgres_databases d ON d.id = pending.database_id
-    LEFT JOIN native_postgres_backup_schedules s ON s.database_id = pending.database_id
-    WHERE (pending.state = 'delivering' AND
-           (s.run_id IS DISTINCT FROM pending.archive_id OR NOT s.refresh_run
-            OR (s.owner_id, s.org_id) IS DISTINCT FROM (pending.owner_id, pending.org_id)))
-       OR (pending.state = 'awaiting_verification' AND
-           (d.state = 'deleted' OR (pending.delivered_at < clock_timestamp() - interval '3 hours'
-           AND (d.state <> 'ready' OR d.account_id::text <> pending.owner_id OR COALESCE(d.org_id::text, '') <> pending.org_id))))
-    ORDER BY pending.created_at LIMIT 100 FOR UPDATE OF pending SKIP LOCKED
-)
-UPDATE native_postgres_backup_refreshes r SET
-    state = 'failed', finished_at = clock_timestamp(), error_code = 'source_unavailable'
-WHERE (r.database_id, r.id) IN (SELECT database_id, id FROM released UNION ALL SELECT database_id, id FROM detached)
-`
-
-// Take the schedule lock before the refresh, as the delivery worker does.
-func (q *Queries) FailUnavailableNativePostgresBackupRefreshes(ctx context.Context, db DBTX) error {
-	_, err := db.Exec(ctx, failUnavailableNativePostgresBackupRefreshes)
 	return err
 }
 
@@ -1468,6 +1428,54 @@ func (q *Queries) ReadNativePostgresScheduledBackupTimings(ctx context.Context, 
 		return nil, err
 	}
 	return items, nil
+}
+
+const reconcileNativePostgresBackupRefreshes = `-- name: ReconcileNativePostgresBackupRefreshes :exec
+WITH unavailable AS (
+    SELECT s.database_id, r.id
+    FROM native_postgres_backup_schedules s
+    JOIN managed_postgres_databases d ON d.id = s.database_id
+    JOIN native_postgres_backup_refreshes r ON r.database_id = s.database_id AND r.archive_id = s.run_id
+        AND r.owner_id = s.owner_id AND r.org_id = s.org_id
+    WHERE s.refresh_run AND r.state = 'delivering'
+      AND (s.lease_until IS NULL OR s.lease_until <= clock_timestamp())
+      AND (d.state = 'deleted' OR d.account_id::text <> s.owner_id OR COALESCE(d.org_id::text, '') <> s.org_id
+           OR (d.state <> 'ready' AND s.run_deadline <= clock_timestamp()))
+    ORDER BY r.created_at LIMIT 100 FOR UPDATE OF s SKIP LOCKED
+), released AS (
+    UPDATE native_postgres_backup_schedules s SET
+        run_id = NULL, run_deadline = NULL, refresh_run = false, export_queued = false,
+        lease_token = NULL, lease_until = NULL, retry_at = s.next_run_at, last_error_code = 'source_unavailable'
+    FROM unavailable u WHERE s.database_id = u.database_id
+    RETURNING u.database_id, u.id
+), stalled AS (
+    SELECT pending.database_id, pending.id,
+        CASE WHEN pending.state = 'awaiting_verification' AND d.state = 'ready'
+                  AND d.account_id::text = pending.owner_id AND COALESCE(d.org_id::text, '') = pending.org_id
+             THEN 'verification_admission_timeout' ELSE 'source_unavailable' END AS error_code
+    FROM native_postgres_backup_refreshes pending
+    JOIN managed_postgres_databases d ON d.id = pending.database_id
+    LEFT JOIN native_postgres_backup_schedules s ON s.database_id = pending.database_id
+    WHERE (pending.state = 'delivering' AND
+           (s.run_id IS DISTINCT FROM pending.archive_id OR NOT s.refresh_run
+            OR (s.owner_id, s.org_id) IS DISTINCT FROM (pending.owner_id, pending.org_id)))
+       OR (pending.state = 'awaiting_verification' AND
+           (d.state = 'deleted' OR pending.delivered_at <= statement_timestamp() - interval '3 hours'))
+    ORDER BY pending.created_at LIMIT 100 FOR UPDATE OF pending SKIP LOCKED
+), failed AS (
+    SELECT database_id, id, 'source_unavailable' AS error_code FROM released
+    UNION ALL
+    SELECT database_id, id, error_code FROM stalled
+)
+UPDATE native_postgres_backup_refreshes r SET
+    state = 'failed', finished_at = clock_timestamp(), error_code = failed.error_code
+FROM failed WHERE (r.database_id, r.id) = (failed.database_id, failed.id)
+`
+
+// Take the schedule lock before the refresh, as the delivery worker does.
+func (q *Queries) ReconcileNativePostgresBackupRefreshes(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, reconcileNativePostgresBackupRefreshes)
+	return err
 }
 
 const renewNativePostgresBackupScheduleLease = `-- name: RenewNativePostgresBackupScheduleLease :execrows

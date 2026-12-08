@@ -873,6 +873,72 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 		}
 	})
 
+	t.Run("refresh verification admission expires behind older cleanup", func(t *testing.T) {
+		db, refreshID, olderID := uuid.NewString(), uuid.NewString(), uuid.NewString()
+		if _, err := catalog.Exec(ctx, "INSERT INTO managed_postgres_databases VALUES ($1,$2,$3,'ready')", db, owner, org); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if _, err := catalog.Exec(ctx, "DELETE FROM native_postgres_backup_verifications WHERE database_id=$1", db); err != nil {
+				t.Error(err)
+			}
+			if _, err := catalog.Exec(ctx, "DELETE FROM managed_postgres_databases WHERE id=$1", db); err != nil {
+				t.Error(err)
+			}
+		})
+		if _, err := catalog.Exec(ctx, "INSERT INTO native_postgres_backup_refreshes "+
+			"(database_id, id, owner_id, org_id, policy_subject, configuration_id, plan_digest, bucket_account_id, bucket_app_id, bucket_id, "+
+			"state, delivered_at, archive_key, manifest_sha256) "+
+			"VALUES ($1,$2,$3,$4,$3,gen_random_uuid(),'digest',$5,$6,$7,'awaiting_verification',now(),'fresh.dump',repeat('a',64))",
+			db, refreshID, owner, org, dest.BucketAccountID, dest.BucketAppID, dest.BucketID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := catalog.Exec(ctx, "INSERT INTO native_postgres_backup_verifications "+
+			"(database_id, id, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id, bucket_id, "+
+			"archive_key, manifest_sha256, delivered_at, state, cleanup_code, cleanup_started_at) "+
+			"SELECT database_id,$2,owner_id,org_id,policy_subject,bucket_account_id,bucket_app_id,bucket_id,"+
+			"'older.dump',manifest_sha256,now()-interval '4 hours','cleaning_up','target_cleanup_pending',now()-interval '4 hours' "+
+			"FROM native_postgres_backup_refreshes WHERE database_id=$1", db, olderID); err != nil {
+			t.Fatal(err)
+		}
+		q := sqlc.New()
+		if err := q.ReconcileNativePostgresBackupRefreshes(ctx, catalog); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := q.AdmitNativePostgresRefreshVerification(ctx, catalog); err != nil {
+			t.Fatal(err)
+		}
+		waiting, err := schedules.GetRefresh(ctx, owner, org, db, refreshID, "")
+		if err != nil || waiting.State != "awaiting_verification" || waiting.Verification != nil {
+			t.Fatalf("recent refresh did not wait for older cleanup: %+v (%v)", waiting, err)
+		}
+		if _, err := catalog.Exec(ctx, "UPDATE native_postgres_backup_refreshes SET delivered_at=now()-interval '4 hours' WHERE database_id=$1", db); err != nil {
+			t.Fatal(err)
+		}
+		if err := q.ReconcileNativePostgresBackupRefreshes(ctx, catalog); err != nil {
+			t.Fatal(err)
+		}
+		failed, err := schedules.GetRefresh(ctx, owner, org, db, refreshID, "")
+		if err != nil || failed.State != "failed" || failed.ErrorCode != "verification_admission_timeout" ||
+			failed.FinishedAt == nil || failed.DeliveredAt == nil || failed.ArchiveID != waiting.ArchiveID || failed.Verification != nil {
+			t.Fatalf("expired refresh did not retain a terminal delivery receipt: %+v (%v)", failed, err)
+		}
+		older, err := q.GetNativePostgresBackupVerification(ctx, catalog, sqlc.GetNativePostgresBackupVerificationParams{
+			DatabaseID: scheduleUUID(db), ID: scheduleUUID(olderID), OwnerID: owner, OrgID: org,
+		})
+		if err != nil || older.State != "cleaning_up" || older.FinishedAt.Valid || older.CleanupCode != "target_cleanup_pending" {
+			t.Fatalf("refresh deadline disturbed the older verification: %+v (%v)", older, err)
+		}
+		_, err = q.InsertNativePostgresBackupRefresh(ctx, catalog, sqlc.InsertNativePostgresBackupRefreshParams{
+			DatabaseID: scheduleUUID(db), ID: scheduleUUID(uuid.NewString()), OwnerID: owner, OrgID: org, PolicySubject: owner,
+			ConfigurationID: scheduleUUID(uuid.NewString()), PlanDigest: "new-digest", BucketAccountID: scheduleUUID(dest.BucketAccountID),
+			BucketAppID: scheduleUUID(dest.BucketAppID), BucketID: scheduleUUID(dest.BucketID),
+		})
+		if err != nil {
+			t.Fatalf("expired receipt still held the active refresh slot: %v", err)
+		}
+	})
+
 	t.Run("approved backup batch resumes between databases", func(t *testing.T) {
 		second := uuid.NewString()
 		if _, err := catalog.Exec(ctx, "INSERT INTO managed_postgres_databases VALUES ($1, $2, $3, 'ready')", second, owner, org); err != nil {
@@ -1146,7 +1212,7 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 		if err != nil || active.Items[0].SatisfiedByVerificationID != "" || active.Items[0].Refresh == nil {
 			t.Fatalf("newer verification still fell within the warning window before the next run. Expected a refresh: %+v (%v)", active, err)
 		}
-		if err := sqlc.New().FailUnavailableNativePostgresBackupRefreshes(ctx, catalog); err != nil {
+		if err := sqlc.New().ReconcileNativePostgresBackupRefreshes(ctx, catalog); err != nil {
 			t.Fatal(err)
 		}
 		readyRun, err := batchSchedules.GetRefresh(ctx, owner, org, database, item.OperationID, "")
@@ -1156,7 +1222,7 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 		if _, err := catalog.Exec(ctx, "UPDATE managed_postgres_databases SET state='deleted' WHERE id=$1", database); err != nil {
 			t.Fatal(err)
 		}
-		if err := sqlc.New().FailUnavailableNativePostgresBackupRefreshes(ctx, catalog); err != nil {
+		if err := sqlc.New().ReconcileNativePostgresBackupRefreshes(ctx, catalog); err != nil {
 			t.Fatal(err)
 		}
 		deleted, _, err := batchSchedules.GetBackupBatch(ctx, stillAtRisk)

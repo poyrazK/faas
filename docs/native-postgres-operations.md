@@ -421,6 +421,10 @@ the approved operation. Finished receipts are available for 30 days.
 The daily schedule keeps its next slot. A subsequent daily delivery can
 become current while the refresh verifies its own archive. Rerun
 `backup check` if you need a freshness verdict for the current delivery.
+A refresh has three hours after delivery to start verification. If a ready
+database's refresh expires in the queue, the receipt reports
+`verification_admission_timeout` and retains the delivered archive ID.
+Any older verification continues cleanup.
 
 ### Check portable backup freshness in CI
 
