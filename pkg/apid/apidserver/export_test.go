@@ -2919,3 +2919,8 @@ func ResolveSourceDockerfileBuildOptions(sourcePath string, app state.App) (stri
 func (s *server) SetAnalyticsArchiveForTest(objects analyticsarchive.Objects) {
 	s.analyticsArchive = objects
 }
+
+// RunAnalyticsArchivePass runs one analytics archive pass at now.
+func RunAnalyticsArchivePass(s *server, now time.Time) {
+	s.runAnalyticsArchivePass(context.Background(), now, nil, &analyticsarchive.RunState{})
+}

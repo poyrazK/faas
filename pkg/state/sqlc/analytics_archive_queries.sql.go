@@ -16,18 +16,24 @@ const analyticsArchiveCandidates = `-- name: AnalyticsArchiveCandidates :many
 SELECT e.account_id, e.environment_id, (e.at AT TIME ZONE 'UTC')::date AS day
 FROM analytics_events e
 JOIN accounts a ON a.id = e.account_id
-WHERE e.at < $1::timestamptz
-  AND a.plan::text = ANY($2::text[])
+WHERE e.at >= $1::timestamptz AND e.at < $2::timestamptz
+  AND a.plan::text = ANY($3::text[])
   AND a.deletion_requested_at IS NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM analytics_archive_days d
+      WHERE d.environment_id = e.environment_id AND d.day = (e.at AT TIME ZONE 'UTC')::date
+        AND d.state = 'done' AND d.archived_at >= $4::timestamptz)
 GROUP BY 1, 2, 3
 ORDER BY 3, 2
-LIMIT $3::int
+LIMIT $5::int
 `
 
 type AnalyticsArchiveCandidatesParams struct {
-	HotStart pgtype.Timestamptz
-	Plans    []string
-	MaxRows  int32
+	FromAt      pgtype.Timestamptz
+	UntilAt     pgtype.Timestamptz
+	Plans       []string
+	GraceBefore pgtype.Timestamptz
+	MaxRows     int32
 }
 
 type AnalyticsArchiveCandidatesRow struct {
@@ -38,12 +44,19 @@ type AnalyticsArchiveCandidatesRow struct {
 
 // Analytics cold tier (ADR 20261208165344): raw events older than the hot
 // window move to the archive bucket one (environment, UTC day) at a time.
-// (account, environment, UTC day) pairs that still have raw events older
-// than hot_start, for accounts on a plan with a cold tier and no pending
-// deletion, oldest first. Archived days whose rows are not all deleted yet
-// come back too, so the archiver finishes deleting them.
+// (account, environment, UTC day) pairs with raw events in [from_at,
+// until_at), a window the caller keeps to a day or so, for accounts on a
+// plan with a cold tier and no pending deletion, oldest first. Done days
+// whose rows are still being deleted come back once their grace has passed
+// (archived before grace_before), so the archiver finishes deleting them.
 func (q *Queries) AnalyticsArchiveCandidates(ctx context.Context, db DBTX, arg AnalyticsArchiveCandidatesParams) ([]AnalyticsArchiveCandidatesRow, error) {
-	rows, err := db.Query(ctx, analyticsArchiveCandidates, arg.HotStart, arg.Plans, arg.MaxRows)
+	rows, err := db.Query(ctx, analyticsArchiveCandidates,
+		arg.FromAt,
+		arg.UntilAt,
+		arg.Plans,
+		arg.GraceBefore,
+		arg.MaxRows,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +76,7 @@ func (q *Queries) AnalyticsArchiveCandidates(ctx context.Context, db DBTX, arg A
 }
 
 const analyticsDailySeries = `-- name: AnalyticsDailySeries :many
-SELECT day, events, customers, subjects, value_sum
+SELECT day, events, customers, subjects, value_sum, subject_events, subject_value_sum
 FROM analytics_daily
 WHERE environment_id = $1::uuid AND name = $2::text
   AND day >= $3::date AND day < $4::date
@@ -78,11 +91,13 @@ type AnalyticsDailySeriesParams struct {
 }
 
 type AnalyticsDailySeriesRow struct {
-	Day       pgtype.Date
-	Events    int64
-	Customers int64
-	Subjects  int64
-	ValueSum  int64
+	Day             pgtype.Date
+	Events          int64
+	Customers       int64
+	Subjects        int64
+	ValueSum        int64
+	SubjectEvents   int64
+	SubjectValueSum int64
 }
 
 // One event's day summaries in [from_day, until_day).
@@ -106,6 +121,8 @@ func (q *Queries) AnalyticsDailySeries(ctx context.Context, db DBTX, arg Analyti
 			&i.Customers,
 			&i.Subjects,
 			&i.ValueSum,
+			&i.SubjectEvents,
+			&i.SubjectValueSum,
 		); err != nil {
 			return nil, err
 		}
@@ -157,25 +174,32 @@ func (q *Queries) ClaimAnalyticsArchiveDay(ctx context.Context, db DBTX, arg Cla
 }
 
 const completeAnalyticsArchiveDay = `-- name: CompleteAnalyticsArchiveDay :execrows
-UPDATE analytics_archive_days
-SET state = 'done', events = $1::bigint, bytes = $2::bigint, archived_at = now()
-WHERE environment_id = $3::uuid AND day = $4::date
-  AND state = 'claimed' AND claim_id = $5::uuid
+UPDATE analytics_archive_days d
+SET state = 'done', parts = $1::int, events = $2::bigint,
+    bytes = $3::bigint, archived_at = $4::timestamptz
+WHERE d.environment_id = $5::uuid AND d.day = $6::date
+  AND d.state = 'claimed' AND d.claim_id = $7::uuid
+  AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = d.account_id AND a.deletion_requested_at IS NULL)
 `
 
 type CompleteAnalyticsArchiveDayParams struct {
+	Parts         int32
 	Events        int64
 	Bytes         int64
+	ArchivedAt    pgtype.Timestamptz
 	EnvironmentID pgtype.UUID
 	Day           pgtype.Date
 	ClaimID       pgtype.UUID
 }
 
-// Marks a claimed day done, if the claim is still the caller's.
+// Marks a claimed day done, if the claim is still the caller's and the
+// account is not waiting for deletion.
 func (q *Queries) CompleteAnalyticsArchiveDay(ctx context.Context, db DBTX, arg CompleteAnalyticsArchiveDayParams) (int64, error) {
 	result, err := db.Exec(ctx, completeAnalyticsArchiveDay,
+		arg.Parts,
 		arg.Events,
 		arg.Bytes,
+		arg.ArchivedAt,
 		arg.EnvironmentID,
 		arg.Day,
 		arg.ClaimID,
@@ -248,7 +272,7 @@ func (q *Queries) DeleteAnalyticsEventsOfDay(ctx context.Context, db DBTX, arg D
 }
 
 const expiredAnalyticsArchiveDaysForPlan = `-- name: ExpiredAnalyticsArchiveDaysForPlan :many
-SELECT d.account_id, d.environment_id, d.day, d.object_key, d.events, d.bytes, d.archived_at, d.state, d.claim_id, d.claimed_at FROM analytics_archive_days d
+SELECT d.account_id, d.environment_id, d.day, d.object_key, d.parts, d.events, d.bytes, d.archived_at, d.state, d.claim_id, d.claimed_at FROM analytics_archive_days d
 JOIN accounts a ON a.id = d.account_id
 WHERE d.day < $1::date AND a.plan::text = $2::text
 ORDER BY d.day
@@ -276,6 +300,7 @@ func (q *Queries) ExpiredAnalyticsArchiveDaysForPlan(ctx context.Context, db DBT
 			&i.EnvironmentID,
 			&i.Day,
 			&i.ObjectKey,
+			&i.Parts,
 			&i.Events,
 			&i.Bytes,
 			&i.ArchivedAt,
@@ -294,7 +319,7 @@ func (q *Queries) ExpiredAnalyticsArchiveDaysForPlan(ctx context.Context, db DBT
 }
 
 const getAnalyticsArchiveDay = `-- name: GetAnalyticsArchiveDay :one
-SELECT account_id, environment_id, day, object_key, events, bytes, archived_at, state, claim_id, claimed_at FROM analytics_archive_days
+SELECT account_id, environment_id, day, object_key, parts, events, bytes, archived_at, state, claim_id, claimed_at FROM analytics_archive_days
 WHERE environment_id = $1::uuid AND day = $2::date
 `
 
@@ -311,6 +336,7 @@ func (q *Queries) GetAnalyticsArchiveDay(ctx context.Context, db DBTX, arg GetAn
 		&i.EnvironmentID,
 		&i.Day,
 		&i.ObjectKey,
+		&i.Parts,
 		&i.Events,
 		&i.Bytes,
 		&i.ArchivedAt,
@@ -322,21 +348,29 @@ func (q *Queries) GetAnalyticsArchiveDay(ctx context.Context, db DBTX, arg GetAn
 }
 
 const listAnalyticsArchiveDays = `-- name: ListAnalyticsArchiveDays :many
-SELECT account_id, environment_id, day, object_key, events, bytes, archived_at, state, claim_id, claimed_at FROM analytics_archive_days
+SELECT account_id, environment_id, day, object_key, parts, events, bytes, archived_at, state, claim_id, claimed_at FROM analytics_archive_days
 WHERE environment_id = $1::uuid AND state = 'done'
-  AND day >= $2::date AND day < $3::date
+  AND archived_at < $2::timestamptz
+  AND day >= $3::date AND day < $4::date
 ORDER BY day
 `
 
 type ListAnalyticsArchiveDaysParams struct {
-	EnvironmentID pgtype.UUID
-	FromDay       pgtype.Date
-	UntilDay      pgtype.Date
+	EnvironmentID  pgtype.UUID
+	ArchivedBefore pgtype.Timestamptz
+	FromDay        pgtype.Date
+	UntilDay       pgtype.Date
 }
 
-// An environment's done archived days in [from_day, until_day), oldest first.
+// An environment's days in [from_day, until_day) done before
+// archived_before, oldest first.
 func (q *Queries) ListAnalyticsArchiveDays(ctx context.Context, db DBTX, arg ListAnalyticsArchiveDaysParams) ([]AnalyticsArchiveDay, error) {
-	rows, err := db.Query(ctx, listAnalyticsArchiveDays, arg.EnvironmentID, arg.FromDay, arg.UntilDay)
+	rows, err := db.Query(ctx, listAnalyticsArchiveDays,
+		arg.EnvironmentID,
+		arg.ArchivedBefore,
+		arg.FromDay,
+		arg.UntilDay,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -349,6 +383,7 @@ func (q *Queries) ListAnalyticsArchiveDays(ctx context.Context, db DBTX, arg Lis
 			&i.EnvironmentID,
 			&i.Day,
 			&i.ObjectKey,
+			&i.Parts,
 			&i.Events,
 			&i.Bytes,
 			&i.ArchivedAt,
@@ -366,8 +401,22 @@ func (q *Queries) ListAnalyticsArchiveDays(ctx context.Context, db DBTX, arg Lis
 	return items, nil
 }
 
+const oldestAnalyticsEventBefore = `-- name: OldestAnalyticsEventBefore :one
+SELECT COALESCE(min(at), 'infinity'::timestamptz)::timestamptz AS oldest
+FROM analytics_events
+WHERE at < $1::timestamptz
+`
+
+// The oldest raw event before before, through the at index.
+func (q *Queries) OldestAnalyticsEventBefore(ctx context.Context, db DBTX, before pgtype.Timestamptz) (pgtype.Timestamptz, error) {
+	row := db.QueryRow(ctx, oldestAnalyticsEventBefore, before)
+	var oldest pgtype.Timestamptz
+	err := row.Scan(&oldest)
+	return oldest, err
+}
+
 const orphanAnalyticsArchiveDays = `-- name: OrphanAnalyticsArchiveDays :many
-SELECT d.account_id, d.environment_id, d.day, d.object_key, d.events, d.bytes, d.archived_at, d.state, d.claim_id, d.claimed_at FROM analytics_archive_days d
+SELECT d.account_id, d.environment_id, d.day, d.object_key, d.parts, d.events, d.bytes, d.archived_at, d.state, d.claim_id, d.claimed_at FROM analytics_archive_days d
 JOIN accounts a ON a.id = d.account_id
 WHERE NOT (a.plan::text = ANY($1::text[]))
    OR NOT EXISTS (SELECT 1 FROM project_environments pe WHERE pe.id = d.environment_id)
@@ -396,6 +445,7 @@ func (q *Queries) OrphanAnalyticsArchiveDays(ctx context.Context, db DBTX, arg O
 			&i.EnvironmentID,
 			&i.Day,
 			&i.ObjectKey,
+			&i.Parts,
 			&i.Events,
 			&i.Bytes,
 			&i.ArchivedAt,
@@ -414,17 +464,21 @@ func (q *Queries) OrphanAnalyticsArchiveDays(ctx context.Context, db DBTX, arg O
 }
 
 const upsertAnalyticsDailyForDay = `-- name: UpsertAnalyticsDailyForDay :exec
-INSERT INTO analytics_daily (environment_id, account_id, name, day, events, customers, subjects, value_sum)
+INSERT INTO analytics_daily (environment_id, account_id, name, day, events, customers, subjects, value_sum,
+                             subject_events, subject_value_sum)
 SELECT e.environment_id, e.account_id, e.name, $1::date,
        count(*)::bigint, count(DISTINCT e.customer_id)::bigint,
-       count(DISTINCT e.subject_hash)::bigint, COALESCE(sum(e.value), 0)::bigint
+       count(DISTINCT e.subject_hash)::bigint, COALESCE(sum(e.value), 0)::bigint,
+       count(*) FILTER (WHERE e.subject_hash IS NOT NULL)::bigint,
+       COALESCE(sum(e.value) FILTER (WHERE e.subject_hash IS NOT NULL), 0)::bigint
 FROM analytics_events e
 WHERE e.environment_id = $2::uuid
   AND e.at >= $3::timestamptz AND e.at < $4::timestamptz
 GROUP BY e.environment_id, e.account_id, e.name
 ON CONFLICT (environment_id, name, day) DO UPDATE
 SET events = EXCLUDED.events, customers = EXCLUDED.customers,
-    subjects = EXCLUDED.subjects, value_sum = EXCLUDED.value_sum
+    subjects = EXCLUDED.subjects, value_sum = EXCLUDED.value_sum,
+    subject_events = EXCLUDED.subject_events, subject_value_sum = EXCLUDED.subject_value_sum
 `
 
 type UpsertAnalyticsDailyForDayParams struct {

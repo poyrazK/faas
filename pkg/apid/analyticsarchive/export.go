@@ -13,19 +13,32 @@ import (
 )
 
 // The download reads archived days from the archive bucket, then the rest
-// from Postgres (ADR 20261208165344 §5). Its cursor is opaque: an archived
-// page's is "a<day>:<last id>", a Postgres page's the last id.
+// from Postgres (ADR 20261208165344 §5). Its cursor is opaque and carries
+// the download's start: days archived before it are read from the archive,
+// every other day from Postgres, whose rows of a newly archived day stay
+// for api.AnalyticsArchiveDeleteGrace. An archived page's cursor is
+// "a<day>:<part>:<last id>:<start>", a Postgres page's "h<last id>:<start>".
 
 // ErrUnavailable is a download that reaches archived days on an apid
 // without the archive bucket.
 var ErrUnavailable = errors.New("analytics archive unavailable on this apid")
 
-// Cursor is a parsed download cursor. Hot is set for a Postgres cursor; Day
-// for an archived one; neither for the first page.
+// ErrCursorExpired is a cursor older than a download may run.
+var ErrCursorExpired = errors.New("analytics export cursor expired")
+
+// cursorLife is how long a download may run: less than the delete grace,
+// so a day archived after it started still has its raw events.
+const cursorLife = api.AnalyticsArchiveDeleteGrace - time.Hour
+
+// Cursor is a parsed download cursor. Hot is set for a Postgres cursor;
+// Day and Part for an archived one; neither for the first page. Start is
+// when the download began, zero on the first page.
 type Cursor struct {
 	Hot     bool
 	Day     time.Time
+	Part    int
 	AfterID int64
+	Start   time.Time
 }
 
 // ParseCursor reads a download cursor; ok is false for one this package did
@@ -34,24 +47,37 @@ func ParseCursor(raw string) (Cursor, bool) {
 	if raw == "" {
 		return Cursor{}, true
 	}
-	if rest, ok := strings.CutPrefix(raw, "a"); ok {
-		dayRaw, idRaw, ok := strings.Cut(rest, ":")
-		day, err := time.Parse(time.DateOnly, dayRaw)
-		id, idErr := strconv.ParseInt(idRaw, 10, 64)
-		if !ok || err != nil || idErr != nil || id < 0 {
+	fields := strings.Split(raw[1:], ":")
+	ints := make([]int64, 0, len(fields))
+	for _, f := range fields[min(1, len(fields)):] {
+		n, err := strconv.ParseInt(f, 10, 64)
+		if err != nil || n < 0 {
 			return Cursor{}, false
 		}
-		return Cursor{Day: day.UTC(), AfterID: id}, true
+		ints = append(ints, n)
 	}
-	id, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || id < 0 {
-		return Cursor{}, false
+	switch {
+	case raw[0] == 'a' && len(fields) == 4:
+		day, err := time.Parse(time.DateOnly, fields[0])
+		if err != nil {
+			return Cursor{}, false
+		}
+		return Cursor{Day: day.UTC(), Part: int(ints[0]), AfterID: ints[1], Start: time.Unix(ints[2], 0).UTC()}, true
+	case raw[0] == 'h' && len(fields) == 2:
+		id, err := strconv.ParseInt(fields[0], 10, 64)
+		if err != nil || id < 0 {
+			return Cursor{}, false
+		}
+		return Cursor{Hot: true, AfterID: id, Start: time.Unix(ints[0], 0).UTC()}, true
 	}
-	return Cursor{Hot: true, AfterID: id}, true
+	return Cursor{}, false
 }
 
-func archivedCursor(day time.Time, afterID int64) string {
-	return fmt.Sprintf("a%s:%d", day.Format(time.DateOnly), afterID)
+func (c Cursor) String() string {
+	if c.Hot {
+		return fmt.Sprintf("h%d:%d", c.AfterID, c.Start.Unix())
+	}
+	return fmt.Sprintf("a%s:%d:%d:%d", c.Day.Format(time.DateOnly), c.Part, c.AfterID, c.Start.Unix())
 }
 
 // Export reads download pages. A nil Archive reads Postgres only.
@@ -63,34 +89,46 @@ type Export struct {
 
 // Page reads one download page and the next page's cursor, empty after the
 // last page. Archived days come first, oldest first; then Postgres in id
-// order, skipping rows of archived days that are still being deleted.
+// order, skipping rows of those archived days.
 func (x Export) Page(ctx context.Context, q state.AnalyticsExportQuery, cur Cursor, now time.Time) ([]state.AnalyticsExportRow, string, error) {
+	if cur.Start.IsZero() {
+		cur.Start = now.UTC().Truncate(time.Second)
+	} else if now.Sub(cur.Start) > cursorLife {
+		return nil, "", ErrCursorExpired
+	}
 	var rows []state.AnalyticsExportRow
 	archived := map[time.Time]bool{}
 	if x.Archive != nil && q.From.Before(api.AnalyticsHotStart(now)) {
-		days, err := x.Archive.AnalyticsArchiveDays(ctx, q.EnvironmentID, q.From, state.AnalyticsDay(q.Until).AddDate(0, 0, 1))
+		days, err := x.Archive.AnalyticsArchiveDays(ctx, q.EnvironmentID, q.From, state.AnalyticsDay(q.Until).AddDate(0, 0, 1), cur.Start)
 		if err != nil {
 			return nil, "", err
 		}
-		if len(days) > 0 && x.Reader.Objects == nil {
-			return nil, "", ErrUnavailable
-		}
 		for _, d := range days {
 			archived[d.Day] = true
+		}
+		for _, d := range days {
 			if cur.Hot || d.Day.Before(cur.Day) {
 				continue
 			}
-			after := int64(0)
-			if d.Day.Equal(cur.Day) {
-				after = cur.AfterID
-			}
-			page, err := x.Reader.ReadDay(ctx, d.ObjectKey, after, q.Name, q.From, q.Until, q.Limit-len(rows))
-			if err != nil {
-				return nil, "", err
-			}
-			rows = append(rows, page.Rows...)
-			if len(rows) == q.Limit {
-				return rows, archivedCursor(d.Day, rows[len(rows)-1].ID), nil
+			for part := 0; part < d.Parts; part++ {
+				after := int64(0)
+				if d.Day.Equal(cur.Day) {
+					if part < cur.Part {
+						continue
+					}
+					if part == cur.Part {
+						after = cur.AfterID
+					}
+				}
+				page, err := x.Reader.ReadPart(ctx, PartKey(d.ObjectKey, part), after, q.Name, q.From, q.Until, q.Limit-len(rows))
+				if err != nil {
+					return nil, "", err
+				}
+				rows = append(rows, page.Rows...)
+				if len(rows) == q.Limit {
+					next := Cursor{Day: d.Day, Part: part, AfterID: rows[len(rows)-1].ID, Start: cur.Start}
+					return rows, next.String(), nil
+				}
 			}
 		}
 	}
@@ -110,7 +148,8 @@ func (x Export) Page(ctx context.Context, q state.AnalyticsExportQuery, cur Curs
 	}
 	if len(hot) == hq.Limit {
 		// A full read has a next page even when archived rows were skipped.
-		return rows, strconv.FormatInt(hot[len(hot)-1].ID, 10), nil
+		next := Cursor{Hot: true, AfterID: hot[len(hot)-1].ID, Start: cur.Start}
+		return rows, next.String(), nil
 	}
 	return rows, "", nil
 }

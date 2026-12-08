@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -18,6 +17,7 @@ import (
 	"filippo.io/age"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/analyticsarchive"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -114,7 +114,9 @@ func TestAnalyticsColdTier(t *testing.T) {
 		t.Fatalf("ingest = %+v, %v", res, err)
 	}
 
-	apidserver.RunFlagExperimentPass(*e.S(), now)
+	// The pass runs a minute back so the day counts as archived before the
+	// downloads below start; raw rows stay in Postgres through the grace.
+	apidserver.RunAnalyticsArchivePass(*e.S(), now.Add(-time.Minute))
 	if len(bucket.objects) != 1 {
 		t.Fatalf("archived objects = %d; want the old day", len(bucket.objects))
 	}
@@ -141,7 +143,7 @@ func TestAnalyticsColdTier(t *testing.T) {
 	if len(got) != 4 || got[0].Value != 1 || got[2].Value != 3 || got[3].Value != 100 || got[0].CustomerID != customer {
 		t.Fatalf("download = %+v; want the 3 archived events then the hot one", got)
 	}
-	resumed := download(t, fmt.Sprintf("a%s:%d", old.Format(time.DateOnly), got[1].ID))
+	resumed := download(t, analyticsarchive.Cursor{Day: state.AnalyticsDay(old), AfterID: got[1].ID, Start: now.Truncate(time.Second)}.String())
 	if len(resumed) != 2 || resumed[0].Value != 3 || resumed[1].Value != 100 {
 		t.Fatalf("resumed download = %+v", resumed)
 	}

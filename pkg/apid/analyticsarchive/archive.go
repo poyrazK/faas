@@ -1,8 +1,8 @@
 // Package analyticsarchive is the product analytics cold tier (ADR
 // 20261208165344): raw events older than api.AnalyticsHotDays of a plan
 // with a longer retention move, one (environment, UTC day) at a time, to
-// the runtime-log archive bucket as gzipped NDJSON sealed to the account
-// seal domain, and leave a day summary in Postgres.
+// the runtime-log archive bucket as parts of gzipped NDJSON sealed to the
+// account seal domain, and leave a day summary in Postgres.
 package analyticsarchive
 
 import (
@@ -29,24 +29,24 @@ import (
 // Prefix is where archived analytics days live in the archive bucket.
 const Prefix = "faas-analytics/"
 
-// contentType marks an archived day: age-sealed gzipped NDJSON.
+// contentType marks an archived part: age-sealed gzipped NDJSON.
 const contentType = "application/octet-stream"
 
-// listPageKeys is the erasure list page size.
+// listPageKeys is the list page size for expiry and erasure.
 const listPageKeys = 1000
 
 const (
-	// PassTimeout bounds one archive pass, so it never holds up the rest of
-	// the reconciler and a claim is never held past ClaimStale.
+	// PassTimeout bounds one archive pass, so a claim is never held past
+	// ClaimStale.
 	PassTimeout = 4 * time.Minute
 	// ClaimStale is when another archiver may take over an abandoned claim.
 	ClaimStale = time.Hour
 	// RetryAfter is how long a day that failed waits before it is tried
 	// again, so failing days never take every slot of a pass.
 	RetryAfter = time.Hour
-	// candidateFactor reads more candidates than a pass archives, so days
-	// waiting out RetryAfter do not starve the rest.
-	candidateFactor = 5
+	// scanWindowsPerPass bounds the day windows one pass looks at; each
+	// window's candidate query reads one day of raw events.
+	scanWindowsPerPass = 7
 )
 
 // Objects is the slice of logarchive.S3Client the cold tier needs.
@@ -62,9 +62,14 @@ type Events interface {
 	ExportAnalyticsEvents(ctx context.Context, q state.AnalyticsExportQuery) ([]state.AnalyticsExportRow, error)
 }
 
-// Key is the object of one environment's archived UTC day.
-func Key(accountID, environmentID string, day time.Time) string {
-	return fmt.Sprintf("%s%s/%s/%s.ndjson.gz.age", Prefix, accountID, environmentID, state.AnalyticsDay(day).Format("2006/01/02"))
+// DayPrefix is the key prefix of one environment's archived UTC day.
+func DayPrefix(accountID, environmentID string, day time.Time) string {
+	return fmt.Sprintf("%s%s/%s/%s/", Prefix, accountID, environmentID, state.AnalyticsDay(day).Format("2006/01/02"))
+}
+
+// PartKey is part n of an archived day.
+func PartKey(dayPrefix string, n int) string {
+	return fmt.Sprintf("%spart-%05d.ndjson.gz.age", dayPrefix, n)
 }
 
 // ColdPlans are the plans whose retention exceeds the hot window, sorted.
@@ -79,6 +84,15 @@ func ColdPlans(retentionDays map[string]int) []string {
 	return out
 }
 
+// RunState is what an archiver keeps across passes.
+type RunState struct {
+	// Failed holds when each (environment, day) last failed.
+	Failed map[string]time.Time
+	// Scan is the start of the next day window to look at; zero restarts
+	// at the oldest raw event.
+	Scan time.Time
+}
+
 // Archiver moves old days out of Postgres and deletes archived days past
 // their retention.
 type Archiver struct {
@@ -90,13 +104,14 @@ type Archiver struct {
 	Recipients func() ([]age.Recipient, error)
 	Metrics    *Metrics
 	Log        *slog.Logger
-	// Failed holds when each (environment, day) last failed; the caller
-	// keeps it across passes. Nil retries every day every pass.
-	Failed map[string]time.Time
+	// State carries the scan position and failures across passes; nil
+	// starts each pass afresh.
+	State *RunState
 }
 
 // Run is one pass, bounded by PassTimeout: expire, then archive up to
-// api.AnalyticsArchiveDaysPerPass days. A failing day or expiry is logged,
+// api.AnalyticsArchiveDaysPerPass days, walking day windows from the oldest
+// raw event towards the hot window. A failing day or expiry is logged,
 // counted and retried later; a failing day keeps its raw events.
 func (a Archiver) Run(ctx context.Context, now time.Time, retentionDays map[string]int) error {
 	if a.Store == nil || a.Objects == nil || a.Events == nil || a.Recipients == nil {
@@ -104,6 +119,13 @@ func (a Archiver) Run(ctx context.Context, now time.Time, retentionDays map[stri
 	}
 	ctx, cancel := context.WithTimeout(ctx, PassTimeout)
 	defer cancel()
+	st := a.State
+	if st == nil {
+		st = &RunState{}
+	}
+	if st.Failed == nil {
+		st.Failed = map[string]time.Time{}
+	}
 	cold := ColdPlans(retentionDays)
 	if err := a.expire(ctx, now, retentionDays, cold); err != nil {
 		return err
@@ -111,126 +133,194 @@ func (a Archiver) Run(ctx context.Context, now time.Time, retentionDays map[stri
 	if len(cold) == 0 {
 		return nil
 	}
-	days, err := a.Store.AnalyticsArchiveCandidates(ctx, api.AnalyticsHotStart(now), cold, candidateFactor*api.AnalyticsArchiveDaysPerPass)
-	if err != nil {
-		return err
+	hot := api.AnalyticsHotStart(now)
+	if st.Scan.IsZero() || !st.Scan.Before(hot) {
+		oldest, ok, err := a.Store.OldestAnalyticsEventBefore(ctx, hot)
+		if err != nil || !ok {
+			st.Scan = time.Time{}
+			return err
+		}
+		st.Scan = state.AnalyticsDay(oldest)
 	}
 	tried := 0
-	for _, c := range days {
-		if ctx.Err() != nil || tried == api.AnalyticsArchiveDaysPerPass {
-			return ctx.Err()
-		}
-		k := c.EnvironmentID + "/" + c.Day.Format(time.DateOnly)
-		if at, ok := a.Failed[k]; ok && now.Sub(at) < RetryAfter {
-			continue
-		}
-		tried++
-		if err := a.archiveDay(ctx, c, now); err != nil {
-			if a.Failed != nil {
-				a.Failed[k] = now
-			}
-			a.Metrics.archived("err")
-			a.log().WarnContext(ctx, "analytics archive: day failed", "err", err,
-				"environment", c.EnvironmentID, "day", c.Day.Format(time.DateOnly))
-			continue
-		}
-		delete(a.Failed, k)
-	}
-	return nil
-}
-
-// archiveDay claims the day, writes its object and marks it done unless it
-// is done already, then deletes a bounded number of the day's raw events.
-// Raw events are deleted only from a done day, and a day is done only by
-// the archiver whose claim was live, so a sealed object always holds every
-// event of its day.
-func (a Archiver) archiveDay(ctx context.Context, c state.AnalyticsArchiveCandidate, now time.Time) error {
-	d, ok, err := a.Store.AnalyticsArchiveDay(ctx, c.EnvironmentID, c.Day)
-	if err != nil {
-		return err
-	}
-	if !ok || !d.Done {
-		claim := uuid.NewString()
-		key := Key(c.AccountID, c.EnvironmentID, c.Day)
-		got, err := a.Store.ClaimAnalyticsArchiveDay(ctx, state.AnalyticsArchivedDay{AccountID: c.AccountID,
-			EnvironmentID: c.EnvironmentID, Day: c.Day, ObjectKey: key}, claim, now, now.Add(-ClaimStale))
-		if err != nil || !got {
-			return err // another archiver holds the day
-		}
-		body, events, err := a.seal(ctx, c.EnvironmentID, c.Day)
-		if err != nil {
-			return err
-		}
-		if err := a.Objects.PutObject(ctx, key, contentType, bytes.NewReader(body), int64(len(body))); err != nil {
-			return fmt.Errorf("put %s: %w", key, err)
-		}
-		done, err := a.Store.CompleteAnalyticsArchiveDay(ctx, c.EnvironmentID, c.Day, claim, events, int64(len(body)))
-		if err != nil {
-			return err
-		}
-		if !done {
-			return errors.New("archive claim taken over before completion")
-		}
-		a.Metrics.archived("ok")
-	}
-	for range api.AnalyticsArchiveDeleteBatches {
-		n, err := a.Store.DeleteAnalyticsEventsOfDay(ctx, c.EnvironmentID, c.Day, api.AnalyticsSweepBatch)
-		if err != nil {
-			return err
-		}
-		if n < api.AnalyticsSweepBatch {
+	for range scanWindowsPerPass {
+		if !st.Scan.Before(hot) || tried >= api.AnalyticsArchiveDaysPerPass {
 			return nil
 		}
+		until := st.Scan.AddDate(0, 0, 1)
+		if until.After(hot) {
+			until = hot
+		}
+		days, err := a.Store.AnalyticsArchiveCandidates(ctx, st.Scan, until, now.Add(-api.AnalyticsArchiveDeleteGrace),
+			cold, api.AnalyticsArchiveDaysPerPass-tried)
+		if err != nil {
+			return err
+		}
+		attempted := false
+		for _, c := range days {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			k := c.EnvironmentID + "/" + c.Day.Format(time.DateOnly)
+			if at, ok := st.Failed[k]; ok && now.Sub(at) < RetryAfter {
+				continue
+			}
+			tried++
+			worked, err := a.archiveDay(ctx, c, now)
+			attempted = attempted || worked || err != nil
+			if err != nil {
+				st.Failed[k] = now
+				a.Metrics.archived("err")
+				a.log().WarnContext(ctx, "analytics archive: day failed", "err", err,
+					"environment", c.EnvironmentID, "day", c.Day.Format(time.DateOnly))
+				continue
+			}
+			delete(st.Failed, k)
+		}
+		if attempted {
+			// Rows may remain in this window; look again next pass. A day
+			// another archiver holds does not keep the scan here.
+			return nil
+		}
+		st.Scan = until
 	}
 	return nil
 }
 
-// seal reads the day's raw events in id order into sealed gzipped NDJSON.
-func (a Archiver) seal(ctx context.Context, environmentID string, day time.Time) ([]byte, int64, error) {
+// archiveDay claims the day, writes its parts and marks it done unless it
+// is done already; a done day past api.AnalyticsArchiveDeleteGrace loses a
+// bounded number of raw events. Raw events are deleted only from a done
+// day, and a day is done only by the archiver whose claim was live, so the
+// sealed parts always hold every event of their day.
+//
+// worked reports that the day was archived or lost raw events here; a day
+// held elsewhere or inside its grace is not work.
+func (a Archiver) archiveDay(ctx context.Context, c state.AnalyticsArchiveCandidate, now time.Time) (worked bool, err error) {
+	d, ok, err := a.Store.AnalyticsArchiveDay(ctx, c.EnvironmentID, c.Day)
+	if err != nil {
+		return false, err
+	}
+	if ok && d.Done {
+		if now.Sub(d.ArchivedAt) < api.AnalyticsArchiveDeleteGrace {
+			return false, nil
+		}
+		return true, a.deleteRaw(ctx, c)
+	}
+	claim := uuid.NewString()
+	prefix := DayPrefix(c.AccountID, c.EnvironmentID, c.Day)
+	got, err := a.Store.ClaimAnalyticsArchiveDay(ctx, state.AnalyticsArchivedDay{AccountID: c.AccountID,
+		EnvironmentID: c.EnvironmentID, Day: c.Day, ObjectKey: prefix}, claim, now, now.Add(-ClaimStale))
+	if err != nil || !got {
+		return false, err // another archiver holds the day
+	}
+	parts, events, size, err := a.upload(ctx, c, prefix)
+	if err != nil {
+		return false, err
+	}
+	done, err := a.Store.CompleteAnalyticsArchiveDay(ctx, state.AnalyticsArchiveCompletion{EnvironmentID: c.EnvironmentID,
+		Day: c.Day, ClaimID: claim, Parts: parts, Events: events, Bytes: size, At: now})
+	if err != nil {
+		return false, err
+	}
+	if !done {
+		// With the row gone (the account or environment was deleted under
+		// us) nothing would ever find these parts again.
+		if _, ok, err := a.Store.AnalyticsArchiveDay(ctx, c.EnvironmentID, c.Day); err == nil && !ok {
+			_, _ = deletePrefix(ctx, a.Objects, prefix)
+		}
+		return false, errors.New("archive claim lost or account waiting for deletion")
+	}
+	a.Metrics.archived("ok")
+	return true, nil
+}
+
+func (a Archiver) deleteRaw(ctx context.Context, c state.AnalyticsArchiveCandidate) error {
+	for range api.AnalyticsArchiveDeleteBatches {
+		n, err := a.Store.DeleteAnalyticsEventsOfDay(ctx, c.EnvironmentID, c.Day, api.AnalyticsSweepBatch)
+		if err != nil || n < api.AnalyticsSweepBatch {
+			return err
+		}
+	}
+	return nil
+}
+
+// upload reads the day's raw events in id order and puts them as sealed
+// parts of at most api.AnalyticsArchivePartRows events.
+func (a Archiver) upload(ctx context.Context, c state.AnalyticsArchiveCandidate, prefix string) (int, int64, int64, error) {
 	recipients, err := a.Recipients()
 	if err != nil {
-		return nil, 0, fmt.Errorf("archive recipients: %w", err)
+		return 0, 0, 0, fmt.Errorf("archive recipients: %w", err)
 	}
 	if len(recipients) == 0 {
-		return nil, 0, errors.New("archive recipients: none")
+		return 0, 0, 0, errors.New("archive recipients: none")
 	}
+	q := state.AnalyticsExportQuery{EnvironmentID: c.EnvironmentID, From: c.Day, Until: c.Day.AddDate(0, 0, 1),
+		Limit: min(api.AnalyticsExportPageRows, api.AnalyticsArchivePartRows)}
+	var parts int
+	var events, size int64
+	for {
+		part, last, n, err := a.sealPart(ctx, q, recipients)
+		if err != nil {
+			return 0, 0, 0, err
+		}
+		if n == 0 && parts > 0 {
+			return parts, events, size, nil
+		}
+		key := PartKey(prefix, parts)
+		if err := a.Objects.PutObject(ctx, key, contentType, bytes.NewReader(part), int64(len(part))); err != nil {
+			return 0, 0, 0, fmt.Errorf("put %s: %w", key, err)
+		}
+		parts, events, size = parts+1, events+int64(n), size+int64(len(part))
+		if n < api.AnalyticsArchivePartRows {
+			return parts, events, size, nil
+		}
+		q.AfterID = last
+	}
+}
+
+// sealPart reads up to api.AnalyticsArchivePartRows events after q.AfterID
+// into one sealed gzipped NDJSON part and returns the last id read.
+func (a Archiver) sealPart(ctx context.Context, q state.AnalyticsExportQuery, recipients []age.Recipient) ([]byte, int64, int, error) {
 	var buf bytes.Buffer
 	sealed, err := age.Encrypt(&buf, recipients...)
 	if err != nil {
-		return nil, 0, fmt.Errorf("seal: %w", err)
+		return nil, 0, 0, fmt.Errorf("seal: %w", err)
 	}
 	zw := gzip.NewWriter(sealed)
 	enc := json.NewEncoder(zw)
-	q := state.AnalyticsExportQuery{EnvironmentID: environmentID, From: day, Until: day.AddDate(0, 0, 1), Limit: api.AnalyticsExportPageRows}
-	var events int64
-	for {
+	n, last := 0, q.AfterID
+	for n < api.AnalyticsArchivePartRows {
+		q.Limit = min(q.Limit, api.AnalyticsArchivePartRows-n)
 		rows, err := a.Events.ExportAnalyticsEvents(ctx, q)
 		if err != nil {
-			return nil, 0, err
+			return nil, 0, 0, err
 		}
 		for _, r := range rows {
 			if err := enc.Encode(r); err != nil {
-				return nil, 0, fmt.Errorf("encode: %w", err)
+				return nil, 0, 0, fmt.Errorf("encode: %w", err)
 			}
 		}
-		events += int64(len(rows))
+		n += len(rows)
+		if len(rows) > 0 {
+			last = rows[len(rows)-1].ID
+			q.AfterID = last
+		}
 		if len(rows) < q.Limit {
 			break
 		}
-		q.AfterID = rows[len(rows)-1].ID
 	}
 	if err := zw.Close(); err != nil {
-		return nil, 0, fmt.Errorf("gzip: %w", err)
+		return nil, 0, 0, fmt.Errorf("gzip: %w", err)
 	}
 	if err := sealed.Close(); err != nil {
-		return nil, 0, fmt.Errorf("seal: %w", err)
+		return nil, 0, 0, fmt.Errorf("seal: %w", err)
 	}
-	return buf.Bytes(), events, nil
+	return buf.Bytes(), last, n, nil
 }
 
 // expire deletes archived days past their plan's retention, of plans
-// without a cold tier and of deleted environments: the object first, then
-// the row and summaries.
+// without a cold tier and of deleted environments: the parts first, then
+// the row and summaries. A failure is logged and skipped.
 func (a Archiver) expire(ctx context.Context, now time.Time, retentionDays map[string]int, cold []string) error {
 	days, err := a.Store.ExpiredAnalyticsArchiveDays(ctx, now, retentionDays, cold, api.AnalyticsArchiveExpirePerPass)
 	if err != nil {
@@ -240,13 +330,12 @@ func (a Archiver) expire(ctx context.Context, now time.Time, retentionDays map[s
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		err := a.Objects.DeleteObject(ctx, d.ObjectKey)
+		_, err := deletePrefix(ctx, a.Objects, d.ObjectKey)
 		if err == nil {
 			err = a.Store.ForgetAnalyticsArchiveDay(ctx, d.EnvironmentID, d.Day)
 		}
 		if err != nil {
-			// One stuck object must not stop archiving for everyone.
-			a.log().WarnContext(ctx, "analytics archive: expire failed", "err", err, "key", d.ObjectKey)
+			a.log().WarnContext(ctx, "analytics archive: expire failed", "err", err, "prefix", d.ObjectKey)
 			continue
 		}
 		a.Metrics.expired()
@@ -261,46 +350,46 @@ func (a Archiver) log() *slog.Logger {
 	return slog.Default()
 }
 
-// Reader opens archived days.
+// Reader opens archived parts.
 type Reader struct {
 	Objects    Objects
 	Identities func() []age.Identity
 }
 
-// DayPage is one page read from an archived day.
-type DayPage struct {
+// PartPage is one page read from an archived part.
+type PartPage struct {
 	Rows []state.AnalyticsExportRow
-	// More reports a matching event after Rows in the same day.
+	// More reports a matching event after Rows in the same part.
 	More bool
 }
 
-// ReadDay streams an archived day and returns up to limit events with an
+// ReadPart streams an archived part and returns up to limit events with an
 // id above afterID, the given name (any when empty) and at in [from, until).
-func (r Reader) ReadDay(ctx context.Context, key string, afterID int64, name string, from, until time.Time, limit int) (DayPage, error) {
+func (r Reader) ReadPart(ctx context.Context, key string, afterID int64, name string, from, until time.Time, limit int) (PartPage, error) {
 	if r.Objects == nil || r.Identities == nil {
-		return DayPage{}, errors.New("analytics archive: no archive bucket")
+		return PartPage{}, ErrUnavailable
 	}
 	body, err := r.Objects.OpenObject(ctx, key)
 	if err != nil {
-		return DayPage{}, fmt.Errorf("open %s: %w", key, err)
+		return PartPage{}, fmt.Errorf("open %s: %w", key, err)
 	}
 	defer func() { _ = body.Close() }()
 	plain, err := age.Decrypt(body, r.Identities()...)
 	if err != nil {
-		return DayPage{}, fmt.Errorf("unseal %s: %w", key, err)
+		return PartPage{}, fmt.Errorf("unseal %s: %w", key, err)
 	}
 	zr, err := gzip.NewReader(plain)
 	if err != nil {
-		return DayPage{}, fmt.Errorf("gunzip %s: %w", key, err)
+		return PartPage{}, fmt.Errorf("gunzip %s: %w", key, err)
 	}
 	dec := json.NewDecoder(bufio.NewReader(zr))
-	var page DayPage
+	var page PartPage
 	for {
 		var row state.AnalyticsExportRow
 		if err := dec.Decode(&row); errors.Is(err, io.EOF) {
 			return page, nil
 		} else if err != nil {
-			return DayPage{}, fmt.Errorf("decode %s: %w", key, err)
+			return PartPage{}, fmt.Errorf("decode %s: %w", key, err)
 		}
 		if row.ID <= afterID || (name != "" && row.Name != name) || row.At.Before(from) || !row.At.Before(until) {
 			continue
@@ -319,7 +408,10 @@ func EraseAccount(ctx context.Context, objects Objects, accountID string) (int, 
 	if objects == nil {
 		return 0, nil
 	}
-	prefix := Prefix + accountID + "/"
+	return deletePrefix(ctx, objects, Prefix+accountID+"/")
+}
+
+func deletePrefix(ctx context.Context, objects Objects, prefix string) (int, error) {
 	deleted, marker := 0, ""
 	for {
 		keys, next, err := objects.ListObjectKeys(ctx, prefix, marker, listPageKeys)
@@ -351,7 +443,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	m := &Metrics{
 		days: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "apid_analytics_archive_days_total",
-			Help: "Analytics (environment, day) pairs the cold tier archived (ADR 20261208165344). status is ok or err; an err day keeps its raw events and is retried next pass.",
+			Help: "Analytics (environment, day) pairs the cold tier archived (ADR 20261208165344). status is ok or err; an err day keeps its raw events and is retried later.",
 		}, []string{"status"}),
 		expires: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "apid_analytics_archive_expired_days_total",

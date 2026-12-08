@@ -2,19 +2,30 @@
 -- window move to the archive bucket one (environment, UTC day) at a time.
 
 -- name: AnalyticsArchiveCandidates :many
--- (account, environment, UTC day) pairs that still have raw events older
--- than hot_start, for accounts on a plan with a cold tier and no pending
--- deletion, oldest first. Archived days whose rows are not all deleted yet
--- come back too, so the archiver finishes deleting them.
+-- (account, environment, UTC day) pairs with raw events in [from_at,
+-- until_at), a window the caller keeps to a day or so, for accounts on a
+-- plan with a cold tier and no pending deletion, oldest first. Done days
+-- whose rows are still being deleted come back once their grace has passed
+-- (archived before grace_before), so the archiver finishes deleting them.
 SELECT e.account_id, e.environment_id, (e.at AT TIME ZONE 'UTC')::date AS day
 FROM analytics_events e
 JOIN accounts a ON a.id = e.account_id
-WHERE e.at < sqlc.arg(hot_start)::timestamptz
+WHERE e.at >= sqlc.arg(from_at)::timestamptz AND e.at < sqlc.arg(until_at)::timestamptz
   AND a.plan::text = ANY(sqlc.arg(plans)::text[])
   AND a.deletion_requested_at IS NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM analytics_archive_days d
+      WHERE d.environment_id = e.environment_id AND d.day = (e.at AT TIME ZONE 'UTC')::date
+        AND d.state = 'done' AND d.archived_at >= sqlc.arg(grace_before)::timestamptz)
 GROUP BY 1, 2, 3
 ORDER BY 3, 2
 LIMIT sqlc.arg(max_rows)::int;
+
+-- name: OldestAnalyticsEventBefore :one
+-- The oldest raw event before before, through the at index.
+SELECT COALESCE(min(at), 'infinity'::timestamptz)::timestamptz AS oldest
+FROM analytics_events
+WHERE at < sqlc.arg(before)::timestamptz;
 
 -- name: GetAnalyticsArchiveDay :one
 SELECT * FROM analytics_archive_days
@@ -33,25 +44,32 @@ WHERE analytics_archive_days.state = 'claimed'
   AND analytics_archive_days.claimed_at < sqlc.arg(stale_before)::timestamptz;
 
 -- name: CompleteAnalyticsArchiveDay :execrows
--- Marks a claimed day done, if the claim is still the caller's.
-UPDATE analytics_archive_days
-SET state = 'done', events = sqlc.arg(events)::bigint, bytes = sqlc.arg(bytes)::bigint, archived_at = now()
-WHERE environment_id = sqlc.arg(environment_id)::uuid AND day = sqlc.arg(day)::date
-  AND state = 'claimed' AND claim_id = sqlc.arg(claim_id)::uuid;
+-- Marks a claimed day done, if the claim is still the caller's and the
+-- account is not waiting for deletion.
+UPDATE analytics_archive_days d
+SET state = 'done', parts = sqlc.arg(parts)::int, events = sqlc.arg(events)::bigint,
+    bytes = sqlc.arg(bytes)::bigint, archived_at = sqlc.arg(archived_at)::timestamptz
+WHERE d.environment_id = sqlc.arg(environment_id)::uuid AND d.day = sqlc.arg(day)::date
+  AND d.state = 'claimed' AND d.claim_id = sqlc.arg(claim_id)::uuid
+  AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = d.account_id AND a.deletion_requested_at IS NULL);
 
 -- name: UpsertAnalyticsDailyForDay :exec
 -- Summarizes one environment's raw events of one UTC day per event name.
-INSERT INTO analytics_daily (environment_id, account_id, name, day, events, customers, subjects, value_sum)
+INSERT INTO analytics_daily (environment_id, account_id, name, day, events, customers, subjects, value_sum,
+                             subject_events, subject_value_sum)
 SELECT e.environment_id, e.account_id, e.name, sqlc.arg(day)::date,
        count(*)::bigint, count(DISTINCT e.customer_id)::bigint,
-       count(DISTINCT e.subject_hash)::bigint, COALESCE(sum(e.value), 0)::bigint
+       count(DISTINCT e.subject_hash)::bigint, COALESCE(sum(e.value), 0)::bigint,
+       count(*) FILTER (WHERE e.subject_hash IS NOT NULL)::bigint,
+       COALESCE(sum(e.value) FILTER (WHERE e.subject_hash IS NOT NULL), 0)::bigint
 FROM analytics_events e
 WHERE e.environment_id = sqlc.arg(environment_id)::uuid
   AND e.at >= sqlc.arg(day_start)::timestamptz AND e.at < sqlc.arg(day_end)::timestamptz
 GROUP BY e.environment_id, e.account_id, e.name
 ON CONFLICT (environment_id, name, day) DO UPDATE
 SET events = EXCLUDED.events, customers = EXCLUDED.customers,
-    subjects = EXCLUDED.subjects, value_sum = EXCLUDED.value_sum;
+    subjects = EXCLUDED.subjects, value_sum = EXCLUDED.value_sum,
+    subject_events = EXCLUDED.subject_events, subject_value_sum = EXCLUDED.subject_value_sum;
 
 -- name: DeleteAnalyticsEventsOfDay :execrows
 -- Deletes up to max_rows raw events of one environment's archived day.
@@ -64,15 +82,17 @@ WHERE id IN (
 );
 
 -- name: ListAnalyticsArchiveDays :many
--- An environment's done archived days in [from_day, until_day), oldest first.
+-- An environment's days in [from_day, until_day) done before
+-- archived_before, oldest first.
 SELECT * FROM analytics_archive_days
 WHERE environment_id = sqlc.arg(environment_id)::uuid AND state = 'done'
+  AND archived_at < sqlc.arg(archived_before)::timestamptz
   AND day >= sqlc.arg(from_day)::date AND day < sqlc.arg(until_day)::date
 ORDER BY day;
 
 -- name: AnalyticsDailySeries :many
 -- One event's day summaries in [from_day, until_day).
-SELECT day, events, customers, subjects, value_sum
+SELECT day, events, customers, subjects, value_sum, subject_events, subject_value_sum
 FROM analytics_daily
 WHERE environment_id = sqlc.arg(environment_id)::uuid AND name = sqlc.arg(name)::text
   AND day >= sqlc.arg(from_day)::date AND day < sqlc.arg(until_day)::date

@@ -40,10 +40,18 @@ func TestPg_AnalyticsArchiveBookkeeping(t *testing.T) {
 	hot := api.AnalyticsHotStart(now)
 	day := state.AnalyticsDay(old)
 
-	if got, err := s.AnalyticsArchiveCandidates(ctx, hot, []string{"other"}, 10); err != nil || len(got) != 0 {
+	if oldest, ok, err := s.OldestAnalyticsEventBefore(ctx, hot); err != nil || !ok || !oldest.Equal(old) {
+		t.Fatalf("oldest = %v, %v, %v; want %v", oldest, ok, err, old)
+	}
+	grace := now.Add(-api.AnalyticsArchiveDeleteGrace)
+	next := day.AddDate(0, 0, 1)
+	if got, err := s.AnalyticsArchiveCandidates(ctx, day, next, grace, []string{"other"}, 10); err != nil || len(got) != 0 {
 		t.Fatalf("candidates of another plan = %+v, %v; want none", got, err)
 	}
-	got, err := s.AnalyticsArchiveCandidates(ctx, hot, []string{plan}, 10)
+	if got, err := s.AnalyticsArchiveCandidates(ctx, next, hot, grace, []string{plan}, 10); err != nil || len(got) != 0 {
+		t.Fatalf("candidates outside the window = %+v, %v; want none", got, err)
+	}
+	got, err := s.AnalyticsArchiveCandidates(ctx, day, next, grace, []string{plan}, 10)
 	if err != nil || len(got) != 1 || got[0].EnvironmentID != f.env || got[0].AccountID != f.acct || !got[0].Day.Equal(day) {
 		t.Fatalf("candidates = %+v, %v; want the old day only", got, err)
 	}
@@ -62,28 +70,42 @@ func TestPg_AnalyticsArchiveBookkeeping(t *testing.T) {
 	if d, ok, err := s.AnalyticsArchiveDay(ctx, f.env, day); err != nil || !ok || d.Done {
 		t.Fatalf("claimed day = %+v, %v, %v; want not done", d, ok, err)
 	}
-	if days, err := s.AnalyticsArchiveDays(ctx, f.env, day, day.AddDate(0, 0, 1)); err != nil || len(days) != 0 {
+	if days, err := s.AnalyticsArchiveDays(ctx, f.env, day, next, now.Add(time.Hour)); err != nil || len(days) != 0 {
 		t.Fatalf("archive days while claimed = %+v, %v; want none", days, err)
 	}
 	// A stale claim is taken over; its first holder can no longer complete.
 	if ok, err := s.ClaimAnalyticsArchiveDay(ctx, rec, second, now, now.Add(time.Hour)); err != nil || !ok {
 		t.Fatalf("stale takeover = %v, %v", ok, err)
 	}
-	if ok, err := s.CompleteAnalyticsArchiveDay(ctx, f.env, day, first, 3, 99); err != nil || ok {
+	done := state.AnalyticsArchiveCompletion{EnvironmentID: f.env, Day: day, ClaimID: first, Parts: 1, Events: 3, Bytes: 99, At: now}
+	if ok, err := s.CompleteAnalyticsArchiveDay(ctx, done); err != nil || ok {
 		t.Fatalf("complete by the old claim = %v, %v; want refused", ok, err)
 	}
-	if ok, err := s.CompleteAnalyticsArchiveDay(ctx, f.env, day, second, 3, 99); err != nil || !ok {
+	done.ClaimID = second
+	if ok, err := s.CompleteAnalyticsArchiveDay(ctx, done); err != nil || !ok {
 		t.Fatalf("complete = %v, %v", ok, err)
 	}
 	if ok, err := s.ClaimAnalyticsArchiveDay(ctx, rec, uuid.NewString(), now, now.Add(time.Hour)); err != nil || ok {
 		t.Fatalf("claim of a done day = %v, %v; want refused", ok, err)
 	}
-	if d, ok, err := s.AnalyticsArchiveDay(ctx, f.env, day); err != nil || !ok || !d.Done || d.ObjectKey != key || d.Events != 3 {
+	if d, ok, err := s.AnalyticsArchiveDay(ctx, f.env, day); err != nil || !ok || !d.Done || d.ObjectKey != key || d.Events != 3 || d.Parts != 1 || !d.ArchivedAt.Equal(now) {
 		t.Fatalf("archive day = %+v, %v, %v", d, ok, err)
 	}
-	series, err := s.AnalyticsDailySeries(ctx, f.env, "signup", day, day.AddDate(0, 0, 1))
-	if err != nil || len(series) != 1 || series[0].Events != 2 || series[0].Customers != 1 || series[0].Subjects != 1 || series[0].Values != 12 {
+	series, err := s.AnalyticsDailySeries(ctx, f.env, "signup", day, next)
+	if err != nil || len(series) != 1 || series[0].Events != 2 || series[0].Customers != 1 || series[0].Subjects != 1 || series[0].Values != 12 ||
+		series[0].SubjectEvents != 1 || series[0].SubjectValues != 5 {
 		t.Fatalf("daily signup = %+v, %v", series, err)
+	}
+	// A done day only comes back for its raw rows once the grace has passed;
+	// a download that started before the archive still reads them.
+	if got, err := s.AnalyticsArchiveCandidates(ctx, day, next, grace, []string{plan}, 10); err != nil || len(got) != 0 {
+		t.Fatalf("candidates within the grace = %+v, %v; want none", got, err)
+	}
+	if got, err := s.AnalyticsArchiveCandidates(ctx, day, next, now.Add(time.Second), []string{plan}, 10); err != nil || len(got) != 1 {
+		t.Fatalf("candidates past the grace = %+v, %v; want the day", got, err)
+	}
+	if days, err := s.AnalyticsArchiveDays(ctx, f.env, day, next, now); err != nil || len(days) != 0 {
+		t.Fatalf("archive days for a download started before the archive = %+v, %v; want none", days, err)
 	}
 
 	// Deleting in batches leaves the hot event alone.
@@ -98,10 +120,10 @@ func TestPg_AnalyticsArchiveBookkeeping(t *testing.T) {
 	if deleted != 3 {
 		t.Fatalf("deleted = %d; want the old day's 3", deleted)
 	}
-	if got, err := s.AnalyticsArchiveCandidates(ctx, hot, []string{plan}, 10); err != nil || len(got) != 0 {
+	if got, err := s.AnalyticsArchiveCandidates(ctx, day, hot, now.Add(time.Second), []string{plan}, 10); err != nil || len(got) != 0 {
 		t.Fatalf("candidates after delete = %+v, %v", got, err)
 	}
-	if days, err := s.AnalyticsArchiveDays(ctx, f.env, day.AddDate(0, 0, -1), day.AddDate(0, 0, 1)); err != nil || len(days) != 1 {
+	if days, err := s.AnalyticsArchiveDays(ctx, f.env, day.AddDate(0, 0, -1), next, now.Add(time.Second)); err != nil || len(days) != 1 {
 		t.Fatalf("archive days = %+v, %v", days, err)
 	}
 
@@ -121,7 +143,7 @@ func TestPg_AnalyticsArchiveBookkeeping(t *testing.T) {
 	if _, ok, err := s.AnalyticsArchiveDay(ctx, f.env, day); err != nil || ok {
 		t.Fatalf("archive day after forget = %v, %v", ok, err)
 	}
-	if series, err := s.AnalyticsDailySeries(ctx, f.env, "signup", day, day.AddDate(0, 0, 1)); err != nil || len(series) != 0 {
+	if series, err := s.AnalyticsDailySeries(ctx, f.env, "signup", day, next); err != nil || len(series) != 0 {
 		t.Fatalf("daily after forget = %+v, %v", series, err)
 	}
 }

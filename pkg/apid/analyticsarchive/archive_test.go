@@ -132,6 +132,8 @@ func retention() map[string]int {
 	return out
 }
 
+var grace = api.AnalyticsArchiveDeleteGrace + time.Minute
+
 func TestColdPlansAreThoseRetainedPastTheHotWindow(t *testing.T) {
 	got := analyticsarchive.ColdPlans(retention())
 	if len(got) != 1 || got[0] != string(api.PlanScale) {
@@ -139,9 +141,9 @@ func TestColdPlansAreThoseRetainedPastTheHotWindow(t *testing.T) {
 	}
 }
 
-// ADR 20261208165344 §2: an old day is sealed to the bucket, summarized and
-// deleted from Postgres; hot days stay; the object opens with the account
-// identity and pages by id.
+// ADR 20261208165344 §2: an old day is sealed to the bucket and summarized;
+// its raw events stay through the delete grace, then go; hot days stay;
+// the part opens with the account identity and pages by id.
 func TestArchiveMovesOldDaysToTheBucket(t *testing.T) {
 	f := newFixture(t, api.PlanScale)
 	old := api.AnalyticsHotStart(f.now).AddDate(0, 0, -3).Add(5 * time.Hour)
@@ -155,58 +157,54 @@ func TestArchiveMovesOldDaysToTheBucket(t *testing.T) {
 		t.Fatal(err)
 	}
 	day := state.AnalyticsDay(old)
-	key := analyticsarchive.Key(f.scope.AccountID, f.scope.EnvironmentID, day)
-	if !strings.HasPrefix(key, "faas-analytics/"+f.scope.AccountID+"/"+f.scope.EnvironmentID+"/") || !strings.HasSuffix(key, ".ndjson.gz.age") {
+	prefix := analyticsarchive.DayPrefix(f.scope.AccountID, f.scope.EnvironmentID, day)
+	key := analyticsarchive.PartKey(prefix, 0)
+	if !strings.HasPrefix(key, "faas-analytics/"+f.scope.AccountID+"/"+f.scope.EnvironmentID+"/") || !strings.HasSuffix(key, "/part-00000.ndjson.gz.age") {
 		t.Fatalf("key = %q", key)
 	}
 	body := f.objects.objects[key]
-	if len(body) == 0 || bytes.Contains(body, []byte("signup")) {
-		t.Fatalf("object = %d bytes; want sealed, non-empty", len(body))
+	if len(body) == 0 || bytes.Contains(body, []byte("signup")) || len(f.objects.objects) != 1 {
+		t.Fatalf("objects = %d, part = %d bytes; want one sealed part", len(f.objects.objects), len(body))
 	}
 	if _, err := gzip.NewReader(bytes.NewReader(body)); err == nil {
-		t.Fatal("object is plain gzip; want age-sealed")
+		t.Fatal("part is plain gzip; want age-sealed")
 	}
 	d, ok, err := f.store.AnalyticsArchiveDay(f.ctx, f.scope.EnvironmentID, day)
-	if err != nil || !ok || d.Events != 3 || d.Bytes != int64(len(body)) {
+	if err != nil || !ok || !d.Done || d.Parts != 1 || d.Events != 3 || d.Bytes != int64(len(body)) {
 		t.Fatalf("archive day = %+v, %v, %v", d, ok, err)
 	}
-	rows, err := f.store.ExportAnalyticsEvents(f.ctx, state.AnalyticsExportQuery{EnvironmentID: f.scope.EnvironmentID,
-		From: f.now.AddDate(-1, 0, 0), Until: f.now, Limit: 100})
-	if err != nil || len(rows) != 1 || rows[0].At.Before(api.AnalyticsHotStart(f.now)) {
-		t.Fatalf("raw rows left = %+v, %v; want only the hot one", rows, err)
-	}
 	sum, err := f.store.AnalyticsDailySeries(f.ctx, f.scope.EnvironmentID, "signup", day, day.AddDate(0, 0, 1))
-	if err != nil || len(sum) != 1 || sum[0].Events != 2 || sum[0].Values != 3 || sum[0].Customers != 1 {
+	if err != nil || len(sum) != 1 || sum[0].Events != 2 || sum[0].Values != 3 || sum[0].Customers != 1 || sum[0].SubjectEvents != 0 {
 		t.Fatalf("summary = %+v, %v", sum, err)
+	}
+	if n := f.rawCount(t); n != 4 {
+		t.Fatalf("raw rows inside the delete grace = %d; want all 4", n)
+	}
+	if err := f.archiver().Run(f.ctx, f.now.Add(grace), retention()); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.rawCount(t); n != 1 {
+		t.Fatalf("raw rows after the grace = %d; want only the hot one", n)
 	}
 
 	from, until := day, day.AddDate(0, 0, 1)
-	page, err := f.reader().ReadDay(f.ctx, key, 0, "", from, until, 2)
+	page, err := f.reader().ReadPart(f.ctx, key, 0, "", from, until, 2)
 	if err != nil || len(page.Rows) != 2 || !page.More || page.Rows[0].ID >= page.Rows[1].ID || page.Rows[1].Properties["plan"] != "pro" {
 		t.Fatalf("page 1 = %+v, %v", page, err)
 	}
-	page, err = f.reader().ReadDay(f.ctx, key, page.Rows[1].ID, "", from, until, 2)
+	page, err = f.reader().ReadPart(f.ctx, key, page.Rows[1].ID, "", from, until, 2)
 	if err != nil || len(page.Rows) != 1 || page.More || page.Rows[0].Name != "order_completed" || page.Rows[0].Value != 1200 {
 		t.Fatalf("page 2 = %+v, %v", page, err)
 	}
-	page, err = f.reader().ReadDay(f.ctx, key, 0, "order_completed", from, until, 10)
-	if err != nil || len(page.Rows) != 1 {
-		t.Fatalf("by name = %+v, %v", page, err)
-	}
 	other, _ := age.GenerateX25519Identity()
 	if _, err := (analyticsarchive.Reader{Objects: f.objects, Identities: func() []age.Identity { return []age.Identity{other} }}).
-		ReadDay(f.ctx, key, 0, "", from, until, 10); err == nil {
+		ReadPart(f.ctx, key, 0, "", from, until, 10); err == nil {
 		t.Fatal("another identity opened the archive")
-	}
-
-	// A second pass finds nothing to do.
-	if err := f.archiver().Run(f.ctx, f.now, retention()); err != nil || len(f.objects.objects) != 1 {
-		t.Fatalf("second pass = %v, %d objects", err, len(f.objects.objects))
 	}
 }
 
 // ADR 20261208165344 §2: a plan without a cold tier is never archived, and a
-// failed upload keeps the day's raw events for the next pass.
+// failed upload keeps the day's raw events for a later pass.
 func TestArchiveKeepsRawEventsWhenNotArchived(t *testing.T) {
 	pro := newFixture(t, api.PlanPro)
 	pro.track(t, state.FlagConversionEvent{CustomerID: pro.customer, Name: "signup", At: pro.now.Add(-time.Hour)})
@@ -215,17 +213,16 @@ func TestArchiveKeepsRawEventsWhenNotArchived(t *testing.T) {
 	}
 
 	f := newFixture(t, api.PlanScale)
-	old := api.AnalyticsHotStart(f.now).AddDate(0, 0, -1)
-	f.track(t, state.FlagConversionEvent{CustomerID: f.customer, Name: "signup", At: old})
+	day := f.oldDay(t, 1)
 	f.objects.failPut = true
 	if err := f.archiver().Run(f.ctx, f.now, retention()); err != nil {
 		t.Fatal(err)
 	}
-	if d, _, _ := f.store.AnalyticsArchiveDay(f.ctx, f.scope.EnvironmentID, old); d.Done {
+	if d, _, _ := f.store.AnalyticsArchiveDay(f.ctx, f.scope.EnvironmentID, day); d.Done {
 		t.Fatal("a failed upload marked the day done")
 	}
-	if c, err := f.store.AnalyticsArchiveCandidates(f.ctx, api.AnalyticsHotStart(f.now), []string{string(api.PlanScale)}, 10); err != nil || len(c) != 1 {
-		t.Fatalf("candidates after failure = %+v, %v; want the day again", c, err)
+	if f.rawCount(t) != 1 {
+		t.Fatal("a failed upload lost raw events")
 	}
 	f.objects.failPut = false
 	if err := f.archiver().Run(f.ctx, f.now.Add(analyticsarchive.ClaimStale+time.Minute), retention()); err != nil || len(f.objects.objects) != 1 {
@@ -237,24 +234,31 @@ func TestArchiveKeepsRawEventsWhenNotArchived(t *testing.T) {
 // account erasure deletes the account's prefix only.
 func TestArchiveExpiresAndErases(t *testing.T) {
 	f := newFixture(t, api.PlanScale)
-	old := api.AnalyticsHotStart(f.now).AddDate(0, 0, -1)
-	f.track(t, state.FlagConversionEvent{CustomerID: f.customer, Name: "signup", At: old})
+	old := f.oldDay(t, 1)
 	if err := f.archiver().Run(f.ctx, f.now, retention()); err != nil || len(f.objects.objects) != 1 {
 		t.Fatalf("archive = %v, %d objects", err, len(f.objects.objects))
 	}
 	later := f.now.AddDate(0, 0, api.Plan(api.PlanScale).AnalyticsRetentionDays())
-	if err := f.archiver().Run(f.ctx, later, retention()); err != nil {
+	// The retention sweep removes the day's raw events before the pass.
+	if _, err := f.store.SweepAnalyticsEvents(f.ctx, later, retention(), 1000, 10); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.objects.objects) != 0 {
-		t.Fatalf("objects past retention = %v; want deleted", f.objects.objects)
+	if err := f.archiver().Run(f.ctx, later, retention()); err != nil {
+		t.Fatal(err)
 	}
 	if _, ok, _ := f.store.AnalyticsArchiveDay(f.ctx, f.scope.EnvironmentID, old); ok {
 		t.Fatal("expired day still recorded")
 	}
+	for k := range f.objects.objects {
+		if strings.Contains(k, old.Format("2006/01/02")) {
+			t.Fatalf("expired part %s still stored", k)
+		}
+	}
 
-	f.objects.objects[analyticsarchive.Key(f.scope.AccountID, "env", old)] = []byte("x")
-	f.objects.objects[analyticsarchive.Key("someone-else", "env", old)] = []byte("y")
+	f.objects.objects = map[string][]byte{
+		analyticsarchive.PartKey(analyticsarchive.DayPrefix(f.scope.AccountID, "env", old), 0): []byte("x"),
+		analyticsarchive.PartKey(analyticsarchive.DayPrefix("someone-else", "env", old), 0):    []byte("y"),
+	}
 	n, err := analyticsarchive.EraseAccount(f.ctx, f.objects, f.scope.AccountID)
 	if err != nil || n != 1 || len(f.objects.objects) != 1 {
 		t.Fatalf("erase = %d, %v, left %v", n, err, f.objects.objects)

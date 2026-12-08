@@ -37301,13 +37301,14 @@ CREATE TABLE public.analytics_archive_days (
     environment_id uuid NOT NULL,
     day date NOT NULL,
     object_key text NOT NULL,
+    parts integer DEFAULT 0 NOT NULL,
     events bigint NOT NULL,
     bytes bigint NOT NULL,
     archived_at timestamp with time zone DEFAULT now() NOT NULL,
     state text DEFAULT 'claimed'::text NOT NULL,
     claim_id uuid NOT NULL,
     claimed_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT analytics_archive_days_chk CHECK (((state = ANY (ARRAY['claimed'::text, 'done'::text])) AND (events >= 0) AND (bytes >= 0) AND (object_key ~~ 'faas-analytics/%'::text)))
+    CONSTRAINT analytics_archive_days_chk CHECK (((state = ANY (ARRAY['claimed'::text, 'done'::text])) AND (parts >= 0) AND (events >= 0) AND (bytes >= 0) AND (object_key ~~ 'faas-analytics/%'::text)))
 );
 
 
@@ -37355,6 +37356,8 @@ CREATE TABLE public.analytics_daily (
     customers bigint NOT NULL,
     subjects bigint NOT NULL,
     value_sum bigint NOT NULL,
+    subject_events bigint NOT NULL,
+    subject_value_sum bigint NOT NULL,
     CONSTRAINT analytics_daily_chk CHECK (((name ~ '^[a-z][a-z0-9_.-]{0,63}$'::text) AND (events >= 0) AND (customers >= 0) AND (subjects >= 0)))
 );
 

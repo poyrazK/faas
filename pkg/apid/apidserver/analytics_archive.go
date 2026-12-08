@@ -2,6 +2,7 @@ package apidserver
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"filippo.io/age"
@@ -37,6 +38,46 @@ func analyticsArchiveIdentities() []age.Identity {
 		out = append(out, id)
 	}
 	return out
+}
+
+// analyticsArchiveInterval is how often the archiver runs; a pass is
+// bounded by analyticsarchive.PassTimeout.
+const analyticsArchiveInterval = 5 * time.Minute
+
+// startAnalyticsArchiver runs the cold tier (ADR 20261208165344) on its own
+// ticker, so a slow upload never holds up the flag experiment reconciler.
+// Without an archive bucket it does not start: Scale keeps every day in
+// Postgres until retention.
+func startAnalyticsArchiver(ctx context.Context, s *server) {
+	if s == nil || s.analyticsArchive == nil {
+		return
+	}
+	var metrics *analyticsarchive.Metrics
+	if s.ops != nil {
+		metrics = analyticsarchive.NewMetrics(s.ops.Registry())
+	}
+	st := &analyticsarchive.RunState{}
+	go func() {
+		ticker := time.NewTicker(analyticsArchiveInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				s.runAnalyticsArchivePass(ctx, time.Now(), metrics, st)
+			}
+		}
+	}()
+}
+
+// runAnalyticsArchivePass archives, deletes and expires one pass's days.
+func (s *server) runAnalyticsArchivePass(ctx context.Context, now time.Time, metrics *analyticsarchive.Metrics, st *analyticsarchive.RunState) {
+	a := s.analyticsArchiver(metrics)
+	a.State = st
+	if err := a.Run(ctx, now, analyticsRetentionByPlan()); err != nil && s.log != nil && !errors.Is(err, context.Canceled) {
+		s.log.WarnContext(ctx, "product analytics: archive pass failed", "err", err)
+	}
 }
 
 // analyticsArchiver is nil-safe: without an archive bucket or an archive

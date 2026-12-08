@@ -3,6 +3,7 @@ package apidserver
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -33,7 +34,11 @@ func (s *server) exportAnalyticsEvents(w http.ResponseWriter, r *http.Request, a
 	rows, next, err := s.analyticsExport(sc.sources).Page(r.Context(), q, cur, now)
 	if errors.Is(err, analyticsarchive.ErrUnavailable) {
 		api.WriteProblem(w, api.NewProblem(http.StatusServiceUnavailable, "analytics_archive_unavailable", "Analytics archive unavailable",
-			"this range includes archived days and the archive cannot be read right now; retry, or start from within the last 90 days"))
+			fmt.Sprintf("this range includes archived days and the archive cannot be read right now; retry, or start from within the last %d days", api.AnalyticsHotDays)))
+		return
+	}
+	if errors.Is(err, analyticsarchive.ErrCursorExpired) {
+		api.WriteProblem(w, api.ErrValidation("this download's cursor has expired; start the download again"))
 		return
 	}
 	if err != nil {

@@ -14,7 +14,9 @@ CREATE TABLE IF NOT EXISTS analytics_archive_days (
     account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     environment_id uuid NOT NULL,
     day date NOT NULL,
+    -- the day's key prefix; its parts are part-NNNNN.ndjson.gz.age under it.
     object_key text NOT NULL,
+    parts integer NOT NULL DEFAULT 0,
     events bigint NOT NULL,
     bytes bigint NOT NULL,
     archived_at timestamptz NOT NULL DEFAULT now(),
@@ -26,7 +28,7 @@ CREATE TABLE IF NOT EXISTS analytics_archive_days (
     PRIMARY KEY (environment_id, day),
     CONSTRAINT analytics_archive_days_chk CHECK (
         state IN ('claimed', 'done')
-        AND events >= 0 AND bytes >= 0 AND object_key LIKE 'faas-analytics/%')
+        AND parts >= 0 AND events >= 0 AND bytes >= 0 AND object_key LIKE 'faas-analytics/%')
 );
 CREATE INDEX IF NOT EXISTS analytics_archive_days_day_idx ON analytics_archive_days (day);
 CREATE INDEX IF NOT EXISTS analytics_archive_days_account_idx ON analytics_archive_days (account_id);
@@ -40,6 +42,9 @@ CREATE TABLE IF NOT EXISTS analytics_daily (
     customers bigint NOT NULL,
     subjects bigint NOT NULL,
     value_sum bigint NOT NULL,
+    -- events and value of events that carry a subject, for unit=subject.
+    subject_events bigint NOT NULL,
+    subject_value_sum bigint NOT NULL,
     PRIMARY KEY (environment_id, name, day),
     CONSTRAINT analytics_daily_chk CHECK (
         name ~ '^[a-z][a-z0-9_.-]{0,63}$'

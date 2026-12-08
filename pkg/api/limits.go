@@ -3586,6 +3586,14 @@ const (
 	// AnalyticsArchiveExpirePerPass bounds the archived days one pass
 	// deletes after their retention.
 	AnalyticsArchiveExpirePerPass = 200
+	// AnalyticsArchivePartRows bounds one sealed part of an archived day,
+	// which bounds what apid holds in memory while archiving and what one
+	// download page re-reads.
+	AnalyticsArchivePartRows = 100_000
+	// AnalyticsArchiveDeleteGrace is how long a done day's raw events stay
+	// in Postgres, so a download that started before the day was archived
+	// still reads them; a download cursor lives a little less.
+	AnalyticsArchiveDeleteGrace = 24 * time.Hour
 )
 
 // Experiment analytics metrics, CUPED and cohorts (ADR 20261119102741).

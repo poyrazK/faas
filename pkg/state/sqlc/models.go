@@ -853,6 +853,7 @@ type AnalyticsArchiveDay struct {
 	EnvironmentID pgtype.UUID
 	Day           pgtype.Date
 	ObjectKey     string
+	Parts         int32
 	Events        int64
 	Bytes         int64
 	ArchivedAt    pgtype.Timestamptz
@@ -882,14 +883,16 @@ type AnalyticsCohortMember struct {
 }
 
 type AnalyticsDaily struct {
-	EnvironmentID pgtype.UUID
-	AccountID     pgtype.UUID
-	Name          string
-	Day           pgtype.Date
-	Events        int64
-	Customers     int64
-	Subjects      int64
-	ValueSum      int64
+	EnvironmentID   pgtype.UUID
+	AccountID       pgtype.UUID
+	Name            string
+	Day             pgtype.Date
+	Events          int64
+	Customers       int64
+	Subjects        int64
+	ValueSum        int64
+	SubjectEvents   int64
+	SubjectValueSum int64
 }
 
 type AnalyticsEnvironmentSetting struct {
