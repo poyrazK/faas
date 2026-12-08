@@ -168,8 +168,8 @@ func (s *BackupSchedules) GetRefresh(ctx context.Context, owner, org, database, 
 		return api.ManagedPostgresBackupRefresh{}, err
 	}
 	out := api.ManagedPostgresBackupRefresh{
-		OperationID: row.ID.String(), DatabaseID: row.DatabaseID.String(), State: row.State,
-		CreatedAt: row.CreatedAt.Time, ErrorCode: row.ErrorCode,
+		OperationID: row.ID.String(), DatabaseID: row.DatabaseID.String(), PlanDigest: row.PlanDigest,
+		State: row.State, CreatedAt: row.CreatedAt.Time, ErrorCode: row.ErrorCode,
 	}
 	if row.FinishedAt.Valid {
 		out.FinishedAt = &row.FinishedAt.Time

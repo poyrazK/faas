@@ -9824,6 +9824,7 @@ type Querier interface {
 	SetWorkflowRunWakeFenced(ctx context.Context, db DBTX, arg SetWorkflowRunWakeFencedParams) (int64, error)
 	SetWorkflowScheduleOccurrenceReplay(ctx context.Context, db DBTX, arg SetWorkflowScheduleOccurrenceReplayParams) (int64, error)
 	SettleCustomerOperationWorkflow(ctx context.Context, db DBTX, arg SettleCustomerOperationWorkflowParams) (int64, error)
+	SettleDeletedSourceReviewedBackupFirstRuns(ctx context.Context, db DBTX) error
 	SettleDetachedAlertWebhookFire(ctx context.Context, db DBTX, arg SettleDetachedAlertWebhookFireParams) (int64, error)
 	SettleEventSubscriptionIntent(ctx context.Context, db DBTX, arg SettleEventSubscriptionIntentParams) error
 	// Records an attempt: delivered, abandoned, or retried at next_attempt_at

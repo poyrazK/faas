@@ -76,7 +76,9 @@ const projectBackupScheduleFirstRunSelect = `
 		LEFT JOIN app_webhook_deliveries od ON od.id=ow.delivery_id AND od.webhook_id=ow.webhook_id AND od.app_id=ow.app_id
 		LEFT JOIN native_postgres_backup_schedules s ON s.database_id=c.database_id AND s.org_id=c.org_id
 		LEFT JOIN native_postgres_exports x ON r.state='delivering' AND x.id=r.run_id AND x.database_id=r.database_id
-		    AND x.org_id=c.org_id AND x.expires_at > observation.observed_at
+		    AND x.org_id=c.org_id
+		    AND (x.expires_at > observation.observed_at
+		         OR (x.state='ready' AND s.run_id=x.id AND s.owner_id=x.owner_id AND s.run_deadline > observation.observed_at))
 		LEFT JOIN native_postgres_backup_verifications v ON r.state='verifying' AND v.id=r.verification_id
 		    AND v.database_id=r.database_id AND v.org_id=c.org_id AND v.finished_at IS NULL
 		    AND (v.schedule_configuration_id, v.scheduled_at, v.archive_key) = (r.configuration_id, r.scheduled_at, r.archive_key)

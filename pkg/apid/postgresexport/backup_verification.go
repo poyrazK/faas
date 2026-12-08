@@ -214,6 +214,9 @@ func (s *BackupVerifications) Run(ctx context.Context, log *slog.Logger) {
 			if err := sqlc.New().FailUnavailableNativePostgresBackupRefreshes(ctx, s.schedules.store); err != nil && ctx.Err() == nil {
 				log.Warn("PostgreSQL backup refresh reconciliation failed", "err", err)
 			}
+			if err := sqlc.New().SettleDeletedSourceReviewedBackupFirstRuns(ctx, s.schedules.store); err != nil && ctx.Err() == nil {
+				log.Warn("PostgreSQL reviewed backup first-run reconciliation failed", "err", err)
+			}
 			pruneAt = time.Now().Add(time.Minute)
 		}
 		if _, err := sqlc.New().AdmitNativePostgresRefreshVerification(ctx, s.schedules.store); err != nil && ctx.Err() == nil {

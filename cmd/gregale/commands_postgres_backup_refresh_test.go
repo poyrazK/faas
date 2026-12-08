@@ -51,13 +51,13 @@ func TestPostgresBackupRefreshCLI(t *testing.T) {
 				t.Errorf("CLI submitted a different digest: %+v (%v)", req, err)
 			}
 			w.WriteHeader(http.StatusAccepted)
-			_ = json.NewEncoder(w).Encode(api.ManagedPostgresBackupRefresh{OperationID: id, DatabaseID: db, State: "exporting", CreatedAt: now})
+			_ = json.NewEncoder(w).Encode(api.ManagedPostgresBackupRefresh{OperationID: id, DatabaseID: db, PlanDigest: digest, State: "exporting", CreatedAt: now})
 		case "GET " + root + id:
 			if posts.Load() == 0 {
 				api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "No such refresh."))
 				return
 			}
-			run := api.ManagedPostgresBackupRefresh{OperationID: id, DatabaseID: db, State: "cleaning_up", CreatedAt: now}
+			run := api.ManagedPostgresBackupRefresh{OperationID: id, DatabaseID: db, PlanDigest: digest, State: "cleaning_up", CreatedAt: now}
 			if finishWhileWaiting.Load() {
 				switch waitReads.Add(1) {
 				case 2:
@@ -110,16 +110,37 @@ func TestPostgresBackupRefreshCLI(t *testing.T) {
 		t.Fatalf("replay redispatched or replanned the request: exit %d posts %d plans %d", exit, posts.Load(), plans.Load())
 	}
 	var run api.ManagedPostgresBackupRefresh
-	if err := json.Unmarshal(stdout.Bytes(), &run); err != nil || run.OperationID != id || run.State != "cleaning_up" || run.Done() {
+	if err := json.Unmarshal(stdout.Bytes(), &run); err != nil || run.OperationID != id || run.PlanDigest != digest || run.State != "cleaning_up" || run.Done() {
 		t.Fatalf("replay lost pending cleanup: %s (%v)", &stdout, err)
 	}
 	stdout.Reset()
-	stderr.Reset()
+	mismatchOutput, restoreStderr := main.CaptureStderr(t)
+	exit := main.Run(append(args, "--yes", "--operation-id", id, "--plan-digest", strings.Repeat("b", 64)))
+	restoreStderr()
+	var mismatch api.Problem
+	if err := json.Unmarshal([]byte(mismatchOutput.String()), &mismatch); err != nil || exit == 0 || posts.Load() != 1 ||
+		plans.Load() != before || stdout.Len() != 0 || mismatch.Code != api.CodePostgresBackupRefreshPlanChanged {
+		t.Fatalf("mismatched replay accepted or redispatched: exit=%d stderr=%s (%v)", exit, mismatchOutput.String(), err)
+	}
+
 	timed := append([]string{"--profile", "staging"}, start...)
-	exit := main.Run(append(timed, "--wait", "--timeout", "1ms"))
-	want := "gregale --profile staging --org commerce postgres backup get " + db + " " + id
-	if exit != 1 || posts.Load() != 1 || !strings.Contains(stderr.String(), "\n"+want+"\n") {
-		t.Fatalf("timed-out refresh lost its connection or operation: exit=%d stderr=%s", exit, &stderr)
+	waitOutput, restoreStderr := main.CaptureStderr(t)
+	exit = main.Run(append(timed, "--wait", "--timeout", "1ms"))
+	restoreStderr()
+	want := "gregale --profile staging --org commerce postgres backup get " + db + " " + id + " --json"
+	var waitFailure struct {
+		api.Problem
+		Recovery struct {
+			OperationID   string `json:"operation_id"`
+			ResumeCommand string `json:"resume_command"`
+		} `json:"recovery"`
+	}
+	if err := json.Unmarshal([]byte(waitOutput.String()), &waitFailure); err != nil || exit != 1 || posts.Load() != 1 ||
+		waitFailure.Code != "postgres_backup_wait_timeout" || waitFailure.Recovery.OperationID != id || waitFailure.Recovery.ResumeCommand != want {
+		t.Fatalf("timed-out refresh lost its recovery: exit=%d stderr=%s (%v)", exit, waitOutput.String(), err)
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &run); err != nil || run.OperationID != id || run.State != "cleaning_up" {
+		t.Fatalf("timed-out refresh lost its last receipt: %s (%v)", &stdout, err)
 	}
 	finishWhileWaiting.Store(true)
 	stdout.Reset()

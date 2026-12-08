@@ -1676,6 +1676,25 @@ func (q *Queries) SetNativePostgresBackupVerificationPolicy(ctx context.Context,
 	return i, err
 }
 
+const settleDeletedSourceReviewedBackupFirstRuns = `-- name: SettleDeletedSourceReviewedBackupFirstRuns :exec
+WITH candidate AS (
+    SELECT r.plan_id
+    FROM native_postgres_reviewed_backup_first_runs r
+    JOIN managed_postgres_databases d ON d.id = r.database_id
+    WHERE d.state = 'deleted' AND r.state IN ('scheduled', 'delivering', 'awaiting_verification')
+    ORDER BY r.scheduled_at, r.plan_id LIMIT 100 FOR UPDATE OF r SKIP LOCKED
+)
+UPDATE native_postgres_reviewed_backup_first_runs r
+SET state = CASE WHEN r.state = 'awaiting_verification' THEN 'verification_unavailable' ELSE 'delivery_failed' END,
+    completed_at = clock_timestamp(), error_code = 'source_deleted'
+FROM candidate c WHERE r.plan_id = c.plan_id
+`
+
+func (q *Queries) SettleDeletedSourceReviewedBackupFirstRuns(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, settleDeletedSourceReviewedBackupFirstRuns)
+	return err
+}
+
 const startNativePostgresBackupVerification = `-- name: StartNativePostgresBackupVerification :one
 WITH admitted AS (
     INSERT INTO native_postgres_backup_verifications

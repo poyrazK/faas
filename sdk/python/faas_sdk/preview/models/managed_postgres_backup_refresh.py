@@ -29,6 +29,8 @@ class ManagedPostgresBackupRefresh:
     database_id: UUID
     state: ManagedPostgresBackupRefreshState
     created_at: datetime.datetime
+    plan_digest: str | Unset = UNSET
+    """Digest of the plan admitted for this operation."""
     delivered_at: datetime.datetime | Unset = UNSET
     finished_at: datetime.datetime | Unset = UNSET
     archive_id: UUID | Unset = UNSET
@@ -46,6 +48,8 @@ class ManagedPostgresBackupRefresh:
         state: str = self.state
 
         created_at = self.created_at.isoformat()
+
+        plan_digest = self.plan_digest
 
         delivered_at: str | Unset = UNSET
         if not isinstance(self.delivered_at, Unset):
@@ -75,6 +79,8 @@ class ManagedPostgresBackupRefresh:
                 "created_at": created_at,
             }
         )
+        if plan_digest is not UNSET:
+            field_dict["plan_digest"] = plan_digest
         if delivered_at is not UNSET:
             field_dict["delivered_at"] = delivered_at
         if finished_at is not UNSET:
@@ -100,6 +106,8 @@ class ManagedPostgresBackupRefresh:
         state = check_managed_postgres_backup_refresh_state(d.pop("state"))
 
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
+
+        plan_digest = d.pop("plan_digest", UNSET)
 
         _delivered_at = d.pop("delivered_at", UNSET)
         delivered_at: datetime.datetime | Unset
@@ -136,6 +144,7 @@ class ManagedPostgresBackupRefresh:
             database_id=database_id,
             state=state,
             created_at=created_at,
+            plan_digest=plan_digest,
             delivered_at=delivered_at,
             finished_at=finished_at,
             archive_id=archive_id,

@@ -22,11 +22,13 @@ import (
 	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
 	"github.com/onebox-faas/faas/pkg/webhook"
 	"github.com/onebox-faas/faas/pkg/webhookout"
 )
@@ -332,6 +334,15 @@ func TestProjectBackupScheduleChangeHTTP(t *testing.T) {
 	if diagnostic := readFirstRun(third.ID, "delivering").PendingDiagnostics; diagnostic == nil ||
 		diagnostic.ReasonCode != api.BackupSchedulePendingExportRunning || diagnostic.LastProgressCode != "export_created" {
 		t.Fatalf("diagnostics did not find the pinned export: %+v", diagnostic)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE native_postgres_exports
+		SET state='ready', lease_token=NULL, lease_until=NULL, manifest='{}', artifact_token=gen_random_uuid(),
+		    expires_at=clock_timestamp()-interval '1 second' WHERE id=$1`, runID); err != nil {
+		t.Fatal(err)
+	}
+	if diagnostic := readFirstRun(third.ID, "delivering").PendingDiagnostics; diagnostic == nil ||
+		diagnostic.ReasonCode != api.BackupSchedulePendingArchiveReady || diagnostic.LastProgressCode != "export_created" {
+		t.Fatalf("diagnostics lost the ready export before the delivery deadline: %+v", diagnostic)
 	}
 	archiveKey := "postgres-backups/" + database.ID + "/2026-12-03/" + runID + ".dump"
 	deliverFirstRun := func(slot time.Time, key string) {
@@ -1191,6 +1202,44 @@ func TestProjectBackupScheduleChangeHTTP(t *testing.T) {
 			t.Fatalf("removed schedule revision reported as %s: %+v", item.RevisionStatus, item)
 		}
 	}
+	t.Run("deleted source settles the reviewed first run", func(t *testing.T) {
+		plan, receipt := pendingPlan, pendingReceipt
+		plan.ID = uuid.NewString()
+		receipt.PlanID, receipt.NotifyFirstRun = plan.ID, true
+		if _, err := pool.Exec(ctx, `INSERT INTO native_postgres_backup_schedule_changes
+			(id, project_id, database_id, owner_id, org_id, expires_at, fingerprint, plan, receipt, environment_ids)
+			VALUES ($1,$2,$3,$4,$5,$6,'deleted-source-fixture',$7,$8,'{}')`,
+			plan.ID, env.ProjectID, pendingDB.ID, acct.ID, pendingDB.OrgID, plan.ExpiresAt, plan, receipt); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO native_postgres_reviewed_backup_first_runs (plan_id, database_id, configuration_id, scheduled_at)
+			SELECT $2::uuid, database_id, configuration_id, next_run_at
+			FROM native_postgres_backup_schedules WHERE database_id=$1`, pendingDB.ID, plan.ID); err != nil {
+			t.Fatal(err)
+		}
+		q := sqlc.New()
+		if err := q.QueueProjectBackupScheduleFirstRunNotification(ctx, pool, pgtype.UUID{Bytes: uuid.MustParse(plan.ID), Valid: true}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE managed_postgres_databases
+			SET state='deleted', deleted_at=clock_timestamp() WHERE id=$1`, pendingDB.ID); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if err := q.SettleDeletedSourceReviewedBackupFirstRuns(ctx, pool); err != nil {
+				t.Fatal(err)
+			}
+		}
+		response := e.Do(t, http.MethodGet, base+"/"+plan.ID+"/first-run?database="+pendingDB.ID, nil, issueAuth)
+		var run api.ProjectBackupScheduleFirstRun
+		if err := json.Unmarshal(response.Body.Bytes(), &run); response.Code != http.StatusOK || err != nil ||
+			run.Status != "delivery_failed" || run.ErrorCode != "source_deleted" ||
+			run.HeadroomGate != api.BackupScheduleHeadroomFailed || run.CompletedAt == nil ||
+			run.PendingDiagnostics != nil || run.FollowUp != nil || run.Notification == nil ||
+			run.Notification.Status != api.BackupScheduleNotificationQueued {
+			t.Fatalf("deleted source did not expose a terminal first-run receipt and notification: %d %s (%v)", response.Code, response.Body, err)
+		}
+	})
 }
 
 type postgresFirstRunTestTransport func(*http.Request) (*http.Response, error)

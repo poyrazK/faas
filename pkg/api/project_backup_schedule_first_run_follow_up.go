@@ -37,7 +37,7 @@ func (r ProjectBackupScheduleFirstRun) RetryableDeliveryFailure() bool {
 
 // RecoveryFollowUp describes a read or preview for the recorded outcome.
 func (r ProjectBackupScheduleFirstRun) RecoveryFollowUp(org string, canPlanRefresh bool) *BackupScheduleFirstRunFollowUp {
-	if !ValidProjectSlug(r.Project) || !validEnvironmentBackupUUID(r.DatabaseID) || org != "" && ValidateOrgSlug(org) != "" {
+	if r.ErrorCode == "source_deleted" || !ValidProjectSlug(r.Project) || !validEnvironmentBackupUUID(r.DatabaseID) || org != "" && ValidateOrgSlug(org) != "" {
 		return nil
 	}
 	args := append(backupRefreshCommand(org), "postgres")

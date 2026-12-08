@@ -386,7 +386,9 @@ during transfers, so another worker can take over after a crash. If a run shows 
 worker keeps retrying cleanup. Finished receipts are available for 30 days.
 
 Waits retry temporary status-read failures within the configured timeout.
-A local timeout or interrupt ends the wait. Use `backup status` with the run ID
+If a wait ends with an error, JSON mode writes the latest receipt to stdout
+and a problem with `recovery.resume_command` to stderr.
+Use `backup status` with the run ID
 to follow the server-side run. If the start request fails with `--json`, read
 `recovery.run_id` from the error and reuse that ID with
 `backup verify --latest --run-id RUN_UUID` after an uncertain request. Only one
@@ -412,8 +414,9 @@ automation, pass `--yes --plan-digest DIGEST`. After an uncertain start, use
 `--operation-id OPERATION_UUID --plan-digest DIGEST` to replay the same
 `refresh` request. The JSON error contains `recovery.operation_id` and
 `recovery.plan_digest`. Text mode prints both before submitting. Use
-`refresh-status` to follow an admitted operation. Finished receipts are
-available for 30 days.
+`refresh-status` to follow an admitted operation. A refresh receipt includes the
+admitted `plan_digest` so a replay with `--plan-digest` can verify it is following
+the approved operation. Finished receipts are available for 30 days.
 
 The daily schedule keeps its next slot. A subsequent daily delivery can
 become current while the refresh verifies its own archive. Rerun

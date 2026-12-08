@@ -9,6 +9,10 @@ import type { ManagedPostgresBackupVerification } from './ManagedPostgresBackupV
 export type ManagedPostgresBackupRefresh = {
   operation_id: string;
   database_id: string;
+  /**
+   * Digest of the plan admitted for this operation.
+   */
+  plan_digest?: string;
   state: 'exporting' | 'delivering' | 'awaiting_verification' | 'verifying' | 'cleaning_up' | 'passed' | 'failed';
   created_at: string;
   delivered_at?: string;

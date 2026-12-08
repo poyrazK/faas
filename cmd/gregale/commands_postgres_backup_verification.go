@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"net/http"
 	"os"
 	"os/signal"
 	"time"
@@ -72,7 +74,7 @@ func cmdPostgresBackup(args []string) int {
 	}
 	run, err := client.StartManagedPostgresBackupVerification(ctx, org, database, api.ManagedPostgresBackupVerificationRequest{RequestID: *runID})
 	if err != nil {
-		return printErr("Could not start backup verification "+*runID, &backupStartError{err: err, recovery: backupStartRecovery{RunID: *runID}})
+		return printErr("Could not start backup verification "+*runID, &backupStartError{err: err, recovery: postgresBackupRecovery{RunID: *runID}})
 	}
 	if !wait {
 		return printPostgresBackupVerification(run)
@@ -84,13 +86,8 @@ func cmdPostgresBackup(args []string) int {
 	})
 	result := printPostgresBackupVerification(run)
 	if err != nil {
-		command := recoveryCLIArgs()
-		if org != "" {
-			command = append(command, "--org", org)
-		}
-		command = append(command, "postgres", "backup", "status", database, "--run-id", *runID)
-		_, _ = fmt.Fprintf(osStderr, "Stopped waiting for backup verification. Read its status with\n%s\n", devSetupShellCommand(command))
-		return 1
+		return printPostgresBackupWaitError(err, org, postgresBackupRecovery{RunID: *runID},
+			"postgres", "backup", "status", database, "--run-id", *runID)
 	}
 	if run.State != "passed" {
 		return 1
@@ -98,19 +95,54 @@ func cmdPostgresBackup(args []string) int {
 	return result
 }
 
-type backupStartRecovery struct {
-	RunID       string `json:"run_id,omitempty"`
-	OperationID string `json:"operation_id,omitempty"`
-	PlanDigest  string `json:"plan_digest,omitempty"`
+type postgresBackupRecovery struct {
+	RunID         string `json:"run_id,omitempty"`
+	OperationID   string `json:"operation_id,omitempty"`
+	PlanDigest    string `json:"plan_digest,omitempty"`
+	ResumeCommand string `json:"resume_command,omitempty"`
 }
 
 type backupStartError struct {
 	err      error
-	recovery backupStartRecovery
+	recovery postgresBackupRecovery
 }
 
 func (e *backupStartError) Error() string { return e.err.Error() }
 func (e *backupStartError) Unwrap() error { return e.err }
+
+func printPostgresBackupWaitError(err error, org string, recovery postgresBackupRecovery, statusArgs ...string) int {
+	args := recoveryCLIArgs()
+	if org != "" {
+		args = append(args, "--org", org)
+	}
+	args = append(args, statusArgs...)
+	if jsonOutput {
+		args = append(args, "--json")
+	}
+	recovery.ResumeCommand = devSetupShellCommand(args)
+	const title = "Stopped waiting for PostgreSQL backup"
+	var remote *APIError
+	problem := api.Problem{Status: http.StatusBadRequest, Code: "invalid_request", Title: title, Detail: err.Error()}
+	switch {
+	case errors.As(err, &remote):
+		problem = remote.Problem
+	case errors.Is(err, context.DeadlineExceeded):
+		problem = *api.NewProblem(http.StatusRequestTimeout, "postgres_backup_wait_timeout", title, "The local wait reached its timeout.")
+	case errors.Is(err, context.Canceled):
+		problem = *api.NewProblem(http.StatusBadRequest, "postgres_backup_wait_interrupted", title, "The local wait was interrupted.")
+	case isTransportError(err):
+		problem = transportProblem(err)
+	}
+	problem = diagnosticProblem(problem)
+	const code = 1
+	if jsonOutput {
+		_ = writeJSONWaitProblem(osStderr, problem, code, &recovery)
+	} else {
+		renderAPIError(osStderr, &APIError{Problem: problem})
+		_, _ = fmt.Fprintf(osStderr, "Read the current backup status with\n%s\n", recovery.ResumeCommand)
+	}
+	return code
+}
 
 func waitForPostgresBackup[T interface{ Done() bool }](ctx context.Context, run T, interval time.Duration, read func(context.Context) (T, error)) (T, error) {
 	timer := time.NewTimer(interval)

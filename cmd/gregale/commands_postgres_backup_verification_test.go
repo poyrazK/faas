@@ -26,7 +26,7 @@ func TestPostgresBackupVerificationCLI(t *testing.T) {
 	}
 	var starts, statusReads, pollReads atomic.Int32
 	var failedRequestID atomic.Value
-	var failStart atomic.Bool
+	var failStart, denyPoll atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET " + root:
@@ -52,6 +52,10 @@ func TestPostgresBackupVerificationCLI(t *testing.T) {
 			w.WriteHeader(http.StatusAccepted)
 			_ = json.NewEncoder(w).Encode(queued)
 		case "GET " + path + "/" + runID:
+			if denyPoll.Load() {
+				api.WriteProblem(w, api.NewProblem(http.StatusForbidden, "fixture_access_revoked", "Access revoked", "The runner lost access to the database."))
+				return
+			}
 			if pollReads.Add(1) == 1 {
 				api.WriteProblem(w, api.NewProblem(http.StatusServiceUnavailable, "service_unavailable", "Temporarily unavailable", "Temporary polling failure."))
 				return
@@ -100,14 +104,34 @@ func TestPostgresBackupVerificationCLI(t *testing.T) {
 	stdout.Reset()
 	stderr.Reset()
 	profileBase := append([]string{"--profile", "staging"}, base...)
-	exit := main.Run(append(profileBase, "verify", "orders", "--latest", "--run-id", runID, "--wait", "--timeout", "1ms", "--json"))
+	exit := main.Run(append(profileBase, "verify", "orders", "--latest", "--run-id", runID, "--wait", "--timeout", "1ms"))
 	want := "gregale --profile staging --org commerce postgres backup status " + database + " --run-id " + runID
 	if exit != 1 || starts.Load() != 2 || !strings.Contains(stderr.String(), "\n"+want+"\n") {
 		t.Fatalf("timed-out verification lost its connection or organization: exit=%d stderr=%s", exit, &stderr)
 	}
 
 	stdout.Reset()
-	stderr.Reset()
+	denyPoll.Store(true)
+	waitOutput, restoreStderr := main.CaptureStderr(t)
+	exit = main.Run(append(profileBase, "verify", "orders", "--latest", "--run-id", runID, "--wait", "--json"))
+	restoreStderr()
+	var waitFailure struct {
+		api.Problem
+		Recovery struct {
+			RunID         string `json:"run_id"`
+			ResumeCommand string `json:"resume_command"`
+		} `json:"recovery"`
+	}
+	if err := json.Unmarshal([]byte(waitOutput.String()), &waitFailure); err != nil || exit != 1 ||
+		waitFailure.Status != http.StatusForbidden || waitFailure.Code != "fixture_access_revoked" ||
+		waitFailure.Recovery.RunID != runID || waitFailure.Recovery.ResumeCommand != want+" --json" {
+		t.Fatalf("verification wait lost the API failure and recovery: exit=%d stderr=%s (%v)", exit, waitOutput.String(), err)
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &receipt); err != nil || receipt.RunID != runID || receipt.State != "queued" {
+		t.Fatalf("verification wait lost its last receipt: %s (%v)", &stdout, err)
+	}
+
+	stdout.Reset()
 	failStart.Store(true)
 	failureOutput, restoreStderr := main.CaptureStderr(t)
 	exit = main.Run(append(base, "verify", "orders", "--latest", "--json"))

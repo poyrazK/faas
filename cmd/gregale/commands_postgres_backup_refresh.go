@@ -64,6 +64,11 @@ func cmdPostgresBackupRefresh(args []string, status bool) int {
 		if readErr != nil && (status || !errors.As(readErr, &problem) || problem.Problem.Status != http.StatusNotFound) {
 			return printErr("Could not read backup refresh", readErr)
 		}
+		if readErr == nil && planDigest != "" && existing.PlanDigest != planDigest {
+			return printErr("Backup refresh plan changed", &APIError{Problem: *api.NewProblem(http.StatusConflict,
+				api.CodePostgresBackupRefreshPlanChanged, "Backup refresh plan changed",
+				"The existing operation could not be matched to the supplied plan digest.")})
+		}
 		run = existing
 	}
 	if run.OperationID == "" {
@@ -106,7 +111,7 @@ func cmdPostgresBackupRefresh(args []string, status bool) int {
 		run, err = client.StartManagedPostgresBackupRefresh(ctx, org, database, operation, api.StartManagedPostgresBackupRefreshRequest{PlanDigest: plan.PlanDigest})
 		if err != nil {
 			return printErr("Could not start backup refresh "+operation, &backupStartError{
-				err: err, recovery: backupStartRecovery{OperationID: operation, PlanDigest: plan.PlanDigest},
+				err: err, recovery: postgresBackupRecovery{OperationID: operation, PlanDigest: plan.PlanDigest},
 			})
 		}
 	}
@@ -119,13 +124,8 @@ func cmdPostgresBackupRefresh(args []string, status bool) int {
 	}
 	code := printPostgresBackupRefresh(run)
 	if err != nil {
-		commandArgs := recoveryCLIArgs()
-		if org != "" {
-			commandArgs = append(commandArgs, "--org", org)
-		}
-		commandArgs = append(commandArgs, "postgres", "backup", "get", database, operation)
-		_, _ = fmt.Fprintf(osStderr, "Stopped waiting. Read this operation with\n%s\n", devSetupShellCommand(commandArgs))
-		return 1
+		return printPostgresBackupWaitError(err, org, postgresBackupRecovery{OperationID: operation},
+			"postgres", "backup", "get", database, operation)
 	}
 	if run.State == "failed" {
 		return 1

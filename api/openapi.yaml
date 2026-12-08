@@ -110485,6 +110485,7 @@ components:
       properties:
         operation_id: { type: string, format: uuid }
         database_id: { type: string, format: uuid }
+        plan_digest: { type: string, pattern: '^[0-9a-f]{64}$', description: Digest of the plan admitted for this operation. }
         state: { type: string, enum: [exporting, delivering, awaiting_verification, verifying, cleaning_up, passed, failed] }
         created_at: { type: string, format: date-time }
         delivered_at: { type: string, format: date-time }

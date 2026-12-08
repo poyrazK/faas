@@ -29,6 +29,7 @@ type StartManagedPostgresBackupRefreshRequest struct {
 type ManagedPostgresBackupRefresh struct {
 	OperationID  string                             `json:"operation_id"`
 	DatabaseID   string                             `json:"database_id"`
+	PlanDigest   string                             `json:"plan_digest,omitempty"`
 	State        string                             `json:"state"`
 	CreatedAt    time.Time                          `json:"created_at"`
 	DeliveredAt  *time.Time                         `json:"delivered_at,omitempty"`
