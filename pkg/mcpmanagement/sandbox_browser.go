@@ -217,6 +217,7 @@ func registerSandboxBrowser(s *mcp.Server, m *management) {
 		})
 	registerSandboxBrowserCapture(s, m)
 	registerSandboxBrowserDialogs(s, m)
+	registerSandboxBrowserStorageState(s, m)
 }
 
 func setIf(args map[string]any, name string, value any, ok bool) {

@@ -1590,6 +1590,17 @@ message SandboxRunAction {
   // dialog answers the tab's open JavaScript dialog, or the first one the
   // action opens (ADR-20261206152828 §3).
   SandboxRunDialogAnswer dialog = 22;
+  // storage_state is a storage_state_import's or storage_state_export's
+  // workspace file (ADR-20261206194509 §2).
+  SandboxRunStorageState storage_state = 23;
+}
+
+// SandboxRunStorageState is a storage state action's workspace file and, for
+// an import, whether to delete it once read (ADR-20261206194509 §2). vmmd
+// validates it with api.ValidateSandboxBrowserStorageState.
+message SandboxRunStorageState {
+  string path = 1;
+  bool remove = 2;
 }
 
 // SandboxRunDialogAnswer is an action's answer to a JavaScript dialog
