@@ -139,7 +139,7 @@ func Inspect(ctx context.Context, q pgx.Tx, kind Kind) (*Inventory, error) {
 	if len(inv.Schemas) == 0 {
 		return nil, fmt.Errorf("the source has no schema to copy")
 	}
-	steps := []func(context.Context, pgx.Tx) error{inv.tables, inv.keys, inv.foreignKeys, inv.sequences, inv.policies, inv.extensions, inv.functions, inv.dependents, inv.triggers}
+	steps := []func(context.Context, pgx.Tx) error{inv.tables, inv.keys, inv.foreignKeys, inv.sequences, inv.policies, inv.extensions, inv.functions, inv.dependents, inv.triggers, inv.skippedParts}
 	for _, step := range steps {
 		if err := step(ctx, q); err != nil {
 			return nil, err
@@ -427,6 +427,37 @@ ORDER BY t.oid`, inv.Schemas)
 			return fmt.Errorf("list triggers: %w", err)
 		}
 		inv.skip(oid, fmt.Sprintf("%s.%s trigger %s", schema, table, name), fmt.Sprintf("runs %s.%s, which the move does not copy (for a Supabase Database Webhook, use a Data API change hook)", fnSchema, fn))
+	}
+	return rows.Err()
+}
+
+// skippedParts skips the indexes and triggers of relations skipped above (a
+// materialized view's index would name a relation that never loads). They
+// go with their relation, which is already listed, so they add no problem.
+func (inv *Inventory) skippedParts(ctx context.Context, q pgx.Tx) error {
+	if len(inv.Skip) == 0 {
+		return nil
+	}
+	relations := make([]uint32, 0, len(inv.Skip))
+	for oid := range inv.Skip {
+		relations = append(relations, oid)
+	}
+	rows, err := q.Query(ctx, `
+SELECT indexrelid, indrelid FROM pg_index WHERE indrelid = ANY($1::oid[])
+UNION ALL
+SELECT oid, tgrelid FROM pg_trigger WHERE tgrelid = ANY($1::oid[]) AND NOT tgisinternal`, relations)
+	if err != nil {
+		return fmt.Errorf("list parts of skipped relations: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var oid, relation uint32
+		if err := rows.Scan(&oid, &relation); err != nil {
+			return fmt.Errorf("list parts of skipped relations: %w", err)
+		}
+		if _, done := inv.Skip[oid]; !done {
+			inv.Skip[oid] = inv.Skip[relation]
+		}
 	}
 	return rows.Err()
 }

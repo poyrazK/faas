@@ -90,8 +90,9 @@ func TopUp(ctx context.Context, source, target *pgx.Conn, state *State, say Prog
 	var changed []Table
 	for _, t := range inv.LoadOrder() {
 		if counters[t.String()] == t.Changes {
-			// TRUNCATE moves no counter: compare row counts as well.
-			differ, err := rowCountsDiffer(ctx, stx, target, t)
+			// Counters arrive late (each session flushes its own, up to seconds
+			// after a write) and TRUNCATE moves none: compare the rows themselves.
+			differ, err := contentDiffers(ctx, stx, target, t)
 			if err != nil {
 				return nil, err
 			}
@@ -166,17 +167,18 @@ func TopUp(ctx context.Context, source, target *pgx.Conn, state *State, say Prog
 	return res, nil
 }
 
-// rowCountsDiffer compares a table's rows in the source snapshot with the
-// target's.
-func rowCountsDiffer(ctx context.Context, src pgx.Tx, target *pgx.Conn, t Table) (bool, error) {
+// contentDiffers compares a table's rows in the source snapshot with the
+// target's, by count and checksum as Verify does.
+func contentDiffers(ctx context.Context, src pgx.Tx, target *pgx.Conn, t Table) (bool, error) {
 	var a, b int64
-	if err := src.QueryRow(ctx, "SELECT count(*) FROM "+t.Source()).Scan(&a); err != nil {
-		return false, fmt.Errorf("count %s on the source: %w", t, err)
+	var srcSum, dstSum string
+	if err := src.QueryRow(ctx, checksumSQL(t.Source(), t.Columns)).Scan(&a, &srcSum); err != nil {
+		return false, fmt.Errorf("checksum %s on the source: %w", t, err)
 	}
-	if err := target.QueryRow(ctx, "SELECT count(*) FROM "+t.Target()).Scan(&b); err != nil {
-		return false, fmt.Errorf("count %s on Gregale: %w", t, err)
+	if err := target.QueryRow(ctx, checksumSQL(t.Target(), t.Columns)).Scan(&b, &dstSum); err != nil {
+		return false, fmt.Errorf("checksum %s on Gregale: %w", t, err)
 	}
-	return a != b, nil
+	return a != b || srcSum != dstSum, nil
 }
 
 func keyMatch(key []string) string {

@@ -1727,7 +1727,8 @@ caller in `request.jwt.claims`. The move creates `auth.uid()`, `auth.jwt()`,
 `auth.role()` and `auth.email()` that read those claims (`auth.role()` is
 `authenticated` for a user token or a server key acting as a user with
 `x-gregale-subject`, `anon` without a token, and `service_role` for your own
-server keys; MCP tools and agents get none of these), and rewrites
+server keys; MCP tools and agents get none of these); a PostgreSQL source
+with its own `auth` schema keeps its own functions instead. The move rewrites
 `TO authenticated` (or `anon`, `service_role`) into the matching
 `auth.role()` condition. On Supabase `service_role` bypasses RLS, so every
 table with RLS also gets a `gregale_service_role` policy that gives those

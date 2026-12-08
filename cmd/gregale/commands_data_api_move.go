@@ -56,6 +56,9 @@ type dataAPIMoveReceipt struct {
 	Reads     []datamove.ReadCheck       `json:"reads,omitempty"`
 	Problems  []datamove.Problem         `json:"problems"`
 	Match     *bool                      `json:"match,omitempty"`
+	// again holds the flags a printed next command repeats (a non-default
+	// --env, --db-url-env or --migration-app); state, a non-default --state.
+	again, state string
 }
 
 func cmdDataAPIMove(args []string) int {
@@ -85,6 +88,7 @@ func cmdDataAPIMove(args []string) int {
 	}
 	defer func() { _ = source.Close(context.WithoutCancel(ctx)) }()
 	receipt := dataAPIMoveReceipt{App: opts.app, Source: opts.kind, StateFile: opts.state, Problems: []datamove.Problem{}}
+	receipt.again, receipt.state = opts.nextFlags()
 	switch {
 	case opts.verify:
 		receipt.Mode = "verify"
@@ -103,6 +107,24 @@ func cmdDataAPIMove(args []string) int {
 		return printErr("Move failed", errors.New(redactDataAPIMoveURL(err.Error(), sourceURL)))
 	}
 	return printDataAPIMove(receipt)
+}
+
+// nextFlags returns the flags a printed next command must repeat to act on
+// the same move, and the --state flag when the state file is not the default.
+func (o dataAPIMoveOptions) nextFlags() (again, state string) {
+	if o.scope != api.DefaultEnvScope {
+		again += " --env " + o.scope
+	}
+	if o.sourceEnv != dataAPIMoveSourceEnv {
+		again += " --db-url-env " + o.sourceEnv
+	}
+	if o.migrationApp != "" {
+		again += " --migration-app " + o.migrationApp
+	}
+	if o.state != fmt.Sprintf("gregale-move-%s-%s.json", o.app, o.scope) {
+		state = " --state " + o.state
+	}
+	return again, state
 }
 
 func parseDataAPIMove(args []string) (dataAPIMoveOptions, bool) {
@@ -301,7 +323,7 @@ func printDataAPIMove(r dataAPIMoveReceipt) int {
 		if r.Users > 0 {
 			_, _ = fmt.Fprintf(osStdout, "Wrote %d Auth users with their password hashes to %s (keep it private). Import them, keeping their IDs: gregale auth import AUTH_APP --from supabase --file %s --dry-run\n", r.Users, r.UsersFile, r.UsersFile)
 		}
-		_, _ = fmt.Fprintf(osStdout, "Next: gregale data-api move %s %s --verify\n", r.Source, r.App)
+		_, _ = fmt.Fprintf(osStdout, "Next: gregale data-api move %s %s --verify%s%s\n", r.Source, r.App, r.state, r.again)
 		if r.Grants > 0 {
 			_, _ = fmt.Fprintf(osStdout, "%d grants were not copied: the Data API's login gets the api schema's grants, and policies decide rows.\n", r.Grants)
 		}
@@ -320,7 +342,7 @@ func printDataAPIMove(r dataAPIMoveReceipt) int {
 		if ok {
 			PrintOK(osStdout, "Every table matches the source")
 		} else {
-			_, _ = fmt.Fprintf(osStdout, "Some tables differ. Stop writes to the source, then run gregale data-api move %s %s --since %s, and verify again.\n", r.Source, r.App, r.StateFile)
+			_, _ = fmt.Fprintf(osStdout, "Some tables differ. Stop writes to the source, then run gregale data-api move %s %s --since %s%s, and verify again.\n", r.Source, r.App, r.StateFile, r.again)
 		}
 	case "storage":
 		s := r.Storage

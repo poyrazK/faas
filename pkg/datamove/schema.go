@@ -143,7 +143,9 @@ func FilterTOC(list []byte, skip map[uint32]Problem) ([]byte, int) {
 // NAME… OWNER") names a skipped object in the same schema.
 func commentsOnSkipped(fields []string, skipped map[string][]string) bool {
 	for _, name := range fields[5 : len(fields)-1] {
-		if where, ok := skipped[name]; ok && slices.Contains(where, fields[3]) {
+		// A column comment names "relation.column".
+		relation, _, _ := strings.Cut(name, ".")
+		if where, ok := skipped[relation]; ok && slices.Contains(where, fields[3]) {
 			return true
 		}
 	}
@@ -192,7 +194,9 @@ func keepTOC(fields []string, skip map[uint32]Problem, grants *int) bool {
 func StripMeta(sql string) string {
 	var b strings.Builder
 	for _, line := range strings.SplitAfter(sql, "\n") {
-		if strings.HasPrefix(line, `\`) {
+		// Only these two: a function body or string may hold a line that
+		// starts with a backslash, and that line is SQL.
+		if strings.HasPrefix(line, `\restrict `) || strings.HasPrefix(line, `\unrestrict `) {
 			continue
 		}
 		b.WriteString(line)

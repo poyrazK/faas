@@ -63,9 +63,10 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
     traceRequest(req, res, log)
     normalizeCredentials(req, config.publishableKey); normalizeProfile(req, config.schemas)
     const origin = req.headers.origin
-    if (config.publicReadMaxAge && req.headers.authorization === undefined && req.method !== 'OPTIONS') {
+    if (config.publicReadMaxAge && req.headers.authorization === undefined && req.method !== 'OPTIONS' && !isAuthProxyRequest(req.url)) {
       // Edge-cached public reads are shared across origins, so they cannot vary
       // on Origin. They carry no credentials; any origin may read public rows.
+      // Sign-in is not a public read: it keeps the origin allowlist.
       res.setHeader('Access-Control-Allow-Origin', '*')
       res.setHeader('Access-Control-Expose-Headers', 'Content-Range,Preference-Applied,X-Request-Id,Retry-After,X-Gregale-Storage-Version')
     } else if (origin && config.origins.includes(origin)) {

@@ -56,7 +56,7 @@ func TestMoveFromSupabase(t *testing.T) {
 		t.Fatalf("rows %d policies %d grants %d, want 12, 3 and some", res.Rows, res.Policies, res.Grants)
 	}
 	problems := fmt.Sprint(res.State.Problems)
-	for _, want := range []string{"public.profiles foreign key profiles_id_fkey", "public.user_ids", "public.first_user_ids", "policy custom_only", "public.read_users()", "public.notes trigger notes_webhook"} {
+	for _, want := range []string{"public.profiles foreign key profiles_id_fkey", "public.user_ids", "public.first_user_ids", "policy custom_only", "public.read_users()", "public.notes trigger notes_webhook", "public.user_emails"} {
 		if !strings.Contains(problems, want) {
 			t.Errorf("problems %s do not name %s", problems, want)
 		}
@@ -250,6 +250,10 @@ INSERT INTO "Billing".invoices VALUES (1);
 INSERT INTO public.log VALUES ('one');
 CREATE POLICY only_mine ON public.notes AS RESTRICTIVE FOR SELECT TO authenticated USING (owner = auth.uid());
 COMMENT ON VIEW public.user_ids IS 'not moved';
+CREATE MATERIALIZED VIEW public.user_emails AS SELECT id, email FROM auth.users;
+CREATE UNIQUE INDEX user_emails_id ON public.user_emails (id);
+COMMENT ON COLUMN public.user_emails.email IS 'not moved';
+COMMENT ON COLUMN public.user_ids.id IS 'not moved';
 CREATE FUNCTION public.note_count() RETURNS bigint LANGUAGE sql STABLE SET search_path = public AS $$ SELECT count(*) FROM notes $$;
 CREATE FUNCTION public.read_users() RETURNS bigint LANGUAGE plpgsql AS $$ BEGIN RETURN (SELECT count(*) FROM auth.users); END $$;
 INSERT INTO public.profiles VALUES ('11111111-1111-1111-1111-111111111111', 'a'), ('22222222-2222-2222-2222-222222222222', 'b');

@@ -114,8 +114,9 @@ func TestFilterTOC(t *testing.T) {
 }
 
 func TestStripMeta(t *testing.T) {
-	got := StripMeta("\\restrict abc\nSET x = 1;\nCREATE TABLE t ();\n\\unrestrict abc\n")
-	if got != "SET x = 1;\nCREATE TABLE t ();\n" {
+	// A function body line that starts with a backslash is SQL and stays.
+	got := StripMeta("\\restrict abc\nSET x = 1;\nCREATE FUNCTION f() RETURNS text LANGUAGE sql AS $$ SELECT 'a\n\\d+' $$;\n\\unrestrict abc\n")
+	if got != "SET x = 1;\nCREATE FUNCTION f() RETURNS text LANGUAGE sql AS $$ SELECT 'a\n\\d+' $$;\n" {
 		t.Fatalf("got %q", got)
 	}
 }
@@ -142,5 +143,21 @@ func TestCopiedAndTargetSchema(t *testing.T) {
 	}
 	if TargetSchema("public") != "api" || TargetSchema("billing") != "billing" {
 		t.Error("TargetSchema")
+	}
+}
+
+func TestOwnAuthSchema(t *testing.T) {
+	for _, c := range []struct {
+		kind    Kind
+		schemas []string
+		want    bool
+	}{
+		{Postgres, []string{"public", "auth"}, true},
+		{Postgres, []string{"public"}, false},
+		{Supabase, []string{"public", "auth"}, false},
+	} {
+		if got := ownAuthSchema(&Inventory{Kind: c.kind, Schemas: c.schemas}); got != c.want {
+			t.Errorf("ownAuthSchema(%s, %v) = %v, want %v", c.kind, c.schemas, got, c.want)
+		}
 	}
 }

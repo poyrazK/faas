@@ -51,11 +51,27 @@ func CompareReads(ctx context.Context, httpc *http.Client, source, target Endpoi
 		}
 		rows, _ := a.([]any)
 		c.Rows = len(rows)
-		// Refusals compare by status only: the two APIs word errors apart.
-		c.Match = c.Source == c.Target && (c.Source != http.StatusOK || reflect.DeepEqual(a, b))
+		// Showing an anonymous client nothing matches however it is said:
+		// Supabase answers 200 with no rows where the Data API refuses a
+		// table that is not on its public-read list.
+		c.Match = (noAnonymousRows(c.Source, a) && noAnonymousRows(c.Target, b)) ||
+			(c.Source == http.StatusOK && c.Target == http.StatusOK && reflect.DeepEqual(a, b))
 		out = append(out, c)
 	}
 	return out, nil
+}
+
+// noAnonymousRows reports an answer that shows no rows: an empty list or a
+// refusal (401, 403, 404).
+func noAnonymousRows(status int, body any) bool {
+	switch status {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
+		return true
+	case http.StatusOK:
+		rows, ok := body.([]any)
+		return ok && len(rows) == 0
+	}
+	return false
 }
 
 func getJSON(ctx context.Context, httpc *http.Client, e Endpoint, path string) (int, any, error) {

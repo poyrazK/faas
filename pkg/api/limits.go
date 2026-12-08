@@ -19225,6 +19225,10 @@ const (
 	// DataAPIAuthProxyTimeout.
 	DataAPIAuthProxyMaxBodyBytes = 64 << 10
 	DataAPIAuthProxyTimeout      = 30 * time.Second
+	// The Data API signs the client address it forwards to the Auth app;
+	// the Auth app trusts a signature AuthForwardedClientMaxAgeSeconds either
+	// side of its clock.
+	AuthForwardedClientMaxAgeSeconds = 60
 
 	// storage-js routes (ADR-20261208120000): one bulk remove or bulk signed
 	// URL request names at most DataAPIStorageBatchMaxNames files, and a

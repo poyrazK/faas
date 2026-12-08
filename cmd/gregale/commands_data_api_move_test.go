@@ -136,3 +136,19 @@ func TestDataAPIMoveTopUpUnmergedExitNonZero(t *testing.T) {
 		t.Fatalf("an unmerged table exited %d: %s", code, out.String())
 	}
 }
+
+func TestDataAPIMoveNextFlags(t *testing.T) {
+	for _, c := range []struct {
+		args         []string
+		again, state string
+	}{
+		{[]string{"supabase", "shop-data"}, "", ""},
+		{[]string{"supabase", "shop-data", "--scope", "staging"}, " --env staging", ""},
+		{[]string{"postgres", "shop-data", "--db-url-env", "OLD_DB", "--migration-app", "shop", "--state", "move.json"}, " --db-url-env OLD_DB --migration-app shop", " --state move.json"},
+	} {
+		again, state := main.DataAPIMoveNextFlags(c.args...)
+		if again != c.again || state != c.state {
+			t.Errorf("%v: got (%q, %q), want (%q, %q)", c.args, again, state, c.again, c.state)
+		}
+	}
+}

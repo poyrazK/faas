@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { isIP } from 'node:net'
+import { limits } from './config.mjs'
 
 // A Gregale Data API serves this Auth app at its own /auth/v1 for
 // supabase-js (ADR-20261208120000). The edge stamps the Data API's address
@@ -11,7 +12,7 @@ import { isIP } from 'node:net'
 export const forwardedClientHeader = 'x-gregale-forwarded-client'
 // A signature is good for this long either side of now, which absorbs clock
 // skew; replaying one only reuses the address it names.
-export const forwardedClientMaxAgeSeconds = 60
+export const forwardedClientMaxAgeSeconds = limits.forwardedClientSeconds
 const secretPrefix = 'AUTH_FORWARDER_SECRET_'
 
 // forwarderSecrets reads one 32-byte hex secret per forwarding Data API.

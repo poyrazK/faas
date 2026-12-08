@@ -94,28 +94,42 @@ func linkDataAPIAuthForwarding(ctx context.Context, client *api.Client, dataApp,
 	// Already linked (a resumed create, or keys --auth run again): keep the
 	// secret, so nothing restarts and forwarded sign-ins keep their address.
 	// Only the names are readable; a pair set by these commands matches.
-	linked, err := hasAppSecret(ctx, client, authApp, scope, dataAPIAuthForwarderEnv(dataApp))
+	authHas, err := hasAppSecret(ctx, client, authApp, scope, dataAPIAuthForwarderEnv(dataApp))
 	if err != nil {
 		return err
 	}
-	if linked {
-		if linked, err = hasAppSecret(ctx, client, dataApp, scope, dataAPIAuthForwardSecretEnv); err != nil || linked {
-			return err
-		}
+	dataHas, err := hasAppSecret(ctx, client, dataApp, scope, dataAPIAuthForwardSecretEnv)
+	if err != nil || (authHas && dataHas) {
+		return err
 	}
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return err
 	}
 	secret := hex.EncodeToString(raw)
-	if err := client.SetSecretWithScope(ctx, authApp, dataAPIAuthForwarderEnv(dataApp), secret, scope); err != nil {
-		return fmt.Errorf("store the forwarding secret on %s: %w", authApp, err)
+	// Overwrite the side that holds an old secret first: if the second write
+	// fails, that side is still missing and the next run links both again,
+	// instead of finding a mismatched pair that looks linked.
+	writes := []struct{ app, key string }{
+		{authApp, dataAPIAuthForwarderEnv(dataApp)},
+		{dataApp, dataAPIAuthForwardSecretEnv},
 	}
-	if err := client.SetSecretWithScope(ctx, dataApp, dataAPIAuthForwardSecretEnv, secret, scope); err != nil {
-		return fmt.Errorf("store the forwarding secret on %s: %w", dataApp, err)
+	if dataHas {
+		writes[0], writes[1] = writes[1], writes[0]
+	}
+	for _, w := range writes {
+		if err := client.SetSecretWithScope(ctx, w.app, w.key, secret, scope); err != nil {
+			return fmt.Errorf("store the forwarding secret on %s: %w", w.app, err)
+		}
 	}
 	if noRestart {
+		if !jsonOutput {
+			fmt.Fprintf(os.Stderr, "Restart %s (gregale restart %s) so it trusts the sign-in addresses %s forwards.\n", authApp, authApp, dataApp)
+		}
 		return nil
+	}
+	if !jsonOutput {
+		fmt.Fprintf(os.Stderr, "Restarting %s so it trusts the sign-in addresses %s forwards.\n", authApp, dataApp)
 	}
 	if _, _, err := restartDataAPISettings(ctx, client, authApp); err != nil {
 		return fmt.Errorf("restart %s so it reads the forwarding secret (gregale restart %s): %w", authApp, authApp, err)

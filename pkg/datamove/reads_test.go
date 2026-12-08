@@ -28,6 +28,8 @@ func TestCompareReads(t *testing.T) {
 		"/rest/v1/notes?order=id":    `[{"id": 1, "body": "pub", "price": 1.50}]`,
 		"/rest/v1/tags?order=id":     `[{"id": 1}]`,
 		"/rest/v1/profiles?order=id": `[]`,
+		"/rest/v1/private?order=id":  `[]`,
+		"/rest/v1/shown?order=id":    `[{"id": 1}]`,
 	})
 	defer supabase.Close()
 	gregale := api("gpk_x", map[string]string{
@@ -41,6 +43,8 @@ func TestCompareReads(t *testing.T) {
 		{Schema: "public", Name: "tags", Key: []string{"id"}},
 		{Schema: "public", Name: "profiles", Key: []string{"id"}},
 		{Schema: "public", Name: "secrets", Key: []string{"id"}},
+		{Schema: "public", Name: "private", Key: []string{"id"}},
+		{Schema: "public", Name: "shown", Key: []string{"id"}},
 		{Schema: "public", Name: "nokey"},
 		{Schema: "billing", Name: "invoices", Key: []string{"id"}},
 	}
@@ -48,7 +52,7 @@ func TestCompareReads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]bool{"public.notes": true, "public.tags": false, "public.profiles": true, "public.secrets": true}
+	want := map[string]bool{"public.notes": true, "public.tags": false, "public.profiles": true, "public.secrets": true, "public.private": true, "public.shown": false}
 	if len(checks) != len(want) {
 		t.Fatalf("checks %+v", checks)
 	}

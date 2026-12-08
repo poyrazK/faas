@@ -3724,3 +3724,10 @@ func DataAPIMoveTopUpExit(unmerged int) int {
 	}
 	return printDataAPIMove(r)
 }
+
+// DataAPIMoveNextFlags parses move args and returns the flags printed next
+// commands repeat.
+func DataAPIMoveNextFlags(args ...string) (again, state string) {
+	opts, _ := parseDataAPIMove(args)
+	return opts.nextFlags()
+}

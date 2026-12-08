@@ -201,11 +201,13 @@ func exportSnapshot(ctx context.Context, source *pgx.Conn) (pgx.Tx, string, erro
 	return tx, snapshot, nil
 }
 
-// prepareTarget installs the auth shim and the source's extensions. An
+// prepareTarget installs the auth shim and the source's extensions. A plain
+// PostgreSQL source that has its own auth schema brings its own auth.uid()
+// and friends with the schema, so the shim would collide with them. An
 // extension Gregale does not offer is reported; the schema load then names
 // what needed it.
 func prepareTarget(ctx context.Context, tx pgx.Tx, inv *Inventory) error {
-	if inv.Kind == Supabase || needsShim(inv.Policies) {
+	if (inv.Kind == Supabase || needsShim(inv.Policies)) && !ownAuthSchema(inv) {
 		if _, err := tx.Exec(ctx, AuthShimSQL); err != nil {
 			return fmt.Errorf("create the auth compatibility functions: %w", err)
 		}
@@ -223,6 +225,11 @@ func prepareTarget(ctx context.Context, tx pgx.Tx, inv *Inventory) error {
 		}
 	}
 	return nil
+}
+
+// ownAuthSchema reports whether the move copies the source's auth schema.
+func ownAuthSchema(inv *Inventory) bool {
+	return Copied(inv.Kind, "auth") && slices.Contains(inv.Schemas, "auth")
 }
 
 func needsShim(policies []Policy) bool {
