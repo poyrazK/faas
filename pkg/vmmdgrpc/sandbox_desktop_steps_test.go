@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -36,6 +37,7 @@ type stepsAnswer struct {
 	FailedStep  int    `json:"failed_step"`
 	Error       string `json:"error"`
 	Output      string `json:"output"`
+	Truncated   bool   `json:"truncated"`
 	StepOutputs []struct {
 		Step   int    `json:"step"`
 		Output string `json:"output"`
@@ -117,7 +119,8 @@ func TestDesktopStepsStopAtTheFirstFailure(t *testing.T) {
 }
 
 // An image older than amendment 23 refuses act --wait with a usage error
-// before running anything: the step runs alone, and later steps skip it.
+// before running anything, as it refuses a bare act --wait: the step runs
+// alone, and later steps skip it.
 func TestDesktopStepsOnAnOlderImage(t *testing.T) {
 	var ran [][]string
 	ev := vmmdgrpc.RunDesktopSteps(t.Context(), func(argv []string, _ time.Duration) (fcvm.SandboxTaskResult, error) {
@@ -133,12 +136,67 @@ func TestDesktopStepsOnAnOlderImage(t *testing.T) {
 	}
 	want := [][]string{
 		{"gregale-desktop", "act", "--settle-ms", "500", "--wait", "--", "click", "10", "20", "--button", "left"},
+		{"gregale-desktop", "act", "--settle-ms", "0", "--wait"},
 		{"gregale-desktop", "click", "10", "20", "--button", "left"},
 		{"gregale-desktop", "type", "--", "hi"},
 		{"gregale-desktop", "act", "--settle-ms", "0", "--screenshot", shotPath, "--", "key", "--", "Return"},
 	}
 	if !slices.EqualFunc(ran, want, slices.Equal) {
 		t.Fatalf("ran %q", ran)
+	}
+}
+
+// A step's own usage error (here a point off the screen) exits 2 as the old
+// image's refusal of --wait does; a current image takes a bare act --wait,
+// so the step fails instead of running again without the wait.
+func TestDesktopStepsUsageErrorOnACurrentImage(t *testing.T) {
+	var ran [][]string
+	ev := vmmdgrpc.RunDesktopSteps(t.Context(), func(argv []string, _ time.Duration) (fcvm.SandboxTaskResult, error) {
+		ran = append(ran, argv)
+		if slices.Contains(argv, "click") {
+			return fcvm.SandboxTaskResult{ExitCode: 2}, nil
+		}
+		return fcvm.SandboxTaskResult{}, nil
+	}, stepsAction(0, click, typeHi, enter))
+	done, answer := stepsEnd(t, ev)
+	if done.GetExitCode() != 1 || answer.FailedStep != 1 || answer.StepsDone != 0 || answer.Error != "it exited 2" {
+		t.Fatalf("end %+v, answer %+v", done, answer)
+	}
+	if slices.ContainsFunc(ran, func(argv []string) bool { return argv[1] == "click" || slices.Contains(argv, "hi") }) {
+		t.Fatalf("the step ran again, or a later one ran: %q", ran)
+	}
+}
+
+// The answer keeps each output and the error to
+// SandboxDesktopStepOutputMaxBytes and itself to the action's
+// max_output_bytes, and says when it cut one.
+func TestDesktopStepsTruncate(t *testing.T) {
+	long := strings.Repeat("é", api.SandboxDesktopStepOutputMaxBytes)
+	ev := vmmdgrpc.RunDesktopSteps(t.Context(), func(argv []string, _ time.Duration) (fcvm.SandboxTaskResult, error) {
+		return fcvm.SandboxTaskResult{Output: []byte(long)}, nil
+	}, stepsAction(0, click, click, click, enter))
+	done, answer := stepsEnd(t, ev)
+	if done.GetExitCode() != 0 || answer.StepsDone != 4 || !answer.Truncated || len(done.GetOutput()) > 4096 ||
+		len(answer.Output) > api.SandboxDesktopStepOutputMaxBytes || !utf8.ValidString(answer.Output) || len(answer.StepOutputs) == 3 {
+		t.Fatalf("end %d bytes, answer done %d truncated %v, output %d bytes, %d step outputs",
+			len(done.GetOutput()), answer.StepsDone, answer.Truncated, len(answer.Output), len(answer.StepOutputs))
+	}
+	// A guest output cut at max_output_bytes is marked too.
+	ev = vmmdgrpc.RunDesktopSteps(t.Context(), func(argv []string, _ time.Duration) (fcvm.SandboxTaskResult, error) {
+		return fcvm.SandboxTaskResult{Output: []byte("x"), Truncated: true}, nil
+	}, stepsAction(0, enter))
+	if _, answer := stepsEnd(t, ev); !answer.Truncated || answer.Output != "x" {
+		t.Fatalf("a cut guest output: %+v", answer)
+	}
+	// An error is cut as an output is.
+	ev = vmmdgrpc.RunDesktopSteps(t.Context(), func(argv []string, _ time.Duration) (fcvm.SandboxTaskResult, error) {
+		if slices.Contains(argv, "Return") {
+			return fcvm.SandboxTaskResult{ExitCode: 1, Output: []byte(strings.Repeat("e", 3*api.SandboxDesktopStepOutputMaxBytes))}, nil
+		}
+		return fcvm.SandboxTaskResult{}, nil
+	}, stepsAction(0, enter))
+	if _, answer := stepsEnd(t, ev); !answer.Truncated || len(answer.Error) != api.SandboxDesktopStepOutputMaxBytes {
+		t.Fatalf("a long error: truncated %v, %d bytes", answer.Truncated, len(answer.Error))
 	}
 }
 

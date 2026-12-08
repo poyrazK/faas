@@ -5,14 +5,18 @@
 package agents_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/agents"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
@@ -20,6 +24,7 @@ func TestDesktopStepsRecordOneAction(t *testing.T) {
 	f, _, sessions := newBrowserFixture(t)
 	desktopSessions(sessions)
 	f.h.DesktopOpen = (&fakeDesktop{}).admit
+	f.h.DesktopSteps = true
 	token, _ := f.issue(t, callbackAccount, api.CreateAgentCallbackRequest{EndpointID: "ep-1", ThreadID: "t-1"})
 	caller := keyCaller(callbackAccount)
 	args := map[string]any{"action": "steps", "session_id": "sbx-1", "settle_ms": 0, "steps": []any{
@@ -50,6 +55,7 @@ func TestDesktopStepsRefusals(t *testing.T) {
 	f, _, sessions := newBrowserFixture(t)
 	desktopSessions(sessions)
 	f.h.DesktopOpen = (&fakeDesktop{}).admit
+	f.h.DesktopSteps = true
 	token, _ := f.issue(t, callbackAccount, api.CreateAgentCallbackRequest{EndpointID: "ep-1", ThreadID: "t-1"})
 	caller := keyCaller(callbackAccount)
 	click := map[string]any{"action": "click", "x": 1, "y": 2}
@@ -94,6 +100,67 @@ func TestDesktopStepsRefusals(t *testing.T) {
 	}
 }
 
+// A steps call can fit its 8 KiB invocation and pass every step's check
+// yet not fit its row's args (SandboxActionArgsMaxBytes): U+2028 is 3 bytes
+// in the call and 6 in the stored JSON. The call is refused, not a 5xx.
+func TestDesktopStepsOverTheArgsCap(t *testing.T) {
+	f, _, sessions := newBrowserFixture(t)
+	desktopSessions(sessions)
+	f.h.DesktopOpen = (&fakeDesktop{}).admit
+	f.h.DesktopSteps = true
+	token, _ := f.issue(t, callbackAccount, api.CreateAgentCallbackRequest{EndpointID: "ep-1", ThreadID: "t-1"})
+	caller := keyCaller(callbackAccount)
+	sep := string(rune(0x2028))
+	launch := map[string]any{"action": "launch", "app": "firefox", "args": []string{strings.Repeat(sep, 250), strings.Repeat(sep, 250)}}
+	args := map[string]any{"action": "steps", "session_id": "sbx-1", "steps": []any{
+		map[string]any{"action": "type", "text": strings.Repeat(sep, api.SandboxDesktopActionTypeMaxChars)}, launch}}
+	body, _ := json.Marshal(desktopInvocation(token, "t-1", "big", args))
+	// json.Marshal escapes U+2028; a client need not.
+	body = bytes.ReplaceAll(body, []byte(`\`+"u2028"), []byte(sep))
+	w := httptest.NewRecorder()
+	f.h.InvokeTool(w, httptest.NewRequest(http.MethodPost, "/v1/agent-tools/invoke", bytes.NewReader(body)), &caller)
+	if w.Code != http.StatusOK || len(f.inbox.messages) != 1 {
+		t.Fatalf("invoke %d bytes = %d, %d results", len(body), w.Code, len(f.inbox.messages))
+	}
+	if text := resultText(t, f.inbox.messages[0]); !strings.HasPrefix(text, "gregale_desktop: the action's fields are over 8192 bytes") {
+		t.Fatalf("got %q", text)
+	}
+	if len(sessions.actions) != 0 {
+		t.Fatalf("an oversized call acted: %+v", sessions.actions)
+	}
+}
+
+// Until the control plane turns steps on (FAAS_AGENT_DESKTOP_STEPS), the tool
+// does not list steps and refuses it, so no row reaches an agentd, schedd or
+// vmmd that cannot run it.
+func TestDesktopStepsOff(t *testing.T) {
+	f, _, sessions := newBrowserFixture(t)
+	desktopSessions(sessions)
+	f.h.DesktopOpen = (&fakeDesktop{}).admit
+	token, _ := f.issue(t, callbackAccount, api.CreateAgentCallbackRequest{EndpointID: "ep-1", ThreadID: "t-1"})
+	caller := keyCaller(callbackAccount)
+	click := map[string]any{"action": "click", "x": 1, "y": 2}
+	for i, args := range []map[string]any{
+		{"action": "steps", "session_id": "sbx-1", "steps": []any{click}},
+		{"action": "click", "session_id": "sbx-1", "x": 1, "y": 1, "steps": []any{click}},
+	} {
+		f.invokeAs(t, desktopInvocation(token, "t-1", fmt.Sprintf("off%d", i), args), &caller)
+		if text := resultText(t, f.inbox.messages[i]); !strings.HasPrefix(text, "gregale_desktop: action must be one of") || strings.Contains(text, "steps") {
+			t.Fatalf("steps off, call %d: %q", i, text)
+		}
+	}
+	if len(sessions.actions) != 0 {
+		t.Fatalf("steps off acted: %+v", sessions.actions)
+	}
+	schema := fmt.Sprint(agents.DesktopToolSchema(false))
+	if strings.Contains(schema, "steps") {
+		t.Fatalf("steps off still lists steps: %s", schema)
+	}
+	if !strings.Contains(fmt.Sprint(agents.DesktopToolSchema(true)), "steps") {
+		t.Fatal("steps on does not list steps")
+	}
+}
+
 // A steps call's points are on the scaled screenshot, as a call's are.
 func TestDesktopStepsScalePoints(t *testing.T) {
 	f, _, sessions := newBrowserFixture(t)
@@ -102,6 +169,7 @@ func TestDesktopStepsScalePoints(t *testing.T) {
 	th.DesktopResolution = "1920x1080"
 	sessions.threads["sbx-1"] = th
 	f.h.DesktopOpen = (&fakeDesktop{}).admit
+	f.h.DesktopSteps = true
 	token, _ := f.issue(t, callbackAccount, api.CreateAgentCallbackRequest{EndpointID: "ep-1", ThreadID: "t-1"})
 	caller := keyCaller(callbackAccount)
 	args := map[string]any{"action": "steps", "session_id": "sbx-1", "steps": []any{
@@ -129,7 +197,7 @@ func TestDesktopStepsEnds(t *testing.T) {
 		`{"steps_done":3,"step_outputs":[{"step":1,"output":"0x1"}],"output":"ok"}`)
 	done.Args.Screenshot, done.ScreenshotBytes = true, 40_000
 	failed := actionEnd("d-2", "sbx-1", "call_2", api.SandboxDesktopActionSteps, 3, &one,
-		`{"steps_done":1,"failed_step":2,"error":"no window"}`)
+		`{"steps_done":1,"failed_step":2,"error":"no window","truncated":true}`)
 	failed.Args.Screenshot, failed.ScreenshotBytes = true, 40_000
 	old := actionEnd("d-3", "sbx-1", "call_3", api.SandboxDesktopActionSteps, 4, &refused, "this session takes no browser actions")
 	sessions.ends = []agentstore.SandboxActionEnd{done, failed, old}
@@ -140,12 +208,12 @@ func TestDesktopStepsEnds(t *testing.T) {
 		t.Fatalf("deliver = %d, %v", settled, err)
 	}
 	r := runResult(t, f.inbox.messages[0])
-	if r["action"] != "steps" || r["steps_done"] != float64(3) || r["failed_step"] != nil || r["error"] != nil || r["output"] != "ok" ||
+	if r["action"] != "steps" || r["steps_done"] != float64(3) || r["failed_step"] != nil || r["error"] != nil || r["output"] != "ok" || r["output_truncated"] != nil ||
 		r["screenshot_url"] != "https://api.example.test/v1/sandboxes/sbx-1/actions/2/screenshot" || r["step_outputs"] == nil {
 		t.Fatalf("done %v", r)
 	}
 	r = runResult(t, f.inbox.messages[1])
-	if r["steps_done"] != float64(1) || r["failed_step"] != float64(2) || r["error"] != "step 2 failed: no window" ||
+	if r["steps_done"] != float64(1) || r["failed_step"] != float64(2) || r["output_truncated"] != true || r["error"] != "step 2 failed: no window" ||
 		r["screenshot_url"] != "https://api.example.test/v1/sandboxes/sbx-1/actions/3/screenshot" {
 		t.Fatalf("failed %v", r)
 	}

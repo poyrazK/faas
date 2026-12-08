@@ -12887,6 +12887,16 @@ var (
 	// window and a settle wait each. Its steps type at most
 	// SandboxDesktopActionTypeMaxChars together, as one type action does.
 	SandboxDesktopStepsTimeoutSec = 90
+	// On a desktop whose image predates act --wait, a step but the last runs
+	// alone and is followed by a pause of SandboxDesktopStepPauseMS in place
+	// of the settle wait (the MCP act tool's and gregale_desktop's steps).
+	// A steps action's answer keeps each step's output and its error to
+	// SandboxDesktopStepOutputMaxBytes, and marks a cut one truncated; the
+	// screenshot after a failed step takes at most
+	// SandboxDesktopStepsShotTimeoutSec.
+	SandboxDesktopStepPauseMS         = 300
+	SandboxDesktopStepOutputMaxBytes  = 2048
+	SandboxDesktopStepsShotTimeoutSec = 10
 	// A desktop's accessibility tree (amendment 9) lists at most
 	// SandboxDesktopTreeMaxElements elements; gregale-desktop tree cuts the
 	// rest and says so. A tree's refs number its elements from 1, so an

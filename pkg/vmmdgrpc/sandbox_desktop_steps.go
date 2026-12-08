@@ -23,14 +23,15 @@ import (
 	"github.com/onebox-faas/faas/pkg/fcvm"
 )
 
-const (
+var (
 	// desktopStepPause is the wait after a step on a desktop whose image
 	// predates act --wait, in place of the settle wait.
-	desktopStepPause = 300 * time.Millisecond
-	// desktopStepOutputMax bounds each step's output in the answer.
-	desktopStepOutputMax = 2048
+	desktopStepPause = time.Duration(api.SandboxDesktopStepPauseMS) * time.Millisecond
+	// desktopStepOutputMax bounds each step's output, and the error, in the
+	// answer.
+	desktopStepOutputMax = api.SandboxDesktopStepOutputMaxBytes
 	// desktopStepsShotTimeout bounds the screenshot after a failed step.
-	desktopStepsShotTimeout = 10 * time.Second
+	desktopStepsShotTimeout = time.Duration(api.SandboxDesktopStepsShotTimeoutSec) * time.Second
 )
 
 // desktopStep is one step's commands: the move before a mouse press at a
@@ -76,6 +77,21 @@ type desktopStepsAnswer struct {
 	StepOutputs []desktopStepOutput `json:"step_outputs,omitempty"`
 	// Output is the last step's.
 	Output string `json:"output,omitempty"`
+	// Truncated is whether an output or the error was cut: the guest's
+	// output past the action's max_output_bytes, one past
+	// desktopStepOutputMax, or step outputs dropped to keep the answer
+	// within max_output_bytes.
+	Truncated bool `json:"truncated,omitempty"`
+}
+
+// cut is s cut to desktopStepOutputMax, marking the answer truncated when
+// it was.
+func (a *desktopStepsAnswer) cut(s string) string {
+	t := truncateUTF8(s, desktopStepOutputMax)
+	if len(t) < len(s) {
+		a.Truncated = true
+	}
+	return t
 }
 
 type desktopStepOutput struct {
@@ -117,7 +133,7 @@ func (s *Server) runDesktopSteps(ctx context.Context, runner sandboxTaskRunner, 
 		}
 		run.answer.StepsDone = i + 1
 		if output = strings.TrimSpace(output); output != "" {
-			run.answer.StepOutputs = append(run.answer.StepOutputs, desktopStepOutput{Step: i + 1, Output: truncateUTF8(output, desktopStepOutputMax)})
+			run.answer.StepOutputs = append(run.answer.StepOutputs, desktopStepOutput{Step: i + 1, Output: run.answer.cut(output)})
 		}
 	}
 	left := time.Until(deadline)
@@ -130,23 +146,32 @@ func (s *Server) runDesktopSteps(ctx context.Context, runner sandboxTaskRunner, 
 // runDesktopStepSettled runs one step's command as act --wait, so the
 // screen settles before the next step, and answers why it failed, or "".
 // A desktop whose image predates --wait refuses it with a usage error
-// before running anything (gregale-desktop's exit 2; vmmd builds every
-// command from validated fields, so no other usage error comes back from
-// them); the command then runs alone, followed by desktopStepPause, and
-// the action's later steps skip the --wait.
+// before running anything (gregale-desktop's exit 2). A step's own usage
+// error (a point off the screen, a program not installed, a stale ref)
+// exits 2 as well, so an exit 2 counts as the old image only when a bare
+// act --wait, which runs nothing, exits 2 too
+// (desktopImagePredatesWait). On the old image the command then runs
+// alone, followed by desktopStepPause, and the action's later steps skip
+// the --wait.
 func runDesktopStepSettled(ctx context.Context, runner sandboxTaskRunner, wake fcvm.SandboxWakeRequest, inner []string, deadline time.Time,
 	maxOutput int64, run *desktopStepsRun, output *string) string {
+	got := func(res fcvm.SandboxTaskResult) {
+		*output = string(res.Output)
+		if res.Truncated {
+			run.answer.Truncated = true
+		}
+	}
 	if !run.oldImage {
 		wait := append([]string{sandboxDesktopCmd, "act", "--settle-ms", strconv.Itoa(api.SandboxDesktopSettleDefaultMS), "--wait", "--"}, inner...)
 		var code int
-		why := runDesktopStepCommand(ctx, runner, wake, wait, deadline, maxOutput, func(res fcvm.SandboxTaskResult) { code, *output = res.ExitCode, string(res.Output) })
-		if why == "" || code != 2 {
+		why := runDesktopStepCommand(ctx, runner, wake, wait, deadline, maxOutput, func(res fcvm.SandboxTaskResult) { code = res.ExitCode; got(res) })
+		if why == "" || code != 2 || !desktopImagePredatesWait(ctx, runner, wake, deadline) {
 			return why
 		}
 		run.oldImage = true
 	}
 	plain := append([]string{sandboxDesktopCmd}, inner...)
-	if why := runDesktopStepCommand(ctx, runner, wake, plain, deadline, maxOutput, func(res fcvm.SandboxTaskResult) { *output = string(res.Output) }); why != "" {
+	if why := runDesktopStepCommand(ctx, runner, wake, plain, deadline, maxOutput, got); why != "" {
 		return why
 	}
 	select {
@@ -155,6 +180,20 @@ func runDesktopStepSettled(ctx context.Context, runner sandboxTaskRunner, wake f
 	case <-ctx.Done():
 		return "the action was cancelled"
 	}
+}
+
+// desktopImagePredatesWait is whether the desktop's gregale-desktop is one
+// without act --wait: a bare act --settle-ms 0 --wait runs no command and
+// takes no screenshot, so an image with --wait exits 0 and one without it
+// refuses the flag with exit 2.
+func desktopImagePredatesWait(ctx context.Context, runner sandboxTaskRunner, wake fcvm.SandboxWakeRequest, deadline time.Time) bool {
+	left := time.Until(deadline)
+	if left <= 0 {
+		return false
+	}
+	argv := []string{sandboxDesktopCmd, "act", "--settle-ms", "0", "--wait"}
+	res, err := runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, argv, min(left, desktopStepsShotTimeout), 1024)
+	return err == nil && !res.TimedOut && res.ExitCode == 2
 }
 
 // runDesktopStepCommand runs one of a step's commands within the action's
@@ -189,7 +228,7 @@ func runDesktopStepCommand(ctx context.Context, runner sandboxTaskRunner, wake f
 // screenshot.
 func (s *Server) desktopStepFailed(ctx context.Context, runner sandboxTaskRunner, wake fcvm.SandboxWakeRequest, a *vmmdpb.RunSandboxAction,
 	run *desktopStepsRun, i int, why string, deadline time.Time) *vmmdpb.RunSandboxEvent {
-	run.answer.StepsDone, run.answer.FailedStep, run.answer.Error = i, i+1, why
+	run.answer.StepsDone, run.answer.FailedStep, run.answer.Error = i, i+1, run.answer.cut(why)
 	var shot int64
 	if path, ok := sandboxScreenshotPath(a.GetActionId()); ok && a.GetScreenshot() {
 		left := min(desktopStepsShotTimeout, max(time.Until(deadline), 0)+desktopStepsShotTimeout/2)
@@ -199,12 +238,31 @@ func (s *Server) desktopStepFailed(ctx context.Context, runner sandboxTaskRunner
 		}
 		s.removeScreenshot(ctx, wake, a.GetActionId())
 	}
-	return desktopStepsDone(a.GetActionId(), 1, run.answer, shot)
+	return desktopStepsDone(a.GetActionId(), 1, run.answer, shot, a.GetMaxOutputBytes())
 }
 
-// desktopStepsDone is a desktop_steps action's end with its answer.
-func desktopStepsDone(id string, code int32, answer desktopStepsAnswer, shot int64) *vmmdpb.RunSandboxEvent {
+// desktopStepsDone is a desktop_steps action's end with its answer, kept
+// within the action's max_output_bytes as one command's output is: the
+// last step outputs go first, then the last step's output, then the error
+// is cut.
+func desktopStepsDone(id string, code int32, answer desktopStepsAnswer, shot, maxOutput int64) *vmmdpb.RunSandboxEvent {
 	out, _ := json.Marshal(answer)
+	for maxOutput > 0 && int64(len(out)) > maxOutput {
+		answer.Truncated = true
+		switch n := len(answer.StepOutputs); {
+		case n > 0:
+			answer.StepOutputs = answer.StepOutputs[:n-1]
+		case answer.Output != "":
+			answer.Output = ""
+		case answer.Error != "":
+			answer.Error = truncateUTF8(answer.Error, len(answer.Error)/2)
+		}
+		if next, _ := json.Marshal(answer); len(next) < len(out) {
+			out = next
+		} else {
+			break
+		}
+	}
 	return &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_ActionDone{ActionDone: &vmmdpb.RunSandboxActionDone{
 		ActionId: id, ExitCode: code, Output: out, ScreenshotBytes: shot}}}
 }
@@ -223,8 +281,11 @@ func (s *Server) desktopStepsEnd(ctx context.Context, runner sandboxTaskRunner, 
 	case res.ExitCode != 0:
 		return s.desktopStepFailed(ctx, runner, wake, a, run, steps-1, fmt.Sprintf("it exited %d", res.ExitCode), time.Now())
 	}
-	run.answer.StepsDone, run.answer.Output = steps, truncateUTF8(output, desktopStepOutputMax)
-	return desktopStepsDone(a.GetActionId(), 0, run.answer, shot)
+	if res.Truncated {
+		run.answer.Truncated = true
+	}
+	run.answer.StepsDone, run.answer.Output = steps, run.answer.cut(output)
+	return desktopStepsDone(a.GetActionId(), 0, run.answer, shot, a.GetMaxOutputBytes())
 }
 
 // truncateUTF8 is s cut to at most n bytes on a rune boundary.
