@@ -89,4 +89,14 @@ func TestDesktopActionFrames(t *testing.T) {
 	if d = desktopActionFrame(agentstore.SandboxAction{Kind: "desktop_screenshot", Args: agentstore.SandboxActionArgs{SettleMS: &settle}}); d.GetSettleMs() != 300 {
 		t.Fatalf("screenshot frame with settle_ms = %+v", d)
 	}
+	// Amendment 23: each step goes as its kind's frame.
+	d = desktopActionFrame(agentstore.SandboxAction{Kind: api.SandboxDesktopActionSteps, Args: agentstore.SandboxActionArgs{SettleMS: &settle,
+		Steps: []agentstore.SandboxDesktopStep{{Kind: "desktop_click", X: &x, Y: &y, Button: "right", Triple: true, Double: true},
+			{Kind: "desktop_type", Text: "hi"}, {Kind: "desktop_scroll", Direction: "up", Amount: 2}}}})
+	steps := d.GetSteps()
+	if d.GetSettleMs() != 300 || len(steps) != 3 || steps[0].GetKind() != "desktop_click" || !steps[0].GetDesktop().GetHasPoint() ||
+		steps[0].GetDesktop().GetX() != int32(x) || steps[0].GetDesktop().GetButton() != "right" || !steps[0].GetDesktop().GetTriple() ||
+		steps[1].GetText() != "hi" || steps[2].GetDirection() != "up" || steps[2].GetDesktop().GetAmount() != 2 {
+		t.Fatalf("steps frame = %+v", d)
+	}
 }
