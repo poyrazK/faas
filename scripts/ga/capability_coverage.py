@@ -212,7 +212,7 @@ RULES = [
     (r"internal/hosting|hosting-|internal-frontend|^sites$|^hosting|frontend-hosting|site-", "Internal frontend hosting"),
     (r"internal-?mail|maild|mailctl|mail-feedback|mail-metrics|mail-report|productemail|product-email", "Internal mail service"),
     (r"product-control|productcontrol|product_control|/product/|^product$|product-customers", "Product control"),
-    (r"agent-run|agent-execution|agent-callback|agent-tool|sandbox|browser-recording|browserrecording|desktopscale|^agent|agents|^volbackup$", "Gregale Agents"),
+    (r"agent-run|agent-execution|agent-callback|agent-tool|sandbox|^workspacearchive$|browser-recording|browserrecording|desktopscale|^agent|agents|^volbackup$", "Gregale Agents"),
     (r"oci/registry|^/v2/?$|registry-storage|ociregistry", "Platform OCI registry"),
     (r"^/v1/admin|^admin|gregalectl|compute-nodes|operator|break-glass|abuse|^/admin|deployctl|nodes?-|fleet|cluster-signing", "Operator admin"),
     (r"data-repair|datarepair|repair", "Selective data repair"),
@@ -404,6 +404,9 @@ PRIORITY_RULES = [
     (r"^/v1/sales(?:/|$)|^/dashboard/sales$|^sales(?:-|$)", "Sales workspace and lead management"),
     (r"^docs-and-trust$", "Docs site and trust pages"),
     (r"^ai-(content-policy|request-replay)$", "AI gateway"),
+    # ADR-20261208115402: managed prompts and access tokens stay preview while
+    # the AI gateway is beta, so they have their own inventory row.
+    (r"ai-prompts|ai-access-tokens|^ai (prompts|tokens)", "Managed prompts and AI access tokens"),
     (r"^security-headers$", "Edge rules (incl"),
     (r"^signed-urls$", "Object storage"),
     # ADR-20261121230052: these object-storage sub-features stay preview while

@@ -190,7 +190,7 @@ func (m *MemStore) CheckBuildDependencies(_ context.Context, claim Build, now ti
 	if updated.Status == "waiting" {
 		build.Status = BuildQueued
 		build.StartedAt = time.Time{}
-		m.builds[build.ID] = build
+		m.putBuildLocked(build.ID, build)
 	}
 	return &updated, nil
 }

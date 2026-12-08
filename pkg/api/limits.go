@@ -12727,6 +12727,12 @@ var (
 	SandboxTaskTimeoutSec = [4]int{0, 60, 120, 120}
 	// SandboxTaskOutputMaxBytes caps the output a sandbox task returns.
 	SandboxTaskOutputMaxBytes = 256 << 10
+	// SandboxTaskStderrMaxBytes is how much of a session action's standard
+	// error vmmd keeps: a browser or desktop action that fails with nothing
+	// on standard output answers its first SandboxTaskStderrMaxBytes of
+	// standard error instead (gregale-desktop prints its usage errors
+	// there), so the agent reads why rather than only the exit code.
+	SandboxTaskStderrMaxBytes = 2048
 	// SandboxBrowseMaxChars bounds the page text gregale_browse returns;
 	// SandboxBrowseDefaultChars is its default.
 	SandboxBrowseMaxChars     = 100_000
@@ -12915,6 +12921,22 @@ var (
 	// act tool's time less a reserve for the answer; a call that runs out
 	// answers the step it was in (pkg/mcpmanagement desktopStepsContext).
 	SandboxDesktopActionStepsMax = 10
+	// A gregale_desktop steps action (amendment 23, slice 2) runs its steps
+	// as one action of at most SandboxDesktopStepsTimeoutSec rather than
+	// SandboxBrowserActionTimeoutSec: ten steps, a launch's wait for its
+	// window and a settle wait each. Its steps type at most
+	// SandboxDesktopActionTypeMaxChars together, as one type action does.
+	SandboxDesktopStepsTimeoutSec = 90
+	// On a desktop whose image predates act --wait, a step but the last runs
+	// alone and is followed by a pause of SandboxDesktopStepPauseMS in place
+	// of the settle wait (the MCP act tool's and gregale_desktop's steps).
+	// A steps action's answer keeps each step's output and its error to
+	// SandboxDesktopStepOutputMaxBytes, and marks a cut one truncated; the
+	// screenshot after a failed step takes at most
+	// SandboxDesktopStepsShotTimeoutSec.
+	SandboxDesktopStepPauseMS         = 300
+	SandboxDesktopStepOutputMaxBytes  = 2048
+	SandboxDesktopStepsShotTimeoutSec = 10
 	// A desktop's accessibility tree (amendment 9) lists at most
 	// SandboxDesktopTreeMaxElements elements; gregale-desktop tree cuts the
 	// rest and says so. A tree's refs number its elements from 1, so an
@@ -13109,6 +13131,21 @@ var (
 	// AgentCheckoutExtractedMaxBytes caps the files guest-init unpacks from
 	// it. They live in drive1's free space until runs get a scratch drive.
 	AgentCheckoutExtractedMaxBytes = [4]int64{0, 400 << 20, 1 << 30, 1 << 30}
+)
+
+const (
+	// SandboxJobPatch limits bound two source archives, retained text, and
+	// the result returned to CLI and MCP clients.
+	SandboxJobPatchArchiveMaxBytes     = 64 << 20
+	SandboxJobPatchMaxEntries          = 20_000
+	SandboxJobPatchMaxPathBytes        = 4096
+	SandboxJobPatchMaxFileBytes        = 256 << 10
+	SandboxJobPatchMaxBytes            = 512 << 10
+	SandboxJobPatchMaxFiles            = 200
+	SandboxJobPatchMaxSummaryBytes     = 128 << 10
+	SandboxJobPatchPreviewMaxBytes     = 8 << 10
+	SandboxJobPatchPreviewMaxFiles     = 50
+	SandboxJobPatchPreviewSummaryBytes = 16 << 10
 )
 
 const (
@@ -21686,6 +21723,18 @@ const (
 	// DockerfileInlineMaxBytes caps a Compose build.dockerfile_inline
 	// (ADR-20261207190000); the text travels in the deployment's build options.
 	DockerfileInlineMaxBytes = 64 << 10
+	// DockerfileBuildCacheFromMax caps the registry cache images one build
+	// imports (build.cache_from, ADR-20261208130000); DockerfileBuildRefMaxBytes
+	// caps one reference.
+	DockerfileBuildCacheFromMax = 8
+	DockerfileBuildRefMaxBytes  = 512
+	// DockerfileBuildShmSizeMaxMB caps build.shm_size: /dev/shm is RAM inside
+	// the build VM (BuildVMRAMMB), so it stays at half of it.
+	DockerfileBuildShmSizeMaxMB = BuildVMRAMMB / 2
+	// DockerfileBuildLabelsMax caps build.labels; a key is at most
+	// DockerfileBuildLabelKeyMaxBytes and a value DockerfileBuildArgValueMaxBytes.
+	DockerfileBuildLabelsMax        = 64
+	DockerfileBuildLabelKeyMaxBytes = 256
 )
 
 // SecretFilesMax caps the Compose secrets one service writes to

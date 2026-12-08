@@ -1416,7 +1416,7 @@ HTTP 409 Conflict · Idempotency key conflict
 
 ### `idempotency_key_reused`
 
-HTTP 422 Unprocessable Entity · Idempotency key reused; Idempotency-Key reused
+HTTP 422 Unprocessable Entity · Idempotency-Key reused; Idempotency key reused
 
 See [Errors](errors.md).
 
@@ -1515,6 +1515,10 @@ HTTP 500 Internal Server Error or 503 Service Unavailable · Many operations sen
 HTTP 422 Unprocessable Entity · Invalid activity period
 
 See [Managed PostgreSQL](postgres.md#why-is-my-database-awake).
+
+### `invalid_argument`
+
+Invalid report path
 
 ### `invalid_autoscale_target_cpu_pct`
 
@@ -2256,6 +2260,164 @@ The account is suspended
 
 Outbound admission is temporarily unavailable
 
+### `outbound_ai_account_rate_limited`
+
+The account's AI calls per second are at the plan limit
+
+### `outbound_ai_batch_too_large`
+
+HTTP 413 Request Entity Too Large · The batch is larger than the gateway can size against the integration's caps
+
+### `outbound_ai_batch_unavailable`
+
+AI batches are unavailable; The batch could not be reserved
+
+### `outbound_ai_batch_unreadable`
+
+HTTP 400 Bad Request · The gateway could not read the batch's requests to size them against the integration's caps
+
+### `outbound_ai_call_not_found`
+
+No logged call of this app on this integration has that ID; feedback needs the integration's request log
+
+### `outbound_ai_content_blocked`
+
+HTTP 400 Bad Request
+
+### `outbound_ai_content_flagged`
+
+The response's `title` and `detail` describe the failure.
+
+### `outbound_ai_content_unreadable`
+
+HTTP 400 Bad Request · The gateway could not read the AI request body to apply the content policy
+
+### `outbound_ai_endpoint_unmetered`
+
+HTTP 403 Forbidden · The gateway cannot meter this AI call against the integration's caps; set allow_unmetered in the AI policy to let such calls through
+
+### `outbound_ai_evaluation_limit`
+
+HTTP 429 Too Many Requests · AI evaluation limit reached
+
+See [CLI guide](cli-setup.md).
+
+### `outbound_ai_feedback_invalid`
+
+Feedback is {"call_id": "&lt;X-Gregale-AI-Call>", "rating": "good"|"bad", "label": optional}; a label is up to 32 lowercase letters, digits, _ . or - starting with a letter
+
+### `outbound_ai_feedback_not_authorized`
+
+Only an app can rate its AI calls
+
+### `outbound_ai_feedback_unavailable`
+
+AI feedback is unavailable
+
+### `outbound_ai_gateway_disabled`
+
+The AI gateway is not enabled on this platform
+
+### `outbound_ai_gateway_unavailable`
+
+HTTP 403 Forbidden · AI gateway unavailable; AI access tokens unavailable; The AI gateway is not enabled for this account
+
+### `outbound_ai_max_tokens_exceeded`
+
+HTTP 400 Bad Request · The answers asked for exceed this app's output-token ceiling; The requested output tokens, times the answers asked for, exceed this app's ceiling
+
+### `outbound_ai_max_tokens_unenforceable`
+
+HTTP 400 Bad Request · The gateway cannot apply this app's output-token ceiling to the request
+
+### `outbound_ai_model_not_allowed`
+
+HTTP 403 Forbidden · The model is not allowed for this app
+
+### `outbound_ai_model_unpriced`
+
+HTTP 403 Forbidden · The model has no price, so the integration's cost caps cannot count it; add it to the integration's price list or allow unmetered calls
+
+### `outbound_ai_moderation_unavailable`
+
+The request could not be checked against the moderation policy
+
+### `outbound_ai_realtime_policy_unenforceable`
+
+HTTP 403 Forbidden · The integration's content policy cannot check realtime sessions; turn its request, moderation and response checks off to use them
+
+### `outbound_ai_realtime_unavailable`
+
+The gateway cannot carry a realtime session on this connection
+
+### `outbound_ai_realtime_unreadable`
+
+The provider's realtime session cannot be metered
+
+### `outbound_ai_replay_limit`
+
+HTTP 429 Too Many Requests · AI replay limit reached
+
+See [CLI guide](cli-setup.md).
+
+### `outbound_ai_replay_unavailable`
+
+The response's `title` and `detail` describe the failure.
+
+### `outbound_ai_request_too_large`
+
+HTTP 413 Request Entity Too Large · AI request body exceeds the size the gateway can check against the content policy; AI request body exceeds the size the gateway can check or sign
+
+### `outbound_ai_reservation_exceeds_budget`
+
+The call's reservation does not fit the budget left: set a smaller max_tokens (or the format's output limit), since a call that names none reserves its model's longest response
+
+See [AI gateway](ai-gateway.md).
+
+### `outbound_ai_response_blocked`
+
+The response's `title` and `detail` describe the failure.
+
+### `outbound_ai_response_flagged`
+
+The response's `title` and `detail` describe the failure.
+
+### `outbound_ai_response_unchecked`
+
+The gateway could not check the AI response against the content policy
+
+### `outbound_ai_route_limit`
+
+The response's `title` and `detail` describe the failure.
+
+### `outbound_ai_route_realtime_unsupported`
+
+HTTP 400 Bad Request · Routes cannot carry realtime sessions; call an integration directly
+
+### `outbound_ai_routes_unavailable`
+
+The response's `title` and `detail` describe the failure.
+
+### `outbound_ai_tags_invalid`
+
+X-Gregale-AI-Tags must be one header of at most 5 key=value tags with distinct keys: keys of 1 to 32 lowercase letters, digits, _ . or - starting with a letter, values of 1 to 64 letters, digits or . _ : @ + / -
+
+### `outbound_ai_trace_invalid`
+
+X-Gregale-AI-Trace must be one ID of 1 to 64 letters, digits or . _ : @ + = / | -
+
+### `outbound_ai_translation_unsupported`
+
+HTTP 400 Bad Request · OpenAI-format routes accept buffered chat completions, Responses and embeddings requests only; The request cannot be translated for this route's targets
+
+### `outbound_ai_unavailable`
+
+The response's `title` and `detail` describe the failure.
+
+### `outbound_ai_user_invalid`
+
+X-Gregale-AI-User and X-Gregale-AI-Session must each be one ID of 1 to 64 letters, digits or . _ : @ + = / | -
+
 ### `outbound_app_not_attached`
 
 The app is not attached to this outbound integration
@@ -2269,6 +2431,8 @@ The response's `title` and `detail` describe the failure.
 ### `outbound_budget_exhausted`
 
 Outbound integration budget is exhausted
+
+See [AI gateway](ai-gateway.md).
 
 ### `outbound_budget_unavailable`
 
@@ -3684,11 +3848,7 @@ See [Edge rules](edge-rules.md), [Errors](errors.md), [Host an MCP server](mcp-h
 
 ### `request_too_large`
 
-HTTP 413 Request Entity Too Large · Event too large; MCP instance probe failed; Request body too large
-
-For larger uploads, use a bucket signed URL (gregale storage ... signed-url).
-
-See [Event-driven workloads](event-driven.md), [Plans and pricing](plans.md), [Storage](storage.md), [Edge rules](edge-rules.md).
+HTTP 413 Request Entity Too Large · Many operations send this code; the response's `title` and `detail` name the failure.
 
 ### `request_upload_timeout`
 
