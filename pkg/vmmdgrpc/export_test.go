@@ -5,6 +5,7 @@ import (
 	"time"
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/fcvm"
 )
 
@@ -24,6 +25,27 @@ var DesktopPointerMove = desktopPointerMove
 func RunDesktopPointerMove(ctx context.Context, run func(argv []string, timeout time.Duration) (fcvm.SandboxTaskResult, error),
 	a *vmmdpb.RunSandboxAction, timeout time.Duration) (time.Duration, *vmmdpb.RunSandboxEvent) {
 	return runDesktopPointerMove(ctx, runnerFunc(run), fcvm.SandboxWakeRequest{}, a, timeout, 4096)
+}
+
+// RunDesktopSteps runs a desktop_steps action as sandboxActionEnd does,
+// without storing screenshots: its steps but the last, then its own
+// command, and answers its end.
+func RunDesktopSteps(ctx context.Context, run func(argv []string, timeout time.Duration) (fcvm.SandboxTaskResult, error),
+	a *vmmdpb.RunSandboxAction) *vmmdpb.RunSandboxEvent {
+	s, r, wake := &Server{}, runnerFunc(run), fcvm.SandboxWakeRequest{}
+	argv, timeout, _, problem := sandboxDesktopActionCommand(a, api.PlanPro)
+	if problem != "" {
+		return actionDone(a.GetActionId(), problem)
+	}
+	left, steps, done := s.runDesktopSteps(ctx, r, wake, a, timeout, 4096)
+	if done != nil {
+		return done
+	}
+	res, err := r.RunSandboxTask(ctx, "", "", argv, left, 4096)
+	if err != nil {
+		return actionDone(a.GetActionId(), err.Error())
+	}
+	return s.desktopStepsEnd(ctx, r, wake, a, steps, res, 0)
 }
 
 type runnerFunc func(argv []string, timeout time.Duration) (fcvm.SandboxTaskResult, error)

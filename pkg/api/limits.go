@@ -12881,6 +12881,12 @@ var (
 	// act tool's time less a reserve for the answer; a call that runs out
 	// answers the step it was in (pkg/mcpmanagement desktopStepsContext).
 	SandboxDesktopActionStepsMax = 10
+	// A gregale_desktop steps action (amendment 23, slice 2) runs its steps
+	// as one action of at most SandboxDesktopStepsTimeoutSec rather than
+	// SandboxBrowserActionTimeoutSec: ten steps, a launch's wait for its
+	// window and a settle wait each. Its steps type at most
+	// SandboxDesktopActionTypeMaxChars together, as one type action does.
+	SandboxDesktopStepsTimeoutSec = 90
 	// A desktop's accessibility tree (amendment 9) lists at most
 	// SandboxDesktopTreeMaxElements elements; gregale-desktop tree cuts the
 	// rest and says so. A tree's refs number its elements from 1, so an

@@ -183,10 +183,10 @@ A fork or pause capture of a running desktop with Chromium open takes 6.6–7.4 
 
 - A warm desktop restore that does not copy the drive: boot the platform drive read-only with the session's writes in an overlay on a per-session layer, so a capture couples only that small layer. That changes the image session's drive layout and needs its own decision. Until warm restores beat the cold boot on the reference node, `FAAS_SCHEDD_SANDBOX_SNAPSHOTS` stays off where desktops run; on the test host's `/srv/fc` they tie it (4.5 s against 4.1 s).
 
-- Audio, clipboard sync with the viewer, file drag and drop into the view.
+- Audio.
 - Several displays per session, GPU rendering.
-- A `gregale_desktop` tool for stateless agents.
-- Recording a session to video.
+
+(Clipboard sync and file drop came in amendment 8, `gregale_desktop` in amendment 4, and session recording in amendment 7.)
 
 ## Amendment 1 (2026-11-29): landing on main beside the shared Ubuntu base
 
@@ -514,4 +514,13 @@ In the hard-task eval (amendment 22) agents made 14.4 desktop calls a task. 42% 
 5. **Older images.** An image before this amendment refuses `--wait` before running anything; the tool then runs the step alone and pauses 300 ms (`desktopStepPause`).
 6. **Eval.** Variant `one-step` serves the act tool without steps, to compare with `tree`; `tool_use` counts each step as an action and `step_calls` the calls that carried steps.
 
-The hosted `gregale_desktop` takes steps in a second slice: `sandbox_actions` keeps one row per tool call (`UNIQUE (endpoint_id, thread_id, tool_call_id)`), so steps there are one action of a new kind, `desktop_steps`, whose steps vmmd runs in order and stops at the first failure — a kind CHECK migration and a steps field in the schedd and vmmd protos.
+The eval (2026-12-08, the hard tasks twice each) took 125 calls with steps against 203 without, 7.9 turns a task against 12.3, every run passing both ways.
+
+**Slice 2: the hosted `gregale_desktop`.** `sandbox_actions` keeps one row per tool call (`UNIQUE (endpoint_id, thread_id, tool_call_id)`), so a steps call is one action of a new kind:
+
+7. **`desktop_steps`.** `gregale_desktop` takes `action: "steps"` with `steps`, each one of the actions that change the screen (the clicks, move, drag, mouse_down/up, scroll, type, key, launch, open_target, element) and its fields; screenshot, settle_ms and scale are the call's, and every step's points are scaled as the call's are. The row is kind `desktop_steps` (kind CHECK v8) with the steps in its `args`; apid checks them as each kind's action is checked, and their typed text together within `SandboxDesktopActionTypeMaxChars`.
+8. **vmmd runs the steps.** The steps travel to vmmd as `RunSandboxDesktopAction.steps` (schedd's `SandboxRunDesktopAction.steps`), each a kind, its text and direction and its fields. vmmd runs each step but the last as `act --wait`, a mouse press at a point after its move, and the last as the action's own command with its screenshot. An image without `--wait` refuses it with a usage error before running anything; vmmd discards the guest's standard error, so it reads that from exit code 2 alone — it builds every command from checked fields, so no other usage error comes back — and runs the step alone with a 300 ms pause, and the later steps without it.
+9. **Its own time.** The steps run as one action of at most `SandboxDesktopStepsTimeoutSec` (90 s), not the plan's 30 s action time: ten steps with a launch's wait for its window and a settle each. A step cut off by it is the failed step.
+10. **The answer.** vmmd answers JSON: `steps_done`, and on a failure `failed_step`, `error` and exit code 1, with a screenshot taken then; step outputs and the last step's output. The tool result carries `steps_done`, `failed_step`, `error` ("step N failed: ...") and `step_outputs` beside the screenshot URL. An answer that is not that JSON (a vmmd before this slice refuses the kind) stays the error it is.
+
+Units release in the usual order, so a control plane with this slice can run beside a vmmd without it for a while: there a steps call fails with vmmd's refusal of the kind, and the agent falls back to one action per call.
