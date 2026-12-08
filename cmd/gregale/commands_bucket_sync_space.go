@@ -216,12 +216,14 @@ func (check *bucketSyncSpaceCheck) checkSharedPool(ctx context.Context, groups [
 	}
 	sharedRequired := required
 	var sharedReclaimable uint64
+	var sharedFloor uint64
 	var reserveUnknown bool
 	for i, sample := range samples {
 		reclaim := reclaimed[sample.device]
 		if sample.reserveUnknown {
 			reserveUnknown = true
 			sharedRequired -= min(groups[i].RequiredBytes, reclaim)
+			sharedFloor = check.floor
 			continue
 		}
 		private := sample.reserve - min(sample.reserve, sample.used)
@@ -235,11 +237,14 @@ func (check *bucketSyncSpaceCheck) checkSharedPool(ctx context.Context, groups [
 			shared = reclaim
 		}
 		private += min(reclaim-shared, sample.reserve-private)
-		sharedRequired -= min(groups[i].RequiredBytes, private)
+		fromReserve := min(groups[i].RequiredBytes, private)
+		sharedRequired -= fromReserve
+		// Private bytes left after the download can satisfy this volume's floor.
+		sharedFloor = max(sharedFloor, check.floor-min(check.floor, private-fromReserve))
 		sharedReclaimable += min(shared, math.MaxUint64-sharedReclaimable)
 	}
 	capacity := available + min(sharedReclaimable, math.MaxUint64-available)
-	if capacity < check.floor || sharedRequired > capacity-check.floor {
+	if capacity < sharedFloor || sharedRequired > capacity-sharedFloor {
 		if poolErr != nil {
 			return "space_unverified", fmt.Sprintf("could not measure the shared capacity pool at %q: %s",
 				groups[0].Directory, redactErrorText(poolErr.Error()))
@@ -252,8 +257,8 @@ func (check *bucketSyncSpaceCheck) checkSharedPool(ctx context.Context, groups [
 		if sharedReclaimable != 0 {
 			detail += fmt.Sprintf(" and an estimated %d reclaimable bytes", sharedReclaimable)
 		}
-		if check.floor != 0 {
-			detail += fmt.Sprintf(" with a %d-byte free-space floor", check.floor)
+		if sharedFloor != 0 {
+			detail += fmt.Sprintf(" with a %d-byte shared free-space floor", sharedFloor)
 		}
 		return "insufficient_space", detail
 	}

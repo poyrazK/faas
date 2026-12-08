@@ -160,6 +160,7 @@ func TestBucketSyncPreflightChecksSharedCapacityAndVolumeLimits(t *testing.T) {
 		firstRequired  int64
 		secondRequired int64
 		poolError      bool
+		poolReserved   bool
 		want           [2]string
 	}{
 		{name: "overcommitted pool", firstFree: 100 * gib, secondFree: 100 * gib, firstRequired: 60 * gib, secondRequired: 60 * gib, want: [2]string{"insufficient_space", "insufficient_space"}},
@@ -168,6 +169,7 @@ func TestBucketSyncPreflightChecksSharedCapacityAndVolumeLimits(t *testing.T) {
 		{name: "both volumes quota-limited", firstFree: 40 * gib, secondFree: 40 * gib, firstRequired: 20 * gib, secondRequired: 20 * gib, want: [2]string{"ready", "ready"}},
 		{name: "destination can use its own reserve", firstFree: 170 * gib, secondFree: 100 * gib, firstReserve: 90 * gib, firstUsed: 20 * gib, firstRequired: 80 * gib, secondRequired: 55 * gib, want: [2]string{"ready", "ready"}},
 		{name: "both destinations can use their own reserve", firstFree: 170 * gib, secondFree: 160 * gib, firstReserve: 90 * gib, firstUsed: 20 * gib, secondReserve: 65 * gib, secondUsed: 5 * gib, firstRequired: 110 * gib, secondRequired: 100 * gib, want: [2]string{"ready", "ready"}},
+		{name: "both reserves can also cover the free-space floor", firstFree: 100 * gib, secondFree: 100 * gib, firstReserve: 100 * gib, secondReserve: 100 * gib, firstRequired: 70 * gib, secondRequired: 80 * gib, poolReserved: true, want: [2]string{"ready", "ready"}},
 		{name: "used reserves do not increase available capacity", firstFree: 105 * gib, secondFree: 100 * gib, firstReserve: 90 * gib, firstUsed: 85 * gib, secondReserve: 60 * gib, secondUsed: 60 * gib, firstRequired: 60 * gib, secondRequired: 60 * gib, want: [2]string{"insufficient_space", "insufficient_space"}},
 		{name: "unknown reserves cannot prove capacity", firstFree: 170 * gib, secondFree: 100 * gib, reserveUnknown: true, firstRequired: 80 * gib, secondRequired: 55 * gib, want: [2]string{"space_unverified", "space_unverified"}},
 		{name: "quota samples cannot verify pool", firstFree: 40 * gib, secondFree: 40 * gib, firstRequired: 20 * gib, secondRequired: 20 * gib, poolError: true, want: [2]string{"space_unverified", "space_unverified"}},
@@ -200,6 +202,9 @@ func TestBucketSyncPreflightChecksSharedCapacityAndVolumeLimits(t *testing.T) {
 					}
 					if tc.poolError {
 						return 0, errors.New("container capacity unavailable")
+					}
+					if tc.poolReserved {
+						return 0, nil
 					}
 					return 100 * gib, nil
 				},

@@ -392,6 +392,7 @@ downloads, it checks the pinned layout and part checksums and counts the
 parts that still need to be fetched. It uses the full planned size when the
 layout is unavailable. For incomplete single-stream downloads, it estimates
 the allocated space apply can reclaim by discarding an obsolete stage.
+Preflight also estimates the space reclaimable from an interrupted replacement.
 Preflight reads layout metadata and staged files without transferring object
 data or updating checkpoints.
 
@@ -407,9 +408,9 @@ When obsolete stages can free space, it reports `reclaimable_bytes`. It also rep
 `min_free_bytes` when a floor is set. Preflight checks each filesystem's
 available space and the combined demand on any APFS container they share.
 On macOS, preflight reads shared capacity through `diskutil` and counts unused
-APFS reserves toward downloads to the volumes that own them. If a measurement
-is unavailable, preflight reports `space_unverified` unless the remaining
-measurements establish sufficient space.
+APFS reserves toward downloads and the free-space floor on the volumes that own
+them. If a measurement is unavailable, preflight reports `space_unverified`
+unless the remaining measurements establish sufficient space.
 
 Space measurements are available on Linux and macOS. Filesystems with too
 little space report `insufficient_space`. Where space cannot be measured,
