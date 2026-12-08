@@ -361,20 +361,24 @@ func TestBucketSyncPreflightCreditsStartupCleanupOnBlockedVolume(t *testing.T) {
 	}
 	const mib = 1 << 20
 	for _, tc := range []struct {
-		name        string
-		replacement bool
-		conflict    bool
-		reserve     uint64
-		free        uint64
-		quota       uint64
-		oneSibling  bool
-		workerFits  bool
-		sameVolume  bool
-		wantSibling string
-		wantBlocked string
+		name               string
+		replacement        bool
+		replacementProblem string
+		conflict           bool
+		reserve            uint64
+		free               uint64
+		quota              uint64
+		oneSibling         bool
+		workerFits         bool
+		sameVolume         bool
+		wantSibling        string
+		wantBlocked        string
 	}{
 		{name: "shared replacement bytes", replacement: true, wantSibling: "ready", wantBlocked: "insufficient_space"},
 		{name: "private replacement bytes", replacement: true, reserve: 4 * mib, wantSibling: "insufficient_space", wantBlocked: "insufficient_space"},
+		{name: "hard-linked replacement blocks resume", replacement: true, replacementProblem: "hard link", free: 16 * mib, oneSibling: true, sameVolume: true, wantSibling: "ready", wantBlocked: "local_conflict"},
+		{name: "non-private replacement blocks resume", replacement: true, replacementProblem: "permissions", free: 16 * mib, oneSibling: true, sameVolume: true, wantSibling: "ready", wantBlocked: "local_conflict"},
+		{name: "missing replacement needs no cleanup", replacement: true, replacementProblem: "missing", free: 16 * mib, oneSibling: true, sameVolume: true, wantSibling: "ready", wantBlocked: "ready"},
 		{name: "siblings depend on cleanup by a quota-blocked worker", wantSibling: "space_unverified", wantBlocked: "insufficient_space"},
 		{name: "worker cleanup could admit a previously blocked sibling", free: 5 * mib, oneSibling: true, wantSibling: "space_unverified", wantBlocked: "insufficient_space"},
 		{name: "quota-blocked worker only frees private reserve", reserve: 4 * mib, free: 5 * mib, oneSibling: true, wantSibling: "insufficient_space", wantBlocked: "insufficient_space"},
@@ -445,6 +449,20 @@ func TestBucketSyncPreflightCreditsStartupCleanupOnBlockedVolume(t *testing.T) {
 			if reclaimable.bytes < 3*mib {
 				t.Fatalf("expected allocated stage bytes, got %+v", reclaimable)
 			}
+			switch tc.replacementProblem {
+			case "hard link":
+				if err := root.Link(stage, "linked-replacement"); err != nil {
+					t.Fatal(err)
+				}
+			case "permissions":
+				if err := os.Chmod(filepath.Join(root.Name(), stage), 0644); err != nil {
+					t.Fatal(err)
+				}
+			case "missing":
+				if err := root.Remove(stage); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if err := writeBucketSyncCheckpoint(bucketSyncEntryCheckpointPath(checkpoints, len(parents)-1), saved); err != nil {
 				t.Fatal(err)
 			}
@@ -483,6 +501,83 @@ func TestBucketSyncPreflightCreditsStartupCleanupOnBlockedVolume(t *testing.T) {
 				if sibling.Status != tc.wantSibling {
 					t.Fatalf("unexpected sibling status: %+v", sibling)
 				}
+			}
+		})
+	}
+}
+
+func TestBucketSyncPreflightCreditsRejectedMultipartStage(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("filesystem allocation measurements require Linux or macOS")
+	}
+	const mib = 1 << 20
+	for _, tc := range []struct {
+		name, code             string
+		status                 int
+		wantStage, wantSibling string
+	}{
+		{name: "stale revision", status: http.StatusPreconditionFailed, code: "object_storage_precondition_failed", wantStage: "changed", wantSibling: "space_unverified"},
+		{name: "temporary planner failure", status: http.StatusServiceUnavailable, code: "object_storage_unavailable", wantStage: "insufficient_space", wantSibling: "insufficient_space"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const stagedPath, siblingPath = "staged/file", "sibling/file"
+			remote := bucketSyncRemoteObject{ETag: `"planned"`, SizeBytes: 6 * mib}
+			plan := bucketSyncPlan{App: "demo", Bucket: uuid.NewString(), Directory: t.TempDir(), Direction: "pull", Entries: []bucketSyncEntry{
+				{Key: stagedPath, Path: stagedPath, Action: "would_download", Remote: &remote},
+				{Key: siblingPath, Path: siblingPath, Action: "would_download", Remote: &remote},
+			}}
+			for _, parent := range []string{"staged", "sibling"} {
+				if err := os.Mkdir(filepath.Join(plan.Directory, parent), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost || filepath.Base(r.URL.Path) != "download-plan" {
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					http.NotFound(w, r)
+					return
+				}
+				api.WriteProblem(w, api.NewProblem(tc.status, tc.code, "", ""))
+			}))
+			defer server.Close()
+			parent, err := os.OpenRoot(filepath.Join(plan.Directory, "staged"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer parent.Close()
+			saved := bucketSyncEntryCheckpoint{
+				Result:    bucketSyncApplyResult{Key: stagedPath, Path: stagedPath, Action: "would_download", Status: "pending", Resumable: true},
+				PullStage: bucketSyncPullStagePrefix + uuid.NewString(),
+				PullParts: &bucketSyncPullParts{LayoutSHA256: fmt.Sprintf("%064d", 1), Completed: []byte{0, 0}},
+			}
+			if err := parent.WriteFile(saved.PullStage, bytes.Repeat([]byte("s"), 3*mib), 0600); err != nil {
+				t.Fatal(err)
+			}
+			stage := estimateBucketSyncReclaimableStage(parent, saved.PullStage)
+			if stage.bytes < 3*mib {
+				t.Fatalf("expected allocated stage bytes, got %+v", stage)
+			}
+			checkpoints := t.TempDir()
+			if err := writeBucketSyncCheckpoint(bucketSyncEntryCheckpointPath(checkpoints, 0), saved); err != nil {
+				t.Fatal(err)
+			}
+			report, err := preflightBucketSync(t.Context(), api.NewClient(server.URL, "fixture"), plan, bucketSyncPreflightOptions{
+				checkpointDir: checkpoints, minFreeBytes: mib,
+				spaceProbe: func(parent *os.Root) (bucketSyncFilesystemSample, error) {
+					device := stage.identity[0]
+					if filepath.Base(parent.Name()) == "sibling" {
+						device++
+					}
+					return bucketSyncFilesystemSample{device: device, pool: 3, available: 5 * mib}, nil
+				},
+				poolProbe: func(context.Context, uint64) (uint64, error) { return 5 * mib, nil },
+			})
+			if err != nil || report.Ready || len(report.Entries) != 2 ||
+				report.Entries[0].Status != tc.wantStage || report.Entries[1].Status != tc.wantSibling {
+				t.Fatalf("unexpected preflight report: %+v (%v)", report, err)
+			}
+			if info, err := parent.Lstat(saved.PullStage); err != nil || !sameBucketSyncStage(stage.info, info) {
+				t.Fatalf("preflight changed the stage (%v)", err)
 			}
 		})
 	}

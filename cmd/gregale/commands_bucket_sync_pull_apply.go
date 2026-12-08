@@ -654,20 +654,28 @@ func reclaimBucketSyncPullReplacements(ctx context.Context, root *os.Root, check
 	}
 }
 
+func inspectBucketSyncPullReplacement(parent *os.Root, name string) (os.FileInfo, error) {
+	info, err := inspectBucketSyncPullStage(parent, name)
+	if err != nil {
+		return nil, err
+	}
+	stat, owned := info.Sys().(*syscall.Stat_t)
+	if checkBucketDownloadLinkCount(info) != nil || !owned || stat.Uid != uint32(os.Geteuid()) {
+		return nil, errBucketSyncPullDestination
+	}
+	return info, nil
+}
+
 func removeBucketSyncPullReplacement(parent *os.Root, name string) error {
 	if name == "" {
 		return nil
 	}
-	info, err := inspectBucketSyncPullStage(parent, name)
+	_, err := inspectBucketSyncPullReplacement(parent, name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
-	}
-	stat, owned := info.Sys().(*syscall.Stat_t)
-	if checkBucketDownloadLinkCount(info) != nil || !owned || stat.Uid != uint32(os.Geteuid()) {
-		return errBucketSyncPullDestination
 	}
 	if err := parent.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err

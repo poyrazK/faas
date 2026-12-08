@@ -416,11 +416,14 @@ object over its volume's quota does not consume capacity in the estimate.
 When download order determines which quota-limited files fit and can change the
 shared result, preflight reports `space_unverified`. Interrupted replacements
 reclaimed at startup can contribute shared space even when their volume is over
-quota or their destination is occupied. Preflight also reports
+quota or their destination is occupied. Online resume preflight reports a
+local conflict for a replacement that fails apply's file validation.
+Preflight also reports
 `space_unverified` when cleanup on a sibling volume might make a currently
 blocked download fit, or when capacity depends on when workers discard their
-obsolete stages. A worker can discard an unverified stage even when its own
-volume quota blocks the download or the destination is occupied.
+obsolete stages. A worker can discard an unverified stage when its own volume
+quota blocks the download, the destination is occupied, or the multipart
+planner rejects the saved revision or layout.
 On macOS, preflight reads shared capacity through `diskutil` and counts unused
 APFS reserves toward downloads and the free-space floor on the volumes that own
 them. If a measurement is unavailable, preflight reports `space_unverified`

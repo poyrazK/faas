@@ -172,14 +172,10 @@ func preflightBucketSync(ctx context.Context, client bucketSyncPreflightClient, 
 		if options.checkpointDir != "" {
 			saved = checkBucketSyncResumeEntry(ctx, root, bucketSyncEntryCheckpointPath(options.checkpointDir, i), entry, &row)
 		}
-		if checkSpace && root != nil && saved.PullReplacement != "" {
+		if !options.publishOnly && root != nil && saved.PullReplacement != "" {
 			// Resume cleans these stages before scheduling, including for
 			// downloads that preflight rules out because of a local conflict.
-			if parent, err := openBucketSyncPullDirectory(root, path.Dir(entry.Path), false); err == nil {
-				reclaim := estimateBucketSyncReclaimableStage(parent, saved.PullReplacement)
-				space.addCleanup(parent, reclaim, true)
-				_ = parent.Close()
-			}
+			checkBucketSyncResumeReplacement(root, path.Dir(entry.Path), saved.PullReplacement, &space, &row)
 		}
 		if row.Status == "" && (checkDestination || saved.PullSHA256 != "") {
 			parent, parentExists, occupied := checkBucketSyncDestination(ctx, root, entry, saved, &row)
@@ -205,6 +201,10 @@ func preflightBucketSync(ctx context.Context, client bucketSyncPreflightClient, 
 						required:          uint64(row.Expected.SizeBytes - stage.verifiedBytes),
 						mayPublishInPlace: stage.mayPublishInPlace,
 					}, stage.reclaim)
+				} else if stage.reclaim.bytes != 0 {
+					// An apply worker discards a stage rejected by the
+					// planner even though the object cannot be restored.
+					space.addCleanup(probeRoot, stage.reclaim, false)
 				}
 			}
 			if parent != nil {
@@ -285,6 +285,26 @@ func checkBucketSyncResumeEntry(ctx context.Context, root *os.Root, checkpoint s
 		}
 	}
 	return saved
+}
+
+func checkBucketSyncResumeReplacement(root *os.Root, relativeParent, name string, space *bucketSyncSpaceCheck, row *bucketSyncPreflightEntry) {
+	parent, err := openBucketSyncPullDirectory(root, relativeParent, false)
+	if err == nil {
+		defer parent.Close()
+		var info os.FileInfo
+		info, err = inspectBucketSyncPullReplacement(parent, name)
+		if err == nil && space.probe != nil {
+			space.addCleanup(parent, estimateUnchangedBucketSyncStage(parent, name, info), true)
+		}
+	}
+	switch {
+	case err == nil || errors.Is(err, fs.ErrNotExist):
+		return
+	case errors.Is(err, errBucketSyncPullDestination):
+		row.Status, row.Detail = "local_conflict", "interrupted restore replacement cannot be safely removed"
+	default:
+		row.Status, row.Detail = "local_unreadable", redactErrorText(err.Error())
+	}
 }
 
 // Return the closest existing parent, whether it is the direct parent, and
@@ -392,6 +412,14 @@ type bucketSyncPreflightStage struct {
 	mayPublishInPlace bool
 }
 
+func estimateUnchangedBucketSyncStage(parent *os.Root, name string, before os.FileInfo) bucketSyncReclaimableStage {
+	reclaim := estimateBucketSyncReclaimableStage(parent, name)
+	if !sameBucketSyncStage(before, reclaim.info) {
+		return bucketSyncReclaimableStage{}
+	}
+	return reclaim
+}
+
 func checkBucketSyncStagedParts(ctx context.Context, client bucketTransferClient, plan bucketSyncPlan, entry bucketSyncEntry, parent *os.Root, saved bucketSyncEntryCheckpoint, row *bucketSyncPreflightEntry) bucketSyncPreflightStage {
 	var noProgress bucketSyncPreflightStage
 	before, err := parent.Lstat(saved.PullStage)
@@ -420,17 +448,14 @@ func checkBucketSyncStagedParts(ctx context.Context, client bucketTransferClient
 	switch {
 	case errors.Is(err, errBucketSyncPullRemote):
 		row.Status, row.Detail = "changed", errBucketSyncPullRemote.Error()
-		return noProgress
+		return bucketSyncPreflightStage{reclaim: estimateUnchangedBucketSyncStage(parent, saved.PullStage, before)}
 	case err != nil:
 		return noProgress
 	case layout == "":
 		// Whole-object fallback discards an incomplete stage before
 		// reserving the full size. A complete stage can still be reused.
 		if slices.Contains(saved.PullParts.Completed, 0) {
-			reclaim := estimateBucketSyncReclaimableStage(parent, saved.PullStage)
-			if sameBucketSyncStage(before, reclaim.info) {
-				return bucketSyncPreflightStage{reclaim: reclaim}
-			}
+			return bucketSyncPreflightStage{reclaim: estimateUnchangedBucketSyncStage(parent, saved.PullStage, before)}
 		} else if before.Size() == entry.Remote.SizeBytes {
 			after, err := parent.Lstat(saved.PullStage)
 			if err == nil && sameBucketSyncStage(before, after) {
@@ -440,7 +465,7 @@ func checkBucketSyncStagedParts(ctx context.Context, client bucketTransferClient
 		return noProgress
 	case !saved.PullParts.matches(layout, download):
 		row.Status, row.Detail = "changed", "multipart layout differs from the restore checkpoint"
-		return noProgress
+		return bucketSyncPreflightStage{reclaim: estimateUnchangedBucketSyncStage(parent, saved.PullStage, before)}
 	}
 	if !hasProgress {
 		return noProgress
