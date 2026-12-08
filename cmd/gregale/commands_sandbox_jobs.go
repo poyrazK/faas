@@ -281,7 +281,7 @@ func cmdSandboxJobList(args []string) int {
 }
 
 func cmdSandboxJobRerun(args []string) int {
-	const usage = "usage: gregale sandbox job rerun <id> [--key KEY] [--detach] [--from-session ID --workdir PATH [--secret ENV=PROJECT/ENVIRONMENT/KEY]]"
+	const usage = "usage: gregale sandbox job retry <id> [--key KEY] [--detach] [--from-session ID --workdir PATH [--secret ENV=PROJECT/ENVIRONMENT/KEY]]"
 	fs := newFlagSet("sandbox job rerun", flag.ContinueOnError)
 	key := fs.String("key", "", "reuse this key when retrying the same rerun request")
 	detach := fs.Bool("detach", false, "return the job ID immediately")
@@ -460,7 +460,7 @@ func cmdSandboxJobControl(action string, args []string) int {
 }
 
 func cmdSandboxJobArtifact(args []string) int {
-	const usage = "usage: gregale sandbox job artifact <id> [--out PATH | --list [--offset N] [--limit N]]"
+	const usage = "usage: gregale sandbox job artifact get <id> [--out PATH | --list [--offset N] [--limit N]]"
 	if sandboxJobHelp(args) {
 		PrintUsage(os.Stdout, usage, "sandbox-jobs")
 		return 0
@@ -656,7 +656,7 @@ func printSandboxJob(job api.SandboxJob, artifactPath string) int {
 	if artifactPath != "" {
 		_, _ = fmt.Fprintf(osStdout, "Saved artifact to %s\n", artifactPath)
 	} else if job.Archive != nil {
-		_, _ = fmt.Fprintf(osStdout, "Download with gregale sandbox job artifact %s --out PATH\n", job.ID)
+		_, _ = fmt.Fprintf(osStdout, "Download with gregale sandbox job artifact get %s --out PATH\n", job.ID)
 	}
 	return 0
 }

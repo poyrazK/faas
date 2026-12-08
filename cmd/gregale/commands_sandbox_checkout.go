@@ -12,7 +12,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const sandboxCheckoutUsage = "usage: gregale sandbox session checkout <id> <OWNER/REPO> [--ref REF] [--install-id ID] [--idempotency-key KEY]"
+const sandboxCheckoutUsage = "usage: gregale sandbox session repo import <id> <OWNER/REPO> [--ref REF] [--install-id ID] [--idempotency-key KEY]"
 
 func cmdSandboxSessionCheckout(args []string) int {
 	flags, positional := splitArgsForFlags(args)

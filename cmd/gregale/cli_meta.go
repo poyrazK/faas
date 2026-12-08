@@ -5409,7 +5409,7 @@ var cliCommands = []cliCommand{
 				{Name: "from-session", Short: "capture edited source from this sandbox session", Value: "ID"},
 				{Name: "workdir", Short: "workspace directory to capture with --from-session", Value: "PATH"},
 				{Name: "secret", Short: "explicit credential for a rerun from a session", Value: "ENV=PROJECT/ENVIRONMENT/KEY", Repeatable: true},
-			}, Examples: []string{"gregale sandbox job rerun $JOB_ID --detach", "gregale sandbox job rerun $JOB_ID --from-session $SANDBOX_ID --workdir $WORKDIR --key edit-1"}},
+			}, Examples: []string{"gregale sandbox job retry $JOB_ID --detach", "gregale sandbox job retry $JOB_ID --from-session $SANDBOX_ID --workdir $WORKDIR --key edit-1"}},
 			{Name: "get", Short: "Read the job state, timeline, source, template build, exit result, and archive receipt", Positionals: []string{"<id>"}},
 			{Name: "wait", Short: "Follow an existing sandbox job and return its exit status", Positionals: []string{"<id>"}, Flags: []cliFlag{
 				{Name: "out", Short: "download the saved artifact into a new local directory", Value: "PATH"},
@@ -5432,7 +5432,7 @@ var cliCommands = []cliCommand{
 				{Name: "list", Short: "list relative paths and sizes in bytes from the verified archive", Bool: true},
 				{Name: "offset", Short: "file offset for --list (default 0)", Value: "N"},
 				{Name: "limit", Short: "maximum files per page for --list (default 50, max 100)", Value: "N"},
-			}, Examples: []string{"gregale sandbox job artifact $JOB_ID --out ./test-results", "gregale sandbox job artifact $JOB_ID --list"}},
+			}, Examples: []string{"gregale sandbox job artifact get $JOB_ID --out ./test-results", "gregale sandbox job artifact get $JOB_ID --list"}},
 			{Name: "report", Short: "Summarize JUnit results from a saved job artifact", Positionals: []string{"<id>"}, FlagsAfterPositionals: true, Flags: []cliFlag{
 				{Name: "junit", Short: "JUnit XML file relative to the saved artifact directory", Value: "PATH", Req: true},
 			}, Examples: []string{"gregale sandbox job report $JOB_ID --junit junit.xml"}},
@@ -5442,10 +5442,10 @@ var cliCommands = []cliCommand{
 			{Name: "debug", Short: "Open a debug shell from a sandbox job's pinned source", Positionals: []string{"<id>"}, FlagsAfterPositionals: true, Flags: []cliFlag{
 				{Name: "detach", Short: "prepare the debug sandbox without attaching a shell", Bool: true},
 				{Name: "key", Short: "reuse this key to recover the same debug sandbox", Value: "KEY"},
-			}, Examples: []string{"gregale sandbox job debug $JOB_ID", "gregale sandbox job debug $JOB_ID --detach --key debug-1"}},
+			}, Examples: []string{"gregale sandbox job debug open $JOB_ID", "gregale sandbox job debug open $JOB_ID --detach --key debug-1"}},
 			{Name: "patch", Short: "Export a Git patch from an edited workspace rerun", Positionals: []string{"<id>"}, FlagsAfterPositionals: true, Flags: []cliFlag{
 				{Name: "out", Short: "save the Git patch to a new local file", Value: "PATH", Req: true},
-			}, Examples: []string{"gregale sandbox job patch $RERUN_ID --out fix.patch"}},
+			}, Examples: []string{"gregale sandbox job patch export $RERUN_ID --out fix.patch"}},
 		},
 	},
 	{

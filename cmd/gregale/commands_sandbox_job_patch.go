@@ -21,7 +21,7 @@ type sandboxJobPatchExport struct {
 }
 
 func cmdSandboxJobPatch(args []string) int {
-	const usage = "usage: gregale sandbox job patch <id> --out PATH"
+	const usage = "usage: gregale sandbox job patch export <id> --out PATH"
 	if sandboxJobHelp(args) {
 		PrintUsage(os.Stdout, usage, "sandbox-jobs")
 		return 0

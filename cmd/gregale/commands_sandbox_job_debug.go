@@ -16,7 +16,7 @@ import (
 )
 
 func cmdSandboxJobDebug(args []string) int {
-	const usage = "usage: gregale sandbox job debug <id> [--detach] [--key KEY]"
+	const usage = "usage: gregale sandbox job debug open <id> [--detach] [--key KEY]"
 	if sandboxJobHelp(args) {
 		PrintUsage(os.Stdout, usage, "sandbox-jobs")
 		return 0
@@ -97,7 +97,7 @@ func openSandboxJobDebug(jobID, key string, detach bool) int {
 }
 
 func printSandboxDebugRetry(jobID, key string) {
-	_, _ = fmt.Fprintf(osStderr, "Recover this debug sandbox with gregale sandbox job debug %s --key=%s\n",
+	_, _ = fmt.Fprintf(osStderr, "Recover this debug sandbox with gregale sandbox job debug open %s --key=%s\n",
 		quoteCLIArg(jobID), quoteCLIArg(key))
 }
 
