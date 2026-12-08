@@ -159,7 +159,8 @@ func TestPg_PlatformEventTriggersPublish(t *testing.T) {
 		"job.run_finished",
 		"postgres.deleted", "postgres.failed", "postgres.ready",
 		"product.customer.created", "product.customer.created",
-		"product.customer.overdue_blocked", "product.customer.overdue_unblocked",
+		// The second block is the cascade case's hold; its removal publishes nothing.
+		"product.customer.overdue_blocked", "product.customer.overdue_blocked", "product.customer.overdue_unblocked",
 		"product.customer.payment_method_saved", "product.customer.trial_converted", "product.customer.trial_fell_back",
 	}
 	if strings.Join(types, ",") != strings.Join(want, ",") {
