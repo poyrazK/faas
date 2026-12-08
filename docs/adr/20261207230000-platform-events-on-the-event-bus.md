@@ -125,8 +125,8 @@ Rebuilding webhooks as a bus subscription kind is a separate decision.
 4. `gregale.apps`, `gregale.alerts`, `gregale.budgets`.
 5. `gregale.postgres`, `gregale.domains`.
 
-Slice 1 is migration `20261208094316100`; slices 2–5 are
-`20261208094316200`, a `NO TRANSACTION` migration because its triggers touch
+Slice 1 is migration `20261208145126100`; slices 2–5 are
+`20261208145126200`, a `NO TRANSACTION` migration because its triggers touch
 twelve tables.
 
 ## Consequences
