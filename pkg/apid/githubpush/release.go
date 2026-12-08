@@ -94,13 +94,13 @@ func resolveTarget(ctx context.Context, store Store, app state.App, commit, bran
 	if !api.ValidGitHubPushBranch(branch) {
 		return target, api.ErrValidation("select a valid branch name")
 	}
-	gate, err := state.EffectiveGitHubCIGate(ctx, store, app, binding)
+	actionsOwned, gate, err := state.EffectiveGitHubActionsPolicy(ctx, store, app, binding)
 	if err != nil {
-		return target, api.ErrCapacity("could not read the configured CI gate")
+		return target, api.ErrCapacity("could not read the configured GitHub Actions policy")
 	}
 	return state.GitHubPushReleaseTarget{AppID: app.ID, AccountID: app.AccountID, Repository: binding.RepoFullName,
 		InstallationID: binding.InstallID, RepositoryID: binding.RepoID, ProductionBranch: productionBranch,
-		ActionsOwned: binding.ProductionTrigger == state.ProductionTriggerActions, CIGate: gate, Branch: branch, Commit: commit}, nil
+		ActionsOwned: actionsOwned, CIGate: gate, Branch: branch, Commit: commit}, nil
 }
 
 func observe(ctx context.Context, store Store, app string, target state.GitHubPushReleaseTarget, pin string, actionsOnly bool, deliveries []state.GitHubPushDelivery) (api.GitHubPushRelease, *api.Problem) {

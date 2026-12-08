@@ -40,12 +40,23 @@ async function attachCard(serverTools) {
   }
   const document = {getElementById: node, createElement: element, addEventListener() {},
     querySelector: selector => selector === "main" ? node("main") : {content: "gregale.dev"}};
-  runInNewContext(script, {window, document, setTimeout: () => 1, clearTimeout() {}});
+  let nextTimer = 0;
+  const timers = new Map();
+  runInNewContext(script, {window, document,
+    setTimeout(callback, delay) { const id = ++nextTimer; timers.set(id, {callback, delay}); return id; },
+    clearTimeout(id) { timers.delete(id); },
+  });
+  function runTimer(delay) {
+    const entry = [...timers].find(([, timer]) => timer.delay === delay);
+    assert(entry, "Expected a " + delay + "ms timer");
+    timers.delete(entry[0]);
+    return entry[1].callback();
+  }
   const init = messages.find(message => message.method === "ui/initialize");
   receive({id: init.id, result: {protocolVersion: init.params.protocolVersion, hostCapabilities: {serverTools}}});
   await setImmediate();
   return {
-    node, messages, receive,
+    node, messages, receive, runTimer,
     result: structuredContent => receive({method: "ui/notifications/tool-result", params: {structuredContent}}),
     choices: () => node("deployment-choices").children.map(item => item.children[0]),
   };
@@ -115,4 +126,38 @@ downstream.receive({id: downstreamCall.id, result: {structuredContent: {...waiti
   message: "The GitHub Actions attempt is running.", actions_run: {id: "73", attempt: "3", status: "running"}}}});
 await refreshDownstream;
 assert.equal(downstream.node("phase").textContent, "Deploy running");
-console.log("Production release card offered exact deployment choices and preserved the selected run when resuming.");
+
+const timeout = await attachCard(true);
+const checking = {...exact, status: "checking", terminal: false, http_check: undefined};
+const checkingArgs = {...selection, deploy_run_id: "73", deploy_run_attempt: "3"};
+timeout.result(checking);
+const timedOutRefresh = timeout.runTimer(4000);
+assert.deepEqual({...timeout.messages.at(-1).params.arguments}, checkingArgs);
+timeout.runTimer(35000);
+await timedOutRefresh;
+assert.equal(timeout.node("phase").textContent, "Checking readiness");
+assert.equal(timeout.node("open-release").hidden, false);
+assert.equal(timeout.node("copy").hidden, false);
+assert.match(timeout.node("notice").textContent, /Retrying the selected release/);
+const resumedRefresh = timeout.runTimer(4000);
+const resumedCall = timeout.messages.at(-1);
+assert.deepEqual({...resumedCall.params.arguments}, checkingArgs);
+timeout.receive({id: resumedCall.id, result: {structuredContent: exact}});
+await resumedRefresh;
+assert.equal(timeout.node("phase").textContent, "Release verified");
+assert.equal(timeout.node("notice").hidden, true);
+
+const choiceTimeout = await attachCard(true);
+choiceTimeout.result(ambiguous);
+const timedOutChoice = choiceTimeout.choices()[1].handlers.click();
+choiceTimeout.runTimer(35000);
+await timedOutChoice;
+choiceTimeout.result(ambiguous);
+const resumedChoice = choiceTimeout.runTimer(4000);
+const resumedChoiceCall = choiceTimeout.messages.at(-1);
+assert.deepEqual({...resumedChoiceCall.params.arguments}, selection);
+choiceTimeout.receive({id: resumedChoiceCall.id, result: {structuredContent: exact}});
+await resumedChoice;
+assert.equal(choiceTimeout.node("open-release").href, "https://gregale.dev/dashboard/releases/" + second);
+
+console.log("Production release card offered exact deployment choices and preserved the selected run during timeout recovery.");

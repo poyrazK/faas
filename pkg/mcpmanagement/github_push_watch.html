@@ -144,12 +144,14 @@
     window.parent.postMessage({jsonrpc: "2.0", ...message}, parentOrigin && parentOrigin !== "null" ? parentOrigin : "*");
   }
 
+  class HostTimeoutError extends Error {}
+
   function request(method, params) {
     return new Promise((resolve, reject) => {
       const id = ++sequence;
       const timeout = setTimeout(() => {
         pending.delete(id);
-        reject(new Error("No response from the host"));
+        reject(new HostTimeoutError("No response from the host"));
       }, 35000);
       pending.set(id, {resolve, reject, timeout});
       send({id, method, params});
@@ -525,9 +527,13 @@
     feedback("");
   }
 
+  function followingRelease() {
+    return !selected.terminal || !!pendingDeployment;
+  }
+
   function schedule() {
     clearTimeout(timer);
-    if (connected && available && !selected.terminal && !refreshing && !document.hidden && node("command").hidden && capabilities.serverTools) {
+    if (connected && available && followingRelease() && !refreshing && !document.hidden && node("command").hidden && capabilities.serverTools) {
       timer = setTimeout(refresh, 4000);
     }
   }
@@ -542,8 +548,14 @@
       if (pendingDeployment) args.deployment_id = pendingDeployment;
       const result = await request("tools/call", {name: "gregale_get_github_push_release", arguments: args});
       if (connected) receive(result);
-    } catch {
-      if (connected) pause("Could not refresh the selected release.");
+    } catch (error) {
+      if (!connected) return;
+      if (error instanceof HostTimeoutError && available) {
+        feedback(followingRelease() && node("command").hidden ? "The host timed out. Retrying the selected release…" :
+          "The host timed out. Refresh to try again.", "notice");
+      } else {
+        pause("Could not refresh the selected release.");
+      }
     } finally {
       refreshing = node("refresh").disabled = false;
       node("deployment-choices").inert = false;
@@ -582,7 +594,7 @@
         break;
       case "ui/notifications/tool-result": {
         const value = snapshot(message.params);
-        if (!(refreshing && pendingDeployment) && value?.source !== "build" && !value?.original_deployment_id && !value?.plan_id && !value?.serving_verification &&
+        if (!pendingDeployment && value?.source !== "build" && !value?.original_deployment_id && !value?.plan_id && !value?.serving_verification &&
             value?.schema_version !== rebuildIncidentSchema && !isRebuildPreviewVerification(value) &&
             !(pendingNestedCalls && message.params?.isError)) receive(message.params);
         break;

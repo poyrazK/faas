@@ -25,19 +25,29 @@ func decodeGitHubCIGate(raw []byte) api.GitHubCIGate {
 
 // EffectiveGitHubCIGate reads the policy for the current Actions owner.
 func EffectiveGitHubCIGate(ctx context.Context, store any, app App, binding GitHubBinding) (api.GitHubCIGate, error) {
-	if binding.ProductionTrigger == ProductionTriggerActions && binding.CIGate.Valid() {
-		return binding.CIGate, nil
+	_, gate, err := EffectiveGitHubActionsPolicy(ctx, store, app, binding)
+	return gate, err
+}
+
+// EffectiveGitHubActionsPolicy resolves Actions ownership and its optional CI gate from the app binding and project policy.
+func EffectiveGitHubActionsPolicy(ctx context.Context, store any, app App, binding GitHubBinding) (bool, api.GitHubCIGate, error) {
+	actionsOwned := binding.ProductionTrigger == ProductionTriggerActions
+	if actionsOwned && binding.CIGate.Valid() {
+		return true, binding.CIGate, nil
 	}
 	if policies, ok := store.(GitHubDeployPolicyStore); ok && app.ProjectID != "" {
 		policy, err := policies.GetGitHubDeployPolicy(ctx, app.ProjectID, app.AccountID)
 		if err != nil && !errors.Is(err, ErrNotFound) {
-			return api.GitHubCIGate{}, err
+			return false, api.GitHubCIGate{}, err
 		}
-		if policy.ProductionTrigger == ProductionTriggerActions && policy.CIGate.Valid() {
-			return policy.CIGate, nil
+		if err == nil && policy.ProductionTrigger == ProductionTriggerActions {
+			actionsOwned = true
+			if policy.CIGate.Valid() {
+				return true, policy.CIGate, nil
+			}
 		}
 	}
-	return api.GitHubCIGate{}, nil
+	return actionsOwned, api.GitHubCIGate{}, nil
 }
 
 // GitHubCIReleaseStore keeps the authorized handoff separate from transient
