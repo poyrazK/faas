@@ -9,6 +9,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const bucketSyncDirectorySearchFlags = unix.O_PATH | unix.O_DIRECTORY
+
 func bucketSyncFilesystemPool(device uint64, _ unix.Statfs_t) (uint64, error) {
 	return device, nil
 }
@@ -20,7 +22,11 @@ func probeBucketSyncPoolAvailable(context.Context, uint64) (uint64, error) {
 func measureBucketSyncVolumeReserve(*os.File, *bucketSyncFilesystemSample) {}
 
 func bucketSyncStageRemovalBlocked(parent *os.Root, name string, info os.FileInfo) bool {
-	dir, err := parent.Open(".")
+	return bucketSyncStageLinkBlocked(parent, name, info)
+}
+
+func bucketSyncStageLinkBlocked(parent *os.Root, name string, info os.FileInfo) bool {
+	dir, err := parent.OpenFile(".", bucketSyncDirectorySearchFlags, 0)
 	if err != nil {
 		return false
 	}

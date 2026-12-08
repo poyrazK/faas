@@ -98,6 +98,69 @@ func TestBucketSyncResumeReclaimsReplacementBeforeSpaceAdmission(t *testing.T) {
 	}
 }
 
+func TestBucketSyncResumeRejectsReplacementInNonWritableDirectory(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" || os.Geteuid() == 0 {
+		t.Skip("requires Unix directory permissions enforced for the caller")
+	}
+	const endpoint, key = "http://127.0.0.1:1", "nested/object"
+	const mib = 1 << 20
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	entry := bucketSyncEntry{Key: key, Path: key, Action: "would_download",
+		Remote: &bucketSyncRemoteObject{ETag: `"planned"`, SizeBytes: 6 * mib}}
+	plan := bucketSyncPlan{APIBase: endpoint, Direction: "pull", Directory: t.TempDir(), Entries: []bucketSyncEntry{entry}}
+	saved := bucketSyncEntryCheckpoint{
+		Result:          bucketSyncApplyResult{Key: key, Path: key, Action: entry.Action, Status: "pending", Resumable: true},
+		PullStage:       bucketSyncPullStagePrefix + uuid.NewString(),
+		PullReplacement: bucketSyncPullReplacementPrefix + uuid.NewString(),
+		PullParts:       &bucketSyncPullParts{LayoutSHA256: strings.Repeat("b", 64), Completed: []byte{1, 0}},
+	}
+	parent := filepath.Join(plan.Directory, "nested")
+	if err := os.Mkdir(parent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	replacement := filepath.Join(parent, saved.PullReplacement)
+	if err := os.WriteFile(replacement, make([]byte, 3*mib), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(parent, 0500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(parent, 0700); err != nil {
+			t.Error(err)
+		}
+	})
+	digest := strings.Repeat("a", 64)
+	dir, lock, err := openBucketSyncCheckpoint(digest, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeBucketSyncCheckpoint(bucketSyncEntryCheckpointPath(dir, 0), saved); err != nil {
+		t.Fatal(err)
+	}
+	space := func(*os.Root) (uint64, uint64, error) { return 1, 5 * mib, nil }
+	metadata := &bucketSyncSpaceTestClient{objects: map[string]bucketSyncRemoteObject{key: *entry.Remote}}
+	preview, err := preflightBucketSync(t.Context(), metadata, plan, bucketSyncPreflightOptions{
+		checkpointDir: dir, minFreeBytes: mib, spaceProbe: bucketSyncTestVolumeProbe(space),
+	})
+	if err != nil || preview.Ready || len(preview.Entries) != 1 ||
+		preview.Entries[0].Status != "local_conflict" || len(preview.Filesystems) != 0 {
+		t.Fatalf("preflight should reject the replacement without crediting cleanup: %+v (%v)", preview, err)
+	}
+	report, err := applyBucketSync(t.Context(), api.NewClient(endpoint, "fixture"), plan, digest, bucketSyncApplyOptions{
+		resume: true, parallel: 1, minFreeBytes: mib, spaceProbe: space,
+	}, nil)
+	if err != nil || len(report.Entries) != 1 || report.Entries[0].Status != "conflict" || !report.Entries[0].Resumable {
+		t.Fatalf("apply should preserve a resumable conflict: %+v (%v)", report, err)
+	}
+	if info, err := os.Stat(replacement); err != nil || info.Size() != 3*mib {
+		t.Fatalf("replacement did not survive: %v (%v)", info, err)
+	}
+}
+
 func TestBucketSyncRestoreSpaceBudgetKeepsFloor(t *testing.T) {
 	const gib = 1 << 30
 	root, err := os.OpenRoot(t.TempDir())

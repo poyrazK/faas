@@ -20,10 +20,17 @@ import (
 )
 
 const bucketSyncAPFSPoolFlag uint64 = 1 << 63
+const bucketSyncDirectorySearchFlags = unix.O_SEARCH
+const bucketSyncStageLinkFlags = unix.UF_IMMUTABLE | unix.SF_IMMUTABLE | unix.UF_APPEND | unix.SF_APPEND
 
 func bucketSyncStageRemovalBlocked(_ *os.Root, _ string, info os.FileInfo) bool {
 	stat, ok := info.Sys().(*syscall.Stat_t)
-	return ok && stat.Flags&(unix.UF_IMMUTABLE|unix.SF_IMMUTABLE|unix.UF_APPEND|unix.SF_APPEND|unix.SF_NOUNLINK) != 0
+	return ok && stat.Flags&(bucketSyncStageLinkFlags|unix.SF_NOUNLINK) != 0
+}
+
+func bucketSyncStageLinkBlocked(_ *os.Root, _ string, info os.FileInfo) bool {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	return ok && stat.Flags&bucketSyncStageLinkFlags != 0
 }
 
 func bucketSyncFilesystemBlockBytes(space unix.Statfs_t) uint64 {

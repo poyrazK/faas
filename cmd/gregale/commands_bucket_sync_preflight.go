@@ -348,8 +348,10 @@ func checkBucketSyncDestination(ctx context.Context, root *os.Root, entry bucket
 				row.Status, row.Detail = "local_unreadable", redactErrorText(stageErr.Error())
 			case stageErr == nil && saved.PullParts != nil && checkBucketDownloadLinkCount(stage) != nil:
 				row.Status, row.Detail = "local_conflict", "multipart restore stage has another hard link"
-			case stageErr == nil && !publishOnly && saved.PullParts == nil && bucketSyncStageRemovalBlocked(parent, saved.PullStage, stage):
-				row.Status, row.Detail = "local_conflict", bucketSyncProtectedStageDetail
+			case stageErr == nil && !publishOnly && saved.PullParts == nil:
+				if detail := bucketSyncStageRemovalBlocker(parent, saved.PullStage, stage); detail != "" {
+					row.Status, row.Detail = "local_conflict", detail
+				}
 			}
 		}
 		return parent, true, false
@@ -411,6 +413,10 @@ func checkBucketSyncPublishReady(ctx context.Context, root, parent *os.Root, ent
 		row.Status, row.Detail = "local_conflict", "restore destination changed during preflight"
 		return
 	}
+	if detail := bucketSyncStagePublicationBlocker(current, saved.PullStage, after); detail != "" {
+		row.Status, row.Detail = "local_conflict", detail
+		return
+	}
 	row.Status, row.Detail = "ready", "verified stage is ready to publish"
 }
 
@@ -462,8 +468,8 @@ func checkBucketSyncStagedParts(ctx context.Context, client bucketTransferClient
 	case layout == "" && slices.Contains(saved.PullParts.Completed, 0):
 		// Whole-object fallback discards an incomplete stage before
 		// reserving the full size.
-		if bucketSyncStageRemovalBlocked(parent, saved.PullStage, before) {
-			row.Status, row.Detail = "local_conflict", bucketSyncProtectedStageDetail
+		if detail := bucketSyncStageRemovalBlocker(parent, saved.PullStage, before); detail != "" {
+			row.Status, row.Detail = "local_conflict", detail
 			return noProgress
 		}
 		return bucketSyncPreflightStage{reclaim: estimateUnchangedBucketSyncStage(parent, saved.PullStage, before)}
@@ -493,6 +499,10 @@ func checkBucketSyncStagedParts(ctx context.Context, client bucketTransferClient
 		if before.Size() == entry.Remote.SizeBytes {
 			after, err := parent.Lstat(saved.PullStage)
 			if err == nil && sameBucketSyncStage(before, after) {
+				if detail := bucketSyncStagePublicationBlocker(parent, saved.PullStage, after); detail != "" {
+					row.Status, row.Detail = "local_conflict", detail
+					return noProgress
+				}
 				return bucketSyncPreflightStage{mayPublishInPlace: true}
 			}
 		}

@@ -29,6 +29,14 @@ func bucketSyncStageRemovalBlocked(*os.Root, string, os.FileInfo) bool {
 	return false
 }
 
+func bucketSyncStageLinkBlocked(*os.Root, string, os.FileInfo) bool {
+	return false
+}
+
+func bucketSyncDirectoryWriteBlocked(*os.Root) bool {
+	return false
+}
+
 func sameBucketSyncStage(os.FileInfo, os.FileInfo) bool {
 	return false
 }

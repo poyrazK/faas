@@ -51,6 +51,17 @@ func sampleBucketSyncFilesystem(parent *os.Root, measureReserve bool) (bucketSyn
 	return sample, nil
 }
 
+func bucketSyncDirectoryWriteBlocked(parent *os.Root) bool {
+	// Check access relative to the opened directory with effective credentials.
+	// A directory can allow entry creation or removal without allowing reads.
+	dir, err := parent.OpenFile(".", bucketSyncDirectorySearchFlags, 0)
+	if err == nil {
+		defer dir.Close()
+		err = unix.Faccessat(int(dir.Fd()), ".", unix.W_OK|unix.X_OK, unix.AT_EACCESS)
+	}
+	return errors.Is(err, os.ErrPermission) || errors.Is(err, unix.EROFS)
+}
+
 func estimateBucketSyncReclaimableStage(parent *os.Root, stage string) bucketSyncReclaimableStage {
 	info, err := inspectBucketSyncPullStage(parent, stage)
 	if err != nil {
@@ -60,7 +71,7 @@ func estimateBucketSyncReclaimableStage(parent *os.Root, stage string) bucketSyn
 	if !ok || stat.Nlink != 1 || stat.Uid != uint32(os.Geteuid()) || stat.Blocks <= 0 || uint64(stat.Blocks) > math.MaxUint64/512 {
 		return bucketSyncReclaimableStage{}
 	}
-	if bucketSyncStageRemovalBlocked(parent, stage, info) {
+	if bucketSyncStageRemovalBlocker(parent, stage, info) != "" {
 		return bucketSyncReclaimableStage{}
 	}
 	bytes := bucketSyncStagePrivateBytes(parent, stage, info, uint64(stat.Blocks)*512)

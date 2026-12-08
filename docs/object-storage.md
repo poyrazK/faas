@@ -358,10 +358,10 @@ checked remotely. The command exits successfully when every entry is
 
 If verification finished before the restore stopped, resume preflight
 rechecks the staged file against its saved SHA-256. A matching stage with
-a missing destination file reports `ready` and is excluded from download
-space estimates and remote checks. Apply can publish that file directly
-from staging. A changed stage reports `local_conflict` and stays available
-for review.
+a missing destination reports `ready` when its file flags and directory
+permissions allow publication. Preflight excludes it from download space
+estimates and remote checks. A changed stage or a blocked publication
+reports `local_conflict` and leaves the stage available for review.
 
 Add `--check-destination` to inspect pending download paths before checking
 their remote revisions. It works for a fresh plan and with `--resume`.
@@ -422,10 +422,11 @@ When download order determines which quota-limited files fit and can change the
 shared result, preflight reports `space_unverified`. Interrupted replacements
 reclaimed at startup can contribute shared space even when their volume is over
 quota or their destination is occupied. Online resume preflight reports a
-local conflict for a replacement that fails apply's file validation, including
-immutable and append-only replacements where the filesystem exposes those flags.
-Protected download stages also contribute zero reclaimable bytes. Preflight
-reports a local conflict when the selected download path would discard one.
+local conflict for a replacement that fails apply's cleanup checks. This
+includes a non-writable parent directory and immutable or append-only
+replacements on filesystems that expose those flags. Download stages with
+these restrictions contribute zero reclaimable bytes. Preflight reports a
+local conflict when the selected download path would discard one.
 Preflight also reports
 `space_unverified` when cleanup on a sibling volume might make a currently
 blocked download fit, or when capacity depends on when workers discard their

@@ -663,10 +663,30 @@ func reclaimBucketSyncPullReplacements(ctx context.Context, root *os.Root, check
 }
 
 func checkBucketSyncStageRemoval(parent *os.Root, name string, info os.FileInfo) error {
-	if bucketSyncStageRemovalBlocked(parent, name, info) {
-		return fmt.Errorf("%w: %s", errBucketSyncPullDestination, bucketSyncProtectedStageDetail)
+	if detail := bucketSyncStageRemovalBlocker(parent, name, info); detail != "" {
+		return fmt.Errorf("%w: %s", errBucketSyncPullDestination, detail)
 	}
 	return nil
+}
+
+func bucketSyncStageRemovalBlocker(parent *os.Root, name string, info os.FileInfo) string {
+	if bucketSyncStageRemovalBlocked(parent, name, info) {
+		return bucketSyncProtectedStageDetail
+	}
+	if bucketSyncDirectoryWriteBlocked(parent) {
+		return "restore directory does not permit removing the stage"
+	}
+	return ""
+}
+
+func bucketSyncStagePublicationBlocker(parent *os.Root, name string, info os.FileInfo) string {
+	if bucketSyncStageLinkBlocked(parent, name, info) {
+		return "restore stage has file flags that prevent publication"
+	}
+	if bucketSyncDirectoryWriteBlocked(parent) {
+		return "restore directory does not permit publishing the stage"
+	}
+	return ""
 }
 
 func inspectBucketSyncPullReplacement(parent *os.Root, name string) (os.FileInfo, error) {
@@ -843,6 +863,11 @@ func publishBucketSyncPull(ctx context.Context, root, parent *os.Root, entry buc
 				return bucketSyncPullOutcome(result, errBucketSyncPullDestination), nil
 			}
 			return saveBucketSyncPullOutcome(checkpoint, result, saved.PullRepairSHA256, errBucketSyncPullDestination)
+		}
+		if errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.EROFS) {
+			if detail := bucketSyncStagePublicationBlocker(parent, saved.PullStage, info); detail != "" {
+				err = fmt.Errorf("%w: %s", errBucketSyncPullDestination, detail)
+			}
 		}
 		return bucketSyncPullOutcome(result, err), nil
 	}

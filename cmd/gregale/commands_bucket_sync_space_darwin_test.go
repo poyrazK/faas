@@ -1,11 +1,15 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"golang.org/x/sys/unix"
 )
 
@@ -67,6 +71,84 @@ func TestBucketSyncPreflightRejectsProtectedStages(t *testing.T) {
 				t.Fatalf("protected replacement did not survive: %v", err)
 			}
 		})
+	}
+}
+
+func TestBucketSyncPublishOnlyWithImmutableVerifiedStage(t *testing.T) {
+	const key, body = "destination", "verified bytes"
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	entry := bucketSyncEntry{Key: key, Path: key, Action: "would_download",
+		Remote: &bucketSyncRemoteObject{ETag: `"planned"`, SizeBytes: int64(len(body))}}
+	plan := bucketSyncPlan{Direction: "pull", Directory: t.TempDir(), Entries: []bucketSyncEntry{entry}}
+	digest := strings.Repeat("a", 64)
+	dir, lock, err := openBucketSyncCheckpoint(digest, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	hash := sha256.Sum256([]byte(body))
+	saved := bucketSyncEntryCheckpoint{
+		Result:    bucketSyncApplyResult{Key: key, Path: key, Action: entry.Action, Status: "pending", Resumable: true},
+		PullStage: bucketSyncPullStagePrefix + uuid.NewString(), PullSHA256: hex.EncodeToString(hash[:]),
+	}
+	if err := writeBucketSyncCheckpoint(bucketSyncEntryCheckpointPath(dir, 0), saved); err != nil {
+		t.Fatal(err)
+	}
+	stage := filepath.Join(plan.Directory, saved.PullStage)
+	if err := os.WriteFile(stage, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Chflags(stage, unix.UF_IMMUTABLE); err != nil {
+		if errors.Is(err, unix.ENOTSUP) {
+			t.Skipf("test filesystem does not support file flags: %v", err)
+		}
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := unix.Chflags(stage, 0); err != nil {
+			t.Error(err)
+		}
+	})
+	preview := func(status string, ready bool) {
+		t.Helper()
+		report, err := preflightBucketSync(t.Context(), nil, plan, bucketSyncPreflightOptions{checkpointDir: dir, publishOnly: true})
+		if err != nil || report.Ready != ready || len(report.Entries) != 1 || report.Entries[0].Status != status {
+			t.Fatalf("publish-only preflight should report %s: %+v (%v)", status, report, err)
+		}
+	}
+	apply := func(status string) {
+		t.Helper()
+		report, err := applyBucketSync(t.Context(), nil, plan, digest, bucketSyncApplyOptions{resume: true, parallel: 1, publishOnly: true}, nil)
+		if err != nil || len(report.Entries) != 1 || report.Entries[0].Status != status {
+			t.Fatalf("publish-only apply should report %s: %+v (%v)", status, report, err)
+		}
+	}
+	preview("local_conflict", false)
+	apply("conflict")
+	destination := filepath.Join(plan.Directory, key)
+	if _, err := os.Lstat(destination); !os.IsNotExist(err) {
+		t.Fatalf("the blocked stage was published: %v", err)
+	}
+	if data, err := os.ReadFile(stage); err != nil || string(data) != body {
+		t.Fatalf("the verified stage changed: %q (%v)", data, err)
+	}
+	// Simulate interruption after the link was created but before the
+	// checkpoint was updated, then make the linked file immutable.
+	if err := unix.Chflags(stage, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(stage, destination); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Chflags(stage, unix.UF_IMMUTABLE); err != nil {
+		t.Fatal(err)
+	}
+	preview("already_restored", true)
+	apply("completed")
+	if data, err := os.ReadFile(destination); err != nil || string(data) != body {
+		t.Fatalf("published file changed: %q (%v)", data, err)
 	}
 }
 
