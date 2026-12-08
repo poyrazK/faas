@@ -67,6 +67,10 @@ func TestEdgeRuleEventWAFSummary(t *testing.T) {
 	if got, want := e.WAFSummary(), "sqli, xss · CRS 942100, 941100 · score 10"; got != want {
 		t.Errorf("summary = %q, want %q", got, want)
 	}
+	gm := EdgeRuleEventResponse{RuleID: EdgeWAFEmergencyRuleUUID("GM-0001"), Outcome: "detected", WAFRuleIDs: []int{10001}}
+	if got, want := gm.WAFSummary(), "Gregale emergency rule GM-0001"; got != want {
+		t.Errorf("emergency summary = %q, want %q", got, want)
+	}
 }
 
 // adr: 831 amendment 12 — one in-path check slot per processor but one,

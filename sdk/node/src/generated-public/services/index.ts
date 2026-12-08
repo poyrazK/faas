@@ -19,6 +19,7 @@ export { DomainsService } from './DomainsService.js';
 export { EdgeRulesService } from './EdgeRulesService.js';
 export { EnvService } from './EnvService.js';
 export { EventsService } from './EventsService.js';
+export { FlagsService } from './FlagsService.js';
 export { GithubService } from './GithubService.js';
 export { InboundWebhooksService } from './InboundWebhooksService.js';
 export { InstancesService } from './InstancesService.js';

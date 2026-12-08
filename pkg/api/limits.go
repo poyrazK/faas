@@ -10853,6 +10853,19 @@ const (
 	// requests a second. The rest of the rule's inspect_body_bytes is still
 	// sampled off-path and reported.
 	EdgeWAFMaxInlineBodyBytes = 2 << 10
+	// EdgeWAFInlineBodyMaxCodings is how many content codings (gzip,
+	// deflate, br) an in-path check undoes on a request body, each into at
+	// most the bytes the check scores; a body under more is not scored, as
+	// no common framework inflates more than one (ADR-20261202210153
+	// amendment 9).
+	EdgeWAFInlineBodyMaxCodings = 2
+	// EdgeWAFBodyDecodeWait bounds how long an in-path brotli decode waits
+	// for one of the gateway's decode slots (one per processor) before the
+	// body is scored as sent only (ADR-20261202210153 amendment 9). A
+	// crafted brotli header can make a decode hold up to 16 MiB, so the
+	// slots are shared and capped; the wait keeps one app's flood of them
+	// from holding other apps' requests.
+	EdgeWAFBodyDecodeWait = 20 * time.Millisecond
 	// EdgeWAFMaxInlineBodyFields is how many JSON leaf values or form fields
 	// of that prefix a warn or block rule scores in-path. CRS runs each
 	// body rule once per parsed field, so the cost grows with fields, not
