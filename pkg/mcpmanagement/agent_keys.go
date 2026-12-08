@@ -67,7 +67,7 @@ func (r *remoteServer) serveAgentKey(w http.ResponseWriter, req *http.Request, n
 	}
 	if !agentKeyScopesUsable(account.KeyScopes) {
 		w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope", scope="agent apps:read"`)
-		oauthError(w, http.StatusForbidden, "insufficient_scope", "This API key is not an agent key. Create one for your agent with `gregale key create <name> --scopes agent,deploy:write` (add secrets:request, storage:manage or postgres:manage,postgres:read as needed), or connect with OAuth.")
+		oauthError(w, http.StatusForbidden, "insufficient_scope", "This API key is not an agent key. Create one for your agent with `gregale key create <name> --scopes agent,deploy:write` (add secrets:request, storage:manage or postgres:manage,postgres:read as needed), or `--scopes agent,sandboxes:write` for an agent that only uses sandboxes, or connect with OAuth.")
 		return
 	}
 	if account.KeyApp != nil && (validateSegment(account.KeyApp.ID, "app_id") != nil || validateSegment(account.KeyApp.Slug, "app") != nil) {

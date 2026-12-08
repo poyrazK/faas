@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -149,7 +150,13 @@ func mintAgentKey(label string, scopes []string, approvals *[]string) (api.APIKe
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	return client.CreateKeyWith(ctx, api.CreateKeyRequest{Label: label, Scopes: scopes, ApprovalCategories: approvals})
+	key, err := client.CreateKeyWith(ctx, api.CreateKeyRequest{Label: label, Scopes: scopes, ApprovalCategories: approvals})
+	if err != nil && slices.Contains(scopes, api.ScopeSandboxesWrite) && strings.Contains(err.Error(), "unknown scope") {
+		// An API from before sandbox-only keys (ADR-20261208082038): say so
+		// rather than widening the key to deploy:write.
+		return key, fmt.Errorf("%w; this Gregale API does not offer sandbox-only keys yet: retry after its next release, or list another toolset with sandbox to get a deploy:write key", err)
+	}
+	return key, err
 }
 
 func printMCPConnectCI(res mcpConnectCIResult, opts mcpConnectCIOptions, workflow string) int {
