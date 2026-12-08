@@ -121,7 +121,7 @@ func TestStagedBrowserReceiptRemainsReadableAfterPromotion(t *testing.T) {
 		return f.server.exchangePreviewBrowserCheck(ctx, f.account, f.app.ID, claims, request)
 	}
 	grant, problem := exchange(claims, request)
-	if problem != nil || grant.AccessURL == "" {
+	if problem != nil || grant.AccessURL == "" || grant.ProbePath != "/catalog" {
 		t.Fatalf("staged grant: %+v, %v", grant, problem)
 	}
 	finish := request
@@ -138,7 +138,7 @@ func TestStagedBrowserReceiptRemainsReadableAfterPromotion(t *testing.T) {
 	rerun := claims
 	rerun.RunAttempt = "3"
 	reused, problem := exchange(rerun, request)
-	if problem != nil || reused.AccessURL != "" || !reused.Check.PassedFor(f.candidate.CommitSHA, f.candidate.ID) ||
+	if problem != nil || reused.AccessURL != "" || reused.ProbePath != "" || !reused.Check.PassedFor(f.candidate.CommitSHA, f.candidate.ID) ||
 		reused.Check.WorkflowRunID != claims.RunID || !reused.Check.UpdatedAt.Equal(passed.Check.UpdatedAt) {
 		t.Fatalf("rerun did not return only the original passing receipt: %+v, %v", reused, problem)
 	}

@@ -118,13 +118,17 @@ func (s *server) readReleasePreview(r *http.Request, acct state.Account, slug, i
 		out.FailureRequest = s.releasePreviewFailureRequest(r, actor, parent, preview, dep, out.Verification)
 		out.Verification.Diagnostics = nil
 	}
+	_, denied := appaccess.AuthorizeRoute(r, s.store, nil, actor, preview, "GET /v1/deployments/{id}/logs")
 	if dep.BuildID != "" {
 		build, err := s.store.BuildByID(ctx, dep.BuildID)
+		if err != nil && !errors.Is(err, state.ErrNotFound) && denied == nil &&
+			logs.BuildID != "" && dep.BuildID == uuid.MustParse(logs.BuildID).String() {
+			return nil, err
+		}
 		if err == nil && build.DeploymentID == dep.ID {
 			out.BuildID, out.BuildStatus = build.ID, string(build.Status)
 		}
 	}
-	_, denied := appaccess.AuthorizeRoute(r, s.store, nil, actor, preview, "GET /v1/deployments/{id}/logs")
 	if logs.BuildID != "" {
 		out.BuildLogPage, err = s.releasePreviewBuildLogPage(ctx, out, logs, denied == nil)
 		if err != nil {

@@ -170,7 +170,8 @@ func (s *server) previewEnvironmentBrowserAccess(ctx context.Context, acct state
 		}
 		token := previewaccess.NewToken()
 		link.Path, link.Fragment = previewaccess.AccessPath, token
-		access = append(access, api.PreviewBrowserAccess{PreviewBrowserWorkload: workload, AccessURL: link.String()})
+		access = append(access, api.PreviewBrowserAccess{PreviewBrowserWorkload: workload, AccessURL: link.String(),
+			ProbePath: s.previewBrowserProbePath(app, deployment, nil)})
 		grants = append(grants, state.PreviewBrowserGrant{AppID: app.ID, DeploymentID: deployment.ID,
 			TokenDigest: previewaccess.TokenDigest(token), ExpiresAt: expires})
 	}

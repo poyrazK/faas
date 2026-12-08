@@ -123,7 +123,7 @@ def first_failed_spec(suites):
     return ""
 
 
-def run_playwright(access, deployment, directory, workloads=None, spec_digest=""):
+def run_playwright(access, deployment, directory, workloads=None, spec_digest="", *, probe_path="/"):
     observed = [] if workloads else ""
     spec = os.environ["GREGALE_BROWSER_SPEC"]
     if (not TEST_PATH.fullmatch(spec) or any(part in (".", "..") for part in spec.split("/"))
@@ -147,7 +147,8 @@ def run_playwright(access, deployment, directory, workloads=None, spec_digest=""
             return observed, "Verify committed Playwright spec"
     try:
         settings = {"accessURL": access, "deploymentID": deployment, "directory": directory,
-                    "workloads": workloads, "parent": os.environ["GREGALE_PREVIEW_PARENT"]}
+                    "workloads": workloads, "parent": os.environ["GREGALE_PREVIEW_PARENT"],
+                    "probePath": probe_path}
         probe = subprocess.run(["node", str(ACTION_SOURCE / "prepare.cjs")],
                                input=json.dumps(settings),
                                text=True, capture_output=True, timeout=45, check=True)
@@ -249,7 +250,8 @@ def main():
     else:
         mask_access_url(access)
     with tempfile.TemporaryDirectory(prefix="gregale-playwright-", dir=os.environ.get("RUNNER_TEMP")) as directory:
-        observed, failure = run_playwright(access, deployment, directory, workloads, request.get("spec_sha256", ""))
+        observed, failure = run_playwright(access, deployment, directory, workloads, request.get("spec_sha256", ""),
+                                           probe_path=grant.get("probe_path", "/"))
     request.update({"outcome": "failed" if failure else "passed", "first_failure": failure})
     if workloads:
         request.update({"check_id": identity["id"], "observed_workloads": observed})

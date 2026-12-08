@@ -44208,6 +44208,7 @@ components:
           required: [access_url]
           properties:
             access_url: {type: string, format: uri}
+            probe_path: {type: string, description: App-relative path for the exact deployment identity probe.}
     PreviewBrowserCheck:
       description: Browser verification tied to the selected release or PR workload set and GitHub Actions run.
       type: object
@@ -44293,6 +44294,7 @@ components:
         check:
           $ref: '#/components/schemas/PreviewBrowserCheck'
         access_url: {type: string, format: uri}
+        probe_path: {type: string, description: App-relative path for the exact deployment identity probe.}
         workload_access:
           type: array
           items: {$ref: '#/components/schemas/PreviewBrowserAccess'}

@@ -58,9 +58,19 @@ func TestPrivatePreviewEnvironmentBrowserCheck(t *testing.T) {
 		parent, err := store.CreateApp(ctx, state.App{AccountID: account.ID, ProjectID: project.ID, Slug: slug, WorkloadName: slug,
 			Type: state.AppTypeApp, Status: state.AppActive, RAMMB: 128})
 		must(err)
-		child, err := store.CreateApp(ctx, state.App{AccountID: account.ID, ProjectID: project.ID, Slug: "pr-42-" + slug, WorkloadName: slug,
+		preview := state.App{AccountID: account.ID, ProjectID: project.ID, Slug: "pr-42-" + slug, WorkloadName: slug,
 			Type: state.AppTypeApp, Status: state.AppActive, RAMMB: 128, PreviewOfSlug: slug, PreviewPrNumber: 42,
-			PreviewPrState: state.PreviewPrStateOpen, RequireAuthn: true})
+			PreviewPrState: state.PreviewPrStateOpen, RequireAuthn: true}
+		if slug == "browser-api" {
+			preview.OnlyAllowDeclaredRoutes = true
+			preview.DeclaredRoutes = []state.DeclaredRoute{
+				{Path: "/items/{id}", Methods: []string{http.MethodGet}},
+				{Path: "/submit", Methods: []string{http.MethodPost}},
+				{Path: "/ready", Methods: []string{http.MethodGet}},
+				{Path: "/catalog", Methods: []string{http.MethodGet}},
+			}
+		}
+		child, err := store.CreateApp(ctx, preview)
 		must(err)
 		return parent, child
 	}
@@ -144,6 +154,15 @@ func TestPrivatePreviewEnvironmentBrowserCheck(t *testing.T) {
 		grant, problem := server.exchangePreviewBrowserCheck(ctx, account, parent.ID, claims, request)
 		if problem != nil || len(grant.WorkloadAccess) != 2 || grant.Check.ID == "" {
 			t.Fatalf("unexpected grant result: %v", problem)
+		}
+		for _, workload := range grant.WorkloadAccess {
+			wantPath := "/"
+			if workload.ParentApp == backend.PreviewOfSlug {
+				wantPath = "/ready"
+			}
+			if workload.ProbePath != wantPath {
+				t.Fatalf("workload %s probe = %q, want %q", workload.ParentApp, workload.ProbePath, wantPath)
+			}
 		}
 		get("building", false)
 		if !fail {
@@ -544,6 +563,12 @@ func runPrivateEnvironmentBrowserFixture(t *testing.T, store *state.PgStore, gra
 		}
 		if _, err := store.AuthorizePreviewBrowserGrant(r.Context(), app.ID, workload.DeploymentID, previewaccess.TokenDigest(cookie.Value), time.Now()); err != nil {
 			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if app.OnlyAllowDeclaredRoutes && !slices.ContainsFunc(app.DeclaredRoutes, func(route state.DeclaredRoute) bool {
+			return route.Path == r.URL.Path && slices.Contains(route.Methods, r.Method)
+		}) {
+			http.NotFound(w, r)
 			return
 		}
 		w.Header().Set("X-Faas-Deployment-Id", workload.DeploymentID)

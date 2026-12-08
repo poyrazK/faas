@@ -74,6 +74,25 @@ receive({id: logCall.id, result: {structuredContent: {...verified, build_logs_ne
 await logRead;
 assert.equal(node("preview-log-lines").textContent, "Exact build output");
 
+const unavailableRead = node("refresh").handlers.click();
+const unavailableCall = messages.at(-1);
+assert.deepEqual({...unavailableCall.params.arguments}, nextPage("1").arguments);
+const unavailable = {...verified, build_logs_next: undefined, preview: {...verified.preview, build_id: undefined,
+  build_log_page: {...log, after_seq: "1", status: "unavailable", lines: []}}};
+receive({id: unavailableCall.id, result: {structuredContent: unavailable}});
+await unavailableRead;
+assert.match(node("preview-log-status").textContent, /unavailable/);
+toolResult(verified);
+const recoveredRead = node("refresh").handlers.click();
+const recoveredCall = messages.at(-1);
+assert.deepEqual({...recoveredCall.params.arguments}, nextPage("1").arguments);
+receive({id: recoveredCall.id, result: {structuredContent: {...verified, build_logs_next: nextPage("2"),
+  preview: {...verified.preview, build_log_page: {...log, after_seq: "1", next_after_seq: "2",
+    lines: [{seq: "2", line: "Recovered output"}]}}}}});
+await recoveredRead;
+assert.equal(node("preview-log-lines").textContent, "Exact build output\nRecovered output");
+assert.equal(node("preview-log-status").hidden, true);
+
 toolResult({...verified, source_url: url + "?preview_head=" + built + "#preview-response"});
 assert.match(node("message").textContent, /Could not confirm the exact preview/);
 assert.equal(node("release").href, verified.source_url);

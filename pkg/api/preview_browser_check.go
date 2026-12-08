@@ -49,6 +49,7 @@ type PreviewBrowserWorkload struct {
 type PreviewBrowserAccess struct {
 	PreviewBrowserWorkload
 	AccessURL string `json:"access_url"`
+	ProbePath string `json:"probe_path,omitempty"`
 }
 
 type PreviewBrowserCheck struct {
@@ -72,6 +73,7 @@ type PreviewBrowserCheck struct {
 type PreviewBrowserCheckGrant struct {
 	Check          PreviewBrowserCheck    `json:"check"`
 	AccessURL      string                 `json:"access_url,omitempty"`
+	ProbePath      string                 `json:"probe_path,omitempty"`
 	WorkloadAccess []PreviewBrowserAccess `json:"workload_access,omitempty"`
 }
 

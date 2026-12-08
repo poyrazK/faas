@@ -6,6 +6,8 @@ from typing import Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 T = TypeVar("T", bound="PreviewBrowserAccess")
 
 
@@ -19,6 +21,8 @@ class PreviewBrowserAccess:
     deployment_id: str
     commit_sha: str
     access_url: str
+    probe_path: str | Unset = UNSET
+    """App-relative path for the exact deployment identity probe."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -34,6 +38,8 @@ class PreviewBrowserAccess:
 
         access_url = self.access_url
 
+        probe_path = self.probe_path
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -46,6 +52,8 @@ class PreviewBrowserAccess:
                 "access_url": access_url,
             }
         )
+        if probe_path is not UNSET:
+            field_dict["probe_path"] = probe_path
 
         return field_dict
 
@@ -64,6 +72,8 @@ class PreviewBrowserAccess:
 
         access_url = d.pop("access_url")
 
+        probe_path = d.pop("probe_path", UNSET)
+
         preview_browser_access = cls(
             workload=workload,
             parent_app=parent_app,
@@ -71,6 +81,7 @@ class PreviewBrowserAccess:
             deployment_id=deployment_id,
             commit_sha=commit_sha,
             access_url=access_url,
+            probe_path=probe_path,
         )
 
         preview_browser_access.additional_properties = d

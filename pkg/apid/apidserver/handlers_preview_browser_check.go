@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -54,8 +55,7 @@ func (s *server) exchangePreviewBrowserCheck(ctx context.Context, account state.
 	}
 	if request.Outcome == "" {
 		check.Outcome = api.PreviewBrowserCheckRunning
-		link, problem := s.beginPreviewBrowserCheck(ctx, recorder, target, app, check)
-		return api.PreviewBrowserCheckGrant{Check: check, AccessURL: link}, problem
+		return s.beginPreviewBrowserCheck(ctx, recorder, target, app, check)
 	}
 	if err := recorder.FinishPreviewBrowserCheck(ctx, target, check); err != nil {
 		return response, previewBrowserCheckStoreProblem(err)
@@ -116,18 +116,19 @@ func (s *server) previewBrowserCheckTarget(ctx context.Context, reader state.PRP
 	return state.PreviewBrowserCheckTarget{PRPreviewSet: env.Set, GitHubDeploymentID: request.GitHubDeploymentID, RunAttempt: attempt}, app, nil
 }
 
-func (s *server) beginPreviewBrowserCheck(ctx context.Context, store state.PreviewBrowserCheckStore, target state.PreviewBrowserCheckTarget, app state.App, check api.PreviewBrowserCheck) (string, *api.Problem) {
+func (s *server) beginPreviewBrowserCheck(ctx context.Context, store state.PreviewBrowserCheckStore, target state.PreviewBrowserCheckTarget, app state.App, check api.PreviewBrowserCheck) (api.PreviewBrowserCheckGrant, *api.Problem) {
+	response := api.PreviewBrowserCheckGrant{Check: check}
 	dep, err := s.store.DeploymentByID(ctx, check.DeploymentID)
 	if problem := previewBrowserCheckLookupProblem(err); problem != nil {
-		return "", problem
+		return response, problem
 	}
 	address, err := s.mcpReadinessPreview(ctx, app, dep)
 	if err != nil {
-		return "", api.ErrCapacity("could not resolve the exact deployment hostname")
+		return response, api.ErrCapacity("could not resolve the exact deployment hostname")
 	}
 	link, err := url.Parse(address)
 	if err != nil {
-		return "", api.ErrCapacity("the deployment hostname is unavailable")
+		return response, api.ErrCapacity("the deployment hostname is unavailable")
 	}
 	expires := check.UpdatedAt.Add(previewBrowserCheckTTL)
 	if app.PreviewExpiresAt != nil && app.PreviewExpiresAt.Before(expires) {
@@ -138,10 +139,32 @@ func (s *server) beginPreviewBrowserCheck(ctx context.Context, store state.Previ
 		AppID: app.ID, DeploymentID: dep.ID, TokenDigest: previewaccess.TokenDigest(token), ExpiresAt: expires,
 	})
 	if err != nil {
-		return "", previewBrowserCheckStoreProblem(err)
+		return response, previewBrowserCheckStoreProblem(err)
 	}
 	link.Path, link.Fragment = previewaccess.AccessPath, token
-	return link.String(), nil
+	response.AccessURL = link.String()
+	response.ProbePath = s.previewBrowserProbePath(app, dep, &target.ResponseVerification)
+	return response, nil
+}
+
+// previewBrowserProbePath prefers a response check for this deployment. A
+// project workload can also use an explicit GET route without a response check.
+func (s *server) previewBrowserProbePath(app state.App, dep state.Deployment, recorded *api.PreviewVerificationResponse) string {
+	native := state.NativePRPreviewDeploymentVerification(dep, app.Slug, s.platformHost())
+	for _, check := range []*api.PreviewVerificationResponse{native, recorded} {
+		if check != nil && check.Verified && check.Matches(app.Slug, dep.CommitSHA, dep.ID) &&
+			api.ValidDeploymentResponseCheckPath(check.CheckedPath) {
+			return check.CheckedPath
+		}
+	}
+	if app.OnlyAllowDeclaredRoutes {
+		for _, route := range app.DeclaredRoutes {
+			if slices.Contains(route.Methods, http.MethodGet) && api.ValidStagedProductionVerificationPath(route.Path) {
+				return route.Path
+			}
+		}
+	}
+	return "/"
 }
 
 func previewBrowserCheckLookupProblem(err error) *api.Problem {

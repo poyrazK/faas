@@ -4,8 +4,14 @@ const path = require("node:path");
 const requireFromRepo = createRequire(path.resolve("package.json"));
 const { chromium } = requireFromRepo("@playwright/test");
 
-async function openWorkload(context, accessURL, deploymentID) {
+async function openWorkload(context, accessURL, deploymentID, probePath = "/") {
   const access = new URL(accessURL);
+  if (typeof probePath !== "string" || !probePath.startsWith("/") || probePath.startsWith("//") ||
+      /[\\#\x00-\x1f\x7f]/.test(probePath)) {
+    throw new Error("Invalid deployment probe path");
+  }
+  const probe = new URL(probePath, access);
+  if (probe.origin !== access.origin) throw new Error("Unexpected deployment probe origin");
   const token = access.hash.slice(1);
   access.hash = "";
   const redeem = await context.request.post(access.href, {
@@ -17,11 +23,10 @@ async function openWorkload(context, accessURL, deploymentID) {
 
   const page = await context.newPage();
   try {
-    const probe = new URL("/", access).href;
-    const responsePromise = page.waitForResponse(response => response.url() === probe, { timeout: 15000 });
+    const responsePromise = page.waitForResponse(response => response.url() === probe.href, { timeout: 15000 });
     const [response] = await Promise.all([
       responsePromise,
-      page.goto(probe, { waitUntil: "commit", timeout: 15000 }),
+      page.goto(probe.href, { waitUntil: "commit", timeout: 15000 }),
     ]);
     if (await response.headerValue("x-faas-deployment-id") !== deploymentID) {
       throw new Error("Unexpected deployment identity");
@@ -33,15 +38,15 @@ async function openWorkload(context, accessURL, deploymentID) {
 }
 
 async function main() {
-  const { accessURL, deploymentID, directory, workloads, parent } = JSON.parse(await readStdin());
-  const targets = workloads || [{ access_url: accessURL, deployment_id: deploymentID, parent_app: parent }];
+  const { accessURL, deploymentID, directory, workloads, parent, probePath } = JSON.parse(await readStdin());
+  const targets = workloads || [{ access_url: accessURL, deployment_id: deploymentID, parent_app: parent, probe_path: probePath }];
   const browser = await chromium.launch({ executablePath: process.env.GREGALE_BROWSER_EXECUTABLE });
   try {
     const context = await browser.newContext();
     let baseURL;
     const observed = [];
     for (const target of targets) {
-      const origin = await openWorkload(context, target.access_url, target.deployment_id);
+      const origin = await openWorkload(context, target.access_url, target.deployment_id, target.probe_path);
       observed.push(target.deployment_id);
       if (target.parent_app === parent) baseURL = origin;
     }

@@ -23,6 +23,8 @@ class PreviewBrowserCheckGrant:
     check: PreviewBrowserCheck
     """Browser verification tied to the selected release or PR workload set and GitHub Actions run."""
     access_url: str | Unset = UNSET
+    probe_path: str | Unset = UNSET
+    """App-relative path for the exact deployment identity probe."""
     workload_access: list[PreviewBrowserAccess] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -30,6 +32,8 @@ class PreviewBrowserCheckGrant:
         check = self.check.to_dict()
 
         access_url = self.access_url
+
+        probe_path = self.probe_path
 
         workload_access: list[dict[str, Any]] | Unset = UNSET
         if not isinstance(self.workload_access, Unset):
@@ -47,6 +51,8 @@ class PreviewBrowserCheckGrant:
         )
         if access_url is not UNSET:
             field_dict["access_url"] = access_url
+        if probe_path is not UNSET:
+            field_dict["probe_path"] = probe_path
         if workload_access is not UNSET:
             field_dict["workload_access"] = workload_access
 
@@ -62,6 +68,8 @@ class PreviewBrowserCheckGrant:
 
         access_url = d.pop("access_url", UNSET)
 
+        probe_path = d.pop("probe_path", UNSET)
+
         _workload_access = d.pop("workload_access", UNSET)
         workload_access: list[PreviewBrowserAccess] | Unset = UNSET
         if _workload_access is not UNSET:
@@ -74,6 +82,7 @@ class PreviewBrowserCheckGrant:
         preview_browser_check_grant = cls(
             check=check,
             access_url=access_url,
+            probe_path=probe_path,
             workload_access=workload_access,
         )
 

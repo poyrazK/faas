@@ -10,6 +10,10 @@ import type { PreviewBrowserCheck } from './PreviewBrowserCheck.js';
 export type PreviewBrowserCheckGrant = {
   check: PreviewBrowserCheck;
   access_url?: string;
+  /**
+   * App-relative path for the exact deployment identity probe.
+   */
+  probe_path?: string;
   workload_access?: Array<PreviewBrowserAccess>;
 };
 

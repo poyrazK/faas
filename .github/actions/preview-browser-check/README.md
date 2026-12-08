@@ -11,8 +11,10 @@ Add the spec, a root `package.json`, and a locked `@playwright/test` dependency
 to the repository. The workflow installs Chromium and runs the spec at the
 deployed commit. Use relative URLs with Playwright's `page` or `request`
 fixture. The action supplies its own Chromium configuration, base URL,
-and host-only browser session for the deployment. The check makes an
-initial browser request to `/` to confirm the response's deployment ID.
+and host-only browser session for the deployment. The initial browser request
+uses the granted verification path to confirm the response's deployment ID.
+Gregale can also select an explicitly declared GET route for a workload
+without a response check. Grants without a probe path use `/`.
 
 ```ts
 import { expect, test } from '@playwright/test';

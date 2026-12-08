@@ -382,7 +382,7 @@
       }
     } else if (p.build_id !== log.build) {
       log.warning = "Build logs are unavailable for the selected build.";
-      log.next = null;
+      if (p.build_id) log.next = null;
       log.more = false;
     }
     box.hidden = false;
@@ -406,7 +406,7 @@
     if (page.status === "unavailable" && !page.lines.length && !page.more && page.next_after_seq === log.after) {
       log.started = true;
       log.more = false;
-      log.next = null;
+      // Keep the verified cursor so refresh can retry this exact log page.
       log.warning = "Build logs are unavailable for the selected build.";
       return true;
     }

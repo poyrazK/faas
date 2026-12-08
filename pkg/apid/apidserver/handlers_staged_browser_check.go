@@ -94,6 +94,7 @@ func (s *server) exchangeStagedBrowserCheck(ctx context.Context, account state.A
 	if recorded.Outcome != api.PreviewBrowserCheckPassed {
 		link.Path, link.Fragment = previewaccess.AccessPath, token
 		response.AccessURL = link.String()
+		response.ProbePath = httpCheck.Path
 	}
 	return response, nil
 }

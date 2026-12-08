@@ -8,5 +8,9 @@ import type { PreviewBrowserWorkload } from './PreviewBrowserWorkload.js';
  */
 export type PreviewBrowserAccess = (PreviewBrowserWorkload & {
   access_url: string;
+  /**
+   * App-relative path for the exact deployment identity probe.
+   */
+  probe_path?: string;
 });
 
