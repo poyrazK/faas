@@ -38,15 +38,8 @@ func DeliverRouteObject(ctx context.Context, registry *Registry, st RouteDeliver
 	if !ok {
 		return intent, ErrUnavailable
 	}
-	lock, err := locks.GetObjectBucketObjectLock(ctx, bucket.AccountID, bucket.AppID, bucket.ID)
-	if err != nil {
+	if err := objectLockWriteAdmitted(ctx, locks, backend, bucket); err != nil {
 		return intent, err
-	}
-	if (lock.EnabledRequired || lock.NativeEnabledObserved) && !backend.ObjectLock.Enabled {
-		return intent, ErrUnsupported
-	}
-	if lock.ObservedConfiguration != nil && lock.ObservedConfiguration.DefaultRetention != nil && lock.ObservedConfiguration.DefaultRetention.DefaultEventHold != nil && !backend.ObjectLock.EventHolds {
-		return intent, ErrUnsupported
 	}
 	if !intent.Encryption.Empty() && backend.Encryption.VerifySnapshot(bucket.AccountID, intent.Encryption) != nil {
 		return intent, ErrConfiguration
@@ -65,6 +58,24 @@ func DeliverRouteObject(ctx context.Context, registry *Registry, st RouteDeliver
 	}
 	h := uploadHandler{registry: registry, requestMetrics: st, now: func() time.Time { return time.Now().UTC() }, log: slog.Default()}
 	return h.deliverRouteObject(ctx, st, writer, bucket, current, body)
+}
+
+// objectLockWriteAdmitted refuses a server-side write the bucket's object
+// lock would need but the backend cannot apply: lock required or observed
+// natively without backend support, or a default event hold without event
+// holds.
+func objectLockWriteAdmitted(ctx context.Context, locks state.ObjectBucketObjectLockStore, backend Backend, bucket state.ObjectBucket) error {
+	lock, err := locks.GetObjectBucketObjectLock(ctx, bucket.AccountID, bucket.AppID, bucket.ID)
+	if err != nil {
+		return err
+	}
+	if (lock.EnabledRequired || lock.NativeEnabledObserved) && !backend.ObjectLock.Enabled {
+		return ErrUnsupported
+	}
+	if lock.ObservedConfiguration != nil && lock.ObservedConfiguration.DefaultRetention != nil && lock.ObservedConfiguration.DefaultRetention.DefaultEventHold != nil && !backend.ObjectLock.EventHolds {
+		return ErrUnsupported
+	}
+	return nil
 }
 
 func (h *uploadHandler) deliverRouteObject(ctx context.Context, st RouteDeliveryStore, writer TrackedObjectWriter, bucket state.ObjectBucket, c state.ObjectUploadCompletion, body io.Reader) (state.ObjectUploadCompletion, error) {
