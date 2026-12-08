@@ -501,8 +501,8 @@ test('packed SDK exposes isolated clients, pagination, waiters and the legacy mi
     client.runExecution({ runtime: 'node22' });
     // @ts-expect-error generated execution inputs remain checked
     preview.runExecution({ runtime: 'unsupported' });
-    // @ts-expect-error preview APIs are not exposed by the public factory
-    void client.flags;
+    // @ts-expect-error analytics settings remain preview-only
+    void client.flags.getProjectAnalyticsSettings;
     // @ts-expect-error generated method arguments remain checked
     client.apps.getApp({});
     // @ts-expect-error request options cannot replace required API parameters

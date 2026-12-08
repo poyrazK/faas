@@ -224,8 +224,9 @@ test('typed errors and binary responses use the isolated transport', async () =>
 test('public and preview client surfaces preserve generated signatures and capability boundaries', () => {
   const client = createClient('https://public.test');
   const preview = createPreviewClient('https://preview.test');
-  assert.equal('flags' in client, false);
-  assert.equal(typeof preview.flags, 'object');
+  assert.equal(typeof client.flags.postAnalyticsEvents, 'function');
+  assert.equal('getProjectAnalyticsSettings' in client.flags, false);
+  assert.equal(typeof preview.flags.getProjectAnalyticsSettings, 'function');
   assert.ok(Object.isFrozen(client) && Object.isFrozen(client.apps));
   // Compile-time checks exercise the published signatures without making requests.
   if (false) {
@@ -233,8 +234,8 @@ test('public and preview client surfaces preserve generated signatures and capab
     void result;
     // @ts-expect-error slug remains required
     client.apps.getApp({});
-    // @ts-expect-error preview-only namespace is excluded from the default entry
-    client.flags;
+    // @ts-expect-error analytics settings remain preview-only
+    client.flags.getProjectAnalyticsSettings;
     // @ts-expect-error generated static names are accessed through namespaces
     client.AppsService;
     // @ts-expect-error clients expose no global installation lifecycle
