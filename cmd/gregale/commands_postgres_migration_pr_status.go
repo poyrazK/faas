@@ -92,6 +92,12 @@ func cmdPostgresMigrationPRStatus(app string, pr int64, baseSHA, headSHA string,
 // Only pending verdicts are polled. Retain the last complete observation if
 // the caller's deadline or interrupt stops a later request mid-flight.
 func observePostgresMigrationPRStatus(ctx context.Context, read func(context.Context) (postgresMigrationPRStatusResult, error), wait bool) (postgresMigrationPRStatusResult, error) {
+	if wait {
+		readOnce := read
+		read = func(ctx context.Context) (postgresMigrationPRStatusResult, error) {
+			return readPostgresBackupWithRetry(ctx, postgresMigrationPRPollInterval, readOnce)
+		}
+	}
 	var last postgresMigrationPRStatusResult
 	announced := false
 	for ctx.Err() == nil {

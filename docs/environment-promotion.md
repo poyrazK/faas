@@ -1001,7 +1001,11 @@ needs at least three samples per database to estimate the serial work through
 verification and cleanup. JSON exposes the range and its evaluation time in
 `progress`. If the batch is waiting for capacity or the history is insufficient,
 `estimate_status` is `unknown` and `estimate_reason` explains why. Use the
-current backup verdict to decide whether to retry promotion.
+current backup verdict to decide whether to retry promotion. A batch that
+still has work to start when three hours have passed since creation or the
+latest item's completion ends as `blocked`. Its receipt retains the last
+blocker in `code`, or reports `batch_admission_timeout` if no blocker was
+recorded. The terminal receipt is available for 30 days.
 
 ### Verify destination health during environment promotion
 

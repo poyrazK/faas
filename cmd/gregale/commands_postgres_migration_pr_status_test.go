@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -104,6 +105,46 @@ func TestPostgresMigrationWaitKeepsObservationOnInterrupt(t *testing.T) {
 		}, true)
 		if !errors.Is(err, context.Canceled) || last.Status != "queued" || last.Readiness.Status != "pending" {
 			t.Fatalf("lost the last observation: %+v (%v)", last, err)
+		}
+	})
+}
+
+func TestPostgresMigrationWaitRetriesTemporaryReads(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		capacity := &api.APIError{Problem: *api.ErrCapacity("could not read the rehearsal")}
+		pending := postgresMigrationPRStatusResult{
+			PostgresMigrationPullRequest: api.PostgresMigrationPullRequest{App: "orders", PR: 42, Status: "queued"},
+			Readiness:                    &postgresrehearsal.PullRequestReadiness{Status: "pending"},
+		}
+		passed := postgresMigrationPRStatusResult{
+			PostgresMigrationPullRequest: api.PostgresMigrationPullRequest{App: "orders", PR: 42, Status: "passed"},
+			Readiness:                    &postgresrehearsal.PullRequestReadiness{Status: "passed", Passed: true},
+		}
+		var reads []time.Duration
+		read := func(context.Context) (postgresMigrationPRStatusResult, error) {
+			reads = append(reads, time.Since(start))
+			switch len(reads) {
+			case 1, 3:
+				return postgresMigrationPRStatusResult{}, api.WithReadRetryAt(capacity, time.Now().Add(8*time.Second))
+			case 2:
+				return pending, nil
+			default:
+				return passed, nil
+			}
+		}
+		out, err := observePostgresMigrationPRStatus(ctx, read, true)
+		want := []time.Duration{0, 8 * time.Second, 13 * time.Second, 21 * time.Second}
+		if err != nil || out.Readiness == nil || !out.Readiness.Passed || !slices.Equal(reads, want) {
+			t.Fatalf("wait returned %+v (%v) with reads at %v, want %v", out, err, reads, want)
+		}
+
+		reads = nil
+		_, err = observePostgresMigrationPRStatus(ctx, read, false)
+		if !api.TransientReadError(err) || len(reads) != 1 {
+			t.Fatalf("one-shot read returned %v after %d requests", err, len(reads))
 		}
 	})
 }

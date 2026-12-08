@@ -939,6 +939,86 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 		}
 	})
 
+	t.Run("waiting backup batch retains its terminal blocker", func(t *testing.T) {
+		environment, second := uuid.NewString(), uuid.NewString()
+		if _, err := catalog.Exec(ctx, "INSERT INTO project_environments VALUES ($1)", environment); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := catalog.Exec(ctx, "INSERT INTO managed_postgres_databases VALUES ($1,$2,$3,'ready')", second, owner, org); err != nil {
+			t.Fatal(err)
+		}
+		scope := BackupBatchScope{ID: uuid.NewString(), EnvironmentID: environment, OwnerID: owner, OrgID: org}
+		preview := api.ProjectEnvironmentBackupBatchPlan{
+			BatchID: scope.ID, EnvironmentID: environment, Environment: "production", PlanDigest: strings.Repeat("a", 64),
+			Databases: []api.ProjectEnvironmentBackupBatchDatabase{
+				{DatabaseID: database, Action: "refresh"}, {DatabaseID: second, Action: "refresh"},
+			},
+		}
+		authority := &BackupBatchAuthority{KeyID: uuid.NewString()}
+		if err := schedules.CreateBackupBatch(ctx, scope, preview, strings.Repeat("b", 64), authority); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := catalog.Exec(ctx, "UPDATE native_postgres_backup_refresh_batches SET created_at=now()-interval '31 days', error_code='schedule_busy' WHERE id=$1", scope.ID); err != nil {
+			t.Fatal(err)
+		}
+		read := func(wantState string) api.ProjectEnvironmentBackupBatch {
+			t.Helper()
+			batch, _, err := schedules.GetBackupBatch(ctx, scope)
+			if err != nil || batch.State != wantState || batch.Code != "schedule_busy" {
+				t.Fatalf("expected %s receipt with schedule_busy, got %+v (%v)", wantState, batch, err)
+			}
+			return batch
+		}
+		q := sqlc.New()
+		if err := q.PruneNativePostgresBackupRefreshBatches(ctx, catalog); err != nil {
+			t.Fatal(err)
+		}
+		waiting := read("waiting")
+		childID := waiting.Items[0].OperationID
+		if _, err := catalog.Exec(ctx, `INSERT INTO native_postgres_backup_refreshes
+			(database_id, id, owner_id, org_id, policy_subject, configuration_id, plan_digest, bucket_account_id, bucket_app_id, bucket_id,
+			 batch_id, state, finished_at)
+			VALUES ($1,$2,$3,$4,$3,gen_random_uuid(),'digest',$5,$6,$7,$8,'passed',now())`,
+			database, childID, owner, org, dest.BucketAccountID, dest.BucketAppID, dest.BucketID, scope.ID); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if _, err := catalog.Exec(ctx, "DELETE FROM native_postgres_backup_refreshes WHERE database_id=$1 AND id=$2", database, childID); err != nil {
+				t.Error(err)
+			}
+		})
+		claimBatch := func() BackupBatchClaim {
+			t.Helper()
+			claim, found, err := schedules.ClaimBackupBatch(ctx)
+			if err != nil || !found || claim.Scope != scope {
+				t.Fatalf("claim batch: %+v (%v)", claim, err)
+			}
+			return claim
+		}
+		claim := claimBatch()
+		if expired, err := schedules.ExpireBackupBatchAdmission(ctx, claim); err != nil || expired {
+			t.Fatalf("recent child should reset the admission deadline: expired=%t (%v)", expired, err)
+		}
+		if err := schedules.RescheduleBackupBatch(ctx, claim, 0, "schedule_busy"); err != nil {
+			t.Fatal(err)
+		}
+		read("waiting")
+		if _, err := catalog.Exec(ctx, "UPDATE native_postgres_backup_refreshes SET finished_at=now()-interval '4 hours' WHERE database_id=$1 AND id=$2", database, childID); err != nil {
+			t.Fatal(err)
+		}
+		if expired, err := schedules.ExpireBackupBatchAdmission(ctx, claimBatch()); err != nil || !expired {
+			t.Fatalf("stalled batch did not expire: expired=%t (%v)", expired, err)
+		}
+		blocked := read("blocked")
+		if !blocked.Done() || blocked.Items[1].Refresh != nil {
+			t.Fatalf("admission deadline did not settle the waiting batch: %+v", blocked)
+		}
+		if err := q.PruneNativePostgresBackupRefreshBatches(ctx, catalog); err != nil {
+			t.Fatal(err)
+		}
+		read("blocked")
+	})
+
 	t.Run("approved backup batch resumes between databases", func(t *testing.T) {
 		second := uuid.NewString()
 		if _, err := catalog.Exec(ctx, "INSERT INTO managed_postgres_databases VALUES ($1, $2, $3, 'ready')", second, owner, org); err != nil {

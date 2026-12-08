@@ -82,6 +82,9 @@ func (s *server) processEnvironmentBackupBatch(ctx context.Context) (bool, error
 	if batch.State == "running" {
 		return true, s.postgresBackupSchedules.RescheduleBackupBatch(ctx, claim, 0, "")
 	}
+	if expired, err := s.postgresBackupSchedules.ExpireBackupBatchAdmission(ctx, claim); err != nil || expired {
+		return true, err
+	}
 
 	code, started, retry := s.advanceClaimedEnvironmentBackupBatch(ctx, claim, batch, scopeDigest)
 	switch {

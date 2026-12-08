@@ -189,6 +189,14 @@ func (s *BackupSchedules) ClaimBackupBatch(ctx context.Context) (BackupBatchClai
 	}, true, nil
 }
 
+// ExpireBackupBatchAdmission settles a claimed batch whose next item ran out of time.
+func (s *BackupSchedules) ExpireBackupBatchAdmission(ctx context.Context, claim BackupBatchClaim) (bool, error) {
+	count, err := sqlc.New().ExpireNativePostgresBackupRefreshBatchAdmission(ctx, s.store, sqlc.ExpireNativePostgresBackupRefreshBatchAdmissionParams{
+		ID: scheduleUUID(claim.Scope.ID), ClaimedUntil: claim.claimedUntil,
+	})
+	return count != 0, err
+}
+
 func (s *BackupSchedules) RescheduleBackupBatch(ctx context.Context, claim BackupBatchClaim, delay time.Duration, code string) error {
 	return sqlc.New().RescheduleNativePostgresBackupRefreshBatch(ctx, s.store, sqlc.RescheduleNativePostgresBackupRefreshBatchParams{
 		ID: scheduleUUID(claim.Scope.ID), ClaimedUntil: claim.claimedUntil, Code: code,

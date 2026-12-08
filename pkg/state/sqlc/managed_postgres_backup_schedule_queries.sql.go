@@ -317,6 +317,32 @@ func (q *Queries) DeleteNativePostgresBackupSchedule(ctx context.Context, db DBT
 	return result.RowsAffected(), nil
 }
 
+const expireNativePostgresBackupRefreshBatchAdmission = `-- name: ExpireNativePostgresBackupRefreshBatchAdmission :execrows
+UPDATE native_postgres_backup_refresh_batches b
+SET finished_at = clock_timestamp(), error_code = COALESCE(NULLIF(b.error_code, ''), 'batch_admission_timeout')
+WHERE b.id = $1 AND b.finished_at IS NULL AND b.retry_at = $2
+  AND b.created_at <= statement_timestamp() - interval '3 hours'
+  AND NOT EXISTS (
+      SELECT 1 FROM native_postgres_backup_refreshes r
+      WHERE r.batch_id = b.id
+        AND (r.finished_at IS NULL OR r.finished_at > statement_timestamp() - interval '3 hours')
+  )
+`
+
+type ExpireNativePostgresBackupRefreshBatchAdmissionParams struct {
+	ID           pgtype.UUID
+	ClaimedUntil pgtype.Timestamptz
+}
+
+// Start the next item's admission window when the previous refresh finishes.
+func (q *Queries) ExpireNativePostgresBackupRefreshBatchAdmission(ctx context.Context, db DBTX, arg ExpireNativePostgresBackupRefreshBatchAdmissionParams) (int64, error) {
+	result, err := db.Exec(ctx, expireNativePostgresBackupRefreshBatchAdmission, arg.ID, arg.ClaimedUntil)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const expireReviewedBackupFirstRunVerificationWaits = `-- name: ExpireReviewedBackupFirstRunVerificationWaits :exec
 WITH expired AS (
     SELECT s.database_id, r.plan_id,
@@ -969,7 +995,8 @@ DELETE FROM native_postgres_backup_refresh_batches b
 WHERE b.id IN (
     SELECT candidate.id FROM native_postgres_backup_refresh_batches candidate
     WHERE candidate.finished_at < clock_timestamp() - interval '30 days'
-       OR (candidate.finished_at IS NULL AND candidate.created_at < clock_timestamp() - interval '30 days'
+       OR (candidate.finished_at IS NULL AND candidate.retry_at IS NULL
+           AND candidate.created_at < clock_timestamp() - interval '30 days'
            AND NOT EXISTS (
                SELECT 1 FROM native_postgres_backup_refreshes r
                WHERE r.batch_id = candidate.id AND r.finished_at IS NULL

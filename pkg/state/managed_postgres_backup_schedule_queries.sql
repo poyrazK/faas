@@ -549,7 +549,8 @@ DELETE FROM native_postgres_backup_refresh_batches b
 WHERE b.id IN (
     SELECT candidate.id FROM native_postgres_backup_refresh_batches candidate
     WHERE candidate.finished_at < clock_timestamp() - interval '30 days'
-       OR (candidate.finished_at IS NULL AND candidate.created_at < clock_timestamp() - interval '30 days'
+       OR (candidate.finished_at IS NULL AND candidate.retry_at IS NULL
+           AND candidate.created_at < clock_timestamp() - interval '30 days'
            AND NOT EXISTS (
                SELECT 1 FROM native_postgres_backup_refreshes r
                WHERE r.batch_id = candidate.id AND r.finished_at IS NULL
@@ -582,6 +583,18 @@ UPDATE native_postgres_backup_refresh_batches b
 SET retry_at = clock_timestamp() + interval '30 seconds'
 FROM candidate WHERE b.id = candidate.id
 RETURNING b.*;
+
+-- name: ExpireNativePostgresBackupRefreshBatchAdmission :execrows
+-- Start the next item's admission window when the previous refresh finishes.
+UPDATE native_postgres_backup_refresh_batches b
+SET finished_at = clock_timestamp(), error_code = COALESCE(NULLIF(b.error_code, ''), 'batch_admission_timeout')
+WHERE b.id = @id AND b.finished_at IS NULL AND b.retry_at = @claimed_until
+  AND b.created_at <= statement_timestamp() - interval '3 hours'
+  AND NOT EXISTS (
+      SELECT 1 FROM native_postgres_backup_refreshes r
+      WHERE r.batch_id = b.id
+        AND (r.finished_at IS NULL OR r.finished_at > statement_timestamp() - interval '3 hours')
+  );
 
 -- name: RescheduleNativePostgresBackupRefreshBatch :exec
 UPDATE native_postgres_backup_refresh_batches
