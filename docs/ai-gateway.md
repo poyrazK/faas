@@ -6,9 +6,8 @@ gateway holds the provider key, enforces token and cost caps before a call
 reaches the provider, and records usage and cost per app, model and end user.
 
 The AI gateway is in **beta** on Hobby, Pro and Scale. `gregale feature list`
-(or `GET /v1/capabilities`) shows whether it is on for your account; while the
-beta rolls out, contact support if it is not. Managed prompts
-([SDK helpers](#sdk-helpers)) and access tokens
+(or `GET /v1/capabilities`) shows whether it is on for your account. Managed
+prompts ([SDK helpers](#sdk-helpers)) and access tokens
 ([Outside Gregale](#outside-gregale)) are still in preview and are enabled per
 account; contact support to have them turned on.
 

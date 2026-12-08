@@ -399,6 +399,9 @@ func newWAFReviewAcc(k wafReviewKey, rule state.EdgeRule) *wafReviewAcc {
 		Category: api.EdgeWAFRuleCategory(k.crs), KnownFalsePositive: api.EdgeWAFKnownFalsePositive(k.crs),
 		RequestIDs: []string{},
 	}
+	if _, ok := api.EdgeWAFEmergencyRuleIDForUUID(k.rule); ok {
+		g.Category, g.KnownFalsePositive = api.EdgeWAFEmergencyCategory, ""
+	}
 	if waf := rule.Action.WAF; waf != nil {
 		g.RuleMode = waf.Mode
 		g.Excluded = slices.Contains(waf.ExcludeRuleIDs, k.crs)

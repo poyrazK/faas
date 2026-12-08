@@ -1407,6 +1407,215 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/outbound/integrations/{integration}/ai:
+    parameters:
+      - name: integration
+        in: path
+        required: true
+        description: UUID of the customer-owned integration whose AI gateway settings are being changed.
+        schema: {type: string, format: uuid}
+    put:
+      tags: [outbound]
+      operationId: setOutboundIntegrationAIPolicy
+      summary: Set or clear a customer-owned integration's AI provider and daily token limit.
+      description: Requires MFA and deploy-write scope. The gateway extracts token usage from responses in the selected provider's format and stops new calls once the UTC day's settled input plus output tokens reach the limit; calls already in flight may finish above it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PutOutboundAIPolicyRequest'}
+      responses:
+        '204': {description: AI gateway settings updated; no body returned.}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/outbound/integrations/{integration}/ai-usage:
+    parameters:
+      - name: integration
+        in: path
+        required: true
+        description: UUID of the integration whose AI usage is being read.
+        schema: {type: string, format: uuid}
+    get:
+      tags: [outbound]
+      operationId: getOutboundIntegrationAIUsage
+      summary: Read one UTC day of AI gateway token usage by caller and model.
+      description: Requires MFA and read scope. Rollups are kept for 90 days.
+      parameters:
+        - name: date
+          in: query
+          required: false
+          description: UTC day as YYYY-MM-DD within the last 90 days; defaults to today.
+          schema: {type: string, format: date}
+      responses:
+        '200':
+          description: AI usage for the selected day.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OutboundAIUsageResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/outbound/integrations/{integration}/ai-usage/users:
+    parameters:
+      - name: integration
+        in: path
+        required: true
+        description: UUID of the integration whose per-end-user AI usage is being read.
+        schema: {type: string, format: uuid}
+    get:
+      tags: [outbound]
+      operationId: getOutboundIntegrationAIUserUsage
+      summary: Read one UTC day of AI gateway usage by end user.
+      description: >-
+        Requires MFA and read scope. End users are the X-Gregale-AI-User values apps send; rows are kept for 31 days and listed by cost, then tokens.
+      parameters:
+        - name: date
+          in: query
+          required: false
+          description: UTC day as YYYY-MM-DD within the last 31 days; defaults to today.
+          schema: {type: string, format: date}
+        - name: end_user
+          in: query
+          required: false
+          description: Read only this end user's row ("~other" reads the overflow row).
+          schema: {type: string, maxLength: 64}
+        - name: limit
+          in: query
+          required: false
+          description: Rows to return, 1 to 1000; defaults to 1000.
+          schema: {type: integer, minimum: 1, maximum: 1000}
+      responses:
+        '200':
+          description: Per-end-user AI usage for the selected day.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OutboundAIUserUsageResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/outbound/integrations/{integration}/ai-usage/users/export:
+    parameters:
+      - name: integration
+        in: path
+        required: true
+        description: UUID of the integration whose per-end-user AI usage is exported.
+        schema: {type: string, format: uuid}
+    get:
+      tags: [outbound]
+      operationId: exportOutboundIntegrationAIUserUsage
+      summary: Export per-end-user AI gateway usage for a range of UTC days.
+      description: >-
+        Requires MFA and read scope. Streams every per-end-user row of the days from through to, ordered by day and end user. CSV columns are usage_date, end_user, requests, error_requests, input_tokens, output_tokens, tokens and cost_millicents; NDJSON lines carry the same fields.
+      parameters:
+        - name: from
+          in: query
+          required: false
+          description: First UTC day as YYYY-MM-DD within the last 31 days; defaults to today.
+          schema: {type: string, format: date}
+        - name: to
+          in: query
+          required: false
+          description: Last UTC day as YYYY-MM-DD, not before from; defaults to today.
+          schema: {type: string, format: date}
+        - name: format
+          in: query
+          required: false
+          description: NDJSON lines (the default) or CSV rows with a header.
+          schema: {type: string, enum: [ndjson, csv], default: ndjson}
+      responses:
+        '200':
+          description: Per-end-user usage rows.
+          content:
+            application/x-ndjson:
+              schema: {type: string, format: binary}
+            text/csv:
+              schema: {type: string, format: binary}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/outbound/ai-price-catalog:
+    get:
+      tags: [outbound]
+      operationId: getOutboundAIPriceCatalog
+      summary: Read the built-in AI price catalog of one provider.
+      description: >-
+        Requires MFA and read scope. The catalog prices the models an integration's own price list does not name. Prices are the providers' list prices in US dollars, rounded up.
+      parameters:
+        - name: provider
+          in: query
+          required: true
+          description: AI provider whose catalog is listed.
+          schema: {type: string, enum: [openai, anthropic, gemini, azure_openai, bedrock, vertex]}
+        - name: model
+          in: query
+          required: false
+          description: Return only the catalog entry that would price this model.
+          schema: {type: string, maxLength: 128}
+      responses:
+        '200':
+          description: The provider's catalog, or the one entry that prices the model.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OutboundAIPriceCatalogResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+  /v1/outbound/integrations/{integration}/ai-prices:
+    parameters:
+      - name: integration
+        in: path
+        required: true
+        description: UUID of the AI integration whose price list is read or replaced.
+        schema: {type: string, format: uuid}
+    get:
+      tags: [outbound]
+      operationId: getOutboundIntegrationAIPrices
+      summary: Read the AI price list in effect.
+      description: Requires MFA and read scope. Returns the prices the integration's calls are costed at.
+      responses:
+        '200':
+          description: The price list in effect.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OutboundAIPriceListResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    put:
+      tags: [outbound]
+      operationId: setOutboundIntegrationAIPrices
+      summary: Replace a customer AI integration's price list.
+      description: Requires MFA and deploy-write scope. The new list prices calls settled from now on; earlier lists stay for costs already recorded.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PutOutboundAIPricesRequest'}
+      responses:
+        '204': {description: Price list replaced; no body returned.}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
   /v1/outbound/integrations/{integration}/credential-keys:
     parameters:
       - name: integration
@@ -1474,6 +1683,753 @@ paths:
       description: Requires MFA and deploy-write scope. The outbound gateway stops using it on its next call.
       responses:
         '204': {description: Key removed.}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/outbound/integrations/{integration}/ai-usage/tags:
+    parameters:
+      - name: integration
+        in: path
+        required: true
+        description: UUID of the integration whose AI usage by tag is being read.
+        schema: {type: string, format: uuid}
+    get:
+      tags: [outbound]
+      operationId: getOutboundAITagUsage
+      summary: Read one UTC day of AI gateway usage by tag.
+      description: >-
+        Requires MFA and read scope. Tags are the key=value pairs apps send in X-Gregale-AI-Tags; rows are kept for 31 days and listed by cost, then tokens, with each tag's daily cost limit.
+      parameters:
+        - name: date
+          in: query
+          required: false
+          description: UTC day of the tag rows as YYYY-MM-DD within the last 31 days; defaults to today.
+          schema: {type: string, format: date}
+        - name: key
+          in: query
+          required: false
+          description: Read only this tag key's tags, its overflow row included.
+          schema: {type: string, maxLength: 32}
+        - name: limit
+          in: query
+          required: false
+          description: Tag rows to return, 1 to 1000; defaults to 1000.
+          schema: {type: integer, minimum: 1, maximum: 1000}
+      responses:
+        '200':
+          description: AI usage by tag for the selected day.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OutboundAITagUsageResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/outbound/integrations/{integration}/ai-usage/tags/export:
+    parameters:
+      - name: integration
+        in: path
+        required: true
+        description: UUID of the integration whose AI usage by tag is exported.
+        schema: {type: string, format: uuid}
+    get:
+      tags: [outbound]
+      operationId: exportOutboundAITagUsage
+      summary: Export a day range of AI gateway usage by tag.
+      description: >-
+        Requires MFA and read scope. Streams every tag row of the UTC days from through to, optionally of one key, ordered by day and tag, as NDJSON (the default) or CSV with the columns of OutboundAITagUsageExportRow.
+      parameters:
+        - name: from
+          in: query
+          required: false
+          description: First UTC day of the export as YYYY-MM-DD within the last 31 days; defaults to today.
+          schema: {type: string, format: date}
+        - name: to
+          in: query
+          required: false
+          description: Last UTC day of the export as YYYY-MM-DD, not before from; defaults to today.
+          schema: {type: string, format: date}
+        - name: key
+          in: query
+          required: false
+          description: Export only this tag key's rows, its overflow row included.
+          schema: {type: string, maxLength: 32}
+        - name: format
+          in: query
+          required: false
+          description: ndjson (the default) or csv.
+          schema: {type: string, enum: [ndjson, csv]}
+      responses:
+        '200':
+          description: The tag rows of the range.
+          content:
+            application/x-ndjson:
+              schema: {$ref: '#/components/schemas/OutboundAITagUsageExportRow'}
+            text/csv:
+              schema: {type: string}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/outbound/integrations/{integration}/ai-tag-limits:
+    parameters:
+      - name: integration
+        in: path
+        required: true
+        description: UUID of the managed AI integration.
+        schema: {type: string, format: uuid}
+    get:
+      tags: [outbound]
+      operationId: getOutboundAITagLimits
+      summary: Read an AI integration's per-tag daily cost limits.
+      description: Requires MFA and read scope. Returns each tag's daily cost limit.
+      responses:
+        '200':
+          description: The integration's tag limits, ordered by tag.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OutboundAITagLimits'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    put:
+      tags: [outbound]
+      operationId: setOutboundAITagLimits
+      summary: Replace an AI integration's per-tag daily cost limits.
+      description: >-
+        Requires MFA and deploy-write scope. A call carrying a limited tag is refused with 429 outbound_budget_exhausted (X-Gregale-Outbound-Rejection tag_daily_cost_limit) when the tag's settled UTC-day cost, live reservations and the call's reservation would pass the limit. An empty list removes every limit.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PutOutboundAITagLimitsRequest'}
+      responses:
+        '204': {description: The limits were replaced.}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/outbound/integrations/{integration}/ai-alerts:
+    parameters:
+      - name: integration
+        in: path
+        required: true
+        description: UUID of the integration whose AI budget alerts are listed.
+        schema: {type: string, format: uuid}
+    get:
+      tags: [outbound]
+      operationId: listOutboundAIBudgetAlerts
+      summary: List AI budget alerts recorded at 80% and 100%.
+      description: Requires MFA and read scope. Newest first; kept for 90 days.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Page size, 1 to 100 (default 100).
+          schema: {type: integer, minimum: 1, maximum: 100}
+      responses:
+        '200':
+          description: Budget alerts.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OutboundAIBudgetAlertList'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/outbound/integrations/{integration}/ai-requests:
+    parameters:
+      - name: integration
+        in: path
+        required: true
+        description: UUID of the integration whose AI request log is read.
+        schema: {type: string, format: uuid}
+    get:
+      tags: [outbound]
+      operationId: listOutboundAIRequestLog
+      summary: Page the opt-in AI request log.
+      description: Requires MFA and read scope. Newest first; rows are kept for 7 days and hold metadata. content_captured marks calls whose bodies were captured.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Page size, 1 to 200 (default 200).
+          schema: {type: integer, minimum: 1, maximum: 200}
+        - name: before
+          in: query
+          required: false
+          description: The previous page's next_before.
+          schema: {type: string, format: date-time}
+      responses:
+        '200':
+          description: One page of logged calls.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OutboundAIRequestLogList'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/outbound/integrations/{integration}/ai-traces:
+    parameters:
+      - name: integration
+        in: path
+        required: true
+        description: UUID of the integration whose AI traces are read.
+        schema: {type: string, format: uuid}
+    get:
+      tags: [outbound]
+      operationId: listOutboundAITraces
+      summary: Page an integration's AI traces.
+      description: >-
+        Requires MFA and read scope. A trace groups the calls of one agent task, named by X-Gregale-AI-Trace or the trace ID of a W3C traceparent header. Traces are recorded while the integration keeps a request log or has trace limits, and are kept for 7 days. Newest last call first.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Traces per page, 1 to 200 (default 200).
+          schema: {type: integer, minimum: 1, maximum: 200}
+        - name: before
+          in: query
+          required: false
+          description: The previous page's next_before, to read traces last called earlier.
+          schema: {type: string, format: date-time}
+        - name: app_id
+          in: query
+          required: false
+          description: Only traces whose first call came from this app.
+          schema: {type: string, format: uuid}
+        - name: end_user
+          in: query
+          required: false
+          description: Only traces whose first call named this X-Gregale-AI-User.
+          schema: {type: string, maxLength: 64}
+      responses:
+        '200':
+          description: One page of traces.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OutboundAITraceList'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/outbound/integrations/{integration}/ai-traces/{trace}:
+    parameters:
+      - name: integration
+        in: path
+        required: true
+        description: UUID of the integration that recorded the trace.
+        schema: {type: string, format: uuid}
+      - name: trace
+        in: path
+        required: true
+        description: The trace ID, path-escaped.
+        schema: {type: string, maxLength: 64}
+    get:
+      tags: [outbound]
+      operationId: getOutboundAITrace
+      summary: Read an AI trace with its logged calls.
+      description: >-
+        Requires MFA and read scope. Calls are the trace's request-log entries, oldest first, at most 500; calls_truncated marks a longer trace.
+      responses:
+        '200':
+          description: The trace.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OutboundAITraceResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/outbound/integrations/{integration}/ai-quality-alerts:
+    parameters:
+      - name: integration
+        in: path
+        required: true
+        description: UUID of the integration whose alerts are listed.
+        schema: {type: string, format: uuid}
+    get:
+      tags: [outbound]
+      operationId: listOutboundAIQualityAlerts
+      summary: List an integration's AI quality drift alerts.
+      description: >-
+        Requires MFA and read scope. Alerts are newest first and kept for 31 days; each fires once per model, metric and UTC day.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Alerts to return, 1 to 100 (default 50).
+          schema: {type: integer, minimum: 1, maximum: 100}
+      responses:
+        '200':
+          description: The alerts.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OutboundAIQualityAlertList'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/outbound/integrations/{integration}/ai-requests/{request}/feedback:
+    parameters:
+      - name: integration
+        in: path
+        required: true
+        description: UUID of the integration that logged the call.
+        schema: {type: string, format: uuid}
+      - name: request
+        in: path
+        required: true
+        description: ID of the request-log entry, the value X-Gregale-AI-Call returned.
+        schema: {type: string, format: uuid}
+    put:
+      tags: [outbound]
+      operationId: putOutboundAIRequestFeedback
+      summary: Rate a logged AI call.
+      description: >-
+        Requires MFA and deploy-write scope. Apps rate their own calls through the gateway at /i/{integration}/_gregale/feedback; this rates any logged call on a person's behalf. A later rating replaces the earlier one, and the call's daily usage counts the change.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PutOutboundAIFeedbackRequest'}
+      responses:
+        '204': {description: The rating was stored.}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/outbound/integrations/{integration}/ai-requests/{request}/replays:
+    parameters:
+      - name: integration
+        in: path
+        required: true
+        description: UUID of the integration whose captured call is replayed.
+        schema: {type: string, format: uuid}
+      - name: request
+        in: path
+        required: true
+        description: ID of the request-log entry whose capture is replayed.
+        schema: {type: string, format: uuid}
+    post:
+      tags: [outbound]
+      operationId: createOutboundAIReplay
+      summary: Replay a captured AI call on other integrations or models.
+      description: >-
+        Requires MFA and deploy-write scope. The outbound gateway resends the captured request to each target without streaming; the calls count against the targets' budgets. At most 100 replays per integration per UTC day.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateOutboundAIReplayRequest'}
+      responses:
+        '202':
+          description: The pending replay.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OutboundAIReplay'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: The call has no capture that can be resent.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '429':
+          description: The integration reached its replays for the UTC day.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/outbound/ai-replays/{replay}:
+    parameters:
+      - name: replay
+        in: path
+        required: true
+        description: UUID of the replay.
+        schema: {type: string, format: uuid}
+    get:
+      tags: [outbound]
+      operationId: getOutboundAIReplay
+      summary: Read an AI replay and its results.
+      description: Requires MFA and read scope. Replays are kept for 3 days.
+      responses:
+        '200':
+          description: The replay.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OutboundAIReplay'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/outbound/integrations/{integration}/ai-content-policy:
+    parameters:
+      - name: integration
+        in: path
+        required: true
+        description: UUID of the customer AI integration.
+        schema: {type: string, format: uuid}
+    put:
+      tags: [outbound]
+      operationId: putOutboundAIContentPolicy
+      summary: Replace an AI integration's content guardrails.
+      description: >-
+        Requires MFA and deploy-write scope. An active policy requires an AI provider; with one, request bodies the gateway cannot read are refused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OutboundAIContentPolicy'}
+      responses:
+        '204': {description: The policy was replaced.}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/outbound/integrations/{integration}/ai-requests/{request}/content:
+    parameters:
+      - name: integration
+        in: path
+        required: true
+        description: UUID of the integration whose logged call is rated.
+        schema: {type: string, format: uuid}
+      - name: request
+        in: path
+        required: true
+        description: ID of the request-log entry.
+        schema: {type: string, format: uuid}
+    get:
+      tags: [outbound]
+      operationId: getOutboundAIRequestContent
+      summary: Read one logged AI call's captured bodies.
+      description: Requires MFA and read scope. Returns the start of the request and response bodies the gateway sent and received when request_log_content was on. Captures are kept for 3 days; a call without one is not found.
+      responses:
+        '200':
+          description: The captured bodies.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OutboundAIRequestContent'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/outbound/ai-routes:
+    get:
+      tags: [outbound]
+      operationId: listOutboundAIRoutes
+      summary: List the account's AI fallback routes.
+      description: Requires MFA and read scope. Lists every AI route the account owns.
+      responses:
+        '200':
+          description: AI routes.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OutboundAIRouteList'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    post:
+      tags: [outbound]
+      operationId: createOutboundAIRoute
+      summary: Create an AI fallback route over managed AI integrations.
+      description: Requires MFA and deploy-write scope. Every target must be an enabled managed AI integration of this account; a native route needs one ai_provider, an openai route translates OpenAI chat completions for anthropic and gemini targets. Apps call $GREGALE_OUTBOUND_URL/r/{id}/{provider path}; the gateway tries targets in order and moves on after a budget or availability rejection, a provider 408, 429 or 5xx, or a transport error, before any response byte is sent.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateOutboundAIRouteRequest'}
+      responses:
+        '201':
+          description: Route created.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OutboundAIRoute'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '409': {description: A route with this name already exists.}
+        '429': {description: The account has reached its AI route limit.}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/outbound/ai-routes/{route}:
+    parameters:
+      - name: route
+        in: path
+        required: true
+        description: UUID of the AI route.
+        schema: {type: string, format: uuid}
+    get:
+      tags: [outbound]
+      operationId: getOutboundAIRoute
+      summary: Read one AI fallback route.
+      description: Requires MFA and read scope.
+      responses:
+        '200':
+          description: The route.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OutboundAIRoute'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    delete:
+      tags: [outbound]
+      operationId: deleteOutboundAIRoute
+      summary: Delete an AI fallback route.
+      description: Requires MFA and deploy-write scope.
+      responses:
+        '204': {description: Route deleted.}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/outbound/ai-routes/{route}/targets:
+    parameters:
+      - name: route
+        in: path
+        required: true
+        description: UUID of the AI route whose targets are replaced.
+        schema: {type: string, format: uuid}
+    put:
+      tags: [outbound]
+      operationId: setOutboundAIRouteTargets
+      summary: Replace an AI route's ordered targets.
+      description: Requires MFA and deploy-write scope. The same ownership and route-format rules as creation apply.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PutOutboundAIRouteTargetsRequest'}
+      responses:
+        '204': {description: Targets replaced.}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/outbound/ai-routes/{route}/canary:
+    parameters:
+      - name: route
+        in: path
+        required: true
+        description: UUID of the AI route whose model canary is read or changed.
+        schema: {type: string, format: uuid}
+    get:
+      tags: [outbound]
+      operationId: getOutboundAIRouteCanary
+      summary: Read an AI route's model canary with both targets' counts.
+      description: >-
+        Requires MFA and read scope. Returns the canary with the route's first target's and the canary target's settled attempts over the canary's window. A route without a canary is not found.
+      responses:
+        '200':
+          description: The canary and its counts.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OutboundAIRouteCanaryStatus'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    put:
+      tags: [outbound]
+      operationId: setOutboundAIRouteCanary
+      summary: Start or replace an AI route's model canary.
+      description: >-
+        Requires MFA and deploy-write scope. The canary target receives the given share of the route's calls first and is rolled back by the outbound gateway when its error rate or time to first byte is worse than the first target's by more than the margins. Replacing a canary clears its counts.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PutOutboundAIRouteCanaryRequest'}
+      responses:
+        '200':
+          description: The canary, active.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OutboundAIRouteCanary'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    delete:
+      tags: [outbound]
+      operationId: deleteOutboundAIRouteCanary
+      summary: Stop an AI route's model canary.
+      description: Requires MFA and deploy-write scope. The route keeps its targets in order.
+      responses:
+        '204': {description: Canary stopped.}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/outbound/ai-routes/{route}/stats:
+    parameters:
+      - name: route
+        in: path
+        required: true
+        description: UUID of the AI route whose targets' recent attempts are read.
+        schema: {type: string, format: uuid}
+    get:
+      tags: [outbound]
+      operationId: getOutboundAIRouteStats
+      summary: Read an AI route's targets' recent attempts.
+      description: >-
+        Requires MFA and read scope. Returns each target's settled attempts, errors, mean time to first byte and mean cost per successful attempt over the window latency and cost routes judge. Attempts are counted for latency and cost routes and during a canary; other routes report zeros.
+      responses:
+        '200':
+          description: The route's targets' attempts.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OutboundAIRouteStats'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/outbound/ai-routes/{route}/canary/promote:
+    parameters:
+      - name: route
+        in: path
+        required: true
+        description: UUID of the AI route whose canary target becomes its first target.
+        schema: {type: string, format: uuid}
+    post:
+      tags: [outbound]
+      operationId: promoteOutboundAIRouteCanary
+      summary: Promote an AI route's model canary.
+      description: >-
+        Requires MFA and deploy-write scope. Moves the canary target to the front of the route, keeps the other targets in order, and ends the canary.
+      responses:
+        '200':
+          description: The route with its new order.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OutboundAIRoute'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/outbound/ai-routes/{route}/evaluations:
+    parameters:
+      - name: route
+        in: path
+        required: true
+        description: UUID of the AI route whose target is evaluated.
+        schema: {type: string, format: uuid}
+    get:
+      tags: [outbound]
+      operationId: listOutboundAIEvaluations
+      summary: List an AI route's latest evaluations.
+      description: Requires MFA and read scope. Newest first, at most 100, without their samples.
+      responses:
+        '200':
+          description: The route's evaluations.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OutboundAIEvaluationList'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    post:
+      tags: [outbound]
+      operationId: createOutboundAIEvaluation
+      summary: Evaluate an AI route target before a canary.
+      description: >-
+        Requires MFA and deploy-write scope. The outbound gateway replays the route's first target's latest captured OpenAI chat completions and Responses calls on the target and asks the judge model which answer is better, in a random order. The evaluation passes when losses and candidate errors are at most max_loss_rate percent of the sample; a passing evaluation starts its canary, if it has one, unless the route already has an active canary or the target changed. Candidate and judge calls are metered and capped under the caller evaluation. The first target's integration needs request_log_content.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateOutboundAIEvaluationRequest'}
+      responses:
+        '202':
+          description: The pending evaluation.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OutboundAIEvaluation'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429':
+          description: The route reached its evaluations for the UTC day.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/outbound/ai-evaluations/{evaluation}:
+    parameters:
+      - name: evaluation
+        in: path
+        required: true
+        description: UUID of the evaluation.
+        schema: {type: string, format: uuid}
+    get:
+      tags: [outbound]
+      operationId: getOutboundAIEvaluation
+      summary: Read an AI evaluation and its samples.
+      description: Requires MFA and read scope. Evaluations are kept for 30 days.
+      responses:
+        '200':
+          description: The evaluation.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OutboundAIEvaluation'}
         '400': {$ref: '#/components/responses/ValidationFailed'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
@@ -1754,6 +2710,31 @@ paths:
         '409': {$ref: '#/components/responses/Conflict'}
         '422': {$ref: '#/components/responses/ValidationFailed'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/ai-deployments:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: The app whose deployments to list.
+        schema: {type: string}
+    get:
+      tags: [outbound]
+      operationId: listAIDeployments
+      summary: List an app's AI gateway calls by deployment.
+      description: >-
+        Requires MFA and read scope. Each deployment with AI gateway calls in the last 14 days, latest call first, at most 50: its calls, provider errors, flagged answers, cost, tokens and mean time to first byte. Only calls made from the app's instances count; access tokens, Runs, replays and cached responses do not.
+      responses:
+        '200':
+          description: The app's deployments.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AIDeploymentUsageList'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
   /v1/apps/{slug}/outbound-bindings:
     get:
       tags: [outbound]
@@ -1864,6 +2845,32 @@ paths:
             schema: {$ref: '#/components/schemas/PutOutboundBindingAIBudgetRequest'}
       responses:
         '204': {description: App AI token limit updated; no body returned.}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/apps/{slug}/outbound-bindings/{integration}/ai-guardrails:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: integration
+        in: path
+        required: true
+        description: UUID of the app's bound AI integration whose guardrails are replaced.
+        schema: {type: string, format: uuid}
+    put:
+      tags: [outbound]
+      operationId: setOutboundBindingAIGuardrails
+      summary: Replace an app's AI guardrails on an AI integration.
+      description: Requires MFA and deploy-write scope. Sets per-minute request and token limits, a model allow-list and a per-request output-token ceiling; the gateway adds the ceiling to requests that name none.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PutOutboundBindingAIGuardrailsRequest'}
+      responses:
+        '204': {description: Guardrails replaced; no body returned.}
         '400': {$ref: '#/components/responses/ValidationFailed'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
@@ -37908,6 +38915,149 @@ components:
           minimum: 1
           maximum: 100000000000
           description: Optional UTC-day input plus output token limit. Requires ai_provider.
+    PutOutboundAIPolicyRequest:
+      type: object
+      description: Replace an integration's AI gateway settings. An empty ai_provider turns AI handling off and requires a null daily_token_limit.
+      required: [ai_provider, daily_token_limit]
+      properties:
+        ai_provider:
+          type: string
+          enum: ['', openai, anthropic, gemini, azure_openai, bedrock, vertex]
+        daily_token_limit:
+          type: [integer, 'null']
+          format: int64
+          minimum: 1
+          maximum: 100000000000
+        daily_cost_limit_millicents:
+          type: [integer, 'null']
+          format: int64
+          minimum: 1
+          maximum: 1000000000000
+        monthly_cost_limit_millicents:
+          type: [integer, 'null']
+          format: int64
+          minimum: 1
+          maximum: 1000000000000
+        request_log_enabled:
+          type: boolean
+          description: Log per-call metadata (caller, route, model, status, tokens, cost, timing) for 7 days. Requires ai_provider.
+        request_log_content:
+          type: boolean
+          description: Also keep the first 32 KiB of each logged call's request and response bodies, never headers, for 3 days and at most 1,000 calls per UTC day. Requires request_log_enabled.
+        log_export:
+          type: boolean
+          description: Send each settled app call to the app's log drains as one JSON line of metadata, never prompts or completions, about 15 seconds after it settles. Requires ai_provider.
+        allow_unmetered:
+          type: boolean
+          description: >-
+            Let through writes the gateway can neither meter nor knows to be free, such as realtime client secrets, vector stores, containers, fine-tuning jobs and context caches. They are otherwise refused with 403 outbound_ai_endpoint_unmetered; let through, they carry X-Gregale-AI-Unmetered and their spend is outside the caps. Requires ai_provider.
+        auto_prompt_cache:
+          type: boolean
+          description: >-
+            Add prompt-cache breakpoints to Claude requests on the Anthropic API, Vertex AI and Amazon Bedrock that carry none: after a system prompt or tool list seen again within five minutes, and after the last message of a conversation that carries earlier turns or names X-Gregale-AI-Session. Prompts under about 1,024 tokens are not marked; the response names the added breakpoints in X-Gregale-AI-Prompt-Cache. Requires ai_provider.
+        semantic_cache:
+          $ref: '#/components/schemas/OutboundAISemanticCache'
+        trace_max_calls:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 1000000
+          description: >-
+            Refuse a trace's call once the trace made this many calls, settled and in flight, with 429 outbound_budget_exhausted and X-Gregale-Outbound-Rejection trace_call_limit. Requires ai_provider.
+        trace_max_cost_millicents:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 1000000000000
+          description: >-
+            Refuse a trace's call that would take the trace's cost past this, with trace_cost_limit. Requires ai_provider.
+        trace_max_repeated_tool_calls:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 1000
+          description: >-
+            Refuse a trace's call once this many consecutive calls requested the same tools with the same arguments, with trace_tool_loop: the agent is looping. Requires ai_provider.
+        user_daily_token_limit:
+          type: [integer, 'null']
+          format: int64
+          minimum: 1
+          maximum: 100000000000
+          description: Per-end-user UTC-day token limit for calls that send X-Gregale-AI-User. Requires ai_provider.
+        user_daily_cost_limit_millicents:
+          type: [integer, 'null']
+          format: int64
+          minimum: 1
+          maximum: 1000000000000
+          description: Per-end-user UTC-day cost limit for calls that send X-Gregale-AI-User. Requires ai_provider.
+        online_evaluation:
+          allOf:
+            - $ref: '#/components/schemas/OutboundAIOnlineEvaluation'
+          description: >-
+            Score a sample of answered app calls with a judge model. Requires ai_provider and request_log_content.
+        quality_alerts:
+          type: boolean
+          description: >-
+            Alert bound apps with outbound.ai_quality.drift when a model's quality signals move away from its previous 7 days. Requires ai_provider.
+    OutboundAIUsageItem:
+      type: object
+      description: One UTC-day rollup for a caller and model. input_tokens includes cached reads and cache writes, which are also reported separately.
+      required: [caller, model, requests, error_requests, usage_unknown_requests, input_tokens, cached_input_tokens, cache_write_tokens, output_tokens, images, audio_seconds, characters, video_seconds, web_searches, file_searches, code_session_gb, cached_requests, cache_saved_millicents, prompt_cache_saved_millicents, input_audio_tokens, output_audio_tokens, truncated_requests, refused_requests, empty_requests, invalid_json_requests, tool_error_requests, good_feedback, bad_feedback, evaluated_requests, evaluation_score_sum, evaluation_errors]
+      properties:
+        caller: {type: string, description: 'App UUID, "runs" for stateless Runs, or "replay" for replayed calls.'}
+        model: {type: string, maxLength: 128, description: 'Provider-reported model; "other" collects models beyond the daily distinct-model cap and "unknown" covers responses without one.'}
+        requests: {type: integer, format: int64, minimum: 0}
+        error_requests: {type: integer, format: int64, minimum: 0}
+        usage_unknown_requests: {type: integer, format: int64, minimum: 0, description: 'Successful calls whose response reported no usage, such as an OpenAI stream without stream_options.include_usage.'}
+        input_tokens: {type: integer, format: int64, minimum: 0}
+        cached_input_tokens: {type: integer, format: int64, minimum: 0}
+        cache_write_tokens: {type: integer, format: int64, minimum: 0}
+        output_tokens: {type: integer, format: int64, minimum: 0}
+        cost_millicents: {type: integer, format: int64, minimum: 0, description: 'Priced from the list in effect at each call, else the built-in catalog, and rounded up per call; zero for an unpriced model.'}
+        images: {type: integer, format: int64, minimum: 0, description: Images billed per image.}
+        audio_seconds: {type: integer, format: int64, minimum: 0, description: Seconds of transcribed audio.}
+        characters: {type: integer, format: int64, minimum: 0, description: Characters of speech input.}
+        video_seconds: {type: integer, format: int64, minimum: 0, description: Seconds of generated video.}
+        web_searches: {type: integer, format: int64, minimum: 0, description: 'Web searches as the provider bills them: per call, query or grounded prompt.'}
+        file_searches: {type: integer, format: int64, minimum: 0, description: File search calls.}
+        code_session_gb: {type: integer, format: int64, minimum: 0, description: GB of code-interpreter container sessions.}
+        cached_requests: {type: integer, format: int64, minimum: 0, description: 'Requests the response cache served, with no tokens or cost.'}
+        cache_saved_millicents: {type: integer, format: int64, minimum: 0, description: 'Provider cost the response cache avoided, priced from the cached responses at the current price list.'}
+        prompt_cache_saved_millicents: {type: integer, format: int64, description: 'What provider prompt caching saved against plain input prices; negative when cache writes outweighed reads.'}
+        input_audio_tokens: {type: integer, format: int64, minimum: 0, description: 'Audio part of input_tokens, priced at the audio input price.'}
+        output_audio_tokens: {type: integer, format: int64, minimum: 0, description: 'Audio part of output_tokens, priced at the audio output price.'}
+        truncated_requests: {type: integer, format: int64, minimum: 0, description: 'Answered calls that stopped at the output-token limit.'}
+        refused_requests: {type: integer, format: int64, minimum: 0, description: 'Answered calls the provider refused or filtered.'}
+        empty_requests: {type: integer, format: int64, minimum: 0, description: 'Answered calls with no text and no requested tools.'}
+        invalid_json_requests: {type: integer, format: int64, minimum: 0, description: 'Answered calls whose requested JSON, or tool-call arguments, did not parse.'}
+        tool_error_requests: {type: integer, format: int64, minimum: 0, description: 'Calls whose newest turn reported a failed tool.'}
+        good_feedback: {type: integer, format: int64, minimum: 0, description: 'Calls rated good.'}
+        bad_feedback: {type: integer, format: int64, minimum: 0, description: 'Calls rated bad.'}
+        evaluated_requests: {type: integer, format: int64, minimum: 0, description: 'Calls an online evaluation scored.'}
+        evaluation_score_sum: {type: integer, format: int64, minimum: 0, description: 'Sum of their scores from 1 to 5; divide by evaluated_requests for the mean.'}
+        evaluation_errors: {type: integer, format: int64, minimum: 0, description: 'Sampled calls the judge could not score.'}
+    OutboundAIUsageResponse:
+      type: object
+      description: One UTC day of AI gateway usage for an integration.
+      required: [usage_date, ai_provider, daily_token_count, daily_token_limit, resets_at, items]
+      properties:
+        usage_date: {type: string, format: date}
+        ai_provider: {type: string, description: Empty when AI handling is off.}
+        daily_token_count: {type: integer, format: int64, minimum: 0, description: Settled admission counter for today; the rollup sum of input and output tokens for an earlier day.}
+        daily_token_limit:
+          type: [integer, 'null']
+          format: int64
+          minimum: 1
+          maximum: 100000000000
+        resets_at: {type: string, format: date-time, description: End of usage_date in UTC.}
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/OutboundAIUsageItem'}
+        daily_cost_millicents: {type: integer, format: int64, minimum: 0}
+        daily_cost_limit_millicents: {type: [integer, 'null'], format: int64}
+        month: {type: string, description: 'Calendar month of usage_date as YYYY-MM.'}
+        monthly_cost_millicents: {type: integer, format: int64, minimum: 0, description: Settled cost of the month through usage_date.}
+        monthly_cost_limit_millicents: {type: [integer, 'null'], format: int64}
     OutboundRequestPolicy:
       type: object
       description: Effective customer-selected per-integration policy, bounded by the account plan.
@@ -38060,6 +39210,116 @@ components:
           format: int64
           minimum: 1
           maximum: 100000000000
+    OutboundAIPriceEntry:
+      type: object
+      description: >-
+        Price for model names starting with model_prefix ("*" matches any model; the longest prefix wins). Token prices are millicents per million tokens; absent cached, cache-write and input-image prices use the input price and an absent output-image price uses the output price. Media prices are per image, per minute of input audio and per million input characters, and are zero when absent.
+      required: [model_prefix, input_millicents_per_mtok, output_millicents_per_mtok]
+      properties:
+        model_prefix: {type: string, minLength: 1, maxLength: 128}
+        input_millicents_per_mtok: {type: integer, format: int64, minimum: 0, maximum: 1000000000}
+        cached_input_millicents_per_mtok: {type: integer, format: int64, minimum: 0, maximum: 1000000000}
+        cache_write_millicents_per_mtok: {type: integer, format: int64, minimum: 0, maximum: 1000000000}
+        output_millicents_per_mtok: {type: integer, format: int64, minimum: 0, maximum: 1000000000}
+        input_image_millicents_per_mtok: {type: integer, format: int64, minimum: 0, maximum: 1000000000}
+        output_image_millicents_per_mtok: {type: integer, format: int64, minimum: 0, maximum: 1000000000}
+        millicents_per_image: {type: integer, format: int64, minimum: 0, maximum: 10000000, description: Charged per image when a call reports no output image tokens.}
+        millicents_per_audio_minute: {type: integer, format: int64, minimum: 0, maximum: 10000000, description: Charged per minute of transcribed audio.}
+        millicents_per_million_characters: {type: integer, format: int64, minimum: 0, maximum: 1000000000, description: Charged per million characters of speech input.}
+        millicents_per_video_second:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 10000000
+          description: >-
+            Charged per second of generated video. A model_prefix of <model>@<resolution>, such as veo-3.1-generate-001@4k, prices that resolution apart.
+        millicents_per_web_search:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 10000000
+          description: 'Charged per web search as the provider bills it: per call, query or grounded prompt.'
+        millicents_per_file_search:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 10000000
+          description: Charged per file search call.
+        millicents_per_code_session_gb:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 10000000
+          description: Charged per GB of code-interpreter container memory per session.
+        input_audio_millicents_per_mtok:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 1000000000
+          description: Charged per million uncached audio input tokens; the input price when absent.
+        cached_input_audio_millicents_per_mtok:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 1000000000
+          description: Charged per million cached audio input tokens; the cached input price when absent.
+        output_audio_millicents_per_mtok:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 1000000000
+          description: Charged per million audio output tokens; the output price when absent.
+        cache_write_1h_millicents_per_mtok:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 1000000000
+          description: >-
+            Charged per million tokens of cache writes kept for one hour. When absent they cost the higher of the cache-write price and twice the input price.
+        long_context:
+          $ref: '#/components/schemas/OutboundAILongContextTier'
+    OutboundAILongContextTier:
+      type: object
+      description: >-
+        A higher price for a long prompt. When a call's input tokens (cached reads and cache writes included) exceed above_input_tokens, its input-side prices are multiplied by input_percent/100 and its output prices by output_percent/100.
+      required: [above_input_tokens, input_percent, output_percent]
+      properties:
+        above_input_tokens: {type: integer, format: int64, minimum: 1000, maximum: 2000000}
+        input_percent: {type: integer, format: int64, minimum: 100, maximum: 1000}
+        output_percent: {type: integer, format: int64, minimum: 100, maximum: 1000}
+    PutOutboundAIPricesRequest:
+      type: object
+      description: Replace an integration's price list. It takes effect immediately; earlier lists stay for costs already settled.
+      required: [entries]
+      properties:
+        entries:
+          type: array
+          maxItems: 64
+          items: {$ref: '#/components/schemas/OutboundAIPriceEntry'}
+    OutboundAIPriceListResponse:
+      type: object
+      description: The price list in effect; effective_from is null when none was ever set. Models the list does not name are priced from the built-in catalog.
+      required: [effective_from, entries]
+      properties:
+        effective_from: {type: [string, 'null'], format: date-time}
+        entries:
+          type: array
+          items: {$ref: '#/components/schemas/OutboundAIPriceEntry'}
+    OutboundAIPriceCatalogResponse:
+      type: object
+      description: >-
+        One provider's built-in AI price catalog, generated from LiteLLM's MIT-licensed price data. model_prefix holds the catalog model name.
+      required: [ai_provider, source, generated, entries]
+      properties:
+        ai_provider: {type: string}
+        source: {type: string, description: URL of the price data the catalog was generated from.}
+        generated: {type: string, format: date}
+        currency: {type: string, description: 'ISO 4217 currency of every catalog price: the billing currency, USD. Absent from responses of older releases.'}
+        usd_per_eur: {type: string, deprecated: true, description: 'Deprecated: always 1, since the catalog is in US dollars.'}
+        fx_source: {type: string, deprecated: true, description: 'Deprecated: names no exchange rate.'}
+        entries:
+          type: array
+          items: {$ref: '#/components/schemas/OutboundAIPriceEntry'}
     OutboundAIUserUsageItem:
       type: object
       description: One end user's UTC-day AI usage on an integration; tokens is input plus output, the amount the per-user token limit counts.
@@ -38072,6 +39332,81 @@ components:
         output_tokens: {type: integer, format: int64, minimum: 0}
         tokens: {type: integer, format: int64, minimum: 0}
         cost_millicents: {type: integer, format: int64, minimum: 0}
+    OutboundAIUserUsageResponse:
+      type: object
+      description: One UTC day of per-end-user AI usage, most expensive first.
+      required: [usage_date, user_daily_token_limit, user_daily_cost_limit_millicents, tracked_users, items]
+      properties:
+        usage_date: {type: string, format: date}
+        user_daily_token_limit: {type: [integer, 'null'], format: int64}
+        user_daily_cost_limit_millicents: {type: [integer, 'null'], format: int64}
+        tracked_users: {type: integer, format: int64, minimum: 0, description: 'Distinct end-user rows of the day, including "~other".'}
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/OutboundAIUserUsageItem'}
+    OutboundAITagUsageItem:
+      type: object
+      description: >-
+        One tag's UTC-day AI usage on an integration; tokens is input plus output. A key's tags past the day's cap of distinct tags add to its overflow row, <key>=~other.
+      required: [tag, requests, error_requests, input_tokens, output_tokens, tokens, cost_millicents, daily_cost_limit_millicents]
+      properties:
+        tag: {type: string, maxLength: 97}
+        requests: {type: integer, format: int64, minimum: 0}
+        error_requests: {type: integer, format: int64, minimum: 0}
+        input_tokens: {type: integer, format: int64, minimum: 0}
+        output_tokens: {type: integer, format: int64, minimum: 0}
+        tokens: {type: integer, format: int64, minimum: 0}
+        cost_millicents: {type: integer, format: int64, minimum: 0}
+        daily_cost_limit_millicents: {type: [integer, 'null'], format: int64}
+    OutboundAITagUsageResponse:
+      type: object
+      description: One UTC day of AI usage by tag, most expensive first.
+      required: [usage_date, tracked_tags, items]
+      properties:
+        usage_date: {type: string, format: date}
+        tracked_tags: {type: integer, format: int64, minimum: 0, description: 'Distinct tag rows of the day, overflow rows included.'}
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/OutboundAITagUsageItem'}
+    OutboundAITagUsageExportRow:
+      type: object
+      description: One NDJSON line of a tag usage export; CSV rows carry the same fields in this order.
+      required: [usage_date, tag, requests, error_requests, input_tokens, output_tokens, tokens, cost_millicents]
+      properties:
+        usage_date: {type: string, format: date}
+        tag: {type: string, maxLength: 97}
+        requests: {type: integer, format: int64, minimum: 0}
+        error_requests: {type: integer, format: int64, minimum: 0}
+        input_tokens: {type: integer, format: int64, minimum: 0}
+        output_tokens: {type: integer, format: int64, minimum: 0}
+        tokens: {type: integer, format: int64, minimum: 0}
+        cost_millicents: {type: integer, format: int64, minimum: 0}
+    OutboundAITagLimit:
+      type: object
+      description: A UTC-day cost limit on one exact tag.
+      required: [tag, daily_cost_limit_millicents]
+      properties:
+        tag:
+          type: string
+          pattern: '^[a-z][a-z0-9_.-]{0,31}=[A-Za-z0-9._:@+/-]{1,64}$'
+        daily_cost_limit_millicents: {type: integer, format: int64, minimum: 1, maximum: 1000000000000}
+    OutboundAITagLimits:
+      type: object
+      description: An integration's per-tag daily cost limits, ordered by tag.
+      required: [limits]
+      properties:
+        limits:
+          type: array
+          items: {$ref: '#/components/schemas/OutboundAITagLimit'}
+    PutOutboundAITagLimitsRequest:
+      type: object
+      description: The complete list of tag limits; an empty list removes them.
+      required: [limits]
+      properties:
+        limits:
+          type: array
+          maxItems: 20
+          items: {$ref: '#/components/schemas/OutboundAITagLimit'}
     OutboundAIUserUsageExportRow:
       description: One NDJSON line of a per-end-user usage export; CSV rows carry the same fields in this order.
       allOf:
@@ -38080,6 +39415,286 @@ components:
           properties:
             usage_date: {type: string, format: date}
         - $ref: '#/components/schemas/OutboundAIUserUsageItem'
+    OutboundAIRouteTarget:
+      type: object
+      description: One ordered fallback step; model replaces the request's "model" for this target.
+      required: [integration_id]
+      properties:
+        integration_id: {type: string, format: uuid}
+        model: {type: string, maxLength: 128}
+        weight:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: A weighted route's share of first attempts for this target; 0 makes it a fallback only.
+    OutboundAIRoute:
+      type: object
+      description: An ordered list of managed AI integrations. Apps call $GREGALE_OUTBOUND_URL/r/{id}/{provider path}. An openai-format route accepts OpenAI chat completions and embeddings and translates them for each target's provider.
+      required: [id, name, format, targets, created_at, updated_at, strategy]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        format: {type: string, enum: [native, openai]}
+        targets:
+          type: array
+          items: {$ref: '#/components/schemas/OutboundAIRouteTarget'}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        strategy:
+          type: string
+          enum: [ordered, weighted, latency, cost]
+          description: How a call picks its first target.
+        max_ttfb_ms:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 600000
+          description: A cost route's latency target, or null.
+        canary:
+          description: The route's model canary, or null.
+          oneOf:
+            - $ref: '#/components/schemas/OutboundAIRouteCanary'
+            - type: 'null'
+    OutboundAIRouteCanary:
+      type: object
+      description: >-
+        A route's model canary. target is the 1-based route position tried first by percent of the route's calls, chosen per X-Gregale-AI-Session, else X-Gregale-AI-User, else at random. The outbound gateway rolls the canary back when, after min_calls canary attempts in the window, its error rate exceeds the first target's by more than max_error_rate_increase percentage points, or its mean time to first byte by more than max_latency_increase_percent.
+      required: [target, percent, max_error_rate_increase, max_latency_increase_percent, min_calls, window_minutes, state, reason, started_at, decided_at]
+      properties:
+        target: {type: integer, minimum: 2, maximum: 5}
+        percent: {type: integer, minimum: 1, maximum: 50}
+        max_error_rate_increase: {type: integer, minimum: 0, maximum: 100}
+        max_latency_increase_percent: {type: [integer, 'null'], minimum: 1, maximum: 1000}
+        min_calls: {type: integer, minimum: 10, maximum: 100000}
+        window_minutes: {type: integer, minimum: 5, maximum: 1440}
+        state: {type: string, enum: [active, rolled_back]}
+        reason:
+          oneOf:
+            - type: string
+              enum: [error_rate, latency]
+            - type: 'null'
+        started_at: {type: string, format: date-time}
+        decided_at: {type: [string, 'null'], format: date-time}
+    PutOutboundAIRouteCanaryRequest:
+      type: object
+      description: >-
+        Start or replace a route's model canary. Omitted margins take their defaults: 5 error-rate points, 50 calls, 30 minutes, and no latency margin.
+      required: [target, percent]
+      properties:
+        target: {type: integer, minimum: 2, maximum: 5, description: The 1-based route position tried first.}
+        percent: {type: integer, minimum: 1, maximum: 50}
+        max_error_rate_increase: {type: integer, minimum: 0, maximum: 100}
+        max_latency_increase_percent: {type: integer, minimum: 1, maximum: 1000}
+        min_calls: {type: integer, minimum: 10, maximum: 100000}
+        window_minutes: {type: integer, minimum: 5, maximum: 1440}
+    OutboundAIRouteTargetStats:
+      type: object
+      description: >-
+        One target's settled attempts in a canary's or a strategy's window. Errors are attempts with a provider status of 400 or above; mean_ttfb_ms averages successful attempts that received a first byte, and mean_cost_millicents is the cost per successful attempt; each is null without one.
+      required: [target, calls, errors, error_rate, mean_ttfb_ms, cost_millicents, mean_cost_millicents]
+      properties:
+        target: {type: integer, minimum: 1, maximum: 5}
+        calls: {type: integer, format: int64, minimum: 0}
+        errors: {type: integer, format: int64, minimum: 0}
+        error_rate: {type: number, minimum: 0, maximum: 1}
+        mean_ttfb_ms: {type: [integer, 'null'], format: int64, minimum: 0}
+        cost_millicents: {type: integer, format: int64, minimum: 0}
+        mean_cost_millicents: {type: [integer, 'null'], format: int64, minimum: 0}
+    OutboundAIRouteStats:
+      type: object
+      description: Each target's settled attempts since window_start, the window latency and cost routes judge.
+      required: [strategy, window_start, targets]
+      properties:
+        strategy: {type: string, enum: [ordered, weighted, latency, cost]}
+        window_start: {type: string, format: date-time}
+        targets:
+          type: array
+          items: {$ref: '#/components/schemas/OutboundAIRouteTargetStats'}
+    OutboundAIRouteCanaryStatus:
+      type: object
+      description: A canary with the route's first target's and its own counts since window_start.
+      required: [canary, window_start, baseline, canary_stats]
+      properties:
+        canary: {$ref: '#/components/schemas/OutboundAIRouteCanary'}
+        window_start: {type: string, format: date-time}
+        baseline: {$ref: '#/components/schemas/OutboundAIRouteTargetStats'}
+        canary_stats: {$ref: '#/components/schemas/OutboundAIRouteTargetStats'}
+    CreateOutboundAIEvaluationRequest:
+      type: object
+      description: >-
+        Evaluate a route target against the route's first target. Omitted settings take their defaults: a sample of 20 and a max_loss_rate of 20. canary, when set, must name the same target and starts if the evaluation passes.
+      required: [target, judge_integration_id, judge_model]
+      properties:
+        target: {type: integer, minimum: 2, maximum: 5, description: The 1-based route position evaluated.}
+        judge_integration_id: {type: string, format: uuid, description: One of the account's enabled AI integrations.}
+        judge_model: {type: string, minLength: 1, maxLength: 128}
+        sample_size: {type: integer, minimum: 1, maximum: 50}
+        max_loss_rate: {type: integer, minimum: 0, maximum: 100}
+        canary: {$ref: '#/components/schemas/PutOutboundAIRouteCanaryRequest'}
+    OutboundAIEvaluationTargetStats:
+      type: object
+      description: One side's total cost over the sample and mean time to first byte over the calls that reported one.
+      required: [cost_millicents, mean_ttfb_ms]
+      properties:
+        cost_millicents: {type: integer, format: int64, minimum: 0}
+        mean_ttfb_ms: {type: [integer, 'null'], format: int64, minimum: 0}
+    OutboundAIEvaluationItem:
+      type: object
+      description: >-
+        One sample: a captured call of the first target and the candidate's replay of it. A judge error counts as a tie. Output texts are redacted and cut to 4 KiB.
+      required: [log_id, verdict, candidate_status, candidate_cost_millicents, candidate_ttfb_ms, baseline_cost_millicents, baseline_ttfb_ms, baseline_output_text, candidate_output_text]
+      properties:
+        log_id: {type: string, format: uuid}
+        verdict: {type: string, enum: [win, tie, loss, candidate_error, judge_error]}
+        candidate_status: {type: [integer, 'null'], minimum: 100, maximum: 599}
+        candidate_cost_millicents: {type: integer, format: int64, minimum: 0}
+        candidate_ttfb_ms: {type: [integer, 'null'], format: int64, minimum: 0}
+        baseline_cost_millicents: {type: integer, format: int64, minimum: 0}
+        baseline_ttfb_ms: {type: [integer, 'null'], format: int64, minimum: 0}
+        baseline_output_text: {type: string}
+        candidate_output_text: {type: string}
+    OutboundAIEvaluation:
+      type: object
+      description: >-
+        An evaluation of a route target. verdict is set when state is done, error_code when it is failed. items are returned only when one evaluation is read.
+      required: [id, route_id, target, judge_integration_id, judge_model, sample_size, max_loss_rate, canary, state, verdict, error_code, samples, wins, ties, losses, candidate_errors, judge_errors, baseline, candidate, canary_started, created_at, started_at, finished_at]
+      properties:
+        id: {type: string, format: uuid}
+        route_id: {type: string, format: uuid}
+        target: {type: integer, minimum: 2, maximum: 5}
+        judge_integration_id: {type: string, format: uuid}
+        judge_model: {type: string}
+        sample_size: {type: integer, minimum: 1, maximum: 50}
+        max_loss_rate: {type: integer, minimum: 0, maximum: 100}
+        canary:
+          oneOf:
+            - $ref: '#/components/schemas/PutOutboundAIRouteCanaryRequest'
+            - type: 'null'
+        state: {type: string, enum: [pending, running, done, failed]}
+        verdict:
+          oneOf:
+            - type: string
+              enum: [pass, fail]
+            - type: 'null'
+        error_code: {type: [string, 'null']}
+        samples: {type: integer, minimum: 0}
+        wins: {type: integer, minimum: 0}
+        ties: {type: integer, minimum: 0}
+        losses: {type: integer, minimum: 0}
+        candidate_errors: {type: integer, minimum: 0}
+        judge_errors: {type: integer, minimum: 0}
+        baseline: {$ref: '#/components/schemas/OutboundAIEvaluationTargetStats'}
+        candidate: {$ref: '#/components/schemas/OutboundAIEvaluationTargetStats'}
+        canary_started: {type: boolean}
+        created_at: {type: string, format: date-time}
+        started_at: {type: [string, 'null'], format: date-time}
+        finished_at: {type: [string, 'null'], format: date-time}
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/OutboundAIEvaluationItem'}
+        content_withheld:
+          type: boolean
+          description: The items' output texts were left out; reading them needs admin or secrets:read.
+    OutboundAIEvaluationList:
+      type: object
+      description: A route's latest evaluations, newest first.
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/OutboundAIEvaluation'}
+    AIDeploymentUsage:
+      type: object
+      description: One deployment's AI gateway calls over the last 14 days.
+      required: [deployment_id, first_call_at, last_call_at, calls, error_calls, flagged_calls, cost_millicents, input_tokens, output_tokens, error_rate, flagged_rate, cost_per_call_millicents]
+      properties:
+        deployment_id: {type: string, format: uuid}
+        first_call_at: {type: string, format: date-time, description: The UTC minute of its first call in the window.}
+        last_call_at: {type: string, format: date-time, description: The UTC minute of its latest call.}
+        calls: {type: integer, format: int64, minimum: 0}
+        error_calls: {type: integer, format: int64, minimum: 0, description: Calls the provider failed.}
+        flagged_calls: {type: integer, format: int64, minimum: 0, description: Calls whose answer had a quality flag.}
+        cost_millicents: {type: integer, format: int64, minimum: 0}
+        input_tokens: {type: integer, format: int64, minimum: 0}
+        output_tokens: {type: integer, format: int64, minimum: 0}
+        error_rate: {type: number, minimum: 0, maximum: 1}
+        flagged_rate: {type: number, minimum: 0, maximum: 1}
+        cost_per_call_millicents: {type: integer, format: int64, minimum: 0}
+        mean_ttfb_ms: {type: integer, format: int64, minimum: 0, description: Mean time to first byte; omitted when no call had one.}
+    AIDeploymentUsageList:
+      type: object
+      description: An app's deployments with AI gateway calls, latest call first.
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items: {$ref: '#/components/schemas/AIDeploymentUsage'}
+    OutboundAIRouteList:
+      type: object
+      description: The account's AI routes.
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/OutboundAIRoute'}
+    CreateOutboundAIRouteRequest:
+      type: object
+      description: 'A new AI route with a DNS-label name, an optional format and 1 to 5 ordered targets.'
+      required: [name, targets]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 63, pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'}
+        format:
+          type: string
+          enum: [native, openai]
+          description: native (default) needs one ai_provider across targets; openai accepts openai, azure_openai, anthropic, gemini, bedrock and vertex targets, every target but openai must name its model, and a vertex target's integration must name one /v1/projects/{project}/locations/{location} path prefix.
+        targets:
+          type: array
+          minItems: 1
+          maxItems: 5
+          items: {$ref: '#/components/schemas/OutboundAIRouteTarget'}
+        strategy:
+          type: string
+          enum: [ordered, weighted, latency, cost]
+          description: >-
+            How a call picks its first target. ordered (the default) follows route order; weighted draws by target weight; latency picks the healthy target with the lowest recent mean time to first byte; cost picks the healthy target with the lowest recent mean cost per call. The other targets follow as fallbacks.
+        max_ttfb_ms:
+          type: integer
+          minimum: 1
+          maximum: 600000
+          description: A cost route's latency target; targets slower on average go after those within it.
+    PutOutboundAIRouteTargetsRequest:
+      type: object
+      description: >-
+        The complete ordered target list that replaces an AI route's targets, with its strategy (default ordered). New targets end the route's canary and reset its targets' recent attempts.
+      required: [targets]
+      properties:
+        targets:
+          type: array
+          minItems: 1
+          maxItems: 5
+          items: {$ref: '#/components/schemas/OutboundAIRouteTarget'}
+        strategy:
+          type: string
+          enum: [ordered, weighted, latency, cost]
+          description: The route's strategy from now on, as on creation; omitted means ordered.
+        max_ttfb_ms:
+          type: integer
+          minimum: 1
+          maximum: 600000
+          description: The cost route's latency target from now on, as on creation; omitted means none.
+    PutOutboundBindingAIGuardrailsRequest:
+      type: object
+      description: Replace an app's AI guardrails on one integration. Null fields remove that guardrail.
+      properties:
+        requests_per_minute: {type: [integer, 'null'], format: int64, minimum: 1, maximum: 100000}
+        tokens_per_minute: {type: [integer, 'null'], format: int64, minimum: 1, maximum: 1000000000}
+        allowed_models:
+          type: [array, 'null']
+          minItems: 1
+          maxItems: 32
+          uniqueItems: true
+          items: {type: string, minLength: 1, maxLength: 128}
+        max_output_tokens: {type: [integer, 'null'], format: int64, minimum: 1, maximum: 1000000}
     OutboundCredentialKey:
       type: object
       description: One extra provider key of an integration's pool. The value is write-only.
@@ -38103,6 +39718,93 @@ components:
       properties:
         label: {type: string, minLength: 1, maxLength: 64, pattern: '^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$'}
         authorization: {type: string, minLength: 1, maxLength: 8192, description: Same format as the integration's primary credential; sealed for the outbound gateway and never returned.}
+    OutboundAIBudgetAlert:
+      type: object
+      description: The first settlement that reached a budget threshold in its period. limit and used are tokens for token budgets and millicents for cost budgets.
+      required: [id, integration_id, budget, app_id, end_user, period_start, threshold_percent, limit, used, crossed_at, tag]
+      properties:
+        id: {type: string, format: uuid}
+        integration_id: {type: string, format: uuid}
+        budget: {type: string, enum: [daily_tokens, app_daily_tokens, daily_cost, monthly_cost, user_daily_tokens, user_daily_cost, tag_daily_cost]}
+        app_id: {type: [string, 'null'], format: uuid}
+        end_user: {type: [string, 'null'], maxLength: 64, description: The end user of a user_daily_tokens or user_daily_cost alert.}
+        period_start: {type: string, format: date}
+        threshold_percent: {type: integer, format: int32, enum: [80, 100]}
+        limit: {type: integer, format: int64, minimum: 1}
+        used: {type: integer, format: int64, minimum: 0}
+        crossed_at: {type: string, format: date-time}
+        tag: {type: [string, 'null'], maxLength: 97, description: The tag of a tag_daily_cost alert.}
+    OutboundAIBudgetAlertList:
+      type: object
+      description: An integration's AI budget alerts, newest first.
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/OutboundAIBudgetAlert'}
+    OutboundAIRequestLogEntry:
+      type: object
+      description: One settled AI call's metadata. Its bodies are kept only when the integration captures content.
+      required: [id, created_at, caller, route_id, model, status, outcome, input_tokens, cached_input_tokens, cache_write_tokens, output_tokens, cost_millicents, duration_ms, ttfb_ms, attempts, end_user, content_captured, tags]
+      properties:
+        quality_flags:
+          type: array
+          maxItems: 5
+          items: {type: string, enum: [truncated, refused, empty, invalid_json, tool_error]}
+          description: What went wrong with the answer.
+        feedback: {type: string, enum: [good, bad], description: The call's rating.}
+        feedback_label: {type: string, maxLength: 32, pattern: '^[a-z][a-z0-9_.-]{0,31}$', description: The rating's label.}
+        evaluation_score: {type: integer, format: int32, minimum: 1, maximum: 5, description: The online evaluation's score.}
+        id: {type: string, format: uuid}
+        created_at: {type: string, format: date-time}
+        caller: {type: string, description: 'App UUID, or "runs".'}
+        route_id: {type: [string, 'null'], format: uuid}
+        model: {type: string}
+        status: {type: integer, minimum: 100, maximum: 599}
+        outcome: {type: string, enum: [known, unknown, error]}
+        input_tokens: {type: integer, format: int64, minimum: 0}
+        cached_input_tokens: {type: integer, format: int64, minimum: 0}
+        cache_write_tokens: {type: integer, format: int64, minimum: 0}
+        output_tokens: {type: integer, format: int64, minimum: 0}
+        cost_millicents: {type: integer, format: int64, minimum: 0}
+        duration_ms: {type: integer, format: int64, minimum: 0}
+        ttfb_ms: {type: [integer, 'null'], format: int64, minimum: 0}
+        attempts: {type: integer, minimum: 0}
+        end_user: {type: [string, 'null'], maxLength: 64, description: The call's X-Gregale-AI-User value.}
+        content_captured: {type: boolean, description: Whether the call's bodies can be read from its content endpoint.}
+        tags:
+          type: array
+          maxItems: 5
+          description: The call's X-Gregale-AI-Tags as key=value, sorted by key.
+          items: {type: string, maxLength: 97}
+        trace_id:
+          type: string
+          maxLength: 64
+          description: The call's AI trace, when the integration records traces.
+        tool_calls:
+          type: array
+          maxItems: 16
+          description: The names of the tools the call's response requested, in order.
+          items: {type: string, maxLength: 64}
+    OutboundAIContentBody:
+      type: object
+      description: The start of one captured body.
+      required: [body, encoding, truncated, content_type]
+      properties:
+        body: {type: string, description: 'The captured bytes as text, or base64 when they are not UTF-8.'}
+        encoding: {type: string, enum: [utf-8, base64]}
+        truncated: {type: boolean, description: 'True when the body was longer than the 32 KiB kept, or streamed without buffering.'}
+        content_type: {type: [string, 'null'], description: The response Content-Type; null for requests.}
+    OutboundAIRequestContent:
+      type: object
+      description: One logged AI call's captured bodies as the gateway sent them to the provider and read them back; never headers. Personal data and secrets are redacted.
+      required: [request_id, created_at, request_path, request, response]
+      properties:
+        request_id: {type: string, format: uuid}
+        created_at: {type: string, format: date-time}
+        request_path: {type: [string, 'null'], description: The provider path of the call; null for older captures.}
+        request: {$ref: '#/components/schemas/OutboundAIContentBody'}
+        response: {$ref: '#/components/schemas/OutboundAIContentBody'}
     OutboundAIContentPolicy:
       type: object
       description: >-
@@ -38148,6 +39850,111 @@ components:
           maxItems: 7
           items: {type: string, enum: [prompt_injection, harassment, hate, self_harm, sexual, violence, illicit]}
         on_error: {type: string, enum: ['', allow, block]}
+    OutboundAIReplayTarget:
+      type: object
+      description: One integration a captured call is replayed on; a target on another provider than the captured call's needs a model.
+      required: [integration_id]
+      properties:
+        integration_id: {type: string, format: uuid}
+        model: {type: string, minLength: 1, maxLength: 128}
+    CreateOutboundAIReplayRequest:
+      type: object
+      description: Replay a captured call on up to 5 targets.
+      required: [targets]
+      properties:
+        targets:
+          type: array
+          minItems: 1
+          maxItems: 5
+          items: {$ref: '#/components/schemas/OutboundAIReplayTarget'}
+    OutboundAIReplaySource:
+      type: object
+      description: The captured call a replay resends.
+      required: [model, status, input_tokens, output_tokens, cost_millicents, duration_ms, ttfb_ms, output_text]
+      properties:
+        model: {type: string}
+        status: {type: integer}
+        input_tokens: {type: integer, format: int64, minimum: 0}
+        output_tokens: {type: integer, format: int64, minimum: 0}
+        cost_millicents: {type: integer, format: int64, minimum: 0}
+        duration_ms: {type: integer, format: int64, minimum: 0}
+        ttfb_ms: {type: [integer, 'null'], format: int64, minimum: 0}
+        output_text: {type: [string, 'null'], description: Text read from the captured response.}
+    OutboundAIReplayResult:
+      type: object
+      description: One target's replayed call. status is null without a response and outcome null when the call was refused before it reached the provider.
+      required: [integration_id, model, status, outcome, error_code, input_tokens, output_tokens, cost_millicents, duration_ms, ttfb_ms, output_text, response]
+      properties:
+        integration_id: {type: string, format: uuid}
+        model: {type: [string, 'null']}
+        status: {type: [integer, 'null']}
+        outcome: {type: [string, 'null'], description: 'known, unknown or error; null when the call did not settle.'}
+        error_code: {type: [string, 'null'], description: Problem code of a refused or failed call.}
+        input_tokens: {type: integer, format: int64, minimum: 0}
+        output_tokens: {type: integer, format: int64, minimum: 0}
+        cost_millicents: {type: integer, format: int64, minimum: 0}
+        duration_ms: {type: integer, format: int64, minimum: 0}
+        ttfb_ms: {type: [integer, 'null'], format: int64, minimum: 0}
+        output_text: {type: string, maxLength: 4096, description: 'Up to 4 KiB of the response text, redacted.'}
+        response: {$ref: '#/components/schemas/OutboundAIContentBody'}
+    OutboundAIReplay:
+      type: object
+      description: A replay of one captured call and, once done, its results in target order.
+      required: [id, integration_id, request_id, state, error_code, created_at, finished_at, targets, source, results]
+      properties:
+        id: {type: string, format: uuid}
+        integration_id: {type: string, format: uuid}
+        request_id: {type: string, format: uuid}
+        state: {type: string, enum: [pending, running, done, failed]}
+        error_code: {type: [string, 'null']}
+        created_at: {type: string, format: date-time}
+        finished_at: {type: [string, 'null'], format: date-time}
+        targets:
+          type: array
+          items: {$ref: '#/components/schemas/OutboundAIReplayTarget'}
+        source: {$ref: '#/components/schemas/OutboundAIReplaySource'}
+        results:
+          type: array
+          items: {$ref: '#/components/schemas/OutboundAIReplayResult'}
+        content_withheld:
+          type: boolean
+          description: The source's and results' answers were left out; reading them needs admin or secrets:read.
+    OutboundAIRequestLogList:
+      type: object
+      description: One newest-first page of the AI request log.
+      required: [items, next_before]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/OutboundAIRequestLogEntry'}
+        next_before: {type: [string, 'null'], format: date-time, description: Pass as before to read the next page; null on the last page.}
+    OutboundAITrace:
+      type: object
+      description: >-
+        One AI trace's totals. app_id and end_user are its first call's; repeated_tool_calls is its current streak of calls that requested the same tools with the same arguments.
+      required: [trace_id, app_id, end_user, first_at, last_at, calls, error_calls, usage_unknown_calls, input_tokens, output_tokens, cost_millicents, tool_calls, repeated_tool_calls, models]
+      properties:
+        trace_id: {type: string, maxLength: 64}
+        app_id: {type: [string, 'null'], format: uuid}
+        end_user: {type: [string, 'null'], maxLength: 64}
+        first_at: {type: string, format: date-time}
+        last_at: {type: string, format: date-time}
+        calls: {type: integer, format: int64, minimum: 0}
+        error_calls: {type: integer, format: int64, minimum: 0}
+        usage_unknown_calls: {type: integer, format: int64, minimum: 0}
+        input_tokens: {type: integer, format: int64, minimum: 0}
+        output_tokens: {type: integer, format: int64, minimum: 0}
+        cost_millicents: {type: integer, format: int64, minimum: 0}
+        tool_calls:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Tool calls the trace's responses requested.
+        repeated_tool_calls: {type: integer, format: int64, minimum: 0}
+        models:
+          type: array
+          maxItems: 8
+          items: {type: string}
     OutboundAIOnlineEvaluation:
       type: object
       description: >-
@@ -38175,6 +39982,84 @@ components:
         share_across_users:
           type: boolean
           description: Let calls of different end users (X-Gregale-AI-User) share answers. Off, each end user has their own.
+    PutOutboundAIFeedbackRequest:
+      type: object
+      description: A rating of one logged call. A later rating replaces the earlier one.
+      required: [rating]
+      properties:
+        rating: {type: string, enum: [good, bad]}
+        label: {type: string, maxLength: 32, pattern: '^[a-z][a-z0-9_.-]{0,31}$'}
+    OutboundAIQualityAlert:
+      type: object
+      description: >-
+        One drift the check found: a model's metric today against its previous 7 days. Rates are basis points of answered calls (of rated calls for bad_feedback); evaluation_score is the mean score in hundredths.
+      required: [id, integration_id, usage_date, model, metric, current_value, baseline_value, current_count, baseline_count, detected_at]
+      properties:
+        id: {type: string, format: uuid}
+        integration_id: {type: string, format: uuid}
+        usage_date: {type: string, format: date}
+        model: {type: string, maxLength: 200}
+        metric: {type: string, enum: [truncated, refused, empty, invalid_json, tool_error, bad_feedback, evaluation_score]}
+        current_value: {type: integer, format: int64, minimum: 0}
+        baseline_value: {type: integer, format: int64, minimum: 0}
+        current_count: {type: integer, format: int64, minimum: 0}
+        baseline_count: {type: integer, format: int64, minimum: 0}
+        detected_at: {type: string, format: date-time}
+    OutboundAIQualityAlertList:
+      type: object
+      description: A page of an integration's AI quality drift alerts, newest first.
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items: {$ref: '#/components/schemas/OutboundAIQualityAlert'}
+    OutboundAITraceList:
+      type: object
+      description: One page of AI traces, newest last call first.
+      required: [items, next_before]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/OutboundAITrace'}
+        next_before:
+          type: [string, 'null']
+          format: date-time
+          description: The last page item's last call, to pass as before for older traces; null on the last page.
+    OutboundAITraceCall:
+      type: object
+      description: One logged call of an AI trace.
+      required: [id, created_at, caller, model, status, outcome, input_tokens, output_tokens, cost_millicents, duration_ms, ttfb_ms, tool_calls]
+      properties:
+        id: {type: string, format: uuid}
+        created_at: {type: string, format: date-time}
+        caller: {type: string}
+        model: {type: string}
+        status: {type: integer, minimum: 100, maximum: 599}
+        outcome: {type: string, enum: [known, unknown, error]}
+        input_tokens: {type: integer, format: int64, minimum: 0}
+        output_tokens: {type: integer, format: int64, minimum: 0}
+        cost_millicents: {type: integer, format: int64, minimum: 0}
+        duration_ms: {type: integer, format: int64, minimum: 0}
+        ttfb_ms: {type: [integer, 'null'], format: int64, minimum: 0}
+        tool_calls:
+          type: array
+          maxItems: 16
+          description: The names of the tools the call's response requested.
+          items: {type: string, maxLength: 64}
+    OutboundAITraceResponse:
+      type: object
+      description: One AI trace with its logged calls, oldest first.
+      required: [trace, calls, calls_truncated]
+      properties:
+        trace: {$ref: '#/components/schemas/OutboundAITrace'}
+        calls:
+          type: array
+          maxItems: 500
+          items: {$ref: '#/components/schemas/OutboundAITraceCall'}
+        calls_truncated:
+          type: boolean
+          description: Whether the trace logged more calls than were returned.
     UpdateOutboundBindingPolicyRequest:
       type: object
       description: Explicit nonempty method and path subsets for a bound app.

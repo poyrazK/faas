@@ -105,7 +105,7 @@ func (m *MemStore) DeferBuildBehind(_ context.Context, claim Build, producerID s
 	}
 	b.Status = BuildQueued
 	b.StartedAt = time.Time{}
-	m.builds[claim.ID] = b
+	m.putBuildLocked(claim.ID, b)
 	m.buildCoalescedWith[claim.ID] = producerID
 	return nil
 }
