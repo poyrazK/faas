@@ -163,11 +163,12 @@ func contractUnavailable(smoke apihostingreceipt.SmokeResult, code string, cause
 func openVerificationSecrets(ctx context.Context, cv ContractVerification, app state.App, dep state.Deployment, refs []string, budget time.Duration, exec *contractExecutor) (func(), error) {
 	leases, ok := cv.Store.(state.VerificationLeaseStore)
 	if cv.Secrets == nil || cv.NodeName == "" || !ok {
-		return nil, errors.New("this node cannot open the secrets the verification contract references")
+		return nil, &apihostingreceipt.PublicReasonError{Reason: "the platform cannot open the secrets your verification contract references on this node (a Gregale issue, not your app)"}
 	}
 	until := time.Now().Add(budget + api.VerificationLeaseGrace)
 	if err := leases.PutDeploymentVerificationLease(ctx, dep.ID, app.ID, cv.NodeName, until); err != nil {
-		return nil, fmt.Errorf("record verification lease: %w", err)
+		return nil, &apihostingreceipt.PublicReasonError{Reason: "the platform could not record the verification lease for your contract's secrets (a Gregale issue, not your app)",
+			Err: fmt.Errorf("record verification lease: %w", err)}
 	}
 	release := func() {
 		clear(exec.secrets)
@@ -178,7 +179,8 @@ func openVerificationSecrets(ctx context.Context, cv ContractVerification, app s
 	values, _, err := cv.Secrets.OpenVerificationSecrets(ctx, app.ID, dep.ID, refs)
 	if err != nil {
 		release()
-		return nil, fmt.Errorf("open verification secrets: %w", err)
+		return nil, &apihostingreceipt.PublicReasonError{Reason: "the platform's secret service could not open the secrets your verification contract references (a Gregale issue, not your app)",
+			Err: fmt.Errorf("open verification secrets: %w", err)}
 	}
 	exec.secrets = values
 	return release, nil
