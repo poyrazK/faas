@@ -119,6 +119,6 @@ func printHostedRepairSubmission(sub api.PromotionRepairSubmission) {
 	if sub.Status == api.RepairSubmissionPending {
 		action = " --recover "
 	}
-	PrintProgress(osStdout, "%s", configuredPreviewRepairCommand("gregale release submit-fix --hosted --app "+
+	PrintProgress(osStdout, "%s", configuredPreviewRepairCommand("gregale release fix submit --hosted --app "+
 		safetext.ShellSingleQuote(sub.App)+" --from-promotion "+sub.PromotionAttemptID+action+sub.ReviewID))
 }

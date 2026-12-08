@@ -145,7 +145,7 @@ func cmdPromotionVerifyFix(args []string) int {
 			follow += " --tracking-url " + safetext.ShellSingleQuote(*link)
 		}
 		if *incident != "" {
-			follow = "gregale release verify-fix --from-incident " + strings.ToLower(*incident)
+			follow = "gregale release fix verify --from-incident " + strings.ToLower(*incident)
 		}
 		if *comparison != "" {
 			follow = comparisonProductionCommand(parent, *comparison)
@@ -208,5 +208,5 @@ func resolveVerifyFixTarget(ctx context.Context, client *Client, app, attempt, i
 }
 
 func promotionRepairCommand(app, attempt string) string {
-	return "gregale release verify-fix --app " + safetext.ShellSingleQuote(app) + " --from-promotion " + attempt
+	return "gregale release fix verify --app " + safetext.ShellSingleQuote(app) + " --from-promotion " + attempt
 }

@@ -175,7 +175,7 @@ func cmdPreviewShow(args []string) int {
 	})
 	isURL := fs.NArg() == 1 && strings.Contains(fs.Arg(0), "://")
 	if (byPR && (*pr <= 0 || fs.NArg() != 0)) || (!byPR && (fs.NArg() != 1 || *app != "" && !isURL)) {
-		PrintUsage(osStderr, "usage: gregale preview show <preview-slug> | <GitHub PR URL> [--app SLUG] | --pr NUMBER [--app SLUG] [--production]", "preview")
+		PrintUsage(osStderr, "usage: gregale preview get <preview-slug> | <GitHub PR URL> [--app SLUG] | --pr NUMBER [--app SLUG] [--production]", "preview")
 		return 1
 	}
 	slug, parent := fs.Arg(0), ""

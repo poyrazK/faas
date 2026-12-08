@@ -177,9 +177,9 @@ func preparePreviewRepairCommands(receipt *previewCheckoutReceipt, flags string)
 		receipt.CheckFixCommand = configuredPreviewRepairCommand(receipt.CheckFixCommand + flags + jsonFlag)
 		receipt.SubmitFixCommand = configuredPreviewRepairCommand(previewrepro.FixSubmissionCommand(receipt.ReviewURL, "HEAD") +
 			" --path " + safetext.ShellSingleQuote(receipt.CheckoutPath) + jsonFlag)
-		receipt.TrackFixCommand = configuredPreviewRepairCommand("gregale preview track-fix " + safetext.ShellSingleQuote(receipt.ReviewURL) +
+		receipt.TrackFixCommand = configuredPreviewRepairCommand("gregale preview fix track " + safetext.ShellSingleQuote(receipt.ReviewURL) +
 			" --fix-commit HEAD --path " + safetext.ShellSingleQuote(receipt.CheckoutPath) + jsonFlag)
-		receipt.VerifyFixCommand = configuredPreviewRepairCommand("gregale preview verify-fix " + safetext.ShellSingleQuote(receipt.ReviewURL) +
+		receipt.VerifyFixCommand = configuredPreviewRepairCommand("gregale preview fix verify " + safetext.ShellSingleQuote(receipt.ReviewURL) +
 			" --fix-commit \"$FIX_COMMIT\" --wait-for-fix --timeout 2m" + jsonFlag)
 	}
 }

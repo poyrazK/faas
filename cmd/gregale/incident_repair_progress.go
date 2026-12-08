@@ -36,7 +36,7 @@ func readIncidentRepairProgress(ctx context.Context, client *Client, detail api.
 		return out
 	}
 	out.IncidentRepairStatus = progress
-	base := "gregale release verify-fix --from-incident " + incident.ID
+	base := "gregale release fix verify --from-incident " + incident.ID
 	switch out.Status {
 	case "awaiting_verification":
 		out.NextCommand = configuredPreviewRepairCommand(base + " --check")

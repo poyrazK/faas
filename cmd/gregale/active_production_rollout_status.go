@@ -113,7 +113,7 @@ func printActiveProductionRolloutStatus(out api.ActiveProductionRollout) {
 			_, _ = fmt.Fprintf(osStdout, "  Hold reason %s\n", hold.HoldRule)
 		}
 		if link := out.Comparison.PreviewComparisonURL; link != "" {
-			_, _ = fmt.Fprintf(osStdout, "  Review rollout controls with gregale preview compare-route %s\n", safetext.ShellSingleQuote(link))
+			_, _ = fmt.Fprintf(osStdout, "  Review rollout controls with gregale preview route compare %s\n", safetext.ShellSingleQuote(link))
 		}
 	}
 	if last := out.LastOutcome; last != nil {

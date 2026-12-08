@@ -50,7 +50,7 @@ func productionSubmitFixCommand(repair previewrepro.ProductionRepair, path strin
 	if repair.ComparisonID != "" {
 		selector = " --from-comparison " + repair.ComparisonID
 	}
-	return "gregale release submit-fix --app " + safetext.ShellSingleQuote(repair.App) +
+	return "gregale release fix submit --app " + safetext.ShellSingleQuote(repair.App) +
 		selector + " --path " + safetext.ShellSingleQuote(path)
 }
 
@@ -247,7 +247,7 @@ func submitProductionFix(ctx context.Context, client *api.Client, app, attempt, 
 		if repair.ComparisonID != "" {
 			receipt.TrackingCommand = configuredPreviewRepairCommand(productionReplayDraftCommand(repair.App, repair.ComparisonID) + " --status")
 		} else if repair.PromotionAttemptID != "" {
-			receipt.TrackingCommand = configuredPreviewRepairCommand("gregale release submit-fix --app " + repair.App +
+			receipt.TrackingCommand = configuredPreviewRepairCommand("gregale release fix submit --app " + repair.App +
 				" --from-promotion " + repair.PromotionAttemptID + " --status")
 		}
 		// Reconcile writes before requiring the reviewed base to be current.

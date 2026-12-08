@@ -155,6 +155,6 @@ func cmdPreviewInspection(path, app string, req api.PreviewInspection) int {
 }
 
 func printPreviewTraceCommand(lookup api.PreviewRequestLookup) {
-	PrintProgress(osStdout, "gregale preview trace %s --app %s --workload-app %s --deployment %s",
+	PrintProgress(osStdout, "gregale preview trace %s --app %s --workload-app %s --release %s",
 		lookup.RequestID, lookup.App, lookup.WorkloadApp, lookup.DeploymentID)
 }

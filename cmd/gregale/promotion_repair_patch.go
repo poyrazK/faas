@@ -72,7 +72,7 @@ func cmdPromotionPatch(app, attempt, patch, id, fixture string, propose, revalid
 	if result.Status == "verified" {
 		PrintProgress(osStdout, "GET %s · HTTP %d → %d · tested tree %s", safetext.Clean(result.Path), result.BaselineHTTP, result.FixedHTTP, result.TestedSourceTree)
 		if result.PublicationExpiresAt != nil {
-			PrintProgress(osStdout, "%s", configuredPreviewRepairCommand("gregale release submit-fix --app "+safetext.ShellSingleQuote(slug)+
+			PrintProgress(osStdout, "%s", configuredPreviewRepairCommand("gregale release fix submit --app "+safetext.ShellSingleQuote(slug)+
 				" --from-promotion "+attempt+" --patch-run "+result.ID))
 			return 0
 		}

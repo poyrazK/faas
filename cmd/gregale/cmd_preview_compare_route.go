@@ -106,10 +106,10 @@ func cmdPreviewCompareRoute(args []string) int {
 			PrintProgress(osStdout, "Review promotion · %s", production.PromotionReviewURL)
 		}
 		if production.CanCheck && production.PromotionReviewURL == "" {
-			PrintProgress(osStdout, "gregale preview compare-route %s --check-staged %s --path ORIGINAL_GET_PATH",
+			PrintProgress(osStdout, "gregale preview route compare %s --check-staged %s --path ORIGINAL_GET_PATH",
 				safetext.ShellSingleQuote(result.ComparisonURL), safetext.ShellSingleQuote(production.DeploymentID))
 		}
 	}
-	PrintProgress(osStdout, "gregale preview compare-route %s", safetext.ShellSingleQuote(result.ComparisonURL))
+	PrintProgress(osStdout, "gregale preview route compare %s", safetext.ShellSingleQuote(result.ComparisonURL))
 	return exit
 }

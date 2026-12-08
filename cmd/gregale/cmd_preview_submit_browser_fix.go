@@ -20,7 +20,7 @@ type browserFixSubmission struct {
 }
 
 func browserFixSubmissionCommand(preview, checkID, commit string) string {
-	return "gregale preview submit-fix " + preview + " --browser-check " + checkID + " --fix-commit " + commit
+	return "gregale preview fix submit " + preview + " --browser-check " + checkID + " --fix-commit " + commit
 }
 
 func submitBrowserRepair(ctx context.Context, client *api.Client, preview, path, checkID, commit, expected, approval string) (previewFixSubmission, error) {

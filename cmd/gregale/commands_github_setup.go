@@ -1026,7 +1026,7 @@ func renderGithubSetupReceipt(receipt githubSetupReceipt, existing []byte, exist
 		_, _ = fmt.Fprintf(osStdout, "  browser_checks:    %s\n", receipt.BrowserChecks)
 	}
 	if receipt.Policy != nil && receipt.Policy.PreviewBrowserAdvisory {
-		_, _ = fmt.Fprintf(osStdout, "  Commit and push %s with the Playwright spec and lockfile, then run gregale preview show <preview> to check setup progress.\n", receipt.Policy.PreviewBrowserWorkflow)
+		_, _ = fmt.Fprintf(osStdout, "  Commit and push %s with the Playwright spec and lockfile, then run gregale preview get <preview> to check setup progress.\n", receipt.Policy.PreviewBrowserWorkflow)
 	}
 	if receipt.RequireBrowserCheck != "" {
 		_, _ = fmt.Fprintf(osStdout, "  require_browser_check: %s\n", receipt.RequireBrowserCheck)

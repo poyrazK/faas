@@ -22,11 +22,11 @@ func prepareProductionComparisonDraft(ctx context.Context, client *api.Client, r
 }
 
 func productionReplayDraftCommand(app, comparison string) string {
-	return "gregale release submit-fix --app " + safetext.ShellSingleQuote(app) + " --from-comparison " + comparison
+	return "gregale release fix submit --app " + safetext.ShellSingleQuote(app) + " --from-comparison " + comparison
 }
 
 func comparisonProductionCommand(app, comparison string) string {
-	return "gregale release verify-fix --app " + safetext.ShellSingleQuote(app) + " --from-comparison " + comparison
+	return "gregale release fix verify --app " + safetext.ShellSingleQuote(app) + " --from-comparison " + comparison
 }
 
 func cmdProductionReplayDraft(app, comparison, deployment string) int {

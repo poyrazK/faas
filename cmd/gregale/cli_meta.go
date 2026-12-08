@@ -1317,7 +1317,7 @@ var cliCommands = []cliCommand{
 			}, Examples: []string{"gregale alert incident list", "gregale alert incident list --app shop --open"}},
 			{Name: "show", Short: "Show an incident with evidence, notes and repair progress", Notes: []string{
 				"Evidence is what the platform has for the incident: an alert's notifications and the log context its newest one carried, a platform incident's status updates, and an app incident's changes from an hour before it opened.",
-			}, Positionals: []string{"<incident-id>"}, Examples: []string{"gregale incidents show INCIDENT_ID"}},
+			}, Positionals: []string{"<incident-id>"}, Examples: []string{"gregale alert incident get INCIDENT_ID"}},
 			{Name: "ack", Short: "Acknowledge an open incident so the account sees someone is on it", Positionals: []string{"<incident-id>"}, Examples: []string{"gregale alert incident ack INCIDENT_ID"}},
 			{Name: "note", Short: "Add a note to an incident; notes cannot be edited", Positionals: []string{"<incident-id>", "<text>"}, Examples: []string{`gregale alert incident note INCIDENT_ID "rolled back to v41"`}},
 		},
@@ -3273,12 +3273,12 @@ var cliCommands = []cliCommand{
 				{Name: "fixture", Value: "FILE", Short: "synthetic JSON fixture for hosted validation"},
 			}},
 			{Name: "submit-fix", Short: "Review and open a draft PR from a locally verified production repair", Notes: []string{"Choose one source with --from-incident, --from-promotion, or --from-comparison. Review a verified checkout with --path and apply the emitted command. Use --status to recover a registered promotion or comparison draft. For comparison repairs, verify the exact deployment with --verify-preview."}, Examples: []string{
-				"gregale release submit-fix --from-incident INCIDENT_ID --path ../my-api-repair",
-				"gregale release submit-fix --app my-api --from-promotion ATTEMPT_ID --path ../my-api-repair",
-				"gregale release submit-fix --app my-api --from-comparison COMPARISON_ID --path ../my-api-repair",
-				"gregale release submit-fix --app my-api --from-promotion ATTEMPT_ID --status",
-				"gregale release submit-fix --app my-api --from-comparison COMPARISON_ID --status",
-				"gregale release submit-fix --app my-api --from-comparison COMPARISON_ID --verify-preview DEPLOYMENT_ID",
+				"gregale release fix submit --from-incident INCIDENT_ID --path ../my-api-repair",
+				"gregale release fix submit --app my-api --from-promotion ATTEMPT_ID --path ../my-api-repair",
+				"gregale release fix submit --app my-api --from-comparison COMPARISON_ID --path ../my-api-repair",
+				"gregale release fix submit --app my-api --from-promotion ATTEMPT_ID --status",
+				"gregale release fix submit --app my-api --from-comparison COMPARISON_ID --status",
+				"gregale release fix submit --app my-api --from-comparison COMPARISON_ID --verify-preview DEPLOYMENT_ID",
 			}, Flags: []cliFlag{
 				{Name: "app", Value: "SLUG", Short: "app slug (defaults to the linked app)"},
 				{Name: "from-promotion", Value: "ATTEMPT_ID", Short: "original production promotion attempt"},
@@ -3296,9 +3296,9 @@ var cliCommands = []cliCommand{
 				{Name: "apply", Value: "HASH", Short: "apply the exact reviewed plan hash"},
 			}},
 			{Name: "verify-fix", Short: "Follow an exact repair PR to its verified production response", Examples: []string{
-				"gregale release verify-fix --app my-api --from-comparison COMPARISON_ID",
-				"gregale release verify-fix --from-incident INCIDENT_ID",
-				"gregale release verify-fix --app my-api --from-promotion ATTEMPT_ID",
+				"gregale release fix verify --app my-api --from-comparison COMPARISON_ID",
+				"gregale release fix verify --from-incident INCIDENT_ID",
+				"gregale release fix verify --app my-api --from-promotion ATTEMPT_ID",
 			}, Flags: []cliFlag{
 				{Name: "app", Value: "SLUG", Short: "app slug from the incident, comparison, or repair link"},
 				{Name: "from-promotion", Value: "ATTEMPT_ID", Short: "the original failed promotion attempt"},
@@ -4006,7 +4006,7 @@ var cliCommands = []cliCommand{
 			{Name: "list", Short: "List pull-request and developer previews (defaults to the linked app)", Examples: []string{"gregale preview list --app my-api", "gregale preview list"}, Flags: []cliFlag{
 				{Name: "app", Short: "parent app slug", Value: "slug"},
 			}},
-			{Name: "show", Short: "Inspect preview diagnosis and review feedback", Examples: []string{"gregale preview show --pr 42", "gregale preview show https://github.com/OWNER/REPO/pull/42 --app my-api"}, Positionals: []string{"[<preview-slug-or-pr-url>]"}, Flags: []cliFlag{
+			{Name: "show", Short: "Inspect preview diagnosis and review feedback", Examples: []string{"gregale preview get --pr 42", "gregale preview get https://github.com/OWNER/REPO/pull/42 --app my-api"}, Positionals: []string{"[<preview-slug-or-pr-url>]"}, Flags: []cliFlag{
 				{Name: "pr", Value: "NUMBER", Short: "pull request number of a GitHub-managed app preview"},
 				{Name: "app", Value: "SLUG", Short: "parent app for --pr or a GitHub PR URL (defaults to the linked app)"},
 				{Name: "production", Bool: true, Short: "follow the pull request to its staged production release"},
@@ -4163,7 +4163,7 @@ var cliCommands = []cliCommand{
 				{Name: "target", Value: "URL", Short: "exact fix deployment dashboard link"},
 				{Name: "path", Value: "PATH", Short: "confirm the original app-relative GET path"},
 				{Name: "check-staged", Value: "UUID", Short: "exact staged production deployment ID from the saved comparison"},
-			}, Examples: []string{"gregale preview compare-route \"$EVIDENCE_URL\" --target \"$FIX_RELEASE_URL\" --path /catalog", "gregale --json preview compare-route \"$COMPARISON_URL\"", "gregale preview compare-route \"$COMPARISON_URL\" --check-staged \"$DEPLOYMENT_ID\" --path /catalog"}},
+			}, Examples: []string{"gregale preview route compare \"$EVIDENCE_URL\" --target \"$FIX_RELEASE_URL\" --path /catalog", "gregale --json preview compare-route \"$COMPARISON_URL\"", "gregale preview route compare \"$COMPARISON_URL\" --check-staged \"$DEPLOYMENT_ID\" --path /catalog"}},
 			{Name: "retry", Short: "Retry the same PR preview head after configuration repair", Positionals: []string{"<preview-slug>"}, Flags: []cliFlag{
 				{Name: "head", Value: "SHA", Short: "full recorded pull request head SHA", Req: true},
 			}},

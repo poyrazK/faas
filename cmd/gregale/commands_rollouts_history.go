@@ -89,7 +89,7 @@ func printProductionRolloutHistory(out api.ProductionRolloutHistory, options api
 		if row.SavedPreviewRepairFailure() != nil {
 			repair := previewrepro.ProductionRepair{App: out.App, PromotionAttemptID: row.PromotionAttemptID}
 			_, _ = fmt.Fprintf(osStdout, "  Start repair · %s\n", configuredPreviewRepairCommand(repair.Handoff().StartRepairCommand))
-			_, _ = fmt.Fprintf(osStdout, "  Resume draft · gregale release submit-fix --app %s --from-promotion %s --status\n",
+			_, _ = fmt.Fprintf(osStdout, "  Resume draft · gregale release fix submit --app %s --from-promotion %s --status\n",
 				safetext.ShellSingleQuote(out.App), row.PromotionAttemptID)
 		}
 	}
@@ -99,7 +99,7 @@ func printProductionRolloutHistory(out api.ProductionRolloutHistory, options api
 		if options.Status != "" {
 			filter = " --status " + safetext.ShellSingleQuote(options.Status)
 		}
-		_, _ = fmt.Fprintf(osStdout, "Next page: gregale rollouts history %s%s --limit %d --before %s\n",
+		_, _ = fmt.Fprintf(osStdout, "Next page: gregale rollouts history %s%s --limit %d --cursor %s\n",
 			safetext.ShellSingleQuote(out.App), filter, options.Limit, safetext.ShellSingleQuote(out.NextBefore))
 	}
 }

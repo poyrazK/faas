@@ -111,7 +111,7 @@ func verifyProductionServingRequest(ctx context.Context, client *Client, app str
 	} else {
 		_, _ = fmt.Fprintf(osStdout, "Production verification %s for %s\n", observation.Status, expected)
 		if observation.Status == api.PromotionServingPending && request.Repair != nil && request.Repair.FromIncident != "" {
-			_, _ = fmt.Fprintln(osStdout, configuredPreviewRepairCommand("gregale incidents show "+request.Repair.FromIncident))
+			_, _ = fmt.Fprintln(osStdout, configuredPreviewRepairCommand("gregale alert incident get "+request.Repair.FromIncident))
 		}
 		if observation.Status == api.PromotionServingPending && request.Repair == nil && !request.Predecessor {
 			_, _ = fmt.Fprintln(osStdout, configuredPreviewRepairCommand("gregale release timeline "+expected))

@@ -53,9 +53,9 @@ func cmdPreviewBrowserRetry(args []string) int {
 	}
 	switch receipt.Status {
 	case api.PreviewBrowserRetryPlanned:
-		PrintProgress(osStdout, "gregale preview retry-browser-check %s --retry %s --apply", slug, receipt.ID)
+		PrintProgress(osStdout, "gregale preview browser retry %s --retry %s --apply", slug, receipt.ID)
 	case api.PreviewBrowserRetryAccepted, api.PreviewBrowserRetryUnknown:
-		PrintProgress(osStdout, "gregale preview retry-browser-check %s --retry %s", slug, receipt.ID)
+		PrintProgress(osStdout, "gregale preview browser retry %s --retry %s", slug, receipt.ID)
 	}
 	return 0
 }
