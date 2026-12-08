@@ -69631,6 +69631,47 @@ COMMENT ON TABLE public.sandbox_egress_proxies IS 'ADR-20261202083459 customer e
 
 
 --
+-- Name: sandbox_job_secrets; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_job_secrets (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    environment_id uuid NOT NULL,
+    key text NOT NULL,
+    ciphertext bytea NOT NULL,
+    version bigint DEFAULT 1 NOT NULL,
+    CONSTRAINT sandbox_job_secrets_ciphertext_check CHECK (((octet_length(ciphertext) >= 1) AND (octet_length(ciphertext) <= 8192))),
+    CONSTRAINT sandbox_job_secrets_key_check CHECK ((key ~ '^[A-Za-z][A-Za-z0-9_]{0,127}$'::text)),
+    CONSTRAINT sandbox_job_secrets_version_check CHECK ((version > 0))
+);
+
+
+--
+-- Name: sandbox_jobs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_jobs (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    sandbox_id uuid NOT NULL,
+    idempotency_key text NOT NULL,
+    request jsonb NOT NULL,
+    progress jsonb DEFAULT '{}'::jsonb NOT NULL,
+    state text DEFAULT 'queued'::text NOT NULL,
+    cancel_requested boolean DEFAULT false NOT NULL,
+    lease_token text,
+    lease_until timestamp with time zone,
+    next_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT sandbox_jobs_check CHECK (((lease_token IS NULL) = (lease_until IS NULL))),
+    CONSTRAINT sandbox_jobs_idempotency_key_check CHECK (((octet_length(idempotency_key) >= 1) AND (octet_length(idempotency_key) <= 128))),
+    CONSTRAINT sandbox_jobs_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'ready'::text, 'starting'::text, 'running'::text, 'archiving'::text, 'saving_archive'::text, 'closing'::text, 'succeeded'::text, 'failed'::text, 'cancelled'::text])))
+);
+
+
+--
 -- Name: sandbox_ports; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -69845,6 +69886,10 @@ CREATE TABLE public.sandbox_sessions (
     pinned_template_ready_cmd text,
     pinned_template_ready_timeout_s integer,
     pinned_registry_rootfs_key text,
+    template_build_id uuid,
+    template_start_cmd text,
+    template_ready_cmd text,
+    template_ready_timeout_s integer,
     CONSTRAINT sandbox_sessions_browser_dialogs_check CHECK (((browser_dialogs IS NULL) OR (browser_dialogs = ANY (ARRAY['accept'::text, 'dismiss'::text, 'leave'::text])))),
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_closed_check CHECK (((state = ANY (ARRAY['closed'::text, 'expired'::text, 'failed'::text])) = (closed_at IS NOT NULL))),
@@ -70044,6 +70089,7 @@ CREATE TABLE public.sandbox_workspace_snapshots (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     ready_at timestamp with time zone,
     requires_app_read boolean DEFAULT false NOT NULL,
+    unpacked_bytes bigint,
     CONSTRAINT sandbox_workspace_snapshots_check CHECK (((bytes IS NULL) OR ((bytes >= 0) AND (bytes <= reserved_bytes)))),
     CONSTRAINT sandbox_workspace_snapshots_ready_check CHECK (((state = 'ready'::text) = ((ready_at IS NOT NULL) AND (bytes IS NOT NULL) AND (sha256 IS NOT NULL)))),
     CONSTRAINT sandbox_workspace_snapshots_reserved_bytes_check CHECK ((reserved_bytes > 0)),
@@ -88382,6 +88428,46 @@ ALTER TABLE ONLY public.sandbox_egress_proxies
 
 
 --
+-- Name: sandbox_job_secrets sandbox_job_secrets_environment_id_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_secrets
+    ADD CONSTRAINT sandbox_job_secrets_environment_id_key_key UNIQUE (environment_id, key);
+
+
+--
+-- Name: sandbox_job_secrets sandbox_job_secrets_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_secrets
+    ADD CONSTRAINT sandbox_job_secrets_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_jobs sandbox_jobs_account_id_idempotency_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_jobs
+    ADD CONSTRAINT sandbox_jobs_account_id_idempotency_key_key UNIQUE (account_id, idempotency_key);
+
+
+--
+-- Name: sandbox_jobs sandbox_jobs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_jobs
+    ADD CONSTRAINT sandbox_jobs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_jobs sandbox_jobs_sandbox_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_jobs
+    ADD CONSTRAINT sandbox_jobs_sandbox_id_key UNIQUE (sandbox_id);
+
+
+--
 -- Name: sandbox_ports sandbox_ports_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -95847,6 +95933,20 @@ CREATE INDEX idempotency_keys_publish_receipts_created_at_idx ON public.idempote
 
 
 --
+-- Name: idempotency_keys_sandbox_capture_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idempotency_keys_sandbox_capture_expiry_idx ON public.idempotency_keys USING btree (created_at) WHERE (starts_with(key, ('sandbox workspace capture'::text || chr(10))) OR starts_with(key, ('sandbox workspace dispatch'::text || chr(10))) OR starts_with(key, ('sandbox workspace completed'::text || chr(10))) OR starts_with(key, ('sandbox workspace cancellation'::text || chr(10))));
+
+
+--
+-- Name: idempotency_keys_sandbox_checkout_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idempotency_keys_sandbox_checkout_expiry_idx ON public.idempotency_keys USING btree (created_at) WHERE starts_with(key, ('sandbox checkout root'::text || chr(10)));
+
+
+--
 -- Name: inbound_webhook_endpoints_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -102231,6 +102331,27 @@ CREATE INDEX sandbox_cli_apps_app_idx ON public.sandbox_cli_apps USING btree (ap
 
 
 --
+-- Name: sandbox_jobs_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_jobs_expiry_idx ON public.sandbox_jobs USING btree (expires_at) WHERE (state = ANY (ARRAY['succeeded'::text, 'failed'::text, 'cancelled'::text]));
+
+
+--
+-- Name: sandbox_jobs_history_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_jobs_history_idx ON public.sandbox_jobs USING btree (account_id, created_at DESC, id DESC);
+
+
+--
+-- Name: sandbox_jobs_runnable_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_jobs_runnable_idx ON public.sandbox_jobs USING btree (next_at, id) WHERE (state <> ALL (ARRAY['succeeded'::text, 'failed'::text, 'cancelled'::text]));
+
+
+--
 -- Name: sandbox_ports_tcp_public_port_uniq; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -102347,6 +102468,13 @@ CREATE INDEX sandbox_workspace_snapshots_expiry_idx ON public.sandbox_workspace_
 --
 
 CREATE INDEX sandbox_workspace_snapshots_pending_idx ON public.sandbox_workspace_snapshots USING btree (created_at) WHERE (state = 'pending'::text);
+
+
+--
+-- Name: sandbox_workspace_sources_digest_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_workspace_sources_digest_idx ON public.sandbox_workspace_snapshots USING btree (account_id, sha256) WHERE ((sandbox_id = '00000000-0000-0000-0000-000000000000'::uuid) AND (delete_requested_at IS NULL));
 
 
 --
@@ -130323,6 +130451,30 @@ ALTER TABLE ONLY public.sandbox_egress_policies
 
 ALTER TABLE ONLY public.sandbox_egress_proxies
     ADD CONSTRAINT sandbox_egress_proxies_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_job_secrets sandbox_job_secrets_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_secrets
+    ADD CONSTRAINT sandbox_job_secrets_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_jobs sandbox_jobs_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_jobs
+    ADD CONSTRAINT sandbox_jobs_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_jobs sandbox_jobs_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_jobs
+    ADD CONSTRAINT sandbox_jobs_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
 
 
 --

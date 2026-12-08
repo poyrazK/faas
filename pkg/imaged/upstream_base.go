@@ -503,12 +503,23 @@ func (h *Handler) upstreamBaseFor(ctx context.Context, app state.App, dep state.
 		return upstreamMatch{}, false
 	}
 	image, err := imagechain.Validate(prepared.Evidence, prepared.SourceDigest, prepared.Digest)
-	if err != nil || len(image.DiffIDs) == 0 {
+	if err != nil {
+		return upstreamMatch{}, false
+	}
+	return h.upstreamBaseForChain(ctx, app, dep, acct, image.DiffIDs)
+}
+
+// upstreamBaseForChain matches an image's DiffIDs (bottom to top) against the
+// index, for an account the flag releases; every call is logged as demand.
+// The caller has checked the deployment may record a runtime_base.
+func (h *Handler) upstreamBaseForChain(ctx context.Context, app state.App, dep state.Deployment, acct state.Account, diffIDs []string) (upstreamMatch, bool) {
+	if len(diffIDs) == 0 {
 		return upstreamMatch{}, false
 	}
 	released := h.upstreamBasesOn(app, acct)
 	var entries []upstreamIndexEntry
 	indexLoaded := true
+	var err error
 	if released {
 		if entries, err = h.upstreamIndexEntries(ctx, true); err != nil {
 			h.log.Warn("imaged: upstream base index unavailable", "app", app.Slug, "err", err)
@@ -523,14 +534,14 @@ func (h *Handler) upstreamBaseFor(ctx context.Context, app state.App, dep state.
 			matchable = append(matchable, e)
 		}
 	}
-	entry, ok := matchUpstreamBase(matchable, image.DiffIDs)
+	entry, ok := matchUpstreamBase(matchable, diffIDs)
 	// matched=false says nothing about demand when index_loaded is false (a
 	// cold cache, warming in the background) or index_entries is 0 (no
 	// account has had the flag for 90 days); matchable_entries leaves out
 	// digests only a moved alias pointed at.
 	h.log.Info("imaged: upstream base match", "app", app.Slug, "deployment", dep.ID,
 		"released", released, "matched", ok, "upstream_base", entry.Name,
-		"bottom_diff_id", image.DiffIDs[0], "layers", len(image.DiffIDs), "index_loaded", indexLoaded,
+		"bottom_diff_id", diffIDs[0], "layers", len(diffIDs), "kind", dep.Kind, "index_loaded", indexLoaded,
 		"index_entries", len(entries), "matchable_entries", len(matchable))
 	if !ok || !released {
 		return upstreamMatch{}, false
