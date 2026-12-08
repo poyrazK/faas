@@ -2894,6 +2894,7 @@ from .guarded_debug_regression_action_request import GuardedDebugRegressionActio
 from .guarded_debug_regression_action_request_action import GuardedDebugRegressionActionRequestAction
 from .held_link_review import HeldLinkReview
 from .held_links_response import HeldLinksResponse
+from .host_entry import HostEntry
 from .hosted_task_binding_check import HostedTaskBindingCheck
 from .hosted_task_binding_result import HostedTaskBindingResult
 from .hosted_task_binding_result_name import HostedTaskBindingResultName
@@ -7316,6 +7317,7 @@ from .secret_group_value_version import SecretGroupValueVersion
 from .secret_group_value_version_replaced_by import SecretGroupValueVersionReplacedBy
 from .secret_group_value_versions_response import SecretGroupValueVersionsResponse
 from .secret_groups_response import SecretGroupsResponse
+from .secret_history_purge_response import SecretHistoryPurgeResponse
 from .secret_revocation_target import SecretRevocationTarget
 from .secret_revocation_target_error_code import SecretRevocationTargetErrorCode
 from .secret_revocation_target_reload_support import SecretRevocationTargetReloadSupport
@@ -11136,6 +11138,7 @@ __all__ = (
     "HostedTaskSourceReview",
     "HostedTaskSourceReviewKind",
     "HostedTaskSourceReviewSourceSha256",
+    "HostEntry",
     "HostingRouteCheckResult",
     "HostingRouteCheckResultStatus",
     "HostingRouteCheckSet",
@@ -15256,6 +15259,7 @@ __all__ = (
     "SecretGroupValueVersion",
     "SecretGroupValueVersionReplacedBy",
     "SecretGroupValueVersionsResponse",
+    "SecretHistoryPurgeResponse",
     "SecretRevocationTarget",
     "SecretRevocationTargetErrorCode",
     "SecretRevocationTargetReloadSupport",

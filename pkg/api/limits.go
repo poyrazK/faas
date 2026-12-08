@@ -12413,6 +12413,10 @@ const (
 	// it, while vmmd is restarting, the work is refused with a retryable 503
 	// (instance_resuming).
 	InstanceBridgeResumeWaitSeconds = 10
+	// InstanceBridgeCloseGraceSeconds caps how long a closing bridge gate
+	// lets open sessions and requests end on their own before it ends the
+	// rest (connection-survival ADR §2 "Teardown", §4; P1d slice 3).
+	InstanceBridgeCloseGraceSeconds = 10
 
 	// MaxPreparedNetworkCacheSize bounds unused host network namespaces.
 	// This is separate from admitted VMs, RAM, vCPUs, and per-app concurrency.
@@ -12759,6 +12763,13 @@ var (
 	SandboxBrowserDialogTextMaxChars  = 1000
 	SandboxBrowserDialogClientGraceMs = 10_000
 	SandboxBrowserDialogLogMax        = 100
+	// ADR-20261206194509 §7: a storage state file, imported or exported, is
+	// at most SandboxBrowserStorageStateMaxBytes, with at most
+	// SandboxBrowserStorageStateCookiesMax cookies (Chromium's own cap per
+	// profile) and SandboxBrowserStorageStateOriginsMax origins.
+	SandboxBrowserStorageStateMaxBytes   = 4 << 20
+	SandboxBrowserStorageStateCookiesMax = 3000
+	SandboxBrowserStorageStateOriginsMax = 200
 	// ADR-20261128180713 §3: GET …/actions/{seq}?wait= long-polls at most
 	// SandboxActionWaitMaxSec; GET …/actions lists SandboxActionListDefault
 	// actions a page unless limit asks for up to SandboxActionListMax.
@@ -21617,6 +21628,9 @@ const (
 	// DockerfileBuildSSHMax caps the SSH keys one Dockerfile build forwards
 	// (build.ssh, ADR-20261207173000); each one is an app secret vmmd opens.
 	DockerfileBuildSSHMax = 8
+	// DockerfileInlineMaxBytes caps a Compose build.dockerfile_inline
+	// (ADR-20261207190000); the text travels in the deployment's build options.
+	DockerfileInlineMaxBytes = 64 << 10
 )
 
 // SecretFilesMax caps the Compose secrets one service writes to
@@ -21635,6 +21649,13 @@ const (
 	ConfigFileTargetMaxLen   = 1024
 	ConfigFileMaxBytes       = 64 << 10
 	ConfigFilesTotalMaxBytes = 256 << 10
+)
+
+// GuestHostnameMaxLen caps a Compose hostname at the kernel's HOST_NAME_MAX;
+// ExtraHostsMax caps a service's extra_hosts entries (ADR-20261208090000).
+const (
+	GuestHostnameMaxLen = 64
+	ExtraHostsMax       = 64
 )
 
 // Public build configuration is intentionally limited to reviewed URL values.
@@ -22530,4 +22551,34 @@ const (
 	SandboxViewportMaxHeightPx = 2160
 	SandboxViewportMaxScale    = 4.0
 	SandboxUserAgentMaxLen     = 512
+)
+
+// Exec session limits (ADR-20261207200000 §3). One exec action runs at most
+// SandboxExecActionTimeoutSec (its own timeout_s may be lower); a session
+// closes after SandboxExecIdleCloseSec without an action, and at the plan's
+// SandboxMaxLifetimeSec at the latest (the idle close is within the
+// ephemeral SandboxIdleExpirySec), and runs at most SandboxExecActionsMax
+// actions. A file_write carries at most SandboxExecWriteMaxBytes: its row
+// keeps the content in base64 under SandboxActionArgsMaxBytes. An action keeps at
+// most SandboxTaskOutputMaxBytes of output: each exec stream keeps its first
+// SandboxExecStreamHeadBytes and its last bytes up to half of that.
+var (
+	SandboxExecActionTimeoutSec = [4]int{0, 120, 600, 1800}
+	SandboxExecIdleCloseSec     = [4]int{0, 600, 600, 600}
+	SandboxExecActionsMax       = [4]int{0, 500, 2000, 2000}
+)
+
+const (
+	SandboxExecWriteMaxBytes   = 4 << 10
+	SandboxExecArgvMax         = 256
+	SandboxExecEnvMax          = 32
+	SandboxExecPathMaxBytes    = 1024
+	SandboxExecListDepthMax    = 5
+	SandboxExecListEntriesMax  = 500
+	SandboxExecStreamHeadBytes = 16 << 10
+	// SandboxExecFileReadMaxBytes is the most of a file a file_read returns.
+	SandboxExecFileReadMaxBytes = 64 << 10
+	// SandboxActionArgsMaxBytes bounds a sandbox_actions row's args as
+	// Postgres prints them (sandbox_actions.args CHECK).
+	SandboxActionArgsMaxBytes = 8192
 )
