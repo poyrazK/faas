@@ -4466,6 +4466,7 @@ export type { WorkspaceRouteRegressionsResponse } from './models/WorkspaceRouteR
 export { AccountService } from './services/AccountService.js';
 export { AdminService } from './services/AdminService.js';
 export { AlertRulesService } from './services/AlertRulesService.js';
+export { AnalyticsService } from './services/AnalyticsService.js';
 export { AppsService } from './services/AppsService.js';
 export { AuditService } from './services/AuditService.js';
 export { AuthService } from './services/AuthService.js';

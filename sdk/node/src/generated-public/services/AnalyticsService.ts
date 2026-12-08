@@ -7,7 +7,7 @@ import type { IngestEventsRequest } from '../models/IngestEventsRequest.js';
 import type { CancelablePromise } from '../../generated/core/CancelablePromise.js';
 import { OpenAPI } from '../../generated/core/OpenAPI.js';
 import { request as __request } from '../../generated/core/request.js';
-export class FlagsService {
+export class AnalyticsService {
   protected static readonly clientConfig?: typeof OpenAPI;
   /**
    * CORS preflight for browser analytics events.

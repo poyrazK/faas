@@ -53,6 +53,8 @@ tags:
     description: Staged customer-owned HTTP work, scoped status and durable progress; production admission is disabled.
   - name: flags
     description: Customer-aware application behavior releases and decision evidence.
+  - name: analytics
+    description: Product analytics events sent from browsers and apps.
   - name: outbound
     description: Bind apps to account-owned, operator-provisioned managed outbound integrations without exposing provider credentials.
   - name: storage
@@ -74804,7 +74806,7 @@ paths:
 
   /v1/events:
     options:
-      tags: [flags]
+      tags: [analytics]
       operationId: preflightAnalyticsEvents
       summary: CORS preflight for browser analytics events.
       description: "Allows POST with Authorization and Content-Type from any origin; the POST itself checks the browser key's allowed origins."
@@ -74812,7 +74814,7 @@ paths:
       responses:
         '204': { description: The preflight answer. }
     post:
-      tags: [flags]
+      tags: [analytics]
       operationId: postAnalyticsEvents
       summary: Send analytics events with an ingest key.
       description: "Events from any backend (server key) or a browser (browser key, from its allowed origins). Each event names its customer by customer_id or customer_ref (the platform tenant's external reference); unknown customers are dropped. Names starting gregale. are reserved and counted invalid. A server key sent with an Origin header is refused. Accepted events count against the monthly event quota; browser events never feed experiments. Each key sends at most 20 batches a second."
