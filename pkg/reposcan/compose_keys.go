@@ -17,8 +17,9 @@ import (
 var composeAppliedServiceKeys = map[string]bool{
 	"build": true, "command": true, "cpus": true, "depends_on": true, "deploy": true, "entrypoint": true,
 	"env_file": true, "environment": true, "expose": true, "healthcheck": true, "image": true,
-	"mem_limit": true, "ports": true, "profiles": true, "scale": true, "secrets": true,
+	"mem_limit": true, "ports": true, "profiles": true, "scale": true, "secrets": true, "configs": true,
 	"stop_grace_period": true, "stop_signal": true, "user": true, "working_dir": true,
+	"hostname": true, "extra_hosts": true,
 }
 
 var composeHarmlessServiceKeys = map[string]bool{
@@ -42,7 +43,6 @@ var composeServiceKeyReasons = map[string]string{
 	"mem_reservation": composeResourcesReason,
 	"memswap_limit":   composeResourcesReason,
 	"restart":         "the platform starts, parks and restarts services itself",
-	"configs":         "Compose configs are not mounted; build the file into the image or use environment variables",
 	"networks":        composeNetworkReason,
 	"network_mode":    composeNetworkReason,
 	"links":           composeNetworkReason,
@@ -64,19 +64,10 @@ var composeServiceKeyReasons = map[string]string{
 	"dns":             composeGuestNetReason,
 	"dns_search":      composeGuestNetReason,
 	"dns_opt":         composeGuestNetReason,
-	"extra_hosts":     composeGuestNetReason,
-	"hostname":        composeGuestNetReason,
 	"domainname":      composeGuestNetReason,
 	"mac_address":     composeGuestNetReason,
 	"pull_policy":     "images are pulled when a deployment starts; see `gregale deploy --image`",
 	"platform":        "services run on linux/amd64",
-}
-
-// composeBuildKeyReasons covers build: keys beyond context, dockerfile, args,
-// target and secrets.
-var composeBuildKeyReasons = map[string]string{
-	"ssh":               "SSH forwarding is not available to the builder",
-	"dockerfile_inline": "inline Dockerfiles are not supported; commit the Dockerfile and point build.dockerfile at it",
 }
 
 // composeServiceKeyWarnings reports the keys of one service that the scan
@@ -99,12 +90,10 @@ func composeServiceKeyWarnings(raw map[string]any) []string {
 	if build, ok := raw["build"].(map[string]any); ok {
 		for _, key := range slices.Sorted(maps.Keys(build)) {
 			switch {
-			case key == "context" || key == "dockerfile" || key == "args" || key == "target" || key == "secrets" || strings.HasPrefix(key, "x-"):
+			case key == "context" || key == "dockerfile" || key == "args" || key == "target" || key == "secrets" || key == "ssh" || key == "dockerfile_inline" || strings.HasPrefix(key, "x-"):
 				continue
-			case composeBuildKeyReasons[key] != "":
-				warnings = append(warnings, fmt.Sprintf("build.%s ignored: %s", key, composeBuildKeyReasons[key]))
 			default:
-				warnings = append(warnings, fmt.Sprintf("build.%s ignored: the builder uses only build.context, build.dockerfile, build.args, build.target and build.secrets", key))
+				warnings = append(warnings, fmt.Sprintf("build.%s ignored: the builder uses only build.context, build.dockerfile, build.dockerfile_inline, build.args, build.target, build.secrets and build.ssh", key))
 			}
 		}
 	}

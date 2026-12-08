@@ -44,9 +44,18 @@ class InputArgv(unittest.TestCase):
                  "sleep", "0.08", "mousedown", "1", "sleep", "0.02", "mouseup", "1"],
             ("move", "0", "767"): ["xdotool", "mousemove", "0", "767"],
             ("down", "--button", "middle"): ["xdotool", "mousedown", "2"],
+            ("down", "--at", "7", "8"): ["xdotool", "mousemove", "7", "8", "mousedown", "1"],
             ("up",): ["xdotool", "mouseup", "1"],
-            ("drag", "1", "2", "3", "4"): ["xdotool", "mousemove", "1", "2", "mousedown", "1", "sleep", "0.1",
-                                           "mousemove", "3", "4", "sleep", "0.1", "mouseup", "1"],
+            ("up", "--button", "right"): ["xdotool", "mouseup", "3"],
+            ("up", "--at", "9", "10", "--button", "right"): ["xdotool", "mousemove", "9", "10", "mouseup", "3"],
+            # A left release nudges a pixel and back first, to the right at
+            # the left edge, so a drop target sees motion over it.
+            ("up", "--at", "9", "10"): ["xdotool", "mousemove", "9", "10", "mousemove", "8", "10", "sleep", "0.05",
+                                        "mousemove", "9", "10", "sleep", "0.15", "mouseup", "1"],
+            ("up", "--at", "0", "10"): ["xdotool", "mousemove", "0", "10", "mousemove", "1", "10", "sleep", "0.05",
+                                        "mousemove", "0", "10", "sleep", "0.15", "mouseup", "1"],
+            ("up", "--at", "1023", "10"): ["xdotool", "mousemove", "1023", "10", "mousemove", "1022", "10", "sleep", "0.05",
+                                           "mousemove", "1023", "10", "sleep", "0.15", "mouseup", "1"],
             ("scroll", "down"): ["xdotool", "mousedown", "5", "sleep", "0.02", "mouseup", "5"],
             ("scroll", "left", "2"): ["xdotool", "mousedown", "6", "sleep", "0.02", "mouseup", "6",
                                       "sleep", "0.03", "mousedown", "6", "sleep", "0.02", "mouseup", "6"],
@@ -61,6 +70,58 @@ class InputArgv(unittest.TestCase):
             with self.subTest(cli=cli):
                 self.assertEqual(argv_for(*cli), want)
 
+    def test_left_release_nudges_at_the_pointer(self):
+        ran = []
+
+        def fake_run(argv, capture=False):
+            ran.append(argv)
+            return b"X=300\nY=40\nSCREEN=0\nWINDOW=1\n" if capture else None
+        saved = gd.run, gd.screen_size
+        gd.run, gd.screen_size = fake_run, lambda: SIZE
+        try:
+            gd.dispatch(gd.parse(["up"]))
+            gd.dispatch(gd.parse(["up", "--button", "right"]))
+        finally:
+            gd.run, gd.screen_size = saved
+        self.assertEqual(ran[-2], ["xdotool", "mousemove", "300", "40", *gd.nudge(300, 40), "mouseup", "1"])
+        self.assertEqual(ran[-1], ["xdotool", "mouseup", "3"])
+
+    def test_focused_window_pid(self):
+        def fake(answers):
+            def run(argv, capture=False):
+                answer = answers[argv[1]]
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+            return run
+        saved = gd.run
+        try:
+            for answers, want in [
+                ({"getactivewindow": b"123\n", "getwindowpid": b"42\n"}, 42),
+                ({"getactivewindow": RuntimeError("none"), "getwindowpid": b"42\n"}, None),
+                ({"getactivewindow": b"123\n", "getwindowpid": RuntimeError("no _NET_WM_PID")}, gd.NO_PID),
+            ]:
+                gd.run = fake(answers)
+                self.assertEqual(gd.focused_window_pid(), want)
+        finally:
+            gd.run = saved
+
+    def test_drag_moves_in_steps(self):
+        # HTML5 drag and drop in Chromium needs motion after the drag starts:
+        # the pointer must reach the target in steps, not one jump.
+        argv = argv_for("drag", "100", "200", "700", "500")
+        self.assertEqual(argv[:8], ["xdotool", "mousemove", "100", "200", "mousedown", "1", "sleep", "0.1"])
+        self.assertEqual(argv[-2:], ["mouseup", "1"])
+        moves = [(int(argv[i + 1]), int(argv[i + 2])) for i, a in enumerate(argv) if a == "mousemove"][1:]
+        self.assertGreaterEqual(len(moves), 10)
+        self.assertEqual(moves[-1], (700, 500))
+        self.assertIn((400, 350), moves)
+        xs = [x for x, _ in moves[:gd.DRAG_STEPS]]
+        self.assertEqual(xs, sorted(xs))
+        self.assertTrue(all(abs(x - 700) <= 1 for x, _ in moves[gd.DRAG_STEPS:]))
+        # A drag to the screen's left edge nudges right, not off the screen.
+        self.assertNotIn("-1", argv_for("drag", "5", "5", "0", "5"))
+
     def test_refused(self):
         refused = [
             ("click", "1024", "0"),
@@ -69,6 +130,7 @@ class InputArgv(unittest.TestCase):
             ("click", "1.5", "2"),
             ("move", "0", "768"),
             ("drag", "0", "0", "2000", "0"),
+            ("down", "--at", "0", "768"),
             ("scroll", "down", "0"),
             ("scroll", "down", "51"),
             ("type", "--", "x" * (gd.TYPE_MAX_CHARS + 1)),
@@ -173,6 +235,13 @@ class Launch(unittest.TestCase):
                                   now=lambda: clock[0], sleep=sleep)
         self.assertEqual(line, "")
         self.assertGreaterEqual(clock[0], 2)
+
+    def test_launch_expands_home(self):
+        home = os.path.expanduser("~")
+        self.assertEqual(gd.launch_arg("~/Projects"), home + "/Projects")
+        self.assertEqual(gd.launch_arg("~"), home)
+        for kept in ("~root", "a~/b", "--x=~/y", "https://example.com/~u"):
+            self.assertEqual(gd.launch_arg(kept), kept)
 
     def test_launch_args_after_dashes(self):
         args = gd.parse(["launch", "chromium", "--", "--incognito", "https://example.com"])
@@ -501,8 +570,13 @@ class Tree(unittest.TestCase):
         self.assertNotIn("# xfce4-panel (pid 7)", lines)  # it shows no window
         with self.assertRaises(RuntimeError):
             self.tree("--scope", "all", "--app", "panel")
-        with self.assertRaises(RuntimeError):
-            self.tree(active_pid=None)
+        # With no window focused the tree falls back to every program.
+        with self.assertRaisesRegex(RuntimeError, "screenshot"):
+            self.tree(active_pid=gd.NO_PID)  # focused, but no pid: not a fallback
+        lines = self.tree(active_pid=None)
+        self.assertRegex(lines[0], r"^screen 1024x768, \d+ elements$")
+        self.assertIn("# mousepad (pid 42)", lines)
+        self.assertEqual(lines[-1], "(no window is focused, so this is every program's tree)")
         with self.assertRaises(RuntimeError):
             self.tree(active_pid=999)
         with self.assertRaises(gd.UsageError):
@@ -515,6 +589,11 @@ class Tree(unittest.TestCase):
         lines = self.tree()
         self.assertEqual(lines[0], f"screen 1024x768, {gd.TREE_MAX_ELEMENTS} elements")
         self.assertTrue(lines[-1].startswith("(truncated"))
+        self.assertIn("--scope window", lines[-1])
+        # Fallen back from window scope, it does not send the caller back there.
+        lines = self.tree(active_pid=None)
+        self.assertEqual(lines[-2], f"(truncated at {gd.TREE_MAX_ELEMENTS} elements; narrow it with --app)")
+        self.assertEqual(lines[-1], "(no window is focused, so this is every program's tree)")
 
     def test_element_actions(self):
         self.tree()
@@ -575,6 +654,47 @@ class Tree(unittest.TestCase):
     def test_act_runs_tree_and_element(self):
         self.assertIn("tree", gd.ACT_COMMANDS)
         self.assertIn("element", gd.ACT_COMMANDS)
+
+
+class Timeline(unittest.TestCase):
+    """Amendment 21: only the start and its first wait record steps."""
+
+    def setUp(self):
+        import tempfile  # noqa: PLC0415
+
+        self.dir = tempfile.mkdtemp()
+        self.saved = gd.LOG_DIR, gd.TIMELINE, gd._timing, set(gd._marked)
+        gd.LOG_DIR, gd.TIMELINE = self.dir, os.path.join(self.dir, "timeline")
+
+    def tearDown(self):
+        gd.LOG_DIR, gd.TIMELINE, gd._timing, marked = self.saved
+        gd._marked.clear()
+        gd._marked.update(marked)
+
+    def new_process(self):
+        gd._timing = False
+        gd._marked.clear()
+
+    def events(self):
+        with open(gd.TIMELINE) as f:
+            return [line.split()[0] for line in f]
+
+    def test_records_until_ready_then_nothing(self):
+        self.new_process()
+        gd.start_timing()
+        gd.mark("start")
+        gd.mark("start")
+        self.new_process()
+        gd.start_timing()
+        gd.mark("wait")
+        gd.mark("ready")
+        # A later wait, profile-load or prewarm's checks.
+        self.new_process()
+        gd.start_timing()
+        gd.mark("wait")
+        self.new_process()
+        gd.mark("wait-x")
+        self.assertEqual(self.events(), ["start", "wait", "ready"])
 
 
 class Wait(unittest.TestCase):

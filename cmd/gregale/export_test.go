@@ -572,6 +572,7 @@ var ErrRollbackDeclined = &errRollbackDeclined
 var FakeStripeLiveKey = &fakeStripeLiveKey
 var GithubActionDefaultSHA = &githubActionDefaultSHA
 var JsonOutput = &jsonOutput
+var SecretImportRunner = &secretImportRunner
 var LoopbackBindRegex = &loopbackBindRegex
 var McpNativeCheckWorkers = &mcpNativeCheckWorkers
 var NonInteractive = &nonInteractive
@@ -2064,6 +2065,10 @@ var SecretAckProgressWithRestart = secretAckProgressWithRestart
 var SecretCellSummary = secretCellSummary
 var SecretRuntimeReloadLabel = secretRuntimeReloadLabel
 var SecretUpdatedAtSuffix = secretUpdatedAtSuffix
+var SecretValueAge = secretValueAge
+
+// RenderOverdueSecrets is the post-deploy rotation warning (ADR-20261205144951 §4).
+var RenderOverdueSecrets = renderOverdueSecrets
 var SelectDevCronPath = selectDevCronPath
 var SelectProductOnboardingWorkspace = selectProductOnboardingWorkspace
 var SelectTestReplay = selectTestReplay
@@ -3612,6 +3617,20 @@ func (f fakeAtomicImageResolver) ResolveImage(_ context.Context, ref string, _ *
 	return f(ref)
 }
 
+// AuditStaleSecrets runs the account secret audit against client and returns
+// the stale keys (app/scope/key) and how many managed credentials it skipped.
+func AuditStaleSecrets(ctx context.Context, client *api.Client, age time.Duration, now time.Time) ([]string, int, error) {
+	report, err := collectSecretAudit(ctx, client, age, now)
+	if err != nil {
+		return nil, 0, err
+	}
+	keys := make([]string, 0, len(report.StaleSecrets))
+	for _, f := range report.StaleSecrets {
+		keys = append(keys, f.AppSlug+"/"+f.Scope+"/"+f.Key)
+	}
+	return keys, report.ManagedSkipped, nil
+}
+
 // SplitRedisArgs is the `redis connect` prompt's line splitter.
 var SplitRedisArgs = splitRedisArgs
 
@@ -3628,3 +3647,60 @@ func ParseRedisConnectArgs(args []string) (string, string, string, bool, bool, [
 	p, err := parseRedisConnectArgs(args)
 	return p.cache, p.app, p.environment, p.readOnly, p.proxy, p.clientArgs, err
 }
+
+// ParseRedisTransferArgs parses `redis export` (importing false) or `redis
+// import` arguments into cache, file, output, merge, replace, yes.
+func ParseRedisTransferArgs(args []string, importing bool) (string, string, string, bool, bool, bool, error) {
+	name := "export"
+	if importing {
+		name = "import"
+	}
+	p, err := parseRedisTransferArgs(name, args, importing)
+	return p.cache, p.file, p.output, p.merge, p.replace, p.yes, err
+}
+
+// RedisImportPreflight runs `redis import`'s checks that need no login.
+func RedisImportPreflight(args []string) int {
+	p, err := parseRedisTransferArgs("import", args, true)
+	if err != nil {
+		return 1
+	}
+	return redisImportPreflight(p)
+}
+
+// RedisImportSource opens an import's dump the way the command does.
+func RedisImportSource(path string) (io.Reader, func(), error) {
+	return redisImportSource(path, osStdin, false)
+}
+
+// RedisImportStdinSource opens a dump piped on standard input; spool is set
+// for --replace.
+func RedisImportStdinSource(stdin io.Reader, spool bool) (io.Reader, func(), error) {
+	return redisImportSource("-", stdin, spool)
+}
+
+// RedisExportFailure is the export's error for a failure writing output.
+func RedisExportFailure(output string, err error) error { return redisExportFailure(output, err) }
+
+// RedisExportTarget is the export command's output target.
+func RedisExportTarget(path string) (io.Writer, func(bool) error, error) {
+	return redisExportTarget(path)
+}
+
+// Real-VM case data (scenario_case_data.go).
+type TestCaseRun = testCaseRun
+
+func HasTestCaseData(cases []testDataCase) bool { return hasTestCaseData(cases) }
+func ValidateRealVMCaseData(scenario testScenario, baselines bool) error {
+	return validateRealVMCaseData(scenario, baselines)
+}
+func WithTestEnv(env []string, set map[string]string) []string { return withTestEnv(env, set) }
+func RunTestCaseRows(receipt *testRunReceipt, env []string, cases []testDataCase, advancePhase func(string), exercise func(string, []string, map[string]any, func(string)) bool) []testCaseRun {
+	return runTestCaseRows(receipt, env, cases, advancePhase, exercise)
+}
+func ExpandTestCaseReceipts(deploy testRunReceipt, cases []testDataCase, rows []testCaseRun) []testRunReceipt {
+	return expandTestCaseReceipts(deploy, cases, rows)
+}
+func CaseRunCount(cases []testDataCase) int                  { return testCaseRunCount(cases) }
+func CaseRowsFailed(rows []testCaseRun) bool                 { return testCaseRowsFailed(rows) }
+func NewTestCommandExecutionSpec() *testCommandExecutionSpec { return &testCommandExecutionSpec{} }

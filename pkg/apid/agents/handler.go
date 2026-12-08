@@ -98,10 +98,17 @@ type Handler struct {
 	// without both the tool answers that browser sessions are off.
 	BrowserOpen     BrowserOpener
 	BrowserSessions BrowserSessionStore
+	// SandboxActionInterval is how often ended actions are looked for
+	// besides agentd's end notifications; 250 ms when zero.
+	SandboxActionInterval time.Duration
 	// DesktopOpen admits gregale_desktop's sessions (desktop_tool.go),
 	// whose actions BrowserSessions records too; nil leaves the tool
 	// unlisted (ADR-20261124075005 amendment 4).
-	DesktopOpen    DesktopOpener
+	DesktopOpen DesktopOpener
+	// ExecOpen admits gregale_sandbox's sessions (sandbox_tool.go), whose
+	// actions BrowserSessions records too; nil leaves the tool unlisted
+	// (ADR-20261207200000).
+	ExecOpen       ExecOpener
 	callbackLimits callbackLimiter
 }
 

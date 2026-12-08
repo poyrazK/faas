@@ -344,7 +344,10 @@ func registerTool[In any](s *mcp.Server, m *management, name, description string
 	destructive := !readOnly
 	handler := toolHandler(m, name, readOnly, handle)
 	tool := &mcp.Tool{Name: name, Title: toolTitle(name), Description: description, OutputSchema: registeredToolOutputSchema(name), Annotations: &mcp.ToolAnnotations{Title: toolTitle(name), ReadOnlyHint: readOnly, DestructiveHint: &destructive, IdempotentHint: toolIdempotent(name, readOnly), OpenWorldHint: toolOpenWorld(name)}}
-	m.queueTool(name, description, func() { mcp.AddTool(s, tool, handler) })
+	m.queueTool(name, description, func() {
+		tool.InputSchema = toolInputSchema[In]()
+		mcp.AddTool(s, tool, handler)
+	})
 }
 
 func toolHandler[In any](m *management, name string, readOnly bool, handle func(context.Context, In) (any, error)) mcp.ToolHandlerFor[In, any] {

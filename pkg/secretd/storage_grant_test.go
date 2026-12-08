@@ -14,6 +14,7 @@ import (
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
 	"github.com/onebox-faas/faas/pkg/secretd"
 	"github.com/onebox-faas/faas/pkg/storagegrant"
+	"github.com/onebox-faas/faas/pkg/storagekey"
 )
 
 const (
@@ -26,11 +27,12 @@ const (
 
 type fakeStorageStore struct {
 	deployments map[string]string
-	runsApp     map[[2]string]bool // {app, node id}
-	builds      map[[2]string]bool // {deployment, node name}
-	sandboxes   map[[2]string]bool // {account, node id}
-	jobs        map[[2]string]bool // {job, node id}
-	templates   map[[2]string]bool // {app, node id}
+	runsApp     map[[2]string]bool   // {app, node id}
+	builds      map[[2]string]bool   // {deployment, node name}
+	sandboxes   map[[2]string]bool   // {account, node id}
+	jobs        map[[2]string]bool   // {job, node id}
+	templates   map[[2]string]bool   // {app, node id}
+	pinned      map[[2]string]string // {rootfs, node id} to account
 	records     []secretd.StorageGrantRecord
 	failRecord  bool
 }
@@ -53,8 +55,11 @@ func (f *fakeStorageStore) NodeRunsSandboxOf(_ context.Context, account, node st
 func (f *fakeStorageStore) NodeRunsSandboxTemplateOf(_ context.Context, app, node string) (bool, error) {
 	return f.templates[[2]string{app, node}], nil
 }
-func (f *fakeStorageStore) NodeRunsJob(_ context.Context, job, node string) (bool, error) {
-	return f.jobs[[2]string{job, node}], nil
+func (f *fakeStorageStore) SandboxTemplateBootOwner(_ context.Context, key, node string) (string, error) {
+	return f.pinned[[2]string{key, node}], nil
+}
+func (f *fakeStorageStore) NodeRunsJob(_ context.Context, job, node, sandboxBootKey string) (bool, error) {
+	return f.jobs[[2]string{job, node}] || (sandboxBootKey != "" && f.pinned[[2]string{sandboxBootKey, node}] != ""), nil
 }
 func (f *fakeStorageStore) RecordStorageGrant(_ context.Context, r secretd.StorageGrantRecord) error {
 	if f.failRecord {
@@ -253,5 +258,40 @@ func TestGrantStorageObjects_OffAndBounds(t *testing.T) {
 	}
 	if _, code := grant(f, many...); code != codes.InvalidArgument {
 		t.Fatalf("too many: %v", code)
+	}
+}
+
+func TestGrantStorageObjects_PinnedTemplateLayer(t *testing.T) {
+	f, st, _ := storageFixture(t)
+	f.caller = "peer-node"
+	rootfs := "apps/sbt-0123456789ab/" + depA + ".ext4"
+	delete(st.deployments, depA)
+	st.pinned = map[[2]string]string{{rootfs, "n-peer"}: acctS}
+	if _, code := grant(f, get(rootfs), get("sigs/"+rootfs+".sig")); code != codes.OK {
+		t.Fatalf("read pinned rootfs and signature after deployment purge = %v", code)
+	}
+	if _, code := grant(f, create(rootfs)); code != codes.PermissionDenied {
+		t.Fatalf("write pinned rootfs = %v", code)
+	}
+}
+
+func TestGrantStorageObjects_PinnedRegistryLayer(t *testing.T) {
+	f, st, sig := storageFixture(t)
+	f.caller = "peer-node"
+	rootfs := storagekey.JobLayerAttempt(jobJ, depA)
+	st.pinned = map[[2]string]string{{rootfs, "n-peer"}: acctS}
+	if _, code := grant(f, get(rootfs), get("sigs/"+rootfs+".sig")); code != codes.OK {
+		t.Fatalf("read pinned rootfs and signature = %v", code)
+	}
+	for _, objects := range [][]*secretdpb.StorageObjectRequest{
+		{create(rootfs)},
+		{get(rootfs), get(storagekey.JobLayerAttempt(jobJ, depB))},
+	} {
+		if _, code := grant(f, objects...); code != codes.PermissionDenied {
+			t.Fatalf("grant outside pinned read scope = %v", code)
+		}
+	}
+	if len(sig.signed) != 2 {
+		t.Fatalf("signed %d objects, want only the rootfs and signature", len(sig.signed))
 	}
 }

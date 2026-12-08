@@ -342,9 +342,16 @@ customer shares that host. Every response carries
 `X-Content-Type-Options: nosniff`, and an object without a type is served as
 `application/octet-stream`. An active type keeps its `Content-Type` but is
 served as an attachment (keeping a stored filename) with a sandboxing
-`Content-Security-Policy`, including when a presigned URL asks for another
-`response-content-type`. To host pages, serve a public bucket on your app's own
+`Content-Security-Policy`. To host pages, serve a public bucket on your app's own
 hostname.
+
+A presigned `GET` or `HEAD`, including one pinned to a `versionId`, may set the
+download name with a signed `response-content-disposition` of `attachment` or
+`inline` (for example `attachment; filename="Q4 report.txt"`). An active type
+is still served as an attachment, keeping that name. Any other value answers
+`400 InvalidArgument`. The other `response-*` overrides, such as
+`response-content-type`, answer `501 NotImplemented`. Gregale-issued URL
+capabilities take no extra query parameters.
 
 ## Use an S3 SDK
 

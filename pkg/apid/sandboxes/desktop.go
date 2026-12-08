@@ -109,6 +109,11 @@ func validDesktop(acct state.Account, shape api.SandboxEphemeralShape, a *agents
 	if !previews {
 		return nil
 	}
+	for _, p := range a.Ports {
+		if api.IsSandboxDesktopControlPort(p.Port) && p.Visibility == api.SandboxPortPublic {
+			return privateControlPortProblem()
+		}
+	}
 	views := []int{api.SandboxDesktopViewPort, api.SandboxDesktopViewOnlyPort}
 	for _, port := range views {
 		if !hasPort(a.Ports, port) {

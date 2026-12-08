@@ -1443,8 +1443,10 @@ and `gregale_insert_data`,
 `gregale_update_data`, `gregale_delete_data` and
 `gregale_call_data_write_function` for writes. Reads need `data:read`. Writes
 need `data:read` and a write connection (an API key needs `deploy:write`),
-because a write returns the rows it changed. A person approves every write
-before it runs, and updates and deletes need a filter. Queries default to 100
+because a write returns the rows it changed. Writes run without waiting for
+a person unless you opt in to approvals, for every agent with
+`gregale mcp approval set production,delete` or for one with
+`gregale mcp connection approval set`; updates and deletes need a filter. Queries default to 100
 rows and return at most 1000 rows and 1 MiB. Bodies are at most 256 KiB.
 
 ### Agent scopes
@@ -1459,7 +1461,7 @@ gregale data-api agents add shop-data support-bot \
   --tables orders,customers --functions refund_order \
   --subject svc_support --read-only
 gregale data-api agents list shop-data
-gregale data-api agents mode shop-data only-listed   # refuse unlisted agents
+gregale data-api agents mode set shop-data only-listed   # refuse unlisted agents
 gregale data-api agents activity shop-data --agent support-bot
 gregale data-api agents remove shop-data support-bot
 ```
@@ -1992,7 +1994,7 @@ gregale data-api search drain shop-data --every off
 ```
 
 (`search add ... --drain-every 10m --app shop-data` sets it when it writes the
-migration.) Each wake embeds for up to 45 seconds at the same rate. Wakes are
+migration.) Each wake embeds for up to 25 seconds at the same rate. Wakes are
 billed run time and use one of the app's crons, so Free, which has none,
 embeds only while the API is awake. [Change hooks](#change-hooks) use the same
 schedule: one cron wakes the API for both. Embedding calls are
@@ -2186,9 +2188,9 @@ await db.rpc('history_undo_request', { job: 'cleanup' })
   or delete, and the caller must be able to read the entry (a deleted row's
   entries: server keys and jobs). The CLI runs through the MCP data tools as
   their subject, with writes on (`--mcp on` without `--mcp-read-only`);
-  agents use `gregale_restore_data_history`, which a person approves. A dry
-  run applies the change and rolls it back, so it needs the same writes and
-  approval.
+  agents use `gregale_restore_data_history`, which asks a person first when
+  the agent's approvals cover undo or production changes. A dry run applies
+  the change and rolls it back, so it needs the same writes and approval.
 - **It is a change too.** A restore is recorded like any other change, with
   its actor and `restored_from` naming the entry it put back, so it can be
   undone the same way.

@@ -23,10 +23,12 @@ func TestBuildCacheRecipeSeparatesDockerfileBuildOptions(t *testing.T) {
 	}
 	keys := map[string]string{"plain": plain}
 	for name, options := range map[string]*api.DockerfileBuildOptions{
-		"target":      {Target: "runtime"},
-		"other stage": {Target: "test"},
-		"args":        {Args: map[string]string{"NODE_ENV": "production"}},
-		"other value": {Args: map[string]string{"NODE_ENV": "development"}},
+		"target":       {Target: "runtime"},
+		"other stage":  {Target: "test"},
+		"args":         {Args: map[string]string{"NODE_ENV": "production"}},
+		"other value":  {Args: map[string]string{"NODE_ENV": "development"}},
+		"inline":       {Inline: "FROM alpine\n"},
+		"other inline": {Inline: "FROM busybox\n"},
 	} {
 		recipe := base
 		recipe.DockerfileBuild = options

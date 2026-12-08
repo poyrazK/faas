@@ -21,7 +21,7 @@ func TestBucketProblemNotEmptyNamesTheEmptyingCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	if w.Code != 409 || problem.Code != "bucket_not_empty" ||
-		!strings.Contains(problem.Hint, "gregale bucket version list") || !strings.Contains(problem.Hint, "gregale bucket deletion create") {
+		!strings.Contains(problem.Hint, "gregale bucket purge APP BUCKET_ID --yes") || !strings.Contains(problem.Hint, "gregale bucket version delete") {
 		t.Fatalf("got %d %q hint %q", w.Code, problem.Code, problem.Hint)
 	}
 }

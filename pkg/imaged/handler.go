@@ -1911,6 +1911,9 @@ func (h *Handler) deleteJobArtifact(ctx context.Context, jobID string) error {
 }
 
 func (h *Handler) deleteJobArtifactKey(ctx context.Context, be storage.StorageBackend, key string) error {
+	if jobID, ok := storagekey.JobLayerJobID(key); ok && key != storagekey.JobLayer(jobID) {
+		return h.deleteLayerArtifact(ctx, be, key)
+	}
 	if retention, ok := h.store.(state.OperationJobImageRetentionStore); ok {
 		retained, err := retention.OperationJobImageRetained(ctx, key)
 		if err != nil {
@@ -4200,6 +4203,9 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 		}
 		if created {
 			h.ops.RecordSnapshotPublication(stored.Tier, wire.SnapshotPublicationPublished)
+			if stored.StorageKey == snapshot.StorageKey && h.isManagedCacheDeployment(ctx, snapshot.DeploymentID) {
+				h.publishManagedCacheCapture(ctx, stored, snapshot.SourceInstanceID)
+			}
 		} else {
 			h.ops.RecordSnapshotPublication(stored.Tier, wire.SnapshotPublicationDuplicate)
 		}

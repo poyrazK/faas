@@ -131,7 +131,7 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 		}, []string{"outcome"}),
 		aiCost: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "outbound_ai_cost_millicents_total",
-			Help: "Customer-priced AI cost settled by integration, in millicents rounded up per call.",
+			Help: "Customer-priced AI cost settled by integration, in millicents, as the usage totals settle it.",
 		}, []string{"integration_id"}),
 		aiRouteFallbacks: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "outbound_ai_route_fallbacks_total",
@@ -509,6 +509,8 @@ func (m *Metrics) ObserveAIBatchSettled(outcome AIUsageOutcome) {
 	m.aiBatches.WithLabelValues(string(outcome)).Inc()
 }
 
+// ObserveAICost adds the cost a call settled at, in whole millicents: the
+// same value its usage totals add (ADR-20261207081550).
 func (m *Metrics) ObserveAICost(integrationID string, millicents int64) {
 	if m == nil || m.aiCost == nil || millicents <= 0 {
 		return

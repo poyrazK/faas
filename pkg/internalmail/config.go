@@ -68,6 +68,9 @@ const (
 	// ManagedPostgresAwakeOutboxEnableEnv sends the managed PostgreSQL
 	// awake notices (ADR-20261125231222); off by default.
 	ManagedPostgresAwakeOutboxEnableEnv = "FAAS_INTERNAL_MAIL_MANAGED_POSTGRES_AWAKE_OUTBOX_ENABLED"
+	// SecretRotationDueOutboxEnableEnv sends the weekly secret rotation
+	// digest (ADR-20261205144951 §5); off by default.
+	SecretRotationDueOutboxEnableEnv = "FAAS_INTERNAL_MAIL_SECRET_ROTATION_DUE_OUTBOX_ENABLED"
 )
 
 // Enabled deliberately accepts only an explicit 1. An unset, malformed or
@@ -408,6 +411,9 @@ func ManagedPostgresPlanExcessOutboxEnabled(getenv func(string) string) bool {
 }
 func ManagedPostgresAwakeOutboxEnabled(getenv func(string) string) bool {
 	return getenv(ManagedPostgresAwakeOutboxEnableEnv) == "1" && ProducerOutboxEnabled(getenv)
+}
+func SecretRotationDueOutboxEnabled(getenv func(string) string) bool {
+	return getenv(SecretRotationDueOutboxEnableEnv) == "1" && ProducerOutboxEnabled(getenv)
 }
 
 func NonpaymentDeletionOutboxEnabled(getenv func(string) string) bool {

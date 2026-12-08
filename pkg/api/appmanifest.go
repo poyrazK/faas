@@ -243,6 +243,15 @@ type AppManifest struct {
 	// main workload (ADR-20261023090000). Names only; values come from the
 	// secrets vmmd hands the guest at boot and on live reload.
 	SecretFiles []SecretFile `json:"secret_files,omitempty"`
+	// ConfigFiles are Compose configs baked into the main workload's app
+	// layer at their targets (ADR-20261206120000). rootfs writes them beside
+	// this manifest; guest-init does not read them.
+	ConfigFiles []ConfigFile `json:"config_files,omitempty"`
+	// Hostname and ExtraHosts are a Compose service's hostname and
+	// extra_hosts (ADR-20261208090000). guest-init sets the hostname and
+	// adds the entries to /etc/hosts before the app starts.
+	Hostname   string      `json:"hostname,omitempty"`
+	ExtraHosts []HostEntry `json:"extra_hosts,omitempty"`
 	// StopGracePeriod mirrors OCI StopGracePeriod (the OCI image
 	// spec doesn't carry it; M-2 will populate from operator
 	// override or per-plan cap). Currently always zero.
@@ -953,6 +962,15 @@ func (m AppManifest) ValidatePlan(plan Plan) error {
 		return fmt.Errorf("app manifest: %w", err)
 	}
 	if err := ValidateSecretFiles(m.SecretFiles); err != nil {
+		return fmt.Errorf("app manifest: %w", err)
+	}
+	if err := ValidateConfigFiles(m.ConfigFiles); err != nil {
+		return fmt.Errorf("app manifest: %w", err)
+	}
+	if err := ValidateGuestHostname(m.Hostname); err != nil {
+		return fmt.Errorf("app manifest: %w", err)
+	}
+	if err := ValidateHostEntries(m.ExtraHosts); err != nil {
 		return fmt.Errorf("app manifest: %w", err)
 	}
 	limits, ok := LimitsFor(plan)

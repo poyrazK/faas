@@ -82,6 +82,7 @@ func newBrowserFixture(t *testing.T) (*callbackFixture, *fakeBrowse, *fakeBrowse
 	f.h.BrowserOpen = func(ctx context.Context, acct state.Account, o agentstore.BrowserOpen,
 		call agentstore.SandboxTaskCall) (agentstore.Sandbox, bool, *api.Problem) {
 		open.egressProxy, open.lifetimeS, open.maxActions, open.captureBodies = o.EgressProxy, o.LifetimeS, o.MaxActions, o.CaptureBodies
+		open.dialogs = o.Dialogs
 		return open.admit(ctx, acct, o.URL, o.MaxChars, call)
 	}
 	f.h.BrowserSessions = sessions
@@ -144,11 +145,11 @@ func TestBrowserRefusalsAreToolResults(t *testing.T) {
 		{"a private url", map[string]any{"action": "open", "url": "http://169.254.169.254/"}, "gregale_browser: url must be"},
 		{"no session", map[string]any{"action": "snapshot"}, "gregale_browser: snapshot needs the session_id"},
 		{"a proxy after open", map[string]any{"action": "navigate", "session_id": "sbx-1", "url": "https://e.com", "egress_proxy": "office"},
-			"gregale_browser: egress_proxy, lifetime_s, max_actions, locale, timezone, geolocation, device, viewport, user_agent and capture_bodies are open's"},
+			"gregale_browser: egress_proxy, lifetime_s, max_actions, locale, timezone, geolocation, device, viewport, user_agent, capture_bodies and dialogs are open's"},
 		{"a cap after open", map[string]any{"action": "snapshot", "session_id": "sbx-1", "max_actions": 5},
-			"gregale_browser: egress_proxy, lifetime_s, max_actions, locale, timezone, geolocation, device, viewport, user_agent and capture_bodies are open's"},
+			"gregale_browser: egress_proxy, lifetime_s, max_actions, locale, timezone, geolocation, device, viewport, user_agent, capture_bodies and dialogs are open's"},
 		{"a device after open", map[string]any{"action": "snapshot", "session_id": "sbx-1", "device": "iphone-15"},
-			"gregale_browser: egress_proxy, lifetime_s, max_actions, locale, timezone, geolocation, device, viewport, user_agent and capture_bodies are open's"},
+			"gregale_browser: egress_proxy, lifetime_s, max_actions, locale, timezone, geolocation, device, viewport, user_agent, capture_bodies and dialogs are open's"},
 		{"a click without ref", map[string]any{"action": "click", "session_id": "sbx-1"}, "gregale_browser: click needs the ref"},
 		{"a type without text", map[string]any{"action": "type", "session_id": "sbx-1", "ref": 2}, "gregale_browser: type needs"},
 		{"a key it does not take", map[string]any{"action": "press", "session_id": "sbx-1", "key": "F12"}, "gregale_browser: key must be"},
@@ -169,6 +170,13 @@ func TestBrowserRefusalsAreToolResults(t *testing.T) {
 			"gregale_browser: wait_ms must be"},
 		{"a tab out of range", map[string]any{"action": "tab_switch", "session_id": "sbx-1", "tab": 11}, "gregale_browser: tab_switch needs a tab"},
 		{"a private tab", map[string]any{"action": "tab_open", "session_id": "sbx-1", "url": "http://10.0.0.1/"}, "gregale_browser: url must be"},
+		// ADR-20261206152828 §2, §3.
+		{"a dialog policy after open", map[string]any{"action": "snapshot", "session_id": "sbx-1", "dialogs": "accept"},
+			"gregale_browser: egress_proxy, lifetime_s, max_actions, locale, timezone, geolocation, device, viewport, user_agent, capture_bodies and dialogs are open's"},
+		{"a dialog answer on a read", map[string]any{"action": "network", "session_id": "sbx-1", "dialog": map[string]any{"accept": true}},
+			"gregale_browser: network takes no dialog answer"},
+		{"a dialog answer on open", map[string]any{"action": "open", "url": "https://e.com", "dialog": map[string]any{"accept": true}},
+			"gregale_browser: dialog goes with a page action"},
 		// ADR-20261206083500 §4.
 		{"a capture field on a click", map[string]any{"action": "click", "session_id": "sbx-1", "ref": 2, "limit": 5},
 			"gregale_browser: limit, after, url_contains, errors_only, level and entry go with"},
@@ -380,6 +388,50 @@ func TestBrowserCaptureReads(t *testing.T) {
 	got, _ := results[2]["capture"].(map[string]any)
 	if got == nil || got["truncated"] != true || len(got["body"].(string))%4 != 0 || len(got["body"].(string)) == 0 {
 		t.Fatalf("a large body %v", results[2])
+	}
+}
+
+// adr: 20261206152828 §2-§4 — gregale_browser opens a session with a dialog
+// policy, records an action's answer, and passes on the dialogs an action
+// saw; a tab left with a dialog open tells the model how to answer it.
+func TestBrowserDialogs(t *testing.T) {
+	f, open, sessions := newBrowserFixture(t)
+	token, _ := f.issue(t, callbackAccount, api.CreateAgentCallbackRequest{EndpointID: "ep-1", ThreadID: "t-1"})
+	caller := keyCaller(callbackAccount)
+	if code := f.invokeAs(t, browserInvocation(token, "t-1", "call_1", map[string]any{"action": "open", "url": "https://e.com/",
+		"dialogs": "leave"}), &caller); code != http.StatusOK || open.dialogs != "leave" {
+		t.Fatalf("open = %d, dialogs %q", code, open.dialogs)
+	}
+	if code := f.invokeAs(t, browserInvocation(token, "t-1", "call_2", map[string]any{"action": "snapshot", "session_id": "sbx-1",
+		"dialog": map[string]any{"accept": true, "text": "Ada"}}), &caller); code != http.StatusOK {
+		t.Fatalf("snapshot = %d", code)
+	}
+	if len(sessions.actions) != 1 || sessions.actions[0].Args.Dialog == nil || *sessions.actions[0].Args.Dialog != (api.SandboxBrowserDialogAnswer{Accept: true, Text: "Ada"}) {
+		t.Fatalf("actions %+v", sessions.actions)
+	}
+	zero := 0
+	answered, _ := json.Marshal(map[string]any{"url": "https://e.com/", "title": "E", "status": 200,
+		"dialogs": []map[string]any{{"type": "confirm", "message": "Delete?", "answer": "dismissed", "by": "policy", "tab": 1}}})
+	blocked, _ := json.Marshal(map[string]any{"url": "https://e.com/", "title": "E", "elements": []any{},
+		"dialog_open": map[string]any{"type": "prompt", "message": "Name?", "answer": "open", "tab": 1}})
+	sessions.ends = []agentstore.SandboxActionEnd{actionEnd("a-2", "sbx-1", "call_2", "click", 2, &zero, string(answered)),
+		actionEnd("a-3", "sbx-1", "call_3", "click", 3, &zero, string(blocked))}
+	for i := range sessions.ends {
+		sessions.ends[i].Call.IssuedAt = f.now
+	}
+	if settled, err := f.h.DeliverSandboxActions(context.Background()); err != nil || settled != 2 {
+		t.Fatalf("deliver = %d, %v", settled, err)
+	}
+	r := runResult(t, f.inbox.messages[0])
+	if d, ok := r["dialogs"].([]any); !ok || len(d) != 1 || d[0].(map[string]any)["message"] != "Delete?" || r["notice"] != nil {
+		t.Fatalf("an answered dialog %v", r)
+	}
+	r = runResult(t, f.inbox.messages[1])
+	if o, ok := r["dialog_open"].(map[string]any); !ok || o["message"] != "Name?" {
+		t.Fatalf("an open dialog %v", r)
+	}
+	if notice, _ := r["notice"].(string); !strings.Contains(notice, "Answer it with dialog") {
+		t.Fatalf("notice %q", notice)
 	}
 }
 

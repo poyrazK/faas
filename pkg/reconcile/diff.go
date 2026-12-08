@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/capgrant"
 	"github.com/onebox-faas/faas/pkg/reposcan"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -339,6 +340,15 @@ func diffFieldsChanged(a state.App, w reposcan.Workload, startCmd string, availa
 	}
 	if !slices.Equal(a.Manifest.ProjectSecretFiles, imageManifest.ProjectSecretFiles) {
 		changed = append(changed, "secret_files")
+	}
+	if api.ConfigFilesDigest(a.Manifest.ProjectConfigFiles) != w.ConfigDigest() {
+		changed = append(changed, "config_files")
+	}
+	if a.Manifest.ProjectHostname != imageManifest.ProjectHostname {
+		changed = append(changed, "hostname")
+	}
+	if !api.EqualHostEntries(a.Manifest.ProjectExtraHosts, imageManifest.ProjectExtraHosts) {
+		changed = append(changed, "extra_hosts")
 	}
 	if !slices.Equal(a.Manifest.ProjectReleaseCommand, imageManifest.ProjectReleaseCommand) ||
 		a.Manifest.ProjectReleaseCommandShell != imageManifest.ProjectReleaseCommandShell {

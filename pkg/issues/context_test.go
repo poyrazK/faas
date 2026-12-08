@@ -45,17 +45,69 @@ func TestBreadcrumbSkewUsesReportedOccurrence(t *testing.T) {
 		t.Fatalf("valid skew rejected: %+v %v", got, err)
 	}
 	event.Breadcrumbs[0].OccurredAt = event.OccurredAt.Add(api.IssueMaxClockSkew + time.Second)
-	if _, _, _, err := Normalize(event, now, api.PlanPro.IssueLimits()); err == nil {
-		t.Fatal("invalid future breadcrumb accepted")
+	got, _, _, err = Normalize(event, now, api.PlanPro.IssueLimits())
+	if err != nil || len(got.Breadcrumbs) != 0 || got.BreadcrumbsDropped != 1 {
+		t.Fatalf("future breadcrumb not dropped and counted: %+v %v", got, err)
 	}
 }
-func TestReportedContextRejectsMalformedEvidence(t *testing.T) {
+
+// Context is supporting evidence: malformed or excess breadcrumbs, tags and
+// causes are normalized, trimmed and counted, never a reason to lose the
+// failure (Issues hunt r141).
+func TestReportedContextNormalizesInsteadOfRejecting(t *testing.T) {
 	now := time.Now().UTC()
-	for _, crumb := range []api.IssueBreadcrumb{{OccurredAt: now, Category: "headers", Level: "info"}, {OccurredAt: now, Category: "custom", Level: "fatal"}, {OccurredAt: now.Add(time.Hour), Category: "custom", Level: "info"}, {OccurredAt: now, Category: "custom", Level: "info", Message: "nul\x00"}} {
-		in := api.IssueEvent{EventID: uuid.NewString(), OccurredAt: now, ExceptionType: "Error", Message: "failed", Breadcrumbs: []api.IssueBreadcrumb{crumb}}
-		if _, _, _, err := Normalize(in, now, api.PlanPro.IssueLimits()); err == nil {
-			t.Fatalf("accepted %+v", crumb)
+	for _, c := range []struct {
+		crumb           api.IssueBreadcrumb
+		category, level string
+		kept            bool
+	}{
+		{api.IssueBreadcrumb{OccurredAt: now, Category: "headers", Level: "info"}, "custom", "info", true},
+		{api.IssueBreadcrumb{OccurredAt: now, Category: "navigation", Level: "warn"}, "custom", "warning", true},
+		{api.IssueBreadcrumb{OccurredAt: now, Category: "fetch", Level: "fatal"}, "http", "error", true},
+		{api.IssueBreadcrumb{OccurredAt: now, Category: "custom", Level: "TRACE"}, "custom", "debug", true},
+		{api.IssueBreadcrumb{OccurredAt: now.Add(time.Hour), Category: "custom", Level: "info"}, "", "", false},
+		{api.IssueBreadcrumb{OccurredAt: now, Category: "custom", Level: "info", Message: "nul\x00"}, "custom", "info", true},
+	} {
+		in := api.IssueEvent{EventID: uuid.NewString(), OccurredAt: now, ExceptionType: "Error", Message: "failed", Breadcrumbs: []api.IssueBreadcrumb{c.crumb}}
+		got, _, _, err := Normalize(in, now, api.PlanPro.IssueLimits())
+		if err != nil {
+			t.Fatalf("%+v refused the event: %v", c.crumb, err)
 		}
+		if !c.kept {
+			if len(got.Breadcrumbs) != 0 || got.BreadcrumbsDropped != 1 {
+				t.Fatalf("%+v not dropped: %+v", c.crumb, got)
+			}
+			continue
+		}
+		if len(got.Breadcrumbs) != 1 || got.Breadcrumbs[0].Category != c.category || got.Breadcrumbs[0].Level != c.level || strings.ContainsRune(got.Breadcrumbs[0].Message, 0) {
+			t.Fatalf("%+v normalized to %+v", c.crumb, got.Breadcrumbs)
+		}
+	}
+	crumbs := make([]api.IssueBreadcrumb, 0, 20)
+	for i := range 20 {
+		crumbs = append(crumbs, api.IssueBreadcrumb{OccurredAt: now, Category: "log", Level: "info", Message: strings.Repeat("c", i+1)})
+	}
+	causes := make([]api.IssueCause, 0, api.IssueMaxCauses+3)
+	for i := range api.IssueMaxCauses + 3 {
+		causes = append(causes, api.IssueCause{ExceptionType: "Cause" + strings.Repeat("x", i), Message: "m"})
+	}
+	tags := map[string]string{}
+	for _, key := range []string{"component", "operation", "feature_flag", "feature_variant", "dependency", "region", "job_type", "workflow", "state", "error_class", "release_channel", "runtime"} {
+		tags[key] = "v"
+	}
+	in := api.IssueEvent{EventID: uuid.NewString(), OccurredAt: now, ExceptionType: "Error", Message: "failed", Breadcrumbs: crumbs, BreadcrumbsDropped: 1, Causes: causes, Tags: tags}
+	got, _, _, err := Normalize(in, now, api.PlanPro.IssueLimits())
+	if err != nil {
+		t.Fatalf("oversized context refused the event: %v", err)
+	}
+	if len(got.Breadcrumbs) != api.IssueBreadcrumbsMax || got.Breadcrumbs[api.IssueBreadcrumbsMax-1].Message != strings.Repeat("c", 20) || got.BreadcrumbsDropped != 1+20-api.IssueBreadcrumbsMax {
+		t.Fatalf("breadcrumbs not trimmed to the newest: %d dropped=%d", len(got.Breadcrumbs), got.BreadcrumbsDropped)
+	}
+	if len(got.Causes) != api.IssueMaxCauses || !got.CausesIncomplete || got.Causes[api.IssueMaxCauses-1].ExceptionType != causes[len(causes)-1].ExceptionType {
+		t.Fatalf("causes not trimmed keeping the root: %+v", got.Causes)
+	}
+	if len(got.Tags) != len(tags) {
+		t.Fatalf("allowed tags lost: %+v", got.Tags)
 	}
 }
 

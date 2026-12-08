@@ -1003,3 +1003,332 @@ test('capture reads go over the unix socket, with tab numbers, and har writes a 
   }
   await assert.rejects(capture.captureRead('/network', join(dir, 'gone.sock')), /predates network capture/);
 });
+
+// ---- JavaScript dialogs (ADR-20261206152828) ----
+
+const fakeTimers = () => {
+  const pending = new Map();
+  let id = 0;
+  return {
+    set: (fn, ms) => {
+      pending.set(++id, { fn, ms });
+      return id;
+    },
+    clear: (t) => pending.delete(t),
+    fire: () => {
+      for (const [k, { fn }] of [...pending]) {
+        pending.delete(k);
+        fn();
+      }
+    },
+    pending,
+  };
+};
+
+const dialogHarness = (opts = {}) => {
+  const answers = [];
+  const logged = [];
+  let human = false;
+  const timers = fakeTimers();
+  const store = capture.dialogStore({ humanControl: () => human, log: (e) => logged.push(capture.dialogText(e)), timers, ...opts });
+  const send = (tab) => (accept, text) => {
+    answers.push([tab, accept, text]);
+    return Promise.resolve();
+  };
+  const tick = () => new Promise((r) => setImmediate(r));
+  return { store, answers, logged, timers, send, tick, setHuman: (h) => (human = h) };
+};
+
+test('dialog policies answer by type', () => {
+  const table = (policy) => ['alert', 'confirm', 'prompt', 'beforeunload'].map((t) => capture.dialogAnswer(policy, t, 'def'));
+  assert.deepEqual(table('auto'), [{ accept: true }, { accept: false }, { accept: false }, { accept: true }]);
+  assert.deepEqual(table('accept'), [{ accept: true }, { accept: true }, { accept: true, promptText: 'def' }, { accept: true }]);
+  assert.deepEqual(table('dismiss'), [{ accept: false }, { accept: false }, { accept: false }, { accept: false }]);
+  assert.deepEqual(table('leave'), [null, null, null, null]);
+  assert.deepEqual(capture.dialogSettings({}), { policy: 'auto' });
+  assert.deepEqual(capture.dialogSettings({ GREGALE_BROWSER_DIALOGS: 'leave' }), { policy: 'leave' });
+  assert.deepEqual(capture.dialogSettings({ GREGALE_BROWSER_DIALOGS: 'bogus' }), { policy: 'auto' });
+});
+
+test('auto answers at once, logs, and lists what it answered', async () => {
+  const h = dialogHarness();
+  const e = h.store.opened('T1', { type: 'confirm', message: 'Delete?', url: 'https://e.com/?token=abc' }, h.send('T1'));
+  await h.tick();
+  assert.deepEqual([e.answer, e.by], ['dismissed', 'policy']);
+  assert.deepEqual(h.answers, [['T1', false, undefined]]);
+  assert.deepEqual(h.logged, ['confirm "Delete?" → dismissed (policy)']);
+  assert.equal(h.store.openOn('T1'), null);
+  const list = h.store.list(0);
+  assert.equal(list.last, 2, 'opening and answering each move the counter');
+  assert.deepEqual(list.entries, [{ type: 'confirm', message: 'Delete?', url: 'https://e.com/?token=[redacted]', answer: 'dismissed', by: 'policy', tab: 'T1' }]);
+  assert.deepEqual(h.store.list(2).entries, []);
+});
+
+test('leave keeps a dialog open until an action answers it', async () => {
+  const h = dialogHarness({ policy: 'leave' });
+  h.store.opened('T1', { type: 'prompt', message: 'Name?', defaultPrompt: 'x' }, h.send('T1'));
+  await h.tick();
+  assert.deepEqual(h.answers, []);
+  assert.equal(h.store.openOn('T1').default_prompt, 'x');
+  const r = h.store.arm('T1', true, 'Ada');
+  await h.tick();
+  assert.deepEqual([r.answered.answer, r.answered.by], ['accepted', 'action']);
+  assert.deepEqual(h.answers, [['T1', true, 'Ada']]);
+  assert.deepEqual(h.logged, ['prompt "Name?" → open', 'prompt "Name?" → accepted (action)']);
+  h.store.released();
+  assert.equal(h.answers.length, 1, 'leave never answers on release');
+});
+
+test('an armed answer takes the tab\'s next dialog only', async () => {
+  const h = dialogHarness();
+  assert.deepEqual(h.store.arm('T1', true), { answered: null });
+  h.store.opened('T2', { type: 'confirm', message: 'other tab' }, h.send('T2'));
+  h.store.opened('T1', { type: 'confirm', message: 'a' }, h.send('T1'));
+  h.store.opened('T1', { type: 'confirm', message: 'b' }, h.send('T1'));
+  await h.tick();
+  assert.deepEqual(h.answers, [['T2', false, undefined], ['T1', true, undefined], ['T1', false, undefined]]);
+  h.store.arm('T1', true);
+  h.store.disarm('T1');
+  h.store.opened('T1', { type: 'confirm', message: 'c' }, h.send('T1'));
+  await h.tick();
+  assert.deepEqual(h.answers.at(-1), ['T1', false, undefined]);
+});
+
+test('a person in control answers; the policy resumes on release', async () => {
+  const h = dialogHarness();
+  const changes = [];
+  h.store.subscribe(() => changes.push(h.store.openOn('T1')?.message ?? null));
+  h.setHuman(true);
+  h.store.opened('T1', { type: 'confirm', message: 'one' }, h.send('T1'));
+  await h.tick();
+  assert.deepEqual(h.answers, []);
+  assert.equal(h.store.answer('T1', true, undefined, 'person').by, 'person');
+  h.store.opened('T1', { type: 'alert', message: 'two' }, h.send('T1'));
+  h.setHuman(false);
+  h.store.released();
+  await h.tick();
+  assert.deepEqual(h.answers, [['T1', true, undefined], ['T1', true, undefined]]);
+  assert.equal(h.logged.at(-1), 'alert "two" → accepted (policy)');
+  assert.deepEqual(changes, ['one', null, 'two', null]);
+});
+
+test('a client context gets a grace to answer its own dialogs', async () => {
+  const h = dialogHarness();
+  h.store.opened('C1', { type: 'confirm', message: 'theirs' }, h.send('C1'), { client: true });
+  assert.deepEqual(h.answers, []);
+  h.store.closed('C1', { result: true });
+  assert.equal(h.timers.pending.size, 0);
+  assert.equal(h.logged.at(-1), 'confirm "theirs" → accepted (client)');
+  h.store.opened('C1', { type: 'confirm', message: 'ignored' }, h.send('C1'), { client: true });
+  h.timers.fire();
+  await h.tick();
+  assert.deepEqual(h.answers, [['C1', false, undefined]]);
+});
+
+test('the dialog log keeps the last ones; gone and reset forget open dialogs', () => {
+  const h = dialogHarness({ policy: 'leave', max: 2 });
+  for (const m of ['a', 'b', 'c']) {
+    h.store.opened('T1', { type: 'alert', message: m }, h.send('T1'));
+  }
+  assert.deepEqual(h.store.list(0).entries.map((e) => e.message), ['b', 'c']);
+  assert.equal(h.store.list(0).last, 3);
+  h.store.gone('T1');
+  assert.equal(h.store.openOn('T1'), null);
+  h.store.opened('T2', { type: 'alert', message: 'd' }, h.send('T2'));
+  h.store.reset();
+  assert.equal(h.store.openOn('T2'), null);
+  const long = 'x'.repeat(10_000);
+  h.store.opened('T3', { type: 'alert', message: long }, h.send('T3'));
+  assert.ok(h.store.openOn('T3').message.length < long.length);
+});
+
+test('watchDialogs answers through the dialog\'s own CDP session', async () => {
+  const listeners = new Map();
+  const sends = [];
+  const cdp = { on: (m, fn) => listeners.set(m, fn), send: async (...a) => sends.push(a) };
+  const store = capture.dialogStore({ policy: 'accept' });
+  capture.watchDialogs(cdp, new Map([['S1', 'T1'], ['S2', 'C1']]), store, (s) => s === 'S2');
+  listeners.get('Page.javascriptDialogOpening')({ type: 'prompt', message: 'q', defaultPrompt: 'd' }, 'S1');
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(sends, [['Page.handleJavaScriptDialog', { accept: true, promptText: 'd' }, 'S1']]);
+  listeners.get('Page.javascriptDialogOpening')({ type: 'alert', message: 'x' }, 'S2');
+  assert.equal(store.openOn('C1').message, 'x', 'a client context waits out its grace');
+  listeners.get('Page.javascriptDialogClosed')({ result: false }, 'S2');
+  assert.equal(store.openOn('C1'), null);
+  store.reset();
+});
+
+test('a dialog answered after it opened is listed again', () => {
+  const store = capture.dialogStore({ policy: 'leave' });
+  store.opened('T1', { type: 'prompt', message: 'Name?' }, () => {});
+  const since = store.list().last;
+  assert.deepEqual(store.list(since).entries, []);
+  store.arm('T1', true, 'Ada');
+  const seen = store.list(since).entries;
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].answer, 'accepted');
+  assert.equal(seen[0].by, 'action');
+});
+
+test('a tab keeps each of its open dialogs until each is answered', () => {
+  const sent = [];
+  const store = capture.dialogStore({ policy: 'leave' });
+  store.opened('T1', { type: 'alert', message: 'page' }, (a) => sent.push(['page', a]), { key: 'S1' });
+  store.opened('T1', { type: 'confirm', message: 'frame' }, (a) => sent.push(['frame', a]), { key: 'S2' });
+  assert.equal(store.openOn('T1').message, 'page', 'the oldest is answered first');
+  store.closed('T1', { result: true }, 'S2');
+  assert.equal(store.openOn('T1').message, 'page', "the frame's close leaves the page's dialog open");
+  store.arm('T1', true);
+  assert.equal(store.openOn('T1'), null);
+  store.opened('T2', { type: 'alert', message: 'a' }, () => {}, { key: 'S3' });
+  store.opened('T2', { type: 'alert', message: 'b' }, () => {}, { key: 'S3' });
+  assert.equal(store.openOn('T2').message, 'b', "a session's new dialog replaces one whose close went unheard");
+  store.released();
+});
+
+test('disarm says whether an answer was still armed', () => {
+  const store = capture.dialogStore({ policy: 'leave' });
+  store.arm('T1', true);
+  assert.equal(store.disarm('T1'), true);
+  assert.equal(store.disarm('T1'), false);
+});
+
+test('the dialog that stopped an action is reported once', () => {
+  const open = { type: 'prompt', message: 'Name?', answer: 'open', tab: 1 };
+  const seen = [{ type: 'alert', message: 'hi', answer: 'accepted', by: 'policy', tab: 1 }, { ...open }];
+  assert.deepEqual(capture.reportedDialogs(seen, open), [seen[0]]);
+  assert.deepEqual(capture.reportedDialogs(seen, undefined), seen);
+});
+
+test('dialog routes go over the capture socket', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gb-dlg-'));
+  const socket = join(dir, 'capture.sock');
+  const answers = [];
+  const dialogs = capture.dialogStore({ policy: 'leave' });
+  const server = capture.captureServer(capture.captureStore(), socket, undefined, dialogs);
+  await new Promise((r) => server.once('listening', r));
+  try {
+    const c = capture.dialogClient(socket);
+    assert.equal(await c.last(), 0);
+    dialogs.opened('T1', { type: 'prompt', message: 'Name?' }, async (a, t) => answers.push([a, t]));
+    assert.equal((await c.open('T1')).message, 'Name?');
+    assert.equal(await c.open('T2'), null);
+    const answered = await c.arm('T1', true, 'Ada & Bob');
+    assert.deepEqual([answered.answer, answered.by], ['accepted', 'action']);
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(answers, [[true, 'Ada & Bob']]);
+    assert.equal(await c.arm('T1', false), null);
+    await c.disarm('T1');
+    assert.deepEqual((await c.since(0)).map((e) => e.answer), ['accepted']);
+    await assert.rejects(c.arm('T1', true, 'x'.repeat(1001)), /at most 1000/);
+    // The capture reads still work beside the dialog routes.
+    assert.deepEqual((await capture.captureRead('/console?after=0', socket)).entries, []);
+  } finally {
+    server.close();
+  }
+});
+
+test('act takes --dialog and its text', () => {
+  const b64 = Buffer.from('Ada -- Lovelace').toString('base64');
+  assert.deepEqual(actArgs(['click', '--ref', '3', '--dialog', 'accept', '--dialog-text-b64', b64]).dialog, { accept: true, text: 'Ada -- Lovelace' });
+  assert.deepEqual(actArgs(['snapshot', '--dialog', 'dismiss']).dialog, { accept: false });
+  assert.equal(actArgs(['snapshot']).dialog, undefined);
+  assert.throws(() => actArgs(['snapshot', '--dialog', 'maybe']), /accept or dismiss/);
+  assert.throws(() => actArgs(['snapshot', '--dialog', 'dismiss', '--dialog-text-b64', b64]), /goes with --dialog accept/);
+  assert.throws(() => actArgs(['snapshot', '--dialog-text-b64', '!!']), /base64/);
+  assert.throws(() => actArgs(['snapshot', '--dialog', 'accept', '--dialog-text-b64', Buffer.from('x'.repeat(1001)).toString('base64')]), /at most 1000/);
+  assert.throws(() => actArgs(['mcp', '--tool', 'browser_snapshot', '--dialog', 'accept', '--', '{}']), /takes no --dialog/);
+});
+
+test('a blocked tab\'s dialog names its tab number', () => {
+  const state = { order: ['T0', 'T1'], active: 'T1' };
+  assert.equal(capture.dialogOnTab({ type: 'alert', tab: 'T1' }, state).tab, 2);
+  assert.equal(capture.dialogOnTab({ type: 'alert', tab: 'X' }, state).tab, undefined);
+});
+
+test('the live page\'s script parses', async () => {
+  const { LIVE_PAGE } = capture;
+  const script = LIVE_PAGE.slice(LIVE_PAGE.indexOf('<script>') + 8, LIVE_PAGE.indexOf('</script>'));
+  const vm = await import('node:vm');
+  assert.doesNotThrow(() => new vm.Script(script));
+  assert.match(LIVE_PAGE, /id="dialog"/);
+});
+
+// ---- Storage state (ADR-20261206194509) ------------------------------------
+
+test('storage_state act flags', () => {
+  assert.deepEqual(capture.storageStateArgs(['storage_state_import', '--path', '/workspace/s.json', '--remove']),
+    { kind: 'storage_state_import', timeout: 30, remove: true, path: '/workspace/s.json' });
+  assert.deepEqual(capture.storageStateArgs(['storage_state_export']), { kind: 'storage_state_export', timeout: 30, remove: false });
+  assert.throws(() => capture.storageStateArgs(['storage_state_import']), /missing --path/);
+  assert.throws(() => capture.storageStateArgs(['storage_state_export', '--remove']), /goes with storage_state_import/);
+  assert.throws(() => capture.storageStateArgs(['storage_state_export', '--path', '/etc/passwd']), /under \/workspace/);
+  assert.throws(() => capture.storageStateArgs(['storage_state_export', '--path', '/workspace/../x']), /under \/workspace/);
+});
+
+test('a storageState file reads into CDP cookies and localStorage per origin', () => {
+  const now = Date.UTC(2026, 11, 6);
+  const later = now / 1000 + 3600;
+  const state = capture.parseStorageState(JSON.stringify({
+    cookies: [
+      { name: 'sid', value: 'v', domain: '.e.com', path: '/', expires: later, httpOnly: true, secure: true, sameSite: 'Lax' },
+      { name: 'session', value: 's', domain: 'app.e.com', path: '/', expires: -1, httpOnly: false, secure: false, sameSite: 'None' },
+      { name: 'old', value: 'x', domain: 'e.com', path: '/', expires: now / 1000 - 1 },
+      { name: 'bad', value: 'x' },
+    ],
+    origins: [{ origin: 'https://app.e.com', localStorage: [{ name: 'token', value: 't' }] },
+      { origin: 'https://app.e.com/', localStorage: [{ name: 'more', value: 'm' }] }],
+    indexedDB: [],
+  }), now);
+  assert.deepEqual(state.cookies, [
+    { name: 'sid', value: 'v', domain: '.e.com', path: '/', secure: true, httpOnly: true, sameSite: 'Lax', expires: later },
+    { name: 'session', value: 's', domain: 'app.e.com', path: '/', secure: false, httpOnly: false, sameSite: 'None' }]);
+  assert.equal(state.skipped, 2, 'expired and malformed cookies are skipped');
+  assert.deepEqual(state.origins, [{ origin: 'https://app.e.com', items: [['token', 't'], ['more', 'm']] }]);
+  assert.throws(() => capture.parseStorageState('nope'), /not JSON/);
+  assert.throws(() => capture.parseStorageState('[]'), /storageState object/);
+  assert.throws(() => capture.parseStorageState(JSON.stringify({ origins: [{ origin: 'file:///x', localStorage: [] }] })), /http\(s\) origin/);
+  assert.throws(() => capture.parseStorageState(JSON.stringify({ cookies: new Array(capture.STORAGE_STATE_COOKIES_MAX + 1).fill({}) })), /at most 3000/);
+  assert.throws(() => capture.parseStorageState('x'.repeat(capture.STORAGE_STATE_MAX_BYTES + 1)), /over 4 MiB/);
+  // A default port is the same origin; a path is not an origin.
+  assert.deepEqual(capture.parseStorageState(JSON.stringify({ origins: [{ origin: 'https://e.com:443', localStorage: [] }] })).origins,
+    [{ origin: 'https://e.com', items: [] }]);
+  assert.throws(() => capture.parseStorageState(JSON.stringify({ origins: [{ origin: 'https://e.com/app', localStorage: [] }] })), /http\(s\) origin/);
+});
+
+test('a storage state action stops its per-origin work before its timeout', () => {
+  assert.equal(capture.storageStateDeadline(30, 1000), 1000 + 30_000 - capture.STORAGE_STATE_MARGIN_MS);
+  assert.equal(capture.storageStateDeadline(2, 1000), 2000, 'a short timeout still gets a second');
+});
+
+test('an export writes cookies as Playwright does and reads the origins it saw', () => {
+  assert.deepEqual(capture.storageStateCookie({ name: 'a', value: 'b', domain: '.e.com', path: '/', expires: -1, session: true,
+    httpOnly: true, secure: true, sameSite: 'Strict', size: 2, priority: 'Medium' }),
+  { name: 'a', value: 'b', domain: '.e.com', path: '/', expires: -1, httpOnly: true, secure: true, sameSite: 'Strict' });
+  assert.equal(capture.storageStateCookie({ name: 'a', value: 'b', domain: 'e.com', expires: 99, session: false }).sameSite, 'Lax');
+  assert.deepEqual(capture.exportOrigins(['https://app.e.com', 'about:blank', 'http://x.test:8080'], [{ domain: '.e.com' }, { domain: 'app.e.com' }]),
+    ['https://app.e.com', 'http://x.test:8080', 'https://e.com']);
+  assert.equal(capture.exportOrigins(['https://a.com', 'https://b.com'], [], 1).length, 1);
+});
+
+test('the capture remembers visited origins and leaves the storage state tab out', async () => {
+  const store = capture.captureStore();
+  store.visit('https://a.com/x');
+  store.visit('https://b.com/');
+  store.visit('https://a.com/y');
+  store.visit('chrome://newtab/');
+  store.visit('https://c.com' + capture.STORAGE_STATE_PAGE);
+  assert.deepEqual(store.origins(), ['https://a.com', 'https://b.com']);
+  store.request('k', 'T1', { requestId: 'k', timestamp: 1, wallTime: 1,
+    request: { method: 'GET', url: 'https://c.com' + capture.STORAGE_STATE_PAGE, headers: {} } });
+  assert.equal(store.networkPage().entries.length, 0);
+  const dir = mkdtempSync(join(tmpdir(), 'gb-ss-'));
+  const socket = join(dir, 'capture.sock');
+  const server = capture.captureServer(store, socket);
+  await new Promise((r) => server.once('listening', r));
+  try {
+    assert.deepEqual(await capture.captureRead('/origins', socket), { origins: ['https://a.com', 'https://b.com'] });
+  } finally {
+    server.close();
+  }
+});
