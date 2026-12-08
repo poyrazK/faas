@@ -21622,6 +21622,13 @@ const (
 	ConfigFilesTotalMaxBytes = 256 << 10
 )
 
+// GuestHostnameMaxLen caps a Compose hostname at the kernel's HOST_NAME_MAX;
+// ExtraHostsMax caps a service's extra_hosts entries (ADR-20261208090000).
+const (
+	GuestHostnameMaxLen = 64
+	ExtraHostsMax       = 64
+)
+
 // Public build configuration is intentionally limited to reviewed URL values.
 const (
 	PublicBuildURLsMaxPerApp       = 10
