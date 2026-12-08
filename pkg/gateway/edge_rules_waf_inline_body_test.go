@@ -55,6 +55,9 @@ func TestApplyEdgeRuleWAFInlineBody(t *testing.T) {
 		flags         *platformflags.Set
 		wantPrefix    string
 		wantTruncated bool
+		// wantSent is the body as sent, scored by a second check when the
+		// first was clean and decoding changed the body.
+		wantSent string
 	}{
 		{name: "short body is scored whole", body: `{"q":"1' OR 1=1--"}`, wantPrefix: `{"q":"1' OR 1=1--"}`},
 		{name: "long body is scored up to the bound", body: long, wantPrefix: long[:api.EdgeWAFMaxInlineBodyBytes], wantTruncated: true},
@@ -65,8 +68,10 @@ func TestApplyEdgeRuleWAFInlineBody(t *testing.T) {
 		// gate may too.
 		{name: "chunked octet-stream is scored", body: "x=1", chunked: true, header: map[string]string{"Content-Type": "application/octet-stream"}, wantPrefix: "x=1"},
 		{name: "gRPC to an HTTP app is scored", body: "\x00\x00\x00\x00\x02hi", header: map[string]string{"Content-Type": "application/grpc"}, wantPrefix: "\x00\x00\x00\x00\x02hi"},
-		{name: "gzip body is scored inflated", body: string(gzipBytes(t, `{"q":"1' OR 1=1--"}`)), header: map[string]string{"Content-Encoding": "gzip"},
-			wantPrefix: `{"q":"1' OR 1=1--"}`},
+		{name: "gzip body is scored inflated and as sent", body: string(gzipBytes(t, `{"q":"1' OR 1=1--"}`)), header: map[string]string{"Content-Encoding": "gzip"},
+			wantPrefix: `{"q":"1' OR 1=1--"}`, wantSent: string(gzipBytes(t, `{"q":"1' OR 1=1--"}`))},
+		{name: "ascii declared utf-16 is scored as sent too", body: `{"q":"1' OR 1=1--"}`, header: map[string]string{"Content-Type": "application/json; charset=utf-16le"},
+			wantPrefix: string(mustUTF16LEDecode(`{"q":"1' OR 1=1--"}`)), wantSent: `{"q":"1' OR 1=1--"}`},
 		{name: "zstd body is not scored", body: "\x28\xb5\x2f\xfdrest", header: map[string]string{"Content-Encoding": "zstd"}},
 		{name: "native gRPC is not read", body: "\x00\x00\x00\x00\x02hi", chunked: true, header: map[string]string{"Content-Type": "application/grpc+proto"},
 			app: App{AppProtocol: api.AppProtocolGRPC}},
@@ -97,12 +102,19 @@ func TestApplyEdgeRuleWAFInlineBody(t *testing.T) {
 			if handled, _ := h.applyEdgeRuleWAF(w, r, app, rec); handled {
 				t.Fatal("a clean check refused the request")
 			}
-			if inline.calls != 1 {
-				t.Fatalf("in-path checks = %d, want 1", inline.calls)
+			wantCalls := 1
+			if tc.wantSent != "" {
+				wantCalls = 2
 			}
-			if string(inline.last.Body) != tc.wantPrefix || inline.last.BodyTruncated != tc.wantTruncated {
+			if inline.calls != wantCalls {
+				t.Fatalf("in-path checks = %d, want %d", inline.calls, wantCalls)
+			}
+			if first := inline.seen[0]; string(first.Body) != tc.wantPrefix || first.BodyTruncated != tc.wantTruncated {
 				t.Errorf("scored body = %d bytes (truncated %v), want %d bytes (truncated %v)",
-					len(inline.last.Body), inline.last.BodyTruncated, len(tc.wantPrefix), tc.wantTruncated)
+					len(first.Body), first.BodyTruncated, len(tc.wantPrefix), tc.wantTruncated)
+			}
+			if tc.wantSent != "" && string(inline.seen[1].Body) != tc.wantSent {
+				t.Errorf("second check scored %q, want the body as sent", inline.seen[1].Body)
 			}
 			if tc.wantPrefix != "" {
 				// Read under a deadline, cleared afterwards for admission.

@@ -531,8 +531,25 @@ still parsed it:
    - the result is cut at the same bound as the read (2 KiB for `kind=waf`,
      `EdgeWAFEmergencyMaxBodyBytes` for emergency rules) and marked
      truncated when cut, so a decompression bomb costs at most the bound.
-     A body that does not decode (corrupt gzip) is scored as sent; a
-     compressed prefix that stops mid-stream is scored for what it yields.
+     A complete body that does not decode (corrupt gzip, plain text
+     declared `deflate`) is scored as sent; a compressed prefix that stops
+     mid-stream is scored for what it yields.
+   - where decompression or the charset changed the bytes, the bytes as
+     sent are scored too, since not every app decodes what the headers
+     declare: Go's and Python's JSON parsers ignore the charset, most
+     frameworks do not inflate, and Go reads the RFC 2231 `charset*=` form
+     Node ignores. Emergency rules scan them in the raw `REQUEST_BODY` pass
+     of amendment 7, charged to the same estimate; `kind=waf` rules run a
+     second in-path check when the first was clean. Otherwise plain ASCII
+     declared `charset=utf-16le` would decode to CJK text and hide an
+     exploit from an app that never decodes it.
+   - the body is decoded once per request, at the largest bound inspected;
+     `kind=waf`'s 2 KiB check reads a prefix of the emergency check's
+     decoding.
+   - brotli readers are pooled and at most one decode per processor runs
+     at once. A brotli stream chooses its own ring buffer from a few header
+     bytes (up to 16 MiB, mostly untouched memory), so this bounds what
+     crafted headers can hold at once rather than per request.
    The app still receives the bytes the client sent.
 2. GM-0001 now also targets `ARGS_NAMES|FILES`, and GM-0003
    `ARGS_NAMES`. Operators pick this up with `gregalectl waf-emergency add
@@ -545,7 +562,19 @@ Text4Shell key) cover the four. The false-positive corpus is unchanged
 Log4Shell attacks.
 
 Consequences: the gateway spends inflation time before the check, bounded
-by the read bound: it never produces more than the bound.
+by the read bound: it never produces more than the bound. A decoded body
+costs a second scan of the bytes as sent. A crafted brotli header can still
+make one decode allocate up to 16 MiB; lowering the stream's window was
+rejected, since it changes which distances read the static dictionary
+once the ring buffer fills the window, and so what the check sees.
+
+The match counts behind `gregale edge rule emergency list` and the operator
+report now count a counter series born inside the window
+(`promql.CounterIncrease`): `increase()` starts from a series' first
+sample, so an app's first match of a rule showed 0. A series with a sample
+in the hour before the window is not new, so a scrape gap does not count a
+long-lived counter at its lifetime value; a gap of over an hour still
+would.
 The sampled off-path check is unchanged. A body in an encoding the app
 decodes but the gateway does not (zstd, where an app inflates it itself,
 or a framework-specific charset) still passes in-path.

@@ -485,7 +485,8 @@ rules. Rules that read the body check its first 64 KiB, however many fields
 it has (unlike `kind=waf`'s 12 fields within 2 KiB above); content past
 64 KiB is not checked. Both read the body as your app would: a gzip,
 deflate or br body is inflated, and a body in another declared charset
-(UTF-16, for example) is decoded, before it is checked. Your app still
+(UTF-16, for example) is decoded, before it is checked; the bytes as sent
+are checked too, in case your app does not decode them. Your app still
 receives the bytes the client sent.
 
 Each client network (/24, IPv6 /48) gets a share of the checking time your

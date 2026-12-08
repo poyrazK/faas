@@ -83,6 +83,12 @@ type WAFSample struct {
 	Header           http.Header
 	Body             []byte
 	BodyTruncated    bool
+	// SentBody is the body as sent when Body is a decoding of it that
+	// differs (inflated, or converted from the declared charset;
+	// ADR-20261202210153 amendment 9), else nil. Not every app decodes what
+	// the headers declare, so in-path checks score both.
+	SentBody          []byte
+	SentBodyTruncated bool
 	// Strict applies ADR-831 amendment 21 (platform flag
 	// edge_waf_strict_inspection): the wider in-path rule set, and a URI
 	// past the inspection bound reported as uninspected. Without it an
@@ -222,7 +228,7 @@ func (h *Handler) applyEdgeRuleWAFRule(w http.ResponseWriter, r *http.Request, a
 	sample.GraphQL = wafGraphQLRequest(r, rule) && h.edgeFeatureReleased(platformflags.EdgeWAFGraphQLValues, app)
 	if (rule.Mode == api.EdgeWAFModeWarn || rule.Mode == api.EdgeWAFModeBlock) && h.edgeFeatureReleased(platformflags.EdgeWAFBlocking, app) {
 		if sample.Strict && h.wafInline != nil && h.edgeFeatureReleased(platformflags.EdgeWAFInlineBody, app) {
-			sample.Body, sample.BodyTruncated = body.inspect(w, r, app, api.EdgeWAFMaxInlineBodyBytes)
+			body.inspect(w, r, app, api.EdgeWAFMaxInlineBodyBytes).apply(&sample)
 		}
 		res := h.checkEdgeRuleWAFInline(rule, sample)
 		outcome := res.Outcome
@@ -297,6 +303,25 @@ type wafInlineBody struct {
 	// rest is the body after buf; total is the admission-like deadline.
 	rest  io.ReadCloser
 	total time.Time
+	// The decoding of buf, made once per request at the largest limit
+	// inspected (decodedLimit; 0 before the first).
+	decoded        []byte
+	decodedLimit   int
+	decodedTrunc   bool
+	decodedChanged bool
+}
+
+// wafBodyView is a body as the in-path checks score it.
+type wafBodyView struct {
+	Body          []byte
+	Truncated     bool
+	Sent          []byte // the bytes as sent when Body differs from them, else nil
+	SentTruncated bool
+}
+
+func (v wafBodyView) apply(s *WAFSample) {
+	s.Body, s.BodyTruncated = v.Body, v.Truncated
+	s.SentBody, s.SentBodyTruncated = v.Sent, v.SentTruncated
 }
 
 // read returns the first limit bytes of r's body, and whether the body is
@@ -343,12 +368,26 @@ func (b *wafInlineBody) read(w http.ResponseWriter, r *http.Request, app App, li
 // inspect is read, decoded into what the app's framework parses: inflated,
 // in UTF-8 and without a byte order mark (decodeWAFBody). The app still
 // receives the body as sent.
-func (b *wafInlineBody) inspect(w http.ResponseWriter, r *http.Request, app App, limit int) ([]byte, bool) {
+//
+// The body is decoded once per request, at the largest limit asked for; a
+// smaller limit gets a prefix of that decoding.
+func (b *wafInlineBody) inspect(w http.ResponseWriter, r *http.Request, app App, limit int) wafBodyView {
 	raw, truncated := b.read(w, r, app, limit)
 	if raw == nil {
-		return nil, truncated
+		return wafBodyView{Truncated: truncated}
 	}
-	return decodeWAFBody(raw, truncated, r.Header.Get("Content-Encoding"), r.Header.Get("Content-Type"), limit)
+	if b.decodedLimit < limit {
+		b.decoded, b.decodedTrunc, b.decodedChanged = decodeWAFBody(raw, truncated, r.Header.Get("Content-Encoding"), r.Header.Get("Content-Type"), limit)
+		b.decodedLimit = limit
+	}
+	v := wafBodyView{Body: b.decoded, Truncated: b.decodedTrunc}
+	if len(v.Body) > limit {
+		v.Body, v.Truncated = v.Body[:limit], true
+	}
+	if b.decodedChanged {
+		v.Sent, v.SentTruncated = raw, truncated
+	}
+	return v
 }
 
 // fill reads the body until buf holds want bytes or the body ends, and puts
@@ -473,6 +512,15 @@ func (h *Handler) checkEdgeRuleWAFInline(rule *EdgeRuleWAFResolved, sample WAFSa
 		res = WAFInlineResult{Outcome: WAFInlineDetected, Categories: []string{api.EdgeWAFCategoryUninspectedHeaders}, Oversized: true}
 	default:
 		res = h.wafInline.CheckInline(sample)
+		// The app may parse the body as sent rather than as decoded
+		// (ADR-20261202210153 amendment 9): score that too.
+		if res.Outcome == WAFInlineClean && sample.SentBody != nil {
+			sent := sample
+			sent.Body, sent.BodyTruncated, sent.SentBody = sample.SentBody, sample.SentBodyTruncated, nil
+			if alt := h.wafInline.CheckInline(sent); alt.Outcome != WAFInlineClean {
+				res = alt
+			}
+		}
 	}
 	outcome := res.Outcome
 	if outcome == WAFInlineDetected {

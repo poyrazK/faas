@@ -9,7 +9,9 @@ import (
 	"errors"
 	"io"
 	"mime"
+	"runtime"
 	"strings"
+	"sync"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -37,44 +39,46 @@ import (
 //     values.
 //
 // truncated is true when raw was a prefix of the body or the output hit
-// limit. A body that does not decode (corrupt stream, unknown charset) is
-// returned as read: an app could not parse it either.
-func decodeWAFBody(raw []byte, rawTruncated bool, contentEncoding, contentType string, limit int) ([]byte, bool) {
-	body, truncated := raw, rawTruncated
+// limit. changed reports that decompression or the charset changed the
+// bytes: not every app decodes what the headers declare (Go and Python
+// JSON parsers ignore the charset; most frameworks do not inflate), so the
+// caller scores the bytes as sent as well. A complete body that does not
+// decode (corrupt stream, unknown charset) is returned as read.
+func decodeWAFBody(raw []byte, rawTruncated bool, contentEncoding, contentType string, limit int) (body []byte, truncated, changed bool) {
+	body, truncated = raw, rawTruncated
 	if codings, ok := api.EdgeWAFInlineBodyCodings(contentEncoding); ok && len(codings) > 0 {
-		if out, cut, err := decompressWAFBody(raw, codings, limit); err == nil {
-			body, truncated = out, truncated || cut
+		if out, cut, err := decompressWAFBody(raw, rawTruncated, codings, limit); err == nil {
+			body, truncated, changed = out, truncated || cut, true
 		}
 	}
-	body = decodeWAFCharset(body, contentType)
+	if decoded := decodeWAFCharset(body, contentType); !bytes.Equal(decoded, body) {
+		body, changed = decoded, true
+	}
 	body = bytes.TrimPrefix(body, utf8BOM)
 	if len(body) > limit {
 		body, truncated = body[:limit], true
 	}
-	return body, truncated
+	return body, truncated, changed
 }
 
 var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
 
 // decompressWAFBody undoes codings, applied in order, so the last is undone
 // first. Output is cut at limit, so a small compressed body cannot inflate
-// into a large check. A stream cut short (raw was a prefix of the body)
-// returns what it decoded with the error.
-func decompressWAFBody(raw []byte, codings []string, limit int) ([]byte, bool, error) {
+// into a large check. A stream that ends early keeps what it decoded only
+// when its input was a prefix (prefix, or an earlier layer cut at limit);
+// a complete stream that fails is an error, so the body is scored as sent
+// rather than as decoder output (raw deflate turns most text into some).
+func decompressWAFBody(raw []byte, prefix bool, codings []string, limit int) ([]byte, bool, error) {
 	body := raw
 	cut := false
 	for i := len(codings) - 1; i >= 0; i-- {
-		r, err := wafDecoder(codings[i], body)
-		if err != nil {
-			return nil, false, err
-		}
-		out, err := io.ReadAll(io.LimitReader(r, int64(limit)+1))
+		out, err := decodeWAFLayer(codings[i], body, limit)
 		if len(out) > limit {
 			out, cut = out[:limit], true
 		}
 		if err != nil {
-			// A prefix of a stream ends early; keep what it decoded.
-			if len(out) == 0 {
+			if !prefix && !cut || len(out) == 0 {
 				return nil, false, err
 			}
 			cut = true
@@ -84,20 +88,51 @@ func decompressWAFBody(raw []byte, codings []string, limit int) ([]byte, bool, e
 	return body, cut, nil
 }
 
-func wafDecoder(coding string, body []byte) (io.Reader, error) {
+// decodeWAFLayer undoes one coding, reading at most limit+1 bytes of output.
+func decodeWAFLayer(coding string, body []byte, limit int) ([]byte, error) {
+	if coding == "br" {
+		return decodeWAFBrotli(body, limit)
+	}
+	var r io.Reader
 	switch coding {
 	case "gzip", "x-gzip":
-		return gzip.NewReader(bytes.NewReader(body))
+		zr, err := gzip.NewReader(bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		r = zr
 	case "deflate":
 		// HTTP deflate is zlib-wrapped; some clients send raw deflate.
-		if r, err := zlib.NewReader(bytes.NewReader(body)); err == nil {
-			return r, nil
+		if zr, err := zlib.NewReader(bytes.NewReader(body)); err == nil {
+			r = zr
+		} else {
+			r = flate.NewReader(bytes.NewReader(body))
 		}
-		return flate.NewReader(bytes.NewReader(body)), nil
-	case "br":
-		return brotli.NewReader(bytes.NewReader(body)), nil
+	default:
+		return nil, errors.New("unsupported content coding " + coding)
 	}
-	return nil, errors.New("unsupported content coding " + coding)
+	return io.ReadAll(io.LimitReader(r, int64(limit)+1))
+}
+
+// A brotli stream picks its own ring buffer, up to 16 MiB from a few header
+// bytes, whatever output is read. Readers are pooled, since a reader keeps
+// its ring buffer across a clean Reset, and at most wafBrotliDecodes run at
+// once, which bounds what crafted headers can hold (code review of
+// ADR-20261202210153 amendment 9).
+var (
+	wafBrotliReaders = sync.Pool{New: func() any { return brotli.NewReader(nil) }}
+	wafBrotliDecodes = make(chan struct{}, max(runtime.GOMAXPROCS(0), 2))
+)
+
+func decodeWAFBrotli(body []byte, limit int) ([]byte, error) {
+	wafBrotliDecodes <- struct{}{}
+	defer func() { <-wafBrotliDecodes }()
+	br := wafBrotliReaders.Get().(*brotli.Reader)
+	defer wafBrotliReaders.Put(br)
+	if err := br.Reset(bytes.NewReader(body)); err != nil {
+		return nil, err
+	}
+	return io.ReadAll(io.LimitReader(br, int64(limit)+1))
 }
 
 // decodeWAFCharset converts a body in a non-ASCII-compatible charset to
