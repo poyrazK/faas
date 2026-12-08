@@ -56869,7 +56869,7 @@ func (q *Queries) ListManagedValkeyCacheGrantees(ctx context.Context, db DBTX, c
 }
 
 const listManagedValkeyCacheGrants = `-- name: ListManagedValkeyCacheGrants :many
-SELECT a.slug AS app_slug, g.env_key, g.source, g.scope
+SELECT g.app_id, a.slug AS app_slug, g.env_key, g.source, g.scope
 FROM managed_valkey_cache_grants g
 JOIN apps a ON a.id = g.app_id
 WHERE g.cache_app_id = $1::uuid
@@ -56878,6 +56878,7 @@ ORDER BY a.slug
 `
 
 type ListManagedValkeyCacheGrantsRow struct {
+	AppID   pgtype.UUID
 	AppSlug string
 	EnvKey  string
 	Source  string
@@ -56895,6 +56896,7 @@ func (q *Queries) ListManagedValkeyCacheGrants(ctx context.Context, db DBTX, cac
 	for rows.Next() {
 		var i ListManagedValkeyCacheGrantsRow
 		if err := rows.Scan(
+			&i.AppID,
 			&i.AppSlug,
 			&i.EnvKey,
 			&i.Source,

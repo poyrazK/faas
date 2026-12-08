@@ -75,6 +75,11 @@ func managedValkeyGrantsSuite(t *testing.T, store state.Store) {
 	if err != nil || len(perCache) != 2 || perCache[0].AppSlug != "valkeygrants-web" || perCache[1].Source != state.ManagedValkeyGrantSourceCLI {
 		t.Fatalf("per-cache listing = %+v, %v", perCache, err)
 	}
+	// `redis connect` loads the carrier app by AppID; Postgres left it empty,
+	// so every session on prod answered "not bound" (2026-12-08).
+	if perCache[0].AppID != apps["valkeygrants-web"] || perCache[1].AppID != apps["valkeygrants-worker"] {
+		t.Fatalf("per-cache listing app ids = %q, %q; want %q, %q", perCache[0].AppID, perCache[1].AppID, apps["valkeygrants-web"], apps["valkeygrants-worker"])
+	}
 	if got, err := grants.GetManagedValkeyCacheGrant(ctx, f.appID, apps["valkeygrants-web"]); err != nil || got.EnvKey != "CACHE_URL" {
 		t.Fatalf("get = %+v, %v", got, err)
 	}

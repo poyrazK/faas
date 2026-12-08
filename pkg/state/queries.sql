@@ -10809,7 +10809,7 @@ WHERE cache_app_id = sqlc.arg(cache_app_id)::uuid AND app_id = sqlc.arg(app_id):
 
 -- name: ListManagedValkeyCacheGrants :many
 -- One cache's bindings to live apps.
-SELECT a.slug AS app_slug, g.env_key, g.source, g.scope
+SELECT g.app_id, a.slug AS app_slug, g.env_key, g.source, g.scope
 FROM managed_valkey_cache_grants g
 JOIN apps a ON a.id = g.app_id
 WHERE g.cache_app_id = sqlc.arg(cache_app_id)::uuid

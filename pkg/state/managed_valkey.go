@@ -153,7 +153,8 @@ func (s *PgStore) ListManagedValkeyCacheGrants(ctx context.Context, cacheAppID s
 	}
 	out := make([]ManagedValkeyCacheGrant, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, ManagedValkeyCacheGrant{CacheAppID: cacheAppID, AppSlug: row.AppSlug, EnvKey: row.EnvKey, Source: row.Source, Scope: row.Scope})
+		out = append(out, ManagedValkeyCacheGrant{CacheAppID: cacheAppID, AppID: uuidString(row.AppID), AppSlug: row.AppSlug,
+			EnvKey: row.EnvKey, Source: row.Source, Scope: row.Scope})
 	}
 	return out, nil
 }

@@ -936,7 +936,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_REBALANCE_MAX_PER_TICK` | schedd | `default` |  |  | `` |  |
 | `FAAS_RECONCILE_INTERVAL` | meterd | `default` |  |  | `` |  |
 | `FAAS_RECOVERY_HMAC_KEY_FILE` | apid | `default` |  |  | `` |  |
-| `FAAS_REDIS_READ_ONLY_SESSIONS` | apid, shared | `default` |  | 0 | `` | exact opt-in for read-only `gregale redis connect` sessions (--read-only, and every apps:read key) (ADR-20261116192126 amendment 6); enable only after every gatewayd-internal runs a release whose service TCP proxy enforces them; off, --read-only is refused (redis_read_only_unavailable) and a session needs deploy:write |
+| `FAAS_REDIS_READ_ONLY_SESSIONS` | apid, shared | `default` |  | 1 | `` | read-only `gregale redis connect` sessions (--read-only, and every apps:read key) (ADR-20261116192126 amendment 6); on unless "0": the service TCP proxy enforces them from v0.1.18-rc.400, so set "0" only while a node runs an older gatewayd-internal; off, --read-only is refused (redis_read_only_unavailable) and a session needs deploy:write |
 | `FAAS_REFERRAL_CONVERSION_DAYS` | apid, shared | `dropin` |  | 90 | `` | Ansible control_plane_service sales drop-in: Signup-to-payment conversion window in days; captured for each new attribution |
 | `FAAS_REFERRAL_CURRENCY` | apid, shared | `dropin` |  | usd | `` | Ansible control_plane_service sales drop-in: Referral estimate currency, usd or eur; captured for each new attribution |
 | `FAAS_REFERRAL_HOLD_DAYS` | apid, shared | `dropin` |  | 30 | `` | Ansible control_plane_service sales drop-in: Days after the first payment before referral estimate eligibility |
