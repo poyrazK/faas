@@ -70,6 +70,14 @@ var composeServiceKeyReasons = map[string]string{
 	"platform":        "services run on linux/amd64",
 }
 
+// composeAppliedBuildKeys are the build keys the builder applies
+// (ADR-20261019142544, ADR-20261208130000 and the ADRs they link).
+var composeAppliedBuildKeys = map[string]bool{
+	"context": true, "dockerfile": true, "dockerfile_inline": true, "args": true, "target": true,
+	"secrets": true, "ssh": true, "cache_from": true, "network": true, "extra_hosts": true,
+	"shm_size": true, "ulimits": true, "labels": true,
+}
+
 // composeServiceKeyWarnings reports the keys of one service that the scan
 // does not apply. raw is the service's decoded mapping after include and
 // extends are resolved, so inherited keys are reported like the service's own.
@@ -90,10 +98,12 @@ func composeServiceKeyWarnings(raw map[string]any) []string {
 	if build, ok := raw["build"].(map[string]any); ok {
 		for _, key := range slices.Sorted(maps.Keys(build)) {
 			switch {
-			case key == "context" || key == "dockerfile" || key == "args" || key == "target" || key == "secrets" || key == "ssh" || key == "dockerfile_inline" || strings.HasPrefix(key, "x-"):
+			case composeAppliedBuildKeys[key] || strings.HasPrefix(key, "x-"):
 				continue
+			case key == "cache_to":
+				warnings = append(warnings, "build.cache_to ignored: Gregale keeps its own build cache for each app")
 			default:
-				warnings = append(warnings, fmt.Sprintf("build.%s ignored: the builder uses only build.context, build.dockerfile, build.dockerfile_inline, build.args, build.target, build.secrets and build.ssh", key))
+				warnings = append(warnings, fmt.Sprintf("build.%s ignored: the builder uses only build.%s", key, strings.Join(slices.Sorted(maps.Keys(composeAppliedBuildKeys)), ", build.")))
 			}
 		}
 	}
