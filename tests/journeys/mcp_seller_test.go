@@ -43,7 +43,10 @@ func TestMCPSeller(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	j := &mcpSellerJourney{tg: tg, key: key, idp: tg.app(t, "mcp-idp"), app: tg.app(t, "mcp-sell")}
+	// The source lives in the journey's own temp dir: a step's TempDir is
+	// removed when that step ends, and later steps publish from it.
+	j := &mcpSellerJourney{tg: tg, key: key, idp: tg.app(t, "mcp-idp"), app: tg.app(t, "mcp-sell"),
+		source: filepath.Join(t.TempDir(), "mcp")}
 	s := newStory(t)
 	s.step("monetization_released", j.monetizationReleased)
 	s.step("issuer_deployed", j.issuerDeployed)
@@ -173,7 +176,6 @@ createServer((req, res) => {
 // serverDeployed: the Node starter, private to the issuer's tokens, deploys
 // and verifies with a token.
 func (j *mcpSellerJourney) serverDeployed(t *testing.T) {
-	j.source = filepath.Join(t.TempDir(), "mcp")
 	j.cliOK(t, 2*time.Minute, "mcp", "server", "init", "--path", j.source, "--runtime", "node",
 		"--auth", "external-oauth", "--issuer", j.issuer, "--jwks-url", j.issuer+"/jwks.json",
 		"--resource", j.resource, "--scopes", "mcp:tools")
@@ -211,12 +213,16 @@ func (j *mcpSellerJourney) signupOpened(t *testing.T) {
 	}
 }
 
-// listingPublished: the seller publishes a listing of the live tools.
+// listingPublished: the seller publishes a listing of the live tools. The
+// server checks tokens itself, so the tool contract gate needs a probe token
+// stored as an app secret (ADR-20261127191645).
 func (j *mcpSellerJourney) listingPublished(t *testing.T) {
+	j.tg.ok(t, time.Minute, "env", "set", "--app", j.app, "MCP_PROBE_TOKEN="+j.token(t, "seller-probe"))
 	res := j.tg.execInEnv(t, j.tg.token, j.tg.home, "", append(mcpSellerEnv, "MCP_TOKEN="+j.token(t, "seller-listing")),
 		2*time.Minute, "mcp", "server", "listing", "publish", "--app", j.app, "--path", j.source,
 		"--title", "E2E tools", "--summary", "Greets you from a journey.",
-		"--registry-name", "io.github.gregale-e2e/"+j.app, "--show-usage", "--token-env", "MCP_TOKEN")
+		"--registry-name", "io.github.gregale-e2e/"+j.app, "--show-usage", "--token-env", "MCP_TOKEN",
+		"--probe-secret", "MCP_PROBE_TOKEN")
 	if res.exit != 0 {
 		t.Fatalf("listing publish: exit %d: %s", res.exit, res.problem())
 	}
