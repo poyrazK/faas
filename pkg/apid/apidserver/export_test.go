@@ -2290,6 +2290,12 @@ func (r *server) CleanupDevPostgresForTest(ctx context.Context, app state.App) e
 	return r.cleanupDevPostgres(ctx, app)
 }
 
+// OrderDevPostgresBindingsForDelete is the order cleanupDevPostgres deletes a
+// developer database's bindings in.
+func OrderDevPostgresBindingsForDelete(bindings []managedpostgres.Binding) []managedpostgres.Binding {
+	return orderDevPostgresBindingsForDelete(bindings)
+}
+
 // RequestBillingMailOutboxesForTest selects the three webhook billing-mail
 // outboxes without configuring one, so a delivery that reaches an outbox
 // fails closed with 503 (Hunt 17 H17-3).
@@ -2584,6 +2590,9 @@ func (r *server) ResetSecurityMailLimiter() {
 	r.securityMail = newSecurityMailLimiter()
 	r.ageSharedMailSlots(-1)
 }
+
+// SetVerificationLinkOrigin sets the mail outbox's verification origin.
+func (r *server) SetVerificationLinkOrigin(origin string) { r.verificationLinkOrigin = origin }
 
 // SetVerificationClock moves the clock the email-verification grace reads.
 func (r *server) SetVerificationClock(now func() time.Time) { r.verificationClock = now }
@@ -2907,6 +2916,8 @@ var GenericInboundWebhookTimestampProblem = genericInboundWebhookTimestampProble
 var ValidateInboundWebhookDeliveryPath = validateInboundWebhookDeliveryPath
 
 var OverriddenEnvKeyProblem = overriddenEnvKeyProblem
+
+var RequestEventsForTest = requestEvents
 
 // Redis exec task redaction for read-only keys (prod hunt 2026-12-05).
 var RedactRedisTaskForReader = redactRedisTaskForReader

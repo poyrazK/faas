@@ -868,6 +868,15 @@ type AnalyticsCohortMember struct {
 	CustomerID pgtype.UUID
 }
 
+type AnalyticsEnvironmentSetting struct {
+	EnvironmentID   pgtype.UUID
+	AccountID       pgtype.UUID
+	RequestEvents   bool
+	RequestCursorAt pgtype.Timestamptz
+	RequestCursorID pgtype.UUID
+	UpdatedAt       pgtype.Timestamptz
+}
+
 type AnalyticsEvent struct {
 	ID            int64
 	AccountID     pgtype.UUID
@@ -879,6 +888,42 @@ type AnalyticsEvent struct {
 	Value         int64
 	Properties    []byte
 	Flags         []byte
+	Source        string
+}
+
+type AnalyticsExportDestination struct {
+	ID                 pgtype.UUID
+	AccountID          pgtype.UUID
+	ProjectID          pgtype.UUID
+	EnvironmentID      pgtype.UUID
+	Kind               string
+	Name               string
+	Config             []byte
+	SecretSealed       []byte
+	Enabled            bool
+	ExportedThroughDay pgtype.Date
+	CursorEventID      int64
+	LeaseUntil         pgtype.Timestamptz
+	NextAttemptAt      pgtype.Timestamptz
+	LastSuccessAt      pgtype.Timestamptz
+	LastError          string
+	CreatedAt          pgtype.Timestamptz
+}
+
+type AnalyticsIngestKey struct {
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	ProjectID      pgtype.UUID
+	EnvironmentID  pgtype.UUID
+	Kind           string
+	Name           string
+	KeyHash        []byte
+	KeyPrefix      string
+	AllowedOrigins []string
+	CreatedBy      string
+	CreatedAt      pgtype.Timestamptz
+	LastUsedAt     pgtype.Timestamptz
+	RevokedAt      pgtype.Timestamptz
 }
 
 type AnalyticsPropertyKey struct {
@@ -12144,6 +12189,23 @@ type ObjectDeletion struct {
 	ProtectionRequired      bool
 	ProtectionVerified      bool
 	DeletionVerified        bool
+}
+
+type ObjectDeriveRule struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	AppID         pgtype.UUID
+	BucketID      pgtype.UUID
+	Name          string
+	Pattern       string
+	Route         string
+	Source        string
+	AllowedValues []byte
+	MaxBytes      int64
+	ManagedBy     string
+	Enabled       bool
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
 }
 
 type ObjectInventorySchedule struct {

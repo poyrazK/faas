@@ -2080,6 +2080,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 
 		filepath.Join(root, "pkg", "api", "service_bindings.go"),
 		filepath.Join(root, "pkg", "api", "object_storage.go"),
+		filepath.Join(root, "pkg", "api", "object_derive.go"),
 		filepath.Join(root, "pkg", "api", "object_versions.go"),
 		filepath.Join(root, "pkg", "api", "durable_entities.go"),
 		filepath.Join(root, "pkg", "api", "durable_entity_inspection.go"),
@@ -2510,6 +2511,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "feature_flag_kill.go"),      // ADR-20261117215858: flag kill switch
 		filepath.Join(root, "pkg", "api", "managed_postgres_query.go"), // ADR-20261117215858: read-only queries
 		filepath.Join(root, "pkg", "api", "env_exec.go"),               // ADR-20261128195037: env exec
+		filepath.Join(root, "pkg", "api", "analytics_sources.go"),      // ADR-20261205221000: analytics event sources and export
 	}
 	dtos, err := scanDTOs(files)
 	if err != nil {
