@@ -24,10 +24,11 @@ import (
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/s3gateway"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 type ownedCopyDispatchFixture struct {
-	*state.MemStore
+	MemStore       *state.MemStore
 	beforeDispatch func(context.Context) error
 }
 
@@ -152,12 +153,12 @@ func testOwnedCopyObjectGatewayRecovery(t *testing.T, cross bool) {
 		sourceBucket := receiptRecoveryBucket(t, store, backend, bucket.AccountID, app.ID, "source", sourcePhysical)
 		sourceSelector = sourceBucket.ID
 	}
-	dispatch := &ownedCopyDispatchFixture{MemStore: store, beforeDispatch: func(ctx context.Context) error {
+	dispatch := statetest.NewMem(&ownedCopyDispatchFixture{MemStore: store, beforeDispatch: func(ctx context.Context) error {
 		if revokeAtDispatch.Swap(false) {
 			return store.DeleteObjectS3CopySource(ctx, bucket.AccountID, bucket.ID, subject, sourceSelector)
 		}
 		return nil
-	}}
+	}})
 	var clock atomic.Int64
 	clock.Store(time.Now().UnixNano())
 	store.SetClockForTest(func() time.Time { return time.Unix(0, clock.Load()).UTC() })

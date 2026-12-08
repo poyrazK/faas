@@ -2,6 +2,7 @@ package object
 
 import (
 	"bytes"
+	"context"
 	"encoding/base32"
 	"encoding/json"
 	"errors"
@@ -32,11 +33,12 @@ import (
 
 type ownedPartRecoveryStore interface {
 	s3gateway.Store
-	state.Store
 	state.ObjectBucketStore
 	state.ObjectBucketWriteFenceStore
 	state.ObjectStorageAccountingStore
 	state.ObjectStorageProviderUsageStore
+	CreateAccount(context.Context, string, api.Plan) (state.Account, error)
+	CreateApp(context.Context, state.App) (state.App, error)
 }
 
 func TestOwnedMultipartPartRecovery(t *testing.T) {
@@ -59,8 +61,9 @@ func TestOwnedMultipartPartRecoveryPG(t *testing.T) {
 	}
 }
 
-func testOwnedMultipartPartRecovery(t *testing.T, store ownedPartRecoveryStore, scenario string) {
+func testOwnedMultipartPartRecovery(t *testing.T, base state.Store, scenario string) {
 	t.Helper()
+	store := base.(ownedPartRecoveryStore)
 	ctx := t.Context()
 	const key, sourceKey = "object/key", "object/source"
 	physical := "physical-" + uuid.NewString()
@@ -327,7 +330,7 @@ func testOwnedMultipartPartRecovery(t *testing.T, store ownedPartRecoveryStore, 
 		t.Fatal("expected parent, part and unrelated receipts", fence, err)
 	}
 	// This worker has no access to the original request or its in-memory result.
-	host := &storageControlHost{store: store, registry: registry, enabled: true}
+	host := &storageControlHost{store: base, registry: registry, enabled: true}
 	for checked := int32(0); checked <= invalidProofs; checked++ {
 		worker := Service{Host: host}
 		if _, err := worker.reconcileMultipartPartWrites(ctx, "", nil); err != nil {

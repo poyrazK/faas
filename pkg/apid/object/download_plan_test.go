@@ -19,6 +19,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/objectchecksum"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 func TestObjectDownloadPlanUsesOneProviderMetadataRequest(t *testing.T) {
@@ -118,7 +119,8 @@ func TestObjectDownloadPlanUsesOneProviderMetadataRequest(t *testing.T) {
 	t.Cleanup(upstream.Close)
 
 	ctx := t.Context()
-	st := &downloadClaimFixtureStore{MemStore: state.NewMemStore(), finished: make(chan struct{}, partCount+4)}
+	fixture := &downloadClaimFixtureStore{MemStore: state.NewMemStore(), finished: make(chan struct{}, partCount+4)}
+	st := statetest.NewMem(fixture)
 	config := receiptRecoveryBackend(upstream.URL, false)
 	config.VerifiedDownloadSHA256, config.VerifiedMultipartDownloadSHA256 = true, true
 	config.ResumableVerifiedDownloads = true
@@ -209,20 +211,20 @@ func TestObjectDownloadPlanUsesOneProviderMetadataRequest(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("winning download did not complete")
 	}
-	waitForDownloadEvent(t, st.finished)
+	waitForDownloadEvent(t, fixture.finished)
 	if status, _, _ := redeem(first, nil); status != http.StatusForbidden || data.Load() != 1 {
 		t.Fatal("finished URL could be reused", status, data.Load())
 	}
 	if status, _, body := redeem(issued[1].Signed, nil); status != http.StatusPartialContent || body != "02" {
 		t.Fatal("second batch grant did not redeem", status, body)
 	}
-	waitForDownloadEvent(t, st.finished)
+	waitForDownloadEvent(t, fixture.finished)
 	for i := 2; i < partCount; i++ {
 		signed := issue(partRequest(int32(i+1)), http.StatusOK, result.PartProofs[i])
 		if status, _, body := redeem(signed, nil); status != http.StatusPartialContent || body != fmt.Sprintf("%02d", i+1) {
 			t.Fatal("part response differs from the plan", status, body)
 		}
-		waitForDownloadEvent(t, st.finished)
+		waitForDownloadEvent(t, fixture.finished)
 	}
 	if metadata.Load() != 1 || heads.Load() != 0 || data.Load() != partCount {
 		t.Fatal("provider request count differs from the plan", metadata.Load(), heads.Load(), data.Load())
@@ -243,7 +245,7 @@ func TestObjectDownloadPlanUsesOneProviderMetadataRequest(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("canceled read did not unwind")
 	}
-	waitForDownloadEvent(t, st.finished)
+	waitForDownloadEvent(t, fixture.finished)
 	holdDisconnected.Store(false)
 
 	last := issue(partRequest(partCount), http.StatusOK, result.PartProofs[partCount-1])
@@ -252,7 +254,7 @@ func TestObjectDownloadPlanUsesOneProviderMetadataRequest(t *testing.T) {
 		t.Fatal("stale plan returned bytes after an overwrite", status, body)
 	}
 	plan(api.ObjectDownloadPlanRequest{Key: key, IfMatch: etag}, http.StatusPreconditionFailed)
-	waitForDownloadEvent(t, st.finished)
+	waitForDownloadEvent(t, fixture.finished)
 	overwritten.Store(false)
 
 	resume := partRequest(2)
@@ -284,7 +286,7 @@ func TestObjectDownloadPlanUsesOneProviderMetadataRequest(t *testing.T) {
 		header.Get("Content-Range") != "bytes 3-3/80" || body != "2" {
 		t.Fatal("valid suffix did not redeem", status, header, body)
 	}
-	waitForDownloadEvent(t, st.finished)
+	waitForDownloadEvent(t, fixture.finished)
 	if status, _, _ := redeem(signed, nil); status != http.StatusForbidden || data.Load() != before+1 {
 		t.Fatal("a suffix capability was reusable", status)
 	}
@@ -296,7 +298,7 @@ func TestObjectDownloadPlanUsesOneProviderMetadataRequest(t *testing.T) {
 }
 
 type downloadClaimFixtureStore struct {
-	*state.MemStore
+	MemStore *state.MemStore
 	finished chan struct{}
 }
 

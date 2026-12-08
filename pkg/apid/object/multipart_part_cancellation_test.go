@@ -18,11 +18,12 @@ import (
 	"github.com/onebox-faas/faas/pkg/objectrecovery"
 	"github.com/onebox-faas/faas/pkg/s3gateway"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 type partCancellationClockFixture struct {
-	*state.MemStore
-	advance time.Duration
+	MemStore *state.MemStore
+	advance  time.Duration
 }
 
 func (s *partCancellationClockFixture) ListObjectMultipartPartRecovery(ctx context.Context, after string, limit int32) ([]state.ObjectMultipartPartRecoveryCandidate, error) {
@@ -41,10 +42,10 @@ func TestOwnedMultipartPartCancellationWorker(t *testing.T) {
 		copy bool
 	}{{"upload", false}, {"copy", true}} {
 		t.Run(tc.name, func(t *testing.T) {
-			store := &partCancellationClockFixture{MemStore: state.NewMemStore()}
-			testOwnedMultipartPartCancellationWorker(t, store, tc.copy, func(string) {
-				store.advance = 45 * time.Minute
-				store.SetClockForTest(func() time.Time { return time.Now().Add(store.advance) })
+			fixture := &partCancellationClockFixture{MemStore: state.NewMemStore()}
+			testOwnedMultipartPartCancellationWorker(t, statetest.NewMem(fixture), tc.copy, func(string) {
+				fixture.advance = 45 * time.Minute
+				fixture.MemStore.SetClockForTest(func() time.Time { return time.Now().Add(fixture.advance) })
 			})
 		})
 	}
@@ -79,8 +80,9 @@ func TestOwnedMultipartPartCancellationWorkerPG(t *testing.T) {
 	})
 }
 
-func testOwnedMultipartPartCancellationWorker(t *testing.T, store ownedPartRecoveryStore, copyPart bool, expire func(string)) {
+func testOwnedMultipartPartCancellationWorker(t *testing.T, base state.Store, copyPart bool, expire func(string)) {
 	t.Helper()
+	store := base.(ownedPartRecoveryStore)
 	ctx := t.Context()
 	const physical, key = "physical", "cancel/key"
 	node, err := objectnode.Open(filepath.Join(t.TempDir(), "node"))
@@ -174,7 +176,7 @@ func testOwnedMultipartPartCancellationWorker(t *testing.T, store ownedPartRecov
 	if err := parts.FinishCancelledObjectMultipartPart(ctx, receipt); !errors.Is(err, state.ErrConflict) {
 		t.Fatal("live writer settled before the transfer deadline", err)
 	}
-	host := &storageControlHost{store: store, registry: registry, enabled: true}
+	host := &storageControlHost{store: base, registry: registry, enabled: true}
 	worker := Service{Host: host}
 	if _, err := worker.reconcileMultipartPartWrites(ctx, "", nil); err != nil || cancellations.Load() != 0 {
 		t.Fatal("worker tried to cancel a live incomplete transfer", cancellations.Load(), err)
@@ -214,7 +216,7 @@ func testOwnedMultipartPartCancellationWorker(t *testing.T, store ownedPartRecov
 	if err := store.ReleaseObjectBucketWriteFence(ctx, bucket, fence.Token); err != nil {
 		t.Fatal(err)
 	}
-	if memory, ok := store.(*partCancellationClockFixture); ok {
+	if memory, ok := base.(*statetest.Mem); ok {
 		// Account and inventory fixtures stay on wall time.
 		memory.SetClockForTest(time.Now)
 	}
