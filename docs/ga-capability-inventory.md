@@ -79,7 +79,7 @@ Columns:
   plan limits before anyone depends on them.
 - **internal** is operator tooling, frozen experiments, and features that
   duplicate or decorate others: the route-analysis family (8 rows, except
-  route monitoring), stored workflows, scenario tests, platform tenants, API
+  route monitoring), stored workflows, platform tenants, API
   consumers and monetization, and the internal CI, hosting and mail systems.
 
 **Calls worth a second look**
@@ -176,7 +176,7 @@ internal hosting service and Gregale Agents are already unreachable.
 | 56 | Crash snapshots | `crash-snapshots` | `crash-snapshots` preview | `env: FAAS_CRASH_SNAPSHOTS` | preview |
 | 57 | Dev Bridge: run one service on a laptop | `/v1/dev`, `gregale dev` | `dev-bridge` internal | `faas_dev_bridge_enabled: false` | internal |
 | 58 | Developer environments: expiring `gregale dev` environments, developer session leases, file watch and sync, live source patch without rebuild | `/v1/dev/sessions`, dashboard `developer_environments` | `developer-environments` preview (journey `TestDevLoop`: edit live in 6.8 s on prod 2026-11-19, fails over 60 s) | plan: `DeveloperApps` | preview |
-| 59 | Scenario tests and release rehearsal: run scenarios against expiring developer environments, record and replay, network fault injection | `/v1/dev/test-runs`, `gregale test`, `gregale chaos` | **MISSING** | — | internal |
+| 59 | Scenario tests and release rehearsal: run scenarios against expiring developer environments, record and replay, network fault injection (beta on every plan, ADR-20261208170000; the contained rehearsal features stay operator-gated and off) | `/v1/dev/test-runs`, `gregale test`, `gregale chaos` | `scenario-tests` beta | `pf: scenario_tests` (default on for every account once flipped) | beta |
 | 60 | Env vars: diff, history and rollback, push / pull, environment clone, secret scanning | `env`, `env-diff`, `gregale env` | **MISSING** | — | GA |
 | 61 | Secrets: sealed values, references, revocations, hot reload without restart, delivery status | `secrets`, `secret-references`, `secret-revocations`, guest `FAAS_SECRETS_RELOAD_*` | **MISSING** | — | GA |
 | 62 | Workload identity: short-lived OIDC tokens for apps | guest-init + vmmd, `/v1/auth/oidc/exchange` | **MISSING** | — | beta |
