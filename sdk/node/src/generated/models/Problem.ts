@@ -228,5 +228,18 @@ export type Problem = {
    *
    */
   retryable?: boolean;
+  /**
+   * The hosted page where the consumer saves the missing upstream
+   * credential. Set on 428 `consumer_credential_required` when the
+   * gateway could link one.
+   *
+   */
+  setup_url?: string;
+  /**
+   * The credential field the request is missing. Set on 428
+   * `consumer_credential_required`.
+   *
+   */
+  credential?: string;
 };
 

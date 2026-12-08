@@ -26508,7 +26508,7 @@ paths:
         Each consumer sets their own value. The gateway sends it on that
         consumer's requests only (header delivery) or the app reads it with
         the request's ticket (fetch delivery). A required field the consumer
-        has not set is refused before the app wakes (ADR-20261206150000).
+        has not set is refused before the app wakes.
       requestBody:
         required: true
         content:
@@ -152208,7 +152208,7 @@ components:
           description: |
             The hosted page where the consumer saves the missing upstream
             credential. Set on 428 `consumer_credential_required` when the
-            gateway could link one (ADR-20261206150000).
+            gateway could link one.
         credential:
           type: string
           description: |
@@ -154776,7 +154776,7 @@ components:
 
     ConsumerCredentialField:
       type: object
-      description: An upstream credential an app's consumers supply (ADR-20261206150000).
+      description: An upstream credential an app's consumers supply.
       required: [name, label, required, delivery]
       properties:
         name:
