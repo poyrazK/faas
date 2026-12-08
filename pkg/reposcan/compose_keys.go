@@ -19,6 +19,7 @@ var composeAppliedServiceKeys = map[string]bool{
 	"env_file": true, "environment": true, "expose": true, "healthcheck": true, "image": true,
 	"mem_limit": true, "ports": true, "profiles": true, "scale": true, "secrets": true, "configs": true,
 	"stop_grace_period": true, "stop_signal": true, "user": true, "working_dir": true,
+	"hostname": true, "extra_hosts": true,
 }
 
 var composeHarmlessServiceKeys = map[string]bool{
@@ -63,8 +64,6 @@ var composeServiceKeyReasons = map[string]string{
 	"dns":             composeGuestNetReason,
 	"dns_search":      composeGuestNetReason,
 	"dns_opt":         composeGuestNetReason,
-	"extra_hosts":     composeGuestNetReason,
-	"hostname":        composeGuestNetReason,
 	"domainname":      composeGuestNetReason,
 	"mac_address":     composeGuestNetReason,
 	"pull_policy":     "images are pulled when a deployment starts; see `gregale deploy --image`",

@@ -1047,7 +1047,7 @@ func (q *Queries) EndAgentDeliveryAttempt(ctx context.Context, db DBTX, arg EndA
 
 const endOpenSandboxActions = `-- name: EndOpenSandboxActions :one
 WITH ended AS (
-  UPDATE sandbox_actions a SET state='done', finished_at=now(),
+  UPDATE sandbox_actions a SET state='done', finished_at=now(), args=a.args #- '{exec,env}',
     delivered_at=CASE WHEN a.endpoint_id IS NULL THEN now() ELSE a.delivered_at END
    FROM sandbox_sessions sb
    WHERE a.session_id=$1::text::uuid AND a.state = ANY($2::text[]) AND sb.id=a.session_id
@@ -1516,6 +1516,7 @@ func (q *Queries) FinishEndedSandboxBrowserRecordings(ctx context.Context, db DB
 
 const finishSandboxAction = `-- name: FinishSandboxAction :one
 UPDATE sandbox_actions a SET state='done', exit_code=$1::integer, output=$2::bytea, finished_at=now(),
+  args=a.args #- '{exec,env}',
   screenshot_key=$3::text, screenshot_bytes=$4::bigint,
   pdf_key=$5::text, pdf_bytes=$6::bigint,
   -- An HTTP API action (ADR-20261128180713 §3) answers no thread: its
@@ -1545,6 +1546,8 @@ type FinishSandboxActionRow struct {
 
 // agentd records a running action's end under its session's lease. A nil
 // exit code is an action that never ran to its end.
+// An exec action's env values leave the row as it ends (ADR-20261207200000
+// §2): they are kept only while the action waits or runs.
 func (q *Queries) FinishSandboxAction(ctx context.Context, db DBTX, arg FinishSandboxActionParams) (FinishSandboxActionRow, error) {
 	row := db.QueryRow(ctx, finishSandboxAction,
 		arg.ExitCode,
@@ -2381,6 +2384,9 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
   coalesce(sb.pinned_template_start_cmd, st.start_cmd, '')::text AS start_cmd,
   coalesce(sb.pinned_template_ready_cmd, st.ready_cmd, '')::text AS ready_cmd,
   coalesce(sb.pinned_template_ready_timeout_s, st.ready_timeout_s, 0)::integer AS ready_timeout_s, sb.browser, sb.record,
+  -- ADR-20261207200000 §2: the kind of the session's first action, which
+  -- says the tool that opened it; empty when none did.
+  coalesce((SELECT fa.kind FROM sandbox_actions fa WHERE fa.session_id = sb.id AND fa.seq = 1), '')::text AS first_action_kind,
   coalesce(sb.desktop_resolution, '')::text AS desktop_resolution,
   coalesce(sb.task_kind, '')::text AS task_kind, coalesce(sb.task_url, '')::text AS task_url,
   coalesce(sb.task_max_chars, 0)::integer AS task_max_chars,
@@ -2437,6 +2443,7 @@ type GetSandboxSessionClaimRow struct {
 	ReadyTimeoutS            int32
 	Browser                  bool
 	Record                   bool
+	FirstActionKind          string
 	DesktopResolution        string
 	TaskKind                 string
 	TaskUrl                  string
@@ -2503,6 +2510,7 @@ func (q *Queries) GetSandboxSessionClaim(ctx context.Context, db DBTX, sessionID
 		&i.ReadyTimeoutS,
 		&i.Browser,
 		&i.Record,
+		&i.FirstActionKind,
 		&i.DesktopResolution,
 		&i.TaskKind,
 		&i.TaskUrl,
@@ -7429,7 +7437,10 @@ SELECT sb.state, coalesce(a.endpoint_id::text, '')::text AS endpoint_id, coalesc
   coalesce((SELECT k.args->>'scale_from' FROM sandbox_actions k WHERE k.session_id = sb.id AND k.screenshot_key IS NOT NULL
     AND k.screenshot_bytes > 0 ORDER BY k.seq DESC LIMIT 1), '')::text AS kept_shot_scale_from,
   coalesce((SELECT s.seq FROM sandbox_actions s WHERE s.session_id = sb.id AND s.args @> '{"screenshot": true}'
-    ORDER BY s.seq DESC LIMIT 1), 0)::integer AS last_shot_seq
+    ORDER BY s.seq DESC LIMIT 1), 0)::integer AS last_shot_seq,
+  -- ADR-20261207200000 §2: whether the session runs a browser, and the kind
+  -- of its first action, which says the tool that opened it.
+  sb.browser, a.kind AS first_kind
  FROM sandbox_sessions sb JOIN sandbox_actions a ON a.session_id = sb.id AND a.seq = 1
  WHERE sb.id = $2::text::uuid AND sb.account_id = $3::text::uuid
 `
@@ -7455,6 +7466,8 @@ type SandboxActionThreadRow struct {
 	KeptShotSeq       int32
 	KeptShotScaleFrom string
 	LastShotSeq       int32
+	Browser           bool
+	FirstKind         string
 }
 
 // ADR-20261117065818 §3: the thread a gregale_browser session answers (its
@@ -7479,6 +7492,8 @@ func (q *Queries) SandboxActionThread(ctx context.Context, db DBTX, arg SandboxA
 		&i.KeptShotSeq,
 		&i.KeptShotScaleFrom,
 		&i.LastShotSeq,
+		&i.Browser,
+		&i.FirstKind,
 	)
 	return i, err
 }

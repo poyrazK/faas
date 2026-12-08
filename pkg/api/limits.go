@@ -12886,6 +12886,12 @@ var (
 	SandboxDesktopAppArgsMax         = 16
 	SandboxDesktopArgMaxBytes        = 1024
 	SandboxDesktopTargetMaxBytes     = 2048
+	// One act call (amendment 23) runs at most SandboxDesktopActionStepsMax
+	// steps, each an action as one call would take, and its steps type at
+	// most SandboxDesktopMCPTypeMaxChars together. The steps run within the
+	// act tool's time less a reserve for the answer; a call that runs out
+	// answers the step it was in (pkg/mcpmanagement desktopStepsContext).
+	SandboxDesktopActionStepsMax = 10
 	// A desktop's accessibility tree (amendment 9) lists at most
 	// SandboxDesktopTreeMaxElements elements; gregale-desktop tree cuts the
 	// rest and says so. A tree's refs number its elements from 1, so an
@@ -21633,6 +21639,13 @@ const (
 	ConfigFilesTotalMaxBytes = 256 << 10
 )
 
+// GuestHostnameMaxLen caps a Compose hostname at the kernel's HOST_NAME_MAX;
+// ExtraHostsMax caps a service's extra_hosts entries (ADR-20261208090000).
+const (
+	GuestHostnameMaxLen = 64
+	ExtraHostsMax       = 64
+)
+
 // Public build configuration is intentionally limited to reviewed URL values.
 const (
 	PublicBuildURLsMaxPerApp       = 10
@@ -22526,4 +22539,34 @@ const (
 	SandboxViewportMaxHeightPx = 2160
 	SandboxViewportMaxScale    = 4.0
 	SandboxUserAgentMaxLen     = 512
+)
+
+// Exec session limits (ADR-20261207200000 §3). One exec action runs at most
+// SandboxExecActionTimeoutSec (its own timeout_s may be lower); a session
+// closes after SandboxExecIdleCloseSec without an action, and at the plan's
+// SandboxMaxLifetimeSec at the latest (the idle close is within the
+// ephemeral SandboxIdleExpirySec), and runs at most SandboxExecActionsMax
+// actions. A file_write carries at most SandboxExecWriteMaxBytes: its row
+// keeps the content in base64 under SandboxActionArgsMaxBytes. An action keeps at
+// most SandboxTaskOutputMaxBytes of output: each exec stream keeps its first
+// SandboxExecStreamHeadBytes and its last bytes up to half of that.
+var (
+	SandboxExecActionTimeoutSec = [4]int{0, 120, 600, 1800}
+	SandboxExecIdleCloseSec     = [4]int{0, 600, 600, 600}
+	SandboxExecActionsMax       = [4]int{0, 500, 2000, 2000}
+)
+
+const (
+	SandboxExecWriteMaxBytes   = 4 << 10
+	SandboxExecArgvMax         = 256
+	SandboxExecEnvMax          = 32
+	SandboxExecPathMaxBytes    = 1024
+	SandboxExecListDepthMax    = 5
+	SandboxExecListEntriesMax  = 500
+	SandboxExecStreamHeadBytes = 16 << 10
+	// SandboxExecFileReadMaxBytes is the most of a file a file_read returns.
+	SandboxExecFileReadMaxBytes = 64 << 10
+	// SandboxActionArgsMaxBytes bounds a sandbox_actions row's args as
+	// Postgres prints them (sandbox_actions.args CHECK).
+	SandboxActionArgsMaxBytes = 8192
 )

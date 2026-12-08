@@ -40,7 +40,7 @@ func TestSandboxActions(t *testing.T) {
 	}
 
 	claim, found, err := s.ClaimSandbox(ctx, "agentd", "tok", ttl, maxLive(5))
-	if err != nil || !found || claim.ID != sb.ID {
+	if err != nil || !found || claim.ID != sb.ID || claim.Exec {
 		t.Fatalf("claim = %+v, %v, %v", claim, found, err)
 	}
 	next, err := s.NextSandboxActions(ctx, []string{sb.ID})

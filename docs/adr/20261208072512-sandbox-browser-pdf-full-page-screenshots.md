@@ -125,7 +125,7 @@ the action: the file is in `/workspace` and the result has no `pdf_url`.
 - A PDF can take seconds to print; it runs within the action's timeout.
 - The artifact store holds PDFs for a day after their session, at most
   25 MiB each and one per `pdf` action, within the session's action cap.
-- One migration pair: the kind CHECK v7 with `pdf`, the `pdf_key` and
+- One migration pair: the kind CHECK v8 with `pdf`, the `pdf_key` and
   `pdf_bytes` columns with their CHECKs, and the sweep's index.
 
 ## Alternatives

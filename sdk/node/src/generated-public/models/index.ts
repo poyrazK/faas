@@ -640,6 +640,7 @@ export type { GraceWindowResponse } from './GraceWindowResponse.js';
 export type { GregaleRelease } from './GregaleRelease.js';
 export type { GregaleRevision } from './GregaleRevision.js';
 export type { GuardedDebugRegressionActionRequest } from './GuardedDebugRegressionActionRequest.js';
+export type { HostEntry } from './HostEntry.js';
 export type { HostingRouteCheckResult } from './HostingRouteCheckResult.js';
 export type { HostingRouteCheckSet } from './HostingRouteCheckSet.js';
 export type { Id32 } from './Id32.js';
@@ -1646,6 +1647,7 @@ export type { SecretGroupValueUndoResponse } from './SecretGroupValueUndoRespons
 export type { SecretGroupValueVersion } from './SecretGroupValueVersion.js';
 export type { SecretGroupValueVersionsResponse } from './SecretGroupValueVersionsResponse.js';
 export type { SecretGroupsResponse } from './SecretGroupsResponse.js';
+export type { SecretHistoryPurgeResponse } from './SecretHistoryPurgeResponse.js';
 export type { SecretKey } from './SecretKey.js';
 export type { SecretReferenceEnvironment } from './SecretReferenceEnvironment.js';
 export type { SecretRevocationTarget } from './SecretRevocationTarget.js';

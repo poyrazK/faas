@@ -8,6 +8,8 @@ package main
 import (
 	"io/fs"
 	"strings"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 const (
@@ -50,6 +52,33 @@ func hostsWithGuestEntries(hosts, hostname string) (string, bool) {
 	}
 	if !haveHostname && hostname != "" {
 		add.WriteString(guestAddress + "\t" + hostname + "\n")
+	}
+	if add.Len() == 0 {
+		return hosts, false
+	}
+	if hosts != "" && !strings.HasSuffix(hosts, "\n") {
+		hosts += "\n"
+	}
+	return hosts + add.String(), true
+}
+
+// hostsWithExtraEntries returns hosts with a line for each Compose
+// extra_hosts entry (ADR-20261208090000) after the image's own, as Docker
+// writes them. A line already present is not repeated. The bool reports
+// whether anything was added.
+func hostsWithExtraEntries(hosts string, entries []api.HostEntry) (string, bool) {
+	present := map[string]bool{}
+	for _, line := range strings.Split(hosts, "\n") {
+		present[strings.Join(strings.Fields(line), " ")] = true
+	}
+	var add strings.Builder
+	for _, entry := range entries {
+		line := entry.IP + "\t" + entry.Host
+		if present[entry.IP+" "+entry.Host] {
+			continue
+		}
+		present[entry.IP+" "+entry.Host] = true
+		add.WriteString(line + "\n")
 	}
 	if add.Len() == 0 {
 		return hosts, false

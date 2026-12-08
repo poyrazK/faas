@@ -267,6 +267,8 @@ type SandboxAction struct {
 	// StorageState is a storage state action's workspace file
 	// (ADR-20261206194509 §2).
 	StorageState *api.SandboxBrowserStorageState
+	// Exec is an exec session action's fields (ADR-20261207200000 §2).
+	Exec *api.SandboxExecAction
 	// FullPage makes the screenshot the whole page, and PDF is a pdf
 	// action's api.SandboxBrowserPDF as JSON (ADR-20261208072512); vmmd
 	// validates both.
@@ -1105,7 +1107,8 @@ func sandboxControlFrame(req SandboxControl) *vmmdpb.RunSandboxRequest {
 				Screenshot: a.Screenshot, Values: a.Values, WaitFor: a.WaitFor, WaitMs: a.WaitMS, Paths: a.Paths, Tab: int32(a.Tab),
 				Desktop: desktopActionToVMMD(a.Desktop), McpTool: a.MCPTool, McpArguments: a.MCPArguments,
 				Capture: sandboxCaptureToVMMProto(a.Capture), Dialog: sandboxDialogToVMMProto(a.Dialog),
-				StorageState: sandboxStorageStateToVMMProto(a.StorageState), FullPage: a.FullPage, Pdf: a.PDF}}}
+				StorageState: sandboxStorageStateToVMMProto(a.StorageState), Exec: sandboxExecToVMMProto(a.Exec),
+				FullPage: a.FullPage, Pdf: a.PDF}}}
 		}
 	}
 	return nil
@@ -1223,6 +1226,16 @@ func sandboxDialogToVMMProto(d *api.SandboxBrowserDialogAnswer) *vmmdpb.RunSandb
 		return nil
 	}
 	return &vmmdpb.RunSandboxDialogAnswer{Accept: d.Accept, Text: d.Text}
+}
+
+// sandboxExecToVMMProto is an exec session action's fields on vmmd's
+// stream (ADR-20261207200000 §2), nil when the action is not one.
+func sandboxExecToVMMProto(e *api.SandboxExecAction) *vmmdpb.RunSandboxExecAction {
+	if e == nil {
+		return nil
+	}
+	return &vmmdpb.RunSandboxExecAction{Argv: e.Argv, Shell: e.Shell, Workdir: e.Workdir, Env: e.Env,
+		TimeoutS: int32(e.TimeoutS), Path: e.Path, Content: e.Content, Mode: e.Mode, Depth: int32(e.Depth)} //nolint:gosec // G115: validated by apid and vmmd.
 }
 
 // sandboxDialogsForVMM is a browser session's dialog policy for vmmd
