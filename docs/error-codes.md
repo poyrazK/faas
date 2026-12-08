@@ -3796,6 +3796,12 @@ HTTP 409 Conflict · Regression changed
 
 HTTP 409 Conflict · Promotion regression webhook unavailable
 
+### `rehearsal_not_enabled`
+
+HTTP 501 Not Implemented · Rehearsal capability not enabled
+
+See [Application scenario tests](scenario-tests.md).
+
 ### `release_approval_canary_required`
 
 HTTP 409 Conflict · Release approvals need a canary; Release approvals need an approved promotion
@@ -3957,6 +3963,8 @@ See [Safe releases](releases.md).
 ### `release_phase_unavailable`
 
 HTTP 422 Unprocessable Entity · Release commands unavailable
+
+See [Application scenario tests](scenario-tests.md).
 
 ### `release_scheduled`
 

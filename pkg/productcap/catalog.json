@@ -5918,8 +5918,9 @@
       "name": "Scenario tests",
       "category": "delivery",
       "description": "Run test scenarios against expiring environments, with record, replay and fault injection.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
+        "free",
         "hobby",
         "pro",
         "scale"
