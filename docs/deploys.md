@@ -143,7 +143,8 @@ file and push again.
 
 ### Dockerfile builds
 
-A `Dockerfile` at the source root is built with BuildKit. To use another
+To deploy any Dockerfile app, keep the `Dockerfile` at the source root:
+Gregale builds it with BuildKit. To use another
 Dockerfile or pass build options, declare them in `gregale.yaml`:
 
 ```yaml
