@@ -114,7 +114,7 @@ func (m *management) listPostgresRecovery(ctx context.Context, args postgresReco
 			brief, err := m.client.GetManagedPostgresRecoveryStatus(ctx, organization, id, maxAge)
 			if err != nil || brief.Database.Name != row.Name || brief.Database.Status == "" {
 				row.Status, row.Code = "unknown", "postgres_recovery_evidence_unavailable"
-				return nil
+				return err
 			}
 			item := brief.Database
 			row.Status, row.Code, row.NeedsAttention = item.Status, item.Code, item.NeedsAttention

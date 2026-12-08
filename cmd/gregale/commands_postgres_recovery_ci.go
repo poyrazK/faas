@@ -353,7 +353,7 @@ func sendPostgresRecoveryCIRequest(endpoint *url.URL, token, method, bindingID s
 	if err != nil {
 		return postgresRecoveryCIBindingProblem(http.StatusBadGateway, "recovery_ci_binding_request_failed", "Could not complete the request to the management MCP bridge.", "Check the management MCP endpoint and your network connection.")
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(res.Body, postgresRecoveryCIBodyLimit+1))
 	if res.StatusCode != expected {
 		var problem struct {

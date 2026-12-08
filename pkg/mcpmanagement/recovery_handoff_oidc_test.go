@@ -270,14 +270,22 @@ func testRecoveryHandoffOIDC(t *testing.T, f *remoteFixture, r *remoteServer, gr
 	req.Header.Set("Authorization", "Bearer "+assertion)
 	req.Header.Set("Content-Type", "application/json")
 	type exchangeResult struct {
-		res *http.Response
-		err error
+		status  int
+		problem map[string]json.RawMessage
+		err     error
 	}
 	finished := make(chan exchangeResult, 1)
 	block.Store(true)
 	go func() {
 		response, err := f.client.Do(req)
-		finished <- exchangeResult{response, err}
+		if err != nil {
+			finished <- exchangeResult{err: err}
+			return
+		}
+		defer response.Body.Close()
+		result := exchangeResult{status: response.StatusCode}
+		result.err = json.NewDecoder(response.Body).Decode(&result.problem)
+		finished <- result
 	}()
 	select {
 	case <-started:
@@ -295,10 +303,8 @@ func testRecoveryHandoffOIDC(t *testing.T, f *remoteFixture, r *remoteServer, gr
 		if result.err != nil {
 			t.Fatal(result.err)
 		}
-		var problem map[string]json.RawMessage
-		decodeResponse(t, result.res, &problem)
-		if result.res.StatusCode != http.StatusConflict || string(problem["error"]) != `"recovery_oidc_binding_revoked"` || problem["access_token"] != nil {
-			t.Fatalf("concurrent exchange did not observe revocation: %d %v", result.res.StatusCode, problem)
+		if result.status != http.StatusConflict || string(result.problem["error"]) != `"recovery_oidc_binding_revoked"` || result.problem["access_token"] != nil {
+			t.Fatalf("concurrent exchange did not observe revocation: %d %v", result.status, result.problem)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("exchange did not finish after revocation")

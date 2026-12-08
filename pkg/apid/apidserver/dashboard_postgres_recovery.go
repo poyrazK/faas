@@ -24,7 +24,7 @@ func (s *server) managedPostgresRecoveryInbox(r *http.Request, log *slog.Logger,
 	if managedpostgres.Organization(ctx) == "" {
 		return &dashboard.ManagedPostgresRecoveryInbox{Unavailable: true}
 	}
-	report, err := s.managedPostgres.ReadRecoveryReport(s.postgresRecoveryReadContext(r, acct), acct.ID, api.ManagedPostgresRecoveryDefaultMaxAge)
+	report, err := s.managedPostgres.ReadRecoveryReport(s.postgresRecoveryReadContext(r.Context(), r, acct), acct.ID, api.ManagedPostgresRecoveryDefaultMaxAge)
 	if err != nil {
 		log.Warn("dashboard: read PostgreSQL recovery status", "account_id", acct.ID, "err", err)
 		return &dashboard.ManagedPostgresRecoveryInbox{Unavailable: true}

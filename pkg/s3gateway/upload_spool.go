@@ -1,6 +1,7 @@
 package s3gateway
 
 import (
+	"context"
 	"crypto/md5" // #nosec G501 -- S3 Content-MD5 compatibility.
 	"crypto/sha256"
 	"crypto/subtle"
@@ -44,7 +45,7 @@ func closeUnreadUploadConnection(w http.ResponseWriter, r *http.Request) {
 type stagedUpload struct {
 	file    *os.File
 	cleanup func()
-	abort   func(errorCode string)
+	abort   func(ctx context.Context, errorCode string)
 }
 
 func (h *Handler) stageUpload(w http.ResponseWriter, r *http.Request, req requestContext) *stagedUpload {
@@ -66,7 +67,7 @@ func (h *Handler) stageUpload(w http.ResponseWriter, r *http.Request, req reques
 		}
 		release()
 	}
-	var abort func(string)
+	var abort func(context.Context, string)
 	if req.credential.PostgresBackupURL() {
 		var ok bool
 		abort, ok = h.startPostgresBackupURLUpload(w, r, req)
@@ -78,13 +79,13 @@ func (h *Handler) stageUpload(w http.ResponseWriter, r *http.Request, req reques
 	if !h.spoolUploadBody(w, r, req, file) {
 		cleanup()
 		if abort != nil {
-			abort("staging_failed")
+			abort(r.Context(), "staging_failed")
 		}
 		return nil
 	}
 	return &stagedUpload{file: file, cleanup: cleanup, abort: abort}
 }
-func (h *Handler) startPostgresBackupURLUpload(w http.ResponseWriter, r *http.Request, req requestContext) (func(string), bool) {
+func (h *Handler) startPostgresBackupURLUpload(w http.ResponseWriter, r *http.Request, req requestContext) (func(context.Context, string), bool) {
 	st, ok := h.store.(interface {
 		state.ObjectURLCapabilityStore
 		state.ObjectTrackedGatewayUploadStore
@@ -101,10 +102,10 @@ func (h *Handler) startPostgresBackupURLUpload(w http.ResponseWriter, r *http.Re
 		h.writeAdmissionError(w, r, req, err)
 		return nil, false
 	}
-	return func(errorCode string) {
+	return func(ctx context.Context, errorCode string) {
 		c.Status = "failed"
 		c.ErrorCode = errorCode
-		_, _ = h.finishGatewayPut(r.Context(), st, c, true)
+		_, _ = h.finishGatewayPut(ctx, st, c, true)
 	}, true
 }
 

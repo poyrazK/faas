@@ -170,7 +170,7 @@ func (c *Client) projectBackupScheduleRecoveryStatus(ctx context.Context, projec
 		return result, err
 	}
 	org := c.ProjectOrganization()
-	if !result.ProjectBackupScheduleRecoveryScope.validFor(project, planID, database, org) ||
+	if !result.validFor(project, planID, database, org) ||
 		!result.Recovery.valid() || operation != "" && result.Recovery.OperationID != operation ||
 		request != nil && request.RecoveryWebhook != nil &&
 			(result.Recovery.WebhookDelivery == nil || result.Recovery.WebhookDelivery.WebhookID != request.RecoveryWebhook.WebhookID) ||

@@ -36,7 +36,7 @@ func (s *server) getProjectBackupScheduleRecoveryStatus(w http.ResponseWriter, r
 		r = r.Clone(ctx)
 		r.URL.RawQuery = query.Encode()
 	}
-	r, status, ok := s.readProjectBackupScheduleRecovery(w, r.WithContext(ctx), acct)
+	r, status, ok := s.readProjectBackupScheduleRecovery(ctx, w, r, acct)
 	if !ok {
 		return
 	}
@@ -79,8 +79,8 @@ func (s *server) recheckBackupSchedulePromotion(ctx context.Context, acct state.
 	return recheck
 }
 
-func (s *server) readProjectBackupScheduleRecovery(w http.ResponseWriter, r *http.Request, acct state.Account) (*http.Request, api.ProjectBackupScheduleRecoveryStatus, bool) {
-	ctx, run, ok := s.readScopedProjectBackupScheduleFirstRun(w, r, acct)
+func (s *server) readProjectBackupScheduleRecovery(ctx context.Context, w http.ResponseWriter, r *http.Request, acct state.Account) (*http.Request, api.ProjectBackupScheduleRecoveryStatus, bool) {
+	ctx, run, ok := s.readScopedProjectBackupScheduleFirstRun(ctx, w, r, acct)
 	if !ok {
 		return r, api.ProjectBackupScheduleRecoveryStatus{}, false
 	}
@@ -88,12 +88,12 @@ func (s *server) readProjectBackupScheduleRecovery(w http.ResponseWriter, r *htt
 	status := api.ProjectBackupScheduleRecoveryStatus{ProjectBackupScheduleRecoveryScope: run.RecoveryScope(grant.Org.Slug)}
 	status.PromotionChecks = status.RecoveryPromotionChecks(grant.Org.Slug)
 	r = r.WithContext(ctx)
-	status.Recovery, ok = s.readBackupScheduleRecoveryReceipt(w, r, acct, status.ProjectBackupScheduleRecoveryScope)
+	status.Recovery, ok = s.readBackupScheduleRecoveryReceipt(ctx, w, acct, status.ProjectBackupScheduleRecoveryScope)
 	return r, status, ok
 }
 
-func (s *server) readBackupScheduleRecoveryReceipt(w http.ResponseWriter, r *http.Request, acct state.Account, scope api.ProjectBackupScheduleRecoveryScope) (api.BackupScheduleRecoveryReceipt, bool) {
-	receipt, problem := s.lookupBackupScheduleRecoveryReceipt(r.Context(), acct.ID, scope.ProjectID, scope.PlanID)
+func (s *server) readBackupScheduleRecoveryReceipt(ctx context.Context, w http.ResponseWriter, acct state.Account, scope api.ProjectBackupScheduleRecoveryScope) (api.BackupScheduleRecoveryReceipt, bool) {
+	receipt, problem := s.lookupBackupScheduleRecoveryReceipt(ctx, acct.ID, scope.ProjectID, scope.PlanID)
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return receipt, false
@@ -133,7 +133,7 @@ func (s *server) startProjectBackupScheduleRecovery(w http.ResponseWriter, r *ht
 		}
 		request.RecoveryWebhook = &ref
 	}
-	r, status, ok := s.readProjectBackupScheduleRecovery(w, r, acct)
+	r, status, ok := s.readProjectBackupScheduleRecovery(r.Context(), w, r, acct)
 	if !ok {
 		return
 	}
@@ -197,7 +197,7 @@ func (s *server) startProjectBackupScheduleRecovery(w http.ResponseWriter, r *ht
 		}
 		return
 	}
-	if status.Recovery, ok = s.readBackupScheduleRecoveryReceipt(w, r, acct, status.ProjectBackupScheduleRecoveryScope); ok {
+	if status.Recovery, ok = s.readBackupScheduleRecoveryReceipt(r.Context(), w, acct, status.ProjectBackupScheduleRecoveryScope); ok {
 		writeJSON(w, http.StatusAccepted, status)
 	}
 }

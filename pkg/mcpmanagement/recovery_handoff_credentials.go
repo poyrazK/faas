@@ -292,7 +292,7 @@ func newRecoveryHandoffReadServer(version string) *mcp.Server {
 			var cancel context.CancelFunc
 			ctx, cancel = context.WithCancel(ctx)
 			defer cancel()
-			stop := context.AfterFunc(read.revocation, cancel)
+			stop := context.AfterFunc(read.revocation, cancel) //nolint:contextcheck // Binding revocation can cancel a tool call after the SDK detaches it.
 			defer stop()
 			if read.revocation.Err() != nil {
 				cancel()

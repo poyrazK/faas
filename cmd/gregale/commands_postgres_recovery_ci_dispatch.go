@@ -209,7 +209,7 @@ func (r postgresRecoveryCIDispatchResult) submit(ctx context.Context, tokenEnv, 
 	if err != nil {
 		return r
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	r.GitHubStatus = response.StatusCode
 	switch response.StatusCode {
 	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound,

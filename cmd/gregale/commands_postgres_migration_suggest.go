@@ -179,7 +179,7 @@ func postgresMigrationSuggestionDiff(ctx context.Context, file, before, after st
 	if err != nil {
 		return "", err
 	}
-	defer os.RemoveAll(tmp)
+	defer func() { _ = os.RemoveAll(tmp) }()
 	for _, revision := range []struct{ dir, sql string }{{"a", before}, {"b", after}} {
 		target := filepath.Join(tmp, revision.dir, filepath.FromSlash(file))
 		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {

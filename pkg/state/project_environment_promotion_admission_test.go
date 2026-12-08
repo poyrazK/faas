@@ -51,13 +51,13 @@ func dispatchAdmission(t *testing.T, store Store, p ProjectEnvironmentPromotion,
 func dispatchAdmissionContext(t *testing.T, ctx context.Context, store Store, p ProjectEnvironmentPromotion, generation int64) *api.ProjectPromotionHealth {
 	t.Helper()
 	token := uuid.NewString()
-	ok, err := store.(ProjectPromotionHealthStore).ClaimProjectEnvironmentPromotionHealth(t.Context(), p.AccountID, p.ID, token)
+	ok, err := store.(ProjectPromotionHealthStore).ClaimProjectEnvironmentPromotionHealth(ctx, p.AccountID, p.ID, token)
 	requirePromotionSnapshot(t, err)
 	if !ok {
 		t.Fatal("queue claim denied")
 	}
 	defer func() {
-		requirePromotionSnapshot(t, store.(ProjectPromotionHealthStore).ReleaseProjectEnvironmentPromotionHealth(t.Context(), p.ID, token))
+		requirePromotionSnapshot(t, store.(ProjectPromotionHealthStore).ReleaseProjectEnvironmentPromotionHealth(ctx, p.ID, token))
 	}()
 	next, err := store.(ProjectPromotionAdmissionStore).DispatchProjectEnvironmentPromotion(ctx, p.AccountID, p.ID, token, generation)
 	requirePromotionSnapshot(t, err)

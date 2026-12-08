@@ -173,7 +173,7 @@ func TestProjectEnvironmentBackupCoverageHTTP(t *testing.T) {
 			t.Fatal(err)
 		}
 		alerts := store.(state.ProjectEnvironmentBackupAlertStore)
-		evalCtx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		evalCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
 		evaluated := ""
 		err := alerts.EvaluateProjectEnvironmentBackupAlert(evalCtx, checkAt, func(ctx context.Context, db sqlc.DBTX,
@@ -192,7 +192,7 @@ func TestProjectEnvironmentBackupCoverageHTTP(t *testing.T) {
 			t.Fatalf("timeout did not preserve prior evidence and schedule retry: %+v", timedOut)
 		}
 		evaluated = ""
-		err = alerts.EvaluateProjectEnvironmentBackupAlert(t.Context(), checkAt, func(_ context.Context, _ sqlc.DBTX,
+		err = alerts.EvaluateProjectEnvironmentBackupAlert(ctx, checkAt, func(_ context.Context, _ sqlc.DBTX,
 			target state.ProjectEnvironmentBackupAlertTarget, _ []state.App, _ bool) (state.ProjectEnvironmentBackupEvaluation, error) {
 			evaluated = target.Environment.ID
 			return state.ProjectEnvironmentBackupEvaluation{Status: api.BackupCoverageNotApplicable}, nil

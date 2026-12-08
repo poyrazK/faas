@@ -172,7 +172,7 @@ func TestProjectEnvironmentBackupCheckHTTP(t *testing.T) {
 	bucketProvider := &environmentBatchBucketProvider{}
 	(*e.S()).WithObjectStorage(apidserver.ObjectRegistry(t, bucketProvider, bucketProvider, "external"))
 	bucket := apidserver.BucketResponse(t, e.Do(t, http.MethodPost, "/v1/apps/shop-customers/buckets", map[string]any{"name": "backups"}, nil), http.StatusCreated)
-	deliverArchive, verifyArchive := backupCheckEvidenceFixtureForBucket(t, *e.Pool(), archiveDB, func() time.Time { return clock }, app.ID, bucket.ID)
+	deliverArchive, verifyArchive := backupCheckEvidenceFixtureForBucket(ctx, t, *e.Pool(), archiveDB, func() time.Time { return clock }, app.ID, bucket.ID)
 	capture := clock.Add(-23*time.Hour - 15*time.Minute)
 	delivery := capture.Add(time.Minute)
 	archiveID := uuid.NewString()
@@ -797,7 +797,7 @@ func TestProjectEnvironmentBackupCheckHTTP(t *testing.T) {
 			if run.Done() {
 				t.Fatalf("refresh ended before %s: %+v", want, run)
 			}
-			advanceEnvironmentBackupRefresh(t, *e.Pool(), db.ID)
+			advanceEnvironmentBackupRefresh(ctx, t, *e.Pool(), db.ID)
 			time.Sleep(200 * time.Millisecond)
 		}
 		t.Fatalf("refresh did not reach %s", want)

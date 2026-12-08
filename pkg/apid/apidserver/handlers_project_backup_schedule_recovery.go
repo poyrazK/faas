@@ -23,7 +23,7 @@ func (s *server) previewProjectBackupScheduleRecovery(w http.ResponseWriter, r *
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	r, status, ok := s.readProjectBackupScheduleRecovery(w, r.WithContext(ctx), acct)
+	r, status, ok := s.readProjectBackupScheduleRecovery(ctx, w, r, acct)
 	if !ok {
 		return
 	}

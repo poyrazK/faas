@@ -17,7 +17,7 @@ func (s *server) getProjectBackupScheduleFirstRun(w http.ResponseWriter, r *http
 	w.Header().Set("Cache-Control", "no-store")
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	ctx, run, ok := s.readScopedProjectBackupScheduleFirstRun(w, r.WithContext(ctx), acct)
+	ctx, run, ok := s.readScopedProjectBackupScheduleFirstRun(ctx, w, r, acct)
 	if !ok {
 		return
 	}
@@ -38,7 +38,8 @@ func (s *server) getProjectBackupScheduleFirstRun(w http.ResponseWriter, r *http
 	writeJSON(w, http.StatusOK, run)
 }
 
-func (s *server) readScopedProjectBackupScheduleFirstRun(w http.ResponseWriter, r *http.Request, acct state.Account) (context.Context, api.ProjectBackupScheduleFirstRun, bool) {
+func (s *server) readScopedProjectBackupScheduleFirstRun(ctx context.Context, w http.ResponseWriter, r *http.Request, acct state.Account) (context.Context, api.ProjectBackupScheduleFirstRun, bool) {
+	r = r.WithContext(ctx)
 	if !s.requireProjectBackupScheduleRead(w, r) {
 		return nil, api.ProjectBackupScheduleFirstRun{}, false
 	}
@@ -59,7 +60,7 @@ func (s *server) readScopedProjectBackupScheduleFirstRun(w http.ResponseWriter, 
 		api.WriteProblem(w, api.ErrCapacity("The reviewed backup status catalog is unavailable."))
 		return nil, api.ProjectBackupScheduleFirstRun{}, false
 	}
-	ctx, err := postgresaccess.PersonalContext(r.Context(), s.store, acct.ID)
+	ctx, err = postgresaccess.PersonalContext(ctx, s.store, acct.ID)
 	if err != nil || managedpostgres.Organization(ctx) == "" {
 		api.WriteProblem(w, api.ErrCapacity("The project PostgreSQL ownership could not be established."))
 		return nil, api.ProjectBackupScheduleFirstRun{}, false

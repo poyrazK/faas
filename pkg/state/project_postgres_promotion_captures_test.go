@@ -244,7 +244,7 @@ func TestPgStorePostgresPromotionCapture(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			assertPromotionQueryNotice(t, store, promotionID, org, scenario.noticeStatus, scenario.noticeCode)
+			assertPromotionQueryNotice(ctx, t, store, promotionID, org, scenario.noticeStatus, scenario.noticeCode)
 			items, err := store.PostgresPromotionCaptureHistory(ctx, env.ID, org, []string{promotionID}, time.Now().UTC())
 			expected := map[string]string{"insufficient_evidence": "insufficient_evidence", "more_traffic": "no_slower_queries", "slower": "slower_queries"}
 			if item := items[promotionID]; err != nil || item.ComparisonOutcome != expected[scenario.verdict] {
@@ -653,7 +653,7 @@ func TestPgStorePostgresPromotionCapture(t *testing.T) {
 	if err := store.RelayPostgresPromotionQueryAlert(ctx, time.Now()); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("duplicate relay: %v", err)
 	}
-	notice := assertPromotionQueryNotice(t, store, alertPromotion, org, "queued", "query_regression_detected")
+	notice := assertPromotionQueryNotice(ctx, t, store, alertPromotion, org, "queued", "query_regression_detected")
 	var payload []byte
 	var event string
 	if err := pool.QueryRow(ctx, "SELECT payload, event FROM app_webhook_deliveries WHERE id = $1", notice.DeliveryID).Scan(&payload, &event); err != nil {
@@ -690,7 +690,7 @@ func TestPgStorePostgresPromotionCapture(t *testing.T) {
 	exec("UPDATE app_webhooks SET target_url = $2 WHERE id = $1", webhookID, receiverURL)
 	for _, status := range [][2]string{{"pending", "retrying"}, {"succeeded", "delivered"}, {"dead", "failed"}} {
 		exec("UPDATE app_webhook_deliveries SET status = $2, attempt = 1 WHERE id = $1", notice.DeliveryID, status[0])
-		assertPromotionQueryNotice(t, store, alertPromotion, org, status[1], "query_regression_detected")
+		assertPromotionQueryNotice(ctx, t, store, alertPromotion, org, status[1], "query_regression_detected")
 		items, err := store.PostgresPromotionCaptureHistory(ctx, env.ID, org, []string{alertPromotion}, time.Now().UTC())
 		item := items[alertPromotion]
 		if err != nil || item.Status != "captured" || item.DecidedAt == nil || item.RegressionNotification == nil ||
@@ -743,7 +743,7 @@ func TestPgStorePostgresPromotionCapture(t *testing.T) {
 			if err := store.RelayPostgresPromotionQueryAlert(ctx, queuedAt); err != nil {
 				t.Fatal(err)
 			}
-			notice := assertPromotionQueryNotice(t, store, promotionID, org, "queued", "query_regression_detected")
+			notice := assertPromotionQueryNotice(ctx, t, store, promotionID, org, "queued", "query_regression_detected")
 			t.Cleanup(func() { exec("DELETE FROM app_webhook_deliveries WHERE id = $1", notice.DeliveryID) })
 			deliveries, err := store.ClaimDueAppWebhookDeliveries(ctx, 1, queuedAt)
 			if err != nil || len(deliveries) != 1 || deliveries[0].ID != notice.DeliveryID {
@@ -903,9 +903,9 @@ func TestPgStorePostgresPromotionCapture(t *testing.T) {
 	}
 }
 
-func assertPromotionQueryNotice(t *testing.T, store *state.PgStore, promotion, org, status, code string) api.PostgresPromotionQueryNotification {
+func assertPromotionQueryNotice(ctx context.Context, t *testing.T, store *state.PgStore, promotion, org, status, code string) api.PostgresPromotionQueryNotification {
 	t.Helper()
-	capture, err := store.PostgresPromotionCapture(t.Context(), promotion, org)
+	capture, err := store.PostgresPromotionCapture(ctx, promotion, org)
 	if err != nil {
 		t.Fatal(err)
 	}

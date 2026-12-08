@@ -47,9 +47,8 @@ func testScopedRecoveryHandoffCredential(t *testing.T, backend *httptest.Server,
 	r.mu.Unlock()
 	f := &remoteFixture{t: t, server: bridge, client: bridge.Client(), resource: bridge.URL + "/mcp"}
 	t.Run("github oidc", func(t *testing.T) {
-		oidcFixture := *f
-		oidcFixture.t = t
-		testRecoveryHandoffOIDC(t, &oidcFixture, r, grant, parent, record)
+		oidcFixture := &remoteFixture{t: t, server: f.server, client: f.client, resource: f.resource}
+		testRecoveryHandoffOIDC(t, oidcFixture, r, grant, parent, record)
 	})
 	issue := func(bearer string, input recoveryHandoffReleaseRecord, want int) map[string]json.RawMessage {
 		t.Helper()

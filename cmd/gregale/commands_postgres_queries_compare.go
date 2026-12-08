@@ -54,7 +54,7 @@ func readSavedPostgresQueries(path string) (api.ManagedPostgresQueryInsights, er
 		return report, err
 	}
 	if len(body) > maxBytes {
-		return report, errors.New("Query Insights JSON exceeds 64 KiB")
+		return report, errors.New("saved query insights JSON exceeds 64 KiB")
 	}
 	if err := json.Unmarshal(body, &report); err != nil {
 		return report, errors.New("expected one JSON report from gregale postgres queries --json")

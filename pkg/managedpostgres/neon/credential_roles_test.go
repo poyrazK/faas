@@ -18,10 +18,10 @@ import (
 
 func TestCredentialSQLErrorPreservesAuthenticationFailure(t *testing.T) {
 	err := credentialSQLError(&pgconn.PgError{Code: pgerrcode.InvalidPassword, Message: "private detail"})
-	if err != pgerrors.ErrAuthenticationFailed || !errors.Is(err, managedpostgres.ErrUnavailable) {
+	if !errors.Is(err, pgerrors.ErrAuthenticationFailed) || !errors.Is(err, managedpostgres.ErrUnavailable) {
 		t.Fatalf("rejected login lost its safe classification: %v", err)
 	}
-	if again := credentialSQLError(err); again != err {
+	if again := credentialSQLError(err); !errors.Is(again, err) || !errors.Is(err, again) {
 		t.Fatalf("reclassifying a rejected login changed the error: %v", again)
 	}
 }

@@ -88,7 +88,7 @@ func TestProjectBackupScheduleChangeHTTP(t *testing.T) {
 	}
 	setPolicy(86400)
 	bucket := apidserver.BucketResponse(t, e.Do(t, http.MethodPost, "/v1/apps/"+app.Slug+"/buckets", map[string]any{"name": "backups"}, nil), http.StatusCreated)
-	deliver, verify := backupCheckEvidenceFixtureForBucket(t, pool, database, func() time.Time { return now }, app.ID, bucket.ID)
+	deliver, verify := backupCheckEvidenceFixtureForBucket(ctx, t, pool, database, func() time.Time { return now }, app.ID, bucket.ID)
 	archive := uuid.NewString()
 	deliver(archive, now.Add(-time.Hour))
 	verify(archive, "passed", now.Add(-2*time.Hour), now.Add(-time.Hour), now.Add(-59*time.Minute))
@@ -666,7 +666,7 @@ func TestProjectBackupScheduleChangeHTTP(t *testing.T) {
 	if _, err := pool.Exec(ctx, updateTrackedState, pendingPlan.ID, "scheduled"); err != nil {
 		t.Fatal(err)
 	}
-	deliverSignedPostgresFirstRunWebhook(t, store, identity, secret, hook, queuedOverdue.DeliveryID, func(event string, raw json.RawMessage) {
+	deliverSignedPostgresFirstRunWebhook(ctx, t, store, identity, secret, hook, queuedOverdue.DeliveryID, func(event string, raw json.RawMessage) {
 		var data api.PostgresBackupFirstRunOverdueWebhookPayload
 		expectedEventID := uuid.NewSHA1(uuid.MustParse(pendingPlan.ID), []byte(api.PostgresBackupFirstRunOverdueWebhookEvent)).String()
 		if err := json.Unmarshal(raw, &data); err != nil || event != api.PostgresBackupFirstRunOverdueWebhookEvent ||
@@ -983,7 +983,7 @@ func TestProjectBackupScheduleChangeHTTP(t *testing.T) {
 					if allowed, err := guard.ProjectBackupScheduleFirstRunWebhookDeliveryAllowed(ctx, record, changedHook); err != nil || allowed {
 						t.Fatalf("dispatch accepted a replacement URL: %t (%v)", allowed, err)
 					}
-					deliverSignedPostgresFirstRunWebhook(t, store, identity, secret, hook, delivery.DeliveryID, func(event string, raw json.RawMessage) {
+					deliverSignedPostgresFirstRunWebhook(ctx, t, store, identity, secret, hook, delivery.DeliveryID, func(event string, raw json.RawMessage) {
 						var sent api.PostgresBackupScheduleRecoveryWebhookPayload
 						if err := json.Unmarshal(raw, &sent); err != nil || event != api.PostgresBackupScheduleRecoveryWebhookEvent ||
 							!reflect.DeepEqual(sent, notice) {
@@ -1046,7 +1046,7 @@ func TestProjectBackupScheduleChangeHTTP(t *testing.T) {
 						if err != nil || !created {
 							t.Fatalf("bind second database: %t (%v)", created, err)
 						}
-						deliverStale, verifyStale := backupCheckEvidenceFixtureForBucket(t, pool, staleDB, func() time.Time { return now }, app.ID, bucket.ID)
+						deliverStale, verifyStale := backupCheckEvidenceFixtureForBucket(ctx, t, pool, staleDB, func() time.Time { return now }, app.ID, bucket.ID)
 						staleArchive := uuid.NewString()
 						deliverStale(staleArchive, now.Add(-48*time.Hour))
 						verifyStale(staleArchive, "passed", now.Add(-49*time.Hour), now.Add(-48*time.Hour), now.Add(-47*time.Hour))
@@ -1436,7 +1436,7 @@ func (f postgresFirstRunTestTransport) RoundTrip(r *http.Request) (*http.Respons
 func deliverPostgresFirstRunWebhook(t *testing.T, store state.Store, identity *age.X25519Identity, secret []byte,
 	hook state.AppWebhook, deliveryID, checkPath string, run api.ProjectBackupScheduleFirstRun) {
 	t.Helper()
-	deliverSignedPostgresFirstRunWebhook(t, store, identity, secret, hook, deliveryID, func(event string, raw json.RawMessage) {
+	deliverSignedPostgresFirstRunWebhook(t.Context(), t, store, identity, secret, hook, deliveryID, func(event string, raw json.RawMessage) {
 		var data api.PostgresBackupFirstRunWebhookPayload
 		if err := json.Unmarshal(raw, &data); err != nil || event != api.PostgresBackupFirstRunWebhookEvent || data.PlanID != run.PlanID ||
 			data.EventID != run.PlanID || data.DatabaseID != run.DatabaseID || data.ProjectID != run.ProjectID ||
@@ -1446,10 +1446,10 @@ func deliverPostgresFirstRunWebhook(t *testing.T, store state.Store, identity *a
 	})
 }
 
-func deliverSignedPostgresFirstRunWebhook(t *testing.T, store state.Store, identity *age.X25519Identity, secret []byte,
+func deliverSignedPostgresFirstRunWebhook(ctx context.Context, t *testing.T, store state.Store, identity *age.X25519Identity, secret []byte,
 	hook state.AppWebhook, deliveryID string, check func(string, json.RawMessage)) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	signer := webhookout.NewSigner(secret)
 	requests := make(chan string, 2)

@@ -248,7 +248,7 @@ func TestProjectEnvironmentBackupBatchHTTP(t *testing.T) {
 			if batch.Done() {
 				t.Fatalf("batch ended before the expected state: %+v", batch)
 			}
-			advanceEnvironmentBackupRefresh(t, pool, database)
+			advanceEnvironmentBackupRefresh(ctx, t, pool, database)
 			time.Sleep(200 * time.Millisecond)
 		}
 		t.Fatalf("batch refresh did not reach the expected state: %+v", batch)
@@ -315,7 +315,7 @@ func TestProjectEnvironmentBackupBatchHTTP(t *testing.T) {
 	captured := at.Add(-22 * time.Hour)
 	deadline := captured.Add(24 * time.Hour)
 	for i, db := range databases {
-		deliver, verify := backupCheckEvidenceFixtureForBucket(t, pool, db, time.Now, bucketApp.ID, bucket.ID)
+		deliver, verify := backupCheckEvidenceFixtureForBucket(ctx, t, pool, db, time.Now, bucketApp.ID, bucket.ID)
 		archiveID, delivered := uuid.NewString(), captured.Add(time.Minute)
 		deliver(archiveID, delivered)
 		runID := verify(archiveID, "passed", captured, delivered, at.Add(-time.Minute))

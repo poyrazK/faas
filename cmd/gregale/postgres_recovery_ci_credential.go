@@ -82,7 +82,7 @@ func readPostgresRecoveryCICredentialFile(path, endpoint string, record postgres
 	if err != nil {
 		return empty, invalid
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	if err != nil {
 		return empty, invalid
@@ -181,7 +181,7 @@ func requestPostgresRecoveryCICredential(endpoint *url.URL, token string, record
 	if err != nil {
 		return receipt, postgresRecoveryCICredentialBridgeProblem(http.StatusBadGateway, "")
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(res.Body, postgresRecoveryCIBodyLimit+1))
 	if res.StatusCode != http.StatusCreated {
 		var problem struct {
@@ -205,10 +205,10 @@ func (r postgresRecoveryCICredentialReceipt) valid() bool {
 }
 
 func postgresRecoveryCICredentialBridgeProblem(status int, code string) *api.APIError {
-	switch {
-	case status == http.StatusUnauthorized:
+	switch status {
+	case http.StatusUnauthorized:
 		return postgresRecoveryCICredentialProblem(status, "invalid_token", "Authorize the original MCP OAuth connection again.")
-	case status == http.StatusNotFound:
+	case http.StatusNotFound:
 		return postgresRecoveryCICredentialProblem(status, "recovery_ci_credential_endpoint_unavailable",
 			"Use a management MCP bridge that supports scoped recovery credentials.")
 	}

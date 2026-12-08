@@ -143,13 +143,13 @@ func (f *environmentBackupRefreshProvider) archiveCount() int {
 	return count
 }
 
-func advanceEnvironmentBackupRefresh(t *testing.T, pool *pgxpool.Pool, database string) {
+func advanceEnvironmentBackupRefresh(ctx context.Context, t *testing.T, pool *pgxpool.Pool, database string) {
 	t.Helper()
-	if _, err := pool.Exec(t.Context(), `UPDATE native_postgres_backup_schedules SET retry_at=clock_timestamp()
+	if _, err := pool.Exec(ctx, `UPDATE native_postgres_backup_schedules SET retry_at=clock_timestamp()
 		WHERE database_id=$1 AND refresh_run AND lease_token IS NULL`, database); err != nil {
 		t.Fatal(fmt.Errorf("make refresh delivery ready: %w", err))
 	}
-	if _, err := pool.Exec(t.Context(), `UPDATE native_postgres_backup_verifications SET retry_at=clock_timestamp()
+	if _, err := pool.Exec(ctx, `UPDATE native_postgres_backup_verifications SET retry_at=clock_timestamp()
 		WHERE database_id=$1 AND finished_at IS NULL AND lease_token IS NULL`, database); err != nil {
 		t.Fatal(fmt.Errorf("make refresh verification ready: %w", err))
 	}

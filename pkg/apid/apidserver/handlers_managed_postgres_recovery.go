@@ -23,7 +23,7 @@ func (s *server) getManagedPostgresRecoveryReport(w http.ResponseWriter, r *http
 		managedPostgresProblem(w, err)
 		return
 	}
-	report, err := s.managedPostgres.ReadRecoveryReport(s.postgresRecoveryReadContext(r, acct), acct.ID, maxAge)
+	report, err := s.managedPostgres.ReadRecoveryReport(s.postgresRecoveryReadContext(r.Context(), r, acct), acct.ID, maxAge)
 	if err != nil {
 		managedPostgresProblem(w, err)
 		return
@@ -50,7 +50,7 @@ func (s *server) getManagedPostgresRecoveryStatus(w http.ResponseWriter, r *http
 		managedPostgresProblem(w, err)
 		return
 	}
-	status, err := s.managedPostgres.ReadRecoveryStatus(s.postgresRecoveryReadContext(r, acct), acct.ID, r.PathValue("id"), maxAge)
+	status, err := s.managedPostgres.ReadRecoveryStatus(s.postgresRecoveryReadContext(r.Context(), r, acct), acct.ID, r.PathValue("id"), maxAge)
 	if err != nil {
 		managedPostgresProblem(w, err)
 		return
@@ -70,11 +70,11 @@ func attachPostgresBackupAlertActions(alerts []api.ManagedPostgresRecoveryAlert,
 	}
 }
 
-func (s *server) postgresRecoveryReadContext(r *http.Request, acct state.Account) context.Context {
+func (s *server) postgresRecoveryReadContext(ctx context.Context, r *http.Request, acct state.Account) context.Context {
 	if s.nativePostgresOperationsEnabled(flagSubject(r, actorAccount(r, acct))) {
-		return managedpostgres.WithPortableBackupEvidence(r.Context())
+		return managedpostgres.WithPortableBackupEvidence(ctx)
 	}
-	return r.Context()
+	return ctx
 }
 
 func recoveryMaxAge(r *http.Request) (time.Duration, error) {

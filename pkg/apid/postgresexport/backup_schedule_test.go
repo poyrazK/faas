@@ -152,7 +152,8 @@ func (b *scheduledBackupObjects) PutBackupObject(ctx context.Context, dest Backu
 func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 	catalog := pgtest.OpenDatabase(t)
 	sourceDB := pgtest.OpenDatabase(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	testCtx := t.Context()
+	ctx, cancel := context.WithTimeout(testCtx, 3*time.Minute)
 	defer cancel()
 	if _, err := sourceDB.Exec(ctx, "CREATE TABLE orders (id integer PRIMARY KEY, description text); INSERT INTO orders VALUES (7, 'paid')"); err != nil {
 		t.Fatal(err)
@@ -268,7 +269,7 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 		}
 		blocker := blockingBackupDestination{BackupObjects: objects, bucketID: blockedBucket, blocked: make(chan struct{}), other: make(chan struct{})}
 		parallel := NewBackupSchedules(catalog, exports, blocker)
-		work, stop := context.WithTimeout(t.Context(), 8*time.Second)
+		work, stop := context.WithTimeout(testCtx, 8*time.Second)
 		stopped := make(chan struct{})
 		go func() {
 			defer close(stopped)
@@ -292,7 +293,7 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 		if _, err := catalog.Exec(ctx, "UPDATE native_postgres_backup_schedules SET retry_at = now() WHERE database_id=$1", database); err != nil {
 			t.Fatal(err)
 		}
-		work, cancel := context.WithTimeout(t.Context(), 70*time.Minute)
+		work, cancel := context.WithTimeout(testCtx, 70*time.Minute)
 		defer cancel()
 		if err := schedules.sweep(work); err != nil {
 			t.Fatal(err)
@@ -366,7 +367,7 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 	}
 
 	verify := &backupVerificationFixture{catalog: catalog, loseImportACK: true}
-	t.Cleanup(func() { verify.closeTarget(context.Background()) })
+	t.Cleanup(func() { verify.closeTarget(context.WithoutCancel(testCtx)) })
 	worker := NewBackupVerifications(schedules, objects, verify)
 	if err := worker.admitScheduledVerification(ctx); err != nil {
 		t.Fatal(err)
@@ -380,7 +381,7 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 			t.Fatal(err)
 		}
 		// Observe the worker's own lease budget without the fixture's SQL deadline.
-		work, cancel := context.WithTimeout(t.Context(), 70*time.Minute)
+		work, cancel := context.WithTimeout(testCtx, 70*time.Minute)
 		defer cancel()
 		if err := worker.sweep(work); err != nil {
 			t.Fatal(err)

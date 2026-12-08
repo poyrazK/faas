@@ -60,7 +60,7 @@ func TestProjectEnvironmentPromotionPostgresRecoveryAndBackupPolicyHTTP(t *testi
 			if err := store.SetDeploymentRootfs(ctx, d.ID, "/rootfs/"+slug+"/"+scope, "apps/"+slug+"/"+scope+".ext4", 42); err != nil {
 				t.Fatal(err)
 			}
-			stampPromotionSourceArtifact(t, store, d.ID)
+			stampPromotionSourceArtifact(ctx, t, store, d.ID)
 			if err := store.MarkDeploymentLive(ctx, d.ID); err != nil {
 				t.Fatal(err)
 			}

@@ -15,7 +15,7 @@ func (s *server) managedPostgresRecoveryAlerts(w http.ResponseWriter, r *http.Re
 		managedPostgresNotConfiguredProblem(w)
 		return
 	}
-	ctx, id := s.postgresRecoveryReadContext(r, acct), r.PathValue("id")
+	ctx, id := s.postgresRecoveryReadContext(r.Context(), r, acct), r.PathValue("id")
 	var view api.ManagedPostgresRecoveryAlerts
 	var err error
 	if r.Method == http.MethodPut || r.Method == http.MethodDelete {

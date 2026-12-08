@@ -60,7 +60,7 @@ func TestPostgresMigrationHostedWriterAdvisory(t *testing.T) {
 			if err == nil {
 				requests = append(requests, run)
 				t.Cleanup(func() {
-					_, _ = database.DeleteMigrationRehearsalDatabase(context.Background(), app.AccountID, run.DatabaseID)
+					_, _ = database.DeleteMigrationRehearsalDatabase(context.WithoutCancel(ctx), app.AccountID, run.DatabaseID)
 				})
 			}
 			return run, err

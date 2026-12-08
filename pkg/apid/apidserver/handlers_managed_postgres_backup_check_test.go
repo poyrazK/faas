@@ -3,6 +3,7 @@
 package apidserver_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -123,12 +124,11 @@ func TestManagedPostgresBackupCheckHTTP(t *testing.T) {
 
 func backupCheckEvidenceFixture(t *testing.T, pool *pgxpool.Pool, db managedpostgres.Database, now func() time.Time) (deliver func(string, time.Time), receipt func(string, string, time.Time, time.Time, time.Time) string) {
 	t.Helper()
-	return backupCheckEvidenceFixtureForBucket(t, pool, db, now, uuid.NewString(), uuid.NewString())
+	return backupCheckEvidenceFixtureForBucket(t.Context(), t, pool, db, now, uuid.NewString(), uuid.NewString())
 }
 
-func backupCheckEvidenceFixtureForBucket(t *testing.T, pool *pgxpool.Pool, db managedpostgres.Database, now func() time.Time, app, bucket string) (deliver func(string, time.Time), receipt func(string, string, time.Time, time.Time, time.Time) string) {
+func backupCheckEvidenceFixtureForBucket(ctx context.Context, t *testing.T, pool *pgxpool.Pool, db managedpostgres.Database, now func() time.Time, app, bucket string) (deliver func(string, time.Time), receipt func(string, string, time.Time, time.Time, time.Time) string) {
 	t.Helper()
-	ctx := t.Context()
 	hash := strings.Repeat("2", 64)
 	key := func(archive string) string { return "postgres-backups/" + db.ID + "/2026-12-01/" + archive + ".dump" }
 	deliver = func(archive string, delivered time.Time) {

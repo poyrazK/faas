@@ -20,11 +20,11 @@ func TestConnectCredentialSQLDistinguishesRejectedLogin(t *testing.T) {
 	if conn != nil {
 		_ = conn.Close(t.Context())
 	}
-	if err != pgerrors.ErrAuthenticationFailed || !errors.Is(err, pgerrors.ErrUnavailable) {
+	if !errors.Is(err, pgerrors.ErrAuthenticationFailed) || !errors.Is(err, pgerrors.ErrUnavailable) {
 		t.Fatalf("expected a sanitized authentication error: %v", err)
 	}
 	cluster.Stop()
-	if _, err := ConnectCredentialSQL(t.Context(), dsn); err != pgerrors.ErrUnavailable {
+	if _, err := ConnectCredentialSQL(t.Context(), dsn); !errors.Is(err, pgerrors.ErrUnavailable) {
 		t.Fatalf("expected temporary unavailability for a stopped server: %v", err)
 	}
 }

@@ -22,10 +22,11 @@ func validGatewayETag(etag string) bool {
 
 func (h *Handler) performTrackedGatewayPut(w http.ResponseWriter, r *http.Request, req requestContext, key string, upload *stagedUpload, metadata objectstorage.ObjectMetadata) {
 	// A backup PUT owns a prepared receipt before admission rechecks the URL.
+	ctx := r.Context()
 	abort := upload.abort
 	defer func() {
 		if abort != nil {
-			abort("dispatch_failed")
+			abort(ctx, "dispatch_failed")
 		}
 	}()
 	st, c, ok := h.admitGatewayPut(w, r, req, key, metadata.ContentType)
@@ -36,13 +37,12 @@ func (h *Handler) performTrackedGatewayPut(w http.ResponseWriter, r *http.Reques
 	if abort != nil {
 		c.RecoveryToken = req.requestID
 	} else {
-		abort = func(errorCode string) {
+		abort = func(ctx context.Context, errorCode string) {
 			c.Status = "failed"
 			c.ErrorCode = errorCode
-			_, _ = h.finishGatewayPut(r.Context(), st, c, req.credential.URL != nil)
+			_, _ = h.finishGatewayPut(ctx, st, c, req.credential.URL != nil)
 		}
 	}
-	ctx := r.Context()
 	upstream, err := h.gatewayPutRequest(ctx, r, req, key, upload.file, metadata, c)
 	if err != nil {
 		if errors.Is(err, state.ErrObjectBudget) || errors.Is(err, state.ErrObjectCapacity) || errors.Is(err, state.ErrObjectUsageStale) || errors.Is(err, state.ErrConflict) {

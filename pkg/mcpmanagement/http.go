@@ -448,7 +448,7 @@ func (r *remoteServer) authenticate(next http.Handler) http.Handler {
 		leaseCtx, stopLease := context.WithDeadline(req.Context(), leaseExpires)
 		defer stopLease()
 		if revocation != nil {
-			stopRevocation := context.AfterFunc(revocation, stopLease)
+			stopRevocation := context.AfterFunc(revocation, stopLease) //nolint:contextcheck // Binding revocation cancels the request-derived lease independently.
 			defer stopRevocation()
 			if revocation.Err() != nil {
 				r.challenge(w)

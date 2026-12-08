@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -88,7 +89,8 @@ func TestVerifyPostgresRecoveryCIReport(t *testing.T) {
 			raw, _ := json.Marshal(action)
 			result, err := verifyRecoveryCIReport(raw, run, record, "report", time.Now())
 			if tc.errorCode != "" {
-				if problem, ok := err.(*api.APIError); !ok || problem.Problem.Code != tc.errorCode || problem.Problem.Hint == "" {
+				var problem *api.APIError
+				if !errors.As(err, &problem) || problem.Problem.Code != tc.errorCode || problem.Problem.Hint == "" {
 					t.Fatalf("wanted %s, got %v", tc.errorCode, err)
 				}
 				return
