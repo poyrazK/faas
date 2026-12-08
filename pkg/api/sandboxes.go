@@ -1136,7 +1136,12 @@ type SandboxActionResult struct {
 	State    string          `json:"state"`
 	ExitCode *int            `json:"exit_code,omitempty"`
 	Result   json.RawMessage `json:"result,omitempty"`
-	Output   string          `json:"output,omitempty"`
+	// Output is the command's standard output. For an action that failed
+	// (exit_code not 0) it is why: the reason it could not run or timed out
+	// (exit_code -1), or, when the command printed nothing on standard
+	// output, the error it printed on standard error (ADR-20261124075005
+	// amendment 24).
+	Output string `json:"output,omitempty"`
 	// ScreenshotURL serves the action's kept screenshot.
 	ScreenshotURL string `json:"screenshot_url,omitempty"`
 }

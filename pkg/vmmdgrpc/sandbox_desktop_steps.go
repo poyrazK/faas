@@ -215,12 +215,19 @@ func runDesktopStepCommand(ctx context.Context, runner sandboxTaskRunner, wake f
 	switch {
 	case res.TimedOut:
 		return "the steps ran out of the action's time"
-	case res.ExitCode != 0 && len(strings.TrimSpace(string(actionOutput(res)))) > 0:
-		return strings.TrimPrefix(strings.TrimSpace(string(actionOutput(res))), "gregale-desktop: ")
+	case res.ExitCode != 0 && stepFailure(res) != "":
+		return strings.TrimPrefix(stepFailure(res), sandboxDesktopCmd+": ")
 	case res.ExitCode != 0:
 		return fmt.Sprintf("it exited %d", res.ExitCode)
 	}
 	return ""
+}
+
+// stepFailure is a failed step's output, or why from its standard error
+// (actionOutput); the answer cuts it to desktopStepOutputMax.
+func stepFailure(res fcvm.SandboxTaskResult) string {
+	out, _ := actionOutput(res, 0)
+	return strings.TrimSpace(string(out))
 }
 
 // desktopStepFailed is the end of a desktop_steps action whose step i
@@ -272,7 +279,10 @@ func desktopStepsDone(id string, code int32, answer desktopStepsAnswer, shot, ma
 func (s *Server) desktopStepsEnd(ctx context.Context, runner sandboxTaskRunner, wake fcvm.SandboxWakeRequest, a *vmmdpb.RunSandboxAction,
 	run *desktopStepsRun, res fcvm.SandboxTaskResult, shot int64) *vmmdpb.RunSandboxEvent {
 	steps := len(a.GetDesktop().GetSteps())
-	output := strings.TrimSpace(string(actionOutput(res)))
+	output := stepFailure(res)
+	if res.ExitCode == 0 {
+		output = strings.TrimSpace(string(res.Output))
+	}
 	switch {
 	case res.TimedOut:
 		return s.desktopStepFailed(ctx, runner, wake, a, run, steps-1, "the steps ran out of the action's time", time.Now())

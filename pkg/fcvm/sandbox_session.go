@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/netns"
@@ -564,9 +565,27 @@ type SandboxTaskResult struct {
 	Output    []byte
 	TimedOut  bool
 	Truncated bool
-	// Stderr is the first api.SandboxTaskStderrMaxBytes of standard error,
-	// which a failed session action answers when it printed nothing else.
-	Stderr []byte
+	// Stderr is the last api.SandboxTaskStderrMaxBytes of standard error,
+	// starting on a UTF-8 boundary, which a failed session action answers
+	// when it printed nothing else: gregale-browser and gregale-desktop
+	// print why last, after any noise from the programs they run.
+	// StderrCut is whether earlier standard error was dropped.
+	Stderr    []byte
+	StderrCut bool
+}
+
+// keepStderrTail appends data to the standard error kept so far and keeps
+// its last api.SandboxTaskStderrMaxBytes, from a rune's first byte.
+func keepStderrTail(kept, data []byte, cut bool) ([]byte, bool) {
+	kept = append(kept, data...)
+	over := len(kept) - api.SandboxTaskStderrMaxBytes
+	if over <= 0 {
+		return kept, cut
+	}
+	for over < len(kept) && !utf8.RuneStart(kept[over]) {
+		over++
+	}
+	return append([]byte(nil), kept[over:]...), true
 }
 
 // RunSandboxTask runs argv in sandboxID's VM as the session's user, bounded
@@ -586,9 +605,7 @@ func (m *Manager) RunSandboxTask(ctx context.Context, instance, sandboxID string
 	var out SandboxTaskResult
 	collect := func(stream uint32, data []byte) error {
 		if stream == sandboxproto.FrameStderr {
-			if room := api.SandboxTaskStderrMaxBytes - len(out.Stderr); room > 0 {
-				out.Stderr = append(out.Stderr, data[:min(room, len(data))]...)
-			}
+			out.Stderr, out.StderrCut = keepStderrTail(out.Stderr, data, out.StderrCut)
 			return nil
 		}
 		if stream != sandboxproto.FrameStdout {
