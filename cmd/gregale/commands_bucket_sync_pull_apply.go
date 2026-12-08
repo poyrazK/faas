@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -287,6 +288,13 @@ func applyBucketSyncPullEntry(ctx context.Context, c bucketTransferClient, root 
 		var verifyErr error
 		var partial int64
 		if layout == "" {
+			if !slices.Contains(saved.PullParts.Completed, 0) {
+				// A complete stage only needs its pinned checksums confirmed.
+				// Keep it across API rollouts so resume can verify it later.
+				result = saved.Result
+				result.Detail = "multipart layout is unavailable. Rerun with --resume when it can be verified."
+				return result, nil
+			}
 			// The guarded whole-object read starts over. Reclaim the old
 			// stage before measuring the space available for its replacement.
 			if err := parent.Remove(saved.PullStage); err != nil {
@@ -356,7 +364,8 @@ func applyBucketSyncPullEntry(ctx context.Context, c bucketTransferClient, root 
 	if saved.PullParts == nil {
 		hash, err = downloadBucketSyncPull(ctx, c, plan, entry, stage, progress)
 	} else if err = syncBucketSyncPullDirectory(parent); err == nil {
-		if reusedPlan && confirmed == download.Size {
+		recheckOnly := reusedPlan && confirmed == download.Size
+		if recheckOnly {
 			// A fully verified stage skips all guarded part reads. Check the
 			// pinned revision again after waiting for disk before publishing it.
 			err = recheckBucketSyncPullPlan(ctx, o, download, progress)
@@ -364,7 +373,7 @@ func applyBucketSyncPullEntry(ctx context.Context, c bucketTransferClient, root 
 		if err == nil {
 			hash, err = downloadBucketSyncPullParts(ctx, c, o, stage, download, checkpoint, saved, confirmed, progress)
 		}
-		if bucketSyncPullPartsUnavailable(err) {
+		if !recheckOnly && bucketSyncPullPartsUnavailable(err) {
 			// The plan and sign requests can reach different API hosts.
 			// Reset the stage before making the whole-object checkpoint
 			// durable. An earlier interruption can recheck the part markers.

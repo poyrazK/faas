@@ -68,7 +68,7 @@ func newBucketSyncStagingBudget(ctx context.Context, c bucketLister, app string,
 	if options.minFreeBytes > 0 {
 		probe := options.spaceProbe
 		if probe == nil {
-			probe = probeBucketSyncFilesystem
+			probe = probeBucketSyncRestorePool
 		}
 		budget.restoreSpace = &bucketSyncRestoreSpaceBudget{
 			floor: uint64(options.minFreeBytes), probe: probe, wake: make(chan struct{}, 1),

@@ -365,3 +365,81 @@ func TestObjectDownloadPartProofExpires(t *testing.T) {
 		t.Fatal("proof accepted for a different ETag", err)
 	}
 }
+
+func TestObjectDownloadPlanFallsBackForInheritedBranchObject(t *testing.T) {
+	const key, tag = "inherited.bin", `"same-revision"`
+	payload := strings.Repeat("b", int(api.MinMultipartPartBytes)+1)
+	var attributes, parentReads atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/branch-physical/" + key, "/parent-physical/missing.bin":
+			if r.URL.Query().Has("attributes") {
+				attributes.Add(1)
+			}
+			w.Header().Set("Content-Type", "application/xml")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, "<Error><Code>NoSuchKey</Code><Message>Not local</Message></Error>")
+		case "/parent-physical/" + key:
+			if r.Method != http.MethodGet || r.Header.Get("If-Match") != tag {
+				t.Errorf("unpinned provider read: %s %s", r.Method, r.URL)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			parentReads.Add(1)
+			w.Header().Set("ETag", tag)
+			w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
+			digest := sha256.Sum256([]byte(payload))
+			w.Header().Set("X-Amz-Checksum-Type", "FULL_OBJECT")
+			w.Header().Set("X-Amz-Checksum-Sha256", base64.StdEncoding.EncodeToString(digest[:]))
+			_, _ = io.WriteString(w, payload)
+		default:
+			t.Errorf("unexpected provider request %s %s", r.Method, r.URL)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer upstream.Close()
+	ctx := t.Context()
+	store := state.NewMemStore()
+	config := receiptRecoveryBackend(upstream.URL, false)
+	config.VerifiedDownloadSHA256, config.VerifiedMultipartDownloadSHA256 = true, true
+	registry := receiptRecoveryRegistry(t, api.ObjectStoragePolicy{
+		MaxAccountBytes: 64 << 20, MaxBucketBytes: 64 << 20, MaxAccountKeys: 100, MaxMonthlyCostMillicents: 100,
+		MaxMonthlyRequests: 1000, MaxMonthlyEgressBytes: 64 << 20, MaxMonthlyAuthorizations: 1000, MaxReportAgeSeconds: 3600,
+	}, config)
+	registry.SignedPartDownloadsEnabled = true
+	backend, err := registry.Default("us-east-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	account, err := store.CreateAccount(ctx, uuid.NewString()+"@example.test", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := store.CreateApp(ctx, state.App{AccountID: account.ID, Slug: "branch-pull-fixture", Status: state.AppActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := receiptRecoveryBucket(t, store, backend, account.ID, app.ID, "parent", "parent-physical")
+	branch := receiptRecoveryBucket(t, store, backend, account.ID, app.ID, "branch", "branch-physical")
+	if _, err := store.PutObjectBucketOverlay(ctx, state.ObjectBucketOverlay{
+		BucketID: branch.ID, AccountID: account.ID, SourceBucketID: source.ID, SourceAppID: app.ID,
+		Consistency: state.ObjectBucketOverlayLiveParent, AsOf: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var timeShift atomic.Int64
+	issue, redeem, plan, _, _ := newSignedDownloadFixture(t, store, registry, branch, &timeShift)
+	signed := issue(api.ObjectSignRequest{
+		Method: http.MethodGet, Key: key, IfMatch: tag, ChecksumMode: "ENABLED", ExpiresIn: 60,
+	}, http.StatusOK)
+	status, headers, body := redeem(signed, nil)
+	if status != http.StatusOK || body != payload || headers.Get("ETag") != tag || parentReads.Load() != 1 {
+		t.Fatalf("fixture did not exercise an inherited pinned read: HTTP %d, bytes %d, ETag %q, parent reads %d", status, len(body), headers.Get("ETag"), parentReads.Load())
+	}
+	plan(api.ObjectDownloadPlanRequest{Key: key, IfMatch: tag}, http.StatusNotImplemented)
+	_, _, parentPlan, _, _ := newSignedDownloadFixture(t, store, registry, source, &timeShift)
+	parentPlan(api.ObjectDownloadPlanRequest{Key: "missing.bin", IfMatch: tag}, http.StatusNotFound)
+	if attributes.Load() != 2 {
+		t.Fatalf("expected both plans to check native object attributes, got %d", attributes.Load())
+	}
+}

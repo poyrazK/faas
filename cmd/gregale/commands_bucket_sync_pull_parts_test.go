@@ -70,6 +70,16 @@ func TestBucketSyncReusesPreparationOnlyForUnchangedStage(t *testing.T) {
 }
 
 func TestBucketSyncPullFullyStagedChecksRevisionAfterSpaceWait(t *testing.T) {
+	t.Run("changed revision", func(t *testing.T) {
+		testBucketSyncFullyStagedSpaceWait(t, false)
+	})
+	t.Run("temporary planner outage", func(t *testing.T) {
+		testBucketSyncFullyStagedSpaceWait(t, true)
+	})
+}
+
+func testBucketSyncFullyStagedSpaceWait(t *testing.T, unavailable bool) {
+	t.Helper()
 	const etag, key = `"planned"`, "file"
 	payloads := [][]byte{bytes.Repeat([]byte("a"), int(api.MinMultipartPartBytes)), []byte("last part")}
 	var manifest api.ObjectMultipartDownloadChecksum
@@ -103,7 +113,12 @@ func TestBucketSyncPullFullyStagedChecksRevisionAfterSpaceWait(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		if plans.Add(1) == 2 {
+		attempt := plans.Add(1)
+		switch {
+		case unavailable && (attempt == 2 || attempt == 3):
+			api.WriteProblem(w, api.NewProblem(http.StatusNotImplemented, "object_download_plan_unavailable", "", ""))
+			return
+		case !unavailable && attempt == 2:
 			api.WriteProblem(w, api.NewProblem(http.StatusPreconditionFailed, "object_storage_precondition_failed", "", ""))
 			return
 		}
@@ -152,6 +167,29 @@ func TestBucketSyncPullFullyStagedChecksRevisionAfterSpaceWait(t *testing.T) {
 		t.Fatalf("expected the fully staged restore to wait for disk admission: %+v (%v)", wait.prepared, err)
 	}
 	result, err := applyBucketSyncPullEntry(ctx, client, root, plan, entry, checkpoint, saved, options, budget, wait.prepared, &progress)
+	if unavailable {
+		if err != nil || result.Status != "pending" || !result.Resumable || plans.Load() != 2 {
+			t.Fatalf("expected a retryable verification failure: %+v, plans=%d (%v)", result, plans.Load(), err)
+		}
+		// Retry from the checkpoint without the in-memory layout while the
+		// new API host still cannot plan multipart downloads.
+		saved, err = loadBucketSyncEntryCheckpoint(checkpoint, entry)
+		if err != nil || saved.PullParts == nil {
+			t.Fatalf("lost the multipart checkpoint: %+v (%v)", saved, err)
+		}
+		result, err = applyBucketSyncPullEntry(ctx, client, root, plan, entry, checkpoint, saved, options, budget, nil, &progress)
+		if err != nil || result.Status != "pending" || !result.Resumable || plans.Load() != 3 {
+			t.Fatalf("expected to retain the stage across retries: %+v, plans=%d (%v)", result, plans.Load(), err)
+		}
+		if staged, err := root.ReadFile(saved.PullStage); err != nil || !bytes.Equal(staged, bytes.Join(payloads, nil)) {
+			t.Fatalf("lost the verified stage: %d bytes (%v)", len(staged), err)
+		}
+		result, err = applyBucketSyncPullEntry(ctx, client, root, plan, entry, checkpoint, saved, options, budget, nil, &progress)
+		if err != nil || result.Status != "completed" || plans.Load() != 4 {
+			t.Fatalf("expected to publish after planning recovered: %+v, plans=%d (%v)", result, plans.Load(), err)
+		}
+		return
+	}
 	if err != nil || result.Status != "conflict" || plans.Load() != 2 {
 		t.Fatalf("expected conflict after revalidating the pinned layout: %+v, plans=%d (%v)", result, plans.Load(), err)
 	}

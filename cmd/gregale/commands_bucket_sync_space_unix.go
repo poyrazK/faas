@@ -12,7 +12,15 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func probeBucketSyncFilesystem(parent *os.Root) (device uint64, available uint64, err error) {
+func probeBucketSyncFilesystem(parent *os.Root) (uint64, uint64, error) {
+	return probeBucketSyncSpace(parent, false)
+}
+
+func probeBucketSyncRestorePool(parent *os.Root) (uint64, uint64, error) {
+	return probeBucketSyncSpace(parent, true)
+}
+
+func probeBucketSyncSpace(parent *os.Root, shared bool) (uint64, uint64, error) {
 	dir, err := parent.Open(".")
 	if err != nil {
 		return 0, 0, fmt.Errorf("open directory for space check: %w", err)
@@ -30,7 +38,14 @@ func probeBucketSyncFilesystem(parent *os.Root) (device uint64, available uint64
 	if blockBytes == 0 || uint64(space.Bavail) > math.MaxUint64/blockBytes {
 		return 0, 0, errors.New("filesystem returned invalid available space")
 	}
-	return uint64(info.Dev), uint64(space.Bavail) * blockBytes, nil
+	scope := uint64(info.Dev)
+	if shared {
+		scope, err = bucketSyncFilesystemPool(scope, space)
+		if err != nil {
+			return 0, 0, err
+		}
+	}
+	return scope, uint64(space.Bavail) * blockBytes, nil
 }
 
 func estimateBucketSyncReclaimableStage(parent *os.Root, stage string) bucketSyncReclaimableStage {
@@ -42,10 +57,14 @@ func estimateBucketSyncReclaimableStage(parent *os.Root, stage string) bucketSyn
 	if !ok || stat.Nlink != 1 || stat.Uid != uint32(os.Geteuid()) || stat.Blocks <= 0 || uint64(stat.Blocks) > math.MaxUint64/512 {
 		return bucketSyncReclaimableStage{}
 	}
+	bytes := bucketSyncStagePrivateBytes(parent, stage, info, uint64(stat.Blocks)*512)
+	if bytes == 0 {
+		return bucketSyncReclaimableStage{}
+	}
 	return bucketSyncReclaimableStage{
 		name: stage, info: info,
 		identity: [2]uint64{uint64(stat.Dev), uint64(stat.Ino)},
-		bytes:    uint64(stat.Blocks) * 512,
+		bytes:    bytes,
 	}
 }
 

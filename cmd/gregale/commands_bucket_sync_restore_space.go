@@ -58,14 +58,16 @@ func (budget *bucketSyncRestoreSpaceBudget) reserve(ctx context.Context, parent 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	device, available, err := budget.probe(parent)
+	pool, available, err := budget.probe(parent)
 	if err != nil {
 		return nil, fmt.Errorf("could not measure restore filesystem space: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	reserved := budget.reserved[device]
+	// Sibling volumes can limit their own available bytes but still compete
+	// for the same pool. Account for its outstanding reservations here.
+	reserved := budget.reserved[pool]
 	if available < budget.floor || available-budget.floor < required {
 		return nil, bucketSyncRestoreSpaceError{available: available, reserved: reserved.bytes, required: required, floor: budget.floor}
 	}
@@ -81,18 +83,18 @@ func (budget *bucketSyncRestoreSpaceBudget) reserve(ctx context.Context, parent 
 		reserved.released = make(chan struct{})
 	}
 	reserved.bytes += required
-	budget.reserved[device] = reserved
+	budget.reserved[pool] = reserved
 	return func() {
 		budget.mu.Lock()
 		defer budget.mu.Unlock()
-		reserved := budget.reserved[device]
+		reserved := budget.reserved[pool]
 		close(reserved.released)
 		reserved.bytes -= required
 		if reserved.bytes == 0 {
-			delete(budget.reserved, device)
+			delete(budget.reserved, pool)
 		} else {
 			reserved.released = make(chan struct{})
-			budget.reserved[device] = reserved
+			budget.reserved[pool] = reserved
 		}
 		select {
 		case budget.wake <- struct{}{}:

@@ -47,7 +47,7 @@ func (s *Service) PlanBucketObjectDownload(w http.ResponseWriter, r *http.Reques
 		BucketProblem(w, ErrObjectStorageDisabled)
 		return
 	}
-	b, _, provider, ok := s.loadBucket(w, r, acct, true)
+	b, store, provider, ok := s.loadBucket(w, r, acct, true)
 	if !ok || !s.AuthorizeBucketData(w, r, b, state.ObjectBucketPermissionRead) {
 		return
 	}
@@ -72,6 +72,17 @@ func (s *Service) PlanBucketObjectDownload(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if layout.etag == "" {
+		// A branch-local miss can still be served through the gateway's
+		// parent read-through. Let the caller try its guarded whole GET.
+		if overlays, ok := store.(state.ObjectBucketOverlayStore); ok && nativeVersion == "" {
+			if _, err := overlays.ObjectBucketOverlay(r.Context(), b.ID); err == nil {
+				BucketProblem(w, objectstorage.ErrUnsupported)
+				return
+			} else if !errors.Is(err, state.ErrNotFound) {
+				BucketProblem(w, err)
+				return
+			}
+		}
 		BucketProblem(w, objectstorage.ErrNotFound)
 		return
 	}

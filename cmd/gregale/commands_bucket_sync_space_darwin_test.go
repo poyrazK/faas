@@ -1,0 +1,95 @@
+package main
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"golang.org/x/sys/unix"
+)
+
+func TestBucketSyncAPFSVolumesShareRestoreReservations(t *testing.T) {
+	var space unix.Statfs_t
+	copy(space.Fstypename[:], "apfs")
+	copy(space.Mntfromname[:], "/dev/disk13s2")
+	first, err := bucketSyncFilesystemPool(101, space)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear(space.Mntfromname[:])
+	copy(space.Mntfromname[:], "snapshot@/dev/disk13s10")
+	second, err := bucketSyncFilesystemPool(102, space)
+	if err != nil || first != second {
+		t.Fatalf("sibling APFS volumes must share a pool: %d and %d (%v)", first, second, err)
+	}
+	clear(space.Mntfromname[:])
+	copy(space.Mntfromname[:], "/dev/disk14s1s1")
+	other, err := bucketSyncFilesystemPool(103, space)
+	if err != nil || first == other {
+		t.Fatalf("independent containers must have separate pools: %d and %d (%v)", first, other, err)
+	}
+	clear(space.Mntfromname[:])
+	copy(space.Mntfromname[:], "unknown")
+	if _, err := bucketSyncFilesystemPool(104, space); err == nil {
+		t.Fatal("unknown APFS mount source should leave the space guard unverified")
+	}
+
+	const gib = 1 << 30
+	pool, available := first, uint64(100*gib)
+	budget := bucketSyncRestoreSpaceBudget{
+		floor: 20 * gib, reserved: make(map[uint64]bucketSyncRestoreSpaceReservations),
+		probe: func(*os.Root) (uint64, uint64, error) { return pool, available, nil },
+	}
+	release, err := budget.reserve(t.Context(), nil, 60*gib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool = second
+	var wait bucketSyncRestoreSpaceWait
+	if _, err := budget.reserve(t.Context(), nil, 60*gib); !errors.As(err, &wait) {
+		t.Fatalf("second APFS volume should wait for the first reservation: %v", err)
+	}
+	release()
+	select {
+	case <-wait.released:
+	default:
+		t.Fatal("releasing one volume did not notify its sibling")
+	}
+	available = 50 * gib
+	var shortage bucketSyncRestoreSpaceError
+	if _, err := budget.reserve(t.Context(), nil, 35*gib); !errors.As(err, &shortage) {
+		t.Fatalf("the destination's own available space must constrain admission: %v", err)
+	}
+}
+
+func TestBucketSyncPreflightDoesNotCreditClonedAPFSBlocks(t *testing.T) {
+	dir := t.TempDir()
+	var space unix.Statfs_t
+	if err := unix.Statfs(dir, &space); err != nil {
+		t.Fatal(err)
+	}
+	if unix.ByteSliceToString(space.Fstypename[:]) != "apfs" {
+		t.Skip("requires APFS cloning")
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	const stage = "obsolete-stage"
+	const size = 256 << 10
+	if err := root.WriteFile(stage, make([]byte, size), 0600); err != nil {
+		t.Fatal(err)
+	}
+	before := estimateBucketSyncReclaimableStage(root, stage)
+	if before.bytes != size {
+		t.Fatalf("expected %d bytes of exclusive allocation, got %d", size, before.bytes)
+	}
+	if err := unix.Clonefile(filepath.Join(dir, stage), filepath.Join(dir, "clone"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if after := estimateBucketSyncReclaimableStage(root, stage); after.bytes != 0 {
+		t.Fatalf("preflight credited %d bytes still held by an APFS clone", after.bytes)
+	}
+}

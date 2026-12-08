@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 )
 
-type bucketSyncSpaceProbe func(*os.Root) (device, available uint64, err error)
+type bucketSyncSpaceProbe func(*os.Root) (scope, available uint64, err error)
 
 type bucketSyncFilesystemReport struct {
 	Directory        string  `json:"directory"`
