@@ -40,7 +40,10 @@ func TestSessionReadOnly(t *testing.T) {
 }
 
 func TestReadOnlySessionsFromEnv(t *testing.T) {
-	for value, want := range map[string]bool{"": false, "0": false, "1": true, " 1 ": true, "true": false} {
+	for value, want := range map[string]bool{
+		"": true, "1": true, " 1 ": true, "true": true, "on": true,
+		"0": false, " 0 ": false, "false": false, "FALSE": false, "off": false, " Off ": false, "no": false,
+	} {
 		if got := rediscache.ReadOnlySessionsFromEnv(func(string) string { return value }); got != want {
 			t.Errorf("FAAS_REDIS_READ_ONLY_SESSIONS=%q = %v, want %v", value, got, want)
 		}
