@@ -1,0 +1,149 @@
+package apidserver_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/apidserver"
+	"github.com/onebox-faas/faas/pkg/platformflags"
+	"github.com/onebox-faas/faas/pkg/state"
+)
+
+const analyticsSourcesBase = "/v1/projects/flags-events/environments/production/insights"
+
+func createIngestKey(t *testing.T, e apidserver.TestEnv, req api.CreateAnalyticsIngestKeyRequest) api.AnalyticsIngestKey {
+	t.Helper()
+	res := e.Do(t, http.MethodPost, analyticsSourcesBase+"/keys", req, nil)
+	var key api.AnalyticsIngestKey
+	if err := json.Unmarshal(res.Body.Bytes(), &key); res.Code != http.StatusCreated || err != nil || key.Key == "" {
+		t.Fatalf("create key = %d %s", res.Code, res.Body.String())
+	}
+	return key
+}
+
+// ADR 20261205221000 §1–2: ingest keys are validated, returned once, and
+// authenticate POST /v1/events with the kind's origin rule.
+func TestAnalyticsIngestKeysAndEvents(t *testing.T) {
+	e, _, customer := flagEventsRuntime(t, api.PlanPro)
+	if res := e.Do(t, http.MethodGet, analyticsSourcesBase+"/keys", nil, nil); res.Code != http.StatusForbidden {
+		t.Fatalf("keys with analytics off = %d %s; want 403", res.Code, res.Body.String())
+	}
+	(*e.S()).EnablePlatformFlagForAll(platformflags.ProductAnalytics)
+
+	for _, tc := range []struct {
+		name string
+		req  api.CreateAnalyticsIngestKeyRequest
+		want string
+	}{
+		{"kind", api.CreateAnalyticsIngestKeyRequest{Kind: "mobile", Name: "a"}, "kind"},
+		{"browser without origins", api.CreateAnalyticsIngestKeyRequest{Kind: "browser", Name: "a"}, "origin"},
+		{"server with origins", api.CreateAnalyticsIngestKeyRequest{Kind: "server", Name: "a", AllowedOrigins: []string{"https://shop.example"}}, "origin"},
+		{"plain http origin", api.CreateAnalyticsIngestKeyRequest{Kind: "browser", Name: "a", AllowedOrigins: []string{"http://shop.example"}}, "https"},
+	} {
+		if res := e.Do(t, http.MethodPost, analyticsSourcesBase+"/keys", tc.req, nil); res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), tc.want) {
+			t.Errorf("%s: %d %s; want 400 naming %q", tc.name, res.Code, res.Body.String(), tc.want)
+		}
+	}
+
+	server := createIngestKey(t, e, api.CreateAnalyticsIngestKeyRequest{Kind: "server", Name: "backend"})
+	browser := createIngestKey(t, e, api.CreateAnalyticsIngestKeyRequest{Kind: "browser", Name: "shop", AllowedOrigins: []string{"https://shop.example/"}})
+	if !strings.HasPrefix(server.Key, api.AnalyticsServerKeyPrefix) || !strings.HasPrefix(browser.Key, api.AnalyticsBrowserKeyPrefix) ||
+		len(browser.AllowedOrigins) != 1 || browser.AllowedOrigins[0] != "https://shop.example" {
+		t.Fatalf("keys = %+v %+v", server, browser)
+	}
+	list := e.Do(t, http.MethodGet, analyticsSourcesBase+"/keys", nil, nil)
+	if list.Code != http.StatusOK || strings.Contains(list.Body.String(), server.Key) || !strings.Contains(list.Body.String(), server.KeyPrefix) {
+		t.Fatalf("list = %d %s; want prefixes, never keys", list.Code, list.Body.String())
+	}
+
+	now := time.Now().UTC()
+	batch := api.IngestEventsRequest{Events: []api.IngestEvent{
+		{FlagEvent: api.FlagEvent{Name: "order_completed", CustomerID: customer, At: now}},
+		{FlagEvent: api.FlagEvent{Name: "order_completed", At: now}, CustomerRef: "events-customer"},
+		{FlagEvent: api.FlagEvent{Name: "order_completed", At: now}, CustomerRef: "nobody"},
+		{FlagEvent: api.FlagEvent{Name: "gregale.request", CustomerID: customer, At: now}},
+	}}
+	bearer := func(k string, extra ...string) map[string]string {
+		h := map[string]string{"Authorization": "Bearer " + k}
+		for i := 0; i+1 < len(extra); i += 2 {
+			h[extra[i]] = extra[i+1]
+		}
+		return h
+	}
+	for _, tc := range []struct {
+		name    string
+		headers map[string]string
+		code    int
+	}{
+		{"no key", nil, http.StatusUnauthorized},
+		{"unknown key", bearer(api.AnalyticsServerKeyPrefix + "nope"), http.StatusUnauthorized},
+		{"server key from a browser", bearer(server.Key, "Origin", "https://shop.example"), http.StatusForbidden},
+		{"browser key without origin", bearer(browser.Key), http.StatusForbidden},
+		{"browser key from another origin", bearer(browser.Key, "Origin", "https://evil.example"), http.StatusForbidden},
+	} {
+		if res := e.Do(t, http.MethodPost, "/v1/events", batch, tc.headers); res.Code != tc.code {
+			t.Errorf("%s: %d %s; want %d", tc.name, res.Code, res.Body.String(), tc.code)
+		}
+	}
+
+	res := e.Do(t, http.MethodPost, "/v1/events", batch, bearer(server.Key))
+	var got api.FlagEventsResponse
+	if err := json.Unmarshal(res.Body.Bytes(), &got); res.Code != http.StatusOK || err != nil ||
+		got.Accepted != 2 || got.Dropped.UnknownCustomer != 1 || got.Dropped.Invalid != 1 {
+		t.Fatalf("server ingest = %d %s; want 2 accepted, 1 unknown, 1 reserved", res.Code, res.Body.String())
+	}
+	res = e.Do(t, http.MethodPost, "/v1/events", batch, bearer(browser.Key, "Origin", "https://shop.example"))
+	if res.Code != http.StatusOK || res.Header().Get("Access-Control-Allow-Origin") != "https://shop.example" {
+		t.Fatalf("browser ingest = %d %s %v", res.Code, res.Body.String(), res.Header())
+	}
+
+	if res := e.Do(t, http.MethodDelete, analyticsSourcesBase+"/keys/"+server.ID, nil, nil); res.Code != http.StatusNoContent {
+		t.Fatalf("revoke = %d %s", res.Code, res.Body.String())
+	}
+	if res := e.Do(t, http.MethodPost, "/v1/events", batch, bearer(server.Key)); res.Code != http.StatusUnauthorized {
+		t.Fatalf("revoked key = %d; want 401", res.Code)
+	}
+}
+
+// ADR 20261205221000 §4: request events are off until turned on.
+func TestAnalyticsSettingsRequestEvents(t *testing.T) {
+	e, _, _ := flagEventsRuntime(t, api.PlanPro)
+	(*e.S()).EnablePlatformFlagForAll(platformflags.ProductAnalytics)
+	var s api.AnalyticsSettings
+	res := e.Do(t, http.MethodGet, analyticsSourcesBase+"/settings", nil, nil)
+	if err := json.Unmarshal(res.Body.Bytes(), &s); res.Code != http.StatusOK || err != nil || s.RequestEvents {
+		t.Fatalf("settings = %d %s; want request events off", res.Code, res.Body.String())
+	}
+	on := true
+	res = e.Do(t, http.MethodPatch, analyticsSourcesBase+"/settings", api.UpdateAnalyticsSettingsRequest{RequestEvents: &on}, nil)
+	if err := json.Unmarshal(res.Body.Bytes(), &s); res.Code != http.StatusOK || err != nil || !s.RequestEvents {
+		t.Fatalf("update = %d %s", res.Code, res.Body.String())
+	}
+}
+
+// ADR 20261205221000 §4: one event per request up to the per-row cap, the
+// latency as the value, the decisions as flags.
+func TestRequestEventsFromTelemetry(t *testing.T) {
+	at := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	got := apidserver.RequestEventsForTest([]state.AnalyticsTelemetryRow{
+		{CustomerID: "c1", Route: "/checkout", Method: "POST", Status: 201, LatencyMS: 42, Count: 3, ReceivedAt: at,
+			FlagEvidence: []byte(`[{"flag":"new-export","value":"on"},{"flag":"limit","value":5}]`)},
+		{CustomerID: "c2", Route: "/", Method: "GET", Status: 200, LatencyMS: 1, Count: 1000, FlagEvidence: []byte(`not json`)},
+		{CustomerID: "c3", Count: 0},
+	})
+	if len(got) != 3+api.AnalyticsRequestEventsPerRow {
+		t.Fatalf("events = %d; want %d", len(got), 3+api.AnalyticsRequestEventsPerRow)
+	}
+	first := got[0]
+	if first.Name != api.AnalyticsRequestEvent || first.Value != 42 || !first.At.Equal(at) || first.Properties["status"] != "201" ||
+		first.Properties["route"] != "/checkout" || first.Flags["new-export"] != "on" || first.Flags["limit"] != "5" {
+		t.Fatalf("first event = %+v", first)
+	}
+	if got[3].Flags != nil {
+		t.Fatalf("unreadable evidence flags = %v; want none", got[3].Flags)
+	}
+}
