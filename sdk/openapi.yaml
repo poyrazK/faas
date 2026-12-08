@@ -11044,6 +11044,37 @@ paths:
               schema: {$ref: '#/components/schemas/Problem'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/secrets/{key}/versions:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/SecretKey'
+      - $ref: '#/components/parameters/EnvScope'
+    delete:
+      tags: [secrets]
+      operationId: purgeAppSecretHistory
+      summary: Destroy a sealed secret's retained earlier values.
+      description: |
+        Deletes every retained earlier value of the key and keeps its current
+        value, so a leaked value can be destroyed after a rotation without
+        removing the key the app still reads. `undo` and rollbacks can no
+        longer restore the destroyed values. No configuration changes, so no
+        config revision is written. A key with no earlier values purges
+        nothing.
+      responses:
+        '200':
+          description: How many earlier values were destroyed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretHistoryPurgeResponse'}
+        '400':
+          description: 'Invalid key or scope of the purge: any of {secret_invalid_key, env_scope_invalid, env_scope_reserved}.'
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
   /v1/apps/{slug}/env/exec:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -18603,6 +18634,26 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      tags: [secrets]
+      operationId: purgeSecretGroupValueHistory
+      summary: Destroy the retained earlier values of a key of a secret group.
+      description: |
+        Deletes every retained earlier value of the key and keeps its current
+        value, so a leaked value can be destroyed after a rotation without
+        unsetting the key linked apps still read. `undo` can no longer bring
+        the destroyed values back. A key with no earlier values purges nothing.
+      responses:
+        '200':
+          description: How many earlier values of the group key were destroyed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretHistoryPurgeResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
   /v1/secret-groups/{name}/values/{key}/undo:
     parameters:
       - name: name
@@ -18661,6 +18712,26 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      tags: [secrets]
+      operationId: purgeOrgSecretGroupValueHistory
+      summary: Destroy the retained earlier values of a key of a secret group of an organization.
+      description: |
+        For an organization group, deletes every retained earlier value of the key and keeps its current
+        value, so a leaked value can be destroyed after a rotation without
+        unsetting the key linked apps still read. `undo` can no longer bring
+        the destroyed values back. A key with no earlier values purges nothing.
+      responses:
+        '200':
+          description: How many earlier values of the organization group key were destroyed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretHistoryPurgeResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
   /v1/orgs/{organization}/secret-groups/{name}/values/{key}/undo:
     parameters:
       - $ref: '#/components/parameters/OrgProjectOrganization'
@@ -52239,6 +52310,28 @@ components:
         versions:
           type: array
           items: {$ref: '#/components/schemas/SecretGroupValueVersion'}
+    SecretHistoryPurgeResponse:
+      description: A history purge of one key; the key's current value is unchanged.
+      type: object
+      required: [key, purged]
+      properties:
+        key: {type: string}
+        scope:
+          type: string
+          description: Deployment scope of an app key; absent for a group key.
+        group:
+          type: string
+          description: Secret group of a group key; absent for an app key.
+        purged:
+          type: integer
+          format: int64
+          description: Number of retained earlier values destroyed.
+        project_environment:
+          type: string
+          description: |
+            The app's project environment when it also shares the key. Its
+            earlier values are retained apart and this purge does not reach
+            them; absent otherwise.
     SecretGroupValueUndoResponse:
       description: A group key after an undo, and the retained version it restored.
       type: object

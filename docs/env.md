@@ -163,12 +163,15 @@ revision) with a command to fix it.
 
 ```bash
 gregale env rotate --undo STRIPE_SECRET_KEY --app my-api
-gregale env unset LEAKED_TOKEN --app my-api --purge-history
+gregale env version purge LEAKED_TOKEN --app my-api
 ```
 
-`gregale env rotate --undo KEY` restores the key's previous value the same way.
-Retained values are never shown or returned. After a leak, remove the key with
-`--purge-history` so its earlier values are deleted too.
+`gregale env rotate --undo KEY` restores the key's previous value the same way;
+add `--restart` to restart the app so running instances read it now.
+Retained values are never shown or returned. After a leak, rotate the key,
+then `gregale env version purge KEY` destroys its earlier values and keeps the
+current one. To remove the key as well, `gregale env unset KEY --purge-history`
+deletes it with its earlier values.
 
 A project environment's configuration document keeps every version.
 `gregale environment env history` lists them newest first, with the keys each

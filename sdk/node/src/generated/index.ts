@@ -3956,6 +3956,7 @@ export type { SecretGroupValueResponse } from './models/SecretGroupValueResponse
 export type { SecretGroupValueUndoResponse } from './models/SecretGroupValueUndoResponse.js';
 export type { SecretGroupValueVersion } from './models/SecretGroupValueVersion.js';
 export type { SecretGroupValueVersionsResponse } from './models/SecretGroupValueVersionsResponse.js';
+export type { SecretHistoryPurgeResponse } from './models/SecretHistoryPurgeResponse.js';
 export type { SecretKey } from './models/SecretKey.js';
 export type { SecretReferenceEnvironment } from './models/SecretReferenceEnvironment.js';
 export type { SecretRevocationTarget } from './models/SecretRevocationTarget.js';
