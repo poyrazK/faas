@@ -7,13 +7,19 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
+	"os"
+	"os/signal"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -40,6 +46,14 @@ type Config struct {
 	RegistryRoot string `toml:"registry_root"`
 	// MetricsAddr serves /metrics when set (loopback or overlay).
 	MetricsAddr string `toml:"metrics_addr"`
+	// ListenAddr is the overlay listener for other nodes' gateways
+	// (tcp://<overlay address>:<port>), with mTLS from the tls_* paths
+	// (connection-survival ADR §6, pkg/pki FeatureForwarder). Empty serves
+	// the unix socket only.
+	ListenAddr  string `toml:"listen_addr"`
+	TLSCertPath string `toml:"tls_cert_path"`
+	TLSKeyPath  string `toml:"tls_key_path"`
+	TLSCAPath   string `toml:"tls_ca_path"`
 }
 
 func defaultConfig() Config {
@@ -54,6 +68,12 @@ func loadConfig(path string) (Config, error) {
 	}
 	if !filepath.IsAbs(cfg.SocketPath) || !filepath.IsAbs(cfg.RegistryRoot) {
 		return Config{}, errors.New("forwardd: socket_path and registry_root must be absolute")
+	}
+	if cfg.ListenAddr != "" && (cfg.TLSCertPath == "" || cfg.TLSKeyPath == "" || cfg.TLSCAPath == "") {
+		return Config{}, errors.New("forwardd: listen_addr needs tls_cert_path, tls_key_path and tls_ca_path")
+	}
+	if cfg.ListenAddr != "" && !strings.HasPrefix(cfg.ListenAddr, "tcp://") {
+		return Config{}, errors.New("forwardd: listen_addr must be tcp://<address>:<port>")
 	}
 	return cfg, nil
 }
@@ -75,6 +95,10 @@ func run(ctx context.Context, log *slog.Logger) error {
 	}
 	gsrv := grpc.NewServer(wire.TraceServerOptions()...)
 	forwardpb.RegisterForwarderServer(gsrv, impl)
+	overlay, overlayLis, err := overlayServer(ctx, cfg, impl, log)
+	if err != nil {
+		return err
+	}
 
 	var metricsSrv *http.Server
 	if cfg.MetricsAddr != "" {
@@ -88,8 +112,12 @@ func run(ctx context.Context, log *slog.Logger) error {
 		}()
 	}
 
-	serveErr := make(chan error, 1)
+	serveErr := make(chan error, 2)
 	go func() { serveErr <- gsrv.Serve(lis) }()
+	if overlay != nil {
+		go func() { serveErr <- overlay.Serve(overlayLis) }()
+		log.Info("forwardd: serving the overlay", "addr", cfg.ListenAddr)
+	}
 	log.Info("forwardd: serving", "socket", cfg.SocketPath, "registry", cfg.RegistryRoot)
 	select {
 	case err := <-serveErr:
@@ -98,17 +126,75 @@ func run(ctx context.Context, log *slog.Logger) error {
 	}
 	// Streams end with their bridge sessions; a stop cuts them (generations
 	// that hand them over are P3).
-	stopped := make(chan struct{})
-	go func() { gsrv.GracefulStop(); close(stopped) }()
-	select {
-	case <-stopped:
-	case <-time.After(5 * time.Second):
-		gsrv.Stop()
+	stopGracefully(gsrv)
+	if overlay != nil {
+		stopGracefully(overlay)
 	}
 	if metricsSrv != nil {
 		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 		defer cancel()
 		_ = metricsSrv.Shutdown(shutdownCtx)
+	}
+	return nil
+}
+
+// stopGracefully ends srv's streams, cutting those still open after 5 s.
+func stopGracefully(srv *grpc.Server) {
+	stopped := make(chan struct{})
+	go func() { srv.GracefulStop(); close(stopped) }()
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		srv.Stop()
+	}
+}
+
+// overlayServer builds the overlay listener's server (ADR §6): mTLS whose
+// handshake admits only forwardd.Callers, the same check on every stream,
+// and the leaf reloaded on SIGHUP, which the feature leaf's renewal sends.
+// It returns a nil server when listen_addr is unset.
+func overlayServer(ctx context.Context, cfg Config, impl forwardpb.ForwarderServer, log *slog.Logger) (*grpc.Server, net.Listener, error) {
+	if cfg.ListenAddr == "" {
+		// A systemd reload must not end a forwardd with nothing to reload.
+		signal.Ignore(syscall.SIGHUP)
+		return nil, nil, nil
+	}
+	verifier := wire.NewInmemNodeVerifier()
+	verifier.Set(forwardd.Callers)
+	load := func() (*tls.Config, error) {
+		return wire.LoadServerTLSConfigWithPrefixAndVerifierAndReload("", cfg.TLSCertPath, cfg.TLSKeyPath, cfg.TLSCAPath, verifier, nil)
+	}
+	boot, err := load()
+	if err != nil || boot == nil {
+		return nil, nil, fmt.Errorf("forwardd: overlay TLS: %w", errors.Join(err, errNoTLS(boot)))
+	}
+	rotator := wire.NewTLSRotator(boot)
+	tlsCfg, err := wire.LoadServerTLSConfigWithPrefixAndVerifierAndReload("", cfg.TLSCertPath, cfg.TLSKeyPath, cfg.TLSCAPath, verifier, rotator.Reload(boot))
+	if err != nil {
+		return nil, nil, fmt.Errorf("forwardd: overlay TLS: %w", err)
+	}
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	go func() {
+		<-ctx.Done()
+		signal.Stop(hup)
+	}()
+	go wire.WatchTLSReload(ctx, log, hup, rotator, load)
+
+	lis, err := wire.ListenAs(ctx, cfg.ListenAddr, tlsCfg, "")
+	if err != nil {
+		return nil, nil, fmt.Errorf("forwardd: overlay listen: %w", err)
+	}
+	srv := grpc.NewServer(append(append(wire.ServerCredsOrEmpty(tlsCfg), wire.TraceServerOptions()...),
+		grpc.ChainStreamInterceptor(forwardd.CallerPolicy()))...)
+	forwardpb.RegisterForwarderServer(srv, impl)
+	return srv, lis, nil
+}
+
+// errNoTLS names a TLS load that returned no config.
+func errNoTLS(cfg *tls.Config) error {
+	if cfg == nil {
+		return errors.New("no TLS material")
 	}
 	return nil
 }

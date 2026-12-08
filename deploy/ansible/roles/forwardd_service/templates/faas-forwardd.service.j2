@@ -16,6 +16,8 @@ Type=simple
 User={{ forwardd_user }}
 Group={{ forwardd_user }}
 ExecStart=/opt/faas/current/bin/forwardd -config /etc/faas/forwardd.toml
+# Re-reads the overlay leaf (slice 6); the unix listener ignores it.
+ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=2s
 MemoryHigh=768M

@@ -1046,6 +1046,37 @@ its own.
         `faas-forward`; the socket's group and mode bound who connects.
       - The session hello does not name the instance.
       - Nothing scrapes forwardd's metrics yet.
+  - Slice 6, overlay listener and registration (2026-12-08).
+    - **Listener.** With `listen_addr` (`tcp://`) and its three TLS paths
+      set, forwardd also serves `Forwarder` on the overlay, on a gRPC server
+      separate from the unix one. mTLS admits only the gatewayd,
+      gatewayd-internal and schedd leaves (`forwardd.Callers`), and a stream
+      interceptor checks the same on every stream. The leaf reloads on
+      SIGHUP; with no overlay, forwardd ignores SIGHUP.
+    - **Leaf.** The fleet PKI's `forwarder` feature leaf, compute-only: a
+      server leaf in `forwardd/` whose CN is the node's
+      `compute_nodes.name` and whose SAN is `forwardd.faas`. It is a feature
+      leaf, outside `Roles()`, so a release that predates it still installs.
+      The control plane issues it, like the secret-opener leaf. The node
+      installs the key `root:faas-forward 0440` and reloads forwardd.
+    - **Registration.** Migration `20261208213000100` adds
+      `compute_nodes.forward_target_url`, with a CHECK for
+      `tcp://host:port`. vmmd's registration writes it from
+      `[compute_node].forward_target_url` or `FAAS_FORWARD_TARGET_URL`.
+      vmmd's value wins on conflict, including none, which clears it. So
+      each node turns forwardd on and back off by itself, at a vmmd
+      restart. The operator path leaves the column alone. N-1 vmmd neither
+      reads nor writes it.
+    - **The role.** `forwardd_overlay_enabled` (off) issues and installs the
+      leaf and sets `listen_addr` to `tcp://0.0.0.0:50054`. It installs the
+      vmmd drop-in for the target: vmmd's target host with port 50054.
+      Turning forwardd or the overlay off removes the drop-in.
+    - **Still open, for slice 7.**
+      - Callers do not read the column yet.
+      - nftables does not open 50054 yet.
+      - A column left by a node whose forwardd later stopped is cleared
+        only at vmmd's next restart, so callers must fall back to vmmd when
+        forwardd is unreachable.
 
   After P2, a vmmd restart cuts nothing, given vmmd adoption.
 - **P3 Generations.**

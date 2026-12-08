@@ -151,10 +151,25 @@ const FeatureAgentd = "agentd"
 // AgentdScheddClient is agentd's schedd client CN.
 const AgentdScheddClient = "agentd.faas"
 
+// FeatureForwarder is forwardd's overlay listener (connection-survival ADR
+// §6): a server leaf on each compute node that runs forwardd with
+// forward_listen_addr. Its CN is the compute node's name (RoleUsesNodeIdentity:
+// it is in ForwarddDirectory), so a gateway that dials a node's forwardd can
+// check it reached that node; its SAN is forwardd.faas, the name callers
+// dial. Compute nodes only.
+const FeatureForwarder = "forwarder"
+
+// forwardd's leaf identity. The server leaf's CN is the compute node's name;
+// ForwarddServerName is its SAN and its placeholder in the role table.
+const (
+	ForwarddServerName = "forwardd.faas"
+	ForwarddDirectory  = "forwardd"
+)
+
 // FeatureComputeOnly reports whether feature has leaves on compute hosts
 // only.
 func FeatureComputeOnly(feature string) bool {
-	return feature == FeatureDBLogin
+	return feature == FeatureDBLogin || feature == FeatureForwarder
 }
 
 // FeatureControlPlaneOnly reports whether feature has leaves on the control
@@ -171,7 +186,7 @@ func SharedDirectoryFeatureLeaf(role Role) bool {
 
 // Features lists the known feature-leaf sets.
 func Features() []string {
-	return []string{FeatureLiveQueries, FeaturePlatformLogs, FeatureOutboundRelay, FeatureArtifactSigner, FeatureSecretOpener, FeatureDBLogin, FeatureAgentd}
+	return []string{FeatureLiveQueries, FeaturePlatformLogs, FeatureOutboundRelay, FeatureArtifactSigner, FeatureSecretOpener, FeatureDBLogin, FeatureAgentd, FeatureForwarder}
 }
 
 // FeatureRoles returns the leaves a host of boxRole carries for feature, or
@@ -205,6 +220,8 @@ func FeatureRoles(feature, boxRole string) []Role {
 			{CommonName: ApidRegistryCheckClient, Kind: KindClient, Directory: "secretd-registry-check", Filename: "apid", AltNames: ProductionSANs(ApidRegistryCheckClient)},
 		}
 		compute = []Role{{CommonName: VmmdSecretdClient, Kind: KindClient, Directory: SecretdClientDirectory, Filename: "vmmd", AltNames: ProductionSANs(VmmdSecretdClient)}}
+	case FeatureForwarder:
+		compute = []Role{{CommonName: ForwarddServerName, Kind: KindServer, Directory: ForwarddDirectory, Filename: "server", AltNames: ProductionSANs(ForwarddServerName)}}
 	case FeatureAgentd:
 		controlPlane = []Role{{CommonName: AgentdScheddClient, Kind: KindClient, Directory: "agentd", Filename: "schedd-client", AltNames: ProductionSANs(AgentdScheddClient)}}
 	case FeatureDBLogin:

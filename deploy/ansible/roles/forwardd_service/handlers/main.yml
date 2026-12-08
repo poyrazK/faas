@@ -14,3 +14,9 @@
     name: faas-forwardd.service
     state: restarted
     daemon_reload: true
+
+# A renewed overlay leaf: forwardd re-reads it on SIGHUP (ExecReload).
+- name: reload forwardd
+  ansible.builtin.systemd_service:
+    name: faas-forwardd.service
+    state: reloaded

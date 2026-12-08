@@ -6183,7 +6183,14 @@ type ComputeNode struct {
 	// latter is the vmmd gRPC endpoint and the two services may use different
 	// ports, certificates, or network paths. nil means the node is not yet
 	// eligible for public data-plane ingress.
-	GatewayTargetURL   *string
+	GatewayTargetURL *string
+	// ForwardTargetURL is forwardd's overlay endpoint on this node
+	// (tcp://host:port, migration 20261208213000100). vmmd's registration
+	// writes it from its own configuration and its value wins on conflict,
+	// so a node turns forwardd forwarding on and off by itself; nil means
+	// callers forward through vmmd (connection-survival ADR §1). Only the
+	// vmmd registration path writes it; readers arrive with slice 7.
+	ForwardTargetURL   *string
 	VPCPUs             int
 	MemMB              int
 	MaxConcurrency     int

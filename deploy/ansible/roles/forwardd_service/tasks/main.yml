@@ -1,5 +1,15 @@
 ---
-# forwardd (connection-survival ADR §1, §6; P2 slice 5c). See defaults.
+# forwardd (connection-survival ADR §1, §6; P2 slices 5c and 6). See defaults.
+
+# Before the early exit, so turning forwardd off also stops vmmd publishing
+# its overlay target: at vmmd's next restart the column clears and callers
+# forward through vmmd again.
+- name: forwardd — stop publishing an overlay target
+  ansible.builtin.file:
+    path: /etc/systemd/system/faas-vmmd.service.d/zz-faas-forward-target.conf
+    state: absent
+  when: not (forwardd_enabled | bool and forwardd_overlay_enabled | bool)
+  notify: reload systemd for forwardd
 
 - name: forwardd — skip when off
   ansible.builtin.meta: end_role
@@ -20,6 +30,10 @@
     system: true
     shell: /usr/sbin/nologin
     create_home: false
+
+- name: forwardd — overlay listener and its leaf (slice 6)
+  ansible.builtin.include_tasks: overlay.yml
+  when: forwardd_overlay_enabled | bool
 
 - name: forwardd — install the config
   ansible.builtin.template:
@@ -66,6 +80,23 @@
       # forwardd's group (connection-survival ADR §6, FAAS_FORWARD_GROUP).
       [Service]
       Environment=FAAS_FORWARD_GROUP={{ forwardd_user }}
+  notify: reload systemd for forwardd
+
+# vmmd registers this as compute_nodes.forward_target_url at its next
+# restart; without the drop-in it clears the column, so callers forward
+# through vmmd again.
+- name: forwardd — publish the overlay target through vmmd
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/faas-vmmd.service.d/zz-faas-forward-target.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # {{ ansible_managed }}
+      # forwardd's overlay target (connection-survival ADR §1, FAAS_FORWARD_TARGET_URL).
+      [Service]
+      Environment=FAAS_FORWARD_TARGET_URL={{ forwardd_overlay_target_url }}
+  when: forwardd_overlay_enabled | bool
   notify: reload systemd for forwardd
 
 - name: forwardd — check for the released binary
