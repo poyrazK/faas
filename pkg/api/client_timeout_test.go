@@ -132,6 +132,47 @@ func TestRequestTimeoutOperationBudgets(t *testing.T) {
 	}
 }
 
+func TestSandboxSourceUploadRequestBudget(t *testing.T) {
+	const origin = "https://example.test"
+	for _, test := range []struct {
+		name   string
+		client *api.Client
+		caller time.Duration
+		want   time.Duration
+	}{
+		{"default", api.NewClient(origin, "test-token"), 0, api.SandboxSourceUploadTimeout},
+		{"request override", api.NewClientWithRequestTimeout(origin, "test-token", time.Minute), 0, time.Minute},
+		{"upload override", api.NewClientWithDeployTimeout(origin, "test-token", 2*time.Minute), 0, 2 * time.Minute},
+		{"caller deadline", api.NewClient(origin, "test-token"), 2 * time.Second, 2 * time.Second},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := t.Context()
+			if test.caller > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, test.caller)
+				defer cancel()
+			}
+			called := false
+			test.client.WrapTransport(func(http.RoundTripper) http.RoundTripper {
+				return timeoutRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+					called = true
+					deadline, ok := r.Context().Deadline()
+					if remaining := time.Until(deadline); !ok || remaining > test.want || remaining < test.want-time.Second {
+						t.Errorf("source upload budget = %s, want %s", remaining, test.want)
+					}
+					if r.Header.Get("Authorization") != "Bearer test-token" {
+						t.Error("source upload lost authorization")
+					}
+					return &http.Response{StatusCode: http.StatusCreated, Header: make(http.Header), ContentLength: 2, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+				})
+			})
+			if _, err := test.client.UploadSandboxSource(ctx, strings.NewReader("archive"), 7, strings.Repeat("a", 64)); err != nil || !called {
+				t.Fatalf("source upload failed: %v (transport called=%v)", err, called)
+			}
+		})
+	}
+}
+
 func TestCacheRefreshRecheckUsesItsOperationBudget(t *testing.T) {
 	for _, test := range []struct {
 		name     string

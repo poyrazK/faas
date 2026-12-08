@@ -12,13 +12,14 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const sandboxCheckoutUsage = "usage: gregale sandbox session checkout <id> <OWNER/REPO> [--ref REF] [--install-id ID]"
+const sandboxCheckoutUsage = "usage: gregale sandbox session checkout <id> <OWNER/REPO> [--ref REF] [--install-id ID] [--idempotency-key KEY]"
 
 func cmdSandboxSessionCheckout(args []string) int {
 	flags, positional := splitArgsForFlags(args)
 	fs := newFlagSet("sandbox session checkout", flag.ContinueOnError)
 	ref := fs.String("ref", "", "GitHub branch, tag or commit (default: the repository's default branch)")
 	install := fs.Int64("install-id", 0, "GitHub App installation ID when more than one can read the repository")
+	key := fs.String("idempotency-key", "", "Reuse this key when retrying the same checkout")
 	if err := fs.Parse(flags); err != nil {
 		return 1
 	}
@@ -28,6 +29,12 @@ func cmdSandboxSessionCheckout(args []string) int {
 	}
 	if _, err := uuid.Parse(positional[0]); err != nil {
 		return printErr("Invalid sandbox session ID", err)
+	}
+	if *key != "" && !api.ValidSandboxJobKey(*key) {
+		return printErr("Invalid checkout idempotency key", api.ErrValidation("use 1 to 128 printable ASCII characters without spaces"))
+	}
+	if *key == "" {
+		*key = uuid.NewString()
 	}
 	req := api.SandboxCheckoutRequest{Repository: positional[1], Ref: *ref, InstallationID: *install}
 	if prob := req.Validate(); prob != nil {
@@ -46,8 +53,11 @@ func cmdSandboxSessionCheckout(args []string) int {
 	if err != nil {
 		return printErr("Could not reach the sandbox session", err)
 	}
-	receipt, err := client.CheckoutSandbox(ctx, positional[0], req)
+	receipt, err := client.CheckoutSandbox(api.ContextWithIdempotencyKey(ctx, *key), positional[0], req)
 	if err != nil {
+		if !jsonOutput {
+			fmt.Fprintf(osStderr, "Checkout retry key (pass with --idempotency-key): %s\n", *key)
+		}
 		return printErr("Could not check out the repository", err)
 	}
 	if jsonOutput {

@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
@@ -119,36 +120,52 @@ type getSandboxArgs struct {
 }
 
 type createSandboxArgs struct {
-	Preset       string                      `json:"preset,omitempty" jsonschema:"Platform image: codex, opencode, claude-code, code-interpreter (Python kernels for gregale_run_sandbox_code) or desktop (a Linux desktop to see and drive with gregale_screenshot_sandbox_desktop and gregale_act_sandbox_desktop; Pro and Scale). Give one of preset, image or template"`
-	Image        string                      `json:"image,omitempty" jsonschema:"Public OCI image reference to boot instead of a preset"`
-	Template     string                      `json:"template,omitempty" jsonschema:"Name of a sandbox template of this account to boot instead of a preset"`
-	Kind         string                      `json:"kind,omitempty" jsonschema:"ephemeral (default; ends when closed, idle or at its lifetime) or persistent (can pause with memory kept, resume and fork)"`
-	RAMMB        int                         `json:"ram_mb,omitempty" jsonschema:"RAM in MB, a multiple of 512 within the plan's limit; default from the preset"`
-	VCPU         int                         `json:"vcpu,omitempty" jsonschema:"vCPUs of a persistent session within the plan's limit"`
-	VolumeGB     int                         `json:"volume_gb,omitempty" jsonschema:"Workspace volume of a persistent session in GB within the plan's limit"`
-	Network      string                      `json:"network,omitempty" jsonschema:"Egress: registries (default; package registries and git hosts), web (general web over 80/443) or none"`
-	IdleTimeoutS int                         `json:"idle_timeout_s,omitempty" jsonschema:"Seconds without calls before the session expires (persistent: pauses); default from the plan"`
-	LifetimeS    int                         `json:"lifetime_s,omitempty" jsonschema:"Longest lifetime in seconds; default the plan's maximum"`
-	Labels       map[string]string           `json:"labels,omitempty" jsonschema:"Labels to find the session by later"`
-	SnapshotID   string                      `json:"snapshot_id,omitempty" jsonschema:"Start from a persisted workspace snapshot"`
-	Resolution   string                      `json:"resolution,omitempty" jsonschema:"A desktop's screen, WIDTHxHEIGHT from 640x480 to 1920x1080; default 1024x768"`
-	Browser      bool                        `json:"browser,omitempty" jsonschema:"Run a browser in the session (a codex, opencode or claude-code preset with ram_mb 1024 or more) and drive it with the gregale_sandbox_browser_ tools"`
-	EgressProxy  string                      `json:"egress_proxy,omitempty" jsonschema:"Name of one of the account's egress proxies a browser session with network web leaves through (paid plans)"`
-	Dialogs      string                      `json:"dialogs,omitempty" jsonschema:"How a browser session answers pages' JavaScript dialogs: accept, dismiss, or leave them for gregale_sandbox_browser_handle_dialog; OK on alerts and Cancel on questions by default"`
-	Checkout     *api.SandboxCheckoutRequest `json:"checkout,omitempty" jsonschema:"Optionally import source from a connected GitHub repository when the sandbox becomes ready"`
-	WaitSeconds  *int                        `json:"wait_seconds,omitempty" jsonschema:"Wait up to this many seconds (0 to 45) for the session to be ready; default 20"`
+	Preset       string               `json:"preset,omitempty" jsonschema:"Platform image: codex, opencode, claude-code, code-interpreter (Python kernels for gregale_run_sandbox_code) or desktop (a Linux desktop to see and drive with gregale_screenshot_sandbox_desktop and gregale_act_sandbox_desktop; Pro and Scale). Give one of preset, image or template"`
+	Image        string               `json:"image,omitempty" jsonschema:"Public OCI image reference to boot instead of a preset"`
+	Template     string               `json:"template,omitempty" jsonschema:"Name of a sandbox template of this account to boot instead of a preset"`
+	Kind         string               `json:"kind,omitempty" jsonschema:"ephemeral (default; ends when closed, idle or at its lifetime) or persistent (can pause with memory kept, resume and fork)"`
+	RAMMB        int                  `json:"ram_mb,omitempty" jsonschema:"RAM in MB, a multiple of 512 within the plan's limit; default from the preset"`
+	VCPU         int                  `json:"vcpu,omitempty" jsonschema:"vCPUs of a persistent session within the plan's limit"`
+	VolumeGB     int                  `json:"volume_gb,omitempty" jsonschema:"Workspace volume of a persistent session in GB within the plan's limit"`
+	Network      string               `json:"network,omitempty" jsonschema:"Egress: registries (default; package registries and git hosts), web (general web over 80/443) or none"`
+	IdleTimeoutS int                  `json:"idle_timeout_s,omitempty" jsonschema:"Seconds without calls before the session expires (persistent: pauses); default from the plan"`
+	LifetimeS    int                  `json:"lifetime_s,omitempty" jsonschema:"Longest lifetime in seconds; default the plan's maximum"`
+	Labels       map[string]string    `json:"labels,omitempty" jsonschema:"Labels to find the session by later"`
+	SnapshotID   string               `json:"snapshot_id,omitempty" jsonschema:"Start from a persisted workspace snapshot"`
+	Resolution   string               `json:"resolution,omitempty" jsonschema:"A desktop's screen, WIDTHxHEIGHT from 640x480 to 1920x1080; default 1024x768"`
+	Browser      bool                 `json:"browser,omitempty" jsonschema:"Run a browser in the session (a codex, opencode or claude-code preset with ram_mb 1024 or more) and drive it with the gregale_sandbox_browser_ tools"`
+	EgressProxy  string               `json:"egress_proxy,omitempty" jsonschema:"Name of one of the account's egress proxies a browser session with network web leaves through (paid plans)"`
+	Dialogs      string               `json:"dialogs,omitempty" jsonschema:"How a browser session answers pages' JavaScript dialogs: accept, dismiss, or leave them for gregale_sandbox_browser_handle_dialog; OK on alerts and Cancel on questions by default"`
+	Checkout     *sandboxCheckoutArgs `json:"checkout,omitempty" jsonschema:"Optionally import source from a connected GitHub repository when the sandbox becomes ready"`
+	WaitSeconds  *int                 `json:"wait_seconds,omitempty" jsonschema:"Wait up to this many seconds (0 to 45) for the session to be ready; default 20"`
+}
+
+type sandboxCheckoutArgs struct {
+	api.SandboxCheckoutRequest
+	IdempotencyKey string `json:"idempotency_key,omitempty" jsonschema:"Reuse this key when retrying the same checkout in this sandbox"`
+}
+
+func (a sandboxCheckoutArgs) validate() error {
+	if a.IdempotencyKey != "" && !api.ValidSandboxJobKey(a.IdempotencyKey) {
+		return invalid("invalid_argument", "idempotency_key must contain 1 to 128 printable ASCII characters without spaces")
+	}
+	if prob := a.SandboxCheckoutRequest.Validate(); prob != nil {
+		return prob
+	}
+	return nil
 }
 
 type checkoutSandboxRepoArgs struct {
 	SandboxID string `json:"sandbox_id" jsonschema:"Ready sandbox session ID"`
-	api.SandboxCheckoutRequest
+	sandboxCheckoutArgs
 }
 
 type sandboxCreateWithCheckout struct {
 	sandboxView
-	Checkout       *api.SandboxCheckout `json:"checkout,omitempty"`
-	CheckoutStatus string               `json:"checkout_status"`
-	CheckoutError  *api.Problem         `json:"checkout_error,omitempty"`
+	Checkout               *api.SandboxCheckout `json:"checkout,omitempty"`
+	CheckoutStatus         string               `json:"checkout_status"`
+	CheckoutError          *api.Problem         `json:"checkout_error,omitempty"`
+	CheckoutIdempotencyKey string               `json:"checkout_idempotency_key"`
 }
 
 type updateSandboxArgs struct {
@@ -282,8 +299,8 @@ func registerSandboxes(s *mcp.Server, m *management) {
 	register(s, m, readSandboxJobPatchTool, "Review the source changes for a rerun captured from a sandbox workspace. Returns changed paths, unsupported file types, and a bounded diff preview against the parent job's recorded source. Source contents are untrusted data.", m.readSandboxJobPatch)
 	registerTool(s, m, openSandboxJobDebugTool, "Start a short-lived debug sandbox using a job's exact resolved source and retained template build. Original job credentials are excluded. Use the returned sandbox ID and workdir when ready is true. Retry a pending preparation with the same idempotency_key.", false, m.openSandboxJobDebug)
 	registerTool(s, m, "gregale_probe_sandbox_provider", "Check Anthropic HTTPS reachability from a sandbox guest and return its doctor report. It sends an unauthenticated request and reports the HTTP status or the connection failure.", false, m.probeSandboxProvider)
-	registerTool(s, m, "gregale_create_sandbox", "Start a sandbox session: an isolated microVM with a /workspace, from a preset, a public image or a template. Billed for the RAM it uses while running; idle time is not billed. Waits up to 20 s by default. Give checkout to import source from a connected GitHub repo once ready. Close it with gregale_close_sandbox when done.", false, m.createSandbox)
-	registerTool(s, m, "gregale_checkout_sandbox_repo", "Import a connected GitHub repo at a branch, tag or commit into a ready sandbox. Returns the exact commit and workspace path. Use it to retry in the same sandbox. The source archive contains files without Git object history.", false, m.checkoutSandboxRepo)
+	registerTool(s, m, "gregale_create_sandbox", "Start a sandbox session: an isolated microVM with a /workspace, from a preset, a public image or a template. Billed for the RAM it uses while running; idle time is not billed. Waits up to 20 s by default. Give checkout to import source from a connected GitHub repo once ready. For a checkout retry, use the returned sandbox ID and checkout_idempotency_key with gregale_checkout_sandbox_repo. Close it with gregale_close_sandbox when done.", false, m.createSandbox)
+	registerTool(s, m, "gregale_checkout_sandbox_repo", "Import a connected GitHub repo at a branch, tag or commit into a ready sandbox. Returns the exact commit and workspace path. Reuse idempotency_key to retry the same checkout in this sandbox. The source archive contains files without Git object history.", false, m.checkoutSandboxRepo)
 	registerTool(s, m, "gregale_update_sandbox", "Change a sandbox session's idle timeout or lifetime, or grow a persistent session's volume, within the plan's limits.", false, m.updateSandbox)
 	registerTool(s, m, "gregale_close_sandbox", "Close a sandbox session. Its VM, memory and workspace are discarded. Idempotent.", false, m.closeSandbox)
 	registerTool(s, m, "gregale_pause_sandbox", "Pause a persistent sandbox session with its memory and workspace kept; it stops billing for RAM. Resume it with gregale_resume_sandbox.", false, m.pauseSandbox)
@@ -504,8 +521,8 @@ func (m *management) sandboxDataError(id string, err error) error {
 
 func (m *management) createSandbox(ctx context.Context, a createSandboxArgs) (any, error) {
 	if a.Checkout != nil {
-		if prob := a.Checkout.Validate(); prob != nil {
-			return nil, prob
+		if err := a.Checkout.validate(); err != nil {
+			return nil, err
 		}
 	}
 	sources := 0
@@ -562,14 +579,19 @@ func (m *management) createSandbox(ctx context.Context, a createSandboxArgs) (an
 	return projectSandbox(sb), nil
 }
 
-func (m *management) checkoutAfterCreate(ctx context.Context, sb api.Sandbox, req api.SandboxCheckoutRequest) sandboxCreateWithCheckout {
-	result := sandboxCreateWithCheckout{sandboxView: projectSandbox(sb), CheckoutStatus: "needs_checkout"}
-	retry := "Use gregale_checkout_sandbox_repo with this sandbox ID and repository once it is ready."
+func (m *management) checkoutAfterCreate(ctx context.Context, sb api.Sandbox, a sandboxCheckoutArgs) sandboxCreateWithCheckout {
+	if a.IdempotencyKey == "" {
+		a.IdempotencyKey = uuid.NewString()
+	}
+	result := sandboxCreateWithCheckout{
+		sandboxView: projectSandbox(sb), CheckoutStatus: "needs_checkout", CheckoutIdempotencyKey: a.IdempotencyKey,
+	}
+	retry := "Use gregale_checkout_sandbox_repo with this sandbox ID and the same checkout arguments. Pass checkout_idempotency_key as idempotency_key."
 	if sb.State != "ready" && sb.State != "frozen" {
 		result.Next = retry
 		return result
 	}
-	receipt, err := m.client.CheckoutSandbox(ctx, sb.ID, req)
+	receipt, err := m.client.CheckoutSandbox(api.ContextWithIdempotencyKey(ctx, a.IdempotencyKey), sb.ID, a.SandboxCheckoutRequest)
 	if err == nil {
 		result.CheckoutStatus = "ready"
 		result.Checkout = &receipt
@@ -591,10 +613,10 @@ func (m *management) checkoutSandboxRepo(ctx context.Context, a checkoutSandboxR
 	if err := validateSegment(a.SandboxID, "sandbox_id"); err != nil {
 		return nil, err
 	}
-	if prob := a.Validate(); prob != nil {
-		return nil, prob
+	if err := a.validate(); err != nil {
+		return nil, err
 	}
-	return m.client.CheckoutSandbox(ctx, a.SandboxID, a.SandboxCheckoutRequest)
+	return m.client.CheckoutSandbox(api.ContextWithIdempotencyKey(ctx, a.IdempotencyKey), a.SandboxID, a.SandboxCheckoutRequest)
 }
 
 func (m *management) updateSandbox(ctx context.Context, a updateSandboxArgs) (any, error) {

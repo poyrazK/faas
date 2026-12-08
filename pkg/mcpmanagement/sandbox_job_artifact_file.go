@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"net/http"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -83,6 +84,11 @@ func (m *management) readVerifiedSandboxArtifact(ctx context.Context, receipt ap
 	maxBytes := int64(api.SandboxWorkspaceArchiveMaxMB[api.PlanScale.PlanIndex()]) << 20
 	if receipt.Bytes <= 0 || receipt.Bytes > maxBytes {
 		return invalid("sandbox_job_archive_invalid", "the archive receipt has an invalid size")
+	}
+	if api.SandboxArchiveDownloadTimeout(receipt.Bytes) > sandboxArtifactInspectionTimeout {
+		return &api.APIError{Problem: *api.NewProblem(http.StatusRequestEntityTooLarge, api.CodeSandboxArtifactInspectionTooLarge,
+			"Artifact too large to inspect", "the archive cannot be verified within the MCP request budget").
+			WithHint("Use gregale_get_sandbox_job_artifact with this job ID to download the archive.")}
 	}
 	link, err := m.sandboxArchiveDownloadLink(ctx, receipt)
 	if err != nil {

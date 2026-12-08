@@ -225,6 +225,9 @@ const (
 	// CodeSandboxSnapshotNotFound: no such snapshot, or one not ready,
 	// expired or being deleted.
 	CodeSandboxSnapshotNotFound = "sandbox_snapshot_not_found"
+	// CodeSandboxArtifactInspectionTooLarge directs readers to download an
+	// archive whose verification would exceed the MCP request budget.
+	CodeSandboxArtifactInspectionTooLarge = "sandbox_job_artifact_inspection_too_large"
 	// CodeSandboxWorkspaceUnavailable: a session's persisted workspace could
 	// not be unpacked when it booted, or a persist could not be recorded.
 	CodeSandboxWorkspaceUnavailable = "sandbox_workspace_unavailable"

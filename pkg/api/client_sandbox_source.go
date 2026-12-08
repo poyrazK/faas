@@ -7,11 +7,16 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"sync"
 	"time"
 )
 
 // SandboxSourceUploadTimeout bounds an upload of a local workspace archive.
 const SandboxSourceUploadTimeout = 5 * time.Minute
+
+var sandboxSourceUploadTransport = sync.OnceValue(func() http.RoundTripper {
+	return newClientTransportWithHeaderTimeout(SandboxSourceUploadTimeout)
+})
 
 // SandboxSourceSHA256Header carries the lowercase SHA-256 of the compressed
 // source bytes. The server verifies it before publishing a snapshot.
@@ -46,7 +51,11 @@ func (c *Client) UploadSandboxSource(ctx context.Context, body io.Reader, size i
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
-	httpClient := *c.uploadHTTP()
+	client := c.uploadHTTP()
+	if c.deployHTTP == nil && !c.requestTimeoutExplicit && client.Timeout == DefaultClientTimeout {
+		client = c.sandboxSessionWithTimeout(c.token, SandboxSourceUploadTimeout, sandboxSourceUploadTransport).http
+	}
+	httpClient := *client
 	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	err = c.doReq(&httpClient, req, &snapshot)
 	return snapshot, err

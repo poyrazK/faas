@@ -1408,7 +1408,7 @@ HTTP 409 Conflict · Idempotency key conflict
 
 ### `idempotency_key_reused`
 
-HTTP 422 Unprocessable Entity · Idempotency key reused; Idempotency-Key reused
+HTTP 422 Unprocessable Entity · Idempotency-Key reused; Idempotency key reused
 
 See [Errors](errors.md).
 
@@ -1507,6 +1507,10 @@ HTTP 500 Internal Server Error or 503 Service Unavailable · Many operations sen
 HTTP 422 Unprocessable Entity · Invalid activity period
 
 See [Managed PostgreSQL](postgres.md#why-is-my-database-awake).
+
+### `invalid_argument`
+
+Invalid report path
 
 ### `invalid_autoscale_target_cpu_pct`
 
@@ -3676,11 +3680,7 @@ See [Edge rules](edge-rules.md), [Errors](errors.md), [Host an MCP server](mcp-h
 
 ### `request_too_large`
 
-HTTP 413 Request Entity Too Large · Event too large; MCP instance probe failed; Request body too large
-
-For larger uploads, use a bucket signed URL (gregale storage ... signed-url).
-
-See [Event-driven workloads](event-driven.md), [Plans and pricing](plans.md), [Storage](storage.md), [Edge rules](edge-rules.md).
+HTTP 413 Request Entity Too Large · Many operations send this code; the response's `title` and `detail` name the failure.
 
 ### `request_upload_timeout`
 

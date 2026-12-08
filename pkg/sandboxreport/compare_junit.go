@@ -25,6 +25,7 @@ type JUnitComparison struct {
 type ComparedReport struct {
 	Status string         `json:"status"`
 	Code   string         `json:"code,omitempty"`
+	Hint   string         `json:"hint,omitempty"`
 	Counts *ci.TestCounts `json:"counts,omitempty"`
 }
 
@@ -110,6 +111,9 @@ func unavailableReport(err error) (ComparedReport, []ci.JUnitCase, error) {
 		view.Status = "invalid"
 	case problem.Code == reportLimitExceeded:
 		view.Status = "limit_exceeded"
+	case problem.Code == api.CodeSandboxArtifactInspectionTooLarge:
+		view.Status = "limit_exceeded"
+		view.Hint = problem.Hint
 	default:
 		return ComparedReport{}, nil, err
 	}

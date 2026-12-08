@@ -29,6 +29,7 @@ type sandboxAPI struct {
 	reads           map[string]int
 	created         []api.CreateSandboxRequest
 	checkouts       []api.SandboxCheckoutRequest
+	checkoutKeys    []string
 	checkoutProblem *api.Problem
 	execs           []map[string]any
 	exposed         []api.ExposeSandboxPortRequest
@@ -106,6 +107,7 @@ func (f *sandboxAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		var req api.SandboxCheckoutRequest
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		f.checkouts = append(f.checkouts, req)
+		f.checkoutKeys = append(f.checkoutKeys, r.Header.Get("Idempotency-Key"))
 		if f.checkoutProblem != nil {
 			api.WriteProblem(w, f.checkoutProblem)
 			return
@@ -399,13 +401,20 @@ func TestSandboxCheckoutFromMCP(t *testing.T) {
 	t.Run("existing session", func(t *testing.T) {
 		f := newSandboxAPI()
 		cs, ctx := newClient(t, f)
-		out := callTool(t, ctx, cs, "gregale_checkout_sandbox_repo", map[string]any{
+		args := map[string]any{
 			"sandbox_id": "sbx-ready", "repository": "acme/private", "ref": "refs/tags/v1", "installation_id": 17,
-		}, false)
+			"idempotency_key": "recover-checkout",
+		}
 		want := api.SandboxCheckoutRequest{Repository: "acme/private", Ref: "refs/tags/v1", InstallationID: 17}
-		if stringField(t, out, "workdir") != "/workspace/checkout-123/repo" || stringField(t, out, "commit_sha") != strings.Repeat("a", 40) ||
-			len(f.checkouts) != 1 || f.checkouts[0] != want || len(f.dataAuth) != 0 {
-			t.Fatalf("checkout = %v, API requests = %+v", out, f.checkouts)
+		for range 2 {
+			out := callTool(t, ctx, cs, "gregale_checkout_sandbox_repo", args, false)
+			if stringField(t, out, "workdir") != "/workspace/checkout-123/repo" || stringField(t, out, "commit_sha") != strings.Repeat("a", 40) {
+				t.Fatalf("checkout = %v", out)
+			}
+		}
+		if !slices.Equal(f.checkouts, []api.SandboxCheckoutRequest{want, want}) ||
+			!slices.Equal(f.checkoutKeys, []string{"recover-checkout", "recover-checkout"}) || len(f.dataAuth) != 0 {
+			t.Fatalf("API requests = %+v with keys %v", f.checkouts, f.checkoutKeys)
 		}
 	})
 	for _, status := range []string{"ready", "needs_checkout", "failed"} {
@@ -424,6 +433,10 @@ func TestSandboxCheckoutFromMCP(t *testing.T) {
 			}, false)
 			if stringField(t, out, "id") != "sbx-new" || stringField(t, out, "checkout_status") != status {
 				t.Fatalf("create with checkout = %v", out)
+			}
+			key := stringField(t, out, "checkout_idempotency_key")
+			if !api.ValidSandboxJobKey(key) || status != "needs_checkout" && !slices.Equal(f.checkoutKeys, []string{key}) {
+				t.Fatalf("create returned checkout key %q, sent keys %v", key, f.checkoutKeys)
 			}
 			switch status {
 			case "ready":

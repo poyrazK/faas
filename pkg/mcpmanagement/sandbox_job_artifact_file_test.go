@@ -23,6 +23,9 @@ import (
 func TestSandboxJobMCPReadsVerifiedArtifactFile(t *testing.T) {
 	const jobID = "1d47e9c0-36c4-4db5-88bb-5e3e6501d5fc"
 	const afterID = "73f25cc0-e24b-48e4-b396-1590bbda8855"
+	const largeJobID = "8baac5c6-fa79-4efc-b276-fdebb14494ac"
+	const largeSnapshotID = "c791ee49-9cb1-4c66-8265-69c805483384"
+	const largeArchivePath = "/v1/sandbox-snapshots/" + largeSnapshotID + "/archive"
 	const expiredSnapshotID = "17f91867-5cea-4145-94f9-5fbfffdd0254"
 	const snapshotID = "3c5f493c-3cd5-41a2-b416-1ed64bc0d447"
 	const archivePath = "/v1/sandbox-snapshots/" + snapshotID + "/archive"
@@ -67,9 +70,17 @@ func TestSandboxJobMCPReadsVerifiedArtifactFile(t *testing.T) {
 		SnapshotID: snapshotID, Bytes: receipt.Bytes, SHA256: receipt.SHA256,
 		URL: archivePath + "?" + api.SandboxFileLinkTokenParam + "=" + ticket,
 	}
+	largeReceipt := receipt
+	largeReceipt.SnapshotID = largeSnapshotID
+	largeReceipt.Bytes = 2 << 30
+	largeLink := api.SandboxArchiveLink{
+		SnapshotID: largeSnapshotID, Bytes: largeReceipt.Bytes, SHA256: largeReceipt.SHA256,
+		URL: largeArchivePath + "?" + api.SandboxFileLinkTokenParam + "=" + ticket,
+	}
 	exitCode := 7
 	var corrupt atomic.Bool
 	var requests atomic.Int32
+	var largeLinkRequests atomic.Int32
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		if r.Method == http.MethodGet && r.URL.Path == archivePath {
@@ -96,6 +107,11 @@ func TestSandboxJobMCPReadsVerifiedArtifactFile(t *testing.T) {
 			expired := receipt
 			expired.SnapshotID = expiredSnapshotID
 			_ = json.NewEncoder(w).Encode(api.SandboxJob{ID: afterID, State: api.SandboxJobSucceeded, TemplateBuildID: "build-after", Archive: &expired})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/sandbox-jobs/"+largeJobID:
+			_ = json.NewEncoder(w).Encode(api.SandboxJob{ID: largeJobID, State: api.SandboxJobSucceeded, Archive: &largeReceipt})
+		case r.Method == http.MethodPost && r.URL.Path == largeArchivePath+"-link":
+			largeLinkRequests.Add(1)
+			_ = json.NewEncoder(w).Encode(largeLink)
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/sandbox-snapshots/"+expiredSnapshotID+"/archive-link":
 			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeSandboxSnapshotNotFound, "Snapshot not found", "the snapshot has expired"))
 		case r.Method == http.MethodPost && r.URL.Path == archivePath+"-link":
@@ -165,6 +181,35 @@ func TestSandboxJobMCPReadsVerifiedArtifactFile(t *testing.T) {
 	receiptOnly := callTool(t, ctx, cs, compareSandboxJobsTool, compareArgs, false)
 	if receiptOnly["junit"] != nil || receiptOnly["before"] == nil || receiptOnly["after"] == nil {
 		t.Fatalf("receipt-only comparison returned %v", receiptOnly)
+	}
+
+	for _, tool := range []string{readSandboxJobArtifactFileTool, listSandboxJobArtifactFilesTool, summarizeSandboxJobReportTool} {
+		args := map[string]any{"job_id": largeJobID}
+		if tool != listSandboxJobArtifactFilesTool {
+			args["path"] = reportPath
+		}
+		result := callTool(t, ctx, cs, tool, args, true)
+		if toolCode(t, result) != api.CodeSandboxArtifactInspectionTooLarge ||
+			!strings.Contains(stringField(t, result, "hint"), "gregale_get_sandbox_job_artifact") || result["url"] != nil {
+			t.Fatalf("large artifact inspection via %s returned %v", tool, result)
+		}
+	}
+	mixed := callTool(t, ctx, cs, compareSandboxJobsTool, map[string]any{
+		"before_job_id": largeJobID, "after_job_id": jobID, "path": reportPath,
+	}, false)
+	var mixedJUnit sandboxreport.JUnitComparison
+	if json.Unmarshal(mixed["junit"], &mixedJUnit) != nil || mixedJUnit.After.Counts == nil || *mixedJUnit.After.Counts != counts ||
+		mixedJUnit.Before.Status != "limit_exceeded" || mixedJUnit.Before.Code != api.CodeSandboxArtifactInspectionTooLarge ||
+		!strings.Contains(mixedJUnit.Before.Hint, "gregale_get_sandbox_job_artifact") || mixedJUnit.Delta != nil {
+		t.Fatalf("comparison with a large archive returned %v", mixed)
+	}
+	if largeLinkRequests.Load() != 0 {
+		t.Fatal("inspection requested a link for an archive that cannot fit its budget")
+	}
+	download := callTool(t, ctx, cs, "gregale_get_sandbox_job_artifact", map[string]any{"job_id": largeJobID}, false)
+	if largeLinkRequests.Load() != 1 || stringField(t, download, "url") != backend.URL+largeLink.URL ||
+		stringField(t, download, "sha256") != largeReceipt.SHA256 {
+		t.Fatalf("archive download fallback returned %v", download)
 	}
 
 	corrupt.Store(true)
