@@ -8614,7 +8614,7 @@ func (m *MemStore) cancelDeletedAppPipelineLocked(id string, now time.Time) {
 			b.Status = BuildCancelled
 			b.CancelledAt = &now
 			b.CancelledByDeploymentCascade = true
-			m.builds[buildID] = b
+			m.putBuildLocked(buildID, b)
 			if wasRunning {
 				m.enqueueBuildVMCleanupLocked(buildID, now)
 			}
@@ -11484,7 +11484,7 @@ func (m *MemStore) cancelDeploymentTx(ctx context.Context, id, principal string,
 			b.Status = BuildCancelled
 			b.CancelledAt = &now
 			b.CancelledByDeploymentCascade = true
-			m.builds[buildID] = b
+			m.putBuildLocked(buildID, b)
 			if wasRunning {
 				m.enqueueBuildVMCleanupLocked(buildID, now)
 			}
@@ -11645,7 +11645,7 @@ func (m *MemStore) MarkBuildCancelled(_ context.Context, buildID, _ string, casc
 	b.Status = BuildCancelled
 	b.CancelledAt = &when
 	b.CancelledByDeploymentCascade = cascade
-	m.builds[buildID] = b
+	m.putBuildLocked(buildID, b)
 	if wasRunning {
 		m.enqueueBuildVMCleanupLocked(buildID, when.UTC())
 	}
@@ -13329,7 +13329,7 @@ func (m *MemStore) CreateBuild(_ context.Context, deploymentID string, kind Depl
 	dep := m.deployments[deploymentID]
 	dep.BuildID = b.ID
 	m.putDeploymentLocked(deploymentID, dep)
-	m.builds[b.ID] = b
+	m.putBuildLocked(b.ID, b)
 	return b, nil
 }
 
@@ -13372,7 +13372,7 @@ func (m *MemStore) createBuildWithID(id, deploymentID string, kind DeploymentKin
 	dep.Status = DeployBuilding
 	dep.BuildID = id
 	m.putDeploymentLocked(deploymentID, dep)
-	m.builds[b.ID] = b
+	m.putBuildLocked(b.ID, b)
 	if notBefore != nil {
 		if m.buildNotBefore == nil {
 			m.buildNotBefore = map[string]time.Time{}
@@ -13468,7 +13468,7 @@ func (m *MemStore) UpdateBuildStatus(_ context.Context, id string, status BuildS
 	if finished {
 		b.FinishedAt = now
 	}
-	m.builds[id] = b
+	m.putBuildLocked(id, b)
 	return nil
 }
 
@@ -13564,7 +13564,7 @@ func (m *MemStore) SweepStuckRunningBuildsWithIDs(_ context.Context, threshold t
 		b.Status = BuildFailed
 		b.FailureClass = FailureTimeout
 		b.FinishedAt = now
-		m.builds[id] = b
+		m.putBuildLocked(id, b)
 		m.enqueueBuildVMCleanupLocked(id, now)
 		if d, ok := m.deployments[b.DeploymentID]; ok {
 			switch d.Status {
@@ -13714,7 +13714,7 @@ func (m *MemStore) SetBuildStartedAtForTest(id string, t time.Time) {
 		return
 	}
 	b.StartedAt = t
-	m.builds[id] = b
+	m.putBuildLocked(id, b)
 }
 
 // SetBuildEnqueuedAtForTest backdates a queued row so bounded-affinity tests
@@ -13727,7 +13727,7 @@ func (m *MemStore) SetBuildEnqueuedAtForTest(id string, t time.Time) {
 		return
 	}
 	b.EnqueuedAt = t
-	m.builds[id] = b
+	m.putBuildLocked(id, b)
 }
 
 // SetInstanceMigratedFromForTest is a test-only hook that lets
@@ -13777,7 +13777,7 @@ func (m *MemStore) ClaimQueuedBuild(_ context.Context, id string) (Build, error)
 	}
 	b.Status = BuildRunning
 	b.StartedAt = time.Now()
-	m.builds[id] = b
+	m.putBuildLocked(id, b)
 	return b, nil
 }
 
@@ -13805,7 +13805,7 @@ func (m *MemStore) ClaimQueuedBuildWithNodeAffinity(ctx context.Context, id, nod
 	}
 	b.Status = BuildRunning
 	b.StartedAt = time.Now()
-	m.builds[id] = b
+	m.putBuildLocked(id, b)
 	return b, nil
 }
 
@@ -13892,7 +13892,7 @@ func (m *MemStore) ClaimNextQueuedBuild(_ context.Context) (Build, error) {
 	b := m.builds[pick]
 	b.Status = BuildRunning
 	b.StartedAt = time.Now()
-	m.builds[pick] = b
+	m.putBuildLocked(pick, b)
 	return b, nil
 }
 
@@ -14006,7 +14006,7 @@ func (m *MemStore) ClaimNextQueuedBuildWithFairness(_ context.Context, fairnessW
 	b := m.builds[pick]
 	b.Status = BuildRunning
 	b.StartedAt = time.Now()
-	m.builds[pick] = b
+	m.putBuildLocked(pick, b)
 	return b, nil
 }
 
@@ -14085,7 +14085,7 @@ func (m *MemStore) ClaimNextQueuedBuildWithNodeAffinity(ctx context.Context, nod
 	b := m.builds[pick]
 	b.Status = BuildRunning
 	b.StartedAt = time.Now()
-	m.builds[pick] = b
+	m.putBuildLocked(pick, b)
 	return b, nil
 }
 
@@ -14118,7 +14118,7 @@ func (m *MemStore) RequeueBuild(_ context.Context, id string) error {
 	}
 	b.Status = BuildQueued
 	b.StartedAt = time.Time{}
-	m.builds[id] = b
+	m.putBuildLocked(id, b)
 	return nil
 }
 
@@ -14134,7 +14134,7 @@ func (m *MemStore) RequeueBuildIfClaim(_ context.Context, claim Build) error {
 	}
 	b.Status = BuildQueued
 	b.StartedAt = time.Time{}
-	m.builds[claim.ID] = b
+	m.putBuildLocked(claim.ID, b)
 	return nil
 }
 
@@ -14160,7 +14160,7 @@ func (m *MemStore) CreateCustomDomain(ctx context.Context, domain, appID, token 
 		return CustomDomain{}, err
 	}
 	m.dropCustomDomainTLSHostsLocked(domain)
-	m.domains[domain] = d
+	m.putCustomDomainLocked(domain, d)
 	return d, nil
 }
 
@@ -14286,7 +14286,7 @@ func (m *MemStore) MarkDomainVerified(ctx context.Context, domain string) error 
 	if err := m.checkMemTrafficDomainChangeLocked(ctx, d); err != nil {
 		return err
 	}
-	m.domains[domain] = d
+	m.putCustomDomainLocked(domain, d)
 	return nil
 }
 
@@ -14323,7 +14323,7 @@ func (m *MemStore) MarkDomainVerifiedIfChallenge(ctx context.Context, domain, to
 	if err := m.checkMemTrafficDomainChangeLocked(ctx, d); err != nil {
 		return false, err
 	}
-	m.domains[domain] = d
+	m.putCustomDomainLocked(domain, d)
 	return true, nil
 }
 
@@ -14357,7 +14357,7 @@ func (m *MemStore) UpdateCustomDomainCertStatus(ctx context.Context, domain stri
 	} else {
 		d.CertFailedAt = time.Time{}
 	}
-	m.domains[domain] = d
+	m.putCustomDomainLocked(domain, d)
 	return nil
 }
 
@@ -31218,7 +31218,7 @@ func (m *MemStore) replayAccountJobDeadLetterLocked(accountID string, event Dead
 	run.DeadLetterCount = 0
 	run.AggregateStatus = "running"
 	run.FinishedAt = nil
-	m.jobRuns[run.ID] = run
+	m.putJobRunLocked(run.ID, run)
 	event.ReplayedAt = &now
 	if m.deadLetterSnapshots == nil {
 		m.deadLetterSnapshots = make(map[string]DeadLetterEvent)
