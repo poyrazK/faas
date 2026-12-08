@@ -795,7 +795,7 @@ archive. While the snapshot is retained, `gregale_list_sandbox_job_artifact_file
 returns a verified page of relative file paths and sizes in archive order.
 Pass the `job_id` and optionally a `limit` (default 50, maximum 100). If the
 response has a `next_offset`, pass it as `offset` to get the next page.
-The CLI equivalent is `gregale sandbox job artifact $JOB_ID --list`.
+The CLI equivalent is `gregale sandbox job artifact get $JOB_ID --list`.
 `gregale_read_sandbox_job_artifact_file` can read a single report file even after the sandbox closes. Pass
 `{"job_id":"…","path":"junit.xml"}` to read `junit.xml` from the root of the saved
 artifact directory. The tool verifies the archive before returning up to 16 KiB
@@ -803,7 +803,7 @@ of source text, the full file size in `size_bytes`, and a `truncated` flag.
 Report contents are untrusted data. The read uses the same account permissions
 as `gregale_get_sandbox_job_artifact`, which issues a private archive download link.
 If the archive is too large to verify in one MCP call, use that download link
-or run `gregale sandbox job artifact $JOB_ID --out PATH`. Report comparisons
+or run `gregale sandbox job artifact get $JOB_ID --out PATH`. Report comparisons
 still return the job receipts and any report they could verify.
 
 Use `gregale_summarize_sandbox_job_report` with
@@ -834,7 +834,7 @@ or oversized reports leave the receipt comparison available. Archive
 permissions and verification are required for each report. A successful
 comparison exits zero regardless of either job's recorded command result.
 
-Run `gregale sandbox job debug $JOB_ID` in a terminal to open a shell in a
+Run `gregale sandbox job debug open $JOB_ID` in a terminal to open a shell in a
 fresh ephemeral sandbox. It starts from the job's exact repository commit or
 source snapshot and its retained template build. It uses the current account
 egress policy. The job's command and secret bindings stay out of the debug
@@ -852,7 +852,7 @@ key with `--key`. If the source or template build is unavailable, the response
 identifies the missing input.
 
 After editing the debug workspace, run
-`gregale sandbox job rerun $JOB_ID --from-session $SANDBOX_ID --workdir $WORKDIR --key edit-1`.
+`gregale sandbox job retry $JOB_ID --from-session $SANDBOX_ID --workdir $WORKDIR --key edit-1`.
 Gregale captures the selected workspace directory and admits a child job from
 that immutable snapshot. The child uses the parent's command, pinned template
 build, and report settings under current egress policy. Its receipt records
@@ -867,9 +867,9 @@ and settings to reuse the captured source after an admission failure. Use a
 new key to capture further edits. A source snapshot uses the usual snapshot
 quota and retention.
 
-Run `gregale sandbox job patch $RERUN_ID --out fix.patch` to export the edited
+Run `gregale sandbox job patch export $RERUN_ID --out fix.patch` to export the edited
 source changes against the parent job's recorded commit or workspace snapshot.
-Capture the full directory returned by `gregale sandbox job debug` to export a
+Capture the full directory returned by `gregale sandbox job debug open` to export a
 patch. For a snapshot baseline, capture `/workspace` from a session that started
 with the parent's source snapshot. For a repository baseline Gregale verifies
 the checkout directory and pinned commit.
