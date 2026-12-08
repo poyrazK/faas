@@ -56,11 +56,11 @@ func (s *Sandboxes) profileStore() browserProfileStore {
 // a capture (resume or fork) or reattached has its browser in memory
 // already, and keeps the profile only to save it.
 //
-// A store error is returned: a session that holds a profile never starts
-// without it, since a read_write one would then save an empty browser over
-// it. The load is bounded by the largest plan's profile size, not the
-// account's, so a downgrade never makes a saved profile unloadable; the
-// plan's size bounds new saves.
+// If a profile becomes protected after admission, an existing session may
+// recover its own workspace and capture. It skips the new archive and loses
+// the profile save hook. A first boot still fails if its profile cannot load.
+// The largest plan's profile size bounds the load and the owner's plan bounds
+// new saves.
 func (s *Sandboxes) sessionBrowserProfile(ctx context.Context, claim agentstore.SandboxClaim) (*agentstore.SessionBrowserProfile, *scheddpb.SandboxBrowserProfile, error) {
 	store := s.profileStore()
 	if store == nil || (!claim.Browser && claim.DesktopResolution == "") {
@@ -72,6 +72,13 @@ func (s *Sandboxes) sessionBrowserProfile(ctx context.Context, claim agentstore.
 	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("read session browser profile: %w", err)
+	}
+	if p.RestoreDenied {
+		if claim.Resuming || claim.Reattach != nil {
+			s.log.Info("sandbox: skipping a protected profile on recovery", "sandbox_id", claim.ID)
+			return nil, nil, nil
+		}
+		return nil, nil, agentstore.ErrSandboxAppReadRequired
 	}
 	out := &scheddpb.SandboxBrowserProfile{ProfileId: p.ProfileID, Mode: p.Mode, MaxBytes: browserProfileLoadMaxBytes(p.Kind),
 		OwnerId: p.OwnerID}

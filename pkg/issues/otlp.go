@@ -17,6 +17,7 @@ import (
 	tracecollector "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 )
 
 // ExtractOTLP accepts JSON-protobuf trace or log exports. The destination is
@@ -44,10 +45,36 @@ type OTLPGroup struct {
 	Err    error
 }
 
+// ExtractOTLPGroups parses an OTLP/HTTP JSON export.
 func ExtractOTLPGroups(raw []byte, signal string) ([]OTLPGroup, error) {
-	raw, err := otlpJSONIDs(raw, signal)
-	if err != nil {
-		return nil, err
+	return ExtractOTLPGroupsEncoded(raw, signal, false)
+}
+
+// ErrOTLPExportTooLarge marks the records beyond api.IssueOTLPExportMaxEvents
+// in one export. They are reported as rejected; the rest are accepted.
+var ErrOTLPExportTooLarge = errors.New("export carries more exception records than one request accepts; lower the exporter's batch size")
+
+// ExtractOTLPGroupsEncoded parses an OTLP/HTTP export in either encoding:
+// binary protobuf (the OTLP/HTTP default, "application/x-protobuf") or JSON.
+func ExtractOTLPGroupsEncoded(raw []byte, signal string, binary bool) ([]OTLPGroup, error) {
+	if !binary {
+		var err error
+		raw, err = otlpJSONIDs(raw, signal)
+		if err != nil {
+			return nil, err
+		}
+	}
+	unmarshal := func(message proto.Message, kind string) error {
+		if binary {
+			if proto.Unmarshal(raw, message) != nil {
+				return errors.New("invalid OTLP " + kind + " protobuf")
+			}
+			return nil
+		}
+		if (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(raw, message) != nil {
+			return errors.New("invalid OTLP " + kind + " JSON")
+		}
+		return nil
 	}
 	groups := []OTLPGroup{}
 	count := 0
@@ -64,8 +91,8 @@ func ExtractOTLPGroups(raw []byte, signal string) ([]OTLPGroup, error) {
 			return nil
 		}
 		count++
-		if count > api.IssueMaxBatchEvents {
-			return errors.New("too many exception events in one export")
+		if count > api.IssueOTLPExportMaxEvents {
+			return ErrOTLPExportTooLarge
 		}
 		if nanos == 0 || nanos > uint64(1<<63-1) {
 			return errors.New("exception timestamp is required and must fit int64")
@@ -86,7 +113,7 @@ func ExtractOTLPGroups(raw []byte, signal string) ([]OTLPGroup, error) {
 		if typ == "" {
 			typ = "Exception"
 		}
-		event := api.IssueEvent{OccurredAt: time.Unix(0, int64(nanos)).UTC(), ExceptionType: typ, Message: values["exception.message"], StackTrace: values["exception.stacktrace"], TraceID: hex.EncodeToString(trace), SpanID: hex.EncodeToString(span), RequestID: values["gregale.request_id"], InvocationID: values["gregale.invocation_id"], SourceKind: "exception"}
+		event := api.IssueEvent{OccurredAt: time.Unix(0, int64(nanos)).UTC(), ExceptionType: typ, Message: values["exception.message"], StackTrace: values["exception.stacktrace"], TraceID: hex.EncodeToString(trace), SpanID: hex.EncodeToString(span), RequestID: values["gregale.request_id"], InvocationID: otlpOptionalUUID(values["gregale.invocation_id"]), SourceKind: "exception"}
 		// The HTTP semantic conventions attach route and status to the span;
 		// log records (and explicit event attributes) may provide them directly.
 		issueOTLPHTTPContext(&event, parentAttrs)
@@ -133,8 +160,8 @@ func ExtractOTLPGroups(raw []byte, signal string) ([]OTLPGroup, error) {
 	switch signal {
 	case "traces":
 		var request tracecollector.ExportTraceServiceRequest
-		if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(raw, &request); err != nil {
-			return nil, errors.New("invalid OTLP trace JSON")
+		if err := unmarshal(&request, "trace"); err != nil {
+			return nil, err
 		}
 		for _, resource := range request.GetResourceSpans() {
 			for _, scope := range resource.GetScopeSpans() {
@@ -143,9 +170,6 @@ func ExtractOTLPGroups(raw []byte, signal string) ([]OTLPGroup, error) {
 					for _, event := range span.GetEvents() {
 						if event.GetName() == "exception" || event.GetName() == "http.server.request.exception" {
 							if err := add(&group, event.GetAttributes(), span.GetAttributes(), span.GetTraceId(), span.GetSpanId(), event.GetTimeUnixNano()); err != nil {
-								if count > api.IssueMaxBatchEvents {
-									return nil, err
-								}
 								group.Err = err
 							}
 						}
@@ -158,8 +182,8 @@ func ExtractOTLPGroups(raw []byte, signal string) ([]OTLPGroup, error) {
 		}
 	case "logs":
 		var request logscollector.ExportLogsServiceRequest
-		if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(raw, &request); err != nil {
-			return nil, errors.New("invalid OTLP log JSON")
+		if err := unmarshal(&request, "log"); err != nil {
+			return nil, err
 		}
 		for _, resource := range request.GetResourceLogs() {
 			for _, scope := range resource.GetScopeLogs() {
@@ -170,9 +194,6 @@ func ExtractOTLPGroups(raw []byte, signal string) ([]OTLPGroup, error) {
 						nanos = record.GetObservedTimeUnixNano()
 					}
 					if err := add(&group, record.GetAttributes(), nil, record.GetTraceId(), record.GetSpanId(), nanos); err != nil {
-						if count > api.IssueMaxBatchEvents {
-							return nil, err
-						}
 						group.Err = err
 					}
 					if len(group.Events) != 0 || group.Err != nil {
@@ -185,6 +206,15 @@ func ExtractOTLPGroups(raw []byte, signal string) ([]OTLPGroup, error) {
 		return nil, errors.New("unsupported OTLP signal")
 	}
 	return groups, nil
+}
+
+// otlpOptionalUUID drops a malformed optional correlation ID: like an invalid
+// log trace ID, it leaves the exception uncorrelated instead of rejecting it.
+func otlpOptionalUUID(value string) string {
+	if _, err := uuid.Parse(value); err != nil {
+		return ""
+	}
+	return value
 }
 
 func issueOTLPHTTPContext(event *api.IssueEvent, attrs []*commonpb.KeyValue) {

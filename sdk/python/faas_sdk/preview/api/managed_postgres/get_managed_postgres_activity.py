@@ -68,8 +68,9 @@ def sync_detailed(
      Lists a database's recorded compute starts in the period, newest first (at most 200), each with a
     likely cause, plus each cause's starts and awake time and hints that name the command acting on the
     largest causes. A cause is the first of app_wake (wake-with-app started it), cron (a cron of a bound
-    app fired just before), request (a request woke a bound app), app_start (a bound app started without
-    a request), running_app (a bound app was running) and external (none of these, so a client outside
+    app fired just before), request (a request woke a bound app), platform (Gregale booted a bound app,
+    for example a snapshot refresh after maintenance), app_start (a bound app started without a
+    request), running_app (a bound app was running) and external (none of these, so a client outside
     Gregale) that matches the start's timing; it is a best guess, never billing. Starts are recorded
     from the usage sweep, so the latest can lag by up to an hour, and kept 30 days. Reading never wakes
     the database.
@@ -109,8 +110,9 @@ def sync(
      Lists a database's recorded compute starts in the period, newest first (at most 200), each with a
     likely cause, plus each cause's starts and awake time and hints that name the command acting on the
     largest causes. A cause is the first of app_wake (wake-with-app started it), cron (a cron of a bound
-    app fired just before), request (a request woke a bound app), app_start (a bound app started without
-    a request), running_app (a bound app was running) and external (none of these, so a client outside
+    app fired just before), request (a request woke a bound app), platform (Gregale booted a bound app,
+    for example a snapshot refresh after maintenance), app_start (a bound app started without a
+    request), running_app (a bound app was running) and external (none of these, so a client outside
     Gregale) that matches the start's timing; it is a best guess, never billing. Starts are recorded
     from the usage sweep, so the latest can lag by up to an hour, and kept 30 days. Reading never wakes
     the database.
@@ -145,8 +147,9 @@ async def asyncio_detailed(
      Lists a database's recorded compute starts in the period, newest first (at most 200), each with a
     likely cause, plus each cause's starts and awake time and hints that name the command acting on the
     largest causes. A cause is the first of app_wake (wake-with-app started it), cron (a cron of a bound
-    app fired just before), request (a request woke a bound app), app_start (a bound app started without
-    a request), running_app (a bound app was running) and external (none of these, so a client outside
+    app fired just before), request (a request woke a bound app), platform (Gregale booted a bound app,
+    for example a snapshot refresh after maintenance), app_start (a bound app started without a
+    request), running_app (a bound app was running) and external (none of these, so a client outside
     Gregale) that matches the start's timing; it is a best guess, never billing. Starts are recorded
     from the usage sweep, so the latest can lag by up to an hour, and kept 30 days. Reading never wakes
     the database.
@@ -184,8 +187,9 @@ async def asyncio(
      Lists a database's recorded compute starts in the period, newest first (at most 200), each with a
     likely cause, plus each cause's starts and awake time and hints that name the command acting on the
     largest causes. A cause is the first of app_wake (wake-with-app started it), cron (a cron of a bound
-    app fired just before), request (a request woke a bound app), app_start (a bound app started without
-    a request), running_app (a bound app was running) and external (none of these, so a client outside
+    app fired just before), request (a request woke a bound app), platform (Gregale booted a bound app,
+    for example a snapshot refresh after maintenance), app_start (a bound app started without a
+    request), running_app (a bound app was running) and external (none of these, so a client outside
     Gregale) that matches the start's timing; it is a best guess, never billing. Starts are recorded
     from the usage sweep, so the latest can lag by up to an hour, and kept 30 days. Reading never wakes
     the database.

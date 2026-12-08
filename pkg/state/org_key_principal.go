@@ -55,6 +55,12 @@ func WithOrgKeyPrincipal(ctx context.Context, key APIKey) context.Context {
 	})
 }
 
+// withOrgKeyPrincipal restores a principal saved with work a worker runs after
+// the request, so the work stays fenced on the key that confirmed it.
+func withOrgKeyPrincipal(ctx context.Context, p OrgKeyPrincipal) context.Context {
+	return context.WithValue(ctx, orgKeyPrincipalKey{}, p)
+}
+
 // OrgKeyPrincipalFrom reports the organization-owned key ctx acts through.
 func OrgKeyPrincipalFrom(ctx context.Context) (OrgKeyPrincipal, bool) {
 	if ctx == nil {

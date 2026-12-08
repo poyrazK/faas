@@ -660,8 +660,8 @@ func copyProjectEnvironmentScopedValues(ctx context.Context, tx pgx.Tx, clone Pr
 		return int(envTag.RowsAffected()) + values, secrets, err
 	}
 	secretTag, err := tx.Exec(ctx, `
-		insert into app_secrets (account_id, app_id, scope, key, ciphertext, kid, value_hash, secret_version, secret_class)
-		select s.account_id, s.app_id, $4, s.key, s.ciphertext, s.kid, s.value_hash, s.secret_version, s.secret_class
+		insert into app_secrets (account_id, app_id, scope, key, ciphertext, kid, value_hash, secret_version, secret_class, value_changed_at)
+		select s.account_id, s.app_id, $4, s.key, s.ciphertext, s.kid, s.value_hash, s.secret_version, s.secret_class, coalesce(s.value_changed_at, s.updated_at)
 		  from app_secrets s join apps a on a.id = s.app_id
 		 where a.account_id = $1 and a.project_id = $2 and a.status <> 'deleted' and a.preview_of_slug is null
 		   and s.scope = ($3::jsonb ->> a.id::text)

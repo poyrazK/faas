@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 	"github.com/onebox-faas/faas/pkg/workpolicy"
 )
@@ -52,6 +53,30 @@ func eventAdmissionReplacesPending(p eventAdmissionPlan) bool {
 func lockEventCapacity(ctx context.Context, tx sqlc.DBTX, accountID string, limits api.EventDeliveryLimits) error {
 	return sqlc.New().EventDeliveryLockCapacity(ctx, tx, sqlc.EventDeliveryLockCapacityParams{
 		AccountID: mustPgUUID(accountID), ConsumerLimit: int32(limits.PerConsumer), AppLimit: int32(limits.PerApp), AccountLimit: int32(limits.PerAccount)})
+}
+
+func wakeFollowupsAfterAccountPlanIncrease(ctx context.Context, tx pgx.Tx, accountID string, previous, plan api.Plan) error {
+	if previous == plan {
+		return nil
+	}
+	q := sqlc.New()
+	account := mustPgUUID(accountID)
+	if err := q.ClearReleaseEventRoutingHandlerRetryPlanWake(ctx, tx, account); err != nil {
+		return err
+	}
+	before, beforeOK := api.LimitsFor(previous)
+	after, afterOK := api.LimitsFor(plan)
+	if !beforeOK || !afterOK || after.EventDeliveries.PerAccount <= before.EventDeliveries.PerAccount {
+		return nil
+	}
+	limits := after.EventDeliveries
+	return q.WakeReleaseEventRoutingHandlerRetryPlanWaits(ctx, tx, sqlc.WakeReleaseEventRoutingHandlerRetryPlanWaitsParams{
+		AccountID: account, Plan: string(plan),
+		PreviousAccountLimit: int32(before.EventDeliveries.PerAccount), PreviousAppLimit: int32(before.EventDeliveries.PerApp),
+		PreviousConsumerLimit: int32(before.EventDeliveries.PerConsumer),
+		AccountLimit:          int32(limits.PerAccount), AppLimit: int32(limits.PerApp), ConsumerLimit: int32(limits.PerConsumer),
+		Channel: db.NotifyReleaseEventRoutingHandlerRetryReady,
+	})
 }
 
 func eventCapacityTx(ctx context.Context, tx sqlc.DBTX, p eventAdmissionPlan, limits api.EventDeliveryLimits) (string, error) {

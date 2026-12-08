@@ -4,7 +4,7 @@
 // reached with ssh; the agent names it by sandbox_id, and only the one
 // container given with -sandbox answers.
 //
-//	desktop-eval-mcp -sandbox gde-1 [-pixels|-tree-opt-in] [-ssh ubuntu@host -ssh-key key.pem] [-sudo]
+//	desktop-eval-mcp -sandbox gde-1 [-pixels|-tree-always] [-full-size] [-ssh ubuntu@host -ssh-key key.pem] [-sudo]
 package main
 
 import (
@@ -28,7 +28,8 @@ import (
 func main() {
 	var d dockerDesktop
 	pixels := flag.Bool("pixels", false, "leave out the accessibility tree and the element action")
-	treeOptIn := flag.Bool("tree-opt-in", false, "answer with the accessibility tree only when the agent asks for it (amendment 9 before 11)")
+	treeAlways := flag.Bool("tree-always", false, "answer every screenshot with the accessibility tree unless the agent says tree false (amendment 11 before 13)")
+	fullSize := flag.Bool("full-size", false, "answer screenshots at the screen's size and take screen pixels (before amendment 16 scaled large screens)")
 	flag.StringVar(&d.sandbox, "sandbox", "", "the desktop container's name, the only sandbox_id that answers")
 	flag.StringVar(&d.ssh, "ssh", "", "run docker on this ssh destination instead of locally")
 	flag.StringVar(&d.sshKey, "ssh-key", "", "the ssh identity file")
@@ -40,7 +41,7 @@ func main() {
 		logger.Error("desktop-eval-mcp: -sandbox is required")
 		os.Exit(2)
 	}
-	s, err := mcpmanagement.NewDesktopEvalServer(mcpmanagement.DesktopEvalOptions{Exec: d.exec, PixelsOnly: *pixels, TreeOptIn: *treeOptIn, Version: "eval"})
+	s, err := mcpmanagement.NewDesktopEvalServer(mcpmanagement.DesktopEvalOptions{Exec: d.exec, PixelsOnly: *pixels, TreeAlways: *treeAlways, FullSize: *fullSize, Version: "eval"})
 	if err != nil {
 		logger.Error("desktop-eval-mcp: start", "err", err)
 		os.Exit(1)

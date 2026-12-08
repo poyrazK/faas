@@ -1443,9 +1443,59 @@ and `gregale_insert_data`,
 `gregale_update_data`, `gregale_delete_data` and
 `gregale_call_data_write_function` for writes. Reads need `data:read`. Writes
 need `data:read` and a write connection (an API key needs `deploy:write`),
-because a write returns the rows it changed. A person approves every write
-before it runs, and updates and deletes need a filter. Queries default to 100
+because a write returns the rows it changed. Writes run without waiting for
+a person unless you opt in to approvals, for every agent with
+`gregale mcp approval set production,delete` or for one with
+`gregale mcp connection approval set`; updates and deletes need a filter. Queries default to 100
 rows and return at most 1000 rows and 1 MiB. Bodies are at most 256 KiB.
+
+### Agent scopes
+
+The settings above apply to every agent. To give one agent less, list it
+(ADR-20261205134954):
+
+```bash
+gregale mcp connection list                     # the agent's connection id
+gregale data-api agents add shop-data support-bot \
+  --connection 55555555-5555-5555-5555-555555555555 \
+  --tables orders,customers --functions refund_order \
+  --subject svc_support --read-only
+gregale data-api agents list shop-data
+gregale data-api agents mode set shop-data only-listed   # refuse unlisted agents
+gregale data-api agents activity shop-data --agent support-bot
+gregale data-api agents remove shop-data support-bot
+```
+
+- `--connection` is the id `gregale mcp connection list` shows. It covers agent
+  keys, hosted OAuth connections and app agents alike: an OAuth sign-in keeps
+  its id, and a key from `gregale key rotate` keeps its predecessor's scope.
+- `--tables` and `--functions` take a bare name for the API's first exposed
+  schema (`api` unless `DATA_API_SCHEMAS` says otherwise), which matches
+  requests that name no schema, or `schema.name`, which matches requests
+  naming that schema. With neither the agent reaches every table and
+  function. Once either is given both are allowlists: `--tables` alone allows
+  no function calls, since a security-definer function could read past the
+  tables. Tables a query embeds (`select=*,customers(*)`) must be listed too.
+  The agent's `gregale_get_data_schema` shows only what it may use; index
+  advice is refused; a file link needs `storage_objects` in `--tables`.
+- `--subject` replaces `--mcp-subject` for this agent. `--read-only` refuses
+  its writes; the API-wide `--mcp-read-only` still applies to everyone.
+- Every request from a listed agent carries the `gregale_agent` JWT claim, so
+  row-level security can tell agents apart:
+  `using (current_setting('request.jwt.claims', true)::jsonb ->> 'gregale_agent' = 'support-bot')`. The runtime sets
+  the claim only from Gregale's server key, never from a user's token. It
+  needs a runtime deployed after this release (`gregale data-api deploy NAME
+  --runtime-only`).
+- `mode all` (the default) keeps the API-wide settings for unlisted agents;
+  `mode only-listed` refuses them with `data_api_mcp_agent_not_listed`. Your
+  own keys and sessions are never agents and keep working.
+- `activity` shows agent writes, deletes, file links and refusals with the
+  agent that made them, from the audit trail; reads are not recorded.
+  Agents read it with `gregale_get_data_agent_activity`, and see only their
+  own activity and scope.
+- Changing scopes needs `deploy:write` and MFA; an agent cannot change its own
+  or another agent's scope. A Data API holds at most 20 scopes of at most 50
+  tables and 50 functions each.
 
 ## Usage and monthly caps
 
@@ -1944,7 +1994,7 @@ gregale data-api search drain shop-data --every off
 ```
 
 (`search add ... --drain-every 10m --app shop-data` sets it when it writes the
-migration.) Each wake embeds for up to 45 seconds at the same rate. Wakes are
+migration.) Each wake embeds for up to 25 seconds at the same rate. Wakes are
 billed run time and use one of the app's crons, so Free, which has none,
 embeds only while the API is awake. [Change hooks](#change-hooks) use the same
 schedule: one cron wakes the API for both. Embedding calls are
@@ -2138,9 +2188,9 @@ await db.rpc('history_undo_request', { job: 'cleanup' })
   or delete, and the caller must be able to read the entry (a deleted row's
   entries: server keys and jobs). The CLI runs through the MCP data tools as
   their subject, with writes on (`--mcp on` without `--mcp-read-only`);
-  agents use `gregale_restore_data_history`, which a person approves. A dry
-  run applies the change and rolls it back, so it needs the same writes and
-  approval.
+  agents use `gregale_restore_data_history`, which asks a person first when
+  the agent's approvals cover undo or production changes. A dry run applies
+  the change and rolls it back, so it needs the same writes and approval.
 - **It is a change too.** A restore is recorded like any other change, with
   its actor and `restored_from` naming the entry it put back, so it can be
   undone the same way.

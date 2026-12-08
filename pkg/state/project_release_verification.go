@@ -286,7 +286,8 @@ func (s *PgStore) AdvanceProjectReleaseVerification(ctx context.Context, account
 		} else if err != nil {
 			return nil, err
 		} else {
-			restored, err := publishProjectReleaseSetTx(withReleaseAdditionChange(ctx, attemptID, safe, true), tx, accountID, r.Apply.ProjectID, "production", &safe.ReleaseID, nil, safe.TTLSeconds, baseline.Members, false, nil)
+			restoreCtx := context.WithValue(withReleaseAdditionChange(ctx, attemptID, safe, true), projectEventRestoreKey{}, true)
+			restored, err := publishProjectReleaseSetTx(restoreCtx, tx, accountID, r.Apply.ProjectID, "production", &safe.ReleaseID, nil, safe.TTLSeconds, baseline.Members, false, nil)
 			if err := rollbackVerificationResult(safe, restored, err); err != nil {
 				return nil, err
 			}

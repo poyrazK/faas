@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>{{.Title}} — Gregale</title>
+  <style nonce="{{.Nonce}}">
+    :root { color-scheme: light dark; }
+    body { font-family: ui-sans-serif, system-ui, sans-serif; max-width: 640px; margin: 3rem auto; padding: 0 1.5rem; line-height: 1.5; }
+    dl { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; }
+    dt { font-weight: 600; }
+    textarea { width: 100%; box-sizing: border-box; min-height: 4rem; font: inherit; }
+    .actions { display: flex; gap: .75rem; margin-top: .75rem; }
+    button { padding: .6rem 1rem; font: inherit; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Held change</h1>
+    <p>Signed in as <strong>{{.Account.Email}}</strong>.</p>
+    <p id="summary" role="status" aria-live="polite">Loading the change…</p>
+    <dl id="details" hidden>
+      <dt>Environment</dt><dd id="environment"></dd>
+      <dt>App</dt><dd id="app"></dd>
+      <dt>Release</dt><dd id="release"></dd>
+      <dt>Requested by</dt><dd id="requested"></dd>
+      <dt>Requested at</dt><dd id="created"></dd>
+      <dt>Expires</dt><dd id="expires"></dd>
+      <dt>Decided by</dt><dd id="decided"></dd>
+      <dt>Comment</dt><dd id="comment-view"></dd>
+    </dl>
+    <form id="decide" hidden>
+      <label for="comment">Comment (needed to reject)</label>
+      <textarea id="comment" maxlength="1000"></textarea>
+      <div class="actions">
+        <button type="button" id="approve">Approve and start</button>
+        <button type="button" id="reject">Reject</button>
+      </div>
+    </form>
+    <p id="result" role="alert"></p>
+    <p><a id="release-link" href="/dashboard" hidden>Open the release page</a></p>
+    <noscript>Enable JavaScript to review this change, or run <code>gregale environment change get</code>.</noscript>
+    <input type="hidden" id="endpoint" value="{{.Data.APIPath}}">
+  </main>
+  <script nonce="{{.Nonce}}">
+    'use strict';
+    const endpoint = document.getElementById('endpoint').value;
+    const $ = (name) => document.getElementById(name);
+    const text = (name, value) => { $(name).textContent = value || '—'; };
+    const states = {
+      pending: 'This change waits for an owner or admin to approve it. Its release is staged with no traffic.',
+      approved: 'This change is approved.',
+      rejected: 'This change was rejected; its release stays without traffic.',
+      superseded: 'A newer change of the same app replaced this one.',
+      expired: 'Nobody decided this change in time.'
+    };
+    const problemText = async (response) => {
+      try { const p = await response.json(); return p.detail || p.title || ('HTTP ' + response.status); }
+      catch (_) { return 'HTTP ' + response.status; }
+    };
+    const fetchOptions = { credentials: 'same-origin', cache: 'no-store', referrerPolicy: 'no-referrer' };
+    let change;
+    const render = (c) => {
+      change = c;
+      text('summary', states[c.state] || c.state);
+      text('environment', c.project + ' / ' + c.environment);
+      text('app', c.app);
+      text('release', c.deployment);
+      text('requested', c.requested_by);
+      text('created', c.created_at);
+      text('expires', c.expires_at);
+      text('decided', c.decided_by);
+      text('comment-view', c.comment);
+      $('details').hidden = false;
+      $('decide').hidden = c.state !== 'pending';
+      if (c.deployment) {
+        $('release-link').href = '/dashboard/releases/' + encodeURIComponent(c.deployment);
+        $('release-link').hidden = false;
+      }
+    };
+    const load = async () => {
+      const response = await fetch(endpoint, fetchOptions);
+      if (!response.ok) { text('summary', 'Could not load this change: ' + await problemText(response)); return; }
+      render(await response.json());
+    };
+    const start = async (deployment) => {
+      const response = await fetch('/v1/deployments/' + encodeURIComponent(deployment) + '/promote', {
+        ...fetchOptions, method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
+        body: '{}'
+      });
+      if (!response.ok) { return 'The change is approved, but its release could not start: ' + await problemText(response) + ' Start it later from the release page.'; }
+      return 'Approved; the release started.';
+    };
+    const decide = async (verb) => {
+      const comment = $('comment').value.trim();
+      if (verb === 'reject' && comment === '') { text('result', 'Write why you reject this change.'); $('comment').focus(); return; }
+      $('approve').disabled = true; $('reject').disabled = true; text('result', '');
+      try {
+        const response = await fetch(endpoint + '/' + verb, {
+          ...fetchOptions, method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
+          body: JSON.stringify({ comment: comment })
+        });
+        if (!response.ok) { text('result', await problemText(response)); return; }
+        const decided = (await response.json()).change;
+        render(decided);
+        if (verb === 'approve' && decided.kind === 'deploy' && decided.deployment) {
+          text('result', await start(decided.deployment));
+        } else {
+          text('result', verb === 'approve' ? 'Approved.' : 'Rejected.');
+        }
+      } catch (_) { text('result', 'Could not reach Gregale. Try again.'); }
+      finally { $('approve').disabled = false; $('reject').disabled = false; }
+    };
+    $('approve').addEventListener('click', () => decide('approve'));
+    $('reject').addEventListener('click', () => decide('reject'));
+    load().catch(() => text('summary', 'Could not reach Gregale. Try again.'));
+  </script>
+</body>
+</html>

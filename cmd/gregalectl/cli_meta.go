@@ -987,6 +987,9 @@ var cliCommands = []cliCommand{
 		Short:   "Platform WAF rules for a new exploit, checked in-path for every app (ADR-20261202210153)",
 		Subcommands: []cliSub{
 			{Name: "list", Short: "List the emergency rules, their modes and the setting's apply status"},
+			{Name: "library", Short: "List the starter rules for widely exploited CVEs shipped in this binary, or print one", Flags: []cliFlag{
+				{Name: "id", Short: "print this library rule's SecRule"},
+			}},
 			{Name: "stats", Short: "Show each rule's matches by action and app, with a hint per app, and the check's skips and p95", Flags: []cliFlag{
 				{Name: "window", Short: "window to report, 5m to 168h (default 24h)"},
 				{Name: "id", Short: "show one rule only"},
@@ -998,10 +1001,11 @@ var cliCommands = []cliCommand{
 				{Name: "rule-file", Short: "file holding one SecRule (- for stdin)", Req: true},
 			}},
 			{Name: "add", Short: "Add a rule (observe by default); --replace changes an existing one", Flags: []cliFlag{
-				{Name: "id", Short: "rule id, GM-0001 to GM-9999", Req: true},
-				{Name: "title", Short: "what the rule stops (shown to customers)", Req: true},
-				{Name: "reference", Short: "CVE or advisory (shown to customers)", Req: true},
-				{Name: "rule-file", Short: "file holding one SecRule (- for stdin)", Req: true},
+				{Name: "from-library", Short: "add the library rule with this id instead of --id, --title, --reference and --rule-file"},
+				{Name: "id", Short: "rule id, GM-0001 to GM-9999 (unless --from-library)"},
+				{Name: "title", Short: "what the rule stops, shown to customers (unless --from-library)"},
+				{Name: "reference", Short: "CVE or advisory, shown to customers (unless --from-library)"},
+				{Name: "rule-file", Short: "file holding one SecRule, - for stdin (unless --from-library)"},
 				{Name: "mode", Short: "observe, block or off"},
 				{Name: "replace", Short: "replace the rule with this id"},
 				{Name: "reason", Short: "audit reason (3..500 characters)", Req: true},

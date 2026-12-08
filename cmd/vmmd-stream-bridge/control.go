@@ -60,11 +60,26 @@ func listenControl(path string) (net.Listener, error) {
 	return ln, nil
 }
 
-// countRequests counts every HTTP request from its arrival to its handler's
-// return, which for a streamed response is the end of the stream.
+// resumingBody answers a request a quiet gate held for the whole resume wait
+// (vmmd restarting while the guest is quiet-paused). The instance is live, so
+// the retry the 503 and Retry-After invite usually succeeds.
+const resumingBody = "Service unavailable: the app is resuming; retry"
+
+// countRequests admits every HTTP request through the gate and counts it
+// from its arrival to its handler's return, which for a streamed response is
+// the end of the stream. A quiet gate holds the request until vmmd resumes
+// the guest (instancebridge gate.go).
 func countRequests(next http.Handler, counters *instancebridge.Counters) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		defer counters.BeginRequest()()
+		end, err := counters.AdmitRequest(r.Context())
+		if err != nil {
+			if errors.Is(err, instancebridge.ErrResuming) {
+				w.Header().Set("Retry-After", "1")
+				http.Error(w, resumingBody, http.StatusServiceUnavailable)
+			}
+			return
+		}
+		defer end()
 		next.ServeHTTP(w, r)
 	})
 }

@@ -151,6 +151,10 @@ type Manifest struct {
 	// compute-only hosts (service_tcp.go).
 	ServiceTCP *ServiceTCP `yaml:"service_tcp,omitempty"`
 
+	// Secretd turns on the control plane's secret opener
+	// (ADR-20261110210000 §3, secretd.go).
+	Secretd *Secretd `yaml:"secretd,omitempty"`
+
 	// PostgreSQL is the database cluster configuration. The renderer
 	// needs the role names, the database name, and the migration
 	// policy (the manifest validator checks the migration scope is
@@ -367,6 +371,15 @@ type Egress struct {
 	// through its own WireGuard tunnel and public addresses, apart from
 	// customer apps'. Absent keeps agent VMs on the tenant path.
 	AgentGateway *AgentEgressGateway `yaml:"agent_gateway,omitempty"`
+
+	// SandboxNodeEgress (ADR-20261112121456 §3 amendment 1) lets web-mode
+	// sandbox sessions leave from their compute node's own address while
+	// the fleet has no egress gateway (vmmd FAAS_SANDBOX_WEB_NODE_EGRESS).
+	// The session controls stay: DNS gating, connection rates, the flow
+	// log, the abuse hold and the domain budget. Moving sessions to a
+	// dedicated gateway later is a manifest change: declare AgentGateway
+	// and turn on its vmmd switch, which takes precedence, then drop this.
+	SandboxNodeEgress bool `yaml:"sandbox_node_egress,omitempty"`
 }
 
 // TenantEgressGateway describes the operator-provisioned egress gateway.
@@ -1587,6 +1600,7 @@ func (m *Manifest) Validate() Errors {
 	errs = append(errs, m.Egress.validate(m.Overlay.CIDR)...)
 	errs = append(errs, m.validateManagedPostgres()...)
 	errs = append(errs, m.validateServiceTCP()...)
+	errs = append(errs, m.validateSecretd()...)
 	errs = append(errs, m.ObjectStorage.validate()...)
 	errs = append(errs, m.ObjectStorage.validateOnCompute(m.PublicEdge, m.Fleet.Hosts)...)
 	errs = append(errs, m.LogArchive.validate()...)

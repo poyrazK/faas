@@ -250,6 +250,23 @@ func (s *Store) RegistryCredential(ctx context.Context, appID, registry string) 
 	return row.Username, row.PasswordEncrypted, nil
 }
 
+// ProjectRegistryCredential implements secretd.RegistryCheckStore.
+func (s *Store) ProjectRegistryCredential(ctx context.Context, accountID, projectID, registry string) (string, []byte, error) {
+	account, aerr := pgUUID(accountID)
+	project, perr := pgUUID(projectID)
+	if aerr != nil || perr != nil || registry == "" {
+		return "", nil, secretd.ErrUnknownRegistryCredential
+	}
+	row, err := s.q.ProjectRegistryCredentialSealed(ctx, s.db, sqlc.ProjectRegistryCredentialSealedParams{AccountID: account, ProjectID: project, Registry: registry})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil, secretd.ErrUnknownRegistryCredential
+	}
+	if err != nil {
+		return "", nil, fmt.Errorf("secretpg: project registry credential: %w", err)
+	}
+	return row.Username, row.PasswordEncrypted, nil
+}
+
 // PreparesImage implements secretd.Store.
 func (s *Store) PreparesImage(ctx context.Context, appID, nodeName string, since time.Time) (bool, error) {
 	app, perr := pgUUID(appID)
@@ -393,13 +410,13 @@ func (s *Store) NodeRunsApp(ctx context.Context, appID, nodeID string) (bool, er
 }
 
 // NodeRunsJob implements secretd.StorageGrantStore.
-func (s *Store) NodeRunsJob(ctx context.Context, jobID, nodeID string) (bool, error) {
+func (s *Store) NodeRunsJob(ctx context.Context, jobID, nodeID, sandboxBootKey string) (bool, error) {
 	job, jerr := pgUUID(jobID)
 	node, nerr := pgUUID(nodeID)
 	if jerr != nil || nerr != nil {
 		return false, nil //nolint:nilerr // a malformed id runs nothing
 	}
-	ok, err := s.q.NodeRunsJob(ctx, s.db, sqlc.NodeRunsJobParams{JobID: job, NodeID: node})
+	ok, err := s.q.NodeRunsJob(ctx, s.db, sqlc.NodeRunsJobParams{JobID: job, NodeID: node, SandboxBootKey: sandboxBootKey})
 	if err != nil {
 		return false, fmt.Errorf("secretpg: node runs job: %w", err)
 	}
@@ -417,6 +434,18 @@ func (s *Store) NodeRunsSandboxTemplateOf(ctx context.Context, appID, nodeID str
 		return false, fmt.Errorf("secretpg: node runs sandbox template: %w", err)
 	}
 	return ok, nil
+}
+
+// SandboxTemplateBootOwner implements secretd.StorageGrantStore.
+func (s *Store) SandboxTemplateBootOwner(ctx context.Context, key, nodeID string) (string, error) {
+	account, err := s.q.SandboxTemplateBootOwner(ctx, s.db, sqlc.SandboxTemplateBootOwnerParams{StorageKey: key, NodeID: nodeID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("secretpg: pinned sandbox template placement: %w", err)
+	}
+	return account, nil
 }
 
 // NodeBuildsDeployment implements secretd.StorageGrantStore.

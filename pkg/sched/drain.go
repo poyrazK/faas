@@ -1249,10 +1249,17 @@ func (d *Drain) deliverClaimed(ctx context.Context, inv state.Invocation, timeou
 		return
 	}
 	// 6. Complete.
-	if err := completeDispatchedInvocation(ctx, d.store, inv, dispatched.Result, dispatched.ResolvedDeploymentID); err != nil {
+	err = completeWithRetry(ctx, func(ctx context.Context) error {
+		return completeDispatchedInvocation(ctx, d.store, inv, dispatched.Result, dispatched.ResolvedDeploymentID)
+	}, func(attempt int, err error) {
+		d.log.Warn("drain: complete retrying", "inv", logsanitize.Field(inv.ID), "attempt", attempt, "err", err)
+	})
+	if err != nil {
 		// pgstore.ErrNotFound would mean someone else completed
 		// first; drain does NOT have to retry — the row is in a
-		// terminal state and the meter join will see it.
+		// terminal state and the meter join will see it. Any other error
+		// outlived the retries: the row stays dispatching and the lease
+		// sweep delivers it again.
 		d.log.Warn("drain: complete", "inv", logsanitize.Field(inv.ID), "err", err)
 		return
 	}

@@ -2531,6 +2531,7 @@
       "routes": [
         "/v1/apps/{}/event-deliveries:replay-fanout-failure",
         "/v1/apps/{}/event-deliveries:replay-retryable-fanout-failures",
+        "/v1/apps/{}/event-subscriptions/impact-preview",
         "/v1/apps/{}/event-subscriptions/{}/replay-preview",
         "/v1/apps/{}/event-subscriptions/{}/replays",
         "/v1/apps/{}/workflow-event-replay-preview",
@@ -4905,6 +4906,9 @@
         "/v1/deployments/{}/canary/advance",
         "/v1/deployments/{}/promote",
         "/v1/deployments/{}/promote-with-application-ack",
+        "/v1/deployments/{}/event-handler-check",
+        "/v1/deployments/{}/event-recovery",
+        "/v1/deployments/{}/event-recovery/executions",
         "/v1/deployments/{}/promote-with-prepared-cache",
         "/v1/deployments/{}/timeline",
         "/v1/deployments/{}/traffic"

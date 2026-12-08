@@ -18,6 +18,9 @@ import (
 	"time"
 )
 
+// SandboxCLIAppGrantsKey controls admission and use of sandbox app grants.
+const SandboxCLIAppGrantsKey = "sandbox_cli_app_grants_enabled"
+
 // Sandbox session kinds and network modes (ADR-20261027090013 §1, §6).
 const (
 	SandboxKindEphemeral     = "ephemeral"
@@ -150,7 +153,7 @@ func ValidSandboxLoopbackURL(raw string) bool {
 		return false
 	}
 	switch port {
-	case SandboxBrowserCDPPort, SandboxBrowserCDPPort - 1, SandboxBrowserLivePort:
+	case SandboxBrowserCDPPort, sandboxBrowserChromiumCDPPort, SandboxBrowserLivePort:
 		return false
 	}
 	return !slices.Contains(SandboxReservedPorts, port)
@@ -190,6 +193,9 @@ const (
 	// CodeSandboxUnsupported: the request asks for something sessions do
 	// not offer yet; the detail names it.
 	CodeSandboxUnsupported = "sandbox_unsupported"
+	// These create refusals clear when the grant switch or immutable image becomes ready.
+	CodeSandboxCLIAppGrantsDisabled = "sandbox_cli_app_grants_disabled"
+	CodeSandboxBootImageUnavailable = "sandbox_boot_image_unavailable"
 	// CodeSandboxNotReady: the session's VM is not booted yet, or the token
 	// was read before it was; read the session again and retry.
 	CodeSandboxNotReady = "sandbox_not_ready"
@@ -323,10 +329,12 @@ func ValidSandboxTemplateName(name string) bool {
 // AgentRunRAMMBMax, kind ephemeral, network registries, an idle timeout of
 // SandboxIdleExpirySec and a lifetime of the plan's SandboxMaxLifetimeSec.
 type CreateSandboxRequest struct {
-	Preset       string            `json:"preset"`
-	Kind         string            `json:"kind,omitempty"`
-	RAMMB        int               `json:"ram_mb,omitempty"`
-	Tenant       string            `json:"tenant,omitempty"`
+	Preset string `json:"preset"`
+	Kind   string `json:"kind,omitempty"`
+	RAMMB  int    `json:"ram_mb,omitempty"`
+	Tenant string `json:"tenant,omitempty"`
+	// CLIApp grants the session read-only CLI access to one personal app.
+	CLIApp       string            `json:"cli_app,omitempty"`
 	Network      *SandboxNetwork   `json:"network,omitempty"`
 	IdleTimeoutS int               `json:"idle_timeout_s,omitempty"`
 	LifetimeS    int               `json:"lifetime_s,omitempty"`
@@ -382,6 +390,21 @@ type CreateSandboxRequest struct {
 	Locale      string              `json:"locale,omitempty"`
 	Timezone    string              `json:"timezone,omitempty"`
 	Geolocation *SandboxGeolocation `json:"geolocation,omitempty"`
+	// Device (a SandboxDevicePresets name such as iphone-15) or Viewport
+	// (an explicit size) and UserAgent set the device a browser session's
+	// pages render as (ADR-20261205144118 §1). Device and Viewport are
+	// exclusive; UserAgent overrides the preset's, and {chrome} in it is the
+	// session's Chromium version. Browser sessions only.
+	Device    string           `json:"device,omitempty"`
+	Viewport  *SandboxViewport `json:"viewport,omitempty"`
+	UserAgent string           `json:"user_agent,omitempty"`
+	// CaptureBodies keeps response and request bodies in the browser
+	// session's network capture (ADR-20261206083500 §3).
+	CaptureBodies bool `json:"capture_bodies,omitempty"`
+	// Dialogs is how the browser session answers its pages' JavaScript
+	// dialogs (ADR-20261206152828 §2): one of SandboxBrowserDialogPolicies,
+	// "" for auto.
+	Dialogs string `json:"dialogs,omitempty"`
 	// Pull and RegistryAuth go with Image, as on image runs: "always"
 	// re-pulls a cached image so a moved tag resolves again, and
 	// RegistryAuth is stored sealed on the image's runner job for its
@@ -430,7 +453,25 @@ const SandboxPresetDesktop = "desktop"
 const (
 	SandboxDesktopViewPort     = 6080
 	SandboxDesktopViewOnlyPort = 6081
+	sandboxDesktopVNCPort      = 5900
+	sandboxDesktopVNCViewPort  = 5901
 )
+
+// SandboxDesktopControlPorts returns the guest ports serving or backing the
+// desktop's interactive and view-only displays.
+func SandboxDesktopControlPorts() []int32 {
+	return []int32{SandboxDesktopViewPort, SandboxDesktopViewOnlyPort, sandboxDesktopVNCPort, sandboxDesktopVNCViewPort}
+}
+
+// IsSandboxDesktopControlPort reports whether port is a built-in desktop display port.
+func IsSandboxDesktopControlPort(port int) bool {
+	switch port {
+	case SandboxDesktopViewPort, SandboxDesktopViewOnlyPort, sandboxDesktopVNCPort, sandboxDesktopVNCViewPort:
+		return true
+	default:
+		return false
+	}
+}
 
 // SandboxTemplateRefPrefix starts the image reference a template session
 // records: template:<name>.
@@ -442,16 +483,32 @@ const SandboxPresetImage = "image"
 
 // SandboxBrowserCDPPort is the guest port gregale-browser serves the
 // browser's DevTools protocol on (ADR-20261112133503).
-const SandboxBrowserCDPPort = 9222
+const (
+	SandboxBrowserCDPPort         = 9222
+	sandboxBrowserChromiumCDPPort = SandboxBrowserCDPPort - 1
+)
+
+// SandboxBrowserControlPorts returns the relay and Chromium's backing DevTools port.
+func SandboxBrowserControlPorts() []int32 {
+	return []int32{SandboxBrowserCDPPort, sandboxBrowserChromiumCDPPort}
+}
+
+// IsSandboxBrowserControlPort reports whether port belongs to the built-in DevTools service.
+func IsSandboxBrowserControlPort(port int) bool {
+	return port == SandboxBrowserCDPPort || port == sandboxBrowserChromiumCDPPort
+}
 
 // SandboxBrowserLivePort is the guest port gregale-browser serves the live
 // view on (ADR-20261128180713 §1).
 const SandboxBrowserLivePort = 9223
 
 // Browser action kinds (ADR-20261117065818 §1, ADR-20261128180713 §3,
-// ADR-20261202083459 §4), as gregale-browser act takes them.
+// ADR-20261202083459 §4, ADR-20261206083500 §4, ADR-20261206194509 §2), as
+// gregale-browser act takes them.
 var SandboxBrowserActionKinds = []string{"navigate", "click", "type", "press", "scroll", "back", "snapshot",
-	"select", "hover", "wait", "upload", "tab_open", "tab_switch", "tab_close", SandboxBrowserActionMCP}
+	"select", "hover", "wait", "upload", "tab_open", "tab_switch", "tab_close", SandboxBrowserActionMCP,
+	SandboxBrowserActionNetwork, SandboxBrowserActionConsole, SandboxBrowserActionNetworkBody, SandboxBrowserActionHAR,
+	SandboxBrowserActionStorageStateImport, SandboxBrowserActionStorageStateExport}
 
 // SandboxDesktopActionKinds are a desktop session's action kinds
 // (ADR-20261124075005 amendment 4): gregale_desktop's actions, each a
@@ -764,6 +821,17 @@ type Sandbox struct {
 	Locale      string              `json:"locale,omitempty"`
 	Timezone    string              `json:"timezone,omitempty"`
 	Geolocation *SandboxGeolocation `json:"geolocation,omitempty"`
+	// Device, Viewport and UserAgent are the device the browser session
+	// renders as, a preset already resolved (ADR-20261205144118 §1).
+	Device    string           `json:"device,omitempty"`
+	Viewport  *SandboxViewport `json:"viewport,omitempty"`
+	UserAgent string           `json:"user_agent,omitempty"`
+	// CaptureBodies says the browser session keeps bodies in its network
+	// capture (ADR-20261206083500 §3).
+	CaptureBodies bool `json:"capture_bodies,omitempty"`
+	// Dialogs is the browser session's dialog policy (ADR-20261206152828
+	// §2); "" is auto.
+	Dialogs string `json:"dialogs,omitempty"`
 }
 
 // SandboxSnapshot is a persisted workspace (ADR-20261027090013 step 7): a
@@ -1085,6 +1153,16 @@ type SandboxActionRequest struct {
 	// object of arguments.
 	Tool      string          `json:"tool,omitempty"`
 	Arguments json.RawMessage `json:"arguments,omitempty"`
+	// The capture read kinds' fields (ADR-20261206083500 §4): network's
+	// limit, after, url_contains and errors_only, console's limit, after
+	// and level, network_body's entry, and har's path.
+	SandboxBrowserCapture
+	// Dialog answers the tab's open JavaScript dialog, or the first one the
+	// action opens (ADR-20261206152828 §3).
+	Dialog *SandboxBrowserDialogAnswer `json:"dialog,omitempty"`
+	// StorageState is a storage_state_import's or storage_state_export's
+	// workspace file (ADR-20261206194509 §2).
+	StorageState *SandboxBrowserStorageState `json:"storage_state,omitempty"`
 }
 
 // SandboxBrowserProfileRef names a browser profile and how a session holds

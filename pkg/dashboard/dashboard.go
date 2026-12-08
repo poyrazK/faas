@@ -726,19 +726,20 @@ type FailedEventsData struct {
 // FailedEventPageItem is deliberately a display projection. Raw payload and
 // error detail are bounded by the handler before reaching the template.
 type FailedEventPageItem struct {
-	ID          string
-	AppSlug     string
-	Source      string
-	Origin      string
-	ErrorKind   string
-	Payload     string
-	Headers     string
-	ErrorDetail string
-	RetryCount  int
-	FirstFailed string
-	LastFailed  string
-	ReplayedAt  string
-	Status      string
+	ID             string
+	EventDetailURL string
+	AppSlug        string
+	Source         string
+	Origin         string
+	ErrorKind      string
+	Payload        string
+	Headers        string
+	ErrorDetail    string
+	RetryCount     int
+	FirstFailed    string
+	LastFailed     string
+	ReplayedAt     string
+	Status         string
 	// Replayable is false for an entry replay cannot redrive (event_route);
 	// it can only be discarded.
 	Replayable bool

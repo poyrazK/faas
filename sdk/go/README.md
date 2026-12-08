@@ -1371,11 +1371,11 @@ Current `sla` data includes optional `warning_percent` and, when retained entry 
 
 Issue actions support `merge` with `target_issue_id` and `split` with
 `member_issue_id`. Canonical details expose `group_members`; occurrences and
-activity retain `original_issue_id`. See [manual grouping and retained history](../../docs/issues.md#reversible-manual-grouping).
+activity retain `original_issue_id`. See [manual grouping and retained history](../../docs/issues-reference.md#reversible-manual-grouping).
 
 Use `cause-chain-v1` to group wrapped exceptions by the deepest complete reported
 cause. The dashboard preserves the outer exception and cause chain. See
-[Issues cause-aware grouping](../../docs/issues.md#cause-aware-grouping) for
+[Issues cause-aware grouping](../../docs/issues-reference.md#cause-aware-grouping) for
 language semantics, incomplete chains, and compatibility.
 
 Managed compute storage client loading and rotation are described in the
