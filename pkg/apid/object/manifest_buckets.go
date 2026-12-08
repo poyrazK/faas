@@ -30,6 +30,20 @@ type ManifestBucket struct {
 	// KeyPrefix limits the binding to object keys under it
 	// (ADR-20261106114500); empty binds the whole bucket.
 	KeyPrefix string
+	// Keyless binds without a stored key (ADR-20261208152756).
+	Keyless bool
+}
+
+// manifestKeylessMismatch refuses a gregale.yaml keyless setting that the
+// live binding does not have. A keyed binding switches in place; a keyless
+// one goes back only by binding again.
+func manifestKeylessMismatch(bucket, app, prefix, bindingID string, wantKeyless bool) error {
+	if wantKeyless {
+		return fmt.Errorf("%w: bucket %q is already bound to %s as %s with a stored key, gregale.yaml asks for keyless; switch it with `gregale app binding object-storage keyless %s %s %s` and redeploy",
+			state.ErrConflict, bucket, app, prefix, app, bucket, bindingID)
+	}
+	return fmt.Errorf("%w: bucket %q is already bound to %s as %s without a stored key, gregale.yaml asks for a keyed binding; delete the binding and redeploy",
+		state.ErrConflict, bucket, app, prefix)
 }
 
 // ManifestBucketBindingID is stable per bucket, app and prefix, so a retried
@@ -231,6 +245,9 @@ func (s *Service) ensureManifestBucketBinding(ctx context.Context, acct state.Ac
 			return nil, fmt.Errorf("%w: bucket %q is already bound to %s as %s with key_prefix %q, gregale.yaml asks for %q; delete the binding and redeploy",
 				state.ErrConflict, bucket.Name, app.Slug, want.Prefix, credential.KeyPrefix, want.KeyPrefix)
 		}
+		if credential.Keyless != want.Keyless {
+			return nil, manifestKeylessMismatch(bucket.Name, app.Slug, want.Prefix, credential.ID, want.Keyless)
+		}
 		return nil, nil
 	}
 	id := ManifestBucketBindingID(bucket, app.ID, want.Prefix)
@@ -241,13 +258,13 @@ func (s *Service) ensureManifestBucketBinding(ctx context.Context, acct state.Ac
 		id = uuid.NewString()
 	}
 	credential, prob, err := s.newObjectStorageComputeBinding(ctx, acct, app, bucket, api.CreateObjectStorageComputeBindingRequest{
-		Label: want.Label, Prefix: want.Prefix, Permission: want.Permission, KeyPrefix: want.KeyPrefix,
+		Label: want.Label, Prefix: want.Prefix, Permission: want.Permission, KeyPrefix: want.KeyPrefix, Keyless: want.Keyless,
 	}, id)
 	if errors.Is(err, state.ErrConflict) {
 		// A concurrent apply may have won the insert of the same identity.
 		if existing, lookupErr := store.GetObjectS3Credential(ctx, acct.ID, bucket.ID, id); lookupErr == nil &&
 			existing.Status == state.ObjectS3CredentialStatusActive && existing.ManagedAppID == app.ID && existing.Permission == want.Permission &&
-			existing.KeyPrefix == want.KeyPrefix {
+			existing.KeyPrefix == want.KeyPrefix && existing.Keyless == want.Keyless {
 			return nil, nil
 		}
 	}

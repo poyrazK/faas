@@ -16,8 +16,9 @@ import (
 )
 
 // workloadObjectCredentials is POST /v1/workload/object-storage/credentials
-// (ADR-20261122191423 slice 2): a live production instance trades its
-// gregale:bindings token for a one-hour S3 credential on a bucket its app's
+// (ADR-20261122191423 slice 2, ADR-20261208152756): a live instance trades
+// its gregale:bindings token for a 30-minute S3 credential on a bucket its
+// app holds a keyless binding to in its environment or, in production, its
 // `uses:` grants. The guest's loopback credential endpoint calls it and hands
 // the answer to AWS SDKs unchanged. Grant resolution and issuing live in
 // pkg/apid/object; this is the route's wiring.
@@ -123,7 +124,7 @@ func keylessBindingMissing(caller state.App, scope, bucket string) *api.Problem 
 // the workload S3 credentials of changed apps to match their new `uses:`
 // (ADR-20261122191423). Removed apps need nothing: a deleted caller's
 // credentials stop resolving. A failure is logged; the credentials then
-// lapse within the hour at the latest.
+// lapse within 30 minutes at the latest.
 func (s *server) reconcileWorkloadCredentials(ctx context.Context, changed []state.App) {
 	for _, app := range changed {
 		// Grants resolve against the app's resource account, as when the

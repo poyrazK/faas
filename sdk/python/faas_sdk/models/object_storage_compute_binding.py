@@ -31,11 +31,16 @@ class ObjectStorageComputeBinding:
     credential: ObjectS3Credential
     """Bucket-scoped Gregale S3 credential metadata. The secret access key is never included in this shape."""
     secret_keys: ObjectStorageComputeBindingSecretKeys
-    """Names of sealed app secrets written for a compute binding; values are never returned."""
+    """Names of sealed app secrets written for a compute binding; values are never returned. A keyless binding
+    names credentials_uri instead of access_key_id and secret_access_key."""
     key_prefix: str | Unset = UNSET
     """Object keys this binding is limited to; absent for a whole-bucket binding."""
     rotation_pending: bool | Unset = UNSET
     """Previous key is still valid until the rolling refresh has drained old instances."""
+    keyless: bool | Unset = UNSET
+    """The binding holds no stored key; the app gets short-lived credentials from its workload identity."""
+    aws_sdk_defaults: bool | Unset = UNSET
+    """This keyless binding also set the unprefixed AWS SDK credential, endpoint and region variables."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -55,6 +60,10 @@ class ObjectStorageComputeBinding:
 
         rotation_pending = self.rotation_pending
 
+        keyless = self.keyless
+
+        aws_sdk_defaults = self.aws_sdk_defaults
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -71,6 +80,10 @@ class ObjectStorageComputeBinding:
             field_dict["key_prefix"] = key_prefix
         if rotation_pending is not UNSET:
             field_dict["rotation_pending"] = rotation_pending
+        if keyless is not UNSET:
+            field_dict["keyless"] = keyless
+        if aws_sdk_defaults is not UNSET:
+            field_dict["aws_sdk_defaults"] = aws_sdk_defaults
 
         return field_dict
 
@@ -96,6 +109,10 @@ class ObjectStorageComputeBinding:
 
         rotation_pending = d.pop("rotation_pending", UNSET)
 
+        keyless = d.pop("keyless", UNSET)
+
+        aws_sdk_defaults = d.pop("aws_sdk_defaults", UNSET)
+
         object_storage_compute_binding = cls(
             id=id,
             bucket_id=bucket_id,
@@ -105,6 +122,8 @@ class ObjectStorageComputeBinding:
             secret_keys=secret_keys,
             key_prefix=key_prefix,
             rotation_pending=rotation_pending,
+            keyless=keyless,
+            aws_sdk_defaults=aws_sdk_defaults,
         )
 
         object_storage_compute_binding.additional_properties = d

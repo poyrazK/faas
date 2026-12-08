@@ -3990,6 +3990,28 @@
       "parent": "object-storage"
     },
     {
+      "id": "object-storage-keyless-bindings",
+      "name": "Keyless bucket bindings",
+      "category": "data",
+      "description": "Bind a bucket without a stored key: the app gets 30-minute credentials from its workload identity, in the environment it was bound in.",
+      "maturity": "preview",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/object-storage",
+      "acceptance_test": "pkg/apid/object/keyless_bindings_test.go::TestKeylessBindingIssuesWithoutAStoredKey",
+      "parent": "object-storage",
+      "routes": [
+        "/v1/apps/{}/buckets/{}/compute-bindings/{}/keyless",
+        "/v1/orgs/{}/apps/{}/buckets/{}/compute-bindings/{}/keyless"
+      ],
+      "cli": [
+        "bindings object-storage keyless"
+      ]
+    },
+    {
       "id": "object-versioning",
       "name": "Object versioning",
       "category": "data",

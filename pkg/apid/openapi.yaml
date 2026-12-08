@@ -13487,6 +13487,28 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
 
+  /v1/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}/keyless:
+    parameters:
+      - { name: slug, description: App whose binding stops carrying a stored key., in: path, required: true, schema: { type: string } }
+      - { name: bucket, description: Logical bucket the keyless binding grants., in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: binding, description: Binding to switch to workload-identity credentials., in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: convertObjectStorageComputeBindingToKeyless
+      summary: Switch a compute binding to keyless credentials
+      description: Replaces the binding's two key variables with PREFIX_CREDENTIALS_URI (and the AWS SDK defaults when the environment has none) and delivers them with the rolling runtime refresh a rotation uses; the previous key keeps working until old instances drain, and rotation_pending is true meanwhile. Preview; 403 object_storage_keyless_unavailable until keyless bindings are released to the account, 409 object_storage_binding_keyless when the binding is already keyless.
+      tags: [storage]
+      responses:
+        '200':
+          description: Binding switched to keyless; Cache-Control no-store
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ObjectStorageComputeBinding' }
+        default:
+          description: Binding unavailable, keyless bindings not released, rotation pending, or access denied
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
   /v1/apps/{slug}/buckets/{bucket}/upload-capacity:
     parameters:
       - { name: slug, description: Slug of the application that owns the bucket., in: path, required: true, schema: { type: string } }
@@ -60838,16 +60860,21 @@ paths:
     post:
       tags: [storage]
       operationId: workloadObjectCredentialIssue
-      summary: Trade a binding token for a one-hour S3 credential on a granted bucket.
+      summary: Trade a binding token for a 30-minute S3 credential on a granted bucket.
       description: |
         Called by guest-init's loopback credential endpoint, not by customer
-        code. A live production instance presents its gregale:bindings
-        workload token and names a bucket its app's gregale.yaml `uses:`
-        grants (or omits the bucket when it holds exactly one bucket grant).
-        The answer is the AWS container credential shape, limited to the
-        grant's access and key prefix, and expires within the hour. Each
-        instance holds at most 8 live credentials per bucket. Gated by the
-        cross_app_bindings platform flag (off: 404).
+        code. A live instance presents its gregale:bindings workload token,
+        whose environment must match its deployment, and names a bucket. A
+        keyless compute binding the app holds in that environment answers
+        first (or the only one, when no bucket is named and the app has no
+        `uses:` bucket grants); otherwise, for production instances only, a
+        bucket its app's gregale.yaml `uses:` grants (or none named when it
+        holds exactly one bucket grant). The answer is the AWS container
+        credential shape, limited to the binding's or grant's access and key
+        prefix, and expires within 30 minutes. Each instance holds at most 8
+        live credentials per bucket. Keyless bindings are gated by the
+        object-storage-keyless-bindings capability and `uses:` grants by the
+        cross_app_bindings platform flag (neither: 404).
       security:
         - bindingsWorkloadIdentity: []
       requestBody:
@@ -84532,6 +84559,28 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}/keyless:
+    parameters:
+      - { name: organization, description: Organization owning the application whose binding becomes keyless., in: path, required: true, schema: { type: string } }
+      - { name: slug, description: Organization app whose binding stops carrying a stored key., in: path, required: true, schema: { type: string } }
+      - { name: bucket, description: Organization bucket the keyless binding grants., in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: binding, description: Organization app binding to switch to workload-identity credentials., in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: convertOrgObjectStorageComputeBindingToKeyless
+      summary: Switch an organization application bucket binding to keyless credentials
+      description: Owners and admins can switch application bindings. Requires the corresponding storage scope and current organization membership. Replaces the binding's two key variables with PREFIX_CREDENTIALS_URI and delivers them with a rolling runtime refresh; the previous key keeps working until old instances drain. Preview.
+      tags: [storage]
+      responses:
+        '200':
+          description: Organization binding switched to keyless; Cache-Control no-store
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ObjectStorageComputeBinding' }
+        default:
+          description: Organization binding unavailable, keyless bindings not released, or access denied
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
   /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/upload-capacity:
     parameters:
       - { name: organization, description: Organization that owns the application and its storage catalog., in: path, required: true, schema: { type: string } }
@@ -109531,17 +109580,22 @@ components:
           minLength: 2
           maxLength: 512
           description: "Limit the binding's key to object keys under this literal prefix, such as segments/L0/. It must end in / and may not contain *, ? or [, empty segments, or . and .. segments. Requests outside it, unscoped listings and bucket-wide settings are denied. 403 object_storage_key_scopes_unavailable until key-scoped bindings are released to the account."
+        keyless:
+          type: boolean
+          default: false
+          description: "Bind without a stored key. The app receives PREFIX_CREDENTIALS_URI instead of the two key variables and trades its workload identity there for 30-minute credentials, only in the environment the binding was created in. The first keyless binding in an environment also sets AWS_CONTAINER_CREDENTIALS_FULL_URI, AWS_ENDPOINT_URL_S3 and AWS_REGION unless the app already sets any of them. 409 object_storage_keyless_bucket_name_taken when the app already holds a keyless binding on another bucket of the same name in the environment; 403 object_storage_keyless_unavailable until keyless bindings are released to the account."
     ObjectStorageComputeBindingSecretKeys:
-      description: Names of sealed app secrets written for a compute binding; values are never returned.
+      description: Names of sealed app secrets written for a compute binding; values are never returned. A keyless binding names credentials_uri instead of access_key_id and secret_access_key.
       type: object
-      required: [endpoint, region, bucket, access_key_id, secret_access_key, addressing_style]
+      required: [endpoint, region, bucket, addressing_style]
       properties:
         endpoint: { type: string }
         region: { type: string }
         bucket: { type: string }
-        access_key_id: { type: string }
-        secret_access_key: { type: string }
+        access_key_id: { type: string, description: Variable holding the access key ID; absent for a keyless binding. }
+        secret_access_key: { type: string, description: Variable holding the secret access key; absent for a keyless binding. }
         addressing_style: { type: string }
+        credentials_uri: { type: string, description: Variable holding a keyless binding's loopback credentials URL in the AWS container credentials format. }
     ObjectStorageComputeBinding:
       description: Provider-neutral app-to-bucket compute binding. Rotation responses and binding lists set rotation_pending while the previous key remains valid during a rolling runtime refresh.
       type: object
@@ -109555,6 +109609,8 @@ components:
         credential: { $ref: '#/components/schemas/ObjectS3Credential' }
         secret_keys: { $ref: '#/components/schemas/ObjectStorageComputeBindingSecretKeys' }
         rotation_pending: { type: boolean, description: Previous key is still valid until the rolling refresh has drained old instances. }
+        keyless: { type: boolean, description: The binding holds no stored key; the app gets short-lived credentials from its workload identity. }
+        aws_sdk_defaults: { type: boolean, description: "This keyless binding also set the unprefixed AWS SDK credential, endpoint and region variables." }
     ObjectStorageComputeBindingList:
       description: Active compute bindings for one logical bucket.
       type: object
@@ -110316,7 +110372,7 @@ components:
       properties:
         source: { type: string }
         dry_run: { type: boolean }
-        after: { type: string, description: Resume past this key, a previous result's next. }
+        after: { type: string, description: "Resume past this key, a previous result's next." }
     ObjectDerivePurgeResult:
       type: object
       description: One page of a purge, listing the rendered keys it deleted or would delete.

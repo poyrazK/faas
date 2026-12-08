@@ -27,6 +27,10 @@ import type { ObjectBucketVersioningRequest } from '../models/ObjectBucketVersio
 import type { ObjectCapacityReconciliation } from '../models/ObjectCapacityReconciliation.js';
 import type { ObjectDeletion } from '../models/ObjectDeletion.js';
 import type { ObjectDeletionRequest } from '../models/ObjectDeletionRequest.js';
+import type { ObjectDerivePurgeRequest } from '../models/ObjectDerivePurgeRequest.js';
+import type { ObjectDerivePurgeResult } from '../models/ObjectDerivePurgeResult.js';
+import type { ObjectDeriveRules } from '../models/ObjectDeriveRules.js';
+import type { ObjectDeriveRulesRequest } from '../models/ObjectDeriveRulesRequest.js';
 import type { ObjectEncryptionCapabilities } from '../models/ObjectEncryptionCapabilities.js';
 import type { ObjectLifecycleDeletionList } from '../models/ObjectLifecycleDeletionList.js';
 import type { ObjectLifecyclePreview } from '../models/ObjectLifecyclePreview.js';
@@ -698,6 +702,41 @@ export class StorageService {
     });
   }
   /**
+   * Switch a compute binding to keyless credentials
+   * Replaces the binding's two key variables with PREFIX_CREDENTIALS_URI (and the AWS SDK defaults when the environment has none) and delivers them with the rolling runtime refresh a rotation uses; the previous key keeps working until old instances drain, and rotation_pending is true meanwhile. Preview; 403 object_storage_keyless_unavailable until keyless bindings are released to the account, 409 object_storage_binding_keyless when the binding is already keyless.
+   * @returns ObjectStorageComputeBinding Binding switched to keyless; Cache-Control no-store
+   * @returns Problem Binding unavailable, keyless bindings not released, rotation pending, or access denied
+   * @throws ApiError
+   */
+  public static convertObjectStorageComputeBindingToKeyless({
+    slug,
+    bucket,
+    binding,
+  }: {
+    /**
+     * App whose binding stops carrying a stored key.
+     */
+    slug: string,
+    /**
+     * Logical bucket the keyless binding grants.
+     */
+    bucket: string,
+    /**
+     * Binding to switch to workload-identity credentials.
+     */
+    binding: string,
+  }): CancelablePromise<ObjectStorageComputeBinding | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}/keyless',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+        'binding': binding,
+      },
+    });
+  }
+  /**
    * Read the available upload capacity for a bucket
    * Requires storage write authority and a matching bucket write grant. Reads the admission ledger without reserving capacity or consuming an object transfer authorization. Capacity figures include reservations and are omitted when accounting is stale.
    * @returns ObjectBucketUploadCapacity Upload capacity snapshot with Cache-Control no-store
@@ -1336,6 +1375,141 @@ export class StorageService {
         'slug': slug,
         'bucket': bucket,
       },
+    });
+  }
+  /**
+   * List a bucket's derive rules
+   * Preview (object-storage-derive). Requires the bucket read grant. A derive rule renders a missing object of a public bucket once through the app and keeps it in the bucket.
+   * @returns ObjectDeriveRules The bucket's derive rules
+   * @returns Problem Bucket not found, or no read grant on it
+   * @throws ApiError
+   */
+  public static listObjectDeriveRules({
+    slug,
+    bucket,
+  }: {
+    /**
+     * App that owns the bucket.
+     */
+    slug: string,
+    /**
+     * Public bucket whose derive rules are managed.
+     */
+    bucket: string,
+  }): CancelablePromise<ObjectDeriveRules | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/buckets/{bucket}/derive-rules',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+      },
+    });
+  }
+  /**
+   * Replace the derive rules one owner set
+   * Preview (object-storage-derive), Hobby and higher. Replaces the rules set by managed_by (api, the default, or manifest) and keeps the other owner's; a name the other owner holds answers 409 object_derive_rule_owned. Rules exist only on public buckets (409 object_derive_requires_public_bucket); a bucket holds up to 20.
+   * @returns ObjectDeriveRules The bucket's whole rule set
+   * @returns Problem Invalid rules, a private bucket, a name clash, the preview not released or access denied
+   * @throws ApiError
+   */
+  public static putObjectDeriveRules({
+    slug,
+    bucket,
+    requestBody,
+  }: {
+    /**
+     * App that owns the bucket.
+     */
+    slug: string,
+    /**
+     * Public bucket whose derive rules are managed.
+     */
+    bucket: string,
+    requestBody: ObjectDeriveRulesRequest,
+  }): CancelablePromise<ObjectDeriveRules | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/buckets/{bucket}/derive-rules',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Delete a derive rule
+   * Preview (object-storage-derive). The objects the rule rendered stay in the bucket.
+   * @returns Problem Rule not found or access denied
+   * @throws ApiError
+   */
+  public static deleteObjectDeriveRule({
+    slug,
+    bucket,
+    rule,
+  }: {
+    /**
+     * App whose bucket holds the rule to delete.
+     */
+    slug: string,
+    /**
+     * Public bucket that holds the rule.
+     */
+    bucket: string,
+    /**
+     * Rule name.
+     */
+    rule: string,
+  }): CancelablePromise<Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/buckets/{bucket}/derive-rules/{rule}',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+        'rule': rule,
+      },
+    });
+  }
+  /**
+   * Delete the objects a derive rule rendered
+   * Preview (object-storage-derive). Finds, in key order, the keys the rule's renders still own from their write receipts, up to 100 per call (truncated and next say more remain; pass next as after); each is deleted only while the object there still has the ETag the render stored, otherwise it is kept and counted in skipped. source limits it to objects rendered from one source key; dry_run lists without deleting. Requires the bucket write grant.
+   * @returns ObjectDerivePurgeResult The keys deleted, or that would be
+   * @returns Problem Rule not found, bucket not ready or access denied
+   * @throws ApiError
+   */
+  public static purgeObjectDeriveRule({
+    slug,
+    bucket,
+    rule,
+    requestBody,
+  }: {
+    /**
+     * App whose bucket holds the rule to purge.
+     */
+    slug: string,
+    /**
+     * Public bucket whose rendered objects are purged.
+     */
+    bucket: string,
+    /**
+     * Name of the rule whose renders are purged.
+     */
+    rule: string,
+    requestBody?: ObjectDerivePurgeRequest,
+  }): CancelablePromise<ObjectDerivePurgeResult | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/buckets/{bucket}/derive-rules/{rule}/purge',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+        'rule': rule,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
     });
   }
   /**
@@ -2670,15 +2844,20 @@ export class StorageService {
     });
   }
   /**
-   * Trade a binding token for a one-hour S3 credential on a granted bucket.
+   * Trade a binding token for a 30-minute S3 credential on a granted bucket.
    * Called by guest-init's loopback credential endpoint, not by customer
-   * code. A live production instance presents its gregale:bindings
-   * workload token and names a bucket its app's gregale.yaml `uses:`
-   * grants (or omits the bucket when it holds exactly one bucket grant).
-   * The answer is the AWS container credential shape, limited to the
-   * grant's access and key prefix, and expires within the hour. Each
-   * instance holds at most 8 live credentials per bucket. Gated by the
-   * cross_app_bindings platform flag (off: 404).
+   * code. A live instance presents its gregale:bindings workload token,
+   * whose environment must match its deployment, and names a bucket. A
+   * keyless compute binding the app holds in that environment answers
+   * first (or the only one, when no bucket is named and the app has no
+   * `uses:` bucket grants); otherwise, for production instances only, a
+   * bucket its app's gregale.yaml `uses:` grants (or none named when it
+   * holds exactly one bucket grant). The answer is the AWS container
+   * credential shape, limited to the binding's or grant's access and key
+   * prefix, and expires within 30 minutes. Each instance holds at most 8
+   * live credentials per bucket. Keyless bindings are gated by the
+   * object-storage-keyless-bindings capability and `uses:` grants by the
+   * cross_app_bindings platform flag (neither: 404).
    *
    * @returns ObjectWorkloadCredentialResponse The credential.
    * @throws ApiError
@@ -3211,6 +3390,47 @@ export class StorageService {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}/rotate',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'bucket': bucket,
+        'binding': binding,
+      },
+    });
+  }
+  /**
+   * Switch an organization application bucket binding to keyless credentials
+   * Owners and admins can switch application bindings. Requires the corresponding storage scope and current organization membership. Replaces the binding's two key variables with PREFIX_CREDENTIALS_URI and delivers them with a rolling runtime refresh; the previous key keeps working until old instances drain. Preview.
+   * @returns ObjectStorageComputeBinding Organization binding switched to keyless; Cache-Control no-store
+   * @returns Problem Organization binding unavailable, keyless bindings not released, or access denied
+   * @throws ApiError
+   */
+  public static convertOrgObjectStorageComputeBindingToKeyless({
+    organization,
+    slug,
+    bucket,
+    binding,
+  }: {
+    /**
+     * Organization owning the application whose binding becomes keyless.
+     */
+    organization: string,
+    /**
+     * Organization app whose binding stops carrying a stored key.
+     */
+    slug: string,
+    /**
+     * Organization bucket the keyless binding grants.
+     */
+    bucket: string,
+    /**
+     * Organization app binding to switch to workload-identity credentials.
+     */
+    binding: string,
+  }): CancelablePromise<ObjectStorageComputeBinding | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}/keyless',
       path: {
         'organization': organization,
         'slug': slug,

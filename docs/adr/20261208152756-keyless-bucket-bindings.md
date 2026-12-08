@@ -9,7 +9,7 @@
 
 ## Context
 
-`gregale bucket bind` (and `buckets:` bindings in gregale.yaml) give an app a
+`gregale add bucket` (and `buckets:` bindings in gregale.yaml) give an app a
 compute binding: a `GRGA` access key and its secret, sealed into the app's
 environment as `<PREFIX>_ACCESS_KEY_ID` / `<PREFIX>_SECRET_ACCESS_KEY` beside
 four non-secret settings. The key lives until someone rotates or revokes it.
@@ -38,7 +38,7 @@ created in; workload credentials live 30 minutes.
 ### 1. The binding
 
 - `POST /v1/apps/{slug}/buckets/{bucket}/compute-bindings` takes
-  `"keyless": true` (CLI `gregale bucket bind --keyless`, gregale.yaml
+  `"keyless": true` (CLI `gregale add bucket --keyless`, gregale.yaml
   `keyless: true` on a bucket binding). The row is an ordinary compute binding
   (`object_s3_credentials`, new column `keyless`): same permission, key
   prefix, scope, limits, borrowing and revocation. It still holds a generated
@@ -64,11 +64,17 @@ created in; workload credentials live 30 minutes.
   keyed binding. It reuses the rotation stage: the current key is kept as the
   hidden previous credential, the binding's two key secrets are replaced by the
   keyless set, and the same rolling runtime refresh delivers it; the old key
-  stops when the refresh finishes. Switching back is not offered: bind again
-  without `--keyless`.
-- Rotation does not apply to a keyless binding (409): there is no key to
-  rotate. The binding probe (ADR-1027) reports keyless bindings as
-  `skipped: keyless` instead of signing with a key it does not have.
+  stops when the refresh finishes (CLI `gregale app binding object-storage
+  keyless <app> <bucket> <binding-id> [--wait]`). Switching back is not
+  offered: bind again without `--keyless`.
+- Rotation does not apply to a keyless binding (409
+  `object_storage_binding_keyless`): there is no key to rotate.
+- The object-storage binding probe fetches a credential from
+  `<PREFIX>_CREDENTIALS_URI`, as an SDK would, and lists the bucket with it, so
+  verification proves the keyless path end to end. It accepts only the guest's
+  own loopback URL.
+- An environment clone refuses an app holding a keyless binding during the
+  preview: clone capture copies the six keyed variables only.
 
 ### 2. Issuing credentials
 
@@ -112,7 +118,9 @@ Preview capability `object-storage-keyless-bindings` (every plan that has
 compute bindings). Without it `keyless` answers 403
 `object_storage_keyless_unavailable` and the issue route ignores keyless
 bindings. Deploy order: data (migration) → control plane (apid, s3-gatewayd)
-→ edge/node; nothing runs in the guest.
+→ edge/node → runtime. Credentials need no guest change; only the binding
+probe does, so until the runtime release a keyless binding's probe reports
+its environment incomplete.
 
 ## Consequences
 
