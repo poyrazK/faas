@@ -203,10 +203,11 @@ func main() {
 	defer func() { _ = ln.Close() }()
 
 	// chmod 0600 — only vmmd (and the jailer user) can dial this
-	// socket. Per spec §11 the host /var/run/faas/stream/ is mode 0700
-	// so this is belt-and-braces, but the explicit chmod is the source
-	// of truth per the manpage convention.
-	if err := os.Chmod(bind, 0o600); err != nil {
+	// socket; 0660 adds forwardd's group when vmmd shared the socket
+	// directory with it (dataSocketMode). Per spec §11 the host
+	// /var/run/faas/stream/ is mode 0700 so this is belt-and-braces, but
+	// the explicit chmod is the source of truth per the manpage convention.
+	if err := os.Chmod(bind, dataSocketMode()); err != nil {
 		fmt.Fprintf(os.Stderr, "chmod %s: %v\n", bind, err)
 		os.Exit(3)
 	}
@@ -757,4 +758,14 @@ func parseDeadline(s string) (time.Time, error) {
 		return t, nil
 	}
 	return time.Time{}, fmt.Errorf("not a duration or RFC3339 timestamp")
+}
+
+// dataSocketMode is the data socket's mode: 0600, or 0660 when vmmd shared
+// the socket directory with forwardd's group (FAAS_BRIDGE_SOCKET_GROUP=1,
+// connection-survival ADR §6). The control socket is always 0600.
+func dataSocketMode() os.FileMode {
+	if os.Getenv("FAAS_BRIDGE_SOCKET_GROUP") == "1" {
+		return 0o660
+	}
+	return 0o600
 }

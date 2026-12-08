@@ -63,7 +63,7 @@ func (s *Server) RunInstanceBridgeRegistry(ctx context.Context) {
 		s.log.Warn("vmmd: bridge registry needs instance identities; not published")
 		return
 	}
-	w := bridgeregistry.NewWriter(bridgeRunRoot, -1)
+	w := bridgeregistry.NewWriter(bridgeRunRoot, registryGroup())
 	s.streamBridges.setRegistry(w)
 	ticker := time.NewTicker(bridgeRegistryTick)
 	defer ticker.Stop()

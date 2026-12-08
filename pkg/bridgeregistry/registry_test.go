@@ -24,6 +24,33 @@ func newTestWriter(t *testing.T) (*Writer, string) {
 	return w, root
 }
 
+// With a group, both the instance directory and the entry file get it, so
+// forwardd reads entries through its group (connection-survival ADR §6).
+func TestPutGivesDirectoryAndEntryTheGroup(t *testing.T) {
+	root := t.TempDir()
+	w := NewWriter(root, 4242)
+	chowned := map[string]int{}
+	w.chown = func(path string, _, gid int) error {
+		chowned[filepath.Base(path)] = gid
+		return nil
+	}
+	if err := w.Put(entry(root, "inst-1", "inst-1-1-1", "wake-a")); err != nil {
+		t.Fatal(err)
+	}
+	if chowned["inst-1"] != 4242 {
+		t.Fatalf("instance directory not given the group: %v", chowned)
+	}
+	files := 0
+	for name, gid := range chowned {
+		if name != "inst-1" && gid == 4242 {
+			files++
+		}
+	}
+	if files != 1 {
+		t.Fatalf("entry file not given the group: %v", chowned)
+	}
+}
+
 func TestPutThenResolve(t *testing.T) {
 	w, root := newTestWriter(t)
 	e := entry(root, "inst-1", "inst-1-10-1", "wake-a")

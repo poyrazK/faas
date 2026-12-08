@@ -50,6 +50,7 @@ alloy_journal_units:
   - faas-neond.service
   - faas-realtimed.service
   - faas-profiled.service
+  - faas-forwardd.service
   - faas-livequeryd.service
   - faas-maild.service
   - faas-s3-gatewayd.service

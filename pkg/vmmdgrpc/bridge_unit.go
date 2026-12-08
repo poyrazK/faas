@@ -235,6 +235,11 @@ func (m *streamBridgeManager) startEntryUnit(ctx context.Context, entry *streamB
 	if err := entry.identity.prepareSocketDir(entry.socket); err != nil {
 		return fmt.Errorf("stream bridge socket: %w", err)
 	}
+	shared, err := entry.identity.shareSocketDir(entry.socket)
+	if err != nil {
+		return fmt.Errorf("stream bridge socket: %w", err)
+	}
+	env = append(env[:len(env):len(env)], shared...)
 	netnsPath := filepath.Join(netnsRunDir, netnsName)
 	info, err := os.Lstat(netnsPath)
 	if err != nil {

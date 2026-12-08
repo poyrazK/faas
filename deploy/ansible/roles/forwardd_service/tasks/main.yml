@@ -1,0 +1,91 @@
+---
+# forwardd (connection-survival ADR §1, §6; P2 slice 5c). See defaults.
+
+- name: forwardd — skip when off
+  ansible.builtin.meta: end_role
+  when: not (forwardd_enabled | bool)
+
+- name: forwardd — create the service group
+  ansible.builtin.group:
+    name: "{{ forwardd_user }}"
+    system: true
+
+# No supplementary groups: forwardd reaches bridges only through its own
+# group, which vmmd gives the registry and the bridges' data sockets (§6).
+- name: forwardd — create the service user
+  ansible.builtin.user:
+    name: "{{ forwardd_user }}"
+    group: "{{ forwardd_user }}"
+    groups: []
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+
+- name: forwardd — install the config
+  ansible.builtin.template:
+    src: forwardd.toml.j2
+    dest: /etc/faas/forwardd.toml
+    owner: root
+    group: "{{ forwardd_user }}"
+    mode: "0640"
+  notify: restart forwardd
+
+- name: forwardd — install the units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - faas-forwardd.socket
+    - faas-forwardd.service
+  notify:
+    - restart forwardd socket
+    - restart forwardd
+
+# vmmd shares the bridge registry and each unit bridge's data socket with
+# this group. It reads the drop-in at its next restart: a vmmd restart is the
+# operator's (or the release's) to make, never this role's.
+- name: forwardd — create vmmd's drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/faas-vmmd.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: forwardd — name the group for vmmd
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/faas-vmmd.service.d/zz-faas-forward-group.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # {{ ansible_managed }}
+      # forwardd's group (connection-survival ADR §6, FAAS_FORWARD_GROUP).
+      [Service]
+      Environment=FAAS_FORWARD_GROUP={{ forwardd_user }}
+  notify: reload systemd for forwardd
+
+- name: forwardd — check for the released binary
+  ansible.builtin.stat:
+    path: /opt/faas/current/bin/forwardd
+  register: forwardd_binary
+
+- name: forwardd — refuse without a release that carries it
+  ansible.builtin.fail:
+    msg: >-
+      forwardd_enabled is on but /opt/faas/current/bin/forwardd is missing.
+      Roll this node to a release that carries forwardd, then re-run.
+  when: not forwardd_binary.stat.exists
+
+- name: forwardd — enable and start
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  loop:
+    - faas-forwardd.socket
+    - faas-forwardd.service

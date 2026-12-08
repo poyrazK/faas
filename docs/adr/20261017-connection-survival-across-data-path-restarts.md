@@ -1017,6 +1017,35 @@ its own.
         exchanges. They end when the bridge stops.
       - Per-request activity labels (dispatch invocation and attempt) stay
         vmmd-only.
+  - Slice 5c, user, units and access (2026-12-08).
+    - **Shared access.** `FAAS_FORWARD_GROUP` (vmmd, default unset) names
+      forwardd's group. vmmd gives that group:
+      - each unit bridge's socket directory, at `2750`; the setgid bit
+        passes the group to the sockets bound there;
+      - the bridge registry's instance directories and entries.
+
+      It sets `FAAS_BRIDGE_SOCKET_GROUP=1` on the bridge, which makes its
+      data socket `0660`. The control socket stays `0600`, vmmd's alone.
+      Unset, or naming a group that does not exist, shares nothing.
+    - **The role.** `forwardd_service` is off until `forwardd_enabled`. On,
+      it:
+      - creates `faas-forward` with no supplementary group;
+      - installs `/etc/faas/forwardd.toml`, with metrics on
+        `127.0.0.1:9161` until the overlay listener in slice 6;
+      - installs `faas-forwardd.socket`. systemd binds
+        `/run/faas/forwardd.sock` as `faas-forward:faas 0660`, which the
+        unprivileged daemon could not do itself;
+      - installs `faas-forwardd.service`: no capabilities, a strict
+        sandbox, the registry read-only;
+      - installs a vmmd drop-in naming the group. vmmd reads it at its next
+        restart; the role never restarts vmmd.
+    - **Release.** forwardd is a compute-lane release binary, held from the
+      unit lane like agentproxyd, and its journal ships to Loki.
+    - **Still open.**
+      - The bridge does not yet check that a data connection's peer is
+        `faas-forward`; the socket's group and mode bound who connects.
+      - The session hello does not name the instance.
+      - Nothing scrapes forwardd's metrics yet.
 
   After P2, a vmmd restart cuts nothing, given vmmd adoption.
 - **P3 Generations.**

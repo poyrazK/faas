@@ -248,6 +248,12 @@ func (w *Writer) writeAtomic(dir, name string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("close bridge registry entry: %w", err)
 	}
+	if w.GID >= 0 {
+		// forwardd reads entries through its group, as it enters the directory.
+		if err := w.chown(tmp.Name(), os.Geteuid(), w.GID); err != nil {
+			return fmt.Errorf("set bridge registry entry group: %w", err)
+		}
+	}
 	if err := os.Rename(tmp.Name(), filepath.Join(dir, name)); err != nil {
 		return fmt.Errorf("publish bridge registry entry: %w", err)
 	}

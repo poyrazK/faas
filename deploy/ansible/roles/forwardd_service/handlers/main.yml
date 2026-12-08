@@ -1,0 +1,16 @@
+---
+- name: reload systemd for forwardd
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: restart forwardd socket
+  ansible.builtin.systemd_service:
+    name: faas-forwardd.socket
+    state: restarted
+    daemon_reload: true
+
+- name: restart forwardd
+  ansible.builtin.systemd_service:
+    name: faas-forwardd.service
+    state: restarted
+    daemon_reload: true

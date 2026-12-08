@@ -1,0 +1,6 @@
+# {{ ansible_managed }}
+# forwardd (connection-survival ADR §1). A missing file means these defaults
+# without metrics.
+socket_path = "{{ forwardd_socket_path }}"
+registry_root = "{{ forwardd_registry_root }}"
+metrics_addr = "{{ forwardd_metrics_addr }}"

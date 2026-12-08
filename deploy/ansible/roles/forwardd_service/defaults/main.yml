@@ -1,0 +1,21 @@
+---
+# forwardd (connection-survival ADR §1, P2 slice 5c): the unprivileged
+# per-node forwarder that answers Forward* from the bridge registry.
+#
+# Off by default. On, the role:
+# - creates the faas-forward user and group (no other group, ADR §6);
+# - installs /etc/faas/forwardd.toml and the socket and service units, and
+#   starts them from the active release (which must carry forwardd);
+# - installs a vmmd drop-in naming the group (FAAS_FORWARD_GROUP), so
+#   vmmd shares the bridge registry and each unit bridge's data socket with
+#   it. vmmd reads it at its next restart; this role does not restart vmmd.
+# No caller prefers forwardd yet (slice 7), so turning it on changes no
+# traffic. Requests through it need FAAS_INSTANCE_BRIDGE_CONTROL=1,
+# FAAS_INSTANCE_BRIDGE_GATE=1 and FAAS_INSTANCE_BRIDGE_REGISTRY=1 on vmmd.
+forwardd_enabled: false
+
+forwardd_user: faas-forward
+forwardd_socket_path: /run/faas/forwardd.sock
+forwardd_registry_root: /run/faas-ibridge
+# Loopback until the overlay listener and its scrape job (slice 6).
+forwardd_metrics_addr: "127.0.0.1:9161"
