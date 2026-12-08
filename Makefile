@@ -565,11 +565,12 @@ environment-preflight-action-check: ## Verify the OIDC capability and promotion 
 	@bash scripts/ci/test_environment_preflight_action.sh
 
 .PHONY: preview-verification-action-check
-preview-verification-action-check: ## Verify the protected preview and staged production Actions and preview watch card
+preview-verification-action-check: ## Verify the protected preview and staged production Actions and release watch cards
 	@python3 -I scripts/ci/test_preview_verification_action.py
 	@python3 -IB scripts/ci/test_preview_browser_check_action.py
 	@python3 -I scripts/ci/test_staged_production_action.py
 	@node scripts/ci/rebuild-watch-card-test.mjs
+	@node scripts/ci/github-push-watch-card-test.mjs
 
 .PHONY: route-release-review-action-check
 route-release-review-action-check: ## Verify the settled window and saved artifact contract in the Routes review Action

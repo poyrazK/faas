@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -70,36 +71,59 @@ func (s *RealService) findPushWorkflowRun(ctx context.Context, target githubdgrp
 		}
 		return out, false, nil
 	}
-	const limit = 100
-	query := url.Values{"branch": {target.Branch}, "head_sha": {target.CommitSHA}, "event": {"push"}, "per_page": {"100"}}
+	const pageSize, searchLimit = 100, 1000
+	query := url.Values{"branch": {target.Branch}, "head_sha": {target.CommitSHA}, "event": {"push"}, "per_page": {strconv.Itoa(pageSize)}}
 	if target.CITriggerTitle != "" {
 		// The downstream run reports the default branch's SHA and branch.
-		query = url.Values{"event": {"workflow_run"}, "per_page": {"100"}}
+		query.Del("branch")
+		query.Del("head_sha")
+		query.Set("event", "workflow_run")
 		if since, err := time.Parse(time.RFC3339, target.CreatedSince); err == nil {
 			query.Set("created", ">="+since.UTC().Format(time.RFC3339))
 		}
 	}
-	var page struct {
-		Total int             `json:"total_count"`
-		Runs  []releaseJobRun `json:"workflow_runs"`
-	}
-	endpoint := base + "/workflows/" + path.Base(target.Workflow) + "/runs?" + query.Encode()
-	if err := readActionsJSON(ctx, s.Auth.HTTPClient, token, endpoint, &page); err != nil ||
-		page.Runs == nil || page.Total != len(page.Runs) || len(page.Runs) > limit {
-		return out, false, fmt.Errorf("githubd: could not read a complete page of push workflow runs")
-	}
-	for _, run := range page.Runs {
-		if !matchesPushWorkflow(run, target) {
-			continue
+	endpoint := base + "/workflows/" + path.Base(target.Workflow) + "/runs?"
+	seen := make(map[[2]int64]int)
+	for pageNumber, total := 1, 0; ; pageNumber++ {
+		query.Set("page", strconv.Itoa(pageNumber))
+		var page struct {
+			Total int             `json:"total_count"`
+			Runs  []releaseJobRun `json:"workflow_runs"`
 		}
-		if out.ID != 0 && run.ID != out.ID {
+		if err := readActionsJSON(ctx, s.Auth.HTTPClient, token, endpoint+query.Encode(), &page); err != nil {
+			return releaseJobRun{}, false, err
+		}
+		if pageNumber == 1 {
+			total = page.Total
+		}
+		// GitHub caps filtered workflow searches. At the limit we cannot establish uniqueness.
+		if total >= searchLimit {
 			return releaseJobRun{}, true, nil
 		}
-		if run.Attempt > out.Attempt {
-			out = run
+		offset := (pageNumber - 1) * pageSize
+		if page.Runs == nil || page.Total != total || len(page.Runs) != min(pageSize, total-offset) {
+			return releaseJobRun{}, false, fmt.Errorf("githubd: could not read a complete page of push workflow runs")
+		}
+		for _, run := range page.Runs {
+			key := [2]int64{run.ID, run.Attempt}
+			if previousPage := seen[key]; previousPage != 0 && previousPage != pageNumber {
+				return releaseJobRun{}, false, fmt.Errorf("githubd: push workflow runs changed while reading pages")
+			}
+			seen[key] = pageNumber
+			if !matchesPushWorkflow(run, target) {
+				continue
+			}
+			if out.ID != 0 && run.ID != out.ID {
+				return releaseJobRun{}, true, nil
+			}
+			if run.Attempt > out.Attempt {
+				out = run
+			}
+		}
+		if offset+len(page.Runs) == total {
+			return out, false, nil
 		}
 	}
-	return out, false, nil
 }
 
 func matchesPushWorkflow(run releaseJobRun, target githubdgrpc.PushWorkflowTarget) bool {

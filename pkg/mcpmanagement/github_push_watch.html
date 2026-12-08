@@ -32,6 +32,7 @@
   dd a { margin-inline-start: .6em; }
   dd ul { margin: 4px 0 0; padding-inline-start: 1.15em; }
   dd li { margin-block: 3px; }
+  #deployment-choices button { max-width: 100%; overflow-wrap: anywhere; font-family: ui-monospace, monospace; }
   a { color: var(--color-text-info, LinkText); }
   #notice, #feedback { padding: 0 18px 12px; overflow-wrap: anywhere; }
   #build-logs, #rebuild { margin: 0 18px 14px; border: 1px solid color-mix(in srgb, CanvasText 15%, Canvas); border-radius: 8px; overflow: hidden; }
@@ -72,6 +73,9 @@
       <div class="stage" id="actions-row" hidden><dt>Deploy workflow</dt><dd id="actions"></dd></div>
       <div class="stage" id="build-row" hidden><dt>Build</dt><dd id="build"></dd></div>
       <div class="stage" id="deployment-row" hidden><dt>Deployment</dt><dd id="deployment"></dd></div>
+      <div class="stage" id="deployment-choices-row" hidden>
+        <dt id="deployment-choices-label">Follow deployment</dt><dd><ul id="deployment-choices"></ul></dd>
+      </div>
       <div class="stage" id="http-row" hidden><dt>HTTP check</dt><dd id="http"></dd></div>
     </dl>
   </section>
@@ -128,7 +132,7 @@
   const pretty = value => String(value || "").replace(/_/g, " ");
   const pending = new Map();
   const dashboard = document.querySelector('meta[name="gregale-dashboard-host"]').content;
-  let selected, initialArgs, timer, resize, parentOrigin;
+  let selected, initialArgs, pendingDeployment, timer, resize, parentOrigin;
   let sequence = 0, capabilities = {};
   let connected = false, available = false, refreshing = false;
   let logGeneration = 0, pendingNestedCalls = 0;
@@ -170,6 +174,23 @@
     return args;
   }
 
+  function resumeCommand(args) {
+    const quote = value => "'" + value.replace(/'/g, "'\\''") + "'";
+    const flags = {app: "app", commit_sha: "commit", branch: "branch", deployment_id: "deployment",
+      run_id: "run-id", run_attempt: "run-attempt", deploy_run_id: "deploy-run-id", deploy_run_attempt: "deploy-run-attempt"};
+    return "gregale release follow " + Object.entries(args).map(([name, value]) => "--" + flags[name] + " " + quote(value)).join(" ");
+  }
+
+  function showCommand(command) {
+    const text = node("command");
+    text.value = command;
+    text.hidden = false;
+    clearTimeout(timer);
+    text.focus();
+    text.select();
+    feedback("Copy the selected command.");
+  }
+
   function validRelease(next) {
     if (!next || !isID(next.app_id) || !matches(/^[a-z0-9][a-z0-9-]*$/, next.app) ||
         !matches(/^[a-f0-9]{40}$/, next.commit_sha) || !matches(/^[\w.-]+\/[\w.-]+$/, next.repository) ||
@@ -177,7 +198,8 @@
         !matches(/^[^\s\u0000-\u001f\u007f]{1,255}$/, next.branch) ||
         !matches(/^[a-z_]+$/, next.status) || typeof next.terminal !== "boolean" ||
         (next.ci_run && !hasIdentity(next.ci_run)) || (next.actions_run && !hasIdentity(next.actions_run)) ||
-        (next.deployment_id && !isID(next.deployment_id)) || (next.build_id && !isID(next.build_id))) return false;
+        (next.deployment_id && !isID(next.deployment_id)) || (next.build_id && !isID(next.build_id)) ||
+        (pendingDeployment && normalizedID(next.deployment_id) !== normalizedID(pendingDeployment))) return false;
 
     const args = resumeArgs(next);
     for (const key of ["app", "commit_sha", "branch", "deployment_id", "run_id", "run_attempt", "deploy_run_id", "deploy_run_attempt"]) {
@@ -203,6 +225,7 @@
       return;
     }
     selected = next;
+    pendingDeployment = undefined;
     available = true;
     render();
     schedule();
@@ -438,6 +461,34 @@
     if (list.childElementCount) node(id).append(list);
   }
 
+  function renderDeploymentChoices(release) {
+    const list = node("deployment-choices");
+    list.replaceChildren();
+    const ids = release.status === "ambiguous" && Array.isArray(release.deployment_ids)
+      ? new Set(release.deployment_ids.filter(isID)) : new Set();
+    node("deployment-choices-row").hidden = !ids.size;
+    node("deployment-choices-label").textContent = capabilities.serverTools ? "Follow deployment" : "Resume in CLI";
+    for (const id of ids) {
+      const item = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = id;
+      button.addEventListener("click", () => {
+        if (!available || refreshing || selected !== release) return;
+        if (!capabilities.serverTools) {
+          showCommand(resumeCommand({...resumeArgs(release), deployment_id: id}));
+          return;
+        }
+        pendingDeployment = id;
+        feedback("Opening selected deployment…");
+        return refresh();
+      });
+      item.append(button);
+      list.append(item);
+    }
+    return ids.size > 0;
+  }
+
   function render() {
     const labels = {
       awaiting_ci: "Waiting for CI", ci_queued: "CI queued", ci_running: "CI running", ci_failed: "CI failed",
@@ -457,6 +508,7 @@
     renderRun("actions", selected.actions_run);
     field("build", [pretty(selected.build_status), selected.build_id].filter(Boolean).join(" · "));
     field("deployment", releaseID ? [pretty(selected.deployment_status), releaseID].filter(Boolean).join(" · ") : "");
+    const hasChoices = renderDeploymentChoices(selected);
     node("build-logs").hidden = !(releaseID && selected.build_id && capabilities.serverTools);
     renderRebuild();
     const confirmed = releaseID && check?.deployment_id === releaseID && typeof check.path === "string" &&
@@ -467,7 +519,7 @@
     link.hidden = !releaseID || !dashboard;
     if (!link.hidden) link.href = "https://" + dashboard + "/dashboard/releases/" + encodeURIComponent(releaseID);
     node("copy").hidden = status.endsWith("ambiguous");
-    node("refresh").hidden = !capabilities.serverTools;
+    node("refresh").hidden = !capabilities.serverTools || hasChoices;
     node("command").hidden = true;
     feedback("");
   }
@@ -483,13 +535,17 @@
     if (!connected || !selected || refreshing || !capabilities.serverTools) return;
     clearTimeout(timer);
     refreshing = node("refresh").disabled = true;
+    node("deployment-choices").inert = true;
     try {
-      const result = await request("tools/call", {name: "gregale_get_github_push_release", arguments: resumeArgs(selected)});
+      const args = resumeArgs(selected);
+      if (pendingDeployment) args.deployment_id = pendingDeployment;
+      const result = await request("tools/call", {name: "gregale_get_github_push_release", arguments: args});
       if (connected) receive(result);
     } catch {
       if (connected) pause("Could not refresh the selected release.");
     } finally {
       refreshing = node("refresh").disabled = false;
+      node("deployment-choices").inert = false;
       schedule();
     }
   }
@@ -525,7 +581,7 @@
         break;
       case "ui/notifications/tool-result": {
         const value = snapshot(message.params);
-        if (value?.source !== "build" && !value?.original_deployment_id && !value?.plan_id && !value?.serving_verification &&
+        if (!(refreshing && pendingDeployment) && value?.source !== "build" && !value?.original_deployment_id && !value?.plan_id && !value?.serving_verification &&
             value?.schema_version !== rebuildIncidentSchema && !isRebuildPreviewVerification(value) &&
             !(pendingNestedCalls && message.params?.isError)) receive(message.params);
         break;
@@ -564,23 +620,12 @@
   node("copy").addEventListener("click", async () => {
     if (!available || node("copy").hidden) return;
     const current = selected;
-    const quote = value => "'" + value.replace(/'/g, "'\\''") + "'";
-    const args = resumeArgs(current);
-    const flags = {app: "app", commit_sha: "commit", branch: "branch", deployment_id: "deployment",
-      run_id: "run-id", run_attempt: "run-attempt", deploy_run_id: "deploy-run-id", deploy_run_attempt: "deploy-run-attempt"};
-    const command = "gregale release follow " + Object.entries(args).map(([name, value]) => "--" + flags[name] + " " + quote(value)).join(" ");
+    const command = resumeCommand(resumeArgs(current));
     try {
       await navigator.clipboard.writeText(command);
       if (available && selected === current) feedback("CLI resume command copied.");
     } catch {
-      if (!available || selected !== current) return;
-      const text = node("command");
-      text.value = command;
-      text.hidden = false;
-      clearTimeout(timer);
-      text.focus();
-      text.select();
-      feedback("Copy the selected command.");
+      if (available && selected === current) showCommand(command);
     }
   });
   document.querySelector("main").addEventListener("click", async event => {

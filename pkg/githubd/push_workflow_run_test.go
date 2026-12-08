@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -152,6 +153,7 @@ func TestPushWorkflowRunDiscoversExactCIDeployAttempt(t *testing.T) {
 	differentWorkflow := retry
 	differentWorkflow.ID, differentWorkflow.Path = 87, ".github/workflows/other.yml@main"
 	runs := []releaseJobRun{otherAttempt, fork, differentWorkflow, retry}
+	var totalOverride int
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/repos/octo/shop":
@@ -161,7 +163,16 @@ func TestPushWorkflowRunDiscoversExactCIDeployAttempt(t *testing.T) {
 			if q.Get("event") != "workflow_run" || q.Get("created") != ">="+since || q.Has("head_sha") || q.Has("branch") {
 				t.Errorf("incorrect downstream search: %s", r.URL.RawQuery)
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"workflow_runs": runs, "total_count": len(runs)})
+			page, err := strconv.Atoi(q.Get("page"))
+			if err != nil || page < 1 || page > (len(runs)+99)/100 || q.Get("per_page") != "100" {
+				t.Errorf("incorrect downstream page: %s", r.URL.RawQuery)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			start := (page - 1) * 100
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"workflow_runs": runs[start:min(start+100, len(runs))], "total_count": max(totalOverride, len(runs)),
+			})
 		case "/repos/octo/shop/actions/runs/84/attempts/1":
 			_ = json.NewEncoder(w).Encode(first)
 		case "/repos/octo/shop/actions/runs/84/attempts/1/jobs":
@@ -203,5 +214,35 @@ func TestPushWorkflowRunDiscoversExactCIDeployAttempt(t *testing.T) {
 	runs = append(runs, duplicate)
 	if got, err := svc.GetPushWorkflowRun(t.Context(), target); err != nil || !got.Ambiguous || got.RunID != 0 {
 		t.Fatalf("multiple matching downstream runs: %+v (%v)", got, err)
+	}
+
+	runs = []releaseJobRun{first, otherAttempt, fork, differentWorkflow}
+	for len(runs) < 101 {
+		decoy := otherAttempt
+		decoy.ID = int64(100 + len(runs))
+		runs = append(runs, decoy)
+	}
+	checkFailed := func() {
+		t.Helper()
+		got, err := svc.GetPushWorkflowRun(t.Context(), target)
+		if err != nil || got.RunID != first.ID || got.Attempt != first.Attempt || got.Conclusion != "failure" ||
+			got.Ambiguous || got.Failure == nil || len(got.Failure.Jobs) != 1 {
+			t.Fatalf("failed attempt in paginated search: %+v (%v)", got, err)
+		}
+	}
+	checkFailed()
+	runs[0], runs[100] = runs[100], runs[0]
+	checkFailed()
+	runs[0] = duplicate
+	if got, err := svc.GetPushWorkflowRun(t.Context(), target); err != nil || !got.Ambiguous || got.RunID != 0 {
+		t.Fatalf("matching downstream runs on different pages: %+v (%v)", got, err)
+	}
+	runs[0] = first
+	if got, err := svc.GetPushWorkflowRun(t.Context(), target); err == nil || got.RunID != 0 {
+		t.Fatalf("moving workflow pages should not select a run: %+v (%v)", got, err)
+	}
+	totalOverride = 1000
+	if got, err := svc.GetPushWorkflowRun(t.Context(), target); err != nil || !got.Ambiguous || got.RunID != 0 {
+		t.Fatalf("capped search should require an exact attempt: %+v (%v)", got, err)
 	}
 }

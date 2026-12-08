@@ -76,12 +76,13 @@ func ReadBrowserFix(ctx context.Context, client *api.Client, preview string, req
 	defer ticker.Stop()
 	for {
 		fresh, err := client.ComparePreviewBrowserFix(ctx, preview, out.Recheck)
-		if err != nil {
+		if err == nil {
+			out = fresh
+			if !wait || out.Outcome != api.PreviewBrowserFixPending {
+				return out, nil
+			}
+		} else if !wait || !api.TransientReadError(err) {
 			return out, err
-		}
-		out = fresh
-		if !wait || out.Outcome != api.PreviewBrowserFixPending {
-			return out, nil
 		}
 		select {
 		case <-ctx.Done():
