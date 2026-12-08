@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/postgresaccess"
@@ -282,21 +283,30 @@ func (s *server) cleanupDevPostgres(ctx context.Context, app state.App) error {
 		}
 		// A sandbox reserves the database ID at app creation, so its
 		// database can be reclaimed even after partial binding setup.
+		// Either of the database's own bindings proves the developer app owns
+		// it. Requiring DATABASE_URL alone stranded an environment for good:
+		// List omits deleted bindings, so once an interrupted cleanup had
+		// removed DATABASE_URL, every retry skipped the database and the
+		// leftover MIGRATION_DATABASE_URL refused the app's soft delete
+		// (production, 2026-12-06).
 		owned := sandbox
+		var own []managedpostgres.Binding
 		for _, binding := range bindings {
-			if binding.AppID == app.ID && binding.Scope == api.DefaultEnvScope && binding.EnvironmentKey == devPostgresEnvironmentKey {
+			if binding.AppID == app.ID && binding.Scope == api.DefaultEnvScope && isDevPostgresBindingKey(binding.EnvironmentKey) {
 				owned = true
+				own = append(own, binding)
 			}
 		}
 		if !owned {
 			return nil
 		}
 		// The database's own bindings (devPostgresBindings) go with it; any
-		// other binding makes the delete below refuse.
-		for _, binding := range bindings {
-			if binding.AppID != app.ID || binding.Scope != api.DefaultEnvScope || !isDevPostgresBindingKey(binding.EnvironmentKey) {
-				continue
-			}
+		// other binding makes the delete below refuse. DATABASE_URL goes
+		// last so a partial cleanup keeps the plainest ownership proof.
+		slices.SortStableFunc(own, func(a, b managedpostgres.Binding) int {
+			return devPostgresDeleteOrder(a) - devPostgresDeleteOrder(b)
+		})
+		for _, binding := range own {
 			if _, deleteErr := s.managedPostgresBindings.Delete(ctx, app.AccountID, binding.ID); deleteErr != nil && !errors.Is(deleteErr, managedpostgres.ErrNotFound) {
 				return fmt.Errorf("delete dev postgres binding: %w", deleteErr)
 			}
@@ -346,4 +356,13 @@ func isDevPostgresBindingKey(key string) bool {
 		}
 	}
 	return false
+}
+
+// devPostgresDeleteOrder puts DATABASE_URL after the database's other
+// bindings, since it is the ownership proof cleanup reads first.
+func devPostgresDeleteOrder(binding managedpostgres.Binding) int {
+	if binding.EnvironmentKey == devPostgresEnvironmentKey {
+		return 1
+	}
+	return 0
 }

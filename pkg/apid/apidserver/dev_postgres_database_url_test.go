@@ -76,6 +76,50 @@ func TestDevPostgresBindsAMigrationCredential(t *testing.T) {
 	}
 }
 
+// A cleanup interrupted after it removed DATABASE_URL left the environment
+// in teardown forever on production (2026-12-06): retries no longer saw the
+// database as the app's, so MIGRATION_DATABASE_URL stayed and refused the
+// app's soft delete every five minutes. The remaining developer binding now
+// proves ownership, and cleanup finishes.
+func TestDevPostgresCleanupFinishesAfterPartialBindingDelete(t *testing.T) {
+	srv, _, acct, app := devPostgresTestApp(t, "dev-db-partial")
+	ctx := t.Context()
+	postgres, err := srv.EnsureDevPostgresForTest(ctx, acct, app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bindings, err := (*srv.ManagedPostgresBindings()).List(ctx, acct.ID, postgres.DatabaseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, binding := range bindings {
+		if binding.EnvironmentKey == "DATABASE_URL" {
+			if _, err := (*srv.ManagedPostgresBindings()).Delete(ctx, acct.ID, binding.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if left := devPostgresBindings(t, srv, acct, postgres.DatabaseID); !slices.Equal(left, []string{"MIGRATION_DATABASE_URL=migration"}) {
+		t.Fatalf("bindings after the partial delete = %v", left)
+	}
+	app.PreviewOfSlug = "dev-db-partial-src"
+	if err := srv.CleanupDevPostgresForTest(ctx, app); err != nil {
+		t.Fatalf("cleanup: %v", err)
+	}
+	if left := devPostgresBindings(t, srv, acct, postgres.DatabaseID); len(left) != 0 {
+		t.Fatalf("bindings after cleanup = %v, want none", left)
+	}
+	databases, err := (*srv.ManagedPostgres()).List(ctx, acct.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, database := range databases {
+		if database.ID == postgres.DatabaseID && database.State != managedpostgres.StateDeleting && database.State != managedpostgres.StateDeleted {
+			t.Fatalf("database left %s after cleanup", database.State)
+		}
+	}
+}
+
 func devPostgresTestApp(t *testing.T, slug string) (*apidserver.Server, state.Store, state.Account, state.App) {
 	t.Helper()
 	env := apidserver.NewSourceRefTestServer(t, api.PlanPro, slug, 9034)
