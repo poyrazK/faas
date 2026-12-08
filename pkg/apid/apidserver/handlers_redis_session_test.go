@@ -143,9 +143,10 @@ func TestRedisSessionCancel(t *testing.T) {
 	}
 }
 
-// Until FAAS_REDIS_READ_ONLY_SESSIONS is on (every node's service proxy
-// enforces read-only), --read-only is refused and a read key cannot open a
-// session at all: a node on the previous release would let it write.
+// With FAAS_REDIS_READ_ONLY_SESSIONS=0 (an installation whose nodes still
+// run a service proxy that does not enforce read-only), --read-only is
+// refused and a read key cannot open a session at all: such a node would let
+// it write.
 func TestRedisSessionReadOnlyGatedOff(t *testing.T) {
 	e := redisSessionFixture(t, true)
 	(*e.S()).WithRedisReadOnlySessionsEnabled(false)
