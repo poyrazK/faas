@@ -7,24 +7,42 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
+// WithComposeBuildOptions sends the Compose build-time options (build.cache_from,
+// network, extra_hosts, shm_size, ulimits, labels; ADR-20261208130000) to the
+// builder guest. Turn it on once the runtime release that applies them has
+// reached the builder image: an older guest drops them and its acknowledgement
+// fails the build.
+func (b *Builderd) WithComposeBuildOptions(enabled bool) *Builderd {
+	b.composeBuildOptions = enabled
+	return b
+}
+
 // selectDockerfileBuild picks the Compose build arguments and target for one
 // build (ADR-20261019142544): the options captured on the deployment, else the
 // app's current ones, the same precedence as the Dockerfile path. A reviewed
 // environment source selection replaces the app's build settings and carries
 // none. Only Dockerfile builds receive options; ignored reports options that a
-// Railpack build drops.
-func selectDockerfileBuild(app state.App, dep state.Deployment, reviewedSource bool, fw Framework) (options *api.DockerfileBuildOptions, ignored bool, err error) {
+// Railpack build drops. Without buildTimeOptions (FAAS_BUILDER_COMPOSE_BUILD_OPTIONS,
+// ADR-20261208130000) the build-time options are left out, as a builder guest
+// from before them would, and deferred reports that.
+func selectDockerfileBuild(app state.App, dep state.Deployment, reviewedSource bool, fw Framework, buildTimeOptions bool) (options *api.DockerfileBuildOptions, ignored, deferred bool, err error) {
 	options = declaredDockerfileBuild(app, dep)
 	if reviewedSource || options.IsZero() {
-		return nil, false, nil
+		return nil, false, false, nil
 	}
 	if fw != FrameworkDocker {
-		return nil, true, nil
+		return nil, true, false, nil
+	}
+	if !buildTimeOptions && options.HasBuildTimeOptions() {
+		options, deferred = options.WithoutBuildTimeOptions(), true
+		if options == nil {
+			return nil, false, true, nil
+		}
 	}
 	if err := options.Validate(); err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
-	return options.Clone(), false, nil
+	return options.Clone(), false, deferred, nil
 }
 
 // declaredDockerfileBuild returns the build options the deployment froze, else
