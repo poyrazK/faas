@@ -647,3 +647,75 @@ func TestDownloadsReserveDiskAgainstTheFloor(t *testing.T) {
 		t.Fatalf("outstanding after every write ended = %d, want 0", left)
 	}
 }
+
+// stallWriter is a guest that reads nothing until released.
+type stallWriter struct {
+	header  http.Header
+	release chan struct{}
+}
+
+func (s *stallWriter) Header() http.Header { return s.header }
+func (s *stallWriter) WriteHeader(int)      {}
+func (s *stallWriter) Write(b []byte) (int, error) {
+	<-s.release
+	return len(b), nil
+}
+
+// A guest that reads its download slowly holds back only itself: a
+// neighbour waiting on the same blob sees the fetch stall and fetches on
+// its own.
+func TestASlowGuestDoesNotHoldUpANeighboursPull(t *testing.T) {
+	up := newFakeRegistry(t)
+	layer := up.setBlob([]byte(strings.Repeat("l", 1000)))
+	c := newTestCache(t, 1<<20, up)
+	c.followEvery = 50 * time.Millisecond
+	path := "/v2/library/node/blobs/" + layer
+	slow := &stallWriter{header: http.Header{}, release: make(chan struct{})}
+	leaderDone := make(chan struct{})
+	go func() {
+		c.ServeHTTP(slow, httptest.NewRequest(http.MethodGet, path, nil))
+		close(leaderDone)
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		c.mu.Lock()
+		_, leading := c.inflight["blobs|"+layer]
+		c.mu.Unlock()
+		if leading {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the slow guest's download never started")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	got := make(chan int, 1)
+	go func() { got <- get(t, c, http.MethodGet, path, "").Code }()
+	select {
+	case code := <-got:
+		if code != http.StatusOK {
+			t.Fatalf("the neighbour's pull: %d", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the neighbour's pull waited on a slow guest")
+	}
+	close(slow.release)
+	<-leaderDone
+}
+
+func TestParsePathSplitsAtTheLastSegment(t *testing.T) {
+	d := digestOf([]byte("x"))
+	for _, tc := range []struct{ path, name, kind, ref string }{
+		{"/v2/library/alpine/manifests/3.22", "library/alpine", "manifests", "3.22"},
+		{"/v2/user/manifests/blobs/" + d, "user/manifests", "blobs", d},
+		{"/v2/user/blobs/manifests/latest", "user/blobs", "manifests", "latest"},
+	} {
+		name, kind, ref, ok := parsePath(tc.path)
+		if !ok || name != tc.name || kind != tc.kind || ref != tc.ref {
+			t.Errorf("parsePath(%q) = %q %q %q %v", tc.path, name, kind, ref, ok)
+		}
+	}
+	if _, _, _, ok := parsePath("/v2/user/manifests/blobs/a/b"); ok {
+		t.Error("a ref with a slash parsed")
+	}
+}

@@ -318,6 +318,9 @@ func (e *dockerEngine) supervise(s *sandboxServer, dockerd string, exited <-chan
 		recent = kept
 		if len(recent) >= dockerRestarts {
 			s.log.Error("sandbox: dockerd keeps exiting; not restarting it", "restarts", len(recent), "log", tailFile(e.logPath, dockerLogTail))
+			// The session's own view of why Docker is gone: the log
+			// `docker` users read (ADR-20261207161113 §3).
+			e.noteGaveUp(len(recent))
 			return
 		}
 		time.Sleep(time.Duration(len(recent)+1) * time.Second)
@@ -330,6 +333,19 @@ func (e *dockerEngine) supervise(s *sandboxServer, dockerd string, exited <-chan
 		}
 		exited = next
 	}
+}
+
+// noteGaveUp appends to dockerd's log that guest-init stopped restarting
+// it, so a session whose `docker` cannot reach the daemon finds why there.
+func (e *dockerEngine) noteGaveUp(restarts int) {
+	//nolint:forbidigo // guest-init's own log
+	f, err := os.OpenFile(e.logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o640)
+	if err != nil {
+		return
+	}
+	defer func() { _ = f.Close() }()
+	_, _ = fmt.Fprintf(f, "gregale: dockerd exited %d times within %s; guest-init no longer restarts it. "+
+		"Docker stays down until the session restarts; the lines above say why it exited.\n", restarts, dockerRestartWindow)
 }
 
 // awaitReady polls dockerd's /_ping until it answers OK and returns its

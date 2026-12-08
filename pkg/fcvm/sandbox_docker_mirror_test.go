@@ -14,12 +14,21 @@ import (
 	"time"
 )
 
+// A networked Docker session gets the cache when vmmd serves it. A session
+// in network mode none is offline: no cache port and no mirror, since the
+// cache fetches from the host (ADR-20261207161113 §1).
 func TestDockerSessionIsOfferedTheCacheOnlyWhenServed(t *testing.T) {
-	for _, served := range []bool{false, true} {
+	for _, tc := range []struct {
+		served, offline bool
+	}{{false, false}, {true, false}, {true, true}} {
 		vmm := &dockerGuestVMM{fakeVMM: &fakeVMM{}}
 		m := newTestManager(&fakeInputRunner{}, vmm)
-		m.sandboxDockerMirror = served
-		req := browserWake("sbx-mirror")
+		m.sandboxDockerMirror = tc.served
+		req := registriesSandboxWake("sbx-mirror")
+		if tc.offline {
+			req = browserWake("sbx-mirror")
+			req.Browser = false
+		}
 		req.Docker = true
 		if _, err := m.WakeSandbox(t.Context(), req); err != nil {
 			t.Fatalf("WakeSandbox: %v", err)
@@ -28,14 +37,15 @@ func TestDockerSessionIsOfferedTheCacheOnlyWhenServed(t *testing.T) {
 		lease := m.live["sbx-mirror"].Lease
 		m.mu.Unlock()
 		_ = m.Destroy(context.Background(), "sbx-mirror")
-		if !lease.sandboxDocker {
-			t.Fatal("a Docker session's lease is not marked for the cache port")
+		if lease.sandboxDocker == tc.offline {
+			t.Fatalf("%+v: lease marked for the cache port = %v", tc, lease.sandboxDocker)
 		}
 		vmm.mu.Lock()
 		mirror := vmm.mirror
 		vmm.mu.Unlock()
-		if len(mirror) != 1 || mirror[0] != served {
-			t.Fatalf("served=%v: docker_start registry_mirror %v", served, mirror)
+		want := tc.served && !tc.offline
+		if len(mirror) != 1 || mirror[0] != want {
+			t.Fatalf("%+v: docker_start registry_mirror %v, want %v", tc, mirror, want)
 		}
 	}
 }

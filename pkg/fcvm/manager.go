@@ -5332,7 +5332,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	lease.AccountID = req.AccountID
 	if req.sandboxID != "" {
 		lease.sandboxCLI = newSandboxCLIIdentity(req.sandboxID)
-		lease.sandboxDocker = req.sandboxDocker
+		lease.sandboxDocker = req.sandboxDocker && !req.networkless()
 	}
 	lease.Networkless = req.networkless()
 	lease.AgentSized = req.sandboxNetwork != ""

@@ -27,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/lazyregexp"
@@ -76,6 +77,8 @@ type Cache struct {
 
 	now    func() time.Time
 	tokens tokenCache
+	// followEvery replaces followCheck in tests.
+	followEvery time.Duration
 
 	mu   sync.Mutex
 	tags *lru[tagEntry]
@@ -86,46 +89,86 @@ type Cache struct {
 	// session could ask for a neighbour's layer under a made-up name and
 	// learn from the hit what the neighbour pulled.
 	confirmed *lru[struct{}]
-	// inflight holds a channel per object being fetched, closed when the
-	// fetch ends: a concurrent miss for the same object waits for it and
-	// then reads the store, instead of downloading it again.
-	inflight map[string]chan struct{}
+	// inflight holds the fetch under way per object: a concurrent miss for
+	// the same object waits for it and then reads the store, instead of
+	// downloading it again.
+	inflight map[string]*flight
 }
 
-// lead makes the caller the one fetching key, returning the func that ends
-// it, or returns the channel of the fetch already under way.
-func (c *Cache) lead(key string) (done func(), wait <-chan struct{}) {
+// flight is one object's fetch. done closes when it ends; progress counts
+// the bytes it has stored, so a waiter can tell a fetch moving from one a
+// slow guest holds back.
+type flight struct {
+	done     chan struct{}
+	progress atomic.Int64
+}
+
+const (
+	// followCheck is how often a waiter checks the fetch it waits on, and
+	// followMinBytes the least that fetch must store between checks. A
+	// leader its own guest holds back (a slow reader) stalls; its waiters
+	// then fetch on their own, so no tenant can hold up a neighbour's pull.
+	// A manifest fetch stores nothing until it ends, so a waiter gives one
+	// at most followCheck.
+	followCheck    = 5 * time.Second
+	followMinBytes = 256 << 10
+)
+
+// lead makes the caller the one fetching key (leader true), or returns the
+// fetch already under way.
+func (c *Cache) lead(key string) (f *flight, leader bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if ch, ok := c.inflight[key]; ok {
-		return nil, ch
+	if f, ok := c.inflight[key]; ok {
+		return f, false
 	}
 	if c.inflight == nil {
-		c.inflight = map[string]chan struct{}{}
+		c.inflight = map[string]*flight{}
 	}
-	ch := make(chan struct{})
-	c.inflight[key] = ch
-	return func() {
-		c.mu.Lock()
-		delete(c.inflight, key)
-		c.mu.Unlock()
-		close(ch)
-	}, nil
+	f = &flight{done: make(chan struct{})}
+	c.inflight[key] = f
+	return f, true
 }
 
-// follow waits for another request's fetch of key, if one is under way,
-// and reports whether the caller should go on (false: the client left).
-// The leader's fetch is bounded by its own request.
-func (c *Cache) follow(r *http.Request, key string) (done func(), ok bool) {
-	done, wait := c.lead(key)
-	if wait == nil {
-		return done, true
+// land ends the leader's fetch of key and wakes its waiters.
+func (c *Cache) land(key string, f *flight) {
+	c.mu.Lock()
+	if c.inflight[key] == f {
+		delete(c.inflight, key)
 	}
-	select {
-	case <-wait:
-		return nil, true
-	case <-r.Context().Done():
-		return nil, false
+	c.mu.Unlock()
+	close(f.done)
+}
+
+// follow returns the flight the caller now leads (land it when done), or
+// nil when the caller should read the store and fetch on its own if that
+// misses: the fetch it waited for ended, or stalled. ok is false when the
+// caller's client left.
+func (c *Cache) follow(r *http.Request, key string) (lead *flight, ok bool) {
+	f, leader := c.lead(key)
+	if leader {
+		return f, true
+	}
+	every := followCheck
+	if c.followEvery > 0 {
+		every = c.followEvery
+	}
+	t := time.NewTicker(every)
+	defer t.Stop()
+	last := f.progress.Load()
+	for {
+		select {
+		case <-f.done:
+			return nil, true
+		case <-r.Context().Done():
+			return nil, false
+		case <-t.C:
+			now := f.progress.Load()
+			if now-last < followMinBytes {
+				return nil, true
+			}
+			last = now
+		}
 	}
 }
 
@@ -191,22 +234,28 @@ func (c *Cache) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// parsePath splits /v2/<name>/{manifests,blobs}/<ref>.
+// parsePath splits /v2/<name>/{manifests,blobs}/<ref> at whichever of the
+// two segments comes last: a repository may itself have a path segment
+// named manifests or blobs (user/manifests).
 func parsePath(p string) (name, kind, ref string, ok bool) {
 	rest, found := strings.CutPrefix(p, "/v2/")
 	if !found {
 		return "", "", "", false
 	}
-	for _, k := range []string{"/manifests/", "/blobs/"} {
-		if i := strings.LastIndex(rest, k); i > 0 {
-			name, ref = rest[:i], rest[i+len(k):]
-			if len(name) <= 255 && repoName.MatchString(name) && ref != "" && !strings.Contains(ref, "/") {
-				return name, strings.Trim(k, "/"), ref, true
-			}
-			return "", "", "", false
+	i, k := -1, ""
+	for _, seg := range []string{"/manifests/", "/blobs/"} {
+		if j := strings.LastIndex(rest, seg); j > i {
+			i, k = j, seg
 		}
 	}
-	return "", "", "", false
+	if i <= 0 {
+		return "", "", "", false
+	}
+	name, ref = rest[:i], rest[i+len(k):]
+	if len(name) > 255 || !repoName.MatchString(name) || ref == "" || strings.Contains(ref, "/") {
+		return "", "", "", false
+	}
+	return name, strings.Trim(k, "/"), ref, true
 }
 
 // serveManifestTag resolves name:tag upstream, then serves its digest.
@@ -355,6 +404,9 @@ func (c *Cache) resolveTag(ctx context.Context, name, tag, accept string) (strin
 	return "", "", errors.Join(errs...)
 }
 
+// errClientGone is a request whose client left while it waited.
+var errClientGone = errors.New("registrycache: client left")
+
 // serveManifestDigest serves a manifest by digest from the store, fetching
 // it once when missing. count records the request's result; a tag request
 // that already recorded its own (hit, stale) passes false, so one pull
@@ -365,48 +417,21 @@ func (c *Cache) serveManifestDigest(w http.ResponseWriter, r *http.Request, name
 			c.Metrics.request(result)
 		}
 	}
-	body, contentType, err := c.Store.Manifest(digest)
-	if err != nil {
-		// One fetch per manifest at a time; a follower reads what it stored.
-		done, ok := c.follow(r, "manifests|"+digest)
-		if !ok {
-			return
-		}
-		if done != nil {
-			defer done()
-		} else {
-			body, contentType, err = c.Store.Manifest(digest)
-		}
-	}
-	if err == nil && !c.servesUnder(r, "manifests", name, digest, accept) {
+	body, contentType, result, err := c.manifestByDigest(r, name, digest, accept)
+	switch {
+	case errors.Is(err, errClientGone):
+		return
+	case errors.Is(err, errNotFound):
 		record("not_found")
 		registryError(w, http.StatusNotFound, "MANIFEST_UNKNOWN", "not a public Docker Hub image")
 		return
+	case err != nil:
+		record("error")
+		c.logger().Warn("registrycache: manifest fetch failed", "name", name, "digest", digest, "err", err)
+		registryError(w, http.StatusBadGateway, "UNAVAILABLE", "Docker Hub did not answer")
+		return
 	}
-	if err != nil {
-		var fetchErr error
-		for _, up := range c.Upstreams {
-			// A manifest the store cannot keep (disk at its floor) is still
-			// served: it was checked against its digest.
-			if _, contentType, body, fetchErr = c.fetchManifest(r.Context(), up, name, "/v2/"+name+"/manifests/"+digest, accept, digest); fetchErr == nil {
-				break
-			}
-		}
-		if fetchErr != nil {
-			if errors.Is(fetchErr, errNotFound) {
-				record("not_found")
-				registryError(w, http.StatusNotFound, "MANIFEST_UNKNOWN", "not a public Docker Hub image")
-				return
-			}
-			record("error")
-			c.logger().Warn("registrycache: manifest fetch failed", "name", name, "digest", digest, "err", fetchErr)
-			registryError(w, http.StatusBadGateway, "UNAVAILABLE", "Docker Hub did not answer")
-			return
-		}
-		record("miss")
-	} else {
-		record("hit")
-	}
+	record(result)
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Docker-Content-Digest", digest)
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
@@ -414,6 +439,45 @@ func (c *Cache) serveManifestDigest(w http.ResponseWriter, r *http.Request, name
 	if r.Method == http.MethodGet {
 		_, _ = w.Write(body)
 	}
+}
+
+// manifestByDigest returns a manifest from the store (result hit) or from
+// upstream (miss). One fetch per manifest runs at a time, and it ends before
+// its own response is written, so a waiter never waits on another guest.
+func (c *Cache) manifestByDigest(r *http.Request, name, digest, accept string) (body []byte, contentType, result string, err error) {
+	key := "manifests|" + digest
+	body, contentType, err = c.Store.Manifest(digest)
+	if err != nil {
+		f, ok := c.follow(r, key)
+		if !ok {
+			return nil, "", "", errClientGone
+		}
+		if f != nil {
+			defer c.land(key, f)
+		} else {
+			body, contentType, err = c.Store.Manifest(digest)
+		}
+	}
+	if err != nil {
+		body, contentType, err = c.fetchManifestAny(r.Context(), name, digest, accept)
+		return body, contentType, "miss", err
+	}
+	if !c.servesUnder(r, "manifests", name, digest, accept) {
+		return nil, "", "", errNotFound
+	}
+	return body, contentType, "hit", nil
+}
+
+// fetchManifestAny fetches a manifest by digest from the first upstream
+// that has it. A manifest the store cannot keep (disk at its floor) is
+// still returned: it was checked against its digest.
+func (c *Cache) fetchManifestAny(ctx context.Context, name, digest, accept string) (body []byte, contentType string, err error) {
+	for _, up := range c.Upstreams {
+		if _, contentType, body, err = c.fetchManifest(ctx, up, name, "/v2/"+name+"/manifests/"+digest, accept, digest); err == nil {
+			return body, contentType, nil
+		}
+	}
+	return nil, "", err
 }
 
 // fetchManifest GETs a manifest from up, checks it against want (or computes
@@ -462,20 +526,47 @@ func (c *Cache) serveBlob(w http.ResponseWriter, r *http.Request, name, digest s
 	// A ranged GET (a resumed download) is passed through with its range:
 	// the partial body is relayed as the upstream answers it, never stored.
 	ranged := r.Header.Get("Range")
+	var progress *atomic.Int64
 	if ranged == "" && r.Method == http.MethodGet {
 		// One download per blob at a time: a concurrent miss waits for it
-		// and is served from the store, or fetches itself when the first
-		// could not keep it.
-		done, ok := c.follow(r, "blobs|"+digest)
+		// and is served from the store, or fetches on its own when the
+		// first could not keep it or stalls.
+		key := "blobs|" + digest
+		f, ok := c.follow(r, key)
 		if !ok {
 			return
 		}
-		if done != nil {
-			defer done()
+		if f != nil {
+			defer c.land(key, f)
+			progress = &f.progress
 		} else if c.serveStoredBlob(w, r, name, digest) {
 			return
 		}
 	}
+	resp, err := c.fetchBlob(r, name, digest, ranged)
+	if resp != nil {
+		// relayBlob and relayRange close it too; a second Close is a no-op.
+		defer func() { _ = resp.Body.Close() }()
+	}
+	switch {
+	case errors.Is(err, errNotFound):
+		c.Metrics.request("not_found")
+		registryError(w, http.StatusNotFound, "BLOB_UNKNOWN", "not a public Docker Hub blob")
+	case err != nil:
+		c.Metrics.request("error")
+		c.logger().Warn("registrycache: blob fetch failed", "name", name, "digest", digest, "err", err)
+		registryError(w, http.StatusBadGateway, "UNAVAILABLE", "Docker Hub did not answer")
+	case resp.StatusCode != http.StatusOK:
+		c.Metrics.request("passthrough")
+		relayRange(w, r, resp, digest)
+	default:
+		c.relayBlob(w, r, resp, digest, ranged, progress)
+	}
+}
+
+// fetchBlob asks each upstream for the blob: a 200, or for a ranged GET its
+// 206 or 416. errNotFound when every upstream answered and none has it.
+func (c *Cache) fetchBlob(r *http.Request, name, digest, ranged string) (*http.Response, error) {
 	var errs []error
 	notFound := 0
 	for _, up := range c.Upstreams {
@@ -484,34 +575,24 @@ func (c *Cache) serveBlob(w http.ResponseWriter, r *http.Request, name, digest s
 			errs = append(errs, err)
 			continue
 		}
-		if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent {
+		code := resp.StatusCode
+		if code == http.StatusOK || code == http.StatusPartialContent {
 			c.confirm("blobs", name, digest)
 		}
-		if ranged != "" && (resp.StatusCode == http.StatusPartialContent || resp.StatusCode == http.StatusRequestedRangeNotSatisfiable) {
-			c.Metrics.request("passthrough")
-			relayRange(w, r, resp, digest)
-			return
+		if code == http.StatusOK || ranged != "" && (code == http.StatusPartialContent || code == http.StatusRequestedRangeNotSatisfiable) {
+			return resp, nil
 		}
-		if resp.StatusCode != http.StatusOK {
-			_ = resp.Body.Close()
-			if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-				notFound++
-			} else {
-				errs = append(errs, fmt.Errorf("%s: blob: %s", up, resp.Status))
-			}
-			continue
+		_ = resp.Body.Close()
+		if code == http.StatusNotFound || code == http.StatusUnauthorized || code == http.StatusForbidden {
+			notFound++
+		} else {
+			errs = append(errs, fmt.Errorf("%s: blob: %s", up, resp.Status))
 		}
-		c.relayBlob(w, r, resp, digest, ranged)
-		return
 	}
 	if notFound > 0 && len(errs) == 0 {
-		c.Metrics.request("not_found")
-		registryError(w, http.StatusNotFound, "BLOB_UNKNOWN", "not a public Docker Hub blob")
-		return
+		return nil, errNotFound
 	}
-	c.Metrics.request("error")
-	c.logger().Warn("registrycache: blob fetch failed", "name", name, "digest", digest, "err", errors.Join(errs...))
-	registryError(w, http.StatusBadGateway, "UNAVAILABLE", "Docker Hub did not answer")
+	return nil, errors.Join(errs...)
 }
 
 // serveStoredBlob answers from the store when it holds the blob and the
@@ -538,7 +619,7 @@ func (c *Cache) serveStoredBlob(w http.ResponseWriter, r *http.Request, name, di
 // relayBlob copies a full upstream blob to the guest and, for a GET
 // without a range, into the store. An upstream that ignored a range
 // answers the whole blob with 200, which is what the guest is told.
-func (c *Cache) relayBlob(w http.ResponseWriter, r *http.Request, resp *http.Response, digest, ranged string) {
+func (c *Cache) relayBlob(w http.ResponseWriter, r *http.Request, resp *http.Response, digest, ranged string, progress *atomic.Int64) {
 	defer func() { _ = resp.Body.Close() }()
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Docker-Content-Digest", digest)
@@ -568,7 +649,11 @@ func (c *Cache) relayBlob(w http.ResponseWriter, r *http.Request, resp *http.Res
 	// when it matches. A guest that goes away ends the copy. The request
 	// counts once: a miss, or a digest mismatch when upstream's bytes were
 	// wrong.
-	if _, err := io.Copy(io.MultiWriter(w, pending), resp.Body); err != nil {
+	dst := io.MultiWriter(w, pending)
+	if progress != nil {
+		dst = io.MultiWriter(w, pending, progressWriter{progress})
+	}
+	if _, err := io.Copy(dst, resp.Body); err != nil {
 		c.Metrics.request("miss")
 		return
 	}
@@ -632,4 +717,12 @@ func registryError(w http.ResponseWriter, status int, code, message string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]any{"errors": []map[string]string{{"code": code, "message": message}}})
+}
+
+// progressWriter counts the bytes a leader's fetch has stored.
+type progressWriter struct{ n *atomic.Int64 }
+
+func (p progressWriter) Write(b []byte) (int, error) {
+	p.n.Add(int64(len(b)))
+	return len(b), nil
 }

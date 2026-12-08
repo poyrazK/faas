@@ -63,7 +63,7 @@ func startSandboxDocker(ctx context.Context, dialer SandboxDialer, instance stri
 	case errors.As(err, &guest):
 		return "", &SandboxDockerError{Instance: instance, Detail: guest.Message}
 	case startCtx.Err() != nil && ctx.Err() == nil:
-		return "", &SandboxDockerError{Instance: instance, Detail: fmt.Sprintf("dockerd did not answer within %s", timeout)}
+		return "", &SandboxDockerError{Instance: instance, Detail: fmt.Sprintf("the guest did not answer docker_start within %s (dockerd's own limit is %s)", sandboxDockerStartBudget(), timeout)}
 	}
 	return "", fmt.Errorf("fcvm: sandbox %s docker start: %w", instance, err)
 }

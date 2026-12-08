@@ -200,6 +200,10 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	// layer is its drive1 (ADR-20261124075005 amendment 2).
 	desktopBase := req.ImageKey == "" && storagekey.IsSandboxDesktopBase(req.BaseKey)
 	var manifest, dockerBoot string
+	// A session in network mode none is offline: vmmd offers it no Docker
+	// Hub cache, whose fetches leave from the host (ADR-20261207161113 §1,
+	// §6). It runs images it loads or its template already holds.
+	mirror := m.sandboxDockerMirror && req.Network != api.SandboxNetworkNone
 	if req.ImageKey != "" {
 		layer = req.ImageKey
 		encoded, err := sandboxManifest(req.StartCmd, req.ReadyCmd, req.ReadyTimeout)
@@ -207,7 +211,7 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 			return nil, fmt.Errorf("fcvm: sandbox manifest: %w", err)
 		}
 		manifest = string(encoded)
-		dockerBoot, err = sandboxDockerBoot(req.Docker, req.StartCmd != "" || req.ReadyCmd != "", m.sandboxDockerMirror)
+		dockerBoot, err = sandboxDockerBoot(req.Docker, req.StartCmd != "" || req.ReadyCmd != "", mirror)
 		if err != nil {
 			return nil, fmt.Errorf("fcvm: sandbox docker boot: %w", err)
 		}
@@ -240,7 +244,7 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 		CPUMillicores: req.CPUMillicores, QuietPauseAfter: req.QuietPauseAfter, Snapshot: req.Snapshot,
 		sandboxVolume: req.Volume, sandboxLayerBytes: layerBytes,
 		sandboxTrackDirty: req.Snapshot != nil, sandboxEgressProxy: upstream,
-		sandboxDocker: req.Docker,
+		sandboxDocker: req.Docker && req.Network != api.SandboxNetworkNone,
 	})
 	if err != nil {
 		return nil, err
@@ -272,7 +276,7 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	// sandbox-docker.json before them; docker_start then reads that start's
 	// outcome.
 	if req.Docker && (!req.SessionCapture || inst.Method != WakeRestore) {
-		version, err := startSandboxDocker(ctx, dialer, req.Instance, m.sandboxDockerMirror)
+		version, err := startSandboxDocker(ctx, dialer, req.Instance, mirror)
 		if err != nil {
 			return destroy(err)
 		}
