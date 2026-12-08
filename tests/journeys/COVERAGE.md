@@ -21,8 +21,8 @@ recovery; local preparation checks do not establish deployed acceptance.
 
 Scenario tests (`gregale test`, beta behind `scenario_tests`, ADR-20261208170000) have
 `TestScenarioTests` (full tier): `validate` (offline manifest check),
-`preflight` (opt-in and developer-slot checks; skips when the account has not
-joined the preview), `passing_run` (a warm real-VM run of the probe reports
+`preflight` (capability and developer-slot checks; fails when the account has
+scenario tests turned off), `passing_run` (a warm real-VM run of the probe reports
 `passed` and writes `--report`; logs `scenario_test_warm_run_s`),
 `failing_run` (a failed expectation exits non-zero and names it) and
 `sessions_removed` (no developer session left). Not covered: cold and

@@ -8,9 +8,10 @@ be published at beta (ADR-20261028200304, ADR-20261208170000).
 
 The `scenario_tests` platform flag gates `/v1/dev/test-runs`. Production stores
 a definition for it, which wins over the catalog tier default, so moving the
-catalog entry to beta does not open the capability by itself. After the beta
-change merges, set the flag default to on and add `free` to its self-serve
-plans with `gregalectl flags` (owner step-up). Roll back by setting the default
+catalog entry to beta does not open the capability by itself. Before the beta
+change merges (its published page says no opt-in is needed), set the flag
+default to on and add `free` to its self-serve plans with `gregalectl flags`
+(owner step-up). Roll back by setting the default
 to off or adding an account `deny` rule.
 
 ## Private service TCP routing

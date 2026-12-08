@@ -98,7 +98,7 @@ func assessTestPreflight(name string, scenario testScenario, profiles []string, 
 	if scenarioTestsEnabled {
 		add("scenario tests", true, "the account can run scenario tests")
 	} else {
-		add("scenario tests", false, "scenario tests are not enabled for this account; run `"+scenarioTestsJoinCommand+"`")
+		add("scenario tests", false, scenarioTestsOffDetail)
 	}
 	add("developer environments", account.DeveloperAppCount+workloads <= account.Limits.DeveloperApps,
 		testDeveloperSlotDetail(workloads, account))

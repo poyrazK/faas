@@ -3,7 +3,7 @@
 - **Status:** accepted (owner decision 2026-12-08: "update to beta so everyone
   can use it"). The catalog, docs and inventory parts land with this ADR.
   Setting the `scenario_tests` platform flag's default to on is a separate
-  operator step, after this change merges.
+  operator step that comes first: the published page says no opt-in is needed.
 - **Date:** 2026-12-08
 - **Amends:** row 59 of `docs/ga-capability-inventory.md` (was internal) and
   the `scenario-tests` catalog entry (was preview, Hobby/Pro/Scale)
@@ -60,14 +60,17 @@ Still open:
    scripts and decision-record links move to
    `docs/ops/scenario-tests-operator-notes.md`; the page says which features
    are not available on the hosted platform and gains "Beta notes".
-4. **CLI.** The refusal and preflight hints stop calling scenario tests a
-   preview; they still name `gregale feature join scenario_tests`, which works
-   for an account a rule left out.
-5. **Rollout.** After this change merges, an operator sets the
+4. **CLI.** The refusal and preflight hints say scenario tests are turned off
+   for the account. They no longer suggest `gregale feature join`: with the
+   default on, a refusal comes from a `deny` rule or a rollback, which joining
+   cannot override. The journey's preflight fails, instead of skipping, when
+   the e2e account is refused.
+5. **Rollout.** Before this change merges, an operator sets the
    `scenario_tests` flag's default to on and adds `free` to its self-serve
    plans (`gregalectl flags`, owner step-up). The catalog maturity alone does
    not open the capability: production stores a flag definition, which wins
-   over the tier default.
+   over the tier default. Flipping first means the page never goes live while
+   the feature is still closed.
 
 ## Consequences
 
@@ -75,8 +78,8 @@ Still open:
   developer app slot and the plan's ordinary quotas while the run is live, and
   is billed like any developer environment.
 - **Rollback.** Setting the flag default back to off (or an account `deny`
-  rule) refuses new registrations with the missing-route answer; the CLI hint
-  names the join command. Running sessions finish or expire with their lease.
+  rule) refuses new registrations with the missing-route answer; the CLI says
+  scenario tests are turned off for the account. Running sessions finish or expire with their lease.
 - **Next.** Production runs for the open coverage items, then a GA decision.
   Each contained rehearsal feature reaches beta only through its own ADR after
   native qualification.
