@@ -77,7 +77,7 @@ func (m *MemStore) RequeuePreemptedBuild(_ context.Context, claim Build) error {
 	}
 	b.Status = BuildQueued
 	b.StartedAt = time.Time{}
-	m.builds[claim.ID] = b
+	m.putBuildLocked(claim.ID, b)
 	m.buildPreemptions[claim.ID]++
 	return nil
 }

@@ -3,6 +3,7 @@ package object
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -64,7 +65,7 @@ func TestMultipartRecoveryCooldownMem(t *testing.T) {
 	if err != nil || len(page.Items) != 0 || page.CooldownUntil == nil || !page.CooldownUntil.Equal(now.Add(30*time.Second)) {
 		t.Fatalf("cooldown missing on an empty page: %+v, %v", page, err)
 	}
-	if _, err = store.NextObjectMultipartRecovery(ctx, nil, nil, false); err != state.ErrNotFound {
+	if _, err = store.NextObjectMultipartRecovery(ctx, nil, nil, false); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("cooling backend was scheduled: %v", err)
 	}
 	now = now.Add(30 * time.Second)

@@ -136,8 +136,10 @@ func verifyManifestObjects(ctx context.Context, objects []snapshotEntry, report 
 			break
 		}
 		group.Go(func() error {
-			if workerContext.Err() != nil {
+			select {
+			case <-workerContext.Done():
 				return nil
+			default:
 			}
 			key, reused, err := verify(workerContext, entry)
 			if err == nil {

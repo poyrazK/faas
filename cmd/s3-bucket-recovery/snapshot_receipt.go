@@ -65,7 +65,7 @@ func readSnapshotFile(path, description string, maxBytes int64) ([]byte, error) 
 	if info.Size() > maxBytes {
 		return nil, fmt.Errorf("%s exceeds the file size limit", description)
 	}
-	file, err := os.Open(path)
+	file, err := os.Open(path) //nolint:forbidigo // Verify the same regular file before reading its bounded contents.
 	if err != nil {
 		return nil, err
 	}
@@ -85,6 +85,14 @@ func readSnapshotFile(path, description string, maxBytes int64) ([]byte, error) 
 		return nil, fmt.Errorf("%s exceeds the file size limit", description)
 	}
 	return body, nil
+}
+
+func readSnapshotFileFollowingSymlinks(path, description string, maxBytes int64) ([]byte, error) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, err
+	}
+	return readSnapshotFile(resolved, description, maxBytes)
 }
 
 func checkSnapshotReceiptPath(path, id, vaultScope string) error {

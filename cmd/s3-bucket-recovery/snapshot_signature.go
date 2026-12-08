@@ -8,8 +8,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"io"
-	"os"
 )
 
 const (
@@ -24,17 +22,9 @@ type signedSnapshotManifest struct {
 }
 
 func readSnapshotKey(path, blockType string) ([]byte, error) {
-	file, err := os.Open(path)
+	body, err := readSnapshotFileFollowingSymlinks(path, "snapshot key file", maxSnapshotKeyBytes)
 	if err != nil {
 		return nil, err
-	}
-	defer func() { _ = file.Close() }()
-	body, err := io.ReadAll(io.LimitReader(file, maxSnapshotKeyBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(body) > maxSnapshotKeyBytes {
-		return nil, errors.New("snapshot key file exceeds the size limit")
 	}
 	key, rest := pem.Decode(body)
 	if key == nil || key.Type != blockType || len(bytes.TrimSpace(rest)) != 0 {

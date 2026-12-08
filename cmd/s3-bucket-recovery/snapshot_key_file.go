@@ -6,34 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"unicode/utf8"
 )
 
 const maxSnapshotKeyFileBytes = maxManifestBytes
 
 func (keys *snapshotKeySet) addFromFile(path string) error {
-	info, err := os.Stat(path)
+	body, err := readSnapshotFileFollowingSymlinks(path, "snapshot key file", maxSnapshotKeyFileBytes)
 	if err != nil {
 		return err
-	}
-	if !info.Mode().IsRegular() {
-		return errors.New("snapshot key file must be a regular file")
-	}
-	if info.Size() > maxSnapshotKeyFileBytes {
-		return errors.New("snapshot key file exceeds the size limit")
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = file.Close() }()
-	body, err := io.ReadAll(io.LimitReader(file, maxSnapshotKeyFileBytes+1))
-	if err != nil {
-		return err
-	}
-	if len(body) > maxSnapshotKeyFileBytes {
-		return errors.New("snapshot key file exceeds the size limit")
 	}
 	if !utf8.Valid(body) {
 		return errors.New("snapshot key file must contain valid UTF-8")

@@ -427,11 +427,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.touchResolvedCredential(r, credential)
 	request := requestContext{requestID: requestID, credential: credential, bucket: bucket, provider: backend.Provider, signature: parsed, streaming: streaming, encryptionConfig: backend.Encryption, objectLockConfig: backend.ObjectLock}
 	if credential.URL != nil && credential.URL.SingleUseDownload {
-		finish, ok := h.claimDownloadURL(w, r, request)
-		if !ok {
+		claims := h.claimDownloadURL(w, r, request)
+		if claims == nil {
 			return
 		}
-		defer finish(r.Context())
+		defer h.finishDownloadURL(ctx, claims, request)
 	}
 	h.route(w, r, request)
 }
