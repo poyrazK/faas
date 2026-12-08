@@ -3034,7 +3034,7 @@
       "name": "Issue alert policies",
       "category": "observability",
       "description": "Alert on issue frequency, impact, lifecycle and compound conditions.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -3059,7 +3059,7 @@
       "name": "Issue ingest",
       "category": "observability",
       "description": "Send errors to Issues with ingest tokens or OTLP.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -3078,7 +3078,7 @@
       "name": "Issue teams and ownership",
       "category": "observability",
       "description": "Assign issues to teams with ownership rules.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -3099,7 +3099,7 @@
       "name": "Issue saved views",
       "category": "observability",
       "description": "Save filtered issue views.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -3118,7 +3118,7 @@
       "name": "Issue split rules",
       "category": "observability",
       "description": "Split one issue group into several by rule.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -3165,7 +3165,7 @@
       "name": "Gregale Issues",
       "category": "observability",
       "description": "Group instrumented failures across releases, assign ownership, track resolution and recurrence, and inspect verified request, worker, and customer context.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",

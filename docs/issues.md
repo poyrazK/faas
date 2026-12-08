@@ -15,10 +15,11 @@ in the [Issues reference](issues-reference.md).
 
 Issues has three sources:
 
-- **Exceptions your code reports** through the Node, Python or Go SDK, or
-  the REST API. Start here: these carry stack traces and group precisely.
-- **Exceptions exported over OpenTelemetry**, if your app already uses an
-  OpenTelemetry SDK.
+- **Exceptions your code reports** through the Go SDK or the REST API. Start
+  here: these carry stack traces and group precisely.
+- **Exceptions exported over OpenTelemetry**, from any language with an
+  OpenTelemetry SDK. Node and Python apps use this or the REST API until their
+  reporters are on npm and PyPI.
 - **HTTP 5xx responses from your app**, recorded automatically by Gregale with no
   code changes. See [Automatic HTTP errors](#automatic-http-errors).
 
@@ -31,6 +32,36 @@ Code running on Gregale needs no token: the SDK reporter authenticates with
 the instance's own identity, which names the deployment it runs. Events are
 filed under the right release after every deploy and rollback, and there is
 nothing to store, rotate or renew.
+
+Go:
+
+```go
+issues, err := preview.NewIssueReporter(preview.IssueReporterOptions{
+	BaseURL: os.Getenv("GREGALE_API_URL"),
+	App:     "exports",
+})
+if err != nil {
+	return err
+}
+defer func() {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = issues.Close(ctx)
+}()
+
+if err := generateExport(); err != nil {
+	issues.CaptureException(err, preview.IssueContext{RequestID: requestID, Route: "/exports"})
+	return err
+}
+```
+
+For Go worker panics, `defer issues.RecoverAndRepanic(preview.IssueContext{SourceKind: "worker", InvocationID: invocationID})`
+records the panic and re-panics with the original value.
+
+The Node and Python reporters below are not on npm and PyPI yet. Until they
+are, report from Node and Python through
+[OpenTelemetry](#send-exceptions-with-opentelemetry) or the
+[REST API](#rest-api).
 
 Node:
 
@@ -64,31 +95,6 @@ except Exception as error:
     raise
 issues.close()
 ```
-
-Go:
-
-```go
-issues, err := preview.NewIssueReporter(preview.IssueReporterOptions{
-	BaseURL: os.Getenv("GREGALE_API_URL"),
-	App:     "exports",
-})
-if err != nil {
-	return err
-}
-defer func() {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_ = issues.Close(ctx)
-}()
-
-if err := generateExport(); err != nil {
-	issues.CaptureException(err, preview.IssueContext{RequestID: requestID, Route: "/exports"})
-	return err
-}
-```
-
-For Go worker panics, `defer issues.RecoverAndRepanic(preview.IssueContext{SourceKind: "worker", InvocationID: invocationID})`
-records the panic and re-panics with the original value.
 
 Pass the request ID (and trace ID, if you have one) with each capture. It links
 the occurrence to the request in `gregale debug request`, lets Gregale count the
@@ -292,7 +298,7 @@ code never reported, or that have expired, are not counted.
 
 ## Alerts
 
-Every alert can go to an app webhook, and most can also go to Slack.
+Every alert can go to an app webhook. Slack delivery is a preview (see below).
 
 | Alert | Fires when | Set up with |
 |---|---|---|
@@ -319,13 +325,18 @@ gregale debug issue frequency set --app exports --rules-file frequency.json
 Webhook deliveries are signed and retried at least once; deduplicate them by
 delivery ID.
 
-**Slack.** Choose **Connect Slack** on the Issues page, pick a channel per team,
+**Slack (preview).** Slack alerts belong to the `issue-trackers` preview and
+appear only for accounts in it. Choose **Connect Slack** on the Issues page, pick a channel per team,
 and select which alerts to send. Slack messages carry the alert and a link to
 the issue, never stack traces or titles. Responders can acknowledge or snooze an
 issue from Slack; unacknowledged issues can send reminders and escalate to a
 backup team. See [Slack alerts](issues-reference.md#slack-alerts).
 
 ## GitHub and Linear
+
+> **Preview.** Slack and the GitHub and Linear integrations are a preview
+> (`issue-trackers`) and appear only for accounts in it. App webhooks carry
+> every Issues alert.
 
 Link an issue to an existing GitHub or Linear ticket, create one from Gregale,
 and optionally keep their open/resolved state in sync:

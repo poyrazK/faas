@@ -1750,6 +1750,54 @@ HTTP 403 Forbidden · IP address not allowed; IP denied; IP not allowed
 
 See [Edge rules](edge-rules.md), [Errors](errors.md), [Troubleshooting](troubleshooting.md).
 
+### `issue_compound_alert_revision_conflict`
+
+HTTP 409 Conflict · Policy changed
+
+### `issue_event_conflict`
+
+HTTP 409 Conflict · Conflict
+
+### `issue_frequency_alert_revision_conflict`
+
+HTTP 409 Conflict · Policy changed
+
+### `issue_grouping_conflict`
+
+HTTP 409 Conflict · Conflict
+
+### `issue_ingest_unauthorized`
+
+HTTP 401 Unauthorized · Unauthorized
+
+### `issue_lifecycle_alert_policy_changed`
+
+HTTP 409 Conflict · Policy changed
+
+### `issue_policy_changed`
+
+HTTP 403 Forbidden · Issues unavailable
+
+### `issue_quota_exceeded`
+
+HTTP 409 Conflict · Quota exceeded
+
+### `issue_rate_limited`
+
+HTTP 429 Too Many Requests · Rate limited
+
+### `issue_source_maps_conflict`
+
+HTTP 409 Conflict · Conflict
+
+### `issue_source_maps_unavailable`
+
+HTTP 503 Service Unavailable · Source maps unavailable
+
+### `issue_team_in_use`
+
+HTTP 409 Conflict · Team in use
+
 ## J
 
 ### `job_artifact_verification_limit`

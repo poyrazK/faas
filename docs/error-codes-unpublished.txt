@@ -64,13 +64,19 @@ older_*
 invalid_older_than
 plan_limit_object_storage
 
-# Operations, issues, customer support, labels and SLOs (preview; docs
+# Operations, customer support, labels and SLOs (preview; docs
 # unpublished).
 operation_*
-issue_*
 support_*
 labels_changed
 slo_*
+
+# Issue tracker integrations: Slack, GitHub and Linear (issue-trackers stays
+# preview, ADR-20261207194149). The rest of Issues is beta and published.
+issue_tracker_*
+issue_slack_*
+issue_application_*
+issue_ticket_pending
 
 # AI access tokens and agent runs (preview; docs unpublished). The AI
 # gateway's codes are published with its page (ADR-20261208115402), and

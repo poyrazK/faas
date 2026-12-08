@@ -407,6 +407,9 @@ PRIORITY_RULES = [
     # ADR-20261208115402: managed prompts and access tokens stay preview while
     # the AI gateway is beta, so they have their own inventory row.
     (r"ai-prompts|ai-access-tokens|^ai (prompts|tokens)", "Managed prompts and AI access tokens"),
+    # ADR-20261207194149: tracker integrations stay preview while the rest of
+    # Issues is beta, so they have their own inventory row.
+    (r"issue-trackers?|tracker-(links|notifications|review|sync)|native-(linear-)?tickets|slack-routing|^/integrations/slack|^/oauth/(linear|slack)|issue-tracker-linear|issuetracker", "Issue tracker integrations"),
     (r"^security-headers$", "Edge rules (incl"),
     (r"^signed-urls$", "Object storage"),
     # ADR-20261121230052: these object-storage sub-features stay preview while

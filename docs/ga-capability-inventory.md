@@ -268,7 +268,8 @@ internal hosting service and Gregale Agents are already unreachable.
 | 124 | Tracing: in-guest request tracing, customer OTLP trace ingest, W3C trace propagation | `gregale trace`, `/v1/account/traces`, `/v1/otel/v1/traces` (gatewayd-public's `/v1/traces/{id}` is an operator-token trace ring, not customer surface) | **MISSING** | `pf: guest_tracing` | preview |
 | 125 | Alerts, notification channels, alert presets | `alerts`, `notification-channels`, `alert-presets` | **MISSING** | — | beta |
 | 126 | Anomaly (baseline) alerts | | `anomaly-alerts` internal | `pf: anomaly_alerts` | internal |
-| 127 | Issues: error grouping, Linear and Slack integrations, errors view | `issues`, `errors` | `issues` preview | — | preview |
+| 127 | Issues: error grouping, SDK/REST/OTLP ingest, automatic HTTP 5xx issues, triage, alert policies, ownership, saved views, split rules, errors view (beta, ADR-20261207194149) | `issues`, `errors` | `issues`, `issue-ingest`, `issue-alert-policies`, `issue-ownership`, `issue-saved-views`, `issue-split-rules` beta | — | beta |
+| 179 | Issue tracker integrations: GitHub and Linear tickets and sync, Slack installation and native alerts (ADR-20261207194149) | `/integrations/slack`, `/oauth/linear`, `/oauth/slack`, `/hooks/issue-trackers`, tracker links and native tickets | `issue-trackers` preview (child of `issues`) | — | preview |
 | 128 | SLOs and error budgets | `slos` | `custom-slos` preview | — | preview |
 | 129 | Synthetic checks | `synthetics` | `synthetic-checks` preview | — | preview |
 | 130 | Traffic profiles: routes, request mix, attribution | `profiles`, dashboard `profile_*` | **MISSING** | — | internal |
