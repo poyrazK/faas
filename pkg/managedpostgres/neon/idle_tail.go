@@ -31,7 +31,8 @@ const (
 // compute since one timeout before it began is unsupported, as is a held
 // (disabled) compute and a project with a second read-write compute (a
 // restore's branch: its usage is the project's, and its class and timeout
-// differ). A settings change Neon applies to a suspended compute without an
+// differ); such a window still returns the database's own starts and
+// suspends. A settings change Neon applies to a suspended compute without an
 // apply_config operation is not seen, and that window is priced with the new
 // settings. It sends at most maxRequests requests and reports how many it
 // sent, also on error.
@@ -40,23 +41,29 @@ func (p *Provider) IdleTail(ctx context.Context, providerResourceID string, wind
 	if err != nil || window.From.IsZero() || !window.To.After(window.From) || maxRequests < 2 {
 		return managedpostgres.IdleTail{}, nil, managedpostgres.ErrInvalid
 	}
-	if ref.branchID != "" {
-		return managedpostgres.IdleTail{}, nil, managedpostgres.ErrUnsupported
-	}
 	tail := managedpostgres.IdleTail{Requests: 1}
 	var endpoints endpointsResponse
 	if err := p.doJSON(ctx, http.MethodGet, "/projects/"+url.PathEscape(ref.projectID)+"/endpoints", nil, nil, &endpoints, http.StatusOK); err != nil {
 		return tail, nil, err
 	}
-	var compute endpoint
+	var computes []endpoint
 	for _, candidate := range endpoints.Endpoints {
 		if candidate.Type != "read_write" {
 			continue
 		}
-		if compute.ID != "" || candidate.ProjectID != ref.projectID || candidate.ID == "" {
+		if candidate.ProjectID != ref.projectID || candidate.ID == "" {
 			return tail, nil, managedpostgres.ErrUnsupported
 		}
-		compute = candidate
+		computes = append(computes, candidate)
+	}
+	// A restore's branch shares the project with its source, and the
+	// project's usage covers both computes, so neither can be priced. Each
+	// database's own starts and suspends are still returned with
+	// ErrUnsupported.
+	shared := ref.branchID != "" || len(computes) > 1
+	compute, err := p.ownCompute(ctx, ref, computes, &tail, maxRequests)
+	if err != nil {
+		return tail, nil, err
 	}
 	timeout := compute.SuspendTimeoutSecond
 	if timeout == 0 {
@@ -65,20 +72,26 @@ func (p *Provider) IdleTail(ctx context.Context, providerResourceID string, wind
 	// No compute, or an always-on one, has no idle tail. A held compute was
 	// suspended by the platform, not for idleness.
 	if compute.ID == "" || timeout < 0 || compute.MinimumCU <= 0 {
+		if shared {
+			return tail, nil, managedpostgres.ErrUnsupported
+		}
 		return tail, nil, nil
 	}
-	if endpointDisabled(compute) {
+	if endpointDisabled(compute) || tail.Requests >= maxRequests {
 		return tail, nil, managedpostgres.ErrUnsupported
 	}
 	idle := time.Duration(timeout) * time.Second
 	// An idle suspend's idle stretch can start before the window, and one
 	// that ends after it can start inside it: read back one timeout.
-	ops, pages, err := p.operationsSince(ctx, ref.projectID, window.From.Add(-idle), maxRequests-1)
+	ops, pages, err := p.operationsSince(ctx, ref.projectID, window.From.Add(-idle), maxRequests-tail.Requests)
 	tail.Requests += pages
 	if err != nil {
 		return tail, nil, err
 	}
 	events := computeEvents(ops, compute.ID, window)
+	if shared {
+		return tail, events, managedpostgres.ErrUnsupported
+	}
 	var idleSeconds float64
 	for i, op := range ops {
 		if op.endpointID != compute.ID {
@@ -108,6 +121,73 @@ func (p *Provider) IdleTail(ctx context.Context, providerResourceID string, wind
 	}
 	tail.ComputeUnitSeconds = int64(math.Round(idleSeconds * compute.MinimumCU))
 	return tail, events, nil
+}
+
+// ownCompute picks the database's read-write compute from the project's:
+// the one on its branch, or, for a database that is the whole project, the
+// only one or the one on the project's default branch. Finding the default
+// branch costs one request, counted in tail. No compute is a zero endpoint.
+func (p *Provider) ownCompute(ctx context.Context, ref resourceRef, computes []endpoint, tail *managedpostgres.IdleTail, maxRequests int) (endpoint, error) {
+	branchID := ref.branchID
+	if branchID == "" {
+		switch {
+		case len(computes) == 0:
+			return endpoint{}, nil
+		case len(computes) == 1:
+			return computes[0], nil
+		case tail.Requests+2 > maxRequests:
+			// No budget left to read operations after the branch list.
+			return endpoint{}, managedpostgres.ErrUnsupported
+		}
+		tail.Requests++
+		var err error
+		if branchID, err = p.defaultBranchOnePage(ctx, ref.projectID); err != nil {
+			return endpoint{}, err
+		}
+	}
+	var own endpoint
+	for _, candidate := range computes {
+		if candidate.BranchID != branchID {
+			continue
+		}
+		if own.ID != "" {
+			return endpoint{}, managedpostgres.ErrUnsupported
+		}
+		own = candidate
+	}
+	return own, nil
+}
+
+// defaultBranchOnePage finds the project's default branch with one request;
+// a list that does not fit one page is unsupported.
+func (p *Provider) defaultBranchOnePage(ctx context.Context, projectID string) (string, error) {
+	var response struct {
+		Branches   []branch `json:"branches"`
+		Pagination struct {
+			Next string `json:"next"`
+		} `json:"pagination"`
+	}
+	query := url.Values{"limit": {"10000"}}
+	if err := p.doJSON(ctx, http.MethodGet, "/projects/"+url.PathEscape(projectID)+"/branches", query, nil, &response, http.StatusOK); err != nil {
+		return "", err
+	}
+	if response.Pagination.Next != "" {
+		return "", managedpostgres.ErrUnsupported
+	}
+	branchID := ""
+	for _, candidate := range response.Branches {
+		if !candidate.Default {
+			continue
+		}
+		if branchID != "" || candidate.ID == "" {
+			return "", managedpostgres.ErrUnavailable
+		}
+		branchID = candidate.ID
+	}
+	if branchID == "" {
+		return "", managedpostgres.ErrUnavailable
+	}
+	return branchID, nil
 }
 
 // computeEvents are the compute's finished starts and suspends inside the
