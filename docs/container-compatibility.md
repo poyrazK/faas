@@ -796,7 +796,7 @@ Builds with SSH keys run on a fresh builder. At most 8 keys per build
 ### Other build options
 
 Dockerfile builds also apply these `build:` keys, as `docker compose build`
-does (ADR-20261208130000):
+does:
 
 ```yaml
 services:
