@@ -18511,6 +18511,31 @@ type SandboxEgressProxy struct {
 	Country       pgtype.Text
 }
 
+type SandboxJob struct {
+	ID              pgtype.UUID
+	AccountID       pgtype.UUID
+	SandboxID       pgtype.UUID
+	IdempotencyKey  string
+	Request         []byte
+	Progress        []byte
+	State           string
+	CancelRequested bool
+	LeaseToken      pgtype.Text
+	LeaseUntil      pgtype.Timestamptz
+	NextAt          pgtype.Timestamptz
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+	ExpiresAt       pgtype.Timestamptz
+}
+
+type SandboxJobSecret struct {
+	ID            pgtype.UUID
+	EnvironmentID pgtype.UUID
+	Key           string
+	Ciphertext    []byte
+	Version       int64
+}
+
 // ADR-20261027090013 §11 exposed sandbox ports; apid inserts and deletes rows; gatewayd-internal caches them to route preview hosts.
 type SandboxPort struct {
 	SandboxID  pgtype.UUID
@@ -18605,6 +18630,10 @@ type SandboxSession struct {
 	PinnedTemplateReadyCmd      pgtype.Text
 	PinnedTemplateReadyTimeoutS pgtype.Int4
 	PinnedRegistryRootfsKey     pgtype.Text
+	TemplateBuildID             pgtype.UUID
+	TemplateStartCmd            pgtype.Text
+	TemplateReadyCmd            pgtype.Text
+	TemplateReadyTimeoutS       pgtype.Int4
 }
 
 type SandboxSessionCapture struct {
@@ -18727,6 +18756,7 @@ type SandboxWorkspaceSnapshot struct {
 	CreatedAt         pgtype.Timestamptz
 	ReadyAt           pgtype.Timestamptz
 	RequiresAppRead   bool
+	UnpackedBytes     pgtype.Int8
 }
 
 // Named analytics queries per environment; digests and threshold alerts run by meterd (ADR-20261122190000).

@@ -13139,6 +13139,21 @@ var (
 )
 
 const (
+	// SandboxJobPatch limits bound two source archives, retained text, and
+	// the result returned to CLI and MCP clients.
+	SandboxJobPatchArchiveMaxBytes     = 64 << 20
+	SandboxJobPatchMaxEntries          = 20_000
+	SandboxJobPatchMaxPathBytes        = 4096
+	SandboxJobPatchMaxFileBytes        = 256 << 10
+	SandboxJobPatchMaxBytes            = 512 << 10
+	SandboxJobPatchMaxFiles            = 200
+	SandboxJobPatchMaxSummaryBytes     = 128 << 10
+	SandboxJobPatchPreviewMaxBytes     = 8 << 10
+	SandboxJobPatchPreviewMaxFiles     = 50
+	SandboxJobPatchPreviewSummaryBytes = 16 << 10
+)
+
+const (
 	// AgentRunRAMMBMin is the smallest RAM a run may ask for.
 	AgentRunRAMMBMin = 512
 	// AgentNameMaxLen bounds an agent name ([a-z0-9-], ADR-20261027090010 §9).

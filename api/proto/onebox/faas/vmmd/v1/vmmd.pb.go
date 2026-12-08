@@ -18974,7 +18974,9 @@ type RunSandboxPersistDone struct {
 	Sha256     string                 `protobuf:"bytes,4,opt,name=sha256,proto3" json:"sha256,omitempty"`
 	Failed     bool                   `protobuf:"varint,5,opt,name=failed,proto3" json:"failed,omitempty"`
 	// sealed_key is a browser profile save's crashcrypt key, sealed.
-	SealedKey     []byte `protobuf:"bytes,6,opt,name=sealed_key,json=sealedKey,proto3" json:"sealed_key,omitempty"`
+	SealedKey []byte `protobuf:"bytes,6,opt,name=sealed_key,json=sealedKey,proto3" json:"sealed_key,omitempty"`
+	// Present for workspace captures that measured the unpacked size.
+	UnpackedBytes *int64 `protobuf:"varint,7,opt,name=unpacked_bytes,json=unpackedBytes,proto3,oneof" json:"unpacked_bytes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -19049,6 +19051,13 @@ func (x *RunSandboxPersistDone) GetSealedKey() []byte {
 		return x.SealedKey
 	}
 	return nil
+}
+
+func (x *RunSandboxPersistDone) GetUnpackedBytes() int64 {
+	if x != nil && x.UnpackedBytes != nil {
+		return *x.UnpackedBytes
+	}
+	return 0
 }
 
 // RunSandboxPersistRecorded: agentd recorded the snapshot as ready, or
@@ -19217,9 +19226,11 @@ type PersistSandboxWorkspaceRequest struct {
 	SandboxId string                 `protobuf:"bytes,2,opt,name=sandbox_id,json=sandboxId,proto3" json:"sandbox_id,omitempty"`
 	// path is the directory to archive, relative to /workspace; empty is the
 	// whole workspace.
-	Path          string `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Path string `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
+	// Optional job archive attempt, used to reconcile a lost response.
+	ArchiveAttemptId string `protobuf:"bytes,4,opt,name=archive_attempt_id,json=archiveAttemptId,proto3" json:"archive_attempt_id,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *PersistSandboxWorkspaceRequest) Reset() {
@@ -19269,6 +19280,13 @@ func (x *PersistSandboxWorkspaceRequest) GetSandboxId() string {
 func (x *PersistSandboxWorkspaceRequest) GetPath() string {
 	if x != nil {
 		return x.Path
+	}
+	return ""
+}
+
+func (x *PersistSandboxWorkspaceRequest) GetArchiveAttemptId() string {
+	if x != nil {
+		return x.ArchiveAttemptId
 	}
 	return ""
 }
@@ -28829,7 +28847,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"storageKey\x12\x1b\n" +
 	"\tmax_bytes\x18\x04 \x01(\x03R\bmaxBytes\x12+\n" +
 	"\x12expires_at_unix_ms\x18\x05 \x01(\x03R\x0fexpiresAtUnixMs\x12\x18\n" +
-	"\arefusal\x18\x06 \x01(\fR\arefusal\"\xbc\x01\n" +
+	"\arefusal\x18\x06 \x01(\fR\arefusal\"\xfb\x01\n" +
 	"\x15RunSandboxPersistDone\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1f\n" +
@@ -28839,7 +28857,9 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x06sha256\x18\x04 \x01(\tR\x06sha256\x12\x16\n" +
 	"\x06failed\x18\x05 \x01(\bR\x06failed\x12\x1d\n" +
 	"\n" +
-	"sealed_key\x18\x06 \x01(\fR\tsealedKey\"V\n" +
+	"sealed_key\x18\x06 \x01(\fR\tsealedKey\x12*\n" +
+	"\x0eunpacked_bytes\x18\a \x01(\x03H\x00R\runpackedBytes\x88\x01\x01B\x11\n" +
+	"\x0f_unpacked_bytes\"V\n" +
 	"\x19RunSandboxPersistRecorded\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1a\n" +
@@ -28850,12 +28870,13 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"sandbox_id\x18\x02 \x01(\tR\tsandboxId\"Q\n" +
 	"!SaveSandboxBrowserProfileResponse\x12\x14\n" +
 	"\x05bytes\x18\x01 \x01(\x03R\x05bytes\x12\x16\n" +
-	"\x06sha256\x18\x02 \x01(\tR\x06sha256\"o\n" +
+	"\x06sha256\x18\x02 \x01(\tR\x06sha256\"\x9d\x01\n" +
 	"\x1ePersistSandboxWorkspaceRequest\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x1d\n" +
 	"\n" +
 	"sandbox_id\x18\x02 \x01(\tR\tsandboxId\x12\x12\n" +
-	"\x04path\x18\x03 \x01(\tR\x04path\"\xb7\x01\n" +
+	"\x04path\x18\x03 \x01(\tR\x04path\x12,\n" +
+	"\x12archive_attempt_id\x18\x04 \x01(\tR\x10archiveAttemptId\"\xb7\x01\n" +
 	"\x1fPersistSandboxWorkspaceResponse\x12\x1f\n" +
 	"\vsnapshot_id\x18\x01 \x01(\tR\n" +
 	"snapshotId\x12\x14\n" +
@@ -30635,6 +30656,7 @@ func file_onebox_faas_vmmd_v1_vmmd_proto_init() {
 		(*RunSandboxEvent_ForkRefused)(nil),
 		(*RunSandboxEvent_Evacuate)(nil),
 	}
+	file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[222].OneofWrappers = []any{}
 	file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[228].OneofWrappers = []any{
 		(*SandboxCallRequest_Start)(nil),
 		(*SandboxCallRequest_Frame)(nil),

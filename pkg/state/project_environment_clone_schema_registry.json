@@ -19604,6 +19604,37 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_jobs",
+    "columns": [
+      "account_id",
+      "cancel_requested",
+      "created_at",
+      "expires_at",
+      "id",
+      "idempotency_key",
+      "lease_token",
+      "lease_until",
+      "next_at",
+      "progress",
+      "request",
+      "sandbox_id",
+      "state",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_job_secrets",
+    "columns": [
+      "ciphertext",
+      "environment_id",
+      "id",
+      "key",
+      "version"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_sessions",
     "columns": [
       "account_id",
@@ -19668,7 +19699,11 @@
       "task_max_chars",
       "task_output",
       "task_url",
+      "template_build_id",
       "template_id",
+      "template_ready_cmd",
+      "template_ready_timeout_s",
+      "template_start_cmd",
       "tenant_id",
       "timezone",
       "updated_at",
@@ -19790,7 +19825,8 @@
       "sandbox_id",
       "sha256",
       "state",
-      "storage_key"
+      "storage_key",
+      "unpacked_bytes"
     ],
     "kind": "operational"
   },
