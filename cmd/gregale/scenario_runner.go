@@ -1693,6 +1693,13 @@ func runTestProfileWithCases(parent context.Context, client *Client, name string
 		if deployResult != 0 || deploymentID == "" {
 			osStdout = previousStdout
 			receipt.Error = fmt.Sprintf("source deployment for %s failed (exit %d)", workload.name, deployResult)
+			// A cancelled run still reports why its deploy failed.
+			lookupCtx, cancelLookup := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+			output := testReleaseFailureOutput(lookupCtx, client, workload.session.App.Slug, deploymentID, testDiagnosticRedactions(diagnosticSecrets))
+			cancelLookup()
+			if output != "" {
+				receipt.Error += "; release command output (last lines):\n" + output
+			}
 			return
 		}
 		if receipt.WorkloadDeploymentIDs == nil {
