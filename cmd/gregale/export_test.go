@@ -3705,3 +3705,8 @@ func ExpandTestCaseReceipts(deploy testRunReceipt, cases []testDataCase, rows []
 func CaseRunCount(cases []testDataCase) int                  { return testCaseRunCount(cases) }
 func CaseRowsFailed(rows []testCaseRun) bool                 { return testCaseRowsFailed(rows) }
 func NewTestCommandExecutionSpec() *testCommandExecutionSpec { return &testCommandExecutionSpec{} }
+
+// ReleaseFailureOutputForTest exposes testReleaseFailureOutput.
+func ReleaseFailureOutputForTest(ctx context.Context, client testReleaseTaskClient, slug, deploymentID string, secrets []string) string {
+	return testReleaseFailureOutput(ctx, client, slug, deploymentID, secrets)
+}

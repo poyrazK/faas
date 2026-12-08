@@ -579,6 +579,7 @@ type MemStore struct {
 	objectMultipartPartGrants     map[string]map[int32]int64
 	objectMultipartTransfers      map[string]map[int32]multipartPartTransfer
 	objectUploadRoutes            map[string]ObjectUploadRoute
+	objectDeriveRules             map[string]ObjectDeriveRule
 	objectUploadCompletions       map[string]ObjectUploadCompletion
 	outboundIntegrationOffers     map[string]OutboundIntegrationOffer
 	outboundAIUsage               map[string][]OutboundAIUsageItem

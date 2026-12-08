@@ -893,6 +893,12 @@ var cliCommands = []cliCommand{
 				{Name: "set", Short: "Replace rules from a JSON file or stdin", Positionals: []string{"<app>", "<bucket-id>", "<JSON-file|->"}},
 				{Name: "clear", Short: "Remove the rules; console origins stay allowed", Positionals: []string{"<app>", "<bucket-id>"}},
 			}},
+			{Name: "derive", Short: "Render missing public objects once through the app", Subcommands: []cliSub{
+				{Name: "list", Short: "List the bucket's derive rules", Positionals: []string{"<app>", "<bucket-id>"}},
+				{Name: "set", Short: "Replace the CLI-set rules from a JSON file or stdin", Positionals: []string{"<app>", "<bucket-id>", "<JSON-file|->"}},
+				{Name: "delete", Short: "Delete a rule; rendered objects stay", Positionals: []string{"<app>", "<bucket-id>", "<rule>"}},
+				{Name: "purge", Short: "Delete the objects a rule rendered", Positionals: []string{"<app>", "<bucket-id>", "<rule>"}, FlagsAfterPositionals: true, Flags: []cliFlag{{Name: "source", Value: "KEY"}, {Name: "dry-run"}}},
+			}},
 			{Name: "versioning", Short: "Inspect or configure bucket versioning", Subcommands: []cliSub{
 				{Name: "status", Short: "Show durable versioning progress", Positionals: []string{"<app>", "<bucket-id>"}},
 				{Name: "enable", Short: "Enable retained versions", Positionals: []string{"<app>", "<bucket-id>"}},

@@ -278,7 +278,7 @@ func (s *pgCore) GetObjectUploadReceipt(ctx context.Context, account, app, route
 
 var _ ObjectTrackedGatewayUploadStore = (*PgStore)(nil)
 
-func (s *PgStore) BeginTrackedGatewayUpload(ctx context.Context, c ObjectUploadCompletion, p api.ObjectStoragePolicy) (ObjectUploadCompletion, error) {
+func (s *pgCore) BeginTrackedGatewayUpload(ctx context.Context, c ObjectUploadCompletion, p api.ObjectStoragePolicy) (ObjectUploadCompletion, error) {
 	if c.EncryptionDefaultRevision != 0 || c.ChecksumSHA256 != "" || !validTrackedGatewayUpload(c) {
 		return c, ErrConflict
 	}
@@ -288,7 +288,7 @@ func (s *PgStore) BeginTrackedGatewayUpload(ctx context.Context, c ObjectUploadC
 
 var _ ObjectTrackedGatewayCopyStore = (*PgStore)(nil)
 
-func (s *PgStore) BeginTrackedGatewayCopy(ctx context.Context, c ObjectUploadCompletion, p api.ObjectStoragePolicy) (ObjectUploadCompletion, error) {
+func (s *pgCore) BeginTrackedGatewayCopy(ctx context.Context, c ObjectUploadCompletion, p api.ObjectStoragePolicy) (ObjectUploadCompletion, error) {
 	if c.EncryptionDefaultRevision != 0 || !validTrackedGatewayCopy(c) {
 		return c, ErrConflict
 	}
@@ -296,7 +296,7 @@ func (s *PgStore) BeginTrackedGatewayCopy(ctx context.Context, c ObjectUploadCom
 	return s.beginTrackedGatewayWrite(ctx, c, p)
 }
 
-func (s *PgStore) beginTrackedGatewayWrite(ctx context.Context, c ObjectUploadCompletion, p api.ObjectStoragePolicy) (ObjectUploadCompletion, error) {
+func (s *pgCore) beginTrackedGatewayWrite(ctx context.Context, c ObjectUploadCompletion, p api.ObjectStoragePolicy) (ObjectUploadCompletion, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return c, err

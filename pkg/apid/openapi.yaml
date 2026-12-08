@@ -14162,6 +14162,94 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
 
+  /v1/apps/{slug}/buckets/{bucket}/derive-rules:
+    parameters:
+      - { name: slug, in: path, required: true, description: App that owns the bucket., schema: { type: string } }
+      - { name: bucket, in: path, required: true, description: Public bucket whose derive rules are managed., schema: { type: string, format: uuid } }
+    get:
+      operationId: listObjectDeriveRules
+      summary: List a bucket's derive rules
+      description: Preview (object-storage-derive). Requires the bucket read grant. A derive rule renders a missing object of a public bucket once through the app and keeps it in the bucket.
+      tags: [storage]
+      responses:
+        '200':
+          description: The bucket's derive rules
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ObjectDeriveRules' }
+        default:
+          description: Bucket not found, or no read grant on it
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+    put:
+      operationId: putObjectDeriveRules
+      summary: Replace the derive rules one owner set
+      description: Preview (object-storage-derive), Hobby and higher. Replaces the rules set by managed_by (api, the default, or manifest) and keeps the other owner's; a name the other owner holds answers 409 object_derive_rule_owned. Rules exist only on public buckets (409 object_derive_requires_public_bucket); a bucket holds up to 20.
+      tags: [storage]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ObjectDeriveRulesRequest' }
+      responses:
+        '200':
+          description: The bucket's whole rule set
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ObjectDeriveRules' }
+        default:
+          description: Invalid rules, a private bucket, a name clash, the preview not released or access denied
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/apps/{slug}/buckets/{bucket}/derive-rules/{rule}:
+    parameters:
+      - { name: slug, in: path, required: true, description: App whose bucket holds the rule to delete., schema: { type: string } }
+      - { name: bucket, in: path, required: true, description: Public bucket that holds the rule., schema: { type: string, format: uuid } }
+      - { name: rule, in: path, required: true, description: Rule name., schema: { type: string } }
+    delete:
+      operationId: deleteObjectDeriveRule
+      summary: Delete a derive rule
+      description: Preview (object-storage-derive). The objects the rule rendered stay in the bucket.
+      tags: [storage]
+      responses:
+        '204':
+          description: Rule deleted
+        default:
+          description: Rule not found or access denied
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/apps/{slug}/buckets/{bucket}/derive-rules/{rule}/purge:
+    parameters:
+      - { name: slug, in: path, required: true, description: App whose bucket holds the rule to purge., schema: { type: string } }
+      - { name: bucket, in: path, required: true, description: Public bucket whose rendered objects are purged., schema: { type: string, format: uuid } }
+      - { name: rule, in: path, required: true, description: Name of the rule whose renders are purged., schema: { type: string } }
+    post:
+      operationId: purgeObjectDeriveRule
+      summary: Delete the objects a derive rule rendered
+      description: Preview (object-storage-derive). Finds, in key order, the keys the rule's renders still own from their write receipts, up to 100 per call (truncated and next say more remain; pass next as after); each is deleted only while the object there still has the ETag the render stored, otherwise it is kept and counted in skipped. source limits it to objects rendered from one source key; dry_run lists without deleting. Requires the bucket write grant.
+      tags: [storage]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ObjectDerivePurgeRequest' }
+      responses:
+        '200':
+          description: The keys deleted, or that would be
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ObjectDerivePurgeResult' }
+        default:
+          description: Rule not found, bucket not ready or access denied
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
   /v1/apps/{slug}/buckets/{bucket}/objects/protection/retention:
     parameters:
       - { name: slug, in: path, required: true, description: Application owning this retention target., schema: { type: string } }
@@ -113169,6 +113257,55 @@ components:
       required: [rules]
       properties:
         rules: { type: array, minItems: 1, maxItems: 100, items: { $ref: '#/components/schemas/ObjectBucketCORSRule' } }
+    ObjectDeriveRule:
+      type: object
+      description: Renders a missing object of a public bucket through the app.
+      additionalProperties: false
+      required: [name, pattern, route]
+      properties:
+        name: { type: string, pattern: '^[a-z][a-z0-9-]{0,62}$' }
+        pattern: { type: string, maxLength: 512, description: "Object key pattern: {name} matches one path segment, {name...} the rest of the key.", example: 'w{width}/{key...}' }
+        route: { type: string, maxLength: 512, description: App path Gregale calls with the placeholders as query parameters., example: /_derive/thumb }
+        source: { type: string, maxLength: 512, description: Key template of the object rendered from; when set the source must exist before the app is woken., example: '{key}' }
+        values: { type: object, additionalProperties: { type: array, minItems: 1, maxItems: 64, items: { type: string } }, description: Allowed values per placeholder. }
+        max_bytes: { type: integer, format: int64, minimum: 1, maximum: 33554432, description: Largest rendered object stored; default 10 MiB. }
+        enabled: { type: boolean, default: true }
+        managed_by: { type: string, enum: [api, manifest], readOnly: true }
+    ObjectDeriveRulesRequest:
+      type: object
+      description: The rules one owner sets on a bucket, replacing that owner's previous rules.
+      additionalProperties: false
+      required: [rules]
+      properties:
+        rules: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/ObjectDeriveRule' } }
+        managed_by: { type: string, enum: [api, manifest], default: api }
+    ObjectDeriveRules:
+      type: object
+      description: Every derive rule a bucket holds, from the API and the manifest.
+      required: [bucket_id, rules]
+      properties:
+        bucket_id: { type: string, format: uuid }
+        rules: { type: array, items: { $ref: '#/components/schemas/ObjectDeriveRule' } }
+    ObjectDerivePurgeRequest:
+      type: object
+      description: Which of a rule's rendered objects to delete, one page at a time.
+      additionalProperties: false
+      properties:
+        source: { type: string }
+        dry_run: { type: boolean }
+        after: { type: string, description: Resume past this key, a previous result's next. }
+    ObjectDerivePurgeResult:
+      type: object
+      description: One page of a purge, listing the rendered keys it deleted or would delete.
+      required: [rule, keys, deleted, skipped]
+      properties:
+        rule: { type: string }
+        keys: { type: array, items: { type: string } }
+        deleted: { type: integer }
+        skipped: { type: integer, description: Keys kept because another object replaced the render. }
+        dry_run: { type: boolean }
+        truncated: { type: boolean }
+        next: { type: string, description: Pass as after to continue a truncated purge. }
     ObjectBucketCORS:
       type: object
       description: A bucket's CORS rules; revision 0 means none are set.
