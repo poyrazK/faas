@@ -1,0 +1,236 @@
+package sandboxes
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/httpkit"
+	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+)
+
+type sandboxJobSecretVault interface {
+	FindSandboxJobSecret(ctx context.Context, account, environment, key string) (string, error)
+	PutSandboxJobSecret(ctx context.Context, account, environment, key string, ciphertext []byte) (string, int64, error)
+	ReadSandboxJobSecret(ctx context.Context, account, binding string) (agentstore.SandboxJobSecret, error)
+	RevokeSandboxJobSecret(ctx context.Context, account, environment, key string) error
+	SandboxJobUsesSecrets(ctx context.Context, account, sandbox string) (bool, error)
+}
+
+type sandboxJobSecretEnvironments interface {
+	ProjectBySlug(ctx context.Context, account, slug string) (state.Project, error)
+	ProjectEnvironmentBySlug(ctx context.Context, account, project, slug string) (state.ProjectEnvironment, error)
+}
+
+type SandboxJobSecretService struct {
+	Enabled      bool
+	Vault        sandboxJobSecretVault
+	Environments sandboxJobSecretEnvironments
+	Seal         func(namespace string, value []byte) ([]byte, error)
+	Open         func(ciphertext []byte) (string, []byte, error)
+	Authorize    func(*http.Request) *api.Problem
+}
+
+func (s *SandboxJobSecretService) authorize(r *http.Request) *api.Problem {
+	if s == nil || s.Authorize == nil {
+		return api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Sandbox job secret access required", "Use an account-wide credential with secrets:read.")
+	}
+	return s.Authorize(r)
+}
+
+func (s *SandboxJobSecretService) environment(ctx context.Context, account string, path api.SandboxJobSecretPath) (string, error) {
+	if s.Environments == nil {
+		return "", api.ErrCapacity("sandbox job secret scope lookup is unavailable")
+	}
+	project, err := s.Environments.ProjectBySlug(ctx, account, path.Project)
+	if err != nil {
+		return "", err
+	}
+	env, err := s.Environments.ProjectEnvironmentBySlug(ctx, account, project.ID, path.Environment)
+	if err != nil {
+		return "", err
+	}
+	return env.ID, nil
+}
+
+func sandboxJobSecretNamespace(account, environment, key string) string {
+	digest := sha256.Sum256([]byte(account + "\x00" + environment + "\x00" + key))
+	return "sandbox-job-secret:" + hex.EncodeToString(digest[:])
+}
+
+func sandboxJobSecretProblem(err error) *api.Problem {
+	if errors.Is(err, state.ErrNotFound) || errors.Is(err, agentstore.ErrNotFound) {
+		return api.ErrSandboxJobSecretUnavailable()
+	}
+	return api.ErrCapacity("sandbox job secret storage is unavailable")
+}
+
+func (h *Handler) PutJobSecret(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	s := h.JobSecrets
+	if s == nil || !s.Enabled || s.Vault == nil || s.Seal == nil {
+		api.WriteProblem(w, api.ErrSandboxUnsupported("secrets", "sandbox job secrets are unavailable on this control plane"))
+		return
+	}
+	ref, prob := jobSecretPath(r)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	var body api.PutSandboxJobSecretRequest
+	if !httpkit.DecodeJSONLimit(w, r, &body, api.SandboxJobSecretMaxBytes*6+128) {
+		return
+	}
+	if body.Value == "" || len(body.Value) > api.SandboxJobSecretMaxBytes || strings.ContainsRune(body.Value, 0) {
+		api.WriteProblem(w, api.ErrValidation("sandbox job secret values must contain 1 to 4096 bytes without a NUL byte"))
+		return
+	}
+	ctx := r.Context()
+	environment, err := s.environment(ctx, acct.ID, ref)
+	if err != nil {
+		api.WriteProblem(w, sandboxJobSecretProblem(err))
+		return
+	}
+	plain := []byte(body.Value)
+	cipher, err := s.Seal(sandboxJobSecretNamespace(acct.ID, environment, ref.Key), plain)
+	clear(plain)
+	if err != nil {
+		api.WriteProblem(w, api.ErrCapacity("sandbox job secret sealing is unavailable"))
+		return
+	}
+	id, version, err := s.Vault.PutSandboxJobSecret(ctx, acct.ID, environment, ref.Key, cipher)
+	var limit *agentstore.LimitError
+	if errors.As(err, &limit) {
+		api.WriteProblem(w, api.ErrAgentLimit(acct.Plan, limit.Limit, limit.Max, limit.Observed))
+		return
+	}
+	if err != nil {
+		api.WriteProblem(w, sandboxJobSecretProblem(err))
+		return
+	}
+	result := api.SandboxJobSecret{BindingID: id, Reference: ref.String(), Version: version}
+	if h.Audit != nil {
+		h.Audit(ctx, "sandbox.job_secret.set", acct.ID, map[string]any{"binding_id": id, "reference": result.Reference, "version": version})
+	}
+	httpkit.WriteJSON(w, http.StatusOK, result)
+}
+
+func (h *Handler) RevokeJobSecret(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	s := h.JobSecrets
+	if s == nil || s.Vault == nil {
+		api.WriteProblem(w, api.ErrSandboxUnsupported("secrets", "sandbox job secrets are unavailable on this control plane"))
+		return
+	}
+	ref, prob := jobSecretPath(r)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	ctx := r.Context()
+	environment, err := s.environment(ctx, acct.ID, ref)
+	if err == nil {
+		err = s.Vault.RevokeSandboxJobSecret(ctx, acct.ID, environment, ref.Key)
+	}
+	if err != nil {
+		api.WriteProblem(w, sandboxJobSecretProblem(err))
+		return
+	}
+	if h.Audit != nil {
+		h.Audit(ctx, "sandbox.job_secret.revoked", acct.ID, map[string]any{"reference": ref.String()})
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func jobSecretPath(r *http.Request) (api.SandboxJobSecretPath, *api.Problem) {
+	return api.ParseSandboxJobSecretPath(r.PathValue("project") + "/" + r.PathValue("environment") + "/" + r.PathValue("key"))
+}
+
+func (s *SandboxJobSecretService) bind(r *http.Request, account string, req *agentstore.SandboxJobInput) *api.Problem {
+	if len(req.Secrets) == 0 && len(req.SecretBindings) == 0 {
+		return nil
+	}
+	if s == nil || !s.Enabled || s.Vault == nil {
+		return api.ErrSandboxUnsupported("secrets", "sandbox job secrets are unavailable on this control plane")
+	}
+	if prob := s.authorize(r); prob != nil {
+		return prob
+	}
+	ctx := r.Context()
+	bindings := make([]api.SandboxJobSecretBinding, 0, len(req.Secrets))
+	for i, ref := range req.Secrets {
+		path, prob := api.ParseSandboxJobSecretPath(ref.Reference)
+		if prob != nil {
+			return prob
+		}
+		env, err := s.environment(ctx, account, path)
+		if err != nil {
+			return sandboxJobSecretProblem(err)
+		}
+		id, err := s.Vault.FindSandboxJobSecret(ctx, account, env, path.Key)
+		if err != nil {
+			return sandboxJobSecretProblem(err)
+		}
+		if len(req.SecretBindings) != 0 && (i >= len(req.SecretBindings) || req.SecretBindings[i].BindingID != id) {
+			return api.ErrSandboxJobSecretUnavailable()
+		}
+		bindings = append(bindings, api.SandboxJobSecretBinding{SandboxJobSecretRef: ref, BindingID: id})
+	}
+	if len(bindings) == 0 {
+		return api.ErrSandboxJobSecretUnavailable()
+	}
+	req.SecretBindings = bindings
+	return nil
+}
+
+func (s *SandboxJobSecretService) commandEnv(ctx context.Context, account string, input agentstore.SandboxJobInput) (map[string]string, []api.SandboxJobSecretBinding, *api.Problem) {
+	if len(input.Secrets) == 0 && len(input.SecretBindings) == 0 {
+		return nil, nil, nil
+	}
+	if s == nil || s.Vault == nil || s.Open == nil || len(input.SecretBindings) != len(input.Secrets) {
+		return nil, nil, api.ErrSandboxJobSecretUnavailable()
+	}
+	env := make(map[string]string, len(input.SecretBindings))
+	resolved := make([]api.SandboxJobSecretBinding, 0, len(input.SecretBindings))
+	for _, binding := range input.SecretBindings {
+		record, err := s.Vault.ReadSandboxJobSecret(ctx, account, binding.BindingID)
+		if err != nil {
+			return nil, nil, api.ErrSandboxJobSecretUnavailable()
+		}
+		namespace, value, err := s.Open(record.Ciphertext)
+		valid := err == nil && namespace == sandboxJobSecretNamespace(account, record.EnvironmentID, record.Key)
+		if valid {
+			env[binding.Env] = string(value)
+		}
+		clear(value)
+		if !valid {
+			return nil, nil, api.ErrSandboxJobSecretUnavailable()
+		}
+		binding.Version = record.Version
+		resolved = append(resolved, binding)
+	}
+	return env, resolved, nil
+}
+
+func (h *Handler) sandboxJobUsesSecrets(ctx context.Context, account, sandbox string) (bool, error) {
+	if h.JobSecrets == nil || h.JobSecrets.Vault == nil || sandbox == "" {
+		return false, nil
+	}
+	return h.JobSecrets.Vault.SandboxJobUsesSecrets(ctx, account, sandbox)
+}
+
+// CheckJobSandboxAccess blocks external session routes from minting a data
+// token or forking a confidential job's session.
+func (h *Handler) CheckJobSandboxAccess(ctx context.Context, account, sandbox string) *api.Problem {
+	confidential, err := h.sandboxJobUsesSecrets(ctx, account, sandbox)
+	if err != nil {
+		return api.ErrCapacity("sandbox session authorization is unavailable")
+	}
+	if confidential {
+		return api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Sandbox session is job-managed", "Manage this session through its sandbox job.")
+	}
+	return nil
+}

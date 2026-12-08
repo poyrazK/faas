@@ -164,7 +164,7 @@ func (f *fakeVmmd) guest(_ context.Context, req sandboxproto.Request, call *sand
 			return sandboxproto.CodeContextResult{Contexts: []sandboxproto.CodeContext{{ID: "default", Language: "python", Cwd: "/workspace"}}}, nil
 		}
 		return sandboxproto.CodeContextResult{}, nil
-	case sandboxproto.OpArchiveExtract:
+	case sandboxproto.OpArchiveExtract, sandboxproto.OpArchiveInstall:
 		n, err := call.ReadUpload(io.Discard, 1<<20)
 		if err != nil {
 			return nil, err

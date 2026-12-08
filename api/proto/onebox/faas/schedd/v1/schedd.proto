@@ -1529,8 +1529,10 @@ message SandboxRunStart {
   // ADR-20261206152828 §2: how the browser answers its pages' JavaScript
   // dialogs: accept, dismiss or leave; empty is auto.
   string browser_dialogs = 35;
+  // A pinned template job cold-boots image_key instead of using a mutable warm slot.
+  bool pinned_template_build = 36;
   // ADR-20261207161113 §3: start a Docker Engine in the session before it
-  // is ready. (36 is pinned_template_build, ADR-20261206154100.)
+  // is ready.
   bool docker = 37;
 }
 
@@ -1683,6 +1685,18 @@ message SandboxRunDesktopAction {
   // triple clicks three times (ADR-20261124075005 amendment 11); double
   // is set with it, so a peer older than the field double clicks.
   bool triple = 17;
+  // steps are a desktop_steps action's steps, in order (ADR-20261124075005
+  // amendment 23); settle_ms is the last step's wait before the screenshot.
+  repeated SandboxRunDesktopStep steps = 18;
+}
+
+// SandboxRunDesktopStep is one step of a desktop_steps action: a step kind,
+// its text and direction, and the rest of its fields.
+message SandboxRunDesktopStep {
+  string kind = 1;
+  string text = 2;
+  string direction = 3;
+  SandboxRunDesktopAction desktop = 4;
 }
 
 // SandboxRunActionDone is an action's end, as vmmd's RunSandboxActionDone.
@@ -1903,6 +1917,8 @@ message SandboxRunPersistDone {
   bool failed = 5;
   // sealed_key is a browser profile save's crashcrypt key, sealed.
   bytes sealed_key = 6;
+  // Present for workspace captures that measured the unpacked size.
+  optional int64 unpacked_bytes = 7;
 }
 
 message SandboxRunPersistRecorded {

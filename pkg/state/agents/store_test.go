@@ -35,6 +35,9 @@ func open(t *testing.T) *pgxpool.Pool {
 	ctx := context.Background()
 	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro',
 			status text NOT NULL DEFAULT 'active', abuse_hold_at timestamptz);
+		CREATE TABLE idempotency_keys (key text NOT NULL, account_id uuid NOT NULL,
+			response_status integer NOT NULL, response_body bytea NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+			PRIMARY KEY (account_id, key));
 		CREATE TABLE orgs (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro', personal_org boolean NOT NULL DEFAULT false,
 			personal_owner_account_id uuid, deleted_pending boolean NOT NULL DEFAULT false);
 		CREATE TABLE api_keys (id uuid PRIMARY KEY, account_id uuid NOT NULL, org_id uuid NOT NULL,
@@ -64,7 +67,7 @@ func open(t *testing.T) *pgxpool.Pool {
 			status text NOT NULL DEFAULT 'active', org_id uuid, sandbox_template boolean NOT NULL DEFAULT false);
 		CREATE TABLE layer_artifact_retention (storage_key text PRIMARY KEY, state text NOT NULL DEFAULT 'retained');
 		CREATE TABLE deployments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), app_id uuid NOT NULL, status text NOT NULL,
-			error text, rootfs_key text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now());`); err != nil {
+			error text, rootfs_key text NOT NULL DEFAULT '', deleted_at timestamptz, created_at timestamptz NOT NULL DEFAULT now());`); err != nil {
 		t.Fatal(err)
 	}
 	// The sandbox pin trigger reuses the production layer retention fence.
@@ -123,10 +126,15 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261206202656300_sandbox_app_read_boundaries.sql", "20261206202656400_sandbox_app_read_backfill.sql",
 		"20261206202656500_sandbox_protected_storage.sql", "20261206202656600_sandbox_protected_storage_indexes.sql",
 		"20261206202656700_sandbox_profile_app_read_backfill.sql",
+		"20261208094833100_sandbox_jobs.sql",
+		"20261208094833400_sandbox_job_template_build.sql",
+		"20261208094833800_sandbox_source_unpacked_size.sql",
 		// ADR-20261206194509: storage state kinds (kind CHECK v6).
 		"20261208090000100_sandbox_browser_storage_state.sql", "20261208090000200_sandbox_browser_storage_state_validate.sql",
 		// ADR-20261207200000: gregale_sandbox exec kinds (kind CHECK v7).
 		"20261208091358100_sandbox_exec_actions.sql", "20261208091358200_sandbox_exec_actions_validate.sql",
+		// ADR-20261124075005 amendment 23: desktop_steps (kind CHECK v8).
+		"20261208100512100_sandbox_desktop_steps.sql", "20261208100512200_sandbox_desktop_steps_validate.sql",
 		// ADR-20261207161113 §1: docker on sandbox sessions.
 		"20261208163339100_sandbox_docker.sql"} {
 		raw, err := migrations.FS.ReadFile(name)

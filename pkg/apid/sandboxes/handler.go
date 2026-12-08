@@ -11,10 +11,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -45,6 +47,7 @@ type Store interface {
 	SandboxSnapshot(ctx context.Context, accountID, id string) (agentstore.SandboxSnapshot, error)
 	SandboxSnapshots(ctx context.Context, accountID string, f agentstore.SandboxSnapshotFilter) ([]agentstore.SandboxSnapshot, error)
 	RequestSandboxSnapshotDelete(ctx context.Context, accountID, id string) error
+	CancelSandboxSnapshot(ctx context.Context, accountID, id string) error
 	ExposeSandboxPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, max int, releaseTCP bool) (agentstore.SandboxPort, error)
 	ExposeSandboxTCPPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, max, tcpMax int) (agentstore.SandboxPort, error)
 	SandboxPorts(ctx context.Context, accountID, sandboxID string) ([]agentstore.SandboxPort, error)
@@ -54,11 +57,26 @@ type Store interface {
 // Handler serves the sandbox routes. Without a store or a token signer they
 // answer capacity_unavailable. Now is time.Now unless set.
 type Handler struct {
-	Store  Store
-	Tokens *sandboxtoken.Issuer
-	Audit  func(ctx context.Context, action, accountID string, fields map[string]any)
-	Log    *slog.Logger
-	Now    func() time.Time
+	SourceSnapshots   SandboxSourceStore
+	WorkspaceCaptures WorkspaceCaptureStore
+	Jobs              SandboxJobStore
+	JobSecrets        *SandboxJobSecretService
+	// JobTemplates is enabled after agentd and schedd honor pinned builds.
+	JobTemplates bool
+	JobClient    *api.Client
+	JobAccount   func(context.Context, string) (state.Account, error)
+	// PersistJobWorkspace uses the private compute gateway for job archives.
+	PersistJobWorkspace func(context.Context, string, string, string, string) (api.PersistSandboxWorkspaceResponse, error)
+	// OpenCheckout and PublishCheckout import source from a connected GitHub
+	// installation into the account's workspace using its sandbox token.
+	OpenCheckout     func(context.Context, state.Account, api.SandboxCheckoutRequest, int64) (CheckoutArchive, *api.Problem)
+	CheckJobCheckout func(context.Context, state.Account, api.SandboxCheckoutRequest) (api.SandboxCheckoutRequest, *api.Problem)
+	PublishCheckout  func(context.Context, string, string, string, io.Reader) error
+	Store            Store
+	Tokens           *sandboxtoken.Issuer
+	Audit            func(ctx context.Context, action, accountID string, fields map[string]any)
+	Log              *slog.Logger
+	Now              func() time.Time
 	// PreviewDomain is FAAS_SANDBOX_PREVIEW_DOMAIN: preview hosts are
 	// <port>-<sandbox id>.<domain>. Without it the port routes answer
 	// sandbox_previews_off.
@@ -152,6 +170,9 @@ type Handler struct {
 	// under namespace; nil refuses registering one.
 	EgressProxies   bool
 	SealEgressProxy func(namespace string, plain []byte) ([]byte, error)
+
+	captureSlotsOnce sync.Once
+	captureSlots     chan struct{}
 
 	// implicitResumes throttles implicit resume requests per session.
 	implicitResumes resumeThrottle
@@ -248,7 +269,12 @@ func (h *Handler) createAdmission(r *http.Request, acct state.Account, body *cre
 		prob = h.image(ctx, acct, api.SandboxImageSource{Image: body.Image, Pull: body.Pull, RegistryAuth: body.RegistryAuth}, &admission)
 	}
 	if prob == nil && body.Template != "" {
-		prob = h.template(ctx, acct, body.Template, &admission)
+		t, templateProblem := h.readyTemplate(ctx, acct, body.Template)
+		prob = templateProblem
+		if prob == nil {
+			admission.ImageRef, admission.TemplateID = api.SandboxTemplateRefPrefix+body.Template, t.ID
+			admission.TemplatePin = &agentstore.SandboxTemplatePin{RootfsKey: t.LiveRootfsKey, SandboxTemplateSpec: t.SandboxTemplateSpec}
+		}
 	}
 	return admission, prob
 }
@@ -291,25 +317,23 @@ func protectedSandboxPullAlways() *api.Problem {
 	return api.ErrSandboxUnsupported("pull", "refresh the registry image separately, then create the protected sandbox with the default pull policy")
 }
 
-// template points the session at a template with a finished build.
-func (h *Handler) template(ctx context.Context, acct state.Account, name string, a *agentstore.SandboxAdmission) *api.Problem {
+// readyTemplate resolves the account's newest available build.
+func (h *Handler) readyTemplate(ctx context.Context, acct state.Account, name string) (agentstore.SandboxTemplate, *api.Problem) {
 	store, ok := h.Store.(TemplateStore)
 	if !ok {
-		return api.ErrSandboxUnsupported("template", "sandbox templates are unavailable on this control-plane host; name a preset")
+		return agentstore.SandboxTemplate{}, api.ErrSandboxUnsupported("template", "sandbox templates are unavailable on this control-plane host; name a preset")
 	}
 	t, err := store.SandboxTemplate(ctx, acct.ID, name)
 	if errors.Is(err, agentstore.ErrNotFound) {
-		return api.ErrSandboxTemplateNotFound(name)
+		return t, api.ErrSandboxTemplateNotFound(name)
 	}
 	if err != nil {
-		return h.problem(acct, "sandbox.template.read", err)
+		return t, h.problem(acct, "sandbox.template.read", err)
 	}
 	if !t.Ready() {
-		return api.ErrSandboxTemplateNotReady(name)
+		return t, api.ErrSandboxTemplateNotReady(name)
 	}
-	a.ImageRef, a.TemplateID = api.SandboxTemplateRefPrefix+name, t.ID
-	a.TemplatePin = &agentstore.SandboxTemplatePin{RootfsKey: t.LiveRootfsKey, SandboxTemplateSpec: t.SandboxTemplateSpec}
-	return nil
+	return t, nil
 }
 
 // List handles GET /v1/sandboxes, filtered by state and by a label
