@@ -46,29 +46,29 @@ func cmdSandboxJobReport(args []string) int {
 	if jsonOutput {
 		return jsonOut(writeJSON(summary))
 	}
-	fmt.Fprintf(osStdout, "Job %q  %q", summary.JobID, summary.JobState)
+	_, _ = fmt.Fprintf(osStdout, "Job %q  %q", summary.JobID, summary.JobState)
 	if summary.ExitCode != nil {
-		fmt.Fprintf(osStdout, "  exit %d", *summary.ExitCode)
+		_, _ = fmt.Fprintf(osStdout, "  exit %d", *summary.ExitCode)
 	}
 	if summary.Signal != 0 {
-		fmt.Fprintf(osStdout, "  signal %d", summary.Signal)
+		_, _ = fmt.Fprintf(osStdout, "  signal %d", summary.Signal)
 	}
-	fmt.Fprintln(osStdout)
+	_, _ = fmt.Fprintln(osStdout)
 	counts := summary.Counts
-	fmt.Fprintf(osStdout, "JUnit %q  %d tests, %d passed, %d failed, %d errored, %d skipped\n",
+	_, _ = fmt.Fprintf(osStdout, "JUnit %q  %d tests, %d passed, %d failed, %d errored, %d skipped\n",
 		summary.Path, counts.Tests, counts.Passed, counts.Failed, counts.Errors, counts.Skipped)
 	for _, failure := range summary.Failures {
-		fmt.Fprintf(osStdout, "  %s  %q", failure.Kind, failure.Name)
+		_, _ = fmt.Fprintf(osStdout, "  %s  %q", failure.Kind, failure.Name)
 		if failure.Class != "" {
-			fmt.Fprintf(osStdout, "  class %q", failure.Class)
+			_, _ = fmt.Fprintf(osStdout, "  class %q", failure.Class)
 		}
 		if failure.Suite != "" {
-			fmt.Fprintf(osStdout, "  suite %q", failure.Suite)
+			_, _ = fmt.Fprintf(osStdout, "  suite %q", failure.Suite)
 		}
-		fmt.Fprintln(osStdout)
+		_, _ = fmt.Fprintln(osStdout)
 	}
 	if summary.Truncated {
-		fmt.Fprintln(osStdout, "Some failure details were shortened or omitted.")
+		_, _ = fmt.Fprintln(osStdout, "Some failure details were shortened or omitted.")
 	}
 	return 0
 }

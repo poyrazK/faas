@@ -101,21 +101,21 @@ func fileFormat(name string, left, right file) string {
 func filePatch(name string, before, after file) string {
 	left, right := gitPath("a/"+name), gitPath("b/"+name)
 	var out strings.Builder
-	fmt.Fprintf(&out, "diff --git %s %s\n", left, right)
+	_, _ = fmt.Fprintf(&out, "diff --git %s %s\n", left, right)
 	switch {
 	case before.kind == 0:
-		fmt.Fprintf(&out, "new file mode %s\n", gitMode(after))
+		_, _ = fmt.Fprintf(&out, "new file mode %s\n", gitMode(after))
 		left = "/dev/null"
 	case after.kind == 0:
-		fmt.Fprintf(&out, "deleted file mode %s\n", gitMode(before))
+		_, _ = fmt.Fprintf(&out, "deleted file mode %s\n", gitMode(before))
 		right = "/dev/null"
 	case before.exec != after.exec:
-		fmt.Fprintf(&out, "old mode %s\nnew mode %s\n", gitMode(before), gitMode(after))
+		_, _ = fmt.Fprintf(&out, "old mode %s\nnew mode %s\n", gitMode(before), gitMode(after))
 	}
 	if before.kind != 0 && after.kind != 0 && before.digest == after.digest || len(before.data) == 0 && len(after.data) == 0 {
 		return out.String()
 	}
-	fmt.Fprintf(&out, "--- %s\n+++ %s\n", left, right)
+	_, _ = fmt.Fprintf(&out, "--- %s\n+++ %s\n", left, right)
 	writeHunk(&out, fileLines(before.data), fileLines(after.data))
 	return out.String()
 }
@@ -138,7 +138,7 @@ func gitPath(name string) string {
 			out.WriteByte('\\')
 			out.WriteByte(b)
 		case b < 32 || b >= 127:
-			fmt.Fprintf(&out, "\\%03o", b)
+			_, _ = fmt.Fprintf(&out, "\\%03o", b)
 		default:
 			out.WriteByte(b)
 		}
@@ -177,7 +177,7 @@ func writeHunk(out *strings.Builder, before, after [][]byte) {
 	if newCount > 0 {
 		newStart++
 	}
-	fmt.Fprintf(out, "@@ -%d,%d +%d,%d @@\n", oldStart, oldCount, newStart, newCount)
+	_, _ = fmt.Fprintf(out, "@@ -%d,%d +%d,%d @@\n", oldStart, oldCount, newStart, newCount)
 	writeLines(out, ' ', before[start:head])
 	writeLines(out, '-', before[head:oldEnd])
 	writeLines(out, '+', after[head:newEnd])

@@ -38,7 +38,7 @@ func cmdSandboxJobSecret(args []string) int {
 		if jsonOutput {
 			return jsonOut(writeJSON(map[string]string{"reference": path.String(), "status": "revoked"}))
 		}
-		fmt.Fprintf(osStdout, "Revoked %s\n", path.String())
+		_, _ = fmt.Fprintf(osStdout, "Revoked %s\n", path.String())
 		return 0
 	}
 	value, err := readLimitedStdin(api.SandboxJobSecretMaxBytes + 2)
@@ -61,6 +61,6 @@ func cmdSandboxJobSecret(args []string) int {
 	if jsonOutput {
 		return jsonOut(writeJSON(secret))
 	}
-	fmt.Fprintf(osStdout, "Stored %s (version %d)\n", secret.Reference, secret.Version)
+	_, _ = fmt.Fprintf(osStdout, "Stored %s (version %d)\n", secret.Reference, secret.Version)
 	return 0
 }

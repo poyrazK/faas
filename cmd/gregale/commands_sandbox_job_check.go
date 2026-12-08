@@ -28,27 +28,27 @@ func checkSandboxJob(ctx context.Context, client *Client, directory string, requ
 	if jsonOutput {
 		return jsonOut(writeJSON(result))
 	}
-	fmt.Fprintln(osStdout, "Sandbox job check passed")
+	_, _ = fmt.Fprintln(osStdout, "Sandbox job check passed")
 	switch result.Source.Kind {
 	case api.SandboxJobSourceLocal:
-		fmt.Fprintf(osStdout, "Local source %s (%d compressed bytes)\n", directory, result.Source.Bytes)
+		_, _ = fmt.Fprintf(osStdout, "Local source %s (%d compressed bytes)\n", directory, result.Source.Bytes)
 		if !result.Source.QuotaChecked {
-			fmt.Fprintln(osStdout, "Remaining snapshot quota was not checked.")
+			_, _ = fmt.Fprintln(osStdout, "Remaining snapshot quota was not checked.")
 		}
 	case api.SandboxJobSourceSnapshot:
-		fmt.Fprintf(osStdout, "Source snapshot %s (%d bytes)\n", result.Source.SnapshotID, result.Source.Bytes)
+		_, _ = fmt.Fprintf(osStdout, "Source snapshot %s (%d bytes)\n", result.Source.SnapshotID, result.Source.Bytes)
 	case api.SandboxJobSourceRepository:
-		fmt.Fprintf(osStdout, "Repository %s (%s)\n", result.Source.Repository, result.Source.Ref)
+		_, _ = fmt.Fprintf(osStdout, "Repository %s (%s)\n", result.Source.Repository, result.Source.Ref)
 	}
 	if result.Template != "" {
-		fmt.Fprintf(osStdout, "Template %s (build %s)\n", result.Template, result.TemplateBuildID)
+		_, _ = fmt.Fprintf(osStdout, "Template %s (build %s)\n", result.Template, result.TemplateBuildID)
 	} else {
-		fmt.Fprintf(osStdout, "Preset %s\n", result.Preset)
+		_, _ = fmt.Fprintf(osStdout, "Preset %s\n", result.Preset)
 	}
-	fmt.Fprintf(osStdout, "Memory %d MiB\nTimeout %ds (plan limit %ds)\n", result.RAMMB, result.TimeoutSeconds, result.MaxTimeoutSeconds)
+	_, _ = fmt.Fprintf(osStdout, "Memory %d MiB\nTimeout %ds (plan limit %ds)\n", result.RAMMB, result.TimeoutSeconds, result.MaxTimeoutSeconds)
 	printSandboxJobNetwork(result.Network)
 	for _, ref := range result.Secrets {
-		fmt.Fprintf(osStdout, "Secret %s from %s\n", ref.Env, ref.Reference)
+		_, _ = fmt.Fprintf(osStdout, "Secret %s from %s\n", ref.Env, ref.Reference)
 	}
 	return 0
 }

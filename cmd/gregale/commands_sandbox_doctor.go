@@ -55,34 +55,34 @@ func cmdSandboxSessionDoctor(args []string) int {
 }
 
 func printSandboxDoctor(r sandboxdoctor.Report) {
-	fmt.Fprintf(osStdout, "Sandbox %s is %s\n", r.Session.ID, r.Session.State)
+	_, _ = fmt.Fprintf(osStdout, "Sandbox %s is %s\n", r.Session.ID, r.Session.State)
 	if r.Session.Availability != r.Session.State {
-		fmt.Fprintf(osStdout, "Availability %s\n", r.Session.Availability)
+		_, _ = fmt.Fprintf(osStdout, "Availability %s\n", r.Session.Availability)
 	}
 	if r.Session.ExpiresAt != nil {
-		fmt.Fprintf(osStdout, "Expiry %s\n", r.Session.ExpiresAt.Format(time.RFC3339))
+		_, _ = fmt.Fprintf(osStdout, "Expiry %s\n", r.Session.ExpiresAt.Format(time.RFC3339))
 	}
 	if r.Session.Outcome != nil {
-		fmt.Fprintf(osStdout, "Outcome %s %s\n", r.Session.Outcome.Code, r.Session.Outcome.Message)
+		_, _ = fmt.Fprintf(osStdout, "Outcome %s %s\n", r.Session.Outcome.Code, r.Session.Outcome.Message)
 	}
 	if r.Session.Next != "" {
 		_, _ = fmt.Fprintln(osStdout, r.Session.Next)
 	}
-	fmt.Fprintf(osStdout, "Egress mode %s\n", r.Egress.Mode)
+	_, _ = fmt.Fprintf(osStdout, "Egress mode %s\n", r.Egress.Mode)
 	if len(r.Egress.Allow) > 0 {
-		fmt.Fprintf(osStdout, "Allowed domains %s\n", strings.Join(r.Egress.Allow, ", "))
+		_, _ = fmt.Fprintf(osStdout, "Allowed domains %s\n", strings.Join(r.Egress.Allow, ", "))
 	}
 	if len(r.Egress.Deny) > 0 {
-		fmt.Fprintf(osStdout, "Denied domains %s\n", strings.Join(r.Egress.Deny, ", "))
+		_, _ = fmt.Fprintf(osStdout, "Denied domains %s\n", strings.Join(r.Egress.Deny, ", "))
 	}
 	for _, entry := range r.Egress.RecentDenials {
-		fmt.Fprintf(osStdout, "Refused %s (%s) at %s\n", entry.Domain, entry.Refused, entry.FirstSeen.Format(time.RFC3339))
+		_, _ = fmt.Fprintf(osStdout, "Refused %s (%s) at %s\n", entry.Domain, entry.Refused, entry.FirstSeen.Format(time.RFC3339))
 	}
 	if r.Egress.Note != "" {
 		_, _ = fmt.Fprintln(osStdout, r.Egress.Note)
 	}
 	if r.Probe != nil {
-		fmt.Fprintln(osStdout, r.Probe.Summary)
+		_, _ = fmt.Fprintln(osStdout, r.Probe.Summary)
 		if r.Probe.Next != "" {
 			_, _ = fmt.Fprintln(osStdout, r.Probe.Next)
 		}

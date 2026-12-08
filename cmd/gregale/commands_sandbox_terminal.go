@@ -166,11 +166,11 @@ func cmdSandboxSessionOpen(args []string) int {
 		session, err = sandboxReadyForCommands(ctx, client, session)
 		var receipt api.SandboxCheckout
 		if err == nil {
-			fmt.Fprintln(osStderr, "Checking out repository through the GitHub connection…")
+			_, _ = fmt.Fprintln(osStderr, "Checking out repository through the GitHub connection…")
 			receipt, err = client.CheckoutSandbox(ctx, session.ID, checkout)
 		}
 		if err != nil {
-			fmt.Fprintf(osStderr, "Retry in sandbox %s using gregale sandbox session open --session or gregale sandbox session checkout.\n", id)
+			_, _ = fmt.Fprintf(osStderr, "Retry in sandbox %s using gregale sandbox session open --session or gregale sandbox session checkout.\n", id)
 			return printErr("Could not check out the repository", err)
 		}
 		printSandboxCheckout(receipt)
@@ -185,7 +185,7 @@ func cmdSandboxSessionOpen(args []string) int {
 
 func sandboxForOpen(ctx context.Context, client *api.Client, sessionID string, request api.CreateSandboxRequest) (api.Sandbox, error) {
 	if sessionID == "" {
-		fmt.Fprintln(osStderr, "Starting a web-enabled sandbox…")
+		_, _ = fmt.Fprintln(osStderr, "Starting a web-enabled sandbox…")
 		return client.CreateSandbox(ctx, request)
 	}
 	session, err := client.GetSandbox(ctx, sessionID)
@@ -220,8 +220,8 @@ func sandboxLocalTerminal() (*os.File, error) {
 }
 
 func printSandboxTerminalSession(session api.Sandbox) {
-	fmt.Fprintf(osStderr, "Sandbox %s · expires %s\n", session.ID, session.ExpiresAt.Local().Format(time.RFC822))
-	fmt.Fprintf(osStderr, "End it with: gregale sandbox session delete %s\n", session.ID)
+	_, _ = fmt.Fprintf(osStderr, "Sandbox %s · expires %s\n", session.ID, session.ExpiresAt.Local().Format(time.RFC822))
+	_, _ = fmt.Fprintf(osStderr, "End it with: gregale sandbox session delete %s\n", session.ID)
 }
 
 func startSandboxTerminal(ctx context.Context, client *api.Client, session api.Sandbox, preset agentpresets.Preset, size sandboxTerminalInput, seconds int, repo, ref, workdir string) (*sandboxTerminal, error) {
@@ -328,7 +328,7 @@ func attachSandboxTerminal(parent context.Context, terminal *sandboxTerminal, in
 			return printErr("Could not resize the sandbox terminal", err)
 		}
 	}
-	fmt.Fprintf(osStderr, "Ctrl+] detaches. Reconnect with: gregale sandbox session attach %s %s\n", terminal.sessionID(), terminal.handle)
+	_, _ = fmt.Fprintf(osStderr, "Ctrl+] detaches. Reconnect with: gregale sandbox session attach %s %s\n", terminal.sessionID(), terminal.handle)
 	state, err := term.MakeRaw(int(input.Fd()))
 	if err != nil {
 		return printErr("Could not put the terminal in raw mode", err)
@@ -353,14 +353,14 @@ func attachSandboxTerminal(parent context.Context, terminal *sandboxTerminal, in
 			return 130
 		}
 		if err == nil {
-			fmt.Fprintln(osStderr, "\nDetached. The sandbox is still running until it expires or you end it.")
+			_, _ = fmt.Fprintln(osStderr, "\nDetached. The sandbox is still running until it expires or you end it.")
 			return 0
 		}
 	}
 	if err != nil {
 		return printErr("Sandbox terminal disconnected", err)
 	}
-	fmt.Fprintln(osStderr, "\nThe terminal exited. The sandbox is still available until it expires or you end it.")
+	_, _ = fmt.Fprintln(osStderr, "\nThe terminal exited. The sandbox is still available until it expires or you end it.")
 	return code
 }
 

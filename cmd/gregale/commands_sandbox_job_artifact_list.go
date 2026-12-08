@@ -26,13 +26,13 @@ func listSandboxJobArtifactFiles(ctx context.Context, client *Client, link api.S
 		}{JobID: jobID, FilePage: page}))
 	}
 	if len(page.Files) == 0 {
-		fmt.Fprintln(osStdout, "No files on this page.")
+		_, _ = fmt.Fprintln(osStdout, "No files on this page.")
 	}
 	for _, file := range page.Files {
-		fmt.Fprintf(osStdout, "%d\t%q\n", file.SizeBytes, file.Path)
+		_, _ = fmt.Fprintf(osStdout, "%d\t%q\n", file.SizeBytes, file.Path)
 	}
 	if page.NextOffset != 0 {
-		fmt.Fprintf(osStderr, "Next page. Run gregale sandbox job artifact %s --list --offset %d --limit %d.\n", jobID, page.NextOffset, limit)
+		_, _ = fmt.Fprintf(osStderr, "Next page. Run gregale sandbox job artifact %s --list --offset %d --limit %d.\n", jobID, page.NextOffset, limit)
 	}
 	return 0
 }

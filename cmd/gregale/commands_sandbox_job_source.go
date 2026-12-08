@@ -97,9 +97,9 @@ func submitSandboxJobWithLocalSource(ctx context.Context, client *Client, direct
 		}
 	}
 	if reused {
-		fmt.Fprintf(osStderr, "Reusing source snapshot %s\n", snapshot.ID)
+		_, _ = fmt.Fprintf(osStderr, "Reusing source snapshot %s\n", snapshot.ID)
 	} else {
-		fmt.Fprintf(osStderr, "Source snapshot %s\n", snapshot.ID)
+		_, _ = fmt.Fprintf(osStderr, "Source snapshot %s\n", snapshot.ID)
 	}
 	return job, err
 }

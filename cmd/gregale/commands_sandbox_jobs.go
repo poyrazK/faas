@@ -254,11 +254,11 @@ func cmdSandboxJobList(args []string) int {
 		return jsonOut(writeJSON(page))
 	}
 	if len(page.Items) == 0 {
-		fmt.Fprintln(osStdout, "No matching sandbox jobs.")
+		_, _ = fmt.Fprintln(osStdout, "No matching sandbox jobs.")
 		return 0
 	}
 	table := tabwriter.NewWriter(osStdout, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(table, "ID\tSTATE\tSOURCE\tREVISION\tCREATED")
+	_, _ = fmt.Fprintln(table, "ID\tSTATE\tSOURCE\tREVISION\tCREATED")
 	for _, job := range page.Items {
 		source, revision := job.Repository, "-"
 		if job.SourceSnapshot != nil {
@@ -269,13 +269,13 @@ func cmdSandboxJobList(args []string) int {
 			sha := job.Checkout.CommitSHA
 			revision = sha[:min(len(sha), 12)]
 		}
-		fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\n", job.ID, job.State, source, revision, job.CreatedAt.UTC().Format(time.RFC3339))
+		_, _ = fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\n", job.ID, job.State, source, revision, job.CreatedAt.UTC().Format(time.RFC3339))
 	}
 	if err := table.Flush(); err != nil {
 		return printErr("Could not write sandbox jobs", err)
 	}
 	if page.NextBefore != "" {
-		fmt.Fprintf(osStderr, "Next page: add --before %s to the same list command.\n", page.NextBefore)
+		_, _ = fmt.Fprintf(osStderr, "Next page: add --before %s to the same list command.\n", page.NextBefore)
 	}
 	return 0
 }
@@ -346,7 +346,7 @@ func cmdSandboxJobRerun(args []string) int {
 
 func completeSandboxJobSubmission(ctx context.Context, client *Client, job api.SandboxJob, key string, detach bool, target *sandboxArchiveDestination, err error) int {
 	if err != nil {
-		fmt.Fprintf(osStderr, "Retry the same submission with --key %s to recover its job ID.\n", key)
+		_, _ = fmt.Fprintf(osStderr, "Retry the same submission with --key %s to recover its job ID.\n", key)
 		return printErr("Could not submit the sandbox job", err)
 	}
 	if detach {
@@ -394,13 +394,13 @@ func cmdSandboxJobWait(args []string) int {
 }
 
 func collectSandboxJobResult(ctx context.Context, client *Client, job api.SandboxJob, target *sandboxArchiveDestination) int {
-	fmt.Fprintf(osStderr, "Sandbox job %s. Use gregale sandbox job wait %s to reconnect.\n", job.ID, job.ID)
+	_, _ = fmt.Fprintf(osStderr, "Sandbox job %s. Use gregale sandbox job wait %s to reconnect.\n", job.ID, job.ID)
 	var err error
 	if !jsonOutput {
 		var lastPhase string
 		reportPhase := func(phase string) {
 			if phase != "" && phase != lastPhase {
-				fmt.Fprintln(osStderr, sandboxJobPhaseLabel(phase))
+				_, _ = fmt.Fprintln(osStderr, sandboxJobPhaseLabel(phase))
 				lastPhase = phase
 			}
 		}
@@ -530,7 +530,7 @@ func cmdSandboxJobArtifact(args []string) int {
 	if jsonOutput {
 		return jsonOut(writeJSON(link))
 	}
-	fmt.Fprintln(osStdout, link.URL)
+	_, _ = fmt.Fprintln(osStdout, link.URL)
 	return 0
 }
 
@@ -583,7 +583,7 @@ func followSandboxJobLogs(ctx context.Context, client *Client, id string, cursor
 				return err
 			}
 			if page.Truncated && !cursor.Truncated {
-				fmt.Fprintln(osStderr, "The sandbox job log retention limit was reached.")
+				_, _ = fmt.Fprintln(osStderr, "The sandbox job log retention limit was reached.")
 			}
 		}
 		cursor = page
@@ -614,76 +614,76 @@ func printSandboxJob(job api.SandboxJob, artifactPath string) int {
 			ArtifactPath string `json:"artifact_path,omitempty"`
 		}{job, artifactPath}))
 	}
-	fmt.Fprintf(osStdout, "%s  %s", job.ID, job.State)
+	_, _ = fmt.Fprintf(osStdout, "%s  %s", job.ID, job.State)
 	if job.Repository != "" {
-		fmt.Fprintf(osStdout, "  %s", job.Repository)
+		_, _ = fmt.Fprintf(osStdout, "  %s", job.Repository)
 	}
-	fmt.Fprintln(osStdout)
+	_, _ = fmt.Fprintln(osStdout)
 	if job.SourceSnapshot != nil {
-		fmt.Fprintf(osStdout, "Source snapshot %s (SHA-256 %s)\n", job.SourceSnapshot.ID, job.SourceSnapshot.SHA256)
+		_, _ = fmt.Fprintf(osStdout, "Source snapshot %s (SHA-256 %s)\n", job.SourceSnapshot.ID, job.SourceSnapshot.SHA256)
 	}
 	if job.Template != "" {
-		fmt.Fprintf(osStdout, "Template %s (build %s)\n", job.Template, job.TemplateBuildID)
+		_, _ = fmt.Fprintf(osStdout, "Template %s (build %s)\n", job.Template, job.TemplateBuildID)
 	}
 	if job.Network != nil {
 		printSandboxJobNetwork(*job.Network)
 	}
 	for _, binding := range job.Secrets {
-		fmt.Fprintf(osStdout, "Secret %s from %s", binding.Env, binding.Reference)
+		_, _ = fmt.Fprintf(osStdout, "Secret %s from %s", binding.Env, binding.Reference)
 		if binding.Version > 0 {
-			fmt.Fprintf(osStdout, " (version %d)", binding.Version)
+			_, _ = fmt.Fprintf(osStdout, " (version %d)", binding.Version)
 		}
-		fmt.Fprintln(osStdout)
+		_, _ = fmt.Fprintln(osStdout)
 	}
 	if job.RerunOf != "" {
-		fmt.Fprintf(osStdout, "Rerun of %s\n", job.RerunOf)
+		_, _ = fmt.Fprintf(osStdout, "Rerun of %s\n", job.RerunOf)
 	}
 	if job.Checkout != nil {
-		fmt.Fprintf(osStdout, "Commit %s\n", job.Checkout.CommitSHA)
+		_, _ = fmt.Fprintf(osStdout, "Commit %s\n", job.Checkout.CommitSHA)
 	}
 	if job.ExitCode != nil {
-		fmt.Fprintf(osStdout, "Exit code %d\n", *job.ExitCode)
+		_, _ = fmt.Fprintf(osStdout, "Exit code %d\n", *job.ExitCode)
 	}
 	if len(job.Timeline) != 0 {
 		printSandboxJobTimeline(job.Timeline)
 	}
 	if failure := job.Failure; failure != nil {
-		fmt.Fprintf(osStderr, "Failed phase  %s (%s)\n%s\nNext step  %s\n",
+		_, _ = fmt.Fprintf(osStderr, "Failed phase  %s (%s)\n%s\nNext step  %s\n",
 			sandboxJobPhaseLabel(failure.Phase), failure.Code, failure.Message, failure.NextAction)
 	} else if job.Problem != nil {
-		fmt.Fprintln(osStderr, job.Problem.Detail)
+		_, _ = fmt.Fprintln(osStderr, job.Problem.Detail)
 	}
 	if artifactPath != "" {
-		fmt.Fprintf(osStdout, "Saved artifact to %s\n", artifactPath)
+		_, _ = fmt.Fprintf(osStdout, "Saved artifact to %s\n", artifactPath)
 	} else if job.Archive != nil {
-		fmt.Fprintf(osStdout, "Download with gregale sandbox job artifact %s --out PATH\n", job.ID)
+		_, _ = fmt.Fprintf(osStdout, "Download with gregale sandbox job artifact %s --out PATH\n", job.ID)
 	}
 	return 0
 }
 
 func printSandboxJobNetwork(network api.SandboxNetwork) {
-	fmt.Fprintf(osStdout, "Network %s\n", network.Mode)
+	_, _ = fmt.Fprintf(osStdout, "Network %s\n", network.Mode)
 	if len(network.Allow) != 0 {
-		fmt.Fprintf(osStdout, "Allowed domains %s\n", strings.Join(network.Allow, ", "))
+		_, _ = fmt.Fprintf(osStdout, "Allowed domains %s\n", strings.Join(network.Allow, ", "))
 	}
 	if len(network.Deny) != 0 {
-		fmt.Fprintf(osStdout, "Denied domains %s\n", strings.Join(network.Deny, ", "))
+		_, _ = fmt.Fprintf(osStdout, "Denied domains %s\n", strings.Join(network.Deny, ", "))
 	}
 	if network.EgressProxy != "" {
-		fmt.Fprintf(osStdout, "Egress proxy %s\n", network.EgressProxy)
+		_, _ = fmt.Fprintf(osStdout, "Egress proxy %s\n", network.EgressProxy)
 	}
 }
 
 func printSandboxJobTimeline(timeline []api.SandboxJobPhase) {
-	fmt.Fprintln(osStdout, "Job timeline")
+	_, _ = fmt.Fprintln(osStdout, "Job timeline")
 	for _, phase := range timeline {
 		label := sandboxJobPhaseLabel(phase.Name)
 		if phase.FinishedAt == nil {
-			fmt.Fprintf(osStdout, "  %s  in progress\n", label)
+			_, _ = fmt.Fprintf(osStdout, "  %s  in progress\n", label)
 			continue
 		}
 		elapsed := phase.FinishedAt.Sub(phase.StartedAt).Round(time.Millisecond)
-		fmt.Fprintf(osStdout, "  %s  %s  %s\n", label, phase.Outcome, elapsed)
+		_, _ = fmt.Fprintf(osStdout, "  %s  %s  %s\n", label, phase.Outcome, elapsed)
 	}
 }
 

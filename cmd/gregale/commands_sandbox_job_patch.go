@@ -66,11 +66,11 @@ func exportSandboxJobPatch(ctx context.Context, output string, report api.Sandbo
 		}
 		for _, change := range report.Files {
 			if change.Format != "text" {
-				fmt.Fprintf(osStderr, "  %q  %s\n", change.Path, change.Format)
+				_, _ = fmt.Fprintf(osStderr, "  %q  %s\n", change.Path, change.Format)
 			}
 		}
 		if report.PatchTruncated {
-			fmt.Fprintln(osStderr, "The diff exceeds the patch size limit.")
+			_, _ = fmt.Fprintln(osStderr, "The diff exceeds the patch size limit.")
 		}
 		return printErr("Could not export a complete patch", fmt.Errorf("%d changed files, %d unsupported", report.ChangedFiles, report.UnsupportedFiles))
 	}
@@ -95,13 +95,13 @@ func exportSandboxJobPatch(ctx context.Context, output string, report api.Sandbo
 		return jsonOut(writeJSON(view))
 	}
 	if view.Output == "" {
-		fmt.Fprintln(osStdout, "No source file changes.")
+		_, _ = fmt.Fprintln(osStdout, "No source file changes.")
 	} else {
-		fmt.Fprintf(osStdout, "Saved patch for %d changed files to %q.\n", report.ChangedFiles, output)
+		_, _ = fmt.Fprintf(osStdout, "Saved patch for %d changed files to %q.\n", report.ChangedFiles, output)
 		if report.BaseCommit != "" {
-			fmt.Fprintf(osStdout, "Base commit %q.\n", report.BaseCommit)
+			_, _ = fmt.Fprintf(osStdout, "Base commit %q.\n", report.BaseCommit)
 		} else if report.BaseSnapshotID != "" {
-			fmt.Fprintf(osStdout, "Base snapshot %q.\n", report.BaseSnapshotID)
+			_, _ = fmt.Fprintf(osStdout, "Base snapshot %q.\n", report.BaseSnapshotID)
 		}
 	}
 	return 0

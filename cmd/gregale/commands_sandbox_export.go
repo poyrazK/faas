@@ -64,7 +64,7 @@ func cmdSandboxSessionExport(args []string) int {
 	if jsonOutput {
 		return jsonOut(writeJSON(map[string]any{"path": *out, "bytes": size}))
 	}
-	fmt.Fprintf(osStdout, "Exported %s (%d bytes)\n", *out, size)
+	_, _ = fmt.Fprintf(osStdout, "Exported %s (%d bytes)\n", *out, size)
 	return 0
 }
 

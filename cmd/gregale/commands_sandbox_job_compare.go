@@ -47,7 +47,7 @@ func cmdSandboxJobCompare(args []string) int {
 	printComparedSandboxJob("Before", comparison.Before)
 	printComparedSandboxJob("After", comparison.After)
 	if len(comparison.SetupChanges) > 0 {
-		fmt.Fprintln(osStdout, "Recorded setup differences  "+strings.Join(comparison.SetupChanges, ", "))
+		_, _ = fmt.Fprintln(osStdout, "Recorded setup differences  "+strings.Join(comparison.SetupChanges, ", "))
 	}
 	if comparison.JUnit != nil {
 		printSandboxJUnitComparison(comparison.JUnit)
@@ -56,89 +56,89 @@ func cmdSandboxJobCompare(args []string) int {
 }
 
 func printComparedSandboxJob(label string, job sandboxreport.ComparedJob) {
-	fmt.Fprintf(osStdout, "%s  %q  %q", label, job.JobID, job.State)
+	_, _ = fmt.Fprintf(osStdout, "%s  %q  %q", label, job.JobID, job.State)
 	if job.ExitCode != nil {
-		fmt.Fprintf(osStdout, "  exit %d", *job.ExitCode)
+		_, _ = fmt.Fprintf(osStdout, "  exit %d", *job.ExitCode)
 	}
 	if job.Signal != 0 {
-		fmt.Fprintf(osStdout, "  signal %d", job.Signal)
+		_, _ = fmt.Fprintf(osStdout, "  signal %d", job.Signal)
 	}
-	fmt.Fprintln(osStdout)
+	_, _ = fmt.Fprintln(osStdout)
 	switch {
 	case job.Source.SnapshotID != "":
-		fmt.Fprintf(osStdout, "  Snapshot  %q\n", job.Source.SnapshotID)
+		_, _ = fmt.Fprintf(osStdout, "  Snapshot  %q\n", job.Source.SnapshotID)
 	case job.Source.Repository != "" || job.Source.CommitSHA != "":
-		fmt.Fprintf(osStdout, "  Source  %q", job.Source.Repository)
+		_, _ = fmt.Fprintf(osStdout, "  Source  %q", job.Source.Repository)
 		if job.Source.CommitSHA != "" {
-			fmt.Fprintf(osStdout, "  commit %q", job.Source.CommitSHA)
+			_, _ = fmt.Fprintf(osStdout, "  commit %q", job.Source.CommitSHA)
 		}
-		fmt.Fprintln(osStdout)
+		_, _ = fmt.Fprintln(osStdout)
 	}
 	if job.Template != "" || job.TemplateBuildID != "" {
-		fmt.Fprintf(osStdout, "  Template  %q  build %q\n", job.Template, job.TemplateBuildID)
+		_, _ = fmt.Fprintf(osStdout, "  Template  %q  build %q\n", job.Template, job.TemplateBuildID)
 	}
 	if network := job.Network; network != nil {
-		fmt.Fprintf(osStdout, "  Network  %q", network.Mode)
+		_, _ = fmt.Fprintf(osStdout, "  Network  %q", network.Mode)
 		if len(network.Allow) > 0 {
-			fmt.Fprintf(osStdout, "  allow %q", network.Allow)
+			_, _ = fmt.Fprintf(osStdout, "  allow %q", network.Allow)
 		}
 		if len(network.Deny) > 0 {
-			fmt.Fprintf(osStdout, "  deny %q", network.Deny)
+			_, _ = fmt.Fprintf(osStdout, "  deny %q", network.Deny)
 		}
 		if network.EgressProxy != "" {
-			fmt.Fprintf(osStdout, "  proxy %q", network.EgressProxy)
+			_, _ = fmt.Fprintf(osStdout, "  proxy %q", network.EgressProxy)
 		}
-		fmt.Fprintln(osStdout)
+		_, _ = fmt.Fprintln(osStdout)
 	}
 	if job.Failure != nil {
-		fmt.Fprintf(osStdout, "  Failure  %q in %q\n", job.Failure.Code, job.Failure.Phase)
+		_, _ = fmt.Fprintf(osStdout, "  Failure  %q in %q\n", job.Failure.Code, job.Failure.Phase)
 	}
 	for _, phase := range job.Phases {
-		fmt.Fprintf(osStdout, "  %q", phase.Name)
+		_, _ = fmt.Fprintf(osStdout, "  %q", phase.Name)
 		if phase.DurationMS != nil {
-			fmt.Fprintf(osStdout, "  %s", time.Duration(*phase.DurationMS)*time.Millisecond)
+			_, _ = fmt.Fprintf(osStdout, "  %s", time.Duration(*phase.DurationMS)*time.Millisecond)
 		} else {
 			_, _ = fmt.Fprint(osStdout, "  duration unavailable")
 		}
 		if phase.Outcome != "" {
-			fmt.Fprintf(osStdout, "  %q", phase.Outcome)
+			_, _ = fmt.Fprintf(osStdout, "  %q", phase.Outcome)
 		}
-		fmt.Fprintln(osStdout)
+		_, _ = fmt.Fprintln(osStdout)
 	}
 }
 
 func printSandboxJUnitComparison(report *sandboxreport.JUnitComparison) {
-	fmt.Fprintf(osStdout, "JUnit  %q\n", report.Path)
+	_, _ = fmt.Fprintf(osStdout, "JUnit  %q\n", report.Path)
 	printComparedSandboxReport("Before", report.Before)
 	printComparedSandboxReport("After", report.After)
 	if report.Delta == nil {
 		return
 	}
 	d := report.Delta
-	fmt.Fprintf(osStdout, "  Change  %+d tests, %+d passed, %+d failed, %+d errored, %+d skipped\n",
+	_, _ = fmt.Fprintf(osStdout, "  Change  %+d tests, %+d passed, %+d failed, %+d errored, %+d skipped\n",
 		d.Tests, d.Passed, d.Failed, d.Errors, d.Skipped)
-	fmt.Fprintf(osStdout, "  Test identities  %s\n", report.CaseSet)
+	_, _ = fmt.Fprintf(osStdout, "  Test identities  %s\n", report.CaseSet)
 	for _, test := range report.CaseChanges {
-		fmt.Fprintf(osStdout, "  %q", test.Name)
+		_, _ = fmt.Fprintf(osStdout, "  %q", test.Name)
 		if test.Class != "" {
-			fmt.Fprintf(osStdout, "  class %q", test.Class)
+			_, _ = fmt.Fprintf(osStdout, "  class %q", test.Class)
 		}
 		if test.Suite != "" {
-			fmt.Fprintf(osStdout, "  suite %q", test.Suite)
+			_, _ = fmt.Fprintf(osStdout, "  suite %q", test.Suite)
 		}
-		fmt.Fprintf(osStdout, "  %s → %s\n", test.Before, test.After)
+		_, _ = fmt.Fprintf(osStdout, "  %s → %s\n", test.Before, test.After)
 	}
 	if report.CaseChangesTruncated {
-		fmt.Fprintln(osStdout, "  Additional test changes were omitted.")
+		_, _ = fmt.Fprintln(osStdout, "  Additional test changes were omitted.")
 	}
 }
 
 func printComparedSandboxReport(label string, report sandboxreport.ComparedReport) {
 	if report.Counts == nil {
-		fmt.Fprintf(osStdout, "  %s  %s (%q)\n", label, report.Status, report.Code)
+		_, _ = fmt.Fprintf(osStdout, "  %s  %s (%q)\n", label, report.Status, report.Code)
 		return
 	}
 	counts := report.Counts
-	fmt.Fprintf(osStdout, "  %s  %d tests, %d passed, %d failed, %d errored, %d skipped\n",
+	_, _ = fmt.Fprintf(osStdout, "  %s  %d tests, %d passed, %d failed, %d errored, %d skipped\n",
 		label, counts.Tests, counts.Passed, counts.Failed, counts.Errors, counts.Skipped)
 }

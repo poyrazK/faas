@@ -86,18 +86,18 @@ func openSandboxJobDebug(jobID, key string, detach bool) int {
 		return printErr("Could not prepare the debug workspace", err)
 	}
 	if !debug.Ready {
-		fmt.Fprintf(osStderr, "Debug sandbox %s is %s. Retry to finish preparing the workspace.\n", debug.SandboxID, debug.State)
+		_, _ = fmt.Fprintf(osStderr, "Debug sandbox %s is %s. Retry to finish preparing the workspace.\n", debug.SandboxID, debug.State)
 		return 0
 	}
 	if detach {
-		fmt.Fprintf(osStdout, "%s  workspace %s\n", debug.SandboxID, debug.Workdir)
+		_, _ = fmt.Fprintf(osStdout, "%s  workspace %s\n", debug.SandboxID, debug.Workdir)
 		return 0
 	}
 	return attachSandboxJobDebug(ctx, client, debug, input)
 }
 
 func printSandboxDebugRetry(jobID, key string) {
-	fmt.Fprintf(osStderr, "Recover this debug sandbox with gregale sandbox job debug %s --key=%s\n",
+	_, _ = fmt.Fprintf(osStderr, "Recover this debug sandbox with gregale sandbox job debug %s --key=%s\n",
 		quoteCLIArg(jobID), quoteCLIArg(key))
 }
 
