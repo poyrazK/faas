@@ -359,9 +359,11 @@ func cmdDataAPICreateContextWithReceipt(ctx context.Context, args []string, hook
 		return printErr("Data API configuration failed; the app is retained for recovery", err)
 	}
 	// Supabase clients take the URL and a publishable key (ADR-20261208120000).
-	publishableKey, err := newDataAPIPublishableKey()
+	// A resumed create keeps the key it already handed out; only
+	// `data-api keys --rotate` replaces it.
+	publishableKey, err := dataAPIPublishableKeyFor(ctx, client, app.Slug, *scope)
 	if err != nil {
-		return printErr("Could not generate a publishable key", err)
+		return printErr("Could not set up the publishable key", err)
 	}
 	if err := storeDataAPIClientSettings(ctx, client, app.Slug, *scope, publishableKey, authURL); err != nil {
 		return printErr("Data API configuration failed; the app is retained for recovery", err)

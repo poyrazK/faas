@@ -58,6 +58,21 @@ func storeDataAPIClientSettings(ctx context.Context, client *api.Client, app, sc
 	return nil
 }
 
+// dataAPIPublishableKeyFor returns the API's stored publishable key, or a
+// new one when it has none.
+func dataAPIPublishableKeyFor(ctx context.Context, client *api.Client, app, scope string) (string, error) {
+	env, err := client.GetAppsSlugEnvValues(ctx, app, scope)
+	if err != nil {
+		return "", fmt.Errorf("read the stored publishable key: %w", err)
+	}
+	for _, entry := range env.Env {
+		if entry.Key == dataAPIPublishableKeyEnv && entry.Value != nil && *entry.Value != "" {
+			return *entry.Value, nil
+		}
+	}
+	return newDataAPIPublishableKey()
+}
+
 // storeDataAPIVerifier points the API's token checks (issuer, JWKS,
 // audience) at an Auth app.
 func storeDataAPIVerifier(ctx context.Context, client *api.Client, app, scope string, auth authIssuer) error {

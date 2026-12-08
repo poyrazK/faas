@@ -52,7 +52,7 @@ type Schema struct {
 // with IF NOT EXISTS beforehand (public always exists), policies are
 // translated separately, grants and ownership belong to the target, and
 // publications and event triggers are platform plumbing.
-var skippedTOC = []string{"SCHEMA", "POLICY", "ACL", "DEFAULT ACL", "PUBLICATION", "PUBLICATION TABLE", "PUBLICATION TABLES IN SCHEMA", "EVENT TRIGGER", "SUBSCRIPTION", "COMMENT ON EXTENSION"}
+var skippedTOC = []string{"SCHEMA", "POLICY", "ACL", "DEFAULT ACL", "PUBLICATION", "PUBLICATION TABLE", "PUBLICATION TABLES IN SCHEMA", "EVENT TRIGGER", "SUBSCRIPTION"}
 
 // DumpSchema runs pg_dump against the exported snapshot, so the DDL matches
 // the rows COPY reads, and splits it into restorable sections without the
@@ -68,9 +68,11 @@ func (t Tools) DumpSchema(ctx context.Context, sourceURL, snapshot string, inv *
 	if err != nil {
 		return Schema{}, err
 	}
-	args := []string{"--schema-only", "--format=custom", "--no-owner", "--no-privileges", "--no-publications", "--no-subscriptions", "--snapshot=" + snapshot, "--file=" + archive, "--dbname=" + dsn}
+	args := []string{"--schema-only", "--format=custom", "--no-owner", "--no-publications", "--no-subscriptions", "--snapshot=" + snapshot, "--file=" + archive, "--dbname=" + dsn}
 	for _, s := range inv.Schemas {
-		args = append(args, "--schema="+s)
+		// A quoted pattern matches the name exactly: unquoted, pg_dump would
+		// lower-case it and read * ? . as wildcards.
+		args = append(args, "--schema=\""+strings.ReplaceAll(s, "\"", "\"\"")+"\"")
 	}
 	if _, err := run(ctx, t.PgDump, password, args...); err != nil {
 		return Schema{}, fmt.Errorf("pg_dump: %w", err)
@@ -125,7 +127,8 @@ func FilterTOC(list []byte, skip map[uint32]Problem) ([]byte, int) {
 	var out bytes.Buffer
 	for i, line := range lines {
 		if fields := tocFields(line); keep[i] && len(fields) >= 6 && fields[2] == "COMMENT" {
-			keep[i] = fields[4] != "POLICY" && !(fields[4] == "SCHEMA" && fields[5] == "public") && !commentsOnSkipped(fields, skipped)
+			// Extension comments belong to the extension's owner.
+			keep[i] = fields[4] != "POLICY" && fields[4] != "EXTENSION" && !(fields[4] == "SCHEMA" && fields[5] == "public") && !commentsOnSkipped(fields, skipped)
 		}
 		if !keep[i] {
 			out.WriteString(";")

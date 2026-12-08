@@ -89,6 +89,7 @@ func TestFilterTOC(t *testing.T) {
 3460; 1259 16450 ROW SECURITY public notes postgres
 3405; 0 0 COMMENT public TABLE profiles postgres
 3406; 0 0 COMMENT public CONSTRAINT profiles_id_fkey ON profiles postgres
+3407; 0 0 COMMENT - EXTENSION pgcrypto
 `
 	out, grants := FilterTOC([]byte(list), map[uint32]Problem{16410: {}, 16420: {}})
 	if grants != 2 {
@@ -105,7 +106,7 @@ func TestFilterTOC(t *testing.T) {
 			t.Errorf("entry %s was dropped", id)
 		}
 	}
-	for _, id := range []string{"5", "3401", "221", "3402", "3300", "3350", "3404", "3450", "3451", "3406"} {
+	for _, id := range []string{"5", "3401", "221", "3402", "3300", "3350", "3404", "3450", "3451", "3406", "3407"} {
 		if kept[id] {
 			t.Errorf("entry %s was kept", id)
 		}

@@ -48,6 +48,10 @@ Owner decisions (2026-12-08), all three parts:
   A difference stays only when matching would weaken security, and each one
   is listed on one page (`docs/data-api-compatibility.md`) with the error a
   client sees.
+- **Error codes on storage-js routes.** Those routes answer Supabase's error
+  body, so `code` is Supabase's (`NoSuchKey`, `NoSuchBucket`, ...): storage-js
+  and the code built on it match on it. The stable Gregale code is in
+  `gregale_code` on the same body. Gregale's own routes keep their `code`.
 - **Publishable key.** Each Data API gets a publishable key (`gpk_` + 43
   characters, shown by `data-api keys`). It is not a secret: it names the API
   and grants exactly what a request with no `Authorization` header gets

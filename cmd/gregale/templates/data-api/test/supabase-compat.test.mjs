@@ -192,3 +192,18 @@ test('a bulk remove that fails part way still discards the bytes of rows it dele
   assert.equal(discarded.length, 100)
   assert.equal(discarded[0], 'binding:k/f0.txt')
 })
+
+test('list() matches the folder case-sensitively in SQL, so other-case folders do not use up the limit', async () => {
+  const queries = []
+  const ctx = {
+    req: [Buffer.from(JSON.stringify({ prefix: 'photos', limit: 10 }))], res: {},
+    route: { action: 'compatList', bucket: 'uploads' }, config: { storage: { buckets: new Map([['uploads', 'binding']]) } },
+    token: async () => 'token', deadline: { signal: undefined, check: () => true }, problem: () => assert.fail('no problem expected'),
+  }
+  let sent
+  const h = { rows: async (_ctx, q) => { queries.push(q.query); return { status: 200, json: [] } }, refused: () => assert.fail('not refused'), sendJSON: (_res, status, body) => { sent = [status, body] } }
+  await handleCompat(ctx, h)
+  assert.deepEqual(sent, [200, []])
+  assert.equal(queries.length, 2)
+  for (const q of queries) assert.match(q, /&name=like\.photos%2F\*/)
+})

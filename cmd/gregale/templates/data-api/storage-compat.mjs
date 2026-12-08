@@ -278,7 +278,10 @@ async function list(ctx, h) {
   const folder = prefix.replace(/^\/+|\/+$/g, '')
   const base = folder ? `${folder}/` : ''
   const like = likeEscape(base) + likeEscape(search)
-  const bucket = `bucket=eq.${encodeURIComponent(ctx.route.bucket)}`
+  // The folder matches case-sensitively in SQL, so rows from a folder that
+  // differs only by case never use up the limit; only search is ilike.
+  const inFolder = base ? `&name=like.${encodeURIComponent(`${likeEscape(base)}*`)}` : ''
+  const bucket = `bucket=eq.${encodeURIComponent(ctx.route.bucket)}${inFolder}`
   const token = await ctx.token(false)
   const query = async q => {
     const result = await h.rows(ctx, { method: 'GET', query: q, token, signal: ctx.deadline.signal })

@@ -73,6 +73,10 @@ func testDataAPICreateDeploysRuntime(t *testing.T, resume bool, mode string, rea
 	base := zeroConfigDeployServer(t, "notes-data", &dockerfile, &source, nil)
 	defer base.Close()
 	settings, publishable := 0, false
+	storedKey := ""
+	if resume {
+		storedKey = "gpk_" + strings.Repeat("A", 43)
+	}
 	created := 0
 	// The CLI deploys the runtime the control plane serves, not its own copy.
 	served := servedDataAPIRuntime(t, "served-by-the-control-plane")
@@ -96,6 +100,13 @@ func testDataAPICreateDeploysRuntime(t *testing.T, resume bool, mode string, rea
 			}
 			created++
 			writeJSONTest(w, api.AppResponse{ID: "a1", Slug: "notes-data", Type: "app"})
+		case r.Method == "GET" && r.URL.Path == "/v1/apps/notes-data/env":
+			// A resumed create reuses the key it already stored.
+			items := []map[string]any{}
+			if storedKey != "" {
+				items = append(items, map[string]any{"key": "DATA_API_PUBLISHABLE_KEY", "value": storedKey})
+			}
+			writeJSONTest(w, map[string]any{"env": items})
 		case r.Method == "GET" && r.URL.Path == "/v1/apps/notes-data":
 			writeJSONTest(w, map[string]any{"id": "a1", "slug": "notes-data", "type": "app", "require_authn": true, "public_auth": map[string]string{"mode": mode}})
 		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/bindings"):
@@ -132,6 +143,11 @@ func testDataAPICreateDeploysRuntime(t *testing.T, resume bool, mode string, rea
 			// The publishable key is a readable variable, not a sealed secret.
 			if r.URL.Path == "/v1/apps/notes-data/env/DATA_API_PUBLISHABLE_KEY" {
 				publishable = true
+				var body struct {
+					Value string `json:"value"`
+				}
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				storedKey = body.Value
 			}
 			settings++
 			writeJSONTest(w, map[string]any{})
@@ -174,6 +190,9 @@ func testDataAPICreateDeploysRuntime(t *testing.T, resume bool, mode string, rea
 	wantCreated := 1
 	if resume {
 		wantCreated = 0
+		if storedKey != "gpk_"+strings.Repeat("A", 43) {
+			t.Fatalf("a resumed create replaced the publishable key clients use: %q", storedKey)
+		}
 	}
 	if created != wantCreated || atomic.LoadInt32(&dockerfile) != 1 || atomic.LoadInt32(&source) != 1 {
 		t.Fatalf("incomplete create: created=%d dockerfile=%d source=%d", created, dockerfile, source)

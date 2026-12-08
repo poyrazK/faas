@@ -83,7 +83,8 @@ Supported: `upload` (with and without `upsert`, raw bodies and
 (with `prefix`, `limit`, `offset`, `sortBy`, `search`), `remove`,
 `createSignedUrl`, `createSignedUrls`, `getPublicUrl`, `listBuckets` and
 `getBucket`. Errors carry `statusCode`, `error` and `message`; a missing
-object answers code `NoSuchKey`, so `exists()` returns `false`.
+object answers code `NoSuchKey`, so `exists()` returns `false`. Gregale's
+stable code for the same error is in `gregale_code`.
 
 | Difference | Why | What a client sees |
 |---|---|---|

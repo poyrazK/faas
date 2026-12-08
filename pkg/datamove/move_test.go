@@ -52,8 +52,8 @@ func TestMoveFromSupabase(t *testing.T) {
 	if strings.Contains(string(users), "secret-token") {
 		t.Error("the users file carries a confirmation token")
 	}
-	if res.Rows != 11 || res.Policies != 3 {
-		t.Fatalf("rows %d policies %d, want 11 and 3", res.Rows, res.Policies)
+	if res.Rows != 12 || res.Policies != 3 || res.Grants == 0 {
+		t.Fatalf("rows %d policies %d grants %d, want 12, 3 and some", res.Rows, res.Policies, res.Grants)
 	}
 	problems := fmt.Sprint(res.State.Problems)
 	for _, want := range []string{"public.profiles foreign key profiles_id_fkey", "public.user_ids", "public.first_user_ids", "policy custom_only", "public.read_users()", "public.notes trigger notes_webhook"} {
@@ -237,6 +237,9 @@ CREATE TABLE public.events (id int NOT NULL, at date NOT NULL, PRIMARY KEY (id, 
 CREATE TABLE public.events_2026 PARTITION OF public.events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
 INSERT INTO public.events VALUES (1, '2026-03-01');
 CREATE TABLE public.log (line text PRIMARY KEY DEFERRABLE INITIALLY DEFERRED);
+CREATE SCHEMA "Billing";
+CREATE TABLE "Billing".invoices (id int PRIMARY KEY);
+INSERT INTO "Billing".invoices VALUES (1);
 INSERT INTO public.log VALUES ('one');
 CREATE POLICY only_mine ON public.notes AS RESTRICTIVE FOR SELECT TO authenticated USING (owner = auth.uid());
 COMMENT ON VIEW public.user_ids IS 'not moved';
