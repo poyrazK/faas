@@ -3383,6 +3383,8 @@ from .summarize_account_workflow_attention_reason import SummarizeAccountWorkflo
 from .summarize_account_workflow_attention_sort import SummarizeAccountWorkflowAttentionSort
 from .summarize_account_workflow_outcomes_group_by import SummarizeAccountWorkflowOutcomesGroupBy
 from .suppress_workflow_recovery_automatic_action_request import SuppressWorkflowRecoveryAutomaticActionRequest
+from .template_deploy import TemplateDeploy
+from .template_deploy_type import TemplateDeployType
 from .template_view import TemplateView
 from .template_view_category import TemplateViewCategory
 from .test_alert_preset_response import TestAlertPresetResponse
@@ -6932,6 +6934,8 @@ __all__ = (
     "SummarizeAccountWorkflowAttentionSort",
     "SummarizeAccountWorkflowOutcomesGroupBy",
     "SuppressWorkflowRecoveryAutomaticActionRequest",
+    "TemplateDeploy",
+    "TemplateDeployType",
     "TemplateView",
     "TemplateViewCategory",
     "TestAlertPresetResponse",

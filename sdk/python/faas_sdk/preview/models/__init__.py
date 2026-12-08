@@ -5616,6 +5616,8 @@ from .preflight_level import PreflightLevel
 from .preflight_plan_budget import PreflightPlanBudget
 from .preflight_profile import PreflightProfile
 from .preflight_report import PreflightReport
+from .preflight_service import PreflightService
+from .preflight_service_kind import PreflightServiceKind
 from .preflight_source import PreflightSource
 from .preflight_verdict import PreflightVerdict
 from .prepare_managed_postgres_cutover_request import PrepareManagedPostgresCutoverRequest
@@ -7744,6 +7746,8 @@ from .tcp_listener_tls_config import TCPListenerTLSConfig
 from .tcp_listener_tls_config_mode import TCPListenerTLSConfigMode
 from .tcp_listener_tls_status_response import TCPListenerTLSStatusResponse
 from .tcp_listener_tls_status_response_scope import TCPListenerTLSStatusResponseScope
+from .template_deploy import TemplateDeploy
+from .template_deploy_type import TemplateDeployType
 from .template_view import TemplateView
 from .template_view_category import TemplateViewCategory
 from .tenant_hostname_response import TenantHostnameResponse
@@ -13630,6 +13634,8 @@ __all__ = (
     "PreflightPlanBudget",
     "PreflightProfile",
     "PreflightReport",
+    "PreflightService",
+    "PreflightServiceKind",
     "PreflightSource",
     "PreflightVerdict",
     "PreparedCachePromotionRequest",
@@ -15662,6 +15668,8 @@ __all__ = (
     "TCPListenerTLSConfigMode",
     "TCPListenerTLSStatusResponse",
     "TCPListenerTLSStatusResponseScope",
+    "TemplateDeploy",
+    "TemplateDeployType",
     "TemplateView",
     "TemplateViewCategory",
     "TenantHostnameResponse",

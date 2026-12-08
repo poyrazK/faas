@@ -44,7 +44,7 @@ func secretsRotateUndo(args []string, app, scope string, appSource, scopeSource 
 	if jsonOutput {
 		return jsonOut(writeJSON(out))
 	}
-	PrintOK(osStdout, "Restored the previous value of %s (from config revision %d); running instances keep the current value until the next cold wake or `gregale app restart`.", key, out.RestoredRevision)
+	PrintOK(osStdout, "Restored the previous value of %s (from config revision %d); running instances keep the current value until the next cold wake or `gregale app restart %s --fresh`.", key, out.RestoredRevision, app)
 	if out.Change != nil && out.Change.Guard != nil {
 		_, _ = fmt.Fprintf(osStdout, "The config guard watches the next %d minutes of traffic.\n", out.Change.Guard.WindowMinutes)
 	}

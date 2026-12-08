@@ -110,6 +110,16 @@ type DialError struct{ Message string }
 
 func (e *DialError) Error() string { return "guest socket dial failed: " + e.Message }
 
+// ResumingPrefix starts the ready error of a session a quiet gate refused
+// after its resume wait (ErrResuming). It rides in the ERR line so a bridge
+// client that predates the gate still reads it as a dial error.
+const ResumingPrefix = "instance_resuming"
+
+// Resuming reports that the bridge refused the session because its
+// instance was still resuming: the instance is live, and a retry usually
+// succeeds.
+func (e *DialError) Resuming() bool { return strings.HasPrefix(e.Message, ResumingPrefix) }
+
 // ReadReady reads the bridge's answer to a hello: nil, or a *DialError.
 func ReadReady(r *bufio.Reader) error {
 	line, err := readLine(r, maxReadyLine)
