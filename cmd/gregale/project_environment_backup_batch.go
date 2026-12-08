@@ -104,19 +104,18 @@ func cmdProjectsEnvironmentBackupBatch(args []string) int {
 }
 
 func waitEnvironmentBackupBatchStep(ctx context.Context, client *api.Client, org, project, environment string, batch api.ProjectEnvironmentBackupBatch) (api.ProjectEnvironmentBackupBatch, error) {
-	timer := time.NewTimer(5 * time.Second)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return batch, ctx.Err()
-	case <-timer.C:
+	const interval = 5 * time.Second
+	if err := sleepContext(ctx, interval); err != nil {
+		return batch, err
 	}
 	var next api.ProjectEnvironmentBackupBatch
 	var err error
 	if batch.State == "awaiting_resume" {
 		next, err = client.AdvanceProjectEnvironmentBackupBatch(ctx, org, project, environment, batch.Plan.BatchID, batch.Plan.PlanDigest)
 	} else {
-		next, err = client.GetProjectEnvironmentBackupBatch(ctx, org, project, environment, batch.Plan.BatchID)
+		next, err = readPostgresBackupWithRetry(ctx, interval, func(ctx context.Context) (api.ProjectEnvironmentBackupBatch, error) {
+			return client.GetProjectEnvironmentBackupBatch(ctx, org, project, environment, batch.Plan.BatchID)
+		})
 	}
 	if err != nil {
 		return batch, err

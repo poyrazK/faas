@@ -83,6 +83,7 @@ func TestProjectEnvironmentBackupBatchCLI(t *testing.T) {
 
 	var applies atomic.Int32
 	var finishOnPoll atomic.Bool
+	var finishPolls atomic.Int32
 	var earlyStatus atomic.Bool
 	var showSatisfied atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -103,6 +104,11 @@ func TestProjectEnvironmentBackupBatchCLI(t *testing.T) {
 				return
 			}
 			if finishOnPoll.Load() {
+				if finishPolls.Add(1) == 1 {
+					w.Header().Set("Retry-After", "1")
+					api.WriteProblem(w, api.ErrCapacity("The destination environment could not be read."))
+					return
+				}
 				writeJSONTest(w, completed)
 				return
 			}
@@ -149,8 +155,8 @@ func TestProjectEnvironmentBackupBatchCLI(t *testing.T) {
 	}
 	finishOnPoll.Store(true)
 	if code := run("apply", batchID, "--plan-digest", digest, "--yes", "--wait", "--timeout", "15s"); code != 0 ||
-		applies.Load() != 3 || !strings.Contains(out.String(), "finished") {
-		t.Fatalf("wait should poll without advancing: exit=%d, stdout=%s, stderr=%s, applies=%d", code, &out, &errOut, applies.Load())
+		applies.Load() != 3 || finishPolls.Load() != 2 || !strings.Contains(out.String(), "finished") {
+		t.Fatalf("wait should retry the status read: exit=%d, stdout=%s, stderr=%s, applies=%d, polls=%d", code, &out, &errOut, applies.Load(), finishPolls.Load())
 	}
 	if code := run("plan", "--include-at-risk"); code != 0 {
 		t.Fatalf("at-risk plan: exit=%d, stdout=%s, stderr=%s", code, &out, &errOut)
