@@ -524,6 +524,9 @@ func inspectUnchangedBucketSyncPullStage(parent *os.Root, name string, before os
 
 func replaceBucketSyncPullStage(ctx context.Context, c bucketTransferClient, root, parent *os.Root, plan bucketSyncPlan, entry bucketSyncEntry, checkpoint string, saved bucketSyncEntryCheckpoint, stage *os.File, before os.FileInfo, expectedHash string, budget *bucketSyncStagingBudget, progress *bucketSyncFileProgress) (bucketSyncApplyResult, error) {
 	result := saved.Result
+	if err := checkBucketSyncStageRemoval(parent, saved.PullStage, before); err != nil {
+		return bucketSyncPullOutcome(result, err), nil
+	}
 	release, deferred, err := reserveBucketSyncPullSpace(ctx, budget, parent, entry.Remote.SizeBytes, result, result)
 	if release == nil {
 		return deferred, err

@@ -399,7 +399,9 @@ publication, preflight reports `space_unverified`. It also estimates
 reclaimable space for incomplete single-stream downloads.
 When resuming a retained multipart layout, preflight checks that the stage
 can be opened for writing. Whole-object fallback can verify a complete stage
-with read-only access and publish it in place.
+with read-only access and publish it in place. When its size already differs
+from the plan, preflight checks whether apply can replace it. Apply checks
+replacement permissions before downloading replacement data.
 Preflight also estimates the space reclaimable from an interrupted replacement.
 Preflight reads layout metadata and staged files without transferring object
 data or updating checkpoints.
@@ -430,7 +432,9 @@ Preflight also reports
 blocked download fit, or when capacity depends on when workers discard their
 obsolete stages. A worker can discard an unverified stage when its own volume
 quota blocks the download, the destination is occupied, or the multipart
-planner rejects the saved revision or layout.
+planner rejects the saved revision or layout. A worker can also discard an
+obsolete single-stream stage in a directory that allows deletion and blocks
+creation of new files.
 On macOS, preflight reads shared capacity through `diskutil` and counts unused
 APFS reserves toward downloads and the free-space floor on the volumes that own
 them. If a measurement is unavailable, preflight reports `space_unverified`

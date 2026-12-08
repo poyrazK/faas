@@ -165,6 +165,114 @@ func TestBucketSyncPublishOnlyAllowsACLThatBlocksSubdirectories(t *testing.T) {
 	}
 }
 
+func TestBucketSyncPreflightCreditsCleanupWhenStageCreationIsBlocked(t *testing.T) {
+	const mib = 1 << 20
+	const first, second = "blocked/a", "b"
+	for _, test := range []struct {
+		name, status string
+		parts        *bucketSyncPullParts
+		reclaimable  uint64
+	}{
+		{name: "obsolete single-stream stage", status: "space_unverified", reclaimable: 4 * mib},
+		{name: "retained multipart stage", status: "insufficient_space",
+			parts: &bucketSyncPullParts{LayoutSHA256: strings.Repeat("a", 64), Completed: []byte{1, 0}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			parent := t.TempDir()
+			blocked := filepath.Join(parent, "blocked")
+			if err := os.Mkdir(blocked, 0700); err != nil {
+				t.Fatal(err)
+			}
+			old := bucketSyncPullStagePrefix + uuid.NewString()
+			if err := os.WriteFile(filepath.Join(blocked, old), make([]byte, 4*mib), 0600); err != nil {
+				t.Fatal(err)
+			}
+			setBucketSyncTestACL(t, blocked, "everyone deny add_file")
+			saved := bucketSyncEntryCheckpoint{
+				Result:    bucketSyncApplyResult{Key: first, Path: first, Action: "would_download", Status: "pending", Resumable: true},
+				PullStage: old, PullParts: test.parts,
+			}
+			dir := t.TempDir()
+			if err := writeBucketSyncCheckpoint(bucketSyncEntryCheckpointPath(dir, 0), saved); err != nil {
+				t.Fatal(err)
+			}
+			firstRemote := bucketSyncRemoteObject{ETag: `"planned"`, SizeBytes: 6 * mib}
+			secondRemote := firstRemote
+			plan := bucketSyncPlan{Directory: parent, Direction: "pull", Entries: []bucketSyncEntry{
+				{Key: first, Path: first, Action: "would_download", Remote: &firstRemote},
+				{Key: second, Path: second, Action: "would_download", Remote: &secondRemote},
+			}}
+			client := &bucketSyncSpaceTestClient{objects: map[string]bucketSyncRemoteObject{first: firstRemote, second: secondRemote}}
+			space := func(*os.Root) (uint64, uint64, error) { return 1, 5 * mib, nil }
+			report, err := preflightBucketSync(t.Context(), client, plan, bucketSyncPreflightOptions{
+				checkpointDir: dir, minFreeBytes: mib, spaceProbe: bucketSyncTestVolumeProbe(space),
+			})
+			if err != nil || len(report.Entries) != 2 || report.Entries[0].Status != "local_conflict" ||
+				report.Entries[1].Status != test.status || len(report.Filesystems) != 1 ||
+				report.Filesystems[0].ReclaimableBytes != test.reclaimable {
+				t.Fatalf("unexpected estimate for a restore with blocked stage creation: %+v (%v)", report, err)
+			}
+		})
+	}
+}
+
+func TestBucketSyncFallbackRejectsUnreplaceableStageBeforeDownload(t *testing.T) {
+	const key, body = "destination", "truncated stage"
+	const mib = 1 << 20
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	saved := bucketSyncEntryCheckpoint{
+		Result:    bucketSyncApplyResult{Key: key, Path: key, Action: "would_download", Status: "pending", Resumable: true},
+		PullStage: bucketSyncPullStagePrefix + uuid.NewString(),
+		PullParts: &bucketSyncPullParts{LayoutSHA256: strings.Repeat("a", 64), Completed: []byte{1, 1}},
+	}
+	if err := root.WriteFile(saved.PullStage, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Chflags(dir, unix.UF_APPEND); err != nil {
+		if errors.Is(err, unix.ENOTSUP) {
+			t.Skipf("test filesystem does not support file flags: %v", err)
+		}
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := unix.Chflags(dir, 0); err != nil {
+			t.Error(err)
+		}
+	})
+	remote := bucketSyncRemoteObject{ETag: `"planned"`, SizeBytes: 6 * mib}
+	entry := bucketSyncEntry{Key: key, Path: key, Action: "would_download", Remote: &remote}
+	plan := bucketSyncPlan{Directory: dir, Direction: "pull", Entries: []bucketSyncEntry{entry}}
+	checkpoints := t.TempDir()
+	checkpoint := bucketSyncEntryCheckpointPath(checkpoints, 0)
+	if err := writeBucketSyncCheckpoint(checkpoint, saved); err != nil {
+		t.Fatal(err)
+	}
+	client := &bucketSyncSpaceTestClient{objects: map[string]bucketSyncRemoteObject{key: remote}}
+	space := func(*os.Root) (uint64, uint64, error) { return 1, 16 * mib, nil }
+	preview, err := preflightBucketSync(t.Context(), client, plan, bucketSyncPreflightOptions{
+		checkpointDir: checkpoints, minFreeBytes: mib, spaceProbe: bucketSyncTestVolumeProbe(space),
+	})
+	if err != nil || len(preview.Entries) != 1 || preview.Entries[0].Status != "local_conflict" {
+		t.Fatalf("preflight should reject the blocked replacement: %+v (%v)", preview, err)
+	}
+	var progress bucketSyncFileProgress
+	result, err := applyBucketSyncPullEntry(t.Context(), client, root, plan, entry, checkpoint, saved, bucketSyncApplyOptions{}, nil, nil, &progress)
+	if err != nil || result.Status != "conflict" || !result.Resumable {
+		t.Fatalf("apply should preserve a resumable conflict: %+v (%v)", result, err)
+	}
+	if info, err := os.ReadDir(dir); err != nil || len(info) != 1 || info[0].Name() != saved.PullStage {
+		t.Fatalf("apply should keep only the original stage: %v (%v)", info, err)
+	}
+	if observed, err := loadBucketSyncEntryCheckpoint(checkpoint, entry); err != nil || observed.PullReplacement != "" {
+		t.Fatalf("apply recorded an unexpected replacement: %+v (%v)", observed, err)
+	}
+}
+
 func setBucketSyncTestACL(t *testing.T, name, rule string) {
 	t.Helper()
 	if os.Geteuid() == 0 {

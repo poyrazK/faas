@@ -186,10 +186,10 @@ func preflightBucketSync(ctx context.Context, client bucketSyncPreflightClient, 
 			row.Status, row.Detail = "local_conflict", "parent directory does not permit creating the restore directory"
 		}
 		if row.Status == "" && (checkDestination || saved.PullSHA256 != "") {
-			parent, parentExists, occupied := checkBucketSyncDestination(ctx, root, entry, saved, options.publishOnly, &row)
-			if checkSpace && occupied && saved.PullStage != "" && saved.PullSHA256 == "" {
-				// The worker discards an unverified stage when it finds
-				// the occupied path. The destination stays in conflict.
+			parent, parentExists, discardsStage := checkBucketSyncDestination(ctx, root, entry, saved, options.publishOnly, &row)
+			if checkSpace && discardsStage && saved.PullStage != "" && saved.PullSHA256 == "" {
+				// The worker can discard an unverified stage even when
+				// it cannot restore the object at this destination.
 				space.addCleanup(parent, estimateBucketSyncReclaimableStage(parent, saved.PullStage), false)
 			}
 			if checkSpace && row.Status == "" {
@@ -320,9 +320,9 @@ func checkBucketSyncResumeReplacement(root *os.Root, relativeParent, name string
 }
 
 // Return the closest existing parent, whether it is the direct parent, and
-// whether the final path is occupied by a conflicting file. The caller closes
-// the parent after inspection.
-func checkBucketSyncDestination(ctx context.Context, root *os.Root, entry bucketSyncEntry, saved bucketSyncEntryCheckpoint, publishOnly bool, row *bucketSyncPreflightEntry) (parent *os.Root, parentExists, occupied bool) {
+// whether apply would discard an unverified stage despite a destination
+// conflict. The caller closes the parent after inspection.
+func checkBucketSyncDestination(ctx context.Context, root *os.Root, entry bucketSyncEntry, saved bucketSyncEntryCheckpoint, publishOnly bool, row *bucketSyncPreflightEntry) (parent *os.Root, parentExists, discardsStage bool) {
 	if root == nil {
 		return nil, false, false
 	}
@@ -364,6 +364,9 @@ func checkBucketSyncDestination(ctx context.Context, root *os.Root, entry bucket
 		}
 		if row.Status == "" && !publishOnly && bucketSyncCreateFileBlocked(parent) {
 			row.Status, row.Detail = "local_conflict", "restore directory does not permit creating files"
+			// Apply discards an obsolete single-stream stage before it tries
+			// to create a new one. Retained parts can still be useful.
+			return parent, true, saved.PullParts == nil
 		}
 		return parent, true, false
 	case err != nil:
@@ -507,17 +510,21 @@ func checkBucketSyncStagedParts(ctx context.Context, client bucketTransferClient
 	defer stage.Close()
 
 	if layout == "" {
-		if before.Size() == entry.Remote.SizeBytes {
-			after, err := parent.Lstat(saved.PullStage)
-			if err == nil && sameBucketSyncStage(before, after) {
-				if detail := bucketSyncStagePublicationBlocker(parent, saved.PullStage, after); detail != "" {
-					row.Status, row.Detail = "local_conflict", detail
-					return noProgress
-				}
-				return bucketSyncPreflightStage{mayPublishInPlace: true}
-			}
+		after, err := parent.Lstat(saved.PullStage)
+		if err != nil || !sameBucketSyncStage(before, after) {
+			return noProgress
 		}
-		return noProgress
+		if after.Size() != entry.Remote.SizeBytes {
+			if detail := bucketSyncStageRemovalBlocker(parent, saved.PullStage, after); detail != "" {
+				row.Status, row.Detail = "local_conflict", detail
+			}
+			return noProgress
+		}
+		if detail := bucketSyncStagePublicationBlocker(parent, saved.PullStage, after); detail != "" {
+			row.Status, row.Detail = "local_conflict", detail
+			return noProgress
+		}
+		return bucketSyncPreflightStage{mayPublishInPlace: true}
 	}
 	if !hasProgress {
 		return noProgress
