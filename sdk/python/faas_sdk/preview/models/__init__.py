@@ -189,6 +189,18 @@ from .alert_rule_response_failure_source import AlertRuleResponseFailureSource
 from .alert_rule_response_metric import AlertRuleResponseMetric
 from .alert_rule_response_state import AlertRuleResponseState
 from .alert_rule_response_window_spec import AlertRuleResponseWindowSpec
+from .analytics_export_destination import AnalyticsExportDestination
+from .analytics_export_destination_config import AnalyticsExportDestinationConfig
+from .analytics_export_destination_kind import AnalyticsExportDestinationKind
+from .analytics_export_destination_list import AnalyticsExportDestinationList
+from .analytics_export_event import AnalyticsExportEvent
+from .analytics_export_event_flags import AnalyticsExportEventFlags
+from .analytics_export_event_properties import AnalyticsExportEventProperties
+from .analytics_export_event_source import AnalyticsExportEventSource
+from .analytics_ingest_key import AnalyticsIngestKey
+from .analytics_ingest_key_kind import AnalyticsIngestKeyKind
+from .analytics_ingest_key_list import AnalyticsIngestKeyList
+from .analytics_settings import AnalyticsSettings
 from .anonymous_session_request import AnonymousSessionRequest
 from .anonymous_session_response import AnonymousSessionResponse
 from .api_consumer_billing_invoice_progress import APIConsumerBillingInvoiceProgress
@@ -1076,6 +1088,10 @@ from .create_alert_rule_request_custom_metric_labels import CreateAlertRuleReque
 from .create_alert_rule_request_failure_source import CreateAlertRuleRequestFailureSource
 from .create_alert_rule_request_metric import CreateAlertRuleRequestMetric
 from .create_alert_rule_request_window_spec import CreateAlertRuleRequestWindowSpec
+from .create_analytics_export_destination_request import CreateAnalyticsExportDestinationRequest
+from .create_analytics_export_destination_request_kind import CreateAnalyticsExportDestinationRequestKind
+from .create_analytics_ingest_key_request import CreateAnalyticsIngestKeyRequest
+from .create_analytics_ingest_key_request_kind import CreateAnalyticsIngestKeyRequestKind
 from .create_api_consumer_credit_request import CreateAPIConsumerCreditRequest
 from .create_api_consumer_plan_request import CreateAPIConsumerPlanRequest
 from .create_api_consumer_plan_request_route_limits import CreateAPIConsumerPlanRequestRouteLimits
@@ -2956,6 +2972,10 @@ from .incident_source import IncidentSource
 from .incident_status import IncidentStatus
 from .incident_update import IncidentUpdate
 from .incidents_response import IncidentsResponse
+from .ingest_event import IngestEvent
+from .ingest_event_flags import IngestEventFlags
+from .ingest_event_properties import IngestEventProperties
+from .ingest_events_request import IngestEventsRequest
 from .ingest_issue_otlp_body import IngestIssueOTLPBody
 from .ingest_issue_otlp_response_200 import IngestIssueOTLPResponse200
 from .ingest_issue_otlp_response_200_partial_success import IngestIssueOTLPResponse200PartialSuccess
@@ -3991,6 +4011,14 @@ from .object_deletion import ObjectDeletion
 from .object_deletion_last_error_code import ObjectDeletionLastErrorCode
 from .object_deletion_request import ObjectDeletionRequest
 from .object_deletion_state import ObjectDeletionState
+from .object_derive_purge_request import ObjectDerivePurgeRequest
+from .object_derive_purge_result import ObjectDerivePurgeResult
+from .object_derive_rule import ObjectDeriveRule
+from .object_derive_rule_managed_by import ObjectDeriveRuleManagedBy
+from .object_derive_rule_values import ObjectDeriveRuleValues
+from .object_derive_rules import ObjectDeriveRules
+from .object_derive_rules_request import ObjectDeriveRulesRequest
+from .object_derive_rules_request_managed_by import ObjectDeriveRulesRequestManagedBy
 from .object_download_resume_range import ObjectDownloadResumeRange
 from .object_encryption import ObjectEncryption
 from .object_encryption_algorithm import ObjectEncryptionAlgorithm
@@ -7872,6 +7900,7 @@ from .update_alert_rule_request_action import UpdateAlertRuleRequestAction
 from .update_alert_rule_request_comparison import UpdateAlertRuleRequestComparison
 from .update_alert_rule_request_metric import UpdateAlertRuleRequestMetric
 from .update_alert_rule_request_window_spec import UpdateAlertRuleRequestWindowSpec
+from .update_analytics_settings_request import UpdateAnalyticsSettingsRequest
 from .update_api_consumer_plan_limits_request import UpdateAPIConsumerPlanLimitsRequest
 from .update_api_consumer_plan_limits_request_route_limits import UpdateAPIConsumerPlanLimitsRequestRouteLimits
 from .update_app_log_drain_request import UpdateAppLogDrainRequest
@@ -8488,6 +8517,18 @@ __all__ = (
     "AlertRuleResponseMetric",
     "AlertRuleResponseState",
     "AlertRuleResponseWindowSpec",
+    "AnalyticsExportDestination",
+    "AnalyticsExportDestinationConfig",
+    "AnalyticsExportDestinationKind",
+    "AnalyticsExportDestinationList",
+    "AnalyticsExportEvent",
+    "AnalyticsExportEventFlags",
+    "AnalyticsExportEventProperties",
+    "AnalyticsExportEventSource",
+    "AnalyticsIngestKey",
+    "AnalyticsIngestKeyKind",
+    "AnalyticsIngestKeyList",
+    "AnalyticsSettings",
     "AnonymousSessionRequest",
     "AnonymousSessionResponse",
     "APIConsumerBillingInvoiceProgress",
@@ -9361,6 +9402,10 @@ __all__ = (
     "CreateAlertRuleRequestFailureSource",
     "CreateAlertRuleRequestMetric",
     "CreateAlertRuleRequestWindowSpec",
+    "CreateAnalyticsExportDestinationRequest",
+    "CreateAnalyticsExportDestinationRequestKind",
+    "CreateAnalyticsIngestKeyRequest",
+    "CreateAnalyticsIngestKeyRequestKind",
     "CreateAPIConsumerCreditRequest",
     "CreateAPIConsumerPlanRequest",
     "CreateAPIConsumerPlanRequestRouteLimits",
@@ -11175,6 +11220,10 @@ __all__ = (
     "IncidentsResponse",
     "IncidentStatus",
     "IncidentUpdate",
+    "IngestEvent",
+    "IngestEventFlags",
+    "IngestEventProperties",
+    "IngestEventsRequest",
     "IngestIssueOTLPBody",
     "IngestIssueOTLPResponse200",
     "IngestIssueOTLPResponse200PartialSuccess",
@@ -12144,6 +12193,14 @@ __all__ = (
     "ObjectDeletionLastErrorCode",
     "ObjectDeletionRequest",
     "ObjectDeletionState",
+    "ObjectDerivePurgeRequest",
+    "ObjectDerivePurgeResult",
+    "ObjectDeriveRule",
+    "ObjectDeriveRuleManagedBy",
+    "ObjectDeriveRules",
+    "ObjectDeriveRulesRequest",
+    "ObjectDeriveRulesRequestManagedBy",
+    "ObjectDeriveRuleValues",
     "ObjectDownloadResumeRange",
     "ObjectEncryption",
     "ObjectEncryptionAlgorithm",
@@ -15799,6 +15856,7 @@ __all__ = (
     "UpdateAlertRuleRequestComparison",
     "UpdateAlertRuleRequestMetric",
     "UpdateAlertRuleRequestWindowSpec",
+    "UpdateAnalyticsSettingsRequest",
     "UpdateAPIConsumerPlanLimitsRequest",
     "UpdateAPIConsumerPlanLimitsRequestRouteLimits",
     "UpdateAppLogDrainRequest",
