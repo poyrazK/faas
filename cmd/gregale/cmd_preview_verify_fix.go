@@ -151,6 +151,9 @@ func cmdPreviewVerifyFix(args []string) int {
 				if ctx.Err() != nil {
 					return stopWaiting(result)
 				}
+				if api.TransientReadError(err) {
+					continue
+				}
 				return printPreviewFixError(ctx, err)
 			}
 			result = fresh

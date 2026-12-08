@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidsource"
@@ -19,18 +20,31 @@ func observeCI(ctx context.Context, store Store, handoffs state.GitHubCIReleaseS
 	if !upstreamOK || !downstreamOK {
 		return api.GitHubPushRelease{}, api.ErrValidation("GitHub run ID and attempt must fit in signed 64-bit integers")
 	}
-	run, err := workflow.GetPushWorkflowRun(ctx, githubdgrpc.PushWorkflowTarget{
-		AccountID: target.AccountID, InstallationID: target.InstallationID, RepositoryID: target.RepositoryID, Repository: target.Repository,
-		Branch: target.Branch, CommitSHA: target.Commit, RunID: upstream.run, Attempt: upstream.number, Workflow: target.CIGate.Workflow,
-		IncludeFailedJobs: true,
-	})
+	out.Terminal = false
+	if upstream.run != 0 && (pin != "" || downstream.run != 0) {
+		// The handoff was authenticated against a successful upstream attempt.
+		// The deployment ID and build must still match the saved handoff.
+		ci := githubdgrpc.PushWorkflowRun{RunID: upstream.run, Attempt: upstream.number, Status: "completed", Conclusion: "success"}
+		retained := out
+		retained.CIRun = githubRunView(target.Repository, ci)
+		resolved, problem := observeCIHandoffs(ctx, store, handoffs, target, retained, ci, pin, downstream)
+		if problem != nil || resolved.Status != "awaiting_ci_deploy" {
+			if resolved.DeploymentID != "" {
+				resolved = enrichRetainedCI(ctx, workflow, target, upstream, resolved)
+			}
+			return resolved, problem
+		}
+	}
+	if workflow == nil {
+		return api.GitHubPushRelease{}, api.ErrSourceRefUnavailable("could not read the configured GitHub CI workflow")
+	}
+	run, err := readCIWorkflow(ctx, workflow, target, upstream)
 	if err != nil || run.Workflow != target.CIGate.Workflow {
 		return api.GitHubPushRelease{}, api.ErrSourceRefUnavailable("could not read the configured GitHub CI workflow")
 	}
 	if upstream.run != 0 && (run.RunID != upstream.run || run.Attempt != upstream.number) {
 		return api.GitHubPushRelease{}, pushReleaseNotFound()
 	}
-	out.Terminal = false
 	if run.Ambiguous {
 		out.Status, out.Terminal, out.Message = "ci_ambiguous", true, "Select a run and attempt of the configured CI workflow on GitHub."
 		return out, nil
@@ -57,6 +71,31 @@ func observeCI(ctx context.Context, store Store, handoffs state.GitHubCIReleaseS
 	return observeCIDownstream(ctx, store, handoffs, workflow, target, resolved, run, downstream)
 }
 
+func readCIWorkflow(ctx context.Context, workflow githubdgrpc.PushWorkflowService, target state.GitHubPushReleaseTarget, attempt ciWorkflowAttempt) (githubdgrpc.PushWorkflowRun, error) {
+	return workflow.GetPushWorkflowRun(ctx, githubdgrpc.PushWorkflowTarget{
+		AccountID: target.AccountID, InstallationID: target.InstallationID, RepositoryID: target.RepositoryID,
+		Repository: target.Repository, Branch: target.Branch, CommitSHA: target.Commit, RunID: attempt.run, Attempt: attempt.number,
+		Workflow: target.CIGate.Workflow, IncludeFailedJobs: true,
+	})
+}
+
+func enrichRetainedCI(ctx context.Context, workflow githubdgrpc.PushWorkflowService, target state.GitHubPushReleaseTarget,
+	upstream ciWorkflowAttempt, out api.GitHubPushRelease) api.GitHubPushRelease {
+	// The retained handoff has run identities, but no workflow filenames.
+	out.ActionsRun.Workflow = ""
+	if workflow != nil {
+		metadataCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		run, err := readCIWorkflow(metadataCtx, workflow, target, upstream)
+		if err == nil && run.Workflow == target.CIGate.Workflow && run.RunID == upstream.run && run.Attempt == upstream.number &&
+			run.Status == "completed" && run.Conclusion == "success" {
+			out.CIRun = githubRunView(target.Repository, run)
+			out.ActionsRun.Workflow = target.CIGate.DeployWorkflow
+		}
+	}
+	return out
+}
+
 type ciWorkflowAttempt struct{ run, number int64 }
 
 func parseCIWorkflowAttempt(run, attempt string) (ciWorkflowAttempt, bool) {
@@ -80,6 +119,8 @@ func observeCIDownstream(ctx context.Context, store Store, handoffs state.GitHub
 		if selection.run != 0 {
 			return api.GitHubPushRelease{}, api.ErrSourceRefUnavailable("could not read the selected downstream GitHub workflow attempt")
 		}
+		out.Status = "actions_unavailable"
+		out.Message = fmt.Sprintf("Could not read %s on GitHub. If this persists, check that the deploy workflow exists and the GitHub App can read Actions.", target.CIGate.DeployWorkflow)
 		return out, nil
 	}
 	if run.Ambiguous && selection.run == 0 {

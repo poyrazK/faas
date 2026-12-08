@@ -36,7 +36,7 @@ func Read(ctx context.Context, store Store, workflow githubdgrpc.PushWorkflowSer
 	if problem != nil {
 		return api.GitHubPushRelease{}, problem
 	}
-	gated := target.Branch == target.ProductionBranch && target.CIGate.Valid() && workflow != nil && target.RepositoryID > 0
+	gated := target.Branch == target.ProductionBranch && target.CIGate.Valid() && target.RepositoryID > 0
 	if selection.DeployRunID != "" && !gated {
 		return api.GitHubPushRelease{}, api.ErrValidation("select a CI-gated production push to pin a deploy workflow attempt")
 	}
@@ -48,7 +48,7 @@ func Read(ctx context.Context, store Store, workflow githubdgrpc.PushWorkflowSer
 	if problem != nil || out.DeploymentID != "" || out.Status == "ambiguous" {
 		return out, problem
 	}
-	if gated {
+	if gated && (workflow != nil || selection.RunID != "") {
 		handoffs, ok := store.(state.GitHubCIReleaseStore)
 		if !ok {
 			return api.GitHubPushRelease{}, api.ErrCapacity("GitHub CI release tracking is unavailable")

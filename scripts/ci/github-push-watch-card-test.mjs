@@ -101,4 +101,18 @@ assert.equal(manual.node("command").hidden, false);
 assert.match(manual.node("command").value, new RegExp("--deployment '" + first + "'"));
 assert.match(manual.node("command").value, /--run-id '51' --run-attempt '2'/);
 assert(!manual.messages.some(message => message.method === "tools/call"));
+
+const downstream = await attachCard(true);
+const waiting = {...ambiguous, status: "actions_unavailable", terminal: false, deployment_ids: [],
+  message: "Could not read .github/workflows/gregale.yml on GitHub."};
+downstream.result(waiting);
+assert.equal(downstream.node("phase").textContent, "Deploy workflow unavailable");
+assert.equal(downstream.node("notice").textContent, waiting.message);
+const refreshDownstream = downstream.node("refresh").handlers.click();
+const downstreamCall = downstream.messages.at(-1);
+assert.deepEqual({...downstreamCall.params.arguments}, {...source, run_id: ci.id, run_attempt: ci.attempt});
+downstream.receive({id: downstreamCall.id, result: {structuredContent: {...waiting, status: "actions_running",
+  message: "The GitHub Actions attempt is running.", actions_run: {id: "73", attempt: "3", status: "running"}}}});
+await refreshDownstream;
+assert.equal(downstream.node("phase").textContent, "Deploy running");
 console.log("Production release card offered exact deployment choices and preserved the selected run when resuming.");
