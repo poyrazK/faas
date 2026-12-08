@@ -113,6 +113,35 @@ func testRecoveryCIReportWaitForRun(t *testing.T, dir string, record postgresRec
 	t.Setenv("RECOVERY_REPORT_INITIAL_HTTP_ERROR", "")
 	t.Setenv("RECOVERY_REPORT_ATTEMPT_HTTP_ERROR", "")
 
+	removeDownloadMarker := func() {
+		t.Helper()
+		if err := os.Remove(filepath.Join(dir, "artifact-download-http-error")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	removeDownloadMarker()
+	t.Setenv("RECOVERY_REPORT_ARTIFACT_DOWNLOAD_DIAGNOSTIC",
+		`Get "https://example.invalid/archive?signature=fixture-private-value": net/http: TLS handshake timeout`)
+	ctx, cancel = context.WithTimeout(context.Background(), 10*time.Second)
+	fetched, err = query.fetch(ctx, 10*time.Millisecond)
+	cancel()
+	if err != nil || fetched.run.Attempt != "2" || len(fetched.raw) == 0 {
+		t.Fatalf("pre-header transport failure lost the pinned attempt or its report: %+v, %v", fetched.run, err)
+	}
+	expectReads(latestPath + attemptPath + artifactListPath + artifactDownloadPath + artifactListPath + artifactDownloadPath)
+
+	removeDownloadMarker()
+	t.Setenv("RECOVERY_REPORT_ARTIFACT_DOWNLOAD_DIAGNOSTIC", "authentication required: fixture-private-value")
+	ctx, cancel = context.WithTimeout(context.Background(), 10*time.Second)
+	_, err = query.fetch(ctx, 10*time.Millisecond)
+	cancel()
+	if !recoveryCIReportHasCode(err, "recovery_ci_artifact_download_failed") || recoveryCIGitHubReadRetryable(err) ||
+		strings.Contains(err.Error(), "fixture-private-value") {
+		t.Fatalf("pre-header authentication failure should be terminal and sanitized: %v", err)
+	}
+	expectReads(latestPath + attemptPath + artifactListPath + artifactDownloadPath)
+	t.Setenv("RECOVERY_REPORT_ARTIFACT_DOWNLOAD_DIAGNOSTIC", "")
+
 	missing := writeFixture("missing-artifact.json", []byte(`{"total_count":0,"artifacts":[]}`))
 	t.Setenv("RECOVERY_REPORT_ARTIFACT_FIRST", missing)
 	ctx, cancel = context.WithTimeout(context.Background(), 10*time.Second)

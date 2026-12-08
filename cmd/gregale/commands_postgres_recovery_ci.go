@@ -61,7 +61,7 @@ func cmdPostgresRecoveryCI(args []string) int {
 			return cmdPostgresRecoveryCILifecycle(args[0], args[1:])
 		}
 	}
-	PrintUsage(osStderr, "usage: gregale postgres recovery-ci <bind|issue-credential|status|revoke|preflight|dispatch|check|report>", "postgres")
+	PrintUsage(osStderr, "usage: gregale postgres recovery ci <bind|create|status|revoke|plan|run|check|report>", "postgres")
 	return 1
 }
 
@@ -187,7 +187,7 @@ func readPostgresRecoveryCIRecord(path string) (postgresRecoveryReleaseRecord, e
 	var record postgresRecoveryReleaseRecord
 	data, err := readHostingSetupFile(path, postgresRecoveryCIBodyLimit)
 	if err != nil || json.Unmarshal([]byte(data), &record) != nil || !validPostgresRecoveryCIRecord(record) {
-		return record, postgresRecoveryCIBindingProblem(http.StatusBadRequest, "invalid_release_record", "Provide a saved version 1 release record from gregale postgres recovery-record.", "")
+		return record, postgresRecoveryCIBindingProblem(http.StatusBadRequest, "invalid_release_record", "Provide a saved version 1 release record from gregale postgres recovery export.", "")
 	}
 	return record, nil
 }
@@ -260,7 +260,10 @@ func readPostgresRecoveryCIGitHub(ctx context.Context, tokenEnv string, maxBytes
 	return body.Bytes(), nil
 }
 
-var errPostgresCIGitHubResponseTooLarge = errors.New("GitHub response could not be read within the size limit")
+var (
+	errPostgresCIGitHubResponseTooLarge = errors.New("GitHub response could not be read within the size limit")
+	errPostgresCIGitHubTransport        = errors.New("GitHub request was interrupted in transit")
+)
 
 func copyPostgresRecoveryCIGitHub(ctx context.Context, tokenEnv string, dst io.Writer, maxBytes int64, args ...string) (int64, error) {
 	ctx, cancel := context.WithCancel(ctx)
@@ -273,6 +276,9 @@ func copyPostgresRecoveryCIGitHub(ctx context.Context, tokenEnv string, dst io.W
 	if err != nil {
 		return 0, err
 	}
+	diagnostic := &cappedBuffer{limit: 4096}
+	cmd.Stderr = diagnostic
+	cmd.WaitDelay = time.Second
 	if err := cmd.Start(); err != nil {
 		return 0, err
 	}
@@ -289,9 +295,32 @@ func copyPostgresRecoveryCIGitHub(ctx context.Context, tokenEnv string, dst io.W
 		return 0, errPostgresCIGitHubResponseTooLarge
 	}
 	if err := cmd.Wait(); err != nil {
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
+		if postgresCIGitHubTransportFailure(diagnostic.String()) {
+			return 0, errors.Join(errPostgresCIGitHubTransport, err)
+		}
 		return 0, err
 	}
 	return written, nil
+}
+
+func postgresCIGitHubTransportFailure(diagnostic string) bool {
+	for line := range strings.SplitSeq(diagnostic, "\n") {
+		line = strings.TrimPrefix(strings.TrimSpace(line), "gh: ")
+		if !strings.HasPrefix(line, "Get \"https://") {
+			continue
+		}
+		_, reason, ok := strings.Cut(line, "\": ")
+		if ok && (reason == "EOF" || strings.HasPrefix(reason, "dial tcp ") || strings.HasPrefix(reason, "dial tcp: ") ||
+			strings.Contains(reason, "connection reset by peer") || strings.Contains(reason, "unexpected EOF") ||
+			strings.Contains(reason, "i/o timeout") || strings.Contains(reason, "TLS handshake timeout") ||
+			strings.Contains(reason, "Client.Timeout exceeded while awaiting headers")) {
+			return true
+		}
+	}
+	return false
 }
 
 func requestPostgresRecoveryCIBinding(endpoint *url.URL, token string, input postgresRecoveryCIBindingRequest) (postgresRecoveryCIBindingReceipt, error) {

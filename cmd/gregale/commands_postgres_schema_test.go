@@ -20,7 +20,7 @@ func TestPostgresSchemaCommand(t *testing.T) {
 	const environmentID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	const projectID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 	var catalogMode, catalogReads atomic.Int32
-	var replacedEnvironment atomic.Bool
+	var replacedEnvironment, differentManifest atomic.Bool
 	dbCatalog := func() api.ManagedPostgresQueryResponse {
 		objects := [][]string{
 			{"schema", "", "public", ""},
@@ -83,9 +83,14 @@ func TestPostgresSchemaCommand(t *testing.T) {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
+			if differentManifest.Load() {
+				// This verdict covers the same database inventory with a different baseline.
+				manifest.Databases[0].SHA256 = strings.Repeat("f", 64)
+			}
 			body = api.ProjectEnvironmentPromotionPreviewResponse{
-				CanPromote: true, PostgresSchema: &api.ProjectPromotionPostgresSchemaGate{
-					Status: "match", Code: "postgres_schema_matches_baselines", NextStep: "Continue with the normal promotion.",
+				CanPromote: true, PromotionToken: "test-promotion-token", PostgresSchema: &api.ProjectPromotionPostgresSchemaGate{
+					ManifestSHA256: manifest.Fingerprint(),
+					Status:         "match", Code: "postgres_schema_matches_baselines", NextStep: "Continue with the normal promotion.",
 					Databases: []api.ProjectPromotionPostgresSchemaRow{{DatabaseID: databaseID, Status: "match", Code: "postgres_schema_matches_baseline"}},
 				},
 			}
@@ -149,6 +154,20 @@ func TestPostgresSchemaCommand(t *testing.T) {
 			t.Fatalf("schema preview exit=%d stdout=%s stderr=%s", code, out.String(), stderr())
 		}
 	}()
+	t.Run("preview rejects a verdict for a different baseline", func(t *testing.T) {
+		differentManifest.Store(true)
+		defer differentManifest.Store(false)
+		resetJSONOut(t)
+		out, stderr, restore := swapIO(t)
+		defer restore()
+		code := Run([]string{"environment", "preview", "shop", "--from", "staging", "--to", "production",
+			"--postgres-schema-baselines", manifestPath, "--json"})
+		var preview api.ProjectEnvironmentPromotionPreviewResponse
+		if code != 1 || json.Unmarshal(out.Bytes(), &preview) != nil || preview.CanPromote || preview.PromotionToken != "" ||
+			preview.PostgresSchema == nil || preview.PostgresSchema.Code != "postgres_schema_verdict_unavailable" {
+			t.Fatalf("schema preview exit=%d stdout=%s stderr=%s", code, out.String(), stderr())
+		}
+	})
 	invoke("snapshot", "--out", 2, "unknown", "schema_snapshot_path_unavailable")
 	if catalogReads.Load() != 1 {
 		t.Fatal("an existing baseline caused another catalog read")

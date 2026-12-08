@@ -177,7 +177,9 @@ FROM admitted WHERE s.database_id = admitted.database_id;
 
 -- name: ClaimNativePostgresBackupVerification :one
 UPDATE native_postgres_backup_verifications v SET
-    lease_token = @lease_token, lease_until = clock_timestamp() + interval '33 minutes',
+    lease_token = @lease_token,
+    lease_until = clock_timestamp() + CASE WHEN v.state IN ('queued', 'restoring')
+        THEN interval '65 minutes' ELSE interval '33 minutes' END,
     started_at = COALESCE(v.started_at, CASE
         WHEN v.state <> 'queued' OR v.lease_token IS NOT NULL THEN v.created_at
         ELSE clock_timestamp()

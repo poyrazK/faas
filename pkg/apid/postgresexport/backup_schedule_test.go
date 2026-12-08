@@ -75,11 +75,12 @@ func backupFixtureCommand(ctx context.Context, database *pgxpool.Pool, executabl
 }
 
 type scheduledBackupObjects struct {
-	dest          BackupDestination
-	objects       map[string][]byte
-	puts          int
-	lostACK       bool
-	interruptRead string
+	dest              BackupDestination
+	objects           map[string][]byte
+	puts              int
+	lostACK           bool
+	interruptRead     string
+	archiveReadBudget time.Duration
 }
 
 func (b *scheduledBackupObjects) CheckBackupDestination(_ context.Context, dest BackupDestination) error {
@@ -268,7 +269,10 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 		if _, err := catalog.Exec(ctx, "UPDATE native_postgres_backup_verifications SET retry_at=now() WHERE database_id=$1 AND id=$2", database, id); err != nil {
 			t.Fatal(err)
 		}
-		if err := worker.sweep(ctx); err != nil {
+		// Observe the worker's own lease budget without the fixture's SQL deadline.
+		work, cancel := context.WithTimeout(t.Context(), 70*time.Minute)
+		defer cancel()
+		if err := worker.sweep(work); err != nil {
 			t.Fatal(err)
 		}
 		run, err := worker.Get(ctx, owner, org, database, id)
@@ -313,13 +317,22 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 		return start
 	}
 	started := readStart()
+	if objects.archiveReadBudget < pgarchive.UploadTimeout || pgarchive.UploadTimeout < 45*time.Minute {
+		t.Fatalf("maximum-size archive cannot complete a slow transfer: read=%s upload=%s", objects.archiveReadBudget, pgarchive.UploadTimeout)
+	}
 	advance(t, worker, requestID, "restoring")
 	if !readStart().Equal(started) {
 		t.Fatal("retry reset the execution window")
 	}
 	verify.targetCapacityError = managedpostgres.ErrQuotaExceeded
-	if restoring := advance(t, worker, requestID, "restoring"); restoring.ErrorCode != "" || verify.target != nil {
-		t.Fatalf("temporary capacity loss ended verification: %+v", restoring)
+	if restoring := advance(t, worker, requestID, "restoring"); restoring.ErrorCode != "target_capacity_unavailable" || verify.target != nil {
+		t.Fatalf("temporary capacity loss did not report a retryable blocker: %+v", restoring)
+	}
+	var capacityBackoff bool
+	if err := catalog.QueryRow(ctx, `SELECT retry_at > clock_timestamp() + interval '30 seconds'
+		FROM native_postgres_backup_verifications WHERE database_id=$1 AND id=$2`,
+		database, requestID).Scan(&capacityBackoff); err != nil || !capacityBackoff {
+		t.Fatalf("temporary capacity loss did not back off: %v", err)
 	}
 	if !readStart().Equal(started) {
 		t.Fatal("capacity retry reset the execution window")
@@ -336,6 +349,9 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 	if restoring := advance(t, worker, requestID, "restoring"); restoring.ErrorCode != "" ||
 		verify.progress.ErrorCode != dbguest.ErrCodeArchiveUploadInterrupted {
 		t.Fatalf("interrupted upload lost its retry status: %+v %+v", restoring, verify.progress)
+	}
+	if objects.archiveReadBudget < pgarchive.UploadTimeout {
+		t.Fatalf("restore upload had only %s available", objects.archiveReadBudget)
 	}
 	advance(t, worker, requestID, "restoring") // pg_restore committed but acknowledgement was lost.
 	if verify.target == nil || verify.imports != 1 {
@@ -1021,6 +1037,10 @@ func (b *scheduledBackupObjects) OpenBackupObject(ctx context.Context, dest Back
 	if !ok {
 		return nil, objectstorage.ErrNotFound
 	}
+	if strings.HasSuffix(key, ".dump") {
+		deadline, _ := ctx.Deadline()
+		b.archiveReadBudget = time.Until(deadline)
+	}
 	if b.interruptRead == key {
 		b.interruptRead = ""
 		return io.NopCloser(iotest.ErrReader(io.ErrUnexpectedEOF)), nil
@@ -1155,5 +1175,11 @@ func TestBackupVerificationExpiresAfterExecutionStarts(t *testing.T) {
 	result := worker.advance(t.Context(), run)
 	if result.State != "cleaning_up" || result.ErrorCode != "verification_deadline_exceeded" {
 		t.Fatalf("expired execution remained active: %+v", result)
+	}
+
+	run.State, run.ErrorCode = "restoring", "target_capacity_unavailable"
+	result = worker.advance(t.Context(), run)
+	if result.State != "cleaning_up" || result.ErrorCode != run.ErrorCode {
+		t.Fatalf("expiration of a capacity-blocked run lost the reason: %+v", result)
 	}
 }

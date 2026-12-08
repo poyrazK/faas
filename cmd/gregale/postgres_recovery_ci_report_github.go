@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -74,7 +75,7 @@ func readRecoveryCIGitHubRun(ctx context.Context, repo, runID, attempt, workflow
 	}
 	raw, response, err := readRecoveryCIGitHubResponse(ctx, excludedEnv, 256<<10, endpoint)
 	if err != nil {
-		return run, recoveryCIGitHubReadProblem(response, raw, "recovery_ci_run_unavailable", "Could not read the selected GitHub run attempt.", "Authenticate gh for github.com and check the repository, run ID, and attempt.")
+		return run, recoveryCIGitHubReadProblem(response, raw, err, "recovery_ci_run_unavailable", "Could not read the selected GitHub run attempt.", "Authenticate gh for github.com and check the repository, run ID, and attempt.")
 	}
 	if json.Unmarshal(raw, &run) != nil {
 		return run, invalidRecoveryCIReport("GitHub returned invalid run metadata.")
@@ -88,7 +89,12 @@ func readRecoveryCIGitHubRun(ctx context.Context, repo, runID, attempt, workflow
 	return run, nil
 }
 
-func readRecoveryCIGitHubResponse(ctx context.Context, excludedEnv string, maxBodyBytes int64, endpoint string) ([]byte, *http.Response, error) {
+type recoveryCIGitHubResponse struct {
+	status int
+	header http.Header
+}
+
+func readRecoveryCIGitHubResponse(ctx context.Context, excludedEnv string, maxBodyBytes int64, endpoint string) ([]byte, recoveryCIGitHubResponse, error) {
 	// gh exits nonzero for HTTP errors. Keep its bounded response for
 	// retry classification, including the headers sent with rate limits.
 	const maxHeaderBytes = 64 << 10
@@ -96,31 +102,31 @@ func readRecoveryCIGitHubResponse(ctx context.Context, excludedEnv string, maxBo
 	_, cmdErr := copyPostgresRecoveryCIGitHub(ctx, excludedEnv, &raw, maxBodyBytes+maxHeaderBytes, "--include", endpoint)
 	response, err := http.ReadResponse(bufio.NewReader(&raw), &http.Request{Method: http.MethodGet})
 	if err != nil {
-		return nil, nil, err
+		return nil, recoveryCIGitHubResponse{}, errors.Join(err, cmdErr)
 	}
-	defer response.Body.Close()
+	metadata := recoveryCIGitHubResponse{status: response.StatusCode, header: response.Header}
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxBodyBytes+1))
+	_ = response.Body.Close()
 	if int64(len(body)) > maxBodyBytes {
-		return nil, response, errPostgresCIGitHubResponseTooLarge
+		return nil, metadata, errPostgresCIGitHubResponseTooLarge
 	}
 	if cmdErr != nil {
-		return body, response, cmdErr
+		return body, metadata, cmdErr
 	}
 	if response.StatusCode != http.StatusOK {
-		return body, response, fmt.Errorf("unexpected GitHub response status %d", response.StatusCode)
+		return body, metadata, fmt.Errorf("unexpected GitHub response status %d", response.StatusCode)
 	}
-	return body, response, err
+	return body, metadata, err
 }
 
-func recoveryCIGitHubReadProblem(response *http.Response, body []byte, code, detail, hint string) error {
-	var retryable bool
+func recoveryCIGitHubReadProblem(response recoveryCIGitHubResponse, body []byte, cause error, code, detail, hint string) error {
+	retryable := errors.Is(cause, errPostgresCIGitHubTransport)
 	var retryAfter *int64
-	if response != nil {
-		status := response.StatusCode
-		limited := status == http.StatusTooManyRequests || status == http.StatusForbidden && recoveryCIGitHubRateLimited(response.Header, body)
+	if status := response.status; status != 0 && status != http.StatusOK {
+		limited := status == http.StatusTooManyRequests || status == http.StatusForbidden && recoveryCIGitHubRateLimited(response.header, body)
 		retryable = limited || status == http.StatusNotFound || status >= http.StatusInternalServerError && status <= 599
 		if limited {
-			seconds := recoveryCIGitHubRetryAfter(response.Header, time.Now())
+			seconds := recoveryCIGitHubRetryAfter(response.header, time.Now())
 			retryAfter = &seconds
 			hint = "GitHub is rate limiting this request. Resume the same run attempt after the retry delay."
 		}
@@ -172,7 +178,7 @@ func downloadRecoveryCIReport(ctx context.Context, run postgresRecoveryCIGitHubR
 	path := repo + "runs/" + run.ID.String() + "/artifacts?" + query.Encode()
 	raw, response, err := readRecoveryCIGitHubResponse(ctx, excludedEnv, 128<<10, path)
 	if err != nil {
-		return nil, recoveryCIGitHubReadProblem(response, raw, "recovery_ci_artifact_list_failed", "Could not list artifacts for the GitHub run.", "Check gh read access to the repository's Actions artifacts.")
+		return nil, recoveryCIGitHubReadProblem(response, raw, err, "recovery_ci_artifact_list_failed", "Could not list artifacts for the GitHub run.", "Check gh read access to the repository's Actions artifacts.")
 	}
 	var list struct {
 		TotalCount int `json:"total_count"`
@@ -212,7 +218,7 @@ func downloadRecoveryCIReport(ctx context.Context, run postgresRecoveryCIGitHubR
 	}
 	zipped, response, err := readRecoveryCIGitHubResponse(ctx, excludedEnv, maxRecoveryCIArchive, repo+"artifacts/"+artifact.ID.String()+"/zip")
 	if err != nil {
-		return nil, recoveryCIGitHubReadProblem(response, zipped, "recovery_ci_artifact_download_failed", "Could not read the recovery report archive.", "Check the artifact's retention and GitHub Actions access.")
+		return nil, recoveryCIGitHubReadProblem(response, zipped, err, "recovery_ci_artifact_download_failed", "Could not read the recovery report archive.", "Check the artifact's retention and GitHub Actions access.")
 	}
 	if artifact.Digest != "" && !strings.EqualFold(artifact.Digest, fmt.Sprintf("sha256:%x", sha256.Sum256(zipped))) {
 		return nil, invalidRecoveryCIReport("The archive did not match its GitHub artifact digest.")
@@ -242,8 +248,8 @@ func readRecoveryCIArchive(zipped []byte) ([]byte, error) {
 	if err != nil {
 		return nil, invalidRecoveryCIReport("The recovery report file could not be opened.")
 	}
-	defer body.Close()
 	raw, err := io.ReadAll(io.LimitReader(body, maxRecoveryCIReport+1))
+	_ = body.Close()
 	if err != nil || len(raw) > maxRecoveryCIReport {
 		return nil, invalidRecoveryCIReport("The recovery report file could not be read within the size limit.")
 	}

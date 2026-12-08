@@ -22,7 +22,7 @@ func cmdPostgresBackupScheduleIssues(args []string) int {
 	}
 	if fs.NArg() != 0 || !api.ValidProjectSlug(*project) || *limit < 1 || *limit > api.ProjectBackupScheduleHistoryMaxLimit ||
 		flagWasSet(fs, "cursor") && *cursor == "" {
-		PrintUsage(os.Stderr, "usage: gregale postgres backup-schedule-issues --project PROJECT [--limit COUNT] [--cursor CURSOR] [--diagnose] [--json]", "postgres")
+		PrintUsage(os.Stderr, "usage: gregale postgres backup schedule issues --project PROJECT [--limit COUNT] [--cursor CURSOR] [--diagnose] [--json]", "postgres")
 		return 1
 	}
 	client, err := authedClient()

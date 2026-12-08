@@ -77,7 +77,7 @@ func (s postgresRecoveryCILiveSource) authenticate(record postgresRecoveryReleas
 func readPostgresRecoveryCICredentialFile(path, endpoint string, record postgresRecoveryReleaseRecord) (postgresRecoveryCILiveAuth, *api.APIError) {
 	var empty postgresRecoveryCILiveAuth
 	invalid := postgresRecoveryCICredentialProblem(http.StatusBadRequest, "invalid_recovery_ci_credential_file",
-		"Provide a recovery credential file created by gregale postgres recovery-ci issue-credential.")
+		"Provide a recovery credential file created by gregale postgres recovery ci create.")
 	file, err := openCustomerFile(path)
 	if err != nil {
 		return empty, invalid

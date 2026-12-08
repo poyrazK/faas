@@ -103,10 +103,9 @@ type ProjectPromotionPostgresSchemaRow struct {
 	Code       string `json:"code"`
 }
 
-// Matches verifies the shape of passing evidence. In particular, older
-// servers that ignored the requested manifest cannot pass a gated preview.
+// Matches verifies that the passing evidence covers the requested manifest.
 func (g *ProjectPromotionPostgresSchemaGate) Matches(m ProjectPromotionPostgresSchemaManifest) bool {
-	if g == nil || g.Status != "match" || len(g.Databases) != len(m.Databases) {
+	if g == nil || g.Status != "match" || len(g.Databases) != len(m.Databases) || g.ManifestSHA256 != m.Fingerprint() {
 		return false
 	}
 	expected := make(map[string]bool, len(m.Databases))

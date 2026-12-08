@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	UploadTimeout       = 30 * time.Minute
+	UploadTimeout       = time.Hour
 	UploadComplete byte = 1
 	Owner               = "gregale_schema_owner"
 )

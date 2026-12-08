@@ -215,7 +215,9 @@ func (q *Queries) ClaimNativePostgresBackupSchedule(ctx context.Context, db DBTX
 
 const claimNativePostgresBackupVerification = `-- name: ClaimNativePostgresBackupVerification :one
 UPDATE native_postgres_backup_verifications v SET
-    lease_token = $1, lease_until = clock_timestamp() + interval '33 minutes',
+    lease_token = $1,
+    lease_until = clock_timestamp() + CASE WHEN v.state IN ('queued', 'restoring')
+        THEN interval '65 minutes' ELSE interval '33 minutes' END,
     started_at = COALESCE(v.started_at, CASE
         WHEN v.state <> 'queued' OR v.lease_token IS NOT NULL THEN v.created_at
         ELSE clock_timestamp()

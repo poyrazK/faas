@@ -30,7 +30,7 @@ func cmdPostgresBackupScheduleRecovery(args []string) int {
 		(*checkPromotion || *wait) && !*status || *status && *yes || *yes && (!validPostgresRestoreDrillRunID(*operationID) || *digest == "") ||
 		*timeout <= 0 || flagWasSet(fs, "timeout") && !*wait ||
 		!*yes && (flagWasSet(fs, "operation-id") || flagWasSet(fs, "plan-digest") || flagWasSet(fs, "recovery-webhook")) {
-		PrintUsage(os.Stderr, "usage: gregale postgres backup-schedule-recovery <database> --project PROJECT --plan-id PLAN_ID [--status [--check-promotion] [--wait [--timeout DURATION]] | --yes --operation-id UUID --plan-digest DIGEST [--recovery-webhook APP/WEBHOOK_ID]] [--json]", "postgres")
+		PrintUsage(os.Stderr, "usage: gregale postgres backup schedule recover <database> --project PROJECT --plan-id PLAN_ID [--status [--check-promotion] [--wait [--timeout DURATION]] | --yes --operation-id UUID --plan-digest DIGEST [--recovery-webhook APP/WEBHOOK_ID]] [--json]", "postgres")
 		return 1
 	}
 	start := api.StartProjectBackupScheduleRecoveryRequest{

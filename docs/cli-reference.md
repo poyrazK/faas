@@ -5696,10 +5696,10 @@ Examples:
 
 ```sh
 gregale postgres incident get orders --app checkout --since 30m --json
-gregale postgres incident get orders --app checkout --scope production --promotion latest --json
-gregale postgres incident get orders --app checkout --scope production --live-pressure --json
-gregale postgres incident get orders --app checkout --scope production --lock-details --json
-gregale postgres incident get orders --app checkout --scope production --watch --interval 5s --timeout 2m --json
+gregale postgres incident get orders --app checkout --env production --promotion latest --json
+gregale postgres incident get orders --app checkout --env production --live-pressure --json
+gregale postgres incident get orders --app checkout --env production --lock-details --json
+gregale postgres incident get orders --app checkout --env production --follow --interval 5s --timeout 2m --json
 ```
 
 Combines scoped serving release metadata, provider health, recorded wakes, connection budget and app-wide retained PostgreSQL spans.
@@ -5732,10 +5732,10 @@ Examples:
 
 ```sh
 gregale postgres incident get orders --app checkout --since 30m --json
-gregale postgres incident get orders --app checkout --scope production --promotion latest --json
-gregale postgres incident get orders --app checkout --scope production --live-pressure --json
-gregale postgres incident get orders --app checkout --scope production --lock-details --json
-gregale postgres incident get orders --app checkout --scope production --watch --interval 5s --timeout 2m --json
+gregale postgres incident get orders --app checkout --env production --promotion latest --json
+gregale postgres incident get orders --app checkout --env production --live-pressure --json
+gregale postgres incident get orders --app checkout --env production --lock-details --json
+gregale postgres incident get orders --app checkout --env production --follow --interval 5s --timeout 2m --json
 ```
 
 Combines scoped serving release metadata, provider health, recorded wakes, connection budget and app-wide retained PostgreSQL spans.
@@ -6223,7 +6223,7 @@ Save the public schema of a bound PostgreSQL database
 Examples:
 
 ```sh
-gregale postgres schema capture orders --app checkout --scope production --out approved-schema.json
+gregale postgres schema capture orders --app checkout --env production --out approved-schema.json
 ```
 
 #### postgres schema generate
@@ -6257,7 +6257,7 @@ Compare the live public schema against a saved baseline
 Examples:
 
 ```sh
-gregale postgres schema check orders --app checkout --scope production --baseline approved-schema.json --json
+gregale postgres schema check orders --app checkout --env production --baseline approved-schema.json --json
 ```
 
 Exits 0 for match, 1 for drift, or 2 for unknown when the check cannot be verified.

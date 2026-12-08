@@ -365,7 +365,11 @@ temporary native PostgreSQL database. It restores the archive, runs `SELECT 1`
 in a read-only transaction, and confirms deletion of the temporary database
 before reporting `passed`. Temporary databases use standard provisioning
 capacity and usage. Verification reads the backup in the bucket and leaves the
-source database idle. The worker retries interrupted transfers. A
+source database idle. The worker retries interrupted transfers and allows up
+to 64 minutes for the integrity download and up to one hour for the import
+upload, subject to the remaining execution window. While other databases
+occupy the available slots, the run stays in `restoring` with
+`target_capacity_unavailable` and retries once per minute. A
 `target_too_small` result means the temporary volume cannot provide the free
 space required to restore the archive on the source backend.
 

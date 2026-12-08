@@ -12,7 +12,7 @@ import (
 )
 
 func cmdProjectsEnvironmentBackupPolicy(args []string) int {
-	const usage = "usage: gregale environment backup-policy <project> <environment> [--max-age DURATION|off] [--warn-before DURATION|off]"
+	const usage = "usage: gregale environment backup policy <project> <environment> [--max-age DURATION|off] [--warn-before DURATION|off]"
 	fs := newFlagSet("environment backup-policy", flag.ContinueOnError)
 	maxAge := fs.String("max-age", "", "maximum verified portable backup capture age, or off")
 	warnBefore := fs.String("warn-before", "", "email the current verified owner before backup evidence expires, or off")

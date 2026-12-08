@@ -14,7 +14,7 @@ import (
 
 func cmdPostgresPromotionCapture(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale postgres promotion-capture <set|status|check|preview|verify|timeline|disable> ...", "postgres")
+		PrintUsage(os.Stderr, "usage: gregale postgres promotion capture <set|status|check|plan|verify|timeline|disable> ...", "postgres")
 		return 1
 	}
 	action := args[0]

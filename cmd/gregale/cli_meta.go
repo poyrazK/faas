@@ -7539,7 +7539,7 @@ var cliCommands = []cliCommand{
 				{Name: "interval", Short: "watch poll interval from 1s to 1m (default 5s)", Value: "DURATION"},
 				{Name: "timeout", Short: "watch duration up to 30m (default 2m)", Value: "DURATION"},
 			}, Notes: []string{"Combines scoped serving release metadata, provider health, recorded wakes, connection budget and app-wide retained PostgreSQL spans.", "Live pressure and lock details require account-wide PostgreSQL read access.", "Reads evidence without waking the database. A successful read exits 0 and reports the assessment in status.", "Watch implies lock details and streams JSON Lines with --json. It stops when the database parks or the timeout elapses."},
-				Examples: []string{"gregale postgres incident get orders --app checkout --since 30m --json", "gregale postgres incident get orders --app checkout --scope production --promotion latest --json", "gregale postgres incident get orders --app checkout --scope production --live-pressure --json", "gregale postgres incident get orders --app checkout --scope production --lock-details --json", "gregale postgres incident get orders --app checkout --scope production --watch --interval 5s --timeout 2m --json"}},
+				Examples: []string{"gregale postgres incident get orders --app checkout --since 30m --json", "gregale postgres incident get orders --app checkout --env production --promotion latest --json", "gregale postgres incident get orders --app checkout --env production --live-pressure --json", "gregale postgres incident get orders --app checkout --env production --lock-details --json", "gregale postgres incident get orders --app checkout --env production --follow --interval 5s --timeout 2m --json"}},
 			{Name: "promotion-capture", Short: "Configure and inspect PostgreSQL promotion comparisons", Subcommands: []cliSub{
 				{Name: "set", Short: "Select a binding and optional regression webhook", Flags: []cliFlag{
 					{Name: "project", Short: "project slug", Value: "SLUG", Req: true},
@@ -7557,14 +7557,14 @@ var cliCommands = []cliCommand{
 				{Name: "check", Short: "Check binding, Query Insights, and regression webhook readiness", Flags: []cliFlag{
 					{Name: "project", Short: "project slug", Value: "SLUG", Req: true},
 					{Name: "scope", Short: "named destination environment", Value: "SCOPE", Req: true},
-				}, Examples: []string{"gregale postgres promotion-capture check --project shop --scope production --json"}},
+				}, Examples: []string{"gregale postgres promotion capture check --project shop --env production --json"}},
 				{Name: "preview", Short: "Evaluate proposed thresholds against saved promotion comparisons", Flags: []cliFlag{
 					{Name: "project", Short: "project slug", Value: "SLUG", Req: true},
 					{Name: "scope", Short: "named destination environment", Value: "SCOPE", Req: true},
 					{Name: "since", Short: "lookback duration up to 30 days (default 7d)", Value: "DURATION"},
 					{Name: "min-slowdown-percent", Short: "proposed minimum relative increase in mean query execution time", Value: "PERCENT"},
 					{Name: "min-added-ms-per-minute", Short: "proposed minimum additional execution milliseconds per minute", Value: "MS"},
-				}, Examples: []string{"gregale postgres promotion-capture preview --project shop --scope production --since 7d --min-slowdown-percent 40 --min-added-ms-per-minute 1500 --json"}},
+				}, Examples: []string{"gregale postgres promotion capture plan --project shop --env production --since 7d --min-slowdown-percent 40 --min-added-ms-per-minute 1500 --json"}},
 				{Name: "verify", Short: "Check the query performance budget of an exact promotion", Positionals: []string{"<promotion-id>"}, Flags: []cliFlag{
 					{Name: "project", Short: "project slug", Value: "SLUG", Req: true},
 					{Name: "scope", Short: "named destination environment", Value: "SCOPE", Req: true},
@@ -7579,7 +7579,7 @@ var cliCommands = []cliCommand{
 					{Name: "scope", Short: "named destination environment", Value: "SCOPE", Req: true},
 					{Name: "by-binding", Short: "group retained SQLSTATE counts by binding"},
 					{Name: "saved", Short: "read the timeline saved at capture time"},
-				}, Examples: []string{"gregale postgres promotion-capture timeline PROMOTION_ID --project shop --scope production --json"}},
+				}, Examples: []string{"gregale postgres promotion capture timeline PROMOTION_ID --project shop --env production --json"}},
 				{Name: "disable", Short: "Disable capture for future promotions", Flags: []cliFlag{
 					{Name: "project", Short: "project slug", Value: "SLUG", Req: true},
 					{Name: "scope", Short: "named destination environment", Value: "SCOPE", Req: true},
@@ -7599,16 +7599,16 @@ var cliCommands = []cliCommand{
 					{Name: "app", Short: "app slug (defaults to the linked app)", Value: "SLUG"},
 					{Name: "scope", Short: "exact binding scope (defaults to the linked environment or default)", Value: "SCOPE"},
 					{Name: "out", Short: "new file for the PostgreSQL schema baseline", Req: true, Value: "FILE"},
-				}, Examples: []string{"gregale postgres schema snapshot orders --app checkout --scope production --out approved-schema.json"}},
+				}, Examples: []string{"gregale postgres schema capture orders --app checkout --env production --out approved-schema.json"}},
 				{Name: "check", Short: "Compare the live public schema against a saved baseline", Positionals: []string{"<database>"}, Flags: []cliFlag{
 					{Name: "app", Short: "app slug (defaults to the linked app)", Value: "SLUG"},
 					{Name: "scope", Short: "exact binding scope (defaults to the linked environment or default)", Value: "SCOPE"},
 					{Name: "baseline", Short: "saved PostgreSQL schema baseline JSON", Req: true, Value: "FILE"},
 				}, Notes: []string{"Exits 0 for match, 1 for drift, or 2 for unknown when the check cannot be verified."},
-					Examples: []string{"gregale postgres schema check orders --app checkout --scope production --baseline approved-schema.json --json"}},
+					Examples: []string{"gregale postgres schema check orders --app checkout --env production --baseline approved-schema.json --json"}},
 				{Name: "manifest", Short: "Save reviewed PostgreSQL schema digests for promotion preflight", Positionals: []string{"<snapshot-file...>"}, Flags: []cliFlag{
 					{Name: "out", Short: "new file for the promotion schema manifest", Req: true, Value: "FILE"},
-				}, Examples: []string{"gregale postgres schema manifest approved-schema.json --out postgres-schema.json"}},
+				}, Examples: []string{"gregale postgres schema generate approved-schema.json --out postgres-schema.json"}},
 				{Name: "compare", Aliases: []string{"check-manifest"}, Short: "Compare manifest databases against their approved schema snapshots", Positionals: []string{"<snapshot-file...>"}, Flags: []cliFlag{
 					{Name: "manifest", Short: "reviewed destination PostgreSQL schema manifest", Req: true, Value: "FILE"},
 					{Name: "candidate-dir", Short: "new private directory for a review bundle when every database is verified and drift is found", Value: "DIR"},
@@ -7844,7 +7844,7 @@ var cliCommands = []cliCommand{
 				{Name: "off", Short: "disable future runs", Bool: true},
 			}, Examples: []string{
 				"gregale postgres backup-schedule orders --daily-at 03:00 --bucket-app archive --bucket database-backups --verify-after-delivery",
-				"gregale postgres backup-schedule orders --plan --daily-at 02:00 --project shop --environment production --json",
+				"gregale postgres backup-schedule orders --plan --daily-at 02:00 --project shop --env production --json",
 				"gregale postgres backup-schedule orders --plan --daily-at 02:00 --project shop --all-environments --json",
 				"gregale postgres backup-schedule orders --plan --project shop --all-environments --window 00:00-06:00 --min-headroom 30m --json",
 				"gregale postgres backup-schedule orders --plan --review --daily-at 02:00 --project shop --all-environments --json",
@@ -7865,12 +7865,12 @@ var cliCommands = []cliCommand{
 				{Name: "operation-id", Short: "operation UUID from the recovery preview", Value: "UUID"},
 				{Name: "plan-digest", Short: "digest from the recovery preview", Value: "DIGEST"},
 				{Name: "recovery-webhook", Short: "same-project webhook to notify after recovery finishes, requires --yes", Value: "APP/WEBHOOK_ID"},
-			}, Examples: []string{"gregale postgres backup-schedule-recovery orders --project shop --plan-id PLAN_ID --json", "gregale postgres backup-schedule-recovery orders --project shop --plan-id PLAN_ID --status --wait --timeout 15m --check-promotion --json"}},
+			}, Examples: []string{"gregale postgres backup schedule recover orders --project shop --plan-id PLAN_ID --json", "gregale postgres backup schedule recover orders --project shop --plan-id PLAN_ID --status --wait --timeout 15m --check-promotion --json"}},
 			{Name: "recovery-record", Short: "Build a CI release record for an admitted recovery and its original promotion", Flags: []cliFlag{
 				{Name: "promotion-file", Short: "saved MCP environment promotion plan JSON", Req: true, Value: "FILE"},
 				{Name: "recovery-file", Short: "admitted linked recovery status JSON", Req: true, Value: "FILE"},
 				{Name: "commit", Short: "full reviewed commit SHA", Req: true, Value: "SHA"},
-			}, Examples: []string{"gregale postgres recovery-record --promotion-file original-promotion.json --recovery-file linked-recovery.json --commit SHA --json"}},
+			}, Examples: []string{"gregale postgres recovery export --promotion-file original-promotion.json --recovery-file linked-recovery.json --commit SHA --json"}},
 			{Name: "recovery-ci", Short: "Check a linked recovery and manage GitHub Actions access", Subcommands: []cliSub{
 				{Name: "bind", Short: "Bind a saved release record to a reviewed GitHub workflow", Flags: []cliFlag{
 					{Name: "record", Short: "saved PostgreSQL recovery release record", Req: true, Value: "FILE"},
@@ -7885,29 +7885,29 @@ var cliCommands = []cliCommand{
 					{Name: "mcp-url", Short: "management MCP endpoint (defaults to GREG_MCP_URL or the active profile)", Value: "URL"},
 					{Name: "token-env", Short: "environment variable holding the original MCP OAuth access token (defaults to GREG_MCP_ACCESS_TOKEN)", Value: "ENV"},
 					{Name: "yes", Short: "authorize the exact record and workflow (required in scripts)", Bool: true},
-				}, Examples: []string{"gregale postgres recovery-ci bind --record release-record.json --project shop --repository example-org/shop --workflow release.yml --ref refs/heads/main --event workflow_dispatch --yes --json"}},
+				}, Examples: []string{"gregale postgres recovery ci bind --record release-record.json --project shop --repository example-org/shop --workflow release.yml --ref refs/heads/main --event workflow_dispatch --yes --json"}},
 				{Name: "issue-credential", Short: "Save a short-lived read-only credential for an exact recovery", Flags: []cliFlag{
 					{Name: "record", Short: "saved version 1 PostgreSQL recovery release record JSON", Req: true, Value: "FILE"},
 					{Name: "out", Short: "new owner-only recovery credential file", Req: true, Value: "FILE"},
 					{Name: "mcp-url", Short: "management MCP endpoint (defaults to GREG_MCP_URL or the active profile)", Value: "URL"},
 					{Name: "token-env", Short: "environment variable holding the original MCP OAuth access token", Value: "ENV"},
-				}, Examples: []string{"gregale postgres recovery-ci issue-credential --record release-record.json --out recovery-credential.json --json"}},
+				}, Examples: []string{"gregale postgres recovery ci create --record release-record.json --out recovery-credential.json --json"}},
 				{Name: "status", Short: "Show a recovery binding's workflow, state and next step", Positionals: []string{"<binding-id>"}, Flags: []cliFlag{
 					{Name: "mcp-url", Short: "management MCP endpoint (defaults to GREG_MCP_URL or the active profile)", Value: "URL"},
 					{Name: "token-env", Short: "environment variable holding the originating MCP OAuth access token", Value: "ENV"},
-				}, Examples: []string{"gregale postgres recovery-ci status BINDING_ID --json"}},
+				}, Examples: []string{"gregale postgres recovery ci status BINDING_ID --json"}},
 				{Name: "revoke", Short: "Withdraw a recovery binding and its issued credentials", Positionals: []string{"<binding-id>"}, Flags: []cliFlag{
 					{Name: "mcp-url", Short: "management MCP endpoint (defaults to GREG_MCP_URL or the active profile)", Value: "URL"},
 					{Name: "token-env", Short: "environment variable holding the originating MCP OAuth access token", Value: "ENV"},
 					{Name: "yes", Short: "confirm revocation of the exact binding (required in scripts)", Bool: true},
-				}, Examples: []string{"gregale postgres recovery-ci revoke BINDING_ID --yes --json"}},
+				}, Examples: []string{"gregale postgres recovery ci revoke BINDING_ID --yes --json"}},
 				{Name: "preflight", Short: "Check the binding and reviewed GitHub workflow before dispatch", Positionals: []string{"<binding-id>"}, Flags: []cliFlag{
 					{Name: "record", Short: "saved version 1 PostgreSQL recovery release record JSON", Req: true, Value: "FILE"},
 					{Name: "job", Short: "GitHub Actions job ID to inspect when the workflow has multiple recovery checks", Value: "ID"},
 					{Name: "dispatch-plan", Short: "verify the current branch and prepare workflow_dispatch inputs", Bool: true},
 					{Name: "mcp-url", Short: "management MCP endpoint (defaults to GREG_MCP_URL or the active profile)", Value: "URL"},
 					{Name: "token-env", Short: "environment variable holding the originating MCP OAuth access token", Value: "ENV"},
-				}, Examples: []string{"gregale postgres recovery-ci preflight BINDING_ID --record release-record.json --json", "gregale postgres recovery-ci preflight BINDING_ID --record release-record.json --dispatch-plan --json"}},
+				}, Examples: []string{"gregale postgres recovery ci plan BINDING_ID --record release-record.json --json", "gregale postgres recovery ci plan BINDING_ID --record release-record.json --dispatch-plan --json"}},
 				{Name: "dispatch", Short: "Dispatch the verified recovery workflow and return its exact GitHub run", Positionals: []string{"<binding-id>"}, Flags: []cliFlag{
 					{Name: "record", Short: "saved version 1 PostgreSQL recovery release record JSON", Req: true, Value: "FILE"},
 					{Name: "job", Short: "GitHub Actions job ID to inspect when the workflow has multiple recovery checks", Value: "ID"},
@@ -7916,7 +7916,7 @@ var cliCommands = []cliCommand{
 					{Name: "wait-for-run", Short: "wait for the submitted GitHub run and its verified report (default 0)", Value: "DURATION"},
 					{Name: "receipt-out", Short: "save the dispatch receipt to a new file before waiting", Value: "FILE"},
 					{Name: "yes", Short: "confirm dispatch of the verified GitHub workflow", Req: true, Bool: true},
-				}, Examples: []string{"gregale postgres recovery-ci dispatch BINDING_ID --record release-record.json --yes --json", "gregale postgres recovery-ci dispatch BINDING_ID --record release-record.json --yes --wait-for-run 5m --receipt-out recovery-run.json --json"}},
+				}, Examples: []string{"gregale postgres recovery ci run BINDING_ID --record release-record.json --yes --json", "gregale postgres recovery ci run BINDING_ID --record release-record.json --yes --wait-for-run 5m --receipt-out recovery-run.json --json"}},
 				{Name: "check", Short: "Read the live promotion decision for a saved recovery record", Flags: []cliFlag{
 					{Name: "record", Short: "saved version 1 PostgreSQL recovery release record JSON", Req: true, Value: "FILE"},
 					{Name: "project", Short: "project slug from the original promotion plan", Req: true, Value: "SLUG"},
@@ -7924,7 +7924,7 @@ var cliCommands = []cliCommand{
 					{Name: "token-env", Short: "environment variable holding the MCP access token (defaults to GREG_MCP_ACCESS_TOKEN)", Value: "ENV"},
 					{Name: "credential-file", Short: "read-only recovery credential file from issue-credential", Value: "FILE"},
 					{Name: "wait", Short: "maximum polling time including the first read (0 to 3m, default 0)", Value: "DURATION"},
-				}, Examples: []string{"gregale postgres recovery-ci check --record release-record.json --project shop --json", "gregale postgres recovery-ci check --record release-record.json --project shop --wait 90s --json"}},
+				}, Examples: []string{"gregale postgres recovery ci check --record release-record.json --project shop --json", "gregale postgres recovery ci check --record release-record.json --project shop --wait 90s --json"}},
 				{Name: "report", Short: "Read a verified recovery check report from a GitHub run attempt", Flags: []cliFlag{
 					{Name: "repo", Short: "GitHub repository (required with --run without a receipt)", Value: "OWNER/REPO"},
 					{Name: "run", Short: "GitHub workflow run ID (required with --repo without a receipt)", Value: "ID"},
@@ -7940,14 +7940,14 @@ var cliCommands = []cliCommand{
 					{Name: "credential-file", Short: "read-only recovery credential file for refresh", Value: "FILE"},
 					{Name: "wait-for-run", Short: "wait for the verified GitHub attempt and report artifact (default 0)", Value: "DURATION"},
 					{Name: "wait", Short: "maximum live polling time after GitHub verification (0 to 3m, requires --refresh)", Value: "DURATION"},
-				}, Examples: []string{"gregale postgres recovery-ci report --repo example-org/shop --run RUN_ID --record release-record.json --json", "gregale postgres recovery-ci report --receipt recovery-run.json --record release-record.json --wait-for-run 5m --json", "gregale postgres recovery-ci report --repo example-org/shop --run RUN_ID --record release-record.json --refresh --wait 90s --json"}},
+				}, Examples: []string{"gregale postgres recovery ci report --repo example-org/shop --run RUN_ID --record release-record.json --json", "gregale postgres recovery ci report --receipt recovery-run.json --record release-record.json --wait-for-run 5m --json", "gregale postgres recovery ci report --repo example-org/shop --run RUN_ID --record release-record.json --refresh --wait 90s --json"}},
 			}},
 			{Name: "backup-schedule-issues", Short: "List issues with the first backup for current reviewed project schedules", Flags: []cliFlag{
 				{Name: "project", Short: "project slug", Req: true, Value: "SLUG"},
 				{Name: "limit", Short: "maximum candidates per page (default 10, maximum 20)", Value: "COUNT"},
 				{Name: "cursor", Short: "next cursor from the previous page", Value: "CURSOR"},
 				{Name: "diagnose", Short: "include pending diagnostics and terminal follow-ups", Bool: true},
-			}, Examples: []string{"gregale postgres backup-schedule-issues --project shop --diagnose --json"}},
+			}, Examples: []string{"gregale postgres backup schedule issues --project shop --diagnose --json"}},
 			{Name: "export", Short: "Download a portable backup of a native PostgreSQL database", Positionals: []string{"<database>"}, Flags: []cliFlag{
 				{Name: "output", Short: "file to save the PostgreSQL dump", Req: true, Value: "FILE"},
 				{Name: "request-id", Short: "stable request UUID to resume an export", Value: "UUID"},
@@ -8072,9 +8072,9 @@ var cliCommands = []cliCommand{
 				{Name: "set", Short: "Enable or update the restore drill schedule", Positionals: []string{"<database>"}, Flags: []cliFlag{
 					{Name: "every", Short: "cadence from 1h to 30d, such as 24h or 7d", Req: true, Value: "DURATION"},
 					{Name: "expect-table", Short: "table each drill should check", Value: "SCHEMA.TABLE"},
-				}, Examples: []string{"gregale postgres restore-drill-schedule set orders --every 24h --expect-table public.orders"}},
+				}, Examples: []string{"gregale postgres drill schedule set orders --every 24h --expect-table public.orders"}},
 				{Name: "status", Short: "Read schedule, pending blockers and passing evidence", Positionals: []string{"<database>"},
-					Examples: []string{"gregale postgres restore-drill-schedule status orders --json"}},
+					Examples: []string{"gregale postgres drill schedule status orders --json"}},
 				{Name: "disable", Short: "Stop scheduling new restore drills", Positionals: []string{"<database>"}},
 			}},
 			{Name: "branch", Short: "Make, list and delete copy-on-write branches of a database", Notes: []string{

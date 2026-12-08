@@ -136,6 +136,11 @@ if test "$1" = --include; then endpoint="$2"; fi
 printf '%s\n' "$endpoint" >> "$RECOVERY_REPORT_FIXTURES/requests"
 send_response() {
   test "$include" = --include || exit 1
+  if test -n "$diagnostic" && ! test -f "$marker"; then
+    : > "$marker"
+    printf '%s\n' "$diagnostic" >&2
+    exit 1
+  fi
   if test -n "$status" && ! test -f "$marker"; then
     : > "$marker"
     printf 'HTTP/2.0 %s\r\n' "$status"
@@ -174,6 +179,7 @@ repos/example-org/shop/actions/runs/12345/attempts/2)
 repos/example-org/shop/actions/artifacts/333/zip)
   if test -n "${RECOVERY_REPORT_ARTIFACT_DELAY:-}"; then /bin/sleep "$RECOVERY_REPORT_ARTIFACT_DELAY"; fi
   status="${RECOVERY_REPORT_ARTIFACT_DOWNLOAD_HTTP_ERROR:-}"
+  diagnostic="${RECOVERY_REPORT_ARTIFACT_DOWNLOAD_DIAGNOSTIC:-}"
   marker="$RECOVERY_REPORT_FIXTURES/artifact-download-http-error"
   fixture="$RECOVERY_REPORT_FIXTURES/report.zip"
   send_response ;;

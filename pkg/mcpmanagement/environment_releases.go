@@ -60,7 +60,7 @@ type planEnvironmentPromotionArgs struct {
 	ToEnvironment           string                                      `json:"to_environment" jsonschema:"Registered target environment"`
 	Reason                  string                                      `json:"reason" jsonschema:"Reviewable release reason; at most 280 characters"`
 	BackupMaxAge            *string                                     `json:"backup_max_age,omitempty" jsonschema:"Maximum original capture age of the destination portable backup, for example 24h or 7d. Adds advisory evidence for consented bindings when available."`
-	PostgresSchemaBaselines *api.ProjectPromotionPostgresSchemaManifest `json:"postgres_schema_baselines,omitempty" jsonschema:"Reviewed version 1 destination schema manifest from gregale postgres schema manifest"`
+	PostgresSchemaBaselines *api.ProjectPromotionPostgresSchemaManifest `json:"postgres_schema_baselines,omitempty" jsonschema:"Reviewed version 1 destination schema manifest from gregale postgres schema generate"`
 	PostgresWriterEvidence  *api.ProjectPromotionPostgresWriterEvidence `json:"postgres_writer_evidence,omitempty" jsonschema:"Reviewed version 1 writer evidence manifest that enforces compatibility for the exact source head and destination base"`
 }
 
@@ -127,7 +127,7 @@ func (m *management) planEnvironmentPromotion(ctx context.Context, args planEnvi
 			return nil, err
 		}
 		if !manifest.Valid() {
-			return nil, invalid("invalid_argument", "provide a version 1 manifest from gregale postgres schema manifest")
+			return nil, invalid("invalid_argument", "provide a version 1 manifest from gregale postgres schema generate")
 		}
 		opts.PostgresSchemaBaselines = manifest
 	}

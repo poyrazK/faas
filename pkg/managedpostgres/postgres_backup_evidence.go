@@ -169,15 +169,18 @@ func assessRecoveryBackup(database string, evidence recordedRecoveryBackup) *api
 		VerificationPending: status.VerificationPending, VerificationBlocker: status.VerificationBlocker,
 	}
 	current := backupRunMatchesDelivery(latest, delivery, "")
+	failure := backupDeliveryFailure(latest, evidence.deliveryVerdict, delivery)
 	switch {
 	case latest.State == "cleaning_up":
 		out.State = "cleanup_pending"
 	case status.LastDeliveredAt == nil:
 		out.State = "no_delivery"
-	case current && latest.State == "failed":
-		out.State = "verification_failed"
 	case current && status.LatestRun != nil && !status.LatestRun.Done():
 		out.State = "verification_running"
+	case failure.ID.Valid:
+		out.State = "verification_failed"
+		receipt := BackupVerificationReceipt(failure)
+		out.LatestRun = &receipt
 	case status.VerifiedLatest:
 		out.State = "verified"
 	case !status.DeliveryVerifiable:

@@ -33,6 +33,8 @@ const (
 	backupVerificationWorkers          = 3
 	backupVerificationPollInterval     = 5 * time.Second
 	backupVerificationExecutionTimeout = 3 * time.Hour
+	backupVerificationCapacityCode     = "target_capacity_unavailable"
+	backupVerificationCapacityRetry    = 60
 )
 
 type BackupVerificationObjects interface {
@@ -292,9 +294,13 @@ func backupVerificationWorkDeadline(run sqlc.NativePostgresBackupVerification) t
 }
 
 func retryVerification(run sqlc.NativePostgresBackupVerification) sqlc.AdvanceNativePostgresBackupVerificationParams {
+	retrySeconds := float64(10)
+	if run.State == "restoring" && run.ErrorCode == backupVerificationCapacityCode {
+		retrySeconds = backupVerificationCapacityRetry
+	}
 	return sqlc.AdvanceNativePostgresBackupVerificationParams{
 		DatabaseID: run.DatabaseID, ID: run.ID, LeaseToken: run.LeaseToken,
-		State: run.State, ErrorCode: run.ErrorCode, CleanupCode: run.CleanupCode, RetrySeconds: 10,
+		State: run.State, ErrorCode: run.ErrorCode, CleanupCode: run.CleanupCode, RetrySeconds: retrySeconds,
 	}
 }
 
@@ -316,7 +322,9 @@ func (s *BackupVerifications) advance(ctx context.Context, run sqlc.NativePostgr
 		return change
 	}
 	if time.Since(run.StartedAt.Time) >= backupVerificationExecutionTimeout {
-		change.ErrorCode = "verification_deadline_exceeded"
+		if change.ErrorCode != backupVerificationCapacityCode {
+			change.ErrorCode = "verification_deadline_exceeded"
+		}
 		change.State = "cleaning_up"
 		return change
 	}
@@ -354,7 +362,12 @@ func (s *BackupVerifications) advance(ctx context.Context, run sqlc.NativePostgr
 		change.State, code = s.restore(ctx, dest, run, target)
 	}
 	switch code {
+	case "capacity_retry":
+		change.ErrorCode = backupVerificationCapacityCode
+		change.RetrySeconds = backupVerificationCapacityRetry
 	case "", "retry":
+		change.ErrorCode = ""
+		change.RetrySeconds = 10
 	default:
 		change.State, change.ErrorCode = "cleaning_up", code
 	}
@@ -424,10 +437,10 @@ func (s *BackupVerifications) restore(ctx context.Context, dest BackupDestinatio
 	ready, err := s.databases.EnsureBackupVerificationTarget(ctx, run.OwnerID, run.DatabaseID.String(), target, manifest)
 	switch {
 	case errors.Is(err, managedpostgres.ErrUsageLimitReached):
-		return restoring, "target_capacity_unavailable"
+		return restoring, backupVerificationCapacityCode
 	case errors.Is(err, managedpostgres.ErrQuotaExceeded), errors.Is(err, managedpostgres.ErrBranchLimit):
 		// Another verification may release its temporary database slot.
-		return restoring, "retry"
+		return restoring, "capacity_retry"
 	case errors.Is(err, managedpostgres.ErrBackupVerificationTargetTooSmall):
 		return restoring, dbguest.ErrCodeTargetTooSmall
 	case errors.Is(err, managedpostgres.ErrUnsupported), errors.Is(err, managedpostgres.ErrInvalid):

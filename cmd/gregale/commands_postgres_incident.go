@@ -31,7 +31,7 @@ func cmdPostgresIncident(args []string) int {
 	}
 	ref := strings.TrimSpace(fs.Arg(0))
 	if fs.NArg() != 1 || ref == "" {
-		PrintUsage(os.Stderr, "usage: gregale postgres incident get DATABASE [--app SLUG] [--scope SCOPE] [--since DURATION] [--promotion ID|latest] [--live-pressure] [--lock-details] [--watch [--interval DURATION] [--timeout DURATION]] [--json]", "postgres")
+		PrintUsage(os.Stderr, "usage: gregale postgres incident get DATABASE [--app SLUG] [--env SCOPE] [--since DURATION] [--promotion ID|latest] [--live-pressure] [--lock-details] [--follow [--interval DURATION] [--timeout DURATION]] [--json]", "postgres")
 		return 1
 	}
 	watchOptions := postgresIncidentWatchOptions{interval: *interval, timeout: *timeout}

@@ -168,6 +168,28 @@ func TestPostgresRecoveryReportOrganizationInventory(t *testing.T) {
 		t.Fatalf("older cleanup was hidden by a passing current delivery: %+v (%v)", backup, err)
 	}
 
+	if _, err := pool.Exec(ctx, `UPDATE native_postgres_backup_verifications
+		SET state='failed', cleanup_code='', finished_at=created_at
+		WHERE database_id=$1 AND id=$2`, passing.ID, cleanupRun); err != nil {
+		t.Fatal(err)
+	}
+	failedCurrentRun := uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO native_postgres_backup_verifications
+		(database_id,id,owner_id,org_id,policy_subject,bucket_account_id,bucket_app_id,bucket_id,
+		archive_key,manifest_sha256,delivered_at,created_at,state,error_code,finished_at)
+		VALUES ($1,$2,$3,$4,$4,$5,$6,$7,$8,$9,$10,$11,'failed','archive_integrity_failed',$11)`,
+		passing.ID, failedCurrentRun, account, org.ID, bucketAccount, bucketApp, bucket, newKey, sha, now, now.Add(3*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	insertBackupRun(uuid.NewString(), account, oldKey, oldDelivery, now.Add(4*time.Second))
+	brief, err = service.ReadRecoveryStatus(enhanced, account, passing.ID, 24*time.Hour)
+	backup = brief.Database.PortableBackup
+	if err != nil || backup == nil || backup.State != "verification_failed" || backup.VerifiedLatest ||
+		backup.LatestRun == nil || backup.LatestRun.RunID != failedCurrentRun ||
+		backup.ReadOnlyAction(passing.ID, org.Slug).RunID != failedCurrentRun {
+		t.Fatalf("a later unrelated pass hid the current delivery's failure: %+v (%v)", backup, err)
+	}
+
 	personalReport, err := service.ReadRecoveryReport(WithOwnership(ctx, personal.OrgID, account), account, 24*time.Hour)
 	if err != nil || len(personalReport.Items) != 1 || personalReport.Items[0].DatabaseID != personal.ID || personalReport.Items[0].Status != "missing" {
 		t.Fatalf("personal report included shared inventory: %+v %v", personalReport, err)
