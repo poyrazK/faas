@@ -2,10 +2,10 @@
 -- +goose Up
 SET LOCAL lock_timeout='5s';
 
-ALTER TABLE object_storage_multipart_uploads ADD COLUMN recovery_first_failed_at timestamptz;
+ALTER TABLE object_storage_multipart_uploads ADD COLUMN IF NOT EXISTS recovery_first_failed_at timestamptz;
 
 -- +goose StatementBegin
-CREATE FUNCTION track_object_multipart_recovery_failure() RETURNS trigger
+CREATE OR REPLACE FUNCTION track_object_multipart_recovery_failure() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
@@ -26,7 +26,7 @@ $$;
 -- +goose StatementEnd
 
 -- Run after the guards that compare the original upload journal columns.
-CREATE TRIGGER zz_object_multipart_recovery_failure
+CREATE OR REPLACE TRIGGER zz_object_multipart_recovery_failure
     BEFORE UPDATE OF state, last_error_code, retry_at ON object_storage_multipart_uploads
     FOR EACH ROW EXECUTE FUNCTION track_object_multipart_recovery_failure();
 

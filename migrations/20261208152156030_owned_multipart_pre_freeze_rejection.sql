@@ -5,17 +5,27 @@
 SET LOCAL lock_timeout='5s';
 
 ALTER TABLE object_storage_write_admissions
- ADD COLUMN multipart_hold_lease text DEFAULT '' NOT NULL,
- ADD COLUMN multipart_hold_bytes bigint DEFAULT 0 NOT NULL,
- ADD COLUMN multipart_hold_keys bigint DEFAULT 0 NOT NULL,
- ADD CONSTRAINT object_write_multipart_hold_check CHECK (
-  multipart_hold_bytes>=0 AND multipart_hold_keys IN (0,1) AND
-  ((multipart_hold_lease='' AND multipart_hold_bytes=0 AND multipart_hold_keys=0)
-   OR (length(multipart_hold_lease) BETWEEN 1 AND 128 AND kind='multipart' AND state='pending'))
- ) NOT VALID;
+ ADD COLUMN IF NOT EXISTS multipart_hold_lease text DEFAULT '' NOT NULL,
+ ADD COLUMN IF NOT EXISTS multipart_hold_bytes bigint DEFAULT 0 NOT NULL,
+ ADD COLUMN IF NOT EXISTS multipart_hold_keys bigint DEFAULT 0 NOT NULL;
 
 -- +goose StatementBegin
-CREATE FUNCTION object_multipart_can_release_completion(upload_id uuid, token text) RETURNS boolean
+DO $$
+BEGIN
+ IF NOT EXISTS (
+  SELECT 1 FROM pg_constraint
+  WHERE conrelid='object_storage_write_admissions'::regclass AND conname='object_write_multipart_hold_check'
+ ) THEN
+  ALTER TABLE object_storage_write_admissions
+   ADD CONSTRAINT object_write_multipart_hold_check CHECK (
+    multipart_hold_bytes>=0 AND multipart_hold_keys IN (0,1) AND
+    ((multipart_hold_lease='' AND multipart_hold_bytes=0 AND multipart_hold_keys=0)
+     OR (length(multipart_hold_lease) BETWEEN 1 AND 128 AND kind='multipart' AND state='pending'))
+   ) NOT VALID;
+ END IF;
+END $$;
+
+CREATE OR REPLACE FUNCTION object_multipart_can_release_completion(upload_id uuid, token text) RETURNS boolean
     LANGUAGE sql STABLE
     AS $$
  SELECT EXISTS (
@@ -29,7 +39,7 @@ CREATE FUNCTION object_multipart_can_release_completion(upload_id uuid, token te
  );
 $$;
 
-CREATE FUNCTION object_multipart_materializing_grant(bucket uuid, hash text, write_id uuid, size_bytes bigint) RETURNS boolean
+CREATE OR REPLACE FUNCTION object_multipart_materializing_grant(bucket uuid, hash text, write_id uuid, size_bytes bigint) RETURNS boolean
     LANGUAGE sql STABLE
     AS $$
  SELECT EXISTS (

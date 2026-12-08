@@ -2,7 +2,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-ALTER TABLE object_storage_s3_credentials ADD COLUMN url_download_claim_until timestamptz;
+ALTER TABLE object_storage_s3_credentials ADD COLUMN IF NOT EXISTS url_download_claim_until timestamptz;
 
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION valid_object_conditional_url_request(r jsonb) RETURNS boolean LANGUAGE plpgsql IMMUTABLE STRICT AS $$

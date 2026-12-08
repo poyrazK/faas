@@ -4,7 +4,7 @@
 SET LOCAL lock_timeout='5s';
 
 -- +goose StatementBegin
-CREATE FUNCTION guard_object_multipart_part_writer_source_authority() RETURNS trigger
+CREATE OR REPLACE FUNCTION guard_object_multipart_part_writer_source_authority() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE g object_storage_multipart_part_grants%ROWTYPE; a uuid;
 BEGIN
@@ -30,7 +30,7 @@ END $$;
 
 -- The placement/transfer guard takes the account, bucket and upload locks
 -- first. PostgreSQL orders triggers for the same event by name.
-CREATE TRIGGER object_multipart_part_writer_source_authority
+CREATE OR REPLACE TRIGGER object_multipart_part_writer_source_authority
  BEFORE UPDATE OF dispatched ON object_multipart_part_writers
  FOR EACH ROW EXECUTE FUNCTION guard_object_multipart_part_writer_source_authority();
 

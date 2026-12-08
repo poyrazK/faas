@@ -5,8 +5,8 @@
 -- +goose Up
 SET LOCAL lock_timeout='5s';
 
-ALTER TABLE app_binding_release_policies ADD COLUMN environment_object_storage_probes jsonb DEFAULT '{}'::jsonb NOT NULL;
-ALTER TABLE environment_qualification_object_storage_receipts ADD COLUMN restored_object_requirement text DEFAULT ''::text NOT NULL;
+ALTER TABLE app_binding_release_policies ADD COLUMN IF NOT EXISTS environment_object_storage_probes jsonb DEFAULT '{}'::jsonb NOT NULL;
+ALTER TABLE environment_qualification_object_storage_receipts ADD COLUMN IF NOT EXISTS restored_object_requirement text DEFAULT ''::text NOT NULL;
 
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION environment_restored_object_deadline(requirement text) RETURNS timestamp with time zone

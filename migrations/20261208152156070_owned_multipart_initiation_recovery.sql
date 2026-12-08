@@ -5,7 +5,7 @@ SET LOCAL lock_timeout='5s';
 -- Record the recovery lease separately from the original provider dispatch.
 -- The store validates the signed proof scope and deterministic native ID
 -- before this trigger checks the journal authority and commits the observation.
-ALTER TABLE object_multipart_initiation_dispatches ADD COLUMN recovery_token text NOT NULL DEFAULT '';
+ALTER TABLE object_multipart_initiation_dispatches ADD COLUMN IF NOT EXISTS recovery_token text NOT NULL DEFAULT '';
 
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION guard_object_multipart_initiation_dispatch() RETURNS trigger
