@@ -2916,4 +2916,6 @@ func ResolveSourceDockerfileBuildOptions(sourcePath string, app state.App) (stri
 
 // SetAnalyticsArchiveForTest points the analytics cold tier at objects
 // (ADR 20261208165344).
-func (s *server) SetAnalyticsArchiveForTest(objects analyticsarchive.Objects) { s.analyticsArchive = objects }
+func (s *server) SetAnalyticsArchiveForTest(objects analyticsarchive.Objects) {
+	s.analyticsArchive = objects
+}
