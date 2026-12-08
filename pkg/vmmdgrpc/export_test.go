@@ -76,3 +76,7 @@ func (s *Server) WithSandboxReattachGrace(d time.Duration) *Server {
 	s.sandboxReattachGrace = d
 	return s
 }
+
+// ActionOutput is a session action's output with its standard error as the
+// failure text, for its test.
+var ActionOutput = actionOutput
