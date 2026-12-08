@@ -2,7 +2,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE project_environment_promotion_backup_receipts (
+CREATE TABLE IF NOT EXISTS project_environment_promotion_backup_receipts (
     promotion_id uuid PRIMARY KEY REFERENCES project_environment_promotions(id) ON DELETE CASCADE,
     receipt jsonb NOT NULL CHECK (jsonb_typeof(receipt) = 'object')
 );

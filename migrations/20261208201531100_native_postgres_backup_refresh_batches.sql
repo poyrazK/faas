@@ -2,7 +2,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE native_postgres_backup_refresh_batches (
+CREATE TABLE IF NOT EXISTS native_postgres_backup_refresh_batches (
     id uuid PRIMARY KEY,
     environment_id uuid NOT NULL REFERENCES project_environments(id) ON DELETE CASCADE,
     owner_id text NOT NULL,
@@ -15,12 +15,12 @@ CREATE TABLE native_postgres_backup_refresh_batches (
     error_code text NOT NULL DEFAULT ''
 );
 
-CREATE INDEX native_postgres_backup_refresh_batches_environment_idx
+CREATE INDEX IF NOT EXISTS native_postgres_backup_refresh_batches_environment_idx
     ON native_postgres_backup_refresh_batches (environment_id, created_at);
 
 ALTER TABLE native_postgres_backup_refreshes
-    ADD COLUMN batch_id uuid REFERENCES native_postgres_backup_refresh_batches(id) ON DELETE SET NULL;
-CREATE INDEX native_postgres_backup_refresh_batch_idx
+    ADD COLUMN IF NOT EXISTS batch_id uuid REFERENCES native_postgres_backup_refresh_batches(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS native_postgres_backup_refresh_batch_idx
     ON native_postgres_backup_refreshes (batch_id) WHERE batch_id IS NOT NULL;
 
 -- +goose Down

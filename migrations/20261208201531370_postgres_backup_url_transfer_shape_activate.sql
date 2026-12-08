@@ -2,7 +2,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-ALTER TABLE object_storage_s3_credentials DROP CONSTRAINT object_url_credential_shape;
+ALTER TABLE object_storage_s3_credentials DROP CONSTRAINT IF EXISTS object_url_credential_shape;
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';

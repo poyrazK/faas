@@ -2,7 +2,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-ALTER TABLE object_upload_completions DROP CONSTRAINT object_upload_recovery_lease;
+ALTER TABLE object_upload_completions DROP CONSTRAINT IF EXISTS object_upload_recovery_lease;
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';

@@ -2,7 +2,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE project_postgres_promotion_capture_decisions (
+CREATE TABLE IF NOT EXISTS project_postgres_promotion_capture_decisions (
     promotion_id uuid PRIMARY KEY REFERENCES project_environment_promotions(id) ON DELETE CASCADE,
     environment_id uuid NOT NULL REFERENCES project_environments(id) ON DELETE CASCADE,
     org_id uuid NOT NULL,
@@ -16,7 +16,7 @@ CREATE TABLE project_postgres_promotion_capture_decisions (
     CHECK ((code = 'capture_scheduled') = (capture_expires_at IS NOT NULL))
 );
 
-CREATE INDEX project_postgres_promotion_capture_decisions_environment_idx
+CREATE INDEX IF NOT EXISTS project_postgres_promotion_capture_decisions_environment_idx
     ON project_postgres_promotion_capture_decisions (environment_id);
 
 -- +goose StatementBegin

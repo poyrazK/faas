@@ -2,7 +2,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE native_postgres_reviewed_backup_overdue_webhooks (
+CREATE TABLE IF NOT EXISTS native_postgres_reviewed_backup_overdue_webhooks (
     plan_id uuid PRIMARY KEY REFERENCES native_postgres_reviewed_backup_first_runs(plan_id) ON DELETE CASCADE,
     app_id uuid NOT NULL,
     webhook_id uuid NOT NULL,
@@ -13,7 +13,7 @@ CREATE TABLE native_postgres_reviewed_backup_overdue_webhooks (
     CHECK (NOT skipped OR delivery_id IS NULL)
 );
 
-CREATE INDEX native_postgres_reviewed_backup_overdue_webhooks_due_idx
+CREATE INDEX IF NOT EXISTS native_postgres_reviewed_backup_overdue_webhooks_due_idx
     ON native_postgres_reviewed_backup_overdue_webhooks (available_at, plan_id)
     WHERE delivery_id IS NULL AND NOT skipped;
 

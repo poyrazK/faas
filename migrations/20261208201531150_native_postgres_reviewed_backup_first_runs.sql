@@ -2,7 +2,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE native_postgres_reviewed_backup_first_runs (
+CREATE TABLE IF NOT EXISTS native_postgres_reviewed_backup_first_runs (
     plan_id uuid PRIMARY KEY REFERENCES native_postgres_backup_schedule_changes(id) ON DELETE CASCADE,
     database_id uuid NOT NULL,
     configuration_id uuid NOT NULL,
@@ -21,8 +21,14 @@ CREATE TABLE native_postgres_reviewed_backup_first_runs (
 );
 
 -- +goose StatementBegin
-CREATE FUNCTION record_reviewed_backup_schedule_progress() RETURNS trigger
-LANGUAGE plpgsql AS $$
+DO $install$
+BEGIN
+    IF to_regprocedure('record_reviewed_backup_schedule_progress()') IS NOT NULL THEN
+        RETURN;
+    END IF;
+
+    CREATE FUNCTION record_reviewed_backup_schedule_progress() RETURNS trigger
+    LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_OP = 'DELETE' THEN
         UPDATE native_postgres_reviewed_backup_first_runs
@@ -94,9 +100,17 @@ BEGIN
     RETURN NEW;
 END;
 $$;
+END;
+$install$;
 
-CREATE FUNCTION record_reviewed_backup_verification_progress() RETURNS trigger
-LANGUAGE plpgsql AS $$
+DO $install$
+BEGIN
+    IF to_regprocedure('record_reviewed_backup_verification_progress()') IS NOT NULL THEN
+        RETURN;
+    END IF;
+
+    CREATE FUNCTION record_reviewed_backup_verification_progress() RETURNS trigger
+    LANGUAGE plpgsql AS $$
 BEGIN
     IF NEW.schedule_configuration_id IS NULL OR NEW.scheduled_at IS NULL THEN
         RETURN NEW;
@@ -113,16 +127,40 @@ BEGIN
     RETURN NEW;
 END;
 $$;
+END;
+$install$;
 -- +goose StatementEnd
 
-CREATE TRIGGER native_postgres_reviewed_backup_schedule_progress
-AFTER UPDATE OF configuration_id, next_run_at, run_id, last_archive_key, verification_policy_subject
-    OR DELETE ON native_postgres_backup_schedules
-FOR EACH ROW EXECUTE FUNCTION record_reviewed_backup_schedule_progress();
+-- +goose StatementBegin
+DO $install$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_trigger
+        WHERE tgrelid = 'native_postgres_backup_schedules'::regclass AND tgname = 'native_postgres_reviewed_backup_schedule_progress'
+    ) THEN
+        CREATE TRIGGER native_postgres_reviewed_backup_schedule_progress
+        AFTER UPDATE OF configuration_id, next_run_at, run_id, last_archive_key, verification_policy_subject
+            OR DELETE ON native_postgres_backup_schedules
+        FOR EACH ROW EXECUTE FUNCTION record_reviewed_backup_schedule_progress();
+    END IF;
+END;
+$install$;
+-- +goose StatementEnd
 
-CREATE TRIGGER native_postgres_reviewed_backup_verification_progress
-AFTER INSERT OR UPDATE OF state ON native_postgres_backup_verifications
-FOR EACH ROW EXECUTE FUNCTION record_reviewed_backup_verification_progress();
+-- +goose StatementBegin
+DO $install$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_trigger
+        WHERE tgrelid = 'native_postgres_backup_verifications'::regclass AND tgname = 'native_postgres_reviewed_backup_verification_progress'
+    ) THEN
+        CREATE TRIGGER native_postgres_reviewed_backup_verification_progress
+        AFTER INSERT OR UPDATE OF state ON native_postgres_backup_verifications
+        FOR EACH ROW EXECUTE FUNCTION record_reviewed_backup_verification_progress();
+    END IF;
+END;
+$install$;
+-- +goose StatementEnd
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';

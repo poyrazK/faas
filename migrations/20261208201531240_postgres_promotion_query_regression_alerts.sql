@@ -2,7 +2,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE project_postgres_promotion_alert_policies (
+CREATE TABLE IF NOT EXISTS project_postgres_promotion_alert_policies (
     environment_id uuid PRIMARY KEY REFERENCES project_postgres_capture_policies(environment_id) ON DELETE CASCADE,
     binding_id uuid NOT NULL,
     revision uuid NOT NULL DEFAULT gen_random_uuid(),
@@ -14,7 +14,7 @@ CREATE TABLE project_postgres_promotion_alert_policies (
     enabled_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 
-CREATE TABLE project_postgres_promotion_alerts (
+CREATE TABLE IF NOT EXISTS project_postgres_promotion_alerts (
     promotion_id uuid PRIMARY KEY REFERENCES project_postgres_promotion_captures(promotion_id) ON DELETE CASCADE,
     policy_revision uuid NOT NULL,
     status text NOT NULL CHECK (status IN ('pending', 'not_triggered', 'skipped', 'queued')),
@@ -24,7 +24,7 @@ CREATE TABLE project_postgres_promotion_alerts (
     CHECK ((status = 'queued') = (delivery_id IS NOT NULL))
 );
 
-CREATE INDEX project_postgres_promotion_alerts_due_idx
+CREATE INDEX IF NOT EXISTS project_postgres_promotion_alerts_due_idx
     ON project_postgres_promotion_alerts (available_at, promotion_id) WHERE status = 'pending';
 
 -- +goose Down

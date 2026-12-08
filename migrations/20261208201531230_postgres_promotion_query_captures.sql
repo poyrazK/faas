@@ -2,7 +2,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE project_postgres_promotion_captures (
+CREATE TABLE IF NOT EXISTS project_postgres_promotion_captures (
     promotion_id uuid PRIMARY KEY REFERENCES project_environment_promotions(id) ON DELETE CASCADE,
     environment_id uuid NOT NULL REFERENCES project_environments(id) ON DELETE CASCADE,
     binding_id uuid NOT NULL,
@@ -25,18 +25,24 @@ CREATE TABLE project_postgres_promotion_captures (
     )
 );
 
-CREATE INDEX project_postgres_promotion_captures_due_idx
+CREATE INDEX IF NOT EXISTS project_postgres_promotion_captures_due_idx
     ON project_postgres_promotion_captures (next_attempt_at, promotion_id) WHERE captured_at IS NULL;
-CREATE INDEX project_postgres_promotion_captures_expiry_idx
+CREATE INDEX IF NOT EXISTS project_postgres_promotion_captures_expiry_idx
     ON project_postgres_promotion_captures (expires_at);
-CREATE INDEX project_postgres_promotion_captures_database_idx
+CREATE INDEX IF NOT EXISTS project_postgres_promotion_captures_database_idx
     ON project_postgres_promotion_captures (database_id);
-CREATE INDEX project_postgres_promotion_captures_environment_idx
+CREATE INDEX IF NOT EXISTS project_postgres_promotion_captures_environment_idx
     ON project_postgres_promotion_captures (environment_id);
 
 -- +goose StatementBegin
-CREATE FUNCTION enqueue_project_postgres_promotion_capture() RETURNS trigger
-LANGUAGE plpgsql AS $$
+DO $install$
+BEGIN
+    IF to_regprocedure('enqueue_project_postgres_promotion_capture()') IS NOT NULL THEN
+        RETURN;
+    END IF;
+
+    CREATE FUNCTION enqueue_project_postgres_promotion_capture() RETURNS trigger
+    LANGUAGE plpgsql AS $$
 BEGIN
     INSERT INTO project_postgres_promotion_captures (
         promotion_id, environment_id, binding_id, app_id, database_id, org_id,
@@ -59,16 +65,29 @@ BEGIN
     RETURN NEW;
 END;
 $$;
+END;
+$install$;
 -- +goose StatementEnd
 
-CREATE TRIGGER project_postgres_promotion_capture_verified
-    AFTER UPDATE OF status, verification_status ON project_environment_promotions
-    FOR EACH ROW WHEN (
-        NEW.status = 'succeeded' AND NEW.verification_status = 'verified'
-        AND (OLD.status IS DISTINCT FROM NEW.status OR OLD.verification_status IS DISTINCT FROM NEW.verification_status)
-        AND NEW.completed_at IS NOT NULL AND NEW.previous_target_release_set_id IS NOT NULL
-        AND NEW.target_release_set_id IS NOT NULL AND NEW.previous_target_release_set_id <> NEW.target_release_set_id
-    ) EXECUTE FUNCTION enqueue_project_postgres_promotion_capture();
+-- +goose StatementBegin
+DO $install$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_trigger
+        WHERE tgrelid = 'project_environment_promotions'::regclass AND tgname = 'project_postgres_promotion_capture_verified'
+    ) THEN
+        CREATE TRIGGER project_postgres_promotion_capture_verified
+            AFTER UPDATE OF status, verification_status ON project_environment_promotions
+            FOR EACH ROW WHEN (
+                NEW.status = 'succeeded' AND NEW.verification_status = 'verified'
+                AND (OLD.status IS DISTINCT FROM NEW.status OR OLD.verification_status IS DISTINCT FROM NEW.verification_status)
+                AND NEW.completed_at IS NOT NULL AND NEW.previous_target_release_set_id IS NOT NULL
+                AND NEW.target_release_set_id IS NOT NULL AND NEW.previous_target_release_set_id <> NEW.target_release_set_id
+            ) EXECUTE FUNCTION enqueue_project_postgres_promotion_capture();
+    END IF;
+END;
+$install$;
+-- +goose StatementEnd
 
 -- +goose Down
 DROP TRIGGER project_postgres_promotion_capture_verified ON project_environment_promotions;

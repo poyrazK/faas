@@ -2,9 +2,9 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-ALTER TABLE native_postgres_backup_schedules ADD COLUMN last_manifest_sha256 text, ADD COLUMN last_manifest_archive_key text;
+ALTER TABLE native_postgres_backup_schedules ADD COLUMN IF NOT EXISTS last_manifest_sha256 text, ADD COLUMN IF NOT EXISTS last_manifest_archive_key text;
 
-CREATE TABLE native_postgres_backup_verifications (
+CREATE TABLE IF NOT EXISTS native_postgres_backup_verifications (
     database_id uuid NOT NULL,
     id uuid NOT NULL,
     owner_id text NOT NULL,
@@ -34,14 +34,14 @@ CREATE TABLE native_postgres_backup_verifications (
     CHECK (manifest_sha256 ~ '^[0-9a-f]{64}$')
 );
 
-CREATE UNIQUE INDEX native_postgres_backup_verifications_active_idx
+CREATE UNIQUE INDEX IF NOT EXISTS native_postgres_backup_verifications_active_idx
     ON native_postgres_backup_verifications (database_id) WHERE finished_at IS NULL;
-CREATE INDEX native_postgres_backup_verifications_due_idx
+CREATE INDEX IF NOT EXISTS native_postgres_backup_verifications_due_idx
     ON native_postgres_backup_verifications (retry_at, database_id) WHERE finished_at IS NULL;
-CREATE INDEX native_postgres_backup_verifications_latest_idx
+CREATE INDEX IF NOT EXISTS native_postgres_backup_verifications_latest_idx
     ON native_postgres_backup_verifications (database_id, created_at DESC, id DESC);
 
-CREATE INDEX native_postgres_backup_verifications_expiry_idx
+CREATE INDEX IF NOT EXISTS native_postgres_backup_verifications_expiry_idx
     ON native_postgres_backup_verifications (finished_at) WHERE finished_at IS NOT NULL;
 
 -- +goose Down

@@ -2,13 +2,19 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE project_environment_promotion_writer_evidence (
+CREATE TABLE IF NOT EXISTS project_environment_promotion_writer_evidence (
     promotion_id uuid PRIMARY KEY REFERENCES project_environment_promotions(id) ON DELETE CASCADE,
     payload jsonb NOT NULL CHECK (jsonb_typeof(payload) = 'object')
 );
 
 -- +goose StatementBegin
-CREATE FUNCTION protect_promotion_writer_dispatch() RETURNS trigger LANGUAGE plpgsql AS $$
+DO $install$
+BEGIN
+    IF to_regprocedure('protect_promotion_writer_dispatch()') IS NOT NULL THEN
+        RETURN;
+    END IF;
+
+    CREATE FUNCTION protect_promotion_writer_dispatch() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF EXISTS (
         SELECT 1 FROM project_environment_promotion_writer_evidence
@@ -23,12 +29,25 @@ BEGIN
     RETURN NEW;
 END
 $$;
+END;
+$install$;
 -- +goose StatementEnd
 
-CREATE TRIGGER promotion_writer_dispatch_gate
-    BEFORE UPDATE OF phase ON project_environment_promotion_health
-    FOR EACH ROW WHEN (OLD.phase = 'queued' AND NEW.phase IN ('preflight', 'migrating'))
-    EXECUTE FUNCTION protect_promotion_writer_dispatch();
+-- +goose StatementBegin
+DO $install$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_trigger
+        WHERE tgrelid = 'project_environment_promotion_health'::regclass AND tgname = 'promotion_writer_dispatch_gate'
+    ) THEN
+        CREATE TRIGGER promotion_writer_dispatch_gate
+            BEFORE UPDATE OF phase ON project_environment_promotion_health
+            FOR EACH ROW WHEN (OLD.phase = 'queued' AND NEW.phase IN ('preflight', 'migrating'))
+            EXECUTE FUNCTION protect_promotion_writer_dispatch();
+    END IF;
+END;
+$install$;
+-- +goose StatementEnd
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';

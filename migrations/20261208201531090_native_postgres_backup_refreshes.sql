@@ -4,12 +4,12 @@ SET LOCAL lock_timeout = '5s';
 
 -- Evaluate the default once for existing rows so adding the column is cheap.
 ALTER TABLE native_postgres_backup_schedules
-    ADD COLUMN configuration_id uuid NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000';
+    ADD COLUMN IF NOT EXISTS configuration_id uuid NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000';
 ALTER TABLE native_postgres_backup_schedules
     ALTER COLUMN configuration_id SET DEFAULT gen_random_uuid(),
-    ADD COLUMN refresh_run boolean NOT NULL DEFAULT false;
+    ADD COLUMN IF NOT EXISTS refresh_run boolean NOT NULL DEFAULT false;
 
-CREATE TABLE native_postgres_backup_refreshes (
+CREATE TABLE IF NOT EXISTS native_postgres_backup_refreshes (
     database_id uuid NOT NULL REFERENCES managed_postgres_databases(id) ON DELETE CASCADE,
     id uuid NOT NULL,
     owner_id text NOT NULL,
@@ -34,13 +34,13 @@ CREATE TABLE native_postgres_backup_refreshes (
     CHECK ((finished_at IS NOT NULL) = (state IN ('passed','failed')))
 );
 
-CREATE UNIQUE INDEX native_postgres_backup_refresh_archive_idx
+CREATE UNIQUE INDEX IF NOT EXISTS native_postgres_backup_refresh_archive_idx
     ON native_postgres_backup_refreshes (database_id, archive_id);
-CREATE UNIQUE INDEX native_postgres_backup_refresh_verifier_idx
+CREATE UNIQUE INDEX IF NOT EXISTS native_postgres_backup_refresh_verifier_idx
     ON native_postgres_backup_refreshes (database_id, verification_id);
-CREATE UNIQUE INDEX native_postgres_backup_refresh_active_idx
+CREATE UNIQUE INDEX IF NOT EXISTS native_postgres_backup_refresh_active_idx
     ON native_postgres_backup_refreshes (database_id) WHERE finished_at IS NULL;
-CREATE INDEX native_postgres_backup_refresh_prune_idx
+CREATE INDEX IF NOT EXISTS native_postgres_backup_refresh_prune_idx
     ON native_postgres_backup_refreshes (finished_at) WHERE finished_at IS NOT NULL;
 
 -- +goose Down
