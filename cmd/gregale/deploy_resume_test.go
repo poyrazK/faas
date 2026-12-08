@@ -130,7 +130,7 @@ func (f *deployResumeFixture) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		encode(f.dep)
-	case r.URL.Path == "/v1/deployments/dep-1" && r.Method == http.MethodGet:
+	case r.URL.Path == "/v1/deployments/"+f.dep.ID && r.Method == http.MethodGet:
 		encode(f.dep)
 	default:
 		http.NotFound(w, r)
