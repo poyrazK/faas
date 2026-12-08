@@ -27,6 +27,7 @@ type createBody struct {
 	// desktop marks a create that named preset desktop: a preset session on
 	// the shared desktop base (ADR-20261124075005 amendment 2).
 	desktop bool
+	// Only job admission pins a build. Ordinary sessions follow the live template.
 }
 
 // notYet names each field sessions do not take yet, and what to use.
