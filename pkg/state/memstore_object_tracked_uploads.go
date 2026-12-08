@@ -98,8 +98,8 @@ func (m *MemStore) beginTrackedUploadLocked(c ObjectUploadCompletion, p api.Obje
 	c.RecoveryRetryAt = c.CreatedAt.Add(api.ObjectUploadPreparationTimeout)
 	if credential, ok := m.objectS3Credentials[c.SubjectID]; ok && credential.URL != nil {
 		c.RecoveryRetryAt = credential.URL.ExpiresAt
-		if credential.PostgresBackupURL() {
-			c.RecoveryRetryAt = c.CreatedAt.Add(time.Duration(credential.URL.Request.ExpiresIn) * time.Second)
+		if credential.PostgresBackupURL() && credential.URL.ExpiresAt.After(c.CreatedAt.Add(api.ObjectPostgresBackupTransferTimeout)) {
+			c.RecoveryRetryAt = credential.URL.ExpiresAt.Add(-api.ObjectPostgresBackupTransferTimeout)
 		}
 	}
 	m.putObjectMutationLocked(ObjectBucketMutation{ID: c.ID, UploadID: c.ID, Bucket: m.objectBuckets[c.BucketID], Kind: ObjectBucketMutationRequest, CreatedAt: c.CreatedAt})

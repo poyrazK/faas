@@ -26,9 +26,7 @@ func (m *MemStore) StartPostgresBackupURLUpload(ctx context.Context, account, bu
 		!credential.URL.ExpiresAt.After(deadline) || !m.objectURLCredentialLiveLocked(credential) {
 		return ObjectUploadCompletion{}, ErrConflict
 	}
-	if deadline.After(c.RecoveryRetryAt) {
-		c.RecoveryRetryAt = deadline
-	}
+	c.RecoveryRetryAt = credential.URL.ExpiresAt
 	c.RecoveryToken = stagingToken
 	m.objectUploadCompletions[id] = c
 	return cloneObjectUploadCompletion(c), nil

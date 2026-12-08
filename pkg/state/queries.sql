@@ -16635,9 +16635,7 @@ WHERE account_id=$1 AND bucket_id=$2 AND url_receipt_id=$3 AND url_request IS NO
 -- name: StartPostgresBackupURLUpload :one
 -- A prepared receipt uses recovery_token to identify the sole staging request.
 UPDATE object_upload_completions u
-SET recovery_token = sqlc.arg(staging_token)::text,
-    recovery_retry_at = GREATEST(u.recovery_retry_at,
-    LEAST(c.url_expires_at, clock_timestamp() + make_interval(secs => sqlc.arg(transfer_seconds)::int)))
+SET recovery_token = sqlc.arg(staging_token)::text, recovery_retry_at = c.url_expires_at
 FROM object_storage_s3_credentials c
 WHERE u.id = sqlc.arg(receipt_id) AND u.account_id = sqlc.arg(account_id) AND u.bucket_id = sqlc.arg(bucket_id)
   AND u.write_phase = 'prepared' AND u.status = 'pending' AND u.recovery_retry_at > clock_timestamp()

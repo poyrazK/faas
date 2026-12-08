@@ -28801,7 +28801,15 @@ BEGIN
  END IF;
  IF TG_OP='INSERT' THEN
   IF NEW.write_phase<>'prepared' OR NEW.status<>'pending' THEN RAISE EXCEPTION USING ERRCODE='23514',CONSTRAINT='object_url_capability_fenced',MESSAGE='Signed URL requires a prepared write'; END IF;
-  NEW.recovery_retry_at:=c.url_expires_at;
+  -- Archive credentials outlive the signed start window so a request that
+  -- has begun staging can still dispatch after that window has closed.
+  NEW.recovery_retry_at:=CASE
+   WHEN c.label='managed-postgres-backup' AND c.url_api_key_id IS NULL
+    AND c.url_request->>'method'='PUT' AND c.url_request->>'key' LIKE 'postgres-backups/%.dump'
+    AND NOT (c.url_request ? 'multipart') AND NOT (c.url_request ? 'job_artifact')
+    AND c.url_expires_at>c.created_at+interval '65 minutes'
+   THEN c.url_expires_at-interval '65 minutes' ELSE c.url_expires_at
+  END;
  ELSE
   IF (NEW.id,NEW.account_id,NEW.app_id,NEW.bucket_id,NEW.subject_id,NEW.object_key,NEW.bytes,NEW.content_type,NEW.origin,NEW.encryption_snapshot) IS DISTINCT FROM
    (OLD.id,OLD.account_id,OLD.app_id,OLD.bucket_id,OLD.subject_id,OLD.object_key,OLD.bytes,OLD.content_type,OLD.origin,OLD.encryption_snapshot) THEN

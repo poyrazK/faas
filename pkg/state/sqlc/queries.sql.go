@@ -118451,39 +118451,37 @@ func (q *Queries) StartDeferredAlertFire(ctx context.Context, db DBTX, arg Start
 
 const startPostgresBackupURLUpload = `-- name: StartPostgresBackupURLUpload :one
 UPDATE object_upload_completions u
-SET recovery_token = $1::text,
-    recovery_retry_at = GREATEST(u.recovery_retry_at,
-    LEAST(c.url_expires_at, clock_timestamp() + make_interval(secs => $2::int)))
+SET recovery_token = $1::text, recovery_retry_at = c.url_expires_at
 FROM object_storage_s3_credentials c
-WHERE u.id = $3 AND u.account_id = $4 AND u.bucket_id = $5
+WHERE u.id = $2 AND u.account_id = $3 AND u.bucket_id = $4
   AND u.write_phase = 'prepared' AND u.status = 'pending' AND u.recovery_retry_at > clock_timestamp()
   AND u.recovery_token = '' AND $1::text <> ''
   AND (c.id::text, c.account_id, c.bucket_id, c.url_receipt_id) = (u.subject_id, u.account_id, u.bucket_id, u.id)
-  AND c.label = $6::text AND c.status = 'active' AND c.url_api_key_id IS NULL
+  AND c.label = $5::text AND c.status = 'active' AND c.url_api_key_id IS NULL
   AND c.url_request->>'method' = 'PUT'
-  AND c.url_expires_at > clock_timestamp() + make_interval(secs => $2::int)
+  AND c.url_expires_at > clock_timestamp() + make_interval(secs => $6::int)
   AND object_url_issuer_live(c.account_id, c.bucket_id, c.url_api_key_id, c.permission, c.url_expires_at)
 RETURNING u.id, u.route_id, u.account_id, u.app_id, u.bucket_id, u.subject_id, u.object_key, u.bytes, u.content_type, u.etag, u.status, u.error_code, u.request_id, u.created_at, u.idempotency_key, u.request_fingerprint, u.write_phase, u.recovery_token, u.recovery_lease_until, u.recovery_retry_at, u.origin, u.source_key, u.source_etag, u.recovery_cursor, u.recovery_versions_observed, u.version_id, u.encryption_snapshot, u.encryption_dispatched, u.encryption_verified, u.encryption_default_revision, u.source_bucket_id, u.source_copy_grant_id, u.protection_snapshot, u.protection_dispatched, u.protection_verified, u.checksum_sha256, u.checksum_verified
 `
 
 type StartPostgresBackupURLUploadParams struct {
 	StagingToken    string
-	TransferSeconds int32
 	ReceiptID       pgtype.UUID
 	AccountID       pgtype.UUID
 	BucketID        pgtype.UUID
 	BackupLabel     string
+	TransferSeconds int32
 }
 
 // A prepared receipt uses recovery_token to identify the sole staging request.
 func (q *Queries) StartPostgresBackupURLUpload(ctx context.Context, db DBTX, arg StartPostgresBackupURLUploadParams) (ObjectUploadCompletion, error) {
 	row := db.QueryRow(ctx, startPostgresBackupURLUpload,
 		arg.StagingToken,
-		arg.TransferSeconds,
 		arg.ReceiptID,
 		arg.AccountID,
 		arg.BucketID,
 		arg.BackupLabel,
+		arg.TransferSeconds,
 	)
 	var i ObjectUploadCompletion
 	err := row.Scan(
