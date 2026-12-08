@@ -101,8 +101,8 @@ class AppResponse:
     """Opaque fingerprint of app identity, source ownership and service binding settings. Use as the atomic
     precondition for a reviewed service-only update."""
     managed_kind: AppResponseManagedKind | Unset = UNSET
-    """auth for the app the account runs for Gregale Auth outside its plan's deployed apps. Omitted for every
-    other app."""
+    """auth for the app the account runs for Gregale Auth outside its plan's deployed apps. Omitted for every other
+    app."""
     project_id: UUID | Unset = UNSET
     """Parent project as a canonical hyphenated UUID. Omitted when the app is standalone. Read-only: app create and
     update requests do not accept it."""
