@@ -142,7 +142,8 @@ func (s *PgStore) RevokeManagedValkeyCacheGrant(ctx context.Context, cacheAppID,
 	if err != nil {
 		return ManagedValkeyCacheGrant{}, mapErr(err)
 	}
-	return ManagedValkeyCacheGrant{CacheAppID: cacheAppID, AppID: appID, EnvKey: row.EnvKey, Source: row.Source, Scope: row.Scope}, nil
+	return ManagedValkeyCacheGrant{CacheAppID: cacheAppID, AppID: appID, AccountID: uuidString(row.AccountID),
+		EnvKey: row.EnvKey, Source: row.Source, Scope: row.Scope}, nil
 }
 
 // ListManagedValkeyCacheGrants lists one cache's bindings to live apps.
@@ -154,7 +155,7 @@ func (s *PgStore) ListManagedValkeyCacheGrants(ctx context.Context, cacheAppID s
 	out := make([]ManagedValkeyCacheGrant, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, ManagedValkeyCacheGrant{CacheAppID: cacheAppID, AppID: uuidString(row.AppID), AppSlug: row.AppSlug,
-			EnvKey: row.EnvKey, Source: row.Source, Scope: row.Scope})
+			AccountID: uuidString(row.AccountID), EnvKey: row.EnvKey, Source: row.Source, Scope: row.Scope})
 	}
 	return out, nil
 }
@@ -166,7 +167,8 @@ func (s *PgStore) GetManagedValkeyCacheGrant(ctx context.Context, cacheAppID, ap
 	if err != nil {
 		return ManagedValkeyCacheGrant{}, mapErr(err)
 	}
-	return ManagedValkeyCacheGrant{CacheAppID: cacheAppID, AppID: appID, EnvKey: row.EnvKey, Source: row.Source, Scope: row.Scope}, nil
+	return ManagedValkeyCacheGrant{CacheAppID: cacheAppID, AppID: appID, AccountID: uuidString(row.AccountID),
+		EnvKey: row.EnvKey, Source: row.Source, Scope: row.Scope}, nil
 }
 
 // ListAccountManagedValkeyCacheGrants lists the account's cache bindings
