@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidsource"
@@ -25,10 +26,27 @@ func observeActions(ctx context.Context, store Store, workflow githubdgrpc.PushW
 	if runID != "" && (runErr != nil || attemptErr != nil) {
 		return api.GitHubPushRelease{}, api.ErrValidation("GitHub run ID and attempt must fit in signed 64-bit integers")
 	}
-	run, err := workflow.GetPushWorkflowRun(ctx, githubdgrpc.PushWorkflowTarget{
+	lookup := githubdgrpc.PushWorkflowTarget{
 		AccountID: target.AccountID, InstallationID: target.InstallationID, RepositoryID: target.RepositoryID,
 		Repository: target.Repository, Branch: target.Branch, CommitSHA: target.Commit, RunID: runNumber, Attempt: attemptNumber,
-	})
+	}
+	if runNumber > 0 {
+		// The authenticated Actions submission derives both deployment and build IDs from this attempt.
+		deployment, problem := findActionsDeployment(ctx, store, target, pin, runNumber, attemptNumber)
+		if problem != nil {
+			return api.GitHubPushRelease{}, problem
+		}
+		if deployment.DeploymentID != "" {
+			out.ActionsRun = githubRunView(target.Repository, retainedActionsRun(ctx, workflow, lookup))
+			out.Terminal = false
+			describeDeployment(&out, deployment)
+			return out, nil
+		}
+	}
+	if workflow == nil {
+		return api.GitHubPushRelease{}, pushReleaseNotFound()
+	}
+	run, err := workflow.GetPushWorkflowRun(ctx, lookup)
 	if status.Code(err) == codes.Unimplemented && runID == "" && pin == "" {
 		return out, nil
 	}
@@ -50,18 +68,13 @@ func observeActions(ctx context.Context, store Store, workflow githubdgrpc.PushW
 	}
 
 	out.ActionsRun = githubRunView(target.Repository, run)
-	identity := state.GitHubPushRunIdentity{RepositoryID: target.RepositoryID, RunID: run.RunID, Attempt: run.Attempt, Branch: target.Branch, Commit: target.Commit}
-	deploymentID, buildID := apidsource.OperationIDs(identity.OperationID(), target.AppID)
-	if pin != "" && pin != deploymentID {
-		return api.GitHubPushRelease{}, pushReleaseNotFound()
+	deployment, problem := findActionsDeployment(ctx, store, target, pin, run.RunID, run.Attempt)
+	if problem != nil {
+		return api.GitHubPushRelease{}, problem
 	}
-	deployments, err := store.GitHubPushDeployments(ctx, target, []string{deploymentID})
-	if err != nil {
-		return api.GitHubPushRelease{}, api.ErrCapacity("could not read the deployment for this GitHub Actions attempt")
-	}
-	if len(deployments) == 1 && deployments[0].DeploymentID == deploymentID && deployments[0].BuildID == buildID {
+	if deployment.DeploymentID != "" {
 		out.Terminal = false
-		describeDeployment(&out, deployments[0])
+		describeDeployment(&out, deployment)
 		return out, nil
 	}
 	if pin != "" {
@@ -69,6 +82,34 @@ func observeActions(ctx context.Context, store Store, workflow githubdgrpc.PushW
 	}
 	describeActionsWithoutDeployment(&out, run)
 	return out, nil
+}
+
+func findActionsDeployment(ctx context.Context, store Store, target state.GitHubPushReleaseTarget, pin string, run, attempt int64) (state.GitHubPushDeployment, *api.Problem) {
+	identity := state.GitHubPushRunIdentity{RepositoryID: target.RepositoryID, RunID: run, Attempt: attempt, Branch: target.Branch, Commit: target.Commit}
+	deploymentID, buildID := apidsource.OperationIDs(identity.OperationID(), target.AppID)
+	if pin != "" && pin != deploymentID {
+		return state.GitHubPushDeployment{}, pushReleaseNotFound()
+	}
+	deployments, err := store.GitHubPushDeployments(ctx, target, []string{deploymentID})
+	if err != nil {
+		return state.GitHubPushDeployment{}, api.ErrCapacity("could not read the deployment for this GitHub Actions attempt")
+	}
+	if len(deployments) == 1 && deployments[0].DeploymentID == deploymentID && deployments[0].BuildID == buildID {
+		return deployments[0], nil
+	}
+	return state.GitHubPushDeployment{}, nil
+}
+
+func retainedActionsRun(ctx context.Context, workflow githubdgrpc.PushWorkflowService, target githubdgrpc.PushWorkflowTarget) githubdgrpc.PushWorkflowRun {
+	if workflow != nil {
+		metadataCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		run, err := workflow.GetPushWorkflowRun(metadataCtx, target)
+		if err == nil && !run.Ambiguous && run.RunID == target.RunID && run.Attempt == target.Attempt && run.Status != "" {
+			return run
+		}
+	}
+	return githubdgrpc.PushWorkflowRun{RunID: target.RunID, Attempt: target.Attempt, Status: "submitted"}
 }
 
 func describeActionsWithoutDeployment(out *api.GitHubPushRelease, run githubdgrpc.PushWorkflowRun) {

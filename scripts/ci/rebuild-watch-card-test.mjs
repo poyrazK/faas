@@ -26,12 +26,27 @@ function toolResult(structuredContent) {
   receive({method: "ui/notifications/tool-result", params: {structuredContent}});
 }
 
+let timerSequence = 0;
+const timers = new Map();
+function runTimer(delay) {
+  const entry = [...timers].find(([, timer]) => timer.delay === delay);
+  assert(entry, "Expected a timer with delay " + delay);
+  timers.delete(entry[0]);
+  return entry[1].callback();
+}
+
 async function attachCard() {
+  timers.clear();
   elements.clear();
   messages.length = 0;
   runInNewContext(script, {
     window, document: {getElementById: node, addEventListener() {}}, URL,
-    setTimeout: () => 1, clearTimeout() {},
+    setTimeout(callback, delay) {
+      const id = ++timerSequence;
+      timers.set(id, {callback, delay});
+      return id;
+    },
+    clearTimeout(id) { timers.delete(id); },
   });
   const init = messages.find(message => message.method === "ui/initialize");
   receive({id: init.id, result: {protocolVersion: init.params.protocolVersion, hostCapabilities: {serverTools: true}}});
@@ -164,4 +179,68 @@ receive({id: freshLogCall.id, result: {structuredContent: {...verified, build_lo
 await freshLogRead;
 assert.equal(node("preview-log-lines").textContent, "Output from the restored cursor");
 
-console.log("Release card preserved the PR head, receipt, refresh, log cursor, and route targets.");
+
+await attachCard();
+const building = {...result, build_logs_next: nextPage("0"),
+  preview: {...result.preview, build_id: build, status: "building", readiness: undefined}};
+toolResult(building);
+const firstLogRead = runTimer(400);
+const firstLogCall = messages.at(-1);
+assert.deepEqual({...firstLogCall.params.arguments}, nextPage("0").arguments);
+receive({id: firstLogCall.id, result: {structuredContent: {...building, build_logs_next: nextPage("1"),
+  preview: {...building.preview, build_log_page: log}}}});
+await firstLogRead;
+
+const timedOutPreview = runTimer(4000);
+const timedOutPreviewCall = messages.at(-1);
+assert.deepEqual({...timedOutPreviewCall.params.arguments}, nextPage("1").arguments);
+runTimer(35000);
+await timedOutPreview;
+assert.equal(node("phase").textContent, "building");
+assert.equal(node("release").hidden, false);
+assert.equal(node("release").href, headURL);
+assert.equal(node("preview-log-lines").textContent, "Exact build output");
+assert.match(node("message").textContent, /Retrying the selected release/);
+
+const resumedPreview = runTimer(4000);
+const resumedPreviewCall = messages.at(-1);
+assert.deepEqual({...resumedPreviewCall.params.arguments}, nextPage("1").arguments);
+receive({id: resumedPreviewCall.id, result: {structuredContent: {...verified, build_logs_next: nextPage("2"),
+  preview: {...verified.preview, build_log_page: {...log, after_seq: "1", next_after_seq: "2",
+    lines: [{seq: "2", line: "Output after the timeout"}]}}}}});
+await resumedPreview;
+assert.equal(node("phase").textContent, "Live");
+assert.equal(node("preview-log-lines").textContent, "Exact build output\nOutput after the timeout");
+assert.equal(node("message").hidden, true);
+assert.equal(timers.size, 0);
+
+await attachCard();
+const rebuildID = "66666666-6666-4666-8666-666666666666";
+const releaseURL = "https://gregale.dev/dashboard/releases/" + deployment;
+const rebuild = {status: "accepted", id: rebuildID, original_deployment_id: later, app: "api", commit_sha: built,
+  deployment_id: deployment, build_id: build, observation: {phase: "building", terminal: false, release_url: releaseURL}};
+const rebuildCall = {name: "gregale_get_deployment_rebuild",
+  arguments: {app: "api", deployment_id: later, rebuild_id: rebuildID}};
+toolResult(rebuild);
+const timedOutRebuild = runTimer(4000);
+assert.equal(messages.at(-1).params.name, rebuildCall.name);
+assert.deepEqual({...messages.at(-1).params.arguments}, rebuildCall.arguments);
+runTimer(35000);
+await timedOutRebuild;
+assert.equal(node("phase").textContent, "Building release");
+assert.equal(node("release").hidden, false);
+assert.equal(node("release").href, releaseURL);
+
+const resumedRebuild = runTimer(4000);
+const resumedRebuildCall = messages.at(-1);
+assert.equal(resumedRebuildCall.params.name, rebuildCall.name);
+assert.deepEqual({...resumedRebuildCall.params.arguments}, rebuildCall.arguments);
+receive({method: "ui/notifications/tool-cancelled"});
+runTimer(35000);
+await resumedRebuild;
+assert.equal(node("phase").textContent, "Status unavailable");
+assert.equal(node("release").hidden, true);
+assert.match(node("message").textContent, /read cancelled/);
+assert.equal(timers.size, 0);
+
+console.log("Release card preserved exact preview and rebuild selections across host timeouts.");

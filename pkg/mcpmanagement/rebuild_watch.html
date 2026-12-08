@@ -133,12 +133,14 @@
     window.parent.postMessage({jsonrpc: "2.0", ...message}, parentOrigin && parentOrigin !== "null" ? parentOrigin : "*");
   }
 
+  class HostTimeoutError extends Error {}
+
   function request(method, params) {
     return new Promise((resolve, reject) => {
       const id = ++sequence;
       const timeout = setTimeout(() => {
         pending.delete(id);
-        reject(new Error("No response from the host"));
+        reject(new HostTimeoutError("No response from the host"));
       }, 35000);
       pending.set(id, {resolve, reject, timeout});
       send({id, method, params});
@@ -824,13 +826,18 @@
     showPromotion(selected, capabilities.serverTools);
   }
 
+  function refreshDelay() {
+    if (previewLogs?.next && (!previewLogs.started || previewLogs.more)) return 400;
+    const following = previewContinuation || (previewRelease ? !previewTerminal(previewRelease.preview) :
+      selected && (!selected.observation.terminal || rollbackInProgress(selected) || repairVerificationInProgress(selected)));
+    return following ? 4000 : null;
+  }
+
   function schedule() {
     clearTimeout(timer);
-    const logsPending = previewLogs?.next && (!previewLogs.started || previewLogs.more);
-    const needsRefresh = logsPending || previewContinuation || (previewRelease ? !previewTerminal(previewRelease.preview) :
-      selected && (!selected.observation.terminal || rollbackInProgress(selected) || repairVerificationInProgress(selected)));
-    if (connected && refreshAllowed && needsRefresh &&
-        !refreshing && !document.hidden && capabilities.serverTools) timer = setTimeout(refresh, logsPending ? 400 : 4000);
+    const delay = refreshDelay();
+    if (connected && refreshAllowed && delay !== null &&
+        !refreshing && !document.hidden && capabilities.serverTools) timer = setTimeout(refresh, delay);
   }
 
   async function refresh() {
@@ -845,8 +852,14 @@
         {name: "gregale_get_deployment_rebuild", arguments: {app: selected.app, deployment_id: selected.original_deployment_id, rebuild_id: selected.id}};
       const result = await request("tools/call", input);
       if (connected) receive(result);
-    } catch {
-      if (connected) pause("Could not refresh the release. Try again.");
+    } catch (error) {
+      if (!connected) return;
+      if (error instanceof HostTimeoutError) {
+        if (refreshAllowed) notice(refreshDelay() !== null ? "The host timed out. Retrying the selected release…" :
+          "The host timed out. Refresh to try again.");
+      } else {
+        pause("Could not refresh the release. Try again.");
+      }
     } finally {
       refreshing = false;
       node("refresh").disabled = false;

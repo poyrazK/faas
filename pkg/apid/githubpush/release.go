@@ -57,7 +57,7 @@ func Read(ctx context.Context, store Store, workflow githubdgrpc.PushWorkflowSer
 	}
 	actions := target.Branch == target.ProductionBranch && (out.Status == "awaiting_actions" ||
 		target.ActionsOwned && (out.Status == "waiting_for_delivery" || out.Status == "processing_delivery" || selection.RunID != ""))
-	if actions && workflow != nil && target.RepositoryID > 0 {
+	if actions && target.RepositoryID > 0 && (workflow != nil || selection.RunID != "") {
 		return observeActions(ctx, store, workflow, target, out, pin, selection.RunID, selection.RunAttempt)
 	}
 	if pin != "" || selection.RunID != "" {
