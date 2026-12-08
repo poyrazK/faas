@@ -199,9 +199,10 @@ With `--read-only`, and always for a key without `deploy:write` (an
 `SCAN`, `HGETALL`, `XRANGE`, `SUBSCRIBE` and the like. Scripts are not
 allowed, not even `EVAL_RO`. Every other command answers `NOPERM this
 session is read-only`. The cache proxy enforces this, so no client can write
-through a read-only session. Read-only sessions are rolling out: where they
-are not on yet, `--read-only` answers `redis_read_only_unavailable` and a
-session needs a key with `deploy:write`.
+through a read-only session. Read-only sessions are on by default; an
+installation whose operator has turned them off answers `--read-only` with
+`redis_read_only_unavailable`, and there a session needs a key with
+`deploy:write`.
 
 The session VM is a task of the bound app: `gregale app tasks` lists it, it
 counts toward the plan's app-task sessions and is billed like the app's other
