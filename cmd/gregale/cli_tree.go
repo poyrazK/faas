@@ -182,6 +182,9 @@ var cliTreeAliases = []cliTreeAlias{
 	// ADR-20261122132055: sessions sit under `sandbox session`, since
 	// `sandbox` alone is the agent runs group (owner's call).
 	{"sandbox session", "sandbox-sessions"},
+	// ADR-20261206194509: logins in and out as Playwright storageState.
+	{"sandbox browser state import", "sandbox-browser load-state"},
+	{"sandbox browser state export", "sandbox-browser save-state"},
 	{"sandbox browser watch", "sandbox-browser live"},
 	{"sandbox browser captcha", "sandbox-browser captcha-channels"},
 	{"sandbox browser", "sandbox-browser"},
@@ -197,6 +200,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"env unset", "secrets unset"},
 	{"env list", "secrets list"},
 	{"env rotate", "secrets rotate"},
+	{"env version purge", "secrets purge-history"},
 	{"env audit", "secrets audit"},
 	{"env check", "secrets check"},
 	{"env ref", "secrets refs"},
@@ -205,6 +209,7 @@ var cliTreeAliases = []cliTreeAlias{
 	// `env clone-status` clone project environments and are not listed here.
 	{"env pull", "env pull"},
 	{"env push", "env push"},
+	{"env import", "env import"},
 	{"env diff", "env diff"},
 	{"env history", "env history"},
 	{"env rollback", "env rollback"},
@@ -225,6 +230,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"api consumer", "consumers"},
 	{"api tenant", "platform-tenants"},
 	// ADR 20261114150000: tree names for the short flag commands.
+	{"flag init", "flags init"},
 	{"flag enable", "flags on"},
 	{"flag disable", "flags off"},
 	{"flag rollout set", "flags percent"},
@@ -271,6 +277,14 @@ var cliTreeAliases = []cliTreeAlias{
 	{"insight saved get", "insights saved get"},
 	{"insight saved run", "insights saved run"},
 	{"insight saved delete", "insights saved delete"},
+	{"insight key list", "insights keys list"},
+	{"insight key create", "insights keys create"},
+	{"insight key delete", "insights keys delete"},
+	{"insight setting get", "insights settings get"},
+	{"insight setting set", "insights settings set"},
+	{"insight destination list", "insights destinations list"},
+	{"insight destination create", "insights destinations create"},
+	{"insight destination delete", "insights destinations delete"},
 	{"insight", "insights"},
 
 	// Data.
@@ -297,6 +311,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"export", "export"},
 	{"pipeline", "pipeline"},
 	{"data-api", "data-api"},
+	{"secret-group version purge", "secret-group purge-history"},
 	{"secret-group", "secret-group"},
 	{"ai", "ai"},
 	{"realtime", "realtime"},
@@ -582,6 +597,10 @@ var cliTreeAliases = []cliTreeAlias{
 	{"mcp readiness reminder", "mcp readiness reminder-defaults"},
 	{"mcp server export", "mcp config"},
 	{"mcp server approval channels", "mcp approval-channels"},
+	{"mcp approval get", "mcp approval-defaults"},
+	{"mcp approval set", "mcp approval-defaults"},
+	{"mcp connection approval get", "mcp connections approvals"},
+	{"mcp connection approval set", "mcp connections approvals"},
 	{"mcp server monitor check", "mcp monitor provider-check"},
 	{"mcp server retirements ack", "mcp retirements acknowledge-manual"},
 	{"mcp server tasks deploy", "mcp tasks release"},

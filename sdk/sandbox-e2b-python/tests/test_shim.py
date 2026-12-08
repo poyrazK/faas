@@ -408,6 +408,44 @@ class ShimTest(unittest.TestCase):
         with self.assertRaises(InvalidArgumentException):
             sbx.browser_answer_dialog(False, "x")
 
+    def test_browser_storage_state(self) -> None:
+        # adr: 20261206194509 §5
+        state = {
+            "cookies": [{"name": "sid", "value": "s3cret", "domain": "a.test", "path": "/", "expires": -1, "httpOnly": True, "secure": True, "sameSite": "Lax"}],
+            "origins": [{"origin": "https://a.test", "localStorage": [{"name": "k", "value": "v"}]}],
+        }
+        self.fake.action_results = {1: {"exit_code": 0, "result": {"cookies": 1, "origins": 1, "skipped": 0}}}
+        sbx = Sandbox.create("base", network="web", browser=True, storage_state=state, **self.opts)
+        self.assertNotIn("storage_state", self.fake.created)
+        sent = self.fake.actions[0]
+        self.assertEqual(sent["kind"], "storage_state_import")
+        self.assertRegex(sent["storage_state"]["path"], r"^/workspace/\.gregale-storage-state-[0-9a-f]{16}\.json$")
+        self.assertTrue(sent["storage_state"]["remove"])
+        rel = sent["storage_state"]["path"][len("/workspace/"):]
+        self.assertEqual(json.loads(self.fake.files[rel]), state)
+        with self.assertRaises(InvalidArgumentException):
+            Sandbox.create("base", storage_state=state, **self.opts)
+
+        # A failed import deletes the file it wrote.
+        self.fake.action_results[2] = {"exit_code": 1, "output": "storage state: cookies is not a list"}
+        with self.assertRaises(SandboxException):
+            sbx.browser_load_storage_state('{"cookies":{}}')
+        self.assertNotIn(self.fake.actions[1]["storage_state"]["path"][len("/workspace/"):], self.fake.files)
+
+        # The export is read back and its file deleted.
+        class Exported(dict):  # the guest writes the file the action names
+            def __contains__(self, k: object) -> bool:
+                return str(k).startswith(".gregale-storage-state-") or dict.__contains__(self, k)
+
+            def __getitem__(self, k: str) -> bytes:
+                return json.dumps(state).encode() if k.startswith(".gregale-storage-state-") else dict.__getitem__(self, k)
+
+        self.fake.files = Exported(self.fake.files)
+        self.fake.action_results[3] = {"exit_code": 0, "result": {"path": "x", "cookies": 1, "origins": 1, "bytes": 10}}
+        self.assertEqual(sbx.browser_storage_state(), state)
+        self.assertEqual(self.fake.actions[2]["kind"], "storage_state_export")
+        self.assertNotIn("remove", self.fake.actions[2]["storage_state"])
+
     def test_foreground_commands_answer_stream_and_raise(self) -> None:
         sbx = Sandbox.create(**self.opts)
         res = sbx.commands.run("ls -la", cwd="/workspace/app", user="root", timeout=5, envs={"A": "b"})

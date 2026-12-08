@@ -106,7 +106,7 @@ Scaffold a project from a built-in template
 
 | Flag | Meaning | |
 |---|---|---|
-| `--template <NAME>` | template name (required unless --agents) | one of `hello-node` · `hello-python` · `hello-go` · `hello-node-private` · `cron-example` · `function-node` · `function-python` · `function-go` · `function-node24` · `function-python313` · `function-rust` · `event-worker` · `queue-worker` · `s3-uploader` · `object-storage-node` · `object-storage-python` · `slack-bot` · `rest-api-postgres` · `rest-api-postgres-python` · `cron-worker` · `webhook-receiver` · `ai-chat` · `secret-reload-node` · `customer-platform` · `mcp-node` · `mcp-node-tasks` · `mcp-go` · `mcp-go-tasks` · `mcp-python` · `mcp-python-tasks` · `data-api` · `data-api-starter` · `data-api-teams` · `data-api-support-console` |
+| `--template <NAME>` | template name (required unless --agents) | one of `hello-node` · `hello-python` · `hello-go` · `hello-node-private` · `cron-example` · `function-node` · `function-python` · `function-go` · `function-node24` · `function-python313` · `function-rust` · `event-worker` · `queue-worker` · `s3-uploader` · `object-storage-node` · `object-storage-python` · `slack-bot` · `rest-api-postgres` · `rest-api-postgres-python` · `cron-worker` · `webhook-receiver` · `ai-chat` · `secret-reload-node` · `customer-platform` · `mcp-node` · `mcp-node-tasks` · `mcp-go` · `mcp-go-tasks` · `mcp-python` · `mcp-python-tasks` · `data-api` · `data-api-starter` · `data-api-teams` · `data-api-support-console` · `flags-node` |
 | `--path <DIR>` | target directory (required unless --agents, which defaults to .) |  |
 | `--deploy` | deploy after scaffolding |  |
 | `--name <SLUG>` | app slug used with --deploy, or the app --agents deploys (default: the linked app, else the directory name) |  |
@@ -173,7 +173,7 @@ Traffic: --rollout MODE. Retry failed: gregale release attempt retry SESSION_ID
 | `--github` | emit a GitHub Actions workflow snippet for the Gregale deploy action |  |
 | `--pinned-sha <SHA>` | with --github only, pin the generated Action to this full 40-character commit SHA |  |
 | `--pin-action` | with --github only, resolve the current v0 Action tag to its commit SHA |  |
-| `--template <NAME>` | scaffold from a built-in template | one of `hello-node` · `hello-python` · `hello-go` · `hello-node-private` · `cron-example` · `function-node` · `function-python` · `function-go` · `function-node24` · `function-python313` · `function-rust` · `event-worker` · `queue-worker` · `s3-uploader` · `object-storage-node` · `object-storage-python` · `slack-bot` · `rest-api-postgres` · `rest-api-postgres-python` · `cron-worker` · `webhook-receiver` · `ai-chat` · `secret-reload-node` · `customer-platform` · `mcp-node` · `mcp-node-tasks` · `mcp-go` · `mcp-go-tasks` · `mcp-python` · `mcp-python-tasks` · `data-api` · `data-api-starter` · `data-api-teams` · `data-api-support-console` |
+| `--template <NAME>` | scaffold from a built-in template | one of `hello-node` · `hello-python` · `hello-go` · `hello-node-private` · `cron-example` · `function-node` · `function-python` · `function-go` · `function-node24` · `function-python313` · `function-rust` · `event-worker` · `queue-worker` · `s3-uploader` · `object-storage-node` · `object-storage-python` · `slack-bot` · `rest-api-postgres` · `rest-api-postgres-python` · `cron-worker` · `webhook-receiver` · `ai-chat` · `secret-reload-node` · `customer-platform` · `mcp-node` · `mcp-node-tasks` · `mcp-go` · `mcp-go-tasks` · `mcp-python` · `mcp-python-tasks` · `data-api` · `data-api-starter` · `data-api-teams` · `data-api-support-console` · `flags-node` |
 | `--dockerfile` | build with the supplied Dockerfile inside --tarball |  |
 | `--issue-source-maps <PATH>` | publish a portable manifest from the selected source; requires zero production traffic |  |
 | `--issue-source-map-directory <PATH>` | deployed bundle directory corresponding to the manifest directory |  |
@@ -3774,6 +3774,28 @@ printf '%s\n' "DATABASE_URL=$DATABASE_URL" | gregale env rotate --app my-api --f
 gregale env rotate --undo STRIPE_SECRET_KEY --app my-api
 ```
 
+### env version
+
+Destroy a key&#39;s retained earlier values and keep its current value
+
+#### env version purge
+
+Destroy a key&#39;s retained earlier values and keep its current value
+
+`gregale env version purge [--app <slug>] [--env <SCOPE>] [--yes] <KEY>...`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to linked project app) |  |
+| `--env <SCOPE>` | env scope of the keys (defaults to linked project environment) (also --scope) |  |
+| `--yes` | confirm without prompting |  |
+
+Examples:
+
+```sh
+gregale env version purge STRIPE_SECRET_KEY --app my-api --yes
+```
+
 ### env audit
 
 Audit secret value age without exposing values
@@ -4021,6 +4043,40 @@ Use --restart to apply them now.
 
 With --plain the pairs stay readable; a value that looks like a credential stops the push.
 
+### env import
+
+Import secrets from Doppler, 1Password, AWS Secrets Manager or Vault, sealed
+
+`gregale env import [--app <slug>] [--env <SCOPE>] [--project-env <PROJECT/ENV>] [--secret-group <NAME>] [--org <ORG>] [--overwrite] [--only <KEYS>] [--prefix <PREFIX>] [--skip-invalid] [--key <NAME>] [--restart] [--dry-run] <source>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to linked context) |  |
+| `--env <SCOPE>` | env scope (defaults to linked project environment) (also --scope) |  |
+| `--project-env <PROJECT/ENV>` | import into a project environment |  |
+| `--secret-group <NAME>` | import into an existing secret group |  |
+| `--org <ORG>` | organization that owns the secret group |  |
+| `--overwrite` | replace keys that already exist (old value stays in history) |  |
+| `--only <KEYS>` | import just these comma-separated keys (after --prefix) |  |
+| `--prefix <PREFIX>` | prepend this to every imported key |  |
+| `--skip-invalid` | skip source keys that are not valid Gregale keys |  |
+| `--key <NAME>` | store a whole AWS secret string under this key |  |
+| `--restart` | restart the app, or the group&#39;s linked apps, after importing |  |
+| `--dry-run` | show what would be created, skipped or overwritten |  |
+
+Examples:
+
+```sh
+gregale env import doppler:shop/prd --app my-api --dry-run
+gregale env import op://Production/stripe --secret-group stripe-live
+gregale env import aws-sm:prod/my-api --app my-api --env production --restart
+gregale env import vault:secret/shop --project-env shop/staging
+```
+
+Runs the provider&#39;s own CLI with your login; Gregale never stores provider credentials.
+
+Existing keys are skipped unless --overwrite; --dry-run shows the plan without writing.
+
 ### env diff
 
 Render the env-diff matrix (presence / value-equality across scopes)
@@ -4111,6 +4167,27 @@ Each open is recorded in the account&#39;s security log; 30 opens per person per
 Share sealed values across projects and apps
 
 `gregale secret-group [<subcommand>]`
+
+### secret-group version
+
+Destroy a key&#39;s retained earlier values and keep its current value
+
+#### secret-group version purge
+
+Destroy a key&#39;s retained earlier values and keep its current value
+
+`gregale secret-group version purge [--yes] [--org <ORG>] <name> <KEY>...`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--yes` | confirm without prompting |  |
+| `--org <ORG>` | organization that owns the group (default: your personal account) |  |
+
+Examples:
+
+```sh
+gregale secret-group version purge stripe-live STRIPE_KEY --yes
+```
 
 ### secret-group list
 
@@ -10181,7 +10258,7 @@ Add Gregale&#39;s hosted MCP server to your agents
 | `--ci` | set up an agent in GitHub Actions: key, repository secret, workflow |  |
 | `--repo <OWNER/NAME>` | GitHub repository for --ci (default: the current clone&#39;s) |  |
 | `--scopes <LIST>` | agent key scopes for --ci (default agent,deploy:write) |  |
-| `--approvals <LIST>` | kinds of action the --ci key needs approval for (default every kind; none) |  |
+| `--approvals <LIST>` | kinds of action the --ci key needs approval for (default: the account&#39;s, billing only unless changed; all; none) |  |
 
 Examples:
 
@@ -12460,6 +12537,66 @@ Save a reviewed environment policy with revision CAS
 | `--env <SCOPE>` | environment (default default) (also --scope) |  |
 | `--file <PATH>` | reviewed policy JSON | required |
 
+### mcp approval
+
+get · set
+
+#### mcp approval get
+
+Show or choose what your agents ask a person to approve
+
+`gregale mcp approval get [--set <LIST>] [--reset] [<list>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--set <LIST>` | kinds of action to approve: delete, production, credentials, billing, undo, all or none |  |
+| `--reset` | return to the platform default (billing only) |  |
+
+Examples:
+
+```sh
+gregale mcp approval get
+gregale mcp approval set delete,production,billing
+gregale mcp approval set all
+gregale mcp approval set --reset
+```
+
+By default an agent asks a person only before billing changes; everything else it does without waiting. Choose more here for every agent of the account that did not choose its own, existing ones included.
+
+Categories: delete, production, credentials, billing, undo; all or none. An undo also asks when production or delete is chosen.
+
+An organization&#39;s approval floor and an agent&#39;s monthly budget still apply whatever you choose.
+
+Changing it needs an admin credential; an agent key cannot.
+
+#### mcp approval set
+
+Show or choose what your agents ask a person to approve
+
+`gregale mcp approval set [--set <LIST>] [--reset] [<list>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--set <LIST>` | kinds of action to approve: delete, production, credentials, billing, undo, all or none |  |
+| `--reset` | return to the platform default (billing only) |  |
+
+Examples:
+
+```sh
+gregale mcp approval get
+gregale mcp approval set delete,production,billing
+gregale mcp approval set all
+gregale mcp approval set --reset
+```
+
+By default an agent asks a person only before billing changes; everything else it does without waiting. Choose more here for every agent of the account that did not choose its own, existing ones included.
+
+Categories: delete, production, credentials, billing, undo; all or none. An undo also asks when production or delete is chosen.
+
+An organization&#39;s approval floor and an agent&#39;s monthly budget still apply whatever you choose.
+
+Changing it needs an admin credential; an agent key cannot.
+
 ### mcp observer
 
 Validate observer credentials, namespace and metric readiness
@@ -12685,9 +12822,18 @@ Verify or change your sign-in email
 
 #### account email verify
 
-Send a new email verification link
+Send a new email verification link, or confirm one
 
-`gregale account email verify`
+`gregale account email verify [LINK|TOKEN]`
+
+Examples:
+
+```sh
+gregale account email verify
+gregale account email verify 'https://gregale.dev/v1/auth/verify-email?token=...'
+```
+
+With no argument, mails a new 24-hour link. With the link from that mail (or its token), verifies the address without a browser, using this CLI&#39;s credentials. A link sent for another account, or by another Gregale, is refused without being used up.
 
 #### account email update
 
@@ -12916,7 +13062,7 @@ Create an org API key; the plaintext is shown once
 | `--scopes <SCOPES>` | comma-separated scopes (default admin) |  |
 | `--role <ROLE>` | cap on the organization role the key acts with (default: follows your role) | one of `admin` · `developer` · `viewer` · `billing` |
 | `--projects <SLUG,...>` | limit an agent key to these projects (comma-separated slugs) |  |
-| `--approvals <LIST>` | kinds of action an agent key must have a person approve: delete, production, credentials, billing, all or none (default all) |  |
+| `--approvals <LIST>` | kinds of action an agent key must have a person approve: delete, production, credentials, billing, undo, all or none (default: the account&#39;s, billing only unless changed) |  |
 
 #### org key get
 
@@ -13186,7 +13332,7 @@ Mint a new API key
 | `--agent` | a key for a coding agent: adds the agent scope so risky requests ask a person and always-on cost is held to an agent budget (default scopes agent,apps:read,deploy:write) |  |
 | `--scopes <SCOPE,...>` | comma-separated API key scopes; omit for full admin access |  |
 | `--projects <SLUG,...>` | limit an agent key to these projects (comma-separated slugs) |  |
-| `--approvals <LIST>` | kinds of action an agent key must have a person approve: delete, production, credentials, billing, all or none (default all) |  |
+| `--approvals <LIST>` | kinds of action an agent key must have a person approve: delete, production, credentials, billing, undo, all or none (default: the account&#39;s, billing only unless changed) |  |
 
 Examples:
 

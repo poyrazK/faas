@@ -292,6 +292,7 @@ const GatewaydPublicEdgeMetricsDiscoveryPath = gatewaydPublicEdgeMetricsDiscover
 const CloudflaredMetricsDiscoveryPath = cloudflaredMetricsDiscoveryPath
 const S3GatewayComputeMetricsDiscoveryPath = s3GatewayComputeMetricsDiscoveryPath
 const CloudflaredS3MetricsDiscoveryPath = cloudflaredS3MetricsDiscoveryPath
+const AgentproxydNodeMetricsDiscoveryPath = agentproxydNodeMetricsDiscoveryPath
 const ServiceCallerKeysCacheControl = serviceCallerKeysCacheControl
 
 // sessionCookie is the legacy session cookie name test fixtures send; the
@@ -1695,6 +1696,9 @@ func (r *server) S3GatewayComputeMetricsDiscovery(p0 http.ResponseWriter, p1 *ht
 func (r *server) CloudflaredS3MetricsDiscovery(p0 http.ResponseWriter, p1 *http.Request) {
 	r.cloudflaredS3MetricsDiscovery(p0, p1)
 }
+func (r *server) AgentproxydNodeMetricsDiscovery(p0 http.ResponseWriter, p1 *http.Request) {
+	r.agentproxydNodeMetricsDiscovery(p0, p1)
+}
 func (r *server) SendTestAlertPresetCore(p0 context.Context, p1 state.Account, p2 string, p3 string) (api.TestAlertPresetResponse, *api.Problem) {
 	return r.sendTestAlertPresetCore(p0, p1, p2, p3)
 }
@@ -2264,6 +2268,12 @@ func (r *server) CleanupDevPostgresForTest(ctx context.Context, app state.App) e
 	return r.cleanupDevPostgres(ctx, app)
 }
 
+// OrderDevPostgresBindingsForDelete is the order cleanupDevPostgres deletes a
+// developer database's bindings in.
+func OrderDevPostgresBindingsForDelete(bindings []managedpostgres.Binding) []managedpostgres.Binding {
+	return orderDevPostgresBindingsForDelete(bindings)
+}
+
 // RequestBillingMailOutboxesForTest selects the three webhook billing-mail
 // outboxes without configuring one, so a delivery that reaches an outbox
 // fails closed with 503 (Hunt 17 H17-3).
@@ -2558,6 +2568,9 @@ func (r *server) ResetSecurityMailLimiter() {
 	r.securityMail = newSecurityMailLimiter()
 	r.ageSharedMailSlots(-1)
 }
+
+// SetVerificationLinkOrigin sets the mail outbox's verification origin.
+func (r *server) SetVerificationLinkOrigin(origin string) { r.verificationLinkOrigin = origin }
 
 // SetVerificationClock moves the clock the email-verification grace reads.
 func (r *server) SetVerificationClock(now func() time.Time) { r.verificationClock = now }
@@ -2882,5 +2895,20 @@ var ValidateInboundWebhookDeliveryPath = validateInboundWebhookDeliveryPath
 
 var OverriddenEnvKeyProblem = overriddenEnvKeyProblem
 
+var RequestEventsForTest = requestEvents
+
 // Redis exec task redaction for read-only keys (prod hunt 2026-12-05).
 var RedactRedisTaskForReader = redactRedisTaskForReader
+
+// InlineDockerfileProblem exposes the inline Dockerfile accept check (ADR-20261207190000).
+var InlineDockerfileProblem = inlineDockerfileProblem
+
+// ScanForAppStatefulShapeAtRoot exposes the app-aware accept-time stateless check (ADR-20261207190000).
+var ScanForAppStatefulShapeAtRoot = scanForAppStatefulShapeAtRoot
+
+// ResolveSourceDockerfileBuildOptions returns the Dockerfile path and options
+// resolveSourceDockerfileBuild picks for a source without a gregale.yaml.
+func ResolveSourceDockerfileBuildOptions(sourcePath string, app state.App) (string, *api.DockerfileBuildOptions, bool, *api.Problem) {
+	build, ok, problem := resolveSourceDockerfileBuild(sourcePath, app.RootDir, app, nil)
+	return build.path, build.options, ok, problem
+}

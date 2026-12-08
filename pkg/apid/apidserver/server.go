@@ -258,14 +258,16 @@ type server struct {
 	// reader for the post-release watch (ADR-20261019071734; tests).
 	releaseGateEvidence   state.ReleaseGateEvidenceStore
 	flagsWorkloadVerifier *workloadidentity.Verifier
-	statementInvoices     statementinvoices.Service // ADR-1502; Host wired in newServer
-	billingRuns           billingruns.Service       // ADR-1503; Host wired in newServer
-	billingSync           billingsync.Service       // ADR-20261029094512; Host wired in newServer
-	consumerBilling       consumerbilling.Service   // ADR-1506; Host wired in newServer
-	consumerCredits       consumercredits.Service   // ADR-1306; Host wired in newServer
-	consumerControls      consumercontrols.Service  // ADR-1314, ADR-1315; Host wired in newServer
-	consumerSignup        consumersignup.Service    // ADR-20261021143000; Host wired in newServer
-	tenantPlans           tenantplans.Service       // ADR-1307; Host wired in newServer
+	// analyticsIngestLimit rate-limits POST /v1/events per ingest key.
+	analyticsIngestLimit analyticsIngestLimiter
+	statementInvoices    statementinvoices.Service // ADR-1502; Host wired in newServer
+	billingRuns          billingruns.Service       // ADR-1503; Host wired in newServer
+	billingSync          billingsync.Service       // ADR-20261029094512; Host wired in newServer
+	consumerBilling      consumerbilling.Service   // ADR-1506; Host wired in newServer
+	consumerCredits      consumercredits.Service   // ADR-1306; Host wired in newServer
+	consumerControls     consumercontrols.Service  // ADR-1314, ADR-1315; Host wired in newServer
+	consumerSignup       consumersignup.Service    // ADR-20261021143000; Host wired in newServer
+	tenantPlans          tenantplans.Service       // ADR-1307; Host wired in newServer
 	// platformFlagBootstrap holds the boot-time fallbacks for platform flags
 	// (ADR-1700): customer Flags and the AI gateway gate and rollout.
 	platformFlagBootstrap map[string]platformflags.Definition
@@ -424,8 +426,12 @@ type server struct {
 	resendWebhookSecret string
 	// mailer emits the dunning + quota-warning emails. nil falls back
 	// to the noop sender so callers never need to nil-check.
-	deletionMailOutbox                  *mailoutbox.Service
-	verificationMailOutboxRequested     func() bool
+	deletionMailOutbox              *mailoutbox.Service
+	verificationMailOutboxRequested func() bool
+	// verificationLinkOrigin is FAAS_INTERNAL_MAIL_VERIFICATION_ORIGIN, the
+	// origin the mail outbox builds verification links on; the confirm
+	// route accepts links from its host too.
+	verificationLinkOrigin              string
 	passwordResetMailOutboxRequested    func() bool
 	passwordResetCredentials            *mailoutbox.ResetCredentials
 	magicLinkMailOutboxRequested        func() bool
@@ -2136,6 +2142,11 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/apps/{slug}/buckets/{bucket}/cors", s.authLimited(s.requireMFA(s.requireScope(api.ScopesStorageManageSurface...)(s.object.GetObjectBucketCORS))))
 	mux.HandleFunc("PUT /v1/apps/{slug}/buckets/{bucket}/cors", s.authLimited(s.requireMFA(s.requireScope(api.ScopesStorageManageSurface...)(s.object.PutObjectBucketCORS))))
 	mux.HandleFunc("DELETE /v1/apps/{slug}/buckets/{bucket}/cors", s.authLimited(s.requireMFA(s.requireScope(api.ScopesStorageManageSurface...)(s.object.DeleteObjectBucketCORS))))
+	// ADR-20261207225454: derive rules render missing public objects through the app.
+	mux.HandleFunc("GET /v1/apps/{slug}/buckets/{bucket}/derive-rules", s.authLimited(s.requireMFA(s.requireScope(api.ScopesStorageBindingReadSurface...)(s.object.ListObjectDeriveRules))))
+	mux.HandleFunc("PUT /v1/apps/{slug}/buckets/{bucket}/derive-rules", s.authLimited(s.requireMFA(s.requireScope(api.ScopesStorageManageSurface...)(s.object.PutObjectDeriveRules))))
+	mux.HandleFunc("DELETE /v1/apps/{slug}/buckets/{bucket}/derive-rules/{rule}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesStorageManageSurface...)(s.object.DeleteObjectDeriveRule))))
+	mux.HandleFunc("POST /v1/apps/{slug}/buckets/{bucket}/derive-rules/{rule}/purge", s.authLimited(s.requireMFA(s.requireScope(api.ScopesStorageManageSurface...)(s.object.PurgeObjectDeriveRule))))
 	mux.HandleFunc("GET /v1/apps/{slug}/buckets/{bucket}/lifecycle", s.authLimited(s.requireMFA(s.requireScope(api.ScopesStorageManageSurface...)(s.object.ObjectBucketLifecycle))))
 	mux.HandleFunc("PUT /v1/apps/{slug}/buckets/{bucket}/compute-triggers", s.authLimited(s.requireMFA(s.requireScope(api.ScopesStorageManageSurface...)(s.object.ReconcileObjectStorageComputeTriggers))))
 	mux.HandleFunc("GET /v1/apps/{slug}/buckets/{bucket}/notifications", s.authLimited(s.requireMFA(s.requireScope(api.ScopesStorageManageSurface...)(s.object.ObjectBucketNotifications))))
@@ -2612,6 +2623,15 @@ func (s *server) handler() http.Handler {
 		CountStatuses: []int{http.StatusUnauthorized},
 	}, s.auth(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.postAccountEmailChange)))))
 	mux.HandleFunc("POST /v1/auth/verify-email/resend", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.resendEmailVerification))))
+	// Token refusals (another account's or a dead token) charge the per-IP
+	// bucket the browser link routes use. The limiter sits inside the
+	// authentication, MFA and scope checks, so a key without full access or
+	// a keyed success never charges it and a CI fleet behind one NAT does
+	// not lock itself out of /login. (authLimited already runs requireMFA.)
+	mux.HandleFunc("POST /v1/auth/verify-email/confirm", s.authLimited(s.requireScope(api.ScopesAdminOnly...)(
+		s.accountCredentialLimit(middleware.AuthLimitConfig{
+			CountStatuses: []int{http.StatusForbidden, http.StatusGone},
+		}, s.confirmEmailVerification))))
 	mux.HandleFunc("POST /v1/auth/logout", s.auth(s.requireMFA(s.logout)))
 	// The session inventory carries the owner's sign-in IPs and user
 	// agents, so a narrow automation key (usage:read, deploy:write, an
@@ -2719,6 +2739,18 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("PUT /v1/projects/{slug}/environments/{environment}/insights/saved/{key}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.replaceSavedInsight))))
 	mux.HandleFunc("DELETE /v1/projects/{slug}/environments/{environment}/insights/saved/{key}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.deleteSavedInsight))))
 	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/run", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.runSavedInsight)))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/keys", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.listAnalyticsIngestKeys)))
+	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/keys", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createAnalyticsIngestKey))))
+	mux.HandleFunc("DELETE /v1/projects/{slug}/environments/{environment}/insights/keys/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.revokeAnalyticsIngestKey))))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/settings", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getAnalyticsSettings)))
+	mux.HandleFunc("PATCH /v1/projects/{slug}/environments/{environment}/insights/settings", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.updateAnalyticsSettings))))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/export", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.exportAnalyticsEvents)))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/export/destinations", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.listAnalyticsExportDestinations)))
+	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/export/destinations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createAnalyticsExportDestination))))
+	mux.HandleFunc("DELETE /v1/projects/{slug}/environments/{environment}/insights/export/destinations/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.deleteAnalyticsExportDestination))))
+	// Ingest-key authenticated (ADR 20261205221000 §2); no account token.
+	mux.HandleFunc("OPTIONS /v1/events", ingestAnalyticsEventsPreflight)
+	mux.Handle("POST /v1/events", middleware.AuthLimitWithLimiter(middleware.AuthLimitConfig{Log: s.log}, s.apiAuthLimiter)(http.HandlerFunc(s.ingestAnalyticsEvents)))
 	// ADR 20261119102741 §3: analytics cohorts, targeted with gregale.cohort.
 	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/cohorts", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.listInsightCohorts)))
 	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/cohorts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createInsightCohort))))
@@ -5174,9 +5206,17 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/agent-connections/self/budget", s.authLimited(s.requireScope(api.ScopesReadSurface...)(agentconnections.SelfBudget(agentConnections))))
 	mux.HandleFunc("GET /v1/agent-connections/{id}/budget", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(agentconnections.Budget(agentConnections)))))
 	mux.HandleFunc("PUT /v1/agent-connections/{id}/budget", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(agentconnections.SetBudget(agentConnections)))))
+	// Opt-in approvals (ADR-20261104140058 amendment 2026-12-06).
+	mux.HandleFunc("GET /v1/account/agent-approvals", s.authLimited(s.requireScope(api.ScopesReadSurface...)(agentconnections.AccountApprovals(agentConnections))))
+	mux.HandleFunc("PUT /v1/account/agent-approvals", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(agentconnections.SetAccountApprovals(agentConnections)))))
+	mux.HandleFunc("DELETE /v1/account/agent-approvals", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(agentconnections.ResetAccountApprovals(agentConnections)))))
+	mux.HandleFunc("GET /v1/agent-connections/{id}/approvals", s.authLimited(s.requireScope(api.ScopesReadSurface...)(agentconnections.ConnectionApprovals(agentConnections))))
+	mux.HandleFunc("PUT /v1/agent-connections/{id}/approvals", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(agentconnections.SetConnectionApprovals(agentConnections)))))
+	mux.HandleFunc("DELETE /v1/agent-connections/{id}/approvals", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(agentconnections.ResetConnectionApprovals(agentConnections)))))
 	// ADR-20261112080601: a person undoes what one of their agents changed.
-	// The agent's own undo: planning is free, applying always waits for a
-	// person's approval (category undo, agentapproval.Classify).
+	// The agent's own undo: planning is free; applying waits for a person
+	// when the connection asks approval for undo, production or delete
+	// (category undo, agentapproval.Asks; ADR-20261104140058 am. 2026-12-06).
 	mux.HandleFunc("POST /v1/agent-connections/self/undo/plan", s.authLimited(s.requireScope(api.ScopesReadSurface...)(agentconnections.SelfUndoPlan(agentConnections))))
 	mux.HandleFunc("POST /v1/agent-connections/self/undo", s.authLimited(s.requireScope(api.ScopesReadSurface...)(agentconnections.SelfUndo(agentConnections))))
 	mux.HandleFunc("POST /v1/agent-connections/{id}/undo/plan", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(agentconnections.UndoPlan(agentConnections)))))
@@ -5665,6 +5705,7 @@ func (s *server) handler() http.Handler {
 	// is already in the customer's hand.
 	mux.HandleFunc("POST /v1/apps/{slug}/secrets/{key}/rotate", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(s.rotateAppSecret))))
 	mux.HandleFunc("POST /v1/apps/{slug}/secrets/{key}/undo", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(s.undoAppSecret))))
+	mux.HandleFunc("DELETE /v1/apps/{slug}/secrets/{key}/versions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(s.purgeAppSecretHistory))))
 	// ADR-20261128195037 §3: a person with a fresh authenticator check only.
 	mux.HandleFunc("POST /v1/apps/{slug}/env/exec", s.authLimited(s.requireMFA(s.requireEnvExecProof(s.envExecApp))))
 
@@ -6292,6 +6333,9 @@ func (s *server) handler() http.Handler {
 	// main package; the dashboard and the CLI read the same
 	// 17-entry list through independent paths.
 	mux.Handle("GET /v1/templates", s.dashboardChain(s.sessionAuth(http.HandlerFunc(s.listTemplates))))
+	// ADR-20261206162856: a one-click starter's archive, for the console's
+	// new-app wizard to upload. Same cookie-session gate as the catalog.
+	mux.Handle("GET /v1/templates/{name}/archive", s.dashboardChain(s.sessionAuth(http.HandlerFunc(s.templateArchive))))
 
 	// PR-C: /oauth/code-callback is the user-to-server OAuth callback
 	// (the "Connect GitHub" button flow). Sibling of /oauth/callback

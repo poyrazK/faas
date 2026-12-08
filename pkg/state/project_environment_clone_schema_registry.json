@@ -279,6 +279,15 @@
     "kind": "account_identity"
   },
   {
+    "table": "account_agent_approval_defaults",
+    "columns": [
+      "account_id",
+      "categories",
+      "updated_at"
+    ],
+    "kind": "account_identity"
+  },
+  {
     "table": "api_key_connect_grants",
     "columns": [
       "granted_at",
@@ -14163,6 +14172,31 @@
     }
   },
   {
+    "table": "object_derive_rules",
+    "columns": [
+      "account_id",
+      "allowed_values",
+      "app_id",
+      "bucket_id",
+      "created_at",
+      "enabled",
+      "id",
+      "managed_by",
+      "max_bytes",
+      "name",
+      "pattern",
+      "route",
+      "source",
+      "updated_at"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "app",
+      "strategy": "production_only"
+    }
+  },
+  {
     "table": "object_bucket_mutations",
     "columns": [
       "backend_fingerprint",
@@ -16043,6 +16077,7 @@
       "caller",
       "characters",
       "code_session_gb",
+      "cost_fraction",
       "cost_millicents",
       "empty_requests",
       "error_requests",
@@ -25163,6 +25198,7 @@
       "id",
       "name",
       "properties",
+      "source",
       "subject_hash",
       "value"
     ],
@@ -25174,6 +25210,59 @@
       "created_at",
       "environment_id",
       "key"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "analytics_ingest_keys",
+    "columns": [
+      "account_id",
+      "allowed_origins",
+      "created_at",
+      "created_by",
+      "environment_id",
+      "id",
+      "key_hash",
+      "key_prefix",
+      "kind",
+      "last_used_at",
+      "name",
+      "project_id",
+      "revoked_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "analytics_environment_settings",
+    "columns": [
+      "account_id",
+      "environment_id",
+      "request_cursor_at",
+      "request_cursor_id",
+      "request_events",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "analytics_export_destinations",
+    "columns": [
+      "account_id",
+      "config",
+      "created_at",
+      "cursor_event_id",
+      "enabled",
+      "environment_id",
+      "exported_through_day",
+      "id",
+      "kind",
+      "last_error",
+      "last_success_at",
+      "lease_until",
+      "name",
+      "next_attempt_at",
+      "project_id",
+      "secret_sealed"
     ],
     "kind": "operational"
   },

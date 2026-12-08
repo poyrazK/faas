@@ -233,6 +233,7 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	}
 	inst, err := m.Wake(ctx, WakeRequest{
 		Instance: req.Instance, ExecutionOnly: true, sandboxID: req.SandboxID, sandboxNetwork: network,
+		sandboxWarmCapture: req.warmCapture,
 		sandboxEgressAllow: req.EgressAllow, sandboxEgressDeny: req.EgressDeny,
 		sandboxManifest: manifest, sandboxDockerBoot: dockerBoot, AccountID: req.AccountID, Plan: req.Plan,
 		BaseKey: req.BaseKey, LayerKey: layer, VcpuCount: req.VcpuCount, MemSizeMiB: req.MemSizeMiB,

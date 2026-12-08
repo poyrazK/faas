@@ -106,3 +106,37 @@ func TestSecretDeletePurgesHistory(t *testing.T) {
 		t.Fatalf("versions after purge = %d, %v; want 0", len(list), err)
 	}
 }
+
+// DELETE …/secrets/{key}/versions destroys the earlier values and keeps the
+// current one, so a leaked value goes without removing the key the app reads
+// (ADR-20261128195037, amendment 2026-12-07).
+func TestSecretHistoryPurgeKeepsTheCurrentValue(t *testing.T) {
+	f := newConfigGuardFixture(t, "cfg-secret-history-purge", true)
+	f.write(http.MethodPut, "/secrets/LEAKED?guard=false", api.PutAppSecretRequest{Value: "leak_one"}, http.StatusOK)
+	f.write(http.MethodPut, "/secrets/LEAKED?guard=false", api.PutAppSecretRequest{Value: "fresh_two"}, http.StatusOK)
+	current := f.secretHash("LEAKED")
+	rec := f.e.Do(t, http.MethodDelete, "/v1/apps/"+f.app.Slug+"/secrets/LEAKED/versions", nil, nil)
+	var out api.SecretHistoryPurgeResponse
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil || out.Purged != 1 || out.Key != "LEAKED" {
+		t.Fatalf("purge = %d %s, want 1 purged", rec.Code, rec.Body.String())
+	}
+	var versions state.SecretVersionStore = *f.e.Store()
+	if list, err := versions.ListAppSecretVersions(context.Background(), f.app.AccountID, f.app.ID, "default", "LEAKED"); err != nil || len(list) != 0 {
+		t.Fatalf("versions after purge = %d, %v; want 0", len(list), err)
+	}
+	if !f.secretExists("LEAKED") || f.secretHash("LEAKED") != current {
+		t.Fatal("the purge changed or removed the current value")
+	}
+	if rec := f.e.Do(t, http.MethodPost, "/v1/apps/"+f.app.Slug+"/secrets/LEAKED/undo?guard=false", nil, nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("undo after purge = %d %s, want 404", rec.Code, rec.Body.String())
+	}
+	// Purging again, or a key that never had history, purges nothing.
+	rec = f.e.Do(t, http.MethodDelete, "/v1/apps/"+f.app.Slug+"/secrets/NEVER_SET/versions", nil, nil)
+	out = api.SecretHistoryPurgeResponse{}
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil || out.Purged != 0 {
+		t.Fatalf("purge without history = %d %s, want 0 purged", rec.Code, rec.Body.String())
+	}
+	if rec := f.e.Do(t, http.MethodDelete, "/v1/apps/missing-app/secrets/LEAKED/versions", nil, nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("purge for a missing app = %d %s, want 404", rec.Code, rec.Body.String())
+	}
+}

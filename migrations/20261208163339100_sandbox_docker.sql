@@ -1,4 +1,4 @@
--- filename: 20261207162025849_sandbox_docker.sql
+-- filename: 20261208163339100_sandbox_docker.sql
 -- migration-compat: expand
 
 -- +goose Up

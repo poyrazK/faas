@@ -1080,6 +1080,11 @@ type Manager struct {
 	adoptAdmittedRuntimes bool
 	// adoptionDriveBase: see WithAdoptionDriveBase.
 	adoptionDriveBase bool
+	// sandboxSlice holds faas-tenant-sandbox.slice's startup weight while
+	// sessions start (sandbox_slice.go).
+	sandboxSlice sandboxSliceCPU
+	// sandboxCPUSlice: see WithSandboxCPUSlice.
+	sandboxCPUSlice bool
 	// flatTenantCgroups: see WithFlatTenantCgroups.
 	flatTenantCgroups          bool
 	resourceLinks              map[string]ownedResourceLink
@@ -1492,6 +1497,9 @@ type Manager struct {
 	quietTick     time.Duration
 	quietMu       sync.Mutex
 	quietStates   map[string]*quietState
+	// quietBridgeGate, when set, has the instance bridges' gates quiesced
+	// before a pause and reopened after a resume (quiet_bridge_gate.go).
+	quietBridgeGate quietBridgeGateRef
 
 	// Idle ladder (ADR-20261107122928; idle_ladder.go). idleActivity is nil
 	// unless vmmd.toml sets idle_ladder; idleLadderOn applies levels L1 and
@@ -4169,6 +4177,10 @@ type WakeRequest struct {
 	// sandboxDocker marks a session running Docker: its lease gets the
 	// Docker Hub cache's vsock port (ADR-20261207161113 §6).
 	sandboxDocker bool
+	// sandboxWarmCapture marks a warm snapshot capture's VM, which
+	// launches in its plan's sub-slice, not the sandbox slice
+	// (sandbox_slice.go).
+	sandboxWarmCapture bool
 	// sandboxEgressAllow and sandboxEgressDeny are a web-mode session's
 	// domain policy (ADR-20261117091026 §3), set on the instance before it
 	// boots so no name escapes it.
@@ -5336,6 +5348,9 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	}
 	lease.buildMirrors = m.leaseBuildMirrors(req)
 	m.stampCgroupParent(&lease)
+	if parent := m.sandboxCgroupParent(req); parent != "" && !lease.IsBuilder {
+		lease.cgroupParent = parent
+	}
 	if lease.IsBuilder && req.BorrowedBuilder {
 		lease.cgroupParent = BorrowedBuilderCgroupParent
 	}
@@ -7190,6 +7205,10 @@ func (m *Manager) resumeAndProbe(ctx context.Context, op string, inst *Instance,
 	inst.migrationPaused, inst.warmSpare = false, false
 	m.mu.Unlock()
 	m.clearFrozen(inst) // Rewrites the adoption block, clearing all three.
+	// Once vmmd no longer reports the guest frozen, forwards go through its
+	// bridges: reopen their frozen gates now, not after the resume hook and
+	// healthcheck, or those seconds would refuse them as instance_frozen.
+	m.reopenBridges(context.WithoutCancel(ctx), instance)
 
 	if inst.ImageHealthcheckRequired {
 		checker, ok := m.vmm.(interface {

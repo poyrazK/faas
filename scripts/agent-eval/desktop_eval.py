@@ -21,6 +21,8 @@ turns, tool use, tokens, cost and time. The variants:
           screen's size and taking screen pixels, as before amendment 16
           scaled a screen larger than 1280x800 (compare with tree at
           --resolution 1920x1080)
+  one-step  the tree variant's tools without action steps: one action per
+          act call, as before amendment 23 (compare with tree)
   hosted  gregale_desktop, the stateless agents' tool, through the real
           platform: TestMetalAgentDesktopTool's bridge (--bridge) runs each
           call through apid, agentd, schedd and vmmd in a desktop VM
@@ -55,7 +57,7 @@ import agent_eval  # noqa: E402  (shares the Claude command parsing and runner)
 
 TASKS = HERE / "desktop_tasks.json"
 REPO = HERE.parent.parent
-VARIANTS = ("tree", "pixels", "tree-always", "full-size", "hosted")
+VARIANTS = ("tree", "pixels", "tree-always", "full-size", "one-step", "hosted")
 SERVER = "desktop"
 TOOLS = (f"mcp__{SERVER}__gregale_screenshot_sandbox_desktop", f"mcp__{SERVER}__gregale_act_sandbox_desktop")
 HOSTED_TOOLS = (f"mcp__{SERVER}__gregale_desktop",)
@@ -90,6 +92,9 @@ def load_tasks(path: Path = TASKS) -> list[dict]:
                 raise EvalError(f"task {t['id']}: setup kind {step['kind']}")
             if step["kind"] == "write" and ("content" in step) == ("content_file" in step):
                 raise EvalError(f"task {t['id']}: write needs content or content_file")
+            if "content_file" in step:
+                # Beside the task file, wherever --task-file puts it.
+                step["content_file"] = str(path.parent.resolve() / step["content_file"])
         if not t["checks"]:
             raise EvalError(f"task {t['id']} has no checks")
         for check in t["checks"]:
@@ -196,7 +201,7 @@ def apply_setup(docker: Docker, name: str, setup: list[dict]) -> None:
         if kind == "mkdir":
             docker.exec(name, ["mkdir", "-p", step["path"]])
         elif kind == "write":
-            content = step["content"].encode() if "content" in step else (HERE / step["content_file"]).read_bytes()
+            content = step["content"].encode() if "content" in step else Path(step["content_file"]).read_bytes()
             docker.write(name, step["path"], content)
         elif kind == "start":
             docker.start(name, step["cmd"])
@@ -287,7 +292,7 @@ def tool_use(metrics: dict, variant: str = "tree") -> dict:
     """The desktop tools' calls by what they asked for. In the tree-always
     variant every screenshot, and every act that answers with one, carries
     the tree unless the call says tree false: each counts as a tree read."""
-    use = {"screenshots": 0, "tree_reads": 0, "actions": 0, "element_actions": 0, "pixel_actions": 0}
+    use = {"screenshots": 0, "tree_reads": 0, "actions": 0, "element_actions": 0, "pixel_actions": 0, "step_calls": 0}
     pixel = {"click", "double_click", "triple_click", "right_click", "middle_click", "move", "drag", "mouse_down", "mouse_up"}
     default_tree = variant == "tree-always"
     names = [n for n, count in (metrics.get("tool_calls") or {}).items() for _ in range(count)]
@@ -302,11 +307,15 @@ def tool_use(metrics: dict, variant: str = "tree") -> dict:
         elif args.get("action") == "tree":
             use["tree_reads"] += 1
         elif "action" in args:
-            use["actions"] += 1
-            if args["action"] == "element":
-                use["element_actions"] += 1
-            elif args["action"] in pixel:
-                use["pixel_actions"] += 1
+            # action steps (amendment 23): each step is an action.
+            steps = (args.get("steps") or []) if args["action"] == "steps" else [args]
+            use["step_calls"] += args["action"] == "steps"
+            for step in steps:
+                use["actions"] += 1
+                if step.get("action") == "element":
+                    use["element_actions"] += 1
+                elif step.get("action") in pixel:
+                    use["pixel_actions"] += 1
             if args.get("screenshot", True) and args.get("tree", default_tree):
                 use["tree_reads"] += 1
         elif "sandbox_id" in args:
@@ -333,6 +342,8 @@ def claude_command(prompt: str, run_dir: Path, mcp_binary: str, docker: Docker, 
         args.append("-tree-always")
     elif variant == "full-size":
         args.append("-full-size")
+    elif variant == "one-step":
+        args.append("-one-step")
     if docker.ssh:
         args += ["-ssh", docker.ssh] + (["-ssh-key", docker.ssh_key] if docker.ssh_key else [])
     if docker.sudo:
@@ -429,6 +440,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     run = sub.add_parser("run", help="run tasks × variants")
     run.add_argument("--tasks", default="", help="comma-separated task ids (default: all)")
+    run.add_argument("--task-file", default=str(TASKS), help="the task list (desktop_tasks_hard.json: the harder set)")
     run.add_argument("--variants", default=",".join(VARIANTS))
     run.add_argument("--repeat", type=int, default=1)
     run.add_argument("--image", default="gregale/sandbox-desktop:eval")
@@ -441,9 +453,10 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--out", default="", help="results directory (default: a new temp directory)")
     run.add_argument("--keep", action="store_true", help="keep each run's desktop container")
     run.add_argument("--bridge", default="http://127.0.0.1:18790", help="the hosted variant's desktop bridge")
-    sub.add_parser("list", help="list the tasks")
+    listing = sub.add_parser("list", help="list the tasks")
+    listing.add_argument("--task-file", default=str(TASKS))
     options = parser.parse_args(argv)
-    tasks = load_tasks()
+    tasks = load_tasks(Path(options.task_file))
     if options.command == "list":
         for t in tasks:
             print(f"{t['id']:22} {t['kind']}")

@@ -23,6 +23,7 @@ import (
 	"compress/gzip"
 	"embed"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -39,7 +40,7 @@ import (
 //
 // Include private Python module filenames, which directory embedding omits.
 //
-//go:embed hello-node hello-node-private hello-python hello-go cron-example function-node function-python function-go function-node24 function-python313 function-rust event-worker queue-worker s3-uploader object-storage-node slack-bot rest-api-postgres rest-api-postgres-python cron-worker webhook-receiver ai-chat secret-reload-node customer-platform mcp-node mcp-node-tasks mcp-go mcp-go-tasks mcp-python mcp-python-tasks customer-operation-export customer-operation-job-export customer-operation-workflow-export data-api data-api-starter durable-entity-node data-api-teams data-api-support-console auth agent-stateless-node agent-infinity-rust
+//go:embed hello-node hello-node-private hello-python hello-go cron-example function-node function-python function-go function-node24 function-python313 function-rust event-worker queue-worker s3-uploader object-storage-node slack-bot rest-api-postgres rest-api-postgres-python cron-worker webhook-receiver ai-chat secret-reload-node customer-platform mcp-node mcp-node-tasks mcp-go mcp-go-tasks mcp-python mcp-python-tasks customer-operation-export customer-operation-job-export customer-operation-workflow-export data-api data-api-starter durable-entity-node data-api-teams data-api-support-console auth agent-stateless-node agent-infinity-rust flags-node
 //go:embed rest-api-postgres-python/runtime/*.py object-storage-python object-storage-python/runtime/*.py
 var FS embed.FS
 
@@ -136,6 +137,7 @@ var Names = []string{
 	"auth",
 	"agent-stateless-node",
 	"agent-infinity-rust",
+	"flags-node",
 }
 
 // unlisted templates stay embedded and materializable by name but are left
@@ -500,16 +502,29 @@ func TarGz(name, dest string) error {
 	if !Exists(name) {
 		return fmt.Errorf("unknown template %q", name)
 	}
-	rootFS, err := sub(name)
-	if err != nil {
-		return err
-	}
 	f, err := os.Create(dest)
 	if err != nil {
 		return fmt.Errorf("could not create %s: %w", dest, err)
 	}
-	defer func() { _ = f.Close() }()
-	gz := gzip.NewWriter(f)
+	if err := WriteTarGz(name, f); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// WriteTarGz writes the archive TarGz would write to w: the bytes
+// `gregale deploy --template` uploads, which apid also serves the console
+// for a one-click starter deploy.
+func WriteTarGz(name string, w io.Writer) error {
+	if !Exists(name) {
+		return fmt.Errorf("unknown template %q", name)
+	}
+	rootFS, err := sub(name)
+	if err != nil {
+		return err
+	}
+	gz := gzip.NewWriter(w)
 	defer func() { _ = gz.Close() }()
 	tw := tar.NewWriter(gz)
 	defer func() { _ = tw.Close() }()
@@ -663,6 +678,8 @@ func CategoryFor(name string) string {
 		return "mcp"
 	case "durable-entity-node":
 		return "durable-entities"
+	case "flags-node":
+		return "flags"
 	case "customer-operation-export", "customer-operation-job-export", "customer-operation-workflow-export":
 		return "operations"
 	}
@@ -697,6 +714,7 @@ var summaries = map[string]string{
 	"secret-reload-node":                 "Node.js and PostgreSQL app that reloads rotated secrets",
 	"customer-platform":                  "Node.js and PostgreSQL starter for multi-tenant apps",
 	"mcp-node":                           "Node.js MCP server with sample tools and prompts",
+	"flags-node":                         "Node.js app with a feature flag and a tracked event",
 	"mcp-node-tasks":                     "Node.js MCP server with durable MCP Tasks on PostgreSQL",
 	"mcp-go":                             "Go MCP server with sample tools",
 	"mcp-go-tasks":                       "Go MCP server with durable MCP Tasks on PostgreSQL",
@@ -726,8 +744,9 @@ var CategoryLabels = map[string]string{
 	"mcp":                "MCP server",
 	"operations":         "Long-running customer operation",
 	"durable-entities":   "Durable entities",
+	"flags":              "Feature flags and experiments",
 }
 
 // CategoryOrder is the canonical order in which `gregale init --list`
 // prints categories. Pins against accidental reorders in CategoryFor.
-var CategoryOrder = []string{"hello", "function", "event-driven", "stateless-contract", "ai", "mcp", "operations", "durable-entities"}
+var CategoryOrder = []string{"hello", "function", "event-driven", "stateless-contract", "ai", "mcp", "operations", "durable-entities", "flags"}

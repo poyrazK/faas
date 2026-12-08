@@ -21,7 +21,7 @@ authentication remains the application's responsibility.
 ### Before you start
 
 - Real-VM scenario tests are a preview. Join it once per account with
-  `gregale previews join scenario_tests`. `--validate`, `--engine local` and
+  `gregale feature join scenario_tests`. `--validate`, `--engine local` and
   `--engine simulated` need no opt-in.
 - Each workload in a run (the app plus every `services` entry) uses one
   developer app slot while the run is live: Free 1, Hobby 2, Pro 5, Scale 10.
@@ -817,7 +817,9 @@ for the run, bound like `gregale dev --postgres`: the serving app gets a
 app's release command gets `MIGRATION_DATABASE_URL`. Create the schema in a
 release command, for example `release: node migrate.js` in a Procfile. The
 runner deploys after both bindings are ready and fails the run if they are
-still provisioning after five minutes. Local `setup`, `command` and `cleanup`
+still provisioning after five minutes. If a release command fails, the run's error
+includes its last 15 output lines, redacted like other diagnostics, because
+the task receipt goes away with the test environment. Local `setup`, `command` and `cleanup`
 steps run on your machine and do not receive the database URL; reach the data
 through the app.
 
@@ -2720,8 +2722,8 @@ and macOS. The `local` block is used only by `--engine local`.
 
 ### Run the same scenario for JSON or CSV rows
 
-`--data` currently applies to the local engine. A JSON data file is an array of
-objects with the same fields in every row:
+`--data` applies to the local and real-VM engines. A JSON data file is an array
+of objects with the same fields in every row:
 
 ```json
 [
@@ -2777,6 +2779,29 @@ scenarios need a different data file. Validate before sending requests with:
 ```sh
 gregale test --validate --engine local --data cases.json
 ```
+
+On the real-VM engine, `gregale test` deploys once per profile and runs every
+row on that deploy:
+
+```sh
+gregale test --scenario exports --profile warm --data cases.json --report rows.json
+```
+
+Each row runs the trigger, requests, waits, checks and `command` with a fresh
+run ID (`${run.id}` and `GREGALE_TEST_RUN_ID`) and gets its own receipt;
+`deploy_run_id` and `GREGALE_TEST_DEPLOY_RUN_ID` name the shared deploy.
+Commands also receive `GREGALE_TEST_CASE` and `GREGALE_TEST_DATA_JSON`. Rows
+share the app's state, including databases and buckets, so key data by run ID.
+With `--profile cold` or `restored`, only the first row meets the cold or
+restored VM; later rows reach a running app. Lifecycle evidence and cleanup
+belong to the deploy, so a deploy failure fails every row. Rows always all run;
+`--fail-fast` stops later profiles. The scenario `timeout` applies per row:
+the shared deploy's budget, session lease and `--max-workload-minutes` estimate
+grow with the number of rows. The phase timeline follows the first row; its
+last phase fails when any row failed. Real-VM case data does not support staged
+`steps`, scenario `chaos`, resilience campaigns, behavior comparison, load,
+contained commands (`command_execution`), efficiency sampling or baselines,
+and row receipts are not replayable.
 
 Each row runs the whole scenario with a fresh run ID and capture map. Cases run
 in file order; `--repeat N` repeats all rows N times. With a manually supplied

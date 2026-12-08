@@ -223,13 +223,13 @@ func TestMediaCallsReserveAndSettle(t *testing.T) {
 	if got := totals["dall-e-3"]; got.Images != 2 || got.CostMillicents != 8000 || got.UsageUnknownRequests != 0 {
 		t.Fatalf("image rollup = %+v", got)
 	}
-	if got := totals["tts-1"]; got.Characters != 11 || got.CostMillicents != 17 || got.UsageUnknownRequests != 0 {
+	if got := totals["tts-1"]; got.Characters != 11 || got.CostMillicents != 16 || got.UsageUnknownRequests != 0 {
 		t.Fatalf("speech rollup = %+v", got)
 	}
 	if got := totals["whisper-1"]; got.AudioSeconds != 90 || got.CostMillicents != 900 {
 		t.Fatalf("transcription rollup = %+v", got)
 	}
-	if daily, _ := backend.AICost("integration-1"); daily != 8000+17+900 {
+	if daily, _ := backend.AICost("integration-1"); daily != 8000+16+900 {
 		t.Fatalf("daily cost = %d", daily)
 	}
 }

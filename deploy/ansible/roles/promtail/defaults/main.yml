@@ -84,6 +84,7 @@ promtail_journal_units:
   - faas-agentgw-netns.service
   - faas-agentgw-firewall.service
   - faas-agentgw-wg.service
+  - faas-agentgw-metrics.service
   - faas-gateway-obs-firewall.service
   - faas-agentproxyd.service
   - faas-overlay-tailscale.service

@@ -110,7 +110,7 @@ type dataAPIAgentsSearchJourney struct {
 // create the API, bind an AI integration, redeploy, and wait for the rows
 // that were there before search to be embedded. Then an agent reads the
 // schema and the rows through MCP, searches by text through the match
-// function, and finds a write waits for a person's approval. Last, the
+// function, and finds a write waits for a person once the connection opts into approvals. Last, the
 // drain schedule is set and removed, and the API and database are deleted.
 //
 // The run's shared probe is the AI provider: its /v1/embeddings answers
@@ -144,7 +144,7 @@ func TestDataAPIAgentsAndSearch(t *testing.T) {
 	s.step("mcp_on", j.mcpOn)
 	s.check("mcp_reads_schema_and_rows", j.mcpReads)
 	s.check("mcp_searches_by_text", j.needsAI(j.mcpSearches))
-	s.check("mcp_write_waits_for_approval", j.mcpWriteWaits)
+	s.check("mcp_write_waits_once_approvals_opted_in", j.mcpWriteWaits)
 	s.check("query_insights_rank_shapes", j.queryInsights)
 	s.check("drain_schedule_set_and_removed", j.drainSchedule)
 	s.check("scheduled_job_runs_as_cron_and_is_removed", j.scheduledJob)
@@ -256,7 +256,7 @@ func (j *dataAPIAgentsSearchJourney) backfillReported(t *testing.T) {
 }
 
 // mcpOn gives MCP agents the API's data and opens a session with a key that
-// may read data and deploy (writes still wait for a person).
+// may read data and deploy (writes run without a person by default).
 func (j *dataAPIAgentsSearchJourney) mcpOn(t *testing.T) {
 	j.tg.ok(t, 5*time.Minute, "data-api", "configure", j.app, "--mcp", "on")
 	key, id := j.tg.scopedKeyWithID(t, j.root, "data-agent", "agent", "data:read", "deploy:write")
@@ -301,13 +301,33 @@ func (j *dataAPIAgentsSearchJourney) mcpSearches(t *testing.T) {
 	}
 }
 
-// mcpWriteWaits: an agent's insert waits for a person's approval.
+// mcpWriteWaits: approvals are opt-in (ADR-20261104140058 amendment
+// 2026-12-06). The connection asks only before billing by default; once a
+// person opts it into production approvals, an agent's insert waits, and a
+// reset returns it to the default. Nothing is inserted, so later checks see
+// the seeded rows only.
 func (j *dataAPIAgentsSearchJourney) mcpWriteWaits(t *testing.T) {
+	// Another run may have left an account default on the shared account.
+	j.tg.ok(t, time.Minute, "mcp", "approval", "set", "--reset")
+	before := object(t, j.tg.ok(t, time.Minute, "mcp", "connection", "approval", "get", j.mcpConnection).stdout)
+	if str(before, "source") != "default" || compact(before["approval_categories"]) != `["billing"]` {
+		t.Fatalf("a new connection's approvals: %s", compact(before))
+	}
+	on := object(t, j.tg.ok(t, time.Minute, "mcp", "connection", "approval", "set", j.mcpConnection, "production").stdout)
+	if str(on, "source") != "connection" {
+		t.Fatalf("approvals --set production: %s", compact(on))
+	}
+	defer func() {
+		off := object(t, j.tg.ok(t, time.Minute, "mcp", "connection", "approval", "set", j.mcpConnection, "--reset").stdout)
+		if str(off, "source") != "default" {
+			t.Errorf("approvals --reset: %s", compact(off))
+		}
+	}()
 	result := j.mcp.call(t, "tools/call", map[string]any{"name": "gregale_insert_data", "arguments": map[string]any{
 		"app": j.app, "relation": "journey_docs", "rows": map[string]any{"id": "agent", "title": "Agent note", "body": "written by an agent"}}})
 	raw, _ := json.Marshal(result)
 	if !strings.Contains(string(raw), "approval_required") {
-		t.Fatalf("an agent's insert ran without approval: %s", tail(string(raw), 600))
+		t.Fatalf("an opted-in agent's insert ran without approval: %s", tail(string(raw), 600))
 	}
 }
 
@@ -430,13 +450,18 @@ func (j *dataAPIAgentsSearchJourney) queryInsights(t *testing.T) {
 // then replaces the file: the old link stops working, the new bytes have
 // their own links (ADR-20261021101510 amendment 4).
 func (j *dataAPIAgentsSearchJourney) signedFileLink(t *testing.T) {
-	enabled := object(t, j.tg.ok(t, 5*time.Minute, "data-api", "storage", "enable", j.app, "--bucket", j.tg.slug("files")).stdout)
+	// Registered before enable: a bucket left behind makes the app
+	// undeletable, so cleanup must run whichever check below fails.
+	bucket := j.tg.slug("files")
+	t.Cleanup(func() { j.removeStorage(t, bucket) })
+	enabled := object(t, j.tg.ok(t, 5*time.Minute, "data-api", "storage", "enable", j.app, "--bucket", bucket).stdout)
 	buckets := asList(field(enabled, "buckets"))
+	if len(buckets) == 1 && str(buckets[0], "name") != "" {
+		bucket = str(buckets[0], "name")
+	}
 	if len(buckets) != 1 || str(buckets[0], "name") == "" {
 		t.Fatalf("storage enable bound no bucket: %s", compact(enabled))
 	}
-	bucket := str(buckets[0], "name")
-	t.Cleanup(func() { j.removeStorage(t) })
 	key := str(object(t, j.tg.ok(t, 5*time.Minute, "data-api", "server-key", "create", j.app).stdout), "key")
 	if key == "" {
 		t.Fatal("server-key create showed no key")
@@ -479,8 +504,6 @@ func (j *dataAPIAgentsSearchJourney) signedFileLink(t *testing.T) {
 	}
 }
 
-// removeStorage deletes the bucket storage enable created: data-api delete
-// refuses an app that owns one.
 // agentScope lists the agent's connection with one table, its own subject
 // and reads only (ADR-20261205134954). It then sees only that table and only
 // the row its claim and subject pick, is refused elsewhere, and the refusal
@@ -523,10 +546,19 @@ func toolCallText(t *testing.T, s *mcpSession, name string, args map[string]any)
 	return string(raw)
 }
 
-func (j *dataAPIAgentsSearchJourney) removeStorage(t *testing.T) {
-	key := j.tg.scopedKey(t, "storage")
-	if id := j.tg.findBucket(key, j.app); id != "" {
-		j.tg.removeBucket(t, key, &journeyBucket{app: j.app, id: id})
+// removeStorage deletes the bucket storage enable created: data-api delete
+// refuses an app that owns one. It empties and deletes it with the owner's
+// CLI login; the scoped-key lookup it used found no bucket on prod (run on
+// rc.398, 2026-12-06), leaving the app undeletable.
+func (j *dataAPIAgentsSearchJourney) removeStorage(t *testing.T, bucket string) {
+	if j.tg.keep && t.Failed() {
+		t.Logf("keeping bucket %s of %s for debugging (GREGALE_E2E_KEEP=1)", bucket, j.app)
+		return
+	}
+	for _, args := range [][]string{{"bucket", "purge", j.app, bucket, "--yes"}, {"bucket", "delete", j.app, bucket, "--yes"}} {
+		if res := j.tg.run(t, 2*time.Minute, args...); res.exit != 0 && !strings.Contains(res.problem(), "not_found") {
+			t.Logf("warning: cleanup %s: %s", strings.Join(args[:2], " "), res.problem())
+		}
 	}
 }
 

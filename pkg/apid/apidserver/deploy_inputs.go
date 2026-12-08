@@ -519,7 +519,7 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 	//   - Source root: a database file under a `data/` or `db/` directory
 	//     at the selected root (pkg/statelessshape).
 	// Both pass the same spooled tarball — no extra I/O.
-	if prob := scanForStatefulShapeAtRoot(sourcePath, dockerfile, sourceRoot); prob != nil {
+	if prob := scanForAppStatefulShapeAtRoot(sourcePath, dockerfile, sourceRoot, "", app); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
@@ -880,7 +880,27 @@ func scanForStatefulShapeWithDockerfileAtRoot(path string, dockerfileFlag bool, 
 	if dockerfilePath == "" {
 		dockerfilePath = "Dockerfile"
 	}
-	if filepath.Clean(dockerfilePath) != dockerfilePath || dockerfilePath == "." || escapesArchiveRoot(dockerfilePath) || strings.ContainsAny(dockerfilePath, "\\\x00") {
+	return scanStatefulShape(path, dockerfileFlag, sourceRoot, dockerfilePath)
+}
+
+// scanForAppStatefulShapeAtRoot is scanForStatefulShapeWithDockerfileAtRoot
+// for an app's build. A Compose build.dockerfile_inline (ADR-20261207190000)
+// replaces the source's Dockerfile, so the inline text is checked instead of
+// any Dockerfile in the source; the source's data files are checked either way.
+func scanForAppStatefulShapeAtRoot(path string, dockerfileFlag bool, sourceRoot, dockerfilePath string, app state.App) *api.Problem {
+	if app.Manifest.DockerfileBuild.InlineDockerfile() == "" {
+		return scanForStatefulShapeWithDockerfileAtRoot(path, dockerfileFlag, sourceRoot, dockerfilePath)
+	}
+	if prob := scanStatefulShape(path, false, sourceRoot, ""); prob != nil {
+		return prob
+	}
+	return inlineDockerfileProblem(app.Manifest.DockerfileBuild)
+}
+
+// scanStatefulShape applies the stateless checks to the source root and to the
+// Dockerfile at dockerfilePath; "" checks no Dockerfile.
+func scanStatefulShape(path string, dockerfileFlag bool, sourceRoot, dockerfilePath string) *api.Problem {
+	if dockerfilePath != "" && (filepath.Clean(dockerfilePath) != dockerfilePath || dockerfilePath == "." || escapesArchiveRoot(dockerfilePath) || strings.ContainsAny(dockerfilePath, "\\\x00")) {
 		return api.NewProblem(http.StatusBadRequest, api.CodeSourceInvalid, "Bad Dockerfile path", "Dockerfile must be a relative path within the selected source root")
 	}
 	logicalRoot, rootErr := archiveLogicalRoot(path, sourceRoot)
@@ -912,7 +932,8 @@ func scanForStatefulShapeWithDockerfileAtRoot(path string, dockerfileFlag bool, 
 		if !inRoot {
 			continue
 		}
-		if rel != dockerfilePath && hdr.Typeflag == tar.TypeReg && statelessshape.StateDirOf(rel) != "" {
+		selected := dockerfilePath != "" && rel == dockerfilePath
+		if !selected && hdr.Typeflag == tar.TypeReg && statelessshape.StateDirOf(rel) != "" {
 			header := make([]byte, statelessshape.HeaderBytes)
 			n, _ := io.ReadFull(tr, header)
 			if statelessshape.DatabaseFile(rel, header[:n]) {
@@ -924,7 +945,7 @@ func scanForStatefulShapeWithDockerfileAtRoot(path string, dockerfileFlag bool, 
 		// Only read the selected Dockerfile within the source root. We do this
 		// lazily — dockerfileMaxBytes caps the read so a hostile
 		// heredoc can't pin apid.
-		if rel == dockerfilePath {
+		if selected {
 			if hdr.Typeflag != tar.TypeReg || hdr.Size > dockerfileMaxBytes {
 				return api.NewProblem(http.StatusBadRequest, api.CodeSourceInvalid, "Bad Dockerfile", "selected Dockerfile must be a bounded regular file")
 			}
@@ -1133,6 +1154,22 @@ func scanDockerfileForStatefulShape(b []byte) (reason string, datastore bool) {
 		return fmt.Sprintf("FROM %s runs a datastore, which loses its data when the app parks; %s", base, hint), true
 	}
 	return "", false
+}
+
+// inlineDockerfileProblem applies the accept-time Dockerfile checks to a
+// Compose build.dockerfile_inline (ADR-20261207190000), which no scan of the
+// source reads.
+func inlineDockerfileProblem(options *api.DockerfileBuildOptions) *api.Problem {
+	inline := options.InlineDockerfile()
+	if inline == "" {
+		return nil
+	}
+	if reason, datastore := scanDockerfileForStatefulShape([]byte(inline)); datastore {
+		return api.ErrStatelessDatastore("dockerfile", reason)
+	} else if reason != "" {
+		return api.ErrStatelessOnlyViolation("dockerfile", reason)
+	}
+	return nil
 }
 
 // truthyFlagLiterals are the string values the multipart dockerfile

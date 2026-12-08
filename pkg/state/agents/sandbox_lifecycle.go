@@ -58,6 +58,9 @@ type SandboxClaim struct {
 	DesktopResolution string
 	// Record records the session's browser (ADR-20261201081510 §2).
 	Record bool
+	// Exec marks a session gregale_sandbox opened: it takes exec and file
+	// actions (ADR-20261207200000 §2).
+	Exec bool
 	// Locale is the session's locale, timezone and location
 	// (ADR-20261204171327 §1): its start commands carry them.
 	Locale SessionLocale
@@ -248,7 +251,7 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 		VolumeStoredBackupID: row.VolumeStoredBackupID, ID: row.ID, AccountID: row.AccountID, Plan: row.Plan, RAMMB: int(row.RamMb), Network: row.NetworkMode,
 		WorkspaceKey: row.WorkspaceKey, WorkspaceMissing: row.WorkspaceMissing, ImageKey: row.ImageKey,
 		ImageMissing: row.FromImage && row.ImageKey == "", StartCmd: row.StartCmd, ReadyCmd: row.ReadyCmd,
-		ReadyTimeout: time.Duration(row.ReadyTimeoutS) * time.Second, Browser: row.Browser, DesktopResolution: row.DesktopResolution, Record: row.Record, Task: task, EgressAllow: row.EgressAllow, EgressDeny: row.EgressDeny, LeaseToken: token,
+		ReadyTimeout: time.Duration(row.ReadyTimeoutS) * time.Second, Browser: row.Browser, DesktopResolution: row.DesktopResolution, Record: row.Record, Exec: api.IsSandboxExecActionKind(row.FirstActionKind), Task: task, EgressAllow: row.EgressAllow, EgressDeny: row.EgressDeny, LeaseToken: token,
 		CreatedAt: row.CreatedAt.Time.UTC(), Preset: row.Preset,
 		Locale:        localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),
 		Device:        deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent),

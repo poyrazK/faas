@@ -5343,6 +5343,46 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/auth/verify-email/confirm:
+    post:
+      tags: [auth]
+      operationId: verifyEmailWithKey
+      summary: Verify the email address with the token from the mailed link.
+      description: |
+        The browser-free way to spend a verification link: send the `token`
+        query value of the mailed link with the account's own full-access API
+        key. The token proves the mailbox and the key proves the account, as
+        a signed-in browser does on the link page. A token issued for another
+        account is refused with `403` and is not spent, as is a link from
+        another Gregale (`409`) when `link_host` is sent. Only these token
+        refusals (`403`, `410`) count toward the per-IP limit shared with the
+        sign-in routes. Available after the 30-day verification period ends,
+        when other routes answer `email_verification_required`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EmailVerificationConfirmRequest'}
+      responses:
+        '200':
+          description: The address is verified, or already was.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EmailVerificationConfirmResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409':
+          description: The link was mailed by another Gregale (`verification_link_other_server`); the token is not spent.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '410':
+          description: The token is invalid, expired or already used.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/auth/sessions/revoke_all:
     post:
       tags: [auth]
@@ -11042,6 +11082,37 @@ paths:
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/secrets/{key}/versions:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/SecretKey'
+      - $ref: '#/components/parameters/EnvScope'
+    delete:
+      tags: [secrets]
+      operationId: purgeAppSecretHistory
+      summary: Destroy a sealed secret's retained earlier values.
+      description: |
+        Deletes every retained earlier value of the key and keeps its current
+        value, so a leaked value can be destroyed after a rotation without
+        removing the key the app still reads. `undo` and rollbacks can no
+        longer restore the destroyed values. No configuration changes, so no
+        config revision is written. A key with no earlier values purges
+        nothing.
+      responses:
+        '200':
+          description: How many earlier values were destroyed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretHistoryPurgeResponse'}
+        '400':
+          description: 'Invalid key or scope of the purge: any of {secret_invalid_key, env_scope_invalid, env_scope_reserved}.'
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/CapacityUnavailable'}
   /v1/apps/{slug}/env/exec:
@@ -18603,6 +18674,26 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      tags: [secrets]
+      operationId: purgeSecretGroupValueHistory
+      summary: Destroy the retained earlier values of a key of a secret group.
+      description: |
+        Deletes every retained earlier value of the key and keeps its current
+        value, so a leaked value can be destroyed after a rotation without
+        unsetting the key linked apps still read. `undo` can no longer bring
+        the destroyed values back. A key with no earlier values purges nothing.
+      responses:
+        '200':
+          description: How many earlier values of the group key were destroyed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretHistoryPurgeResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
   /v1/secret-groups/{name}/values/{key}/undo:
     parameters:
       - name: name
@@ -18661,6 +18752,26 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      tags: [secrets]
+      operationId: purgeOrgSecretGroupValueHistory
+      summary: Destroy the retained earlier values of a key of a secret group of an organization.
+      description: |
+        For an organization group, deletes every retained earlier value of the key and keeps its current
+        value, so a leaked value can be destroyed after a rotation without
+        unsetting the key linked apps still read. `undo` can no longer bring
+        the destroyed values back. A key with no earlier values purges nothing.
+      responses:
+        '200':
+          description: How many earlier values of the organization group key were destroyed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretHistoryPurgeResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
   /v1/orgs/{organization}/secret-groups/{name}/values/{key}/undo:
     parameters:
       - $ref: '#/components/parameters/OrgProjectOrganization'
@@ -24593,6 +24704,132 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/agent-connections/{id}/approvals:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: API key id of the connected agent.
+        schema: {type: string}
+    get:
+      tags: [keys]
+      operationId: agentConnectionApprovals
+      summary: Read what a connected agent asks a person to approve.
+      description: |
+        The kinds of action this agent must have a person approve before
+        Gregale carries them out, and where that comes from: the
+        connection's own choice, the account's default or the platform
+        default (billing changes only). An organization's floor is
+        included. An agent key may read only its own.
+      responses:
+        '200':
+          description: The agent's approval setting.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentApprovalSettingsResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    put:
+      tags: [keys]
+      operationId: setAgentConnectionApprovals
+      summary: Choose what a connected agent asks a person to approve.
+      description: |
+        Sets the connection's own approval categories, overriding the
+        account's default. Needs an admin credential; an agent cannot change
+        its own. An organization's floor and the agent's budget still apply.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AgentApprovalSettingsRequest'}
+      responses:
+        '200':
+          description: The agent's approval setting after the change.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentApprovalSettingsResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      tags: [keys]
+      operationId: resetAgentConnectionApprovals
+      summary: Make a connected agent follow the account's approval default.
+      description: |
+        Forgets the connection's own approval categories, so it follows the
+        account's default again. Needs an admin credential.
+      responses:
+        '200':
+          description: The agent's approval setting after the reset.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentApprovalSettingsResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/account/agent-approvals:
+    get:
+      tags: [keys]
+      operationId: accountAgentApprovals
+      summary: Read what the account's agents ask a person to approve.
+      description: |
+        The approval categories of every agent connection that did not
+        choose its own: the account's default when it set one, otherwise
+        the platform default, which asks only before billing changes.
+      responses:
+        '200':
+          description: The account's approval default.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentApprovalSettingsResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    put:
+      tags: [keys]
+      operationId: setAccountAgentApprovals
+      summary: Choose what the account's agents ask a person to approve.
+      description: |
+        Sets the approval categories of every agent connection of the
+        account that did not choose its own, existing ones included. Needs
+        an admin credential; agents cannot change it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AgentApprovalSettingsRequest'}
+      responses:
+        '200':
+          description: The account's approval default after the change.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentApprovalSettingsResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      tags: [keys]
+      operationId: resetAccountAgentApprovals
+      summary: Return the account's agents to the platform approval default.
+      description: |
+        Forgets the account's default, so agent connections that did not
+        choose their own ask only before billing changes. Needs an admin
+        credential.
+      responses:
+        '200':
+          description: The account's approval default after the reset.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentApprovalSettingsResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/agent-connections/self/undo/plan:
     post:
       tags: [keys]
@@ -24600,7 +24837,8 @@ paths:
       summary: Plan undoing the calling agent's own changes.
       description: |
         An agent key plans an undo of its own changes, like a person's plan.
-        Applying it needs a person's approval.
+        Applying it needs a person's approval when the connection asks
+        approval for undo or production changes.
       requestBody:
         required: true
         content:
@@ -25702,6 +25940,34 @@ paths:
                 - {"name": "hello-node", "category": "hello", "description": "minimal Node.js HTTP server — first-touch smoke test"}
                 - {"name": "cron-worker", "category": "stateless-contract", "description": "scheduled job worker with retries — bring your own schedule"}
         '401': {$ref: '#/components/responses/Unauthorized'}
+  /v1/templates/{name}/archive:
+    get:
+      tags: [templates]
+      operationId: getTemplateArchive
+      security: [{cookieAuth: []}]
+      summary: Archive of a one-click starter, for the console to deploy.
+      description: |
+        Cookie-session-authenticated (NOT API-key), like the catalog.
+        Returns the tar.gz that `gregale deploy --template NAME` uploads. The console uploads it through
+        `POST /v1/uploads` when a starter's catalog row carries `deploy`.
+
+        Only a listed starter with a `deploy` hint is served, and only while
+        the `one_click_starters` platform flag is on for the account. Any
+        other name answers 404 `not_found`.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: The starter's name, as `GET /v1/templates` lists it.
+          schema: {type: string, example: hello-node}
+      responses:
+        '200':
+          description: The starter's source archive, one top-level directory named after the starter.
+          content:
+            application/gzip:
+              schema: {type: string, format: binary}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
   # ─── Usage ────────────────────────────────────────────────────────────────
   /v1/usage:
     get:
@@ -27688,6 +27954,37 @@ paths:
           content:
             text/html:
               schema: {type: string}
+  /v1/events:
+    options:
+      tags: [flags]
+      operationId: preflightAnalyticsEvents
+      summary: CORS preflight for browser analytics events.
+      description: "Allows POST with Authorization and Content-Type from any origin; the POST itself checks the browser key's allowed origins."
+      security: []
+      responses:
+        '204': {description: The preflight answer.}
+    post:
+      tags: [flags]
+      operationId: postAnalyticsEvents
+      summary: Send analytics events with an ingest key.
+      description: "Events from any backend (server key) or a browser (browser key, from its allowed origins). Each event names its customer by customer_id or customer_ref (the platform tenant's external reference); unknown customers are dropped. Names starting gregale. are reserved and counted invalid. A server key sent with an Origin header is refused. Accepted events count against the monthly event quota; browser events never feed experiments. Each key sends at most 20 batches a second."
+      security:
+        - analyticsIngestKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/IngestEventsRequest'}
+      responses:
+        '200':
+          description: What happened to each ingested event, and this month's event usage.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FlagEventsResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/apps/{slug}/realtime/endpoints/{id}/principals/messages/{message_id}/receipt:
     parameters:
       - $ref: '#/components/parameters/ManagedRealtimeSlugPath'
@@ -32000,6 +32297,10 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: Platform-issued short-lived RS256 workload JWT with audience gregale:operations. Current invocation claim proof is also required.
+    analyticsIngestKey:
+      type: http
+      scheme: bearer
+      description: "An analytics ingest key: a secret server key (gik_s_) or a publishable browser key (gik_p_)."
     flagsWorkloadIdentity:
       type: http
       scheme: bearer
@@ -37358,6 +37659,73 @@ components:
           description: Plan fee plus every meter's projected usage charge for the month, in millicents. Present only when every meter has an available forecast; it excludes the components listed in missing_bill_components.
         bill_estimate_available: {type: boolean}
         missing_bill_components: {type: array, items: {type: string}}
+    IngestEvent:
+      description: "One event for POST /v1/events: a FlagEvent whose customer is named by customer_id or customer_ref."
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: {type: string, pattern: '^[a-z][a-z0-9_.-]{0,63}$'}
+        customer_id: {type: string, format: uuid}
+        customer_ref: {type: string, maxLength: 256, description: The platform tenant's external reference.}
+        value: {type: integer, format: int64, minimum: -1000000000000, maximum: 1000000000000}
+        at: {type: string, format: date-time}
+        subject: {type: string, maxLength: 128}
+        properties:
+          type: object
+          maxProperties: 10
+          additionalProperties: {type: string, maxLength: 256}
+        flags:
+          type: object
+          maxProperties: 32
+          additionalProperties: {type: string}
+    IngestEventsRequest:
+      description: A batch of events sent with an ingest key.
+      type: object
+      additionalProperties: false
+      required: [events]
+      properties:
+        events:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: {$ref: '#/components/schemas/IngestEvent'}
+    AnalyticsExportEvent:
+      description: One exported analytics event (an NDJSON line).
+      type: object
+      required: [id, name, at, customer_id, value, properties, flags, source]
+      properties:
+        id: {type: integer, format: int64}
+        name: {type: string}
+        at: {type: string, format: date-time}
+        customer_id: {type: string, format: uuid}
+        subject_hash: {type: string}
+        value: {type: integer, format: int64}
+        properties: {type: object, additionalProperties: {type: string}}
+        flags: {type: object, additionalProperties: {type: string}}
+        source: {type: string, enum: [app, server, browser, request]}
+    FlagEventsResponse:
+      description: Accepted and dropped events of a batch, with the month's event usage.
+      type: object
+      required: [accepted, dropped, month]
+      properties:
+        accepted: {type: integer}
+        exposures: {type: integer, description: "Exposures that matched a running subject experiment of an active customer."}
+        dropped:
+          type: object
+          required: [quota, unknown_customer, name_limit, invalid]
+          properties:
+            quota: {type: integer, description: Over the monthly event quota.}
+            unknown_customer: {type: integer, description: Not an active platform tenant of the account.}
+            name_limit: {type: integer, description: A new event name over the environment's name bound.}
+            invalid: {type: integer, description: "Invalid name or value, or a time outside the accepted window."}
+        month:
+          type: object
+          required: [limit, accepted, dropped]
+          properties:
+            limit: {type: integer, format: int64}
+            accepted: {type: integer, format: int64}
+            dropped: {type: integer, format: int64}
     PostgresChangeFeed:
       description: Allowlisted columns of one table whose row changes are captured.
       type: object
@@ -42758,6 +43126,16 @@ components:
           items:
             $ref: '#/components/schemas/ConfigFile'
           description: "Files written into the main workload's filesystem when the app is deployed. Set from the app's Compose service configs."
+        hostname:
+          type: string
+          maxLength: 64
+          description: "The guest's hostname, from the app's Compose service hostname. Omitted means the platform default."
+        extra_hosts:
+          type: array
+          maxItems: 64
+          items:
+            $ref: '#/components/schemas/HostEntry'
+          description: "Lines added to the guest's /etc/hosts, from the app's Compose service extra_hosts."
         stop_grace_period:
           type: [string, "null"]
           description: "OCI StopGracePeriod as a Go duration string (e.g. \"30s\"). Per-plan cap (Hobby 30s, Pro 60s, Scale 120s) enforced by Validate."
@@ -50969,6 +51347,20 @@ components:
           type: string
           description: "One-line customer-facing blurb."
           example: "minimal Node.js HTTP server — first-touch smoke test"
+        deploy: {$ref: '#/components/schemas/TemplateDeploy'}
+    TemplateDeploy:
+      description: |
+        How the console deploys a starter that needs no setup:
+        upload GET /v1/templates/{name}/archive, setting runtime and handler
+        for a function starter. Present only on such starters, and only while
+        the one_click_starters platform flag is on; absent, the starter keeps
+        the CLI step.
+      type: object
+      required: [type]
+      properties:
+        type: {type: string, enum: [app, function]}
+        runtime: {type: string, description: "The function runtime, e.g. node22. Function starters only.", example: "node22"}
+        handler: {type: string, description: "The function handler. Function starters only.", example: "handler.handler"}
     # ─── Crons ────────────────────────────────────────────────────────────
     CronResponse:
       description: "An app schedule: either an HTTP-path cron or a deployment-attached command cron."
@@ -52060,6 +52452,28 @@ components:
         versions:
           type: array
           items: {$ref: '#/components/schemas/SecretGroupValueVersion'}
+    SecretHistoryPurgeResponse:
+      description: A history purge of one key; the key's current value is unchanged.
+      type: object
+      required: [key, purged]
+      properties:
+        key: {type: string}
+        scope:
+          type: string
+          description: Deployment scope of an app key; absent for a group key.
+        group:
+          type: string
+          description: Secret group of a group key; absent for an app key.
+        purged:
+          type: integer
+          format: int64
+          description: Number of retained earlier values destroyed.
+        project_environment:
+          type: string
+          description: |
+            The app's project environment when it also shares the key. Its
+            earlier values are retained apart and this purge does not reach
+            them; absent otherwise.
     SecretGroupValueUndoResponse:
       description: A group key after an undo, and the retained version it restored.
       type: object
@@ -53162,6 +53576,18 @@ components:
           type: string
           format: byte
           description: "The file's bytes, base64-encoded (at most 64 KiB)."
+    HostEntry:
+      type: object
+      description: "A Compose extra_hosts entry: the name resolves to the address in the guest's /etc/hosts."
+      required: [host, ip]
+      properties:
+        host:
+          type: string
+          maxLength: 253
+          description: "The host name."
+        ip:
+          type: string
+          description: "The IPv4 or IPv6 address it resolves to."
     ComposeResources:
       type: object
       description: "A Compose service's deploy.replicas and deploy.resources.limits, converted to app settings. Omitted fields are undeclared and keep the app's own settings."
@@ -53277,6 +53703,16 @@ components:
           type: string
           pattern: '^[0-9a-f]{64}$'
           description: "SHA-256 identifying the Compose configs written into the service's filesystem, without their content. Omitted when it has none."
+        hostname:
+          type: string
+          maxLength: 64
+          description: "The service's Compose hostname, which its guest uses. Omitted when it declares none."
+        extra_hosts:
+          type: array
+          maxItems: 64
+          items:
+            $ref: '#/components/schemas/HostEntry'
+          description: "The service's Compose extra_hosts, added to its guest's /etc/hosts."
         resources:
           $ref: '#/components/schemas/ComposeResources'
         command:
@@ -57285,6 +57721,24 @@ components:
           items: {$ref: '#/components/schemas/AgentUndoItem'}
         undone: {type: integer, minimum: 0, description: "Changes undone."}
         failed: {type: integer, minimum: 0, description: "Changes whose undo was refused."}
+    AgentApprovalSettingsRequest:
+      description: "Kinds of action a person must approve: category names, or [\"all\"] or [\"none\"] alone."
+      type: object
+      required: [approval_categories]
+      additionalProperties: false
+      properties:
+        approval_categories:
+          type: array
+          items: {type: string, enum: [delete, production, credentials, billing, undo, all, none]}
+    AgentApprovalSettingsResponse:
+      description: The approval setting that applies to the account's agents or to one agent.
+      type: object
+      required: [approval_categories, source]
+      properties:
+        connection_id: {type: string, description: "The agent connection; absent for the account default."}
+        approval_categories: {type: array, items: {type: string}, description: "Kinds of action a person must approve, the organization's floor included."}
+        source: {type: string, enum: [connection, account, default], description: "Where the setting comes from."}
+        floor: {type: array, items: {type: string}, description: "The organization's minimum, when it set one."}
     AgentBudgetRequest:
       description: "Sets an agent connection's budget: exactly one of monthly_cents, unlimited or default."
       type: object
@@ -57307,7 +57761,7 @@ components:
         approval_categories:
           type: array
           description: Kinds of action every agent acting in the organization must have a person approve; omit to keep the current ones.
-          items: {type: string, enum: [delete, production, credentials, billing]}
+          items: {type: string, enum: [delete, production, credentials, billing, undo]}
         approval_channels:
           type: array
           maxItems: 5
@@ -57466,7 +57920,7 @@ components:
           type: [string, "null"]
           description: PRESENT ONLY on POST /v1/keys and POST /v1/keys/{id}/rotate responses. Never returned again.
         projects: {type: array, items: {type: string}, description: "Project slugs the key was limited to, on the create response of a limited agent key."}
-        approval_categories: {type: array, items: {type: string, enum: [delete, production, credentials, billing]}, description: "Kinds of action the agent key must have a person approve, on the create response when the request chose them."}
+        approval_categories: {type: array, items: {type: string, enum: [delete, production, credentials, billing, undo]}, description: "Kinds of action the agent key must have a person approve, on the create response when the request chose them."}
       example: {id: "0123456789abcdef0123456789abcdef", org_id: "8b1f5e5d-273e-5a18-ae00-58fceba4fe6c", prefix: "fp_live_ab12cd34", label: "ci-deploy", scopes: ['apps:read', 'deploy:write'], created_at: "2026-08-02T11:25:00Z", expires_at: "2027-08-02T11:25:00Z", status: "active", last_used_at: "2026-07-25T13:25:00Z"}
     DeployTokenResponse:
       description: "Metadata for a per-app deploy token. The fp_deploy_ plaintext is returned only on create and rotate responses."
@@ -57534,7 +57988,7 @@ components:
           description: "Requested permission set. The server rejects unknown scopes. github:manage controls customer GitHub connection stored workflow. Object-storage read/write scopes do not expose data until a storage manager grants the key access to a logical bucket."
           example: ['apps:read', 'deploy:write']
         projects: {type: array, maxItems: 100, items: {type: string}, description: "Project slugs the key is limited to. Only an agent key (scope agent) can be limited; it then reaches only apps in these projects and cannot carry Postgres scopes. Omit for every project."}
-        approval_categories: {type: array, items: {type: string, enum: [delete, production, credentials, billing]}, description: "Kinds of action an agent key must have a person approve before Gregale carries out the request. Omit for every kind; send an empty list for none. Only agent keys take this field."}
+        approval_categories: {type: array, items: {type: string, enum: [delete, production, credentials, billing, undo]}, description: "Kinds of action an agent key must have a person approve before Gregale carries out the request. Omit to follow the account's default (billing only unless changed with PUT /v1/account/agent-approvals); send an empty list for none. Only agent keys take this field."}
         expires_in_s: {type: integer, format: int64, minimum: 60, example: 7200, description: "Shortens the key's lifetime to this many seconds, from 60 up to its default lifetime (a year, 90 days for an agent key). Omit for the default."}
     RotateKeyRequest:
       description: "Optional body of POST /v1/keys/{id}/rotate. `grace_window_days` overrides, for this rotation only, how many days the old key keeps working; `0` revokes it at once (use it for a leaked key). Omitted uses the account's grace window or the plan default (7 days)."
@@ -61819,6 +62273,20 @@ components:
       required: [status]
       properties:
         status: {type: string, enum: [sent, already_verified]}
+        email: {type: string, format: email}
+    EmailVerificationConfirmRequest:
+      description: "Body of `POST /v1/auth/verify-email/confirm`."
+      type: object
+      required: [token]
+      properties:
+        token: {type: string, maxLength: 128, description: "The `token` query value of the mailed verification link."}
+        link_host: {type: string, maxLength: 253, description: "The host of the link the token came from, when the caller had the whole link. A server with a platform domain refuses another Gregale's link with `409 verification_link_other_server`, without spending the token."}
+    EmailVerificationConfirmResponse:
+      description: "Result of `POST /v1/auth/verify-email/confirm`."
+      type: object
+      required: [status]
+      properties:
+        status: {type: string, enum: [verified, already_verified]}
         email: {type: string, format: email}
     SecurityActivityResponse:
       description: "Body of `GET /v1/account/security-activity`."
