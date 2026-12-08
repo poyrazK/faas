@@ -82,6 +82,7 @@ func TestPgStorePostgresPromotionCapture(t *testing.T) {
 		"20260927204249720_app_webhook_delivery_attempts.sql",
 		"20260928125952592_app_webhook_recovery_probe.sql",
 		"20260928221118225_app_webhook_receiver_cooldown.sql",
+		"20260929004221772_app_webhook_event_outbox.sql",
 		"20261126223533233_native_postgres_error_history.sql",
 		"20261207194723220_postgres_promotion_query_capture_policies.sql",
 		"20261207194723230_postgres_promotion_query_captures.sql",

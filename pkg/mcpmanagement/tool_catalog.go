@@ -69,6 +69,9 @@ func (m *management) queueTool(name, description string, add func()) {
 // tool whose API is refused while that capability is off. Previews were
 // listed to every account although each call failed (ADR-20261121140000).
 var toolCapability = map[string]string{
+	postgresBackupCheckTool:                  "native-postgres-operations",
+	postgresBackupVerificationTool:           "native-postgres-operations",
+	environmentBackupCheckTool:               "native-postgres-operations",
 	environmentBackupAlertsTool:              "native-postgres-operations",
 	environmentBackupCoverageTool:            "native-postgres-operations",
 	environmentBackupSchedulePreviewTool:     "native-postgres-operations",

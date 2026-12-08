@@ -423,8 +423,11 @@ func (s *BackupVerifications) restore(ctx context.Context, dest BackupDestinatio
 	}
 	ready, err := s.databases.EnsureBackupVerificationTarget(ctx, run.OwnerID, run.DatabaseID.String(), target, manifest)
 	switch {
-	case errors.Is(err, managedpostgres.ErrQuotaExceeded), errors.Is(err, managedpostgres.ErrBranchLimit):
+	case errors.Is(err, managedpostgres.ErrUsageLimitReached):
 		return restoring, "target_capacity_unavailable"
+	case errors.Is(err, managedpostgres.ErrQuotaExceeded), errors.Is(err, managedpostgres.ErrBranchLimit):
+		// Another verification may release its temporary database slot.
+		return restoring, "retry"
 	case errors.Is(err, managedpostgres.ErrBackupVerificationTargetTooSmall):
 		return restoring, dbguest.ErrCodeTargetTooSmall
 	case errors.Is(err, managedpostgres.ErrUnsupported), errors.Is(err, managedpostgres.ErrInvalid):

@@ -317,6 +317,13 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 	if !readStart().Equal(started) {
 		t.Fatal("retry reset the execution window")
 	}
+	verify.targetCapacityError = managedpostgres.ErrQuotaExceeded
+	if restoring := advance(t, worker, requestID, "restoring"); restoring.ErrorCode != "" || verify.target != nil {
+		t.Fatalf("temporary capacity loss ended verification: %+v", restoring)
+	}
+	if !readStart().Equal(started) {
+		t.Fatal("capacity retry reset the execution window")
+	}
 	for _, code := range []string{dbguest.ErrCodeArchivePreflightUnavailable, dbguest.ErrCodeArchiveInspectionInterrupted} {
 		verify.importInterruption = code
 		if restoring := advance(t, worker, requestID, "restoring"); restoring.ErrorCode != "" ||
@@ -1029,10 +1036,15 @@ type backupVerificationFixture struct {
 	loseImportACK, cleanupPending bool
 	importInterruption            string
 	smokeError                    error
+	targetCapacityError           error
 	reservations, imports         int
 }
 
 func (f *backupVerificationFixture) EnsureBackupVerificationTarget(ctx context.Context, _, _, id string, _ pgarchive.Manifest) (bool, error) {
+	if err := f.targetCapacityError; err != nil {
+		f.targetCapacityError = nil
+		return false, err
+	}
 	if f.target != nil {
 		return f.id == id, nil
 	}

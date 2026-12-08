@@ -17638,7 +17638,14 @@
     "table": "project_environment_backup_alert_schedules",
     "columns": [
       "environment_id",
-      "evaluate_at"
+      "evaluate_at",
+      "evaluated_org_id",
+      "evaluated_policy_revision",
+      "evaluated_warn_before_seconds",
+      "evaluation_status",
+      "fresh_until",
+      "last_attempted_at",
+      "last_successful_check_at"
     ],
     "kind": "operational"
   },
@@ -24189,6 +24196,9 @@
       "last_error_code",
       "last_manifest_archive_key",
       "last_manifest_sha256",
+      "last_scheduled_archive_key",
+      "last_scheduled_at",
+      "last_scheduled_configuration_id",
       "last_success_at",
       "lease_token",
       "lease_until",
@@ -25811,6 +25821,224 @@
       "requested_by_principal",
       "state",
       "summary"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "managed_postgres_migration_lock_probes",
+    "columns": [
+      "app_id",
+      "result",
+      "run_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "managed_postgres_migration_traffic_results",
+    "columns": [
+      "app_id",
+      "result",
+      "run_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "managed_postgres_rehearsal_pr_lock_risks",
+    "columns": [
+      "app_id",
+      "app_root",
+      "base_sha",
+      "binding_id",
+      "head_sha",
+      "lock_risks",
+      "pr_number",
+      "truncated"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "managed_postgres_rehearsal_pr_traffic_setup",
+    "columns": [
+      "app_id",
+      "app_root",
+      "base_sha",
+      "binding_id",
+      "head_sha",
+      "pr_number",
+      "setup"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "native_postgres_backup_schedule_changes",
+    "columns": [
+      "database_id",
+      "environment_ids",
+      "expires_at",
+      "fingerprint",
+      "id",
+      "org_id",
+      "owner_id",
+      "plan",
+      "project_id",
+      "receipt"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "native_postgres_reviewed_backup_first_runs",
+    "columns": [
+      "archive_key",
+      "completed_at",
+      "configuration_id",
+      "database_id",
+      "delivered_at",
+      "error_code",
+      "plan_id",
+      "run_id",
+      "scheduled_at",
+      "started_at",
+      "state",
+      "verification_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "native_postgres_reviewed_backup_notifications",
+    "columns": [
+      "attempts",
+      "available_at",
+      "email_status",
+      "lease_token",
+      "plan_id",
+      "sent_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "native_postgres_reviewed_backup_overdue_webhooks",
+    "columns": [
+      "app_id",
+      "available_at",
+      "delivery_id",
+      "plan_id",
+      "receiver_sha256",
+      "skipped",
+      "webhook_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "native_postgres_reviewed_backup_recoveries",
+    "columns": [
+      "database_id",
+      "operation_id",
+      "plan_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "native_postgres_reviewed_backup_recovery_webhooks",
+    "columns": [
+      "app_id",
+      "app_slug",
+      "available_at",
+      "delivery_id",
+      "plan_id",
+      "receiver_sha256",
+      "skipped",
+      "webhook_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "native_postgres_reviewed_backup_webhooks",
+    "columns": [
+      "app_id",
+      "available_at",
+      "delivery_id",
+      "plan_id",
+      "receiver_sha256",
+      "skipped",
+      "webhook_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "project_environment_promotion_writer_evidence",
+    "columns": [
+      "payload",
+      "promotion_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "project_postgres_capture_policies",
+    "columns": [
+      "binding_id",
+      "enabled_at",
+      "environment_id",
+      "org_id"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "environment",
+      "column": "environment_id"
+    }
+  },
+  {
+    "table": "project_postgres_promotion_alert_policies",
+    "columns": [
+      "app_id",
+      "binding_id",
+      "enabled_at",
+      "environment_id",
+      "min_added_execution_ms_per_minute",
+      "min_latency_increase_percent",
+      "receiver_sha256",
+      "revision",
+      "webhook_id"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "environment",
+      "column": "environment_id"
+    }
+  },
+  {
+    "table": "project_postgres_promotion_alerts",
+    "columns": [
+      "available_at",
+      "code",
+      "delivery_id",
+      "policy_revision",
+      "promotion_id",
+      "status"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "project_postgres_promotion_captures",
+    "columns": [
+      "app_id",
+      "binding_id",
+      "captured_at",
+      "database_account_id",
+      "database_id",
+      "environment_id",
+      "expires_at",
+      "lease_token",
+      "next_attempt_at",
+      "org_id",
+      "previous_release_id",
+      "promotion_id",
+      "provider_resource_id",
+      "ready_at",
+      "result",
+      "saved_timeline",
+      "target_release_id"
     ],
     "kind": "operational"
   }

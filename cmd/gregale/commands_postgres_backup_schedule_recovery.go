@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -66,6 +65,7 @@ func cmdPostgresBackupScheduleRecovery(args []string) int {
 		if err != nil {
 			return printErr("Could not read or admit PostgreSQL backup schedule recovery", err)
 		}
+		setBackupScheduleRecoveryStatusProfile(&result)
 		code := printPostgresBackupScheduleRecoveryStatus(result)
 		if code == 0 && result.PromotionRecheck != nil && result.PromotionRecheck.Status != api.BackupSchedulePromotionReady {
 			return 1
@@ -75,6 +75,10 @@ func cmdPostgresBackupScheduleRecovery(args []string) int {
 	preview, err := client.PreviewProjectBackupScheduleRecovery(context.Background(), *project, *planID, fs.Arg(0))
 	if err != nil {
 		return printErr("Could not preview PostgreSQL backup schedule recovery", err)
+	}
+	preview.FirstRun.CommandArgs = devSetupProfileArgs(preview.FirstRun.CommandArgs)
+	if preview.Approval != nil {
+		preview.Approval.CommandArgs = devSetupProfileArgs(preview.Approval.CommandArgs)
 	}
 	if jsonOutput {
 		return jsonOut(writeJSON(preview))
@@ -87,12 +91,12 @@ func cmdPostgresBackupScheduleRecovery(args []string) int {
 	_, _ = fmt.Fprintln(osStdout)
 	if plan := preview.RefreshPlan; plan != nil {
 		_, _ = fmt.Fprintf(osStdout, "  Private bucket\t%s/%s\n  Daily schedule\t%s UTC\n  %s\n  Approve refresh\t%s\n",
-			plan.BucketAppID, plan.BucketID, plan.DailyAtUTC, plan.PromotionReadinessNotice, strings.Join(preview.Approval.CommandArgs, " "))
+			plan.BucketAppID, plan.BucketID, plan.DailyAtUTC, plan.PromotionReadinessNotice, devSetupShellCommand(preview.Approval.CommandArgs))
 	} else if preview.ReasonCode == api.BackupScheduleRecoveryAlreadyStarted {
 		follow := preview.RecoveryStatusCheck(client.ProjectOrganization())
-		_, _ = fmt.Fprintf(osStdout, "  Inspect recovery	%s\n", strings.Join(follow.CommandArgs, " "))
+		_, _ = fmt.Fprintf(osStdout, "  Inspect recovery	%s\n", devSetupShellCommand(devSetupProfileArgs(follow.CommandArgs)))
 	} else {
-		_, _ = fmt.Fprintf(osStdout, "  Inspect first run\t%s\n", strings.Join(preview.FirstRun.CommandArgs, " "))
+		_, _ = fmt.Fprintf(osStdout, "  Inspect first run\t%s\n", devSetupShellCommand(preview.FirstRun.CommandArgs))
 	}
 	return 0
 }
@@ -118,6 +122,7 @@ func runPostgresBackupScheduleRecoveryWait(client *api.Client, project, planID, 
 	result := postgresBackupScheduleRecoveryWaitResult{}
 	scope := api.ProjectBackupScheduleRecoveryScope{Project: project, PlanID: planID, DatabaseID: database}
 	if status.Recovery.Status != "" {
+		setBackupScheduleRecoveryStatusProfile(&status)
 		result.ProjectBackupScheduleRecoveryStatus = &status
 		scope = status.ProjectBackupScheduleRecoveryScope
 	}
@@ -142,7 +147,7 @@ func runPostgresBackupScheduleRecoveryWait(client *api.Client, project, planID, 
 	}
 	if err != nil {
 		statusArgs := scope.RecoveryStatusCheck(client.ProjectOrganization()).CommandArgs
-		result.Wait.ResumeCommandArgs = append(recoveryCLIArgs(), statusArgs[1:]...)
+		result.Wait.ResumeCommandArgs = devSetupProfileArgs(statusArgs)
 		result.Wait.ResumeCommandArgs = append(result.Wait.ResumeCommandArgs, "--wait", "--timeout", timeout.String())
 		if checkPromotion {
 			result.Wait.ResumeCommandArgs = append(result.Wait.ResumeCommandArgs, "--check-promotion")
@@ -199,6 +204,33 @@ func waitForPostgresBackupScheduleRecovery(ctx context.Context, client *api.Clie
 	return latest, nil
 }
 
+func setBackupScheduleRecoveryStatusProfile(result *api.ProjectBackupScheduleRecoveryStatus) {
+	result.FirstRun.CommandArgs = devSetupProfileArgs(result.FirstRun.CommandArgs)
+	for i := range result.PromotionChecks {
+		check := &result.PromotionChecks[i]
+		check.CommandArgs = devSetupProfileArgs(check.CommandArgs)
+	}
+	if result.PromotionRecheck == nil {
+		return
+	}
+	for _, environment := range result.PromotionRecheck.Environments {
+		check := environment.BackupCheck
+		if check == nil {
+			continue
+		}
+		for _, database := range check.Databases {
+			if action := database.BackupCheck.Action; action != nil {
+				action.CommandArgs = devSetupProfileArgs(action.CommandArgs)
+			}
+		}
+		for _, step := range check.NextSteps {
+			if step.Action != nil {
+				step.Action.CommandArgs = devSetupProfileArgs(step.Action.CommandArgs)
+			}
+		}
+	}
+}
+
 func printPostgresBackupScheduleRecoveryStatus(result api.ProjectBackupScheduleRecoveryStatus) int {
 	if jsonOutput {
 		return jsonOut(writeJSON(result))
@@ -236,7 +268,7 @@ func printPostgresBackupScheduleRecoveryStatus(result api.ProjectBackupScheduleR
 					} else {
 						_, _ = fmt.Fprintf(osStdout, "    %s\t%s (%s)\n", evidence.DatabaseID, evidence.Status, evidence.Code)
 						if evidence.Action != nil {
-							_, _ = fmt.Fprintf(osStdout, "      %s\n", strings.Join(evidence.Action.CommandArgs, " "))
+							_, _ = fmt.Fprintf(osStdout, "      %s\n", devSetupShellCommand(evidence.Action.CommandArgs))
 						}
 					}
 				}
@@ -244,7 +276,7 @@ func printPostgresBackupScheduleRecoveryStatus(result api.ProjectBackupScheduleR
 		}
 	}
 	for _, check := range result.PromotionChecks {
-		_, _ = fmt.Fprintf(osStdout, "  Check %s\t%s\n", check.Environment, strings.Join(check.CommandArgs, " "))
+		_, _ = fmt.Fprintf(osStdout, "  Check %s\t%s\n", check.Environment, devSetupShellCommand(check.CommandArgs))
 	}
 	return 0
 }

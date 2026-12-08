@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -833,14 +834,18 @@ func TestPostgresBackupScheduleRecoveryCLI(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(response)
 	}))
 	t.Cleanup(server.Close)
+	main.SetupConnectionProfiles(t)
 	t.Setenv("FAAS_API", server.URL)
 	t.Setenv("FAAS_TOKEN", "fp_live_test")
 	var stdout bytes.Buffer
 	previous := *main.OsStdout
 	*main.OsStdout = &stdout
 	t.Cleanup(func() { *main.OsStdout = previous })
-	args := []string{"--org", "commerce", "postgres", "backup-schedule-recovery", "orders", "--project", "shop", "--plan-id", run.PlanID}
-	if exit := main.Run(args); exit != 0 || !strings.Contains(stdout.String(), strings.Join(approval.CommandArgs, " ")) {
+	args := []string{"--profile", "staging", "--org", "commerce", "postgres", "backup-schedule-recovery", "orders", "--project", "shop", "--plan-id", run.PlanID}
+	withProfile := func(args []string) []string {
+		return append([]string{"gregale", "--profile", "staging"}, args[1:]...)
+	}
+	if exit := main.Run(args); exit != 0 || !strings.Contains(stdout.String(), strings.Join(withProfile(approval.CommandArgs), " ")) {
 		t.Fatalf("recovery preview omitted the exact approval command: exit=%d output=%s", exit, &stdout)
 	}
 	jsonArgs := append(append([]string{}, args...), "--json")
@@ -850,12 +855,15 @@ func TestPostgresBackupScheduleRecoveryCLI(t *testing.T) {
 		t.Fatalf("recovery preview failed: exit=%d output=%s", exit, &stdout)
 	}
 	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil || result.Approval == nil ||
-		result.Approval.Request.PlanDigest != refresh.PlanDigest || result.PlanID != run.PlanID {
+		result.Approval.Request.PlanDigest != refresh.PlanDigest || result.PlanID != run.PlanID ||
+		!slices.Equal(result.Approval.CommandArgs, withProfile(approval.CommandArgs)) ||
+		!slices.Equal(result.FirstRun.CommandArgs, withProfile(preview.FirstRun.CommandArgs)) {
 		t.Fatalf("JSON recovery preview lost the approval handoff: %s (%v)", &stdout, err)
 	}
 	stdout.Reset()
 	if exit := main.Run(args); exit != 0 || !strings.Contains(stdout.String(), "schedule_busy") ||
-		strings.Contains(stdout.String(), "--plan-digest") {
+		strings.Contains(stdout.String(), "--plan-digest") ||
+		!strings.Contains(stdout.String(), strings.Join(withProfile(preview.FirstRun.CommandArgs), " ")) {
 		t.Fatalf("blocked preview exposed approval: exit=%d output=%s", exit, &stdout)
 	}
 	stdout.Reset()
@@ -866,6 +874,11 @@ func TestPostgresBackupScheduleRecoveryCLI(t *testing.T) {
 	if exit := main.Run(append(jsonArgs, "--status")); exit != 0 || !strings.Contains(stdout.String(), approval.OperationID) ||
 		statusReads.Load() != 1 || approvals.Load() != 0 {
 		t.Fatalf("status did not read just the linked operation: exit=%d output=%s", exit, &stdout)
+	}
+	var linked api.ProjectBackupScheduleRecoveryStatus
+	if err := json.Unmarshal(stdout.Bytes(), &linked); err != nil || len(linked.PromotionChecks) != 1 ||
+		!slices.Equal(linked.PromotionChecks[0].CommandArgs, withProfile(status.PromotionChecks[0].CommandArgs)) {
+		t.Fatalf("JSON promotion check lost the selected profile: %s (%v)", &stdout, err)
 	}
 	stdout.Reset()
 	recheckArgs := append(append([]string{}, jsonArgs...), "--status", "--check-promotion")
@@ -887,5 +900,10 @@ func TestPostgresBackupScheduleRecoveryCLI(t *testing.T) {
 		"--recovery-webhook", hook.App+"/"+hook.WebhookID)); exit != 0 ||
 		!strings.Contains(stdout.String(), approval.OperationID) || !strings.Contains(stdout.String(), hook.WebhookID) || approvals.Load() != 1 {
 		t.Fatalf("approval did not submit the linked operation: exit=%d output=%s", exit, &stdout)
+	}
+	stdout.Reset()
+	if exit := main.Run(append(args, "--status")); exit != 0 ||
+		!strings.Contains(stdout.String(), strings.Join(withProfile(status.PromotionChecks[0].CommandArgs), " ")) {
+		t.Fatalf("terminal promotion check lost the selected profile: exit=%d output=%s", exit, &stdout)
 	}
 }
