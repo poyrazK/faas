@@ -5955,6 +5955,7 @@ type EnvironmentChange struct {
 	ExpiresAt            pgtype.Timestamptz
 	CreatedAt            pgtype.Timestamptz
 	DecidedAt            pgtype.Timestamptz
+	ExpiryNotifiedAt     pgtype.Timestamptz
 }
 
 type EnvironmentDeploymentCronActivation struct {
@@ -14757,6 +14758,8 @@ type ProjectEnvironment struct {
 	UpdatedAt                    pgtype.Timestamptz
 	SharedSecretGeneration       int64
 	SecretGroupPresenceChangedAt pgtype.Timestamptz
+	ChangeTtlSeconds             pgtype.Int4
+	ChangeNotifyChannelIds       []pgtype.UUID
 }
 
 type ProjectEnvironmentApproval struct {
