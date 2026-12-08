@@ -496,3 +496,40 @@ func invalidSandboxSourceLink(t *testing.T) (out struct {
 	out.digest = fmt.Sprintf("%x", sha256.Sum256(out.body))
 	return
 }
+
+type sourceUploadDeadlines struct {
+	*httptest.ResponseRecorder
+	read, write time.Time
+}
+
+func (w *sourceUploadDeadlines) SetReadDeadline(deadline time.Time) error {
+	w.read = deadline
+	return nil
+}
+
+func (w *sourceUploadDeadlines) SetWriteDeadline(deadline time.Time) error {
+	w.write = deadline
+	return nil
+}
+
+func TestSandboxSourceUploadSetsBodyDeadline(t *testing.T) {
+	f := newFixture(t)
+	f.h.SourceSnapshots = sandboxSourceFixtureStore{f.store}
+	files, err := storage.NewLocalStorageBackend(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.h.Files = files
+	archive := checkoutTarball(t, "source.txt")
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	request := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(archive)).WithContext(ctx)
+	request.Header.Set("Content-Type", "application/gzip")
+	request.Header.Set(api.SandboxSourceSHA256Header, fmt.Sprintf("%x", sha256.Sum256(archive)))
+	writer := &sourceUploadDeadlines{ResponseRecorder: httptest.NewRecorder()}
+	f.h.UploadSource(writer, request, pro())
+	if writer.Code != http.StatusCreated || !writer.read.Equal(deadline) || !writer.write.After(deadline) {
+		t.Fatalf("upload = %d %s, read deadline %v, write deadline %v", writer.Code, writer.Body, writer.read, writer.write)
+	}
+}

@@ -41,6 +41,7 @@ const (
 )
 
 // VerifiedArchiveReader reads an authorized archive and verifies its receipt before returning success.
+// Job comparisons may call it concurrently for separate archives.
 type VerifiedArchiveReader func(context.Context, api.PersistSandboxWorkspaceResponse, func(io.Reader, int64) error) error
 
 // ValidatePath requires a literal file path relative to the saved artifact directory.

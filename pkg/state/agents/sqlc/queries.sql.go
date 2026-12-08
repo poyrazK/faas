@@ -5606,7 +5606,7 @@ SELECT s.id::text AS id, s.storage_key FROM sandbox_workspace_snapshots s
        AND j.progress->>'archive_attempt_snapshot_id' IS NOT NULL
        AND j.progress->'archive'->>'snapshot_id' IS DISTINCT FROM j.progress->>'archive_attempt_snapshot_id'
   ))
- ORDER BY created_at LIMIT $2::integer
+ ORDER BY created_at LIMIT $2::integer FOR UPDATE OF s SKIP LOCKED
 `
 
 type ListSweepableSandboxSnapshotsParams struct {
@@ -7847,6 +7847,29 @@ func (q *Queries) ResolveSandboxCLI(ctx context.Context, db DBTX, arg ResolveSan
 	var i ResolveSandboxCLIRow
 	err := row.Scan(&i.AppID, &i.Slug, &i.AppStatus)
 	return i, err
+}
+
+const retainLiveSandboxJobSource = `-- name: RetainLiveSandboxJobSource :one
+UPDATE sandbox_workspace_snapshots
+ SET expires_at = greatest(expires_at, $1::timestamptz)
+ WHERE id=$2::text::uuid AND account_id=$3::text::uuid
+   AND state='ready' AND delete_requested_at IS NULL AND expires_at > clock_timestamp()
+ RETURNING expires_at
+`
+
+type RetainLiveSandboxJobSourceParams struct {
+	SandboxExpiresAt pgtype.Timestamptz
+	SnapshotID       string
+	AccountID        string
+}
+
+// A job may queue until its sandbox expires. Keep the source live for that
+// interval, and require that it was still available when admission locked it.
+func (q *Queries) RetainLiveSandboxJobSource(ctx context.Context, db DBTX, arg RetainLiveSandboxJobSourceParams) (pgtype.Timestamptz, error) {
+	row := db.QueryRow(ctx, retainLiveSandboxJobSource, arg.SandboxExpiresAt, arg.SnapshotID, arg.AccountID)
+	var expires_at pgtype.Timestamptz
+	err := row.Scan(&expires_at)
+	return expires_at, err
 }
 
 const retireSandboxBrowserProfileGeneration = `-- name: RetireSandboxBrowserProfileGeneration :exec

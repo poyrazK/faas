@@ -78,6 +78,10 @@ func (h *Handler) UploadSource(w http.ResponseWriter, r *http.Request, acct stat
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), api.SandboxSourceUploadTimeout)
 	defer cancel()
+	deadline, _ := ctx.Deadline()
+	controller := http.NewResponseController(w)
+	_ = controller.SetReadDeadline(deadline)
+	_ = controller.SetWriteDeadline(deadline.Add(5 * time.Second))
 	snap, reused, err := h.SourceSnapshots.ReserveSandboxSourceSnapshot(ctx, reservation, digest)
 	if err != nil {
 		api.WriteProblem(w, h.problem(acct, "sandbox.source.reserve", err))
@@ -226,6 +230,9 @@ func validateSourceArchive(file *os.File, body io.Reader, digest string, bytes i
 		return 0, sandboxJobSourceTooLarge(plan)
 	}
 	if err != nil {
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			return 0, api.ErrCapacity("the sandbox source upload timed out")
+		}
 		var localErr *os.PathError
 		if errors.As(err, &localErr) {
 			return 0, api.ErrCapacity("could not stage the sandbox source")

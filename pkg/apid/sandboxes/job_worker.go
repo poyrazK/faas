@@ -180,7 +180,7 @@ func (h *Handler) checkoutJob(ctx context.Context, job *agentstore.SandboxJob, a
 	}
 	narrow, cancel := context.WithTimeout(ctx, api.SandboxCheckoutTimeout)
 	defer cancel()
-	checkout, prob := h.checkout(narrow, acct, job.SandboxID, job.Request.SandboxCheckoutRequest, false)
+	checkout, prob := h.checkout(narrow, acct, job.SandboxID, job.Request.SandboxCheckoutRequest, false, "")
 	if prob != nil {
 		h.finishJob(job, api.SandboxJobFailed, prob)
 		return nil

@@ -305,3 +305,36 @@ func TestSandboxJobPruneExpiresWorkspaceCaptureReceipts(t *testing.T) {
 		t.Fatalf("after prune: %d expired receipts, %d current receipts", expired, live)
 	}
 }
+
+func TestSandboxJobKeepsSourceLiveThroughStartup(t *testing.T) {
+	store := agents.New(open(t))
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Second)
+	originalExpiry, sandboxExpiry := now.Add(time.Minute), now.Add(time.Hour)
+	digest := strings.Repeat("a", 64)
+	source, _, err := store.ReserveSandboxSourceSnapshot(ctx, agents.SnapshotReservation{
+		AccountID: account, SnapshotID: uuid.NewString(), MaxBytes: 128, QuotaBytes: 128, ExpiresAt: originalExpiry,
+	}, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CompleteSandboxSourceSnapshot(ctx, source.ID, source.StorageKey, 128, digest, 32); err != nil {
+		t.Fatal(err)
+	}
+	admission := sandboxAdmission(agents.SandboxAdmission{WorkspaceSnapshotID: source.ID, ExpiresAt: sandboxExpiry})
+	job, err := store.CreateSandboxJob(ctx, admission, "retain-source", agents.SandboxJobInput{
+		CreateSandboxJobRequest: api.CreateSandboxJobRequest{SnapshotID: source.ID, Command: []string{"test"}},
+		SourceSnapshot:          &api.SandboxSnapshot{ID: source.ID, ExpiresAt: originalExpiry},
+	}, sandboxExpiry.Add(time.Hour))
+	if err != nil || job.Request.SourceSnapshot == nil || !job.Request.SourceSnapshot.ExpiresAt.Equal(sandboxExpiry) {
+		t.Fatalf("job receipt = %+v, %v", job.Request.SourceSnapshot, err)
+	}
+	retained, err := store.SandboxSnapshot(ctx, account, source.ID)
+	if err != nil || !retained.ExpiresAt.Equal(sandboxExpiry) {
+		t.Fatalf("retained source = %+v, %v", retained, err)
+	}
+	claim, found, err := store.ClaimSandbox(ctx, "job-source-agentd", uuid.NewString(), ttl, maxLive(10))
+	if err != nil || !found || claim.WorkspaceMissing || claim.WorkspaceKey != source.StorageKey {
+		t.Fatalf("startup claim = %+v, found=%v, %v", claim, found, err)
+	}
+}

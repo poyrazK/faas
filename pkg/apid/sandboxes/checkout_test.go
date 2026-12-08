@@ -152,6 +152,7 @@ func TestCheckoutStagesBeforePublishAndCleansUpOnFailure(t *testing.T) {
 	for _, failing := range []string{"", "/workspace:hydrate", "/files:rename"} {
 		t.Run("failure="+failing, func(t *testing.T) {
 			var seen []string
+			var stage string
 			endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				op := strings.TrimPrefix(r.URL.Path, base)
 				seen = append(seen, op)
@@ -161,7 +162,8 @@ func TestCheckoutStagesBeforePublishAndCleansUpOnFailure(t *testing.T) {
 				switch op {
 				case "/workspace:hydrate":
 					body, _ := io.ReadAll(r.Body)
-					if r.URL.Query().Get("path") != ".checkout-dir" || string(body) != "archive" || r.Header.Get("Content-Type") != "application/gzip" {
+					stage = r.URL.Query().Get("path")
+					if !strings.HasPrefix(stage, ".checkout-dir-") || string(body) != "archive" || r.Header.Get("Content-Type") != "application/gzip" {
 						t.Error("archive was not uploaded to the staging directory")
 					}
 				case "/files:rename", "/files:remove":
@@ -169,10 +171,10 @@ func TestCheckoutStagesBeforePublishAndCleansUpOnFailure(t *testing.T) {
 					if err := json.NewDecoder(r.Body).Decode(&args); err != nil {
 						t.Error(err)
 					}
-					if op == "/files:rename" && (args["from"] != ".checkout-dir" || args["to"] != "checkout-dir") {
+					if op == "/files:rename" && (args["from"] != stage || args["to"] != "checkout-dir") {
 						t.Errorf("rename request = %v", args)
 					}
-					if op == "/files:remove" && (args["path"] != ".checkout-dir" || args["recursive"] != true) {
+					if op == "/files:remove" && (args["path"] != stage || args["recursive"] != true) {
 						t.Errorf("cleanup request = %v", args)
 					}
 				default:
@@ -221,5 +223,75 @@ func TestCheckoutRefusesMismatchedPinnedCommit(t *testing.T) {
 	body := `{"repository":"octocat/private","ref":"` + strings.Repeat("b", 40) + `"}`
 	if code := f.call(t, f.h.Checkout, pro(), http.MethodPost, "", body, sb.ID, &problem); code < 400 || problem.Code != api.CodeSourceRefUnavailable {
 		t.Fatalf("checkout = %d, %+v", code, problem)
+	}
+}
+
+type checkoutProvenanceFault struct {
+	*state.MemStore
+	failed bool
+}
+
+func (s *checkoutProvenanceFault) PutIdempotent(ctx context.Context, account, key string, status int, body []byte) error {
+	if status == http.StatusOK && !s.failed {
+		s.failed = true
+		return context.DeadlineExceeded
+	}
+	return s.MemStore.PutIdempotent(ctx, account, key, status, body)
+}
+
+func TestCheckoutRetryRecoversPublishedDirectory(t *testing.T) {
+	f := newFixture(t)
+	sb, code := f.create(t, pro(), `{"preset":"claude-code"}`)
+	if code != http.StatusCreated {
+		t.Fatalf("create returned %d", code)
+	}
+	f.store.sessions[0].State = agentstore.SandboxReady
+	f.h.WorkspaceCaptures = &checkoutProvenanceFault{MemStore: state.NewMemStore()}
+	archive := checkoutTarball(t, "octocat-private-0123456/README.md")
+	f.h.OpenCheckout = func(context.Context, state.Account, api.SandboxCheckoutRequest, int64) (sandboxes.CheckoutArchive, *api.Problem) {
+		return checkoutSource(archive), nil
+	}
+	published := []string{}
+	f.h.PublishCheckout = func(_ context.Context, _, _, dir string, body io.Reader) error {
+		published = append(published, dir)
+		if _, err := io.Copy(io.Discard, body); err != nil {
+			return err
+		}
+		// The guest completed the rename before the control plane lost its reply.
+		return context.DeadlineExceeded
+	}
+	sandbox := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/files:stat") ||
+			path.Base(r.URL.Query().Get("path")) != "octocat-private-0123456" {
+			t.Errorf("unexpected recovery request %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"type":"dir"}`)
+	}))
+	defer sandbox.Close()
+	f.h.JobClient = api.NewClient(sandbox.URL, "")
+	call := func(body string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+		request.SetPathValue("id", sb.ID)
+		request.Header.Set("Idempotency-Key", "recover-checkout")
+		writer := httptest.NewRecorder()
+		f.h.Checkout(writer, request, pro())
+		return writer
+	}
+	if first := call(checkoutRequest); first.Code != http.StatusServiceUnavailable {
+		t.Fatalf("first checkout = %d %s", first.Code, first.Body)
+	}
+	retry := call(checkoutRequest)
+	var receipt api.SandboxCheckout
+	if retry.Code != http.StatusOK || len(published) != 1 || json.Unmarshal(retry.Body.Bytes(), &receipt) != nil ||
+		receipt.Workdir != path.Join("/workspace", published[0], "octocat-private-0123456") || receipt.CommitSHA != checkoutSHA {
+		t.Fatalf("retry = %d %s, published %v", retry.Code, retry.Body, published)
+	}
+	conflict := call(`{"repository":"octocat/private","ref":"main"}`)
+	var problem api.Problem
+	if err := json.Unmarshal(conflict.Body.Bytes(), &problem); err != nil || problem.Code != api.CodeIdempotencyKeyReused {
+		t.Fatalf("changed keyed request = %d %s", conflict.Code, conflict.Body)
 	}
 }

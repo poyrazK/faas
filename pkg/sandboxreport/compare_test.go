@@ -166,3 +166,31 @@ func comparisonReader(before, after []byte) sandboxreport.VerifiedArchiveReader 
 		})
 	}
 }
+
+func TestSandboxJobComparisonOverlapsVerifiedReads(t *testing.T) {
+	const report = `<testsuite name="unit"><testcase name="ready"/></testsuite>`
+	left, baseline := comparisonArchive(t, "left-archive", report)
+	right, candidate := comparisonArchive(t, "right-archive", report)
+	before := api.SandboxJob{ID: "before", Archive: &baseline}
+	after := api.SandboxJob{ID: "after", Archive: &candidate}
+	inspect := comparisonReader(left, right)
+	rightStarted := make(chan struct{})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	read := func(ctx context.Context, receipt api.PersistSandboxWorkspaceResponse, visit func(io.Reader, int64) error) error {
+		if receipt.SnapshotID == "right-archive" {
+			close(rightStarted)
+		} else {
+			select {
+			case <-rightStarted:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		return inspect(ctx, receipt, visit)
+	}
+	result, err := sandboxreport.CompareJobs(ctx, before.ID, after.ID, "junit.xml", testJobLookup(before, after), read)
+	if err != nil || result.JUnit == nil || result.JUnit.Delta == nil || result.JUnit.Delta.Tests != 0 {
+		t.Fatalf("comparison = %+v, %v", result.JUnit, err)
+	}
+}

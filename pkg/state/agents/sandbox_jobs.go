@@ -155,10 +155,6 @@ func (s *Store) SandboxJobByKey(ctx context.Context, account, key string) (Sandb
 // CreateSandboxJob admits the sandbox and job together under the account's
 // existing admission lock. A retry can never admit an extra VM.
 func (s *Store) CreateSandboxJob(ctx context.Context, a SandboxAdmission, key string, req SandboxJobInput, expiresAt time.Time) (job SandboxJob, err error) {
-	request, err := json.Marshal(req)
-	if err != nil {
-		return job, err
-	}
 	labels, err := json.Marshal(nonNilLabels(a.Labels))
 	if err != nil {
 		return job, err
@@ -174,6 +170,30 @@ func (s *Store) CreateSandboxJob(ctx context.Context, a SandboxAdmission, key st
 			return nil
 		}
 		if !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		if a.WorkspaceSnapshotID != "" {
+			if !isUUID(a.WorkspaceSnapshotID) {
+				return ErrSnapshotUnavailable
+			}
+			until, err := s.q.RetainLiveSandboxJobSource(ctx, tx, sqlc.RetainLiveSandboxJobSourceParams{
+				AccountID: account, SnapshotID: a.WorkspaceSnapshotID,
+				SandboxExpiresAt: pgtype.Timestamptz{Time: a.ExpiresAt, Valid: true},
+			})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrSnapshotUnavailable
+			}
+			if err != nil {
+				return fmt.Errorf("retain sandbox job source: %w", err)
+			}
+			if req.SourceSnapshot != nil {
+				source := *req.SourceSnapshot
+				source.ExpiresAt = until.Time.UTC()
+				req.SourceSnapshot = &source
+			}
+		}
+		request, err := json.Marshal(req)
+		if err != nil {
 			return err
 		}
 		id, err := s.insertSandbox(ctx, tx, a, labels)

@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"strings"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -50,7 +52,7 @@ func (h *Handler) Checkout(w http.ResponseWriter, r *http.Request, acct state.Ac
 	ctx, cancel := context.WithTimeout(r.Context(), api.SandboxCheckoutTimeout)
 	defer cancel()
 	id := r.PathValue("id")
-	result, prob := h.checkout(ctx, acct, id, req, CanAccessLinkedApp(r, acct))
+	result, prob := h.checkout(ctx, acct, id, req, CanAccessLinkedApp(r, acct), r.Header.Get("Idempotency-Key"))
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -59,10 +61,13 @@ func (h *Handler) Checkout(w http.ResponseWriter, r *http.Request, acct state.Ac
 		body, err := json.Marshal(result)
 		if err == nil {
 			source := api.SandboxJobWorkspaceSource{SandboxID: result.SandboxID, Workdir: result.Workdir}
-			err = h.WorkspaceCaptures.PutIdempotent(ctx, acct.ID, workspaceCheckoutKey(source), http.StatusOK, body)
+			record, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer stop()
+			err = h.WorkspaceCaptures.PutIdempotent(record, acct.ID, workspaceCheckoutKey(source), http.StatusOK, body)
 		}
 		if err != nil {
-			api.WriteProblem(w, h.problem(acct, "sandbox.checkout.record", err))
+			api.WriteProblem(w, httpkit.CustomerCapacityProblem(h.Log, "sandbox.checkout.record",
+				"Checkout receipt unavailable", "could not record the published checkout", "retry with the same idempotency key", err))
 			return
 		}
 	}
@@ -73,7 +78,7 @@ func workspaceCheckoutKey(source api.SandboxJobWorkspaceSource) string {
 	return agentstore.SandboxCheckoutReceiptPrefix + source.SandboxID + "\n" + source.Workdir
 }
 
-func (h *Handler) checkout(ctx context.Context, acct state.Account, id string, req api.SandboxCheckoutRequest, appReadAllowed bool) (api.SandboxCheckout, *api.Problem) {
+func (h *Handler) checkout(ctx context.Context, acct state.Account, id string, req api.SandboxCheckoutRequest, appReadAllowed bool, key string) (api.SandboxCheckout, *api.Problem) {
 	var out api.SandboxCheckout
 	if h.OpenCheckout == nil || h.PublishCheckout == nil {
 		return out, api.ErrCapacity("connected repository checkout is unavailable on this control-plane host")
@@ -95,10 +100,10 @@ func (h *Handler) checkout(ctx context.Context, acct state.Account, id string, r
 		return out, api.NewProblem(http.StatusConflict, api.CodeSandboxNotReady, "Sandbox not ready",
 			"wait until the sandbox is ready before checking out a repository")
 	}
-	return h.checkoutArchive(ctx, acct, sb, req)
+	return h.checkoutArchive(ctx, acct, sb, req, key)
 }
 
-func (h *Handler) checkoutArchive(ctx context.Context, acct state.Account, sb agentstore.Sandbox, req api.SandboxCheckoutRequest) (api.SandboxCheckout, *api.Problem) {
+func (h *Handler) checkoutArchive(ctx context.Context, acct state.Account, sb agentstore.Sandbox, req api.SandboxCheckoutRequest, key string) (api.SandboxCheckout, *api.Problem) {
 	var out api.SandboxCheckout
 	idx := acct.Plan.PlanIndex()
 	limit := api.AgentCheckoutArchiveMaxBytes[idx]
@@ -109,7 +114,28 @@ func (h *Handler) checkoutArchive(ctx context.Context, acct state.Account, sb ag
 	if view.Token == "" {
 		return out, api.ErrCapacity("could not authorize the sandbox workspace")
 	}
-	source, prob := h.OpenCheckout(ctx, acct, req, limit)
+	attemptKey := ""
+	if key != "" && h.WorkspaceCaptures != nil {
+		attemptKey = agentstore.SandboxCheckoutReceiptPrefix + sb.ID + "\nrequest\n" + key
+	}
+	attempt, err := h.readCheckoutAttempt(ctx, acct.ID, attemptKey, req)
+	if err != nil {
+		return out, h.problem(acct, "sandbox.checkout.attempt", err)
+	}
+	directory := "checkout-" + uuid.NewString()
+	checkoutReq := req
+	if attempt.Result.CommitSHA != "" {
+		directory = path.Base(path.Dir(attempt.Result.Workdir))
+		ready, err := h.checkoutPublished(ctx, sb.ID, view.Token, attempt.Result.Workdir)
+		if err != nil {
+			return out, h.problem(acct, "sandbox.checkout.recover", err)
+		}
+		if ready {
+			return attempt.Result, nil
+		}
+		checkoutReq.Ref = attempt.Result.CommitSHA
+	}
+	source, prob := h.OpenCheckout(ctx, acct, checkoutReq, limit)
 	if prob != nil {
 		return out, prob
 	}
@@ -121,21 +147,118 @@ func (h *Handler) checkoutArchive(ctx context.Context, acct state.Account, sb ag
 		_ = file.Close()
 		_ = os.Remove(file.Name())
 	}()
-	if canonicalSandboxSHA(req.Ref) && req.Ref != commit {
+	if canonicalSandboxSHA(checkoutReq.Ref) && checkoutReq.Ref != commit {
 		return out, api.ErrSourceRefUnavailable("the checkout did not resolve to the requested commit")
 	}
-	directory := "checkout-" + uuid.NewString()
+	workdir := path.Join("/workspace", directory, root)
+	out = api.SandboxCheckout{
+		SandboxID: sb.ID, Repository: source.Repository, Ref: source.Ref, CommitSHA: commit,
+		Workdir: workdir,
+	}
+	if attempt.Result.CommitSHA != "" {
+		if workdir != attempt.Result.Workdir {
+			return out, api.ErrSourceRefUnavailable("the checkout did not match its recorded workspace directory")
+		}
+		out = attempt.Result
+	} else if attemptKey != "" {
+		if err := h.recordCheckoutAttempt(ctx, acct.ID, attemptKey, checkoutAttempt{Request: req, Result: out}); err != nil {
+			return out, h.problem(acct, "sandbox.checkout.attempt", err)
+		}
+	}
 	if err := h.PublishCheckout(ctx, sb.ID, view.Token, directory, file); err != nil {
+		if attemptKey != "" {
+			check, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			published, _ := h.checkoutPublished(check, sb.ID, view.Token, out.Workdir)
+			stop()
+			if published {
+				return out, nil
+			}
+		}
 		var remote *api.APIError
-		if errors.As(err, &remote) {
+		if errors.As(err, &remote) && (attemptKey == "" ||
+			remote.Problem.Status < 500 && remote.Problem.Code != api.CodeSandboxEntryExists) {
 			return out, &remote.Problem
+		}
+		if attemptKey != "" {
+			return out, httpkit.CustomerCapacityProblem(h.Log, "sandbox.checkout.hydrate",
+				"Checkout publication unavailable", "could not confirm the published checkout", "retry with the same idempotency key", err)
 		}
 		return out, h.problem(acct, "sandbox.checkout.hydrate", err)
 	}
-	return api.SandboxCheckout{
-		SandboxID: sb.ID, Repository: source.Repository, Ref: source.Ref, CommitSHA: commit,
-		Workdir: path.Join("/workspace", directory, root),
-	}, nil
+	return out, nil
+}
+
+// A pending attempt records the exact commit and destination before the guest
+// publishes its directory. The directory only appears after the atomic rename.
+type checkoutAttempt struct {
+	Request api.SandboxCheckoutRequest
+	Result  api.SandboxCheckout
+}
+
+func (h *Handler) readCheckoutAttempt(ctx context.Context, account, key string, req api.SandboxCheckoutRequest) (checkoutAttempt, error) {
+	var attempt checkoutAttempt
+	if key == "" {
+		return attempt, nil
+	}
+	status, body, err := h.WorkspaceCaptures.GetIdempotent(ctx, account, key)
+	if errors.Is(err, state.ErrNotFound) {
+		return attempt, nil
+	}
+	if err != nil {
+		return attempt, httpkit.CustomerCapacityProblem(h.Log, "sandbox.checkout.attempt",
+			"Checkout attempt unavailable", "could not check the previous checkout attempt", "retry with the same idempotency key", err)
+	}
+	if status != http.StatusAccepted || json.Unmarshal(body, &attempt) != nil || !canonicalSandboxSHA(attempt.Result.CommitSHA) {
+		return attempt, api.ErrCapacity("the checkout attempt could not be read")
+	}
+	if attempt.Request != req {
+		return attempt, api.ErrIdempotencyKeyReused()
+	}
+	return attempt, nil
+}
+
+func (h *Handler) recordCheckoutAttempt(ctx context.Context, account, key string, attempt checkoutAttempt) error {
+	body, err := json.Marshal(attempt)
+	if err != nil {
+		return err
+	}
+	reservation, err := h.WorkspaceCaptures.ReserveIdempotentRequest(ctx, account, key, nil, api.SandboxCheckoutTimeout)
+	if err != nil {
+		return api.ErrCapacity("could not reserve the checkout attempt")
+	}
+	if !reservation.Reserved {
+		return api.ErrCapacity("another request is preparing this checkout; retry with the same key")
+	}
+	if err := h.WorkspaceCaptures.PutIdempotent(ctx, account, key, http.StatusAccepted, body); err != nil {
+		h.releaseWorkspaceCapture(ctx, account, key)
+		return api.ErrCapacity("could not record the checkout attempt")
+	}
+	return nil
+}
+
+func (h *Handler) checkoutPublished(ctx context.Context, id, token, workdir string) (bool, error) {
+	if h.JobClient == nil {
+		return false, api.ErrCapacity("could not check the existing sandbox workspace")
+	}
+	raw, err := h.JobClient.SandboxData(ctx, id, token, http.MethodGet, "/files:stat", url.Values{"path": {workdir}}, nil)
+	var remote *api.APIError
+	if err != nil {
+		if errors.As(err, &remote) {
+			if remote.Problem.Code == api.CodeSandboxEntryNotFound {
+				return false, nil
+			}
+			if remote.Problem.Status < 500 {
+				return false, &remote.Problem
+			}
+		}
+		return false, httpkit.CustomerCapacityProblem(h.Log, "sandbox.checkout.recover",
+			"Checkout recovery unavailable", "could not check the existing sandbox workspace", "retry with the same idempotency key", err)
+	}
+	var info sandboxproto.FileInfo
+	if json.Unmarshal(raw, &info) != nil || info.Type != sandboxproto.TypeDir {
+		return false, api.ErrValidation("the recorded checkout path is no longer a directory")
+	}
+	return true, nil
 }
 
 func spoolCheckout(ctx context.Context, source CheckoutArchive, maxArchive, maxExtracted int64) (*os.File, string, string, *api.Problem) {
@@ -259,7 +382,7 @@ func checkoutEntryRoot(root string, header *tar.Header) (string, error) {
 // PublishCheckout uses a distinct staging directory, so source files
 // become visible at the returned path only after extraction succeeds.
 func PublishCheckout(ctx context.Context, client *api.Client, id, token, directory string, archive io.Reader) error {
-	stage := "." + directory
+	stage := "." + directory + "-" + uuid.NewString()
 	published := false
 	defer func() {
 		if !published {

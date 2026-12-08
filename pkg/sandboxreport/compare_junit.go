@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/ci"
 )
@@ -33,16 +35,33 @@ type JUnitCaseChange struct {
 }
 
 func compareJUnit(ctx context.Context, before, after api.SandboxJob, path string, readVerified VerifiedArchiveReader) (*JUnitComparison, error) {
-	left, leftCases, err := comparisonReport(ctx, before, path, readVerified)
-	if err != nil {
-		return nil, fmt.Errorf("read before JUnit report: %w", err)
-	}
-	right, rightCases := left, leftCases
-	if before.ID != after.ID || before.ID == "" {
-		right, rightCases, err = comparisonReport(ctx, after, path, readVerified)
+	var left, right ComparedReport
+	var leftCases, rightCases []ci.JUnitCase
+	group, readCtx := errgroup.WithContext(ctx)
+	group.Go(func() error {
+		var err error
+		left, leftCases, err = comparisonReport(readCtx, before, path, readVerified)
 		if err != nil {
-			return nil, fmt.Errorf("read after JUnit report: %w", err)
+			return fmt.Errorf("read before JUnit report: %w", err)
 		}
+		return nil
+	})
+	sameJob := before.ID != "" && before.ID == after.ID
+	if !sameJob {
+		group.Go(func() error {
+			var err error
+			right, rightCases, err = comparisonReport(readCtx, after, path, readVerified)
+			if err != nil {
+				return fmt.Errorf("read after JUnit report: %w", err)
+			}
+			return nil
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return nil, err
+	}
+	if sameJob {
+		right, rightCases = left, leftCases
 	}
 	result := &JUnitComparison{Path: path, Before: left, After: right}
 	if left.Counts == nil || right.Counts == nil {

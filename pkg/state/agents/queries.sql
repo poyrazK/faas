@@ -1298,6 +1298,15 @@ VALUES (sqlc.arg(snapshot_id)::text::uuid,sqlc.arg(account_id)::text::uuid,sqlc.
     WHERE sb.id=sqlc.arg(sandbox_id)::text::uuid AND sb.account_id=sqlc.arg(account_id)::text::uuid
   ), false));
 
+-- name: RetainLiveSandboxJobSource :one
+-- A job may queue until its sandbox expires. Keep the source live for that
+-- interval, and require that it was still available when admission locked it.
+UPDATE sandbox_workspace_snapshots
+ SET expires_at = greatest(expires_at, sqlc.arg(sandbox_expires_at)::timestamptz)
+ WHERE id=sqlc.arg(snapshot_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
+   AND state='ready' AND delete_requested_at IS NULL AND expires_at > clock_timestamp()
+ RETURNING expires_at;
+
 -- name: FindSandboxSourceSnapshot :one
 -- The nil origin identifies direct uploads, whose digest is recorded at reservation.
 SELECT id::text AS id,account_id::text AS account_id,sandbox_id::text AS sandbox_id,state,storage_key,reserved_bytes,
@@ -1396,7 +1405,7 @@ SELECT s.id::text AS id, s.storage_key FROM sandbox_workspace_snapshots s
        AND j.progress->>'archive_attempt_snapshot_id' IS NOT NULL
        AND j.progress->'archive'->>'snapshot_id' IS DISTINCT FROM j.progress->>'archive_attempt_snapshot_id'
   ))
- ORDER BY created_at LIMIT sqlc.arg(max_rows)::integer;
+ ORDER BY created_at LIMIT sqlc.arg(max_rows)::integer FOR UPDATE OF s SKIP LOCKED;
 
 -- name: CountSandboxPorts :one
 -- ADR-20261027090013 §11: a session's other exposed ports, against SandboxExposedPortsMax.
