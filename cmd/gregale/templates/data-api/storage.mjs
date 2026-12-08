@@ -356,6 +356,12 @@ async function upload(ctx) {
       // is inconclusive (RLS or a concurrent replacement may hide the row).
       if (committed.status >= 400 && committed.status < 500) {
         await discard(binding, key)
+        // The unique key conflicts before RLS decides visibility: say the
+        // name exists only to a caller who may read that row.
+        if (committed.status === 409 && route.insertOnly) {
+          const visible = await rows(ctx, { method: 'GET', query: `${rowFilter(route)}&select=name`, token: await ctx.token(false), signal })
+          if (visible.status !== 200 || !Array.isArray(visible.json) || visible.json.length === 0) return ctx.problem(res, 403, 'storage_forbidden')
+        }
         return refused(ctx, committed)
       }
       const recovered = await rows(ctx, { method: 'GET', query: `${rowFilter(route)}&${columns}`, token: await ctx.token(false), signal: AbortSignal.timeout(limits.queryMs) })

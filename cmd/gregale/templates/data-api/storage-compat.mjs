@@ -345,12 +345,24 @@ async function multipartSource(ctx) {
   }
   const size = declared - start - closing.length
   if (!Number.isSafeInteger(size) || size < 0 || size > ctx.config.storage.maxObjectBytes) return { tooLarge: size }
-  let tail = Buffer.alloc(0), sent = 0, ended = false
+  // A part after the file (storage-js appends cacheControl and metadata
+  // after a caller's own FormData) would end up inside the object: the size
+  // above assumes the file is last. A delimiter among the file's bytes
+  // therefore fails the upload; the carry spans chunk boundaries.
+  const inner = Buffer.from(`\r\n${delimiter}`)
+  let tail = Buffer.alloc(0), sent = 0, ended = false, partAfterFile = false, carry = Buffer.alloc(0)
   async function* file() {
     let chunk = head.subarray(start)
     for (;;) {
       const take = Math.min(chunk.length, size - sent)
-      if (take > 0) { sent += take; yield chunk.subarray(0, take) }
+      if (take > 0) {
+        const piece = chunk.subarray(0, take)
+        const window = Buffer.concat([carry, piece])
+        if (window.includes(inner)) partAfterFile = true
+        carry = window.subarray(Math.max(0, window.length - inner.length + 1))
+        sent += take
+        yield piece
+      }
       tail = Buffer.concat([tail, chunk.subarray(Math.max(take, 0))])
       if (tail.length > closing.length) return
       const next = await iterator.next()
@@ -358,7 +370,7 @@ async function multipartSource(ctx) {
       chunk = next.value
     }
   }
-  return { body: Readable.from(file(), { objectMode: false }), size, contentType, complete: () => ended && sent === size && tail.equals(closing) }
+  return { body: Readable.from(file(), { objectMode: false }), size, contentType, complete: () => ended && !partAfterFile && sent === size && tail.equals(closing) }
 }
 
 // handleCompat serves a storage-js route. h carries storage.mjs's helpers.

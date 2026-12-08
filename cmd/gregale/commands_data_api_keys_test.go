@@ -31,6 +31,16 @@ func TestDataAPIKeysRotateAndAuthStoreReadableSettings(t *testing.T) {
 		switch {
 		case r.Method == "GET" && r.URL.Path == "/v1/apps/shop-data":
 			main.WriteJSONTest(w, map[string]any{"id": "data-app", "slug": "shop-data", "type": "app", "url": "https://shop-data.gregale.app"})
+		case r.Method == "GET" && (r.URL.Path == "/v1/apps/shop-auth/secrets" || r.URL.Path == "/v1/apps/shop-data/secrets"):
+			stored := secrets
+			if strings.Contains(r.URL.Path, "shop-auth") {
+				stored = authSecrets
+			}
+			listed := []map[string]any{}
+			for key := range stored {
+				listed = append(listed, map[string]any{"key": key, "scope": "production"})
+			}
+			main.WriteJSONTest(w, map[string]any{"secrets": listed})
 		case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/v1/apps/shop-auth/secrets/"):
 			var body struct {
 				Value string `json:"value"`
@@ -108,6 +118,20 @@ func TestDataAPIKeysRotateAndAuthStoreReadableSettings(t *testing.T) {
 	}
 	if last := calls[len(calls)-1]; !strings.Contains(last, "restart") {
 		t.Fatalf("a change must restart the API: %v", calls)
+	}
+
+	// Linking the same Auth app again keeps the secret and restarts nothing there.
+	shared, before := secrets["DATA_API_AUTH_FORWARD_SECRET"], len(calls)
+	if code := main.CmdDataAPI([]string{"keys", "shop-data", "--auth", "shop-auth", "--no-restart"}); code != 0 {
+		t.Fatalf("relink: exit %d", code)
+	}
+	if secrets["DATA_API_AUTH_FORWARD_SECRET"] != shared || authSecrets["AUTH_FORWARDER_SECRET_SHOP_DATA"] != shared {
+		t.Fatal("linking again replaced the forwarding secret")
+	}
+	for _, call := range calls[before:] {
+		if strings.Contains(call, "shop-auth") && strings.Contains(call, "restart") {
+			t.Fatalf("linking again restarted the Auth app: %v", calls[before:])
+		}
 	}
 
 	// A second rotation replaces the key.

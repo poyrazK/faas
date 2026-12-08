@@ -228,3 +228,26 @@ func TestProgressRefusesAChangedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A CSV record with a quoted newline ends lines after it starts; resume
+// progress must cover all of it, so an edit to its later lines is caught.
+func TestCSVRecordEndLine(t *testing.T) {
+	reader, err := dataimport.NewReader(strings.NewReader("a,b\n1,\"x\ny\nz\"\n2,w\n"), dataimport.CSV, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := reader.Next()
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := reader.Next()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Line != 2 || first.EndLine != 4 || second.Line != 5 || second.EndLine != 0 {
+		t.Fatalf("lines: first %d-%d, second %d-%d", first.Line, first.EndLine, second.Line, second.EndLine)
+	}
+	if got := (dataimport.Batch{Records: []dataimport.Record{first}}).LastLine(); got != 4 {
+		t.Fatalf("LastLine = %d, want 4", got)
+	}
+}

@@ -82,7 +82,7 @@ NAME --bucket BUCKET`; see [File storage](data-api.md#file-storage)). The rows i
 and removal, as on Supabase.
 
 Supported: `upload` (with and without `upsert`, raw bodies and
-`Blob`/`File`/`FormData`), `update`, `download`, `info`, `exists`, `list`
+`Blob`/`File`), `update`, `download`, `info`, `exists`, `list`
 (with `prefix`, `limit`, `offset`, `sortBy`, `search`), `remove`,
 `createSignedUrl`, `createSignedUrls`, `getPublicUrl`, `listBuckets` and
 `getBucket`. Errors carry `statusCode`, `error` and `message`; a missing
@@ -97,6 +97,7 @@ stable code for the same error is in `gregale_code`.
 | `move` and `copy` are not available | Not built yet | `501 storage_copy_unsupported` |
 | Signed upload URLs (`createSignedUploadUrl`, `uploadToSignedUrl`) are not available | An upload is authorized as the signed-in user when it happens; a URL that carries that authority needs a key the runtime does not keep between restarts | `501 storage_signed_upload_unsupported`; upload with the user's session instead |
 | A signed URL redirects (`302`) to the bucket's own presigned URL, and its `download` option is ignored | The bucket checks the signature and expiry; the API holds no signing key between restarts | The file downloads under its stored name |
+| Passing your own `FormData` to `upload` or `update` is refused | storage-js adds `cacheControl` after your file in that form; the API streams the file without buffering, so it cannot tell where the file ends | `400 storage_invalid_multipart`; pass the `File` or `Blob` itself |
 | `list` returns at most 1,000 entries per call (`limit + offset ≤ 1000`), and finds folders among the first 1,000 nested files | Bounded work per request | `400 storage_invalid_list` above the bound |
 | `remove` and `createSignedUrls` take at most 1,000 names | Bounded work per request | `400 storage_invalid_name` with `limit` and `observed` |
 | `update` on a name that does not exist creates the file | `PUT` is also Gregale's own replace route | The file is created |

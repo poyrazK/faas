@@ -75,7 +75,7 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
     }
     if (req.method === 'OPTIONS') {
       if (!origin || !config.origins.includes(origin)) return problem(res, 403, 'origin_not_allowed')
-      res.writeHead(204, { 'Access-Control-Allow-Methods': config.storage ? 'GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS' : 'GET,HEAD,POST,PATCH,DELETE,OPTIONS', 'Access-Control-Allow-Headers': 'Authorization,Content-Type,Prefer,Range,Range-Unit,Accept-Profile,Content-Profile,X-Content-Sha256,Apikey,X-Client-Info,X-Supabase-Api-Version,X-Upsert,Cache-Control', 'Access-Control-Max-Age': '600' })
+      res.writeHead(204, { 'Access-Control-Allow-Methods': config.storage || config.authProxy ? 'GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS' : 'GET,HEAD,POST,PATCH,DELETE,OPTIONS', 'Access-Control-Allow-Headers': 'Authorization,Content-Type,Prefer,Range,Range-Unit,Accept-Profile,Content-Profile,X-Content-Sha256,Apikey,X-Client-Info,X-Supabase-Api-Version,X-Upsert,Cache-Control', 'Access-Control-Max-Age': '600' })
       return res.end()
     }
     if (req.url === '/livez' && req.method === 'GET') return healthResponse(res, 200, { version: 1, live: true })

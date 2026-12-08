@@ -104,3 +104,23 @@ func TestDataAPIMoveStorageFailuresExitNonZero(t *testing.T) {
 		t.Fatal("a storage move with failed files exited 0")
 	}
 }
+
+// The service-role key travels in clear text only to this machine.
+func TestDataAPIMoveProjectURLs(t *testing.T) {
+	for project, ok := range map[string]bool{
+		"abcdefghijklmnopqrst":             true,
+		"https://supabase.example.com/":    true,
+		"http://localhost:54321":           true,
+		"http://127.0.0.1:54321":           true,
+		"http://[::1]:54321":               true,
+		"http://localhost.example.net":     false,
+		"http://127.0.0.1.example.net":     false,
+		"http://supabase.example.com":      false,
+		"https://user:pw@supabase.example": false,
+		"ftp://localhost":                  false,
+	} {
+		if _, err := main.SupabaseStorageURL(project); (err == nil) != ok {
+			t.Errorf("%s: accepted=%v, want %v", project, err == nil, ok)
+		}
+	}
+}

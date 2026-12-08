@@ -119,6 +119,8 @@ func TestMoveFromSupabase(t *testing.T) {
 		}
 	}
 	exec(ctx, t, check, `DELETE FROM api.notes WHERE body = 'new on gregale'`)
+	// Gregale hands out tickets the source never did; a top-up must not rewind.
+	exec(ctx, t, check, `SELECT nextval('api.tickets_seq'), nextval('api.tickets_seq'), nextval('api.tickets_seq')`)
 
 	// Writes on the source after the copy: reported, then topped up.
 	exec(ctx, t, seed, `INSERT INTO public.notes (owner, body, mood) VALUES ('22222222-2222-2222-2222-222222222222', 'late', 'sad');
@@ -168,6 +170,10 @@ SELECT pg_stat_force_next_flush()`)
 		if !c.Match() || c.ChangedSinceCopy != 0 {
 			t.Errorf("after top-up %+v", c)
 		}
+	}
+	var ticket int64
+	if err := check.QueryRow(ctx, `SELECT nextval('api.tickets_seq')`).Scan(&ticket); err != nil || ticket != 4 {
+		t.Errorf("after the top-up api.tickets_seq gave %d, %v; want 4 (it must not rewind)", ticket, err)
 	}
 	var reinsert bool
 	if err := check.QueryRow(ctx, `SELECT has_table_privilege('move_login', 'api.audit_log', 'INSERT')`).Scan(&reinsert); err != nil || reinsert {
@@ -237,6 +243,7 @@ CREATE TABLE public.events (id int NOT NULL, at date NOT NULL, PRIMARY KEY (id, 
 CREATE TABLE public.events_2026 PARTITION OF public.events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
 INSERT INTO public.events VALUES (1, '2026-03-01');
 CREATE TABLE public.log (line text PRIMARY KEY DEFERRABLE INITIALLY DEFERRED);
+CREATE SEQUENCE public.tickets_seq;
 CREATE SCHEMA "Billing";
 CREATE TABLE "Billing".invoices (id int PRIMARY KEY);
 INSERT INTO "Billing".invoices VALUES (1);

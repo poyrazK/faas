@@ -215,7 +215,9 @@ func copySequencesTo(ctx context.Context, src, dst pgx.Tx, seqs []string) error 
 		if err := src.QueryRow(ctx, "SELECT last_value, is_called FROM "+seq).Scan(&last, &called); err != nil {
 			return fmt.Errorf("read sequence %s: %w", seq, err)
 		}
-		if _, err := dst.Exec(ctx, "SELECT pg_catalog.setval($1::regclass, greatest($2, (SELECT last_value FROM "+targetSequence(seq)+")), $3)", targetSequence(seq), last, called); err != nil {
+		// Never move a sequence back: when the target is ahead (or level and
+		// already handed out its value), its own position and is_called stay.
+		if _, err := dst.Exec(ctx, "SELECT pg_catalog.setval($1::regclass, CASE WHEN t.last_value > $2 THEN t.last_value ELSE $2 END, CASE WHEN t.last_value > $2 THEN t.is_called WHEN t.last_value = $2 THEN t.is_called OR $3 ELSE $3 END) FROM "+targetSequence(seq)+" t", targetSequence(seq), last, called); err != nil {
 			return fmt.Errorf("set sequence %s: %w", seq, err)
 		}
 	}

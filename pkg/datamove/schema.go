@@ -204,10 +204,17 @@ func StripMeta(sql string) string {
 // settings the target server lacks: pg_dump 17 writes SET
 // transaction_timeout, which PostgreSQL 16 rejects, and one failed
 // statement would roll the whole move back.
+// Only the header pg_restore writes before the first statement is touched:
+// a "SET" line inside a function body (UPDATE ... SET n = n + 1) is SQL.
 func DropUnknownSettings(sql string, known map[string]bool) string {
 	var b strings.Builder
+	header := true
 	for _, line := range strings.SplitAfter(sql, "\n") {
-		if rest, ok := strings.CutPrefix(line, "SET "); ok {
+		trimmed := strings.TrimSpace(line)
+		if header && trimmed != "" && !strings.HasPrefix(trimmed, "--") && !strings.HasPrefix(line, "SET ") && !strings.HasPrefix(line, "SELECT pg_catalog.set_config(") {
+			header = false
+		}
+		if rest, ok := strings.CutPrefix(line, "SET "); ok && header {
 			name, _, _ := strings.Cut(rest, " ")
 			if !known[strings.ToLower(name)] {
 				continue

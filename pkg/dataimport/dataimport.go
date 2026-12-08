@@ -55,8 +55,11 @@ func ParseFormat(value, path string) (Format, error) {
 // entry per column: nil is SQL NULL, a string is text as written, and other
 // JSON values keep their JSON type.
 type Record struct {
-	Line   int
-	Values map[string]any
+	Line int
+	// EndLine is where a CSV record that spans lines (a quoted newline)
+	// ends; zero when it ends on Line.
+	EndLine int
+	Values  map[string]any
 }
 
 // RowError is a row the reader could not parse.
@@ -196,7 +199,13 @@ func (c *csvReader) Next() (Record, error) {
 			values[c.columns[i]] = field
 		}
 	}
-	return Record{Line: line, Values: values}, nil
+	end := 0
+	if last := len(fields) - 1; last >= 0 {
+		if at, _ := c.reader.FieldPos(last); at+strings.Count(fields[last], "\n") > line {
+			end = at + strings.Count(fields[last], "\n")
+		}
+	}
+	return Record{Line: line, EndLine: end, Values: values}, nil
 }
 
 type jsonReader struct {
@@ -366,7 +375,10 @@ type Batch struct {
 
 // FirstLine and LastLine name the batch's records in the file.
 func (b Batch) FirstLine() int { return b.Records[0].Line }
-func (b Batch) LastLine() int  { return b.Records[len(b.Records)-1].Line }
+func (b Batch) LastLine() int {
+	last := b.Records[len(b.Records)-1]
+	return max(last.Line, last.EndLine)
+}
 
 // Batches groups records into batches of at most maxRows records and about
 // maxBytes of encoded size (a single larger record is a batch of its own).

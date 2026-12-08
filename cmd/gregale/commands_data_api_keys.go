@@ -91,6 +91,18 @@ func dataAPIAuthForwarderEnv(dataApp string) string {
 // Auth app restarts fresh to read it unless noRestart; a parked one reads it
 // on its next wake.
 func linkDataAPIAuthForwarding(ctx context.Context, client *api.Client, dataApp, authApp, scope string, noRestart bool) error {
+	// Already linked (a resumed create, or keys --auth run again): keep the
+	// secret, so nothing restarts and forwarded sign-ins keep their address.
+	// Only the names are readable; a pair set by these commands matches.
+	linked, err := hasAppSecret(ctx, client, authApp, scope, dataAPIAuthForwarderEnv(dataApp))
+	if err != nil {
+		return err
+	}
+	if linked {
+		if linked, err = hasAppSecret(ctx, client, dataApp, scope, dataAPIAuthForwardSecretEnv); err != nil || linked {
+			return err
+		}
+	}
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return err
@@ -109,6 +121,20 @@ func linkDataAPIAuthForwarding(ctx context.Context, client *api.Client, dataApp,
 		return fmt.Errorf("restart %s so it reads the forwarding secret (gregale restart %s): %w", authApp, authApp, err)
 	}
 	return nil
+}
+
+// hasAppSecret reports whether app holds a secret named key in scope.
+func hasAppSecret(ctx context.Context, client *api.Client, app, scope, key string) (bool, error) {
+	secrets, err := client.ListSecretsWithScope(ctx, app, scope)
+	if err != nil {
+		return false, fmt.Errorf("list the secrets of %s: %w", app, err)
+	}
+	for _, secret := range secrets.Secrets {
+		if secret.Key == key && (secret.Scope == "" || secret.Scope == scope) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // storeDataAPIVerifier points the API's token checks (issuer, JWKS,

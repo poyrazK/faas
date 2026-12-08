@@ -121,9 +121,11 @@ func TestStripMeta(t *testing.T) {
 }
 
 func TestDropUnknownSettings(t *testing.T) {
-	dump := "SET statement_timeout = 0;\nSET transaction_timeout = 0;\nSELECT pg_catalog.set_config('search_path', '', false);\nCREATE TABLE t ();\n"
+	body := "CREATE FUNCTION bump() RETURNS void LANGUAGE sql AS $$\nUPDATE counters\nSET n = n + 1;\n$$;\n"
+	dump := "--\n-- PostgreSQL database dump\n--\n\nSET statement_timeout = 0;\nSET transaction_timeout = 0;\nSELECT pg_catalog.set_config('search_path', '', false);\n\n" + body
 	got := DropUnknownSettings(dump, map[string]bool{"statement_timeout": true})
-	if got != "SET statement_timeout = 0;\nSELECT pg_catalog.set_config('search_path', '', false);\nCREATE TABLE t ();\n" {
+	// The function body's SET line is SQL, not a setting: it stays.
+	if got != "--\n-- PostgreSQL database dump\n--\n\nSET statement_timeout = 0;\nSELECT pg_catalog.set_config('search_path', '', false);\n\n"+body {
 		t.Fatalf("got %q", got)
 	}
 }

@@ -3710,3 +3710,6 @@ func NewTestCommandExecutionSpec() *testCommandExecutionSpec { return &testComma
 func DataAPIMoveStorageExit(failures int) int {
 	return printDataAPIMove(dataAPIMoveReceipt{Mode: "storage", App: "shop-data", Storage: &dataAPIMoveStorageReceipt{Copied: 1, Failures: failures}})
 }
+
+// SupabaseStorageURL exposes the --project check.
+func SupabaseStorageURL(project string) (string, error) { return supabaseStorageURL(project) }

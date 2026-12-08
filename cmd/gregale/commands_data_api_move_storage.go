@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,10 +23,12 @@ import (
 // supabaseStorageURL is the project's API URL: https://REF.supabase.co, or
 // the URL itself for a self-hosted Supabase.
 func supabaseStorageURL(project string) (string, error) {
-	switch {
-	case supabaseProjectRef.MatchString(project):
+	if supabaseProjectRef.MatchString(project) {
 		return "https://" + project + ".supabase.co", nil
-	case strings.HasPrefix(project, "https://"), strings.HasPrefix(project, "http://localhost"), strings.HasPrefix(project, "http://127.0.0.1"):
+	}
+	// The service-role key goes with every request: plain http only to this
+	// machine, judged by the parsed host (http://localhost.example.net is not).
+	if u, err := url.Parse(project); err == nil && u.Host != "" && u.User == nil && (u.Scheme == "https" || (u.Scheme == "http" && slices.Contains([]string{"localhost", "127.0.0.1", "::1"}, u.Hostname()))) {
 		return strings.TrimRight(project, "/"), nil
 	}
 	return "", fmt.Errorf("--project takes the 20-character project ref or an https:// API URL, not %q", project)

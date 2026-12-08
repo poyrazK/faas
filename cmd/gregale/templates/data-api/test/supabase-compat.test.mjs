@@ -222,3 +222,24 @@ test('list() matches the folder case-sensitively in SQL, so other-case folders d
   assert.equal(queries.length, 2)
   for (const q of queries) assert.match(q, /&name=like\.photos%2F\*/)
 })
+
+test('a multipart upload is complete only when the file is the last part', async () => {
+  const { Readable } = await import('node:stream')
+  const run = async chunks => {
+    const body = Buffer.concat(chunks)
+    const req = Readable.from(chunks)
+    req.headers = { 'content-type': 'multipart/form-data; boundary=B', 'content-length': String(body.length) }
+    let result
+    const ctx = { req, res: {}, route: { action: 'upload', bucket: 'uploads', name: 'a.png', multipart: true }, config: { storage: { maxObjectBytes: 1 << 20, buckets: new Map([['uploads', 'binding']]) } }, problem: (_res, status, code) => { result = { status, code } } }
+    const h = { sendJSON: () => {}, storageContentType: type => type, upload: async c => { const bytes = []; for await (const b of c.source.body) bytes.push(b); result = { bytes: Buffer.concat(bytes).toString(), complete: c.source.complete() } } }
+    await handleCompat(ctx, h)
+    return result
+  }
+  const fileLast = [Buffer.from('--B\r\nContent-Disposition: form-data; name="cacheControl"\r\n\r\n3600\r\n--B\r\nContent-Disposition: form-data; name=""; filename="a.png"\r\nContent-Type: image/png\r\n\r\nPNGDATA\r\n--B--\r\n')]
+  assert.deepEqual(await run(fileLast), { bytes: 'PNGDATA', complete: true })
+  const fileFirst = Buffer.from('--B\r\nContent-Disposition: form-data; name=""; filename="a.png"\r\nContent-Type: image/png\r\n\r\nPNGDATA\r\n--B\r\nContent-Disposition: form-data; name="cacheControl"\r\n\r\n3600\r\n--B--\r\n')
+  assert.equal((await run([fileFirst])).complete, false)
+  // The delimiter split across chunks is still found.
+  const at = fileFirst.indexOf('\r\n--B\r\nContent-Disposition: form-data; name="cacheControl"') + 3
+  assert.equal((await run([fileFirst.subarray(0, at), fileFirst.subarray(at)])).complete, false)
+})
