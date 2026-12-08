@@ -116,8 +116,38 @@ func ValidateDesktopAction(kind string, a SandboxActionArgs) string {
 		}
 	case "desktop_element":
 		return validateDesktopElement(a)
+	case api.SandboxDesktopActionSteps:
+		return validateDesktopSteps(a)
 	default:
 		return "kind must be one of " + strings.Join(api.SandboxDesktopActionKinds, ", ")
+	}
+	return ""
+}
+
+// validateDesktopSteps checks a desktop_steps action (ADR-20261124075005
+// amendment 23): 1 to SandboxDesktopActionStepsMax steps, each a step kind
+// valid as its own action, typing at most SandboxDesktopActionTypeMaxChars
+// together; the action's own fields are its steps'.
+func validateDesktopSteps(a SandboxActionArgs) string {
+	if a.X != nil || a.Y != nil || a.ToX != nil || a.ToY != nil || a.Button != "" || a.Direction != "" || a.Amount != 0 || a.Text != "" ||
+		len(a.Keys) > 0 || a.App != "" || len(a.AppArgs) > 0 || a.Target != "" || a.Ref != 0 || a.ElementAction != "" || a.Scope != "" {
+		return "steps takes each action's fields in its step, not beside steps"
+	}
+	if len(a.Steps) == 0 || len(a.Steps) > api.SandboxDesktopActionStepsMax {
+		return fmt.Sprintf("steps needs 1 to %d steps; got %d", api.SandboxDesktopActionStepsMax, len(a.Steps))
+	}
+	typed := 0
+	for i, st := range a.Steps {
+		if !slices.Contains(api.SandboxDesktopStepKinds, st.Kind) {
+			return fmt.Sprintf("step %d: kind must be one of %s", i+1, strings.Join(api.SandboxDesktopStepKinds, ", "))
+		}
+		if refusal := ValidateDesktopAction(st.Kind, st.Args()); refusal != "" {
+			return fmt.Sprintf("step %d: %s", i+1, refusal)
+		}
+		typed += utf8.RuneCountInString(st.Text)
+	}
+	if typed > api.SandboxDesktopActionTypeMaxChars {
+		return fmt.Sprintf("steps type at most %d characters together; got %d", api.SandboxDesktopActionTypeMaxChars, typed)
 	}
 	return ""
 }

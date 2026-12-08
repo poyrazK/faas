@@ -26,7 +26,7 @@ import (
 
 // desktopStepPause is the wait after a step on a desktop whose image
 // predates act --wait, in place of the settle wait.
-const desktopStepPause = 300 * time.Millisecond
+var desktopStepPause = time.Duration(api.SandboxDesktopStepPauseMS) * time.Millisecond
 
 // desktopActStepsNote is the act tool description's word on action steps;
 // the eval's one-step variant leaves it out.
