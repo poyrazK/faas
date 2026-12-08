@@ -136,7 +136,7 @@
       "name": "AI guardrails and redaction",
       "category": "data",
       "description": "Block, moderate and redact content in model calls.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -159,7 +159,7 @@
       "name": "AI gateway",
       "category": "data",
       "description": "Call LLM providers through managed outbound integrations with hard token and cost caps, per-app and per-end-user limits, guardrails and content redaction, cross-provider fallback routes, key pools, budget alerts, usage reports, opt-in request capture and replay.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -207,7 +207,7 @@
       "name": "AI request capture and replay",
       "category": "data",
       "description": "Capture model requests and replay them.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -229,7 +229,7 @@
       "name": "AI routes and fallbacks",
       "category": "data",
       "description": "Route model calls across providers with fallbacks, canaries and evaluations.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -251,7 +251,7 @@
       "name": "AI usage, prices and limits",
       "category": "data",
       "description": "Track AI usage and cost, set per-tag limits and alerts.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
