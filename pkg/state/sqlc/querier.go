@@ -169,6 +169,13 @@ type Querier interface {
 	AlertChannelStandDownPending(ctx context.Context, db DBTX, arg AlertChannelStandDownPendingParams) (bool, error)
 	AlertDeferredFireRecipients(ctx context.Context, db DBTX, arg AlertDeferredFireRecipientsParams) ([]AlertDeferredFireRecipientsRow, error)
 	AlertRuleEpisodeOpen(ctx context.Context, db DBTX, ruleID pgtype.UUID) (bool, error)
+	// Analytics cold tier (ADR 20261208165344): raw events older than the hot
+	// window move to the archive bucket one (environment, UTC day) at a time.
+	// (account, environment, UTC day) pairs that still have raw events older
+	// than hot_start, for accounts on a plan with a cold tier, oldest first.
+	// Archived days whose rows are not all deleted yet come back too, so the
+	// archiver finishes deleting them.
+	AnalyticsArchiveCandidates(ctx context.Context, db DBTX, arg AnalyticsArchiveCandidatesParams) ([]AnalyticsArchiveCandidatesRow, error)
 	// Customers with at least min_count matching events since since_at, in
 	// customer order, at most max_rows (ADR 20261119102741 §3).
 	AnalyticsCohortDid(ctx context.Context, db DBTX, arg AnalyticsCohortDidParams) ([]pgtype.UUID, error)
@@ -181,6 +188,8 @@ type Querier interface {
 	// Each listed customer's matching events in [from, until): how many and
 	// the sum of their values (CUPED pre-period, ADR 20261119102741 §2).
 	AnalyticsCustomerTotals(ctx context.Context, db DBTX, arg AnalyticsCustomerTotalsParams) ([]AnalyticsCustomerTotalsRow, error)
+	// One event's day summaries in [from_day, until_day).
+	AnalyticsDailySeries(ctx context.Context, db DBTX, arg AnalyticsDailySeriesParams) ([]AnalyticsDailySeriesRow, error)
 	// Each customer's first matching event in the range.
 	AnalyticsEntriesByCustomer(ctx context.Context, db DBTX, arg AnalyticsEntriesByCustomerParams) ([]AnalyticsEntriesByCustomerRow, error)
 	// Each subject's first matching event in the range.
@@ -1446,8 +1455,12 @@ type Querier interface {
 	// ADR-749 slice 2: alert rule -> notification channel bindings.
 	DeleteAlertRuleChannels(ctx context.Context, db DBTX, ruleID pgtype.UUID) error
 	DeleteAlertWebhookStandDown(ctx context.Context, db DBTX, id pgtype.UUID) error
+	DeleteAnalyticsArchiveDay(ctx context.Context, db DBTX, arg DeleteAnalyticsArchiveDayParams) error
 	DeleteAnalyticsCohort(ctx context.Context, db DBTX, arg DeleteAnalyticsCohortParams) (int64, error)
 	DeleteAnalyticsCohortMembers(ctx context.Context, db DBTX, cohortID pgtype.UUID) error
+	DeleteAnalyticsDailyOfDay(ctx context.Context, db DBTX, arg DeleteAnalyticsDailyOfDayParams) error
+	// Deletes up to max_rows raw events of one environment's archived day.
+	DeleteAnalyticsEventsOfDay(ctx context.Context, db DBTX, arg DeleteAnalyticsEventsOfDayParams) (int64, error)
 	// Deletes up to max_rows events of accounts on a plan without analytics
 	// retention in known_plans.
 	DeleteAnalyticsEventsOutsidePlans(ctx context.Context, db DBTX, arg DeleteAnalyticsEventsOutsidePlansParams) (int64, error)
@@ -2337,6 +2350,8 @@ type Querier interface {
 	// for now; future multi-replica deployment needs SELECT ... FOR
 	// UPDATE SKIP LOCKED).
 	ExpireUploadSession(ctx context.Context, db DBTX, id string) error
+	// Archived days before cutoff_day of accounts on plan.
+	ExpiredAnalyticsArchiveDaysForPlan(ctx context.Context, db DBTX, arg ExpiredAnalyticsArchiveDaysForPlanParams) ([]AnalyticsArchiveDay, error)
 	// ADR-20261101093812: pull leases that lapsed, with what their attempt budget
 	// comes from. A lease on the message's last attempt dead-letters when it
 	// lapses instead of waiting, pending, for a lease call that may never come.
@@ -2800,6 +2815,7 @@ type Querier interface {
 	// ADR-20261111114059: the key's own budget; no row means the plan default.
 	GetAgentKeyBudget(ctx context.Context, db DBTX, keyID pgtype.UUID) (pgtype.Int8, error)
 	GetAlertRollback(ctx context.Context, db DBTX, arg GetAlertRollbackParams) ([]byte, error)
+	GetAnalyticsArchiveDay(ctx context.Context, db DBTX, arg GetAnalyticsArchiveDayParams) (AnalyticsArchiveDay, error)
 	GetAnalyticsCohort(ctx context.Context, db DBTX, arg GetAnalyticsCohortParams) (AnalyticsCohort, error)
 	GetAppConfigGuard(ctx context.Context, db DBTX, id pgtype.UUID) (AppConfigGuard, error)
 	GetAppConfigRevision(ctx context.Context, db DBTX, arg GetAppConfigRevisionParams) (GetAppConfigRevisionRow, error)
@@ -3333,6 +3349,7 @@ type Querier interface {
 	InsertAlertRollback(ctx context.Context, db DBTX, arg InsertAlertRollbackParams) error
 	// Only channels owned by the rule's account are bound.
 	InsertAlertRuleChannels(ctx context.Context, db DBTX, arg InsertAlertRuleChannelsParams) error
+	InsertAnalyticsArchiveDay(ctx context.Context, db DBTX, arg InsertAnalyticsArchiveDayParams) error
 	// Members must be platform tenants of the cohort's account.
 	InsertAnalyticsCohortMembers(ctx context.Context, db DBTX, arg InsertAnalyticsCohortMembersParams) error
 	// InsertAnalyticsEvents with the events' source. The arrays are parallel; an
@@ -4384,6 +4401,8 @@ type Querier interface {
 	// the handler so the handler can pass an empty string for "no
 	// subject filter" without a NULL literal.
 	ListAllEventsPaged(ctx context.Context, db DBTX, arg ListAllEventsPagedParams) ([]ListAllEventsPagedRow, error)
+	// An environment's archived days in [from_day, until_day), oldest first.
+	ListAnalyticsArchiveDays(ctx context.Context, db DBTX, arg ListAnalyticsArchiveDaysParams) ([]AnalyticsArchiveDay, error)
 	ListAnalyticsCohorts(ctx context.Context, db DBTX, environmentID pgtype.UUID) ([]AnalyticsCohort, error)
 	ListAnalyticsExportDestinations(ctx context.Context, db DBTX, environmentID pgtype.UUID) ([]ListAnalyticsExportDestinationsRow, error)
 	ListAnalyticsIngestKeys(ctx context.Context, db DBTX, environmentID pgtype.UUID) ([]ListAnalyticsIngestKeysRow, error)
@@ -6826,6 +6845,9 @@ type Querier interface {
 	OrgQueueUsage(ctx context.Context, db DBTX, orgID pgtype.UUID) (OrgQueueUsageRow, error)
 	// Organization security policy (ADR 20261114170352).
 	OrgSecurityPolicy(ctx context.Context, db DBTX, orgID pgtype.UUID) (OrgSecurityPolicy, error)
+	// Archived days of environments that no longer exist or of accounts on a
+	// plan without a cold tier.
+	OrphanAnalyticsArchiveDays(ctx context.Context, db DBTX, arg OrphanAnalyticsArchiveDaysParams) ([]AnalyticsArchiveDay, error)
 	OwnEnvironmentGitOpsField(ctx context.Context, db DBTX, arg OwnEnvironmentGitOpsFieldParams) (int64, error)
 	OwnsPrivateNetworkService(ctx context.Context, db DBTX, arg OwnsPrivateNetworkServiceParams) (bool, error)
 	ParkAPISandboxWebhookPartnerRun(ctx context.Context, db DBTX, arg ParkAPISandboxWebhookPartnerRunParams) (int64, error)
@@ -10209,6 +10231,8 @@ type Querier interface {
 	UpsertAPIKeyApprovalCategories(ctx context.Context, db DBTX, arg UpsertAPIKeyApprovalCategoriesParams) error
 	UpsertAccountAgentApprovalDefault(ctx context.Context, db DBTX, arg UpsertAccountAgentApprovalDefaultParams) error
 	UpsertAgentKeyBudget(ctx context.Context, db DBTX, arg UpsertAgentKeyBudgetParams) error
+	// Summarizes one environment's raw events of one UTC day per event name.
+	UpsertAnalyticsDailyForDay(ctx context.Context, db DBTX, arg UpsertAnalyticsDailyForDayParams) error
 	// ADR-20261020085706: release approvals.
 	UpsertAppReleaseApprovalPolicy(ctx context.Context, db DBTX, arg UpsertAppReleaseApprovalPolicyParams) (AppReleaseApprovalPolicy, error)
 	// Hold the matching claim through the observation write, so a replacement

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/analyticsarchive"
 	"github.com/onebox-faas/faas/pkg/flags"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -41,6 +42,8 @@ type flagExperimentReconciler struct {
 	// notifyChecked is when each running experiment's recommendation was
 	// last checked for a notification (ADR-20261125085913).
 	notifyChecked map[string]time.Time
+	// archiveMetrics counts analytics cold tier work.
+	archiveMetrics *analyticsarchive.Metrics
 }
 
 func startFlagExperimentReconciler(ctx context.Context, s *server, log *slog.Logger) {
@@ -53,6 +56,9 @@ func startFlagExperimentReconciler(ctx context.Context, s *server, log *slog.Log
 	}
 	events, _ := s.store.(state.FlagEventStore)
 	r := &flagExperimentReconciler{server: s, store: store, events: events, log: log}
+	if s.ops != nil && s.analyticsArchive != nil {
+		r.archiveMetrics = analyticsarchive.NewMetrics(s.ops.Registry())
+	}
 	go func() {
 		ticker := time.NewTicker(flagExperimentInterval)
 		defer ticker.Stop()
@@ -128,12 +134,14 @@ func (r *flagExperimentReconciler) sweepAnalytics(ctx context.Context, now time.
 	if !ok {
 		return
 	}
-	retention := map[string]int{}
-	for _, p := range []api.Plan{api.PlanFree, api.PlanHobby, api.PlanPro, api.PlanScale} {
-		retention[string(p)] = p.AnalyticsRetentionDays()
-	}
+	retention := analyticsRetentionByPlan()
 	if _, err := store.SweepAnalyticsEvents(ctx, now, retention, api.AnalyticsSweepBatch, analyticsSweepBatches); err != nil {
 		r.warn(ctx, "product analytics: retention sweep failed", err)
+	}
+	// Days past the hot window move to the archive bucket (ADR
+	// 20261208165344); without a bucket they stay until retention.
+	if err := r.server.analyticsArchiver(r.archiveMetrics).Run(ctx, now, retention); err != nil {
+		r.warn(ctx, "product analytics: archive pass failed", err)
 	}
 }
 

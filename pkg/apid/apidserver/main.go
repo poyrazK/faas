@@ -1073,6 +1073,16 @@ func run(ctx context.Context, log *slog.Logger) error {
 		srv.productControl.StartTrialResolution(ctx, log) // ADR-20261022180921
 		// Payments already started still settle if API monetization is disabled.
 		srv.consumerBilling.StartCreditPurchaseSync(ctx, log)
+		// Opened before the grace sweep and the flag experiment reconciler
+		// start: the sweep erases a deleted account's archived logs and
+		// analytics through this client, and the reconciler archives old
+		// analytics days to it (ADR 20261208165344).
+		archiveCfg, archiveClient := openLogArchive(log)
+		if archiveClient != nil {
+			srv.logArchive = archiveClient
+			srv.analyticsArchive = archiveClient
+		}
+		reportLogArchiveEnabled(srv, archiveClient != nil)
 		startFeatureFlagAutoAdvancer(ctx, srv, log)
 		startFeatureFlagLifecycleReconciler(ctx, srv, log)
 		startFlagExperimentReconciler(ctx, srv, log) // ADR 20261115163113
@@ -1089,13 +1099,6 @@ func run(ctx context.Context, log *slog.Logger) error {
 		// matches the grace-side precision we need; sweep is a
 		// ListAllAccounts walk so it stays bounded by the customer
 		// count on the one box.
-		// Opened before the grace sweep starts: the sweep erases a deleted
-		// account's archived logs through this client.
-		archiveCfg, archiveClient := openLogArchive(log)
-		if archiveClient != nil {
-			srv.logArchive = archiveClient
-		}
-		reportLogArchiveEnabled(srv, archiveClient != nil)
 		graceLoop := grace.New(grace.Params{
 			Store:               srv.store,
 			BeforeAccountDelete: srv.beforeAccountDelete,

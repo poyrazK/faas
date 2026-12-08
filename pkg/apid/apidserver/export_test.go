@@ -15,6 +15,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"github.com/onebox-faas/faas/pkg/apid/analyticsarchive"
 	"github.com/onebox-faas/faas/pkg/apid/attention"
 	"github.com/onebox-faas/faas/pkg/apid/envvars"
 	"github.com/onebox-faas/faas/pkg/apid/issueslack"
@@ -2912,3 +2913,7 @@ func ResolveSourceDockerfileBuildOptions(sourcePath string, app state.App) (stri
 	build, ok, problem := resolveSourceDockerfileBuild(sourcePath, app.RootDir, app, nil)
 	return build.path, build.options, ok, problem
 }
+
+// SetAnalyticsArchiveForTest points the analytics cold tier at objects
+// (ADR 20261208165344).
+func (s *server) SetAnalyticsArchiveForTest(objects analyticsarchive.Objects) { s.analyticsArchive = objects }

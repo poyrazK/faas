@@ -1,0 +1,81 @@
+package apidserver
+
+import (
+	"context"
+	"time"
+
+	"filippo.io/age"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/analyticsarchive"
+	"github.com/onebox-faas/faas/pkg/state"
+)
+
+// Analytics cold tier wiring (ADR 20261208165344). Archived days are sealed
+// to the account seal domain, whose reader is apid.
+
+// analyticsArchiveRecipients seals an archived day.
+func analyticsArchiveRecipients() ([]age.Recipient, error) {
+	recipients, err := accountRecipients(hostSecretRecipient())
+	if err != nil {
+		return nil, err
+	}
+	out := make([]age.Recipient, 0, len(recipients))
+	for _, r := range recipients {
+		if r != nil {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+// analyticsArchiveIdentities opens an archived day.
+func analyticsArchiveIdentities() []age.Identity {
+	ids := accountIdentities()
+	out := make([]age.Identity, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, id)
+	}
+	return out
+}
+
+// analyticsArchiver is nil-safe: without an archive bucket or an archive
+// store its Run does nothing and Scale keeps every day in Postgres.
+func (s *server) analyticsArchiver(metrics *analyticsarchive.Metrics) analyticsarchive.Archiver {
+	a := analyticsarchive.Archiver{Objects: s.analyticsArchive, Recipients: analyticsArchiveRecipients, Metrics: metrics, Log: s.log}
+	if store, ok := s.store.(state.AnalyticsArchiveStore); ok {
+		a.Store = store
+	}
+	if events, ok := s.store.(analyticsarchive.Events); ok {
+		a.Events = events
+	}
+	return a
+}
+
+// analyticsArchiveReader opens archived days for the download.
+func (s *server) analyticsArchiveReader() analyticsarchive.Reader {
+	return analyticsarchive.Reader{Objects: s.analyticsArchive, Identities: analyticsArchiveIdentities}
+}
+
+// analyticsRetentionByPlan is each plan's analytics retention in days.
+func analyticsRetentionByPlan() map[string]int {
+	retention := map[string]int{}
+	for _, p := range []api.Plan{api.PlanFree, api.PlanHobby, api.PlanPro, api.PlanScale} {
+		retention[string(p)] = p.AnalyticsRetentionDays()
+	}
+	return retention
+}
+
+// eraseAnalyticsArchive deletes a deleted account's archived analytics
+// days before the account row goes (DPA §11).
+func (s *server) eraseAnalyticsArchive(ctx context.Context, acct state.Account) error {
+	n, err := analyticsarchive.EraseAccount(ctx, s.analyticsArchive, acct.ID)
+	if err != nil {
+		return err
+	}
+	if n > 0 && s.log != nil {
+		s.log.InfoContext(ctx, "analytics archive erasure: complete", "account", acct.ID, "objects_deleted", n,
+			"erased_at", time.Now().UTC().Format(time.RFC3339))
+	}
+	return nil
+}

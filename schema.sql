@@ -37293,6 +37293,22 @@ CREATE TABLE public.alert_webhook_stand_downs (
 
 
 --
+-- Name: analytics_archive_days; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.analytics_archive_days (
+    account_id uuid NOT NULL,
+    environment_id uuid NOT NULL,
+    day date NOT NULL,
+    object_key text NOT NULL,
+    events bigint NOT NULL,
+    bytes bigint NOT NULL,
+    archived_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT analytics_archive_days_chk CHECK (((events >= 0) AND (bytes >= 0) AND (object_key ~~ 'faas-analytics/%'::text)))
+);
+
+
+--
 -- Name: analytics_cohort_members; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -37320,6 +37336,23 @@ CREATE TABLE public.analytics_cohorts (
     created_by text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT analytics_cohorts_chk CHECK (((key ~ '^[a-z][a-z0-9_-]{0,63}$'::text) AND (jsonb_typeof(definition) = 'object'::text) AND ((definition ->> 'kind'::text) = ANY (ARRAY['did'::text, 'did_not'::text, 'funnel'::text])) AND (members >= 0) AND (length(refresh_error) <= 512) AND ((length(created_by) >= 1) AND (length(created_by) <= 256))))
+);
+
+
+--
+-- Name: analytics_daily; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.analytics_daily (
+    environment_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    day date NOT NULL,
+    events bigint NOT NULL,
+    customers bigint NOT NULL,
+    subjects bigint NOT NULL,
+    value_sum bigint NOT NULL,
+    CONSTRAINT analytics_daily_chk CHECK (((name ~ '^[a-z][a-z0-9_.-]{0,63}$'::text) AND (events >= 0) AND (customers >= 0) AND (subjects >= 0)))
 );
 
 
@@ -73903,6 +73936,14 @@ ALTER TABLE ONLY public.alert_webhook_stand_downs
 
 
 --
+-- Name: analytics_archive_days analytics_archive_days_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_archive_days
+    ADD CONSTRAINT analytics_archive_days_pkey PRIMARY KEY (environment_id, day);
+
+
+--
 -- Name: analytics_cohort_members analytics_cohort_members_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -73924,6 +73965,14 @@ ALTER TABLE ONLY public.analytics_cohorts
 
 ALTER TABLE ONLY public.analytics_cohorts
     ADD CONSTRAINT analytics_cohorts_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: analytics_daily analytics_daily_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_daily
+    ADD CONSTRAINT analytics_daily_pkey PRIMARY KEY (environment_id, name, day);
 
 
 --
@@ -90662,6 +90711,20 @@ CREATE INDEX alert_webhook_stand_downs_rule_idx ON public.alert_webhook_stand_do
 
 
 --
+-- Name: analytics_archive_days_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX analytics_archive_days_account_idx ON public.analytics_archive_days USING btree (account_id);
+
+
+--
+-- Name: analytics_archive_days_day_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX analytics_archive_days_day_idx ON public.analytics_archive_days USING btree (day);
+
+
+--
 -- Name: analytics_cohort_members_customer_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -90673,6 +90736,13 @@ CREATE INDEX analytics_cohort_members_customer_idx ON public.analytics_cohort_me
 --
 
 CREATE INDEX analytics_cohorts_refresh_idx ON public.analytics_cohorts USING btree (refresh_requested_at);
+
+
+--
+-- Name: analytics_daily_day_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX analytics_daily_day_idx ON public.analytics_daily USING btree (day);
 
 
 --
@@ -113208,6 +113278,14 @@ ALTER TABLE ONLY public.alert_webhook_stand_downs
 
 
 --
+-- Name: analytics_archive_days analytics_archive_days_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_archive_days
+    ADD CONSTRAINT analytics_archive_days_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
 -- Name: analytics_cohort_members analytics_cohort_members_cohort_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -113237,6 +113315,22 @@ ALTER TABLE ONLY public.analytics_cohorts
 
 ALTER TABLE ONLY public.analytics_cohorts
     ADD CONSTRAINT analytics_cohorts_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: analytics_daily analytics_daily_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_daily
+    ADD CONSTRAINT analytics_daily_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: analytics_daily analytics_daily_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_daily
+    ADD CONSTRAINT analytics_daily_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
 
 
 --

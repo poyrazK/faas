@@ -61,6 +61,11 @@ func writeInsightsError(w http.ResponseWriter, err error) {
 			strings.TrimPrefix(err.Error(), insights.ErrInvalid.Error()+": ")))
 		return
 	}
+	if errors.Is(err, insights.ErrArchived) {
+		api.WriteProblem(w, api.NewProblem(http.StatusUnprocessableEntity, "analytics_range_archived", "Analytics range archived",
+			strings.TrimPrefix(err.Error(), insights.ErrArchived.Error()+": ")))
+		return
+	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		api.WriteProblem(w, api.NewProblem(http.StatusServiceUnavailable, "insights_query_timeout", "Analytics query timed out",
 			"narrow the range, add property filters, or drop the breakdown"))
@@ -114,7 +119,8 @@ func (s *server) getInsightEvents(w http.ResponseWriter, r *http.Request, acct s
 		writeInsightsError(w, err)
 		return
 	}
-	rng, err := insights.ResolveRange(from, until, time.Now(), api.Plan(acct.Plan).AnalyticsRetentionDays(), insightsDefaultDays)
+	now := time.Now()
+	rng, err := insights.ResolveRange(from, until, now, api.Plan(acct.Plan).AnalyticsRetentionDays(), insightsDefaultDays)
 	if err != nil {
 		writeInsightsError(w, err)
 		return
@@ -122,8 +128,9 @@ func (s *server) getInsightEvents(w http.ResponseWriter, r *http.Request, acct s
 	ctx, cancel := context.WithTimeout(r.Context(), api.AnalyticsQueryTimeout)
 	defer cancel()
 	q := r.URL.Query()
+	archive, _ := s.store.(insights.Archive)
 	out, err := insights.Series(ctx, sc.store, insights.SeriesQuery{EnvironmentID: sc.env.ID, Event: q.Get("event"), Where: where,
-		Interval: q.Get("interval"), Unit: q.Get("unit"), By: q.Get("by"), Range: rng})
+		Interval: q.Get("interval"), Unit: q.Get("unit"), By: q.Get("by"), Range: rng, Now: now, Archive: archive})
 	if err != nil {
 		writeInsightsError(w, err)
 		return
@@ -141,7 +148,11 @@ func (s *server) postInsightFunnel(w http.ResponseWriter, r *http.Request, acct 
 	if !decodeJSONLimit(w, r, &req, 32<<10) {
 		return
 	}
-	rng, err := insights.ResolveRange(req.From, req.Until, time.Now(), api.Plan(acct.Plan).AnalyticsRetentionDays(), insightsDefaultDays)
+	now := time.Now()
+	rng, err := insights.ResolveRange(req.From, req.Until, now, api.Plan(acct.Plan).AnalyticsRetentionDays(), insightsDefaultDays)
+	if err == nil {
+		err = insights.RequireHot(rng, now, "a funnel")
+	}
 	if err != nil {
 		writeInsightsError(w, err)
 		return
@@ -168,6 +179,9 @@ func (s *server) postInsightRetention(w http.ResponseWriter, r *http.Request, ac
 	}
 	now := time.Now()
 	rng, err := insights.ResolveRange(req.From, req.Until, now, api.Plan(acct.Plan).AnalyticsRetentionDays(), 4*insightsDefaultDays)
+	if err == nil {
+		err = insights.RequireHot(rng, now, "a retention query")
+	}
 	if err != nil {
 		writeInsightsError(w, err)
 		return
