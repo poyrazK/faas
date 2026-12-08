@@ -19222,6 +19222,17 @@ const (
 	DataAPIStorageBatchMaxNames          = 1000
 	DataAPIStorageMultipartOverheadBytes = 64 << 10
 
+	// `data-api import` (ADR-20261208120000). The owner path commits COPY
+	// batches of at most DataAPIImportBatchRows rows and about
+	// DataAPIImportBatchBytes; the --as path sends batches within
+	// DataAPIMaxRows and DataAPIImportRESTBatchBytes (under
+	// DataAPIMaxRequestBytes, leaving room for JSON framing). A dry run
+	// reports at most DataAPIImportMaxFailures refused rows.
+	DataAPIImportBatchRows      = 5000
+	DataAPIImportBatchBytes     = 8 << 20
+	DataAPIImportRESTBatchBytes = 896 << 10
+	DataAPIImportMaxFailures    = 100
+
 	DataAPIMaxRelations = 1000
 	DataAPIMaxColumns   = 10000
 	DataAPIMaxTypes     = 20000

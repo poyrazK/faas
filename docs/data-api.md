@@ -1606,6 +1606,44 @@ propagation. Signed-in reads also remain bounded by their JWT expiration. Live c
 against your realtime connection limits. If live queries are not yet
 available to your account, `enable` says so and changes nothing.
 
+## Import data
+
+`gregale data-api import` loads a CSV, JSON (an array of objects) or NDJSON
+file into a table. The format comes from the file extension unless you pass
+`--format`.
+
+```sh
+gregale data-api import shop-data orders orders.csv --dry-run
+gregale data-api import shop-data orders orders.csv
+```
+
+By default the CLI streams rows with `COPY` through the same tunnel
+`gregale postgres connect` opens, using the API's migration binding. Any file
+size works, and RLS does not apply, as for any owner action. Rows commit in
+batches of up to 5,000 rows (8 MiB).
+
+- **Dry run.** `--dry-run` loads the file inside a transaction that rolls
+  back and lists every row PostgreSQL refuses (type, `NOT NULL`, check,
+  unique and foreign-key errors), with its line, up to 100 rows. Nothing is
+  committed.
+- **A refused row stops the import.** The batches before it stay committed.
+  Fix the file and run the same command with `--resume`: it continues after
+  the last committed line, which the CLI records next to the file. A file
+  that changed in its first megabyte or its size cannot be resumed.
+- **Upserts.** `--upsert-on id` merges rows on a unique key; without it a
+  duplicate key fails the import.
+- **Values.** An empty CSV field and a JSON key a row leaves out are `NULL`;
+  a quoted empty CSV field (`""`) is an empty string. JSON objects and arrays
+  load into `json` and `jsonb` columns. Every file column must exist in the
+  table; generated columns cannot be written.
+- **Under RLS.** `--as SUBJECT` sends the rows through the Data API with the
+  server key in `GREGALE_DATA_API_SERVER_KEY` (or `--server-key-env`),
+  acting as that subject, so the table's policies decide every row. Batches
+  stay within the API's 1,000-row and 1 MiB request limits. A dry run with
+  `--as` rolls each request back, which needs file storage enabled on the
+  API; otherwise the CLI refuses it rather than commit.
+- When migrations run from a separate app, pass `--migration-app APP`.
+
 ## File storage
 
 Files are rows: a table `storage_objects` in your API's schema records every

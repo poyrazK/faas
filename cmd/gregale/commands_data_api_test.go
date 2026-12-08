@@ -72,7 +72,7 @@ func testDataAPICreateDeploysRuntime(t *testing.T, resume bool, mode string, rea
 	var dockerfile, source int32
 	base := zeroConfigDeployServer(t, "notes-data", &dockerfile, &source, nil)
 	defer base.Close()
-	settings := 0
+	settings, publishable := 0, false
 	created := 0
 	// The CLI deploys the runtime the control plane serves, not its own copy.
 	served := servedDataAPIRuntime(t, "served-by-the-control-plane")
@@ -129,12 +129,17 @@ func testDataAPICreateDeploysRuntime(t *testing.T, resume bool, mode string, rea
 			if strings.HasSuffix(r.URL.Path, "/DATA_API_ALLOWED_ORIGINS") {
 				t.Error("create wrote DATA_API_ALLOWED_ORIGINS without --origins")
 			}
+			// The publishable key is a readable variable, not a sealed secret.
+			if r.URL.Path == "/v1/apps/notes-data/env/DATA_API_PUBLISHABLE_KEY" {
+				publishable = true
+			}
 			settings++
 			writeJSONTest(w, map[string]any{})
 		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/deployments"):
-			// Seven settings: the six configured ones plus query shapes,
-			// on for new Data APIs (ADR-20261130200000).
-			if settings != 7 {
+			// Eight settings: the six configured ones, query shapes (on for
+			// new Data APIs, ADR-20261130200000) and the publishable key
+			// (ADR-20261208120000).
+			if settings != 8 || !publishable {
 				t.Errorf("deployment preceded configuration: %d writes", settings)
 			}
 			body, err := io.ReadAll(r.Body)

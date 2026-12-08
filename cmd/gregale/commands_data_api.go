@@ -98,6 +98,8 @@ func cmdDataAPI(args []string) int {
 		return cmdDataAPIStatus(args[1:])
 	case "configure":
 		return cmdDataAPIConfigure(args[1:])
+	case "import":
+		return cmdDataAPIImport(args[1:])
 	case "keys":
 		return cmdDataAPIKeys(args[1:])
 	case "server-key":
@@ -127,7 +129,7 @@ func cmdDataAPI(args []string) int {
 	case "insights":
 		return cmdDataAPIInsights(args[1:])
 	default:
-		return printErr("Unknown Data API command", fmt.Errorf("use create, deploy, delete, configure, status, health, diagnostics, usage, types, sync, policy, search, cron, agents, history, insights, keys, server-key, live, storage, hooks, dev, onboard, integrate, or advanced for qualification and recovery tools"))
+		return printErr("Unknown Data API command", fmt.Errorf("use create, deploy, delete, configure, status, health, diagnostics, usage, types, sync, policy, search, cron, agents, history, insights, keys, import, server-key, live, storage, hooks, dev, onboard, integrate, or advanced for qualification and recovery tools"))
 	}
 }
 

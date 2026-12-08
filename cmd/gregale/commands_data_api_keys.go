@@ -68,7 +68,7 @@ func cmdDataAPIKeys(args []string) int {
 		return 1
 	}
 	if fs.NArg() != 1 || !api.ValidAppSlug(fs.Arg(0)) || api.ValidateScope(*scope) != nil {
-		PrintUsage(os.Stderr, "usage: gregale data-api keys NAME [--rotate] [--auth APP] [--scope SCOPE] [--no-restart]", "data-api")
+		PrintUsage(os.Stderr, "usage: gregale data-api keys NAME [--rotate] [--auth APP] [--env SCOPE] [--no-restart]", "data-api")
 		return 1
 	}
 	client, err := authedClient()
@@ -81,7 +81,7 @@ func cmdDataAPIKeys(args []string) int {
 	if err != nil {
 		return printErr("Could not read the Data API app", err)
 	}
-	receipt.URL = app.CanonicalURL
+	receipt.URL = dataAPIAppURL(app)
 	newKey, authURL := "", ""
 	if *rotate {
 		if newKey, err = newDataAPIPublishableKey(); err != nil {
@@ -161,4 +161,12 @@ func printDataAPIKeys(receipt dataAPIKeysReceipt, restartErr error) int {
 		_, _ = fmt.Fprintf(osStdout, "Run gregale data-api refresh %s to apply the change.\n", receipt.App)
 	}
 	return 0
+}
+
+// dataAPIAppURL is the URL clients use: the canonical one, else the app's.
+func dataAPIAppURL(app api.AppResponse) string {
+	if app.CanonicalURL != "" {
+		return app.CanonicalURL
+	}
+	return app.URL
 }

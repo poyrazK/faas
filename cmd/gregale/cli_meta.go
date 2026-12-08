@@ -7169,6 +7169,21 @@ var cliCommands = []cliCommand{
 					{Name: "scope", Value: "SCOPE", Short: "environment scope of the Data API's database binding"},
 				}},
 			}},
+			{Name: "import", Short: "Load a CSV, JSON or NDJSON file into a table", Positionals: []string{"<name>", "<[schema.]table>", "<file>"}, Notes: []string{
+				"By default rows go in with COPY through the API's migration binding: any size, RLS not applied, one transaction per batch. A refused row stops the import at its line; fix the file and rerun with --resume.",
+				"--as SUBJECT sends rows through the Data API with the server key in --server-key-env, so the table's policies decide each row.",
+				"An empty CSV field and a missing JSON key are NULL; a quoted empty CSV field is an empty string.",
+			}, Examples: []string{"gregale data-api import shop-data orders orders.csv --dry-run", "gregale data-api import shop-data orders orders.csv --upsert-on id", "gregale data-api import shop-data notes notes.ndjson --as user_123"}, Flags: []cliFlag{
+				{Name: "format", Value: "csv|json|ndjson", Short: "input format (default: from the file extension)", ClosedSet: []string{"csv", "json", "ndjson"}},
+				{Name: "dry-run", Short: "load in a transaction that rolls back and list every refused row"},
+				{Name: "upsert-on", Value: "COL[,...]", Short: "unique columns to merge on; without it a duplicate fails"},
+				{Name: "resume", Short: "continue after the last committed line"},
+				{Name: "as", Value: "SUBJECT", Short: "import under RLS as this subject through the Data API"},
+				{Name: "server-key-env", Value: "ENV", Short: "variable holding the server key for --as (default GREGALE_DATA_API_SERVER_KEY)"},
+				{Name: "migration-app", Value: "APP", Short: "app holding the migration binding, when not the Data API app"},
+				{Name: "scope", Value: "SCOPE", Short: "environment scope"},
+				{Name: "wait-timeout", Value: "DURATION", Short: "maximum time to wait for the tunnel to start"},
+			}},
 			{Name: "keys", Short: "Show the URL and publishable key supabase-js needs", Positionals: []string{"<name>"}, Notes: []string{"The publishable key is not a secret: it grants what a request without a token gets. createClient(URL, KEY) works unchanged; sign-in goes through URL/auth/v1 when an Auth app is set."}, Examples: []string{"gregale data-api keys shop-data", "gregale data-api keys shop-data --rotate", "gregale data-api keys shop-data --auth shop-auth"}, Flags: []cliFlag{
 				{Name: "rotate", Short: "create the publishable key, or replace it"},
 				{Name: "auth", Value: "APP", Short: "serve this Gregale Auth app at URL/auth/v1 for supabase-js"},
