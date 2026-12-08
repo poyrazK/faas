@@ -943,10 +943,22 @@ func (s *Service) handleAccountPush(ctx context.Context, body []byte) (reconcile
 			ComposeServiceAddresses: projectSiblingAddresses(siblingAddresses, app, appBound[app.ID]),
 		})
 		if err != nil {
+			s.Log.Warn("githubd: enqueue build", "app_id", app.ID, "err", err, "repo", ev.Repository.FullName, "sha", ev.After)
+			// apid refused the commit's own files. No deployment exists, so
+			// no outbox writes this app's check; write it on every delivery
+			// path, and do not retry: the same commit gets the same answer.
+			if reason, ok := githubdgrpc.SourceRejection(err); ok {
+				if s.WriteAppCheck != nil || s.WriteScopedAppCheck != nil {
+					if werr := s.writeAppCheck(ctx, install.InstallationID, ev.Repository.FullName, ev.After,
+						app.Slug, appScope, githubdgrpc.CheckPhaseFailed, fmt.Sprintf("Not deployed (scope: %s): %s", appScope, reason)); werr != nil {
+						s.Log.Warn("githubd: write rejected app check", "app_id", app.ID, "err", werr)
+					}
+				}
+				continue
+			}
 			// Direct compatibility callers keep partial-success. Durable
 			// delivery dispatch aggregates the failure after fan-out so
 			// the inbox retries; already-successful apps are idempotent.
-			s.Log.Warn("githubd: enqueue build", "app_id", app.ID, "err", err, "repo", ev.Repository.FullName, "sha", ev.After)
 			if deliveryID == "" && (s.WriteAppCheck != nil || s.WriteScopedAppCheck != nil) {
 				_ = s.writeAppCheck(ctx, install.InstallationID, ev.Repository.FullName, ev.After,
 					app.Slug, appScope, githubdgrpc.CheckPhaseFailed, fmt.Sprintf("Build enqueue failed (scope: %s): %s", appScope, err.Error()))

@@ -136,6 +136,11 @@ checked before a build starts:
   in those directories are fine. Keep data in managed Postgres or object
   storage.
 
+A GitHub push these checks refuse is not retried: the same commit gets the
+same answer. The commit gets a failed `gregale / <app>` check naming the file
+and line, and the organization's activity feed records the refusal. Fix the
+file and push again.
+
 ### Dockerfile builds
 
 A `Dockerfile` at the source root is built with BuildKit. To use another
