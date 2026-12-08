@@ -27,8 +27,10 @@ type OAuthConsumerEnroller interface {
 
 const (
 	// oauthConsumerTTL keeps an enrolled caller's consumer, so a revoked
-	// consumer is refused within it.
-	oauthConsumerTTL = 5 * time.Minute
+	// consumer is refused within it. It matches consumerPlanPolicyTTL: a
+	// consumer key is checked on every request, and a revoked OAuth caller
+	// should not keep calling tools for minutes (seller journey, 2026-12-08).
+	oauthConsumerTTL = 15 * time.Second
 	// oauthConsumersOffTTL keeps an app's "off" answer, so turning OAuth
 	// consumers on takes effect within it.
 	oauthConsumersOffTTL = 5 * time.Minute

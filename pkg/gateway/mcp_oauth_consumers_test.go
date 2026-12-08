@@ -115,3 +115,11 @@ func TestMCPOAuthConsumerEnrollment(t *testing.T) {
 		t.Fatal("enrolled while monetization is off")
 	}
 }
+
+// A revoked OAuth caller is refused about as fast as a plan change reaches
+// the gateway, not minutes later: consumer keys are checked on every request.
+func TestMCPOAuthConsumerRevocationIsPrompt(t *testing.T) {
+	if oauthConsumerTTL > consumerPlanPolicyTTL {
+		t.Fatalf("oauthConsumerTTL = %s, want at most consumerPlanPolicyTTL (%s)", oauthConsumerTTL, consumerPlanPolicyTTL)
+	}
+}

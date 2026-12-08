@@ -42,7 +42,8 @@ link; an OAuth consumer is identified by issuer + subject.
   `sub`. Email is display only and never used to match.
 - **Enrollment.** apid owns consumers, so the gateway never writes them.
   After the MCP JWT rule verifies a token, the gateway looks the identity up
-  (cached 5 minutes, negative 30 s). On a miss it calls a new apid
+  (cached 15 seconds, negative 30 s; amended 2026-12-08 from 5 minutes, so a
+  revoke reaches every gateway about as fast as a plan change). On a miss it calls a new apid
   `Auth.EnrollOAuthConsumer` RPC with app, issuer, subject and email. apid
   creates the consumer (`external_ref` = `oauth:<issuer>#<sub>`, bounded to
   256 bytes by hashing a long subject), the identity, and a plan assignment
@@ -112,7 +113,7 @@ link; an OAuth consumer is identified by issuer + subject.
   keeps its ref and stays refused. Its billed usage stays on that closed
   consumer's statements.
   The answering gateway bills the next call to the key's consumer at once;
-  other gateways do when their 5-minute cache entry expires.
+  other gateways do when their 15-second cache entry expires.
 - One identity links to at most one key consumer; relinking needs the
   owner: `gregale api consumer identity list APP` lists identities and
   `gregale api consumer identity delete APP ID` deletes one
