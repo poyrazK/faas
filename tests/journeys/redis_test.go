@@ -51,6 +51,8 @@ func TestManagedRedis(t *testing.T) {
 	s.check("data_kept_across_park_and_wake", j.parkAndWake)
 	s.check("data_kept_across_restart", j.restart)
 	s.check("data_kept_across_resize", j.resize)
+	// Last: it rewrites the keys the checks above read.
+	s.check("export_then_import_restores_data", j.exportImport)
 }
 
 func (j *redisJourney) createCache(t *testing.T) {
@@ -143,6 +145,38 @@ func (j *redisJourney) resize(t *testing.T) {
 		return strings.Contains(replies[0], want+"\r\n"), "no " + want + " yet"
 	})
 	j.expectKept(t, "after resize")
+}
+
+// exportImport dumps the cache to an RDB file (`gregale redis export`),
+// changes the data, and loads the file back (`gregale redis import`): an
+// import into a cache that holds keys is refused without --merge or
+// --replace, and --replace brings back exactly the exported data.
+func (j *redisJourney) exportImport(t *testing.T) {
+	// A check runs even after an earlier one failed; start from known data
+	// so a failure here is about export and import.
+	j.expectKept(t, "before export")
+	dump := filepath.Join(t.TempDir(), "cache.rdb")
+	j.tg.ok(t, 4*time.Minute, "redis", "export", j.cache, "--output", dump)
+	b, err := os.ReadFile(dump)
+	// Valkey 9 (RDB 80+) writes a VALKEY header, older ones REDIS.
+	if err != nil || (!strings.HasPrefix(string(b), "REDIS") && !strings.HasPrefix(string(b), "VALKEY")) {
+		t.Fatalf("redis export wrote no RDB file (%v, %d bytes)", err, len(b))
+	}
+	got := j.redis(t, "change the data", "SET greeting gone", "DEL counter", "SET extra 1")
+	// The batch is retried while the cache settles, so a retry may find
+	// counter already deleted.
+	if got[0] != "+OK\r\n" || (got[1] != ":1\r\n" && got[1] != ":0\r\n") || got[2] != "+OK\r\n" {
+		t.Fatalf("change the data: %q", got)
+	}
+	refused := j.tg.run(t, 4*time.Minute, "redis", "import", j.cache, dump)
+	if refused.exit == 0 || !strings.Contains(string(refused.stdout)+string(refused.stderr), "--merge") {
+		t.Fatalf("import into a cache with keys was not refused (exit %d): %q %s", refused.exit, refused.stdout, refused.problem())
+	}
+	j.tg.ok(t, 4*time.Minute, "redis", "import", j.cache, dump, "--replace", "--yes")
+	j.expectKept(t, "after import --replace")
+	if got := j.redis(t, "after import --replace", "EXISTS extra"); got[0] != ":0\r\n" {
+		t.Fatalf("import --replace kept a key the dump did not have: EXISTS extra = %q", got[0])
+	}
 }
 
 // expectKept reads both keys the write step set.
