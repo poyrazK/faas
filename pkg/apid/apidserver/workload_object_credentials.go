@@ -25,35 +25,98 @@ func (s *server) workloadObjectCredentials() http.Handler {
 	return middleware.AuthLimitWithLimiter(middleware.AuthLimitConfig{Log: s.log}, s.apiAuthLimiter)(http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
-			caller, instanceID, acct, problem := s.verifyBindingCaller(r)
+			caller, instanceID, acct, scope, problem := s.verifyWorkloadCaller(r)
 			if problem != nil {
 				api.WriteProblem(w, problem)
 				return
 			}
-			if !s.platformFlagFor(platformflags.CrossAppBindings, appFlagSubject(acct, caller)) || !s.capabilityAllowedFor(r, acct) {
+			// Keyless bucket bindings (ADR-20261208152756) issue in the
+			// binding's own environment; uses: grants stay production-only.
+			production := state.ProductionDeploymentScope(scope)
+			keyless := s.object.KeylessReleased(acct, caller)
+			uses := production && s.platformFlagFor(platformflags.CrossAppBindings, appFlagSubject(acct, caller))
+			if !keyless && !production {
+				api.WriteProblem(w, stageBindingRefused())
+				return
+			}
+			if !(keyless || uses) || !s.capabilityAllowedFor(r, acct) {
 				writeMissingRoute(w, r)
 				return
 			}
 			s.requireAPIRequestBudget(func(w http.ResponseWriter, r *http.Request, acct state.Account) {
-				s.issueWorkloadObjectCredential(w, r, acct, caller, instanceID)
+				s.issueWorkloadObjectCredential(w, r, acct, workloadCaller{app: caller, instanceID: instanceID, scope: scope, keyless: keyless, uses: uses})
 			})(w, r, acct)
 		}))
 }
 
-func (s *server) issueWorkloadObjectCredential(w http.ResponseWriter, r *http.Request, acct state.Account, caller state.App, instanceID string) {
+// workloadCaller is a verified credential request's caller and which kinds
+// of grant may answer it.
+type workloadCaller struct {
+	app        state.App
+	instanceID string
+	scope      string
+	keyless    bool
+	uses       bool
+}
+
+func (s *server) issueWorkloadObjectCredential(w http.ResponseWriter, r *http.Request, acct state.Account, c workloadCaller) {
 	var req api.ObjectWorkloadCredentialRequest
 	if !decodeJSONLimit(w, r, &req, 4096) {
 		return
 	}
+	caller := c.app
+	if c.keyless {
+		done, err := s.issueKeylessWorkloadCredential(w, r, acct, c, req.Bucket)
+		if done {
+			return
+		}
+		if err != nil {
+			api.WriteProblem(w, workloadCredentialProblem(caller, req.Bucket, "", err))
+			return
+		}
+		if !c.uses {
+			api.WriteProblem(w, keylessBindingMissing(caller, c.scope, req.Bucket))
+			return
+		}
+	}
 	grant, bucket, err := s.object.ResolveWorkloadGrant(r.Context(), acct, caller, req.Bucket)
 	if err == nil {
 		var resp api.ObjectWorkloadCredentialResponse
-		if resp, err = s.object.IssueWorkloadCredential(r.Context(), acct, caller, instanceID, bucket, grant.Access, grant.Prefix, time.Now()); err == nil {
+		if resp, err = s.object.IssueWorkloadCredential(r.Context(), acct, caller, c.instanceID, bucket, grant.Access, grant.Prefix, "", time.Now()); err == nil {
 			writeJSON(w, http.StatusOK, resp)
 			return
 		}
 	}
 	api.WriteProblem(w, workloadCredentialProblem(caller, req.Bucket, grant.App, err))
+}
+
+// issueKeylessWorkloadCredential answers from a keyless binding the caller
+// holds in its environment. done is true once it wrote the response. With
+// no bucket named it answers only for an app without uses: grants to choose
+// between, so adding a binding never makes an unnamed request ambiguous.
+func (s *server) issueKeylessWorkloadCredential(w http.ResponseWriter, r *http.Request, acct state.Account, c workloadCaller, bucketName string) (bool, error) {
+	unnamed := !c.uses || len(grantedBucketNames(c.app)) == 0
+	binding, bucket, found, err := s.object.ResolveKeylessBinding(r.Context(), acct, c.app, c.scope, bucketName, unnamed)
+	if err != nil || !found {
+		return false, err
+	}
+	resp, err := s.object.IssueWorkloadCredential(r.Context(), acct, c.app, c.instanceID, bucket, binding.Permission, binding.KeyPrefix, binding.ID, time.Now())
+	if err != nil {
+		return false, err
+	}
+	writeJSON(w, http.StatusOK, resp)
+	return true, nil
+}
+
+// keylessBindingMissing answers a credential request from an app with no
+// keyless binding for the bucket in its environment.
+func keylessBindingMissing(caller state.App, scope, bucket string) *api.Problem {
+	detail := fmt.Sprintf("app %q holds no keyless binding in environment %q", caller.Slug, scope)
+	if bucket != "" {
+		detail = fmt.Sprintf("app %q holds no keyless binding for bucket %q in environment %q", caller.Slug, bucket, scope)
+	}
+	return api.NewProblem(http.StatusForbidden, CodeBindingNotGranted, "Binding not granted", detail).
+		WithHint("Bind the bucket keyless in this environment: gregale bucket bind BUCKET --app APP --keyless.")
 }
 
 // reconcileWorkloadCredentials, after a project apply, rescopes or revokes

@@ -353,6 +353,9 @@ type CreateObjectStorageComputeBindingRequest struct {
 	// example "segments/L0/" (ADR-20261106114500). It is a literal prefix,
 	// not a pattern. Empty allows the whole bucket.
 	KeyPrefix string `json:"key_prefix,omitempty"`
+	// Keyless binds without a stored key: the app trades its workload
+	// identity for short-lived credentials (ADR-20261208152756). Preview.
+	Keyless bool `json:"keyless,omitempty"`
 }
 
 // ValidObjectKeyScope reports whether prefix can scope a binding
@@ -389,9 +392,12 @@ type ObjectStorageComputeBindingSecretKeys struct {
 	Endpoint        string `json:"endpoint"`
 	Region          string `json:"region"`
 	Bucket          string `json:"bucket"`
-	AccessKeyID     string `json:"access_key_id"`
-	SecretAccessKey string `json:"secret_access_key"`
+	AccessKeyID     string `json:"access_key_id,omitempty"`
+	SecretAccessKey string `json:"secret_access_key,omitempty"`
 	AddressingStyle string `json:"addressing_style"`
+	// CredentialsURI names a keyless binding's credentials URL variable,
+	// which replaces the two key variables.
+	CredentialsURI string `json:"credentials_uri,omitempty"`
 }
 
 // ObjectStorageComputeBinding is the control-plane view of an app-to-bucket
@@ -406,6 +412,10 @@ type ObjectStorageComputeBinding struct {
 	Credential      ObjectS3Credential                    `json:"credential"`
 	SecretKeys      ObjectStorageComputeBindingSecretKeys `json:"secret_keys"`
 	RotationPending bool                                  `json:"rotation_pending,omitempty"`
+	// Keyless reports a binding without a stored key; AWSSDKDefaults that it
+	// also set the AWS SDK's credential, endpoint and region variables.
+	Keyless        bool `json:"keyless,omitempty"`
+	AWSSDKDefaults bool `json:"aws_sdk_defaults,omitempty"`
 }
 
 type ObjectStorageComputeBindingList struct {

@@ -1,5 +1,7 @@
 package api
 
+import "net/url"
+
 // Keyless bucket bindings (ADR-20261208152756): a compute binding whose app
 // trades its workload identity for short-lived credentials instead of
 // receiving a stored key.
@@ -29,5 +31,5 @@ var ObjectStorageKeylessAWSDefaultBlockers = []string{WorkloadCredentialsEnv, Wo
 
 // WorkloadObjectCredentialsURL is the loopback credentials URL for one bucket.
 func WorkloadObjectCredentialsURL(bucket string) string {
-	return WorkloadObjectCredentialsEndpoint + "?bucket=" + bucket
+	return WorkloadObjectCredentialsEndpoint + "?bucket=" + url.QueryEscape(bucket)
 }

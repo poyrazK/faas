@@ -134,6 +134,15 @@ func (c *Client) RotateObjectStorageComputeBinding(ctx context.Context, slug, bu
 	return out, err
 }
 
+// ConvertObjectStorageComputeBindingToKeyless switches a binding from a
+// stored key to workload-identity credentials (ADR-20261208152756).
+func (c *Client) ConvertObjectStorageComputeBindingToKeyless(ctx context.Context, slug, bucket, binding string) (ObjectStorageComputeBinding, error) {
+	var out ObjectStorageComputeBinding
+	path := "/v1/apps/" + url.PathEscape(slug) + "/buckets/" + url.PathEscape(bucket) + "/compute-bindings/" + url.PathEscape(binding) + "/keyless"
+	err := c.do(ctx, http.MethodPost, path, struct{}{}, &out)
+	return out, err
+}
+
 func (c *Client) ListObjectBucketAccessGrants(ctx context.Context, slug, bucket string) (ObjectBucketAccessGrantList, error) {
 	var out ObjectBucketAccessGrantList
 	err := c.do(ctx, http.MethodGet, "/v1/apps/"+url.PathEscape(slug)+"/buckets/"+url.PathEscape(bucket)+"/access-grants", nil, &out)

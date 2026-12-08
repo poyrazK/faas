@@ -1041,6 +1041,7 @@ var methodRouteMap = map[string]string{
 	"POST /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/compute-bindings":                  "CreateOrgObjectStorageComputeBinding",
 	"DELETE /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}":      "DeleteOrgObjectStorageComputeBinding",
 	"POST /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}/rotate": "RotateOrgObjectStorageComputeBinding",
+	"POST /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}/keyless": "ConvertOrgObjectStorageComputeBindingToKeyless",
 	"GET /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/objects":                            "ListOrgBucketObjects",
 	"GET /v1/orgs/{organization}/object-storage-usage":                                            "GetOrgObjectStorageUsage",
 
@@ -2788,6 +2789,7 @@ var methodRouteMap = map[string]string{
 	"POST /v1/apps/{slug}/buckets/{bucket}/compute-bindings":                                    "CreateObjectStorageComputeBinding",
 	"DELETE /v1/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}":                        "DeleteObjectStorageComputeBinding",
 	"POST /v1/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}/rotate":                   "RotateObjectStorageComputeBinding",
+	"POST /v1/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}/keyless":                  "ConvertObjectStorageComputeBindingToKeyless",
 	"GET /v1/apps/{slug}/buckets/{bucket}/access-grants":                                        "ListObjectBucketAccessGrants",
 	"PUT /v1/apps/{slug}/buckets/{bucket}/access-grants/{key}":                                  "SetObjectBucketAccessGrant",
 	"DELETE /v1/apps/{slug}/buckets/{bucket}/access-grants/{key}":                               "DeleteObjectBucketAccessGrant",

@@ -29,6 +29,7 @@ var objectStorageActions = map[string]OrgAction{
 	"POST /v1/apps/{slug}/buckets/{bucket}/compute-bindings":                  BindObjectStorage,
 	"DELETE /v1/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}":      BindObjectStorage,
 	"POST /v1/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}/rotate": ManageObjectStorage,
+	"POST /v1/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}/keyless": ManageObjectStorage,
 	// Reviewed in bug hunt 37: these were in neither map, so a company app's
 	// members, owners included, were refused them. Configuration reads take
 	// ReadObjectStorage; writes, signed URLs, deletions, uploads and anything

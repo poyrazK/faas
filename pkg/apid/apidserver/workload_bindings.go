@@ -12,6 +12,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/appaccess"
+	"github.com/onebox-faas/faas/pkg/apid/object"
 	"github.com/onebox-faas/faas/pkg/apid/queueleases"
 	"github.com/onebox-faas/faas/pkg/capgrant"
 	"github.com/onebox-faas/faas/pkg/middleware"
@@ -194,36 +195,52 @@ func (s *server) authorizeBindingCall(r *http.Request, kind capgrant.Kind, resou
 // live instance of an existing app that runs a production deployment of an
 // active resource account.
 func (s *server) verifyBindingCaller(r *http.Request) (state.App, string, state.Account, *api.Problem) {
+	caller, instanceID, acct, scope, problem := s.verifyWorkloadCaller(r)
+	if problem != nil {
+		return state.App{}, "", state.Account{}, problem
+	}
+	if !state.ProductionDeploymentScope(scope) {
+		return state.App{}, "", state.Account{}, stageBindingRefused()
+	}
+	return caller, instanceID, acct, nil
+}
+
+func stageBindingRefused() *api.Problem {
+	return bindingCallerRefused("stage and branch deployments cannot use binding tokens yet")
+}
+
+// verifyWorkloadCaller verifies a gregale:bindings token from a live
+// instance in any environment. It returns the scope of the deployment the
+// instance runs, which the token's environment claim must name: keyless
+// bucket bindings (ADR-20261208152756) issue in that environment only.
+func (s *server) verifyWorkloadCaller(r *http.Request) (state.App, string, state.Account, string, *api.Problem) {
 	verifier := s.workloadTrust()
 	if verifier == nil {
-		return state.App{}, "", state.Account{}, bindingRoutesDisabled()
+		return state.App{}, "", state.Account{}, "", bindingRoutesDisabled()
 	}
 	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	claims, err := verifier.Verify(token, workloadidentity.BindingsAudience, time.Now())
 	if err != nil {
-		return state.App{}, "", state.Account{}, bindingUnauthorized("the token is invalid or expired")
+		return state.App{}, "", state.Account{}, "", bindingUnauthorized("the token is invalid or expired")
 	}
 	ctx := r.Context()
 	caller, err := s.store.AppByID(ctx, claims.AppID)
 	if err != nil || caller.AccountID != claims.AccountID || caller.Status == state.AppDeleted {
-		return state.App{}, "", state.Account{}, bindingCallerRefused("the token's app does not exist")
+		return state.App{}, "", state.Account{}, "", bindingCallerRefused("the token's app does not exist")
 	}
 	instance, err := s.store.InstanceByID(ctx, claims.InstanceID)
 	if err != nil || instance.AppID != caller.ID || !state.State(instance.State).CountsForConcurrency() {
-		return state.App{}, "", state.Account{}, bindingCallerRefused("the token's instance is not live")
-	}
-	if !state.ProductionDeploymentScope(claims.Environment) {
-		return state.App{}, "", state.Account{}, bindingCallerRefused("stage and branch deployments cannot use binding tokens yet")
+		return state.App{}, "", state.Account{}, "", bindingCallerRefused("the token's instance is not live")
 	}
 	deployment, err := s.store.DeploymentByID(ctx, instance.DeploymentID)
-	if err != nil || deployment.AppID != caller.ID || !state.ProductionDeploymentScope(deployment.Scope) {
-		return state.App{}, "", state.Account{}, bindingCallerRefused("the token's instance does not run a production deployment")
+	if err != nil || deployment.AppID != caller.ID || !object.SameDeploymentScope(deployment.Scope, claims.Environment) {
+		return state.App{}, "", state.Account{}, "", bindingCallerRefused("the token's environment does not match its instance's deployment")
 	}
 	callerAcct, err := state.AppResourceAccount(ctx, s.store, caller)
 	if err != nil || !callerAcct.Active() {
-		return state.App{}, "", state.Account{}, bindingCallerRefused("the caller's account is not active")
+		return state.App{}, "", state.Account{}, "", bindingCallerRefused("the caller's account is not active")
 	}
-	return caller, instance.ID, callerAcct, nil
+	return caller, instance.ID, callerAcct, deployment.Scope, nil
 }
 
 // permits checks kind on the call's target. checkResource is false when the
