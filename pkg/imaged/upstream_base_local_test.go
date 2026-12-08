@@ -109,6 +109,12 @@ func TestBuildLocalOCIAppLayer_UpstreamBaseSplitsTheImage(t *testing.T) {
 			if !strings.Contains(appFiles, "app/server.js") || strings.Contains(appFiles, "usr/local/bin/node") {
 				t.Fatalf("app layer staged %s (all builds: %v); want only the build's own layer", appFiles, mkfs.outs)
 			}
+			// The scan and snapshot steps re-stage the deployment's base: an
+			// upstream base is not a runner runtime (production stages bases).
+			h.runtimeBaseStagingEnabled = true
+			if err := h.ensureDeploymentRuntimeBaseForDeployment(ctx, app, got); err != nil {
+				t.Fatalf("staging the recorded upstream base: %v", err)
+			}
 		})
 	}
 }

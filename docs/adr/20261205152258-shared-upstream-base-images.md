@@ -210,9 +210,13 @@ full root filesystems.
   base and no full-rootfs override is matched against the index by its
   config's DiffIDs, under the same flag and with the same demand log (now
   with the deployment `kind`). On a match imaged records `runtime_base`,
-  stages the base and builds drive1 from the layers above it only; any
-  failure clears `runtime_base` and builds the full rootfs, as the registry
-  path does. A layer over an upstream base is not reused.
+  stages the base alongside the layer build and builds drive1 from the
+  layers above it only. As on the registry path, only the base (staging) or
+  the split falls back: `runtime_base` is cleared and the full rootfs built;
+  a failed build fails the deploy. The layer is reused under a key that
+  names the upstream base it was split over. Later staging of the
+  deployment's base (scan, snapshot) stages the upstream base, not a runner
+  runtime of that name.
 - Signed builder exports bind their base when the export is signed and keep
   the full rootfs. Production published no signed source rootfs in that
   window; supporting them needs the publication to name the upstream base

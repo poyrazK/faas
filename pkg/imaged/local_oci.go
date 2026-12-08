@@ -173,10 +173,15 @@ func (h *Handler) localOCIAppLayer(ctx context.Context, app state.App, dep state
 		}
 	}
 	reuseKey := ""
-	if source == nil && upstream == nil {
-		// A layer over an upstream base is not reused: it would also need
-		// the base recorded, and the registry path does not reuse one either.
-		reuseKey = h.appLayerReuseKey(app, acct, dep.ImageDigest, runtime, baseDiffIDs, manifest, release)
+	if source == nil {
+		keyRuntime, keyBase := runtime, baseDiffIDs
+		if upstream != nil {
+			// A layer over an upstream base is its own reuse entry: keyed by
+			// the base it was split over, so it never stands in for the full
+			// rootfs or a layer over another base.
+			keyRuntime, keyBase = upstream.Runtime, upstream.Entry.DiffIDs
+		}
+		reuseKey = h.appLayerReuseKey(app, acct, dep.ImageDigest, keyRuntime, keyBase, manifest, release)
 	}
 	in.Manifest = manifest
 	var prepareErr error
@@ -195,7 +200,7 @@ func (h *Handler) localOCIAppLayer(ctx context.Context, app state.App, dep state
 			n := len(upstream.Entry.DiffIDs)
 			if len(config.DiffIDs) != len(layers) || n > len(layers) || !slices.Equal(config.DiffIDs[:n], upstream.Entry.DiffIDs) {
 				cleanup()
-				prepareErr = fmt.Errorf("imaged: built OCI image no longer starts with upstream base %s", upstream.Runtime)
+				prepareErr = fmt.Errorf("%w: built OCI image no longer starts with %s", errUpstreamSplit, upstream.Runtime)
 				return nil, prepareErr
 			}
 			build.Layers = layersAsReaders(layers[n:])
@@ -1023,7 +1028,7 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 	// builderd from a Dockerfile) on no runner base may sit on an upstream
 	// base. Signed builder exports bind their base at signing and keep the
 	// full rootfs.
-	upstream, err := h.localUpstreamBase(ctx, app, dep, acct, source, runtime, config)
+	upstream, waitUpstream, err := h.localUpstreamBase(ctx, app, dep, acct, source, runtime, config)
 	if err != nil {
 		return err
 	}
@@ -1060,17 +1065,27 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 		SBOMStorageKey: h.sbomStorageKeyForDeployment(ctx, dep.ID),
 	}
 	result, err := h.localOCIAppLayer(buildCtx, app, *dep, acct, source, runtime, upstream, manifest, buildInput)
-	if err != nil && upstream != nil {
-		// Any failure over the upstream base falls back to the full rootfs,
-		// as the registry path does; the recorded base is cleared first so
-		// the full layer never boots over it.
-		h.log.Warn("imaged: upstream base layer failed; using full rootfs",
-			"app", app.Slug, "deployment", dep.ID, "base", upstream.Runtime, "err", err)
-		if clearErr := h.stampUpstreamRuntimeBase(ctx, *dep, ""); clearErr != nil {
-			return clearErr
+	if upstream != nil {
+		// As on the registry path, only the base itself (staging) or the
+		// split falls back to the full rootfs; a failed build fails the
+		// deploy. The recorded base is cleared first so the full layer never
+		// boots over it.
+		var fallback error
+		switch {
+		case err == nil:
+			fallback = waitUpstream()
+		case errors.Is(err, errUpstreamSplit) && ctx.Err() == nil:
+			fallback = err
 		}
-		dep.RuntimeBase, upstream = "", nil
-		result, err = h.localOCIAppLayer(buildCtx, app, *dep, acct, source, runtime, nil, manifest, buildInput)
+		if fallback != nil {
+			h.log.Warn("imaged: upstream base unavailable; using full rootfs",
+				"app", app.Slug, "deployment", dep.ID, "base", upstream.Runtime, "err", fallback)
+			if clearErr := h.stampUpstreamRuntimeBase(ctx, *dep, ""); clearErr != nil {
+				return errors.Join(fallback, clearErr)
+			}
+			dep.RuntimeBase, upstream = "", nil
+			result, err = h.localOCIAppLayer(buildCtx, app, *dep, acct, source, runtime, nil, manifest, buildInput)
+		}
 	}
 	if err != nil {
 		return err
@@ -1138,14 +1153,19 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 	return nil
 }
 
-// localUpstreamBase picks, stages and records the upstream base a local OCI
-// image (uploaded, or an unsigned builderd export) is split over, or nil for
-// the full rootfs. It records runtime_base before the layer is built, as the
+// errUpstreamSplit marks a local OCI image whose layers no longer split over
+// the upstream base it matched; the caller builds the full rootfs instead.
+var errUpstreamSplit = errors.New("imaged: upstream base split")
+
+// localUpstreamBase picks and records the upstream base a local OCI image
+// (uploaded, or an unsigned builderd export) is split over, or nil for the
+// full rootfs, and starts staging it alongside the layer build; wait joins
+// the staging. It records runtime_base before the layer is built, as the
 // registry path does, so upstream base GC keeps the staged base; a stale
 // upstream runtime_base from an earlier attempt is cleared when this one
 // takes the full rootfs. Only a failure to change runtime_base is an error.
 func (h *Handler) localUpstreamBase(ctx context.Context, app state.App, dep *state.Deployment, acct state.Account,
-	source *sourceBuildRootfsBinding, runtime string, config oci.Config) (*upstreamMatch, error) {
+	source *sourceBuildRootfsBinding, runtime string, config oci.Config) (*upstreamMatch, func() error, error) {
 	var picked *upstreamMatch
 	// schedd boots a runtime_base only for a container app with no runtime
 	// (sched.deploymentBaseKey).
@@ -1159,20 +1179,23 @@ func (h *Handler) localUpstreamBase(ctx context.Context, app state.App, dep *sta
 		err := h.stampUpstreamRuntimeBase(ctx, *dep, picked.Runtime)
 		if err == nil {
 			dep.RuntimeBase = picked.Runtime
-			if _, err = h.EnsureUpstreamBase(ctx, picked.Runtime, picked.Entry.Reference, oci.ImageArchitecture); err == nil {
-				return picked, nil
-			}
+			match := *picked
+			wait := stageRuntimeBaseAsync(ctx, match.Runtime, func(ctx context.Context) error {
+				_, err := h.EnsureUpstreamBase(ctx, match.Runtime, match.Entry.Reference, oci.ImageArchitecture)
+				return err
+			})
+			return picked, wait, nil
 		}
 		h.log.Warn("imaged: upstream base unavailable; using full rootfs",
 			"app", app.Slug, "deployment", dep.ID, "base", picked.Runtime, "err", err)
 	}
 	if api.IsUpstreamBaseRuntime(dep.RuntimeBase) {
 		if err := h.stampUpstreamRuntimeBase(ctx, *dep, ""); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		dep.RuntimeBase = ""
 	}
-	return nil, nil
+	return nil, nil, nil
 }
 
 // stageRuntimeBaseAsync starts staging the runner base an app layer boots on
