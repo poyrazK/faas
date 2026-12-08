@@ -154,6 +154,7 @@ var routeExclude = map[string]bool{
 	"POST /dashboard/incidents/{id}/acknowledge": true,
 	"POST /dashboard/incidents/{id}/notes":       true,
 
+	"POST /v1/events":                                                        true, // ADR 20261205221000: ingest-key auth from customer backends and browsers, not the account Bearer Client.
 	"GET /v1/apps/{slug}/entities/connect":                                   true, // WebSocket frames require the durable-session transport, not Client.do.
 	"GET /v1/apps/{slug}/entities/session-connect":                           true, // Browser grant subprotocol and Origin authentication, not Bearer HTTP.
 	"GET /v1/apps/{slug}/product/billing/documents":                          true,
@@ -1372,11 +1373,21 @@ var methodRouteMap = map[string]string{
 	"POST /v1/projects/{slug}/environments/{environment}/insights/funnel":           "ProjectInsightFunnel",
 	"POST /v1/projects/{slug}/environments/{environment}/insights/retention":        "ProjectInsightRetention",
 	"GET /v1/projects/{slug}/environments/{environment}/insights/requests":          "ProjectInsightRequests",
-	"GET /v1/projects/{slug}/environments/{environment}/cohorts":                    "ListProjectInsightCohorts",
-	"POST /v1/projects/{slug}/environments/{environment}/cohorts":                   "CreateProjectInsightCohort",
-	"GET /v1/projects/{slug}/environments/{environment}/cohorts/{key}":              "GetProjectInsightCohort",
-	"DELETE /v1/projects/{slug}/environments/{environment}/cohorts/{key}":           "DeleteProjectInsightCohort",
-	"POST /v1/projects/{slug}/environments/{environment}/cohorts/{key}/refresh":     "RefreshProjectInsightCohort",
+	// Event sources and export (ADR 20261205221000).
+	"GET /v1/projects/{slug}/environments/{environment}/insights/keys":                          "ListProjectAnalyticsIngestKeys",
+	"POST /v1/projects/{slug}/environments/{environment}/insights/keys":                         "CreateProjectAnalyticsIngestKey",
+	"DELETE /v1/projects/{slug}/environments/{environment}/insights/keys/{id}":                  "RevokeProjectAnalyticsIngestKey",
+	"GET /v1/projects/{slug}/environments/{environment}/insights/settings":                      "GetProjectAnalyticsSettings",
+	"PATCH /v1/projects/{slug}/environments/{environment}/insights/settings":                    "UpdateProjectAnalyticsSettings",
+	"GET /v1/projects/{slug}/environments/{environment}/insights/export":                        "ExportProjectAnalyticsEvents",
+	"GET /v1/projects/{slug}/environments/{environment}/insights/export/destinations":           "ListProjectAnalyticsExportDestinations",
+	"POST /v1/projects/{slug}/environments/{environment}/insights/export/destinations":          "CreateProjectAnalyticsExportDestination",
+	"DELETE /v1/projects/{slug}/environments/{environment}/insights/export/destinations/{name}": "DeleteProjectAnalyticsExportDestination",
+	"GET /v1/projects/{slug}/environments/{environment}/cohorts":                                "ListProjectInsightCohorts",
+	"POST /v1/projects/{slug}/environments/{environment}/cohorts":                               "CreateProjectInsightCohort",
+	"GET /v1/projects/{slug}/environments/{environment}/cohorts/{key}":                          "GetProjectInsightCohort",
+	"DELETE /v1/projects/{slug}/environments/{environment}/cohorts/{key}":                       "DeleteProjectInsightCohort",
+	"POST /v1/projects/{slug}/environments/{environment}/cohorts/{key}/refresh":                 "RefreshProjectInsightCohort",
 	// Flag notifications (ADR-20261125085913).
 	"GET /v1/projects/{slug}/environments/{environment}/flags/notifications": "ProjectFlagNotifications",
 	"PUT /v1/projects/{slug}/environments/{environment}/flags/notifications": "SetProjectFlagNotifications",

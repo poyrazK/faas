@@ -25174,6 +25174,7 @@
       "id",
       "name",
       "properties",
+      "source",
       "subject_hash",
       "value"
     ],
@@ -25185,6 +25186,59 @@
       "created_at",
       "environment_id",
       "key"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "analytics_ingest_keys",
+    "columns": [
+      "account_id",
+      "allowed_origins",
+      "created_at",
+      "created_by",
+      "environment_id",
+      "id",
+      "key_hash",
+      "key_prefix",
+      "kind",
+      "last_used_at",
+      "name",
+      "project_id",
+      "revoked_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "analytics_environment_settings",
+    "columns": [
+      "account_id",
+      "environment_id",
+      "request_cursor_at",
+      "request_cursor_id",
+      "request_events",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "analytics_export_destinations",
+    "columns": [
+      "account_id",
+      "config",
+      "created_at",
+      "cursor_event_id",
+      "enabled",
+      "environment_id",
+      "exported_through_day",
+      "id",
+      "kind",
+      "last_error",
+      "last_success_at",
+      "lease_until",
+      "name",
+      "next_attempt_at",
+      "project_id",
+      "secret_sealed"
     ],
     "kind": "operational"
   },
