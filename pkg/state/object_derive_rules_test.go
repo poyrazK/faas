@@ -128,7 +128,7 @@ func objectDeriveRulesSuite(t *testing.T, base state.Store) {
 	if _, err := rules.ReplaceObjectDeriveRules(ctx, acct.ID, app.ID, bucket.ID, api.ObjectDeriveManagedByManifest, []state.ObjectDeriveRule{rule("thumbs", "x/{key...}")}); !errors.Is(err, state.ErrObjectDeriveRuleClash) {
 		t.Fatalf("manifest naming the api rule = %v, want clash", err)
 	}
-	// Replacing a rule by name keeps its ID: purge finds renders by it.
+	// Replacing a rule by name keeps its ID.
 	changed := rule("thumbs", "w{w}/v2/{key...}")
 	got, err = rules.ReplaceObjectDeriveRules(ctx, acct.ID, app.ID, bucket.ID, api.ObjectDeriveManagedByAPI, []state.ObjectDeriveRule{changed})
 	if err != nil {

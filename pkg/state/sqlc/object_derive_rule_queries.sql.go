@@ -329,8 +329,8 @@ type UpsertObjectDeriveRuleParams struct {
 	Enabled       bool
 }
 
-// A replaced rule keeps its ID: purge finds its renders by the ID in their
-// receipts.
+// A replaced rule keeps its ID and creation time. (Renders are receipted
+// under the rule's name, so purge does not depend on the ID.)
 func (q *Queries) UpsertObjectDeriveRule(ctx context.Context, db DBTX, arg UpsertObjectDeriveRuleParams) error {
 	_, err := db.Exec(ctx, upsertObjectDeriveRule,
 		arg.ID,

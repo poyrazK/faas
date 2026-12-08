@@ -181,22 +181,27 @@ func (m *MemStore) ReplaceObjectDeriveRules(ctx context.Context, accountID, appI
 	if m.objectDeriveRules == nil {
 		m.objectDeriveRules = map[string]ObjectDeriveRule{}
 	}
-	for _, r := range existing {
-		delete(m.objectDeriveRules, r.ID)
-	}
+	// Build the replacement first so a refused call changes nothing, as the
+	// Postgres transaction does.
 	now := time.Now().UTC()
+	next := make([]ObjectDeriveRule, 0, len(rules))
 	for _, r := range rules {
 		r.AccountID, r.AppID, r.BucketID, r.ManagedBy = accountID, appID, bucketID, managedBy
 		r.CreatedAt, r.UpdatedAt = now, now
 		if old, ok := existing[r.Name]; ok {
-			// Keep the rule's identity across replacements: purge finds
-			// its renders by the ID in their receipts.
+			// A replaced rule keeps its ID and creation time.
 			r.ID, r.CreatedAt = old.ID, old.CreatedAt
 		}
 		if r.ID == "" {
 			return nil, ErrConflict
 		}
-		m.objectDeriveRules[r.ID] = cloneObjectDeriveRule(r)
+		next = append(next, cloneObjectDeriveRule(r))
+	}
+	for _, r := range existing {
+		delete(m.objectDeriveRules, r.ID)
+	}
+	for _, r := range next {
+		m.objectDeriveRules[r.ID] = r
 	}
 	out := []ObjectDeriveRule{}
 	for _, r := range m.objectDeriveRules {

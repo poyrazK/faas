@@ -22524,4 +22524,13 @@ const (
 	// ObjectDeriveStoreTimeout bounds storing a render, separately from the
 	// app's render budget.
 	ObjectDeriveStoreTimeout = 60 * time.Second
+	// ObjectDeriveRulesTTL is how long an edge reuses a bucket's rules;
+	// ObjectDeriveRuleReadTimeout bounds the read a missed key waits on, and
+	// a failed read answers plain 404s for ObjectDeriveRuleErrorTTL before
+	// it is tried again, so an outage does not stall every public 404.
+	ObjectDeriveRulesTTL        = 30 * time.Second
+	ObjectDeriveRuleReadTimeout = 2 * time.Second
+	ObjectDeriveRuleErrorTTL    = 5 * time.Second
+	// ObjectDeriveSourceCheckTimeout bounds the source HEAD shared by a miss.
+	ObjectDeriveSourceCheckTimeout = 10 * time.Second
 )

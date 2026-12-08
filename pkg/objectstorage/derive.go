@@ -57,7 +57,7 @@ type DeriveMetrics struct {
 func NewDeriveMetrics() *DeriveMetrics {
 	return &DeriveMetrics{
 		renders: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "faas_object_derive_renders_total",
-			Help: "Public bucket misses a derive rule matched, by outcome: stored, unstored, no_store, not_found, source_missing, refused_value, failed, limited, busy or forwarded (ADR-20261207225454)."}, []string{"outcome"}),
+			Help: "Public bucket misses a derive rule matched, by outcome: stored, unstored, no_store, not_found, source_missing, source_unavailable, refused_value, failed, limited, busy or forwarded (ADR-20261207225454)."}, []string{"outcome"}),
 		duration: prometheus.NewHistogram(prometheus.HistogramOpts{Name: "faas_object_derive_render_seconds",
 			Help: "Time the app took to answer a render request.", Buckets: prometheus.ExponentialBuckets(0.05, 2, 10)}),
 	}
@@ -92,6 +92,7 @@ type deriveRender struct {
 	contentType string
 	etag        string
 	outcome     string
+	message     string
 	retryAfter  bool
 }
 
@@ -125,10 +126,10 @@ func newDeriver(c DeriveConfig, registry *Registry, metrics state.ObjectStorageP
 		c.Log = slog.Default()
 	}
 	if c.RulesTTL <= 0 {
-		c.RulesTTL = 30 * time.Second
+		c.RulesTTL = api.ObjectDeriveRulesTTL
 	}
 	if c.HTTPClient == nil {
-		c.HTTPClient = &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		c.HTTPClient = &http.Client{Timeout: api.ObjectDeriveSourceCheckTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
 	return &deriver{
 		cfg: c, registry: registry, metrics: metrics, clientKey: clientKey,
@@ -139,10 +140,9 @@ func newDeriver(c DeriveConfig, registry *Registry, metrics state.ObjectStorageP
 	}, nil
 }
 
-// deriveRuleReadTimeout bounds the shared rule read a miss waits on.
-const deriveRuleReadTimeout = 5 * time.Second
-
-// bucketRules returns the bucket's compiled rules, reusing a recent read.
+// bucketRules returns the bucket's compiled rules, reusing a recent read. A
+// failed read is remembered as no rules for api.ObjectDeriveRuleErrorTTL, so
+// a database outage answers plain 404s instead of stalling each one.
 func (d *deriver) bucketRules(ctx context.Context, bucket state.ObjectBucket) (deriveRuleEntry, error) {
 	now := d.cfg.Now()
 	d.mu.Lock()
@@ -154,11 +154,13 @@ func (d *deriver) bucketRules(ctx context.Context, bucket state.ObjectBucket) (d
 	v, err, _ := d.ruleReads.Do(bucket.ID, func() (any, error) {
 		// Shared by every miss waiting on this bucket: one viewer leaving
 		// must not fail the read for the others.
-		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), deriveRuleReadTimeout)
+		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), api.ObjectDeriveRuleReadTimeout)
 		defer cancel()
 		rules, err := d.cfg.Rules.ListRenderableObjectDeriveRules(readCtx, bucket.AccountID, bucket.AppID, bucket.ID)
+		ttl := d.cfg.RulesTTL
 		if err != nil {
-			return deriveRuleEntry{}, err
+			d.cfg.Log.Warn("object derive rules unavailable", "bucket_id", bucket.ID, "err", err)
+			rules, ttl = nil, api.ObjectDeriveRuleErrorTTL
 		}
 		apiRules := make([]api.ObjectDeriveRule, 0, len(rules))
 		byName := make(map[string]state.ObjectDeriveRule, len(rules))
@@ -166,7 +168,7 @@ func (d *deriver) bucketRules(ctx context.Context, bucket state.ObjectBucket) (d
 			apiRules = append(apiRules, r.API())
 			byName[r.Name] = r
 		}
-		e := deriveRuleEntry{set: api.CompileObjectDeriveRuleSet(apiRules), byName: byName, expires: now.Add(d.cfg.RulesTTL)}
+		e := deriveRuleEntry{set: api.CompileObjectDeriveRuleSet(apiRules), byName: byName, expires: now.Add(ttl)}
 		d.mu.Lock()
 		if len(d.rules) >= api.MaxPublicObjectReadLimiters {
 			clear(d.rules)
@@ -243,18 +245,16 @@ func (d *deriver) serveMiss(w http.ResponseWriter, r *http.Request, bucket state
 		http.NotFound(w, r)
 		return true
 	}
-	if d.limited(w, r, bucket) {
-		return true
-	}
 	source, ok := renderSource(rule, values, key)
 	if !ok {
 		d.cfg.Metrics.count("source_missing")
 		http.NotFound(w, r)
 		return true
 	}
-	// Viewers missing one key at once share the source check and the render.
+	// Viewers missing one key at once share the limiter tokens, the source
+	// check and the render: only the viewer that starts it spends a token.
 	ch := d.renders.DoChan(missKey, func() (any, error) {
-		return d.checkAndRender(r, bucket, stored, values, key, source), nil
+		return d.startRender(r, bucket, stored, values, key, source), nil
 	})
 	select {
 	case res := <-ch:
@@ -264,25 +264,39 @@ func (d *deriver) serveMiss(w http.ResponseWriter, r *http.Request, bucket state
 	return true
 }
 
-// limited answers 429 when the client's or the bucket's render budget is
-// spent, and reports whether it did.
-func (d *deriver) limited(w http.ResponseWriter, r *http.Request, bucket state.ObjectBucket) bool {
-	message := ""
+// startRender runs one shared render: it spends the render budget, then
+// checks the source and renders. A panic in the app path (a reverse proxy
+// aborts a failed body copy with http.ErrAbortHandler) becomes a failed
+// render: singleflight would re-raise it where nothing can recover it.
+func (d *deriver) startRender(viewer *http.Request, bucket state.ObjectBucket, rule state.ObjectDeriveRule, values map[string]string, key, source string) (result deriveRender) {
+	defer func() {
+		if p := recover(); p != nil {
+			if p != http.ErrAbortHandler {
+				d.cfg.Log.Error("object derive render panicked", "bucket_id", bucket.ID, "rule", rule.Name, "panic", p)
+			}
+			d.cfg.Metrics.count("failed")
+			result = deriveRender{status: http.StatusBadGateway, outcome: "failed"}
+		}
+	}()
+	if message := d.spendRenderBudget(viewer, bucket); message != "" {
+		d.cfg.Metrics.count("limited")
+		return deriveRender{status: http.StatusTooManyRequests, retryAfter: true, outcome: "limited", message: message}
+	}
+	return d.checkAndRender(viewer, bucket, rule, values, key, source)
+}
+
+// spendRenderBudget takes the client's and the bucket's render tokens, or
+// says which budget is spent.
+func (d *deriver) spendRenderBudget(r *http.Request, bucket state.ObjectBucket) string {
 	if d.clientKey != nil {
 		if client := d.clientKey(r); client != "" && !d.clients.allow(bucket.ID+"\x00"+client) {
-			message = "too many renders for this public bucket from this client"
+			return "too many renders for this public bucket from this client"
 		}
 	}
-	if message == "" && !d.buckets.allow(bucket.ID) {
-		message = "too many renders for this public bucket"
+	if !d.buckets.allow(bucket.ID) {
+		return "too many renders for this public bucket"
 	}
-	if message == "" {
-		return false
-	}
-	d.cfg.Metrics.count("limited")
-	w.Header().Set("Retry-After", "1")
-	http.Error(w, message, http.StatusTooManyRequests)
-	return true
+	return ""
 }
 
 // renderSource expands a rule's source key for a missed key; "" when the
@@ -298,18 +312,16 @@ func renderSource(rule api.ObjectDeriveRule, values map[string]string, key strin
 	return source, true
 }
 
-// deriveSourceCheckTimeout bounds the shared source HEAD.
-const deriveSourceCheckTimeout = 10 * time.Second
-
 // checkAndRender checks the source, once for every viewer sharing this miss,
 // then renders. A missing source is not remembered: it may be uploading.
 func (d *deriver) checkAndRender(viewer *http.Request, bucket state.ObjectBucket, rule state.ObjectDeriveRule, values map[string]string, key, source string) deriveRender {
 	if source != "" {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(viewer.Context()), deriveSourceCheckTimeout)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(viewer.Context()), api.ObjectDeriveSourceCheckTimeout)
 		exists, err := d.sourceExists(ctx, bucket, source)
 		cancel()
 		if err != nil {
 			d.cfg.Log.Warn("object derive source check failed", "bucket_id", bucket.ID, "err", err)
+			d.cfg.Metrics.count("source_unavailable")
 			return deriveRender{status: http.StatusServiceUnavailable, outcome: "source_unavailable"}
 		}
 		if !exists {
@@ -328,6 +340,9 @@ func (d *deriver) write(w http.ResponseWriter, r *http.Request, result deriveRen
 		http.Error(w, "object not found", http.StatusNotFound)
 	case result.outcome == "source_unavailable":
 		http.Error(w, "object storage is temporarily unavailable", http.StatusServiceUnavailable)
+	case result.outcome == "limited":
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, result.message, http.StatusTooManyRequests)
 	default:
 		if result.retryAfter {
 			w.Header().Set("Retry-After", "1")
@@ -470,17 +485,20 @@ func (rr *renderRecorder) Write(p []byte) (int, error) {
 	if rr.status == 0 {
 		rr.status = http.StatusOK
 	}
+	// Past the limit the body is discarded but accepted: an error would make
+	// a reverse proxy abort the copy with a panic. The render still fails.
 	if rr.overflow || int64(rr.body.Len()+len(p)) > rr.limit {
-		rr.overflow = true
-		return 0, errRenderTooLarge
+		if !rr.overflow {
+			rr.overflow = true
+			rr.body.Reset()
+		}
+		return len(p), nil
 	}
 	return rr.body.Write(p)
 }
 
 // Flush lets streaming apps write through the recorder.
 func (rr *renderRecorder) Flush() {}
-
-var errRenderTooLarge = errors.New("object storage derive: render exceeds the rule's max_bytes")
 
 // renderHeadersKept are the only viewer headers a render carries. The result
 // is stored and served to every viewer, so nothing that could pick a
@@ -630,40 +648,89 @@ func noStoreResponse(cacheControl string) bool {
 // the bucket, account and organization ceilings, receipted, recovered after
 // a crash and announced as object.created like any write.
 func (d *deriver) store(ctx context.Context, viewer *http.Request, bucket state.ObjectBucket, rule state.ObjectDeriveRule, key, contentType string, body []byte) (string, error) {
-	backend, err := d.registry.Resolve(bucket.BackendID, bucket.BackendFingerprint)
+	backend, writer, err := d.storeBackend(ctx, bucket)
 	if err != nil {
 		return "", err
-	}
-	writer, ok := backend.Provider.(TrackedObjectWriter)
-	if !ok {
-		return "", ErrUnsupported
 	}
 	st := d.cfg.Store
 	u := &uploadHandler{registry: d.registry, requestMetrics: d.metrics, now: d.cfg.Now, log: d.cfg.Log}
-	c, err := st.BeginTrackedGatewayUpload(ctx, state.ObjectUploadCompletion{
+	intent := state.ObjectUploadCompletion{
 		ID: NewWriteReceiptID(), AccountID: bucket.AccountID, AppID: bucket.AppID, BucketID: bucket.ID,
 		SubjectID: state.ObjectDeriveSubject(rule.Name), Key: key, Bytes: int64(len(body)), ContentType: contentType,
 		RequestID: viewer.Header.Get(api.RequestIDHeader), Status: "pending", QueueNodeSettlement: QueueOwnedNodeSettlement(backend.Provider),
-	}, d.registry.Accounting)
+	}
+	intent.Protection.AdmitEventHolds = backend.ObjectLock.EventHolds
+	c, err := st.BeginTrackedGatewayUpload(ctx, intent, d.registry.Accounting)
 	if err != nil {
 		return "", err
 	}
-	if c.Encryption.Empty() {
-		if d.metrics != nil {
-			if err := RecordGatewayProviderRequest(ctx, d.metrics, bucket.ID, d.cfg.Now(), d.registry.Accounting); err != nil {
-				c.Status, c.ErrorCode = "failed", "usage_unavailable"
-				_, _ = u.finishTrackedUpload(ctx, st, c)
-				return "", err
-			}
-		}
-		dispatched, err := st.DispatchTrackedObjectUpload(ctx, c.AccountID, c.BucketID, c.ID)
+	// The begin fences the key against other tracked writes. An object that
+	// arrived while the app rendered (the customer's own upload) wins: the
+	// render is served once, not stored over it.
+	if exists, err := d.sourceExists(ctx, bucket, key); err != nil || exists {
+		c.Status, c.ErrorCode = "failed", "derive_key_exists"
 		if err != nil {
-			c.Status, c.ErrorCode = "failed", "dispatch_failed"
-			_, _ = u.finishTrackedUpload(ctx, st, c)
+			c.ErrorCode = "derive_key_check_failed"
+		}
+		_, _ = u.finishTrackedUpload(ctx, st, c)
+		return "", errors.Join(errDeriveKeyTaken, err)
+	}
+	if c.Encryption.Empty() {
+		if c, err = d.dispatchRender(ctx, u, bucket, c); err != nil {
 			return "", err
 		}
-		c = dispatched
 	}
+	return d.writeRender(ctx, u, writer, bucket, c, body)
+}
+
+var errDeriveKeyTaken = errors.New("object storage derive: the key was written while the app rendered")
+
+// storeBackend resolves the bucket's writer and applies the object-lock
+// admission every tracked app write makes (route delivery): a bucket that
+// requires object lock, or a default event hold, on a backend that cannot
+// apply it refuses the write.
+func (d *deriver) storeBackend(ctx context.Context, bucket state.ObjectBucket) (Backend, TrackedObjectWriter, error) {
+	backend, err := d.registry.Resolve(bucket.BackendID, bucket.BackendFingerprint)
+	if err != nil {
+		return backend, nil, err
+	}
+	writer, ok := backend.Provider.(TrackedObjectWriter)
+	if !ok {
+		return backend, nil, ErrUnsupported
+	}
+	locks, ok := d.cfg.Store.(state.ObjectBucketObjectLockStore)
+	if !ok {
+		return backend, nil, ErrUnavailable
+	}
+	if err := objectLockWriteAdmitted(ctx, locks, backend, bucket); err != nil {
+		return backend, nil, err
+	}
+	return backend, writer, nil
+}
+
+// dispatchRender records the provider request and dispatches a plain
+// (unencrypted) render's receipt; encrypted writes dispatch inside the write.
+func (d *deriver) dispatchRender(ctx context.Context, u *uploadHandler, bucket state.ObjectBucket, c state.ObjectUploadCompletion) (state.ObjectUploadCompletion, error) {
+	st := d.cfg.Store
+	if d.metrics != nil {
+		if err := RecordGatewayProviderRequest(ctx, d.metrics, bucket.ID, d.cfg.Now(), d.registry.Accounting); err != nil {
+			c.Status, c.ErrorCode = "failed", "usage_unavailable"
+			_, _ = u.finishTrackedUpload(ctx, st, c)
+			return c, err
+		}
+	}
+	dispatched, err := st.DispatchTrackedObjectUpload(ctx, c.AccountID, c.BucketID, c.ID)
+	if err != nil {
+		c.Status, c.ErrorCode = "failed", "dispatch_failed"
+		_, _ = u.finishTrackedUpload(ctx, st, c)
+		return c, err
+	}
+	return dispatched, nil
+}
+
+// writeRender writes the render's bytes and settles its receipt.
+func (d *deriver) writeRender(ctx context.Context, u *uploadHandler, writer TrackedObjectWriter, bucket state.ObjectBucket, c state.ObjectUploadCompletion, body []byte) (string, error) {
+	st := d.cfg.Store
 	result, err := u.writeCapturedRouteUpload(ctx, st, writer, bucket, &c, bytes.NewReader(body))
 	if err != nil && !errors.Is(err, ErrWriteRejected) || err == nil && !validUploadETag(result.ETag) {
 		// Recovery settles the receipt from provider evidence.

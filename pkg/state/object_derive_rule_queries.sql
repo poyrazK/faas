@@ -20,8 +20,8 @@ SELECT id::text AS id
    FOR UPDATE;
 
 -- name: UpsertObjectDeriveRule :exec
--- A replaced rule keeps its ID: purge finds its renders by the ID in their
--- receipts.
+-- A replaced rule keeps its ID and creation time. (Renders are receipted
+-- under the rule's name, so purge does not depend on the ID.)
 INSERT INTO object_derive_rules
   (id, account_id, app_id, bucket_id, name, pattern, route, source, allowed_values, max_bytes, managed_by, enabled)
 VALUES (sqlc.arg(id)::uuid, sqlc.arg(account_id)::uuid, sqlc.arg(app_id)::uuid, sqlc.arg(bucket_id)::uuid,

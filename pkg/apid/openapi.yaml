@@ -13862,7 +13862,7 @@ paths:
     get:
       operationId: listObjectDeriveRules
       summary: List a bucket's derive rules
-      description: Preview (object-storage-derive). Requires the bucket read grant. A derive rule renders a missing object of a public bucket once through the app and keeps it in the bucket (ADR-20261207225454).
+      description: Preview (object-storage-derive). Requires the bucket read grant. A derive rule renders a missing object of a public bucket once through the app and keeps it in the bucket.
       tags: [storage]
       responses:
         '200':

@@ -2,6 +2,7 @@ package objectstorage
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -79,6 +80,22 @@ type deriveFixture struct {
 	handler  http.Handler
 	appCalls atomic.Int32
 	app      func(w http.ResponseWriter, r *http.Request)
+	rules    *deriveTestRules
+}
+
+// deriveTestRules reads the store's rules and can fail on demand.
+type deriveTestRules struct {
+	store *state.MemStore
+	fail  atomic.Bool
+	reads atomic.Int32
+}
+
+func (r *deriveTestRules) ListRenderableObjectDeriveRules(ctx context.Context, accountID, appID, bucketID string) ([]state.ObjectDeriveRule, error) {
+	r.reads.Add(1)
+	if r.fail.Load() {
+		return nil, errors.New("database unavailable")
+	}
+	return r.store.ListRenderableObjectDeriveRules(ctx, accountID, appID, bucketID)
 }
 
 func newDeriveFixture(t *testing.T, forward http.Handler) *deriveFixture {
@@ -103,6 +120,7 @@ func newDeriveFixture(t *testing.T, forward http.Handler) *deriveFixture {
 	}
 	f.backend = [2]string{backend.ID, backend.Fingerprint}
 	f.store = state.NewMemStore()
+	f.rules = &deriveTestRules{store: f.store}
 	account, err := f.store.CreateAccount(ctx, "derive@example.com", api.PlanPro)
 	if err != nil {
 		t.Fatal(err)
@@ -150,7 +168,7 @@ func newDeriveFixture(t *testing.T, forward http.Handler) *deriveFixture {
 	})
 	f.handler, err = NewPublicReadHandler(PublicReadConfig{
 		Store: f.store, Registry: registry, RequestMetrics: f.store, Accounting: f.store, AppsDomain: "apps.example", Next: next,
-		Derive: &DeriveConfig{Rules: f.store, Store: f.store, Forward: forward, HTTPClient: server.Client()},
+		Derive: &DeriveConfig{Rules: f.rules, Store: f.store, Forward: forward, HTTPClient: server.Client()},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -316,8 +334,10 @@ func TestDeriveSharesConcurrentRenders(t *testing.T) {
 	close(release)
 	wg.Wait()
 	close(codes)
+	// Viewers waiting on one render share it: none is refused by the
+	// render budget the first one spent.
 	for code := range codes {
-		if code != http.StatusOK && code != http.StatusTooManyRequests {
+		if code != http.StatusOK {
 			t.Fatalf("code = %d", code)
 		}
 	}
@@ -377,5 +397,55 @@ func TestDeriveStopsWhenThePlanNoLongerRunsAppCode(t *testing.T) {
 	}
 	if res := f.get("/img/w200/cat.png"); res.Code != http.StatusNotFound || f.appCalls.Load() != 0 {
 		t.Fatalf("free plan = %d, app calls %d", res.Code, f.appCalls.Load())
+	}
+}
+
+func TestDeriveSurvivesAPanickingApp(t *testing.T) {
+	for name, value := range map[string]any{"abort": http.ErrAbortHandler, "bug": "boom"} {
+		t.Run(name, func(t *testing.T) {
+			f := newDeriveFixture(t, nil)
+			f.app = func(http.ResponseWriter, *http.Request) { panic(value) }
+			if res := f.get("/img/w100/cat.png"); res.Code != http.StatusBadGateway {
+				t.Fatalf("panicking app = %d", res.Code)
+			}
+			if _, ok := f.provider.objects["w100/cat.png"]; ok {
+				t.Fatal("a panicked render was stored")
+			}
+		})
+	}
+}
+
+func TestDeriveRemembersAFailedRuleRead(t *testing.T) {
+	f := newDeriveFixture(t, nil)
+	f.rules.fail.Store(true)
+	for range 3 {
+		if res := f.get("/img/w200/cat.png"); res.Code != http.StatusNotFound {
+			t.Fatalf("rules unavailable = %d", res.Code)
+		}
+	}
+	if f.rules.reads.Load() != 1 || f.appCalls.Load() != 0 {
+		t.Fatalf("rule reads %d app calls %d, want one read and no render", f.rules.reads.Load(), f.appCalls.Load())
+	}
+}
+
+func TestDeriveKeepsAnObjectWrittenDuringTheRender(t *testing.T) {
+	f := newDeriveFixture(t, nil)
+	f.app = func(w http.ResponseWriter, _ *http.Request) {
+		// The customer uploads the key while the app renders it.
+		f.provider.mu.Lock()
+		f.provider.objects["w100/cat.png"], f.provider.types["w100/cat.png"] = "customer", "image/png"
+		f.provider.mu.Unlock()
+		w.Header().Set("Content-Type", "image/webp")
+		_, _ = io.WriteString(w, "render")
+	}
+	res := f.get("/img/w100/cat.png")
+	if res.Code != http.StatusOK || res.Body.String() != "render" || res.Header().Get(api.ObjectDeriveOutcomeHeader) != "rendered-unstored" {
+		t.Fatalf("= %d %q %v", res.Code, res.Body.String(), res.Header())
+	}
+	f.provider.mu.Lock()
+	got, writes := f.provider.objects["w100/cat.png"], f.provider.writes
+	f.provider.mu.Unlock()
+	if got != "customer" || writes != 0 {
+		t.Fatalf("object = %q after %d writes, want the customer's untouched", got, writes)
 	}
 }

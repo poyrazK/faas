@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -136,7 +137,7 @@ func decodeBucketDeriveFile(r io.Reader) ([]api.ObjectDeriveRule, error) {
 	if err = d.Decode(&in); err != nil {
 		return nil, err
 	}
-	if d.More() {
+	if err = d.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("derive rules document has trailing data")
 	}
 	if in.Rules == nil {
