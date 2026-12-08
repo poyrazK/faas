@@ -73,6 +73,7 @@
     {"path": "deploy-from-github", "source": "docs/deploys.md"},
     {"path": "deploy-from-source", "source": "docs/source-ref.md"},
     {"path": "deploy-django", "source": "docs/deploy-django.md"},
+    {"path": "deploy-astro", "source": "docs/deploy-astro.md"},
     {"path": "deploy-bun", "source": "docs/deploy-bun.md"},
     {"path": "deploy-express", "source": "docs/deploy-express.md"},
     {"path": "deploy-fastapi", "source": "docs/deploy-fastapi.md"},
