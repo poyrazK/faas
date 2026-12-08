@@ -39,6 +39,10 @@ type Host interface {
 	ConsumerFeatureAllowed(w http.ResponseWriter, acct state.Account) bool
 	// KeyScopesProblem checks consumer key scopes for an account.
 	KeyScopesProblem(acct state.Account, scopes []string) *api.Problem
+	// ReleasedKeyScopes is scopes without the mcp: ones the account's MCP
+	// gateway release no longer covers (checked again at each issue: a
+	// plan change can end the release after the settings were saved).
+	ReleasedKeyScopes(acct state.Account, scopes []string) []string
 	// StripeKey opens the account's Stripe billing connection (ADR-1502).
 	StripeKey(ctx context.Context, accountID string) (key string, livemode bool, problem *api.Problem)
 	// CreatorBills reports whether app's customers may be billed through

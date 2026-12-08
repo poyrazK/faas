@@ -41,6 +41,10 @@ func (h consumerSignupHost) KeyScopesProblem(acct state.Account, scopes []string
 	return h.s.consumerKeyScopesProblem(acct, scopes)
 }
 
+func (h consumerSignupHost) ReleasedKeyScopes(acct state.Account, scopes []string) []string {
+	return h.s.releasedConsumerKeyScopes(acct, scopes)
+}
+
 func (h consumerSignupHost) StripeKey(ctx context.Context, accountID string) (string, bool, *api.Problem) {
 	return h.s.statementInvoices.StripeKey(ctx, accountID)
 }

@@ -307,6 +307,21 @@ func (s *server) consumerKeyScopesProblem(acct state.Account, scopes []string) *
 	return nil
 }
 
+// releasedConsumerKeyScopes drops the mcp: scopes when the account's MCP
+// gateway release (the subject consumerKeyScopesProblem checks) is off.
+func (s *server) releasedConsumerKeyScopes(acct state.Account, scopes []string) []string {
+	if s.platformFlagEnabled(platformflags.MCPGatewayAuth, acct) {
+		return scopes
+	}
+	out := make([]string, 0, len(scopes))
+	for _, scope := range scopes {
+		if !api.ValidConsumerKeyMCPScope(scope) {
+			out = append(out, scope)
+		}
+	}
+	return out
+}
+
 func (s *server) createConsumerKey(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if !s.consumerFeatureAllowed(w, acct) {
 		return
