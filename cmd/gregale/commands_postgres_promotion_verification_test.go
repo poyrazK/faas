@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -66,6 +67,32 @@ func TestPostgresPromotionVerificationCommand(t *testing.T) {
 		!strings.Contains(out.String(), "Database-wide sample coverage 88.0% before and 95.0% after") ||
 		!strings.Contains(out.String(), "Query 123") {
 		t.Fatalf("verification text exit %d, response %s", code, out.String())
+	}
+}
+
+func TestPostgresPromotionVerificationTimeoutBeforeFirstRead(t *testing.T) {
+	const promotion = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	var reads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reads.Add(1)
+		api.WriteProblem(w, api.ErrCapacity("verification catalog unavailable").WithHeader("Retry-After", "60"))
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("FAAS_API", server.URL)
+	t.Setenv("FAAS_TOKEN", "fp_live_test")
+	var out bytes.Buffer
+	previous := osStdout
+	osStdout = &out
+	t.Cleanup(func() { osStdout = previous })
+
+	code := run([]string{"--json", "postgres", "promotion-capture", "verify", promotion, "--project", "shop",
+		"--scope", "production", "--min-slowdown-percent", "40", "--wait", "--timeout", "1s"})
+	var report api.PostgresPromotionVerification
+	if err := json.Unmarshal(out.Bytes(), &report); code != 1 || err != nil || reads.Load() == 0 ||
+		report.Status != api.PostgresPromotionVerificationTimedOut || report.Code != "verification_wait_timeout" ||
+		report.PromotionID != promotion || report.Project != "shop" || report.Environment != "production" ||
+		report.Thresholds.MinLatencyIncreasePercent != 40 || report.CheckedAt.IsZero() || report.TargetReleaseID != "" {
+		t.Fatalf("first-read timeout exit %d, reads %d, response %s (%v)", code, reads.Load(), &out, err)
 	}
 }
 

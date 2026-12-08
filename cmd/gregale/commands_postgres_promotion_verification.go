@@ -13,6 +13,8 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
+const postgresPromotionVerificationWaitTimeoutCode = "verification_wait_timeout"
+
 func cmdVerifyPostgresPromotion(args []string) int {
 	fs := newFlagSet("postgres promotion-capture verify", flag.ContinueOnError)
 	project := fs.String("project", "", "project slug")
@@ -59,7 +61,14 @@ func cmdVerifyPostgresPromotion(args []string) int {
 		return report, err
 	})
 	if err != nil {
-		return printErr("PostgreSQL promotion verification", err)
+		if !*wait || !errors.Is(err, context.DeadlineExceeded) {
+			return printErr("PostgreSQL promotion verification", err)
+		}
+		report = api.PostgresPromotionVerification{
+			PromotionID: id.String(), Project: *project, Environment: *scope,
+			Thresholds: thresholds, CheckedAt: time.Now().UTC(),
+			Status: api.PostgresPromotionVerificationTimedOut, Code: postgresPromotionVerificationWaitTimeoutCode,
+		}
 	}
 	if jsonOutput {
 		if code := jsonOut(writeJSON(report)); code != 0 {
@@ -127,7 +136,7 @@ func waitForPostgresPromotionVerification(ctx context.Context, wait bool, read f
 		}
 	}
 	if report.Status == api.PostgresPromotionVerificationPending && errors.Is(err, context.DeadlineExceeded) {
-		report.Status, report.Code = api.PostgresPromotionVerificationTimedOut, "verification_wait_timeout"
+		report.Status, report.Code = api.PostgresPromotionVerificationTimedOut, postgresPromotionVerificationWaitTimeoutCode
 		err = nil
 	}
 	return report, err

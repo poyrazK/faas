@@ -217,7 +217,7 @@ func (s *BackupVerifications) Run(ctx context.Context, log *slog.Logger) {
 			if err := sqlc.New().ExpireUnavailableReviewedBackupFirstRunDeliveries(ctx, s.schedules.store); err != nil && ctx.Err() == nil {
 				log.Warn("PostgreSQL reviewed backup first-run deadline reconciliation failed", "err", err)
 			}
-			if err := sqlc.New().ExpireUnavailableReviewedBackupFirstRunVerifications(ctx, s.schedules.store); err != nil && ctx.Err() == nil {
+			if err := sqlc.New().ExpireReviewedBackupFirstRunVerificationWaits(ctx, s.schedules.store); err != nil && ctx.Err() == nil {
 				log.Warn("PostgreSQL reviewed backup verification deadline reconciliation failed", "err", err)
 			}
 			if err := sqlc.New().SettleDeletedSourceReviewedBackupFirstRuns(ctx, s.schedules.store); err != nil && ctx.Err() == nil {

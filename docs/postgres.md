@@ -618,10 +618,11 @@ execution milliseconds per minute on the same query. Override either with
 thresholds are independent of webhook settings.
 
 The command exits 0 only for `passed`. Pending, regressed, inconclusive,
-and timed-out checks exit 1 and emit the report in JSON mode. For an
-inconclusive result, check `code` to distinguish insufficient samples,
-a skipped capture, and expired evidence. The report identifies the
-promotion and its release sets and includes `retry_at` and incident
+and timed-out checks exit 1 and emit the report in JSON mode. A timeout
+before the first successful status read includes the requested promotion,
+project, environment, and thresholds. For an inconclusive result, check `code` to
+distinguish insufficient samples, a skipped capture, and expired evidence.
+The report identifies the promotion and its release sets and includes `retry_at` and incident
 tool arguments when available. The API and MCP return a single snapshot.
 Verification leaves sleeping databases idle and requires account-wide
 PostgreSQL read access. Query evidence covers the entire database,

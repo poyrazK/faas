@@ -175,14 +175,14 @@ class PostgresPromotionVerifyActionTest(unittest.TestCase):
         self.assertNotIn("--by-binding", summary)
 
     def test_missing_verification_release_does_not_read_timeline(self):
-        self.fixture["verify"]["body"].update(status="inconclusive", code="release_graph_unavailable")
         del self.fixture["verify"]["body"]["target_release_id"]
-        result, outputs, _, calls = self.run_action()
-        self.assertEqual(result.returncode, 1)
-        self.assertEqual(outputs["status"], "inconclusive")
-        self.assertEqual(outputs["timeline-status"], "unavailable")
-        self.assertNotIn("timeline-follow-up", outputs)
-        self.assertEqual(len(calls), 1)
+        for status, code in (("inconclusive", "release_graph_unavailable"), ("timed_out", "verification_wait_timeout")):
+            with self.subTest(status=status):
+                self.fixture["verify"]["body"].update(status=status, code=code)
+                result, outputs, _, calls = self.run_action()
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(outputs, {"status": status, "code": code, "timeline-status": "unavailable"})
+                self.assertEqual(len(calls), 1)
 
     def test_lookup_failure_preserves_passing_verdict(self):
         self.fixture["verify"]["body"].update(status="passed", code="query_budget_met")

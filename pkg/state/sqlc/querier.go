@@ -2339,11 +2339,11 @@ type Querier interface {
 	// after app-lock acquisition sees references published while waiting. Both
 	// receipt kinds must have expired; one page locks at most page_limit deployments.
 	ExpireRetainedDeploymentRevisionPins(ctx context.Context, db DBTX, arg ExpireRetainedDeploymentRevisionPinsParams) (int64, error)
+	// Serialize with scheduled verification admission on the schedule row.
+	ExpireReviewedBackupFirstRunVerificationWaits(ctx context.Context, db DBTX) error
 	ExpireScheduledCacheCandidateStart(ctx context.Context, db DBTX, arg ExpireScheduledCacheCandidateStartParams) (int64, error)
 	// Lock the schedule first so the normal completion trigger settles its matching receipt.
 	ExpireUnavailableReviewedBackupFirstRunDeliveries(ctx context.Context, db DBTX) error
-	// Serialize with scheduled verification admission on the schedule row.
-	ExpireUnavailableReviewedBackupFirstRunVerifications(ctx context.Context, db DBTX) error
 	// Queued forks that reached expires_at, or were cancelled, before any
 	// scheduler claimed them. They never held an instance.
 	ExpireUnclaimedAppForks(ctx context.Context, db DBTX, now pgtype.Timestamptz) ([]AppFork, error)

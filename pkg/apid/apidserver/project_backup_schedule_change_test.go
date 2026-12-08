@@ -1274,9 +1274,11 @@ func TestProjectBackupScheduleChangeHTTP(t *testing.T) {
 		}
 	})
 
-	t.Run("unavailable source settles the reviewed verification after three hours", func(t *testing.T) {
-		if _, err := pool.Exec(ctx, `UPDATE managed_postgres_databases SET state='deleting', purge_after=statement_timestamp()+interval '7 days' WHERE id=$1`,
-			pendingDB.ID); err != nil {
+	checkVerificationDeadline := func(t *testing.T, sourceState, errorCode string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `UPDATE managed_postgres_databases SET state=$2,
+			purge_after=CASE WHEN $2 = 'deleting' THEN statement_timestamp()+interval '7 days' END WHERE id=$1`,
+			pendingDB.ID, sourceState); err != nil {
 			t.Fatal(err)
 		}
 		plan, receipt := pendingPlan, pendingReceipt
@@ -1307,6 +1309,26 @@ func TestProjectBackupScheduleChangeHTTP(t *testing.T) {
 			t.Fatal(err)
 		}
 		q := sqlc.New()
+		olderID := uuid.NewString()
+		if sourceState == "ready" {
+			if _, err := pool.Exec(ctx, `INSERT INTO native_postgres_backup_verifications
+				(database_id, id, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id, bucket_id,
+				 archive_key, manifest_sha256, delivered_at, state, cleanup_code, cleanup_started_at, retry_at)
+				SELECT database_id,$2,owner_id,org_id,owner_id,bucket_account_id,bucket_app_id,bucket_id,
+				       'older.dump',repeat('a',64),statement_timestamp()-interval '5 hours','cleaning_up',
+				       'target_cleanup_pending',statement_timestamp()-interval '4 hours',statement_timestamp()+interval '1 day'
+				FROM native_postgres_backup_schedules WHERE database_id=$1`, pendingDB.ID, olderID); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if _, err := pool.Exec(ctx, "DELETE FROM native_postgres_backup_verifications WHERE database_id=$1 AND id=$2", pendingDB.ID, olderID); err != nil {
+					t.Error(err)
+				}
+			})
+			if _, err := q.AdmitNativePostgresScheduledBackupVerification(ctx, pool, pgtype.UUID{Bytes: uuid.New(), Valid: true}); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if err := q.QueueProjectBackupScheduleFirstRunNotification(ctx, pool, pgtype.UUID{Bytes: uuid.MustParse(plan.ID), Valid: true}); err != nil {
 			t.Fatal(err)
 		}
@@ -1319,7 +1341,7 @@ func TestProjectBackupScheduleChangeHTTP(t *testing.T) {
 			}
 			return run
 		}
-		if err := q.ExpireUnavailableReviewedBackupFirstRunVerifications(ctx, pool); err != nil {
+		if err := q.ExpireReviewedBackupFirstRunVerificationWaits(ctx, pool); err != nil {
 			t.Fatal(err)
 		}
 		if run := read(); run.Status != "awaiting_verification" || run.CompletedAt != nil ||
@@ -1331,12 +1353,12 @@ func TestProjectBackupScheduleChangeHTTP(t *testing.T) {
 			t.Fatal(err)
 		}
 		for range 2 {
-			if err := q.ExpireUnavailableReviewedBackupFirstRunVerifications(ctx, pool); err != nil {
+			if err := q.ExpireReviewedBackupFirstRunVerificationWaits(ctx, pool); err != nil {
 				t.Fatal(err)
 			}
 		}
 		run := read()
-		if run.Status != "verification_unavailable" || run.ErrorCode != "source_unavailable" ||
+		if run.Status != "verification_unavailable" || run.ErrorCode != errorCode ||
 			run.HeadroomGate != api.BackupScheduleHeadroomUnavailable || run.CompletedAt == nil || run.RunID != archiveID ||
 			run.Notification == nil || run.Notification.Status != api.BackupScheduleNotificationQueued {
 			t.Fatalf("overdue verification should expose a terminal receipt and notification: %+v", run)
@@ -1346,6 +1368,19 @@ func TestProjectBackupScheduleChangeHTTP(t *testing.T) {
 			pendingDB.ID).Scan(&verificationPending); err != nil || verificationPending {
 			t.Fatalf("expired verification did not release its pending schedule entry: %v", err)
 		}
+		if sourceState == "ready" {
+			var cleanupPending bool
+			if err := pool.QueryRow(ctx, `SELECT state='cleaning_up' AND finished_at IS NULL AND cleanup_code='target_cleanup_pending'
+				FROM native_postgres_backup_verifications WHERE database_id=$1 AND id=$2`, pendingDB.ID, olderID).Scan(&cleanupPending); err != nil || !cleanupPending {
+				t.Fatalf("reviewed verification deadline disturbed the older cleanup: %v", err)
+			}
+		}
+	}
+	t.Run("reviewed verification expires behind older cleanup", func(t *testing.T) {
+		checkVerificationDeadline(t, "ready", "verification_admission_timeout")
+	})
+	t.Run("unavailable source settles the reviewed verification after three hours", func(t *testing.T) {
+		checkVerificationDeadline(t, "deleting", "source_unavailable")
 	})
 
 	t.Run("deleted source settles the reviewed first run", func(t *testing.T) {

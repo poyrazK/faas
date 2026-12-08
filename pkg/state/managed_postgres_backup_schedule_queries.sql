@@ -163,6 +163,14 @@ WITH candidate AS (
           SELECT 1 FROM native_postgres_backup_verifications v
           WHERE v.database_id = s.database_id AND v.finished_at IS NULL
       )
+      AND NOT EXISTS (
+          SELECT 1 FROM native_postgres_reviewed_backup_first_runs r
+          WHERE (r.database_id, r.configuration_id, r.scheduled_at, r.archive_key) =
+                (s.database_id, s.last_scheduled_configuration_id, s.last_scheduled_at, s.last_archive_key)
+            AND s.last_scheduled_archive_key = s.last_archive_key
+            AND r.state = 'awaiting_verification'
+            AND r.delivered_at <= statement_timestamp() - interval '3 hours'
+      )
     ORDER BY s.last_success_at, s.database_id
     LIMIT 1 FOR UPDATE OF s SKIP LOCKED
 ), admitted AS (
@@ -403,10 +411,12 @@ UPDATE native_postgres_backup_schedules s SET
     next_run_at = n.next_run_at, retry_at = n.next_run_at, last_error_code = 'run_deadline_exceeded'
 FROM next_slots n WHERE s.database_id = n.database_id;
 
--- name: ExpireUnavailableReviewedBackupFirstRunVerifications :exec
+-- name: ExpireReviewedBackupFirstRunVerificationWaits :exec
 -- Serialize with scheduled verification admission on the schedule row.
 WITH expired AS (
-    SELECT s.database_id, r.plan_id
+    SELECT s.database_id, r.plan_id,
+           CASE WHEN d.state = 'ready' AND d.account_id::text = s.owner_id AND COALESCE(d.org_id::text, '') = s.org_id
+                THEN 'verification_admission_timeout' ELSE 'source_unavailable' END AS error_code
     FROM native_postgres_backup_schedules s
     JOIN managed_postgres_databases d ON d.id = s.database_id
     JOIN native_postgres_reviewed_backup_first_runs r
@@ -416,15 +426,14 @@ WITH expired AS (
       AND s.last_scheduled_archive_key = s.last_archive_key
       AND r.delivered_at <= statement_timestamp() - interval '3 hours'
       AND d.state <> 'deleted'
-      AND (d.state <> 'ready' OR d.account_id::text <> s.owner_id OR COALESCE(d.org_id::text, '') <> s.org_id)
     ORDER BY r.delivered_at, r.plan_id LIMIT 100 FOR UPDATE OF s SKIP LOCKED
 ), released AS (
     UPDATE native_postgres_backup_schedules s SET verification_pending = false
     FROM expired e WHERE s.database_id = e.database_id
-    RETURNING e.plan_id
+    RETURNING e.plan_id, e.error_code
 )
 UPDATE native_postgres_reviewed_backup_first_runs r
-SET state = 'verification_unavailable', completed_at = clock_timestamp(), error_code = 'source_unavailable'
+SET state = 'verification_unavailable', completed_at = clock_timestamp(), error_code = e.error_code
 FROM released e WHERE r.plan_id = e.plan_id AND r.state = 'awaiting_verification';
 
 -- name: SettleDeletedSourceReviewedBackupFirstRuns :exec

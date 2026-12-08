@@ -676,6 +676,10 @@ automation verdict and `status` and `error_code` for the outcome.
 | `failed` | The run missed headroom or delivery or verification failed. |
 | `unavailable` | The plan was unapplied or superseded, or verification evidence is unavailable. |
 
+A delivered first run has three hours to enter verification. If that window
+expires while the source is ready, the receipt reports
+`verification_admission_timeout`. Any older verification keeps cleaning up.
+
 Read `follow_up` after a failed or unavailable result. It supplies a stable
 action code and exact CLI arguments. A failed verification points to its
 recorded run. Delivery errors point to the current schedule and destination,
