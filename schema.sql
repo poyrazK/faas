@@ -37324,6 +37324,20 @@ CREATE TABLE public.analytics_cohorts (
 
 
 --
+-- Name: analytics_environment_settings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.analytics_environment_settings (
+    environment_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    request_events boolean DEFAULT false NOT NULL,
+    request_cursor_at timestamp with time zone,
+    request_cursor_id uuid,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: analytics_events; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -37338,7 +37352,9 @@ CREATE TABLE public.analytics_events (
     value bigint DEFAULT 0 NOT NULL,
     properties jsonb DEFAULT '{}'::jsonb NOT NULL,
     flags jsonb DEFAULT '{}'::jsonb NOT NULL,
-    CONSTRAINT analytics_events_chk CHECK (((name ~ '^[a-z][a-z0-9_.-]{0,63}$'::text) AND ((subject_hash IS NULL) OR (length(subject_hash) = 32)) AND (jsonb_typeof(properties) = 'object'::text) AND (jsonb_typeof(flags) = 'object'::text)))
+    source text DEFAULT 'app'::text NOT NULL,
+    CONSTRAINT analytics_events_chk CHECK (((name ~ '^[a-z][a-z0-9_.-]{0,63}$'::text) AND ((subject_hash IS NULL) OR (length(subject_hash) = 32)) AND (jsonb_typeof(properties) = 'object'::text) AND (jsonb_typeof(flags) = 'object'::text))),
+    CONSTRAINT analytics_events_source_chk CHECK ((source = ANY (ARRAY['app'::text, 'server'::text, 'browser'::text, 'request'::text])))
 );
 
 
@@ -37359,6 +37375,53 @@ CREATE SEQUENCE public.analytics_events_id_seq
 --
 
 ALTER SEQUENCE public.analytics_events_id_seq OWNED BY public.analytics_events.id;
+
+
+--
+-- Name: analytics_export_destinations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.analytics_export_destinations (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    project_id uuid NOT NULL,
+    environment_id uuid NOT NULL,
+    kind text NOT NULL,
+    name text NOT NULL,
+    config jsonb DEFAULT '{}'::jsonb NOT NULL,
+    secret_sealed bytea NOT NULL,
+    enabled boolean DEFAULT true NOT NULL,
+    exported_through_day date,
+    cursor_event_id bigint DEFAULT 0 NOT NULL,
+    lease_until timestamp with time zone,
+    next_attempt_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_success_at timestamp with time zone,
+    last_error text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT analytics_export_destinations_chk CHECK (((kind = ANY (ARRAY['bucket'::text, 'webhook'::text])) AND (name ~ '^[a-z][a-z0-9_.-]{0,63}$'::text) AND (jsonb_typeof(config) = 'object'::text) AND (length(last_error) <= 1024)))
+);
+
+
+--
+-- Name: analytics_ingest_keys; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.analytics_ingest_keys (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    project_id uuid NOT NULL,
+    environment_id uuid NOT NULL,
+    kind text NOT NULL,
+    name text NOT NULL,
+    key_hash bytea NOT NULL,
+    key_prefix text NOT NULL,
+    allowed_origins text[] DEFAULT '{}'::text[] NOT NULL,
+    created_by text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_used_at timestamp with time zone,
+    revoked_at timestamp with time zone,
+    CONSTRAINT analytics_ingest_keys_chk CHECK (((kind = ANY (ARRAY['server'::text, 'browser'::text])) AND (length(key_hash) = 32) AND (name ~ '^[a-z][a-z0-9_.-]{0,63}$'::text) AND (cardinality(allowed_origins) <= 10) AND ((kind = 'browser'::text) = (cardinality(allowed_origins) > 0))))
+);
 
 
 --
@@ -73840,11 +73903,43 @@ ALTER TABLE ONLY public.analytics_cohorts
 
 
 --
+-- Name: analytics_environment_settings analytics_environment_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_environment_settings
+    ADD CONSTRAINT analytics_environment_settings_pkey PRIMARY KEY (environment_id);
+
+
+--
 -- Name: analytics_events analytics_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.analytics_events
     ADD CONSTRAINT analytics_events_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: analytics_export_destinations analytics_export_destinations_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_export_destinations
+    ADD CONSTRAINT analytics_export_destinations_name_key UNIQUE (environment_id, name);
+
+
+--
+-- Name: analytics_export_destinations analytics_export_destinations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_export_destinations
+    ADD CONSTRAINT analytics_export_destinations_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: analytics_ingest_keys analytics_ingest_keys_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_ingest_keys
+    ADD CONSTRAINT analytics_ingest_keys_pkey PRIMARY KEY (id);
 
 
 --
@@ -90541,6 +90636,13 @@ CREATE INDEX analytics_cohorts_refresh_idx ON public.analytics_cohorts USING btr
 
 
 --
+-- Name: analytics_environment_settings_request_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX analytics_environment_settings_request_idx ON public.analytics_environment_settings USING btree (environment_id) WHERE request_events;
+
+
+--
 -- Name: analytics_events_at_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -90555,6 +90657,13 @@ CREATE INDEX analytics_events_customer_at_idx ON public.analytics_events USING b
 
 
 --
+-- Name: analytics_events_env_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX analytics_events_env_id_idx ON public.analytics_events USING btree (environment_id, id);
+
+
+--
 -- Name: analytics_events_env_name_at_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -90566,6 +90675,27 @@ CREATE INDEX analytics_events_env_name_at_idx ON public.analytics_events USING b
 --
 
 CREATE INDEX analytics_events_subject_at_idx ON public.analytics_events USING btree (environment_id, subject_hash, at) WHERE (subject_hash IS NOT NULL);
+
+
+--
+-- Name: analytics_export_destinations_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX analytics_export_destinations_due_idx ON public.analytics_export_destinations USING btree (next_attempt_at) WHERE enabled;
+
+
+--
+-- Name: analytics_ingest_keys_env_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX analytics_ingest_keys_env_idx ON public.analytics_ingest_keys USING btree (environment_id) WHERE (revoked_at IS NULL);
+
+
+--
+-- Name: analytics_ingest_keys_hash_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX analytics_ingest_keys_hash_idx ON public.analytics_ingest_keys USING btree (key_hash);
 
 
 --
@@ -113063,6 +113193,22 @@ ALTER TABLE ONLY public.analytics_cohorts
 
 
 --
+-- Name: analytics_environment_settings analytics_environment_settings_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_environment_settings
+    ADD CONSTRAINT analytics_environment_settings_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: analytics_environment_settings analytics_environment_settings_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_environment_settings
+    ADD CONSTRAINT analytics_environment_settings_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
 -- Name: analytics_events analytics_events_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -113084,6 +113230,54 @@ ALTER TABLE ONLY public.analytics_events
 
 ALTER TABLE ONLY public.analytics_events
     ADD CONSTRAINT analytics_events_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: analytics_export_destinations analytics_export_destinations_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_export_destinations
+    ADD CONSTRAINT analytics_export_destinations_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: analytics_export_destinations analytics_export_destinations_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_export_destinations
+    ADD CONSTRAINT analytics_export_destinations_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: analytics_export_destinations analytics_export_destinations_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_export_destinations
+    ADD CONSTRAINT analytics_export_destinations_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE CASCADE;
+
+
+--
+-- Name: analytics_ingest_keys analytics_ingest_keys_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_ingest_keys
+    ADD CONSTRAINT analytics_ingest_keys_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: analytics_ingest_keys analytics_ingest_keys_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_ingest_keys
+    ADD CONSTRAINT analytics_ingest_keys_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: analytics_ingest_keys analytics_ingest_keys_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_ingest_keys
+    ADD CONSTRAINT analytics_ingest_keys_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE CASCADE;
 
 
 --
