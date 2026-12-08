@@ -33,7 +33,8 @@ the instance's own identity, which names the deployment it runs. Events are
 filed under the right release after every deploy and rollback, and there is
 nothing to store, rotate or renew.
 
-Go:
+Go (`go get github.com/gregale-dev/gregale-go@v0.1.1` or later; the reporter is in
+package `github.com/gregale-dev/gregale-go/preview`):
 
 ```go
 issues, err := preview.NewIssueReporter(preview.IssueReporterOptions{
