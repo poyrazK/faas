@@ -13,7 +13,7 @@ import { test } from 'node:test';
 import { run } from '@openai/agents-core';
 import { Manifest, SandboxAgent, SandboxError, SandboxUnsupportedFeatureError, shell } from '@openai/agents-core/sandbox';
 import { ScriptedModel, assistantMessage, functionCall } from '@openai/agents-core/testing';
-import { GregaleSandboxClient, type GregaleBrowserDialog } from '../src/index.js';
+import { GregaleSandboxClient, type GregaleBrowserDialog, type GregaleStorageState } from '../src/index.js';
 import { splitTcpAddress } from '../src/session.js';
 import { triagePullRequest } from '../examples/pr-triage.js';
 
@@ -776,4 +776,42 @@ test('browser dialogs: session policy and an action answer', async () => {
   assert.deepEqual((res.result as { dialog_open: GregaleBrowserDialog }).dialog_open, open);
   await client.create({ options: { browser: true } });
   assert.equal(fake.created?.dialogs, undefined);
+});
+
+test('browser storage state: load on create, load, export', async () => {
+  const { fake, client } = setup();
+  const state: GregaleStorageState = {
+    cookies: [{ name: 'sid', value: 's3cret', domain: 'e.test', path: '/', expires: -1, httpOnly: true, secure: true, sameSite: 'Lax' }],
+    origins: [{ origin: 'https://e.test', localStorage: [{ name: 'k', value: 'v' }] }],
+  };
+  fake.actionResults.set(1, { exit_code: 0, result: { cookies: 1, origins: 1, skipped: 0 } });
+  const session = await client.create({ options: { browser: true, storageState: state } });
+  assert.equal(fake.created?.storage_state, undefined, 'the logins are not sent with the create');
+  const before = fake.created;
+  await assert.rejects(client.create({ options: { storageState: state } }), /needs browser: true/);
+  assert.equal(fake.created, before, 'no session is created without a browser');
+  const sent = fake.actions[0] as { kind: string; storage_state: { path: string; remove: boolean } };
+  assert.equal(sent.kind, 'storage_state_import');
+  assert.match(sent.storage_state.path, /^\/workspace\/\.gregale-storage-state-[0-9a-f]{16}\.json$/);
+  assert.equal(sent.storage_state.remove, true);
+  const rel = sent.storage_state.path.slice('/workspace/'.length);
+  assert.deepEqual(JSON.parse(new TextDecoder().decode(fake.files.get(rel))), state);
+
+  // A failed import deletes the file it wrote.
+  fake.actionResults.set(2, { exit_code: 1, output: 'storage state: cookies is not a list' });
+  await assert.rejects(session.loadStorageState('{"cookies":{}}'), /not a list/);
+  const failed = (fake.actions[1] as { storage_state: { path: string } }).storage_state.path.slice('/workspace/'.length);
+  assert.equal(fake.files.has(failed), false);
+
+  // The export is read back and its file deleted.
+  fake.actionResults.set(3, { exit_code: 0, result: { path: 'x', cookies: 1, origins: 1, bytes: 10 } });
+  const get = fake.files.get.bind(fake.files);
+  let exported = '';
+  fake.files.get = (k: string) =>
+    k.startsWith('.gregale-storage-state-') ? ((exported = k), new TextEncoder().encode(JSON.stringify(state))) : get(k);
+  assert.deepEqual(await session.storageState(), state);
+  const exp = fake.actions[2] as { kind: string; storage_state: { path: string; remove?: boolean } };
+  assert.equal(exp.kind, 'storage_state_export');
+  assert.equal(exp.storage_state.remove, undefined);
+  assert.equal(`/workspace/${exported}`, exp.storage_state.path);
 });

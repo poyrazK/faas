@@ -408,6 +408,11 @@ func boot() error {
 	if err != nil {
 		return err
 	}
+	if err := applyComposeHosts(guestHostsPath, manifest); err != nil {
+		// Like the platform's own hosts entries, a failure only logs: the
+		// app may not need the names (ADR-20261208090000).
+		slog.Default().Warn("compose hostname and extra_hosts", "err", err)
+	}
 	// ADR-047 (amended 2026-11-12): watch state-shaped directories,
 	// including data/ and db/ under the app's working directory, and ship
 	// each written path once over vsock port 1025. Tolerated — the

@@ -149,6 +149,12 @@ func (s *Server) refuseFrozen(ctx context.Context, instanceID string) error {
 	if !frozen {
 		return nil
 	}
+	return frozenStatus()
+}
+
+// frozenStatus fails a forward to a frozen instance: Unavailable with code
+// instance_frozen, which the gateway answers with a wake.
+func frozenStatus() error {
 	return grpcerr.ToStatus(api.NewProblem(503, api.CodeInstanceFrozen,
 		"Instance frozen", "the instance is frozen; schedd thaws it on the next wake"))
 }

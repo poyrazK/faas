@@ -7,6 +7,8 @@ export {
   type GregaleBrowser,
   type GregaleBrowserAction,
   type GregaleBrowserDialog,
+  type GregaleStorageState,
+  type GregaleStorageStateLoaded,
   type GregaleBrowserActionResult,
   type GregaleLiveView,
   type GregaleFileLink,
