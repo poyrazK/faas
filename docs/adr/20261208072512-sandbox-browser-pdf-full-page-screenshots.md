@@ -41,8 +41,9 @@ today's screenshots are (§5 of ADR-20261117065818, ADR-20261205144118).
 - It is kept, served (`screenshot_url`, `?fit`, `?crop`) and deleted
   exactly as a viewport screenshot is.
 - `full_page` without `screenshot`, or on a kind that takes no screenshot
-  (`mcp`, whose Playwright MCP tool has its own `fullPage`, the capture
-  reads, the storage state kinds, `pdf` and the desktop kinds), is refused.
+  (`mcp`, whose Playwright MCP tool has its own `fullPage` (§4), the
+  capture reads, the storage state kinds, `pdf` and the desktop kinds), is
+  refused.
 
 ### 2. The `pdf` action
 
@@ -102,15 +103,19 @@ the action: the file is in `/workspace` and the result has no `pdf_url`.
 
 - **API:** `full_page` and `pdf` on `POST /v1/sandboxes/{id}/actions`;
   `pdf_url` on the action; `GET …/actions/{seq}/pdf`.
-- **CLI:** `--full-page` beside `--screenshot` on the browser act
-  commands; `gregale sandbox browser pdf ID [--output FILE] [--path P]
-  [options]` prints the page and downloads the kept copy.
-- **SDKs:** TypeScript `browser.pdf(options)` and `fullPage`; Python
-  `browser_pdf(...)` and `full_page`.
+- **CLI:** `gregale sandbox browser pdf generate ID [--output FILE]
+  [--path P] [options]` prints the page and downloads the kept copy;
+  `gregale sandbox browser screenshot capture ID [--full-page] [--output
+  FILE]` takes a snapshot with its screenshot and downloads the JPEG.
+- **SDKs:** TypeScript `session.pdf(options)` (answers the kept copy's
+  bytes) and `fullPage` on `browserAction`; Python `browser_pdf(...)` and
+  `browser_screenshot(full_page=True)`.
 - **`gregale_browser` agent tool:** a `pdf` action and `full_page`; the
   result's `pdf_url` serves the PDF to the app's credential.
-- **Hosted MCP:** `gregale_sandbox_browser_pdf`, and `full_page` on the
-  browser action tool.
+- **Hosted MCP:** `gregale_sandbox_browser_pdf`, and `full_page` on
+  `gregale_sandbox_browser_screenshot`, which sets Playwright MCP's own
+  `fullPage` on `browser_take_screenshot` (the one argument that tool
+  takes); the image is kept within the same 1 MiB cap.
 
 ## Consequences
 

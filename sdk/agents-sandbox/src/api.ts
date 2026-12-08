@@ -104,6 +104,12 @@ export class SandboxApi {
     return (res.status === 204 ? undefined : await res.json()) as T;
   }
 
+  /** A control-plane call with the API key; answers the body's bytes. */
+  async controlBytes(method: string, path: string, args: RequestArgs = {}): Promise<Uint8Array> {
+    const res = await this.send(method, path, this.#apiKey, { accept: 'application/octet-stream', ...args });
+    return new Uint8Array(await res.arrayBuffer());
+  }
+
   /** A data-plane call with a session token; answers the response. */
   async data(method: string, path: string, token: string, args: RequestArgs = {}): Promise<Response> {
     return await this.send(method, path, token, args);
