@@ -3352,9 +3352,7 @@ HTTP 409 Conflict · Many operations send this code; the response's `title` and 
 
 HTTP 409 Conflict · Protected environment; Protected environment approval required
 
-Change it in the source environment and promote, or run `gregale project apply` and approve the plan. Deleting or rotating a secret stays open for incident response.
-
-Deploy the app instead to ask for approval, or ask an owner or admin.
+See [Release approvals, freezes and schedules](release-controls.md#protected-environments).
 
 ### `project_environment_config_changed`
 
