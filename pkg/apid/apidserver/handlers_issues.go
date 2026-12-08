@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"regexp"
@@ -16,8 +17,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/queueleases"
 	"github.com/onebox-faas/faas/pkg/issues"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/workloadidentity"
 )
 
 var issueEnvironmentPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
@@ -52,15 +55,15 @@ func (s *server) registerIssueRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/apps/{slug}/issue-events", s.ingestIssueEvent)
 	mux.HandleFunc("POST /v1/apps/{slug}/issue-events/otlp/{signal}", s.ingestIssueOTLP)
 	mux.HandleFunc("GET /v1/apps/{slug}/issues", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.listIssues)))
-	mux.HandleFunc("GET /v1/apps/{slug}/issue-lifecycle-alert-policy", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getIssueLifecycleAlertPolicy)))
+	mux.HandleFunc("GET /v1/apps/{slug}/issue-lifecycle-alert-policy", s.authLimited(s.requireScope(issuePolicyReadScopes...)(s.getIssueLifecycleAlertPolicy)))
 	mux.HandleFunc("PUT /v1/apps/{slug}/issue-lifecycle-alert-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.setIssueLifecycleAlertPolicy))))
 	mux.HandleFunc("POST /v1/apps/{slug}/issue-lifecycle-alert-policy/preview", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.previewIssueLifecycleAlert)))
-	mux.HandleFunc("GET /v1/apps/{slug}/issue-compound-alert-policy", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getIssueCompoundAlertPolicy)))
+	mux.HandleFunc("GET /v1/apps/{slug}/issue-compound-alert-policy", s.authLimited(s.requireScope(issuePolicyReadScopes...)(s.getIssueCompoundAlertPolicy)))
 	mux.HandleFunc("PUT /v1/apps/{slug}/issue-compound-alert-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.setIssueCompoundAlertPolicy))))
 	mux.HandleFunc("POST /v1/apps/{slug}/issue-compound-alert-policy/preview", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.previewIssueCompoundAlert)))
-	mux.HandleFunc("GET /v1/apps/{slug}/issue-frequency-alert-policy", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getIssueFrequencyAlertPolicy)))
+	mux.HandleFunc("GET /v1/apps/{slug}/issue-frequency-alert-policy", s.authLimited(s.requireScope(issuePolicyReadScopes...)(s.getIssueFrequencyAlertPolicy)))
 	mux.HandleFunc("PUT /v1/apps/{slug}/issue-frequency-alert-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.setIssueFrequencyAlertPolicy))))
-	mux.HandleFunc("GET /v1/apps/{slug}/issue-impact-alert-policy", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getIssueImpactAlertPolicy)))
+	mux.HandleFunc("GET /v1/apps/{slug}/issue-impact-alert-policy", s.authLimited(s.requireScope(issuePolicyReadScopes...)(s.getIssueImpactAlertPolicy)))
 	mux.HandleFunc("PUT /v1/apps/{slug}/issue-impact-alert-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.setIssueImpactAlertPolicy))))
 	mux.HandleFunc("GET /v1/apps/{slug}/issue-ownership-rules", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getIssueOwnershipRules)))
 	mux.HandleFunc("PUT /v1/apps/{slug}/issue-ownership-rules", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.setIssueOwnershipRules))))
@@ -75,6 +78,11 @@ func (s *server) registerIssueRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/apps/{slug}/issue-ingest-tokens", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.listIssueIngestTokens))))
 	mux.HandleFunc("DELETE /v1/apps/{slug}/issue-ingest-tokens/{token_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.revokeIssueIngestToken))))
 }
+
+// issuePolicyReadScopes lets a deploy:write key that may replace an alert
+// policy also read it, so it can send the policy's current revision (Issues
+// hunt r126: PUT worked, GET was 403).
+var issuePolicyReadScopes = append(append([]string{}, api.ScopesReadSurface...), api.ScopesDeployWriteSurface...)
 
 func (s *server) issueStore(w http.ResponseWriter, acct state.Account) (state.IssueStore, bool) {
 	if !acct.Plan.IssueLimits().Enabled {
@@ -92,7 +100,7 @@ func decodeIssueBody(w http.ResponseWriter, r *http.Request, out any) bool {
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(out); err != nil {
-		api.WriteProblem(w, api.ErrValidation("invalid or oversized issue JSON body"))
+		api.WriteProblem(w, api.ErrValidation(issueBodyProblem(err)))
 		return false
 	}
 	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
@@ -101,6 +109,29 @@ func decodeIssueBody(w http.ResponseWriter, r *http.Request, out any) bool {
 	}
 	return true
 }
+
+// issueBodyProblem says what is wrong with a rejected issue body instead of
+// a generic "invalid or oversized" (Issues hunt r117).
+func issueBodyProblem(err error) string {
+	var tooLarge *http.MaxBytesError
+	var syntax *json.SyntaxError
+	var typeErr *json.UnmarshalTypeError
+	switch {
+	case errors.As(err, &tooLarge):
+		return fmt.Sprintf("issue body exceeds the %d KiB limit", api.IssueEventMaxBytes>>10)
+	case errors.As(err, &syntax):
+		return fmt.Sprintf("issue body is not valid JSON (at byte %d)", syntax.Offset)
+	case errors.As(err, &typeErr):
+		return fmt.Sprintf("issue field %q has the wrong type (got %s)", typeErr.Field, typeErr.Value)
+	case strings.HasPrefix(err.Error(), "json: unknown field "):
+		return "unknown issue field " + strings.TrimPrefix(err.Error(), "json: unknown field ") + "; see https://gregale.dev/docs/issues#connect-exception-reporting"
+	case errors.Is(err, io.EOF):
+		return "issue body is empty"
+	default:
+		return "invalid issue JSON body: " + err.Error()
+	}
+}
+
 func writeIssueError(w http.ResponseWriter, err error) {
 	var limit *state.IssueLimitError
 	if errors.As(err, &limit) {
@@ -194,6 +225,9 @@ func (s *server) authenticateIssueIngest(w http.ResponseWriter, r *http.Request,
 		api.WriteProblem(w, api.NewProblem(401, "issue_ingest_unauthorized", "Unauthorized", "invalid or expired issue-ingest token"))
 		return state.IssueCredential{}, state.Account{}, false
 	}
+	if queueleases.WorkloadBearer(r) {
+		return s.authenticateIssueWorkload(w, r, fail)
+	}
 	auth := strings.Fields(r.Header.Get("Authorization"))
 	if len(auth) != 2 || !strings.EqualFold(auth[0], "Bearer") || !strings.HasPrefix(auth[1], "g_issue_") {
 		return fail()
@@ -215,6 +249,55 @@ func (s *server) authenticateIssueIngest(w http.ResponseWriter, r *http.Request,
 		return c, acct, false
 	}
 	return c, acct, true
+}
+
+// authenticateIssueWorkload accepts a gregale:issues workload-identity token
+// from a live instance of the app (ADR-20261206183000). The deployment is the
+// one the instance runs, so a report can never be filed under a stale or
+// rolled-back release, and there is no stored credential to rotate or expire.
+func (s *server) authenticateIssueWorkload(w http.ResponseWriter, r *http.Request, fail func() (state.IssueCredential, state.Account, bool)) (state.IssueCredential, state.Account, bool) {
+	// A store failure is retryable: answering 401 would make the SDKs drop
+	// the exception after one token refresh.
+	unavailable := func() (state.IssueCredential, state.Account, bool) {
+		w.Header().Set("Retry-After", strconv.Itoa(int(api.IssueIngestUnavailableRetryAfter/time.Second)))
+		api.WriteProblem(w, api.ErrCapacity("issue credential lookup unavailable"))
+		return state.IssueCredential{}, state.Account{}, false
+	}
+	acct, app, instanceID, err := s.queueLeases.WorkloadScopeFor(r, workloadidentity.IssuesAudience, false)
+	if errors.Is(err, queueleases.ErrWorkloadStoreUnavailable) {
+		return unavailable()
+	}
+	if err != nil {
+		return fail()
+	}
+	instance, err := s.store.InstanceByID(r.Context(), instanceID)
+	if err != nil && !errors.Is(err, state.ErrNotFound) {
+		return unavailable()
+	}
+	if err != nil {
+		return fail()
+	}
+	deployment, err := s.store.DeploymentByID(r.Context(), instance.DeploymentID)
+	if err != nil && !errors.Is(err, state.ErrNotFound) {
+		return unavailable()
+	}
+	if err != nil || deployment.AppID != app.ID {
+		return fail()
+	}
+	c := state.IssueCredential{AccountID: app.AccountID, AppID: app.ID, DeploymentID: deployment.ID, Environment: issueEnvironmentForScope(deployment.Scope)}
+	if _, ok := s.issueStore(w, acct); !ok {
+		return c, acct, false
+	}
+	return c, acct, true
+}
+
+// issueEnvironmentForScope files production deployments under the default
+// "application" environment and stage deployments under their scope.
+func issueEnvironmentForScope(scope string) string {
+	if state.ProductionDeploymentScope(scope) || !issueEnvironmentPattern.MatchString(scope) {
+		return "application"
+	}
+	return scope
 }
 
 func (s *server) createIssueIngestToken(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -479,6 +562,7 @@ func (s *server) getIssue(w http.ResponseWriter, r *http.Request, acct state.Acc
 		writeIssueError(w, err)
 		return
 	}
+	s.linkIssueDebugRequests(r.Context(), acct.ID, app.ID, &out)
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -652,12 +736,26 @@ func (s *server) lookupIssueCredential(r *http.Request, st state.IssueStore, has
 	if err != nil {
 		return c, state.Account{}, err
 	}
-	app, err := s.store.AppBySlug(r.Context(), r.PathValue("slug"))
+	// The token carries the app; the path slug only has to name it, by its
+	// current slug or one it had before a rename that no other app holds,
+	// so a rename does not silently break every running reporter (r142).
+	app, err := s.store.AppByID(r.Context(), c.AppID)
 	if err != nil {
 		return c, state.Account{}, err
 	}
-	if app.ID != c.AppID || app.AccountID != c.AccountID {
+	if app.AccountID != c.AccountID || app.Status == state.AppDeleted {
 		return c, state.Account{}, state.ErrNotFound
+	}
+	// Apps keep no slug history, so a slug no other app holds is accepted:
+	// the token already names the app. A store error stays retryable.
+	if slug := r.PathValue("slug"); slug != app.Slug {
+		other, err := s.store.AppBySlug(r.Context(), slug)
+		if err != nil && !errors.Is(err, state.ErrNotFound) {
+			return c, state.Account{}, err
+		}
+		if err == nil && other.ID != app.ID {
+			return c, state.Account{}, state.ErrNotFound
+		}
 	}
 	acct, err := state.AppResourceAccount(r.Context(), s.store, app)
 	return c, acct, err

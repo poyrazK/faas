@@ -279,6 +279,15 @@
     "kind": "account_identity"
   },
   {
+    "table": "account_agent_approval_defaults",
+    "columns": [
+      "account_id",
+      "categories",
+      "updated_at"
+    ],
+    "kind": "account_identity"
+  },
+  {
     "table": "api_key_connect_grants",
     "columns": [
       "granted_at",
@@ -2789,6 +2798,7 @@
       "replaced_by",
       "scope",
       "secret_class",
+      "value_changed_at",
       "value_hash"
     ],
     "kind": "operational"
@@ -2859,6 +2869,7 @@
       "secret_class",
       "secret_version",
       "updated_at",
+      "value_changed_at",
       "value_hash"
     ],
     "kind": "configuration",
@@ -2943,6 +2954,7 @@
       "created_at",
       "node_id",
       "node_recorded_at",
+      "redis_read_only",
       "task_id",
       "tty"
     ],
@@ -5690,6 +5702,22 @@
       "sealed_key",
       "subject",
       "read_only",
+      "updated_at",
+      "agents_only_listed"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "data_api_mcp_agent_scopes",
+    "columns": [
+      "app_id",
+      "connection_id",
+      "name",
+      "relations",
+      "functions",
+      "subject",
+      "read_only",
+      "created_at",
       "updated_at"
     ],
     "kind": "operational"
@@ -6135,6 +6163,16 @@
     ]
   },
   {
+    "table": "canary_event_loss_observations",
+    "kind": "operational",
+    "columns": ["account_id", "active_matchers", "app_id", "deployment_id", "progress", "stale_reason"]
+  },
+  {
+    "table": "canary_event_loss_pending",
+    "kind": "operational",
+    "columns": ["deployment_id", "outbox_id"]
+  },
+  {
     "table": "deployment_event_subscription_intents",
     "kind": "operational",
     "columns": [
@@ -6143,6 +6181,7 @@
       "declared_subscription_ids",
       "deployment_id",
       "reason",
+      "release_config",
       "status",
       "updated_at"
     ]
@@ -6830,6 +6869,18 @@
     "clone": {
       "owner": "app"
     }
+  },
+  {
+    "table": "deployment_layer_uploads",
+    "columns": [
+      "created_at",
+      "deployment_id",
+      "layer_key",
+      "node_id",
+      "state",
+      "updated_at"
+    ],
+    "kind": "operational"
   },
   {
     "table": "dev_bridge_sessions",
@@ -8045,6 +8096,7 @@
       "account_id",
       "app_id",
       "outbox_id",
+      "release_event_watch_id",
       "retention_seconds",
       "root_created_at",
       "root_invocation_id",
@@ -8063,6 +8115,7 @@
       "details_truncated",
       "failure_code",
       "filter_reason",
+      "filter_reason_code",
       "history_bytes",
       "id",
       "last_error",
@@ -8238,6 +8291,7 @@
       "notification_retry_receipts",
       "paused_at",
       "rate_per_second",
+      "release_event_window_id",
       "request_id",
       "selection",
       "state",
@@ -8276,6 +8330,7 @@
       "last_error",
       "outbox_id",
       "retryable",
+      "routing_failure_history_id",
       "schema_version",
       "state",
       "updated_at"
@@ -8303,6 +8358,7 @@
       "matched_count",
       "next_attempt_at",
       "recipient",
+      "release_event_window_id",
       "scan_complete",
       "scanned_count",
       "skipped_captured_count",
@@ -10037,6 +10093,7 @@
     "table": "invocation_attempt_history",
     "columns": [
       "account_id",
+      "answered_by_deployment_id",
       "app_id",
       "attempt",
       "error_detail",
@@ -13964,7 +14021,9 @@
       "measured_mb",
       "node_id",
       "reported_at",
-      "used_mb"
+      "used_mb",
+      "vm_charge_at",
+      "vm_charge_mb"
     ],
     "kind": "operational"
   },
@@ -15993,6 +16052,7 @@
       "caller",
       "characters",
       "code_session_gb",
+      "cost_fraction",
       "cost_millicents",
       "empty_requests",
       "error_requests",
@@ -18671,6 +18731,7 @@
       "project_id",
       "secret_version",
       "updated_at",
+      "value_changed_at",
       "value_hash"
     ],
     "kind": "configuration",
@@ -18696,6 +18757,7 @@
       "project_id",
       "replaced_at",
       "replaced_by",
+      "value_changed_at",
       "value_hash"
     ],
     "kind": "operational"
@@ -19152,6 +19214,25 @@
     "kind": "operational"
   },
   {
+    "table": "project_registry_credentials",
+    "columns": [
+      "account_id",
+      "created_at",
+      "id",
+      "last_used_at",
+      "password_encrypted",
+      "project_id",
+      "registry",
+      "updated_at",
+      "username"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "project"
+    }
+  },
+  {
     "table": "project_release_activation_receipts",
     "columns": [
       "activation_id",
@@ -19433,6 +19514,16 @@
     }
   },
   {
+    "table": "sandbox_cli_apps",
+    "columns": [
+      "app_id",
+      "issued_by_account_session",
+      "issuer_key_id",
+      "sandbox_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_ports",
     "columns": [
       "account_id",
@@ -19490,12 +19581,15 @@
     "columns": [
       "account_id",
       "browser",
+      "browser_capture_bodies",
+      "browser_dialogs",
       "browser_profile_id",
       "browser_profile_mode",
       "close_requested_at",
       "closed_at",
       "created_at",
       "desktop_resolution",
+      "device",
       "durability",
       "egress_allow",
       "egress_deny",
@@ -19527,10 +19621,17 @@
       "outcome_message",
       "pause_requested_at",
       "paused_at",
+      "pinned_registry_rootfs_key",
+      "pinned_template_ready_cmd",
+      "pinned_template_ready_timeout_s",
+      "pinned_template_rootfs_key",
+      "pinned_template_start_cmd",
+      "placed_instance_id",
       "placed_node_id",
       "preset",
       "ram_mb",
       "record",
+      "requires_app_read",
       "resume_not_before",
       "resume_requested_at",
       "resumed_cold",
@@ -19544,7 +19645,12 @@
       "tenant_id",
       "timezone",
       "updated_at",
+      "user_agent",
       "vcpu",
+      "viewport_height",
+      "viewport_mobile",
+      "viewport_scale",
+      "viewport_width",
       "volume_gb",
       "workspace_snapshot_id"
     ],
@@ -19652,6 +19758,7 @@
       "expires_at",
       "id",
       "ready_at",
+      "requires_app_read",
       "reserved_bytes",
       "sandbox_id",
       "sha256",
@@ -19843,6 +19950,454 @@
       "manifest_hash"
     ],
     "kind": "platform_configuration"
+  },
+  {
+    "table": "release_event_execution_replay_guards",
+    "columns": [
+      "invocation_id",
+      "replay_generation",
+      "restored_window_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_event_execution_watches",
+    "columns": [
+      "deadline_at",
+      "finished_at",
+      "max_failed_events",
+      "max_terminal_failed_events",
+      "min_events",
+      "next_check_at",
+      "progress",
+      "rollback_blocked_at",
+      "rollback_blocked_code",
+      "rollback_due_at",
+      "window_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_event_handler_check_fixtures",
+    "columns": [
+      "deployment_id",
+      "expected_result",
+      "invocation_id",
+      "name",
+      "ordinal",
+      "require_ack"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_event_handler_check_hops",
+    "columns": [
+      "captured_event_id",
+      "fixture_invocation_id",
+      "invocation_id",
+      "routing_envelope",
+      "subscription_sha256"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_event_handler_check_subscribers",
+    "columns": [
+      "artifact",
+      "deployment_id",
+      "publisher_subscriptions",
+      "sandbox_app_id",
+      "sandbox_deployment_id",
+      "source_deployment_id",
+      "subscriber_subscriptions"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_event_handler_checks",
+    "columns": [
+      "artifact",
+      "code",
+      "deadline_at",
+      "deployment_id",
+      "finished_at",
+      "fixtures_sha256",
+      "next_check_at",
+      "policy",
+      "results",
+      "sandbox_app_id",
+      "sandbox_deployment_id",
+      "started_at",
+      "status"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_event_loss_watches",
+    "columns": [
+      "baseline",
+      "cursor_at",
+      "cursor_id",
+      "deadline_at",
+      "finished_at",
+      "max_event_loss",
+      "min_events",
+      "next_check_at",
+      "progress",
+      "rollback_blocked_at",
+      "rollback_blocked_code",
+      "rollback_due_at",
+      "rollback_enabled",
+      "rollback_operation_id",
+      "window_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_event_recovery_executions",
+    "columns": [
+      "attempts",
+      "completed_at",
+      "invocation_created_at",
+      "invocation_id",
+      "job_id",
+      "outbox_id",
+      "recorded_at",
+      "replay_generation",
+      "terminal_state"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_event_routing_fences",
+    "columns": [
+      "account_id",
+      "revision"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_event_routing_incidents",
+    "columns": [
+      "app",
+      "code",
+      "fixture",
+      "id",
+      "last_healthy_at",
+      "opened_at",
+      "resolved_at",
+      "subscription_id",
+      "window_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_event_routing_receipt_watches",
+    "columns": [
+      "accepted_at",
+      "account_id",
+      "event_id",
+      "event_source",
+      "finished_at",
+      "id",
+      "incident_id",
+      "next_check_at",
+      "outbox_id",
+      "started_at",
+      "status"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_event_routing_recoveries",
+    "columns": [
+      "incident_id",
+      "job_id",
+      "selection_sha256"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_event_routing_recovery_notices",
+    "columns": [
+      "job_id",
+      "outbox_id",
+      "queued_at",
+      "watch_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_event_routing_deferred_retries",
+    "columns": [
+      "accepted_at",
+      "confirmed_access",
+      "contended_attempts",
+      "failed_attempts",
+      "generation",
+      "job_id",
+      "next_attempt_at",
+      "outbox_id",
+      "reason",
+      "state"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_event_routing_retry_batches",
+    "columns": [
+      "actor_account_id",
+      "cancelled_at",
+      "cancelled_by_account_id",
+      "confirmed_access",
+      "created_at",
+      "id",
+      "idempotency_key",
+      "incident_id",
+      "selection_sha256"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_event_routing_retry_batch_items",
+    "columns": [
+      "accepted_at",
+      "batch_id",
+      "contended_attempts",
+      "event_id",
+      "event_source",
+      "failed_attempts",
+      "generation",
+      "job_id",
+      "next_attempt_at",
+      "outbox_id",
+      "position",
+      "reason",
+      "state"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_event_routing_handler_retry_consumer_increase_wakes",
+    "columns": [
+      "account_id",
+      "app_id",
+      "expires_at",
+      "id",
+      "increase_xid",
+      "increased_at",
+      "subscription_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_event_routing_handler_retry_consumer_wakes",
+    "columns": [
+      "account_id",
+      "app_id",
+      "expires_at",
+      "id",
+      "release_xid",
+      "released_at",
+      "subscription_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_event_routing_handler_retry_plan_wakes",
+    "columns": [
+      "account_id",
+      "account_limit",
+      "account_slots",
+      "app_limit",
+      "app_slots",
+      "consumer_limit",
+      "consumer_slots",
+      "expires_at",
+      "plan",
+      "upgrade_xid",
+      "upgraded_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_event_routing_handler_followup_replays",
+    "columns": [
+      "completed_at",
+      "invocation_created_at",
+      "invocation_id",
+      "position",
+      "recorded_at",
+      "replay_generation",
+      "selection_id",
+      "terminal_attempts",
+      "terminal_state"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_event_routing_handler_retry_selection_items",
+    "columns": [
+      "accepted_at",
+      "cancelled_by_operator",
+      "capacity_wait_account_id",
+      "capacity_wait_app_id",
+      "capacity_wait_snapshot",
+      "capacity_wait_started_at",
+      "capacity_wait_subscription_id",
+      "contended_attempts",
+      "failed_attempts",
+      "followup_due_at",
+      "invocation_created_at",
+      "invocation_id",
+      "last_attempt_at",
+      "last_attempt_trigger",
+      "next_attempt_at",
+      "pending_wake_at",
+      "pending_wake_recorded_at",
+      "pending_wake_trigger",
+      "position",
+      "protected_outbox_id",
+      "reason",
+      "replay_generation",
+      "replay_invocation_id",
+      "routing_generation",
+      "selection_id",
+      "state",
+      "wait_reason"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_event_routing_handler_retry_selection_notices",
+    "columns": [
+      "followup_due_at",
+      "next_check_at",
+      "processed_at",
+      "publisher_org_id",
+      "selection_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_event_routing_handler_retry_selections",
+    "columns": [
+      "account_id",
+      "actor_account_id",
+      "batch_id",
+      "cancelled_at",
+      "cancelled_by_account_id",
+      "confirmed_access",
+      "created_at",
+      "id",
+      "idempotency_key",
+      "parent_selection_id",
+      "protection_warning_processed_at",
+      "receipt_protection_until",
+      "selection_sha256",
+      "target_deployment_id",
+      "target_window_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_event_routing_retry_batch_deliveries",
+    "columns": [
+      "accepted_at",
+      "batch_id",
+      "completed_at",
+      "invocation_created_at",
+      "invocation_id",
+      "job_id",
+      "outbox_id",
+      "position",
+      "recorded_at",
+      "replay_generation",
+      "routing_generation",
+      "routing_reason",
+      "routing_state",
+      "terminal_attempts",
+      "terminal_state"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_event_routing_retry_batch_handler_replays",
+    "columns": [
+      "batch_id",
+      "completed_at",
+      "invocation_created_at",
+      "invocation_id",
+      "position",
+      "recorded_at",
+      "replay_generation",
+      "terminal_attempts",
+      "terminal_state"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_event_routing_retry_batch_notices",
+    "columns": [
+      "account_id",
+      "batch_id",
+      "next_check_at",
+      "processed_at",
+      "publisher_org_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_event_routing_retry_handler_notices",
+    "columns": [
+      "account_id",
+      "batch_id",
+      "position",
+      "processed_at",
+      "publisher_org_id",
+      "queued_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_event_routing_recovery_outcomes",
+    "columns": [
+      "attempts",
+      "completed_at",
+      "job_id",
+      "outbox_id",
+      "outcome",
+      "processed_at",
+      "recorded_at",
+      "routing_reason",
+      "stage",
+      "watch_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_event_routing_watches",
+    "columns": [
+      "checked_at",
+      "checked_revision",
+      "healthy_checked_at",
+      "window_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_event_windows",
+    "columns": [
+      "app_id",
+      "checked_project_rollback_id",
+      "closed_at",
+      "deployment_id",
+      "id",
+      "opened_at",
+      "previous_deployment_id",
+      "replacement_deployment_id"
+    ],
+    "kind": "operational"
   },
   {
     "table": "release_freezes",
@@ -21060,6 +21615,8 @@
       "created_at",
       "data",
       "event_id",
+      "event_time",
+      "fixture_invocation_id",
       "id",
       "oversized",
       "run_id",
@@ -21386,7 +21943,33 @@
       "kid",
       "secret_version",
       "updated_at",
+      "value_changed_at",
       "value_hash"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "secret_rotation_digest_notices",
+    "columns": [
+      "mailed_at",
+      "owner_account_id",
+      "recipient_account_id",
+      "week_start"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "secret_rotation_policies",
+    "columns": [
+      "account_id",
+      "created_at",
+      "created_by",
+      "every_days",
+      "key",
+      "scope",
+      "target_id",
+      "target_kind",
+      "updated_at"
     ],
     "kind": "account_identity"
   },
@@ -21427,6 +22010,7 @@
       "replaced_at",
       "replaced_by",
       "secret_version",
+      "value_changed_at",
       "value_hash"
     ],
     "kind": "operational"
@@ -24610,6 +25194,7 @@
       "cache_app_id",
       "created_at",
       "env_key",
+      "scope",
       "source"
     ],
     "kind": "operational"
@@ -24890,6 +25475,7 @@
       "kind",
       "last_used_at",
       "name",
+      "requires_app_read",
       "sealed_key",
       "sha256",
       "storage_key",
@@ -24993,6 +25579,38 @@
       "start_ms",
       "state",
       "storage_key"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "managed_valkey_cache_history",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "environment_changes",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "decided_at",
+      "decided_by_account_id",
+      "decided_by_principal",
+      "decision_comment",
+      "deployment_id",
+      "environment_id",
+      "expires_at",
+      "id",
+      "kind",
+      "project_id",
+      "requested_by_account_id",
+      "requested_by_principal",
+      "state",
+      "summary"
     ],
     "kind": "operational"
   }

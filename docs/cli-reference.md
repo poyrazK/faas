@@ -129,7 +129,7 @@ gregale init --agents --name my-api
 
 Deploy an app, function, or project
 
-`gregale deploy [<subcommand>] [--atomic] [--add-services] [--verify] [--workers] [--stabilize] [--progressive] [--worker-health] [--migrate] [--release-secrets-file <PATH>] [--release-secrets-request-id <ID>] [--config-file <PATH>] [--image <REF>] [--docker-config <PATH>] [--local-image <NAME>] [--boot] [--boot-env-file <FILE>] [--image-archive <PATH>] [--local-images] [--tarball <PATH>] [--path <DIR>] [--source <auto|head|worktree>] [--worktree] [--anonymous] [--repo <OWNER/NAME>] [--repository <OWNER/NAME>] [--install-id <N>] [--production-branch <BRANCH>] [--ref <REF>] [--source-branch <BRANCH>] [--github] [--pinned-sha <SHA>] [--pin-action] [--template <NAME>] [--dockerfile] [--issue-source-maps <PATH>] [--issue-source-map-directory <PATH>] [--runtime <RUNTIME>] [--handler <HANDLER>] [--name <SLUG>] [--size <SIZE>] [--profile <SIZE>] [--vcpu <N>] [--execution-mode <MODE>] [--restart-policy <POLICY>] [--startup-deadline-s <SECONDS>] [--max-retries <N>] [--function] [--app] [--only <SLUGS>] [--project] [--env <SLUG>] [--reason <text>] [--tag <TAG>] [--deployed-by <NAME>] [--pr-number <N>] [--exclude <SLUGS>] [--show-affected] [--persist-exclude] [--project-slug <SLUG>] [--prefix <PREFIX>] [--rollout <MODE>] [--override-freeze <REASON>] [--at <WHEN>] [--release-notify <CHANNEL,...>] [--canary-preset <PRESET>] [--canary-stages <STAGES>] [--safe] [--require-authn] [--no-require-authn] [--platform-tenant-required] [--no-platform-tenant-required] [--app-protocol <PROTOCOL>] [--traffic-percent <PERCENT>] [--no-traffic] [--rollback-on-5xx] [--queue-canary-binding <NAME>]... [--healthcheck-path <PATH>] [--readiness-path <PATH>] [--healthcheck-grpc] [--healthcheck-grpc-service <SERVICE>] [--disable-startup-cpu-boost] [--mcp-task-migration-override] [--no-triggers] [--wait] [--no-wait] [--create-only] [--timeout <DURATION>] [--idempotency-key <KEY>] [--resume-upload-id <ID>] [--secrets-file <PATH>] [--secret-scan <on|off>] [--diff] [--preview] [--plan] [--dry-run] [--postgres-capacity] [--postgres-pool-max <N>] [--explain-files] [--yes] [--strict] [--lenient] [--server-diff] [--doctor-strict] [--no-doctor]`
+`gregale deploy [<subcommand>] [--atomic] [--add-services] [--verify] [--workers] [--stabilize] [--progressive] [--worker-health] [--migrate] [--release-secrets-file <PATH>] [--release-secrets-request-id <ID>] [--config-file <PATH>] [--image <REF>] [--docker-config <PATH>] [--local-image <NAME>] [--boot] [--boot-env-file <FILE>] [--image-archive <PATH>] [--local-images] [--tarball <PATH>] [--path <DIR>] [--source <auto|head|worktree>] [--worktree] [--anonymous] [--repo <OWNER/NAME>] [--repository <OWNER/NAME>] [--install-id <N>] [--production-branch <BRANCH>] [--ref <REF>] [--source-branch <BRANCH>] [--github] [--pinned-sha <SHA>] [--pin-action] [--template <NAME>] [--dockerfile] [--issue-source-maps <PATH>] [--issue-source-map-directory <PATH>] [--runtime <RUNTIME>] [--handler <HANDLER>] [--name <SLUG>] [--size <SIZE>] [--profile <SIZE>] [--vcpu <N>] [--execution-mode <MODE>] [--restart-policy <POLICY>] [--startup-deadline-s <SECONDS>] [--max-retries <N>] [--function] [--app] [--only <SLUGS>] [--project] [--env <SLUG>] [--reason <text>] [--tag <TAG>] [--deployed-by <NAME>] [--pr-number <N>] [--exclude <SLUGS>] [--show-affected] [--persist-exclude] [--project-slug <SLUG>] [--prefix <PREFIX>] [--rollout <MODE>] [--override-freeze <REASON>] [--at <WHEN>] [--release-notify <CHANNEL,...>] [--canary-preset <PRESET>] [--canary-stages <STAGES>] [--safe] [--require-authn] [--no-require-authn] [--platform-tenant-required] [--no-platform-tenant-required] [--app-protocol <PROTOCOL>] [--traffic-percent <PERCENT>] [--no-traffic] [--rollback-on-5xx] [--queue-canary-binding <NAME>]... [--healthcheck-path <PATH>] [--readiness-path <PATH>] [--healthcheck-grpc] [--healthcheck-grpc-service <SERVICE>] [--disable-startup-cpu-boost] [--mcp-task-migration-override] [--no-triggers] [--wait] [--no-wait] [--create-only] [--timeout <DURATION>] [--idempotency-key <KEY>] [--resume-upload-id <ID>] [--secrets-file <PATH>] [--secret-scan <on|off>] [--diff] [--preview] [--plan] [--dry-run] [--event-fixtures <PATH>] [--event-history-from <RFC3339>] [--event-history-until <RFC3339>] [--event-history-limit <N>] [--max-event-loss <N>] [--postgres-capacity] [--postgres-pool-max <N>] [--explain-files] [--yes] [--strict] [--lenient] [--server-diff] [--doctor-strict] [--no-doctor]`
 
 Source defaults to committed HEAD when origin exists; otherwise local files. Use --source=worktree to include local changes.
 
@@ -153,7 +153,7 @@ Traffic: --rollout MODE. Retry failed: gregale release attempt retry SESSION_ID
 | `--release-secrets-request-id <ID>` | replay the printed encrypted staging request |  |
 | `--config-file <PATH>` | activate non-secret workload variables with an atomic verified release |  |
 | `--image <REF>` | deploy a digest-pinned container image |  |
-| `--docker-config <PATH>` | with --image, save the credential `docker login` stored for the image&#39;s registry (config.json or its directory, credential helpers included) to the app before deploying |  |
+| `--docker-config <PATH>` | with --image, save the credential `docker login` stored for the image&#39;s registry (config.json or its directory, credential helpers included) to the app before deploying; in a Compose project, save the credentials for its image: services&#39; registries to the project |  |
 | `--local-image <NAME>` | deploy a linux/amd64 image from this machine&#39;s Docker without a registry (uploads `docker save` output) |  |
 | `--boot` | with --local-image, first run the image with local Docker (as `doctor --boot` does) and stop before saving or uploading it if it crashes, listens on the wrong address, runs out of memory or fails --healthcheck-path, --healthcheck-grpc or its HEALTHCHECK; with --local-images, boot the whole Compose project that way first |  |
 | `--boot-env-file <FILE>` | with --boot, KEY=VALUE lines for the local boot only (docker env-file format); nothing in it is uploaded |  |
@@ -236,6 +236,11 @@ Traffic: --rollout MODE. Retry failed: gregale release attempt retry SESSION_ID
 | `--preview` | print the local deploy plan (framework, port, resources); deploys nothing, no login, not a preview environment |  |
 | `--plan` | alias of --preview |  |
 | `--dry-run` | check against remote state without deploying |  |
+| `--event-fixtures <PATH>` | compare active and proposed event routing for a single-app source dry run |  |
+| `--event-history-from <RFC3339>` | inclusive acceptance timestamp for retained-event routing impact |  |
+| `--event-history-until <RFC3339>` | exclusive acceptance timestamp for retained-event routing impact |  |
+| `--event-history-limit <N>` | bound the retained-event scan (default 50, maximum 100) |  |
+| `--max-event-loss <N>` | require a nonempty, untruncated history scan with at most N lost events, including with --lenient |  |
 | `--postgres-capacity` | check PostgreSQL rollout overlap in an authenticated single-app dry run |  |
 | `--postgres-pool-max <N>` | pool size per replica per database (1–1000); enables --postgres-capacity |  |
 | `--explain-files` | with --dry-run, inspect local payload files and exclusion rules without login or remote calls |  |
@@ -1452,11 +1457,21 @@ With --rollback-impact, the positional release is expected to serve all traffic 
 
 Show a release&#39;s rollout, gates, approvals and history
 
-`gregale release timeline [--app <SLUG>] <id|vN>`
+`gregale release timeline [--app <SLUG>] [--routing-incident <ID>] [--preview-recovery] [--recovery-status] [--retryable-only] [--cursor <CURSOR>] [--approve-recovery <SELECTION>] [--recheck-receipt <EVENT_ID>] [--watch-receipt <EVENT_ID>] [--source <SOURCE>] [--expected-accepted-at <TIME>] <id|vN>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <SLUG>` | app slug, to resolve vN revisions |  |
+| `--routing-incident <ID>` | inspect delivery impact from this routing incident |  |
+| `--preview-recovery` | review confirmed misses from the restored routing incident |  |
+| `--recovery-status` | show approved items for the routing incident |  |
+| `--retryable-only` | show only routing failures with a retry path |  |
+| `--cursor <CURSOR>` | continue the routing recovery preview or status with its next cursor (also --after) |  |
+| `--approve-recovery <SELECTION>` | approve the exact receipts in a routing recovery selection |  |
+| `--recheck-receipt <EVENT_ID>` | recheck one receipt from the routing incident |  |
+| `--watch-receipt <EVENT_ID>` | watch one unresolved receipt from the routing incident |  |
+| `--source <SOURCE>` | source of the receipt to recheck or watch |  |
+| `--expected-accepted-at <TIME>` | receipt acceptance timestamp, required when starting a watch |  |
 
 Examples:
 
@@ -1464,6 +1479,81 @@ Examples:
 gregale release timeline v42 --app my-api
 gregale release timeline v42 --app my-api --json
 ```
+
+### release event
+
+Verify declared event handler fixtures before promotion
+
+#### release event check
+
+Verify declared event handler fixtures before promotion
+
+`gregale release event check <start|status>`
+
+##### release event check start
+
+Start a contained event handler check
+
+`gregale release event check start [--app <SLUG>] <id|vN>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug for a vN revision |  |
+
+##### release event check status
+
+Show fixture results for a release event handler check
+
+`gregale release event check status [--app <SLUG>] <id|vN>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug for a vN revision |  |
+
+### release event-recovery
+
+Recover missed deliveries or failed handlers after a rollback
+
+#### release event-recovery list
+
+Preview recoverable receipts for a rolled-back release
+
+`gregale release event-recovery list [--app <SLUG>] [--subscription-id <UUID>] [--executions] [--limit <N>] [--cursor <CURSOR>] <id|vN>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug, to resolve a vN revision |  |
+| `--subscription-id <UUID>` | restored subscription to check |  |
+| `--executions` | preview confirmed terminal handler failures |  |
+| `--limit <N>` | receipts to examine per page (default 50, maximum 100) |  |
+| `--cursor <CURSOR>` | continuation cursor from the preview (also --after) |  |
+
+#### release event-recovery apply
+
+Approve recovery for the deliveries in a preview selection
+
+`gregale release event-recovery apply [--app <SLUG>] --selection <TOKEN> --yes [--executions] [--idempotency-key <KEY>] <id|vN>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug, to resolve a vN revision |  |
+| `--selection <TOKEN>` | selection from the preview | required |
+| `--yes` | approve the selected recovery | required |
+| `--executions` | replay the selected confirmed terminal handler failures |  |
+| `--idempotency-key <KEY>` | key for a separate approval of the same selection |  |
+
+#### release event-recovery items
+
+Show individual outcomes for a release handler recovery job
+
+`gregale release event-recovery items [--app <SLUG>] --job <ID> [--after <POSITION>] [--limit <N>] <id|vN>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug, to resolve a vN revision |  |
+| `--job <ID>` | handler recovery job ID | required |
+| `--after <POSITION>` | return items after this position |  |
+| `--limit <N>` | items per page (maximum 100) |  |
 
 ### release resolve
 
@@ -1721,7 +1811,7 @@ gregale release traffic set --app my-api --release v7 --percent 30
 
 Promote a live deployment to 100% production traffic
 
-`gregale release traffic promote [--app <SLUG>] --release <ID> [--at <WHEN>] [--release-notify <CHANNEL,...>] [--if-serving <ID>] [--require-bindings] [--max-verification-age <DURATION>] [--allow-unsupported] [--require-application-ack] [--route-removal-mode <MODE>] [--route-readiness <PATH>] [--route-mapping <PATH>] [--route-owner-approval <PATH>] [--route-evidence-max-age <DURATION>]`
+`gregale release traffic promote [--app <SLUG>] --release <ID> [--at <WHEN>] [--release-notify <CHANNEL,...>] [--if-serving <ID>] [--max-event-loss <N>] [--event-history-from <RFC3339>] [--event-history-until <RFC3339>] [--event-history-limit <N>] [--require-bindings] [--max-verification-age <DURATION>] [--allow-unsupported] [--require-application-ack] [--route-removal-mode <MODE>] [--route-readiness <PATH>] [--route-mapping <PATH>] [--route-owner-approval <PATH>] [--route-evidence-max-age <DURATION>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -1730,6 +1820,10 @@ Promote a live deployment to 100% production traffic
 | `--at <WHEN>` | start the release&#39;s rollout at this time instead of now: +2h, 09:00, &#34;2026-10-22 09:00&#34; (local) or RFC 3339 |  |
 | `--release-notify <CHANNEL,...>` | Slack or email channels told when the scheduled release starts or cannot start (with --at) |  |
 | `--if-serving <ID>` | require this deployment id or vN revision to remain at 100% traffic |  |
+| `--max-event-loss <N>` | enforce an event loss budget at immediate production cutover |  |
+| `--event-history-from <RFC3339>` | inclusive acceptance timestamp for the cutover check |  |
+| `--event-history-until <RFC3339>` | exclusive acceptance timestamp for the cutover check |  |
+| `--event-history-limit <N>` | bound the retained-event scan (default 50, maximum 100) |  |
 | `--require-bindings` | enforce a bindings check at the server&#39;s traffic write |  |
 | `--max-verification-age <DURATION>` | maximum probe age (default 10m); requires --require-bindings |  |
 | `--allow-unsupported` | waive unsupported queue/outbound probes; requires --require-bindings |  |
@@ -2483,35 +2577,40 @@ Deploy an image after CI publishes its immutable digest
 
 List registry credentials
 
-`gregale registry list --app <slug>`
+`gregale registry list [--app <slug>] [--project <slug>]`
 
 | Flag | Meaning | |
 |---|---|---|
-| `--app <slug>` | app slug | required |
+| `--app <slug>` | app slug (or --project) |  |
+| `--project <slug>` | project slug: credentials every app of the project pulls with when it holds none for the host |  |
 
 ### registry set
 
-Set a registry credential
+Set a registry credential on an app or a project
 
-`gregale registry set --app <slug> --registry <host> [--user <user>] [--password-stdin] [--docker-config <PATH>]`
+`gregale registry set [--app <slug>] [--project <slug>] --registry <host> [--user <user>] [--password-stdin] [--docker-config <PATH>]`
 
 | Flag | Meaning | |
 |---|---|---|
-| `--app <slug>` | app slug | required |
+| `--app <slug>` | app slug (or --project) |  |
+| `--project <slug>` | project slug: credentials every app of the project pulls with when it holds none for the host |  |
 | `--registry <host>` | registry host | required |
 | `--user <user>` | registry username (required unless --docker-config) |  |
 | `--password-stdin` | read the registry password/token from stdin |  |
 | `--docker-config <PATH>` | copy the credential `docker login` stored for --registry from this config.json or its directory, including credential helpers |  |
 
+A project credential serves every app of the project, including the apps its next deploy creates, for the hosts an app holds no credential of its own for.
+
 ### registry delete
 
 Remove a registry credential
 
-`gregale registry delete --app <slug> --registry <host>`
+`gregale registry delete [--app <slug>] [--project <slug>] --registry <host>`
 
 | Flag | Meaning | |
 |---|---|---|
-| `--app <slug>` | app slug | required |
+| `--app <slug>` | app slug (or --project) |  |
+| `--project <slug>` | project slug |  |
 | `--registry <host>` | registry host | required |
 
 
@@ -3560,7 +3659,7 @@ Set, list and sync an app&#39;s sealed variables
 
 Set a sealed secret
 
-`gregale env set [--wait-for-ack] [--timeout <DURATION>] [--dry-run] [--app <slug>] [--interactive] [--from-stdin] [--file <PATH>] [--env <SCOPE>] [--class <CLASS>] [--restart] [--no-guard] [--plain] [<slug>] [<KEY=VALUE>...]`
+`gregale env set [--wait-for-ack] [--timeout <DURATION>] [--dry-run] [--app <slug>] [--interactive] [--from-stdin] [--file <PATH>] [--env <SCOPE>] [--class <CLASS>] [--restart] [--no-guard] [--plain] [--rotate-every <INTERVAL>] [<slug>] [<KEY=VALUE>...]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -3576,6 +3675,7 @@ Set a sealed secret
 | `--restart` | restart the app and apply updated secrets now |  |
 | `--no-guard` | do not open a config guard for this change |  |
 | `--plain` | store KEY=VALUE as a readable, non-secret variable (shown by env list); refuses values that look like credentials |  |
+| `--rotate-every <INTERVAL>` | also set a rotation policy for each key, such as 90d |  |
 
 Examples:
 
@@ -3676,23 +3776,28 @@ gregale env rotate --undo STRIPE_SECRET_KEY --app my-api
 
 ### env audit
 
-Audit secret update age without exposing values
+Audit secret value age without exposing values
 
-`gregale env audit --older-than <DURATION> [--fail-on-stale]`
+`gregale env audit [--older-than <DURATION>] [--fail-on-stale] [--org <ORG>]`
 
 | Flag | Meaning | |
 |---|---|---|
-| `--older-than <DURATION>` | required threshold based on when Gregale last updated the value, not provider rotation time (for example 90d or 2160h) | required |
-| `--fail-on-stale` | exit non-zero when any secret exceeds the age threshold |  |
+| `--older-than <DURATION>` | report app secrets whose value has not changed within this age instead (for example 90d or 2160h) |  |
+| `--fail-on-stale` | exit non-zero when any key is overdue (or, with --older-than, older than the threshold) |  |
+| `--org <ORG>` | without --older-than: audit an organization&#39;s keys |  |
 
 Examples:
 
 ```sh
+gregale env audit
+gregale env audit --fail-on-stale --json
 gregale env audit --older-than 90d
 gregale env audit --older-than 90d --fail-on-stale --json
 ```
 
-Reports unknown timestamps too.
+Without --older-than, reports every key with a rotation policy (see `gregale secrets rotation`): app secrets, secret-group values and project environment secrets.
+
+Age is when the value last changed in Gregale, not provider rotation time; platform-managed credentials are skipped.
 
 ### env check
 
@@ -3916,6 +4021,40 @@ Use --restart to apply them now.
 
 With --plain the pairs stay readable; a value that looks like a credential stops the push.
 
+### env import
+
+Import secrets from Doppler, 1Password, AWS Secrets Manager or Vault, sealed
+
+`gregale env import [--app <slug>] [--env <SCOPE>] [--project-env <PROJECT/ENV>] [--secret-group <NAME>] [--org <ORG>] [--overwrite] [--only <KEYS>] [--prefix <PREFIX>] [--skip-invalid] [--key <NAME>] [--restart] [--dry-run] <source>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to linked context) |  |
+| `--env <SCOPE>` | env scope (defaults to linked project environment) (also --scope) |  |
+| `--project-env <PROJECT/ENV>` | import into a project environment |  |
+| `--secret-group <NAME>` | import into an existing secret group |  |
+| `--org <ORG>` | organization that owns the secret group |  |
+| `--overwrite` | replace keys that already exist (old value stays in history) |  |
+| `--only <KEYS>` | import just these comma-separated keys (after --prefix) |  |
+| `--prefix <PREFIX>` | prepend this to every imported key |  |
+| `--skip-invalid` | skip source keys that are not valid Gregale keys |  |
+| `--key <NAME>` | store a whole AWS secret string under this key |  |
+| `--restart` | restart the app, or the group&#39;s linked apps, after importing |  |
+| `--dry-run` | show what would be created, skipped or overwritten |  |
+
+Examples:
+
+```sh
+gregale env import doppler:shop/prd --app my-api --dry-run
+gregale env import op://Production/stripe --secret-group stripe-live
+gregale env import aws-sm:prod/my-api --app my-api --env production --restart
+gregale env import vault:secret/shop --project-env shop/staging
+```
+
+Runs the provider&#39;s own CLI with your login; Gregale never stores provider credentials.
+
+Existing keys are skipped unless --overwrite; --dry-run shows the plan without writing.
+
 ### env diff
 
 Render the env-diff matrix (presence / value-equality across scopes)
@@ -4059,13 +4198,14 @@ Delete a group and its values
 
 Set keys of a group
 
-`gregale secret-group set [--from-stdin] [--file <PATH>] [--restart] [--org <ORG>] <name> [KEY=VALUE...]`
+`gregale secret-group set [--from-stdin] [--file <PATH>] [--restart] [--rotate-every <INTERVAL>] [--org <ORG>] <name> [KEY=VALUE...]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--from-stdin` | read KEY=VALUE pairs from stdin |  |
 | `--file <PATH>` | read KEY=VALUE pairs from a private file |  |
 | `--restart` | restart linked apps still running an older value |  |
+| `--rotate-every <INTERVAL>` | also set a rotation policy for each key, such as 90d |  |
 | `--org <ORG>` | organization that owns the group (default: your personal account) |  |
 
 Examples:
@@ -4078,7 +4218,7 @@ printf 'STRIPE_KEY=%s\n' "$KEY" | gregale secret-group set stripe-live --from-st
 
 Replace values of existing keys
 
-`gregale secret-group rotate [--from-stdin] [--file <PATH>] [--restart] [--undo] [--org <ORG>] <name> [KEY=VALUE...]`
+`gregale secret-group rotate [--from-stdin] [--file <PATH>] [--restart] [--undo] [--rotate-every <INTERVAL>] [--org <ORG>] <name> [KEY=VALUE...]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -4086,6 +4226,7 @@ Replace values of existing keys
 | `--file <PATH>` | read KEY=VALUE pairs from a private file |  |
 | `--restart` | restart linked apps still running an older value |  |
 | `--undo` | restore each named key&#39;s previous value instead of setting a new one |  |
+| `--rotate-every <INTERVAL>` | also set a rotation policy for each key, such as 90d (not with --undo) |  |
 | `--org <ORG>` | organization that owns the group (default: your personal account) |  |
 
 Examples:
@@ -8978,7 +9119,7 @@ List, re-key or delete a function&#39;s inbound webhook endpoints
 
 update reads the provider&#39;s new signing secret from stdin or a variable, never an argument.
 
-A redeploy also applies a changed signing_secret_env value.
+A redeploy replaces an existing endpoint&#39;s signing secret with its signing_secret_env value only when GREGALE_APPLY_WEBHOOK_SECRETS=1 is set; otherwise use update.
 
 #### webhook inbound list
 
@@ -10074,7 +10215,7 @@ Add Gregale&#39;s hosted MCP server to your agents
 | `--ci` | set up an agent in GitHub Actions: key, repository secret, workflow |  |
 | `--repo <OWNER/NAME>` | GitHub repository for --ci (default: the current clone&#39;s) |  |
 | `--scopes <LIST>` | agent key scopes for --ci (default agent,deploy:write) |  |
-| `--approvals <LIST>` | kinds of action the --ci key needs approval for (default every kind; none) |  |
+| `--approvals <LIST>` | kinds of action the --ci key needs approval for (default: the account&#39;s, billing only unless changed; all; none) |  |
 
 Examples:
 
@@ -12353,6 +12494,66 @@ Save a reviewed environment policy with revision CAS
 | `--env <SCOPE>` | environment (default default) (also --scope) |  |
 | `--file <PATH>` | reviewed policy JSON | required |
 
+### mcp approval
+
+get · set
+
+#### mcp approval get
+
+Show or choose what your agents ask a person to approve
+
+`gregale mcp approval get [--set <LIST>] [--reset] [<list>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--set <LIST>` | kinds of action to approve: delete, production, credentials, billing, undo, all or none |  |
+| `--reset` | return to the platform default (billing only) |  |
+
+Examples:
+
+```sh
+gregale mcp approval get
+gregale mcp approval set delete,production,billing
+gregale mcp approval set all
+gregale mcp approval set --reset
+```
+
+By default an agent asks a person only before billing changes; everything else it does without waiting. Choose more here for every agent of the account that did not choose its own, existing ones included.
+
+Categories: delete, production, credentials, billing, undo; all or none. An undo also asks when production or delete is chosen.
+
+An organization&#39;s approval floor and an agent&#39;s monthly budget still apply whatever you choose.
+
+Changing it needs an admin credential; an agent key cannot.
+
+#### mcp approval set
+
+Show or choose what your agents ask a person to approve
+
+`gregale mcp approval set [--set <LIST>] [--reset] [<list>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--set <LIST>` | kinds of action to approve: delete, production, credentials, billing, undo, all or none |  |
+| `--reset` | return to the platform default (billing only) |  |
+
+Examples:
+
+```sh
+gregale mcp approval get
+gregale mcp approval set delete,production,billing
+gregale mcp approval set all
+gregale mcp approval set --reset
+```
+
+By default an agent asks a person only before billing changes; everything else it does without waiting. Choose more here for every agent of the account that did not choose its own, existing ones included.
+
+Categories: delete, production, credentials, billing, undo; all or none. An undo also asks when production or delete is chosen.
+
+An organization&#39;s approval floor and an agent&#39;s monthly budget still apply whatever you choose.
+
+Changing it needs an admin credential; an agent key cannot.
+
 ### mcp observer
 
 Validate observer credentials, namespace and metric readiness
@@ -12809,7 +13010,7 @@ Create an org API key; the plaintext is shown once
 | `--scopes <SCOPES>` | comma-separated scopes (default admin) |  |
 | `--role <ROLE>` | cap on the organization role the key acts with (default: follows your role) | one of `admin` · `developer` · `viewer` · `billing` |
 | `--projects <SLUG,...>` | limit an agent key to these projects (comma-separated slugs) |  |
-| `--approvals <LIST>` | kinds of action an agent key must have a person approve: delete, production, credentials, billing, all or none (default all) |  |
+| `--approvals <LIST>` | kinds of action an agent key must have a person approve: delete, production, credentials, billing, undo, all or none (default: the account&#39;s, billing only unless changed) |  |
 
 #### org key get
 
@@ -13079,7 +13280,7 @@ Mint a new API key
 | `--agent` | a key for a coding agent: adds the agent scope so risky requests ask a person and always-on cost is held to an agent budget (default scopes agent,apps:read,deploy:write) |  |
 | `--scopes <SCOPE,...>` | comma-separated API key scopes; omit for full admin access |  |
 | `--projects <SLUG,...>` | limit an agent key to these projects (comma-separated slugs) |  |
-| `--approvals <LIST>` | kinds of action an agent key must have a person approve: delete, production, credentials, billing, all or none (default all) |  |
+| `--approvals <LIST>` | kinds of action an agent key must have a person approve: delete, production, credentials, billing, undo, all or none (default: the account&#39;s, billing only unless changed) |  |
 
 Examples:
 

@@ -58,8 +58,8 @@ func NormalizeIssueCompoundAlertRules(in []IssueCompoundAlertRule) ([]IssueCompo
 	}
 	frequency := make([]IssueFrequencyAlertRule, 0, len(in))
 	for _, r := range in {
-		if r.MinimumCustomers < 1 || r.MinimumCustomers > IssueCompoundAlertMaxCustomers {
-			return nil, fmt.Errorf("minimum_customers must be between 1 and %d", IssueCompoundAlertMaxCustomers)
+		if r.MinimumCustomers < 0 || r.MinimumCustomers > IssueCompoundAlertMaxCustomers {
+			return nil, fmt.Errorf("minimum_customers must be between 0 and %d", IssueCompoundAlertMaxCustomers)
 		}
 		frequency = append(frequency, IssueFrequencyAlertRule{Key: r.Key, Enabled: r.Enabled, Environment: r.Environment, MinimumEvents: r.MinimumEvents, WindowSeconds: r.WindowSeconds, CooldownSeconds: r.CooldownSeconds})
 	}

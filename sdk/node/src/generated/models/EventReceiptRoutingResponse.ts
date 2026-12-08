@@ -21,6 +21,10 @@ export type EventReceiptRoutingResponse = {
    */
   filter_reason?: 'schema_version_mismatch';
   /**
+   * Reason the receipt was filtered, such as a schema mismatch, a content mismatch, or an unavailable subscription.
+   */
+  filter_reason_code?: string;
+  /**
    * Retry stop reason in the event receipt routing response: why automatic routing retries stopped; failure_code retains the underlying cause.
    */
   retry_stop_reason?: 'non_retryable' | 'max_attempts' | 'max_duration' | 'delivery_expired';

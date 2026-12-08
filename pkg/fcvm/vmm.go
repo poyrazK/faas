@@ -35,6 +35,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/resumetimingproto"
 	"github.com/onebox-faas/faas/pkg/runtimeadmission"
 	"github.com/onebox-faas/faas/pkg/runtimepolicyproto"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/startupprobe"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/storage"
@@ -93,6 +94,9 @@ type JailerVMM struct {
 	// freePageReporting attaches a free-page-reporting balloon to every cold
 	// boot (ADR-907).
 	freePageReporting bool
+	// sandboxBalloonSqueeze boots sandbox session balloons with statistics
+	// so an idle freeze can squeeze them (ADR-20261205174347 §5).
+	sandboxBalloonSqueeze bool
 	// cpuTemplate is the Firecracker CPU template every boot uses
 	// (ADR-20261024225612). Empty boots with the host's CPUID.
 	cpuTemplate string
@@ -190,7 +194,7 @@ type JailerVMM struct {
 	// bind VMADDR_CID_HOST, so daemon-wide AF_VSOCK listeners are not a valid
 	// transport on the supported nested-virtualization topology.
 	guestVsockStreamHandlers map[uint32]GuestVsockStreamHandler
-	guestVsockLeaseHandlers  map[uint32]func(Lease, net.Conn) (string, error)
+	guestVsockLeaseHandlers  map[uint32]guestVsockLeaseReceiver
 	functionPauseBarrier     func(string) error
 	guestVsockObserver       GuestVsockTransportObserver
 	// characterizationReceipts coordinate the receiver started during boot
@@ -1493,6 +1497,7 @@ func (v *JailerVMM) boot(ctx context.Context, l Lease, cfg VMConfig, skipReady b
 	_ = v.registerLeaseRing(ctx, l)
 
 	cfg = v.withBalloon(cfg)
+	cfg = v.withSandboxBalloonStats(l, cfg)
 	cfg = v.withCPUTemplate(cfg)
 	cfg = v.withPmemBase(l, cfg)
 	cfg = v.withRestoreReseedMode(l, cfg)
@@ -2711,6 +2716,16 @@ const (
 // from the bounded transport set consumed by vmmd metrics.
 type GuestVsockStreamHandler func(instance string, conn net.Conn) (failureKind string, err error)
 
+type guestVsockLeaseReceiver struct {
+	handle      func(Lease, net.Conn) (string, error)
+	workerSlots chan struct{}
+}
+
+type guestVsockStreamReceiver struct {
+	handle      GuestVsockStreamHandler
+	workerSlots chan struct{}
+}
+
 // GuestVsockTransportObserver receives capability and I/O state changes. An
 // empty failureKind and nil err means the receiver is available. vmmd uses the
 // closed failure kinds to update readiness and bounded Prometheus labels.
@@ -2738,7 +2753,7 @@ func (v *JailerVMM) RegisterGuestVsockStreamHandler(port uint32, handler GuestVs
 	if v.guestVsockStreamHandlers == nil {
 		v.guestVsockStreamHandlers = make(map[uint32]GuestVsockStreamHandler)
 	}
-	if _, exists := v.guestVsockStreamHandlers[port]; exists || v.guestVsockLeaseHandlers[port] != nil {
+	if _, exists := v.guestVsockStreamHandlers[port]; exists || v.guestVsockLeaseHandlers[port].handle != nil {
 		v.mu.Unlock()
 		return fmt.Errorf("guest vsock handler already registered on port %d", port)
 	}
@@ -2753,20 +2768,25 @@ func (v *JailerVMM) RegisterGuestVsockStreamHandler(port uint32, handler GuestVs
 
 // Lease-scoped receivers capture the boot/restore process generation before
 // accepting traffic. A delayed connection cannot bind to a later VM with the
-// same allocator slot and instance ID.
-func (v *JailerVMM) registerGuestVsockLeaseHandler(port uint32, handler func(Lease, net.Conn) (string, error)) error {
-	if v == nil || port == 0 || handler == nil {
+// same allocator slot and instance ID. A positive workerLimit bounds the port
+// across all VM listeners in addition to the per-listener limit.
+func (v *JailerVMM) registerGuestVsockLeaseHandler(port uint32, workerLimit int, handler func(Lease, net.Conn) (string, error)) error {
+	if v == nil || port == 0 || workerLimit < 0 || handler == nil {
 		return errors.New("invalid lease-scoped guest receiver")
 	}
 	v.mu.Lock()
-	if v.guestVsockStreamHandlers[port] != nil || v.guestVsockLeaseHandlers[port] != nil {
+	if v.guestVsockStreamHandlers[port] != nil || v.guestVsockLeaseHandlers[port].handle != nil {
 		v.mu.Unlock()
 		return errors.New("guest receiver port already registered")
 	}
 	if v.guestVsockLeaseHandlers == nil {
-		v.guestVsockLeaseHandlers = make(map[uint32]func(Lease, net.Conn) (string, error))
+		v.guestVsockLeaseHandlers = make(map[uint32]guestVsockLeaseReceiver)
 	}
-	v.guestVsockLeaseHandlers[port] = handler
+	receiver := guestVsockLeaseReceiver{handle: handler}
+	if workerLimit > 0 {
+		receiver.workerSlots = make(chan struct{}, workerLimit)
+	}
+	v.guestVsockLeaseHandlers[port] = receiver
 	observer := v.guestVsockObserver
 	v.mu.Unlock()
 	if observer != nil {
@@ -2825,15 +2845,21 @@ func (v *JailerVMM) prepareRegisteredGuestVsockListeners(l Lease, origins ...Gue
 		}
 	}
 	v.mu.Lock()
-	handlers := make(map[uint32]GuestVsockStreamHandler, len(v.guestVsockStreamHandlers))
+	receivers := make(map[uint32]guestVsockStreamReceiver, len(v.guestVsockStreamHandlers)+len(v.guestVsockLeaseHandlers))
 	for port, handler := range v.guestVsockStreamHandlers {
-		handlers[port] = handler
+		receivers[port] = guestVsockStreamReceiver{handle: handler}
 	}
-	for port, handler := range v.guestVsockLeaseHandlers {
-		handlers[port] = func(_ string, conn net.Conn) (string, error) { return handler(l, conn) }
+	for port, receiver := range v.guestVsockLeaseHandlers {
+		if port == sandboxproto.CLIHostPort && l.sandboxCLI == nil {
+			continue
+		}
+		receivers[port] = guestVsockStreamReceiver{
+			handle:      func(_ string, conn net.Conn) (string, error) { return receiver.handle(l, conn) },
+			workerSlots: receiver.workerSlots,
+		}
 	}
 	v.mu.Unlock()
-	for port, handler := range handlers {
+	for port, receiver := range receivers {
 		if err := v.prepareGuestVsockListener(l, port); err != nil {
 			v.notifyGuestVsockTransport(port, "prepare", err)
 			return fmt.Errorf("prepare guest vsock receiver port %d: %w", port, err)
@@ -2846,17 +2872,17 @@ func (v *JailerVMM) prepareRegisteredGuestVsockListeners(l Lease, origins ...Gue
 		}
 		v.notifyGuestVsockTransport(port, "", nil)
 		if len(origins) > 0 {
-			origin, original := origins[0], handler
-			handler = func(instance string, conn net.Conn) (string, error) {
+			origin, original := origins[0], receiver.handle
+			receiver.handle = func(instance string, conn net.Conn) (string, error) {
 				return original(instance, &guestVsockOriginConn{Conn: conn, origin: origin})
 			}
 		}
-		go v.serveGuestVsockStreams(l.Instance, port, ln, handler)
+		go v.serveGuestVsockStreams(l.Instance, port, ln, receiver)
 	}
 	return nil
 }
 
-func (v *JailerVMM) serveGuestVsockStreams(instance string, port uint32, ln *net.UnixListener, handler GuestVsockStreamHandler) {
+func (v *JailerVMM) serveGuestVsockStreams(instance string, port uint32, ln *net.UnixListener, receiver guestVsockStreamReceiver) {
 	const maxConcurrentStreams = 64
 	sem := make(chan struct{}, maxConcurrentStreams)
 	for {
@@ -2869,22 +2895,35 @@ func (v *JailerVMM) serveGuestVsockStreams(instance string, port uint32, ln *net
 		}
 		select {
 		case sem <- struct{}{}:
-			go func() {
-				defer func() {
-					_ = conn.Close()
-					<-sem
-				}()
-				failureKind, handleErr := handler(instance, conn)
-				if handleErr != nil {
-					v.notifyGuestVsockTransport(port, failureKind, handleErr)
-					return
-				}
-				v.notifyGuestVsockTransport(port, "", nil)
-			}()
 		default:
 			_ = conn.Close()
 			v.notifyGuestVsockTransport(port, "overload", fmt.Errorf("more than %d concurrent streams", maxConcurrentStreams))
+			continue
 		}
+		if receiver.workerSlots != nil {
+			select {
+			case receiver.workerSlots <- struct{}{}:
+			default:
+				_ = conn.Close()
+				<-sem
+				v.notifyGuestVsockTransport(port, "overload", fmt.Errorf("worker has %d concurrent streams on this port", cap(receiver.workerSlots)))
+				continue
+			}
+		}
+		go func() {
+			defer func() {
+				_ = conn.Close()
+				if receiver.workerSlots != nil {
+					<-receiver.workerSlots
+				}
+				<-sem
+			}()
+			failureKind, handleErr := receiver.handle(instance, conn)
+			if handleErr == nil {
+				failureKind = ""
+			}
+			v.notifyGuestVsockTransport(port, failureKind, handleErr)
+		}()
 	}
 }
 

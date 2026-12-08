@@ -1263,6 +1263,10 @@ message InstanceTelemetry {
   // vmmd's InstanceStats.open_conns_unavailable: conntrack could not be read,
   // so open_conns is not a real zero.
   bool open_conns_unavailable = 28;
+  // vmmd's InstanceStats.charge_bytes: the VM's guest memory (anon + shmem +
+  // zswap pool), without the host page cache resident_bytes counts
+  // (ADR-20261205174347 §4). Absent on older nodes. Additive.
+  google.protobuf.Int64Value charge_bytes = 29;
 }
 
 // ReportCapacityAck is the typed "I consumed all your messages"
@@ -1423,6 +1427,18 @@ message SandboxLocale {
   int32 accuracy_m = 6;
 }
 
+// SandboxDevice is the device a browser session's pages render as
+// (ADR-20261205144118 §3): has_viewport false and an empty user_agent are
+// unset.
+message SandboxDevice {
+  bool has_viewport = 1;
+  int32 width = 2;
+  int32 height = 3;
+  double scale = 4;
+  bool mobile = 5;
+  string user_agent = 6;
+}
+
 // SandboxRunStart is the session's machine, already checked against the
 // account's plan.
 message SandboxRunStart {
@@ -1505,6 +1521,14 @@ message SandboxRunStart {
   bytes egress_proxy_sealed = 31;
   // ADR-20261204171327 §3: the browser's locale, timezone and location.
   SandboxLocale locale = 32;
+  // ADR-20261205144118 §3: the browser's viewport and user agent.
+  SandboxDevice device = 33;
+  // ADR-20261206083500 §3: the browser keeps bodies in its network
+  // capture.
+  bool browser_capture_bodies = 34;
+  // ADR-20261206152828 §2: how the browser answers its pages' JavaScript
+  // dialogs: accept, dismiss or leave; empty is auto.
+  string browser_dialogs = 35;
 }
 
 // SandboxRunTask is a sandbox task, as vmmd's RunSandboxTask.
@@ -1561,6 +1585,44 @@ message SandboxRunAction {
   // text. vmmd validates them.
   string mcp_tool = 19;
   string mcp_arguments = 20;
+  // capture is a capture read's fields (ADR-20261206083500 §4).
+  SandboxRunCaptureRead capture = 21;
+  // dialog answers the tab's open JavaScript dialog, or the first one the
+  // action opens (ADR-20261206152828 §3).
+  SandboxRunDialogAnswer dialog = 22;
+  // storage_state is a storage_state_import's or storage_state_export's
+  // workspace file (ADR-20261206194509 §2).
+  SandboxRunStorageState storage_state = 23;
+}
+
+// SandboxRunStorageState is a storage state action's workspace file and, for
+// an import, whether to delete it once read (ADR-20261206194509 §2). vmmd
+// validates it with api.ValidateSandboxBrowserStorageState.
+message SandboxRunStorageState {
+  string path = 1;
+  bool remove = 2;
+}
+
+// SandboxRunDialogAnswer is an action's answer to a JavaScript dialog
+// (ADR-20261206152828 §3): OK (accept) or Cancel, and a prompt's text with
+// OK. vmmd validates it with api.ValidateSandboxBrowserDialogAnswer.
+message SandboxRunDialogAnswer {
+  bool accept = 1;
+  string text = 2;
+}
+
+// SandboxRunCaptureRead is a capture read's fields (ADR-20261206083500 §4): network's
+// limit, after, url_contains and errors_only; console's limit, after and
+// level; network_body's entry; har's path. vmmd validates them with
+// api.ValidateSandboxBrowserCapture.
+message SandboxRunCaptureRead {
+  int32 limit = 1;
+  int64 after = 2;
+  string url_contains = 3;
+  bool errors_only = 4;
+  string level = 5;
+  int64 entry = 6;
+  string path = 7;
 }
 
 // SandboxRunDesktopAction is a desktop action's fields, as vmmd's
@@ -1585,7 +1647,9 @@ message SandboxRunDesktopAction {
   repeated string app_args = 11;
   // target is open's file path or URL.
   string target = 12;
-  // settle_ms is the wait after the command before the screenshot.
+  // settle_ms bounds the wait after the command before the screenshot; the
+  // guest ends it early once the screen is quiet (ADR-20261124075005
+  // amendment 14).
   int32 settle_ms = 13;
   // ADR-20261124075005 amendment 9: ref is an element of the last tree and
   // element_action what an element action does to it (set_text's text is

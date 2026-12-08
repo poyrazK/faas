@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -141,6 +142,56 @@ func TestShopify(t *testing.T) {
 			got, err := inboundverify.Verify(inboundverify.ProviderShopify, c.headers, body, []string{secret}, time.Now(), tolerance)
 			checkResult(t, got, err, c.want, c.wantErr)
 		})
+	}
+}
+
+func TestDeliveryHeaders(t *testing.T) {
+	shopify := header(
+		"X-Shopify-Shop-Domain", " gregale-test.myshopify.com ", "X-Shopify-Topic", "orders/create",
+		"X-Shopify-API-Version", "2026-10", "X-Shopify-Event-Id", "98880550-7158-44d4-b7cd-2c97c8a091b5",
+		"X-Shopify-Triggered-At", "2026-12-05T19:28:27.000000000Z",
+		"X-Shopify-Webhook-Id", "b54557e4-bdd9-4b37-8a5f-bf7d70bcd043", "X-Shopify-Hmac-Sha256", "c2lnbmF0dXJl",
+	)
+	cases := []struct {
+		name     string
+		provider string
+		headers  http.Header
+		want     map[string]string
+	}{
+		{name: "shopify passes the store and delivery metadata, never the signature", provider: inboundverify.ProviderShopify, headers: shopify,
+			want: map[string]string{
+				"x-gregale-webhook-shopify-shop-domain":  "gregale-test.myshopify.com",
+				"x-gregale-webhook-shopify-topic":        "orders/create",
+				"x-gregale-webhook-shopify-api-version":  "2026-10",
+				"x-gregale-webhook-shopify-event-id":     "98880550-7158-44d4-b7cd-2c97c8a091b5",
+				"x-gregale-webhook-shopify-triggered-at": "2026-12-05T19:28:27.000000000Z",
+			}},
+		{name: "a missing header is left out", provider: inboundverify.ProviderShopify,
+			headers: header("X-Shopify-Shop-Domain", "one.myshopify.com"),
+			want:    map[string]string{"x-gregale-webhook-shopify-shop-domain": "one.myshopify.com"}},
+		{name: "an oversized or non-printable value is left out", provider: inboundverify.ProviderShopify,
+			headers: http.Header{"X-Shopify-Shop-Domain": {strings.Repeat("a", 256)}, "X-Shopify-Topic": {"orders/\x00create"}, "X-Shopify-Api-Version": {"2026-10"}},
+			want:    map[string]string{"x-gregale-webhook-shopify-api-version": "2026-10"}},
+		{name: "other providers pass none", provider: inboundverify.ProviderGitHub, headers: shopify, want: map[string]string{}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := inboundverify.DeliveryHeaders(c.provider, c.headers)
+			if len(got) != len(c.want) {
+				t.Fatalf("DeliveryHeaders = %#v, want %#v", got, c.want)
+			}
+			for name, value := range c.want {
+				if got[name] != value {
+					t.Fatalf("DeliveryHeaders[%s] = %q, want %q (all: %#v)", name, got[name], value, got)
+				}
+				if !inboundverify.IsProviderDeliveryHeader(name) {
+					t.Fatalf("IsProviderDeliveryHeader(%s) = false", name)
+				}
+			}
+		})
+	}
+	if inboundverify.IsProviderDeliveryHeader("x-gregale-webhook-event-id") || inboundverify.IsProviderDeliveryHeader("x-shopify-shop-domain") {
+		t.Fatal("IsProviderDeliveryHeader accepted a header DeliveryHeaders never sets")
 	}
 }
 

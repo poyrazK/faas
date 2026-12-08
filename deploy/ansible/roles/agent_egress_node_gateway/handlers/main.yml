@@ -1,0 +1,58 @@
+---
+- name: reload systemd for the agent node gateway
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+# Restarting the namespace unit restarts the firewall, tunnel and proxy
+# (PartOf=), and the host's wg-agent re-handshakes on its keepalive.
+- name: restart the agent node gateway namespace
+  ansible.builtin.systemd:
+    name: faas-agentgw-netns.service
+    state: restarted
+    daemon_reload: true
+
+- name: restart the agent node gateway firewall
+  ansible.builtin.systemd:
+    name: faas-agentgw-firewall.service
+    state: restarted
+    daemon_reload: true
+
+- name: restart the agent node gateway tunnel
+  ansible.builtin.systemd:
+    name: faas-agentgw-wg.service
+    state: restarted
+    daemon_reload: true
+
+- name: restart the node agentproxyd journal
+  ansible.builtin.systemd:
+    name: systemd-journald@agentproxyd.service
+    state: restarted
+  failed_when: false
+
+- name: restart the node agentproxyd
+  ansible.builtin.systemd:
+    name: faas-agentproxyd.service
+    state: restarted
+    daemon_reload: true
+  when: faas_agentproxyd_binary is defined and faas_agentproxyd_binary.stat.exists
+
+# A changed metrics relay (ADR-20261117185346 N6): stop the running proxy
+# instance, so the next scrape starts it from the new unit, and restart the
+# socket. Handlers run in the order defined here, so the stop comes first.
+- name: stop the old node agentproxyd metrics relay instance
+  ansible.builtin.systemd:
+    name: faas-agentgw-metrics.service
+    state: stopped
+    daemon_reload: true
+
+- name: restart the node agentproxyd metrics relay socket
+  ansible.builtin.systemd:
+    name: faas-agentgw-metrics.socket
+    state: restarted
+    daemon_reload: true
+
+- name: reload the node agentproxyd blocklist
+  ansible.builtin.systemd:
+    name: faas-agentproxyd.service
+    state: reloaded
+  when: faas_agentproxyd_binary is defined and faas_agentproxyd_binary.stat.exists

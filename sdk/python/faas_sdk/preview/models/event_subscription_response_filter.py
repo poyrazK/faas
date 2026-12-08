@@ -11,7 +11,7 @@ T = TypeVar("T", bound="EventSubscriptionResponseFilter")
 
 @_attrs_define
 class EventSubscriptionResponseFilter:
-    """Normalized JSON filter evaluated by the event matcher."""
+    """Normalized JSON predicate stored for this subscription."""
 
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

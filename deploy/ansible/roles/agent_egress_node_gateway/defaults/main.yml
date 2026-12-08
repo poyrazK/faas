@@ -1,0 +1,41 @@
+---
+# ADR-20261117185346 amendment 2026-12-06: the agent egress gateway on a
+# compute host itself, in a network namespace. The manifest generator sets
+# faas_agent_egress_node_gateway and the link addresses on the host named by
+# egress.agent_gateway.node; everywhere else this role removes any earlier
+# node gateway.
+faas_agent_egress_node_gateway: false
+faas_agent_egress_node_netns: faas-agentgw
+# The WireGuard underlay: the host's wg-agent client dials the namespace's
+# end. The uplink: the namespace's default route, masqueraded by the host to
+# the node's address (vmmd's host policy keeps that rule).
+faas_agent_egress_node_underlay_iface: agwul-h
+faas_agent_egress_node_underlay_peer_iface: agwul-g
+faas_agent_egress_node_uplink_iface: agwup-h
+faas_agent_egress_node_uplink_peer_iface: agwup-g
+faas_agent_egress_node_underlay_host: ''
+faas_agent_egress_node_underlay_gateway: ''
+faas_agent_egress_node_uplink_host: ''
+faas_agent_egress_node_uplink_gateway: ''
+# The gateway's WireGuard interface inside the namespace, and its tunnel
+# address with the tunnel's prefix.
+faas_agent_egress_node_gateway_iface: agw0
+faas_agent_egress_node_gateway_tunnel_address: ''
+faas_agent_egress_listen_port: 51821
+faas_agent_egress_mtu: 1420
+faas_agent_egress_node_prefix: 22
+
+# agentproxyd inside the namespace (ADR-20261117185346 §4, §5); the same
+# ports, log bounds and blocklist as on a gateway host.
+faas_agentproxyd_enabled: false
+faas_agentproxyd_registration_port: 15081
+faas_agentproxyd_http_port: 15080
+faas_agentproxyd_tls_port: 15443
+# ADR-20261117185346 N6: the host port the control plane scrapes the
+# namespace's agentproxyd on (daemonunitspec.AgentProxydNodeMetricsPort), and
+# the relay systemd ships.
+faas_agentproxyd_node_metrics_port: 9473
+faas_agentproxyd_node_socket_proxyd: /usr/lib/systemd/systemd-socket-proxyd
+faas_agentproxyd_log_retention: 30day
+faas_agentproxyd_log_max_use: 4G
+faas_agentproxyd_log_keep_free: 2G

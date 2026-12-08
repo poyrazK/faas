@@ -87,6 +87,11 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		func() *api.Problem {
 			return validLocale(&a, sessionLocaleInput{Locale: in.Locale, Timezone: in.Timezone, Geolocation: in.Geolocation}, proxyCountry)
 		},
+		func() *api.Problem {
+			return validDevice(&a, sessionDeviceInput{Device: in.Device, Viewport: in.Viewport, UserAgent: in.UserAgent})
+		},
+		func() *api.Problem { return validCaptureBodies(acct.Plan, &a, in.CaptureBodies) },
+		func() *api.Problem { return validDialogs(&a, in.Dialogs) },
 		func() *api.Problem { return resourcelabels.Problem(labels.Change{Set: in.Labels}.Validate()) },
 	}
 	for _, check := range checks {
@@ -187,9 +192,12 @@ func (h *Handler) validBrowser(acct state.Account, a *agentstore.SandboxAdmissio
 		return nil
 	}
 	for _, p := range a.Ports {
-		if p.Port == api.SandboxBrowserCDPPort {
-			return nil
+		if api.IsSandboxBrowserControlPort(p.Port) && p.Visibility == api.SandboxPortPublic {
+			return privateControlPortProblem()
 		}
+	}
+	if hasPort(a.Ports, api.SandboxBrowserCDPPort) {
+		return nil
 	}
 	if max := api.SandboxExposedPortsMax[acct.Plan.PlanIndex()]; len(a.Ports) >= max {
 		return api.ErrAgentLimit(acct.Plan, "SandboxExposedPortsMax", max, len(a.Ports)+1)

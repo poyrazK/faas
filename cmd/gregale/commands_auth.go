@@ -280,6 +280,17 @@ func configureAuth(ctx context.Context, client *api.Client, app api.AppResponse,
 		if !ok {
 			continue
 		}
+		// The API refuses an empty secret value, and the template reads a
+		// missing setting as empty (no --redirect-urls). A repeated create
+		// that drops the setting removes the old value instead.
+		if value == "" {
+			if present[key] {
+				if err = client.UnsetSecretWithScope(ctx, app.Slug, key, opts.scope); err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		if err = client.SetSecretWithScope(ctx, app.Slug, key, value, opts.scope); err != nil {
 			return err
 		}

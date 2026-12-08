@@ -54,7 +54,9 @@ class IssueEvent:
     fingerprint_override: str | Unset = UNSET
     grouping_strategy: IssueEventGroupingStrategy | Unset = UNSET
     """Defaults to unchanged version 1. failure-site-v1 selects version 2 and creates separate groups without
-    migrating existing history. cause-chain-v1 selects version 3 using the deepest complete reported cause."""
+    migrating existing history. cause-chain-v1 selects version 3 using the deepest complete reported cause. http-
+    status-v1 selects version 4 for HTTP 5xx occurrences only: one group per status and error class across routes
+    and methods."""
     frame_order: IssueEventFrameOrder | Unset = UNSET
     """For failure-site-v1, structured frames default to newest-first. Parsed Node/Python stacks infer order when
     omitted."""

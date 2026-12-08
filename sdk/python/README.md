@@ -1099,7 +1099,7 @@ app = GregaleReleaseMiddleware(app)
 
 async def call_billing():
     async with httpx.AsyncClient(transport=AsyncGregaleReleaseTransport()) as client:
-        return await client.get("http://billing.svc.gregale:10080/health")
+        return await client.get("http://billing.svc.gregale:10081/health")
 ```
 
 The middleware scopes context to each HTTP or WebSocket request. The proxy
@@ -3320,7 +3320,7 @@ Current `sla` data includes optional `warning_percent` and, when retained entry 
 
 Issue actions support `merge` with `target_issue_id` and `split` with
 `member_issue_id`. Canonical details expose `group_members`; occurrences and
-activity retain `original_issue_id`. See [manual grouping and retained history](../../docs/issues.md#reversible-manual-grouping).
+activity retain `original_issue_id`. See [manual grouping and retained history](../../docs/issues-reference.md#reversible-manual-grouping).
 
 Managed compute storage client loading and rotation are described in the
 [object storage compute guide](../../docs/object-storage-compute.md).

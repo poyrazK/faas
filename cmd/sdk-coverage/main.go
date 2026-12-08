@@ -609,7 +609,8 @@ var routeExclude = map[string]bool{
 	// reads locally (cmd/gregale/templates.Names) so SDK consumers
 	// don't need a typed wrapper. Mirrors the dashboard-auth
 	// exclusion above.
-	"GET /v1/templates": true, // dashboard wizard hydrates from this; session-cookie-only
+	"GET /v1/templates":                true, // dashboard wizard hydrates from this; session-cookie-only
+	"GET /v1/templates/{name}/archive": true, // ADR-20261206162856: one-click starter archive; session-cookie-only
 
 	// ADR-123 — alert-preset catalog dashboard form post. The
 	// dashboard's preset-enable card on app_detail.html renders
@@ -728,6 +729,17 @@ var methodRouteMap = map[string]string{
 	"POST /v1/orgs/{organization}/secret-groups/{name}/links":                "LinkSecretGroup",
 	"DELETE /v1/orgs/{organization}/secret-groups/{name}/links/{link}":       "UnlinkSecretGroup",
 	"GET /v1/orgs/{organization}/secret-groups/{name}/reach":                 "SecretGroupReach",
+	"GET /v1/secret-rotation-policies":                                       "ListSecretRotationPolicies",
+	"PUT /v1/secret-rotation-policies":                                       "SetSecretRotationPolicy",
+	"DELETE /v1/secret-rotation-policies":                                    "DeleteSecretRotationPolicy",
+	"GET /v1/orgs/{organization}/secret-rotation-policies":                   "ListSecretRotationPolicies",
+	"PUT /v1/orgs/{organization}/secret-rotation-policies":                   "SetSecretRotationPolicy",
+	"DELETE /v1/orgs/{organization}/secret-rotation-policies":                "DeleteSecretRotationPolicy",
+	"GET /v1/secrets/rotation":                                               "SecretRotationReport",
+	"GET /v1/orgs/{organization}/secrets/rotation":                           "SecretRotationReport",
+	"GET /v1/apps/{slug}/secrets/rotation":                                   "AppSecretRotationReport",
+	"PUT /v1/apps/{slug}/secrets/{key}/rotation":                             "SetSecretRotationPolicy",
+	"DELETE /v1/apps/{slug}/secrets/{key}/rotation":                          "DeleteSecretRotationPolicy",
 	// API sandbox management and scoped partner workflows.
 	"DELETE /v1/apps/{slug}/api-sandbox-scenarios/{scenario}":                              "DeleteAPISandboxLibraryScenario",
 	"DELETE /v1/apps/{slug}/deployments/{deployment}/api-sandboxes/{sandbox}":              "EndReleaseAPISandbox",
@@ -881,6 +893,14 @@ var methodRouteMap = map[string]string{
 	"GET /v1/orgs/{organization}/projects/{slug}/environments":                                                     "ListOrgProjectEnvironments",
 	"POST /v1/orgs/{organization}/projects/{slug}/environments":                                                    "CreateOrgProjectEnvironment",
 	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}":                                       "GetOrgProjectEnvironment",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes":                               "ListOrgEnvironmentChanges",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes/{id}":                          "GetOrgEnvironmentChange",
+	"POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes/{id}/approve":                 "ApproveOrgEnvironmentChange",
+	"POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes/{id}/reject":                  "RejectOrgEnvironmentChange",
+	"GET /v1/projects/{slug}/environments/{environment}/changes":                                                   "ListEnvironmentChanges",
+	"GET /v1/projects/{slug}/environments/{environment}/changes/{id}":                                              "GetEnvironmentChange",
+	"POST /v1/projects/{slug}/environments/{environment}/changes/{id}/approve":                                     "ApproveEnvironmentChange",
+	"POST /v1/projects/{slug}/environments/{environment}/changes/{id}/reject":                                      "RejectEnvironmentChange",
 	"PATCH /v1/orgs/{organization}/projects/{slug}/environments/{environment}":                                     "UpdateOrgProjectEnvironment",
 	"DELETE /v1/orgs/{organization}/projects/{slug}/environments/{environment}":                                    "DeleteOrgProjectEnvironment",
 	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/releases":                              "GetOrgProjectEnvironmentReleases",
@@ -1672,6 +1692,12 @@ var methodRouteMap = map[string]string{
 	"GET /v1/agent-connections/self/budget":                              "AgentConnectionSelfBudget",
 	"GET /v1/agent-connections/{id}/budget":                              "AgentConnectionBudget",
 	"PUT /v1/agent-connections/{id}/budget":                              "SetAgentConnectionBudget",
+	"GET /v1/agent-connections/{id}/approvals":                           "AgentConnectionApprovals",
+	"PUT /v1/agent-connections/{id}/approvals":                           "SetAgentConnectionApprovals",
+	"DELETE /v1/agent-connections/{id}/approvals":                        "ResetAgentConnectionApprovals",
+	"GET /v1/account/agent-approvals":                                    "AccountAgentApprovals",
+	"PUT /v1/account/agent-approvals":                                    "SetAccountAgentApprovals",
+	"DELETE /v1/account/agent-approvals":                                 "ResetAccountAgentApprovals",
 	"POST /v1/agent-connections/self/undo/plan":                          "PlanSelfAgentUndo",
 	"POST /v1/agent-connections/self/undo":                               "ApplySelfAgentUndo",
 	"POST /v1/agent-connections/{id}/undo/plan":                          "PlanAgentUndo",
@@ -2476,6 +2502,10 @@ var methodRouteMap = map[string]string{
 	"POST /v1/apps/{slug}/data-api/mcp/read":                                              "DataAPIMCP", // route picks read/write/delete
 	"POST /v1/apps/{slug}/data-api/mcp/write":                                             "DataAPIMCP",
 	"POST /v1/apps/{slug}/data-api/mcp/delete":                                            "DataAPIMCP",
+	"GET /v1/apps/{slug}/data-api/mcp/agents":                                             "DataAPIMCPAgents", // ADR-20261205134954 agent scopes
+	"PUT /v1/apps/{slug}/data-api/mcp/agents/{name}":                                      "PutDataAPIMCPAgent",
+	"DELETE /v1/apps/{slug}/data-api/mcp/agents/{name}":                                   "DeleteDataAPIMCPAgent",
+	"PUT /v1/apps/{slug}/data-api/mcp/agents-mode":                                        "SetDataAPIMCPAgentsMode",
 	"POST /v1/apps/{slug}/webhooks/{id}/rotate-secret":                                    "RotateAppWebhookSecret",
 	"GET /v1/apps/{slug}/webhooks/{id}/deliveries":                                        "ListAppWebhookDeliveries",
 	"POST /v1/apps/{slug}/webhooks/{id}/deliveries/{did}/retry":                           "RetryAppWebhookDelivery",
@@ -2873,6 +2903,37 @@ var methodRouteMap = map[string]string{
 
 	// ADR-645: historical subscription replay is a metadata-only preview.
 	"GET /v1/apps/{slug}/event-subscriptions/{subscriptionID}/replay-preview": "PreviewEventReplay",
+	"POST /v1/apps/{slug}/event-subscriptions/impact-preview":                 "PreviewEventRoutingImpact",
+	"GET /v1/deployments/{id}/event-recovery":                                 "PreviewReleaseEventRecovery",
+	"GET /v1/deployments/{id}/event-handler-check":                            "GetReleaseEventHandlerCheck",
+	"POST /v1/deployments/{id}/event-handler-check":                           "StartReleaseEventHandlerCheck",
+	"POST /v1/deployments/{id}/event-recovery":                                "ApplyReleaseEventRecovery",
+	"GET /v1/deployments/{id}/event-recovery/executions":                      "PreviewReleaseEventExecutionRecovery",
+	"POST /v1/deployments/{id}/event-recovery/executions":                     "ApplyReleaseEventExecutionRecovery",
+	"GET /v1/deployments/{id}/event-recovery/executions/{jobID}/items":        "ListReleaseEventExecutionRecoveryItems",
+
+	// Release event-routing incidents use the explicit operation names in the Go SDK.
+	"GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/impact":                                                                     "GetReleaseEventRoutingImpact",
+	"GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery":                                                                   "PreviewReleaseEventRoutingRecovery",
+	"GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/receipt":                                                           "RecheckReleaseEventRoutingReceipt",
+	"GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/receipt-watches/{watch_id}/review":                                 "ReviewReleaseEventRoutingReceiptWatch",
+	"GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches":                                                     "ListReleaseEventRoutingRetryBatches",
+	"GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}":                                          "GetReleaseEventRoutingRetryBatch",
+	"GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers":                           "ListReleaseEventRoutingHandlerRetrySelections",
+	"GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers/{selection_id}":            "GetReleaseEventRoutingHandlerRetrySelection",
+	"GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers/{selection_id}/follow-up":  "PreviewReleaseEventRoutingHandlerFollowup",
+	"GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-handlers":                                                    "ListReleaseEventRoutingIncidentHandlerRetrySelections",
+	"GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/status":                                                            "GetReleaseEventRoutingRecoveryStatus",
+	"POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery":                                                                  "ApplyReleaseEventRoutingRecovery",
+	"POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/receipt-watches":                                                  "StartReleaseEventRoutingReceiptWatch",
+	"POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry":                                                            "RetryReleaseEventRoutingRecoveryItem",
+	"POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches":                                                    "CreateReleaseEventRoutingRetryBatch",
+	"POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/cancel":                                  "CancelReleaseEventRoutingRetryBatch",
+	"POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handler":                           "RetryReleaseEventRoutingBatchHandler",
+	"POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers":                          "CreateReleaseEventRoutingHandlerRetrySelection",
+	"POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers/{selection_id}/cancel":    "CancelReleaseEventRoutingHandlerRetrySelection",
+	"POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers/{selection_id}/follow-up": "CreateReleaseEventRoutingHandlerFollowup",
+
 	// ADR-639: historical subscription replay is a bounded durable backfill.
 	"POST /v1/apps/{slug}/event-subscriptions/{subscriptionID}/replays": "CreateEventReplayBackfill",
 	"GET /v1/event-replays/{jobID}":                                     "GetEventReplayBackfill",
@@ -3313,6 +3374,10 @@ var methodRouteMap = map[string]string{
 	"GET /v1/jobs/{name}/registry-credentials":    "ListJobRegistryCredentials",
 	"PUT /v1/jobs/{name}/registry-credentials":    "SetJobRegistryCredential",
 	"DELETE /v1/jobs/{name}/registry-credentials": "DeleteJobRegistryCredential",
+	// Per-project credentials for Compose image services (ADR-20261205140000).
+	"GET /v1/projects/{slug}/registry-credentials":    "ListProjectRegistryCredentials",
+	"PUT /v1/projects/{slug}/registry-credentials":    "SetProjectRegistryCredential",
+	"DELETE /v1/projects/{slug}/registry-credentials": "DeleteProjectRegistryCredential",
 
 	// Issue #190 / IAM-6 / ADR-061 PR 5 — /v1/orgs/{slug}/... customer
 	// surface. The auto-derivation would produce names with the

@@ -871,11 +871,19 @@ func (d dbNotifier) Notify(ctx context.Context, channel, payload string) error {
 func startReleasePauseWatcher(ctx context.Context, store *state.PgStore, pool *pgxpool.Pool, b *builderdpkg.Builderd, log *slog.Logger) {
 	paused := runtimeconfig.NewBoolFlag(false)
 	b.WithReleasePause(paused.Load)
-	watcher := runtimeconfig.New(store, pool, []string{runtimeconfig.KeyPlatformReleasePause},
-		func(_ context.Context, _ string, value json.RawMessage, _ int64) error {
+	// ADR-20261204195146: developer builds prefer their owner node while
+	// imaged may hand their layers off before the upload.
+	devOwnerAffinity := runtimeconfig.NewBoolFlag(false)
+	b.WithDeveloperOwnerAffinity(devOwnerAffinity.Load)
+	watcher := runtimeconfig.New(store, pool, []string{runtimeconfig.KeyPlatformReleasePause, runtimeconfig.KeyDevLayerUploadAsync},
+		func(_ context.Context, key string, value json.RawMessage, _ int64) error {
 			on, err := runtimeconfig.Bool(value)
 			if err != nil {
 				return err
+			}
+			if key == runtimeconfig.KeyDevLayerUploadAsync {
+				devOwnerAffinity.Store(on)
+				return nil
 			}
 			if on != paused.Load() {
 				log.Warn("builderd: break-glass release pause changed", "paused", on)

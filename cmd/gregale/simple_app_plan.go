@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
@@ -100,6 +101,16 @@ func renderSimpleAppPlanWithWarnings(w io.Writer, plan simpleapp.Plan, warnings 
 		}{plan, warnings, preview}))
 	}
 	renderCLIPreview(w, preview)
+	if preview != nil && preview.EventSubscriptions != nil {
+		_, _ = fmt.Fprintln(w, "Event subscriptions at production cutover")
+		for _, spec := range *preview.EventSubscriptions {
+			filter, _ := json.Marshal(spec.Filter)
+			_, _ = fmt.Fprintf(w, "  %s / %s   %s\n", spec.Source, spec.Type, filter)
+		}
+		if len(*preview.EventSubscriptions) == 0 {
+			_, _ = fmt.Fprintln(w, "  Empty set")
+		}
+	}
 	// Mark each row that came from a default instead of repeating the
 	// values in a separate list; JSON keeps defaults_applied.
 	defaulted := map[string]bool{}

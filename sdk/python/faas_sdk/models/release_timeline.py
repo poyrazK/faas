@@ -14,6 +14,10 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.canary_cache_preparation import CanaryCachePreparation
     from ..models.release_approval_status import ReleaseApprovalStatus
+    from ..models.release_event_execution_watch import ReleaseEventExecutionWatch
+    from ..models.release_event_handler_check import ReleaseEventHandlerCheck
+    from ..models.release_event_loss_watch import ReleaseEventLossWatch
+    from ..models.release_event_recovery_status import ReleaseEventRecoveryStatus
     from ..models.release_gate_result import ReleaseGateResult
     from ..models.release_timeline_event import ReleaseTimelineEvent
     from ..models.scheduled_release import ScheduledRelease
@@ -57,6 +61,14 @@ class ReleaseTimeline:
     replaced_by_revision: int | Unset = UNSET
     watch_until: datetime.datetime | Unset = UNSET
     """When the post-release watch stops judging the release."""
+    event_loss_watch: ReleaseEventLossWatch | Unset = UNSET
+    """Observed event routing losses after production cutover."""
+    event_execution_watch: ReleaseEventExecutionWatch | Unset = UNSET
+    """Confirmed outcomes for original event deliveries after a production cutover."""
+    event_handler_check: ReleaseEventHandlerCheck | Unset = UNSET
+    """Status and results of a contained handler check for a release candidate."""
+    event_recovery: ReleaseEventRecoveryStatus | Unset = UNSET
+    """Newest retained event recovery jobs for the release, including approved routing incident backfills."""
     approval: ReleaseApprovalStatus | Unset = UNSET
     """A release's approval state."""
     schedule: ScheduledRelease | Unset = UNSET
@@ -125,6 +137,22 @@ class ReleaseTimeline:
         if not isinstance(self.watch_until, Unset):
             watch_until = self.watch_until.isoformat()
 
+        event_loss_watch: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.event_loss_watch, Unset):
+            event_loss_watch = self.event_loss_watch.to_dict()
+
+        event_execution_watch: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.event_execution_watch, Unset):
+            event_execution_watch = self.event_execution_watch.to_dict()
+
+        event_handler_check: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.event_handler_check, Unset):
+            event_handler_check = self.event_handler_check.to_dict()
+
+        event_recovery: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.event_recovery, Unset):
+            event_recovery = self.event_recovery.to_dict()
+
         approval: dict[str, Any] | Unset = UNSET
         if not isinstance(self.approval, Unset):
             approval = self.approval.to_dict()
@@ -186,6 +214,14 @@ class ReleaseTimeline:
             field_dict["replaced_by_revision"] = replaced_by_revision
         if watch_until is not UNSET:
             field_dict["watch_until"] = watch_until
+        if event_loss_watch is not UNSET:
+            field_dict["event_loss_watch"] = event_loss_watch
+        if event_execution_watch is not UNSET:
+            field_dict["event_execution_watch"] = event_execution_watch
+        if event_handler_check is not UNSET:
+            field_dict["event_handler_check"] = event_handler_check
+        if event_recovery is not UNSET:
+            field_dict["event_recovery"] = event_recovery
         if approval is not UNSET:
             field_dict["approval"] = approval
         if schedule is not UNSET:
@@ -201,6 +237,10 @@ class ReleaseTimeline:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.canary_cache_preparation import CanaryCachePreparation
         from ..models.release_approval_status import ReleaseApprovalStatus
+        from ..models.release_event_execution_watch import ReleaseEventExecutionWatch
+        from ..models.release_event_handler_check import ReleaseEventHandlerCheck
+        from ..models.release_event_loss_watch import ReleaseEventLossWatch
+        from ..models.release_event_recovery_status import ReleaseEventRecoveryStatus
         from ..models.release_gate_result import ReleaseGateResult
         from ..models.release_timeline_event import ReleaseTimelineEvent
         from ..models.scheduled_release import ScheduledRelease
@@ -277,6 +317,34 @@ class ReleaseTimeline:
         else:
             watch_until = datetime.datetime.fromisoformat(_watch_until)
 
+        _event_loss_watch = d.pop("event_loss_watch", UNSET)
+        event_loss_watch: ReleaseEventLossWatch | Unset
+        if isinstance(_event_loss_watch, Unset):
+            event_loss_watch = UNSET
+        else:
+            event_loss_watch = ReleaseEventLossWatch.from_dict(_event_loss_watch)
+
+        _event_execution_watch = d.pop("event_execution_watch", UNSET)
+        event_execution_watch: ReleaseEventExecutionWatch | Unset
+        if isinstance(_event_execution_watch, Unset):
+            event_execution_watch = UNSET
+        else:
+            event_execution_watch = ReleaseEventExecutionWatch.from_dict(_event_execution_watch)
+
+        _event_handler_check = d.pop("event_handler_check", UNSET)
+        event_handler_check: ReleaseEventHandlerCheck | Unset
+        if isinstance(_event_handler_check, Unset):
+            event_handler_check = UNSET
+        else:
+            event_handler_check = ReleaseEventHandlerCheck.from_dict(_event_handler_check)
+
+        _event_recovery = d.pop("event_recovery", UNSET)
+        event_recovery: ReleaseEventRecoveryStatus | Unset
+        if isinstance(_event_recovery, Unset):
+            event_recovery = UNSET
+        else:
+            event_recovery = ReleaseEventRecoveryStatus.from_dict(_event_recovery)
+
         _approval = d.pop("approval", UNSET)
         approval: ReleaseApprovalStatus | Unset
         if isinstance(_approval, Unset):
@@ -326,6 +394,10 @@ class ReleaseTimeline:
             replaced_by_deployment_id=replaced_by_deployment_id,
             replaced_by_revision=replaced_by_revision,
             watch_until=watch_until,
+            event_loss_watch=event_loss_watch,
+            event_execution_watch=event_execution_watch,
+            event_handler_check=event_handler_check,
+            event_recovery=event_recovery,
             approval=approval,
             schedule=schedule,
             gates=gates,

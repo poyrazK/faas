@@ -774,6 +774,7 @@ var routeExclude = map[string]bool{
 	"GET /dashboard/apps/{slug}/changes":                            true, // ADR-751 HTML view of GET /v1/apps/{slug}/changes
 	"GET /dashboard/apps/{slug}/release-safety":                     true, // ADR-20261019071733 amd 1 HTML view of the freeze, gate, approval and schedule /v1 reads
 	"GET /dashboard/releases/{id}/approval":                         true, // ADR-20261020085706 HTML page over GET/POST /v1/deployments/{id}/approvals
+	"GET /dashboard/changes/{id}":                                   true, // ADR-20261205155648 HTML page over the held-change routes of a project environment
 	"GET /dashboard/apps/{slug}/log-search":                         true, // ADR-20261018083536 HTML view of GET /v1/apps/{slug}/log-events
 	"GET /dashboard/dashboards":                                     true, // ADR-20261022173833 HTML view of GET /v1/dashboards
 	"GET /dashboard/dashboards/{id}":                                true, // ADR-20261022173833 HTML view of GET /v1/dashboards/{id}/data
@@ -839,7 +840,8 @@ var routeExclude = map[string]bool{
 	// per ADR-116. Mirror the exclusion in
 	// cmd/sdk-coverage/main.go::routeExclude; the two lists must
 	// move together.
-	"GET /v1/templates": true, // dashboard wizard hydrates from this; session-cookie-only
+	"GET /v1/templates":                true, // dashboard wizard hydrates from this; session-cookie-only
+	"GET /v1/templates/{name}/archive": true, // ADR-20261206162856: one-click starter archive; session-cookie-only
 
 	// ADR-127 PR-D: OTLP sidecar protocol — not a REST endpoint
 	// consumed by the generated SDK. OTel SDKs speak OTLP/HTTP
@@ -902,6 +904,10 @@ func init() {
 // they cross the apid/CLI boundary — but they belong to non-public surfaces
 // (CLI device-code, public status page).
 var dtoExclude = map[string]bool{
+	"ReleaseEventHandlerCheckPolicy":         true, // Source manifest declaration.
+	"ReleaseEventHandlerFixture":             true, // Source manifest fixture.
+	"ReleaseEventHandlerExpectedEvent":       true, // Source manifest assertion.
+	"ReleaseEventExecutionWatchPolicy":       true, // Source manifest declaration.
 	"ListReleasePerformanceSnapshotsOptions": true, // Client-side query options, represented as parameters.
 	"ProjectReleaseActivationDiffOptions":    true, // Client-side query options, represented as parameters.
 	"ReleasePerformanceSnapshotEvidence":     true, // Embedded in ReleasePerformanceSnapshot.
@@ -972,10 +978,17 @@ var dtoExclude = map[string]bool{
 	"OperationWorkflowPerformanceOptions":         true,
 	"OperationWorkflowPerformanceInstanceOptions": true,
 
-	"EventReplayPreviewOptions":      true, // client-only query options; the wire parameters are declared on the route
-	"EventReplayBackfillItemsQuery":  true, // client-only pagination/filter options; the wire parameters are declared on the route
-	"WorkflowSchedulePreviewInput":   true, // client-side request builder input; the wire parameters are query fields
-	"WorkflowSchedulePreviewOptions": true, // client-only query options; the wire parameters are declared on the route
+	"ReleaseEventRecoveryPreviewOptions":       true, // client-only query options; parameters are declared on the route
+	"ReleaseEventRoutingReceiptQuery":          true, // client-only query options; parameters are declared on the route
+	"ReleaseEventRoutingRecoveryStatusOptions": true, // query parameters are declared on the recovery status route
+	"ReleaseEventLossWatchPolicy":              true, // deployment manifest policy
+	"EventLossCanaryPolicy":                    true, // deployment manifest policy
+	"CanaryEventLossRecoveryRequest":           true, // worker-only Safe Deploy request
+	"CanaryEventLossRecoveryResponse":          true, // worker-only Safe Deploy response
+	"EventReplayPreviewOptions":                true, // client-only query options; the wire parameters are declared on the route
+	"EventReplayBackfillItemsQuery":            true, // client-only pagination/filter options; the wire parameters are declared on the route
+	"WorkflowSchedulePreviewInput":             true, // client-side request builder input; the wire parameters are query fields
+	"WorkflowSchedulePreviewOptions":           true, // client-only query options; the wire parameters are declared on the route
 	// Version listing carries these fields as individual query parameters,
 	// documented on the GET route; it has no JSON request body.
 	"ObjectVersionListRequest":          true,
@@ -1395,6 +1408,7 @@ var schemaSpecOnly = map[string]bool{
 	"TriggerRoutedTo":         true,
 	"TriggerDeadLetterReason": true,
 	"TemplateView":            true, // issue #961 / Mega-B PR-3: inline {Name, Category, Description string} in cmd/apid/handlers_templates.go
+	"TemplateDeploy":          true, // ADR-20261206162856: unexported templateDeploy in pkg/apid/apidserver/handlers_templates.go
 	// Issue #757 / ADR-118 — typed string DTOs in pkg/api/trigger.go.
 	// Same pattern as TriggerKind above: the DTO scanner walks
 	// struct types only; a `type X string` definition isn't a
@@ -1696,7 +1710,8 @@ func testRoutesParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg/apid/apidserver", "org_postgres_routes.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "org_object_routes.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "org_queue_routes.go"),
-		filepath.Join(root, "pkg/apid/apidserver", "secretgroups_host.go"), // ADR-20261130214124
+		filepath.Join(root, "pkg/apid/apidserver", "secretgroups_host.go"),   // ADR-20261130214124
+		filepath.Join(root, "pkg/apid/apidserver", "secretrotation_host.go"), // ADR-20261205144951
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_issues.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "customer_support.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "support_notifications.go"),
@@ -1926,12 +1941,14 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "data_api_embeddings.go"),     // ADR-20261129170000 Data API embedding progress reports.
 		filepath.Join(root, "pkg", "api", "data_api_webhooks.go"),       // ADR-20261129210000 Data API change rules on app webhooks.
 		filepath.Join(root, "pkg", "api", "data_api_mcp.go"),            // ADR-20261129150000 MCP data tools.
+		filepath.Join(root, "pkg", "api", "data_api_mcp_agents.go"),     // ADR-20261205134954 agent scopes.
 		filepath.Join(root, "pkg", "api", "compose_healthcheck.go"),
 		filepath.Join(root, "pkg", "api", "upload_image_archive.go"), // ADR-20261127120000 amendment 1 image base.
 		filepath.Join(root, "pkg", "api", "project_local_images.go"), // ADR-20261130140000 Compose local images.
 		filepath.Join(root, "pkg", "api", "compose_process.go"),      // ADR-1337 Compose process overrides for prebuilt images.
 		filepath.Join(root, "pkg", "api", "compose_resources.go"),    // ADR-20261023120000 Compose deploy resources and replicas.
 		filepath.Join(root, "pkg", "api", "secret_files.go"),         // ADR-20261023090000 Compose secrets written to /run/secrets.
+		filepath.Join(root, "pkg", "api", "config_files.go"),         // ADR-20261206120000 Compose configs baked into the app layer.
 		filepath.Join(root, "pkg", "api", "environment_gitops.go"),
 		filepath.Join(root, "pkg", "api", "environment_gitops_explanation.go"),
 		filepath.Join(root, "pkg", "api", "environment_workload_retirement.go"), // ADR-1331 retained workload retirement and recovery DTO
@@ -1987,6 +2004,16 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "mcp_readiness_fallback.go"),
 
 		filepath.Join(root, "pkg", "api", "event_replay_preview.go"),
+		filepath.Join(root, "pkg", "api", "event_routing_impact.go"),
+		filepath.Join(root, "pkg", "api", "release_event_recovery.go"),
+		filepath.Join(root, "pkg", "api", "release_event_loss_watch.go"),
+		filepath.Join(root, "pkg", "api", "release_event_execution_watch.go"),
+		filepath.Join(root, "pkg", "api", "release_event_handler_check.go"),
+		filepath.Join(root, "pkg", "api", "release_event_routing_impact.go"),
+		filepath.Join(root, "pkg", "api", "release_event_routing_recovery.go"),
+		filepath.Join(root, "pkg", "api", "release_event_routing_recovery_status.go"),
+		filepath.Join(root, "pkg", "api", "release_event_routing_retry_batch.go"),
+		filepath.Join(root, "pkg", "api", "release_event_routing_receipt_watch.go"),
 		filepath.Join(root, "pkg", "api", eventReplayBackfillFile),
 		filepath.Join(root, "pkg", "api", "event_circuit_breaker.go"),
 		filepath.Join(root, "pkg", "api", "event_consumer_execution_health.go"),
@@ -2160,6 +2187,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "conditions.go"),                      // resource conditions (ADR-20261030151810)
 		filepath.Join(root, "pkg", "api", "postgres_changes.go"),                // Postgres change workers (ADR-20261112140000)
 		filepath.Join(root, "pkg", "api", "app_egress_blocked.go"),              // an app's blocked outbound connections
+		filepath.Join(root, "pkg", "api", "environment_changes.go"),             // changes held in protected environments (ADR-20261205155648)
 		filepath.Join(root, "pkg", "api", cliauthFile),
 		filepath.Join(root, "pkg", "api", "browser_approvals.go"),
 		filepath.Join(root, "pkg", "api", "source_review.go"),
@@ -2279,6 +2307,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "project_environment_queues.go"),
 		filepath.Join(root, "pkg", "api", "project_environment_secrets.go"), // ADR-1139
 		filepath.Join(root, "pkg", "api", "secret_groups.go"),               // ADR-20261130214124
+		filepath.Join(root, "pkg", "api", "secret_rotation.go"),             // ADR-20261205144951
 		filepath.Join(root, "pkg", "api", "secret_group_links.go"),          // ADR-20261130214124
 		filepath.Join(root, "pkg", "api", "secret_group_versions.go"),       // ADR-20261130214124
 		filepath.Join(root, "pkg", "api", "project_release_bindings.go"),

@@ -326,6 +326,15 @@ func runPostgresSQLOverConfig(ctx context.Context, config *pgx.ConnConfig, query
 	connectCtx, cancelConnect := context.WithTimeout(ctx, 30*time.Second)
 	defer cancelConnect()
 	conn, err := pgx.ConnectConfig(connectCtx, config)
+	if err != nil && postgresConnectRetryable(err) && connectCtx.Err() == nil {
+		// Prod hunt r111: the first query on a just-created database failed
+		// "tls error: EOF" while its endpoint woke; the next one worked.
+		select {
+		case <-connectCtx.Done():
+		case <-time.After(postgresConnectRetryDelay):
+			conn, err = pgx.ConnectConfig(connectCtx, config)
+		}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("connect: %w", redactPostgresConnectError(err))
 	}
@@ -548,9 +557,31 @@ func redactPostgresConnectError(err error) error {
 	}
 	var connectErr *pgconn.ConnectError
 	if errors.As(err, &connectErr) && connectErr.Unwrap() != nil {
-		return connectErr.Unwrap()
+		inner := connectErr.Unwrap()
+		// pgx wraps each dial attempt as "ADDRESS (HOST): CAUSE"; the host
+		// is the provider's endpoint, not the customer's database name
+		// (prod hunt r111 printed ep-….neon.tech).
+		if cause := errors.Unwrap(inner); cause != nil && strings.HasSuffix(inner.Error(), "): "+cause.Error()) {
+			return cause
+		}
+		return inner
 	}
 	return err
+}
+
+// postgresConnectRetryDelay is the pause before the one connect retry.
+var postgresConnectRetryDelay = time.Second
+
+// postgresConnectRetryable reports a connect failure a waking endpoint
+// gives: the connection closed or the TLS handshake cut off, with no answer
+// from Postgres itself.
+func postgresConnectRetryable(err error) bool {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || strings.Contains(err.Error(), "tls error") ||
+		strings.Contains(err.Error(), "connection reset")
 }
 
 func renderPostgresSQLResults(w io.Writer, out postgresSQLOutput) {

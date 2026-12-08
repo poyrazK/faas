@@ -52,7 +52,13 @@ export type GregaleBrowserAction = {
     | 'upload'
     | 'tab_open'
     | 'tab_switch'
-    | 'tab_close';
+    | 'tab_close'
+    | 'network'
+    | 'console'
+    | 'network_body'
+    | 'har'
+    | 'storage_state_import'
+    | 'storage_state_export';
   url?: string;
   ref?: number;
   text?: string;
@@ -66,7 +72,112 @@ export type GregaleBrowserAction = {
   tab?: number;
   maxChars?: number;
   screenshot?: boolean;
+  /** The capture reads' fields (ADR-20261206083500 §4). */
+  limit?: number;
+  after?: number;
+  urlContains?: string;
+  errorsOnly?: boolean;
+  level?: 'all' | 'warning' | 'error';
+  entry?: number;
+  path?: string;
+  /**
+   * Answers the tab's open JavaScript dialog, or the first one the action
+   * opens (ADR-20261206152828 §3): OK with `accept`, and `text` for a
+   * prompt. Not on capture reads.
+   */
+  dialog?: { accept: boolean; text?: string };
+  /**
+   * The workspace file a storage state action reads or writes
+   * (ADR-20261206194509 §2); `remove` deletes an imported one once read.
+   */
+  storageState?: { path?: string; remove?: boolean };
 };
+
+/**
+ * A browser's logins in Playwright's storageState format (ADR-20261206194509
+ * §1): its cookies, and the localStorage of each origin. It holds session
+ * cookies: keep it like a password.
+ */
+export type GregaleStorageState = {
+  cookies: Array<{
+    name: string;
+    value: string;
+    domain: string;
+    path: string;
+    expires: number;
+    httpOnly: boolean;
+    secure: boolean;
+    sameSite: 'Strict' | 'Lax' | 'None';
+  }>;
+  origins: Array<{ origin: string; localStorage: Array<{ name: string; value: string }> }>;
+};
+
+/** What a storage state import applied; expired or malformed cookies are skipped. */
+export type GregaleStorageStateLoaded = { cookies: number; origins: number; skipped: number };
+
+/** The largest storage state a session imports or exports: 4 MiB. */
+const STORAGE_STATE_MAX_BYTES = 4 << 20;
+
+/**
+ * A JavaScript dialog a page action's result reports (ADR-20261206152828
+ * §4): `result.dialogs` lists those that opened during the action, and
+ * `result.dialog_open` is one still open on the action's tab.
+ */
+export type GregaleBrowserDialog = {
+  type: 'alert' | 'confirm' | 'prompt' | 'beforeunload';
+  message: string;
+  url?: string;
+  default_prompt?: string;
+  answer: 'accepted' | 'dismissed' | 'open';
+  by?: 'policy' | 'action' | 'person' | 'client';
+  tab?: number;
+};
+
+/** One request in a browser session's network capture; secret header values read [redacted]. */
+export type GregaleNetworkEntry = {
+  seq: number;
+  tab?: number;
+  state: 'pending' | 'done' | 'failed';
+  method: string;
+  url: string;
+  url_truncated?: boolean;
+  type?: string;
+  status?: number;
+  status_text?: string;
+  mime_type?: string;
+  error?: string;
+  from_cache?: boolean;
+  initiator?: string;
+  started_at: string;
+  duration_ms?: number;
+  encoded_bytes?: number;
+  request_headers?: Record<string, string>;
+  response_headers?: Record<string, string>;
+  request_body_bytes?: number;
+  has_body?: boolean;
+};
+
+/** A page of a browser session's requests; read the next with `after: nextAfter`. */
+export type GregaleNetworkPage = { entries: GregaleNetworkEntry[]; nextAfter: number; dropped: number; pending: number };
+
+/** One console message, uncaught exception (`source: exception`) or browser log entry. */
+export type GregaleConsoleEntry = {
+  seq: number;
+  tab?: number;
+  time: string;
+  level: string;
+  source: 'console' | 'exception' | 'log';
+  text: string;
+  text_truncated?: boolean;
+  url?: string;
+  line?: number;
+};
+
+/** A page of a browser session's console; read the next with `after: nextAfter`. */
+export type GregaleConsolePage = { entries: GregaleConsoleEntry[]; nextAfter: number; dropped: number };
+
+/** One request's kept body: text, or base64 when `encoding` says so. */
+export type GregaleNetworkBody = { entry: number; mimeType: string; encoding: 'text' | 'base64'; body: string; truncated: boolean };
 
 /** A browser action's end: the page snapshot as `result`, or why it failed. */
 export type GregaleBrowserActionResult = {
@@ -107,7 +218,21 @@ function browserActionBody(a: GregaleBrowserAction): Record<string, unknown> {
     tab: a.tab,
     max_chars: a.maxChars,
     screenshot: a.screenshot,
+    limit: a.limit,
+    after: a.after,
+    url_contains: a.urlContains,
+    errors_only: a.errorsOnly,
+    level: a.level,
+    entry: a.entry,
+    path: a.path,
+    dialog: a.dialog,
+    storage_state: a.storageState,
   };
+}
+
+/** A fresh temporary workspace path for a storage state file (ADR-20261206194509 §5). */
+function storageStateTemp(): string {
+  return `${WORKSPACE_ROOT}/.gregale-storage-state-${randomBytes(8).toString('hex')}.json`;
 }
 
 /** The guest port the sandbox browser serves its DevTools protocol on. */
@@ -822,6 +947,94 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
         });
       }
     }
+  }
+
+  /**
+   * Lists the browser's recent requests in the order they last changed
+   * (ADR-20261206083500): method, URL, status, timing, sizes and headers,
+   * secret values redacted. Page on with `after: page.nextAfter`; a request
+   * listed while pending is listed again once it ends, so keep entries by
+   * `seq`. Each read counts against the session's capture reads.
+   */
+  async browserNetwork(
+    options: { limit?: number; after?: number; urlContains?: string; errorsOnly?: boolean } = {},
+  ): Promise<GregaleNetworkPage> {
+    const r = await this.#captureRead<{ entries: GregaleNetworkEntry[]; next_after: number; dropped: number; pending: number }>({
+      kind: 'network',
+      ...options,
+    });
+    return { entries: r.entries, nextAfter: r.next_after, dropped: r.dropped, pending: r.pending };
+  }
+
+  /** Lists the browser's recent console messages, uncaught exceptions and log entries, oldest first. */
+  async browserConsole(options: { limit?: number; after?: number; level?: 'all' | 'warning' | 'error' } = {}): Promise<GregaleConsolePage> {
+    const r = await this.#captureRead<{ entries: GregaleConsoleEntry[]; next_after: number; dropped: number }>({ kind: 'console', ...options });
+    return { entries: r.entries, nextAfter: r.next_after, dropped: r.dropped };
+  }
+
+  /** Reads one request's response body (at most 128 KiB); needs a session created with captureBodies. */
+  async browserNetworkBody(entry: number): Promise<GregaleNetworkBody> {
+    const r = await this.#captureRead<{ entry: number; mime_type?: string; encoding: 'text' | 'base64'; body: string; truncated?: boolean }>({
+      kind: 'network_body',
+      entry,
+    });
+    return { entry: r.entry, mimeType: r.mime_type ?? '', encoding: r.encoding, body: r.body, truncated: r.truncated === true };
+  }
+
+  /**
+   * Writes the browser's captured requests as a HAR 1.2 file in the
+   * workspace and returns where; read it with `readFile`.
+   */
+  async browserHar(path?: string): Promise<{ path: string; entries: number; bytes: number }> {
+    return await this.#captureRead<{ path: string; entries: number; bytes: number }>({ kind: 'har', ...(path ? { path } : {}) });
+  }
+
+  /**
+   * Loads logins into the browser (ADR-20261206194509): a Playwright
+   * storageState, as an object or its JSON text. Cookies and localStorage
+   * are applied on top of the browser's own. The file passes through a
+   * temporary workspace file the action deletes; Gregale keeps no copy.
+   */
+  async loadStorageState(state: GregaleStorageState | string): Promise<GregaleStorageStateLoaded> {
+    const text = typeof state === 'string' ? state : JSON.stringify(state);
+    const data = new TextEncoder().encode(text);
+    if (data.length > STORAGE_STATE_MAX_BYTES) {
+      throw new SandboxError(`the storage state is ${data.length} bytes, over 4 MiB`, 'runtime_error', { bytes: data.length });
+    }
+    const path = storageStateTemp();
+    await this.writeFile(path, data);
+    try {
+      return await this.#captureRead<GregaleStorageStateLoaded>({ kind: 'storage_state_import', storageState: { path, remove: true } });
+    } catch (err) {
+      // A refused or failed action may not have read (and removed) it.
+      await this.#remove(path).catch(() => undefined);
+      throw err;
+    }
+  }
+
+  /**
+   * Returns the browser's logins as a Playwright storageState: its cookies
+   * and the localStorage of the origins it has visited. Pass it to
+   * Playwright's `newContext({ storageState })` or another session's
+   * `loadStorageState`. It holds session cookies: keep it like a password.
+   */
+  async storageState(): Promise<GregaleStorageState> {
+    const path = storageStateTemp();
+    try {
+      await this.#captureRead<unknown>({ kind: 'storage_state_export', storageState: { path } });
+      const data = await this.readFile({ path, maxBytes: STORAGE_STATE_MAX_BYTES });
+      return JSON.parse(new TextDecoder().decode(data)) as GregaleStorageState;
+    } finally {
+      await this.#remove(path).catch(() => undefined);
+    }
+  }
+
+  async #captureRead<T>(action: GregaleBrowserAction): Promise<T> {
+    const res = await this.browserAction(action);
+    if (res.exitCode !== 0 || res.result === undefined) {
+      throw new SandboxError(res.output || `browser ${action.kind} failed`, 'runtime_error', { seq: res.seq });
+    }
+    return res.result as T;
   }
 
   /**

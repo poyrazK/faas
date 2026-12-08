@@ -17,7 +17,7 @@ class PutIssueSavedViewRequest:
     """Shared issue-view display name and validated replacement filter set."""
 
     name: str
-    """Trimmed display name"""
+    """Trimmed display name, limited to 64 UTF-8 bytes without control characters."""
     filters: IssueSavedViewFilters
     """Supported query filters retained by a shared application issue view."""
 

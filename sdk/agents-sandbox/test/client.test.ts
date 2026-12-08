@@ -13,7 +13,7 @@ import { test } from 'node:test';
 import { run } from '@openai/agents-core';
 import { Manifest, SandboxAgent, SandboxError, SandboxUnsupportedFeatureError, shell } from '@openai/agents-core/sandbox';
 import { ScriptedModel, assistantMessage, functionCall } from '@openai/agents-core/testing';
-import { GregaleSandboxClient } from '../src/index.js';
+import { GregaleSandboxClient, type GregaleBrowserDialog, type GregaleStorageState } from '../src/index.js';
 import { splitTcpAddress } from '../src/session.js';
 import { triagePullRequest } from '../examples/pr-triage.js';
 
@@ -62,6 +62,7 @@ class FakeGregale {
   browserUp = false;
   actions: Record<string, unknown>[] = [];
   actionReads = 0;
+  actionResults = new Map<number, Record<string, unknown>>();
   lives: Record<string, unknown>[] = [];
   profileSaves = 0;
   profilesDeleted: string[] = [];
@@ -134,6 +135,10 @@ class FakeGregale {
     if (control && method === 'POST' && path === `${base}/actions`) {
       this.actions.push(JSON.parse(text));
       return json(202, { sandbox_id: ID, seq: this.actions.length, kind: 'click', state: 'pending', result_url: `${base}/actions/1` });
+    }
+    const actionSeq = Number(path.startsWith(`${base}/actions/`) ? path.slice(`${base}/actions/`.length) : NaN);
+    if (control && method === 'GET' && this.actionResults.has(actionSeq)) {
+      return json(200, { sandbox_id: ID, seq: actionSeq, state: 'done', kind: 'network', ...this.actionResults.get(actionSeq) });
     }
     if (control && method === 'GET' && path === `${base}/actions/1`) {
       // The first read's wait runs out with the action still running.
@@ -310,6 +315,8 @@ test('create waits for the VM and materializes the manifest', async () => {
       network: 'web', browser: true, browserProfile: { name: 'crm', org: 'acme' }, maxActions: 40,
       // adr: 20261204171327 §1 — the session's locale, timezone and location.
       locale: 'de-DE', timezone: 'Europe/Berlin', geolocation: { latitude: 52.52, longitude: 13.405, accuracy: 50 },
+      // adr: 20261205144118 §1 — the device the browser renders as.
+      device: 'iphone-15', userAgent: 'UA/{chrome}',
     },
   });
   assert.deepEqual(fake.created, {
@@ -321,6 +328,8 @@ test('create waits for the VM and materializes the manifest', async () => {
     locale: 'de-DE',
     timezone: 'Europe/Berlin',
     geolocation: { latitude: 52.52, longitude: 13.405, accuracy: 50 },
+    device: 'iphone-15',
+    user_agent: 'UA/{chrome}',
   });
   assert.equal(fake.hydrated.length, 1);
   const archive = new TextDecoder('latin1').decode(gunzipSync(fake.hydrated[0]!));
@@ -602,6 +611,33 @@ test('browser actions, the live view and profiles', async () => {
   assert.deepEqual(fake.profilesDeleted, ['shop/x']);
 });
 
+test('browser network and console capture', async () => {
+  const { fake, client } = setup();
+  const session = await client.create({ options: { browser: true, captureBodies: true } });
+  assert.equal(fake.created?.capture_bodies, true);
+  const entry = { seq: 7, state: 'failed', method: 'GET', url: 'https://api.test/x', error: 'net::ERR_FAILED', started_at: 't' };
+  fake.actionResults.set(1, { exit_code: 0, result: { entries: [entry], next_after: 7, dropped: 2, pending: 1 } });
+  fake.actionResults.set(2, { exit_code: 0, result: { entries: [], next_after: 0, dropped: 0 } });
+  fake.actionResults.set(3, { exit_code: 0, result: { entry: 7, encoding: 'text', body: '{}' } });
+  fake.actionResults.set(4, { exit_code: 0, result: { path: '/workspace/a.har', entries: 3, bytes: 99 } });
+  fake.actionResults.set(5, { exit_code: 1, output: 'this session does not keep bodies' });
+
+  assert.deepEqual(await session.browserNetwork({ errorsOnly: true, after: 3, urlContains: 'api' }), {
+    entries: [entry], nextAfter: 7, dropped: 2, pending: 1,
+  });
+  assert.deepEqual(await session.browserConsole({ level: 'error' }), { entries: [], nextAfter: 0, dropped: 0 });
+  assert.deepEqual(await session.browserNetworkBody(7), { entry: 7, mimeType: '', encoding: 'text', body: '{}', truncated: false });
+  assert.deepEqual(await session.browserHar('/workspace/a.har'), { path: '/workspace/a.har', entries: 3, bytes: 99 });
+  await assert.rejects(session.browserNetworkBody(8), /does not keep bodies/);
+  assert.deepEqual(fake.actions, [
+    { kind: 'network', errors_only: true, after: 3, url_contains: 'api' },
+    { kind: 'console', level: 'error' },
+    { kind: 'network_body', entry: 7 },
+    { kind: 'har', path: '/workspace/a.har' },
+    { kind: 'network_body', entry: 8 },
+  ]);
+});
+
 test('desktop profiles', async () => {
   const { fake, client } = setup();
   const session = await client.create({ options: { preset: 'desktop', desktopProfile: { name: 'home', mode: 'read_only' } } });
@@ -727,4 +763,55 @@ test('the PR triage example checks out the PR and reports', async () => {
   assert.ok(clone?.cmd[2]?.includes("origin 'refs/pull/42/head'"));
   assert.ok(fake.commands.some((c) => c.cmd[2] === 'git -C /workspace/repo log -1 --stat'));
   assert.equal(fake.deleted, 1);
+});
+
+test('browser dialogs: session policy and an action answer', async () => {
+  const { fake, client } = setup();
+  const session = await client.create({ options: { browser: true, dialogs: 'leave' } });
+  assert.equal(fake.created?.dialogs, 'leave');
+  const open = { type: 'confirm', message: 'Delete?', answer: 'open', tab: 1 };
+  fake.actionResults.set(1, { exit_code: 0, result: { url: 'https://e.test/', elements: [], dialog_open: open } });
+  const res = await session.browserAction({ kind: 'snapshot', dialog: { accept: true, text: 'Ada' } });
+  assert.deepEqual(fake.actions, [{ kind: 'snapshot', dialog: { accept: true, text: 'Ada' } }]);
+  assert.deepEqual((res.result as { dialog_open: GregaleBrowserDialog }).dialog_open, open);
+  await client.create({ options: { browser: true } });
+  assert.equal(fake.created?.dialogs, undefined);
+});
+
+test('browser storage state: load on create, load, export', async () => {
+  const { fake, client } = setup();
+  const state: GregaleStorageState = {
+    cookies: [{ name: 'sid', value: 's3cret', domain: 'e.test', path: '/', expires: -1, httpOnly: true, secure: true, sameSite: 'Lax' }],
+    origins: [{ origin: 'https://e.test', localStorage: [{ name: 'k', value: 'v' }] }],
+  };
+  fake.actionResults.set(1, { exit_code: 0, result: { cookies: 1, origins: 1, skipped: 0 } });
+  const session = await client.create({ options: { browser: true, storageState: state } });
+  assert.equal(fake.created?.storage_state, undefined, 'the logins are not sent with the create');
+  const before = fake.created;
+  await assert.rejects(client.create({ options: { storageState: state } }), /needs browser: true/);
+  assert.equal(fake.created, before, 'no session is created without a browser');
+  const sent = fake.actions[0] as { kind: string; storage_state: { path: string; remove: boolean } };
+  assert.equal(sent.kind, 'storage_state_import');
+  assert.match(sent.storage_state.path, /^\/workspace\/\.gregale-storage-state-[0-9a-f]{16}\.json$/);
+  assert.equal(sent.storage_state.remove, true);
+  const rel = sent.storage_state.path.slice('/workspace/'.length);
+  assert.deepEqual(JSON.parse(new TextDecoder().decode(fake.files.get(rel))), state);
+
+  // A failed import deletes the file it wrote.
+  fake.actionResults.set(2, { exit_code: 1, output: 'storage state: cookies is not a list' });
+  await assert.rejects(session.loadStorageState('{"cookies":{}}'), /not a list/);
+  const failed = (fake.actions[1] as { storage_state: { path: string } }).storage_state.path.slice('/workspace/'.length);
+  assert.equal(fake.files.has(failed), false);
+
+  // The export is read back and its file deleted.
+  fake.actionResults.set(3, { exit_code: 0, result: { path: 'x', cookies: 1, origins: 1, bytes: 10 } });
+  const get = fake.files.get.bind(fake.files);
+  let exported = '';
+  fake.files.get = (k: string) =>
+    k.startsWith('.gregale-storage-state-') ? ((exported = k), new TextEncoder().encode(JSON.stringify(state))) : get(k);
+  assert.deepEqual(await session.storageState(), state);
+  const exp = fake.actions[2] as { kind: string; storage_state: { path: string; remove?: boolean } };
+  assert.equal(exp.kind, 'storage_state_export');
+  assert.equal(exp.storage_state.remove, undefined);
+  assert.equal(`/workspace/${exported}`, exp.storage_state.path);
 });

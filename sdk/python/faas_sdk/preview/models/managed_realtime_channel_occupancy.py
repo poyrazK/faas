@@ -15,7 +15,7 @@ class ManagedRealtimeChannelOccupancy:
 
     channel: str
     subscribers: int
-    """Open subscriptions on every transport (WebSocket"""
+    """Open subscriptions on every transport (WebSocket, read-only ticket, SSE)."""
     presence_members: int
     """Distinct presence members; a principal-scoped member counts once."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

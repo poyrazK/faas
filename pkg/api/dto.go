@@ -346,6 +346,20 @@ type SendAppMessageResponse struct {
 	TraceID        string `json:"trace_id,omitempty"`
 }
 
+// EventSubscriptionSpec is the declarative configuration owned by a release.
+type EventSubscriptionSpec struct {
+	Source             string                   `json:"source"`
+	Type               string                   `json:"type"`
+	Filter             json.RawMessage          `json:"filter"`
+	SchemaVersions     []string                 `json:"schema_versions,omitempty"`
+	RoutingRetryPolicy *EventRoutingRetryPolicy `json:"routing_retry_policy,omitempty"`
+	WorkPolicy         string                   `json:"work_policy,omitempty"`
+	WorkKey            string                   `json:"work_key,omitempty"`
+	WorkFairnessKey    string                   `json:"work_fairness_key,omitempty"`
+	WorkAction         string                   `json:"work_action,omitempty"`
+	Ordered            bool                     `json:"ordered,omitempty"`
+}
+
 // EventSubscriptionResponse is one manifest-declared subscription currently
 // reconciled for an app. Filter is the normalized JSON object used by the
 // router when matching published events.
@@ -415,6 +429,7 @@ type EventFanoutFailureResponse struct {
 // operator replay request for an event recipient.
 type EventFanoutAttemptResponse struct {
 	FilterReason      string    `json:"filter_reason,omitempty"`
+	FilterReasonCode  string    `json:"filter_reason_code,omitempty"`
 	RetryStopReason   string    `json:"retry_stop_reason,omitempty"`
 	CapacityScope     string    `json:"capacity_scope,omitempty"`
 	CapacityDeferrals int64     `json:"capacity_deferrals,omitempty"`
@@ -981,6 +996,11 @@ type RegisterScenarioTestRequest struct {
 	Members               []ScenarioTestWorkload  `json:"members"`
 	WebhookMode           string                  `json:"webhook_mode,omitempty"`
 	ActionEvidenceVersion int                     `json:"action_evidence_version,omitempty"`
+	// ScenarioTest marks a `gregale test` run, which needs the
+	// scenario-tests capability even with members only. A `gregale dev
+	// --all` group registers members only and omits it, so it stays open to
+	// every developer environment.
+	ScenarioTest bool `json:"scenario_test,omitempty"`
 }
 
 // RegisterScenarioTestResponse acknowledges durable capture before deployment.
@@ -3586,6 +3606,7 @@ type DeploymentResponse struct {
 	// StartupProbeFailure is omitted unless the startup probe recorded a non-2xx HTTP response.
 	StartupProbeFailure *StartupProbeFailure `json:"startup_probe_failure,omitempty"`
 
+	EventLossPromotion     *EventLossPromotionReport      `json:"event_loss_promotion,omitempty"`
 	CanaryCachePreflight   *DeploymentCachePreflight      `json:"canary_cache_preflight,omitempty"`
 	CanaryCachePreparation *CanaryCachePreparation        `json:"canary_cache_preparation,omitempty"`
 	Configuration          *DeploymentConfigurationStatus `json:"configuration,omitempty"`
@@ -3600,6 +3621,9 @@ type DeploymentResponse struct {
 	// pending while it waits, or how its latest schedule ended
 	// (ADR-20261021152201).
 	ScheduledRelease *ScheduledRelease `json:"scheduled_release,omitempty"`
+	// HeldChange is set on a release held in a protected environment: it
+	// waits without traffic until an owner or admin approves the change.
+	HeldChange *EnvironmentChange `json:"held_change,omitempty"`
 	// DatabaseSwitch is set on the response to a rollback that restores the
 	// database (ADR-20261023181931).
 	DatabaseSwitch *DatabaseSwitch `json:"database_switch,omitempty"`
@@ -4051,9 +4075,10 @@ type DeploymentAliasListResponse struct {
 // its own "min_instances required" presence rule. Splitting the
 // DTOs keeps each handler's contract crisp.
 type UpdateDeploymentTrafficRequest struct {
-	ExpectedMCPReadiness *MCPReadinessExpectation `json:"expected_mcp_readiness,omitempty"`
-	ExpectedReview       *AppReleaseReview        `json:"expected_review,omitempty"`
-	TrafficPercent       int                      `json:"traffic_percent"`
+	EventLossPolicy      *EventLossPromotionPolicy `json:"event_loss_policy,omitempty"`
+	ExpectedMCPReadiness *MCPReadinessExpectation  `json:"expected_mcp_readiness,omitempty"`
+	ExpectedReview       *AppReleaseReview         `json:"expected_review,omitempty"`
+	TrafficPercent       int                       `json:"traffic_percent"`
 	// An explicit empty id requires no live sibling with positive traffic.
 	ExpectedServingDeploymentID *string                     `json:"expected_serving_deployment_id,omitempty"`
 	ExpectedMCPAccessPolicy     *MCPAccessPolicyExpectation `json:"expected_mcp_access_policy,omitempty"`
@@ -4744,6 +4769,11 @@ type CreateKeyRequest struct {
 	// person approve; absent for every kind, empty for none
 	// (ADR-20261104140058).
 	ApprovalCategories *[]string `json:"approval_categories,omitempty"`
+	// ExpiresInS shortens the key's lifetime to this many seconds
+	// (MinAPIKeyRequestedLifetime up to the default lifetime); 0 keeps
+	// the default (prod hunt 2026-12-05: a throwaway test key lived a
+	// year). An older apid ignores it.
+	ExpiresInS int64 `json:"expires_in_s,omitempty"`
 }
 
 // CreateOrgAPIKeyRequest is the body of POST /v1/orgs/{slug}/keys
@@ -5211,7 +5241,11 @@ type ListInstancesResponse struct {
 // without an integer→float→integer round trip; the SDK exposes
 // both the raw integer and the derived CPUHours getter.
 type UsageResponse struct {
-	AppID     string `json:"app_id"`
+	AppID string `json:"app_id"`
+	// AppSlug names the app, including one deleted since (prod hunt r115:
+	// deleted apps printed as bare UUIDs, so their GB-h could not be
+	// reconciled). Empty when the app row is gone.
+	AppSlug   string `json:"app_slug,omitempty"`
 	MBSeconds int64  `json:"mb_seconds"`
 	Requests  int64  `json:"requests"`
 	// IncludedGBHours is the included quota for the account's plan at the
@@ -7982,6 +8016,10 @@ type PlanWorkload struct {
 	// SecretFiles are the Compose secrets written to /run/secrets
 	// (ADR-20261023090000); they name app secrets, never values.
 	SecretFiles []SecretFile `json:"secret_files,omitempty"`
+	// ConfigFilesSHA256 identifies the Compose configs the service bakes into
+	// its app layer (api.ConfigFilesDigest, ADR-20261206120000) without
+	// their content; empty means none.
+	ConfigFilesSHA256 string `json:"config_files_sha256,omitempty"`
 	// Resources are the Compose deploy.replicas and resource limits the
 	// service declares (ADR-20261023120000).
 	Resources           *ComposeResources `json:"resources,omitempty"`
@@ -14266,6 +14304,7 @@ type EventReceiptRoutingResponse struct {
 	RoutingRetryPolicy          *EventRoutingRetryPolicy `json:"routing_retry_policy,omitempty"`
 	RetrySpentMS                int64                    `json:"retry_spent_ms,omitempty"`
 	FilterReason                string                   `json:"filter_reason,omitempty"`
+	FilterReasonCode            string                   `json:"filter_reason_code,omitempty"`
 	RetryStopReason             string                   `json:"retry_stop_reason,omitempty"`
 	GenerationCapacityDeferrals *int                     `json:"generation_capacity_deferrals,omitempty"`
 	CapacityDeferrals           int                      `json:"capacity_deferrals"`

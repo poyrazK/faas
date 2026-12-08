@@ -22,6 +22,19 @@ class TasksTest(unittest.TestCase):
                 if "content_file" in step:
                     self.assertTrue((de.HERE / step["content_file"]).is_file(), step)
 
+    def test_content_files_sit_beside_the_task_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "app.py").write_text("print(1)\n")
+            (Path(d) / "tasks.json").write_text(json.dumps([{"id": "x", "kind": "k", "prompt": "p", "budget_usd": 1, "timeout_s": 1,
+                                                              "setup": [{"kind": "write", "path": "/tmp/a.py", "content_file": "app.py"}],
+                                                              "checks": [{"kind": "file", "path": "/p", "lines": []}]}]))
+            tasks = de.load_tasks(Path(d) / "tasks.json")
+            self.assertEqual(Path(tasks[0]["setup"][0]["content_file"]).read_text(), "print(1)\n")
+        for t in de.load_tasks(de.HERE / "desktop_tasks_hard.json"):
+            for step in t["setup"]:
+                if "content_file" in step:
+                    self.assertTrue(Path(step["content_file"]).is_file(), step)
+
     def test_a_bad_task_is_refused(self):
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
             json.dump([{"id": "x", "kind": "k", "prompt": "p", "setup": [{"kind": "curl"}], "checks": [], "budget_usd": 1, "timeout_s": 1}], f)
@@ -77,15 +90,24 @@ class ToolUseTest(unittest.TestCase):
         use = de.tool_use(metrics)
         self.assertEqual(use, {"screenshots": 2, "tree_reads": 1, "actions": 3, "element_actions": 1, "pixel_actions": 1, "other_tools": 1})
 
-    def test_tree_variant_counts_the_default_tree_and_triple_clicks(self):
+    def test_tree_always_variant_counts_the_default_tree_and_triple_clicks(self):
         metrics = {"tool_calls": {de.TOOLS[0]: 2, de.TOOLS[1]: 3},
                    "tool_inputs": [json.dumps(x) for x in (
                        {"sandbox_id": "s"}, {"sandbox_id": "s", "tree": False},
                        {"sandbox_id": "s", "action": "triple_click", "x": 1, "y": 2},
                        {"sandbox_id": "s", "action": "key", "keys": ["Return"], "tree": False},
                        {"sandbox_id": "s", "action": "type", "text": "hi", "screenshot": False})]}
-        use = de.tool_use(metrics, "tree")
+        use = de.tool_use(metrics, "tree-always")
         self.assertEqual((use["screenshots"], use["tree_reads"], use["actions"], use["pixel_actions"]), (2, 2, 3, 1))
+        # The product's tree variant counts only the trees asked for.
+        self.assertEqual(de.tool_use(metrics, "tree")["tree_reads"], 0)
+
+    def test_tree_variant_counts_an_act_tree_and_a_tree_scope(self):
+        metrics = {"tool_calls": {de.TOOLS[0]: 1, de.TOOLS[1]: 1},
+                   "tool_inputs": [json.dumps(x) for x in (
+                       {"sandbox_id": "s", "tree_scope": "all"},
+                       {"sandbox_id": "s", "action": "click", "x": 1, "y": 2, "tree": True})]}
+        self.assertEqual(de.tool_use(metrics, "tree")["tree_reads"], 2)
 
 
 class CommandTest(unittest.TestCase):
@@ -103,9 +125,9 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(tuple(allowed), de.TOOLS)
         self.assertEqual(config["mcpServers"]["desktop"]["args"], ["-sandbox", "gde-1", "-pixels", "-ssh", "u@h", "-sudo"])
         with tempfile.TemporaryDirectory() as d:
-            de.claude_command("p", Path(d), "/bin/mcp", de.Docker(), "gde-1", "tree-opt-in", 2.0, None)
+            de.claude_command("p", Path(d), "/bin/mcp", de.Docker(), "gde-1", "tree-always", 2.0, None)
             config = json.loads((Path(d) / "mcp.json").read_text())
-        self.assertEqual(config["mcpServers"]["desktop"]["args"], ["-sandbox", "gde-1", "-tree-opt-in"])
+        self.assertEqual(config["mcpServers"]["desktop"]["args"], ["-sandbox", "gde-1", "-tree-always"])
 
 
 class HostedTest(unittest.TestCase):

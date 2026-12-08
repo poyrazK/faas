@@ -147,6 +147,14 @@ type management struct {
 	// desktopExec runs the desktop tools' commands; nil means the session's
 	// data-plane exec operation (NewDesktopEvalServer sets its own).
 	desktopExec DesktopExec
+	// desktopTreeDefault answers every desktop screenshot with the focused
+	// window's accessibility tree unless the call says tree false
+	// (ADR-20261124075005 amendment 11). Off in the product since amendment
+	// 13; the desktop eval's tree-always variant sets it.
+	desktopTreeDefault bool
+	// desktopScreens remembers each desktop's screen size, for mapping act
+	// coordinates from scaled screenshots (ADR-20261124075005 amendment 16).
+	desktopScreens desktopScreenCache
 }
 
 // NewServer constructs a management server without making API calls.
@@ -336,7 +344,10 @@ func registerTool[In any](s *mcp.Server, m *management, name, description string
 	destructive := !readOnly
 	handler := toolHandler(m, name, readOnly, handle)
 	tool := &mcp.Tool{Name: name, Title: toolTitle(name), Description: description, OutputSchema: registeredToolOutputSchema(name), Annotations: &mcp.ToolAnnotations{Title: toolTitle(name), ReadOnlyHint: readOnly, DestructiveHint: &destructive, IdempotentHint: toolIdempotent(name, readOnly), OpenWorldHint: toolOpenWorld(name)}}
-	m.queueTool(name, description, func() { mcp.AddTool(s, tool, handler) })
+	m.queueTool(name, description, func() {
+		tool.InputSchema = toolInputSchema[In]()
+		mcp.AddTool(s, tool, handler)
+	})
 }
 
 func toolHandler[In any](m *management, name string, readOnly bool, handle func(context.Context, In) (any, error)) mcp.ToolHandlerFor[In, any] {

@@ -33,8 +33,14 @@ func open(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	pool := pgtest.Open(t)
 	ctx := context.Background()
-	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro');
-		CREATE TABLE orgs (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro');
+	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro',
+			status text NOT NULL DEFAULT 'active', abuse_hold_at timestamptz);
+		CREATE TABLE orgs (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro', personal_org boolean NOT NULL DEFAULT false,
+			personal_owner_account_id uuid, deleted_pending boolean NOT NULL DEFAULT false);
+		CREATE TABLE api_keys (id uuid PRIMARY KEY, account_id uuid NOT NULL, org_id uuid NOT NULL,
+			scopes text[] NOT NULL, status text NOT NULL DEFAULT 'active', expires_at timestamptz);
+		CREATE TABLE runtime_config_entries (config_key text NOT NULL, scope text NOT NULL, scope_id text NOT NULL,
+			effective_value jsonb, PRIMARY KEY (config_key,scope,scope_id));
 		CREATE TABLE resource_namespaces (id uuid PRIMARY KEY);
 		CREATE TABLE platform_tenants (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id), status text NOT NULL,
 			UNIQUE (account_id, id));
@@ -53,11 +59,26 @@ func open(t *testing.T) *pgxpool.Pool {
 		CREATE TABLE managed_realtime_endpoints (id uuid PRIMARY KEY);
 		CREATE TABLE notification_channels (id uuid PRIMARY KEY, account_id uuid NOT NULL);
 		CREATE TABLE jobs (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, status text NOT NULL DEFAULT 'active',
-			image_storage_key text, image_materialization_status text NOT NULL DEFAULT 'pending', image_materialization_error text);
-		CREATE TABLE apps (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, slug text NOT NULL, status text NOT NULL DEFAULT 'active');
+			image_ref text, image_storage_key text, image_materialization_status text NOT NULL DEFAULT 'pending', image_materialization_error text);
+		CREATE TABLE apps (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, slug text NOT NULL,
+			status text NOT NULL DEFAULT 'active', org_id uuid, sandbox_template boolean NOT NULL DEFAULT false);
+		CREATE TABLE layer_artifact_retention (storage_key text PRIMARY KEY, state text NOT NULL DEFAULT 'retained');
 		CREATE TABLE deployments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), app_id uuid NOT NULL, status text NOT NULL,
 			error text, rootfs_key text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now());`); err != nil {
 		t.Fatal(err)
+	}
+	// The sandbox pin trigger reuses the production layer retention fence.
+	retention, err := migrations.FS.ReadFile("20261004095153116_clone_layer_artifact_retention.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, fence, ok := strings.Cut(string(retention), "CREATE OR REPLACE FUNCTION require_retained_layer_artifact")
+	if !ok {
+		t.Fatal("layer retention migration lacks its reference fence")
+	}
+	fence, _, _ = strings.Cut(fence, "CREATE OR REPLACE FUNCTION guard_deployment_layer_artifacts")
+	if _, err := pool.Exec(ctx, "CREATE OR REPLACE FUNCTION require_retained_layer_artifact"+fence); err != nil {
+		t.Fatalf("apply layer reference fence: %v", err)
 	}
 	for _, name := range agentMigrations {
 		raw, err := migrations.FS.ReadFile(name)
@@ -89,7 +110,21 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261124075005 amendment 10: desktop profiles.
 		"20261204070303100_sandbox_desktop_profiles.sql", "20261204070303200_sandbox_desktop_profiles_validate.sql",
 		// ADR-20261203195815: organization profiles and session caps.
-		"20261204101334100_sandbox_browser_org_profiles_caps.sql", "20261205121410100_sandbox_session_locale.sql"} {
+		"20261204101334100_sandbox_browser_org_profiles_caps.sql", "20261205121410100_sandbox_session_locale.sql",
+		// ADR-20261205144118: browser viewport and device.
+		"20261205203354100_sandbox_session_device.sql",
+		// ADR-20261124075005 amendment 9 (kind CHECK v4), then ADR-20261206083500:
+		// browser network capture (kind CHECK v5, browser_capture_bodies).
+		"20261203092001501_sandbox_actions_desktop_tree.sql", "20261203092010122_sandbox_actions_desktop_tree_validate.sql",
+		"20261206084319100_sandbox_browser_capture.sql", "20261206084319200_sandbox_browser_capture_validate.sql",
+		// ADR-20261206152828: browser dialogs.
+		"20261206152828100_sandbox_browser_dialogs.sql", "20261206152828200_sandbox_browser_dialogs_validate.sql",
+		"20261206202656100_sandbox_cli_apps.sql", "20261206202656200_sandbox_cli_authorization.sql",
+		"20261206202656300_sandbox_app_read_boundaries.sql", "20261206202656400_sandbox_app_read_backfill.sql",
+		"20261206202656500_sandbox_protected_storage.sql", "20261206202656600_sandbox_protected_storage_indexes.sql",
+		"20261206202656700_sandbox_profile_app_read_backfill.sql",
+		// ADR-20261206194509: storage state kinds (kind CHECK v6).
+		"20261208090000100_sandbox_browser_storage_state.sql", "20261208090000200_sandbox_browser_storage_state_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -101,7 +136,7 @@ func open(t *testing.T) *pgxpool.Pool {
 	if _, err := pool.Exec(ctx, `INSERT INTO accounts VALUES ($1), ($2)`, account, other); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO orgs VALUES ($1, 'scale')`, testOrg); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO orgs (id, plan) VALUES ($1, 'scale')`, testOrg); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO resource_namespaces VALUES ($1), ($2), ($3)`, testOrg, account, other); err != nil {

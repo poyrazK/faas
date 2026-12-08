@@ -59,10 +59,39 @@
 //                                            browser downloaded since the
 //                                            last report (ADR-20261201180101)
 //
+//   gregale-browser act <kind> ... [--dialog accept|dismiss]
+//                       [--dialog-text-b64 B64]
+//                                            answer the tab's open dialog,
+//                                            or the first the action opens;
+//                                            the snapshot's dialogs lists
+//                                            the dialogs the action saw and
+//                                            dialog_open a dialog left open
+//                                            (ADR-20261206152828)
+//
+//   gregale-browser act network|console|network_body|har [--limit N]
+//                       [--after SEQ] [--errors] [--level L] [--entry SEQ]
+//                       [--path P] [-- url-filter]
+//                                            read the session's network and
+//                                            console capture, or write it as
+//                                            HAR (ADR-20261206083500 §4)
+//
+//   gregale-browser act storage_state_import --path P [--remove]
+//   gregale-browser act storage_state_export [--path P]
+//                                            load a Playwright storageState
+//                                            file into the default context,
+//                                            or write one (ADR-20261206194509)
+//
 // start saves downloads into /workspace/downloads, each at most
 // GREGALE_BROWSER_DOWNLOAD_MAX_MB (vmmd sets the plan's; 0 denies them).
 // GREGALE_BROWSER_LOCALE, GREGALE_BROWSER_TIMEZONE and GREGALE_BROWSER_GEO
-// (lat,long,accuracy) set what pages see (ADR-20261204171327 §3).
+// (lat,long,accuracy) set what pages see (ADR-20261204171327 §3);
+// GREGALE_BROWSER_VIEWPORT (WxH@scale), GREGALE_BROWSER_MOBILE and
+// GREGALE_BROWSER_USER_AGENT_B64 set the device they render as
+// (ADR-20261205144118 §3). GREGALE_BROWSER_CAPTURE_BODIES=1 keeps bodies in
+// the network capture, GREGALE_BROWSER_CAPTURE_BODIES_MB of them
+// (ADR-20261206083500 §3). GREGALE_BROWSER_DIALOGS (accept, dismiss or
+// leave; auto when unset) is how start answers the pages' JavaScript
+// dialogs (ADR-20261206152828 §2).
 //
 // Only Node built-ins: it runs from the read-only agent-base drive0.
 import { execFileSync, spawn } from 'node:child_process';
@@ -226,7 +255,7 @@ function launch(profile, extra, settings = localeSettings()) {
   // namespaces for Chromium's own. The background flags keep Chromium from
   // calling home (updates, sync, metrics) through the session's egress.
   const args = ['--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--no-first-run',
-    '--no-default-browser-check', '--window-size=1280,800', '--disable-background-networking', '--disable-component-update', '--disable-sync',
+    '--no-default-browser-check', windowSizeArg(settings), '--disable-background-networking', '--disable-component-update', '--disable-sync',
     '--disable-domain-reliability', '--metrics-recording-only', '--no-pings', '--remote-debugging-address=127.0.0.1', `--remote-debugging-port=${CDP_PORT}`,
     '--remote-allow-origins=*', `--user-data-dir=${profile}`, ...browserIdentityArgs(chromiumUserAgent(chromiumPath())),
     ...localeArgs(settings), ...extra, 'about:blank'];
@@ -251,7 +280,105 @@ export function localeSettings(env = process.env) {
   if (geo.length === 3 && geo.every(Number.isFinite) && Math.abs(geo[0]) <= 90 && Math.abs(geo[1]) <= 180 && geo[2] >= 1 && geo[2] <= 100000) {
     out.geo = { latitude: geo[0], longitude: geo[1], accuracy: geo[2] };
   }
+  return { ...out, ...deviceSettings(env) };
+}
+
+// deviceSettings reads the session's device from the start command's
+// environment (ADR-20261205144118 §3): its viewport and whether it is
+// mobile, and its user agent ({chrome} is Chromium's version). vmmd checked
+// them; a value out of bounds here is left out.
+export function deviceSettings(env = process.env) {
+  const out = {};
+  const m = /^(\d{3,4})x(\d{3,4})@(\d+(?:\.\d+)?)$/.exec(env.GREGALE_BROWSER_VIEWPORT || '');
+  if (m) {
+    const [width, height, scale] = [Number(m[1]), Number(m[2]), Number(m[3])];
+    if (width >= 240 && width <= 3840 && height >= 240 && height <= 2160 && scale >= 1 && scale <= 4) {
+      out.viewport = { width, height, scale, mobile: env.GREGALE_BROWSER_MOBILE === '1' };
+    }
+  }
+  if (env.GREGALE_BROWSER_USER_AGENT_B64) {
+    const ua = Buffer.from(env.GREGALE_BROWSER_USER_AGENT_B64, 'base64').toString('latin1');
+    if (ua.length >= 1 && ua.length <= 512 && /^[\x20-\x7e]+$/.test(ua)) {
+      out.userAgent = ua;
+    }
+  }
   return out;
+}
+
+// windowSizeArg is Chromium's window for settings: the session's viewport,
+// else 1280×800.
+export function windowSizeArg(settings) {
+  const v = settings.viewport;
+  return v ? `--window-size=${v.width},${v.height}` : '--window-size=1280,800';
+}
+
+// sessionViewport is the size pages start at: the session's viewport, else
+// 1280×800. The live view starts there and then follows the frames.
+export function sessionViewport(settings = deviceSettings()) {
+  const v = settings.viewport;
+  return v ? { width: v.width, height: v.height } : { width: 1280, height: 800 };
+}
+
+// deviceUserAgent is template with {chrome} replaced by the Chromium
+// version desktopUA names (desktopUserAgent's), for a device user agent
+// that keeps the session's real version.
+//
+// Without a version it answers '' when template needs one: no override
+// beats a user agent with a hole in it.
+export function deviceUserAgent(template, desktopUA) {
+  const version = chromiumVersion(desktopUA);
+  if (!version && template.includes('{chrome}')) {
+    return '';
+  }
+  return template.replaceAll('{chrome}', version);
+}
+
+// chromiumVersion is the full version desktopUA (desktopUserAgent's) names,
+// or ''.
+function chromiumVersion(desktopUA) {
+  return /Chrome\/(\d+\.\d+\.\d+\.\d+)/.exec(desktopUA || '')?.[1] || '';
+}
+
+// userAgentMetadata is the client-hints identity (Sec-CH-UA-*,
+// navigator.userAgentData) for an Android device user agent, so the hints
+// say what the user agent says. Any other user agent gets none: Chromium then
+// sends no client hints, as Chrome on iOS (WebKit) does not either.
+export function userAgentMetadata(ua, desktopUA) {
+  const android = /\(Linux; Android ([\d.]+); ([^)]+)\)/.exec(ua);
+  const version = chromiumVersion(desktopUA);
+  if (!android || !version) {
+    return null;
+  }
+  const major = version.split('.')[0];
+  return {
+    brands: [{ brand: 'Chromium', version: major }, { brand: 'Not_A Brand', version: '24' }],
+    fullVersionList: [{ brand: 'Chromium', version }, { brand: 'Not_A Brand', version: '24.0.0.0' }],
+    platform: 'Android', platformVersion: android[1], architecture: '', model: android[2], mobile: /\bMobile\b/.test(ua),
+  };
+}
+
+// screenshotParams are Page.captureScreenshot's for a page whose viewport
+// is view: a high-density device is captured at one image pixel per CSS
+// pixel, so a phone's screenshot stays the size of its viewport rather than
+// three times it, and within the action's size cap.
+export function screenshotParams(view) {
+  const params = { format: 'jpeg', quality: 70 };
+  if (view && view.dpr > 1 && view.width > 0 && view.height > 0) {
+    params.clip = { x: view.x, y: view.y, width: view.width, height: view.height, scale: 1 / view.dpr };
+  }
+  return params;
+}
+
+// userAgentPlatform is navigator.platform for a user agent's device, or ''
+// to keep Chromium's.
+export function userAgentPlatform(ua) {
+  if (/\biPhone\b/.test(ua)) {
+    return 'iPhone';
+  }
+  if (/\biPad\b/.test(ua)) {
+    return 'iPad';
+  }
+  return /\bAndroid\b/.test(ua) ? 'Linux armv8l' : '';
 }
 
 // localeEnv is Chromium's environment for settings: TZ, every page's zone.
@@ -275,6 +402,10 @@ export function localeArgs(settings) {
 // browser's default context the session's settings before it runs: the
 // locale (headless Chromium formats Intl in en-US whatever --lang says) and
 // the location. The zone needs none: TZ sets it for every page.
+//
+// They also emulate the session's device (ADR-20261205144118 §3): its
+// viewport, touch for a mobile one, and its user agent, which settings
+// carries with {chrome} already replaced.
 export function localePageCommands(settings) {
   const out = [];
   if (settings.locale) {
@@ -282,6 +413,29 @@ export function localePageCommands(settings) {
   }
   if (settings.geo) {
     out.push(['Emulation.setGeolocationOverride', settings.geo]);
+  }
+  const v = settings.viewport;
+  if (v) {
+    out.push(['Emulation.setDeviceMetricsOverride', { width: v.width, height: v.height, deviceScaleFactor: v.scale, mobile: v.mobile,
+      screenWidth: v.width, screenHeight: v.height }]);
+    if (v.mobile) {
+      out.push(['Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }]);
+    }
+  }
+  if (settings.userAgent) {
+    const ua = { userAgent: settings.userAgent };
+    const platform = userAgentPlatform(settings.userAgent);
+    if (platform) {
+      ua.platform = platform;
+    }
+    if (settings.locale) {
+      // The override replaces Accept-Language too: keep the session's.
+      ua.acceptLanguage = localeArgs(settings)[1].slice('--accept-lang='.length);
+    }
+    if (settings.userAgentMetadata) {
+      ua.userAgentMetadata = settings.userAgentMetadata;
+    }
+    out.push(['Emulation.setUserAgentOverride', ua]);
   }
   return out;
 }
@@ -316,12 +470,13 @@ const localeWatch = {
 // reconnecting after Chromium restarts (a profile load). It attaches to
 // each page as it is created, paused, sets the override and lets it run;
 // a page whose override failed still runs. The location permission is
-// granted to every origin: the page still asks for it.
-async function watchLocale(port = CDP_PORT, settings = localeSettings()) {
-  const commands = localePageCommands(settings);
-  if (commands.length === 0) {
-    return;
-  }
+// granted to every origin: the page still asks for it. It also feeds every
+// page's network and console events, in every context, into capture
+// (ADR-20261206083500 §1), with a page's iframes and dedicated workers.
+async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture = captureStore(), dialogs = dialogStore()) {
+  const desktopUA = settings.userAgent ? chromiumUserAgent(chromiumPath()) : '';
+  const ua = settings.userAgent ? deviceUserAgent(settings.userAgent, desktopUA) : '';
+  const commands = localePageCommands({ ...settings, userAgent: ua, userAgentMetadata: ua ? userAgentMetadata(ua, desktopUA) : null });
   localeWatch.set(false);
   for (;;) {
     try {
@@ -329,20 +484,66 @@ async function watchLocale(port = CDP_PORT, settings = localeSettings()) {
       const ws = await connect(version);
       const closed = new Promise((r) => ws.addEventListener('close', r, { once: true }));
       const cdp = cdpSession(ws);
-      cdp.on('Target.attachedToTarget', ({ sessionId, targetInfo, waitingForDebugger }) => {
-        // Target.getBrowserContexts lists the contexts clients created, not
-        // the default one.
-        const apply = targetInfo?.type !== 'page'
-          ? Promise.resolve()
-          : cdp.send('Target.getBrowserContexts')
-            .then((r) => r.browserContextIds || [], () => [])
-            .then((created) => localeOwnsPage(targetInfo, created)
-              && Promise.all(commands.map(([m, p]) => cdp.send(m, p, sessionId).catch(() => {}))));
-        apply.finally(() => {
+      const tabOf = new Map();
+      // clientPage: the session's page is in a context a CDP client created
+      // (ADR-20261206152828 §1); roots are the page sessions themselves.
+      const clientPage = new Map();
+      const roots = new Set();
+      dialogs.reset();
+      watchCapture(cdp, tabOf, capture);
+      watchDialogs(cdp, tabOf, dialogs, (s) => clientPage.get(s) || false);
+      cdp.on('Page.frameNavigated', ({ frame }, s) => {
+        if (s && !clientPage.get(s) && frame && !frame.parentId) {
+          capture.visit(frame.url);
+        }
+      });
+      const apply = (list, sessionId) => Promise.all(list.map(([m, p]) => cdp.send(m, p, sessionId).catch(() => {})));
+      cdp.on('Target.attachedToTarget', ({ sessionId, targetInfo, waitingForDebugger }, parent) => {
+        const run = () => {
           if (waitingForDebugger) {
             cdp.send('Runtime.runIfWaitingForDebugger', {}, sessionId).catch(() => {});
           }
-        });
+        };
+        const type = targetInfo?.type;
+        if (parent) {
+          // A page's own child: an out-of-process iframe or a worker.
+          tabOf.set(sessionId, tabOf.get(parent) || '');
+          clientPage.set(sessionId, clientPage.get(parent) || false);
+          if (type !== 'iframe' && type !== 'worker') {
+            run();
+            return;
+          }
+          const child = capturePageCommands(type, capture.bodies, capture.bodiesMax);
+          withinMs(apply(type === 'iframe' ? [...child, DIALOG_PAGE_COMMAND] : child, sessionId), 5_000).finally(run);
+          return;
+        }
+        if (type !== 'page') {
+          run();
+          return;
+        }
+        tabOf.set(sessionId, targetInfo.targetId);
+        roots.add(sessionId);
+        // Target.getBrowserContexts lists the contexts clients created, not
+        // the default one.
+        const own = cdp.send('Target.getBrowserContexts')
+          .then((r) => r.browserContextIds || [], () => [])
+          .then((created) => {
+            const owns = localeOwnsPage(targetInfo, created);
+            clientPage.set(sessionId, !owns);
+            return owns ? commands : [];
+          });
+        // The page runs once its overrides, capture and dialog watch are
+        // applied, or after 5 s if one never answers, so no page stays
+        // paused for good.
+        withinMs(own.then((list) => apply([...capturePageCommands(type, capture.bodies, capture.bodiesMax), DIALOG_PAGE_COMMAND, ...list],
+          sessionId)), 5_000).finally(run);
+      });
+      cdp.on('Target.detachedFromTarget', ({ sessionId }) => {
+        if (roots.delete(sessionId)) {
+          dialogs.gone(tabOf.get(sessionId));
+        }
+        tabOf.delete(sessionId);
+        clientPage.delete(sessionId);
       });
       if (settings.geo) {
         await cdp.send('Browser.grantPermissions', { permissions: ['geolocation'] });
@@ -428,21 +629,28 @@ async function start(extra, live = { viewers: 5, fps: 10 }) {
       done({ ok: false, error: `the profile was not loaded: ${err.message}` });
     });
   });
-  watchLocale().catch((err) => console.error(`gregale-browser: locale: ${err.message}`));
+  const capture = captureStore(captureSettings());
+  const dialogs = dialogStore({ ...dialogSettings(), humanControl: () => heldControl(),
+    log: (e) => {
+      capture.console(e.tab, { time: Date.now(), level: 'info', source: 'dialog', text: dialogText(e), url: e.url, line: 0 });
+      recordEvent('dialog', { type: e.type, answer: e.answer, by: e.by });
+    } });
+  captureServer(capture, captureSocket(), undefined, dialogs);
+  watchLocale(CDP_PORT, localeSettings(), capture, dialogs).catch((err) => console.error(`gregale-browser: locale: ${err.message}`));
   // The relay is what the ready check polls: a session is ready once its
   // pages get its location.
   await withinMs(localeWatch.attached(), 10_000);
   relay();
   watchDownloads().catch((err) => console.error(`gregale-browser: downloads: ${err.message}`));
   if (live.viewers > 0) {
-    liveServer(LIVE_PORT, live);
+    liveServer(LIVE_PORT, { ...live, dialogs });
   }
   recordLoop();
   console.log(`gregale-browser: CDP at http://127.0.0.1:${RELAY_PORT}`);
 }
 
 // cdpSession speaks CDP over one WebSocket: send resolves with a command's
-// result, and on(method) hears its events.
+// result, and on(method) hears its events with the session they came from.
 export function cdpSession(ws) {
   let next = 0;
   const pending = new Map();
@@ -459,8 +667,9 @@ export function cdpSession(ws) {
       }
       return;
     }
+    // A flattened page's events carry its session; listeners get it too.
     for (const fn of listeners.get(msg.method) || []) {
-      fn(msg.params || {});
+      fn(msg.params || {}, msg.sessionId);
     }
   });
   ws.addEventListener('close', () => {
@@ -777,6 +986,25 @@ export function actArgs(argv) {
       out.tool = raw;
       continue;
     }
+    if (flag === '--dialog') {
+      // ADR-20261206152828 §3: answer the tab's open dialog, or the first
+      // one the action opens.
+      if (raw !== 'accept' && raw !== 'dismiss') {
+        throw new Error('gregale-browser act: --dialog must be accept or dismiss');
+      }
+      out.dialog = { accept: raw === 'accept' };
+      continue;
+    }
+    if (flag === '--dialog-text-b64') {
+      if (!/^[A-Za-z0-9+/]*={0,2}$/.test(raw || '')) {
+        throw new Error('gregale-browser act: --dialog-text-b64 must be base64');
+      }
+      out.dialogText = Buffer.from(raw, 'base64').toString('utf8');
+      if ([...out.dialogText].length > DIALOG_TEXT_MAX) {
+        throw new Error(`gregale-browser act: a dialog answer's text is at most ${DIALOG_TEXT_MAX} characters`);
+      }
+      continue;
+    }
     if (flag === '--action-id') {
       // The action's ID, for the session recording's timeline only.
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(raw)) {
@@ -845,6 +1073,16 @@ export function actArgs(argv) {
       return out.arguments !== null && typeof out.arguments === 'object' && !Array.isArray(out.arguments);
     },
   };
+  if (out.dialogText !== undefined) {
+    if (!out.dialog || !out.dialog.accept) {
+      throw new Error('gregale-browser act: --dialog-text-b64 goes with --dialog accept');
+    }
+    out.dialog.text = out.dialogText;
+  }
+  delete out.dialogText;
+  if (out.dialog && kind === 'mcp') {
+    throw new Error("gregale-browser act mcp: takes no --dialog; the session's dialog policy answers its dialogs");
+  }
   if (!need[kind]()) {
     throw new Error(`gregale-browser act ${kind}: missing its argument (navigate, tab_open: -- <url>; click, hover: --ref; ` +
       'type: --ref and -- <text>; select: --ref and -- <values>; upload: --ref and -- <paths under /workspace>; press: --key; ' +
@@ -1036,6 +1274,13 @@ async function pageTargets(port) {
 // keeps the result.
 async function syncTabs(port) {
   let pages = await pageTargets(port);
+  // A storage state action that ran out of time can leave its background
+  // tab (ADR-20261206194509 §3); it is never one of the session's tabs.
+  const leftover = pages.filter((p) => storageStatePageURL(p.url));
+  for (const p of leftover) {
+    await cdpJSON(port, 'GET', `/json/close/${p.id}`).catch(() => {});
+  }
+  pages = pages.filter((p) => !leftover.includes(p));
   const state = reconcileTabs(readTabs(), pages);
   for (const id of state.close) {
     await cdpJSON(port, 'GET', `/json/close/${id}`).catch(() => {});
@@ -1084,7 +1329,7 @@ const URL_HAS_FN = `function (t) { return this.location.href.includes(t); }`;
 // actOn takes one action on the session's active tab and returns its
 // snapshot. Refs belong to the last snapshot, so an unknown ref fails
 // rather than acting elsewhere.
-export async function actOn(port, args) {
+export async function actOn(port, args, dialogs = null) {
   const deadline = Date.now() + args.timeout * 1000;
   let { state, pages } = await syncTabs(port);
   let blocked = 0;
@@ -1125,6 +1370,10 @@ export async function actOn(port, args) {
       break;
   }
   let target = pages.find((p) => p.id === state.active);
+  // watchTab is the tab the action is on: the one it started on, then a
+  // page it opened.
+  let watchTab = target.id;
+  let polling = true;
   await cdpJSON(port, 'GET', `/json/activate/${target.id}`).catch(() => {});
   let ws = await connect(target);
   let cdp = cdpSession(ws);
@@ -1153,7 +1402,35 @@ export async function actOn(port, args) {
       await c.send('Network.enable');
     };
     listen(cdp);
-    await enable(cdp);
+    // ADR-20261206152828 §3-4: the action answers the tab's open dialog, or
+    // arms an answer for the first one it opens; without one, a tab whose
+    // dialog stays open is reported instead of hanging the action. The
+    // tab is polled rather than watched for Page.javascriptDialogOpening:
+    // a dialog that opened before this session enabled Page sends none.
+    let onBlocked;
+    const dialogBlock = new Promise((r) => (onBlocked = r));
+    if (dialogs) {
+      if (args.dialog) {
+        await dialogs.arm(watchTab, args.dialog.accept, args.dialog.text);
+      } else {
+        const open = await dialogs.open(watchTab);
+        if (open) {
+          return await dialogBlocked(port, target, open);
+        }
+      }
+      (async () => {
+        for (let n = 0; polling;) {
+          await new Promise((r) => setTimeout(r, DIALOG_BLOCKED_CHECK_MS));
+          const tab = watchTab;
+          const d = polling ? await dialogs.open(tab).catch(() => null) : null;
+          n = d && tab === watchTab ? n + 1 : 0;
+          if (n >= 3) {
+            onBlocked(d);
+            return;
+          }
+        }
+      })().catch(() => {});
+    }
     const left = () => Math.max(0, deadline - Date.now() - 2000);
     // settle waits for a load the action started, or briefly for one to
     // start, leaving time to read the page.
@@ -1197,171 +1474,228 @@ export async function actOn(port, args) {
       await cdp.send('Input.dispatchKeyEvent', { type: k.text ? 'keyDown' : 'rawKeyDown', ...k });
       await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: k.key, code: k.code, windowsVirtualKeyCode: k.windowsVirtualKeyCode });
     };
-    let waitMet;
-    switch (args.kind) {
-      case 'navigate':
-      case 'tab_open': {
-        const nav = await cdp.send('Page.navigate', { url: args.value });
-        if (nav.errorText === 'net::ERR_ABORTED') {
-          // The URL answered with a download (or no content): the page stays
-          // where it was and the result's downloads report the file
-          // (ADR-20261201180101 §2).
+    const work = (async () => {
+      // Enabling Page on a tab whose dialog is open waits for the dialog,
+      // so it runs in the race with the blocked-tab check.
+      await enable(cdp);
+      let waitMet;
+      switch (args.kind) {
+        case 'navigate':
+        case 'tab_open': {
+          const nav = await cdp.send('Page.navigate', { url: args.value });
+          if (nav.errorText === 'net::ERR_ABORTED') {
+            // The URL answered with a download (or no content): the page stays
+            // where it was and the result's downloads report the file
+            // (ADR-20261201180101 §2).
+            await settle(500);
+            break;
+          }
+          if (nav.errorText) {
+            throw new Error(`could not load ${args.value}: ${nav.errorText}`);
+          }
+          loading = true;
+          await settle(0);
+          break;
+        }
+        case 'click': {
+          const at = await point();
+          for (const type of ['mousePressed', 'mouseReleased']) {
+            await cdp.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 });
+          }
           await settle(500);
           break;
         }
-        if (nav.errorText) {
-          throw new Error(`could not load ${args.value}: ${nav.errorText}`);
+        case 'hover': {
+          const at = await point();
+          await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y });
+          await settle(300);
+          break;
         }
-        loading = true;
-        await settle(0);
-        break;
-      }
-      case 'click': {
-        const at = await point();
-        for (const type of ['mousePressed', 'mouseReleased']) {
-          await cdp.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 });
-        }
-        await settle(500);
-        break;
-      }
-      case 'hover': {
-        const at = await point();
-        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y });
-        await settle(300);
-        break;
-      }
-      case 'type': {
-        await point();
-        if (!(await evaluate(clearScript(args.ref)))) {
-          throw refError();
-        }
-        await cdp.send('Input.insertText', { text: args.value });
-        if (args.submit) {
-          await key('Enter');
-          await settle(500);
-        }
-        break;
-      }
-      case 'select': {
-        await point();
-        const r = await callOn(refObject, SELECT_FN, [args.values]);
-        if (!r) {
-          throw refError();
-        }
-        if (r.value) {
-          throw new Error(`select: ${r.value}`);
-        }
-        await settle(300);
-        break;
-      }
-      case 'upload': {
-        await point();
-        const r = await callOn(refObject, FILE_INPUT_FN);
-        if (!r) {
-          throw refError();
-        }
-        if (!r.value) {
-          throw new Error(`ref ${args.ref} is not a file input`);
-        }
-        if (r.value === 'single' && args.values.length > 1) {
-          throw new Error(`ref ${args.ref} takes one file`);
-        }
-        for (const p of args.values) {
-          if (!existsSync(p)) {
-            throw new Error(`upload: ${p} does not exist; write it into the session's workspace first`);
+        case 'type': {
+          await point();
+          if (!(await evaluate(clearScript(args.ref)))) {
+            throw refError();
           }
-        }
-        await cdp.send('DOM.setFileInputFiles', { files: args.values, objectId: r.objectId });
-        await settle(300);
-        break;
-      }
-      case 'wait': {
-        const until = Date.now() + (args.waitFor === 'ms' ? Math.min(args.ms, left()) : left());
-        const met = async () => {
-          switch (args.waitFor) {
-            case 'text':
-              return !!(await callOn('document', HAS_TEXT_FN, [args.value]))?.value;
-            case 'url_contains':
-              return !!(await callOn('window', URL_HAS_FN, [args.value]))?.value;
-            case 'ref_gone':
-              return !(await evaluate(`!!${refObject}`));
-            case 'load':
-              return !loading && (await evaluate('document.readyState')) === 'complete';
-            default:
-              return false;
+          await cdp.send('Input.insertText', { text: args.value });
+          if (args.submit) {
+            await key('Enter');
+            await settle(500);
           }
-        };
-        waitMet = args.waitFor === 'ms';
-        while (Date.now() < until) {
-          if (args.waitFor !== 'ms' && (await met().catch(() => false))) {
-            waitMet = true;
-            break;
+          break;
+        }
+        case 'select': {
+          await point();
+          const r = await callOn(refObject, SELECT_FN, [args.values]);
+          if (!r) {
+            throw refError();
           }
-          await new Promise((r) => setTimeout(r, Math.min(250, Math.max(0, until - Date.now()))));
+          if (r.value) {
+            throw new Error(`select: ${r.value}`);
+          }
+          await settle(300);
+          break;
         }
-        break;
-      }
-      case 'press':
-        await key(args.key);
-        await settle(300);
-        break;
-      case 'scroll':
-        await evaluate(`window.scrollBy(0, ${args.direction === 'up' ? -1 : 1} * Math.round(window.innerHeight * 0.9))`);
-        break;
-      case 'back': {
-        const history = await cdp.send('Page.getNavigationHistory');
-        if (history.currentIndex < 1) {
-          throw new Error('there is no page to go back to');
+        case 'upload': {
+          await point();
+          const r = await callOn(refObject, FILE_INPUT_FN);
+          if (!r) {
+            throw refError();
+          }
+          if (!r.value) {
+            throw new Error(`ref ${args.ref} is not a file input`);
+          }
+          if (r.value === 'single' && args.values.length > 1) {
+            throw new Error(`ref ${args.ref} takes one file`);
+          }
+          for (const p of args.values) {
+            if (!existsSync(p)) {
+              throw new Error(`upload: ${p} does not exist; write it into the session's workspace first`);
+            }
+          }
+          await cdp.send('DOM.setFileInputFiles', { files: args.values, objectId: r.objectId });
+          await settle(300);
+          break;
         }
-        await cdp.send('Page.navigateToHistoryEntry', { entryId: history.entries[history.currentIndex - 1].id });
-        loading = true;
-        await settle(0);
-        break;
+        case 'wait': {
+          const until = Date.now() + (args.waitFor === 'ms' ? Math.min(args.ms, left()) : left());
+          const met = async () => {
+            switch (args.waitFor) {
+              case 'text':
+                return !!(await callOn('document', HAS_TEXT_FN, [args.value]))?.value;
+              case 'url_contains':
+                return !!(await callOn('window', URL_HAS_FN, [args.value]))?.value;
+              case 'ref_gone':
+                return !(await evaluate(`!!${refObject}`));
+              case 'load':
+                return !loading && (await evaluate('document.readyState')) === 'complete';
+              default:
+                return false;
+            }
+          };
+          waitMet = args.waitFor === 'ms';
+          while (Date.now() < until) {
+            if (args.waitFor !== 'ms' && (await met().catch(() => false))) {
+              waitMet = true;
+              break;
+            }
+            await new Promise((r) => setTimeout(r, Math.min(250, Math.max(0, until - Date.now()))));
+          }
+          break;
+        }
+        case 'press':
+          await key(args.key);
+          await settle(300);
+          break;
+        case 'scroll':
+          await evaluate(`window.scrollBy(0, ${args.direction === 'up' ? -1 : 1} * Math.round(window.innerHeight * 0.9))`);
+          break;
+        case 'back': {
+          const history = await cdp.send('Page.getNavigationHistory');
+          if (history.currentIndex < 1) {
+            throw new Error('there is no page to go back to');
+          }
+          await cdp.send('Page.navigateToHistoryEntry', { entryId: history.entries[history.currentIndex - 1].id });
+          loading = true;
+          await settle(0);
+          break;
+        }
+        default:
+          break;
       }
-      default:
-        break;
-    }
-    // A page the action opened (a link with target=_blank, window.open)
-    // becomes the active tab, and the snapshot reads it.
-    const after = await syncTabs(port);
-    blocked += after.blocked;
-    if (after.state.active !== target.id) {
-      ws.close();
-      target = after.pages.find((p) => p.id === after.state.active);
-      await cdpJSON(port, 'GET', `/json/activate/${target.id}`).catch(() => {});
-      ws = await connect(target);
-      cdp = cdpSession(ws);
-      status = 0;
-      listen(cdp);
-      await enable(cdp);
-      if ((await evaluate('document.readyState')) !== 'complete') {
-        loading = true;
-        await settle(0);
+      // A page the action opened (a link with target=_blank, window.open)
+      // becomes the active tab, and the snapshot reads it.
+      const after = await syncTabs(port);
+      blocked += after.blocked;
+      if (after.state.active !== target.id) {
+        ws.close();
+        target = after.pages.find((p) => p.id === after.state.active);
+        // The opened page's dialogs are the action's now: an answer its
+        // first tab did not use moves with it, and the blocked check
+        // watches it (ADR-20261206152828 §3).
+        const from = watchTab;
+        watchTab = target.id;
+        if (dialogs && args.dialog && (await dialogs.disarm(from))) {
+          await dialogs.arm(watchTab, args.dialog.accept, args.dialog.text);
+        }
+        await cdpJSON(port, 'GET', `/json/activate/${target.id}`).catch(() => {});
+        ws = await connect(target);
+        cdp = cdpSession(ws);
+        status = 0;
+        listen(cdp);
+        await enable(cdp);
+        if ((await evaluate('document.readyState')) !== 'complete') {
+          loading = true;
+          await settle(0);
+        }
       }
+      const snap = await evaluate(snapshotScript(args.maxChars));
+      const page = { url: snap.url, title: snap.title, status, elements: snap.elements, more_elements: snap.more_elements,
+        text: snap.text, truncated: snap.truncated, tabs: tabsView(after.state, after.pages) };
+      if (blocked > 0) {
+        page.popups_blocked = blocked;
+      }
+      if (waitMet !== undefined) {
+        page.wait_met = waitMet;
+      }
+      const challenge = await detectChallenge(() => evaluate(CHALLENGE_SIGNALS));
+      if (challenge) {
+        page.challenge = challenge;
+      }
+      if (args.screenshot) {
+        const view = await evaluate('({x: scrollX, y: scrollY, width: innerWidth, height: innerHeight, dpr: devicePixelRatio})').catch(() => null);
+        const shot = await cdp.send('Page.captureScreenshot', screenshotParams(view));
+        const image = Buffer.from(shot.data, 'base64');
+        writeFileSync(args.screenshot, image, { mode: 0o600 });
+        page.screenshot_bytes = image.length;
+      }
+      return page;
+    })();
+    work.catch(() => {});
+    const out = await Promise.race([work, dialogBlock.then((d) => ({ [DIALOG_BLOCKED]: d }))]);
+    if (out && out[DIALOG_BLOCKED]) {
+      return await dialogBlocked(port, target, out[DIALOG_BLOCKED]);
     }
-    const snap = await evaluate(snapshotScript(args.maxChars));
-    const page = { url: snap.url, title: snap.title, status, elements: snap.elements, more_elements: snap.more_elements,
-      text: snap.text, truncated: snap.truncated, tabs: tabsView(after.state, after.pages) };
-    if (blocked > 0) {
-      page.popups_blocked = blocked;
-    }
-    if (waitMet !== undefined) {
-      page.wait_met = waitMet;
-    }
-    const challenge = await detectChallenge(() => evaluate(CHALLENGE_SIGNALS));
-    if (challenge) {
-      page.challenge = challenge;
-    }
-    if (args.screenshot) {
-      const shot = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 70 });
-      const image = Buffer.from(shot.data, 'base64');
-      writeFileSync(args.screenshot, image, { mode: 0o600 });
-      page.screenshot_bytes = image.length;
-    }
-    return page;
+    return out;
   } finally {
+    polling = false;
     ws.close();
+    if (dialogs && args.dialog) {
+      await dialogs.disarm(watchTab);
+    }
   }
+}
+
+const DIALOG_BLOCKED = Symbol('dialog blocked');
+// DIALOG_BLOCKED_CHECK_MS spaces act's checks that a dialog its tab opened
+// is still open: three in a row and the tab is blocked.
+const DIALOG_BLOCKED_CHECK_MS = 250;
+
+// dialogBlocked is act's answer when its tab has a dialog open: the page
+// runs no script until the dialog is answered, so there is no snapshot,
+// only the tab and the dialog (ADR-20261206152828 §4).
+async function dialogBlocked(port, target, d) {
+  const { state, pages } = await syncTabs(port);
+  const p = pages.find((x) => x.id === target.id) || target;
+  return { url: p.url || '', title: p.title || '', status: 0, elements: [], text: '', truncated: false,
+    tabs: tabsView(state, pages), dialog_open: dialogOnTab(d, state) };
+}
+
+// reportedDialogs are the dialogs an action saw, less the one that stopped
+// it: that one is reported once, as dialog_open.
+export function reportedDialogs(seen, open) {
+  return seen.filter((d) => !(open && d.answer === 'open' && d.tab === open.tab && d.type === open.type && d.message === open.message));
+}
+
+// dialogOnTab is a dialog with its tab's number in place of its target ID.
+export function dialogOnTab(d, state) {
+  const v = { ...d };
+  const n = state.order.indexOf(d.tab) + 1;
+  if (n > 0) {
+    v.tab = n;
+  } else {
+    delete v.tab;
+  }
+  return v;
 }
 
 // ---- Playwright MCP (ADR-20261202083459 §4) --------------------------------
@@ -1802,7 +2136,7 @@ const LIVE_KEYS = {
 // liveInput turns one viewer message into the CDP commands that act it out
 // on the page, or null for a message that is not input. Only these shapes
 // pass; numbers are clamped to the viewport.
-export function liveInput(msg, viewport = { width: 1280, height: 800 }) {
+export function liveInput(msg, viewport = sessionViewport()) {
   const num = (v, lo, hi) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : lo);
   const x = num(msg.x, 0, viewport.width);
   const y = num(msg.y, 0, viewport.height);
@@ -1847,7 +2181,7 @@ export function liveInput(msg, viewport = { width: 1280, height: 800 }) {
 }
 
 // liveServer serves the live view on LIVE_PORT until the process ends.
-export function liveServer(port, { viewers: maxViewers, fps }) {
+export function liveServer(port, { viewers: maxViewers, fps, dialogs = null }) {
   const viewers = new Map();
   let nextID = 0;
   let control = null; // { holder, since, until? }
@@ -1861,10 +2195,25 @@ export function liveServer(port, { viewers: maxViewers, fps }) {
       v.socket.write(wsFrame(0x1, JSON.stringify(obj)));
     }
   };
+  // showDialog tells every viewer about the active tab's open dialog
+  // (ADR-20261206152828 §5); only the person in control may answer it.
+  const showDialog = () => {
+    if (!dialogs) {
+      return;
+    }
+    const d = dialogs.openOn(readTabs().active);
+    for (const v of viewers.values()) {
+      send(v, { type: 'dialog', dialog: d ? dialogView(d) : null });
+    }
+  };
+  if (dialogs) {
+    dialogs.subscribe(showDialog);
+  }
   const announce = () => {
     for (const v of viewers.values()) {
       send(v, { type: 'control', mode: v.mode, holder: control ? (control.holder === v.id ? 'you' : 'someone') : null });
     }
+    showDialog();
   };
   const setControl = (c) => {
     clearTimeout(releaseTimer);
@@ -1879,6 +2228,10 @@ export function liveServer(port, { viewers: maxViewers, fps }) {
         writeFileSync(join(stateDir(), 'handback'), String(Date.now()), { mode: 0o600 });
       } catch {
         // The marker is a hint.
+      }
+      // Dialogs left open for the person get the session's policy now.
+      if (dialogs) {
+        dialogs.released();
       }
     }
     announce();
@@ -1914,20 +2267,21 @@ export function liveServer(port, { viewers: maxViewers, fps }) {
     if (!active || (cast && cast.target === active.id)) {
       return;
     }
+    showDialog();
     stopCast();
     const ws = await connect(active).catch(() => null);
     if (!ws) {
       return;
     }
     const cdp = cdpSession(ws);
-    cast = { target: active.id, ws, cdp, viewport: { width: 1280, height: 800 } };
+    cast = { target: active.id, ws, cdp, viewport: sessionViewport() };
     const mine = cast;
     cdp.on('Page.screencastFrame', (p) => {
       if (cast !== mine) {
         return;
       }
       const m = p.metadata || {};
-      mine.viewport = { width: m.deviceWidth || 1280, height: m.deviceHeight || 800 };
+      mine.viewport = { width: m.deviceWidth || mine.viewport.width, height: m.deviceHeight || mine.viewport.height };
       const now = Date.now();
       const wait = Math.max(0, lastFrame + 1000 / fps - now);
       // Acknowledging late is how the screencast is throttled to fps.
@@ -1973,7 +2327,17 @@ export function liveServer(port, { viewers: maxViewers, fps }) {
           writeTabs({ order: s.order, active: id });
           cdpJSON(CDP_PORT, 'GET', `/json/activate/${id}`).catch(() => {});
           follow().catch(() => {});
+          showDialog();
         }
+        return;
+      }
+      case 'dialog': {
+        if (!dialogs || !control || control.holder !== v.id) {
+          return;
+        }
+        const accept = msg.accept === true;
+        const text = accept && typeof msg.text === 'string' ? [...msg.text].slice(0, DIALOG_TEXT_MAX).join('') : undefined;
+        dialogs.answer(readTabs().active, accept, text, 'person');
         return;
       }
       default: {
@@ -2076,7 +2440,7 @@ export function liveServer(port, { viewers: maxViewers, fps }) {
   return server;
 }
 
-const LIVE_PAGE = `<!doctype html>
+export const LIVE_PAGE = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Live browser</title>
 <style>
@@ -2089,29 +2453,42 @@ header{display:flex;gap:12px;align-items:center;padding:8px 16px;border-bottom:1
 button{font:inherit;padding:6px 12px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--fg);cursor:pointer}
 button[hidden]{display:none}#tabs{display:flex;gap:6px;padding:6px 16px;overflow-x:auto;border-bottom:1px solid var(--line)}
 #tabs button{max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}#tabs button.active{border-color:var(--accent)}
-main{padding:16px;display:flex;justify-content:center}#screen{max-width:100%;border:1px solid var(--line);background:#fff;outline:none}
+main{padding:16px;display:flex;justify-content:center}#screen{max-width:100%;height:auto;border:1px solid var(--line);background:#fff;outline:none}
 #screen.control{cursor:default;box-shadow:0 0 0 2px var(--accent)}#note{padding:0 16px;color:var(--muted)}
+#dialog{margin:8px 16px;padding:12px;border:1px solid var(--warn);border-radius:6px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#dialog[hidden]{display:none}#dmsg{flex:1 1 100%;margin:0;white-space:pre-wrap}#dtext{font:inherit;padding:6px;flex:1;min-width:160px}
 </style></head><body>
 <header><span id="status">Connecting…</span><span id="url"></span>
 <button id="take" hidden>Take control</button><button id="release" hidden>Hand back</button></header>
 <nav id="tabs"></nav><p id="note"></p>
+<div id="dialog" role="alertdialog" aria-labelledby="dmsg" hidden><p id="dmsg"></p><input id="dtext" aria-label="Answer" hidden>
+<button id="dok" hidden>OK</button><button id="dcancel" hidden>Cancel</button></div>
 <main><img id="screen" alt="The session's browser" tabindex="0" width="1280" height="800"></main>
 <script>
-const $=(id)=>document.getElementById(id);const screen=$('screen');let ws,mode='view',holder=null,size={width:1280,height:800};
+const $=(id)=>document.getElementById(id);const screen=$('screen');let ws,mode='view',holder=null,size={width:1280,height:800},dialog=null;
+const showDialog=()=>{const d=dialog,box=$('dialog');box.hidden=!d;if(!d)return;const you=holder==='you';
+const kind={alert:'an alert',confirm:'a question',prompt:'a question with an answer box',beforeunload:'a "Leave site?" question'}[d.type]||'a dialog';
+$('dmsg').textContent='The page is showing '+kind+': '+d.message+(you?'':'\\nThe person in control answers it.');
+$('dok').hidden=!you;$('dcancel').hidden=!you||d.type==='alert';$('dok').textContent=d.type==='beforeunload'?'Leave':'OK';
+$('dcancel').textContent=d.type==='beforeunload'?'Stay':'Cancel';const t=$('dtext');const ask=you&&d.type==='prompt';
+if(ask&&t.hidden){t.value=d.default_prompt||'';}t.hidden=!ask;};
 const status=()=>{const you=holder==='you';$('status').textContent=you?'You have control':holder==='someone'?'Someone else has control':'Watching';
 $('status').className=holder||'';$('take').hidden=mode!=='control'||you;$('release').hidden=!you;screen.className=you?'control':'';
-$('note').textContent=you?'Your clicks and keys go to the page. The agent's actions are refused until you hand back.':mode==='control'?'Take control to log in or fix something; the agent's actions are refused while you hold it.':'This link only watches.';};
+$('note').textContent=you?'Your clicks and keys go to the page. The agent\\'s actions are refused until you hand back.':mode==='control'?'Take control to log in or fix something; the agent\\'s actions are refused while you hold it.':'This link only watches.';};
 const sendj=(m)=>ws&&ws.readyState===1&&ws.send(JSON.stringify(m));
 const at=(e)=>{const r=screen.getBoundingClientRect();return{x:(e.clientX-r.left)*size.width/r.width,y:(e.clientY-r.top)*size.height/r.height};};
 const mods=(e)=>(e.altKey?1:0)|(e.ctrlKey?2:0)|(e.metaKey?4:0)|(e.shiftKey?8:0);
 const btn=(e)=>['left','middle','right'][e.button]||'left';
 function open(){ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws');
 ws.onmessage=(ev)=>{const m=JSON.parse(ev.data);if(m.type==='hello'){mode=m.mode;}else if(m.type==='control'){mode=m.mode;holder=m.holder;}
-else if(m.type==='frame'){screen.src='data:image/jpeg;base64,'+m.data;size={width:m.width,height:m.height};}
+else if(m.type==='dialog'){dialog=m.dialog;}
+else if(m.type==='frame'){screen.src='data:image/jpeg;base64,'+m.data;if(m.width!==size.width||m.height!==size.height){screen.width=m.width;screen.height=m.height;}size={width:m.width,height:m.height};}
 else if(m.type==='tabs'){const n=$('tabs');n.replaceChildren(...m.tabs.map((t)=>{const b=document.createElement('button');b.textContent=t.title||t.url||('Tab '+t.tab);
-b.title=t.url;if(t.active){b.className='active';$('url').textContent=t.url;}b.onclick=()=>sendj({type:'tab',tab:t.tab});return b;}));}status();};
+b.title=t.url;if(t.active){b.className='active';$('url').textContent=t.url;}b.onclick=()=>sendj({type:'tab',tab:t.tab});return b;}));}status();showDialog();};
 ws.onclose=()=>{$('status').textContent='Disconnected; reconnecting…';setTimeout(open,2000);};}
 $('take').onclick=()=>sendj({type:'take'});$('release').onclick=()=>sendj({type:'release'});
+$('dok').onclick=()=>sendj({type:'dialog',accept:true,text:dialog&&dialog.type==='prompt'?$('dtext').value:undefined});
+$('dcancel').onclick=()=>sendj({type:'dialog',accept:false});
 screen.addEventListener('mousedown',(e)=>{e.preventDefault();screen.focus();sendj({type:'mouse',event:'down',...at(e),button:btn(e),clicks:e.detail||1,modifiers:mods(e)});});
 screen.addEventListener('mouseup',(e)=>sendj({type:'mouse',event:'up',...at(e),button:btn(e),clicks:e.detail||1,modifiers:mods(e)}));
 let lastMove=0;screen.addEventListener('mousemove',(e)=>{const n=Date.now();if(n-lastMove>50){lastMove=n;sendj({type:'mouse',event:'move',...at(e),modifiers:mods(e)});}});
@@ -2147,9 +2524,23 @@ async function actMain(argv) {
     const late = new Promise((_, reject) => {
       timer = setTimeout(() => reject(new Error(`gregale-browser act ${args.kind}: no answer within ${args.timeout} s`)), args.timeout * 1000);
     });
+    // The dialogs the action saw are those logged after this
+    // (ADR-20261206152828 §4); a guest started before dialogs has none.
+    const dialogs = dialogClient();
+    const since = await dialogs.last().catch(() => null);
+    if (since === null && args.dialog) {
+      throw new Error("this session's browser predates dialog answers; create a new session");
+    }
     recordEvent('action', { action_id: args.actionId, kind: args.kind });
     began = true;
-    const page = await Promise.race([args.kind === 'mcp' ? mcpAct(CDP_PORT, args, deadline) : actOn(CDP_PORT, args), late]);
+    const page = await Promise.race([args.kind === 'mcp' ? mcpAct(CDP_PORT, args, deadline)
+      : actOn(CDP_PORT, args, since === null ? null : dialogs), late]);
+    if (since !== null) {
+      const seen = reportedDialogs(withTabNumbers({ entries: await dialogs.since(since).catch(() => []) }).entries, page.dialog_open);
+      if (seen.length > 0) {
+        page.dialogs = seen;
+      }
+    }
     if (page.challenge) {
       recordEvent('challenge', { action_id: args.actionId, url: page.url, ...page.challenge });
     }
@@ -2892,7 +3283,1493 @@ export async function actionDownloads(deadline, dir = stateDir(), now = Date.now
   return out;
 }
 
+// --- Network and console capture (ADR-20261206083500) -----------------------
+//
+// start keeps the last CAPTURE_REQUESTS_MAX requests and CAPTURE_CONSOLE_MAX
+// console entries of every page in memory (§1) and serves them on a unix
+// socket in the private state directory; act's network, console,
+// network_body and har read it there. Secret header values are redacted
+// before they are kept (§2); bodies are kept only with
+// GREGALE_BROWSER_CAPTURE_BODIES=1 (§3).
+
+// CAPTURE_KINDS are act's capture reads, as api.SandboxBrowserCaptureKinds.
+export const CAPTURE_KINDS = ['network', 'console', 'network_body', 'har'];
+// The bounds as pkg/api/limits.go has them.
+export const CAPTURE_REQUESTS_MAX = 1000;
+export const CAPTURE_CONSOLE_MAX = 1000;
+const CAPTURE_READ_MAX = 500;
+const CAPTURE_READ_DEFAULT = 100;
+export const CAPTURE_BODY_MAX = 1 << 20;
+const CAPTURE_REQUEST_BODY_MAX = 64 << 10;
+export const CAPTURE_BODY_READ_MAX = 128 << 10;
+// A read's answer stays under vmmd's output cap (SandboxTaskOutputMaxBytes)
+// with room for act's own fields.
+export const CAPTURE_OUTPUT_MAX = (256 << 10) - (8 << 10);
+const CAPTURE_HEADER_MAX = 1024;
+const CAPTURE_URL_MAX = 4096;
+const CAPTURE_TEXT_MAX = 4096;
+// An iframe's or worker's Chromium body buffer is this fraction of the
+// session's budget; a page's is all of it.
+const CAPTURE_CHILD_BUFFER_DIVISOR = 4;
+// The smallest plan budget, for a start that was given none.
+const CAPTURE_BODIES_DEFAULT_MB = 16;
+const CAPTURE_BODIES_MAX_MB = 64;
+const CAPTURE_LEVELS = ['all', 'warning', 'error'];
+const HAR_FREE_RESERVE = 16 << 20;
+
+// captureSettings reads whether the session keeps bodies and how many bytes
+// of them (vmmd sets the plan's GREGALE_BROWSER_CAPTURE_BODIES_MB).
+export function captureSettings(env = process.env) {
+  const mb = Number(env.GREGALE_BROWSER_CAPTURE_BODIES_MB);
+  const budget = Number.isInteger(mb) && mb > 0 ? Math.min(mb, CAPTURE_BODIES_MAX_MB) : CAPTURE_BODIES_DEFAULT_MB;
+  return { bodies: env.GREGALE_BROWSER_CAPTURE_BODIES === '1', bodiesMax: budget << 20 };
+}
+
+const SECRET_HEADERS = new Set(['cookie', 'set-cookie', 'authorization', 'proxy-authorization', 'x-api-key', 'x-auth-token', 'x-csrf-token']);
+// A header or URL parameter whose name contains one of these is secret.
+// Some ordinary names match too (author, keyword); their values are lost,
+// never a secret kept.
+const SECRET_WORDS = ['token', 'secret', 'password', 'passwd', 'session', 'auth', 'key', 'signature', 'credential', 'csrf', 'xsrf'];
+// URL parameters named exactly these are secret too: OAuth codes and
+// signed URLs' signatures.
+const SECRET_PARAMS = new Set(['code', 'sig', 'jwt', 'otp']);
+// Headers that carry a URL, whose secret parameters are redacted.
+const URL_HEADERS = new Set(['location', 'content-location', 'referer', 'refresh']);
+
+// secretHeader reports whether a header's value is never kept (§2).
+export function secretHeader(name) {
+  const n = String(name).toLowerCase();
+  return SECRET_HEADERS.has(n) || SECRET_WORDS.some((w) => n.includes(w));
+}
+
+// secretParam reports whether a query or fragment parameter's value is
+// never kept (§2).
+export function secretParam(name) {
+  const n = String(name).toLowerCase();
+  return SECRET_PARAMS.has(n) || SECRET_WORDS.some((w) => n.includes(w));
+}
+
+function redactPairs(part) {
+  return part.split('&').map((pair) => {
+    const eq = pair.indexOf('=');
+    if (eq < 0) {
+      return pair;
+    }
+    let name = pair.slice(0, eq);
+    try {
+      name = decodeURIComponent(name.replace(/\+/g, ' '));
+    } catch {
+      // A malformed escape: match the name as written.
+    }
+    return secretParam(name) ? `${pair.slice(0, eq)}=[redacted]` : pair;
+  }).join('&');
+}
+
+// redactURL is url with its secret query and fragment parameters'
+// values [redacted]; the rest of it is kept as written.
+export function redactURL(url) {
+  const s = String(url ?? '');
+  if (s.startsWith('data:')) {
+    return s;
+  }
+  const hash = s.indexOf('#');
+  let base = hash >= 0 ? s.slice(0, hash) : s;
+  const fragment = hash >= 0 ? `#${redactPairs(s.slice(hash + 1))}` : '';
+  const q = base.indexOf('?');
+  if (q >= 0) {
+    base = `${base.slice(0, q)}?${redactPairs(base.slice(q + 1))}`;
+  }
+  return base + fragment;
+}
+
+// cut is s within max characters and whether it was cut.
+export function cut(s, max) {
+  const text = String(s ?? '');
+  if (text.length <= max) {
+    return { text, truncated: false };
+  }
+  return { text: Array.from(text).slice(0, max).join(''), truncated: true };
+}
+
+// redactHeaders is headers as kept: a secret header's value is [redacted],
+// any other value is cut at CAPTURE_HEADER_MAX characters.
+export function redactHeaders(headers) {
+  const out = {};
+  for (const [name, value] of Object.entries(headers || {})) {
+    if (secretHeader(name)) {
+      out[name] = '[redacted]';
+      continue;
+    }
+    const c = cut(URL_HEADERS.has(name.toLowerCase()) ? redactURL(value) : value, CAPTURE_HEADER_MAX);
+    out[name] = c.truncated ? `${c.text} [truncated]` : c.text;
+  }
+  return out;
+}
+
+const CONSOLE_LEVELS = { error: 'error', assert: 'error', warning: 'warning', debug: 'debug', verbose: 'debug' };
+
+function remoteText(o) {
+  if (!o) {
+    return '';
+  }
+  if (o.value !== undefined) {
+    return typeof o.value === 'string' ? o.value : JSON.stringify(o.value);
+  }
+  return o.unserializableValue ?? o.description ?? o.type ?? '';
+}
+
+// consoleFromAPI is a Runtime.consoleAPICalled event as a console entry.
+export function consoleFromAPI(p) {
+  const frame = p.stackTrace?.callFrames?.[0];
+  return { time: p.timestamp, level: CONSOLE_LEVELS[p.type] || 'info', source: 'console', text: (p.args || []).map(remoteText).join(' '),
+    url: frame?.url || '', line: frame ? frame.lineNumber + 1 : 0 };
+}
+
+// consoleFromException is a Runtime.exceptionThrown event as one.
+export function consoleFromException(p) {
+  const d = p.exceptionDetails || {};
+  return { time: p.timestamp, level: 'error', source: 'exception', text: d.exception?.description || d.text || 'Uncaught exception',
+    url: d.url || '', line: d.lineNumber !== undefined ? d.lineNumber + 1 : 0 };
+}
+
+// consoleFromLog is a Log.entryAdded event (the browser's own) as one.
+export function consoleFromLog(p) {
+  const e = p.entry || {};
+  return { time: e.timestamp, level: CONSOLE_LEVELS[e.level] || 'info', source: 'log', text: e.text || '', url: e.url || '',
+    line: e.lineNumber !== undefined ? e.lineNumber + 1 : 0 };
+}
+
+function bodyBytes(data, base64) {
+  return base64 ? Buffer.byteLength(data, 'base64') : Buffer.byteLength(data);
+}
+
+// captureStore is start's buffer: requests keyed by their CDP session and
+// request ID while they run, kept in seq order, oldest dropped first. Each
+// request also has a version, bumped whenever it changes (it starts, ends
+// or gets its body); network reads page by version, so a request read while
+// pending is read again once it ends.
+export function captureStore({ requestsMax = CAPTURE_REQUESTS_MAX, consoleMax = CAPTURE_CONSOLE_MAX, bodies = false,
+  bodiesMax = CAPTURE_BODIES_DEFAULT_MB << 20 } = {}) {
+  const requests = [];
+  const live = new Map();
+  const logs = [];
+  let requestSeq = 0;
+  let consoleSeq = 0;
+  let version = 0;
+  let requestsDropped = 0;
+  let consoleDropped = 0;
+  // The requests holding a body, oldest kept first.
+  const withBody = new Set();
+  // visited: the http(s) origins the default context's pages and frames
+  // opened, least recent first, for a storage state export
+  // (ADR-20261206194509 §4).
+  const visited = new Set();
+  let heldBytes = 0;
+
+  const dropBody = (e) => {
+    if (e.body) {
+      heldBytes -= e.body.held;
+      e.body = undefined;
+    }
+    withBody.delete(e);
+  };
+  const close = (e, timestamp) => {
+    e.version = ++version;
+    live.delete(e.key);
+    if (Number.isFinite(timestamp) && Number.isFinite(e.t0)) {
+      e.durationMS = Math.max(0, Math.round((timestamp - e.t0) * 10_000) / 10);
+    }
+  };
+  const respond = (e, r, type) => {
+    e.status = r.status;
+    e.statusText = r.statusText || '';
+    e.mimeType = r.mimeType || '';
+    e.responseHeaders = redactHeaders(r.headers);
+    e.fromCache = e.fromCache || Boolean(r.fromDiskCache || r.fromPrefetchCache || r.fromServiceWorker);
+    if (type) {
+      e.type = type;
+    }
+  };
+  return {
+    bodies,
+    bodiesMax,
+    request(key, tab, p) {
+      if (storageStatePageURL(p.request?.url)) {
+        return; // the storage state tab's own page (ADR-20261206194509 §3)
+      }
+      const prior = live.get(key);
+      if (prior && p.redirectResponse) {
+        respond(prior, p.redirectResponse);
+        prior.state = 'done';
+        close(prior, p.timestamp);
+      }
+      const req = p.request || {};
+      const url = cut(redactURL(`${req.url || ''}${req.urlFragment || ''}`), CAPTURE_URL_MAX);
+      const e = { key, seq: ++requestSeq, version: ++version, tab, state: 'pending', method: req.method || 'GET', url: url.text, urlTruncated: url.truncated,
+        type: p.type || '', initiator: p.initiator?.type || '', startedAt: new Date((p.wallTime || Date.now() / 1000) * 1000).toISOString(),
+        t0: p.timestamp, requestHeaders: redactHeaders(req.headers), fromCache: false };
+      if (typeof req.postData === 'string') {
+        e.requestBodyBytes = Buffer.byteLength(req.postData);
+        if (bodies) {
+          e.requestBody = Buffer.from(req.postData).subarray(0, CAPTURE_REQUEST_BODY_MAX).toString('utf8');
+        }
+      } else if (req.hasPostData) {
+        e.requestBodyBytes = -1;
+      }
+      requests.push(e);
+      live.set(key, e);
+      while (requests.length > requestsMax) {
+        const old = requests.shift();
+        requestsDropped++;
+        dropBody(old);
+        if (live.get(old.key) === old) {
+          live.delete(old.key);
+        }
+      }
+      return e;
+    },
+    response(key, p) {
+      const e = live.get(key);
+      if (e && p.response) {
+        respond(e, p.response, p.type);
+      }
+    },
+    servedFromCache(key) {
+      const e = live.get(key);
+      if (e) {
+        e.fromCache = true;
+      }
+    },
+    finished(key, p) {
+      const e = live.get(key);
+      if (!e) {
+        return undefined;
+      }
+      e.state = 'done';
+      e.encodedBytes = p.encodedDataLength;
+      close(e, p.timestamp);
+      return e;
+    },
+    failed(key, p) {
+      const e = live.get(key);
+      if (!e) {
+        return;
+      }
+      e.state = 'failed';
+      e.error = p.blockedReason ? `blocked: ${p.blockedReason}` : p.canceled ? 'canceled' : p.errorText || 'failed';
+      if (p.type) {
+        e.type = p.type;
+      }
+      close(e, p.timestamp);
+    },
+    // setBody keeps a finished response's body, dropping the oldest bodies
+    // past the session's budget.
+    setBody(e, data, base64) {
+      if (!bodies || typeof data !== 'string' || !requests.includes(e) || bodyBytes(data, base64) > CAPTURE_BODY_MAX) {
+        return false;
+      }
+      dropBody(e);
+      const held = Buffer.byteLength(data);
+      e.body = { data, base64: Boolean(base64), held };
+      heldBytes += held;
+      withBody.add(e);
+      while (heldBytes > bodiesMax && withBody.size > 0) {
+        dropBody(withBody.values().next().value);
+      }
+      if (!e.body) {
+        return false;
+      }
+      e.version = ++version;
+      return true;
+    },
+    console(tab, entry) {
+      const text = cut(entry.text, CAPTURE_TEXT_MAX);
+      const url = cut(redactURL(entry.url), CAPTURE_URL_MAX);
+      const at = Number.isFinite(entry.time) ? new Date(entry.time) : new Date();
+      logs.push({ seq: ++consoleSeq, tab, time: at.toISOString(), level: entry.level, source: entry.source, text: text.text,
+        textTruncated: text.truncated, url: url.text, line: entry.line || 0 });
+      while (logs.length > consoleMax) {
+        logs.shift();
+        consoleDropped++;
+      }
+    },
+    // networkPage lists requests in the order they last changed, after
+    // the version a previous read's next_after named: a request read while
+    // pending comes again once it ends, so a reader keeps an entry by seq.
+    networkPage({ limit = CAPTURE_READ_DEFAULT, after = 0, urlContains = '', errorsOnly = false } = {}, maxBytes = CAPTURE_OUTPUT_MAX) {
+      const match = (e) => (!urlContains || e.url.includes(urlContains)) && (!errorsOnly || e.state === 'failed' || e.status >= 400);
+      const changed = requests.filter((e) => e.version > after).sort((a, b) => a.version - b.version);
+      return page(changed, (e) => e.version, match, networkView, limit, after, maxBytes, { dropped: requestsDropped, pending: live.size });
+    },
+    consolePage({ limit = CAPTURE_READ_DEFAULT, after = 0, level = 'all' } = {}, maxBytes = CAPTURE_OUTPUT_MAX) {
+      const match = (e) => level === 'all' || e.level === 'error' || (level === 'warning' && e.level === 'warning');
+      return page(logs, (e) => e.seq, match, consoleView, limit, after, maxBytes, { dropped: consoleDropped });
+    },
+    body(seq) {
+      if (!bodies) {
+        throw new Error('this session does not keep bodies; create it with capture_bodies');
+      }
+      const e = requests.find((r) => r.seq === seq);
+      if (!e) {
+        throw new Error(`request ${seq} is not in the capture: it rolled off or never existed`);
+      }
+      if (!e.body) {
+        throw new Error(`request ${seq} has no kept body: it is pending, had none, was over ${CAPTURE_BODY_MAX >> 20} MiB or was dropped for newer ones`);
+      }
+      const raw = e.body.base64 ? Buffer.from(e.body.data, 'base64') : Buffer.from(e.body.data);
+      // A text body JSON escapes heavily (control characters) is cut
+      // further, so the answer always fits vmmd's output cap.
+      for (let n = Math.min(raw.length, CAPTURE_BODY_READ_MAX); ; n = Math.floor(n * 3 / 4)) {
+        const part = raw.subarray(0, n);
+        const out = { entry: seq, mime_type: e.mimeType || '', encoding: e.body.base64 ? 'base64' : 'text',
+          body: e.body.base64 ? part.toString('base64') : part.toString('utf8'), truncated: n < raw.length };
+        if (n === 0 || Buffer.byteLength(JSON.stringify(out)) <= CAPTURE_OUTPUT_MAX) {
+          return out;
+        }
+      }
+    },
+    har() {
+      return harLog(requests.filter((e) => e.state !== 'pending'));
+    },
+    // visit remembers url's origin for an export.
+    visit(url) {
+      const origin = webOrigin(url);
+      if (!origin || storageStatePageURL(url)) {
+        return;
+      }
+      visited.delete(origin);
+      visited.add(origin);
+      if (visited.size > ORIGINS_SEEN_MAX) {
+        visited.delete(visited.values().next().value);
+      }
+    },
+    origins() {
+      return [...visited].reverse();
+    },
+    // held is the bodies kept and their bytes.
+    held() {
+      return { bodies: withBody.size, bytes: heldBytes };
+    },
+  };
+}
+
+// page is up to limit entries of list (in cursor order) past after that
+// match, within maxBytes of JSON. next_after is the cursor of the last
+// entry it looked at: one returned, or one that did not match.
+function page(list, cursor, match, view, limit, after, maxBytes, extra) {
+  const want = Math.min(Math.max(limit || CAPTURE_READ_DEFAULT, 1), CAPTURE_READ_MAX);
+  const entries = [];
+  let bytes = 256;
+  let nextAfter = after;
+  for (const e of list) {
+    const c = cursor(e);
+    if (c <= after) {
+      continue;
+    }
+    if (!match(e)) {
+      nextAfter = c;
+      continue;
+    }
+    const v = view(e);
+    let size = Buffer.byteLength(JSON.stringify(v)) + 1;
+    if (entries.length === 0 && bytes + size > maxBytes && v.request_headers) {
+      // One request whose headers alone pass the answer's size still reads,
+      // without them, so a reader paging with after never sticks on it.
+      delete v.request_headers;
+      delete v.response_headers;
+      v.headers_omitted = true;
+      size = Buffer.byteLength(JSON.stringify(v)) + 1;
+    }
+    if (entries.length >= want || bytes + size > maxBytes) {
+      break;
+    }
+    entries.push(v);
+    bytes += size;
+    nextAfter = c;
+  }
+  return { entries, next_after: nextAfter, ...extra };
+}
+
+function networkView(e) {
+  const v = { seq: e.seq, tab: e.tab, state: e.state, method: e.method, url: e.url, type: e.type, started_at: e.startedAt };
+  if (e.urlTruncated) {
+    v.url_truncated = true;
+  }
+  if (e.status) {
+    v.status = e.status;
+    v.status_text = e.statusText;
+  }
+  for (const [k, f] of [['mime_type', 'mimeType'], ['error', 'error'], ['initiator', 'initiator'], ['duration_ms', 'durationMS'],
+    ['encoded_bytes', 'encodedBytes'], ['request_body_bytes', 'requestBodyBytes']]) {
+    if (e[f] !== undefined && e[f] !== '') {
+      v[k] = e[f];
+    }
+  }
+  if (e.fromCache) {
+    v.from_cache = true;
+  }
+  v.request_headers = e.requestHeaders;
+  if (e.responseHeaders) {
+    v.response_headers = e.responseHeaders;
+  }
+  if (e.body) {
+    v.has_body = true;
+  }
+  return v;
+}
+
+function consoleView(e) {
+  const v = { seq: e.seq, tab: e.tab, time: e.time, level: e.level, source: e.source, text: e.text };
+  if (e.textTruncated) {
+    v.text_truncated = true;
+  }
+  if (e.url) {
+    v.url = e.url;
+    v.line = e.line;
+  }
+  return v;
+}
+
+function headerList(h) {
+  return Object.entries(h || {}).map(([name, value]) => ({ name, value }));
+}
+
+function headerValue(h, name) {
+  const k = Object.keys(h || {}).find((n) => n.toLowerCase() === name);
+  return k ? h[k] : '';
+}
+
+// harLog is HAR 1.2 of the finished and failed requests, with their bodies
+// when the session kept them.
+export function harLog(entries) {
+  return {
+    log: {
+      version: '1.2',
+      creator: { name: 'gregale-browser', version: '1' },
+      pages: [],
+      entries: entries.map((e) => {
+        let query = [];
+        try {
+          query = [...new URL(e.url).searchParams].map(([name, value]) => ({ name, value }));
+        } catch {
+          // Not a URL a parser takes (data:, blob:, a truncated one).
+        }
+        const request = { method: e.method, url: e.url, httpVersion: '', headers: headerList(e.requestHeaders), queryString: query, cookies: [],
+          headersSize: -1, bodySize: e.requestBodyBytes ?? 0 };
+        if (e.requestBody !== undefined) {
+          request.postData = { mimeType: headerValue(e.requestHeaders, 'content-type'), text: e.requestBody };
+        }
+        const content = { size: e.body ? bodyBytes(e.body.data, e.body.base64) : e.encodedBytes ?? 0, mimeType: e.mimeType || '' };
+        if (e.body) {
+          content.text = e.body.data;
+          if (e.body.base64) {
+            content.encoding = 'base64';
+          }
+        }
+        const out = {
+          startedDateTime: e.startedAt,
+          time: e.durationMS ?? 0,
+          request,
+          response: { status: e.status || 0, statusText: e.statusText || '', httpVersion: '', headers: headerList(e.responseHeaders), cookies: [],
+            content, redirectURL: headerValue(e.responseHeaders, 'location'), headersSize: -1, bodySize: e.encodedBytes ?? -1 },
+          cache: {},
+          timings: { send: 0, wait: e.durationMS ?? 0, receive: 0 },
+        };
+        if (e.error) {
+          out._error = e.error;
+        }
+        if (e.type) {
+          out._resourceType = e.type.toLowerCase();
+        }
+        return out;
+      }),
+    },
+  };
+}
+
+// capturePageCommands enable capture on an attached target: a page or an
+// iframe also auto-attaches its own children (out-of-process iframes and
+// dedicated workers), paused, so their first requests are seen too. With
+// bodies, Chromium buffers at most the session's budget of them for a page
+// and a fraction of it for an iframe or worker.
+export function capturePageCommands(type, bodies, bodiesMax = CAPTURE_BODIES_DEFAULT_MB << 20) {
+  const total = type === 'page' ? bodiesMax : Math.max(CAPTURE_BODY_MAX, Math.floor(bodiesMax / CAPTURE_CHILD_BUFFER_DIVISOR));
+  const network = ['Network.enable', bodies ? { maxTotalBufferSize: total, maxResourceBufferSize: Math.min(CAPTURE_BODY_MAX, total) } : {}];
+  if (type === 'worker') {
+    return [network, ['Runtime.enable', {}]];
+  }
+  return [network, ['Runtime.enable', {}], ['Log.enable', {}],
+    ['Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }]];
+}
+
+// watchCapture feeds a browser connection's page events into store. tabOf
+// maps a CDP session to the page target it belongs to.
+export function watchCapture(cdp, tabOf, store) {
+  const key = (s, id) => `${s || ''}:${id}`;
+  const tab = (s) => tabOf.get(s) || '';
+  cdp.on('Network.requestWillBeSent', (p, s) => store.request(key(s, p.requestId), tab(s), p));
+  cdp.on('Network.responseReceived', (p, s) => store.response(key(s, p.requestId), p));
+  cdp.on('Network.requestServedFromCache', (p, s) => store.servedFromCache(key(s, p.requestId)));
+  cdp.on('Network.loadingFinished', (p, s) => {
+    const e = store.finished(key(s, p.requestId), p);
+    if (e && store.bodies && e.method !== 'OPTIONS' && (p.encodedDataLength ?? 0) <= CAPTURE_BODY_MAX) {
+      cdp.send('Network.getResponseBody', { requestId: p.requestId }, s).then((r) => store.setBody(e, r.body, r.base64Encoded), () => {});
+    }
+  });
+  cdp.on('Network.loadingFailed', (p, s) => store.failed(key(s, p.requestId), p));
+  cdp.on('Runtime.consoleAPICalled', (p, s) => store.console(tab(s), consoleFromAPI(p)));
+  cdp.on('Runtime.exceptionThrown', (p, s) => store.console(tab(s), consoleFromException(p)));
+  cdp.on('Log.entryAdded', (p, s) => store.console(tab(s), consoleFromLog(p)));
+}
+
+// ---- JavaScript dialogs (ADR-20261206152828) --------------------------------
+//
+// start answers every dialog a page opens (alert, confirm, prompt,
+// beforeunload) by the session's policy, GREGALE_BROWSER_DIALOGS: auto
+// (the default) accepts alerts and beforeunload and dismisses confirm and
+// prompt; accept and dismiss answer everything one way; leave answers
+// nothing. An action may arm one answer for its tab over the capture
+// socket; a person holding control in the live view answers there instead.
+// Every dialog is logged for act's report and the console capture.
+
+export const DIALOG_POLICIES = ['auto', 'accept', 'dismiss', 'leave'];
+export const DIALOG_LOG_MAX = 100;
+export const DIALOG_TEXT_MAX = 1000;
+export const DIALOG_CLIENT_GRACE_MS = 10_000;
+// DIALOG_PAGE_COMMAND turns on a page's or iframe's dialog events.
+export const DIALOG_PAGE_COMMAND = ['Page.enable', {}];
+
+// dialogSettings reads the session's dialog policy.
+export function dialogSettings(env = process.env) {
+  const p = env.GREGALE_BROWSER_DIALOGS;
+  return { policy: DIALOG_POLICIES.includes(p) ? p : 'auto' };
+}
+
+// dialogAnswer is how policy answers a dialog of type: {accept,
+// promptText}, or null when the policy leaves it open.
+export function dialogAnswer(policy, type, defaultPrompt = '') {
+  switch (policy) {
+    case 'leave':
+      return null;
+    case 'accept':
+      return type === 'prompt' ? { accept: true, promptText: defaultPrompt } : { accept: true };
+    case 'dismiss':
+      return { accept: false };
+    default:
+      return { accept: type === 'alert' || type === 'beforeunload' };
+  }
+}
+
+// dialogText is a dialog as one console line.
+export function dialogText(e) {
+  return `${e.type} ${JSON.stringify(e.message)} → ${e.answer}${e.by ? ` (${e.by})` : ''}`;
+}
+
+// dialogView is a logged dialog as act and the live view report it.
+export function dialogView(e) {
+  const v = { type: e.type, message: e.message, url: e.url, answer: e.answer, by: e.by, tab: e.tab };
+  if (e.type === 'prompt') {
+    v.default_prompt = e.default_prompt;
+  }
+  return v;
+}
+
+// dialogStore holds the dialogs a session's pages opened: the last max of
+// them, those open on each tab (a page and its out-of-process iframes may
+// each have one) with how to answer them, and the answers actions armed. humanControl, the clock and timers are injected so tests
+// drive it; log hears each dialog as it opens and as it is answered.
+export function dialogStore({ policy = 'auto', max = DIALOG_LOG_MAX, humanControl = () => false, grace = DIALOG_CLIENT_GRACE_MS,
+  now = Date.now, log = () => {}, timers = { set: setTimeout, clear: clearTimeout } } = {}) {
+  const entries = [];
+  let seq = 0;
+  const open = new Map(); // tab → [{ entry, send, timer, key }], oldest first
+  const first = (tab) => (open.get(tab) || [])[0];
+  const drop = (o) => {
+    const list = (open.get(o.entry.tab) || []).filter((x) => x !== o);
+    if (list.length) {
+      open.set(o.entry.tab, list);
+    } else {
+      open.delete(o.entry.tab);
+    }
+    timers.clear(o.timer);
+  };
+  const armed = new Map(); // tab → { accept, text }
+  const listeners = new Set();
+  const changed = () => listeners.forEach((f) => f());
+  const settle = (o, accept, text, by) => {
+    drop(o);
+    o.entry.answer = accept ? 'accepted' : 'dismissed';
+    o.entry.by = by;
+    o.entry.rev = ++seq;
+    log(o.entry);
+    Promise.resolve().then(() => o.send(accept, text)).catch(() => {});
+    changed();
+    return { ...o.entry };
+  };
+  const byPolicy = (o) => {
+    const a = dialogAnswer(policy, o.entry.type, o.entry.default_prompt);
+    return a ? settle(o, a.accept, a.promptText, 'policy') : null;
+  };
+  return {
+    policy,
+    // opened records a dialog on tab and answers it if it may; send(accept,
+    // text) answers it in the browser. client: the page is in a context a
+    // CDP client created, which may answer its own dialogs first. key names
+    // the CDP session that showed it: a session has one dialog at a time.
+    opened(tab, p, send, { client = false, key = '' } = {}) {
+      const entry = { seq: ++seq, rev: seq, tab, type: p.type || 'alert', message: cut(p.message || '', CAPTURE_TEXT_MAX).text,
+        url: cut(redactURL(p.url || ''), CAPTURE_URL_MAX).text, answer: 'open', by: '', time: now() };
+      if (entry.type === 'prompt') {
+        entry.default_prompt = cut(p.defaultPrompt || '', CAPTURE_TEXT_MAX).text;
+      }
+      entries.push(entry);
+      if (entries.length > max) {
+        entries.shift();
+      }
+      for (const prev of (open.get(tab) || []).filter((x) => x.key === key)) {
+        drop(prev); // its close went unheard
+      }
+      const o = { entry, send, key };
+      open.set(tab, [...(open.get(tab) || []), o]);
+      const arm = armed.get(tab);
+      if (arm) {
+        armed.delete(tab);
+        return settle(o, arm.accept, arm.text, 'action');
+      }
+      if (!humanControl()) {
+        if (client) {
+          o.timer = timers.set(() => {
+            if ((open.get(tab) || []).includes(o) && !humanControl()) {
+              byPolicy(o);
+            }
+          }, grace);
+        } else {
+          const answered = byPolicy(o);
+          if (answered) {
+            return answered;
+          }
+        }
+      }
+      log(entry);
+      changed();
+      return { ...entry };
+    },
+    // closed hears that tab's dialog closed: one start did not answer was
+    // answered by a CDP client (or went with its page).
+    closed(tab, p = {}, key = '') {
+      const o = (open.get(tab) || []).find((x) => x.key === key);
+      if (!o) {
+        return;
+      }
+      drop(o);
+      o.entry.answer = p.result ? 'accepted' : 'dismissed';
+      o.entry.by = 'client';
+      o.entry.rev = ++seq;
+      log(o.entry);
+      changed();
+    },
+    // gone forgets a tab that closed.
+    gone(tab) {
+      const list = open.get(tab) || [];
+      list.forEach(drop);
+      if (list.length) {
+        changed();
+      }
+      armed.delete(tab);
+    },
+    // reset forgets every open dialog: the browser restarted.
+    reset() {
+      for (const list of open.values()) {
+        list.forEach((o) => timers.clear(o.timer));
+      }
+      open.clear();
+      armed.clear();
+      changed();
+    },
+    // arm answers tab's open dialog now, or the next one it opens.
+    arm(tab, accept, text) {
+      const o = first(tab);
+      if (o) {
+        return { answered: dialogView(settle(o, accept, text, 'action')) };
+      }
+      armed.set(tab, { accept, text });
+      return { answered: null };
+    },
+    disarm(tab) {
+      return armed.delete(tab);
+    },
+    // answer answers tab's open dialog for by (a person in the live view).
+    answer(tab, accept, text, by = 'person') {
+      const o = first(tab);
+      return o ? settle(o, accept, text, by) : null;
+    },
+    openOn(tab) {
+      const o = first(tab);
+      return o ? { ...o.entry } : null;
+    },
+    // released applies the policy to dialogs left open while a person held
+    // control.
+    released() {
+      for (const o of [...open.values()].flat()) {
+        byPolicy(o);
+      }
+    },
+    // list lists the dialogs that opened or were answered after the
+    // counter was at after: an action that answers a dialog opened before
+    // it reports that dialog.
+    list(after = 0) {
+      return { entries: entries.filter((e) => e.rev > after).map(dialogView), last: seq };
+    },
+    subscribe(f) {
+      listeners.add(f);
+      return () => listeners.delete(f);
+    },
+  };
+}
+
+// watchDialogs feeds a browser connection's dialog events into dialogs.
+// tabOf maps a CDP session to its page target; client(session) reports
+// whether the page is in a context a CDP client created.
+export function watchDialogs(cdp, tabOf, dialogs, client = () => false) {
+  const tab = (s) => tabOf.get(s) || '';
+  cdp.on('Page.javascriptDialogOpening', (p, s) => {
+    const send = (accept, text) => cdp.send('Page.handleJavaScriptDialog',
+      text === undefined ? { accept } : { accept, promptText: text }, s);
+    dialogs.opened(tab(s), p, send, { client: client(s), key: s || '' });
+  });
+  cdp.on('Page.javascriptDialogClosed', (p, s) => dialogs.closed(tab(s), p, s || ''));
+}
+
+// dialogRoute answers the capture socket's dialog requests: dialogs
+// (after), dialog/open, dialog/arm and dialog/disarm (tab, accept, text).
+export function dialogRoute(dialogs, path, params) {
+  const tab = params.get('tab') || '';
+  switch (path) {
+    case '/dialogs':
+      return dialogs.list(Number(params.get('after')) || 0);
+    case '/dialog/open': {
+      const e = dialogs.openOn(tab);
+      return { dialog: e ? dialogView(e) : null };
+    }
+    case '/dialog/arm': {
+      const text = params.get('text');
+      if (text !== null && [...text].length > DIALOG_TEXT_MAX) {
+        throw new Error(`a dialog answer's text is at most ${DIALOG_TEXT_MAX} characters`);
+      }
+      return dialogs.arm(tab, params.get('accept') === '1', text === null ? undefined : text);
+    }
+    case '/dialog/disarm':
+      return { armed: dialogs.disarm(tab) };
+    default:
+      return undefined;
+  }
+}
+
+// dialogClient is act's side of the dialog routes.
+export function dialogClient(socket = captureSocket()) {
+  const q = (path, params = {}) => captureRead(`${path}?${new URLSearchParams(params)}`, socket);
+  return {
+    last: async () => (await q('/dialogs', { after: Number.MAX_SAFE_INTEGER })).last,
+    since: async (after) => (await q('/dialogs', { after })).entries,
+    open: async (tab) => (await q('/dialog/open', { tab })).dialog,
+    arm: async (tab, accept, text) => (await q('/dialog/arm', { tab, accept: accept ? '1' : '0', ...(text === undefined ? {} : { text }) })).answered,
+    // disarm says whether an answer was still armed for tab.
+    disarm: async (tab) => (await q('/dialog/disarm', { tab }).catch(() => ({}))).armed === true,
+  };
+}
+
+// captureSocket is where start serves the capture.
+export function captureSocket(dir = stateDir()) {
+  return join(dir, 'capture.sock');
+}
+
+// captureQuery reads a capture read's query string.
+export function captureQuery(params) {
+  const int = (name) => {
+    const v = params.get(name);
+    return v === null ? undefined : Number(v);
+  };
+  return { limit: int('limit'), after: int('after') ?? 0, urlContains: params.get('url_contains') || '', errorsOnly: params.get('errors_only') === '1',
+    level: params.get('level') || 'all', entry: int('entry') };
+}
+
+// captureServer serves store, and dialogs' routes (ADR-20261206152828 §3),
+// on a unix socket only start's user reaches. A socket it cannot serve
+// leaves the browser running without capture reads.
+export function captureServer(store, path = captureSocket(), log = (m) => process.stderr.write(m), dialogs = null) {
+  const server = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://capture');
+    const q = captureQuery(u.searchParams);
+    let status = 200;
+    let out;
+    try {
+      out = dialogs && u.pathname.startsWith('/dialog') ? dialogRoute(dialogs, u.pathname, u.searchParams) : undefined;
+      switch (out === undefined ? u.pathname : '') {
+        case '':
+          break;
+        case '/network':
+          out = store.networkPage(q);
+          break;
+        case '/console':
+          out = store.consolePage(q);
+          break;
+        case '/body':
+          out = store.body(q.entry);
+          break;
+        case '/har':
+          out = store.har();
+          break;
+        case '/origins':
+          out = { origins: store.origins() };
+          break;
+        default:
+          status = 404;
+          out = { error: 'no such capture read' };
+      }
+    } catch (err) {
+      status = 409;
+      out = { error: err.message };
+    }
+    res.writeHead(status, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(out));
+  });
+  server.on('error', (err) => log(`gregale-browser: network capture reads are off: ${err.message}\n`));
+  try {
+    rmSync(path, { force: true });
+  } catch (err) {
+    server.emit('error', err);
+    return server;
+  }
+  server.listen(path);
+  return server;
+}
+
+// captureArgs reads a capture read's flags; network's URL filter comes
+// after --, so it is never a flag.
+export function captureArgs(argv) {
+  const kind = argv[0];
+  if (!CAPTURE_KINDS.includes(kind)) {
+    throw new Error(`gregale-browser act: kind must be one of ${CAPTURE_KINDS.join(', ')}`);
+  }
+  const rest = argv.slice(1);
+  const dash = rest.indexOf('--');
+  const flags = dash >= 0 ? rest.slice(0, dash) : rest;
+  const out = { kind, timeout: 30, after: 0, urlContains: dash >= 0 ? rest[dash + 1] || '' : '', errorsOnly: false, level: 'all' };
+  for (let i = 0; i < flags.length; i++) {
+    const flag = flags[i];
+    if (flag === '--errors') {
+      out.errorsOnly = true;
+      continue;
+    }
+    const raw = flags[++i];
+    switch (flag) {
+      case '--level':
+        if (!CAPTURE_LEVELS.includes(raw)) {
+          throw new Error(`gregale-browser act: --level must be one of ${CAPTURE_LEVELS.join(', ')}`);
+        }
+        out.level = raw;
+        continue;
+      case '--path':
+        if (!uploadPath(raw) || !raw.endsWith('.har')) {
+          throw new Error('gregale-browser act: --path must be a clean path under /workspace ending .har');
+        }
+        out.path = raw;
+        continue;
+      case '--action-id':
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(raw)) {
+          throw new Error('gregale-browser act: --action-id must be a UUID');
+        }
+        out.actionId = raw;
+        continue;
+      default:
+    }
+    const value = Number(raw);
+    const zeroOK = flag === '--after';
+    if (!Number.isInteger(value) || value < (zeroOK ? 0 : 1)) {
+      throw new Error(`gregale-browser act: ${flag} needs a ${zeroOK ? 'non-negative' : 'positive'} integer`);
+    }
+    switch (flag) {
+      case '--limit':
+        out.limit = Math.min(value, CAPTURE_READ_MAX);
+        break;
+      case '--after':
+        out.after = value;
+        break;
+      case '--entry':
+        out.entry = value;
+        break;
+      case '--timeout':
+        out.timeout = value;
+        break;
+      case '--max-chars':
+        break;
+      default:
+        throw new Error(`gregale-browser act: unknown flag ${flag}`);
+    }
+  }
+  if (kind === 'network_body' && !out.entry) {
+    throw new Error('gregale-browser act network_body: missing --entry');
+  }
+  return out;
+}
+
+// captureRead asks start's capture for path.
+export function captureRead(path, socket = captureSocket()) {
+  return new Promise((resolve, reject) => {
+    const req = http.get({ socketPath: socket, path }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        let body;
+        try {
+          body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        } catch {
+          reject(new Error('the capture answered with something that is not JSON'));
+          return;
+        }
+        if (res.statusCode !== 200) {
+          reject(new Error(body.error || `the capture answered ${res.statusCode}`));
+          return;
+        }
+        resolve(body);
+      });
+    });
+    req.on('error', (err) => {
+      reject(new Error(err.code === 'ENOENT' || err.code === 'ECONNREFUSED'
+        ? "this session's browser keeps no capture (its agent-base predates network capture)" : `the capture did not answer: ${err.message}`));
+    });
+  });
+}
+
+// withTabNumbers puts the snapshot's tab numbers on entries in place of
+// target IDs; an entry of a page that is not one of the session's tabs (a
+// context a client created, a tab since closed) has none.
+export function withTabNumbers(result, tabs = readTabs()) {
+  for (const e of result.entries || []) {
+    const n = tabs.order.indexOf(e.tab) + 1;
+    if (n > 0) {
+      e.tab = n;
+    } else {
+      delete e.tab;
+    }
+  }
+  return result;
+}
+
+// captureAct runs one capture read and returns act's answer.
+export async function captureAct(args, { socket = captureSocket(), tabs = readTabs, free = freeBytes, now = Date.now } = {}) {
+  const q = new URLSearchParams();
+  switch (args.kind) {
+    case 'network':
+      q.set('after', String(args.after));
+      if (args.limit) {
+        q.set('limit', String(args.limit));
+      }
+      if (args.urlContains) {
+        q.set('url_contains', args.urlContains);
+      }
+      if (args.errorsOnly) {
+        q.set('errors_only', '1');
+      }
+      return withTabNumbers(await captureRead(`/network?${q}`, socket), tabs());
+    case 'console':
+      q.set('after', String(args.after));
+      q.set('level', args.level);
+      if (args.limit) {
+        q.set('limit', String(args.limit));
+      }
+      return withTabNumbers(await captureRead(`/console?${q}`, socket), tabs());
+    case 'network_body':
+      return captureRead(`/body?entry=${args.entry}`, socket);
+    default: {
+      const har = await captureRead('/har', socket);
+      const path = args.path || `/workspace/gregale-${now()}.har`;
+      const text = JSON.stringify(har);
+      const bytes = Buffer.byteLength(text);
+      const dir = path.slice(0, path.lastIndexOf('/'));
+      mkdirSync(dir, { recursive: true });
+      if (free(dir) - bytes < HAR_FREE_RESERVE) {
+        throw new Error(`the HAR file (${bytes} bytes) would leave the workspace under ${HAR_FREE_RESERVE >> 20} MiB free`);
+      }
+      const tmp = `${path}.tmp-${process.pid}`;
+      try {
+        writeFileSync(tmp, text, { mode: 0o644 });
+        renameSync(tmp, path);
+      } catch (err) {
+        rmSync(tmp, { force: true });
+        throw new Error(`the HAR file was not written: ${err.message}`);
+      }
+      return { path, entries: har.log.entries.length, bytes };
+    }
+  }
+}
+
+// captureActMain is act for a capture read: it reads, never touches a page,
+// and runs while a person holds control.
+async function captureActMain(argv) {
+  let code = 0;
+  let began = false;
+  let args;
+  let timer;
+  try {
+    args = captureArgs(argv);
+    const late = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`gregale-browser act ${args.kind}: no answer within ${args.timeout} s`)), args.timeout * 1000);
+    });
+    recordEvent('action', { action_id: args.actionId, kind: args.kind });
+    began = true;
+    const out = await Promise.race([captureAct(args), late]);
+    process.stdout.write(JSON.stringify(out) + '\n');
+  } catch (err) {
+    console.log(err.message);
+    code = 1;
+  } finally {
+    clearTimeout(timer);
+  }
+  if (began) {
+    recordEvent('action_end', { action_id: args.actionId, exit_code: code });
+  }
+  process.exit(code);
+}
+
+// ---- Storage state: import and export logins (ADR-20261206194509) ----------
+//
+// act storage_state_import loads a Playwright storageState file from
+// /workspace into the default context: cookies over the browser target,
+// localStorage per origin in a background tab whose requests are answered
+// inside the browser, so nothing reaches the network. act
+// storage_state_export writes the same format back. Gregale never holds the
+// file: it moves in and out of /workspace through the files API.
+
+// STORAGE_STATE_KINDS are act's storage state kinds, as
+// api.SandboxBrowserStorageStateKinds.
+export const STORAGE_STATE_KINDS = ['storage_state_import', 'storage_state_export'];
+// The limits, as api.SandboxBrowserStorageState*Max.
+export const STORAGE_STATE_MAX_BYTES = 4 << 20;
+export const STORAGE_STATE_COOKIES_MAX = 3000;
+export const STORAGE_STATE_ORIGINS_MAX = 200;
+export const STORAGE_STATE_DEFAULT_PATH = '/workspace/storage-state.json';
+// STORAGE_STATE_PAGE is the path the background tab opens on each origin;
+// the network capture leaves its requests out.
+export const STORAGE_STATE_PAGE = '/.gregale-storage-state';
+// ORIGINS_SEEN_MAX bounds the origins start remembers for an export.
+export const ORIGINS_SEEN_MAX = 1000;
+
+// storageStatePageURL reports whether u is the storage state tab's page.
+export function storageStatePageURL(u) {
+  try {
+    return new URL(u).pathname === STORAGE_STATE_PAGE;
+  } catch {
+    return false;
+  }
+}
+const COOKIE_SAME_SITE = ['Strict', 'Lax', 'None'];
+
+// storageStateArgs reads a storage state action's flags.
+export function storageStateArgs(argv) {
+  const kind = argv[0];
+  if (!STORAGE_STATE_KINDS.includes(kind)) {
+    throw new Error(`gregale-browser act: kind must be one of ${STORAGE_STATE_KINDS.join(', ')}`);
+  }
+  const out = { kind, timeout: 30, remove: false };
+  const flags = argv.slice(1);
+  for (let i = 0; i < flags.length; i++) {
+    const flag = flags[i];
+    if (flag === '--remove') {
+      out.remove = true;
+      continue;
+    }
+    const raw = flags[++i];
+    switch (flag) {
+      case '--path':
+        if (!uploadPath(raw)) {
+          throw new Error('gregale-browser act: --path must be a clean path of a file under /workspace');
+        }
+        out.path = raw;
+        break;
+      case '--timeout': {
+        const v = Number(raw);
+        if (!Number.isInteger(v) || v < 1) {
+          throw new Error('gregale-browser act: --timeout needs a positive integer');
+        }
+        out.timeout = v;
+        break;
+      }
+      case '--action-id':
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(raw || '')) {
+          throw new Error('gregale-browser act: --action-id must be a UUID');
+        }
+        out.actionId = raw;
+        break;
+      case '--max-chars':
+        break;
+      default:
+        throw new Error(`gregale-browser act: unknown flag ${flag}`);
+    }
+  }
+  if (kind === 'storage_state_import' && !out.path) {
+    throw new Error('gregale-browser act storage_state_import: missing --path');
+  }
+  if (kind === 'storage_state_export' && out.remove) {
+    throw new Error('gregale-browser act: --remove goes with storage_state_import');
+  }
+  return out;
+}
+
+// webOrigin is u's origin when it is an http(s) URL, else ''.
+export function webOrigin(u) {
+  try {
+    const url = new URL(u);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.origin : '';
+  } catch {
+    return '';
+  }
+}
+
+// bareOrigin reports whether u names an origin alone: no path beyond "/",
+// query or fragment. https://e.com:443 is https://e.com.
+function bareOrigin(u) {
+  try {
+    const url = new URL(u);
+    return url.pathname === '/' && !url.search && !url.hash && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+// parseStorageState reads a storageState file's text into CDP cookies and
+// localStorage per origin. Expired and malformed cookies are skipped, not
+// fatal; too many of either, or a file that is not one, is refused.
+export function parseStorageState(text, now = Date.now()) {
+  if (Buffer.byteLength(text) > STORAGE_STATE_MAX_BYTES) {
+    throw new Error(`the storage state is over ${STORAGE_STATE_MAX_BYTES >> 20} MiB`);
+  }
+  let doc;
+  try {
+    doc = JSON.parse(text);
+  } catch {
+    throw new Error('the storage state is not JSON');
+  }
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
+    throw new Error('the storage state is not a Playwright storageState object');
+  }
+  const rawCookies = doc.cookies ?? [];
+  const rawOrigins = doc.origins ?? [];
+  if (!Array.isArray(rawCookies) || !Array.isArray(rawOrigins)) {
+    throw new Error('the storage state\'s cookies and origins must be lists');
+  }
+  if (rawCookies.length > STORAGE_STATE_COOKIES_MAX) {
+    throw new Error(`the storage state has ${rawCookies.length} cookies; at most ${STORAGE_STATE_COOKIES_MAX}`);
+  }
+  if (rawOrigins.length > STORAGE_STATE_ORIGINS_MAX) {
+    throw new Error(`the storage state has ${rawOrigins.length} origins; at most ${STORAGE_STATE_ORIGINS_MAX}`);
+  }
+  const cookies = [];
+  let skipped = 0;
+  for (const c of rawCookies) {
+    const cookie = cdpCookie(c, now);
+    if (cookie) {
+      cookies.push(cookie);
+    } else {
+      skipped++;
+    }
+  }
+  const byOrigin = new Map();
+  for (const o of rawOrigins) {
+    const origin = o && typeof o.origin === 'string' && bareOrigin(o.origin) ? webOrigin(o.origin) : '';
+    if (!origin || !Array.isArray(o.localStorage)) {
+      throw new Error(`the storage state's origin ${JSON.stringify(o && o.origin)} is not an http(s) origin with a localStorage list`);
+    }
+    const items = byOrigin.get(origin) || [];
+    for (const it of o.localStorage) {
+      if (!it || typeof it.name !== 'string' || typeof it.value !== 'string') {
+        throw new Error(`a localStorage item of ${origin} needs a string name and value`);
+      }
+      items.push([it.name, it.value]);
+    }
+    byOrigin.set(origin, items);
+  }
+  return { cookies, origins: [...byOrigin].map(([origin, items]) => ({ origin, items })), skipped };
+}
+
+// cdpCookie is a storageState cookie as Storage.setCookies takes it, or
+// null for one that is expired or malformed.
+export function cdpCookie(c, now = Date.now()) {
+  if (!c || typeof c.name !== 'string' || typeof c.value !== 'string' || typeof c.domain !== 'string' || c.domain === '') {
+    return null;
+  }
+  const out = { name: c.name, value: c.value, domain: c.domain, path: typeof c.path === 'string' && c.path ? c.path : '/',
+    secure: c.secure === true, httpOnly: c.httpOnly === true };
+  if (COOKIE_SAME_SITE.includes(c.sameSite)) {
+    out.sameSite = c.sameSite;
+  }
+  if (typeof c.expires === 'number' && c.expires > 0) {
+    if (c.expires * 1000 <= now) {
+      return null;
+    }
+    out.expires = c.expires;
+  }
+  return out;
+}
+
+// storageStateCookie is a CDP cookie as storageState writes it.
+export function storageStateCookie(c) {
+  return { name: c.name, value: c.value, domain: c.domain, path: c.path || '/',
+    expires: c.session || !(c.expires > 0) ? -1 : c.expires, httpOnly: c.httpOnly === true, secure: c.secure === true,
+    sameSite: COOKIE_SAME_SITE.includes(c.sameSite) ? c.sameSite : 'Lax' };
+}
+
+// exportOrigins are the origins an export reads localStorage from: those
+// the session's pages visited, then each cookie domain's https origin, at
+// most max.
+export function exportOrigins(seen, cookies, max = STORAGE_STATE_ORIGINS_MAX) {
+  const out = new Set();
+  for (const o of seen) {
+    const origin = webOrigin(o);
+    if (origin) {
+      out.add(origin);
+    }
+  }
+  for (const c of cookies) {
+    const host = String(c.domain || '').replace(/^\./, '');
+    const origin = host ? webOrigin(`https://${host}`) : '';
+    if (origin) {
+      out.add(origin);
+    }
+  }
+  return [...out].slice(0, max);
+}
+
+// originTab runs fn(at) with a background tab of the default context whose
+// requests are all answered inside the browser with an empty page: at(origin)
+// opens the origin in it and evaluates an expression there. The tab is
+// closed afterwards.
+// openOriginTab is the tab originTab has open, so an action that runs out
+// of time closes it before it exits.
+let openOriginTab = null;
+
+async function closeOriginTab() {
+  const tab = openOriginTab;
+  openOriginTab = null;
+  if (tab) {
+    await tab.cdp.send('Target.closeTarget', { targetId: tab.targetId }).catch(() => {});
+    tab.ws.close();
+  }
+}
+
+async function originTab(fn) {
+  const version = await cdpJSON(CDP_PORT, 'GET', '/json/version');
+  const ws = await connect(version);
+  const cdp = cdpSession(ws);
+  let targetId = '';
+  try {
+    ({ targetId } = await cdp.send('Target.createTarget', { url: 'about:blank', background: true }));
+    openOriginTab = { cdp, ws, targetId };
+    const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
+    // An origin's service worker would answer the navigation itself, past
+    // Fetch, and run the site's code in this tab.
+    await cdp.send('Network.enable', {}, sessionId).catch(() => {});
+    await cdp.send('Network.setBypassServiceWorker', { bypass: true }, sessionId);
+    const body = Buffer.from('<!doctype html><title>gregale</title>').toString('base64');
+    cdp.on('Fetch.requestPaused', (p, s) => {
+      if (s === sessionId) {
+        cdp.send('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: 200,
+          responseHeaders: [{ name: 'Content-Type', value: 'text/html' }], body }, s).catch(() => {});
+      }
+    });
+    await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] }, sessionId);
+    await cdp.send('Runtime.runIfWaitingForDebugger', {}, sessionId).catch(() => {});
+    const evaluate = async (expression) => {
+      const r = await cdp.send('Runtime.evaluate', { expression, returnByValue: true }, sessionId);
+      if (r.exceptionDetails) {
+        throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text || 'the script failed');
+      }
+      return r.result.value;
+    };
+    const at = async (origin, expression) => {
+      await cdp.send('Page.navigate', { url: origin + STORAGE_STATE_PAGE }, sessionId);
+      const until = Date.now() + 5_000;
+      while ((await evaluate('location.origin').catch(() => '')) !== origin) {
+        if (Date.now() > until) {
+          throw new Error(`${origin} did not open in the storage state tab`);
+        }
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      return evaluate(expression);
+    };
+    return await fn(at, cdp);
+  } finally {
+    if (openOriginTab?.targetId === targetId) {
+      openOriginTab = null;
+    }
+    if (targetId) {
+      await cdp.send('Target.closeTarget', { targetId }).catch(() => {});
+    }
+    ws.close();
+  }
+}
+
+// STORAGE_STATE_MARGIN_MS is the part of an action's timeout a storage
+// state action keeps for writing its answer: the per-origin work stops
+// before it, and an export answers the origins it read.
+export const STORAGE_STATE_MARGIN_MS = 5_000;
+
+// storageStateDeadline is when a storage state action's per-origin work
+// stops, for a timeout of seconds.
+export function storageStateDeadline(seconds, now = Date.now()) {
+  return now + Math.max(1_000, seconds * 1000 - STORAGE_STATE_MARGIN_MS);
+}
+
+// setCookies sets cookies on the default context, one at a time when the
+// batch is refused, and answers how many were set.
+async function setCookies(cdp, cookies) {
+  if (cookies.length === 0) {
+    return 0;
+  }
+  try {
+    await cdp.send('Storage.setCookies', { cookies });
+    return cookies.length;
+  } catch {
+    let set = 0;
+    for (const c of cookies) {
+      set += await cdp.send('Storage.setCookies', { cookies: [c] }).then(() => 1, () => 0);
+    }
+    return set;
+  }
+}
+
+// storageStateImport loads the file at args.path, removing it afterwards
+// when args.remove asks.
+export async function storageStateImport(args) {
+  let text;
+  try {
+    const size = statSync(args.path).size;
+    if (size > STORAGE_STATE_MAX_BYTES) {
+      throw new Error(`the storage state is ${size} bytes; at most ${STORAGE_STATE_MAX_BYTES >> 20} MiB`);
+    }
+    text = readFileSync(args.path, 'utf8');
+  } catch (err) {
+    throw new Error(err.code === 'ENOENT' ? `${args.path} does not exist` : err.message);
+  } finally {
+    if (args.remove) {
+      rmSync(args.path, { force: true });
+    }
+  }
+  const state = parseStorageState(text);
+  const deadline = args.deadline ?? storageStateDeadline(args.timeout ?? 30);
+  return originTab(async (at, cdp) => {
+    const set = await setCookies(cdp, state.cookies);
+    let origins = 0;
+    for (const o of state.origins) {
+      if (Date.now() > deadline) {
+        break;
+      }
+      await at(o.origin, `(() => { for (const [k, v] of ${JSON.stringify(o.items)}) localStorage.setItem(k, v); return true; })()`);
+      origins++;
+    }
+    const out = { cookies: set, origins, skipped: state.skipped + state.cookies.length - set };
+    if (origins < state.origins.length) {
+      out.origins_left = state.origins.length - origins;
+    }
+    return out;
+  });
+}
+
+// storageStateExport writes the default context's cookies and localStorage
+// to args.path, mode 0600.
+export async function storageStateExport(args, { socket = captureSocket() } = {}) {
+  const path = args.path || STORAGE_STATE_DEFAULT_PATH;
+  const seen = await captureRead('/origins', socket).then((r) => r.origins || [], () => []);
+  const deadline = args.deadline ?? storageStateDeadline(args.timeout ?? 30);
+  let left = 0;
+  const doc = await originTab(async (at, cdp) => {
+    const cookies = ((await cdp.send('Storage.getCookies', {})).cookies || []).slice(0, STORAGE_STATE_COOKIES_MAX);
+    const origins = [];
+    const todo = exportOrigins(seen, cookies);
+    for (const [i, origin] of todo.entries()) {
+      if (Date.now() > deadline) {
+        left = todo.length - i;
+        break;
+      }
+      const items = await at(origin, 'Object.entries(localStorage)').catch(() => []);
+      if (Array.isArray(items) && items.length > 0) {
+        origins.push({ origin, localStorage: items.map(([name, value]) => ({ name, value })) });
+      }
+    }
+    return { cookies: cookies.map(storageStateCookie), origins };
+  });
+  const text = JSON.stringify(doc, null, 2);
+  const bytes = Buffer.byteLength(text);
+  if (bytes > STORAGE_STATE_MAX_BYTES) {
+    throw new Error(`the storage state is ${bytes} bytes; at most ${STORAGE_STATE_MAX_BYTES >> 20} MiB`);
+  }
+  mkdirSync(path.slice(0, path.lastIndexOf('/')), { recursive: true });
+  const tmp = `${path}.tmp-${process.pid}`;
+  try {
+    writeFileSync(tmp, text, { mode: 0o600 });
+    renameSync(tmp, path);
+  } catch (err) {
+    rmSync(tmp, { force: true });
+    throw new Error(`the storage state was not written: ${err.message}`);
+  }
+  const out = { path, cookies: doc.cookies.length, origins: doc.origins.length, bytes };
+  if (left > 0) {
+    // The pages visited first; what is left are older visits and cookie
+    // domains (exportOrigins).
+    out.origins_left = left;
+  }
+  return out;
+}
+
+// storageStateActMain is act for a storage state kind.
+async function storageStateActMain(argv) {
+  let code = 0;
+  let began = false;
+  let args;
+  let timer;
+  try {
+    args = storageStateArgs(argv);
+    if (!(await waitFor(CDP_PORT, 2))) {
+      throw new Error('the session browser is not running');
+    }
+    if (heldControl()) {
+      if (args.remove) {
+        rmSync(args.path, { force: true });
+      }
+      console.log('a person is controlling this browser in its live view; try again after they hand back');
+      process.exit(ACT_HUMAN_CONTROL);
+    }
+    const late = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`gregale-browser act ${args.kind}: no answer within ${args.timeout} s`)), args.timeout * 1000);
+    });
+    recordEvent('action', { action_id: args.actionId, kind: args.kind });
+    began = true;
+    args.deadline = storageStateDeadline(args.timeout);
+    const out = await Promise.race([args.kind === 'storage_state_import' ? storageStateImport(args) : storageStateExport(args), late]);
+    recordEvent('storage_state', { action_id: args.actionId, kind: args.kind, cookies: out.cookies, origins: out.origins });
+    process.stdout.write(JSON.stringify(out) + '\n');
+  } catch (err) {
+    console.log(err.message);
+    code = 1;
+  } finally {
+    clearTimeout(timer);
+    await closeOriginTab();
+  }
+  if (began) {
+    recordEvent('action_end', { action_id: args.actionId, exit_code: code });
+  }
+  process.exit(code);
+}
+
 async function main(argv) {
+  if (argv[0] === 'act' && CAPTURE_KINDS.includes(argv[1])) {
+    await captureActMain(argv.slice(1));
+    return;
+  }
+  if (argv[0] === 'act' && STORAGE_STATE_KINDS.includes(argv[1])) {
+    await storageStateActMain(argv.slice(1));
+    return;
+  }
   if (argv[0] === 'act') {
     await actMain(argv.slice(1));
     return;

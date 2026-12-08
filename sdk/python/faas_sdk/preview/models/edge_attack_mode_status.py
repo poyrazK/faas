@@ -32,7 +32,7 @@ class EdgeAttackModeStatus:
     started_at: datetime.datetime | Unset = UNSET
     """When attack mode was switched on; extending it keeps this time."""
     expires_at: datetime.datetime | Unset = UNSET
-    """When attack mode ends"""
+    """When attack mode ends, or ended."""
     difficulty: int | Unset = UNSET
     """Leading zero bits the browser's proof of work must find."""
     pass_ttl_seconds: int | Unset = UNSET
