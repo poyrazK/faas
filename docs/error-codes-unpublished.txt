@@ -72,10 +72,11 @@ support_*
 labels_changed
 slo_*
 
-# The AI gateway and agent runs (preview; docs unpublished). Outbound
-# integration codes are published with the integrations page.
-outbound_ai_*
+# AI access tokens and agent runs (preview; docs unpublished). The AI
+# gateway's codes are published with its page (ADR-20261208115402), and
+# outbound integration codes with the integrations page.
 outbound_access_token_*
+outbound_ai_access_token_*
 outbound_agent_run_*
 
 # Postgres change workers, preview databases and production forks (preview;

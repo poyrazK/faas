@@ -2248,6 +2248,132 @@ The account is suspended
 
 Outbound admission is temporarily unavailable
 
+### `outbound_ai_account_rate_limited`
+
+The account's AI calls per second are at the plan limit
+
+### `outbound_ai_batch_unavailable`
+
+AI batches are unavailable; The batch could not be reserved
+
+### `outbound_ai_call_not_found`
+
+No logged call of this app on this integration has that ID; feedback needs the integration's request log
+
+### `outbound_ai_content_flagged`
+
+The response's `title` and `detail` describe the failure.
+
+### `outbound_ai_evaluation_limit`
+
+HTTP 429 Too Many Requests · AI evaluation limit reached
+
+See [CLI guide](cli-setup.md).
+
+### `outbound_ai_feedback_invalid`
+
+Feedback is {"call_id": "&lt;X-Gregale-AI-Call>", "rating": "good"|"bad", "label": optional}; a label is up to 32 lowercase letters, digits, _ . or - starting with a letter
+
+### `outbound_ai_feedback_not_authorized`
+
+Only an app can rate its AI calls
+
+### `outbound_ai_feedback_unavailable`
+
+AI feedback is unavailable
+
+### `outbound_ai_gateway_disabled`
+
+The AI gateway is not enabled on this platform
+
+### `outbound_ai_gateway_unavailable`
+
+HTTP 403 Forbidden · AI gateway unavailable; AI access tokens unavailable; The AI gateway is not enabled for this account
+
+### `outbound_ai_moderation_unavailable`
+
+The request could not be checked against the moderation policy
+
+### `outbound_ai_prompt_limit`
+
+The response's `title` and `detail` describe the failure.
+
+### `outbound_ai_prompt_not_found`
+
+AI prompt not found; AI prompt version not found
+
+### `outbound_ai_prompt_request_invalid`
+
+The prompt request is invalid
+
+### `outbound_ai_prompt_target_unavailable`
+
+The prompt version's target is unavailable
+
+### `outbound_ai_prompt_unavailable`
+
+AI prompt is temporarily unavailable
+
+### `outbound_ai_prompt_variable_missing`
+
+A prompt variable is missing
+
+### `outbound_ai_prompts_unavailable`
+
+The response's `title` and `detail` describe the failure.
+
+### `outbound_ai_realtime_unavailable`
+
+The gateway cannot carry a realtime session on this connection
+
+### `outbound_ai_realtime_unreadable`
+
+The provider's realtime session cannot be metered
+
+### `outbound_ai_replay_limit`
+
+HTTP 429 Too Many Requests · AI replay limit reached
+
+See [CLI guide](cli-setup.md).
+
+### `outbound_ai_replay_unavailable`
+
+The response's `title` and `detail` describe the failure.
+
+### `outbound_ai_reservation_exceeds_budget`
+
+The call's reservation does not fit the budget left: set a smaller max_tokens (or the format's output limit), since a call that names none reserves its model's longest response
+
+See [AI gateway](ai-gateway.md).
+
+### `outbound_ai_route_limit`
+
+The response's `title` and `detail` describe the failure.
+
+### `outbound_ai_routes_unavailable`
+
+The response's `title` and `detail` describe the failure.
+
+### `outbound_ai_tags_invalid`
+
+X-Gregale-AI-Tags must be one header of at most 5 key=value tags with distinct keys: keys of 1 to 32 lowercase letters, digits, _ . or - starting with a letter, values of 1 to 64 letters, digits or . _ : @ + / -
+
+### `outbound_ai_trace_invalid`
+
+X-Gregale-AI-Trace must be one ID of 1 to 64 letters, digits or . _ : @ + = / | -
+
+### `outbound_ai_translation_unsupported`
+
+HTTP 400 Bad Request · OpenAI-format routes accept buffered chat completions, Responses and embeddings requests only; The request cannot be translated for this route's targets
+
+### `outbound_ai_unavailable`
+
+The response's `title` and `detail` describe the failure.
+
+### `outbound_ai_user_invalid`
+
+X-Gregale-AI-User and X-Gregale-AI-Session must each be one ID of 1 to 64 letters, digits or . _ : @ + = / | -
+
 ### `outbound_app_not_attached`
 
 The app is not attached to this outbound integration
@@ -2261,6 +2387,8 @@ The response's `title` and `detail` describe the failure.
 ### `outbound_budget_exhausted`
 
 Outbound integration budget is exhausted
+
+See [AI gateway](ai-gateway.md).
 
 ### `outbound_budget_unavailable`
 
