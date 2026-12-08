@@ -95,6 +95,10 @@ func (s *recoveryAlertIsolationStore) EvaluateProjectEnvironmentBackupAlert(ctx 
 	return state.ErrNotFound
 }
 
+func (*recoveryAlertIsolationStore) ClaimProjectEnvironmentBackupAlert(context.Context, time.Time) (state.ProjectEnvironmentBackupAlertDelivery, error) {
+	return state.ProjectEnvironmentBackupAlertDelivery{}, state.ErrNotFound
+}
+
 func (s *recoveryAlertIsolationStore) ClaimProjectBackupScheduleFirstRunNotification(ctx context.Context, _ time.Time) (state.ProjectBackupScheduleFirstRunNotificationDelivery, error) {
 	select {
 	case <-s.environmentStarted:
