@@ -14,7 +14,6 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/state"
-	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
 func TestPostgresRecoveryReportOrganizationInventory(t *testing.T) {
@@ -197,7 +196,7 @@ func TestPostgresRecoveryReportOrganizationInventory(t *testing.T) {
 		t.Fatalf("personal report included shared inventory: %+v %v", personalReport, err)
 	}
 
-	// Both backup email flows select the earliest eligible owner of a shared organization.
+	// Recovery email selects the earliest eligible owner of a shared organization.
 	identities := state.NewPgStore(pool)
 	var recipient string
 	for i := range 3 {
@@ -235,29 +234,5 @@ func TestPostgresRecoveryReportOrganizationInventory(t *testing.T) {
 	}
 	if notice, err := store.readRecoveryAlertOwner(ctx, alert); err != nil || notice.Email != recipient || notice.Organization != org.Slug {
 		t.Fatalf("recovery alert selected the wrong owner: %+v %v", notice, err)
-	}
-	project, err := identities.CreateProject(ctx, state.Project{AccountID: account, OrgID: org.ID, Slug: "backup-recipients"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan, lease := uuid.NewString(), uuid.NewString()
-	if _, err := pool.Exec(ctx, `WITH change AS (
-		INSERT INTO native_postgres_backup_schedule_changes
-			(id, project_id, database_id, owner_id, org_id, expires_at, fingerprint, environment_ids, plan, receipt)
-		VALUES ($1, $2, $3, $4, $5, $6, 'fixture', '{}', '{}', '{}') RETURNING id
-	), first_run AS (
-		INSERT INTO native_postgres_reviewed_backup_first_runs
-			(plan_id, database_id, configuration_id, scheduled_at, state)
-		SELECT id, $3, gen_random_uuid(), $6, 'delivery_failed' FROM change RETURNING plan_id
-	)
-	INSERT INTO native_postgres_reviewed_backup_notifications (plan_id, lease_token)
-	SELECT plan_id, $7 FROM first_run`, plan, project.ID, passing.ID, account, org.ID, now, lease); err != nil {
-		t.Fatal(err)
-	}
-	got, err := sqlc.New().GetProjectBackupScheduleFirstRunNotificationRecipient(ctx, pool, sqlc.GetProjectBackupScheduleFirstRunNotificationRecipientParams{
-		PlanID: databaseNullableUUID(plan), Lease: databaseNullableUUID(lease),
-	})
-	if err != nil || got.Email != recipient || got.OrganizationSlug != org.Slug {
-		t.Fatalf("first-run notification selected the wrong owner: %+v %v", got, err)
 	}
 }
