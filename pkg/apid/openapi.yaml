@@ -13871,7 +13871,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ObjectDeriveRules' }
         default:
-          description: Bucket not found or access denied
+          description: Bucket not found, or no read grant on it
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -13899,7 +13899,7 @@ paths:
 
   /v1/apps/{slug}/buckets/{bucket}/derive-rules/{rule}:
     parameters:
-      - { name: slug, in: path, required: true, description: App that owns the bucket., schema: { type: string } }
+      - { name: slug, in: path, required: true, description: App whose bucket holds the rule to delete., schema: { type: string } }
       - { name: bucket, in: path, required: true, description: Public bucket that holds the rule., schema: { type: string, format: uuid } }
       - { name: rule, in: path, required: true, description: Rule name., schema: { type: string } }
     delete:
@@ -13918,9 +13918,9 @@ paths:
 
   /v1/apps/{slug}/buckets/{bucket}/derive-rules/{rule}/purge:
     parameters:
-      - { name: slug, in: path, required: true, description: App that owns the bucket., schema: { type: string } }
-      - { name: bucket, in: path, required: true, description: Public bucket that holds the rule., schema: { type: string, format: uuid } }
-      - { name: rule, in: path, required: true, description: Rule name., schema: { type: string } }
+      - { name: slug, in: path, required: true, description: App whose bucket holds the rule to purge., schema: { type: string } }
+      - { name: bucket, in: path, required: true, description: Public bucket whose rendered objects are purged., schema: { type: string, format: uuid } }
+      - { name: rule, in: path, required: true, description: Name of the rule whose renders are purged., schema: { type: string } }
     post:
       operationId: purgeObjectDeriveRule
       summary: Delete the objects a derive rule rendered
@@ -109887,6 +109887,7 @@ components:
         managed_by: { type: string, enum: [api, manifest], readOnly: true }
     ObjectDeriveRulesRequest:
       type: object
+      description: The rules one owner sets on a bucket, replacing that owner's previous rules.
       additionalProperties: false
       required: [rules]
       properties:
@@ -109894,12 +109895,14 @@ components:
         managed_by: { type: string, enum: [api, manifest], default: api }
     ObjectDeriveRules:
       type: object
+      description: Every derive rule a bucket holds, from the API and the manifest.
       required: [bucket_id, rules]
       properties:
         bucket_id: { type: string, format: uuid }
         rules: { type: array, items: { $ref: '#/components/schemas/ObjectDeriveRule' } }
     ObjectDerivePurgeRequest:
       type: object
+      description: Which of a rule's rendered objects to delete, one page at a time.
       additionalProperties: false
       properties:
         source: { type: string }
@@ -109907,6 +109910,7 @@ components:
         after: { type: string, description: Resume past this key, a previous result's next. }
     ObjectDerivePurgeResult:
       type: object
+      description: One page of a purge, listing the rendered keys it deleted or would delete.
       required: [rule, keys, deleted, skipped]
       properties:
         rule: { type: string }
