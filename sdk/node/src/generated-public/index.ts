@@ -642,6 +642,7 @@ export type { GraceWindowResponse } from './models/GraceWindowResponse.js';
 export type { GregaleRelease } from './models/GregaleRelease.js';
 export type { GregaleRevision } from './models/GregaleRevision.js';
 export type { GuardedDebugRegressionActionRequest } from './models/GuardedDebugRegressionActionRequest.js';
+export type { HostEntry } from './models/HostEntry.js';
 export type { HostingRouteCheckResult } from './models/HostingRouteCheckResult.js';
 export type { HostingRouteCheckSet } from './models/HostingRouteCheckSet.js';
 export type { Id32 } from './models/Id32.js';

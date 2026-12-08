@@ -5,6 +5,7 @@
 import type { ComposeHealthcheck } from './ComposeHealthcheck.js';
 import type { ComposeProcess } from './ComposeProcess.js';
 import type { ComposeResources } from './ComposeResources.js';
+import type { HostEntry } from './HostEntry.js';
 import type { PlanDetectedBy } from './PlanDetectedBy.js';
 import type { PlanSourceHost } from './PlanSourceHost.js';
 import type { PreviewServiceCallsPolicy } from './PreviewServiceCallsPolicy.js';
@@ -84,6 +85,14 @@ export type PlanWorkload = {
    * SHA-256 identifying the Compose configs written into the service's filesystem, without their content. Omitted when it has none.
    */
   config_files_sha256?: string;
+  /**
+   * The service's Compose hostname, which its guest uses. Omitted when it declares none.
+   */
+  hostname?: string;
+  /**
+   * The service's Compose extra_hosts, added to its guest's /etc/hosts.
+   */
+  extra_hosts?: Array<HostEntry>;
   resources?: ComposeResources;
   command: Array<string>;
   /**

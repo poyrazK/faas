@@ -42913,6 +42913,16 @@ components:
           items:
             $ref: '#/components/schemas/ConfigFile'
           description: "Files written into the main workload's filesystem when the app is deployed. Set from the app's Compose service configs."
+        hostname:
+          type: string
+          maxLength: 64
+          description: "The guest's hostname, from the app's Compose service hostname. Omitted means the platform default."
+        extra_hosts:
+          type: array
+          maxItems: 64
+          items:
+            $ref: '#/components/schemas/HostEntry'
+          description: "Lines added to the guest's /etc/hosts, from the app's Compose service extra_hosts."
         stop_grace_period:
           type: [string, "null"]
           description: "OCI StopGracePeriod as a Go duration string (e.g. \"30s\"). Per-plan cap (Hobby 30s, Pro 60s, Scale 120s) enforced by Validate."
@@ -53331,6 +53341,18 @@ components:
           type: string
           format: byte
           description: "The file's bytes, base64-encoded (at most 64 KiB)."
+    HostEntry:
+      type: object
+      description: "A Compose extra_hosts entry: the name resolves to the address in the guest's /etc/hosts."
+      required: [host, ip]
+      properties:
+        host:
+          type: string
+          maxLength: 253
+          description: "The host name."
+        ip:
+          type: string
+          description: "The IPv4 or IPv6 address it resolves to."
     ComposeResources:
       type: object
       description: "A Compose service's deploy.replicas and deploy.resources.limits, converted to app settings. Omitted fields are undeclared and keep the app's own settings."
@@ -53446,6 +53468,16 @@ components:
           type: string
           pattern: '^[0-9a-f]{64}$'
           description: "SHA-256 identifying the Compose configs written into the service's filesystem, without their content. Omitted when it has none."
+        hostname:
+          type: string
+          maxLength: 64
+          description: "The service's Compose hostname, which its guest uses. Omitted when it declares none."
+        extra_hosts:
+          type: array
+          maxItems: 64
+          items:
+            $ref: '#/components/schemas/HostEntry'
+          description: "The service's Compose extra_hosts, added to its guest's /etc/hosts."
         resources:
           $ref: '#/components/schemas/ComposeResources'
         command:

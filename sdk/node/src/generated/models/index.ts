@@ -1516,6 +1516,7 @@ export type { GregaleRevision } from './GregaleRevision.js';
 export type { GuardedDebugRegressionActionRequest } from './GuardedDebugRegressionActionRequest.js';
 export type { HeldLinkReview } from './HeldLinkReview.js';
 export type { HeldLinksResponse } from './HeldLinksResponse.js';
+export type { HostEntry } from './HostEntry.js';
 export type { HostedTaskBindingCheck } from './HostedTaskBindingCheck.js';
 export type { HostedTaskBindingResult } from './HostedTaskBindingResult.js';
 export type { HostedTaskBindingSelection } from './HostedTaskBindingSelection.js';
