@@ -211,6 +211,10 @@ func (s *Sandboxes) startAction(ctx context.Context, store SandboxActionStore, a
 		// ADR-20261124075005 amendment 23: the steps run as one action.
 		timeout = time.Duration(api.SandboxDesktopStepsTimeoutSec) * time.Second
 	}
+	if api.SandboxDesktopReadsText(a.Kind, a.Args.Text, a.Args.X != nil) {
+		// Amendment 25: reading the screen's text has its own time.
+		timeout = max(timeout, time.Duration(api.SandboxDesktopTextTimeoutSec)*time.Second)
+	}
 	started, err := store.StartSandboxAction(ctx, a.ID, as.ss.claim.LeaseToken)
 	if err != nil || !started {
 		if err != nil {

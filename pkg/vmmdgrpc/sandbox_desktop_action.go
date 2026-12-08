@@ -53,6 +53,9 @@ func sandboxDesktopActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan) (arg
 	if a.GetKind() == api.SandboxDesktopActionSteps {
 		limit = time.Duration(api.SandboxDesktopStepsTimeoutSec) * time.Second
 	}
+	if api.SandboxDesktopReadsText(a.GetKind(), a.GetText(), d.GetHasPoint()) {
+		limit = max(limit, time.Duration(api.SandboxDesktopTextTimeoutSec)*time.Second)
+	}
 	switch {
 	case timeout <= 0 || timeout > limit:
 		return nil, 0, 0, "timeout_ms is outside the plan"

@@ -158,7 +158,7 @@ func validateDesktopSteps(a SandboxActionArgs) string {
 	if len(a.Steps) == 0 || len(a.Steps) > api.SandboxDesktopActionStepsMax {
 		return fmt.Sprintf("steps needs 1 to %d steps; got %d", api.SandboxDesktopActionStepsMax, len(a.Steps))
 	}
-	typed := 0
+	typed, textClicks := 0, 0
 	for i, st := range a.Steps {
 		if !slices.Contains(api.SandboxDesktopStepKinds, st.Kind) {
 			return fmt.Sprintf("step %d: kind must be one of %s", i+1, strings.Join(api.SandboxDesktopStepKinds, ", "))
@@ -169,6 +169,11 @@ func validateDesktopSteps(a SandboxActionArgs) string {
 		if st.Kind != "desktop_click" {
 			// A click's text is what it looks for, not what it types.
 			typed += utf8.RuneCountInString(st.Text)
+		}
+		if api.SandboxDesktopReadsText(st.Kind, st.Text, st.X != nil) {
+			if textClicks++; textClicks > api.SandboxDesktopStepsTextClicksMax {
+				return fmt.Sprintf("steps click by text at most %d times; click the rest in a later call", api.SandboxDesktopStepsTextClicksMax)
+			}
 		}
 	}
 	if typed > api.SandboxDesktopActionTypeMaxChars {

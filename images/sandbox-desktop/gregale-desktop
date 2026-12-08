@@ -2686,14 +2686,22 @@ def query_text(words):
 
 
 def ocr_image():
-    """The screen as an image file's bytes and its ImageMagick format."""
-    scr = x_screen()
+    """The screen as an image file's bytes and its ImageMagick format: from
+    the X server directly, or with import when that cannot be read, as
+    screen_size falls back."""
     try:
-        if scr.xrgb:
-            rgb = xrgb_to_rgb(x_capture_raw(scr, deadline=time.monotonic() + 10), scr.width * scr.height)
-            return b"P6 %d %d 255\n" % (scr.width, scr.height) + bytes(rgb), "ppm"
-    finally:
-        scr.sock.close()
+        scr = x_screen()
+    except OSError:
+        scr = None
+    if scr is not None:
+        try:
+            if scr.xrgb:
+                rgb = xrgb_to_rgb(x_capture_raw(scr, deadline=time.monotonic() + 10), scr.width * scr.height)
+                return b"P6 %d %d 255\n" % (scr.width, scr.height) + bytes(rgb), "ppm"
+        except OSError:
+            pass
+        finally:
+            scr.sock.close()
     return run(["import", "-silent", "-window", "root", "png:-"], capture=True), "png"
 
 
@@ -2703,18 +2711,7 @@ def ocr_words(image=None, fmt="ppm", ocr=None):
     if ocr is None:
         if image is None:
             image, fmt = ocr_image()
-        deadline = time.monotonic() + OCR_TIMEOUT_S
-        grey = subprocess.run(["convert", f"{fmt}:-", "-colorspace", "Gray", "-resize", f"{OCR_SCALE * 100}%", "pgm:-"],
-                              input=image, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=OCR_TIMEOUT_S, check=False)
-        if grey.returncode != 0:
-            raise RuntimeError(f"convert: {grey.stderr.decode(errors='replace').strip() or grey.returncode}")
-        env = dict(os.environ, OMP_THREAD_LIMIT="2")
-        out = subprocess.run(["tesseract", "stdin", "stdout", "-l", "eng", "--psm", "11", "tsv"], input=grey.stdout,
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
-                             timeout=max(deadline - time.monotonic(), 1), check=False)
-        if out.returncode != 0:
-            raise RuntimeError(f"tesseract: {out.stderr.decode(errors='replace').strip() or out.returncode}")
-        ocr = out.stdout.decode(errors="replace")
+        ocr = ocr_tsv(image, fmt)
     words = []
     for line in ocr.splitlines()[1:]:
         cols = line.split("\t")
@@ -2729,6 +2726,26 @@ def ocr_words(image=None, fmt="ppm", ocr=None):
         words.append({"text": cols[11].strip(), "x": left // OCR_SCALE, "y": top // OCR_SCALE,
                       "width": max(width // OCR_SCALE, 1), "height": max(height // OCR_SCALE, 1), "confidence": conf})
     return words
+
+
+def ocr_tsv(image, fmt, run_ocr=subprocess.run):
+    """Tesseract's TSV for an image, grey and scaled up OCR_SCALE times;
+    the two together within OCR_TIMEOUT_S, one line of error past it."""
+    deadline = time.monotonic() + OCR_TIMEOUT_S
+    try:
+        grey = run_ocr(["convert", f"{fmt}:-", "-colorspace", "Gray", "-resize", f"{OCR_SCALE * 100}%", "pgm:-"],
+                       input=image, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=OCR_TIMEOUT_S, check=False)
+        if grey.returncode != 0:
+            raise RuntimeError(f"convert: {grey.stderr.decode(errors='replace').strip() or grey.returncode}")
+        env = dict(os.environ, OMP_THREAD_LIMIT="2")
+        out = run_ocr(["tesseract", "stdin", "stdout", "-l", "eng", "--psm", "11", "tsv"], input=grey.stdout,
+                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+                      timeout=max(deadline - time.monotonic(), 1), check=False)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"reading the screen's text took over {OCR_TIMEOUT_S} s") from None
+    if out.returncode != 0:
+        raise RuntimeError(f"tesseract: {out.stderr.decode(errors='replace').strip() or out.returncode}")
+    return out.stdout.decode(errors="replace")
 
 
 def text_phrases(words):
@@ -2800,18 +2817,30 @@ def cmd_find_text(args, words=None):
     print(json.dumps(out, ensure_ascii=False))
 
 
+def whole_words(text, q):
+    """Whether text is q as whole words: the same once case, spacing and
+    the punctuation at either end are set aside ("Save:" is Save, "Unsaved"
+    is not)."""
+    def edge(s):
+        return re.sub(r"^[^\w]+|[^\w]+$", "", normalize_text(s))
+    return edge(text) == edge(q)
+
+
 def click_target(q, found):
     """The one place a click by text goes: the only exact match, or else the
-    only match. None, or more than one, fails naming what it found, so the
-    agent clicks one by its point instead."""
-    exact = [m for m in found if m["exact"]]
-    pick = exact or found
+    only match of q as whole words. None, more than one, or q only inside
+    longer words ("OK" in "Token") fails naming what it found, so the agent
+    clicks one by its point instead of a guess clicking the wrong control."""
+    def places(ms):
+        return "; ".join(f"{m['text']!r} at ({m['center_x']}, {m['center_y']})" for m in ms[:5])
+    pick = [m for m in found if m["exact"]] or [m for m in found if whole_words(m["text"], q)]
     if len(pick) == 1:
         return pick[0]
-    if not pick:
-        raise RuntimeError(f"no text {q!r} on the screen")
-    places = "; ".join(f"{m['text']!r} at ({m['center_x']}, {m['center_y']})" for m in pick[:5])
-    raise RuntimeError(f"{q!r} is on the screen {len(pick)} times: {places}; click one by its x and y")
+    if pick:
+        raise RuntimeError(f"{q!r} is on the screen {len(pick)} times: {places(pick)}; click one by its x and y")
+    if found:
+        raise RuntimeError(f"{q!r} is on the screen only inside other words: {places(found)}; click one by its x and y")
+    raise RuntimeError(f"no text {q!r} on the screen")
 
 
 def cmd_click_text(args, words=None, xdo=run):

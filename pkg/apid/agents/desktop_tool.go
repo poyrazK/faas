@@ -648,13 +648,29 @@ func desktopScaleResult(result *desktopToolResult, end agentstore.SandboxActionE
 		result.Output = desktopscale.TextOutput(result.Output, w, h)
 		result.Error = desktopscale.TextError(result.Error, w, h)
 	case api.SandboxDesktopActionSteps:
-		desktopScaleSteps(result, w, h)
+		desktopScaleSteps(result, end.Args.Steps, w, h)
 	}
 }
 
-// desktopScaleSteps scales a steps call's step outputs and error: a click
-// by text's or an element's name points on the screen.
-func desktopScaleSteps(result *desktopToolResult, w, h int) {
+// desktopScaleSteps scales a steps call's step outputs, its last step's
+// output and its error, each by its step's kind: a click by text's places
+// or an element's points. One rewriter per step, so a label OCR read that
+// looks like an element's point is not scaled as one.
+func desktopScaleSteps(result *desktopToolResult, steps []agentstore.SandboxDesktopStep, w, h int) {
+	scale := func(step int, text string, failed bool) string {
+		if step < 1 || step > len(steps) {
+			return text
+		}
+		switch st := steps[step-1]; {
+		case api.SandboxDesktopReadsText(st.Kind, st.Text, st.X != nil) && failed:
+			return desktopscale.TextError(text, w, h)
+		case api.SandboxDesktopReadsText(st.Kind, st.Text, st.X != nil):
+			return desktopscale.TextOutput(text, w, h)
+		case st.Kind == "desktop_element":
+			return desktopscale.ElementOutput(text, w, h)
+		}
+		return text
+	}
 	for i, raw := range result.StepOutputs {
 		var st struct {
 			Step   int    `json:"step"`
@@ -663,10 +679,13 @@ func desktopScaleSteps(result *desktopToolResult, w, h int) {
 		if json.Unmarshal(raw, &st) != nil {
 			continue
 		}
-		if scaled := desktopscale.ElementOutput(desktopscale.TextOutput(st.Output, w, h), w, h); scaled != st.Output {
+		if scaled := scale(st.Step, st.Output, false); scaled != st.Output {
 			st.Output = scaled
 			result.StepOutputs[i], _ = json.Marshal(st)
 		}
 	}
-	result.Error = desktopscale.ElementOutput(desktopscale.TextError(result.Error, w, h), w, h)
+	if result.StepsDone != nil && result.FailedStep == 0 {
+		result.Output = scale(*result.StepsDone, result.Output, false)
+	}
+	result.Error = scale(result.FailedStep, result.Error, true)
 }

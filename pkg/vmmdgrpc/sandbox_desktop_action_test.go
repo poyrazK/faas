@@ -190,3 +190,28 @@ func TestDesktopActionRefusals(t *testing.T) {
 		}
 	}
 }
+
+// Reading the screen's text (amendment 25) runs within
+// SandboxDesktopTextTimeoutSec; a click at a point keeps the plan's time.
+func TestDesktopTextActionTimeout(t *testing.T) {
+	long := int64(api.SandboxDesktopTextTimeoutSec) * 1000
+	for _, tc := range []struct {
+		name string
+		a    *vmmdpb.RunSandboxAction
+		ok   bool
+	}{
+		{"find text", desktopAction("desktop_find_text", "Save", "", &vmmdpb.RunSandboxDesktopAction{}), true},
+		{"click text", desktopAction("desktop_click", "Save", "", &vmmdpb.RunSandboxDesktopAction{}), true},
+		{"click a point", desktopAction("desktop_click", "", "", &vmmdpb.RunSandboxDesktopAction{X: 1, Y: 2, HasPoint: true}), false},
+	} {
+		tc.a.TimeoutMs = long
+		_, problem := vmmdgrpc.SessionActionCommand(tc.a, desktopWake())
+		if tc.ok != (problem == "") {
+			t.Errorf("%s with %d ms: problem %q", tc.name, long, problem)
+		}
+		tc.a.TimeoutMs = long + 1
+		if _, problem := vmmdgrpc.SessionActionCommand(tc.a, desktopWake()); !strings.Contains(problem, "timeout_ms") {
+			t.Errorf("%s past the text time: problem %q", tc.name, problem)
+		}
+	}
+}

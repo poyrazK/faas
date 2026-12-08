@@ -148,7 +148,7 @@ func (m *management) desktopStepsArgv(ctx context.Context, a actSandboxDesktopAr
 	if len(a.Steps) == 0 || len(a.Steps) > api.SandboxDesktopActionStepsMax {
 		return nil, invalid("invalid_argument", fmt.Sprintf("action steps needs 1 to %d steps; got %d", api.SandboxDesktopActionStepsMax, len(a.Steps)))
 	}
-	typed := 0
+	typed, textClicks := 0, 0
 	out := make([][][]string, 0, len(a.Steps))
 	for i, st := range a.Steps {
 		if st.Action == "steps" {
@@ -167,6 +167,9 @@ func (m *management) desktopStepsArgv(ctx context.Context, a actSandboxDesktopAr
 		}
 		if argvs[len(argvs)-1][0] != "click-text" {
 			typed += utf8.RuneCountInString(st.Text)
+		} else if textClicks++; textClicks > api.SandboxDesktopStepsTextClicksMax {
+			// Each reads the screen's text (amendment 25).
+			return nil, invalid("invalid_argument", fmt.Sprintf("steps click by text at most %d times; click the rest in a later call", api.SandboxDesktopStepsTextClicksMax))
 		}
 		out = append(out, argvs)
 	}

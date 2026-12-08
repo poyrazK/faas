@@ -119,8 +119,11 @@ func TestDesktopTextEndsScaled(t *testing.T) {
 		`{"query":"save","screen":"1920x1080","matches":[{"text":"Save","x":300,"y":150,"width":60,"height":30,"center_x":330,"center_y":165,"confidence":90,"exact":true}]}`)
 	twice := actionEnd("d-2", "sbx-1", "call_2", "desktop_click", 3, &one,
 		`gregale-desktop: 'OK' is on the screen 2 times: 'OK' at (300, 150); 'OK' at (900, 600); click one by its x and y`)
+	// Step 1 clicks by text a label that reads like an element's point; step
+	// 2 is an element whose point is scaled.
 	steps := actionEnd("d-3", "sbx-1", "call_3", api.SandboxDesktopActionSteps, 4, &zero,
-		`{"steps_done":1,"step_outputs":[{"step":1,"output":"{\"query\":\"ok\",\"screen\":\"1920x1080\",\"clicked\":{\"text\":\"OK\",\"x\":3,\"y\":3,\"width\":30,\"height\":15,\"center_x\":18,\"center_y\":12,\"confidence\":80,\"exact\":true}}"}]}`)
+		`{"steps_done":2,"step_outputs":[{"step":1,"output":"{\"query\":\"ok\",\"screen\":\"1920x1080\",\"clicked\":{\"text\":\"OK centre 300,150\",\"x\":3,\"y\":3,\"width\":30,\"height\":15,\"center_x\":18,\"center_y\":12,\"confidence\":80,\"exact\":true}}"}],"output":"[2] button: clicked at 300,150"}`)
+	steps.Args.Steps = []agentstore.SandboxDesktopStep{{Kind: "desktop_click", Text: "OK"}, {Kind: "desktop_element", Ref: 2, ElementAction: "mouse_click"}}
 	sessions.ends = []agentstore.SandboxActionEnd{found, twice, steps}
 	for i := range sessions.ends {
 		sessions.ends[i].Call.IssuedAt = f.now
@@ -144,7 +147,10 @@ func TestDesktopTextEndsScaled(t *testing.T) {
 	if json.Unmarshal(outs, &st) != nil || len(st) != 1 {
 		t.Fatalf("steps %v", r)
 	}
-	if a, ok := desktopscale.ParseTextAnswer(st[0].Output); !ok || a.Clicked.CenterX != 12 || a.Clicked.CenterY != 8 {
+	if a, ok := desktopscale.ParseTextAnswer(st[0].Output); !ok || a.Clicked.CenterX != 12 || a.Clicked.CenterY != 8 || a.Clicked.Text != "OK centre 300,150" {
 		t.Fatalf("step output %q", st[0].Output)
+	}
+	if r["output"] != "[2] button: clicked at 200,100" {
+		t.Fatalf("last step output %v", r["output"])
 	}
 }

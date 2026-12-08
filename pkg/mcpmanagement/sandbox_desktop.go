@@ -20,7 +20,6 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/onebox-faas/faas/pkg/api"
-	"github.com/onebox-faas/faas/pkg/desktopscale"
 )
 
 // Desktop tools (ADR-20261124075005 amendment 3). A computer-use agent
@@ -173,13 +172,10 @@ func (m *management) screenshotSandboxDesktop(ctx context.Context, a screenshotS
 	if err != nil {
 		return nil, err
 	}
-	var found *desktopscale.TextAnswer
 	if a.FindText != "" {
-		answer, err := m.desktopFindText(ctx, a.SandboxID, a.FindText)
-		if err != nil {
+		if err := desktopTextQuery(a.FindText, "find_text"); err != nil {
 			return nil, err
 		}
-		found = &answer
 	}
 	shot, err := m.desktopScreenshot(ctx, a.SandboxID, argv, mime)
 	if err != nil {
@@ -200,8 +196,14 @@ func (m *management) screenshotSandboxDesktop(ctx context.Context, a screenshotS
 		}
 		shot.value["windows"], shot.value["focused_window"] = windows, focused
 	}
-	if found != nil {
-		shot.value["text_matches"] = scaleDesktopTextAnswerOf(*found, w, h, desktopScaled(a.Scale))
+	if a.FindText != "" {
+		// Read after the screenshot, so the matches are of the screen it
+		// shows or later, never earlier (amendment 25).
+		found, err := m.desktopFindText(ctx, a.SandboxID, a.FindText)
+		if err != nil {
+			return nil, err
+		}
+		shot.value["text_matches"] = scaleDesktopTextAnswerOf(found, w, h, desktopScaled(a.Scale))
 	}
 	if treeArgv != nil {
 		// Asked for by name, or by its scope or app, a tree that cannot be
@@ -284,7 +286,7 @@ func (m *management) actSandboxDesktop(ctx context.Context, a actSandboxDesktopA
 	}
 	if a.Action == "steps" {
 		res, err := m.actSandboxDesktopSteps(ctx, a, blind)
-		return m.scaleDesktopTextAnswer(a.SandboxID, scaled, res, err)
+		return m.scaleDesktopTextAnswer(ctx, a.SandboxID, scaled, res, err)
 	}
 	if len(a.Steps) > 0 {
 		return nil, invalid("invalid_argument", "steps goes with action steps")
@@ -306,25 +308,31 @@ func (m *management) actSandboxDesktop(ctx context.Context, a actSandboxDesktopA
 	if errors.As(err, &answered) {
 		err = answered.err
 	}
-	return m.scaleDesktopTextAnswer(a.SandboxID, scaled, res, err)
+	return m.scaleDesktopTextAnswer(ctx, a.SandboxID, scaled, res, err)
 }
 
 // scaleDesktopTextAnswer rewrites the places a scaled act call's click by
 // text answers or refuses with (amendment 25) for its scaled screenshot.
-func (m *management) scaleDesktopTextAnswer(id string, scaled bool, res any, err error) (any, error) {
-	s, ok := m.desktopScreens.get(id)
-	if !scaled || !ok {
+// A click by text has no point, so the screen's size may not be known yet;
+// it is asked for then, and a desktop that cannot say leaves the places as
+// they are.
+func (m *management) scaleDesktopTextAnswer(ctx context.Context, id string, scaled bool, res any, err error) (any, error) {
+	if !scaled {
+		return res, err
+	}
+	w, h, sizeErr := m.desktopScreen(ctx, id)
+	if sizeErr != nil {
 		return res, err
 	}
 	if err != nil {
-		return nil, scaleDesktopTextError(err, s.w, s.h)
+		return nil, scaleDesktopTextError(err, w, h)
 	}
 	switch v := res.(type) {
 	case map[string]any:
-		scaleDesktopTextValue(v, s.w, s.h)
+		scaleDesktopTextValue(v, w, h)
 	case *toolImage:
 		if value, ok := v.value.(map[string]any); ok {
-			scaleDesktopTextValue(value, s.w, s.h)
+			scaleDesktopTextValue(value, w, h)
 		}
 	}
 	return res, nil

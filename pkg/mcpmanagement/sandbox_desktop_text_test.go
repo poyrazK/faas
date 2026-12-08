@@ -76,8 +76,9 @@ func TestDesktopFindText(t *testing.T) {
 		found.Matches[0].CenterX != 220 || found.Matches[0].CenterY != 110 || !found.Matches[0].Exact {
 		t.Fatalf("text_matches = %s", out["text_matches"])
 	}
-	if got := execArgvs(f)[0]; !reflect.DeepEqual(got, []any{"find-text", "--", "save"}) {
-		t.Fatalf("first argv = %v", got)
+	// The text is read after the screenshot, so it is of that screen or later.
+	if got := execArgvs(f); got[0][0] != "screenshot" || !reflect.DeepEqual(got[len(got)-1], []any{"find-text", "--", "save"}) {
+		t.Fatalf("argvs = %v", got)
 	}
 	_, out = desktopCall(t, cs, "gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "find_text": "nothing", "scale": false})
 	if string(out["text_matches"]) != `{"matches":[],"query":"nothing","screen":"1920x1080"}` {
@@ -123,6 +124,11 @@ func TestDesktopClickText(t *testing.T) {
 	if res.IsError || string(out["failed_step"]) != "2" || !strings.Contains(stringField(t, out, "error"), "'OK' at (600, 400)") {
 		t.Fatalf("steps = %v", out)
 	}
+	// Each click by text reads the screen: at most two per steps call.
+	three := []any{map[string]any{"action": "click", "text": "a"}, map[string]any{"action": "click", "text": "b"}, map[string]any{"action": "click", "text": "c"}}
+	if _, out := desktopCall(t, cs, "gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "action": "steps", "steps": three}); toolErrorCode(t, out) != "invalid_argument" {
+		t.Fatalf("three text clicks = %v", out)
+	}
 	for _, bad := range []map[string]any{
 		{"action": "move", "text": "Save"},
 		{"action": "click", "text": "a\tb"},
@@ -132,5 +138,16 @@ func TestDesktopClickText(t *testing.T) {
 		if _, out := desktopCall(t, cs, "gregale_act_sandbox_desktop", bad); toolErrorCode(t, out) != "invalid_argument" {
 			t.Fatalf("%v = %v", bad, out)
 		}
+	}
+}
+
+// A first act that clicks by text has no point to learn the screen by: its
+// refusal's places are scaled once the server asks the screen's size.
+func TestDesktopClickTextScalesBeforeAnyScreenshot(t *testing.T) {
+	f := desktopFakeText(t)
+	cs, _ := connectSandboxClient(t, f, Options{AllowWrites: true, Toolsets: []string{ToolsetSandbox}}, nil)
+	_, out := desktopCall(t, cs, "gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "action": "click", "text": "OK"})
+	if !strings.Contains(stringField(t, out, "message"), "'OK' at (200, 100); 'OK' at (600, 400)") {
+		t.Fatalf("first click by text = %v", out)
 	}
 }

@@ -538,6 +538,13 @@ var SandboxDesktopActionKinds = []string{"desktop_screenshot", "desktop_click", 
 // desktop_click with text and no point clicks the one place that text is.
 const SandboxDesktopActionFindText = "desktop_find_text"
 
+// SandboxDesktopReadsText reports whether a desktop action reads the
+// screen's text (amendment 25): a find_text, or a click with text and no
+// point. It runs within SandboxDesktopTextTimeoutSec.
+func SandboxDesktopReadsText(kind, text string, point bool) bool {
+	return kind == SandboxDesktopActionFindText || kind == "desktop_click" && text != "" && !point
+}
+
 // SandboxDesktopActionSteps is the desktop kind that runs a list of steps,
 // each one of SandboxDesktopStepKinds (ADR-20261124075005 amendment 23).
 const SandboxDesktopActionSteps = "desktop_steps"

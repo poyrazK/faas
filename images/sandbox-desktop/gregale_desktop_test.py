@@ -1538,6 +1538,21 @@ class FindText(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "no text 'Apply' on the screen"):
             gd.cmd_click_text(gd.parse(["click-text", "--", "Apply"]), words=two, xdo=lambda argv: None)
 
+    def test_click_refuses_text_only_inside_words(self):
+        # "Save" is only inside "Unsaved": no guess clicks that label.
+        inside = gd.ocr_words(ocr=tsv(("Unsaved", 100, 100, 140, 30, 90), ("changes", 260, 100, 140, 30, 90)))
+        with self.assertRaisesRegex(RuntimeError, r"'Save' is on the screen only inside other words: 'Unsaved' at \(85, 57\)"):
+            gd.cmd_click_text(gd.parse(["click-text", "--", "Save"]), words=inside, xdo=lambda argv: None)
+        # A whole word inside a longer label is clicked, its punctuation aside.
+        label = gd.ocr_words(ocr=tsv(("Save:", 100, 100, 90, 30, 90), ("draft", 200, 100, 90, 30, 90)))
+        self.assertEqual(gd.click_target("save", gd.find_text("save", label))["text"], "Save:")
+
+    def test_ocr_timeout_is_one_line(self):
+        def slow(argv, **kw):
+            raise gd.subprocess.TimeoutExpired(argv, kw["timeout"])
+        with self.assertRaisesRegex(RuntimeError, r"^reading the screen's text took over \d+ s$"):
+            gd.ocr_tsv(b"P6 1 1 255\n\0\0\0", "ppm", run_ocr=slow)
+
     def test_find_prints_matches(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
