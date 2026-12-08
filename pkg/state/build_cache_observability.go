@@ -93,7 +93,7 @@ func (m *MemStore) SetBuildCacheOutcome(_ context.Context, buildID, status, keyS
 	}
 	b.CacheStatus = status
 	b.CacheKeySHA256 = keySHA256
-	m.builds[buildID] = b
+	m.putBuildLocked(buildID, b)
 	return nil
 }
 
