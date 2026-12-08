@@ -21,6 +21,8 @@ turns, tool use, tokens, cost and time. The variants:
           screen's size and taking screen pixels, as before amendment 16
           scaled a screen larger than 1280x800 (compare with tree at
           --resolution 1920x1080)
+  one-step  the tree variant's tools without action steps: one action per
+          act call, as before amendment 23 (compare with tree)
   hosted  gregale_desktop, the stateless agents' tool, through the real
           platform: TestMetalAgentDesktopTool's bridge (--bridge) runs each
           call through apid, agentd, schedd and vmmd in a desktop VM
@@ -55,7 +57,7 @@ import agent_eval  # noqa: E402  (shares the Claude command parsing and runner)
 
 TASKS = HERE / "desktop_tasks.json"
 REPO = HERE.parent.parent
-VARIANTS = ("tree", "pixels", "tree-always", "full-size", "hosted")
+VARIANTS = ("tree", "pixels", "tree-always", "full-size", "one-step", "hosted")
 SERVER = "desktop"
 TOOLS = (f"mcp__{SERVER}__gregale_screenshot_sandbox_desktop", f"mcp__{SERVER}__gregale_act_sandbox_desktop")
 HOSTED_TOOLS = (f"mcp__{SERVER}__gregale_desktop",)
@@ -290,7 +292,7 @@ def tool_use(metrics: dict, variant: str = "tree") -> dict:
     """The desktop tools' calls by what they asked for. In the tree-always
     variant every screenshot, and every act that answers with one, carries
     the tree unless the call says tree false: each counts as a tree read."""
-    use = {"screenshots": 0, "tree_reads": 0, "actions": 0, "element_actions": 0, "pixel_actions": 0}
+    use = {"screenshots": 0, "tree_reads": 0, "actions": 0, "element_actions": 0, "pixel_actions": 0, "step_calls": 0}
     pixel = {"click", "double_click", "triple_click", "right_click", "middle_click", "move", "drag", "mouse_down", "mouse_up"}
     default_tree = variant == "tree-always"
     names = [n for n, count in (metrics.get("tool_calls") or {}).items() for _ in range(count)]
@@ -305,11 +307,15 @@ def tool_use(metrics: dict, variant: str = "tree") -> dict:
         elif args.get("action") == "tree":
             use["tree_reads"] += 1
         elif "action" in args:
-            use["actions"] += 1
-            if args["action"] == "element":
-                use["element_actions"] += 1
-            elif args["action"] in pixel:
-                use["pixel_actions"] += 1
+            # action steps (amendment 23): each step is an action.
+            steps = (args.get("steps") or []) if args["action"] == "steps" else [args]
+            use["step_calls"] += args["action"] == "steps"
+            for step in steps:
+                use["actions"] += 1
+                if step.get("action") == "element":
+                    use["element_actions"] += 1
+                elif step.get("action") in pixel:
+                    use["pixel_actions"] += 1
             if args.get("screenshot", True) and args.get("tree", default_tree):
                 use["tree_reads"] += 1
         elif "sandbox_id" in args:
@@ -336,6 +342,8 @@ def claude_command(prompt: str, run_dir: Path, mcp_binary: str, docker: Docker, 
         args.append("-tree-always")
     elif variant == "full-size":
         args.append("-full-size")
+    elif variant == "one-step":
+        args.append("-one-step")
     if docker.ssh:
         args += ["-ssh", docker.ssh] + (["-ssh-key", docker.ssh_key] if docker.ssh_key else [])
     if docker.sudo:
