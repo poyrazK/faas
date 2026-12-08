@@ -965,7 +965,7 @@ gregale mcp policy --path . --name my-mcp
   sign-up page's. Past it, new callers get `429 consumer_signup_daily_limit`
   until the next UTC day; existing customers are not affected.
 - **Closing someone.** `gregale consumers revoke my-mcp CONSUMER` refuses
-  their calls with `403` within five minutes.
+  their calls with `403` within 15 seconds.
 - **Turning it on and off.** Changes reach the gateway within five
   minutes. If Gregale cannot reach its API while your server enrolls
   callers, they get `503 consumer_enrollment_unavailable` rather than free

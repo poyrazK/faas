@@ -26,6 +26,12 @@ func (s *PgStore) EnrollAPIConsumerIdentity(ctx context.Context, in APIConsumerE
 		return APIConsumerIdentity{}, APIConsumer{}, false, err
 	}
 	in.Email = apiConsumerIdentityEmail(in.Email)
+	// A caller who already joined is answered without the settings lock: the
+	// gateway refreshes every enrolled caller often, and only a new consumer
+	// needs the lock that serializes an app's sign-ups.
+	if id, c, ok, err := s.enrolledAPIConsumer(ctx, in); err != nil || ok {
+		return id, c, false, err
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return APIConsumerIdentity{}, APIConsumer{}, false, fmt.Errorf("begin consumer enrollment: %w", err)
@@ -106,4 +112,26 @@ func (s *PgStore) EnrollAPIConsumerIdentity(ctx context.Context, in APIConsumerE
 		return APIConsumerIdentity{}, APIConsumer{}, false, fmt.Errorf("commit consumer enrollment: %w", err)
 	}
 	return id, c, created, nil
+}
+
+// enrolledAPIConsumer reads an enrolled caller's identity and consumer
+// without locks; ok is false when the caller has no identity yet.
+func (s *PgStore) enrolledAPIConsumer(ctx context.Context, in APIConsumerEnrollment) (APIConsumerIdentity, APIConsumer, bool, error) {
+	id, err := scanAPIConsumerIdentity(s.pool.QueryRow(ctx, `select `+apiConsumerIdentityCols+` from api_consumer_identities
+		where app_id = $1::uuid and issuer = $2 and subject = $3`, in.AppID, in.Issuer, in.Subject))
+	if errors.Is(err, ErrNotFound) {
+		return APIConsumerIdentity{}, APIConsumer{}, false, nil
+	}
+	if err != nil {
+		return APIConsumerIdentity{}, APIConsumer{}, false, fmt.Errorf("get consumer identity: %w", err)
+	}
+	c, err := scanAPIConsumerRow(s.pool.QueryRow(ctx, `select `+apiConsumerSelectCols+` from api_consumers where id = $1::uuid`, id.ConsumerID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		// The consumer went away under the identity: let the locked path decide.
+		return APIConsumerIdentity{}, APIConsumer{}, false, nil
+	}
+	if err != nil {
+		return APIConsumerIdentity{}, APIConsumer{}, false, fmt.Errorf("get enrolled consumer: %w", err)
+	}
+	return id, c, true, nil
 }
