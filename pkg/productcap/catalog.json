@@ -101,6 +101,7 @@
         "agents",
         "sandbox-browser",
         "sandbox-desktop",
+        "sandbox-jobs",
         "sandbox-sessions",
         "sandbox-templates"
       ],
