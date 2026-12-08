@@ -235,12 +235,15 @@ func TestBucketSyncSharedCapacityCountsRunnableFilesOnBlockedVolume(t *testing.T
 		name     string
 		capacity uint64
 		files    []uint64
-		want     uint64
+		lower    uint64
+		upper    uint64
 		runnable bool
 	}{
 		{name: "nothing fits", capacity: 60, files: []uint64{50, 60}},
-		{name: "some files fit", capacity: 60, files: []uint64{30, 70}, want: 30, runnable: true},
-		{name: "runnable demand is limited by headroom", capacity: 60, files: []uint64{30, 30, 70}, want: 40, runnable: true},
+		{name: "some files fit", capacity: 60, files: []uint64{30, 70}, lower: 30, upper: 30, runnable: true},
+		{name: "headroom fits only one whole file", capacity: 60, files: []uint64{30, 30, 70}, lower: 30, upper: 30, runnable: true},
+		{name: "zero bytes do not raise the nonempty file limit", capacity: 60, files: []uint64{0, 30, 30}, lower: 30, upper: 30, runnable: true},
+		{name: "different file sizes leave uncertainty", capacity: 90, files: []uint64{30, 30, 65}, lower: 65, upper: 70, runnable: true},
 		{name: "zero-byte file fits at floor", capacity: 20, files: []uint64{0, 70}, runnable: true},
 		{name: "below the floor", capacity: 15, files: []uint64{0}},
 	} {
@@ -252,8 +255,138 @@ func TestBucketSyncSharedCapacityCountsRunnableFilesOnBlockedVolume(t *testing.T
 				group.entries = append(group.entries, bucketSyncSpaceEntry{required: size})
 				group.RequiredBytes += size
 			}
-			if demand, runnable := group.runnableDemand(); demand != tc.want || runnable != tc.runnable {
-				t.Fatalf("got demand %d and runnable %t, want %d and %t", demand, runnable, tc.want, tc.runnable)
+			if lower, upper, runnable := group.runnableDemand(); lower != tc.lower || upper != tc.upper || runnable != tc.runnable {
+				t.Fatalf("got demand [%d, %d] and runnable %t, want [%d, %d] and %t", lower, upper, runnable, tc.lower, tc.upper, tc.runnable)
+			}
+		})
+	}
+}
+
+func TestBucketSyncSharedCapacityAccountsForWholeQuotaLimitedFiles(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		quotaFree uint64
+		first     int64
+		other     []int64
+		want      string
+	}{
+		{name: "only one whole file fits", quotaFree: 45, first: 60, other: []int64{30, 30}, want: "sufficient"},
+		{name: "only the upper bound exceeds capacity", quotaFree: 80, first: 25, other: []int64{30, 30, 65}, want: "space_unverified"},
+		{name: "a feasible subset exceeds capacity", quotaFree: 80, first: 31, other: []int64{30, 30, 65}, want: "insufficient_space"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ordinary, err := os.OpenRoot(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ordinary.Close()
+			limited, err := os.OpenRoot(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer limited.Close()
+			check := bucketSyncSpaceCheck{floor: 10, index: make(map[bucketSyncFilesystemKey]int),
+				probe: func(root *os.Root) (bucketSyncFilesystemSample, error) {
+					if root.Name() == limited.Name() {
+						return bucketSyncFilesystemSample{device: 2, pool: 3, available: tc.quotaFree}, nil
+					}
+					return bucketSyncFilesystemSample{device: 1, pool: 3, available: 100}, nil
+				},
+				poolProbe: func(context.Context, uint64) (uint64, error) { return 100, nil },
+			}
+			check.add(ordinary, tc.first, bucketSyncReclaimableStage{}, 0)
+			for i, size := range tc.other {
+				check.add(limited, size, bucketSyncReclaimableStage{}, i+1)
+			}
+			report := bucketSyncPreflightReport{Entries: make([]bucketSyncPreflightEntry, len(tc.other)+1)}
+			check.finish(t.Context(), &report)
+			if report.Filesystems[0].Status != tc.want || report.Filesystems[1].Status != "insufficient_space" {
+				t.Fatalf("unexpected shared capacity report: %+v", report.Filesystems)
+			}
+		})
+	}
+}
+
+func TestBucketSyncPreflightCreditsStartupCleanupOnBlockedVolume(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("filesystem allocation measurements require Linux or macOS")
+	}
+	const mib = 1 << 20
+	for _, tc := range []struct {
+		name        string
+		replacement bool
+		reserve     uint64
+		wantSibling string
+	}{
+		{name: "shared replacement bytes", replacement: true, wantSibling: "ready"},
+		{name: "private replacement bytes", replacement: true, reserve: 4 * mib, wantSibling: "insufficient_space"},
+		{name: "ordinary stage is removed by its worker", wantSibling: "insufficient_space"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			checkpoints := t.TempDir()
+			plan := bucketSyncPlan{App: "demo", Bucket: uuid.NewString(), Directory: dir, Direction: "pull"}
+			client := &bucketSyncSpaceTestClient{objects: make(map[string]bucketSyncRemoteObject)}
+			for _, parent := range []string{"a", "b", "limited"} {
+				if err := os.Mkdir(filepath.Join(dir, parent), 0700); err != nil {
+					t.Fatal(err)
+				}
+				key := parent + "/file"
+				size := int64(4 * mib)
+				if parent == "limited" {
+					size = 6 * mib
+				}
+				remote := bucketSyncRemoteObject{ETag: `"planned"`, SizeBytes: size}
+				client.objects[key] = remote
+				plan.Entries = append(plan.Entries, bucketSyncEntry{Key: key, Path: key, Action: "would_download", Remote: &remote})
+			}
+			root, err := os.OpenRoot(filepath.Join(dir, "limited"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			saved := bucketSyncEntryCheckpoint{
+				Result:    bucketSyncApplyResult{Key: "limited/file", Path: "limited/file", Action: "would_download", Status: "pending", Resumable: true},
+				PullStage: bucketSyncPullStagePrefix + uuid.NewString(),
+			}
+			stage := saved.PullStage
+			if tc.replacement {
+				saved.PullParts = &bucketSyncPullParts{LayoutSHA256: fmt.Sprintf("%064d", 1), Completed: []byte{1, 1}}
+				saved.PullReplacement = bucketSyncPullReplacementPrefix + uuid.NewString()
+				stage = saved.PullReplacement
+				if err := root.WriteFile(saved.PullStage, []byte("original stage"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := root.WriteFile(stage, bytes.Repeat([]byte("x"), 3*mib), 0600); err != nil {
+				t.Fatal(err)
+			}
+			reclaimable := estimateBucketSyncReclaimableStage(root, stage)
+			if reclaimable.bytes < 3*mib {
+				t.Fatalf("expected allocated stage bytes, got %+v", reclaimable)
+			}
+			if err := writeBucketSyncCheckpoint(bucketSyncEntryCheckpointPath(checkpoints, 2), saved); err != nil {
+				t.Fatal(err)
+			}
+			device := reclaimable.identity[0]
+			report, err := preflightBucketSync(t.Context(), client, plan, bucketSyncPreflightOptions{
+				checkpointDir: checkpoints, minFreeBytes: mib,
+				spaceProbe: func(parent *os.Root) (bucketSyncFilesystemSample, error) {
+					switch filepath.Base(parent.Name()) {
+					case "a":
+						return bucketSyncFilesystemSample{device: device + 1, pool: 3, available: 8 * mib}, nil
+					case "b":
+						return bucketSyncFilesystemSample{device: device + 2, pool: 3, available: 8 * mib}, nil
+					default:
+						return bucketSyncFilesystemSample{device: device, pool: 3, available: mib, reserve: tc.reserve, used: tc.reserve}, nil
+					}
+				},
+				poolProbe: func(context.Context, uint64) (uint64, error) { return 8 * mib, nil },
+			})
+			if err != nil || report.Ready || len(report.Entries) != 3 ||
+				report.Entries[0].Status != tc.wantSibling || report.Entries[1].Status != tc.wantSibling ||
+				report.Entries[2].Status != "insufficient_space" {
+				t.Fatalf("unexpected preflight report: %+v (%v)", report, err)
 			}
 		})
 	}

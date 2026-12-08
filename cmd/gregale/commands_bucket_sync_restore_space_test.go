@@ -110,19 +110,23 @@ func TestBucketSyncRestoreSpaceBudgetKeepsFloor(t *testing.T) {
 		floor: 2 * gib, reserved: make(map[uint64]bucketSyncRestoreSpaceReservations),
 		probe: func(*os.Root) (uint64, uint64, error) { return 1, available, nil },
 	}
-	release, err := budget.reserve(t.Context(), root, 4*gib, false)
+	release, err := budget.reserve(t.Context(), root, 4*gib)
 	if err != nil {
 		t.Fatal(err)
 	}
 	available -= 4 * gib
-	var shortage bucketSyncRestoreSpaceError
-	if _, err := budget.reserve(t.Context(), root, 4*gib, false); !errors.As(err, &shortage) ||
-		shortage.available != 3*gib || shortage.reserved != 4*gib || shortage.floor != 2*gib {
-		t.Fatalf("expected the active download to consume the available headroom (%v)", err)
+	var wait bucketSyncRestoreSpaceWait
+	if _, err := budget.reserve(t.Context(), root, 4*gib); !errors.As(err, &wait) {
+		t.Fatalf("expected to recheck after the active download exits (%v)", err)
 	}
 	release()
+	var shortage bucketSyncRestoreSpaceError
+	if _, err := budget.reserve(t.Context(), root, 4*gib); !errors.As(err, &shortage) ||
+		shortage.available != 3*gib || shortage.reserved != 0 || shortage.floor != 2*gib {
+		t.Fatalf("expected a shortage after the active download used the headroom (%v)", err)
+	}
 	available = 7 * gib
-	releaseAgain, err := budget.reserve(t.Context(), root, 4*gib, false)
+	releaseAgain, err := budget.reserve(t.Context(), root, 4*gib)
 	if err != nil {
 		t.Fatalf("reservation was not released (%v)", err)
 	}
@@ -137,14 +141,14 @@ func TestBucketSyncRestoreSpaceBudgetRechecksAfterActiveDownload(t *testing.T) {
 		wake:  make(chan struct{}, 1),
 		probe: func(*os.Root) (uint64, uint64, error) { return 1, available, nil },
 	}
-	release, err := budget.reserve(t.Context(), nil, 4*gib, false)
+	release, err := budget.reserve(t.Context(), nil, 4*gib)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// The active file has written most of its reserved bytes.
 	available -= 3 * gib
 	var wait bucketSyncRestoreSpaceWait
-	if _, err := budget.reserve(t.Context(), nil, 4*gib, false); !errors.As(err, &wait) {
+	if _, err := budget.reserve(t.Context(), nil, 4*gib); !errors.As(err, &wait) {
 		t.Fatalf("expected an active reservation to defer admission: %v", err)
 	}
 	available -= gib
@@ -159,14 +163,14 @@ func TestBucketSyncRestoreSpaceBudgetRechecksAfterActiveDownload(t *testing.T) {
 	default:
 		t.Fatal("reservation release did not notify the scheduler")
 	}
-	release, err = budget.reserve(t.Context(), nil, 4*gib, false)
+	release, err = budget.reserve(t.Context(), nil, 4*gib)
 	if err != nil {
 		t.Fatalf("a restore that fits was deferred: %v", err)
 	}
 	release()
 }
 
-func TestBucketSyncRestoreSpaceBudgetWaitsForReplacementToFreeSpace(t *testing.T) {
+func TestBucketSyncRestoreSpaceBudgetWaitsForStageToBeDiscarded(t *testing.T) {
 	const gib = 1 << 30
 	available := uint64(7 * gib)
 	budget := bucketSyncRestoreSpaceBudget{
@@ -174,32 +178,27 @@ func TestBucketSyncRestoreSpaceBudgetWaitsForReplacementToFreeSpace(t *testing.T
 		wake:  make(chan struct{}, 1),
 		probe: func(*os.Root) (uint64, uint64, error) { return 1, available, nil },
 	}
-	releaseReplacement, err := budget.reserve(t.Context(), nil, 4*gib, true)
+	releaseActive, err := budget.reserve(t.Context(), nil, 4*gib)
 	if err != nil {
 		t.Fatal(err)
 	}
 	available -= 4 * gib
 	var wait bucketSyncRestoreSpaceWait
-	if _, err := budget.reserve(t.Context(), nil, 4*gib, false); !errors.As(err, &wait) {
-		t.Fatalf("expected to wait for the original stage to be freed (%v)", err)
+	if _, err := budget.reserve(t.Context(), nil, 4*gib); !errors.As(err, &wait) {
+		t.Fatalf("expected to wait for the active stage to be discarded (%v)", err)
 	}
 	available += 4 * gib
-	releaseReplacement()
+	releaseActive()
 	select {
 	case <-wait.released:
 	default:
-		t.Fatal("replacement release did not unblock the waiting download")
+		t.Fatal("discarding the stage did not unblock the waiting download")
 	}
-	release, err := budget.reserve(t.Context(), nil, 4*gib, false)
+	release, err := budget.reserve(t.Context(), nil, 4*gib)
 	if err != nil {
-		t.Fatalf("download did not fit after replacement (%v)", err)
+		t.Fatalf("download did not fit after the stage was discarded (%v)", err)
 	}
-	available -= 4 * gib
-	defer release()
-	var shortage bucketSyncRestoreSpaceError
-	if _, err := budget.reserve(t.Context(), nil, 4*gib, false); !errors.As(err, &shortage) {
-		t.Fatalf("expected a shortage once the replacement finished (%v)", err)
-	}
+	release()
 }
 
 func TestBucketSyncRestoreQueueRevisitsWaitingEntryOnCancel(t *testing.T) {

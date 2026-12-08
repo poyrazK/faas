@@ -200,7 +200,7 @@ func testBucketSyncFullyStagedSpaceWait(t *testing.T, unavailable, damaged bool)
 	ctx := t.Context()
 	client := api.NewClient(server.URL, "fixture")
 	budget := newBucketSyncStagingBudget(ctx, client, plan.App, options)
-	release, err := budget.reserveRestoreSpace(ctx, root, size, false)
+	release, err := budget.reserveRestoreSpace(ctx, root, size)
 	if err != nil {
 		t.Fatal(err)
 	}

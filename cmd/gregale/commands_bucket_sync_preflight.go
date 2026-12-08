@@ -181,6 +181,7 @@ func preflightBucketSync(ctx context.Context, client bucketSyncPreflightClient, 
 					required -= checkBucketSyncStagedParts(ctx, client, plan, entry, parent, saved, &row)
 					if saved.PullReplacement != "" {
 						reclaim = estimateBucketSyncReclaimableStage(parent, saved.PullReplacement)
+						reclaim.beforeDownloads = true
 					}
 				} else if parentExists && saved.PullStage != "" && saved.PullSHA256 == "" {
 					reclaim = estimateBucketSyncReclaimableStage(parent, saved.PullStage)

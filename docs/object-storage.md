@@ -409,6 +409,9 @@ When obsolete stages can free space, it reports `reclaimable_bytes`. It also rep
 available space and the combined demand on any APFS container they share.
 Shared capacity checks count downloads that fit on their own volume, so an
 object over its volume's quota does not consume capacity in the estimate.
+When the set of files that fits under a quota could change the shared result,
+preflight reports `space_unverified`. Interrupted replacements reclaimed at
+startup can contribute shared space even when their volume is over quota.
 On macOS, preflight reads shared capacity through `diskutil` and counts unused
 APFS reserves toward downloads and the free-space floor on the volumes that own
 them. If a measurement is unavailable, preflight reports `space_unverified`
@@ -434,11 +437,11 @@ multipart resume, it checks the pinned layout and reads each checkpointed part
 to verify its checksum. The guard reserves space for the parts that still
 need to be fetched, including any that fail verification. It uses the full
 planned size for fresh downloads and when the multipart layout is unavailable.
-When active reservations would block an otherwise eligible download, apply
-queues that download for another space check when a reservation on its
-filesystem clears. Apply also rechecks after an active stage replacement on
-the same pool finishes because the replacement can free disk space. Eligible
-transfers can use the available worker slots.
+When active reservations or their staged writes leave too little space, apply
+queues waiting downloads for another space check when a reservation in the
+same pool clears. Discarding a failed transfer or publishing a replacement can
+free space for those downloads. Eligible transfers can use the available
+worker slots.
 A download that would cross the floor reports
 `insufficient_space`. A failed space measurement reports
 `space_unverified`. Apply defers those files, keeps their checkpoints
