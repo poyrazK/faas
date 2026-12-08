@@ -642,6 +642,7 @@ export type { GraceWindowResponse } from './models/GraceWindowResponse.js';
 export type { GregaleRelease } from './models/GregaleRelease.js';
 export type { GregaleRevision } from './models/GregaleRevision.js';
 export type { GuardedDebugRegressionActionRequest } from './models/GuardedDebugRegressionActionRequest.js';
+export type { HostEntry } from './models/HostEntry.js';
 export type { HostingRouteCheckResult } from './models/HostingRouteCheckResult.js';
 export type { HostingRouteCheckSet } from './models/HostingRouteCheckSet.js';
 export type { Id32 } from './models/Id32.js';
@@ -1648,6 +1649,7 @@ export type { SecretGroupValueResponse } from './models/SecretGroupValueResponse
 export type { SecretGroupValueUndoResponse } from './models/SecretGroupValueUndoResponse.js';
 export type { SecretGroupValueVersion } from './models/SecretGroupValueVersion.js';
 export type { SecretGroupValueVersionsResponse } from './models/SecretGroupValueVersionsResponse.js';
+export type { SecretHistoryPurgeResponse } from './models/SecretHistoryPurgeResponse.js';
 export type { SecretKey } from './models/SecretKey.js';
 export type { SecretReferenceEnvironment } from './models/SecretReferenceEnvironment.js';
 export type { SecretRevocationTarget } from './models/SecretRevocationTarget.js';
@@ -1779,6 +1781,7 @@ export type { StoredWorkflowTestReport } from './models/StoredWorkflowTestReport
 export type { StoredWorkflowTestStepResult } from './models/StoredWorkflowTestStepResult.js';
 export type { StoredWorkflowTestSuite } from './models/StoredWorkflowTestSuite.js';
 export type { SuppressWorkflowRecoveryAutomaticActionRequest } from './models/SuppressWorkflowRecoveryAutomaticActionRequest.js';
+export type { TemplateDeploy } from './models/TemplateDeploy.js';
 export type { TemplateView } from './models/TemplateView.js';
 export type { TestAlertPresetResponse } from './models/TestAlertPresetResponse.js';
 export type { TestNotificationChannelResponse } from './models/TestNotificationChannelResponse.js';

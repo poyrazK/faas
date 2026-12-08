@@ -326,8 +326,8 @@ The process starts in the environment a container runtime provides:
 | `PATH` | The image or deployment value, else `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` | Same |
 | Working directory | `WORKDIR`, created for the process user when missing | Same |
 | Open files (`ulimit -n`) | 65,536 soft, 1,048,576 hard | Varies by host; Kubernetes gives 1,048,576 |
-| Hostname | `gregale` | The container ID |
-| `/etc/hosts` | The image's file, plus `127.0.0.1 localhost` and `10.0.0.2 <hostname>` when it lacks them | Generated; image entries ignored |
+| Hostname | The Compose `hostname`, else `gregale` | The `hostname`, else the container ID |
+| `/etc/hosts` | The image's file, plus `127.0.0.1 localhost` and `10.0.0.2 <hostname>` when it lacks them, then the Compose `extra_hosts` | Generated, with `extra_hosts`; image entries ignored |
 | `/tmp` | RAM-backed tmpfs, up to half the instance's RAM, starting with the image's `/tmp` files | The image's directory on the container disk |
 | `/dev/shm` | tmpfs, up to half the instance's RAM | 64 MB tmpfs |
 | `/dev/pts` | Mounted | Mounted |
@@ -732,6 +732,91 @@ never stored in the image, its cache or Gregale's records; a build whose
 secret is not set fails with its name. Builds with secrets run on a fresh
 builder. At most 16 secrets per build (`DockerfileBuildSecretsMax`).
 
+### Inline Dockerfiles
+
+`build.dockerfile_inline` writes the Dockerfile in the Compose file instead of
+the source:
+
+```yaml
+services:
+  api:
+    build:
+      context: ./api
+      dockerfile_inline: |
+        FROM node:22-alpine
+        WORKDIR /app
+        COPY . .
+        RUN npm ci --omit=dev
+        CMD ["node", "server.js"]
+```
+
+The service builds with this Dockerfile and the context's files, as with
+`docker compose build`, even when the context holds a `package.json` or its
+own Dockerfile. Compose interpolates the text, so write `$$` for a `$` the
+Dockerfile itself reads (`RUN echo $$HOME`). Setting both `build.dockerfile`
+and `build.dockerfile_inline` is refused. The text gets the same checks as a
+Dockerfile in the source: a datastore base image or a `VOLUME` is refused,
+and private base images pull with the app's registry credential. Changing it
+rebuilds. At most 64 KiB (`DockerfileInlineMaxBytes`).
+
+### SSH keys at build time
+
+`build.ssh` lets a Dockerfile clone private repositories over SSH:
+
+```yaml
+services:
+  api:
+    build:
+      context: .
+      ssh: [default]                # RUN --mount=type=ssh git clone git@github.com:acme/lib.git
+```
+
+```dockerfile
+RUN mkdir -p -m 0700 ~/.ssh && ssh-keyscan github.com >> ~/.ssh/known_hosts
+RUN --mount=type=ssh git clone git@github.com:acme/lib.git /src/lib
+```
+
+Docker forwards your local SSH agent; Gregale builds remotely, so each id
+reads a private key from an app secret instead: `default` reads
+`BUILD_SSH_KEY`, any other id reads `BUILD_SSH_KEY_<ID>` (upper-cased, other
+characters as `_`), so `ssh: [github]` reads `BUILD_SSH_KEY_GITHUB`. Store the
+whole key file, for example
+`gregale env set BUILD_SSH_KEY="$(cat ~/.ssh/deploy_key)"`; a read-only
+deploy key is best. Keys protected by a passphrase are refused. A local path
+(`github=~/.ssh/id_ed25519`) is not uploaded and is reported with the secret to
+set. The Dockerfile checks host keys itself, as with Docker (the
+`ssh-keyscan` line above, or a committed `known_hosts`). Keys are opened only
+inside the builder VM, kept in its memory, and forwarded through BuildKit's
+SSH mount, so they never reach the image, its cache or Gregale's records.
+Like build secrets, the key is an ordinary app secret, so the running app
+also has it in its environment.
+Builds with SSH keys run on a fresh builder. At most 8 keys per build
+(`DockerfileBuildSSHMax`).
+
+### Hostname and extra hosts
+
+`hostname` names the service's guest, and each `extra_hosts` entry becomes a
+line in its `/etc/hosts`, as under Docker:
+
+```yaml
+services:
+  api:
+    image: ghcr.io/acme/api:1
+    hostname: api-1
+    extra_hosts:
+      - "billing.partner.example:203.0.113.10"   # or billing.partner.example=203.0.113.10
+      - "ldap.corp:2001:db8::5"
+```
+
+The hostname resolves to the guest's own address. List and mapping forms
+are accepted, and an entry may name several addresses. `host-gateway` (often
+`host.docker.internal:host-gateway`) is left out with a warning: a service has
+no host machine to reach, so call other services through `depends_on`. The
+names only resolve; the address must still be one the service may reach,
+and private and link-local ranges stay blocked for egress. Snapshots carry
+both, and changing either deploys the service again. At most 64 entries
+(`ExtraHostsMax`); a hostname is at most 64 characters.
+
 ### Secret files at runtime
 
 A service's own `secrets` become files in `/run/secrets`:
@@ -872,7 +957,7 @@ The scan reports every other Compose key instead of dropping it silently:
 
 | Keys | Result |
 |---|---|
-| `build` (`context`, `dockerfile`, `args`, `target`, `secrets`), `command`, `cpus`, `depends_on`, `deploy` (`replicas`, `resources.limits.memory`, `resources.limits.cpus`), `entrypoint`, `expose`, `healthcheck`, `image`, `mem_limit`, `ports`, `profiles`, `scale`, `secrets` (`environment:` sources), `configs` (`file:` and `content:` sources), `stop_grace_period`, `stop_signal`, `user`, `working_dir`, `x-gregale-*` | Applied. |
+| `build` (`context`, `dockerfile`, `dockerfile_inline`, `args`, `target`, `secrets`, `ssh`), `command`, `cpus`, `depends_on`, `deploy` (`replicas`, `resources.limits.memory`, `resources.limits.cpus`), `entrypoint`, `expose`, `extra_hosts`, `healthcheck`, `hostname`, `image`, `mem_limit`, `ports`, `profiles`, `scale`, `secrets` (`environment:` sources), `configs` (`file:` and `content:` sources), `stop_grace_period`, `stop_signal`, `user`, `working_dir`, `x-gregale-*` | Applied. |
 | `environment`, `env_file` | Names applied: the plan lists each one without a value under **Needs a value**. Plain `environment:` values are imported only with `x-gregale-env-import: true`, on a reviewed deploy; `env_file` values are never imported. See above. |
 | `container_name`, `init`, `stdin_open`, `tty`, `platform: linux/amd64`, `x-*` extensions | Ignored without a warning; they have no effect on a microVM service. |
 | `volumes`, `tmpfs` | Warning: no persistent volumes or bind mounts; each start gets a fresh filesystem. |
@@ -880,9 +965,10 @@ The scan reports every other Compose key instead of dropping it silently:
 | `restart` | Warning: the platform starts, parks and restarts services. |
 | `networks`, `network_mode`, `links`, `external_links` | Warning: services reach each other through `depends_on` service bindings. |
 | `cap_add`, `privileged`, `devices`, `security_opt`, `ulimits` and other kernel controls | Warning: each service runs in its own microVM. |
-| `dns`, `extra_hosts`, `hostname` and other guest networking keys | Warning: guest networking is managed by the platform. |
+| `dns`, `dns_search`, `domainname`, `mac_address` and other guest networking keys | Warning: guest networking is managed by the platform. |
+| `extra_hosts: name:host-gateway` | Warning: left out; a service has no host machine to reach. |
 | `labels`, `logging`, `pull_policy`, any other `platform` | Warning. |
-| `build.ssh`, `build.dockerfile_inline`, other `build.*` keys | Warning: the builder uses only `build.context`, `build.dockerfile`, `build.args`, `build.target` and `build.secrets`. |
+| Other `build.*` keys | Warning: the builder uses only `build.context`, `build.dockerfile`, `build.dockerfile_inline`, `build.args`, `build.target`, `build.secrets` and `build.ssh`. |
 | Any other service key | Warning: not supported. |
 
 Managed database and cache services (for example `postgres`) do not report

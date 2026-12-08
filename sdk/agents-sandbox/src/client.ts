@@ -18,7 +18,7 @@ import {
 } from '@openai/agents-core/sandbox';
 import { GregaleApiError, SandboxApi, type ApiOptions, type SandboxView } from './api.js';
 import { browserRecording, type BrowserRecordingView, type GregaleBrowserRecording } from './recording.js';
-import { GregaleSandboxSession, validateManifest, type GregaleSandboxSessionState, type GregaleSessionOptions } from './session.js';
+import { GregaleSandboxSession, validateManifest, type GregaleSandboxSessionState, type GregaleSessionOptions, type GregaleStorageState } from './session.js';
 
 export interface GregaleSandboxClientOptions extends SandboxClientOptions {
   /** The harness preset: codex (default), opencode or claude-code. */
@@ -112,6 +112,12 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
    * `dialog`). Unset: OK on alerts, Cancel on questions.
    */
   dialogs?: 'accept' | 'dismiss' | 'leave';
+  /**
+   * Logins to load into the browser once it runs (ADR-20261206194509): a
+   * Playwright storageState or its JSON text. Applied on top of a
+   * browserProfile's; Gregale keeps no copy.
+   */
+  storageState?: GregaleStorageState | string;
   /** Visibility of ports resolveExposedPort exposes; private by default. */
   portVisibility?: 'private' | 'public';
   /** How long create and resume wait for the VM; 120 s by default. */
@@ -197,7 +203,7 @@ export class GregaleSandboxClient implements SandboxClient<GregaleSandboxClientO
       options,
     );
     try {
-      await startSession(session, normalized.manifest);
+      await startSession(session, normalized.manifest, options);
     } catch (err) {
       await session.delete().catch(() => undefined);
       throw err;
@@ -229,7 +235,7 @@ export class GregaleSandboxClient implements SandboxClient<GregaleSandboxClientO
         options,
       ),
     );
-    const started = await Promise.allSettled(sessions.map((s) => startSession(s, normalized.manifest)));
+    const started = await Promise.allSettled(sessions.map((s) => startSession(s, normalized.manifest, options)));
     const failed = started.find((r): r is PromiseRejectedResult => r.status === 'rejected');
     if (failed) {
       await Promise.all(sessions.map((s) => s.delete().catch(() => undefined)));
@@ -376,6 +382,8 @@ function profileView(p: BrowserProfileView): GregaleBrowserProfile {
 
 /** The create request for options, as POST /v1/sandboxes takes it. */
 function createBody(options: GregaleSandboxClientOptions): Record<string, unknown> {
+  // ADR-20261206194509: logins load into a browser, so refuse before a VM boots.
+  if (options.storageState !== undefined && !options.browser) throw new TypeError('storageState needs browser: true');
   let network = options.network;
   if (options.egressProxy) {
     // A customer egress proxy is for web sessions (ADR-20261202083459 §1).
@@ -411,8 +419,9 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
 }
 
 /** Waits until a new session runs and builds its workspace from the manifest. */
-async function startSession(session: GregaleSandboxSession, manifest: Manifest): Promise<void> {
+async function startSession(session: GregaleSandboxSession, manifest: Manifest, options: GregaleSandboxClientOptions): Promise<void> {
   await session.waitReady();
   await session.applyManifest(manifest);
   session.state.workspaceReady = true;
+  if (options.storageState !== undefined) await session.loadStorageState(options.storageState);
 }

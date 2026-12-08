@@ -72,6 +72,21 @@ func loadBuildSecrets(ctx context.Context, store state.Store, app state.App, dep
 	return sealed, nil
 }
 
+// buildSecretRefs lists the app secrets a Dockerfile build reads: its build
+// secrets and the keys of its build.ssh ids (ADR-20261207173000), each once.
+// Only Secret is meaningful; vmmd delivers every one under its own name.
+func buildSecretRefs(o *api.DockerfileBuildOptions) []api.DockerfileBuildSecret {
+	names := o.SecretNames()
+	if len(names) == 0 {
+		return nil
+	}
+	refs := make([]api.DockerfileBuildSecret, len(names))
+	for i, name := range names {
+		refs[i] = api.DockerfileBuildSecret{ID: name, Secret: name}
+	}
+	return refs
+}
+
 // buildSecretsNeedAliasSupport reports whether vmmd must open an envelope
 // whose key differs from the name the build reads (ADR-423).
 func buildSecretsNeedAliasSupport(secrets []SealedBuildSecret) bool {

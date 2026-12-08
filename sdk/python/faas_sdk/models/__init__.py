@@ -1275,6 +1275,7 @@ from .git_hub_webhook_activity_status import GitHubWebhookActivityStatus
 from .grace_window_response import GraceWindowResponse
 from .guarded_debug_regression_action_request import GuardedDebugRegressionActionRequest
 from .guarded_debug_regression_action_request_action import GuardedDebugRegressionActionRequestAction
+from .host_entry import HostEntry
 from .hosting_route_check_result import HostingRouteCheckResult
 from .hosting_route_check_result_status import HostingRouteCheckResultStatus
 from .hosting_route_check_set import HostingRouteCheckSet
@@ -3154,6 +3155,7 @@ from .secret_group_value_version import SecretGroupValueVersion
 from .secret_group_value_version_replaced_by import SecretGroupValueVersionReplacedBy
 from .secret_group_value_versions_response import SecretGroupValueVersionsResponse
 from .secret_groups_response import SecretGroupsResponse
+from .secret_history_purge_response import SecretHistoryPurgeResponse
 from .secret_revocation_target import SecretRevocationTarget
 from .secret_revocation_target_error_code import SecretRevocationTargetErrorCode
 from .secret_revocation_target_reload_support import SecretRevocationTargetReloadSupport
@@ -3383,6 +3385,8 @@ from .summarize_account_workflow_attention_reason import SummarizeAccountWorkflo
 from .summarize_account_workflow_attention_sort import SummarizeAccountWorkflowAttentionSort
 from .summarize_account_workflow_outcomes_group_by import SummarizeAccountWorkflowOutcomesGroupBy
 from .suppress_workflow_recovery_automatic_action_request import SuppressWorkflowRecoveryAutomaticActionRequest
+from .template_deploy import TemplateDeploy
+from .template_deploy_type import TemplateDeployType
 from .template_view import TemplateView
 from .template_view_category import TemplateViewCategory
 from .test_alert_preset_response import TestAlertPresetResponse
@@ -5008,6 +5012,7 @@ __all__ = (
     "GraceWindowResponse",
     "GuardedDebugRegressionActionRequest",
     "GuardedDebugRegressionActionRequestAction",
+    "HostEntry",
     "HostingRouteCheckResult",
     "HostingRouteCheckResultStatus",
     "HostingRouteCheckSet",
@@ -6711,6 +6716,7 @@ __all__ = (
     "SecretGroupValueVersion",
     "SecretGroupValueVersionReplacedBy",
     "SecretGroupValueVersionsResponse",
+    "SecretHistoryPurgeResponse",
     "SecretRevocationTarget",
     "SecretRevocationTargetErrorCode",
     "SecretRevocationTargetReloadSupport",
@@ -6932,6 +6938,8 @@ __all__ = (
     "SummarizeAccountWorkflowAttentionSort",
     "SummarizeAccountWorkflowOutcomesGroupBy",
     "SuppressWorkflowRecoveryAutomaticActionRequest",
+    "TemplateDeploy",
+    "TemplateDeployType",
     "TemplateView",
     "TemplateViewCategory",
     "TestAlertPresetResponse",

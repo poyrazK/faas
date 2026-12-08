@@ -11044,6 +11044,37 @@ paths:
               schema: {$ref: '#/components/schemas/Problem'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/secrets/{key}/versions:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/SecretKey'
+      - $ref: '#/components/parameters/EnvScope'
+    delete:
+      tags: [secrets]
+      operationId: purgeAppSecretHistory
+      summary: Destroy a sealed secret's retained earlier values.
+      description: |
+        Deletes every retained earlier value of the key and keeps its current
+        value, so a leaked value can be destroyed after a rotation without
+        removing the key the app still reads. `undo` and rollbacks can no
+        longer restore the destroyed values. No configuration changes, so no
+        config revision is written. A key with no earlier values purges
+        nothing.
+      responses:
+        '200':
+          description: How many earlier values were destroyed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretHistoryPurgeResponse'}
+        '400':
+          description: 'Invalid key or scope of the purge: any of {secret_invalid_key, env_scope_invalid, env_scope_reserved}.'
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
   /v1/apps/{slug}/env/exec:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -18603,6 +18634,26 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      tags: [secrets]
+      operationId: purgeSecretGroupValueHistory
+      summary: Destroy the retained earlier values of a key of a secret group.
+      description: |
+        Deletes every retained earlier value of the key and keeps its current
+        value, so a leaked value can be destroyed after a rotation without
+        unsetting the key linked apps still read. `undo` can no longer bring
+        the destroyed values back. A key with no earlier values purges nothing.
+      responses:
+        '200':
+          description: How many earlier values of the group key were destroyed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretHistoryPurgeResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
   /v1/secret-groups/{name}/values/{key}/undo:
     parameters:
       - name: name
@@ -18661,6 +18712,26 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      tags: [secrets]
+      operationId: purgeOrgSecretGroupValueHistory
+      summary: Destroy the retained earlier values of a key of a secret group of an organization.
+      description: |
+        For an organization group, deletes every retained earlier value of the key and keeps its current
+        value, so a leaked value can be destroyed after a rotation without
+        unsetting the key linked apps still read. `undo` can no longer bring
+        the destroyed values back. A key with no earlier values purges nothing.
+      responses:
+        '200':
+          description: How many earlier values of the organization group key were destroyed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretHistoryPurgeResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
   /v1/orgs/{organization}/secret-groups/{name}/values/{key}/undo:
     parameters:
       - $ref: '#/components/parameters/OrgProjectOrganization'
@@ -25829,6 +25900,34 @@ paths:
                 - {"name": "hello-node", "category": "hello", "description": "minimal Node.js HTTP server — first-touch smoke test"}
                 - {"name": "cron-worker", "category": "stateless-contract", "description": "scheduled job worker with retries — bring your own schedule"}
         '401': {$ref: '#/components/responses/Unauthorized'}
+  /v1/templates/{name}/archive:
+    get:
+      tags: [templates]
+      operationId: getTemplateArchive
+      security: [{cookieAuth: []}]
+      summary: Archive of a one-click starter, for the console to deploy.
+      description: |
+        Cookie-session-authenticated (NOT API-key), like the catalog.
+        Returns the tar.gz that `gregale deploy --template NAME` uploads. The console uploads it through
+        `POST /v1/uploads` when a starter's catalog row carries `deploy`.
+
+        Only a listed starter with a `deploy` hint is served, and only while
+        the `one_click_starters` platform flag is on for the account. Any
+        other name answers 404 `not_found`.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: The starter's name, as `GET /v1/templates` lists it.
+          schema: {type: string, example: hello-node}
+      responses:
+        '200':
+          description: The starter's source archive, one top-level directory named after the starter.
+          content:
+            application/gzip:
+              schema: {type: string, format: binary}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
   # ─── Usage ────────────────────────────────────────────────────────────────
   /v1/usage:
     get:
@@ -42885,6 +42984,16 @@ components:
           items:
             $ref: '#/components/schemas/ConfigFile'
           description: "Files written into the main workload's filesystem when the app is deployed. Set from the app's Compose service configs."
+        hostname:
+          type: string
+          maxLength: 64
+          description: "The guest's hostname, from the app's Compose service hostname. Omitted means the platform default."
+        extra_hosts:
+          type: array
+          maxItems: 64
+          items:
+            $ref: '#/components/schemas/HostEntry'
+          description: "Lines added to the guest's /etc/hosts, from the app's Compose service extra_hosts."
         stop_grace_period:
           type: [string, "null"]
           description: "OCI StopGracePeriod as a Go duration string (e.g. \"30s\"). Per-plan cap (Hobby 30s, Pro 60s, Scale 120s) enforced by Validate."
@@ -51096,6 +51205,20 @@ components:
           type: string
           description: "One-line customer-facing blurb."
           example: "minimal Node.js HTTP server — first-touch smoke test"
+        deploy: {$ref: '#/components/schemas/TemplateDeploy'}
+    TemplateDeploy:
+      description: |
+        How the console deploys a starter that needs no setup:
+        upload GET /v1/templates/{name}/archive, setting runtime and handler
+        for a function starter. Present only on such starters, and only while
+        the one_click_starters platform flag is on; absent, the starter keeps
+        the CLI step.
+      type: object
+      required: [type]
+      properties:
+        type: {type: string, enum: [app, function]}
+        runtime: {type: string, description: "The function runtime, e.g. node22. Function starters only.", example: "node22"}
+        handler: {type: string, description: "The function handler. Function starters only.", example: "handler.handler"}
     # ─── Crons ────────────────────────────────────────────────────────────
     CronResponse:
       description: "An app schedule: either an HTTP-path cron or a deployment-attached command cron."
@@ -52187,6 +52310,28 @@ components:
         versions:
           type: array
           items: {$ref: '#/components/schemas/SecretGroupValueVersion'}
+    SecretHistoryPurgeResponse:
+      description: A history purge of one key; the key's current value is unchanged.
+      type: object
+      required: [key, purged]
+      properties:
+        key: {type: string}
+        scope:
+          type: string
+          description: Deployment scope of an app key; absent for a group key.
+        group:
+          type: string
+          description: Secret group of a group key; absent for an app key.
+        purged:
+          type: integer
+          format: int64
+          description: Number of retained earlier values destroyed.
+        project_environment:
+          type: string
+          description: |
+            The app's project environment when it also shares the key. Its
+            earlier values are retained apart and this purge does not reach
+            them; absent otherwise.
     SecretGroupValueUndoResponse:
       description: A group key after an undo, and the retained version it restored.
       type: object
@@ -53289,6 +53434,18 @@ components:
           type: string
           format: byte
           description: "The file's bytes, base64-encoded (at most 64 KiB)."
+    HostEntry:
+      type: object
+      description: "A Compose extra_hosts entry: the name resolves to the address in the guest's /etc/hosts."
+      required: [host, ip]
+      properties:
+        host:
+          type: string
+          maxLength: 253
+          description: "The host name."
+        ip:
+          type: string
+          description: "The IPv4 or IPv6 address it resolves to."
     ComposeResources:
       type: object
       description: "A Compose service's deploy.replicas and deploy.resources.limits, converted to app settings. Omitted fields are undeclared and keep the app's own settings."
@@ -53404,6 +53561,16 @@ components:
           type: string
           pattern: '^[0-9a-f]{64}$'
           description: "SHA-256 identifying the Compose configs written into the service's filesystem, without their content. Omitted when it has none."
+        hostname:
+          type: string
+          maxLength: 64
+          description: "The service's Compose hostname, which its guest uses. Omitted when it declares none."
+        extra_hosts:
+          type: array
+          maxItems: 64
+          items:
+            $ref: '#/components/schemas/HostEntry'
+          description: "The service's Compose extra_hosts, added to its guest's /etc/hosts."
         resources:
           $ref: '#/components/schemas/ComposeResources'
         command:

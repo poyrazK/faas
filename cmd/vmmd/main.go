@@ -2287,6 +2287,13 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// proven ones, stop the rest; leave them running at a planned stop
 	// whose successor adopts the guests.
 	impl.WithInstanceBridgeHandoff(cfg.AdoptRunningVMs && cfg.AdoptionRecord)
+	// Quiet pause through the bridges' gates (connection-survival ADR P1d
+	// slice 2): nil unless FAAS_INSTANCE_BRIDGE_GATE=1. Set before the
+	// reconcile so adopted bridges get their resume watchers.
+	if gate := impl.InstanceBridgeGate(); gate != nil {
+		mgr.SetQuietBridgeGate(gate)
+		log.Info("vmmd: quiet pause uses instance bridge gates (connection-survival ADR P1d)")
+	}
 	impl.ReconcileInstanceBridgeUnits(ctx)
 	// Bridge activity counters in shadow (connection-survival ADR P1d):
 	// returns at once unless FAAS_INSTANCE_BRIDGE_CONTROL=1. The counter goes

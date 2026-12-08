@@ -140,6 +140,9 @@ const (
 	// GitHub repository no installation of the account sees
 	// (ADR-20261126164847).
 	PublicSourceDeploys = "public_source_deploys"
+	// OneClickStarters lets the console deploy a starter that needs no setup
+	// from the archive the CLI uploads (ADR-20261206162856).
+	OneClickStarters = "one_click_starters"
 
 	// LocalImageDeploys releases uploaded image archives
 	// (`deploy --local-image`, ADR-20261127120000).
@@ -756,6 +759,17 @@ var catalog = []Spec{
 			"through githubd's public-read path, pinned to one commit and with no push-to-deploy binding. Decided by account and plan. " +
 			"Off, apid answers such a repository with the installation refusal it always gave.",
 		ADR:        "ADR-20261126164847",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-06-30",
+	},
+	{
+		Key:   OneClickStarters,
+		Label: "One-click starters",
+		Description: "Mark the catalog starters that need no setup in GET /v1/templates and serve their archive at " +
+			"GET /v1/templates/{name}/archive, so the console's new-app wizard deploys one when the app is created. " +
+			"Decided by account and plan. Off, the catalog has no deploy hints and every starter keeps the CLI step.",
+		ADR:        "ADR-20261206162856",
 		Consumers:  []string{"apid"},
 		Attributes: []Attribute{AttributePlan},
 		RetireBy:   "2027-06-30",
