@@ -398,6 +398,9 @@ A complete stage of the expected size may be published in place
 after apply verifies its bytes. If space is only sufficient for in-place
 publication, preflight reports `space_unverified`. It also estimates
 reclaimable space for incomplete single-stream downloads.
+When resuming a retained multipart layout, preflight checks that the stage
+can be opened for writing. Whole-object fallback can verify a complete stage
+with read-only access and publish it in place.
 Preflight also estimates the space reclaimable from an interrupted replacement.
 Preflight reads layout metadata and staged files without transferring object
 data or updating checkpoints.
@@ -421,6 +424,8 @@ reclaimed at startup can contribute shared space even when their volume is over
 quota or their destination is occupied. Online resume preflight reports a
 local conflict for a replacement that fails apply's file validation, including
 immutable and append-only replacements where the filesystem exposes those flags.
+Protected download stages also contribute zero reclaimable bytes. Preflight
+reports a local conflict when the selected download path would discard one.
 Preflight also reports
 `space_unverified` when cleanup on a sibling volume might make a currently
 blocked download fit, or when capacity depends on when workers discard their

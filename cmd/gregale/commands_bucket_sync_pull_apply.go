@@ -24,6 +24,7 @@ import (
 const (
 	bucketSyncPullStagePrefix       = ".gregale-sync-pull-"
 	bucketSyncPullReplacementPrefix = ".gregale-sync-pull-replacement-"
+	bucketSyncProtectedStageDetail  = "restore stage is protected from removal"
 )
 
 type bucketSyncPullStage interface {
@@ -228,6 +229,9 @@ func applyBucketSyncPullEntry(ctx context.Context, c bucketTransferClient, root 
 		case saved.PullParts != nil:
 			retained = info
 		default:
+			if err := checkBucketSyncStageRemoval(parent, saved.PullStage, info); err != nil {
+				return bucketSyncPullOutcome(saved.Result, err), nil
+			}
 			removeUnverifiedStage = true
 		}
 	}
@@ -308,7 +312,7 @@ func applyBucketSyncPullEntry(ctx context.Context, c bucketTransferClient, root 
 		var partial int64
 		if layout == "" {
 			if !slices.Contains(saved.PullParts.Completed, 0) {
-				file, err = openBucketSyncRetainedStage(parent, saved.PullStage, retained, os.O_RDWR)
+				file, err = openBucketSyncRetainedStage(parent, saved.PullStage, retained, os.O_RDONLY)
 				if err != nil {
 					return bucketSyncPullOutcome(saved.Result, err), nil
 				}
@@ -316,6 +320,9 @@ func applyBucketSyncPullEntry(ctx context.Context, c bucketTransferClient, root 
 			}
 			// The guarded whole-object read starts over. Reclaim the old
 			// stage before measuring the space available for its replacement.
+			if err := checkBucketSyncStageRemoval(parent, saved.PullStage, retained); err != nil {
+				return bucketSyncPullOutcome(saved.Result, err), nil
+			}
 			if err := parent.Remove(saved.PullStage); err != nil {
 				return bucketSyncPullOutcome(saved.Result, err), nil
 			}
@@ -655,6 +662,13 @@ func reclaimBucketSyncPullReplacements(ctx context.Context, root *os.Root, check
 	}
 }
 
+func checkBucketSyncStageRemoval(parent *os.Root, name string, info os.FileInfo) error {
+	if bucketSyncStageRemovalBlocked(parent, name, info) {
+		return fmt.Errorf("%w: %s", errBucketSyncPullDestination, bucketSyncProtectedStageDetail)
+	}
+	return nil
+}
+
 func inspectBucketSyncPullReplacement(parent *os.Root, name string) (os.FileInfo, error) {
 	info, err := inspectBucketSyncPullStage(parent, name)
 	if err != nil {
@@ -664,8 +678,8 @@ func inspectBucketSyncPullReplacement(parent *os.Root, name string) (os.FileInfo
 	if checkBucketDownloadLinkCount(info) != nil || !owned || stat.Uid != uint32(os.Geteuid()) {
 		return nil, errBucketSyncPullDestination
 	}
-	if bucketSyncReplacementRemovalBlocked(parent, name, info) {
-		return nil, fmt.Errorf("%w: interrupted restore replacement is protected from removal", errBucketSyncPullDestination)
+	if err := checkBucketSyncStageRemoval(parent, name, info); err != nil {
+		return nil, err
 	}
 	return info, nil
 }

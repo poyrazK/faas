@@ -9,7 +9,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func TestBucketSyncPreflightRejectsProtectedReplacement(t *testing.T) {
+func TestBucketSyncPreflightRejectsProtectedStages(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		flag int
@@ -47,6 +47,18 @@ func TestBucketSyncPreflightRejectsProtectedReplacement(t *testing.T) {
 			checkBucketSyncResumeReplacement(root, ".", name, &check, &row)
 			if row.Status != "local_conflict" {
 				t.Fatalf("expected a local conflict for the protected replacement: %+v", row)
+			}
+			if stage := estimateBucketSyncReclaimableStage(root, name); stage.bytes != 0 {
+				t.Fatalf("credited %d bytes for a protected download stage", stage.bytes)
+			}
+			entry := bucketSyncEntry{Path: "destination"}
+			row = bucketSyncPreflightEntry{}
+			parent, _, _ := checkBucketSyncDestination(t.Context(), root, entry, bucketSyncEntryCheckpoint{PullStage: name}, false, &row)
+			if parent != nil {
+				_ = parent.Close()
+			}
+			if row.Status != "local_conflict" || row.Detail != bucketSyncProtectedStageDetail {
+				t.Fatalf("expected a local conflict for the obsolete download stage: %+v", row)
 			}
 			if err := removeBucketSyncPullReplacement(root, name); !errors.Is(err, errBucketSyncPullDestination) {
 				t.Fatalf("apply did not reject the protected replacement: %v", err)

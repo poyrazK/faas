@@ -180,7 +180,7 @@ func preflightBucketSync(ctx context.Context, client bucketSyncPreflightClient, 
 			checkBucketSyncResumeReplacement(root, path.Dir(entry.Path), saved.PullReplacement, &space, &row)
 		}
 		if row.Status == "" && (checkDestination || saved.PullSHA256 != "") {
-			parent, parentExists, occupied := checkBucketSyncDestination(ctx, root, entry, saved, &row)
+			parent, parentExists, occupied := checkBucketSyncDestination(ctx, root, entry, saved, options.publishOnly, &row)
 			if checkSpace && occupied && saved.PullStage != "" && saved.PullSHA256 == "" {
 				// The worker discards an unverified stage when it finds
 				// the occupied path. The destination stays in conflict.
@@ -316,7 +316,7 @@ func checkBucketSyncResumeReplacement(root *os.Root, relativeParent, name string
 // Return the closest existing parent, whether it is the direct parent, and
 // whether the final path is occupied by a conflicting file. The caller closes
 // the parent after inspection.
-func checkBucketSyncDestination(ctx context.Context, root *os.Root, entry bucketSyncEntry, saved bucketSyncEntryCheckpoint, row *bucketSyncPreflightEntry) (parent *os.Root, parentExists, occupied bool) {
+func checkBucketSyncDestination(ctx context.Context, root *os.Root, entry bucketSyncEntry, saved bucketSyncEntryCheckpoint, publishOnly bool, row *bucketSyncPreflightEntry) (parent *os.Root, parentExists, occupied bool) {
 	if root == nil {
 		return nil, false, false
 	}
@@ -348,6 +348,8 @@ func checkBucketSyncDestination(ctx context.Context, root *os.Root, entry bucket
 				row.Status, row.Detail = "local_unreadable", redactErrorText(stageErr.Error())
 			case stageErr == nil && saved.PullParts != nil && checkBucketDownloadLinkCount(stage) != nil:
 				row.Status, row.Detail = "local_conflict", "multipart restore stage has another hard link"
+			case stageErr == nil && !publishOnly && saved.PullParts == nil && bucketSyncStageRemovalBlocked(parent, saved.PullStage, stage):
+				row.Status, row.Detail = "local_conflict", bucketSyncProtectedStageDetail
 			}
 		}
 		return parent, true, false
@@ -457,26 +459,23 @@ func checkBucketSyncStagedParts(ctx context.Context, client bucketTransferClient
 		// report a missing or changed object.
 		row.plannerFailure = "could not verify multipart download plan: " + redactErrorText(err.Error())
 		return noProgress
-	case layout == "":
+	case layout == "" && slices.Contains(saved.PullParts.Completed, 0):
 		// Whole-object fallback discards an incomplete stage before
-		// reserving the full size. A complete stage can still be reused.
-		if slices.Contains(saved.PullParts.Completed, 0) {
-			return bucketSyncPreflightStage{reclaim: estimateUnchangedBucketSyncStage(parent, saved.PullStage, before)}
-		} else if before.Size() == entry.Remote.SizeBytes {
-			after, err := parent.Lstat(saved.PullStage)
-			if err == nil && sameBucketSyncStage(before, after) {
-				return bucketSyncPreflightStage{mayPublishInPlace: true}
-			}
+		// reserving the full size.
+		if bucketSyncStageRemovalBlocked(parent, saved.PullStage, before) {
+			row.Status, row.Detail = "local_conflict", bucketSyncProtectedStageDetail
+			return noProgress
 		}
-		return noProgress
-	case !saved.PullParts.matches(layout, download):
+		return bucketSyncPreflightStage{reclaim: estimateUnchangedBucketSyncStage(parent, saved.PullStage, before)}
+	case layout != "" && !saved.PullParts.matches(layout, download):
 		row.Status, row.Detail = "changed", "multipart layout differs from the restore checkpoint"
 		return bucketSyncPreflightStage{reclaim: estimateUnchangedBucketSyncStage(parent, saved.PullStage, before)}
 	}
-	if !hasProgress {
-		return noProgress
+	mode := os.O_RDWR
+	if layout == "" {
+		mode = os.O_RDONLY
 	}
-	stage, err := openBucketSyncRetainedStage(parent, saved.PullStage, before, os.O_RDONLY)
+	stage, err := openBucketSyncRetainedStage(parent, saved.PullStage, before, mode)
 	if errors.Is(err, fs.ErrNotExist) {
 		return noProgress
 	}
@@ -490,6 +489,18 @@ func checkBucketSyncStagedParts(ctx context.Context, client bucketTransferClient
 	}
 	defer stage.Close()
 
+	if layout == "" {
+		if before.Size() == entry.Remote.SizeBytes {
+			after, err := parent.Lstat(saved.PullStage)
+			if err == nil && sameBucketSyncStage(before, after) {
+				return bucketSyncPreflightStage{mayPublishInPlace: true}
+			}
+		}
+		return noProgress
+	}
+	if !hasProgress {
+		return noProgress
+	}
 	completed, partial, err := verifyBucketSyncPullParts(ctx, stage, download, slices.Clone(saved.PullParts.Completed), saved.PullParts.Prefixes, &progress)
 	if err != nil {
 		row.Status, row.Detail = "local_unreadable", redactErrorText(err.Error())

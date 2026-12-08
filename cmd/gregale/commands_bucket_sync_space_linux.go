@@ -19,7 +19,7 @@ func probeBucketSyncPoolAvailable(context.Context, uint64) (uint64, error) {
 
 func measureBucketSyncVolumeReserve(*os.File, *bucketSyncFilesystemSample) {}
 
-func bucketSyncReplacementRemovalBlocked(parent *os.Root, name string, info os.FileInfo) bool {
+func bucketSyncStageRemovalBlocked(parent *os.Root, name string, info os.FileInfo) bool {
 	dir, err := parent.Open(".")
 	if err != nil {
 		return false

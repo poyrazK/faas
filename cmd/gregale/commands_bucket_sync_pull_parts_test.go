@@ -71,17 +71,23 @@ func TestBucketSyncReusesPreparationOnlyForUnchangedStage(t *testing.T) {
 
 func TestBucketSyncPullFullyStagedChecksRevisionAfterSpaceWait(t *testing.T) {
 	t.Run("changed revision", func(t *testing.T) {
-		testBucketSyncFullyStagedSpaceWait(t, false, false)
+		testBucketSyncFullyStagedSpaceWait(t, false, false, false)
 	})
 	t.Run("temporary planner outage", func(t *testing.T) {
-		testBucketSyncFullyStagedSpaceWait(t, true, false)
+		testBucketSyncFullyStagedSpaceWait(t, true, false, false)
 	})
 	t.Run("damaged stage with the planner unavailable", func(t *testing.T) {
-		testBucketSyncFullyStagedSpaceWait(t, true, true)
+		testBucketSyncFullyStagedSpaceWait(t, true, true, false)
+	})
+	t.Run("read-only stage with whole-object fallback", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root can open a read-only stage for writing")
+		}
+		testBucketSyncFullyStagedSpaceWait(t, true, false, true)
 	})
 }
 
-func testBucketSyncFullyStagedSpaceWait(t *testing.T, unavailable, damaged bool) {
+func testBucketSyncFullyStagedSpaceWait(t *testing.T, unavailable, damaged, readOnly bool) {
 	t.Helper()
 	const etag, key = `"planned"`, "file"
 	payloads := [][]byte{bytes.Repeat([]byte("a"), int(api.MinMultipartPartBytes)), []byte("last part")}
@@ -199,6 +205,21 @@ func testBucketSyncFullyStagedSpaceWait(t *testing.T, unavailable, damaged bool)
 	}}
 	ctx := t.Context()
 	client := api.NewClient(server.URL, "fixture")
+	stagePath := filepath.Join(root.Name(), saved.PullStage)
+	if readOnly {
+		if err := os.Chmod(stagePath, 0400); err != nil {
+			t.Fatal(err)
+		}
+		var row bucketSyncPreflightEntry
+		checkBucketSyncStagedParts(ctx, client, plan, entry, root, saved, &row)
+		if row.Status != "local_unreadable" {
+			t.Fatalf("expected preflight to require a writable stage with a multipart layout: %+v", row)
+		}
+		if err := os.Chmod(stagePath, 0600); err != nil {
+			t.Fatal(err)
+		}
+		plans.Store(0)
+	}
 	budget := newBucketSyncStagingBudget(ctx, client, plan.App, options)
 	release, err := budget.reserveRestoreSpace(ctx, root, size)
 	if err != nil {
@@ -227,6 +248,11 @@ func testBucketSyncFullyStagedSpaceWait(t *testing.T, unavailable, damaged bool)
 			t.Fatalf("lost the verified stage: %d bytes (%v)", len(staged), err)
 		}
 		wantPlans, wantReads := int32(3), int32(1)
+		if readOnly {
+			if err := os.Chmod(stagePath, 0400); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if damaged {
 			local := bytes.Join(payloads, nil)
 			local[len(local)-1] ^= 1

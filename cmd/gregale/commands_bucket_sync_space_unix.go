@@ -60,6 +60,9 @@ func estimateBucketSyncReclaimableStage(parent *os.Root, stage string) bucketSyn
 	if !ok || stat.Nlink != 1 || stat.Uid != uint32(os.Geteuid()) || stat.Blocks <= 0 || uint64(stat.Blocks) > math.MaxUint64/512 {
 		return bucketSyncReclaimableStage{}
 	}
+	if bucketSyncStageRemovalBlocked(parent, stage, info) {
+		return bucketSyncReclaimableStage{}
+	}
 	bytes := bucketSyncStagePrivateBytes(parent, stage, info, uint64(stat.Blocks)*512)
 	if bytes == 0 {
 		return bucketSyncReclaimableStage{}

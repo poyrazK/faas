@@ -21,7 +21,7 @@ import (
 
 const bucketSyncAPFSPoolFlag uint64 = 1 << 63
 
-func bucketSyncReplacementRemovalBlocked(_ *os.Root, _ string, info os.FileInfo) bool {
+func bucketSyncStageRemovalBlocked(_ *os.Root, _ string, info os.FileInfo) bool {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	return ok && stat.Flags&(unix.UF_IMMUTABLE|unix.SF_IMMUTABLE|unix.UF_APPEND|unix.SF_APPEND|unix.SF_NOUNLINK) != 0
 }
