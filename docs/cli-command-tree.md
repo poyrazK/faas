@@ -135,6 +135,7 @@ touch them. The tables below map each earlier name.
 | `gregale runs` | `gregale sandbox` |
 | `gregale sandbox-browser` | `gregale sandbox browser` |
 | `gregale sandbox-desktop` | `gregale sandbox desktop` |
+| `gregale sandbox-jobs` | `gregale sandbox job` |
 | `gregale sandbox-sessions` | `gregale sandbox session` |
 | `gregale sandbox-templates` | `gregale sandbox template` |
 | `gregale scan` | `gregale deploy --plan` |
@@ -676,6 +677,11 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-browser pdf` | `gregale sandbox browser pdf generate` |
 | `gregale sandbox-browser save-state` | `gregale sandbox browser state export` |
 | `gregale sandbox-browser screenshot` | `gregale sandbox browser screenshot capture` |
+| `gregale sandbox-jobs artifact` | `gregale sandbox job artifact get` |
+| `gregale sandbox-jobs debug` | `gregale sandbox job debug open` |
+| `gregale sandbox-jobs patch` | `gregale sandbox job patch export` |
+| `gregale sandbox-jobs rerun` | `gregale sandbox job retry` |
+| `gregale sandbox-sessions checkout` | `gregale sandbox session repo import` |
 | `gregale sandbox-templates build` | `gregale sandbox template publish` |
 | `gregale secret-group purge-history` | `gregale secret-group version purge` |
 | `gregale secrets audit` | `gregale env audit` |
