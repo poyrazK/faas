@@ -17,8 +17,9 @@ type bucketSyncRestoreSpaceBudget struct {
 }
 
 type bucketSyncRestoreSpaceReservations struct {
-	bytes    uint64
-	released chan struct{}
+	bytes        uint64
+	replacements int
+	released     chan struct{}
 }
 
 type bucketSyncRestoreSpaceWait struct {
@@ -42,14 +43,14 @@ func (err bucketSyncRestoreSpaceError) Error() string {
 		err.available, err.reserved, err.floor, err.required)
 }
 
-func (budget *bucketSyncStagingBudget) reserveRestoreSpace(ctx context.Context, parent *os.Root, size int64) (func(), error) {
+func (budget *bucketSyncStagingBudget) reserveRestoreSpace(ctx context.Context, parent *os.Root, size int64, replacing bool) (func(), error) {
 	if budget == nil || budget.restoreSpace == nil {
 		return func() {}, nil
 	}
-	return budget.restoreSpace.reserve(ctx, parent, uint64(size))
+	return budget.restoreSpace.reserve(ctx, parent, uint64(size), replacing)
 }
 
-func (budget *bucketSyncRestoreSpaceBudget) reserve(ctx context.Context, parent *os.Root, required uint64) (func(), error) {
+func (budget *bucketSyncRestoreSpaceBudget) reserve(ctx context.Context, parent *os.Root, required uint64, replacing bool) (func(), error) {
 	// Sample free space and update reservations together. A download cannot
 	// finish and release its reservation between another worker's sample and
 	// that worker's admission decision.
@@ -69,6 +70,11 @@ func (budget *bucketSyncRestoreSpaceBudget) reserve(ctx context.Context, parent 
 	// for the same pool. Account for its outstanding reservations here.
 	reserved := budget.reserved[pool]
 	if available < budget.floor || available-budget.floor < required {
+		// A replacement temporarily holds both stages. Publishing it or
+		// discarding a failed replacement can return allocated bytes.
+		if reserved.replacements != 0 {
+			return nil, bucketSyncRestoreSpaceWait{released: reserved.released}
+		}
 		return nil, bucketSyncRestoreSpaceError{available: available, reserved: reserved.bytes, required: required, floor: budget.floor}
 	}
 	if available-budget.floor-required < reserved.bytes {
@@ -83,6 +89,9 @@ func (budget *bucketSyncRestoreSpaceBudget) reserve(ctx context.Context, parent 
 		reserved.released = make(chan struct{})
 	}
 	reserved.bytes += required
+	if replacing {
+		reserved.replacements++
+	}
 	budget.reserved[pool] = reserved
 	return func() {
 		budget.mu.Lock()
@@ -90,6 +99,9 @@ func (budget *bucketSyncRestoreSpaceBudget) reserve(ctx context.Context, parent 
 		reserved := budget.reserved[pool]
 		close(reserved.released)
 		reserved.bytes -= required
+		if replacing {
+			reserved.replacements--
+		}
 		if reserved.bytes == 0 {
 			delete(budget.reserved, pool)
 		} else {

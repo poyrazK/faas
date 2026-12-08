@@ -243,7 +243,7 @@ func applyBucketSyncPullEntry(ctx context.Context, c bucketTransferClient, root 
 	_, destinationErr := parent.Lstat(name)
 	if retained == nil && errors.Is(destinationErr, fs.ErrNotExist) {
 		var deferred bucketSyncApplyResult
-		releaseSpace, deferred, spaceErr = reserveBucketSyncPullSpace(ctx, budget, parent, entry.Remote.SizeBytes, result, saved.Result)
+		releaseSpace, deferred, spaceErr = reserveBucketSyncPullSpace(ctx, budget, parent, entry.Remote.SizeBytes, false, result, saved.Result)
 		if releaseSpace == nil && (!removeUnverifiedStage || spaceErr == nil && deferred.Status != "insufficient_space") {
 			return deferred, spaceErr
 		}
@@ -256,7 +256,7 @@ func applyBucketSyncPullEntry(ctx context.Context, c bucketTransferClient, root 
 		// free space after removing the old stage.
 		if releaseSpace == nil && errors.Is(destinationErr, fs.ErrNotExist) {
 			var deferred bucketSyncApplyResult
-			releaseSpace, deferred, spaceErr = reserveBucketSyncPullSpace(ctx, budget, parent, entry.Remote.SizeBytes, result, saved.Result)
+			releaseSpace, deferred, spaceErr = reserveBucketSyncPullSpace(ctx, budget, parent, entry.Remote.SizeBytes, false, result, saved.Result)
 			if releaseSpace == nil {
 				return deferred, spaceErr
 			}
@@ -345,7 +345,7 @@ func applyBucketSyncPullEntry(ctx context.Context, c bucketTransferClient, root 
 			return result, nil
 		}
 		var deferred bucketSyncApplyResult
-		releaseSpace, deferred, spaceErr = reserveBucketSyncPullSpace(ctx, budget, parent, entry.Remote.SizeBytes-confirmed-partial, result, saved.Result)
+		releaseSpace, deferred, spaceErr = reserveBucketSyncPullSpace(ctx, budget, parent, entry.Remote.SizeBytes-confirmed-partial, false, result, saved.Result)
 		if releaseSpace == nil {
 			var wait bucketSyncRestoreSpaceWait
 			if errors.As(spaceErr, &wait) {
@@ -409,7 +409,7 @@ func applyBucketSyncPullEntry(ctx context.Context, c bucketTransferClient, root 
 			}
 			releaseSpace()
 			var deferred bucketSyncApplyResult
-			releaseSpace, deferred, spaceErr = reserveBucketSyncPullSpace(ctx, budget, parent, entry.Remote.SizeBytes, result, saved.Result)
+			releaseSpace, deferred, spaceErr = reserveBucketSyncPullSpace(ctx, budget, parent, entry.Remote.SizeBytes, false, result, saved.Result)
 			if releaseSpace == nil {
 				return deferred, spaceErr
 			}
@@ -516,7 +516,7 @@ func inspectUnchangedBucketSyncPullStage(parent *os.Root, name string, before os
 
 func replaceBucketSyncPullStage(ctx context.Context, c bucketTransferClient, root, parent *os.Root, plan bucketSyncPlan, entry bucketSyncEntry, checkpoint string, saved bucketSyncEntryCheckpoint, stage *os.File, before os.FileInfo, expectedHash string, budget *bucketSyncStagingBudget, progress *bucketSyncFileProgress) (bucketSyncApplyResult, error) {
 	result := saved.Result
-	release, deferred, err := reserveBucketSyncPullSpace(ctx, budget, parent, entry.Remote.SizeBytes, result, result)
+	release, deferred, err := reserveBucketSyncPullSpace(ctx, budget, parent, entry.Remote.SizeBytes, true, result, result)
 	if release == nil {
 		return deferred, err
 	}
@@ -594,8 +594,8 @@ func deferBucketSyncPullDownload(result bucketSyncApplyResult) bucketSyncApplyRe
 	return result
 }
 
-func reserveBucketSyncPullSpace(ctx context.Context, budget *bucketSyncStagingBudget, parent *os.Root, required int64, result, saved bucketSyncApplyResult) (func(), bucketSyncApplyResult, error) {
-	release, err := budget.reserveRestoreSpace(ctx, parent, required)
+func reserveBucketSyncPullSpace(ctx context.Context, budget *bucketSyncStagingBudget, parent *os.Root, required int64, replacing bool, result, saved bucketSyncApplyResult) (func(), bucketSyncApplyResult, error) {
+	release, err := budget.reserveRestoreSpace(ctx, parent, required, replacing)
 	if err == nil {
 		return release, result, nil
 	}

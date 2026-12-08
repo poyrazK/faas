@@ -166,6 +166,7 @@ func TestBucketSyncPreflightChecksSharedCapacityAndVolumeLimits(t *testing.T) {
 	}{
 		{name: "overcommitted pool", firstFree: 100 * gib, secondFree: 100 * gib, firstRequired: 60 * gib, secondRequired: 60 * gib, want: [2]string{"insufficient_space", "insufficient_space"}},
 		{name: "volume quota", firstFree: 45 * gib, secondFree: 100 * gib, firstRequired: 35 * gib, secondRequired: 35 * gib, want: [2]string{"insufficient_space", "ready"}},
+		{name: "impossible download does not block its sibling", firstFree: 100 * gib, secondFree: 40 * gib, firstRequired: 50 * gib, secondRequired: 60 * gib, want: [2]string{"ready", "insufficient_space"}},
 		{name: "volume loses space during the pool recheck", firstFree: 80 * gib, secondFree: 80 * gib, secondRecheck: 32 * gib, firstRequired: 30 * gib, secondRequired: 20 * gib, want: [2]string{"ready", "insufficient_space"}},
 		{name: "capacity within both limits", firstFree: 45 * gib, secondFree: 100 * gib, firstRequired: 20 * gib, secondRequired: 50 * gib, want: [2]string{"ready", "ready"}},
 		{name: "both volumes quota-limited", firstFree: 40 * gib, secondFree: 40 * gib, firstRequired: 20 * gib, secondRequired: 20 * gib, want: [2]string{"ready", "ready"}},
@@ -224,6 +225,35 @@ func TestBucketSyncPreflightChecksSharedCapacityAndVolumeLimits(t *testing.T) {
 			}
 			if reported := report.Filesystems[1].AvailableBytes; reported == nil || *reported != secondAvailable {
 				t.Fatalf("unexpected reported space on the second volume: %+v", report.Filesystems[1])
+			}
+		})
+	}
+}
+
+func TestBucketSyncSharedCapacityCountsRunnableFilesOnBlockedVolume(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		capacity uint64
+		files    []uint64
+		want     uint64
+		runnable bool
+	}{
+		{name: "nothing fits", capacity: 60, files: []uint64{50, 60}},
+		{name: "some files fit", capacity: 60, files: []uint64{30, 70}, want: 30, runnable: true},
+		{name: "runnable demand is limited by headroom", capacity: 60, files: []uint64{30, 30, 70}, want: 40, runnable: true},
+		{name: "zero-byte file fits at floor", capacity: 20, files: []uint64{0, 70}, runnable: true},
+		{name: "below the floor", capacity: 15, files: []uint64{0}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			group := bucketSyncSpaceGroup{bucketSyncFilesystemReport: bucketSyncFilesystemReport{
+				AvailableBytes: &tc.capacity, MinFreeBytes: 20,
+			}}
+			for _, size := range tc.files {
+				group.entries = append(group.entries, bucketSyncSpaceEntry{required: size})
+				group.RequiredBytes += size
+			}
+			if demand, runnable := group.runnableDemand(); demand != tc.want || runnable != tc.runnable {
+				t.Fatalf("got demand %d and runnable %t, want %d and %t", demand, runnable, tc.want, tc.runnable)
 			}
 		})
 	}

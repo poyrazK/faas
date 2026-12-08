@@ -407,6 +407,8 @@ The JSON `filesystems` list reports `required_bytes` and `available_bytes`.
 When obsolete stages can free space, it reports `reclaimable_bytes`. It also reports
 `min_free_bytes` when a floor is set. Preflight checks each filesystem's
 available space and the combined demand on any APFS container they share.
+Shared capacity checks count downloads that fit on their own volume, so an
+object over its volume's quota does not consume capacity in the estimate.
 On macOS, preflight reads shared capacity through `diskutil` and counts unused
 APFS reserves toward downloads and the free-space floor on the volumes that own
 them. If a measurement is unavailable, preflight reports `space_unverified`
@@ -434,7 +436,9 @@ need to be fetched, including any that fail verification. It uses the full
 planned size for fresh downloads and when the multipart layout is unavailable.
 When active reservations would block an otherwise eligible download, apply
 queues that download for another space check when a reservation on its
-filesystem clears. Eligible transfers can use the available worker slots.
+filesystem clears. Apply also rechecks after an active stage replacement on
+the same pool finishes because the replacement can free disk space. Eligible
+transfers can use the available worker slots.
 A download that would cross the floor reports
 `insufficient_space`. A failed space measurement reports
 `space_unverified`. Apply defers those files, keeps their checkpoints

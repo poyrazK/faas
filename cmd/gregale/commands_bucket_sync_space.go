@@ -42,8 +42,13 @@ type bucketSyncSpaceGroup struct {
 	device   uint64
 	pool     uint64
 	stages   []bucketSyncReclaimableStage
-	entries  []int
+	entries  []bucketSyncSpaceEntry
 	overflow bool
+}
+
+type bucketSyncSpaceEntry struct {
+	index    int
+	required uint64
 }
 
 type bucketSyncReclaimableStage struct {
@@ -108,7 +113,7 @@ func (check *bucketSyncSpaceCheck) add(parent *os.Root, bytes int64, reclaim buc
 	} else {
 		group.RequiredBytes += required
 	}
-	group.entries = append(group.entries, entryIndex)
+	group.entries = append(group.entries, bucketSyncSpaceEntry{index: entryIndex, required: required})
 }
 
 func (stage bucketSyncReclaimableStage) recheck() bucketSyncReclaimableStage {
@@ -189,15 +194,14 @@ func (group *bucketSyncSpaceGroup) updateStatus() {
 		group.Status = "space_unverified"
 		return
 	}
-	available := *group.AvailableBytes
-	capacity := available + min(group.ReclaimableBytes, math.MaxUint64-available)
+	capacity := group.localCapacity()
 	if capacity >= group.MinFreeBytes && group.RequiredBytes <= capacity-group.MinFreeBytes {
 		group.Status, group.Detail = "sufficient", ""
 		return
 	}
 	group.Status = "insufficient_space"
 	group.Detail = fmt.Sprintf("filesystem at %q has %d bytes available for %d required bytes",
-		group.Directory, available, group.RequiredBytes)
+		group.Directory, *group.AvailableBytes, group.RequiredBytes)
 	if group.ReclaimableBytes != 0 {
 		group.Detail += fmt.Sprintf(" and an estimated %d reclaimable bytes", group.ReclaimableBytes)
 	}
@@ -206,14 +210,39 @@ func (group *bucketSyncSpaceGroup) updateStatus() {
 	}
 }
 
-func (check *bucketSyncSpaceCheck) checkSharedPool(ctx context.Context, groups []*bucketSyncSpaceGroup) (status, detail string) {
+func (group *bucketSyncSpaceGroup) localCapacity() uint64 {
+	available := *group.AvailableBytes
+	return available + min(group.ReclaimableBytes, math.MaxUint64-available)
+}
+
+func (group *bucketSyncSpaceGroup) runnableDemand() (uint64, bool) {
+	capacity := group.localCapacity()
+	if capacity < group.MinFreeBytes {
+		return 0, false
+	}
+	headroom := capacity - group.MinFreeBytes
+	if group.RequiredBytes <= headroom {
+		return group.RequiredBytes, true
+	}
+	// A quota can rule out every transfer, or let a subset run. Bound
+	// that subset's demand by both its own bytes and the volume's headroom.
 	var required uint64
+	var runnable bool
+	for _, entry := range group.entries {
+		if entry.required <= headroom {
+			required += min(entry.required, headroom-required)
+			runnable = true
+		}
+	}
+	return required, runnable
+}
+
+func (check *bucketSyncSpaceCheck) checkSharedPool(ctx context.Context, groups []*bucketSyncSpaceGroup) (status, detail string) {
 	var stages []bucketSyncReclaimableStage
 	for _, group := range groups {
-		if group.overflow || group.RequiredBytes > math.MaxUint64-required {
+		if group.overflow {
 			return "space_unverified", "planned download bytes exceed the supported range for the shared capacity pool"
 		}
-		required += group.RequiredBytes
 		stages = append(stages, group.stages...)
 	}
 	// Measure the shared pool and each volume's own reserve between stage checks.
@@ -240,9 +269,8 @@ func (check *bucketSyncSpaceCheck) checkSharedPool(ctx context.Context, groups [
 		device := stage.identity[0]
 		reclaimed[device] += min(stage.bytes, math.MaxUint64-reclaimed[device])
 	}
-	sharedRequired := required
-	var sharedReclaimable uint64
-	var sharedFloor uint64
+	var sharedRequired, sharedReclaimable, sharedFloor uint64
+	var runnableVolumes int
 	var reserveUnknown bool
 	for i, sample := range samples {
 		group := groups[i]
@@ -251,28 +279,42 @@ func (check *bucketSyncSpaceCheck) checkSharedPool(ctx context.Context, groups [
 		*group.AvailableBytes = sample.available
 		group.ReclaimableBytes = reclaim
 		group.updateStatus()
-		if sample.reserveUnknown {
-			reserveUnknown = true
-			sharedRequired -= min(group.RequiredBytes, reclaim)
-			sharedFloor = check.floor
+		private := sample.reserve - min(sample.reserve, sample.used)
+		if !sample.reserveUnknown {
+			// A volume sample can include its own reserve or be quota-limited.
+			// After excluding its reserve, it is a lower bound for shared space.
+			available = max(available, sample.available-min(sample.available, private))
+		}
+		demand, runnable := group.runnableDemand()
+		if !runnable {
 			continue
 		}
-		private := sample.reserve - min(sample.reserve, sample.used)
-		// The volume sample may be quota-limited or may include its own
-		// reserve. Its remaining bytes give a lower bound for shared space.
-		available = max(available, sample.available-min(sample.available, private))
-		// Reclaiming blocks below this volume's reserve gives them back to
-		// that volume. Only blocks above its reserve return to the pool.
-		shared := min(reclaim, sample.used-min(sample.used, sample.reserve))
-		if sample.reserve == 0 {
-			shared = reclaim
+		runnableVolumes++
+		if sample.reserveUnknown {
+			reserveUnknown = true
+			demand -= min(demand, reclaim)
+			sharedFloor = check.floor
+		} else {
+			// Reclaiming blocks below the reserve gives them back to this
+			// volume. Only blocks above the reserve return to the pool.
+			shared := reclaim
+			if sample.reserve != 0 {
+				shared = min(reclaim, sample.used-min(sample.used, sample.reserve))
+			}
+			private += min(reclaim-shared, sample.reserve-private)
+			fromReserve := min(demand, private)
+			demand -= fromReserve
+			// Private bytes left after the downloads can satisfy the volume's floor.
+			sharedFloor = max(sharedFloor, check.floor-min(check.floor, private-fromReserve))
+			sharedReclaimable += min(shared, math.MaxUint64-sharedReclaimable)
 		}
-		private += min(reclaim-shared, sample.reserve-private)
-		fromReserve := min(group.RequiredBytes, private)
-		sharedRequired -= fromReserve
-		// Private bytes left after the download can satisfy this volume's floor.
-		sharedFloor = max(sharedFloor, check.floor-min(check.floor, private-fromReserve))
-		sharedReclaimable += min(shared, math.MaxUint64-sharedReclaimable)
+		if demand > math.MaxUint64-sharedRequired {
+			return "space_unverified", "planned download bytes exceed the supported range for the shared capacity pool"
+		}
+		sharedRequired += demand
+	}
+	if runnableVolumes < 2 {
+		return "", ""
 	}
 	capacity := available + min(sharedReclaimable, math.MaxUint64-available)
 	if capacity < sharedFloor || sharedRequired > capacity-sharedFloor {
@@ -284,7 +326,7 @@ func (check *bucketSyncSpaceCheck) checkSharedPool(ctx context.Context, groups [
 			return "space_unverified", "could not measure the volume reserves in the shared capacity pool"
 		}
 		detail := fmt.Sprintf("shared capacity pool for %d filesystems has %d bytes available for %d required bytes",
-			len(groups), available, sharedRequired)
+			runnableVolumes, available, sharedRequired)
 		if sharedReclaimable != 0 {
 			detail += fmt.Sprintf(" and an estimated %d reclaimable bytes", sharedReclaimable)
 		}
@@ -322,8 +364,8 @@ func (check *bucketSyncSpaceCheck) finish(ctx context.Context, report *bucketSyn
 	for i := range check.groups {
 		group := &check.groups[i]
 		report.Filesystems = append(report.Filesystems, group.bucketSyncFilesystemReport)
-		for _, index := range group.entries {
-			row := &report.Entries[index]
+		for _, entry := range group.entries {
+			row := &report.Entries[entry.index]
 			row.Filesystem = group.Directory
 			if group.Status != "sufficient" {
 				row.Status, row.Detail = group.Status, group.Detail

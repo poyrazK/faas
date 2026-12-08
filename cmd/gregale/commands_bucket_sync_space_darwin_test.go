@@ -41,13 +41,13 @@ func TestBucketSyncAPFSVolumesShareRestoreReservations(t *testing.T) {
 		floor: 20 * gib, reserved: make(map[uint64]bucketSyncRestoreSpaceReservations),
 		probe: func(*os.Root) (uint64, uint64, error) { return pool, available, nil },
 	}
-	release, err := budget.reserve(t.Context(), nil, 60*gib)
+	release, err := budget.reserve(t.Context(), nil, 60*gib, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	pool = second
 	var wait bucketSyncRestoreSpaceWait
-	if _, err := budget.reserve(t.Context(), nil, 60*gib); !errors.As(err, &wait) {
+	if _, err := budget.reserve(t.Context(), nil, 60*gib, false); !errors.As(err, &wait) {
 		t.Fatalf("second APFS volume should wait for the first reservation: %v", err)
 	}
 	release()
@@ -58,7 +58,7 @@ func TestBucketSyncAPFSVolumesShareRestoreReservations(t *testing.T) {
 	}
 	available = 50 * gib
 	var shortage bucketSyncRestoreSpaceError
-	if _, err := budget.reserve(t.Context(), nil, 35*gib); !errors.As(err, &shortage) {
+	if _, err := budget.reserve(t.Context(), nil, 35*gib, false); !errors.As(err, &shortage) {
 		t.Fatalf("the destination's own available space must constrain admission: %v", err)
 	}
 }
