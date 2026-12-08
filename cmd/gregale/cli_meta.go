@@ -5410,7 +5410,7 @@ var cliCommands = []cliCommand{
 				{Name: "workdir", Short: "workspace directory to capture with --from-session", Value: "PATH"},
 				{Name: "secret", Short: "explicit credential for a rerun from a session", Value: "ENV=PROJECT/ENVIRONMENT/KEY", Repeatable: true},
 			}, Examples: []string{"gregale sandbox job retry $JOB_ID --detach", "gregale sandbox job retry $JOB_ID --from-session $SANDBOX_ID --workdir $WORKDIR --key edit-1"}},
-			{Name: "get", Short: "Read the job state, timeline, source, template build, exit result, and archive receipt", Positionals: []string{"<id>"}},
+			{Name: "get", Short: "Show the job state, timeline, source, and results", Positionals: []string{"<id>"}, Notes: []string{"Includes the template build, exit result, and any saved artifact receipt."}},
 			{Name: "wait", Short: "Follow an existing sandbox job and return its exit status", Positionals: []string{"<id>"}, Flags: []cliFlag{
 				{Name: "out", Short: "download the saved artifact into a new local directory", Value: "PATH"},
 			}, Notes: []string{"Phase changes appear on stderr. Ctrl+C stops the local wait and leaves the job running."},
@@ -5425,7 +5425,7 @@ var cliCommands = []cliCommand{
 				{Name: "set", Short: "Provision or rotate a sandbox job credential", Positionals: []string{"<project/environment/key>"}, FlagsAfterPositionals: true, Flags: []cliFlag{
 					{Name: "from-stdin", Short: "read the credential value from stdin", Bool: true, Req: true},
 				}},
-				{Name: "revoke", Short: "Revoke a sandbox job credential, including for jobs waiting to dispatch", Positionals: []string{"<project/environment/key>"}},
+				{Name: "revoke", Short: "Revoke a sandbox job credential, including for queued jobs", Positionals: []string{"<project/environment/key>"}},
 			}},
 			{Name: "artifact", Short: "List or download saved files, or request a private download link", Positionals: []string{"<id>"}, Flags: []cliFlag{
 				{Name: "out", Short: "download into a new local directory", Value: "PATH"},
