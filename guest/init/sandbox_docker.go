@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
@@ -190,17 +191,21 @@ func (e *dockerEngine) startLocked(ctx context.Context, s *sandboxServer, mirror
 	if err := os.MkdirAll(filepath.Dir(e.logPath), 0o755); err != nil {
 		return "", sandboxError(sandboxproto.CodeStartFailed, "make the Docker log directory: %v", err)
 	}
-	exited, err := e.run(s, dockerd)
+	proc, exited, err := e.run(s, dockerd)
 	if err != nil {
 		return "", sandboxError(sandboxproto.CodeStartFailed, "start dockerd: %v", err)
 	}
-	e.started = true
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	version, err := e.awaitReady(waitCtx, exited)
 	if err != nil {
+		// A dockerd that did not come up is stopped, not left running
+		// unsupervised: the session fails, and nothing answers "already
+		// started" to a later docker_start.
+		stopDockerd(proc, exited)
 		return "", sandboxError(sandboxproto.CodeStartFailed, "%v; dockerd log: %s", err, tailFile(e.logPath, dockerLogTail))
 	}
+	e.started = true
 	go e.supervise(s, dockerd, exited)
 	s.log.Info("sandbox: docker ready", "version", version)
 	return version, nil
@@ -219,9 +224,25 @@ func (e *dockerEngine) mirrors(log *slog.Logger, offered bool) []string {
 	return []string{net.JoinHostPort("127.0.0.1", strconv.Itoa(sandboxproto.DockerMirrorGuestPort))}
 }
 
-// run starts dockerd as root with its output in the log, and returns a
-// channel closed when it exits.
-func (e *dockerEngine) run(s *sandboxServer, dockerd string) (<-chan struct{}, error) {
+// dockerdStopGrace is how long a dockerd that failed to start gets to stop
+// its containerd before it is killed.
+const dockerdStopGrace = 5 * time.Second
+
+// stopDockerd stops a dockerd: SIGTERM, then SIGKILL after the grace.
+func stopDockerd(proc sandboxProcess, exited <-chan struct{}) {
+	_ = proc.signal(syscall.SIGTERM)
+	select {
+	case <-exited:
+		return
+	case <-time.After(dockerdStopGrace):
+	}
+	_ = proc.signal(syscall.SIGKILL)
+	<-exited
+}
+
+// run starts dockerd as root with its output in the log, and returns it and
+// a channel closed when it exits.
+func (e *dockerEngine) run(s *sandboxServer, dockerd string) (sandboxProcess, <-chan struct{}, error) {
 	// The guest kernel has no iptables raw table, where dockerd puts its
 	// direct-access DROP rules (ADR-20261207161113 §3). They guard container
 	// addresses against other hosts on the bridge's L2 segment; inside the
@@ -230,7 +251,7 @@ func (e *dockerEngine) run(s *sandboxServer, dockerd string) (<-chan struct{}, e
 	spec := sandboxCommandSpec{argv: []string{dockerd, "--config-file", e.configPath}, env: env, dir: "/", root: true}
 	proc, err := s.runner.start(spec)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	//nolint:forbidigo // guest-init's own log
 	logFile, err := os.OpenFile(e.logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o640)
@@ -259,7 +280,7 @@ func (e *dockerEngine) run(s *sandboxServer, dockerd string) (<-chan struct{}, e
 		}
 		close(exited)
 	}()
-	return exited, nil
+	return proc, exited, nil
 }
 
 // supervise restarts a dockerd that exits after it was ready, at most
@@ -283,7 +304,7 @@ func (e *dockerEngine) supervise(s *sandboxServer, dockerd string, exited <-chan
 		time.Sleep(time.Duration(len(recent)+1) * time.Second)
 		recent = append(recent, s.now())
 		s.log.Warn("sandbox: dockerd exited; restarting it", "restart", len(recent))
-		next, err := e.run(s, dockerd)
+		_, next, err := e.run(s, dockerd)
 		if err != nil {
 			s.log.Error("sandbox: restart dockerd", "err", err)
 			return

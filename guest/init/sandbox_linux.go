@@ -119,7 +119,11 @@ func startSandboxTemplate(srv *sandboxServer, runner sandboxRunner, log *slog.Lo
 	if err != nil || m.StartCmd == "" && m.ReadyCmd == "" {
 		return false, err
 	}
-	if m.Docker && !srv.startDockerAtBoot(context.Background(), m.DockerRegistryMirror, time.Duration(api.SandboxDockerReadyTimeoutSec)*time.Second) {
+	boot, docker, err := readSandboxDockerBoot("/")
+	if err != nil {
+		return false, err
+	}
+	if docker && !srv.startDockerAtBoot(context.Background(), boot.RegistryMirror, time.Duration(api.SandboxDockerReadyTimeoutSec)*time.Second) {
 		return false, nil
 	}
 	//nolint:forbidigo // a fixed guest log path guest-init owns

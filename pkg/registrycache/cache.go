@@ -132,7 +132,7 @@ func (c *Cache) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case kind == "blobs" && digestRef.MatchString(ref):
 		c.serveBlob(w, r, name, ref)
 	case kind == "manifests" && digestRef.MatchString(ref):
-		c.serveManifestDigest(w, r, name, ref, requestAccept(r))
+		c.serveManifestDigest(w, r, name, ref, requestAccept(r), true)
 	case kind == "manifests" && tagRef.MatchString(ref):
 		c.serveManifestTag(w, r, name, ref)
 	default:
@@ -168,7 +168,7 @@ func (c *Cache) serveManifestTag(w http.ResponseWriter, r *http.Request, name, t
 	now := c.clock()
 	if known && now.Sub(entry.resolved) < TagTTL && c.Store.HasManifest(entry.digest) {
 		c.Metrics.request("hit")
-		c.serveManifestDigest(w, r, name, entry.digest, accept)
+		c.serveManifestDigest(w, r, name, entry.digest, accept, false)
 		return
 	}
 	digest, contentType, err := c.resolveTag(r.Context(), name, tag, accept)
@@ -181,7 +181,7 @@ func (c *Cache) serveManifestTag(w http.ResponseWriter, r *http.Request, name, t
 		if known && now.Sub(entry.resolved) < TagStaleTTL && c.Store.HasManifest(entry.digest) {
 			c.Metrics.request("stale")
 			c.logger().Warn("registrycache: upstreams unreachable; serving a recent tag", "name", name, "tag", tag, "err", err)
-			c.serveManifestDigest(w, r, name, entry.digest, accept)
+			c.serveManifestDigest(w, r, name, entry.digest, accept, false)
 			return
 		}
 		c.Metrics.request("error")
@@ -190,7 +190,7 @@ func (c *Cache) serveManifestTag(w http.ResponseWriter, r *http.Request, name, t
 		return
 	}
 	c.rememberTag(key, tagEntry{digest: digest, contentType: contentType, resolved: now})
-	c.serveManifestDigest(w, r, name, digest, accept)
+	c.serveManifestDigest(w, r, name, digest, accept, true)
 }
 
 func (c *Cache) rememberTag(key string, e tagEntry) {
@@ -219,7 +219,7 @@ func (c *Cache) resolveTag(ctx context.Context, name, tag, accept string) (strin
 	var errs []error
 	notFound := 0
 	for _, up := range c.Upstreams {
-		resp, err := c.fetch(ctx, http.MethodHead, up, name, path, manifestAccept(accept))
+		resp, err := c.fetch(ctx, http.MethodHead, up, name, path, manifestAccept(accept), "")
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -236,7 +236,7 @@ func (c *Cache) resolveTag(ctx context.Context, name, tag, accept string) (strin
 		if d := resp.Header.Get("Docker-Content-Digest"); digestRef.MatchString(d) {
 			return d, resp.Header.Get("Content-Type"), nil
 		}
-		d, ct, err := c.fetchManifest(ctx, up, name, path, accept, "")
+		d, ct, _, err := c.fetchManifest(ctx, up, name, path, accept, "")
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -250,34 +250,39 @@ func (c *Cache) resolveTag(ctx context.Context, name, tag, accept string) (strin
 }
 
 // serveManifestDigest serves a manifest by digest from the store, fetching
-// it once when missing.
-func (c *Cache) serveManifestDigest(w http.ResponseWriter, r *http.Request, name, digest, accept string) {
+// it once when missing. count records the request's result; a tag request
+// that already recorded its own (hit, stale) passes false, so one pull
+// counts once.
+func (c *Cache) serveManifestDigest(w http.ResponseWriter, r *http.Request, name, digest, accept string, count bool) {
+	record := func(result string) {
+		if count {
+			c.Metrics.request(result)
+		}
+	}
 	body, contentType, err := c.Store.Manifest(digest)
 	if err != nil {
 		var fetchErr error
 		for _, up := range c.Upstreams {
-			if _, _, fetchErr = c.fetchManifest(r.Context(), up, name, "/v2/"+name+"/manifests/"+digest, accept, digest); fetchErr == nil {
+			// A manifest the store cannot keep (disk at its floor) is still
+			// served: it was checked against its digest.
+			if _, contentType, body, fetchErr = c.fetchManifest(r.Context(), up, name, "/v2/"+name+"/manifests/"+digest, accept, digest); fetchErr == nil {
 				break
 			}
 		}
 		if fetchErr != nil {
 			if errors.Is(fetchErr, errNotFound) {
-				c.Metrics.request("not_found")
+				record("not_found")
 				registryError(w, http.StatusNotFound, "MANIFEST_UNKNOWN", "not a public Docker Hub image")
 				return
 			}
-			c.Metrics.request("error")
+			record("error")
+			c.logger().Warn("registrycache: manifest fetch failed", "name", name, "digest", digest, "err", fetchErr)
 			registryError(w, http.StatusBadGateway, "UNAVAILABLE", "Docker Hub did not answer")
 			return
 		}
-		if body, contentType, err = c.Store.Manifest(digest); err != nil {
-			c.Metrics.request("error")
-			registryError(w, http.StatusBadGateway, "UNAVAILABLE", "the cache could not keep the manifest")
-			return
-		}
-		c.Metrics.request("miss")
+		record("miss")
 	} else {
-		c.Metrics.request("hit")
+		record("hit")
 	}
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Docker-Content-Digest", digest)
@@ -289,37 +294,39 @@ func (c *Cache) serveManifestDigest(w http.ResponseWriter, r *http.Request, name
 }
 
 // fetchManifest GETs a manifest from up, checks it against want (or computes
-// its digest when want is empty) and stores it.
-func (c *Cache) fetchManifest(ctx context.Context, up, name, path, accept, want string) (string, string, error) {
-	resp, err := c.fetch(ctx, http.MethodGet, up, name, path, manifestAccept(accept))
+// its digest when want is empty) and stores it. It returns the manifest
+// even when the store cannot keep it: the disk at its floor or the
+// manifest's own size makes a pass-through, never an upstream failure.
+func (c *Cache) fetchManifest(ctx context.Context, up, name, path, accept, want string) (digest, contentType string, body []byte, err error) {
+	resp, err := c.fetch(ctx, http.MethodGet, up, name, path, manifestAccept(accept), "")
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusNotFound, http.StatusUnauthorized, http.StatusForbidden:
-		return "", "", errNotFound
+		return "", "", nil, errNotFound
 	default:
-		return "", "", fmt.Errorf("%s: GET manifest: %s", up, resp.Status)
+		return "", "", nil, fmt.Errorf("%s: GET manifest: %s", up, resp.Status)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxManifestBytes+1))
+	body, err = io.ReadAll(io.LimitReader(resp.Body, MaxManifestBytes+1))
 	if err != nil {
-		return "", "", fmt.Errorf("%s: read manifest: %w", up, err)
+		return "", "", nil, fmt.Errorf("%s: read manifest: %w", up, err)
 	}
 	if len(body) > MaxManifestBytes {
-		return "", "", fmt.Errorf("%s: manifest over %d bytes", up, MaxManifestBytes)
+		return "", "", nil, fmt.Errorf("%s: manifest over %d bytes", up, MaxManifestBytes)
 	}
 	sum := sha256.Sum256(body)
-	got := "sha256:" + hex.EncodeToString(sum[:])
-	if want != "" && got != want {
-		return "", "", fmt.Errorf("%s: manifest digest %s, want %s", up, got, want)
+	digest = "sha256:" + hex.EncodeToString(sum[:])
+	if want != "" && digest != want {
+		return "", "", nil, fmt.Errorf("%s: manifest digest %s, want %s", up, digest, want)
 	}
-	contentType := resp.Header.Get("Content-Type")
-	if err := c.Store.PutManifest(got, contentType, body); err != nil {
-		return "", "", err
+	contentType = resp.Header.Get("Content-Type")
+	if err := c.Store.PutManifest(digest, contentType, body); err != nil {
+		c.logger().Warn("registrycache: manifest served, not kept", "digest", digest, "err", err)
 	}
-	return got, contentType, nil
+	return digest, contentType, body, nil
 }
 
 // serveBlob serves a blob from the store or streams it from upstream while
@@ -334,13 +341,21 @@ func (c *Cache) serveBlob(w http.ResponseWriter, r *http.Request, name, digest s
 		http.ServeContent(w, r, "", time.Time{}, f)
 		return
 	}
+	// A ranged GET (a resumed download) is passed through with its range:
+	// the partial body is relayed as the upstream answers it, never stored.
+	ranged := r.Header.Get("Range")
 	var errs []error
 	notFound := 0
 	for _, up := range c.Upstreams {
-		resp, err := c.fetch(r.Context(), r.Method, up, name, "/v2/"+name+"/blobs/"+digest, "")
+		resp, err := c.fetch(r.Context(), r.Method, up, name, "/v2/"+name+"/blobs/"+digest, "", ranged)
 		if err != nil {
 			errs = append(errs, err)
 			continue
+		}
+		if ranged != "" && (resp.StatusCode == http.StatusPartialContent || resp.StatusCode == http.StatusRequestedRangeNotSatisfiable) {
+			c.Metrics.request("passthrough")
+			relayRange(w, r, resp, digest)
+			return
 		}
 		if resp.StatusCode != http.StatusOK {
 			_ = resp.Body.Close()
@@ -351,8 +366,7 @@ func (c *Cache) serveBlob(w http.ResponseWriter, r *http.Request, name, digest s
 			}
 			continue
 		}
-		c.Metrics.request("miss")
-		c.relayBlob(w, r, resp, digest)
+		c.relayBlob(w, r, resp, digest, ranged)
 		return
 	}
 	if notFound > 0 && len(errs) == 0 {
@@ -365,9 +379,10 @@ func (c *Cache) serveBlob(w http.ResponseWriter, r *http.Request, name, digest s
 	registryError(w, http.StatusBadGateway, "UNAVAILABLE", "Docker Hub did not answer")
 }
 
-// relayBlob copies an upstream blob to the guest and, when it was a full
-// GET, into the store.
-func (c *Cache) relayBlob(w http.ResponseWriter, r *http.Request, resp *http.Response, digest string) {
+// relayBlob copies a full upstream blob to the guest and, for a GET
+// without a range, into the store. An upstream that ignored a range
+// answers the whole blob with 200, which is what the guest is told.
+func (c *Cache) relayBlob(w http.ResponseWriter, r *http.Request, resp *http.Response, digest, ranged string) {
 	defer func() { _ = resp.Body.Close() }()
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Docker-Content-Digest", digest)
@@ -376,15 +391,22 @@ func (c *Cache) relayBlob(w http.ResponseWriter, r *http.Request, resp *http.Res
 	}
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodHead {
+		c.Metrics.request("miss")
 		return
 	}
-	pending, err := c.Store.NewBlob(digest, resp.ContentLength)
-	if err != nil {
-		// Not stored (too big, disk low): the guest still gets its bytes.
+	var pending *PendingBlob
+	var err error
+	if ranged == "" {
+		pending, err = c.Store.NewBlob(digest, resp.ContentLength)
+	}
+	if ranged != "" || err != nil {
+		// Not stored (a range, too big, disk low): the guest still gets
+		// its bytes.
 		c.Metrics.request("passthrough")
 		_, _ = io.Copy(w, resp.Body)
 		return
 	}
+	c.Metrics.request("miss")
 	defer pending.Abort()
 	// The guest checks the digest itself; the store keeps the blob only
 	// when it matches. A guest that goes away ends the copy.
@@ -393,6 +415,23 @@ func (c *Cache) relayBlob(w http.ResponseWriter, r *http.Request, resp *http.Res
 	}
 	if err := pending.Commit(); err != nil {
 		c.logger().Warn("registrycache: blob not kept", "digest", digest, "err", err)
+	}
+}
+
+// relayRange relays an upstream's answer to a ranged blob GET: 206 with
+// its Content-Range, or 416.
+func relayRange(w http.ResponseWriter, r *http.Request, resp *http.Response, digest string) {
+	defer func() { _ = resp.Body.Close() }()
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Docker-Content-Digest", digest)
+	for _, h := range []string{"Content-Range", "Content-Length"} {
+		if v := resp.Header.Get(h); v != "" {
+			w.Header().Set(h, v)
+		}
+	}
+	w.WriteHeader(resp.StatusCode)
+	if r.Method != http.MethodHead {
+		_, _ = io.Copy(w, resp.Body)
 	}
 }
 

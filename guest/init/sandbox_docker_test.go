@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -102,6 +103,62 @@ func TestDockerStartAnswersTheBootStart(t *testing.T) {
 	s.docker.atBoot = false
 	if _, err := s.dockerStart(context.Background(), req); !errors.As(err, &ge) || ge.Code != sandboxproto.CodeExists {
 		t.Fatalf("a second docker_start = %v, want exists", err)
+	}
+}
+
+func TestReadSandboxDockerBoot(t *testing.T) {
+	// adr: 20261207161113 §1 — sandbox-docker.json is its own file, so
+	// sandbox.json keeps the keys an older guest-init decodes.
+	root := t.TempDir()
+	if _, ok, err := readSandboxDockerBoot(root); ok || err != nil {
+		t.Fatalf("no file: ok %v err %v", ok, err)
+	}
+	p := filepath.Join(root, sandboxDockerBootRelativePath)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(`{"registry_mirror":true,"later":1}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b, ok, err := readSandboxDockerBoot(root)
+	if !ok || err != nil || !b.RegistryMirror {
+		t.Fatalf("file: %+v ok %v err %v", b, ok, err)
+	}
+	if err := os.WriteFile(p, []byte(`{`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := readSandboxDockerBoot(root); err == nil {
+		t.Fatal("a broken file read as no Docker")
+	}
+}
+
+func TestAFailedDockerStartStopsDockerd(t *testing.T) {
+	// A dockerd that never answers is stopped, and docker_start can be
+	// asked again instead of answering "already started".
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "pid")
+	dockerd := filepath.Join(dir, "dockerd")
+	if err := os.WriteFile(dockerd, []byte("#!/bin/sh\necho $$ > "+pidFile+"\nexec sleep 60\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s := newSandboxServer(t.TempDir(), t.TempDir(), -1, execRunner{uid: -1}, slog.New(slog.DiscardHandler))
+	e := s.docker
+	e.find = func() string { return dockerd }
+	e.prepare = func(*slog.Logger, bool) error { return nil }
+	e.socket, e.configPath, e.logPath = filepath.Join(dir, "none.sock"), filepath.Join(dir, "daemon.json"), filepath.Join(dir, "dockerd.log")
+	e.mu.Lock()
+	_, err := e.startLocked(context.Background(), s, false, 500*time.Millisecond)
+	e.mu.Unlock()
+	if err == nil || e.started {
+		t.Fatalf("start = %v, started %v; want a failure with started false", err, e.started)
+	}
+	raw, rerr := os.ReadFile(pidFile)
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if pid <= 0 || syscall.Kill(pid, 0) == nil {
+		t.Fatalf("dockerd (pid %d) still runs after a failed start", pid)
 	}
 }
 

@@ -4182,6 +4182,8 @@ type WakeRequest struct {
 	// a full-rootfs job image, and vmmd stages sandbox.json on its private
 	// drive1 before boot (Lease.SandboxManifest). It holds that file.
 	sandboxManifest string
+	// sandboxDockerBoot is Lease.SandboxDockerBoot.
+	sandboxDockerBoot string
 	RehearsalRunID  string // exact durable containment run; ordinary legacy callers may omit it
 	// EnvironmentBranchContained asks for the contained branch profile
 	// (ADR-20261031193635). It can only add containment: vmmd reads the
@@ -5323,6 +5325,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	lease.Networkless = req.networkless()
 	lease.AgentSized = req.sandboxNetwork != ""
 	lease.SandboxManifest = req.sandboxManifest
+	lease.SandboxDockerBoot = req.sandboxDockerBoot
 	lease.Quarantine = req.Quarantine && !req.ExecutionOnly
 	if req.IdentityReload && !req.ExecutionOnly {
 		lease.restoreIdentity = newRestoreIdentityExpectation()

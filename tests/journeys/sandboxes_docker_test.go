@@ -94,7 +94,7 @@ func (j *sandboxJourney) skipDockerOff(t *testing.T) {
 	switch body := string(res.body); {
 	case problemCode(res.body) == "sandbox_unsupported" && strings.Contains(body, "docker"):
 		t.Skipf("Docker in sandboxes is off on this installation: %s", tail(body, 300))
-	case strings.Contains(body, "docker needs ram_mb"):
+	case problemCode(res.body) == "agent_limit" && strings.Contains(body, "RAM"):
 		t.Skipf("this account's plan cannot fit a docker session: %s", tail(body, 300))
 	}
 }

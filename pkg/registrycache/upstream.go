@@ -47,7 +47,7 @@ func (t *tokenCache) put(key string, tok token) {
 // fetch sends one anonymous request to up, answering a Bearer challenge with
 // an anonymous pull token for name. Only accept is forwarded: nothing the
 // guest sent reaches the upstream.
-func (c *Cache) fetch(ctx context.Context, method, up, name, path, accept string) (*http.Response, error) {
+func (c *Cache) fetch(ctx context.Context, method, up, name, path, accept, byteRange string) (*http.Response, error) {
 	key := up + "|" + name
 	do := func(tok string) (*http.Response, error) {
 		req, err := http.NewRequestWithContext(ctx, method, c.Scheme+"://"+up+path, nil)
@@ -56,6 +56,9 @@ func (c *Cache) fetch(ctx context.Context, method, up, name, path, accept string
 		}
 		if accept != "" {
 			req.Header.Set("Accept", accept)
+		}
+		if byteRange != "" {
+			req.Header.Set("Range", byteRange)
 		}
 		if tok != "" {
 			req.Header.Set("Authorization", "Bearer "+tok)

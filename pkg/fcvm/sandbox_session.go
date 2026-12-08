@@ -199,15 +199,18 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	// The desktop base's commands have no manifest: the platform sandbox
 	// layer is its drive1 (ADR-20261124075005 amendment 2).
 	desktopBase := req.ImageKey == "" && storagekey.IsSandboxDesktopBase(req.BaseKey)
-	var manifest string
+	var manifest, dockerBoot string
 	if req.ImageKey != "" {
 		layer = req.ImageKey
-		encoded, err := sandboxManifest(req.StartCmd, req.ReadyCmd, req.ReadyTimeout,
-			sandboxManifestDocker{Docker: req.Docker, Mirror: m.sandboxDockerMirror})
+		encoded, err := sandboxManifest(req.StartCmd, req.ReadyCmd, req.ReadyTimeout)
 		if err != nil {
 			return nil, fmt.Errorf("fcvm: sandbox manifest: %w", err)
 		}
 		manifest = string(encoded)
+		dockerBoot, err = sandboxDockerBoot(req.Docker, req.StartCmd != "" || req.ReadyCmd != "", m.sandboxDockerMirror)
+		if err != nil {
+			return nil, fmt.Errorf("fcvm: sandbox docker boot: %w", err)
+		}
 	} else if (req.StartCmd != "" || req.ReadyCmd != "") && !desktopBase {
 		return nil, errors.New("fcvm: sandbox commands need an image drive or the desktop base")
 	}
@@ -231,7 +234,7 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	inst, err := m.Wake(ctx, WakeRequest{
 		Instance: req.Instance, ExecutionOnly: true, sandboxID: req.SandboxID, sandboxNetwork: network,
 		sandboxEgressAllow: req.EgressAllow, sandboxEgressDeny: req.EgressDeny,
-		sandboxManifest: manifest, AccountID: req.AccountID, Plan: req.Plan,
+		sandboxManifest: manifest, sandboxDockerBoot: dockerBoot, AccountID: req.AccountID, Plan: req.Plan,
 		BaseKey: req.BaseKey, LayerKey: layer, VcpuCount: req.VcpuCount, MemSizeMiB: req.MemSizeMiB,
 		CPUMillicores: req.CPUMillicores, QuietPauseAfter: req.QuietPauseAfter, Snapshot: req.Snapshot,
 		sandboxVolume: req.Volume, sandboxLayerBytes: layerBytes,
@@ -252,8 +255,8 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 		return destroy(fmt.Errorf("fcvm: sandbox wake did not produce a %s sandbox VM", req.Network))
 	}
 	listenWait := agentRunDialWindow + req.ReadyTimeout
-	if req.Docker && (req.StartCmd != "" || req.ReadyCmd != "") {
-		// A cold boot's manifest starts Docker before the commands.
+	if dockerBoot != "" {
+		// A cold boot starts Docker before the commands.
 		listenWait += time.Duration(api.SandboxDockerReadyTimeoutSec) * time.Second
 	}
 	if err := awaitSandboxListener(ctx, dialer, req.Instance, listenWait); err != nil {
@@ -264,8 +267,9 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	}
 	// Docker starts on the grown drive and before a template's commands,
 	// which may use it (ADR-20261207161113 §3). A restored pause capture
-	// already runs it. A cold boot with commands started it from its
-	// manifest before them; docker_start then reads that start's outcome.
+	// already runs it. A cold boot with commands started it from
+	// sandbox-docker.json before them; docker_start then reads that start's
+	// outcome.
 	if req.Docker && (!req.SessionCapture || inst.Method != WakeRestore) {
 		version, err := startSandboxDocker(ctx, dialer, req.Instance, m.sandboxDockerMirror)
 		if err != nil {

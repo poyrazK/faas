@@ -442,32 +442,53 @@ type sandboxManifestFile struct {
 	StartCmd       string `json:"start_cmd,omitempty"`
 	ReadyCmd       string `json:"ready_cmd,omitempty"`
 	ReadyTimeoutMs int64  `json:"ready_timeout_ms,omitempty"`
-	// Docker starts Docker before the commands (ADR-20261207161113 §3),
-	// through the node's Docker Hub cache when DockerRegistryMirror is set.
-	Docker               bool `json:"docker,omitempty"`
-	DockerRegistryMirror bool `json:"docker_registry_mirror,omitempty"`
-}
-
-// sandboxManifestDocker is a docker session's part of its manifest: whether
-// it runs Docker, and through the node's cache.
-type sandboxManifestDocker struct {
-	Docker, Mirror bool
 }
 
 // sandboxManifest encodes the sandbox.json a session from an image boots
-// with. Docker goes in only with commands: a cold boot runs those before
-// guest-init listens, so before the host's docker_start.
-func sandboxManifest(startCmd, readyCmd string, readyTimeout time.Duration, docker sandboxManifestDocker) ([]byte, error) {
+// with.
+func sandboxManifest(startCmd, readyCmd string, readyTimeout time.Duration) ([]byte, error) {
 	m := sandboxManifestFile{Kind: "sandbox", Version: 1}
 	if startCmd != "" || readyCmd != "" {
 		m.Version, m.StartCmd, m.ReadyCmd = 2, startCmd, readyCmd
 		if readyCmd != "" {
 			m.ReadyTimeoutMs = readyTimeout.Milliseconds()
 		}
-		m.Docker = docker.Docker
-		m.DockerRegistryMirror = docker.Docker && docker.Mirror
 	}
 	return json.Marshal(m)
+}
+
+// sandboxDockerBootPath is sandbox-docker.json in the optimized layout,
+// beside sandbox.json (ADR-20261207161113 §1). It is a file of its own, not
+// a sandbox.json key: a guest-init from before it decodes sandbox.json
+// strictly and would refuse the boot, where it ignores this file and later
+// refuses docker_start, which vmmd reports as sandbox_docker_unavailable.
+const sandboxDockerBootPath = "upper/etc/faas/sandbox-docker.json"
+
+// sandboxDockerBootFile asks guest-init to start Docker before a cold
+// boot's template commands, through the node's cache when RegistryMirror.
+type sandboxDockerBootFile struct {
+	RegistryMirror bool `json:"registry_mirror,omitempty"`
+}
+
+// sandboxDockerBoot encodes sandbox-docker.json for a docker session that
+// boots with template commands; "" when there is nothing to start first.
+func sandboxDockerBoot(docker, commands, mirror bool) (string, error) {
+	if !docker || !commands {
+		return "", nil
+	}
+	b, err := json.Marshal(sandboxDockerBootFile{RegistryMirror: mirror})
+	return string(b), err
+}
+
+// stageSandboxDockerBootForOwner writes sandbox-docker.json beside the
+// session's sandbox.json on its private drive1.
+func (v *JailerVMM) stageSandboxDockerBootForOwner(ctx context.Context, owner nativeLaunchRecord, instance string, body []byte) error {
+	if v.chrootBase == "" {
+		return fmt.Errorf("vmm: stageSandboxDockerBoot: chrootBase not configured")
+	}
+	drive1Img := filepath.Join(v.chrootRoot(instance), layerImageName)
+	return v.stageDriveFile(ctx, owner, instance, drive1Img, driveFile{what: "vmm: stageSandboxDockerBoot", path: sandboxDockerBootPath,
+		want: body, mode: 0o644})
 }
 
 // jobManifestPath is job.json in the optimized layout.

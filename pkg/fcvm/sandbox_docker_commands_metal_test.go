@@ -51,11 +51,16 @@ func TestMetalSandboxDockerBeforeCommands(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = m.Destroy(context.Background(), instance) })
 
-	out, code := rootExec(t, m, instance, sandboxID, "cat /tmp/docker-at-start; cat /etc/faas/sandbox.json")
+	out, code := rootExec(t, m, instance, sandboxID, "cat /tmp/docker-at-start; cat /etc/faas/sandbox-docker.json; echo; cat /etc/faas/sandbox.json")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, out)
 	}
-	for _, want := range []string{"driver=overlay2", "gregale-test/hello:1", `"docker":true`, `"docker_registry_mirror":true`} {
+	// Docker is asked for in its own file: sandbox.json keeps the keys an
+	// older guest-init decodes.
+	if strings.Contains(out, `"docker"`) {
+		t.Errorf("sandbox.json carries a docker key:\n%s", out)
+	}
+	for _, want := range []string{"driver=overlay2", "gregale-test/hello:1", `{"registry_mirror":true}`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q; the start command saw:\n%s", want, out)
 		}

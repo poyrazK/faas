@@ -186,6 +186,10 @@ type Lease struct {
 	// template sandbox session's private drive1 before boot
 	// (ADR-20261027090013); nil for every other VM.
 	SandboxManifest string
+	// SandboxDockerBoot is /etc/faas/sandbox-docker.json, staged beside
+	// SandboxManifest when a docker session boots with template commands
+	// (ADR-20261207161113 §1); "" otherwise.
+	SandboxDockerBoot string
 	// cacheExportManifest is a deferred cache export run's build.json
 	// (WakeRequest.CacheExportManifest), staged before boot. Only boot reads
 	// it, so the native launch journal does not carry it. A string keeps

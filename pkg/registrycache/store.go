@@ -296,6 +296,8 @@ func (s *Store) commit(tmp, r string, size int64) error {
 	return nil
 }
 
+// forget drops an object that cannot be read, file and all, so its bytes
+// never sit on disk outside the cap and eviction.
 func (s *Store) forget(r string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -304,6 +306,9 @@ func (s *Store) forget(r string) {
 		delete(s.entries, r)
 		s.metrics.setBytes(s.total)
 	}
+	// A file that will not go is left; the next OpenStore scan finds it.
+	//nolint:forbidigo // a cache object under the store's own directory
+	_ = os.Remove(filepath.Join(s.dir, r))
 }
 
 // evictLocked removes the least recently used objects until the store fits.

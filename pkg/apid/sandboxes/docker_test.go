@@ -55,4 +55,12 @@ func TestCreateRefusesDocker(t *testing.T) {
 			t.Errorf("%s = %d %q, want %d naming %q", tc.name, code, detail, tc.code, tc.detail)
 		}
 	}
+	// A plan whose RAM cap is under Docker's minimum is a limit error that
+	// names the cap (CLAUDE.md: limit, observed value, docs URL).
+	f.h.EphemeralShape = func(api.Plan) api.SandboxEphemeralShape { return api.SandboxEphemeralShape{RAMMBMax: 512} }
+	var p api.Problem
+	code := f.call(t, f.h.Create, pro(), http.MethodPost, "/v1/sandboxes", `{"preset":"codex","docker":true}`, "", &p)
+	if code != http.StatusForbidden || p.Code != "agent_limit" || !strings.Contains(p.Detail+p.Title, "AgentRunRAMMBMax") {
+		t.Fatalf("plan cap under the minimum = %d %+v, want 403 agent_limit naming AgentRunRAMMBMax", code, p)
+	}
 }

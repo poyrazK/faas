@@ -23,14 +23,14 @@ func (h *Handler) validDocker(plan api.Plan, shape api.SandboxEphemeralShape, a 
 		return api.ErrValidation(fmt.Sprintf("docker goes with an agent, ubuntu, image or template session; the %s image has no Docker Engine", a.Preset))
 	}
 	if a.RAMMB < api.SandboxDockerRAMMBMin {
-		max := shape.RAMMBMax
-		if a.Kind == api.SandboxKindPersistent {
-			// A persistent session keeps its Docker data on its volume
-			// (§4) and sizes RAM within its own plan cap.
-			max = api.SandboxPersistentRAMMBMax[plan.PlanIndex()]
+		if in.RAMMB != 0 {
+			return api.ErrValidation(fmt.Sprintf("docker needs ram_mb of at least %d; got %d", api.SandboxDockerRAMMBMin, in.RAMMB))
 		}
-		if in.RAMMB != 0 || max < api.SandboxDockerRAMMBMin {
-			return api.ErrValidation(fmt.Sprintf("docker needs ram_mb of at least %d; got %d", api.SandboxDockerRAMMBMin, a.RAMMB))
+		// A session left at its default RAM is raised to the minimum; a
+		// plan whose cap is below it is a limit, named as one. A persistent
+		// session sizes RAM within its own plan cap.
+		if limit, max := ramLimit(plan, shape, a.Kind); max < api.SandboxDockerRAMMBMin {
+			return api.ErrAgentLimit(plan, limit, max, api.SandboxDockerRAMMBMin)
 		}
 		a.RAMMB = api.SandboxDockerRAMMBMin
 	}

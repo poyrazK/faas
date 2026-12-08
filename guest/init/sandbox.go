@@ -23,6 +23,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -71,11 +72,35 @@ type sandboxManifest struct {
 	StartCmd       string `json:"start_cmd,omitempty"`
 	ReadyCmd       string `json:"ready_cmd,omitempty"`
 	ReadyTimeoutMs int64  `json:"ready_timeout_ms,omitempty"`
-	// Docker and DockerRegistryMirror start Docker before the commands, on
-	// a cold boot of a docker session (ADR-20261207161113 §3), with the
-	// node's Docker Hub cache when vmmd serves one.
-	Docker               bool `json:"docker,omitempty"`
-	DockerRegistryMirror bool `json:"docker_registry_mirror,omitempty"`
+}
+
+// sandboxDockerBootRelativePath is sandbox-docker.json, staged beside
+// sandbox.json when a docker session cold-boots with template commands
+// (ADR-20261207161113 §1): Docker starts before them.
+const sandboxDockerBootRelativePath = "etc/faas/sandbox-docker.json"
+
+// sandboxDockerBoot is sandbox-docker.json.
+type sandboxDockerBoot struct {
+	RegistryMirror bool `json:"registry_mirror,omitempty"`
+}
+
+// readSandboxDockerBoot reads sandbox-docker.json under root; ok is false
+// when vmmd staged none. Unknown keys are ignored, so a newer vmmd can add
+// them without failing this guest's boot.
+func readSandboxDockerBoot(root string) (sandboxDockerBoot, bool, error) {
+	var b sandboxDockerBoot
+	//nolint:forbidigo // the platform-staged file at a fixed guest path
+	data, err := os.ReadFile(filepath.Join(root, sandboxDockerBootRelativePath))
+	if errors.Is(err, os.ErrNotExist) {
+		return b, false, nil
+	}
+	if err != nil {
+		return b, false, err
+	}
+	if err := json.Unmarshal(data, &b); err != nil {
+		return b, false, fmt.Errorf("decode %s: %w", sandboxDockerBootRelativePath, err)
+	}
+	return b, true, nil
 }
 
 func validateSandboxManifest(data []byte) error {

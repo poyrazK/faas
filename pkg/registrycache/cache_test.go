@@ -1,15 +1,21 @@
 package registrycache
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 func digestOf(b []byte) string {
@@ -120,7 +126,8 @@ func (f *fakeRegistry) serve(w http.ResponseWriter, r *http.Request) {
 		if f.corrupt {
 			body = []byte("not the blob")
 		}
-		_, _ = w.Write(body)
+		// Ranges are honoured, as Docker Hub's blob CDN does.
+		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(body))
 	}
 }
 
@@ -337,5 +344,95 @@ func TestParseBearer(t *testing.T) {
 	}
 	if _, ok := parseBearer(`Basic realm="x"`); ok {
 		t.Fatal("Basic parsed as Bearer")
+	}
+}
+
+func TestServesAManifestTheStoreCannotKeep(t *testing.T) {
+	// The disk at its floor makes a manifest a pass-through, never a 502
+	// blamed on Docker Hub.
+	up := newFakeRegistry(t)
+	manifest := []byte(`{"layers":[]}`)
+	digest := up.setTag("1", manifest)
+	store, err := OpenStore(t.TempDir(), 1<<20, func() int64 { return 1 << 62 }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &Cache{Upstreams: []string{up.host()}, Client: http.DefaultClient, Store: store, Scheme: "http"}
+	for _, path := range []string{"/v2/library/hello/manifests/1", "/v2/library/hello/manifests/" + digest} {
+		if rec := get(t, c, http.MethodGet, path, ""); rec.Code != http.StatusOK || rec.Body.String() != string(manifest) {
+			t.Fatalf("%s with the disk at its floor = %d %q", path, rec.Code, rec.Body.String())
+		}
+	}
+	if store.HasManifest(digest) {
+		t.Fatal("the store kept a manifest past its floor")
+	}
+}
+
+func TestARangedBlobMissPassesTheRangeThrough(t *testing.T) {
+	// A resumed download gets the bytes it asked for, with 206, and the
+	// partial body is not stored.
+	up := newFakeRegistry(t)
+	layer := up.setBlob([]byte("0123456789"))
+	c := newTestCache(t, 1<<20, up)
+	req := httptest.NewRequest(http.MethodGet, "/v2/library/hello/blobs/"+layer, nil)
+	req.Header.Set("Range", "bytes=4-")
+	rec := httptest.NewRecorder()
+	c.ServeHTTP(rec, req)
+	if rec.Code != http.StatusPartialContent || rec.Body.String() != "456789" || rec.Header().Get("Content-Range") != "bytes 4-9/10" {
+		t.Fatalf("ranged miss = %d %q %v", rec.Code, rec.Body.String(), rec.Header())
+	}
+	if f, _, err := c.Store.OpenBlob(layer); err == nil {
+		_ = f.Close()
+		t.Fatal("a partial body was stored")
+	}
+	// A full GET afterwards is stored, and a ranged hit is served from it.
+	if rec := get(t, c, http.MethodGet, "/v2/library/hello/blobs/"+layer, ""); rec.Code != http.StatusOK || rec.Body.String() != "0123456789" {
+		t.Fatalf("full GET = %d %q", rec.Code, rec.Body.String())
+	}
+	before := len(up.callLog())
+	rec = httptest.NewRecorder()
+	c.ServeHTTP(rec, req)
+	if rec.Code != http.StatusPartialContent || rec.Body.String() != "456789" || len(up.callLog()) != before {
+		t.Fatalf("ranged hit = %d %q, upstream calls %v", rec.Code, rec.Body.String(), up.callLog()[before:])
+	}
+}
+
+func TestOneTagPullCountsOnce(t *testing.T) {
+	up := newFakeRegistry(t)
+	up.setTag("1", []byte(`{"layers":[]}`))
+	c := newTestCache(t, 1<<20, up)
+	m := NewMetrics(prometheus.NewRegistry())
+	c.Metrics = m
+	count := func(result string) float64 { return testutil.ToFloat64(m.requests.WithLabelValues(result)) }
+	get(t, c, http.MethodGet, "/v2/library/hello/manifests/1", "")
+	if count("miss") != 1 || count("hit") != 0 {
+		t.Fatalf("first pull: miss %v hit %v, want 1 and 0", count("miss"), count("hit"))
+	}
+	get(t, c, http.MethodGet, "/v2/library/hello/manifests/1", "")
+	if count("hit") != 1 || count("miss") != 1 {
+		t.Fatalf("second pull: hit %v miss %v, want 1 and 1", count("hit"), count("miss"))
+	}
+}
+
+func TestAnUnreadableObjectLeavesTheDisk(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenStore(dir, 1<<20, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := []byte(`{}`)
+	digest := digestOf(body)
+	if err := store.PutManifest(digest, "application/json", body); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, rel("manifests", digest))
+	if err := os.WriteFile(path, []byte("no newline"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.Manifest(digest); err == nil {
+		t.Fatal("a broken manifest read")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("the forgotten manifest is still on disk: %v", err)
 	}
 }
