@@ -524,7 +524,8 @@ jobs:
         run: |
           set -euo pipefail
           base="$LIGHT_DIFF_BASE"
-          if git diff --name-only "$base" HEAD | grep -qE '^(migrations/|schema\.sql$|go\.(mod|sum)$)'; then
+          changed_files="$(git diff --name-only "$base" HEAD -- migrations/ schema.sql go.mod go.sum)"
+          if [[ -n "$changed_files" ]]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"
