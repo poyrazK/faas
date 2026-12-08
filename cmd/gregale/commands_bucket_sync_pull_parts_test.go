@@ -71,14 +71,17 @@ func TestBucketSyncReusesPreparationOnlyForUnchangedStage(t *testing.T) {
 
 func TestBucketSyncPullFullyStagedChecksRevisionAfterSpaceWait(t *testing.T) {
 	t.Run("changed revision", func(t *testing.T) {
-		testBucketSyncFullyStagedSpaceWait(t, false)
+		testBucketSyncFullyStagedSpaceWait(t, false, false)
 	})
 	t.Run("temporary planner outage", func(t *testing.T) {
-		testBucketSyncFullyStagedSpaceWait(t, true)
+		testBucketSyncFullyStagedSpaceWait(t, true, false)
+	})
+	t.Run("damaged stage with the planner unavailable", func(t *testing.T) {
+		testBucketSyncFullyStagedSpaceWait(t, true, true)
 	})
 }
 
-func testBucketSyncFullyStagedSpaceWait(t *testing.T, unavailable bool) {
+func testBucketSyncFullyStagedSpaceWait(t *testing.T, unavailable, damaged bool) {
 	t.Helper()
 	const etag, key = `"planned"`, "file"
 	payloads := [][]byte{bytes.Repeat([]byte("a"), int(api.MinMultipartPartBytes)), []byte("last part")}
@@ -208,8 +211,29 @@ func testBucketSyncFullyStagedSpaceWait(t *testing.T, unavailable bool) {
 		if staged, err := root.ReadFile(saved.PullStage); err != nil || !bytes.Equal(staged, bytes.Join(payloads, nil)) {
 			t.Fatalf("lost the verified stage: %d bytes (%v)", len(staged), err)
 		}
+		wantPlans, wantReads := int32(3), int32(1)
+		if damaged {
+			local := bytes.Join(payloads, nil)
+			local[len(local)-1] ^= 1
+			if err := root.WriteFile(saved.PullStage, local, 0600); err != nil {
+				t.Fatal(err)
+			}
+			result, err = applyBucketSyncPullEntry(ctx, client, root, plan, entry, checkpoint, saved, options, budget, nil, &progress)
+			if err != nil || result.Status != "insufficient_space" || !result.Resumable || wholeReads.Load() != 1 {
+				t.Fatalf("expected a safe deferral before replacing the stage: %+v, reads=%d (%v)", result, wholeReads.Load(), err)
+			}
+			if staged, err := root.ReadFile(saved.PullStage); err != nil || !bytes.Equal(staged, local) {
+				t.Fatalf("replacement changed the existing stage without enough space: %d bytes (%v)", len(staged), err)
+			}
+			saved, err = loadBucketSyncEntryCheckpoint(checkpoint, entry)
+			if err != nil || saved.PullParts == nil {
+				t.Fatalf("replacement lost the retry checkpoint: %+v (%v)", saved, err)
+			}
+			available = uint64(floor + size)
+			wantPlans, wantReads = 4, 3
+		}
 		result, err = applyBucketSyncPullEntry(ctx, client, root, plan, entry, checkpoint, saved, options, budget, nil, &progress)
-		if err != nil || result.Status != "completed" || plans.Load() != 3 || wholeReads.Load() != 1 {
+		if err != nil || result.Status != "completed" || plans.Load() != wantPlans || wholeReads.Load() != wantReads {
 			t.Fatalf("expected to publish through the guarded GET: %+v, plans=%d, reads=%d (%v)", result, plans.Load(), wholeReads.Load(), err)
 		}
 		if content, err := root.ReadFile(key); err != nil || !bytes.Equal(content, bytes.Join(payloads, nil)) {

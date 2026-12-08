@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -10,6 +11,7 @@ import (
 
 type bucketSyncSpaceProbe func(*os.Root) (scope, available uint64, err error)
 type bucketSyncPreflightSpaceProbe func(*os.Root) (bucketSyncFilesystemSample, error)
+type bucketSyncPoolSpaceProbe func(context.Context, uint64) (uint64, error)
 
 type bucketSyncFilesystemSample struct {
 	device    uint64
@@ -50,11 +52,12 @@ type bucketSyncReclaimableStage struct {
 }
 
 type bucketSyncSpaceCheck struct {
-	probe    bucketSyncPreflightSpaceProbe
-	floor    uint64
-	index    map[bucketSyncFilesystemKey]int
-	groups   []bucketSyncSpaceGroup
-	credited map[[2]uint64]bool
+	probe     bucketSyncPreflightSpaceProbe
+	poolProbe bucketSyncPoolSpaceProbe
+	floor     uint64
+	index     map[bucketSyncFilesystemKey]int
+	groups    []bucketSyncSpaceGroup
+	credited  map[[2]uint64]bool
 }
 
 func (check *bucketSyncSpaceCheck) add(parent *os.Root, bytes int64, reclaim bucketSyncReclaimableStage, entryIndex int) {
@@ -173,7 +176,7 @@ func (group *bucketSyncSpaceGroup) measureReclaimable(probe bucketSyncPreflightS
 	group.ReclaimableBytes = bucketSyncReclaimableBytes(stages)
 }
 
-func (check *bucketSyncSpaceCheck) checkSharedPool(groups []*bucketSyncSpaceGroup) (status, detail string) {
+func (check *bucketSyncSpaceCheck) checkSharedPool(ctx context.Context, groups []*bucketSyncSpaceGroup) (status, detail string) {
 	representative := groups[0]
 	var required uint64
 	var stages []bucketSyncReclaimableStage
@@ -187,18 +190,29 @@ func (check *bucketSyncSpaceCheck) checkSharedPool(groups []*bucketSyncSpaceGrou
 		}
 		stages = append(stages, group.stages...)
 	}
-	// A volume may have its own quota. Use the highest observed volume
-	// availability as a conservative pool estimate, with a single fresh
-	// sample bracketed by checks of all reclaimable stages in the pool.
+	// Quota-limited volumes can all report less than the container's free
+	// space. Measure the pool directly, bracketed by stage checks.
 	stages = recheckBucketSyncStages(stages)
-	available, err := representative.sampleAvailable(check.probe)
+	volumeAvailable, err := representative.sampleAvailable(check.probe)
 	if err != nil {
-		return "space_unverified", fmt.Sprintf("could not measure the shared capacity pool at %q: %s",
+		return "space_unverified", fmt.Sprintf("could not recheck the destination filesystem at %q: %s",
 			representative.Directory, redactErrorText(err.Error()))
+	}
+	poolProbe := check.poolProbe
+	if poolProbe == nil {
+		poolProbe = probeBucketSyncPoolAvailable
+	}
+	available, poolErr := poolProbe(ctx, representative.pool)
+	if poolErr != nil {
+		available = volumeAvailable
 	}
 	reclaimable := bucketSyncReclaimableBytes(recheckBucketSyncStages(stages))
 	capacity := available + min(reclaimable, math.MaxUint64-available)
 	if capacity < check.floor || required > capacity-check.floor {
+		if poolErr != nil {
+			return "space_unverified", fmt.Sprintf("could not measure the shared capacity pool at %q: %s",
+				representative.Directory, redactErrorText(poolErr.Error()))
+		}
 		detail := fmt.Sprintf("shared capacity pool for %d filesystems has %d bytes available for %d required bytes",
 			len(groups), available, required)
 		if reclaimable != 0 {
@@ -212,7 +226,7 @@ func (check *bucketSyncSpaceCheck) checkSharedPool(groups []*bucketSyncSpaceGrou
 	return "", ""
 }
 
-func (check *bucketSyncSpaceCheck) finish(report *bucketSyncPreflightReport) {
+func (check *bucketSyncSpaceCheck) finish(ctx context.Context, report *bucketSyncPreflightReport) {
 	pools := make(map[uint64][]*bucketSyncSpaceGroup)
 	for i := range check.groups {
 		group := &check.groups[i]
@@ -246,7 +260,7 @@ func (check *bucketSyncSpaceCheck) finish(report *bucketSyncPreflightReport) {
 		if len(groups) < 2 {
 			continue
 		}
-		status, detail := check.checkSharedPool(groups)
+		status, detail := check.checkSharedPool(ctx, groups)
 		if status != "" {
 			for _, group := range groups {
 				if group.Status == "sufficient" {

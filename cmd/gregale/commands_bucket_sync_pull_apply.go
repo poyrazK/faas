@@ -294,7 +294,7 @@ func applyBucketSyncPullEntry(ctx context.Context, c bucketTransferClient, root 
 				if err != nil {
 					return bucketSyncPullOutcome(saved.Result, err), nil
 				}
-				return recoverBucketSyncPullStage(ctx, c, root, parent, plan, entry, checkpoint, saved, file, progress)
+				return recoverBucketSyncPullStage(ctx, c, root, parent, plan, entry, checkpoint, saved, file, budget, progress)
 			}
 			// The guarded whole-object read starts over. Reclaim the old
 			// stage before measuring the space available for its replacement.
@@ -370,7 +370,7 @@ func applyBucketSyncPullEntry(ctx context.Context, c bucketTransferClient, root 
 			// pinned revision again after waiting for disk before publishing it.
 			err = recheckBucketSyncPullPlan(ctx, o, download, progress)
 			if bucketSyncPullPartsUnavailable(err) {
-				return recoverBucketSyncPullStage(ctx, c, root, parent, plan, entry, checkpoint, saved, file, progress)
+				return recoverBucketSyncPullStage(ctx, c, root, parent, plan, entry, checkpoint, saved, file, budget, progress)
 			}
 		}
 		if err == nil {
@@ -438,7 +438,7 @@ func applyBucketSyncPullEntry(ctx context.Context, c bucketTransferClient, root 
 	return publishBucketSyncPull(ctx, root, parent, entry, checkpoint, saved, stagedInfo, false, progress)
 }
 
-func recoverBucketSyncPullStage(ctx context.Context, c bucketTransferClient, root, parent *os.Root, plan bucketSyncPlan, entry bucketSyncEntry, checkpoint string, saved bucketSyncEntryCheckpoint, stage *os.File, progress *bucketSyncFileProgress) (bucketSyncApplyResult, error) {
+func recoverBucketSyncPullStage(ctx context.Context, c bucketTransferClient, root, parent *os.Root, plan bucketSyncPlan, entry bucketSyncEntry, checkpoint string, saved bucketSyncEntryCheckpoint, stage *os.File, budget *bucketSyncStagingBudget, progress *bucketSyncFileProgress) (bucketSyncApplyResult, error) {
 	result := saved.Result
 	before, err := stage.Stat()
 	if err != nil {
@@ -446,7 +446,7 @@ func recoverBucketSyncPullStage(ctx context.Context, c bucketTransferClient, roo
 	}
 	size := entry.Remote.SizeBytes
 	if before.Size() != size {
-		return bucketSyncPullOutcome(result, errBucketSyncPullDestination), nil
+		return replaceBucketSyncPullStage(ctx, c, root, parent, plan, entry, checkpoint, saved, stage, before, saved.PullRepairSHA256, budget, progress)
 	}
 	// A guarded GET can attest to a complete stage without replacing it or
 	// allocating a second file when the multipart planner is unavailable.
@@ -464,32 +464,106 @@ func recoverBucketSyncPullStage(ctx context.Context, c bucketTransferClient, roo
 	}
 
 	progress.update("verifying", 0)
-	local := bucketSyncLocalFile{Path: saved.PullStage, SizeBytes: size, SHA256: remoteHash}
-	if _, err := copyBucketSyncSource(ctx, parent, local, io.Discard); err != nil {
+	local := bucketSyncLocalFile{Path: saved.PullStage, SizeBytes: size}
+	localHash, err := copyBucketSyncSource(ctx, parent, local, io.Discard)
+	if err != nil {
 		if errors.Is(err, errBucketSyncSourceChanged) {
 			return bucketSyncPullOutcome(result, errBucketSyncPullDestination), nil
 		}
 		result.Detail = redactErrorText(err.Error())
 		return result, nil
 	}
-	after, err := inspectBucketSyncPullStage(parent, saved.PullStage)
-	if err != nil || !os.SameFile(before, after) || before.Size() != after.Size() ||
-		before.Mode() != after.Mode() || !before.ModTime().Equal(after.ModTime()) ||
-		checkBucketDownloadLinkCount(after) != nil ||
-		(runtime.GOOS == "darwin" || runtime.GOOS == "linux") && !sameBucketSyncStage(before, after) {
-		return bucketSyncPullOutcome(result, errBucketSyncPullDestination), nil
+	after, err := inspectUnchangedBucketSyncPullStage(parent, saved.PullStage, before)
+	if err != nil {
+		return bucketSyncPullOutcome(result, err), nil
+	}
+	if localHash != remoteHash {
+		return replaceBucketSyncPullStage(ctx, c, root, parent, plan, entry, checkpoint, saved, stage, after, remoteHash, budget, progress)
 	}
 	if err := stage.Sync(); err != nil {
 		return bucketSyncPullOutcome(result, err), nil
 	}
+	return publishRecoveredBucketSyncPull(ctx, root, parent, entry, checkpoint, saved, after, remoteHash, progress)
+}
+
+func inspectUnchangedBucketSyncPullStage(parent *os.Root, name string, before os.FileInfo) (os.FileInfo, error) {
+	after, err := inspectBucketSyncPullStage(parent, name)
+	if err != nil || !os.SameFile(before, after) || before.Size() != after.Size() ||
+		before.Mode() != after.Mode() || !before.ModTime().Equal(after.ModTime()) ||
+		checkBucketDownloadLinkCount(after) != nil ||
+		(runtime.GOOS == "darwin" || runtime.GOOS == "linux") && !sameBucketSyncStage(before, after) {
+		return nil, errBucketSyncPullDestination
+	}
+	return after, nil
+}
+
+func replaceBucketSyncPullStage(ctx context.Context, c bucketTransferClient, root, parent *os.Root, plan bucketSyncPlan, entry bucketSyncEntry, checkpoint string, saved bucketSyncEntryCheckpoint, stage *os.File, before os.FileInfo, expectedHash string, budget *bucketSyncStagingBudget, progress *bucketSyncFileProgress) (bucketSyncApplyResult, error) {
+	result := saved.Result
+	release, deferred, err := reserveBucketSyncPullSpace(ctx, budget, parent, entry.Remote.SizeBytes, result, result)
+	if release == nil {
+		return deferred, err
+	}
+	defer release()
+
+	temporary := bucketSyncPullStagePrefix + uuid.NewString()
+	file, err := parent.OpenFile(temporary, os.O_RDWR|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0600)
+	if err != nil {
+		return bucketSyncPullOutcome(result, err), nil
+	}
+	defer func() {
+		_ = file.Close()
+		if temporary != "" {
+			_ = parent.Remove(temporary)
+		}
+	}()
+	progress.update("downloading", 0)
+	hash, err := downloadBucketSyncPull(ctx, c, plan, entry, file, progress)
+	if err != nil {
+		if isBucketSyncPullSpaceError(err) || errors.Is(err, errBucketSyncPullRemote) {
+			return bucketSyncPullOutcome(result, err), nil
+		}
+		result.Detail = redactErrorText(err.Error())
+		return result, nil
+	}
+	if expectedHash != "" && hash != expectedHash {
+		return bucketSyncPullOutcome(result, errBucketSyncPullRemote), nil
+	}
+	if err := file.Sync(); err != nil {
+		return bucketSyncPullOutcome(result, err), nil
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return bucketSyncPullOutcome(result, err), nil
+	}
+	if err := file.Close(); err != nil {
+		return bucketSyncPullOutcome(result, err), nil
+	}
+	if ctx.Err() != nil {
+		return result, nil
+	}
+	if _, err := inspectUnchangedBucketSyncPullStage(parent, saved.PullStage, before); err != nil {
+		return bucketSyncPullOutcome(result, err), nil
+	}
+	// Keep the checkpoint's staging name valid across interruptions,
+	// including a crash before the replacement's fingerprint is saved.
+	if err := parent.Rename(temporary, saved.PullStage); err != nil {
+		return bucketSyncPullOutcome(result, err), nil
+	}
+	temporary = ""
+	_ = stage.Close()
+	return publishRecoveredBucketSyncPull(ctx, root, parent, entry, checkpoint, saved, info, hash, progress)
+}
+
+func publishRecoveredBucketSyncPull(ctx context.Context, root, parent *os.Root, entry bucketSyncEntry, checkpoint string, saved bucketSyncEntryCheckpoint, stage os.FileInfo, hash string, progress *bucketSyncFileProgress) (bucketSyncApplyResult, error) {
+	result := saved.Result
 	if err := syncBucketSyncPullDirectory(parent); err != nil {
 		return bucketSyncPullOutcome(result, err), nil
 	}
-	saved.PullSHA256, saved.PullParts = remoteHash, nil
+	saved.PullSHA256, saved.PullParts = hash, nil
 	if err := writeBucketSyncCheckpoint(checkpoint, saved); err != nil {
 		return bucketSyncPullCheckpointError(result, err)
 	}
-	return publishBucketSyncPull(ctx, root, parent, entry, checkpoint, saved, after, true, progress)
+	return publishBucketSyncPull(ctx, root, parent, entry, checkpoint, saved, stage, true, progress)
 }
 
 func deferBucketSyncPullDownload(result bucketSyncApplyResult) bucketSyncApplyResult {

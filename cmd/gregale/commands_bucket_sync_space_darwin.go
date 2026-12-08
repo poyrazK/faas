@@ -1,18 +1,25 @@
 package main
 
 import (
+	"context"
 	"encoding/binary"
+	"encoding/xml"
 	"errors"
+	"fmt"
 	"math"
 	"os"
+	"os/exec"
 	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
+
+const bucketSyncAPFSPoolFlag uint64 = 1 << 63
 
 func bucketSyncFilesystemBlockBytes(space unix.Statfs_t) uint64 {
 	return uint64(space.Bsize)
@@ -41,7 +48,67 @@ func bucketSyncFilesystemPool(device uint64, space unix.Statfs_t) (uint64, error
 		}
 	}
 	// Keep the container numbers separate from ordinary Darwin dev_t keys.
-	return 1<<63 | containerID, nil
+	return bucketSyncAPFSPoolFlag | containerID, nil
+}
+
+func probeBucketSyncPoolAvailable(ctx context.Context, pool uint64) (uint64, error) {
+	if pool&bucketSyncAPFSPoolFlag == 0 {
+		return 0, errors.New("container capacity is unavailable for this filesystem")
+	}
+	container := fmt.Sprintf("disk%d", pool&^bucketSyncAPFSPoolFlag)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, "/usr/sbin/diskutil", "apfs", "list", "-plist", container) //nolint:gosec // Fixed binary and read-only command with a numeric container ID.
+	output, err := command.Output()
+	if err != nil {
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
+		return 0, fmt.Errorf("read APFS container capacity: %w", err)
+	}
+	return bucketSyncAPFSContainerAvailable(output, container)
+}
+
+func bucketSyncAPFSContainerAvailable(output []byte, container string) (uint64, error) {
+	var report struct {
+		XMLName    xml.Name `xml:"plist"`
+		Containers []struct {
+			Fields []struct {
+				XMLName xml.Name
+				Value   string `xml:",chardata"`
+			} `xml:",any"`
+		} `xml:"dict>array>dict"`
+	}
+	if err := xml.Unmarshal(output, &report); err != nil {
+		return 0, fmt.Errorf("decode APFS container report: %w", err)
+	}
+	for _, item := range report.Containers {
+		var name, free string
+		for i := 0; i+1 < len(item.Fields); i += 2 {
+			key, value := item.Fields[i], item.Fields[i+1]
+			if key.XMLName.Local != "key" {
+				break
+			}
+			switch key.Value {
+			case "ContainerReference":
+				if value.XMLName.Local == "string" {
+					name = value.Value
+				}
+			case "CapacityFree":
+				if value.XMLName.Local == "integer" {
+					free = value.Value
+				}
+			}
+		}
+		if name == container {
+			available, err := strconv.ParseUint(strings.TrimSpace(free), 10, 64)
+			if err == nil {
+				return available, nil
+			}
+			break
+		}
+	}
+	return 0, errors.New("APFS container report has no valid free capacity for the destination")
 }
 
 func bucketSyncStagePrivateBytes(parent *os.Root, name string, expected os.FileInfo, allocated uint64) uint64 {

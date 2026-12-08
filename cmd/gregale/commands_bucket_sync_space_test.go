@@ -151,13 +151,18 @@ func TestBucketSyncPreflightChecksSharedCapacityAndVolumeLimits(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
 		firstFree      uint64
+		secondFree     uint64
 		firstRequired  int64
 		secondRequired int64
+		poolError      bool
 		want           [2]string
 	}{
-		{name: "overcommitted pool", firstFree: 100 * gib, firstRequired: 60 * gib, secondRequired: 60 * gib, want: [2]string{"insufficient_space", "insufficient_space"}},
-		{name: "volume quota", firstFree: 45 * gib, firstRequired: 35 * gib, secondRequired: 35 * gib, want: [2]string{"insufficient_space", "ready"}},
-		{name: "capacity within both limits", firstFree: 45 * gib, firstRequired: 20 * gib, secondRequired: 50 * gib, want: [2]string{"ready", "ready"}},
+		{name: "overcommitted pool", firstFree: 100 * gib, secondFree: 100 * gib, firstRequired: 60 * gib, secondRequired: 60 * gib, want: [2]string{"insufficient_space", "insufficient_space"}},
+		{name: "volume quota", firstFree: 45 * gib, secondFree: 100 * gib, firstRequired: 35 * gib, secondRequired: 35 * gib, want: [2]string{"insufficient_space", "ready"}},
+		{name: "capacity within both limits", firstFree: 45 * gib, secondFree: 100 * gib, firstRequired: 20 * gib, secondRequired: 50 * gib, want: [2]string{"ready", "ready"}},
+		{name: "both volumes quota-limited", firstFree: 40 * gib, secondFree: 40 * gib, firstRequired: 20 * gib, secondRequired: 20 * gib, want: [2]string{"ready", "ready"}},
+		{name: "quota samples cannot verify pool", firstFree: 40 * gib, secondFree: 40 * gib, firstRequired: 20 * gib, secondRequired: 20 * gib, poolError: true, want: [2]string{"space_unverified", "space_unverified"}},
+		{name: "volume sample proves sufficient pool capacity", firstFree: 80 * gib, secondFree: 40 * gib, firstRequired: 30 * gib, secondRequired: 20 * gib, poolError: true, want: [2]string{"ready", "ready"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -176,9 +181,20 @@ func TestBucketSyncPreflightChecksSharedCapacityAndVolumeLimits(t *testing.T) {
 				if filepath.Base(parent.Name()) == "a" {
 					return bucketSyncFilesystemSample{device: 1, pool: 3, available: tc.firstFree}, nil
 				}
-				return bucketSyncFilesystemSample{device: 2, pool: 3, available: 100 * gib}, nil
+				return bucketSyncFilesystemSample{device: 2, pool: 3, available: tc.secondFree}, nil
 			}
-			report, err := preflightBucketSync(t.Context(), client, plan, bucketSyncPreflightOptions{spaceProbe: probe, minFreeBytes: 20 * gib})
+			report, err := preflightBucketSync(t.Context(), client, plan, bucketSyncPreflightOptions{
+				spaceProbe: probe, minFreeBytes: 20 * gib,
+				poolProbe: func(_ context.Context, pool uint64) (uint64, error) {
+					if pool != 3 {
+						t.Fatalf("unexpected pool %d", pool)
+					}
+					if tc.poolError {
+						return 0, errors.New("container capacity unavailable")
+					}
+					return 100 * gib, nil
+				},
+			})
 			if err != nil || len(report.Entries) != 2 || len(report.Filesystems) != 2 {
 				t.Fatalf("unexpected preflight report: %+v (%v)", report, err)
 			}
@@ -239,7 +255,7 @@ func TestBucketSyncPreflightGroupsOnlyStableReclaimableStages(t *testing.T) {
 			check.add(root, 64*kib, reclaim, 0)
 			check.add(root, 64*kib, bucketSyncReclaimableStage{}, 1)
 			report := bucketSyncPreflightReport{Entries: make([]bucketSyncPreflightEntry, 2)}
-			check.finish(&report)
+			check.finish(t.Context(), &report)
 			group := report.Filesystems[0]
 			if probes != test.wantProbes || group.Status != test.wantStatus ||
 				(group.ReclaimableBytes != 0) != test.wantReclaim || *group.AvailableBytes != 104*kib {

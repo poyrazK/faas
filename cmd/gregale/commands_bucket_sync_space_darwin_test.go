@@ -93,3 +93,32 @@ func TestBucketSyncPreflightDoesNotCreditClonedAPFSBlocks(t *testing.T) {
 		t.Fatalf("preflight credited %d bytes still held by an APFS clone", after.bytes)
 	}
 }
+
+func TestBucketSyncReadsAPFSContainerCapacity(t *testing.T) {
+	output := []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>Containers</key><array>
+  <dict><key>ContainerReference</key><string>disk12</string>
+    <key>CapacityFree</key><integer>0</integer></dict>
+  <dict><key>ContainerReference</key><string>disk13</string>
+    <key>CapacityFree</key><integer>107374182400</integer>
+    <key>Volumes</key><array><dict><key>CapacityQuota</key><integer>42949672960</integer></dict></array>
+  </dict>
+  <dict><key>ContainerReference</key><string>disk14</string>
+    <key>CapacityFree</key><string>0</string></dict>
+</array></dict></plist>`)
+	for _, test := range []struct {
+		container string
+		available uint64
+		wantErr   bool
+	}{
+		{container: "disk12"},
+		{container: "disk13", available: 100 << 30},
+		{container: "disk14", wantErr: true},
+		{container: "disk15", wantErr: true},
+	} {
+		available, err := bucketSyncAPFSContainerAvailable(output, test.container)
+		if available != test.available || (err != nil) != test.wantErr {
+			t.Errorf("container %q available=%d (%v), wanted %d, error=%t", test.container, available, err, test.available, test.wantErr)
+		}
+	}
+}

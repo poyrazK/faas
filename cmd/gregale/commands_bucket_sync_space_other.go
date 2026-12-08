@@ -3,9 +3,14 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 )
+
+func probeBucketSyncPoolAvailable(context.Context, uint64) (uint64, error) {
+	return 0, errors.New("filesystem space checks are unavailable on this platform")
+}
 
 func probeBucketSyncFilesystem(*os.Root) (bucketSyncFilesystemSample, error) {
 	return bucketSyncFilesystemSample{}, errors.New("filesystem space checks are unavailable on this platform")

@@ -52,6 +52,7 @@ type bucketSyncPreflightOptions struct {
 	checkDestination bool
 	publishOnly      bool
 	spaceProbe       bucketSyncPreflightSpaceProbe
+	poolProbe        bucketSyncPoolSpaceProbe
 	minFreeBytes     uint64
 }
 
@@ -156,7 +157,7 @@ func preflightBucketSync(ctx context.Context, client bucketSyncPreflightClient, 
 		App: plan.App, Bucket: plan.Bucket, AsOf: plan.AsOf, Ready: true, Entries: []bucketSyncPreflightEntry{},
 	}
 	space := bucketSyncSpaceCheck{
-		probe: options.spaceProbe, floor: options.minFreeBytes,
+		probe: options.spaceProbe, poolProbe: options.poolProbe, floor: options.minFreeBytes,
 		index: make(map[bucketSyncFilesystemKey]int), credited: make(map[[2]uint64]bool),
 	}
 	for i, entry := range plan.Entries {
@@ -195,7 +196,7 @@ func preflightBucketSync(ctx context.Context, client bucketSyncPreflightClient, 
 		}
 		report.Entries = append(report.Entries, row)
 	}
-	space.finish(&report)
+	space.finish(ctx, &report)
 	if rootInfo != nil {
 		current, err := os.Lstat(ancestor.Name())
 		if err != nil || !current.IsDir() || !os.SameFile(rootInfo, current) {
