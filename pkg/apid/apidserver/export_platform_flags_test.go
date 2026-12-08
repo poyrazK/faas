@@ -25,6 +25,11 @@ func (r *server) SeedPlatformFlag(flagKey string, def platformflags.Definition) 
 	r.seedPlatformFlag(flagKey, def)
 }
 
+// ReleasedConsumerKeyScopes is the scope recheck sign-up key issuance runs.
+func (r *server) ReleasedConsumerKeyScopes(acct state.Account, scopes []string) []string {
+	return r.releasedConsumerKeyScopes(acct, scopes)
+}
+
 // AdvancePlatformFlagRamps runs one pass of the automatic ramp worker.
 func (r *server) AdvancePlatformFlagRamps(ctx context.Context, now time.Time) {
 	r.advancePlatformFlagRamps(ctx, now)

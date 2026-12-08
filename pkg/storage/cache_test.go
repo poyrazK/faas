@@ -1248,3 +1248,100 @@ func TestLocalCacheBackend_Put_UnwritableCacheStillWritesThrough(t *testing.T) {
 		t.Errorf("parent got %q, want %q", parent.blobs["snap/abc"], payload)
 	}
 }
+
+type rangeFakeBackend struct {
+	*fakeBackend
+	ranges int
+}
+
+func (f *rangeFakeBackend) GetRange(_ context.Context, key string, offset, length int64) (io.ReadCloser, error) {
+	f.ranges++
+	return io.NopCloser(bytes.NewReader(f.blobs[key][offset : offset+length])), nil
+}
+
+func TestLocalCacheBackend_ArchiveRangeSkipsColdCacheFill(t *testing.T) {
+	const key = "agents/workspaces/account/snapshot.tar.gz"
+	parent := &rangeFakeBackend{fakeBackend: newFakeBackend()}
+	parent.blobs[key] = []byte("abcdefghij")
+	cache, err := storage.NewLocalCacheBackend(parent, t.TempDir(), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func() string {
+		t.Helper()
+		body, err := storage.GetRange(t.Context(), cache, key, 3, 4)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer body.Close()
+		raw, err := io.ReadAll(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	if got := read(); got != "defg" || parent.ranges != 1 || parent.gets.Load() != 0 {
+		t.Fatalf("cold range = %q, range requests = %d, full requests = %d", got, parent.ranges, parent.gets.Load())
+	}
+	if err := cache.Put(t.Context(), key, strings.NewReader("abcdefghij")); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(); got != "defg" || parent.ranges != 1 || parent.gets.Load() != 0 {
+		t.Fatalf("warm range = %q, range requests = %d, full requests = %d", got, parent.ranges, parent.gets.Load())
+	}
+}
+
+func TestLocalCacheBackend_ArchiveResumeUsesSharedParent(t *testing.T) {
+	const key = "agents/workspaces/account/snapshot.tar.gz"
+	const archive = "abcdefghij"
+	for _, native := range []bool{false, true} {
+		name := "sequential parent"
+		fake := newFakeBackend()
+		var parent storage.StorageBackend = fake
+		if native {
+			name = "range parent"
+			parent = &rangeFakeBackend{fakeBackend: fake}
+		}
+		t.Run(name, func(t *testing.T) {
+			newCache := func() *storage.LocalCacheBackend {
+				t.Helper()
+				cache, err := storage.NewLocalCacheBackend(parent, t.TempDir(), 1<<20)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return cache
+			}
+			warm, cold := newCache(), newCache()
+			if err := warm.Put(t.Context(), key, strings.NewReader(archive)); err != nil {
+				t.Fatal(err)
+			}
+			body, err := storage.GetRange(t.Context(), warm, key, 0, int64(len(archive)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, readErr := io.ReadAll(body)
+			_ = body.Close()
+			if readErr != nil || string(raw) != archive || storage.RangeCanResume(body) != native || fake.gets.Load() != 0 {
+				t.Fatalf("warm archive = %q, read error %v, resumable %t, parent full reads %d", raw, readErr, storage.RangeCanResume(body), fake.gets.Load())
+			}
+			remainder, err := storage.GetRange(t.Context(), cold, key, 4, 6)
+			if !native {
+				if remainder != nil {
+					_ = remainder.Close()
+				}
+				if !errors.Is(err, storage.ErrRangeUnsupported) || fake.gets.Load() != 1 {
+					t.Fatalf("unsupported cold resume = %v, parent full reads %d", err, fake.gets.Load())
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer remainder.Close()
+			raw, readErr = io.ReadAll(remainder)
+			if readErr != nil || string(raw) != archive[4:] || fake.gets.Load() != 0 {
+				t.Fatalf("cold resume = %q, read error %v, parent full reads %d", raw, readErr, fake.gets.Load())
+			}
+		})
+	}
+}

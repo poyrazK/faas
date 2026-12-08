@@ -860,6 +860,27 @@ var routeExclude = map[string]bool{
 
 	// ADR-20261110200000: CSRF-protected HTML form on the organization page.
 	"POST /dashboard/orgs/{slug}/github/{installationID}/disconnect": true,
+
+	// Sandbox workflows remain under the internal agents capability.
+	"POST /v1/sandboxes/{id}/checkout":                             true,
+	"PUT /v1/sandbox-job-secrets/{project}/{environment}/{key}":    true,
+	"DELETE /v1/sandbox-job-secrets/{project}/{environment}/{key}": true,
+	"GET /v1/sandbox-jobs":                                         true,
+	"POST /v1/sandbox-jobs":                                        true,
+	"POST /v1/sandbox-jobs/check":                                  true,
+	"POST /v1/sandbox-jobs/replay-local-source":                    true,
+	"GET /v1/sandbox-jobs/{id}":                                    true,
+	"POST /v1/sandbox-jobs/{id}/cancel":                            true,
+	"POST /v1/sandbox-jobs/{id}/debug":                             true,
+	"GET /v1/sandbox-jobs/{id}/logs":                               true,
+	"GET /v1/sandbox-jobs/{id}/patch":                              true,
+	"POST /v1/sandbox-jobs/{id}/rerun":                             true,
+	"POST /v1/sandbox-jobs/{id}/rerun-workspace":                   true,
+	"POST /v1/sandbox-jobs/{id}/workspace-source":                  true,
+	"GET /v1/sandbox-snapshots/source/lookup":                      true,
+	"POST /v1/sandbox-snapshots/source":                            true,
+	"GET /v1/sandbox-snapshots/{id}/archive":                       true,
+	"POST /v1/sandbox-snapshots/{id}/archive-link":                 true,
 }
 
 func init() {

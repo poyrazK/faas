@@ -3,8 +3,10 @@ package runfiles_test
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,6 +28,17 @@ func TestStoredFileTransfersOutliveOrdinaryRequestBudget(t *testing.T) {
 		{http.MethodGet, "/v1/execution-files/a/b/content", false},
 		{http.MethodGet, "/v1/execution-files/file-id", false},
 		{http.MethodPost, "/v2/executions", false},
+		{http.MethodPost, "/v1/sandbox-snapshots/source", true},
+		{http.MethodGet, "/v1/sandbox-snapshots/snapshot/archive", true},
+		{http.MethodHead, "/v1/sandbox-snapshots/snapshot/archive", true},
+		{http.MethodPost, "/v1/sandbox-jobs/job/workspace-source", true},
+		{http.MethodPost, "/v1/sandboxes/session/checkout", true},
+		{http.MethodGet, "/v1/sandbox-jobs/job/patch", true},
+		{http.MethodGet, "/v1/sandbox-snapshots/source/lookup", false},
+		{http.MethodGet, "/v1/sandbox-snapshots/snapshot/archive-link", false},
+		{http.MethodPost, "/v1/sandbox-jobs/job/rerun-workspace", false},
+		{http.MethodPost, "/v1/sandboxes/session/checkout/extra", false},
+		{http.MethodPost, "/v1/sandboxes//checkout", false},
 		{http.MethodPost, "/v1/apps/reports/run-artifact-deliveries/reports", true},
 		{http.MethodGet, "/v1/apps/reports/run-artifact-deliveries/reports/id", false},
 		{http.MethodPost, "/v1/apps/reports/run-artifact-deliveries/reports/id/download-url", false},
@@ -103,5 +116,49 @@ func TestStoredFileTransferBudgetKeepsCallerLifetime(t *testing.T) {
 			request := httptest.NewRequest(http.MethodPut, "/v1/execution-files/file-id/content", nil).WithContext(parent)
 			handler.ServeHTTP(httptest.NewRecorder(), request)
 		})
+	}
+}
+
+func TestSandboxUploadExtendsHTTPServerDeadlines(t *testing.T) {
+	const socketTimeout = 75 * time.Millisecond
+	handler, err := runfiles.BudgetedHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(r.Body)
+		if err != nil || string(raw) != "archive" {
+			t.Errorf("upload body = %q, %v", raw, err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_, _ = io.WriteString(w, "saved")
+	}), reqbudget.MiddlewareConfig{Default: 10 * time.Millisecond, Max: 10 * time.Millisecond, Route: "admin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewUnstartedServer(handler)
+	server.Config.ReadTimeout, server.Config.WriteTimeout = socketTimeout, socketTimeout
+	server.Start()
+	defer server.Close()
+
+	body, writer := io.Pipe()
+	defer body.Close()
+	go func() {
+		defer writer.Close()
+		time.Sleep(2 * socketTimeout)
+		_, _ = io.Copy(writer, strings.NewReader("archive"))
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/v1/sandbox-snapshots/source", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.ContentLength = int64(len("archive"))
+	resp, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != http.StatusOK || string(raw) != "saved" {
+		t.Fatalf("upload response = %d, %q, %v", resp.StatusCode, raw, err)
 	}
 }
