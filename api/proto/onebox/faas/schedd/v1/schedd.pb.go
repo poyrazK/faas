@@ -6787,7 +6787,9 @@ type SandboxRunPersistDone struct {
 	Sha256     string                 `protobuf:"bytes,4,opt,name=sha256,proto3" json:"sha256,omitempty"`
 	Failed     bool                   `protobuf:"varint,5,opt,name=failed,proto3" json:"failed,omitempty"`
 	// sealed_key is a browser profile save's crashcrypt key, sealed.
-	SealedKey     []byte `protobuf:"bytes,6,opt,name=sealed_key,json=sealedKey,proto3" json:"sealed_key,omitempty"`
+	SealedKey []byte `protobuf:"bytes,6,opt,name=sealed_key,json=sealedKey,proto3" json:"sealed_key,omitempty"`
+	// Present for workspace captures that measured the unpacked size.
+	UnpackedBytes *int64 `protobuf:"varint,7,opt,name=unpacked_bytes,json=unpackedBytes,proto3,oneof" json:"unpacked_bytes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6862,6 +6864,13 @@ func (x *SandboxRunPersistDone) GetSealedKey() []byte {
 		return x.SealedKey
 	}
 	return nil
+}
+
+func (x *SandboxRunPersistDone) GetUnpackedBytes() int64 {
+	if x != nil && x.UnpackedBytes != nil {
+		return *x.UnpackedBytes
+	}
+	return 0
 }
 
 type SandboxRunPersistRecorded struct {
@@ -12672,7 +12681,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"storageKey\x12\x1b\n" +
 	"\tmax_bytes\x18\x04 \x01(\x03R\bmaxBytes\x12+\n" +
 	"\x12expires_at_unix_ms\x18\x05 \x01(\x03R\x0fexpiresAtUnixMs\x12\x18\n" +
-	"\arefusal\x18\x06 \x01(\fR\arefusal\"\xbc\x01\n" +
+	"\arefusal\x18\x06 \x01(\fR\arefusal\"\xfb\x01\n" +
 	"\x15SandboxRunPersistDone\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1f\n" +
@@ -12682,7 +12691,9 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x06sha256\x18\x04 \x01(\tR\x06sha256\x12\x16\n" +
 	"\x06failed\x18\x05 \x01(\bR\x06failed\x12\x1d\n" +
 	"\n" +
-	"sealed_key\x18\x06 \x01(\fR\tsealedKey\"V\n" +
+	"sealed_key\x18\x06 \x01(\fR\tsealedKey\x12*\n" +
+	"\x0eunpacked_bytes\x18\a \x01(\x03H\x00R\runpackedBytes\x88\x01\x01B\x11\n" +
+	"\x0f_unpacked_bytes\"V\n" +
 	"\x19SandboxRunPersistRecorded\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1a\n" +
@@ -13700,6 +13711,7 @@ func file_onebox_faas_schedd_v1_schedd_proto_init() {
 		(*SandboxRunEvent_ForkRefused)(nil),
 		(*SandboxRunEvent_Evacuate)(nil),
 	}
+	file_onebox_faas_schedd_v1_schedd_proto_msgTypes[71].OneofWrappers = []any{}
 	file_onebox_faas_schedd_v1_schedd_proto_msgTypes[73].OneofWrappers = []any{
 		(*AgentRunRequest_Start)(nil),
 		(*AgentRunRequest_Cancel)(nil),

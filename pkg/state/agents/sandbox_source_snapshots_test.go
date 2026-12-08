@@ -91,6 +91,13 @@ func TestSandboxSourceSnapshotsReuseOnlyAccountOwnedLiveContent(t *testing.T) {
 	if !errors.As(err, &limit) || limit.Limit != "SandboxSnapshotBytesPerAccount" {
 		t.Fatalf("quota refusal %v", err)
 	}
+	preflight := agents.SnapshotReservation{AccountID: account, MaxBytes: size, QuotaBytes: 2 * size}
+	if _, err := store.CheckSandboxSourceSnapshot(ctx, preflight, strings.Repeat("b", 64)); !errors.As(err, &limit) {
+		t.Fatalf("preflight quota refusal %v", err)
+	}
+	if reusable, err := store.CheckSandboxSourceSnapshot(ctx, preflight, digest); err != nil || reusable.ID != replacement.ID {
+		t.Fatalf("preflight reuse at quota %+v, %v", reusable, err)
+	}
 	if err := store.CompleteSandboxSnapshot(ctx, replacement.ID, size, digest); err != nil {
 		t.Fatal(err)
 	}

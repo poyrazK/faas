@@ -18,24 +18,16 @@ import (
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 )
 
-const testClaudeOAuth = "https://claude.com/cai/oauth/authorize?response_type=code&code_challenge_method=S256&code_challenge=sample&state=sample&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback"
-
-func TestSandboxClaudeLoginURL(t *testing.T) {
-	for _, test := range []struct {
-		name, terminal, want string
-	}{
-		{"official URL", "Open " + testClaudeOAuth + "\r\n", testClaudeOAuth},
-		{"colored hyperlink", "\x1b]8;;" + testClaudeOAuth + "\x1b\\\x1b[1m" + testClaudeOAuth + "\x1b[0m\x1b]8;;\x1b\\\r\n", testClaudeOAuth},
-		{"partial chunk", testClaudeOAuth, ""},
-		{"lookalike host", strings.Replace(testClaudeOAuth, "claude.com/", "claude.com.example.org/", 1) + "\n", ""},
-		{"credential in URL", strings.Replace(testClaudeOAuth, "//claude", "//foo:bar@claude", 1) + "\n", ""},
-		{"unexpected callback", strings.Replace(testClaudeOAuth, "platform.claude.com", "example.org", 1) + "\n", ""},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			if got := sandboxClaudeLoginURL([]byte(test.terminal)); got != test.want {
-				t.Fatalf("got %q, want %q", got, test.want)
-			}
-		})
+func TestSandboxPublicCheckoutRefValidation(t *testing.T) {
+	for _, ref := range []string{"main", "v1.2.3+build.7", "refs/tags/+release", "feature/çalışma", "0123456789abcdef"} {
+		if !validSandboxGitRef(ref) {
+			t.Errorf("rejected valid ref %q", ref)
+		}
+	}
+	for _, ref := range []string{"", "+main", "-main", "main:other", "main^", "a..b", "refs//main", "main.lock", "main."} {
+		if validSandboxGitRef(ref) {
+			t.Errorf("accepted invalid or ambiguous ref %q", ref)
+		}
 	}
 }
 
@@ -219,7 +211,7 @@ func TestSandboxTerminalLaunchDetachAndResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	var output bytes.Buffer
-	code, err := followSandboxTerminal(ctx, attach, first, &output, nil)
+	code, err := followSandboxTerminal(ctx, attach, first, &output)
 	if code != 0 || err != nil || output.String() != "same session" {
 		t.Fatalf("code=%d err=%v output=%q", code, err, output.String())
 	}

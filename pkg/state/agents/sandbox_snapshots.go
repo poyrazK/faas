@@ -71,7 +71,7 @@ type SandboxSnapshot struct {
 	// Bytes and SHA256 describe the archive once it is ready.
 	Bytes             int64
 	SHA256            string
-	UnpackedBytes     *int64 // Set for local source archives when their contents have been verified.
+	UnpackedBytes     *int64 // Set when the capture or upload recorded the unpacked size.
 	ExpiresAt         time.Time
 	DeleteRequestedAt *time.Time
 	CreatedAt         time.Time
@@ -154,6 +154,36 @@ func (s *Store) FindReadySandboxSourceSnapshot(ctx context.Context, accountID, d
 	return snapshot, nil
 }
 
+// CheckSandboxSourceSnapshot checks whether an upload can reuse a receipt or
+// fits in the account's remaining quota. It does not reserve any storage.
+func (s *Store) CheckSandboxSourceSnapshot(ctx context.Context, r SnapshotReservation, digest string) (SandboxSnapshot, error) {
+	var snapshot SandboxSnapshot
+	err := s.locked(ctx, r.AccountID, func(tx pgx.Tx) error {
+		var err error
+		snapshot, err = s.sandboxSourceReservation(ctx, tx, r, digest)
+		return err
+	})
+	return snapshot, err
+}
+
+func (s *Store) sandboxSourceReservation(ctx context.Context, tx pgx.Tx, r SnapshotReservation, digest string) (SandboxSnapshot, error) {
+	row, err := s.q.FindSandboxSourceSnapshot(ctx, tx, sqlc.FindSandboxSourceSnapshotParams{AccountID: r.AccountID, Sha256: digest})
+	if err == nil {
+		return snapshotFrom(sqlc.ListSandboxSnapshotsRow(row)), nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return SandboxSnapshot{}, fmt.Errorf("find sandbox source snapshot: %w", err)
+	}
+	used, err := s.storedBytes(ctx, tx, r.AccountID)
+	if err != nil {
+		return SandboxSnapshot{}, err
+	}
+	if r.MaxBytes > r.QuotaBytes-used {
+		return SandboxSnapshot{}, &LimitError{Limit: "SandboxSnapshotBytesPerAccount", Max: int(r.QuotaBytes), Observed: int(used + r.MaxBytes)}
+	}
+	return SandboxSnapshot{}, nil
+}
+
 // ReserveSandboxSourceSnapshot reserves the exact upload size, or returns
 // the account's existing reservation for those bytes. Direct uploads use the
 // nil sandbox UUID because no VM produced them.
@@ -166,21 +196,13 @@ func (s *Store) ReserveSandboxSourceSnapshot(ctx context.Context, r SnapshotRese
 	var snapshot SandboxSnapshot
 	reused := false
 	err = s.locked(ctx, r.AccountID, func(tx pgx.Tx) error {
-		row, err := s.q.FindSandboxSourceSnapshot(ctx, tx, sqlc.FindSandboxSourceSnapshotParams{AccountID: r.AccountID, Sha256: digest})
-		if err == nil {
-			snapshot = snapshotFrom(sqlc.ListSandboxSnapshotsRow(row))
-			reused = true
-			return nil
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("find sandbox source snapshot: %w", err)
-		}
-		used, err := s.storedBytes(ctx, tx, r.AccountID)
+		existing, err := s.sandboxSourceReservation(ctx, tx, r, digest)
 		if err != nil {
 			return err
 		}
-		if r.MaxBytes > r.QuotaBytes-used {
-			return &LimitError{Limit: "SandboxSnapshotBytesPerAccount", Max: int(r.QuotaBytes), Observed: int(used + r.MaxBytes)}
+		if existing.ID != "" {
+			snapshot, reused = existing, true
+			return nil
 		}
 		origin, key := uuid.Nil.String(), SandboxSnapshotKey(r.AccountID, r.SnapshotID)
 		if err := s.q.InsertSandboxSnapshot(ctx, tx, sqlc.InsertSandboxSnapshotParams{
@@ -211,8 +233,11 @@ func (s *Store) CompleteSandboxSourceSnapshot(ctx context.Context, id, key strin
 
 // CompleteReservedSandboxSnapshot records the archive from the matching
 // reservation even if another reservation has used the same snapshot ID.
-func (s *Store) CompleteReservedSandboxSnapshot(ctx context.Context, id, key string, bytes int64, sha256 string) error {
-	err := s.completeSandboxSnapshot(ctx, id, key, bytes, sha256, nil)
+func (s *Store) CompleteReservedSandboxSnapshot(ctx context.Context, id, key string, bytes int64, sha256 string, unpackedBytes *int64) error {
+	if unpackedBytes != nil && *unpackedBytes < 0 {
+		unpackedBytes = nil
+	}
+	err := s.completeSandboxSnapshot(ctx, id, key, bytes, sha256, unpackedBytes)
 	if !errors.Is(err, ErrSnapshotUnavailable) || key == "" {
 		return err
 	}

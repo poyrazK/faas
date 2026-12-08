@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
 	"regexp"
@@ -31,7 +30,7 @@ const (
 )
 
 // Login runs in the guest and uses Claude Code's own browser and terminal
-// flow. Only the official authorization URL is offered to the local browser.
+// flow. The user opens the sign-in link shown by Claude when prompted.
 const sandboxClaudeShell = `
 set -e
 if ! node -e 'fetch("https://api.anthropic.com/v1/models", {signal: AbortSignal.timeout(8000)}).then(r => { if (!r.ok && r.status !== 401) process.exitCode = 1 }).catch(() => { process.exitCode = 1 })'; then
@@ -80,9 +79,26 @@ exec claude
 
 var (
 	sandboxGitHubRepo = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*$")
-	sandboxGitRef     = regexp.MustCompile("^[A-Za-z0-9_][A-Za-z0-9_./-]*$")
 	sandboxHandle     = regexp.MustCompile("^c[0-9a-f]{16}$")
 )
+
+// Public checkouts accept Git refs and object IDs. Require a full ref when
+// a short name starts with a character Git fetch interprets as refspec syntax.
+func validSandboxGitRef(ref string) bool {
+	if ref == "@" || strings.HasPrefix(ref, "-") || strings.HasPrefix(ref, "+") ||
+		strings.HasSuffix(ref, ".") || strings.Contains(ref, "..") || strings.Contains(ref, "@{") ||
+		strings.IndexFunc(ref, func(r rune) bool {
+			return r <= ' ' || r == 0x7f || strings.ContainsRune("~^:?*[\\", r)
+		}) >= 0 {
+		return false
+	}
+	for component := range strings.SplitSeq(ref, "/") {
+		if component == "" || strings.HasPrefix(component, ".") || strings.HasSuffix(component, ".lock") {
+			return false
+		}
+	}
+	return true
+}
 
 func cmdSandboxSessionOpen(args []string) int {
 	flags, positional := splitArgsForFlags(args, "no-browser", "github")
@@ -91,7 +107,7 @@ func cmdSandboxSessionOpen(args []string) int {
 	repo := fs.String("repo", "", "GitHub repository as OWNER/NAME (use --github for a connected repository)")
 	ref := fs.String("ref", "", "branch, tag or commit to check out")
 	lifetime := fs.Duration("lifetime", 25*time.Minute, "maximum sandbox lifetime")
-	noBrowser := fs.Bool("no-browser", false, "show the sign-in link without opening a browser")
+	fs.Bool("no-browser", false, "accepted for compatibility. Open sign-in links manually")
 	github := fs.Bool("github", false, "use the connected GitHub App to check out the repository")
 	installation := fs.Int64("install-id", 0, "GitHub App installation ID for --github")
 	sessionID := fs.String("session", "", "open a terminal in an existing Claude Code sandbox")
@@ -100,7 +116,7 @@ func cmdSandboxSessionOpen(args []string) int {
 	}
 	if rejectUnexpectedFlagArgs(fs) || len(positional) != 0 || *presetName != api.AgentPresetClaudeCode ||
 		(*repo != "" && !*github && !sandboxGitHubRepo.MatchString(*repo)) ||
-		(*ref != "" && (*repo == "" || !*github && !sandboxGitRef.MatchString(*ref))) ||
+		(*ref != "" && (*repo == "" || !*github && !validSandboxGitRef(*ref))) ||
 		(*installation != 0 && !*github) ||
 		*lifetime < time.Second || *lifetime > time.Hour {
 		PrintUsage(os.Stderr, sandboxSessionOpenUsage, "sandbox-sessions")
@@ -164,11 +180,7 @@ func cmdSandboxSessionOpen(args []string) int {
 	if err != nil {
 		return printErr("Could not start Claude Code", err)
 	}
-	var launch func(string) error
-	if !*noBrowser {
-		launch = openBrowser
-	}
-	return attachSandboxTerminal(ctx, terminal, input, false, launch)
+	return attachSandboxTerminal(ctx, terminal, input, false)
 }
 
 func sandboxForOpen(ctx context.Context, client *api.Client, sessionID string, request api.CreateSandboxRequest) (api.Sandbox, error) {
@@ -284,7 +296,7 @@ func cmdSandboxSessionAttach(args []string) int {
 	}
 	printSandboxTerminalSession(session)
 	terminal := &sandboxTerminal{sandboxSessionConnection: &sandboxSessionConnection{client: client, session: session}, handle: args[1]}
-	return attachSandboxTerminal(ctx, terminal, input, true, nil)
+	return attachSandboxTerminal(ctx, terminal, input, true)
 }
 
 type sandboxTerminal struct {
@@ -304,7 +316,7 @@ func (t *sandboxTerminal) read(ctx context.Context, stdout, stderr int64) (sandb
 	return out, err
 }
 
-func attachSandboxTerminal(parent context.Context, terminal *sandboxTerminal, input *os.File, reconnect bool, launch func(string) error) int {
+func attachSandboxTerminal(parent context.Context, terminal *sandboxTerminal, input *os.File, reconnect bool) int {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	first, err := terminal.read(ctx, 0, 0)
@@ -331,7 +343,7 @@ func attachSandboxTerminal(parent context.Context, terminal *sandboxTerminal, in
 			cancel()
 		}()
 	}
-	code, err := followSandboxTerminal(ctx, terminal, first, osStdout, launch)
+	code, err := followSandboxTerminal(ctx, terminal, first, osStdout)
 	stopResize()
 	_ = term.Restore(int(input.Fd()), state)
 	if errors.Is(err, context.Canceled) {
@@ -375,24 +387,13 @@ func relaySandboxInput(ctx context.Context, terminal *sandboxTerminal, input io.
 	}
 }
 
-func followSandboxTerminal(ctx context.Context, terminal *sandboxTerminal, out sandboxproto.ExecOutput, output io.Writer, launch func(string) error) (int, error) {
-	var pending []byte
+func followSandboxTerminal(ctx context.Context, terminal *sandboxTerminal, out sandboxproto.ExecOutput, output io.Writer) (int, error) {
 	for {
 		if _, err := output.Write(out.Stdout); err != nil {
 			return 1, err
 		}
 		if _, err := output.Write(out.Stderr); err != nil {
 			return 1, err
-		}
-		if launch != nil {
-			pending = append(pending, out.Stdout...)
-			pending = pending[max(0, len(pending)-16384):]
-			if address := sandboxClaudeLoginURL(pending); address != "" {
-				// The original URL is already visible in the terminal.
-				_ = launch(address)
-				launch = nil
-				pending = nil
-			}
 		}
 		if !out.Running && len(out.Stdout) == 0 && len(out.Stderr) == 0 {
 			exitCode, _ := out.Exited()
@@ -414,40 +415,4 @@ func followSandboxTerminal(ctx context.Context, terminal *sandboxTerminal, out s
 		}
 		out = next
 	}
-}
-
-var (
-	sandboxTerminalOSC = regexp.MustCompile("\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)")
-	sandboxTerminalCSI = regexp.MustCompile("\x1b\\[[0-?]*[ -/]*[@-~]")
-	sandboxTerminalURL = regexp.MustCompile("https://[^\\s\x1b]+[\\t\\r\\n ]")
-)
-
-func sandboxClaudeLoginURL(output []byte) string {
-	plain := sandboxTerminalCSI.ReplaceAll(sandboxTerminalOSC.ReplaceAll(output, nil), nil)
-	for _, match := range sandboxTerminalURL.FindAll(plain, -1) {
-		address := strings.TrimSpace(string(match))
-		target, err := url.Parse(address)
-		if err != nil || target.User != nil {
-			continue
-		}
-		switch {
-		case target.Host == "claude.com" && target.Path == "/cai/oauth/authorize":
-		case target.Host == "claude.ai" && target.Path == "/oauth/authorize":
-		case target.Host == "platform.claude.com" && target.Path == "/oauth/authorize":
-		case target.Host == "console.anthropic.com" && target.Path == "/oauth/authorize":
-		default:
-			continue
-		}
-		query := target.Query()
-		callback := query.Get("redirect_uri")
-		if callback != "https://platform.claude.com/oauth/code/callback" &&
-			callback != "https://console.anthropic.com/oauth/code/callback" {
-			continue
-		}
-		if query.Get("response_type") == "code" && query.Get("code_challenge_method") == "S256" &&
-			query.Get("code_challenge") != "" && query.Get("state") != "" {
-			return address
-		}
-	}
-	return ""
 }

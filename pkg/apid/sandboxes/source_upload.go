@@ -25,6 +25,7 @@ import (
 )
 
 type SandboxSourceStore interface {
+	CheckSandboxSourceSnapshot(context.Context, agentstore.SnapshotReservation, string) (agentstore.SandboxSnapshot, error)
 	FindReadySandboxSourceSnapshot(context.Context, string, string, int64) (agentstore.SandboxSnapshot, error)
 	ReserveSandboxSourceSnapshot(context.Context, agentstore.SnapshotReservation, string) (agentstore.SandboxSnapshot, bool, error)
 	CompleteSandboxSourceSnapshot(context.Context, string, string, int64, string, int64) error
@@ -277,7 +278,7 @@ func (h *Handler) checkSandboxJobSnapshot(ctx context.Context, plan api.Plan, sn
 	if h.Files == nil {
 		return api.ErrCapacity("sandbox source storage is unavailable")
 	}
-	ctx, cancel := context.WithTimeout(ctx, api.SandboxSourceUploadTimeout)
+	ctx, cancel := context.WithTimeout(ctx, api.SandboxJobSnapshotVerifyTimeout)
 	defer cancel()
 	body, err := storage.GetRange(ctx, h.Files, snap.StorageKey, 0, snap.Bytes)
 	if storage.IsNotFound(err) {

@@ -52,7 +52,7 @@ type SandboxStore interface {
 	PauseLostSandbox(ctx context.Context, id, token string, retention time.Duration) (bool, error)
 	ExpireSandboxLeases(ctx context.Context) (requeued, failed, expired int64, err error)
 	ReserveSandboxSnapshot(ctx context.Context, r agentstore.SnapshotReservation) (agentstore.SandboxSnapshot, error)
-	CompleteReservedSandboxSnapshot(ctx context.Context, id, key string, bytes int64, sha256 string) error
+	CompleteReservedSandboxSnapshot(ctx context.Context, id, key string, bytes int64, sha256 string, unpackedBytes *int64) error
 	DeleteReservedSandboxSnapshot(ctx context.Context, id, key string) error
 	SweepableSandboxSnapshots(ctx context.Context, pendingTTL time.Duration, limit int) ([]agentstore.SweepableSandboxSnapshot, error)
 	RecordSandboxUsage(ctx context.Context, id, token string, u agentstore.SandboxUsage) (bool, error)

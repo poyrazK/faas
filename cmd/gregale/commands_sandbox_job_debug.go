@@ -117,5 +117,5 @@ func attachSandboxJobDebug(ctx context.Context, client *api.Client, debug api.Sa
 	if err != nil {
 		return printErr("Could not open the debug shell", err)
 	}
-	return attachSandboxTerminal(ctx, terminal, input, false, nil)
+	return attachSandboxTerminal(ctx, terminal, input, false)
 }

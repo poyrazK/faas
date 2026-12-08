@@ -1872,6 +1872,8 @@ message SandboxRunPersistDone {
   bool failed = 5;
   // sealed_key is a browser profile save's crashcrypt key, sealed.
   bytes sealed_key = 6;
+  // Present for workspace captures that measured the unpacked size.
+  optional int64 unpacked_bytes = 7;
 }
 
 message SandboxRunPersistRecorded {

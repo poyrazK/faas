@@ -85,9 +85,10 @@ func (m *memStorage) keys() map[string]string {
 // workspaceVMM serves a guest that archives and unpacks its workspace.
 type workspaceVMM struct {
 	*sandboxRunVMM
-	mu        sync.Mutex
-	extracted []string
-	archives  []sandboxproto.Request
+	mu                 sync.Mutex
+	extracted          []string
+	archives           []sandboxproto.Request
+	legacyArchiveGuest bool
 }
 
 func (v *workspaceVMM) DialSandboxSession(ctx context.Context, instance, sandboxID string) (net.Conn, error) {
@@ -102,6 +103,9 @@ func (v *workspaceVMM) DialSandboxSession(ctx context.Context, instance, sandbox
 func (v *workspaceVMM) guest(_ context.Context, req sandboxproto.Request, call *sandboxproto.Call) (any, error) {
 	switch req.Op {
 	case sandboxproto.OpArchiveCreate:
+		if v.legacyArchiveGuest && req.IncludeUnpackedBytes {
+			return nil, &sandboxproto.GuestError{Code: sandboxproto.CodeInvalidRequest, Message: "the request is not valid JSON"}
+		}
 		v.mu.Lock()
 		v.archives = append(v.archives, req)
 		v.mu.Unlock()
@@ -110,7 +114,12 @@ func (v *workspaceVMM) guest(_ context.Context, req sandboxproto.Request, call *
 		}
 		_, _ = call.Data().Write([]byte(workspaceArchive))
 		sum := sha256.Sum256([]byte(workspaceArchive))
-		return sandboxproto.ArchiveResult{Bytes: int64(len(workspaceArchive)), Entries: 4, SHA256: hex.EncodeToString(sum[:])}, nil
+		result := sandboxproto.ArchiveResult{Bytes: int64(len(workspaceArchive)), Entries: 4, SHA256: hex.EncodeToString(sum[:])}
+		if req.IncludeUnpackedBytes {
+			unpackedBytes := int64(1024)
+			result.UnpackedBytes = &unpackedBytes
+		}
+		return result, nil
 	case sandboxproto.OpArchiveExtract:
 		var buf bytes.Buffer
 		n, err := call.ReadUpload(&buf, 1<<20)
@@ -191,6 +200,20 @@ func granted() *vmmdpb.RunSandboxPersistGrant {
 	return &vmmdpb.RunSandboxPersistGrant{SnapshotId: "snap-1", StorageKey: snapshotKey, MaxBytes: 1 << 20, ExpiresAtUnixMs: 42}
 }
 
+func TestPersistFallsBackForLegacyGuest(t *testing.T) {
+	store := &memStorage{blob: map[string][]byte{}}
+	vmm := &workspaceVMM{sandboxRunVMM: newSandboxRunVMM(), legacyArchiveGuest: true}
+	cli := newWorkspaceClient(t, vmm, store)
+	done := agentdSide(t, bootSandbox(t, cli), granted(), true)
+	resp, err := persist(t, cli, "src")
+	if err != nil || resp.GetSnapshotId() != "snap-1" {
+		t.Fatalf("legacy persist = %v, %v", resp, err)
+	}
+	if report := <-done; report.UnpackedBytes != nil {
+		t.Fatalf("legacy persist claimed an unpacked size: %v", report)
+	}
+}
+
 func TestPersistWritesTheReservedKeyAndWaitsForTheRecord(t *testing.T) {
 	store := &memStorage{blob: map[string][]byte{}}
 	vmm := &workspaceVMM{sandboxRunVMM: newSandboxRunVMM()}
@@ -207,6 +230,9 @@ func TestPersistWritesTheReservedKeyAndWaitsForTheRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := <-done
+	if d.UnpackedBytes == nil || *d.UnpackedBytes != 1024 {
+		t.Fatalf("persist report lost unpacked bytes: %v", d)
+	}
 	sum := sha256.Sum256([]byte(workspaceArchive))
 	if resp.GetSnapshotId() != "snap-1" || resp.GetBytes() != int64(len(workspaceArchive)) || resp.GetEntries() != 4 ||
 		resp.GetSha256() != hex.EncodeToString(sum[:]) || resp.GetExpiresAtUnixMs() != 42 {

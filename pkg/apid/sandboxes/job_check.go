@@ -23,6 +23,10 @@ func (h *Handler) CheckJob(w http.ResponseWriter, r *http.Request, acct state.Ac
 		api.WriteProblem(w, prob)
 		return
 	}
+	if check.LocalSourceSHA256 != "" && !validSandboxSourceDigest(check.LocalSourceSHA256) {
+		api.WriteProblem(w, api.ErrValidation("local_source_sha256 must be the lowercase SHA-256 of the compressed archive"))
+		return
+	}
 	if check.SnapshotID != "" {
 		id, _ := uuid.Parse(check.SnapshotID)
 		check.SnapshotID = id.String()
@@ -48,6 +52,13 @@ func (h *Handler) CheckJob(w http.ResponseWriter, r *http.Request, acct state.Ac
 	switch {
 	case check.LocalSourceBytes > 0:
 		out.Source = api.SandboxJobCheckSource{Kind: api.SandboxJobSourceLocal, Bytes: check.LocalSourceBytes}
+		if check.LocalSourceSHA256 != "" {
+			if prob := h.checkLocalSourceQuota(r, acct, check); prob != nil {
+				api.WriteProblem(w, prob)
+				return
+			}
+			out.Source.QuotaChecked = true
+		}
 	case req.SourceSnapshot != nil:
 		out.Source = api.SandboxJobCheckSource{Kind: api.SandboxJobSourceSnapshot, SnapshotID: req.SourceSnapshot.ID, Bytes: req.SourceSnapshot.Bytes}
 	default:
@@ -63,4 +74,24 @@ func (h *Handler) CheckJob(w http.ResponseWriter, r *http.Request, acct state.Ac
 		out.Source = api.SandboxJobCheckSource{Kind: api.SandboxJobSourceRepository, Repository: checkout.Repository, Ref: checkout.Ref}
 	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
+}
+
+func (h *Handler) checkLocalSourceQuota(r *http.Request, acct state.Account, check api.SandboxJobCheckRequest) *api.Problem {
+	existing, err := h.SourceSnapshots.CheckSandboxSourceSnapshot(r.Context(), agentstore.SnapshotReservation{
+		AccountID: acct.ID, MaxBytes: check.LocalSourceBytes, QuotaBytes: api.SandboxSnapshotBytesPerAccount[acct.Plan.PlanIndex()],
+	}, check.LocalSourceSHA256)
+	if err != nil {
+		return h.sandboxJobProblem(acct, err)
+	}
+	if existing.ID == "" {
+		return nil
+	}
+	expected := existing.Bytes
+	if existing.State == agentstore.SandboxSnapshotPending {
+		expected = existing.ReservedBytes
+	}
+	if expected != check.LocalSourceBytes {
+		return api.ErrValidation("local_source_bytes does not match the existing source archive")
+	}
+	return nil
 }

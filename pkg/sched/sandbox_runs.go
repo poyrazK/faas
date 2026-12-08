@@ -482,11 +482,12 @@ type SandboxPersistGrant struct {
 
 // SandboxPersistDone is vmmd's report of a written archive, or Failed.
 type SandboxPersistDone struct {
-	RequestID  string
-	SnapshotID string
-	Bytes      int64
-	SHA256     string
-	Failed     bool
+	RequestID     string
+	SnapshotID    string
+	Bytes         int64
+	SHA256        string
+	Failed        bool
+	UnpackedBytes *int64
 	// SealedKey is a browser profile save's sealed crashcrypt key.
 	SealedKey []byte
 }
@@ -998,7 +999,7 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 			if hooks.PersistDone != nil {
 				d := event.GetPersistDone()
 				err = hooks.PersistDone(ctx, SandboxPersistDone{RequestID: d.GetRequestId(), SnapshotID: d.GetSnapshotId(),
-					Bytes: d.GetBytes(), SHA256: d.GetSha256(), Failed: d.GetFailed(), SealedKey: d.GetSealedKey()})
+					Bytes: d.GetBytes(), SHA256: d.GetSha256(), Failed: d.GetFailed(), SealedKey: d.GetSealedKey(), UnpackedBytes: d.UnpackedBytes})
 			}
 		case event.GetUsage() != nil:
 			if hooks.Usage != nil {

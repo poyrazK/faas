@@ -212,8 +212,17 @@ func checkPersistGrant(msg *vmmdpb.RunSandboxRequest, requestID string) (*vmmdpb
 // writeWorkspaceArchive streams the guest's archive of path into the
 // granted key. A failure deletes whatever was written.
 func (s *Server) writeWorkspaceArchive(ctx context.Context, instance, sandboxID, path string, grant *vmmdpb.RunSandboxPersistGrant) (sandboxproto.ArchiveResult, error) {
-	req := sandboxproto.Request{Op: sandboxproto.OpArchiveCreate, Path: path, MaxBytes: grant.GetMaxBytes()}
-	return s.writeGuestArchive(ctx, instance, sandboxID, req, s.sandboxStorage, grant.GetStorageKey())
+	req := sandboxproto.Request{
+		Op: sandboxproto.OpArchiveCreate, Path: path, MaxBytes: grant.GetMaxBytes(), IncludeUnpackedBytes: true,
+	}
+	result, err := s.writeGuestArchive(ctx, instance, sandboxID, req, s.sandboxStorage, grant.GetStorageKey())
+	// Older guests decode requests strictly and reject the additional field
+	// before streaming. Retry with their original request shape.
+	if p, ok := grpcerr.FromStatus(err); ok && p != nil && p.Code == api.CodeValidation && p.Detail == "the request is not valid JSON" {
+		req.IncludeUnpackedBytes = false
+		return s.writeGuestArchive(ctx, instance, sandboxID, req, s.sandboxStorage, grant.GetStorageKey())
+	}
+	return result, err
 }
 
 // writeGuestArchive streams the guest's archive_create req into key in
@@ -275,7 +284,7 @@ func (s *Server) persistFailed(ctx context.Context, act *sandboxActivity, grant 
 // if that reservation never becomes ready.
 func (s *Server) persistRecord(ctx context.Context, act *sandboxActivity, grant *vmmdpb.RunSandboxPersistGrant, result sandboxproto.ArchiveResult) error {
 	done := &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_PersistDone{PersistDone: &vmmdpb.RunSandboxPersistDone{
-		RequestId: grant.GetRequestId(), SnapshotId: grant.GetSnapshotId(), Bytes: result.Bytes, Sha256: result.SHA256}}}
+		RequestId: grant.GetRequestId(), SnapshotId: grant.GetSnapshotId(), Bytes: result.Bytes, Sha256: result.SHA256, UnpackedBytes: result.UnpackedBytes}}}
 	msg, err := act.exchange(ctx, grant.GetRequestId(), done, sandboxRecordTimeout)
 	if err != nil {
 		return sandboxExchangeStatus(err)

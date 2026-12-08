@@ -172,11 +172,11 @@ func TestSandboxJobAdmissionAndFencedCancellation(t *testing.T) {
 	}
 	assertSweepable(false)
 	digest := strings.Repeat("b", 64)
-	if err := s.CompleteReservedSandboxSnapshot(ctx, lateArchiveID, pending.StorageKey+".previous", 256, digest); !errors.Is(err, agents.ErrSnapshotUnavailable) {
+	if err := s.CompleteReservedSandboxSnapshot(ctx, lateArchiveID, pending.StorageKey+".previous", 256, digest, nil); !errors.Is(err, agents.ErrSnapshotUnavailable) {
 		t.Fatalf("completed an unmatched reservation: %v", err)
 	}
 	assertSweepable(false)
-	if err := s.CompleteReservedSandboxSnapshot(ctx, lateArchiveID, pending.StorageKey, 256, digest); !errors.Is(err, agents.ErrSnapshotUnavailable) {
+	if err := s.CompleteReservedSandboxSnapshot(ctx, lateArchiveID, pending.StorageKey, 256, digest, nil); !errors.Is(err, agents.ErrSnapshotUnavailable) {
 		t.Fatalf("completed a canceled pending archive: %v", err)
 	}
 	assertSweepable(true)

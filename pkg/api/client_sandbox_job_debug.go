@@ -28,7 +28,7 @@ type SandboxJobDebugSession struct {
 
 func (c *Client) CreateSandboxJobDebugSession(ctx context.Context, jobID, key string) (SandboxJobDebugSession, error) {
 	var out SandboxJobDebugSession
-	err := c.doWithIdempotencyKey(ctx, http.MethodPost, sandboxJobPath(jobID)+"/debug", nil, &out, key)
+	err := c.doWithClientAndIdempotencyKey(ctx, c.sandboxJobAdmissionHTTP(true), http.MethodPost, sandboxJobPath(jobID)+"/debug", nil, &out, key)
 	if err == nil && (!strings.EqualFold(out.JobID, jobID) || out.SandboxID == "" || (out.Checkout == nil) == (out.SnapshotID == "")) {
 		err = errors.New("invalid sandbox debug session receipt")
 	}

@@ -7,7 +7,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
@@ -87,5 +91,37 @@ func TestSandboxJobCheckSharesAdmissionWithoutWrites(t *testing.T) {
 	}
 	if len(f.store.sessions) != 0 || len(f.store.snapshots) != 0 || jobs.job.ID != "" {
 		t.Fatal("preflight or denied submission created resources")
+	}
+
+	digest := strings.Repeat("a", 64)
+	quota := api.SandboxSnapshotBytesPerAccount[pro().Plan.PlanIndex()]
+	f.store.mu.Lock()
+	f.store.snapshots = []agentstore.SandboxSnapshot{
+		{ID: uuid.NewString(), AccountID: account, SandboxID: uuid.Nil.String(), State: agentstore.SandboxSnapshotReady,
+			Bytes: 100, SHA256: digest, ExpiresAt: f.now.Add(time.Hour)},
+		{ID: uuid.NewString(), AccountID: account, SandboxID: uuid.NewString(), State: agentstore.SandboxSnapshotReady, Bytes: quota - 100},
+	}
+	f.store.mu.Unlock()
+	local := api.SandboxJobCheckRequest{
+		CreateSandboxJobRequest: api.CreateSandboxJobRequest{Command: []string{"true"}},
+		LocalSourceBytes:        100,
+	}
+	out, err = client.CheckSandboxJob(ctx, local)
+	if err != nil || out.Source.QuotaChecked {
+		t.Fatalf("preflight without checksum = %+v, %v", out, err)
+	}
+	local.LocalSourceSHA256 = strings.Repeat("b", 64)
+	_, err = client.CheckSandboxJob(ctx, local)
+	var quotaProblem *api.APIError
+	if !errors.As(err, &quotaProblem) || quotaProblem.Problem.Code != api.CodeAgentLimit {
+		t.Fatalf("new source at quota = %v", err)
+	}
+	local.LocalSourceSHA256 = digest
+	out, err = client.CheckSandboxJob(ctx, local)
+	if err != nil || !out.Source.QuotaChecked {
+		t.Fatalf("reused source at quota = %+v, %v", out, err)
+	}
+	if len(f.store.sessions) != 0 || len(f.store.snapshots) != 2 || jobs.job.ID != "" {
+		t.Fatal("quota check created resources")
 	}
 }

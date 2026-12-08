@@ -252,17 +252,19 @@ func TestSandboxSnapshotStaleSweepPreservesReplacement(t *testing.T) {
 		!agents.ValidSandboxSnapshotKey(account, old.ID, replacement.StorageKey) {
 		t.Fatalf("replacement = %+v, %v", replacement, err)
 	}
-	if err := store.CompleteReservedSandboxSnapshot(ctx, old.ID, old.StorageKey, 1, digest); !errors.Is(err, agents.ErrSnapshotUnavailable) {
+	if err := store.CompleteReservedSandboxSnapshot(ctx, old.ID, old.StorageKey, 1, digest, nil); !errors.Is(err, agents.ErrSnapshotUnavailable) {
 		t.Fatalf("late completion from old reservation = %v", err)
 	}
-	if err := store.CompleteReservedSandboxSnapshot(ctx, replacement.ID, replacement.StorageKey, 1, digest); err != nil {
+	unpackedBytes := int64(0)
+	if err := store.CompleteReservedSandboxSnapshot(ctx, replacement.ID, replacement.StorageKey, 1, digest, &unpackedBytes); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.DeleteReservedSandboxSnapshot(ctx, old.ID, old.StorageKey); err != nil {
 		t.Fatal(err)
 	}
 	got, err := store.SandboxSnapshot(ctx, account, replacement.ID)
-	if err != nil || got.State != agents.SandboxSnapshotReady || got.StorageKey != replacement.StorageKey {
+	if err != nil || got.State != agents.SandboxSnapshotReady || got.StorageKey != replacement.StorageKey ||
+		got.UnpackedBytes == nil || *got.UnpackedBytes != unpackedBytes {
 		t.Fatalf("replacement after stale cleanup = %+v, %v", got, err)
 	}
 }

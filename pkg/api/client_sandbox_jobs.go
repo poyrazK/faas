@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -228,9 +229,25 @@ type SandboxJobLogs struct {
 	Done         bool   `json:"done"`
 }
 
+// SandboxJobSnapshotVerifyTimeout bounds the server's read of older snapshots
+// whose receipts lack unpacked size metadata.
+const SandboxJobSnapshotVerifyTimeout = 5 * time.Minute
+const sandboxJobSnapshotAdmissionTimeout = SandboxJobSnapshotVerifyTimeout + 10*time.Second
+
+var sandboxJobAdmissionTransport = sync.OnceValue(func() http.RoundTripper {
+	return newClientTransportWithHeaderTimeout(sandboxJobSnapshotAdmissionTimeout)
+})
+
+func (c *Client) sandboxJobAdmissionHTTP(snapshotPossible bool) *http.Client {
+	if !snapshotPossible || c.requestTimeoutExplicit {
+		return c.http
+	}
+	return c.sandboxSessionWithTimeout(c.token, sandboxJobSnapshotAdmissionTimeout, sandboxJobAdmissionTransport).http
+}
+
 func (c *Client) CreateSandboxJob(ctx context.Context, key string, request CreateSandboxJobRequest) (SandboxJob, error) {
 	var job SandboxJob
-	err := c.doWithIdempotencyKey(ctx, http.MethodPost, "/v1/sandbox-jobs", request, &job, key)
+	err := c.doWithClientAndIdempotencyKey(ctx, c.sandboxJobAdmissionHTTP(request.SnapshotID != ""), http.MethodPost, "/v1/sandbox-jobs", request, &job, key)
 	return job, err
 }
 
@@ -278,7 +295,7 @@ func (c *Client) ListSandboxJobs(ctx context.Context, p SandboxJobListParams) (S
 
 func (c *Client) RerunSandboxJob(ctx context.Context, id, key string) (SandboxJob, error) {
 	var job SandboxJob
-	err := c.doWithIdempotencyKey(ctx, http.MethodPost, sandboxJobPath(id)+"/rerun", nil, &job, key)
+	err := c.doWithClientAndIdempotencyKey(ctx, c.sandboxJobAdmissionHTTP(true), http.MethodPost, sandboxJobPath(id)+"/rerun", nil, &job, key)
 	return job, err
 }
 

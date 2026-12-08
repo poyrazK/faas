@@ -103,7 +103,7 @@ func (s *Sandboxes) recordPersist(ctx context.Context, ss *session, done *schedd
 			s.log.Warn("agentd: drop sandbox snapshot failed", "sandbox_id", ss.claim.ID, "snapshot_id", snap.ID, "err", err)
 		}
 	default:
-		err := s.store.CompleteReservedSandboxSnapshot(ctx, snap.ID, snap.StorageKey, done.GetBytes(), done.GetSha256())
+		err := s.store.CompleteReservedSandboxSnapshot(ctx, snap.ID, snap.StorageKey, done.GetBytes(), done.GetSha256(), done.UnpackedBytes)
 		if err != nil {
 			s.log.Warn("agentd: record sandbox snapshot failed", "sandbox_id", ss.claim.ID, "snapshot_id", snap.ID, "err", err)
 			if !errors.Is(err, agentstore.ErrSnapshotUnavailable) {

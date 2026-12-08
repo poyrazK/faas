@@ -59,7 +59,9 @@ func (f *fakeSandboxSchedd) persist(stream scheddpb.Schedd_RunSandboxServer) err
 		return nil
 	}
 	ok := func(g *scheddpb.SandboxRunPersistGrant) *scheddpb.SandboxRunPersistDone {
-		return &scheddpb.SandboxRunPersistDone{RequestId: g.GetRequestId(), SnapshotId: g.GetSnapshotId(), Bytes: 512, Sha256: sha}
+		unpackedBytes := int64(1024)
+		return &scheddpb.SandboxRunPersistDone{RequestId: g.GetRequestId(), SnapshotId: g.GetSnapshotId(),
+			Bytes: 512, Sha256: sha, UnpackedBytes: &unpackedBytes}
 	}
 	failed := func(g *scheddpb.SandboxRunPersistGrant) *scheddpb.SandboxRunPersistDone {
 		return &scheddpb.SandboxRunPersistDone{RequestId: g.GetRequestId(), SnapshotId: g.GetSnapshotId(), Failed: true}
@@ -127,6 +129,7 @@ func TestSandboxPersistGrantsAndRecords(t *testing.T) {
 	}
 	snap, err := store.SandboxSnapshot(context.Background(), account, ok.grant.GetSnapshotId())
 	if err != nil || snap.State != agentstore.SandboxSnapshotReady || snap.Bytes != 512 || snap.SHA256 != sha || snap.SandboxID != id ||
+		snap.UnpackedBytes == nil || *snap.UnpackedBytes != 1024 ||
 		snap.ExpiresAt.Sub(time.Now()) < time.Duration(api.SandboxSnapshotRetentionDays[pro]-1)*24*time.Hour {
 		t.Fatalf("recorded snapshot %+v, %v", snap, err)
 	}

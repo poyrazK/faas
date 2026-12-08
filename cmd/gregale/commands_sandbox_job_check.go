@@ -2,8 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
-	"io"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -11,12 +12,14 @@ import (
 func checkSandboxJob(ctx context.Context, client *Client, directory string, request api.CreateSandboxJobRequest) int {
 	req := api.SandboxJobCheckRequest{CreateSandboxJobRequest: request}
 	if directory != "" {
-		size, unpackedBytes, err := writeSandboxJobSource(ctx, io.Discard, directory)
+		sum := sha256.New()
+		size, unpackedBytes, err := writeSandboxJobSource(ctx, sum, directory)
 		if err != nil {
 			return printErr("Could not prepare the local sandbox source", err)
 		}
 		req.LocalSourceBytes = size
 		req.LocalSourceUnpackedBytes = &unpackedBytes
+		req.LocalSourceSHA256 = hex.EncodeToString(sum.Sum(nil))
 	}
 	result, err := client.CheckSandboxJob(ctx, req)
 	if err != nil {
@@ -29,6 +32,9 @@ func checkSandboxJob(ctx context.Context, client *Client, directory string, requ
 	switch result.Source.Kind {
 	case api.SandboxJobSourceLocal:
 		fmt.Fprintf(osStdout, "Local source %s (%d compressed bytes)\n", directory, result.Source.Bytes)
+		if !result.Source.QuotaChecked {
+			fmt.Fprintln(osStdout, "Remaining snapshot quota was not checked.")
+		}
 	case api.SandboxJobSourceSnapshot:
 		fmt.Fprintf(osStdout, "Source snapshot %s (%d bytes)\n", result.Source.SnapshotID, result.Source.Bytes)
 	case api.SandboxJobSourceRepository:

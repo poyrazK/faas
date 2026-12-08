@@ -89,7 +89,7 @@ func (e *sandboxWorkspaceCaptureRequestError) Unwrap() error { return e.error }
 // admits the rerun with the same key. Canceling the wait leaves the capture
 // available for a subsequent request.
 func (c *Client) RerunSandboxJobFromWorkspace(ctx context.Context, id, key string, req SandboxJobWorkspaceRerunRequest) (SandboxJob, error) {
-	ctx, cancel := context.WithTimeout(ctx, SandboxWorkspacePersistTimeout()+2*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, SandboxWorkspacePersistTimeout()+sandboxJobSnapshotAdmissionTimeout+2*time.Minute)
 	defer cancel()
 	poll, transientFailures := false, 0
 	for {
@@ -179,6 +179,6 @@ func (c *Client) rerunSandboxJobFromWorkspace(ctx context.Context, id, key strin
 		return job, false, fmt.Errorf("the sandbox workspace capture did not return a valid snapshot ID: %w", err)
 	}
 	submit := SubmitSandboxJobWorkspaceRerunRequest{SandboxJobWorkspaceRerunRequest: req, SnapshotID: snapshot.String()}
-	err = c.doWithIdempotencyKey(ctx, http.MethodPost, jobPath+"/rerun-workspace", submit, &job, key)
+	err = c.doWithClientAndIdempotencyKey(ctx, c.sandboxJobAdmissionHTTP(true), http.MethodPost, jobPath+"/rerun-workspace", submit, &job, key)
 	return job, false, err
 }

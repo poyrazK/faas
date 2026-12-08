@@ -86,6 +86,7 @@ func (s *sandboxServer) archiveCreate(req sandboxproto.Request, call *sandboxpro
 	gz := gzip.NewWriter(out)
 	tw := tar.NewWriter(gz)
 	entries := 0
+	var unpackedBytes int64
 	exclude := ""
 	if req.Area == "" && rel == "." {
 		exclude = s.workspaceArchiveExclude
@@ -103,9 +104,10 @@ func (s *sandboxServer) archiveCreate(req sandboxproto.Request, call *sandboxpro
 			}
 			return nil
 		}
-		archived, err := s.archiveEntry(root, tw, rel, name, entry)
+		size, archived, err := s.archiveEntry(root, tw, rel, name, entry)
 		if archived {
 			entries++
+			unpackedBytes += size
 		}
 		return err
 	})
@@ -115,27 +117,31 @@ func (s *sandboxServer) archiveCreate(req sandboxproto.Request, call *sandboxpro
 		}
 		return nil, fileError(rel, err)
 	}
-	return sandboxproto.ArchiveResult{Bytes: out.n, Entries: entries, SHA256: hex.EncodeToString(sum.Sum(nil))}, nil
+	result := sandboxproto.ArchiveResult{Bytes: out.n, Entries: entries, SHA256: hex.EncodeToString(sum.Sum(nil))}
+	if req.IncludeUnpackedBytes {
+		result.UnpackedBytes = &unpackedBytes
+	}
+	return result, nil
 }
 
 // archiveEntry writes one entry, named relative to the archived directory.
-func (s *sandboxServer) archiveEntry(root *os.Root, tw *tar.Writer, base, name string, entry fs.DirEntry) (bool, error) {
+func (s *sandboxServer) archiveEntry(root *os.Root, tw *tar.Writer, base, name string, entry fs.DirEntry) (int64, bool, error) {
 	info, err := entry.Info()
 	if err != nil {
-		return false, err
+		return 0, false, err
 	}
 	link := ""
 	switch {
 	case info.Mode()&fs.ModeSymlink != 0:
 		if link, err = root.Readlink(name); err != nil {
-			return false, err
+			return 0, false, err
 		}
 	case !info.IsDir() && !info.Mode().IsRegular():
-		return false, nil
+		return 0, false, nil
 	}
 	hdr, err := tar.FileInfoHeader(info, link)
 	if err != nil {
-		return false, err
+		return 0, false, err
 	}
 	hdr.Name = strings.TrimPrefix(strings.TrimPrefix(name, base), "/")
 	if base == "." {
@@ -146,18 +152,18 @@ func (s *sandboxServer) archiveEntry(root *os.Root, tw *tar.Writer, base, name s
 	}
 	hdr.Uname, hdr.Gname, hdr.Uid, hdr.Gid = "", "", 0, 0
 	if err := tw.WriteHeader(hdr); err != nil {
-		return false, err
+		return 0, false, err
 	}
 	if !info.Mode().IsRegular() {
-		return true, nil
+		return 0, true, nil
 	}
 	f, err := root.Open(name)
 	if err != nil {
-		return false, err
+		return 0, false, err
 	}
 	defer func() { _ = f.Close() }()
-	_, err = io.CopyN(tw, f, info.Size())
-	return true, err
+	size, err := io.CopyN(tw, f, hdr.Size)
+	return size, true, err
 }
 
 // cappedWriter fails once more than max bytes pass through it.

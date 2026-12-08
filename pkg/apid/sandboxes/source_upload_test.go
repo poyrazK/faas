@@ -45,13 +45,39 @@ func (f sandboxSourceFixtureStore) FindReadySandboxSourceSnapshot(_ context.Cont
 	return agentstore.SandboxSnapshot{}, agentstore.ErrNotFound
 }
 
+func (f sandboxSourceFixtureStore) CheckSandboxSourceSnapshot(_ context.Context, r agentstore.SnapshotReservation, digest string) (agentstore.SandboxSnapshot, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.checkSourceReservation(r, digest)
+}
+
+func (f sandboxSourceFixtureStore) checkSourceReservation(r agentstore.SnapshotReservation, digest string) (agentstore.SandboxSnapshot, error) {
+	var used int64
+	for _, s := range f.snapshots {
+		if s.AccountID != r.AccountID {
+			continue
+		}
+		if s.SandboxID == uuid.Nil.String() && s.SHA256 == digest && s.DeleteRequestedAt == nil && f.now().Before(s.ExpiresAt) {
+			return s, nil
+		}
+		if s.State == agentstore.SandboxSnapshotPending {
+			used += s.ReservedBytes
+		} else {
+			used += s.Bytes
+		}
+	}
+	if used+r.MaxBytes > r.QuotaBytes {
+		return agentstore.SandboxSnapshot{}, &agentstore.LimitError{Limit: "SandboxSnapshotBytesPerAccount", Max: int(r.QuotaBytes), Observed: int(used + r.MaxBytes)}
+	}
+	return agentstore.SandboxSnapshot{}, nil
+}
+
 func (f sandboxSourceFixtureStore) ReserveSandboxSourceSnapshot(_ context.Context, r agentstore.SnapshotReservation, digest string) (agentstore.SandboxSnapshot, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for _, s := range f.snapshots {
-		if s.AccountID == r.AccountID && s.SHA256 == digest && s.DeleteRequestedAt == nil {
-			return s, true, nil
-		}
+	existing, err := f.checkSourceReservation(r, digest)
+	if err != nil || existing.ID != "" {
+		return existing, existing.ID != "", err
 	}
 	s := agentstore.SandboxSnapshot{ID: r.SnapshotID, AccountID: r.AccountID, SandboxID: uuid.Nil.String(), State: agentstore.SandboxSnapshotPending,
 		SHA256: digest, StorageKey: agentstore.SandboxSnapshotKey(r.AccountID, r.SnapshotID), ReservedBytes: r.MaxBytes,

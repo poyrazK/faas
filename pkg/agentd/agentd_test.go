@@ -132,7 +132,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261207150631100_sandbox_session_claimable_notify.sql",
 
 		"20261207171212100_sandbox_jobs.sql",
-		"20261207171212400_sandbox_job_template_build.sql"} {
+		"20261207171212400_sandbox_job_template_build.sql",
+		"20261208014200000_sandbox_source_unpacked_size.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

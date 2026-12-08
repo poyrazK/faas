@@ -723,9 +723,10 @@ when the job runs. A new submission with an explicit allow rule fully covered by
 a deny rule returns `sandbox_job_domain_denied`.
 
 In the CLI, add `--check` to `gregale sandbox job run`. For `--source`, the CLI
-measures the compressed source locally and sends only its byte count alongside
-the job settings. The check leaves job creation and source upload to the later
-submission, which evaluates the current policy again. Use `--json` for
+measures the compressed and unpacked source locally. It sends both sizes and the
+archive checksum so the server can check the writable disk limit and remaining
+snapshot quota, including whether it can reuse an existing receipt. Submission
+uploads the source when needed and evaluates the current policy again. Use `--json` for
 structured results in CI.
 
 Save a job definition as `sandbox-job.json` to reuse its settings in CI.

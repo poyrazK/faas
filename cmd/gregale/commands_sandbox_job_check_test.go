@@ -1,6 +1,8 @@
 package main_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/onebox-faas/faas/cmd/gregale"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/workspacearchive"
 )
 
 func TestSandboxJobCLICheckSendsMetadataWithoutUploading(t *testing.T) {
@@ -24,6 +27,11 @@ func TestSandboxJobCLICheckSendsMetadataWithoutUploading(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(directory, "source.txt"), []byte(marker), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	sum := sha256.New()
+	if err := workspacearchive.CreateSource(t.Context(), sum, directory, 1<<20, 10); err != nil {
+		t.Fatal(err)
+	}
+	digest := hex.EncodeToString(sum.Sum(nil))
 	ref := api.SandboxJobSecretRef{Env: "TOKEN", Reference: "demo/test/TOKEN"}
 	stdout, stderr := commandSandboxCLI(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/sandbox-jobs/check" || r.Header.Get("Idempotency-Key") != "" {
@@ -35,12 +43,12 @@ func TestSandboxJobCLICheckSendsMetadataWithoutUploading(t *testing.T) {
 		dec := json.NewDecoder(r.Body)
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&req); err != nil || req.LocalSourceBytes <= 0 || req.LocalSourceUnpackedBytes == nil ||
-			*req.LocalSourceUnpackedBytes != int64(len(marker)) || req.SnapshotID != "" || req.Repository != "" || req.Artifact != "reports" || req.Network == nil || !slices.Equal(req.Network.Allow, []string{"example.com"}) ||
+			*req.LocalSourceUnpackedBytes != int64(len(marker)) || req.LocalSourceSHA256 != digest || req.SnapshotID != "" || req.Repository != "" || req.Artifact != "reports" || req.Network == nil || !slices.Equal(req.Network.Allow, []string{"example.com"}) ||
 			!slices.Equal(req.Secrets, []api.SandboxJobSecretRef{ref}) {
 			t.Errorf("check request %+v, %v", req, err)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(api.SandboxJobCheck{Source: api.SandboxJobCheckSource{Kind: api.SandboxJobSourceLocal, Bytes: req.LocalSourceBytes}})
+		_ = json.NewEncoder(w).Encode(api.SandboxJobCheck{Source: api.SandboxJobCheckSource{Kind: api.SandboxJobSourceLocal, Bytes: req.LocalSourceBytes, QuotaChecked: true}})
 	})
 	args := []string{"--json", "sandbox", "job", "run", "--check", "--source", directory,
 		"--artifact", "reports", "--out", destination, "--network", "web", "--allow-domain", "example.com", "--secret", "TOKEN=" + ref.Reference, "--", "cat", "source.txt"}
