@@ -101,7 +101,11 @@ lifecycle rule.
 
 An event of a resource that belongs to a project environment carries that
 environment (`environmentid`): only that environment's subscriptions receive
-it, and only production events reach workflows (ADR-20261104120000). An app's
+it, and only production events reach workflows (ADR-20261104120000). A
+resource bound to the production environment's own row (a domain, an alert
+rule) is production's and carries none. A stage deployment or build whose
+scope resolves no project environment publishes nothing: unstamped, it would
+reach production. An app's
 event carries `producer: app:<app id>` so fanout keeps it inside the app's
 company (ADR-20261025211616). Account-level resources (budgets, managed
 Postgres owned by the account) carry no producer.

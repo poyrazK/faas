@@ -141,6 +141,11 @@ BEGIN
         'environment', CASE WHEN COALESCE(NULLIF(NEW.environment, ''), 'default') IN ('default', 'production')
                             THEN 'production' ELSE NEW.environment END);
     environment := platform_event_scope_environment(NEW.app_id, NEW.environment);
+    IF environment IS NULL AND COALESCE(NULLIF(NEW.environment, ''), 'default') NOT IN ('default', 'production') THEN
+        -- A stage with no project environment publishes nothing: unstamped,
+        -- it would reach production (ADR-20261207230000 §5).
+        RETURN NULL;
+    END IF;
     IF TG_OP = 'INSERT' THEN
         PERFORM publish_platform_event(NEW.account_id, 'gregale.issues', 'issue.created', base, environment, producer);
         RETURN NULL;
@@ -210,7 +215,10 @@ BEGIN
     END IF;
     SELECT d.app_id, d.scope, a.account_id INTO dep
       FROM deployments d JOIN apps a ON a.id = d.app_id WHERE d.id = NEW.deployment_id;
-    IF NOT FOUND THEN
+    IF NOT FOUND OR (COALESCE(NULLIF(dep.scope, ''), 'default') NOT IN ('default', 'production')
+                     AND platform_event_scope_environment(dep.app_id, dep.scope) IS NULL) THEN
+        -- A stage scope without a project environment publishes nothing:
+        -- unstamped, it would reach production (ADR-20261207230000 §5).
         RETURN NULL;
     END IF;
     PERFORM publish_platform_event(dep.account_id, 'gregale.builds', 'build.' || NEW.status,
@@ -362,6 +370,10 @@ CREATE OR REPLACE FUNCTION publish_custom_domain_platform_events() RETURNS trigg
 DECLARE
     app_account uuid;
     base jsonb := jsonb_build_object('app_id', NEW.app_id, 'domain', NEW.domain::text);
+    -- A domain bound to the production environment's row is production's
+    -- (AccountEventEnvironment): only a stage stamps the event.
+    environment uuid := (SELECT e.id FROM project_environments e
+                          WHERE e.id = NEW.environment_id AND e.slug NOT IN ('default', 'production'));
 BEGIN
     SELECT a.account_id INTO app_account FROM apps a WHERE a.id = NEW.app_id;
     IF app_account IS NULL THEN
@@ -369,14 +381,14 @@ BEGIN
     END IF;
     IF OLD.verified_at IS NULL AND NEW.verified_at IS NOT NULL THEN
         PERFORM publish_platform_event(app_account, 'gregale.domains', 'domain.verified', base,
-                                       NEW.environment_id, 'app:' || NEW.app_id::text);
+                                       environment, 'app:' || NEW.app_id::text);
     END IF;
     IF NEW.cert_status IS DISTINCT FROM OLD.cert_status AND NEW.cert_status IN ('issued', 'failed') THEN
         PERFORM publish_platform_event(app_account, 'gregale.domains',
             CASE NEW.cert_status WHEN 'issued' THEN 'domain.certificate_issued' ELSE 'domain.certificate_failed' END,
             base || jsonb_strip_nulls(jsonb_build_object('cert_expires_at',
                 CASE WHEN NEW.cert_status = 'issued' THEN NEW.cert_expires_at END)),
-            NEW.environment_id, 'app:' || NEW.app_id::text);
+            environment, 'app:' || NEW.app_id::text);
     END IF;
     RETURN NULL;
 END;
@@ -386,6 +398,8 @@ $$;
 CREATE OR REPLACE TRIGGER custom_domains_platform_events
 AFTER UPDATE OF verified_at, cert_status ON custom_domains
 FOR EACH ROW EXECUTE FUNCTION publish_custom_domain_platform_events();
+
+RESET lock_timeout;
 
 -- +goose Down
 SET lock_timeout = '5s';
@@ -417,3 +431,4 @@ CREATE OR REPLACE FUNCTION platform_event_drops_unreceived(source text) RETURNS 
     LANGUAGE sql IMMUTABLE
     AS $$ SELECT source IN ('gregale.storage', 'gregale.deployments') $$;
 -- +goose StatementEnd
+RESET lock_timeout;

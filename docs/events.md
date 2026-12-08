@@ -126,7 +126,10 @@ without a webhook receiver
 `environment` is `production` for production deployments and issues,
 otherwise their scope. An event of a project environment's deployment, build,
 issue or domain goes only to that environment's subscriptions, and only
-production events start workflows. An app's events stay inside its company.
+production events start workflows. A domain bound to the production
+environment counts as production. A stage deployment, build or issue whose
+scope matches no project environment publishes nothing. An app's events stay
+inside its company.
 
 ```yaml
 event_triggers:

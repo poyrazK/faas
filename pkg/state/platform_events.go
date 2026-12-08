@@ -49,6 +49,11 @@ func (m *MemStore) publishDeploymentPlatformEventLocked(app App, dep Deployment,
 		if app.ProjectID != "" {
 			environmentID = m.projectEnvironmentIDLocked(app.ProjectID, dep.Scope)
 		}
+		// A stage with no project environment publishes nothing: unstamped,
+		// it would reach production (ADR-20261207230000 §5).
+		if environmentID == "" {
+			return
+		}
 	}
 	data.AppID, data.DeploymentID = dep.AppID, dep.ID
 	// A failure here is the trigger's error; the MemStore mutation has no
@@ -109,6 +114,14 @@ func (m *MemStore) publishProductOverdueEventLocked(hold ProductOverdueHold, pla
 	typ := api.ProductEventCustomerOverdueUnblocked
 	if placed {
 		typ, data["due_at"] = api.ProductEventCustomerOverdueBlocked, hold.DueAt.UTC()
+	} else {
+		// A hold lifted because its app or account is going away is no
+		// payment, as the trigger skips it.
+		app, ok := m.apps[hold.AppID]
+		acct, accountOK := m.accounts[hold.AccountID]
+		if !ok || app.Status == AppDeleted || !accountOK || acct.Status == AccountDeletedPending {
+			return
+		}
 	}
 	m.publishAppPlatformEventLocked(hold.AccountID, hold.AppID, api.ProductEventSource, typ, data, now)
 }
@@ -153,8 +166,13 @@ func (m *MemStore) publishBuildEventLocked(b Build, before string, now time.Time
 		data["failure_class"] = string(b.FailureClass)
 	}
 	environmentID := ""
-	if !IsProductionScope(dep.Scope) && app.ProjectID != "" {
-		environmentID = m.projectEnvironmentIDLocked(app.ProjectID, dep.Scope)
+	if !IsProductionScope(dep.Scope) {
+		if app.ProjectID != "" {
+			environmentID = m.projectEnvironmentIDLocked(app.ProjectID, dep.Scope)
+		}
+		if environmentID == "" {
+			return
+		}
 	}
 	_ = m.publishPlatformEventLocked(app.AccountID, api.BuildEventSource, "build."+after, environmentID,
 		eventcontract.AppProducer(dep.AppID), data, now)
@@ -254,9 +272,15 @@ func (m *MemStore) putCustomDomainLocked(key string, d CustomDomain) {
 		return
 	}
 	now := time.Now().UTC()
+	// A domain bound to the production environment's row is production's
+	// (AccountEventEnvironment): only a stage stamps the event.
+	environmentID := ""
+	if env, ok := m.projectEnvironments[d.EnvironmentID]; ok && !IsProductionScope(env.Slug) {
+		environmentID = env.ID
+	}
 	publish := func(typ string, data map[string]any) {
 		data["app_id"], data["domain"] = d.AppID, d.Domain
-		_ = m.publishPlatformEventLocked(app.AccountID, api.DomainEventSource, typ, d.EnvironmentID,
+		_ = m.publishPlatformEventLocked(app.AccountID, api.DomainEventSource, typ, environmentID,
 			eventcontract.AppProducer(d.AppID), data, now)
 	}
 	if prior.VerifiedAt.IsZero() && !d.VerifiedAt.IsZero() {

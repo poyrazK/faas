@@ -204,6 +204,12 @@ BEGIN
     IF NOT production THEN
         SELECT e.id INTO environment FROM project_environments e
          WHERE e.project_id = app_project AND e.slug = NEW.scope;
+        -- A stage scope with no project environment (a project-less app's
+        -- staging or preview) has no subscriptions of its own; publishing it
+        -- unstamped would reach production's (ADR-20261207230000 §5).
+        IF environment IS NULL THEN
+            RETURN NULL;
+        END IF;
     END IF;
     base := jsonb_build_object(
         'app_id', NEW.app_id,
