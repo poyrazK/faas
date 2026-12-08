@@ -70,7 +70,7 @@ func TestReadersKeepLinesNullsAndTypes(t *testing.T) {
 	if !reflect.DeepEqual(columns, []string{"id", "body", "note"}) {
 		t.Fatalf("columns = %v", columns)
 	}
-	if records[0].Line != 2 || records[1].Line != 3 || records[0].Values["note"] != nil || records[1].Values["note"] != nil || records[1].Values["body"] != "multi\nline" {
+	if records[0].Line != 2 || records[1].Line != 3 || records[0].Values["note"] != nil || records[1].Values["note"] != "" || records[1].Values["body"] != "multi\nline" {
 		t.Fatalf("csv records = %+v", records)
 	}
 
@@ -249,5 +249,32 @@ func TestCSVRecordEndLine(t *testing.T) {
 	}
 	if got := (dataimport.Batch{Records: []dataimport.Record{first}}).LastLine(); got != 4 {
 		t.Fatalf("LastLine = %d, want 4", got)
+	}
+}
+
+// A quoted empty field ("") is an empty string and an empty field is NULL,
+// as in PostgreSQL CSV COPY, also after blank lines and multi-line fields.
+func TestCSVQuotedEmptyIsEmptyString(t *testing.T) {
+	input := "id,bio,note\n1,\"\",\n\n2,,\"\"\n3,\"a\nb\",\"\"\n"
+	reader, err := dataimport.NewReader(strings.NewReader(input), dataimport.CSV, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []map[string]any{
+		{"id": "1", "bio": "", "note": nil},
+		{"id": "2", "bio": nil, "note": ""},
+		{"id": "3", "bio": "a\nb", "note": ""},
+	}
+	for i, w := range want {
+		got, err := reader.Next()
+		if err != nil {
+			t.Fatalf("row %d: %v", i+1, err)
+		}
+		if !reflect.DeepEqual(got.Values, w) {
+			t.Errorf("row %d = %#v, want %#v", i+1, got.Values, w)
+		}
+	}
+	if _, err := reader.Next(); !errors.Is(err, io.EOF) {
+		t.Fatalf("after the rows: %v", err)
 	}
 }

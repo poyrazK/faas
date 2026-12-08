@@ -283,7 +283,9 @@ func redactDataAPIMoveURL(msg, sourceURL string) string {
 func printDataAPIMove(r dataAPIMoveReceipt) int {
 	// Failed files mean the storage move is not done: a script must not switch
 	// traffic on it.
-	ok := (r.Match == nil || *r.Match) && (r.Storage == nil || r.Storage.Failures == 0)
+	// A top-up's problems are changed tables it could not merge: the copy is
+	// behind the source until they are copied by hand.
+	ok := (r.Match == nil || *r.Match) && (r.Storage == nil || r.Storage.Failures == 0) && !(r.Mode == "top-up" && len(r.Problems) > 0)
 	if jsonOutput {
 		if code := jsonOut(writeJSON(r)); code != 0 {
 			return code
@@ -327,9 +329,12 @@ func printDataAPIMove(r dataAPIMoveReceipt) int {
 			_, _ = fmt.Fprintf(osStdout, "%d files failed (listed below); run the same command again to retry them.\n", s.Failures)
 		}
 	case "top-up":
-		if len(r.Merged) == 0 {
+		switch {
+		case len(r.Merged) == 0 && len(r.Problems) == 0:
 			PrintOK(osStdout, "Nothing changed on the source since the copy")
-		} else {
+		case len(r.Merged) == 0:
+			PrintFail(osStdout, "Nothing merged: the source changed only in tables listed below")
+		default:
 			PrintOK(osStdout, "Merged source changes into %s: %s", r.App, strings.Join(r.Merged, ", "))
 		}
 	}

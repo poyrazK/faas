@@ -27,6 +27,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/bindingrun"
 	"github.com/onebox-faas/faas/pkg/chaos"
+	"github.com/onebox-faas/faas/pkg/datamove"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
 	"github.com/onebox-faas/faas/pkg/oci"
 	"github.com/onebox-faas/faas/pkg/rediscli"
@@ -3713,3 +3714,13 @@ func DataAPIMoveStorageExit(failures int) int {
 
 // SupabaseStorageURL exposes the --project check.
 func SupabaseStorageURL(project string) (string, error) { return supabaseStorageURL(project) }
+
+// DataAPIMoveTopUpExit prints a top-up receipt with unmerged tables and
+// returns its exit code.
+func DataAPIMoveTopUpExit(unmerged int) int {
+	r := dataAPIMoveReceipt{Mode: "top-up", App: "shop-data"}
+	for range unmerged {
+		r.Problems = append(r.Problems, datamove.Problem{Object: "public.events", Reason: "no key"})
+	}
+	return printDataAPIMove(r)
+}

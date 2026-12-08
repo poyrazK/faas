@@ -222,6 +222,18 @@ async function registerObject(ctx, key, signal) {
 const rowFilter = route => `bucket=eq.${encodeURIComponent(route.bucket)}&name=eq.${encodeURIComponent(route.name)}`
 const columns = 'select=bucket,name,owner,size,content_type,created_at,updated_at,object_key'
 
+// conflictRefusal answers a refused insert-only upload. Its unique key
+// conflicts before RLS decides visibility, so "already exists" goes only to
+// a caller who may read that row; anyone else gets the RLS refusal and
+// cannot probe for other users' names.
+async function conflictRefusal(ctx, result, signal) {
+  if (result.status === 409 && ctx.route.insertOnly) {
+    const visible = await rows(ctx, { method: 'GET', query: `${rowFilter(ctx.route)}&select=name`, token: await ctx.token(false), signal })
+    if (visible.status !== 200 || !Array.isArray(visible.json) || visible.json.length === 0) return ctx.problem(ctx.res, 403, 'storage_forbidden')
+  }
+  return refused(ctx, result)
+}
+
 // refused answers a PostgREST refusal: RLS and the guard answer 401/403.
 function refused(ctx, result) {
   if (result.status === 401 || result.status === 403) return ctx.problem(ctx.res, 403, 'storage_forbidden')
@@ -324,7 +336,7 @@ async function upload(ctx) {
   const resolution = route.insertOnly ? '' : 'resolution=merge-duplicates,'
   const dry = await rows(ctx, { ...upsert, prefer: `${resolution}return=representation,tx=rollback`, token: await ctx.token(true), signal: ctx.deadline.signal })
   if (!ctx.deadline.check()) return
-  if (dry.status < 200 || dry.status > 299) return refused(ctx, dry)
+  if (dry.status < 200 || dry.status > 299) return conflictRefusal(ctx, dry, ctx.deadline.signal)
   // The version this upload replaces, when the caller may see it; its bytes
   // go once the new row commits. One the caller cannot see stays unreferenced.
   const current = route.insertOnly ? null : await rows(ctx, { method: 'GET', query: `${rowFilter(route)}&${columns}`, token: await ctx.token(false), signal: ctx.deadline.signal })
@@ -356,13 +368,7 @@ async function upload(ctx) {
       // is inconclusive (RLS or a concurrent replacement may hide the row).
       if (committed.status >= 400 && committed.status < 500) {
         await discard(binding, key)
-        // The unique key conflicts before RLS decides visibility: say the
-        // name exists only to a caller who may read that row.
-        if (committed.status === 409 && route.insertOnly) {
-          const visible = await rows(ctx, { method: 'GET', query: `${rowFilter(route)}&select=name`, token: await ctx.token(false), signal })
-          if (visible.status !== 200 || !Array.isArray(visible.json) || visible.json.length === 0) return ctx.problem(res, 403, 'storage_forbidden')
-        }
-        return refused(ctx, committed)
+        return conflictRefusal(ctx, committed, signal)
       }
       const recovered = await rows(ctx, { method: 'GET', query: `${rowFilter(route)}&${columns}`, token: await ctx.token(false), signal: AbortSignal.timeout(limits.queryMs) })
       if (recovered.status !== 200 || !Array.isArray(recovered.json) || recovered.json.length !== 1 || recovered.json[0].object_key !== key) return ctx.problem(res, 503, 'storage_commit_unknown')

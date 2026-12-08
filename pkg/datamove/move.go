@@ -295,7 +295,11 @@ func copyTable(ctx context.Context, src, dst pgx.Tx, t Table, dest string) (int6
 	_ = pr.CloseWithError(errors.New("copy ended"))
 	readErr := <-read
 	// A refused write ends the pipe, which the reader then reports as its
-	// own failure: the write error is the one that explains it.
+	// own failure: the write error is the one that explains it. A failed read
+	// also ends the write, with the read's own error: then that one explains it.
+	if err != nil && readErr != nil && (errors.Is(err, readErr) || strings.Contains(err.Error(), readErr.Error())) {
+		return 0, fmt.Errorf("read %s from the source: %w", t, readErr)
+	}
 	if err != nil {
 		return 0, fmt.Errorf("write %s on Gregale: %w", t, err)
 	}

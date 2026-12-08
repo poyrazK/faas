@@ -149,10 +149,17 @@ func (k *keys) seenKeys() []string { return k.order }
 type csvReader struct {
 	reader  *csv.Reader
 	columns []string
+	// raw holds the input from offset base on. encoding/csv returns "" for
+	// both `,,` and `,"",`, so an empty field is looked up in the record's
+	// own bytes: a quote where it starts makes it an empty string.
+	raw         *bytes.Buffer
+	base, start int64
+	startLine   int
 }
 
 func newCSVReader(r io.Reader) (*csvReader, error) {
-	reader := csv.NewReader(r)
+	raw := &bytes.Buffer{}
+	reader := csv.NewReader(io.TeeReader(r, raw))
 	reader.ReuseRecord = false
 	header, err := reader.Read()
 	if errors.Is(err, io.EOF) {
@@ -171,7 +178,9 @@ func newCSVReader(r io.Reader) (*csvReader, error) {
 		header[i] = name
 	}
 	reader.FieldsPerRecord = len(header)
-	return &csvReader{reader: reader, columns: header}, nil
+	c := &csvReader{reader: reader, columns: header, raw: raw, startLine: 1}
+	c.advance()
+	return c, nil
 }
 
 func (c *csvReader) Columns() []string { return c.columns }
@@ -183,6 +192,8 @@ func (c *csvReader) Next() (Record, error) {
 	if errors.Is(err, io.EOF) {
 		return Record{}, io.EOF
 	}
+	record := c.recordBytes()
+	defer c.advance()
 	if err != nil {
 		var parseErr *csv.ParseError
 		if errors.As(err, &parseErr) {
@@ -195,6 +206,9 @@ func (c *csvReader) Next() (Record, error) {
 	for i, field := range fields {
 		if field == "" {
 			values[c.columns[i]] = nil
+			if c.quoted(record, i) {
+				values[c.columns[i]] = ""
+			}
 		} else {
 			values[c.columns[i]] = field
 		}
@@ -206,6 +220,38 @@ func (c *csvReader) Next() (Record, error) {
 		}
 	}
 	return Record{Line: line, EndLine: end, Values: values}, nil
+}
+
+// recordBytes is the input the last Read consumed: from where the record
+// (with any blank lines before it) starts to where it ends.
+func (c *csvReader) recordBytes() []byte {
+	end := c.reader.InputOffset()
+	all := c.raw.Bytes()
+	return all[c.start-c.base : end-c.base]
+}
+
+// advance moves past the last record, dropping input no record needs.
+func (c *csvReader) advance() {
+	end := c.reader.InputOffset()
+	c.startLine += bytes.Count(c.raw.Bytes()[c.start-c.base:end-c.base], []byte("\n"))
+	c.raw.Next(int(end - c.base))
+	c.base, c.start = end, end
+}
+
+// quoted reports whether field i of the record just read starts with a
+// quote, using its line and column (FieldPos) within the record's bytes.
+func (c *csvReader) quoted(record []byte, i int) bool {
+	line, column := c.reader.FieldPos(i)
+	at := 0
+	for n := c.startLine; n < line; n++ {
+		next := bytes.IndexByte(record[at:], '\n')
+		if next < 0 {
+			return false
+		}
+		at += next + 1
+	}
+	at += column - 1
+	return at >= 0 && at < len(record) && record[at] == '"'
 }
 
 type jsonReader struct {

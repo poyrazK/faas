@@ -38,7 +38,7 @@ func TestDataAPIKeysRotateAndAuthStoreReadableSettings(t *testing.T) {
 			}
 			listed := []map[string]any{}
 			for key := range stored {
-				listed = append(listed, map[string]any{"key": key, "scope": "production"})
+				listed = append(listed, map[string]any{"key": key, "scope": "default"})
 			}
 			main.WriteJSONTest(w, map[string]any{"secrets": listed})
 		case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/v1/apps/shop-auth/secrets/"):

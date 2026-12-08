@@ -60,7 +60,15 @@ export async function proxyAuth(req, res, base, problem, fetchImpl = fetch, forw
   if (!['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return problem(res, 405, 'method_not_allowed')
   const target = authProxyTarget(base, req.url)
   if (!target) return problem(res, 400, 'invalid_path')
-  const body = ['GET', 'HEAD'].includes(req.method) ? undefined : await readBody(req, limits.authProxyBodyBytes)
+  // A client that drops the connection mid-body rejects the read; answer it
+  // here, or the rejection would go unhandled and end the process.
+  let body
+  try {
+    body = ['GET', 'HEAD'].includes(req.method) ? undefined : await readBody(req, limits.authProxyBodyBytes)
+  } catch {
+    if (!res.headersSent && !res.destroyed) return problem(res, 400, 'invalid_body')
+    return res.destroy()
+  }
   if (body === null) return problem(res, 413, 'auth_request_too_large')
   const headers = {}
   for (const [name, value] of Object.entries(req.headers)) {

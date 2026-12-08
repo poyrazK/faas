@@ -243,3 +243,11 @@ test('a multipart upload is complete only when the file is the last part', async
   const at = fileFirst.indexOf('\r\n--B\r\nContent-Disposition: form-data; name="cacheControl"') + 3
   assert.equal((await run([fileFirst.subarray(0, at), fileFirst.subarray(at)])).complete, false)
 })
+
+test('auth proxy answers a body the client aborted instead of rejecting', async () => {
+  const req = { method: 'POST', url: '/auth/v1/token', headers: {}, async *[Symbol.asyncIterator]() { yield Buffer.from('{'); throw new Error('aborted') } }
+  const res = { headersSent: false, destroyed: false, destroy: () => assert.fail('the response is still open') }
+  let answered
+  await proxyAuth(req, res, new URL('https://auth.example/auth/v1'), (_res, status, code) => { answered = [status, code] }, () => assert.fail('nothing reaches Auth'))
+  assert.deepEqual(answered, [400, 'invalid_body'])
+})

@@ -124,3 +124,15 @@ func TestDataAPIMoveProjectURLs(t *testing.T) {
 		}
 	}
 }
+
+// A top-up that left changed tables unmerged has not caught up.
+func TestDataAPIMoveTopUpUnmergedExitNonZero(t *testing.T) {
+	out, restore := main.CaptureStdout(t)
+	defer restore()
+	if code := main.DataAPIMoveTopUpExit(0); code != 0 || !strings.Contains(out.String(), "Nothing changed") {
+		t.Fatalf("clean top-up exit %d: %s", code, out.String())
+	}
+	if code := main.DataAPIMoveTopUpExit(1); code == 0 || !strings.Contains(out.String(), "Nothing merged") {
+		t.Fatalf("an unmerged table exited %d: %s", code, out.String())
+	}
+}
