@@ -29,6 +29,12 @@ func sourceBuildRegistryScope(p EnqueueParams) []string {
 		// source's Dockerfiles stay in scope as for any other selection.
 		result, found, err = mergeInlineRegistryScope(result, found, inline, args)
 	}
+	if repos := p.DockerfileBuild.CacheFromRepositories(); err == nil && len(repos) > 0 {
+		// build.cache_from images (ADR-20261208130000) are pulled with the
+		// same credential as FROM images.
+		result, err = dockerfilebase.Merge(result, dockerfilebase.Result{Repositories: repos})
+		found = true
+	}
 	if err != nil {
 		if p.Log != nil {
 			p.Log.Warn("apidsource.Enqueue: build registry scope not recorded", "app", p.AppID, "err", err)

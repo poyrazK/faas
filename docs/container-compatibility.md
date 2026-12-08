@@ -793,6 +793,39 @@ also has it in its environment.
 Builds with SSH keys run on a fresh builder. At most 8 keys per build
 (`DockerfileBuildSSHMax`).
 
+### Other build options
+
+Dockerfile builds also apply these `build:` keys, as `docker compose build`
+does (ADR-20261208130000):
+
+```yaml
+services:
+  api:
+    build:
+      context: .
+      cache_from: [ghcr.io/acme/api:buildcache]   # or type=registry,ref=ghcr.io/acme/api:buildcache
+      network: none                               # RUN steps get no network
+      extra_hosts: ["git.corp.example:203.0.113.20"]
+      shm_size: 256m
+      ulimits:
+        nofile: {soft: 65536, hard: 65536}
+        memlock: -1
+      labels:
+        org.opencontainers.image.source: https://github.com/acme/api
+```
+
+| Key | Applied as | Notes |
+|---|---|---|
+| `cache_from` | BuildKit imports cache from each registry image | Pulled with the app's registry credential, like `FROM` images. A missing cache image is skipped. Gregale's own per-app build cache still applies. Other cache types (`type=local`, `type=gha`) are left out with a warning. At most 8 (`DockerfileBuildCacheFromMax`). |
+| `network` | `none` cuts the RUN steps off the network | `default` is the normal build network. `host` and named networks are left out with a warning. |
+| `extra_hosts` | Lines in the RUN steps' `/etc/hosts` | Same forms and limits as the service key. Egress rules are unchanged. |
+| `shm_size` | Size of the RUN steps' `/dev/shm` | At most 1024 MB (`DockerfileBuildShmSizeMaxMB`), since it is memory inside the 2048 MB build VM. |
+| `ulimits` | Resource limits of the RUN steps | Docker's names (`nofile`, `nproc`, `memlock`, …); a number or `{soft, hard}`; `-1` is unlimited. |
+| `labels` | Labels on the built image | Mapping or `key=value` list; at most 64 (`DockerfileBuildLabelsMax`). |
+
+`cache_to` is left out with a warning: Gregale keeps its own build cache, and
+builds do not push to your registry.
+
 ### Hostname and extra hosts
 
 `hostname` names the service's guest, and each `extra_hosts` entry becomes a
@@ -957,7 +990,7 @@ The scan reports every other Compose key instead of dropping it silently:
 
 | Keys | Result |
 |---|---|
-| `build` (`context`, `dockerfile`, `dockerfile_inline`, `args`, `target`, `secrets`, `ssh`), `command`, `cpus`, `depends_on`, `deploy` (`replicas`, `resources.limits.memory`, `resources.limits.cpus`), `entrypoint`, `expose`, `extra_hosts`, `healthcheck`, `hostname`, `image`, `mem_limit`, `ports`, `profiles`, `scale`, `secrets` (`environment:` sources), `configs` (`file:` and `content:` sources), `stop_grace_period`, `stop_signal`, `user`, `working_dir`, `x-gregale-*` | Applied. |
+| `build` (`context`, `dockerfile`, `dockerfile_inline`, `args`, `target`, `secrets`, `ssh`, `cache_from`, `network`, `extra_hosts`, `shm_size`, `ulimits`, `labels`), `command`, `cpus`, `depends_on`, `deploy` (`replicas`, `resources.limits.memory`, `resources.limits.cpus`), `entrypoint`, `expose`, `extra_hosts`, `healthcheck`, `hostname`, `image`, `mem_limit`, `ports`, `profiles`, `scale`, `secrets` (`environment:` sources), `configs` (`file:` and `content:` sources), `stop_grace_period`, `stop_signal`, `user`, `working_dir`, `x-gregale-*` | Applied. |
 | `environment`, `env_file` | Names applied: the plan lists each one without a value under **Needs a value**. Plain `environment:` values are imported only with `x-gregale-env-import: true`, on a reviewed deploy; `env_file` values are never imported. See above. |
 | `container_name`, `init`, `stdin_open`, `tty`, `platform: linux/amd64`, `x-*` extensions | Ignored without a warning; they have no effect on a microVM service. |
 | `volumes`, `tmpfs` | Warning: no persistent volumes or bind mounts; each start gets a fresh filesystem. |
@@ -968,7 +1001,8 @@ The scan reports every other Compose key instead of dropping it silently:
 | `dns`, `dns_search`, `domainname`, `mac_address` and other guest networking keys | Warning: guest networking is managed by the platform. |
 | `extra_hosts: name:host-gateway` | Warning: left out; a service has no host machine to reach. |
 | `labels`, `logging`, `pull_policy`, any other `platform` | Warning. |
-| Other `build.*` keys | Warning: the builder uses only `build.context`, `build.dockerfile`, `build.dockerfile_inline`, `build.args`, `build.target`, `build.secrets` and `build.ssh`. |
+| `build.cache_to` | Warning: Gregale keeps its own build cache. |
+| Other `build.*` keys | Warning: the builder uses only the `build` keys listed as applied above. |
 | Any other service key | Warning: not supported. |
 
 Managed database and cache services (for example `postgres`) do not report
