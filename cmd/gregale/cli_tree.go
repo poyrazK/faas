@@ -185,6 +185,8 @@ var cliTreeAliases = []cliTreeAlias{
 	// ADR-20261206194509: logins in and out as Playwright storageState.
 	{"sandbox browser state import", "sandbox-browser load-state"},
 	{"sandbox browser state export", "sandbox-browser save-state"},
+	{"sandbox browser pdf generate", "sandbox-browser pdf"},
+	{"sandbox browser screenshot capture", "sandbox-browser screenshot"},
 	{"sandbox browser watch", "sandbox-browser live"},
 	{"sandbox browser captcha", "sandbox-browser captcha-channels"},
 	{"sandbox browser", "sandbox-browser"},

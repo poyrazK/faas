@@ -664,7 +664,9 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-browser captcha-channels` | `gregale sandbox browser captcha` |
 | `gregale sandbox-browser live` | `gregale sandbox browser watch` |
 | `gregale sandbox-browser load-state` | `gregale sandbox browser state import` |
+| `gregale sandbox-browser pdf` | `gregale sandbox browser pdf generate` |
 | `gregale sandbox-browser save-state` | `gregale sandbox browser state export` |
+| `gregale sandbox-browser screenshot` | `gregale sandbox browser screenshot capture` |
 | `gregale sandbox-templates build` | `gregale sandbox template publish` |
 | `gregale secrets audit` | `gregale env audit` |
 | `gregale secrets check` | `gregale env check` |
