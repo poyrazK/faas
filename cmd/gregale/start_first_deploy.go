@@ -270,15 +270,57 @@ func (r *firstDeployRun) submit(ctx context.Context, statePath string, client *C
 	return cmdDeployTarballToExisting(ctx, []string{"--path", r.Source, "--app", "--name", r.App, "--source=worktree", "--environment=", "--yes", "--no-wait", "--idempotency-key", key}, false, execution)
 }
 
+// cmdResumeFirstDeploySettings runs only the saved post-accept settings step.
+// The hosted bridge supplies its private checkpoint directory and exact receipt
+// selectors. It never submits a deployment or reapplies an expired upload.
+func cmdResumeFirstDeploySettings(ctx context.Context, app, attemptID, deploymentID string) int {
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	receipt, err := client.GetDeploymentSubmission(ctx, app, attemptID)
+	if err != nil {
+		return printErr("Could not read the accepted first deployment", err)
+	}
+	if receipt.AttemptID != attemptID || !api.ValidDeploymentResponseCheckID(receipt.AppID) ||
+		!sameUUID(receipt.DeploymentID, deploymentID) || receipt.AcceptedAt.IsZero() {
+		return printErr("Invalid first-deploy settings recovery", errors.New("submission receipt does not match the selected deployment"))
+	}
+	d, err := client.GetDeployment(ctx, receipt.DeploymentID)
+	if err != nil {
+		return printErr("Could not read the accepted first deployment", err)
+	}
+	if !sameUUID(d.ID, receipt.DeploymentID) || d.AppID != receipt.AppID ||
+		scopeOrDefault(d.Scope) != api.DefaultEnvScope || d.Status != statusLive || !isCompletedDeployment(d) {
+		return printErr("First deployment is no longer ready for settings recovery", errors.New("use the live deployment from the original first-deploy attempt"))
+	}
+	run := firstDeployRun{ID: attemptID, App: app, AppID: receipt.AppID}
+	found := false
+	if err := run.withDeploySession(client, receipt.DeploymentID, func(s *savedDeploySession) error {
+		found = true
+		return s.applyFirstDeploySettings(ctx, client, receipt)
+	}); err != nil {
+		return printErr("Saved first deploy settings remain pending", err)
+	}
+	if !found {
+		return printErr("Saved first deploy settings remain pending", errors.New("the first deploy settings checkpoint is unavailable"))
+	}
+	return jsonOut(writeJSON(receipt))
+}
+
 func (r firstDeployRun) resumeSettings(ctx context.Context, c *Client, receipt api.DeploymentSubmissionReceipt) error {
 	return r.withDeploySession(c, receipt.DeploymentID, func(s *savedDeploySession) error {
-		if s.record.DeploymentID == "" {
-			if err := s.rememberSubmissionReceipt(receipt); err != nil {
-				return err
-			}
-		}
-		return s.applySettings(ctx, c)
+		return s.applyFirstDeploySettings(ctx, c, receipt)
 	})
+}
+
+func (s *savedDeploySession) applyFirstDeploySettings(ctx context.Context, c *Client, receipt api.DeploymentSubmissionReceipt) error {
+	if s.record.DeploymentID == "" {
+		if err := s.rememberSubmissionReceipt(receipt); err != nil {
+			return err
+		}
+	}
+	return s.applySettings(ctx, c)
 }
 
 func (r firstDeployRun) withDeploySession(c *Client, deploymentID string, use func(*savedDeploySession) error) error {

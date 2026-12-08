@@ -33,7 +33,7 @@ type storedUploadApproval struct {
 
 func (u *uploadStore) openDirectories() error {
 	plans := filepath.Join(u.root, "plans")
-	for _, dir := range []string{u.root, plans} {
+	for _, dir := range []string{u.root, plans, u.firstDeployCheckpoints()} {
 		if err := prepareUploadDirectory(dir); err != nil {
 			return fmt.Errorf("prepare private upload directory: %w", err)
 		}
@@ -41,9 +41,12 @@ func (u *uploadStore) openDirectories() error {
 	if err := u.restoreDirectories(plans); err != nil {
 		return err
 	}
+	if err := u.pruneFirstDeployCheckpoints(time.Now()); err != nil {
+		return err
+	}
 	// Unused upload URLs were process-local. Remove their archives and any
 	// abandoned source or checkpoint that has no matching journal record.
-	if err := clearUploadDirectory(u.root, func(name string) bool { return name == "plans" }); err != nil {
+	if err := clearUploadDirectory(u.root, func(name string) bool { return name == "plans" || name == "first-deploy" }); err != nil {
 		return err
 	}
 	return clearUploadDirectory(plans, func(name string) bool {
@@ -258,6 +261,7 @@ func (m *management) restoreUploadApprovals() error {
 				continue
 			}
 			p.firstDeployRecoveryUntil = recovered.firstDeployRecoveryUntil
+			p.firstDeploySettingsPending = recovered.firstDeploySettingsPending
 		} else if len(m.plans)+len(m.environmentPlans) >= maxReleasePlans {
 			return errors.New("invalid stored upload plan capacity")
 		}

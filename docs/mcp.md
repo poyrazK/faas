@@ -5040,6 +5040,9 @@ that ID, `apply: true`, and an application GET path such as `/items/5`. If an
 approval is required, follow the review link and retry with the same arguments.
 If the deployment is pending, continue with the same ID and path. After
 acceptance, continuing can observe and verify the release without `apply`.
+If a restart leaves `configuration_pending` for `manifest_settings`, follow
+the returned recovery with `apply: true`. This resumes the saved settings on
+the accepted deployment before checking its response.
 If the result is `configuration_pending` for `postgres_changes`, continue with
 the same ID until `install_command` appears. Run that command from the source
 directory on the machine with the Postgres owner connection, then continue the

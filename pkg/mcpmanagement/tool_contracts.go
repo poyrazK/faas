@@ -403,7 +403,7 @@ func toolSuccessSchema(name string, detailed bool) map[string]any {
 		add("boolean", "verified", "public_access_verified")
 		add("object", "deployment", "verification")
 		if detailed {
-			props["configuration_pending"] = map[string]any{"type": "string", "enum": []string{"postgres_changes"}}
+			props["configuration_pending"] = map[string]any{"type": "string", "enum": []string{"postgres_changes", "manifest_settings"}}
 			add("string", "install_command")
 		}
 		props["status"] = map[string]any{"type": "string", "enum": []string{"review_required", "applying", "pending", "configuration_pending", "deployment_failed", "response_failed", "verified"}}

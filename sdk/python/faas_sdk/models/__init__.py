@@ -1333,6 +1333,7 @@ from .git_hub_webhook_activity_status import GitHubWebhookActivityStatus
 from .grace_window_response import GraceWindowResponse
 from .guarded_debug_regression_action_request import GuardedDebugRegressionActionRequest
 from .guarded_debug_regression_action_request_action import GuardedDebugRegressionActionRequestAction
+from .host_entry import HostEntry
 from .hosting_route_check_result import HostingRouteCheckResult
 from .hosting_route_check_result_status import HostingRouteCheckResultStatus
 from .hosting_route_check_set import HostingRouteCheckSet
@@ -5296,6 +5297,7 @@ __all__ = (
     "GraceWindowResponse",
     "GuardedDebugRegressionActionRequest",
     "GuardedDebugRegressionActionRequestAction",
+    "HostEntry",
     "HostingRouteCheckResult",
     "HostingRouteCheckResultStatus",
     "HostingRouteCheckSet",

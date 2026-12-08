@@ -47,13 +47,14 @@ const (
 
 // uploadStore holds pending uploads and the directories plans deploy from.
 type uploadStore struct {
-	mu      sync.Mutex
-	root    string
-	base    string
-	uploads map[string]*sourceUpload
-	tokens  map[string]string
-	dirs    map[string]planDir
-	state   *StateStore
+	mu                  sync.Mutex
+	root                string
+	base                string
+	uploads             map[string]*sourceUpload
+	tokens              map[string]string
+	dirs                map[string]planDir
+	state               *StateStore
+	lastCheckpointPrune time.Time
 	// freeBytes reports the free space under root; tests replace it.
 	freeBytes func(string) (int64, error)
 }
@@ -99,6 +100,59 @@ func randomHex(n int) (string, error) {
 
 func (u *uploadStore) tarball(id string) string { return filepath.Join(u.root, id+".tar.gz") }
 
+// First-deploy settings may still need recovery after staged source and its
+// approval expire. Only the private CLI state lives in this directory.
+func (u *uploadStore) firstDeployCheckpoints() string {
+	return filepath.Join(u.root, "first-deploy")
+}
+
+func (u *uploadStore) firstDeployCheckpoint(planID string) string {
+	return filepath.Join(u.firstDeployCheckpoints(), planID)
+}
+
+func (u *uploadStore) keepFirstDeployCheckpoint(planID, legacy string) (string, error) {
+	path := u.firstDeployCheckpoint(planID)
+	if legacy != "" && privateUploadDirectory(legacy) {
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+			if err := os.Rename(legacy, path); err != nil {
+				return "", err
+			}
+		}
+	}
+	if err := prepareUploadDirectory(path); err != nil {
+		return "", err
+	}
+	now := time.Now()
+	return path, os.Chtimes(path, now, now)
+}
+
+func (u *uploadStore) pruneFirstDeployCheckpoints(now time.Time) error {
+	if now.Sub(u.lastCheckpointPrune) < releasePlanTTL {
+		return nil
+	}
+	entries, err := os.ReadDir(u.firstDeployCheckpoints())
+	if err != nil {
+		return err
+	}
+	cutoff := now.Add(-firstDeployReceiptTTL - api.AgentApprovalTTL - localDeployTimeout)
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if info.ModTime().Before(cutoff) {
+			if err := os.RemoveAll(u.firstDeployCheckpoint(entry.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	u.lastCheckpointPrune = now
+	return nil
+}
+
 // pruneLocked forgets expired uploads and removes directories past their use.
 func (u *uploadStore) pruneLocked() error {
 	now := time.Now()
@@ -132,7 +186,7 @@ func (u *uploadStore) pruneLocked() error {
 		removeUploadPlanFiles(dir)
 		delete(u.dirs, dir)
 	}
-	return nil
+	return u.pruneFirstDeployCheckpoints(now)
 }
 
 // create reserves a one-time upload for one grant and app.

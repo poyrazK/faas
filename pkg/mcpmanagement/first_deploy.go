@@ -108,6 +108,12 @@ func (m *management) continueFirstDeploy(ctx context.Context, args firstDeployAr
 		return out, nil
 	}
 
+	if pending, err := m.continueFirstDeploySettings(ctx, args, &out, d); err != nil {
+		return nil, err
+	} else if pending {
+		return out, nil
+	}
+
 	if configuration := d.Configuration; configuration != nil &&
 		(configuration.PostgresChanges == api.DeploymentPostgresChangesPending ||
 			configuration.PostgresChanges == api.DeploymentPostgresChangesPendingInstall) {
@@ -149,6 +155,84 @@ func (m *management) continueFirstDeploy(ctx context.Context, args firstDeployAr
 		out.Recovery = &next
 	}
 	return &guardedRead{value: out, check: guard.check}, nil
+}
+
+func (m *management) continueFirstDeploySettings(ctx context.Context, args firstDeployArgs, out *firstDeployResult, d api.DeploymentResponse) (bool, error) {
+	m.mu.Lock()
+	p := m.plans[args.PlanID]
+	if p == nil {
+		m.mu.Unlock()
+		return false, invalid("invalid_plan", "the accepted first deploy is no longer retained")
+	}
+	if !p.firstDeploySettingsPending {
+		m.mu.Unlock()
+		return false, nil
+	}
+	if !args.Apply || p.localInFlight {
+		out.Status, out.ConfigurationPending = "configuration_pending", "manifest_settings"
+		next := m.recoveryTool(Recovery{Action: "retry_same_plan", ReuseInputs: args.Path != "/"},
+			continueFirstDeployTool, map[string]any{"plan_id": args.PlanID, "apply": true})
+		if p.localInFlight {
+			next = m.recoveryTool(Recovery{Action: "retry_read", ReuseInputs: args.Path != "/"},
+				continueFirstDeployTool, map[string]any{"plan_id": args.PlanID, "apply": false})
+		}
+		out.Recovery = &next
+		m.mu.Unlock()
+		return true, nil
+	}
+	p.localInFlight = true
+	source := p.LocalSource
+	m.mu.Unlock()
+
+	err := m.resumeFirstDeploySettings(ctx, args.PlanID, out.App, d, source)
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p.localInFlight = false
+	if err != nil {
+		return false, err
+	}
+	p.firstDeploySettingsPending = false
+	if err := m.persistPlans(); err != nil {
+		p.firstDeploySettingsPending = true
+		return false, err
+	}
+	return false, nil
+}
+
+func (m *management) resumeFirstDeploySettings(ctx context.Context, planID, app string, d api.DeploymentResponse, source *localSourcePlan) error {
+	uploads := m.opts.uploads
+	if uploads == nil || m.opts.LocalCLI == nil {
+		return invalid("cli_unavailable", "the CLI is required to resume the saved first-deploy settings")
+	}
+	checkpoint := uploads.firstDeployCheckpoint(planID)
+	if !privateUploadDirectory(checkpoint) {
+		// Older bridges saved the CLI state alongside the staged source.
+		if source == nil || !source.Uploaded {
+			return invalid("configuration_pending", "the first-deploy settings checkpoint is unavailable")
+		}
+		unpin, err := uploads.pinDir(source.Path)
+		if err != nil {
+			return err
+		}
+		defer unpin()
+		checkpoint = uploadPlanCLIStateDir(source.Path)
+		if !privateUploadDirectory(checkpoint) {
+			return invalid("configuration_pending", "the first-deploy settings checkpoint is unavailable")
+		}
+	}
+	ctx = context.WithValue(ctx, hostedCLIStateKey{}, checkpoint)
+	attemptID := api.HostedFirstDeployAttemptID(localDeployIdempotencyKey(planID))
+	data, err := m.runCLI(ctx, []string{"release", "resume", d.ID, "--app", app, "--first-deploy-attempt", attemptID}, nil)
+	if err != nil {
+		return err
+	}
+	var receipt api.DeploymentSubmissionReceipt
+	if json.Unmarshal(data, &receipt) != nil || receipt.AttemptID != attemptID ||
+		receipt.AppID != d.AppID || !promotionServingMatches(receipt.DeploymentID, d.ID) || receipt.AcceptedAt.IsZero() {
+		return invalid("invalid_response", "settings recovery did not confirm the exact first deployment")
+	}
+	return nil
 }
 
 func (m *management) firstDeployPlan(ctx context.Context, args firstDeployArgs) (firstDeployResult, string, any, error) {
@@ -228,5 +312,19 @@ func (m *management) recoverFirstDeployReceipt(ctx context.Context, p *releasePl
 		return nil, err
 	}
 	p.AppID = target.AppID
+	if uploads := m.opts.uploads; uploads != nil && p.LocalSource != nil && p.LocalSource.Uploaded {
+		if unpin, err := uploads.pinDir(p.LocalSource.Path); err == nil {
+			defer unpin()
+			legacy := uploadPlanCLIStateDir(p.LocalSource.Path)
+			if privateUploadDirectory(legacy) {
+				if _, err := uploads.keepFirstDeployCheckpoint(p.ID, legacy); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	// The native receipt proves submission only. A child process may have
+	// stopped before applying its saved manifest settings.
+	p.firstDeploySettingsPending = true
 	return m.saveLocalDeployReceipt(p, receipt, native.AcceptedAt)
 }

@@ -239,6 +239,7 @@ func (m *management) applyLocalDeploy(ctx context.Context, args applyArgs) (any,
 		receipt, err := m.checkUploadApproval(ctx, p)
 		if receipt != nil || err != nil {
 			if err == nil {
+				p.firstDeploySettingsPending = p.HostedFirstDeploy
 				receipt, err = m.saveLocalDeployReceipt(p, receipt, time.Now())
 			}
 			m.mu.Unlock()
@@ -278,6 +279,7 @@ func (m *management) applyLocalDeploy(ctx context.Context, args applyArgs) (any,
 		// Store the recovery window before submission. It outlives the
 		// write deadline and contains no staged source or approval metadata.
 		p.firstDeployRecoveryUntil = p.ExpiresAt.Add(firstDeployReceiptTTL)
+		p.firstDeploySettingsPending = true
 		if err := m.persistPlans(); err != nil {
 			p.localInFlight = false
 			m.mu.Unlock()
@@ -293,6 +295,7 @@ func (m *management) applyLocalDeploy(ctx context.Context, args applyArgs) (any,
 	defer m.mu.Unlock()
 	p.localInFlight = false
 	p.AppID, p.appHash, p.result = attempt.AppID, attempt.appHash, attempt.result
+	p.firstDeploySettingsPending = attempt.firstDeploySettingsPending
 	if err != nil {
 		return nil, m.retainUploadApproval(ctx, p, err)
 	}
@@ -410,7 +413,15 @@ func (m *management) runLocalDeploy(ctx context.Context, p *releasePlan) (any, e
 		// Resumable upload approvals bind to the original commit URL. Keep
 		// the CLI checkpoint with this plan so the same CLI invocation can
 		// recover that upload on retry, including after approval.
-		ctx = context.WithValue(ctx, hostedCLIStateKey{}, uploadPlanCLIStateDir(source.Path))
+		checkpoint := uploadPlanCLIStateDir(source.Path)
+		if p.HostedFirstDeploy {
+			var err error
+			checkpoint, err = m.opts.uploads.keepFirstDeployCheckpoint(p.ID, checkpoint)
+			if err != nil {
+				return nil, err
+			}
+		}
+		ctx = context.WithValue(ctx, hostedCLIStateKey{}, checkpoint)
 	}
 	if p.uploadApproval != nil {
 		args = append(args, "--resume-upload-id", p.uploadApproval.uploadID)
@@ -423,7 +434,11 @@ func (m *management) runLocalDeploy(ctx context.Context, p *releasePlan) (any, e
 	if err := json.Unmarshal(out, &receipt); err != nil || validateSegment(receipt.ID, "deployment_id") != nil {
 		return nil, invalid("invalid_response", "the CLI returned no deployment receipt; inspect the app's deployments before retrying this plan")
 	}
-	return m.localDeployResult(ctx, p, receipt)
+	value, err := m.localDeployResult(ctx, p, receipt)
+	if err == nil {
+		p.firstDeploySettingsPending = false
+	}
+	return value, err
 }
 
 type localDeployReceipt struct {

@@ -12,24 +12,25 @@ import (
 )
 
 type storedPlan struct {
-	Failure                  *planFailure          `json:",omitempty"`
-	ConfigReceipt            *api.EnvBatchResponse `json:",omitempty"`
-	Provision                *nativeProvision      `json:",omitempty"`
-	OperationRequest         json.RawMessage       `json:",omitempty"`
-	ConfigReceiptProof       string                `json:",omitempty"`
-	LocalReceipt             json.RawMessage       `json:",omitempty"`
-	RegressionResult         *api.DebugRegressionReview
-	BudgetResult             *api.EnvironmentRouteBudgets
-	Plan                     releasePlan
-	AppHash                  [32]byte
-	LatestID                 string
-	Attempted                bool
-	Result                   *api.DeploymentResponse
-	Promoted                 *api.DeploymentResponse
-	PromotionAttempted       bool
-	FirstDeployRecoveryUntil time.Time `json:",omitzero"`
-	PromotionApprovalID      string    `json:",omitempty"`
-	Review                   *api.AppReleaseReview
+	Failure                    *planFailure          `json:",omitempty"`
+	ConfigReceipt              *api.EnvBatchResponse `json:",omitempty"`
+	Provision                  *nativeProvision      `json:",omitempty"`
+	OperationRequest           json.RawMessage       `json:",omitempty"`
+	ConfigReceiptProof         string                `json:",omitempty"`
+	LocalReceipt               json.RawMessage       `json:",omitempty"`
+	RegressionResult           *api.DebugRegressionReview
+	BudgetResult               *api.EnvironmentRouteBudgets
+	Plan                       releasePlan
+	AppHash                    [32]byte
+	LatestID                   string
+	Attempted                  bool
+	Result                     *api.DeploymentResponse
+	Promoted                   *api.DeploymentResponse
+	PromotionAttempted         bool
+	FirstDeploySettingsPending bool      `json:",omitempty"`
+	FirstDeployRecoveryUntil   time.Time `json:",omitzero"`
+	PromotionApprovalID        string    `json:",omitempty"`
+	Review                     *api.AppReleaseReview
 }
 
 func (m *management) restorePlans() error {
@@ -47,6 +48,10 @@ func (m *management) restorePlans() error {
 	for id, record := range records {
 		p := record.Plan
 		p.firstDeployRecoveryUntil = record.FirstDeployRecoveryUntil
+		p.firstDeploySettingsPending = record.FirstDeploySettingsPending
+		if p.firstDeploySettingsPending && (!p.HostedFirstDeploy || p.Action != "local_deploy" || !record.Attempted) {
+			return errors.New("stored first deploy settings binding mismatch")
+		}
 		if !p.firstDeployRecoveryUntil.IsZero() && (!p.HostedFirstDeploy || p.Action != "local_deploy" ||
 			p.Scope != api.DefaultEnvScope || !api.ValidAppSlug(p.App) || !validUploadHex(id, 32) ||
 			p.AccountID == "" || (m.opts.accountID != "" && p.AccountID != m.opts.accountID) || !record.Attempted ||
@@ -224,7 +229,7 @@ func (m *management) persistPlans() error {
 				return err
 			}
 		}
-		records[id] = storedPlan{Failure: p.failure, ConfigReceipt: p.configReceipt, LocalReceipt: receipt, RegressionResult: p.regressionResult, BudgetResult: p.budgetResult, Plan: plan, AppHash: p.appHash, LatestID: p.latestID, Attempted: p.attempted, Result: p.result, Promoted: p.promoted, PromotionAttempted: p.promotionAttempted, PromotionApprovalID: p.promotionApprovalID, FirstDeployRecoveryUntil: p.firstDeployRecoveryUntil, Review: p.review}
+		records[id] = storedPlan{Failure: p.failure, ConfigReceipt: p.configReceipt, LocalReceipt: receipt, RegressionResult: p.regressionResult, BudgetResult: p.budgetResult, Plan: plan, AppHash: p.appHash, LatestID: p.latestID, Attempted: p.attempted, Result: p.result, Promoted: p.promoted, PromotionAttempted: p.promotionAttempted, PromotionApprovalID: p.promotionApprovalID, FirstDeployRecoveryUntil: p.firstDeployRecoveryUntil, FirstDeploySettingsPending: p.firstDeploySettingsPending, Review: p.review}
 		if p.Operation != nil {
 			r := records[id]
 			r.OperationRequest = p.Operation.Request

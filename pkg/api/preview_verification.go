@@ -145,6 +145,21 @@ func (r PreviewVerificationResponse) Matches(slug, head, deploymentID string) bo
 		r.Verified == (r.HTTPStatus < 300) && !r.CheckedAt.IsZero()
 }
 
+// ReviewOrigin returns the dashboard origin for a verified release's canonical
+// link, including a link pinned to a PR head that reused the deployment.
+func (r PreviewVerificationResponse) ReviewOrigin() string {
+	link, err := url.Parse(r.ReviewURL)
+	if err != nil || !r.Verified || link.User != nil || link.Hostname() == "" {
+		return ""
+	}
+	plain := PreviewDeploymentReviewURL(link.Host, r.RootSlug, r.DeploymentID)
+	pinned := PreviewVerificationReviewURL(link.Host, r.RootSlug, r.DeploymentID, r.CommitSHA)
+	if r.ReviewURL != plain && r.ReviewURL != pinned {
+		return ""
+	}
+	return "https://" + link.Host
+}
+
 func (c *Client) VerifyPreview(ctx context.Context, slug string, request PreviewVerificationRequest) (PreviewVerificationResponse, error) {
 	var out PreviewVerificationResponse
 	if err := request.Validate(); err != nil {
@@ -156,11 +171,8 @@ func (c *Client) VerifyPreview(ctx context.Context, slug string, request Preview
 	if !out.Matches(slug, request.CommitSHA, out.DeploymentID) || !request.MatchesDeployment(out.DeploymentID) {
 		return PreviewVerificationResponse{}, fmt.Errorf("preview verification did not identify the requested preview, commit and deployment")
 	}
-	if out.ReviewURL != "" {
-		link, err := url.Parse(out.ReviewURL)
-		if err != nil || !out.Verified || link.User != nil || PreviewDeploymentReviewURL(link.Host, slug, out.DeploymentID) != out.ReviewURL {
-			return PreviewVerificationResponse{}, fmt.Errorf("preview verification returned an invalid deployment review link")
-		}
+	if out.ReviewURL != "" && out.ReviewOrigin() == "" {
+		return PreviewVerificationResponse{}, fmt.Errorf("preview verification returned an invalid deployment review link")
 	}
 	return out, nil
 }

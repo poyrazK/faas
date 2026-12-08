@@ -205,6 +205,21 @@ class StagedProductionActionTest(unittest.TestCase):
             self.assertEqual(json.load(response), {"id": CANDIDATE, "traffic_percent": 100})
         self.assertEqual(self.serving, CANDIDATE)
 
+    def test_reports_verified_if_traffic_moves_before_polling(self):
+        probe = self.application_response
+        def promoted_before_poll():
+            self.staged["traffic_percent"] = 1
+            return probe()
+        self.application_response = promoted_before_poll
+
+        result = self.run_action()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("status=verified", self.output.read_text())
+        self.assertIn("http-status=200", self.output.read_text())
+        self.assertEqual(self.check["conclusion"], "success")
+        self.assertIn("now receiving 1% of production traffic", self.summary.read_text())
+        self.assertNotIn("release traffic promote", self.summary.read_text())
+
     def test_opt_in_is_sent_with_the_reviewed_stage_request(self):
         self.publish_verification_status = True
         result = self.run_action()

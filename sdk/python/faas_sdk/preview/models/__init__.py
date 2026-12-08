@@ -2951,6 +2951,7 @@ from .guarded_debug_regression_action_request import GuardedDebugRegressionActio
 from .guarded_debug_regression_action_request_action import GuardedDebugRegressionActionRequestAction
 from .held_link_review import HeldLinkReview
 from .held_links_response import HeldLinksResponse
+from .host_entry import HostEntry
 from .hosted_task_binding_check import HostedTaskBindingCheck
 from .hosted_task_binding_result import HostedTaskBindingResult
 from .hosted_task_binding_result_name import HostedTaskBindingResultName
@@ -11423,6 +11424,7 @@ __all__ = (
     "HostedTaskSourceReview",
     "HostedTaskSourceReviewKind",
     "HostedTaskSourceReviewSourceSha256",
+    "HostEntry",
     "HostingRouteCheckResult",
     "HostingRouteCheckResultStatus",
     "HostingRouteCheckSet",

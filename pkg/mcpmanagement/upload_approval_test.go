@@ -120,7 +120,7 @@ func testHostedUploadApprovalWindow(t *testing.T, scenario, wantCode string, res
 		}
 		if attempts == 1 {
 			if restart {
-				if err := os.Mkdir(checkpointDir, 0700); err != nil {
+				if err := os.MkdirAll(checkpointDir, 0700); err != nil {
 					t.Fatal(err)
 				}
 				if err := os.WriteFile(checkpoint, []byte(uploadID), 0600); err != nil {

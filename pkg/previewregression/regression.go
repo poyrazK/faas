@@ -142,7 +142,7 @@ func previewDashboardOrigin(ctx context.Context, client *api.Client, preview api
 		proof := diagnosis.Verification
 		if proof.Matches(preview.Slug, env.CommitSHA, member.DeploymentID) {
 			if proof.Verified {
-				if base := origin(proof.ReviewURL, api.PreviewDeploymentReviewURL); base != "" {
+				if base := proof.ReviewOrigin(); base != "" {
 					return base
 				}
 			} else if proof.Diagnostics != nil {

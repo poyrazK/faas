@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,6 +28,8 @@ func TestFirstDeployMCPResumesPrivateFastAPIAfterRestart(t *testing.T) {
 	var nativeAttempt string
 	var acceptedAt time.Time
 	var submissions int
+	var settingsRestores atomic.Int32
+	var badSettingsReceipt atomic.Bool
 	var publishReceipt bool
 	var pendingCapture api.PostgresChangesPendingInstall
 
@@ -83,9 +86,34 @@ func TestFirstDeployMCPResumesPrivateFastAPIAfterRestart(t *testing.T) {
 		uploads.freeBytes = nil
 		return uploads
 	}
-	cli := func(_ context.Context, args []string, _ []byte) (LocalCLIResult, error) {
+	cli := func(ctx context.Context, args []string, _ []byte) (LocalCLIResult, error) {
 		if slices.Contains(args, "--plan") {
 			return LocalCLIResult{Stdout: []byte(`{"slug":"alpha","health_path":"/"}`)}, nil
+		}
+		checkpoint, _ := ctx.Value(hostedCLIStateKey{}).(string)
+		if checkpoint == "" {
+			t.Fatal("first deploy did not use a durable CLI checkpoint")
+		}
+		settings := filepath.Join(checkpoint, "settings-fixture")
+		if args[0] == "release" {
+			backend.mu.Lock()
+			defer backend.mu.Unlock()
+			want := []string{"release", "resume", response.deployment.ID, "--app", "alpha", "--first-deploy-attempt", nativeAttempt}
+			if !slices.Equal(args, want) {
+				t.Fatalf("settings recovery lost deployment identity: got %v, want %v", args, want)
+			}
+			if got, err := os.ReadFile(settings); err != nil || string(got) != nativeAttempt {
+				t.Fatalf("the checkpoint was lost with the staged upload: %q (%v)", got, err)
+			}
+			settingsRestores.Add(1)
+			deploymentID := response.deployment.ID
+			if badSettingsReceipt.Load() {
+				deploymentID = applicationResponseProjectID
+			}
+			data, _ := json.Marshal(api.DeploymentSubmissionReceipt{
+				AttemptID: nativeAttempt, AppID: response.app.ID, DeploymentID: deploymentID, AcceptedAt: acceptedAt,
+			})
+			return LocalCLIResult{Stdout: data}, nil
 		}
 		credential := args[slices.Index(args, "--idempotency-key")+1]
 		if target := slices.Index(args, "--first-deploy-target"); target < 0 || args[target+1] != response.app.ID {
@@ -97,7 +125,10 @@ func TestFirstDeployMCPResumesPrivateFastAPIAfterRestart(t *testing.T) {
 		nativeAttempt = api.HostedFirstDeployAttemptID(credential)
 		acceptedAt = time.Now().UTC()
 		backend.keys[credential] = response.deployment.ID
-		return LocalCLIResult{Stderr: []byte(`{"code":"transport_error","title":"Connection closed"}`), ExitCode: 3}, nil
+		if err := os.WriteFile(settings, []byte(nativeAttempt), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return LocalCLIResult{Stderr: []byte(`{"code":"invalid_request","title":"Saved deploy settings remain pending"}`), ExitCode: 1}, nil
 	}
 	client := api.NewClient(server.URL, testToken).SetCompletionCache(nil)
 	connect := func() (*mcp.ClientSession, func()) {
@@ -141,14 +172,14 @@ func TestFirstDeployMCPResumesPrivateFastAPIAfterRestart(t *testing.T) {
 	closeFirst()
 
 	// Expire both the review and its staged source while the native receipt
-	// remains retained. Neither an expired write nor a second CLI run is needed.
+	// remains retained. The settings checkpoint lives longer than its staged source.
 	const plansKey = "plans/account-one/grant-one"
 	var records map[string]storedPlan
 	if err := journal.read(plansKey, &records); err != nil {
 		t.Fatal(err)
 	}
 	record := records[id]
-	if record.FirstDeployRecoveryUntil.IsZero() || len(record.LocalReceipt) != 0 {
+	if record.FirstDeployRecoveryUntil.IsZero() || !record.FirstDeploySettingsPending || len(record.LocalReceipt) != 0 {
 		t.Fatalf("the native attempt was not retained before submission: %+v", record)
 	}
 	record.Plan.ExpiresAt = time.Now().Add(-time.Minute)
@@ -189,8 +220,28 @@ func TestFirstDeployMCPResumesPrivateFastAPIAfterRestart(t *testing.T) {
 	// The completed acceptance receipt survives without source or reapply.
 	third, closeThird := connect()
 	defer closeThird()
+	manifestPending := callTool(t, t.Context(), third, continueFirstDeployTool, observe, false)
+	if string(manifestPending["status"]) != `"configuration_pending"` || string(manifestPending["configuration_pending"]) != `"manifest_settings"` ||
+		json.Unmarshal(manifestPending["recovery"], &recovery) != nil || !recovery.ReuseInputs || recovery.Arguments["apply"] != true ||
+		settingsRestores.Load() != 0 || response.checks != 0 {
+		t.Fatalf("read-only recovery must expose pending settings without verifying or applying: %v", manifestPending)
+	}
+	applySettings := maps.Clone(observe)
+	maps.Copy(applySettings, recovery.Arguments)
+	badSettingsReceipt.Store(true)
+	callTool(t, t.Context(), third, continueFirstDeployTool, applySettings, true)
+	badSettingsReceipt.Store(false)
+	if response.checks != 0 || settingsRestores.Load() != 1 {
+		t.Fatal("the incorrect settings acknowledgement was accepted")
+	}
+
 	configuration := api.NewDeploymentConfigurationStatus("", "")
 	response.deployment.Configuration = &configuration
+	configuration.PostgresChanges = api.DeploymentPostgresChangesPending
+	configured := callTool(t, t.Context(), third, continueFirstDeployTool, applySettings, false)
+	if string(configured["configuration_pending"]) != `"postgres_changes"` || settingsRestores.Load() != 2 || response.checks != 0 {
+		t.Fatalf("manifest recovery did not advance to the Postgres gate: %v", configured)
+	}
 	const capture = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	for _, tc := range []struct {
 		phase, deployment, command string
@@ -232,7 +283,7 @@ func TestFirstDeployMCPResumesPrivateFastAPIAfterRestart(t *testing.T) {
 	}
 	response.result.DeploymentID = applicationResponseProjectID
 	callTool(t, t.Context(), third, continueFirstDeployTool, observe, true)
-	if submissions != 1 || len(backend.keys) != 1 || response.checks != 2 {
+	if submissions != 1 || len(backend.keys) != 1 || response.checks != 2 || settingsRestores.Load() != 2 {
 		t.Fatalf("CLI submissions=%d native submissions=%d checks=%d", submissions, len(backend.keys), response.checks)
 	}
 }

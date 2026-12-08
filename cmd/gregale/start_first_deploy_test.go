@@ -225,3 +225,60 @@ postgres_changes:
 		t.Fatalf("accepted release skipped its saved manifest settings: %+v", f.app)
 	}
 }
+
+func TestHostedFirstDeploySettingsResumeUsesExactAcceptedReceipt(t *testing.T) {
+	f := newDeployResumeFixture()
+	f.app.ID = "11111111-1111-4111-8111-111111111111"
+	f.dep.ID, f.dep.AppID = "22222222-2222-4222-8222-222222222222", f.app.ID
+	attempt := api.HostedFirstDeployAttemptID("fixture")
+	deployReliabilityCLI(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/apps/demo/deployment-submissions/"+attempt {
+			_ = json.NewEncoder(w).Encode(api.DeploymentSubmissionReceipt{
+				AttemptID: attempt, AppID: f.app.ID, DeploymentID: f.dep.ID, AcceptedAt: time.Now(),
+			})
+			return
+		}
+		f.serve(w, r)
+	})
+	source := t.TempDir()
+	if err := os.WriteFile(filepath.Join(source, "gregale.yaml"), []byte(resumeManifest), 0600); err != nil {
+		t.Fatal(err)
+	}
+	client, err := authedClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, lock, err := newSavedDeploySession(t.Context(), client, f.app.Slug, f.app.ID, source, "fixture", nil, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session.record.AttemptID = attempt
+	if err := session.save(); err != nil {
+		t.Fatal(err)
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(source); err != nil {
+		t.Fatal(err)
+	}
+	resume := func(id string) int {
+		osStdout.(*bytes.Buffer).Reset()
+		return cmdDeployResume(t.Context(), []string{id, "--app", f.app.Slug, "--first-deploy-attempt", attempt})
+	}
+	if code := resume("33333333-3333-4333-8333-333333333333"); code == 0 || f.patches != 0 {
+		t.Fatalf("settings recovery used a different deployment: exit=%d patches=%d", code, f.patches)
+	}
+	if code := resume(f.dep.ID); code != 0 {
+		t.Fatalf("settings recovery failed: exit=%d %v", code, osStderr)
+	}
+	var receipt api.DeploymentSubmissionReceipt
+	if err := json.Unmarshal(osStdout.(*bytes.Buffer).Bytes(), &receipt); err != nil ||
+		receipt.AttemptID != attempt || receipt.DeploymentID != f.dep.ID || receipt.AppID != f.app.ID {
+		t.Fatalf("settings receipt = %+v, %v", receipt, err)
+	}
+	if code := resume(f.dep.ID); code != 0 || f.patches != 2 || f.submissions != 0 ||
+		f.app.Manifest.RequestTimeoutS != 30 || f.app.ScalingPolicy == nil || f.app.ScalingPolicy.MaxInstances != 3 {
+		t.Fatalf("settings were not recovered exactly once: exit=%d patches=%d submissions=%d", code, f.patches, f.submissions)
+	}
+}
