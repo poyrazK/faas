@@ -1549,6 +1549,7 @@ export type { HostedTaskSourceEntry } from './models/HostedTaskSourceEntry.js';
 export type { HostedTaskSourceIntent } from './models/HostedTaskSourceIntent.js';
 export type { HostedTaskSourcePrepare } from './models/HostedTaskSourcePrepare.js';
 export type { HostedTaskSourceReview } from './models/HostedTaskSourceReview.js';
+export type { HostEntry } from './models/HostEntry.js';
 export type { HostingRouteCheckResult } from './models/HostingRouteCheckResult.js';
 export type { HostingRouteCheckSet } from './models/HostingRouteCheckSet.js';
 export type { Id32 } from './models/Id32.js';
