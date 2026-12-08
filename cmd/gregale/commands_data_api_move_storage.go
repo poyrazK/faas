@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -74,18 +75,36 @@ func moveDataAPIStorage(ctx context.Context, client *api.Client, opts dataAPIMov
 	if err != nil {
 		return err
 	}
-	// A temporary policy lets the server key write every file as its owner,
-	// whatever the API's storage policies say; it goes when the copy ends.
-	if _, err := target.Exec(ctx, datamove.StorageGrantSQL); err != nil {
-		return fmt.Errorf("allow the copy on api.storage_objects: %w", err)
+	// Temporary policies let the server key write every file as its owner,
+	// whatever the API's storage policies say. They go when the copy ends,
+	// and stop granting by themselves if it dies: each carries a deadline
+	// the copy keeps pushing forward.
+	var deadline time.Time
+	renew := func() error {
+		if time.Until(deadline) > api.DataAPIMoveStorageGrantWindow/3 {
+			return nil
+		}
+		// The deadline is the database's clock, which the policy reads.
+		var serverDeadline time.Time
+		if err := target.QueryRow(ctx, "SELECT statement_timestamp() + make_interval(secs => $1)", api.DataAPIMoveStorageGrantWindow.Seconds()).Scan(&serverDeadline); err != nil {
+			return fmt.Errorf("read the database clock: %w", err)
+		}
+		if _, err := target.Exec(ctx, datamove.StorageGrantSQL(serverDeadline)); err != nil {
+			return fmt.Errorf("allow the copy on api.storage_objects: %w", err)
+		}
+		deadline = time.Now().Add(api.DataAPIMoveStorageGrantWindow)
+		return nil
+	}
+	if err := renew(); err != nil {
+		return err
 	}
 	defer func() {
 		if _, err := target.Exec(context.WithoutCancel(ctx), datamove.StorageRevokeSQL); err != nil {
-			PrintWarn(osStderr, "Could not remove the temporary policy gregale_move_storage on api.storage_objects; drop it: %v", err)
+			PrintWarn(osStderr, "Could not remove the temporary gregale_move_storage_* policies on api.storage_objects (they stop granting by %s); drop them: %v", deadline.Format(time.RFC3339), err)
 		}
 	}()
 	copier := datamove.StorageCopy{SupabaseURL: supabaseURL, ServiceKey: serviceKey, DataAPIURL: dataAPIURL, ServerKey: serverKey,
-		HTTP: &http.Client{Timeout: api.DataAPIStorageTransferTimeout + api.DataAPIStorageTransferTimeout/2}, Existing: existing, Buckets: inv.Buckets}
+		HTTP: &http.Client{Timeout: api.DataAPIStorageTransferTimeout + api.DataAPIStorageTransferTimeout/2}, Existing: existing, Buckets: inv.Buckets, Renew: renew}
 	res, err := copier.Copy(ctx, inv.Objects, func(format string, args ...any) { PrintProgress(osStderr, format, args...) })
 	if res != nil {
 		r.Storage = &dataAPIMoveStorageReceipt{Copied: res.Copied, Skipped: res.Skipped, Bytes: res.Bytes, Failures: len(res.Failures)}

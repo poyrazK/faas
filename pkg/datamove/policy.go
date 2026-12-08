@@ -32,7 +32,7 @@ var supabaseRoles = map[string]bool{"anon": true, "authenticated": true, "servic
 // PUBLIC keep their expressions; policies for anon, authenticated or
 // service_role apply to every role with the matching auth.role() condition
 // added. A policy naming any other role is reported and not applied.
-func TranslatePolicy(p Policy) (string, *Problem) {
+func TranslatePolicy(p Policy, kind Kind) (string, *Problem) {
 	var mapped []string
 	public := false
 	for _, role := range p.Roles {
@@ -60,7 +60,27 @@ func TranslatePolicy(p Policy) (string, *Problem) {
 	}
 	fmt.Fprintf(&b, " FOR %s", p.Command)
 	using, check := p.Using, p.Check
-	if condition != "" {
+	if !p.Permissive {
+		// A restrictive policy must stay out of the way of every request
+		// it did not apply to: roles it did not name, and on Supabase
+		// service_role, which bypasses row-level security altogether.
+		var exempt []string
+		if kind == Supabase {
+			exempt = append(exempt, "auth.role() IS NOT DISTINCT FROM 'service_role'")
+		}
+		if condition != "" {
+			exempt = append(exempt, "auth.role() IS NULL OR NOT ("+condition+")")
+		}
+		if len(exempt) > 0 {
+			prefix := strings.Join(exempt, " OR ") + " OR "
+			if using != nil {
+				using = ptr(prefix + "(" + *using + ")")
+			}
+			if check != nil {
+				check = ptr(prefix + "(" + *check + ")")
+			}
+		}
+	} else if condition != "" {
 		switch {
 		case using != nil:
 			using = ptr(condition + " AND (" + *using + ")")
@@ -103,8 +123,11 @@ BEGIN
   FOR item IN
     SELECT c.oid, c.relkind, c.relname FROM pg_class c
     WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
-      AND NOT c.relispartition
-      AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype IN ('e', 'a', 'i'))
+      -- Extension members stay put; owned sequences move with their table.
+      -- (A partitioned table depends on itself, a partition on its parent:
+      -- both move.)
+      AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid
+        AND (d.deptype = 'e' OR (c.relkind = 'S' AND d.deptype IN ('a', 'i'))))
     ORDER BY c.relkind = 'S', c.oid
   LOOP
     EXECUTE format('ALTER %s public.%I SET SCHEMA api',

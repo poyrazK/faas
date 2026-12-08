@@ -37,7 +37,7 @@ func TestTranslatePolicy(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			sql, problem := TranslatePolicy(c.policy)
+			sql, problem := TranslatePolicy(c.policy, Postgres)
 			if c.problem != "" {
 				if problem == nil || !strings.Contains(problem.Reason, c.problem) || sql != "" {
 					t.Fatalf("got %q, %+v; want a problem naming %s", sql, problem, c.problem)
@@ -48,6 +48,25 @@ func TestTranslatePolicy(t *testing.T) {
 				t.Fatalf("got %q, %+v; want it to contain %s", sql, problem, c.want)
 			}
 		})
+	}
+}
+
+// A restrictive policy only restricts the roles it named, and never
+// service_role on Supabase, which bypasses RLS there.
+func TestTranslateRestrictivePolicy(t *testing.T) {
+	using := "org_id = 1"
+	sql, problem := TranslatePolicy(Policy{Schema: "public", Table: "notes", Name: "org", Command: "SELECT", Roles: []string{"authenticated"}, Using: &using}, Supabase)
+	want := `AS RESTRICTIVE FOR SELECT USING (auth.role() IS NOT DISTINCT FROM 'service_role' OR auth.role() IS NULL OR NOT (auth.role() = 'authenticated') OR (org_id = 1));`
+	if problem != nil || !strings.Contains(sql, want) {
+		t.Fatalf("got %q", sql)
+	}
+	sql, _ = TranslatePolicy(Policy{Schema: "public", Table: "notes", Name: "all", Command: "SELECT", Roles: []string{"public"}, Using: &using}, Supabase)
+	if !strings.Contains(sql, `USING (auth.role() IS NOT DISTINCT FROM 'service_role' OR (org_id = 1))`) {
+		t.Fatalf("got %q", sql)
+	}
+	sql, _ = TranslatePolicy(Policy{Schema: "public", Table: "notes", Name: "all", Command: "SELECT", Roles: []string{"public"}, Using: &using}, Postgres)
+	if !strings.Contains(sql, `AS RESTRICTIVE FOR SELECT USING (org_id = 1);`) {
+		t.Fatalf("got %q", sql)
 	}
 }
 

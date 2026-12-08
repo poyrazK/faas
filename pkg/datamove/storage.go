@@ -1,6 +1,7 @@
 package datamove
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,8 +10,11 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // Supabase Storage → Data API file storage (ADR-20261208120000 §3). The
@@ -64,18 +68,23 @@ func InspectStorage(ctx context.Context, q pgx.Tx) (*StorageInventory, error) {
 	if !exists {
 		return nil, errors.New("the source has no Supabase Storage (storage.objects)")
 	}
-	rows, err := q.Query(ctx, `SELECT id, coalesce(public, false) FROM storage.buckets ORDER BY id`)
+	rows, err := q.Query(ctx, `SELECT id, coalesce(public, false) FROM storage.buckets ORDER BY id COLLATE "C"`)
 	if err != nil {
 		return nil, fmt.Errorf("list buckets: %w", err)
 	}
 	var id string
 	var public bool
+	taken := map[string]string{}
 	if _, err := pgx.ForEachRow(rows, []any{&id, &public}, func() error {
 		name, ok := DataAPIBucket(id)
 		switch {
 		case !ok:
 			inv.Problems = append(inv.Problems, Problem{Object: "bucket " + id, Reason: "has no Data API bucket name (it must start with a letter); rename it and copy its files by hand"})
+		case taken[name] != "":
+			// Its files would land on, and overwrite, the other bucket's.
+			inv.Problems = append(inv.Problems, Problem{Object: "bucket " + id, Reason: "goes by " + name + " on the Data API, as bucket " + taken[name] + " does; its files were not copied"})
 		default:
+			taken[name] = id
 			inv.Buckets[id] = name
 			if public {
 				inv.Problems = append(inv.Problems, Problem{Object: "bucket " + id, Reason: "is public on Supabase; add api.storage_objects to the public-read allowlist and a SELECT policy for bucket '" + name + "'"})
@@ -126,6 +135,8 @@ type StorageCopy struct {
 	// there with the same size is skipped, so a copy can run again.
 	Existing map[string]int64
 	Buckets  map[string]string
+	// Renew runs before each file, to extend the temporary policies.
+	Renew func() error
 }
 
 // StorageResult is what a storage copy did.
@@ -148,6 +159,11 @@ func (c StorageCopy) Copy(ctx context.Context, objects []StorageObject, say Prog
 		if size, ok := c.Existing[bucket+"/"+o.Name]; ok && (o.Size < 0 || size == o.Size) {
 			res.Skipped++
 			continue
+		}
+		if c.Renew != nil {
+			if err := c.Renew(); err != nil {
+				return res, err
+			}
 		}
 		say("Copying %s", o.Path())
 		n, err := c.copyOne(ctx, o, bucket)
@@ -176,6 +192,9 @@ func (c StorageCopy) copyOne(ctx context.Context, o StorageObject, bucket string
 	}
 	get.Header.Set("Authorization", "Bearer "+c.ServiceKey)
 	get.Header.Set("apikey", c.ServiceKey)
+	// The stored bytes, not a compressed copy: Go would otherwise ask for
+	// gzip and drop the length when it unpacks the answer.
+	get.Header.Set("Accept-Encoding", "identity")
 	src, err := c.HTTP.Do(get)
 	if err != nil {
 		return 0, fmt.Errorf("download from Supabase: %w", err)
@@ -186,14 +205,25 @@ func (c StorageCopy) copyOne(ctx context.Context, o StorageObject, bucket string
 		return 0, &fatalStorageError{fmt.Errorf("supabase refused the service-role key (HTTP %d)", src.StatusCode)}
 	case src.StatusCode != http.StatusOK:
 		return 0, fmt.Errorf("download from Supabase: HTTP %d", src.StatusCode)
-	case src.ContentLength < 0:
-		return 0, errors.New("supabase sent no Content-Length")
 	}
-	put, err := http.NewRequestWithContext(ctx, http.MethodPut, strings.TrimRight(c.DataAPIURL, "/")+"/storage/v1/object/"+bucket+"/"+escapeObjectName(o.Name), src.Body)
+	// Uploads need a length; a chunked answer is read whole, up to the
+	// largest object the Data API takes.
+	upload, length := io.Reader(src.Body), src.ContentLength
+	if length < 0 {
+		data, err := io.ReadAll(io.LimitReader(src.Body, api.DataAPIStorageObjectMaxBytes+1))
+		if err != nil {
+			return 0, fmt.Errorf("download from Supabase: %w", err)
+		}
+		if int64(len(data)) > api.DataAPIStorageObjectMaxBytes {
+			return 0, fmt.Errorf("over the Data API's %d-byte object limit", api.DataAPIStorageObjectMaxBytes)
+		}
+		upload, length = bytes.NewReader(data), int64(len(data))
+	}
+	put, err := http.NewRequestWithContext(ctx, http.MethodPut, strings.TrimRight(c.DataAPIURL, "/")+"/storage/v1/object/"+bucket+"/"+escapeObjectName(o.Name), upload)
 	if err != nil {
 		return 0, err
 	}
-	put.ContentLength = src.ContentLength
+	put.ContentLength = length
 	put.Header.Set("Authorization", "Bearer "+c.ServerKey)
 	put.Header.Set("Content-Type", o.ContentType)
 	if o.Owner != "" {
@@ -207,11 +237,11 @@ func (c StorageCopy) copyOne(ctx context.Context, o StorageObject, bucket string
 	body, _ := io.ReadAll(io.LimitReader(dst.Body, 4096))
 	switch {
 	case dst.StatusCode < 300:
-		return src.ContentLength, nil
+		return length, nil
 	case dst.StatusCode == http.StatusUnauthorized, dst.StatusCode == http.StatusServiceUnavailable && strings.Contains(string(body), "storage_unavailable"):
 		return 0, &fatalStorageError{fmt.Errorf("the Data API refused the upload (HTTP %d): %s", dst.StatusCode, strings.TrimSpace(string(body)))}
 	case dst.StatusCode == http.StatusRequestEntityTooLarge:
-		return 0, fmt.Errorf("%d bytes is over the Data API's object size limit (raise it with storage enable --max-object-bytes)", src.ContentLength)
+		return 0, fmt.Errorf("%d bytes is over the Data API's object size limit (raise it with storage enable --max-object-bytes)", length)
 	}
 	return 0, fmt.Errorf("upload to the Data API: HTTP %d: %s", dst.StatusCode, strings.TrimSpace(string(body)))
 }
@@ -224,12 +254,24 @@ func escapeObjectName(name string) string {
 	return strings.Join(parts, "/")
 }
 
-// StorageGrantSQL lets server-key requests write storage_objects for the
-// copy, whatever the owner's policies say; StorageRevokeSQL removes it.
-const (
-	StorageGrantSQL  = `DROP POLICY IF EXISTS gregale_move_storage ON api.storage_objects; CREATE POLICY gregale_move_storage ON api.storage_objects USING ((nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'gregale_access') = 'server') WITH CHECK ((nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'gregale_access') = 'server')`
-	StorageRevokeSQL = `DROP POLICY IF EXISTS gregale_move_storage ON api.storage_objects`
-)
+// StorageRevokeSQL removes the copy's temporary policies.
+const StorageRevokeSQL = `DROP POLICY IF EXISTS gregale_move_storage ON api.storage_objects;
+DROP POLICY IF EXISTS gregale_move_storage_read ON api.storage_objects;
+DROP POLICY IF EXISTS gregale_move_storage_insert ON api.storage_objects;
+DROP POLICY IF EXISTS gregale_move_storage_update ON api.storage_objects`
+
+// StorageGrantSQL lets server-key requests read, add and replace
+// storage_objects rows for the copy, whatever the owner's policies say,
+// until the deadline: a copy that dies without removing them leaves
+// policies that stop granting on their own. The copy renews the deadline as
+// it goes. Removals are never granted.
+func StorageGrantSQL(until time.Time) string {
+	condition := fmt.Sprintf("(nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'gregale_access') = 'server' AND statement_timestamp() < %s::timestamptz", literal(until.UTC().Format(time.RFC3339)))
+	return StorageRevokeSQL + ";\n" +
+		"CREATE POLICY gregale_move_storage_read ON api.storage_objects FOR SELECT USING (" + condition + ");\n" +
+		"CREATE POLICY gregale_move_storage_insert ON api.storage_objects FOR INSERT WITH CHECK (" + condition + ");\n" +
+		"CREATE POLICY gregale_move_storage_update ON api.storage_objects FOR UPDATE USING (" + condition + ") WITH CHECK (" + condition + ")"
+}
 
 // ExistingObjects reads what the Data API already stores, as the owner.
 func ExistingObjects(ctx context.Context, conn *pgx.Conn) (map[string]int64, error) {

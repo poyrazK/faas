@@ -205,7 +205,7 @@ JOIN pg_class c ON c.oid = i.indrelid
 JOIN pg_namespace n ON n.oid = c.relnamespace
 CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
 JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum
-WHERE n.nspname = ANY($1) AND i.indisunique AND i.indpred IS NULL AND i.indexprs IS NULL
+WHERE n.nspname = ANY($1) AND i.indisunique AND i.indpred IS NULL AND i.indexprs IS NULL AND k.ord <= i.indnkeyatts
 GROUP BY n.nspname, c.relname, i.indexrelid, i.indisprimary
 HAVING bool_and(a.attnotnull)
 ORDER BY n.nspname, c.relname, i.indisprimary DESC, i.indexrelid`, inv.Schemas)
@@ -362,14 +362,29 @@ ORDER BY 1, 2, 3`, inv.Schemas)
 // dependents skips views and other relations that read a schema the move
 // does not copy: they would fail to load.
 func (inv *Inventory) dependents(ctx context.Context, q pgx.Tx) error {
+	// Recursive: a view over a skipped view is skipped too, or it would fail
+	// to load.
 	rows, err := q.Query(ctx, `
-SELECT DISTINCT c.oid, n.nspname, c.relname, rn.nspname, r.relname
-FROM pg_rewrite w
-JOIN pg_class c ON c.oid = w.ev_class JOIN pg_namespace n ON n.oid = c.relnamespace
-JOIN pg_depend d ON d.classid = 'pg_rewrite'::regclass AND d.objid = w.oid AND d.refclassid = 'pg_class'::regclass
-JOIN pg_class r ON r.oid = d.refobjid JOIN pg_namespace rn ON rn.oid = r.relnamespace
-WHERE n.nspname = ANY($1) AND NOT (rn.nspname = ANY($1)) AND rn.nspname NOT IN ('pg_catalog', 'information_schema')
-ORDER BY 2, 3`, inv.Schemas)
+WITH RECURSIVE reads AS (
+  SELECT DISTINCT w.ev_class AS oid, r.oid AS ref
+  FROM pg_rewrite w
+  JOIN pg_depend d ON d.classid = 'pg_rewrite'::regclass AND d.objid = w.oid AND d.refclassid = 'pg_class'::regclass
+  JOIN pg_class r ON r.oid = d.refobjid
+  WHERE r.oid <> w.ev_class
+), skipped AS (
+  SELECT r.oid, r.ref FROM reads r
+  JOIN pg_class c ON c.oid = r.oid JOIN pg_namespace n ON n.oid = c.relnamespace
+  JOIN pg_class x ON x.oid = r.ref JOIN pg_namespace xn ON xn.oid = x.relnamespace
+  WHERE n.nspname = ANY($1) AND NOT (xn.nspname = ANY($1)) AND xn.nspname NOT IN ('pg_catalog', 'information_schema')
+  UNION
+  SELECT r.oid, r.ref FROM reads r JOIN skipped s ON s.oid = r.ref
+)
+SELECT DISTINCT ON (s.oid) s.oid, n.nspname, c.relname, xn.nspname, x.relname
+FROM skipped s
+JOIN pg_class c ON c.oid = s.oid JOIN pg_namespace n ON n.oid = c.relnamespace
+JOIN pg_class x ON x.oid = s.ref JOIN pg_namespace xn ON xn.oid = x.relnamespace
+WHERE n.nspname = ANY($1)
+ORDER BY s.oid`, inv.Schemas)
 	if err != nil {
 		return fmt.Errorf("list views: %w", err)
 	}
@@ -431,7 +446,14 @@ func (inv *Inventory) has(name string) bool {
 // move reads them before it exports its snapshot, so a write that races the
 // snapshot shows up as a change later rather than being missed.
 func Counters(ctx context.Context, conn *pgx.Conn) (map[string]int64, error) {
-	rows, err := conn.Query(ctx, `SELECT schemaname || '.' || relname, n_tup_ins + n_tup_upd + n_tup_del FROM pg_stat_user_tables`)
+	// Writes to a partition count on the partition: add them to the root
+	// table the move copies.
+	rows, err := conn.Query(ctx, `
+SELECT rn.nspname || '.' || r.relname, sum(s.n_tup_ins + s.n_tup_upd + s.n_tup_del)::bigint
+FROM pg_stat_user_tables s
+JOIN pg_class r ON r.oid = coalesce(pg_partition_root(s.relid), s.relid)
+JOIN pg_namespace rn ON rn.oid = r.relnamespace
+GROUP BY 1`)
 	if err != nil {
 		return nil, fmt.Errorf("read table counters: %w", err)
 	}

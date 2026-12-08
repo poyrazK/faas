@@ -1,11 +1,13 @@
 package dataimport
 
 import (
+	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"io/fs"
 	"os"
@@ -13,36 +15,65 @@ import (
 )
 
 // Progress records the last line an import committed, so --resume can
-// continue after it. It names the file by its size and a hash of its first
-// bytes, so resuming against a different file is refused.
+// continue after it. It names the file by a hash of the lines up to that
+// one: resuming against a file whose committed part changed is refused, and
+// fixing a refused line after it is not a change.
 type Progress struct {
 	Target        string `json:"target"`
 	File          string `json:"file"`
-	Size          int64  `json:"size"`
-	HeadSHA256    string `json:"head_sha256"`
+	PrefixSHA256  string `json:"prefix_sha256"`
 	CommittedLine int    `json:"committed_line"`
 	CommittedRows int    `json:"committed_rows"`
 }
 
-const progressHeadBytes = 1 << 20
+// PrefixHasher hashes a file's first lines, reading forward as an import
+// commits further, so each save costs only the new lines.
+type PrefixHasher struct {
+	f    *os.File
+	r    *bufio.Reader
+	sum  hash.Hash
+	line int
+}
 
-// Fingerprint returns the size and head hash Progress keeps for path.
-func Fingerprint(path string) (int64, string, error) {
+// NewPrefixHasher opens path for hashing its leading lines.
+func NewPrefixHasher(path string) (*PrefixHasher, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return 0, "", err
+		return nil, err
 	}
-	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil {
-		return 0, "", err
-	}
-	sum := sha256.New()
-	if _, err := io.CopyN(sum, f, progressHeadBytes); err != nil && !errors.Is(err, io.EOF) {
-		return 0, "", err
-	}
-	return info.Size(), hex.EncodeToString(sum.Sum(nil)), nil
+	return &PrefixHasher{f: f, r: bufio.NewReaderSize(f, 64<<10), sum: sha256.New()}, nil
 }
+
+// Through returns the hash of lines 1..line (each with its newline). It
+// cannot go back to an earlier line.
+func (h *PrefixHasher) Through(line int) (string, error) {
+	if line < h.line {
+		return "", fmt.Errorf("prefix hash already covers line %d", h.line)
+	}
+	for h.line < line {
+		chunk, err := h.r.ReadSlice('\n')
+		h.sum.Write(chunk)
+		switch {
+		case err == nil:
+			h.line++
+		case errors.Is(err, bufio.ErrBufferFull):
+			continue // a long line: keep reading it
+		case errors.Is(err, io.EOF):
+			if len(chunk) > 0 {
+				h.line++
+			}
+			if h.line < line {
+				return "", fmt.Errorf("the file has %d lines, not %d", h.line, line)
+			}
+		default:
+			return "", err
+		}
+	}
+	return hex.EncodeToString(h.sum.Sum(nil)), nil
+}
+
+// Close closes the file.
+func (h *PrefixHasher) Close() error { return h.f.Close() }
 
 // ProgressPath is where an import of file into target keeps its progress:
 // beside the file, so a resume from another directory finds it.
@@ -52,7 +83,7 @@ func ProgressPath(file, target string) string {
 }
 
 // LoadProgress reads the progress for file into target. A missing file is
-// zero progress. A file that changed since is an error.
+// zero progress. A file whose committed lines changed is an error.
 func LoadProgress(file, target string) (Progress, error) {
 	raw, err := os.ReadFile(ProgressPath(file, target))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -65,12 +96,14 @@ func LoadProgress(file, target string) (Progress, error) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return Progress{}, fmt.Errorf("read %s: %w", ProgressPath(file, target), err)
 	}
-	size, head, err := Fingerprint(file)
+	h, err := NewPrefixHasher(file)
 	if err != nil {
 		return Progress{}, err
 	}
-	if p.Target != target || p.Size != size || p.HeadSHA256 != head {
-		return Progress{}, fmt.Errorf("%s changed since the import that %s records; start again without --resume", file, ProgressPath(file, target))
+	defer func() { _ = h.Close() }()
+	prefix, err := h.Through(p.CommittedLine)
+	if p.Target != target || p.PrefixSHA256 == "" || err != nil || prefix != p.PrefixSHA256 {
+		return Progress{}, fmt.Errorf("the first %d lines of %s, which the import committed, changed since %s was written; start again without --resume", p.CommittedLine, file, ProgressPath(file, target))
 	}
 	return p, nil
 }

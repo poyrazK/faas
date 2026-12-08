@@ -80,13 +80,18 @@ func cmdDataAPIImport(args []string) int {
 		}
 		skip, receipt.Resumed, committedRows = progress.CommittedLine, progress.CommittedLine, progress.CommittedRows
 	}
-	size, head, err := dataimport.Fingerprint(opts.file)
+	prefix, err := dataimport.NewPrefixHasher(opts.file)
 	if err != nil {
 		return printErr("Could not read "+opts.file, err)
 	}
+	defer func() { _ = prefix.Close() }()
 	committed := func(b dataimport.Batch) error {
 		committedRows += len(b.Records)
-		return dataimport.SaveProgress(dataimport.Progress{Target: progressKey, File: opts.file, Size: size, HeadSHA256: head, CommittedLine: b.LastLine(), CommittedRows: committedRows})
+		sum, err := prefix.Through(b.LastLine())
+		if err != nil {
+			return err
+		}
+		return dataimport.SaveProgress(dataimport.Progress{Target: progressKey, File: opts.file, PrefixSHA256: sum, CommittedLine: b.LastLine(), CommittedRows: committedRows})
 	}
 	if opts.dryRun {
 		committed = nil

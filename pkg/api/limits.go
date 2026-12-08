@@ -19247,6 +19247,11 @@ const (
 	// of each moved table's first DataAPIMoveReadSampleRows rows against
 	// both APIs.
 	DataAPIMoveReadSampleRows = 20
+	// `data-api move supabase --storage` grants server keys storage writes
+	// through policies that expire DataAPIMoveStorageGrantWindow ahead and
+	// are renewed as the copy runs, so a copy that dies cannot leave the
+	// grant open.
+	DataAPIMoveStorageGrantWindow = 15 * time.Minute
 
 	DataAPIMaxRelations = 1000
 	DataAPIMaxColumns   = 10000

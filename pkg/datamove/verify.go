@@ -84,10 +84,20 @@ func TopUp(ctx context.Context, source, target *pgx.Conn, state *State, say Prog
 	defer stx.Rollback(ctx) //nolint:errcheck // read-only
 	inv := &Inventory{Tables: state.Tables}
 	res := &TopUpResult{}
+	if _, err := target.Exec(ctx, SetSessionSQL); err != nil {
+		return nil, fmt.Errorf("prepare the target session: %w", err)
+	}
 	var changed []Table
 	for _, t := range inv.LoadOrder() {
 		if counters[t.String()] == t.Changes {
-			continue
+			// TRUNCATE moves no counter: compare row counts as well.
+			differ, err := rowCountsDiffer(ctx, stx, target, t)
+			if err != nil {
+				return nil, err
+			}
+			if !differ {
+				continue
+			}
 		}
 		if len(t.Key) == 0 {
 			res.Problems = append(res.Problems, Problem{Object: t.String(), Reason: "changed since the copy but has no primary or unique key to merge on; copy it by hand"})
@@ -97,9 +107,6 @@ func TopUp(ctx context.Context, source, target *pgx.Conn, state *State, say Prog
 	}
 	if len(changed) == 0 {
 		return res, nil
-	}
-	if _, err := target.Exec(ctx, SetSessionSQL); err != nil {
-		return nil, fmt.Errorf("prepare the target session: %w", err)
 	}
 	ttx, err := target.Begin(ctx)
 	if err != nil {
@@ -135,11 +142,28 @@ func TopUp(ctx context.Context, source, target *pgx.Conn, state *State, say Prog
 	if err := ttx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit the top-up: %w", err)
 	}
+	// Only merged tables are in sync now; a changed table the top-up could
+	// not merge keeps its old counter, so the next run reports it again.
 	for i := range state.Tables {
-		state.Tables[i].Changes = counters[state.Tables[i].String()]
+		if slices.Contains(res.Tables, state.Tables[i].String()) {
+			state.Tables[i].Changes = counters[state.Tables[i].String()]
+		}
 	}
 	state.CopiedAt = time.Now().UTC()
 	return res, nil
+}
+
+// rowCountsDiffer compares a table's rows in the source snapshot with the
+// target's.
+func rowCountsDiffer(ctx context.Context, src pgx.Tx, target *pgx.Conn, t Table) (bool, error) {
+	var a, b int64
+	if err := src.QueryRow(ctx, "SELECT count(*) FROM "+t.Source()).Scan(&a); err != nil {
+		return false, fmt.Errorf("count %s on the source: %w", t, err)
+	}
+	if err := target.QueryRow(ctx, "SELECT count(*) FROM "+t.Target()).Scan(&b); err != nil {
+		return false, fmt.Errorf("count %s on Gregale: %w", t, err)
+	}
+	return a != b, nil
 }
 
 func keyMatch(key []string) string {

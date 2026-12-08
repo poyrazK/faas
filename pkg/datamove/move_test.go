@@ -52,11 +52,11 @@ func TestMoveFromSupabase(t *testing.T) {
 	if strings.Contains(string(users), "secret-token") {
 		t.Error("the users file carries a confirmation token")
 	}
-	if res.Rows != 6 || res.Policies != 2 {
-		t.Fatalf("rows %d policies %d, want 6 and 2", res.Rows, res.Policies)
+	if res.Rows != 11 || res.Policies != 3 {
+		t.Fatalf("rows %d policies %d, want 11 and 3", res.Rows, res.Policies)
 	}
 	problems := fmt.Sprint(res.State.Problems)
-	for _, want := range []string{"public.profiles foreign key profiles_id_fkey", "public.user_ids", "policy custom_only", "public.read_users()"} {
+	for _, want := range []string{"public.profiles foreign key profiles_id_fkey", "public.user_ids", "public.first_user_ids", "policy custom_only", "public.read_users()"} {
 		if !strings.Contains(problems, want) {
 			t.Errorf("problems %s do not name %s", problems, want)
 		}
@@ -74,7 +74,7 @@ func TestMoveFromSupabase(t *testing.T) {
 	if len(storage.Objects) != 1 || storage.Objects[0] != (datamove.StorageObject{Bucket: "Avatars", Name: "u1/me.png", Owner: "11111111-1111-1111-1111-111111111111", ContentType: "image/png", Size: 7}) || storage.Buckets["Avatars"] != "avatars" {
 		t.Errorf("storage %+v", storage)
 	}
-	if problems := fmt.Sprint(storage.Problems); !strings.Contains(problems, "bucket 2024") || !strings.Contains(problems, "bucket Avatars") || !strings.Contains(problems, "storage policy own files") {
+	if problems := fmt.Sprint(storage.Problems); !strings.Contains(problems, "bucket 2024") || !strings.Contains(problems, "bucket Avatars") || !strings.Contains(problems, "storage policy own files") || !strings.Contains(problems, "bucket avatars goes by avatars on the Data API, as bucket Avatars does") {
 		t.Errorf("storage problems %s", problems)
 	}
 
@@ -121,8 +121,15 @@ func TestMoveFromSupabase(t *testing.T) {
 	exec(ctx, t, seed, `INSERT INTO public.notes (owner, body, mood) VALUES ('22222222-2222-2222-2222-222222222222', 'late', 'sad');
 UPDATE public.notes SET body = 'edited', meta = '{"v": 2}' WHERE body = 'first';
 DELETE FROM public.notes WHERE body = 'pub hello';
+INSERT INTO public.events VALUES (2, '2026-04-01');
+UPDATE public.contacts SET name = 'Ann';
+INSERT INTO public.contacts VALUES ('b@example.com', 'B');
+TRUNCATE public.carts;
+INSERT INTO public.log VALUES ('two');
 SELECT pg_stat_force_next_flush()`)
-	waitForCounters(ctx, t, source, "public.notes", res.State)
+	for _, table := range []string{"public.notes", "public.events", "public.contacts", "public.log"} {
+		waitForCounters(ctx, t, source, table, res.State)
+	}
 	checks, err = datamove.Verify(ctx, source, target, res.State)
 	if err != nil {
 		t.Fatalf("verify: %v", err)
@@ -136,14 +143,25 @@ SELECT pg_stat_force_next_flush()`)
 	if err != nil {
 		t.Fatalf("top-up: %v", err)
 	}
-	if fmt.Sprint(top.Tables) != "[public.notes]" || len(top.Problems) != 0 {
+	if fmt.Sprint(top.Tables) != "[public.carts public.contacts public.events public.notes]" || len(top.Problems) != 1 || top.Problems[0].Object != "public.log" {
 		t.Fatalf("top-up %+v", top)
+	}
+	// The keyless table it could not merge is reported again next time.
+	again, err := datamove.TopUp(ctx, source, target, res.State, nil)
+	if err != nil || len(again.Tables) != 0 || len(again.Problems) != 1 {
+		t.Fatalf("second top-up %+v, %v", again, err)
 	}
 	checks, err = datamove.Verify(ctx, source, target, res.State)
 	if err != nil {
 		t.Fatalf("verify: %v", err)
 	}
 	for _, c := range checks {
+		if c.Table == "public.log" {
+			if c.Match() || c.ChangedSinceCopy == 0 {
+				t.Errorf("the keyless table should still differ: %+v", c)
+			}
+			continue
+		}
 		if !c.Match() || c.ChangedSinceCopy != 0 {
 			t.Errorf("after top-up %+v", c)
 		}
@@ -167,7 +185,8 @@ CREATE TABLE storage.buckets (id text PRIMARY KEY, name text, public boolean);
 CREATE TABLE storage.objects (id uuid DEFAULT gen_random_uuid(), bucket_id text REFERENCES storage.buckets (id), name text, owner uuid, owner_id text, metadata jsonb);
 ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "own files" ON storage.objects USING (owner_id = auth.uid()::text);
-INSERT INTO storage.buckets VALUES ('Avatars', 'Avatars', true), ('2024', '2024', false);
+INSERT INTO storage.buckets VALUES ('Avatars', 'Avatars', true), ('avatars', 'avatars', false), ('2024', '2024', false);
+INSERT INTO storage.objects (bucket_id, name, metadata) VALUES ('avatars', 'u1/me.png', '{"size": 9}');
 INSERT INTO storage.objects (bucket_id, name, owner_id, metadata) VALUES
   ('Avatars', 'u1/me.png', '11111111-1111-1111-1111-111111111111', '{"mimetype": "image/png", "size": 7}'),
   ('Avatars', 'u1/.emptyFolderPlaceholder', NULL, '{}'),
@@ -193,6 +212,17 @@ CREATE POLICY custom_only ON public.notes FOR SELECT TO move_custom USING (true)
 COMMENT ON POLICY custom_only ON public.notes IS 'not moved';
 GRANT SELECT ON public.notes TO anon, authenticated;
 CREATE VIEW public.user_ids AS SELECT id FROM auth.users;
+CREATE VIEW public.first_user_ids AS SELECT id FROM public.user_ids LIMIT 1;
+CREATE TABLE public.contacts (email text NOT NULL, name text, CONSTRAINT contacts_email UNIQUE (email) INCLUDE (name));
+INSERT INTO public.contacts VALUES ('a@example.com', 'A');
+CREATE TABLE public.carts (id int PRIMARY KEY);
+INSERT INTO public.carts VALUES (1), (2);
+CREATE TABLE public.events (id int NOT NULL, at date NOT NULL, PRIMARY KEY (id, at)) PARTITION BY RANGE (at);
+CREATE TABLE public.events_2026 PARTITION OF public.events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+INSERT INTO public.events VALUES (1, '2026-03-01');
+CREATE TABLE public.log (line text);
+INSERT INTO public.log VALUES ('one');
+CREATE POLICY only_mine ON public.notes AS RESTRICTIVE FOR SELECT TO authenticated USING (owner = auth.uid());
 COMMENT ON VIEW public.user_ids IS 'not moved';
 CREATE FUNCTION public.note_count() RETURNS bigint LANGUAGE sql STABLE SET search_path = public AS $$ SELECT count(*) FROM notes $$;
 CREATE FUNCTION public.read_users() RETURNS bigint LANGUAGE plpgsql AS $$ BEGIN RETURN (SELECT count(*) FROM auth.users); END $$;

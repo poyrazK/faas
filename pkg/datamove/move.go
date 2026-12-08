@@ -212,7 +212,7 @@ func needsShim(policies []Policy) bool {
 func applyPolicies(ctx context.Context, tx pgx.Tx, inv *Inventory) (int, error) {
 	applied := 0
 	for _, p := range inv.Policies {
-		sql, problem := TranslatePolicy(p)
+		sql, problem := TranslatePolicy(p, inv.Kind)
 		if problem != nil {
 			inv.Problems = append(inv.Problems, *problem)
 			continue
@@ -265,11 +265,13 @@ func copyTable(ctx context.Context, src, dst pgx.Tx, t Table, dest string) (int6
 	tag, err := dst.Conn().PgConn().CopyFrom(ctx, pr, fmt.Sprintf("COPY %s (%s) FROM STDIN", dest, cols))
 	_ = pr.CloseWithError(errors.New("copy ended"))
 	readErr := <-read
-	if readErr != nil {
-		return 0, fmt.Errorf("read %s from the source: %w", t, readErr)
-	}
+	// A refused write ends the pipe, which the reader then reports as its
+	// own failure: the write error is the one that explains it.
 	if err != nil {
 		return 0, fmt.Errorf("write %s on Gregale: %w", t, err)
+	}
+	if readErr != nil {
+		return 0, fmt.Errorf("read %s from the source: %w", t, readErr)
 	}
 	return tag.RowsAffected(), nil
 }

@@ -190,8 +190,16 @@ func TestProgressRefusesAChangedFile(t *testing.T) {
 	if p, err := dataimport.LoadProgress(file, "api.notes"); err != nil || p.CommittedLine != 0 {
 		t.Fatalf("no progress = %+v, %v", p, err)
 	}
-	size, head, _ := dataimport.Fingerprint(file)
-	if err := dataimport.SaveProgress(dataimport.Progress{Target: "api.notes", File: file, Size: size, HeadSHA256: head, CommittedLine: 2, CommittedRows: 1}); err != nil {
+	h, err := dataimport.NewPrefixHasher(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum, err := h.Through(2)
+	_ = h.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dataimport.SaveProgress(dataimport.Progress{Target: "api.notes", File: file, PrefixSHA256: sum, CommittedLine: 2, CommittedRows: 1}); err != nil {
 		t.Fatal(err)
 	}
 	if p, err := dataimport.LoadProgress(file, "api.notes"); err != nil || p.CommittedLine != 2 {
@@ -199,6 +207,13 @@ func TestProgressRefusesAChangedFile(t *testing.T) {
 	}
 	if p, _ := dataimport.LoadProgress(file, "api.other"); p.CommittedLine != 0 {
 		t.Fatalf("another table must not share progress: %+v", p)
+	}
+	// Fixing a line after the committed ones (and growing the file) is fine.
+	if err := os.WriteFile(file, []byte("a\n1\n2 fixed\n3\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := dataimport.LoadProgress(file, "api.notes"); err != nil || p.CommittedLine != 2 {
+		t.Fatalf("after a fix past the committed lines: %+v, %v", p, err)
 	}
 	if err := os.WriteFile(file, []byte("a\n9\n"), 0o600); err != nil {
 		t.Fatal(err)
