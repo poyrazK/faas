@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -33,9 +34,23 @@ func TestMoveFromSupabase(t *testing.T) {
 	exec(ctx, t, seed, supabaseFixture)
 
 	source, target := connect(ctx, t, srcURL), connect(ctx, t, dstURL)
-	res, err := datamove.Move(ctx, source, target, datamove.Options{Kind: datamove.Supabase, SourceURL: srcURL, Tools: tools})
+	usersFile := filepath.Join(t.TempDir(), "users.jsonl")
+	res, err := datamove.Move(ctx, source, target, datamove.Options{Kind: datamove.Supabase, SourceURL: srcURL, Tools: tools, UsersFile: usersFile})
 	if err != nil {
 		t.Fatalf("move: %v", err)
+	}
+	users, err := os.ReadFile(usersFile)
+	info, statErr := os.Stat(usersFile)
+	if err != nil || statErr != nil || res.Users != 2 || info.Mode().Perm() != 0o600 {
+		t.Fatalf("users file: %d users, %v, %v, %v", res.Users, err, statErr, info)
+	}
+	for _, want := range []string{`"id": "11111111-1111-1111-1111-111111111111"`, `"encrypted_password": "$2a$10$`, `"raw_user_meta_data": {"name": "A"}`, `"identities": [{"email": "b@example.com", "provider": "github", "provider_id": "4242"}]`} {
+		if !strings.Contains(string(users), want) {
+			t.Errorf("users file lacks %s:\n%s", want, users)
+		}
+	}
+	if strings.Contains(string(users), "secret-token") {
+		t.Error("the users file carries a confirmation token")
 	}
 	if res.Rows != 6 || res.Policies != 2 {
 		t.Fatalf("rows %d policies %d, want 6 and 2", res.Rows, res.Policies)
@@ -124,9 +139,13 @@ const supabaseFixture = `
 CREATE SCHEMA extensions;
 CREATE EXTENSION pgcrypto WITH SCHEMA extensions;
 CREATE SCHEMA auth;
-CREATE TABLE auth.users (id uuid PRIMARY KEY, email text);
+CREATE TABLE auth.users (id uuid PRIMARY KEY, email text, encrypted_password text, email_confirmed_at timestamptz, confirmation_token text, raw_user_meta_data jsonb, created_at timestamptz DEFAULT now());
+CREATE TABLE auth.identities (provider_id text, user_id uuid REFERENCES auth.users (id), provider text, identity_data jsonb);
 CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
-INSERT INTO auth.users VALUES ('11111111-1111-1111-1111-111111111111', 'a@example.com'), ('22222222-2222-2222-2222-222222222222', 'b@example.com');
+INSERT INTO auth.users (id, email, encrypted_password, email_confirmed_at, confirmation_token, raw_user_meta_data) VALUES
+  ('11111111-1111-1111-1111-111111111111', 'a@example.com', '$2a$10$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz01234', now(), 'secret-token', '{"name": "A"}'),
+  ('22222222-2222-2222-2222-222222222222', 'b@example.com', NULL, NULL, NULL, NULL);
+INSERT INTO auth.identities VALUES ('4242', '22222222-2222-2222-2222-222222222222', 'github', '{"email": "b@example.com"}');
 CREATE TYPE public.mood AS ENUM ('ok', 'sad');
 CREATE TABLE public.profiles (id uuid PRIMARY KEY REFERENCES auth.users (id), name text NOT NULL);
 CREATE TABLE public.notes (

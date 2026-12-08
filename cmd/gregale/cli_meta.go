@@ -6694,9 +6694,9 @@ var cliCommands = []cliCommand{
 					{Name: "subject", Value: "TEXT", Short: "the subject line; placeholders such as {{app}} are filled in"}, {Name: "body", Value: "TEXT", Short: "the body text; separate paragraphs with a blank line"}, {Name: "body-file", Value: "FILE", Short: "read the body text from this file"}, {Name: "send-to", Value: "EMAIL", Short: "also send the preview to this address through your email provider"}, {Name: "html", Value: "FILE", Short: "write the preview's HTML version to this file"}, {Name: "admin-key-stdin", Short: "read the admin key from stdin (prompted on a terminal)"},
 				}},
 			}, Examples: []string{"gregale auth emails set shop-auth signup --subject 'Welcome to {{app}}' --body-file signup.txt", "gregale auth emails preview shop-auth signup --send-to me@example.com"}},
-			{Name: "import", Short: "Import users with their password hashes from a JSON file or an Auth0, Clerk or Cognito export", Positionals: []string{"<name>"}, Flags: []cliFlag{
+			{Name: "import", Short: "Import users with password hashes from a file or a provider's export", Positionals: []string{"<name>"}, Flags: []cliFlag{
 				{Name: "file", Value: "FILE", Req: true, Short: "JSON array or JSON Lines file of users, or the --from provider's export"},
-				{Name: "from", Value: "auth0|clerk|cognito", Short: "read a provider's export: auth0 (bulk export), clerk (dashboard CSV) or cognito (list-users JSON)"},
+				{Name: "from", Value: "auth0|clerk|cognito|supabase", Short: "read a provider's export: auth0 (bulk export), clerk (dashboard CSV), cognito (list-users JSON) or supabase (auth.users rows, as data-api move writes them)"},
 				{Name: "hashes", Value: "FILE", Short: "Auth0's password hash export, with --from auth0"},
 				{Name: "map-out", Value: "FILE", Short: "write the old ID to new ID mapping CSV here (default FILE.gregale-ids.csv)"},
 				{Name: "dry-run", Short: "validate the file without importing"},
@@ -7194,6 +7194,7 @@ var cliCommands = []cliCommand{
 				{Name: "verify", Short: "compare row counts and checksums with the source"},
 				{Name: "since", Value: "STATE", Short: "merge source writes made since the copy this state file records"},
 				{Name: "state", Value: "FILE", Short: "state file the copy writes (default gregale-move-NAME-SCOPE.json)"},
+				{Name: "users-file", Value: "FILE", Short: "where a Supabase move writes Auth users for auth import"},
 				{Name: "pg-bin", Value: "DIR", Short: "directory holding pg_dump and pg_restore"},
 				{Name: "migration-app", Value: "APP", Short: "app holding the migration binding, when not the Data API app"},
 				{Name: "scope", Value: "SCOPE", Short: "environment scope"},

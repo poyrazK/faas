@@ -21,7 +21,7 @@ import (
 // pg_dump and COPY and writes the Data API's database through the migration
 // binding's tunnel, so source credentials never reach Gregale.
 
-const dataAPIMoveUsage = "usage: gregale data-api move supabase|postgres NAME [--db-url-env ENV] [--verify | --since STATE] [--state FILE] [--pg-bin DIR] [--migration-app APP] [--env SCOPE]"
+const dataAPIMoveUsage = "usage: gregale data-api move supabase|postgres NAME [--db-url-env ENV] [--verify | --since STATE] [--state FILE] [--users-file FILE] [--pg-bin DIR] [--migration-app APP] [--env SCOPE]"
 
 const dataAPIMoveSourceEnv = "GREGALE_MOVE_SOURCE_URL"
 
@@ -29,6 +29,7 @@ type dataAPIMoveOptions struct {
 	kind                     datamove.Kind
 	app, scope, migrationApp string
 	sourceEnv, state, since  string
+	usersFile                string
 	pgBin                    string
 	verify                   bool
 	waitTimeout              time.Duration
@@ -42,6 +43,8 @@ type dataAPIMoveReceipt struct {
 	Tables    int                   `json:"tables,omitempty"`
 	Rows      int64                 `json:"rows,omitempty"`
 	Policies  int                   `json:"policies,omitempty"`
+	Users     int                   `json:"users,omitempty"`
+	UsersFile string                `json:"users_file,omitempty"`
 	Grants    int                   `json:"grants_not_copied,omitempty"`
 	Checks    []datamove.TableCheck `json:"checks,omitempty"`
 	Merged    []string              `json:"merged,omitempty"`
@@ -99,6 +102,7 @@ func parseDataAPIMove(args []string) (dataAPIMoveOptions, bool) {
 	verify := fs.Bool("verify", false, "compare row counts and checksums of every moved table and report source writes since the copy")
 	since := fs.String("since", "", "merge what changed on the source since the copy recorded in this state file")
 	state := fs.String("state", "", "where the move records its tables (default gregale-move-NAME-SCOPE.json)")
+	usersFile := fs.String("users-file", "", "where a Supabase move writes Auth users for auth import (default gregale-move-NAME-SCOPE-users.jsonl)")
 	pgBin := fs.String("pg-bin", "", "directory holding pg_dump and pg_restore (default: PATH)")
 	migrationApp := fs.String("migration-app", "", "app holding the migration binding, when it is not the Data API app")
 	scope := fs.String("scope", api.DefaultEnvScope, "environment scope")
@@ -112,9 +116,12 @@ func parseDataAPIMove(args []string) (dataAPIMoveOptions, bool) {
 		return dataAPIMoveOptions{}, false
 	}
 	opts := dataAPIMoveOptions{kind: kind, app: fs.Arg(1), scope: *scope, migrationApp: *migrationApp, sourceEnv: *sourceEnv, state: *state,
-		since: *since, pgBin: *pgBin, verify: *verify, waitTimeout: *waitTimeout}
+		since: *since, pgBin: *pgBin, verify: *verify, waitTimeout: *waitTimeout, usersFile: *usersFile}
 	if opts.state == "" {
 		opts.state = fmt.Sprintf("gregale-move-%s-%s.json", opts.app, opts.scope)
+	}
+	if opts.usersFile == "" {
+		opts.usersFile = fmt.Sprintf("gregale-move-%s-%s-users.jsonl", opts.app, opts.scope)
 	}
 	valid := api.ValidAppSlug(opts.app) && api.ValidateScope(opts.scope) == nil && !(opts.verify && opts.since != "") &&
 		(opts.migrationApp == "" || api.ValidAppSlug(opts.migrationApp)) && opts.sourceEnv != ""
@@ -135,7 +142,7 @@ func runDataAPIMove(ctx context.Context, client *api.Client, opts dataAPIMoveOpt
 		return err
 	}
 	defer closeTunnel()
-	res, err := datamove.Move(ctx, source, target, datamove.Options{Kind: opts.kind, SourceURL: sourceURL, Tools: tools,
+	res, err := datamove.Move(ctx, source, target, datamove.Options{Kind: opts.kind, SourceURL: sourceURL, Tools: tools, UsersFile: opts.usersFile,
 		Progress: func(format string, args ...any) { PrintProgress(osStderr, format, args...) }})
 	if err != nil {
 		return err
@@ -147,6 +154,9 @@ func runDataAPIMove(ctx context.Context, client *api.Client, opts dataAPIMoveOpt
 		return fmt.Errorf("the move committed, but its state file could not be written: %w", err)
 	}
 	r.Tables, r.Rows, r.Policies, r.Grants = len(res.State.Tables), res.Rows, res.Policies, res.Grants
+	if res.Users > 0 {
+		r.Users, r.UsersFile = res.Users, opts.usersFile
+	}
 	r.Problems = append(r.Problems, res.State.Problems...)
 	return nil
 }
@@ -230,21 +240,24 @@ func printDataAPIMove(r dataAPIMoveReceipt) int {
 	switch r.Mode {
 	case "copy":
 		PrintOK(osStdout, "Moved %d tables (%d rows) and %d policies into %s; state in %s", r.Tables, r.Rows, r.Policies, r.App, r.StateFile)
+		if r.Users > 0 {
+			_, _ = fmt.Fprintf(osStdout, "Wrote %d Auth users with their password hashes to %s (keep it private). Import them, keeping their IDs: gregale auth import AUTH_APP --from supabase --file %s --dry-run\n", r.Users, r.UsersFile, r.UsersFile)
+		}
 		_, _ = fmt.Fprintf(osStdout, "Next: gregale data-api move %s %s --verify\n", r.Source, r.App)
 		if r.Grants > 0 {
 			_, _ = fmt.Fprintf(osStdout, "%d grants were not copied: the Data API's login gets the api schema's grants, and policies decide rows.\n", r.Grants)
 		}
 	case "verify":
 		for _, c := range r.Checks {
-			mark := "✓"
-			if !c.Match() {
-				mark = "✗"
-			}
 			changed := ""
 			if c.ChangedSinceCopy > 0 {
 				changed = fmt.Sprintf(", %d source writes since the copy", c.ChangedSinceCopy)
 			}
-			_, _ = fmt.Fprintf(osStdout, "%s %s: %d rows on the source, %d on Gregale%s\n", mark, c.Table, c.SourceRows, c.TargetRows, changed)
+			mark := PrintOK
+			if !c.Match() {
+				mark = PrintFail
+			}
+			mark(osStdout, "%s: %d rows on the source, %d on Gregale%s", c.Table, c.SourceRows, c.TargetRows, changed)
 		}
 		if ok {
 			PrintOK(osStdout, "Every table matches the source")

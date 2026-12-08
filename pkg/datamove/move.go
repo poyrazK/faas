@@ -58,6 +58,9 @@ type Options struct {
 	SourceURL string
 	Tools     Tools
 	Progress  Progress
+	// UsersFile receives a Supabase source's Auth users for `auth import
+	// --from supabase`; empty skips them.
+	UsersFile string
 }
 
 // Result is what a move did.
@@ -66,6 +69,7 @@ type Result struct {
 	Rows     int64
 	Policies int
 	Grants   int
+	Users    int
 }
 
 // Move copies the source into target in one transaction: on any error the
@@ -136,6 +140,12 @@ func Move(ctx context.Context, source, target *pgx.Conn, opts Options) (*Result,
 	}
 	if _, err := ttx.Exec(ctx, GrantDefaultsSQL); err != nil {
 		return nil, fmt.Errorf("grant the Data API's login: %w", err)
+	}
+	if opts.Kind == Supabase && opts.UsersFile != "" {
+		say("Exporting Auth users")
+		if res.Users, err = ExportUsers(ctx, stx, opts.UsersFile); err != nil {
+			return nil, err
+		}
 	}
 	if err := ttx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit the move: %w", err)

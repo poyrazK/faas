@@ -1674,10 +1674,27 @@ on Gregale, so a failed move leaves nothing behind and can run again.
   their names. Functions that pinned `search_path` to `public` get
   `api, public`.
 - From Supabase, its own schemas (`auth`, `storage`, `realtime`, `graphql`,
-  `extensions`, `vault` and the rest) are not copied. Auth users and
-  Storage files are not moved by this command yet.
+  `extensions`, `vault` and the rest) are not copied as schema; their users
+  are exported (below). Storage files are not moved by this command yet.
 - Grants are not copied: the Data API's login gets the `api` schema's usual
   grants, and policies decide which rows it sees.
+
+**Auth users.** From Supabase, the move also writes the Auth users it read in
+the same snapshot to `gregale-move-NAME-SCOPE-users.jsonl` (`--users-file`;
+only your user can read it: it holds password hashes). Import them into your
+Gregale Auth app:
+
+```sh
+gregale auth import shop-auth --from supabase --file gregale-move-shop-data-default-users.jsonl --dry-run
+gregale auth import shop-auth --from supabase --file gregale-move-shop-data-default-users.jsonl
+```
+
+Users keep their IDs, so rows that store `auth.uid()` still belong to them, and
+their bcrypt password hashes, so they sign in with the same password. Email and
+phone confirmation, metadata and GitHub, Google, Apple, Discord, Facebook and
+GitLab sign-ins come along (`provider` and `providers` in app metadata are the
+Auth app's own). Deleted, anonymous and currently banned users are left out
+and listed. Delete the file once the import is done.
 
 **Policies.** Supabase runs requests as `anon`, `authenticated` or
 `service_role`; the Data API runs every request as one login and puts the
