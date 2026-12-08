@@ -452,17 +452,17 @@ func TestStagedProductionBrowserCheckGuardsTraffic(t *testing.T) {
 	assertBlocked(check.DeploymentID)
 	wrong := target
 	wrong.Spec = "tests/other.spec.ts"
-	if err := store.RecordStagedBrowserCheck(ctx, wrong, check, grant); !errors.Is(err, state.ErrConflict) {
+	if _, err := store.RecordStagedBrowserCheck(ctx, wrong, check, grant); !errors.Is(err, state.ErrConflict) {
 		t.Fatalf("wrong spec accepted: %v", err)
 	}
-	if err := store.RecordStagedBrowserCheck(ctx, target, check, grant); err != nil {
+	if _, err := store.RecordStagedBrowserCheck(ctx, target, check, grant); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.AuthorizePreviewBrowserGrant(ctx, app.ID, check.DeploymentID, grant.TokenDigest, check.UpdatedAt); err != nil {
 		t.Fatal(err)
 	}
 	check.Outcome, check.ObservedDeployment, check.FirstFailure = api.PreviewBrowserCheckFailed, check.DeploymentID, "FastAPI renders docs"
-	if err := store.RecordStagedBrowserCheck(ctx, target, check, state.PreviewBrowserGrant{}); err != nil {
+	if _, err := store.RecordStagedBrowserCheck(ctx, target, check, state.PreviewBrowserGrant{}); err != nil {
 		t.Fatal(err)
 	}
 	assertBlocked(check.DeploymentID)
@@ -471,24 +471,24 @@ func TestStagedProductionBrowserCheckGuardsTraffic(t *testing.T) {
 	}
 	target.RunAttempt++
 	check.Outcome, check.ObservedDeployment, check.FirstFailure = api.PreviewBrowserCheckRunning, "", ""
-	if err := store.RecordStagedBrowserCheck(ctx, target, check, grant); err != nil {
+	if _, err := store.RecordStagedBrowserCheck(ctx, target, check, grant); err != nil {
 		t.Fatal(err)
 	}
 	_, rebuild := makeCandidate(sha, 615)
 	assertBlocked(rebuild.DeploymentID)
 	check.Outcome, check.ObservedDeployment = api.PreviewBrowserCheckPassed, check.DeploymentID
-	if err := store.RecordStagedBrowserCheck(ctx, target, check, state.PreviewBrowserGrant{}); !errors.Is(err, state.ErrConflict) {
+	if _, err := store.RecordStagedBrowserCheck(ctx, target, check, state.PreviewBrowserGrant{}); !errors.Is(err, state.ErrConflict) {
 		t.Fatalf("superseded same-SHA report accepted: %v", err)
 	}
 
 	fixedTarget, fixed := makeCandidate(strings.Repeat("b", 40), 616)
 	grant.DeploymentID = fixed.DeploymentID
 	assertBlocked(fixed.DeploymentID)
-	if err := store.RecordStagedBrowserCheck(ctx, fixedTarget, fixed, grant); err != nil {
+	if _, err := store.RecordStagedBrowserCheck(ctx, fixedTarget, fixed, grant); err != nil {
 		t.Fatal(err)
 	}
 	fixed.Outcome, fixed.ObservedDeployment = api.PreviewBrowserCheckPassed, fixed.DeploymentID
-	if err := store.RecordStagedBrowserCheck(ctx, fixedTarget, fixed, state.PreviewBrowserGrant{}); err != nil {
+	if _, err := store.RecordStagedBrowserCheck(ctx, fixedTarget, fixed, state.PreviewBrowserGrant{}); err != nil {
 		t.Fatal(err)
 	}
 	result, err := store.UpdateDeploymentTraffic(ctx, fixed.DeploymentID, 100, base.ID)

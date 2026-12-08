@@ -241,23 +241,24 @@ func readStagingChecks(ctx context.Context, client *api.Client, out *Watch, appI
 	if blocker, err := firstBlocker(*out, staging, requirement); err != nil {
 		return err
 	} else if blocker != nil {
-		view.Blocker = blocker
+		view.Blocker, view.Message = blocker, blocker.detail
 		switch blocker.Status {
-		case "failed", api.DeploymentCheckPolicyChanged:
+		case "failed", api.DeploymentCheckPolicyChanged, githubAttestationMissing, apihostingreceipt.StagedBrowserCheckExpired:
 			view.Phase, view.Terminal = "blocked", true
-		case githubAttestationMissing:
-			view.Phase, view.Terminal, view.Message = "blocked", true, blocker.detail
-		case apihostingreceipt.StagedBrowserCheckExpired:
-			view.Phase, view.Terminal = "blocked", true
-			view.Message = apihostingreceipt.StagedBrowserCheckDetail(blocker.Status, staging.FirstFailure, staging.BrowserRunURL)
 		}
 		return nil
 	}
-	if timeline.Evidence.ApprovalState == api.ReleaseApprovalStateWaiting {
+	switch timeline.Evidence.ApprovalState {
+	case api.ReleaseApprovalStateWaiting:
 		view.Phase, view.Terminal = "awaiting_approval", true
 		return nil
+	case api.ReleaseApprovalStateApproved, api.ReleaseApprovalStateNotRequired:
+		view.Phase, view.Terminal = "verified", true
+	default:
+		view.Blocker = &Blocker{Kind: "release_approval", Status: "unavailable"}
+		view.Message = "The release approval status could not be read. The watch will retry."
+		return nil
 	}
-	view.Phase, view.Terminal = "verified", true
 	if out.Promotion == nil && timeline.Evidence.Promotion == nil {
 		out.Promotion = readPromotion(ctx, client, *out, timeline.Evidence)
 	}
@@ -265,10 +266,15 @@ func readStagingChecks(ctx context.Context, client *api.Client, out *Watch, appI
 }
 
 func firstBlocker(out Watch, staging *api.ReleaseStagingEvidence, requirement *state.StagedGitHubCheck) (*Blocker, error) {
+	var pending *Blocker
 	observed := make(map[string]api.GitHubReleaseCheckEvidence)
 	if policy := staging.CheckPolicy; policy != nil {
 		if policy.Revision != out.PolicyRevision || policy.Status == api.DeploymentCheckPolicyChanged {
 			return &Blocker{Kind: "deployment_policy", Status: api.DeploymentCheckPolicyChanged}, nil
+		}
+		if policy.Status == api.GitHubReleaseCheckUnavailable && len(policy.Checks) == 0 {
+			pending = &Blocker{Kind: "deployment_policy", Status: api.GitHubReleaseCheckUnavailable,
+				detail: "The current deployment check policy could not be read. The watch will retry."}
 		}
 		for _, job := range policy.Checks {
 			if job.DeploymentID != out.DeploymentID || job.CommitSHA != out.CommitSHA {
@@ -286,7 +292,6 @@ func firstBlocker(out Watch, staging *api.ReleaseStagingEvidence, requirement *s
 		}
 		observed[selector] = *job
 	}
-	var pending *Blocker
 	for _, selector := range out.RequiredChecks {
 		job := observed[selector]
 		status := job.Status
@@ -316,8 +321,13 @@ func firstBlocker(out Watch, staging *api.ReleaseStagingEvidence, requirement *s
 		if status == "" {
 			status = "pending"
 		}
-		if status == api.PreviewBrowserCheckFailed || status == apihostingreceipt.StagedBrowserCheckExpired || pending == nil {
-			return &Blocker{Kind: "browser_check", Name: out.BrowserCheckSpec, Status: status}, nil
+		browser := &Blocker{Kind: "browser_check", Name: out.BrowserCheckSpec, Status: status}
+		if status == api.PreviewBrowserCheckFailed || status == apihostingreceipt.StagedBrowserCheckExpired {
+			browser.detail = apihostingreceipt.StagedBrowserCheckDetail(status, staging.FirstFailure, staging.BrowserRunURL)
+			return browser, nil
+		}
+		if pending == nil {
+			return browser, nil
 		}
 	}
 	return pending, nil

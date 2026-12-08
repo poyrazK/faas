@@ -40,7 +40,7 @@ func TestWatchUsesRecordedBuildAndExactEvidence(t *testing.T) {
 		"event: log\ndata: {\"line\":\"#3 [4/5] RUN npm ci\\n#7 [5/5] COPY app /app\\n#3 ERROR: install failed\"}\n\n" +
 		"event: end\ndata: {}\n\n"
 	timeline := api.ReleaseTimeline{App: r.App, CommitSHA: sha, DeploymentID: builtID, Phase: "staged", Scope: api.DefaultEnvScope,
-		Evidence: &api.ReleaseEvidence{AppID: appID,
+		Evidence: &api.ReleaseEvidence{AppID: appID, ApprovalState: api.ReleaseApprovalStateNotRequired,
 			Staging: &api.ReleaseStagingEvidence{Path: r.ProbePath, Status: "verified", HTTPStatus: 200}}}
 	reads := make(map[string]int)
 	logBuildID := buildID
@@ -160,7 +160,7 @@ func TestWatchUsesRecordedBuildAndExactEvidence(t *testing.T) {
 	for _, status := range []string{api.ReleaseApprovalStateRejected, api.ReleaseApprovalStateExpired} {
 		t.Run(status+" approval", func(t *testing.T) {
 			timeline.Evidence.ApprovalState = status
-			defer func() { timeline.Evidence.ApprovalState = "" }()
+			defer func() { timeline.Evidence.ApprovalState = api.ReleaseApprovalStateNotRequired }()
 			staging.GitHubCheck.Status = api.GitHubReleaseCheckPending
 			defer func() { staging.GitHubCheck.Status = api.GitHubReleaseCheckPassed }()
 			blocked, err := read(&recovered)
@@ -195,6 +195,56 @@ func TestWatchUsesRecordedBuildAndExactEvidence(t *testing.T) {
 		resumed, err := read(&blocked)
 		if v := resumed.Observation; err != nil || v.Phase != "verified" || v.Blocker != nil {
 			t.Fatalf("the attested rerun did not clear the blocker: %+v (%v)", v, err)
+		}
+	})
+
+	t.Run("unavailable approval", func(t *testing.T) {
+		timeline.Evidence.ApprovalState = ""
+		defer func() { timeline.Evidence.ApprovalState = api.ReleaseApprovalStateNotRequired }()
+		pending, err := read(&recovered)
+		view := pending.Observation
+		if err != nil || view.Phase != "checking" || view.Terminal ||
+			view.Blocker == nil || view.Blocker.Kind != "release_approval" || view.Blocker.Status != "unavailable" ||
+			view.HTTPCheck == nil || view.HTTPCheck.DeploymentID != builtID || view.HTTPCheck.Status != "verified" {
+			t.Fatalf("unavailable approval did not preserve the exact staged result while waiting: %+v (%v)", view, err)
+		}
+		timeline.Evidence.ApprovalState = api.ReleaseApprovalStateApproved
+		resumed, err := read(&pending)
+		if view := resumed.Observation; err != nil || view.Phase != "verified" || !view.Terminal || view.Blocker != nil {
+			t.Fatalf("observed approval did not complete the watch: %+v (%v)", view, err)
+		}
+	})
+
+	t.Run("unavailable current check policy", func(t *testing.T) {
+		savedCheck, savedRequirements := staging.GitHubCheck, r.RequiredChecks
+		defer func() {
+			staging.CheckPolicy, staging.GitHubCheck, r.RequiredChecks = nil, savedCheck, savedRequirements
+		}()
+		staging.GitHubCheck, r.RequiredChecks = nil, nil
+		staging.CheckPolicy = &api.DeploymentCheckPolicyEvidence{Revision: r.PolicyRevision, Status: api.GitHubReleaseCheckUnavailable}
+		pending, err := read(&recovered)
+		view := pending.Observation
+		if err != nil || view.Phase != "checking" || view.Terminal ||
+			view.Blocker == nil || view.Blocker.Kind != "deployment_policy" || view.Blocker.Status != api.GitHubReleaseCheckUnavailable ||
+			view.HTTPCheck == nil || view.HTTPCheck.DeploymentID != builtID || view.HTTPCheck.Status != "verified" {
+			t.Fatalf("unavailable policy did not preserve the exact staged result while waiting: %+v (%v)", view, err)
+		}
+		staging.CheckPolicy = nil
+		resumed, err := read(&pending)
+		if view := resumed.Observation; err != nil || view.Phase != "verified" || !view.Terminal || view.Blocker != nil {
+			t.Fatalf("observed empty policy did not complete the watch: %+v (%v)", view, err)
+		}
+	})
+
+	t.Run("failed browser check", func(t *testing.T) {
+		staging.BrowserStatus, staging.FirstFailure = api.PreviewBrowserCheckFailed, "FastAPI renders docs"
+		defer func() { staging.BrowserStatus, staging.FirstFailure = api.PreviewBrowserCheckPassed, "" }()
+		blocked, err := read(&recovered)
+		view := blocked.Observation
+		if err != nil || view.Phase != "blocked" || !view.Terminal ||
+			view.Blocker == nil || view.Blocker.Kind != "browser_check" || view.Blocker.Status != api.PreviewBrowserCheckFailed ||
+			!strings.Contains(view.Message, staging.FirstFailure) || !strings.Contains(view.Message, staging.BrowserRunURL) {
+			t.Fatalf("failed browser check lost its diagnostics: %+v (%v)", view, err)
 		}
 	})
 

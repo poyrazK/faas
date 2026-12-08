@@ -88,6 +88,14 @@ See [Alerts](alerts.md).
 
 HTTP 409 Conflict · Cohort limit reached
 
+### `analytics_export_destination_limit`
+
+HTTP 409 Conflict · Export destination limit reached
+
+### `analytics_ingest_key_limit`
+
+HTTP 409 Conflict · Ingest key limit reached
+
 ### `another_canary_active`
 
 HTTP 409 Conflict · Another canary is receiving traffic
@@ -112,7 +120,7 @@ See [Authentication](auth.md#expiry-and-rotation).
 
 ### `api_rate_limited`
 
-HTTP 429 Too Many Requests · API rate limit reached
+HTTP 429 Too Many Requests · API rate limit reached; Too many event batches
 
 See [Errors](errors.md), [Troubleshooting](troubleshooting.md).
 
@@ -2672,7 +2680,7 @@ See [Plans and pricing](plans.md).
 
 ### `plan_feature_gated`
 
-HTTP 402 Payment Required · Many operations send this code; the response's `title` and `detail` name the failure.
+HTTP 402 Payment Required or 403 Forbidden · Many operations send this code; the response's `title` and `detail` name the failure.
 
 ### `plan_feature_unavailable`
 

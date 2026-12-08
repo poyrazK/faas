@@ -30,6 +30,7 @@ func flagsExperimentScopeFlags(name string, args []string, extra func(*flag.Flag
 		extra(fs)
 	}
 	positionals, err := parseInterleaved(fs, args)
+	defaultLinkedProject(p)
 	return *p, *e, positionals, err == nil
 }
 
