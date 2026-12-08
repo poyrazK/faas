@@ -1257,6 +1257,32 @@ func (c *Client) DeleteConsumerCredential(ctx context.Context, slug, name string
 	return c.do(ctx, "DELETE", "/v1/consumer-credentials/"+url.PathEscape(slug)+"/"+url.PathEscape(name), nil, nil)
 }
 
+// consumerCredentialPageRequest is a hosted-page write: the signed link
+// token and, for a put, the value.
+type consumerCredentialPageRequest struct {
+	Token string `json:"token"`
+	Value string `json:"value,omitempty"`
+}
+
+// ConsumerCredentialPageState reads the hosted credentials page's state with
+// its signed link token. It needs no other credential.
+func (c *Client) ConsumerCredentialPageState(ctx context.Context, slug, token string) (ConsumerCredentialsResponse, error) {
+	var out ConsumerCredentialsResponse
+	return out, c.do(ctx, "GET", "/v1/consumer-signup/"+url.PathEscape(slug)+"/credentials/state?token="+url.QueryEscape(token), nil, &out)
+}
+
+// PutConsumerCredentialFromPage stores a value with the hosted page's signed
+// link token.
+func (c *Client) PutConsumerCredentialFromPage(ctx context.Context, slug, name, token, value string) error {
+	return c.do(ctx, "PUT", "/v1/consumer-signup/"+url.PathEscape(slug)+"/credentials/"+url.PathEscape(name), consumerCredentialPageRequest{Token: token, Value: value}, nil)
+}
+
+// DeleteConsumerCredentialFromPage removes a value with the hosted page's
+// signed link token.
+func (c *Client) DeleteConsumerCredentialFromPage(ctx context.Context, slug, name, token string) error {
+	return c.do(ctx, "DELETE", "/v1/consumer-signup/"+url.PathEscape(slug)+"/credentials/"+url.PathEscape(name), consumerCredentialPageRequest{Token: token}, nil)
+}
+
 // ListConsumerKeys returns the credential metadata for an end-customer identity.
 func (c *Client) ListConsumerKeys(ctx context.Context, slug, consumerID string) (ConsumerKeyListResponse, error) {
 	var out ConsumerKeyListResponse
