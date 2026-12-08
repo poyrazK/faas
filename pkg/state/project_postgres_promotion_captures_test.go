@@ -84,10 +84,10 @@ func TestPgStorePostgresPromotionCapture(t *testing.T) {
 		"20260928221118225_app_webhook_receiver_cooldown.sql",
 		"20260929004221772_app_webhook_event_outbox.sql",
 		"20261126223533233_native_postgres_error_history.sql",
-		"20261207194723220_postgres_promotion_query_capture_policies.sql",
-		"20261207194723230_postgres_promotion_query_captures.sql",
-		"20261207194723240_postgres_promotion_query_regression_alerts.sql",
-		"20261207194723260_postgres_promotion_saved_timeline.sql",
+		"20261208095044220_postgres_promotion_query_capture_policies.sql",
+		"20261208095044230_postgres_promotion_query_captures.sql",
+		"20261208095044240_postgres_promotion_query_regression_alerts.sql",
+		"20261208095044260_postgres_promotion_saved_timeline.sql",
 	} {
 		applyMigration(name)
 	}
@@ -203,7 +203,7 @@ func TestPgStorePostgresPromotionCapture(t *testing.T) {
 	legacy := id + "f"
 	exec(`INSERT INTO project_environment_promotions VALUES ($1, $2, $3, 'shop', 'production', now(),
 		'succeeded', 'verified', now(), $4, $4)`, legacy, account, project, active)
-	applyMigration("20261207194723250_postgres_promotion_capture_decisions.sql")
+	applyMigration("20261208095044250_postgres_promotion_capture_decisions.sql")
 	history, err := store.PostgresPromotionCaptureHistory(ctx, env.ID, org, []string{legacy, promotion}, time.Now().UTC())
 	if err != nil || history[legacy].Status != "not_recorded" || history[legacy].DecidedAt != nil ||
 		history[promotion].Status != "captured" || history[promotion].DecidedAt != nil {
