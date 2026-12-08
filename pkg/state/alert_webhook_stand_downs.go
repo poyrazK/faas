@@ -238,7 +238,7 @@ func (m *MemStore) recordAlertWebhookReceiptLocked(ruleID string, firedAt time.T
 		latest.webhookFireReceipts = make(map[string]time.Time)
 	}
 	latest.webhookFireReceipts[url] = firedAt
-	m.alertEpisodes[latest.ID] = latest
+	m.putAlertEpisodeLocked(latest.ID, latest)
 }
 
 func (m *MemStore) earlierWebhookStandDownLocked(notice memWebhookStandDown) bool {
