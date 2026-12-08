@@ -223,7 +223,7 @@ func walkArchive(r io.Reader, maxBytes int64, maxEntries int, allowLinks bool, v
 		if err != nil || name == "." {
 			return fmt.Errorf("invalid workspace archive path %q", h.Name)
 		}
-		if h.Typeflag != tar.TypeDir && h.Typeflag != tar.TypeReg && !(allowLinks && h.Typeflag == tar.TypeSymlink) {
+		if h.Typeflag != tar.TypeDir && h.Typeflag != tar.TypeReg && (!allowLinks || h.Typeflag != tar.TypeSymlink) {
 			return fmt.Errorf("workspace archive entry %q is not a regular file or directory", h.Name)
 		}
 		if err := visit(tr, h, name); err != nil {

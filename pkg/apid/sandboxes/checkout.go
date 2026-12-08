@@ -286,7 +286,7 @@ func spoolCheckout(ctx context.Context, source CheckoutArchive, maxArchive, maxE
 
 func canonicalSandboxSHA(sha string) bool {
 	return len(sha) == 40 && strings.IndexFunc(sha, func(r rune) bool {
-		return !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f')
+		return (r < '0' || r > '9') && (r < 'a' || r > 'f')
 	}) == -1
 }
 
@@ -366,8 +366,8 @@ func checkoutEntryRoot(root string, header *tar.Header) (string, error) {
 	entryRoot, _, child := strings.Cut(name, "/")
 	if !fs.ValidPath(name) || name == "." || (!child && header.Typeflag != tar.TypeDir) ||
 		strings.IndexFunc(entryRoot, func(r rune) bool {
-			return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
-				r == '-' || r == '_' || r == '.')
+			return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') &&
+				r != '-' && r != '_' && r != '.'
 		}) != -1 ||
 		(root != "" && root != entryRoot) {
 		return "", errors.New("invalid repository archive path")

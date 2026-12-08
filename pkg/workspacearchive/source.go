@@ -96,7 +96,7 @@ func gitSourcePaths(ctx context.Context, source string, maxEntries int) ([]strin
 		if len(selected) == maxEntries || name == "." || !fs.ValidPath(name) {
 			cancel()
 			_ = cmd.Wait()
-			return nil, errors.New("Git source paths exceed the archive limits or are invalid")
+			return nil, errors.New("source paths from Git exceed the archive limits or are invalid")
 		}
 		seen[name] = true
 		selected = append(selected, name)
@@ -185,7 +185,7 @@ func checkSourceParents(root *os.Root, dir string, checked map[string]bool) erro
 		return fs.ErrNotExist
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("Git source parent %q must be a directory", dir)
+		return fmt.Errorf("source parent %q from Git must be a directory", dir)
 	}
 	checked[dir] = true
 	return nil

@@ -130,7 +130,9 @@ func (result *JUnitComparison) compareCases(before, after []ci.JUnitCase) {
 		}
 		matched++
 		previous, current := test.Outcome, right[test.ID]
-		if !((previous == ci.JUnitPassed && failing(current)) || (current == ci.JUnitPassed && failing(previous))) {
+		regressed := previous == ci.JUnitPassed && failing(current)
+		recovered := current == ci.JUnitPassed && failing(previous)
+		if !regressed && !recovered {
 			continue
 		}
 		if len(result.CaseChanges) == api.CIJUnitMaxFailures {

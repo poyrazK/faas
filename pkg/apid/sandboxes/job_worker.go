@@ -235,7 +235,7 @@ func (h *Handler) startJobCommand(ctx context.Context, job *agentstore.SandboxJo
 	var res sandboxproto.ExecResult
 	if err != nil || json.Unmarshal(raw, &res) != nil || res.Handle == "" {
 		h.finishJob(job, api.SandboxJobFailed, dispatchJobProblem(job, err, "could not confirm sandbox command dispatch"))
-		return nil
+		return nil //nolint:nilerr // The worker saves the job failure from its updated state.
 	}
 	job.Progress.Handle = res.Handle
 	job.State = api.SandboxJobRunning
@@ -258,7 +258,7 @@ func (h *Handler) pollJobCommand(ctx context.Context, job *agentstore.SandboxJob
 	var out sandboxproto.ExecOutput
 	if json.Unmarshal(raw, &out) != nil || out.Handle != job.Progress.Handle {
 		h.finishJob(job, api.SandboxJobFailed, api.ErrCapacity("the sandbox returned an unreadable command result"))
-		return nil
+		return nil //nolint:nilerr // The worker saves the job failure from its updated state.
 	}
 	clipped := appendJobLogs(logs, out)
 	if out.Running || (len(out.Stdout) == page || len(out.Stderr) == page) && !clipped {

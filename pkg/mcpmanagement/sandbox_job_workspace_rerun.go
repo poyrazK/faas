@@ -22,7 +22,7 @@ func (m *management) rerunSandboxJobFromWorkspace(ctx context.Context, a rerunSa
 	if !api.ValidSandboxJobKey(a.IdempotencyKey) {
 		return nil, invalid("invalid_argument", "idempotency_key must contain 1 to 128 printable ASCII characters without spaces")
 	}
-	if prob := a.SandboxJobWorkspaceRerunRequest.Normalize(); prob != nil {
+	if prob := a.Normalize(); prob != nil {
 		return nil, invalid("invalid_argument", prob.Detail)
 	}
 	rerun := m.client.TryRerunSandboxJobFromWorkspace

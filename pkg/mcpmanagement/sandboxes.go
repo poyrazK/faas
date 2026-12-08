@@ -149,7 +149,7 @@ func (a sandboxCheckoutArgs) validate() error {
 	if a.IdempotencyKey != "" && !api.ValidSandboxJobKey(a.IdempotencyKey) {
 		return invalid("invalid_argument", "idempotency_key must contain 1 to 128 printable ASCII characters without spaces")
 	}
-	if prob := a.SandboxCheckoutRequest.Validate(); prob != nil {
+	if prob := a.Validate(); prob != nil {
 		return prob
 	}
 	return nil

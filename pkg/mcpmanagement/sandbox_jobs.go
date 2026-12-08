@@ -112,7 +112,7 @@ func (m *management) waitSandboxJob(ctx context.Context, a sandboxJobWaitArgs) (
 		return nil, err
 	}
 	job, err = m.client.WaitSandboxJob(waitCtx, job)
-	if err != nil && !(errors.Is(err, context.DeadlineExceeded) && waitCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil) {
+	if err != nil && (!errors.Is(err, context.DeadlineExceeded) || waitCtx.Err() != context.DeadlineExceeded || ctx.Err() != nil) {
 		return nil, err
 	}
 	return sandboxJobWaitResult{SandboxJob: job, Done: job.Done()}, nil
