@@ -63700,6 +63700,7 @@ components:
         set_count: {type: integer, description: How many consumers have set a value for the field.}
     ConsumerCredentialFieldsResponse:
       type: object
+      description: The upstream credential fields an app asks its consumers for.
       required: [fields]
       properties:
         fields:
@@ -63707,6 +63708,7 @@ components:
           items: {$ref: '#/components/schemas/ConsumerCredentialField'}
     PutConsumerCredentialFieldRequest:
       type: object
+      description: Declares or changes one upstream credential field.
       required: [label]
       properties:
         label: {type: string, maxLength: 80}
@@ -63727,6 +63729,7 @@ components:
         updated_at: {type: string, format: date-time}
     ConsumerCredentialsResponse:
       type: object
+      description: A consumer's credential fields and whether each is set.
       required: [credentials]
       properties:
         credentials:
@@ -63738,6 +63741,7 @@ components:
           description: A short-lived signed link to the hosted page. Only on the consumer-key read.
     PutConsumerCredentialRequest:
       type: object
+      description: Sets a consumer's value for one credential field.
       required: [value]
       properties:
         value:

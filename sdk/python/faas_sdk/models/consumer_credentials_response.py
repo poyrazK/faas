@@ -17,6 +17,8 @@ T = TypeVar("T", bound="ConsumerCredentialsResponse")
 
 @_attrs_define
 class ConsumerCredentialsResponse:
+    """A consumer's credential fields and whether each is set."""
+
     credentials: list[ConsumerCredentialStatus]
     setup_url: str | Unset = UNSET
     """A short-lived signed link to the hosted page. Only on the consumer-key read."""

@@ -17,6 +17,8 @@ T = TypeVar("T", bound="PutConsumerCredentialFieldRequest")
 
 @_attrs_define
 class PutConsumerCredentialFieldRequest:
+    """Declares or changes one upstream credential field."""
+
     label: str
     help_url: str | Unset = UNSET
     pattern: str | Unset = UNSET

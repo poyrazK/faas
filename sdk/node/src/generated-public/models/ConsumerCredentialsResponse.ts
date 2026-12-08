@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ConsumerCredentialStatus } from './ConsumerCredentialStatus.js';
+/**
+ * A consumer's credential fields and whether each is set.
+ */
 export type ConsumerCredentialsResponse = {
   credentials: Array<ConsumerCredentialStatus>;
   /**

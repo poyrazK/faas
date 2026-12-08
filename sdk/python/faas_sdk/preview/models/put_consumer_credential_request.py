@@ -11,6 +11,8 @@ T = TypeVar("T", bound="PutConsumerCredentialRequest")
 
 @_attrs_define
 class PutConsumerCredentialRequest:
+    """Sets a consumer's value for one credential field."""
+
     value: str
     """The credential value; sealed at rest and never returned."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

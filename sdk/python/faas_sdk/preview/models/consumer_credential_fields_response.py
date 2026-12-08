@@ -15,6 +15,8 @@ T = TypeVar("T", bound="ConsumerCredentialFieldsResponse")
 
 @_attrs_define
 class ConsumerCredentialFieldsResponse:
+    """The upstream credential fields an app asks its consumers for."""
+
     fields: list[ConsumerCredentialField]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

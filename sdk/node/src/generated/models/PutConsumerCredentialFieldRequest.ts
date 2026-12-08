@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Declares or changes one upstream credential field.
+ */
 export type PutConsumerCredentialFieldRequest = {
   label: string;
   help_url?: string;
