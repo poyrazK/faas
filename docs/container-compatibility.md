@@ -326,8 +326,8 @@ The process starts in the environment a container runtime provides:
 | `PATH` | The image or deployment value, else `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` | Same |
 | Working directory | `WORKDIR`, created for the process user when missing | Same |
 | Open files (`ulimit -n`) | 65,536 soft, 1,048,576 hard | Varies by host; Kubernetes gives 1,048,576 |
-| Hostname | `gregale` | The container ID |
-| `/etc/hosts` | The image's file, plus `127.0.0.1 localhost` and `10.0.0.2 <hostname>` when it lacks them | Generated; image entries ignored |
+| Hostname | The Compose `hostname`, else `gregale` | The `hostname`, else the container ID |
+| `/etc/hosts` | The image's file, plus `127.0.0.1 localhost` and `10.0.0.2 <hostname>` when it lacks them, then the Compose `extra_hosts` | Generated, with `extra_hosts`; image entries ignored |
 | `/tmp` | RAM-backed tmpfs, up to half the instance's RAM, starting with the image's `/tmp` files | The image's directory on the container disk |
 | `/dev/shm` | tmpfs, up to half the instance's RAM | 64 MB tmpfs |
 | `/dev/pts` | Mounted | Mounted |
@@ -793,6 +793,30 @@ also has it in its environment.
 Builds with SSH keys run on a fresh builder. At most 8 keys per build
 (`DockerfileBuildSSHMax`).
 
+### Hostname and extra hosts
+
+`hostname` names the service's guest, and each `extra_hosts` entry becomes a
+line in its `/etc/hosts`, as under Docker:
+
+```yaml
+services:
+  api:
+    image: ghcr.io/acme/api:1
+    hostname: api-1
+    extra_hosts:
+      - "billing.partner.example:203.0.113.10"   # or billing.partner.example=203.0.113.10
+      - "ldap.corp:2001:db8::5"
+```
+
+The hostname resolves to the guest's own address. List and mapping forms
+are accepted, and an entry may name several addresses. `host-gateway` (often
+`host.docker.internal:host-gateway`) is left out with a warning: a service has
+no host machine to reach, so call other services through `depends_on`. The
+names only resolve; the address must still be one the service may reach,
+and private and link-local ranges stay blocked for egress. Snapshots carry
+both, and changing either deploys the service again. At most 64 entries
+(`ExtraHostsMax`); a hostname is at most 64 characters.
+
 ### Secret files at runtime
 
 A service's own `secrets` become files in `/run/secrets`:
@@ -933,7 +957,7 @@ The scan reports every other Compose key instead of dropping it silently:
 
 | Keys | Result |
 |---|---|
-| `build` (`context`, `dockerfile`, `dockerfile_inline`, `args`, `target`, `secrets`, `ssh`), `command`, `cpus`, `depends_on`, `deploy` (`replicas`, `resources.limits.memory`, `resources.limits.cpus`), `entrypoint`, `expose`, `healthcheck`, `image`, `mem_limit`, `ports`, `profiles`, `scale`, `secrets` (`environment:` sources), `configs` (`file:` and `content:` sources), `stop_grace_period`, `stop_signal`, `user`, `working_dir`, `x-gregale-*` | Applied. |
+| `build` (`context`, `dockerfile`, `dockerfile_inline`, `args`, `target`, `secrets`, `ssh`), `command`, `cpus`, `depends_on`, `deploy` (`replicas`, `resources.limits.memory`, `resources.limits.cpus`), `entrypoint`, `expose`, `extra_hosts`, `healthcheck`, `hostname`, `image`, `mem_limit`, `ports`, `profiles`, `scale`, `secrets` (`environment:` sources), `configs` (`file:` and `content:` sources), `stop_grace_period`, `stop_signal`, `user`, `working_dir`, `x-gregale-*` | Applied. |
 | `environment`, `env_file` | Names applied: the plan lists each one without a value under **Needs a value**. Plain `environment:` values are imported only with `x-gregale-env-import: true`, on a reviewed deploy; `env_file` values are never imported. See above. |
 | `container_name`, `init`, `stdin_open`, `tty`, `platform: linux/amd64`, `x-*` extensions | Ignored without a warning; they have no effect on a microVM service. |
 | `volumes`, `tmpfs` | Warning: no persistent volumes or bind mounts; each start gets a fresh filesystem. |
@@ -941,7 +965,8 @@ The scan reports every other Compose key instead of dropping it silently:
 | `restart` | Warning: the platform starts, parks and restarts services. |
 | `networks`, `network_mode`, `links`, `external_links` | Warning: services reach each other through `depends_on` service bindings. |
 | `cap_add`, `privileged`, `devices`, `security_opt`, `ulimits` and other kernel controls | Warning: each service runs in its own microVM. |
-| `dns`, `extra_hosts`, `hostname` and other guest networking keys | Warning: guest networking is managed by the platform. |
+| `dns`, `dns_search`, `domainname`, `mac_address` and other guest networking keys | Warning: guest networking is managed by the platform. |
+| `extra_hosts: name:host-gateway` | Warning: left out; a service has no host machine to reach. |
 | `labels`, `logging`, `pull_policy`, any other `platform` | Warning. |
 | Other `build.*` keys | Warning: the builder uses only `build.context`, `build.dockerfile`, `build.dockerfile_inline`, `build.args`, `build.target`, `build.secrets` and `build.ssh`. |
 | Any other service key | Warning: not supported. |

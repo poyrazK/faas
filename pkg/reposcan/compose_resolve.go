@@ -247,6 +247,8 @@ func interpolateComposeCandidate(candidate *composeCandidate, values map[string]
 		{name: "env_file", value: &candidate.EnvFile},
 		{name: "secrets", value: &candidate.Secrets},
 		{name: "configs", value: &candidate.Configs},
+		{name: "hostname", value: &candidate.Hostname},
+		{name: "extra_hosts", value: &candidate.ExtraHosts},
 		{name: "deploy", value: &candidate.Deploy},
 		{name: "scale", value: &candidate.Scale},
 		{name: "mem_limit", value: &candidate.MemLimit},
