@@ -77,7 +77,9 @@ http
         const decision = flags.variant("checkout", "fallback");
         flags.used("checkout");
         const convert = url.searchParams.get("convert") === "1";
-        const tracked = convert ? flags.track("order_completed", { value: 1200 }) : false;
+        // A plain visit is a funnel's first step; the journey converts in a
+        // later request, since a funnel step must come after the one before.
+        const tracked = convert ? flags.track("order_completed", { value: 1200 }) : flags.track("checkout_viewed");
         await flags.flush();
         send(
           res,
