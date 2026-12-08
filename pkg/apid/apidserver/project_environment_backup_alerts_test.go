@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/apid/capgate"
+	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/productcap"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -78,5 +79,74 @@ func TestSweepEnvironmentBackupAlertsContinuesAfterSettledFailure(t *testing.T) 
 				t.Fatalf("attempted %d evaluations, want %d", store.calls, tc.want)
 			}
 		})
+	}
+}
+
+type recoveryAlertIsolationStore struct {
+	state.Store
+	state.ProjectEnvironmentBackupAlertStore
+	state.ProjectBackupScheduleFirstRunNotificationStore
+	environmentStarted, mailClaimed, webhookRelayed chan struct{}
+}
+
+func (s *recoveryAlertIsolationStore) EvaluateProjectEnvironmentBackupAlert(ctx context.Context, _ time.Time, _ state.ProjectEnvironmentBackupAlertEvaluator) error {
+	close(s.environmentStarted)
+	<-ctx.Done()
+	return state.ErrNotFound
+}
+
+func (s *recoveryAlertIsolationStore) ClaimProjectBackupScheduleFirstRunNotification(ctx context.Context, _ time.Time) (state.ProjectBackupScheduleFirstRunNotificationDelivery, error) {
+	select {
+	case <-s.environmentStarted:
+		close(s.mailClaimed)
+	case <-ctx.Done():
+		return state.ProjectBackupScheduleFirstRunNotificationDelivery{}, ctx.Err()
+	}
+	return state.ProjectBackupScheduleFirstRunNotificationDelivery{}, state.ErrNotFound
+}
+
+func (s *recoveryAlertIsolationStore) RelayProjectBackupScheduleFirstRunWebhook(context.Context, time.Time) error {
+	close(s.webhookRelayed)
+	return state.ErrNotFound
+}
+
+func (*recoveryAlertIsolationStore) RelayProjectBackupScheduleFirstRunOverdueWebhook(context.Context, time.Time) error {
+	return state.ErrNotFound
+}
+
+func (*recoveryAlertIsolationStore) RelayProjectBackupScheduleRecoveryWebhook(context.Context, time.Time) error {
+	return state.ErrNotFound
+}
+
+type recoveryAlertTestMailer struct{ noopMailer }
+
+func TestFirstRunNotificationsProceedDuringEnvironmentBackupEvaluation(t *testing.T) {
+	store := &recoveryAlertIsolationStore{
+		environmentStarted: make(chan struct{}), mailClaimed: make(chan struct{}), webhookRelayed: make(chan struct{}),
+	}
+	s := &server{
+		store: store, log: slog.New(slog.DiscardHandler),
+		managedPostgres: &managedpostgres.Service{}, mailer: recoveryAlertTestMailer{},
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.runManagedPostgresRecoveryAlerts(ctx)
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+
+	for _, notification := range []struct {
+		name  string
+		ready <-chan struct{}
+	}{
+		{"email", store.mailClaimed},
+		{"webhook", store.webhookRelayed},
+	} {
+		select {
+		case <-notification.ready:
+		case <-ctx.Done():
+			t.Fatalf("first-run %s waited for a stalled environment evaluation", notification.name)
+		}
 	}
 }

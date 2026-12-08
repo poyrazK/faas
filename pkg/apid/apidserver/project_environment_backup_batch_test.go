@@ -495,6 +495,23 @@ func TestProjectEnvironmentBackupBatchHTTP(t *testing.T) {
 	}
 	assertAction(readAlerts("", nil), checkCommand)
 
+	shortWindow := int64(time.Hour / time.Second)
+	if rec := e.Do(t, http.MethodPatch, env, api.UpdateProjectEnvironmentRequest{PromotionBackupWarnBeforeSeconds: &shortWindow}, nil); rec.Code != http.StatusOK {
+		t.Fatalf("narrow warning window: %d %s", rec.Code, rec.Body)
+	}
+	(*e.S()).SweepEnvironmentBackupAlerts(ctx, sweepAt.Add(3*time.Minute))
+	if page := readAlerts("", nil); len(page.Items) != 0 {
+		t.Fatalf("narrow warning window did not resolve the alert: %+v", page)
+	}
+	if rec := e.Do(t, http.MethodPatch, env, api.UpdateProjectEnvironmentRequest{PromotionBackupWarnBeforeSeconds: &warning}, nil); rec.Code != http.StatusOK {
+		t.Fatalf("restore warning window: %d %s", rec.Code, rec.Body)
+	}
+	(*e.S()).SweepEnvironmentBackupAlerts(ctx, sweepAt.Add(4*time.Minute))
+	assertAction(readAlerts("", nil), checkCommand)
+	if len(mailer.messages) != 2 {
+		t.Fatalf("reopening the warning repeated its email: %+v", mailer.messages)
+	}
+
 	other, err := store.CreateProject(ctx, state.Project{AccountID: account.ID, Slug: "other-shop"})
 	if err != nil {
 		t.Fatal(err)

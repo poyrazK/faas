@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
@@ -15,10 +16,14 @@ func (s *server) runManagedPostgresRecoveryAlerts(ctx context.Context) {
 	if s.managedPostgres == nil {
 		return
 	}
+	if environmentAlerts, ok := s.store.(state.ProjectEnvironmentBackupAlertStore); ok {
+		var worker sync.WaitGroup
+		worker.Go(func() { s.runEnvironmentBackupAlerts(ctx, environmentAlerts) })
+		defer worker.Wait()
+	}
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	var pruneAfter time.Time
-	environmentAlerts, _ := s.store.(state.ProjectEnvironmentBackupAlertStore)
 	firstRunNotifications, _ := s.store.(state.ProjectBackupScheduleFirstRunNotificationStore)
 	firstRunWebhooks, _ := s.store.(state.ProjectBackupScheduleFirstRunWebhookStore)
 	for ctx.Err() == nil {
@@ -31,9 +36,6 @@ func (s *server) runManagedPostgresRecoveryAlerts(ctx context.Context) {
 			}
 		}
 		now := time.Now().UTC()
-		if environmentAlerts != nil && ctx.Err() == nil {
-			s.sweepEnvironmentBackupAlerts(ctx, environmentAlerts, time.Now)
-		}
 		if firstRunNotifications != nil && ctx.Err() == nil {
 			s.sweepBackupScheduleFirstRunNotifications(ctx, firstRunNotifications, time.Now)
 		}
@@ -42,13 +44,6 @@ func (s *server) runManagedPostgresRecoveryAlerts(ctx context.Context) {
 		}
 		if now.After(pruneAfter) && ctx.Err() == nil {
 			pruneAfter = now.Add(time.Hour)
-			if environmentAlerts != nil {
-				pruneCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-				if err := environmentAlerts.PruneProjectEnvironmentBackupAlerts(pruneCtx, now); err != nil && ctx.Err() == nil {
-					s.log.Warn("project environment backup alert cleanup failed")
-				}
-				cancel()
-			}
 			if err := s.managedPostgres.PruneRecoveryAlerts(ctx); err != nil && ctx.Err() == nil {
 				s.log.Warn("managed postgres recovery alert cleanup failed")
 			}

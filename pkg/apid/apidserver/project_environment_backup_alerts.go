@@ -116,6 +116,28 @@ func (s *server) environmentBackupAlertAudience(target state.ProjectEnvironmentB
 	return monitored, ""
 }
 
+func (s *server) runEnvironmentBackupAlerts(ctx context.Context, store state.ProjectEnvironmentBackupAlertStore) {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	var pruneAfter time.Time
+	for ctx.Err() == nil {
+		s.sweepEnvironmentBackupAlerts(ctx, store, time.Now)
+		if now := time.Now().UTC(); now.After(pruneAfter) && ctx.Err() == nil {
+			pruneAfter = now.Add(time.Hour)
+			pruneCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			if err := store.PruneProjectEnvironmentBackupAlerts(pruneCtx, now); err != nil && ctx.Err() == nil {
+				s.log.Warn("project environment backup alert cleanup failed")
+			}
+			cancel()
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
 func (s *server) sweepEnvironmentBackupAlerts(ctx context.Context, store state.ProjectEnvironmentBackupAlertStore, clock func() time.Time) {
 	now := clock().UTC()
 	evaluate := s.environmentBackupAlertEvaluator(nil)

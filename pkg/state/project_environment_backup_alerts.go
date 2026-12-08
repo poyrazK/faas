@@ -286,13 +286,18 @@ func recordEnvironmentBackupAlert(ctx context.Context, tx pgx.Tx, target Project
 		emailStatus = "pending"
 	}
 	_, err = tx.Exec(ctx, `
-		insert into project_environment_backup_alerts
+		insert into project_environment_backup_alerts as existing
 			(environment_id, org_id, policy_revision, warn_before_seconds, database_id, archive_id, stage, opened_at, available_at, email_status)
 		values ($1,$2,$3,$4,$5,$6,$7,$8,$8,$9)
 		on conflict on constraint project_environment_backup_alert_identity do update
-		set resolved_at=null, email_status=excluded.email_status, opened_at=$8, available_at=$8, attempts=0, lease_token=null
-		where project_environment_backup_alerts.email_status='skipped'
-		  and (project_environment_backup_alerts.resolved_at is not null or excluded.email_status='pending')
+		set resolved_at=null,
+		    email_status=case when existing.email_status='skipped' then excluded.email_status else existing.email_status end,
+		    opened_at=case when existing.email_status='skipped' then excluded.opened_at else existing.opened_at end,
+		    available_at=case when existing.email_status='skipped' then excluded.available_at else existing.available_at end,
+		    attempts=case when existing.email_status='skipped' then 0 else existing.attempts end,
+		    lease_token=null
+		where existing.resolved_at is not null
+		   or (existing.email_status='skipped' and excluded.email_status='pending')
 	`, env.ID, target.OrganizationID, env.PromotionBackupPolicyRevision, env.PromotionBackupWarnBeforeSeconds, database, archive, stage, now, emailStatus)
 	return err
 }
