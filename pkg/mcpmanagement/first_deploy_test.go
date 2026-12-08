@@ -250,7 +250,9 @@ func TestAcceptedFirstDeployReceiptSurvivesReviewExpiry(t *testing.T) {
 	if time.Until(plan.ExpiresAt) < (api.DeploymentQueuedBuildTimeoutSeconds+api.DeploymentStallTimeoutSeconds)*time.Second {
 		t.Fatalf("receipt may expire while the deployment is pending: %s", plan.ExpiresAt)
 	}
-	restarted := &management{opts: options, plans: make(map[string]*releasePlan)}
+	restarted := &management{
+		opts: options, plans: make(map[string]*releasePlan), toolNames: map[string]bool{continueFirstDeployTool: true},
+	}
 	if err := restarted.restorePlans(); err != nil {
 		t.Fatal(err)
 	}
