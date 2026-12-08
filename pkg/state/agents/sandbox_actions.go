@@ -94,6 +94,39 @@ type SandboxActionArgs struct {
 	StorageState *api.SandboxBrowserStorageState `json:"storage_state,omitempty"`
 	// ADR-20261207200000 §2: an exec session action's fields.
 	Exec *api.SandboxExecAction `json:"exec,omitempty"`
+	// ADR-20261124075005 amendment 23: a desktop_steps action's steps, in
+	// order; Screenshot and SettleMS above are the last step's.
+	Steps []SandboxDesktopStep `json:"steps,omitempty"`
+}
+
+// SandboxDesktopStep is one step of a desktop_steps action
+// (ADR-20261124075005 amendment 23): a step kind and that kind's fields,
+// as a desktop action of the kind takes them.
+type SandboxDesktopStep struct {
+	Kind          string   `json:"kind"`
+	X             *int     `json:"x,omitempty"`
+	Y             *int     `json:"y,omitempty"`
+	ToX           *int     `json:"to_x,omitempty"`
+	ToY           *int     `json:"to_y,omitempty"`
+	Button        string   `json:"button,omitempty"`
+	Double        bool     `json:"double,omitempty"`
+	Triple        bool     `json:"triple,omitempty"`
+	Direction     string   `json:"direction,omitempty"`
+	Amount        int      `json:"amount,omitempty"`
+	Text          string   `json:"text,omitempty"`
+	Keys          []string `json:"keys,omitempty"`
+	App           string   `json:"app,omitempty"`
+	AppArgs       []string `json:"app_args,omitempty"`
+	Target        string   `json:"target,omitempty"`
+	Ref           int      `json:"ref,omitempty"`
+	ElementAction string   `json:"element_action,omitempty"`
+}
+
+// Args is the step's fields as a desktop action's.
+func (st SandboxDesktopStep) Args() SandboxActionArgs {
+	return SandboxActionArgs{X: st.X, Y: st.Y, ToX: st.ToX, ToY: st.ToY, Button: st.Button, Double: st.Double, Triple: st.Triple,
+		Direction: st.Direction, Amount: st.Amount, Text: st.Text, Keys: st.Keys, App: st.App, AppArgs: st.AppArgs, Target: st.Target,
+		Ref: st.Ref, ElementAction: st.ElementAction}
 }
 
 // ValidateSandboxAction checks an action's fields for kind with the rules
