@@ -239,7 +239,7 @@ func TestActStepsTimeBudget(t *testing.T) {
 		t.Fatalf("timed out step = %v", err)
 	}
 	cancel()
-	if err := desktopStepTimedOut(ctx, stepCtx, 2, cause); err != cause {
+	if err := desktopStepTimedOut(ctx, stepCtx, 2, cause); !errors.Is(err, cause) {
 		t.Fatalf("with the call's time gone too = %v", err)
 	}
 }

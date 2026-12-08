@@ -243,7 +243,7 @@ func (m *management) actStepFailed(ctx context.Context, id string, shot *actShot
 	raw, shotErr := m.desktopRun(ctx, id, shot.argv, desktopScreenshotMax)
 	if shotErr != nil {
 		out["screenshot_error"] = shotErr.Error()
-		return out, nil
+		return out, nil //nolint:nilerr // The failed step is the answer; the screen's failure is reported in it.
 	}
 	return m.actAnswer(ctx, id, shot, out, "", raw)
 }
