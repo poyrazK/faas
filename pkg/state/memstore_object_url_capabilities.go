@@ -10,28 +10,31 @@ import (
 
 var _ ObjectURLCapabilityStore = (*MemStore)(nil)
 
-func (m *MemStore) StartPostgresBackupURLUpload(ctx context.Context, account, bucket, id string) error {
+func (m *MemStore) StartPostgresBackupURLUpload(ctx context.Context, account, bucket, id, stagingToken string) (ObjectUploadCompletion, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.checkOrgAccessLocked(ctx); err != nil {
-		return err
+		return ObjectUploadCompletion{}, err
 	}
 	c, ok := m.objectUploadCompletions[id]
 	credential := m.objectS3Credentials[c.SubjectID]
-	deadline := m.clock().Add(api.ObjectPostgresBackupTransferTimeout)
+	now := m.clock()
+	deadline := now.Add(api.ObjectPostgresBackupTransferTimeout)
 	if !ok || c.AccountID != account || c.BucketID != bucket || c.Status != "pending" || c.WritePhase != ObjectUploadPrepared ||
-		!c.RecoveryRetryAt.After(m.clock()) || !credential.PostgresBackupURL() || !validObjectURLReceipt(credential, c) ||
+		stagingToken == "" || c.RecoveryToken != "" || !c.RecoveryRetryAt.After(now) ||
+		!credential.PostgresBackupURL() || !validObjectURLReceipt(credential, c) ||
 		!credential.URL.ExpiresAt.After(deadline) || !m.objectURLCredentialLiveLocked(credential) {
-		return ErrConflict
+		return ObjectUploadCompletion{}, ErrConflict
 	}
 	if deadline.After(c.RecoveryRetryAt) {
 		c.RecoveryRetryAt = deadline
-		m.objectUploadCompletions[id] = c
 	}
-	return nil
+	c.RecoveryToken = stagingToken
+	m.objectUploadCompletions[id] = c
+	return cloneObjectUploadCompletion(c), nil
 }
 
-func (m *MemStore) DispatchObjectURLUpload(ctx context.Context, account, bucket, id string) (ObjectUploadCompletion, error) {
+func (m *MemStore) DispatchObjectURLUpload(ctx context.Context, account, bucket, id, stagingToken string) (ObjectUploadCompletion, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.checkOrgAccessLocked(ctx); err != nil {
@@ -41,7 +44,7 @@ func (m *MemStore) DispatchObjectURLUpload(ctx context.Context, account, bucket,
 
 	c, ok := m.objectUploadCompletions[id]
 	credential, exists := m.objectS3Credentials[c.SubjectID]
-	if !ok || !exists || credential.URL == nil || c.AccountID != account || c.BucketID != bucket || c.WritePhase != ObjectUploadPrepared || !validObjectURLReceipt(credential, c) || !m.objectURLCredentialLiveLocked(credential) {
+	if !ok || !exists || credential.URL == nil || c.AccountID != account || c.BucketID != bucket || c.WritePhase != ObjectUploadPrepared || c.RecoveryToken != stagingToken || !validObjectURLReceipt(credential, c) || !m.objectURLCredentialLiveLocked(credential) {
 		return ObjectUploadCompletion{}, ErrConflict
 	}
 	key := objectProviderRequestKey(bucket, time.Now().UTC())
@@ -53,6 +56,7 @@ func (m *MemStore) DispatchObjectURLUpload(ctx context.Context, account, bucket,
 	}
 	m.objectProviderRequests[key]++
 	c.WritePhase = ObjectUploadDispatched
+	c.RecoveryToken = ""
 	c.RecoveryRetryAt = m.clock().Add(api.ObjectUploadRecoveryRetry)
 	m.objectUploadCompletions[id] = c
 	return cloneObjectUploadCompletion(c), nil

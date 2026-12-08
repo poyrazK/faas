@@ -16210,8 +16210,9 @@ SELECT * FROM object_upload_completions WHERE id=$1 AND account_id=$2 AND bucket
 SELECT * FROM object_upload_completions WHERE route_id=$1 AND subject_id=$2 AND idempotency_key=$3 AND account_id=$4 AND app_id=$5;
 
 -- name: ObjectTrackedUploadDispatch :one
-UPDATE object_upload_completions SET write_phase='dispatched', encryption_dispatched=(encryption_snapshot<>'{}'), protection_dispatched=(protection_snapshot<>'{}'), recovery_retry_at=now()+make_interval(secs=>sqlc.arg(retry_seconds)::int)
- WHERE id=$1 AND account_id=$2 AND bucket_id=$3 AND write_phase='prepared' RETURNING *;
+UPDATE object_upload_completions SET write_phase='dispatched', encryption_dispatched=(encryption_snapshot<>'{}'), protection_dispatched=(protection_snapshot<>'{}'), recovery_token='', recovery_retry_at=now()+make_interval(secs=>sqlc.arg(retry_seconds)::int)
+ WHERE id=$1 AND account_id=$2 AND bucket_id=$3 AND write_phase='prepared'
+   AND recovery_token=sqlc.arg(staging_token)::text RETURNING *;
 
 -- name: ObjectTrackedUploadFinish :one
 UPDATE object_upload_completions SET status=$2,etag=$3,error_code=$4,encryption_verified=sqlc.arg(encryption_verified)::boolean,protection_verified=sqlc.arg(protection_verified)::boolean,write_phase='settled',recovery_token='',recovery_lease_until=NULL,recovery_cursor='',
@@ -16631,18 +16632,22 @@ SELECT id FROM object_storage_s3_credentials
 WHERE account_id=$1 AND bucket_id=$2 AND url_receipt_id=$3 AND url_request IS NOT NULL AND status='active'
  AND object_url_issuer_live(account_id,bucket_id,url_api_key_id,permission,url_expires_at);
 
--- name: StartPostgresBackupURLUpload :execrows
+-- name: StartPostgresBackupURLUpload :one
+-- A prepared receipt uses recovery_token to identify the sole staging request.
 UPDATE object_upload_completions u
-SET recovery_retry_at = GREATEST(u.recovery_retry_at,
+SET recovery_token = sqlc.arg(staging_token)::text,
+    recovery_retry_at = GREATEST(u.recovery_retry_at,
     LEAST(c.url_expires_at, clock_timestamp() + make_interval(secs => sqlc.arg(transfer_seconds)::int)))
 FROM object_storage_s3_credentials c
 WHERE u.id = sqlc.arg(receipt_id) AND u.account_id = sqlc.arg(account_id) AND u.bucket_id = sqlc.arg(bucket_id)
   AND u.write_phase = 'prepared' AND u.status = 'pending' AND u.recovery_retry_at > clock_timestamp()
+  AND u.recovery_token = '' AND sqlc.arg(staging_token)::text <> ''
   AND (c.id::text, c.account_id, c.bucket_id, c.url_receipt_id) = (u.subject_id, u.account_id, u.bucket_id, u.id)
   AND c.label = sqlc.arg(backup_label)::text AND c.status = 'active' AND c.url_api_key_id IS NULL
   AND c.url_request->>'method' = 'PUT'
   AND c.url_expires_at > clock_timestamp() + make_interval(secs => sqlc.arg(transfer_seconds)::int)
-  AND object_url_issuer_live(c.account_id, c.bucket_id, c.url_api_key_id, c.permission, c.url_expires_at);
+  AND object_url_issuer_live(c.account_id, c.bucket_id, c.url_api_key_id, c.permission, c.url_expires_at)
+RETURNING u.*;
 
 -- name: ObjectURLMultipartCredential :one
 SELECT * FROM object_storage_s3_credentials WHERE id=$1 AND url_request ? 'multipart' AND status='active'

@@ -98,7 +98,7 @@ func objectURLCapabilitySuite(t *testing.T, st objectURLTestStore) {
 	if _, _, err = st.ResolveObjectS3Credential(ctx, access); !errors.Is(err, state.ErrNotFound) {
 		t.Fatal("revoked grant resolved URL", err)
 	}
-	if _, err = st.DispatchObjectURLUpload(ctx, b.AccountID, b.ID, intent.ID); !errors.Is(err, state.ErrConflict) {
+	if _, err = st.DispatchObjectURLUpload(ctx, b.AccountID, b.ID, intent.ID, ""); !errors.Is(err, state.ErrConflict) {
 		t.Fatal("revoked grant dispatched URL", err)
 	}
 	if _, err = st.SetObjectBucketAccessGrant(ctx, b.AccountID, b.ID, k.ID, state.ObjectBucketPermissionWrite); err != nil {
@@ -109,7 +109,7 @@ func objectURLCapabilitySuite(t *testing.T, st objectURLTestStore) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, e := st.DispatchObjectURLUpload(ctx, b.AccountID, b.ID, intent.ID)
+			_, e := st.DispatchObjectURLUpload(ctx, b.AccountID, b.ID, intent.ID, "")
 			if e == nil {
 				wins.Add(1)
 			} else if !errors.Is(e, state.ErrConflict) {
@@ -143,7 +143,7 @@ func objectURLCapabilitySuite(t *testing.T, st objectURLTestStore) {
 	if _, err = st.FinishTrackedObjectUpload(ctx, done); err != nil {
 		t.Fatal("inflight settlement blocked after revocation", err)
 	}
-	if _, err = st.DispatchObjectURLUpload(ctx, b.AccountID, b.ID, intent.ID); !errors.Is(err, state.ErrConflict) {
+	if _, err = st.DispatchObjectURLUpload(ctx, b.AccountID, b.ID, intent.ID, ""); !errors.Is(err, state.ErrConflict) {
 		t.Fatal("settled URL replayed", err)
 	}
 	preflight := c
@@ -165,7 +165,7 @@ func objectURLCapabilitySuite(t *testing.T, st objectURLTestStore) {
 	if rejected, err := st.FailPreparedObjectUpload(ctx, preparedRejection); err != nil || rejected.Status != "failed" || rejected.WritePhase != state.ObjectUploadSettled {
 		t.Fatal("unstarted URL rejection remained pending", err)
 	}
-	if _, err = st.DispatchObjectURLUpload(ctx, b.AccountID, b.ID, preparedRejection.ID); !errors.Is(err, state.ErrConflict) {
+	if _, err = st.DispatchObjectURLUpload(ctx, b.AccountID, b.ID, preparedRejection.ID, ""); !errors.Is(err, state.ErrConflict) {
 		t.Fatal("rejected URL dispatched after settlement", err)
 	}
 	// A URL still being staged cannot dispatch once expiry makes its
@@ -203,7 +203,7 @@ func objectURLCapabilitySuite(t *testing.T, st objectURLTestStore) {
 	if _, _, err = st.ResolveObjectS3Credential(ctx, expired.AccessKeyID); !errors.Is(err, state.ErrNotFound) {
 		t.Fatal("expired URL resolved", err)
 	}
-	if _, err = st.DispatchObjectURLUpload(ctx, b.AccountID, b.ID, prepared.ID); !errors.Is(err, state.ErrConflict) {
+	if _, err = st.DispatchObjectURLUpload(ctx, b.AccountID, b.ID, prepared.ID, ""); !errors.Is(err, state.ErrConflict) {
 		t.Fatal("expired URL dispatched", err)
 	}
 	failed, err := st.ClaimTrackedObjectUploadRecovery(ctx, b.AccountID, b.ID, prepared.ID, "expiry")
@@ -264,15 +264,24 @@ func postgresBackupURLStagingReservation(t *testing.T, st objectURLTestStore) {
 	}
 	unused := issue("postgres-backups/database/unused.dump")
 	active := issue("postgres-backups/database/active.dump")
-	if err := st.StartPostgresBackupURLUpload(ctx, b.AccountID, b.ID, active.ID); err != nil {
-		t.Fatal(err)
+	staging, err := st.StartPostgresBackupURLUpload(ctx, b.AccountID, b.ID, active.ID, "staging-owner")
+	if err != nil || staging.RecoveryToken != "staging-owner" || staging.WritePhase != state.ObjectUploadPrepared ||
+		time.Until(staging.RecoveryRetryAt) < 60*time.Minute {
+		t.Fatalf("staging did not claim and extend the prepared receipt: %+v (%v)", staging, err)
 	}
-	staging, err := st.GetObjectUploadReceipt(ctx, b.AccountID, b.AppID, "", active.SubjectID, active.ID)
-	if err != nil || staging.WritePhase != state.ObjectUploadPrepared || time.Until(staging.RecoveryRetryAt) < 60*time.Minute {
-		t.Fatalf("staging did not extend the prepared receipt: %+v (%v)", staging, err)
+	if _, err := st.StartPostgresBackupURLUpload(ctx, b.AccountID, b.ID, active.ID, "staging-rival"); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("duplicate request acquired staging: %v", err)
+	}
+	stale := staging
+	stale.Status, stale.ErrorCode, stale.RecoveryToken = "failed", "staging_failed", "staging-rival"
+	if _, err := st.FailPreparedObjectUpload(ctx, stale); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("non-owner released the archive: %v", err)
+	}
+	if _, err := st.DispatchObjectURLUpload(ctx, b.AccountID, b.ID, active.ID, "staging-rival"); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("non-owner dispatched the archive: %v", err)
 	}
 	time.Sleep(time.Until(unused.RecoveryRetryAt) + 50*time.Millisecond)
-	if err := st.StartPostgresBackupURLUpload(ctx, b.AccountID, b.ID, unused.ID); !errors.Is(err, state.ErrConflict) {
+	if _, err := st.StartPostgresBackupURLUpload(ctx, b.AccountID, b.ID, unused.ID, "late"); !errors.Is(err, state.ErrConflict) {
 		t.Fatalf("expired archive was allowed to start: %v", err)
 	}
 	if _, err := st.ClaimTrackedObjectUploadRecovery(ctx, b.AccountID, b.ID, active.ID, "early"); !errors.Is(err, state.ErrConflict) {
@@ -283,6 +292,10 @@ func postgresBackupURLStagingReservation(t *testing.T, st objectURLTestStore) {
 		t.Fatalf("unused archive did not expire: %+v (%v)", failed, err)
 	}
 	issue(unused.Key)
+	dispatched, err := st.DispatchObjectURLUpload(ctx, b.AccountID, b.ID, active.ID, staging.RecoveryToken)
+	if err != nil || dispatched.WritePhase != state.ObjectUploadDispatched || dispatched.RecoveryToken != "" {
+		t.Fatalf("staging owner could not dispatch the archive: %+v (%v)", dispatched, err)
+	}
 }
 
 func TestJobArtifactURLAdmissionMem(t *testing.T) {

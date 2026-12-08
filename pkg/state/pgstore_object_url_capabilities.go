@@ -14,21 +14,22 @@ import (
 
 var _ ObjectURLCapabilityStore = (*PgStore)(nil)
 
-func (s *PgStore) StartPostgresBackupURLUpload(ctx context.Context, account, bucket, id string) error {
-	count, err := sqlc.New().StartPostgresBackupURLUpload(ctx, s.pool, sqlc.StartPostgresBackupURLUploadParams{
+func (s *PgStore) StartPostgresBackupURLUpload(ctx context.Context, account, bucket, id, stagingToken string) (ObjectUploadCompletion, error) {
+	row, err := sqlc.New().StartPostgresBackupURLUpload(ctx, s.pool, sqlc.StartPostgresBackupURLUploadParams{
 		ReceiptID: mustPgUUID(id), AccountID: mustPgUUID(account), BucketID: mustPgUUID(bucket),
 		BackupLabel: ObjectPostgresBackupURLLabel, TransferSeconds: int32(api.ObjectPostgresBackupTransferTimeout / time.Second),
+		StagingToken: stagingToken,
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ObjectUploadCompletion{}, ErrConflict
+	}
 	if err != nil {
-		return mapErr(err)
+		return ObjectUploadCompletion{}, mapErr(err)
 	}
-	if count != 1 {
-		return ErrConflict
-	}
-	return nil
+	return objectTrackedUploadFromSQL(row)
 }
 
-func (s *PgStore) DispatchObjectURLUpload(ctx context.Context, account, bucket, id string) (ObjectUploadCompletion, error) {
+func (s *PgStore) DispatchObjectURLUpload(ctx context.Context, account, bucket, id, stagingToken string) (ObjectUploadCompletion, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return ObjectUploadCompletion{}, err
@@ -41,7 +42,10 @@ func (s *PgStore) DispatchObjectURLUpload(ctx context.Context, account, bucket, 
 		}
 		return ObjectUploadCompletion{}, mapErr(err)
 	}
-	row, err := q.ObjectTrackedUploadDispatch(ctx, tx, sqlc.ObjectTrackedUploadDispatchParams{ID: mustPgUUID(id), AccountID: mustPgUUID(account), BucketID: mustPgUUID(bucket), RetrySeconds: int32(api.ObjectUploadRecoveryRetry / time.Second)})
+	row, err := q.ObjectTrackedUploadDispatch(ctx, tx, sqlc.ObjectTrackedUploadDispatchParams{
+		ID: mustPgUUID(id), AccountID: mustPgUUID(account), BucketID: mustPgUUID(bucket),
+		RetrySeconds: int32(api.ObjectUploadRecoveryRetry / time.Second), StagingToken: stagingToken,
+	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ObjectUploadCompletion{}, ErrConflict

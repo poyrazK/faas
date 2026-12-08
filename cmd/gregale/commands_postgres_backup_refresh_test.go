@@ -100,6 +100,29 @@ func TestPostgresBackupRefreshCLI(t *testing.T) {
 	if exit := main.Run(args); exit == 0 || posts.Load() != 0 {
 		t.Fatalf("JSON apply without confirmation reached POST: exit %d posts %d", exit, posts.Load())
 	}
+	t.Run("differentiate malformed and stale plan digests", func(t *testing.T) {
+		for _, tc := range []struct {
+			digest, code, category string
+			status, exit           int
+		}{
+			{"invalid", "validation_failed", "invalid_request", http.StatusBadRequest, 1},
+			{strings.Repeat("b", 64), api.CodePostgresBackupRefreshPlanChanged, "conflict", http.StatusConflict, 5},
+		} {
+			output, restore := main.CaptureStderr(t)
+			exit := main.Run(append(args, "--yes", "--plan-digest", tc.digest))
+			restore()
+			var problem struct {
+				api.Problem
+				Category string `json:"category"`
+				ExitCode int    `json:"exit_code"`
+			}
+			if err := json.Unmarshal([]byte(output.String()), &problem); err != nil || exit != tc.exit || problem.ExitCode != tc.exit ||
+				problem.Code != tc.code || problem.Status != tc.status || problem.Category != tc.category || posts.Load() != 0 {
+				t.Fatalf("unexpected digest rejection: exit=%d stderr=%s (%v)", exit, output.String(), err)
+			}
+		}
+	})
+
 	start := append(args, "--yes", "--operation-id", id, "--plan-digest", digest)
 	if exit := main.Run(start); exit != 0 || posts.Load() != 1 {
 		t.Fatalf("approved apply failed: exit %d posts %d", exit, posts.Load())

@@ -3068,6 +3068,14 @@ HTTP 409 Conflict · Backup refresh plan changed
 
 HTTP 409 Conflict · PostgreSQL backup verification is busy
 
+### `postgres_backup_wait_interrupted`
+
+HTTP 400 Bad Request
+
+### `postgres_backup_wait_timeout`
+
+HTTP 408 Request Timeout
+
 ### `postgres_bypass_rls_conflict`
 
 HTTP 409 Conflict · BYPASSRLS conflicts with Data API or Auth

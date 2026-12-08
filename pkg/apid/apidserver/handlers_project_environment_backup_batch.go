@@ -233,7 +233,7 @@ func (s *server) advanceProjectEnvironmentBackupBatch(w http.ResponseWriter, r *
 		return
 	}
 	var request api.StartProjectEnvironmentBackupBatchRequest
-	if decodeJSONSized(r, &request, 1<<10) != nil || !postgresexport.ValidBackupRefreshDigest(request.PlanDigest) {
+	if decodeJSONSized(r, &request, 1<<10) != nil || !api.ValidBackupRefreshDigest(request.PlanDigest) {
 		api.WriteProblem(w, api.ErrValidation("plan_digest must be the reviewed backup batch digest"))
 		return
 	}

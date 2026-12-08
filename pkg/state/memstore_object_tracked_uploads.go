@@ -116,7 +116,7 @@ func (m *MemStore) DispatchTrackedObjectUpload(ctx context.Context, account, buc
 	}
 
 	c, ok := m.objectUploadCompletions[id]
-	if !ok || c.AccountID != account || c.BucketID != bucket || c.WritePhase != ObjectUploadPrepared {
+	if !ok || c.AccountID != account || c.BucketID != bucket || c.WritePhase != ObjectUploadPrepared || c.RecoveryToken != "" {
 		return cloneObjectUploadCompletion(c), ErrConflict
 	}
 	if credential, exists := m.objectS3Credentials[c.SubjectID]; exists && credential.URL != nil && (!validObjectURLReceipt(credential, c) || !m.objectURLCredentialLiveLocked(credential)) {
@@ -203,6 +203,9 @@ func (m *MemStore) finishTrackedObjectUpload(c ObjectUploadCompletion, recovery,
 		return cloneObjectUploadCompletion(old), ErrNotFound
 	}
 	if preparedOnly && (c.Status != "failed" || old.WritePhase != ObjectUploadPrepared && old.Status != "failed") {
+		return cloneObjectUploadCompletion(old), ErrConflict
+	}
+	if old.WritePhase == ObjectUploadPrepared && old.RecoveryToken != c.RecoveryToken {
 		return cloneObjectUploadCompletion(old), ErrConflict
 	}
 	if recovery && (!validTrackedUploadRecovery(old, m.clock()) || old.RecoveryToken != c.RecoveryToken || !validTrackedUploadRecoveryOutcome(c)) {

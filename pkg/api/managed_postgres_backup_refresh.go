@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/hex"
 	"net/http"
 	"net/url"
 	"time"
@@ -11,6 +12,11 @@ const (
 	CodePostgresBackupRefreshPlanChanged = "postgres_backup_refresh_plan_changed"
 	CodePostgresBackupRefreshBusy        = "postgres_backup_refresh_busy"
 )
+
+func ValidBackupRefreshDigest(digest string) bool {
+	b, err := hex.DecodeString(digest)
+	return err == nil && len(b) == 32 && hex.EncodeToString(b) == digest
+}
 
 type ManagedPostgresBackupRefreshPlan struct {
 	DatabaseID               string    `json:"database_id"`

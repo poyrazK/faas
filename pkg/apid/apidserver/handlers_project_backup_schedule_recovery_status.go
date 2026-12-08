@@ -121,7 +121,7 @@ func (s *server) startProjectBackupScheduleRecovery(w http.ResponseWriter, r *ht
 	var request api.StartProjectBackupScheduleRecoveryRequest
 	operation := r.PathValue("operation_id")
 	if !isBackupScheduleDatabaseID(operation) || decodeJSONSized(r, &request, 1<<10) != nil ||
-		!postgresexport.ValidBackupRefreshDigest(request.PlanDigest) {
+		!api.ValidBackupRefreshDigest(request.PlanDigest) {
 		managedPostgresProblem(w, managedpostgres.ErrInvalid)
 		return
 	}

@@ -1206,13 +1206,13 @@ func TestProjectBackupScheduleChangeHTTP(t *testing.T) {
 		if _, err := pool.Exec(ctx, `UPDATE managed_postgres_databases SET state='updating' WHERE id=$1`, pendingDB.ID); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := pool.Exec(ctx, `UPDATE native_postgres_backup_schedules
-			SET next_run_at=statement_timestamp()-interval '1 hour' WHERE database_id=$1`, pendingDB.ID); err != nil {
+		slot := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
+		if _, err := pool.Exec(ctx, `UPDATE native_postgres_backup_schedules SET next_run_at=$2 WHERE database_id=$1`, pendingDB.ID, slot); err != nil {
 			t.Fatal(err)
 		}
 		plan, receipt := pendingPlan, pendingReceipt
 		plan.ID = uuid.NewString()
-		receipt.PlanID = plan.ID
+		receipt.PlanID, receipt.NextRunAt = plan.ID, slot
 		if _, err := pool.Exec(ctx, `INSERT INTO native_postgres_backup_schedule_changes
 			(id, project_id, database_id, owner_id, org_id, expires_at, fingerprint, plan, receipt, environment_ids)
 			VALUES ($1,$2,$3,$4,$5,$6,'unavailable-source-fixture',$7,$8,'{}')`,
@@ -1274,10 +1274,88 @@ func TestProjectBackupScheduleChangeHTTP(t *testing.T) {
 		}
 	})
 
+	t.Run("unavailable source settles the reviewed verification after three hours", func(t *testing.T) {
+		if _, err := pool.Exec(ctx, `UPDATE managed_postgres_databases SET state='deleting', purge_after=statement_timestamp()+interval '7 days' WHERE id=$1`,
+			pendingDB.ID); err != nil {
+			t.Fatal(err)
+		}
+		plan, receipt := pendingPlan, pendingReceipt
+		plan.ID = uuid.NewString()
+		slot := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Microsecond)
+		receipt.PlanID, receipt.NotifyFirstRun, receipt.NextRunAt = plan.ID, true, slot
+		if _, err := pool.Exec(ctx, `INSERT INTO native_postgres_backup_schedule_changes
+			(id, project_id, database_id, owner_id, org_id, expires_at, fingerprint, plan, receipt, environment_ids)
+			VALUES ($1,$2,$3,$4,$5,$6,'verification-source-fixture',$7,$8,'{}')`,
+			plan.ID, env.ProjectID, pendingDB.ID, acct.ID, pendingDB.OrgID, plan.ExpiresAt, plan, receipt); err != nil {
+			t.Fatal(err)
+		}
+		archiveID := uuid.NewString()
+		archiveKey := "postgres-backups/" + pendingDB.ID + "/" + archiveID + ".dump"
+		delivered := slot.Add(time.Minute)
+		if _, err := pool.Exec(ctx, `UPDATE native_postgres_backup_schedules
+			SET verification_pending=true, verification_policy_subject=owner_id, last_success_at=$2,
+			    last_archive_key=$3, last_manifest_archive_key=$3, last_manifest_sha256=repeat('a',64),
+			    last_scheduled_archive_key=$3, last_scheduled_at=$4, last_scheduled_configuration_id=configuration_id
+			WHERE database_id=$1`, pendingDB.ID, delivered, archiveKey, slot); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO native_postgres_reviewed_backup_first_runs
+			(plan_id, database_id, configuration_id, scheduled_at, state, run_id, archive_key, started_at, delivered_at)
+			SELECT $2, database_id, configuration_id, $3, 'awaiting_verification', $4, $5, $3, $6
+			FROM native_postgres_backup_schedules WHERE database_id=$1`,
+			pendingDB.ID, plan.ID, slot, archiveID, archiveKey, delivered); err != nil {
+			t.Fatal(err)
+		}
+		q := sqlc.New()
+		if err := q.QueueProjectBackupScheduleFirstRunNotification(ctx, pool, pgtype.UUID{Bytes: uuid.MustParse(plan.ID), Valid: true}); err != nil {
+			t.Fatal(err)
+		}
+		read := func() api.ProjectBackupScheduleFirstRun {
+			t.Helper()
+			response := e.Do(t, http.MethodGet, base+"/"+plan.ID+"/first-run?database="+pendingDB.ID, nil, issueAuth)
+			var run api.ProjectBackupScheduleFirstRun
+			if err := json.Unmarshal(response.Body.Bytes(), &run); response.Code != http.StatusOK || err != nil {
+				t.Fatalf("reviewed verification receipt: %d %s (%v)", response.Code, response.Body, err)
+			}
+			return run
+		}
+		if err := q.ExpireUnavailableReviewedBackupFirstRunVerifications(ctx, pool); err != nil {
+			t.Fatal(err)
+		}
+		if run := read(); run.Status != "awaiting_verification" || run.CompletedAt != nil ||
+			run.Notification == nil || run.Notification.Status != api.BackupScheduleNotificationWaiting {
+			t.Fatalf("recent delivery should still be waiting: %+v", run)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE native_postgres_reviewed_backup_first_runs
+			SET delivered_at=statement_timestamp()-interval '4 hours' WHERE plan_id=$1`, plan.ID); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if err := q.ExpireUnavailableReviewedBackupFirstRunVerifications(ctx, pool); err != nil {
+				t.Fatal(err)
+			}
+		}
+		run := read()
+		if run.Status != "verification_unavailable" || run.ErrorCode != "source_unavailable" ||
+			run.HeadroomGate != api.BackupScheduleHeadroomUnavailable || run.CompletedAt == nil || run.RunID != archiveID ||
+			run.Notification == nil || run.Notification.Status != api.BackupScheduleNotificationQueued {
+			t.Fatalf("overdue verification should expose a terminal receipt and notification: %+v", run)
+		}
+		var verificationPending bool
+		if err := pool.QueryRow(ctx, `SELECT verification_pending FROM native_postgres_backup_schedules WHERE database_id=$1`,
+			pendingDB.ID).Scan(&verificationPending); err != nil || verificationPending {
+			t.Fatalf("expired verification did not release its pending schedule entry: %v", err)
+		}
+	})
+
 	t.Run("deleted source settles the reviewed first run", func(t *testing.T) {
 		plan, receipt := pendingPlan, pendingReceipt
 		plan.ID = uuid.NewString()
 		receipt.PlanID, receipt.NotifyFirstRun = plan.ID, true
+		if err := pool.QueryRow(ctx, `SELECT next_run_at FROM native_postgres_backup_schedules WHERE database_id=$1`,
+			pendingDB.ID).Scan(&receipt.NextRunAt); err != nil {
+			t.Fatal(err)
+		}
 		if _, err := pool.Exec(ctx, `INSERT INTO native_postgres_backup_schedule_changes
 			(id, project_id, database_id, owner_id, org_id, expires_at, fingerprint, plan, receipt, environment_ids)
 			VALUES ($1,$2,$3,$4,$5,$6,'deleted-source-fixture',$7,$8,'{}')`,
@@ -1294,7 +1372,7 @@ func TestProjectBackupScheduleChangeHTTP(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, err := pool.Exec(ctx, `UPDATE managed_postgres_databases
-			SET state='deleted', deleted_at=clock_timestamp() WHERE id=$1`, pendingDB.ID); err != nil {
+			SET state='deleted', deleted_at=clock_timestamp(), purge_after=NULL WHERE id=$1`, pendingDB.ID); err != nil {
 			t.Fatal(err)
 		}
 		for range 2 {

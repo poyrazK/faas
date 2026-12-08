@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -302,6 +303,34 @@ func postgresBackupArchiveUpload(t *testing.T, st multipartCopyIntegrationStore)
 	// same signed host, and SigV4 does not include the transport scheme.
 	endpoint := strings.Replace(*f.client.Options().BaseEndpoint, "http://", "https://", 1)
 	signed, err := objectstorage.PresignPublicObject(ctx, endpoint, "us-east-1", bucket.Name, access, testSecret, objectstorage.SignRequest(input), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	truncated := httptest.NewRequestWithContext(ctx, signed.Method, signed.URL, http.NoBody)
+	truncated.ContentLength = size
+	for name, value := range signed.Headers {
+		truncated.Header.Set(name, value)
+	}
+	rejected := httptest.NewRecorder()
+	h.ServeHTTP(rejected, truncated)
+	if rejected.Code != http.StatusBadRequest || !strings.Contains(rejected.Body.String(), "IncompleteBody") || p.puts.Load() != 0 {
+		t.Fatalf("truncated archive reached storage or returned an unexpected response: %d %s", rejected.Code, rejected.Body.String())
+	}
+	failed, err := st.(state.ObjectTrackedUploadStore).GetObjectUploadReceipt(ctx, bucket.AccountID, bucket.AppID, "", credential.ID, receipt.ID)
+	if err != nil || failed.Status != "failed" || failed.ErrorCode != "staging_failed" || failed.WritePhase != state.ObjectUploadSettled {
+		t.Fatalf("truncated archive left a pending receipt: %+v (%v)", failed, err)
+	}
+
+	access, _, err = api.GenerateObjectS3Credential()
+	if err != nil {
+		t.Fatal(err)
+	}
+	credential.ID, credential.AccessKeyID, credential.URL.ReceiptID = uuid.NewString(), access, uuid.NewString()
+	receipt.ID, receipt.SubjectID = credential.URL.ReceiptID, credential.ID
+	if _, _, err := issuer.IssueObjectURLCredential(ctx, credential, receipt, h.registry.Accounting); err != nil {
+		t.Fatalf("retry could not reserve the same archive key: %v", err)
+	}
+	signed, err = objectstorage.PresignPublicObject(ctx, endpoint, "us-east-1", bucket.Name, access, testSecret, objectstorage.SignRequest(input), now)
 	if err != nil {
 		t.Fatal(err)
 	}

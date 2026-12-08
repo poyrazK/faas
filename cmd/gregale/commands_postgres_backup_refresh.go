@@ -46,6 +46,9 @@ func cmdPostgresBackupRefresh(args []string, status bool) int {
 		PrintUsage(os.Stderr, "usage: gregale "+command+" DATABASE [--plan | --yes [--operation-id UUID] [--plan-digest DIGEST] [--wait]]", command)
 		return 1
 	}
+	if planDigest != "" && !api.ValidBackupRefreshDigest(planDigest) {
+		return printErr("Invalid backup refresh plan digest", &APIError{Problem: *api.ErrValidation("plan-digest must be 64 lowercase hexadecimal characters")})
+	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
@@ -65,9 +68,7 @@ func cmdPostgresBackupRefresh(args []string, status bool) int {
 			return printErr("Could not read backup refresh", readErr)
 		}
 		if readErr == nil && planDigest != "" && existing.PlanDigest != planDigest {
-			return printErr("Backup refresh plan changed", &APIError{Problem: *api.NewProblem(http.StatusConflict,
-				api.CodePostgresBackupRefreshPlanChanged, "Backup refresh plan changed",
-				"The existing operation could not be matched to the supplied plan digest.")})
+			return printBackupRefreshPlanChanged("The existing operation could not be matched to the supplied plan digest.")
 		}
 		run = existing
 	}
@@ -95,7 +96,7 @@ func cmdPostgresBackupRefresh(args []string, status bool) int {
 			return 0
 		}
 		if planDigest != "" && planDigest != plan.PlanDigest {
-			return printErr("Backup refresh plan changed", errors.New("read the current plan before approving a new refresh"))
+			return printBackupRefreshPlanChanged("Read the current plan before approving a new refresh.")
 		}
 		if !yes {
 			if code := confirmYesNo("Deliver and verify this backup now?", "--yes", "backup refresh"); code != 0 {
@@ -131,6 +132,11 @@ func cmdPostgresBackupRefresh(args []string, status bool) int {
 		return 1
 	}
 	return code
+}
+
+func printBackupRefreshPlanChanged(detail string) int {
+	const title = "Backup refresh plan changed"
+	return printErr(title, &APIError{Problem: *api.NewProblem(http.StatusConflict, api.CodePostgresBackupRefreshPlanChanged, title, detail)})
 }
 
 func printPostgresBackupRefresh(run api.ManagedPostgresBackupRefresh) int {

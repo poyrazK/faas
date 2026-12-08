@@ -395,6 +395,30 @@ UPDATE native_postgres_backup_schedules s SET
     next_run_at = n.next_run_at, retry_at = n.next_run_at, last_error_code = 'run_deadline_exceeded'
 FROM next_slots n WHERE s.database_id = n.database_id;
 
+-- name: ExpireUnavailableReviewedBackupFirstRunVerifications :exec
+-- Serialize with scheduled verification admission on the schedule row.
+WITH expired AS (
+    SELECT s.database_id, r.plan_id
+    FROM native_postgres_backup_schedules s
+    JOIN managed_postgres_databases d ON d.id = s.database_id
+    JOIN native_postgres_reviewed_backup_first_runs r
+      ON (r.database_id, r.configuration_id, r.scheduled_at, r.archive_key) =
+         (s.database_id, s.last_scheduled_configuration_id, s.last_scheduled_at, s.last_archive_key)
+    WHERE r.state = 'awaiting_verification' AND s.verification_pending
+      AND s.last_scheduled_archive_key = s.last_archive_key
+      AND r.delivered_at <= statement_timestamp() - interval '3 hours'
+      AND d.state <> 'deleted'
+      AND (d.state <> 'ready' OR d.account_id::text <> s.owner_id OR COALESCE(d.org_id::text, '') <> s.org_id)
+    ORDER BY r.delivered_at, r.plan_id LIMIT 100 FOR UPDATE OF s SKIP LOCKED
+), released AS (
+    UPDATE native_postgres_backup_schedules s SET verification_pending = false
+    FROM expired e WHERE s.database_id = e.database_id
+    RETURNING e.plan_id
+)
+UPDATE native_postgres_reviewed_backup_first_runs r
+SET state = 'verification_unavailable', completed_at = clock_timestamp(), error_code = 'source_unavailable'
+FROM released e WHERE r.plan_id = e.plan_id AND r.state = 'awaiting_verification';
+
 -- name: SettleDeletedSourceReviewedBackupFirstRuns :exec
 WITH candidate AS (
     SELECT r.plan_id

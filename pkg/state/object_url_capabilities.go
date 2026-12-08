@@ -62,12 +62,12 @@ type ObjectMultipartURLCapabilityStore interface {
 
 type ObjectURLCapabilityStore interface {
 	IssueObjectURLCredential(context.Context, ObjectS3Credential, ObjectUploadCompletion, api.ObjectStoragePolicy) (ObjectS3Credential, ObjectUploadCompletion, error)
-	// StartPostgresBackupURLUpload keeps an authorized, prepared archive
-	// receipt live while the gateway stages its body.
-	StartPostgresBackupURLUpload(context.Context, string, string, string) error
-	// DispatchObjectURLUpload meters the winning attempt at the same commit
-	// boundary as its single-dispatch fence. Losing retries spend no request.
-	DispatchObjectURLUpload(context.Context, string, string, string) (ObjectUploadCompletion, error)
+	// StartPostgresBackupURLUpload claims the prepared receipt for one
+	// staging request and keeps it live while the gateway reads the body.
+	StartPostgresBackupURLUpload(ctx context.Context, account, bucket, id, stagingToken string) (ObjectUploadCompletion, error)
+	// DispatchObjectURLUpload meters the winning attempt at the single-dispatch
+	// fence. A staged archive must supply its staging token.
+	DispatchObjectURLUpload(ctx context.Context, account, bucket, id, stagingToken string) (ObjectUploadCompletion, error)
 }
 
 func objectURLCapabilityLimitError(n int64) error {

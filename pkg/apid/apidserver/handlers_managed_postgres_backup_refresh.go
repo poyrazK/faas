@@ -60,7 +60,7 @@ func (s *server) startManagedPostgresBackupRefresh(w http.ResponseWriter, r *htt
 	id := r.PathValue("operation_id")
 	operation, err := uuid.Parse(id)
 	if err != nil || operation == uuid.Nil || operation.String() != id ||
-		decodeJSONSized(r, &request, 1<<10) != nil || !postgresexport.ValidBackupRefreshDigest(request.PlanDigest) {
+		decodeJSONSized(r, &request, 1<<10) != nil || !api.ValidBackupRefreshDigest(request.PlanDigest) {
 		managedPostgresProblem(w, managedpostgres.ErrInvalid)
 		return
 	}

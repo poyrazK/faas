@@ -80086,8 +80086,9 @@ func (q *Queries) ObjectTrackedUploadClaim(ctx context.Context, db DBTX, arg Obj
 }
 
 const objectTrackedUploadDispatch = `-- name: ObjectTrackedUploadDispatch :one
-UPDATE object_upload_completions SET write_phase='dispatched', encryption_dispatched=(encryption_snapshot<>'{}'), protection_dispatched=(protection_snapshot<>'{}'), recovery_retry_at=now()+make_interval(secs=>$4::int)
- WHERE id=$1 AND account_id=$2 AND bucket_id=$3 AND write_phase='prepared' RETURNING id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified, checksum_sha256, checksum_verified
+UPDATE object_upload_completions SET write_phase='dispatched', encryption_dispatched=(encryption_snapshot<>'{}'), protection_dispatched=(protection_snapshot<>'{}'), recovery_token='', recovery_retry_at=now()+make_interval(secs=>$4::int)
+ WHERE id=$1 AND account_id=$2 AND bucket_id=$3 AND write_phase='prepared'
+   AND recovery_token=$5::text RETURNING id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified, checksum_sha256, checksum_verified
 `
 
 type ObjectTrackedUploadDispatchParams struct {
@@ -80095,6 +80096,7 @@ type ObjectTrackedUploadDispatchParams struct {
 	AccountID    pgtype.UUID
 	BucketID     pgtype.UUID
 	RetrySeconds int32
+	StagingToken string
 }
 
 func (q *Queries) ObjectTrackedUploadDispatch(ctx context.Context, db DBTX, arg ObjectTrackedUploadDispatchParams) (ObjectUploadCompletion, error) {
@@ -80103,6 +80105,7 @@ func (q *Queries) ObjectTrackedUploadDispatch(ctx context.Context, db DBTX, arg 
 		arg.AccountID,
 		arg.BucketID,
 		arg.RetrySeconds,
+		arg.StagingToken,
 	)
 	var i ObjectUploadCompletion
 	err := row.Scan(
@@ -118446,21 +118449,25 @@ func (q *Queries) StartDeferredAlertFire(ctx context.Context, db DBTX, arg Start
 	return result.RowsAffected(), nil
 }
 
-const startPostgresBackupURLUpload = `-- name: StartPostgresBackupURLUpload :execrows
+const startPostgresBackupURLUpload = `-- name: StartPostgresBackupURLUpload :one
 UPDATE object_upload_completions u
-SET recovery_retry_at = GREATEST(u.recovery_retry_at,
-    LEAST(c.url_expires_at, clock_timestamp() + make_interval(secs => $1::int)))
+SET recovery_token = $1::text,
+    recovery_retry_at = GREATEST(u.recovery_retry_at,
+    LEAST(c.url_expires_at, clock_timestamp() + make_interval(secs => $2::int)))
 FROM object_storage_s3_credentials c
-WHERE u.id = $2 AND u.account_id = $3 AND u.bucket_id = $4
+WHERE u.id = $3 AND u.account_id = $4 AND u.bucket_id = $5
   AND u.write_phase = 'prepared' AND u.status = 'pending' AND u.recovery_retry_at > clock_timestamp()
+  AND u.recovery_token = '' AND $1::text <> ''
   AND (c.id::text, c.account_id, c.bucket_id, c.url_receipt_id) = (u.subject_id, u.account_id, u.bucket_id, u.id)
-  AND c.label = $5::text AND c.status = 'active' AND c.url_api_key_id IS NULL
+  AND c.label = $6::text AND c.status = 'active' AND c.url_api_key_id IS NULL
   AND c.url_request->>'method' = 'PUT'
-  AND c.url_expires_at > clock_timestamp() + make_interval(secs => $1::int)
+  AND c.url_expires_at > clock_timestamp() + make_interval(secs => $2::int)
   AND object_url_issuer_live(c.account_id, c.bucket_id, c.url_api_key_id, c.permission, c.url_expires_at)
+RETURNING u.id, u.route_id, u.account_id, u.app_id, u.bucket_id, u.subject_id, u.object_key, u.bytes, u.content_type, u.etag, u.status, u.error_code, u.request_id, u.created_at, u.idempotency_key, u.request_fingerprint, u.write_phase, u.recovery_token, u.recovery_lease_until, u.recovery_retry_at, u.origin, u.source_key, u.source_etag, u.recovery_cursor, u.recovery_versions_observed, u.version_id, u.encryption_snapshot, u.encryption_dispatched, u.encryption_verified, u.encryption_default_revision, u.source_bucket_id, u.source_copy_grant_id, u.protection_snapshot, u.protection_dispatched, u.protection_verified, u.checksum_sha256, u.checksum_verified
 `
 
 type StartPostgresBackupURLUploadParams struct {
+	StagingToken    string
 	TransferSeconds int32
 	ReceiptID       pgtype.UUID
 	AccountID       pgtype.UUID
@@ -118468,18 +118475,57 @@ type StartPostgresBackupURLUploadParams struct {
 	BackupLabel     string
 }
 
-func (q *Queries) StartPostgresBackupURLUpload(ctx context.Context, db DBTX, arg StartPostgresBackupURLUploadParams) (int64, error) {
-	result, err := db.Exec(ctx, startPostgresBackupURLUpload,
+// A prepared receipt uses recovery_token to identify the sole staging request.
+func (q *Queries) StartPostgresBackupURLUpload(ctx context.Context, db DBTX, arg StartPostgresBackupURLUploadParams) (ObjectUploadCompletion, error) {
+	row := db.QueryRow(ctx, startPostgresBackupURLUpload,
+		arg.StagingToken,
 		arg.TransferSeconds,
 		arg.ReceiptID,
 		arg.AccountID,
 		arg.BucketID,
 		arg.BackupLabel,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	var i ObjectUploadCompletion
+	err := row.Scan(
+		&i.ID,
+		&i.RouteID,
+		&i.AccountID,
+		&i.AppID,
+		&i.BucketID,
+		&i.SubjectID,
+		&i.ObjectKey,
+		&i.Bytes,
+		&i.ContentType,
+		&i.Etag,
+		&i.Status,
+		&i.ErrorCode,
+		&i.RequestID,
+		&i.CreatedAt,
+		&i.IdempotencyKey,
+		&i.RequestFingerprint,
+		&i.WritePhase,
+		&i.RecoveryToken,
+		&i.RecoveryLeaseUntil,
+		&i.RecoveryRetryAt,
+		&i.Origin,
+		&i.SourceKey,
+		&i.SourceEtag,
+		&i.RecoveryCursor,
+		&i.RecoveryVersionsObserved,
+		&i.VersionID,
+		&i.EncryptionSnapshot,
+		&i.EncryptionDispatched,
+		&i.EncryptionVerified,
+		&i.EncryptionDefaultRevision,
+		&i.SourceBucketID,
+		&i.SourceCopyGrantID,
+		&i.ProtectionSnapshot,
+		&i.ProtectionDispatched,
+		&i.ProtectionVerified,
+		&i.ChecksumSha256,
+		&i.ChecksumVerified,
+	)
+	return i, err
 }
 
 const staticEgressAddressNodeIDs = `-- name: StaticEgressAddressNodeIDs :many

@@ -59,28 +59,46 @@ func (h *Handler) stageUpload(w http.ResponseWriter, r *http.Request, req reques
 		}
 		release()
 	}
-	if req.credential.PostgresBackupURL() && !h.startPostgresBackupURLUpload(w, r, req) {
-		cleanup()
-		return nil, func() {}, false
+	var abort func()
+	if req.credential.PostgresBackupURL() {
+		var ok bool
+		abort, ok = h.startPostgresBackupURLUpload(w, r, req)
+		if !ok {
+			cleanup()
+			return nil, func() {}, false
+		}
 	}
 	if !h.spoolUploadBody(w, r, req, file) {
 		cleanup()
+		if abort != nil {
+			abort()
+		}
 		return nil, func() {}, false
 	}
 	return file, cleanup, true
 }
-func (h *Handler) startPostgresBackupURLUpload(w http.ResponseWriter, r *http.Request, req requestContext) bool {
-	st, ok := h.store.(state.ObjectURLCapabilityStore)
+func (h *Handler) startPostgresBackupURLUpload(w http.ResponseWriter, r *http.Request, req requestContext) (func(), bool) {
+	st, ok := h.store.(interface {
+		state.ObjectURLCapabilityStore
+		state.ObjectTrackedGatewayUploadStore
+		state.ObjectPreparedUploadFailureStore
+	})
 	if !ok {
 		closeUnreadUploadConnection(w, r)
 		h.providerError(w, r, req, objectstorage.ErrUnavailable, req.credential.URL.Request.Key)
-		return false
+		return nil, false
 	}
-	err := st.StartPostgresBackupURLUpload(r.Context(), req.bucket.AccountID, req.bucket.ID, req.credential.URL.ReceiptID)
+	c, err := st.StartPostgresBackupURLUpload(r.Context(), req.bucket.AccountID, req.bucket.ID, req.credential.URL.ReceiptID, req.requestID)
 	if err != nil {
 		closeUnreadUploadConnection(w, r)
+		h.writeAdmissionError(w, r, req, err)
+		return nil, false
 	}
-	return h.writeAdmissionError(w, r, req, err)
+	return func() {
+		c.Status = "failed"
+		c.ErrorCode = "staging_failed"
+		_, _ = h.finishGatewayPut(r.Context(), st, c, true)
+	}, true
 }
 
 func (h *Handler) spoolUploadBody(w http.ResponseWriter, r *http.Request, req requestContext, file *os.File) bool {

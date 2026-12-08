@@ -2,7 +2,6 @@ package postgresexport
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 
@@ -18,11 +17,6 @@ var (
 	ErrBackupRefreshPlanChanged = errors.New("PostgreSQL backup refresh plan changed")
 	ErrBackupRefreshBusy        = errors.New("PostgreSQL backup schedule or refresh is already active")
 )
-
-func ValidBackupRefreshDigest(digest string) bool {
-	b, err := hex.DecodeString(digest)
-	return err == nil && len(b) == 32 && hex.EncodeToString(b) == digest
-}
 
 func backupRefreshPlan(row sqlc.NativePostgresBackupSchedule) api.ManagedPostgresBackupRefreshPlan {
 	// Advancing the daily slot does not change the reviewed configuration.
@@ -81,7 +75,7 @@ func (s *BackupSchedules) PlanReviewedRefresh(ctx context.Context, owner, org, d
 // StartRefresh atomically reserves a scheduled worker slot without consuming the
 // daily slot. The server owns the export and verification identifiers.
 func (s *BackupSchedules) StartRefresh(ctx context.Context, owner, org, database, operation, digest string) (api.ManagedPostgresBackupRefresh, error) {
-	if !validID(database) || !validID(operation) || !ValidBackupRefreshDigest(digest) {
+	if !validID(database) || !validID(operation) || !api.ValidBackupRefreshDigest(digest) {
 		return api.ManagedPostgresBackupRefresh{}, managedpostgres.ErrInvalid
 	}
 	err := pgx.BeginFunc(ctx, s.store, func(tx pgx.Tx) error {

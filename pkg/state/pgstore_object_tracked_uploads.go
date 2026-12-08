@@ -193,6 +193,9 @@ func (s *pgCore) finishTrackedObjectUpload(ctx context.Context, c ObjectUploadCo
 	if preparedOnly && (c.Status != "failed" || old.WritePhase != ObjectUploadPrepared && old.Status != "failed") {
 		return old, ErrConflict
 	}
+	if old.WritePhase == ObjectUploadPrepared && old.RecoveryToken != c.RecoveryToken {
+		return old, ErrConflict
+	}
 	if recovery && (!validTrackedUploadRecovery(old, time.Now()) || old.RecoveryToken != c.RecoveryToken || !validTrackedUploadRecoveryOutcome(c)) {
 		return old, ErrConflict
 	}

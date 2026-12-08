@@ -26,6 +26,9 @@ func (h *Handler) performTrackedGatewayPut(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	w.Header().Set("X-Gregale-Upload-ID", c.ID)
+	if req.credential.PostgresBackupURL() {
+		c.RecoveryToken = req.requestID
+	}
 	dispatched := false
 	defer func(parent context.Context) {
 		if !dispatched {
@@ -245,7 +248,7 @@ func (h *Handler) dispatchURLPut(w http.ResponseWriter, r *http.Request, req req
 		h.providerError(w, r, req, objectstorage.ErrUnavailable, c.Key)
 		return c, false
 	}
-	intent, err := st.DispatchObjectURLUpload(r.Context(), c.AccountID, c.BucketID, c.ID)
+	intent, err := st.DispatchObjectURLUpload(r.Context(), c.AccountID, c.BucketID, c.ID, c.RecoveryToken)
 	if errors.Is(err, state.ErrConflict) {
 		writeS3Error(w, http.StatusConflict, "OperationAborted", "The signed URL's write is already dispatched, expired or revoked.", r.URL.Path, req.requestID)
 		return c, false

@@ -48,7 +48,7 @@ func (s BackupBatchScope) params() sqlc.GetNativePostgresBackupRefreshBatchParam
 
 func (s *BackupSchedules) CreateBackupBatch(ctx context.Context, scope BackupBatchScope, plan api.ProjectEnvironmentBackupBatchPlan, scopeDigest string, authority *BackupBatchAuthority) error {
 	if !validID(scope.ID) || scope.ID != plan.BatchID || scope.EnvironmentID != plan.EnvironmentID ||
-		!ValidBackupRefreshDigest(plan.PlanDigest) || !ValidBackupRefreshDigest(scopeDigest) || plan.RefreshCount() == 0 || authority != nil && !authority.Valid() {
+		!api.ValidBackupRefreshDigest(plan.PlanDigest) || !api.ValidBackupRefreshDigest(scopeDigest) || plan.RefreshCount() == 0 || authority != nil && !authority.Valid() {
 		return managedpostgres.ErrInvalid
 	}
 	saved := savedBackupBatch{Authority: authority, Plan: plan, Items: make([]api.ProjectEnvironmentBackupBatchItem, 0, plan.RefreshCount())}
