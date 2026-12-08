@@ -36,13 +36,10 @@ func TestManagedRedis(t *testing.T) {
 	j := &redisJourney{tg: tg}
 	j.app = tg.app(t, "redis-app")
 	j.base = tg.appURL(j.app)
-	// The cache is an app of the account, so it takes an app slot too.
-	tg.acquireAppSlot(t)
+	// A cache counts in its own pool (api.RedisCachesMax), not the plan's
+	// app slots (ADR-20261116192126 amendment 4), so it takes no app slot.
 	j.cache = tg.slug("redis")
-	t.Cleanup(func() {
-		defer func() { <-tg.appSlots }()
-		j.cleanupCache(t)
-	})
+	t.Cleanup(func() { j.cleanupCache(t) })
 	s := newStory(t)
 	s.step("create_cache", j.createCache)
 	s.step("bind_and_deploy", j.bindAndDeploy)
