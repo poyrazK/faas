@@ -772,16 +772,16 @@ func cmdProjectsEnvironmentPromote(args []string) int {
 	if err != nil {
 		return printErr("Promotion preview failed", err)
 	}
-	schemaPassed := applyRequestedPromotionSchemaGate(&preview, opts.PostgresSchemaBaselines)
-	if manifest := opts.PostgresSchemaBaselines; manifest != nil && schemaPassed &&
-		(preview.PostgresSchema.ManifestSHA256 != manifest.Fingerprint() || (preview.CanPromote && preview.PromotionToken == "")) {
+	manifest, gate := opts.PostgresSchemaBaselines, preview.PostgresSchema
+	if manifest != nil && gate != nil && gate.Status == "match" &&
+		(gate.ManifestSHA256 != manifest.Fingerprint() || (preview.CanPromote && preview.PromotionToken == "" && gate.Matches(*manifest))) {
 		preview.PostgresSchema = &api.ProjectPromotionPostgresSchemaGate{
 			Status: "unknown", Code: "postgres_schema_admission_unavailable",
 			NextStep:  "Use a server that binds the reviewed schema manifest to promotion admission.",
 			Databases: []api.ProjectPromotionPostgresSchemaRow{},
 		}
-		schemaPassed = applyRequestedPromotionSchemaGate(&preview, manifest)
 	}
+	schemaPassed := applyRequestedPromotionSchemaGate(&preview, manifest)
 	writerPassed := applyRequestedPromotionWriterGate(&preview, opts.PostgresWriterEvidence)
 	if opts.PostgresWriterEvidence != nil && writerPassed && preview.CanPromote &&
 		(!preview.PostgresWriter.EnforcedAtPromotion || preview.PromotionToken == "") {

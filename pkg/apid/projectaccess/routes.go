@@ -154,6 +154,20 @@ var routeActions = map[string]authz.OrgAction{
 	"GET /v1/projects/{slug}/environments/{environment}/insights/requests":   authz.OrgActionReadProject,
 	"POST /v1/projects/{slug}/environments/{environment}/insights/funnel":    authz.OrgActionReadProject,
 	"POST /v1/projects/{slug}/environments/{environment}/insights/retention": authz.OrgActionReadProject,
+	// Analytics sources and export (ADR-20261205221000): reads list
+	// metadata or download events. Credential and destination changes
+	// manage project secrets, and enabling automatic events configures
+	// the project.
+	"GET /v1/projects/{slug}/environments/{environment}/insights/keys":                          authz.OrgActionReadProject,
+	"POST /v1/projects/{slug}/environments/{environment}/insights/keys":                         authz.OrgActionManageProjectSecrets,
+	"DELETE /v1/projects/{slug}/environments/{environment}/insights/keys/{id}":                  authz.OrgActionManageProjectSecrets,
+	"GET /v1/projects/{slug}/environments/{environment}/insights/settings":                      authz.OrgActionReadProject,
+	"PATCH /v1/projects/{slug}/environments/{environment}/insights/settings":                    authz.OrgActionConfigureProject,
+	"GET /v1/projects/{slug}/environments/{environment}/insights/export":                        authz.OrgActionReadProject,
+	"GET /v1/projects/{slug}/environments/{environment}/insights/export/destinations":           authz.OrgActionReadProject,
+	"POST /v1/projects/{slug}/environments/{environment}/insights/export/destinations":          authz.OrgActionManageProjectSecrets,
+	"DELETE /v1/projects/{slug}/environments/{environment}/insights/export/destinations/{name}": authz.OrgActionManageProjectSecrets,
+
 	// Saved insights (ADR-20261122190000) are shared with project readers;
 	// saving one deploys like a cohort.
 	"GET /v1/projects/{slug}/environments/{environment}/insights/saved":                                   authz.OrgActionReadProject,
