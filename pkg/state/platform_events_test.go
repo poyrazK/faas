@@ -24,12 +24,12 @@ func TestDeploymentPlatformEventsPG(t *testing.T) {
 
 // drainPlatformEvents claims every due published event and returns their
 // envelopes in claim order.
-func drainPlatformEvents(t *testing.T, st state.Store) []events.Envelope {
+func drainPlatformEvents(ctx context.Context, t *testing.T, st state.Store) []events.Envelope {
 	t.Helper()
 	works := st.(state.PublishedEventWorkStore)
 	var out []events.Envelope
 	for {
-		work, err := works.ClaimDuePublishedEvent(t.Context(), time.Now().Add(24*time.Hour))
+		work, err := works.ClaimDuePublishedEvent(ctx, time.Now().Add(24*time.Hour))
 		if errors.Is(err, state.ErrNotFound) {
 			return out
 		}
@@ -43,7 +43,7 @@ func drainPlatformEvents(t *testing.T, st state.Store) []events.Envelope {
 		if err = envelope.Validate(); err != nil {
 			t.Fatalf("invalid platform envelope %s: %v", work.Payload, err)
 		}
-		if err = works.FinishPublishedEvent(t.Context(), work.ID, work.ClaimToken, nil); err != nil {
+		if err = works.FinishPublishedEvent(ctx, work.ID, work.ClaimToken, nil); err != nil {
 			t.Fatal(err)
 		}
 		out = append(out, envelope)
@@ -70,7 +70,7 @@ func deploymentPlatformEvents(t *testing.T, st state.Store, ctx context.Context)
 	if err = st.MarkDeploymentLive(ctx, unreceived.ID); err != nil {
 		t.Fatal(err)
 	}
-	if got := drainPlatformEvents(t, st); len(got) != 0 {
+	if got := drainPlatformEvents(ctx, t, st); len(got) != 0 {
 		t.Fatalf("unreceived platform events were kept: %+v", got)
 	}
 
@@ -97,7 +97,7 @@ func deploymentPlatformEvents(t *testing.T, st state.Store, ctx context.Context)
 		t.Fatal(err)
 	}
 
-	got := drainPlatformEvents(t, st)
+	got := drainPlatformEvents(ctx, t, st)
 	byType := map[string]events.Envelope{}
 	for _, envelope := range got {
 		if envelope.Source != api.DeploymentEventSource || envelope.AccountID != acct.ID {
