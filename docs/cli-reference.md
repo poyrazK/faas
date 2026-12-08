@@ -106,7 +106,7 @@ Scaffold a project from a built-in template
 
 | Flag | Meaning | |
 |---|---|---|
-| `--template <NAME>` | template name (required unless --agents) | one of `hello-node` · `hello-python` · `hello-go` · `hello-node-private` · `cron-example` · `function-node` · `function-python` · `function-go` · `function-node24` · `function-python313` · `function-rust` · `event-worker` · `queue-worker` · `s3-uploader` · `object-storage-node` · `object-storage-python` · `slack-bot` · `rest-api-postgres` · `rest-api-postgres-python` · `cron-worker` · `webhook-receiver` · `ai-chat` · `secret-reload-node` · `customer-platform` · `mcp-node` · `mcp-node-tasks` · `mcp-go` · `mcp-go-tasks` · `mcp-python` · `mcp-python-tasks` · `data-api` · `data-api-starter` · `data-api-teams` · `data-api-support-console` |
+| `--template <NAME>` | template name (required unless --agents) | one of `hello-node` · `hello-python` · `hello-go` · `hello-node-private` · `cron-example` · `function-node` · `function-python` · `function-go` · `function-node24` · `function-python313` · `function-rust` · `event-worker` · `queue-worker` · `s3-uploader` · `object-storage-node` · `object-storage-python` · `slack-bot` · `rest-api-postgres` · `rest-api-postgres-python` · `cron-worker` · `webhook-receiver` · `ai-chat` · `secret-reload-node` · `customer-platform` · `mcp-node` · `mcp-node-tasks` · `mcp-go` · `mcp-go-tasks` · `mcp-python` · `mcp-python-tasks` · `data-api` · `data-api-starter` · `data-api-teams` · `data-api-support-console` · `flags-node` |
 | `--path <DIR>` | target directory (required unless --agents, which defaults to .) |  |
 | `--deploy` | deploy after scaffolding |  |
 | `--name <SLUG>` | app slug used with --deploy, or the app --agents deploys (default: the linked app, else the directory name) |  |
@@ -173,7 +173,7 @@ Traffic: --rollout MODE. Retry failed: gregale release attempt retry SESSION_ID
 | `--github` | emit a GitHub Actions workflow snippet for the Gregale deploy action |  |
 | `--pinned-sha <SHA>` | with --github only, pin the generated Action to this full 40-character commit SHA |  |
 | `--pin-action` | with --github only, resolve the current v0 Action tag to its commit SHA |  |
-| `--template <NAME>` | scaffold from a built-in template | one of `hello-node` · `hello-python` · `hello-go` · `hello-node-private` · `cron-example` · `function-node` · `function-python` · `function-go` · `function-node24` · `function-python313` · `function-rust` · `event-worker` · `queue-worker` · `s3-uploader` · `object-storage-node` · `object-storage-python` · `slack-bot` · `rest-api-postgres` · `rest-api-postgres-python` · `cron-worker` · `webhook-receiver` · `ai-chat` · `secret-reload-node` · `customer-platform` · `mcp-node` · `mcp-node-tasks` · `mcp-go` · `mcp-go-tasks` · `mcp-python` · `mcp-python-tasks` · `data-api` · `data-api-starter` · `data-api-teams` · `data-api-support-console` |
+| `--template <NAME>` | scaffold from a built-in template | one of `hello-node` · `hello-python` · `hello-go` · `hello-node-private` · `cron-example` · `function-node` · `function-python` · `function-go` · `function-node24` · `function-python313` · `function-rust` · `event-worker` · `queue-worker` · `s3-uploader` · `object-storage-node` · `object-storage-python` · `slack-bot` · `rest-api-postgres` · `rest-api-postgres-python` · `cron-worker` · `webhook-receiver` · `ai-chat` · `secret-reload-node` · `customer-platform` · `mcp-node` · `mcp-node-tasks` · `mcp-go` · `mcp-go-tasks` · `mcp-python` · `mcp-python-tasks` · `data-api` · `data-api-starter` · `data-api-teams` · `data-api-support-console` · `flags-node` |
 | `--dockerfile` | build with the supplied Dockerfile inside --tarball |  |
 | `--issue-source-maps <PATH>` | publish a portable manifest from the selected source; requires zero production traffic |  |
 | `--issue-source-map-directory <PATH>` | deployed bundle directory corresponding to the manifest directory |  |
@@ -3783,6 +3783,28 @@ printf '%s\n' "DATABASE_URL=$DATABASE_URL" | gregale env rotate --app my-api --f
 gregale env rotate --undo STRIPE_SECRET_KEY --app my-api
 ```
 
+### env version
+
+Destroy a key&#39;s retained earlier values and keep its current value
+
+#### env version purge
+
+Destroy a key&#39;s retained earlier values and keep its current value
+
+`gregale env version purge [--app <slug>] [--env <SCOPE>] [--yes] <KEY>...`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to linked project app) |  |
+| `--env <SCOPE>` | env scope of the keys (defaults to linked project environment) (also --scope) |  |
+| `--yes` | confirm without prompting |  |
+
+Examples:
+
+```sh
+gregale env version purge STRIPE_SECRET_KEY --app my-api --yes
+```
+
 ### env audit
 
 Audit secret value age without exposing values
@@ -4154,6 +4176,27 @@ Each open is recorded in the account&#39;s security log; 30 opens per person per
 Share sealed values across projects and apps
 
 `gregale secret-group [<subcommand>]`
+
+### secret-group version
+
+Destroy a key&#39;s retained earlier values and keep its current value
+
+#### secret-group version purge
+
+Destroy a key&#39;s retained earlier values and keep its current value
+
+`gregale secret-group version purge [--yes] [--org <ORG>] <name> <KEY>...`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--yes` | confirm without prompting |  |
+| `--org <ORG>` | organization that owns the group (default: your personal account) |  |
+
+Examples:
+
+```sh
+gregale secret-group version purge stripe-live STRIPE_KEY --yes
+```
 
 ### secret-group list
 
@@ -12949,9 +12992,18 @@ Verify or change your sign-in email
 
 #### account email verify
 
-Send a new email verification link
+Send a new email verification link, or confirm one
 
-`gregale account email verify`
+`gregale account email verify [LINK|TOKEN]`
+
+Examples:
+
+```sh
+gregale account email verify
+gregale account email verify 'https://gregale.dev/v1/auth/verify-email?token=...'
+```
+
+With no argument, mails a new 24-hour link. With the link from that mail (or its token), verifies the address without a browser, using this CLI&#39;s credentials. A link sent for another account, or by another Gregale, is refused without being used up.
 
 #### account email update
 

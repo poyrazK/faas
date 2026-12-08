@@ -96,6 +96,8 @@ func mergeByKey(seeds []workloadSeed) []Workload {
 		imageProcess        *api.ComposeProcess
 		secretFiles         []api.SecretFile
 		configFiles         []api.ConfigFile
+		hostname            string
+		extraHosts          []api.HostEntry
 		resources           *api.ComposeResources
 		class               Class
 		command             []string
@@ -200,6 +202,12 @@ func mergeByKey(seeds []workloadSeed) []Workload {
 		}
 		if b.configFiles == nil && s.configFiles != nil {
 			b.configFiles = api.CloneConfigFiles(s.configFiles)
+		}
+		if b.hostname == "" {
+			b.hostname = s.hostname
+		}
+		if b.extraHosts == nil && s.extraHosts != nil {
+			b.extraHosts = api.CloneHostEntries(s.extraHosts)
 		}
 		if b.resources == nil && s.resources != nil {
 			b.resources = s.resources.Clone()
@@ -346,7 +354,7 @@ func mergeByKey(seeds []workloadSeed) []Workload {
 			RootDir:             b.rootDir,
 			Dockerfile:          b.dockerfile,
 			DockerfileBuild:     b.dockerfileBuild.Clone(),
-			GoCommand:           goCommandForBuild(b.goCommand, b.dockerfile, b.image),
+			GoCommand:           goCommandForBuild(b.goCommand, b.dockerfile, b.image, b.dockerfileBuild),
 			Image:               b.image,
 			Command:             b.command,
 			CommandShell:        b.commandShell,
@@ -360,6 +368,8 @@ func mergeByKey(seeds []workloadSeed) []Workload {
 			ImageProcess:        b.imageProcess.Clone(),
 			SecretFiles:         api.CloneSecretFiles(b.secretFiles),
 			ConfigFiles:         api.CloneConfigFiles(b.configFiles),
+			Hostname:            b.hostname,
+			ExtraHosts:          api.CloneHostEntries(b.extraHosts),
 			Resources:           b.resources.Clone(),
 			DependsOn:           b.dependsOn,
 			DependsOnConditions: maps.Clone(b.dependsOnConditions),

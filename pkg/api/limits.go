@@ -3506,6 +3506,31 @@ const (
 	FlagsMaxOwnerBytes = 128
 )
 
+// Analytics event sources and export (ADR 20261205221000). Structural
+// bounds; every plan with analytics retention gets them.
+const (
+	// AnalyticsIngestKeysPerEnvironment bounds active ingest keys.
+	AnalyticsIngestKeysPerEnvironment = 10
+	// AnalyticsIngestKeyOriginsMax bounds a browser key's allowed origins.
+	AnalyticsIngestKeyOriginsMax = 10
+	// AnalyticsIngestKeyRequestsPerSecond and AnalyticsIngestKeyBurst rate
+	// limit POST /v1/events per key.
+	AnalyticsIngestKeyRequestsPerSecond = 20
+	AnalyticsIngestKeyBurst             = 40
+	// AnalyticsRequestEventsPerRow caps the gregale.request events one
+	// collapsed request telemetry row becomes.
+	AnalyticsRequestEventsPerRow = 100
+	// AnalyticsExportPageRows bounds one download page.
+	AnalyticsExportPageRows = 10_000
+	// AnalyticsExportDestinationsPerEnvironment bounds bucket and webhook
+	// exports.
+	AnalyticsExportDestinationsPerEnvironment = 5
+	// AnalyticsExportBucketFileRows bounds one exported NDJSON file.
+	AnalyticsExportBucketFileRows = 100_000
+	// AnalyticsExportWebhookBatch bounds one webhook delivery.
+	AnalyticsExportWebhookBatch = 500
+)
+
 // Product analytics bounds (ADR 20261117084505). Retention is per plan:
 // Limits.AnalyticsRetentionDays; events share Limits.FlagEventsPerMonth.
 const (
@@ -3695,6 +3720,15 @@ const (
 	FlagsMaxProgressiveLatencyMS             = 600000
 	FlagsMinProgressiveWindowSeconds         = 60
 	FlagsMaxProgressiveWindowSeconds         = 604800
+)
+
+// Defaults `gregale flag rollout set --stages` gives a progression's
+// evidence gate when the command names no threshold.
+const (
+	FlagsDefaultProgressiveMinimumRequests = 100
+	FlagsDefaultProgressiveHTTP5xxBP       = 100 // 1%
+	FlagsDefaultProgressiveP95LatencyMS    = 2000
+	FlagsDefaultProgressiveWindowSeconds   = 3600
 )
 
 // Platform flag (ADR-1700) structural bounds. They keep every daemon's
@@ -12407,6 +12441,16 @@ const (
 	// LimitNOFILE allows two descriptors per connection (client and guest)
 	// plus the bridge's own.
 	InstanceBridgeMaxConnections = DefaultConntrackCap
+	// InstanceBridgeResumeWaitSeconds is how long a quiet-paused instance's
+	// bridge holds a new request or session for vmmd to resume the guest
+	// (ADR-1151 quiet pause, connection-survival ADR §2, P1d slice 2). Past
+	// it, while vmmd is restarting, the work is refused with a retryable 503
+	// (instance_resuming).
+	InstanceBridgeResumeWaitSeconds = 10
+	// InstanceBridgeCloseGraceSeconds caps how long a closing bridge gate
+	// lets open sessions and requests end on their own before it ends the
+	// rest (connection-survival ADR §2 "Teardown", §4; P1d slice 3).
+	InstanceBridgeCloseGraceSeconds = 10
 
 	// MaxPreparedNetworkCacheSize bounds unused host network namespaces.
 	// This is separate from admitted VMs, RAM, vCPUs, and per-app concurrency.
@@ -12753,6 +12797,13 @@ var (
 	SandboxBrowserDialogTextMaxChars  = 1000
 	SandboxBrowserDialogClientGraceMs = 10_000
 	SandboxBrowserDialogLogMax        = 100
+	// ADR-20261206194509 §7: a storage state file, imported or exported, is
+	// at most SandboxBrowserStorageStateMaxBytes, with at most
+	// SandboxBrowserStorageStateCookiesMax cookies (Chromium's own cap per
+	// profile) and SandboxBrowserStorageStateOriginsMax origins.
+	SandboxBrowserStorageStateMaxBytes   = 4 << 20
+	SandboxBrowserStorageStateCookiesMax = 3000
+	SandboxBrowserStorageStateOriginsMax = 200
 	// ADR-20261128180713 §3: GET …/actions/{seq}?wait= long-polls at most
 	// SandboxActionWaitMaxSec; GET …/actions lists SandboxActionListDefault
 	// actions a page unless limit asks for up to SandboxActionListMax.
@@ -12858,6 +12909,12 @@ var (
 	SandboxDesktopAppArgsMax         = 16
 	SandboxDesktopArgMaxBytes        = 1024
 	SandboxDesktopTargetMaxBytes     = 2048
+	// One act call (amendment 23) runs at most SandboxDesktopActionStepsMax
+	// steps, each an action as one call would take, and its steps type at
+	// most SandboxDesktopMCPTypeMaxChars together. The steps run within the
+	// act tool's time less a reserve for the answer; a call that runs out
+	// answers the step it was in (pkg/mcpmanagement desktopStepsContext).
+	SandboxDesktopActionStepsMax = 10
 	// A desktop's accessibility tree (amendment 9) lists at most
 	// SandboxDesktopTreeMaxElements elements; gregale-desktop tree cuts the
 	// rest and says so. A tree's refs number its elements from 1, so an
@@ -19028,17 +19085,18 @@ const (
 
 	// A drain schedule (a cron the CLI creates) wakes a parked Data API so
 	// changes recorded by other writers publish: each run waits at most
-	// DataAPIChangeHooksDrainWait for the backlog and the cron allows
-	// DataAPIChangeHooksDrainCronTimeout. DataAPIChangeHooksDrainPath is the
-	// runtime route, answered only for platform cron requests.
-	DataAPIChangeHooksDrainWait        = 45 * time.Second
-	DataAPIChangeHooksDrainCronTimeout = 60 * time.Second
-	DataAPIChangeHooksDrainPath        = "/__gregale/hooks/drain"
+	// DataAPIChangeHooksDrainWait for the backlog. A path cron takes no
+	// timeout of its own and runs under the runner's 30 s default
+	// (ADR-1150), so the wait stays below it and the run answers before the
+	// cron cuts it off. DataAPIChangeHooksDrainPath is the runtime route,
+	// answered only for platform cron requests.
+	DataAPIChangeHooksDrainWait = 25 * time.Second
+	DataAPIChangeHooksDrainPath = "/__gregale/hooks/drain"
 	// Scheduled jobs (ADR-20261130160000): each is one cron on the Data API
 	// app whose path starts with DataAPIJobsPathPrefix. A job name is at
 	// most DataAPIJobNameMaxLen of [a-z0-9_] and its arguments a JSON object
 	// of at most DataAPIJobArgsMaxBytes. A job runs within the request
-	// deadline; its cron allows DataAPIJobCronTimeout. A failure alert counts
+	// deadline (a path cron takes no timeout of its own). A failure alert counts
 	// failed runs over DataAPIJobAlertWindow.
 	DataAPIJobsPathPrefix  = "/__gregale/jobs/"
 	DataAPIJobNameMaxLen   = 32
@@ -19047,7 +19105,6 @@ const (
 	// its result the runtime logs (ADR-20261130160000).
 	DataAPIJobDefinitionMaxBytes = 8192
 	DataAPIJobResultMaxBytes     = 1024
-	DataAPIJobCronTimeout        = 30 * time.Second
 	DataAPIJobAlertWindow        = "24h"
 	// The change event table stops recording while this many changes wait to
 	// publish (ADR-20261022121642 amendment 2): a stage or an installation
@@ -21579,6 +21636,12 @@ const (
 	// DockerfileBuildSecretsMax caps the build secrets one Dockerfile build
 	// mounts (ADR-20261022185329); each one is an app secret vmmd opens.
 	DockerfileBuildSecretsMax = 16
+	// DockerfileBuildSSHMax caps the SSH keys one Dockerfile build forwards
+	// (build.ssh, ADR-20261207173000); each one is an app secret vmmd opens.
+	DockerfileBuildSSHMax = 8
+	// DockerfileInlineMaxBytes caps a Compose build.dockerfile_inline
+	// (ADR-20261207190000); the text travels in the deployment's build options.
+	DockerfileInlineMaxBytes = 64 << 10
 )
 
 // SecretFilesMax caps the Compose secrets one service writes to
@@ -21597,6 +21660,13 @@ const (
 	ConfigFileTargetMaxLen   = 1024
 	ConfigFileMaxBytes       = 64 << 10
 	ConfigFilesTotalMaxBytes = 256 << 10
+)
+
+// GuestHostnameMaxLen caps a Compose hostname at the kernel's HOST_NAME_MAX;
+// ExtraHostsMax caps a service's extra_hosts entries (ADR-20261208090000).
+const (
+	GuestHostnameMaxLen = 64
+	ExtraHostsMax       = 64
 )
 
 // Public build configuration is intentionally limited to reviewed URL values.
@@ -22492,4 +22562,78 @@ const (
 	SandboxViewportMaxHeightPx = 2160
 	SandboxViewportMaxScale    = 4.0
 	SandboxUserAgentMaxLen     = 512
+)
+
+// Derived objects (ADR-20261207225454). A public bucket's derive rules wake
+// the app to render a missing object at most ObjectDeriveRenderRatePerBucket
+// times per second per bucket (burst ObjectDeriveRenderBurstPerBucket) and
+// ObjectDeriveRenderRatePerClient per client address (burst
+// ObjectDeriveRenderBurstPerClient) on each gatewayd-public process, with at
+// most MaxObjectDeriveRendersInFlight renders running there at once. A render
+// the app answers 404 is remembered for ObjectDeriveNotFoundTTL. A rules
+// request body is at most MaxObjectDeriveRulesBodyBytes; one purge call
+// handles at most MaxObjectDerivePurgeKeys keys (each is checked and deleted
+// at the provider) and returns a cursor for the rest.
+const (
+	MaxObjectDeriveRulesPerBucket    = 20
+	MaxObjectDeriveRulesBodyBytes    = 128 << 10
+	MaxObjectDerivePurgeKeys         = 100
+	ObjectDeriveRenderRatePerBucket  = 5
+	ObjectDeriveRenderBurstPerBucket = 20
+	ObjectDeriveRenderRatePerClient  = 1
+	ObjectDeriveRenderBurstPerClient = 5
+	MaxObjectDeriveRendersInFlight   = 16
+	MaxObjectDeriveNotFoundEntries   = 10_000
+	ObjectDeriveDefaultMaxBytes      = 10 << 20
+	ObjectDeriveMaxBytes             = 32 << 20
+	ObjectDeriveNotFoundTTL          = time.Minute
+	ObjectDeriveRenderTimeout        = 30 * time.Second
+	// ObjectDeriveStoreTimeout bounds storing a render, separately from the
+	// app's render budget.
+	ObjectDeriveStoreTimeout = 60 * time.Second
+	// ObjectDeriveRulesTTL is how long an edge reuses a bucket's rules;
+	// ObjectDeriveRuleReadTimeout bounds the read a missed key waits on, and
+	// a failed read answers plain 404s for ObjectDeriveRuleErrorTTL before
+	// it is tried again, so an outage does not stall every public 404.
+	ObjectDeriveRulesTTL        = 30 * time.Second
+	ObjectDeriveRuleReadTimeout = 2 * time.Second
+	ObjectDeriveRuleErrorTTL    = 5 * time.Second
+	// ObjectDeriveSourceCheckTimeout bounds the source HEAD shared by a miss.
+	ObjectDeriveSourceCheckTimeout = 10 * time.Second
+	// A rule's pattern, route and source template are each at most
+	// MaxObjectDeriveTemplateBytes; an allow-list holds at most
+	// MaxObjectDeriveAllowedValues values of at most MaxObjectDeriveValueBytes.
+	MaxObjectDeriveTemplateBytes = 512
+	MaxObjectDeriveAllowedValues = 64
+	MaxObjectDeriveValueBytes    = 128
+)
+
+// Exec session limits (ADR-20261207200000 §3). One exec action runs at most
+// SandboxExecActionTimeoutSec (its own timeout_s may be lower); a session
+// closes after SandboxExecIdleCloseSec without an action, and at the plan's
+// SandboxMaxLifetimeSec at the latest (the idle close is within the
+// ephemeral SandboxIdleExpirySec), and runs at most SandboxExecActionsMax
+// actions. A file_write carries at most SandboxExecWriteMaxBytes: its row
+// keeps the content in base64 under SandboxActionArgsMaxBytes. An action keeps at
+// most SandboxTaskOutputMaxBytes of output: each exec stream keeps its first
+// SandboxExecStreamHeadBytes and its last bytes up to half of that.
+var (
+	SandboxExecActionTimeoutSec = [4]int{0, 120, 600, 1800}
+	SandboxExecIdleCloseSec     = [4]int{0, 600, 600, 600}
+	SandboxExecActionsMax       = [4]int{0, 500, 2000, 2000}
+)
+
+const (
+	SandboxExecWriteMaxBytes   = 4 << 10
+	SandboxExecArgvMax         = 256
+	SandboxExecEnvMax          = 32
+	SandboxExecPathMaxBytes    = 1024
+	SandboxExecListDepthMax    = 5
+	SandboxExecListEntriesMax  = 500
+	SandboxExecStreamHeadBytes = 16 << 10
+	// SandboxExecFileReadMaxBytes is the most of a file a file_read returns.
+	SandboxExecFileReadMaxBytes = 64 << 10
+	// SandboxActionArgsMaxBytes bounds a sandbox_actions row's args as
+	// Postgres prints them (sandbox_actions.args CHECK).
+	SandboxActionArgsMaxBytes = 8192
 )

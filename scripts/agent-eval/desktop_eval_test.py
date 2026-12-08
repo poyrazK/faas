@@ -22,6 +22,19 @@ class TasksTest(unittest.TestCase):
                 if "content_file" in step:
                     self.assertTrue((de.HERE / step["content_file"]).is_file(), step)
 
+    def test_content_files_sit_beside_the_task_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "app.py").write_text("print(1)\n")
+            (Path(d) / "tasks.json").write_text(json.dumps([{"id": "x", "kind": "k", "prompt": "p", "budget_usd": 1, "timeout_s": 1,
+                                                              "setup": [{"kind": "write", "path": "/tmp/a.py", "content_file": "app.py"}],
+                                                              "checks": [{"kind": "file", "path": "/p", "lines": []}]}]))
+            tasks = de.load_tasks(Path(d) / "tasks.json")
+            self.assertEqual(Path(tasks[0]["setup"][0]["content_file"]).read_text(), "print(1)\n")
+        for t in de.load_tasks(de.HERE / "desktop_tasks_hard.json"):
+            for step in t["setup"]:
+                if "content_file" in step:
+                    self.assertTrue(Path(step["content_file"]).is_file(), step)
+
     def test_a_bad_task_is_refused(self):
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
             json.dump([{"id": "x", "kind": "k", "prompt": "p", "setup": [{"kind": "curl"}], "checks": [], "budget_usd": 1, "timeout_s": 1}], f)
@@ -75,7 +88,16 @@ class ToolUseTest(unittest.TestCase):
                        {"sandbox_id": "s", "action": "click", "x": 1, "y": 2},
                        {"sandbox_id": "s", "action": "type", "text": "hi"}, {"command": "ls"})]}
         use = de.tool_use(metrics)
-        self.assertEqual(use, {"screenshots": 2, "tree_reads": 1, "actions": 3, "element_actions": 1, "pixel_actions": 1, "other_tools": 1})
+        self.assertEqual(use, {"screenshots": 2, "tree_reads": 1, "actions": 3, "element_actions": 1, "pixel_actions": 1, "step_calls": 0,
+                               "other_tools": 1})
+
+    def test_action_steps_count_each_step(self):
+        metrics = {"tool_calls": {de.TOOLS[1]: 1},
+                   "tool_inputs": [json.dumps({"sandbox_id": "s", "action": "steps", "steps": [
+                       {"action": "click", "x": 1, "y": 2}, {"action": "type", "text": "a"},
+                       {"action": "element", "ref": 2, "element_action": "press"}]})]}
+        use = de.tool_use(metrics)
+        self.assertEqual((use["actions"], use["pixel_actions"], use["element_actions"], use["step_calls"]), (3, 1, 1, 1))
 
     def test_tree_always_variant_counts_the_default_tree_and_triple_clicks(self):
         metrics = {"tool_calls": {de.TOOLS[0]: 2, de.TOOLS[1]: 3},

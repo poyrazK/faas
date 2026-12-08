@@ -26,7 +26,7 @@ func bucketIDArgOffset(args []string) (int, bool) {
 	case "sync":
 		return 2, len(args) > 1 && args[1] == "plan"
 	case "deletion", "deletions", "versioning", "writes", "tags", "version", "versions",
-		"copy-source", "copy-sources", "cors", "encryption", "reconcile", "uploads", "lifecycle", "notifications", "objects":
+		"copy-source", "copy-sources", "cors", "derive", "encryption", "reconcile", "uploads", "lifecycle", "notifications", "objects":
 		// `bucket <noun> <verb> <app> <bucket-id> …`
 		if len(args) > 1 && !strings.HasPrefix(args[1], "-") {
 			return 2, true

@@ -661,7 +661,9 @@ func (h *Handler) routeObject(w http.ResponseWriter, r *http.Request, req reques
 			h.deleteVersion(w, r, req, key, query.Get("versionId"))
 			return
 		}
-		if (r.Method != http.MethodGet && r.Method != http.MethodHead) || !queryKeysOnly(query, "versionId", "partNumber") {
+		if (r.Method != http.MethodGet && r.Method != http.MethodHead) ||
+			!queryKeysOnly(query, "versionId", "partNumber", responseDispositionQuery) ||
+			len(query[responseDispositionQuery]) > 1 || (query.Has("partNumber") && query.Has(responseDispositionQuery)) {
 			h.unsupported(w, r, req.requestID)
 			return
 		}
@@ -680,7 +682,7 @@ func (h *Handler) routeObject(w http.ResponseWriter, r *http.Request, req reques
 			}
 			req.readPartNumber = part
 		}
-		if !h.require(w, req, state.ObjectBucketPermissionRead, r.URL.Path) {
+		if !h.require(w, req, state.ObjectBucketPermissionRead, r.URL.Path) || !admitResponseDisposition(w, r, req, query) {
 			return
 		}
 		h.download(w, r, req, key)
@@ -735,7 +737,7 @@ func (h *Handler) routeObject(w http.ResponseWriter, r *http.Request, req reques
 			return
 		}
 		req.readPartNumber = part
-	} else if len(query) != 0 {
+	} else if len(query) != 0 && !dispositionOverrideQuery(r, query) {
 		h.unsupported(w, r, req.requestID)
 		return
 	}
@@ -745,7 +747,7 @@ func (h *Handler) routeObject(w http.ResponseWriter, r *http.Request, req reques
 	}
 	switch r.Method {
 	case http.MethodGet, http.MethodHead:
-		if !h.require(w, req, state.ObjectBucketPermissionRead, r.URL.Path) || !h.admitRead(w, r, &req, key) {
+		if !h.require(w, req, state.ObjectBucketPermissionRead, r.URL.Path) || !admitResponseDisposition(w, r, req, query) || !h.admitRead(w, r, &req, key) {
 			return
 		}
 		h.download(w, r, req, key)
@@ -1400,6 +1402,7 @@ func IsLoopbackAddress(address string) bool {
 func (h *Handler) writeGatewayRead(w http.ResponseWriter, r *http.Request, req requestContext, key string, response *http.Response) {
 	if response.StatusCode == http.StatusNotModified || response.StatusCode == http.StatusPreconditionFailed {
 		copyObjectHeaders(w.Header(), response.Header)
+		applyResponseDisposition(w.Header(), r)
 		setURLDownloadHeaders(w.Header(), r, req)
 		sandboxObjectResponse(w.Header())
 		keepEdgeFromRewritingHTML(w.Header(), h.registry.Transfer.Profile)
@@ -1456,6 +1459,7 @@ func (h *Handler) writeGatewayRead(w http.ResponseWriter, r *http.Request, req r
 		}
 	}
 	copyObjectHeaders(w.Header(), response.Header)
+	applyResponseDisposition(w.Header(), r)
 	setURLDownloadHeaders(w.Header(), r, req)
 	sandboxObjectResponse(w.Header())
 	keepEdgeFromRewritingHTML(w.Header(), h.registry.Transfer.Profile)

@@ -261,6 +261,17 @@ func (e *Evaluator) appSlug(ctx context.Context, appID string) string {
 	return app.Slug
 }
 
+// UnsealIdentities returns the identities that open alerting-domain
+// secrets; other meterd runners whose secrets are sealed to that domain
+// (analytics export destinations) open with them rather than loading keys
+// again.
+func (e *Evaluator) UnsealIdentities() []*age.X25519Identity {
+	if e == nil {
+		return nil
+	}
+	return e.unsealIdentities()
+}
+
 // unsealIdentities returns the host identities that open sealed secrets,
 // preferring the rotation-aware accessor.
 func (e *Evaluator) unsealIdentities() []*age.X25519Identity {

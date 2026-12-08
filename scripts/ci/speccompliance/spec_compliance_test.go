@@ -840,7 +840,8 @@ var routeExclude = map[string]bool{
 	// per ADR-116. Mirror the exclusion in
 	// cmd/sdk-coverage/main.go::routeExclude; the two lists must
 	// move together.
-	"GET /v1/templates": true, // dashboard wizard hydrates from this; session-cookie-only
+	"GET /v1/templates":                true, // dashboard wizard hydrates from this; session-cookie-only
+	"GET /v1/templates/{name}/archive": true, // ADR-20261206162856: one-click starter archive; session-cookie-only
 
 	// ADR-127 PR-D: OTLP sidecar protocol — not a REST endpoint
 	// consumed by the generated SDK. OTel SDKs speak OTLP/HTTP
@@ -1409,6 +1410,7 @@ var schemaSpecOnly = map[string]bool{
 	"TriggerRoutedTo":         true,
 	"TriggerDeadLetterReason": true,
 	"TemplateView":            true, // issue #961 / Mega-B PR-3: inline {Name, Category, Description string} in cmd/apid/handlers_templates.go
+	"TemplateDeploy":          true, // ADR-20261206162856: unexported templateDeploy in pkg/apid/apidserver/handlers_templates.go
 	// Issue #757 / ADR-118 — typed string DTOs in pkg/api/trigger.go.
 	// Same pattern as TriggerKind above: the DTO scanner walks
 	// struct types only; a `type X string` definition isn't a
@@ -1949,6 +1951,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "compose_resources.go"),    // ADR-20261023120000 Compose deploy resources and replicas.
 		filepath.Join(root, "pkg", "api", "secret_files.go"),         // ADR-20261023090000 Compose secrets written to /run/secrets.
 		filepath.Join(root, "pkg", "api", "config_files.go"),         // ADR-20261206120000 Compose configs baked into the app layer.
+		filepath.Join(root, "pkg", "api", "guest_hosts.go"),          // ADR-20261208090000 Compose hostname and extra_hosts.
 		filepath.Join(root, "pkg", "api", "environment_gitops.go"),
 		filepath.Join(root, "pkg", "api", "environment_gitops_explanation.go"),
 		filepath.Join(root, "pkg", "api", "environment_workload_retirement.go"), // ADR-1331 retained workload retirement and recovery DTO
@@ -2079,6 +2082,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 
 		filepath.Join(root, "pkg", "api", "service_bindings.go"),
 		filepath.Join(root, "pkg", "api", "object_storage.go"),
+		filepath.Join(root, "pkg", "api", "object_derive.go"),
 		filepath.Join(root, "pkg", "api", "object_versions.go"),
 		filepath.Join(root, "pkg", "api", "durable_entities.go"),
 		filepath.Join(root, "pkg", "api", "durable_entity_inspection.go"),
@@ -2510,6 +2514,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "feature_flag_kill.go"),      // ADR-20261117215858: flag kill switch
 		filepath.Join(root, "pkg", "api", "managed_postgres_query.go"), // ADR-20261117215858: read-only queries
 		filepath.Join(root, "pkg", "api", "env_exec.go"),               // ADR-20261128195037: env exec
+		filepath.Join(root, "pkg", "api", "analytics_sources.go"),      // ADR-20261205221000: analytics event sources and export
 	}
 	dtos, err := scanDTOs(files)
 	if err != nil {

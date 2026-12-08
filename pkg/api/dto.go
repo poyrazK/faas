@@ -8020,6 +8020,10 @@ type PlanWorkload struct {
 	// its app layer (api.ConfigFilesDigest, ADR-20261206120000) without
 	// their content; empty means none.
 	ConfigFilesSHA256 string `json:"config_files_sha256,omitempty"`
+	// Hostname and ExtraHosts are the service's Compose hostname and
+	// extra_hosts, which its guest applies (ADR-20261208090000).
+	Hostname   string      `json:"hostname,omitempty"`
+	ExtraHosts []HostEntry `json:"extra_hosts,omitempty"`
 	// Resources are the Compose deploy.replicas and resource limits the
 	// service declares (ADR-20261023120000).
 	Resources           *ComposeResources `json:"resources,omitempty"`

@@ -109,6 +109,7 @@ Gregale could not get a response from the app or a platform service, so it answe
 | `unauthorized` (401) | The dashboard session or API credential is missing or expired | Sign in again or refresh the API credential, then retry. |
 | `oauth_provider_unavailable` (503) | A third-party sign-in or GitHub connection provider is unavailable on this Gregale installation | Use another sign-in method if available, retry later, or contact support to enable the provider. |
 | `verification_link_invalid` (410) | A verification link is malformed, expired, or already used | Request a new verification email and open its latest link. |
+| `verification_link_other_server` (409) | A verification link was mailed by another Gregale than the one the CLI uses (staging vs production); the link is not used up | Sign in to the Gregale that sent the email, or set `GREGALE_API_URL`, then run the command again. |
 
 ### Events and logs
 

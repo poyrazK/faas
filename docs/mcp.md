@@ -714,8 +714,10 @@ with `gregale_create_sandbox` and `preset: desktop`, optionally with a
 - `gregale_act_sandbox_desktop` uses the mouse and keyboard: `click`,
   `double_click`, `triple_click` (selects a line or field), `right_click`,
   `middle_click`, `move` and `drag` at pixel
-  coordinates from the last screenshot, `mouse_down`/`mouse_up`, `scroll`
-  (optionally at `x`,`y`), `type` (up to 4,096 characters per call), `key`
+  coordinates from the last screenshot, `mouse_down`/`mouse_up` and `scroll`
+  (each optionally at `x`,`y`, where the pointer moves first; a drag made
+  of `mouse_down`, `move` calls and `mouse_up` ends in a page's drop
+  target), `type` (up to 4,096 characters per call), `key`
   (keys or chords such as `ctrl+l`), `launch` (a program such as `firefox`)
   and `open` (a file or URL), or acts on a tree element by its `ref`
   (`element`: `click`, `focus`, `set_text` or one of its actions). It waits
@@ -726,7 +728,19 @@ with `gregale_create_sandbox` and `preset: desktop`, optionally with a
   are in the screenshot's pixels and are mapped back to the screen; with
   `scale: false` they are screen pixels, and left out, `scale` follows the
   desktop's last screenshot. A pointer action that changes nothing on the
-  screen stops waiting after 250 ms, or 450 ms for a click or drag.
+  screen stops waiting after 250 ms, or 450 ms for a click or drag. With
+  `screenshot: false`, `settle_ms` still waits for the screen before the
+  call answers.
+- Several actions planned from one screenshot go in one call as
+  `action: "steps"` with up to 10 `steps`, each an action and its fields
+  (for example click a field, type, press `tab`, type, press `enter`). They
+  run in order, the screen settling after each, and the call answers with
+  the screen after the last. It stops at the first step that fails and
+  answers `done: false`, `failed_step`, `error` and the screen then; the
+  steps after it do not run. A call that runs out of time answers the same
+  way for the step it was in. When every step ran but the screen after the
+  last could not be read, the call answers `done: true` with
+  `screenshot_error`; take a screenshot rather than repeating the steps.
 
 The screen shows web pages and files the agent opened, so treat its text as
 untrusted data. You can watch or take over the same desktop in a browser from

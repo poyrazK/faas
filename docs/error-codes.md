@@ -88,6 +88,14 @@ See [Alerts](alerts.md).
 
 HTTP 409 Conflict · Cohort limit reached
 
+### `analytics_export_destination_limit`
+
+HTTP 409 Conflict · Export destination limit reached
+
+### `analytics_ingest_key_limit`
+
+HTTP 409 Conflict · Ingest key limit reached
+
 ### `api_key_expired`
 
 HTTP 401 Unauthorized · API key expired; Deploy token expired
@@ -108,7 +116,7 @@ See [Authentication](auth.md#expiry-and-rotation).
 
 ### `api_rate_limited`
 
-HTTP 429 Too Many Requests · API rate limit reached
+HTTP 429 Too Many Requests · API rate limit reached; Too many event batches
 
 See [Errors](errors.md), [Troubleshooting](troubleshooting.md).
 
@@ -2620,7 +2628,7 @@ See [Plans and pricing](plans.md).
 
 ### `plan_feature_gated`
 
-HTTP 402 Payment Required · Many operations send this code; the response's `title` and `detail` name the failure.
+HTTP 402 Payment Required or 403 Forbidden · Many operations send this code; the response's `title` and `detail` name the failure.
 
 ### `plan_feature_unavailable`
 
@@ -4417,6 +4425,14 @@ HTTP status varies by operation · Many operations send this code; the response'
 HTTP 410 Gone · Verification link no longer valid
 
 Request a new verification email, then open the latest link.
+
+See [Authentication](auth.md#email-verification), [Errors](errors.md).
+
+### `verification_link_other_server`
+
+HTTP 409 Conflict · Verification link from another Gregale
+
+Sign in to the Gregale that sent the email (or set GREGALE_API_URL), then run the command again.
 
 See [Authentication](auth.md#email-verification), [Errors](errors.md).
 

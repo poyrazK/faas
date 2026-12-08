@@ -29,6 +29,8 @@ func PlanWorkload(w Workload) api.PlanWorkload {
 		GoCommand:           w.GoCommand,
 		SecretFiles:         api.CloneSecretFiles(w.SecretFiles),
 		ConfigFilesSHA256:   w.ConfigDigest(),
+		Hostname:            w.Hostname,
+		ExtraHosts:          api.CloneHostEntries(w.ExtraHosts),
 		Resources:           w.Resources.Clone(),
 		Command:             w.Command,
 		DependsOn:           w.DependsOn,
