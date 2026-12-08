@@ -4001,7 +4001,7 @@
         "scale"
       ],
       "docs_url": "/docs/object-storage",
-      "acceptance_test": "pkg/apid/object/keyless_bindings_test.go::TestKeylessBindingIssuesWithoutAStoredKey",
+      "acceptance_test": "pkg/apid/apidserver/workload_object_credentials_keyless_test.go::TestKeylessBucketBindingIssuesInItsEnvironment",
       "parent": "object-storage",
       "routes": [
         "/v1/apps/{}/buckets/{}/compute-bindings/{}/keyless",

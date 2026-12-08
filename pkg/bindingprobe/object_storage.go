@@ -152,12 +152,16 @@ func objectStorage(ctx context.Context, prefix string, getenv func(string) strin
 	return report
 }
 
+// keylessCredentialsHost is guest-init's loopback credential listener; tests
+// point it at a local server.
+var keylessCredentialsHost = "127.0.0.1:2773"
+
 // keylessCredentials fetches a credential from a keyless binding's loopback
 // URL, in the AWS container credential shape. Only the guest's own endpoint
 // is accepted, so a tampered variable cannot send the probe elsewhere.
 func keylessCredentials(ctx context.Context, rawURL string) (aws.Credentials, error) {
 	u, err := url.Parse(rawURL)
-	if err != nil || u.Scheme != "http" || u.Host != "127.0.0.1:2773" || u.Path != api.WorkloadObjectCredentialsPath {
+	if err != nil || u.Scheme != "http" || u.Host != keylessCredentialsHost || u.Path != api.WorkloadObjectCredentialsPath {
 		return aws.Credentials{}, errors.New("keyless credentials URL is not the guest endpoint")
 	}
 	ctx, cancel := context.WithTimeout(ctx, objectStorageAttemptTimeout)
