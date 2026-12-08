@@ -19,7 +19,7 @@ expiry, rotation, catalog drift and revocation. See the
 It does not certify external OAuth provider login/refresh or API/bridge restart
 recovery; local preparation checks do not establish deployed acceptance.
 
-Scenario tests (`gregale test`, preview behind `scenario_tests`) have
+Scenario tests (`gregale test`, beta behind `scenario_tests`, ADR-20261208170000) have
 `TestScenarioTests` (full tier): `validate` (offline manifest check),
 `preflight` (opt-in and developer-slot checks; skips when the account has not
 joined the preview), `passing_run` (a warm real-VM run of the probe reports

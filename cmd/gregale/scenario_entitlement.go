@@ -29,7 +29,7 @@ func scenarioTestsOptInHint(err error) string {
 		(apiErr.Problem.Detail != "" && apiErr.Problem.Detail != "no such API route") {
 		return ""
 	}
-	return "; scenario tests are a preview: join it with `" + scenarioTestsJoinCommand + "`, then rerun"
+	return "; scenario tests are not enabled for this account: run `" + scenarioTestsJoinCommand + "`, then rerun"
 }
 
 type scenarioTestRegistrar interface {
