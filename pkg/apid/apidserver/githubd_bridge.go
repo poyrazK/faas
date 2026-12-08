@@ -934,10 +934,15 @@ func (g *githubdBridge) recordDeploymentActivity(ctx context.Context, acct state
 // recordSourceRejection records apid's refusal of a commit's own files as org
 // activity. The refusal happens before a deployment exists, so the dashboard
 // had no trace of a push the secret scan or the manifest checks rejected. One
-// row per app and commit: a redelivery of the same push adds nothing.
+// row per app, scope and commit: a redelivery of the same push adds nothing.
 func (g *githubdBridge) recordSourceRejection(ctx context.Context, acct state.Account, app state.App, req *githubdpb.EnqueueBuildRequest, err error) {
 	reason, ok := githubdgrpc.SourceRejection(err)
 	if !ok {
+		return
+	}
+	// A PR preview reports through its preview set, check and comment; one
+	// feed row per preview head would bury the pushes that matter.
+	if eventKindToDeploymentKind(req.EventKind) == state.DeploymentKindPreview && !req.EnvironmentBranch {
 		return
 	}
 	store, ok := g.store.(githubdBridgeActivityStore)
@@ -948,9 +953,12 @@ func (g *githubdBridge) recordSourceRejection(ctx context.Context, acct state.Ac
 	if entry == nil {
 		return
 	}
-	entry.Kind, entry.SourceType, entry.SourceID = "deploy.rejected", "deployment.rejected", app.ID+"@"+req.CommitSha
+	// Keyed by app, scope and commit: one commit pushed to two branches that
+	// deploy the app to different scopes is refused twice.
+	entry.Kind, entry.SourceType = "deploy.rejected", "deployment.rejected"
+	entry.SourceID = fmt.Sprintf("%s:%s@%s", app.ID, req.DeploymentScope, req.CommitSha)
 	entry.Data = activityData(map[string]any{"source": "github", "repo": req.RepoFullName, "branch": req.Branch,
-		"commit": req.CommitSha, "phase": "rejected", "reason": reason})
+		"scope": req.DeploymentScope, "commit": req.CommitSha, "phase": "rejected", "reason": reason})
 	if err := g.storeActivity(ctx, store, *entry); err != nil {
 		g.log.Warn("githubd bridge: record rejected deployment activity", "app", app.ID, "err", err)
 	}

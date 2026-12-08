@@ -835,6 +835,9 @@ func (s *Service) handleAccountPush(ctx context.Context, body []byte) (reconcile
 		return result, fmt.Errorf("githubd: order dependency admission: %w", err)
 	}
 	selected, accepted := reconcile.ProjectDeploymentSelection(toEnqueue), make(map[string]bool, len(toEnqueue))
+	// refused holds the workloads apid refused for the commit's own files and
+	// their dependents: a retry of this commit cannot admit any of them.
+	refused := make(map[string]bool, len(toEnqueue))
 	var siblingAddresses map[string]map[string]string
 	if deployProject {
 		s.holdPushOverDeployRate(ctx, project, toEnqueue, held)
@@ -862,6 +865,11 @@ func (s *Service) handleAccountPush(ctx context.Context, body []byte) (reconcile
 			appScope = state.DefaultEnvScope
 		} else if blocker := reconcile.ProjectDependencyAdmissionBlocker(app, selected, accepted); blocker != "" {
 			s.Log.Warn("githubd: dependency admission blocked", "app_id", app.ID, "detail", blocker)
+			if reconcile.ProjectDependencyBlockedOnlyByRefused(app, selected, accepted, refused) {
+				refused[strings.ToLower(app.WorkloadName)] = true
+				s.writeRefusedAppCheck(ctx, install.InstallationID, ev.Repository.FullName, ev.After, app, appScope, blocker)
+				continue
+			}
 			if deliveryID != "" {
 				deliveryErrors = append(deliveryErrors, fmt.Errorf("enqueue app %s: %s", app.ID, blocker))
 			}
@@ -948,12 +956,8 @@ func (s *Service) handleAccountPush(ctx context.Context, body []byte) (reconcile
 			// no outbox writes this app's check; write it on every delivery
 			// path, and do not retry: the same commit gets the same answer.
 			if reason, ok := githubdgrpc.SourceRejection(err); ok {
-				if s.WriteAppCheck != nil || s.WriteScopedAppCheck != nil {
-					if werr := s.writeAppCheck(ctx, install.InstallationID, ev.Repository.FullName, ev.After,
-						app.Slug, appScope, githubdgrpc.CheckPhaseFailed, fmt.Sprintf("Not deployed (scope: %s): %s", appScope, reason)); werr != nil {
-						s.Log.Warn("githubd: write rejected app check", "app_id", app.ID, "err", werr)
-					}
-				}
+				refused[strings.ToLower(app.WorkloadName)] = true
+				s.writeRefusedAppCheck(ctx, install.InstallationID, ev.Repository.FullName, ev.After, app, appScope, reason)
 				continue
 			}
 			// Direct compatibility callers keep partial-success. Durable
@@ -997,6 +1001,19 @@ func (s *Service) handleAccountPush(ctx context.Context, body []byte) (reconcile
 		"files", len(changedFiles),
 		"pusher", ev.Pusher.Name)
 	return result, nil
+}
+
+// writeRefusedAppCheck fails the app's check for a push that cannot deploy
+// this commit: apid refused its files, or a dependency's. No deployment
+// exists, so no outbox writes the check; it is written on every delivery path.
+func (s *Service) writeRefusedAppCheck(ctx context.Context, installationID int64, repo, sha string, app state.App, scope, reason string) {
+	if s.WriteAppCheck == nil && s.WriteScopedAppCheck == nil {
+		return
+	}
+	if err := s.writeAppCheck(ctx, installationID, repo, sha, app.Slug, scope, githubdgrpc.CheckPhaseFailed,
+		fmt.Sprintf("Not deployed (scope: %s): %s", scope, reason)); err != nil {
+		s.Log.Warn("githubd: write refused app check", "app_id", app.ID, "err", err)
+	}
 }
 
 // pushBranchHeadIsCurrent reports whether eventSHA still names the remote
