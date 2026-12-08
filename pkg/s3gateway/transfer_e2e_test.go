@@ -298,11 +298,15 @@ func postgresBackupArchiveUpload(t *testing.T, st multipartCopyIntegrationStore)
 	if _, _, err := issuer.IssueObjectURLCredential(ctx, credential, receipt, h.registry.Accounting); err != nil {
 		t.Fatal(err)
 	}
-	signed, err := objectstorage.PresignPublicObject(ctx, *f.client.Options().BaseEndpoint, "us-east-1", bucket.Name, access, testSecret, objectstorage.SignRequest(input), now)
+	// Public signing requires HTTPS. The local fixture uses HTTP on the
+	// same signed host, and SigV4 does not include the transport scheme.
+	endpoint := strings.Replace(*f.client.Options().BaseEndpoint, "http://", "https://", 1)
+	signed, err := objectstorage.PresignPublicObject(ctx, endpoint, "us-east-1", bucket.Name, access, testSecret, objectstorage.SignRequest(input), now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := http.NewRequestWithContext(ctx, signed.Method, signed.URL, strings.NewReader("x"))
+	localURL := strings.Replace(signed.URL, "https://", "http://", 1)
+	r, err := http.NewRequestWithContext(ctx, signed.Method, localURL, strings.NewReader("x"))
 	if err != nil {
 		t.Fatal(err)
 	}
