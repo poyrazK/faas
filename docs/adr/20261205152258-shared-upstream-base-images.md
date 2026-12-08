@@ -193,3 +193,27 @@ change.
   whichever node wrote it and across restarts, only moves that object's
   `last_seen`; only a moved tag is resolved. Objects written before this
   field are resolved once more.
+
+## Amendment 2 (2026-12-08): local OCI images
+
+Verified on production after amendment 1 (owner account): registry images on
+the new bases kept a 32 MB drive1 and cold booted in 367–622 ms, but the same
+Bun image uploaded with `--image-archive` became a 147 MB full rootfs that
+cold booted in 1692 ms. Local OCI images (uploads through `--local-image`,
+`--image-archive` and Compose `--local-images`, and every image builderd
+builds from a Dockerfile or source) are converted by a separate path
+(`buildLocalOCIAppLayer`) that only knew runner bases. In the 30 days to
+2026-12-08 that path carried 120 Dockerfile and 357 source deployments as
+full root filesystems.
+
+- An unsigned local OCI image for a container app with no runtime, no runner
+  base and no full-rootfs override is matched against the index by its
+  config's DiffIDs, under the same flag and with the same demand log (now
+  with the deployment `kind`). On a match imaged records `runtime_base`,
+  stages the base and builds drive1 from the layers above it only; any
+  failure clears `runtime_base` and builds the full rootfs, as the registry
+  path does. A layer over an upstream base is not reused.
+- Signed builder exports bind their base when the export is signed and keep
+  the full rootfs. Production published no signed source rootfs in that
+  window; supporting them needs the publication to name the upstream base
+  producer.

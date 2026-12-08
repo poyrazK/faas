@@ -12,6 +12,7 @@ import (
 	"os"
 	pathpkg "path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -138,7 +139,7 @@ func loadLocalOCIArchiveWithProvenance(ctx context.Context, archivePath string, 
 // the account republishes that layer (ADR-20261112170911) without reading
 // the image's layers. Otherwise the layers are extracted and verified, split
 // at the shared runner base when runtime names one, and built.
-func (h *Handler) localOCIAppLayer(ctx context.Context, app state.App, dep state.Deployment, acct state.Account, source *sourceBuildRootfsBinding, runtime string, manifest api.AppManifest, in rootfs.BuildInput) (rootfs.BuildResult, error) {
+func (h *Handler) localOCIAppLayer(ctx context.Context, app state.App, dep state.Deployment, acct state.Account, source *sourceBuildRootfsBinding, runtime string, upstream *upstreamMatch, manifest api.AppManifest, in rootfs.BuildInput) (rootfs.BuildResult, error) {
 	var baseDiffIDs []string
 	if runtime != "" {
 		ids, err := h.sharedRuntimeBaseDiffIDs(ctx, runtime, dep)
@@ -172,7 +173,9 @@ func (h *Handler) localOCIAppLayer(ctx context.Context, app state.App, dep state
 		}
 	}
 	reuseKey := ""
-	if source == nil {
+	if source == nil && upstream == nil {
+		// A layer over an upstream base is not reused: it would also need
+		// the base recorded, and the registry path does not reuse one either.
 		reuseKey = h.appLayerReuseKey(app, acct, dep.ImageDigest, runtime, baseDiffIDs, manifest, release)
 	}
 	in.Manifest = manifest
@@ -185,6 +188,20 @@ func (h *Handler) localOCIAppLayer(ctx context.Context, app state.App, dep state
 		}
 		markLayerPhase(ctx, "load")
 		build.Layers = layersAsReaders(layers)
+		if upstream != nil {
+			// ADR-20261205152258 amendment 2: drive1 holds only the layers
+			// above the upstream base, which boots as drive0. The match read
+			// these DiffIDs from this archive's config.
+			n := len(upstream.Entry.DiffIDs)
+			if len(config.DiffIDs) != len(layers) || n > len(layers) || !slices.Equal(config.DiffIDs[:n], upstream.Entry.DiffIDs) {
+				cleanup()
+				prepareErr = fmt.Errorf("imaged: built OCI image no longer starts with upstream base %s", upstream.Runtime)
+				return nil, prepareErr
+			}
+			build.Layers = layersAsReaders(layers[n:])
+			markLayerPhase(ctx, "split")
+			return cleanup, nil
+		}
 		if runtime == "" {
 			return cleanup, nil
 		}
@@ -1002,6 +1019,14 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 		}
 		runtime = unsigned
 	}
+	// ADR-20261205152258 amendment 2: an image (uploaded, or built by
+	// builderd from a Dockerfile) on no runner base may sit on an upstream
+	// base. Signed builder exports bind their base at signing and keep the
+	// full rootfs.
+	upstream, err := h.localUpstreamBase(ctx, app, dep, acct, source, runtime, config)
+	if err != nil {
+		return err
+	}
 	// schedd boots the runner base as drive0, so it must be staged before the
 	// deployment is recorded against it. Staging depends only on the runtime,
 	// not on the app layer, so it runs while the layer is built and is
@@ -1026,14 +1051,27 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 			}
 		}()
 	}
-	result, err := h.localOCIAppLayer(buildCtx, app, *dep, acct, source, runtime, manifest, rootfs.BuildInput{
+	buildInput := rootfs.BuildInput{
 		GuestInitPath:  h.guestInitPath,
 		Plan:           acct.Plan,
 		Storage:        be,
 		StorageKey:     appsKey,
 		SBOMRun:        h.syftRun,
 		SBOMStorageKey: h.sbomStorageKeyForDeployment(ctx, dep.ID),
-	})
+	}
+	result, err := h.localOCIAppLayer(buildCtx, app, *dep, acct, source, runtime, upstream, manifest, buildInput)
+	if err != nil && upstream != nil {
+		// Any failure over the upstream base falls back to the full rootfs,
+		// as the registry path does; the recorded base is cleared first so
+		// the full layer never boots over it.
+		h.log.Warn("imaged: upstream base layer failed; using full rootfs",
+			"app", app.Slug, "deployment", dep.ID, "base", upstream.Runtime, "err", err)
+		if clearErr := h.stampUpstreamRuntimeBase(ctx, *dep, ""); clearErr != nil {
+			return clearErr
+		}
+		dep.RuntimeBase, upstream = "", nil
+		result, err = h.localOCIAppLayer(buildCtx, app, *dep, acct, source, runtime, nil, manifest, buildInput)
+	}
 	if err != nil {
 		return err
 	}
@@ -1075,7 +1113,11 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 		}
 	}
 	markLayerPhase(ctx, "publish_rootfs")
-	h.log.Info("imaged: build local OCI app layer", "app", app.Slug, "bytes", result.ContentBytes)
+	upstreamRuntime := ""
+	if upstream != nil {
+		upstreamRuntime = upstream.Runtime
+	}
+	h.log.Info("imaged: build local OCI app layer", "app", app.Slug, "bytes", result.ContentBytes, "upstream_base", upstreamRuntime)
 	// Source deployments with companions need the same build and secret-scan
 	// gate as registry-image deployments before snapshot prime can consume them.
 	scFindings, err := h.buildSidecarLayers(ctx, app, *dep, acct)
@@ -1094,6 +1136,43 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 		return errImageSecretDetected
 	}
 	return nil
+}
+
+// localUpstreamBase picks, stages and records the upstream base a local OCI
+// image (uploaded, or an unsigned builderd export) is split over, or nil for
+// the full rootfs. It records runtime_base before the layer is built, as the
+// registry path does, so upstream base GC keeps the staged base; a stale
+// upstream runtime_base from an earlier attempt is cleared when this one
+// takes the full rootfs. Only a failure to change runtime_base is an error.
+func (h *Handler) localUpstreamBase(ctx context.Context, app state.App, dep *state.Deployment, acct state.Account,
+	source *sourceBuildRootfsBinding, runtime string, config oci.Config) (*upstreamMatch, error) {
+	var picked *upstreamMatch
+	// schedd boots a runtime_base only for a container app with no runtime
+	// (sched.deploymentBaseKey).
+	if source == nil && runtime == "" && app.Type != state.AppTypeFunction && strings.TrimSpace(app.Runtime) == "" &&
+		!app.SandboxTemplate && dep.FullRootfsOverride == nil {
+		if match, ok := h.upstreamBaseForChain(ctx, app, *dep, acct, config.DiffIDs); ok {
+			picked = &match
+		}
+	}
+	if picked != nil {
+		err := h.stampUpstreamRuntimeBase(ctx, *dep, picked.Runtime)
+		if err == nil {
+			dep.RuntimeBase = picked.Runtime
+			if _, err = h.EnsureUpstreamBase(ctx, picked.Runtime, picked.Entry.Reference, oci.ImageArchitecture); err == nil {
+				return picked, nil
+			}
+		}
+		h.log.Warn("imaged: upstream base unavailable; using full rootfs",
+			"app", app.Slug, "deployment", dep.ID, "base", picked.Runtime, "err", err)
+	}
+	if api.IsUpstreamBaseRuntime(dep.RuntimeBase) {
+		if err := h.stampUpstreamRuntimeBase(ctx, *dep, ""); err != nil {
+			return nil, err
+		}
+		dep.RuntimeBase = ""
+	}
+	return nil, nil
 }
 
 // stageRuntimeBaseAsync starts staging the runner base an app layer boots on
