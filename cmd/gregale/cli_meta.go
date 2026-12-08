@@ -5503,7 +5503,8 @@ var cliCommands = []cliCommand{
 				Examples: []string{"gregale sandbox session open", "gregale sandbox session open --repo octocat/Hello-World --ref master", "gregale sandbox session open --github --repo acme/service --ref main"}},
 			{Name: "checkout", Short: "Import source from a connected GitHub repo into a ready sandbox", Positionals: []string{"<id>", "<owner/repo>"},
 				Flags: []cliFlag{{Name: "ref", Short: "GitHub branch, tag or commit (default: the default branch)", Value: "REF"},
-					{Name: "install-id", Short: "GitHub App installation to use", Value: "ID"}},
+					{Name: "install-id", Short: "GitHub App installation to use", Value: "ID"},
+					{Name: "idempotency-key", Short: "Reuse this key when retrying the same checkout", Value: "KEY"}},
 				Notes: []string{"Prints the resolved commit SHA and the new workspace directory. The imported archive contains source files without Git object history."}},
 			{Name: "exec", Short: "Run a command in a sandbox and return its exit status", Positionals: []string{"<id>", "--", "<program>", "[args...]"},
 				Flags: []cliFlag{
