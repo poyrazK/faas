@@ -37,7 +37,7 @@ The per-session domain allowlist the owner also asked for exists: `network.allow
 - The value comes from **exactly one** of:
   - `secret: {group, key}`, a value in one of the account's secret groups (§4);
   - `value`, given inline, 1 to `SandboxCredentialValueMaxBytes` (4,096) bytes, no NUL, CR or LF.
-- Where the value may be put (§3): always the `Authorization` and `Proxy-Authorization` headers; also the header names in `headers` and the query parameters in `query` (at most 8 each).
+- Where the value may be put (§3): always the `Authorization` header; also the header names in `headers` and the query parameters in `query` (at most 8 each).
 - The session's `network.mode` must be `web` or `registries`. A `none` session has nowhere to send a credential, so it is refused.
 
 The response and `GET /v1/sandboxes/{id}` show each credential's `env`, `hosts`, source (`group/key` or `inline`) and `placeholder`, never the value.
@@ -57,7 +57,7 @@ The response and `GET /v1/sandboxes/{id}` show each credential's `env`, `hosts`,
 
 1. Its `Host` (HTTP/1.1) or `:authority` (HTTP/2) must equal the SNI name. Otherwise it is answered `421 Misdirected Request`, so domain fronting cannot carry a swap to another host.
 2. For each credential whose `hosts` match, every occurrence of its placeholder is replaced with the value in:
-   - `Authorization` and `Proxy-Authorization`, including inside the base64 of a `Basic` value (git over HTTPS sends `x-access-token:<token>` that way);
+   - `Authorization`, including inside the base64 of a `Basic` value (git over HTTPS sends `x-access-token:<token>` that way);
    - the credential's named `headers`;
    - the credential's named `query` parameters.
 3. A placeholder anywhere else (another header, the path, the body) is left as it is. A placeholder of a credential whose `hosts` do not match is left as it is.

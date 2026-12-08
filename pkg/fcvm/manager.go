@@ -24,6 +24,7 @@ import (
 	"filippo.io/age"
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agentproxy"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/events"
 	"github.com/onebox-faas/faas/pkg/fcvm/activity"
@@ -4184,6 +4185,9 @@ type WakeRequest struct {
 	// registered with the agent egress gateway's proxy
 	// (ADR-20261202083459 §1).
 	sandboxEgressProxy string
+	// sandboxBroker is a session's opened credential broker, registered
+	// with the agent egress gateway's proxy (ADR-20261208174206 §6).
+	sandboxBroker *agentproxy.BrokerSpec
 	// sandboxManifest marks a session booted from an image: LayerKey is
 	// a full-rootfs job image, and vmmd stages sandbox.json on its private
 	// drive1 before boot (Lease.SandboxManifest). It holds that file.

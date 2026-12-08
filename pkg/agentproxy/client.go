@@ -45,24 +45,34 @@ func NewClient(base string, hc *http.Client) (*Client, error) {
 // would dial destinations from Gregale's addresses.
 var ErrUpstreamIgnored = errors.New("agent proxy registered the VM without its egress proxy")
 
-// Register adds or renews addr's registration. With an upstream, the
-// gateway must echo it, or the registration fails closed.
-func (c *Client) Register(ctx context.Context, addr netip.Addr, accountID, sandboxID, upstream string) error {
-	body, err := json.Marshal(RegistrationRequest{AccountID: accountID, SandboxID: sandboxID, Upstream: upstream})
+// ErrBrokerIgnored is a gateway that registered a VM without its
+// credential broker: one from before ADR-20261208174206.
+var ErrBrokerIgnored = errors.New("agent proxy registered the VM without its credential broker")
+
+// Register adds or renews addr's registration. With an upstream or a
+// broker, the gateway must echo it, or the registration fails closed.
+func (c *Client) Register(ctx context.Context, addr netip.Addr, accountID, sandboxID, upstream string, broker *BrokerSpec) error {
+	body, err := json.Marshal(RegistrationRequest{AccountID: accountID, SandboxID: sandboxID, Upstream: upstream, Broker: broker})
 	if err != nil {
 		return fmt.Errorf("encode registration: %w", err)
 	}
 	resp, err := c.do(ctx, http.MethodPut, addr, body, http.StatusOK)
-	if err != nil || upstream == "" {
+	if err != nil || (upstream == "" && broker == nil) {
 		return err
 	}
 	var got RegistrationResponse
-	if err := json.Unmarshal(resp, &got); err != nil || got.Upstream == "" {
-		// Leave no registration that would send the VM out directly.
-		_, _ = c.do(context.WithoutCancel(ctx), http.MethodDelete, addr, nil, http.StatusNoContent)
-		return fmt.Errorf("agent proxy PUT %s: %w", addr, ErrUpstreamIgnored)
+	err = json.Unmarshal(resp, &got)
+	switch {
+	case upstream != "" && (err != nil || got.Upstream == ""):
+		err = ErrUpstreamIgnored
+	case broker != nil && (err != nil || got.Brokered != len(broker.Credentials)):
+		err = ErrBrokerIgnored
+	default:
+		return nil
 	}
-	return nil
+	// Leave no registration that would send the VM out directly.
+	_, _ = c.do(context.WithoutCancel(ctx), http.MethodDelete, addr, nil, http.StatusNoContent)
+	return fmt.Errorf("agent proxy PUT %s: %w", addr, err)
 }
 
 // Unregister drops addr's registration.

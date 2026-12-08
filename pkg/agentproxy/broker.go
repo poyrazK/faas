@@ -1,0 +1,333 @@
+package agentproxy
+
+// Credential brokering (ADR-20261208174206): a session's brokered
+// credentials reach the guest only as placeholders. For a brokered host the
+// proxy terminates TLS with a leaf from the session's own name-constrained
+// CA and swaps each placeholder for its value in the places the credential
+// names, on the way out only.
+
+import (
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"math/big"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Broker limits; pkg/api/limits.go holds the same values for apid.
+const (
+	BrokerCredentialsMax  = 20
+	BrokerHostsMax        = 10
+	BrokerValueMaxBytes   = 4096
+	BrokerFieldsMax       = 8
+	brokerLeafValidity    = 24 * time.Hour
+	brokerLeafRenewBefore = time.Hour
+)
+
+// OutcomeBrokerTLS is a brokered connection whose TLS handshake with the
+// VM failed: a client that does not trust the session's CA, or pins.
+const OutcomeBrokerTLS = "broker_tls"
+
+// placeholderPattern is apid's placeholder: gregale_ph_ and 32 lowercase
+// base32 characters.
+var placeholderPattern = regexp.MustCompile(`^gregale_ph_[a-z2-7]{32}$`)
+
+// headerNamePattern is an HTTP field name (RFC 9110 token).
+var headerNamePattern = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}$")
+
+// BrokerCredential is one credential as vmmd registers it.
+type BrokerCredential struct {
+	Placeholder string   `json:"placeholder"`
+	Value       string   `json:"value"`
+	Hosts       []string `json:"hosts"`
+	Headers     []string `json:"headers,omitempty"`
+	Query       []string `json:"query,omitempty"`
+}
+
+// BrokerSpec is the broker half of a registration: the session's CA and
+// its credentials. It travels only inside the agent tunnel and lives only
+// in memory.
+type BrokerSpec struct {
+	CACertPEM   string             `json:"ca_cert_pem"`
+	CAKeyPEM    string             `json:"ca_key_pem"`
+	Credentials []BrokerCredential `json:"credentials"`
+}
+
+// Broker is a registration's parsed broker.
+type Broker struct {
+	ca    *x509.Certificate
+	caKey crypto.Signer
+	creds []BrokerCredential
+
+	now func() time.Time
+
+	mu     sync.Mutex
+	leaves map[string]*tls.Certificate
+}
+
+// ErrBadBroker refuses a broker spec vmmd should never send.
+var ErrBadBroker = errors.New("bad credential broker")
+
+// NewBroker checks spec and parses its CA.
+func NewBroker(spec BrokerSpec, now func() time.Time) (*Broker, error) {
+	if now == nil {
+		now = time.Now
+	}
+	if len(spec.Credentials) == 0 || len(spec.Credentials) > BrokerCredentialsMax {
+		return nil, fmt.Errorf("%w: 1 to %d credentials", ErrBadBroker, BrokerCredentialsMax)
+	}
+	seen := map[string]bool{}
+	creds := make([]BrokerCredential, 0, len(spec.Credentials))
+	for i, c := range spec.Credentials {
+		if !placeholderPattern.MatchString(c.Placeholder) || seen[c.Placeholder] {
+			return nil, fmt.Errorf("%w: credential %d: bad or repeated placeholder", ErrBadBroker, i)
+		}
+		seen[c.Placeholder] = true
+		if c.Value == "" || len(c.Value) > BrokerValueMaxBytes || strings.ContainsAny(c.Value, "\x00\r\n") {
+			return nil, fmt.Errorf("%w: credential %d: a value is 1 to %d bytes without NUL, CR or LF", ErrBadBroker, i, BrokerValueMaxBytes)
+		}
+		if len(c.Hosts) == 0 || len(c.Hosts) > BrokerHostsMax {
+			return nil, fmt.Errorf("%w: credential %d: 1 to %d hosts", ErrBadBroker, i, BrokerHostsMax)
+		}
+		hosts := make([]string, 0, len(c.Hosts))
+		for _, h := range c.Hosts {
+			if !ValidBrokerHost(h) {
+				return nil, fmt.Errorf("%w: credential %d: bad host %q", ErrBadBroker, i, h)
+			}
+			hosts = append(hosts, h)
+		}
+		if len(c.Headers) > BrokerFieldsMax || len(c.Query) > BrokerFieldsMax {
+			return nil, fmt.Errorf("%w: credential %d: at most %d headers and %d query names", ErrBadBroker, i, BrokerFieldsMax, BrokerFieldsMax)
+		}
+		headers := make([]string, 0, len(c.Headers))
+		for _, h := range c.Headers {
+			if !headerNamePattern.MatchString(h) {
+				return nil, fmt.Errorf("%w: credential %d: bad header name %q", ErrBadBroker, i, h)
+			}
+			headers = append(headers, http.CanonicalHeaderKey(h))
+		}
+		for _, q := range c.Query {
+			if q == "" || len(q) > 64 || strings.ContainsAny(q, "&=#\x00") {
+				return nil, fmt.Errorf("%w: credential %d: bad query name %q", ErrBadBroker, i, q)
+			}
+		}
+		creds = append(creds, BrokerCredential{Placeholder: c.Placeholder, Value: c.Value, Hosts: hosts, Headers: headers,
+			Query: append([]string(nil), c.Query...)})
+	}
+	ca, key, err := parseBrokerCA(spec.CACertPEM, spec.CAKeyPEM)
+	if err != nil {
+		return nil, err
+	}
+	return &Broker{ca: ca, caKey: key, creds: creds, now: now, leaves: map[string]*tls.Certificate{}}, nil
+}
+
+func parseBrokerCA(certPEM, keyPEM string) (*x509.Certificate, crypto.Signer, error) {
+	cb, _ := pem.Decode([]byte(certPEM))
+	kb, _ := pem.Decode([]byte(keyPEM))
+	if cb == nil || cb.Type != "CERTIFICATE" || kb == nil {
+		return nil, nil, fmt.Errorf("%w: the CA needs a PEM certificate and key", ErrBadBroker)
+	}
+	cert, err := x509.ParseCertificate(cb.Bytes)
+	if err != nil || !cert.IsCA || !cert.BasicConstraintsValid {
+		return nil, nil, fmt.Errorf("%w: the CA certificate is not a CA", ErrBadBroker)
+	}
+	parsed, err := x509.ParsePKCS8PrivateKey(kb.Bytes)
+	if err != nil {
+		if parsed, err = x509.ParseECPrivateKey(kb.Bytes); err != nil {
+			return nil, nil, fmt.Errorf("%w: the CA key: %w", ErrBadBroker, err)
+		}
+	}
+	signer, ok := parsed.(crypto.Signer)
+	if !ok {
+		return nil, nil, fmt.Errorf("%w: the CA key cannot sign", ErrBadBroker)
+	}
+	pub, ok := signer.Public().(interface{ Equal(crypto.PublicKey) bool })
+	if !ok || !pub.Equal(cert.PublicKey) {
+		return nil, nil, fmt.Errorf("%w: the CA key is not the certificate's", ErrBadBroker)
+	}
+	return cert, signer, nil
+}
+
+// ValidBrokerHost is a credential host: a DNS name of at least two labels,
+// or *. and one.
+func ValidBrokerHost(h string) bool {
+	return validHostname(strings.TrimPrefix(h, "*.")) && h == strings.ToLower(h)
+}
+
+// brokerHostMatches: a name matches itself; *.example.com matches every
+// name below example.com, not example.com itself.
+func brokerHostMatches(rule, host string) bool {
+	if suffix, ok := strings.CutPrefix(rule, "*."); ok {
+		return strings.HasSuffix(host, "."+suffix)
+	}
+	return rule == host
+}
+
+// credentialsFor are the credentials that may go to host.
+func (b *Broker) credentialsFor(host string) []BrokerCredential {
+	var out []BrokerCredential
+	for _, c := range b.creds {
+		for _, rule := range c.Hosts {
+			if brokerHostMatches(rule, host) {
+				out = append(out, c)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// Brokers reports whether any credential may go to host: only then is a
+// connection to it terminated.
+func (b *Broker) Brokers(host string) bool { return b != nil && len(b.credentialsFor(host)) > 0 }
+
+// leaf is host's certificate from the session's CA, cached until an hour
+// before it expires.
+func (b *Broker) leaf(host string) (*tls.Certificate, error) {
+	now := b.now()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if c, ok := b.leaves[host]; ok && now.Add(brokerLeafRenewBefore).Before(c.Leaf.NotAfter) {
+		return c, nil
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
+	if err != nil {
+		return nil, err
+	}
+	notAfter := now.Add(brokerLeafValidity)
+	if notAfter.After(b.ca.NotAfter) {
+		notAfter = b.ca.NotAfter
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: serial,
+		Subject:      pkix.Name{CommonName: host},
+		DNSNames:     []string{host},
+		NotBefore:    now.Add(-time.Hour),
+		NotAfter:     notAfter,
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, b.ca, &key.PublicKey, b.caKey)
+	if err != nil {
+		return nil, err
+	}
+	leaf, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, err
+	}
+	c := &tls.Certificate{Certificate: [][]byte{der, b.ca.Raw}, PrivateKey: key, Leaf: leaf}
+	b.leaves[host] = c
+	return c, nil
+}
+
+// rewrite swaps the placeholders of host's credentials in req, where each
+// credential allows, and returns how many it swapped and the values it put
+// in (for scrubbing the response).
+func (b *Broker) rewrite(req *http.Request, host string) (int, []BrokerCredential) {
+	var swaps int
+	var used []BrokerCredential
+	for _, c := range b.credentialsFor(host) {
+		n := 0
+		if vals := req.Header.Values("Authorization"); len(vals) > 0 {
+			out := make([]string, len(vals))
+			for i, v := range vals {
+				var k int
+				out[i], k = swapAuthorization(v, c.Placeholder, c.Value)
+				n += k
+			}
+			req.Header["Authorization"] = out
+		}
+		for _, name := range c.Headers {
+			vals := req.Header.Values(name)
+			if len(vals) == 0 {
+				continue
+			}
+			out := make([]string, len(vals))
+			for i, v := range vals {
+				n += strings.Count(v, c.Placeholder)
+				out[i] = strings.ReplaceAll(v, c.Placeholder, c.Value)
+			}
+			req.Header[name] = out
+		}
+		if len(c.Query) > 0 && req.URL.RawQuery != "" {
+			var k int
+			req.URL.RawQuery, k = swapQuery(req.URL.RawQuery, c)
+			n += k
+		}
+		if n > 0 {
+			swaps += n
+			used = append(used, c)
+		}
+	}
+	return swaps, used
+}
+
+// swapAuthorization swaps placeholder in an Authorization value, inside
+// the base64 of a Basic one too.
+func swapAuthorization(v, placeholder, value string) (string, int) {
+	if scheme, rest, ok := strings.Cut(v, " "); ok && strings.EqualFold(scheme, "Basic") {
+		raw := strings.TrimSpace(rest)
+		if dec, err := base64.StdEncoding.DecodeString(raw); err == nil && strings.Contains(string(dec), placeholder) {
+			n := strings.Count(string(dec), placeholder)
+			return scheme + " " + base64.StdEncoding.EncodeToString([]byte(strings.ReplaceAll(string(dec), placeholder, value))), n
+		}
+	}
+	return strings.ReplaceAll(v, placeholder, value), strings.Count(v, placeholder)
+}
+
+// swapQuery swaps placeholder in the values of c's named query parameters
+// and leaves every other byte of the query as it was.
+func swapQuery(raw string, c BrokerCredential) (string, int) {
+	parts := strings.Split(raw, "&")
+	n := 0
+	for i, part := range parts {
+		k, v, ok := strings.Cut(part, "=")
+		if !ok || !strings.Contains(v, c.Placeholder) {
+			continue
+		}
+		name, err := url.QueryUnescape(k)
+		if err != nil {
+			continue
+		}
+		for _, q := range c.Query {
+			if name == q {
+				n += strings.Count(v, c.Placeholder)
+				parts[i] = k + "=" + strings.ReplaceAll(v, c.Placeholder, url.QueryEscape(c.Value))
+				break
+			}
+		}
+	}
+	return strings.Join(parts, "&"), n
+}
+
+// scrubResponse puts the placeholder back wherever a response header
+// echoes a value the request carried.
+func scrubResponse(h http.Header, used []BrokerCredential) {
+	for _, c := range used {
+		for name, vals := range h {
+			for i, v := range vals {
+				if strings.Contains(v, c.Value) {
+					vals[i] = strings.ReplaceAll(v, c.Value, c.Placeholder)
+				}
+			}
+			h[name] = vals
+		}
+	}
+}
