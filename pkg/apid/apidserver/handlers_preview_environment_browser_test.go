@@ -35,6 +35,39 @@ import (
 	"github.com/onebox-faas/faas/pkg/wire"
 )
 
+func TestPreviewBrowserProbeUsesInheritedOpenAPI(t *testing.T) {
+	ctx := t.Context()
+	store := state.NewMemStore()
+	account, err := store.CreateAccount(ctx, "browser-openapi@example.test", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, err := store.CreateApp(ctx, state.App{AccountID: account.ID, Slug: "browser-api", Type: state.AppTypeApp, Status: state.AppActive, RAMMB: 128})
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := store.CreateApp(ctx, state.App{
+		AccountID: account.ID, Slug: "pr-42-browser-api", PreviewOfSlug: parent.Slug, PreviewPrNumber: 42,
+		Type: state.AppTypeApp, Status: state.AppActive, RAMMB: 128, OnlyAllowDeclaredRoutes: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	document := []byte(`{"openapi":"3.0.0","paths":{"/aaa/{id}":{"get":{}},"/beta":{"post":{}},"/zeta":{"get":{}},"/healthz":{"get":{}}}}`)
+	if err := store.UpsertAppOpenAPIDoc(ctx, parent.ID, account.ID, document, 4, "3.0.0"); err != nil {
+		t.Fatal(err)
+	}
+	s := &server{store: store}
+	dep := state.Deployment{AppID: preview.ID, Scope: api.DefaultEnvScope}
+	if path, err := s.previewBrowserProbePath(ctx, preview, dep, nil); err != nil || path != "/healthz" {
+		t.Fatalf("inherited OpenAPI probe = %q, %v", path, err)
+	}
+	preview.DeclaredRoutes = []state.DeclaredRoute{{Path: "/ready", Methods: []string{http.MethodGet}}}
+	if path, err := s.previewBrowserProbePath(ctx, preview, dep, nil); err != nil || path != "/ready" {
+		t.Fatalf("explicit probe = %q, %v", path, err)
+	}
+}
+
 func TestPrivatePreviewEnvironmentBrowserCheck(t *testing.T) {
 	ctx := t.Context()
 	pool := pgtest.OpenMigrated(t)

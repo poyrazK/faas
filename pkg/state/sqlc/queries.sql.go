@@ -98537,13 +98537,24 @@ SELECT CASE WHEN octet_length(doc::text) <= $1::integer THEN doc
     ELSE NULL::jsonb END::jsonb AS doc,
     (octet_length(doc::text) > $1::integer)::boolean AS oversized
 FROM app_openapi_docs
-WHERE app_id = $2::uuid AND account_id = $3::uuid
+WHERE account_id = $2::uuid
+  AND app_id IN (
+    SELECT $3::uuid
+    UNION ALL
+    SELECT parent.id FROM apps preview
+    JOIN apps parent ON parent.account_id = preview.account_id
+      AND parent.slug = preview.preview_of_slug
+      AND parent.preview_of_slug IS NULL AND parent.status <> 'deleted'
+    WHERE preview.id = $3::uuid AND preview.account_id = $2::uuid
+  )
+ORDER BY (app_id = $3::uuid) DESC
+LIMIT 1
 `
 
 type ReadPublicHostOpenAPIDocParams struct {
 	MaxBytes  int32
-	AppID     pgtype.UUID
 	AccountID pgtype.UUID
+	AppID     pgtype.UUID
 }
 
 type ReadPublicHostOpenAPIDocRow struct {
@@ -98552,7 +98563,7 @@ type ReadPublicHostOpenAPIDocRow struct {
 }
 
 func (q *Queries) ReadPublicHostOpenAPIDoc(ctx context.Context, db DBTX, arg ReadPublicHostOpenAPIDocParams) (ReadPublicHostOpenAPIDocRow, error) {
-	row := db.QueryRow(ctx, readPublicHostOpenAPIDoc, arg.MaxBytes, arg.AppID, arg.AccountID)
+	row := db.QueryRow(ctx, readPublicHostOpenAPIDoc, arg.MaxBytes, arg.AccountID, arg.AppID)
 	var i ReadPublicHostOpenAPIDocRow
 	err := row.Scan(&i.Doc, &i.Oversized)
 	return i, err

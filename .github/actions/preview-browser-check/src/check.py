@@ -111,18 +111,6 @@ def deployment_event():
     return head, target
 
 
-def first_failed_spec(suites):
-    for suite in suites:
-        for spec in suite.get("specs", []):
-            if spec.get("ok") is False:
-                title = spec.get("title", "")[:120]
-                return title if TITLE.fullmatch(title) else "Playwright test"
-        result = first_failed_spec(suite.get("suites", []))
-        if result:
-            return result
-    return ""
-
-
 def run_playwright(access, deployment, directory, workloads=None, spec_digest="", *, probe_path="/"):
     observed = [] if workloads else ""
     spec = os.environ["GREGALE_BROWSER_SPEC"]
@@ -173,17 +161,23 @@ def run_playwright(access, deployment, directory, workloads=None, spec_digest=""
              for w in workloads}
         )
     try:
-        with tempfile.TemporaryFile(mode="w+t") as report:
+        with tempfile.TemporaryDirectory(dir=directory) as result_dir:
+            result_path = Path(result_dir).resolve() / "result.json"
+            env["GREGALE_PLAYWRIGHT_RESULT"] = str(result_path)
+            reporter = ACTION_SOURCE / "reporter.cjs"
             tests = subprocess.run(
                 [str(playwright), "test", "--config", str(Path(directory) / "playwright.config.cjs"),
-                 "--reporter=json", "--", re.escape("/" + spec) + "$"],
-                stdout=report, env=env, timeout=480, check=False,
+                 "--reporter", str(reporter), "--", re.escape("/" + spec) + "$"],
+                stdout=subprocess.DEVNULL, env=env, timeout=480, check=False,
             )
-            report.seek(0)
-            results = json.loads(report.read(4 * 1024 * 1024))
-        if tests.returncode == 0 and results.get("stats", {}).get("expected", 0) > 0:
+            with result_path.open(encoding="utf-8") as result:
+                verdict = json.loads(result.read(2048))
+        if not isinstance(verdict, dict):
+            return observed, "Run Playwright spec"
+        if tests.returncode == 0 and verdict.get("passed") is True:
             return observed, ""
-        return observed, first_failed_spec(results.get("suites", [])) or "Run Playwright spec"
+        title = verdict.get("first_failure")
+        return observed, title if isinstance(title, str) and TITLE.fullmatch(title) else "Run Playwright spec"
     except (OSError, ValueError, subprocess.SubprocessError):
         return observed, "Run Playwright spec"
 

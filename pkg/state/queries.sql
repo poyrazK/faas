@@ -11379,7 +11379,18 @@ SELECT CASE WHEN octet_length(doc::text) <= sqlc.arg(max_bytes)::integer THEN do
     ELSE NULL::jsonb END::jsonb AS doc,
     (octet_length(doc::text) > sqlc.arg(max_bytes)::integer)::boolean AS oversized
 FROM app_openapi_docs
-WHERE app_id = sqlc.arg(app_id)::uuid AND account_id = sqlc.arg(account_id)::uuid;
+WHERE account_id = sqlc.arg(account_id)::uuid
+  AND app_id IN (
+    SELECT sqlc.arg(app_id)::uuid
+    UNION ALL
+    SELECT parent.id FROM apps preview
+    JOIN apps parent ON parent.account_id = preview.account_id
+      AND parent.slug = preview.preview_of_slug
+      AND parent.preview_of_slug IS NULL AND parent.status <> 'deleted'
+    WHERE preview.id = sqlc.arg(app_id)::uuid AND preview.account_id = sqlc.arg(account_id)::uuid
+  )
+ORDER BY (app_id = sqlc.arg(app_id)::uuid) DESC
+LIMIT 1;
 
 -- name: ReadPublicHostEdgeRules :one
 -- Edge-rule metadata (name, description, expires_at, match_expr, mode) is read

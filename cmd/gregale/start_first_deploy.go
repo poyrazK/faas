@@ -122,17 +122,11 @@ func cmdFirstDeploy(args []string, name, id string, apply bool, checkPath string
 			if !run.matchesDeployment(deployment, receipt.DeploymentID) {
 				return printErr("Could not recover first deploy acceptance", errors.New("deployment identity does not match the first deploy run"))
 			}
-			if cron := deployment.Configuration.IncompleteCronActivation(); deployment.Status == statusLive && cron != nil {
-				run.DeploymentID = receipt.DeploymentID
-				return run.reportCronActivation(deployment, cron, checkPath)
-			}
-			if err := run.resumeSettings(ctx, client, receipt); err != nil {
-				return printErr("Saved first deploy settings remain pending", err)
-			}
 			run.DeploymentID = receipt.DeploymentID
 			if err := writePrivateDeployState(statePath, run); err != nil {
 				return printErr("Could not save accepted deployment", err)
 			}
+			return run.observeDeployment(ctx, client, deployment, checkPath)
 		}
 	}
 	if run.DeploymentID == "" {
@@ -469,6 +463,10 @@ func (r firstDeployRun) observe(ctx context.Context, client *Client, checkPath s
 	if !r.matchesDeployment(dep, r.DeploymentID) {
 		return printErr("Could not read accepted deployment", errors.New("deployment identity does not match the first deploy run"))
 	}
+	return r.observeDeployment(ctx, client, dep, checkPath)
+}
+
+func (r firstDeployRun) observeDeployment(ctx context.Context, client *Client, dep api.DeploymentResponse, checkPath string) int {
 	out := r.result("pending")
 	out.DeploymentStatus = dep.Status
 	if !isCompletedDeployment(dep) {
@@ -490,6 +488,21 @@ func (r firstDeployRun) observe(ctx context.Context, client *Client, checkPath s
 	}
 	var postgresChangesPending bool
 	if err := r.withDeploySession(client, dep.ID, func(session *savedDeploySession) error {
+		if session.record.DeploymentID == "" {
+			receipt, err := client.GetDeploymentSubmission(ctx, r.App, r.ID)
+			if err != nil {
+				return err
+			}
+			if !sameUUID(receipt.DeploymentID, dep.ID) {
+				return errors.New("submission receipt identifies a different deployment")
+			}
+			if err := session.rememberSubmissionReceipt(receipt); err != nil {
+				return err
+			}
+		}
+		if err := session.applySettings(ctx, client); err != nil {
+			return err
+		}
 		if err := session.applyActivatedPostgresChanges(ctx, client, dep); err != nil {
 			return err
 		}

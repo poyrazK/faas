@@ -74,7 +74,7 @@ func (f *deployResumeFixture) serve(w http.ResponseWriter, r *http.Request) {
 				api.WriteProblem(w, api.NewProblem(400, "validation_failed", "Unsupported guarded update", "deploy_settings_condition is not supported"))
 				return
 			}
-			if f.newer || condition.ExpectedAppID != f.app.ID || condition.ExpectedDeploymentID != f.dep.ID {
+			if f.newer || f.dep.Status != statusLive || condition.ExpectedAppID != f.app.ID || condition.ExpectedDeploymentID != f.dep.ID {
 				api.WriteProblem(w, api.NewProblem(409, api.CodeDeploySettingsConflict, "Deploy settings changed", "deployment_changed"))
 				return
 			}

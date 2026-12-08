@@ -118,6 +118,36 @@ exports.chromium = {launch: async () => ({
             finally:
                 os.chdir(original_directory)
 
+    def test_playwright_reporter_keeps_only_the_verdict_and_failing_title(self):
+        run_reporter = """
+const Reporter = require(process.argv[1]);
+const mode = process.argv[2];
+const reporter = new Reporter();
+const test = {
+  title: "Check protected FastAPI",
+  ok: () => mode !== "failed",
+  outcome: () => mode,
+};
+reporter.onBegin({}, {allTests: () => [test]});
+reporter.onStdOut?.("x".repeat(4 * 1024 * 1024));
+reporter.onEnd({status: mode === "failed" ? "failed" : "passed"});
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            result_path = Path(directory) / "result.json"
+            env = {**os.environ, "GREGALE_PLAYWRIGHT_RESULT": str(result_path)}
+            for mode, passed, first_failure in (
+                ("expected", True, ""),
+                ("skipped", False, ""),
+                ("failed", False, "Check protected FastAPI"),
+            ):
+                with self.subTest(mode=mode):
+                    run = subprocess.run(["node", "-e", run_reporter, str(ACTION.with_name("reporter.cjs")), mode],
+                                         env=env, capture_output=True, check=True, timeout=5)
+                    self.assertEqual(run.stdout, b"")
+                    self.assertLess(result_path.stat().st_size, 128)
+                    self.assertEqual(json.loads(result_path.read_text()),
+                                     {"passed": passed, "first_failure": first_failure})
+
     def test_rejected_production_grant_fails_before_playwright(self):
         for problem in (CHANGED, SUPERSEDED, {}):
             with self.subTest(problem=problem):

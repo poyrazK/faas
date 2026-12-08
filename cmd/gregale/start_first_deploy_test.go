@@ -196,6 +196,11 @@ postgres_changes:
 		len(session.record.Settings) != 2 || session.record.Settings[0].Done || session.record.Settings[1].Done {
 		t.Fatalf("accepted deployment did not retain both pending settings: %+v", session.record.Settings)
 	}
+	// Simulate an interruption before the local deploy journal retained the remote receipt.
+	session.record.Outcome, session.record.DeploymentID = deploySubmissionUnknown, ""
+	if err := session.save(); err != nil {
+		t.Fatal(err)
+	}
 	blockSettings = false
 	if err := os.RemoveAll(source); err != nil {
 		t.Fatal(err)
@@ -205,6 +210,15 @@ postgres_changes:
 		t.Fatal("a different account recovered the accepted release")
 	}
 	t.Setenv("FAAS_TOKEN", "fp_live_fixture_rotated")
+	code, pending := invoke("--resume", reviewed.ID, "--check-path", path)
+	if code != 0 || pending.Status != "pending" || pending.DeploymentID != deploymentID || checks != 0 || f.patchAttempts != 0 {
+		t.Fatalf("pending release: (%d) %+v %s", code, pending, osStderr)
+	}
+	f.dep.Status = "failed"
+	code, deploymentFailed := invoke("--resume", reviewed.ID, "--check-path", path)
+	if code != 1 || deploymentFailed.Status != "deployment_failed" || deploymentFailed.DeploymentID != deploymentID || checks != 0 || f.patchAttempts != 0 {
+		t.Fatalf("failed release: (%d) %+v %s", code, deploymentFailed, osStderr)
+	}
 	f.dep.Status, f.dep.TrafficPercent = "live", 100
 	cronPending := api.NewDeploymentConfigurationStatus("prepared", "awaiting_activation")
 	f.dep.Configuration = &cronPending
@@ -215,12 +229,6 @@ postgres_changes:
 		checks != 0 || f.patches != 0 {
 		t.Fatalf("cron activation after recovering acceptance: (%d) %+v", code, deferred)
 	}
-	f.dep.Status, f.dep.Configuration = "pending", nil
-	code, pending := invoke("--resume", reviewed.ID, "--check-path", path)
-	if code != 0 || pending.Status != "pending" || pending.DeploymentID != deploymentID || checks != 0 {
-		t.Fatalf("resume: (%d) %+v %s", code, pending, osStderr)
-	}
-	f.dep.Status, f.dep.TrafficPercent = "live", 100
 	for _, tc := range []struct {
 		status, reason string
 	}{
@@ -255,7 +263,7 @@ postgres_changes:
 	if code, _ := invoke("--resume", reviewed.ID, "--check-path", path); code == 0 {
 		t.Fatalf("wrong release should fail verification: %d %s", code, osStderr)
 	}
-	if attempts != 2 || checks != 2 || postgresWrites != 2 || f.starts > 1 || f.submissions != 1 {
+	if attempts != 3 || checks != 2 || postgresWrites != 2 || f.starts > 1 || f.submissions != 1 {
 		t.Fatalf("receipt lookups=%d checks=%d Postgres writes=%d starts=%d submissions=%d", attempts, checks, postgresWrites, f.starts, f.submissions)
 	}
 	if f.patches != 2 || f.app.Manifest.RequestTimeoutS != 30 || f.app.ScalingPolicy == nil || f.app.ScalingPolicy.MaxInstances != 3 {

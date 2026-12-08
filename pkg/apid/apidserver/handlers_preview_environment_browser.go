@@ -168,10 +168,13 @@ func (s *server) previewEnvironmentBrowserAccess(ctx context.Context, acct state
 		if app.PreviewExpiresAt != nil && app.PreviewExpiresAt.Before(expires) {
 			expires = *app.PreviewExpiresAt
 		}
+		probePath, err := s.previewBrowserProbePath(ctx, app, deployment, nil)
+		if err != nil {
+			return nil, nil, api.ErrCapacity("could not resolve a workload browser probe path")
+		}
 		token := previewaccess.NewToken()
 		link.Path, link.Fragment = previewaccess.AccessPath, token
-		access = append(access, api.PreviewBrowserAccess{PreviewBrowserWorkload: workload, AccessURL: link.String(),
-			ProbePath: s.previewBrowserProbePath(app, deployment, nil)})
+		access = append(access, api.PreviewBrowserAccess{PreviewBrowserWorkload: workload, AccessURL: link.String(), ProbePath: probePath})
 		grants = append(grants, state.PreviewBrowserGrant{AppID: app.ID, DeploymentID: deployment.ID,
 			TokenDigest: previewaccess.TokenDigest(token), ExpiresAt: expires})
 	}

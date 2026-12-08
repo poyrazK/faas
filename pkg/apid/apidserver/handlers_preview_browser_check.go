@@ -13,6 +13,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/oidc"
+	"github.com/onebox-faas/faas/pkg/openapidiff"
 	"github.com/onebox-faas/faas/pkg/previewaccess"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -134,6 +135,10 @@ func (s *server) beginPreviewBrowserCheck(ctx context.Context, store state.Previ
 	if app.PreviewExpiresAt != nil && app.PreviewExpiresAt.Before(expires) {
 		expires = *app.PreviewExpiresAt
 	}
+	response.ProbePath, err = s.previewBrowserProbePath(ctx, app, dep, &target.ResponseVerification)
+	if err != nil {
+		return response, api.ErrCapacity("could not resolve the preview browser probe path")
+	}
 	token := previewaccess.NewToken()
 	err = store.BeginPreviewBrowserCheck(ctx, target, check, state.PreviewBrowserGrant{
 		AppID: app.ID, DeploymentID: dep.ID, TokenDigest: previewaccess.TokenDigest(token), ExpiresAt: expires,
@@ -143,28 +148,68 @@ func (s *server) beginPreviewBrowserCheck(ctx context.Context, store state.Previ
 	}
 	link.Path, link.Fragment = previewaccess.AccessPath, token
 	response.AccessURL = link.String()
-	response.ProbePath = s.previewBrowserProbePath(app, dep, &target.ResponseVerification)
 	return response, nil
 }
 
 // previewBrowserProbePath prefers a response check for this deployment. A
-// project workload can also use an explicit GET route without a response check.
-func (s *server) previewBrowserProbePath(app state.App, dep state.Deployment, recorded *api.PreviewVerificationResponse) string {
+// workload without a response check can use a concrete GET route from its policy.
+func (s *server) previewBrowserProbePath(ctx context.Context, app state.App, dep state.Deployment, recorded *api.PreviewVerificationResponse) (string, error) {
 	native := state.NativePRPreviewDeploymentVerification(dep, app.Slug, s.platformHost())
 	for _, check := range []*api.PreviewVerificationResponse{native, recorded} {
 		if check != nil && check.Verified && check.Matches(app.Slug, dep.CommitSHA, dep.ID) &&
 			api.ValidDeploymentResponseCheckPath(check.CheckedPath) {
-			return check.CheckedPath
+			return check.CheckedPath, nil
 		}
 	}
-	if app.OnlyAllowDeclaredRoutes {
-		for _, route := range app.DeclaredRoutes {
-			if slices.Contains(route.Methods, http.MethodGet) && api.ValidStagedProductionVerificationPath(route.Path) {
-				return route.Path
-			}
+	if dep.Scope != "" {
+		policy, err := s.store.GetProjectEnvironmentRoutePolicy(ctx, app.AccountID, app.ID, dep.Scope)
+		if err == nil {
+			app.OnlyAllowDeclaredRoutes, app.DeclaredRoutes = policy.OnlyAllowDeclaredRoutes, policy.DeclaredRoutes
+		} else if !errors.Is(err, state.ErrNotFound) {
+			return "", err
 		}
 	}
-	return "/"
+	if !app.OnlyAllowDeclaredRoutes {
+		return "/", nil
+	}
+	for _, route := range app.DeclaredRoutes {
+		if slices.Contains(route.Methods, http.MethodGet) && api.ValidStagedProductionVerificationPath(route.Path) {
+			return route.Path, nil
+		}
+	}
+	if len(app.DeclaredRoutes) == 0 {
+		return s.importedPreviewBrowserProbePath(ctx, app)
+	}
+	return "/", nil
+}
+
+func (s *server) importedPreviewBrowserProbePath(ctx context.Context, app state.App) (string, error) {
+	reader, ok := s.store.(state.RouteContractDocStore)
+	if !ok {
+		return "/", nil
+	}
+	doc, _, err := reader.GetRouteContractOpenAPIDoc(ctx, app.ID, app.AccountID)
+	if errors.Is(err, state.ErrNotFound) {
+		return "/", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	spec, err := openapidiff.LoadBytes(doc)
+	if err != nil {
+		return "", err
+	}
+	first := ""
+	for path, item := range spec.Paths {
+		if item != nil && item.Methods["get"] != nil && api.ValidStagedProductionVerificationPath(path) &&
+			(first == "" || path < first) {
+			first = path
+		}
+	}
+	if first == "" {
+		return "/", nil
+	}
+	return first, nil
 }
 
 func previewBrowserCheckLookupProblem(err error) *api.Problem {
