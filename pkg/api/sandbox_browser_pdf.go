@@ -125,7 +125,7 @@ func ValidateSandboxBrowserPDF(kind string, p *SandboxBrowserPDF) string {
 	case !utf8.ValidString(p.HeaderTemplate) || !utf8.ValidString(p.FooterTemplate):
 		return "pdf.header_template and pdf.footer_template must be UTF-8"
 	}
-	if m := p.Margin; m != nil && !(validPDFLength(m.Top) && validPDFLength(m.Right) && validPDFLength(m.Bottom) && validPDFLength(m.Left)) {
+	if m := p.Margin; m != nil && (!validPDFLength(m.Top) || !validPDFLength(m.Right) || !validPDFLength(m.Bottom) || !validPDFLength(m.Left)) {
 		return "pdf.margin's sides are CSS lengths such as 1cm, 0.5in, 10mm or 20px, at most 200in"
 	}
 	return ""
