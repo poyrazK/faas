@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -19,7 +20,8 @@ func TestStartersSimulateCompletely(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), name)
 			files, err := storedworkflowtemplates.Materialize(name, dir)
 			expectedFiles := 6
-			if name == "approval-flow" {
+			switch name {
+			case "approval-flow", "alert-incident-io":
 				expectedFiles = 8
 			}
 			if err != nil || len(files) != expectedFiles {
@@ -69,6 +71,47 @@ func TestStartersSimulateCompletely(t *testing.T) {
 				t.Fatal("overwrote an existing starter")
 			}
 		})
+	}
+}
+
+// ADR-20261207230000: the platform-event starters start from gregale.* events
+// and reach the provider only through a managed integration, never a URL or a
+// credential in the definition.
+func TestPlatformEventStartersUseManagedIntegrations(t *testing.T) {
+	cases := []struct{ name, trigger string }{
+		{"deploy-failed-slack", "event gregale.deployments/deployment.failed"},
+		{"deploy-failed-github-issue", "event gregale.deployments/deployment.failed"},
+		{"alert-incident-io", "event gregale.alerts/alert.*"},
+		{"budget-stop-incident-io", "event gregale.budgets/budget.stopped"},
+		{"customer-lifecycle-slack", "event gregale.product/product.customer.*"},
+		{"scheduled-report", "schedule 0 9 * * 1-5"},
+		{"contact-sync", "manual"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			trigger, err := storedworkflowtemplates.Trigger(tc.name)
+			if err != nil || trigger != tc.trigger {
+				t.Fatalf("trigger = %q, %v; want %q", trigger, err, tc.trigger)
+			}
+			if !strings.HasPrefix(tc.trigger, "event gregale.") {
+				return
+			}
+			bundle, err := storedworkflowtemplates.Load(tc.name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, step := range bundle.Definition.Steps {
+				if step.Outbound == nil || step.Path != "" || step.Run != "" {
+					t.Fatalf("step %s must be a managed outbound call", step.Name)
+				}
+				if step.Outbound.IntegrationID != "00000000-0000-0000-0000-000000000001" {
+					t.Fatalf("step %s must use the placeholder integration", step.Name)
+				}
+			}
+		})
+	}
+	if _, err := storedworkflowtemplates.Trigger("../contact-sync"); err == nil {
+		t.Fatal("accepted unknown template")
 	}
 }
 
