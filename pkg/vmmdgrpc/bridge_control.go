@@ -54,10 +54,15 @@ func RegisterInstanceBridgeMetrics(reg prometheus.Registerer) error {
 			instanceBridgeGateOps.WithLabelValues(op, r)
 		}
 	}
-	if err := reg.Register(instanceBridgeActivityChecks); err != nil {
-		return err
+	for _, op := range []string{"put", "remove", "error"} {
+		instanceBridgeRegistryOps.WithLabelValues(op)
 	}
-	return reg.Register(instanceBridgeGateOps)
+	for _, c := range []prometheus.Collector{instanceBridgeActivityChecks, instanceBridgeGateOps, instanceBridgeRegistryOps} {
+		if err := reg.Register(c); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // instanceBridgeControlEnabled reports whether bridge units get a control

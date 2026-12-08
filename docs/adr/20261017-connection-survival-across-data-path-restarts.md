@@ -894,6 +894,38 @@ its own.
       switch on can strand a frozen gate, and a slice 2 vmmd cannot read a
       frozen or closing gate (it then never pauses that instance): turn the
       switch off and restart vmmd once first.
+    - Slice 4, the registry (2026-12-08). `pkg/bridgeregistry` writes and
+      resolves it. Behind `FAAS_INSTANCE_BRIDGE_REGISTRY=1` (vmmd, default
+      off; needs bridge units) vmmd keeps `/run/faas-ibridge/<instance>/`
+      (0750, root, group `faas-forward` once that group exists) holding
+      `<generation>.json` and the `serving` link, both replaced by atomic
+      rename. An entry carries the format, instance, wake id, app,
+      deployment, generation, data and control socket paths, HTTP port,
+      bridge uid, bridge version (the release that started it), protocol,
+      unit and InvocationID. A pass every 5 s writes the entry of each live
+      instance's unit bridge (the prewarm starts the bridge before the wake
+      finishes, so the first pass after the wake writes it), rewrites a
+      changed one (a new wake of the same instance id) and removes the
+      directories of instances without a bridge; a teardown removes the
+      instance's directory before it stops the bridge. `Resolve(instance,
+      wake_id)` answers `ErrNotFound` unless the serving entry names that
+      instance and wake, and refuses an entry whose sockets are not in the
+      instance's own generation directory or whose serving link leaves the
+      instance directory. Amendment to "Registry" above: the generation's
+      socket directory stays where slice 1a put it, a sibling of the
+      instance directory (`/run/faas-ibridge/<instance>-<pid>-<seq>/`,
+      bridge uid), instead of moving inside it. The security property is the
+      same (only vmmd writes the metadata and the pointer; a bridge writes
+      only its socket directory), and running bridges, adoption records and
+      the N−1 adoption check keep their paths. The generation is that
+      directory's name. vmmd's stale socket cleanup keeps root-owned
+      directories with a `serving` link or generation file. forwardd's read
+      access to the socket directory (group `faas-forward`, 0750, socket
+      0660) comes with forwardd (slice 5). Metric
+      `vmmd_instance_bridge_registry_total{op}` (put, remove, error).
+      Nothing reads the registry yet. An older vmmd's stale socket cleanup
+      removes registry directories at its start, which is harmless: nothing
+      reads them until forwardd.
 
   After P1, bridges survive vmmd, but streams are still cut, because the
   RPCs still terminate in vmmd.

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
+	"github.com/onebox-faas/faas/pkg/bridgeregistry"
 	"github.com/onebox-faas/faas/pkg/fcvm"
 	"github.com/onebox-faas/faas/pkg/instancebridge"
 	"github.com/onebox-faas/faas/pkg/netns"
@@ -135,6 +136,9 @@ type streamBridgeManager struct {
 	// Guarded by mu.
 	quietGate  quietGateReader
 	resumeHeld func(instance string)
+	// registry publishes unit bridges for forwardd (bridge_registry.go);
+	// nil unless FAAS_INSTANCE_BRIDGE_REGISTRY=1. Guarded by mu.
+	registry *bridgeregistry.Writer
 
 	idleTimeout  time.Duration
 	reapInterval time.Duration
@@ -484,6 +488,8 @@ func (m *streamBridgeManager) closeInstanceExcept(ctx context.Context, instance 
 	}
 	m.mu.Unlock()
 	if dropStarts {
+		// Unpublish first: forwardd must not resolve a bridge being stopped.
+		m.forgetRegistry(instance)
 		m.retireGates(ctx, stopped)
 	}
 	// Starting entries own cleanup after publishing their startup result.

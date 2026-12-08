@@ -2296,6 +2296,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		log.Warn("vmmd: instance bridge activity metric not registered", "err", err)
 	}
 	go impl.RunInstanceBridgeActivityShadow(ctx)
+	// The bridge registry forwardd will read (connection-survival ADR P1d
+	// slice 4): returns at once unless FAAS_INSTANCE_BRIDGE_REGISTRY=1.
+	go impl.RunInstanceBridgeRegistry(ctx)
 	if err := enableDatabaseVMs(ctx, impl, cfg.DatabaseVMs, mgr.JailLeases(), log); err != nil {
 		return err
 	}
