@@ -32,9 +32,10 @@ func VerificationPlanWithRestoredObjects(inventory api.AppBindingInventory, stor
 	}
 	blockers := []Finding{}
 	for _, finding := range report.Blockers {
-		if bindingPolicyPlanBlocker(finding.Code) &&
-			!(finding.Type == api.BindingTypeObjectStorage && finding.Code == "restored_object_evidence_missing" &&
-				approved[finding.Binding] != "" && approved[finding.Binding] == stored.ObjectStorageRequirements[finding.Binding]) {
+		token := approved[finding.Binding]
+		hasApprovedRestore := finding.Type == api.BindingTypeObjectStorage && finding.Code == "restored_object_evidence_missing" &&
+			token != "" && token == stored.ObjectStorageRequirements[finding.Binding]
+		if bindingPolicyPlanBlocker(finding.Code) && !hasApprovedRestore {
 			blockers = append(blockers, finding)
 		}
 	}

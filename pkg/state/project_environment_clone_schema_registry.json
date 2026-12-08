@@ -1860,6 +1860,7 @@
     "table": "app_binding_release_policies",
     "columns": [
       "app_id",
+      "environment_object_storage_probes",
       "max_age_seconds",
       "mode",
       "object_storage_requirements",
@@ -7669,7 +7670,8 @@
       "permission",
       "prefix",
       "recorded_at",
-      "request_id"
+      "request_id",
+      "restored_object_requirement"
     ],
     "kind": "operational"
   },
@@ -14407,6 +14409,27 @@
     "kind": "operational"
   },
   {
+    "table": "object_download_batch_receipts",
+    "columns": [
+      "bucket_id",
+      "expires_at",
+      "fingerprint",
+      "grant_ids",
+      "request_id",
+      "sealed_parts"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "object_download_batch_releases",
+    "columns": [
+      "bucket_id",
+      "expires_at",
+      "request_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "object_lifecycle_multipart_releases",
     "columns": [
       "released_part_bytes",
@@ -14869,6 +14892,7 @@
       "secret_sealed",
       "status",
       "url_api_key_id",
+      "url_download_claim_until",
       "url_expires_at",
       "url_receipt_id",
       "url_request"

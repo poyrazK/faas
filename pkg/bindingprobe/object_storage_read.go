@@ -44,7 +44,7 @@ func readRestoredObject(ctx context.Context, client *s3.Client, observation *obj
 		output, err = client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(spec.Bucket), Key: aws.String(spec.Key)})
 	}
 	if output != nil && output.Body != nil {
-		defer output.Body.Close()
+		defer func() { _ = output.Body.Close() }()
 	}
 	switch observation.status {
 	case http.StatusUnauthorized, http.StatusForbidden:

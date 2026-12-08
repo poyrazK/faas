@@ -64,7 +64,7 @@ func ReadFile(path string) (File, error) {
 	if !info.Mode().IsRegular() || info.Size() > MaxFileBytes {
 		return result, errors.New("restore probe file must be a regular file within 16 KiB")
 	}
-	file, err := os.Open(path)
+	file, err := os.Open(path) //nolint:forbidigo // Verify the same regular file before reading its bounded contents.
 	if err != nil {
 		return result, err
 	}
