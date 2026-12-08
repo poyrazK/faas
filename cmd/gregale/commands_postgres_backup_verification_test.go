@@ -25,6 +25,8 @@ func TestPostgresBackupVerificationCLI(t *testing.T) {
 		CreatedAt: now, DeliveredAt: now.Add(-time.Hour), CheckedAt: &now, FinishedAt: &now, State: "passed",
 	}
 	var starts, statusReads atomic.Int32
+	var failedRequestID atomic.Value
+	var failStart atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET " + root:
@@ -32,8 +34,18 @@ func TestPostgresBackupVerificationCLI(t *testing.T) {
 		case "POST " + path:
 			starts.Add(1)
 			var request api.ManagedPostgresBackupVerificationRequest
-			if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.RequestID != runID {
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 				t.Errorf("verification request = %+v (%v)", request, err)
+			}
+			if failStart.Load() {
+				failedRequestID.Store(request.RequestID)
+				w.Header().Set("Content-Type", "application/problem+json")
+				w.WriteHeader(http.StatusBadGateway)
+				_ = json.NewEncoder(w).Encode(api.Problem{Status: http.StatusBadGateway, Code: "fixture_response_lost"})
+				return
+			}
+			if request.RequestID != runID {
+				t.Errorf("verification request = %+v", request)
 			}
 			queued := passed
 			queued.State, queued.CheckedAt, queued.FinishedAt = "queued", nil, nil
@@ -88,5 +100,22 @@ func TestPostgresBackupVerificationCLI(t *testing.T) {
 	want := "gregale --profile staging --org commerce postgres backup status " + database + " --run-id " + runID
 	if exit != 1 || starts.Load() != 2 || !strings.Contains(stderr.String(), "\n"+want+"\n") {
 		t.Fatalf("timed-out verification lost its connection or organization: exit=%d stderr=%s", exit, &stderr)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	failStart.Store(true)
+	failureOutput, restoreStderr := main.CaptureStderr(t)
+	exit = main.Run(append(base, "verify", "orders", "--latest", "--json"))
+	restoreStderr()
+	var failure struct {
+		api.Problem
+		Recovery struct {
+			RunID string `json:"run_id"`
+		} `json:"recovery"`
+	}
+	if err := json.Unmarshal([]byte(failureOutput.String()), &failure); err != nil || exit == 0 || stdout.Len() != 0 ||
+		failure.Code != "fixture_response_lost" || failure.Recovery.RunID == "" || failure.Recovery.RunID != failedRequestID.Load() {
+		t.Fatalf("uncertain admission lost the generated request ID: exit=%d stderr=%s (%v)", exit, failureOutput.String(), err)
 	}
 }

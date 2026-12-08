@@ -210,11 +210,29 @@ func validObjectURLCredential(c ObjectS3Credential, receipt ObjectUploadCompleti
 	return c.Permission == ObjectBucketPermissionRead && u.ReceiptID == "" && receipt.ID == ""
 }
 
+// ObjectPostgresBackupURLLabel is set only when the managed backup worker
+// issues a capability. User-created S3 credentials have no URL capability.
+const ObjectPostgresBackupURLLabel = "managed-postgres-backup"
+
+func (c ObjectS3Credential) PostgresBackupURL() bool {
+	u := c.URL
+	return c.Label == ObjectPostgresBackupURLLabel && u != nil && u.APIKeyID == "" && u.Multipart == nil && u.JobArtifact == nil &&
+		strings.HasPrefix(u.Request.Key, "postgres-backups/") && strings.HasSuffix(u.Request.Key, ".dump") &&
+		(u.Request.Method == http.MethodPut || u.Request.Method == http.MethodGet)
+}
+
 func validObjectURLCredentialIdentity(c ObjectS3Credential, now time.Time) bool {
 	u := c.URL
 	plain := c
 	plain.URL = nil
-	if u == nil || !validObjectS3Credential(plain) || c.ManagedAppID != "" || c.RotationParentID != "" || !u.ExpiresAt.After(now) || u.ExpiresAt.After(now.Add(time.Duration(u.Request.ExpiresIn)*time.Second)) {
+	if u == nil || !validObjectS3Credential(plain) || c.ManagedAppID != "" || c.RotationParentID != "" || !u.ExpiresAt.After(now) {
+		return false
+	}
+	maxValidity := time.Duration(u.Request.ExpiresIn) * time.Second
+	if c.PostgresBackupURL() && u.Request.Method == http.MethodPut {
+		maxValidity += api.ObjectPostgresBackupTransferTimeout
+	}
+	if u.ExpiresAt.After(now.Add(maxValidity)) {
 		return false
 	}
 	for _, id := range []string{c.ID, c.AccountID, c.BucketID} {

@@ -16,6 +16,10 @@ func writeJSONProblemForError(w io.Writer, problem api.Problem, code int, cause 
 }
 
 func writeJSONProblemForErrorWithCLI(w io.Writer, problem api.Problem, code int, cause error, advice *cliFlagDiagnostic) error {
+	var verification *backupVerificationStartError
+	if errors.As(cause, &verification) {
+		return writeJSONWaitProblem(w, problem, code, &verification.recovery)
+	}
 	var stream *listStreamError
 	hasStream := errors.As(cause, &stream)
 	rule := listFlagRuleDiagnosticForError(cause)

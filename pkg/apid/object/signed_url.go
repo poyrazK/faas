@@ -1,6 +1,7 @@
 package object
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -105,21 +106,30 @@ func (s *Service) IssueJobArtifactReadCapability(r *http.Request, b state.Object
 // The caller has authenticated and authorized the exact bucket before issuing
 // this short-lived gateway capability.
 func (s *Service) issueBucketObjectCapability(r *http.Request, b state.ObjectBucket, req objectstorage.SignRequest, permission string, artifact *state.ObjectURLJobArtifact) (objectstorage.SignedRequest, error) {
-	store, ok := s.Host.Store().(state.ObjectURLCapabilityStore)
-	if !ok {
-		return objectstorage.SignedRequest{}, objectstorage.ErrUnavailable
-	}
 	c, receipt, secret, err := s.prepareObjectURLCredential(r, b, req, permission)
 	if err != nil {
 		return objectstorage.SignedRequest{}, err
 	}
 	c.URL.JobArtifact = artifact
-	c, receipt, err = store.IssueObjectURLCredential(r.Context(), c, receipt, s.Host.ObjectStorage().Accounting)
+	return s.issuePreparedObjectURL(r.Context(), b, c, receipt, secret)
+}
+
+func (s *Service) issuePreparedObjectURL(ctx context.Context, b state.ObjectBucket, c state.ObjectS3Credential, receipt state.ObjectUploadCompletion, secret string) (objectstorage.SignedRequest, error) {
+	store, ok := s.Host.Store().(state.ObjectURLCapabilityStore)
+	if !ok {
+		return objectstorage.SignedRequest{}, objectstorage.ErrUnavailable
+	}
+	now := c.URL.ExpiresAt.Add(-time.Duration(c.URL.Request.ExpiresIn) * time.Second)
+	if c.PostgresBackupURL() && c.URL.Request.Method == http.MethodPut {
+		// The SigV4 URL must start within its ordinary TTL. Keep the
+		// underlying credential alive while the authorized PUT is staged.
+		c.URL.ExpiresAt = c.URL.ExpiresAt.Add(api.ObjectPostgresBackupTransferTimeout)
+	}
+	c, receipt, err := store.IssueObjectURLCredential(ctx, c, receipt, s.Host.ObjectStorage().Accounting)
 	if err != nil {
 		return objectstorage.SignedRequest{}, err
 	}
-	now := c.URL.ExpiresAt.Add(-time.Duration(c.URL.Request.ExpiresIn) * time.Second)
-	out, err := objectstorage.PresignPublicObject(r.Context(), s.Host.ObjectStorage().PublicEndpoint, s.Host.ObjectStorage().PublicRegion, b.Name, c.AccessKeyID, secret, objectstorage.SignRequest(c.URL.Request), now)
+	out, err := objectstorage.PresignPublicObject(ctx, s.Host.ObjectStorage().PublicEndpoint, s.Host.ObjectStorage().PublicRegion, b.Name, c.AccessKeyID, secret, objectstorage.SignRequest(c.URL.Request), now)
 	if err != nil {
 		return objectstorage.SignedRequest{}, err
 	}

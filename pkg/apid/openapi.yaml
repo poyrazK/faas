@@ -109883,6 +109883,8 @@ components:
         verified_latest: { type: boolean, description: Whether a passing receipt covers the current delivery. }
         latest_run:
           $ref: '#/components/schemas/ManagedPostgresBackupVerification'
+        failed_run:
+          $ref: '#/components/schemas/ManagedPostgresBackupVerification'
         last_passed:
           $ref: '#/components/schemas/ManagedPostgresBackupVerification'
         action:

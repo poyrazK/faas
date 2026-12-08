@@ -81,6 +81,7 @@ type scheduledBackupObjects struct {
 	lostACK           bool
 	interruptRead     string
 	archiveReadBudget time.Duration
+	archivePutBudget  time.Duration
 }
 
 func (b *scheduledBackupObjects) CheckBackupDestination(_ context.Context, dest BackupDestination) error {
@@ -93,6 +94,10 @@ func (b *scheduledBackupObjects) CheckBackupDestination(_ context.Context, dest 
 func (b *scheduledBackupObjects) PutBackupObject(ctx context.Context, dest BackupDestination, key, mediaType, digest string, size int64, body io.Reader) error {
 	if err := b.CheckBackupDestination(ctx, dest); err != nil {
 		return err
+	}
+	if strings.HasSuffix(key, ".dump") {
+		deadline, _ := ctx.Deadline()
+		b.archivePutBudget = time.Until(deadline)
 	}
 	data, err := io.ReadAll(io.LimitReader(body, size+1))
 	sum := sha256.Sum256(data)
@@ -216,7 +221,9 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 		if _, err := catalog.Exec(ctx, "UPDATE native_postgres_backup_schedules SET retry_at = now() WHERE database_id=$1", database); err != nil {
 			t.Fatal(err)
 		}
-		if err := schedules.sweep(ctx); err != nil {
+		work, cancel := context.WithTimeout(t.Context(), 70*time.Minute)
+		defer cancel()
+		if err := schedules.sweep(work); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -229,6 +236,9 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	sweepNow(t)
+	if objects.archivePutBudget < pgarchive.UploadTimeout {
+		t.Fatalf("archive delivery had only %s available", objects.archivePutBudget)
+	}
 	pending, err := schedules.Get(ctx, owner, org, database)
 	if err != nil || pending.LastSuccessAt != nil || pending.ActiveRunID != claim.id || pending.LastError != "delivery_failed" {
 		t.Fatalf("uncertain manifest commit: %+v %v", pending, err)
@@ -317,6 +327,52 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 		return start
 	}
 	started := readStart()
+	t.Run("verification claim renewal and takeover", func(t *testing.T) {
+		q := sqlc.New()
+		params := sqlc.ClaimNativePostgresBackupVerificationParams{
+			LeaseToken: scheduleUUID(uuid.NewString()), LeaseSeconds: backupClaimLeaseSeconds,
+		}
+		if _, err := catalog.Exec(ctx, "UPDATE native_postgres_backup_verifications SET retry_at=now() WHERE database_id=$1 AND id=$2", database, requestID); err != nil {
+			t.Fatal(err)
+		}
+		claim, err := q.ClaimNativePostgresBackupVerification(ctx, catalog, params)
+		if err != nil || claim.ID.String() != requestID || time.Until(claim.LeaseUntil.Time) > 2*time.Minute {
+			t.Fatalf("expected a short claim for this run: %+v (%v)", claim, err)
+		}
+		renew := sqlc.RenewNativePostgresBackupVerificationLeaseParams{
+			DatabaseID: claim.DatabaseID, ID: claim.ID, LeaseToken: params.LeaseToken, LeaseSeconds: 120,
+		}
+		if count, err := q.RenewNativePostgresBackupVerificationLease(ctx, catalog, renew); err != nil || count != 1 {
+			t.Fatalf("live claim could not renew: %d (%v)", count, err)
+		}
+		var extended bool
+		if err := catalog.QueryRow(ctx, "SELECT lease_until > $3 FROM native_postgres_backup_verifications WHERE database_id=$1 AND id=$2",
+			database, requestID, claim.LeaseUntil).Scan(&extended); err != nil || !extended {
+			t.Fatalf("renewal did not extend the claim: %t (%v)", extended, err)
+		}
+		params.LeaseToken = scheduleUUID(uuid.NewString())
+		if _, err := q.ClaimNativePostgresBackupVerification(ctx, catalog, params); !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatalf("a second worker reclaimed a live run: %v", err)
+		}
+		if _, err := catalog.Exec(ctx, "UPDATE native_postgres_backup_verifications SET lease_until=now()-interval '1 second' WHERE database_id=$1 AND id=$2",
+			database, requestID); err != nil {
+			t.Fatal(err)
+		}
+		if count, err := q.RenewNativePostgresBackupVerificationLease(ctx, catalog, renew); err != nil || count != 0 {
+			t.Fatalf("expired owner renewed the lease: %d (%v)", count, err)
+		}
+		reclaimed, err := q.ClaimNativePostgresBackupVerification(ctx, catalog, params)
+		if err != nil || reclaimed.ID != claim.ID || reclaimed.LeaseToken != params.LeaseToken || !reclaimed.StartedAt.Time.Equal(started) {
+			t.Fatalf("takeover changed the verification identity or execution window: %+v (%v)", reclaimed, err)
+		}
+		if count, err := q.RenewNativePostgresBackupVerificationLease(ctx, catalog, renew); err != nil || count != 0 {
+			t.Fatalf("previous owner extended the replacement lease: %d (%v)", count, err)
+		}
+		if _, err := catalog.Exec(ctx, "UPDATE native_postgres_backup_verifications SET lease_token=NULL, lease_until=NULL WHERE database_id=$1 AND id=$2",
+			database, requestID); err != nil {
+			t.Fatal(err)
+		}
+	})
 	if objects.archiveReadBudget < pgarchive.UploadTimeout || pgarchive.UploadTimeout < 45*time.Minute {
 		t.Fatalf("maximum-size archive cannot complete a slow transfer: read=%s upload=%s", objects.archiveReadBudget, pgarchive.UploadTimeout)
 	}

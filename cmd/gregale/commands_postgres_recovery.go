@@ -112,6 +112,9 @@ func printPostgresRecoveryStatus(status api.ManagedPostgresRecoveryBrief) {
 				_, _ = fmt.Fprintf(osStdout, "Verification cleanup %s\n", latest.CleanupCode)
 			}
 		}
+		if fail := backup.FailedRun; fail != nil && (backup.LatestRun == nil || backup.LatestRun.RunID != fail.RunID) {
+			_, _ = fmt.Fprintf(osStdout, "Current archive failed verification %s (%s)\n", fail.RunID, fail.ErrorCode)
+		}
 		if backup.Action != nil {
 			_, _ = fmt.Fprintf(osStdout, "Backup follow-up  %s\n", strings.Join(backup.Action.CommandArgs, " "))
 		}

@@ -126,7 +126,14 @@ func (s *Service) verifyExistingBackupObject(ctx context.Context, b state.Object
 }
 
 func (s *Service) backupObjectRequest(ctx context.Context, b state.ObjectBucket, sign objectstorage.SignRequest, permission string, body io.Reader) (*http.Response, error) {
-	capability, err := s.issueBucketObjectCapability((&http.Request{}).WithContext(ctx), b, sign, permission, nil)
+	credential, receipt, secret, err := s.prepareObjectURLCredential((&http.Request{}).WithContext(ctx), b, sign, permission)
+	if err != nil {
+		return nil, err
+	}
+	if strings.HasSuffix(sign.Key, ".dump") {
+		credential.Label = state.ObjectPostgresBackupURLLabel
+	}
+	capability, err := s.issuePreparedObjectURL(ctx, b, credential, receipt, secret)
 	if err != nil {
 		return nil, err
 	}

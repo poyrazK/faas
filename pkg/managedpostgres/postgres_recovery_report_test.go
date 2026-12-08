@@ -181,11 +181,13 @@ func TestPostgresRecoveryReportOrganizationInventory(t *testing.T) {
 		passing.ID, failedCurrentRun, account, org.ID, bucketAccount, bucketApp, bucket, newKey, sha, now, now.Add(3*time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	insertBackupRun(uuid.NewString(), account, oldKey, oldDelivery, now.Add(4*time.Second))
+	newestRun := uuid.NewString()
+	insertBackupRun(newestRun, account, oldKey, oldDelivery, now.Add(4*time.Second))
 	brief, err = service.ReadRecoveryStatus(enhanced, account, passing.ID, 24*time.Hour)
 	backup = brief.Database.PortableBackup
 	if err != nil || backup == nil || backup.State != "verification_failed" || backup.VerifiedLatest ||
-		backup.LatestRun == nil || backup.LatestRun.RunID != failedCurrentRun ||
+		backup.LatestRun == nil || backup.LatestRun.RunID != newestRun ||
+		backup.FailedRun == nil || backup.FailedRun.RunID != failedCurrentRun ||
 		backup.ReadOnlyAction(passing.ID, org.Slug).RunID != failedCurrentRun {
 		t.Fatalf("a later unrelated pass hid the current delivery's failure: %+v (%v)", backup, err)
 	}

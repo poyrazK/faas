@@ -46,6 +46,7 @@ type ManagedPostgresRecoveryBackup struct {
 	VerificationBlocker string                             `json:"verification_blocker,omitempty"`
 	VerifiedLatest      bool                               `json:"verified_latest"`
 	LatestRun           *ManagedPostgresBackupVerification `json:"latest_run,omitempty"`
+	FailedRun           *ManagedPostgresBackupVerification `json:"failed_run,omitempty"`
 	LastPassed          *ManagedPostgresBackupVerification `json:"last_passed,omitempty"`
 	Action              *ManagedPostgresRecoveryAction     `json:"action,omitempty"`
 }
@@ -58,8 +59,12 @@ func (b *ManagedPostgresRecoveryBackup) ReadOnlyAction(database, organization st
 	var runID string
 	switch b.State {
 	case "verification_running", "verification_failed", "cleanup_pending":
-		if b.LatestRun != nil {
-			runID = b.LatestRun.RunID
+		run := b.LatestRun
+		if b.State == "verification_failed" && b.FailedRun != nil {
+			run = b.FailedRun
+		}
+		if run != nil {
+			runID = run.RunID
 		}
 	}
 	return portableBackupReadAction(database, organization, runID)
@@ -84,13 +89,18 @@ func (b *ManagedPostgresRecoveryBackup) validFor(database, organization string) 
 	if b == nil {
 		return true
 	}
-	for _, receipt := range []*ManagedPostgresBackupVerification{b.LatestRun, b.LastPassed} {
+	for _, receipt := range []*ManagedPostgresBackupVerification{b.LatestRun, b.FailedRun, b.LastPassed} {
 		if receipt != nil && (!strings.EqualFold(receipt.DatabaseID, database) || receipt.RunID == "" || receipt.ArchiveID == "") {
 			return false
 		}
 	}
 	if b.VerificationPending && (!b.VerifyAfterDelivery || b.LastDeliveredAt == nil || b.LatestArchiveID == "" || b.VerifiedLatest) ||
 		b.VerificationBlocker != "" && !b.VerificationPending {
+		return false
+	}
+	if fail := b.FailedRun; fail != nil && (b.State != "verification_failed" || b.VerifiedLatest ||
+		fail.State != "failed" || fail.ArchiveID != b.LatestArchiveID ||
+		b.LastDeliveredAt == nil || !b.LastDeliveredAt.Equal(fail.DeliveredAt)) {
 		return false
 	}
 	if b.LastPassed != nil && (b.LastPassed.State != "passed" || b.LastPassed.CheckedAt == nil) {

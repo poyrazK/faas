@@ -301,14 +301,11 @@ type requestContext struct {
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), h.transferTimeout)
+	parent := r.Context()
+	ctx, cancel := context.WithTimeout(parent, h.transferTimeout)
 	defer cancel()
 	r = r.WithContext(ctx)
 	h.setTransferDeadlines(w, ctx)
-	if r.Body != nil && r.Body != http.NoBody {
-		deadline, _ := ctx.Deadline()
-		r.Body = newProgressBody(w, h.transfers.ReadCloser(ctx, r.Body, objectstorage.TransferUpload), deadline)
-	}
 	requestID := strings.ReplaceAll(uuid.NewString(), "-", "")
 	w.Header().Set("Server", "Gregale")
 	w.Header().Set("x-amz-request-id", requestID)
@@ -332,6 +329,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Query().Has(UploadGrantQueryParameter) {
+		h.setTransferBody(w, r)
 		h.serveUploadGrant(w, r, requestID)
 		return
 	}
@@ -364,6 +362,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	credential, bucket := resolved.credential, resolved.bucket
+	backupTransfer := credential.PostgresBackupURL()
+	if backupTransfer {
+		var stop context.CancelFunc
+		ctx, stop = context.WithTimeout(parent, api.ObjectPostgresBackupTransferTimeout)
+		defer stop()
+		r = r.WithContext(ctx)
+	}
 	if fence, ok := credentialOrgFence(credential, bucket); ok {
 		fenced, release := state.WithOrgAccessFence(ctx, fence)
 		defer release(nil)
@@ -391,6 +396,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeS3Error(w, http.StatusForbidden, "AccessDenied", "Access Denied.", r.URL.Path, requestID)
 		return
 	}
+	if backupTransfer {
+		// Only a verified, key-bound request may extend the socket deadlines.
+		h.setTransferDeadlines(w, ctx)
+	}
+	h.setTransferBody(w, r)
 	if h.routeWriteReceipt(w, r, requestContext{requestID: requestID, credential: credential, bucket: bucket, signature: parsed}) {
 		return
 	}
@@ -1039,7 +1049,7 @@ func (h *Handler) download(w http.ResponseWriter, r *http.Request, req requestCo
 	if !h.recordProviderRequest(w, r, req) {
 		return
 	}
-	response, err := h.client.Do(upstream)
+	response, err := h.transferClient(req.credential).Do(upstream)
 	objectstorage.NormalizeProviderResponse(req.provider, response)
 	if err != nil {
 		h.providerError(w, r, req, objectstorage.ErrUnavailable, key)

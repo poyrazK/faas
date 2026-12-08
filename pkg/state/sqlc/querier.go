@@ -684,7 +684,7 @@ type Querier interface {
 	// it caused after later claims moved the stamp (ADR-20261125231222).
 	ClaimManagedPostgresWakeStarts(ctx context.Context, db DBTX, arg ClaimManagedPostgresWakeStartsParams) ([]ClaimManagedPostgresWakeStartsRow, error)
 	ClaimNativePostgresBackupSchedule(ctx context.Context, db DBTX, arg ClaimNativePostgresBackupScheduleParams) (NativePostgresBackupSchedule, error)
-	ClaimNativePostgresBackupVerification(ctx context.Context, db DBTX, leaseToken pgtype.UUID) (NativePostgresBackupVerification, error)
+	ClaimNativePostgresBackupVerification(ctx context.Context, db DBTX, arg ClaimNativePostgresBackupVerificationParams) (NativePostgresBackupVerification, error)
 	// ADR-732 scheduler side. schedd holds a lease on every restoring or running
 	// fork; terminal transitions clear it (app_forks_lease_status_chk).
 	ClaimNextAppFork(ctx context.Context, db DBTX, arg ClaimNextAppForkParams) (AppFork, error)
@@ -8772,6 +8772,8 @@ type Querier interface {
 	RenewEnvironmentGitOpsLease(ctx context.Context, db DBTX, arg RenewEnvironmentGitOpsLeaseParams) (int64, error)
 	RenewEnvironmentWorkloadQualification(ctx context.Context, db DBTX, arg RenewEnvironmentWorkloadQualificationParams) (EnvironmentWorkloadQualificationRequest, error)
 	RenewInvocationLease(ctx context.Context, db DBTX, arg RenewInvocationLeaseParams) (int64, error)
+	RenewNativePostgresBackupScheduleLease(ctx context.Context, db DBTX, arg RenewNativePostgresBackupScheduleLeaseParams) (int64, error)
+	RenewNativePostgresBackupVerificationLease(ctx context.Context, db DBTX, arg RenewNativePostgresBackupVerificationLeaseParams) (int64, error)
 	// ADR-1344 §4 (P3): compute-node liveness leases, on database time.
 	// RenewNodeLease renews the caller's lease, or takes it over with the next
 	// epoch once the previous holder's lease has expired. While another holder's

@@ -28,6 +28,7 @@ export type ManagedPostgresRecoveryBackup = {
    */
   verified_latest: boolean;
   latest_run?: ManagedPostgresBackupVerification;
+  failed_run?: ManagedPostgresBackupVerification;
   last_passed?: ManagedPostgresBackupVerification;
   action?: ManagedPostgresRecoveryAction;
 };

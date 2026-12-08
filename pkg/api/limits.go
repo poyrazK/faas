@@ -4627,6 +4627,7 @@ const (
 	MaxObjectUploadSpoolBytes                  int64 = 5 << 30
 	ObjectUploadSpoolMinFreeBytes              int64 = 1 << 30
 	ObjectTransferTimeout                            = 30 * time.Minute
+	ObjectPostgresBackupTransferTimeout              = 65 * time.Minute
 	ObjectMutationObservationTimeout                 = 5 * time.Second
 	MaxObjectTransferTimeout                         = 24 * time.Hour
 	DefaultObjectConcurrentUploads                   = 4

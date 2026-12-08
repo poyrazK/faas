@@ -72,7 +72,7 @@ func cmdPostgresBackup(args []string) int {
 	}
 	run, err := client.StartManagedPostgresBackupVerification(ctx, org, database, api.ManagedPostgresBackupVerificationRequest{RequestID: *runID})
 	if err != nil {
-		return printErr("Could not start backup verification "+*runID, err)
+		return printErr("Could not start backup verification "+*runID, &backupVerificationStartError{err: err, recovery: backupVerificationRecovery{RunID: *runID}})
 	}
 	if !wait {
 		return printPostgresBackupVerification(run)
@@ -95,6 +95,18 @@ func cmdPostgresBackup(args []string) int {
 	}
 	return result
 }
+
+type backupVerificationRecovery struct {
+	RunID string `json:"run_id"`
+}
+
+type backupVerificationStartError struct {
+	err      error
+	recovery backupVerificationRecovery
+}
+
+func (e *backupVerificationStartError) Error() string { return e.err.Error() }
+func (e *backupVerificationStartError) Unwrap() error { return e.err }
 
 func waitForPostgresBackupVerification(ctx context.Context, client *api.Client, org, database string, run api.ManagedPostgresBackupVerification, interval time.Duration) (api.ManagedPostgresBackupVerification, error) {
 	ticker := time.NewTicker(interval)

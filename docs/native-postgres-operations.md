@@ -365,7 +365,7 @@ temporary native PostgreSQL database. It restores the archive, runs `SELECT 1`
 in a read-only transaction, and confirms deletion of the temporary database
 before reporting `passed`. Temporary databases use standard provisioning
 capacity and usage. Verification reads the backup in the bucket and leaves the
-source database idle. The worker retries interrupted transfers and allows up
+source database idle. Delivery can spend up to 65 minutes transferring an\narchive, within its existing three-hour limit. The worker retries interrupted\nverification transfers and allows up
 to 64 minutes for the integrity download and up to one hour for the import
 upload, subject to the remaining execution window. While other databases
 occupy the available slots, the run stays in `restoring` with
@@ -378,11 +378,13 @@ space required to restore the archive on the source backend.
 falls back to the most recent historical pass. `verified_latest` tells you
 whether the current delivery is verified. The receipt includes the archive's
 capture time and the time the SQL check ran. The three-hour execution window
-starts when a worker first claims the run. If a run shows `cleaning_up`, the
+starts when a worker first claims the run. Workers renew 90-second claims
+during transfers, so another worker can take over after a crash. If a run shows `cleaning_up`, the
 worker keeps retrying cleanup. Finished receipts are available for 30 days.
 
 A local timeout or interrupt ends the wait. Use `backup status` with the run ID
-to follow the server-side run, or reuse that ID with
+to follow the server-side run. If the start request fails with `--json`, read
+`recovery.run_id` from the error and reuse that ID with
 `backup verify --latest --run-id RUN_UUID` after an uncertain request. Only one
 verification can be active per database. Wait for a new delivery if an older
 backup has no recorded manifest checksum or retained export record.

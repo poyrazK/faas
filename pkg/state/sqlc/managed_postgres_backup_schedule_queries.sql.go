@@ -160,8 +160,8 @@ func (q *Queries) ClaimDueNativePostgresBackupRefreshBatch(ctx context.Context, 
 const claimNativePostgresBackupSchedule = `-- name: ClaimNativePostgresBackupSchedule :one
 UPDATE native_postgres_backup_schedules SET
     lease_token = $1,
-    lease_until = clock_timestamp() + interval '17 minutes',
-    run_id = COALESCE(run_id, $2),
+    lease_until = clock_timestamp() + make_interval(secs => $2::double precision),
+    run_id = COALESCE(run_id, $3),
     run_deadline = COALESCE(run_deadline, clock_timestamp() + interval '3 hours')
 WHERE database_id = (
     SELECT s.database_id FROM native_postgres_backup_schedules s
@@ -175,12 +175,13 @@ RETURNING database_id, owner_id, org_id, bucket_account_id, bucket_app_id, bucke
 `
 
 type ClaimNativePostgresBackupScheduleParams struct {
-	LeaseToken pgtype.UUID
-	RunID      pgtype.UUID
+	LeaseToken   pgtype.UUID
+	LeaseSeconds float64
+	RunID        pgtype.UUID
 }
 
 func (q *Queries) ClaimNativePostgresBackupSchedule(ctx context.Context, db DBTX, arg ClaimNativePostgresBackupScheduleParams) (NativePostgresBackupSchedule, error) {
-	row := db.QueryRow(ctx, claimNativePostgresBackupSchedule, arg.LeaseToken, arg.RunID)
+	row := db.QueryRow(ctx, claimNativePostgresBackupSchedule, arg.LeaseToken, arg.LeaseSeconds, arg.RunID)
 	var i NativePostgresBackupSchedule
 	err := row.Scan(
 		&i.DatabaseID,
@@ -216,8 +217,7 @@ func (q *Queries) ClaimNativePostgresBackupSchedule(ctx context.Context, db DBTX
 const claimNativePostgresBackupVerification = `-- name: ClaimNativePostgresBackupVerification :one
 UPDATE native_postgres_backup_verifications v SET
     lease_token = $1,
-    lease_until = clock_timestamp() + CASE WHEN v.state IN ('queued', 'restoring')
-        THEN interval '65 minutes' ELSE interval '33 minutes' END,
+    lease_until = clock_timestamp() + make_interval(secs => $2::double precision),
     started_at = COALESCE(v.started_at, CASE
         WHEN v.state <> 'queued' OR v.lease_token IS NOT NULL THEN v.created_at
         ELSE clock_timestamp()
@@ -231,8 +231,13 @@ WHERE (v.database_id, v.id) = (
 RETURNING database_id, id, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id, bucket_id, archive_key, manifest_sha256, delivered_at, created_at, retry_at, lease_token, lease_until, state, error_code, cleanup_code, captured_at, checked_at, finished_at, cleanup_started_at, scheduled_at, schedule_configuration_id, started_at
 `
 
-func (q *Queries) ClaimNativePostgresBackupVerification(ctx context.Context, db DBTX, leaseToken pgtype.UUID) (NativePostgresBackupVerification, error) {
-	row := db.QueryRow(ctx, claimNativePostgresBackupVerification, leaseToken)
+type ClaimNativePostgresBackupVerificationParams struct {
+	LeaseToken   pgtype.UUID
+	LeaseSeconds float64
+}
+
+func (q *Queries) ClaimNativePostgresBackupVerification(ctx context.Context, db DBTX, arg ClaimNativePostgresBackupVerificationParams) (NativePostgresBackupVerification, error) {
+	row := db.QueryRow(ctx, claimNativePostgresBackupVerification, arg.LeaseToken, arg.LeaseSeconds)
 	var i NativePostgresBackupVerification
 	err := row.Scan(
 		&i.DatabaseID,
@@ -1378,6 +1383,53 @@ func (q *Queries) ReadNativePostgresScheduledBackupTimings(ctx context.Context, 
 		return nil, err
 	}
 	return items, nil
+}
+
+const renewNativePostgresBackupScheduleLease = `-- name: RenewNativePostgresBackupScheduleLease :execrows
+UPDATE native_postgres_backup_schedules
+SET lease_until = clock_timestamp() + make_interval(secs => $1::double precision)
+WHERE database_id = $2 AND lease_token = $3 AND lease_until > clock_timestamp()
+`
+
+type RenewNativePostgresBackupScheduleLeaseParams struct {
+	LeaseSeconds float64
+	DatabaseID   pgtype.UUID
+	LeaseToken   pgtype.UUID
+}
+
+func (q *Queries) RenewNativePostgresBackupScheduleLease(ctx context.Context, db DBTX, arg RenewNativePostgresBackupScheduleLeaseParams) (int64, error) {
+	result, err := db.Exec(ctx, renewNativePostgresBackupScheduleLease, arg.LeaseSeconds, arg.DatabaseID, arg.LeaseToken)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const renewNativePostgresBackupVerificationLease = `-- name: RenewNativePostgresBackupVerificationLease :execrows
+UPDATE native_postgres_backup_verifications
+SET lease_until = clock_timestamp() + make_interval(secs => $1::double precision)
+WHERE database_id = $2 AND id = $3 AND lease_token = $4
+  AND finished_at IS NULL AND lease_until > clock_timestamp()
+`
+
+type RenewNativePostgresBackupVerificationLeaseParams struct {
+	LeaseSeconds float64
+	DatabaseID   pgtype.UUID
+	ID           pgtype.UUID
+	LeaseToken   pgtype.UUID
+}
+
+func (q *Queries) RenewNativePostgresBackupVerificationLease(ctx context.Context, db DBTX, arg RenewNativePostgresBackupVerificationLeaseParams) (int64, error) {
+	result, err := db.Exec(ctx, renewNativePostgresBackupVerificationLease,
+		arg.LeaseSeconds,
+		arg.DatabaseID,
+		arg.ID,
+		arg.LeaseToken,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const rescheduleNativePostgresBackupRefreshBatch = `-- name: RescheduleNativePostgresBackupRefreshBatch :exec

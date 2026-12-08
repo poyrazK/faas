@@ -34,8 +34,7 @@ func (h *Handler) performTrackedGatewayPut(w http.ResponseWriter, r *http.Reques
 			_, _ = h.finishGatewayPut(parent, st, c, req.credential.URL != nil)
 		}
 	}(r.Context())
-	ctx, cancel := context.WithTimeout(r.Context(), h.transferTimeout)
-	defer cancel()
+	ctx := r.Context()
 	upstream, err := h.gatewayPutRequest(ctx, r, req, key, file, metadata, c)
 	if err != nil {
 		if errors.Is(err, state.ErrObjectBudget) || errors.Is(err, state.ErrObjectCapacity) || errors.Is(err, state.ErrObjectUsageStale) || errors.Is(err, state.ErrConflict) {
@@ -52,7 +51,7 @@ func (h *Handler) performTrackedGatewayPut(w http.ResponseWriter, r *http.Reques
 	c = intent
 	dispatched = true
 	// Disable redirects even when an injected client permits them. No replayable body.
-	client := *h.client
+	client := *h.transferClient(req.credential)
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	response, err := objectstorageactivity.ExecuteUpload(ctx, h.store, req.bucket, c, func(context.Context) (*http.Response, error) {
 		response, err := client.Do(upstream)

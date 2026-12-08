@@ -254,10 +254,24 @@ func (s *BackupVerifications) admitScheduledVerification(ctx context.Context) er
 func (s *BackupVerifications) sweep(ctx context.Context) error {
 	store := s.schedules.store
 	q := sqlc.New()
-	run, err := q.ClaimNativePostgresBackupVerification(ctx, store, scheduleUUID(uuid.NewString()))
+	run, err := q.ClaimNativePostgresBackupVerification(ctx, store, sqlc.ClaimNativePostgresBackupVerificationParams{
+		LeaseToken: scheduleUUID(uuid.NewString()), LeaseSeconds: backupClaimLeaseSeconds,
+	})
 	if err != nil {
 		return err
 	}
+	return runBackupClaim(ctx, func(renewCtx context.Context) (int64, error) {
+		return q.RenewNativePostgresBackupVerificationLease(renewCtx, store, sqlc.RenewNativePostgresBackupVerificationLeaseParams{
+			DatabaseID: run.DatabaseID, ID: run.ID, LeaseToken: run.LeaseToken, LeaseSeconds: backupClaimLeaseSeconds,
+		})
+	}, func(claimCtx context.Context) error {
+		return s.advanceClaim(claimCtx, run)
+	})
+}
+
+func (s *BackupVerifications) advanceClaim(ctx context.Context, run sqlc.NativePostgresBackupVerification) error {
+	store := s.schedules.store
+	q := sqlc.New()
 	work, cancel := context.WithDeadline(managedpostgres.WithOwnership(ctx, run.OrgID, run.PolicySubject), backupVerificationWorkDeadline(run))
 	change := s.advance(work, run)
 	workErr := work.Err()
@@ -285,12 +299,16 @@ func (s *BackupVerifications) sweep(ctx context.Context) error {
 }
 
 func backupVerificationWorkDeadline(run sqlc.NativePostgresBackupVerification) time.Time {
-	leaseDeadline := run.LeaseUntil.Time.Add(-time.Minute)
+	now := time.Now()
+	workDeadline := now.Add(32 * time.Minute)
+	if run.State == "queued" || run.State == "restoring" {
+		workDeadline = now.Add(64 * time.Minute)
+	}
 	executionDeadline := run.StartedAt.Time.Add(backupVerificationExecutionTimeout)
-	if run.State != "cleaning_up" && executionDeadline.After(time.Now()) && executionDeadline.Before(leaseDeadline) {
+	if run.State != "cleaning_up" && executionDeadline.After(now) && executionDeadline.Before(workDeadline) {
 		return executionDeadline
 	}
-	return leaseDeadline
+	return workDeadline
 }
 
 func retryVerification(run sqlc.NativePostgresBackupVerification) sqlc.AdvanceNativePostgresBackupVerificationParams {

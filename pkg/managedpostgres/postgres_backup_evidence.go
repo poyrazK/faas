@@ -180,7 +180,7 @@ func assessRecoveryBackup(database string, evidence recordedRecoveryBackup) *api
 	case failure.ID.Valid:
 		out.State = "verification_failed"
 		receipt := BackupVerificationReceipt(failure)
-		out.LatestRun = &receipt
+		out.FailedRun = &receipt
 	case status.VerifiedLatest:
 		out.State = "verified"
 	case !status.DeliveryVerifiable:

@@ -170,17 +170,32 @@ func (s *BackupSchedules) Run(ctx context.Context, log *slog.Logger) {
 }
 
 func (s *BackupSchedules) sweep(ctx context.Context) error {
-	row, err := sqlc.New().ClaimNativePostgresBackupSchedule(ctx, s.store, sqlc.ClaimNativePostgresBackupScheduleParams{
-		LeaseToken: scheduleUUID(uuid.NewString()), RunID: scheduleUUID(uuid.NewString()),
+	q := sqlc.New()
+	row, err := q.ClaimNativePostgresBackupSchedule(ctx, s.store, sqlc.ClaimNativePostgresBackupScheduleParams{
+		LeaseToken: scheduleUUID(uuid.NewString()), RunID: scheduleUUID(uuid.NewString()), LeaseSeconds: backupClaimLeaseSeconds,
 	})
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithDeadline(managedpostgres.WithOwnership(ctx, row.OrgID, row.OwnerID), row.LeaseUntil.Time.Add(-time.Minute))
-	defer cancel()
 	if !time.Now().Before(row.RunDeadline.Time) {
 		return s.finish(ctx, row, "", "", "run_deadline_exceeded")
 	}
+	return runBackupClaim(ctx, func(renewCtx context.Context) (int64, error) {
+		return q.RenewNativePostgresBackupScheduleLease(renewCtx, s.store, sqlc.RenewNativePostgresBackupScheduleLeaseParams{
+			DatabaseID: row.DatabaseID, LeaseToken: row.LeaseToken, LeaseSeconds: backupClaimLeaseSeconds,
+		})
+	}, func(claimCtx context.Context) error {
+		return s.deliverClaim(claimCtx, row)
+	})
+}
+
+func (s *BackupSchedules) deliverClaim(ctx context.Context, row sqlc.NativePostgresBackupSchedule) error {
+	deadline := time.Now().Add(api.ObjectPostgresBackupTransferTimeout)
+	if row.RunDeadline.Time.Before(deadline) {
+		deadline = row.RunDeadline.Time
+	}
+	ctx, cancel := context.WithDeadline(managedpostgres.WithOwnership(ctx, row.OrgID, row.OwnerID), deadline)
+	defer cancel()
 	dest := BackupDestination{
 		OrgID: row.OrgID, BucketAccountID: row.BucketAccountID.String(),
 		BucketAppID: row.BucketAppID.String(), BucketID: row.BucketID.String(),

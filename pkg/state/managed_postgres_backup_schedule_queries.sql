@@ -46,7 +46,7 @@ WHERE database_id = @database_id AND owner_id = @owner_id AND org_id = @org_id
 -- name: ClaimNativePostgresBackupSchedule :one
 UPDATE native_postgres_backup_schedules SET
     lease_token = @lease_token,
-    lease_until = clock_timestamp() + interval '17 minutes',
+    lease_until = clock_timestamp() + make_interval(secs => @lease_seconds::double precision),
     run_id = COALESCE(run_id, @run_id),
     run_deadline = COALESCE(run_deadline, clock_timestamp() + interval '3 hours')
 WHERE database_id = (
@@ -58,6 +58,11 @@ WHERE database_id = (
     ORDER BY s.retry_at, s.database_id LIMIT 1 FOR UPDATE OF s SKIP LOCKED
 )
 RETURNING *;
+
+-- name: RenewNativePostgresBackupScheduleLease :execrows
+UPDATE native_postgres_backup_schedules
+SET lease_until = clock_timestamp() + make_interval(secs => @lease_seconds::double precision)
+WHERE database_id = @database_id AND lease_token = @lease_token AND lease_until > clock_timestamp();
 
 -- name: RetryNativePostgresBackupSchedule :execrows
 UPDATE native_postgres_backup_schedules SET
@@ -178,8 +183,7 @@ FROM admitted WHERE s.database_id = admitted.database_id;
 -- name: ClaimNativePostgresBackupVerification :one
 UPDATE native_postgres_backup_verifications v SET
     lease_token = @lease_token,
-    lease_until = clock_timestamp() + CASE WHEN v.state IN ('queued', 'restoring')
-        THEN interval '65 minutes' ELSE interval '33 minutes' END,
+    lease_until = clock_timestamp() + make_interval(secs => @lease_seconds::double precision),
     started_at = COALESCE(v.started_at, CASE
         WHEN v.state <> 'queued' OR v.lease_token IS NOT NULL THEN v.created_at
         ELSE clock_timestamp()
@@ -191,6 +195,12 @@ WHERE (v.database_id, v.id) = (
     ORDER BY pending.retry_at, pending.database_id LIMIT 1 FOR UPDATE SKIP LOCKED
 )
 RETURNING *;
+
+-- name: RenewNativePostgresBackupVerificationLease :execrows
+UPDATE native_postgres_backup_verifications
+SET lease_until = clock_timestamp() + make_interval(secs => @lease_seconds::double precision)
+WHERE database_id = @database_id AND id = @id AND lease_token = @lease_token
+  AND finished_at IS NULL AND lease_until > clock_timestamp();
 
 -- name: AdvanceNativePostgresBackupVerification :execrows
 UPDATE native_postgres_backup_verifications SET
