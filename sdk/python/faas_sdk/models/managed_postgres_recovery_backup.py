@@ -46,6 +46,8 @@ class ManagedPostgresRecoveryBackup:
     """Why the queued delivery is waiting."""
     latest_run: ManagedPostgresBackupVerification | Unset = UNSET
     """A receipt for one scheduled backup. A passing receipt includes confirmed target cleanup."""
+    failed_run: ManagedPostgresBackupVerification | Unset = UNSET
+    """A receipt for one scheduled backup. A passing receipt includes confirmed target cleanup."""
     last_passed: ManagedPostgresBackupVerification | Unset = UNSET
     """A receipt for one scheduled backup. A passing receipt includes confirmed target cleanup."""
     action: ManagedPostgresRecoveryAction | Unset = UNSET
@@ -77,6 +79,10 @@ class ManagedPostgresRecoveryBackup:
         if not isinstance(self.latest_run, Unset):
             latest_run = self.latest_run.to_dict()
 
+        failed_run: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.failed_run, Unset):
+            failed_run = self.failed_run.to_dict()
+
         last_passed: dict[str, Any] | Unset = UNSET
         if not isinstance(self.last_passed, Unset):
             last_passed = self.last_passed.to_dict()
@@ -105,6 +111,8 @@ class ManagedPostgresRecoveryBackup:
             field_dict["verification_blocker"] = verification_blocker
         if latest_run is not UNSET:
             field_dict["latest_run"] = latest_run
+        if failed_run is not UNSET:
+            field_dict["failed_run"] = failed_run
         if last_passed is not UNSET:
             field_dict["last_passed"] = last_passed
         if action is not UNSET:
@@ -154,6 +162,13 @@ class ManagedPostgresRecoveryBackup:
         else:
             latest_run = ManagedPostgresBackupVerification.from_dict(_latest_run)
 
+        _failed_run = d.pop("failed_run", UNSET)
+        failed_run: ManagedPostgresBackupVerification | Unset
+        if isinstance(_failed_run, Unset):
+            failed_run = UNSET
+        else:
+            failed_run = ManagedPostgresBackupVerification.from_dict(_failed_run)
+
         _last_passed = d.pop("last_passed", UNSET)
         last_passed: ManagedPostgresBackupVerification | Unset
         if isinstance(_last_passed, Unset):
@@ -177,6 +192,7 @@ class ManagedPostgresRecoveryBackup:
             verification_pending=verification_pending,
             verification_blocker=verification_blocker,
             latest_run=latest_run,
+            failed_run=failed_run,
             last_passed=last_passed,
             action=action,
         )
