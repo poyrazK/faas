@@ -44,7 +44,7 @@ func desktopFakeScreen(t *testing.T, w, h int) *sandboxAPI {
 		case "act":
 			i := slices.Index(argv, "--")
 			res := answer(argv[i+1:])
-			if res["exit_code"] != 0 {
+			if res["exit_code"] != 0 || !slices.Contains(argv[:i], any("--print-screenshot")) {
 				return res
 			}
 			line, _ := json.Marshal(map[string]string{"output": res["stdout"].(string), "screenshot": base64.StdEncoding.EncodeToString(shot.Bytes())})

@@ -112,6 +112,10 @@ func TestDesktopEvalServerToolsAndSchemas(t *testing.T) {
 			if tool.Name == "gregale_act_sandbox_desktop" && tool.Description != tc.describe {
 				t.Errorf("pixels=%v: act description %q", tc.pixels, tool.Description)
 			}
+			// The pixels variant refuses element, so its schema never offers it.
+			if tool.Name == "gregale_act_sandbox_desktop" && tc.pixels && strings.Contains(string(raw), "element") {
+				t.Errorf("pixels act schema offers element: %s", raw)
+			}
 		}
 		slices.Sort(names)
 		if !slices.Equal(names, []string{"gregale_act_sandbox_desktop", "gregale_screenshot_sandbox_desktop"}) {
