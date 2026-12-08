@@ -84,7 +84,10 @@ require (
 	rsc.io/binaryregexp v0.2.0
 )
 
-require go.opentelemetry.io/otel/log v1.47.0 // indirect
+require (
+	github.com/andybalholm/brotli v1.2.6
+	go.opentelemetry.io/otel/log v1.47.0 // indirect
+)
 
 require (
 	cel.dev/expr v0.25.2 // indirect
