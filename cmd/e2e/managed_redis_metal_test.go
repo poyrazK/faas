@@ -200,15 +200,23 @@ func redisMetalDoOnce(t *testing.T, f *privateTCPImageFixture, host string, cmds
 	return out
 }
 
+// redisSoakStaleReadLimit bounds how long reads may still reach a replaced
+// VM after its handoff went live: schedd stops it on the deployment_changed
+// notification (ADR-20261116192126 amendment 9), so only notification and
+// stop latency remain.
+const redisSoakStaleReadLimit = 30 * time.Second
+
 // TestManagedRedisHandoffSoakMetal runs FAAS_E2E_REDIS_SOAK_HANDOFFS
 // (default 100) back-to-back handoffs on one cache while a writer INCRs a
 // counter through the private address the whole time, and checks after
 // every handoff that no acknowledged write was lost: the counter is at
 // least the number of INCRs the cache acknowledged, and the key written
 // before the soak is still there. Handoffs rotate grow, shrink (with evict;
-// the data is far below either size) and upgrade, so both RAM changes and
-// same-RAM image moves are covered (ADR-20261116192126: resize and upgrade
-// keep the data). It takes hours, so it runs only on request:
+// the data is far below either size) and an eviction-policy change, so both
+// RAM changes and same-RAM moves are covered (ADR-20261116192126: resize,
+// policy change and upgrade keep the data). Reads must leave the replaced VM
+// within redisSoakStaleReadLimit of the switch (amendment 9). It takes
+// about an hour, so it runs only on request:
 // FAAS_E2E_REDIS_SOAK=1.
 func TestManagedRedisHandoffSoakMetal(t *testing.T) {
 	if os.Getenv("FAAS_E2E_REDIS_SOAK") != "1" {
@@ -253,7 +261,7 @@ func TestManagedRedisHandoffSoakMetal(t *testing.T) {
 	}
 
 	w := startRedisSoakWriter(t, f, host)
-	memory := 64
+	memory, policy := 64, "allkeys-lru"
 	started := time.Now()
 	first, err := store.LatestDeployment(ctx, cacheApp.ID)
 	if err != nil {
@@ -271,11 +279,19 @@ func TestManagedRedisHandoffSoakMetal(t *testing.T) {
 			memory, method, path = 64, http.MethodPatch, "/v1/redis/"+name
 			body = api.UpdateRedisCacheRequest{MemoryMB: memory, Evict: true}
 		default:
-			method, path = http.MethodPost, "/v1/redis/"+name+"/upgrade"
+			// A policy change is a handoff too. An upgrade is not used: with
+			// one accepted Valkey image (8.1.4 dropped, #8158) it answers
+			// up_to_date with no deployment.
+			policy = map[string]string{"allkeys-lru": "allkeys-lfu", "allkeys-lfu": "allkeys-lru"}[policy]
+			method, path = http.MethodPatch, "/v1/redis/"+name
+			body = api.UpdateRedisCacheRequest{EvictionPolicy: policy}
 		}
 		ackedBefore := w.acked.Load()
 		dep := startRedisSoakHandoff(t, f, method, path, body)
 		waitRedisDeploymentLive(t, ctx, f, store, cacheApp.ID, dep)
+		// The stale-read bound below counts from here, the switch, not from
+		// when writes resume, so it measures how fast the replaced VM stops.
+		liveAt := time.Now()
 		// Writes must resume on the new VM before the next handoff.
 		deadline := time.Now().Add(3 * time.Minute)
 		for w.acked.Load() <= ackedBefore+3 && time.Now().Before(deadline) {
@@ -285,16 +301,16 @@ func TestManagedRedisHandoffSoakMetal(t *testing.T) {
 			f.h.DumpLogs(t)
 			t.Fatalf("handoff %d: writes did not resume within 3 min (acked %d before, %d now; last error %s)", i, ackedBefore, acked, w.lastError())
 		}
-		// The replaced VM is drained by schedd's reaper, up to about a
-		// reaper interval after the new deployment goes live; until then a
-		// new connection can still reach it, and it answers reads from its
-		// pre-handoff state (its writes stay paused). Read until the reply
-		// comes from the new VM (its maxmemory), then hold it to the
-		// acknowledged writes counted just before that read.
+		// schedd stops the replaced VM when the new deployment goes live
+		// (amendment 9; it used to wait for the reaper, about 80 s). Until
+		// it stops, a new connection can still reach it, and it answers
+		// reads from its pre-handoff state (its writes stay paused). Read
+		// until the reply comes from the new VM (its maxmemory and policy),
+		// then hold it to the acknowledged writes counted just before.
 		var got redisMetalReply
 		var acked int64
 		wantMax := "maxmemory:" + strconv.Itoa(memory<<20) + "\r\n"
-		liveAt := time.Now()
+		wantPolicy := "maxmemory_policy:" + policy + "\r\n"
 		for {
 			acked = w.acked.Load()
 			got = redisMetalDo(t, f, host, "GET soak", "GET marker", "INFO memory")
@@ -302,14 +318,15 @@ func TestManagedRedisHandoffSoakMetal(t *testing.T) {
 				f.h.DumpLogs(t)
 				t.Fatalf("handoff %d: read back: status=%d replies=%q err=%s", i, got.status, got.Replies, got.Error)
 			}
-			if strings.Contains(got.Replies[2], wantMax) {
+			if strings.Contains(got.Replies[2], wantMax) && strings.Contains(got.Replies[2], wantPolicy) {
 				break
 			}
-			if time.Since(liveAt) > 3*time.Minute {
+			if time.Since(liveAt) > redisSoakStaleReadLimit {
 				f.h.DumpLogs(t)
-				t.Fatalf("handoff %d: reads still reach a VM without maxmemory %d MB 3 min after the handoff went live: %s", i, memory, got.Replies[2])
+				t.Fatalf("handoff %d: reads still reach a VM without maxmemory %d MB and policy %s %s after the handoff went live: %s",
+					i, memory, policy, redisSoakStaleReadLimit, got.Replies[2])
 			}
-			time.Sleep(2 * time.Second)
+			time.Sleep(time.Second)
 		}
 		if stale := time.Since(liveAt); stale > 5*time.Second {
 			t.Logf("handoff %d: reads reached the replaced VM for %s after the new deployment went live", i, stale.Round(time.Second))
