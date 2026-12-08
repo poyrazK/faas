@@ -3,7 +3,7 @@
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
-CREATE TABLE sandbox_jobs (
+CREATE TABLE IF NOT EXISTS sandbox_jobs (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     sandbox_id uuid NOT NULL UNIQUE REFERENCES sandbox_sessions(id) ON DELETE CASCADE,
@@ -22,9 +22,9 @@ CREATE TABLE sandbox_jobs (
     CHECK ((lease_token IS NULL) = (lease_until IS NULL))
 );
 
-CREATE INDEX sandbox_jobs_runnable_idx ON sandbox_jobs (next_at, id)
+CREATE INDEX IF NOT EXISTS sandbox_jobs_runnable_idx ON sandbox_jobs (next_at, id)
     WHERE state NOT IN ('succeeded', 'failed', 'cancelled');
-CREATE INDEX sandbox_jobs_expiry_idx ON sandbox_jobs (expires_at)
+CREATE INDEX IF NOT EXISTS sandbox_jobs_expiry_idx ON sandbox_jobs (expires_at)
     WHERE state IN ('succeeded', 'failed', 'cancelled');
 
 -- +goose Down
