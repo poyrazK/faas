@@ -2031,7 +2031,6 @@ export { DomainsService } from './services/DomainsService.js';
 export { EdgeRulesService } from './services/EdgeRulesService.js';
 export { EnvService } from './services/EnvService.js';
 export { EventsService } from './services/EventsService.js';
-export { FlagsService } from './services/FlagsService.js';
 export { GithubService } from './services/GithubService.js';
 export { InboundWebhooksService } from './services/InboundWebhooksService.js';
 export { InstancesService } from './services/InstancesService.js';
