@@ -35,6 +35,10 @@ var objectStorageActions = map[string]OrgAction{
 	// that names a credential take ManageObjectStorage.
 	"DELETE /v1/apps/{slug}/buckets/{bucket}/capacity-reconciliations/{reconciliation}":         ManageObjectStorage,
 	"DELETE /v1/apps/{slug}/buckets/{bucket}/cors":                                              ManageObjectStorage,
+	"GET /v1/apps/{slug}/buckets/{bucket}/derive-rules":                                         ReadObjectStorage,
+	"PUT /v1/apps/{slug}/buckets/{bucket}/derive-rules":                                         ManageObjectStorage,
+	"DELETE /v1/apps/{slug}/buckets/{bucket}/derive-rules/{rule}":                               ManageObjectStorage,
+	"POST /v1/apps/{slug}/buckets/{bucket}/derive-rules/{rule}/purge":                           ManageObjectStorage,
 	"DELETE /v1/apps/{slug}/buckets/{bucket}/encryption":                                        ManageObjectStorage,
 	"DELETE /v1/apps/{slug}/buckets/{bucket}/lifecycle":                                         ManageObjectStorage,
 	"DELETE /v1/apps/{slug}/buckets/{bucket}/multipart-uploads/{upload}":                        ManageObjectStorage,
