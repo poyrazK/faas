@@ -356,7 +356,7 @@ var catalog = map[string]Render{
 	// probe 2026-11-21, R4-3: 15, 5, 3 and 6 prod failures in 30 days).
 	api.CodeDeploymentVerificationUnavailable: {
 		Hint: "Gregale could not start your new release to check it; your current release keeps serving",
-		Why:  "the platform check that boots the new release once before it takes traffic could not get a slot or a node in time, usually because the app's instances were all busy or a node was being replaced; nothing in your code was tested",
+		Why:  "the platform check that boots the new release once before it takes traffic could not finish, usually because the app's instances were all busy or a node was being replaced, sometimes because a platform service it needs (such as the one that opens an MCP probe secret) was unavailable; the error message names the cause when it is known; nothing in your code was tested",
 		Fix:  "• deploy again; the previous release is still serving\n• if it repeats, check `gregale app health <slug> --explain` for instances held at the app's concurrency limit\n• include the deployment id in a support report if a third attempt fails",
 	},
 	api.CodeReleaseCommandFailed: {
@@ -378,6 +378,11 @@ var catalog = map[string]Render{
 		Hint: "your new release breaks the MCP tools your paying customers rely on",
 		Why:  "the MCP server has a published listing, so before taking traffic Gregale compared the new release's tools with the contract the listing promised; a tool was removed or its input narrowed, so the release was not promoted and the previous one keeps serving",
 		Fix:  "• run `gregale deployment <id> --json` and read hosting_receipt.smoke.mcp_contract for the breaking changes\n• keep the old tool or argument working, or make the new argument optional\n• to ship the break on purpose: `gregale mcp server deploy --allow-breaking --reason \"...\"`; customers are told through mcp.contract.changed and the listing's changelog",
+	},
+	api.CodeMCPProbeSecretMissing: {
+		Hint: "your MCP listing's probe secret is not set for this deployment; your current release keeps serving",
+		Why:  "the MCP server has a published listing that names a probe secret (--probe-secret), so before taking traffic Gregale lists the new release's tools with that secret as the bearer token; the deployment's environment does not hold it, so the tools could not be listed and the release was not promoted",
+		Fix:  "• set it: `gregale env set --app <slug> <NAME>=<token>` (the name is in the error), then deploy again\n• or republish the listing with another `--probe-secret`, or without one if your server lists tools without a token",
 	},
 	api.CodeImageNotFound: {
 		Hint: "the container image you asked for could not be pulled",

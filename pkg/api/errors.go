@@ -2064,6 +2064,11 @@ const (
 	// promoted (ADR-20261129075023). The hosting receipt lists the failed
 	// checks.
 	CodeMCPBehaviorFailed = "mcp_behavior_failed"
+	// CodeMCPProbeSecretMissing means a sold MCP server's listing names a
+	// probe secret (--probe-secret) that the production deployment's
+	// environment does not hold, so the tool contract gate could not list
+	// the candidate's tools and the candidate was not promoted.
+	CodeMCPProbeSecretMissing = "mcp_probe_secret_missing"
 	// CodePromotionRolledBack means an environment promotion was rolled back
 	// and this release, the first in its environment, had no earlier release
 	// to restore, so it was retired. The release itself did not fail.
@@ -2634,6 +2639,7 @@ func StatusForCode(code string) int {
 		CodeMCPContractBreaking,
 		CodeMCPToolScanBlocked,
 		CodeMCPBehaviorFailed,
+		CodeMCPProbeSecretMissing,
 		CodeReleaseCommandFailed,
 		CodeReleasePhaseUnavailable,
 		CodeReleaseOutcomeUncertain:

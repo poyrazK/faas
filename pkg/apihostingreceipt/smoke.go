@@ -57,6 +57,11 @@ const (
 	// checks stored with its listing and the seller holds no behavior
 	// override (ADR-20261129075023).
 	SmokeErrorMCPBehaviorFailed = "smoke_mcp_behavior_failed"
+	// SmokeErrorMCPProbeSecretMissing means the listing names a probe
+	// secret the deployment's environment does not hold. The seller must
+	// set it, so it fails the deploy at once instead of being retried as
+	// unavailable evidence.
+	SmokeErrorMCPProbeSecretMissing = "smoke_mcp_probe_secret_missing"
 )
 
 const (

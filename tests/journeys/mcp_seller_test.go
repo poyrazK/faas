@@ -56,6 +56,7 @@ func TestMCPSeller(t *testing.T) {
 	s.step("listing_published", j.listingPublished)
 	s.check("listing_public", j.listingPublic)
 	s.check("listing_republish_keeps_fields", j.listingRepublishKeepsFields)
+	s.check("redeployed_after_listing", j.redeployedAfterListing)
 	s.step("sign_in_becomes_customer", j.signInBecomesCustomer)
 	s.check("account_tools_listed", j.accountToolsListed)
 	s.step("tool_cap_refuses", j.toolCapRefuses)
@@ -189,6 +190,17 @@ func (j *mcpSellerJourney) serverDeployed(t *testing.T) {
 		"--auth", "external-oauth", "--issuer", j.issuer, "--jwks-url", j.issuer+"/jwks.json",
 		"--resource", j.resource, "--scopes", "mcp:tools")
 	j.instrumentCredentialProbe(t)
+	res := j.deploy(t)
+	// Without the gateway checking its tokens, OAuth callers are served
+	// but never become customers or metered.
+	if !strings.Contains(string(res.stderr), "Gateway checks OAuth tokens") {
+		t.Fatalf("mcp server deploy did not hand token checks to the gateway: %s", tail(string(res.stderr), 1500))
+	}
+}
+
+// deploy runs a production `mcp server deploy` of the journey's source.
+func (j *mcpSellerJourney) deploy(t *testing.T) cliResult {
+	t.Helper()
 	j.tg.deploySlots <- struct{}{}
 	defer func() { <-j.tg.deploySlots }()
 	res := j.tg.execInEnv(t, j.tg.token, j.source, "", append(mcpSellerEnv, "MCP_TOKEN="+j.token(t, "seller-deploy")),
@@ -197,11 +209,15 @@ func (j *mcpSellerJourney) serverDeployed(t *testing.T) {
 	if res.exit != 0 {
 		t.Fatalf("mcp server deploy %s failed (exit %d): %s\n%s", j.app, res.exit, res.problem(), tail(string(res.stdout), 1500))
 	}
-	// Without the gateway checking its tokens, OAuth callers are served
-	// but never become customers or metered.
-	if !strings.Contains(string(res.stderr), "Gateway checks OAuth tokens") {
-		t.Fatalf("mcp server deploy did not hand token checks to the gateway: %s", tail(string(res.stderr), 1500))
-	}
+	return res
+}
+
+// redeployedAfterListing: once the listing stores a tool contract, a
+// production deploy is checked against it with the probe secret. On
+// 2026-12-01 every such deploy failed (imaged could not open the probe
+// secret) while the first deploy and the publish passed.
+func (j *mcpSellerJourney) redeployedAfterListing(t *testing.T) {
+	j.deploy(t)
 }
 
 // planCreated: a free plan whose greet tool is capped per month.
