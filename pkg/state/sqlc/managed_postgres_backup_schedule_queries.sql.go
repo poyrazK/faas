@@ -308,6 +308,35 @@ func (q *Queries) DeleteNativePostgresBackupSchedule(ctx context.Context, db DBT
 	return result.RowsAffected(), nil
 }
 
+const expireUnavailableReviewedBackupFirstRunDeliveries = `-- name: ExpireUnavailableReviewedBackupFirstRunDeliveries :exec
+WITH expired AS (
+    SELECT s.database_id, date_trunc('day', statement_timestamp(), 'UTC') + make_interval(mins => s.utc_minute) AS utc_slot
+    FROM native_postgres_backup_schedules s
+    JOIN managed_postgres_databases d ON d.id = s.database_id
+    JOIN native_postgres_reviewed_backup_first_runs r
+      ON (r.database_id, r.configuration_id, r.scheduled_at, r.run_id) =
+         (s.database_id, s.configuration_id, s.next_run_at, s.run_id)
+    WHERE r.state = 'delivering' AND NOT s.refresh_run AND d.state NOT IN ('ready', 'deleted')
+      AND s.run_deadline <= statement_timestamp()
+      AND (s.lease_until IS NULL OR s.lease_until <= statement_timestamp())
+    ORDER BY s.run_deadline, s.database_id LIMIT 100 FOR UPDATE OF s SKIP LOCKED
+), next_slots AS (
+    SELECT database_id,
+        CASE WHEN utc_slot > statement_timestamp() THEN utc_slot ELSE utc_slot + interval '24 hours' END AS next_run_at
+    FROM expired
+)
+UPDATE native_postgres_backup_schedules s SET
+    run_id = NULL, run_deadline = NULL, export_queued = false, lease_token = NULL, lease_until = NULL,
+    next_run_at = n.next_run_at, retry_at = n.next_run_at, last_error_code = 'run_deadline_exceeded'
+FROM next_slots n WHERE s.database_id = n.database_id
+`
+
+// Lock the schedule first so the normal completion trigger settles its matching receipt.
+func (q *Queries) ExpireUnavailableReviewedBackupFirstRunDeliveries(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, expireUnavailableReviewedBackupFirstRunDeliveries)
+	return err
+}
+
 const failUnavailableNativePostgresBackupRefreshes = `-- name: FailUnavailableNativePostgresBackupRefreshes :exec
 WITH unavailable AS (
     SELECT s.database_id, r.id

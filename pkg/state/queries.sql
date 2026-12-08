@@ -16631,6 +16631,19 @@ SELECT id FROM object_storage_s3_credentials
 WHERE account_id=$1 AND bucket_id=$2 AND url_receipt_id=$3 AND url_request IS NOT NULL AND status='active'
  AND object_url_issuer_live(account_id,bucket_id,url_api_key_id,permission,url_expires_at);
 
+-- name: StartPostgresBackupURLUpload :execrows
+UPDATE object_upload_completions u
+SET recovery_retry_at = GREATEST(u.recovery_retry_at,
+    LEAST(c.url_expires_at, clock_timestamp() + make_interval(secs => sqlc.arg(transfer_seconds)::int)))
+FROM object_storage_s3_credentials c
+WHERE u.id = sqlc.arg(receipt_id) AND u.account_id = sqlc.arg(account_id) AND u.bucket_id = sqlc.arg(bucket_id)
+  AND u.write_phase = 'prepared' AND u.status = 'pending' AND u.recovery_retry_at > clock_timestamp()
+  AND (c.id::text, c.account_id, c.bucket_id, c.url_receipt_id) = (u.subject_id, u.account_id, u.bucket_id, u.id)
+  AND c.label = sqlc.arg(backup_label)::text AND c.status = 'active' AND c.url_api_key_id IS NULL
+  AND c.url_request->>'method' = 'PUT'
+  AND c.url_expires_at > clock_timestamp() + make_interval(secs => sqlc.arg(transfer_seconds)::int)
+  AND object_url_issuer_live(c.account_id, c.bucket_id, c.url_api_key_id, c.permission, c.url_expires_at);
+
 -- name: ObjectURLMultipartCredential :one
 SELECT * FROM object_storage_s3_credentials WHERE id=$1 AND url_request ? 'multipart' AND status='active'
 AND object_url_issuer_live(account_id,bucket_id,url_api_key_id,permission,url_expires_at) FOR UPDATE;

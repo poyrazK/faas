@@ -1202,6 +1202,78 @@ func TestProjectBackupScheduleChangeHTTP(t *testing.T) {
 			t.Fatalf("removed schedule revision reported as %s: %+v", item.RevisionStatus, item)
 		}
 	}
+	t.Run("unavailable source settles the reviewed delivery at its deadline", func(t *testing.T) {
+		if _, err := pool.Exec(ctx, `UPDATE managed_postgres_databases SET state='updating' WHERE id=$1`, pendingDB.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE native_postgres_backup_schedules
+			SET next_run_at=statement_timestamp()-interval '1 hour' WHERE database_id=$1`, pendingDB.ID); err != nil {
+			t.Fatal(err)
+		}
+		plan, receipt := pendingPlan, pendingReceipt
+		plan.ID = uuid.NewString()
+		receipt.PlanID = plan.ID
+		if _, err := pool.Exec(ctx, `INSERT INTO native_postgres_backup_schedule_changes
+			(id, project_id, database_id, owner_id, org_id, expires_at, fingerprint, plan, receipt, environment_ids)
+			VALUES ($1,$2,$3,$4,$5,$6,'unavailable-source-fixture',$7,$8,'{}')`,
+			plan.ID, env.ProjectID, pendingDB.ID, acct.ID, pendingDB.OrgID, plan.ExpiresAt, plan, receipt); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO native_postgres_reviewed_backup_first_runs (plan_id, database_id, configuration_id, scheduled_at)
+			SELECT $2::uuid, database_id, configuration_id, next_run_at FROM native_postgres_backup_schedules WHERE database_id=$1`,
+			pendingDB.ID, plan.ID); err != nil {
+			t.Fatal(err)
+		}
+		runID := uuid.NewString()
+		if _, err := pool.Exec(ctx, `UPDATE native_postgres_backup_schedules
+			SET run_id=$2, run_deadline=statement_timestamp()+interval '1 minute', export_queued=true
+			WHERE database_id=$1`, pendingDB.ID, runID); err != nil {
+			t.Fatal(err)
+		}
+		read := func(want string) api.ProjectBackupScheduleFirstRun {
+			t.Helper()
+			response := e.Do(t, http.MethodGet, base+"/"+plan.ID+"/first-run?database="+pendingDB.ID, nil, issueAuth)
+			var run api.ProjectBackupScheduleFirstRun
+			if err := json.Unmarshal(response.Body.Bytes(), &run); response.Code != http.StatusOK || err != nil || run.Status != want {
+				t.Fatalf("reviewed delivery status = %d %s, want %s (%v)", response.Code, response.Body, want, err)
+			}
+			return run
+		}
+		q := sqlc.New()
+		reconcile := func() {
+			t.Helper()
+			if err := q.ExpireUnavailableReviewedBackupFirstRunDeliveries(ctx, pool); err != nil {
+				t.Fatal(err)
+			}
+		}
+		reconcile()
+		read("delivering")
+		if _, err := pool.Exec(ctx, `UPDATE native_postgres_backup_schedules
+			SET run_deadline=statement_timestamp()-interval '1 second', lease_token=gen_random_uuid(), lease_until=statement_timestamp()+interval '1 minute'
+			WHERE database_id=$1`, pendingDB.ID); err != nil {
+			t.Fatal(err)
+		}
+		reconcile()
+		read("delivering")
+		if _, err := pool.Exec(ctx, `UPDATE native_postgres_backup_schedules
+			SET lease_until=statement_timestamp()-interval '1 second' WHERE database_id=$1`, pendingDB.ID); err != nil {
+			t.Fatal(err)
+		}
+		reconcile()
+		reconcile()
+		run := read("delivery_failed")
+		if run.RunID != runID || run.ErrorCode != "run_deadline_exceeded" || run.CompletedAt == nil ||
+			run.HeadroomGate != api.BackupScheduleHeadroomFailed || run.PendingDiagnostics != nil {
+			t.Fatalf("unexpected terminal first-run receipt: %+v", run)
+		}
+		var nextScheduled bool
+		if err := pool.QueryRow(ctx, `SELECT run_id IS NULL AND run_deadline IS NULL AND lease_token IS NULL AND NOT export_queued
+			AND next_run_at > statement_timestamp() AND retry_at=next_run_at FROM native_postgres_backup_schedules WHERE database_id=$1`,
+			pendingDB.ID).Scan(&nextScheduled); err != nil || !nextScheduled {
+			t.Fatalf("expired run did not release its schedule: %v", err)
+		}
+	})
+
 	t.Run("deleted source settles the reviewed first run", func(t *testing.T) {
 		plan, receipt := pendingPlan, pendingReceipt
 		plan.ID = uuid.NewString()

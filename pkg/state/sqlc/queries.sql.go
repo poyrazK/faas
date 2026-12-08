@@ -118446,6 +118446,42 @@ func (q *Queries) StartDeferredAlertFire(ctx context.Context, db DBTX, arg Start
 	return result.RowsAffected(), nil
 }
 
+const startPostgresBackupURLUpload = `-- name: StartPostgresBackupURLUpload :execrows
+UPDATE object_upload_completions u
+SET recovery_retry_at = GREATEST(u.recovery_retry_at,
+    LEAST(c.url_expires_at, clock_timestamp() + make_interval(secs => $1::int)))
+FROM object_storage_s3_credentials c
+WHERE u.id = $2 AND u.account_id = $3 AND u.bucket_id = $4
+  AND u.write_phase = 'prepared' AND u.status = 'pending' AND u.recovery_retry_at > clock_timestamp()
+  AND (c.id::text, c.account_id, c.bucket_id, c.url_receipt_id) = (u.subject_id, u.account_id, u.bucket_id, u.id)
+  AND c.label = $5::text AND c.status = 'active' AND c.url_api_key_id IS NULL
+  AND c.url_request->>'method' = 'PUT'
+  AND c.url_expires_at > clock_timestamp() + make_interval(secs => $1::int)
+  AND object_url_issuer_live(c.account_id, c.bucket_id, c.url_api_key_id, c.permission, c.url_expires_at)
+`
+
+type StartPostgresBackupURLUploadParams struct {
+	TransferSeconds int32
+	ReceiptID       pgtype.UUID
+	AccountID       pgtype.UUID
+	BucketID        pgtype.UUID
+	BackupLabel     string
+}
+
+func (q *Queries) StartPostgresBackupURLUpload(ctx context.Context, db DBTX, arg StartPostgresBackupURLUploadParams) (int64, error) {
+	result, err := db.Exec(ctx, startPostgresBackupURLUpload,
+		arg.TransferSeconds,
+		arg.ReceiptID,
+		arg.AccountID,
+		arg.BucketID,
+		arg.BackupLabel,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const staticEgressAddressNodeIDs = `-- name: StaticEgressAddressNodeIDs :many
 SELECT node_id::text AS node_id FROM static_egress_addresses
 WHERE ip = $1::inet AND account_id = $2::uuid

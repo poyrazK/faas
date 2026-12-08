@@ -136,7 +136,11 @@ func printPostgresBackupWaitError(err error, org string, recovery postgresBackup
 	problem = diagnosticProblem(problem)
 	const code = 1
 	if jsonOutput {
-		_ = writeJSONWaitProblem(osStderr, problem, code, &recovery)
+		category := exitCategory(exitCodeForStatus(problem.Status))
+		if problem.Code == "postgres_backup_wait_interrupted" {
+			category = exitCategory(130)
+		}
+		_ = writeCategorizedJSONWaitProblem(osStderr, problem, code, category, &recovery)
 	} else {
 		renderAPIError(osStderr, &APIError{Problem: problem})
 		_, _ = fmt.Fprintf(osStderr, "Read the current backup status with\n%s\n", recovery.ResumeCommand)

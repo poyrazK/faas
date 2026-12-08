@@ -62,6 +62,9 @@ type ObjectMultipartURLCapabilityStore interface {
 
 type ObjectURLCapabilityStore interface {
 	IssueObjectURLCredential(context.Context, ObjectS3Credential, ObjectUploadCompletion, api.ObjectStoragePolicy) (ObjectS3Credential, ObjectUploadCompletion, error)
+	// StartPostgresBackupURLUpload keeps an authorized, prepared archive
+	// receipt live while the gateway stages its body.
+	StartPostgresBackupURLUpload(context.Context, string, string, string) error
 	// DispatchObjectURLUpload meters the winning attempt at the same commit
 	// boundary as its single-dispatch fence. Losing retries spend no request.
 	DispatchObjectURLUpload(context.Context, string, string, string) (ObjectUploadCompletion, error)

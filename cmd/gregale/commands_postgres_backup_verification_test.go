@@ -117,6 +117,8 @@ func TestPostgresBackupVerificationCLI(t *testing.T) {
 	restoreStderr()
 	var waitFailure struct {
 		api.Problem
+		Category string `json:"category"`
+		ExitCode int    `json:"exit_code"`
 		Recovery struct {
 			RunID         string `json:"run_id"`
 			ResumeCommand string `json:"resume_command"`
@@ -124,11 +126,22 @@ func TestPostgresBackupVerificationCLI(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(waitOutput.String()), &waitFailure); err != nil || exit != 1 ||
 		waitFailure.Status != http.StatusForbidden || waitFailure.Code != "fixture_access_revoked" ||
+		waitFailure.Category != "permission_denied" || waitFailure.ExitCode != 1 ||
 		waitFailure.Recovery.RunID != runID || waitFailure.Recovery.ResumeCommand != want+" --json" {
 		t.Fatalf("verification wait lost the API failure and recovery: exit=%d stderr=%s (%v)", exit, waitOutput.String(), err)
 	}
 	if err := json.Unmarshal(stdout.Bytes(), &receipt); err != nil || receipt.RunID != runID || receipt.State != "queued" {
 		t.Fatalf("verification wait lost its last receipt: %s (%v)", &stdout, err)
+	}
+
+	stdout.Reset()
+	timeoutOutput, restoreStderr := main.CaptureStderr(t)
+	exit = main.Run(append(profileBase, "verify", "orders", "--latest", "--run-id", runID, "--wait", "--timeout", "1ms", "--json"))
+	restoreStderr()
+	if err := json.Unmarshal([]byte(timeoutOutput.String()), &waitFailure); err != nil || exit != 1 ||
+		waitFailure.Status != http.StatusRequestTimeout || waitFailure.Code != "postgres_backup_wait_timeout" ||
+		waitFailure.Category != "temporary_failure" || waitFailure.ExitCode != 1 {
+		t.Fatalf("verification wait misclassified the timeout: exit=%d stderr=%s (%v)", exit, timeoutOutput.String(), err)
 	}
 
 	stdout.Reset()

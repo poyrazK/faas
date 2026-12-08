@@ -10,6 +10,27 @@ import (
 
 var _ ObjectURLCapabilityStore = (*MemStore)(nil)
 
+func (m *MemStore) StartPostgresBackupURLUpload(ctx context.Context, account, bucket, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.checkOrgAccessLocked(ctx); err != nil {
+		return err
+	}
+	c, ok := m.objectUploadCompletions[id]
+	credential := m.objectS3Credentials[c.SubjectID]
+	deadline := m.clock().Add(api.ObjectPostgresBackupTransferTimeout)
+	if !ok || c.AccountID != account || c.BucketID != bucket || c.Status != "pending" || c.WritePhase != ObjectUploadPrepared ||
+		!c.RecoveryRetryAt.After(m.clock()) || !credential.PostgresBackupURL() || !validObjectURLReceipt(credential, c) ||
+		!credential.URL.ExpiresAt.After(deadline) || !m.objectURLCredentialLiveLocked(credential) {
+		return ErrConflict
+	}
+	if deadline.After(c.RecoveryRetryAt) {
+		c.RecoveryRetryAt = deadline
+		m.objectUploadCompletions[id] = c
+	}
+	return nil
+}
+
 func (m *MemStore) DispatchObjectURLUpload(ctx context.Context, account, bucket, id string) (ObjectUploadCompletion, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -11,6 +11,9 @@ import (
 	"io"
 	"net/http"
 	"os"
+
+	"github.com/onebox-faas/faas/pkg/objectstorage"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 func (h *Handler) reserveUploadStage(w http.ResponseWriter, r *http.Request, req requestContext) bool {
@@ -56,12 +59,30 @@ func (h *Handler) stageUpload(w http.ResponseWriter, r *http.Request, req reques
 		}
 		release()
 	}
+	if req.credential.PostgresBackupURL() && !h.startPostgresBackupURLUpload(w, r, req) {
+		cleanup()
+		return nil, func() {}, false
+	}
 	if !h.spoolUploadBody(w, r, req, file) {
 		cleanup()
 		return nil, func() {}, false
 	}
 	return file, cleanup, true
 }
+func (h *Handler) startPostgresBackupURLUpload(w http.ResponseWriter, r *http.Request, req requestContext) bool {
+	st, ok := h.store.(state.ObjectURLCapabilityStore)
+	if !ok {
+		closeUnreadUploadConnection(w, r)
+		h.providerError(w, r, req, objectstorage.ErrUnavailable, req.credential.URL.Request.Key)
+		return false
+	}
+	err := st.StartPostgresBackupURLUpload(r.Context(), req.bucket.AccountID, req.bucket.ID, req.credential.URL.ReceiptID)
+	if err != nil {
+		closeUnreadUploadConnection(w, r)
+	}
+	return h.writeAdmissionError(w, r, req, err)
+}
+
 func (h *Handler) spoolUploadBody(w http.ResponseWriter, r *http.Request, req requestContext, file *os.File) bool {
 	checksum, expectedChecksum, checksumErr := requestChecksum(r.Header)
 	if checksumErr != nil {

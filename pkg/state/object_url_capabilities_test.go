@@ -216,6 +216,75 @@ func objectURLCapabilitySuite(t *testing.T, st objectURLTestStore) {
 	}
 }
 
+func TestPostgresBackupURLStagingReservationMem(t *testing.T) {
+	postgresBackupURLStagingReservation(t, state.NewMemStore())
+}
+
+func TestPostgresBackupURLStagingReservationPG(t *testing.T) {
+	st, _ := pgStore(t)
+	postgresBackupURLStagingReservation(t, st)
+}
+
+func postgresBackupURLStagingReservation(t *testing.T, st objectURLTestStore) {
+	t.Helper()
+	ctx := t.Context()
+	b, _ := seedAccounting(t, st)
+	const ttl = 3 * time.Second
+	issue := func(key string) state.ObjectUploadCompletion {
+		t.Helper()
+		size := int64(10)
+		access, _, err := api.GenerateObjectS3Credential()
+		if err != nil {
+			t.Fatal(err)
+		}
+		credential := state.ObjectS3Credential{
+			ID: uuid.NewString(), AccountID: b.AccountID, BucketID: b.ID, AccessKeyID: access,
+			SecretSealed: []byte("sealed"), KID: "recipient", Label: state.ObjectPostgresBackupURLLabel,
+			Permission: state.ObjectBucketPermissionWrite, Status: state.ObjectS3CredentialStatusActive,
+			URL: &state.ObjectURLCapability{
+				Request: api.ObjectSignRequest{
+					Method: http.MethodPut, Key: key, SizeBytes: &size, ContentType: "application/octet-stream",
+					ExpiresIn: int64(ttl / time.Second),
+				},
+				ReceiptID: uuid.NewString(), ExpiresAt: time.Now().UTC().Add(ttl + api.ObjectPostgresBackupTransferTimeout),
+			},
+		}
+		receipt := state.ObjectUploadCompletion{
+			ID: credential.URL.ReceiptID, AccountID: b.AccountID, AppID: b.AppID, BucketID: b.ID,
+			SubjectID: credential.ID, Key: key, ContentType: credential.URL.Request.ContentType, Bytes: size, Status: "pending",
+		}
+		_, prepared, err := st.IssueObjectURLCredential(ctx, credential, receipt, accountingPolicy())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if prepared.RecoveryRetryAt.Sub(prepared.CreatedAt) > ttl+time.Second {
+			t.Fatalf("unused archive has an extended deadline: %+v", prepared)
+		}
+		return prepared
+	}
+	unused := issue("postgres-backups/database/unused.dump")
+	active := issue("postgres-backups/database/active.dump")
+	if err := st.StartPostgresBackupURLUpload(ctx, b.AccountID, b.ID, active.ID); err != nil {
+		t.Fatal(err)
+	}
+	staging, err := st.GetObjectUploadReceipt(ctx, b.AccountID, b.AppID, "", active.SubjectID, active.ID)
+	if err != nil || staging.WritePhase != state.ObjectUploadPrepared || time.Until(staging.RecoveryRetryAt) < 60*time.Minute {
+		t.Fatalf("staging did not extend the prepared receipt: %+v (%v)", staging, err)
+	}
+	time.Sleep(time.Until(unused.RecoveryRetryAt) + 50*time.Millisecond)
+	if err := st.StartPostgresBackupURLUpload(ctx, b.AccountID, b.ID, unused.ID); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("expired archive was allowed to start: %v", err)
+	}
+	if _, err := st.ClaimTrackedObjectUploadRecovery(ctx, b.AccountID, b.ID, active.ID, "early"); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("recovery disturbed an active archive: %v", err)
+	}
+	failed, err := st.ClaimTrackedObjectUploadRecovery(ctx, b.AccountID, b.ID, unused.ID, "expired")
+	if err != nil || failed.WritePhase != state.ObjectUploadSettled || failed.ErrorCode != "preparation_expired" {
+		t.Fatalf("unused archive did not expire: %+v (%v)", failed, err)
+	}
+	issue(unused.Key)
+}
+
 func TestJobArtifactURLAdmissionMem(t *testing.T) {
 	jobArtifactURLAdmissionSuite(t, state.NewMemStore())
 }
