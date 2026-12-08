@@ -2181,10 +2181,13 @@ const (
 	// consumed its verification link.
 	CodeEmailVerificationRequired = "email_verification_required"
 	CodeVerificationLinkInvalid   = "verification_link_invalid"
-	CodePasswordTooWeak           = "password_too_weak"
-	CodeResetTokenInvalid         = "reset_token_invalid"
-	CodeResetTokenExpired         = "reset_token_expired"
-	CodeAccountExists             = "account_exists"
+	// CodeVerificationLinkOtherServer refuses a verification link mailed
+	// by another Gregale (staging vs prod), without spending its token.
+	CodeVerificationLinkOtherServer = "verification_link_other_server"
+	CodePasswordTooWeak             = "password_too_weak"
+	CodeResetTokenInvalid           = "reset_token_invalid"
+	CodeResetTokenExpired           = "reset_token_expired"
+	CodeAccountExists               = "account_exists"
 
 	// CodeOAuthProviderUnavailable is the 503 returned by the
 	// /v1/auth/{google,github}{,/callback} handlers when the
@@ -2879,6 +2882,8 @@ func StatusForCode(code string) int {
 		return http.StatusBadRequest
 	case CodeResetTokenInvalid, CodeResetTokenExpired, CodeVerificationLinkInvalid:
 		return http.StatusGone
+	case CodeVerificationLinkOtherServer:
+		return http.StatusConflict
 	// Organizations (issue #190 / IAM-6 / ADR-061). 404 for slug
 	// not-found matches the IDOR convention used by LoadApp
 	// (cross-tenant access returns 404, never 403). 422 for slug
@@ -7805,6 +7810,16 @@ func ErrVerificationLinkInvalid() *Problem {
 		"Verification link no longer valid",
 		"This verification link is invalid, expired, or has already been used.").
 		WithHint("Request a new verification email, then open the latest link.").
+		WithDocs(docsBase + "/auth#email-verification")
+}
+
+// ErrVerificationLinkOtherServer refuses a link whose host is not one this
+// server mails links from. The token is not spent.
+func ErrVerificationLinkOtherServer(linkHost, ownHost string) *Problem {
+	return NewProblem(http.StatusConflict, CodeVerificationLinkOtherServer,
+		"Verification link from another Gregale",
+		fmt.Sprintf("this link is from %s, but this server sends its links from %s", linkHost, ownHost)).
+		WithHint("Sign in to the Gregale that sent the email (or set GREGALE_API_URL), then run the command again.").
 		WithDocs(docsBase + "/auth#email-verification")
 }
 

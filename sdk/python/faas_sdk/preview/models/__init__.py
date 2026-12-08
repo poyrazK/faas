@@ -2026,6 +2026,9 @@ from .egress_flow_log_response import EgressFlowLogResponse
 from .egress_overage_request import EgressOverageRequest
 from .egress_overage_response import EgressOverageResponse
 from .egress_overage_response_billing import EgressOverageResponseBilling
+from .email_verification_confirm_request import EmailVerificationConfirmRequest
+from .email_verification_confirm_response import EmailVerificationConfirmResponse
+from .email_verification_confirm_response_status import EmailVerificationConfirmResponseStatus
 from .email_verification_resend_response import EmailVerificationResendResponse
 from .email_verification_resend_response_status import EmailVerificationResendResponseStatus
 from .enable_alert_preset_request import EnableAlertPresetRequest
@@ -10582,6 +10585,9 @@ __all__ = (
     "EgressOverageRequest",
     "EgressOverageResponse",
     "EgressOverageResponseBilling",
+    "EmailVerificationConfirmRequest",
+    "EmailVerificationConfirmResponse",
+    "EmailVerificationConfirmResponseStatus",
     "EmailVerificationResendResponse",
     "EmailVerificationResendResponseStatus",
     "EnableAlertPresetRequest",
