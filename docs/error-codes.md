@@ -4412,6 +4412,14 @@ Request a new verification email, then open the latest link.
 
 See [Authentication](auth.md#email-verification), [Errors](errors.md).
 
+### `verification_link_other_server`
+
+HTTP 409 Conflict · Verification link from another Gregale
+
+Sign in to the Gregale that sent the email (or set GREGALE_API_URL), then run the command again.
+
+See [Authentication](auth.md#email-verification), [Errors](errors.md).
+
 ## W
 
 ### `waf_blocked`
