@@ -51,7 +51,7 @@ type bucketSyncPreflightOptions struct {
 	checkpointDir    string
 	checkDestination bool
 	publishOnly      bool
-	spaceProbe       bucketSyncSpaceProbe
+	spaceProbe       bucketSyncPreflightSpaceProbe
 	minFreeBytes     uint64
 }
 

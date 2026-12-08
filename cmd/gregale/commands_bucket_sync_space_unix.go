@@ -12,40 +12,35 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func probeBucketSyncFilesystem(parent *os.Root) (uint64, uint64, error) {
-	return probeBucketSyncSpace(parent, false)
-}
-
 func probeBucketSyncRestorePool(parent *os.Root) (uint64, uint64, error) {
-	return probeBucketSyncSpace(parent, true)
+	sample, err := probeBucketSyncFilesystem(parent)
+	return sample.pool, sample.available, err
 }
 
-func probeBucketSyncSpace(parent *os.Root, shared bool) (uint64, uint64, error) {
+func probeBucketSyncFilesystem(parent *os.Root) (bucketSyncFilesystemSample, error) {
 	dir, err := parent.Open(".")
 	if err != nil {
-		return 0, 0, fmt.Errorf("open directory for space check: %w", err)
+		return bucketSyncFilesystemSample{}, fmt.Errorf("open directory for space check: %w", err)
 	}
 	defer dir.Close()
 	var info unix.Stat_t
 	if err := unix.Fstat(int(dir.Fd()), &info); err != nil {
-		return 0, 0, fmt.Errorf("identify destination filesystem: %w", err)
+		return bucketSyncFilesystemSample{}, fmt.Errorf("identify destination filesystem: %w", err)
 	}
 	var space unix.Statfs_t
 	if err := unix.Fstatfs(int(dir.Fd()), &space); err != nil {
-		return 0, 0, fmt.Errorf("read available filesystem space: %w", err)
+		return bucketSyncFilesystemSample{}, fmt.Errorf("read available filesystem space: %w", err)
 	}
 	blockBytes := bucketSyncFilesystemBlockBytes(space)
 	if blockBytes == 0 || uint64(space.Bavail) > math.MaxUint64/blockBytes {
-		return 0, 0, errors.New("filesystem returned invalid available space")
+		return bucketSyncFilesystemSample{}, errors.New("filesystem returned invalid available space")
 	}
-	scope := uint64(info.Dev)
-	if shared {
-		scope, err = bucketSyncFilesystemPool(scope, space)
-		if err != nil {
-			return 0, 0, err
-		}
+	device := uint64(info.Dev)
+	pool, err := bucketSyncFilesystemPool(device, space)
+	if err != nil {
+		return bucketSyncFilesystemSample{}, err
 	}
-	return scope, uint64(space.Bavail) * blockBytes, nil
+	return bucketSyncFilesystemSample{device: device, pool: pool, available: uint64(space.Bavail) * blockBytes}, nil
 }
 
 func estimateBucketSyncReclaimableStage(parent *os.Root, stage string) bucketSyncReclaimableStage {

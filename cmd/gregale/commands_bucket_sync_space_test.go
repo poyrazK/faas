@@ -25,6 +25,13 @@ type bucketSyncSpaceTestClient struct {
 	objects map[string]bucketSyncRemoteObject
 }
 
+func bucketSyncTestVolumeProbe(probe bucketSyncSpaceProbe) bucketSyncPreflightSpaceProbe {
+	return func(root *os.Root) (bucketSyncFilesystemSample, error) {
+		device, available, err := probe(root)
+		return bucketSyncFilesystemSample{device: device, pool: device, available: available}, err
+	}
+}
+
 func (client *bucketSyncSpaceTestClient) BatchBucketObjectSyncHead(_ context.Context, _, _ string, request api.ObjectSyncHeadBatchRequest) (api.ObjectSyncHeadBatch, error) {
 	response := api.ObjectSyncHeadBatch{}
 	for _, target := range request.Entries {
@@ -82,7 +89,7 @@ func TestBucketSyncPreflightSpaceByFilesystem(t *testing.T) {
 	var probed []string
 	report, err := preflightBucketSync(t.Context(), client, plan, bucketSyncPreflightOptions{
 		checkpointDir: checkpoints,
-		spaceProbe: func(root *os.Root) (uint64, uint64, error) {
+		spaceProbe: bucketSyncTestVolumeProbe(func(root *os.Root) (uint64, uint64, error) {
 			relative, err := filepath.Rel(dir, root.Name())
 			if err != nil {
 				t.Fatal(err)
@@ -99,7 +106,7 @@ func TestBucketSyncPreflightSpaceByFilesystem(t *testing.T) {
 			default:
 				return 0, 0, errors.New("space measurement unavailable")
 			}
-		},
+		}),
 	})
 	if err != nil || report.Ready || len(report.Entries) != len(paths) || len(report.Filesystems) != 3 {
 		t.Fatalf("unexpected preflight report %+v (%v)", report, err)
@@ -139,6 +146,50 @@ func TestBucketSyncPreflightSpaceByFilesystem(t *testing.T) {
 	}
 }
 
+func TestBucketSyncPreflightChecksSharedCapacityAndVolumeLimits(t *testing.T) {
+	const gib = 1 << 30
+	for _, tc := range []struct {
+		name           string
+		firstFree      uint64
+		firstRequired  int64
+		secondRequired int64
+		want           [2]string
+	}{
+		{name: "overcommitted pool", firstFree: 100 * gib, firstRequired: 60 * gib, secondRequired: 60 * gib, want: [2]string{"insufficient_space", "insufficient_space"}},
+		{name: "volume quota", firstFree: 45 * gib, firstRequired: 35 * gib, secondRequired: 35 * gib, want: [2]string{"insufficient_space", "ready"}},
+		{name: "capacity within both limits", firstFree: 45 * gib, firstRequired: 20 * gib, secondRequired: 50 * gib, want: [2]string{"ready", "ready"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			plan := bucketSyncPlan{App: "demo", Bucket: uuid.NewString(), Directory: dir, Direction: "pull"}
+			client := &bucketSyncSpaceTestClient{objects: make(map[string]bucketSyncRemoteObject)}
+			for i, name := range []string{"a", "b"} {
+				if err := os.Mkdir(filepath.Join(dir, name), 0700); err != nil {
+					t.Fatal(err)
+				}
+				file := name + "/object"
+				remote := bucketSyncRemoteObject{ETag: `"planned"`, SizeBytes: [2]int64{tc.firstRequired, tc.secondRequired}[i]}
+				client.objects[file] = remote
+				plan.Entries = append(plan.Entries, bucketSyncEntry{Key: file, Path: file, Action: "would_download", Remote: &remote})
+			}
+			probe := func(parent *os.Root) (bucketSyncFilesystemSample, error) {
+				if filepath.Base(parent.Name()) == "a" {
+					return bucketSyncFilesystemSample{device: 1, pool: 3, available: tc.firstFree}, nil
+				}
+				return bucketSyncFilesystemSample{device: 2, pool: 3, available: 100 * gib}, nil
+			}
+			report, err := preflightBucketSync(t.Context(), client, plan, bucketSyncPreflightOptions{spaceProbe: probe, minFreeBytes: 20 * gib})
+			if err != nil || len(report.Entries) != 2 || len(report.Filesystems) != 2 {
+				t.Fatalf("unexpected preflight report: %+v (%v)", report, err)
+			}
+			got := [2]string{report.Entries[0].Status, report.Entries[1].Status}
+			if got != tc.want || report.Ready != (tc.want == [2]string{"ready", "ready"}) {
+				t.Fatalf("expected %v, got %+v", tc.want, report)
+			}
+		})
+	}
+}
+
 func TestBucketSyncPreflightGroupsOnlyStableReclaimableStages(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("filesystem allocation measurements require Linux or macOS")
@@ -172,7 +223,7 @@ func TestBucketSyncPreflightGroupsOnlyStableReclaimableStages(t *testing.T) {
 			probes := 0
 			check := bucketSyncSpaceCheck{
 				floor: 8 * kib, index: make(map[bucketSyncFilesystemKey]int), credited: make(map[[2]uint64]bool),
-				probe: func(*os.Root) (uint64, uint64, error) {
+				probe: bucketSyncTestVolumeProbe(func(*os.Root) (uint64, uint64, error) {
 					probes++
 					if probes == test.removeAt {
 						if err := root.Remove(stage); err != nil {
@@ -183,7 +234,7 @@ func TestBucketSyncPreflightGroupsOnlyStableReclaimableStages(t *testing.T) {
 						return 1, 104 * kib, nil
 					}
 					return 1, 105 * kib, nil
-				},
+				}),
 			}
 			check.add(root, 64*kib, reclaim, 0)
 			check.add(root, 64*kib, bucketSyncReclaimableStage{}, 1)
@@ -229,7 +280,7 @@ func TestBucketSyncPreflightRejectsHardlinkedMultipartStageWithoutProgress(t *te
 	client := &bucketSyncSpaceTestClient{objects: map[string]bucketSyncRemoteObject{entry.Key: remote}}
 	for _, options := range []bucketSyncPreflightOptions{
 		{checkpointDir: checkpoints, checkDestination: true},
-		{checkpointDir: checkpoints, spaceProbe: probe},
+		{checkpointDir: checkpoints, spaceProbe: bucketSyncTestVolumeProbe(probe)},
 	} {
 		report, err := preflightBucketSync(t.Context(), client, plan, options)
 		if err != nil || report.Ready || len(report.Entries) != 1 || report.Entries[0].Status != "local_conflict" {
@@ -286,7 +337,7 @@ func TestBucketSyncPreflightCreditsDiscardedWholeObjectStage(t *testing.T) {
 			client := &bucketSyncSpaceTestClient{objects: map[string]bucketSyncRemoteObject{entry.Key: remote}}
 			report, err := preflightBucketSync(t.Context(), client, plan, bucketSyncPreflightOptions{
 				checkpointDir: checkpoints, minFreeBytes: floor,
-				spaceProbe: func(*os.Root) (uint64, uint64, error) {
+				spaceProbe: bucketSyncTestVolumeProbe(func(*os.Root) (uint64, uint64, error) {
 					if test.nonprivate {
 						t.Error("preflight sampled space for a conflicting stage")
 					}
@@ -298,7 +349,7 @@ func TestBucketSyncPreflightCreditsDiscardedWholeObjectStage(t *testing.T) {
 						}
 					}
 					return 1, available, nil
-				},
+				}),
 			})
 			if err != nil || len(report.Entries) != 1 || report.Entries[0].Status != test.status || report.Ready != (test.status == "ready") {
 				t.Fatalf("unexpected preflight report %+v (%v)", report, err)

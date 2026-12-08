@@ -105,7 +105,35 @@ func testBucketSyncFullyStagedSpaceWait(t *testing.T, unavailable bool) {
 	}
 	layout := sha256.Sum256(encoded)
 	var plans atomic.Int32
+	var wholeReads atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if unavailable && filepath.Base(r.URL.Path) == "signed-url" {
+			var req api.ObjectSignRequest
+			if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&req) != nil ||
+				req.Method != http.MethodGet || req.Key != key || req.IfMatch != etag || req.PartNumber != nil {
+				t.Errorf("unexpected whole-object request: %+v", req)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if plans.Load() == 2 {
+				api.WriteProblem(w, api.NewProblem(http.StatusServiceUnavailable, "object_storage_unavailable", "", ""))
+				return
+			}
+			_ = json.NewEncoder(w).Encode(api.ObjectSignedRequest{
+				URL: "http://" + r.Host + "/read", Method: http.MethodGet, ExpiresAt: time.Now().Add(time.Minute),
+				Headers: map[string]string{"If-Match": etag},
+			})
+			return
+		}
+		if unavailable && r.URL.Path == "/read" && r.Method == http.MethodGet && r.Header.Get("If-Match") == etag {
+			wholeReads.Add(1)
+			w.Header().Set("ETag", etag)
+			w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+			for _, payload := range payloads {
+				_, _ = w.Write(payload)
+			}
+			return
+		}
 		var req api.ObjectDownloadPlanRequest
 		if r.Method != http.MethodPost || filepath.Base(r.URL.Path) != "download-plan" ||
 			json.NewDecoder(r.Body).Decode(&req) != nil || req.Key != key || req.IfMatch != etag {
@@ -115,7 +143,7 @@ func testBucketSyncFullyStagedSpaceWait(t *testing.T, unavailable bool) {
 		}
 		attempt := plans.Add(1)
 		switch {
-		case unavailable && (attempt == 2 || attempt == 3):
+		case unavailable && attempt >= 2:
 			api.WriteProblem(w, api.NewProblem(http.StatusNotImplemented, "object_download_plan_unavailable", "", ""))
 			return
 		case !unavailable && attempt == 2:
@@ -177,16 +205,15 @@ func testBucketSyncFullyStagedSpaceWait(t *testing.T, unavailable bool) {
 		if err != nil || saved.PullParts == nil {
 			t.Fatalf("lost the multipart checkpoint: %+v (%v)", saved, err)
 		}
-		result, err = applyBucketSyncPullEntry(ctx, client, root, plan, entry, checkpoint, saved, options, budget, nil, &progress)
-		if err != nil || result.Status != "pending" || !result.Resumable || plans.Load() != 3 {
-			t.Fatalf("expected to retain the stage across retries: %+v, plans=%d (%v)", result, plans.Load(), err)
-		}
 		if staged, err := root.ReadFile(saved.PullStage); err != nil || !bytes.Equal(staged, bytes.Join(payloads, nil)) {
 			t.Fatalf("lost the verified stage: %d bytes (%v)", len(staged), err)
 		}
 		result, err = applyBucketSyncPullEntry(ctx, client, root, plan, entry, checkpoint, saved, options, budget, nil, &progress)
-		if err != nil || result.Status != "completed" || plans.Load() != 4 {
-			t.Fatalf("expected to publish after planning recovered: %+v, plans=%d (%v)", result, plans.Load(), err)
+		if err != nil || result.Status != "completed" || plans.Load() != 3 || wholeReads.Load() != 1 {
+			t.Fatalf("expected to publish through the guarded GET: %+v, plans=%d, reads=%d (%v)", result, plans.Load(), wholeReads.Load(), err)
+		}
+		if content, err := root.ReadFile(key); err != nil || !bytes.Equal(content, bytes.Join(payloads, nil)) {
+			t.Fatalf("unexpected published contents: %d bytes (%v)", len(content), err)
 		}
 		return
 	}
@@ -197,6 +224,60 @@ func testBucketSyncFullyStagedSpaceWait(t *testing.T, unavailable bool) {
 		if _, err := root.Lstat(name); !os.IsNotExist(err) {
 			t.Fatalf("conflicting restore left %q on disk: %v", name, err)
 		}
+	}
+}
+
+func TestBucketSyncPullChecksAdvertisedWholeObjectChecksum(t *testing.T) {
+	const key, etag, expected = "file", `"planned"`, "right"
+	digest := sha256.Sum256([]byte(expected))
+	for _, tc := range []struct {
+		name, body string
+		want       string
+	}{
+		{name: "matching", body: expected, want: "completed"},
+		{name: "mismatch", body: "wrong", want: "failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if filepath.Base(r.URL.Path) == "signed-url" {
+					var req api.ObjectSignRequest
+					if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.IfMatch != etag || req.ChecksumMode != "ENABLED" {
+						t.Errorf("unexpected signing request: %+v (%v)", req, err)
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					_ = json.NewEncoder(w).Encode(api.ObjectSignedRequest{
+						URL: "http://" + r.Host + "/read", Method: http.MethodGet, ExpiresAt: time.Now().Add(time.Minute),
+						Headers: map[string]string{"If-Match": etag},
+					})
+					return
+				}
+				w.Header().Set("ETag", etag)
+				w.Header().Set("X-Amz-Checksum-Type", objectchecksum.FullObject)
+				w.Header().Set("X-Amz-Checksum-Sha256", base64.StdEncoding.EncodeToString(digest[:]))
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer server.Close()
+			root, err := os.OpenRoot(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			entry := bucketSyncEntry{Key: key, Path: key, Action: "would_download", Remote: &bucketSyncRemoteObject{ETag: etag, SizeBytes: int64(len(expected))}}
+			plan := bucketSyncPlan{App: "demo", Bucket: uuid.NewString(), Directory: root.Name(), Direction: "pull"}
+			checkpoint := filepath.Join(t.TempDir(), "checkpoint.json")
+			client := api.NewClient(server.URL, "fixture")
+			result, err := applyBucketSyncPullEntry(t.Context(), client, root, plan, entry, checkpoint,
+				bucketSyncEntryCheckpoint{}, bucketSyncApplyOptions{}, nil, nil, &bucketSyncFileProgress{})
+			if err != nil || result.Status != tc.want {
+				t.Fatalf("unexpected restore outcome: %+v (%v)", result, err)
+			}
+			body, err := root.ReadFile(key)
+			if tc.want == "completed" && (err != nil || string(body) != expected) ||
+				tc.want == "failed" && !os.IsNotExist(err) {
+				t.Fatalf("unexpected published data: %q (%v)", body, err)
+			}
+		})
 	}
 }
 
@@ -383,7 +464,7 @@ func TestBucketSyncPullResumesWithinPart(t *testing.T) {
 			}
 			client := api.NewClient(server.URL, "sync-pull-fixture-token")
 			preflight, err := preflightBucketSync(t.Context(), client, plan, bucketSyncPreflightOptions{
-				checkpointDir: dir, minFreeBytes: floor, spaceProbe: probe,
+				checkpointDir: dir, minFreeBytes: floor, spaceProbe: bucketSyncTestVolumeProbe(probe),
 			})
 			if err != nil || preflight.Ready == scenario.corrupt || len(preflight.Filesystems) != 1 ||
 				preflight.Filesystems[0].RequiredBytes != uint64(size-resumeOffset) {
@@ -730,7 +811,7 @@ func TestBucketSyncPullMultipartResume(t *testing.T) {
 				}
 				client := api.NewClient(server.URL, "sync-pull-fixture-token")
 				preflight, err := preflightBucketSync(ctx, client, plan, bucketSyncPreflightOptions{
-					checkpointDir: checkpointDir, minFreeBytes: floor, spaceProbe: probe,
+					checkpointDir: checkpointDir, minFreeBytes: floor, spaceProbe: bucketSyncTestVolumeProbe(probe),
 				})
 				ready := scenario.interruptedRestart || !scenario.unavailable && scenario.wantStatus == "completed"
 				wantPreflight, wantRequired, wantHeads := "ready", uint64(len(second)), int32(1)

@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/objectchecksum"
 )
 
 const bucketSyncPullStagePrefix = ".gregale-sync-pull-"
@@ -289,11 +290,11 @@ func applyBucketSyncPullEntry(ctx context.Context, c bucketTransferClient, root 
 		var partial int64
 		if layout == "" {
 			if !slices.Contains(saved.PullParts.Completed, 0) {
-				// A complete stage only needs its pinned checksums confirmed.
-				// Keep it across API rollouts so resume can verify it later.
-				result = saved.Result
-				result.Detail = "multipart layout is unavailable. Rerun with --resume when it can be verified."
-				return result, nil
+				file, err = openBucketSyncRetainedStage(parent, saved.PullStage, retained, os.O_RDWR)
+				if err != nil {
+					return bucketSyncPullOutcome(saved.Result, err), nil
+				}
+				return recoverBucketSyncPullStage(ctx, c, root, parent, plan, entry, checkpoint, saved, file, progress)
 			}
 			// The guarded whole-object read starts over. Reclaim the old
 			// stage before measuring the space available for its replacement.
@@ -364,16 +365,18 @@ func applyBucketSyncPullEntry(ctx context.Context, c bucketTransferClient, root 
 	if saved.PullParts == nil {
 		hash, err = downloadBucketSyncPull(ctx, c, plan, entry, stage, progress)
 	} else if err = syncBucketSyncPullDirectory(parent); err == nil {
-		recheckOnly := reusedPlan && confirmed == download.Size
-		if recheckOnly {
+		if reusedPlan && confirmed == download.Size {
 			// A fully verified stage skips all guarded part reads. Check the
 			// pinned revision again after waiting for disk before publishing it.
 			err = recheckBucketSyncPullPlan(ctx, o, download, progress)
+			if bucketSyncPullPartsUnavailable(err) {
+				return recoverBucketSyncPullStage(ctx, c, root, parent, plan, entry, checkpoint, saved, file, progress)
+			}
 		}
 		if err == nil {
 			hash, err = downloadBucketSyncPullParts(ctx, c, o, stage, download, checkpoint, saved, confirmed, progress)
 		}
-		if !recheckOnly && bucketSyncPullPartsUnavailable(err) {
+		if bucketSyncPullPartsUnavailable(err) {
 			// The plan and sign requests can reach different API hosts.
 			// Reset the stage before making the whole-object checkpoint
 			// durable. An earlier interruption can recheck the part markers.
@@ -433,6 +436,60 @@ func applyBucketSyncPullEntry(ctx context.Context, c bucketTransferClient, root 
 		return bucketSyncPullCheckpointError(result, err)
 	}
 	return publishBucketSyncPull(ctx, root, parent, entry, checkpoint, saved, stagedInfo, false, progress)
+}
+
+func recoverBucketSyncPullStage(ctx context.Context, c bucketTransferClient, root, parent *os.Root, plan bucketSyncPlan, entry bucketSyncEntry, checkpoint string, saved bucketSyncEntryCheckpoint, stage *os.File, progress *bucketSyncFileProgress) (bucketSyncApplyResult, error) {
+	result := saved.Result
+	before, err := stage.Stat()
+	if err != nil {
+		return bucketSyncPullOutcome(result, err), nil
+	}
+	size := entry.Remote.SizeBytes
+	if before.Size() != size {
+		return bucketSyncPullOutcome(result, errBucketSyncPullDestination), nil
+	}
+	// A guarded GET can attest to a complete stage without replacing it or
+	// allocating a second file when the multipart planner is unavailable.
+	progress.update("downloading", 0)
+	remoteHash, err := downloadBucketSyncPull(ctx, c, plan, entry, io.Discard, progress)
+	if errors.Is(err, errBucketSyncPullRemote) {
+		return bucketSyncPullOutcome(result, err), nil
+	}
+	if err != nil {
+		result.Detail = redactErrorText(err.Error())
+		return result, nil
+	}
+	if saved.PullRepairSHA256 != "" && remoteHash != saved.PullRepairSHA256 {
+		return bucketSyncPullOutcome(result, errBucketSyncPullRepairMismatch), nil
+	}
+
+	progress.update("verifying", 0)
+	local := bucketSyncLocalFile{Path: saved.PullStage, SizeBytes: size, SHA256: remoteHash}
+	if _, err := copyBucketSyncSource(ctx, parent, local, io.Discard); err != nil {
+		if errors.Is(err, errBucketSyncSourceChanged) {
+			return bucketSyncPullOutcome(result, errBucketSyncPullDestination), nil
+		}
+		result.Detail = redactErrorText(err.Error())
+		return result, nil
+	}
+	after, err := inspectBucketSyncPullStage(parent, saved.PullStage)
+	if err != nil || !os.SameFile(before, after) || before.Size() != after.Size() ||
+		before.Mode() != after.Mode() || !before.ModTime().Equal(after.ModTime()) ||
+		checkBucketDownloadLinkCount(after) != nil ||
+		(runtime.GOOS == "darwin" || runtime.GOOS == "linux") && !sameBucketSyncStage(before, after) {
+		return bucketSyncPullOutcome(result, errBucketSyncPullDestination), nil
+	}
+	if err := stage.Sync(); err != nil {
+		return bucketSyncPullOutcome(result, err), nil
+	}
+	if err := syncBucketSyncPullDirectory(parent); err != nil {
+		return bucketSyncPullOutcome(result, err), nil
+	}
+	saved.PullSHA256, saved.PullParts = remoteHash, nil
+	if err := writeBucketSyncCheckpoint(checkpoint, saved); err != nil {
+		return bucketSyncPullCheckpointError(result, err)
+	}
+	return publishBucketSyncPull(ctx, root, parent, entry, checkpoint, saved, after, true, progress)
 }
 
 func deferBucketSyncPullDownload(result bucketSyncApplyResult) bucketSyncApplyResult {
@@ -566,7 +623,25 @@ func downloadBucketSyncPull(ctx context.Context, c bucketTransferClient, plan bu
 	if extra != 0 {
 		return "", errBucketSyncPullRemote
 	}
-	return hex.EncodeToString(hash.Sum(nil)), nil
+	digest := hex.EncodeToString(hash.Sum(nil))
+	if values := response.Header.Values("X-Amz-Checksum-Sha256"); len(values) != 0 {
+		kind := response.Header.Values("X-Amz-Checksum-Type")
+		if len(values) != 1 || len(kind) > 1 {
+			return "", errors.New("download response has ambiguous SHA-256 metadata")
+		}
+		// A composite checksum covers the part digests. Only a full-object
+		// checksum can be compared directly with the streamed bytes.
+		switch response.Header.Get("X-Amz-Checksum-Type") {
+		case "", objectchecksum.FullObject:
+			if values[0] != bucketSyncDigestBase64(digest) {
+				return "", errors.New("download SHA-256 does not match the advertised full-object checksum")
+			}
+		case objectchecksum.Composite:
+		default:
+			return "", errors.New("download response has an unknown checksum type")
+		}
+	}
+	return digest, nil
 }
 
 func publishBucketSyncPull(ctx context.Context, root, parent *os.Root, entry bucketSyncEntry, checkpoint string, saved bucketSyncEntryCheckpoint, staged os.FileInfo, keepStageOnConflict bool, progress *bucketSyncFileProgress) (bucketSyncApplyResult, error) {

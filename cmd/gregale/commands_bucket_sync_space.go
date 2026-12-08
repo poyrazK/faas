@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -8,6 +9,13 @@ import (
 )
 
 type bucketSyncSpaceProbe func(*os.Root) (scope, available uint64, err error)
+type bucketSyncPreflightSpaceProbe func(*os.Root) (bucketSyncFilesystemSample, error)
+
+type bucketSyncFilesystemSample struct {
+	device    uint64
+	pool      uint64
+	available uint64
+}
 
 type bucketSyncFilesystemReport struct {
 	Directory        string  `json:"directory"`
@@ -27,6 +35,7 @@ type bucketSyncFilesystemKey struct {
 type bucketSyncSpaceGroup struct {
 	bucketSyncFilesystemReport
 	device   uint64
+	pool     uint64
 	stages   []bucketSyncReclaimableStage
 	entries  []int
 	overflow bool
@@ -41,7 +50,7 @@ type bucketSyncReclaimableStage struct {
 }
 
 type bucketSyncSpaceCheck struct {
-	probe    bucketSyncSpaceProbe
+	probe    bucketSyncPreflightSpaceProbe
 	floor    uint64
 	index    map[bucketSyncFilesystemKey]int
 	groups   []bucketSyncSpaceGroup
@@ -49,9 +58,9 @@ type bucketSyncSpaceCheck struct {
 }
 
 func (check *bucketSyncSpaceCheck) add(parent *os.Root, bytes int64, reclaim bucketSyncReclaimableStage, entryIndex int) {
-	device, available, err := check.probe(parent)
+	sample, err := check.probe(parent)
 	directory := filepath.Clean(parent.Name())
-	key := bucketSyncFilesystemKey{device: device}
+	key := bucketSyncFilesystemKey{device: sample.device}
 	if err != nil {
 		key = bucketSyncFilesystemKey{unverifiedPath: directory}
 	}
@@ -61,10 +70,11 @@ func (check *bucketSyncSpaceCheck) add(parent *os.Root, bytes int64, reclaim buc
 		check.index[key] = i
 		group := bucketSyncSpaceGroup{
 			bucketSyncFilesystemReport: bucketSyncFilesystemReport{Directory: directory, MinFreeBytes: check.floor},
-			device:                     device,
+			device:                     sample.device,
+			pool:                       sample.pool,
 		}
 		if err == nil {
-			group.AvailableBytes = &available
+			group.AvailableBytes = &sample.available
 		} else {
 			group.Detail = redactErrorText(err.Error())
 		}
@@ -72,8 +82,8 @@ func (check *bucketSyncSpaceCheck) add(parent *os.Root, bytes int64, reclaim buc
 	}
 	group := &check.groups[i]
 	// Other writers can change free space while we inspect the plan.
-	if group.AvailableBytes != nil && available < *group.AvailableBytes {
-		*group.AvailableBytes = available
+	if group.AvailableBytes != nil && sample.available < *group.AvailableBytes {
+		*group.AvailableBytes = sample.available
 	}
 	if err == nil && reclaim.bytes != 0 && !check.credited[reclaim.identity] {
 		// The free-space sample may already include a stage removed since
@@ -109,45 +119,106 @@ func (stage bucketSyncReclaimableStage) recheck() bucketSyncReclaimableStage {
 	return stage
 }
 
-func (group *bucketSyncSpaceGroup) measureReclaimable(probe bucketSyncSpaceProbe) {
+func recheckBucketSyncStages(stages []bucketSyncReclaimableStage) []bucketSyncReclaimableStage {
+	var checked []bucketSyncReclaimableStage
+	for _, stage := range stages {
+		if current := stage.recheck(); current.bytes != 0 {
+			checked = append(checked, current)
+		}
+	}
+	return checked
+}
+
+func bucketSyncReclaimableBytes(stages []bucketSyncReclaimableStage) uint64 {
+	var total uint64
+	for _, stage := range stages {
+		total += min(stage.bytes, math.MaxUint64-total)
+	}
+	return total
+}
+
+func (group *bucketSyncSpaceGroup) sampleAvailable(probe bucketSyncPreflightSpaceProbe) (uint64, error) {
+	parent, err := os.OpenRoot(group.Directory)
+	if err != nil {
+		return 0, err
+	}
+	defer parent.Close()
+	sample, err := probe(parent)
+	if err != nil {
+		return 0, err
+	}
+	if sample.device != group.device || sample.pool != group.pool {
+		return 0, errors.New("destination filesystem changed during preflight")
+	}
+	return min(*group.AvailableBytes, sample.available), nil
+}
+
+func (group *bucketSyncSpaceGroup) measureReclaimable(probe bucketSyncPreflightSpaceProbe) {
 	stages := group.stages
 	if len(group.entries) > 1 && len(stages) != 0 {
 		// A later probe may already include space freed by deleting an
 		// earlier entry's stage. Check all candidates around one shared
 		// sample, while keeping the lowest raw free-space measurement.
-		stages = stages[:0]
-		for _, stage := range group.stages {
-			if current := stage.recheck(); current.bytes != 0 {
-				stages = append(stages, current)
-			}
-		}
+		stages = recheckBucketSyncStages(stages)
 		if len(stages) == 0 {
 			return
 		}
-		parent, err := os.OpenRoot(group.Directory)
+		available, err := group.sampleAvailable(probe)
 		if err != nil {
 			return
 		}
-		device, available, err := probe(parent)
-		_ = parent.Close()
-		if err != nil || device != group.device {
-			return
-		}
-		*group.AvailableBytes = min(*group.AvailableBytes, available)
-		for i, stage := range stages {
-			stages[i] = stage.recheck()
-		}
+		*group.AvailableBytes = available
+		stages = recheckBucketSyncStages(stages)
 	}
-	for _, stage := range stages {
-		group.ReclaimableBytes += min(stage.bytes, math.MaxUint64-group.ReclaimableBytes)
+	group.ReclaimableBytes = bucketSyncReclaimableBytes(stages)
+}
+
+func (check *bucketSyncSpaceCheck) checkSharedPool(groups []*bucketSyncSpaceGroup) (status, detail string) {
+	representative := groups[0]
+	var required uint64
+	var stages []bucketSyncReclaimableStage
+	for _, group := range groups {
+		if group.overflow || group.RequiredBytes > math.MaxUint64-required {
+			return "space_unverified", "planned download bytes exceed the supported range for the shared capacity pool"
+		}
+		required += group.RequiredBytes
+		if *group.AvailableBytes > *representative.AvailableBytes {
+			representative = group
+		}
+		stages = append(stages, group.stages...)
 	}
+	// A volume may have its own quota. Use the highest observed volume
+	// availability as a conservative pool estimate, with a single fresh
+	// sample bracketed by checks of all reclaimable stages in the pool.
+	stages = recheckBucketSyncStages(stages)
+	available, err := representative.sampleAvailable(check.probe)
+	if err != nil {
+		return "space_unverified", fmt.Sprintf("could not measure the shared capacity pool at %q: %s",
+			representative.Directory, redactErrorText(err.Error()))
+	}
+	reclaimable := bucketSyncReclaimableBytes(recheckBucketSyncStages(stages))
+	capacity := available + min(reclaimable, math.MaxUint64-available)
+	if capacity < check.floor || required > capacity-check.floor {
+		detail := fmt.Sprintf("shared capacity pool for %d filesystems has %d bytes available for %d required bytes",
+			len(groups), available, required)
+		if reclaimable != 0 {
+			detail += fmt.Sprintf(" and an estimated %d reclaimable bytes", reclaimable)
+		}
+		if check.floor != 0 {
+			detail += fmt.Sprintf(" with a %d-byte free-space floor", check.floor)
+		}
+		return "insufficient_space", detail
+	}
+	return "", ""
 }
 
 func (check *bucketSyncSpaceCheck) finish(report *bucketSyncPreflightReport) {
+	pools := make(map[uint64][]*bucketSyncSpaceGroup)
 	for i := range check.groups {
 		group := &check.groups[i]
 		var capacity uint64
 		if group.AvailableBytes != nil {
+			pools[group.pool] = append(pools[group.pool], group)
 			group.measureReclaimable(check.probe)
 			available := *group.AvailableBytes
 			capacity = available + min(group.ReclaimableBytes, math.MaxUint64-available)
@@ -170,6 +241,22 @@ func (check *bucketSyncSpaceCheck) finish(report *bucketSyncPreflightReport) {
 		default:
 			group.Status = "sufficient"
 		}
+	}
+	for _, groups := range pools {
+		if len(groups) < 2 {
+			continue
+		}
+		status, detail := check.checkSharedPool(groups)
+		if status != "" {
+			for _, group := range groups {
+				if group.Status == "sufficient" {
+					group.Status, group.Detail = status, detail
+				}
+			}
+		}
+	}
+	for i := range check.groups {
+		group := &check.groups[i]
 		report.Filesystems = append(report.Filesystems, group.bucketSyncFilesystemReport)
 		for _, index := range group.entries {
 			row := &report.Entries[index]

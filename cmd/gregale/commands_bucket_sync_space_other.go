@@ -7,12 +7,13 @@ import (
 	"os"
 )
 
-func probeBucketSyncFilesystem(*os.Root) (uint64, uint64, error) {
-	return 0, 0, errors.New("filesystem space checks are unavailable on this platform")
+func probeBucketSyncFilesystem(*os.Root) (bucketSyncFilesystemSample, error) {
+	return bucketSyncFilesystemSample{}, errors.New("filesystem space checks are unavailable on this platform")
 }
 
 func probeBucketSyncRestorePool(parent *os.Root) (uint64, uint64, error) {
-	return probeBucketSyncFilesystem(parent)
+	_, err := probeBucketSyncFilesystem(parent)
+	return 0, 0, err
 }
 
 func estimateBucketSyncReclaimableStage(*os.Root, string) bucketSyncReclaimableStage {
