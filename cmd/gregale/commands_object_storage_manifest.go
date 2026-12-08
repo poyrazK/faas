@@ -160,6 +160,7 @@ func deployManifestObjectStorageBindings(ctx context.Context, client manifestObj
 	plans := make([]manifestObjectStorageBindingPlan, 0, len(matching))
 	seen := make(map[string]struct{}, len(matching))
 	triggerOwners := map[string]bool{}
+	deriveOwners := map[string]bool{}
 	for i, dependency := range matching {
 		scope, err := manifestScopeForDeclared(dependency.Scope, environment)
 		if err != nil {
@@ -187,6 +188,12 @@ func deployManifestObjectStorageBindings(ctx context.Context, client manifestObj
 			}
 			triggerOwners[bucket.ID] = true
 		}
+		if dependency.Derive != nil {
+			if deriveOwners[bucket.ID] {
+				return fmt.Errorf("bucket dependency %d (%q): declare derive once per resolved bucket", i+1, dependency.Bucket)
+			}
+			deriveOwners[bucket.ID] = true
+		}
 		bindings, err := client.ListObjectStorageComputeBindings(ctx, slug, bucket.ID)
 		if err != nil {
 			return fmt.Errorf("bucket dependency %d (%q): list compute bindings: %w", i+1, dependency.Bucket, err)
@@ -205,6 +212,11 @@ func deployManifestObjectStorageBindings(ctx context.Context, client manifestObj
 		if plan.dependency.Triggers != nil {
 			if _, ok := client.(manifestComputeTriggerClient); !ok {
 				return fmt.Errorf("compute trigger reconciliation is unavailable")
+			}
+		}
+		if plan.dependency.Derive != nil {
+			if _, ok := client.(manifestDeriveRuleClient); !ok {
+				return fmt.Errorf("derive rule reconciliation is unavailable")
 			}
 		}
 	}
@@ -230,7 +242,7 @@ func deployManifestObjectStorageBindings(ctx context.Context, client manifestObj
 			if !jsonOutput {
 				_, _ = fmt.Fprintf(osStdout, "  ✓ %s: bucket %s attached as %s\n", slug, plan.bucket.Name, plan.prefix)
 			}
-			if err := reconcileManifestComputeTriggers(ctx, client, slug, plan); err != nil {
+			if err := reconcileManifestBucketRules(ctx, client, slug, plan); err != nil {
 				return err
 			}
 			continue
@@ -247,7 +259,7 @@ func deployManifestObjectStorageBindings(ctx context.Context, client manifestObj
 		if !jsonOutput {
 			_, _ = fmt.Fprintf(osStdout, "  ✓ %s: bucket %s attached as %s\n", slug, plan.bucket.Name, binding.Prefix)
 		}
-		if err := reconcileManifestComputeTriggers(ctx, client, slug, plan); err != nil {
+		if err := reconcileManifestBucketRules(ctx, client, slug, plan); err != nil {
 			return err
 		}
 	}
