@@ -1228,9 +1228,6 @@ from .fire_cron_request_response import FireCronRequestResponse
 from .fire_cron_request_response_status import FireCronRequestResponseStatus
 from .fire_cron_response import FireCronResponse
 from .fire_cron_response_status import FireCronResponseStatus
-from .flag_events_response import FlagEventsResponse
-from .flag_events_response_dropped import FlagEventsResponseDropped
-from .flag_events_response_month import FlagEventsResponseMonth
 from .gdpr_audit_export_response import GdprAuditExportResponse
 from .gdpr_audit_export_response_action import GdprAuditExportResponseAction
 from .gdpr_audit_export_response_data import GdprAuditExportResponseData
@@ -1308,10 +1305,6 @@ from .inbound_webhook_endpoint_response_provider import InboundWebhookEndpointRe
 from .inbound_webhook_endpoint_response_signing_secret_masked import InboundWebhookEndpointResponseSigningSecretMasked
 from .inbound_webhook_receipt_response import InboundWebhookReceiptResponse
 from .inbound_webhook_receipt_response_status import InboundWebhookReceiptResponseStatus
-from .ingest_event import IngestEvent
-from .ingest_event_flags import IngestEventFlags
-from .ingest_event_properties import IngestEventProperties
-from .ingest_events_request import IngestEventsRequest
 from .inject_workflow_event_request import InjectWorkflowEventRequest
 from .inject_workflow_event_response import InjectWorkflowEventResponse
 from .inject_workflow_event_response_status import InjectWorkflowEventResponseStatus
@@ -5057,9 +5050,6 @@ __all__ = (
     "FireCronRequestResponseStatus",
     "FireCronResponse",
     "FireCronResponseStatus",
-    "FlagEventsResponse",
-    "FlagEventsResponseDropped",
-    "FlagEventsResponseMonth",
     "GdprAuditExportResponse",
     "GdprAuditExportResponseAction",
     "GdprAuditExportResponseData",
@@ -5135,10 +5125,6 @@ __all__ = (
     "InboundWebhookEndpointResponseSigningSecretMasked",
     "InboundWebhookReceiptResponse",
     "InboundWebhookReceiptResponseStatus",
-    "IngestEvent",
-    "IngestEventFlags",
-    "IngestEventProperties",
-    "IngestEventsRequest",
     "InjectWorkflowEventRequest",
     "InjectWorkflowEventResponse",
     "InjectWorkflowEventResponseStatus",
