@@ -1288,6 +1288,20 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 			return nil, 0, 0, problem
 		}
 		argv = append(argv, sandboxCaptureFlags(a.GetKind(), c)...)
+	case api.SandboxBrowserActionStorageStateImport, api.SandboxBrowserActionStorageStateExport:
+		// ADR-20261206194509 §2: the workspace file is a flag; the file
+		// itself never passes through vmmd.
+		var st *api.SandboxBrowserStorageState
+		if p := a.GetStorageState(); p != nil {
+			st = &api.SandboxBrowserStorageState{Path: p.GetPath(), Remove: p.GetRemove()}
+		}
+		if a.GetScreenshot() {
+			return nil, 0, 0, a.GetKind() + " takes no screenshot"
+		}
+		if problem := api.ValidateSandboxBrowserStorageState(a.GetKind(), st); problem != "" {
+			return nil, 0, 0, problem
+		}
+		argv = append(argv, sandboxStorageStateFlags(st)...)
 	case api.SandboxBrowserActionMCP:
 		// ADR-20261202083459 §4: the tool is a flag from a closed set; its
 		// arguments are one JSON object after "--", with only the names
@@ -1319,6 +1333,19 @@ func sandboxDialogFlags(d api.SandboxBrowserDialogAnswer) []string {
 	out := []string{"--dialog", "accept"}
 	if d.Text != "" {
 		out = append(out, "--dialog-text-b64", base64.StdEncoding.EncodeToString([]byte(d.Text)))
+	}
+	return out
+}
+
+// sandboxStorageStateFlags are a validated storage state action's flags for
+// gregale-browser act (ADR-20261206194509 §2).
+func sandboxStorageStateFlags(s *api.SandboxBrowserStorageState) []string {
+	if s == nil || s.Path == "" {
+		return nil
+	}
+	out := []string{"--path", s.Path}
+	if s.Remove {
+		out = append(out, "--remove")
 	}
 	return out
 }

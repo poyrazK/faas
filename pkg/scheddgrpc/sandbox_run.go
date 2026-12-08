@@ -263,7 +263,16 @@ func sandboxActionFromProto(a *scheddpb.SandboxRunAction) *sched.SandboxAction {
 		Values: a.GetValues(), WaitFor: a.GetWaitFor(), WaitMS: a.GetWaitMs(), Paths: a.GetPaths(), Tab: int(a.GetTab()),
 		Desktop: desktopActionFromProto(a.GetDesktop()), MCPTool: a.GetMcpTool(), MCPArguments: a.GetMcpArguments(),
 		Capture: sandboxCaptureFromProto(a.GetCapture()), Dialog: sandboxDialogFromProto(a.GetDialog()),
-		Exec: sandboxExecFromProto(a.GetExec())}
+		StorageState: sandboxStorageStateFromProto(a.GetStorageState()), Exec: sandboxExecFromProto(a.GetExec())}
+}
+
+// sandboxStorageStateFromProto is a storage state action's workspace file
+// (ADR-20261206194509 §2), nil when it carries none.
+func sandboxStorageStateFromProto(s *scheddpb.SandboxRunStorageState) *api.SandboxBrowserStorageState {
+	if s == nil {
+		return nil
+	}
+	return &api.SandboxBrowserStorageState{Path: s.GetPath(), Remove: s.GetRemove()}
 }
 
 // sandboxExecFromProto is an exec session action's fields

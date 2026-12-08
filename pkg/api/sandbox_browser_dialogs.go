@@ -52,7 +52,8 @@ type SandboxBrowserDialogReport struct {
 // browser action but the capture reads and mcp, whose dialogs the
 // session's policy answers.
 func SandboxBrowserDialogKind(kind string) bool {
-	return kind != SandboxBrowserActionMCP && !IsSandboxBrowserCaptureKind(kind) && slices.Contains(SandboxBrowserActionKinds, kind)
+	return kind != SandboxBrowserActionMCP && !IsSandboxBrowserCaptureKind(kind) && !IsSandboxBrowserStorageStateKind(kind) &&
+		slices.Contains(SandboxBrowserActionKinds, kind)
 }
 
 // ValidateSandboxBrowserDialogAnswer says why d is not an answer kind's
