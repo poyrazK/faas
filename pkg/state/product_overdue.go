@@ -180,6 +180,7 @@ func (m *MemStore) DeleteProductOverduePolicy(_ context.Context, accountID, appI
 		if hold.AccountID == accountID && hold.AppID == appID {
 			lifted = append(lifted, hold)
 			delete(d.overdueHolds, key)
+			m.publishProductOverdueEventLocked(hold, false, time.Now().UTC())
 		}
 	}
 	sortProductOverdueHolds(lifted)
@@ -218,6 +219,7 @@ func (m *MemStore) SyncProductOverdueHolds(_ context.Context, now time.Time) ([]
 		if _, still := due[key]; !still {
 			lifted = append(lifted, hold)
 			delete(d.overdueHolds, key)
+			m.publishProductOverdueEventLocked(hold, false, time.Now().UTC())
 		}
 	}
 	soon := now.Add(api.ProductOverdueHeldSyncInterval).UTC()
@@ -226,6 +228,7 @@ func (m *MemStore) SyncProductOverdueHolds(_ context.Context, now time.Time) ([]
 			hold.Since = prior.Since
 		} else {
 			placed = append(placed, hold)
+			m.publishProductOverdueEventLocked(hold, true, now)
 		}
 		d.overdueHolds[key] = hold
 		if e := m.statementInvoiceExports[hold.ExportID]; e.NextStatusSyncAt != nil && e.NextStatusSyncAt.After(soon) {
