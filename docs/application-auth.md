@@ -1766,7 +1766,7 @@ The supported hashers are:
 ### From Supabase
 
 `gregale data-api move supabase` writes the project's Auth users to a JSON
-Lines file (see [Move from Supabase](data-api.md#move-from-supabase-or-another-postgres)).
+Lines file (see [Move from Supabase](data-api-reference.md#move-from-supabase-or-another-postgres)).
 Import it with `--from supabase`:
 
 ```sh

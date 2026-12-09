@@ -81,7 +81,8 @@ const (
 	// releases (ADR-20261104141122).
 	PostgresPoolSizing = "postgres_pool_sizing"
 	// UpstreamSharedBases keeps an image built on a popular public base
-	// (node:22-alpine, python:3.12-slim, ...) as its own layers over that
+	// (node:22-alpine, python:3.12-slim, oven/bun, temurin, dotnet, debian,
+	// ...; catalog in pkg/api/upstream_bases.go) as its own layers over that
 	// base as a shared drive0, instead of a full rootfs, for the accounts it
 	// releases (ADR-20261205152258).
 	UpstreamSharedBases = "upstream_shared_bases"
@@ -516,7 +517,7 @@ var catalog = []Spec{
 	{
 		Key:         UpstreamSharedBases,
 		Label:       "Shared upstream base images",
-		Description: "Deploy an image built FROM node:22-alpine, node:24-alpine, python:3.12-slim or python:3.13-slim (any digest of those tags seen in the last 90 days) as only its own layers over a shared copy of that base, for the accounts it releases, so only the customer's layers count toward the plan's image size. Off, those images deploy as a full root filesystem, as before.",
+		Description: "Deploy an image built FROM a cataloged public base (Node, Python, Bun, Temurin, .NET and Debian tags in pkg/api/upstream_bases.go; any digest of a polled tag seen in the last 90 days), whether pulled from a registry, uploaded as an archive or built from a Dockerfile, as only its own layers over a shared copy of that base, for the accounts it releases, so only the customer's layers count toward the plan's image size. Off, those images deploy as a full root filesystem, as before.",
 		ADR:         "ADR-20261205152258",
 		Consumers:   []string{"imaged"},
 		Attributes:  []Attribute{AttributePlan, AttributeOrg},
