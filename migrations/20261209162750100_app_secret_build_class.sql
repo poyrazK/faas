@@ -1,4 +1,4 @@
--- filename: 20261209132001100_app_secret_build_class.sql
+-- filename: 20261209162750100_app_secret_build_class.sql
 -- migration-compat: expand
 -- Build-only secrets (ADR-20261209114649): secret_class gains 'build', a secret
 -- builds read and no workload receives. Keep the checks aligned with

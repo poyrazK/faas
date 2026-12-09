@@ -1,0 +1,6 @@
+# ADR-20261207161113 §6, rollout: the node-local Docker Hub pull-through cache
+# goes on before apid's FAAS_SANDBOX_DOCKER, so sessions running Docker don't
+# pull anonymously from Docker Hub through shared egress IPs. It serves only
+# sessions that ask for Docker; with the apid switch off it stays idle.
+# Capped at faas_vmmd_sandbox_registry_cache_gb (default 50) on /srv/fc.
+faas_vmmd_sandbox_registry_cache: true

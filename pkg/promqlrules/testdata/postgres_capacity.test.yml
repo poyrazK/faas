@@ -8,7 +8,7 @@ tests:
     name: "sustained ordinary connection pressure warns without paging"
     input_series:
       - series: 'faas_postgres_client_connections'
-        values: '80x31'
+        values: '88x31'
       - series: 'faas_postgres_ordinary_connection_capacity'
         values: '100x31'
     alert_rule_test:
@@ -20,9 +20,24 @@ tests:
               component: postgres
               family: database_capacity
             exp_annotations:
-              summary: "PostgreSQL ordinary connection use is above 75%"
-              description: "Daemon sessions have consumed more than 75% of PostgreSQL's ordinary-client capacity for 10m. Identify oversized pools by application_name and recover headroom before rollouts or bursts exhaust the remaining slots."
+              summary: "PostgreSQL ordinary connection use is above 85%"
+              description: "Daemon sessions have consumed more than 85% of PostgreSQL's ordinary-client capacity for 10m. Identify oversized pools by application_name and recover headroom before rollouts or bursts exhaust the remaining slots."
               runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasPostgresConnectionsHigh.md"
+      - eval_time: 15m
+        alertname: FaasPostgresConnectionsCritical
+        exp_alerts: []
+
+  - interval: 30s
+    name: "a fleet a little past its planned 75% steady state stays quiet"
+    input_series:
+      - series: 'faas_postgres_client_connections'
+        values: '80x31'
+      - series: 'faas_postgres_ordinary_connection_capacity'
+        values: '100x31'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: FaasPostgresConnectionsHigh
+        exp_alerts: []
       - eval_time: 15m
         alertname: FaasPostgresConnectionsCritical
         exp_alerts: []

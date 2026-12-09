@@ -138,7 +138,7 @@ func registerSandboxDesktop(s *mcp.Server, m *management) {
 		return
 	}
 	register(s, m, "gregale_screenshot_sandbox_desktop", desktopScreenshotDescription, m.screenshotSandboxDesktop)
-	if !m.opts.AllowWrites {
+	if !m.sandboxWrites() {
 		return
 	}
 	registerTool(s, m, "gregale_act_sandbox_desktop", desktopActDescription, false, m.actSandboxDesktop)
