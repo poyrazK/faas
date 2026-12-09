@@ -237,7 +237,12 @@ func (j *dataAPILoadJourney) setRateLimit(t *testing.T) {
 	}
 	j.api.tg.ok(t, 2*time.Minute, "env", "set", "--app", j.api.app,
 		"DATA_API_RATE_LIMIT_PER_SECOND="+strconv.Itoa(dataAPILoadRate), "DATA_API_RATE_LIMIT_BURST="+strconv.Itoa(dataAPILoadBurst))
-	j.api.tg.ok(t, 12*time.Minute, "app", j.api.app, "restart", "--fresh", "--wait", "--timeout", "10m")
+	// A parked API has nothing to restart: its next wake boots with the
+	// settings, and the health step that follows wakes it.
+	res := j.api.tg.run(t, 12*time.Minute, "app", j.api.app, "restart", "--fresh", "--wait", "--timeout", "10m")
+	if res.exit != 0 && !strings.Contains(res.problem(), "is parked") {
+		t.Fatalf("app restart --fresh --wait (exit %d): %s", res.exit, res.problem())
+	}
 }
 
 // healthy waits for data-api health to report healthy over the last minute.
