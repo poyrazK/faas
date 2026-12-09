@@ -1207,6 +1207,12 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			out = append(out, res)
 			continue
 		}
+		if detail := stagedContextsOverLimit(app, bytes, acct.Plan); detail != "" {
+			_ = os.Remove(staged)
+			res.Error = detail
+			out = append(out, res)
+			continue
+		}
 		// Each workload gets the accept-time stateless check a single-app
 		// deploy gets (ADR-20261026152731). Presence of the Dockerfile is
 		// the builder's call here, so only its contents are checked.
@@ -1581,7 +1587,12 @@ func (s *server) stageApplyTarball(
 	}
 	repackage := func() error { return githubd.RepackageRepositoryTree(ctx, os.DirFS(scanDir), dst) }
 	if composeContext {
-		repackage = func() error { return githubd.RepackageRootTree(ctx, os.DirFS(scanDir), app.RootDir, dst) }
+		// Local build.additional_contexts travel with the narrowed context
+		// (ADR-20261209090000).
+		contexts := app.Manifest.DockerfileBuild.LocalContextDirs()
+		repackage = func() error {
+			return githubd.RepackageRootTreeWithContexts(ctx, os.DirFS(scanDir), app.RootDir, contexts, dst)
+		}
 	}
 	if err := repackage(); err != nil {
 		_ = os.Remove(dst)
