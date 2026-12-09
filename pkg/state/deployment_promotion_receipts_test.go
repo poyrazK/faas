@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -70,6 +71,34 @@ func promotionReceiptSuite(t *testing.T, s state.Store) {
 	later, err := receipts.DeploymentPromotionReceipt(ctx, app.ID, attempt)
 	if err != nil || !reflect.DeepEqual(got, later) {
 		t.Fatal("historical receipt changed")
+	}
+	verifier := s.(state.PromotionServingVerificationStore)
+	failed := api.PromotionServingVerification{Status: api.PromotionServingFailed, ExpectedDeploymentID: candidate.ID,
+		ObservedDeploymentID: candidate.ID, HTTPStatus: 503, CheckedAt: time.Now().UTC()}
+	restored := api.PromotionServingVerification{Status: api.PromotionServingVerified, ExpectedDeploymentID: base.ID,
+		ObservedDeploymentID: base.ID, HTTPStatus: 200, CheckedAt: time.Now().UTC()}
+	if _, err := verifier.SavePromotionServingVerification(ctx, got, false, failed); err != nil {
+		t.Fatal(err)
+	}
+	competing := failed
+	competing.Status, competing.HTTPStatus = api.PromotionServingVerified, 200
+	if retained, err := verifier.SavePromotionServingVerification(ctx, got, false, competing); err != nil || retained != failed {
+		t.Fatalf("competing check replaced original evidence: %+v %v", retained, err)
+	}
+	if _, err := verifier.SavePromotionServingVerification(ctx, got, true, restored); err != nil {
+		t.Fatal(err)
+	}
+	observed, err := receipts.DeploymentPromotionReceipt(ctx, app.ID, attempt)
+	if err != nil || !reflect.DeepEqual(observed.ServingVerification, &api.PromotionServingVerifications{Production: &failed, Predecessor: &restored}) {
+		t.Fatalf("wrong retained observations: %+v %v", observed.ServingVerification, err)
+	}
+	history := s.(state.DeploymentPromotionReceiptLookupStore)
+	fromRelease, err := history.LatestDefaultDeploymentPromotion(ctx, app.ID, candidate.ID)
+	if err != nil || !reflect.DeepEqual(observed, fromRelease) {
+		t.Fatalf("deployment lookup returned a different accepted attempt: %+v %v", fromRelease, err)
+	}
+	if _, err := history.LatestDefaultDeploymentPromotion(ctx, app.ID, base.ID); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("predecessor returned the candidate's promotion attempt: %v", err)
 	}
 	d, _ := s.DeploymentByID(ctx, base.ID)
 	if d.TrafficPercent != 100 {

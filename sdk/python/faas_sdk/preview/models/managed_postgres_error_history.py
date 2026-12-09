@@ -8,6 +8,12 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.managed_postgres_error_history_retention_status import (
+    ManagedPostgresErrorHistoryRetentionStatus,
+    check_managed_postgres_error_history_retention_status,
+)
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
     from ..models.managed_postgres_query_error import ManagedPostgresQueryError
 
@@ -25,6 +31,10 @@ class ManagedPostgresErrorHistory:
     events: list[ManagedPostgresQueryError]
     has_more: bool
     """More retained events match the filter than the requested limit."""
+    until: datetime.datetime | Unset = UNSET
+    """Exclusive end of the exact retained interval when requested."""
+    retention_status: ManagedPostgresErrorHistoryRetentionStatus | Unset = UNSET
+    """Retention and time bounds for the exact interval. Collection can be incomplete within those bounds."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -41,6 +51,14 @@ class ManagedPostgresErrorHistory:
 
         has_more = self.has_more
 
+        until: str | Unset = UNSET
+        if not isinstance(self.until, Unset):
+            until = self.until.isoformat()
+
+        retention_status: str | Unset = UNSET
+        if not isinstance(self.retention_status, Unset):
+            retention_status = self.retention_status
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -52,6 +70,10 @@ class ManagedPostgresErrorHistory:
                 "has_more": has_more,
             }
         )
+        if until is not UNSET:
+            field_dict["until"] = until
+        if retention_status is not UNSET:
+            field_dict["retention_status"] = retention_status
 
         return field_dict
 
@@ -75,12 +97,28 @@ class ManagedPostgresErrorHistory:
 
         has_more = d.pop("has_more")
 
+        _until = d.pop("until", UNSET)
+        until: datetime.datetime | Unset
+        if isinstance(_until, Unset):
+            until = UNSET
+        else:
+            until = datetime.datetime.fromisoformat(_until)
+
+        _retention_status = d.pop("retention_status", UNSET)
+        retention_status: ManagedPostgresErrorHistoryRetentionStatus | Unset
+        if isinstance(_retention_status, Unset):
+            retention_status = UNSET
+        else:
+            retention_status = check_managed_postgres_error_history_retention_status(_retention_status)
+
         managed_postgres_error_history = cls(
             database_id=database_id,
             enabled=enabled,
             since=since,
             events=events,
             has_more=has_more,
+            until=until,
+            retention_status=retention_status,
         )
 
         managed_postgres_error_history.additional_properties = d

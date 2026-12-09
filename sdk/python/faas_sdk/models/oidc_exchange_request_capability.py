@@ -1,9 +1,21 @@
 from typing import Literal
 
-OIDCExchangeRequestCapability = Literal["environment-preflight"]
+OIDCExchangeRequestCapability = Literal[
+    "environment-preflight",
+    "preview-browser-check",
+    "preview-read",
+    "preview-verify",
+    "production-smoke",
+    "staged-deployment-check",
+]
 
 OIDC_EXCHANGE_REQUEST_CAPABILITY_VALUES: set[OIDCExchangeRequestCapability] = {
     "environment-preflight",
+    "preview-browser-check",
+    "preview-read",
+    "preview-verify",
+    "production-smoke",
+    "staged-deployment-check",
 }
 
 

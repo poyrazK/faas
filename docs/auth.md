@@ -343,6 +343,10 @@ permissions; see [the Action guide](../.github/actions/environment-preflight/REA
 PR previews (`GET /v1/preview/{slug}` and its environment), and nothing else.
 Under a policy Gregale created it is issued to any run of the repository,
 pull request runs included, for an app bound to it.
+`capability: preview-verify` grants `previews:verify` for one recorded PR
+preview. Exchange from a GitHub `pull_request` workflow and name its parent
+app in `app`. The signed PR ref selects the preview. Use the PR head SHA with
+[the preview verification command](preview-environments.md#verify-a-protected-pr-preview).
 
 For GitHub Actions, first-use account lookup accepts both the legacy
 `repo:OWNER/REPO:...` subject and GitHub's immutable

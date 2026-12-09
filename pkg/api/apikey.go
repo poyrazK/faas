@@ -444,6 +444,10 @@ const (
 	// stored key (ADR-20261102203228). It is not in validScopes: no API key
 	// carries it.
 	ScopePreviewsRead = "previews:read"
+	// ScopePreviewsVerify is issued only by OIDC and binds to a single PR preview app.
+	ScopePreviewsVerify = "previews:verify"
+	// ScopePreviewsRequest is minted only in an app-bound agent token.
+	ScopePreviewsRequest = "previews:request"
 	// ScopeLogsWindowRead is issued only to an app-bound OIDC bearer. It
 	// permits one bounded runtime-log query, never tails or other read APIs.
 	ScopeLogsWindowRead = "logs_window:read"

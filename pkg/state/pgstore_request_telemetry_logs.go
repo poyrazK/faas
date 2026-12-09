@@ -33,7 +33,7 @@ func (s *PgStore) InsertRequestTelemetryBatchWithLogEvents(ctx context.Context, 
 	}
 	events := make([]LogEvent, len(rows))
 	for i, row := range rows {
-		event, err := requestTelemetryLogEvent(row.Params, row.EventID)
+		event, err := row.LogEvent()
 		if err != nil {
 			return err
 		}

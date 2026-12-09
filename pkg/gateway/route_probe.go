@@ -4,22 +4,47 @@ import (
 	"context"
 	"crypto/subtle"
 	"net/http"
+	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/routeprobe"
 )
 
 // Route probes (ADR-847) are a separate challenge kind from the hosting smoke.
 // A probe token pins one live deployment of one app. It passes the platform's
 // own auth gates (ADR-847 amendment 2) but never an auth check the app runs itself,
-// and the request writes no telemetry or usage.
+// and the request writes no usage. Saved preview comparisons can retain
+// the exact response from a failed confirmation request.
 
 type routeProbeValidator interface {
 	ValidateRouteProbe(appID, deploymentID, token string) bool
 }
 
 type routeProbeKey struct{}
+type comparisonProbeResponseKey struct{}
+
+type comparisonProbeObservation struct {
+	path   string
+	served atomic.Bool
+}
+
+func comparisonProbeResponse(ctx context.Context) *comparisonProbeObservation {
+	response, _ := ctx.Value(comparisonProbeResponseKey{}).(*comparisonProbeObservation)
+	return response
+}
+
+func (h *Handler) captureComparisonProbe(r *http.Request, app App, deploymentID, token string) bool {
+	if r.Method != http.MethodGet || r.URL.RawQuery != "" || !api.MustLimitsFor(app.Plan).DebugTelemetryEnabled {
+		return false
+	}
+	resolver, ok := h.backend.(interface {
+		RouteProbeComparisonPath(string, string, string) string
+	})
+	return ok && resolver.RouteProbeComparisonPath(app.ID, deploymentID, token) == r.URL.EscapedPath()
+}
 
 type routeProbeRequest struct {
 	deploymentID, token string
@@ -128,46 +153,69 @@ func (h *Handler) authorizedRouteProbe(r *http.Request, app App) (deploymentID, 
 // the private notification channel. Probe tokens live in their own map so a
 // probe token can never authorize the hosting smoke bypass.
 type routeProbeChallenge struct {
-	token     string
-	expiresAt time.Time
-	scope     string
-	unbilled  bool
+	token          string
+	expiresAt      time.Time
+	scope          string
+	unbilled       bool
+	comparisonPath string
 }
 
 func (b *PGBackend) AuthorizeRouteProbe(appID, deploymentID, token string, expiresAt time.Time) {
-	b.authorizeRouteProbe(appID, deploymentID, token, "", false, expiresAt)
+	b.authorizeRouteProbe(appID, deploymentID, routeProbeChallenge{token: token, expiresAt: expiresAt})
+}
+
+// AuthorizeComparisonRouteProbe binds evidence capture to the original GET.
+func (b *PGBackend) AuthorizeComparisonRouteProbe(appID, deploymentID, token, path string, expiresAt time.Time) {
+	if !api.ValidPreviewReviewPath(path) {
+		return
+	}
+	route, err := url.Parse(path)
+	if err != nil {
+		return
+	}
+	b.authorizeRouteProbe(appID, deploymentID, routeProbeChallenge{
+		token: token, expiresAt: expiresAt, scope: api.DefaultEnvScope, comparisonPath: route.EscapedPath(),
+	})
 }
 
 // AuthorizeUnbilledRouteProbe installs a protection-baseline health probe
 // challenge: a wake the probe alone causes is not billed
 // (ADR-20261116120000 §3).
 func (b *PGBackend) AuthorizeUnbilledRouteProbe(appID, deploymentID, token string, expiresAt time.Time) {
-	b.authorizeRouteProbe(appID, deploymentID, token, "", true, expiresAt)
+	b.authorizeRouteProbe(appID, deploymentID, routeProbeChallenge{token: token, expiresAt: expiresAt, unbilled: true})
 }
 
 // RouteProbeUnbilled reports whether an authenticated live challenge was
 // issued as an unbilled health probe.
 func (b *PGBackend) RouteProbeUnbilled(appID, deploymentID, token string) bool {
+	return b.routeProbeOptions(appID, deploymentID, token).unbilled
+}
+
+func (b *PGBackend) RouteProbeComparisonPath(appID, deploymentID, token string) string {
+	return b.routeProbeOptions(appID, deploymentID, token).comparisonPath
+}
+
+func (b *PGBackend) routeProbeOptions(appID, deploymentID, token string) routeProbeChallenge {
 	if b == nil || token == "" {
-		return false
+		return routeProbeChallenge{}
 	}
 	b.probeMu.Lock()
 	defer b.probeMu.Unlock()
 	for _, c := range b.probeChallenges[smokeChallengeKey(appID, deploymentID)] {
 		if c.expiresAt.After(time.Now()) && subtle.ConstantTimeCompare([]byte(c.token), []byte(token)) == 1 {
-			return c.unbilled
+			return c
 		}
 	}
-	return false
+	return routeProbeChallenge{}
 }
 
 // AuthorizeRouteProbeForScope binds the private challenge to a named release scope.
 func (b *PGBackend) AuthorizeRouteProbeForScope(appID, deploymentID, token, scope string, expiresAt time.Time) {
-	b.authorizeRouteProbe(appID, deploymentID, token, scope, false, expiresAt)
+	b.authorizeRouteProbe(appID, deploymentID, routeProbeChallenge{token: token, expiresAt: expiresAt, scope: scope})
 }
 
-func (b *PGBackend) authorizeRouteProbe(appID, deploymentID, token, scope string, unbilled bool, expiresAt time.Time) {
-	if b == nil || appID == "" || deploymentID == "" || token == "" || !expiresAt.After(time.Now()) {
+func (b *PGBackend) authorizeRouteProbe(appID, deploymentID string, challenge routeProbeChallenge) {
+	if b == nil || appID == "" || deploymentID == "" || challenge.token == "" || !challenge.expiresAt.After(time.Now()) {
 		return
 	}
 	b.probeMu.Lock()
@@ -190,11 +238,15 @@ func (b *PGBackend) authorizeRouteProbe(appID, deploymentID, token, scope string
 		}
 	}
 	key := smokeChallengeKey(appID, deploymentID)
-	b.probeChallenges[key] = append(b.probeChallenges[key], routeProbeChallenge{token: token, expiresAt: expiresAt, scope: scope, unbilled: unbilled})
+	b.probeChallenges[key] = append(b.probeChallenges[key], challenge)
 }
 
 // ValidateRouteProbe authenticates a probe token bound to app and deployment.
 func (b *PGBackend) ValidateRouteProbe(appID, deploymentID, token string) bool {
+	return deploymentID != servingProbeBucket && b.validateProbeChallenge(appID, deploymentID, token)
+}
+
+func (b *PGBackend) validateProbeChallenge(appID, deploymentID, token string) bool {
 	if b == nil || token == "" {
 		return false
 	}
@@ -221,14 +273,7 @@ func (b *PGBackend) ValidateRouteProbe(appID, deploymentID, token string) bool {
 
 // RouteProbeScope returns only the scope bound to an authenticated live challenge.
 func (b *PGBackend) RouteProbeScope(appID, deploymentID, token string) string {
-	b.probeMu.Lock()
-	defer b.probeMu.Unlock()
-	for _, c := range b.probeChallenges[smokeChallengeKey(appID, deploymentID)] {
-		if c.expiresAt.After(time.Now()) && subtle.ConstantTimeCompare([]byte(c.token), []byte(token)) == 1 {
-			return c.scope
-		}
-	}
-	return ""
+	return b.routeProbeOptions(appID, deploymentID, token).scope
 }
 func (h *Handler) routeProbeScope(app App, deploymentID, token string) string {
 	if resolver, ok := h.backend.(interface {

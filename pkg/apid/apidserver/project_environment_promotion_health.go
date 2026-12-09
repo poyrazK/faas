@@ -106,6 +106,12 @@ func (s *server) promotionHealthActions() promotionapi.HealthActions {
 		return acct, plan, nil
 	}
 	return promotionapi.HealthActions{
+		CheckQueuedBackup: promotionapi.CheckQueuedPostgresBackups(s.managedPostgres),
+		CheckQueuedWriter: s.observeQueuedPromotionWriter,
+		CheckQueuedSchema: func(ctx context.Context, p state.ProjectEnvironmentPromotion, workloads []state.ProjectEnvironmentPromotionWorkload) api.ProjectPromotionPostgresSchemaObservation {
+			acct, plan, err := planFor(ctx, p, workloads)
+			return s.observeQueuedPromotionPostgresSchema(ctx, p, acct, &plan, err)
+		},
 		RecoveryProbe: s.probePromotionRecovery,
 		RecoveryRecord: func(ctx context.Context, job state.PromotionHealthJob, r *api.ProjectPromotionMigrationRecovery) {
 			s.audit.Emit(ctx, "project.environment.migration_recovery_completed", &job.AccountID, map[string]any{"promotion_id": job.PromotionID, "request_id": r.Request.RequestID, "status": r.Status, "task_id": r.Request.ExpectedTaskID})

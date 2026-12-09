@@ -33,8 +33,8 @@ class AppliedBuild:
     build_status: str | Unset = UNSET
     """Terminal build status added by wait-aware CLI responses."""
     configuration: DeploymentConfigurationStatus | Unset = UNSET
-    """Server-managed cron activation diagnostics. CLI-owned settings are additionally reflected in CLI receipt
-    configuration_complete. Reads never create builds or modify schedules."""
+    """Cron activation and pending self-managed Postgres Changes for this deployment. CLI-owned settings are
+    additionally reflected in CLI receipts."""
     postgres_changes: ProjectPostgresChangesInstall | Unset = UNSET
     """Information the CLI uses to finish a workload’s self-managed capture after rollout."""
     error: str | Unset = UNSET

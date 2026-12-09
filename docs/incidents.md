@@ -107,3 +107,70 @@ has an Acknowledge button and a note form.
 
 The API is `GET /v1/incidents`, `GET /v1/incidents/{id}`,
 `POST /v1/incidents/{id}/acknowledge` and `POST /v1/incidents/{id}/notes`.
+
+## Open a production 5xx regression
+
+Copy the `incident_id` from a [route regression webhook](route-regression-webhooks.md).
+
+```bash
+gregale alert incident get <incident-id>
+```
+
+This read-only lookup uses the app's debugger access and plan. It shows the
+affected and baseline releases and their original request and error counts in
+JSON output. The CLI also shows the recorded 5xx rate change and the command
+for inspecting the exact failed request when retained. The incident keeps the
+original release comparison and sample reference after traffic moves or the
+request expires.
+
+For a registered repair, `show` also identifies the exact merge and candidate,
+the pending approval or production check, and a command to continue when one
+is available. Use the same CLI profile to recover a locally saved approval
+plan. With `--json`, the continuation is in `repair_progress`. After the
+approved traffic switch, Gregale verifies the original GET in the
+background. Reopen the incident to see the result and current traffic.
+
+For a public HTTP app with a literal GET route, use the incident to review
+restoring its baseline.
+
+```bash
+gregale release rollback --from-incident <incident-id>
+```
+
+The CLI shows the affected release, restore target, and preflight findings
+before asking for confirmation. Existing production approvals still apply.
+The failing release must still serve all production traffic. After cutover,
+Gregale checks the recorded GET on the production URL and reports success
+when the exact restored release returns 2xx. Run the same command with the
+same reason to resume an accepted rollback after an interruption.
+
+## Reproduce the regression locally
+
+Use the same incident ID to open a separate checkout for a GitHub-backed
+release with one HTTP workload and a recorded failed GET. The checkout uses
+the failing deployment's repository, commit, and workload directory after
+traffic has moved to the baseline.
+
+```bash
+gregale release repair --from-incident <incident-id> --path ../catalog-repair
+```
+
+Run the command with `--check-fix` after editing. Gregale checks the original
+GET and records the exact Git tree when it returns 2xx. Use `--env-file`
+to supply local test values.
+
+## Submit and verify a private preview
+
+Commit the locally verified tree, then review the fix from the same incident.
+
+```bash
+gregale release fix submit --from-incident <incident-id> --path ../catalog-repair
+```
+
+The review pins the current base, fix commit, and tested tree. Run the emitted
+apply command to open a draft PR. If the response is interrupted, rerun that
+command to recover the same draft and attach it to the incident.
+
+Reopen the incident in hosted MCP to see the draft, fix commit and preview
+status. Its verification action checks the original GET on the private preview
+deployment of that exact commit.

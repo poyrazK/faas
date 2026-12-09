@@ -34,6 +34,7 @@ func (s *server) renderManagedPostgres(w http.ResponseWriter, r *http.Request, l
 			data.Error = "Managed PostgreSQL status is temporarily unavailable."
 		} else {
 			data.Databases = projectManagedPostgresDashboard(databases)
+			data.Recovery = s.managedPostgresRecoveryInbox(r, log, acct, "", "/dashboard/postgres")
 			if s.nativePostgresOperationsEnabled(flagSubject(r, acct)) {
 				storage, err := s.managedPostgres.StorageStatuses(ctx, databases)
 				if err != nil {

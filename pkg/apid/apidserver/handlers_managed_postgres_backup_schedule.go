@@ -46,12 +46,12 @@ func (b postgresBackupBuckets) CheckBackupDestination(ctx context.Context, dest 
 	return b.server.object.CheckPrivateBackupBucket(bucket)
 }
 
-func (b postgresBackupBuckets) PutBackupObject(ctx context.Context, dest postgresexport.BackupDestination, key, mediaType, digest string, size int64, body io.Reader) error {
+func (b postgresBackupBuckets) PutBackupObject(ctx context.Context, dest postgresexport.BackupDestination, key, mediaType, digest string, size int64, openBody func() (io.ReadCloser, error)) error {
 	bucket, err := b.load(ctx, dest)
 	if err != nil {
 		return err
 	}
-	return b.server.object.PutImmutableBackupObject(ctx, bucket, key, mediaType, digest, size, body)
+	return b.server.object.PutImmutableBackupObject(ctx, bucket, key, mediaType, digest, size, openBody)
 }
 
 func (s *server) managedPostgresBackupDatabase(w http.ResponseWriter, r *http.Request, acct state.Account) (managedpostgres.Database, bool) {
@@ -88,11 +88,15 @@ func (s *server) setManagedPostgresBackupSchedule(w http.ResponseWriter, r *http
 		managedPostgresProblem(w, managedpostgres.ErrInvalid)
 		return
 	}
+	if request.VerifyAfterDelivery != nil && *request.VerifyAfterDelivery && s.postgresBackupVerifications == nil {
+		managedPostgresNotConfiguredProblem(w)
+		return
+	}
 	dest, ok := s.authorizePostgresBackupBucket(w, r, acct, db.OrgID, request)
 	if !ok {
 		return
 	}
-	view, err := s.postgresBackupSchedules.Set(r.Context(), acct.ID, db.ID, request.DailyAtUTC, dest)
+	view, err := s.postgresBackupSchedules.Set(r.Context(), acct.ID, db.ID, request.DailyAtUTC, dest, request.VerifyAfterDelivery)
 	if err != nil {
 		if errors.Is(err, managedpostgres.ErrInvalid) || errors.Is(err, managedpostgres.ErrConflict) || errors.Is(err, managedpostgres.ErrNotFound) ||
 			errors.Is(err, managedpostgres.ErrUnavailable) || errors.Is(err, managedpostgres.ErrUnsupported) {
@@ -103,33 +107,55 @@ func (s *server) setManagedPostgresBackupSchedule(w http.ResponseWriter, r *http
 		return
 	}
 	s.audit.Emit(r.Context(), "managed_postgres.backup_schedule.set", &acct.ID, postgresaccess.AuditData(r.Context(), map[string]any{
-		"database_id": db.ID, "bucket_id": view.BucketID, "daily_at_utc": view.DailyAtUTC,
+		"database_id": db.ID, "bucket_id": view.BucketID, "daily_at_utc": view.DailyAtUTC, "verify_after_delivery": view.VerifyAfterDelivery,
 	}))
 	writeJSON(w, http.StatusOK, view)
 }
 
 func (s *server) authorizePostgresBackupBucket(w http.ResponseWriter, r *http.Request, acct state.Account, org string, request api.SetManagedPostgresBackupScheduleRequest) (postgresexport.BackupDestination, bool) {
 	app, err := s.store.AppBySlug(r.Context(), request.BucketApp)
-	if err != nil || app.OrgID != org || !postgresaccess.CanBind(r.Context(), app, acct) {
+	if err != nil {
 		object.BucketProblem(w, state.ErrNotFound)
 		return postgresexport.BackupDestination{}, false
 	}
-	// Apply the same project-key and organization checks as a bucket write
-	// capability while preserving the source database's request fence.
+	dest := postgresexport.BackupDestination{OrgID: org, BucketAppID: app.ID, BucketAccountID: app.AccountID, BucketID: request.BucketID}
+	return dest, s.authorizePostgresBackupDestination(w, r, acct, app, dest)
+}
+
+func (s *server) authorizePostgresBackupDestination(w http.ResponseWriter, r *http.Request, acct state.Account, app state.App, dest postgresexport.BackupDestination) bool {
+	if app.OrgID != dest.OrgID || !postgresaccess.CanBind(r.Context(), app, acct) {
+		object.BucketProblem(w, state.ErrNotFound)
+		return false
+	}
+	return s.authorizeScopedPostgresBackupDestination(w, r, acct, app, dest)
+}
+
+func (s *server) authorizeScopedPostgresBackupDestination(w http.ResponseWriter, r *http.Request, acct state.Account, app state.App, dest postgresexport.BackupDestination) bool {
+	if !s.authorizeScopedPostgresBackupApp(w, r, acct, app, dest.OrgID) {
+		return false
+	}
+	bucket, err := (postgresBackupBuckets{s}).load(r.Context(), dest)
+	if err != nil {
+		object.BucketProblem(w, err)
+		return false
+	}
+	return s.object.AuthorizeBucketData(w, r, bucket, state.ObjectBucketPermissionWrite)
+}
+
+func (s *server) authorizeScopedPostgresBackupApp(w http.ResponseWriter, r *http.Request, acct state.Account, app state.App, org string) bool {
+	if app.OrgID != org {
+		object.BucketProblem(w, state.ErrNotFound)
+		return false
+	}
+	// Preserve the database fence while checking the destination app and bucket.
 	capabilityRequest := r.Clone(r.Context())
 	_, problem := appaccess.AuthorizeRoute(capabilityRequest, s.store, loadOrgAuditFrom(s.audit), actorAccount(r, acct), app,
 		"POST /v1/apps/{slug}/buckets/{bucket}/signed-url")
 	if problem != nil {
 		api.WriteProblem(w, problem)
-		return postgresexport.BackupDestination{}, false
+		return false
 	}
-	dest := postgresexport.BackupDestination{OrgID: org, BucketAppID: app.ID, BucketAccountID: app.AccountID, BucketID: request.BucketID}
-	bucket, err := (postgresBackupBuckets{s}).load(r.Context(), dest)
-	if err != nil {
-		object.BucketProblem(w, err)
-		return postgresexport.BackupDestination{}, false
-	}
-	return dest, s.object.AuthorizeBucketData(w, r, bucket, state.ObjectBucketPermissionWrite)
+	return true
 }
 
 func (s *server) deleteManagedPostgresBackupSchedule(w http.ResponseWriter, r *http.Request, acct state.Account) {

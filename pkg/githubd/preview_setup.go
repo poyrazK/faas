@@ -17,7 +17,10 @@ import (
 // the PR head, the plan or the account must change first. Its reason is
 // written to the pull request, which can be public, so it carries only what
 // the repository or the account owner already knows.
-type previewSetupError struct{ reason string }
+type previewSetupError struct {
+	reason                string
+	configurationRecorded bool
+}
 
 func (e *previewSetupError) Error() string { return "githubd: preview setup: " + e.reason }
 
@@ -53,13 +56,8 @@ func enqueueSetupFailure(workload string, err error) error {
 	case codes.ResourceExhausted:
 		return previewSetupFailure("%s could not be built: %s", workload, message)
 	case codes.InvalidArgument:
-		// apid's refusals of the repository's own files. A secret scan names
-		// files, lines and providers, never the values.
-		for _, customerFile := range []string{"source manifest: ", "release command: ", "gregale.yaml settings: ",
-			"build: ", "secret scan: ", "stateless contract: "} {
-			if strings.HasPrefix(message, customerFile) {
-				return previewSetupFailure("%s could not be built: %s", workload, message)
-			}
+		if reason, ok := githubdgrpc.SourceRejection(err); ok {
+			return previewSetupFailure("%s could not be built: %s", workload, reason)
 		}
 	case codes.FailedPrecondition:
 		return previewSetupFailure("the Gregale account cannot deploy right now; open the Gregale dashboard for details")
@@ -72,10 +70,6 @@ func enqueueSetupFailure(workload string, err error) error {
 // moves the set to this head, so the previous head's deployments can no
 // longer turn the check green.
 func (s *Service) reportPreviewSetupFailure(ctx context.Context, ev PullRequestEvent, target pullRequestTarget, reason string) {
-	slug, err := previewSlug(target.parent.Slug, ev.Number)
-	if err != nil {
-		return
-	}
 	head := state.PRPreviewHead{InstallationID: target.install.InstallationID, RepoFullName: ev.Repository.FullName,
 		PRNumber: ev.Number, CommitSHA: ev.PullRequest.HeadSHA}
 	if recorder, ok := s.Reconcile.Store.(state.PRPreviewSetupFailureStore); ok {
@@ -84,6 +78,16 @@ func (s *Service) reportPreviewSetupFailure(ctx context.Context, ev PullRequestE
 				"repo", head.RepoFullName, "pr", head.PRNumber)
 		}
 	}
+	s.publishPreviewSetupFailure(ctx, ev, target, reason)
+}
+
+func (s *Service) publishPreviewSetupFailure(ctx context.Context, ev PullRequestEvent, target pullRequestTarget, reason string) {
+	slug, err := previewSlug(target.parent.Slug, ev.Number)
+	if err != nil {
+		return
+	}
+	head := state.PRPreviewHead{InstallationID: target.install.InstallationID, RepoFullName: ev.Repository.FullName,
+		PRNumber: ev.Number, CommitSHA: ev.PullRequest.HeadSHA}
 	previewURL := "https://" + previewHostnameForSlug(slug)
 	if err := s.writePreviewCheck(ctx, head.InstallationID, head.RepoFullName, head.CommitSHA,
 		githubdgrpc.CheckPhaseFailed, previewURL, "Preview failed: "+reason); err != nil {

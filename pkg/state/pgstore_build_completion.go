@@ -124,5 +124,12 @@ func (s *PgStore) FailBuild(ctx context.Context, claim Build, fc FailureClass, m
 	if err := rebalanceTrafficAfterFailure(ctx, tx, appID, claim.DeploymentID); err != nil {
 		return err
 	}
+	if claim.Kind == DeploymentKindPreview {
+		// Publish the final build error with the terminal status so a forward
+		// reader cannot drain the build before this line has committed.
+		if _, err := tx.Exec(ctx, appendDeploymentBuildLogSQL, claim.DeploymentID, "FAILED: "+message+"\n"); err != nil {
+			return err
+		}
+	}
 	return tx.Commit(ctx)
 }

@@ -7,7 +7,10 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
+    from ..models.managed_postgres_lock_blocker_session import ManagedPostgresLockBlockerSession
     from ..models.managed_postgres_lock_wait import ManagedPostgresLockWait
 
 
@@ -29,6 +32,8 @@ class ManagedPostgresActivitySample:
     oldest_idle_transaction_ms: int
     lock_waits: int
     blocked_sessions: list[ManagedPostgresLockWait]
+    blocker_sessions: list[ManagedPostgresLockBlockerSession] | Unset = UNSET
+    """Sessions in the selected database observed blocking sampled waiters."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -53,6 +58,13 @@ class ManagedPostgresActivitySample:
             blocked_sessions_item = blocked_sessions_item_data.to_dict()
             blocked_sessions.append(blocked_sessions_item)
 
+        blocker_sessions: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.blocker_sessions, Unset):
+            blocker_sessions = []
+            for blocker_sessions_item_data in self.blocker_sessions:
+                blocker_sessions_item = blocker_sessions_item_data.to_dict()
+                blocker_sessions.append(blocker_sessions_item)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -68,11 +80,14 @@ class ManagedPostgresActivitySample:
                 "blocked_sessions": blocked_sessions,
             }
         )
+        if blocker_sessions is not UNSET:
+            field_dict["blocker_sessions"] = blocker_sessions
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.managed_postgres_lock_blocker_session import ManagedPostgresLockBlockerSession
         from ..models.managed_postgres_lock_wait import ManagedPostgresLockWait
 
         d = dict(src_dict)
@@ -99,6 +114,15 @@ class ManagedPostgresActivitySample:
 
             blocked_sessions.append(blocked_sessions_item)
 
+        _blocker_sessions = d.pop("blocker_sessions", UNSET)
+        blocker_sessions: list[ManagedPostgresLockBlockerSession] | Unset = UNSET
+        if _blocker_sessions is not UNSET:
+            blocker_sessions = []
+            for blocker_sessions_item_data in _blocker_sessions:
+                blocker_sessions_item = ManagedPostgresLockBlockerSession.from_dict(blocker_sessions_item_data)
+
+                blocker_sessions.append(blocker_sessions_item)
+
         managed_postgres_activity_sample = cls(
             sampled_at=sampled_at,
             connections=connections,
@@ -109,6 +133,7 @@ class ManagedPostgresActivitySample:
             oldest_idle_transaction_ms=oldest_idle_transaction_ms,
             lock_waits=lock_waits,
             blocked_sessions=blocked_sessions,
+            blocker_sessions=blocker_sessions,
         )
 
         managed_postgres_activity_sample.additional_properties = d
