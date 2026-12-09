@@ -2,14 +2,37 @@ package apptaskproto
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"net"
 	"testing"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/objectreadprobe"
 )
 
 func testRequest() Request {
 	return Request{Version: Version, TaskID: "task-1", Command: []string{"bin/console", "cleanup"}, TimeoutSeconds: 2, MaxOutputBytes: 1024}
+}
+
+func TestRestoredObjectRequestRequiresNewGuestVersion(t *testing.T) {
+	sum := sha256.Sum256([]byte("restored object"))
+	spec := objectreadprobe.Spec{Prefix: "ASSETS", Endpoint: "https://s3.gregale.dev", Region: "us-east-1",
+		Bucket: "assets", Key: "restored/report", SHA256: base64.StdEncoding.EncodeToString(sum[:])}
+	req := testRequest()
+	req.Command = spec.Args()
+	if err := req.Validate(); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("legacy protocol accepted restored object: %v", err)
+	}
+	req.Version = ObjectStorageReadVersion
+	if err := req.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	req.CommandShell = true
+	if err := req.Validate(); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("shell command accepted: %v", err)
+	}
 }
 
 func TestClientServeRoundTrip(t *testing.T) {

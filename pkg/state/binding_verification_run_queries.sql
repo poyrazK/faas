@@ -25,6 +25,12 @@ AND d.rootfs_key<>''
 FOR SHARE OF d,c,p;
 -- name: SetVerificationRunTaskDeadline :exec
 UPDATE app_tasks SET start_deadline_at=sqlc.arg(expires_at) WHERE id=sqlc.arg(id);
+-- name: LockRestoredObjectVerificationWaitTasks :many
+SELECT id, deployment_id, deployment_scope, binding_verification, status, start_deadline_at, cancel_requested_at
+FROM app_tasks
+WHERE account_id=sqlc.arg(account_id) AND app_id=sqlc.arg(app_id) AND id=ANY(sqlc.arg(task_ids)::uuid[])
+ORDER BY id
+FOR SHARE;
 -- name: DeleteExpiredBindingVerificationRunReceipts :exec
 DELETE FROM binding_verification_runs WHERE app_id=sqlc.arg(app_id) AND graph_run_id IS NULL AND expires_at < clock_timestamp()-interval '1 day';
 -- name: CountUnfinishedVerificationResources :one
