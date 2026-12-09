@@ -45,6 +45,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/previewconfig"
 	"github.com/onebox-faas/faas/pkg/apid/previewdb"
 	"github.com/onebox-faas/faas/pkg/apid/release"
+	"github.com/onebox-faas/faas/pkg/githubdgrpc"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/grpcerr"
 	"github.com/onebox-faas/faas/pkg/sourcecontext"
@@ -234,7 +235,7 @@ const notifyAppField = "app"
 // continue past a stale binding). Returns ResourceExhausted when the
 // plan's SourceTarballMaxMB is exceeded — the githubd dispatcher logs
 // + skips the affected app.
-func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.EnqueueBuildRequest) (*githubdpb.EnqueueBuildResponse, error) {
+func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.EnqueueBuildRequest) (_ *githubdpb.EnqueueBuildResponse, err error) {
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "EnqueueBuild: nil request")
 	}
@@ -368,6 +369,13 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "EnqueueBuild: account lookup: %v", err)
 	}
+	// A refusal of the commit's own files creates no deployment, so without
+	// this record a rejected push showed nowhere in the dashboard.
+	defer func() {
+		if err != nil {
+			g.recordSourceRejection(context.WithoutCancel(ctx), acct, app, req, err)
+		}
+	}()
 	// Plan, billing status, holds and the deploy rate belong to the app's
 	// resource owner: the organization for an organization app, as on the API
 	// path. Checking the namespace account let a suspended organization keep
@@ -937,20 +945,56 @@ func (g *githubdBridge) recordDeploymentActivity(ctx context.Context, acct state
 		SourceType: "deployment.requested", SourceID: res.DeploymentID,
 		Data: activityData(map[string]any{"source": "github", "repo": req.RepoFullName, "branch": req.Branch, "phase": "requested"}),
 	}
+	if err := g.storeActivity(ctx, store, entry); err != nil {
+		g.log.Warn("githubd bridge: record deployment activity", "deployment", res.DeploymentID, "err", err)
+	}
+}
+
+// recordSourceRejection records apid's refusal of a commit's own files as org
+// activity. The refusal happens before a deployment exists, so the dashboard
+// had no trace of a push the secret scan or the manifest checks rejected. One
+// row per app, scope and commit: a redelivery of the same push adds nothing.
+func (g *githubdBridge) recordSourceRejection(ctx context.Context, acct state.Account, app state.App, req *githubdpb.EnqueueBuildRequest, err error) {
+	reason, ok := githubdgrpc.SourceRejection(err)
+	if !ok {
+		return
+	}
+	// A PR preview reports through its preview set, check and comment; one
+	// feed row per preview head would bury the pushes that matter.
+	if eventKindToDeploymentKind(req.EventKind) == state.DeploymentKindPreview && !req.EnvironmentBranch {
+		return
+	}
+	store, ok := g.store.(githubdBridgeActivityStore)
+	if !ok {
+		return
+	}
+	entry := g.newDeploymentActivity(ctx, acct, app, req)
+	if entry == nil {
+		return
+	}
+	// Keyed by app, scope and commit: one commit pushed to two branches that
+	// deploy the app to different scopes is refused twice.
+	entry.Kind, entry.SourceType = "deploy.rejected", "deployment.rejected"
+	entry.SourceID = fmt.Sprintf("%s:%s@%s", app.ID, req.DeploymentScope, req.CommitSha)
+	entry.Data = activityData(map[string]any{"source": "github", "repo": req.RepoFullName, "branch": req.Branch,
+		"scope": req.DeploymentScope, "commit": req.CommitSha, "phase": "rejected", "reason": reason})
+	if err := g.storeActivity(ctx, store, *entry); err != nil {
+		g.log.Warn("githubd bridge: record rejected deployment activity", "app", app.ID, "err", err)
+	}
+}
+
+// storeActivity writes entry through the activity outbox when the store has
+// one, so subscribers hear about it, and appends it directly otherwise.
+func (g *githubdBridge) storeActivity(ctx context.Context, store githubdBridgeActivityStore, entry state.OrgActivity) error {
 	if outbox, ok := g.store.(state.OrgActivityOutboxStore); ok {
 		id, err := outbox.EnqueueOrgActivityOutbox(ctx, entry)
 		if err == nil {
 			_, err = outbox.DeliverOrgActivityOutbox(ctx, id)
 		}
-		if err != nil {
-			g.log.Warn("githubd bridge: enqueue deployment activity", "deployment", res.DeploymentID, "err", err)
-		}
-		return
+		return err
 	}
 	_, err := store.AppendOrgActivity(ctx, entry)
-	if err != nil {
-		g.log.Warn("githubd bridge: append deployment activity", "deployment", res.DeploymentID, "err", err)
-	}
+	return err
 }
 
 // asGRPC maps a state.Store error (or any error wrapping a

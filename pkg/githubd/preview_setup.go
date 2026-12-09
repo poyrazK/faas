@@ -56,13 +56,8 @@ func enqueueSetupFailure(workload string, err error) error {
 	case codes.ResourceExhausted:
 		return previewSetupFailure("%s could not be built: %s", workload, message)
 	case codes.InvalidArgument:
-		// apid's refusals of the repository's own files. A secret scan names
-		// files, lines and providers, never the values.
-		for _, customerFile := range []string{"source manifest: ", "release command: ", "gregale.yaml settings: ",
-			"build: ", "secret scan: ", "stateless contract: "} {
-			if strings.HasPrefix(message, customerFile) {
-				return previewSetupFailure("%s could not be built: %s", workload, message)
-			}
+		if reason, ok := githubdgrpc.SourceRejection(err); ok {
+			return previewSetupFailure("%s could not be built: %s", workload, reason)
 		}
 	case codes.FailedPrecondition:
 		return previewSetupFailure("the Gregale account cannot deploy right now; open the Gregale dashboard for details")
