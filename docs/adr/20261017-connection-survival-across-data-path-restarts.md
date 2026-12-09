@@ -1044,6 +1044,7 @@ its own.
     - **Still open.**
       - The bridge does not yet check that a data connection's peer is
         `faas-forward`; the socket's group and mode bound who connects.
+        Closed on 2026-12-09, see "Data peer check" below.
       - The session hello does not name the instance.
       - Nothing scrapes forwardd's metrics yet.
   - Slice 6, overlay listener and registration (2026-12-08).
@@ -1134,6 +1135,21 @@ its own.
     - **Not routed.** schedd's environment-qualification probes stay on
       vmmd. They are one-shot requests through schedd's own vmmd client,
       and a restart only fails the probe, which reruns.
+  - Data peer check (2026-12-09), closing slice 5c's first gap.
+    - **vmmd.** When it shares a unit bridge's socket directory, vmmd also
+      looks up the user named like `FAAS_FORWARD_GROUP` (forwardd_service
+      creates `faas-forward` as both) and passes its uid as
+      `FAAS_BRIDGE_DATA_PEER_UID`. With no such user it shares nothing, and
+      forwards stay on vmmd.
+    - **Bridge.** With the group socket and a valid uid, the data socket is
+      0660 and its listener reads `SO_PEERCRED` on every connection. It
+      admits only uid 0 (vmmd) and forwardd's uid, and closes and logs any
+      other peer, so no other member of the group gets in. Without a valid
+      uid the socket stays 0600.
+    - **Skew.** A bridge that an older vmmd starts from a newer binary gets
+      the group flag without the uid, so its socket stays 0600. forwardd
+      then cannot reach that bridge and the gateway falls back to vmmd
+      until vmmd restarts on the new release.
 
   After P2, a vmmd restart cuts nothing, given vmmd adoption.
 - **P3 Generations.**

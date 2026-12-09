@@ -125,6 +125,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/bridgecompletion"
 	"github.com/onebox-faas/faas/pkg/bridgeproc"
+	"github.com/onebox-faas/faas/pkg/forwardstream"
 	"github.com/onebox-faas/faas/pkg/instancebridge"
 )
 
@@ -204,12 +205,21 @@ func main() {
 
 	// chmod 0600 — only vmmd (and the jailer user) can dial this
 	// socket; 0660 adds forwardd's group when vmmd shared the socket
-	// directory with it (dataSocketMode). Per spec §11 the host
+	// directory with it (dataSocketPolicy). Per spec §11 the host
 	// /var/run/faas/stream/ is mode 0700 so this is belt-and-braces, but
 	// the explicit chmod is the source of truth per the manpage convention.
-	if err := os.Chmod(bind, dataSocketMode()); err != nil {
+	mode, admit := dataSocketPolicy(os.Getenv)
+	if err := os.Chmod(bind, mode); err != nil {
 		fmt.Fprintf(os.Stderr, "chmod %s: %v\n", bind, err)
 		os.Exit(3)
+	}
+	var data net.Listener = ln
+	if admit != nil {
+		// The group admits forwardd; the peer check admits only vmmd and
+		// forwardd's uid, so no other member of the group gets in.
+		data = forwardstream.PeerFilter(ln, admit, func(uid int, err error) {
+			slog.Warn("vmmd-stream-bridge: refused a data connection", "peer_uid", uid, "err", err)
+		})
 	}
 
 	// the gRPC ForwardHTTPStream returns; the bridge exits cleanly
@@ -232,7 +242,7 @@ func main() {
 
 	// Raw, TCP and UDP sessions share the socket (connection-survival ADR
 	// §2, P1b): each starts with a hello, HTTP connections never do.
-	httpLn := instancebridge.Split(ctx, ln, &instancebridge.Sessions{GuestIP: guestIP, Dial: dialGuest, Counters: counters})
+	httpLn := instancebridge.Split(ctx, data, &instancebridge.Sessions{GuestIP: guestIP, Dial: dialGuest, Counters: counters})
 	errc := make(chan error, 1)
 	go func() {
 		err := srv.Serve(httpLn)
@@ -760,12 +770,21 @@ func parseDeadline(s string) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("not a duration or RFC3339 timestamp")
 }
 
-// dataSocketMode is the data socket's mode: 0600, or 0660 when vmmd shared
-// the socket directory with forwardd's group (FAAS_BRIDGE_SOCKET_GROUP=1,
-// connection-survival ADR §6). The control socket is always 0600.
-func dataSocketMode() os.FileMode {
-	if os.Getenv("FAAS_BRIDGE_SOCKET_GROUP") == "1" {
-		return 0o660
+// dataSocketPolicy is the data socket's mode and the peers it admits.
+// Alone it is 0600 with no peer check: only vmmd (root) and the bridge's own
+// uid can connect. When vmmd shared the socket directory with forwardd's
+// group (FAAS_BRIDGE_SOCKET_GROUP=1) and named forwardd's uid
+// (FAAS_BRIDGE_DATA_PEER_UID), the socket is 0660 and admits only uid 0 and
+// that uid (connection-survival ADR §6). A shared directory without a valid
+// uid keeps 0600, so forwardd cannot connect and vmmd keeps forwarding. The
+// control socket is always 0600.
+func dataSocketPolicy(getenv func(string) string) (os.FileMode, func(uid int) bool) {
+	if getenv("FAAS_BRIDGE_SOCKET_GROUP") != "1" {
+		return 0o600, nil
 	}
-	return 0o600
+	forward, err := strconv.Atoi(strings.TrimSpace(getenv("FAAS_BRIDGE_DATA_PEER_UID")))
+	if err != nil || forward <= 0 {
+		return 0o600, nil
+	}
+	return 0o660, func(uid int) bool { return uid == 0 || uid == forward }
 }

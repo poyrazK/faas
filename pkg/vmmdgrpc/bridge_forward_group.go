@@ -19,8 +19,36 @@ const forwardGroupEnv = "FAAS_FORWARD_GROUP"
 // sets it on a unit bridge whose socket directory it shared.
 const bridgeSocketGroupEnv = "FAAS_BRIDGE_SOCKET_GROUP"
 
-// lookupGroup is user.LookupGroup; tests replace it.
-var lookupGroup = user.LookupGroup
+// bridgeDataPeerUIDEnv names forwardd's uid to a bridge whose data socket
+// vmmd shared: the bridge admits only uid 0 (vmmd) and that uid
+// (connection-survival ADR §6).
+const bridgeDataPeerUIDEnv = "FAAS_BRIDGE_DATA_PEER_UID"
+
+// lookupGroup is user.LookupGroup and lookupUser is user.Lookup; tests
+// replace them.
+var (
+	lookupGroup = user.LookupGroup
+	lookupUser  = user.Lookup
+)
+
+// forwardUserID returns the uid of the user named like FAAS_FORWARD_GROUP:
+// forwardd_service creates faas-forward as both, with the group as the
+// user's only group.
+func forwardUserID() (int, bool) {
+	name := os.Getenv(forwardGroupEnv)
+	if name == "" {
+		return 0, false
+	}
+	u, err := lookupUser(name)
+	if err != nil {
+		return 0, false
+	}
+	uid, err := strconv.Atoi(u.Uid)
+	if err != nil || uid <= 0 {
+		return 0, false
+	}
+	return uid, true
+}
 
 // forwardGroupID returns the gid of FAAS_FORWARD_GROUP, or false when it is
 // unset or unknown. An unknown group shares nothing: forwardd then finds no
@@ -52,11 +80,16 @@ func registryGroup() int {
 // shareSocketDir hands a unit bridge's socket directory to forwardd's group:
 // the bridge uid owns it, the group may enter it, and setgid gives the
 // sockets the bridge binds there that group. It returns the environment
-// that asks the bridge for a group-writable data socket, or none when no
-// group is configured.
+// that asks the bridge for a group-writable data socket that admits only
+// vmmd and forwardd's uid, or none when no group, or no forwardd user, is
+// configured.
 func (b bridgeIdentity) shareSocketDir(socket string) ([]string, error) {
 	gid, ok := forwardGroupID()
 	if !ok || !b.unprivileged() {
+		return nil, nil
+	}
+	uid, ok := forwardUserID()
+	if !ok {
 		return nil, nil
 	}
 	dir := filepath.Dir(socket)
@@ -66,5 +99,5 @@ func (b bridgeIdentity) shareSocketDir(socket string) ([]string, error) {
 	if err := os.Chmod(dir, 0o750|os.ModeSetgid); err != nil {
 		return nil, fmt.Errorf("share bridge socket directory: %w", err)
 	}
-	return []string{bridgeSocketGroupEnv + "=1"}, nil
+	return []string{bridgeSocketGroupEnv + "=1", bridgeDataPeerUIDEnv + "=" + strconv.Itoa(uid)}, nil
 }
