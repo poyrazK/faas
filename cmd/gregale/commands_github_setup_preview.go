@@ -1,11 +1,17 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"strconv"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/previewbrowserworkflow"
+	"github.com/onebox-faas/faas/pkg/verifycontract"
 )
 
 const githubSetupPreviewCheckName = "Gregale preview verification"
@@ -16,12 +22,14 @@ type githubSetupFirstPreview struct {
 	Protection         string `json:"protection"`
 	ConfigurationScope string `json:"configuration_scope"`
 	ConfigurationCheck string `json:"configuration_check"`
-	CheckName          string `json:"check_name"`
+	CheckName          string `json:"check_name,omitempty"`
+	CheckNamePrefix    string `json:"check_name_prefix,omitempty"`
+	ContractPath       string `json:"contract_path,omitempty"`
 	PullRequestsURL    string `json:"pull_requests_url"`
 	InspectCommand     string `json:"inspect_command"`
 }
 
-func githubSetupPreviewHandoff(receipt githubSetupReceipt) *githubSetupFirstPreview {
+func githubSetupPreviewHandoff(receipt githubSetupReceipt, nativeContractPath string) *githubSetupFirstPreview {
 	if receipt.VerifyPreview == "" {
 		return nil
 	}
@@ -41,6 +49,12 @@ func githubSetupPreviewHandoff(receipt githubSetupReceipt) *githubSetupFirstPrev
 		}
 	} else if receipt.PolicyPatch != nil && receipt.PolicyPatch.RootDir != nil {
 		next.SourceRoot = *receipt.PolicyPatch.RootDir
+	}
+	if nativeContractPath != "" {
+		next.CheckName = ""
+		next.CheckNamePrefix = "gregale-preview"
+		next.ContractPath = nativeContractPath
+		next.SourceRoot = filepath.ToSlash(filepath.Dir(nativeContractPath))
 	}
 	if next.SourceRoot == "" && receipt.Policy != nil {
 		next.SourceRoot = "."
@@ -64,10 +78,73 @@ func (next githubSetupFirstPreview) write(receipt githubSetupReceipt) {
 	if receipt.DryRun {
 		_, _ = fmt.Fprintln(osStdout, "  Apply setup first.")
 	}
-	_, _ = fmt.Fprintf(osStdout, "  Commit and push %s if needed, then open a ready-for-review PR.\n", receipt.WorkflowPath)
+	if next.ContractPath != "" {
+		_, _ = fmt.Fprintf(osStdout, "  Commit and push %s and any changes to %s, then open a ready-for-review PR.\n", next.ContractPath, receipt.WorkflowPath)
+		_, _ = fmt.Fprintf(osStdout, "  The GitHub App check starting with %q runs GET %s on the current head and links to the exact review or logs.\n", next.CheckNamePrefix, receipt.VerifyPreview)
+		_, _ = fmt.Fprintln(osStdout, "  This GET also gates deployments that use the same contract.")
+		_, _ = fmt.Fprintln(osStdout, "  Confirm the native check on a test PR before replacing a required Actions check.")
+	} else {
+		_, _ = fmt.Fprintf(osStdout, "  Commit and push %s if needed, then open a ready-for-review PR.\n", receipt.WorkflowPath)
+		_, _ = fmt.Fprintf(osStdout, "  Wait for %q to pass GET %s on the current head. Its summary links to the exact review or logs.\n", next.CheckName, receipt.VerifyPreview)
+	}
 	_, _ = fmt.Fprintf(osStdout, "  Pull requests: %s\n", next.PullRequestsURL)
-	_, _ = fmt.Fprintf(osStdout, "  Wait for %q to pass GET %s on the current head. Its summary links to the exact review or logs.\n", next.CheckName, receipt.VerifyPreview)
 	_, _ = fmt.Fprintf(osStdout, "  Set PR_URL to the pull request URL, then run %s\n", next.InspectCommand)
+}
+
+// Read the existing contract. Creating or changing one here could also change
+// the checks that gate production, so setup only validates the selected GET.
+func githubSetupReadNativePreviewContract(repoRoot, sourceRoot string) (path, contractPath string, err error) {
+	relative := filepath.Join(sourceRoot, verifycontract.FileName)
+	root, err := os.OpenRoot(repoRoot)
+	if err != nil {
+		return "", "", err
+	}
+	defer root.Close()
+
+	info, err := root.Lstat(relative)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", "", fmt.Errorf("add %s with a required GET selected by preview_response_check; see the Verification contracts docs", relative)
+	}
+	if err != nil {
+		return "", "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", "", fmt.Errorf("%s must be a regular file", relative)
+	}
+	file, err := root.Open(relative)
+	if err != nil {
+		return "", "", err
+	}
+	defer file.Close()
+
+	raw, err := io.ReadAll(io.LimitReader(file, verifycontract.MaxContractBytes+1))
+	if err != nil {
+		return "", "", err
+	}
+	contract, err := verifycontract.ParseYAML(raw)
+	if err != nil {
+		return "", "", fmt.Errorf("%s: %w", relative, err)
+	}
+	for _, check := range contract.Checks {
+		if check.Name == contract.PreviewResponseCheck {
+			// ParseYAML has checked that the selected check is a required GET.
+			return check.HTTP.Path, filepath.ToSlash(relative), nil
+		}
+	}
+	return "", "", fmt.Errorf("set preview_response_check in %s to select a required GET", relative)
+}
+
+func githubSetupRequireNativePreviewCapability(ctx context.Context, client *Client) error {
+	capabilities, err := client.GetCapabilities(ctx)
+	if err != nil {
+		return fmt.Errorf("read account capabilities: %w", err)
+	}
+	for _, capability := range capabilities.Capabilities {
+		if capability.Key == "verification-contracts" && capability.Enabled {
+			return nil
+		}
+	}
+	return errors.New("verification contracts are unavailable for this account; use --verify-preview with an app-relative GET path")
 }
 
 type githubSetupPreviewVerification struct {

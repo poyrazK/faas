@@ -71,6 +71,7 @@ func cmdGithubSetup(args []string) int {
 	preview := fs.Bool("preview", false, "enable pull-request previews")
 	noPreview := fs.Bool("no-preview", false, "disable pull-request previews")
 	verifyPreview := fs.String("verify-preview", "", "enable PR previews and verify this app-relative GET path")
+	nativePreview := fs.Bool("native-preview-verification", false, "verify PR previews with the existing gregale.verify.yaml contract")
 	browserChecks := fs.String("browser-checks", "", "run this repository-relative Playwright spec against each private PR deployment")
 	requirePreviewBrowser := fs.String("require-preview-browser-check", "", "prepare an advisory Playwright check for the private PR preview environment, or clear it with an empty value")
 	verifyProduction := fs.String("verify-production", "", "stage production releases at 0% and require a passing GET to this path")
@@ -94,7 +95,7 @@ func cmdGithubSetup(args []string) int {
 	force := fs.Bool("force", false, "overwrite an existing workflow file")
 
 	flags, positional := splitArgsForFlags(args, "preview", "no-preview", "preview-bots", "no-preview-bots",
-		"preview-drafts", "no-preview-drafts", "dry-run", "force", "pin-action", "enable-action-updates", "after-production-verified")
+		"preview-drafts", "no-preview-drafts", "dry-run", "force", "pin-action", "enable-action-updates", "after-production-verified", "native-preview-verification")
 	if err := fs.Parse(flags); err != nil {
 		return 1
 	}
@@ -156,6 +157,12 @@ func cmdGithubSetup(args []string) int {
 	})
 	if *requirePreviewBrowser != "" && (!api.ValidBrowserCheckSpec(*requirePreviewBrowser) || browserChecksSet) {
 		return printErr("Invalid --require-preview-browser-check", errors.New("choose one repository-relative Playwright spec"))
+	}
+	if *nativePreview {
+		if verifyPreviewSet || *noPreview || *previewMode == "branch" {
+			return printErr("Invalid --native-preview-verification", errors.New("use app-mode PR previews and choose one of --native-preview-verification and --verify-preview"))
+		}
+		*preview = true
 	}
 	if verifyPreviewSet || browserChecksSet || *requirePreviewBrowser != "" {
 		if verifyPreviewSet && (!api.ValidDeploymentResponseCheckPath(*verifyPreview) || strings.Contains(*verifyPreview, "${{")) {
@@ -273,7 +280,15 @@ func cmdGithubSetup(args []string) int {
 	if *previewMode != "" {
 		policyPatch.PreviewMode = previewMode
 	}
+	previewCheckPath := verification.Path
+	var nativeContractPath string
 	if *dryRun {
+		if *nativePreview {
+			previewCheckPath, nativeContractPath, err = githubSetupReadNativePreviewContract(root, *rootDir)
+			if err != nil {
+				return printErr("Could not prepare native preview verification", err)
+			}
+		}
 		if repoName == "" {
 			return printErr("Dry run needs --repo", errors.New("pass --repo OWNER/NAME so the workflow can be rendered without reading remote state"))
 		}
@@ -306,7 +321,7 @@ func cmdGithubSetup(args []string) int {
 			WorkflowPath:        workflowPath,
 			Rollout:             *rollout,
 			WaitFor:             *waitFor,
-			VerifyPreview:       verification.Path,
+			VerifyPreview:       previewCheckPath,
 			BrowserChecks:       verification.BrowserSpec,
 			RequireBrowserCheck: *requireBrowserCheck,
 			VerifyProduction:    *verifyProduction,
@@ -320,7 +335,7 @@ func cmdGithubSetup(args []string) int {
 			receipt.ActionUpdatesChanged = actionUpdates.Changed
 			receipt.ActionUpdatesContent = string(actionUpdates.Desired)
 		}
-		receipt.FirstPreview = githubSetupPreviewHandoff(receipt)
+		receipt.FirstPreview = githubSetupPreviewHandoff(receipt, nativeContractPath)
 		return renderGithubSetupReceipt(receipt, existing, exists)
 	}
 
@@ -376,7 +391,7 @@ func cmdGithubSetup(args []string) int {
 			policyPatch.PreviewBrowserWorkflow = &workflowPath
 		}
 	}
-	if (verification.Path != "" || verification.BrowserSpec != "") && currentPolicy.PreviewMode == "branch" && *previewMode != "app" {
+	if (*nativePreview || verification.Path != "" || verification.BrowserSpec != "") && currentPolicy.PreviewMode == "branch" && *previewMode != "app" {
 		return printErr("Invalid preview checks", errors.New("the app uses branch previews; pass --preview-mode app to switch explicitly"))
 	}
 	if currentPolicy.ProjectID == "" {
@@ -387,6 +402,19 @@ func cmdGithubSetup(args []string) int {
 			return printErr("--"+flag+" needs a project-backed app", errors.New("an app without a project can bind a repository, hand production deploys to GitHub Actions and turn previews on or off; preview tuning, root directory, ignored paths and branch mappings are project settings"))
 		}
 		policyPatch = &api.GitHubDeploymentPolicyPatch{ProductionTrigger: policyPatch.ProductionTrigger, PreviewEnabled: policyPatch.PreviewEnabled}
+	}
+	if *nativePreview {
+		sourceRoot := currentPolicy.RootDir
+		if policyPatch.RootDir != nil {
+			sourceRoot = *policyPatch.RootDir
+		}
+		previewCheckPath, nativeContractPath, err = githubSetupReadNativePreviewContract(root, sourceRoot)
+		if err != nil {
+			return printErr("Could not prepare native preview verification", err)
+		}
+		if err := githubSetupRequireNativePreviewCapability(ctx, client); err != nil {
+			return printErr("Native preview verification unavailable", err)
+		}
 	}
 	bindInstallation := *installationID
 	if bindInstallation == 0 {
@@ -451,7 +479,7 @@ func cmdGithubSetup(args []string) int {
 		WorkflowPath:        workflowPath,
 		Rollout:             *rollout,
 		WaitFor:             *waitFor,
-		VerifyPreview:       verification.Path,
+		VerifyPreview:       previewCheckPath,
 		BrowserChecks:       verification.BrowserSpec,
 		RequireBrowserCheck: *requireBrowserCheck,
 		VerifyProduction:    *verifyProduction,
@@ -516,7 +544,7 @@ func cmdGithubSetup(args []string) int {
 		receipt.Policy = &policy
 	}
 
-	receipt.FirstPreview = githubSetupPreviewHandoff(receipt)
+	receipt.FirstPreview = githubSetupPreviewHandoff(receipt, nativeContractPath)
 
 	return renderGithubSetupReceipt(receipt, existing, exists)
 }

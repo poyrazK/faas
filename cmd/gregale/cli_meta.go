@@ -2611,7 +2611,7 @@ var cliCommands = []cliCommand{
 				{Name: "branch", Short: "production branch (defaults to the repository's default branch)", Value: "BRANCH"},
 				{Name: "deploy-branches", Short: "branch=scope mappings", Value: "MAPPINGS"},
 			}},
-			{Name: "setup", Short: "Bind GitHub, configure previews, and write an Actions workflow", Examples: []string{"gregale github setup my-api --repo acme/my-api --dry-run", "gregale github setup my-api --repo acme/my-api --verify-preview /healthz", "gregale github setup my-api --repo acme/my-api --wait-for CI"}, Positionals: []string{"<slug>"}, Flags: []cliFlag{
+			{Name: "setup", Short: "Bind GitHub, configure previews, and write an Actions workflow", Examples: []string{"gregale github setup my-api --repo acme/my-api --dry-run", "gregale github setup my-api --repo acme/my-api --verify-preview /healthz", "gregale github setup my-api --repo acme/my-api --native-preview-verification", "gregale github setup my-api --repo acme/my-api --wait-for CI"}, Positionals: []string{"<slug>"}, Flags: []cliFlag{
 				{Name: "repo", Short: "GitHub repository OWNER/NAME (required for a dry run)", Value: "OWNER/NAME"},
 				{Name: "production-branch", Short: "production branch (default: current binding or the repository's default branch)", Value: "BRANCH"},
 				{Name: "installation-id", Short: "GitHub App installation id (the app's, or the account's only one, when omitted)", Value: "ID"},
@@ -2624,6 +2624,7 @@ var cliCommands = []cliCommand{
 				{Name: "no-preview", Short: "disable pull-request previews"},
 				{Name: "browser-checks", Short: "run a repository-relative Playwright spec on every private PR deployment", Value: "SPEC"},
 				{Name: "require-preview-browser-check", Value: "SPEC", Short: "prepare an advisory Playwright check for the private PR preview environment, or clear it with an empty value"},
+				{Name: "native-preview-verification", Short: "enable native PR verification from an existing gregale.verify.yaml contract"},
 				{Name: "verify-preview", Short: "enable app-mode PR previews and verify this app-relative GET path in GitHub Actions", Value: "PATH"},
 				{Name: "verify-production", Short: "stage production releases at 0% and verify this app-relative GET path", Value: "PATH"},
 				{Name: "after-production-verified", Short: "run a GitHub Actions smoke job after exact production verification (requires --verify-production)"},

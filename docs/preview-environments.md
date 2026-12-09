@@ -72,8 +72,18 @@ checks:
       path: /healthz
 ```
 
-Enable app-mode previews with `gregale github setup <app> --preview`. A project
-using branch previews can select app mode with `--preview-mode app`.
+From a checkout containing the contract, run:
+
+```sh
+gregale github setup shop-api --repo OWNER/REPO --native-preview-verification
+```
+
+Setup reads the contract at the workload's source root, validates the
+selected GET, and checks whether the account can use verification contracts.
+The handoff shows the committed file and the GitHub App check name prefix.
+A project using branch previews can select app mode with `--preview-mode app`.
+A dry run validates the local file and prints the handoff without contacting
+Gregale. The selected GET also gates other deployments that use the contract.
 When the preview reaches readiness, Gregale checks the candidate itself. The
 same check runs when a configuration retry builds the same PR head. The
 `gregale-preview` check, `gregale preview wait`, and MCP's
