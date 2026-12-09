@@ -10,7 +10,7 @@ export type DeployTokenResponse = {
   app_id: string;
   prefix: string;
   label?: string;
-  scopes: Array<'deploy:write'>;
+  scopes: Array<'agent' | 'apps:read' | 'deploy:write' | 'env:write' | 'secrets:request' | 'storage:manage' | 'usage:read' | 'previews:request'>;
   status: 'active' | 'grace' | 'revoked';
   created_at: string;
   expires_at: string;

@@ -5,6 +5,10 @@ from typing import Any, TypeVar
 
 from attrs import define as _attrs_define
 
+from ..models.deployment_response_check_request_method import (
+    DeploymentResponseCheckRequestMethod,
+    check_deployment_response_check_request_method,
+)
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="DeploymentResponseCheckRequest")
@@ -12,14 +16,18 @@ T = TypeVar("T", bound="DeploymentResponseCheckRequest")
 
 @_attrs_define
 class DeploymentResponseCheckRequest:
-    """Explicit identity and one GET path; named scopes require project_id and environment_id."""
+    """Explicit identity and one path to check. Named scopes require project_id and environment_id."""
 
     app_id: str
     scope: str
     path: str
-    """App-relative GET path with optional query; no fragment or controls."""
+    """App-relative path with optional query. Fragments and control characters are excluded."""
     project_id: str | Unset = UNSET
     environment_id: str | Unset = UNSET
+    method: DeploymentResponseCheckRequestMethod | Unset = UNSET
+    """Preview inspection method. The standard deployment check uses GET with this property omitted."""
+    trace: bool | Unset = UNSET
+    """Include gateway trace evidence when the preview inspection operation supports tracing."""
 
     def to_dict(self) -> dict[str, Any]:
         app_id = self.app_id
@@ -31,6 +39,12 @@ class DeploymentResponseCheckRequest:
         project_id = self.project_id
 
         environment_id = self.environment_id
+
+        method: str | Unset = UNSET
+        if not isinstance(self.method, Unset):
+            method = self.method
+
+        trace = self.trace
 
         field_dict: dict[str, Any] = {}
 
@@ -45,6 +59,10 @@ class DeploymentResponseCheckRequest:
             field_dict["project_id"] = project_id
         if environment_id is not UNSET:
             field_dict["environment_id"] = environment_id
+        if method is not UNSET:
+            field_dict["method"] = method
+        if trace is not UNSET:
+            field_dict["trace"] = trace
 
         return field_dict
 
@@ -61,12 +79,23 @@ class DeploymentResponseCheckRequest:
 
         environment_id = d.pop("environment_id", UNSET)
 
+        _method = d.pop("method", UNSET)
+        method: DeploymentResponseCheckRequestMethod | Unset
+        if isinstance(_method, Unset):
+            method = UNSET
+        else:
+            method = check_deployment_response_check_request_method(_method)
+
+        trace = d.pop("trace", UNSET)
+
         deployment_response_check_request = cls(
             app_id=app_id,
             scope=scope,
             path=path,
             project_id=project_id,
             environment_id=environment_id,
+            method=method,
+            trace=trace,
         )
 
         return deployment_response_check_request

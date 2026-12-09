@@ -62,10 +62,11 @@ func readDeploymentRetryIntent(d Deployment) (*DeploymentRetryIntent, error) {
 	return &intent, nil
 }
 
-// Mirror the database trigger: insertion captures the accepted inputs; updates
-// restore the original intent even if an older stage writer drops the field.
+// Mirror the database triggers that retain admission data across stage writes.
+// Insertion captures retry intent. Updates preserve the staged job and retry
+// intent even if an older stage writer drops those fields.
 // Legacy active rows capture their pre-update values before failure zeroes them.
-func preserveDeploymentRetryIntent(previous, next Deployment, existed bool) json.RawMessage {
+func preserveDeploymentStageAdmission(previous, next Deployment, existed bool) json.RawMessage {
 	var fields map[string]json.RawMessage
 	if len(next.StageState) != 0 && json.Unmarshal(next.StageState, &fields) != nil {
 		return next.StageState
@@ -78,6 +79,18 @@ func preserveDeploymentRetryIntent(previous, next Deployment, existed bool) json
 		var oldFields map[string]json.RawMessage
 		_ = json.Unmarshal(previous.StageState, &oldFields)
 		intent = oldFields["retry_intent"]
+		if requiredJob := oldFields["staged_github_check"]; requiredJob != nil {
+			fields["staged_github_check"] = requiredJob
+		}
+		if revision := oldFields["staged_check_policy_revision"]; revision != nil {
+			fields["staged_check_policy_revision"] = revision
+		}
+		if string(oldFields["staged_verification_workflow"]) == "true" {
+			fields["staged_verification_workflow"] = oldFields["staged_verification_workflow"]
+		}
+		if marker := oldFields[automaticStagedCanaryKey]; marker != nil {
+			fields[automaticStagedCanaryKey] = marker
+		}
 		if len(intent) == 0 && !previous.Status.IsTerminal() {
 			intent, _ = json.Marshal(newDeploymentRetryIntent(previous))
 		}

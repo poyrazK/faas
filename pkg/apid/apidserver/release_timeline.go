@@ -21,6 +21,7 @@ const releaseTimelineDeploymentsMax = 500
 
 // getReleaseTimeline serves GET /v1/deployments/{id}/timeline.
 func (s *server) getReleaseTimeline(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	w.Header().Set("Cache-Control", "no-store")
 	d, app, ok := s.loadCanaryDeployment(w, r, acct)
 	if !ok {
 		return
@@ -93,7 +94,12 @@ func (s *server) releaseTimeline(ctx context.Context, app state.App, d state.Dep
 	} else {
 		in.Approval = &status
 	}
-	return releasetimeline.Build(in), nil
+	timeline := releasetimeline.Build(in)
+	timeline.Evidence = s.releaseEvidence(ctx, app, d, in.Deployment, in.Approval, in.Rollback, rows, in.Now)
+	if e := timeline.Evidence; e != nil && e.Staging != nil && e.Promotion == nil && timeline.Phase == api.ReleasePhaseReleased && d.TrafficPercent == 0 {
+		timeline.Phase, timeline.Summary = api.ReleasePhaseStaged, "Staged at 0% of production traffic"
+	}
+	return timeline, nil
 }
 
 // stableRelease is the release a canary in flight returns traffic to on

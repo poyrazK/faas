@@ -107,8 +107,8 @@ class DeploymentResponse:
     canary_cache_preparation: CanaryCachePreparation | Unset = UNSET
     """Preparation and outcome for the final canary promotion."""
     configuration: DeploymentConfigurationStatus | Unset = UNSET
-    """Server-managed cron activation diagnostics. CLI-owned settings are additionally reflected in CLI receipt
-    configuration_complete. Reads never create builds or modify schedules."""
+    """Cron activation and pending self-managed Postgres Changes for this deployment. CLI-owned settings are
+    additionally reflected in CLI receipts."""
     failure_evidence: DeploymentFailureEvidence | Unset = UNSET
     """Recorded stage and an observation of live traffic in the failed deployment's environment."""
     staged_review: AppReleaseReview | Unset = UNSET

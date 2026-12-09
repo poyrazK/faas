@@ -84,6 +84,11 @@ def _parse_response(
 
         return response_429
 
+    if response.status_code == 503:
+        response_503 = Problem.from_dict(response.json())
+
+        return response_503
+
     if client.raise_on_unexpected_status:
         raise errors.UnexpectedStatus(response.status_code, response.content)
     else:
@@ -130,6 +135,11 @@ def sync_detailed(
     intent before preparing workloads and starts a fresh health window.
     A full waiting queue returns 429 (project_promotion_queue_full) with
     Retry-After; no operation is accepted and approval remains available.
+    When the preview token contains a reviewed PostgreSQL schema manifest,
+    admission rechecks the current schema. Queued dispatch checks the
+    same manifest before workloads start. Read the schema_receipt in promotion
+    status. Database details require managed PostgreSQL read access. Admission
+    failures include promotion_schema_check and retryable in the Problem.
 
     Args:
         slug (str):
@@ -193,6 +203,11 @@ def sync(
     intent before preparing workloads and starts a fresh health window.
     A full waiting queue returns 429 (project_promotion_queue_full) with
     Retry-After; no operation is accepted and approval remains available.
+    When the preview token contains a reviewed PostgreSQL schema manifest,
+    admission rechecks the current schema. Queued dispatch checks the
+    same manifest before workloads start. Read the schema_receipt in promotion
+    status. Database details require managed PostgreSQL read access. Admission
+    failures include promotion_schema_check and retryable in the Problem.
 
     Args:
         slug (str):
@@ -251,6 +266,11 @@ async def asyncio_detailed(
     intent before preparing workloads and starts a fresh health window.
     A full waiting queue returns 429 (project_promotion_queue_full) with
     Retry-After; no operation is accepted and approval remains available.
+    When the preview token contains a reviewed PostgreSQL schema manifest,
+    admission rechecks the current schema. Queued dispatch checks the
+    same manifest before workloads start. Read the schema_receipt in promotion
+    status. Database details require managed PostgreSQL read access. Admission
+    failures include promotion_schema_check and retryable in the Problem.
 
     Args:
         slug (str):
@@ -312,6 +332,11 @@ async def asyncio(
     intent before preparing workloads and starts a fresh health window.
     A full waiting queue returns 429 (project_promotion_queue_full) with
     Retry-After; no operation is accepted and approval remains available.
+    When the preview token contains a reviewed PostgreSQL schema manifest,
+    admission rechecks the current schema. Queued dispatch checks the
+    same manifest before workloads start. Read the schema_receipt in promotion
+    status. Database details require managed PostgreSQL read access. Admission
+    failures include promotion_schema_check and retryable in the Problem.
 
     Args:
         slug (str):

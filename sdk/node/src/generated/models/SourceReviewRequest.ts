@@ -15,5 +15,9 @@ export type SourceReviewRequest = {
    * Registered target environment; omitted selects default.
    */
   environment?: string;
+  /**
+   * Check declared production secrets and managed PostgreSQL bindings from the full commit SHA in ref.
+   */
+  check_configuration?: boolean;
 };
 

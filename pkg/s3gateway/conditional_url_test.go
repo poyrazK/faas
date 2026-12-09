@@ -190,3 +190,40 @@ func TestGatewayVerifiedDownloadBindsResumeRange(t *testing.T) {
 		t.Fatalf("different ETag = %d %s", w.Code, w.Body)
 	}
 }
+
+func TestPostgresBackupArchiveUsesLongerGatewayBudget(t *testing.T) {
+	for _, tc := range []struct {
+		label string
+		want  time.Duration
+	}{
+		{"signed-url", time.Minute},
+		{state.ObjectPostgresBackupURLLabel, api.ObjectPostgresBackupTransferTimeout},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			h, store, _ := newGatewayTestHandler(t, state.ObjectBucketPermissionRead, func(r *http.Request) (*http.Response, error) {
+				deadline, ok := r.Context().Deadline()
+				if left := time.Until(deadline); !ok || left < tc.want-5*time.Second || left > tc.want {
+					t.Errorf("gateway gave provider %s, want %s", left, tc.want)
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), ContentLength: 1, Body: io.NopCloser(strings.NewReader("x")), Request: r}, nil
+			})
+			h.transferTimeout, h.client.Timeout = time.Minute, time.Minute
+			req := api.ObjectSignRequest{Method: http.MethodGet, Key: "postgres-backups/database/archive.dump", ExpiresIn: 60}
+			store.credential.Label = tc.label
+			store.credential.URL = &state.ObjectURLCapability{Request: req, ExpiresAt: h.now().Add(time.Minute)}
+			signed, err := objectstorage.PresignPublicObject(t.Context(), "https://s3.gregale.dev", "us-east-1", "assets", testAccess, testSecret, objectstorage.SignRequest(req), h.now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := httptest.NewRequest(signed.Method, signed.URL, nil)
+			for name, value := range signed.Headers {
+				r.Header.Set(name, value)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != http.StatusOK || w.Body.String() != "x" {
+				t.Fatalf("archive read failed: %d %s", w.Code, w.Body)
+			}
+		})
+	}
+}

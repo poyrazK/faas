@@ -17,9 +17,10 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/wire"
 )
 
-const defaultGithubSetupWorkflow = ".github/workflows/gregale.yml"
+const defaultGithubSetupWorkflow = api.DefaultPreviewBrowserWorkflow
 
 const (
 	githubSetupRolloutStandard            = "standard"
@@ -35,6 +36,10 @@ type githubSetupReceipt struct {
 	WorkflowPath         string                           `json:"workflow_path"`
 	Rollout              string                           `json:"rollout"`
 	WaitFor              string                           `json:"wait_for,omitempty"`
+	VerifyPreview        string                           `json:"verify_preview,omitempty"`
+	RequireBrowserCheck  string                           `json:"require_browser_check,omitempty"`
+	BrowserChecks        string                           `json:"browser_checks,omitempty"`
+	VerifyProduction     string                           `json:"verify_production,omitempty"`
 	WorkflowChanged      bool                             `json:"workflow_changed"`
 	WorkflowWritten      bool                             `json:"workflow_written"`
 	DryRun               bool                             `json:"dry_run,omitempty"`
@@ -64,6 +69,15 @@ func cmdGithubSetup(args []string) int {
 	workflow := fs.String("workflow", defaultGithubSetupWorkflow, "workflow path relative to the repository root")
 	preview := fs.Bool("preview", false, "enable pull-request previews")
 	noPreview := fs.Bool("no-preview", false, "disable pull-request previews")
+	verifyPreview := fs.String("verify-preview", "", "enable PR previews and verify this app-relative GET path")
+	browserChecks := fs.String("browser-checks", "", "run this repository-relative Playwright spec against each private PR deployment")
+	requirePreviewBrowser := fs.String("require-preview-browser-check", "", "prepare an advisory Playwright check for the private PR preview environment, or clear it with an empty value")
+	verifyProduction := fs.String("verify-production", "", "stage production releases at 0% and require a passing GET to this path")
+	afterVerified := fs.Bool("after-production-verified", false, "run a GitHub Actions smoke job after exact production verification")
+	requireGitHubCheck := fs.String("require-github-check", "", "require an exact GitHub Actions workflow job before the staged release takes traffic")
+	requireDeploymentCheck := fs.String("require-deployment-check", "", "require a GitHub Actions job run against the exact staged deployment")
+	requireBrowserCheck := fs.String("require-browser-check", "", "require this Playwright spec to pass on the staged production release")
+	previewActionSHA := fs.String("preview-action-sha", "", "override the preview Action's source commit pin")
 	previewTTLHours := fs.Int("preview-ttl-hours", 0, "preview lease in hours (1-720)")
 	previewBots := fs.Bool("preview-bots", false, "preview pull requests opened by bots such as Dependabot")
 	noPreviewBots := fs.Bool("no-preview-bots", false, "skip previews for pull requests opened by bots (the default)")
@@ -79,9 +93,35 @@ func cmdGithubSetup(args []string) int {
 	force := fs.Bool("force", false, "overwrite an existing workflow file")
 
 	flags, positional := splitArgsForFlags(args, "preview", "no-preview", "preview-bots", "no-preview-bots",
-		"preview-drafts", "no-preview-drafts", "dry-run", "force", "pin-action", "enable-action-updates")
+		"preview-drafts", "no-preview-drafts", "dry-run", "force", "pin-action", "enable-action-updates", "after-production-verified")
 	if err := fs.Parse(flags); err != nil {
 		return 1
+	}
+	var verifyProductionSet, requireBrowserCheckSet, requireGitHubCheckSet, requireDeploymentCheckSet bool
+	fs.Visit(func(f *flag.Flag) {
+		verifyProductionSet = verifyProductionSet || f.Name == "verify-production"
+		requireBrowserCheckSet = requireBrowserCheckSet || f.Name == "require-browser-check"
+		requireGitHubCheckSet = requireGitHubCheckSet || f.Name == "require-github-check"
+		requireDeploymentCheckSet = requireDeploymentCheckSet || f.Name == "require-deployment-check"
+	})
+	if verifyProductionSet && (!api.ValidStagedProductionVerificationPath(*verifyProduction) || *rollout != githubSetupRolloutStandard) {
+		return printErr("Invalid --verify-production", errors.New("use a concrete app-relative GET path without a query or fragment, such as /healthz, with the standard rollout"))
+	}
+	if *afterVerified && !verifyProductionSet {
+		return printErr("Invalid --after-production-verified", errors.New("pass --verify-production with an app-relative health path without a query or fragment"))
+	}
+	if requireBrowserCheckSet && (!verifyProductionSet || !api.ValidBrowserCheckSpec(*requireBrowserCheck)) {
+		return printErr("Invalid --require-browser-check", errors.New("pass --verify-production and a repository-relative Playwright spec such as tests/production.spec.ts"))
+	}
+	if requireGitHubCheckSet {
+		if _, _, valid := api.ParseGitHubReleaseCheck(*requireGitHubCheck); !valid || !verifyProductionSet {
+			return printErr("Invalid --require-github-check", errors.New("pass --verify-production and an exact job such as .github/workflows/ci.yml:tests"))
+		}
+	}
+	if requireDeploymentCheckSet {
+		if _, _, valid := api.ParseGitHubReleaseCheck(*requireDeploymentCheck); !valid || !verifyProductionSet || requireGitHubCheckSet {
+			return printErr("Invalid --require-deployment-check", errors.New("pass --verify-production and one .github/workflows/FILE.yml:JOB selector"))
+		}
 	}
 	if len(positional) != 1 || !validCLISlug(positional[0]) {
 		PrintUsage(os.Stderr, "usage: gregale github setup <slug> [flags]", "github")
@@ -105,6 +145,44 @@ func cmdGithubSetup(args []string) int {
 	if *previewMode != "" && *previewMode != "app" && *previewMode != "branch" {
 		return printErr("Invalid --preview-mode", errors.New("must be app or branch"))
 	}
+	var verification githubSetupPreviewVerification
+	var verifyPreviewSet, browserChecksSet, requirePreviewBrowserSet, workflowSet bool
+	fs.Visit(func(f *flag.Flag) {
+		verifyPreviewSet = verifyPreviewSet || f.Name == "verify-preview"
+		browserChecksSet = browserChecksSet || f.Name == "browser-checks"
+		requirePreviewBrowserSet = requirePreviewBrowserSet || f.Name == "require-preview-browser-check"
+		workflowSet = workflowSet || f.Name == "workflow"
+	})
+	if *requirePreviewBrowser != "" && (!api.ValidBrowserCheckSpec(*requirePreviewBrowser) || browserChecksSet) {
+		return printErr("Invalid --require-preview-browser-check", errors.New("choose one repository-relative Playwright spec"))
+	}
+	if verifyPreviewSet || browserChecksSet || *requirePreviewBrowser != "" {
+		if verifyPreviewSet && (!api.ValidDeploymentResponseCheckPath(*verifyPreview) || strings.Contains(*verifyPreview, "${{")) {
+			return printErr("Invalid --verify-preview", errors.New("use an app-relative GET path such as /healthz"))
+		}
+		if browserChecksSet && !api.ValidBrowserCheckSpec(*browserChecks) {
+			return printErr("Invalid --browser-checks", errors.New("use a repository-relative Playwright spec such as tests/preview.spec.ts"))
+		}
+		if *noPreview || *previewMode == "branch" {
+			return printErr("Invalid preview checks", errors.New("preview checks require PR previews in app mode"))
+		}
+		pin := *previewActionSHA
+		if pin == "" {
+			pin = wire.GitSHA
+		}
+		sha, err := normalizeGithubActionSHA(pin)
+		if err != nil {
+			return printErr("Could not pin the preview Action", errors.New("use a released Gregale CLI or pass the full source commit containing the preview Action with --preview-action-sha"))
+		}
+		verification = githubSetupPreviewVerification{Path: *verifyPreview, BrowserSpec: *browserChecks, ActionSHA: sha}
+		if *requirePreviewBrowser != "" {
+			verification.BrowserSpec = *requirePreviewBrowser
+			verification.RequireEnvironmentBrowser = true
+		}
+		*preview = true
+	} else if *previewActionSHA != "" {
+		return printErr("Invalid --preview-action-sha", errors.New("use it with --verify-preview, --browser-checks or --require-preview-browser-check"))
+	}
 	if !validGithubSetupRollout(*rollout) {
 		return printErr("Invalid --rollout", errors.New("must be standard or safe"))
 	}
@@ -116,6 +194,13 @@ func cmdGithubSetup(args []string) int {
 		sha, err := normalizeGithubActionSHA(*pinnedSHA)
 		if err != nil {
 			return printErr("Invalid --pinned-sha", err)
+		}
+		*pinnedSHA = sha
+	}
+	if verifyProductionSet && *pinnedSHA == "" && !*pinAction {
+		sha, err := normalizeGithubActionSHA(wire.GitSHA)
+		if err != nil {
+			return printErr("Could not pin the staged production Action", errors.New("use a released Gregale CLI or pass the full source commit containing the stage-production Action with --pinned-sha"))
 		}
 		*pinnedSHA = sha
 	}
@@ -169,6 +254,15 @@ func cmdGithubSetup(args []string) int {
 		}
 	}
 	policyPatch := githubSetupPolicyPatch(*preview, *noPreview, *previewTTLHours, *rootDir, ignoredPaths, *previewServicePolicy)
+	if requirePreviewBrowserSet {
+		policyPatch.PreviewBrowserSpec = requirePreviewBrowser
+		if *requirePreviewBrowser != "" {
+			if !api.ValidPreviewBrowserWorkflow(workflowPath) {
+				return printErr("Invalid --workflow", errors.New("use a YAML file in .github/workflows for a preview environment browser check"))
+			}
+			policyPatch.PreviewBrowserWorkflow = &workflowPath
+		}
+	}
 	if *previewBots || *noPreviewBots {
 		policyPatch.PreviewBotPRs = previewBots
 	}
@@ -186,11 +280,16 @@ func cmdGithubSetup(args []string) int {
 			branch = "main"
 		}
 		if *waitFor != "" {
-			if err := githubSetupCheckWaitFor(root, workflowPath, *waitFor, githubSetupWorkflowBranches(branch, parsedBranches)); err != nil {
+			gate, err := githubSetupCIGate(root, workflowPath, *waitFor, githubSetupWorkflowBranches(branch, parsedBranches))
+			if err != nil {
 				return printErr("Invalid --wait-for", err)
 			}
+			policyPatch.CIGate = &gate
 		}
-		desired := renderGithubSetupWorkflow(positional[0], repoName, branch, *rollout, parsedBranches, *pinnedSHA, false, *waitFor)
+		if err := validateGithubProductionStaging(*verifyProduction, parsedBranches); err != nil {
+			return printErr("Invalid --verify-production", err)
+		}
+		desired := renderGithubSetupWorkflow(positional[0], repoName, branch, *rollout, parsedBranches, *pinnedSHA, false, *waitFor, verification, *verifyProduction, *requireBrowserCheck, *requireGitHubCheck, strconv.FormatBool(*afterVerified), *requireDeploymentCheck)
 		existing, exists, err := readGithubSetupFile(workflowFile)
 		if err != nil {
 			return printErr("Could not inspect the workflow file", err)
@@ -200,16 +299,20 @@ func cmdGithubSetup(args []string) int {
 			return printErr("Workflow already exists", fmt.Errorf("%s differs from the generated workflow; review it or rerun with --force", workflowPath))
 		}
 		receipt := githubSetupReceipt{
-			App:              positional[0],
-			Repo:             repoName,
-			ProductionBranch: branch,
-			WorkflowPath:     workflowPath,
-			Rollout:          *rollout,
-			WaitFor:          *waitFor,
-			WorkflowChanged:  changed,
-			DryRun:           true,
-			PolicyPatch:      policyPatch,
-			WorkflowContent:  desired,
+			App:                 positional[0],
+			Repo:                repoName,
+			ProductionBranch:    branch,
+			WorkflowPath:        workflowPath,
+			Rollout:             *rollout,
+			WaitFor:             *waitFor,
+			VerifyPreview:       verification.Path,
+			BrowserChecks:       verification.BrowserSpec,
+			RequireBrowserCheck: *requireBrowserCheck,
+			VerifyProduction:    *verifyProduction,
+			WorkflowChanged:     changed,
+			DryRun:              true,
+			PolicyPatch:         policyPatch,
+			WorkflowContent:     desired,
 		}
 		if *enableActionUpdates {
 			receipt.ActionUpdatesPath = defaultGithubSetupDependabotPath
@@ -241,11 +344,43 @@ func cmdGithubSetup(args []string) int {
 	// An app without a project keeps only its production trigger and
 	// whether it gets previews; every other setting belongs to a project
 	// (ADR-20261101160300). Refuse those flags before anything changes.
-	projectBacked, err := githubSetupProjectBacked(ctx, client, positional[0])
+	currentPolicy, err := githubSetupCurrentPolicy(ctx, client, positional[0])
 	if err != nil {
 		return printErr("GitHub deployment policy failed", err)
 	}
-	if !projectBacked {
+	if !workflowSet && currentPolicy.PreviewBrowserWorkflow != "" {
+		workflowPath, err = githubSetupWorkflowPath(currentPolicy.PreviewBrowserWorkflow)
+		if err != nil {
+			return printErr("Invalid configured workflow", err)
+		}
+		workflowFile = filepath.Join(root, workflowPath)
+	}
+	if !requirePreviewBrowserSet && !*noPreview && currentPolicy.PreviewBrowserSpec != "" {
+		pin := verification.ActionSHA
+		if pin == "" {
+			pin = wire.GitSHA
+		}
+		sha, err := normalizeGithubActionSHA(pin)
+		if err != nil {
+			return printErr("Could not pin the preview Action", err)
+		}
+		verification.BrowserSpec, verification.ActionSHA = currentPolicy.PreviewBrowserSpec, sha
+		verification.RequireEnvironmentBrowser = true
+		if currentPolicy.PreviewBrowserWorkflow != "" && workflowPath != currentPolicy.PreviewBrowserWorkflow {
+			if !api.ValidPreviewBrowserWorkflow(workflowPath) {
+				return printErr("Invalid --workflow", errors.New("use a YAML file in .github/workflows for a preview environment browser check"))
+			}
+			policyPatch.PreviewBrowserSpec = &currentPolicy.PreviewBrowserSpec
+			policyPatch.PreviewBrowserWorkflow = &workflowPath
+		}
+	}
+	if (verification.Path != "" || verification.BrowserSpec != "") && currentPolicy.PreviewMode == "branch" && *previewMode != "app" {
+		return printErr("Invalid preview checks", errors.New("the app uses branch previews; pass --preview-mode app to switch explicitly"))
+	}
+	if currentPolicy.ProjectID == "" {
+		if requirePreviewBrowserSet {
+			return printErr("--require-preview-browser-check needs a project-backed app", errors.New("configure the check on the project's root app"))
+		}
 		if flag := githubSetupProjectOnlyFlag(fs); flag != "" {
 			return printErr("--"+flag+" needs a project-backed app", errors.New("an app without a project can bind a repository, hand production deploys to GitHub Actions and turn previews on or off; preview tuning, root directory, ignored paths and branch mappings are project settings"))
 		}
@@ -280,9 +415,13 @@ func cmdGithubSetup(args []string) int {
 		return printErr("Invalid saved deploy branch mappings", err)
 	}
 	if *waitFor != "" {
-		if err := githubSetupCheckWaitFor(root, workflowPath, *waitFor, githubSetupWorkflowBranches(branch, workflowBranches)); err != nil {
+		gate, err := githubSetupCIGate(root, workflowPath, *waitFor, githubSetupWorkflowBranches(branch, workflowBranches))
+		if err != nil {
 			return printErr("Invalid --wait-for", err)
 		}
+		policyPatch.CIGate = &gate
+	} else if currentPolicy.CIGate != nil {
+		policyPatch.CIGate = &api.GitHubCIGate{}
 	}
 	actionSHA := *pinnedSHA
 	if *pinAction {
@@ -291,7 +430,10 @@ func cmdGithubSetup(args []string) int {
 			return printErr("Could not pin the deploy Action", err)
 		}
 	}
-	desired := renderGithubSetupWorkflow(positional[0], repoName, branch, *rollout, workflowBranches, actionSHA, *pinAction, *waitFor)
+	if err := validateGithubProductionStaging(*verifyProduction, workflowBranches); err != nil {
+		return printErr("Invalid --verify-production", err)
+	}
+	desired := renderGithubSetupWorkflow(positional[0], repoName, branch, *rollout, workflowBranches, actionSHA, *pinAction, *waitFor, verification, *verifyProduction, *requireBrowserCheck, *requireGitHubCheck, strconv.FormatBool(*afterVerified), *requireDeploymentCheck)
 	existing, exists, err := readGithubSetupFile(workflowFile)
 	if err != nil {
 		return printErr("Could not inspect the workflow file", err)
@@ -301,14 +443,18 @@ func cmdGithubSetup(args []string) int {
 		return printErr("Workflow already exists", fmt.Errorf("%s differs from the generated workflow; review it or rerun with --force", workflowPath))
 	}
 	receipt := githubSetupReceipt{
-		App:              positional[0],
-		Repo:             repoName,
-		ProductionBranch: branch,
-		WorkflowPath:     workflowPath,
-		Rollout:          *rollout,
-		WaitFor:          *waitFor,
-		WorkflowChanged:  changed,
-		PolicyPatch:      policyPatch,
+		App:                 positional[0],
+		Repo:                repoName,
+		ProductionBranch:    branch,
+		WorkflowPath:        workflowPath,
+		Rollout:             *rollout,
+		WaitFor:             *waitFor,
+		VerifyPreview:       verification.Path,
+		BrowserChecks:       verification.BrowserSpec,
+		RequireBrowserCheck: *requireBrowserCheck,
+		VerifyProduction:    *verifyProduction,
+		WorkflowChanged:     changed,
+		PolicyPatch:         policyPatch,
 	}
 	if *enableActionUpdates {
 		receipt.ActionUpdatesPath = defaultGithubSetupDependabotPath
@@ -371,18 +517,13 @@ func cmdGithubSetup(args []string) int {
 	return renderGithubSetupReceipt(receipt, existing, exists)
 }
 
-// githubSetupProjectBacked reports whether the app keeps its GitHub
-// deployment policy in a project. An apid from before ADR-20261101160300
-// answers project_required for an app without one.
-func githubSetupProjectBacked(ctx context.Context, client *Client, slug string) (bool, error) {
+// Older API versions report project_required for standalone apps.
+func githubSetupCurrentPolicy(ctx context.Context, client *Client, slug string) (api.GitHubDeploymentPolicy, error) {
 	policy, err := client.GetGitHubDeploymentPolicy(ctx, slug)
 	if p := api.AsProblem(err); p != nil && p.Code == "project_required" {
-		return false, nil
+		return api.GitHubDeploymentPolicy{}, nil
 	}
-	if err != nil {
-		return false, err
-	}
-	return policy.ProjectID != "", nil
+	return policy, err
 }
 
 // githubSetupProjectOnlyFlag names the first flag set that only a
@@ -571,6 +712,18 @@ func githubSetupPolicyPatch(preview, noPreview bool, ttl int, rootDir string, ig
 	return patch
 }
 
+func githubSetupCIGate(root, deploy, waitFor string, branches []string) (api.GitHubCIGate, error) {
+	workflow, err := resolveGithubSetupCIWorkflow(root, deploy, waitFor, branches)
+	if err != nil {
+		return api.GitHubCIGate{}, err
+	}
+	gate := api.GitHubCIGate{Workflow: workflow, DeployWorkflow: filepath.ToSlash(deploy)}
+	if !gate.Valid() {
+		return api.GitHubCIGate{}, errors.New("CI tracking needs distinct YAML files in .github/workflows")
+	}
+	return gate, nil
+}
+
 func githubSetupWorkflowPath(raw string) (string, error) {
 	if strings.TrimSpace(raw) == "" {
 		return "", errors.New("path must not be empty")
@@ -648,11 +801,17 @@ func validGithubSetupPreviewServicePolicy(policy string) bool {
 	return policy == githubSetupPreviewServicesDeny || policy == githubSetupPreviewServicesAllowMarked
 }
 
+func validateGithubProductionStaging(path string, branches map[string]string) error {
+	if path != "" && len(branches) > 0 {
+		return errors.New("verified production staging is available for a workflow that deploys only the production branch")
+	}
+	return nil
+}
+
 // renderGithubSetupWorkflow writes the deploy workflow. With waitFor naming a
-// workflow of the repository, a push deploys only once that workflow's run
-// for the pushed commit succeeds (ADR-20261101160300, amendment 1); release
-// tags and manual dispatches still deploy directly.
-func renderGithubSetupWorkflow(app, repo, branch, rollout string, deployBranches map[string]string, pinnedSHA string, actionVersionComment bool, waitFor string) string {
+// workflow of the repository, a push deploys once that workflow's run for
+// the pushed commit succeeds (ADR-20261101160300, amendment 1).
+func renderGithubSetupWorkflow(app, repo, branch, rollout string, deployBranches map[string]string, pinnedSHA string, actionVersionComment bool, waitFor string, verification githubSetupPreviewVerification, staging ...string) string {
 	if branch == "" {
 		branch = "main"
 	}
@@ -683,19 +842,43 @@ func renderGithubSetupWorkflow(app, repo, branch, rollout string, deployBranches
 		branchFilters.WriteByte('\n')
 		dispatchConditions = append(dispatchConditions, "github.ref == "+githubSetupExpressionString("refs/heads/"+deployBranch))
 	}
-	triggers := "  push:\n    branches:\n" + branchFilters.String() + "    tags:\n      - \"v*\"\n"
+	actionPath, tagTrigger := githubActionPath, "  push:\n    tags:\n      - \"v*\"\n"
+	if len(staging) > 0 && staging[0] != "" {
+		actionPath = ".github/actions/stage-production"
+		tagTrigger = ""
+		rolloutInput = "          verify-path: " + strconv.Quote(staging[0]) + "\n"
+	}
+	stagedBrowserSpec := ""
+	if len(staging) > 1 && staging[1] != "" {
+		stagedBrowserSpec = staging[1]
+		rolloutInput += "          require-browser-check: " + strconv.Quote(stagedBrowserSpec) + "\n"
+	}
+	if len(staging) > 2 && staging[2] != "" {
+		rolloutInput += "          require-github-check: " + strconv.Quote(staging[2]) + "\n"
+	}
+	afterVerified := len(staging) > 3 && staging[3] == "true"
+	if afterVerified {
+		rolloutInput += "          publish-verification-status: \"true\"\n"
+	}
+	if len(staging) > 4 && staging[4] != "" {
+		rolloutInput += "          require-deployment-check: " + strconv.Quote(staging[4]) + "\n"
+	}
+	triggers := "  push:\n    branches:\n" + branchFilters.String() + strings.TrimPrefix(tagTrigger, "  push:\n")
 	jobCondition := "github.event_name != 'workflow_dispatch' || " + strings.Join(dispatchConditions, " || ")
 	// A push deploys the pushed commit, the Action's default ref, so the
 	// Action skips a superseded run or a rerun of an older commit.
-	refExpr, refInput, waitNote := "github.ref", "", ""
+	refExpr, refInput, waitNote, ciEnv := "github.ref", "", "", ""
+	ciTriggerCondition := ""
 	if waitFor != "" {
+		ciEnv = fmt.Sprintf("        env:\n          GREGALE_TRACK_CI_GATE: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == %s }}\n", githubSetupExpressionString(branch))
 		// A workflow_run event runs on the default branch's latest commit;
 		// the commit and branch the CI run tested are in its payload. Only a
 		// successful run for a push to this repository deploys, never one
 		// for a pull request or a fork.
 		triggers = "  workflow_run:\n    workflows:\n      - " + strconv.Quote(waitFor) + "\n    types:\n      - completed\n    branches:\n" +
-			branchFilters.String() + "  push:\n    tags:\n      - \"v*\"\n"
-		jobCondition = "(github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository) || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (" + strings.Join(dispatchConditions, " || ") + "))"
+			branchFilters.String() + tagTrigger
+		ciTriggerCondition = "github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository"
+		jobCondition = "(" + ciTriggerCondition + ") || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (" + strings.Join(dispatchConditions, " || ") + "))"
 		refExpr = "(github.event_name == 'workflow_run' && format('refs/heads/{0}', github.event.workflow_run.head_branch) || github.ref)"
 		refInput = "          ref: ${{ github.event.workflow_run.head_sha || github.sha }}\n"
 		waitNote = "# Branch pushes deploy once the " + strconv.Quote(waitFor) + " workflow succeeds for the pushed commit.\n"
@@ -703,22 +886,58 @@ func renderGithubSetupWorkflow(app, repo, branch, rollout string, deployBranches
 	githubEnvironment := githubSetupBranchEnvironmentExpression(deployBranches, "production", refExpr)
 	deploymentEnvironment := githubSetupBranchEnvironmentExpression(deployBranches, "", refExpr)
 	deploymentConcurrencyScope := githubSetupBranchEnvironmentExpression(deployBranches, state.DefaultEnvScope, refExpr)
+	deploymentConcurrencyGroup := fmt.Sprintf("gregale-${{ github.repository }}-%s-%s", app, deploymentConcurrencyScope)
+	workflowConcurrency := fmt.Sprintf("concurrency:\n  group: %s\n  cancel-in-progress: false\n\n", deploymentConcurrencyGroup)
+	jobConcurrency, previewJob := "", ""
+	if verification.Path != "" {
+		triggers += "  pull_request:\n    types: [opened, reopened, synchronize, ready_for_review]\n"
+		previewJob = renderGithubSetupPreviewVerification(app, verification)
+	}
+	hasBrowserJob := verification.BrowserSpec != "" || stagedBrowserSpec != ""
+	if hasBrowserJob || afterVerified {
+		triggers += "  deployment_status:\n"
+	}
+	var runNameCases []string
+	if ciTriggerCondition != "" {
+		runNameCases = append(runNameCases, ciTriggerCondition+fmt.Sprintf(" && github.event.workflow_run.head_branch == %s && format('%s{0}/{1}/{2}/{3}', %s, github.event.workflow_run.id, github.event.workflow_run.run_attempt, github.event.workflow_run.head_sha)",
+			githubSetupExpressionString(branch), api.GitHubCIDeployRunNamePrefix, githubSetupExpressionString(app)))
+	}
+	if verification.RequireEnvironmentBrowser && verification.BrowserSpec != "" {
+		runNameCases = append(runNameCases, fmt.Sprintf("github.event_name == 'deployment_status' && github.event.deployment_status.state == 'success' && github.event.deployment.task == 'gregale-deploy' && startsWith(github.event.deployment.environment, 'preview/') && format('%s{0}', github.event.deployment.id)", api.PreviewBrowserRunNamePrefix))
+	}
+	runName := ""
+	if len(runNameCases) != 0 {
+		runName = "run-name: \"${{ " + strings.Join(runNameCases, " || ") + " || '' }}\"\n"
+	}
+	if verification.BrowserSpec != "" {
+		previewJob += renderGithubSetupBrowserCheck(app, verification.BrowserSpec, verification.ActionSHA, false, verification.RequireEnvironmentBrowser)
+	}
+	if stagedBrowserSpec != "" {
+		previewJob += renderGithubSetupBrowserCheck(app, stagedBrowserSpec, actionRef, true, false)
+	}
+	if afterVerified {
+		previewJob += renderGithubSetupVerifiedProduction(app)
+	}
+	if previewJob != "" {
+		jobCondition = "(github.event_name != 'pull_request') && (" + jobCondition + ")"
+		if hasBrowserJob || afterVerified {
+			jobCondition = "(github.event_name != 'deployment_status') && (" + jobCondition + ")"
+		}
+		workflowConcurrency = ""
+		jobConcurrency = fmt.Sprintf("    concurrency:\n      group: %s\n      cancel-in-progress: false\n", deploymentConcurrencyGroup)
+	}
 	return fmt.Sprintf(`# Gregale deploy · generated by `+"`gregale github setup`"+`
 # App: %s · Repo: %s · Production branch: %s
 # Action: %s/%s@%s
 # PR previews are managed by the connected GitHub integration.
 %sname: Gregale deploy
-on:
+%son:
 %s  workflow_dispatch:
 
-concurrency:
-  group: gregale-${{ github.repository }}-%s-%s
-  cancel-in-progress: false
-
-jobs:
+%sjobs:
   deploy:
     if: ${{ %s }}
-    runs-on: ubuntu-22.04
+%s    runs-on: ubuntu-22.04
     environment:
       name: %s
     permissions:
@@ -727,14 +946,14 @@ jobs:
       id-token: write
     steps:
       - uses: %s/%s@%s%s
-        with:
+%s        with:
           api-base: %s
           app: %s
           repo: ${{ github.repository }}
 %s          environment: %s
           wait: "true"
           wait-timeout: "1200"
-%s`, app, repo, branch, githubActionRepo, githubActionPath, actionRef, waitNote, triggers, app, deploymentConcurrencyScope, jobCondition, githubEnvironment, githubActionRepo, githubActionPath, actionRef, versionComment, defaultAPIBase, app, refInput, deploymentEnvironment, rolloutInput)
+%s%s`, app, repo, branch, githubActionRepo, actionPath, actionRef, waitNote, runName, triggers, workflowConcurrency, jobCondition, jobConcurrency, githubEnvironment, githubActionRepo, actionPath, actionRef, versionComment, ciEnv, defaultAPIBase, app, refInput, deploymentEnvironment, rolloutInput, previewJob)
 }
 
 func githubSetupWorkflowBranches(productionBranch string, deployBranches map[string]string) []string {
@@ -799,6 +1018,21 @@ func renderGithubSetupReceipt(receipt githubSetupReceipt, existing []byte, exist
 	_, _ = fmt.Fprintf(osStdout, "  repository:        %s\n  production_branch: %s\n  rollout:            %s\n  workflow:          %s\n", receipt.Repo, receipt.ProductionBranch, receipt.Rollout, receipt.WorkflowPath)
 	if receipt.WaitFor != "" {
 		_, _ = fmt.Fprintf(osStdout, "  wait_for:          %s\n", receipt.WaitFor)
+	}
+	if receipt.VerifyPreview != "" {
+		_, _ = fmt.Fprintf(osStdout, "  verify_preview:    %s\n", receipt.VerifyPreview)
+	}
+	if receipt.BrowserChecks != "" {
+		_, _ = fmt.Fprintf(osStdout, "  browser_checks:    %s\n", receipt.BrowserChecks)
+	}
+	if receipt.Policy != nil && receipt.Policy.PreviewBrowserAdvisory {
+		_, _ = fmt.Fprintf(osStdout, "  Commit and push %s with the Playwright spec and lockfile, then run gregale preview get <preview> to check setup progress.\n", receipt.Policy.PreviewBrowserWorkflow)
+	}
+	if receipt.RequireBrowserCheck != "" {
+		_, _ = fmt.Fprintf(osStdout, "  require_browser_check: %s\n", receipt.RequireBrowserCheck)
+	}
+	if receipt.VerifyProduction != "" {
+		_, _ = fmt.Fprintf(osStdout, "  verify_production: %s\n", receipt.VerifyProduction)
 	}
 	switch {
 	case receipt.DryRun && receipt.WorkflowChanged:

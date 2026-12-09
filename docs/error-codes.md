@@ -96,6 +96,10 @@ HTTP 409 Conflict · Export destination limit reached
 
 HTTP 409 Conflict · Ingest key limit reached
 
+### `another_canary_active`
+
+HTTP 409 Conflict · Another canary is receiving traffic
+
 ### `api_key_expired`
 
 HTTP 401 Unauthorized · API key expired; Deploy token expired
@@ -304,11 +308,11 @@ HTTP 403 Forbidden · Approval denied
 
 ### `approval_expired`
 
-HTTP 410 Gone · Approval expired
+HTTP 410 Gone · Approval expired; Approved advance expired
 
 ### `approval_required`
 
-HTTP 428 Precondition Required or 429 Too Many Requests · Approval required; Too many requests awaiting approval
+HTTP 428 Precondition Required or 429 Too Many Requests · Approval required; Canary advance already approved; Too many requests awaiting approval
 
 ### `auth_rate_limited`
 
@@ -316,7 +320,29 @@ HTTP 429 Too Many Requests · Too many codes; Too many failed authentication att
 
 See [Authentication](auth.md), [Errors](errors.md).
 
+### `automatic_promotion_changed`
+
+HTTP 409 Conflict · The reviewed production release changed
+
+### `automatic_promotion_ineligible`
+
+HTTP 409 Conflict · Automatic promotion is unavailable for this app
+
 ## B
+
+### `backup_policy_disabled`
+
+HTTP 409 Conflict · Backup policy disabled
+
+See [Environment promotion](environment-promotion.md).
+
+### `backup_schedule_first_run_wait_timeout`
+
+HTTP 408 Request Timeout · PostgreSQL backup wait timed out
+
+Run the same check again to read the latest status or resume waiting.
+
+See [Environment promotion](environment-promotion.md).
 
 ### `bad_gateway`
 
@@ -542,6 +568,10 @@ HTTP 409 Conflict · Canary step changed
 
 See [Progressive rollouts](rollouts.md#how-a-rollout-proceeds).
 
+### `canary_worker_unavailable`
+
+HTTP 503 Service Unavailable · Waiting for the canary worker
+
 ### `capability_not_released`
 
 HTTP 403 Forbidden · Feature not available
@@ -551,6 +581,10 @@ See [Plans and pricing](plans.md), [Edge rules](edge-rules.md).
 ### `capacity_unavailable`
 
 HTTP status varies by operation · Many operations send this code; the response's `title` and `detail` name the failure.
+
+### `capture_binding_required`
+
+HTTP 409 Conflict · No PostgreSQL capture binding selected
 
 ### `challenge_required`
 
@@ -575,6 +609,10 @@ HTTP 429 Too Many Requests · Too many app wakes
 HTTP 503 Service Unavailable · Companion preset unavailable
 
 See [Application companions](companions.md).
+
+### `comparison_canary_held`
+
+HTTP 409 Conflict · Comparison canary held
 
 ### `concurrency_queue_full`
 
@@ -742,9 +780,21 @@ HTTP 409 Conflict · Deployment is not in a cancellable state
 
 See [Deploys](deploys.md#cancel).
 
+### `deployment_check_policy_changed`
+
+HTTP 409 Conflict · Deployment check policy changed; Deployment check settings changed
+
+### `deployment_check_retry_stale`
+
+HTTP 409 Conflict · The deployment check retry is stale
+
+### `deployment_check_staging_required`
+
+HTTP 409 Conflict · Production requires a staged deployment
+
 ### `deployment_check_target_changed`
 
-HTTP 409 Conflict · Deployment target unavailable
+HTTP 409 Conflict · Deployment target unavailable; Preview target changed
 
 ### `deployment_cron_conflict`
 
@@ -777,6 +827,10 @@ HTTP 409 Conflict · Promotion attempt conflict
 The response's `title` and `detail` describe the failure.
 
 See [Builds and framework detection](build.md), [Deploys](deploys.md).
+
+### `deployment_rebuild_stale`
+
+HTTP 409 Conflict · Deployment rebuild needs a new review
 
 ### `deployment_reorder_not_pending`
 
@@ -1220,6 +1274,10 @@ HTTP 422 Unprocessable Entity · Strict compute activation unavailable; Job comp
 
 HTTP 503 Service Unavailable · Compute admission unavailable
 
+### `first_run_webhook_unavailable`
+
+HTTP 409 Conflict · First-run webhook unavailable
+
 ### `forged`
 
 HTTP 403 Forbidden · GitHub installation could not be verified
@@ -1270,6 +1328,10 @@ HTTP 409 Conflict · GitHub deployment connection could not be saved
 
 See [Deploys](deploys.md).
 
+### `github_actions_write_required`
+
+HTTP 403 Forbidden · GitHub Actions write access required
+
 ### `github_app_not_installed`
 
 HTTP 404 Not Found · Gregale GitHub App not installed
@@ -1277,6 +1339,10 @@ HTTP 404 Not Found · Gregale GitHub App not installed
 Install the Gregale GitHub App on your account or organization, then connect again.
 
 See [Deploys](deploys.md).
+
+### `github_deploy_policy_changed`
+
+HTTP 409 Conflict · GitHub deployment policy changed
 
 ### `github_install_ambiguous`
 
@@ -1343,6 +1409,14 @@ HTTP 403 Forbidden · GitHub permission not accepted
 Ask an organization owner to review the pending permission request in the organization's GitHub App settings.
 
 See [Deploys](deploys.md).
+
+### `github_pull_request_write_required`
+
+HTTP 403 Forbidden · GitHub draft permission required
+
+### `github_repair_write_required`
+
+HTTP 403 Forbidden · GitHub repair permission required
 
 ### `github_repo_not_accessible`
 
@@ -1637,6 +1711,14 @@ See [Plans and pricing](plans.md#what-each-limit-means).
 HTTP 422 Unprocessable Entity · Invalid recover_rollout action
 
 See [Progressive rollouts](rollouts.md#why-a-rollout-advanced-waits-or-stopped).
+
+### `invalid_recovery_ci_check_arguments`
+
+HTTP 400 Bad Request · Could not check the recovery handoff
+
+### `invalid_recovery_ci_check_wait`
+
+HTTP 400 Bad Request · Could not check the recovery handoff
 
 ### `invalid_ref`
 
@@ -3094,6 +3176,12 @@ HTTP 413 Request Entity Too Large · Invocation payload too large
 
 See [Event-driven workloads](event-driven.md).
 
+### `plan_stale`
+
+HTTP 409 Conflict · Backup schedule review required
+
+See [Environment promotion](environment-promotion.md).
+
 ### `plan_static_egress_ip_not_allowed`
 
 HTTP 402 Payment Required · Plan does not unlock static egress IP
@@ -3182,6 +3270,38 @@ HTTP 503 Service Unavailable · Releases are paused
 
 See [Release approvals, freezes and schedules](release-controls.md).
 
+### `postgres_backup_batch_no_work`
+
+HTTP 409 Conflict · No backup refresh is eligible
+
+### `postgres_backup_delivery_unpinned`
+
+HTTP 409 Conflict · Delivery record needs a manifest checksum
+
+### `postgres_backup_not_delivered`
+
+HTTP 409 Conflict · No portable backup has been delivered
+
+### `postgres_backup_refresh_busy`
+
+HTTP 409 Conflict · Backup refresh busy
+
+### `postgres_backup_refresh_plan_changed`
+
+HTTP 409 Conflict · Backup refresh plan changed
+
+### `postgres_backup_verification_busy`
+
+HTTP 409 Conflict · PostgreSQL backup verification is busy
+
+### `postgres_backup_wait_interrupted`
+
+HTTP 400 Bad Request
+
+### `postgres_backup_wait_timeout`
+
+HTTP 408 Request Timeout
+
 ### `postgres_bypass_rls_conflict`
 
 HTTP 409 Conflict · BYPASSRLS conflicts with Data API or Auth
@@ -3228,6 +3348,10 @@ The statement runs read-only as a login that can read the public schema, for at 
 
 HTTP 501 Not Implemented · Queries unsupported
 
+### `postgres_schema_catalog_limit_exceeded`
+
+The response's `title` and `detail` describe the failure.
+
 ### `pr_preview_resource_unsupported`
 
 HTTP 409 Conflict
@@ -3264,6 +3388,38 @@ Repository too large
 
 GitHub is rate limiting us
 
+### `preview_browser_access_denied`
+
+HTTP 403 Forbidden · Preview browser access unavailable
+
+### `preview_browser_check_not_found`
+
+HTTP 404 Not Found · Browser check not found
+
+### `preview_browser_check_superseded`
+
+HTTP 409 Conflict · Preview browser check superseded
+
+### `preview_browser_proof_changed`
+
+HTTP 409 Conflict · A current passing browser check is required
+
+### `preview_browser_retry_stale`
+
+HTTP 409 Conflict · The reviewed browser retry is unavailable
+
+### `preview_browser_retry_workflow`
+
+HTTP 409 Conflict · Browser workflow is ineligible for retry
+
+### `preview_browser_unavailable`
+
+HTTP 409 Conflict · Browser access unavailable; Preview browser access unavailable
+
+### `preview_configuration_retry_conflict`
+
+HTTP 409 Conflict · Preview configuration retry unavailable
+
 ### `preview_environment_not_found`
 
 HTTP 404 Not Found · Preview environment not found
@@ -3271,6 +3427,18 @@ HTTP 404 Not Found · Preview environment not found
 ### `preview_expired`
 
 HTTP 410 Gone · Review source again; Review this project again; Preview source expired
+
+### `preview_feedback_target_changed`
+
+HTTP 409 Conflict · Feedback target changed
+
+### `preview_fix_publish_unavailable`
+
+HTTP 409 Conflict · Preview comparison cannot be published
+
+### `preview_fix_tracking_unavailable`
+
+HTTP 409 Conflict · Cannot track this preview fix
 
 ### `preview_full`
 
@@ -3288,11 +3456,19 @@ HTTP 404 Not Found · Preview not offered
 
 See [CLI guide](cli-setup.md).
 
+### `preview_not_ready`
+
+HTTP 409 Conflict · Preview is not ready
+
 ### `preview_org_unsupported`
 
 HTTP 409 Conflict · Preview cannot be joined by an organization
 
 See [CLI guide](cli-setup.md).
+
+### `preview_path_unapproved`
+
+HTTP 403 Forbidden · Preview path needs verification
 
 ### `preview_plan_not_eligible`
 
@@ -3300,11 +3476,47 @@ HTTP 403 Forbidden · Plan not eligible for this preview
 
 See [CLI guide](cli-setup.md).
 
+### `preview_production_candidate_unavailable`
+
+HTTP 409 Conflict · Production candidate unavailable
+
+### `preview_production_checks_pending`
+
+HTTP 409 Conflict · Production promotion is blocked
+
 ### `preview_production_dependency_denied`
 
 HTTP 403 Forbidden · Preview dependency denied
 
 See [Internal services](internal-services.md), [PR preview environments](preview-environments.md).
+
+### `preview_production_predecessor_unavailable`
+
+HTTP 409 Conflict · Production is not ready for guarded promotion
+
+### `preview_request_unavailable`
+
+HTTP 409 Conflict · Preview deployment unavailable
+
+### `preview_review_link_unavailable`
+
+HTTP 404 Not Found · Preview review link unavailable
+
+### `preview_review_unverified`
+
+HTTP 409 Conflict · Verified preview required
+
+### `preview_route_comparison_unavailable`
+
+HTTP 409 Conflict · Preview request comparison unavailable
+
+### `preview_route_publication_unavailable`
+
+HTTP 409 Conflict · Route comparison cannot be published
+
+### `preview_verification_target_changed`
+
+HTTP 409 Conflict · Preview target changed
 
 ### `private_invocation_disabled`
 
@@ -3341,6 +3553,34 @@ HTTP 503 Service Unavailable · Private publication unavailable
 ### `prod_branch_mismatch`
 
 HTTP 409 Conflict · Production branch does not match the existing project
+
+### `production_repair_unavailable`
+
+HTTP 409 Conflict · Local repair unavailable
+
+### `production_replay_comparison_id_conflict`
+
+HTTP 409 Conflict · Production replay unavailable
+
+### `production_replay_gap_changed`
+
+HTTP 409 Conflict · Production replay unavailable
+
+### `production_replay_id_conflict`
+
+HTTP 409 Conflict · Production replay unavailable
+
+### `production_replay_pair_changed`
+
+HTTP 409 Conflict · Production replay unavailable
+
+### `production_replay_repair_unavailable`
+
+HTTP 409 Conflict · Replay repair unavailable
+
+### `production_replay_unsupported`
+
+HTTP 409 Conflict · Production replay unavailable
 
 ### `project_apply_stale`
 
@@ -3510,6 +3750,58 @@ HTTP 409 Conflict · Project submission already registered
 
 HTTP 409 Conflict · Project submission intent changed
 
+### `promotion_backup_evidence_unavailable`
+
+HTTP 503 Service Unavailable · Promotion backup evidence unavailable
+
+### `promotion_backup_policy_changed`
+
+HTTP 409 Conflict · Promotion backup policy changed
+
+### `promotion_backup_required`
+
+HTTP 409 Conflict · Promotion requires a fresh verified backup
+
+### `promotion_failure_unavailable`
+
+Production diagnosis unavailable
+
+### `promotion_postgres_schema_needs_review`
+
+The response's `title` and `detail` describe the failure.
+
+### `promotion_postgres_schema_unavailable`
+
+The response's `title` and `detail` describe the failure.
+
+### `promotion_postgres_writer_access_required`
+
+HTTP 403 Forbidden · Writer evidence unavailable
+
+### `promotion_postgres_writer_needs_review`
+
+The response's `title` and `detail` describe the failure.
+
+### `promotion_postgres_writer_unavailable`
+
+The response's `title` and `detail` describe the failure.
+
+### `promotion_receipt_mismatch`
+
+Production diagnosis unavailable
+
+### `promotion_request_evidence_mismatch`
+
+Production diagnosis unavailable
+
+### `promotion_request_evidence_unavailable`
+
+Production diagnosis unavailable
+
+### `promotion_request_not_captured`
+
+Production diagnosis unavailable
+
 ### `promotion_rolled_back`
 
 The response's `title` and `detail` describe the failure.
@@ -3618,6 +3910,32 @@ HTTP 403 Forbidden · Sign in again
 
 See [Authentication](auth.md), [Account and organization management](account.md).
 
+### `recovery_already_started`
+
+HTTP 409 Conflict · Backup schedule recovery already started
+
+See [Environment promotion](environment-promotion.md).
+
+### `recovery_ci_dispatch_receipt_write_failed`
+
+HTTP 409 Conflict · PostgreSQL recovery CI dispatch
+
+### `recovery_ci_report_unavailable`
+
+HTTP 503 Service Unavailable · PostgreSQL recovery CI report
+
+### `recovery_ci_run_pending`
+
+HTTP 409 Conflict · PostgreSQL recovery CI report
+
+### `recovery_webhook_changed`
+
+HTTP 409 Conflict · Recovery webhook changed
+
+### `recovery_webhook_unavailable`
+
+HTTP 409 Conflict · Recovery webhook unavailable
+
 ### `redis_binding_env_exists`
 
 HTTP 409 Conflict · Variable already set
@@ -3663,6 +3981,10 @@ See [Registry credentials](registry-credentials.md).
 ### `regression_changed`
 
 HTTP 409 Conflict · Regression changed
+
+### `regression_webhook_unavailable`
+
+HTTP 409 Conflict · Promotion regression webhook unavailable
 
 ### `rehearsal_not_enabled`
 
@@ -3719,6 +4041,14 @@ HTTP 403 Forbidden · Approve as a person; Approve in the dashboard
 Approve the promotion signed in as yourself, not with an API key or token, then promote with that approval.
 
 See [Release approvals, freezes and schedules](release-controls.md#release-approvals).
+
+### `release_automation_changed`
+
+HTTP 409 Conflict · Release automation changed
+
+### `release_automation_rollback_pending`
+
+HTTP 409 Conflict · Production rollback in progress
 
 ### `release_command_failed`
 
@@ -3890,6 +4220,10 @@ See [Account and organization management](account.md#profile-sign-in-and-session
 
 HTTP 413 Request Entity Too Large · Response exceeded plan cap
 
+### `restore_drill_schedule_requires_regular_credential`
+
+HTTP 403 Forbidden · A regular credential is required
+
 ### `restored_object_policy_expired`
 
 HTTP 422 Unprocessable Entity · Restore probe expired
@@ -3905,6 +4239,12 @@ HTTP 409 Conflict · Handler retry unavailable
 ### `retry_batch_key_conflict`
 
 HTTP 409 Conflict · Retry batch key already used
+
+### `reviewed_environment_changed`
+
+HTTP 409 Conflict · Reviewed environment changed
+
+See [Environment promotion](environment-promotion.md).
 
 ### `rollback_attempt_accepted`
 
@@ -4042,6 +4382,28 @@ See [Scaling policy](scaling-policy.md).
 
 HTTP 503 Service Unavailable · Many operations send this code; the response's `title` and `detail` name the failure.
 
+### `schedule_busy`
+
+HTTP 409 Conflict · Backup schedule review required
+
+See [Environment promotion](environment-promotion.md).
+
+### `schedule_headroom_insufficient`
+
+HTTP 409 Conflict · Backup schedule review required
+
+### `schedule_notification_not_requested`
+
+HTTP 409 Conflict · Backup schedule review required
+
+### `schedule_overdue_webhook_changed`
+
+HTTP 409 Conflict · Backup schedule review required
+
+### `schedule_webhook_changed`
+
+HTTP 409 Conflict · Backup schedule review required
+
 ### `scheduled_release_not_found`
 
 HTTP 404 Not Found · No scheduled release
@@ -4049,6 +4411,12 @@ HTTP 404 Not Found · No scheduled release
 ### `scope_exclusion_not_found`
 
 HTTP 404 Not Found · No persisted exclusion matches
+
+### `scope_incomplete`
+
+HTTP 409 Conflict · Backup schedule review required
+
+See [Environment promotion](environment-promotion.md).
 
 ### `secret_entry_unavailable`
 
@@ -4214,6 +4582,14 @@ HTTP 503 Service Unavailable · Snapshot temporarily unavailable
 
 HTTP 410 Gone · Snapshot unavailable
 
+### `source_configuration_blocked`
+
+HTTP 409 Conflict · Release configuration is incomplete
+
+### `source_configuration_unknown`
+
+HTTP 503 Service Unavailable · Could not check release configuration
+
 ### `source_invalid`
 
 HTTP 400 Bad Request or 409 Conflict · Many operations send this code; the response's `title` and `detail` name the failure.
@@ -4277,6 +4653,30 @@ The snapshot_prepare stage exceeded the scheduler's wall-clock ceiling
 Source download failed
 
 The build VM could not fetch your repository tarball
+
+### `staged_browser_check_required`
+
+HTTP 409 Conflict · Staged release needs a passing browser check
+
+### `staged_browser_check_target_changed`
+
+HTTP 409 Conflict · Staged browser check target changed
+
+### `staged_deployment_check_target_changed`
+
+HTTP 409 Conflict · Staged deployment check target unavailable
+
+### `staged_github_check_required`
+
+HTTP 409 Conflict · Staged release needs a passing GitHub Actions job
+
+### `staged_preview_route_required`
+
+HTTP 409 Conflict · Staged preview route check
+
+### `staged_response_not_verified`
+
+HTTP 409 Conflict · Staged release has no passing response; The repair candidate did not pass staging; Waiting for a verified staged response
 
 ### `stateless_only_violation`
 

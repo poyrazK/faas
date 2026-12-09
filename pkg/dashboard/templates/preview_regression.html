@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Title}} — Gregale</title>
+  <style nonce="{{.Nonce}}">
+    :root { color-scheme: light dark; }
+    body { font: 1rem/1.5 system-ui, sans-serif; margin: 2rem auto; padding: 0 1rem; max-width: 54rem; }
+    code { overflow-wrap: anywhere; }
+    textarea { box-sizing: border-box; display: block; width: 100%; }
+    .releases { display: grid; gap: 1.5rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); }
+  </style>
+</head>
+<body>
+  <main>
+    {{with .Data}}
+    <h1>Preview regression</h1>
+    <p>{{.Preview}} · PR #{{.PRNumber}} · <a href="{{.Failed.EvidenceURL}}">Selected failure</a></p>
+    <p>{{.Detail}}</p>
+    {{if .CheckPath}}<p>{{.CheckName}} · GET <code>{{.CheckPath}}</code></p>{{end}}
+    <div class="releases">
+      {{with .LastPassing}}
+      <section><h2>Last passing</h2>
+        <p>v{{.Revision}} · HTTP {{.HTTPStatus}}</p>
+        <p>Commit <code>{{.CommitSHA}}</code></p>
+        <p>Deployment <a href="{{.EvidenceURL}}"><code>{{.DeploymentID}}</code></a></p>
+      </section>
+      {{end}}
+      {{if .FirstFailing}}
+      <section><h2>First failing</h2>
+      {{else if .EarliestObservedFailure}}
+      <section><h2>Earliest observed failure</h2>
+      {{end}}
+      {{with .EarliestObservedFailure}}
+        <p>v{{.Revision}} · HTTP {{.HTTPStatus}}</p>
+        <p>Commit <code>{{.CommitSHA}}</code></p>
+        <p>Deployment <a href="{{.EvidenceURL}}"><code>{{.DeploymentID}}</code></a></p>
+      </section>
+      {{end}}
+    </div>
+    {{with .Gap}}
+    <p>Evidence gap at v{{.Revision}} · {{.Label}}{{with .Release}} · <a href="{{.EvidenceURL}}">Open deployment</a>{{end}}</p>
+    {{end}}
+    {{if .SameCommit}}<p>Both deployments used the same commit.</p>{{end}}
+    {{with .Reproduction}}{{if .RecordedCheck}}
+    <section aria-labelledby="reproduce-release">
+      <h2 id="reproduce-release">Reproduce first failing release</h2>
+      {{if .StartRepairCommand}}
+      <p>Create a separate checkout at <code>{{.CommitSHA}}</code> and run the recorded check. The CLI uses your GitHub HTTPS credentials if it needs to fetch the commit.</p>
+      <textarea id="checkout-command" aria-label="Start repair command" readonly rows="2">{{.StartRepairCommand}}</textarea>
+      <p><button id="copy-checkout" type="button">Copy start repair command</button> <span id="copy-checkout-status" role="status"></span></p>
+      {{end}}
+      <p>Run the local check from a clean checkout at the recorded commit with local test values for any required keys.</p>
+      <p>Recorded <code>GET {{.RecordedCheck.Path}}</code> returned HTTP {{.RecordedCheck.HTTPStatus}}.</p>
+      <textarea id="reproduction-command" aria-label="Local reproduction command" readonly rows="2">{{.CheckCommand}}</textarea>
+      <p><button id="copy-reproduction" type="button">Copy local check command</button> <span id="copy-reproduction-status" role="status"></span></p>
+      {{if .CheckFixCommand}}
+      <h3>Check fix locally</h3>
+      <p>Run the same check against your working tree. It passes when the response is HTTP 2xx and the verification contract matches the failed release.</p>
+      <textarea id="check-fix-command" aria-label="Local fix check command" readonly rows="2">{{.CheckFixCommand}}</textarea>
+      <p><button id="copy-check-fix" type="button">Copy fix check command</button> <span id="copy-check-fix-status" role="status"></span></p>
+      {{end}}
+      <script nonce="{{$.Nonce}}">
+      for (const name of ["checkout", "reproduction", "check-fix"]) {
+        document.getElementById("copy-" + name)?.addEventListener("click", async () => {
+          const command = document.getElementById(name + "-command");
+          const status = document.getElementById("copy-" + name + "-status");
+          try {
+            await navigator.clipboard.writeText(command.value);
+            status.textContent = "Command copied.";
+          } catch {
+            command.focus();
+            command.select();
+            status.textContent = "Copy the selected command.";
+          }
+        });
+      }
+      </script>
+    </section>
+    {{end}}{{end}}
+    {{if .FirstFailing}}
+    {{if .ReleaseDiff}}
+    <section id="preview-regression-changes">
+      <h2>What changed?</h2>
+      {{with .ReleaseDiff}}
+      <ul>{{range .Lines}}<li>{{.}}</li>{{end}}</ul>
+      {{with .Code}}{{if .CompareURL}}<p><a href="{{.CompareURL}}">Compare commits on GitHub</a></p>{{end}}{{end}}
+      {{end}}
+    </section>
+    {{else}}
+    <p><a href="{{.ChangesURL}}">What changed?</a></p>
+    {{end}}
+    {{end}}
+    {{end}}
+  </main>
+</body>
+</html>

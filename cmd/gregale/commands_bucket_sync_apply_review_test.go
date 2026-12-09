@@ -108,7 +108,7 @@ func writeBucketSyncTestRecoveryReview(t *testing.T, stdout, stderr *bytes.Buffe
 		t.Fatal(err)
 	}
 	receipt.PlanSHA256 = digest
-	if err := writeSavedJSONPlan(receiptPath, receipt); err != nil {
+	if err := writeNewPrivateJSONFile(receiptPath, receipt); err != nil {
 		t.Fatal(err)
 	}
 	if code := run([]string{"bucket", "sync", "review-candidates", planPath, "--receipt", receiptPath, "--candidates", candidates, "--out", reviewPath, "--json"}); code != 0 {

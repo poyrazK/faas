@@ -99,7 +99,7 @@ func cmdBucketSyncReviewCandidates(args []string) int {
 		return printErr("Could not review recovery candidates", err)
 	}
 	if *output != "" {
-		if err := writeSavedJSONPlan(*output, review); err != nil {
+		if err := writeNewPrivateJSONFile(*output, review); err != nil {
 			return printErr("Could not save recovery review", err)
 		}
 	}

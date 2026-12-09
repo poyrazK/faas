@@ -95,6 +95,13 @@ var objectStorageActions = map[string]OrgAction{
 	"PUT /v1/apps/{slug}/buckets/{bucket}/objects/tags":                                         ManageObjectStorage,
 	"PUT /v1/apps/{slug}/buckets/{bucket}/s3-credentials/{credential}/copy-sources/{source}":    ManageObjectStorage,
 	"PUT /v1/apps/{slug}/buckets/{bucket}/versioning":                                           ManageObjectStorage,
+	// Download plans expose metadata. Issuing and releasing signed parts
+	// follow the same organization permission as other signed URLs.
+	"GET /v1/apps/{slug}/buckets/{bucket}/objects/checksum":             ReadObjectStorage,
+	"POST /v1/apps/{slug}/buckets/{bucket}/objects/sync-head":           ReadObjectStorage,
+	"POST /v1/apps/{slug}/buckets/{bucket}/download-plan":               ReadObjectStorage,
+	"POST /v1/apps/{slug}/buckets/{bucket}/download-plan/parts":         ManageObjectStorage,
+	"POST /v1/apps/{slug}/buckets/{bucket}/download-plan/parts/release": ManageObjectStorage,
 	// The dashboard's bucket create and delete, as their /v1 twins.
 	"POST /dashboard/apps/{slug}/storage/buckets":                 ManageObjectStorage,
 	"POST /dashboard/apps/{slug}/storage/buckets/{bucket}/delete": ManageObjectStorage,

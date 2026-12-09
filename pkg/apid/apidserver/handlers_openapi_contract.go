@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apihostingreceipt"
 	"github.com/onebox-faas/faas/pkg/openapidiff"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -98,6 +99,43 @@ func contractAdditions(diff openapidiff.SnapshotDiff) []api.OpenAPIContractAddit
 }
 
 func (s *server) contractTrafficContext(ctx context.Context, app state.App, d state.Deployment) (context.Context, *api.Problem) {
+	if d.StagedResponsePath() != "" {
+		evidence := apihostingreceipt.StagedDeploymentResponse(api.DeploymentResponse{
+			ID: d.ID, AppID: d.AppID, CommitSHA: d.CommitSHA, SourceURL: d.SourceURL, Status: string(d.Status), StageState: d.StageState, APIHostingReceipt: d.APIHostingReceipt,
+		})
+		if evidence == nil || evidence.Status != "verified" {
+			return ctx, api.NewProblem(http.StatusConflict, "staged_response_not_verified", "Staged release has no passing response",
+				"The exact staged deployment must pass its application response check before it can receive traffic.")
+		}
+		if evidence.BrowserCheckRequired && !evidence.BrowserCheck.PassedFor(d.CommitSHA, d.ID) {
+			return ctx, stagedBrowserGateProblem(evidence.BrowserCheckDetail())
+		}
+	}
+	githubCheck := d.StagedGitHubRequirement()
+	if policy := s.deploymentCheckEvidence(ctx, app, d, githubCheck); policy != nil {
+		if policy.Status == api.DeploymentCheckPolicyChanged {
+			return ctx, deploymentCheckPolicyChangedProblem()
+		}
+		if policy.Status != api.GitHubReleaseCheckPassed || githubCheck == nil {
+			blocker := deploymentCheckBlocker(policy)
+			problem := stagedGitHubCheckProblem(blocker.Message)
+			if blocker.URL != "" {
+				_ = problem.WithHint("Open the matching GitHub Actions attempt at " + blocker.URL)
+			}
+			return ctx, problem
+		}
+		ctx = state.WithPassingStagedGitHubCheck(ctx, d, *githubCheck)
+	} else if githubCheck != nil {
+		evidence := s.stagedGitHubCheck(ctx, app, d, *githubCheck, githubCheck.JobSelector())
+		if evidence.Status != api.GitHubReleaseCheckPassed {
+			problem := stagedGitHubCheckProblem(evidence.Detail())
+			if evidence.RunURL != "" {
+				_ = problem.WithHint("Open the matching GitHub Actions attempt at " + evidence.RunURL)
+			}
+			return ctx, problem
+		}
+		ctx = state.WithPassingStagedGitHubCheck(ctx, d, *githubCheck)
+	}
 	if problem := s.durable.ValidatorReleaseProblem(ctx, app, d); problem != nil {
 		return ctx, problem
 	}
@@ -122,4 +160,8 @@ func (s *server) contractTrafficContext(ctx context.Context, app state.App, d st
 		ctx = state.WithRouteRemovalFence(ctx, *fence)
 	}
 	return ctx, nil
+}
+
+func stagedBrowserGateProblem(detail string) *api.Problem {
+	return api.NewProblem(http.StatusConflict, "staged_browser_check_required", "Staged release needs a passing browser check", detail)
 }

@@ -66,7 +66,7 @@ func cmdProjectPromotionInteractive(project string, timeoutSeconds int) int {
 	if preview.ProjectSlug != project || preview.FromEnvironment != from || preview.ToEnvironment != to || preview.SyncConfig != syncConfig {
 		return printErr("Invalid promotion preview", errors.New("the preview does not match the selected project, environments, and configuration choice"))
 	}
-	renderProjectPromotionPreview(preview)
+	renderProjectPromotionPreview(preview, 0)
 	if preview.ToEnvironmentProtected || preview.ApprovalRequired {
 		PrintProgress(osStdout, "Destination %s is protected; its approval requirements apply to this promotion.", to)
 	}
