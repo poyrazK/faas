@@ -72,7 +72,11 @@ func testDataAPICreateDeploysRuntime(t *testing.T, resume bool, mode string, rea
 	var dockerfile, source int32
 	base := zeroConfigDeployServer(t, "notes-data", &dockerfile, &source, nil)
 	defer base.Close()
-	settings := 0
+	settings, publishable := 0, false
+	storedKey := ""
+	if resume {
+		storedKey = "gpk_" + strings.Repeat("A", 43)
+	}
 	created := 0
 	// The CLI deploys the runtime the control plane serves, not its own copy.
 	served := servedDataAPIRuntime(t, "served-by-the-control-plane")
@@ -96,6 +100,13 @@ func testDataAPICreateDeploysRuntime(t *testing.T, resume bool, mode string, rea
 			}
 			created++
 			writeJSONTest(w, api.AppResponse{ID: "a1", Slug: "notes-data", Type: "app"})
+		case r.Method == "GET" && r.URL.Path == "/v1/apps/notes-data/env":
+			// A resumed create reuses the key it already stored.
+			items := []map[string]any{}
+			if storedKey != "" {
+				items = append(items, map[string]any{"key": "DATA_API_PUBLISHABLE_KEY", "value": storedKey})
+			}
+			writeJSONTest(w, map[string]any{"env": items})
 		case r.Method == "GET" && r.URL.Path == "/v1/apps/notes-data":
 			writeJSONTest(w, map[string]any{"id": "a1", "slug": "notes-data", "type": "app", "require_authn": true, "public_auth": map[string]string{"mode": mode}})
 		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/bindings"):
@@ -129,12 +140,22 @@ func testDataAPICreateDeploysRuntime(t *testing.T, resume bool, mode string, rea
 			if strings.HasSuffix(r.URL.Path, "/DATA_API_ALLOWED_ORIGINS") {
 				t.Error("create wrote DATA_API_ALLOWED_ORIGINS without --origins")
 			}
+			// The publishable key is a readable variable, not a sealed secret.
+			if r.URL.Path == "/v1/apps/notes-data/env/DATA_API_PUBLISHABLE_KEY" {
+				publishable = true
+				var body struct {
+					Value string `json:"value"`
+				}
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				storedKey = body.Value
+			}
 			settings++
 			writeJSONTest(w, map[string]any{})
 		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/deployments"):
-			// Seven settings: the six configured ones plus query shapes,
-			// on for new Data APIs (ADR-20261130200000).
-			if settings != 7 {
+			// Eight settings: the six configured ones, query shapes (on for
+			// new Data APIs, ADR-20261130200000) and the publishable key
+			// (ADR-20261208120000).
+			if settings != 8 || !publishable {
 				t.Errorf("deployment preceded configuration: %d writes", settings)
 			}
 			body, err := io.ReadAll(r.Body)
@@ -169,6 +190,9 @@ func testDataAPICreateDeploysRuntime(t *testing.T, resume bool, mode string, rea
 	wantCreated := 1
 	if resume {
 		wantCreated = 0
+		if storedKey != "gpk_"+strings.Repeat("A", 43) {
+			t.Fatalf("a resumed create replaced the publishable key clients use: %q", storedKey)
+		}
 	}
 	if created != wantCreated || atomic.LoadInt32(&dockerfile) != 1 || atomic.LoadInt32(&source) != 1 {
 		t.Fatalf("incomplete create: created=%d dockerfile=%d source=%d", created, dockerfile, source)
@@ -377,7 +401,8 @@ func TestDataAPIRuntimeBounds(t *testing.T) {
 		"embedReportIntervalMs": int(api.DataAPIEmbeddingReportInterval.Milliseconds()), "embedReportHeartbeatMs": int(api.DataAPIEmbeddingReportHeartbeat.Milliseconds()),
 		"embedReportBytes": api.DataAPIEmbeddingReportMaxBytes, "embedReportTables": api.DataAPIEmbeddingReportTablesMax,
 		"jobDefinitionBytes": api.DataAPIJobDefinitionMaxBytes, "jobArgsBytes": api.DataAPIJobArgsMaxBytes, "jobResultBytes": api.DataAPIJobResultMaxBytes,
-		"indexesMaxTables": api.DataAPIIndexesMaxTables} {
+		"indexesMaxTables": api.DataAPIIndexesMaxTables, "authProxyBodyBytes": api.DataAPIAuthProxyMaxBodyBytes, "authProxyMs": int(api.DataAPIAuthProxyTimeout.Milliseconds()),
+		"storageBatchNames": api.DataAPIStorageBatchMaxNames, "storageMultipartOverheadBytes": api.DataAPIStorageMultipartOverheadBytes} {
 		if !strings.Contains(string(config), fmt.Sprintf("%s: %d", name, bound)) {
 			t.Fatalf("runtime %s differs from canonical limit", name)
 		}

@@ -98,6 +98,12 @@ func cmdDataAPI(args []string) int {
 		return cmdDataAPIStatus(args[1:])
 	case "configure":
 		return cmdDataAPIConfigure(args[1:])
+	case "import":
+		return cmdDataAPIImport(args[1:])
+	case "keys":
+		return cmdDataAPIKeys(args[1:])
+	case "move":
+		return cmdDataAPIMove(args[1:])
 	case "server-key":
 		return cmdDataAPIServerKey(args[1:])
 	case "usage":
@@ -125,7 +131,7 @@ func cmdDataAPI(args []string) int {
 	case "insights":
 		return cmdDataAPIInsights(args[1:])
 	default:
-		return printErr("Unknown Data API command", fmt.Errorf("use create, deploy, delete, configure, status, health, diagnostics, usage, types, sync, policy, search, cron, agents, history, insights, server-key, live, storage, hooks, dev, onboard, integrate, or advanced for qualification and recovery tools"))
+		return printErr("Unknown Data API command", fmt.Errorf("use create, deploy, delete, configure, status, health, diagnostics, usage, types, sync, policy, search, cron, agents, history, insights, keys, import, move, server-key, live, storage, hooks, dev, onboard, integrate, or advanced for qualification and recovery tools"))
 	}
 }
 
@@ -274,12 +280,17 @@ func cmdDataAPICreateContextWithReceipt(ctx context.Context, args []string, hook
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
+	// A Gregale Auth app is also served at the API's /auth/v1 for supabase-js.
+	authSlug := ""
+	authURL := ""
 	if *authApp != "" {
 		resolved, err := resolveAuthIssuer(ctx, client, *authApp)
 		if err != nil {
 			return printErr("Could not resolve the Auth app", err)
 		}
 		*issuer, *jwks, *audience = resolved.Issuer, resolved.JWKSURL, resolved.Audience
+		authURL = resolved.Issuer
+		authSlug = *authApp
 	}
 	db, err := resolveManagedPostgresDatabase(ctx, client, *database)
 	if err != nil {
@@ -298,6 +309,8 @@ func cmdDataAPICreateContextWithReceipt(ctx context.Context, args []string, hook
 			return printErr("Could not resolve the Auth app", err)
 		}
 		*issuer, *jwks, *audience = resolved.Issuer, resolved.JWKSURL, resolved.Audience
+		authURL = resolved.Issuer
+		authSlug = slug
 		if !jsonOutput {
 			fmt.Fprintf(os.Stderr, "Verifying tokens from Auth app %s (pass --auth or --issuer to choose another)\n", slug)
 		}
@@ -347,6 +360,24 @@ func cmdDataAPICreateContextWithReceipt(ctx context.Context, args []string, hook
 	}
 	if err := configureDataAPI(ctx, client, app, db.ID, *scope, settings, hooks.binding); err != nil {
 		return printErr("Data API configuration failed; the app is retained for recovery", err)
+	}
+	// Supabase clients take the URL and a publishable key (ADR-20261208120000).
+	// A resumed create keeps the key it already handed out; only
+	// `data-api keys --rotate` replaces it.
+	publishableKey, err := dataAPIPublishableKeyFor(ctx, client, app.Slug, *scope)
+	if err != nil {
+		return printErr("Could not set up the publishable key", err)
+	}
+	if err := storeDataAPIClientSettings(ctx, client, app.Slug, *scope, publishableKey, authURL); err != nil {
+		return printErr("Data API configuration failed; the app is retained for recovery", err)
+	}
+	if authSlug != "" {
+		if err := linkDataAPIAuthForwarding(ctx, client, app.Slug, authSlug, *scope, false); err != nil {
+			return printErr("Data API configuration failed; the app is retained for recovery", err)
+		}
+	}
+	if !jsonOutput {
+		fmt.Fprintf(os.Stderr, "Publishable key for supabase-js and anonymous clients: %s (gregale data-api keys %s shows it again)\n", publishableKey, app.Slug)
 	}
 	if singleApp {
 		if err := attachDataAPIMigrationBinding(ctx, client, app, db.ID, *scope); err != nil {
