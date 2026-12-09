@@ -9241,6 +9241,8 @@ type IssueEvent struct {
 	AttributionVersion       int32
 	OccurrenceWeightKnown    bool
 	HttpTimeBuckets          []byte
+	// End user digest copied from the request audit row that verified the tenant (ADR-20261209093623).
+	VerifiedSubjectDigest []byte
 }
 
 type IssueEventUsage struct {
@@ -17833,6 +17835,8 @@ type RequestAuditEvent struct {
 	RequestID        string
 	SourceIp         *netip.Addr
 	ReceivedAt       pgtype.Timestamptz
+	// HMAC under account_subject_keys of SHA-256 of the verified JWT sub (ADR-20261209093623).
+	SubjectDigest []byte
 }
 
 type RequestIDJournal struct {

@@ -290,6 +290,12 @@ thresholds never fire. Use event-count alerts instead.
 Counts cover the occurrences Gregale received and still retains. Failures your
 code never reported, or that have expired, are not counted.
 
+When a JWT edge rule verifies a customer, impact also reports
+`identified_users`: the distinct end users (the token's `sub`) behind those
+occurrences. Gregale never stores a `sub`, only a digest private to your
+account. Users are counted only for requests kept by exact request
+collection, so the number is a lower bound.
+
 ## Alerts
 
 Every alert can go to an app webhook, and most can also go to Slack.

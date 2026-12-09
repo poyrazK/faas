@@ -241,21 +241,29 @@ func insertRequestAuditTx(ctx context.Context, tx pgx.Tx, event APIConsumerUsage
 	if audit == nil {
 		return nil
 	}
-	_, err := tx.Exec(ctx, `
+	// The user digest lets an issue that cites this request count its user
+	// (ADR-20261209093623 slice 3b). The stored tenant comes from the usage
+	// event row, so the digest is kept only when that row has one.
+	digest, err := eventSubjectDigest(ctx, tx, event)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `
 		insert into request_audit_events
 		       (event_id, account_id, app_id, consumer_key, platform_tenant_id,
 		        route_template, method, http_status, latency_ms, trace_id,
-		        deployment_id, commit_sha, occurred_at, request_id, source_ip)
+		        deployment_id, commit_sha, occurred_at, request_id, source_ip, subject_digest)
 		select u.event_id, u.account_id, u.app_id, u.consumer_key, u.platform_tenant_id,
 		       $4, $5, $6, $7, $8, nullif($9::text, '')::uuid, $10, $11, $12,
-		       nullif($13::text, '')::inet
+		       nullif($13::text, '')::inet,
+		       case when u.platform_tenant_id is not null then $14::bytea end
 		  from api_consumer_usage_events u
 		  join apps a on a.id = u.app_id and a.account_id = u.account_id
 		 where u.event_id = $1::uuid and u.account_id = $2::uuid and u.app_id = $3::uuid
 		on conflict (event_id) do nothing`,
 		event.EventID, event.AccountID, event.AppID,
 		audit.RouteTemplate, audit.Method, audit.HTTPStatus, audit.LatencyMS,
-		audit.TraceID, audit.DeploymentID, audit.CommitSHA, audit.OccurredAt.UTC(), audit.RequestID, audit.SourceIP)
+		audit.TraceID, audit.DeploymentID, audit.CommitSHA, audit.OccurredAt.UTC(), audit.RequestID, audit.SourceIP, digest)
 	if err != nil {
 		return err
 	}

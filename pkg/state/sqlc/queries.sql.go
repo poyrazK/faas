@@ -43287,22 +43287,24 @@ func (q *Queries) IssueDeploymentScope(ctx context.Context, db DBTX, arg IssueDe
 }
 
 const issueEnrichAttribution = `-- name: IssueEnrichAttribution :execrows
-UPDATE issue_events SET verified_consumer_id=$1,verified_platform_tenant_id=$2,attribution_checked_at=$3
-WHERE app_id=$4 AND deployment_id=$5 AND event_id=$6
-AND verified_consumer_id IS NOT DISTINCT FROM $7
-AND verified_platform_tenant_id IS NOT DISTINCT FROM $8
-AND attribution_checked_at = $9
+UPDATE issue_events SET verified_consumer_id=$1,verified_platform_tenant_id=$2,attribution_checked_at=$3,
+ verified_subject_digest=CASE WHEN $2::uuid IS NULL OR $2::uuid IS DISTINCT FROM $4::uuid THEN $5::bytea ELSE COALESCE(verified_subject_digest,$5::bytea) END
+WHERE app_id=$6 AND deployment_id=$7 AND event_id=$8
+AND verified_consumer_id IS NOT DISTINCT FROM $9
+AND verified_platform_tenant_id IS NOT DISTINCT FROM $4
+AND attribution_checked_at = $10
 `
 
 type IssueEnrichAttributionParams struct {
 	ConsumerID         pgtype.UUID
 	TenantID           pgtype.UUID
 	Now                pgtype.Timestamptz
+	PreviousTenantID   pgtype.UUID
+	SubjectDigest      []byte
 	AppID              pgtype.UUID
 	DeploymentID       pgtype.UUID
 	EventID            pgtype.UUID
 	PreviousConsumerID pgtype.UUID
-	PreviousTenantID   pgtype.UUID
 	PreviousCheckedAt  pgtype.Timestamptz
 }
 
@@ -43311,11 +43313,12 @@ func (q *Queries) IssueEnrichAttribution(ctx context.Context, db DBTX, arg Issue
 		arg.ConsumerID,
 		arg.TenantID,
 		arg.Now,
+		arg.PreviousTenantID,
+		arg.SubjectDigest,
 		arg.AppID,
 		arg.DeploymentID,
 		arg.EventID,
 		arg.PreviousConsumerID,
-		arg.PreviousTenantID,
 		arg.PreviousCheckedAt,
 	)
 	if err != nil {
@@ -43743,7 +43746,7 @@ func (q *Queries) IssueHasSplitAudit(ctx context.Context, db DBTX, arg IssueHasS
 }
 
 const issueHistoricalAttributionEvents = `-- name: IssueHistoricalAttributionEvents :many
-SELECT e.id, e.app_id, e.deployment_id, e.event_id, e.issue_id, e.payload_hash, e.payload, e.occurred_at, e.received_at, e.attribution_checked_at, e.verified_consumer_id, e.verified_platform_tenant_id, e.original_issue_id, e.occurrence_count, e.attribution_version, e.occurrence_weight_known, e.http_time_buckets,i.account_id,i.environment FROM issue_events e JOIN app_issues i ON i.id=e.issue_id
+SELECT e.id, e.app_id, e.deployment_id, e.event_id, e.issue_id, e.payload_hash, e.payload, e.occurred_at, e.received_at, e.attribution_checked_at, e.verified_consumer_id, e.verified_platform_tenant_id, e.original_issue_id, e.occurrence_count, e.attribution_version, e.occurrence_weight_known, e.http_time_buckets, e.verified_subject_digest,i.account_id,i.environment FROM issue_events e JOIN app_issues i ON i.id=e.issue_id
 WHERE e.attribution_version < 2 AND (e.verified_consumer_id IS NOT NULL OR e.verified_platform_tenant_id IS NOT NULL)
 AND NOT (e.app_id = ANY(COALESCE($1::uuid[], ARRAY[]::uuid[])))
 ORDER BY e.id LIMIT $2
@@ -43772,6 +43775,7 @@ type IssueHistoricalAttributionEventsRow struct {
 	AttributionVersion       int32
 	OccurrenceWeightKnown    bool
 	HttpTimeBuckets          []byte
+	VerifiedSubjectDigest    []byte
 	AccountID                pgtype.UUID
 	Environment              string
 }
@@ -43803,6 +43807,7 @@ func (q *Queries) IssueHistoricalAttributionEvents(ctx context.Context, db DBTX,
 			&i.AttributionVersion,
 			&i.OccurrenceWeightKnown,
 			&i.HttpTimeBuckets,
+			&i.VerifiedSubjectDigest,
 			&i.AccountID,
 			&i.Environment,
 		); err != nil {
@@ -43818,7 +43823,7 @@ func (q *Queries) IssueHistoricalAttributionEvents(ctx context.Context, db DBTX,
 
 const issueImpact = `-- name: IssueImpact :one
 WITH impact_events AS MATERIALIZED (
- SELECT CASE WHEN e.occurred_at >= $2::timestamptz AND e.occurred_at <= $3::timestamptz THEN e.verified_platform_tenant_id END AS verified_platform_tenant_id, CASE WHEN e.occurred_at >= $2::timestamptz AND e.occurred_at <= $3::timestamptz THEN e.verified_consumer_id END AS verified_consumer_id, issue_window_weight(e.occurred_at,e.occurrence_count,e.http_time_buckets,$2::timestamptz,$3::timestamptz,true,true)::bigint AS occurrence_count FROM issue_events e
+ SELECT CASE WHEN e.occurred_at >= $2::timestamptz AND e.occurred_at <= $3::timestamptz THEN e.verified_platform_tenant_id END AS verified_platform_tenant_id, CASE WHEN e.occurred_at >= $2::timestamptz AND e.occurred_at <= $3::timestamptz THEN e.verified_consumer_id END AS verified_consumer_id, CASE WHEN e.occurred_at >= $2::timestamptz AND e.occurred_at <= $3::timestamptz THEN e.verified_subject_digest END AS verified_subject_digest, issue_window_weight(e.occurred_at,e.occurrence_count,e.http_time_buckets,$2::timestamptz,$3::timestamptz,true,true)::bigint AS occurrence_count FROM issue_events e
  WHERE e.issue_id IN (SELECT $1::uuid UNION ALL SELECT issue_id FROM issue_group_links WHERE canonical_issue_id=$1)
  AND e.occurred_at >= $2::timestamptz - interval '1 second' AND e.occurred_at <= $3::timestamptz + interval '1 second'
  AND issue_window_weight(e.occurred_at,e.occurrence_count,e.http_time_buckets,$2::timestamptz,$3::timestamptz,true,true)>0
@@ -43827,6 +43832,7 @@ WITH impact_events AS MATERIALIZED (
 )
 SELECT COALESCE(sum(e.occurrence_count),0)::bigint AS observed_events, (count(DISTINCT e.verified_platform_tenant_id) + count(DISTINCT e.verified_consumer_id)
  FILTER (WHERE e.verified_platform_tenant_id IS NULL AND l.verified_consumer_id IS NULL))::bigint AS identified_customers,
+ count(DISTINCT e.verified_subject_digest)::bigint AS identified_users,
  COALESCE(sum(e.occurrence_count - CASE WHEN e.verified_platform_tenant_id IS NOT NULL OR e.verified_consumer_id IS NOT NULL THEN 1 ELSE 0 END),0)::bigint AS unattributed_events,
  (SELECT count(*) FROM issue_events legacy WHERE legacy.issue_id IN (SELECT $1::uuid UNION ALL SELECT issue_id FROM issue_group_links WHERE canonical_issue_id=$1) AND legacy.occurred_at >= $2::timestamptz AND legacy.occurred_at <= $3::timestamptz AND NOT legacy.occurrence_weight_known AND legacy.occurrence_count=1 AND legacy.payload->>'source_kind'='http')::bigint AS unknown_http_batches
 FROM impact_events e LEFT JOIN linked_customers l ON l.verified_consumer_id=e.verified_consumer_id
@@ -43841,6 +43847,7 @@ type IssueImpactParams struct {
 type IssueImpactRow struct {
 	ObservedEvents      int64
 	IdentifiedCustomers int64
+	IdentifiedUsers     int64
 	UnattributedEvents  int64
 	UnknownHttpBatches  int64
 }
@@ -43851,6 +43858,7 @@ func (q *Queries) IssueImpact(ctx context.Context, db DBTX, arg IssueImpactParam
 	err := row.Scan(
 		&i.ObservedEvents,
 		&i.IdentifiedCustomers,
+		&i.IdentifiedUsers,
 		&i.UnattributedEvents,
 		&i.UnknownHttpBatches,
 	)
@@ -43885,7 +43893,7 @@ func (q *Queries) IssueImpactCustomerCount(ctx context.Context, db DBTX, arg Iss
 
 const issueImpactSummaries = `-- name: IssueImpactSummaries :many
 WITH impact_events AS MATERIALIZED (
- SELECT a.canonical_issue_id AS issue_id,CASE WHEN e.occurred_at >= $1::timestamptz AND e.occurred_at <= $2::timestamptz THEN e.verified_platform_tenant_id END AS verified_platform_tenant_id, CASE WHEN e.occurred_at >= $1::timestamptz AND e.occurred_at <= $2::timestamptz THEN e.verified_consumer_id END AS verified_consumer_id, issue_window_weight(e.occurred_at,e.occurrence_count,e.http_time_buckets,$1::timestamptz,$2::timestamptz,true,true)::bigint AS occurrence_count
+ SELECT a.canonical_issue_id AS issue_id,CASE WHEN e.occurred_at >= $1::timestamptz AND e.occurred_at <= $2::timestamptz THEN e.verified_platform_tenant_id END AS verified_platform_tenant_id, CASE WHEN e.occurred_at >= $1::timestamptz AND e.occurred_at <= $2::timestamptz THEN e.verified_consumer_id END AS verified_consumer_id, CASE WHEN e.occurred_at >= $1::timestamptz AND e.occurred_at <= $2::timestamptz THEN e.verified_subject_digest END AS verified_subject_digest, issue_window_weight(e.occurred_at,e.occurrence_count,e.http_time_buckets,$1::timestamptz,$2::timestamptz,true,true)::bigint AS occurrence_count
  FROM issue_group_assignments a JOIN issue_events e ON e.issue_id=a.original_issue_id
  WHERE a.canonical_issue_id = ANY($3::uuid[])
  AND e.occurred_at >= $1::timestamptz - interval '1 second' AND e.occurred_at <= $2::timestamptz + interval '1 second'
@@ -43896,6 +43904,7 @@ WITH impact_events AS MATERIALIZED (
 SELECT e.issue_id, sum(e.occurrence_count)::bigint AS observed_events,
  (count(DISTINCT e.verified_platform_tenant_id) + count(DISTINCT e.verified_consumer_id)
    FILTER (WHERE e.verified_platform_tenant_id IS NULL AND l.verified_consumer_id IS NULL))::bigint AS identified_customers,
+ count(DISTINCT e.verified_subject_digest)::bigint AS identified_users,
  sum(e.occurrence_count - CASE WHEN e.verified_platform_tenant_id IS NOT NULL OR e.verified_consumer_id IS NOT NULL THEN 1 ELSE 0 END)::bigint AS unattributed_events,
  (SELECT count(*) FROM issue_events legacy JOIN issue_group_assignments la ON la.original_issue_id=legacy.issue_id WHERE la.canonical_issue_id=e.issue_id AND legacy.occurred_at >= $1::timestamptz AND legacy.occurred_at <= $2::timestamptz AND NOT legacy.occurrence_weight_known AND legacy.occurrence_count=1 AND legacy.payload->>'source_kind'='http')::bigint AS unknown_http_batches
 FROM impact_events e LEFT JOIN linked_customers l ON l.issue_id=e.issue_id AND l.verified_consumer_id=e.verified_consumer_id
@@ -43912,6 +43921,7 @@ type IssueImpactSummariesRow struct {
 	IssueID             pgtype.UUID
 	ObservedEvents      int64
 	IdentifiedCustomers int64
+	IdentifiedUsers     int64
 	UnattributedEvents  int64
 	UnknownHttpBatches  int64
 }
@@ -43929,6 +43939,7 @@ func (q *Queries) IssueImpactSummaries(ctx context.Context, db DBTX, arg IssueIm
 			&i.IssueID,
 			&i.ObservedEvents,
 			&i.IdentifiedCustomers,
+			&i.IdentifiedUsers,
 			&i.UnattributedEvents,
 			&i.UnknownHttpBatches,
 		); err != nil {
@@ -43958,8 +43969,8 @@ func (q *Queries) IssueInitializeEventUsage(ctx context.Context, db DBTX, arg Is
 }
 
 const issueInsertEvent = `-- name: IssueInsertEvent :exec
-INSERT INTO issue_events(app_id,deployment_id,event_id,issue_id,original_issue_id,payload_hash,payload,occurred_at,received_at,attribution_checked_at,verified_consumer_id,verified_platform_tenant_id,occurrence_count,attribution_version,occurrence_weight_known,http_time_buckets)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$9,$10,$11,$12,2,true,$13)
+INSERT INTO issue_events(app_id,deployment_id,event_id,issue_id,original_issue_id,payload_hash,payload,occurred_at,received_at,attribution_checked_at,verified_consumer_id,verified_platform_tenant_id,occurrence_count,attribution_version,occurrence_weight_known,http_time_buckets,verified_subject_digest)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$9,$10,$11,$12,2,true,$13,CASE WHEN $11::uuid IS NOT NULL THEN $14::bytea END)
 `
 
 type IssueInsertEventParams struct {
@@ -43976,6 +43987,7 @@ type IssueInsertEventParams struct {
 	TenantID        pgtype.UUID
 	OccurrenceCount int64
 	HttpTimeBuckets []byte
+	SubjectDigest   []byte
 }
 
 func (q *Queries) IssueInsertEvent(ctx context.Context, db DBTX, arg IssueInsertEventParams) error {
@@ -43993,6 +44005,7 @@ func (q *Queries) IssueInsertEvent(ctx context.Context, db DBTX, arg IssueInsert
 		arg.TenantID,
 		arg.OccurrenceCount,
 		arg.HttpTimeBuckets,
+		arg.SubjectDigest,
 	)
 	return err
 }
@@ -44252,7 +44265,7 @@ WITH candidate_issues AS MATERIALIZED (
           AND (tagged.payload->'tags') @> $15::jsonb
       ))
 ), impact_events AS MATERIALIZED (
-    SELECT a.canonical_issue_id AS issue_id, CASE WHEN e.occurred_at >= $1::timestamptz AND e.occurred_at <= $2::timestamptz THEN e.verified_platform_tenant_id END AS verified_platform_tenant_id, CASE WHEN e.occurred_at >= $1::timestamptz AND e.occurred_at <= $2::timestamptz THEN e.verified_consumer_id END AS verified_consumer_id, issue_window_weight(e.occurred_at,e.occurrence_count,e.http_time_buckets,$1::timestamptz,$2::timestamptz,true,true)::bigint AS occurrence_count
+    SELECT a.canonical_issue_id AS issue_id, CASE WHEN e.occurred_at >= $1::timestamptz AND e.occurred_at <= $2::timestamptz THEN e.verified_platform_tenant_id END AS verified_platform_tenant_id, CASE WHEN e.occurred_at >= $1::timestamptz AND e.occurred_at <= $2::timestamptz THEN e.verified_consumer_id END AS verified_consumer_id, CASE WHEN e.occurred_at >= $1::timestamptz AND e.occurred_at <= $2::timestamptz THEN e.verified_subject_digest END AS verified_subject_digest, issue_window_weight(e.occurred_at,e.occurrence_count,e.http_time_buckets,$1::timestamptz,$2::timestamptz,true,true)::bigint AS occurrence_count
       FROM candidate_issues i
       JOIN issue_group_assignments a ON a.canonical_issue_id = i.id
       JOIN issue_events e ON e.issue_id = a.original_issue_id
@@ -44265,6 +44278,7 @@ WITH candidate_issues AS MATERIALIZED (
     SELECT e.issue_id,
            (count(DISTINCT e.verified_platform_tenant_id) + count(DISTINCT e.verified_consumer_id)
              FILTER (WHERE e.verified_platform_tenant_id IS NULL AND l.verified_consumer_id IS NULL))::bigint AS identified_customers,
+           count(DISTINCT e.verified_subject_digest)::bigint AS identified_users,
            sum(e.occurrence_count)::bigint AS observed_events,
            sum(e.occurrence_count - CASE WHEN e.verified_platform_tenant_id IS NOT NULL OR e.verified_consumer_id IS NOT NULL THEN 1 ELSE 0 END)::bigint AS unattributed_events
       FROM impact_events e LEFT JOIN linked_customers l ON l.issue_id=e.issue_id AND l.verified_consumer_id=e.verified_consumer_id
@@ -44272,6 +44286,7 @@ WITH candidate_issues AS MATERIALIZED (
 )
 SELECT i.id, i.account_id, i.app_id, i.environment, i.fingerprint, i.grouping_version, i.title, i.state, i.assignee_account_id, i.first_seen_at, i.last_seen_at, i.event_count, i.regression_count, i.resolved_at, i.fixed_deployment_id, i.fixed_deployment_created_at, i.ignored_until, i.split_source_issue_id, i.assignee_team_id,
        COALESCE(impact.identified_customers,0)::bigint AS identified_customers,
+       COALESCE(impact.identified_users,0)::bigint AS identified_users,
        COALESCE(impact.observed_events,0)::bigint AS observed_events,
        COALESCE(impact.unattributed_events,0)::bigint AS unattributed_events,
        (SELECT count(*) FROM issue_events legacy JOIN issue_group_assignments la ON la.original_issue_id=legacy.issue_id WHERE la.canonical_issue_id=i.id AND legacy.occurred_at >= $1::timestamptz AND legacy.occurred_at <= $2::timestamptz AND NOT legacy.occurrence_weight_known AND legacy.occurrence_count=1 AND legacy.payload->>'source_kind'='http')::bigint AS unknown_http_batches
@@ -44332,6 +44347,7 @@ type IssueListByImpactRow struct {
 	SplitSourceIssueID       pgtype.UUID
 	AssigneeTeamID           pgtype.UUID
 	IdentifiedCustomers      int64
+	IdentifiedUsers          int64
 	ObservedEvents           int64
 	UnattributedEvents       int64
 	UnknownHttpBatches       int64
@@ -44383,6 +44399,7 @@ func (q *Queries) IssueListByImpact(ctx context.Context, db DBTX, arg IssueListB
 			&i.SplitSourceIssueID,
 			&i.AssigneeTeamID,
 			&i.IdentifiedCustomers,
+			&i.IdentifiedUsers,
 			&i.ObservedEvents,
 			&i.UnattributedEvents,
 			&i.UnknownHttpBatches,
@@ -44398,7 +44415,7 @@ func (q *Queries) IssueListByImpact(ctx context.Context, db DBTX, arg IssueListB
 }
 
 const issueListEvents = `-- name: IssueListEvents :many
-SELECT e.id, e.app_id, e.deployment_id, e.event_id, e.issue_id, e.payload_hash, e.payload, e.occurred_at, e.received_at, e.attribution_checked_at, e.verified_consumer_id, e.verified_platform_tenant_id, e.original_issue_id, e.occurrence_count, e.attribution_version, e.occurrence_weight_known, e.http_time_buckets,COALESCE(e.original_issue_id,e.issue_id) AS provenance_issue_id,i.fingerprint,i.grouping_version FROM issue_events e
+SELECT e.id, e.app_id, e.deployment_id, e.event_id, e.issue_id, e.payload_hash, e.payload, e.occurred_at, e.received_at, e.attribution_checked_at, e.verified_consumer_id, e.verified_platform_tenant_id, e.original_issue_id, e.occurrence_count, e.attribution_version, e.occurrence_weight_known, e.http_time_buckets, e.verified_subject_digest,COALESCE(e.original_issue_id,e.issue_id) AS provenance_issue_id,i.fingerprint,i.grouping_version FROM issue_events e
 JOIN app_issues i ON i.id=COALESCE(e.original_issue_id,e.issue_id)
 WHERE e.issue_id IN (SELECT $1::uuid UNION ALL SELECT issue_id FROM issue_group_links WHERE canonical_issue_id=$1) AND e.occurred_at >= $2 AND e.occurred_at <= $3
 AND ($4::timestamptz IS NULL OR (e.occurred_at,e.id) < ($4,$5::uuid))
@@ -44432,6 +44449,7 @@ type IssueListEventsRow struct {
 	AttributionVersion       int32
 	OccurrenceWeightKnown    bool
 	HttpTimeBuckets          []byte
+	VerifiedSubjectDigest    []byte
 	ProvenanceIssueID        pgtype.UUID
 	Fingerprint              string
 	GroupingVersion          int32
@@ -44471,6 +44489,7 @@ func (q *Queries) IssueListEvents(ctx context.Context, db DBTX, arg IssueListEve
 			&i.AttributionVersion,
 			&i.OccurrenceWeightKnown,
 			&i.HttpTimeBuckets,
+			&i.VerifiedSubjectDigest,
 			&i.ProvenanceIssueID,
 			&i.Fingerprint,
 			&i.GroupingVersion,
@@ -45105,6 +45124,53 @@ func (q *Queries) IssueRequestAttribution(ctx context.Context, db DBTX, arg Issu
 	return items, nil
 }
 
+const issueRequestSubjectDigest = `-- name: IssueRequestSubjectDigest :many
+SELECT subject_digest FROM request_audit_events
+WHERE account_id=$1 AND app_id=$2 AND deployment_id=$3
+AND request_id=$4 AND occurred_at >= $5 AND occurred_at <= $6
+AND platform_tenant_id=$7 AND subject_digest IS NOT NULL LIMIT 2
+`
+
+type IssueRequestSubjectDigestParams struct {
+	AccountID    pgtype.UUID
+	AppID        pgtype.UUID
+	DeploymentID pgtype.UUID
+	RequestID    string
+	Since        pgtype.Timestamptz
+	Until        pgtype.Timestamptz
+	TenantID     pgtype.UUID
+}
+
+// The end user behind an issue's request (ADR-20261209093623 slice 3b): only
+// from the audit row that names the same tenant.
+func (q *Queries) IssueRequestSubjectDigest(ctx context.Context, db DBTX, arg IssueRequestSubjectDigestParams) ([][]byte, error) {
+	rows, err := db.Query(ctx, issueRequestSubjectDigest,
+		arg.AccountID,
+		arg.AppID,
+		arg.DeploymentID,
+		arg.RequestID,
+		arg.Since,
+		arg.Until,
+		arg.TenantID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := [][]byte{}
+	for rows.Next() {
+		var subject_digest []byte
+		if err := rows.Scan(&subject_digest); err != nil {
+			return nil, err
+		}
+		items = append(items, subject_digest)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const issueRequestTraceJournal = `-- name: IssueRequestTraceJournal :many
 SELECT trace_id FROM request_id_journal WHERE account_id=$1 AND app_id=$2
 AND request_id=$3 AND received_at >= $4 AND received_at <= $5
@@ -45408,7 +45474,7 @@ func (q *Queries) IssueTokenStillValid(ctx context.Context, db DBTX, arg IssueTo
 
 const issueUnattributedEvents = `-- name: IssueUnattributedEvents :many
 WITH eligible AS MATERIALIZED (
- (SELECT e.id, e.app_id, e.deployment_id, e.event_id, e.issue_id, e.payload_hash, e.payload, e.occurred_at, e.received_at, e.attribution_checked_at, e.verified_consumer_id, e.verified_platform_tenant_id, e.original_issue_id, e.occurrence_count, e.attribution_version, e.occurrence_weight_known, e.http_time_buckets FROM issue_events e
+ (SELECT e.id, e.app_id, e.deployment_id, e.event_id, e.issue_id, e.payload_hash, e.payload, e.occurred_at, e.received_at, e.attribution_checked_at, e.verified_consumer_id, e.verified_platform_tenant_id, e.original_issue_id, e.occurrence_count, e.attribution_version, e.occurrence_weight_known, e.http_time_buckets, e.verified_subject_digest FROM issue_events e
   WHERE (e.verified_consumer_id IS NULL OR e.verified_platform_tenant_id IS NULL)
   AND NOT (e.app_id = ANY(COALESCE($2::uuid[], ARRAY[]::uuid[])))
   AND e.attribution_checked_at < $3
@@ -45417,7 +45483,7 @@ WITH eligible AS MATERIALIZED (
        OR e.attribution_checked_at < $5)
   ORDER BY e.attribution_checked_at LIMIT $1)
  UNION ALL
- (SELECT e.id, e.app_id, e.deployment_id, e.event_id, e.issue_id, e.payload_hash, e.payload, e.occurred_at, e.received_at, e.attribution_checked_at, e.verified_consumer_id, e.verified_platform_tenant_id, e.original_issue_id, e.occurrence_count, e.attribution_version, e.occurrence_weight_known, e.http_time_buckets FROM issue_events e
+ (SELECT e.id, e.app_id, e.deployment_id, e.event_id, e.issue_id, e.payload_hash, e.payload, e.occurred_at, e.received_at, e.attribution_checked_at, e.verified_consumer_id, e.verified_platform_tenant_id, e.original_issue_id, e.occurrence_count, e.attribution_version, e.occurrence_weight_known, e.http_time_buckets, e.verified_subject_digest FROM issue_events e
   WHERE e.verified_consumer_id IS NOT NULL AND e.verified_platform_tenant_id IS NOT NULL
   AND NOT (e.app_id = ANY(COALESCE($2::uuid[], ARRAY[]::uuid[])))
   AND e.attribution_checked_at <> 'infinity'::timestamptz
@@ -45425,7 +45491,7 @@ WITH eligible AS MATERIALIZED (
   AND e.attribution_checked_at < $5
   ORDER BY e.attribution_checked_at LIMIT $1)
 )
-SELECT e.id, e.app_id, e.deployment_id, e.event_id, e.issue_id, e.payload_hash, e.payload, e.occurred_at, e.received_at, e.attribution_checked_at, e.verified_consumer_id, e.verified_platform_tenant_id, e.original_issue_id, e.occurrence_count, e.attribution_version, e.occurrence_weight_known, e.http_time_buckets,i.account_id,i.environment FROM eligible e JOIN app_issues i ON i.id=e.issue_id
+SELECT e.id, e.app_id, e.deployment_id, e.event_id, e.issue_id, e.payload_hash, e.payload, e.occurred_at, e.received_at, e.attribution_checked_at, e.verified_consumer_id, e.verified_platform_tenant_id, e.original_issue_id, e.occurrence_count, e.attribution_version, e.occurrence_weight_known, e.http_time_buckets, e.verified_subject_digest,i.account_id,i.environment FROM eligible e JOIN app_issues i ON i.id=e.issue_id
 ORDER BY e.attribution_checked_at LIMIT $1
 `
 
@@ -45456,6 +45522,7 @@ type IssueUnattributedEventsRow struct {
 	AttributionVersion       int32
 	OccurrenceWeightKnown    bool
 	HttpTimeBuckets          []byte
+	VerifiedSubjectDigest    []byte
 	AccountID                pgtype.UUID
 	Environment              string
 }
@@ -45496,6 +45563,7 @@ func (q *Queries) IssueUnattributedEvents(ctx context.Context, db DBTX, arg Issu
 			&i.AttributionVersion,
 			&i.OccurrenceWeightKnown,
 			&i.HttpTimeBuckets,
+			&i.VerifiedSubjectDigest,
 			&i.AccountID,
 			&i.Environment,
 		); err != nil {

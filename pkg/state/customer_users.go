@@ -98,21 +98,35 @@ func accountSubjectKey(ctx context.Context, db sqlc.DBTX, accountID string, crea
 	return nil, false, nil
 }
 
-// recordTenantUserTx adds the event's requests to its user's minute. An
-// event without a valid subject hash records nothing.
-func recordTenantUserTx(ctx context.Context, tx pgx.Tx, event APIConsumerUsageEvent) error {
+// eventSubjectDigest is the stored digest of the event's user, creating the
+// account's key on first use. It is nil for an event without a tenant or a
+// valid subject hash.
+func eventSubjectDigest(ctx context.Context, tx pgx.Tx, event APIConsumerUsageEvent) ([]byte, error) {
 	hash, ok := subjectHashBytes(event.SubjectHash)
-	if !ok || event.PlatformTenantID == "" || event.RequestCount <= 0 {
-		return nil
+	if !ok || event.PlatformTenantID == "" {
+		return nil, nil
 	}
 	key, _, err := accountSubjectKey(ctx, tx, event.AccountID, true)
 	if err != nil {
+		return nil, err
+	}
+	return subjectDigest(key, hash), nil
+}
+
+// recordTenantUserTx adds the event's requests to its user's minute. An
+// event without a valid subject hash records nothing.
+func recordTenantUserTx(ctx context.Context, tx pgx.Tx, event APIConsumerUsageEvent) error {
+	if event.RequestCount <= 0 {
+		return nil
+	}
+	digest, err := eventSubjectDigest(ctx, tx, event)
+	if err != nil || digest == nil {
 		return err
 	}
 	errs := min(max(event.ErrorCount, 0), event.RequestCount)
 	err = sqlc.New().PlatformTenantUserMinuteAdd(ctx, tx, sqlc.PlatformTenantUserMinuteAddParams{
 		AccountID: issueUUID(event.AccountID), PlatformTenantID: issueUUID(event.PlatformTenantID),
-		AppID: issueUUID(event.AppID), SubjectDigest: subjectDigest(key, hash),
+		AppID: issueUUID(event.AppID), SubjectDigest: digest,
 		WindowStart: issueTime(event.WindowStart.UTC()), RequestCount: event.RequestCount, ErrorCount: errs})
 	if err != nil {
 		return fmt.Errorf("record tenant user minute: %w", err)

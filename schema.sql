@@ -54133,9 +54133,17 @@ CREATE TABLE public.issue_events (
     attribution_version integer DEFAULT 1 NOT NULL,
     occurrence_weight_known boolean DEFAULT false NOT NULL,
     http_time_buckets jsonb DEFAULT '[]'::jsonb NOT NULL,
+    verified_subject_digest bytea,
     CONSTRAINT issue_events_payload_hash_check CHECK ((payload_hash ~ '^[a-f0-9]{64}$'::text)),
     CONSTRAINT issue_events_payload_v2_check CHECK (((jsonb_typeof(payload) = 'object'::text) AND (octet_length((payload)::text) <= 1048576)))
 );
+
+
+--
+-- Name: COLUMN issue_events.verified_subject_digest; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.issue_events.verified_subject_digest IS 'End user digest copied from the request audit row that verified the tenant (ADR-20261209093623).';
 
 
 --
@@ -69451,6 +69459,7 @@ CREATE TABLE public.request_audit_events (
     request_id text DEFAULT ''::text NOT NULL,
     source_ip inet,
     received_at timestamp with time zone DEFAULT now() NOT NULL,
+    subject_digest bytea,
     CONSTRAINT request_audit_events_commit_sha_check CHECK ((length(commit_sha) <= 64)),
     CONSTRAINT request_audit_events_http_status_check CHECK (((http_status >= 100) AND (http_status <= 599))),
     CONSTRAINT request_audit_events_latency_ms_check CHECK (((latency_ms >= 0) AND (latency_ms <= 86400000))),
@@ -69459,6 +69468,13 @@ CREATE TABLE public.request_audit_events (
     CONSTRAINT request_audit_events_route_template_check CHECK (((length(route_template) >= 1) AND (length(route_template) <= 256))),
     CONSTRAINT request_audit_events_trace_id_check CHECK (((trace_id = ''::text) OR (length(trace_id) = 32)))
 );
+
+
+--
+-- Name: COLUMN request_audit_events.subject_digest; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.request_audit_events.subject_digest IS 'HMAC under account_subject_keys of SHA-256 of the verified JWT sub (ADR-20261209093623).';
 
 
 --
@@ -83772,6 +83788,14 @@ ALTER TABLE ONLY public.issue_events
 
 
 --
+-- Name: issue_events issue_events_verified_subject_digest_chk; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.issue_events
+    ADD CONSTRAINT issue_events_verified_subject_digest_chk CHECK (((verified_subject_digest IS NULL) OR ((octet_length(verified_subject_digest) = 32) AND (verified_platform_tenant_id IS NOT NULL)))) NOT VALID;
+
+
+--
 -- Name: issue_frequency_alert_receipts issue_frequency_alert_receipts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -90561,6 +90585,14 @@ ALTER TABLE ONLY public.request_analytics_rollup_windows
 
 ALTER TABLE ONLY public.request_audit_events
     ADD CONSTRAINT request_audit_events_pkey PRIMARY KEY (event_id);
+
+
+--
+-- Name: request_audit_events request_audit_events_subject_digest_chk; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.request_audit_events
+    ADD CONSTRAINT request_audit_events_subject_digest_chk CHECK (((subject_digest IS NULL) OR ((octet_length(subject_digest) = 32) AND (platform_tenant_id IS NOT NULL)))) NOT VALID;
 
 
 --

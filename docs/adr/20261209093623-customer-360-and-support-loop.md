@@ -185,8 +185,9 @@ shown and no exchange rate is applied. A part that cannot be read is named in
    mode and pass-unattributed.
 3. **User digests.** 3a (built): the gateway hashes `sub` and apid keeps
    per-user minutes, user and affected-user counts per app in the 360
-   view, and the user lookup. 3b: Issues `users` impact and route customer
-   health counts.
+   view, and the user lookup. 3b (built): `identified_users` in issue
+   impact. 3c: the same digest on sampled request telemetry, so trace
+   evidence also counts users, and route customer health counts.
 
    As built, 3a refines §2 in two places. The gateway does not hold the
    account key: it sends SHA-256 of `sub` (`subject_hash` on the usage
@@ -197,6 +198,13 @@ shown and no exchange rate is applied. A part that cannot be read is named in
    raw `sub` never travels in a URL that a proxy may log. Per-user minutes
    live in their own table, independent of opt-in request audit, and
    meterd deletes them after `api.PlatformTenantUserRetention` (90 days).
+
+   In 3b a request audit row keeps the digest (`subject_digest`), and an
+   issue event copies it (`verified_subject_digest`) only from the one audit
+   row of its request that names the event's verified tenant; it is cleared
+   whenever the tenant is. Issue impact counts distinct digests as
+   `identified_users`. Until 3c only audited requests carry a user, so the
+   count is a lower bound.
 4. **Issue links and notice:** `issue_customer_links`, `issue link|unlink`,
    `linked_customers` on `issue.resolved`, the Auth notify endpoint and
    email type, and the starter.
