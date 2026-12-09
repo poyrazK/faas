@@ -145,3 +145,16 @@ func TestCreateSandboxTakesABrowserAndItsProxy(t *testing.T) {
 		t.Fatalf("a proxy without network web: %s", out)
 	}
 }
+
+func TestCreateSandboxAsksForDocker(t *testing.T) {
+	// adr: 20261207161113 §1
+	f := browserFake()
+	cs, _ := connectSandboxClient(t, f, Options{AllowWrites: true, Toolsets: []string{ToolsetSandbox}}, nil)
+	res, out := desktopCall(t, cs, "gregale_create_sandbox", map[string]any{"preset": "codex", "docker": true, "wait_seconds": 0})
+	if res.IsError {
+		t.Fatalf("create: %s", out)
+	}
+	if req := f.created[0]; !req.Docker || req.Browser {
+		t.Fatalf("request = %+v", req)
+	}
+}

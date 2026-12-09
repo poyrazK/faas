@@ -55,6 +55,12 @@ faas_vmmd_edge_header_secrets: false
 # build identity (SEAL_DOMAIN_BUILD_ON_CONTROL_PLANE=true). Once every
 # compute node runs it, the build identity can leave compute.
 faas_vmmd_build_registry_mirror: false
+# ADR-20261207161113 §6: true serves sandbox sessions running Docker a
+# node-local Docker Hub pull-through cache on their vsock, filled
+# anonymously from faas_docker_hub_mirrors and then Docker Hub, capped at
+# faas_vmmd_sandbox_registry_cache_gb under /srv/fc/sandbox-registry-cache.
+faas_vmmd_sandbox_registry_cache: false
+faas_vmmd_sandbox_registry_cache_gb: 50
 faas_vmmd_secretd_tls_issuer_host: "{{ groups['control_plane'] | default([]) | first | default('') }}"
 
 # ADR-149 prepared networks: vmmd keeps this many unused wake namespaces

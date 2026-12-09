@@ -335,13 +335,18 @@ jobs:
         run: make agent-eval-test
       - name: portable rehearsal fixture and evidence tests
         run: python3 scripts/ci/rehearsal-native_test.py
-      - name: deploy Action scripts (vendored CLI, push-head guard, environment preflight)
+      - name: Gregale Action scripts (vendored CLI, preflight, PostgreSQL recovery, baseline and migration)
         run: |
           make deploy-action-cli-check
           make verify-action-ref-contents-check
           make release-scripts-check
           make deploy-action-head-check
           make environment-preflight-action-check
+          make preview-verification-action-check
+          make postgres-recovery-action-check
+          make postgres-schema-baseline-action-check
+          make postgres-migration-action-check
+          python3 scripts/ci/postgres_promotion_verify_action_test.py
           make route-release-review-action-check
       - name: release-safety tool tests (migration lint, SLO gate, deploy preflight, post-deploy watch)
         run: |
@@ -520,10 +525,14 @@ jobs:
         run: |
           set -euo pipefail
           base="$LIGHT_DIFF_BASE"
-          if git diff --name-only "$base" HEAD | grep -qE '^(migrations/|schema\.sql$|go\.(mod|sum)$)'; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          else
+          if git diff --quiet "$base" HEAD -- migrations/ schema.sql go.mod go.sum; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            diff_status=$?
+            if [[ "$diff_status" -ne 1 ]]; then
+              exit "$diff_status"
+            fi
+            echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
           versions="$(git diff --name-only --diff-filter=A "$base" HEAD -- 'migrations/*.sql' \
             | sed -nE 's|.*/([0-9]+)_.*\.sql$|\1|p' | sort -u | paste -sd, -)"

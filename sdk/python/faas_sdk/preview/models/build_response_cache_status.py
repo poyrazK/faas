@@ -1,8 +1,9 @@
 from typing import Literal
 
-BuildResponseCacheStatus = Literal["hit", "invalidated", "miss"]
+BuildResponseCacheStatus = Literal["bypassed", "hit", "invalidated", "miss"]
 
 BUILD_RESPONSE_CACHE_STATUS_VALUES: set[BuildResponseCacheStatus] = {
+    "bypassed",
     "hit",
     "invalidated",
     "miss",

@@ -1198,6 +1198,37 @@ func (q *Queries) AdvanceImagePreparation(ctx context.Context, db DBTX, arg Adva
 	return result.RowsAffected(), nil
 }
 
+const advanceManagedPostgresRestoreDrillSchedule = `-- name: AdvanceManagedPostgresRestoreDrillSchedule :execrows
+UPDATE managed_postgres_restore_drill_schedules
+SET next_due_at=$1, retry_at=$1, last_run_id=$2, code='', next_action=''
+WHERE source_database_id=$3 AND schedule_id=$4
+  AND next_due_at=$5 AND retry_at=$6
+`
+
+type AdvanceManagedPostgresRestoreDrillScheduleParams struct {
+	NewDueAt         pgtype.Timestamptz
+	LastRunID        pgtype.UUID
+	SourceDatabaseID pgtype.UUID
+	ScheduleID       pgtype.UUID
+	ExpectedDueAt    pgtype.Timestamptz
+	ExpectedRetryAt  pgtype.Timestamptz
+}
+
+func (q *Queries) AdvanceManagedPostgresRestoreDrillSchedule(ctx context.Context, db DBTX, arg AdvanceManagedPostgresRestoreDrillScheduleParams) (int64, error) {
+	result, err := db.Exec(ctx, advanceManagedPostgresRestoreDrillSchedule,
+		arg.NewDueAt,
+		arg.LastRunID,
+		arg.SourceDatabaseID,
+		arg.ScheduleID,
+		arg.ExpectedDueAt,
+		arg.ExpectedRetryAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const advanceProjectEnvironmentCloneCheckpointIntent = `-- name: AdvanceProjectEnvironmentCloneCheckpointIntent :execrows
 UPDATE project_environment_clone_operations o
 SET resources=$1::jsonb, revision=revision+1, updated_at=clock_timestamp()
@@ -2418,7 +2449,7 @@ RETURNING app_id, deployment_id, route,
           p95_ms, p95_base_ms, affected_count,
           regression_factor, first_detected_at, last_detected_at,
           state, acknowledged_at, dismissed_until, resolved_at, suspected_dependency,
-          kind, error_rate_pct, error_rate_base_pct, error_count, review_version
+          kind, error_rate_pct, error_rate_base_pct, error_count, review_version, incident_context
 `
 
 type ApplyRegressionActionParams struct {
@@ -2464,6 +2495,7 @@ func (q *Queries) ApplyRegressionAction(ctx context.Context, db DBTX, arg ApplyR
 		&i.ErrorRateBasePct,
 		&i.ErrorCount,
 		&i.ReviewVersion,
+		&i.IncidentContext,
 	)
 	return i, err
 }
@@ -6839,6 +6871,74 @@ func (q *Queries) ClaimManagedPostgresLifecycleProvision(ctx context.Context, db
 		&i.RecoveryRegion,
 		&i.RestoreFromRecovery,
 		&i.RestoreRecoveryTimeline,
+	)
+	return i, err
+}
+
+const claimManagedPostgresRecoveryAlertDelivery = `-- name: ClaimManagedPostgresRecoveryAlertDelivery :one
+WITH candidate AS (
+    SELECT id FROM managed_postgres_recovery_alerts
+    WHERE email_status='pending' AND available_at<=$2
+    ORDER BY available_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
+)
+UPDATE managed_postgres_recovery_alerts a
+SET lease_token=$1, available_at=$2::timestamptz + interval '1 minute', attempts=a.attempts+1
+FROM candidate WHERE a.id=candidate.id RETURNING a.id, a.source_database_id, a.account_id, a.org_id, a.source_backend_id, a.source_backend_fingerprint, a.source_resource_id, a.condition, a.code, a.next_action, a.run_id, a.last_success_at, a.opened_at, a.resolved_at, a.resolution, a.email_status, a.available_at, a.attempts, a.lease_token, a.archive_id
+`
+
+type ClaimManagedPostgresRecoveryAlertDeliveryParams struct {
+	LeaseToken pgtype.UUID
+	AsOf       pgtype.Timestamptz
+}
+
+func (q *Queries) ClaimManagedPostgresRecoveryAlertDelivery(ctx context.Context, db DBTX, arg ClaimManagedPostgresRecoveryAlertDeliveryParams) (ManagedPostgresRecoveryAlert, error) {
+	row := db.QueryRow(ctx, claimManagedPostgresRecoveryAlertDelivery, arg.LeaseToken, arg.AsOf)
+	var i ManagedPostgresRecoveryAlert
+	err := row.Scan(
+		&i.ID,
+		&i.SourceDatabaseID,
+		&i.AccountID,
+		&i.OrgID,
+		&i.SourceBackendID,
+		&i.SourceBackendFingerprint,
+		&i.SourceResourceID,
+		&i.Condition,
+		&i.Code,
+		&i.NextAction,
+		&i.RunID,
+		&i.LastSuccessAt,
+		&i.OpenedAt,
+		&i.ResolvedAt,
+		&i.Resolution,
+		&i.EmailStatus,
+		&i.AvailableAt,
+		&i.Attempts,
+		&i.LeaseToken,
+		&i.ArchiveID,
+	)
+	return i, err
+}
+
+const claimManagedPostgresRecoveryAlertPolicy = `-- name: ClaimManagedPostgresRecoveryAlertPolicy :one
+SELECT source_database_id, account_id, org_id, max_age_seconds, blocked_after_seconds, enabled_at, evaluate_at, blocked_since, blocked_schedule_id, blocked_due_at, backup_grace_seconds FROM managed_postgres_recovery_alert_policies
+WHERE evaluate_at<=$1 ORDER BY evaluate_at, source_database_id LIMIT 1 FOR UPDATE SKIP LOCKED
+`
+
+func (q *Queries) ClaimManagedPostgresRecoveryAlertPolicy(ctx context.Context, db DBTX, asOf pgtype.Timestamptz) (ManagedPostgresRecoveryAlertPolicy, error) {
+	row := db.QueryRow(ctx, claimManagedPostgresRecoveryAlertPolicy, asOf)
+	var i ManagedPostgresRecoveryAlertPolicy
+	err := row.Scan(
+		&i.SourceDatabaseID,
+		&i.AccountID,
+		&i.OrgID,
+		&i.MaxAgeSeconds,
+		&i.BlockedAfterSeconds,
+		&i.EnabledAt,
+		&i.EvaluateAt,
+		&i.BlockedSince,
+		&i.BlockedScheduleID,
+		&i.BlockedDueAt,
+		&i.BackupGraceSeconds,
 	)
 	return i, err
 }
@@ -15678,6 +15778,36 @@ func (q *Queries) DeferAppTaskForCapacity(ctx context.Context, db DBTX, arg Defe
 	return capacity_wait_started_at, err
 }
 
+const deferManagedPostgresRestoreDrillSchedule = `-- name: DeferManagedPostgresRestoreDrillSchedule :exec
+UPDATE managed_postgres_restore_drill_schedules
+SET retry_at=$1, code=$2, next_action=$3
+WHERE source_database_id=$4 AND schedule_id=$5
+  AND next_due_at=$6 AND retry_at=$7
+`
+
+type DeferManagedPostgresRestoreDrillScheduleParams struct {
+	NewRetryAt       pgtype.Timestamptz
+	Code             string
+	NextAction       string
+	SourceDatabaseID pgtype.UUID
+	ScheduleID       pgtype.UUID
+	ExpectedDueAt    pgtype.Timestamptz
+	ExpectedRetryAt  pgtype.Timestamptz
+}
+
+func (q *Queries) DeferManagedPostgresRestoreDrillSchedule(ctx context.Context, db DBTX, arg DeferManagedPostgresRestoreDrillScheduleParams) error {
+	_, err := db.Exec(ctx, deferManagedPostgresRestoreDrillSchedule,
+		arg.NewRetryAt,
+		arg.Code,
+		arg.NextAction,
+		arg.SourceDatabaseID,
+		arg.ScheduleID,
+		arg.ExpectedDueAt,
+		arg.ExpectedRetryAt,
+	)
+	return err
+}
+
 const deferNotificationClaim = `-- name: DeferNotificationClaim :execrows
 WITH owned AS MATERIALIZED (
     SELECT id, lease_until FROM notification_outbox
@@ -16768,6 +16898,40 @@ DELETE FROM log_archive_erasures WHERE account_id = $1::uuid
 
 func (q *Queries) DeleteLogArchiveErasure(ctx context.Context, db DBTX, accountID pgtype.UUID) error {
 	_, err := db.Exec(ctx, deleteLogArchiveErasure, accountID)
+	return err
+}
+
+const deleteManagedPostgresRecoveryAlertPolicy = `-- name: DeleteManagedPostgresRecoveryAlertPolicy :exec
+DELETE FROM managed_postgres_recovery_alert_policies
+WHERE source_database_id=$1 AND account_id=$2
+    AND org_id IS NOT DISTINCT FROM $3::uuid
+`
+
+type DeleteManagedPostgresRecoveryAlertPolicyParams struct {
+	SourceDatabaseID pgtype.UUID
+	AccountID        pgtype.UUID
+	OrgID            pgtype.UUID
+}
+
+func (q *Queries) DeleteManagedPostgresRecoveryAlertPolicy(ctx context.Context, db DBTX, arg DeleteManagedPostgresRecoveryAlertPolicyParams) error {
+	_, err := db.Exec(ctx, deleteManagedPostgresRecoveryAlertPolicy, arg.SourceDatabaseID, arg.AccountID, arg.OrgID)
+	return err
+}
+
+const deleteManagedPostgresRestoreDrillSchedule = `-- name: DeleteManagedPostgresRestoreDrillSchedule :exec
+DELETE FROM managed_postgres_restore_drill_schedules
+WHERE source_database_id=$1 AND account_id=$2
+  AND org_id IS NOT DISTINCT FROM $3::uuid
+`
+
+type DeleteManagedPostgresRestoreDrillScheduleParams struct {
+	SourceDatabaseID pgtype.UUID
+	AccountID        pgtype.UUID
+	OrgID            pgtype.UUID
+}
+
+func (q *Queries) DeleteManagedPostgresRestoreDrillSchedule(ctx context.Context, db DBTX, arg DeleteManagedPostgresRestoreDrillScheduleParams) error {
+	_, err := db.Exec(ctx, deleteManagedPostgresRestoreDrillSchedule, arg.SourceDatabaseID, arg.AccountID, arg.OrgID)
 	return err
 }
 
@@ -26476,10 +26640,15 @@ func (q *Queries) FinishManagedPostgresLifecycleDataProvision(ctx context.Contex
 }
 
 const finishManagedPostgresLifecycleDelete = `-- name: FinishManagedPostgresLifecycleDelete :one
-UPDATE managed_postgres_databases SET state='deleted',last_error_code=NULL,lease_token=NULL,lease_until=NULL,
-    attempt_count=0,retry_at=$1::timestamptz,updated_at=$1::timestamptz,deleted_at=$1::timestamptz
-WHERE id=$2::uuid AND state='deleting' AND lease_token=$3::text
-    AND lease_until>$1::timestamptz RETURNING id, account_id, name, region, postgres_major, service_class, availability, scale_to_zero, storage_limit_bytes, restore_window_seconds, backend_id, backend_fingerprint, provider_resource_id, state, desired_generation, observed_generation, last_error_code, lease_token, lease_until, created_at, updated_at, deleted_at, attempt_count, retry_at, restore_source_database_id, restore_source_resource_id, restore_point_in_time, cutover_id, environment_clone_operation_id, data_resource_id, clone_resource_role, accounting_required, org_id, purge_after, restore_slot_until, labels, previews, preview_source_database_id, preview_environment_id, preview_pr_number, expires_at, data_api_inspection_revision, recovery_region, restore_from_recovery, restore_recovery_timeline
+WITH deleted AS (
+    UPDATE managed_postgres_databases SET state='deleted',last_error_code=NULL,lease_token=NULL,lease_until=NULL,
+        attempt_count=0,retry_at=$1::timestamptz,updated_at=$1::timestamptz,deleted_at=$1::timestamptz
+    WHERE id=$2::uuid AND state='deleting' AND lease_token=$3::text
+        AND lease_until>$1::timestamptz RETURNING id, account_id, name, region, postgres_major, service_class, availability, scale_to_zero, storage_limit_bytes, restore_window_seconds, backend_id, backend_fingerprint, provider_resource_id, state, desired_generation, observed_generation, last_error_code, lease_token, lease_until, created_at, updated_at, deleted_at, attempt_count, retry_at, restore_source_database_id, restore_source_resource_id, restore_point_in_time, cutover_id, environment_clone_operation_id, data_resource_id, clone_resource_role, accounting_required, org_id, purge_after, restore_slot_until, labels, previews, preview_source_database_id, preview_environment_id, preview_pr_number, expires_at, data_api_inspection_revision, recovery_region, restore_from_recovery, restore_recovery_timeline
+), retired_schedule AS (
+    DELETE FROM managed_postgres_restore_drill_schedules s USING deleted d WHERE s.source_database_id=d.id
+)
+SELECT id, account_id, name, region, postgres_major, service_class, availability, scale_to_zero, storage_limit_bytes, restore_window_seconds, backend_id, backend_fingerprint, provider_resource_id, state, desired_generation, observed_generation, last_error_code, lease_token, lease_until, created_at, updated_at, deleted_at, attempt_count, retry_at, restore_source_database_id, restore_source_resource_id, restore_point_in_time, cutover_id, environment_clone_operation_id, data_resource_id, clone_resource_role, accounting_required, org_id, purge_after, restore_slot_until, labels, previews, preview_source_database_id, preview_environment_id, preview_pr_number, expires_at, data_api_inspection_revision, recovery_region, restore_from_recovery, restore_recovery_timeline FROM deleted
 `
 
 type FinishManagedPostgresLifecycleDeleteParams struct {
@@ -26488,9 +26657,57 @@ type FinishManagedPostgresLifecycleDeleteParams struct {
 	LeaseToken string
 }
 
-func (q *Queries) FinishManagedPostgresLifecycleDelete(ctx context.Context, db DBTX, arg FinishManagedPostgresLifecycleDeleteParams) (ManagedPostgresDatabase, error) {
+type FinishManagedPostgresLifecycleDeleteRow struct {
+	ID                          pgtype.UUID
+	AccountID                   pgtype.UUID
+	Name                        string
+	Region                      string
+	PostgresMajor               int16
+	ServiceClass                string
+	Availability                string
+	ScaleToZero                 bool
+	StorageLimitBytes           int64
+	RestoreWindowSeconds        int64
+	BackendID                   string
+	BackendFingerprint          string
+	ProviderResourceID          pgtype.Text
+	State                       string
+	DesiredGeneration           int64
+	ObservedGeneration          int64
+	LastErrorCode               pgtype.Text
+	LeaseToken                  pgtype.Text
+	LeaseUntil                  pgtype.Timestamptz
+	CreatedAt                   pgtype.Timestamptz
+	UpdatedAt                   pgtype.Timestamptz
+	DeletedAt                   pgtype.Timestamptz
+	AttemptCount                int32
+	RetryAt                     pgtype.Timestamptz
+	RestoreSourceDatabaseID     pgtype.UUID
+	RestoreSourceResourceID     pgtype.Text
+	RestorePointInTime          pgtype.Timestamptz
+	CutoverID                   pgtype.UUID
+	EnvironmentCloneOperationID pgtype.UUID
+	DataResourceID              pgtype.Text
+	CloneResourceRole           string
+	AccountingRequired          bool
+	OrgID                       pgtype.UUID
+	PurgeAfter                  pgtype.Timestamptz
+	RestoreSlotUntil            pgtype.Timestamptz
+	Labels                      []byte
+	Previews                    string
+	PreviewSourceDatabaseID     pgtype.UUID
+	PreviewEnvironmentID        pgtype.Text
+	PreviewPrNumber             pgtype.Int4
+	ExpiresAt                   pgtype.Timestamptz
+	DataApiInspectionRevision   int64
+	RecoveryRegion              string
+	RestoreFromRecovery         bool
+	RestoreRecoveryTimeline     int64
+}
+
+func (q *Queries) FinishManagedPostgresLifecycleDelete(ctx context.Context, db DBTX, arg FinishManagedPostgresLifecycleDeleteParams) (FinishManagedPostgresLifecycleDeleteRow, error) {
 	row := db.QueryRow(ctx, finishManagedPostgresLifecycleDelete, arg.At, arg.DatabaseID, arg.LeaseToken)
-	var i ManagedPostgresDatabase
+	var i FinishManagedPostgresLifecycleDeleteRow
 	err := row.Scan(
 		&i.ID,
 		&i.AccountID,
@@ -27613,7 +27830,7 @@ func (q *Queries) GetApplicationStandardAssignmentInventory(ctx context.Context,
 const getApplicationStandardConsumerRoster = `-- name: GetApplicationStandardConsumerRoster :one
 WITH read_clock AS MATERIALIZED (SELECT clock_timestamp() AS read_at),
  app_scope AS MATERIALIZED (
- SELECT a.id, a.account_id, a.slug, a.type, a.runtime, a.ram_mb, a.idle_timeout_s, a.max_concurrency, a.status, a.created_at, a.manifest, a.github_install_id, a.github_repo_full_name, a.github_production_branch, a.min_instances, a.egress_allowlist, a.autoscale_target_rps, a.autoscale_target_cpu_pct, a.github_install_binding_id, a.github_install_account_id, a.github_install_linked_at, a.project_id, a.root_dir, a.workload_name, a.workload_class, a.start_command, a.streaming_enabled, a.scaling_policy, a.last_scale_out_at, a.last_scale_in_at, a.require_signed, a.node_id, a.reassigned_at, a.org_id, a.migrated_at, a.warm_snapshot_enabled, a.warm_snapshot_min_requests, a.warm_snapshot_min_ms, a.eviction_priority, a.require_authn, a.public_auth_mode, a.public_auth_basic, a.websocket_enabled, a.auth_default_flipped_at, a.overflow_node, a.route_metrics_enabled, a.preview_of_slug, a.preview_pr_number, a.preview_pr_state, a.preview_expires_at, a.cors_default_enabled, a.cors_default_origins, a.maintenance_mode, a.public_auth_ip_allowlist, a.static_egress_ip, a.static_egress_ip_set_at, a.preview_destroy_commented_at, a.app_protocol, a.cpu_millicores, a.last_deploy_failed_email_at, a.deleted_at, a.delete_grace_until, a.consumer_auth_mode, a.only_declared_routes, a.declared_routes, a.purge_claimed_at, a.visibility, a.retry_policy, a.warm_pool_size, a.security_policy, a.egress_allowlist_revision, a.scaling_policy_revision, a.app_cpu_policy_revision, a.request_rate_limit_rps, a.request_rate_limit_burst, a.github_owner_id, a.github_repo_id, a.park_transition_id, a.wake_transition_id, a.egress_ports, a.platform_tenant_required, a.managed_postgres_admission_cutover_id, a.managed_postgres_admission_fenced_at, a.service_address_index, a.deployment_policy_revision, a.deployment_policy_owner, a.deployment_policy_fingerprint, a.deployment_cron_revision, a.deployment_cron_owner, a.deployment_cron_fingerprint, a.deployment_cron_before, a.deployment_mail_revision, a.labels, a.github_production_trigger, a.github_preview_enabled, a.scaling_revision, a.sandbox_template, a.owner_home_node_id, a.route_of_app_id,e.desired_revision,e.persisted_revision,e.effective_hash,e.state AS enrollment_state
+ SELECT a.id, a.account_id, a.slug, a.type, a.runtime, a.ram_mb, a.idle_timeout_s, a.max_concurrency, a.status, a.created_at, a.manifest, a.github_install_id, a.github_repo_full_name, a.github_production_branch, a.min_instances, a.egress_allowlist, a.autoscale_target_rps, a.autoscale_target_cpu_pct, a.github_install_binding_id, a.github_install_account_id, a.github_install_linked_at, a.project_id, a.root_dir, a.workload_name, a.workload_class, a.start_command, a.streaming_enabled, a.scaling_policy, a.last_scale_out_at, a.last_scale_in_at, a.require_signed, a.node_id, a.reassigned_at, a.org_id, a.migrated_at, a.warm_snapshot_enabled, a.warm_snapshot_min_requests, a.warm_snapshot_min_ms, a.eviction_priority, a.require_authn, a.public_auth_mode, a.public_auth_basic, a.websocket_enabled, a.auth_default_flipped_at, a.overflow_node, a.route_metrics_enabled, a.preview_of_slug, a.preview_pr_number, a.preview_pr_state, a.preview_expires_at, a.cors_default_enabled, a.cors_default_origins, a.maintenance_mode, a.public_auth_ip_allowlist, a.static_egress_ip, a.static_egress_ip_set_at, a.preview_destroy_commented_at, a.app_protocol, a.cpu_millicores, a.last_deploy_failed_email_at, a.deleted_at, a.delete_grace_until, a.consumer_auth_mode, a.only_declared_routes, a.declared_routes, a.purge_claimed_at, a.visibility, a.retry_policy, a.warm_pool_size, a.security_policy, a.egress_allowlist_revision, a.scaling_policy_revision, a.app_cpu_policy_revision, a.request_rate_limit_rps, a.request_rate_limit_burst, a.github_owner_id, a.github_repo_id, a.park_transition_id, a.wake_transition_id, a.egress_ports, a.platform_tenant_required, a.managed_postgres_admission_cutover_id, a.managed_postgres_admission_fenced_at, a.service_address_index, a.deployment_policy_revision, a.deployment_policy_owner, a.deployment_policy_fingerprint, a.deployment_cron_revision, a.deployment_cron_owner, a.deployment_cron_fingerprint, a.deployment_cron_before, a.deployment_mail_revision, a.labels, a.github_production_trigger, a.github_preview_enabled, a.scaling_revision, a.sandbox_template, a.owner_home_node_id, a.route_of_app_id, a.github_ci_gate,e.desired_revision,e.persisted_revision,e.effective_hash,e.state AS enrollment_state
  FROM apps a LEFT JOIN app_application_standards e ON e.app_id=a.id
  WHERE a.id=$1::uuid AND a.org_id=$2::uuid AND a.status<>'deleted'
  ), live AS MATERIALIZED (
@@ -30977,24 +31194,25 @@ func (q *Queries) GetNotificationChannel(ctx context.Context, db DBTX, arg GetNo
 const getOIDCExchangedTokenByHash = `-- name: GetOIDCExchangedTokenByHash :one
 select id, account_id, token_hash, expires_at, issuer_url, subject,
        audience, coalesce(jti, '') as jti, scopes, created_at,
-       coalesce(app_id::text, '')::text as app_id
+       coalesce(app_id::text, '')::text as app_id, github_push
 from oidc_exchanged_tokens
 where token_hash = $1
   and expires_at > now()
 `
 
 type GetOIDCExchangedTokenByHashRow struct {
-	ID        pgtype.UUID
-	AccountID pgtype.UUID
-	TokenHash []byte
-	ExpiresAt pgtype.Timestamptz
-	IssuerUrl string
-	Subject   string
-	Audience  []string
-	Jti       string
-	Scopes    []string
-	CreatedAt pgtype.Timestamptz
-	AppID     string
+	ID         pgtype.UUID
+	AccountID  pgtype.UUID
+	TokenHash  []byte
+	ExpiresAt  pgtype.Timestamptz
+	IssuerUrl  string
+	Subject    string
+	Audience   []string
+	Jti        string
+	Scopes     []string
+	CreatedAt  pgtype.Timestamptz
+	AppID      string
+	GithubPush []byte
 }
 
 // Bearer hot-path lookup. Filters past-TTL rows out at the SQL
@@ -31015,6 +31233,7 @@ func (q *Queries) GetOIDCExchangedTokenByHash(ctx context.Context, db DBTX, toke
 		&i.Scopes,
 		&i.CreatedAt,
 		&i.AppID,
+		&i.GithubPush,
 	)
 	return i, err
 }
@@ -31297,7 +31516,7 @@ SELECT app_id, deployment_id, route,
        p95_ms, p95_base_ms, affected_count,
        regression_factor, first_detected_at, last_detected_at,
        state, acknowledged_at, dismissed_until, resolved_at, suspected_dependency,
-       kind, error_rate_pct, error_rate_base_pct, error_count, review_version
+       kind, error_rate_pct, error_rate_base_pct, error_count, review_version, incident_context
 FROM debug_regression_observations
 WHERE app_id = $1
   AND deployment_id = $2
@@ -31335,6 +31554,7 @@ func (q *Queries) GetRegressionObservation(ctx context.Context, db DBTX, arg Get
 		&i.ErrorRateBasePct,
 		&i.ErrorCount,
 		&i.ReviewVersion,
+		&i.IncidentContext,
 	)
 	return i, err
 }
@@ -33231,6 +33451,22 @@ func (q *Queries) InheritedDeploymentReleaseSecrets(ctx context.Context, db DBTX
 	var values_json []byte
 	err := row.Scan(&values_json)
 	return values_json, err
+}
+
+const initComparisonCanaryCheck = `-- name: InitComparisonCanaryCheck :exec
+UPDATE deployment_promotion_receipts
+SET serving_verification = jsonb_set(serving_verification, '{comparison_canary}', '{"status":"pending"}'::jsonb)
+WHERE app_id = $1::uuid AND attempt_id = $2
+`
+
+type InitComparisonCanaryCheckParams struct {
+	AppID     pgtype.UUID
+	AttemptID string
+}
+
+func (q *Queries) InitComparisonCanaryCheck(ctx context.Context, db DBTX, arg InitComparisonCanaryCheckParams) error {
+	_, err := db.Exec(ctx, initComparisonCanaryCheck, arg.AppID, arg.AttemptID)
+	return err
 }
 
 const initializeWorkflowForEach = `-- name: InitializeWorkflowForEach :exec
@@ -36532,9 +36768,9 @@ func (q *Queries) InsertDeploymentEventSubscriptionIntent(ctx context.Context, d
 
 const insertDeploymentPromotionReceipt = `-- name: InsertDeploymentPromotionReceipt :exec
 INSERT INTO deployment_promotion_receipts(app_id,attempt_id,request_hash,deployment_id,
- expected_serving_deployment_id,scope,project_id,environment_id)
+ expected_serving_deployment_id,scope,project_id,environment_id,automatic)
 VALUES($1::text::uuid,$2,$3,
- $4::text::uuid,$5,$6,$7,$8)
+ $4::text::uuid,$5,$6,$7,$8,$9)
 `
 
 type InsertDeploymentPromotionReceiptParams struct {
@@ -36546,6 +36782,7 @@ type InsertDeploymentPromotionReceiptParams struct {
 	Scope                       string
 	ProjectID                   string
 	EnvironmentID               string
+	Automatic                   bool
 }
 
 func (q *Queries) InsertDeploymentPromotionReceipt(ctx context.Context, db DBTX, arg InsertDeploymentPromotionReceiptParams) error {
@@ -36558,6 +36795,7 @@ func (q *Queries) InsertDeploymentPromotionReceipt(ctx context.Context, db DBTX,
 		arg.Scope,
 		arg.ProjectID,
 		arg.EnvironmentID,
+		arg.Automatic,
 	)
 	return err
 }
@@ -38478,23 +38716,24 @@ func (q *Queries) InsertNotificationChannel(ctx context.Context, db DBTX, arg In
 const insertOIDCExchangedToken = `-- name: InsertOIDCExchangedToken :one
 insert into oidc_exchanged_tokens
     (id, account_id, token_hash, expires_at, issuer_url, subject,
-     audience, jti, scopes, app_id)
-values (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9::uuid)
+     audience, jti, scopes, app_id, github_push)
+values (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9::uuid, $10::jsonb)
 returning id, account_id, token_hash, expires_at, issuer_url,
           subject, audience, coalesce(jti, '') as jti, scopes,
           created_at
 `
 
 type InsertOIDCExchangedTokenParams struct {
-	AccountID pgtype.UUID
-	TokenHash []byte
-	ExpiresAt pgtype.Timestamptz
-	IssuerUrl string
-	Subject   string
-	Audience  []string
-	Jti       pgtype.Text
-	Scopes    []string
-	AppID     pgtype.UUID
+	AccountID  pgtype.UUID
+	TokenHash  []byte
+	ExpiresAt  pgtype.Timestamptz
+	IssuerUrl  string
+	Subject    string
+	Audience   []string
+	Jti        pgtype.Text
+	Scopes     []string
+	AppID      pgtype.UUID
+	GithubPush []byte
 }
 
 type InsertOIDCExchangedTokenRow struct {
@@ -38523,6 +38762,7 @@ func (q *Queries) InsertOIDCExchangedToken(ctx context.Context, db DBTX, arg Ins
 		arg.Jti,
 		arg.Scopes,
 		arg.AppID,
+		arg.GithubPush,
 	)
 	var i InsertOIDCExchangedTokenRow
 	err := row.Scan(
@@ -45637,6 +45877,25 @@ func (q *Queries) LatchStoredWorkflowFailurePause(ctx context.Context, db DBTX, 
 		arg.PolicyVersion,
 	)
 	return err
+}
+
+const latestDefaultDeploymentPromotionAttempt = `-- name: LatestDefaultDeploymentPromotionAttempt :one
+SELECT attempt_id FROM deployment_promotion_receipts
+WHERE deployment_id = $1::text::uuid
+  AND app_id = $2::text::uuid AND scope = 'default'
+ORDER BY accepted_at DESC, attempt_id DESC LIMIT 1
+`
+
+type LatestDefaultDeploymentPromotionAttemptParams struct {
+	DeploymentID string
+	AppID        string
+}
+
+func (q *Queries) LatestDefaultDeploymentPromotionAttempt(ctx context.Context, db DBTX, arg LatestDefaultDeploymentPromotionAttemptParams) (string, error) {
+	row := db.QueryRow(ctx, latestDefaultDeploymentPromotionAttempt, arg.DeploymentID, arg.AppID)
+	var attempt_id string
+	err := row.Scan(&attempt_id)
+	return attempt_id, err
 }
 
 const latestDeployment = `-- name: LatestDeployment :one
@@ -52946,6 +53205,50 @@ func (q *Queries) ListDueManagedPostgresCutovers(ctx context.Context, db DBTX, a
 	return items, nil
 }
 
+const listDueManagedPostgresRestoreDrillSchedules = `-- name: ListDueManagedPostgresRestoreDrillSchedules :many
+SELECT s.source_database_id, s.account_id, s.org_id, s.policy_subject_id, s.schedule_id, s.every_seconds, s.expect_table, s.next_due_at, s.retry_at, s.last_run_id, s.code, s.next_action FROM managed_postgres_restore_drill_schedules s
+JOIN managed_postgres_databases d ON d.id=s.source_database_id AND d.state<>'deleted'
+WHERE s.retry_at <= $1 ORDER BY s.retry_at, s.source_database_id LIMIT $2
+`
+
+type ListDueManagedPostgresRestoreDrillSchedulesParams struct {
+	AsOf     pgtype.Timestamptz
+	RowLimit int32
+}
+
+func (q *Queries) ListDueManagedPostgresRestoreDrillSchedules(ctx context.Context, db DBTX, arg ListDueManagedPostgresRestoreDrillSchedulesParams) ([]ManagedPostgresRestoreDrillSchedule, error) {
+	rows, err := db.Query(ctx, listDueManagedPostgresRestoreDrillSchedules, arg.AsOf, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ManagedPostgresRestoreDrillSchedule{}
+	for rows.Next() {
+		var i ManagedPostgresRestoreDrillSchedule
+		if err := rows.Scan(
+			&i.SourceDatabaseID,
+			&i.AccountID,
+			&i.OrgID,
+			&i.PolicySubjectID,
+			&i.ScheduleID,
+			&i.EverySeconds,
+			&i.ExpectTable,
+			&i.NextDueAt,
+			&i.RetryAt,
+			&i.LastRunID,
+			&i.Code,
+			&i.NextAction,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listDueRouteMonitors = `-- name: ListDueRouteMonitors :many
 SELECT m.app_id::text AS app_id,m.account_id::text AS account_id,m.revision,m.next_check_at FROM route_monitors m JOIN apps a ON a.id=m.app_id AND a.account_id=m.account_id
 WHERE m.enabled AND m.next_check_at<=clock_timestamp() AND a.status<>'deleted'
@@ -56522,6 +56825,158 @@ func (q *Queries) ListManagedPostgresReconciliationCoverage(ctx context.Context,
 			&i.ObservedAt,
 			&i.SourceDatabaseID,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listManagedPostgresRecoveryAlertPolicies = `-- name: ListManagedPostgresRecoveryAlertPolicies :many
+SELECT p.source_database_id, p.account_id, p.org_id, p.max_age_seconds, p.blocked_after_seconds, p.enabled_at, p.evaluate_at, p.blocked_since, p.blocked_schedule_id, p.blocked_due_at, p.backup_grace_seconds
+FROM managed_postgres_recovery_alert_policies p
+JOIN managed_postgres_databases d ON d.id=p.source_database_id AND d.account_id=p.account_id AND d.org_id IS NOT DISTINCT FROM p.org_id
+WHERE d.id=ANY($1::uuid[])
+`
+
+type ListManagedPostgresRecoveryAlertPoliciesRow struct {
+	ManagedPostgresRecoveryAlertPolicy ManagedPostgresRecoveryAlertPolicy
+}
+
+func (q *Queries) ListManagedPostgresRecoveryAlertPolicies(ctx context.Context, db DBTX, sourceDatabaseIds []pgtype.UUID) ([]ListManagedPostgresRecoveryAlertPoliciesRow, error) {
+	rows, err := db.Query(ctx, listManagedPostgresRecoveryAlertPolicies, sourceDatabaseIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListManagedPostgresRecoveryAlertPoliciesRow{}
+	for rows.Next() {
+		var i ListManagedPostgresRecoveryAlertPoliciesRow
+		if err := rows.Scan(
+			&i.ManagedPostgresRecoveryAlertPolicy.SourceDatabaseID,
+			&i.ManagedPostgresRecoveryAlertPolicy.AccountID,
+			&i.ManagedPostgresRecoveryAlertPolicy.OrgID,
+			&i.ManagedPostgresRecoveryAlertPolicy.MaxAgeSeconds,
+			&i.ManagedPostgresRecoveryAlertPolicy.BlockedAfterSeconds,
+			&i.ManagedPostgresRecoveryAlertPolicy.EnabledAt,
+			&i.ManagedPostgresRecoveryAlertPolicy.EvaluateAt,
+			&i.ManagedPostgresRecoveryAlertPolicy.BlockedSince,
+			&i.ManagedPostgresRecoveryAlertPolicy.BlockedScheduleID,
+			&i.ManagedPostgresRecoveryAlertPolicy.BlockedDueAt,
+			&i.ManagedPostgresRecoveryAlertPolicy.BackupGraceSeconds,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listManagedPostgresRecoveryAlerts = `-- name: ListManagedPostgresRecoveryAlerts :many
+SELECT a.id, a.source_database_id, a.account_id, a.org_id, a.source_backend_id, a.source_backend_fingerprint, a.source_resource_id, a.condition, a.code, a.next_action, a.run_id, a.last_success_at, a.opened_at, a.resolved_at, a.resolution, a.email_status, a.available_at, a.attempts, a.lease_token, a.archive_id
+FROM managed_postgres_databases d
+CROSS JOIN LATERAL (
+    SELECT h.id FROM managed_postgres_recovery_alerts h
+    WHERE h.source_database_id=d.id AND h.account_id=d.account_id AND h.org_id IS NOT DISTINCT FROM d.org_id
+        AND ($1::boolean OR h.archive_id IS NULL)
+    ORDER BY (h.resolved_at IS NOT NULL), h.opened_at DESC, h.id DESC LIMIT 10
+) history
+JOIN managed_postgres_recovery_alerts a ON a.id=history.id
+WHERE d.id=ANY($2::uuid[])
+ORDER BY a.source_database_id, (a.resolved_at IS NOT NULL), a.opened_at DESC, a.id DESC
+`
+
+type ListManagedPostgresRecoveryAlertsParams struct {
+	IncludePortable   bool
+	SourceDatabaseIds []pgtype.UUID
+}
+
+type ListManagedPostgresRecoveryAlertsRow struct {
+	ManagedPostgresRecoveryAlert ManagedPostgresRecoveryAlert
+}
+
+func (q *Queries) ListManagedPostgresRecoveryAlerts(ctx context.Context, db DBTX, arg ListManagedPostgresRecoveryAlertsParams) ([]ListManagedPostgresRecoveryAlertsRow, error) {
+	rows, err := db.Query(ctx, listManagedPostgresRecoveryAlerts, arg.IncludePortable, arg.SourceDatabaseIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListManagedPostgresRecoveryAlertsRow{}
+	for rows.Next() {
+		var i ListManagedPostgresRecoveryAlertsRow
+		if err := rows.Scan(
+			&i.ManagedPostgresRecoveryAlert.ID,
+			&i.ManagedPostgresRecoveryAlert.SourceDatabaseID,
+			&i.ManagedPostgresRecoveryAlert.AccountID,
+			&i.ManagedPostgresRecoveryAlert.OrgID,
+			&i.ManagedPostgresRecoveryAlert.SourceBackendID,
+			&i.ManagedPostgresRecoveryAlert.SourceBackendFingerprint,
+			&i.ManagedPostgresRecoveryAlert.SourceResourceID,
+			&i.ManagedPostgresRecoveryAlert.Condition,
+			&i.ManagedPostgresRecoveryAlert.Code,
+			&i.ManagedPostgresRecoveryAlert.NextAction,
+			&i.ManagedPostgresRecoveryAlert.RunID,
+			&i.ManagedPostgresRecoveryAlert.LastSuccessAt,
+			&i.ManagedPostgresRecoveryAlert.OpenedAt,
+			&i.ManagedPostgresRecoveryAlert.ResolvedAt,
+			&i.ManagedPostgresRecoveryAlert.Resolution,
+			&i.ManagedPostgresRecoveryAlert.EmailStatus,
+			&i.ManagedPostgresRecoveryAlert.AvailableAt,
+			&i.ManagedPostgresRecoveryAlert.Attempts,
+			&i.ManagedPostgresRecoveryAlert.LeaseToken,
+			&i.ManagedPostgresRecoveryAlert.ArchiveID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listManagedPostgresRecoveryDrillSchedules = `-- name: ListManagedPostgresRecoveryDrillSchedules :many
+SELECT s.source_database_id, s.account_id, s.org_id, s.policy_subject_id, s.schedule_id, s.every_seconds, s.expect_table, s.next_due_at, s.retry_at, s.last_run_id, s.code, s.next_action
+FROM managed_postgres_restore_drill_schedules s
+JOIN managed_postgres_databases d ON d.id=s.source_database_id AND d.account_id=s.account_id
+    AND d.org_id IS NOT DISTINCT FROM s.org_id
+WHERE d.id=ANY($1::uuid[])
+`
+
+type ListManagedPostgresRecoveryDrillSchedulesRow struct {
+	ManagedPostgresRestoreDrillSchedule ManagedPostgresRestoreDrillSchedule
+}
+
+func (q *Queries) ListManagedPostgresRecoveryDrillSchedules(ctx context.Context, db DBTX, sourceDatabaseIds []pgtype.UUID) ([]ListManagedPostgresRecoveryDrillSchedulesRow, error) {
+	rows, err := db.Query(ctx, listManagedPostgresRecoveryDrillSchedules, sourceDatabaseIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListManagedPostgresRecoveryDrillSchedulesRow{}
+	for rows.Next() {
+		var i ListManagedPostgresRecoveryDrillSchedulesRow
+		if err := rows.Scan(
+			&i.ManagedPostgresRestoreDrillSchedule.SourceDatabaseID,
+			&i.ManagedPostgresRestoreDrillSchedule.AccountID,
+			&i.ManagedPostgresRestoreDrillSchedule.OrgID,
+			&i.ManagedPostgresRestoreDrillSchedule.PolicySubjectID,
+			&i.ManagedPostgresRestoreDrillSchedule.ScheduleID,
+			&i.ManagedPostgresRestoreDrillSchedule.EverySeconds,
+			&i.ManagedPostgresRestoreDrillSchedule.ExpectTable,
+			&i.ManagedPostgresRestoreDrillSchedule.NextDueAt,
+			&i.ManagedPostgresRestoreDrillSchedule.RetryAt,
+			&i.ManagedPostgresRestoreDrillSchedule.LastRunID,
+			&i.ManagedPostgresRestoreDrillSchedule.Code,
+			&i.ManagedPostgresRestoreDrillSchedule.NextAction,
 		); err != nil {
 			return nil, err
 		}
@@ -63898,6 +64353,40 @@ func (q *Queries) LockCloneWorkloadCleanupSpecs(ctx context.Context, db DBTX, en
 	return items, nil
 }
 
+const lockComparisonCanaryAbortTraffic = `-- name: LockComparisonCanaryAbortTraffic :many
+SELECT id::text AS deployment_id, traffic_percent
+FROM deployments
+WHERE app_id = $1::uuid AND scope = 'default'
+  AND status = 'live' AND traffic_percent > 0
+ORDER BY id
+FOR UPDATE
+`
+
+type LockComparisonCanaryAbortTrafficRow struct {
+	DeploymentID   string
+	TrafficPercent int32
+}
+
+func (q *Queries) LockComparisonCanaryAbortTraffic(ctx context.Context, db DBTX, appID pgtype.UUID) ([]LockComparisonCanaryAbortTrafficRow, error) {
+	rows, err := db.Query(ctx, lockComparisonCanaryAbortTraffic, appID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LockComparisonCanaryAbortTrafficRow{}
+	for rows.Next() {
+		var i LockComparisonCanaryAbortTrafficRow
+		if err := rows.Scan(&i.DeploymentID, &i.TrafficPercent); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockCreditConsumption = `-- name: LockCreditConsumption :exec
 SELECT pg_advisory_xact_lock(hashtextextended('consume-account-credit:' || $1::text, 0))
 `
@@ -67081,7 +67570,7 @@ func (q *Queries) LockProjectEnvironmentCloneGitSources(ctx context.Context, db 
 }
 
 const lockProjectEnvironmentCloneMaterializedEnvironment = `-- name: LockProjectEnvironmentCloneMaterializedEnvironment :one
-SELECT id, account_id, project_id, slug, protected, created_at, updated_at, shared_secret_generation, secret_group_presence_changed_at FROM project_environments WHERE id=$1 AND account_id=$2 AND project_id=$3 AND slug=$4 FOR UPDATE
+SELECT id, account_id, project_id, slug, protected, created_at, updated_at, shared_secret_generation, secret_group_presence_changed_at, promotion_backup_max_age_seconds, promotion_backup_policy_revision, promotion_backup_warn_before_seconds FROM project_environments WHERE id=$1 AND account_id=$2 AND project_id=$3 AND slug=$4 FOR UPDATE
 `
 
 type LockProjectEnvironmentCloneMaterializedEnvironmentParams struct {
@@ -67109,6 +67598,9 @@ func (q *Queries) LockProjectEnvironmentCloneMaterializedEnvironment(ctx context
 		&i.UpdatedAt,
 		&i.SharedSecretGeneration,
 		&i.SecretGroupPresenceChangedAt,
+		&i.PromotionBackupMaxAgeSeconds,
+		&i.PromotionBackupPolicyRevision,
+		&i.PromotionBackupWarnBeforeSeconds,
 	)
 	return i, err
 }
@@ -70049,6 +70541,17 @@ func (q *Queries) ManagedPostgresRotationRuntime(ctx context.Context, db DBTX, a
 	var i ManagedPostgresRotationRuntimeRow
 	err := row.Scan(&i.Live, &i.Resident)
 	return i, err
+}
+
+const managedPostgresSourceHasOutstandingRestoreDrill = `-- name: ManagedPostgresSourceHasOutstandingRestoreDrill :one
+SELECT EXISTS (SELECT 1 FROM managed_postgres_restore_drills WHERE source_database_id=$1 AND step<>'complete')
+`
+
+func (q *Queries) ManagedPostgresSourceHasOutstandingRestoreDrill(ctx context.Context, db DBTX, sourceDatabaseID pgtype.UUID) (bool, error) {
+	row := db.QueryRow(ctx, managedPostgresSourceHasOutstandingRestoreDrill, sourceDatabaseID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const managedPostgresUsageForSubject = `-- name: ManagedPostgresUsageForSubject :one
@@ -80431,8 +80934,9 @@ func (q *Queries) ObjectTrackedUploadClaim(ctx context.Context, db DBTX, arg Obj
 }
 
 const objectTrackedUploadDispatch = `-- name: ObjectTrackedUploadDispatch :one
-UPDATE object_upload_completions SET write_phase='dispatched', encryption_dispatched=(encryption_snapshot<>'{}'), protection_dispatched=(protection_snapshot<>'{}'), recovery_retry_at=now()+make_interval(secs=>$4::int)
- WHERE id=$1 AND account_id=$2 AND bucket_id=$3 AND write_phase='prepared' RETURNING id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified, checksum_sha256, checksum_verified
+UPDATE object_upload_completions SET write_phase='dispatched', encryption_dispatched=(encryption_snapshot<>'{}'), protection_dispatched=(protection_snapshot<>'{}'), recovery_token='', recovery_retry_at=now()+make_interval(secs=>$4::int)
+ WHERE id=$1 AND account_id=$2 AND bucket_id=$3 AND write_phase='prepared'
+   AND recovery_token=$5::text RETURNING id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified, checksum_sha256, checksum_verified
 `
 
 type ObjectTrackedUploadDispatchParams struct {
@@ -80440,6 +80944,7 @@ type ObjectTrackedUploadDispatchParams struct {
 	AccountID    pgtype.UUID
 	BucketID     pgtype.UUID
 	RetrySeconds int32
+	StagingToken string
 }
 
 func (q *Queries) ObjectTrackedUploadDispatch(ctx context.Context, db DBTX, arg ObjectTrackedUploadDispatchParams) (ObjectUploadCompletion, error) {
@@ -80448,6 +80953,7 @@ func (q *Queries) ObjectTrackedUploadDispatch(ctx context.Context, db DBTX, arg 
 		arg.AccountID,
 		arg.BucketID,
 		arg.RetrySeconds,
+		arg.StagingToken,
 	)
 	var i ObjectUploadCompletion
 	err := row.Scan(
@@ -83214,6 +83720,53 @@ func (q *Queries) OpenDatabaseUsageRate(ctx context.Context, db DBTX, arg OpenDa
 	var rate int64
 	err := row.Scan(&rate)
 	return rate, err
+}
+
+const openManagedPostgresRecoveryAlert = `-- name: OpenManagedPostgresRecoveryAlert :exec
+INSERT INTO managed_postgres_recovery_alerts
+    (id,source_database_id,account_id,org_id,source_backend_id,source_backend_fingerprint,source_resource_id,
+     condition,code,next_action,run_id,last_success_at,opened_at,available_at,archive_id)
+VALUES ($1,$2,$3,$4,$5,
+    $6,$7,$8,$9,$10,
+    $11,$12,$13,$13,$14)
+ON CONFLICT (source_database_id,account_id,org_id,condition) WHERE resolved_at IS NULL DO NOTHING
+`
+
+type OpenManagedPostgresRecoveryAlertParams struct {
+	ID                       pgtype.UUID
+	SourceDatabaseID         pgtype.UUID
+	AccountID                pgtype.UUID
+	OrgID                    pgtype.UUID
+	SourceBackendID          string
+	SourceBackendFingerprint string
+	SourceResourceID         string
+	Condition                string
+	Code                     string
+	NextAction               string
+	RunID                    pgtype.UUID
+	LastSuccessAt            pgtype.Timestamptz
+	OpenedAt                 pgtype.Timestamptz
+	ArchiveID                pgtype.UUID
+}
+
+func (q *Queries) OpenManagedPostgresRecoveryAlert(ctx context.Context, db DBTX, arg OpenManagedPostgresRecoveryAlertParams) error {
+	_, err := db.Exec(ctx, openManagedPostgresRecoveryAlert,
+		arg.ID,
+		arg.SourceDatabaseID,
+		arg.AccountID,
+		arg.OrgID,
+		arg.SourceBackendID,
+		arg.SourceBackendFingerprint,
+		arg.SourceResourceID,
+		arg.Condition,
+		arg.Code,
+		arg.NextAction,
+		arg.RunID,
+		arg.LastSuccessAt,
+		arg.OpenedAt,
+		arg.ArchiveID,
+	)
+	return err
 }
 
 const operationEffectDeliveryAllowed = `-- name: OperationEffectDeliveryAllowed :one
@@ -85992,6 +86545,19 @@ func (q *Queries) PruneFencedResponseCachePurgeChangeLog(ctx context.Context, db
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const pruneManagedPostgresRecoveryAlerts = `-- name: PruneManagedPostgresRecoveryAlerts :exec
+DELETE FROM managed_postgres_recovery_alerts WHERE id IN (
+    SELECT id FROM managed_postgres_recovery_alerts
+    WHERE resolved_at < $1::timestamptz - interval '30 days'
+    ORDER BY resolved_at, id LIMIT 256 FOR UPDATE SKIP LOCKED
+)
+`
+
+func (q *Queries) PruneManagedPostgresRecoveryAlerts(ctx context.Context, db DBTX, asOf pgtype.Timestamptz) error {
+	_, err := db.Exec(ctx, pruneManagedPostgresRecoveryAlerts, asOf)
+	return err
 }
 
 const pruneReadinessNotifications = `-- name: PruneReadinessNotifications :exec
@@ -91119,6 +91685,42 @@ SELECT (jsonb_build_object(
     -- Verification leases (ADR-20261122220000 amendment 2) hold a deployment
     -- only while unexpired; an expired one opens no secrets.
     'deployment_verification_leases_deployment_id_fkey', (SELECT count(*) FROM deployment_verification_leases WHERE deployment_id = $1::uuid AND expires_at > now())
+) || jsonb_build_object(
+    'api_sandbox_release_admissions_deployment_id_fkey', (SELECT count(*) FROM api_sandbox_release_admissions WHERE deployment_id = $1::uuid),
+    'api_sandbox_runs_source_deployment_id_fkey', (SELECT count(*) FROM api_sandbox_runs WHERE source_deployment_id = $1::uuid),
+    'api_sandbox_scenarios_deployment_id_fkey', (SELECT count(*) FROM api_sandbox_scenarios WHERE deployment_id = $1::uuid),
+    'api_sandbox_suite_auto_requests_deployment_id_fkey', (SELECT count(*) FROM api_sandbox_suite_auto_requests WHERE deployment_id = $1::uuid),
+    'api_sandbox_suite_runs_candidate_deployment_id_fkey', (SELECT count(*) FROM api_sandbox_suite_runs WHERE candidate_deployment_id = $1::uuid),
+    'api_sandbox_webhook_partners_source_deployment_id_fkey', (SELECT count(*) FROM api_sandbox_webhook_partners WHERE source_deployment_id = $1::uuid),
+    'canary_cache_preflights_deployment_id_fkey', (SELECT count(*) FROM canary_cache_preflights WHERE deployment_id = $1::uuid),
+    'canary_cache_preparations_deployment_id_fkey', (SELECT count(*) FROM canary_cache_preparations WHERE deployment_id = $1::uuid),
+    'deployment_browser_checks_deployment_id_fkey', (SELECT count(*) FROM deployment_browser_checks WHERE deployment_id = $1::uuid),
+    'deployment_first_traffic_deployment_id_fkey', (SELECT count(*) FROM deployment_first_traffic WHERE deployment_id = $1::uuid),
+    'deployment_layer_uploads_deployment_id_fkey', (SELECT count(*) FROM deployment_layer_uploads WHERE deployment_id = $1::uuid),
+    'deployment_rebuilds_deployment_id_fkey', (SELECT count(*) FROM deployment_rebuilds WHERE deployment_id = $1::uuid),
+    'deployment_release_postgres_evidence_deployment_id_fkey', (SELECT count(*) FROM deployment_release_postgres_evidence WHERE deployment_id = $1::uuid),
+    'deployment_runtime_config_evidence_deployment_id_fkey', (SELECT count(*) FROM deployment_runtime_config_evidence WHERE deployment_id = $1::uuid),
+    'environment_changes_deployment_id_fkey', (SELECT count(*) FROM environment_changes WHERE deployment_id = $1::uuid),
+    'github_production_smoke_attempts_deployment_id_fkey', (SELECT count(*) FROM github_production_smoke_attempts WHERE deployment_id = $1::uuid),
+    'mcp_contract_checks_deployment_id_fkey', (SELECT count(*) FROM mcp_contract_checks WHERE deployment_id = $1::uuid),
+    'mcp_contract_overrides_deployment_id_fkey', (SELECT count(*) FROM mcp_contract_overrides WHERE deployment_id = $1::uuid),
+    'pr_preview_browser_grants_deployment_id_fkey', (SELECT count(*) FROM pr_preview_browser_grants WHERE deployment_id = $1::uuid),
+    'pr_preview_environment_browser_check_trigger_deployment_id_fkey', (SELECT count(*) FROM pr_preview_environment_browser_checks WHERE trigger_deployment_id = $1::uuid),
+    'pr_preview_environment_browser_grants_deployment_id_fkey', (SELECT count(*) FROM pr_preview_environment_browser_grants WHERE deployment_id = $1::uuid),
+    'pr_preview_fix_tracks_failed_deployment_id_fkey', (SELECT count(*) FROM pr_preview_fix_tracks WHERE failed_deployment_id = $1::uuid),
+    'pr_preview_reused_releases_deployment_id_fkey', (SELECT count(*) FROM pr_preview_reused_releases WHERE deployment_id = $1::uuid),
+    'pr_preview_review_links_deployment_id_fkey', (SELECT count(*) FROM pr_preview_review_links WHERE deployment_id = $1::uuid),
+    'project_release_activation_receipts_deployment_id_fkey', (SELECT count(*) FROM project_release_activation_receipts WHERE deployment_id = $1::uuid),
+    'release_event_handler_check_subscrib_sandbox_deployment_id_fkey', (SELECT count(*) FROM release_event_handler_check_subscribers WHERE sandbox_deployment_id = $1::uuid),
+    'release_event_handler_checks_deployment_id_fkey', (SELECT count(*) FROM release_event_handler_checks WHERE deployment_id = $1::uuid),
+    'release_event_handler_checks_sandbox_deployment_id_fkey', (SELECT count(*) FROM release_event_handler_checks WHERE sandbox_deployment_id = $1::uuid),
+    'release_event_windows_deployment_id_fkey', (SELECT count(*) FROM release_event_windows WHERE deployment_id = $1::uuid),
+    'response_cache_preparations_deployment_id_fkey', (SELECT count(*) FROM response_cache_preparations WHERE deployment_id = $1::uuid),
+    'route_release_review_snapshots_candidate_deployment_id_fkey', (SELECT count(*) FROM route_release_review_snapshots WHERE candidate_deployment_id = $1::uuid),
+    'route_release_verdict_snapshots_candidate_deployment_id_fkey', (SELECT count(*) FROM route_release_verdict_snapshots WHERE candidate_deployment_id = $1::uuid),
+    'staged_deployment_check_grants_deployment_id_fkey', (SELECT count(*) FROM staged_deployment_check_grants WHERE deployment_id = $1::uuid),
+    'staged_deployment_check_retries_deployment_id_fkey', (SELECT count(*) FROM staged_deployment_check_retries WHERE deployment_id = $1::uuid),
+    'staged_deployment_policy_grants_deployment_id_fkey', (SELECT count(*) FROM staged_deployment_policy_grants WHERE deployment_id = $1::uuid)
 ))::jsonb AS borrowers
 `
 
@@ -91218,6 +91820,32 @@ SELECT (jsonb_build_object(
  -- A route split (#8100) records its route app's deployment without a
  -- foreign key.
  'route_splits.target_deployment_id', (SELECT count(*) FROM route_splits WHERE target_deployment_id=$1::uuid)
+) || jsonb_build_object(
+ 'api_sandbox_provisioning.deployment_id', (SELECT count(*) FROM api_sandbox_provisioning WHERE deployment_id=$1::uuid),
+ 'api_sandbox_runs.sandbox_deployment_id', (SELECT count(*) FROM api_sandbox_runs WHERE sandbox_deployment_id=$1::uuid),
+ 'api_sandbox_suite_runs.baseline_deployment_id', (SELECT count(*) FROM api_sandbox_suite_runs WHERE baseline_deployment_id=$1::uuid),
+ 'canary_event_loss_observations.deployment_id', (SELECT count(*) FROM canary_event_loss_observations WHERE deployment_id=$1::uuid),
+ 'canary_event_loss_pending.deployment_id', (SELECT count(*) FROM canary_event_loss_pending WHERE deployment_id=$1::uuid),
+ 'debug_regression_incidents.deployment_id', (SELECT count(*) FROM debug_regression_incidents WHERE deployment_id=$1::uuid),
+ 'deployment_full_traffic_intervals.deployment_id', (SELECT count(*) FROM deployment_full_traffic_intervals WHERE deployment_id=$1::uuid),
+ 'deployment_promotion_receipts.repair_preview_verified_deployment_id', (SELECT count(*) FROM deployment_promotion_receipts WHERE repair_preview_verified_deployment_id=$1::uuid),
+ 'invocation_attempt_history.answered_by_deployment_id', (SELECT count(*) FROM invocation_attempt_history WHERE answered_by_deployment_id=$1::uuid),
+ 'managed_valkey_cache_samples.deployment_id', (SELECT count(*) FROM managed_valkey_cache_samples WHERE deployment_id=$1::uuid::text),
+ 'pr_preview_fix_tracks.fix_deployment_id', (SELECT count(*) FROM pr_preview_fix_tracks WHERE fix_deployment_id=$1::uuid),
+ 'pr_preview_production_reviews.candidate_deployment_id', (SELECT count(*) FROM pr_preview_production_reviews WHERE candidate_deployment_id=$1::uuid),
+ 'pr_preview_production_reviews.preview_deployment_id', (SELECT count(*) FROM pr_preview_production_reviews WHERE preview_deployment_id=$1::uuid),
+ 'project_release_activation_receipts.previous_deployment_id', (SELECT count(*) FROM project_release_activation_receipts WHERE previous_deployment_id=$1::uuid),
+ 'release_automation.deployment_id', (SELECT count(*) FROM release_automation WHERE deployment_id=$1::uuid),
+ 'release_event_handler_check_fixtures.deployment_id', (SELECT count(*) FROM release_event_handler_check_fixtures WHERE deployment_id=$1::uuid),
+ 'release_event_handler_check_subscribers.deployment_id', (SELECT count(*) FROM release_event_handler_check_subscribers WHERE deployment_id=$1::uuid),
+ 'release_event_handler_check_subscribers.source_deployment_id', (SELECT count(*) FROM release_event_handler_check_subscribers WHERE source_deployment_id=$1::uuid),
+ 'release_event_routing_handler_retry_selections.target_deployment_id', (SELECT count(*) FROM release_event_routing_handler_retry_selections WHERE target_deployment_id=$1::uuid),
+ 'release_event_windows.previous_deployment_id', (SELECT count(*) FROM release_event_windows WHERE previous_deployment_id=$1::uuid),
+ 'release_event_windows.replacement_deployment_id', (SELECT count(*) FROM release_event_windows WHERE replacement_deployment_id=$1::uuid),
+ 'release_performance_snapshots.baseline_deployment_id', (SELECT count(*) FROM release_performance_snapshots WHERE baseline_deployment_id=$1::uuid),
+ 'release_performance_snapshots.target_deployment_id', (SELECT count(*) FROM release_performance_snapshots WHERE target_deployment_id=$1::uuid),
+ 'response_cache_publications.target_deployment_id', (SELECT count(*) FROM response_cache_publications WHERE target_deployment_id=$1::uuid),
+ 'stage_workflow_schedule_cursors.deployment_id', (SELECT count(*) FROM stage_workflow_schedule_cursors WHERE deployment_id=$1::uuid)
 ))::jsonb AS borrowers
 `
 
@@ -92225,6 +92853,25 @@ func (q *Queries) ReadCustomerOperationWorkflowTarget(ctx context.Context, db DB
 	return i, err
 }
 
+const readDebugRegressionIncident = `-- name: ReadDebugRegressionIncident :one
+SELECT id, app_id, deployment_id, route, detected_at, resolved_at, evidence FROM debug_regression_incidents WHERE id = $1
+`
+
+func (q *Queries) ReadDebugRegressionIncident(ctx context.Context, db DBTX, id pgtype.UUID) (DebugRegressionIncident, error) {
+	row := db.QueryRow(ctx, readDebugRegressionIncident, id)
+	var i DebugRegressionIncident
+	err := row.Scan(
+		&i.ID,
+		&i.AppID,
+		&i.DeploymentID,
+		&i.Route,
+		&i.DetectedAt,
+		&i.ResolvedAt,
+		&i.Evidence,
+	)
+	return i, err
+}
+
 const readDeploySettingsLatest = `-- name: ReadDeploySettingsLatest :one
 SELECT id::text AS id, status FROM deployments
 WHERE app_id = $1::text::uuid
@@ -92248,7 +92895,16 @@ SELECT d.id::text AS deployment_id,d.app_id::text AS app_id,d.status AS release_
  coalesce(o.session_id,'')::text AS session_id,coalesce(o.revision,0)::bigint AS revision,coalesce(o.status,'')::text AS activation_status,coalesce(o.reason,'')::text AS reason,
  coalesce((SELECT n.id::text FROM deployments n WHERE n.app_id=d.app_id AND coalesce(nullif(n.scope,''),'default')=coalesce(nullif(d.scope,''),'default')
  AND NOT(n.traffic_percent_explicit AND n.traffic_percent=0 AND n.canary_total_steps=0) ORDER BY n.created_at DESC,n.id DESC LIMIT 1),'')::text AS latest_id,
- EXISTS(SELECT 1 FROM deployments n WHERE n.app_id=d.app_id AND n.id<>d.id AND n.status='live' AND coalesce(nullif(n.scope,''),'default')=coalesce(nullif(d.scope,''),'default') AND n.traffic_percent>0) AS competing_traffic
+ EXISTS(SELECT 1 FROM deployments n WHERE n.app_id=d.app_id AND n.id<>d.id AND n.status='live' AND coalesce(nullif(n.scope,''),'default')=coalesce(nullif(d.scope,''),'default') AND n.traffic_percent>0) AS competing_traffic,
+ (CASE WHEN jsonb_typeof(d.commit_changes_intent)='object' AND d.commit_changes_intent ? 'feeds'
+        AND nullif(d.commit_changes_intent->>'database','') IS NULL
+        AND d.status IN ('pending','building','imaging','snapshotting','live')
+   THEN CASE
+     WHEN d.commit_changes_reconciled_at IS NULL THEN 'pending'
+     WHEN EXISTS (SELECT 1 FROM commit_sources c WHERE c.app_id=d.app_id AND c.account_id=a.account_id
+       AND c.changes_pending_install->>'deployment_id'=d.id::text) THEN 'pending_install'
+     ELSE '' END
+   ELSE '' END)::text AS postgres_changes
 FROM deployments d JOIN apps a ON a.id=d.app_id
 LEFT JOIN LATERAL (
  SELECT x.status,x.reason,x.session_id,x.revision FROM (
@@ -92283,6 +92939,7 @@ type ReadDeploymentConfigurationRow struct {
 	Reason                 string
 	LatestID               string
 	CompetingTraffic       bool
+	PostgresChanges        string
 }
 
 func (q *Queries) ReadDeploymentConfiguration(ctx context.Context, db DBTX, arg ReadDeploymentConfigurationParams) (ReadDeploymentConfigurationRow, error) {
@@ -92303,6 +92960,7 @@ func (q *Queries) ReadDeploymentConfiguration(ctx context.Context, db DBTX, arg 
 		&i.Reason,
 		&i.LatestID,
 		&i.CompetingTraffic,
+		&i.PostgresChanges,
 	)
 	return i, err
 }
@@ -92457,7 +93115,7 @@ func (q *Queries) ReadDeploymentPolicyState(ctx context.Context, db DBTX, appID 
 
 const readDeploymentPromotionReceipt = `-- name: ReadDeploymentPromotionReceipt :one
 SELECT r.attempt_id, r.request_hash, r.deployment_id::text AS deployment_id,
- r.expected_serving_deployment_id, r.scope, r.project_id, r.environment_id, r.accepted_at
+ r.expected_serving_deployment_id, r.scope, r.project_id, r.environment_id, r.accepted_at, r.serving_verification, r.automatic
 FROM deployment_promotion_receipts r JOIN apps a ON a.id=r.app_id
 WHERE r.app_id=$1::text::uuid AND r.attempt_id=$2
  AND a.status <> 'deleted'
@@ -92480,6 +93138,8 @@ type ReadDeploymentPromotionReceiptRow struct {
 	ProjectID                   string
 	EnvironmentID               string
 	AcceptedAt                  pgtype.Timestamptz
+	ServingVerification         []byte
+	Automatic                   bool
 }
 
 func (q *Queries) ReadDeploymentPromotionReceipt(ctx context.Context, db DBTX, arg ReadDeploymentPromotionReceiptParams) (ReadDeploymentPromotionReceiptRow, error) {
@@ -92494,6 +93154,8 @@ func (q *Queries) ReadDeploymentPromotionReceipt(ctx context.Context, db DBTX, a
 		&i.ProjectID,
 		&i.EnvironmentID,
 		&i.AcceptedAt,
+		&i.ServingVerification,
+		&i.Automatic,
 	)
 	return i, err
 }
@@ -93029,6 +93691,134 @@ func (q *Queries) ReadGatewayTrafficRuntimeEpoch(ctx context.Context, db DBTX, n
 	row := db.QueryRow(ctx, readGatewayTrafficRuntimeEpoch, nodeName)
 	var i ReadGatewayTrafficRuntimeEpochRow
 	err := row.Scan(&i.Generation, &i.BootID)
+	return i, err
+}
+
+const readGitHubProductionCheckSnapshot = `-- name: ReadGitHubProductionCheckSnapshot :one
+select d.app_id::text AS app_id, a.account_id::text AS account_id, a.slug, a.github_repo_full_name, d.github_installation_id,
+       d.commit_sha, d.revision, d.status, d.rollout_state, d.canary_step, d.canary_total_steps, d.traffic_percent,
+       d.rollout_decision, d.rollout_completed_at, d.rollout_aborted_at,
+       coalesce(d.stage_state->>'staged_predecessor_deployment_id', '')::text AS staged_predecessor_id,
+       coalesce((select live.id::text from deployments live
+                 where live.app_id=d.app_id and live.scope=d.scope and live.status='live' and live.traffic_percent=100
+                 limit 1), '')::text AS serving_deployment_id,
+       exists (select 1 from deployments other
+               where other.app_id=d.app_id and other.scope=d.scope and other.revision>d.revision) AS newer_exists,
+       receipt.accepted_at, (receipt.serving_verification->'production')::jsonb AS production_proof, receipt.serving_verification, receipt.incident_repair_check,
+       coalesce(receipt.expected_serving_deployment_id, '') AS accepted_predecessor_id, coalesce(run.check_run_id, 0) AS check_run_id,
+       coalesce(receipt.attempt_id, '') AS attempt_id, saved.finished_at AS saved_preview_aborted_at,
+       coalesce(receipt.production_check_path, '')::text AS production_check_path,
+       coalesce(d.stage_state->'staged_verification_workflow' = 'true'::jsonb, false)::boolean AS workflow_opted_in,
+       coalesce(outbox.status, '') AS outbox_status, outbox.production_workflow_delivered_at,
+       coalesce(outbox.production_workflow_run_id, 0) AS workflow_run_id, smoke.attempts
+from deployments d
+join apps a on a.id=d.app_id
+join github_installations i on i.account_id=a.account_id and i.installation_id=d.github_installation_id
+left join lateral (
+    select r.attempt_id, r.accepted_at, r.serving_verification, r.incident_repair_check,
+           r.expected_serving_deployment_id, r.production_check_path from deployment_promotion_receipts r
+    where r.app_id=d.app_id and r.deployment_id=d.id and r.scope=d.scope
+    order by r.accepted_at desc, r.attempt_id desc limit 1
+) receipt on true
+left join saved_preview_rollout_transitions saved on saved.app_id=d.app_id
+    and saved.attempt_id=receipt.attempt_id and saved.rollout_state='aborted'
+left join github_check_runs run on run.repo_full_name=a.github_repo_full_name
+    and run.commit_sha=d.commit_sha and run.check_name=$1
+left join github_check_updates outbox on outbox.deployment_id=d.id
+left join lateral (
+    select jsonb_agg(jsonb_build_object('status', s.status, 'run_attempt', s.run_attempt,
+               'job_id', s.job_id::text, 'updated_at', s.updated_at) order by s.run_attempt desc) attempts
+    from (select status, run_attempt, job_id, updated_at
+          from github_production_smoke_attempts where deployment_id=d.id
+          order by run_attempt desc limit 20) s
+) smoke on outbox.production_workflow_run_id is not null
+where d.id=$2::uuid and d.scope='default' and d.kind='github'
+  and coalesce(d.stage_state->>'staged_response_path','')<>''
+  and d.github_installation_id=a.github_install_id
+  and d.github_source_ref=a.github_production_branch
+  and lower(d.source_url)=lower('github://' || a.github_repo_full_name || '@' || d.commit_sha)
+  and a.status<>'deleted' and coalesce(a.preview_of_slug,'')='' and a.type='app'
+  and a.visibility='public' and a.app_protocol<>'grpc' and a.workload_class not in ('worker','job')
+  and coalesce(a.manifest->>'execution_mode','') not in ('worker','job')
+`
+
+type ReadGitHubProductionCheckSnapshotParams struct {
+	CheckName    string
+	DeploymentID pgtype.UUID
+}
+
+type ReadGitHubProductionCheckSnapshotRow struct {
+	AppID                         string
+	AccountID                     string
+	Slug                          string
+	GithubRepoFullName            pgtype.Text
+	GithubInstallationID          pgtype.Int8
+	CommitSha                     pgtype.Text
+	Revision                      int32
+	Status                        string
+	RolloutState                  string
+	CanaryStep                    int32
+	CanaryTotalSteps              int32
+	TrafficPercent                int32
+	RolloutDecision               []byte
+	RolloutCompletedAt            pgtype.Timestamptz
+	RolloutAbortedAt              pgtype.Timestamptz
+	StagedPredecessorID           string
+	ServingDeploymentID           string
+	NewerExists                   bool
+	AcceptedAt                    pgtype.Timestamptz
+	ProductionProof               []byte
+	ServingVerification           []byte
+	IncidentRepairCheck           []byte
+	AcceptedPredecessorID         string
+	CheckRunID                    int64
+	AttemptID                     string
+	SavedPreviewAbortedAt         pgtype.Timestamptz
+	ProductionCheckPath           string
+	WorkflowOptedIn               bool
+	OutboxStatus                  string
+	ProductionWorkflowDeliveredAt pgtype.Timestamptz
+	WorkflowRunID                 int64
+	Attempts                      []byte
+}
+
+func (q *Queries) ReadGitHubProductionCheckSnapshot(ctx context.Context, db DBTX, arg ReadGitHubProductionCheckSnapshotParams) (ReadGitHubProductionCheckSnapshotRow, error) {
+	row := db.QueryRow(ctx, readGitHubProductionCheckSnapshot, arg.CheckName, arg.DeploymentID)
+	var i ReadGitHubProductionCheckSnapshotRow
+	err := row.Scan(
+		&i.AppID,
+		&i.AccountID,
+		&i.Slug,
+		&i.GithubRepoFullName,
+		&i.GithubInstallationID,
+		&i.CommitSha,
+		&i.Revision,
+		&i.Status,
+		&i.RolloutState,
+		&i.CanaryStep,
+		&i.CanaryTotalSteps,
+		&i.TrafficPercent,
+		&i.RolloutDecision,
+		&i.RolloutCompletedAt,
+		&i.RolloutAbortedAt,
+		&i.StagedPredecessorID,
+		&i.ServingDeploymentID,
+		&i.NewerExists,
+		&i.AcceptedAt,
+		&i.ProductionProof,
+		&i.ServingVerification,
+		&i.IncidentRepairCheck,
+		&i.AcceptedPredecessorID,
+		&i.CheckRunID,
+		&i.AttemptID,
+		&i.SavedPreviewAbortedAt,
+		&i.ProductionCheckPath,
+		&i.WorkflowOptedIn,
+		&i.OutboxStatus,
+		&i.ProductionWorkflowDeliveredAt,
+		&i.WorkflowRunID,
+		&i.Attempts,
+	)
 	return i, err
 }
 
@@ -94468,6 +95258,54 @@ func (q *Queries) ReadManagedPostgresOwnership(ctx context.Context, db DBTX, id 
 	return i, err
 }
 
+const readManagedPostgresRecoveryAlertOwner = `-- name: ReadManagedPostgresRecoveryAlertOwner :one
+SELECT a.email::text AS email, d.id AS database_id, d.name AS database_name, CASE WHEN o.personal_org THEN '' ELSE o.slug END::text AS organization
+FROM managed_postgres_recovery_alerts event
+JOIN managed_postgres_databases d ON d.id=event.source_database_id AND d.account_id=event.account_id
+    AND d.org_id IS NOT DISTINCT FROM event.org_id AND d.backend_id=event.source_backend_id
+    AND d.backend_fingerprint=event.source_backend_fingerprint
+    AND COALESCE(NULLIF(d.data_resource_id,''),d.provider_resource_id)=event.source_resource_id
+JOIN managed_postgres_recovery_alert_policies p ON p.source_database_id=d.id AND p.account_id=d.account_id
+    AND p.org_id IS NOT DISTINCT FROM d.org_id
+JOIN orgs o ON o.id=d.org_id
+JOIN accounts a ON a.id=CASE WHEN o.personal_org THEN o.personal_owner_account_id ELSE (
+    SELECT m.account_id FROM org_memberships m JOIN accounts eligible ON eligible.id = m.account_id
+    WHERE m.org_id=o.id AND m.role='owner' AND m.removed_at IS NULL
+      AND eligible.status IN ('active','past_due') AND eligible.deletion_requested_at IS NULL
+      AND eligible.email_verified_at IS NOT NULL
+    ORDER BY m.joined_at, m.account_id LIMIT 1
+) END
+WHERE event.id=$1 AND event.lease_token=$2 AND event.resolved_at IS NULL
+    AND (event.archive_id IS NULL OR p.backup_grace_seconds > 0)
+    AND d.state NOT IN ('deleting','deleted') AND d.clone_resource_role='target'
+    AND NOT o.deleted_pending AND o.deletion_requested_at IS NULL
+    AND a.status IN ('active','past_due') AND a.deletion_requested_at IS NULL AND a.email_verified_at IS NOT NULL
+`
+
+type ReadManagedPostgresRecoveryAlertOwnerParams struct {
+	ID         pgtype.UUID
+	LeaseToken pgtype.UUID
+}
+
+type ReadManagedPostgresRecoveryAlertOwnerRow struct {
+	Email        string
+	DatabaseID   pgtype.UUID
+	DatabaseName string
+	Organization string
+}
+
+func (q *Queries) ReadManagedPostgresRecoveryAlertOwner(ctx context.Context, db DBTX, arg ReadManagedPostgresRecoveryAlertOwnerParams) (ReadManagedPostgresRecoveryAlertOwnerRow, error) {
+	row := db.QueryRow(ctx, readManagedPostgresRecoveryAlertOwner, arg.ID, arg.LeaseToken)
+	var i ReadManagedPostgresRecoveryAlertOwnerRow
+	err := row.Scan(
+		&i.Email,
+		&i.DatabaseID,
+		&i.DatabaseName,
+		&i.Organization,
+	)
+	return i, err
+}
+
 const readManagedPostgresResizeConflicts = `-- name: ReadManagedPostgresResizeConflicts :one
 SELECT EXISTS(SELECT 1 FROM managed_postgres_bindings b WHERE b.database_id=$1 AND b.state<>'deleted'
     AND (b.state<>'ready' OR b.rotation_previous_generation<>0 OR b.lease_token IS NOT NULL)) AS unfinished_bindings,
@@ -94534,42 +95372,86 @@ func (q *Queries) ReadManagedPostgresRestoreDrill(ctx context.Context, db DBTX, 
 	return i, err
 }
 
-const readManagedPostgresRestoreDrillSummary = `-- name: ReadManagedPostgresRestoreDrillSummary :many
-WITH current_runs AS NOT MATERIALIZED (
-    SELECT r.source_database_id, r.run_id, r.account_id, r.org_id, r.policy_subject_id, r.target_database_id, r.source_backend_id, r.source_backend_fingerprint, r.source_resource_id, r.point_in_time, r.expect_table, r.status, r.step, r.code, r.created_at, r.expires_at, r.retry_at, r.checked_at, r.cleaned_at, r.lease_token, r.lease_until FROM managed_postgres_restore_drills r
-    JOIN managed_postgres_databases d ON d.id=r.source_database_id AND d.account_id=r.account_id AND d.org_id=r.org_id
-    WHERE r.source_database_id=$1 AND r.account_id=$2 AND r.org_id=$3
-      AND d.backend_id=r.source_backend_id AND d.backend_fingerprint=r.source_backend_fingerprint
-      AND COALESCE(NULLIF(d.data_resource_id,''),d.provider_resource_id)=r.source_resource_id
-), selected AS (
-    (SELECT 'attempt'::text AS kind, run_id FROM current_runs ORDER BY created_at DESC,run_id DESC LIMIT 1)
-    UNION ALL
-    (SELECT 'success'::text AS kind, run_id FROM current_runs WHERE status='passed' ORDER BY checked_at DESC,run_id DESC LIMIT 1)
-)
-SELECT selected.kind::text AS kind, r.source_database_id, r.run_id, r.account_id, r.org_id, r.policy_subject_id, r.target_database_id, r.source_backend_id, r.source_backend_fingerprint, r.source_resource_id, r.point_in_time, r.expect_table, r.status, r.step, r.code, r.created_at, r.expires_at, r.retry_at, r.checked_at, r.cleaned_at, r.lease_token, r.lease_until
-FROM selected JOIN managed_postgres_restore_drills r ON r.source_database_id=$1 AND r.run_id=selected.run_id
+const readManagedPostgresRestoreDrillSchedule = `-- name: ReadManagedPostgresRestoreDrillSchedule :one
+SELECT s.source_database_id, s.account_id, s.org_id, s.policy_subject_id, s.schedule_id, s.every_seconds, s.expect_table, s.next_due_at, s.retry_at, s.last_run_id, s.code, s.next_action FROM managed_postgres_restore_drill_schedules s
+JOIN managed_postgres_databases d ON d.id=s.source_database_id AND d.state<>'deleted'
+WHERE s.source_database_id=$1 AND s.account_id=$2
+  AND s.org_id IS NOT DISTINCT FROM $3::uuid
 `
 
-type ReadManagedPostgresRestoreDrillSummaryParams struct {
+type ReadManagedPostgresRestoreDrillScheduleParams struct {
 	SourceDatabaseID pgtype.UUID
 	AccountID        pgtype.UUID
 	OrgID            pgtype.UUID
 }
 
-type ReadManagedPostgresRestoreDrillSummaryRow struct {
+func (q *Queries) ReadManagedPostgresRestoreDrillSchedule(ctx context.Context, db DBTX, arg ReadManagedPostgresRestoreDrillScheduleParams) (ManagedPostgresRestoreDrillSchedule, error) {
+	row := db.QueryRow(ctx, readManagedPostgresRestoreDrillSchedule, arg.SourceDatabaseID, arg.AccountID, arg.OrgID)
+	var i ManagedPostgresRestoreDrillSchedule
+	err := row.Scan(
+		&i.SourceDatabaseID,
+		&i.AccountID,
+		&i.OrgID,
+		&i.PolicySubjectID,
+		&i.ScheduleID,
+		&i.EverySeconds,
+		&i.ExpectTable,
+		&i.NextDueAt,
+		&i.RetryAt,
+		&i.LastRunID,
+		&i.Code,
+		&i.NextAction,
+	)
+	return i, err
+}
+
+const readManagedPostgresRestoreDrillSummaries = `-- name: ReadManagedPostgresRestoreDrillSummaries :many
+SELECT selected.kind::text AS kind, r.source_database_id, r.run_id, r.account_id, r.org_id, r.policy_subject_id, r.target_database_id, r.source_backend_id, r.source_backend_fingerprint, r.source_resource_id, r.point_in_time, r.expect_table, r.status, r.step, r.code, r.created_at, r.expires_at, r.retry_at, r.checked_at, r.cleaned_at, r.lease_token, r.lease_until
+FROM managed_postgres_databases d
+LEFT JOIN LATERAL (
+    SELECT drill.run_id FROM managed_postgres_restore_drills drill
+    WHERE drill.source_database_id=d.id AND drill.account_id=d.account_id AND drill.org_id=d.org_id
+      AND drill.source_backend_id=d.backend_id AND drill.source_backend_fingerprint=d.backend_fingerprint
+      AND drill.source_resource_id=COALESCE(NULLIF(d.data_resource_id,''),d.provider_resource_id)
+    ORDER BY drill.created_at DESC,drill.run_id DESC LIMIT 1
+) attempt ON true
+LEFT JOIN LATERAL (
+    SELECT drill.run_id FROM managed_postgres_restore_drills drill
+    WHERE drill.source_database_id=d.id AND drill.account_id=d.account_id AND drill.org_id=d.org_id
+      AND drill.source_backend_id=d.backend_id AND drill.source_backend_fingerprint=d.backend_fingerprint
+      AND drill.source_resource_id=COALESCE(NULLIF(d.data_resource_id,''),d.provider_resource_id)
+      AND drill.status='passed'
+    ORDER BY drill.checked_at DESC,drill.run_id DESC LIMIT 1
+) success ON true
+CROSS JOIN LATERAL (
+    VALUES ('attempt',attempt.run_id), ('success',success.run_id)
+) selected(kind,run_id)
+JOIN managed_postgres_restore_drills r ON r.source_database_id=d.id AND r.run_id=selected.run_id
+WHERE d.id=ANY($1::uuid[])
+  AND ($2::uuid IS NULL OR d.account_id=$2)
+  AND ($3::uuid IS NULL OR d.org_id=$3)
+`
+
+type ReadManagedPostgresRestoreDrillSummariesParams struct {
+	SourceDatabaseIds []pgtype.UUID
+	AccountID         pgtype.UUID
+	OrgID             pgtype.UUID
+}
+
+type ReadManagedPostgresRestoreDrillSummariesRow struct {
 	Kind                        string
 	ManagedPostgresRestoreDrill ManagedPostgresRestoreDrill
 }
 
-func (q *Queries) ReadManagedPostgresRestoreDrillSummary(ctx context.Context, db DBTX, arg ReadManagedPostgresRestoreDrillSummaryParams) ([]ReadManagedPostgresRestoreDrillSummaryRow, error) {
-	rows, err := db.Query(ctx, readManagedPostgresRestoreDrillSummary, arg.SourceDatabaseID, arg.AccountID, arg.OrgID)
+func (q *Queries) ReadManagedPostgresRestoreDrillSummaries(ctx context.Context, db DBTX, arg ReadManagedPostgresRestoreDrillSummariesParams) ([]ReadManagedPostgresRestoreDrillSummariesRow, error) {
+	rows, err := db.Query(ctx, readManagedPostgresRestoreDrillSummaries, arg.SourceDatabaseIds, arg.AccountID, arg.OrgID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ReadManagedPostgresRestoreDrillSummaryRow{}
+	items := []ReadManagedPostgresRestoreDrillSummariesRow{}
 	for rows.Next() {
-		var i ReadManagedPostgresRestoreDrillSummaryRow
+		var i ReadManagedPostgresRestoreDrillSummariesRow
 		if err := rows.Scan(
 			&i.Kind,
 			&i.ManagedPostgresRestoreDrill.SourceDatabaseID,
@@ -98367,6 +99249,130 @@ func (q *Queries) ReadProjectEnvironmentQueueRuntimeSet(ctx context.Context, db 
 	return i, err
 }
 
+const readProjectPromotionPostgresBackupSnapshot = `-- name: ReadProjectPromotionPostgresBackupSnapshot :one
+WITH destination AS MATERIALIZED (
+ SELECT a.id AS app_id, CASE
+   WHEN $1::text <> 'production' OR $2::boolean THEN $1::text
+   ELSE coalesce((CASE
+  WHEN EXISTS (SELECT 1 FROM project_release_sets rs
+      WHERE rs.project_id = a.project_id
+        AND rs.environment_slug = 'production' AND rs.active) THEN
+    (SELECT d.scope FROM project_release_sets rs
+       JOIN project_release_members rm ON rm.release_id = rs.id
+         AND rm.app_id = a.id
+       JOIN deployments d ON d.id = rm.deployment_id AND d.app_id = a.id
+     WHERE rs.project_id = a.project_id
+       AND rs.environment_slug = 'production' AND rs.active
+       AND d.status = 'live' AND d.scope = 'production')
+  ELSE coalesce(
+    (SELECT d.scope FROM deployments d
+      WHERE d.app_id = a.id AND d.status = 'live'
+        AND d.scope IN ('production', 'default') AND d.traffic_percent > 0
+      ORDER BY (d.scope = 'production') DESC, d.created_at DESC, d.id DESC LIMIT 1),
+    CASE WHEN EXISTS (SELECT 1 FROM app_envs e
+                       WHERE e.app_id = a.id AND e.scope = 'production')
+           OR EXISTS (SELECT 1 FROM app_secrets s
+                       WHERE s.app_id = a.id AND s.scope = 'production')
+         THEN 'production' ELSE 'default' END)
+END)::text, '')::text
+ END AS scope
+ FROM ROWS FROM (
+    unnest($3::uuid[]), unnest($4::uuid[]), unnest($5::text[])
+ ) AS w(app_id, account_id, org_id)
+ JOIN apps a ON a.id=w.app_id AND a.account_id=w.account_id AND coalesce(a.org_id::text,'')=w.org_id
+ WHERE a.project_id=$6::uuid AND a.status<>'deleted'
+), bindings AS MATERIALIZED (
+ SELECT a.app_id, b.scope, b.id AS binding_id, b.environment_key, b.state AS binding_state, b.database_id, b.database_account_id
+ FROM destination a
+ JOIN managed_postgres_bindings b ON b.app_id=a.app_id AND b.scope=a.scope AND b.state<>'deleted'
+ JOIN apps owner ON owner.id=a.app_id AND owner.account_id=b.account_id
+), databases AS MATERIALIZED (
+ SELECT DISTINCT d.id, d.account_id, d.org_id, d.state
+ FROM bindings b
+ JOIN managed_postgres_databases d ON d.id=b.database_id AND d.account_id=b.database_account_id
+), backups AS (
+ SELECT d.id, d.account_id, d.org_id, d.state,
+   jsonb_build_object(
+     'bucket_account_id',s.bucket_account_id,'bucket_app_id',s.bucket_app_id,'bucket_id',s.bucket_id,
+     'last_success_at',s.last_success_at,'last_archive_key',s.last_archive_key,
+     'last_manifest_archive_key',s.last_manifest_archive_key,'last_manifest_sha256',s.last_manifest_sha256,
+     'verification_pending',coalesce(s.verification_pending,false),'last_error_code',s.last_error_code
+   ) AS delivery,
+   e.manifest AS legacy_manifest,
+   coalesce(r.runs,'[]'::jsonb) AS runs
+ FROM databases d
+ LEFT JOIN native_postgres_backup_schedules s ON s.database_id=d.id
+      AND s.owner_id=d.account_id::text AND s.org_id=coalesce(d.org_id::text,'')
+ LEFT JOIN native_postgres_exports e ON e.database_id=s.database_id AND e.owner_id=s.owner_id AND e.org_id=s.org_id
+      AND e.id=substring(s.last_archive_key from '/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})[.]dump$')::uuid
+      AND e.state='ready' AND e.expires_at>clock_timestamp()
+      AND (s.last_manifest_sha256 IS NULL OR s.last_manifest_archive_key IS DISTINCT FROM s.last_archive_key)
+ LEFT JOIN LATERAL (
+   SELECT jsonb_agg(jsonb_build_object(
+     'passed_only',requested.passed_only,'delivery_verdict',requested.delivery_verdict,'id',v.id,'database_id',v.database_id,
+     'bucket_account_id',v.bucket_account_id,'bucket_app_id',v.bucket_app_id,'bucket_id',v.bucket_id,
+     'archive_key',v.archive_key,'manifest_sha256',v.manifest_sha256,'delivered_at',v.delivered_at,
+     'created_at',v.created_at,'state',v.state,'error_code',v.error_code,'cleanup_code',v.cleanup_code,
+     'captured_at',v.captured_at,'checked_at',v.checked_at,'finished_at',v.finished_at
+   )) AS runs
+   FROM (VALUES (false, false), (true, false), (false, true)) requested(passed_only, delivery_verdict)
+   CROSS JOIN LATERAL (
+     SELECT candidate.database_id, candidate.id, candidate.owner_id, candidate.org_id, candidate.policy_subject, candidate.bucket_account_id, candidate.bucket_app_id, candidate.bucket_id, candidate.archive_key, candidate.manifest_sha256, candidate.delivered_at, candidate.created_at, candidate.retry_at, candidate.lease_token, candidate.lease_until, candidate.state, candidate.error_code, candidate.cleanup_code, candidate.captured_at, candidate.checked_at, candidate.finished_at, candidate.cleanup_started_at, candidate.scheduled_at, candidate.schedule_configuration_id, candidate.started_at
+     FROM native_postgres_backup_verifications candidate
+     WHERE candidate.database_id=d.id AND candidate.owner_id=d.account_id::text
+       AND candidate.org_id=coalesce(d.org_id::text,'')
+       AND (NOT requested.passed_only OR candidate.state='passed')
+       AND (NOT requested.delivery_verdict OR (
+           candidate.state IN ('passed', 'failed')
+           AND (candidate.archive_key, candidate.delivered_at, candidate.bucket_account_id, candidate.bucket_app_id, candidate.bucket_id)
+               = (s.last_archive_key, s.last_success_at, s.bucket_account_id, s.bucket_app_id, s.bucket_id)
+       ))
+     ORDER BY candidate.created_at DESC, candidate.id DESC LIMIT 1
+   ) v
+ ) r ON true
+)
+SELECT (SELECT count(*) FROM destination WHERE scope<>'')::bigint AS workload_count,
+ coalesce((SELECT jsonb_agg(jsonb_build_object(
+    'app_id',app_id,'binding_id',binding_id,'database_id',database_id,
+    'environment_key',environment_key,'state',binding_state) ORDER BY app_id,binding_id)
+  FROM bindings),'[]'::jsonb)::jsonb AS bindings,
+ coalesce((SELECT jsonb_agg(jsonb_build_object('database_id',id,'account_id',account_id,'org_id',coalesce(org_id::text,''),
+   'state',state,'delivery',delivery,'legacy_manifest',legacy_manifest,'runs',runs) ORDER BY id)
+  FROM backups),'[]'::jsonb)::jsonb AS backups
+`
+
+type ReadProjectPromotionPostgresBackupSnapshotParams struct {
+	Environment   string
+	ReleaseGraph  bool
+	AppIds        []pgtype.UUID
+	AppAccountIds []pgtype.UUID
+	AppOrgIds     []string
+	ProjectID     pgtype.UUID
+}
+
+type ReadProjectPromotionPostgresBackupSnapshotRow struct {
+	WorkloadCount int64
+	Bindings      []byte
+	Backups       []byte
+}
+
+// Read the current binding scopes and all delivery evidence in one statement.
+// Keep the legacy production scope expression aligned with
+// ReadProjectEnvironmentCloneProductionValueScope.
+func (q *Queries) ReadProjectPromotionPostgresBackupSnapshot(ctx context.Context, db DBTX, arg ReadProjectPromotionPostgresBackupSnapshotParams) (ReadProjectPromotionPostgresBackupSnapshotRow, error) {
+	row := db.QueryRow(ctx, readProjectPromotionPostgresBackupSnapshot,
+		arg.Environment,
+		arg.ReleaseGraph,
+		arg.AppIds,
+		arg.AppAccountIds,
+		arg.AppOrgIds,
+		arg.ProjectID,
+	)
+	var i ReadProjectPromotionPostgresBackupSnapshotRow
+	err := row.Scan(&i.WorkloadCount, &i.Bindings, &i.Backups)
+	return i, err
+}
+
 const readProjectReleaseCanary = `-- name: ReadProjectReleaseCanary :one
 SELECT account_id, project_id, attempt_id, policy, status, worker_app_id, created_at FROM project_release_canaries WHERE account_id=$1::uuid AND attempt_id=$2::text
 `
@@ -99157,13 +100163,24 @@ SELECT CASE WHEN octet_length(doc::text) <= $1::integer THEN doc
     ELSE NULL::jsonb END::jsonb AS doc,
     (octet_length(doc::text) > $1::integer)::boolean AS oversized
 FROM app_openapi_docs
-WHERE app_id = $2::uuid AND account_id = $3::uuid
+WHERE account_id = $2::uuid
+  AND app_id IN (
+    SELECT $3::uuid
+    UNION ALL
+    SELECT parent.id FROM apps preview
+    JOIN apps parent ON parent.account_id = preview.account_id
+      AND parent.slug = preview.preview_of_slug
+      AND parent.preview_of_slug IS NULL AND parent.status <> 'deleted'
+    WHERE preview.id = $3::uuid AND preview.account_id = $2::uuid
+  )
+ORDER BY (app_id = $3::uuid) DESC
+LIMIT 1
 `
 
 type ReadPublicHostOpenAPIDocParams struct {
 	MaxBytes  int32
-	AppID     pgtype.UUID
 	AccountID pgtype.UUID
+	AppID     pgtype.UUID
 }
 
 type ReadPublicHostOpenAPIDocRow struct {
@@ -99172,7 +100189,7 @@ type ReadPublicHostOpenAPIDocRow struct {
 }
 
 func (q *Queries) ReadPublicHostOpenAPIDoc(ctx context.Context, db DBTX, arg ReadPublicHostOpenAPIDocParams) (ReadPublicHostOpenAPIDocRow, error) {
-	row := db.QueryRow(ctx, readPublicHostOpenAPIDoc, arg.MaxBytes, arg.AppID, arg.AccountID)
+	row := db.QueryRow(ctx, readPublicHostOpenAPIDoc, arg.MaxBytes, arg.AccountID, arg.AppID)
 	var i ReadPublicHostOpenAPIDocRow
 	err := row.Scan(&i.Doc, &i.Oversized)
 	return i, err
@@ -100875,6 +101892,8 @@ func (q *Queries) ReadRuntimeUpgradeDrainDeployments(ctx context.Context, db DBT
 const readRuntimeUpgradeEligibleFailureFallback = `-- name: ReadRuntimeUpgradeEligibleFailureFallback :one
 SELECT d.id FROM deployments d WHERE d.app_id=$1::uuid AND d.id<>$2::uuid
  AND d.scope=$3::text AND d.status='live' AND d.deleted_at IS NULL
+ AND NOT EXISTS (SELECT 1 FROM jsonb_each(coalesce(d.stage_state->'staged_preview_route_checks', '{}'::jsonb)) c
+  WHERE c.value->'result'->>'status' IS DISTINCT FROM 'passed')
  AND (NOT EXISTS(SELECT 1 FROM deployment_runtime_upgrade_targets t WHERE t.deployment_id=d.id)
   OR EXISTS(SELECT 1 FROM deployment_runtime_upgrade_cutovers c JOIN deployment_runtime_upgrade_acceptances a ON a.deployment_id=c.deployment_id
    JOIN deployment_runtime_upgrade_targets t ON t.deployment_id=c.deployment_id
@@ -104064,6 +105083,69 @@ func (q *Queries) RecordClonePostgresMaintenance(ctx context.Context, db DBTX, a
 	return i, err
 }
 
+const recordComparisonCanaryAbort = `-- name: RecordComparisonCanaryAbort :execrows
+UPDATE deployment_promotion_receipts
+SET serving_verification = jsonb_set(serving_verification, '{comparison_abort}', $1::jsonb),
+    incident_repair_verify_after = case when serving_verification ? 'staged_preview_check_id' then null else clock_timestamp() end,
+    production_verify_after = case when serving_verification ? 'staged_preview_check_id' then clock_timestamp() else production_verify_after end
+WHERE app_id = $2::uuid AND attempt_id = $3
+  AND deployment_id = $4::uuid
+  AND serving_verification->'comparison_abort' IS NULL
+`
+
+type RecordComparisonCanaryAbortParams struct {
+	Receipt      []byte
+	AppID        pgtype.UUID
+	AttemptID    string
+	DeploymentID pgtype.UUID
+}
+
+func (q *Queries) RecordComparisonCanaryAbort(ctx context.Context, db DBTX, arg RecordComparisonCanaryAbortParams) (int64, error) {
+	result, err := db.Exec(ctx, recordComparisonCanaryAbort,
+		arg.Receipt,
+		arg.AppID,
+		arg.AttemptID,
+		arg.DeploymentID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const recordComparisonCanaryAdvance = `-- name: RecordComparisonCanaryAdvance :execrows
+UPDATE deployment_promotion_receipts
+SET serving_verification = jsonb_set(
+    serving_verification, '{comparison_advances}',
+    coalesce(serving_verification->'comparison_advances', '[]'::jsonb) || jsonb_build_array($1::jsonb))
+WHERE app_id = $2::uuid AND attempt_id = $3
+  AND deployment_id = $4::uuid
+  AND NOT (coalesce(serving_verification->'comparison_advances', '[]'::jsonb) @>
+           jsonb_build_array(jsonb_build_object('step', $5::integer)))
+`
+
+type RecordComparisonCanaryAdvanceParams struct {
+	Receipt      []byte
+	AppID        pgtype.UUID
+	AttemptID    string
+	DeploymentID pgtype.UUID
+	Step         int32
+}
+
+func (q *Queries) RecordComparisonCanaryAdvance(ctx context.Context, db DBTX, arg RecordComparisonCanaryAdvanceParams) (int64, error) {
+	result, err := db.Exec(ctx, recordComparisonCanaryAdvance,
+		arg.Receipt,
+		arg.AppID,
+		arg.AttemptID,
+		arg.DeploymentID,
+		arg.Step,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const recordCustomDomainVerificationCheck = `-- name: RecordCustomDomainVerificationCheck :execrows
 UPDATE custom_domains SET dns_last_checked_at=$1::timestamptz
 WHERE domain=$2::text::citext AND app_id=$3::text::uuid
@@ -104239,6 +105321,36 @@ type RecordDatabaseVMRestoreParams struct {
 
 func (q *Queries) RecordDatabaseVMRestore(ctx context.Context, db DBTX, arg RecordDatabaseVMRestoreParams) (int64, error) {
 	result, err := db.Exec(ctx, recordDatabaseVMRestore, arg.RecoveredTo, arg.DatabaseID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const recordDebugRegressionIncidentRepair = `-- name: RecordDebugRegressionIncidentRepair :execrows
+UPDATE debug_regression_incidents
+SET evidence = jsonb_set(evidence, '{repair}', $1::jsonb)
+WHERE id = $2::uuid AND app_id = $3::uuid
+  AND (coalesce((evidence->'repair'->>'pr_number')::integer, 0) < $4::integer
+       OR evidence->'repair' = $1::jsonb)
+`
+
+type RecordDebugRegressionIncidentRepairParams struct {
+	Repair     []byte
+	IncidentID pgtype.UUID
+	AppID      pgtype.UUID
+	PrNumber   int32
+}
+
+// Keep the newest reviewed draft associated with the incident. Reapplying
+// the same receipt is safe after a lost response.
+func (q *Queries) RecordDebugRegressionIncidentRepair(ctx context.Context, db DBTX, arg RecordDebugRegressionIncidentRepairParams) (int64, error) {
+	result, err := db.Exec(ctx, recordDebugRegressionIncidentRepair,
+		arg.Repair,
+		arg.IncidentID,
+		arg.AppID,
+		arg.PrNumber,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -111489,6 +112601,35 @@ func (q *Queries) ResolveExclusiveWebhookEffectTarget(ctx context.Context, db DB
 	return id, err
 }
 
+const resolveManagedPostgresRecoveryAlerts = `-- name: ResolveManagedPostgresRecoveryAlerts :exec
+UPDATE managed_postgres_recovery_alerts
+SET resolved_at=$1, resolution=$2
+WHERE source_database_id=$3 AND account_id=$4
+    AND org_id IS NOT DISTINCT FROM $5::uuid AND resolved_at IS NULL
+    AND ($6::text IS NULL OR condition=$6)
+`
+
+type ResolveManagedPostgresRecoveryAlertsParams struct {
+	ResolvedAt       pgtype.Timestamptz
+	Resolution       string
+	SourceDatabaseID pgtype.UUID
+	AccountID        pgtype.UUID
+	OrgID            pgtype.UUID
+	Condition        pgtype.Text
+}
+
+func (q *Queries) ResolveManagedPostgresRecoveryAlerts(ctx context.Context, db DBTX, arg ResolveManagedPostgresRecoveryAlertsParams) error {
+	_, err := db.Exec(ctx, resolveManagedPostgresRecoveryAlerts,
+		arg.ResolvedAt,
+		arg.Resolution,
+		arg.SourceDatabaseID,
+		arg.AccountID,
+		arg.OrgID,
+		arg.Condition,
+	)
+	return err
+}
+
 const resolvePublicProjectRelease = `-- name: ResolvePublicProjectRelease :one
 SELECT rs.id::text AS release_id,coalesce(rm.deployment_id::text,'')::text AS deployment_id
 FROM apps a JOIN project_release_sets rs ON rs.project_id=a.project_id AND rs.account_id=a.account_id
@@ -111531,7 +112672,7 @@ RETURNING app_id, deployment_id, route,
           p95_ms, p95_base_ms, affected_count,
           regression_factor, first_detected_at, last_detected_at,
           state, acknowledged_at, dismissed_until, resolved_at, suspected_dependency,
-          kind, error_rate_pct, error_rate_base_pct, error_count, review_version
+          kind, error_rate_pct, error_rate_base_pct, error_count, review_version, incident_context
 `
 
 type ResolveRegressionObservationsNotSeenSinceParams struct {
@@ -111587,6 +112728,7 @@ func (q *Queries) ResolveRegressionObservationsNotSeenSince(ctx context.Context,
 			&i.ErrorRateBasePct,
 			&i.ErrorCount,
 			&i.ReviewVersion,
+			&i.IncidentContext,
 		); err != nil {
 			return nil, err
 		}
@@ -111596,6 +112738,39 @@ func (q *Queries) ResolveRegressionObservationsNotSeenSince(ctx context.Context,
 		return nil, err
 	}
 	return items, nil
+}
+
+const resolveReplacedManagedPostgresBackupAlerts = `-- name: ResolveReplacedManagedPostgresBackupAlerts :exec
+UPDATE managed_postgres_recovery_alerts
+SET resolved_at=$1, resolution='condition_cleared'
+WHERE source_database_id=$2 AND account_id=$3
+    AND org_id IS NOT DISTINCT FROM $4::uuid AND resolved_at IS NULL
+    AND condition=$5 AND archive_id IS NOT NULL
+    AND (archive_id <> $6
+        OR (condition='backup_cleanup_stalled' AND run_id IS DISTINCT FROM $7::uuid))
+`
+
+type ResolveReplacedManagedPostgresBackupAlertsParams struct {
+	ResolvedAt       pgtype.Timestamptz
+	SourceDatabaseID pgtype.UUID
+	AccountID        pgtype.UUID
+	OrgID            pgtype.UUID
+	Condition        string
+	ArchiveID        pgtype.UUID
+	RunID            pgtype.UUID
+}
+
+func (q *Queries) ResolveReplacedManagedPostgresBackupAlerts(ctx context.Context, db DBTX, arg ResolveReplacedManagedPostgresBackupAlertsParams) error {
+	_, err := db.Exec(ctx, resolveReplacedManagedPostgresBackupAlerts,
+		arg.ResolvedAt,
+		arg.SourceDatabaseID,
+		arg.AccountID,
+		arg.OrgID,
+		arg.Condition,
+		arg.ArchiveID,
+		arg.RunID,
+	)
+	return err
 }
 
 const resolveRetainedProjectRelease = `-- name: ResolveRetainedProjectRelease :one
@@ -111636,7 +112811,7 @@ RETURNING app_id, deployment_id, route,
           p95_ms, p95_base_ms, affected_count,
           regression_factor, first_detected_at, last_detected_at,
           state, acknowledged_at, dismissed_until, resolved_at, suspected_dependency,
-          kind, error_rate_pct, error_rate_base_pct, error_count, review_version
+          kind, error_rate_pct, error_rate_base_pct, error_count, review_version, incident_context
 `
 
 // A detector pass that no longer sees a regression resolves the previous
@@ -111671,6 +112846,7 @@ func (q *Queries) ResolveStaleRegressionObservations(ctx context.Context, db DBT
 			&i.ErrorRateBasePct,
 			&i.ErrorCount,
 			&i.ReviewVersion,
+			&i.IncidentContext,
 		); err != nil {
 			return nil, err
 		}
@@ -111680,6 +112856,37 @@ func (q *Queries) ResolveStaleRegressionObservations(ctx context.Context, db DBT
 		return nil, err
 	}
 	return items, nil
+}
+
+const resolveSupersededManagedPostgresRecoveryAlerts = `-- name: ResolveSupersededManagedPostgresRecoveryAlerts :exec
+UPDATE managed_postgres_recovery_alerts
+SET resolved_at=$1, resolution='source_changed'
+WHERE source_database_id=$2 AND resolved_at IS NULL
+    AND (account_id,org_id,source_backend_id,source_backend_fingerprint,source_resource_id)
+        IS DISTINCT FROM ($3,$4::uuid,$5::text,$6::text,$7::text)
+`
+
+type ResolveSupersededManagedPostgresRecoveryAlertsParams struct {
+	ResolvedAt               pgtype.Timestamptz
+	SourceDatabaseID         pgtype.UUID
+	AccountID                pgtype.UUID
+	OrgID                    pgtype.UUID
+	SourceBackendID          string
+	SourceBackendFingerprint string
+	SourceResourceID         string
+}
+
+func (q *Queries) ResolveSupersededManagedPostgresRecoveryAlerts(ctx context.Context, db DBTX, arg ResolveSupersededManagedPostgresRecoveryAlertsParams) error {
+	_, err := db.Exec(ctx, resolveSupersededManagedPostgresRecoveryAlerts,
+		arg.ResolvedAt,
+		arg.SourceDatabaseID,
+		arg.AccountID,
+		arg.OrgID,
+		arg.SourceBackendID,
+		arg.SourceBackendFingerprint,
+		arg.SourceResourceID,
+	)
+	return err
 }
 
 const restampRuntimeInstanceConfigProof = `-- name: RestampRuntimeInstanceConfigProof :execrows
@@ -115162,6 +116369,39 @@ func (q *Queries) SaveCheckedRollback(ctx context.Context, db DBTX, arg SaveChec
 	return err
 }
 
+const saveComparisonCanaryCheck = `-- name: SaveComparisonCanaryCheck :execrows
+UPDATE deployment_promotion_receipts
+SET serving_verification = CASE WHEN $1::jsonb IS NULL THEN serving_verification
+         ELSE jsonb_set(serving_verification, '{comparison_canary}', $1::jsonb) END,
+    incident_repair_verify_after = CASE WHEN $2::boolean THEN NULL ELSE clock_timestamp() + interval '5 seconds' END
+WHERE app_id = $3::uuid AND attempt_id = $4
+  AND incident_repair_verify_after = $5::timestamptz
+  AND incident_repair_verify_after > clock_timestamp()
+  AND incident_repair_check->'target'->>'rollout' = 'balanced'
+`
+
+type SaveComparisonCanaryCheckParams struct {
+	Proof      []byte
+	Finished   bool
+	AppID      pgtype.UUID
+	AttemptID  string
+	LeaseUntil pgtype.Timestamptz
+}
+
+func (q *Queries) SaveComparisonCanaryCheck(ctx context.Context, db DBTX, arg SaveComparisonCanaryCheckParams) (int64, error) {
+	result, err := db.Exec(ctx, saveComparisonCanaryCheck,
+		arg.Proof,
+		arg.Finished,
+		arg.AppID,
+		arg.AttemptID,
+		arg.LeaseUntil,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const saveEnvironmentGitOpsProgress = `-- name: SaveEnvironmentGitOpsProgress :execrows
 UPDATE environment_gitops_runs SET status = 'applying', plan = $1::jsonb, steps = $2::jsonb
 WHERE id = $3::uuid AND source_id = $4::uuid
@@ -115558,6 +116798,32 @@ func (q *Queries) SaveManagedPostgresCutoverVerification(ctx context.Context, db
 	return result.RowsAffected(), nil
 }
 
+const saveManagedPostgresRecoveryAlertEvaluation = `-- name: SaveManagedPostgresRecoveryAlertEvaluation :exec
+UPDATE managed_postgres_recovery_alert_policies
+SET evaluate_at=$1, blocked_since=$2,
+    blocked_schedule_id=$3, blocked_due_at=$4
+WHERE source_database_id=$5
+`
+
+type SaveManagedPostgresRecoveryAlertEvaluationParams struct {
+	EvaluateAt        pgtype.Timestamptz
+	BlockedSince      pgtype.Timestamptz
+	BlockedScheduleID pgtype.UUID
+	BlockedDueAt      pgtype.Timestamptz
+	SourceDatabaseID  pgtype.UUID
+}
+
+func (q *Queries) SaveManagedPostgresRecoveryAlertEvaluation(ctx context.Context, db DBTX, arg SaveManagedPostgresRecoveryAlertEvaluationParams) error {
+	_, err := db.Exec(ctx, saveManagedPostgresRecoveryAlertEvaluation,
+		arg.EvaluateAt,
+		arg.BlockedSince,
+		arg.BlockedScheduleID,
+		arg.BlockedDueAt,
+		arg.SourceDatabaseID,
+	)
+	return err
+}
+
 const saveManagedPostgresRestoreDrill = `-- name: SaveManagedPostgresRestoreDrill :execrows
 UPDATE managed_postgres_restore_drills
 SET status=$1,step=$2,code=$3,
@@ -115624,6 +116890,35 @@ func (q *Queries) SaveProjectReleaseCanary(ctx context.Context, db DBTX, arg Sav
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const savePromotionServingVerification = `-- name: SavePromotionServingVerification :one
+UPDATE deployment_promotion_receipts
+SET serving_verification = jsonb_set(coalesce(serving_verification, '{}'::jsonb), array[$1::text],
+  coalesce(serving_verification->($1::text), $2::jsonb))
+WHERE app_id = $3::text::uuid AND attempt_id = $4 AND request_hash = $5
+RETURNING (serving_verification->($1::text))::jsonb AS retained_evidence
+`
+
+type SavePromotionServingVerificationParams struct {
+	ProofKey    string
+	Evidence    []byte
+	AppID       string
+	AttemptID   string
+	RequestHash string
+}
+
+func (q *Queries) SavePromotionServingVerification(ctx context.Context, db DBTX, arg SavePromotionServingVerificationParams) ([]byte, error) {
+	row := db.QueryRow(ctx, savePromotionServingVerification,
+		arg.ProofKey,
+		arg.Evidence,
+		arg.AppID,
+		arg.AttemptID,
+		arg.RequestHash,
+	)
+	var retained_evidence []byte
+	err := row.Scan(&retained_evidence)
+	return retained_evidence, err
 }
 
 const saveReadinessSubscriptionWatches = `-- name: SaveReadinessSubscriptionWatches :execrows
@@ -117281,6 +118576,56 @@ func (q *Queries) SetManagedPostgresPreviewOwner(ctx context.Context, db DBTX, a
 	return i, err
 }
 
+const setManagedPostgresRecoveryAlertPolicy = `-- name: SetManagedPostgresRecoveryAlertPolicy :exec
+INSERT INTO managed_postgres_recovery_alert_policies AS current
+    (source_database_id, account_id, org_id, max_age_seconds, blocked_after_seconds, enabled_at, evaluate_at, backup_grace_seconds)
+SELECT d.id, d.account_id, d.org_id, $1::integer, $2::integer,
+    $3::timestamptz, $3::timestamptz, COALESCE($4::integer, 0)
+FROM managed_postgres_databases d
+WHERE d.id=$5 AND d.account_id=$6
+    AND d.org_id IS NOT DISTINCT FROM $7::uuid AND d.state NOT IN ('deleting', 'deleted')
+FOR SHARE OF d
+ON CONFLICT (source_database_id) DO UPDATE SET
+    account_id=excluded.account_id, org_id=excluded.org_id, max_age_seconds=excluded.max_age_seconds,
+    blocked_after_seconds=excluded.blocked_after_seconds, evaluate_at=excluded.evaluate_at,
+    backup_grace_seconds=CASE WHEN (current.account_id,current.org_id) IS DISTINCT FROM (excluded.account_id,excluded.org_id)
+        THEN excluded.backup_grace_seconds ELSE COALESCE($4::integer, current.backup_grace_seconds) END,
+    enabled_at=CASE WHEN (current.account_id,current.org_id) IS DISTINCT FROM (excluded.account_id,excluded.org_id)
+        THEN excluded.enabled_at ELSE current.enabled_at END,
+    blocked_since=CASE WHEN (current.account_id,current.org_id) IS NOT DISTINCT FROM (excluded.account_id,excluded.org_id)
+        THEN current.blocked_since END,
+    blocked_schedule_id=CASE WHEN (current.account_id,current.org_id) IS NOT DISTINCT FROM (excluded.account_id,excluded.org_id)
+        THEN current.blocked_schedule_id END,
+    blocked_due_at=CASE WHEN (current.account_id,current.org_id) IS NOT DISTINCT FROM (excluded.account_id,excluded.org_id)
+        THEN current.blocked_due_at END
+WHERE (current.account_id,current.org_id,current.max_age_seconds,current.blocked_after_seconds)
+    IS DISTINCT FROM (excluded.account_id,excluded.org_id,excluded.max_age_seconds,excluded.blocked_after_seconds)
+    OR current.backup_grace_seconds <> COALESCE($4::integer, current.backup_grace_seconds)
+`
+
+type SetManagedPostgresRecoveryAlertPolicyParams struct {
+	MaxAgeSeconds       int32
+	BlockedAfterSeconds int32
+	ConfiguredAt        pgtype.Timestamptz
+	BackupGraceSeconds  pgtype.Int4
+	SourceDatabaseID    pgtype.UUID
+	AccountID           pgtype.UUID
+	OrgID               pgtype.UUID
+}
+
+func (q *Queries) SetManagedPostgresRecoveryAlertPolicy(ctx context.Context, db DBTX, arg SetManagedPostgresRecoveryAlertPolicyParams) error {
+	_, err := db.Exec(ctx, setManagedPostgresRecoveryAlertPolicy,
+		arg.MaxAgeSeconds,
+		arg.BlockedAfterSeconds,
+		arg.ConfiguredAt,
+		arg.BackupGraceSeconds,
+		arg.SourceDatabaseID,
+		arg.AccountID,
+		arg.OrgID,
+	)
+	return err
+}
+
 const setManagedPostgresRecoveryRegion = `-- name: SetManagedPostgresRecoveryRegion :execrows
 UPDATE managed_postgres_databases
 SET recovery_region = $1, updated_at = now()
@@ -117311,6 +118656,57 @@ func (q *Queries) SetManagedPostgresRecoveryRegion(ctx context.Context, db DBTX,
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const setManagedPostgresRestoreDrillSchedule = `-- name: SetManagedPostgresRestoreDrillSchedule :one
+WITH source AS MATERIALIZED (
+    SELECT d.id,d.account_id,d.org_id FROM managed_postgres_databases d
+    WHERE d.id=$1 AND d.account_id=$2 AND d.org_id IS NOT DISTINCT FROM $3::uuid
+      AND d.state NOT IN ('deleting','deleted')
+    FOR SHARE OF d
+), saved AS (
+    INSERT INTO managed_postgres_restore_drill_schedules AS existing
+        (source_database_id,account_id,org_id,policy_subject_id,schedule_id,every_seconds,expect_table,next_due_at,retry_at)
+    SELECT source.id,source.account_id,source.org_id,$4::uuid,$5::uuid,
+        $6::integer,$7::text,$8::timestamptz,$8::timestamptz
+    FROM source
+    ON CONFLICT (source_database_id) DO UPDATE SET
+        account_id=excluded.account_id, org_id=excluded.org_id, policy_subject_id=excluded.policy_subject_id,
+        schedule_id=excluded.schedule_id, every_seconds=excluded.every_seconds, expect_table=excluded.expect_table,
+        next_due_at=excluded.next_due_at, retry_at=excluded.retry_at, code='', next_action='',
+        last_run_id=CASE WHEN existing.account_id=excluded.account_id AND existing.org_id IS NOT DISTINCT FROM excluded.org_id
+            THEN existing.last_run_id END
+    WHERE (existing.account_id, existing.org_id, existing.policy_subject_id, existing.every_seconds, existing.expect_table)
+        IS DISTINCT FROM (excluded.account_id, excluded.org_id, excluded.policy_subject_id, excluded.every_seconds, excluded.expect_table)
+)
+SELECT EXISTS (SELECT 1 FROM source)::boolean AS admitted
+`
+
+type SetManagedPostgresRestoreDrillScheduleParams struct {
+	SourceDatabaseID pgtype.UUID
+	AccountID        pgtype.UUID
+	OrgID            pgtype.UUID
+	PolicySubjectID  pgtype.UUID
+	ScheduleID       pgtype.UUID
+	EverySeconds     int32
+	ExpectTable      string
+	NextDueAt        pgtype.Timestamptz
+}
+
+func (q *Queries) SetManagedPostgresRestoreDrillSchedule(ctx context.Context, db DBTX, arg SetManagedPostgresRestoreDrillScheduleParams) (bool, error) {
+	row := db.QueryRow(ctx, setManagedPostgresRestoreDrillSchedule,
+		arg.SourceDatabaseID,
+		arg.AccountID,
+		arg.OrgID,
+		arg.PolicySubjectID,
+		arg.ScheduleID,
+		arg.EverySeconds,
+		arg.ExpectTable,
+		arg.NextDueAt,
+	)
+	var admitted bool
+	err := row.Scan(&admitted)
+	return admitted, err
 }
 
 const setObjectStorageCeilingGrant = `-- name: SetObjectStorageCeilingGrant :exec
@@ -117722,6 +119118,29 @@ type SettleEventSubscriptionIntentParams struct {
 
 func (q *Queries) SettleEventSubscriptionIntent(ctx context.Context, db DBTX, arg SettleEventSubscriptionIntentParams) error {
 	_, err := db.Exec(ctx, settleEventSubscriptionIntent, arg.Status, arg.Reason, arg.DeploymentID)
+	return err
+}
+
+const settleManagedPostgresRecoveryAlertDelivery = `-- name: SettleManagedPostgresRecoveryAlertDelivery :exec
+UPDATE managed_postgres_recovery_alerts
+SET email_status=$1, lease_token=NULL, available_at=$2::timestamptz + least(attempts,5) * interval '1 minute'
+WHERE id=$3 AND lease_token=$4
+`
+
+type SettleManagedPostgresRecoveryAlertDeliveryParams struct {
+	EmailStatus string
+	AsOf        pgtype.Timestamptz
+	ID          pgtype.UUID
+	LeaseToken  pgtype.UUID
+}
+
+func (q *Queries) SettleManagedPostgresRecoveryAlertDelivery(ctx context.Context, db DBTX, arg SettleManagedPostgresRecoveryAlertDeliveryParams) error {
+	_, err := db.Exec(ctx, settleManagedPostgresRecoveryAlertDelivery,
+		arg.EmailStatus,
+		arg.AsOf,
+		arg.ID,
+		arg.LeaseToken,
+	)
 	return err
 }
 
@@ -118140,6 +119559,22 @@ func (q *Queries) StaleEdgeListenerNodes(ctx context.Context, db DBTX, staleAfte
 	return items, nil
 }
 
+const stampComparisonCanaryAttempt = `-- name: StampComparisonCanaryAttempt :exec
+UPDATE deployments
+SET stage_state = jsonb_set(stage_state, '{comparison_canary_attempt}', to_jsonb($1::text))
+WHERE id = $2::uuid
+`
+
+type StampComparisonCanaryAttemptParams struct {
+	AttemptID string
+	ID        pgtype.UUID
+}
+
+func (q *Queries) StampComparisonCanaryAttempt(ctx context.Context, db DBTX, arg StampComparisonCanaryAttemptParams) error {
+	_, err := db.Exec(ctx, stampComparisonCanaryAttempt, arg.AttemptID, arg.ID)
+	return err
+}
+
 const stampCustomerOperationExecutionAttempt = `-- name: StampCustomerOperationExecutionAttempt :execrows
 WITH stamped AS (
   UPDATE invocations SET instance_id=$1::uuid
@@ -118428,6 +119863,83 @@ func (q *Queries) StartDeferredAlertFire(ctx context.Context, db DBTX, arg Start
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const startPostgresBackupURLUpload = `-- name: StartPostgresBackupURLUpload :one
+UPDATE object_upload_completions u
+SET recovery_token = $1::text, recovery_retry_at = c.url_expires_at
+FROM object_storage_s3_credentials c
+WHERE u.id = $2 AND u.account_id = $3 AND u.bucket_id = $4
+  AND u.write_phase = 'prepared' AND u.status = 'pending' AND u.recovery_retry_at > clock_timestamp()
+  AND u.recovery_token = '' AND $1::text <> ''
+  AND (c.id::text, c.account_id, c.bucket_id, c.url_receipt_id) = (u.subject_id, u.account_id, u.bucket_id, u.id)
+  AND c.label = $5::text AND c.status = 'active' AND c.url_api_key_id IS NULL
+  AND c.url_request->>'method' = 'PUT'
+  AND c.url_expires_at > clock_timestamp() + make_interval(secs => $6::int)
+  AND object_url_issuer_live(c.account_id, c.bucket_id, c.url_api_key_id, c.permission, c.url_expires_at)
+RETURNING u.id, u.route_id, u.account_id, u.app_id, u.bucket_id, u.subject_id, u.object_key, u.bytes, u.content_type, u.etag, u.status, u.error_code, u.request_id, u.created_at, u.idempotency_key, u.request_fingerprint, u.write_phase, u.recovery_token, u.recovery_lease_until, u.recovery_retry_at, u.origin, u.source_key, u.source_etag, u.recovery_cursor, u.recovery_versions_observed, u.version_id, u.encryption_snapshot, u.encryption_dispatched, u.encryption_verified, u.encryption_default_revision, u.source_bucket_id, u.source_copy_grant_id, u.protection_snapshot, u.protection_dispatched, u.protection_verified, u.checksum_sha256, u.checksum_verified
+`
+
+type StartPostgresBackupURLUploadParams struct {
+	StagingToken    string
+	ReceiptID       pgtype.UUID
+	AccountID       pgtype.UUID
+	BucketID        pgtype.UUID
+	BackupLabel     string
+	TransferSeconds int32
+}
+
+// A prepared receipt uses recovery_token to identify the sole staging request.
+func (q *Queries) StartPostgresBackupURLUpload(ctx context.Context, db DBTX, arg StartPostgresBackupURLUploadParams) (ObjectUploadCompletion, error) {
+	row := db.QueryRow(ctx, startPostgresBackupURLUpload,
+		arg.StagingToken,
+		arg.ReceiptID,
+		arg.AccountID,
+		arg.BucketID,
+		arg.BackupLabel,
+		arg.TransferSeconds,
+	)
+	var i ObjectUploadCompletion
+	err := row.Scan(
+		&i.ID,
+		&i.RouteID,
+		&i.AccountID,
+		&i.AppID,
+		&i.BucketID,
+		&i.SubjectID,
+		&i.ObjectKey,
+		&i.Bytes,
+		&i.ContentType,
+		&i.Etag,
+		&i.Status,
+		&i.ErrorCode,
+		&i.RequestID,
+		&i.CreatedAt,
+		&i.IdempotencyKey,
+		&i.RequestFingerprint,
+		&i.WritePhase,
+		&i.RecoveryToken,
+		&i.RecoveryLeaseUntil,
+		&i.RecoveryRetryAt,
+		&i.Origin,
+		&i.SourceKey,
+		&i.SourceEtag,
+		&i.RecoveryCursor,
+		&i.RecoveryVersionsObserved,
+		&i.VersionID,
+		&i.EncryptionSnapshot,
+		&i.EncryptionDispatched,
+		&i.EncryptionVerified,
+		&i.EncryptionDefaultRevision,
+		&i.SourceBucketID,
+		&i.SourceCopyGrantID,
+		&i.ProtectionSnapshot,
+		&i.ProtectionDispatched,
+		&i.ProtectionVerified,
+		&i.ChecksumSha256,
+		&i.ChecksumVerified,
+	)
+	return i, err
 }
 
 const staticEgressAddressNodeIDs = `-- name: StaticEgressAddressNodeIDs :many
@@ -122920,12 +124432,12 @@ INSERT INTO debug_regression_observations (
     app_id, deployment_id, route,
     p95_ms, p95_base_ms, affected_count,
     regression_factor, state, first_detected_at, last_detected_at, suspected_dependency,
-    kind, error_rate_pct, error_rate_base_pct, error_count
+    kind, error_rate_pct, error_rate_base_pct, error_count, incident_context
 ) VALUES (
     $1, $2, $3,
     $4, $5, $6,
     $7, 'active', now(), now(), $8::jsonb,
-    $9, $10, $11, $12
+    $9, $10, $11, $12, $13::jsonb
 )
 ON CONFLICT (app_id, deployment_id, route) DO UPDATE SET
     p95_ms            = EXCLUDED.p95_ms,
@@ -122937,6 +124449,7 @@ ON CONFLICT (app_id, deployment_id, route) DO UPDATE SET
     error_rate_pct      = EXCLUDED.error_rate_pct,
     error_rate_base_pct = EXCLUDED.error_rate_base_pct,
     error_count         = EXCLUDED.error_count,
+    incident_context    = EXCLUDED.incident_context,
     -- Keep the last known suspect when a pass could not compute one.
     suspected_dependency = COALESCE(EXCLUDED.suspected_dependency, debug_regression_observations.suspected_dependency),
     first_detected_at = CASE
@@ -122990,6 +124503,7 @@ type UpsertRegressionObservationParams struct {
 	ErrorRatePct     pgtype.Numeric
 	ErrorRateBasePct pgtype.Numeric
 	ErrorCount       int32
+	Column13         []byte
 }
 
 // Persist a regression observation. PRIMARY KEY (app_id, deployment_id,
@@ -123020,6 +124534,7 @@ func (q *Queries) UpsertRegressionObservation(ctx context.Context, db DBTX, arg 
 		arg.ErrorRatePct,
 		arg.ErrorRateBasePct,
 		arg.ErrorCount,
+		arg.Column13,
 	)
 	return err
 }

@@ -27,7 +27,7 @@ const canaryProgressionActor = "meterd:canary_progression"
 // transition handler through advanceCanaryByWorker, which adds a durable
 // worker-lease requirement.
 func (s *server) advanceCanary(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	s.advanceCanaryWithLeasePolicy(w, r, acct, false)
+	s.advanceCanaryWithLeasePolicy(w, r, acct, false, nil)
 }
 
 // advanceCanaryByWorker is used only by meterd's loopback operator route. Its
@@ -35,10 +35,10 @@ func (s *server) advanceCanary(w http.ResponseWriter, r *http.Request, acct stat
 // before any persisted traffic advance.
 func (s *server) advanceCanaryByWorker(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	r = r.WithContext(context.WithValue(r.Context(), bindingReleaseWorkerReadsKey{}, true))
-	s.advanceCanaryWithLeasePolicy(w, r, acct, true)
+	s.advanceCanaryWithLeasePolicy(w, r, acct, true, nil)
 }
 
-func (s *server) advanceCanaryWithLeasePolicy(w http.ResponseWriter, r *http.Request, acct state.Account, requireWorkerLease bool) {
+func (s *server) advanceCanaryWithLeasePolicy(w http.ResponseWriter, r *http.Request, acct state.Account, requireWorkerLease bool, claim *state.ComparisonAdvanceExecutionClaim) {
 	if !acct.Plan.TrafficSplitAllowed() {
 		api.WriteProblem(w, api.ErrPlanTrafficSplitNotAllowed(acct.Plan))
 		return
@@ -51,6 +51,22 @@ func (s *server) advanceCanaryWithLeasePolicy(w http.ResponseWriter, r *http.Req
 	if err := decodeJSON(r, &req); err != nil {
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Bad request", err.Error()))
 		return
+	}
+	if g := req.ComparisonAdvance; g != nil {
+		if requireWorkerLease || req.ProfileGateRollback || req.ProfileGateOverride != nil || !g.Valid() ||
+			req.ExpectedStep != g.Step || api.ComparisonAbortSameDeployment(g.PredecessorDeploymentID, d.ID) {
+			api.WriteProblem(w, api.ErrValidation("comparison advancement requires an exact reviewed step and predecessor"))
+			return
+		}
+		if _, ok := s.store.(state.ComparisonCanaryStore); !ok {
+			api.WriteProblem(w, api.ErrCapacity("reviewed comparison advancement is unavailable"))
+			return
+		}
+		if d.CanaryStep != g.Step || d.TrafficPercent != g.TrafficPercent || d.CanaryPreset != api.ReleaseAutomationBalanced ||
+			(d.RolloutState != "pending" && d.RolloutState != "rolling_out") {
+			api.WriteProblem(w, api.ComparisonCanaryAdvanceChanged())
+			return
+		}
 	}
 	decision, problem := advanceDecision(req, d, requireWorkerLease)
 	if problem != nil {
@@ -87,6 +103,9 @@ func (s *server) advanceCanaryWithLeasePolicy(w http.ResponseWriter, r *http.Req
 	if !requireWorkerLease {
 		actor = "account:" + acct.ID
 	}
+	if claim != nil {
+		actor = "account:" + claim.Approval.DecidedBy
+	}
 	audit, err := canaryAdvanceAudit(d, app, acct, req.ExpectedStep, next, actor)
 	if err != nil {
 		writeCustomerInternalProblem(w, r, s.log, "prepare canary audit",
@@ -102,6 +121,10 @@ func (s *server) advanceCanaryWithLeasePolicy(w http.ResponseWriter, r *http.Req
 	}
 	// Route guards run only where their capability is released
 	// (ADR-20261028110044).
+	if g := req.ComparisonAdvance; g != nil && profileIntent != g.NextTrafficPercent {
+		api.WriteProblem(w, api.ComparisonCanaryAdvanceChanged())
+		return
+	}
 	guards := s.routeGuardRelease(acct, app)
 	// Best-effort and report-only: an unconfigured app gets observed critical
 	// routes before its first stage advances (ADR-844).
@@ -109,9 +132,6 @@ func (s *server) advanceCanaryWithLeasePolicy(w http.ResponseWriter, r *http.Req
 		s.seedDefaultRouteHealthGate(r.Context(), acct, app, d)
 	}
 	var profileDecision api.ProfileCanaryGateDecision
-	if !requireWorkerLease {
-		audit.Actor = "account:" + acct.ID
-	}
 	// An idle app's later stages advance without their dwell: the worker's
 	// record must itself show the app idle since before the rollout began
 	// (ADR-1321 amendment 1), and APID checks it rather than trusting a flag.
@@ -128,9 +148,16 @@ func (s *server) advanceCanaryWithLeasePolicy(w http.ResponseWriter, r *http.Req
 	}
 	var cacheCutover api.CanaryCachePreparation
 	gateProblem, err := s.withBindingReleaseTraffic(r, acct, app, d, profileIntent, func(ctx context.Context) error {
+		if profileIntent > d.TrafficPercent && d.IsAutomaticStagedCanary() {
+			if p, _ := s.checkReleaseFreeze(r.WithContext(ctx), acct, app, api.DefaultEnvScope, ""); p != nil {
+				return p
+			}
+		}
 		var writeErr error
 		updated, auditID, writeErr = advancer.AdvanceCanary(state.WithRouteGuardRelease(ctx, guards), d.ID, state.CanaryAdvanceParams{
 			ExpectedStep: req.ExpectedStep, TrafficPercent: next.Percent,
+			ComparisonAdvance:   req.ComparisonAdvance,
+			ComparisonApproval:  claim,
 			ProfileGateDecision: &profileDecision, ProfileGateOverride: req.ProfileGateOverride, ProfileGateRollback: profileIntent == 0,
 			RequireSafeReleaseLease:   requireWorkerLease,
 			RequireCanaryStageElapsed: requireWorkerLease && !idleSkip,
@@ -150,12 +177,21 @@ func (s *server) advanceCanaryWithLeasePolicy(w http.ResponseWriter, r *http.Req
 		api.WriteProblem(w, gateProblem)
 		return
 	}
+	if problem := api.AsProblem(err); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
 	if problem := releaseevents.LossPromotionProblem(err, eventLoss); problem != nil {
 		api.WriteProblem(w, problem)
 		return
 	}
 	if requireWorkerLease && err != nil {
 		s.abortRouteHealthHoldPastDeadline(r.Context(), err, app, d)
+	}
+	if req.ComparisonAdvance != nil && (errors.Is(err, state.ErrComparisonCanaryStageChanged) ||
+		errors.Is(err, state.ErrCanaryStepConflict) || errors.Is(err, state.ErrCanaryStateInvalid) || errors.Is(err, state.ErrNotFound)) {
+		api.WriteProblem(w, api.ComparisonCanaryAdvanceChanged())
+		return
 	}
 	if !s.writeCanaryAdvanceError(r.Context(), w, err, d.ID, req.ExpectedStep, d.CanaryStep) {
 		return
@@ -169,7 +205,9 @@ func (s *server) advanceCanaryWithLeasePolicy(w http.ResponseWriter, r *http.Req
 		}{Deployment: deployment})
 		return
 	}
-	s.notifyCanaryTraffic(r, app, updated)
+	if claim == nil { // an approved operation publishes its notification with the commit
+		s.notifyCanaryTraffic(r, app, updated)
+	}
 	if cacheCutover.CutoverAt != nil {
 		prepared := cacheCutover.State == "prepared"
 		s.releaseMetrics.CanaryCacheCutover(cacheCutover.CutoverAt.Sub(cacheCutover.RequestedAt), prepared)
@@ -221,7 +259,11 @@ func advanceDecision(req api.AdvanceCanaryRequest, d state.Deployment, worker bo
 }
 
 func (s *server) loadCanaryDeployment(w http.ResponseWriter, r *http.Request, acct state.Account) (state.Deployment, state.App, bool) {
-	d, err := s.store.DeploymentByID(r.Context(), r.PathValue("id"))
+	id := r.PathValue("id")
+	d, err := s.store.DeploymentByID(r.Context(), id)
+	if errors.Is(err, state.ErrNotFound) && len(id) == 32 && api.ValidDeploymentResponseCheckID(id) {
+		d, err = s.store.DeploymentByID(r.Context(), uuid.MustParse(id).String())
+	}
 	if err != nil {
 		s.notFound(w, "no such deployment")
 		return state.Deployment{}, state.App{}, false
@@ -329,6 +371,8 @@ func (s *server) writeCanaryAdvanceError(ctx context.Context, w http.ResponseWri
 		s.canaryRouteGateError(w, err)
 	case errors.Is(err, state.ErrSafeReleaseLeaseUnavailable):
 		api.WriteProblem(w, api.ErrSafeReleaseUnavailable())
+	case errors.Is(err, state.ErrComparisonCanaryHeld):
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, "comparison_canary_held", "Comparison canary held", err.Error()))
 	case errors.Is(err, state.ErrCanaryStageNotElapsed):
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict,
 			"Canary stage has not elapsed",

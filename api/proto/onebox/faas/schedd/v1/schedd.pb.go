@@ -3990,8 +3990,11 @@ type SandboxRunStart struct {
 	BrowserDialogs string `protobuf:"bytes,35,opt,name=browser_dialogs,json=browserDialogs,proto3" json:"browser_dialogs,omitempty"`
 	// A pinned template job cold-boots image_key instead of using a mutable warm slot.
 	PinnedTemplateBuild bool `protobuf:"varint,36,opt,name=pinned_template_build,json=pinnedTemplateBuild,proto3" json:"pinned_template_build,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// ADR-20261207161113 §3: start a Docker Engine in the session before it
+	// is ready.
+	Docker        bool `protobuf:"varint,37,opt,name=docker,proto3" json:"docker,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SandboxRunStart) Reset() {
@@ -4272,6 +4275,13 @@ func (x *SandboxRunStart) GetBrowserDialogs() string {
 func (x *SandboxRunStart) GetPinnedTemplateBuild() bool {
 	if x != nil {
 		return x.PinnedTemplateBuild
+	}
+	return false
+}
+
+func (x *SandboxRunStart) GetDocker() bool {
+	if x != nil {
+		return x.Docker
 	}
 	return false
 }
@@ -8479,6 +8489,7 @@ type ListDatabaseSessionsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	DatabaseId    string                 `protobuf:"bytes,1,opt,name=database_id,json=databaseId,proto3" json:"database_id,omitempty"`
 	DatabaseName  string                 `protobuf:"bytes,2,opt,name=database_name,json=databaseName,proto3" json:"database_name,omitempty"`
+	SessionPid    int32                  `protobuf:"varint,3,opt,name=session_pid,json=sessionPid,proto3" json:"session_pid,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -8525,6 +8536,13 @@ func (x *ListDatabaseSessionsRequest) GetDatabaseName() string {
 		return x.DatabaseName
 	}
 	return ""
+}
+
+func (x *ListDatabaseSessionsRequest) GetSessionPid() int32 {
+	if x != nil {
+		return x.SessionPid
+	}
+	return 0
 }
 
 type ListDatabaseSessionsResponse struct {
@@ -12730,7 +12748,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x05scale\x18\x04 \x01(\x01R\x05scale\x12\x16\n" +
 	"\x06mobile\x18\x05 \x01(\bR\x06mobile\x12\x1d\n" +
 	"\n" +
-	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\xac\f\n" +
+	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\xc4\f\n" +
 	"\x0fSandboxRunStart\x12\x1d\n" +
 	"\n" +
 	"sandbox_id\x18\x01 \x01(\tR\tsandboxId\x12\x1d\n" +
@@ -12773,7 +12791,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x06device\x18! \x01(\v2$.onebox.faas.schedd.v1.SandboxDeviceR\x06device\x124\n" +
 	"\x16browser_capture_bodies\x18\" \x01(\bR\x14browserCaptureBodies\x12'\n" +
 	"\x0fbrowser_dialogs\x18# \x01(\tR\x0ebrowserDialogs\x122\n" +
-	"\x15pinned_template_build\x18$ \x01(\bR\x13pinnedTemplateBuild\"\x9c\x01\n" +
+	"\x15pinned_template_build\x18$ \x01(\bR\x13pinnedTemplateBuild\x12\x16\n" +
+	"\x06docker\x18% \x01(\bR\x06docker\"\x9c\x01\n" +
 	"\x0eSandboxRunTask\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x10\n" +
 	"\x03url\x18\x02 \x01(\tR\x03url\x12\x1b\n" +
@@ -13117,11 +13136,13 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"inflightMs\"F\n" +
 	"\x14ReportSlowRequestAck\x12\x16\n" +
 	"\x06queued\x18\x01 \x01(\bR\x06queued\x12\x16\n" +
-	"\x06reason\x18\x02 \x01(\tR\x06reason\"c\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\"\x84\x01\n" +
 	"\x1bListDatabaseSessionsRequest\x12\x1f\n" +
 	"\vdatabase_id\x18\x01 \x01(\tR\n" +
 	"databaseId\x12#\n" +
-	"\rdatabase_name\x18\x02 \x01(\tR\fdatabaseName\"x\n" +
+	"\rdatabase_name\x18\x02 \x01(\tR\fdatabaseName\x12\x1f\n" +
+	"\vsession_pid\x18\x03 \x01(\x05R\n" +
+	"sessionPid\"x\n" +
 	"\x1cListDatabaseSessionsResponse\x12\x14\n" +
 	"\x05state\x18\x01 \x01(\tR\x05state\x12B\n" +
 	"\x06sample\x18\x02 \x01(\v2*.onebox.faas.vmmd.v1.DatabaseSessionSampleR\x06sample\"Z\n" +

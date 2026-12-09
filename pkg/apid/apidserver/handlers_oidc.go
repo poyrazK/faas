@@ -79,12 +79,16 @@ func (s *server) buildOIDCHandler() *oidcHandler {
 	// cached key set; sustained failures surface as 503 from the
 	// handler.
 	h := oidc.NewHandler(oidc.HandlerDeps{
-		Verifier: oidc.NewVerifier(s.log),
-		Policies: storeAsOIDCTrustPolicyStore(s.store),
-		Tokens:   storeAsTokenExchangeStore(s.store),
-		Lookups:  s.oidcAccountLookup(),
-		Audit:    auditorAsOIDCEmitter(s.audit),
-		Log:      s.log,
+		Verifier:        oidc.NewVerifier(s.log),
+		BrowserCheck:    s.exchangePreviewBrowserCheck,
+		ProductionSmoke: s.exchangeGitHubProductionSmoke,
+		DeploymentCheck: s.exchangeStagedDeploymentCheck,
+		GitHubCI:        s.verifyGitHubCIExchange,
+		Policies:        storeAsOIDCTrustPolicyStore(s.store),
+		Tokens:          storeAsTokenExchangeStore(s.store),
+		Lookups:         s.oidcAccountLookup(),
+		Audit:           auditorAsOIDCEmitter(s.audit),
+		Log:             s.log,
 		// nil Clock = time.Now. The handler stamps ExpiresAt
 		// against the system clock; tests inject a swappable
 		// clock via HandlerDeps.Clock.
@@ -298,6 +302,14 @@ func (a accountLookupAdapter) OIDCDeployTargetForSubject(ctx context.Context, ac
 		return state.OIDCDeployTarget{}, state.ErrNotFound
 	}
 	return resolver.OIDCDeployTargetForSubject(ctx, accountID, issuerURL, subject, appSlug)
+}
+
+func (a accountLookupAdapter) OIDCPreviewVerificationTarget(ctx context.Context, accountID, issuerURL, subject, parentSlug, parentID string, pr int) (string, error) {
+	reader, ok := a.store.(state.PRPreviewEnvironmentReader)
+	if !ok {
+		return "", state.ErrNotFound
+	}
+	return state.ResolveOIDCPreviewVerificationTarget(ctx, a.store, reader, accountID, issuerURL, subject, parentSlug, parentID, pr)
 }
 
 // auditorAsOIDCEmitter wraps *auditor as the narrow

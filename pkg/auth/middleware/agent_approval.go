@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"io"
 	"mime"
@@ -100,6 +101,18 @@ func (m *Middleware) RequireAgentApprovalForApp(w http.ResponseWriter, r *http.R
 		return false
 	}
 	return m.gateAgentRequest(w, r, acct, *key, agentapproval.UploadCommitRule)
+}
+
+// RequireAgentApprovalForPostgresBackupRefresh gates a new operation after
+// its exact destination is resolved. Admitted operations may be read or replayed
+// without creating a second approval request.
+func (m *Middleware) RequireAgentApprovalForPostgresBackupRefresh(w http.ResponseWriter, r *http.Request, acct state.Account, key *state.APIKey) bool {
+	if key == nil || !ProjectLimitable(*key) {
+		return false
+	}
+	return m.gateAgentRequest(w, r, acct, *key, agentapproval.Rule{
+		Category: api.AgentApprovalProduction, Required: true, Window: api.AgentApprovalTTL,
+	})
 }
 
 // productionApp reports whether an app serves production: previews and
@@ -269,7 +282,8 @@ func (m *Middleware) requestApproval(ctx context.Context, gate AgentApprovalGate
 	request, err := gate.RequestAgentApproval(ctx, state.AgentApproval{
 		ID: id, KeyID: key.ID, AccountID: key.AccountID, OrgID: key.OrgID, Category: rule.Category,
 		Method: binding.Method, Path: binding.Path, BodySHA256: binding.BodySHA256,
-		ExpiresAt: time.Now().Add(api.AgentApprovalTTL), ReviewURL: m.reviewURL(id), AgentName: key.Label,
+		ComparisonAdvance: binding.ComparisonAdvance,
+		ExpiresAt:         time.Now().Add(api.AgentApprovalTTL), ReviewURL: m.reviewURL(id), AgentName: key.Label,
 		Reason: reason, BudgetCostMillicents: cost,
 	})
 	if errors.Is(err, state.ErrTooManyAgentApprovals) {
@@ -286,6 +300,10 @@ func (m *Middleware) requestApproval(ctx context.Context, gate AgentApprovalGate
 	}
 	detail := why + ": ask them to open " + reviewURL + ", then repeat the same request"
 	hint := "Show the person the review link and wait; after they approve, repeat exactly the same request once."
+	if request.ComparisonAdvance != nil {
+		detail = why + ": ask them to open " + reviewURL + " to approve and queue the reviewed advance"
+		hint = "Show the person the review link and follow the approval status to recover the advance receipt."
+	}
 	if rule.Window > 0 {
 		detail += "; the approval covers it for " + rule.Window.String() + " from its first use"
 		hint = "Show the person the review link and wait; after they approve, repeat the same request."
@@ -311,6 +329,17 @@ func (m *Middleware) reviewURL(id string) string {
 // request what happened, so it stops asking (ADR-20261107140000 §6).
 func (m *Middleware) approvalOutcomeProblem(acct state.Account, key state.APIKey, outcome state.AgentApproval) *api.Problem {
 	reviewURL := m.reviewURL(outcome.ID)
+	if execution := outcome.EffectiveComparisonExecution(time.Now()); execution != nil {
+		if problem := execution.Problem(); problem != nil {
+			return problem
+		}
+		problem := api.NewProblem(http.StatusPreconditionRequired, api.CodeApprovalRequired,
+			"Canary advance already approved", "Gregale has accepted the exact reviewed advance. Follow its approval status to recover the outcome.")
+		problem.AgentApproval = &api.AgentApprovalPendingInfo{
+			ID: outcome.ID, Category: outcome.Category, ReviewURL: reviewURL, ExpiresAt: outcome.ExpiresAt.UTC().Format(time.RFC3339),
+		}
+		return problem
+	}
 	retryAt := outcome.DecidedAt
 	status := api.AgentApprovalDenied
 	if outcome.Status != api.AgentApprovalDenied {
@@ -464,6 +493,19 @@ func approvalBinding(r *http.Request, keyID string) (state.AgentApprovalBinding,
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	sum := sha256.Sum256(body)
 	binding.BodySHA256 = sum[:]
+	if r.Pattern == "POST /v1/deployments/{id}/canary/advance" && r.URL.RawQuery == "" {
+		var req api.AdvanceCanaryRequest
+		var trailing any
+		decoder := json.NewDecoder(bytes.NewReader(body))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&req) == nil && decoder.Decode(&trailing) == io.EOF && req.ComparisonAdvance != nil &&
+			req.ComparisonAdvance.Valid() && req.ExpectedStep == req.ComparisonAdvance.Step &&
+			!req.ProfileGateRollback && req.ProfileGateOverride == nil && req.Decision == nil &&
+			api.ValidDeploymentResponseCheckID(r.PathValue("id")) &&
+			!api.ComparisonAbortSameDeployment(r.PathValue("id"), req.ComparisonAdvance.PredecessorDeploymentID) {
+			binding.ComparisonAdvance = req.ComparisonAdvance
+		}
+	}
 	return binding, nil
 }
 

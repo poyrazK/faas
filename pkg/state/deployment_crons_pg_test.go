@@ -36,6 +36,11 @@ func TestDeploymentCronActivationPG(t *testing.T) {
 	testCronActivation(t, func(t *testing.T) state.Store { store, _ := pgStore(t); return store })
 }
 
+func TestDeploymentCronActivationCancelFencePG(t *testing.T) {
+	store, _ := pgStore(t)
+	testDeploymentCronActivationCancelFence(t, store)
+}
+
 // A company-owned app's account_id is the org's resource namespace, which has
 // no accounts row (ADR-202610171908). Cron writes and deployment cron staging
 // lock that namespace, so they work for company apps as well as personal ones.

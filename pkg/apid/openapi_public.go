@@ -243,10 +243,36 @@ func hideRealtimePreviewFields(root *yaml.Node) []*yaml.Node {
 func hideNativePostgresFields(root *yaml.Node) []*yaml.Node {
 	schemas := mappingValue(mappingValue(root, "components"), "schemas")
 	var removed []*yaml.Node
+	paths := mappingValue(root, "paths")
+	for _, path := range []string{
+		"/v1/projects/{slug}/environments/{environment}/promotion-preview",
+		"/v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotion-preview",
+	} {
+		params := mappingValue(mappingValue(mappingValue(paths, path), "get"), "parameters")
+		if params == nil || params.Kind != yaml.SequenceNode {
+			continue
+		}
+		params.Content = slices.DeleteFunc(params.Content, func(param *yaml.Node) bool {
+			name := mappingValue(param, "name")
+			if name != nil && name.Value == "backup_max_age" {
+				removed = append(removed, param)
+				return true
+			}
+			return false
+		})
+	}
+
 	for schema, fields := range map[string][]string{
-		"ManagedPostgresDatabase":               {"masked_branch"},
-		"ResourceStatus":                        {"storage", "maintenance", "backup", "replica"},
-		"RestoreManagedPostgresDatabaseRequest": {"region"},
+		"ManagedPostgresDatabase":                    {"masked_branch"},
+		"ProjectEnvironmentResponse":                 {"promotion_backup_policy", "promotion_backup_warn_before_seconds"},
+		"ProjectEnvironmentPromotionPreviewResponse": {"promotion_backup_policy"},
+		"ProjectEnvironmentPromotionStatusResponse":  {"backup_receipt"},
+		"UpdateProjectEnvironmentRequest":            {"promotion_backup_max_age_seconds", "promotion_backup_warn_before_seconds"},
+		"Problem":                                    {"promotion_backup_gate"},
+		"ProjectPromotionPostgresRecovery":           {"backup_max_age_seconds"},
+		"ProjectPromotionRecoveryDatabase":           {"backup_check"},
+		"ResourceStatus":                             {"storage", "maintenance", "backup", "replica"},
+		"RestoreManagedPostgresDatabaseRequest":      {"region"},
 	} {
 		properties := mappingValue(mappingValue(schemas, schema), "properties")
 		for _, field := range fields {
@@ -255,6 +281,13 @@ func hideNativePostgresFields(root *yaml.Node) []*yaml.Node {
 				deleteMappingKey(properties, field)
 			}
 		}
+	}
+	if updates := mappingValue(schemas, "UpdateProjectEnvironmentRequest"); mappingValue(updates, "minProperties") != nil {
+		deleteMappingKey(updates, "minProperties")
+		updates.Content = append(updates.Content,
+			&yaml.Node{Kind: yaml.ScalarNode, Value: "required"},
+			&yaml.Node{Kind: yaml.SequenceNode, Style: yaml.FlowStyle, Content: []*yaml.Node{{Kind: yaml.ScalarNode, Value: "protected"}}},
+		)
 	}
 	for _, name := range []string{"CreateManagedPostgresBindingRequest", "ManagedPostgresBinding", "ManagedPostgresCapabilities", "ManagedPostgresCutoverMember"} {
 		if body := mappingValue(schemas, name); body != nil {

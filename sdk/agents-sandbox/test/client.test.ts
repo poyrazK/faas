@@ -591,6 +591,14 @@ test('the browser starts once and is reached over a private CDP port', async () 
   assert.deepEqual(fake.commands.map((c) => c.cmd[2]), ['gregale-browser --wait 1'], 'a running browser is not started again');
 });
 
+test('docker sends the flag only when asked', async () => {
+  const { fake, client } = setup();
+  await client.create();
+  assert.equal(fake.created?.docker, undefined);
+  await client.create({ options: { docker: true } });
+  assert.equal(fake.created?.docker, true);
+});
+
 test('browser actions, the live view and profiles', async () => {
   const { fake, client } = setup();
   const session = await client.create({ options: { browser: true, ramMb: 1024, browserProfile: { name: 'shop' } } });

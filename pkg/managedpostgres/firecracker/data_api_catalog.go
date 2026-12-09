@@ -9,10 +9,19 @@ import (
 )
 
 var _ managedpostgres.DataAPICatalogPreviewer = (*Provider)(nil)
+var _ managedpostgres.SchemaReader = (*Provider)(nil)
 
 // PreviewDataAPICatalog exposes only the fixed metadata query. It deliberately
 // does not implement ReadOnlyQuerier or enable arbitrary SQL on this backend.
 func (p *Provider) PreviewDataAPICatalog(ctx context.Context, databaseID string) (managedpostgres.ReadOnlyQueryResult, error) {
+	return p.readFixedCatalog(ctx, databaseID, api.DataAPICatalogPreviewSQL)
+}
+
+func (p *Provider) ReadSchema(ctx context.Context, databaseID string) (managedpostgres.ReadOnlyQueryResult, error) {
+	return p.readFixedCatalog(ctx, databaseID, api.ManagedPostgresSchemaSQL)
+}
+
+func (p *Provider) readFixedCatalog(ctx context.Context, databaseID, sql string) (managedpostgres.ReadOnlyQueryResult, error) {
 	material, err := p.IssueCredentials(ctx, managedpostgres.CredentialRequest{
 		ProviderResourceID: databaseID,
 		IdentityKey:        managedpostgres.AgentQueryIdentity,
@@ -32,7 +41,7 @@ func (p *Provider) PreviewDataAPICatalog(ctx context.Context, databaseID string)
 		return managedpostgres.ReadOnlyQueryResult{}, managedpostgres.ErrUnavailable
 	}
 	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
-	result, err := managedpostgres.RunReadOnlyStatement(ctx, conn, managedpostgres.ReadOnlyQueryRequest{SQL: api.DataAPICatalogPreviewSQL, MaxRows: managedpostgres.QueryMaxRows, MaxBytes: managedpostgres.QueryMaxValueBytes})
+	result, err := managedpostgres.RunReadOnlyStatement(ctx, conn, managedpostgres.ReadOnlyQueryRequest{SQL: sql, MaxRows: managedpostgres.QueryMaxRows, MaxBytes: managedpostgres.QueryMaxValueBytes})
 	if err != nil {
 		return managedpostgres.ReadOnlyQueryResult{}, managedpostgres.ErrUnavailable
 	}

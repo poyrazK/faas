@@ -323,6 +323,11 @@ class ShimTest(unittest.TestCase):
         with self.assertRaises(InvalidArgumentException):
             Sandbox.create("base", network="web", browser=True, browser_profile_org="acme", **self.opts)
 
+    def test_create_asks_for_docker(self) -> None:
+        # adr: 20261207161113 §1
+        Sandbox.create("base", docker=True, **self.opts)
+        self.assertEqual(self.fake.created, {"preset": "codex", "docker": True})
+
     def test_create_sets_device_viewport_and_user_agent(self) -> None:
         # adr: 20261205144118 §1, §4
         Sandbox.create("base", browser=True, device="iphone-15", user_agent="UA/{chrome}", **self.opts)

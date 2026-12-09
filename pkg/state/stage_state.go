@@ -2,8 +2,63 @@ package state
 
 import (
 	"encoding/json"
+	"errors"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
+
+func (d Deployment) StagedResponsePath() string {
+	var stages StageState
+	if json.Unmarshal(d.StageState, &stages) == nil {
+		return stages.StagedResponsePath
+	}
+	return ""
+}
+
+var ErrStagedBrowserCheckRequired = errors.New("staged release has no passing browser check")
+
+func (d Deployment) StagedBrowserVerification() (string, *api.PreviewBrowserCheck) {
+	var stages StageState
+	if json.Unmarshal(d.StageState, &stages) != nil {
+		return "", nil
+	}
+	return stages.StagedBrowserCheckSpec, stages.StagedBrowserCheck
+}
+
+func (d Deployment) checkStagedBrowserTraffic(percent int) error {
+	spec, check := d.StagedBrowserVerification()
+	if percent > d.TrafficPercent && spec != "" && !check.PassedFor(d.CommitSHA, d.ID) {
+		return ErrStagedBrowserCheckRequired
+	}
+	return nil
+}
+
+func (d Deployment) PreviewResponseContractSHA() string {
+	if d.Kind != DeploymentKindPreview || d.PRNumber <= 0 {
+		return ""
+	}
+	var stages StageState
+	if json.Unmarshal(d.StageState, &stages) == nil {
+		return stages.PreviewResponseContractSHA
+	}
+	return ""
+}
+
+func retryDeploymentStageState(dep Deployment, from StageName, startedAt time.Time) StageState {
+	stages := RetryStageStateAt(from, startedAt)
+	var original StageState
+	if json.Unmarshal(dep.StageState, &original) == nil {
+		stages.StagedResponsePath = original.StagedResponsePath
+		stages.StagedBrowserCheckSpec = original.StagedBrowserCheckSpec
+		stages.StagedGitHubCheck = original.StagedGitHubCheck
+		stages.StagedCheckPolicyRevision = original.StagedCheckPolicyRevision
+		stages.StagedVerificationWorkflow = original.StagedVerificationWorkflow
+		stages.StagedPredecessorID = original.StagedPredecessorID
+		stages.PreviewResponseContractSHA = original.PreviewResponseContractSHA
+	}
+	return stages
+}
 
 // deploymentStageStateForCreate returns the initial customer-visible stage
 // state for a newly-created deployment. The migration default keeps legacy

@@ -18,6 +18,7 @@ func TestTopLevelUsageGroupsCustomerCommands(t *testing.T) {
 		"Get started:",
 		"Examples:",
 		"gregale deploy --preview",
+		"gregale preview checkout '<failed-release-url>' --path ../preview-repair --fetch --reproduce --json",
 		"Run 'gregale help --all'",
 	} {
 		if !strings.Contains(out, want) {

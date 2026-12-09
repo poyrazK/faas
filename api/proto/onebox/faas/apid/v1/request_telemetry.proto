@@ -405,6 +405,9 @@ message IncrementRequestTelemetryRequest {
   // UTC minute of request admission for release comparisons. The raw
   // telemetry clock stays in received_at_unix_ms. Unset by older gateways.
   int64 admitted_minute_unix_ms = 48;
+  // Gateway-minted ID for an exact preview request sample. Empty on
+  // collapsed observations and with older gateways.
+  string public_request_id = 49;
 }
 
 // RequestAnalyticsRollupRow is one per-minute analytics rollup a gateway

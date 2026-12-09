@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -11,6 +11,13 @@ from ..models.oidc_exchange_request_capability import (
     check_oidc_exchange_request_capability,
 )
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.git_hub_ci_run_input import GitHubCIRunInput
+    from ..models.git_hub_production_smoke_report import GitHubProductionSmokeReport
+    from ..models.preview_browser_check_request import PreviewBrowserCheckRequest
+    from ..models.staged_deployment_check_request import StagedDeploymentCheckRequest
+
 
 T = TypeVar("T", bound="OIDCExchangeRequest")
 
@@ -26,11 +33,19 @@ class OIDCExchangeRequest:
     """Raw IdP-issued JWT (the IdP token from `ACTIONS_ID_TOKEN_REQUEST_TOKEN` etc.)."""
     aud: str
     """The `aud` claim the customer pinned in the action. Must match the trust policy's `audience` array verbatim."""
+    github_ci: GitHubCIRunInput | Unset = UNSET
+    """GitHub Actions run coordinates bound to the OIDC exchange."""
     app: str | Unset = UNSET
     """Optional app slug for audit attribution. Empty skips the audit app attribution."""
     capability: OIDCExchangeRequestCapability | Unset = UNSET
-    """Optional closed OIDC capability profile. Omit to retain the historical deploy:write bearer; environment-
-    preflight grants only project-environment read and qualification scopes."""
+    """Optional closed OIDC capability profile. Omitting it requests a deploy bearer."""
+    browser_check: PreviewBrowserCheckRequest | Unset = UNSET
+    """Select a PR preview or staged production release from its GitHub deployment status. Omit outcome to start
+    the check."""
+    production_smoke: GitHubProductionSmokeReport | Unset = UNSET
+    """GitHub job and response evidence reported for an exact production smoke attempt."""
+    deployment_check: StagedDeploymentCheckRequest | Unset = UNSET
+    """Select an exact staged check for a GitHub Actions access exchange."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -40,11 +55,27 @@ class OIDCExchangeRequest:
 
         aud = self.aud
 
+        github_ci: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.github_ci, Unset):
+            github_ci = self.github_ci.to_dict()
+
         app = self.app
 
         capability: str | Unset = UNSET
         if not isinstance(self.capability, Unset):
             capability = self.capability
+
+        browser_check: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.browser_check, Unset):
+            browser_check = self.browser_check.to_dict()
+
+        production_smoke: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.production_smoke, Unset):
+            production_smoke = self.production_smoke.to_dict()
+
+        deployment_check: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.deployment_check, Unset):
+            deployment_check = self.deployment_check.to_dict()
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -55,21 +86,41 @@ class OIDCExchangeRequest:
                 "aud": aud,
             }
         )
+        if github_ci is not UNSET:
+            field_dict["github_ci"] = github_ci
         if app is not UNSET:
             field_dict["app"] = app
         if capability is not UNSET:
             field_dict["capability"] = capability
+        if browser_check is not UNSET:
+            field_dict["browser_check"] = browser_check
+        if production_smoke is not UNSET:
+            field_dict["production_smoke"] = production_smoke
+        if deployment_check is not UNSET:
+            field_dict["deployment_check"] = deployment_check
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.git_hub_ci_run_input import GitHubCIRunInput
+        from ..models.git_hub_production_smoke_report import GitHubProductionSmokeReport
+        from ..models.preview_browser_check_request import PreviewBrowserCheckRequest
+        from ..models.staged_deployment_check_request import StagedDeploymentCheckRequest
+
         d = dict(src_dict)
         provider = d.pop("provider")
 
         token = d.pop("token")
 
         aud = d.pop("aud")
+
+        _github_ci = d.pop("github_ci", UNSET)
+        github_ci: GitHubCIRunInput | Unset
+        if isinstance(_github_ci, Unset):
+            github_ci = UNSET
+        else:
+            github_ci = GitHubCIRunInput.from_dict(_github_ci)
 
         app = d.pop("app", UNSET)
 
@@ -80,12 +131,37 @@ class OIDCExchangeRequest:
         else:
             capability = check_oidc_exchange_request_capability(_capability)
 
+        _browser_check = d.pop("browser_check", UNSET)
+        browser_check: PreviewBrowserCheckRequest | Unset
+        if isinstance(_browser_check, Unset):
+            browser_check = UNSET
+        else:
+            browser_check = PreviewBrowserCheckRequest.from_dict(_browser_check)
+
+        _production_smoke = d.pop("production_smoke", UNSET)
+        production_smoke: GitHubProductionSmokeReport | Unset
+        if isinstance(_production_smoke, Unset):
+            production_smoke = UNSET
+        else:
+            production_smoke = GitHubProductionSmokeReport.from_dict(_production_smoke)
+
+        _deployment_check = d.pop("deployment_check", UNSET)
+        deployment_check: StagedDeploymentCheckRequest | Unset
+        if isinstance(_deployment_check, Unset):
+            deployment_check = UNSET
+        else:
+            deployment_check = StagedDeploymentCheckRequest.from_dict(_deployment_check)
+
         oidc_exchange_request = cls(
             provider=provider,
             token=token,
             aud=aud,
+            github_ci=github_ci,
             app=app,
             capability=capability,
+            browser_check=browser_check,
+            production_smoke=production_smoke,
+            deployment_check=deployment_check,
         )
 
         oidc_exchange_request.additional_properties = d

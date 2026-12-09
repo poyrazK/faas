@@ -114,6 +114,10 @@ var cliTreeAliases = []cliTreeAlias{
 	{"release recover", "deploy recover"},
 	{"release diff", "deployment diff"},
 	{"release timeline", "deployment timeline"},
+	{"release diagnose", "deployment diagnose"},
+	{"release repair", "deployment repair"},
+	{"release fix submit", "deployment submit-fix"},
+	{"release fix verify", "deployment verify-fix"},
 	{"release event check", "deployment event-check"},
 	{"release event-recovery", "deployment event-recovery"},
 	{"release event-recovery list", "deployment event-recovery preview"},
@@ -128,6 +132,11 @@ var cliTreeAliases = []cliTreeAlias{
 	{"release contract resolve", "deploy resolve-contract"},
 	{"release canary", "canary"},
 	{"release traffic", "traffic"},
+	{"release automation", "release-automation"},
+	{"release checks", "release-checks"},
+	{"release open", "release-open"},
+	{"release rebuild", "release-rebuild"},
+	{"release follow", "release-follow"},
 	{"release approval", "approvals"},
 	{"release approve", "approvals approve"},
 	{"release reject", "approvals reject"},
@@ -137,6 +146,13 @@ var cliTreeAliases = []cliTreeAlias{
 	{"release schedule", "scheduled-releases"},
 	{"release mirror", "mirror"},
 	{"preview", "preview"},
+	{"preview build check", "preview check-build"},
+	{"preview route compare", "preview compare-route"},
+	{"preview browser require", "preview require-browser-check"},
+	{"preview browser retry", "preview retry-browser-check"},
+	{"preview fix submit", "preview submit-fix"},
+	{"preview fix track", "preview track-fix"},
+	{"preview fix verify", "preview verify-fix"},
 	{"environment migration recover", "projects environments recover-migration"},
 	{"environment", "projects environments"},
 	// #6612 added `projects preview-secrets`; the tree takes no hyphenated
@@ -310,6 +326,12 @@ var cliTreeAliases = []cliTreeAlias{
 	{"bucket object-lock set", "bucket object-lock"},
 	{"bucket inventory get", "bucket reconcile status"},
 	{"bucket inventory", "bucket reconcile"},
+	{"bucket sync check", "bucket sync preflight"},
+	{"bucket sync recovery review", "bucket sync review-candidates"},
+	{"bucket sync recovery apply", "bucket sync apply-review"},
+	{"bucket sync recovery rollback", "bucket sync rollback-review"},
+	{"bucket sync recovery status", "bucket sync recovery-status"},
+	{"bucket sync recovery prune", "bucket sync recovery-cleanup"},
 	{"bucket", "bucket"},
 	{"pipeline connection explain", "pipeline connection guide"},
 	{"pipeline index review", "pipeline indexes"},
@@ -624,6 +646,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"mcp server approvals set", "mcp approval-channels"},
 	{"mcp observer", "mcp tasks observer"},
 	{"environment check", "projects environments preflight"},
+	{"environment writer evidence", "projects environments writer-evidence"},
 	{"environment cancel", "projects environments abort"},
 	{"environment gitops promotion create", "projects environments gitops promotion-pr"},
 	{"environment gitops recovery create", "projects environments gitops rollback-pr"},
@@ -796,6 +819,26 @@ var cliTreeAliases = []cliTreeAlias{
 	{"postgres drill plan", "postgres restore-drill-plan"},
 	{"postgres incident get", "postgres incident"},
 	{"postgres migration check", "postgres migration preflight"},
+
+	// Managed PostgreSQL workflows. Earlier spellings remain accepted.
+	{"environment backup alerts", "projects environments backup-alerts"},
+	{"environment backup check", "projects environments backup-check"},
+	{"environment backup coverage", "projects environments backup-coverage"},
+	{"environment backup policy", "projects environments backup-policy"},
+	{"environment backup refresh", "projects environments backup-refresh"},
+	{"postgres backup get", "postgres backup refresh-status"},
+	{"postgres backup schedule issues", "postgres backup-schedule-issues"},
+	{"postgres backup schedule recover", "postgres backup-schedule-recovery"},
+	{"postgres promotion capture", "postgres promotion-capture"},
+	{"postgres promotion capture plan", "postgres promotion-capture preview"},
+	{"postgres recovery ci", "postgres recovery-ci"},
+	{"postgres recovery ci plan", "postgres recovery-ci preflight"},
+	{"postgres recovery ci create", "postgres recovery-ci issue-credential"},
+	{"postgres recovery ci run", "postgres recovery-ci dispatch"},
+	{"postgres recovery export", "postgres recovery-record"},
+	{"postgres drill schedule", "postgres restore-drill-schedule"},
+	{"postgres schema capture", "postgres schema snapshot"},
+	{"postgres schema generate", "postgres schema manifest"},
 
 	// Operator tools live under the hidden admin command (rule 7) and keep
 	// their names; the naming rules cover the customer tree.
@@ -975,6 +1018,10 @@ var cliTreeAliasIndex = sync.OnceValue(func() map[string]cliTreeAlias {
 			index[alias.New] = alias
 		}
 	}
+	// Keep the original release shortcuts runnable. The command tree and
+	// help use the canonical fix subcommands.
+	index["release submit-fix"] = index["release fix submit"]
+	index["release verify-fix"] = index["release fix verify"]
 	return index
 })
 

@@ -8,18 +8,27 @@ from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.preview_environment_status_response import PreviewEnvironmentStatusResponse
 from ...models.problem import Problem
-from ...types import Response
+from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
     slug: str,
+    *,
+    workload: bool | Unset = False,
 ) -> dict[str, Any]:
+
+    params: dict[str, Any] = {}
+
+    params["workload"] = workload
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
         "method": "get",
         "url": "/v1/preview/{slug}/environment".format(
             slug=quote(str(slug), safe=""),
         ),
+        "params": params,
     }
 
     return _kwargs
@@ -74,18 +83,22 @@ def sync_detailed(
     slug: str,
     *,
     client: AuthenticatedClient | Client,
+    workload: bool | Unset = False,
 ) -> Response[PreviewEnvironmentStatusResponse | Problem]:
     """Read the current-head workload set for a GitHub PR preview.
 
-     The slug must be the root preview app of a recorded GitHub PR set.
+     By default the slug identifies the root of a recorded GitHub PR preview.
     The response evaluates only preview deployments for the recorded
     commit. It never reports a root as ready while an expected sibling is
     missing, building, failed, or on an older commit. Closed PRs are not
     ready. Developer previews and unrecorded legacy PR previews return 404.
-    Requires the deployment read scope and account ownership of the root.
+    Requires a deployment-read grant for the named preview.
+    The diagnosis reports the failed stage, exact deployment logs, and
+    stored application verification for the current head when available.
 
     Args:
         slug (str):
+        workload (bool | Unset):  Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -97,6 +110,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         slug=slug,
+        workload=workload,
     )
 
     response = client.get_httpx_client().request(
@@ -110,18 +124,22 @@ def sync(
     slug: str,
     *,
     client: AuthenticatedClient | Client,
+    workload: bool | Unset = False,
 ) -> PreviewEnvironmentStatusResponse | Problem | None:
     """Read the current-head workload set for a GitHub PR preview.
 
-     The slug must be the root preview app of a recorded GitHub PR set.
+     By default the slug identifies the root of a recorded GitHub PR preview.
     The response evaluates only preview deployments for the recorded
     commit. It never reports a root as ready while an expected sibling is
     missing, building, failed, or on an older commit. Closed PRs are not
     ready. Developer previews and unrecorded legacy PR previews return 404.
-    Requires the deployment read scope and account ownership of the root.
+    Requires a deployment-read grant for the named preview.
+    The diagnosis reports the failed stage, exact deployment logs, and
+    stored application verification for the current head when available.
 
     Args:
         slug (str):
+        workload (bool | Unset):  Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -134,6 +152,7 @@ def sync(
     return sync_detailed(
         slug=slug,
         client=client,
+        workload=workload,
     ).parsed
 
 
@@ -141,18 +160,22 @@ async def asyncio_detailed(
     slug: str,
     *,
     client: AuthenticatedClient | Client,
+    workload: bool | Unset = False,
 ) -> Response[PreviewEnvironmentStatusResponse | Problem]:
     """Read the current-head workload set for a GitHub PR preview.
 
-     The slug must be the root preview app of a recorded GitHub PR set.
+     By default the slug identifies the root of a recorded GitHub PR preview.
     The response evaluates only preview deployments for the recorded
     commit. It never reports a root as ready while an expected sibling is
     missing, building, failed, or on an older commit. Closed PRs are not
     ready. Developer previews and unrecorded legacy PR previews return 404.
-    Requires the deployment read scope and account ownership of the root.
+    Requires a deployment-read grant for the named preview.
+    The diagnosis reports the failed stage, exact deployment logs, and
+    stored application verification for the current head when available.
 
     Args:
         slug (str):
+        workload (bool | Unset):  Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -164,6 +187,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         slug=slug,
+        workload=workload,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -175,18 +199,22 @@ async def asyncio(
     slug: str,
     *,
     client: AuthenticatedClient | Client,
+    workload: bool | Unset = False,
 ) -> PreviewEnvironmentStatusResponse | Problem | None:
     """Read the current-head workload set for a GitHub PR preview.
 
-     The slug must be the root preview app of a recorded GitHub PR set.
+     By default the slug identifies the root of a recorded GitHub PR preview.
     The response evaluates only preview deployments for the recorded
     commit. It never reports a root as ready while an expected sibling is
     missing, building, failed, or on an older commit. Closed PRs are not
     ready. Developer previews and unrecorded legacy PR previews return 404.
-    Requires the deployment read scope and account ownership of the root.
+    Requires a deployment-read grant for the named preview.
+    The diagnosis reports the failed stage, exact deployment logs, and
+    stored application verification for the current head when available.
 
     Args:
         slug (str):
+        workload (bool | Unset):  Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -200,5 +228,6 @@ async def asyncio(
         await asyncio_detailed(
             slug=slug,
             client=client,
+            workload=workload,
         )
     ).parsed

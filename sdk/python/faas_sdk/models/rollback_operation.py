@@ -14,6 +14,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.binding_check_finding import BindingCheckFinding
+    from ..models.promotion_serving_verification import PromotionServingVerification
     from ..models.rollback_cache_status import RollbackCacheStatus
 
 
@@ -45,6 +46,16 @@ class RollbackOperation:
     """Project operation holding this exact rollback for coordinated cutover."""
     completed_at: datetime.datetime | None | Unset = UNSET
     audit_id: str | Unset = UNSET
+    promotion_attempt_id: str | Unset = UNSET
+    """Failed promotion that supplied the original production GET."""
+    comparison_id: UUID | Unset = UNSET
+    """Comparison repair whose failed production GET is being verified on the restored predecessor."""
+    restore_last_passing: bool | Unset = UNSET
+    """The target was selected from a confirmed production regression boundary."""
+    verification_path: str | Unset = UNSET
+    """App-relative GET checked against the restored release."""
+    serving_verification: PromotionServingVerification | Unset = UNSET
+    """The observed production response and its serving deployment after promotion."""
     trigger: RollbackOperationTrigger | Unset = UNSET
     """What started a plain rollback or an automatic event-loss checked rollback."""
     recovery_ms: int | Unset = UNSET
@@ -100,6 +111,20 @@ class RollbackOperation:
 
         audit_id = self.audit_id
 
+        promotion_attempt_id = self.promotion_attempt_id
+
+        comparison_id: str | Unset = UNSET
+        if not isinstance(self.comparison_id, Unset):
+            comparison_id = str(self.comparison_id)
+
+        restore_last_passing = self.restore_last_passing
+
+        verification_path = self.verification_path
+
+        serving_verification: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.serving_verification, Unset):
+            serving_verification = self.serving_verification.to_dict()
+
         trigger: str | Unset = UNSET
         if not isinstance(self.trigger, Unset):
             trigger = self.trigger
@@ -139,6 +164,16 @@ class RollbackOperation:
             field_dict["completed_at"] = completed_at
         if audit_id is not UNSET:
             field_dict["audit_id"] = audit_id
+        if promotion_attempt_id is not UNSET:
+            field_dict["promotion_attempt_id"] = promotion_attempt_id
+        if comparison_id is not UNSET:
+            field_dict["comparison_id"] = comparison_id
+        if restore_last_passing is not UNSET:
+            field_dict["restore_last_passing"] = restore_last_passing
+        if verification_path is not UNSET:
+            field_dict["verification_path"] = verification_path
+        if serving_verification is not UNSET:
+            field_dict["serving_verification"] = serving_verification
         if trigger is not UNSET:
             field_dict["trigger"] = trigger
         if recovery_ms is not UNSET:
@@ -153,6 +188,7 @@ class RollbackOperation:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.binding_check_finding import BindingCheckFinding
+        from ..models.promotion_serving_verification import PromotionServingVerification
         from ..models.rollback_cache_status import RollbackCacheStatus
 
         d = dict(src_dict)
@@ -213,6 +249,26 @@ class RollbackOperation:
 
         audit_id = d.pop("audit_id", UNSET)
 
+        promotion_attempt_id = d.pop("promotion_attempt_id", UNSET)
+
+        _comparison_id = d.pop("comparison_id", UNSET)
+        comparison_id: UUID | Unset
+        if isinstance(_comparison_id, Unset):
+            comparison_id = UNSET
+        else:
+            comparison_id = UUID(_comparison_id)
+
+        restore_last_passing = d.pop("restore_last_passing", UNSET)
+
+        verification_path = d.pop("verification_path", UNSET)
+
+        _serving_verification = d.pop("serving_verification", UNSET)
+        serving_verification: PromotionServingVerification | Unset
+        if isinstance(_serving_verification, Unset):
+            serving_verification = UNSET
+        else:
+            serving_verification = PromotionServingVerification.from_dict(_serving_verification)
+
         _trigger = d.pop("trigger", UNSET)
         trigger: RollbackOperationTrigger | Unset
         if isinstance(_trigger, Unset):
@@ -247,6 +303,11 @@ class RollbackOperation:
             project_rollback_id=project_rollback_id,
             completed_at=completed_at,
             audit_id=audit_id,
+            promotion_attempt_id=promotion_attempt_id,
+            comparison_id=comparison_id,
+            restore_last_passing=restore_last_passing,
+            verification_path=verification_path,
+            serving_verification=serving_verification,
             trigger=trigger,
             recovery_ms=recovery_ms,
             error=error,

@@ -91,6 +91,12 @@ export type SandboxOpts = ConnectionOpts & {
    */
   record?: boolean;
   /**
+   * Boot with Docker Engine running, so docker build and docker run work in
+   * the session (ADR-20261207161113). A session left at its default RAM is
+   * raised to 1024 MB; a smaller ramMb is refused.
+   */
+  docker?: boolean;
+  /**
    * The most desktop or browser actions the session runs, below the plan's
    * SandboxBrowserActionsMax; the plan's when omitted.
    */
@@ -593,6 +599,7 @@ function createBody(opts: SandboxOpts): Record<string, unknown> {
     vcpu: opts.vcpu,
     resolution: opts.resolution ? `${opts.resolution[0]}x${opts.resolution[1]}` : undefined,
     record: opts.record || undefined,
+    docker: opts.docker || undefined,
     max_actions: opts.maxActions || undefined,
     locale: opts.locale || undefined,
     timezone: opts.timezone || undefined,

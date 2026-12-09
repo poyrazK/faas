@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/postgressetup"
 )
 
 // `gregale auth init` (ADR-1190 amendment "Quickstart") sets Auth up for the
@@ -546,7 +547,7 @@ func planAuthDatabase(ctx context.Context, client *api.Client, opts authInitOpti
 	if err != nil {
 		return api.ManagedPostgresDatabase{}, printErr("Could not list managed PostgreSQL databases", err)
 	}
-	db, found, err := findAddPostgresDatabase(list.Items, reference)
+	db, found, err := postgressetup.FindDatabase(list.Items, reference)
 	if err != nil {
 		return db, printErr("Could not resolve PostgreSQL database", err)
 	}

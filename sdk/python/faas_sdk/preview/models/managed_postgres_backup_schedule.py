@@ -33,6 +33,8 @@ class ManagedPostgresBackupSchedule:
     """Object key of the most recent complete backup."""
     last_error_code: str | Unset = UNSET
     """Stable code for the latest backup attempt failure."""
+    verify_after_delivery: bool | Unset = UNSET
+    """Whether future deliveries are queued for automatic verification."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -60,6 +62,8 @@ class ManagedPostgresBackupSchedule:
 
         last_error_code = self.last_error_code
 
+        verify_after_delivery = self.verify_after_delivery
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -80,6 +84,8 @@ class ManagedPostgresBackupSchedule:
             field_dict["last_archive_key"] = last_archive_key
         if last_error_code is not UNSET:
             field_dict["last_error_code"] = last_error_code
+        if verify_after_delivery is not UNSET:
+            field_dict["verify_after_delivery"] = verify_after_delivery
 
         return field_dict
 
@@ -116,6 +122,8 @@ class ManagedPostgresBackupSchedule:
 
         last_error_code = d.pop("last_error_code", UNSET)
 
+        verify_after_delivery = d.pop("verify_after_delivery", UNSET)
+
         managed_postgres_backup_schedule = cls(
             database_id=database_id,
             bucket_app_id=bucket_app_id,
@@ -127,6 +135,7 @@ class ManagedPostgresBackupSchedule:
             last_success_at=last_success_at,
             last_archive_key=last_archive_key,
             last_error_code=last_error_code,
+            verify_after_delivery=verify_after_delivery,
         )
 
         managed_postgres_backup_schedule.additional_properties = d

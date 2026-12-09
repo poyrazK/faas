@@ -220,10 +220,23 @@ A session created with `"browser": true` runs Chromium. Besides its DevTools por
 - **Leave through your own proxy.** On a paid plan, register an HTTP(S) proxy with `gregale sandbox browser proxies add office --accept-aup < proxy-url.txt` (the URL is read from stdin, may carry credentials, is sealed at rest and never shown again; `POST /v1/sandbox-egress-proxies`). A `web` session created with `"network": {"mode": "web", "egress_proxy": "office"}` (CLI `gregale sandbox session create --egress-proxy office`, SDK `egressProxy: 'office'` or Python `egress_proxy="office"`, `gregale_browser` `open` with `egress_proxy`) sends all its port 80 and 443 traffic through it, after Gregale's own blocked ranges and mail ports apply. The proxy must allow `CONNECT` to ports 80 and 443. A node that cannot use the proxy ends the session with `egress_proxy_unavailable`. `proxies list` and `rm <name>` manage them; a proxy is not deleted while a session that has not ended uses it.
 - **Get CAPTCHA alerts.** Gregale does not solve CAPTCHAs. When a browser action lands on one, its result carries `challenge` and the account's verified email gets the session and how to open the live view, at most once per session every 15 minutes. `gregale sandbox browser captcha-channels set ops-slack` (`PUT /v1/sandbox-browser-challenge-channels`) also sends the alert to your notification channels; `clear` goes back to email only.
 
+## Run Docker in a session
+
+Create the session with `"docker": true` (CLI `gregale sandbox session create --docker`, Agents SDK `docker: true`, E2B shims `Sandbox.create('base', { docker: true })` or Python `docker=True`, MCP `gregale_create_sandbox` with `docker`). The session is ready once Docker Engine answers, so `docker build`, `docker run`, `docker compose up` and Testcontainers work at once. The `app` user is in the `docker` group, so `docker ps` needs no `sudo` (ADR-20261207161113).
+
+- **RAM.** Docker needs at least 1024 MB. A session left at its default RAM is raised to that; a smaller `ram_mb` is refused. The daemon and its containers share the session's RAM.
+- **Images.** Agent and Ubuntu sessions ship Docker Engine with compose and buildx. An image or template session needs its own `dockerd` on `PATH` (build `FROM` a Gregale base, or install docker-ce); without one the session ends `failed` with `sandbox_docker_unavailable` and the reason. The desktop and code-interpreter images have no Docker.
+- **Pulls.** `registries` mode reaches Docker Hub, GHCR, Quay, Google (`gcr.io`, `pkg.dev`), Microsoft (`mcr.microsoft.com`) and public ECR. In `registries` and `web` mode, Docker Hub pulls go through the node's cache when the operator turns it on, so they do not count against Docker Hub's per-IP limit. A private image works after `docker login` inside the session; private images are never cached. A `network: none` session is offline and gets no cache: only `docker load` and images already in the template work.
+- **If Docker stops.** dockerd is restarted if it exits, at most 5 times in 5 minutes. After that it stays down until the session restarts, and `/var/log/gregale/dockerd.log` ends with why.
+- **Disk.** In an ephemeral session, images and containers share the session's disk (2 GB on Hobby, 4 GB on Pro, 10 GB on Scale), so Hobby fits small images only. In a persistent session they live on its volume (`volume_gb`) and survive pause, resume and a restart; a fork copies them. They are kept out of the files API, workspace snapshots and exports.
+- **Ports.** Publish a container port on the session (`docker run -p 3000:3000 …`) and expose 3000 like any other port. A port published to a container address only (`-p 172.30.0.2:3000:3000`) cannot be exposed.
+- **Network rules.** Containers leave through the session, so its network mode, egress policy and domain rules apply to them too.
+- **Privileges.** `--privileged` containers are allowed: the VM is the boundary, and they reach nothing the session's root cannot.
+
 ## Choose a network mode
 
 | Mode | Egress |
 |---|---|
 | `none` | Nothing |
-| `registries` (default) | npm, PyPI, crates.io, the Go module proxy, GitHub, and the Alpine, Debian and Ubuntu mirrors, over HTTPS only |
+| `registries` (default) | npm, PyPI, crates.io, the Go module proxy, GitHub, the Alpine, Debian and Ubuntu mirrors, and the container registries Docker pulls from, over HTTPS only |
 | `web` | Not available yet |

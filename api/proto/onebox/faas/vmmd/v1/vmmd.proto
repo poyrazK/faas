@@ -3767,6 +3767,10 @@ message RunSandboxStart {
   // dialogs: accept, dismiss or leave; empty is auto. vmmd puts it in
   // gregale-browser's start command.
   string browser_dialogs = 38;
+  // ADR-20261207161113 §3: guest-init starts a Docker Engine (docker_start)
+  // after the boot or restore, before the session is ready. A session
+  // restoring its own pause capture already runs it.
+  bool docker = 39;
 }
 
 // RunSandboxAction is one browser action on a live session
@@ -4828,6 +4832,7 @@ message DatabaseControlRequest {
   DatabaseTableHealthOptions table_health_options = 15;
   string autovacuum_profile = 16;
   int64 autovacuum_revision = 17;
+  int32 session_pid = 18;
 }
 
 // DatabaseImport names an import's source. vmmd relays the guest's
@@ -4943,6 +4948,17 @@ message DatabaseActivitySample {
     repeated int32 blocking_pids = 2;
   }
   repeated BlockedSession blocked_sessions = 9;
+  message BlockerSession {
+    int32 pid = 1;
+    string state = 2;
+    optional int64 transaction_age_ms = 3;
+    bool waiting_on_lock = 4;
+    string application_name = 5;
+    string wait_event_type = 6;
+    string wait_event = 7;
+    google.protobuf.Timestamp backend_start = 8;
+  }
+  repeated BlockerSession blocker_sessions = 10;
 }
 
 message DatabaseSessionSample {
@@ -4956,8 +4972,10 @@ message DatabaseSessionSample {
     string wait_event = 5;
     string application_name = 6;
     string target_id = 7;
+    google.protobuf.Timestamp backend_start = 8;
   }
   repeated Session sessions = 3;
+  int32 selected_pid = 4;
 }
 
 message DatabaseAutovacuumSettings {

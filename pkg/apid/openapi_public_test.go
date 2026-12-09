@@ -73,11 +73,31 @@ func TestPublicOpenAPIHidesNativePostgresPreview(t *testing.T) {
 	if _, ok := public.Paths["/v1/postgres/databases/{id}/recovery-region"]; ok {
 		t.Error("anonymous spec exposes native PostgreSQL recovery configuration")
 	}
+	for _, path := range []string{
+		"/v1/projects/{slug}/environments/{environment}/backup-check",
+		"/v1/orgs/{organization}/projects/{slug}/environments/{environment}/backup-check",
+	} {
+		if _, ok := public.Paths[path]; ok {
+			t.Errorf("public spec exposes preview backup check %s", path)
+		}
+	}
 	if _, ok := public.Paths["/v1/postgres/databases/{id}/restore"]; !ok {
 		t.Error("anonymous spec omits the existing PostgreSQL restore endpoint")
 	}
 	if _, ok := public.Components["schemas"]["ManagedPostgresStorageStatus"]; ok {
 		t.Error("anonymous spec exposes the native PostgreSQL storage status schema")
+	}
+	if _, ok := public.Components["schemas"]["ProjectPromotionBackupReceipt"]; ok {
+		t.Error("anonymous spec exposes PostgreSQL promotion backup receipts")
+	}
+	if _, ok := public.Components["schemas"]["ProjectEnvironmentBackupAlert"]; ok {
+		t.Error("anonymous spec exposes native environment backup alerts")
+	}
+	fullRaw, publicRaw := string(OpenAPIYAML()), string(PublicOpenAPIYAML())
+	for _, name := range []string{"name: backup_max_age", "backup_max_age_seconds:", "backup_check:", "promotion_backup_gate:", "promotion_backup_policy:", "promotion_backup_max_age_seconds:", "promotion_backup_warn_before_seconds:"} {
+		if !strings.Contains(fullRaw, name) || strings.Contains(publicRaw, name) {
+			t.Errorf("portable backup promotion preview field %q has incorrect visibility", name)
+		}
 	}
 }
 

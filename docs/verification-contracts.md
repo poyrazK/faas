@@ -65,6 +65,14 @@ stored contract; use `gregale release check delete`. A pull request preview
 uses the pull request's file; a branch preview uses the app's stored
 contract.
 
+For a recorded single-app GitHub PR preview, `preview_response_check` can
+name a required GET from `checks`. It must have no request body or additional
+assertions. The check uses the default 2xx assertion. Gregale pins the
+committed contract to the deployment and publishes the response status from
+that release to the PR. The receipt contains the exact deployment ID, commit
+and status. The selected check still participates in the ordinary
+verification contract on other deployments.
+
 ## What runs where
 
 - Checks run one at a time, after the deployment's health check passes.
