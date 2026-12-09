@@ -42,6 +42,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/consumersignup"
 	"github.com/onebox-faas/faas/pkg/apid/creditdiscount"
 	"github.com/onebox-faas/faas/pkg/apid/customererrors"
+	"github.com/onebox-faas/faas/pkg/apid/customers"
 	"github.com/onebox-faas/faas/pkg/apid/dataapievents"
 	pipelineapi "github.com/onebox-faas/faas/pkg/apid/datapipelines"
 	repairapi "github.com/onebox-faas/faas/pkg/apid/datarepair"
@@ -270,6 +271,7 @@ type server struct {
 	consumerControls     consumercontrols.Service  // ADR-1314, ADR-1315; Host wired in newServer
 	consumerSignup       consumersignup.Service    // ADR-20261021143000; Host wired in newServer
 	tenantPlans          tenantplans.Service       // ADR-1307; Host wired in newServer
+	customers            customers.Service         // ADR-20261209093623; Host wired in newServer
 	// platformFlagBootstrap holds the boot-time fallbacks for platform flags
 	// (ADR-1700): customer Flags and the AI gateway gate and rollout.
 	platformFlagBootstrap map[string]platformflags.Definition
@@ -1958,6 +1960,7 @@ func newServerWithDeps(
 	}
 	s.claim.Host = claimHost{s}
 	s.tenantPlans.Host = tenantPlansHost{s}
+	s.customers.Host = customersHost{s}
 	s.serviceMap.Host = serviceMapHost{s}
 	s.serviceMap.Released = func(r *http.Request, acct state.Account) bool {
 		return s.platformFlagOr(platformflags.ServiceMap, flagSubject(r, acct), s.serviceMap.Enabled)
@@ -2847,6 +2850,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/account/platform-tenant-plans/{plan_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.tenantPlans.GetPlan))))
 	mux.HandleFunc("PUT /v1/account/platform-tenant-plans/{plan_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.tenantPlans.UpdatePlan))))
 	mux.HandleFunc("GET /v1/account/platform-tenants/{id}/plan-assignments", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.tenantPlans.ListAssignments))))
+	mux.HandleFunc("GET /v1/account/customers/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.customers.Get))))
 	mux.HandleFunc("POST /v1/account/platform-tenants/{id}/plan-assignments", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.tenantPlans.AssignPlan)))))
 	mux.HandleFunc("POST /v1/account/platform-tenants/{id}/rate-cards", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.createPlatformTenantRateCard)))))
 	// ADR-1322, ADR-1324: tenant trials and the account's tenant overdue rule.

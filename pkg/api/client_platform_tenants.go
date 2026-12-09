@@ -407,3 +407,15 @@ func (c *Client) ReplayPlatformTenantSelfInvocation(ctx context.Context, id stri
 	var out AsyncInvokeResponse
 	return out, c.do(ctx, "POST", "/v1/platform-tenant-self/invocations/"+url.PathEscape(id)+"/replay", nil, &out)
 }
+
+// GetCustomer360 reads one customer's overview (ADR-20261209093623). id is
+// a tenant UUID or "ref:" followed by its external reference; month is
+// YYYY-MM or empty for this month.
+func (c *Client) GetCustomer360(ctx context.Context, id, month string) (Customer360Response, error) {
+	var out Customer360Response
+	path := "/v1/account/customers/" + url.PathEscape(id)
+	if month != "" {
+		path += "?" + url.Values{"month": {month}}.Encode()
+	}
+	return out, c.do(ctx, "GET", path, nil, &out)
+}

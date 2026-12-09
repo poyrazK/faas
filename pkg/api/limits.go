@@ -22730,3 +22730,12 @@ const (
 	// Postgres prints them (sandbox_actions.args CHECK).
 	SandboxActionArgsMaxBytes = 8192
 )
+
+// Customer 360 (ADR-20261209093623) bounds one owner report: the issues it
+// lists, the deployments it puts on the timeline and the timeline itself.
+// Each read covers at most one UTC month.
+const (
+	Customer360MaxIssues      = 50
+	Customer360MaxDeployments = 20
+	Customer360MaxTimeline    = 100
+)

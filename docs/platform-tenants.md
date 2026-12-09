@@ -233,6 +233,40 @@ Optionally filter by `app_id` and continue with the opaque `next_cursor`. The en
 
 The equivalent CLI is `gregale platform-tenants activity --id <tenant-uuid> --since 24h --status 503`; use `--cursor <next_cursor>` to page through results. Add `--json` when a support workflow needs machine-readable output.
 
+## See one customer in one place
+
+The customer overview puts a tenant's identity, billing, usage, estimated
+cost and margin, issues and timeline for one UTC month on one page. It is
+internal while it is being built (ADR-20261209093623):
+
+```sh
+gregale api tenant overview --external-ref customer-42
+gregale api tenant overview --id <tenant-uuid> --month 2026-11 --json
+```
+
+```http
+GET /v1/account/customers/{tenant-uuid}
+GET /v1/account/customers/ref:customer-42?month=2026-11
+```
+
+- **Identity:** linked consumers and surfaces, and the tenant plan in effect.
+- **Billing:** the current revision of the month's statement; revenue sums
+  the statements in the tenant's currency.
+- **Usage:** requests, errors, compute time and response bytes per app.
+- **Cost:** an estimate, not a bill. Each app's Gregale cost for the month
+  (the same figure as `GET /v1/account/financial/costs`) is shared by the
+  customer's compute time over the app's total request time. Apps with no
+  recorded request time are listed in `unshared_apps` and left out.
+  **Margin** is revenue minus cost, shown only when both are in the same
+  currency.
+- **Issues:** issues whose events were verified to this customer this month,
+  with this customer's event count.
+- **Timeline:** issues first seen and resolved, deployments of the apps the
+  customer used, plan changes and finalized statements, newest first.
+
+A part that could not be read is named in `unavailable` instead of being
+shown as empty.
+
 ## Consolidate usage across apps
 
 Set an optional customer-specific request price that applies across every app attributed to one platform tenant:

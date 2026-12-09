@@ -407,6 +407,9 @@ var routeExclude = map[string]bool{
 	"POST /v1/product-control/customer/{slug}/payment-method/complete":       true,
 	"GET /v1/product-control/portal-signup.js":                               true,
 	"POST /v1/apps/{slug}/product/billing/documents/{document}/invoice":      true,
+	// ADR-20261209093623: Customer 360 is internal until it joins preview;
+	// absent from the public SDK contract like the ADR-1712 overview.
+	"GET /v1/account/customers/{id}": true,
 	// ADR-1701: internal Product Control pilot; absent from the public SDK contract.
 	"POST /v1/platform-tenant-self/product/start":                                  true,
 	"GET /v1/apps/{slug}/product":                                                  true,

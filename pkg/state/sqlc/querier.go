@@ -1344,6 +1344,18 @@ type Querier interface {
 	// Run after locking the claim: an allowlist writer may have committed while
 	// that lock was being acquired, so this read needs its own fresh snapshot.
 	CustomDomainTLSAdmissionAllowed(ctx context.Context, db DBTX, arg CustomDomainTLSAdmissionAllowedParams) (bool, error)
+	// Customer 360 reads (ADR-20261209093623). Read-only; every query is
+	// scoped to one account and a bounded time window.
+	// Each app's total request time over the window, the denominator that
+	// shares the app's billed cost across its customers. Route rows cover
+	// every request once. The hour tier is written with every flush (the
+	// minute tier is kept only 48 hours), so it covers a whole month.
+	Customer360AppRequestTime(ctx context.Context, db DBTX, arg Customer360AppRequestTimeParams) ([]Customer360AppRequestTimeRow, error)
+	// Issues whose verified customer includes the tenant in the window, by
+	// canonical issue, most recent first.
+	Customer360Issues(ctx context.Context, db DBTX, arg Customer360IssuesParams) ([]Customer360IssuesRow, error)
+	// The tenant's usage per app over the window.
+	Customer360TenantUsage(ctx context.Context, db DBTX, arg Customer360TenantUsageParams) ([]Customer360TenantUsageRow, error)
 	CustomerOperationAccountPlan(ctx context.Context, db DBTX, accountID pgtype.UUID) (string, error)
 	// ADR-20261016123221: fleet-wide pending Operations by state and wait kind, read
 	// through the partial index of pending Operations.

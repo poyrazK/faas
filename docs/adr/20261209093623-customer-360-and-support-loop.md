@@ -91,9 +91,10 @@ not identify a person outside the account.
 
 ### 3. The Customer 360 view
 
-`GET /v1/account/customers/{tenant}` (by UUID or `ref:<external_ref>`),
-`gregale customers show <id|ref>`, `gregale customers list --sort
-impact|cost|margin|revenue`, and a console page all share one report. It is
+`GET /v1/account/customers/{tenant}` (by UUID or `ref:<external_ref>`,
+`?month=YYYY-MM`), `gregale api tenant overview --id|--external-ref`, a
+ranked list (`--sort impact|cost|margin|revenue`) and a console page all
+share one report for one UTC month. It is
 owner-only and read-only, under the account's read and MFA policy, and
 private no-store. It is assembled from existing stores, with no new copy:
 
@@ -109,13 +110,18 @@ private no-store. It is assembled from existing stores, with no new copy:
 | Experiments | the variant this tenant is assigned in each running experiment |
 | Timeline | merged, newest first: issue first-seen and resolved, deployments of apps the tenant used, flag changes that change its evaluation, `product.customer.*` and `platform_tenant.*` events, statement finalization |
 
-**Cost** is an estimate, labelled as one. For each app and UTC hour, the
-app's billed GB-hours (plan RAM + 8 MB per running second, §4.7) are shared
-across tenants in proportion to their `compute_ms`, and priced at the account
-plan's overage rate. Money is integer millicents. The share no tenant
-accounts for is shown as `unattributed`. **Margin** is revenue minus cost, shown
-only when both are in the same currency; otherwise both are shown and no
-exchange rate is applied.
+**Cost** is an estimate, labelled as one (`app_cost_by_request_time_share_v1`).
+Each app's Gregale cost for the month is its net allocation in the account's
+cost report (`GET /v1/account/financial/costs`, which already prices running
+time at plan RAM + 8 MB, §4.7, after the plan allowance). The customer's share
+is that cost times its `compute_ms` over the app's total request time from the
+hourly request-analytics tier, rounded down and capped at the whole. The rest
+is traffic no customer accounts for. An app with no recorded request time is
+listed in `unshared_apps` and left out rather than guessed. Money is integer
+millicents. **Margin** is revenue (the month's current statement revisions)
+minus cost, shown only when both are in the same currency; otherwise both are
+shown and no exchange rate is applied. A part that cannot be read is named in
+`unavailable`, never shown as empty.
 
 ### 4. Issue links and the resolved notice
 
@@ -151,9 +157,11 @@ exchange rate is applied.
 
 ## Slices
 
-1. **360 read model:** the endpoint, CLI and console over existing data
-   (identity, billing, health, issues, usage, flags, experiments, timeline),
-   with cost and margin.
+1. **360 read model.** 1a (built first): the endpoint and CLI with
+   identity, plan, billing, usage, cost and margin, issues and a timeline of
+   issues, deployments, plan changes and statements. 1b: route health and
+   SLO burn, flags and experiments, Product Control and `platform_tenant.*`
+   events on the timeline, the ranked list and the console page.
 2. **Auth organization linking:** outbox events, the apid linker,
    `link-auth` backfill, the `--customers auth-orgs` edge rule mode and
    pass-unattributed.
@@ -163,5 +171,7 @@ exchange rate is applied.
    `linked_customers` on `issue.resolved`, the Auth notify endpoint and
    email type, and the starter.
 
-Each slice ships behind the `customer_360` flag (default off) and adds a
-journey in `tests/journeys` before beta.
+Each slice ships behind the `customer-360` capability (internal, under
+`platform-tenants`; its platform flag is off by default) and adds a journey
+in `tests/journeys` before beta. The endpoint stays out of the public OpenAPI
+and SDK contracts until then, like the ADR-1712 overview.

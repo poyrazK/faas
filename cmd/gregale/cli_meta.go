@@ -4569,6 +4569,11 @@ var cliCommands = []cliCommand{
 				{Name: "since", Short: "usage window start (RFC3339)", Value: "RFC3339"},
 				{Name: "until", Short: "usage window end (RFC3339)", Value: "RFC3339"},
 			}},
+			{Name: "overview", Short: "Show one customer's identity, billing, usage, estimated cost and margin, issues and timeline", Notes: []string{"Cost is an estimate: each app's Gregale cost shared by the customer's compute time."}, Flags: []cliFlag{
+				{Name: "id", Short: "platform tenant UUID", Value: "UUID"},
+				{Name: "external-ref", Short: "the customer's external reference, instead of --id", Value: "REF"},
+				{Name: "month", Short: "UTC month (default: this month)", Value: "YYYY-MM"},
+			}},
 			{Name: "activity", Short: "Show recent request activity across linked apps", Flags: []cliFlag{
 				platformTenantIDFlag,
 				{Name: "since", Short: "lookback (e.g. 24h)", Value: "DURATION"},

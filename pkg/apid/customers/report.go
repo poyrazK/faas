@@ -1,0 +1,188 @@
+package customers
+
+import (
+	"fmt"
+	"math/big"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
+)
+
+// Inputs is everything one report reads. Build is pure over it.
+type Inputs struct {
+	Tenant      state.PlatformTenant
+	Consumers   []api.APIConsumerResponse
+	Surfaces    []api.PlatformTenantSurfaceResponse
+	Plan        *api.Customer360Plan
+	PlanHistory []state.PlatformTenantPlanAssignment
+	Statements  []state.PlatformTenantStatement
+	Usage       []state.Customer360AppUsage
+	// AppRequestTimeMS is each app's total request time in the period.
+	AppRequestTimeMS map[string]int64
+	// AppCostMillicents is each app's Gregale cost in the period, in
+	// CostCurrency.
+	AppCostMillicents map[string]int64
+	CostCurrency      string
+	Issues            []state.Customer360Issue
+	Deployments       []state.Deployment
+	AppNames          map[string]string
+	Start, End, Now   time.Time
+	Unavailable       []string
+}
+
+// Build assembles the report.
+func Build(in Inputs) api.Customer360Response {
+	out := api.Customer360Response{
+		Customer: api.PlatformTenantResponse{ID: in.Tenant.ID, ExternalRef: in.Tenant.ExternalRef, Name: in.Tenant.Name,
+			Status: in.Tenant.Status, CreatedAt: in.Tenant.CreatedAt, UpdatedAt: in.Tenant.UpdatedAt},
+		PeriodStart: in.Start, PeriodEnd: in.End, AsOf: in.Now,
+		Identity: api.Customer360Identity{Consumers: nonNil(in.Consumers), Surfaces: nonNil(in.Surfaces), Plan: in.Plan},
+		Billing:  billing(in.Statements),
+		Issues:   []api.Customer360Issue{},
+	}
+	out.Usage, out.Cost = usageAndCost(in)
+	if out.Billing.Currency != "" && out.Billing.Currency == out.Cost.Currency {
+		margin := out.Billing.RevenueMillicents - out.Cost.CostMillicents
+		out.Cost.MarginMillicents = &margin
+	}
+	for _, issue := range in.Issues {
+		out.Issues = append(out.Issues, api.Customer360Issue{ID: issue.ID, AppID: issue.AppID, AppName: in.AppNames[issue.AppID],
+			Environment: issue.Environment, Title: issue.Title, State: issue.State, FirstSeenAt: issue.FirstSeenAt,
+			ResolvedAt: issue.ResolvedAt, Events: issue.Events, LastEventAt: issue.LastEventAt})
+	}
+	out.Timeline = timeline(in)
+	out.Unavailable = slices.Compact(slices.Sorted(slices.Values(in.Unavailable)))
+	return out
+}
+
+func nonNil[T any](v []T) []T {
+	if v == nil {
+		return []T{}
+	}
+	return v
+}
+
+// billing keeps the latest revision of each statement period and sums the
+// statements in the first currency seen (a tenant uses one currency).
+func billing(statements []state.PlatformTenantStatement) api.Customer360Billing {
+	latest := map[string]state.PlatformTenantStatement{}
+	for _, s := range statements {
+		if s.Status == state.PlatformTenantStatementSuperseded {
+			continue
+		}
+		key := s.PeriodStart.UTC().Format(time.RFC3339) + "/" + s.PeriodEnd.UTC().Format(time.RFC3339)
+		if cur, ok := latest[key]; !ok || s.Revision > cur.Revision {
+			latest[key] = s
+		}
+	}
+	out := api.Customer360Billing{Statements: []api.Customer360Statement{}}
+	for _, s := range latest {
+		out.Statements = append(out.Statements, api.Customer360Statement{ID: s.ID, PeriodStart: s.PeriodStart, PeriodEnd: s.PeriodEnd,
+			Revision: s.Revision, Status: string(s.Status), Currency: s.Currency, AmountMillicents: s.AmountMillicents})
+	}
+	slices.SortFunc(out.Statements, func(a, b api.Customer360Statement) int {
+		if c := a.PeriodStart.Compare(b.PeriodStart); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	for _, s := range out.Statements {
+		if out.Currency == "" {
+			out.Currency = s.Currency
+		}
+		if s.Currency == out.Currency {
+			out.RevenueMillicents += s.AmountMillicents
+		}
+	}
+	return out
+}
+
+func usageAndCost(in Inputs) (api.Customer360Usage, api.Customer360Cost) {
+	usage := api.Customer360Usage{Apps: []api.Customer360AppUsage{}}
+	cost := api.Customer360Cost{Method: api.Customer360CostMethod, Currency: in.CostCurrency}
+	for _, u := range in.Usage {
+		share := CostShare(in.AppCostMillicents[u.AppID], u.ComputeMS, in.AppRequestTimeMS[u.AppID])
+		if u.ComputeMS > 0 && in.AppRequestTimeMS[u.AppID] <= 0 && in.AppCostMillicents[u.AppID] > 0 {
+			cost.UnsharedApps = append(cost.UnsharedApps, u.AppID)
+		}
+		usage.Apps = append(usage.Apps, api.Customer360AppUsage{AppID: u.AppID, AppName: in.AppNames[u.AppID], Requests: u.Requests,
+			Errors: u.Errors, ComputeMS: u.ComputeMS, ResponseBytes: u.ResponseBytes, CostMillicents: share})
+		usage.Requests += u.Requests
+		usage.Errors += u.Errors
+		usage.ComputeMS += u.ComputeMS
+		usage.ResponseBytes += u.ResponseBytes
+		cost.CostMillicents += share
+	}
+	return usage, cost
+}
+
+// CostShare is the customer's part of an app's cost: the app cost times the
+// customer's compute time over the app's total request time, rounded down
+// and capped at the whole app cost. With no request time recorded for the
+// app the share is zero: there is nothing to divide by.
+func CostShare(appCostMillicents, customerMS, appTotalMS int64) int64 {
+	if appCostMillicents <= 0 || customerMS <= 0 || appTotalMS <= 0 {
+		return 0
+	}
+	if customerMS >= appTotalMS {
+		return appCostMillicents
+	}
+	v := new(big.Int).Mul(big.NewInt(appCostMillicents), big.NewInt(customerMS))
+	return v.Quo(v, big.NewInt(appTotalMS)).Int64()
+}
+
+func timeline(in Inputs) []api.Customer360TimelineEntry {
+	out := []api.Customer360TimelineEntry{}
+	inPeriod := func(t time.Time) bool { return !t.Before(in.Start) && t.Before(in.End) }
+	for _, issue := range in.Issues {
+		if inPeriod(issue.FirstSeenAt) {
+			out = append(out, api.Customer360TimelineEntry{At: issue.FirstSeenAt, Kind: api.Customer360TimelineIssueSeen,
+				Summary: issue.Title, AppID: issue.AppID, Ref: issue.ID})
+		}
+		if issue.ResolvedAt != nil && inPeriod(*issue.ResolvedAt) {
+			out = append(out, api.Customer360TimelineEntry{At: *issue.ResolvedAt, Kind: api.Customer360TimelineIssueResolved,
+				Summary: issue.Title, AppID: issue.AppID, Ref: issue.ID})
+		}
+	}
+	for _, d := range in.Deployments {
+		if inPeriod(d.CreatedAt) {
+			out = append(out, api.Customer360TimelineEntry{At: d.CreatedAt, Kind: api.Customer360TimelineDeployment,
+				Summary: fmt.Sprintf("%s deployment %s", appLabel(in.AppNames, d.AppID), d.Status), AppID: d.AppID, Ref: d.ID})
+		}
+	}
+	for _, a := range in.PlanHistory {
+		if inPeriod(a.EffectiveFrom) {
+			out = append(out, api.Customer360TimelineEntry{At: a.EffectiveFrom, Kind: api.Customer360TimelinePlan,
+				Summary: "plan " + a.PlanID + " takes effect", Ref: a.PlanID})
+		}
+	}
+	for _, s := range in.Statements {
+		if s.FinalizedAt != nil && inPeriod(*s.FinalizedAt) {
+			out = append(out, api.Customer360TimelineEntry{At: *s.FinalizedAt, Kind: api.Customer360TimelineStatement,
+				Summary: fmt.Sprintf("statement revision %d finalized", s.Revision), Ref: s.ID})
+		}
+	}
+	slices.SortStableFunc(out, func(a, b api.Customer360TimelineEntry) int {
+		if c := b.At.Compare(a.At); c != 0 {
+			return c
+		}
+		if c := strings.Compare(a.Kind, b.Kind); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Ref, b.Ref)
+	})
+	if len(out) > api.Customer360MaxTimeline {
+		out = out[:api.Customer360MaxTimeline]
+	}
+	return out
+}
+
+func appLabel(names map[string]string, id string) string {
+	if name := names[id]; name != "" {
+		return name
+	}
+	return "app " + id
+}

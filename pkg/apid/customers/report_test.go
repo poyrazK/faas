@@ -1,0 +1,123 @@
+package customers_test
+
+import (
+	"math"
+	"testing"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/customers"
+	"github.com/onebox-faas/faas/pkg/state"
+)
+
+func TestCostShare(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		cost, customer, app int64
+		want                int64
+	}{
+		{"half", 1000, 50, 100, 500},
+		{"rounds down", 1000, 1, 3, 333},
+		{"capped at whole", 1000, 150, 100, 1000},
+		{"no app time", 1000, 50, 0, 0},
+		{"no customer time", 1000, 0, 100, 0},
+		{"no cost", 0, 50, 100, 0},
+		{"no overflow", math.MaxInt64 / 2, math.MaxInt64 / 4, math.MaxInt64 / 2, math.MaxInt64 / 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := customers.CostShare(tc.cost, tc.customer, tc.app); got != tc.want {
+				t.Fatalf("CostShare(%d, %d, %d) = %d, want %d", tc.cost, tc.customer, tc.app, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestBuildCostMarginAndTimeline(t *testing.T) {
+	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	resolved := start.Add(72 * time.Hour)
+	finalized := start.Add(24 * time.Hour)
+	in := customers.Inputs{
+		Tenant: state.PlatformTenant{ID: "t1", ExternalRef: "customer-42", Name: "Customer 42", Status: "active"},
+		Start:  start, End: now, Now: now,
+		Usage: []state.Customer360AppUsage{
+			{AppID: "a1", Requests: 10, Errors: 1, ComputeMS: 250, ResponseBytes: 100},
+			{AppID: "a2", Requests: 5, ComputeMS: 100, ResponseBytes: 50},
+		},
+		AppRequestTimeMS:  map[string]int64{"a1": 1000, "a2": 100},
+		AppCostMillicents: map[string]int64{"a1": 40_000, "a2": 3_000},
+		CostCurrency:      "USD",
+		AppNames:          map[string]string{"a1": "api", "a2": "worker"},
+		Statements: []state.PlatformTenantStatement{
+			{ID: "s1", PeriodStart: start, PeriodEnd: start.AddDate(0, 1, 0), Revision: 1, Status: "finalized", Currency: "USD", AmountMillicents: 50_000, FinalizedAt: &finalized},
+			{ID: "s0", PeriodStart: start, PeriodEnd: start.AddDate(0, 1, 0), Revision: 0, Status: state.PlatformTenantStatementSuperseded, Currency: "USD", AmountMillicents: 1},
+		},
+		Issues: []state.Customer360Issue{
+			{ID: "i1", AppID: "a1", Title: "boom", State: "resolved", FirstSeenAt: start.Add(time.Hour), ResolvedAt: &resolved, Events: 3, LastEventAt: start.Add(2 * time.Hour)},
+			{ID: "i0", AppID: "a1", Title: "old", State: "open", FirstSeenAt: start.AddDate(0, -1, 0), Events: 1, LastEventAt: start.Add(time.Hour)},
+		},
+		Deployments: []state.Deployment{{ID: "d1", AppID: "a2", Status: "live", CreatedAt: start.Add(48 * time.Hour)}},
+	}
+	out := customers.Build(in)
+
+	// a1: 40,000 × 250/1000 = 10,000; a2: whole app (100 of 100) = 3,000.
+	if out.Cost.CostMillicents != 13_000 || out.Usage.Apps[0].CostMillicents != 10_000 || out.Usage.Apps[1].CostMillicents != 3_000 {
+		t.Fatalf("cost = %+v apps %+v", out.Cost, out.Usage.Apps)
+	}
+	if out.Usage.Requests != 15 || out.Usage.Errors != 1 || out.Usage.ComputeMS != 350 || out.Usage.ResponseBytes != 150 {
+		t.Fatalf("usage = %+v", out.Usage)
+	}
+	if out.Billing.RevenueMillicents != 50_000 || len(out.Billing.Statements) != 1 || out.Billing.Statements[0].ID != "s1" {
+		t.Fatalf("billing = %+v", out.Billing)
+	}
+	if out.Cost.MarginMillicents == nil || *out.Cost.MarginMillicents != 37_000 {
+		t.Fatalf("margin = %v", out.Cost.MarginMillicents)
+	}
+	if out.Cost.Method != api.Customer360CostMethod {
+		t.Fatalf("method = %q", out.Cost.Method)
+	}
+	var kinds []string
+	for _, e := range out.Timeline {
+		kinds = append(kinds, e.Kind+":"+e.Ref)
+	}
+	want := []string{"issue.resolved:i1", "deployment:d1", "statement:s1", "issue.first_seen:i1"}
+	if len(kinds) != len(want) {
+		t.Fatalf("timeline = %v, want %v", kinds, want)
+	}
+	for i := range want {
+		if kinds[i] != want[i] {
+			t.Fatalf("timeline = %v, want %v", kinds, want)
+		}
+	}
+	if out.Timeline[1].Summary != "worker deployment live" {
+		t.Fatalf("deployment summary = %q", out.Timeline[1].Summary)
+	}
+}
+
+func TestBuildNoMarginAcrossCurrencies(t *testing.T) {
+	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	out := customers.Build(customers.Inputs{
+		Tenant: state.PlatformTenant{ID: "t1"}, Start: start, End: start.Add(time.Hour), Now: start.Add(time.Hour),
+		CostCurrency:      "USD",
+		Statements:        []state.PlatformTenantStatement{{ID: "s1", PeriodStart: start, Currency: "EUR", AmountMillicents: 10}},
+		Unavailable:       []string{"usage", "cost", "usage"},
+		Usage:             []state.Customer360AppUsage{{AppID: "a1", ComputeMS: 10}},
+		AppCostMillicents: map[string]int64{"a1": 500},
+	})
+	if out.Cost.MarginMillicents != nil {
+		t.Fatalf("margin across currencies = %d", *out.Cost.MarginMillicents)
+	}
+	// No request time recorded for a1: its cost is named, not guessed.
+	if out.Cost.CostMillicents != 0 || len(out.Cost.UnsharedApps) != 1 || out.Cost.UnsharedApps[0] != "a1" {
+		t.Fatalf("cost = %+v", out.Cost)
+	}
+	if out.Billing.Currency != "EUR" || out.Billing.RevenueMillicents != 10 {
+		t.Fatalf("billing = %+v", out.Billing)
+	}
+	if len(out.Unavailable) != 2 || out.Unavailable[0] != "cost" || out.Unavailable[1] != "usage" {
+		t.Fatalf("unavailable = %v", out.Unavailable)
+	}
+	if out.Issues == nil || out.Usage.Apps == nil || out.Identity.Consumers == nil || out.Timeline == nil {
+		t.Fatal("empty lists must encode as []")
+	}
+}
