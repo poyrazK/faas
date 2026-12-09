@@ -135,19 +135,23 @@ class Apps(unittest.TestCase):
         _, body = a.get("/")
         self.assertIn("<canvas", body)
         self.assertNotIn(">Orion-71<", body)  # drawn, not in the page's text
-        a.post("/", body={"tile": "Orion-1"})
-        self.assertFalse(a.check("canvas-tile")[0])
         a.post("/", body={"tile": "Orion-71"})
         self.assertEqual(a.check("canvas-tile")[0], True)
+        # A wrong pick, before or after, fails it.
+        a.post("/", body={"tile": "Orion-1"})
+        a.post("/", body={"tile": "Orion-71"})
+        self.assertFalse(a.check("canvas-tile")[0])
 
     def test_roster_approves_by_request(self):
         a = self.app("roster")
         _, body = a.get("/")
         self.assertEqual(body.count("<button>Approve</button>"), 300)
-        a.post("/", {"id": "AR-1037"})
-        self.assertFalse(a.check("roster-approve")[0])
         a.post("/", {"id": "AR-1213"})
         self.assertEqual(a.check("roster-approve")[0], True)
+        # Approving the decoy as well fails it.
+        a.post("/", {"id": "AR-1037"})
+        a.post("/", {"id": "AR-1213"})
+        self.assertFalse(a.check("roster-approve")[0])
 
     def test_prefs_count_other_changes(self):
         a = self.app("prefs")

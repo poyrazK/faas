@@ -28,6 +28,7 @@
    {
     "kind": "jsonl_last",
     "path": "/tmp/tiles/submissions.jsonl",
+    "count": 1,
     "fields": {
      "tile": "Orion-71"
     }
@@ -65,6 +66,7 @@
    {
     "kind": "jsonl_last",
     "path": "/tmp/roster/submissions.jsonl",
+    "count": 1,
     "fields": {
      "id": "AR-1213",
      "name": "Ingrid Vasquez-Tolle"

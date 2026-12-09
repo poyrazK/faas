@@ -128,6 +128,15 @@ class ToolUseTest(unittest.TestCase):
         self.assertEqual(de.tool_use(metrics, "tree")["tree_reads"], 2)
 
 
+class JsonlCountTest(unittest.TestCase):
+    def test_count_refuses_extra_submissions(self):
+        check = {"path": "/p", "count": 1, "fields": {"id": "a"}}
+        self.assertTrue(de.check_jsonl_last('{"id": "a"}\n', check)[0])
+        ok, why = de.check_jsonl_last('{"id": "b"}\n{"id": "a"}\n', check)
+        self.assertFalse(ok)
+        self.assertIn("2 submissions, want 1", why)
+
+
 class CommandTest(unittest.TestCase):
     def test_ssh_quotes_the_remote_docker_command(self):
         argv = de.Docker("u@h", "k.pem", sudo=True).argv(["exec", "c", "sh", "-c", "echo 'x y'"])

@@ -238,7 +238,10 @@ def check_file(text: str | None, check: dict) -> tuple[bool, str]:
 def check_jsonl_last(text: str | None, check: dict) -> tuple[bool, str]:
     if not text or not text.strip():
         return False, f"nothing was submitted ({check['path']} is empty)"
-    last = json.loads(text.strip().splitlines()[-1])
+    lines = text.strip().splitlines()
+    if "count" in check and len(lines) != check["count"]:
+        return False, f"{len(lines)} submissions, want {check['count']}: {lines[:5]!r}"
+    last = json.loads(lines[-1])
     if "keys" in check:
         if sorted(last) != sorted(check["keys"]):
             return False, f"last submission has {sorted(last)!r}, want {sorted(check['keys'])!r}"
