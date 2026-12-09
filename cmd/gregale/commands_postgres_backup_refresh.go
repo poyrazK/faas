@@ -37,13 +37,13 @@ func cmdPostgresBackupRefresh(args []string, status bool) int {
 	}
 	if status {
 		if fs.NArg() != 2 || !validPostgresRestoreDrillRunID(fs.Arg(1)) {
-			PrintUsage(os.Stderr, "usage: gregale "+command+" DATABASE OPERATION_ID", command)
+			PrintUsage(os.Stderr, "usage: gregale "+command+" DATABASE OPERATION_ID", "postgres")
 			return 1
 		}
 		operation = fs.Arg(1)
 	} else if fs.NArg() != 1 || operation != "" && !validPostgresRestoreDrillRunID(operation) ||
 		timeout <= 0 || preview && (operation != "" || yes || wait || planDigest != "") {
-		PrintUsage(os.Stderr, "usage: gregale "+command+" DATABASE [--plan | --yes [--operation-id UUID] [--plan-digest DIGEST] [--wait]]", command)
+		PrintUsage(os.Stderr, "usage: gregale "+command+" DATABASE [--plan | --yes [--operation-id UUID] [--plan-digest DIGEST] [--wait]]", "postgres")
 		return 1
 	}
 	if planDigest != "" && !api.ValidBackupRefreshDigest(planDigest) {
