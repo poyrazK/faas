@@ -249,7 +249,7 @@ func TestBrokeredConnectionSwapsOnTheWayOut(t *testing.T) {
 	req, _ := http.NewRequest(http.MethodGet, "https://api.example.com/repos?key="+testPlaceholder, nil)
 	req.Header.Set("Authorization", "Bearer "+testPlaceholder)
 	req.Header.Set("X-Api-Key", testPlaceholder)
-	got, resp := getEcho(t, c, req)
+	got, resp := getEcho(t, c, req) //nolint:bodyclose // getEcho closes the response body.
 	if resp.StatusCode != http.StatusOK || resp.ProtoMajor != 2 {
 		t.Fatalf("status %d proto %s", resp.StatusCode, resp.Proto)
 	}
@@ -268,7 +268,7 @@ func TestBrokeredConnectionSwapsOnTheWayOut(t *testing.T) {
 	req, _ = http.NewRequest(http.MethodGet, "https://api.example.com/", nil)
 	req.Host = "evil.example.com"
 	req.Header.Set("Authorization", "Bearer "+testPlaceholder)
-	if _, resp := getEcho(t, c, req); resp.StatusCode != http.StatusMisdirectedRequest {
+	if _, resp := getEcho(t, c, req); resp.StatusCode != http.StatusMisdirectedRequest { //nolint:bodyclose // getEcho closes the response body.
 		t.Errorf("fronted request = %d", resp.StatusCode)
 	}
 
@@ -277,7 +277,7 @@ func TestBrokeredConnectionSwapsOnTheWayOut(t *testing.T) {
 	plain := client(false, true)
 	req, _ = http.NewRequest(http.MethodGet, "https://www.example.com/", nil)
 	req.Header.Set("Authorization", "Bearer "+testPlaceholder)
-	if got, resp := getEcho(t, plain, req); resp.StatusCode != http.StatusOK || got["auth"] != "Bearer "+testPlaceholder {
+	if got, resp := getEcho(t, plain, req); resp.StatusCode != http.StatusOK || got["auth"] != "Bearer "+testPlaceholder { //nolint:bodyclose // getEcho closes the response body.
 		t.Errorf("spliced host: %d %v", resp.StatusCode, got)
 	}
 
