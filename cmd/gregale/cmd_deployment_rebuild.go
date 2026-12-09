@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"os"
 	"strings"
 	"time"
 
@@ -28,6 +29,7 @@ func cmdDeploymentRebuild(args []string) int {
 	if fs.NArg() != 1 || !api.ValidDeploymentResponseCheckID(deployment) ||
 		(*id == "" && (*apply || *cacheMode != "" && !api.ValidDeploymentRebuildCache(*cacheMode))) ||
 		(*id != "" && (*cacheMode != "" || !api.ValidDeploymentResponseCheckID(*id))) {
+		PrintUsage(os.Stderr, "usage: gregale release rebuild DEPLOYMENT (--cache reuse|bypass | --rebuild ID [--apply] [--watch [--timeout DURATION]])", "release-rebuild")
 		return printErr("Invalid deployment rebuild", errors.New("supply the deployment ID and either --cache reuse|bypass or --rebuild ID [--apply]"))
 	}
 	if *cacheMode == "" {

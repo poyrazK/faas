@@ -92,6 +92,14 @@ func topLevelDispatcher(leaf string) string {
 	if leaf == "cmdAgentConnections" {
 		return "cmdMcp" // gregale mcp connections list|revoke
 	}
+	switch leaf {
+	case "cmdBrowserRepairCheckout":
+		return topLevelDispatcher("cmdPreviewCheckout") // preview checkout --browser-check
+	case "cmdHostedProductionFix":
+		return topLevelDispatcher("cmdPromotionSubmitFix") // promotion submit-fix
+	case "cmdFirstDeploy":
+		return topLevelDispatcher("cmdStart") // start's first deploy
+	}
 	if strings.HasPrefix(leaf, "cmdReleaseEvent") {
 		// gregale deployment recovery|handler-check (cmdDeployment leaves)
 		return topLevelDispatcher("cmdDeployment")
