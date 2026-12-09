@@ -355,7 +355,7 @@ func workspaceRerunInput(original agentstore.SandboxJob, req api.SandboxJobWorks
 	input := agentstore.SandboxJobInput{
 		CreateSandboxJobRequest: api.CreateSandboxJobRequest{
 			Command: stored.Command, Artifact: stored.Artifact, Network: stored.Network, TimeoutSeconds: stored.TimeoutSeconds,
-			Template: stored.Template, Secrets: req.Secrets,
+			Template: stored.Template, Secrets: req.Secrets, Docker: stored.Docker,
 		},
 		TemplateID: stored.TemplateID, TemplateBuild: stored.TemplateBuild, RerunOf: original.ID,
 		WorkspaceSource: &req.SandboxJobWorkspaceSource,
