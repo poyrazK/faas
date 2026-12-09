@@ -73,6 +73,10 @@ func TestLogsOnlyAppAgentsCanBeDisconnected(t *testing.T) {
 			if len(list.Items) != 1 || list.Items[0].ID != token.ID || list.Items[0].AppID != app.ID || list.Items[0].Kind != api.AgentConnectionAppAgent || !api.IsAppLogsOnlyScope(list.Items[0].Scopes) {
 				t.Fatalf("logs-only inventory=%+v", list)
 			}
+			eligible, err := agentconnections.Connected(t.Context(), f.store, f.acct.ID)
+			if err != nil || len(eligible) != 0 {
+				t.Fatalf("logs-only credential must not be eligible for Data API grants: %v, %v", eligible, err)
+			}
 			if method == "one" {
 				out = f.call(agentconnections.Revoke(f.deps), http.MethodDelete, "/v1/agent-connections/"+token.ID, nil, "")
 				if out.Code != http.StatusNoContent {
