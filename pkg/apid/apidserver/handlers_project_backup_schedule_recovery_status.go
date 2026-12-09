@@ -36,12 +36,12 @@ func (s *server) getProjectBackupScheduleRecoveryStatus(w http.ResponseWriter, r
 		r = r.Clone(ctx)
 		r.URL.RawQuery = query.Encode()
 	}
-	r, status, ok := s.readProjectBackupScheduleRecovery(ctx, w, r, acct)
+	ctx, status, ok := s.readProjectBackupScheduleRecovery(ctx, w, r, acct)
 	if !ok {
 		return
 	}
 	if checkPromotion {
-		recheck := s.recheckBackupSchedulePromotion(r.Context(), acct, status.ProjectBackupScheduleRecoveryScope)
+		recheck := s.recheckBackupSchedulePromotion(ctx, acct, status.ProjectBackupScheduleRecoveryScope)
 		status.PromotionRecheck = &recheck
 	}
 	writeJSON(w, http.StatusOK, status)
@@ -79,17 +79,16 @@ func (s *server) recheckBackupSchedulePromotion(ctx context.Context, acct state.
 	return recheck
 }
 
-func (s *server) readProjectBackupScheduleRecovery(ctx context.Context, w http.ResponseWriter, r *http.Request, acct state.Account) (*http.Request, api.ProjectBackupScheduleRecoveryStatus, bool) {
+func (s *server) readProjectBackupScheduleRecovery(ctx context.Context, w http.ResponseWriter, r *http.Request, acct state.Account) (context.Context, api.ProjectBackupScheduleRecoveryStatus, bool) {
 	ctx, run, ok := s.readScopedProjectBackupScheduleFirstRun(ctx, w, r, acct)
 	if !ok {
-		return r, api.ProjectBackupScheduleRecoveryStatus{}, false
+		return nil, api.ProjectBackupScheduleRecoveryStatus{}, false
 	}
 	grant, _ := projectaccess.From(ctx)
 	status := api.ProjectBackupScheduleRecoveryStatus{ProjectBackupScheduleRecoveryScope: run.RecoveryScope(grant.Org.Slug)}
 	status.PromotionChecks = status.RecoveryPromotionChecks(grant.Org.Slug)
-	r = r.WithContext(ctx)
 	status.Recovery, ok = s.readBackupScheduleRecoveryReceipt(ctx, w, acct, status.ProjectBackupScheduleRecoveryScope)
-	return r, status, ok
+	return ctx, status, ok
 }
 
 func (s *server) readBackupScheduleRecoveryReceipt(ctx context.Context, w http.ResponseWriter, acct state.Account, scope api.ProjectBackupScheduleRecoveryScope) (api.BackupScheduleRecoveryReceipt, bool) {
@@ -133,12 +132,13 @@ func (s *server) startProjectBackupScheduleRecovery(w http.ResponseWriter, r *ht
 		}
 		request.RecoveryWebhook = &ref
 	}
-	r, status, ok := s.readProjectBackupScheduleRecovery(r.Context(), w, r, acct)
+	ctx, status, ok := s.readProjectBackupScheduleRecovery(r.Context(), w, r, acct)
 	if !ok {
 		return
 	}
+	r = r.WithContext(ctx)
 	target := postgresexport.BackupScheduleRecoveryTarget{
-		ProjectOwner: acct.ID, Organization: managedpostgres.Organization(r.Context()),
+		ProjectOwner: acct.ID, Organization: managedpostgres.Organization(ctx),
 		ProjectID: status.ProjectID, PlanID: status.PlanID, DatabaseID: status.DatabaseID, Webhook: request.RecoveryWebhook,
 	}
 	if status.Recovery.Status == api.BackupScheduleRecoveryNotStarted {
@@ -182,7 +182,7 @@ func (s *server) startProjectBackupScheduleRecovery(w http.ResponseWriter, r *ht
 			return
 		}
 	}
-	if err := s.postgresBackupSchedules.StartScheduleRecovery(r.Context(), target, operation, request.PlanDigest); err != nil {
+	if err := s.postgresBackupSchedules.StartScheduleRecovery(ctx, target, operation, request.PlanDigest); err != nil {
 		switch {
 		case errors.Is(err, postgresexport.ErrBackupScheduleRecoveryAlreadyStarted):
 			api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.BackupScheduleRecoveryAlreadyStarted,
@@ -197,7 +197,7 @@ func (s *server) startProjectBackupScheduleRecovery(w http.ResponseWriter, r *ht
 		}
 		return
 	}
-	if status.Recovery, ok = s.readBackupScheduleRecoveryReceipt(r.Context(), w, acct, status.ProjectBackupScheduleRecoveryScope); ok {
+	if status.Recovery, ok = s.readBackupScheduleRecoveryReceipt(ctx, w, acct, status.ProjectBackupScheduleRecoveryScope); ok {
 		writeJSON(w, http.StatusAccepted, status)
 	}
 }

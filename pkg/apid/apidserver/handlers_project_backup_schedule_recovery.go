@@ -23,11 +23,11 @@ func (s *server) previewProjectBackupScheduleRecovery(w http.ResponseWriter, r *
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	r, status, ok := s.readProjectBackupScheduleRecovery(ctx, w, r, acct)
+	ctx, status, ok := s.readProjectBackupScheduleRecovery(ctx, w, r, acct)
 	if !ok {
 		return
 	}
-	grant, _ := projectaccess.From(r.Context())
+	grant, _ := projectaccess.From(ctx)
 	preview := api.ProjectBackupScheduleRecoveryPreview{
 		ProjectBackupScheduleRecoveryScope: status.ProjectBackupScheduleRecoveryScope,
 		Status:                             api.BackupScheduleRecoveryBlocked, ReasonCode: api.BackupScheduleRecoveryFirstRunNotRetryable,
@@ -40,7 +40,7 @@ func (s *server) previewProjectBackupScheduleRecovery(w http.ResponseWriter, r *
 	case run.Status == "superseded":
 		preview.Status, preview.ReasonCode = api.BackupScheduleRecoverySuperseded, api.BackupScheduleRecoveryRevisionChanged
 	case run.RetryableDeliveryFailure() && isBackupScheduleDatabaseID(status.ScheduleRevision):
-		if _, ok := s.reviewProjectBackupScheduleRecovery(w, r, acct, &preview); !ok {
+		if _, ok := s.reviewProjectBackupScheduleRecovery(w, r.WithContext(ctx), acct, &preview); !ok {
 			return
 		}
 		if preview.RefreshPlan != nil {
