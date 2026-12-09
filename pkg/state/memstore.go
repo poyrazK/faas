@@ -8851,6 +8851,7 @@ func (m *MemStore) UpsertGithubInstallBinding(_ context.Context, b GitHubBinding
 	// Mirrors PgStore: a re-bind keeps the app's GitHub policy.
 	b.ProductionTrigger = m.githubBindings[b.AppID].ProductionTrigger
 	b.PreviewsOff = m.githubBindings[b.AppID].PreviewsOff
+	b.NativePreviewRequired = m.githubBindings[b.AppID].NativePreviewRequired
 	m.githubBindings[b.AppID] = b
 	return nil
 }
@@ -8882,6 +8883,9 @@ func (m *MemStore) UpdateGitHubAppPolicy(_ context.Context, appID, accountID str
 	}
 	if patch.CIGate != nil {
 		b.CIGate = *patch.CIGate
+	}
+	if patch.NativePreviewRequired != nil {
+		b.NativePreviewRequired = *patch.NativePreviewRequired
 	}
 	m.githubBindings[appID] = b
 	return nil

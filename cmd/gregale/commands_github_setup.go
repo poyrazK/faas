@@ -280,6 +280,28 @@ func cmdGithubSetup(args []string) int {
 	if *previewMode != "" {
 		policyPatch.PreviewMode = previewMode
 	}
+	// Native enrollment changes only preview policy unless the caller explicitly
+	// asks setup to render a workflow. In particular, --force alone is not a
+	// request to reset a production workflow or its saved CI gate.
+	nativePreviewSet, renderWorkflow := false, false
+	fs.Visit(func(flag *flag.Flag) {
+		switch flag.Name {
+		case "native-preview-verification":
+			nativePreviewSet = true
+		case "verify-preview", "workflow", "rollout", "wait-for", "verify-production",
+			"require-browser-check", "require-github-check", "require-deployment-check",
+			"after-production-verified", "browser-checks", "require-preview-browser-check",
+			"pinned-sha", "pin-action":
+			renderWorkflow = true
+		}
+	})
+	renderWorkflow = !nativePreviewSet || renderWorkflow
+	if !renderWorkflow {
+		policyPatch.ProductionTrigger = nil
+	}
+	if nativePreviewSet {
+		policyPatch.NativePreviewRequired = nativePreview
+	}
 	previewCheckPath := verification.Path
 	var nativeContractPath string
 	if *dryRun {
@@ -310,7 +332,11 @@ func cmdGithubSetup(args []string) int {
 		if err != nil {
 			return printErr("Could not inspect the workflow file", err)
 		}
-		changed := !exists || !bytes.Equal(existing, []byte(desired))
+		if !renderWorkflow {
+			desired = ""
+			workflowPath = ""
+		}
+		changed := renderWorkflow && (!exists || !bytes.Equal(existing, []byte(desired)))
 		if exists && changed && !*force {
 			return printErr("Workflow already exists", fmt.Errorf("%s differs from the generated workflow; review it or rerun with --force", workflowPath))
 		}
@@ -401,12 +427,21 @@ func cmdGithubSetup(args []string) int {
 		if flag := githubSetupProjectOnlyFlag(fs); flag != "" {
 			return printErr("--"+flag+" needs a project-backed app", errors.New("an app without a project can bind a repository, hand production deploys to GitHub Actions and turn previews on or off; preview tuning, root directory, ignored paths and branch mappings are project settings"))
 		}
-		policyPatch = &api.GitHubDeploymentPolicyPatch{ProductionTrigger: policyPatch.ProductionTrigger, PreviewEnabled: policyPatch.PreviewEnabled}
+		policyPatch = &api.GitHubDeploymentPolicyPatch{
+			ProductionTrigger: policyPatch.ProductionTrigger, PreviewEnabled: policyPatch.PreviewEnabled,
+			NativePreviewRequired: policyPatch.NativePreviewRequired,
+		}
+	}
+	if nativePreviewSet && currentPolicy.NativePreviewRequired == nil {
+		return printErr("Native preview policy unavailable", errors.New("this Gregale API cannot persist a required native preview check"))
 	}
 	if *nativePreview {
-		sourceRoot := currentPolicy.RootDir
-		if policyPatch.RootDir != nil {
-			sourceRoot = *policyPatch.RootDir
+		sourceRoot := currentPolicy.WorkloadRootDir
+		if sourceRoot == "" {
+			sourceRoot = currentPolicy.RootDir
+			if policyPatch.RootDir != nil {
+				sourceRoot = *policyPatch.RootDir
+			}
 		}
 		previewCheckPath, nativeContractPath, err = githubSetupReadNativePreviewContract(root, sourceRoot)
 		if err != nil {
@@ -451,7 +486,13 @@ func cmdGithubSetup(args []string) int {
 		}
 		policyPatch.CIGate = &gate
 	} else if currentPolicy.CIGate != nil {
-		policyPatch.CIGate = &api.GitHubCIGate{}
+		if nativePreviewSet {
+			if renderWorkflow {
+				return printErr("Production workflow uses a saved CI gate", errors.New("pass --wait-for with its CI workflow name when regenerating the production workflow"))
+			}
+		} else {
+			policyPatch.CIGate = &api.GitHubCIGate{}
+		}
 	}
 	actionSHA := *pinnedSHA
 	if *pinAction {
@@ -468,7 +509,10 @@ func cmdGithubSetup(args []string) int {
 	if err != nil {
 		return printErr("Could not inspect the workflow file", err)
 	}
-	changed := !exists || !bytes.Equal(existing, []byte(desired))
+	if !renderWorkflow {
+		workflowPath = ""
+	}
+	changed := renderWorkflow && (!exists || !bytes.Equal(existing, []byte(desired)))
 	if exists && changed && !*force {
 		return printErr("Workflow already exists", fmt.Errorf("%s differs from the generated workflow; review it or rerun with --force", workflowPath))
 	}
@@ -527,7 +571,20 @@ func cmdGithubSetup(args []string) int {
 		receipt.ActionUpdatesWritten = true
 	}
 	if policyPatch != nil {
-		policy, err := client.PatchGitHubDeploymentPolicy(ctx, positional[0], *policyPatch)
+		patch := *policyPatch
+		separateNative := patch.NativePreviewRequired != nil && currentPolicy.ProjectID != ""
+		if separateNative {
+			patch.NativePreviewRequired = nil
+		}
+		policy, err := client.PatchGitHubDeploymentPolicy(ctx, positional[0], patch)
+		if err == nil && separateNative {
+			policy, err = client.PatchGitHubDeploymentPolicy(ctx, positional[0], api.GitHubDeploymentPolicyPatch{
+				NativePreviewRequired: policyPatch.NativePreviewRequired,
+			})
+		}
+		if err == nil && nativePreviewSet && (policy.NativePreviewRequired == nil || *policy.NativePreviewRequired != *nativePreview) {
+			err = errors.New("Gregale did not confirm the native preview requirement")
+		}
 		if err != nil {
 			if changed {
 				if rollbackErr := restoreGithubSetupWorkflow(workflowFile, existing, exists); rollbackErr != nil {

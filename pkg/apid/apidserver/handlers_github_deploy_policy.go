@@ -27,6 +27,7 @@ type githubDeployPolicyResponse struct {
 	PreviewBrowserAdvisory bool                       `json:"preview_browser_advisory,omitempty"`
 	PreviewBrowserWorkflow string                     `json:"preview_browser_workflow,omitempty"`
 	PreviewMode            state.PreviewMode          `json:"preview_mode"`
+	NativePreviewRequired  *bool                      `json:"native_preview_required,omitempty"`
 }
 
 type githubDeployPolicyPatch struct {
@@ -43,6 +44,7 @@ type githubDeployPolicyPatch struct {
 	PreviewBrowserWorkflow *string                        `json:"preview_browser_workflow,omitempty"`
 	RequirePreviewBrowser  *api.PreviewBrowserRequirement `json:"require_preview_browser,omitempty"`
 	PreviewMode            *state.PreviewMode             `json:"preview_mode,omitempty"`
+	NativePreviewRequired  *bool                          `json:"native_preview_required,omitempty"`
 }
 
 func githubDeployPolicyDTO(policy state.GitHubDeployPolicy, app state.App) githubDeployPolicyResponse {
@@ -122,6 +124,17 @@ func (s *server) appGitHubDeployPolicy(ctx context.Context, app state.App, acct 
 	return policy, nil
 }
 
+func (s *server) writeGitHubDeployPolicy(w http.ResponseWriter, r *http.Request, app state.App, policy state.GitHubDeployPolicy) {
+	response := githubDeployPolicyDTO(policy, app)
+	binding, err := s.store.GetGithubInstallBindingForApp(r.Context(), app.ID, app.AccountID)
+	if err != nil && !errors.Is(err, state.ErrNotFound) {
+		api.WriteProblem(w, api.ErrCapacity("could not read the GitHub binding"))
+		return
+	}
+	response.NativePreviewRequired = &binding.NativePreviewRequired
+	writeJSON(w, http.StatusOK, response)
+}
+
 func (s *server) getGitHubDeployPolicy(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	app, ok := s.loadApp(w, r, acct, r.PathValue("slug"))
 	if !ok {
@@ -133,7 +146,7 @@ func (s *server) getGitHubDeployPolicy(w http.ResponseWriter, r *http.Request, a
 			api.WriteProblem(w, problem)
 			return
 		}
-		writeJSON(w, http.StatusOK, githubDeployPolicyDTO(policy, app))
+		s.writeGitHubDeployPolicy(w, r, app, policy)
 		return
 	}
 	policy, problem := s.githubDeployPolicyForApp(r, app, acct)
@@ -141,7 +154,7 @@ func (s *server) getGitHubDeployPolicy(w http.ResponseWriter, r *http.Request, a
 		api.WriteProblem(w, problem)
 		return
 	}
-	writeJSON(w, http.StatusOK, githubDeployPolicyDTO(policy, app))
+	s.writeGitHubDeployPolicy(w, r, app, policy)
 }
 
 func (s *server) patchGitHubDeployPolicy(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -162,6 +175,22 @@ func (s *server) patchGitHubDeployPolicy(w http.ResponseWriter, r *http.Request,
 	if err := decodeJSON(r, &req); err != nil {
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
 			"Invalid GitHub deployment policy", err.Error()))
+		return
+	}
+	if req.NativePreviewRequired != nil {
+		if req != (githubDeployPolicyPatch{NativePreviewRequired: req.NativePreviewRequired}) {
+			api.WriteProblem(w, api.ErrValidation("submit the native preview requirement separately from project policy changes"))
+			return
+		}
+		if *req.NativePreviewRequired && current.PreviewMode == state.PreviewModeBranch {
+			api.WriteProblem(w, api.ErrValidation("switch to app-mode previews before requiring native preview verification"))
+			return
+		}
+		if problem := s.updateAppGitHubPolicy(r, app, acct, state.GitHubAppPolicyPatch{NativePreviewRequired: req.NativePreviewRequired}); problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
+		s.writeGitHubDeployPolicy(w, r, app, current)
 		return
 	}
 	if req.RequirePreviewBrowser != nil {
@@ -219,7 +248,7 @@ func (s *server) patchGitHubDeployPolicy(w http.ResponseWriter, r *http.Request,
 		api.WriteProblem(w, problem)
 		return
 	}
-	writeJSON(w, http.StatusOK, githubDeployPolicyDTO(stored, app))
+	s.writeGitHubDeployPolicy(w, r, app, stored)
 }
 
 // patchAppGitHubPolicy sets the production trigger and preview switch of an
@@ -243,9 +272,9 @@ func (s *server) patchAppGitHubPolicy(w http.ResponseWriter, r *http.Request, ap
 			"production_trigger must be webhook or actions"))
 		return
 	}
-	if req.ProductionTrigger != nil || req.PreviewEnabled != nil || req.CIGate != nil {
+	if req.ProductionTrigger != nil || req.PreviewEnabled != nil || req.CIGate != nil || req.NativePreviewRequired != nil {
 		if problem := s.updateAppGitHubPolicy(r, app, acct, state.GitHubAppPolicyPatch{
-			ProductionTrigger: req.ProductionTrigger, PreviewEnabled: req.PreviewEnabled, CIGate: req.CIGate,
+			ProductionTrigger: req.ProductionTrigger, PreviewEnabled: req.PreviewEnabled, CIGate: req.CIGate, NativePreviewRequired: req.NativePreviewRequired,
 		}); problem != nil {
 			api.WriteProblem(w, problem)
 			return
@@ -256,7 +285,7 @@ func (s *server) patchAppGitHubPolicy(w http.ResponseWriter, r *http.Request, ap
 		api.WriteProblem(w, problem)
 		return
 	}
-	writeJSON(w, http.StatusOK, githubDeployPolicyDTO(policy, app))
+	s.writeGitHubDeployPolicy(w, r, app, policy)
 }
 
 // updateAppGitHubPolicy stores patch on app's binding and audits it.
@@ -283,6 +312,9 @@ func (s *server) updateAppGitHubPolicy(r *http.Request, app state.App, acct stat
 		fields["preview_enabled"] = *patch.PreviewEnabled
 	}
 	acctID := acct.ID
+	if patch.NativePreviewRequired != nil {
+		fields["native_preview_required"] = *patch.NativePreviewRequired
+	}
 	s.audit.Emit(r.Context(), "github.deploy_policy.updated", &acctID, fields)
 	return nil
 }

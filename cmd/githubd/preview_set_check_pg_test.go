@@ -110,8 +110,33 @@ func TestLoadPRPreviewSetCheck_CurrentHeadAndFullClosure(t *testing.T) {
 	}
 	check, err = loadPRPreviewSetCheck(ctx, pool, 77, set.RepoFullName, 42, shaA)
 	if err != nil || !check.Verified || !strings.Contains(check.Summary, "Application response verified (HTTP 200)") ||
-		!strings.Contains(check.Summary, "deployment="+proof.DeploymentID) || !strings.Contains(check.Summary, shaA) {
+		!strings.Contains(check.Summary, "/deployments/"+proof.DeploymentID+")") || !strings.Contains(check.Summary, shaA) {
 		t.Fatalf("current preview verification = (%+v, %v)", check, err)
+	}
+	// An enrolled parent must fail a live preview that only has a manual
+	// receipt. Both the native requirement and the exact native receipt are
+	// needed before the GitHub App check can succeed.
+	parentID := uuid.NewString()
+	if _, err := pool.Exec(ctx, `insert into apps (id, account_id, slug, ram_mb, max_concurrency, project_id)
+		values ($1, $2, 'preview-set-api', 256, 1, $3)`, parentID, accountID, projectID); err != nil {
+		t.Fatal(err)
+	}
+	if err := sets.UpsertGithubInstallBinding(ctx, state.GitHubBinding{AccountID: accountID, AppID: parentID,
+		InstallID: 77, RepoFullName: set.RepoFullName, BindingID: uuid.NewString()}); err != nil {
+		t.Fatal(err)
+	}
+	required := true
+	if err := sets.UpdateGitHubAppPolicy(ctx, parentID, accountID, state.GitHubAppPolicyPatch{NativePreviewRequired: &required}); err != nil {
+		t.Fatal(err)
+	}
+	check, err = loadPRPreviewSetCheck(ctx, pool, 77, set.RepoFullName, 42, shaA)
+	if err != nil || check.Verified || check.Phase != githubdgrpc.CheckPhaseFailed ||
+		!strings.Contains(check.Summary, "verification unavailable") {
+		t.Fatalf("required native preview accepted a manual receipt = (%+v, %v)", check, err)
+	}
+	required = false
+	if err := sets.UpdateGitHubAppPolicy(ctx, parentID, accountID, state.GitHubAppPolicyPatch{NativePreviewRequired: &required}); err != nil {
+		t.Fatal(err)
 	}
 	failedProof := proof
 	failedProof.HTTPStatus, failedProof.Verified = 503, false
@@ -121,7 +146,7 @@ func TestLoadPRPreviewSetCheck_CurrentHeadAndFullClosure(t *testing.T) {
 	check, err = loadPRPreviewSetCheck(ctx, pool, 77, set.RepoFullName, 42, shaA)
 	if err != nil || check.Verified || check.Phase != githubdgrpc.CheckPhaseLive ||
 		!strings.Contains(check.Summary, "Application response check returned HTTP 503") ||
-		!strings.Contains(check.Summary, "deployment="+proof.DeploymentID) {
+		!strings.Contains(check.Summary, "/deployments/"+proof.DeploymentID+")") {
 		t.Fatalf("failed response with a ready preview = (%+v, %v)", check, err)
 	}
 	// GitHub keys the static check by repository and commit, not PR. A second

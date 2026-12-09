@@ -259,7 +259,8 @@ func TestCmdGithubSetupNativePreviewUsesSourceContract(t *testing.T) {
 	}
 	if receipt.VerifyPreview != "/qualification" || receipt.PolicyPatch == nil ||
 		receipt.PolicyPatch.PreviewEnabled == nil || !*receipt.PolicyPatch.PreviewEnabled ||
-		receipt.WorkflowWritten || strings.Contains(receipt.WorkflowContent, "verify-preview:") {
+		receipt.WorkflowWritten || receipt.WorkflowContent != "" || receipt.PolicyPatch.ProductionTrigger != nil ||
+		receipt.PolicyPatch.NativePreviewRequired == nil || !*receipt.PolicyPatch.NativePreviewRequired {
 		t.Fatalf("native setup receipt = %+v", receipt)
 	}
 	first := receipt.FirstPreview
@@ -299,7 +300,7 @@ func TestCmdGithubSetupNativePreviewChecksAccountBeforeWriting(t *testing.T) {
 				case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/api/github":
 					_, _ = w.Write([]byte(`{"connected":true,"installation_id":42,"repo_full_name":"acme/api","production_branch":"main"}`))
 				case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/api/github/deployment-policy":
-					_, _ = w.Write([]byte(`{"production_trigger":"actions","preview_mode":"app"}`))
+					_, _ = w.Write([]byte(`{"production_trigger":"actions","preview_mode":"app","native_preview_required":false,"ci_gate":{"workflow":".github/workflows/ci.yml","deploy_workflow":".github/workflows/gregale.yml"}}`))
 				case r.Method == http.MethodGet && r.URL.Path == "/v1/capabilities":
 					_ = json.NewEncoder(w).Encode(api.CapabilitiesResponse{Capabilities: []api.CapabilityStatus{
 						{Key: "verification-contracts", Enabled: enabled},
@@ -307,10 +308,11 @@ func TestCmdGithubSetupNativePreviewChecksAccountBeforeWriting(t *testing.T) {
 				case r.Method == http.MethodPatch && r.URL.Path == "/v1/apps/api/github/deployment-policy":
 					policyWrites++
 					var patch api.GitHubDeploymentPolicyPatch
-					if err := json.NewDecoder(r.Body).Decode(&patch); err != nil || patch.PreviewEnabled == nil || !*patch.PreviewEnabled {
+					if err := json.NewDecoder(r.Body).Decode(&patch); err != nil || patch.PreviewEnabled == nil || !*patch.PreviewEnabled ||
+						patch.ProductionTrigger != nil || patch.CIGate != nil || patch.NativePreviewRequired == nil || !*patch.NativePreviewRequired {
 						t.Errorf("native preview policy patch = %+v, %v", patch, err)
 					}
-					_, _ = w.Write([]byte(`{"production_trigger":"actions","preview_mode":"app","preview_enabled":true}`))
+					_, _ = w.Write([]byte(`{"production_trigger":"actions","preview_mode":"app","preview_enabled":true,"native_preview_required":true}`))
 				default:
 					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 					http.NotFound(w, r)
@@ -325,13 +327,21 @@ func TestCmdGithubSetupNativePreviewChecksAccountBeforeWriting(t *testing.T) {
 			osStdout, jsonOutput = &out, true
 			t.Cleanup(func() { osStdout, jsonOutput = originalOut, originalJSON })
 
-			code := cmdGithubSetup([]string{"api", "--native-preview-verification"})
-			workflow, err := os.ReadFile(filepath.Join(root, defaultGithubSetupWorkflow))
+			const stagedWorkflow = "jobs:\n  staged-production:\n    steps: []\n"
+			workflowFile := filepath.Join(root, defaultGithubSetupWorkflow)
+			if err := os.MkdirAll(filepath.Dir(workflowFile), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(workflowFile, []byte(stagedWorkflow), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			code := cmdGithubSetup([]string{"api", "--native-preview-verification", "--force"})
+			workflow, err := os.ReadFile(workflowFile)
 			if enabled {
-				if code != 0 || policyWrites != 1 || err != nil || strings.Contains(string(workflow), "verify-preview:") {
+				if code != 0 || policyWrites != 1 || err != nil || string(workflow) != stagedWorkflow {
 					t.Fatalf("enabled native setup = %d, writes %d, workflow error %v: %s", code, policyWrites, err, out.String())
 				}
-			} else if code == 0 || policyWrites != 0 || !os.IsNotExist(err) {
+			} else if code == 0 || policyWrites != 0 || err != nil || string(workflow) != stagedWorkflow {
 				t.Fatalf("unavailable native setup = %d, writes %d, workflow error %v: %s", code, policyWrites, err, out.String())
 			}
 		})

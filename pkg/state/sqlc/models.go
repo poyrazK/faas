@@ -1583,6 +1583,7 @@ type App struct {
 	OwnerHomeNodeID                   pgtype.UUID
 	RouteOfAppID                      pgtype.UUID
 	GithubCiGate                      []byte
+	GithubNativePreviewRequired       bool
 }
 
 type AppApiRoute struct {

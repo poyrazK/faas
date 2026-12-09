@@ -82,10 +82,14 @@ func (next githubSetupFirstPreview) write(receipt githubSetupReceipt) {
 		_, _ = fmt.Fprintln(osStdout, "  Apply setup first.")
 	}
 	if next.ContractPath != "" {
-		_, _ = fmt.Fprintf(osStdout, "  Commit and push %s and any changes to %s, then open a ready-for-review PR.\n", next.ContractPath, receipt.WorkflowPath)
+		files := next.ContractPath
+		if receipt.WorkflowPath != "" {
+			files += " and any changes to " + receipt.WorkflowPath
+		}
+		_, _ = fmt.Fprintf(osStdout, "  Commit and push %s, then open a ready-for-review PR.\n", files)
 		_, _ = fmt.Fprintf(osStdout, "  The GitHub App check starting with %q runs GET %s on the current head and links to the exact review or logs.\n", next.CheckNamePrefix, receipt.VerifyPreview)
 		_, _ = fmt.Fprintln(osStdout, "  This GET also gates deployments that use the same contract.")
-		_, _ = fmt.Fprintln(osStdout, "  Confirm the native check on a test PR before replacing a required Actions check.")
+		_, _ = fmt.Fprintln(osStdout, "  Confirm the required native check on a test PR before changing branch protection.")
 	} else {
 		_, _ = fmt.Fprintf(osStdout, "  Commit and push %s if needed, then open a ready-for-review PR.\n", receipt.WorkflowPath)
 		_, _ = fmt.Fprintf(osStdout, "  Wait for %q to pass GET %s on the current head. Its summary links to the exact review or logs.\n", next.CheckName, receipt.VerifyPreview)
@@ -102,7 +106,7 @@ func githubSetupReadNativePreviewContract(repoRoot, sourceRoot string) (path, co
 	if err != nil {
 		return "", "", err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 
 	info, err := root.Lstat(relative)
 	if errors.Is(err, os.ErrNotExist) {
@@ -118,7 +122,7 @@ func githubSetupReadNativePreviewContract(repoRoot, sourceRoot string) (path, co
 	if err != nil {
 		return "", "", err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 
 	raw, err := io.ReadAll(io.LimitReader(file, verifycontract.MaxContractBytes+1))
 	if err != nil {

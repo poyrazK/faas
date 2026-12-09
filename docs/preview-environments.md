@@ -80,7 +80,13 @@ gregale github setup shop-api --repo OWNER/REPO --native-preview-verification
 
 Setup reads the contract at the workload's source root, validates the
 selected GET, and checks whether the account can use verification contracts.
-The handoff shows the committed file and the GitHub App check name prefix.
+Setup records an app-level requirement so a preview with a missing contract,
+missing selection, or missing exact-release receipt cannot pass the GitHub
+App check. The handoff shows the contract file and the check name prefix.
+The preview-only invocation preserves existing production workflows and
+their CI gates. Keep any required Actions check until the native check has
+passed on a test PR. To remove the native requirement, run setup again with
+`--native-preview-verification=false`.
 A project using branch previews can select app mode with `--preview-mode app`.
 A dry run validates the local file and prints the handoff without contacting
 Gregale. The selected GET also gates other deployments that use the contract.

@@ -84,9 +84,10 @@ type GitHubAppPolicyStore interface {
 // GitHubAppPolicyPatch names the fields of an app's GitHub policy to change;
 // a nil field is left as it is. An empty trigger restores the webhook.
 type GitHubAppPolicyPatch struct {
-	CIGate            *api.GitHubCIGate
-	ProductionTrigger *ProductionTrigger
-	PreviewEnabled    *bool
+	CIGate                *api.GitHubCIGate
+	ProductionTrigger     *ProductionTrigger
+	PreviewEnabled        *bool
+	NativePreviewRequired *bool
 }
 
 // Validate rejects an unknown production trigger.

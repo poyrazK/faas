@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/githubscope"
@@ -108,7 +109,11 @@ func loadPRPreviewSetCheck(ctx context.Context, pool *pgxpool.Pool, installation
 		if err != nil {
 			return previewSetCheck{}, err
 		}
-		workloadChecks, err := state.ReadNativePRPreviewWorkloadVerifications(ctx, store, candidate, members, previewVerificationDashboardHost())
+		required, err := state.GitHubNativePreviewRequirements(ctx, store, candidate, members)
+		if err != nil {
+			return previewSetCheck{}, fmt.Errorf("githubd: read the required native preview policy: %w", err)
+		}
+		workloadChecks, err := state.ReadNativePRPreviewWorkloadVerifications(ctx, store, candidate, members, previewVerificationDashboardHost(), required)
 		if err != nil {
 			return previewSetCheck{}, fmt.Errorf("githubd: load preview workload responses: %w", err)
 		}
@@ -407,7 +412,12 @@ func withPreviewVerification(check previewSetCheck, rootAppID, head string, memb
 		check.Verified = proof.Verified
 		if check.Verified {
 			check.Summary += fmt.Sprintf("\n\nApplication response verified (HTTP %d).", proof.HTTPStatus)
-			if reviewURL := api.PreviewDeploymentReviewURL(previewVerificationDashboardHost(), proof.RootSlug, proof.DeploymentID); reviewURL != "" {
+			host := previewVerificationDashboardHost()
+			reviewURL := api.PreviewDeploymentReviewURL(host, proof.RootSlug, proof.DeploymentID)
+			if recorded, err := url.Parse(proof.ReviewURL); err == nil && api.PreviewVerificationReviewHead(recorded.RawQuery) == head {
+				reviewURL = api.PreviewVerificationReviewURL(host, proof.RootSlug, proof.DeploymentID, head)
+			}
+			if reviewURL != "" {
 				check.Summary += " [Open verified deployment](" + reviewURL + ")."
 			}
 		} else {

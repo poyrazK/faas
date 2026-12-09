@@ -31,8 +31,10 @@ T = TypeVar("T", bound="GitHubDeploymentPolicyPatch")
 class GitHubDeploymentPolicyPatch:
     """Partial replacement for a project's GitHub deployment policy."""
 
+    native_preview_required: bool | Unset = UNSET
+    """ Require an exact native response receipt for this app's GitHub preview check. """
     ci_gate: GitHubCIGate | Unset = UNSET
-    """The upstream CI workflow file and the deploy workflow file for GitHub CI-gated releases."""
+    """ The upstream CI workflow file and the deploy workflow file for GitHub CI-gated releases. """
     root_dir: str | Unset = UNSET
     ignored_paths: list[str] | Unset = UNSET
     preview_enabled: bool | Unset = UNSET
@@ -42,15 +44,18 @@ class GitHubDeploymentPolicyPatch:
     preview_service_policy: GitHubDeploymentPolicyPatchPreviewServicePolicy | Unset = UNSET
     production_trigger: GitHubDeploymentPolicyPatchProductionTrigger | Unset = UNSET
     preview_browser_spec: str | Unset = UNSET
-    """New or changed Playwright spec to prepare in advisory mode. An empty value clears the check."""
+    """ New or changed Playwright spec to prepare in advisory mode. An empty value clears the check. """
     preview_browser_workflow: str | Unset = UNSET
-    """YAML workflow path directly under .github/workflows. Defaults to .github/workflows/gregale.yml for a new
-    check."""
+    """ YAML workflow path directly under .github/workflows. Defaults to .github/workflows/gregale.yml for a new
+    check. """
     require_preview_browser: PreviewBrowserRequirement | Unset = UNSET
-    """Current passing browser check to require for the project. Provide this field on its own in the policy patch."""
+    """ Current passing browser check to require for the project. Provide this field on its own in the policy patch.
+    """
     preview_mode: GitHubDeploymentPolicyPatchPreviewMode | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
+        native_preview_required = self.native_preview_required
+
         ci_gate: dict[str, Any] | Unset = UNSET
         if not isinstance(self.ci_gate, Unset):
             ci_gate = self.ci_gate.to_dict()
@@ -92,6 +97,8 @@ class GitHubDeploymentPolicyPatch:
         field_dict: dict[str, Any] = {}
 
         field_dict.update({})
+        if native_preview_required is not UNSET:
+            field_dict["native_preview_required"] = native_preview_required
         if ci_gate is not UNSET:
             field_dict["ci_gate"] = ci_gate
         if root_dir is not UNSET:
@@ -127,6 +134,8 @@ class GitHubDeploymentPolicyPatch:
         from ..models.preview_browser_requirement import PreviewBrowserRequirement
 
         d = dict(src_dict)
+        native_preview_required = d.pop("native_preview_required", UNSET)
+
         _ci_gate = d.pop("ci_gate", UNSET)
         ci_gate: GitHubCIGate | Unset
         if isinstance(_ci_gate, Unset):
@@ -181,6 +190,7 @@ class GitHubDeploymentPolicyPatch:
             preview_mode = check_git_hub_deployment_policy_patch_preview_mode(_preview_mode)
 
         git_hub_deployment_policy_patch = cls(
+            native_preview_required=native_preview_required,
             ci_gate=ci_gate,
             root_dir=root_dir,
             ignored_paths=ignored_paths,

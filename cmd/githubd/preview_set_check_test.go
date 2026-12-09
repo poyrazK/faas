@@ -23,6 +23,13 @@ func TestLoadPRPreviewSetCheck_ReviewLinkMatchesDeployment(t *testing.T) {
 		!strings.Contains(got.Summary, "/deployments/"+deployment+"#preview-response)") {
 		t.Fatalf("verified root link = %q", got.Summary)
 	}
+	pinned := proof
+	pinned.ReviewURL = api.PreviewVerificationReviewURL("console.example.test", proof.RootSlug, deployment, head)
+	got = withPreviewVerification(initial, "root", head, root, pinned)
+	wantPinned := api.PreviewVerificationReviewURL("api.console.example.test", proof.RootSlug, deployment, head)
+	if !strings.Contains(got.Summary, "[Open verified deployment]("+wantPinned+")") {
+		t.Fatalf("reused root check lost the selected PR head: %q", got.Summary)
+	}
 	failed := initial
 	failed.Phase = githubdgrpc.CheckPhaseFailed
 	failureProof := proof
