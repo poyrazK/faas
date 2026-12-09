@@ -21,6 +21,7 @@ type fakeCheckpointAPI struct {
 	bodies  map[string]json.RawMessage
 	polls   int
 	vpolls  int
+	copying bool
 	failure *api.SandboxCheckpointError
 }
 
@@ -58,6 +59,11 @@ func (f *fakeCheckpointAPI) serve(t *testing.T) *httptest.Server {
 		case "DELETE /v1/sandbox-checkpoints/warm", "DELETE /v1/sandbox-volumes/data":
 			w.WriteHeader(http.StatusNoContent)
 		case "POST /v1/sandbox-volumes":
+			var req api.CreateSandboxVolumeRequest
+			_ = json.Unmarshal(body, &req)
+			if req.FromVersion != "" {
+				f.copying, vol.CopyFromVersion = true, req.FromVersion
+			}
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(vol)
 		case "PATCH /v1/sandbox-volumes/data":
@@ -70,10 +76,13 @@ func (f *fakeCheckpointAPI) serve(t *testing.T) *httptest.Server {
 			_ = json.NewEncoder(w).Encode(vol)
 		case "GET /v1/sandbox-volumes/data":
 			f.vpolls++
-			if f.vpolls < 2 {
+			switch {
+			case f.vpolls < 2 && f.copying:
+				vol.CopyFromVersion = "ver-1"
+			case f.vpolls < 2:
 				at := time.Unix(1_800_000_000, 0).UTC()
 				vol.VersionRequestedAt = &at
-			} else {
+			default:
 				vol.LatestVersion = &api.SandboxVolumeVersion{ID: "ver-9", State: "stored", Reason: "requested"}
 			}
 			vol.WriterSandboxID = "sbx-1"
@@ -241,6 +250,21 @@ func TestSandboxSessionCreateVolumesAndCheckpoint(t *testing.T) {
 
 // adr: 20261209094558 §2.3 — publish asks the writer for a version and
 // waits until the volume no longer waits for it.
+// adr: 20261209094558 §2.4 — a volume created from a version waits until
+// its copy is stored.
+func TestSandboxVolumeCreateFromVersionWaits(t *testing.T) {
+	f := &fakeCheckpointAPI{}
+	code, out := runCheckpointCLI(t, f.serve(t), "sandbox", "volume", "create", "data", "--from-version", "ver-1")
+	if code != 0 || !strings.Contains(out, "ver-9") || strings.Contains(out, "copying") {
+		t.Fatalf("create: code %d out %q", code, out)
+	}
+	var req api.CreateSandboxVolumeRequest
+	_ = json.Unmarshal(f.bodies["POST /v1/sandbox-volumes"], &req)
+	if req.FromVersion != "ver-1" || req.SizeGB != 0 || f.vpolls < 2 {
+		t.Fatalf("create request = %+v after %d polls", req, f.vpolls)
+	}
+}
+
 func TestSandboxVolumePublishWaits(t *testing.T) {
 	f := &fakeCheckpointAPI{}
 	code, out := runCheckpointCLI(t, f.serve(t), "sandbox", "volume", "publish", "data")

@@ -86,6 +86,8 @@ type SandboxStore interface {
 	MarkSandboxNamedVolumeVersionDeleted(ctx context.Context, versionID string) error
 	DeletedSandboxNamedVolumeCopies(ctx context.Context, limit int) ([]agentstore.SandboxNamedVolumeCopy, error)
 	ClearSandboxNamedVolumeNode(ctx context.Context, volumeID string) error
+	PendingSandboxNamedVolumeCopies(ctx context.Context, limit int) ([]agentstore.SandboxNamedVolumeCopyJob, error)
+	FinishSandboxNamedVolumeCopy(ctx context.Context, job agentstore.SandboxNamedVolumeCopyJob, versionID string) (bool, error)
 	// Forks (ADR-20261122132055 §3).
 	RecordSandboxFork(ctx context.Context, id, token string, c agentstore.SandboxCapture) (int, error)
 	RequeueSandboxForkElsewhere(ctx context.Context, id, token string) error

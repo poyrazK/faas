@@ -19,7 +19,7 @@ import (
 const (
 	sandboxVolumesUsage       = "usage: gregale sandbox volume <create|list|get|versions|publish|resize|rm> [args]"
 	sandboxVolumePublishUsage = "usage: gregale sandbox volume publish <name> [--no-wait] [--wait-timeout D]"
-	sandboxVolumeCreateUsage  = "usage: gregale sandbox volume create <name> --size-gb N [--label K=V]..."
+	sandboxVolumeCreateUsage  = "usage: gregale sandbox volume create <name> (--size-gb N | --from-version VERSION [--size-gb N]) [--label K=V]..."
 	sandboxVolumeGrowUsage    = "usage: gregale sandbox volume resize <name> --size-gb N"
 )
 
@@ -50,15 +50,18 @@ func cmdSandboxVolumes(args []string) int {
 }
 
 func cmdSandboxVolumeCreate(args []string) int {
-	flags, positional := splitArgsForFlags(args)
+	flags, positional := splitArgsForFlags(args, "no-wait")
 	fs := newFlagSet("sandbox volume create", flag.ContinueOnError)
-	sizeGB := fs.Int("size-gb", 0, "the volume's size in GB, within the plan's SandboxVolumeMaxGB")
+	sizeGB := fs.Int("size-gb", 0, "the volume's size in GB, within the plan's SandboxVolumeMaxGB; with --from-version, at least the source's")
+	fromVersion := fs.String("from-version", "", "create it from a stored version of another volume (gregale sandbox volume versions)")
+	noWait := fs.Bool("no-wait", false, "with --from-version, return before the copy is stored")
+	waitTimeout := fs.Duration("wait-timeout", 5*time.Minute, "maximum time to wait for the copy")
 	var labelArgs multiFlag
 	fs.Var(&labelArgs, "label", "label K=V (repeatable)")
 	if err := fs.Parse(flags); err != nil {
 		return 1
 	}
-	if rejectUnexpectedFlagArgs(fs) || len(positional) != 1 || *sizeGB < 1 {
+	if rejectUnexpectedFlagArgs(fs) || len(positional) != 1 || *sizeGB < 0 || (*sizeGB == 0 && *fromVersion == "") {
 		PrintUsage(os.Stderr, sandboxVolumeCreateUsage, "sandbox-volumes")
 		return 1
 	}
@@ -71,9 +74,17 @@ func cmdSandboxVolumeCreate(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	v, err := client.CreateSandboxVolume(context.Background(), api.CreateSandboxVolumeRequest{Name: positional[0], SizeGB: *sizeGB, Labels: labels})
+	ctx, cancel := context.WithTimeout(context.Background(), *waitTimeout)
+	defer cancel()
+	v, err := client.CreateSandboxVolume(ctx, api.CreateSandboxVolumeRequest{Name: positional[0], SizeGB: *sizeGB, Labels: labels,
+		FromVersion: *fromVersion})
 	if err != nil {
 		return printErr("Could not create the sandbox volume", err)
+	}
+	if !*noWait {
+		if v, err = waitSandboxVolume(ctx, client, positional[0], v, func(v api.SandboxVolume) bool { return v.CopyFromVersion != "" }); err != nil {
+			return printErr("The copy is not stored yet", err)
+		}
 	}
 	return printSandboxVolume(v)
 }
@@ -138,6 +149,9 @@ func printSandboxVolume(v api.SandboxVolume) int {
 	}
 	_, _ = fmt.Fprintf(osStdout, "name:    %s\nid:      %s\nsize:    %d GB\nwriter:  %s\nlatest:  %s\nstored:  %s\n",
 		v.Name, v.ID, v.SizeGB, writer, latest, sandboxSessionBytes(v.StoredBytes))
+	if v.CopyFromVersion != "" {
+		_, _ = fmt.Fprintf(osStdout, "copying: from version %s\n", v.CopyFromVersion)
+	}
 	return 0
 }
 
@@ -216,17 +230,29 @@ func cmdSandboxVolumePublish(args []string) int {
 	if err != nil {
 		return printErr("Could not publish the sandbox volume", err)
 	}
-	for !*noWait && v.VersionRequestedAt != nil {
-		select {
-		case <-ctx.Done():
-			return printErr("The version is not stored yet", fmt.Errorf("still taking it after %s; read it later with gregale sandbox volume get %s", *waitTimeout, positional[0]))
-		case <-time.After(sandboxVolumePoll):
-		}
-		if v, err = client.GetSandboxVolume(ctx, positional[0]); err != nil {
-			return printErr("Could not read the sandbox volume", err)
+	if !*noWait {
+		if v, err = waitSandboxVolume(ctx, client, positional[0], v, func(v api.SandboxVolume) bool { return v.VersionRequestedAt != nil }); err != nil {
+			return printErr("The version is not stored yet", err)
 		}
 	}
 	return printSandboxVolume(v)
+}
+
+// waitSandboxVolume reads volume ref again every sandboxVolumePoll while pending
+// holds, until ctx ends.
+func waitSandboxVolume(ctx context.Context, client *Client, ref string, v api.SandboxVolume, pending func(api.SandboxVolume) bool) (api.SandboxVolume, error) {
+	for pending(v) {
+		select {
+		case <-ctx.Done():
+			return v, fmt.Errorf("still working on it; read it later with gregale sandbox volume get %s", ref)
+		case <-time.After(sandboxVolumePoll):
+		}
+		var err error
+		if v, err = client.GetSandboxVolume(ctx, ref); err != nil {
+			return v, err
+		}
+	}
+	return v, nil
 }
 
 func cmdSandboxVolumeRm(args []string) int {

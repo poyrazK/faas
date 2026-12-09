@@ -37,6 +37,9 @@ const (
 	// CodeSandboxVolumeRWAttached: a fork or checkpoint of a session holding
 	// named volumes.
 	CodeSandboxVolumeRWAttached = "sandbox_volume_rw_attached"
+	// CodeSandboxVolumeCopying: the volume's copy of another volume's
+	// version (from_version) is not stored yet; retry shortly.
+	CodeSandboxVolumeCopying = "sandbox_volume_copying"
 )
 
 // SandboxVolumeAttach is one named volume a new session attaches.
@@ -64,9 +67,15 @@ type SandboxVolumeAttachment struct {
 
 // CreateSandboxVolumeRequest is POST /v1/sandbox-volumes.
 type CreateSandboxVolumeRequest struct {
-	Name   string            `json:"name"`
-	SizeGB int               `json:"size_gb"`
+	Name string `json:"name"`
+	// SizeGB is required for an empty volume. With FromVersion, 0 takes
+	// the source volume's size, and a smaller one is refused.
+	SizeGB int               `json:"size_gb,omitempty"`
 	Labels map[string]string `json:"labels,omitempty"`
+	// FromVersion creates the volume from a stored version of another of
+	// the account's volumes: a manifest copy that shares its chunks. The
+	// volume attaches once the copy is stored (copy_from_version clears).
+	FromVersion string `json:"from_version,omitempty"`
 }
 
 // GrowSandboxVolumeRequest is PATCH /v1/sandbox-volumes/{id}.
@@ -84,8 +93,11 @@ type SandboxVolume struct {
 	// VersionRequestedAt is when a version was asked of the writer
 	// (POST /v1/sandbox-volumes/{id}/versions) and not yet stored; the
 	// version that answers it is the first newer than it.
-	VersionRequestedAt *time.Time            `json:"version_requested_at,omitempty"`
-	LatestVersion      *SandboxVolumeVersion `json:"latest_version,omitempty"`
+	VersionRequestedAt *time.Time `json:"version_requested_at,omitempty"`
+	// CopyFromVersion is the version the volume was created from while its
+	// copy is not stored yet; no session attaches it until then.
+	CopyFromVersion string                `json:"copy_from_version,omitempty"`
+	LatestVersion   *SandboxVolumeVersion `json:"latest_version,omitempty"`
 	// StoredBytes is what its stored versions keep, billed as sandbox
 	// storage.
 	StoredBytes int64             `json:"stored_bytes"`
@@ -179,6 +191,16 @@ func ErrSandboxVolumeInUse(volume, writer string) *Problem {
 		detail = fmt.Sprintf("sandbox volume %q is written by sandbox %s; a volume has one writer at a time. Attach a version read-only, or wait for that session to end", volume, writer)
 	}
 	return NewProblem(http.StatusConflict, CodeSandboxVolumeInUse, "Sandbox volume in use", detail)
+}
+
+// ErrSandboxVolumeCopying is an attach of a volume whose from_version copy
+// is not stored yet.
+func ErrSandboxVolumeCopying() *Problem {
+	p := NewProblem(http.StatusConflict, CodeSandboxVolumeCopying, "Sandbox volume copy in progress",
+		"the volume's copy of its from_version is not stored yet; retry in a few seconds")
+	retry := true
+	p.Retryable = &retry
+	return p
 }
 
 // ErrSandboxVolumeRWAttached is a fork or checkpoint of a session holding

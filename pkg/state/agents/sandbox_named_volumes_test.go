@@ -303,3 +303,94 @@ func TestSandboxNamedVolumeVersionRequest(t *testing.T) {
 		t.Fatalf("versions = %+v", vs)
 	}
 }
+
+// adr: 20261209094558 §2.4 — a volume created from another volume's version
+// takes that volume's size at least, attaches only once agentd stored the
+// copy, and keeps the source version from the sweep until then.
+func TestSandboxNamedVolumeFromVersion(t *testing.T) {
+	pool := open(t)
+	s := agents.New(pool)
+	ctx := context.Background()
+	src, err := s.CreateSandboxNamedVolume(ctx, agents.SandboxNamedVolumeCreate{AccountID: account, Name: "data", SizeGB: 2, Max: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer := admitSandbox(t, s, agents.SandboxAdmission{Volumes: []agents.SandboxVolumeAttach{
+		{Volume: "data", MountPath: "/data", Mode: agents.SandboxVolumeRW},
+	}})
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='ready', node_id='node-a', instance_id='i',
+		lease_token='tok', lease_expires_at=now()+interval '1 minute' WHERE id=$1`, writer.ID); err != nil {
+		t.Fatal(err)
+	}
+	version := uuid.NewString()
+	if ok, err := s.RecordSandboxNamedVolumeVersion(ctx, writer.ID, "tok", agents.SandboxNamedVolumeVersionRecord{VolumeID: src.ID,
+		VersionID: version, NodeID: "node-a", SizeBytes: 2 << 30, DataChunks: 3, Final: true}); err != nil || !ok {
+		t.Fatalf("record = %v, %v", ok, err)
+	}
+
+	for _, tc := range []struct {
+		name, from string
+		size       int
+		want       error
+	}{
+		{"smaller", version, 1, agents.ErrNamedVolumeShrink},
+		{"unknown", uuid.NewString(), 0, agents.ErrNamedVolumeVersionNotFound},
+		{"malformed", "v1", 0, agents.ErrNamedVolumeVersionNotFound},
+	} {
+		if _, err := s.CreateSandboxNamedVolume(ctx, agents.SandboxNamedVolumeCreate{AccountID: account, Name: tc.name, SizeGB: tc.size,
+			FromVersion: tc.from, Max: 5}); !errors.Is(err, tc.want) {
+			t.Fatalf("%s: err = %v, want %v", tc.name, err, tc.want)
+		}
+	}
+	cp, err := s.CreateSandboxNamedVolume(ctx, agents.SandboxNamedVolumeCreate{AccountID: account, Name: "copy", FromVersion: version, Max: 5})
+	if err != nil || cp.SizeGB != 2 || cp.CopyFromVersionID != version || cp.LatestVersion != nil {
+		t.Fatalf("copy = %+v, %v", cp, err)
+	}
+	if _, err := s.CreateSandbox(ctx, sandboxAdmission(agents.SandboxAdmission{Volumes: []agents.SandboxVolumeAttach{
+		{Volume: "copy", MountPath: "/data", Mode: agents.SandboxVolumeRO},
+	}})); !errors.Is(err, agents.ErrNamedVolumeCopying) {
+		t.Fatalf("attach while copying: %v", err)
+	}
+
+	// The source volume goes; its version stays for the pending copy.
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='closed', closed_at=now() WHERE id=$1`, writer.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DeleteSandboxNamedVolume(ctx, account, src.ID); err != nil {
+		t.Fatal(err)
+	}
+	if old, err := s.SupersededSandboxNamedVolumeVersions(ctx, 0, 10); err != nil || len(old) != 0 {
+		t.Fatalf("superseded while a copy is pending = %+v, %v", old, err)
+	}
+	jobs, err := s.PendingSandboxNamedVolumeCopies(ctx, 10)
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("pending copies = %+v, %v", jobs, err)
+	}
+	if j := jobs[0]; j.VolumeID != cp.ID || j.SourceVolumeID != src.ID || j.SourceVersionID != version || j.SourceNodeID != "node-a" ||
+		j.DataChunks != 3 || j.SizeBytes != 2<<30 {
+		t.Fatalf("job = %+v", j)
+	}
+	copied := uuid.NewString()
+	if ok, err := s.FinishSandboxNamedVolumeCopy(ctx, jobs[0], copied); err != nil || !ok {
+		t.Fatalf("finish = %v, %v", ok, err)
+	}
+	if ok, err := s.FinishSandboxNamedVolumeCopy(ctx, jobs[0], uuid.NewString()); err != nil || ok {
+		t.Fatalf("finish again = %v, %v", ok, err)
+	}
+	got, _ := s.SandboxNamedVolume(ctx, account, "copy")
+	if got.CopyFromVersionID != "" || got.LatestVersion == nil || got.LatestVersion.ID != copied || got.StoredBytes != 3*4194304 {
+		t.Fatalf("after the copy = %+v", got)
+	}
+	if vs, _ := s.SandboxNamedVolumeVersions(ctx, account, "copy", 10); len(vs) != 1 || vs[0].Reason != "copy" {
+		t.Fatalf("copy versions = %+v", vs)
+	}
+	if jobs, _ := s.PendingSandboxNamedVolumeCopies(ctx, 10); len(jobs) != 0 {
+		t.Fatalf("pending after the copy = %+v", jobs)
+	}
+	if old, _ := s.SupersededSandboxNamedVolumeVersions(ctx, 0, 10); len(old) != 1 || old[0].VersionID != version {
+		t.Fatalf("superseded after the copy = %+v", old)
+	}
+	admitSandbox(t, s, agents.SandboxAdmission{Volumes: []agents.SandboxVolumeAttach{
+		{Volume: "copy", MountPath: "/data", Mode: agents.SandboxVolumeRO},
+	}})
+}

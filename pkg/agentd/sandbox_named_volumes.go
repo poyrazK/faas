@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
+
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -121,6 +123,9 @@ func (s *Sandboxes) sweepNamedVolumes(ctx context.Context) error {
 			errs = append(errs, err)
 		}
 	}
+	if err := s.copyNamedVolumes(ctx); err != nil {
+		errs = append(errs, err)
+	}
 	copies, err := s.store.DeletedSandboxNamedVolumeCopies(ctx, sandboxVolumeSweepBatch)
 	if err != nil {
 		return errors.Join(append(errs, err)...)
@@ -136,6 +141,36 @@ func (s *Sandboxes) sweepNamedVolumes(ctx context.Context) error {
 		}
 		if err := s.store.ClearSandboxNamedVolumeNode(ctx, c.VolumeID); err != nil {
 			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// copyNamedVolumes stores each pending from_version copy: the source
+// version's manifest under the new volume, as its first version
+// (ADR-20261209094558 §2.4). The chunks are the account's, shared. The
+// version ID derives from the volume and its source, so a retry after a
+// failed record overwrites the same manifest.
+func (s *Sandboxes) copyNamedVolumes(ctx context.Context) error {
+	jobs, err := s.store.PendingSandboxNamedVolumeCopies(ctx, sandboxVolumeSweepBatch)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, j := range jobs {
+		versionID := uuid.NewSHA1(uuid.NameSpaceOID, []byte("sandbox-volume-copy/"+j.VolumeID+"/"+j.SourceVersionID)).String()
+		if _, err := volbackup.CopyManifest(ctx, s.scfg.Workspaces, j.AccountID, j.SourceVolumeID, j.SourceVersionID, j.VolumeID,
+			versionID); err != nil {
+			errs = append(errs, fmt.Errorf("copy named volume version %s to %s: %w", j.SourceVersionID, j.VolumeID, err))
+			continue
+		}
+		ok, err := s.store.FinishSandboxNamedVolumeCopy(ctx, j, versionID)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if ok {
+			s.log.Info("agentd: named volume copied", "volume_id", j.VolumeID, "from_version", j.SourceVersionID, "version_id", versionID)
 		}
 	}
 	return errors.Join(errs...)

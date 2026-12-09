@@ -272,10 +272,10 @@ Rollout steps 3–5 (§6) are built behind `FAAS_SANDBOX_NAMED_VOLUMES` (with `F
   - `GET /v1/sandbox-volumes/{id}/versions`;
   - `volumes` on `POST /v1/sandboxes` and batch create, where a batch attaches read-only only.
 
-  - `POST /v1/sandbox-volumes/{id}/versions`, a version on request (below).
-
-  `{from_version}` is not built.
+  - `POST /v1/sandbox-volumes/{id}/versions`, a version on request (below);
+  - `from_version` on `POST /v1/sandbox-volumes` (below).
 - **Version on request:** `POST …/versions` stamps `sandbox_named_volumes.version_requested_at` and answers `202` with the volume view, `version_requested_at` set. It does not answer with a version, because the writer's vmmd names it when it takes it: the caller reads the volume until `version_requested_at` is gone and `latest_version` is the answer (`gregale sandbox volume publish` waits that way; `gregale_publish_sandbox_volume` says so). A volume without a writer answers `200` with its newest version. The request reaches the writer's node through its lease renewal (`volume_version_requested`, like `checkpoint_requested`), agentd sends a `volume_version` stream frame, and vmmd runs `sync` in the guest as root and then backs up every volume the session writes, after any backup already running, marking those versions `requested`. Recording one clears every request made before agentd asked; a final version clears any request. agentd asks again after two minutes without an answer, for a vmmd that ignores the frame.
+- **From a version:** `POST /v1/sandbox-volumes {name, from_version, size_gb?}` takes a stored version of another live volume of the account. `size_gb` defaults to the source volume's size, and a smaller one is refused (`ErrNamedVolumeShrink`). The new volume holds the version in `copy_from_version_id` (shown as `copy_from_version`) until agentd's sweep copies the source manifest under the new volume with a version ID derived from the pair, so a retry overwrites it, and records it as a `copy` version. The chunks are shared. Until then an attach is refused with the retryable `409 sandbox_volume_copying`, and the sweep keeps the source version even when its volume is deleted. `gregale sandbox volume create NAME --from-version V` waits for the copy; `gregale_create_sandbox_volume` takes `from_version`.
 - **Ephemeral sessions only:** a persistent session pauses, and a session with named volumes never restores a capture or warm snapshot (its drives are not in them), so apid refuses `volumes` with `kind: persistent`. vmmd refuses named volumes with a capture restore, a reattach or a task.
 - **Fork and checkpoint:** a session holding any named volume is refused (`sandbox_volume_rw_attached`), read-only ones included; carrying them over by version (§2.5) is not built.
 - **Mount paths:** at most 96 bytes (`api.SandboxVolumeMountPathMax`), with no spaces, commas, colons, quotes or backslashes, because they ride the kernel command line: `gregale.volumes=<drive>:<path>:<rw|ro>,…`. guest-init mounts only the drives listed there, and never treats a listed drive 2 as the workspace volume.
@@ -287,7 +287,7 @@ Rollout steps 3–5 (§6) are built behind `FAAS_SANDBOX_NAMED_VOLUMES` (with `F
 - **Versions:** the writer's vmmd backs up every `SandboxVolumeBackupSec` and once more on close (`final`), before the stream ends. agentd records each version under the writer's lease token, and the final one releases the lease. A writer that ends any other way gives the lease up in the sweep a minute later, losing at most one interval.
 - **Sweep:** deletes manifests of versions no longer kept (§2.6), every version of a deleted volume, and a deleted volume's node copy.
 - **Metering:** every stored version's data chunks are added to `sandbox_storage` volume bytes. Chunks shared between versions are not deduplicated.
-- **Not built:** pause and resume with named volumes, `from_version`, and fork and checkpoint carry-over. Booting a VM with the extra drives and guest mounts still needs a metal run.
+- **Not built:** pause and resume with named volumes, and fork and checkpoint carry-over. Booting a VM with the extra drives and guest mounts still needs a metal run.
 
 ## Consequences
 

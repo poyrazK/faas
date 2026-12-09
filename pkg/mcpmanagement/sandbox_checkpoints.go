@@ -32,8 +32,10 @@ type startSandboxCheckpointArgs struct {
 
 type createSandboxVolumeArgs struct {
 	Name   string            `json:"name" jsonschema:"Volume name: lowercase letters, digits and hyphens"`
-	SizeGB int               `json:"size_gb" jsonschema:"Size in GB within the plan's limit"`
+	SizeGB int               `json:"size_gb,omitempty" jsonschema:"Size in GB within the plan's limit; with from_version, default and minimum the source's"`
 	Labels map[string]string `json:"labels,omitempty" jsonschema:"Labels for the volume"`
+	// FromVersion copies another volume's stored version (ADR-20261209094558 §2.4).
+	FromVersion string `json:"from_version,omitempty" jsonschema:"Create it from a stored version of another volume; it attaches once copy_from_version clears"`
 }
 
 type sandboxVolumeArgs struct {
@@ -57,7 +59,7 @@ func registerSandboxCheckpoints(s *mcp.Server, m *management) {
 	registerTool(s, m, "gregale_create_sandbox_checkpoint", "Capture a running sandbox session's memory and disk once as a named checkpoint. It saves in the background: read it with gregale_get_sandbox_checkpoint until ready. It lives until deleted and bills for its stored GB-months.", false, m.createSandboxCheckpoint)
 	registerTool(s, m, "gregale_start_sandbox_checkpoint", "Start sessions from a ready sandbox checkpoint, each from its memory and disk. All or none start; each bills as a session.", false, m.startSandboxCheckpoint)
 	registerTool(s, m, "gregale_delete_sandbox_checkpoint", "Delete a sandbox checkpoint and its stored memory and disk. Sessions started from it keep running.", false, m.deleteSandboxCheckpoint)
-	registerTool(s, m, "gregale_create_sandbox_volume", "Create an empty named sandbox volume. Attach it with volumes in gregale_create_sandbox: one session writes it at a time, any number read a stored version.", false, m.createSandboxVolume)
+	registerTool(s, m, "gregale_create_sandbox_volume", "Create a named sandbox volume, empty or from another volume's stored version (from_version). Attach it with volumes in gregale_create_sandbox: one session writes it at a time, any number read a stored version.", false, m.createSandboxVolume)
 	registerTool(s, m, "gregale_publish_sandbox_volume", "Have a named sandbox volume's writer session sync and store a version now, so readers can start on it without waiting for the next periodic one. While version_requested_at is set the version is being taken: read the volume with gregale_get_sandbox_volume until it is gone. A volume without a writer answers with its newest version.", false, m.publishSandboxVolume)
 	registerTool(s, m, "gregale_delete_sandbox_volume", "Delete a named sandbox volume and every stored version. Refused while a live session attaches it.", false, m.deleteSandboxVolume)
 }
@@ -122,10 +124,11 @@ func (m *management) deleteSandboxCheckpoint(ctx context.Context, a sandboxCheck
 }
 
 func (m *management) createSandboxVolume(ctx context.Context, a createSandboxVolumeArgs) (any, error) {
-	if a.Name == "" || a.SizeGB < 1 {
-		return nil, invalid("invalid_argument", "name and a size_gb of at least 1 are required")
+	if a.Name == "" || a.SizeGB < 0 || (a.SizeGB == 0 && a.FromVersion == "") {
+		return nil, invalid("invalid_argument", "name and a size_gb of at least 1 (or a from_version) are required")
 	}
-	return m.client.CreateSandboxVolume(ctx, api.CreateSandboxVolumeRequest{Name: a.Name, SizeGB: a.SizeGB, Labels: a.Labels})
+	return m.client.CreateSandboxVolume(ctx, api.CreateSandboxVolumeRequest{Name: a.Name, SizeGB: a.SizeGB, Labels: a.Labels,
+		FromVersion: a.FromVersion})
 }
 
 func (m *management) listSandboxVolumes(ctx context.Context, _ struct{}) (any, error) {

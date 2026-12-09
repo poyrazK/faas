@@ -6,13 +6,17 @@ package agentd_test
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/onebox-faas/faas/pkg/agentd"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+	"github.com/onebox-faas/faas/pkg/volbackup"
 )
 
 func TestSandboxNamedVolumes(t *testing.T) {
@@ -139,4 +143,43 @@ func TestSandboxNamedVolumeVersionOnRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	<-done
+}
+
+// adr: 20261209094558 §2.4 — the sweep stores a from_version copy as the
+// new volume's first version: the source manifest under the new volume,
+// sharing its chunks.
+func TestSandboxNamedVolumeCopy(t *testing.T) {
+	pool, store := openStore(t)
+	ctx := context.Background()
+	src, err := store.CreateSandboxNamedVolume(ctx, agentstore.SandboxNamedVolumeCreate{AccountID: account, Name: "data", SizeGB: 2, Max: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO sandbox_named_volume_versions (id, volume_id, account_id, node_id, reason, state,
+		size_bytes, data_chunks, stored_at) VALUES ($1, $2, $3, 'agents-1', 'end', 'stored', $4, 1, now())`,
+		version, src.ID, account, int64(volbackup.ChunkBytes)); err != nil {
+		t.Fatal(err)
+	}
+	blobs := &memStore{blob: map[string][]byte{}}
+	raw, _ := json.Marshal(volbackup.Manifest{Version: 1, ID: version, SizeBytes: volbackup.ChunkBytes, ChunkBytes: volbackup.ChunkBytes,
+		Chunks: []string{"ab"}})
+	blobs.blob[volbackup.ManifestKey(account, src.ID, version)] = raw
+	cp, err := store.CreateSandboxNamedVolume(ctx, agentstore.SandboxNamedVolumeCreate{AccountID: account, Name: "copy",
+		FromVersion: version, Max: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sbx := newSandboxes(t, store, &fakeSandboxSchedd{scripts: map[string]string{}}, agentd.SandboxConfig{Workspaces: blobs})
+	if err := sbx.SweepOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := store.SandboxNamedVolume(ctx, account, cp.ID)
+	if got.CopyFromVersionID != "" || got.LatestVersion == nil {
+		t.Fatalf("after the sweep = %+v", got)
+	}
+	m, err := volbackup.ReadManifest(ctx, blobs, account, cp.ID, got.LatestVersion.ID)
+	if err != nil || !slices.Equal(m.Chunks, []string{"ab"}) {
+		t.Fatalf("copied manifest = %+v, %v", m, err)
+	}
 }

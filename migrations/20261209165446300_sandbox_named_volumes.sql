@@ -24,6 +24,11 @@ CREATE TABLE IF NOT EXISTS sandbox_named_volumes (
  -- (POST /v1/sandbox-volumes/{id}/versions); the requested version clears it.
  version_requested_at timestamptz,
  latest_version_id uuid,
+ -- copy_from_version_id: created from another volume's version
+ -- (POST /v1/sandbox-volumes {from_version}); agentd copies that version's
+ -- manifest as this volume's first version and clears it. No session
+ -- attaches the volume until then.
+ copy_from_version_id uuid,
  labels jsonb NOT NULL DEFAULT '{}',
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),
@@ -39,7 +44,7 @@ CREATE TABLE IF NOT EXISTS sandbox_named_volume_versions (
  -- The writer session that took it.
  session_id uuid,
  node_id text NOT NULL CHECK (node_id <> ''),
- reason text NOT NULL CHECK (reason IN ('periodic', 'pause', 'end', 'requested')),
+ reason text NOT NULL CHECK (reason IN ('periodic', 'pause', 'end', 'requested', 'copy')),
  state text NOT NULL CHECK (state IN ('uploading', 'stored', 'deleted')),
  size_bytes bigint NOT NULL DEFAULT 0 CHECK (size_bytes >= 0),
  data_chunks integer NOT NULL DEFAULT 0 CHECK (data_chunks >= 0),

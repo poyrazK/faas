@@ -92,7 +92,8 @@ func (h *Handler) CreateVolume(w http.ResponseWriter, r *http.Request, acct stat
 		return
 	}
 	v, err := store.CreateSandboxNamedVolume(r.Context(), agentstore.SandboxNamedVolumeCreate{AccountID: acct.ID, Name: body.Name,
-		SizeGB: body.SizeGB, Labels: body.Labels, Max: api.SandboxNamedVolumesMax[acct.Plan.PlanIndex()]})
+		SizeGB: body.SizeGB, Labels: body.Labels, FromVersion: body.FromVersion,
+		Max: api.SandboxNamedVolumesMax[acct.Plan.PlanIndex()]})
 	if err != nil {
 		api.WriteProblem(w, h.volumeProblem(acct, "sandbox.volume.create", body.Name, err))
 		return
@@ -109,7 +110,7 @@ func volumeCreateProblem(acct state.Account, body api.CreateSandboxVolumeRequest
 		return api.ErrAgentLimit(acct.Plan, "SandboxNamedVolumesMax", 0, 1)
 	case !api.ValidSandboxVolumeName(body.Name):
 		return api.ErrValidation("name must be 1-63 lowercase letters, digits and inner hyphens")
-	case body.SizeGB < 1:
+	case body.SizeGB < 0, body.SizeGB == 0 && body.FromVersion == "":
 		return api.ErrValidation("size_gb must be at least 1")
 	case body.SizeGB > maxGB:
 		return api.ErrAgentLimit(acct.Plan, "SandboxVolumeMaxGB", maxGB, body.SizeGB)
@@ -327,13 +328,16 @@ func namedVolumeStoreProblem(err error) *api.Problem {
 		return api.ErrValidation("a sandbox volume never shrinks")
 	case errors.Is(err, agentstore.ErrSandboxVolumeAttached):
 		return api.ErrSandboxVolumeRWAttached()
+	case errors.Is(err, agentstore.ErrNamedVolumeCopying):
+		return api.ErrSandboxVolumeCopying()
 	}
 	return nil
 }
 
 func volumeView(v agentstore.SandboxNamedVolume) api.SandboxVolume {
 	out := api.SandboxVolume{ID: v.ID, Name: v.Name, SizeGB: v.SizeGB, WriterSandboxID: v.WriterSessionID,
-		VersionRequestedAt: v.VersionRequestedAt, StoredBytes: v.StoredBytes, Labels: v.Labels, CreatedAt: v.CreatedAt}
+		VersionRequestedAt: v.VersionRequestedAt, CopyFromVersion: v.CopyFromVersionID, StoredBytes: v.StoredBytes,
+		Labels: v.Labels, CreatedAt: v.CreatedAt}
 	if v.LatestVersion != nil {
 		lv := versionView(*v.LatestVersion)
 		out.LatestVersion = &lv

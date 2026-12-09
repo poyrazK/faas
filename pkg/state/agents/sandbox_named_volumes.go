@@ -38,6 +38,9 @@ var (
 	// ErrNamedVolumeVersionNotFound: a read-only attachment names a version
 	// the volume has not stored.
 	ErrNamedVolumeVersionNotFound = errors.New("agents: sandbox volume version not found")
+	// ErrNamedVolumeCopying: the volume's copy of another volume's version
+	// (from_version) is not stored yet; attach it again shortly.
+	ErrNamedVolumeCopying = errors.New("agents: sandbox volume copy not stored yet")
 	// ErrNamedVolumeShrink: a grow asks for less than the volume's size.
 	ErrNamedVolumeShrink = errors.New("agents: a sandbox volume never shrinks")
 	// ErrSandboxVolumeAttached: a fork or checkpoint of a session holding
@@ -76,6 +79,9 @@ type SandboxNamedVolume struct {
 	// yet taken (POST /v1/sandbox-volumes/{id}/versions).
 	VersionRequestedAt *time.Time
 	Labels             map[string]string
+	// CopyFromVersionID is the version the volume was created from while
+	// its copy is not stored yet; the volume attaches once it is.
+	CopyFromVersionID string
 	// LatestVersion is the newest stored version, if any.
 	LatestVersion *SandboxNamedVolumeVersion
 	// StoredBytes is the data of the stored versions (§2.6).
@@ -102,6 +108,10 @@ type SandboxNamedVolumeCreate struct {
 	Name      string
 	SizeGB    int
 	Labels    map[string]string
+	// FromVersion, when set, is a stored version of another of the
+	// account's volumes that the new volume copies; SizeGB 0 takes that
+	// volume's size, and a smaller one is ErrNamedVolumeShrink.
+	FromVersion string
 	// Max is the plan's SandboxNamedVolumesMax, checked under the account's
 	// agent lock.
 	Max int
@@ -147,8 +157,28 @@ func (s *Store) CreateSandboxNamedVolume(ctx context.Context, a SandboxNamedVolu
 		if int(n) >= a.Max {
 			return &LimitError{Limit: "SandboxNamedVolumesMax", Max: a.Max, Observed: int(n) + 1}
 		}
+		if a.FromVersion != "" {
+			if !isUUID(a.FromVersion) {
+				return ErrNamedVolumeVersionNotFound
+			}
+			src, err := s.q.SandboxNamedVolumeVersionSource(ctx, tx, sqlc.SandboxNamedVolumeVersionSourceParams{
+				VersionID: a.FromVersion, AccountID: a.AccountID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNamedVolumeVersionNotFound
+			}
+			if err != nil {
+				return fmt.Errorf("read sandbox volume version: %w", err)
+			}
+			if a.SizeGB == 0 {
+				a.SizeGB = int(src.SizeGb)
+			}
+			if a.SizeGB < int(src.SizeGb) {
+				return ErrNamedVolumeShrink
+			}
+		}
 		id, err = s.q.InsertSandboxNamedVolume(ctx, tx, sqlc.InsertSandboxNamedVolumeParams{AccountID: a.AccountID,
-			Name: a.Name, SizeGb: int32(a.SizeGB), Labels: labels}) //nolint:gosec // G115: apid bounds size_gb.
+			Name: a.Name, SizeGb: int32(a.SizeGB), Labels: labels, //nolint:gosec // G115: apid bounds size_gb.
+			CopyFromVersionID: a.FromVersion})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNamedVolumeExists
 		}
@@ -196,7 +226,8 @@ func (s *Store) listNamedVolumes(ctx context.Context, accountID, ref string, lim
 	for _, r := range rows {
 		v := SandboxNamedVolume{ID: r.ID, AccountID: r.AccountID, Name: r.Name, SizeGB: int(r.SizeGb), NodeID: r.NodeID,
 			WriterSessionID: r.WriterSessionID, VersionRequestedAt: optTime(r.VersionRequestedAt), StoredBytes: r.StoredBytes,
-			CreatedAt: r.CreatedAt.Time, UpdatedAt: r.UpdatedAt.Time}
+			CopyFromVersionID: r.CopyFromVersionID,
+			CreatedAt:         r.CreatedAt.Time, UpdatedAt: r.UpdatedAt.Time}
 		if err := json.Unmarshal(r.Labels, &v.Labels); err != nil {
 			return nil, fmt.Errorf("decode sandbox volume labels: %w", err)
 		}
@@ -304,6 +335,9 @@ func (s *Store) attachNamedVolumes(ctx context.Context, tx pgx.Tx, accountID, se
 		vol, err := s.lockNamedVolume(ctx, tx, accountID, att.Volume)
 		if err != nil {
 			return err
+		}
+		if vol.CopyFromVersionID != "" {
+			return ErrNamedVolumeCopying
 		}
 		version := ""
 		switch att.Mode {
@@ -523,4 +557,48 @@ func (s *Store) ClearSandboxNamedVolumeNode(ctx context.Context, volumeID string
 		return fmt.Errorf("clear sandbox volume node: %w", err)
 	}
 	return nil
+}
+
+// SandboxNamedVolumeCopyJob is a volume created from another volume's
+// version whose copy agentd has yet to store.
+type SandboxNamedVolumeCopyJob struct {
+	AccountID       string
+	VolumeID        string
+	SourceVolumeID  string
+	SourceVersionID string
+	// SourceNodeID is the node that stored the source version; the copy
+	// records it, as every version names one.
+	SourceNodeID string
+	SizeBytes    int64
+	DataChunks   int
+}
+
+// PendingSandboxNamedVolumeCopies lists volumes whose copy is not stored.
+func (s *Store) PendingSandboxNamedVolumeCopies(ctx context.Context, limit int) ([]SandboxNamedVolumeCopyJob, error) {
+	rows, err := s.q.PendingSandboxNamedVolumeCopies(ctx, s.pool, int32(max(limit, 1))) //nolint:gosec // G115: small constant.
+	if err != nil {
+		return nil, fmt.Errorf("list pending sandbox volume copies: %w", err)
+	}
+	out := make([]SandboxNamedVolumeCopyJob, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, SandboxNamedVolumeCopyJob{AccountID: r.AccountID, VolumeID: r.VolumeID, SourceVolumeID: r.SourceVolumeID,
+			SourceVersionID: r.SourceVersionID, SourceNodeID: r.SourceNodeID, SizeBytes: r.SizeBytes, DataChunks: int(r.DataChunks)})
+	}
+	return out, nil
+}
+
+// FinishSandboxNamedVolumeCopy records the copied manifest, stored as
+// versionID, as the volume's first version. false: the volume was deleted
+// or its copy already recorded.
+func (s *Store) FinishSandboxNamedVolumeCopy(ctx context.Context, job SandboxNamedVolumeCopyJob, versionID string) (bool, error) {
+	_, err := s.q.FinishSandboxNamedVolumeCopy(ctx, s.pool, sqlc.FinishSandboxNamedVolumeCopyParams{VersionID: versionID,
+		VolumeID: job.VolumeID, SourceVersionID: job.SourceVersionID, NodeID: job.SourceNodeID, SizeBytes: job.SizeBytes,
+		DataChunks: int32(job.DataChunks)}) //nolint:gosec // G115: a manifest's chunk count.
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("finish sandbox volume copy: %w", err)
+	}
+	return true, nil
 }

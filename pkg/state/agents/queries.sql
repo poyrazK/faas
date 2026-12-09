@@ -2555,9 +2555,11 @@ RETURNING id::text AS id;
 SELECT count(*)::bigint FROM sandbox_named_volumes WHERE account_id=sqlc.arg(account_id)::text::uuid AND deleted_at IS NULL;
 
 -- name: InsertSandboxNamedVolume :one
--- A new, empty named volume; a live volume's name refuses it (no row).
-INSERT INTO sandbox_named_volumes (account_id, name, size_gb, labels)
-VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(name)::text, sqlc.arg(size_gb)::integer, sqlc.arg(labels)::jsonb)
+-- A new named volume, empty or a copy of copy_from_version_id to come; a
+-- live volume's name refuses it (no row).
+INSERT INTO sandbox_named_volumes (account_id, name, size_gb, labels, copy_from_version_id)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(name)::text, sqlc.arg(size_gb)::integer, sqlc.arg(labels)::jsonb,
+  NULLIF(sqlc.arg(copy_from_version_id)::text, '')::uuid)
 ON CONFLICT (account_id, name) WHERE deleted_at IS NULL DO NOTHING
 RETURNING id::text AS id;
 
@@ -2566,6 +2568,7 @@ RETURNING id::text AS id;
 -- name. stored_bytes is the data of the versions kept (§2.6).
 SELECT v.id::text AS id, v.account_id::text AS account_id, v.name, v.size_gb, coalesce(v.node_id, '')::text AS node_id,
   coalesce(v.writer_session_id::text, '')::text AS writer_session_id, v.version_requested_at, v.labels, v.created_at, v.updated_at,
+  coalesce(v.copy_from_version_id::text, '')::text AS copy_from_version_id,
   coalesce(lv.id::text, '')::text AS latest_version_id, lv.stored_at AS latest_version_at,
   coalesce(lv.size_bytes, 0)::bigint AS latest_version_bytes,
   (coalesce((SELECT sum(x.data_chunks)::bigint FROM sandbox_named_volume_versions x
@@ -2587,11 +2590,46 @@ SELECT x.id::text AS id, x.volume_id::text AS volume_id, coalesce(x.session_id::
 -- name: LockSandboxNamedVolume :one
 -- A live named volume locked for an attach, a grow or a delete.
 SELECT v.id::text AS id, v.size_gb, coalesce(v.writer_session_id::text, '')::text AS writer_session_id,
-  coalesce(v.latest_version_id::text, '')::text AS latest_version_id
+  coalesce(v.latest_version_id::text, '')::text AS latest_version_id,
+  coalesce(v.copy_from_version_id::text, '')::text AS copy_from_version_id
  FROM sandbox_named_volumes v
  WHERE v.account_id=sqlc.arg(account_id)::text::uuid AND v.deleted_at IS NULL
    AND (v.name=sqlc.arg(ref)::text OR v.id::text=sqlc.arg(ref)::text)
  FOR UPDATE;
+
+-- name: SandboxNamedVolumeVersionSource :one
+-- A stored version of a live volume of the account, which a new volume
+-- copies (from_version, ADR-20261209094558 §2.4).
+SELECT v.id::text AS volume_id, v.size_gb
+ FROM sandbox_named_volume_versions x JOIN sandbox_named_volumes v ON v.id=x.volume_id
+ WHERE x.id=sqlc.arg(version_id)::text::uuid AND x.state='stored'
+   AND v.account_id=sqlc.arg(account_id)::text::uuid AND v.deleted_at IS NULL;
+
+-- name: PendingSandboxNamedVolumeCopies :many
+-- Live volumes whose copy of another volume's version is not yet stored.
+SELECT v.id::text AS volume_id, v.account_id::text AS account_id, x.id::text AS source_version_id,
+  x.volume_id::text AS source_volume_id, x.node_id AS source_node_id, x.size_bytes, x.data_chunks
+ FROM sandbox_named_volumes v JOIN sandbox_named_volume_versions x ON x.id=v.copy_from_version_id
+ WHERE v.deleted_at IS NULL AND x.state='stored'
+ ORDER BY v.created_at LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: FinishSandboxNamedVolumeCopy :one
+-- agentd stored the copied manifest as the volume's first version.
+WITH pending AS (
+  SELECT v.id, v.account_id FROM sandbox_named_volumes v
+   WHERE v.id=sqlc.arg(volume_id)::text::uuid AND v.copy_from_version_id=sqlc.arg(source_version_id)::text::uuid
+     AND v.deleted_at IS NULL
+), version AS (
+  INSERT INTO sandbox_named_volume_versions (id, volume_id, account_id, node_id, reason, state, size_bytes, data_chunks, stored_at)
+  SELECT sqlc.arg(version_id)::text::uuid, p.id, p.account_id, sqlc.arg(node_id)::text, 'copy', 'stored',
+    sqlc.arg(size_bytes)::bigint, sqlc.arg(data_chunks)::integer, now()
+  FROM pending p
+  ON CONFLICT (id) DO NOTHING
+  RETURNING volume_id
+)
+UPDATE sandbox_named_volumes v SET latest_version_id=sqlc.arg(version_id)::text::uuid, copy_from_version_id=NULL, updated_at=now()
+ FROM version x WHERE v.id=x.volume_id
+RETURNING v.id::text AS id;
 
 -- name: StoredSandboxNamedVolumeVersion :one
 -- Whether version is a stored version of the volume.
@@ -2686,7 +2724,8 @@ RETURNING v.id::text AS id, v.account_id::text AS account_id;
 -- name: SupersededSandboxNamedVolumeVersions :many
 -- Versions no longer kept (ADR-20261209094558 §2.6): not the newest, not
 -- one a live reader attaches, older than the keep window. A deleted
--- volume keeps none.
+-- volume keeps none, but a version a pending copy names stays until the
+-- copy is stored.
 SELECT x.id::text AS version_id, x.volume_id::text AS volume_id, x.account_id::text AS account_id
  FROM sandbox_named_volume_versions x JOIN sandbox_named_volumes v ON v.id=x.volume_id
  WHERE x.state='stored'
@@ -2695,6 +2734,7 @@ SELECT x.id::text AS version_id, x.volume_id::text AS volume_id, x.account_id::t
     AND x.created_at < now() - make_interval(hours => sqlc.arg(keep_hours)::integer)
     AND NOT EXISTS (SELECT 1 FROM sandbox_session_volume_attachments a JOIN sandbox_sessions s ON s.id=a.session_id
                      WHERE a.version_id=x.id AND s.closed_at IS NULL)))
+   AND NOT EXISTS (SELECT 1 FROM sandbox_named_volumes c WHERE c.copy_from_version_id=x.id AND c.deleted_at IS NULL)
  ORDER BY x.created_at LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: MarkSandboxNamedVolumeVersionDeleted :exec

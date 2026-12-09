@@ -1946,6 +1946,48 @@ func (q *Queries) FinishSandboxBrowserChallenge(ctx context.Context, db DBTX, ar
 	return result.RowsAffected(), nil
 }
 
+const finishSandboxNamedVolumeCopy = `-- name: FinishSandboxNamedVolumeCopy :one
+WITH pending AS (
+  SELECT v.id, v.account_id FROM sandbox_named_volumes v
+   WHERE v.id=$2::text::uuid AND v.copy_from_version_id=$3::text::uuid
+     AND v.deleted_at IS NULL
+), version AS (
+  INSERT INTO sandbox_named_volume_versions (id, volume_id, account_id, node_id, reason, state, size_bytes, data_chunks, stored_at)
+  SELECT $1::text::uuid, p.id, p.account_id, $4::text, 'copy', 'stored',
+    $5::bigint, $6::integer, now()
+  FROM pending p
+  ON CONFLICT (id) DO NOTHING
+  RETURNING volume_id
+)
+UPDATE sandbox_named_volumes v SET latest_version_id=$1::text::uuid, copy_from_version_id=NULL, updated_at=now()
+ FROM version x WHERE v.id=x.volume_id
+RETURNING v.id::text AS id
+`
+
+type FinishSandboxNamedVolumeCopyParams struct {
+	VersionID       string
+	VolumeID        string
+	SourceVersionID string
+	NodeID          string
+	SizeBytes       int64
+	DataChunks      int32
+}
+
+// agentd stored the copied manifest as the volume's first version.
+func (q *Queries) FinishSandboxNamedVolumeCopy(ctx context.Context, db DBTX, arg FinishSandboxNamedVolumeCopyParams) (string, error) {
+	row := db.QueryRow(ctx, finishSandboxNamedVolumeCopy,
+		arg.VersionID,
+		arg.VolumeID,
+		arg.SourceVersionID,
+		arg.NodeID,
+		arg.SizeBytes,
+		arg.DataChunks,
+	)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const finishSandboxSession = `-- name: FinishSandboxSession :execrows
 WITH used AS (
   UPDATE sandbox_session_captures SET state='consumed', consumed_at=now()
@@ -3975,26 +4017,30 @@ func (q *Queries) InsertSandboxJob(ctx context.Context, db DBTX, arg InsertSandb
 }
 
 const insertSandboxNamedVolume = `-- name: InsertSandboxNamedVolume :one
-INSERT INTO sandbox_named_volumes (account_id, name, size_gb, labels)
-VALUES ($1::text::uuid, $2::text, $3::integer, $4::jsonb)
+INSERT INTO sandbox_named_volumes (account_id, name, size_gb, labels, copy_from_version_id)
+VALUES ($1::text::uuid, $2::text, $3::integer, $4::jsonb,
+  NULLIF($5::text, '')::uuid)
 ON CONFLICT (account_id, name) WHERE deleted_at IS NULL DO NOTHING
 RETURNING id::text AS id
 `
 
 type InsertSandboxNamedVolumeParams struct {
-	AccountID string
-	Name      string
-	SizeGb    int32
-	Labels    []byte
+	AccountID         string
+	Name              string
+	SizeGb            int32
+	Labels            []byte
+	CopyFromVersionID string
 }
 
-// A new, empty named volume; a live volume's name refuses it (no row).
+// A new named volume, empty or a copy of copy_from_version_id to come; a
+// live volume's name refuses it (no row).
 func (q *Queries) InsertSandboxNamedVolume(ctx context.Context, db DBTX, arg InsertSandboxNamedVolumeParams) (string, error) {
 	row := db.QueryRow(ctx, insertSandboxNamedVolume,
 		arg.AccountID,
 		arg.Name,
 		arg.SizeGb,
 		arg.Labels,
+		arg.CopyFromVersionID,
 	)
 	var id string
 	err := row.Scan(&id)
@@ -5416,6 +5462,7 @@ func (q *Queries) ListSandboxNamedVolumeVersions(ctx context.Context, db DBTX, a
 const listSandboxNamedVolumes = `-- name: ListSandboxNamedVolumes :many
 SELECT v.id::text AS id, v.account_id::text AS account_id, v.name, v.size_gb, coalesce(v.node_id, '')::text AS node_id,
   coalesce(v.writer_session_id::text, '')::text AS writer_session_id, v.version_requested_at, v.labels, v.created_at, v.updated_at,
+  coalesce(v.copy_from_version_id::text, '')::text AS copy_from_version_id,
   coalesce(lv.id::text, '')::text AS latest_version_id, lv.stored_at AS latest_version_at,
   coalesce(lv.size_bytes, 0)::bigint AS latest_version_bytes,
   (coalesce((SELECT sum(x.data_chunks)::bigint FROM sandbox_named_volume_versions x
@@ -5444,6 +5491,7 @@ type ListSandboxNamedVolumesRow struct {
 	Labels             []byte
 	CreatedAt          pgtype.Timestamptz
 	UpdatedAt          pgtype.Timestamptz
+	CopyFromVersionID  string
 	LatestVersionID    string
 	LatestVersionAt    pgtype.Timestamptz
 	LatestVersionBytes int64
@@ -5472,6 +5520,7 @@ func (q *Queries) ListSandboxNamedVolumes(ctx context.Context, db DBTX, arg List
 			&i.Labels,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.CopyFromVersionID,
 			&i.LatestVersionID,
 			&i.LatestVersionAt,
 			&i.LatestVersionBytes,
@@ -6813,7 +6862,8 @@ func (q *Queries) LockSandboxBrowserRecording(ctx context.Context, db DBTX, sand
 
 const lockSandboxNamedVolume = `-- name: LockSandboxNamedVolume :one
 SELECT v.id::text AS id, v.size_gb, coalesce(v.writer_session_id::text, '')::text AS writer_session_id,
-  coalesce(v.latest_version_id::text, '')::text AS latest_version_id
+  coalesce(v.latest_version_id::text, '')::text AS latest_version_id,
+  coalesce(v.copy_from_version_id::text, '')::text AS copy_from_version_id
  FROM sandbox_named_volumes v
  WHERE v.account_id=$1::text::uuid AND v.deleted_at IS NULL
    AND (v.name=$2::text OR v.id::text=$2::text)
@@ -6826,10 +6876,11 @@ type LockSandboxNamedVolumeParams struct {
 }
 
 type LockSandboxNamedVolumeRow struct {
-	ID              string
-	SizeGb          int32
-	WriterSessionID string
-	LatestVersionID string
+	ID                string
+	SizeGb            int32
+	WriterSessionID   string
+	LatestVersionID   string
+	CopyFromVersionID string
 }
 
 // A live named volume locked for an attach, a grow or a delete.
@@ -6841,6 +6892,7 @@ func (q *Queries) LockSandboxNamedVolume(ctx context.Context, db DBTX, arg LockS
 		&i.SizeGb,
 		&i.WriterSessionID,
 		&i.LatestVersionID,
+		&i.CopyFromVersionID,
 	)
 	return i, err
 }
@@ -7408,6 +7460,53 @@ func (q *Queries) PauseLostSandboxSession(ctx context.Context, db DBTX, arg Paus
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const pendingSandboxNamedVolumeCopies = `-- name: PendingSandboxNamedVolumeCopies :many
+SELECT v.id::text AS volume_id, v.account_id::text AS account_id, x.id::text AS source_version_id,
+  x.volume_id::text AS source_volume_id, x.node_id AS source_node_id, x.size_bytes, x.data_chunks
+ FROM sandbox_named_volumes v JOIN sandbox_named_volume_versions x ON x.id=v.copy_from_version_id
+ WHERE v.deleted_at IS NULL AND x.state='stored'
+ ORDER BY v.created_at LIMIT $1::integer
+`
+
+type PendingSandboxNamedVolumeCopiesRow struct {
+	VolumeID        string
+	AccountID       string
+	SourceVersionID string
+	SourceVolumeID  string
+	SourceNodeID    string
+	SizeBytes       int64
+	DataChunks      int32
+}
+
+// Live volumes whose copy of another volume's version is not yet stored.
+func (q *Queries) PendingSandboxNamedVolumeCopies(ctx context.Context, db DBTX, maxRows int32) ([]PendingSandboxNamedVolumeCopiesRow, error) {
+	rows, err := db.Query(ctx, pendingSandboxNamedVolumeCopies, maxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PendingSandboxNamedVolumeCopiesRow{}
+	for rows.Next() {
+		var i PendingSandboxNamedVolumeCopiesRow
+		if err := rows.Scan(
+			&i.VolumeID,
+			&i.AccountID,
+			&i.SourceVersionID,
+			&i.SourceVolumeID,
+			&i.SourceNodeID,
+			&i.SizeBytes,
+			&i.DataChunks,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const pickSandboxTCPPublicPort = `-- name: PickSandboxTCPPublicPort :one
@@ -9356,6 +9455,32 @@ func (q *Queries) SandboxJobUsesSecrets(ctx context.Context, db DBTX, arg Sandbo
 	return uses_secrets, err
 }
 
+const sandboxNamedVolumeVersionSource = `-- name: SandboxNamedVolumeVersionSource :one
+SELECT v.id::text AS volume_id, v.size_gb
+ FROM sandbox_named_volume_versions x JOIN sandbox_named_volumes v ON v.id=x.volume_id
+ WHERE x.id=$1::text::uuid AND x.state='stored'
+   AND v.account_id=$2::text::uuid AND v.deleted_at IS NULL
+`
+
+type SandboxNamedVolumeVersionSourceParams struct {
+	VersionID string
+	AccountID string
+}
+
+type SandboxNamedVolumeVersionSourceRow struct {
+	VolumeID string
+	SizeGb   int32
+}
+
+// A stored version of a live volume of the account, which a new volume
+// copies (from_version, ADR-20261209094558 §2.4).
+func (q *Queries) SandboxNamedVolumeVersionSource(ctx context.Context, db DBTX, arg SandboxNamedVolumeVersionSourceParams) (SandboxNamedVolumeVersionSourceRow, error) {
+	row := db.QueryRow(ctx, sandboxNamedVolumeVersionSource, arg.VersionID, arg.AccountID)
+	var i SandboxNamedVolumeVersionSourceRow
+	err := row.Scan(&i.VolumeID, &i.SizeGb)
+	return i, err
+}
+
 const sandboxSessionBrowserProfile = `-- name: SandboxSessionBrowserProfile :one
 SELECT p.id::text AS profile_id, coalesce(sb.browser_profile_mode, '')::text AS mode, p.kind, p.generation,
   coalesce(CASE WHEN NOT access.denied THEN p.storage_key END, '')::text AS storage_key,
@@ -9862,6 +9987,7 @@ SELECT x.id::text AS version_id, x.volume_id::text AS volume_id, x.account_id::t
     AND x.created_at < now() - make_interval(hours => $1::integer)
     AND NOT EXISTS (SELECT 1 FROM sandbox_session_volume_attachments a JOIN sandbox_sessions s ON s.id=a.session_id
                      WHERE a.version_id=x.id AND s.closed_at IS NULL)))
+   AND NOT EXISTS (SELECT 1 FROM sandbox_named_volumes c WHERE c.copy_from_version_id=x.id AND c.deleted_at IS NULL)
  ORDER BY x.created_at LIMIT $2::integer
 `
 
@@ -9878,7 +10004,8 @@ type SupersededSandboxNamedVolumeVersionsRow struct {
 
 // Versions no longer kept (ADR-20261209094558 §2.6): not the newest, not
 // one a live reader attaches, older than the keep window. A deleted
-// volume keeps none.
+// volume keeps none, but a version a pending copy names stays until the
+// copy is stored.
 func (q *Queries) SupersededSandboxNamedVolumeVersions(ctx context.Context, db DBTX, arg SupersededSandboxNamedVolumeVersionsParams) ([]SupersededSandboxNamedVolumeVersionsRow, error) {
 	rows, err := db.Query(ctx, supersededSandboxNamedVolumeVersions, arg.KeepHours, arg.MaxRows)
 	if err != nil {
