@@ -284,7 +284,8 @@ func TestBrokeredConnectionSwapsOnTheWayOut(t *testing.T) {
 	// A client that does not trust the session CA cannot reach a brokered
 	// host at all.
 	req, _ = http.NewRequest(http.MethodGet, "https://api.example.com/", nil)
-	if _, err := plain.Do(req); err == nil {
+	if resp, err := plain.Do(req); err == nil {
+		resp.Body.Close()
 		t.Error("a client without the session CA reached a brokered host")
 	}
 
@@ -323,13 +324,13 @@ func TestBrokeredBasicAuthAndWildcardHosts(t *testing.T) {
 	c := client(true, false)
 	req, _ := http.NewRequest(http.MethodGet, "https://api.example.com/info/refs", nil)
 	req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("x-access-token:"+testPlaceholder)))
-	got, _ := getEcho(t, c, req)
+	got, _ := getEcho(t, c, req) //nolint:bodyclose // getEcho closes the response body.
 	if got["auth"] != "Basic "+base64.StdEncoding.EncodeToString([]byte("x-access-token:"+testValue)) {
 		t.Errorf("basic = %q", got["auth"])
 	}
 	req, _ = http.NewRequest(http.MethodGet, "https://a.svc.example.net/", nil)
 	req.Header.Set("Authorization", "Bearer "+testPlaceholder2+" "+testPlaceholder)
-	got, _ = getEcho(t, c, req)
+	got, _ = getEcho(t, c, req) //nolint:bodyclose // getEcho closes the response body.
 	// Only the credential for this host is swapped.
 	if got["auth"] != "Bearer "+testValue2+" "+testPlaceholder {
 		t.Errorf("wildcard = %q", got["auth"])
