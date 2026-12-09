@@ -13,6 +13,26 @@ gregale postgres capabilities --region eu-central-1
 
 Operators: see the [operator guide](managed-postgres.md).
 
+## Guides
+
+- [Create a managed PostgreSQL database](postgres-create.md)
+- [Connect an app to a managed PostgreSQL database](postgres-connect-app.md)
+- [Connection pooling with managed PostgreSQL](postgres-connection-pooling.md)
+- [Run database migrations on deploy](postgres-migrations.md)
+- [Rotate managed PostgreSQL credentials](postgres-rotate-credentials.md)
+- [Diagnose a PostgreSQL connection with doctor](postgres-doctor.md)
+- [Scale-to-zero settings for managed PostgreSQL](postgres-scale-to-zero.md)
+- [Why is my PostgreSQL database awake?](postgres-why-awake.md)
+- [Managed PostgreSQL usage, limits and overage](postgres-usage-limits.md)
+- [Restore a PostgreSQL database to a point in time](postgres-point-in-time-restore.md)
+- [Undo bad data: restore and switch an app](postgres-restore-and-switch.md)
+- [Run PostgreSQL restore drills](postgres-restore-drills.md)
+- [Monitor PostgreSQL recovery](postgres-recovery-monitoring.md)
+- [Branch a managed PostgreSQL database](postgres-branches.md)
+- [Change a PostgreSQL database's compute class](postgres-resize.md)
+- [Delete, recover and purge a PostgreSQL database](postgres-delete-recover.md)
+- [Troubleshoot managed PostgreSQL](postgres-troubleshooting.md)
+
 ## Plans
 
 | Plan | Databases | Pooled storage | Compute per month | Included restore history | Restore window | Classes |
