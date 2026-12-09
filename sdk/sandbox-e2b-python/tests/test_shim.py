@@ -126,6 +126,10 @@ class FakeGregale:
             if method == "POST" and path == f"{base}/actions":
                 self.actions.append(json.loads(text))
                 return js(202, {"sandbox_id": ID, "seq": len(self.actions), "state": "pending"})
+            if method == "GET" and path.startswith(f"{base}/actions/") and path.endswith("/pdf"):
+                return FakeResponse(200, b"%PDF-1.7", "application/pdf")
+            if method == "GET" and path.startswith(f"{base}/actions/") and path.endswith("/screenshot"):
+                return FakeResponse(200, b"jpeg", "image/jpeg")
             if method == "GET" and path.startswith(f"{base}/actions/"):
                 seq = int(path.rsplit("/", 1)[1])
                 self.action_polls.append(query.get("wait", ""))
@@ -445,6 +449,25 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(sbx.browser_storage_state(), state)
         self.assertEqual(self.fake.actions[2]["kind"], "storage_state_export")
         self.assertNotIn("remove", self.fake.actions[2]["storage_state"])
+
+    def test_browser_pdf_and_full_page_screenshot(self) -> None:
+        # adr: 20261208072512 §4
+        sbx = Sandbox.create("base", network="web", browser=True, **self.opts)
+        self.fake.action_results = {
+            1: {"exit_code": 0, "result": {"path": "/workspace/a.pdf", "bytes": 8}, "pdf_url": f"/v1/sandboxes/{ID}/actions/1/pdf"},
+            2: {"exit_code": 0, "result": {"path": "/workspace/page.pdf", "bytes": 8}},
+            3: {"exit_code": 0, "result": {"url": "https://a.test/"}, "screenshot_url": f"/v1/sandboxes/{ID}/actions/3/screenshot"},
+            4: {"exit_code": 0, "result": {"url": "https://a.test/", "screenshot_too_large": True}},
+        }
+        pdf = sbx.browser_pdf("/workspace/a.pdf", format="A4", print_background=True, margin={"top": "1cm"})
+        self.assertEqual(self.fake.actions[0], {"kind": "pdf", "pdf": {"path": "/workspace/a.pdf", "format": "A4", "print_background": True, "margin": {"top": "1cm"}}})
+        self.assertEqual((pdf["path"], pdf["bytes"], pdf["data"]), ("/workspace/a.pdf", 8, b"%PDF-1.7"))
+        with self.assertRaisesRegex(SandboxException, "/workspace/page.pdf"):
+            sbx.browser_pdf()
+        self.assertEqual(sbx.browser_screenshot(full_page=True), b"jpeg")
+        self.assertEqual(self.fake.actions[2], {"kind": "snapshot", "screenshot": True, "full_page": True})
+        with self.assertRaisesRegex(SandboxException, "over 1 MiB"):
+            sbx.browser_screenshot(full_page=True)
 
     def test_foreground_commands_answer_stream_and_raise(self) -> None:
         sbx = Sandbox.create(**self.opts)

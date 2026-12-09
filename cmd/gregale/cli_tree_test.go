@@ -32,6 +32,8 @@ var cliTreeVerbs = []string{
 	"unsubscribe", "suggest", "suspend", "test", "track", "use", "validate", "override", "advise",
 	"reset", "pull", "push", "signal", "generate", "void", "draft", "handoff", "end",
 	"open", "fail", "move", "repair", "rebuild", "follow", "checkout", "request",
+	// `mcp server credentials declare` declares a credential consumers supply.
+	"declare",
 	// `bucket sign` mints a signed URL (ADR-20261106114500).
 	"sign",
 	// `org convert` turns an organization into its owner's personal account

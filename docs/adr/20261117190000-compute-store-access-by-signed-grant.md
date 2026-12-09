@@ -54,7 +54,7 @@ Owner decisions (2026-11-17):
    | `sigs/<key>.sig` | the subject of `<key>` |
    | `sboms/<build>.cdx.json` | build output: the node that ran the build creates it |
    | `snap/<deployment>/…`, `apps/<slug>/<deployment>[-<sidecar>].ext4`, `layers/<deployment>.ext4` | deployment |
-   | `snap/sandbox[-template]-<account>/captures/…`, `sandbox-screenshots/<account>/…` | sandbox account |
+   | `snap/sandbox[-template]-<account>/captures/…`, `sandbox-screenshots/<account>/…`, `sandbox-pdfs/<account>/…` | sandbox account |
    | `jobs/<job>[__<artifact>].ext4` | job |
    | `sources/<build>.tar.gz` | build |
    | anything else | refused |

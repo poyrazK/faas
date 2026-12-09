@@ -549,6 +549,15 @@ func (q *Queries) ClearSandboxBrowserChallengeChannels(ctx context.Context, db D
 	return err
 }
 
+const clearSandboxPDF = `-- name: ClearSandboxPDF :exec
+UPDATE sandbox_actions SET pdf_key = NULL WHERE id = $1::text::uuid
+`
+
+func (q *Queries) ClearSandboxPDF(ctx context.Context, db DBTX, id string) error {
+	_, err := db.Exec(ctx, clearSandboxPDF, id)
+	return err
+}
+
 const clearSandboxScreenshot = `-- name: ClearSandboxScreenshot :exec
 UPDATE sandbox_actions SET screenshot_key = NULL WHERE id = $1::text::uuid
 `
@@ -1375,6 +1384,46 @@ func (q *Queries) ExpireRejectedSandboxSnapshot(ctx context.Context, db DBTX, ar
 	return err
 }
 
+const expiredSandboxPDFs = `-- name: ExpiredSandboxPDFs :many
+SELECT a.id::text AS id, a.pdf_key::text AS pdf_key
+ FROM sandbox_actions a JOIN sandbox_sessions sb ON sb.id = a.session_id
+ WHERE a.pdf_key IS NOT NULL AND sb.closed_at IS NOT NULL
+ AND sb.closed_at < now() - make_interval(secs => $1::integer)
+ ORDER BY sb.closed_at LIMIT $2::integer
+`
+
+type ExpiredSandboxPDFsParams struct {
+	RetentionS int32
+	MaxRows    int32
+}
+
+type ExpiredSandboxPDFsRow struct {
+	ID     string
+	PdfKey string
+}
+
+// ADR-20261208072512 §3: pdf actions' kept PDFs of sessions that ended at
+// least retention_s ago, for agentd's sweep to delete.
+func (q *Queries) ExpiredSandboxPDFs(ctx context.Context, db DBTX, arg ExpiredSandboxPDFsParams) ([]ExpiredSandboxPDFsRow, error) {
+	rows, err := db.Query(ctx, expiredSandboxPDFs, arg.RetentionS, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ExpiredSandboxPDFsRow{}
+	for rows.Next() {
+		var i ExpiredSandboxPDFsRow
+		if err := rows.Scan(&i.ID, &i.PdfKey); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const expiredSandboxScreenshots = `-- name: ExpiredSandboxScreenshots :many
 SELECT a.id::text AS id, a.screenshot_key::text AS screenshot_key
  FROM sandbox_actions a JOIN sandbox_sessions sb ON sb.id = a.session_id
@@ -1691,12 +1740,13 @@ const finishSandboxAction = `-- name: FinishSandboxAction :one
 UPDATE sandbox_actions a SET state='done', exit_code=$1::integer, output=$2::bytea, finished_at=now(),
   args=a.args #- '{exec,env}',
   screenshot_key=$3::text, screenshot_bytes=$4::bigint,
+  pdf_key=$5::text, pdf_bytes=$6::bigint,
   -- An HTTP API action (ADR-20261128180713 §3) answers no thread: its
   -- caller reads it, so it is settled as it ends.
   delivered_at=CASE WHEN a.endpoint_id IS NULL THEN now() ELSE a.delivered_at END
  FROM sandbox_sessions sb
- WHERE a.id=$5::text::uuid AND a.state='running' AND sb.id=a.session_id
- AND sb.lease_token=$6::text
+ WHERE a.id=$7::text::uuid AND a.state='running' AND sb.id=a.session_id
+ AND sb.lease_token=$8::text
  RETURNING a.session_id::text AS session_id, (a.endpoint_id IS NOT NULL)::boolean AS deliver
 `
 
@@ -1705,6 +1755,8 @@ type FinishSandboxActionParams struct {
 	Output          []byte
 	ScreenshotKey   pgtype.Text
 	ScreenshotBytes pgtype.Int8
+	PdfKey          pgtype.Text
+	PdfBytes        pgtype.Int8
 	ID              string
 	LeaseToken      string
 }
@@ -1724,6 +1776,8 @@ func (q *Queries) FinishSandboxAction(ctx context.Context, db DBTX, arg FinishSa
 		arg.Output,
 		arg.ScreenshotKey,
 		arg.ScreenshotBytes,
+		arg.PdfKey,
+		arg.PdfBytes,
 		arg.ID,
 		arg.LeaseToken,
 	)
@@ -2185,7 +2239,8 @@ func (q *Queries) GetAgentVersion(ctx context.Context, db DBTX, arg GetAgentVers
 
 const getSandboxAction = `-- name: GetSandboxAction :one
 SELECT a.kind, a.args, a.state, a.exit_code, a.output, coalesce(a.screenshot_key, '')::text AS screenshot_key,
-  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes
+  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes, coalesce(a.pdf_key, '')::text AS pdf_key,
+  coalesce(a.pdf_bytes, 0)::bigint AS pdf_bytes
  FROM sandbox_actions a
  WHERE a.session_id = $1::text::uuid AND a.account_id = $2::text::uuid
  AND a.seq = $3::integer
@@ -2205,6 +2260,8 @@ type GetSandboxActionRow struct {
 	Output          []byte
 	ScreenshotKey   string
 	ScreenshotBytes int64
+	PdfKey          string
+	PdfBytes        int64
 }
 
 // One action of the account's session, for GET /v1/sandboxes/{id}/actions/{seq}.
@@ -2219,6 +2276,8 @@ func (q *Queries) GetSandboxAction(ctx context.Context, db DBTX, arg GetSandboxA
 		&i.Output,
 		&i.ScreenshotKey,
 		&i.ScreenshotBytes,
+		&i.PdfKey,
+		&i.PdfBytes,
 	)
 	return i, err
 }
@@ -3329,13 +3388,15 @@ SELECT sb.id, sb.account_id, n.next_seq,
  FROM sandbox_sessions sb
  CROSS JOIN LATERAL (SELECT coalesce(max(a.seq), 0) + 1 AS next_seq,
    count(*) FILTER (WHERE a.kind = ANY($4::text[])) AS capture_reads,
-   count(*) FILTER (WHERE a.kind <> ALL($4::text[])) AS actions
+   count(*) FILTER (WHERE a.kind <> ALL($4::text[])) AS actions,
+   count(*) FILTER (WHERE a.kind = 'pdf') AS pdfs
    FROM sandbox_actions a WHERE a.session_id = sb.id) n
  WHERE sb.id = $5::text::uuid AND sb.account_id = $6::text::uuid
  AND sb.state NOT IN ('closed', 'expired', 'failed')
  AND CASE WHEN $1::text = ANY($4::text[])
    THEN n.capture_reads < $7::integer
    ELSE n.actions < least($7::integer, coalesce(sb.max_actions, $7::integer)) END
+ AND ($1::text <> 'pdf' OR n.pdfs < $8::integer)
 ON CONFLICT (session_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
 RETURNING id::text AS id, seq
 `
@@ -3348,6 +3409,7 @@ type InsertSandboxAPIActionParams struct {
 	SessionID      string
 	AccountID      string
 	MaxActions     int32
+	MaxPdfs        int32
 }
 
 type InsertSandboxAPIActionRow struct {
@@ -3359,8 +3421,9 @@ type InsertSandboxAPIActionRow struct {
 // next, once per Idempotency-Key, while the session is live and has fewer
 // than max_actions of its kind. A capture read counts only capture reads,
 // against max_actions alone; any other action counts the others, against
-// the session's own max_actions too (ADR-20261206083500 amendment 1). The
-// count is checked in the same statement that takes the seq: two actions
+// the session's own max_actions too (ADR-20261206083500 amendment 1). A
+// pdf action also needs fewer than max_pdfs before it (ADR-20261208072512
+// §3). The count is checked in the same statement that takes the seq: two actions
 // racing for the last one read the same max(seq), so one of them fails on
 // (session_id, seq) and retries against the new count. A session that
 // ended or is full inserts nothing (no row, like a repeat).
@@ -3373,6 +3436,7 @@ func (q *Queries) InsertSandboxAPIAction(ctx context.Context, db DBTX, arg Inser
 		arg.SessionID,
 		arg.AccountID,
 		arg.MaxActions,
+		arg.MaxPdfs,
 	)
 	var i InsertSandboxAPIActionRow
 	err := row.Scan(&i.ID, &i.Seq)
@@ -4475,7 +4539,7 @@ func (q *Queries) ListNodeOnlySandboxCaptures(ctx context.Context, db DBTX, maxR
 
 const listSandboxActions = `-- name: ListSandboxActions :many
 SELECT a.seq, a.kind, a.args, a.state, a.exit_code, a.created_at, a.finished_at,
-  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes, a.id::text AS id
+  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes, a.id::text AS id, coalesce(a.pdf_bytes, 0)::bigint AS pdf_bytes
  FROM sandbox_actions a
  WHERE a.session_id = $1::text::uuid AND a.account_id = $2::text::uuid
  AND a.seq < $3::integer
@@ -4499,6 +4563,7 @@ type ListSandboxActionsRow struct {
 	FinishedAt      pgtype.Timestamptz
 	ScreenshotBytes int64
 	ID              string
+	PdfBytes        int64
 }
 
 // ADR-20261128180713 §3: a session's actions, newest first, for GET
@@ -4527,6 +4592,7 @@ func (q *Queries) ListSandboxActions(ctx context.Context, db DBTX, arg ListSandb
 			&i.FinishedAt,
 			&i.ScreenshotBytes,
 			&i.ID,
+			&i.PdfBytes,
 		); err != nil {
 			return nil, err
 		}
@@ -5719,7 +5785,7 @@ SELECT a.id::text AS id, a.session_id::text AS session_id, a.account_id::text AS
   coalesce(a.endpoint_id::text, '')::text AS endpoint_id, coalesce(a.thread_id, '')::text AS thread_id,
   coalesce(a.tool_call_id, '')::text AS tool_call_id, coalesce(a.issued_at, a.created_at)::timestamptz AS issued_at, a.exit_code, a.output,
   sb.state AS session_state, coalesce(sb.outcome_code, '')::text AS outcome_code,
-  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes
+  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes, coalesce(a.pdf_bytes, 0)::bigint AS pdf_bytes
  FROM sandbox_actions a JOIN sandbox_sessions sb ON sb.id = a.session_id
  WHERE a.state = 'done' AND a.delivered_at IS NULL AND a.endpoint_id IS NOT NULL
  ORDER BY a.finished_at, a.id LIMIT $1::integer
@@ -5741,6 +5807,7 @@ type ListUndeliveredSandboxActionsRow struct {
 	SessionState    string
 	OutcomeCode     string
 	ScreenshotBytes int64
+	PdfBytes        int64
 }
 
 // Ended gregale_browser actions whose result apid has not yet published
@@ -5771,6 +5838,7 @@ func (q *Queries) ListUndeliveredSandboxActions(ctx context.Context, db DBTX, ma
 			&i.SessionState,
 			&i.OutcomeCode,
 			&i.ScreenshotBytes,
+			&i.PdfBytes,
 		); err != nil {
 			return nil, err
 		}
@@ -8091,6 +8159,8 @@ const sandboxActionThread = `-- name: SandboxActionThread :one
 SELECT sb.state, coalesce(a.endpoint_id::text, '')::text AS endpoint_id, coalesce(a.thread_id, '')::text AS thread_id,
   (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id AND c.kind <> ALL($1::text[]))::integer AS actions,
   (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id AND c.kind = ANY($1::text[]))::integer AS capture_reads,
+  -- ADR-20261208072512 §3: pdf actions have their own cap.
+  (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id AND c.kind = 'pdf')::integer AS pdfs,
   sb.record,
   (coalesce(sb.desktop_resolution, '') <> '')::boolean AS desktop, coalesce(sb.max_actions, 0)::integer AS max_actions,
   coalesce(sb.desktop_resolution, '')::text AS desktop_resolution,
@@ -8126,6 +8196,7 @@ type SandboxActionThreadRow struct {
 	ThreadID          string
 	Actions           int32
 	CaptureReads      int32
+	Pdfs              int32
 	Record            bool
 	Desktop           bool
 	MaxActions        int32
@@ -8152,6 +8223,7 @@ func (q *Queries) SandboxActionThread(ctx context.Context, db DBTX, arg SandboxA
 		&i.ThreadID,
 		&i.Actions,
 		&i.CaptureReads,
+		&i.Pdfs,
 		&i.Record,
 		&i.Desktop,
 		&i.MaxActions,

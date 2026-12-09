@@ -100,6 +100,11 @@ func TestBrowserToolsAnswerTheScreenshotAsAnImage(t *testing.T) {
 	if _, ok := out["text"]; ok {
 		t.Fatalf("screenshot answer carries text: %s", out)
 	}
+	// adr: 20261208072512 §1 — full_page asks Playwright MCP for the whole page.
+	if res, out := desktopCall(t, cs, "gregale_sandbox_browser_screenshot", map[string]any{"sandbox_id": "sbx-ready", "full_page": true}); res.IsError ||
+		string(f.actions[1].Arguments) != `{"fullPage":true}` {
+		t.Fatalf("full page: %s, action %+v", out, f.actions[1])
+	}
 }
 
 func TestBrowserToolsReportRefusals(t *testing.T) {

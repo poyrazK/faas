@@ -1601,6 +1601,13 @@ message SandboxRunAction {
   // exec is an exec session action's fields (ADR-20261207200000 §2):
   // exec, file_read, file_write or file_list.
   SandboxRunExecAction exec = 24;
+  // full_page makes the screenshot the whole page, not the viewport
+  // (ADR-20261208072512 §1).
+  bool full_page = 25;
+  // pdf is a pdf action's workspace file and print options as the JSON of
+  // api.SandboxBrowserPDF (ADR-20261208072512 §2); vmmd validates it with
+  // api.ValidateSandboxBrowserPDF. Empty: the defaults.
+  bytes pdf = 26;
 }
 
 // SandboxRunStorageState is a storage state action's workspace file and, for
@@ -1711,6 +1718,9 @@ message SandboxRunActionDone {
   // screenshot_bytes is the size of the screenshot vmmd stored, or 0 when
   // none was asked or kept.
   int64 screenshot_bytes = 7;
+  // pdf_bytes is the size of a pdf action's PDF vmmd kept, or 0 when none
+  // was (ADR-20261208072512 §3).
+  int64 pdf_bytes = 8;
 }
 
 // SandboxRunTaskDone is a sandbox task's end, as vmmd's RunSandboxTaskDone.
