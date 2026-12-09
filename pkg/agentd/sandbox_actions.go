@@ -28,10 +28,12 @@ import (
 type SandboxActionStore interface {
 	NextSandboxActions(ctx context.Context, sessionIDs []string) ([]agentstore.SandboxAction, error)
 	StartSandboxAction(ctx context.Context, id, token string) (bool, error)
-	FinishSandboxAction(ctx context.Context, id, token string, exitCode *int, output []byte, shot agentstore.SandboxScreenshot) error
+	FinishSandboxAction(ctx context.Context, id, token string, exitCode *int, output []byte, kept agentstore.SandboxActionKept) error
 	EndOpenSandboxActions(ctx context.Context, sessionID, token string, states ...string) error
 	ExpiredSandboxScreenshots(ctx context.Context, retention time.Duration, limit int) ([]agentstore.ExpiredSandboxScreenshot, error)
 	ClearSandboxScreenshot(ctx context.Context, actionID string) error
+	ExpiredSandboxPDFs(ctx context.Context, retention time.Duration, limit int) ([]agentstore.ExpiredSandboxScreenshot, error)
+	ClearSandboxPDF(ctx context.Context, actionID string) error
 }
 
 // sandboxChallengeRecorder records that an action reached a CAPTCHA
@@ -171,7 +173,7 @@ func (s *Sandboxes) PumpActionsOnce(ctx context.Context) error {
 	}
 	s.actions.mu.Unlock()
 	for _, as := range overdue {
-		s.endAction(ctx, as, as.running, nil, []byte("the action did not finish within its timeout"), agentstore.SandboxScreenshot{})
+		s.endAction(ctx, as, as.running, nil, []byte("the action did not finish within its timeout"), agentstore.SandboxActionKept{})
 	}
 	if len(idle) == 0 {
 		return nil
@@ -236,9 +238,9 @@ func (s *Sandboxes) startAction(ctx context.Context, store SandboxActionStore, a
 		MaxOutputBytes: int64(api.SandboxTaskOutputMaxBytes), Screenshot: a.Args.Screenshot, Values: a.Args.Values,
 		WaitFor: a.Args.WaitFor, WaitMs: a.Args.WaitMS, Paths: a.Args.Paths, Tab: int32(a.Args.Tab),
 		Desktop: desktopActionFrame(a), McpTool: a.Args.Tool, McpArguments: a.Args.Arguments, Capture: captureFrame(a),
-		Dialog: dialogFrame(a), StorageState: storageStateFrame(a), Exec: execFrame(a)}}}
+		Dialog: dialogFrame(a), StorageState: storageStateFrame(a), Exec: execFrame(a), FullPage: a.Args.FullPage, Pdf: pdfFrame(a)}}}
 	if err := as.send(frame); err != nil {
-		s.endAction(ctx, as, a.ID, nil, []byte("the session's VM is gone"), agentstore.SandboxScreenshot{})
+		s.endAction(ctx, as, a.ID, nil, []byte("the session's VM is gone"), agentstore.SandboxActionKept{})
 	}
 }
 
@@ -317,18 +319,21 @@ func (s *Sandboxes) actionDone(ctx context.Context, ss *session, d *scheddpb.San
 	} else if d.GetTimedOut() {
 		code, output = -1, []byte("the action timed out")
 	}
-	var shot agentstore.SandboxScreenshot
+	var kept agentstore.SandboxActionKept
+	// vmmd stored them at the keys it derives from the session and action.
 	if n := d.GetScreenshotBytes(); n > 0 && n <= int64(api.SandboxScreenshotMaxBytes) {
-		// vmmd stored it at the key it derives from the session and action.
-		shot = agentstore.SandboxScreenshot{Key: storagekey.SandboxScreenshot(ss.claim.AccountID, ss.claim.ID, d.GetActionId()), Bytes: n}
+		kept.Screenshot = agentstore.SandboxScreenshot{Key: storagekey.SandboxScreenshot(ss.claim.AccountID, ss.claim.ID, d.GetActionId()), Bytes: n}
 	}
-	s.endAction(ctx, as, d.GetActionId(), &code, output, shot)
+	if n := d.GetPdfBytes(); n > 0 && n <= int64(api.SandboxBrowserPDFMaxBytes) {
+		kept.PDF = agentstore.SandboxPDF{Key: storagekey.SandboxPDF(ss.claim.AccountID, ss.claim.ID, d.GetActionId()), Bytes: n}
+	}
+	s.endAction(ctx, as, d.GetActionId(), &code, output, kept)
 }
 
 // endAction records an action's end once and frees its session for the
 // next. Only the action the session runs ends; a late end of an action
 // already ended is dropped.
-func (s *Sandboxes) endAction(ctx context.Context, as *actionSession, id string, code *int, output []byte, shot agentstore.SandboxScreenshot) {
+func (s *Sandboxes) endAction(ctx context.Context, as *actionSession, id string, code *int, output []byte, kept agentstore.SandboxActionKept) {
 	s.actions.mu.Lock()
 	if as.running != id {
 		s.actions.mu.Unlock()
@@ -337,7 +342,7 @@ func (s *Sandboxes) endAction(ctx context.Context, as *actionSession, id string,
 	as.running = ""
 	s.actions.mu.Unlock()
 	if store := s.actionStore(); store != nil {
-		if err := store.FinishSandboxAction(context.WithoutCancel(ctx), id, as.ss.claim.LeaseToken, code, output, shot); err != nil {
+		if err := store.FinishSandboxAction(context.WithoutCancel(ctx), id, as.ss.claim.LeaseToken, code, output, kept); err != nil {
 			s.log.Warn("agentd: finish sandbox action", "sandbox_id", as.ss.claim.ID, "action_id", id, "err", err)
 		}
 		s.actions.actionEnded(s.now())
@@ -417,29 +422,43 @@ func (s *Sandboxes) endOpenActions(ctx context.Context, claim agentstore.Sandbox
 const screenshotSweepBatch = 200
 
 // sweepScreenshots deletes screenshots of sessions that ended
-// SandboxScreenshotRetentionSec ago and forgets their keys
-// (ADR-20261117065818 §5). They live in the store workspaces do.
+// SandboxScreenshotRetentionSec ago (ADR-20261117065818 §5), and pdf
+// actions' PDFs of sessions that ended SandboxBrowserPDFRetentionSec ago
+// (ADR-20261208072512 §3), and forgets their keys. They live in the store
+// workspaces do.
 func (s *Sandboxes) sweepScreenshots(ctx context.Context) error {
 	store := s.actionStore()
 	if store == nil || s.scfg.Workspaces == nil {
 		return nil
 	}
-	due, err := store.ExpiredSandboxScreenshots(ctx, time.Duration(api.SandboxScreenshotRetentionSec)*time.Second, screenshotSweepBatch)
+	return errors.Join(
+		s.sweepKept(ctx, "screenshots", time.Duration(api.SandboxScreenshotRetentionSec)*time.Second,
+			store.ExpiredSandboxScreenshots, store.ClearSandboxScreenshot),
+		s.sweepKept(ctx, "pdfs", time.Duration(api.SandboxBrowserPDFRetentionSec)*time.Second,
+			store.ExpiredSandboxPDFs, store.ClearSandboxPDF))
+}
+
+// sweepKept deletes one sweep's batch of an action's kept files past
+// retention, as expired lists them, and forgets each key with forget.
+func (s *Sandboxes) sweepKept(ctx context.Context, what string, retention time.Duration,
+	expired func(context.Context, time.Duration, int) ([]agentstore.ExpiredSandboxScreenshot, error),
+	forget func(context.Context, string) error) error {
+	due, err := expired(ctx, retention, screenshotSweepBatch)
 	if err != nil {
 		return err
 	}
 	var errs []error
-	for _, shot := range due {
-		if err := s.scfg.Workspaces.Delete(ctx, shot.Key); err != nil && !errors.Is(err, storage.ErrNotFound) {
+	for _, f := range due {
+		if err := s.scfg.Workspaces.Delete(ctx, f.Key); err != nil && !errors.Is(err, storage.ErrNotFound) {
 			errs = append(errs, err)
 			continue
 		}
-		if err := store.ClearSandboxScreenshot(ctx, shot.ActionID); err != nil {
+		if err := forget(ctx, f.ActionID); err != nil {
 			errs = append(errs, err)
 		}
 	}
 	if n := len(due) - len(errs); n > 0 {
-		s.log.Info("agentd: deleted sandbox screenshots", "count", n)
+		s.log.Info("agentd: deleted sandbox "+what, "count", n)
 	}
 	return errors.Join(errs...)
 }

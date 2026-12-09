@@ -81,6 +81,15 @@
 //                                            file into the default context,
 //                                            or write one (ADR-20261206194509)
 //
+//   gregale-browser act pdf [--path P] [-- options-json]
+//                                            print the active tab to a PDF
+//                                            in /workspace with Playwright's
+//                                            page.pdf() options in snake
+//                                            case (ADR-20261208072512 §2)
+//   gregale-browser act <kind> ... --screenshot PATH --full-page
+//                                            the screenshot is the whole
+//                                            page (ADR-20261208072512 §1)
+//
 // start saves downloads into /workspace/downloads, each at most
 // GREGALE_BROWSER_DOWNLOAD_MAX_MB (vmmd sets the plan's; 0 denies them).
 // GREGALE_BROWSER_LOCALE, GREGALE_BROWSER_TIMEZONE and GREGALE_BROWSER_GEO
@@ -384,6 +393,61 @@ export function screenshotParams(view) {
     params.clip = { x: view.x, y: view.y, width: view.width, height: view.height, scale: 1 / view.dpr };
   }
   return params;
+}
+
+// writeScreenshot writes a Page.captureScreenshot answer's JPEG to path and
+// answers the snapshot's screenshot fields.
+function writeScreenshot(path, shot) {
+  const image = Buffer.from(shot.data, 'base64');
+  writeFileSync(path, image, { mode: 0o600 });
+  return { screenshot_bytes: image.length };
+}
+
+// The full-page screenshot's bounds (ADR-20261208072512 §1), as
+// api.SandboxScreenshotFullPageMaxPx and api.SandboxScreenshotMaxBytes: a
+// side is at most FULL_PAGE_MAX_PX CSS pixels, and the JPEG is captured at
+// each of FULL_PAGE_QUALITIES in turn until it is within
+// SCREENSHOT_MAX_BYTES.
+export const FULL_PAGE_MAX_PX = 16_384;
+export const SCREENSHOT_MAX_BYTES = 1 << 20;
+export const FULL_PAGE_QUALITIES = [70, 55, 40];
+
+// fullPageParams are Page.captureScreenshot's for the whole of a page whose
+// content is size CSS pixels, at quality, one image pixel per CSS pixel as
+// screenshotParams; clipped says whether a side was cut. Chromium renders
+// the clip at device pixels before scaling it down, so a side is at most
+// max device pixels: max / dpr CSS pixels on a high-DPR device.
+export function fullPageParams(size, dpr, quality, max = FULL_PAGE_MAX_PX) {
+  const scale = dpr > 1 ? dpr : 1;
+  const cap = Math.max(1, Math.floor(max / scale));
+  const side = (v) => Math.max(1, Math.min(Math.ceil(Number(v) || 0), cap));
+  const width = side(size && size.width);
+  const height = side(size && size.height);
+  return {
+    params: { format: 'jpeg', quality, captureBeyondViewport: true,
+      clip: { x: 0, y: 0, width, height, scale: 1 / scale } },
+    clipped: !!size && (size.width > cap || size.height > cap),
+  };
+}
+
+// fullPageScreenshot captures the whole page on cdp into path, lowering the
+// JPEG quality until it fits, and answers the snapshot's screenshot fields:
+// screenshot_too_large (and no file) when it never does.
+async function fullPageScreenshot(cdp, view, path) {
+  const metrics = await cdp.send('Page.getLayoutMetrics');
+  const size = metrics.cssContentSize || metrics.contentSize;
+  const out = {};
+  for (const quality of FULL_PAGE_QUALITIES) {
+    const { params, clipped } = fullPageParams(size, view ? view.dpr : 1, quality);
+    if (clipped) {
+      out.screenshot_clipped = true;
+    }
+    const shot = await cdp.send('Page.captureScreenshot', params);
+    if (Buffer.byteLength(shot.data, 'base64') <= SCREENSHOT_MAX_BYTES) {
+      return { ...out, ...writeScreenshot(path, shot) };
+    }
+  }
+  return { ...out, screenshot_too_large: true };
 }
 
 // userAgentPlatform is navigator.platform for a user agent's device, or ''
@@ -967,6 +1031,11 @@ export function actArgs(argv) {
       out.submit = true;
       continue;
     }
+    if (flag === '--full-page') {
+      // ADR-20261208072512 §1: the screenshot is the whole page.
+      out.fullPage = true;
+      continue;
+    }
     const raw = flags[++i];
     if (flag === '--for') {
       if (!WAIT_FOR.includes(raw)) {
@@ -1097,6 +1166,9 @@ export function actArgs(argv) {
     out.dialog.text = out.dialogText;
   }
   delete out.dialogText;
+  if (out.fullPage && (!out.screenshot || kind === 'mcp')) {
+    throw new Error('gregale-browser act: --full-page goes with --screenshot, on a kind other than mcp');
+  }
   if (out.dialog && kind === 'mcp') {
     throw new Error("gregale-browser act mcp: takes no --dialog; the session's dialog policy answers its dialogs");
   }
@@ -1660,10 +1732,8 @@ export async function actOn(port, args, dialogs = null) {
       }
       if (args.screenshot) {
         const view = await evaluate('({x: scrollX, y: scrollY, width: innerWidth, height: innerHeight, dpr: devicePixelRatio})').catch(() => null);
-        const shot = await cdp.send('Page.captureScreenshot', screenshotParams(view));
-        const image = Buffer.from(shot.data, 'base64');
-        writeFileSync(args.screenshot, image, { mode: 0o600 });
-        page.screenshot_bytes = image.length;
+        Object.assign(page, args.fullPage ? await fullPageScreenshot(cdp, view, args.screenshot)
+          : writeScreenshot(args.screenshot, await cdp.send('Page.captureScreenshot', screenshotParams(view))));
       }
       return page;
     })();
@@ -1919,7 +1989,8 @@ function clearMCPOutput(dir = stateDir()) {
 export async function mcpAct(port, args, deadline) {
   const started = await ensureMCPServer(port, deadline);
   const screenshot = args.tool === 'browser_take_screenshot';
-  const callArgs = screenshot ? { type: 'jpeg' } : args.arguments;
+  // ADR-20261208072512 §1: browser_take_screenshot's fullPage, nothing else.
+  const callArgs = screenshot ? { type: 'jpeg', ...(args.arguments?.fullPage === true ? { fullPage: true } : {}) } : args.arguments;
   let result;
   try {
     result = await mcpCallTool(args.tool, callArgs, deadline);
@@ -4778,6 +4849,264 @@ async function storageStateActMain(argv) {
   process.exit(code);
 }
 
+// --- PDFs (ADR-20261208072512 §2) -------------------------------------------
+//
+// act pdf prints the active tab with Page.printToPDF, Playwright's
+// page.pdf(), into a /workspace file; vmmd keeps a copy of it.
+
+// PDF_MAX_BYTES is api.SandboxBrowserPDFMaxBytes; PDF_TEMPLATE_MAX_CHARS
+// api.SandboxBrowserPDFTemplateMaxChars.
+export const PDF_MAX_BYTES = 25 << 20;
+export const PDF_TEMPLATE_MAX_CHARS = 16_384;
+// PDF_FORMATS are Playwright's paper formats, width x height in inches.
+export const PDF_FORMATS = {
+  Letter: [8.5, 11], Legal: [8.5, 14], Tabloid: [11, 17], Ledger: [17, 11],
+  A0: [33.1, 46.8], A1: [23.4, 33.1], A2: [16.54, 23.4], A3: [11.7, 16.54], A4: [8.27, 11.7], A5: [5.83, 8.27], A6: [4.13, 5.83],
+};
+const PDF_LENGTH = /^(\d{1,4}(\.\d{1,4})?|\.\d{1,4})(px|in|cm|mm)?$/;
+const PDF_PAGE_RANGES = /^\s*\d{1,5}\s*(-\s*\d{0,5}\s*)?(,\s*\d{1,5}\s*(-\s*\d{0,5}\s*)?)*$/;
+
+// pdfPageRanges says whether s is page_ranges Chromium prints, as
+// api.ValidateSandboxBrowserPDF: the syntax, pages from 1, and no range
+// that ends before it starts.
+export function pdfPageRanges(s) {
+  if (typeof s !== 'string' || s.length > 200 || !PDF_PAGE_RANGES.test(s)) {
+    return false;
+  }
+  return s.split(',').every((part) => {
+    const [from, to] = part.split('-').map((v) => v.trim());
+    const first = Number(from);
+    return first >= 1 && (to === undefined || to === '' || Number(to) >= first);
+  });
+}
+
+// pdfInches is a CSS length as Page.printToPDF takes it, in inches; a bare
+// number is pixels, as Playwright reads it.
+export function pdfInches(v) {
+  const m = PDF_LENGTH.exec(String(v));
+  if (!m) {
+    throw new Error(`gregale-browser act pdf: ${JSON.stringify(v)} is not a length such as 1cm, 0.5in, 10mm or 20px`);
+  }
+  const n = Number(m[1]);
+  switch (m[3]) {
+    case 'in':
+      return n;
+    case 'cm':
+      return n / 2.54;
+    case 'mm':
+      return n / 25.4;
+    default:
+      return n / 96;
+  }
+}
+
+// pdfArgs reads act pdf's flags: --path, --timeout, --action-id, and the
+// print options as one JSON object after --.
+export function pdfArgs(argv) {
+  if (argv[0] !== 'pdf') {
+    throw new Error('gregale-browser act: kind must be pdf');
+  }
+  const rest = argv.slice(1);
+  const dash = rest.indexOf('--');
+  const flags = dash >= 0 ? rest.slice(0, dash) : rest;
+  const out = { kind: 'pdf', timeout: 30, path: PDF_DEFAULT_PATH, options: {} };
+  for (let i = 0; i < flags.length; i++) {
+    const flag = flags[i];
+    const raw = flags[++i];
+    switch (flag) {
+      case '--path':
+        if (!uploadPath(raw) || raw.startsWith('/workspace/.gregale-')) {
+          throw new Error('gregale-browser act: --path must be a clean path of a file under /workspace');
+        }
+        out.path = raw;
+        break;
+      case '--timeout': {
+        const v = Number(raw);
+        if (!Number.isInteger(v) || v < 1) {
+          throw new Error('gregale-browser act: --timeout needs a positive integer');
+        }
+        out.timeout = v;
+        break;
+      }
+      case '--action-id':
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(raw || '')) {
+          throw new Error('gregale-browser act: --action-id must be a UUID');
+        }
+        out.actionId = raw;
+        break;
+      case '--max-chars':
+        break;
+      default:
+        throw new Error(`gregale-browser act: unknown flag ${flag}`);
+    }
+  }
+  if (dash >= 0) {
+    let opts;
+    try {
+      opts = JSON.parse(rest[dash + 1] ?? '{}');
+    } catch {
+      throw new Error('gregale-browser act pdf: the options are not JSON');
+    }
+    if (!opts || typeof opts !== 'object' || Array.isArray(opts)) {
+      throw new Error('gregale-browser act pdf: the options must be a JSON object');
+    }
+    out.options = opts;
+  }
+  out.params = pdfParams(out.options);
+  return out;
+}
+
+// PDF_DEFAULT_PATH is api.SandboxBrowserPDFDefaultPath.
+export const PDF_DEFAULT_PATH = '/workspace/page.pdf';
+
+// pdfParams are Page.printToPDF's for Playwright-style options in snake
+// case, checked as api.ValidateSandboxBrowserPDF checks them.
+export function pdfParams(o) {
+  const params = { landscape: o.landscape === true, displayHeaderFooter: o.display_header_footer === true,
+    printBackground: o.print_background === true, scale: 1, paperWidth: 8.5, paperHeight: 11,
+    marginTop: 0, marginRight: 0, marginBottom: 0, marginLeft: 0, pageRanges: '', headerTemplate: '', footerTemplate: '',
+    preferCSSPageSize: o.prefer_css_page_size === true, generateTaggedPDF: o.tagged === true,
+    generateDocumentOutline: o.outline === true, transferMode: 'ReturnAsStream' };
+  if (o.format !== undefined) {
+    if (!Object.hasOwn(PDF_FORMATS, o.format)) {
+      throw new Error(`gregale-browser act pdf: format must be one of ${Object.keys(PDF_FORMATS).join(', ')}`);
+    }
+    [params.paperWidth, params.paperHeight] = PDF_FORMATS[o.format];
+  }
+  if ((o.width === undefined) !== (o.height === undefined)) {
+    throw new Error('gregale-browser act pdf: width and height go together');
+  }
+  if (o.width !== undefined) {
+    params.paperWidth = pdfInches(o.width);
+    params.paperHeight = pdfInches(o.height);
+    if (!(params.paperWidth > 0 && params.paperHeight > 0)) {
+      throw new Error('gregale-browser act pdf: width and height must be more than 0');
+    }
+  }
+  if (o.scale !== undefined) {
+    if (typeof o.scale !== 'number' || o.scale < 0.1 || o.scale > 2) {
+      throw new Error('gregale-browser act pdf: scale must be 0.1 to 2');
+    }
+    params.scale = o.scale;
+  }
+  if (o.page_ranges !== undefined) {
+    if (!pdfPageRanges(o.page_ranges)) {
+      throw new Error('gregale-browser act pdf: page_ranges is page numbers and ranges such as 1-5, 8, 11-13');
+    }
+    params.pageRanges = o.page_ranges.replace(/\s+/g, '');
+  }
+  const m = o.margin || {};
+  for (const [side, key] of [['top', 'marginTop'], ['right', 'marginRight'], ['bottom', 'marginBottom'], ['left', 'marginLeft']]) {
+    if (m[side] !== undefined && m[side] !== '') {
+      params[key] = pdfInches(m[side]);
+    }
+  }
+  for (const [name, key] of [['header_template', 'headerTemplate'], ['footer_template', 'footerTemplate']]) {
+    if (o[name] !== undefined) {
+      if (typeof o[name] !== 'string' || [...o[name]].length > PDF_TEMPLATE_MAX_CHARS) {
+        throw new Error(`gregale-browser act pdf: ${name} is at most ${PDF_TEMPLATE_MAX_CHARS} characters`);
+      }
+      params[key] = o[name];
+    }
+  }
+  return params;
+}
+
+// readPDFStream reads a printToPDF stream, at most max bytes in all; it
+// closes the stream either way.
+export async function readPDFStream(cdp, handle, max = PDF_MAX_BYTES) {
+  const chunks = [];
+  let bytes = 0;
+  try {
+    for (;;) {
+      const r = await cdp.send('IO.read', { handle, size: 1 << 20 });
+      const chunk = Buffer.from(r.data || '', r.base64Encoded ? 'base64' : 'utf8');
+      bytes += chunk.length;
+      if (bytes > max) {
+        throw new Error(`the PDF is over ${max >> 20} MiB; print fewer pages (page_ranges) or at a smaller scale`);
+      }
+      chunks.push(chunk);
+      if (r.eof) {
+        return Buffer.concat(chunks);
+      }
+    }
+  } finally {
+    await cdp.send('IO.close', { handle }).catch(() => {});
+  }
+}
+
+// writePDF writes pdf to path, mode 0600, replacing a file there and
+// leaving none when it fails.
+export function writePDF(path, pdf) {
+  mkdirSync(path.slice(0, path.lastIndexOf('/')), { recursive: true });
+  const tmp = `${path}.tmp-${process.pid}`;
+  try {
+    writeFileSync(tmp, pdf, { mode: 0o600 });
+    renameSync(tmp, path);
+  } catch (err) {
+    rmSync(tmp, { force: true });
+    throw new Error(`the PDF was not written: ${err.message}`);
+  }
+}
+
+// printPDF prints the session's active tab to args.path.
+async function printPDF(port, args, dialogs) {
+  const { state, pages } = await syncTabs(port);
+  const target = pages.find((p) => p.id === state.active);
+  if (!target) {
+    throw new Error('the session has no open tab to print');
+  }
+  if (dialogs && (await dialogs.open(target.id).catch(() => null))) {
+    throw new Error("the tab has a JavaScript dialog open; answer it with a page action's dialog first");
+  }
+  const ws = await connect(target);
+  const cdp = cdpSession(ws);
+  try {
+    const { stream } = await cdp.send('Page.printToPDF', args.params);
+    const pdf = await readPDFStream(cdp, stream);
+    writePDF(args.path, pdf);
+    return { path: args.path, bytes: pdf.length };
+  } finally {
+    ws.close();
+  }
+}
+
+// pdfActMain is act pdf.
+async function pdfActMain(argv) {
+  let code = 0;
+  let began = false;
+  let args;
+  let timer;
+  try {
+    args = pdfArgs(argv);
+    if (!(await waitFor(CDP_PORT, 2))) {
+      throw new Error('the session browser is not running');
+    }
+    if (heldControl()) {
+      console.log('a person is controlling this browser in its live view; try again after they hand back');
+      process.exit(ACT_HUMAN_CONTROL);
+    }
+    const late = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`gregale-browser act pdf: no answer within ${args.timeout} s`)), args.timeout * 1000);
+    });
+    recordEvent('action', { action_id: args.actionId, kind: 'pdf' });
+    began = true;
+    const dialogs = dialogClient();
+    const since = await dialogs.last().catch(() => null);
+    const out = await Promise.race([printPDF(CDP_PORT, args, since === null ? null : dialogs), late]);
+    process.stdout.write(JSON.stringify(out) + '\n');
+  } catch (err) {
+    console.log(err.message);
+    code = 1;
+  } finally {
+    clearTimeout(timer);
+  }
+  if (began) {
+    recordEvent('action_end', { action_id: args.actionId, exit_code: code });
+  }
+  process.exit(code);
+}
+
 async function main(argv) {
   if (argv[0] === 'act' && CAPTURE_KINDS.includes(argv[1])) {
     await captureActMain(argv.slice(1));
@@ -4785,6 +5114,10 @@ async function main(argv) {
   }
   if (argv[0] === 'act' && STORAGE_STATE_KINDS.includes(argv[1])) {
     await storageStateActMain(argv.slice(1));
+    return;
+  }
+  if (argv[0] === 'act' && argv[1] === 'pdf') {
+    await pdfActMain(argv.slice(1));
     return;
   }
   if (argv[0] === 'act') {

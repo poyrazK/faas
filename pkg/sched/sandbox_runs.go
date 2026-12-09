@@ -282,6 +282,11 @@ type SandboxAction struct {
 	StorageState *api.SandboxBrowserStorageState
 	// Exec is an exec session action's fields (ADR-20261207200000 §2).
 	Exec *api.SandboxExecAction
+	// FullPage makes the screenshot the whole page, and PDF is a pdf
+	// action's api.SandboxBrowserPDF as JSON (ADR-20261208072512); vmmd
+	// validates both.
+	FullPage bool
+	PDF      []byte
 }
 
 // SandboxDesktopAction is a desktop action's fields, relayed as agentd
@@ -324,6 +329,8 @@ type SandboxActionDone struct {
 	Truncated       bool
 	Error           string
 	ScreenshotBytes int64
+	// PDFBytes is the size of a pdf action's PDF vmmd kept, or 0.
+	PDFBytes int64
 }
 
 // SandboxTaskDone is a sandbox task's end as vmmd reports it.
@@ -1050,7 +1057,8 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 			if hooks.ActionDone != nil {
 				d := event.GetActionDone()
 				err = hooks.ActionDone(ctx, SandboxActionDone{ActionID: d.GetActionId(), ExitCode: int(d.GetExitCode()), Output: d.GetOutput(),
-					TimedOut: d.GetTimedOut(), Truncated: d.GetTruncated(), Error: d.GetError(), ScreenshotBytes: d.GetScreenshotBytes()})
+					TimedOut: d.GetTimedOut(), Truncated: d.GetTruncated(), Error: d.GetError(), ScreenshotBytes: d.GetScreenshotBytes(),
+					PDFBytes: d.GetPdfBytes()})
 			}
 		case event.GetWebDomains() != nil:
 			if hooks.WebDomains != nil {
@@ -1137,7 +1145,8 @@ func sandboxControlFrame(req SandboxControl) *vmmdpb.RunSandboxRequest {
 				Screenshot: a.Screenshot, Values: a.Values, WaitFor: a.WaitFor, WaitMs: a.WaitMS, Paths: a.Paths, Tab: int32(a.Tab),
 				Desktop: desktopActionToVMMD(a.Desktop), McpTool: a.MCPTool, McpArguments: a.MCPArguments,
 				Capture: sandboxCaptureToVMMProto(a.Capture), Dialog: sandboxDialogToVMMProto(a.Dialog),
-				StorageState: sandboxStorageStateToVMMProto(a.StorageState), Exec: sandboxExecToVMMProto(a.Exec)}}}
+				StorageState: sandboxStorageStateToVMMProto(a.StorageState), Exec: sandboxExecToVMMProto(a.Exec),
+				FullPage: a.FullPage, Pdf: a.PDF}}}
 		}
 	}
 	return nil

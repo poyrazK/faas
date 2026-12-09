@@ -555,12 +555,12 @@ func IsSandboxBrowserControlPort(port int) bool {
 const SandboxBrowserLivePort = 9223
 
 // Browser action kinds (ADR-20261117065818 §1, ADR-20261128180713 §3,
-// ADR-20261202083459 §4, ADR-20261206083500 §4, ADR-20261206194509 §2), as
-// gregale-browser act takes them.
+// ADR-20261202083459 §4, ADR-20261206083500 §4, ADR-20261206194509 §2,
+// ADR-20261208072512 §2), as gregale-browser act takes them.
 var SandboxBrowserActionKinds = []string{"navigate", "click", "type", "press", "scroll", "back", "snapshot",
 	"select", "hover", "wait", "upload", "tab_open", "tab_switch", "tab_close", SandboxBrowserActionMCP,
 	SandboxBrowserActionNetwork, SandboxBrowserActionConsole, SandboxBrowserActionNetworkBody, SandboxBrowserActionHAR,
-	SandboxBrowserActionStorageStateImport, SandboxBrowserActionStorageStateExport}
+	SandboxBrowserActionStorageStateImport, SandboxBrowserActionStorageStateExport, SandboxBrowserActionPDF}
 
 // SandboxDesktopActionKinds are a desktop session's action kinds
 // (ADR-20261124075005 amendment 4): gregale_desktop's actions, each a
@@ -1218,6 +1218,8 @@ type SandboxActionResult struct {
 	Output string `json:"output,omitempty"`
 	// ScreenshotURL serves the action's kept screenshot.
 	ScreenshotURL string `json:"screenshot_url,omitempty"`
+	// PDFURL serves a pdf action's kept PDF (ADR-20261208072512 §3).
+	PDFURL string `json:"pdf_url,omitempty"`
 }
 
 // SandboxActionRequest is POST /v1/sandboxes/{id}/actions
@@ -1238,6 +1240,9 @@ type SandboxActionRequest struct {
 	Tab        int      `json:"tab,omitempty"`
 	MaxChars   int      `json:"max_chars,omitempty"`
 	Screenshot bool     `json:"screenshot,omitempty"`
+	// FullPage makes the screenshot the whole page, not the viewport
+	// (ADR-20261208072512 §1).
+	FullPage bool `json:"full_page,omitempty"`
 	// Tool and Arguments are an mcp action's Playwright MCP call
 	// (ADR-20261202083459 §4): one of SandboxBrowserMCPTools and its JSON
 	// object of arguments.
@@ -1253,6 +1258,8 @@ type SandboxActionRequest struct {
 	// StorageState is a storage_state_import's or storage_state_export's
 	// workspace file (ADR-20261206194509 §2).
 	StorageState *SandboxBrowserStorageState `json:"storage_state,omitempty"`
+	// PDF is a pdf action's file and print options (ADR-20261208072512 §2).
+	PDF *SandboxBrowserPDF `json:"pdf,omitempty"`
 }
 
 // SandboxBrowserProfileRef names a browser profile and how a session holds
@@ -1410,6 +1417,8 @@ type SandboxActionSummary struct {
 	CreatedAt     time.Time  `json:"created_at"`
 	FinishedAt    *time.Time `json:"finished_at,omitempty"`
 	HasScreenshot bool       `json:"has_screenshot,omitempty"`
+	// HasPDF: a pdf action kept its PDF (ADR-20261208072512 §3).
+	HasPDF bool `json:"has_pdf,omitempty"`
 }
 
 // SandboxActionList is GET /v1/sandboxes/{id}/actions: newest first;

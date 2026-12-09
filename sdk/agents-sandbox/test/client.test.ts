@@ -136,6 +136,9 @@ class FakeGregale {
       this.actions.push(JSON.parse(text));
       return json(202, { sandbox_id: ID, seq: this.actions.length, kind: 'click', state: 'pending', result_url: `${base}/actions/1` });
     }
+    if (control && method === 'GET' && path.startsWith(`${base}/actions/`) && path.endsWith('/pdf')) {
+      return new Response(new TextEncoder().encode('%PDF-1.7'), { status: 200, headers: { 'Content-Type': 'application/pdf' } });
+    }
     const actionSeq = Number(path.startsWith(`${base}/actions/`) ? path.slice(`${base}/actions/`.length) : NaN);
     if (control && method === 'GET' && this.actionResults.has(actionSeq)) {
       return json(200, { sandbox_id: ID, seq: actionSeq, state: 'done', kind: 'network', ...this.actionResults.get(actionSeq) });
@@ -831,4 +834,25 @@ test('brokered credentials go in the create request and imply web', async () => 
   assert.deepEqual(fake.created?.credentials, credentials);
   assert.deepEqual(fake.created?.network, { mode: 'web' });
   await assert.rejects(client.create({ options: { network: 'none', credentials } }), /credentials need network/);
+});
+
+test('browser pdf and full-page screenshots', async () => {
+  const { fake, client } = setup();
+  const session = await client.create({ options: { browser: true } });
+  fake.actionResults.set(1, { kind: 'pdf', exit_code: 0, result: { path: '/workspace/a.pdf', bytes: 8 },
+    pdf_url: `/v1/sandboxes/${session.sandboxId}/actions/1/pdf` });
+  const pdf = await session.pdf({ path: '/workspace/a.pdf', format: 'A4', printBackground: true, margin: { top: '1cm' }, preferCSSPageSize: true });
+  assert.deepEqual(fake.actions[0], { kind: 'pdf', pdf: { path: '/workspace/a.pdf', format: 'A4', print_background: true,
+    margin: { top: '1cm' }, prefer_css_page_size: true } });
+  assert.equal(pdf.path, '/workspace/a.pdf');
+  assert.equal(pdf.bytes, 8);
+  assert.equal(new TextDecoder().decode(pdf.data), '%PDF-1.7');
+
+  // A PDF that could not be kept is an error that names the workspace file.
+  fake.actionResults.set(2, { kind: 'pdf', exit_code: 0, result: { path: '/workspace/page.pdf', bytes: 8 } });
+  await assert.rejects(session.pdf(), /\/workspace\/page\.pdf/);
+
+  fake.actionResults.set(3, { kind: 'snapshot', exit_code: 0, result: { url: 'https://e.test/' }, screenshot_url: 'x' });
+  await session.browserAction({ kind: 'snapshot', screenshot: true, fullPage: true });
+  assert.deepEqual(fake.actions[2], { kind: 'snapshot', screenshot: true, full_page: true });
 });

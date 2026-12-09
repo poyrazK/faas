@@ -8,6 +8,8 @@ export {
   type GregaleBrowserAction,
   type GregaleBrowserDialog,
   type GregaleStorageState,
+  type GregalePdf,
+  type GregalePdfOptions,
   type GregaleStorageStateLoaded,
   type GregaleBrowserActionResult,
   type GregaleLiveView,
