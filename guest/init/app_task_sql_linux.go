@@ -72,12 +72,18 @@ func runAppTaskSQL(ctx context.Context, session *apptaskproto.InteractiveSession
 	return execAppTaskSQL(ctx, conn.Exec(ctx, string(script)), session.Stdout, stderr)
 }
 
-// readAppTaskSQLScript reads stdin until the client closes it and checks the
-// script against the admitted size and digest. It reads at most one byte past
-// the admitted size.
+// readAppTaskSQLScript reads a schema run's script (see readTaskSQLScript).
 func readAppTaskSQLScript(ctx context.Context, input <-chan apptaskproto.InputEvent, args api.AppTaskSQLCommandArgs) ([]byte, *apptaskproto.Result, error) {
+	return readTaskSQLScript(ctx, input, args.Bytes, args.SHA256, "schema")
+}
+
+// readTaskSQLScript reads stdin until the client closes it and checks the
+// script against the admitted size and digest. It reads at most one byte past
+// the admitted size. Failure codes start with prefix: schema for a schema
+// run, sql for a database task.
+func readTaskSQLScript(ctx context.Context, input <-chan apptaskproto.InputEvent, size int, digest [sha256.Size]byte, prefix string) ([]byte, *apptaskproto.Result, error) {
 	fail := func(code, message string) ([]byte, *apptaskproto.Result, error) {
-		result := appTaskInfraFailure(code, message, 2)
+		result := appTaskInfraFailure(prefix+code, message, 2)
 		return nil, &result, nil
 	}
 	var script bytes.Buffer
@@ -87,19 +93,19 @@ func readAppTaskSQLScript(ctx context.Context, input <-chan apptaskproto.InputEv
 			return nil, nil, ctx.Err()
 		case event, open := <-input:
 			if !open || event.Kind == apptaskproto.InputStdinClose {
-				if script.Len() != args.Bytes {
-					return fail("schema_script_incomplete", "the script ended before its admitted size")
+				if script.Len() != size {
+					return fail("_script_incomplete", "the script ended before its admitted size")
 				}
-				if sha256.Sum256(script.Bytes()) != args.SHA256 {
-					return fail("schema_script_mismatch", "the script does not match its admitted SHA-256")
+				if sha256.Sum256(script.Bytes()) != digest {
+					return fail("_script_mismatch", "the script does not match its admitted SHA-256")
 				}
 				return script.Bytes(), nil, nil
 			}
 			if event.Kind != apptaskproto.InputStdin {
 				continue
 			}
-			if script.Len()+len(event.Data) > args.Bytes {
-				return fail("schema_script_too_large", "the script is longer than its admitted size")
+			if script.Len()+len(event.Data) > size {
+				return fail("_script_too_large", "the script is longer than its admitted size")
 			}
 			script.Write(event.Data)
 		}

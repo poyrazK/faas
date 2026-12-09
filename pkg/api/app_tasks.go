@@ -134,6 +134,9 @@ func (r CreateAppTaskRequest) Resolve() (ResolvedCreateAppTaskRequest, *Problem)
 	if r.TTY && !r.Interactive {
 		return ResolvedCreateAppTaskRequest{}, appTaskInvalid("tty requires interactive")
 	}
+	if IsPostgresTaskSQLCommand(r.Command) {
+		return ResolvedCreateAppTaskRequest{}, appTaskInvalid(PostgresTaskSQLCommand + " runs only as a database task, never as an app task")
+	}
 	if IsAppTaskSQLCommand(r.Command) {
 		if !ValidAppTaskSQLCommand(r.Command, r.CommandShell, r.Interactive, r.TTY) || r.VerificationDeploymentID != "" || r.SmokeDeploymentID != "" {
 			return ResolvedCreateAppTaskRequest{}, appTaskInvalid("schema runs require an interactive, non-tty request: __gregale_sql_v1__ ENV_KEY SHA256_HEX BYTES")
