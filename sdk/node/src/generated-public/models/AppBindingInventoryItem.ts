@@ -67,6 +67,10 @@ export type AppBindingInventoryItem = {
   transport?: string;
   credential_generation?: number;
   rotation_pending?: boolean;
+  /**
+   * An object storage binding without a stored key: the app gets credentials from its credentials URL (preview).
+   */
+  keyless?: boolean;
   consumer_state?: string;
   consumer_state_reason?: string;
   consumer_liveness?: string;

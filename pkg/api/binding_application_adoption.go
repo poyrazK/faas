@@ -49,6 +49,21 @@ type BindingApplicationAckTarget struct {
 	ApplicationAckReason     string     `json:"application_ack_reason,omitempty"`
 }
 
+// BindingItemCredentialSecretKeys are the variables an inventory item's
+// binding delivers: a keyless object-storage binding (ADR-20261208152756)
+// delivers its credentials URL in place of the two key variables. The AWS
+// SDK defaults some keyless bindings also set are not counted.
+func BindingItemCredentialSecretKeys(item AppBindingInventoryItem) []string {
+	if item.Type == BindingTypeObjectStorage && item.Keyless {
+		keys := make([]string, 0, len(ObjectStorageKeylessBindingSuffixes))
+		for _, suffix := range ObjectStorageKeylessBindingSuffixes {
+			keys = append(keys, item.Binding+suffix)
+		}
+		return keys
+	}
+	return BindingCredentialSecretKeys(item.Type, item.Binding)
+}
+
 func BindingCredentialSecretKeys(kind, binding string) []string {
 	switch kind {
 	case BindingTypePostgres:

@@ -19,7 +19,7 @@ func cmdProjectsEnvironmentBackupCoverage(args []string) int {
 		return 1
 	}
 	if fs.NArg() != 0 || *limit < 1 || *limit > api.ProjectEnvironmentBackupAlertsMaxLimit {
-		PrintUsage(os.Stderr, "usage: gregale environment backup coverage [--limit N] [--cursor CURSOR] [--json]", "projects environments backup-coverage")
+		PrintUsage(os.Stderr, "usage: gregale environment backup coverage [--limit N] [--cursor CURSOR] [--json]", "projects environments")
 		return 1
 	}
 	client, err := authedClient()
