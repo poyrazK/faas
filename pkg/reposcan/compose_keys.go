@@ -18,7 +18,7 @@ var composeAppliedServiceKeys = map[string]bool{
 	"build": true, "command": true, "cpus": true, "depends_on": true, "deploy": true, "entrypoint": true,
 	"env_file": true, "environment": true, "expose": true, "healthcheck": true, "image": true,
 	"mem_limit": true, "ports": true, "profiles": true, "scale": true, "secrets": true, "configs": true,
-	"stop_grace_period": true, "stop_signal": true, "user": true, "working_dir": true,
+	"stop_grace_period": true, "stop_signal": true, "ulimits": true, "user": true, "working_dir": true,
 	"hostname": true, "extra_hosts": true,
 }
 
@@ -55,7 +55,6 @@ var composeServiceKeyReasons = map[string]string{
 	"security_opt":    composeKernelReason,
 	"devices":         composeKernelReason,
 	"sysctls":         composeKernelReason,
-	"ulimits":         composeKernelReason,
 	"pid":             composeKernelReason,
 	"ipc":             composeKernelReason,
 	"userns_mode":     composeKernelReason,
