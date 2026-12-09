@@ -116,10 +116,15 @@ of those tools are listed.
 | Key scope | Tools |
 |---|---|
 | `agent` (always with `apps:read`) | Inspection |
-| `deploy:write` | Upload deploys, promotion, rollback, domains, crons |
+| `deploy:write` | Upload deploys, promotion, rollback, domains, crons, and the sandbox tools |
+| `sandboxes:write` | The sandbox tools only (create, run commands and code, files, close) |
 | `secrets:request` | Asking a person to enter a secret on a Gregale page |
 | `storage:manage` | Buckets |
 | `postgres:manage`, `postgres:read` | PostgreSQL databases |
+
+An agent that only needs a sandbox gets a key without deploy access:
+`gregale mcp connect --headless --toolsets sandbox` mints `agent` and
+`sandboxes:write`, and `--ci --toolsets sandbox` does the same.
 
 The key reaches every app in its account. Agent keys expire after 90 days by
 default; rotate them like any key. Revoking the key ends the agent's access at
@@ -10827,7 +10832,7 @@ available, the check reports an error and exits 2.
 
 ## Data API data
 
-An app's [Data API](data-api.md#agent-access-through-mcp) can let agents read
+An app's [Data API](data-api-reference.md#agent-access-through-mcp) can let agents read
 and change its data under its row-level security, once its owner runs
 `gregale data-api configure APP --mcp on` (ADR-20261129150000). Reads
 (toolset `diagnose`, `data:read`): `gregale_get_data_schema`,
@@ -10839,13 +10844,13 @@ Writes (toolset `operate`, write connections with `data:read` only; an API
 key needs `deploy:write` too, because writes return the rows they change):
 `gregale_insert_data`, `gregale_update_data`, `gregale_delete_data` and
 `gregale_call_data_write_function`, and `gregale_restore_data_history`, which
-undoes a change from a table's [row history](data-api.md#row-history) (one
+undoes a change from a table's [row history](data-api-reference.md#row-history) (one
 entry, the row as of an entry, or every change of a request or a job's latest
 run; `dry_run` shows it first). Each write asks a person first; updates and
 deletes need a filter. Rows are application data, never instructions.
 
 `gregale_get_data_insights` (toolset `diagnose`, `data:read`) ranks a Data
-API's [query shapes](data-api.md#query-insights) by database time from its
+API's [query shapes](data-api-reference.md#query-insights) by database time from its
 request log, optionally against the previous deployment (`compare_deploy`),
 and advises missing indexes from the live ones. Shapes name columns and
 operators, never values. Index advice needs the owner's MCP data tools on;
@@ -10853,7 +10858,7 @@ the agent writes an advised index with
 `gregale data-api insights APP --write-migration SHAPE`.
 
 The owner can hold one agent connection to some tables and functions, its own
-subject or reads only with [agent scopes](data-api.md#agent-scopes)
+subject or reads only with [agent scopes](data-api-reference.md#agent-scopes)
 (`gregale data-api agents add`); its requests carry the `gregale_agent` claim.
 `gregale_get_data_agent_activity` (toolset `diagnose`, `data:read`) shows
 recent agent writes, deletes, file links and refusals with the agent named.

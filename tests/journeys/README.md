@@ -429,6 +429,13 @@ need an AI integration (binding one, the search backfill and search by text)
 and runs the rest: MCP data tools, query insights, the drain schedule,
 scheduled jobs, row history and signed file links.
 
+`TestDataAPISwitching` (full tier) starts a throwaway PostgreSQL on the runner
+as the old host, so it needs the PostgreSQL server and client programs
+(`initdb`, `pg_ctl`, `psql`, `pg_dump`, `pg_restore`) on `PATH`, or their
+directory in `GREGALE_E2E_PG_BIN` (for example
+`/opt/homebrew/opt/postgresql@16/bin`). It skips without them. The old host
+listens on loopback only and its URL never leaves the runner.
+
 ## First-hour acceptance
 
 The opt-in `TestFirstHourCLI` uses one new private app for response verification,
